@@ -2342,7 +2342,7 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
                 .transform = transform,
                 .clip = &render_region, // Render with the smaller region, clipping CSD
                 .alpha = &scene_buffer->opacity,
-                .filter_mode = scene_buffer->filter_mode,
+                .filter_mode = filter_mode,
                 .blend_mode = !data->output->scene->calculate_visibility || !pixman_region32_empty(&opaque)
                     ? WLR_RENDER_BLEND_MODE_PREMULTIPLIED
                     : WLR_RENDER_BLEND_MODE_NONE,
@@ -2509,6 +2509,10 @@ void wlr_scene_set_preferred_scale_provider(
 ) {
   scene->preferred_scale_provider = get;
   scene->preferred_scale_provider_data = data;
+}
+
+void wlr_scene_set_downsample_mode(struct wlr_scene* scene, enum wlr_scene_downsample_mode mode) {
+  scene->downsample_mode = mode;
 }
 
 static void scene_output_handle_destroy(struct wlr_addon* addon) {

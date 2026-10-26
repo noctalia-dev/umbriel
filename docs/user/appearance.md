@@ -78,6 +78,7 @@ outer_border_width = 0
 corner_radius = 10
 drag_opacity = 0.75
 opaque_fullscreen = true
+downsample = "box"
 ```
 
 | Key                  | Default | Description                                                                                         |

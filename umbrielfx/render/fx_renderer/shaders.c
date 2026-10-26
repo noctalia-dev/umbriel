@@ -307,6 +307,8 @@ bool link_tex_program(struct tex_shader* shader, enum fx_tex_shader_source sourc
 
   shader->discard_transparent = glGetUniformLocation(prog, "discard_transparent");
   shader->sample_bounds = sample_clamp ? glGetUniformLocation(prog, "sample_bounds") : -1;
+  shader->taps = downsample ? glGetUniformLocation(prog, "taps") : -1;
+  shader->tap_step = downsample ? glGetUniformLocation(prog, "tap_step") : -1;
 
   if (!effects) {
     return true;
