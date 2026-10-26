@@ -113,6 +113,10 @@ files = []
 # offset_x = 2
 # offset_y = 2
 
+# How content that shrinks is sampled: "box" averages the source texel
+# footprint, "bilinear" and "nearest" fetch a single texel per pixel.
+# downsample = "box"
+
 # Blur uses a smaller radius than the built-in default.
 [appearance.blur]
 radius = 3

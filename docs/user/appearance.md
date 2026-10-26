@@ -79,6 +79,7 @@ corner_radius = 12
 corner_shape = "smooth"
 drag_opacity = 0.75
 opaque_fullscreen = true
+downsample = "box"
 ```
 
 | Key                  | Default    | Description                                                                                                                            |
