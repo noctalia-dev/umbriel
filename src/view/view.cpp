@@ -1337,8 +1337,7 @@ namespace umbriel {
     for (const auto& capture : m_captureSources) {
       umbrielfx_scene_capture_source_set_scale(capture->source, output->wlr()->scale * capture->factor);
     }
-    forEachSurface(&Output::notifySurfaceScaleIter, output);
-    forEachPopupSurface(&Output::notifySurfaceScaleIter, output);
+    refreshScaleHints();
     // Chrome that renders text follows the scale too.
     layoutChromeAttachment(m_chromeContentWidth, m_chromeContentHeight);
   }
