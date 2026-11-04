@@ -624,6 +624,10 @@ namespace umbriel {
     // Overrides the client's tearing-control hint. Omitted follows the hint,
     // true forces async preference, and false vetoes it.
     std::optional<bool> allowTearing;
+    // Overrides whether the window renders at its output's render_scale.
+    // Omitted supersamples everything except fullscreen windows and windows
+    // whose content type is game or video; true and false decide outright.
+    std::optional<bool> supersample;
     std::optional<HdrMode> hdr;
     std::optional<double> dimBehind;
     std::optional<double> opacity; // 0.0-1.0
@@ -726,6 +730,7 @@ namespace umbriel {
           && allowShortcutsInhibit == other.allowShortcutsInhibit
           && backgroundRender == other.backgroundRender
           && blockCapture == other.blockCapture
+          && supersample == other.supersample
           && vrr == other.vrr
           && allowTearing == other.allowTearing
           && hdr == other.hdr
@@ -808,6 +813,7 @@ namespace umbriel {
     std::optional<bool> blockCapture;
     std::optional<VrrMode> vrr;
     std::optional<bool> allowTearing;
+    std::optional<bool> supersample;
     std::optional<HdrMode> hdr;
     std::optional<double> dimBehind;
     std::optional<double> opacity;
