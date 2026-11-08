@@ -201,6 +201,8 @@ namespace umbriel {
     // configuring clients, or changing the live layout/presentation.
     std::unique_ptr<Layout> previewArrangedLayout() const;
     void refreshAloneRuleStates();
+    // An arrange clears its pending flag before refreshing alone rules, but has not yet captured the motion origin.
+    bool defersRulePresentation() const { return m_arrangePending || m_refreshingAloneRules; }
     void syncViewPresentation(View* view);
     // Directional queries and moves read the layout's arranged targets, so they
     // apply a pending arrange first.

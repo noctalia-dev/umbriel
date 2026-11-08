@@ -810,8 +810,9 @@ namespace umbriel {
     updateDimBehind();
     updateBlur();
     // updateBlur creates the full node box. Re-apply the owning output's clip immediately, because focus, title, and
-    // app-id rule refreshes do not necessarily produce a later surface commit or layout pass.
-    if (m_workspace != nullptr) {
+    // app-id rule refreshes do not necessarily produce a later surface commit or layout pass. When arranging, alone
+    // rules can change the maximize state and refresh rules again before the motion captures the current frame.
+    if (m_workspace != nullptr && !m_workspace->defersRulePresentation()) {
       m_workspace->syncViewPresentation(this);
     }
     if (m_mapped) {
