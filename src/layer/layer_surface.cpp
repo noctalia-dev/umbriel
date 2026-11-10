@@ -444,15 +444,21 @@ namespace umbriel {
   }
 
   void LayerSurface::applyConfig() {
-    m_rule = resolveLayerRules(
-        config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer), m_server->uptimeMs()
-    );
+    resolveRules();
     updateDimBehind();
     updateCaptureProtection();
     updateBlur();
   }
 
   void LayerSurface::refreshStartupRuleEffects() {
+    resolveRules();
+    if (m_mapped) {
+      updateBlur();
+    }
+  }
+
+  void LayerSurface::resolveRules() {
+    const bool wasSupersampled = supersampled();
     m_rule = resolveLayerRules(
         config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer), m_server->uptimeMs()
     );
