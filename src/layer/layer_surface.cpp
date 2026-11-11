@@ -457,6 +457,10 @@ namespace umbriel {
     }
   }
 
+  ResolvedLayerRule LayerSurface::resolveRule(uint32_t layer) const {
+    return resolveLayerRules(config(), ruleText(m_layerSurface->namespace_), layerOf(layer), m_server->uptimeMs());
+  }
+
   void LayerSurface::resolveRules() {
     const bool wasSupersampled = supersampled();
     m_rule = resolveLayerRules(
@@ -577,8 +581,15 @@ namespace umbriel {
   }
 
   void LayerSurface::handleCommit() {
+    const uint32_t committed = m_layerSurface->current.committed;
+    const bool initial = m_layerSurface->initial_commit;
+    // Only a layer change can match a different rule: everything else about the rules is settled by applyConfig and by
+    // the map, and a layer surface commits for its own animations.
+    if ((committed & WLR_LAYER_SURFACE_V1_STATE_LAYER) != 0) {
+      resolveRules();
+    }
     updateBlur();
-    if (m_layerSurface->initial_commit) {
+    if (initial) {
       if (Output* out = output()) {
         out->arrangeLayers();
         out->markDirty(Dirty::LayerArrange);
@@ -596,9 +607,7 @@ namespace umbriel {
       notifyDesktopStack();
     }
 
-    if ((m_layerSurface->current.committed
-         & (WLR_LAYER_SURFACE_V1_STATE_KEYBOARD_INTERACTIVITY | WLR_LAYER_SURFACE_V1_STATE_LAYER))
-        != 0) {
+    if ((committed & (WLR_LAYER_SURFACE_V1_STATE_KEYBOARD_INTERACTIVITY | WLR_LAYER_SURFACE_V1_STATE_LAYER)) != 0) {
       if (exclusiveKeyboard()) {
         focus();
       } else if (hasKeyboardFocus() && !acceptsKeyboard()) {
@@ -606,7 +615,7 @@ namespace umbriel {
       }
     }
 
-    if (m_layerSurface->current.committed != 0) {
+    if (committed != 0) {
       if (Output* out = output()) {
         out->markDirty(Dirty::LayerArrange);
       }

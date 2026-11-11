@@ -61,6 +61,8 @@ namespace {
     wp_fractional_scale_manager_v1* fractionalScaleManager = nullptr;
     wp_fractional_scale_v1* fractionalScale = nullptr;
     bool logScale = false;
+    bool holdMap = false;
+    bool mapped = false;
     wl_seat* seat = nullptr;
     wl_keyboard* keyboard = nullptr;
     wl_pointer* pointer = nullptr;
@@ -198,6 +200,16 @@ namespace {
   }
 
   void handleCommand(State& state, const std::string& line) {
+    if (line == "map") {
+      if (state.mapped) {
+        state.failed = state.closed = true;
+        std::println(stderr, "layer-client: already mapped");
+        return;
+      }
+      state.mapped = true;
+      wl_surface_commit(state.surface);
+      return;
+    }
     std::istringstream command(line);
     std::string action;
     command >> action >> state.commandLabel;
