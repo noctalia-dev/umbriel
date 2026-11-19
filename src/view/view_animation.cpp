@@ -39,6 +39,12 @@ namespace umbriel {
           static_cast<double>(box.height),
       };
     }
+
+    DragPhysics::ResizeAxes toResizeAxes(uint32_t edges) {
+      const int8_t x = (edges & WLR_EDGE_LEFT) != 0 ? -1 : ((edges & WLR_EDGE_RIGHT) != 0 ? 1 : 0);
+      const int8_t y = (edges & WLR_EDGE_TOP) != 0 ? -1 : ((edges & WLR_EDGE_BOTTOM) != 0 ? 1 : 0);
+      return {.x = x, .y = y};
+    }
   } // namespace
 
   using view_detail::toplevelSurfaceTreeNode;
@@ -538,11 +544,24 @@ namespace umbriel {
     }
   }
 
+  DragPhysics::Tuning View::dragTuning() const {
+    const auto& drag = config().animation.windowsDrag;
+    return DragPhysics::Tuning{
+        .stiffness = static_cast<float>(drag.stiffness),
+        .damping = static_cast<float>(drag.damping),
+        .coupling = static_cast<float>(drag.coupling),
+        .pointerResponse = static_cast<float>(drag.pointerResponse),
+        .maxDisplacementPx = static_cast<float>(drag.maxDisplacementPx),
+        .settleAfterPauseS = drag.settleAfterPauseS,
+    };
+  }
+
   bool View::beginDragPhysics(double localX, double localY) {
     // Null while animations or physics are off, or when the program failed to compile: the window stays rigid.
-    if (effectRegistry().deformationShader() == nullptr) {
+    if (effectRegistry().deformationShader() == nullptr || !config().animation.windowsDrag.physics) {
       return false;
     }
+    m_dragResizeAxes = {};
     m_dragGrabX = localX;
     m_dragGrabY = localY;
     const std::optional<DragFit> fit = dragPhysicsFit();
@@ -550,20 +569,34 @@ namespace umbriel {
       return false;
     }
     m_dragBounds = fit->bounds;
-    const auto& drag = config().animation.windowsDrag;
+    m_dragPhysicsMode = DragPhysicsMode::Drag;
     m_dragPhysics.begin(
         static_cast<float>(fit->bounds.width), static_cast<float>(fit->bounds.height), fit->grab[0], fit->grab[1],
-        m_dragPhysics.active() ? m_dragPhysics.transitionId() : nextAnimationTransitionId(),
-        DragPhysics::Tuning{
-            .stiffness = static_cast<float>(drag.stiffness),
-            .damping = static_cast<float>(drag.damping),
-            .coupling = static_cast<float>(drag.coupling),
-            .pointerResponse = static_cast<float>(drag.pointerResponse),
-            .maxDisplacementPx = static_cast<float>(drag.maxDisplacementPx),
-            .settleAfterPauseS = drag.settleAfterPauseS,
-        }
+        m_dragPhysics.active() ? m_dragPhysics.transitionId() : nextAnimationTransitionId(), dragTuning()
     );
     return true;
+  }
+
+  void View::beginResizePhysics(uint32_t edges) {
+    if (effectRegistry().deformationShader() == nullptr || !config().animation.windowsResize.physics) {
+      return;
+    }
+    const DragPhysics::ResizeAxes axes = toResizeAxes(edges);
+    if (!axes.active()) {
+      return;
+    }
+    const std::optional<wlr_box> bounds = dragPhysicsBounds();
+    if (!bounds) {
+      return;
+    }
+    m_dragBounds = *bounds;
+    m_dragResizeAxes = axes;
+    m_dragPhysicsMode = DragPhysicsMode::Resize;
+    const std::array<float, 2> pin = DragPhysics::resizePin(axes);
+    m_dragPhysics.begin(
+        static_cast<float>(bounds->width), static_cast<float>(bounds->height), pin[0], pin[1],
+        m_dragPhysics.active() ? m_dragPhysics.transitionId() : nextAnimationTransitionId(), dragTuning()
+    );
   }
 
   void View::setDragPhysicsGrab(double localX, double localY) {
@@ -574,6 +607,15 @@ namespace umbriel {
 
   void View::fitDragPhysics(bool grabMoved) {
     if (!m_dragPhysics.grabbed() && !m_dragPhysics.active()) {
+      return;
+    }
+    if (!m_dragPhysics.grabbed()) {
+      const std::optional<wlr_box> bounds = dragPhysicsBounds();
+      if (!bounds || wlr_box_equal(&*bounds, &m_dragBounds)) {
+        return;
+      }
+      m_dragBounds = *bounds;
+      m_dragPhysics.resize(static_cast<float>(bounds->width), static_cast<float>(bounds->height), 0.5F, 0.5F);
       return;
     }
     const std::optional<DragFit> fit = dragPhysicsFit();
@@ -587,17 +629,43 @@ namespace umbriel {
     );
   }
 
-  std::optional<View::DragFit> View::dragPhysicsFit() const {
+  void View::stepResizePhysics() {
+    if (!m_dragPhysics.grabbed() || !m_dragResizeAxes.active()) {
+      return;
+    }
+    const std::optional<wlr_box> bounds = dragPhysicsBounds();
+    if (!bounds || wlr_box_equal(&*bounds, &m_dragBounds)) {
+      return;
+    }
+    const auto dw = static_cast<float>(bounds->width - m_dragBounds.width);
+    const auto dh = static_cast<float>(bounds->height - m_dragBounds.height);
+    m_dragBounds = *bounds;
+    const std::array<float, 2> pin = DragPhysics::resizePin(m_dragResizeAxes);
+    m_dragPhysics.resize(static_cast<float>(bounds->width), static_cast<float>(bounds->height), pin[0], pin[1]);
+    const bool wasActive = m_dragPhysics.active();
+    m_dragPhysics.moveResize(dw, dh, m_dragResizeAxes);
+    wakeDragPhysics(wasActive);
+  }
+
+  std::optional<wlr_box> View::dragPhysicsBounds() const {
     wlr_box bounds{};
     if (!wlr_scene_node_effect_bounds(&m_contentTree->node, &bounds)) {
       return std::nullopt;
     }
+    return bounds;
+  }
+
+  std::optional<View::DragFit> View::dragPhysicsFit() const {
+    const std::optional<wlr_box> bounds = dragPhysicsBounds();
+    if (!bounds) {
+      return std::nullopt;
+    }
     // The bounds are content-tree-local; the grab is frame-local.
     const auto grab = DragPhysics::grabIn(
-        static_cast<float>(bounds.x), static_cast<float>(bounds.y), static_cast<float>(bounds.width),
-        static_cast<float>(bounds.height), m_dragGrabX - m_contentTree->node.x, m_dragGrabY - m_contentTree->node.y
+        static_cast<float>(bounds->x), static_cast<float>(bounds->y), static_cast<float>(bounds->width),
+        static_cast<float>(bounds->height), m_dragGrabX - m_contentTree->node.x, m_dragGrabY - m_contentTree->node.y
     );
-    return DragFit{.bounds = bounds, .grab = grab};
+    return DragFit{.bounds = *bounds, .grab = grab};
   }
 
   bool View::dragPhysicsOn(const Output* output) const {
@@ -618,25 +686,70 @@ namespace umbriel {
 
   int View::dragPhysicsExpand() const { return static_cast<int>(std::ceil(m_dragPhysics.displacementBound())) + 2; }
 
+  bool View::dragPhysicsEnabled() const {
+    if (effectRegistry().deformationShader() == nullptr) {
+      return false;
+    }
+    switch (m_dragPhysicsMode) {
+    case DragPhysicsMode::Drag:
+      return config().animation.windowsDrag.physics;
+    case DragPhysicsMode::Resize:
+      return config().animation.windowsResize.physics;
+    case DragPhysicsMode::None:
+      return false;
+    }
+    return false;
+  }
+
+  void View::resetDragPhysics() {
+    m_dragPhysics = DragPhysics{};
+    m_dragResizeAxes = {};
+    m_dragPhysicsMode = DragPhysicsMode::None;
+    if (m_dragSlotBound && m_contentTree != nullptr) {
+      wlr_scene_node_set_animation(&m_contentTree->node, FX_SLOT_DRAG, nullptr, nullptr);
+      m_dragSlotBound = false;
+    }
+  }
+
+  void View::wakeDragPhysics(bool wasActive) {
+    if (!m_dragPhysics.active()) {
+      return;
+    }
+    if (!wasActive) {
+      // Integration starts at the motion that wakes the sheet.
+      m_dragPhysicsMsec = static_cast<double>(m_server->animationClockMsec());
+    }
+    scheduleFrame();
+  }
+
   void View::moveDragPhysics(double dx, double dy) {
     if (!m_dragPhysics.grabbed()) {
       return;
     }
     const bool wasActive = m_dragPhysics.active();
     m_dragPhysics.move(static_cast<float>(dx), static_cast<float>(dy));
-    if (m_dragPhysics.active()) {
-      if (!wasActive) {
-        // Integration starts at the motion that wakes the sheet.
-        m_dragPhysicsMsec = static_cast<double>(m_server->animationClockMsec());
-      }
-      scheduleFrame();
-    }
+    wakeDragPhysics(wasActive);
   }
 
   void View::endDragPhysics() {
     m_dragPhysics.release();
     // The resting re-home's wait covers the reparents the release issues.
     m_releaseRehomeArmed = true;
+  }
+
+  void View::endResizePhysics() {
+    if (!m_dragResizeAxes.active()) {
+      return;
+    }
+    if (!dragPhysicsEnabled()) {
+      resetDragPhysics();
+      return;
+    }
+    stepResizePhysics();
+    if (!m_pointerResizeSettling) {
+      m_dragPhysics.release();
+      m_dragResizeAxes = {};
+    }
   }
 
   void View::restoreHomePresentation() {
@@ -1061,6 +1174,9 @@ namespace umbriel {
         applyEffectiveOpacity();
       }
     }
+    if (ownTrees && (m_dragPhysics.active() || m_dragPhysics.grabbed()) && !dragPhysicsEnabled()) {
+      resetDragPhysics();
+    }
     // Only the view's own content tree deforms; overview cards stay rigid.
     if (ownTrees && m_dragPhysics.active()) {
       fx_animation_parameters parameters{};
@@ -1378,19 +1494,29 @@ namespace umbriel {
       active = active || m_borderColorAnim.animating() || m_outerBorderColorAnim.animating();
     }
     if (dragSheetDisplaced()) {
-      if (effectRegistry().deformationShader() == nullptr) {
+      if (!dragPhysicsEnabled()) {
         // Without the program (physics turned off), the window stays rigid for the rest of the drag.
-        m_dragPhysics = DragPhysics{};
-      } else if (m_dragPhysics.active()) {
-        fitDragPhysics(false);
-        // The vblank a frame ticks from can precede the instant the sheet woke, so a step never runs backwards.
-        const double elapsed = std::max(0.0, nowMsec - m_dragPhysicsMsec);
-        m_dragPhysicsMsec = std::max(m_dragPhysicsMsec, nowMsec);
-        // The stall guard compares against the output's refresh period; 0 when the output reports none.
-        const Output* output = currentOutput();
-        const int refreshMhz = output != nullptr ? output->wlr()->refresh : 0;
-        const double cadenceS = refreshMhz > 0 ? 1000.0 / refreshMhz : 0.0;
-        active = m_dragPhysics.tick(elapsed / 1000.0, cadenceS) || active;
+        resetDragPhysics();
+      } else {
+        if (m_dragResizeAxes.active()) {
+          stepResizePhysics();
+        } else {
+          fitDragPhysics(false);
+        }
+        if (m_dragPhysics.active()) {
+          // The vblank a frame ticks from can precede the instant the sheet woke, so a step never runs backwards.
+          const double elapsed = std::max(0.0, nowMsec - m_dragPhysicsMsec);
+          m_dragPhysicsMsec = std::max(m_dragPhysicsMsec, nowMsec);
+          // The stall guard compares against the output's refresh period; 0 when the output reports none.
+          const Output* output = currentOutput();
+          const int refreshMhz = output != nullptr ? output->wlr()->refresh : 0;
+          const double cadenceS = refreshMhz > 0 ? 1000.0 / refreshMhz : 0.0;
+          const bool stillActive = m_dragPhysics.tick(elapsed / 1000.0, cadenceS);
+          active = stillActive || active;
+          if (!stillActive && !m_dragPhysics.grabbed()) {
+            m_dragPhysicsMode = DragPhysicsMode::None;
+          }
+        }
       }
     }
     if (openingFinished) {

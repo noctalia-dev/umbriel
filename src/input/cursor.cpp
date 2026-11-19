@@ -854,9 +854,11 @@ namespace umbriel {
     }
     const auto* tiledResize = std::get_if<TiledResizeGrab>(&m_grab);
     Workspace* resizedWorkspace = tiledResize != nullptr ? tiledResize->workspace : nullptr;
-    const bool restoreResizePresentation = std::holds_alternative<FloatingResizeGrab>(m_grab);
-    if (std::holds_alternative<FloatingResizeGrab>(m_grab) && view != nullptr) {
-      view->finishFloatingResize();
+    const auto* floatingResize = std::get_if<FloatingResizeGrab>(&m_grab);
+    const bool restoreResizePresentation = floatingResize != nullptr;
+    if (floatingResize != nullptr && floatingResize->view != nullptr) {
+      floatingResize->view->finishFloatingResize();
+      floatingResize->view->endResizePhysics();
     }
     m_toplevelDrag = false;
     m_grab = PassthroughGrab{};
