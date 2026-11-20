@@ -537,6 +537,18 @@ namespace umbriel {
       }
     }
     layoutCardChrome(card, world, decorated ? total : 0, z, presentedOpacity);
+    if (card.transient) {
+      const int frameExtent = borderVisible ? innerWidth + outerWidth + 1 + card.borderPadding : 0;
+      const int titleBarExtent = !view->currentFullscreen() && !view->maximizedToEdges()
+          ? static_cast<int>(std::lround(view->titleBarHeight() * z))
+          : 0;
+      card.transient->frameBox = {
+          .x = card.box.x - frameExtent,
+          .y = card.box.y - frameExtent - titleBarExtent,
+          .width = card.box.width + 2 * frameExtent,
+          .height = card.box.height + 2 * frameExtent + titleBarExtent,
+      };
+    }
     syncCardEffects(card);
 
     // The badge and close button sit at the top of the whole frame, over the title bar whose buttons fade out.
@@ -666,7 +678,8 @@ namespace umbriel {
       const pixman_region32_t* clientRegion = m_server->backgroundEffect() != nullptr && entry->isRoot
           ? m_server->backgroundEffect()->region(surface)
           : nullptr;
-      card.blur.setAlpha(1.0F);
+      // A pad card's backdrop blur is part of its image and leaves with it; every other card keeps the window's.
+      card.blur.setAlpha(card.transient ? cardOpacity : 1.0F);
       card.blur.update(
           card.tree, surface, blurBox, geometry, contentCorners, nullptr, view->blurOptions(), entry->buffer->opacity,
           entry->buffer, ClientBlurRegion{.region = clientRegion, .source = geometry}
@@ -979,6 +992,39 @@ namespace umbriel {
     }
     card.shadowTree = nullptr;
     card.shadow = nullptr;
+  }
+
+  void Overview::OutputState::PadBackdrop::create(wlr_scene_tree* parent, bool blurEnabled) {
+    tree = wlr_scene_tree_create(parent);
+    if (tree == nullptr) {
+      return;
+    }
+    if (blurEnabled) {
+      blur = wlr_scene_blur_create(tree, 1, 1);
+      if (blur != nullptr) {
+        wlr_scene_blur_set_corner_radius(blur, 0);
+        wlr_scene_node_set_enabled(&blur->node, false);
+      }
+    }
+    static constexpr float kBlack[4] = {0.0F, 0.0F, 0.0F, 1.0F};
+    dimRect = wlr_scene_rect_create(tree, 1, 1, kBlack);
+    if (dimRect != nullptr) {
+      wlr_scene_node_set_enabled(&dimRect->node, false);
+    }
+  }
+
+  void Overview::OutputState::PadBackdrop::destroy() {
+    if (tree != nullptr) {
+      wlr_scene_node_destroy(&tree->node);
+      tree = nullptr;
+    }
+    dimRect = nullptr;
+    blur = nullptr;
+    active = false;
+    workspace = nullptr;
+    row = 0;
+    dim = 0.0F;
+    fade = 0.0F;
   }
 
   void Overview::layoutOutput(OutputState& state) {
@@ -1797,6 +1843,9 @@ namespace umbriel {
   }
 
   void Overview::rebuildCard(View* view) {
+    if (view != nullptr && view->workspace() != nullptr && view->workspace()->scratchpad()) {
+      return;
+    }
     dropCard(view);
     Workspace* workspace = view->workspace();
     if (workspace == nullptr || !view->mapped()) {
@@ -1820,7 +1869,7 @@ namespace umbriel {
   }
 
   Overview::OutputState* Overview::stateForWorkspace(const Workspace* workspace) {
-    if (workspace == nullptr || workspace->group() == nullptr) {
+    if (workspace == nullptr || workspace->scratchpad() || workspace->group() == nullptr) {
       return nullptr;
     }
     return stateFor(workspace->group()->output());
@@ -1998,7 +2047,8 @@ namespace umbriel {
         const wlr_box preview = previewBox(metrics, state->rowScroll.target(), index);
         std::vector<PositionedCard> previewCards;
         for (const auto& card : state->cards) {
-          if (card->workspaceIndex != index
+          if (card->transient
+              || card->workspaceIndex != index
               || card->view == nullptr
               || !card->view->mapped()
               || card->view->tabHidden()
@@ -2107,6 +2157,53 @@ namespace umbriel {
     }
   }
 
+  void Overview::populatePadCards(OutputState& state) {
+    ScratchpadManager* scratchpad = m_server->scratchpadManager();
+    if (scratchpad == nullptr || !scratchpad->hasVisiblePad(state.output)) {
+      return;
+    }
+    // A pad covers the whole output, so its members belong to the row of the workspace that was active under it. Their
+    // cards fade with the opening inside that row, and the pad's dim rides along in the same preview: everything the
+    // pad drew is inside one workspace preview, never under the filmstrip.
+    state.pad.active = true;
+    state.pad.workspace = state.output->workspaceGroup()->workspaceAt(state.activeWorkspaceIndex);
+    state.pad.row = state.activeWorkspaceIndex;
+    const bool modal = scratchpad->modalOn(state.output);
+    state.pad.dim = modal ? static_cast<float>(config().animation.scratchpad.dim) : 0.0F;
+    state.pad.fade = scratchpad->backdropFade(state.output);
+    state.pad.create(state.tree, modal && config().animation.scratchpad.blur && config().appearance.blur.enabled);
+    for (View* view : scratchpad->visibleMembersOn(state.output)) {
+      Card* card = createCard(state, view, state.pad.row, /*transient=*/true);
+      if (card == nullptr || !card->transient) {
+        continue;
+      }
+      card->transient->fadeFrom = static_cast<float>(std::clamp(view->presentedOpacity(), 0.0F, 1.0F));
+      card->transient->focused = view->borderFocused();
+      if (const wlr_scene_shadow* shadow = view->shadowNode()) {
+        std::ranges::copy(shadow->color, card->transient->shadowColor.begin());
+      }
+    }
+  }
+
+  void Overview::dropPadCards(OutputState& state) {
+    std::erase_if(state.cards, [this](const std::unique_ptr<Card>& card) {
+      if (!card->transient) {
+        return false;
+      }
+      destroyCard(card.get());
+      return true;
+    });
+    // The pad backdrop belongs to the opening. Left behind, its dim would climb back as the closing zoom runs.
+    state.pad.destroy();
+  }
+
+  void Overview::dropTransientCards() {
+    for (const auto& state : m_outputs) {
+      dropPadCards(*state);
+    }
+    m_shortcutsDirty = true;
+  }
+
   void Overview::buildState() {
     UMBRIEL_ZONE("Overview::buildState");
     m_tree = m_server->sceneRoots().tree(SceneRoot::Overview);
@@ -2150,6 +2247,7 @@ namespace umbriel {
       OutputState* raw = state.get();
       m_outputs.push_back(std::move(state));
       populateCards(*raw);
+      populatePadCards(*raw);
     }
     if (m_spreadTree != nullptr) {
       // One unclipped tree for cards from every monitor; backgrounds stay clipped to their own outputs.
@@ -2201,6 +2299,9 @@ namespace umbriel {
     m_server->cursor()->resetWheelAccumulation();
 
     if (ScratchpadManager* scratchpad = m_server->scratchpadManager()) {
+      // The pads leave the desktop now and reappear as fading cards inside their workspace preview, so nothing of
+      // them is left under the filmstrip where every preview would cover it.
+      scratchpad->beginOverviewDismissal();
       scratchpad->hideAll();
     }
 
@@ -2498,6 +2599,11 @@ namespace umbriel {
   void Overview::finishAnimation() {
     if (!m_closing) {
       applyProgress();
+      // The opening settled: the pads stay dismissed and their cards have faded out completely.
+      dropTransientCards();
+      if (ScratchpadManager* scratchpad = m_server->scratchpadManager()) {
+        scratchpad->commitOverviewDismissal();
+      }
       return;
     }
     View* focus = m_pendingFocus;
@@ -2827,7 +2933,7 @@ namespace umbriel {
     // The overview keeps the focus chrome while it owns the seat, so a closed focused window hands focus to the nearest
     // survivor now rather than at zoom-out. Ask before layout detachment so the closing view still identifies its row
     // and column; the replacement is its predecessor, or the next neighbor at the leading edge.
-    if (workspace != nullptr && workspace->focusedView() == view) {
+    if (workspace != nullptr && !workspace->scratchpad() && workspace->focusedView() == view) {
       View* replacement = workspace->focusReplacementForRemoval(view);
       if (replacement != nullptr) {
         // The layout judges the pair once this column is gone, so the reveal this unblocks may only fit the survivor.
@@ -2860,6 +2966,15 @@ namespace umbriel {
     Card* card = findCard(view);
     Workspace* workspace = view->workspace();
     OutputState* target = stateForWorkspace(workspace);
+    if (card != nullptr && card->transient) {
+      OutputState* source = card->owner;
+      dropCard(view);
+      card = nullptr;
+      if (source != nullptr && source != target) {
+        layoutOutput(*source);
+        wlr_output_schedule_frame(source->output->wlr());
+      }
+    }
     if (card == nullptr) {
       if (target != nullptr) {
         createCard(*target, view, workspace->index());
@@ -2985,6 +3100,27 @@ namespace umbriel {
       const double delta = static_cast<double>(active->index()) - static_cast<double>(state->activeWorkspaceIndex);
       state->activeWorkspaceIndex = active->index();
       state->rowScroll.translate(delta);
+    }
+    // `syncWorkspaceRows` renumbers window cards from their workspaces; the pad has none, so it takes the row its
+    // workspace moved to. A pruned workspace leaves nothing for the pad to sit in.
+    if (state->pad.active) {
+      size_t row = group->workspaceCount();
+      for (size_t index = 0; index < group->workspaceCount(); ++index) {
+        if (group->workspaceAt(index) == state->pad.workspace) {
+          row = index;
+          break;
+        }
+      }
+      if (row == group->workspaceCount()) {
+        dropPadCards(*state);
+      } else {
+        state->pad.row = row;
+        for (const auto& card : state->cards) {
+          if (card->transient) {
+            card->workspaceIndex = row;
+          }
+        }
+      }
     }
     syncWorkspaceRows(*state, *group);
     layoutOutput(*state);
@@ -3395,6 +3531,10 @@ namespace umbriel {
       return true;
     }
 
+    // A pad card is topmost wherever it still shows, so it owns the press even over a workspace card it covers.
+    if (transientAt(lx, ly)) {
+      return true;
+    }
     Card* card = cardAt(lx, ly);
     if (button == BTN_MIDDLE) {
       m_middlePressCard = card;
@@ -4452,7 +4592,8 @@ namespace umbriel {
       syncDesktopMirrors(state);
     }
     for (const auto& card : state.cards) {
-      if (card->view != nullptr && card->view->workspace() != nullptr) {
+      // A pad card follows the row its pad covered; its member's own workspace is not a strip row.
+      if (!card->transient && card->view != nullptr && card->view->workspace() != nullptr) {
         card->workspaceIndex = card->view->workspace()->index();
       }
     }

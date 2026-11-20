@@ -37,7 +37,7 @@ Every key except `zoom` and the two scroll factors also applies to the [spread o
 
 ### Open and navigate
 
-Press `Mod+O` by default, or use an [overview action](actions.md#overview). Opening the overview temporarily hides scratchpads and pinned windows.
+Press `Mod+O` by default, or use an [overview action](actions.md#overview). Opening the overview fades scratchpads out inside their workspace previews and hides pinned windows temporarily.
 
 - Click a window to focus it and close the overview.
 - Click a card's close button, or middle-click the card, to close the window.
