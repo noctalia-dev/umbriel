@@ -228,6 +228,15 @@ namespace umbriel {
       std::array<float, 4> badgeBackground{};
       std::string shortcut;
       size_t shortcutMatched = 0;
+      // State for a transient pad card fading out during overview open; empty for normal cards.
+      struct TransientState {
+        float fadeFrom = 1.0F;
+        float opacity = 1.0F;
+        std::array<float, 4> shadowColor{};
+        wlr_box frameBox{};
+        bool focused = false;
+      };
+      std::optional<TransientState> transient;
     };
 
     struct ShortcutAssignment {
@@ -284,6 +293,22 @@ namespace umbriel {
       // touchpad releases all animate this one value; a gesture in flight snaps it to follow the fingers.
       AnimatedValue rowScroll;
       size_t activeWorkspaceIndex = 0;
+      // The pad layer folded into a workspace preview while the overview opens: clipped to the covered preview and
+      // ordered above workspace cards as blur, dim, then transient pad cards.
+      struct PadBackdrop {
+        bool active = false;
+        Workspace* workspace = nullptr;
+        size_t row = 0;
+        float dim = 0.0F;
+        float fade = 0.0F;
+        wlr_scene_tree* tree = nullptr;
+        wlr_scene_blur* blur = nullptr;
+        wlr_scene_rect* dimRect = nullptr;
+
+        // Creates `tree` in `parent` along with the optional blur and dim rect, both initially disabled.
+        void create(wlr_scene_tree* parent, bool blurEnabled);
+        void destroy();
+      } pad;
     };
 
     // Workspace preview placement for one output at the current progress. Previews
@@ -339,7 +364,12 @@ namespace umbriel {
     bool beginPresentation();
     void buildState();
     void populateCards(OutputState& state);
-    Card* createCard(OutputState& state, View* view, size_t workspaceIndex);
+    // Add the fading cards of a visible pad's members, in the row of the workspace that pad covered.
+    void populatePadCards(OutputState& state);
+    // Drops one output's pad cards and backdrop.
+    void dropPadCards(OutputState& state);
+    void dropTransientCards();
+    Card* createCard(OutputState& state, View* view, size_t workspaceIndex, bool transient = false);
     void snapshotCardForClose(Card& card);
     void destroyCard(Card* card);
     void layoutCardShadow(Card& card, double zoom, float alpha) const;
@@ -398,6 +428,9 @@ namespace umbriel {
     void scheduleFrames() const;
 
     Card* cardAt(double lx, double ly);
+    // Whether a still-visible pad card covers the point. It owns that area for input even though it is not a card
+    // the overview can act on.
+    bool transientAt(double lx, double ly) const;
     // The tab under a point on a preview's tab bar.
     View* tabAt(double lx, double ly);
     // Hit-test a workspace preview. `extendScrollingAxis` widens the boxes over the whole output along the
