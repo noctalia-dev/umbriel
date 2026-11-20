@@ -77,7 +77,7 @@ files = []
 # color_profile = "edid" # Or an ICC path. sdr_gamut = "srgb" enables SDR LUT mapping and optional vcgt calibration.
 # sdr_gamut = "srgb" # Map untagged SDR into the panel gamut; "native" stages no mapping.
 
-# Skip empty workspaces when using workspace-next and workspace-previous.
+# Skip empty workspaces for touchpad swipes and next/previous actions.
 # Direct workspace selection and window moves still reach empty workspaces.
 # [workspaces]
 # skip_empty = true
