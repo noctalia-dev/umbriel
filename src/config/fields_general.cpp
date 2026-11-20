@@ -332,6 +332,7 @@ namespace umbriel {
               "cross_output_switch", &W::crossOutputSwitch,
               {{.name = "focus", .value = CrossOutputSwitch::Focus}, {.name = "pull", .value = CrossOutputSwitch::Pull}}
           ),
+          registry::boolean("skip_empty", &W::skipEmpty),
       };
       return fields;
     }

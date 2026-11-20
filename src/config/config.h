@@ -1333,6 +1333,8 @@ namespace umbriel {
       bool backAndForth = false;
       bool emptyAbove = false;
       CrossOutputSwitch crossOutputSwitch = CrossOutputSwitch::Focus;
+      // Skip unoccupied workspaces when switching to the next or previous workspace.
+      bool skipEmpty = false;
       bool operator==(const Workspaces&) const = default;
     } workspaces;
 
