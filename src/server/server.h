@@ -207,6 +207,8 @@ namespace umbriel {
     // True while a live image-copy session reads `output` as a whole.
     bool outputCaptured(const wlr_output* output) const;
     wlr_tearing_control_manager_v1* tearingControlManager() const { return m_tearingControlManager; }
+    // True when any surface in the tree, subsurfaces included, carries the async tearing-control hint.
+    bool surfaceTreeTearingAsync(wlr_surface* surface) const;
     ColorManager* colorManager() const { return m_colorManager.get(); }
     const ColorDescription* surfaceImageDescription(wlr_surface* surface) const;
     const ColorDescription* surfaceTreeHdrDescription(wlr_surface* surface) const;
@@ -425,6 +427,7 @@ namespace umbriel {
     void focusView(View* view, FocusReason reason = FocusReason::Startup) { m_focus.focusView(view, reason); }
     void xwaylandHintsChanged(View* view) { m_focus.xwaylandHintsChanged(view); }
     void restoreActivatedViewKeyboardFocus() { m_focus.restoreActivatedViewKeyboardFocus(); }
+    void noteSeatHandoffToLayer(View* from) { m_focus.noteSeatHandoffToLayer(from); }
     View* viewAt(double lx, double ly, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer = nullptr) {
       return m_focus.viewAt(lx, ly, surface, sx, sy, layer);
     }
