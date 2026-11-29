@@ -1482,6 +1482,9 @@ namespace umbriel {
     // Attach to the cursor exactly like a physical pointer (see addPointer), so a virtual pointer runs the same Cursor
     // pipeline: hover, click-to-focus, mouse binds, and interactive move and resize.
     self->m_cursor->attachInputDevice(&vpointer->pointer.base);
+    if (event->suggested_output != nullptr) {
+      wlr_cursor_map_input_to_output(self->m_cursor->wlr(), &vpointer->pointer.base, event->suggested_output);
+    }
 
     self->m_virtualPointers.push_back(std::move(device));
   }
