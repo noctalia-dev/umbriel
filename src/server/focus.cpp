@@ -117,9 +117,12 @@ namespace umbriel {
     }
 
     // Raise is decided once: only follows_mouse may focus without lifting the window. Every other reason (clicks,
-    // keybinds, activation, workspace switches, mapping) raises.
+    // keybinds, activation, workspace switches, mapping) raises. However, workspace switches (alongside any other
+    // refocus) can be configured to not raise.
     const bool followsPointer = reason == FocusReason::PointerHover || reason == FocusReason::PointerScene;
-    const bool raise = !followsPointer || config().input.focus.hoverRaises;
+    const bool raise = followsPointer    ? config().input.focus.hoverRaises
+        : reason == FocusReason::Refocus ? config().input.focus.refocusRaises
+                                         : true;
     m_lastRaise = raise;
     // A focus choice made after a scene change outranks the pending refocus of the window under the pointer.
     if (reason != FocusReason::PointerScene) {

@@ -23,11 +23,12 @@ hover_raises = true
 | `"sloppy"` | Moving onto a window focuses it. Focus given elsewhere, by a keybind or a new window, stays until the pointer moves. |
 | `"always"` | Every pointer motion focuses the window under the pointer, including inside the window it is already over.           |
 
-| Key                        | Default | Description                                                                                                                                   |
-| -------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `follows_mouse`            | `"off"` | One of the values above.                                                                                                                      |
-| `follows_mouse_max_scroll` | unset   | How far, in viewport widths, the layout may scroll to reveal a hovered window. `0.0` allows only fully visible windows. Unset means no limit. |
-| `hover_raises`             | `true`  | Raise the hovered window above its neighbors. `false` keeps hover to focus only; clicks and keybinds still raise.                             |
+| Key                        | Default | Description                                                                                                                                                           |
+| -------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `follows_mouse`            | `"off"` | One of the values above.                                                                                                                                              |
+| `follows_mouse_max_scroll` | unset   | How far, in viewport widths, the layout may scroll to reveal a hovered window. `0.0` allows only fully visible windows. Unset means no limit.                         |
+| `hover_raises`             | `true`  | Raise the hovered window above its neighbors. `false` keeps hover to focus only; clicks and keybinds still raise.                                                     |
+| `refocus_raises`           | `true`  | Raise the refocused window above its neighbors. Applies on workspace/output switch, layer unfocus, or closing a floating window. `false` keeps refocus to focus only. |
 
 - Scrolling or rearranging the layout under a still pointer never changes focus by itself. With `"always"`, focus moves to the window under a still pointer once the layout settles.
 - While a dialog has focus, moving over its parent keeps the dialog focused, so the pointer can reach it.
