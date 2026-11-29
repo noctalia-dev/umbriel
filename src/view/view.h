@@ -634,6 +634,7 @@ namespace umbriel {
     void handleRequestMinimize(void* data);
     void setMaximized(bool maximized, bool animate = true);
     void handleRequestFullscreen();
+    Output* requestedFullscreenOutput() const;
     void recordOpeningParentRequest(bool parentRequested);
     bool openingParented() const;
     void handleSetParent();
@@ -884,6 +885,7 @@ namespace umbriel {
     ResolvedWindowRule resolveRulesForOpening(WindowRuleState state) const;
     // The output the placement rules in `rule` would open this window on, mirroring the map-time attach order.
     Output* predictedRuleOutput(const ResolvedWindowRule& rule) const;
+    Output* preferredOpeningOutput(const ResolvedWindowRule& rule) const;
     // The identity `match.output` tests: `output`, or the window's current output when null.
     std::optional<OutputIdentity> ruleOutputIdentity(const Output* output = nullptr) const;
     ResolvedWindowRule aloneRuleDiff(const ResolvedWindowRule& alone, const ResolvedWindowRule& other) const;

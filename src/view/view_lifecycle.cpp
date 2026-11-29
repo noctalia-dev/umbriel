@@ -213,6 +213,15 @@ namespace umbriel {
     self->roleDestroyed();
   }
 
+  Output* View::preferredOpeningOutput(const ResolvedWindowRule& rule) const {
+    if (!rule.defaultOutput && !rule.defaultWorkspace && !rule.defaultScratchpad) {
+      if (Output* requested = requestedFullscreenOutput()) {
+        return requested;
+      }
+    }
+    return m_server->outputFromWlr(m_server->preferredOutput());
+  }
+
   Output* View::predictedRuleOutput(const ResolvedWindowRule& rule) const {
     // An attached dialog takes its parent's placement, so its output is wherever the parent lives. Before map
     // wantsAttach() cannot run yet, so a requested parent stands in for it.
@@ -224,7 +233,7 @@ namespace umbriel {
         return parent->currentOutput();
       }
     }
-    Output* preferred = m_server->outputFromWlr(m_server->preferredOutput());
+    Output* preferred = preferredOpeningOutput(rule);
     const bool launchRuleOverride = m_launchPlacementPending
         && (rule.defaultOutput.has_value() || rule.defaultWorkspace.has_value() || rule.defaultScratchpad.has_value());
     Workspace* target = nullptr;
@@ -1004,7 +1013,7 @@ namespace umbriel {
       Workspace* target = openingPadWorkspace != nullptr
           ? openingPadWorkspace
           : (launchRuleOverride ? nullptr : (m_workspace != nullptr ? m_workspace : launchWorkspace));
-      Output* preferred = m_server->outputFromWlr(m_server->preferredOutput());
+      Output* preferred = preferredOpeningOutput(rule);
       WorkspaceGroup* targetGroup = target != nullptr
           ? target->group()
           : windowRuleWorkspaceGroup(*m_server, rule, preferred != nullptr ? preferred->workspaceGroup() : nullptr);

@@ -455,6 +455,17 @@ namespace umbriel {
     refreshStateRuleEffects();
   }
 
+  Output* View::requestedFullscreenOutput() const {
+    if (m_toplevel == nullptr || !m_toplevel->requested.fullscreen) {
+      return nullptr;
+    }
+    Output* output = m_server->outputFromWlr(m_toplevel->requested.fullscreen_output);
+    if (output == nullptr || wlr_output_layout_get(m_server->outputLayout(), output->wlr()) == nullptr) {
+      return nullptr;
+    }
+    return output;
+  }
+
   void View::handleRequestFullscreen() {
     if (!roleInitialized()) {
       return;
@@ -469,15 +480,32 @@ namespace umbriel {
       reassertRoleState();
       return;
     }
+    if (!m_mapped) {
+      handleCommit(true);
+      return;
+    }
     if (!requested && scheduledFullscreen() && m_xCompositorFullscreen) {
       kLog.debug("request_fullscreen denied for compositor-owned X11 '{}'", appId() != nullptr ? appId() : "?");
       reassertRoleState();
       return;
     }
+    bool movedOutput = false;
+    if (Output* output = requestedFullscreenOutput(); output != nullptr && !m_inScratchpad) {
+      WorkspaceGroup* group = output->workspaceGroup();
+      Workspace* destination = group != nullptr ? group->active() : nullptr;
+      if (destination != nullptr && destination != m_workspace) {
+        const bool activated = scheduledActivated();
+        moveToWorkspace(destination);
+        movedOutput = m_workspace == destination;
+        if (movedOutput && activated) {
+          m_server->focusView(this, FocusReason::Directional);
+        }
+      }
+    }
     const FullscreenRequestDisposition disposition =
         m_deferredUnfullscreen.observeClientRequest(requested, scheduledActivated(), scheduledFullscreen());
 
-    if (disposition == FullscreenRequestDisposition::Acknowledge) {
+    if (disposition == FullscreenRequestDisposition::Acknowledge && !movedOutput) {
       // Wine spams set_fullscreen while already fullscreen. Acknowledge without the visible reparent, scroll snap, and
       // arrange churn that a full setFullscreen() would run. Observing this newer request also clears any parked
       // unfullscreen, so activation cannot apply stale client intent.
