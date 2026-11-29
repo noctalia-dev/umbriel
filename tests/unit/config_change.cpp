@@ -889,6 +889,10 @@ UMBRIEL_TEST(tearingPolicyDoesNotReapplyOutputStateOrInvalidateOverview) {
   changedFloatingMatcher.windowRules[0].matchFloating = true;
   CHECK(ConfigEffects::between(forcedByRule, changedFloatingMatcher).tearingPolicy);
 
+  Config changedFullscreenMatcher = forcedByRule;
+  changedFullscreenMatcher.windowRules[0].matchFullscreen = true;
+  CHECK(ConfigEffects::between(forcedByRule, changedFullscreenMatcher).tearingPolicy);
+
   Config changedMaximizedMatcher = forcedByRule;
   changedMaximizedMatcher.windowRules[0].matchMaximized = true;
   CHECK(ConfigEffects::between(forcedByRule, changedMaximizedMatcher).tearingPolicy);

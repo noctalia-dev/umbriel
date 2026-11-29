@@ -2411,6 +2411,24 @@ UMBRIEL_TEST(windowStateMatchersLoadBooleans) {
   CHECK(!containsDiagnostic(store, "unknown key window_rule.match.is_scratchpad"));
 }
 
+UMBRIEL_TEST(fullscreenMatcherLoadsStrictBoolean) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write("[[window_rule]]\nmatch.is_fullscreen = true\nallow_tearing = true\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().windowRules.size(), size_t{1});
+  CHECK(store.config().windowRules[0].matchFullscreen == true);
+  file.write("[[window_rule]]\nmatch.is_fullscreen = false\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().windowRules.size(), size_t{1});
+  CHECK(store.config().windowRules[0].matchFullscreen == false);
+  file.write("[[window_rule]]\nmatch.is_fullscreen = \"yes\"\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().windowRules.empty());
+  CHECK(!containsDiagnostic(store, "unknown key window_rule.match.is_fullscreen"));
+}
+
 UMBRIEL_TEST(maximizedMatcherLoadsStrictBoolean) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
