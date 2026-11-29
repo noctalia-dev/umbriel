@@ -3076,14 +3076,24 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
 
   // Get a stencil of the window ignoring transparent regions
   bool masked = false;
-  if (fx_options->ignore_alpha > 0.0F && fx_options->tex_options.base.texture) {
+  const bool has_mask = fx_options->mask_texture_count > 0 || fx_options->tex_options.base.texture != NULL;
+  if (fx_options->ignore_alpha > 0.0F && has_mask) {
     masked = stencil_mask_init(pass);
   }
   if (masked) {
-    struct fx_render_texture_options tex_options = fx_options->tex_options;
-    tex_options.discard_transparent = fx_options->ignore_alpha;
-    tex_options.clipped_region = fx_options->clipped_region;
-    fx_render_pass_add_texture(pass, &tex_options);
+    if (fx_options->mask_texture_count > 0) {
+      for (size_t i = 0; i < fx_options->mask_texture_count; i++) {
+        struct fx_render_texture_options mask_options = fx_options->mask_textures[i];
+        mask_options.discard_transparent = fx_options->ignore_alpha;
+        mask_options.clipped_region = fx_options->clipped_region;
+        fx_render_pass_add_texture(pass, &mask_options);
+      }
+    } else {
+      struct fx_render_texture_options mask_options = fx_options->tex_options;
+      mask_options.discard_transparent = fx_options->ignore_alpha;
+      mask_options.clipped_region = fx_options->clipped_region;
+      fx_render_pass_add_texture(pass, &mask_options);
+    }
 
     stencil_mask_close(true);
   }
