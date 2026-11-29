@@ -1056,7 +1056,6 @@ namespace umbriel {
       HeldRelease(const HeldRelease&) = delete;
       HeldRelease& operator=(const HeldRelease&) = delete;
       ~HeldRelease() {
-        workspace.m_incrementalResize = false;
         workspace.m_focusChromeDeferred = false;
         workspace.applyDeferredFocusChrome();
         if (!workspace.m_motion.waiting) {
@@ -1440,13 +1439,15 @@ namespace umbriel {
     // until every client involved has answered, then the motion starts from the held boxes, or lands in one frame
     // without windows_move. A hidden tab's redraw is not seen, and an opener that already answered with a size of its
     // own shows at once, centered in its slot.
+    constexpr int kResizeAnimationThresholdPx = 10;
+    const auto significantResize = [](const wlr_box& from, const wlr_box& to) {
+      return std::max(std::abs(to.width - from.width), std::abs(to.height - from.height)) > kResizeAnimationThresholdPx;
+    };
     const bool wait = animate
-        && !m_incrementalResize
         && (std::ranges::any_of(
                 views,
-                [](const LayoutMotion::ViewEntry& entry) {
-                  return !entry.view->presentationSuppressed()
-                      && (entry.from.width != entry.to.width || entry.from.height != entry.to.height);
+                [&](const LayoutMotion::ViewEntry& entry) {
+                  return !entry.view->presentationSuppressed() && significantResize(entry.from, entry.to);
                 }
             )
             || std::ranges::any_of(members, [](const Member& member) {
@@ -1547,6 +1548,16 @@ namespace umbriel {
       return;
     }
 
+    // An interrupted motion hands its speed to the next one, so repeated actions bend the motion instead of stopping
+    // it and starting again from rest.
+    const double positionSpeed = m_motion.progress.animating()
+        ? carriedProgressSpeed(m_motion.views, views, m_motion.progress.velocity(), false)
+        : 0.0;
+    const double sizeSpeed =
+        m_motion.size.animating() ? carriedProgressSpeed(m_motion.views, views, m_motion.size.velocity(), true) : 0.0;
+    const bool anySignificantResize = std::ranges::any_of(views, [&](const LayoutMotion::ViewEntry& entry) {
+      return significantResize(entry.from, entry.to);
+    });
     if (wait) {
       m_motion.views = std::move(views);
       m_motion.progress.snap(0.0);
@@ -1555,20 +1566,16 @@ namespace umbriel {
       m_motion.sizePhysics = false;
       m_motion.waiting = true;
       m_motion.animateAfterWait = animateMove;
+      m_motion.pendingPositionSpeed = positionSpeed;
+      m_motion.pendingSizeSpeed = sizeSpeed;
       m_motion.waitStartMsec.reset();
     } else {
-      // An interrupted motion hands its speed to the next one, so repeated actions bend the motion instead of stopping
-      // it and starting again from rest.
-      const double positionSpeed = m_motion.progress.animating()
-          ? carriedProgressSpeed(m_motion.views, views, m_motion.progress.velocity(), false)
-          : 0.0;
-      const double sizeSpeed =
-          m_motion.size.animating() ? carriedProgressSpeed(m_motion.views, views, m_motion.size.velocity(), true) : 0.0;
       m_motion.views = std::move(views);
       m_motion.waiting = false;
+      m_motion.pendingPositionSpeed = 0.0;
+      m_motion.pendingSizeSpeed = 0.0;
       startLayoutTimelines(positionSpeed, sizeSpeed);
-      if (m_incrementalResize) {
-        // Incremental keybind steps present 1:1 on client commit like pointer edge-drag instead of stretching.
+      if (!anySignificantResize) {
         m_motion.size.snap(1.0);
         m_motion.sizePhysics = false;
       }
@@ -1576,21 +1583,12 @@ namespace umbriel {
 
     for (size_t i = 0; i < m_motion.views.size(); ++i) {
       const LayoutMotion::ViewEntry& entry = m_motion.views[i];
-      const bool resized = entry.from.width != entry.to.width || entry.from.height != entry.to.height;
+      const bool resized = significantResize(entry.from, entry.to);
       entry.view->beginLayoutMotion(entry.direction);
-      if (m_incrementalResize && resized) {
-        entry.view->setTiledCommittedSizeSettling(true);
-      } else if (resized) {
-        entry.view->setTiledCommittedSizeSettling(false);
-        if (wait && m_motion.animateAfterWait) {
-          entry.view->beginResizeCrossfade();
-        }
+      if (resized && wait && m_motion.animateAfterWait) {
+        entry.view->beginResizeCrossfade();
       }
-      entry.view->presentTiledBox(entry.from);
-      if (wait && resized && m_motion.animateAfterWait) {
-        entry.view->syncAnimationEffects();
-      }
-      // Freeze what a resized member shows, so its client's redraw stays out of sight until the switch.
+      // Snapshot the view as it currently appears before presentTiledBox() resets crop/centers it for the wait.
       if (wait && resized && !std::ranges::contains(m_motion.frozen, entry.view)) {
         if (const CloseSnapshotId id = entry.view->captureHeldSnapshot(); id != kInvalidCloseSnapshot) {
           trackCloseSnapshot(id, entry.view->presentedBox());
@@ -1599,6 +1597,10 @@ namespace umbriel {
           // Hide the live view underneath the held snapshot so semi-transparent windows never double-composite.
           entry.view->setHeldSnapshotMasking(true);
         }
+      }
+      entry.view->presentTiledBox(entry.from);
+      if (wait && resized && m_motion.animateAfterWait) {
+        entry.view->syncAnimationEffects();
       }
       if (raise[i] && entry.view != m_focusedView) {
         entry.view->raiseToTop();
@@ -1650,7 +1652,9 @@ namespace umbriel {
     releaseHeldCloseSnapshots();
     resumeHeldOpeners();
     if (m_motion.animateAfterWait && !m_motion.views.empty()) {
-      startLayoutTimelines(0.0, 0.0);
+      startLayoutTimelines(
+          std::exchange(m_motion.pendingPositionSpeed, 0.0), std::exchange(m_motion.pendingSizeSpeed, 0.0)
+      );
       // The windows_move effect binds to the running timeline, which only exists from here.
       for (const LayoutMotion::ViewEntry& entry : m_motion.views) {
         entry.view->syncAnimationEffects();
@@ -1769,6 +1773,8 @@ namespace umbriel {
 
   void Workspace::endLayoutMotion() {
     m_motion.waiting = false;
+    m_motion.pendingPositionSpeed = 0.0;
+    m_motion.pendingSizeSpeed = 0.0;
     m_motion.waitStartMsec.reset();
     releaseHeldCloseSnapshots();
     resumeHeldOpeners();
@@ -2502,11 +2508,7 @@ namespace umbriel {
     }
     // Clamp here, not in the layouts: ScrollingLayout clamps internally but DwindleLayout does not.
     const auto stepped = stepFraction(m_layout->widthFraction(column), delta, m_layout->maxExtentFraction());
-    if (!stepped || !setFocusedWidth(*stepped)) {
-      return false;
-    }
-    m_incrementalResize = true;
-    return true;
+    return stepped && setFocusedWidth(*stepped);
   }
 
   bool Workspace::modifyFocusedHeight(double delta) {
@@ -2517,11 +2519,7 @@ namespace umbriel {
     }
     // Clamp here, not in the layouts: DwindleLayout does not clamp the overall fraction.
     const auto stepped = stepFraction(m_layout->heightFraction(m_focusedView), delta, 1.0);
-    if (!stepped || !setFocusedHeight(*stepped)) {
-      return false;
-    }
-    m_incrementalResize = true;
-    return true;
+    return stepped && setFocusedHeight(*stepped);
   }
 
   bool Workspace::resizeFocusedEdge(uint32_t edges, double delta) {
@@ -2565,7 +2563,6 @@ namespace umbriel {
     session->applyDelta(horizontal ? travel : 0.0, horizontal ? 0.0 : travel, usable);
     view->setMaximizedState(false);
     reevaluateFocusedColumn();
-    m_incrementalResize = true;
     markArrange();
     return true;
   }

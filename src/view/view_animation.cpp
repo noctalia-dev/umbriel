@@ -400,9 +400,7 @@ namespace umbriel {
     return cursor != nullptr && (cursor->isResizingView(this) || cursor->isResizingWorkspace(m_workspace));
   }
 
-  bool View::presentsCommittedSize() const {
-    return sizeGrabTracksPointer() || m_pointerResizeSettling || m_tiledCommittedSizeSettling;
-  }
+  bool View::presentsCommittedSize() const { return sizeGrabTracksPointer() || m_pointerResizeSettling; }
 
   void View::enterDragPresentation() {
     clearFloatingSizeRequest();
@@ -747,7 +745,6 @@ namespace umbriel {
       return false;
     }
     m_tiledSizeRequest.reset();
-    m_tiledCommittedSizeSettling = false;
     if (m_layoutPresentationHeld) {
       m_layoutPresentationHeld = false;
       resetPresentedSurface();

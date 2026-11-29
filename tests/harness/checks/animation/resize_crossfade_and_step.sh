@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Animated tiled resizes crossfade from the pre-resize frame to the new frame
-# over the first half of windows_resize, while incremental keybind resizes
-# (modify-width) present the client's 1:1 committed buffer without holding or
-# stretching.
+# Animated tiled resizes above the 10px threshold hold without double-compositing
+# semi-transparent surfaces, crossfade from the pre-resize frame to the new frame
+# over a fixed short window without title bar flicker, and apply equally to
+# incremental modify-width steps.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -115,27 +115,34 @@ fi
 "$UMBRIEL" clock-advance 600 > /dev/null
 "$UMBRIEL" settle
 
-# 2. Incremental keybind resize (window-modify-primary-extent -0.1 -> ~896px) does not hold
-# or stretch: before the client redraws, the window is cropped 1:1 to the new slot
-# (not held at 1024px), and once the client commits it lands immediately at 1:1.
+# 2. Incremental keybind resize above the 10px threshold (window-modify-primary-extent -0.1 -> ~896px)
+# also holds and animates smoothly from the current size instead of snapping immediately.
 "$UMBRIEL" msg window-modify-primary-extent -0.1 > /dev/null
 await_lines "$LOG" 'resize-pending 896x688' 1 0.025
 "$UMBRIEL" clock-advance 10 > /dev/null
-grim "$SHOTS/step-before-commit.png"
-read -r _ _ step_w _ <<< "$("$UMBRIEL_PIXEL_PROBE" "$SHOTS/step-before-commit.png" bbox 'b > 0.35 && r < 0.08 && g < 0.08')"
-if (( step_w > 900 )); then
-  echo "incremental modify-width held or stretched at old width ($step_w) instead of stepping to 896"
+grim "$SHOTS/step-held.png"
+read -r _ _ held_w _ <<< "$("$UMBRIEL_PIXEL_PROBE" "$SHOTS/step-held.png" bbox 'b > 0.35 && r < 0.08 && g < 0.08')"
+if (( held_w < 1020 )); then
+  echo "expected incremental modify-width above 10px to hold at 1024px before commit, got $held_w"
   exit 1
 fi
 
 echo r >&"$control_fd"
 await_lines "$LOG" 'resized 896x688' 1 0.025
-"$UMBRIEL" clock-advance 10 > /dev/null
-grim "$SHOTS/step-after-commit.png"
-read -r _ _ settled_w _ <<< "$("$UMBRIEL_PIXEL_PROBE" "$SHOTS/step-after-commit.png" bbox 'b > 0.35 && r < 0.08 && g < 0.08')"
-if (( settled_w < 894 || settled_w > 898 )); then
-  echo "incremental modify-width did not settle 1:1 at 896, got $settled_w"
+"$UMBRIEL" clock-advance 300 > /dev/null
+grim "$SHOTS/step-mid.png"
+read -r _ _ mid_w _ <<< "$("$UMBRIEL_PIXEL_PROBE" "$SHOTS/step-mid.png" bbox 'b > 0.35 && r < 0.08 && g < 0.08')"
+if (( mid_w < 940 || mid_w > 980 )); then
+  echo "expected incremental modify-width to animate through ~960px at 50%, got $mid_w"
   exit 1
 fi
 
-echo "preset resizes crossfade quickly without title bar flicker and incremental modify-width steps 1:1"
+"$UMBRIEL" clock-advance 400 > /dev/null
+grim "$SHOTS/step-after-commit.png"
+read -r _ _ settled_w _ <<< "$("$UMBRIEL_PIXEL_PROBE" "$SHOTS/step-after-commit.png" bbox 'b > 0.35 && r < 0.08 && g < 0.08')"
+if (( settled_w < 894 || settled_w > 898 )); then
+  echo "incremental modify-width did not settle at 896, got $settled_w"
+  exit 1
+fi
+
+echo "resizes above 10px crossfade cleanly without double-compositing or title bar flicker"

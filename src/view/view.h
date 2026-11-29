@@ -356,8 +356,6 @@ namespace umbriel {
     // Hide live rendering during a layout redraw hold while a held snapshot covers this view, preventing
     // semi-transparent surfaces from double-compositing. Keeps the frame node enabled so frame callbacks still flow.
     void setHeldSnapshotMasking(bool masked);
-    // Present this view at its 1:1 committed buffer size until the pending tiled configure settles.
-    void setTiledCommittedSizeSettling(bool settling) { m_tiledCommittedSizeSettling = settling; }
     // Finish at the workspace target without falling back to an older committed client buffer. If the configure that
     // supplies the target buffer is still outstanding, compositor presentation remains authoritative until it lands.
     void completeLayoutMotion(const wlr_box& target);
@@ -1002,7 +1000,6 @@ namespace umbriel {
     bool m_deferXwaylandConfigure = false;
     bool m_xwaylandResizeConfigurePending = false;
     bool m_pointerResizeSettling = false;
-    bool m_tiledCommittedSizeSettling = false;
     // applyPresentedCrop programmed the buffer; the surface clip alone no longer describes it.
     bool m_presentedCropActive = false;
     std::optional<std::string> m_xdgTag;

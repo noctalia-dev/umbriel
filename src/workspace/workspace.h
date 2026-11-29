@@ -383,7 +383,6 @@ namespace umbriel {
     bool m_inSwitchTransition = false;
     bool m_arrangePending = false;
     bool m_arrangeAnimate = true;
-    bool m_incrementalResize = false;
     std::vector<CloseSnapshotId> m_heldCloseSnapshots;
     // See deferFocusChrome; cleared by the arrange that ends it.
     bool m_focusChromeDeferred = false;
@@ -431,8 +430,9 @@ namespace umbriel {
       // and windows_resize from the held boxes once the hold ends, instead of switching in one frame.
       bool waiting = false;
       bool animateAfterWait = false;
+      double pendingPositionSpeed = 0.0;
+      double pendingSizeSpeed = 0.0;
       std::optional<double> waitStartMsec;
-      // Openers kept hidden, and members whose frame is frozen, until the held motion switches.
       struct Opener {
         View* view = nullptr;
         wlr_box box{};
