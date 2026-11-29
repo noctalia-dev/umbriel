@@ -81,11 +81,31 @@ UMBRIEL_TEST(aClientPreferenceRequestLeavesNoPendingSize) {
   CHECK(floating.retireSizeRequestIfSettled(5));
 }
 
-UMBRIEL_TEST(clearSizeRequestDropsThePendingSize) {
+UMBRIEL_TEST(clearSizeRequestDropsThePendingSizeAndReleasedAnchor) {
   FloatingGeometry floating;
+  floating.beginResize({10, 20, 300, 200}, WLR_EDGE_LEFT);
+  floating.recordSizeRequest(300, 200, 5);
+  floating.endResize();
+  floating.clearSizeRequest();
+  CHECK(!floating.pendingSize().has_value());
+  CHECK(!floating.anchor().has_value());
+  CHECK_EQ(static_cast<int>(floating.edges()), 0);
+  CHECK(floating.retireSizeRequestIfSettled(0));
+}
+
+UMBRIEL_TEST(clearSizeRequestPreservesAnActiveResizeAnchor) {
+  FloatingGeometry floating;
+  floating.beginResize({10, 20, 300, 200}, WLR_EDGE_LEFT);
   floating.recordSizeRequest(300, 200, 5);
   floating.clearSizeRequest();
   CHECK(!floating.pendingSize().has_value());
+  CHECK(floating.anchor().has_value());
+  CHECK_EQ(static_cast<int>(floating.edges()), static_cast<int>(WLR_EDGE_LEFT));
+  floating.recordSizeRequest(400, 200, 6);
+  CHECK(floating.retireSizeRequestIfSettled(6));
+  CHECK(floating.anchor().has_value());
+  floating.endResize();
+  CHECK(!floating.anchor().has_value());
 }
 
 UMBRIEL_TEST(settlingARequestDropsTheAnchorWhenNotResizing) {

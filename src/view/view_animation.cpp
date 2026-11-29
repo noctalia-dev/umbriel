@@ -399,6 +399,7 @@ namespace umbriel {
   bool View::presentsCommittedSize() const { return sizeGrabTracksPointer() || m_pointerResizeSettling; }
 
   void View::enterDragPresentation() {
+    clearFloatingSizeRequest();
     cancelPositionAnimation();
     m_dragOpacity = config().appearance.dragOpacity;
     // The insert hint sits below the dragged window, out of reach of the cached background blur.

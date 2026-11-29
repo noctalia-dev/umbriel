@@ -266,6 +266,9 @@ namespace umbriel {
     void clearSizeRequest() {
       m_sizeRequestSerial.reset();
       m_pendingSize.reset();
+      if (!m_resizeActive) {
+        clearAnchor();
+      }
     }
     // True once the client has committed the requested configure (or there was none outstanding). Retires the request
     // and, unless a resize is still in progress, the anchor with it.

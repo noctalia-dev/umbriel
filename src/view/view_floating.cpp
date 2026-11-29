@@ -97,6 +97,7 @@ namespace umbriel {
   }
 
   FloatingPoint View::settleFloatingDrop(int x, int y) {
+    clearFloatingSizeRequest();
     const wlr_box usable = floatingUsableArea();
     const FloatingPoint settled = grabbableOrigin({x, y}, usable);
     if (settled.x != x || settled.y != y) {
@@ -194,6 +195,7 @@ namespace umbriel {
     }
     FloatingPoint origin = centeredOrigin(usable, geo.width, geo.height + titleBarHeight());
     origin.y += titleBarHeight();
+    clearFloatingSizeRequest();
     clearRegionState();
     animateTo(origin.x, origin.y);
     m_floating.rememberPositionFraction(origin, usable);
@@ -211,6 +213,7 @@ namespace umbriel {
     if (!floatingPosition) {
       return false;
     }
+    clearFloatingSizeRequest();
     clearRegionState();
     animateTo(floatingPosition->x, floatingPosition->y);
     m_floating.rememberPositionFraction(*floatingPosition, usable);
@@ -228,6 +231,7 @@ namespace umbriel {
     }
     FloatingPoint origin = {.x = layoutTargetX() + deltaX, .y = layoutTargetY() + deltaY};
     origin = clampFloatingOrigin(origin, geo, usable);
+    clearFloatingSizeRequest();
     clearRegionState();
     animateTo(origin.x, origin.y);
     m_floating.rememberPositionFraction(origin, usable);
@@ -265,6 +269,7 @@ namespace umbriel {
     if (origin.x == current.x && origin.y == current.y) {
       return false;
     }
+    clearFloatingSizeRequest();
     clearRegionState();
     animateTo(origin.x, origin.y);
     m_floating.rememberPositionFraction(origin, usable);
