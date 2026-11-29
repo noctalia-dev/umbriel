@@ -694,6 +694,15 @@ namespace umbriel {
         && wlr_box_contains_point(&m_presentedBox, cursor->wlr()->x, cursor->wlr()->y);
     const double closePointerX = cursor != nullptr ? cursor->wlr()->x : 0.0;
     const double closePointerY = cursor != nullptr ? cursor->wlr()->y : 0.0;
+    // A pinned window stacks above a modal scratchpad and focusing it leaves the pad up. Closing it hands focus back
+    // to the pad, not to the workspace behind it, which would dismiss the pad.
+    ScratchpadManager* closingPad = m_server->scratchpadManager();
+    Output* closingOutput = currentOutput();
+    const bool focusBackToPad = m_pinned
+        && closingPad != nullptr
+        && !closingPad->contains(this)
+        && closingPad->modalOn(closingOutput)
+        && View::fromSurface(seat->keyboard_state.focused_surface) == this;
 
     setUrgent(false);
     m_floatingMaximized = false;
@@ -730,6 +739,8 @@ namespace umbriel {
     if (m_workspace != nullptr) {
       m_workspace->forgetShowDesktopFocus(this);
     }
+    // A pad that cannot take the keyboard leaves it to the replacement below, as without the pad.
+    const bool padTookFocus = focusBackToPad && closingPad->focusOn(closingOutput);
     // Choose the layout neighbor while this view still belongs to the layout. Waiting for destroy loses that position.
     // It remains the fallback when the pointer did not belong to the closing tile or no survivor takes its place.
     if (m_workspace != nullptr && m_workspace->focusedView() == this) {
@@ -740,7 +751,7 @@ namespace umbriel {
         if (m_tiled) {
           m_workspace->deferFocusChrome();
         }
-        if (m_workspace->active() && !m_server->sessionLocked()) {
+        if (m_workspace->active() && !m_server->sessionLocked() && !padTookFocus) {
           m_server->focusView(replacement, FocusReason::Directional);
         } else {
           m_workspace->setFocusedView(replacement);
