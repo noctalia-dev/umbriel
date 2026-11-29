@@ -1522,7 +1522,7 @@ namespace umbriel {
               {rect,
                {rect->color[0], rect->color[1], rect->color[2], rect->color[3]},
                {node->x, node->y, rect->width, rect->height},
-               rect->corners.top_left}
+               {rect->corners.top_left, rect->corners.top_right, rect->corners.bottom_right, rect->corners.bottom_left}}
           );
         } else if (node->type == WLR_SCENE_NODE_BLUR) {
           auto* blur = wlr_scene_blur_from_node(node);
@@ -1623,9 +1623,10 @@ namespace umbriel {
             rect.node, std::max(1, static_cast<int>(std::lround(rect.box.width * scaleX))),
             std::max(1, static_cast<int>(std::lround(rect.box.height * scaleY)))
         );
-        const int r = static_cast<int>(std::lround(rect.radius * std::min(scaleX, scaleY)));
-        const bool background = rect.box.y == -m_topExtension && rect.box.width == m_captured.width;
-        wlr_scene_rect_set_corner_radii(rect.node, background ? corner_radii_new(r, r, 0, 0) : corner_radii_all(r));
+        const auto radius = [&](size_t corner) {
+          return static_cast<int>(std::lround(rect.radii[corner] * std::min(scaleX, scaleY)));
+        };
+        wlr_scene_rect_set_corner_radii(rect.node, corner_radii_new(radius(0), radius(1), radius(2), radius(3)));
       }
       for (const Blur& blur : m_blurs) {
         wlr_scene_node_set_position(

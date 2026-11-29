@@ -57,7 +57,7 @@ enabled = true
 curve = "spring:1,900"
 
 [animation.dim_unfocused]
-enabled = false
+enabled = true
 dim = 0.0
 
 [animation.layers]
@@ -88,7 +88,7 @@ Each event other than `windows_drag` also accepts `enabled`, `duration_ms`, and 
 | `[animation.scratchpad]`      | `dim`, `blur`                                                       | Scratchpad show and hide, and its backdrop                 |
 | `[animation.dialogs]`         | `dim`, and no `effect`                                              | Shade over a window while a modal dialog is attached to it |
 | `[animation.border]`          | none                                                                | Focus-border color                                         |
-| `[animation.dim_unfocused]`   | `dim`                                                               | Unfocused-window opacity                                   |
+| `[animation.dim_unfocused]`   | `dim`                                                               | Unfocused window dimming                                   |
 | `[animation.layers]`          | none                                                                | Layer-shell map and unmap                                  |
 | `[animation.windows_drag]`    | `physics` (default `false`) plus the drag-physics tuning keys below | Drag physics                                               |
 
@@ -110,7 +110,7 @@ Dialogs `dim` works the same way: it is the opacity, 0.0 to 1.0 and `0.3` by def
 
 `[animation.windows_opacity]` fades between the opacity and window and title-bar blur defined by window rules when focus changes. It is enabled by default and uses the same default timing as `[animation.border]`: `curve = "spring:1,900"`, with a 250 ms fallback for duration-based curves. Explicit top-level `[animation] duration_ms` and `curve` values supply defaults just as they do for the other event tables. Each table can override them independently.
 
-Use `enabled = false` for immediate focus changes. With a non-spring curve, `duration_ms` sets the fade length. A spring derives its own duration. Refocusing during a fade starts from the current appearance. Border colors keep using `[animation.border]`; disabling that table does not disable opacity or blur fades. `[animation.dim_unfocused]` adds its own opacity multiplier independently of window rules.
+Use `enabled = false` for immediate focus changes. With a non-spring curve, `duration_ms` sets the fade length. A spring derives its own duration. Refocusing during a fade starts from the current appearance. Border colors keep using `[animation.border]`; disabling that table does not disable opacity or blur fades. `[animation.dim_unfocused]` darkens unfocused windows independently of window rules; see [Unfocused dimming](#unfocused-dimming).
 
 ```toml
 [animation.windows_opacity]
@@ -118,6 +118,15 @@ enabled = true
 duration_ms = 200
 curve = "easeinoutcubic"
 ```
+
+## Unfocused dimming
+
+```toml
+[animation.dim_unfocused]
+dim = 0.3
+```
+
+`[animation.dim_unfocused]` `dim`, 0.0 to 1.0 (`0.0` by default), is the opacity of a black shade over each unfocused window, like the shade dialogs `dim` draws. The window gets darker without turning transparent, so nothing behind it shows through and backdrop blur does not turn on. Borders, the title bar, popups, and an attached dialog stay undimmed, and overview cards show windows without the shade. The shade fades when focus changes. `enabled = false` turns it off, and with animation disabled it applies without a fade. For translucent unfocused windows, set window-rule `opacity` with `match.is_focused = false` instead (see [Fade unfocused windows](window-rules-appearance.md#fade-unfocused-windows)).
 
 ## Curves
 
