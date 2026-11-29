@@ -41,6 +41,8 @@ namespace umbriel {
         return "gesture";
       case FocusReason::Startup:
         return "startup";
+      case FocusReason::Refocus:
+        return "refocus";
       case FocusReason::XdgActivation:
         return "xdg-activation";
       case FocusReason::ForeignActivation:
@@ -171,6 +173,7 @@ namespace umbriel {
     case FocusReason::PointerHover:
     case FocusReason::DragDrop:
     case FocusReason::Startup:
+    case FocusReason::Refocus:
     case FocusReason::XdgActivation:
     case FocusReason::ForeignActivation:
       workspace->activateFocusedColumn();
@@ -362,7 +365,7 @@ namespace umbriel {
       return;
     }
     m_deferredView = from->placementRoot();
-    m_deferredReason = FocusReason::Startup;
+    m_deferredReason = FocusReason::Refocus;
   }
 
   View* FocusManager::takeDeferredView() {
@@ -442,7 +445,7 @@ namespace umbriel {
           && focused->onActiveWorkspace()
           && !focused->minimized()
           && focused->inputDelegate()->acceptsKeyboardFocus()) {
-        focusView(focused);
+        focusView(focused, FocusReason::Refocus);
         return true;
       }
       for (const auto& entry : m_server.registry().placementRoots()) {

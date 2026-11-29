@@ -27,6 +27,7 @@ namespace umbriel {
   // scroll before it declines to focus at all.
   enum class FocusReason : uint8_t {
     Directional,  // window-focus-* keybinds, focus-adjacent after close
+    Directional,  // window-focus-* keybinds, focus-adjacent after tiled close
     PointerPress, // plain click-to-focus
     PointerHover, // follows_mouse enter
     PointerScene, // follows_mouse = "always": a scene change left another window under a stationary pointer
@@ -34,6 +35,8 @@ namespace umbriel {
     DragDrop,     // tile/float drag finished
     Gesture,      // touchpad pan finished: the gesture already placed the strip
     Startup,      // map, setFloating, refocus fallback
+    Startup,      // map, setFloating
+    Refocus,      // workspace/output switch, layer unfocus, floating refocus after closing
     XdgActivation,
     ForeignActivation,
   };
