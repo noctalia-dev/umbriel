@@ -584,9 +584,11 @@ namespace umbriel {
       if (!animates) {
         setFadeAlpha(1.0F);
         m_fade.snap(1.0);
-      } else if (tiledMember) {
+      } else if (tiledMember && (m_workspace->arrangePending() || tiledOpeningDeferred())) {
         // The admitting arrange places a tiled member and starts its windows_in in the final slot, alongside any
-        // windows_move reflow that makes room for it. An overview card follows that same reveal.
+        // windows_move reflow that makes room for it. An overview card follows that same reveal. When no arrange is
+        // pending, an arrange already ran during this map (a placement rule cancelled a startup fullscreen request)
+        // and placed the view; hiding it now would wait for that arrange again.
         deferTiledOpening();
       } else {
         setFadeAlpha(0.0F);

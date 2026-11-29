@@ -28,6 +28,8 @@
 // FOLLOW_CONFIGURES maps at its own size, then redraws at every later configured size, as a real client would; by
 // default the window keeps its own size.
 // FULLSCREEN_ON_STDIN makes `f` request fullscreen and `u` request windowed state.
+// REQUEST_FULLSCREEN_BEFORE_MAP requests fullscreen before the first buffered commit rather than after the mapping
+// commit like REQUEST_FULLSCREEN, the way an application that opens fullscreen (satty --fullscreen) does.
 // REPAINT_ON_STDIN makes R/G/B request a frame callback, then commit a fresh red/green/blue buffer.
 // FILL_COLOR=<ARGB> paints the buffer that colour (default 0xFF5577AA), so screenshots can tell windows apart.
 // OPAQUE_BUFFER uses XRGB so the compositor can cull completely covered clients.
@@ -151,6 +153,7 @@ namespace {
     bool pendingResizeAcked = false;
     std::optional<uint32_t> pendingResizeSerial;
     bool requestFullscreen = false;
+    bool requestFullscreenBeforeMap = false;
     bool fullscreenRequested = false;
     bool requestHdr = false;
     bool requestWindowsScrgb = false;
@@ -522,6 +525,10 @@ namespace {
       // The parent's map commit is queued ahead of this one in the same flush, so the compositor has it mapped by the
       // time it reads this request.
       xdg_toplevel_set_parent(state.toplevel, state.parentOnFirstConfigure);
+    }
+    if (state.requestFullscreenBeforeMap && !state.fullscreenRequested) {
+      xdg_toplevel_set_fullscreen(state.toplevel, nullptr);
+      state.fullscreenRequested = true;
     }
     state.mapped = true;
     wl_surface_attach(state.surface, state.buffer.resource, 0, 0);
@@ -914,6 +921,7 @@ int main(int argc, char** argv) {
     state.resizeStep = (*parsed)[0];
   }
   state.requestFullscreen = std::getenv("REQUEST_FULLSCREEN") != nullptr;
+  state.requestFullscreenBeforeMap = std::getenv("REQUEST_FULLSCREEN_BEFORE_MAP") != nullptr;
   state.requestHdr = std::getenv("COLOR_HDR") != nullptr;
   state.requestWindowsScrgb = std::getenv("COLOR_WINDOWS_SCRGB") != nullptr;
   state.requestWindowsBt2100 = std::getenv("COLOR_WINDOWS_BT2100") != nullptr;
