@@ -459,7 +459,9 @@ namespace umbriel {
         m_pendingFloatingWidthPx.reset();
         m_pendingFloatingWidth.reset();
       } else if (m_pendingFloatingWidth && usable.width > 0) {
-        width = clampWidth(floatingFractionSize(*m_pendingFloatingWidth, usable.width), hints);
+        width = clampWidth(
+            floatingFractionSize(*m_pendingFloatingWidth, usable.width, 2 * m_decoration.totalBorderWidth()), hints
+        );
         m_pendingFloatingWidth.reset();
       }
       if (m_pendingFloatingHeightPx) {
@@ -467,7 +469,12 @@ namespace umbriel {
         m_pendingFloatingHeightPx.reset();
         m_pendingFloatingHeight.reset();
       } else if (m_pendingFloatingHeight && usable.height > 0) {
-        height = clampHeight(floatingFractionSize(*m_pendingFloatingHeight, usable.height), hints);
+        height = clampHeight(
+            floatingFractionSize(
+                *m_pendingFloatingHeight, usable.height, 2 * m_decoration.totalBorderWidth() + titleBarHeight()
+            ),
+            hints
+        );
         m_pendingFloatingHeight.reset();
       }
       if (width > 0 && height > 0 && (scheduledSize().width != width || scheduledSize().height != height)) {

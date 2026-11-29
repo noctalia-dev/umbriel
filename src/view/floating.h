@@ -212,12 +212,13 @@ namespace umbriel {
   // not disagree by a pixel on an odd axis. A degenerate axis yields 0, which
   // callers pass through unclamped so xdg-shell keeps the client's own
   // preference for that axis.
-  constexpr int floatingFractionSize(double fraction, int usable) {
+  // Reserved frame chrome caps content at the usable limit without changing smaller fractions.
+  constexpr int floatingFractionSize(double fraction, int usable, int reserved = 0) {
     if (usable <= 0) {
       return 0;
     }
     const int pixels = static_cast<int>(std::lround(fraction * static_cast<double>(usable)));
-    return pixels < 1 ? 1 : (pixels > usable ? usable : pixels);
+    return std::clamp(pixels, 1, std::max(1, usable - reserved));
   }
 
   // `size` as a fraction of a usable-axis length. The caller guarantees usable > 0.

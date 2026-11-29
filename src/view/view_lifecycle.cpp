@@ -38,22 +38,6 @@ namespace umbriel {
     // Distance the built-in windows_in "slide" style starts an opener below its resting position.
     constexpr int kOpenSlidePx = 60;
 
-    std::array<int, 2> floatingRuleSize(const ResolvedWindowRule& rule, const SizeHints& hints, const wlr_box& usable) {
-      int width = 0;
-      int height = 0;
-      if (rule.defaultFloatingWidthPx) {
-        width = clampWidth(*rule.defaultFloatingWidthPx, hints);
-      } else if (rule.defaultFloatingWidth && usable.width > 0) {
-        width = clampWidth(floatingFractionSize(*rule.defaultFloatingWidth, usable.width), hints);
-      }
-      if (rule.defaultFloatingHeightPx) {
-        height = clampHeight(*rule.defaultFloatingHeightPx, hints);
-      } else if (rule.defaultFloatingHeight && usable.height > 0) {
-        height = clampHeight(floatingFractionSize(*rule.defaultFloatingHeight, usable.height), hints);
-      }
-      return {width, height};
-    }
-
     constexpr int contentTypePriority(ContentType type) {
       switch (type) {
       case ContentType::Game:
@@ -472,7 +456,7 @@ namespace umbriel {
     if (placed && !m_tiled && !scheduledFullscreen() && !scheduledMaximized()) {
       // The title can select a different rule after the opening configure but before the first buffer maps.
       // Preserve the client's committed size on axes whose rule dimensions were already configured.
-      const auto size = floatingRuleSize(rule, sizeHints(), floatingUsableArea());
+      const auto size = floatingRuleSize(rule, floatingUsableArea());
       const bool resizeWidth = size[0] > 0 && size[0] != openingFloatingRuleSize[0];
       const bool resizeHeight = size[1] > 0 && size[1] != openingFloatingRuleSize[1];
       if (resizeWidth || resizeHeight) {
@@ -1190,7 +1174,7 @@ namespace umbriel {
           setMaximizedState(true);
         } else {
           const wlr_box usable = openingUsableArea(targetOutput);
-          m_openingFloatingRuleSize = floatingRuleSize(rule, sizeHints(), usable);
+          m_openingFloatingRuleSize = floatingRuleSize(rule, usable);
           requestFloatingSize(m_openingFloatingRuleSize[0], m_openingFloatingRuleSize[1]);
         }
 

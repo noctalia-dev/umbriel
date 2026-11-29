@@ -25,6 +25,28 @@ extern "C" {
 #include "xwayland/xwayland.h"
 
 namespace umbriel {
+  std::array<int, 2> View::floatingRuleSize(const ResolvedWindowRule& rule, const wlr_box& usable) const {
+    const SizeHints hints = sizeHints();
+    const int border = rule.borderWidth.value_or(config().appearance.borderWidth)
+        + rule.outerBorderWidth.value_or(config().appearance.outerBorderWidth);
+    const int bar = wantsTitleBar(rule.titleBar.value_or(config().appearance.titleBar.mode))
+        ? config().appearance.titleBar.height
+        : 0;
+    int width = 0;
+    int height = 0;
+    if (rule.defaultFloatingWidthPx) {
+      width = clampWidth(*rule.defaultFloatingWidthPx, hints);
+    } else if (rule.defaultFloatingWidth && usable.width > 0) {
+      width = clampWidth(floatingFractionSize(*rule.defaultFloatingWidth, usable.width, 2 * border), hints);
+    }
+    if (rule.defaultFloatingHeightPx) {
+      height = clampHeight(*rule.defaultFloatingHeightPx, hints);
+    } else if (rule.defaultFloatingHeight && usable.height > 0) {
+      height = clampHeight(floatingFractionSize(*rule.defaultFloatingHeight, usable.height, 2 * border + bar), hints);
+    }
+    return {width, height};
+  }
+
   wlr_box View::floatingUsableArea() const {
     if (m_workspace != nullptr && m_workspace->group() != nullptr && m_workspace->group()->output() != nullptr) {
       return m_workspace->group()->output()->usableArea();

@@ -825,6 +825,7 @@ namespace umbriel {
     // Where `origin` has to move to satisfy the clamp, or nullopt if it already does. `resize` selects
     // clampFloatingOriginForResize over clampFloatingOrigin.
     std::optional<FloatingPoint> floatingClampTarget(FloatingPoint origin, int width, int height, bool resize);
+    std::array<int, 2> floatingRuleSize(const ResolvedWindowRule& rule, const wlr_box& usable) const;
     std::optional<FloatingPoint> getFloatingPosition(
         const wlr_box usable, const std::optional<WindowPosition>& position = std::nullopt,
         const std::optional<std::array<int, 2>> size = std::nullopt

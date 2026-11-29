@@ -568,26 +568,17 @@ namespace umbriel {
 
     if (!inScratchpad && !floatingGeometryAppliedOnTransition && (floatingWidthChanged || floatingHeightChanged)) {
       if (!m_tiled) {
-        const wlr_box usable = floatingUsableArea();
-        const SizeHints hints = sizeHints();
+        const auto size = floatingRuleSize(rule, floatingUsableArea());
         auto [width, height] = floatingSize();
-        if (floatingWidthChanged) {
-          if (rule.defaultFloatingWidthPx) {
-            width = clampWidth(*rule.defaultFloatingWidthPx, hints);
-          } else if (rule.defaultFloatingWidth && usable.width > 0) {
-            width = clampWidth(floatingFractionSize(*rule.defaultFloatingWidth, usable.width), hints);
-          }
+        if (floatingWidthChanged && size[0] > 0) {
+          width = size[0];
         }
-        if (floatingHeightChanged) {
-          if (rule.defaultFloatingHeightPx) {
-            height = clampHeight(*rule.defaultFloatingHeightPx, hints);
-          } else if (rule.defaultFloatingHeight && usable.height > 0) {
-            height = clampHeight(floatingFractionSize(*rule.defaultFloatingHeight, usable.height), hints);
-          }
+        if (floatingHeightChanged && size[1] > 0) {
+          height = size[1];
         }
         if (width > 0 && height > 0) {
           requestFloatingSize(width, height);
-          placeInUsableArea();
+          placeInUsableArea(std::nullopt, std::array{width, height});
         }
       } else {
         if (floatingWidthChanged) {

@@ -456,6 +456,21 @@ UMBRIEL_TEST(fractionPixelsStayWithinTheAxis) {
   CHECK_EQ(floatingFractionSize(1.5, 800), 800);
 }
 
+UMBRIEL_TEST(fractionSizesLeaveRoomForFrameChromeAtTheUsableLimit) {
+  CHECK_EQ(floatingFractionSize(1.0, 1280, 10), 1270);
+  CHECK_EQ(floatingFractionSize(1.0, 720, 38), 682);
+  CHECK_EQ(floatingFractionSize(0.99, 720, 38), 682);
+  CHECK_EQ(floatingFractionSize(0.5, 1280, 10), 640);
+  CHECK_EQ(floatingFractionSize(0.5, 720, 38), 360);
+  CHECK_EQ(floatingFractionSize(1.0, 624, 38), 586);
+}
+
+UMBRIEL_TEST(reservedChromeKeepsDegenerateFractionChoicesValid) {
+  CHECK_EQ(floatingFractionSize(1.0, 0, 38), 0);
+  CHECK_EQ(floatingFractionSize(1.0, -1, 38), 0);
+  CHECK_EQ(floatingFractionSize(1.0, 20, 38), 1);
+}
+
 UMBRIEL_TEST(aSizeReadsBackAsTheFractionItCameFrom) {
   CHECK(floatingSizeFraction(960, 1920) == 0.5);
   CHECK(floatingSizeFraction(192, 1920) == 0.1);
