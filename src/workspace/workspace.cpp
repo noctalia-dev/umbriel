@@ -1207,7 +1207,8 @@ namespace umbriel {
       }
 
       if (view->layoutFullscreen()) {
-        if (m_layout->columnOf(view) < 0) {
+        // A tiled transfer can be between layouts; its next arrange still owns the position.
+        if (!view->tiled() && m_layout->columnOf(view) < 0) {
           view->applyFullscreenLayout();
           view->setNodeEnabled(normallyVisible);
           return;
