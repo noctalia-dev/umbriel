@@ -86,7 +86,7 @@ namespace umbriel {
           return false;
         }
       }
-      return before.windowsDrag == after.windowsDrag;
+      return before.windowsDrag == after.windowsDrag && before.windowsResize.enabled == after.windowsResize.enabled;
     }
 
     bool selectsEffect(const std::vector<WindowRule>& rules) {

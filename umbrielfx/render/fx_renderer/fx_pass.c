@@ -1398,8 +1398,10 @@ static void effect_composite(
       }
     }
   }
+  const bool write_history =
+      update_history && !(parameters->freeze_history && output_history != NULL && output_history->valid);
   if (output_history != NULL
-      && update_history
+      && write_history
       && !output_history->allocation_failed
       && box->width > 0
       && box->height > 0

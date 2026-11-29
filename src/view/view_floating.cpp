@@ -523,7 +523,7 @@ namespace umbriel {
   }
 
   bool View::resizeFloatingFractions(
-      const std::optional<double>& widthFraction, const std::optional<double>& heightFraction
+      const std::optional<double>& widthFraction, const std::optional<double>& heightFraction, bool animate
   ) {
     if (!m_mapped || m_tiled || currentFullscreen() || scheduledFullscreen()) {
       return false;
@@ -544,7 +544,12 @@ namespace umbriel {
     clearRegionState();
     dropMaximizedForResize();
     requestFloatingSize(width, height);
-    beginResizeAnimation(width, height);
+    if (animate) {
+      beginResizeAnimation(width, height);
+    } else {
+      cancelSizeAnimation();
+      m_pointerResizeSettling = m_floatingSizeConfigure.has_value();
+    }
     clampFloatingPositionForSize(width, height);
     return true;
   }

@@ -351,6 +351,13 @@ namespace umbriel {
     bool tiledOpeningDeferred() const { return m_tiledOpeningDeferred; }
     // windows_move owns this established view's box until endLayoutMotion. `direction` feeds its custom shader.
     void beginLayoutMotion(float direction);
+    // Arm the resize crossfade transition while the pre-resize frame is still on screen.
+    void beginResizeCrossfade();
+    // Hide live rendering during a layout redraw hold while a held snapshot covers this view, preventing
+    // semi-transparent surfaces from double-compositing. Keeps the frame node enabled so frame callbacks still flow.
+    void setHeldSnapshotMasking(bool masked);
+    // Present this view at its 1:1 committed buffer size until the pending tiled configure settles.
+    void setTiledCommittedSizeSettling(bool settling) { m_tiledCommittedSizeSettling = settling; }
     // Finish at the workspace target without falling back to an older committed client buffer. If the configure that
     // supplies the target buffer is still outstanding, compositor presentation remains authoritative until it lands.
     void completeLayoutMotion(const wlr_box& target);
@@ -395,8 +402,9 @@ namespace umbriel {
     std::optional<double> floatingFraction(bool width) const;
     // Resize a floating view by usable-area fractions. An omitted axis keeps
     // its current pending or committed size.
-    bool
-    resizeFloatingFractions(const std::optional<double>& widthFraction, const std::optional<double>& heightFraction);
+    bool resizeFloatingFractions(
+        const std::optional<double>& widthFraction, const std::optional<double>& heightFraction, bool animate = true
+    );
     // Edge-anchored floating resize: `edges` names the moving edge and the
     // opposite one stays put, so a positive `delta` (a fraction of the usable
     // extent on that axis) grows the window until the usable extent or the
@@ -993,6 +1001,7 @@ namespace umbriel {
     bool m_deferXwaylandConfigure = false;
     bool m_xwaylandResizeConfigurePending = false;
     bool m_pointerResizeSettling = false;
+    bool m_tiledCommittedSizeSettling = false;
     // applyPresentedCrop programmed the buffer; the surface clip alone no longer describes it.
     bool m_presentedCropActive = false;
     std::optional<std::string> m_xdgTag;
@@ -1033,9 +1042,12 @@ namespace umbriel {
     double m_dragGrabX = 0;
     double m_dragGrabY = 0;
     wlr_box m_dragBounds{};
-    bool m_dragSlotBound = false; // the content tree carries the drag slot
+    bool m_dragSlotBound = false;            // the content tree carries the drag slot
+    bool m_resizeCrossfadeSlotBound = false; // the surface tree carries FX_SLOT_WINDOWS_RESIZE
+    bool m_heldSnapshotMasked = false;       // live content/chrome hidden while a held snapshot covers this view
+    uint64_t m_resizeCrossfadeTransitionId = 0;
+    std::optional<double> m_resizeCrossfadeStartMsec;
     wlr_box m_presentedBox{};
-    // Last committed content size considered for the windows event stream.
     ClientSize m_ipcContentSize;
     // Last unscaled box supplied by the workspace. A tiled popin or zoom presents an inset inside this logical box,
     // so a later layout change must animate from the logical box rather than scaling the inset a second time.
