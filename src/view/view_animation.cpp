@@ -1417,7 +1417,9 @@ namespace umbriel {
     const bool committedSize = presentsCommittedSize();
     // Only a running size animation scales the buffer. At rest, and while a layout motion only moves the window, a
     // tile's buffer is drawn 1:1, centered in the tile when it is smaller.
-    const bool layoutResizing = m_layoutMotion && m_workspace != nullptr && m_workspace->layoutSizeAnimating();
+    const bool layoutWaiting = m_layoutMotion && m_workspace != nullptr && m_workspace->layoutMotionWaiting();
+    const bool layoutResizing =
+        m_layoutMotion && m_workspace != nullptr && (layoutWaiting || m_workspace->layoutSizeAnimating());
     const bool stretch =
         !committedSize && (m_presentation.animating() || layoutResizing || openingInsetActive() || sizeGrabActive());
     const wlr_box& geometry = geometryBox();

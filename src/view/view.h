@@ -1043,8 +1043,8 @@ namespace umbriel {
     bool m_dragSlotBound = false;            // the content tree carries the drag slot
     bool m_resizeCrossfadeSlotBound = false; // the surface tree carries FX_SLOT_WINDOWS_RESIZE
     bool m_heldSnapshotMasked = false;       // live content/chrome hidden while a held snapshot covers this view
-    uint64_t m_resizeCrossfadeTransitionId = 0;
     std::optional<double> m_resizeCrossfadeStartMsec;
+    uint64_t m_resizeCrossfadeTransitionId = 0;
     wlr_box m_presentedBox{};
     ClientSize m_ipcContentSize;
     // Last unscaled box supplied by the workspace. A tiled popin or zoom presents an inset inside this logical box,

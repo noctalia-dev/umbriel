@@ -1585,10 +1585,7 @@ namespace umbriel {
       const LayoutMotion::ViewEntry& entry = m_motion.views[i];
       const bool resized = significantResize(entry.from, entry.to);
       entry.view->beginLayoutMotion(entry.direction);
-      if (resized && wait && m_motion.animateAfterWait) {
-        entry.view->beginResizeCrossfade();
-      }
-      // Snapshot the view as it currently appears before presentTiledBox() resets crop/centers it for the wait.
+      // Snapshot the view as it currently appears before presentTiledBox() updates presentation for the wait.
       if (wait && resized && !std::ranges::contains(m_motion.frozen, entry.view)) {
         if (const CloseSnapshotId id = entry.view->captureHeldSnapshot(); id != kInvalidCloseSnapshot) {
           trackCloseSnapshot(id, entry.view->presentedBox());
@@ -1597,6 +1594,9 @@ namespace umbriel {
           // Hide the live view underneath the held snapshot so semi-transparent windows never double-composite.
           entry.view->setHeldSnapshotMasking(true);
         }
+      }
+      if (resized && wait && m_motion.animateAfterWait) {
+        entry.view->beginResizeCrossfade();
       }
       entry.view->presentTiledBox(entry.from);
       if (wait && resized && m_motion.animateAfterWait) {
@@ -1846,7 +1846,6 @@ namespace umbriel {
   const AnimatedValue* Workspace::layoutMotionValue() const {
     return m_motion.progress.animating() ? &m_motion.progress : nullptr;
   }
-
   bool Workspace::inTabGroup(const View* view) const {
     const int column = m_layout->columnOf(view);
     return column >= 0 && tabGroupOf(m_layout->columns()[static_cast<size_t>(column)], view) != nullptr;
