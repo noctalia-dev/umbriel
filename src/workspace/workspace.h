@@ -303,6 +303,7 @@ namespace umbriel {
     bool tickLayoutMotion(double nowMsec);
     // The size half of the running motion, while windows_resize animates it.
     bool layoutSizeAnimating() const { return m_motion.size.animating(); }
+    bool layoutMotionWaiting() const { return m_motion.waiting; }
     // Ends a motion held for its clients as soon as the last of them has answered, on the commit that answered it.
     void releaseAnsweredLayoutHold();
     bool layoutMotionActive() const {
@@ -326,7 +327,9 @@ namespace umbriel {
     // Resize the focused floating window by usable-area fractions; an axis
     // without a fraction keeps its current basis size. False when no float is
     // focused or the usable area is degenerate.
-    bool resizeFocusedFloating(const std::optional<double>& widthFrac, const std::optional<double>& heightFrac);
+    bool resizeFocusedFloating(
+        const std::optional<double>& widthFrac, const std::optional<double>& heightFrac, bool animate = true
+    );
     // The focused floating window's pixel size and usable extent on one axis,
     // as {size, extent}; nullopt when unavailable.
     std::optional<std::array<int, 2>> focusedFloatingAxis(bool width) const;
@@ -380,6 +383,7 @@ namespace umbriel {
     bool m_inSwitchTransition = false;
     bool m_arrangePending = false;
     bool m_arrangeAnimate = true;
+    bool m_incrementalResize = false;
     std::vector<CloseSnapshotId> m_heldCloseSnapshots;
     // See deferFocusChrome; cleared by the arrange that ends it.
     bool m_focusChromeDeferred = false;

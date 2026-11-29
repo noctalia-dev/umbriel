@@ -917,7 +917,9 @@ namespace umbriel {
     m_tabs.released(view);
     releaseLayoutMotion(view);
     std::erase_if(m_motion.openers, [view](const LayoutMotion::Opener& opener) { return opener.view == view; });
-    std::erase(m_motion.frozen, view);
+    if (std::erase(m_motion.frozen, view) > 0) {
+      view->setHeldSnapshotMasking(false);
+    }
     // Outside the layout it no longer waits for an arrange, and an opener held for one shows wherever it goes.
     view->applyDeferredBorderFocus();
     view->resumeTiledOpening();
@@ -1054,6 +1056,7 @@ namespace umbriel {
       HeldRelease(const HeldRelease&) = delete;
       HeldRelease& operator=(const HeldRelease&) = delete;
       ~HeldRelease() {
+        workspace.m_incrementalResize = false;
         workspace.m_focusChromeDeferred = false;
         workspace.applyDeferredFocusChrome();
         if (!workspace.m_motion.waiting) {
@@ -1437,6 +1440,7 @@ namespace umbriel {
     // without windows_move. A hidden tab's redraw is not seen, and an opener that already answered with a size of its
     // own shows at once, centered in its slot.
     const bool wait = animate
+        && !m_incrementalResize
         && (std::ranges::any_of(
                 views,
                 [](const LayoutMotion::ViewEntry& entry) {
@@ -1562,20 +1566,37 @@ namespace umbriel {
       m_motion.views = std::move(views);
       m_motion.waiting = false;
       startLayoutTimelines(positionSpeed, sizeSpeed);
+      if (m_incrementalResize) {
+        // Incremental keybind steps present 1:1 on client commit like pointer edge-drag instead of stretching.
+        m_motion.size.snap(1.0);
+        m_motion.sizePhysics = false;
+      }
     }
 
     for (size_t i = 0; i < m_motion.views.size(); ++i) {
       const LayoutMotion::ViewEntry& entry = m_motion.views[i];
+      const bool resized = entry.from.width != entry.to.width || entry.from.height != entry.to.height;
       entry.view->beginLayoutMotion(entry.direction);
+      if (m_incrementalResize && resized) {
+        entry.view->setTiledCommittedSizeSettling(true);
+      } else if (resized) {
+        entry.view->setTiledCommittedSizeSettling(false);
+        if (wait && m_motion.animateAfterWait) {
+          entry.view->beginResizeCrossfade();
+        }
+      }
       entry.view->presentTiledBox(entry.from);
+      if (wait && resized && m_motion.animateAfterWait) {
+        entry.view->syncAnimationEffects();
+      }
       // Freeze what a resized member shows, so its client's redraw stays out of sight until the switch.
-      if (wait
-          && (entry.from.width != entry.to.width || entry.from.height != entry.to.height)
-          && !std::ranges::contains(m_motion.frozen, entry.view)) {
+      if (wait && resized && !std::ranges::contains(m_motion.frozen, entry.view)) {
         if (const CloseSnapshotId id = entry.view->captureHeldSnapshot(); id != kInvalidCloseSnapshot) {
           trackCloseSnapshot(id, entry.view->presentedBox());
           m_heldCloseSnapshots.push_back(id);
           m_motion.frozen.push_back(entry.view);
+          // Hide the live view underneath the held snapshot so semi-transparent windows never double-composite.
+          entry.view->setHeldSnapshotMasking(true);
         }
       }
       if (raise[i] && entry.view != m_focusedView) {
@@ -1671,6 +1692,11 @@ namespace umbriel {
 
   void Workspace::resumeHeldOpeners() {
     m_motion.frozen.clear();
+    for (View* view : m_views) {
+      if (view != nullptr) {
+        view->setHeldSnapshotMasking(false);
+      }
+    }
     // A frozen frame showed its member's focus as it was; the live member takes the focus it was given meanwhile.
     applyDeferredFocusChrome();
     for (const LayoutMotion::Opener& opener : std::exchange(m_motion.openers, {})) {
@@ -1719,6 +1745,9 @@ namespace umbriel {
     for (const LayoutMotion::ViewEntry& entry : m_motion.views) {
       if (entry.view->mapped() && m_layout->columnOf(entry.view) >= 0) {
         entry.view->presentTiledBox(interpolateBox(entry.from, entry.to, position, size));
+        if (m_motion.size.animating()) {
+          entry.view->syncAnimationEffects();
+        }
       }
     }
     if (running) {
@@ -2358,10 +2387,11 @@ namespace umbriel {
     return m_focusedView != nullptr ? m_focusedView->floatingFraction(width) : std::nullopt;
   }
 
-  bool
-  Workspace::resizeFocusedFloating(const std::optional<double>& widthFrac, const std::optional<double>& heightFrac) {
+  bool Workspace::resizeFocusedFloating(
+      const std::optional<double>& widthFrac, const std::optional<double>& heightFrac, bool animate
+  ) {
     View* view = m_focusedView;
-    return view != nullptr && view->resizeFloatingFractions(widthFrac, heightFrac);
+    return view != nullptr && view->resizeFloatingFractions(widthFrac, heightFrac, animate);
   }
 
   bool Workspace::cycleFocusedWidth(int direction) {
@@ -2463,7 +2493,7 @@ namespace umbriel {
     if (m_focusedView != nullptr && m_focusedView->floating()) {
       const auto current = focusedFloatingFraction(true);
       const auto stepped = current ? stepFraction(*current, delta, 1.0) : std::nullopt;
-      return stepped && resizeFocusedFloating(stepped, std::nullopt);
+      return stepped && resizeFocusedFloating(stepped, std::nullopt, false);
     }
     const int column = m_layout->columnOf(m_focusedView);
     if (column < 0) {
@@ -2471,18 +2501,26 @@ namespace umbriel {
     }
     // Clamp here, not in the layouts: ScrollingLayout clamps internally but DwindleLayout does not.
     const auto stepped = stepFraction(m_layout->widthFraction(column), delta, m_layout->maxExtentFraction());
-    return stepped && setFocusedWidth(*stepped);
+    if (!stepped || !setFocusedWidth(*stepped)) {
+      return false;
+    }
+    m_incrementalResize = true;
+    return true;
   }
 
   bool Workspace::modifyFocusedHeight(double delta) {
     if (m_focusedView != nullptr && m_focusedView->floating()) {
       const auto current = focusedFloatingFraction(false);
       const auto stepped = current ? stepFraction(*current, delta, 1.0) : std::nullopt;
-      return stepped && resizeFocusedFloating(std::nullopt, stepped);
+      return stepped && resizeFocusedFloating(std::nullopt, stepped, false);
     }
     // Clamp here, not in the layouts: DwindleLayout does not clamp the overall fraction.
     const auto stepped = stepFraction(m_layout->heightFraction(m_focusedView), delta, 1.0);
-    return stepped && setFocusedHeight(*stepped);
+    if (!stepped || !setFocusedHeight(*stepped)) {
+      return false;
+    }
+    m_incrementalResize = true;
+    return true;
   }
 
   bool Workspace::resizeFocusedEdge(uint32_t edges, double delta) {
@@ -2526,6 +2564,7 @@ namespace umbriel {
     session->applyDelta(horizontal ? travel : 0.0, horizontal ? 0.0 : travel, usable);
     view->setMaximizedState(false);
     reevaluateFocusedColumn();
+    m_incrementalResize = true;
     markArrange();
     return true;
   }

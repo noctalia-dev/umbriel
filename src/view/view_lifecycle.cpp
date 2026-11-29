@@ -328,6 +328,7 @@ namespace umbriel {
     }
     m_effects.resetSlots();
     m_tiledOpeningDeferred = false;
+    m_heldSnapshotMasked = false;
     m_presentedTiledBox = {};
     m_acceptClientMaximizeRequests = config().general.honorRestoredMaximize;
     // Firefox often re-assert session maximize after map. With honor off, consume that one request so
@@ -774,6 +775,16 @@ namespace umbriel {
     }
     // The closing snapshot must retain any in-flight opening shader first.
     wlr_scene_node_clear_animations(&m_contentTree->node);
+    if (m_resizeCrossfadeSlotBound) {
+      if (wlr_scene_node* surfaceNode = toplevelSurfaceTreeNode(m_contentTree, rootSurface())) {
+        wlr_scene_node_set_animation_output_clip(surfaceNode, nullptr);
+        wlr_scene_node_set_animation(surfaceNode, FX_SLOT_WINDOWS_RESIZE, nullptr, nullptr);
+      }
+      m_resizeCrossfadeSlotBound = false;
+      m_resizeCrossfadeTransitionId = 0;
+      m_resizeCrossfadeStartMsec.reset();
+    }
+    m_heldSnapshotMasked = false;
     m_dragSlotBound = false;
     // The snapshot holds the frozen deformation; the live sheet ends here.
     m_dragPhysics = DragPhysics{};

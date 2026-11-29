@@ -1258,13 +1258,23 @@ static bool scene_node_update_iterator(
   struct wlr_box box = {.x = lx, .y = ly};
   scene_node_get_size(node, &box.width, &box.height);
 
-  // Occluders never cull a persistent effect's input, which its program may sample anywhere.
-  // A fully covered window with a persistent effect keeps its output membership and frame callbacks.
+  // Occluders never cull a persistent or freeze-history effect's input: persistent programs may sample anywhere, and
+  // freeze_history must still capture its initial frame even when an opaque held snapshot sits above the node.
   struct scene_animation* animation = NULL;
-  if (data->effects != NULL && data->effects->persistent > 0) {
+  if (data->effects != NULL
+      && (data->effects->persistent > 0 || data->effects->bounded > 0 || data->effects->transient > 0)) {
     animation = effect_over_node(node);
   }
-  const bool keep_input = animation != NULL && animation->persistent;
+  bool freeze_history = false;
+  if (animation != NULL) {
+    for (unsigned slot = 0; slot < FX_ANIMATION_SLOTS; slot++) {
+      if (animation->shaders[slot] != NULL && animation->parameters[slot].freeze_history) {
+        freeze_history = true;
+        break;
+      }
+    }
+  }
+  const bool keep_input = animation != NULL && (animation->persistent || freeze_history);
   pixman_region32_subtract(&node->visible, &node->visible, data->update_region);
   pixman_region32_union(&node->visible, &node->visible, keep_input ? data->update_region : data->visible);
   pixman_region32_intersect_rect(&node->visible, &node->visible, lx, ly, box.width, box.height);
@@ -1795,6 +1805,7 @@ static bool parameters_equal(const struct fx_animation_parameters* a, const stru
       && a->light.spread == b->light.spread
       && a->light.intensity == b->light.intensity
       && a->light.threshold == b->light.threshold
+      && a->freeze_history == b->freeze_history
       && uniforms_equal(a, b);
 }
 
