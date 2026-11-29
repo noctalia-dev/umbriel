@@ -87,6 +87,8 @@ namespace umbriel {
     m_fadeAlpha = std::clamp(alpha, 0.0F, 1.0F);
     applyEffectiveOpacity();
     const float effective = effectiveOpacity();
+    // A composited fade captures the backdrop with the window; otherwise only surfaces carry the fade.
+    m_presentation.setBackdropAlpha(fadeComposited() ? 1.0F : m_fadeAlpha);
     applyBorderColors();
     // The analytic fallback still follows the lifecycle fade. Shader-shaped
     // shadows get their opacity from captured pixels instead of this multiplier.

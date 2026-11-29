@@ -1,10 +1,12 @@
 #include "view/presentation.h"
 
 #include "config/config.h"
+#include "scene/color.h"
 #include "view/presented_crop.h"
 
 // clang-format off
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include "wlr.h"
 // clang-format on
@@ -65,7 +67,9 @@ namespace umbriel {
 
   // Fullscreen
   void ViewPresentation::createBackdrop(wlr_scene_tree* parent) {
-    m_backdrop = wlr_scene_rect_create(parent, 0, 0, config().colors.backdrop.data());
+    static constexpr std::array<float, 4> kClear{0.0F, 0.0F, 0.0F, 0.0F};
+    m_backdrop = wlr_scene_rect_create(parent, 0, 0, kClear.data());
+    reloadBackdropColor();
     wlr_scene_rect_set_corner_radius(m_backdrop, 0);
     wlr_scene_node_lower_to_bottom(&m_backdrop->node);
     wlr_scene_node_set_enabled(&m_backdrop->node, false);
@@ -91,8 +95,15 @@ namespace umbriel {
 
   void ViewPresentation::reloadBackdropColor() {
     if (m_backdrop != nullptr) {
-      wlr_scene_rect_set_color(m_backdrop, config().colors.backdrop.data());
+      float color[4]{};
+      premultiplied(color, config().colors.backdrop, m_backdropAlpha);
+      wlr_scene_rect_set_color(m_backdrop, color);
     }
+  }
+
+  void ViewPresentation::setBackdropAlpha(float alpha) {
+    m_backdropAlpha = alpha;
+    reloadBackdropColor();
   }
 
   void ViewPresentation::updateFullscreen(
