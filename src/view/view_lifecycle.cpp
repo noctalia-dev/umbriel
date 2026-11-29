@@ -760,7 +760,10 @@ namespace umbriel {
         if (m_tiled) {
           m_workspace->deferFocusChrome();
         }
-        if (m_workspace->active() && !m_server->sessionLocked() && !padTookFocus) {
+        if (m_workspace->active()
+            && View::fromSurface(seat->keyboard_state.focused_surface) == this
+            && !m_server->sessionLocked()
+            && !padTookFocus) {
           m_server->focusView(replacement, FocusReason::Directional);
         } else {
           m_workspace->setFocusedView(replacement);
