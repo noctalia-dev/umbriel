@@ -2,7 +2,8 @@
 # Animated tiled resizes above the 10px threshold hold without double-compositing
 # semi-transparent surfaces, crossfade from the pre-resize frame to the new frame
 # over a fixed short window without title bar flicker, and apply equally to
-# incremental modify-width steps.
+# incremental modify-width steps. Steps arriving faster than the client redraws,
+# as from a held resize key, keep the window growing.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -145,4 +146,33 @@ if (( settled_w < 894 || settled_w > 898 )); then
   exit 1
 fi
 
-echo "resizes above 10px crossfade cleanly without double-compositing or title bar flicker"
+# 3. Steps faster than the client redraws, as from a held resize key: retargeting the hold keeps
+# its 150ms deadline, and a step during the resize that follows bends it instead of holding again.
+"$UMBRIEL" settle
+"$UMBRIEL" msg window-modify-primary-extent 0.05 > /dev/null
+await_lines "$LOG" 'resize-pending 960x688' 1 0.025
+"$UMBRIEL" clock-advance 100 > /dev/null
+"$UMBRIEL" msg window-modify-primary-extent 0.05 > /dev/null
+await_lines "$LOG" 'resize-pending 1024x688' 2 0.025
+"$UMBRIEL" clock-advance 100 > /dev/null
+"$UMBRIEL" clock-advance 100 > /dev/null
+grim "$SHOTS/repeat-released.png"
+read -r _ _ released_w _ <<< "$("$UMBRIEL_PIXEL_PROBE" "$SHOTS/repeat-released.png" bbox 'b > 0.35 && r < 0.08 && g < 0.08')"
+# Released 200ms after the hold began, 100ms into 896 -> 1024 is ~917; a hold restarted by the second step is at 896.
+if (( released_w < 906 )); then
+  echo "a retargeted hold outlived the 150ms redraw wait: still at $released_w"
+  exit 1
+fi
+
+"$UMBRIEL" msg window-modify-primary-extent 0.05 > /dev/null
+await_lines "$LOG" 'resize-pending 1088x688' 1 0.025
+"$UMBRIEL" clock-advance 100 > /dev/null
+grim "$SHOTS/repeat-bent.png"
+read -r _ _ bent_w _ <<< "$("$UMBRIEL_PIXEL_PROBE" "$SHOTS/repeat-bent.png" bbox 'b > 0.35 && r < 0.08 && g < 0.08')"
+# 100ms into released_w -> 1088 is ~945; a step that holds again stays at released_w.
+if (( bent_w < released_w + 15 )); then
+  echo "a step during the running resize held it at $bent_w instead of growing from $released_w"
+  exit 1
+fi
+
+echo "resizes above 10px crossfade cleanly without double-compositing or title bar flicker, and repeated steps keep growing"

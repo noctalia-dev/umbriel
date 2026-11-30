@@ -1438,16 +1438,27 @@ namespace umbriel {
     // configure is still unanswered, is held: members keep their frames (frozen when resized) and openers stay hidden
     // until every client involved has answered, then the motion starts from the held boxes, or lands in one frame
     // without windows_move. A hidden tab's redraw is not seen, and an opener that already answered with a size of its
-    // own shows at once, centered in its slot.
+    // own shows at once, centered in its slot. A member whose resize is still animating already shows a stretched
+    // frame, so it bends from there instead of holding again, and steps that outpace its client's redraw (a held resize
+    // key) keep it moving.
     constexpr int kResizeAnimationThresholdPx = 10;
     const auto significantResize = [](const wlr_box& from, const wlr_box& to) {
       return std::max(std::abs(to.width - from.width), std::abs(to.height - from.height)) > kResizeAnimationThresholdPx;
+    };
+    const auto resizing = [this](const View* view) {
+      return m_motion.size.animating()
+          && std::ranges::any_of(m_motion.views, [view](const LayoutMotion::ViewEntry& entry) {
+               return entry.view == view
+                   && (entry.from.width != entry.to.width || entry.from.height != entry.to.height);
+             });
     };
     const bool wait = animate
         && (std::ranges::any_of(
                 views,
                 [&](const LayoutMotion::ViewEntry& entry) {
-                  return !entry.view->presentationSuppressed() && significantResize(entry.from, entry.to);
+                  return !entry.view->presentationSuppressed()
+                      && !resizing(entry.view)
+                      && significantResize(entry.from, entry.to);
                 }
             )
             || std::ranges::any_of(members, [](const Member& member) {
@@ -1559,6 +1570,10 @@ namespace umbriel {
       return significantResize(entry.from, entry.to);
     });
     if (wait) {
+      // Retargeting a held motion keeps its deadline, so steps that outpace a client's redraw cannot hold it forever.
+      if (!m_motion.waiting) {
+        m_motion.waitStartMsec.reset();
+      }
       m_motion.views = std::move(views);
       m_motion.progress.snap(0.0);
       m_motion.size.snap(0.0);
@@ -1568,7 +1583,6 @@ namespace umbriel {
       m_motion.animateAfterWait = animateMove;
       m_motion.pendingPositionSpeed = positionSpeed;
       m_motion.pendingSizeSpeed = sizeSpeed;
-      m_motion.waitStartMsec.reset();
     } else {
       m_motion.views = std::move(views);
       m_motion.waiting = false;
