@@ -1025,6 +1025,7 @@ namespace umbriel {
         case AnimationEvent::Window:
         case AnimationEvent::Overlay:
         case AnimationEvent::BorderEffect:
+        case AnimationEvent::WindowsResize:
         case AnimationEvent::Drag:
           return {};
         }

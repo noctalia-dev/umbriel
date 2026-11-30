@@ -141,34 +141,72 @@ namespace umbriel {
       wlr_scene_tree* tree, wlr_surface* surface, const wlr_box& geometry, const wlr_box& content,
       const wlr_box& surfaceClip
   ) const {
+    if (geometry.width <= 0 || geometry.height <= 0 || content.width <= 0 || content.height <= 0) {
+      return;
+    }
     struct Ctx {
-      wlr_surface* surface;
+      wlr_scene_tree* tree;
+      wlr_surface* rootSurface;
       const wlr_box* geometry;
       const wlr_box* content;
       const wlr_box* clip;
-    } ctx{surface, &geometry, &content, &surfaceClip};
+      double scaleX;
+      double scaleY;
+    } ctx{
+        tree,
+        surface,
+        &geometry,
+        &content,
+        &surfaceClip,
+        static_cast<double>(content.width) / geometry.width,
+        static_cast<double>(content.height) / geometry.height,
+    };
 
     wlr_scene_node_for_each_buffer(
         &tree->node,
         [](wlr_scene_buffer* buffer, int /*sx*/, int /*sy*/, void* data) {
           auto& ctx = *static_cast<Ctx*>(data);
           wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(buffer);
-          if (sceneSurface == nullptr || sceneSurface->surface != ctx.surface) {
+          if (sceneSurface == nullptr || wlr_surface_get_root_surface(sceneSurface->surface) != ctx.rootSurface) {
             return;
           }
-          wlr_surface* surface = sceneSurface->surface;
+          wlr_surface* surf = sceneSurface->surface;
           wlr_fbox base{};
-          wlr_surface_get_buffer_source_box(surface, &base);
+          wlr_surface_get_buffer_source_box(surf, &base);
           // Geometry, content, and clip are in scene units, which differ from surface units when it is drawn scaled.
           int width = 0;
           int height = 0;
           wlr_scene_surface_get_size(sceneSurface, &width, &height);
-          const wlr_fbox src = croppedSourceBox(base, *ctx.geometry, *ctx.content, *ctx.clip, width, height);
-          if (src.width <= 0 || src.height <= 0) {
+          if (surf == ctx.rootSurface) {
+            const wlr_fbox src = croppedSourceBox(base, *ctx.geometry, *ctx.content, *ctx.clip, width, height);
+            if (src.width <= 0 || src.height <= 0) {
+              return;
+            }
+            wlr_scene_buffer_set_source_box(buffer, &src);
+            wlr_scene_buffer_set_dest_size(buffer, ctx.clip->width, ctx.clip->height);
             return;
           }
-          wlr_scene_buffer_set_source_box(buffer, &src);
-          wlr_scene_buffer_set_dest_size(buffer, ctx.clip->width, ctx.clip->height);
+          // Subsurfaces (e.g. browser compositor quads/overlays) must scale and reposition proportionally with the
+          // root surface during a resize animation, otherwise they remain 1:1 and jump out of alignment.
+          if (width <= 0 || height <= 0) {
+            return;
+          }
+          // Compute the subsurface's unscaled origin relative to the content box from its parent tree chain
+          // (excluding buffer->node's own offset, which we may have modified on a previous animation tick).
+          int parentX = 0;
+          int parentY = 0;
+          for (wlr_scene_tree* ancestor = buffer->node.parent; ancestor != nullptr && ancestor != ctx.tree;
+               ancestor = ancestor->node.parent) {
+            parentX += ancestor->node.x;
+            parentY += ancestor->node.y;
+          }
+          const int targetX = static_cast<int>(std::lround(parentX * ctx.scaleX));
+          const int targetY = static_cast<int>(std::lround(parentY * ctx.scaleY));
+          const int targetW = std::max(1, static_cast<int>(std::lround(width * ctx.scaleX)));
+          const int targetH = std::max(1, static_cast<int>(std::lround(height * ctx.scaleY)));
+          wlr_scene_node_set_position(&buffer->node, targetX - parentX, targetY - parentY);
+          wlr_scene_buffer_set_source_box(buffer, &base);
+          wlr_scene_buffer_set_dest_size(buffer, targetW, targetH);
         },
         &ctx
     );
@@ -180,10 +218,13 @@ namespace umbriel {
         [](wlr_scene_buffer* buffer, int /*sx*/, int /*sy*/, void* data) {
           auto* target = static_cast<wlr_surface*>(data);
           wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(buffer);
-          if (sceneSurface == nullptr || sceneSurface->surface != target) {
+          if (sceneSurface == nullptr || wlr_surface_get_root_surface(sceneSurface->surface) != target) {
             return;
           }
           wlr_scene_buffer_set_source_box(buffer, nullptr);
+          if (sceneSurface->surface != target) {
+            wlr_scene_node_set_position(&buffer->node, 0, 0);
+          }
           int width = 0;
           int height = 0;
           wlr_scene_surface_get_size(sceneSurface, &width, &height);

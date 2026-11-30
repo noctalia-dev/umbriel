@@ -303,6 +303,7 @@ namespace umbriel {
     bool tickLayoutMotion(double nowMsec);
     // The size half of the running motion, while windows_resize animates it.
     bool layoutSizeAnimating() const { return m_motion.size.animating(); }
+    bool layoutMotionWaiting() const { return m_motion.waiting; }
     // Ends a motion held for its clients as soon as the last of them has answered, on the commit that answered it.
     void releaseAnsweredLayoutHold();
     bool layoutMotionActive() const {
@@ -326,7 +327,9 @@ namespace umbriel {
     // Resize the focused floating window by usable-area fractions; an axis
     // without a fraction keeps its current basis size. False when no float is
     // focused or the usable area is degenerate.
-    bool resizeFocusedFloating(const std::optional<double>& widthFrac, const std::optional<double>& heightFrac);
+    bool resizeFocusedFloating(
+        const std::optional<double>& widthFrac, const std::optional<double>& heightFrac, bool animate = true
+    );
     // The focused floating window's pixel size and usable extent on one axis,
     // as {size, extent}; nullopt when unavailable.
     std::optional<std::array<int, 2>> focusedFloatingAxis(bool width) const;
@@ -427,8 +430,9 @@ namespace umbriel {
       // and windows_resize from the held boxes once the hold ends, instead of switching in one frame.
       bool waiting = false;
       bool animateAfterWait = false;
+      double pendingPositionSpeed = 0.0;
+      double pendingSizeSpeed = 0.0;
       std::optional<double> waitStartMsec;
-      // Openers kept hidden, and members whose frame is frozen, until the held motion switches.
       struct Opener {
         View* view = nullptr;
         wlr_box box{};

@@ -351,6 +351,11 @@ namespace umbriel {
     bool tiledOpeningDeferred() const { return m_tiledOpeningDeferred; }
     // windows_move owns this established view's box until endLayoutMotion. `direction` feeds its custom shader.
     void beginLayoutMotion(float direction);
+    // Arm the resize crossfade transition while the pre-resize frame is still on screen.
+    void beginResizeCrossfade();
+    // Hide live rendering during a layout redraw hold while a held snapshot covers this view, preventing
+    // semi-transparent surfaces from double-compositing. Keeps the frame node enabled so frame callbacks still flow.
+    void setHeldSnapshotMasking(bool masked);
     // Finish at the workspace target without falling back to an older committed client buffer. If the configure that
     // supplies the target buffer is still outstanding, compositor presentation remains authoritative until it lands.
     void completeLayoutMotion(const wlr_box& target);
@@ -395,8 +400,9 @@ namespace umbriel {
     std::optional<double> floatingFraction(bool width) const;
     // Resize a floating view by usable-area fractions. An omitted axis keeps
     // its current pending or committed size.
-    bool
-    resizeFloatingFractions(const std::optional<double>& widthFraction, const std::optional<double>& heightFraction);
+    bool resizeFloatingFractions(
+        const std::optional<double>& widthFraction, const std::optional<double>& heightFraction, bool animate = true
+    );
     // Edge-anchored floating resize: `edges` names the moving edge and the
     // opposite one stays put, so a positive `delta` (a fraction of the usable
     // extent on that axis) grows the window until the usable extent or the
@@ -634,6 +640,7 @@ namespace umbriel {
     void handleRequestMinimize(void* data);
     void setMaximized(bool maximized, bool animate = true);
     void handleRequestFullscreen();
+    Output* requestedFullscreenOutput() const;
     void recordOpeningParentRequest(bool parentRequested);
     bool openingParented() const;
     void handleSetParent();
@@ -768,7 +775,7 @@ namespace umbriel {
     bool presentsCommittedSize() const;
     // Cursor owns when a drag starts and ends; View owns the scene invariants
     // for the temporary global presentation and its resting presentation.
-    void enterDragPresentation();
+    void enterDragPresentation(bool preservePendingSize = false);
     void restoreHomePresentation();
     // Drag physics follows the pointer grab: the grabbed point in frame-local coordinates, then pointer deltas. The
     // sheet keeps settling after the release. False when the sheet did not take the grab (physics off, or nothing
@@ -816,6 +823,7 @@ namespace umbriel {
     // Where `origin` has to move to satisfy the clamp, or nullopt if it already does. `resize` selects
     // clampFloatingOriginForResize over clampFloatingOrigin.
     std::optional<FloatingPoint> floatingClampTarget(FloatingPoint origin, int width, int height, bool resize);
+    std::array<int, 2> floatingRuleSize(const ResolvedWindowRule& rule, const wlr_box& usable) const;
     std::optional<FloatingPoint> getFloatingPosition(
         const wlr_box usable, const std::optional<WindowPosition>& position = std::nullopt,
         const std::optional<std::array<int, 2>> size = std::nullopt
@@ -884,6 +892,7 @@ namespace umbriel {
     ResolvedWindowRule resolveRulesForOpening(WindowRuleState state) const;
     // The output the placement rules in `rule` would open this window on, mirroring the map-time attach order.
     Output* predictedRuleOutput(const ResolvedWindowRule& rule) const;
+    Output* preferredOpeningOutput(const ResolvedWindowRule& rule) const;
     // The identity `match.output` tests: `output`, or the window's current output when null.
     std::optional<OutputIdentity> ruleOutputIdentity(const Output* output = nullptr) const;
     ResolvedWindowRule aloneRuleDiff(const ResolvedWindowRule& alone, const ResolvedWindowRule& other) const;
@@ -1031,9 +1040,12 @@ namespace umbriel {
     double m_dragGrabX = 0;
     double m_dragGrabY = 0;
     wlr_box m_dragBounds{};
-    bool m_dragSlotBound = false; // the content tree carries the drag slot
+    bool m_dragSlotBound = false;            // the content tree carries the drag slot
+    bool m_resizeCrossfadeSlotBound = false; // the surface tree carries FX_SLOT_WINDOWS_RESIZE
+    bool m_heldSnapshotMasked = false;       // live content/chrome hidden while a held snapshot covers this view
+    std::optional<double> m_resizeCrossfadeStartMsec;
+    uint64_t m_resizeCrossfadeTransitionId = 0;
     wlr_box m_presentedBox{};
-    // Last committed content size considered for the windows event stream.
     ClientSize m_ipcContentSize;
     // Last unscaled box supplied by the workspace. A tiled popin or zoom presents an inset inside this logical box,
     // so a later layout change must animate from the logical box rather than scaling the inset a second time.
