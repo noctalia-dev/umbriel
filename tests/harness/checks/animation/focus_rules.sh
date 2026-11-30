@@ -51,6 +51,7 @@ default_floating = true
 default_floating_size_px = { width = 400, height = 240 }
 [[window_rule]]
 match.title = "^focus-blur$"
+blur_ignore_alpha = 0.0
 default_position = { x = 100, y = 128, anchor = "top_left" }
 [[window_rule]]
 match.title = "^focus-opacity$"

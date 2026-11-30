@@ -2522,6 +2522,83 @@ static bool test_capture_feedback(struct fixture* fixture) {
   return ok;
 }
 
+// With freeze_history set, feedback history captures frame 0 and retains it
+// across subsequent frames of the same transition_id without overwriting it.
+static bool test_freeze_history(struct fixture* fixture) {
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* scene_output = wlr_scene_output_create(scene, fixture->output);
+  const float black[4] = {0, 0, 0, 1}, red[4] = {1, 0, 0, 1}, blue[4] = {0, 0, 1, 1};
+  wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, black);
+  struct wlr_scene_rect* window = wlr_scene_rect_create(&scene->tree, 8, 8, red);
+  wlr_scene_node_set_position(&window->node, 4, 4);
+  struct fx_effect_shader* crossfade = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_ANIMATION,
+      "vec4 animation(vec2 uv) { return mix(umbriel_sample_previous(uv), umbriel_sample(uv), "
+      "umbriel_clamped_progress); }",
+      "freeze-crossfade"
+  );
+  bool ok = check(crossfade != NULL, "crossfade program compiles");
+  struct fx_animation_parameters parameters = {
+      .progress = 0.0F,
+      .linear_progress = 0.0F,
+      .direction = 1.0F,
+      .transition_id = 19,
+      .freeze_history = true,
+  };
+  wlr_scene_node_set_animation(&window->node, FX_SLOT_WINDOWS_RESIZE, crossfade, &parameters);
+  const struct wlr_drm_format* format = get_render_format(fixture, DRM_FORMAT_ARGB8888);
+  struct wlr_swapchain* swapchain = wlr_swapchain_create(fixture->allocator, TEST_WIDTH, TEST_HEIGHT, format);
+  uint8_t pixel[4];
+
+  // Frame 0: captures the initial red window into frozen history.
+  {
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    struct wlr_scene_output_state_options options = {.swapchain = swapchain};
+    wlr_scene_output_damage_whole_for_test(scene_output);
+    ok &=
+        check(wlr_scene_output_build_state(scene_output, &state, &options) && state.buffer != NULL, "frame 0 renders");
+    if (ok) {
+      ok &= fixture_read_display_pixel(fixture, state.buffer, 8, 8, pixel);
+      ok &= check(pixel[2] > 250 && pixel[0] < 5, "frame 0 outputs initial red");
+    }
+    wlr_output_state_finish(&state);
+  }
+
+  // Switch the live window to blue and render two frames at progress 0.5 and 0.25.
+  // If history were overwritten on frame 1, frame 2 would see blended purple instead of pure red.
+  wlr_scene_rect_set_color(window, blue);
+  const float steps[2] = {0.5F, 0.25F};
+  for (int i = 0; i < 2; i++) {
+    parameters.progress = steps[i];
+    parameters.linear_progress = steps[i];
+    wlr_scene_node_set_animation(&window->node, FX_SLOT_WINDOWS_RESIZE, crossfade, &parameters);
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    struct wlr_scene_output_state_options options = {.swapchain = swapchain};
+    wlr_scene_output_damage_whole_for_test(scene_output);
+    ok &= check(wlr_scene_output_build_state(scene_output, &state, &options) && state.buffer != NULL, "blend renders");
+    if (ok) {
+      ok &= fixture_read_display_pixel(fixture, state.buffer, 8, 8, pixel);
+      const int expected_red = (int)((1.0F - steps[i]) * 255.0F);
+      const int expected_blue = (int)(steps[i] * 255.0F);
+      ok &= check(
+          pixel[2] > expected_red - 12
+              && pixel[2] < expected_red + 12
+              && pixel[0] > expected_blue - 12
+              && pixel[0] < expected_blue + 12,
+          "frozen history stays at frame 0 across subsequent frames"
+      );
+    }
+    wlr_output_state_finish(&state);
+  }
+
+  wlr_swapchain_destroy(swapchain);
+  fx_effect_shader_unref(crossfade);
+  wlr_scene_node_destroy(&scene->tree.node);
+  return ok;
+}
+
 // The capture is encoded like what an import reads without one: the plain
 // frame, the transformed frame, or the SDR view of a transformed output.
 static bool test_capture_policy_encoding(struct fixture* fixture) {
@@ -3892,6 +3969,8 @@ int main(int argc, char* argv[]) {
     ok = test_capture_policy_encoding(&fixture);
   } else if (strcmp(argv[1], "capture-feedback") == 0) {
     ok = test_capture_feedback(&fixture);
+  } else if (strcmp(argv[1], "freeze-history") == 0) {
+    ok = test_freeze_history(&fixture);
   } else if (strcmp(argv[1], "in-place-feedback") == 0) {
     ok = test_in_place_feedback(&fixture);
   } else if (strcmp(argv[1], "capture-exclusion") == 0) {

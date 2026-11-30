@@ -19,7 +19,7 @@ struct fx_effect_shader;
 // Composition slots. Descendants compose before ancestors; on one node the
 // slots compose in ascending order. Slots 0..2 are persistent effects and
 // never count as running animations.
-#define FX_ANIMATION_SLOTS 13
+#define FX_ANIMATION_SLOTS 14
 #define FX_ANIMATION_DEPTH 24
 #define FX_SLOT_WINDOW 0
 #define FX_SLOT_OVERLAY 1
@@ -27,13 +27,14 @@ struct fx_effect_shader;
 #define FX_SLOT_BORDER 3
 #define FX_SLOT_DIM_UNFOCUSED 4
 #define FX_SLOT_WINDOWS_MOVE 5
-#define FX_SLOT_DRAG 6
-#define FX_SLOT_WINDOWS_IN 7
-#define FX_SLOT_WINDOWS_OUT 8
-#define FX_SLOT_SCRATCHPAD 9
-#define FX_SLOT_LAYERS 10
-#define FX_SLOT_WORKSPACES 11
-#define FX_SLOT_OVERVIEW 12
+#define FX_SLOT_WINDOWS_RESIZE 6
+#define FX_SLOT_DRAG 7
+#define FX_SLOT_WINDOWS_IN 8
+#define FX_SLOT_WINDOWS_OUT 9
+#define FX_SLOT_SCRATCHPAD 10
+#define FX_SLOT_LAYERS 11
+#define FX_SLOT_WORKSPACES 12
+#define FX_SLOT_OVERVIEW 13
 
 static inline bool fx_slot_persistent(unsigned slot) { return slot <= FX_SLOT_BORDER_EFFECT; }
 static inline bool fx_slot_in_place(unsigned slot) { return slot <= FX_SLOT_OVERLAY; }
@@ -110,6 +111,9 @@ struct fx_animation_parameters {
   struct fx_uniform uniforms[FX_UNIFORMS_MAX];
   // Emission settings for FX_SLOT_BORDER_EFFECT.
   struct fx_effect_light light;
+  // Capture the first frame of transition_id into feedback history and keep it
+  // frozen for subsequent frames instead of overwriting it each frame.
+  bool freeze_history;
 };
 
 // Appends a zeroed uniform entry; NULL when the table is full or the name is
