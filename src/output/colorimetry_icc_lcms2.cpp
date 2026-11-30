@@ -32,7 +32,46 @@ namespace umbriel {
     };
     using ProfilePtr = std::unique_ptr<void, ProfileCloser>;
 
+    bool calibrationFitsTag(cmsHPROFILE profile) {
+      // LittleCMS can read beyond the declared tag when the rest of the
+      // profile still contains enough bytes to decode the ramp.
+      const size_t size = cmsReadRawTag(profile, cmsSigVcgtTag, nullptr, 0);
+      std::array<uint8_t, 18> header;
+      if (size < header.size()
+          || cmsReadRawTag(profile, cmsSigVcgtTag, header.data(), header.size()) != header.size()) {
+        return false;
+      }
+      const auto readU16 = [&header](size_t offset) -> size_t {
+        return (size_t{header[offset]} << 8) | header[offset + 1];
+      };
+      if (readU16(8) != 0) {
+        return false;
+      }
+      switch (readU16(10)) {
+      case 0: {
+        const size_t channels = readU16(12);
+        const size_t entries = readU16(14);
+        size_t bytesPerEntry = readU16(16);
+        // Match LittleCMS's interpretation of Adobe tables mislabeled as 8-bit.
+        if (entries == 256 && bytesPerEntry == 1 && size == 1584) {
+          bytesPerEntry = 2;
+        }
+        return channels == 3
+            && entries >= 2
+            && (bytesPerEntry == 1 || bytesPerEntry == 2)
+            && size - header.size() >= channels * entries * bytesPerEntry;
+      }
+      case 1:
+        return size >= 12 + 3 * 3 * 4; // Gamma, minimum and maximum for each channel.
+      default:
+        return false;
+      }
+    }
+
     ColorTransformPtr readCalibration(cmsHPROFILE profile) {
+      if (!calibrationFitsTag(profile)) {
+        return {};
+      }
       const auto* curves = static_cast<const cmsToneCurve* const*>(cmsReadTag(profile, cmsSigVcgtTag));
       if (curves == nullptr || curves[0] == nullptr || curves[1] == nullptr || curves[2] == nullptr) {
         return {};
