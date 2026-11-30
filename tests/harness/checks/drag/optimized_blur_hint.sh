@@ -37,6 +37,7 @@ insert_hint = "#FF0000FF"
 [[window_rule]]
 match.title = "^blur-hint-"
 blur = true
+blur_ignore_alpha = 0.0
 blur_optimized = true
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
