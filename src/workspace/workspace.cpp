@@ -2780,6 +2780,7 @@ namespace umbriel {
     if (m_scratchpad) {
       return;
     }
+    const Cursor* cursor = m_group->server()->cursor();
     for (View* view : m_views) {
       if (view->pinned()) {
         continue;
@@ -2788,7 +2789,7 @@ namespace umbriel {
       // Persistent resting state: an inactive workspace keeps its nodes disabled so the shared scene never renders them
       // on any output. Active (and in-transition) views are enabled + clipped to their home output by
       // syncViewPresentation (arrange / slide).
-      if (!m_active && !m_inSwitchTransition) {
+      if (!m_active && !m_inSwitchTransition && (cursor == nullptr || !cursor->isDraggingView(view))) {
         view->setNodeEnabled(false);
       }
     }
@@ -2812,8 +2813,12 @@ namespace umbriel {
       wlr_scene_tree_set_clip(m_fullscreenTree, usedClip);
     }
     m_switchViews.clear();
+    const Cursor* cursor = m_group->server()->cursor();
     for (View* view : m_views) {
-      if (!view->pinned() && view->mapped() && (view->sceneTree()->node.enabled || !m_active)) {
+      if (!view->pinned()
+          && view->mapped()
+          && (cursor == nullptr || !cursor->isDraggingView(view))
+          && (view->sceneTree()->node.enabled || !m_active)) {
         m_switchViews.push_back(view);
       }
     }

@@ -632,8 +632,10 @@ namespace umbriel {
       return;
     }
     m_onActiveWorkspace = active;
-    // A hidden tab or a minimized window stays hidden when its workspace comes back.
-    const bool shown = active && !m_tabHidden && !m_minimized;
+    // The pointer grab owns visibility until it restores the window to its workspace.
+    const Cursor* cursor = m_server->cursor();
+    const bool dragging = cursor != nullptr && cursor->isDraggingView(this);
+    const bool shown = dragging || (active && !m_tabHidden && !m_minimized);
     if (m_sceneTree != nullptr) {
       wlr_scene_node_set_enabled(&m_sceneTree->node, shown);
     }
