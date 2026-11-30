@@ -3087,7 +3087,9 @@ namespace umbriel {
   }
 
   void Cursor::beginDrag(MoveGrab& grab) {
+    bool restoredForMove = false;
     if (grab.target == DragTarget::Floating && (grab.view->floatingMaximized() || grab.view->region())) {
+      restoredForMove = true;
       View* view = grab.view;
       const int width = view->floatingSize()[0];
       const double fraction = width > 0 ? std::clamp((grab.startX - view->layoutX()) / width, 0.0, 1.0) : 0.5;
@@ -3114,7 +3116,7 @@ namespace umbriel {
       }
       grab.sourceWorkspace->layoutDetach(grab.view);
     }
-    grab.view->enterDragPresentation();
+    grab.view->enterDragPresentation(restoredForMove);
     grab.physics = grab.view->beginDragPhysics(grab.offsetX, grab.offsetY);
     grab.lastX = m_cursor->x;
     grab.lastY = m_cursor->y;
@@ -3851,6 +3853,7 @@ namespace umbriel {
       return;
     }
 
+    // Mod hover only hints resize near an edge; a move shows its cursor once the drag starts.
     const bool modHeld = (m_server->keyboardModifiers() & m_server->modKey()) != 0;
     if (modHeld && under != nullptr && under->mapped()) {
       const uint32_t edges = hoverResizeEdges(under);
@@ -3859,8 +3862,6 @@ namespace umbriel {
         setCompositorCursor(name != nullptr ? name : "default");
         return;
       }
-      setCompositorCursor("grab");
-      return;
     }
 
     if (!modHeld) {
