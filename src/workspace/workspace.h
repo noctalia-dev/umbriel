@@ -336,7 +336,6 @@ namespace umbriel {
     // The focused floating window's size as a fraction of the usable axis; nullopt when unavailable.
     std::optional<double> focusedFloatingFraction(bool width) const;
     View* focusAlongStrip(int direction);
-    View* floatingFocusTarget(bool horizontal, int direction) const;
     View* focusWithinLane(int direction);
     // Directional focus lands on the most recently focused window of the group
     // the move entered (target column, or crossed dwindle subtree). Moves that
