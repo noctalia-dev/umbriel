@@ -69,14 +69,15 @@ namespace umbriel {
     if (scratchpad == nullptr) {
       return std::nullopt;
     }
+    if (scratchpad->name.empty()) {
+      // A nameless action resolves to the scratchpad the seat is on, so it needs no name to be declared.
+      return std::nullopt;
+    }
     if (loaded.scratchpads.empty()) {
-      if (!scratchpad->name.empty() && scratchpad->name != "default") {
+      if (scratchpad->name != "default") {
         return std::format("unknown scratchpad '{}'", scratchpad->name);
       }
       return std::nullopt;
-    }
-    if (scratchpad->name.empty()) {
-      return std::string{"scratchpad name required"};
     }
     const bool configured = std::ranges::any_of(loaded.scratchpads, [&](const ScratchpadConfig& candidate) {
       return candidate.name == scratchpad->name;
