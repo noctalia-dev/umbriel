@@ -335,7 +335,9 @@ namespace umbriel {
     // Move the column of the window FocusSource::Layout picks to `target` as one structural unit. Rebuild it only
     // after snapshotting because every view transfer mutates the source layout. A floating window has no column, so
     // it follows the single-window behavior used by the directional output actions.
-    void moveFocusedColumnToWorkspace(Server& server, Workspace& target) {
+    void moveFocusedColumnToWorkspace(
+        Server& server, Workspace& target, std::optional<wlr_direction> direction = std::nullopt
+    ) {
       Workspace* source = windowActionWorkspace(server);
       View* focused = placementTarget(server, {}, FocusSource::Layout).value_or(nullptr);
       if (source == nullptr || source == &target || focused == nullptr) {
@@ -362,8 +364,16 @@ namespace umbriel {
       target.exitFullscreenForIncomingView(focused);
 
       const int focusedTargetColumn = target.layout().columnOf(target.focusedView());
-      const int targetIndex =
+      int targetIndex =
           focusedTargetColumn >= 0 ? focusedTargetColumn + 1 : static_cast<int>(target.layout().columns().size());
+      if (direction && target.scrollingLayout() != nullptr) {
+        const bool vertical = target.scrollingVertical();
+        if (*direction == (vertical ? WLR_DIRECTION_DOWN : WLR_DIRECTION_RIGHT)) {
+          targetIndex = 0;
+        } else if (*direction == (vertical ? WLR_DIRECTION_UP : WLR_DIRECTION_LEFT)) {
+          targetIndex = static_cast<int>(target.layout().columns().size());
+        }
+      }
       rebuildTransferredColumn(target, column, targetIndex);
 
       target.markArrange();
@@ -1787,7 +1797,7 @@ namespace umbriel {
       if (destination == nullptr) {
         return reject(error, "output has no workspace");
       }
-      moveFocusedColumnToWorkspace(server, *destination); // nothing focused: silent no-op
+      moveFocusedColumnToWorkspace(server, *destination, D); // nothing focused: silent no-op
       return true;
     }
 

@@ -1399,8 +1399,10 @@ static void effect_composite(
       }
     }
   }
+  const bool write_history =
+      update_history && !(parameters->freeze_history && output_history != NULL && output_history->valid);
   if (output_history != NULL
-      && update_history
+      && write_history
       && !output_history->allocation_failed
       && box->width > 0
       && box->height > 0
@@ -3129,16 +3131,26 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
 
   // Get a stencil of the window ignoring transparent regions
   bool masked = false;
-  if (fx_options->ignore_alpha > 0.0F && fx_options->tex_options.base.texture) {
+  const bool has_mask = fx_options->mask_texture_count > 0 || fx_options->tex_options.base.texture != NULL;
+  if (fx_options->ignore_alpha > 0.0F && has_mask) {
     masked = stencil_mask_init(pass);
   }
   if (masked) {
-    struct fx_render_texture_options tex_options = fx_options->tex_options;
-    tex_options.discard_transparent = fx_options->ignore_alpha;
-    tex_options.clipped_region = fx_options->clipped_region;
     const bool prev_suppress_capture = pass->suppress_capture_draws;
     pass->suppress_capture_draws = true;
-    fx_render_pass_add_texture(pass, &tex_options);
+    if (fx_options->mask_texture_count > 0) {
+      for (size_t i = 0; i < fx_options->mask_texture_count; i++) {
+        struct fx_render_texture_options mask_options = fx_options->mask_textures[i];
+        mask_options.discard_transparent = fx_options->ignore_alpha;
+        mask_options.clipped_region = fx_options->clipped_region;
+        fx_render_pass_add_texture(pass, &mask_options);
+      }
+    } else {
+      struct fx_render_texture_options mask_options = fx_options->tex_options;
+      mask_options.discard_transparent = fx_options->ignore_alpha;
+      mask_options.clipped_region = fx_options->clipped_region;
+      fx_render_pass_add_texture(pass, &mask_options);
+    }
     pass->suppress_capture_draws = prev_suppress_capture;
 
     stencil_mask_close(true);

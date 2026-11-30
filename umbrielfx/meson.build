@@ -320,6 +320,7 @@ if build_tests
     'capture-policy',
     'capture-policy-encoding',
     'capture-feedback',
+    'freeze-history',
     'workspace-reveal',
     'in-place-feedback',
     'capture-composition',

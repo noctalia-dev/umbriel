@@ -196,6 +196,8 @@ struct fx_render_box_shadow_options {
 
 struct fx_render_blur_pass_options {
   struct fx_render_texture_options tex_options;
+  const struct fx_render_texture_options* mask_textures;
+  size_t mask_texture_count;
   struct fx_framebuffer* current_buffer;
   struct blur_data* blur_data;
   bool use_optimized_blur;
