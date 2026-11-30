@@ -52,6 +52,8 @@ namespace umbriel {
     void setBackdropBox(int x, int y, int width, int height);
     // Re-read the backdrop color after a config reload.
     void reloadBackdropColor();
+    // Fade the backdrop with its window, so a fading fullscreen window reveals what is behind it.
+    void setBackdropAlpha(float alpha);
     // Offsets placing a client buffer that does not match its box: centered in a fullscreen output, negative for an
     // oversized buffer, which crops it equally on both sides; centered in a tile when smaller than it.
     int offsetX() const { return m_offsetX; }
@@ -79,6 +81,7 @@ namespace umbriel {
     AnimatedValue m_animW;
     AnimatedValue m_animH;
     wlr_scene_rect* m_backdrop = nullptr;
+    float m_backdropAlpha = 1.0F;
     int m_offsetX = 0;
     int m_offsetY = 0;
     bool m_contentCentered = false;

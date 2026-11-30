@@ -17,6 +17,7 @@
 extern "C" {
 #include <umbrielfx/render/effect.h>
 }
+#include "view/popup_constraint.h"
 #include "view/size_hints.h"
 #include "view/view_internal.h"
 // clang-format off
@@ -458,7 +459,9 @@ namespace umbriel {
         m_pendingFloatingWidthPx.reset();
         m_pendingFloatingWidth.reset();
       } else if (m_pendingFloatingWidth && usable.width > 0) {
-        width = clampWidth(floatingFractionSize(*m_pendingFloatingWidth, usable.width), hints);
+        width = clampWidth(
+            floatingFractionSize(*m_pendingFloatingWidth, usable.width, 2 * m_decoration.totalBorderWidth()), hints
+        );
         m_pendingFloatingWidth.reset();
       }
       if (m_pendingFloatingHeightPx) {
@@ -466,7 +469,12 @@ namespace umbriel {
         m_pendingFloatingHeightPx.reset();
         m_pendingFloatingHeight.reset();
       } else if (m_pendingFloatingHeight && usable.height > 0) {
-        height = clampHeight(floatingFractionSize(*m_pendingFloatingHeight, usable.height), hints);
+        height = clampHeight(
+            floatingFractionSize(
+                *m_pendingFloatingHeight, usable.height, 2 * m_decoration.totalBorderWidth() + titleBarHeight()
+            ),
+            hints
+        );
         m_pendingFloatingHeight.reset();
       }
       if (width > 0 && height > 0 && (scheduledSize().width != width || scheduledSize().height != height)) {
@@ -510,7 +518,7 @@ namespace umbriel {
   }
 
   bool View::attachToAvailableWorkspace(const ResolvedWindowRule& rule, LayoutAttachOrigin origin) {
-    Output* preferred = m_server->outputFromWlr(m_server->preferredOutput());
+    Output* preferred = preferredOpeningOutput(rule);
     WorkspaceGroup* preferredGroup = preferred != nullptr ? preferred->workspaceGroup() : nullptr;
     WorkspaceGroup* targetGroup = windowRuleWorkspaceGroup(*m_server, rule, preferredGroup);
     Workspace* target = windowRuleWorkspace(targetGroup, rule);
@@ -1028,32 +1036,48 @@ namespace umbriel {
       return;
     }
 
-    wlr_box target = output->usableArea();
-    if (target.width <= 0 || target.height <= 0) {
-      wlr_output_layout_get_box(m_server->outputLayout(), output->wlr(), &target);
-    }
-    if (target.width <= 0 || target.height <= 0) {
+    wlr_box outputBox{};
+    wlr_output_layout_get_box(m_server->outputLayout(), output->wlr(), &outputBox);
+    if (outputBox.width <= 0 || outputBox.height <= 0) {
       return;
     }
 
-    int lx = 0;
-    int ly = 0;
-    if (!wlr_scene_node_coords(&m_sceneTree->node, &lx, &ly)) {
-      return;
+    wlr_box usable = output->usableArea();
+    if (usable.width <= 0 || usable.height <= 0) {
+      usable = outputBox;
     }
 
-    // wlroots supports flip, slide, and resize adjustments from the client's xdg-positioner. For tiled views, constrain
-    // horizontally to the window geometry, so a nested menu at the right edge flips or slides left even when the tile
-    // itself is flush with the output edge. Vertically, use the output working area. Floating popups can use the whole
-    // area. The box is in root toplevel surface coordinates. The xdg scene root is positioned at the window geometry,
-    // not at the surface origin.
-    const wlr_box& geometry = geometryBox();
-    const wlr_box box{
-        .x = m_tiled ? geometry.x : target.x - lx + geometry.x,
-        .y = target.y - ly + geometry.y,
-        .width = m_tiled ? geometry.width : target.width,
-        .height = target.height,
+    int winX = 0;
+    int winY = 0;
+    const bool fullscreen = scheduledFullscreen() || currentFullscreen();
+    if (fullscreen) {
+      const wlr_box fullBox = fullscreenLayoutBox();
+      winX = fullBox.x;
+      winY = fullBox.y;
+    } else {
+      // Prefer the layout target over scene coordinates, which lag behind while the window animates or rearranges.
+      const Cursor* cursor = m_server->cursor();
+      const bool isDragging = cursor != nullptr && cursor->isDraggingView(this);
+      const wlr_box winBox = !isDragging && m_workspace != nullptr ? targetBox() : wlr_box{};
+      if (winBox.width > 0 && winBox.height > 0) {
+        winX = winBox.x;
+        winY = winBox.y;
+      } else if (!wlr_scene_node_coords(&m_sceneTree->node, &winX, &winY)) {
+        return;
+      }
+    }
+
+    const PopupConstraintInput input{
+        .fullscreen = fullscreen,
+        .tiled = m_tiled,
+        .geometry = geometryBox(),
+        .scheduledWidth = scheduledSize().width,
+        .outputBox = outputBox,
+        .usableArea = usable,
+        .winX = winX,
+        .winY = winY,
     };
+    const wlr_box box = calculatePopupConstraintBox(input);
     wlr_xdg_popup_unconstrain_from_box(popup, &box);
   }
 

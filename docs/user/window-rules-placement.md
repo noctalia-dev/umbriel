@@ -57,6 +57,7 @@ default_fullscreen = true
 ## Float, size, and position
 
 - `_px` sizes take precedence over fractions, and each axis is optional.
+- Fractional sizes leave room for title bars and borders inside the usable area. Explicit pixel sizes and application size limits take precedence.
 - A tiled window remembers its floating size and position until it first floats. A floating window remembers its scrolling width until it first tiles.
 - The application can still resize itself afterward.
 
