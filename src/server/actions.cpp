@@ -1019,7 +1019,13 @@ namespace umbriel {
 
     template <int Direction>
     bool actionFocusVerticalOrWorkspace(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (Workspace* workspace = windowActionWorkspace(server)) {
+      View* focused = seatFocusedWindow(server);
+      Workspace* workspace = focused != nullptr ? focused->workspace() : windowActionWorkspace(server);
+      // Pinned windows can retain membership in an inactive workspace on their output.
+      if (workspace != nullptr && !workspace->scratchpad()) {
+        workspace = workspace->group()->active();
+      }
+      if (workspace != nullptr) {
         if (View* target = workspace->focusVertical(Direction)) {
           focusWindowFromNavigation(server, target);
           return true;
@@ -1027,7 +1033,9 @@ namespace umbriel {
       }
       // No layout window in this direction. A detached scratchpad has no
       // layout neighbor, so retain the composite action's workspace fallback.
-      Workspace* workspace = activeWorkspace(server);
+      if (workspace == nullptr || workspace->scratchpad()) {
+        workspace = activeWorkspace(server);
+      }
       WorkspaceGroup* group = workspace != nullptr ? workspace->group() : nullptr;
       if (group == nullptr) {
         return true;
