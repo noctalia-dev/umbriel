@@ -3087,7 +3087,9 @@ namespace umbriel {
   }
 
   void Cursor::beginDrag(MoveGrab& grab) {
+    bool restoredForMove = false;
     if (grab.target == DragTarget::Floating && (grab.view->floatingMaximized() || grab.view->region())) {
+      restoredForMove = true;
       View* view = grab.view;
       const int width = view->floatingSize()[0];
       const double fraction = width > 0 ? std::clamp((grab.startX - view->layoutX()) / width, 0.0, 1.0) : 0.5;
@@ -3114,7 +3116,7 @@ namespace umbriel {
       }
       grab.sourceWorkspace->layoutDetach(grab.view);
     }
-    grab.view->enterDragPresentation();
+    grab.view->enterDragPresentation(restoredForMove);
     grab.physics = grab.view->beginDragPhysics(grab.offsetX, grab.offsetY);
     grab.lastX = m_cursor->x;
     grab.lastY = m_cursor->y;

@@ -775,7 +775,7 @@ namespace umbriel {
     bool presentsCommittedSize() const;
     // Cursor owns when a drag starts and ends; View owns the scene invariants
     // for the temporary global presentation and its resting presentation.
-    void enterDragPresentation();
+    void enterDragPresentation(bool preservePendingSize = false);
     void restoreHomePresentation();
     // Drag physics follows the pointer grab: the grabbed point in frame-local coordinates, then pointer deltas. The
     // sheet keeps settling after the release. False when the sheet did not take the grab (physics off, or nothing

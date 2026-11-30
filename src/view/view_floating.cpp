@@ -119,7 +119,9 @@ namespace umbriel {
   }
 
   FloatingPoint View::settleFloatingDrop(int x, int y) {
-    clearFloatingSizeRequest();
+    if (m_floating.anchor()) {
+      clearFloatingSizeRequest();
+    }
     const wlr_box usable = floatingUsableArea();
     const FloatingPoint settled = grabbableOrigin({x, y}, usable);
     if (settled.x != x || settled.y != y) {
