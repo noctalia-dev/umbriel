@@ -662,8 +662,9 @@ namespace umbriel {
         const std::string configuredProfile = output.value("color_profile", "none");
         const std::string resolvedProfile = output.value("color_profile_resolved", configuredProfile);
         std::println(
-            "  color profile: {} (resolved {}), SDR gamut: {}, mapping staged: {}", configuredProfile, resolvedProfile,
-            output.value("sdr_gamut", "native"), output.value("sdr_gamut_staged", false) ? "yes" : "no"
+            "  color profile: {} (resolved {}), SDR gamut: {}, mapping staged: {}, vcgt staged: {}", configuredProfile,
+            resolvedProfile, output.value("sdr_gamut", "native"),
+            output.value("sdr_gamut_staged", false) ? "yes" : "no", output.value("vcgt_staged", false) ? "yes" : "no"
         );
         // A daemon that predates the characterization fields omits these keys,
         // so the printer degrades to the inert wording instead of throwing.
@@ -1183,6 +1184,7 @@ namespace umbriel {
           // True while the characterized SDR gamut transform is staged on the
           // frame path ("native" stages nothing, pixels stay pass-through).
           {"sdr_gamut_staged", output->stagedSdrGamutTransform() != nullptr},
+          {"vcgt_staged", output->sdrCalibrationStaged()},
           {"bit_depth", output->configuredBitDepth()},
           {"bit_depth_active", output->bitDepthActive()},
           {"bit_depth_fallback_reason", output->bitDepthFallbackReason()},

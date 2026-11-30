@@ -515,6 +515,7 @@ namespace umbriel {
     m_sdrGamutSource = key;
     m_sdrGamutResolved = true;
     m_sdrGamutTransform.reset();
+    m_sdrCalibration = false;
     m_panelDecodeTransform.reset();
     m_panelColorimetry.reset();
     m_iccProfile.reset();
@@ -530,6 +531,20 @@ namespace umbriel {
     // Characterization priority: ICC file > EDID > none. Failures fall back
     // down that chain instead of failing the config (never fail the output).
     std::optional<PanelColorimetry> panel;
+    ColorTransformPtr calibration;
+    const auto stageTransform = [this](ColorTransformPtr encode, wlr_color_transform* ramp) {
+      if (ramp != nullptr) {
+        wlr_color_transform* stages[] = {encode.get(), ramp};
+        ColorTransformPtr calibrated(wlr_color_transform_init_pipeline(stages, std::size(stages)));
+        if (calibrated) {
+          m_sdrCalibration = true;
+          encode = std::move(calibrated);
+        } else {
+          kLog.warn("output '{}': failed to stage the vcgt calibration ramp", m_output->name);
+        }
+      }
+      m_sdrGamutTransform = std::move(encode);
+    };
     if (source != "edid") {
       // The apply-time read is authoritative: the load-time check only rejects
       // obviously unusable paths, and the file can have changed or disappeared
@@ -578,7 +593,7 @@ namespace umbriel {
             SharedColorTransform decode =
                 shareColorTransform(fx_color_transform_init_icc_to_linear(bytes.data(), bytes.size()));
             if (encode && decode) {
-              m_sdrGamutTransform = std::move(encode);
+              stageTransform(std::move(encode), parsed.calibration.get());
               m_panelDecodeTransform = std::move(decode);
               m_resolvedColorProfile = profilePath;
               m_iccProfile = iccStoreForFileProfile(bytes);
@@ -593,6 +608,7 @@ namespace umbriel {
         }
         if (parsed.colorimetry) {
           panel = std::move(parsed.colorimetry);
+          calibration = std::move(parsed.calibration);
           m_resolvedColorProfile = profilePath;
           // The advertised profile is the file exactly as configured.
           m_iccProfile = iccStoreForFileProfile(bytes);
@@ -636,7 +652,7 @@ namespace umbriel {
       return;
     }
 
-    wlr_color_transform* transform = buildSdrGamutTransform(*m_panelColorimetry);
+    ColorTransformPtr transform(buildSdrGamutTransform(*m_panelColorimetry));
     if (transform == nullptr) {
       kLog.error("output '{}': failed to build the SDR gamut transform", m_output->name);
       m_server->updateColorPreferences();
@@ -650,13 +666,12 @@ namespace umbriel {
         && m_panelColorimetry->transfer.exponent <= 0.0F) {
       m_panelDecodeTransform = shareColorTransform(buildPanelDecodeTransform(*m_panelColorimetry));
       if (m_panelDecodeTransform == nullptr) {
-        wlr_color_transform_unref(transform);
         kLog.error("output '{}': failed to build the SDR panel decode table", m_output->name);
         m_server->updateColorPreferences();
         return;
       }
     }
-    m_sdrGamutTransform = ColorTransformPtr(transform);
+    stageTransform(std::move(transform), calibration.get());
     kLog.info("output '{}': SDR gamut mapping active ({} into panel colorimetry)", m_output->name, source);
     m_server->updateColorPreferences();
   }

@@ -6,6 +6,7 @@
 #include "output/hdr_metadata.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <lcms2.h>
@@ -30,6 +31,43 @@ namespace umbriel {
       }
     };
     using ProfilePtr = std::unique_ptr<void, ProfileCloser>;
+
+    ColorTransformPtr readCalibration(cmsHPROFILE profile) {
+      const auto* curves = static_cast<const cmsToneCurve* const*>(cmsReadTag(profile, cmsSigVcgtTag));
+      if (curves == nullptr || curves[0] == nullptr || curves[1] == nullptr || curves[2] == nullptr) {
+        return {};
+      }
+      constexpr size_t kMaxSamples = 1024;
+      const size_t entries = cmsGetToneCurveEstimatedTableEntries(curves[0]);
+      // Use the original knots for small tables. Sample formula tags and
+      // large tables on the same bounded grid as the panel's encode LUT.
+      if (entries >= 2
+          && entries <= kMaxSamples
+          && std::all_of(curves, curves + 3, [entries](const cmsToneCurve* curve) {
+               return cmsGetToneCurveParametricType(curve) == 0
+                   && cmsGetToneCurveEstimatedTableEntries(curve) == entries
+                   && cmsGetToneCurveEstimatedTable(curve) != nullptr;
+             })) {
+        return ColorTransformPtr(wlr_color_transform_init_lut_3x1d(
+            entries, cmsGetToneCurveEstimatedTable(curves[0]), cmsGetToneCurveEstimatedTable(curves[1]),
+            cmsGetToneCurveEstimatedTable(curves[2])
+        ));
+      }
+      std::array<std::array<uint16_t, kMaxSamples>, 3> ramp;
+      for (size_t channel = 0; channel < ramp.size(); ++channel) {
+        for (size_t i = 0; i < kMaxSamples; ++i) {
+          const float x = static_cast<float>(i) / static_cast<float>(kMaxSamples - 1);
+          const float y = cmsEvalToneCurveFloat(curves[channel], x);
+          if (!std::isfinite(y)) {
+            return {};
+          }
+          ramp[channel][i] = static_cast<uint16_t>(std::lround(std::clamp(y, 0.0F, 1.0F) * 65535.0F));
+        }
+      }
+      return ColorTransformPtr(
+          wlr_color_transform_init_lut_3x1d(kMaxSamples, ramp[0].data(), ramp[1].data(), ramp[2].data())
+      );
+    }
 
     float srgbDecodeSample(float encoded) {
       return encoded <= 0.04045F ? encoded / 12.92F : std::pow((encoded + 0.055F) / 1.055F, 2.4F);
@@ -260,9 +298,14 @@ namespace umbriel {
       result.error = "not a 3-channel RGB profile";
       return result;
     }
-    if (cmsIsTag(profile.get(), cmsSigVcgtTag)) {
-      result.warnings.emplace_back("ignoring vcgt tag (a pre-dispatch gamma ramp, not content colorimetry)");
-    }
+    const auto readOutputCalibration = [&] {
+      if (scope == IccClassScope::DisplayOnly && cmsIsTag(profile.get(), cmsSigVcgtTag)) {
+        result.calibration = readCalibration(profile.get());
+        if (!result.calibration) {
+          result.warnings.emplace_back("ignoring an unusable vcgt calibration tag");
+        }
+      }
+    };
     if (cmsIsTag(profile.get(), cmsSigAToB0Tag)
         || cmsIsTag(profile.get(), cmsSigAToB1Tag)
         || cmsIsTag(profile.get(), cmsSigAToB2Tag)
@@ -285,6 +328,7 @@ namespace umbriel {
           && cmsIsCLUT(profile.get(), INTENT_RELATIVE_COLORIMETRIC, LCMS_USED_AS_INPUT)
           && cmsIsCLUT(profile.get(), INTENT_RELATIVE_COLORIMETRIC, LCMS_USED_AS_OUTPUT)) {
         result.hasDisplayLuts = true;
+        readOutputCalibration();
       } else {
         result.error =
             "LUT-based profile needs supported display LUTs in both directions; client profiles require matrix-shaper";
@@ -419,6 +463,7 @@ namespace umbriel {
     }
 
     result.colorimetry = std::move(panel);
+    readOutputCalibration();
     return result;
   }
 

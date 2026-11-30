@@ -112,9 +112,10 @@ CONFIG
 # state in which only the profile states the curve. The optional second argument inflates the file with a 'pad ' tag of
 # that many MiB, kept inside the profile so the header size and the tag table still describe the whole file: clients
 # must budget retained bytes for the file exactly as received. Shape "lut" adds two-way display LUTs.
+# The optional fifth argument "vcgt" adds a calibration ramp with distinct channel gains.
 write_icc_matrix_profile() {
-  local path=$1 pad_mib=${2:-0} gamma=${3:-1.8} shape=${4:-gamma}
-  python3 - "$path" "$pad_mib" "$gamma" "$shape" <<'PY'
+  local path=$1 pad_mib=${2:-0} gamma=${3:-1.8} shape=${4:-gamma} calibration=${5:-}
+  python3 - "$path" "$pad_mib" "$gamma" "$shape" "$calibration" <<'PY'
 import itertools
 import struct
 import sys
@@ -210,6 +211,9 @@ if sys.argv[4] == 'lut':
     to_xyz = lut16(lambda rgb: [value / 2 for value in mulv(matrix, [v ** gamma for v in rgb])])
     to_rgb = lut16(lambda pcs: [max(0, v) ** (1 / gamma) for v in mulv(inverse, [v * 2 for v in pcs])])
     blobs.update({b'A2B0': to_xyz, b'A2B1': to_xyz, b'B2A0': to_rgb, b'B2A1': to_rgb})
+if sys.argv[5] == 'vcgt':
+    ramp = [round(i * 257 * gain) for gain in (0.75, 0.625, 0.5) for i in range(256)]
+    blobs[b'vcgt'] = b'vcgt' + b'\0' * 4 + struct.pack('>I3H768H', 0, 3, 256, 2, *ramp)
 pad_mib = int(sys.argv[2])
 if pad_mib > 0:
     blobs[b'pad '] = b'pad ' + b'\0' * (pad_mib * 1024 * 1024)

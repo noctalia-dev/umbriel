@@ -779,7 +779,7 @@ UMBRIEL_TEST(sdrGamutTransformRefusesAnUnadaptableWhite) {
   }
 }
 
-UMBRIEL_TEST(iccVcgtIsIgnoredOnMatrixShaperProfiles) {
+UMBRIEL_TEST(invalidIccVcgtIsIgnoredOnMatrixShaperProfiles) {
 #if !UMBRIEL_HAS_LCMS2
   std::println("skip: built without lcms2");
 #else
@@ -800,7 +800,7 @@ UMBRIEL_TEST(iccVcgtIsIgnoredOnMatrixShaperProfiles) {
   if (profile == nullptr) {
     return;
   }
-  // vcgt is a pre-dispatch gamma ramp, not content colorimetry: parse must warn and ignore it.
+  // A malformed calibration tag leaves the valid matrix-shaper transform usable.
   const std::array<uint8_t, 4> ramp{0x00, 0x00, 0xFF, 0xFF};
   CHECK(cmsWriteRawTag(profile, cmsSigVcgtTag, ramp.data(), static_cast<cmsUInt32Number>(ramp.size())));
   const std::vector<uint8_t> bytes = saveProfile(profile);
@@ -808,6 +808,7 @@ UMBRIEL_TEST(iccVcgtIsIgnoredOnMatrixShaperProfiles) {
 
   const umbriel::IccParse parsed = umbriel::parseIccProfile(bytes);
   CHECK(parsed.colorimetry.has_value());
+  CHECK(parsed.calibration == nullptr);
   CHECK(std::ranges::any_of(parsed.warnings, [](const std::string& warning) { return warning.contains("vcgt"); }));
 #endif
 }

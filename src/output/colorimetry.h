@@ -115,22 +115,22 @@ namespace umbriel {
     return characterized && gamut == SdrGamut::Srgb && !hdrActive;
   }
 
-  struct IccParse {
-    // Empty when the profile is rejected or the build lacks ICC support.
-    std::optional<PanelColorimetry> colorimetry;
-    // Configured display profile with usable RGB LUTs in both directions.
-    bool hasDisplayLuts = false;
-    // Rejection reason, empty on success.
-    std::string error;
-    // Non-fatal notes (e.g. a vcgt tag that was ignored).
-    std::vector<std::string> warnings;
-  };
-
   // Owning handle for a wlroots color transform.
   struct ColorTransformDeleter {
     void operator()(wlr_color_transform* transform) const;
   };
   using ColorTransformPtr = std::unique_ptr<wlr_color_transform, ColorTransformDeleter>;
+
+  struct IccParse {
+    std::optional<PanelColorimetry> colorimetry;
+    // Configured display profile with usable RGB LUTs in both directions.
+    bool hasDisplayLuts = false;
+    // Optional display calibration to apply after encoding, independent of content colorimetry.
+    ColorTransformPtr calibration;
+    // Rejection reason, empty on success.
+    std::string error;
+    std::vector<std::string> warnings;
+  };
 
   // Refcounted transform ownership for one that outlives the object that built
   // it: a description handed to clients and held by a scene buffer meanwhile.
@@ -148,8 +148,8 @@ namespace umbriel {
 
   // Parses an ICC v2/v4 matrix-shaper profile (rXYZ/gXYZ/bXYZ + wtpt +
   // chad + rTRC/gTRC/bTRC). LUT display profiles are identified separately
-  // for configured outputs. A vcgt tag is ignored with a warning. Built without lcms2
-  // this always fails with an "unsupported" error.
+  // for configured outputs. Their optional vcgt tag provides a calibration
+  // transform. Without lcms2 this fails with an "unsupported" error.
   [[nodiscard]] IccParse
   parseIccProfile(std::span<const uint8_t> data, IccClassScope scope = IccClassScope::DisplayOnly);
 
