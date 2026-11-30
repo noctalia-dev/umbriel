@@ -1985,10 +1985,8 @@ namespace umbriel {
         targets.push_back({view, view->layoutX(), view->layoutY(), geo.width, geo.height});
       }
     }
-    if (View* neighbor = directionalNeighbor(targets, m_focusedView, horizontal, direction)) {
-      return neighbor;
-    }
-    // Cascaded windows overlap. When no edge neighbor exists, use centers to reach overlapping windows too.
+    View* neighbor = directionalNeighbor(targets, m_focusedView, horizontal, direction);
+    // A nearby overlapping window competes with the separated edge neighbor.
     const auto source =
         std::ranges::find_if(targets, [this](const auto& target) { return target.view == m_focusedView; });
     if (source == targets.end()) {
@@ -1997,13 +1995,21 @@ namespace umbriel {
     View* best = nullptr;
     double bestDistance = std::numeric_limits<double>::max();
     for (const auto& candidate : targets) {
+      if (neighbor != nullptr
+          && candidate.view != neighbor
+          && (candidate.x >= source->x + source->width
+              || candidate.x + candidate.width <= source->x
+              || candidate.y >= source->y + source->height
+              || candidate.y + candidate.height <= source->y)) {
+        continue;
+      }
       const double dx = candidate.x + candidate.width / 2.0 - source->x - source->width / 2.0;
       const double dy = candidate.y + candidate.height / 2.0 - source->y - source->height / 2.0;
       if ((horizontal ? dx : dy) * direction <= 0) {
         continue;
       }
       const double distance = dx * dx + dy * dy;
-      if (distance < bestDistance) {
+      if (distance < bestDistance || (distance == bestDistance && candidate.view == neighbor)) {
         best = candidate.view;
         bestDistance = distance;
       }
