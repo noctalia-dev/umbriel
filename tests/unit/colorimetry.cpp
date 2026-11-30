@@ -638,7 +638,7 @@ UMBRIEL_TEST(iccTabulatedTrcBakesEncodeCurve) {
 #endif
 }
 
-UMBRIEL_TEST(iccLutProfilesAreRejected) {
+UMBRIEL_TEST(incompleteIccLutProfilesAreRejected) {
 #if !UMBRIEL_HAS_LCMS2
   std::println("skip: built without lcms2");
 #else
@@ -659,9 +659,7 @@ UMBRIEL_TEST(iccLutProfilesAreRejected) {
   if (profile == nullptr) {
     return;
   }
-  // A presence-only probe: lcms2 refuses to serialize ad-hoc pipelines as
-  // mAB/mBA, but the parser rejects on the tag's presence alone, so a raw
-  // A2B0 tag is exactly what the rejection must key on.
+  // An incomplete display LUT must fall back even when matrix-shaper tags exist.
   const std::array<uint8_t, 4> lutTag{0x6D, 0x66, 0x74, 0x32}; // 'mft2'
   CHECK(cmsWriteRawTag(profile, cmsSigAToB0Tag, lutTag.data(), static_cast<cmsUInt32Number>(lutTag.size())));
   const std::vector<uint8_t> bytes = saveProfile(profile);
@@ -669,6 +667,7 @@ UMBRIEL_TEST(iccLutProfilesAreRejected) {
 
   const umbriel::IccParse parsed = umbriel::parseIccProfile(bytes);
   CHECK(!parsed.colorimetry.has_value());
+  CHECK(!parsed.hasDisplayLuts);
   CHECK(parsed.error.contains("LUT"));
 #endif
 }

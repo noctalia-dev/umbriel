@@ -260,6 +260,9 @@ namespace umbriel {
       result.error = "not a 3-channel RGB profile";
       return result;
     }
+    if (cmsIsTag(profile.get(), cmsSigVcgtTag)) {
+      result.warnings.emplace_back("ignoring vcgt tag (a pre-dispatch gamma ramp, not content colorimetry)");
+    }
     if (cmsIsTag(profile.get(), cmsSigAToB0Tag)
         || cmsIsTag(profile.get(), cmsSigAToB1Tag)
         || cmsIsTag(profile.get(), cmsSigAToB2Tag)
@@ -277,11 +280,16 @@ namespace umbriel {
         || cmsIsTag(profile.get(), cmsSigBToD1Tag)
         || cmsIsTag(profile.get(), cmsSigBToD2Tag)
         || cmsIsTag(profile.get(), cmsSigBToD3Tag)) {
-      result.error = "LUT-based profiles (A2B0/B2A0, D2B0/B2D0) are unsupported; only matrix-shaper profiles are";
+      if (scope == IccClassScope::DisplayOnly
+          && (cmsGetProfileVersion(profile.get()) >= 2 && cmsGetProfileVersion(profile.get()) < 5)
+          && cmsIsCLUT(profile.get(), INTENT_RELATIVE_COLORIMETRIC, LCMS_USED_AS_INPUT)
+          && cmsIsCLUT(profile.get(), INTENT_RELATIVE_COLORIMETRIC, LCMS_USED_AS_OUTPUT)) {
+        result.hasDisplayLuts = true;
+      } else {
+        result.error =
+            "LUT-based profile needs supported display LUTs in both directions; client profiles require matrix-shaper";
+      }
       return result;
-    }
-    if (cmsIsTag(profile.get(), cmsSigVcgtTag)) {
-      result.warnings.emplace_back("ignoring vcgt tag (a pre-dispatch gamma ramp, not content colorimetry)");
     }
 
     const auto* red = static_cast<const cmsCIEXYZ*>(cmsReadTag(profile.get(), cmsSigRedColorantTag));

@@ -1304,6 +1304,12 @@ namespace umbriel {
       }
 
       const ColorDescription& description = imageDescription->description;
+      if (description.iccOnly) {
+        sendIccFile(information, *description.iccProfile);
+        wp_image_description_info_v1_send_done(information);
+        wl_resource_destroy(information);
+        return;
+      }
       wlr_color_primaries primaryCoordinates = description.customPrimaries;
       if (description.data.primaries_named != 0) {
         wlr_color_primaries_from_named(
@@ -1442,9 +1448,19 @@ namespace umbriel {
       // panel characterization stays out of the description — advertising it
       // would make a client convert into an encoding we never produce.
       const bool panelDestination = managedOutput != nullptr && managedOutput->stagedSdrGamutTransform() != nullptr;
+      ColorDescription description = outputColorDescription(output->image_description, sdrWhite, automaticHdr);
+      if (panelDestination
+          && managedOutput->panelColorimetry() == nullptr
+          && managedOutput->iccProfileStore()
+          && description.data.tf_named != WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ) {
+        description.data.tf_named = 0;
+        description.iccOnly = true;
+        description.iccProfile = managedOutput->iccProfileStore();
+        description.decodeTransform = managedOutput->panelDecodeTransform();
+        return description;
+      }
       return characterizedOutputDescription(
-          outputColorDescription(output->image_description, sdrWhite, automaticHdr),
-          panelDestination ? managedOutput->panelColorimetry() : nullptr,
+          std::move(description), panelDestination ? managedOutput->panelColorimetry() : nullptr,
           panelDestination ? managedOutput->iccProfileStore() : IccProfileStore{},
           panelDestination ? managedOutput->panelDecodeTransform() : SharedColorTransform{}
       );
@@ -1477,7 +1493,10 @@ namespace umbriel {
       if (selected == nullptr) {
         selected = preferred != nullptr ? preferred : server.preferredOutput();
       }
-      return selected != nullptr ? descriptionForOutput(selected) : outputColorDescription(nullptr, kDefaultSdrWhite);
+      ColorDescription description = selected != nullptr ? descriptionForOutput(selected) : workingDescription();
+      // Composing directly in a display LUT's encoded space is unnecessary:
+      // clients can provide sRGB and let the compositor apply the same LUT.
+      return description.iccOnly ? workingDescription() : description;
     }
 
     void updateOutputDescription(ManagedOutput* output) {

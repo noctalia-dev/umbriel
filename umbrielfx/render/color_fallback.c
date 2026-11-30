@@ -1,4 +1,5 @@
 #include "render/color.h"
+#include "umbrielfx/render/icc.h"
 
 #include <stdlib.h>
 #include <wlr/util/log.h>
@@ -10,6 +11,10 @@ struct wlr_color_transform* wlr_color_transform_init_linear_to_icc(const void* d
       "LCMS2 is compile-time disabled"
   );
   return NULL;
+}
+
+struct wlr_color_transform* fx_color_transform_init_icc_to_linear(const void* data, size_t size) {
+  return wlr_color_transform_init_linear_to_icc(data, size);
 }
 
 struct wlr_color_transform_lcms2* color_transform_lcms2_from_base(struct wlr_color_transform* tr) {

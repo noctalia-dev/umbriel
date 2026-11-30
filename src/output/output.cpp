@@ -32,6 +32,8 @@
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
 
+#include <umbrielfx/render/icc.h>
+
 extern "C" {
 #include <umbrielfx/render/effect.h>
 #include <wlr/util/transform.h>
@@ -569,6 +571,25 @@ namespace umbriel {
         IccParse parsed = parseIccProfile(bytes);
         for (const std::string& warning : parsed.warnings) {
           kLog.warn("output '{}': color profile '{}': {}", m_output->name, profilePath, warning);
+        }
+        if (parsed.hasDisplayLuts) {
+          if (gamut == SdrGamut::Srgb && m_server->renderer()->features.output_color_transform) {
+            ColorTransformPtr encode(wlr_color_transform_init_linear_to_icc(bytes.data(), bytes.size()));
+            SharedColorTransform decode =
+                shareColorTransform(fx_color_transform_init_icc_to_linear(bytes.data(), bytes.size()));
+            if (encode && decode) {
+              m_sdrGamutTransform = std::move(encode);
+              m_panelDecodeTransform = std::move(decode);
+              m_resolvedColorProfile = profilePath;
+              m_iccProfile = iccStoreForFileProfile(bytes);
+              kLog.info("output '{}': SDR gamut mapping active ({} through a 3D ICC LUT)", m_output->name, source);
+              m_server->updateColorPreferences();
+              return;
+            }
+            parsed.error = "failed to build output ICC transforms";
+          } else {
+            parsed.error = "3D ICC LUTs need sdr_gamut = \"srgb\" and an FP16 output renderer";
+          }
         }
         if (parsed.colorimetry) {
           panel = std::move(parsed.colorimetry);

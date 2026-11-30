@@ -118,6 +118,8 @@ namespace umbriel {
   struct IccParse {
     // Empty when the profile is rejected or the build lacks ICC support.
     std::optional<PanelColorimetry> colorimetry;
+    // Configured display profile with usable RGB LUTs in both directions.
+    bool hasDisplayLuts = false;
     // Rejection reason, empty on success.
     std::string error;
     // Non-fatal notes (e.g. a vcgt tag that was ignored).
@@ -145,8 +147,8 @@ namespace umbriel {
   };
 
   // Parses an ICC v2/v4 matrix-shaper profile (rXYZ/gXYZ/bXYZ + wtpt +
-  // chad + rTRC/gTRC/bTRC). LUT profiles (A2B0/B2A0) and out-of-scope classes
-  // are rejected; a vcgt tag is ignored with a warning. Built without lcms2
+  // chad + rTRC/gTRC/bTRC). LUT display profiles are identified separately
+  // for configured outputs. A vcgt tag is ignored with a warning. Built without lcms2
   // this always fails with an "unsupported" error.
   [[nodiscard]] IccParse
   parseIccProfile(std::span<const uint8_t> data, IccClassScope scope = IccClassScope::DisplayOnly);
