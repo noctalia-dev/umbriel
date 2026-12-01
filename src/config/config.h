@@ -643,6 +643,12 @@ namespace umbriel {
     std::optional<int> animationDimUnfocusedDurationMs;
     std::optional<AnimationCurve> animationDimUnfocusedCurve;
     std::optional<double> animationDimUnfocusedDim;
+    // Override the [animation] event's custom shader; "" clears the global selection.
+    std::optional<std::string> animationWindowsInEffect;
+    std::optional<std::string> animationWindowsOutEffect;
+    std::optional<std::string> animationWindowsMoveEffect;
+    std::optional<std::string> animationBorderEffect;
+    std::optional<std::string> animationDimUnfocusedEffect;
 
     // See RegexPatterns: the regexes are derived from the patterns, so equality compares the patterns alone.
     bool operator==(const WindowRule& other) const {
@@ -763,8 +769,12 @@ namespace umbriel {
           && animationBorderCurve == other.animationBorderCurve
           && animationDimUnfocusedEnabled == other.animationDimUnfocusedEnabled
           && animationDimUnfocusedDurationMs == other.animationDimUnfocusedDurationMs
-          && animationDimUnfocusedCurve == other.animationDimUnfocusedCurve
-          && animationDimUnfocusedDim == other.animationDimUnfocusedDim;
+          && animationDimUnfocusedDim == other.animationDimUnfocusedDim
+          && animationWindowsInEffect == other.animationWindowsInEffect
+          && animationWindowsOutEffect == other.animationWindowsOutEffect
+          && animationWindowsMoveEffect == other.animationWindowsMoveEffect
+          && animationBorderEffect == other.animationBorderEffect
+          && animationDimUnfocusedEffect == other.animationDimUnfocusedEffect;
     }
   };
 
@@ -871,6 +881,11 @@ namespace umbriel {
     std::optional<int> animationDimUnfocusedDurationMs;
     std::optional<AnimationCurve> animationDimUnfocusedCurve;
     std::optional<double> animationDimUnfocusedDim;
+    std::optional<std::string> animationWindowsInEffect;
+    std::optional<std::string> animationWindowsOutEffect;
+    std::optional<std::string> animationWindowsMoveEffect;
+    std::optional<std::string> animationBorderEffect;
+    std::optional<std::string> animationDimUnfocusedEffect;
     bool operator==(const ResolvedWindowRule&) const = default;
   };
 

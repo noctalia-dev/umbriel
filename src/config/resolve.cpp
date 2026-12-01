@@ -634,6 +634,21 @@ namespace umbriel {
       if (rule.animationDimUnfocusedDim) {
         resolved.animationDimUnfocusedDim = rule.animationDimUnfocusedDim;
       }
+      if (rule.animationWindowsInEffect) {
+        resolved.animationWindowsInEffect = rule.animationWindowsInEffect;
+      }
+      if (rule.animationWindowsOutEffect) {
+        resolved.animationWindowsOutEffect = rule.animationWindowsOutEffect;
+      }
+      if (rule.animationWindowsMoveEffect) {
+        resolved.animationWindowsMoveEffect = rule.animationWindowsMoveEffect;
+      }
+      if (rule.animationBorderEffect) {
+        resolved.animationBorderEffect = rule.animationBorderEffect;
+      }
+      if (rule.animationDimUnfocusedEffect) {
+        resolved.animationDimUnfocusedEffect = rule.animationDimUnfocusedEffect;
+      }
     }
     return resolved;
   }

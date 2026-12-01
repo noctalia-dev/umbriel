@@ -279,6 +279,7 @@ namespace umbriel {
           ruleCurveField("curve", &W::animationWindowsInCurve),
           ruleStyleField<W>("style", {"popin", "zoom", "slide", "fade", "none"}, &W::animationWindowsInStyle),
           real("scale", 0.1, 1.0, &W::animationWindowsInScale),
+          optionalEffectField("effect", &W::animationWindowsInEffect),
       };
       static const registry::Fields<W> animationWindowsOut{
           boolean("enabled", &W::animationWindowsOutEnabled),
@@ -286,11 +287,13 @@ namespace umbriel {
           ruleCurveField("curve", &W::animationWindowsOutCurve),
           ruleStyleField<W>("style", {"fade", "slide", "popin", "zoom"}, &W::animationWindowsOutStyle),
           real("scale", 0.1, 1.0, &W::animationWindowsOutScale),
+          optionalEffectField("effect", &W::animationWindowsOutEffect),
       };
       static const registry::Fields<W> animationWindowsMove{
           boolean("enabled", &W::animationWindowsMoveEnabled),
           integer("duration_ms", 1, 10000, &W::animationWindowsMoveDurationMs),
           ruleCurveField("curve", &W::animationWindowsMoveCurve),
+          optionalEffectField("effect", &W::animationWindowsMoveEffect),
       };
       static const registry::Fields<W> animationWindowsResize{
           boolean("enabled", &W::animationWindowsResizeEnabled),
@@ -306,12 +309,14 @@ namespace umbriel {
           boolean("enabled", &W::animationBorderEnabled),
           integer("duration_ms", 1, 10000, &W::animationBorderDurationMs),
           ruleCurveField("curve", &W::animationBorderCurve),
+          optionalEffectField("effect", &W::animationBorderEffect),
       };
       static const registry::Fields<W> animationDimUnfocused{
           boolean("enabled", &W::animationDimUnfocusedEnabled),
           integer("duration_ms", 1, 10000, &W::animationDimUnfocusedDurationMs),
           ruleCurveField("curve", &W::animationDimUnfocusedCurve),
           real("dim", 0.0, 1.0, &W::animationDimUnfocusedDim),
+          optionalEffectField("effect", &W::animationDimUnfocusedEffect),
       };
       static const registry::Fields<W> animation{
           registry::table<W>("windows_in", self, animationWindowsIn),
@@ -497,6 +502,27 @@ namespace umbriel {
       recordRuleEffect(context, keys, "backdrop_effect", EffectKind::Backdrop, [&loaded, index] {
         loaded.windowRules[index].backdropEffect.reset();
       });
+      const auto recordAnimationEffect = [&](std::string_view event, std::optional<std::string> WindowRule::* member) {
+        const toml::node* animation = keys.node("animation");
+        const toml::node* eventTable =
+            animation != nullptr && animation->is_table() ? animation->as_table()->get(event) : nullptr;
+        const toml::node* effect =
+            eventTable != nullptr && eventTable->is_table() ? eventTable->as_table()->get("effect") : nullptr;
+        if (effect == nullptr || !effect->is_string()) {
+          return;
+        }
+        addEffectReference(
+            context.effectReferences, keys.qualified(std::format("animation.{}.effect", event)),
+            {*effect->value<std::string>(), effect->source()}, EffectKind::Animation, false,
+            [&loaded, index, member] { loaded.windowRules[index].*member = std::nullopt; },
+            EffectReferenceConstraint::PresetOnly
+        );
+      };
+      recordAnimationEffect("windows_in", &WindowRule::animationWindowsInEffect);
+      recordAnimationEffect("windows_out", &WindowRule::animationWindowsOutEffect);
+      recordAnimationEffect("windows_move", &WindowRule::animationWindowsMoveEffect);
+      recordAnimationEffect("border", &WindowRule::animationBorderEffect);
+      recordAnimationEffect("dim_unfocused", &WindowRule::animationDimUnfocusedEffect);
       return true;
     }
 
