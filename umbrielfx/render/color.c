@@ -197,7 +197,7 @@ static float transfer_function_eval_inverse_eotf(enum wlr_color_transfer_functio
   case WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR:
     return x;
   case WLR_COLOR_TRANSFER_FUNCTION_GAMMA22:
-    return powf(x, 1.0 / 2.2);
+    return powf(fmaxf(x, 0.0f), 1.0 / 2.2);
   case WLR_COLOR_TRANSFER_FUNCTION_BT1886:
     return bt1886_eval_inverse_eotf(x);
   }

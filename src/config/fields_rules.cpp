@@ -40,6 +40,9 @@ namespace umbriel {
           registry::text("spawn_when_empty", &ScratchpadConfig::spawnWhenEmpty),
           registry::boolean("hide_when_empty", &ScratchpadConfig::hideWhenEmpty),
           registry::boolean("proportional_size", &ScratchpadConfig::proportionalSize),
+          registry::boolean("modal", &ScratchpadConfig::modal),
+          registry::boolean("sticky", &ScratchpadConfig::sticky),
+          registry::table("layout", &ScratchpadConfig::layout, workspaceLayoutFields()),
       };
       return fields;
     }
@@ -173,6 +176,7 @@ namespace umbriel {
           strict(regexField("app_id", &W::appIdPatterns)),
           strict(regexField("title", &W::titlePatterns)),
           strict(regexField("xdg_tag", &W::xdgTagPatterns)),
+          strict(regexField("output", &W::outputPatterns)),
           strict(registry::choice("content_type", &W::matchContentType, contentTypes())),
           registry::checked<W>(
               "layout", KeyDescription("enum_or_array").withValues(registry::choiceNames(layoutModes())),
@@ -202,6 +206,7 @@ namespace umbriel {
           ),
           strict(boolean("is_focused", &W::matchFocused)),
           strict(boolean("is_floating", &W::matchFloating)),
+          strict(boolean("is_maximized", &W::matchMaximized)),
           strict(boolean("is_maximized_to_edges", &W::matchMaximizedToEdges)),
           strict(boolean("is_pinned", &W::matchPinned)),
           strict(boolean("is_scratchpad", &W::matchScratchpad)),
@@ -267,6 +272,7 @@ namespace umbriel {
           integer("corner_radius", 0, 100, &W::cornerRadius),
           boolean("shadow", &W::shadow),
           optionalEffectField("border_effect", &W::borderEffect),
+          boolean("border_effect_unfocused", &W::borderUnfocused),
           optionalEffectField("window_effect", &W::windowEffect),
           registry::table<W>("default_floating_size", self, floatingSize),
           registry::table<W>("default_floating_size_px", self, floatingSizePx),

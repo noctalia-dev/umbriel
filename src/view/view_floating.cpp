@@ -2,6 +2,7 @@
 #include "input/cursor.h"
 #include "input/seat.h"
 #include "layer/layer_surface.h"
+#include "layout/layout.h"
 #include "layout/scrolling.h"
 #include "output/output.h"
 #include "overview/overview.h"
@@ -24,6 +25,28 @@ extern "C" {
 #include "xwayland/xwayland.h"
 
 namespace umbriel {
+  std::array<int, 2> View::floatingRuleSize(const ResolvedWindowRule& rule, const wlr_box& usable) const {
+    const SizeHints hints = sizeHints();
+    const int border = rule.borderWidth.value_or(config().appearance.borderWidth)
+        + rule.outerBorderWidth.value_or(config().appearance.outerBorderWidth);
+    const int bar = wantsTitleBar(rule.titleBar.value_or(config().appearance.titleBar.mode))
+        ? config().appearance.titleBar.height
+        : 0;
+    int width = 0;
+    int height = 0;
+    if (rule.defaultFloatingWidthPx) {
+      width = clampWidth(*rule.defaultFloatingWidthPx, hints);
+    } else if (rule.defaultFloatingWidth && usable.width > 0) {
+      width = clampWidth(floatingFractionSize(*rule.defaultFloatingWidth, usable.width, 2 * border), hints);
+    }
+    if (rule.defaultFloatingHeightPx) {
+      height = clampHeight(*rule.defaultFloatingHeightPx, hints);
+    } else if (rule.defaultFloatingHeight && usable.height > 0) {
+      height = clampHeight(floatingFractionSize(*rule.defaultFloatingHeight, usable.height, 2 * border + bar), hints);
+    }
+    return {width, height};
+  }
+
   wlr_box View::floatingUsableArea() const {
     if (m_workspace != nullptr && m_workspace->group() != nullptr && m_workspace->group()->output() != nullptr) {
       return m_workspace->group()->output()->usableArea();
@@ -96,6 +119,9 @@ namespace umbriel {
   }
 
   FloatingPoint View::settleFloatingDrop(int x, int y) {
+    if (m_floating.anchor()) {
+      clearFloatingSizeRequest();
+    }
     const wlr_box usable = floatingUsableArea();
     const FloatingPoint settled = grabbableOrigin({x, y}, usable);
     if (settled.x != x || settled.y != y) {
@@ -193,6 +219,7 @@ namespace umbriel {
     }
     FloatingPoint origin = centeredOrigin(usable, geo.width, geo.height + titleBarHeight());
     origin.y += titleBarHeight();
+    clearFloatingSizeRequest();
     clearRegionState();
     animateTo(origin.x, origin.y);
     m_floating.rememberPositionFraction(origin, usable);
@@ -210,6 +237,7 @@ namespace umbriel {
     if (!floatingPosition) {
       return false;
     }
+    clearFloatingSizeRequest();
     clearRegionState();
     animateTo(floatingPosition->x, floatingPosition->y);
     m_floating.rememberPositionFraction(*floatingPosition, usable);
@@ -227,6 +255,7 @@ namespace umbriel {
     }
     FloatingPoint origin = {.x = layoutTargetX() + deltaX, .y = layoutTargetY() + deltaY};
     origin = clampFloatingOrigin(origin, geo, usable);
+    clearFloatingSizeRequest();
     clearRegionState();
     animateTo(origin.x, origin.y);
     m_floating.rememberPositionFraction(origin, usable);
@@ -253,7 +282,8 @@ namespace umbriel {
       origin.x = area.x + area.width - geo.width;
       break;
     case WLR_EDGE_TOP:
-      origin.y = area.y;
+      // The origin is the client's top; a title bar sits above it inside the margin.
+      origin.y = area.y + titleBarHeight();
       break;
     case WLR_EDGE_BOTTOM:
       origin.y = area.y + area.height - geo.height;
@@ -264,6 +294,7 @@ namespace umbriel {
     if (origin.x == current.x && origin.y == current.y) {
       return false;
     }
+    clearFloatingSizeRequest();
     clearRegionState();
     animateTo(origin.x, origin.y);
     m_floating.rememberPositionFraction(origin, usable);
@@ -482,15 +513,11 @@ namespace umbriel {
   void View::clearFloatingSizeRequest() {
     m_floating.clearSizeRequest();
     m_floatingSizeConfigure.reset();
-    m_openingFloatingSize.reset();
     m_xwaylandResizeConfigurePending = false;
     m_pointerResizeSettling = false;
   }
 
   std::array<int, 2> View::floatingSize() const {
-    if (openingAnimationActive() && m_openingFloatingSize) {
-      return *m_openingFloatingSize;
-    }
     if (const auto& pending = m_floating.pendingSize()) {
       return *pending;
     }
@@ -521,7 +548,7 @@ namespace umbriel {
   }
 
   bool View::resizeFloatingFractions(
-      const std::optional<double>& widthFraction, const std::optional<double>& heightFraction
+      const std::optional<double>& widthFraction, const std::optional<double>& heightFraction, bool animate
   ) {
     if (!m_mapped || m_tiled || currentFullscreen() || scheduledFullscreen()) {
       return false;
@@ -542,7 +569,12 @@ namespace umbriel {
     clearRegionState();
     dropMaximizedForResize();
     requestFloatingSize(width, height);
-    beginResizeAnimation(width, height);
+    if (animate) {
+      beginResizeAnimation(width, height);
+    } else {
+      cancelSizeAnimation();
+      m_pointerResizeSettling = m_floatingSizeConfigure.has_value();
+    }
     clampFloatingPositionForSize(width, height);
     return true;
   }
@@ -614,9 +646,12 @@ namespace umbriel {
     if (!current) {
       return;
     }
-    // The same 0.1 fraction floor the fraction path enforces, so a hint-less
-    // client cannot collapse to a single pixel.
-    const double target = std::clamp(*current + delta, 0.1, 1.0);
+    // The same step rule as the fraction path: a 0.1 floor so a hint-less client cannot collapse to a single pixel,
+    // and a float already past a limit never moves against the step.
+    const auto target = stepFraction(*current, delta, 1.0);
+    if (!target) {
+      return;
+    }
     const SizeHints hints = sizeHints();
     const auto [basisWidth, basisHeight] = floatingSize();
     // A pending size and the position animation target form one logical box.
@@ -628,8 +663,8 @@ namespace umbriel {
         .width = basisWidth,
         .height = basisHeight,
     };
-    const int width = widthAxis ? clampWidth(floatingFractionSize(target, usable.width), hints) : basisWidth;
-    const int height = widthAxis ? basisHeight : clampHeight(floatingFractionSize(target, usable.height), hints);
+    const int width = widthAxis ? clampWidth(floatingFractionSize(*target, usable.width), hints) : basisWidth;
+    const int height = widthAxis ? basisHeight : clampHeight(floatingFractionSize(*target, usable.height), hints);
     if (width <= 0 || height <= 0) {
       return;
     }
@@ -694,13 +729,7 @@ namespace umbriel {
   }
 
   void View::adoptFloatingClientSize() {
-    if (m_tiled
-        || !m_mapped
-        || scheduledFullscreen()
-        || scheduledMaximized()
-        || m_region
-        || sizeGrabTracksPointer()
-        || openingAnimationActive()) {
+    if (m_tiled || !m_mapped || scheduledFullscreen() || scheduledMaximized() || m_region || sizeGrabTracksPointer()) {
       return;
     }
     const auto requested = m_floating.pendingSize();
@@ -713,10 +742,8 @@ namespace umbriel {
     if (geo.width <= 0 || geo.height <= 0) {
       return;
     }
-    const auto openingSize = m_openingFloatingSize;
-    m_openingFloatingSize.reset();
-    if ((requested && (geo.width != (*requested)[0] || geo.height != (*requested)[1]))
-        || (openingSize && (geo.width != (*openingSize)[0] || geo.height != (*openingSize)[1]))) {
+    // An opener's inset already scales from the size its client draws.
+    if (!openingAnimationActive() && requested && (geo.width != (*requested)[0] || geo.height != (*requested)[1])) {
       beginResizeAnimation(geo.width, geo.height);
       if (anchor && !attached()) {
         const FloatingPoint origin = anchoredContentOrigin(*anchor, edges, geo);
@@ -729,17 +756,11 @@ namespace umbriel {
       adoptScheduledSize(geo.width, geo.height);
       const wlr_box usable = floatingUsableArea();
       if (!requested
-          && !openingSize
           && m_workspace != nullptr
           && m_workspace->layoutMode() == LayoutMode::Stacking
           && !m_floating.restoredOrigin(usable)
           && transientParent() == nullptr) {
         placeInUsableArea();
-      } else if (openingSize) {
-        if (const auto clamped =
-                floatingClampTarget({layoutTargetX(), layoutTargetY()}, geo.width, geo.height, false)) {
-          animateTo(clamped->x, clamped->y);
-        }
       } else {
         clampFloatingPosition();
       }

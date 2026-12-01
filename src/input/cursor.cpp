@@ -143,6 +143,16 @@ namespace umbriel {
       return true;
     }
 
+    // The workspace a drag drops `view` into: a scratchpad window's own, wherever the pointer is, else the active
+    // workspace of the pointer's output.
+    Workspace* dropWorkspace(Server& server, View& view, Output* output) {
+      if (const ScratchpadManager* scratchpad = server.scratchpadManager();
+          scratchpad != nullptr && scratchpad->contains(&view)) {
+        return view.workspace();
+      }
+      return output != nullptr && output->workspaceGroup() != nullptr ? output->workspaceGroup()->active() : nullptr;
+    }
+
   } // namespace
 
   Cursor::Cursor(Server& server) : m_server(&server) {
@@ -309,6 +319,7 @@ namespace umbriel {
       forwardEffectPointer();
       if (m_compositorOwnsCursor) {
         setXcursor(m_compositorCursorName.c_str());
+        refreshPointerFocus();
       } else {
         restoreClientCursor();
       }
@@ -333,6 +344,7 @@ namespace umbriel {
         forwardEffectPointer();
         if (m_compositorOwnsCursor) {
           setXcursor(m_compositorCursorName.c_str());
+          refreshPointerFocus();
         } else {
           restoreClientCursor();
         }
@@ -361,6 +373,13 @@ namespace umbriel {
     m_cursorHidden = true;
     forwardEffectPointer();
     wlr_cursor_set_surface(m_cursor, nullptr, 0, 0);
+    // An invisible cursor must not keep a client looking pointed at: drop pointer focus so the surface under it
+    // receives leave and stops drawing hover state. A pointer constraint (a game's lock or confinement) owns that
+    // focus instead: clearing it would strand the lock and churn leave/enter on every hide, so setPointerFocus keeps
+    // focus on the constrained surface while hidden.
+    if (m_activeConstraint == nullptr) {
+      clearPointerFocus();
+    }
   }
 
   void Cursor::forwardEffectPointer() const {
@@ -1087,10 +1106,8 @@ namespace umbriel {
     }
     bool tiled = view->tiled();
     if (ScratchpadManager* scratchpad = m_server->scratchpadManager();
-        scratchpad != nullptr && scratchpad->contains(view)) {
+        scratchpad != nullptr && !tiled && scratchpad->contains(view)) {
       view->restoreMaximizedForMove();
-      view->setFloating(true);
-      tiled = false;
     }
 
     if (!tiled && (view->region() || view->floatingMaximized())) {
@@ -1182,11 +1199,6 @@ namespace umbriel {
       resetMode();
     }
     bool tiled = view->tiled();
-    if (ScratchpadManager* scratchpad = m_server->scratchpadManager();
-        scratchpad != nullptr && !view->attached() && scratchpad->contains(view)) {
-      view->setFloating(true);
-      tiled = false;
-    }
 
     if (tiled) {
       Workspace* workspace = view->workspace();
@@ -1862,11 +1874,6 @@ namespace umbriel {
         return;
       }
       if (auto* grab = std::get_if<TiledResizeGrab>(&m_grab)) {
-        if (grab->deferred && grab->session != nullptr && grab->workspace != nullptr) {
-          grab->session->applyDelta(
-              m_cursor->x - grab->startX, m_cursor->y - grab->startY, grab->workspace->tiledArea()
-          );
-        }
         if (grab->workspace != nullptr) {
           if (grab->workspace->focusedView() == grab->view) {
             grab->workspace->reevaluateFocusedColumn();
@@ -2084,7 +2091,12 @@ namespace umbriel {
       } else if (surface == nullptr || wlr_xwayland_surface_try_from_wlr_surface(surface) == nullptr) {
         // A press on an override-redirect X11 menu leaves the keyboard with the menu.
         wlr_output* wlrOutput = wlr_output_layout_output_at(m_server->outputLayout(), m_cursor->x, m_cursor->y);
-        m_server->refocusExplicit(m_server->outputFromWlr(wlrOutput));
+        Output* output = m_server->outputFromWlr(wlrOutput);
+        // A press on a modal scratchpad's backdrop dismisses it.
+        if (ScratchpadManager* pad = m_server->scratchpadManager(); pad != nullptr && pad->modalOn(output)) {
+          pad->dismissOn(output);
+        }
+        m_server->refocusExplicit(output);
       }
     }
   }
@@ -2709,6 +2721,7 @@ namespace umbriel {
     // The same gates as hover: grabs, lock, exclusive layers, and the overview keep their focus.
     wlr_seat* seat = m_server->seat()->wlr();
     if (!isPassthrough()
+        || m_cursorHidden
         || seat->drag != nullptr
         || seat->pointer_state.button_count != 0
         || wlr_seat_pointer_has_grab(seat)
@@ -3077,7 +3090,9 @@ namespace umbriel {
   }
 
   void Cursor::beginDrag(MoveGrab& grab) {
+    bool restoredForMove = false;
     if (grab.target == DragTarget::Floating && (grab.view->floatingMaximized() || grab.view->region())) {
+      restoredForMove = true;
       View* view = grab.view;
       const int width = view->floatingSize()[0];
       const double fraction = width > 0 ? std::clamp((grab.startX - view->layoutX()) / width, 0.0, 1.0) : 0.5;
@@ -3104,7 +3119,7 @@ namespace umbriel {
       }
       grab.sourceWorkspace->layoutDetach(grab.view);
     }
-    grab.view->enterDragPresentation();
+    grab.view->enterDragPresentation(restoredForMove);
     grab.physics = grab.view->beginDragPhysics(grab.offsetX, grab.offsetY);
     grab.lastX = m_cursor->x;
     grab.lastY = m_cursor->y;
@@ -3135,7 +3150,10 @@ namespace umbriel {
       return;
     }
 
-    Workspace* workspace = output->workspaceGroup()->active();
+    Workspace* workspace = dropWorkspace(*m_server, *grab->view, output);
+    if (workspace == nullptr) {
+      return;
+    }
     grab->drop = computeDropTarget(
         *workspace, m_cursor->x, m_cursor->y, grab->view,
         DropTargetOptions{
@@ -3196,7 +3214,7 @@ namespace umbriel {
       clearDropZonePreview();
       return;
     }
-    const Workspace* workspace = output->workspaceGroup()->active();
+    const Workspace* workspace = dropWorkspace(*m_server, *grab->view, output);
     if (workspace == nullptr || !workspace->layoutConfig().stacking.dropZones || !grab->view->canSetRegion(workspace)) {
       clearDropZonePreview();
       return;
@@ -3279,7 +3297,7 @@ namespace umbriel {
     // into the layout rather than staying detached.
     Output* destination =
         m_server->outputFromWlr(wlr_output_layout_output_at(m_server->outputLayout(), m_cursor->x, m_cursor->y));
-    Workspace* workspace = destination != nullptr ? destination->workspaceGroup()->active() : nullptr;
+    Workspace* workspace = dropWorkspace(*m_server, *view, destination);
     if (grab->target == DragTarget::Tiled && workspace != nullptr && workspace->layoutMode() == LayoutMode::Stacking) {
       view->floatForStackingLayout();
     } else {
@@ -3682,6 +3700,13 @@ namespace umbriel {
   }
 
   void Cursor::setPointerFocus(wlr_surface* surface, double sx, double sy, uint32_t timeMsec) {
+    // Compositor warps and refreshes run while the cursor is hidden; none of them may hand pointer focus to the
+    // surface under the invisible cursor. The constrained surface is the exception: the locking client keeps its
+    // focus across hides so the lock is not stranded, but a warp elsewhere still releases it.
+    if (m_cursorHidden && (m_activeConstraint == nullptr || surface != m_activeConstraint->surface)) {
+      clearPointerFocus();
+      return;
+    }
     if (surface == nullptr) {
       clearPointerFocus();
       return;
@@ -3831,6 +3856,7 @@ namespace umbriel {
       return;
     }
 
+    // Mod hover only hints resize near an edge; a move shows its cursor once the drag starts.
     const bool modHeld = (m_server->keyboardModifiers() & m_server->modKey()) != 0;
     if (modHeld && under != nullptr && under->mapped()) {
       const uint32_t edges = hoverResizeEdges(under);
@@ -3839,8 +3865,6 @@ namespace umbriel {
         setCompositorCursor(name != nullptr ? name : "default");
         return;
       }
-      setCompositorCursor("grab");
-      return;
     }
 
     if (!modHeld) {
@@ -3890,27 +3914,10 @@ namespace umbriel {
       resetMode();
       return;
     }
-    // With windows_resize.wait_for_redraw each step is a held switch, like any other resizing reflow: the next step
-    // waits until the clients have redrawn at the last one, so no frame shows a buffer stretched to a box it was not
-    // drawn for.
-    const auto& animation = config().animation;
-    const bool lockstep = animation.windowsResize.waitsForClient(animation.enabled);
-    if (lockstep && grab->workspace->layoutMotionWaiting()) {
-      grab->deferred = true;
-      return;
-    }
-    grab->deferred = false;
     const wlr_box usable = grab->workspace->tiledArea();
     grab->session->applyDelta(m_cursor->x - grab->startX, m_cursor->y - grab->startY, usable);
     grab->view->setMaximizedState(false);
-    grab->workspace->markArrange(lockstep);
-  }
-
-  void Cursor::resumeTiledResize(const Workspace* workspace) {
-    const auto* grab = std::get_if<TiledResizeGrab>(&m_grab);
-    if (grab != nullptr && grab->workspace == workspace && grab->deferred) {
-      processResizeTile();
-    }
+    grab->workspace->markArrange(false);
   }
 
 } // namespace umbriel

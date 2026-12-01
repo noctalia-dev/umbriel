@@ -59,6 +59,9 @@ namespace umbriel {
         WorkspaceGroup& group, wlr_ext_workspace_handle_v1* handle, std::string id, std::string name, size_t index,
         bool named, ResolvedLayoutConfig layoutConfig
     );
+    // A scratchpad's workspace: outside every output's inventory and the ext-workspace protocol, drawn in the server's
+    // scratchpad tree. It stays active; ScratchpadManager shows and hides its windows one by one.
+    Workspace(WorkspaceGroup& group, std::string_view scratchpadName, ResolvedLayoutConfig layoutConfig);
     ~Workspace();
 
     Workspace(const Workspace&) = delete;
@@ -76,6 +79,7 @@ namespace umbriel {
     bool transferred() const { return m_transferred; }
     size_t index() const { return m_index; }
     bool active() const { return m_active; }
+    bool scratchpad() const { return m_scratchpad; }
     const std::shared_ptr<const DisplacedWorkspace>& displacedWorkspace() const { return m_displacedWorkspace; }
     std::shared_ptr<WorkspaceLaunchAnchor> reserveForLaunch() const { return m_launchAnchor; }
     bool launchReserved() const { return m_launchAnchor.use_count() > 1; }
@@ -118,6 +122,8 @@ namespace umbriel {
     wlr_scene_tree* viewLayer(bool tiled) const { return tiled ? m_tiledLayer : m_floatingLayer; }
     wlr_scene_tree* tileShadowLayer() const { return m_tileShadowLayer; }
     wlr_scene_tree* fullscreenTree() const { return m_fullscreenTree; }
+    // A scratchpad workspace's tree lives in the server's scratchpad tree, above its dim rect and blur.
+    wlr_scene_tree* tree() const { return m_tree; }
     bool floatingLayerRaised() const;
     // The focused tile is drawn above floating fullscreen windows and, in scrolling, fullscreen in its column.
     bool liftedAboveFullscreen(const View* view) const;
@@ -175,9 +181,9 @@ namespace umbriel {
     void layoutDetach(View* view, bool animate = false);
     // Keeps a closed tile's held snapshot until the tiles filling its space have redrawn at their new sizes.
     void holdCloseSnapshot(CloseSnapshotId snapshot);
-    // Focus is about to move with a layout change: to an opening tile, or away from a closing one. With
-    // windows_resize.wait_for_redraw, members keep drawing the focus they show now until the next arrange ends; a
-    // member that arrange freezes for its clients keeps it until the switch, so focus lands with the new layout.
+    // Focus is about to move with a layout change: to an opening tile, or away from a closing one. Members keep drawing
+    // the focus they show now until the next arrange ends; a member that arrange freezes for its clients keeps it until
+    // the switch, so focus lands with the new layout.
     void deferFocusChrome();
     // Whether `view` records focus changes instead of drawing them; see deferFocusChrome.
     bool defersFocusChrome(const View* view) const;
@@ -225,8 +231,8 @@ namespace umbriel {
     bool cycleFocusedHeight(int direction);
     bool setFocusedWidth(double fraction);
     bool centerFocusedColumn();
-    // Incremental width change: apply `delta` to the focused column's current
-    // width fraction, clamped to [0.1, 1.0].
+    // Incremental width change: step the focused column's current width
+    // fraction by `delta`, as `stepFraction` does.
     bool modifyFocusedWidth(double delta);
     bool setFocusedHeight(double fraction);
     bool modifyFocusedHeight(double delta);
@@ -286,7 +292,8 @@ namespace umbriel {
     // overscrolls on purpose.
     void clampScrollToRange();
     // Own every view close snapshot so it follows workspace visibility and translation: the workspace translates the
-    // snapshot with its slides and hides it while the workspace is not showing.
+    // snapshot with its slides and hides it while the workspace is not showing. A scratchpad workspace is always
+    // active, so its snapshots instead follow the pad's own visibility fade.
     void trackCloseSnapshot(CloseSnapshotId id, const wlr_box& outputBox);
     // Drop `view` from the running motion without touching its presentation; the caller now owns its box.
     void releaseLayoutMotion(View* view);
@@ -294,9 +301,14 @@ namespace umbriel {
     const AnimatedValue* layoutMotionValue() const;
     // Advances the motion; true while it is still running.
     bool tickLayoutMotion(double nowMsec);
-    bool layoutMotionActive() const { return m_motion.progress.animating() || !m_motion.views.empty(); }
-    // A resizing reflow held until its clients redraw (windows_resize.wait_for_redraw).
+    // The size half of the running motion, while windows_resize animates it.
+    bool layoutSizeAnimating() const { return m_motion.size.animating(); }
     bool layoutMotionWaiting() const { return m_motion.waiting; }
+    // Ends a motion held for its clients as soon as the last of them has answered, on the commit that answered it.
+    void releaseAnsweredLayoutHold();
+    bool layoutMotionActive() const {
+      return m_motion.waiting || m_motion.progress.animating() || !m_motion.views.empty();
+    }
     // Explicit strip scrolling defers one hover refresh until its layout motion settles and the pointer moves.
     void deferScrollHoverFocus() { m_scrollHoverFocusDeferred = true; }
     bool scrollHoverFocusDeferred() const { return m_scrollHoverFocusDeferred; }
@@ -306,6 +318,7 @@ namespace umbriel {
     void transferTo(WorkspaceGroup& group);
     void syncFloatingLayer();
     friend class WorkspaceGroup;
+    friend class ScratchpadManager;
 
     void applyPositions(bool animate);
     wlr_box tiledTargetBox(const View* view, const wlr_box& usable, const Layout* layout = nullptr) const;
@@ -314,14 +327,15 @@ namespace umbriel {
     // Resize the focused floating window by usable-area fractions; an axis
     // without a fraction keeps its current basis size. False when no float is
     // focused or the usable area is degenerate.
-    bool resizeFocusedFloating(const std::optional<double>& widthFrac, const std::optional<double>& heightFrac);
+    bool resizeFocusedFloating(
+        const std::optional<double>& widthFrac, const std::optional<double>& heightFrac, bool animate = true
+    );
     // The focused floating window's pixel size and usable extent on one axis,
     // as {size, extent}; nullopt when unavailable.
     std::optional<std::array<int, 2>> focusedFloatingAxis(bool width) const;
     // The focused floating window's size as a fraction of the usable axis; nullopt when unavailable.
     std::optional<double> focusedFloatingFraction(bool width) const;
     View* focusAlongStrip(int direction);
-    View* floatingFocusTarget(bool horizontal, int direction) const;
     View* focusWithinLane(int direction);
     // Directional focus lands on the most recently focused window of the group
     // the move entered (target column, or crossed dwindle subtree). Moves that
@@ -334,11 +348,14 @@ namespace umbriel {
     // Snap or animate every tiled member of the layout into its slot from wherever it is presented now.
     void applyTiledMotion(const wlr_box& usable, bool animate);
     void startLayoutTimelines(double positionSpeed, double sizeSpeed);
-    // Advances a motion held by windows_resize.wait_for_redraw; true while it still holds.
+    // Advances a motion held for its clients' redraw; true while it still holds.
     bool tickLayoutMotionWait(double nowMsec);
+    bool layoutHoldAnswered() const;
+    void releaseLayoutHold();
     bool heldOpenerAlive(const View* view) const;
     void resumeHeldOpeners();
     void endLayoutMotion();
+    // A scratchpad workspace reads its pad's visibility fade here, so every caller presents its snapshots the same way.
     void syncCloseSnapshots();
     void discardCloseSnapshots();
     WorkspaceGroup* m_group = nullptr;
@@ -349,6 +366,7 @@ namespace umbriel {
     bool m_named = false;
     bool m_transferred = false;
     bool m_active = false;
+    bool m_scratchpad = false;
     std::shared_ptr<const DisplacedWorkspace> m_displacedWorkspace;
     std::shared_ptr<WorkspaceLaunchAnchor> m_launchAnchor = std::make_shared<WorkspaceLaunchAnchor>();
     std::vector<View*> m_views;
@@ -406,11 +424,14 @@ namespace umbriel {
       AnimatedValue size;
       MonotonicEasing sizeCurve;
       bool sizePhysics = false;
-      // windows_resize.wait_for_redraw: the timelines have not started yet, because a resized member's client has not
-      // redrawn at its new size. waitStartMsec is the animation clock at the first held frame.
+      // The timelines have not started yet, because a resized member's or an opener's client has not redrawn at its
+      // new size. waitStartMsec is the animation clock at the first held frame. animateAfterWait starts windows_move
+      // and windows_resize from the held boxes once the hold ends, instead of switching in one frame.
       bool waiting = false;
+      bool animateAfterWait = false;
+      double pendingPositionSpeed = 0.0;
+      double pendingSizeSpeed = 0.0;
       std::optional<double> waitStartMsec;
-      // Openers kept hidden, and members whose frame is frozen, until the held motion switches.
       struct Opener {
         View* view = nullptr;
         wlr_box box{};
@@ -514,6 +535,8 @@ namespace umbriel {
     void refreshWorkspaceMetadata();
     bool pruneDisplacedWorkspaces();
     size_t storedWorkspaceCount() const { return m_workspaces.size() + m_reservedWorkspaces.size(); }
+    // The scratchpad workspaces presented on this output. They are in no inventory, so the passes over it add these.
+    std::vector<Workspace*> scratchpadWorkspaces() const;
 
     void beginReveal();
     // The workspace a reveal at `progress` shows coming in; the previous one when progress is held at the base.
