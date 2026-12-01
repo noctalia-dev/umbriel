@@ -229,6 +229,55 @@ if ((right_y >= high_y)); then
   exit 1
 fi
 
+# Inside one column the hint is the destination row, not a gap between rows.
+# The boundary next to the source is a no-op but still draws the source's row.
+mapfile -t column_rows < <("$UMBRIEL" windows --json \
+  | jq -r '.[] | select(.title | startswith("scroll-swap-")) | "\(.y) \(.title)"' \
+  | sort -n | cut -d' ' -f2-)
+top_title=${column_rows[0]}
+second_title=${column_rows[1]}
+bottom_title=${column_rows[2]}
+read -r top_x top_y top_w top_h < <(box "$top_title")
+read -r second_x second_y second_w second_h < <(box "$second_title")
+second_half="$second_x $second_y $second_w $((second_h / 2))"
+top_box=$(box "$top_title")
+pointer_hold "$OUTPUT_LAYOUT_W" "$OUTPUT_LAYOUT_H" move $((top_x + top_w / 2)) $((top_y + top_h / 2)) mod logo press "$BTN_LEFT" \
+  -- move $((top_x + top_w / 2)) "$second_y" mark noop hold release "$BTN_LEFT" mod none
+pointer_step noop
+"$UMBRIEL" settle
+grim "$SIDE_IMAGE"
+hint=$("$UMBRIEL_PIXEL_PROBE" "$SIDE_IMAGE" bbox 'r > 0.9 && g < 0.2 && b < 0.2')
+if [[ ${hint:-0 0 0 0} != "$second_half" ]]; then
+  echo "the same-column no-op hint did not draw above the next row: $hint, expected $second_half"
+  exit 1
+fi
+pointer_release
+"$UMBRIEL" settle
+if [[ $(box "$top_title") != "$top_box" ]]; then
+  echo "the same-column no-op moved the source"
+  exit 1
+fi
+
+read -r bottom_x bottom_y bottom_w bottom_h < <(box "$bottom_title")
+bottom_box="$bottom_x $bottom_y $bottom_w $bottom_h"
+bottom_half="$bottom_x $((bottom_y + bottom_h / 2)) $bottom_w $((bottom_h - bottom_h / 2))"
+pointer_hold "$OUTPUT_LAYOUT_W" "$OUTPUT_LAYOUT_H" move $((top_x + top_w / 2)) $((top_y + top_h / 2)) mod logo press "$BTN_LEFT" \
+  -- move $((top_x + top_w / 2)) $((OUTPUT_LAYOUT_H - 2)) mark row hold release "$BTN_LEFT" mod none
+pointer_step row
+"$UMBRIEL" settle
+grim "$SIDE_IMAGE"
+hint=$("$UMBRIEL_PIXEL_PROBE" "$SIDE_IMAGE" bbox 'r > 0.9 && g < 0.2 && b < 0.2')
+if [[ ${hint:-0 0 0 0} != "$bottom_half" ]]; then
+  echo "the same-column move hint is not the bottom half of the destination row: $hint, expected $bottom_half"
+  exit 1
+fi
+pointer_release
+"$UMBRIEL" settle
+if [[ $(box "$top_title") != "$bottom_box" ]]; then
+  echo "the same-column move did not land in the destination row: $(box "$top_title"), expected $bottom_box"
+  exit 1
+fi
+
 # One centre swap in master.
 a_box=$(box master-swap-a)
 b_box=$(box master-swap-b)
@@ -274,6 +323,40 @@ pointer_release
 "$UMBRIEL" settle
 if [[ $(box master-swap-a) == "$a_box" ]]; then
   echo "the master side drop did not move the parked source"
+  exit 1
+fi
+
+# A same-column move in the master stack shows the destination row too.
+foot --config=/dev/null --override=colors-dark.background=000000 \
+  --title="master-swap-c" sh -c 'sleep 120' > /dev/null 2>&1 &
+for _ in $(seq 60); do
+  [[ $("$UMBRIEL" windows --json | jq 'length') -eq 6 ]] && break
+  sleep 0.25
+done
+"$UMBRIEL" settle
+mapfile -t master_rows < <("$UMBRIEL" windows --json \
+  | jq -r '.[] | select(.title | startswith("master-swap-")) | select(.h < 720) | "\(.y) \(.title)"' \
+  | sort -n | cut -d' ' -f2-)
+stack_top=${master_rows[0]}
+stack_bottom=${master_rows[1]}
+read -r sx sy sw sh < <(box "$stack_top")
+read -r bx by bw bh < <(box "$stack_bottom")
+stack_bottom_box="$bx $by $bw $bh"
+stack_bottom_half="$bx $((by + bh / 2)) $bw $((bh - bh / 2))"
+pointer_hold "$OUTPUT_LAYOUT_W" "$OUTPUT_LAYOUT_H" move $((sx + sw / 2)) $((sy + sh / 2)) mod logo press "$BTN_LEFT" \
+  -- move $((sx + sw / 2)) $((OUTPUT_LAYOUT_H - 2)) mark stack hold release "$BTN_LEFT" mod none
+pointer_step stack
+"$UMBRIEL" settle
+grim "$SIDE_IMAGE"
+hint=$("$UMBRIEL_PIXEL_PROBE" "$SIDE_IMAGE" bbox 'r > 0.9 && g < 0.2 && b < 0.2')
+if [[ ${hint:-0 0 0 0} != "$stack_bottom_half" ]]; then
+  echo "the master stack move hint is not the bottom half of the destination row: $hint, expected $stack_bottom_half"
+  exit 1
+fi
+pointer_release
+"$UMBRIEL" settle
+if [[ $(box "$stack_top") != "$stack_bottom_box" ]]; then
+  echo "the master stack move did not land in the destination row: $(box "$stack_top"), expected $stack_bottom_box"
   exit 1
 fi
 

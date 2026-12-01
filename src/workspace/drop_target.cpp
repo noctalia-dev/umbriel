@@ -629,6 +629,75 @@ namespace umbriel {
       columnAnchor(gap - 2, WLR_EDGE_RIGHT);
     }
 
+    // A row move inside the source's own column is a side placement, not an insertion between two windows. Draw the
+    // half of the hovered row on the pointer's side, like dwindle's side hint. Adjacent boundaries stay visible.
+    std::optional<wlr_box> sameColumnSideHint(
+        const Workspace& workspace, const Layout& layout, int columnIndex, int rowBoundary, double worldX, double worldY
+    ) {
+      const auto& columns = layout.columns();
+      if (columnIndex < 0 || columnIndex >= static_cast<int>(columns.size())) {
+        return std::nullopt;
+      }
+      const Column& column = columns[static_cast<size_t>(columnIndex)];
+      struct Unit {
+        size_t end = 0;
+        wlr_box box{};
+      };
+      std::vector<Unit> units;
+      for (size_t row = 0; row < column.views.size();) {
+        const View* view = unitEntry(column, row);
+        if (view == nullptr) {
+          break;
+        }
+        const size_t end = column.tabs.unitEnd(row);
+        units.push_back({.end = end, .box = layout.targetBox(view)});
+        row = end;
+      }
+      if (units.empty()) {
+        return std::nullopt;
+      }
+      int boundary = 0;
+      for (int index = 0; index < static_cast<int>(units.size()); ++index) {
+        if (units[static_cast<size_t>(index)].end <= static_cast<size_t>(rowBoundary)) {
+          boundary = index + 1;
+        }
+      }
+      const bool crossIsX = workspace.scrollingLayout() != nullptr && workspace.scrollingVertical();
+      int unitIndex = 0;
+      bool firstHalf = true;
+      if (boundary <= 0) {
+        unitIndex = 0;
+      } else if (boundary >= static_cast<int>(units.size())) {
+        unitIndex = static_cast<int>(units.size()) - 1;
+        firstHalf = false;
+      } else {
+        const wlr_box& below = units[static_cast<size_t>(boundary)].box;
+        const double split = crossIsX ? below.x : below.y;
+        const double cross = crossIsX ? worldX : worldY;
+        if (cross < split) {
+          unitIndex = boundary - 1;
+          firstHalf = false;
+        } else {
+          unitIndex = boundary;
+        }
+      }
+      wlr_box hint = units[static_cast<size_t>(unitIndex)].box;
+      const int size = crossIsX ? hint.width : hint.height;
+      const int first = size / 2;
+      if (crossIsX) {
+        hint.width = firstHalf ? first : size - first;
+        if (!firstHalf) {
+          hint.x += first;
+        }
+      } else {
+        hint.height = firstHalf ? first : size - first;
+        if (!firstHalf) {
+          hint.y += first;
+        }
+      }
+      return hint;
+    }
+
   } // namespace
   std::optional<DropColumnWidth> captureDropColumnWidth(const Workspace& source, const View* view) {
     const ScrollingLayout* scrolling = source.scrollingLayout();
@@ -841,6 +910,20 @@ namespace umbriel {
     }
     if (options.dragMoveSwap) {
       setSideAnchor(result, workspace, excludedView);
+      // Inside the source's own column a row drop is a side placement; draw the half of the hovered row under the
+      // pointer. Adjacent no-op boundaries keep their side hint.
+      if (excludedView != nullptr
+          && result.row >= 0
+          && !result.swap
+          && !result.unchanged
+          && result.tab == nullptr
+          && (workspace.scrollingLayout() != nullptr || workspace.masterLayout() != nullptr)
+          && workspace.layout().columnOf(excludedView) == result.column) {
+        if (const std::optional<wlr_box> hint =
+                sameColumnSideHint(workspace, workspace.layout(), result.column, result.row, worldX, worldY)) {
+          result.hintBox = *hint;
+        }
+      }
     }
 
     if (options.clipHintToUsable) {
