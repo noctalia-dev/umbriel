@@ -3778,23 +3778,24 @@ static void scene_entry_render(struct render_list_entry* entry, const struct ren
       snapped_src_box.height = src_dst_height;
     }
 
-    // Downsample policy: a minified source is sampled with the scene's
-    // configured method unless the buffer pins nearest, which stays exact.
-    // Up to 4:1 the box reads exactly the pixel's own texel footprint and
-    // reaches half a texel past it, inside the one-pixel expansion the damage
-    // path already applies to non-integer ratios. Above 4:1 the tap grid spans
-    // (taps - 1) * ratio / taps + 1 texels, which is shorter than the
-    // footprint, so it stays inside it.
-    const bool minifying = (src_dst_width > 0 && snapped_src_box.width > src_dst_width)
-        || (src_dst_height > 0 && snapped_src_box.height > src_dst_height);
+    // Only the desktop scale policy can opt a client surface into area filtering.
+    // Keep the existing crop bounds and one-pixel damage expansion.
     bool downsample_box = false;
-    enum wlr_scale_filter_mode filter_mode = scene_buffer->filter_mode;
-    if (minifying && filter_mode != WLR_SCALE_FILTER_NEAREST) {
-      if (data->output->scene->downsample_mode == WLR_SCENE_DOWNSAMPLE_BOX) {
-        downsample_box = true;
-      } else if (data->output->scene->downsample_mode == WLR_SCENE_DOWNSAMPLE_NEAREST) {
-        filter_mode = WLR_SCALE_FILTER_NEAREST;
-      }
+    if (scene->preferred_scale_provider != NULL
+        && scene_buffer->filter_mode == WLR_SCALE_FILTER_BILINEAR
+        && !wlr_fbox_empty(&sample_box)
+        && src_dst_width > 0
+        && src_dst_height > 0
+        && (snapped_src_box.width > src_dst_width || snapped_src_box.height > src_dst_height)
+        && snapped_src_box.width <= 4.0 * src_dst_width
+        && snapped_src_box.height <= 4.0 * src_dst_height) {
+      struct wlr_scene_surface* scene_surface = wlr_scene_surface_try_from_buffer(scene_buffer);
+      downsample_box = scene_surface != NULL
+          && scene
+                 ->preferred_scale_provider(
+                     data->output->output, scene_surface->surface, scene->preferred_scale_provider_data
+                 )
+                 .supersampled;
     }
 
     // Adopting a one-texel-larger destination extent deliberately reaches
@@ -3816,16 +3817,9 @@ static void scene_entry_render(struct render_list_entry* entry, const struct ren
           || (snapped_src_box.y + snapped_src_box.height > sample_box.y + sample_box.height
               && sample_box.y + sample_box.height < texture->height);
     }
-    if (!crosses_crop_edge) {
-      // Box taps at non-integer ratios reach up to half a texel past the
-      // single-tap footprint, so a cropped minified source needs the clamp
-      // for its whole footprint too. A whole-buffer source does not: taps that
-      // leave it land in the texture's own edge, which GL_CLAMP_TO_EDGE
-      // already duplicates, so it keeps the fetch byte-identical to the
-      // unclamped shader.
-      crosses_crop_edge =
-          downsample_box && wlr_scene_source_box_is_cropped(&scene_buffer->src_box, texture->width, texture->height);
-    }
+    // Whole textures already clamp to their edge; cropped box taps need the crop bounds.
+    crosses_crop_edge |=
+        downsample_box && (src_box.x > 0.0 || src_box.y > 0.0 || src_x2 < texture->width || src_y2 < texture->height);
     if (!crosses_crop_edge) {
       sample_box = (struct wlr_fbox){0};
     }
@@ -3839,7 +3833,7 @@ static void scene_entry_render(struct render_list_entry* entry, const struct ren
                 .transform = transform,
                 .clip = &render_region, // Render with the smaller region, clipping CSD
                 .alpha = &scene_buffer->opacity,
-                .filter_mode = filter_mode,
+                .filter_mode = scene_buffer->filter_mode,
                 .blend_mode = !data->output->scene->calculate_visibility || !pixman_region32_empty(&opaque)
                     ? WLR_RENDER_BLEND_MODE_PREMULTIPLIED
                     : WLR_RENDER_BLEND_MODE_NONE,
@@ -4627,24 +4621,12 @@ void wlr_scene_set_color_manager_v1(struct wlr_scene* scene, struct wlr_color_ma
 }
 
 void wlr_scene_set_preferred_scale_provider(
-    struct wlr_scene* scene, double (*get)(struct wlr_output* output, struct wlr_surface* surface, void* data),
+    struct wlr_scene* scene,
+    struct wlr_scene_surface_scale (*get)(struct wlr_output* output, struct wlr_surface* surface, void* data),
     void* data
 ) {
   scene->preferred_scale_provider = get;
   scene->preferred_scale_provider_data = data;
-}
-
-void wlr_scene_set_downsample_mode(struct wlr_scene* scene, enum wlr_scene_downsample_mode mode) {
-  if (scene->downsample_mode == mode) {
-    return;
-  }
-  scene->downsample_mode = mode;
-
-  // The choice changes how every output of this scene builds its next frame,
-  // and a mirror's last frame is not otherwise invalidated: a window-capture
-  // source renders only when its scene output has damage.
-  struct wlr_scene_output* scene_output;
-  wl_list_for_each(scene_output, &scene->outputs, link) { scene_output_damage_whole(scene_output); }
 }
 
 static void scene_output_handle_destroy(struct wlr_addon* addon) {

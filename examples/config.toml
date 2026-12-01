@@ -28,8 +28,6 @@ files = []
 # xwayland = false
 # Sharp X11 apps and games on scaled outputs; they see physical resolutions.
 # xwayland_native_resolution = true
-# Opt into render_scale for native X11 apps that scale their own interface.
-# force_x11_supersample = true
 # Umbriel announces the X11 interface scale and cursor theme through XSETTINGS.
 # Turn this off to run your own manager, such as xsettingsd.
 # xwayland_xsettings = false
@@ -84,12 +82,6 @@ files = []
 # Blur uses a smaller radius than the built-in default.
 # https://docs.noctalia.dev/umbriel/appearance/
 #
-# [appearance]
-# How content that shrinks is sampled: "box" averages each destination pixel's
-# source footprint, "bilinear" takes one interpolated sample per pixel, and
-# "nearest" the closest texel.
-# downsample = "box"
-
 [appearance.blur]
 radius = 3
 
