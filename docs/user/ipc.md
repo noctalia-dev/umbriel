@@ -298,11 +298,7 @@ Disconnect, malformed or oversized input, or 250 ms without a snapshot closes th
 
 ## Capture scale
 
-`{"cmd":"capture-scale","args":["<window-id>","<scale>"]}` sets the render scale one window's image-copy capture source uses. Smaller values shrink the buffers `ext_image_copy_capture` clients receive, which cuts capture readback cost for thumbnail-style consumers. `<scale>` is in `[0, 1]`; `0` or `"auto"` restores the output's own scale. The window ID is the `id` field from `windows`.
-
-```json
-{"cmd":"capture-scale","args":["0x55f3a2b1c0","0.25"]}
-```
+`umbriel capture-scale <window-id> <scale|auto>` (request `{"cmd":"capture-scale","args":["<window-id>","<scale>"]}`) sets the render scale one window's image-copy capture source uses. Smaller values shrink the buffers `ext_image_copy_capture` clients receive, which cuts capture readback cost for thumbnail-style consumers. `<scale>` is in `[0, 1]`; `0` or `auto` restores the output's own scale. The window ID is the `id` field from `windows`.
 
 ## Virtual outputs
 
