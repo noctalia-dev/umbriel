@@ -784,6 +784,9 @@ namespace umbriel {
     // Cursor owns when a drag starts and ends; View owns the scene invariants
     // for the temporary global presentation and its resting presentation.
     void enterDragPresentation(bool preservePendingSize = false);
+    // Dim a parked tiled window without leaving its slot or touching its resting presentation. A live drag reparents
+    // and un-crops the window; a parked one must keep the tile's crop, or a client wider than its tile spills out.
+    void enterParkedDragPresentation();
     void restoreHomePresentation();
     // Drag physics follows the pointer grab: the grabbed point in frame-local coordinates, then pointer deltas. The
     // sheet keeps settling after the release. False when the sheet did not take the grab (physics off, or nothing

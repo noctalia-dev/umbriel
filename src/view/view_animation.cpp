@@ -312,9 +312,10 @@ namespace umbriel {
   }
 
   void View::applyPresentedSize() {
-    // A dragged window is out of the layout's hands, so it derives its own
-    // presentation instead of going through the workspace below.
-    if (const Cursor* cursor = m_server->cursor(); cursor != nullptr && cursor->isDraggingView(this)) {
+    // A live-dragged window is out of the layout's hands, so it derives its own
+    // presentation instead of going through the workspace below. A parked one stays in its slot.
+    if (const Cursor* cursor = m_server->cursor();
+        cursor != nullptr && cursor->isDraggingView(this) && !cursor->isParkedView(this)) {
       applyDragPresentation();
       return;
     }
@@ -331,7 +332,8 @@ namespace umbriel {
   }
 
   void View::syncOwnedPresentation() {
-    if (const Cursor* cursor = m_server->cursor(); cursor != nullptr && cursor->isDraggingView(this)) {
+    if (const Cursor* cursor = m_server->cursor();
+        cursor != nullptr && cursor->isDraggingView(this) && !cursor->isParkedView(this)) {
       applyDragPresentation();
       return;
     }
@@ -426,6 +428,16 @@ namespace umbriel {
     setNodeEnabled(true);
     resetSurfaceClip();
     raiseToTop();
+  }
+
+  void View::enterParkedDragPresentation() {
+    cancelPositionAnimation();
+    m_dragOpacity = config().appearance.dragOpacity;
+    m_decoration.setBlurLive(true);
+    if (m_ssdFrame != nullptr) {
+      m_ssdFrame->setBlurLive(true);
+    }
+    setFadeAlpha(m_fadeAlpha);
   }
 
   bool View::beginDragPhysics(double localX, double localY) {
@@ -1424,13 +1436,18 @@ namespace umbriel {
 
   void View::applyPresentation(const wlr_box& target) {
     const bool committedSize = presentsCommittedSize();
+    // A parked window is never scaled: it shows the resting buffer 1:1, centered and cropped in its tile. A live drag
+    // or a match-and-resize grab may stretch.
+    const Cursor* cursor = m_server->cursor();
+    const bool parked = cursor != nullptr && cursor->isParkedView(this);
     // Only a running size animation scales the buffer. At rest, and while a layout motion only moves the window, a
     // tile's buffer is drawn 1:1, centered in the tile when it is smaller.
     const bool layoutWaiting = m_layoutMotion && m_workspace != nullptr && m_workspace->layoutMotionWaiting();
     const bool layoutResizing =
         m_layoutMotion && m_workspace != nullptr && (layoutWaiting || m_workspace->layoutSizeAnimating());
-    const bool stretch =
-        !committedSize && (m_presentation.animating() || layoutResizing || openingInsetActive() || sizeGrabActive());
+    const bool stretch = !committedSize
+        && !parked
+        && (m_presentation.animating() || layoutResizing || openingInsetActive() || sizeGrabActive());
     const wlr_box& geometry = geometryBox();
     // Stay inside the tile while geometry lags configure (Electron often stays wide).
     const wlr_box content{
