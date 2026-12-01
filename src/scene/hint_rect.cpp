@@ -48,6 +48,16 @@ namespace umbriel {
     wlr_scene_node_set_enabled(&m_tree->node, false);
   }
 
+  void HintRect::setParent(wlr_scene_tree* parent) {
+    if (parent == nullptr || parent == m_parent) {
+      return;
+    }
+    m_parent = parent;
+    if (m_tree != nullptr) {
+      wlr_scene_node_reparent(&m_tree->node, parent);
+    }
+  }
+
   void HintRect::show(Output* output, const wlr_box& box, int cornerRadius) {
     if (box.width <= 0 || box.height <= 0) {
       hideImmediate();

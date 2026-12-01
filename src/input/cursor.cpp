@@ -1095,7 +1095,7 @@ namespace umbriel {
     return workspace != nullptr && grab != nullptr && grab->workspace == workspace;
   }
 
-  bool Cursor::beginMove(View* view, uint32_t button, bool deferUntilThreshold) {
+  bool Cursor::beginMove(View* view, uint32_t button, bool deferUntilThreshold, bool stationary) {
     if (view == nullptr || !view->mapped() || button == 0) {
       return false;
     }
@@ -1118,6 +1118,14 @@ namespace umbriel {
     // A pinned window is floating, but it remembers whether it was tiled when
     // it got pinned, and that is where unpinning it puts it back.
     const bool tiledUnderneath = tiled || (pinned && view->restoresTiledOnUnpin());
+    // The parked move is an opt-in tiled affordance: its hints match the geometry a release produces. Stacking is
+    // floating and keeps the normal pointer-following drag.
+    const bool dragMoveSwap = config().layout.dragMoveSwap;
+    const bool parked = stationary
+        && tiled
+        && dragMoveSwap
+        && view->workspace() != nullptr
+        && view->workspace()->layoutMode() != LayoutMode::Stacking;
     MoveGrab grab{
         .view = view,
         .offsetX = m_cursor->x - view->layoutX(),
@@ -1141,6 +1149,7 @@ namespace umbriel {
         .startY = m_cursor->y,
         .lastX = m_cursor->x,
         .lastY = m_cursor->y,
+        .stationary = parked,
         .tabGroup = {},
     };
     if (grab.sourceWorkspace != nullptr) {
@@ -1155,7 +1164,9 @@ namespace umbriel {
     m_grabButton = button;
     if (!grab.pending) {
       view->enterDragPresentation();
-      std::get<MoveGrab>(m_grab).physics = view->beginDragPhysics(grab.offsetX, grab.offsetY);
+      if (!grab.stationary) {
+        std::get<MoveGrab>(m_grab).physics = view->beginDragPhysics(grab.offsetX, grab.offsetY);
+      }
     }
     updateInteractiveCursor(view);
     return true;
@@ -1999,7 +2010,7 @@ namespace umbriel {
         }
       } else if (button == BTN_LEFT && keyboardFree) {
         m_server->focusView(hit->tab, FocusReason::PointerPress);
-        if (beginMove(hit->tab, button)) {
+        if (beginMove(hit->tab, button, /*deferUntilThreshold=*/false, /*stationary=*/true)) {
           return;
         }
       } else if (
@@ -2013,7 +2024,7 @@ namespace umbriel {
 
     if (button == BTN_LEFT && modHeld && view != nullptr) {
       m_server->focusView(view, FocusReason::Grab);
-      if (beginMove(view, button)) {
+      if (beginMove(view, button, /*deferUntilThreshold=*/false, /*stationary=*/true)) {
         std::get<MoveGrab>(m_grab).carryTabGroup = true;
       }
       return;
@@ -3063,6 +3074,10 @@ namespace umbriel {
       resetMode();
       return;
     }
+    if (grab->stationary) {
+      // The pointer only picks a drop slot; the window and the layout stay as they were until release.
+      return;
+    }
     grab->view->setDragPosition(
         static_cast<int>(m_cursor->x - grab->offsetX), static_cast<int>(m_cursor->y - grab->offsetY),
         grab->stackingLayout
@@ -3088,7 +3103,9 @@ namespace umbriel {
 
   void Cursor::beginDrag(MoveGrab& grab) {
     bool restoredForMove = false;
-    if (grab.target == DragTarget::Floating && (grab.view->floatingMaximized() || grab.view->region())) {
+    if (!grab.stationary
+        && grab.target == DragTarget::Floating
+        && (grab.view->floatingMaximized() || grab.view->region())) {
       restoredForMove = true;
       View* view = grab.view;
       const int width = view->floatingSize()[0];
@@ -3107,7 +3124,7 @@ namespace umbriel {
     }
     m_lastTitleBarClick = {};
     grab.pending = false;
-    if (grab.sourceWorkspace != nullptr) {
+    if (!grab.stationary && grab.sourceWorkspace != nullptr) {
       if (grab.carryTabGroup) {
         grab.tabGroup = liftTabGroup(*grab.sourceWorkspace, *grab.view);
         if (!grab.tabGroup.tabs.empty()) {
@@ -3117,7 +3134,9 @@ namespace umbriel {
       grab.sourceWorkspace->layoutDetach(grab.view);
     }
     grab.view->enterDragPresentation(restoredForMove);
-    grab.physics = grab.view->beginDragPhysics(grab.offsetX, grab.offsetY);
+    if (!grab.stationary) {
+      grab.physics = grab.view->beginDragPhysics(grab.offsetX, grab.offsetY);
+    }
     grab.lastX = m_cursor->x;
     grab.lastY = m_cursor->y;
     updateInteractiveCursor(grab.view);
@@ -3138,13 +3157,18 @@ namespace umbriel {
       return;
     }
 
-    double sx = 0;
-    double sy = 0;
-    wlr_surface* surface = nullptr;
-    LayerSurface* layer = nullptr;
-    m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
-    if (layer != nullptr) {
-      return;
+    // A parked drag targets the output's workspace even through a panel. A live
+    // drag keeps the original behaviour: a layer surface under the pointer is not
+    // a tiling target.
+    if (!grab->stationary) {
+      double sx = 0;
+      double sy = 0;
+      wlr_surface* surface = nullptr;
+      LayerSurface* layer = nullptr;
+      m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+      if (layer != nullptr) {
+        return;
+      }
     }
 
     Workspace* workspace = dropWorkspace(*m_server, *grab->view, output);
@@ -3157,14 +3181,28 @@ namespace umbriel {
             .clipHintToUsable = true,
             .reserveScrollingViewportEdges = true,
             .endpointGapsOutsideColumns = false,
+            .dragMoveSwap = grab->stationary,
         }
     );
+    // A fullscreen target sits above the drag layer. Keep the existing hint geometry and color, but show it above that
+    // target so the swap rectangle is visible.
+    wlr_scene_tree* hintParent = m_server->dragTree();
+    if (grab->drop.swap
+        && grab->drop.view != nullptr
+        && (grab->drop.view->scheduledFullscreen() || grab->drop.view->currentFullscreen())) {
+      hintParent = workspace->fullscreenTree();
+    }
+    m_server->insertHint().setParent(hintParent);
     if (grab->drop.hintBox.width > 0 && grab->drop.hintBox.height > 0) {
       m_server->insertHint().show(output, grab->drop.hintBox, config().appearance.cornerRadius);
     } else {
       m_server->hideInsertHint();
     }
-    grab->view->raiseToTop();
+    // A parked source must not cover a side hint that straddles its edge. Live
+    // drags keep the dragged window above the hint, as before.
+    if (!grab->stationary) {
+      grab->view->raiseToTop();
+    }
   }
 
   void Cursor::clearDropZonePreview() {
@@ -3284,11 +3322,20 @@ namespace umbriel {
     if (grab->physics) {
       view->endDragPhysics();
     }
-    // Where the drag left the window. Read before the state change: becoming
-    // floating re-places the window at its remembered origin, immediately when
-    // position animations are off.
-    const int dropX = view->layoutX();
-    const int dropY = view->layoutY();
+    const bool ghostMove = grab->stationary && !grab->pending;
+    if (ghostMove && grab->carryTabGroup && grab->sourceWorkspace != nullptr) {
+      // The tab group stayed in the layout while aiming. Lift it now so the drop carries it.
+      grab->tabGroup = liftTabGroup(*grab->sourceWorkspace, *view);
+      if (!grab->tabGroup.tabs.empty()) {
+        grab->sourceWidth = grab->tabGroup.home.width;
+      }
+    }
+    // Where the drag left the window. A stationary drag never moved it, so use
+    // the ghost position the pointer traced. Read before the state change:
+    // becoming floating re-places the window at its remembered origin,
+    // immediately when position animations are off.
+    const int dropX = ghostMove ? static_cast<int>(m_cursor->x - grab->offsetX) : view->layoutX();
+    const int dropY = ghostMove ? static_cast<int>(m_cursor->y - grab->offsetY) : view->layoutY();
     // State first, placement second: a window that refused the drag's target
     // (a fullscreen window cannot be pinned) is still tiled here and drops back
     // into the layout rather than staying detached.

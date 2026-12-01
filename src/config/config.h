@@ -162,6 +162,7 @@ namespace umbriel {
     std::vector<double> extentPresets{1.0 / 3, 0.5, 2.0 / 3};
     FullscreenExitScope newExitsFullscreen = FullscreenExitScope::None;
     ClientMaximize clientMaximize = ClientMaximize::Column;
+    bool dragMoveSwap = false;
     struct Scrolling {
       std::optional<double> defaultExtentFraction;
       bool centerUnderfullStrip = true;
@@ -1084,6 +1085,7 @@ namespace umbriel {
       std::vector<double> extentPresets{1.0 / 3, 0.5, 2.0 / 3};
       FullscreenExitScope newExitsFullscreen = FullscreenExitScope::None;
       ClientMaximize clientMaximize = ClientMaximize::Column;
+      bool dragMoveSwap = false;
       struct Scrolling {
         std::optional<double> defaultExtentFraction;
         bool centerUnderfullStrip = true;

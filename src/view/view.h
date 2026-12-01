@@ -476,6 +476,8 @@ namespace umbriel {
     void applyFullscreenLayout(bool animate = false);
     // Compositor-driven fullscreen toggle (keybind); client requests use handleRequestFullscreen.
     void toggleFullscreen();
+    // Compositor-driven fullscreen transfer for a layout swap. A deferred exit leaves the arrange to the swap caller.
+    void setFullscreenForSwap(bool fullscreen);
     void applyDeferredUnfullscreen();
     void setMaximizedToEdges(bool maximized, bool animate = true);
     void toggleMaximizedToEdges();

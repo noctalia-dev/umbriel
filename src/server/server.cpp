@@ -1718,6 +1718,8 @@ namespace umbriel {
   void Server::hideInsertHint() {
     if (m_insertHint != nullptr) {
       m_insertHint->hideImmediate();
+      // A fullscreen drop may have lent the hint to a workspace tree. Return it before that workspace can go away.
+      m_insertHint->setParent(dragTree());
     }
   }
 
