@@ -63,6 +63,8 @@ files = []
 # ==============================================================================
 # Outputs
 # Outputs are machine-specific. Run `umbriel outputs` to find names and modes.
+# On reconnect, displaced workspaces follow a uniquely identified monitor even
+# if its connector changes; ambiguous or unavailable identities use the connector.
 # https://docs.noctalia.dev/umbriel/outputs/
 #
 # [output.DP-1]
