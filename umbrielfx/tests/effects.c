@@ -1060,6 +1060,22 @@ static bool test_offscreen_margin(struct fixture* fixture) {
   return ok;
 }
 
+static bool render_scene_and_read(
+    struct fixture* fixture, struct wlr_scene_output* scene_output, const char* label, int x, int y, uint8_t pixel[4]
+) {
+  struct wlr_output_state state;
+  struct wlr_buffer* rendered = fixture_render_scene(fixture, scene_output, &state);
+  bool ok = check(rendered != NULL, label);
+  if (rendered != NULL) {
+    if (pixel != NULL) {
+      ok &= fixture_read_pixel(fixture, rendered, x, y, pixel);
+    }
+    wlr_buffer_unlock(rendered);
+  }
+  wlr_output_state_finish(&state);
+  return ok;
+}
+
 // A node with FX_SLOT_DRAG whose undeformed bounds fit inside the output must
 // not enter a group capture even when its drag expand crosses an output edge.
 static bool test_drag_onscreen_capture(struct fixture* fixture) {
@@ -1080,13 +1096,7 @@ static bool test_drag_onscreen_capture(struct fixture* fixture) {
   };
   wlr_scene_node_set_animation(&rect->node, FX_SLOT_DRAG, drag, &parameters);
 
-  struct wlr_output_state state;
-  struct wlr_buffer* rendered = fixture_render_scene(fixture, scene_output, &state);
-  ok &= check(rendered != NULL, "onscreen drag scene renders");
-  if (rendered != NULL) {
-    wlr_buffer_unlock(rendered);
-  }
-  wlr_output_state_finish(&state);
+  ok &= render_scene_and_read(fixture, scene_output, "onscreen drag scene renders", 0, 0, NULL);
   struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_try_get(fixture->output);
   ok &= check(fbos != NULL, "offscreen buffers exist");
   if (fbos != NULL) {
@@ -1097,12 +1107,7 @@ static bool test_drag_onscreen_capture(struct fixture* fixture) {
 
   // Moving the node partially offscreen triggers the group capture so clipped pixels survive.
   wlr_scene_node_set_position(&rect->node, -2, 3);
-  rendered = fixture_render_scene(fixture, scene_output, &state);
-  ok &= check(rendered != NULL, "offscreen drag scene renders");
-  if (rendered != NULL) {
-    wlr_buffer_unlock(rendered);
-  }
-  wlr_output_state_finish(&state);
+  ok &= render_scene_and_read(fixture, scene_output, "offscreen drag scene renders", 0, 0, NULL);
   if (fbos != NULL) {
     ok &= check(
         fbos->group.animation_buffers[0] != NULL, "partially offscreen FX_SLOT_DRAG node uses group capture buffer"
@@ -1142,19 +1147,12 @@ static bool test_animation_backdrop_fast_path(struct fixture* fixture) {
   struct fx_animation_parameters parameters = {.progress = 1, .linear_progress = 1, .direction = 1, .transition_id = 1};
   wlr_scene_node_set_animation(&animated->node, FX_SLOT_WINDOWS_IN, identity, &parameters);
 
-  struct wlr_output_state state;
-  struct wlr_buffer* rendered = fixture_render_scene(fixture, scene_output, &state);
-  ok &= check(rendered != NULL, "clean animated blur scene renders");
-  if (rendered != NULL) {
-    uint8_t seam[4];
-    if (fixture_read_pixel(fixture, rendered, TEST_WIDTH / 2, 8, seam)) {
-      ok &= check(seam[0] > 20 && seam[1] > 20, "clean capture blurs parent scene background across seam");
-    } else {
-      ok = false;
-    }
-    wlr_buffer_unlock(rendered);
+  uint8_t seam[4];
+  if (render_scene_and_read(fixture, scene_output, "clean animated blur scene renders", TEST_WIDTH / 2, 8, seam)) {
+    ok &= check(seam[0] > 20 && seam[1] > 20, "clean capture blurs parent scene background across seam");
+  } else {
+    ok = false;
   }
-  wlr_output_state_finish(&state);
 
   struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_try_get(fixture->output);
   ok &= check(fbos != NULL, "offscreen buffers exist");
@@ -1166,18 +1164,12 @@ static bool test_animation_backdrop_fast_path(struct fixture* fixture) {
   struct wlr_scene_rect* sibling = wlr_scene_rect_create(animated, 6, 10, red);
   wlr_scene_node_set_position(&sibling->node, 3, 3);
   wlr_scene_node_lower_to_bottom(&sibling->node);
-  rendered = fixture_render_scene(fixture, scene_output, &state);
-  ok &= check(rendered != NULL, "dirty animated blur scene renders");
-  if (rendered != NULL) {
-    uint8_t over_sibling[4];
-    if (fixture_read_pixel(fixture, rendered, 5, 8, over_sibling)) {
-      ok &= check(over_sibling[2] > 100, "blur samples sibling rendered earlier inside the same capture");
-    } else {
-      ok = false;
-    }
-    wlr_buffer_unlock(rendered);
+  uint8_t over_sibling[4];
+  if (render_scene_and_read(fixture, scene_output, "dirty animated blur scene renders", 5, 8, over_sibling)) {
+    ok &= check(over_sibling[2] > 100, "blur samples sibling rendered earlier inside the same capture");
+  } else {
+    ok = false;
   }
-  wlr_output_state_finish(&state);
   if (fbos != NULL) {
     ok &= check(fbos->output.animation_backdrop != NULL, "dirty depth-1 capture composites animation_backdrop");
   }
@@ -1188,32 +1180,27 @@ static bool test_animation_backdrop_fast_path(struct fixture* fixture) {
   wlr_scene_node_set_position(&inner_blur->node, 4, 6);
   wlr_scene_blur_set_alpha(inner_blur, 1.0F);
   wlr_scene_node_set_animation(&nested->node, FX_SLOT_WINDOWS_OUT, identity, &parameters);
-  rendered = fixture_render_scene(fixture, scene_output, &state);
-  ok &= check(rendered != NULL, "nested animated blur scene renders");
-  if (rendered != NULL) {
-    uint8_t nested_px[4];
-    if (fixture_read_pixel(fixture, rendered, 5, 8, nested_px)) {
-      ok &= check(nested_px[2] > 100, "depth-2 capture blur composites enclosing capture sibling");
-    } else {
-      ok = false;
-    }
-    wlr_buffer_unlock(rendered);
+  uint8_t nested_px[4];
+  if (render_scene_and_read(fixture, scene_output, "nested animated blur scene renders", 5, 8, nested_px)) {
+    ok &= check(nested_px[2] > 100, "depth-2 capture blur composites enclosing capture sibling");
+  } else {
+    ok = false;
   }
-  wlr_output_state_finish(&state);
 
   // An offset group capture at depth 1 must composite animation_backdrop rather
   // than aliasing the unshifted output parent buffer.
-  const struct wlr_drm_format* fmt = get_render_format(fixture, DRM_FORMAT_ARGB8888);
-  struct wlr_swapchain* cap_swapchain =
-      fmt != NULL ? wlr_swapchain_create(fixture->allocator, TEST_WIDTH, TEST_HEIGHT, fmt) : NULL;
-  struct wlr_buffer* cap_buf = cap_swapchain != NULL ? wlr_swapchain_acquire(cap_swapchain) : NULL;
-  if (check(cap_buf != NULL, "acquire buffer for group-captured blur")) {
+  struct wlr_buffer* cap_buf = create_output_buffer(fixture, DRM_FORMAT_ARGB8888, TEST_WIDTH, TEST_HEIGHT);
+  const bool got_buf = check(cap_buf != NULL, "acquire buffer for group-captured blur");
+  ok &= got_buf;
+  if (got_buf) {
     struct wlr_render_pass* wlr_pass =
         wlr_renderer_begin_buffer_pass(fixture->renderer, cap_buf, &(struct wlr_buffer_pass_options){0});
     struct fx_gles_render_pass* fx_pass = wlr_pass != NULL ? fx_get_render_pass(wlr_pass) : NULL;
-    if (check(
-            fx_pass != NULL && fx_render_pass_init_offscreen_buffers(wlr_pass, fixture->output), "begin group blur pass"
-        )) {
+    const bool got_pass = check(
+        fx_pass != NULL && fx_render_pass_init_offscreen_buffers(wlr_pass, fixture->output), "begin group blur pass"
+    );
+    ok &= got_pass;
+    if (got_pass) {
       wlr_render_pass_add_rect(
           wlr_pass, &(struct wlr_render_rect_options){.box = {0, 0, TEST_WIDTH, TEST_HEIGHT}, .color = {0, 0, 0, 1}}
       );
@@ -1221,7 +1208,10 @@ static bool test_animation_backdrop_fast_path(struct fixture* fixture) {
           wlr_pass, &(struct wlr_render_rect_options){.box = {8, 0, TEST_WIDTH - 8, TEST_HEIGHT}, .color = {0, 1, 0, 1}}
       );
       const struct wlr_box capture_box = {.x = 6, .y = 2, .width = 10, .height = 10};
-      if (check(fx_render_pass_begin_capture(fx_pass, &capture_box), "begin offset group capture")) {
+      const bool began_capture =
+          check(fx_render_pass_begin_capture(fx_pass, &capture_box), "begin offset group capture");
+      ok &= began_capture;
+      if (began_capture) {
         const struct wlr_box local_box = {.x = 0, .y = 0, .width = 6, .height = 6};
         pixman_region32_t local_clip;
         pixman_region32_init_rect(&local_clip, 0, 0, 6, 6);
@@ -1257,10 +1247,7 @@ static bool test_animation_backdrop_fast_path(struct fixture* fixture) {
         ok = false;
       }
     }
-    wlr_buffer_unlock(cap_buf);
-  }
-  if (cap_swapchain != NULL) {
-    wlr_swapchain_destroy(cap_swapchain);
+    wlr_buffer_drop(cap_buf);
   }
 
   wlr_scene_node_destroy(&scene->tree.node);
