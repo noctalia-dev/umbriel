@@ -19,14 +19,6 @@ namespace {
         ? drag
         : nullptr;
   }
-
-  bool acceptedDrop(const wlr_drag* drag) {
-    return drag != nullptr
-        && drag->focus_client != nullptr
-        && drag->source != nullptr
-        && drag->source->accepted
-        && drag->source->current_dnd_action != 0;
-  }
 } // namespace
 
 namespace umbriel {
@@ -101,8 +93,8 @@ namespace umbriel {
 
   void Seat::handleDragDrop() {
     updateDragModifierClient(nullptr);
-    wlr_drag* drag = m_seat->drag;
-    m_dropTarget = !m_toplevelDrags->active() && acceptedDrop(drag) ? View::fromSurface(drag->focus) : nullptr;
+    // wlroots emits drop only for an accepted offer.
+    m_dropTarget = m_toplevelDrags->active() ? nullptr : View::fromSurface(m_seat->drag->focus);
   }
 
   void Seat::handleDragModifierClientDestroy() {
