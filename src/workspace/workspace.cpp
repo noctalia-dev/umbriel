@@ -1045,22 +1045,16 @@ namespace umbriel {
       return false;
     }
 
-    // Only ordinary mapped windows participate. Keep the existing floating
-    // stack order so non-focused windows have a stable ordering. A window the
-    // pointer is moving or resizing stays with the grab, as refitFloatingMaximized
-    // and refitFloatingRegion already do.
+    // Only windows that could take a region participate, the same eligibility as window-set-region. Keep the existing
+    // floating stack order so non-focused windows have a stable ordering. A window the pointer is moving or resizing
+    // stays with the grab, as refitFloatingMaximized and refitFloatingRegion already do.
     const Cursor* cursor = m_group->server()->cursor();
     std::vector<View*> views;
     for (View* view : m_floatingStack) {
       if (view == nullptr
           || view->workspace() != this
-          || !view->mapped()
-          || !view->floating()
-          || view->pinned()
-          || view->attached()
           || view->minimized()
-          || view->scheduledFullscreen()
-          || view->currentFullscreen()
+          || !view->canSetRegion()
           || (cursor != nullptr && (cursor->isDraggingView(view) || cursor->isResizingView(view)))) {
         continue;
       }
