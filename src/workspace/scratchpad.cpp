@@ -2,6 +2,7 @@
 
 #include "config/config.h"
 #include "config/resolve.h"
+#include "config/store.h"
 #include "input/cursor.h"
 #include "input/seat.h"
 #include "output/output.h"
@@ -1417,13 +1418,18 @@ namespace umbriel {
     const auto origin = target == nullptr ? entry.returnDisplacedWorkspace : nullptr;
     bool homeAvailable = false;
     if (origin) {
-      Output* homeOutput = m_server->outputFromName(origin->outputName);
+      Output* homeOutput = m_server->outputFromIdentity(origin->reconnectIdentity());
       WorkspaceGroup* homeGroup = homeOutput != nullptr ? homeOutput->workspaceGroup() : nullptr;
       homeAvailable = homeGroup != nullptr;
       if (homeAvailable) {
         restoreOutput = homeOutput;
         if (origin->workspaceNamed) {
           workspace = homeGroup->workspaceNamed(origin->workspaceName);
+          if ((workspace == nullptr || workspace->displacedWorkspace())
+              && origin->configGeneration == configStore().generation()
+              && !outputNamesEqual(origin->outputName, homeOutput->identity().connector)) {
+            workspace = homeGroup->restoreTransferredWorkspace(*origin);
+          }
         } else {
           if (homeGroup->dynamic()) {
             while (homeGroup->workspaceCount() <= origin->workspaceIndex) {
