@@ -113,6 +113,14 @@ namespace umbriel {
     return grab != nullptr && !grab->pending && grab->target == DragTarget::Tiled;
   }
 
+  bool Cursor::isParkedView(const View* view) const {
+    if (view == nullptr) {
+      return false;
+    }
+    const auto* grab = std::get_if<MoveGrab>(&m_grab);
+    return grab != nullptr && grab->view == view && grab->stationary && !grab->pending;
+  }
+
   bool Cursor::isResizingView(const View* view) const {
     if (view == nullptr) {
       return false;
@@ -482,8 +490,10 @@ namespace umbriel {
       }
       grab.sourceWorkspace->layoutDetach(grab.view);
     }
-    grab.view->enterDragPresentation(restoredForMove);
-    if (!grab.stationary) {
+    if (grab.stationary) {
+      grab.view->enterParkedDragPresentation();
+    } else {
+      grab.view->enterDragPresentation(restoredForMove);
       grab.physics = grab.view->beginDragPhysics(grab.offsetX, grab.offsetY);
     }
     grab.lastX = m_cursor->x;

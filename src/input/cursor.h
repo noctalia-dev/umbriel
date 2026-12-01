@@ -183,6 +183,8 @@ namespace umbriel {
     // True while `view` is under an interactive move and spans outputs
     // unclipped. Layout code must not re-clip it during the drag.
     bool isDraggingView(const View* view) const;
+    // The view is held in its slot by an opt-in Mod+drag; it is dragging, but its presentation must stay the layout's.
+    bool isParkedView(const View* view) const;
     // True while an interactive move will drop its window back into the tiled
     // layout, so layout-directed input (wheel scrolling, insert hints) applies
     // to the drag.
