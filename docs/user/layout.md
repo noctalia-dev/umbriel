@@ -1,32 +1,6 @@
-# Layout
+# Layouts
 
-A layout decides how windows share a workspace. Umbriel has four; each workspace uses one, and most people pick one and keep it.
-
-## The four layouts
-
-### Scrolling
-
-![A centered column in a scrolling strip, its neighbors cut off at both edges of the output](assets/layout-scrolling.webp)
-
-Windows open as columns in a strip that scrolls through the output, so each keeps a readable width however many are open. A column can hold several stacked windows. This is the default. See [Scrolling layout](layout-scrolling.md).
-
-### Dwindle
-
-![Four windows splitting the output in the dwindle layout](assets/layout-dwindle.webp)
-
-Each new window splits the focused tile in two, filling the output with ever smaller tiles. See [Dwindle layout](layout-dwindle.md).
-
-### Master
-
-![A master window beside a stack of three in the master layout](assets/layout-master.webp)
-
-One or more main windows sit in a master area, and the rest share a stack beside it. See [Master layout](layout-master.md).
-
-### Stacking
-
-![Three windows with title bars overlapping in the stacking layout](assets/layout-stacking.webp)
-
-Windows float at their own size and position and may overlap, moved and resized freely, with optional title bars and edge snapping. See [Stacking layout](layout-stacking.md).
+A layout decides how windows share a workspace. Umbriel has four; each workspace uses one, and most people pick one and keep it. The default is [scrolling](layout-scrolling.md), so you only need to set a layout if you want something else.
 
 ## Choose a layout
 
@@ -45,6 +19,31 @@ mode = "master"
 ```
 
 See [Outputs](outputs.md#layout-mode). Change the current workspace at runtime with `workspace-set-layout <mode>`. See [Actions](actions.md#argument-forms) and [Workspace Rules](workspaces.md#workspace-rules).
+
+## The four layouts
+
+| Layout                                     | Best for                                      | How windows are arranged                                                                     |
+| ------------------------------------------ | --------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| [Scrolling](layout-scrolling.md) (default) | Readable widths however many windows are open | Columns in a strip that scrolls through the output; a column can stack several windows.      |
+| [Dwindle](layout-dwindle.md)               | Filling the screen automatically              | Each new window splits the focused tile in two, giving ever smaller tiles.                   |
+| [Master](layout-master.md)                 | One main window with a side stack             | Main windows in a master area, the rest sharing one stack beside it or two stacks around it. |
+| [Stacking](layout-stacking.md)             | Freeform, overlapping windows                 | Windows float at their own size and position, with optional title bars and edge snapping.    |
+
+### Scrolling
+
+![A centered column in a scrolling strip, its neighbors cut off at both edges of the output](assets/layout-scrolling.webp)
+
+### Dwindle
+
+![Four windows splitting the output in the dwindle layout](assets/layout-dwindle.webp)
+
+### Master
+
+![A master window beside a stack of three in the master layout](assets/layout-master.webp)
+
+### Stacking
+
+![Three windows with title bars overlapping in the stacking layout](assets/layout-stacking.webp)
 
 ## Settings for every layout
 
