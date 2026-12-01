@@ -104,4 +104,21 @@ id=$(window_by_title dynamic | jq -r .id)
 "$UMBRIEL_CAPTURE_CLIENT" --window "$id" > "$UMBRIEL_RUNTIME_DIR/dynamic-capture.log" 2>&1 &
 await_lines "$UMBRIEL_RUNTIME_DIR/dynamic-capture.log" 'session-stopped ' 1
 if rg '^frame |protocol error' "$UMBRIEL_RUNTIME_DIR/dynamic-capture.log"; then exit 1; fi
-echo 'inherited protection, retained images, and reentrant session revocation verified'
+# A protection change must revoke all independent sources, not just one client.
+"$UMBRIEL_UNMAP_CLIENT" multi-capture > "$UMBRIEL_RUNTIME_DIR/multi.log" 2>&1 &
+await_window multi-capture
+id=$(window_by_title multi-capture | jq -r .id)
+for n in 1 2; do
+  "$UMBRIEL_CAPTURE_CLIENT" --window "$id" > "$UMBRIEL_RUNTIME_DIR/multi-capture-$n.log" 2>&1 &
+  await_lines "$UMBRIEL_RUNTIME_DIR/multi-capture-$n.log" 'frame ' 1
+done
+cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
+[[window_rule]]
+match.title = "^multi-capture$"
+block_capture = true
+CONFIG
+"$UMBRIEL" msg config-reload > /dev/null
+for n in 1 2; do
+  await_lines "$UMBRIEL_RUNTIME_DIR/multi-capture-$n.log" 'session-stopped ' 1
+done
+echo 'inherited protection, retained images, and revocation of independent sessions verified'

@@ -358,6 +358,11 @@ struct wlr_ext_image_capture_source_v1* wlr_ext_image_capture_source_v1_create_w
     struct wlr_scene_node* node, struct wl_event_loop* event_loop, struct wlr_allocator* allocator,
     struct wlr_renderer* renderer
 ) {
+  struct wlr_scene* scene = scene_node_get_root(node);
+  if (wl_list_length(&scene->outputs) >= 64) {
+    wlr_log(WLR_ERROR, "Too many scene outputs for window capture");
+    return NULL;
+  }
   struct scene_node_source* source = calloc(1, sizeof(*source));
   if (source == NULL) {
     return NULL;
@@ -386,7 +391,6 @@ struct wlr_ext_image_capture_source_v1* wlr_ext_image_capture_source_v1_create_w
     return NULL;
   }
 
-  struct wlr_scene* scene = scene_node_get_root(node);
   source->scene_output = wlr_scene_output_create(scene, &source->output);
   if (source->scene_output == NULL) {
     wlr_output_finish(&source->output);

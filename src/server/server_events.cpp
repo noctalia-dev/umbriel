@@ -1153,10 +1153,11 @@ namespace umbriel {
   }
 
   bool Server::viewCaptured(const View& view) const {
-    return view.m_captureSource != nullptr
-        && std::ranges::any_of(m_imageCopySessions, [&view](const std::unique_ptr<ImageCopySessionWatch>& watch) {
-             return watch->session != nullptr && watch->session->source == view.m_captureSource;
-           });
+    return std::ranges::any_of(m_imageCopySessions, [&view](const std::unique_ptr<ImageCopySessionWatch>& watch) {
+      return watch->session != nullptr && std::ranges::any_of(view.m_captureSources, [&watch](const auto& capture) {
+               return capture->source == watch->session->source;
+             });
+    });
   }
 
   int Server::onStartupRulesTimer(void* data) {
@@ -1570,7 +1571,9 @@ namespace umbriel {
   // Closing a cast window ends its session from inside ~View, while the registry holds the dying entry as null.
   void Server::refreshCaptureRuleEffects(const wlr_ext_image_capture_source_v1* source) {
     for (const auto& view : m_registry.all()) {
-      if (view != nullptr && view->m_captureSource == source) {
+      if (view != nullptr && std::ranges::any_of(view->m_captureSources, [source](const auto& capture) {
+            return capture->source == source;
+          })) {
         view->refreshStateRuleEffects();
       }
     }
@@ -4283,28 +4286,38 @@ namespace umbriel {
       return;
     }
 
-    // Reuse a cached capture source when one already exists for this view.
-    if (view->m_captureSource == nullptr) {
+    auto existing = std::ranges::find_if(view->m_captureSources, [request](const auto& capture) {
+      return capture->client == request->client && !capture->revoked;
+    });
+    View::CaptureSource* capture = existing != view->m_captureSources.end() ? existing->get() : nullptr;
+    if (capture == nullptr) {
       wlr_scene_tree* captureTree = view->captureTree();
       if (captureTree == nullptr) {
         wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(request, nullptr);
         return;
       }
-      view->m_captureSource = wlr_ext_image_capture_source_v1_create_with_scene_node(
+      auto entry = std::make_unique<View::CaptureSource>();
+      entry->view = view;
+      entry->client = request->client;
+      entry->source = wlr_ext_image_capture_source_v1_create_with_scene_node(
           &captureTree->node, wl_display_get_event_loop(self->m_display), self->m_allocator, self->m_renderer
       );
-      if (view->m_captureSource == nullptr) {
+      if (entry->source == nullptr) {
         wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(request, nullptr);
         return;
       }
-      view->m_captureSourceDestroy.notify = View::onCaptureSourceDestroy;
-      wl_signal_add(&view->m_captureSource->events.destroy, &view->m_captureSourceDestroy);
+      entry->sourceDestroy.notify = View::onCaptureSourceDestroy;
+      wl_signal_add(&entry->source->events.destroy, &entry->sourceDestroy);
+      entry->clientDestroy.notify = View::onCaptureClientDestroy;
+      wl_client_add_destroy_listener(entry->client, &entry->clientDestroy);
+      capture = entry.get();
+      view->m_captureSources.push_back(std::move(entry));
     }
 
     if (Output* output = view->currentOutput()) {
-      umbrielfx_scene_capture_source_set_scale(view->m_captureSource, view->captureScale(*output));
+      umbrielfx_scene_capture_source_set_scale(capture->source, output->wlr()->scale * capture->factor);
     }
 
-    wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(request, view->m_captureSource);
+    wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(request, capture->source);
   }
 } // namespace umbriel

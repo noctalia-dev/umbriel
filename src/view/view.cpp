@@ -341,10 +341,7 @@ namespace umbriel {
       wlr_ext_foreign_toplevel_handle_v1_destroy(m_extForeign);
       m_extForeign = nullptr;
     }
-    if (m_captureSource != nullptr) {
-      wl_list_remove(&m_captureSourceDestroy.link);
-      m_captureSource = nullptr;
-    }
+    clearCaptureSources();
     if (m_captureScene != nullptr) {
       wlr_scene_node_destroy(&m_captureScene->tree.node);
       m_captureScene = nullptr;
@@ -1010,8 +1007,8 @@ namespace umbriel {
     if (output == nullptr || rootSurface() == nullptr) {
       return;
     }
-    if (m_captureSource != nullptr) {
-      umbrielfx_scene_capture_source_set_scale(m_captureSource, captureScale(*output));
+    for (const auto& capture : m_captureSources) {
+      umbrielfx_scene_capture_source_set_scale(capture->source, output->wlr()->scale * capture->factor);
     }
     forEachSurface(&Output::notifySurfaceScaleIter, output);
     forEachPopupSurface(&Output::notifySurfaceScaleIter, output);
@@ -1019,16 +1016,25 @@ namespace umbriel {
     layoutChromeAttachment(m_chromeContentWidth, m_chromeContentHeight);
   }
 
-  float View::captureScale(const Output& output) const {
-    return m_captureScaleOverride > 0.0F ? m_captureScaleOverride : output.wlr()->scale;
-  }
-
-  void View::setCaptureScaleOverride(float scale) {
-    m_captureScaleOverride = scale;
+  bool View::setCaptureScaleOverride(pid_t pid, float factor) {
+    bool found = false;
     Output* output = currentOutput();
-    if (m_captureSource != nullptr && output != nullptr) {
-      umbrielfx_scene_capture_source_set_scale(m_captureSource, captureScale(*output));
+    for (const auto& capture : m_captureSources) {
+      if (capture->client == nullptr || capture->revoked) {
+        continue;
+      }
+      pid_t clientPid = 0;
+      wl_client_get_credentials(capture->client, &clientPid, nullptr, nullptr);
+      if (clientPid != pid) {
+        continue;
+      }
+      found = true;
+      capture->factor = factor > 0.0F ? factor : 1.0F;
+      if (output != nullptr) {
+        umbrielfx_scene_capture_source_set_scale(capture->source, output->wlr()->scale * capture->factor);
+      }
     }
+    return found;
   }
 
   void View::unconstrainPopup(wlr_xdg_popup* popup) {

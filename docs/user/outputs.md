@@ -154,7 +154,7 @@ The `direct_scanout`, `vrr`, `tearing`, `hdr`, `sdr_white`, `sdr_transfer`, `col
 
 Window screenshots and window sharing render at the window's current output scale. A fullscreen window on a 3200×2000 output at scale 2.5 therefore captures at 3200×2000 pixels, while its logical size remains 1280×800. Fractional pixel dimensions round up. Moving the window to an output with a different scale or changing its output's scale updates ongoing capture sessions' buffer sizes.
 
-A [`capture-scale`](ipc.md#capture-scale) override replaces the output scale for one window, for every capture of it, until it is reset or the window closes.
+A [`capture-scale`](ipc.md#capture-scale) factor multiplies the output scale for a particular capturing client and window, without changing other clients' captures.
 
 Larger capture buffers increase memory use, rendering and copying work, and may increase encoding work for window sharing. At scale 2.5 they contain 6.25 times as many pixels as a scale 1 capture of the same logical window. Applications that supply low-resolution buffers still have only that source detail. Idle capture sources do not render, and stopping the last session releases their output swapchain.
 

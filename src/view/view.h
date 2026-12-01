@@ -202,12 +202,8 @@ namespace umbriel {
     // The window id the ext-foreign-toplevel protocol hands to clients, which the IPC surface reuses verbatim for its
     // own window identity. Null only while no ext handle exists (the handle lives for the whole map lifetime).
     const char* extForeignIdentifier() const { return m_extForeign != nullptr ? m_extForeign->identifier : nullptr; }
-    // Per-window image-copy capture scale override (0 = none). Thumbnail-style
-    // clients ask for a small render scale to cut capture readback cost.
-    void setCaptureScaleOverride(float scale);
-    // Effective capture scale on `output`: this override when set, else the
-    // output's own scale.
-    float captureScale(const Output& output) const;
+    // Update capture sources owned by a process; zero restores native output scale.
+    bool setCaptureScaleOverride(pid_t pid, float factor);
     // Seat-global activation, tracked independently of the per-workspace focus
     // state the IPC `focused` field reports.
     bool activated() const { return m_activated; }
@@ -624,6 +620,7 @@ namespace umbriel {
     static void onViewSurfaceDestroy(wl_listener* listener, void* data);
 
     static void onCaptureSourceDestroy(wl_listener* listener, void* data);
+    static void onCaptureClientDestroy(wl_listener* listener, void* data);
     void handleMap();
     void handleUnmap(bool animateClose = true);
     void handleCommit(bool reconfigureOpeningState = false);
@@ -649,7 +646,7 @@ namespace umbriel {
     void syncMinimizeEligibility();
     void handleForeignDestroy();
     void handleExtForeignDestroy();
-    void handleCaptureSourceDestroy();
+    void clearCaptureSources();
     void updateBorderGeometry();
     void updateBorderGeometry(int contentWidth, int contentHeight);
     ClientSize chromeContentSize() const;
@@ -1029,8 +1026,16 @@ namespace umbriel {
     wlr_foreign_toplevel_handle_v1* m_foreign = nullptr;
     wlr_ext_foreign_toplevel_handle_v1* m_extForeign = nullptr;
     wlr_output* m_foreignOutput = nullptr;
-    wlr_ext_image_capture_source_v1* m_captureSource = nullptr;
-    float m_captureScaleOverride = 0.0F;
+    struct CaptureSource {
+      View* view = nullptr;
+      wl_client* client = nullptr;
+      wlr_ext_image_capture_source_v1* source = nullptr;
+      float factor = 1.0F;
+      bool revoked = false;
+      wl_listener sourceDestroy{};
+      wl_listener clientDestroy{};
+    };
+    std::vector<std::unique_ptr<CaptureSource>> m_captureSources;
     bool m_captureBlocked = false;
     bool m_ruleCaptureBlocked = false;
     wlr_xdg_dialog_v1* m_dialog = nullptr;
@@ -1175,7 +1180,6 @@ namespace umbriel {
     wl_listener m_foreignMinimize{};
     wl_listener m_foreignDestroy{};
     wl_listener m_extForeignDestroy{};
-    wl_listener m_captureSourceDestroy{};
     wl_listener m_xRequestConfigure{};
     wl_listener m_xRequestActivate{};
     wl_listener m_xSetHints{};

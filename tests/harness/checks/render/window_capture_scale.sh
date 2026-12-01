@@ -2,7 +2,7 @@
 # harness: outputs=2
 # A persistent window capture must renegotiate physical buffer sizes after both
 # output scale changes and moves, while preserving native client pixel detail.
-# A capture-scale override replaces the output scale for live and new sessions.
+# A client-scoped capture-scale factor must not affect other captures.
 # An unmapped auxiliary subsurface outside the window must never enlarge its capture.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
@@ -10,6 +10,7 @@ source "$UMBRIEL_HARNESS_LIB"
 readonly BASE_CONFIG="$UMBRIEL_RUNTIME_DIR/window-scale-base.toml"
 readonly CLIENT_LOG="$UMBRIEL_RUNTIME_DIR/window-scale-client.log"
 readonly CAPTURE_LOG="$UMBRIEL_RUNTIME_DIR/window-scale-capture.log"
+readonly OTHER_LOG="$UMBRIEL_RUNTIME_DIR/window-scale-other.log"
 readonly IMAGE="$UMBRIEL_RUNTIME_DIR/window-scale.png"
 cp "$UMBRIEL_CONFIG" "$BASE_CONFIG"
 
@@ -55,14 +56,14 @@ window_id=$(jq -r '.id' <<< "$window")
 readonly WINDOW_LABEL="window:$window_id"
 
 expect_capture() {
-  local numerator=$1 denominator=$2 from_line=$3 description=$4
+  local numerator=$1 denominator=$2 from_line=$3 description=$4 log=${5:-$CAPTURE_LOG}
   local dimensions width height expected_width expected_height
   dimensions=$("$UMBRIEL" windows --json | jq -r --arg id "$window_id" '.[] | select(.id == $id) | "\(.w) \(.h)"')
   read -r width height <<< "$dimensions"
   expected_width=$(((width * numerator + denominator - 1) / denominator))
   expected_height=$(((height * numerator + denominator - 1) / denominator))
   for _ in $(seq 100); do
-    if tail -n +"$from_line" "$CAPTURE_LOG" | awk -v label="$WINDOW_LABEL" -v w="$expected_width" -v h="$expected_height" '
+    if tail -n +"$from_line" "$log" | awk -v label="$WINDOW_LABEL" -v w="$expected_width" -v h="$expected_height" '
       $1 == "constraints" && $2 == label && $3 == w && $4 == h { constraints = 1 }
       $1 == "frame" && $2 == label && $7 == w && $8 == h { frame = 1 }
       END { exit !(constraints && frame) }
@@ -71,13 +72,13 @@ expect_capture() {
     fi
     sleep 0.05
   done
-  if ! tail -n +"$from_line" "$CAPTURE_LOG" | awk -v label="$WINDOW_LABEL" -v w="$expected_width" -v h="$expected_height" '
+  if ! tail -n +"$from_line" "$log" | awk -v label="$WINDOW_LABEL" -v w="$expected_width" -v h="$expected_height" '
     $1 == "constraints" && $2 == label && $3 == w && $4 == h { constraints = 1 }
     $1 == "frame" && $2 == label && $7 == w && $8 == h { frame = 1 }
     END { exit !(constraints && frame) }
   '; then
     echo "$description: no new constraints and delivered frame at ${expected_width}x${expected_height}"
-    cat "$CAPTURE_LOG"
+    cat "$log"
     exit 1
   fi
 }
@@ -100,19 +101,54 @@ counts=$("$UMBRIEL_PIXEL_PROBE" "$IMAGE" count 'b>0.99&&g<0.01&&r<0.01' 'g>0.99&
 "$UMBRIEL_CAPTURE_CLIENT" --window "$window_id" > "$CAPTURE_LOG" 2>&1 &
 capture_pid=$!
 expect_capture 5 2 1 'initial fractional capture'
+"$UMBRIEL_CAPTURE_CLIENT" --window "$window_id" > "$OTHER_LOG" 2>&1 &
+other_pid=$!
+expect_capture 5 2 1 'independent fractional capture' "$OTHER_LOG"
 
 for scale in banana 0.5junk -0.5 1.5 nan; do
-  if "$UMBRIEL" capture-scale "$window_id" "$scale" > /dev/null 2>&1; then
+  if "$UMBRIEL" capture-scale "$window_id" "$capture_pid" "$scale" > /dev/null 2>&1; then
     echo "capture-scale accepted $scale"
     exit 1
   fi
 done
+for pid in invalid 0 -1 999999999; do
+  if "$UMBRIEL" capture-scale "$window_id" "$pid" 0.5 > /dev/null 2>&1; then
+    echo "capture-scale accepted client pid $pid"
+    exit 1
+  fi
+done
 from_line=$(($(wc -l < "$CAPTURE_LOG") + 1))
-"$UMBRIEL" capture-scale "$window_id" 0.5 > /dev/null
-expect_capture 1 2 "$from_line" 'capture-scale override on a live session'
+"$UMBRIEL" capture-scale "$window_id" "$capture_pid" 0.5 > /dev/null
+expect_capture 5 4 "$from_line" 'capture-scale factor on a live session'
+grim -T "$window_id" "$IMAGE"
+[[ $("$UMBRIEL_PIXEL_PROBE" "$IMAGE" size) == '805x505' ]] || {
+  echo 'independent screenshot was downscaled'
+  exit 1
+}
 from_line=$(($(wc -l < "$CAPTURE_LOG") + 1))
-"$UMBRIEL" capture-scale "$window_id" auto > /dev/null
+other_line=$(($(wc -l < "$OTHER_LOG") + 1))
+configure 0.5
+expect_capture 1 4 "$from_line" 'factor follows a sub-native output scale'
+expect_capture 1 2 "$other_line" 'other client remains native' "$OTHER_LOG"
+from_line=$(($(wc -l < "$CAPTURE_LOG") + 1))
+"$UMBRIEL" capture-scale "$window_id" "$capture_pid" 1 > /dev/null
+expect_capture 1 2 "$from_line" 'factor 1 matches a sub-native output scale'
+from_line=$(($(wc -l < "$CAPTURE_LOG") + 1))
+configure 2.5
+expect_capture 5 2 "$from_line" 'factor 1 follows restored output scale'
+from_line=$(($(wc -l < "$CAPTURE_LOG") + 1))
+"$UMBRIEL" capture-scale "$window_id" "$capture_pid" 0.5 > /dev/null
+expect_capture 5 4 "$from_line" 'factor restored before auto'
+from_line=$(($(wc -l < "$CAPTURE_LOG") + 1))
+"$UMBRIEL" capture-scale "$window_id" "$capture_pid" auto > /dev/null
 expect_capture 5 2 "$from_line" 'capture-scale auto restoring the output scale'
+
+"$UMBRIEL" capture-scale "$window_id" "$capture_pid" 1e-20 > /dev/null
+await_lines "$CAPTURE_LOG" "constraints $WINDOW_LABEL 1 1" 1
+await_lines "$CAPTURE_LOG" "frame $WINDOW_LABEL .* size 1 1" 1
+from_line=$(($(wc -l < "$CAPTURE_LOG") + 1))
+"$UMBRIEL" capture-scale "$window_id" "$capture_pid" auto > /dev/null
+expect_capture 5 2 "$from_line" 'auto after a tiny factor'
 
 from_line=$(($(wc -l < "$CAPTURE_LOG") + 1))
 # Freeze this contained client so no new surface commit can hide a missing
@@ -133,23 +169,38 @@ from_line=$(($(wc -l < "$CAPTURE_LOG") + 1))
 expect_capture 5 4 "$from_line" 'move to a scale 1.25 output with pixel rounding'
 
 from_line=$(($(wc -l < "$CAPTURE_LOG") + 1))
+"$UMBRIEL" capture-scale "$window_id" "$capture_pid" 0.5 > /dev/null
+expect_capture 5 8 "$from_line" 'factor on the scale 1.25 output'
+from_line=$(($(wc -l < "$CAPTURE_LOG") + 1))
 "$UMBRIEL" msg window-move-to-workspace 1 --output HEADLESS-1 > /dev/null
 "$UMBRIEL" settle > /dev/null
-expect_capture 5 2 "$from_line" 'move back to scale 2.5'
+expect_capture 5 4 "$from_line" 'factor follows move back to scale 2.5'
+
+from_line=$(($(wc -l < "$CAPTURE_LOG") + 1))
+"$UMBRIEL" capture-scale "$window_id" "$capture_pid" 0 > /dev/null
+expect_capture 5 2 "$from_line" 'zero restores output scale'
 
 from_line=$(($(wc -l < "$CAPTURE_LOG") + 1))
 "$UMBRIEL" msg window-toggle-fullscreen > /dev/null
 "$UMBRIEL" settle > /dev/null
 expect_capture 5 2 "$from_line" 'fullscreen capture'
+from_line=$(($(wc -l < "$CAPTURE_LOG") + 1))
+"$UMBRIEL" capture-scale "$window_id" "$capture_pid" 0.5 > /dev/null
+expect_capture 5 4 "$from_line" 'fullscreen factor before client disconnect'
 kill -TERM "$capture_pid"
 wait "$capture_pid" || true
+kill -TERM "$other_pid"
+wait "$other_pid" || true
 "$UMBRIEL" settle > /dev/null
 grim -T "$window_id" "$IMAGE"
 [[ $("$UMBRIEL_PIXEL_PROBE" "$IMAGE" size) == '3200x2000' ]]
-"$UMBRIEL" capture-scale "$window_id" 0.5 > /dev/null
+if "$UMBRIEL" capture-scale "$window_id" "$capture_pid" 0.5 > /dev/null 2>&1; then
+  echo 'capture-scale accepted a disconnected client'
+  exit 1
+fi
 grim -T "$window_id" "$IMAGE"
-[[ $("$UMBRIEL_PIXEL_PROBE" "$IMAGE" size) == '640x400' ]] || {
-  echo "new capture under the override: expected 640x400, got $("$UMBRIEL_PIXEL_PROBE" "$IMAGE" size)"
+[[ $("$UMBRIEL_PIXEL_PROBE" "$IMAGE" size) == '3200x2000' ]] || {
+  echo "new capture after disconnect did not use native output scale"
   exit 1
 }
 

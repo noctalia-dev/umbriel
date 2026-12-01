@@ -298,7 +298,11 @@ Disconnect, malformed or oversized input, or 250 ms without a snapshot closes th
 
 ## Capture scale
 
-`umbriel capture-scale <window-id> <scale|auto>` (request `{"cmd":"capture-scale","args":["<window-id>","<scale>"]}`) sets the render scale one window's image-copy capture source uses. Smaller values shrink the buffers `ext_image_copy_capture` clients receive, which cuts capture readback cost for thumbnail-style consumers. `<scale>` is in `[0, 1]`; `0` or `auto` restores the output's own scale. The window ID is the `id` field from `windows`.
+`umbriel capture-scale <window-id> <client-pid> <factor|auto>` (request `{"cmd":"capture-scale","args":["<window-id>","<client-pid>","<factor>"]}`) sets the render scale for existing image-copy capture sources of that window owned by the Wayland client process with that PID. The window ID is the `id` field from `windows`, and the PID is that of the capturing client, not the captured window. The command fails if the client has not created a source for the window. Multiple Wayland connections from the same process are all affected; other processes' captures are unaffected.
+
+The factor is in `[0, 1]` and multiplies the window's current output scale; `0` or `auto` restores the output scale, as does `1`. Smaller factors shrink buffers and reduce capture readback cost. Changes apply to active sessions and follow output moves and scale changes. An override belongs to the Wayland connection and is discarded when it disconnects or its source is destroyed; a later connection starts at the output scale.
+
+A window can have sources for at most 64 Wayland connections at once, including idle sources held until disconnect. Further source requests fail until one is released.
 
 ## Virtual outputs
 

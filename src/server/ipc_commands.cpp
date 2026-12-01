@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <drm_fourcc.h>
 #include <format>
@@ -912,8 +913,8 @@ namespace umbriel {
   }
 
   nlohmann::json IpcCommands::captureScale(Server& server, IpcArgs args) {
-    if (args.size() != 2) {
-      return nlohmann::json{{"err", "usage: capture-scale <window-id> <scale|auto>"}};
+    if (args.size() != 3) {
+      return nlohmann::json{{"err", "usage: capture-scale <window-id> <client-pid> <factor|auto>"}};
     }
     View* view = nullptr;
     for (const auto& candidate : server.views()) {
@@ -926,22 +927,29 @@ namespace umbriel {
     if (view == nullptr) {
       return nlohmann::json{{"err", "unknown window: " + args[0]}};
     }
+    pid_t pid = 0;
+    const auto [end, error] = std::from_chars(args[1].data(), args[1].data() + args[1].size(), pid);
+    if (error != std::errc{} || end != args[1].data() + args[1].size() || pid <= 0) {
+      return nlohmann::json{{"err", "invalid client pid: " + args[1]}};
+    }
     float scale = 0.0F;
-    if (args[1] != "auto") {
+    if (args[2] != "auto") {
       try {
         size_t pos = 0;
-        scale = std::stof(args[1], &pos);
-        if (pos != args[1].size()) {
-          return nlohmann::json{{"err", "invalid scale: " + args[1]}};
+        scale = std::stof(args[2], &pos);
+        if (pos != args[2].size()) {
+          return nlohmann::json{{"err", "invalid scale: " + args[2]}};
         }
       } catch (const std::exception&) {
-        return nlohmann::json{{"err", "invalid scale: " + args[1]}};
+        return nlohmann::json{{"err", "invalid scale: " + args[2]}};
       }
       if (!std::isfinite(scale) || scale < 0.0F || scale > 1.0F) {
         return nlohmann::json{{"err", "scale must be in [0, 1] or 'auto'"}};
       }
     }
-    view->setCaptureScaleOverride(scale);
+    if (!view->setCaptureScaleOverride(pid, scale)) {
+      return nlohmann::json{{"err", "no capture source for this window and client pid"}};
+    }
     return nlohmann::json{{"ok", nullptr}};
   }
 
@@ -1726,9 +1734,8 @@ namespace umbriel {
        &printWindows},
       {"focused-window", "", "print the focused window (app id and title)", IpcCommandGroup::Inspect, false,
        &IpcCommands::focusedWindow, &printWindowRow},
-      {"capture-scale", "<window-id> <scale|auto>",
-       "set a window's image-copy capture render scale (smaller = cheaper captures)", IpcCommandGroup::Control, true,
-       &IpcCommands::captureScale, nullptr},
+      {"capture-scale", "<window-id> <client-pid> <factor|auto>", "set a capture client's window render scale factor",
+       IpcCommandGroup::Control, true, &IpcCommands::captureScale, nullptr},
       {"workspaces", "", "list workspaces and their layouts", IpcCommandGroup::Inspect, false, &IpcCommands::workspaces,
        &printWorkspaces},
       {"submap", "", "show the active keybind submap", IpcCommandGroup::Inspect, false, &IpcCommands::submap,
