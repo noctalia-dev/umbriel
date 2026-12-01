@@ -1046,7 +1046,7 @@ int main(int argc, char** argv) {
     return EXIT_FAILURE;
   }
   if (const auto fill = parseHexEnv("RESIZE_FILL_COLOR", invalidHex)) {
-    state.resizeFillColor = *fill;
+    state.resizeFillColor = fill;
   } else if (invalidHex) {
     std::println(stderr, "unmap-client: RESIZE_FILL_COLOR must be a 32-bit ARGB value");
     return EXIT_FAILURE;

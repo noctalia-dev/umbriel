@@ -683,7 +683,7 @@ namespace umbriel {
         if (span.empty() || m_geometry.contentWidth <= 0) {
           return strip;
         }
-        const double contentWidth = static_cast<double>(m_geometry.contentWidth);
+        const auto contentWidth = static_cast<double>(m_geometry.contentWidth);
         const double start = std::clamp(static_cast<double>(span.left) / contentWidth, 0.0, 1.0);
         const double fraction = std::clamp(static_cast<double>(span.width) / contentWidth, 0.0, 1.0 - start);
         if (start <= 0.0 && fraction >= 1.0) {
