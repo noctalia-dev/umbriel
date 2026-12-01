@@ -2494,7 +2494,10 @@ namespace umbriel {
       return false;
     }
     // Clamp here, not in the layouts: ScrollingLayout clamps internally but DwindleLayout does not.
-    const auto stepped = stepFraction(m_layout->widthFraction(column), delta, m_layout->maxExtentFraction());
+    const ScrollingLayout* scrolling = scrollingLayout();
+    const double current = scrolling != nullptr ? scrolling->steppableWidthFraction(column, scrollViewportExtent())
+                                                : m_layout->widthFraction(column);
+    const auto stepped = stepFraction(current, delta, m_layout->maxExtentFraction());
     return stepped && setFocusedWidth(*stepped);
   }
 
