@@ -122,6 +122,8 @@ namespace umbriel {
     wlr_scene_tree* viewLayer(bool tiled) const { return tiled ? m_tiledLayer : m_floatingLayer; }
     wlr_scene_tree* tileShadowLayer() const { return m_tileShadowLayer; }
     wlr_scene_tree* fullscreenTree() const { return m_fullscreenTree; }
+    // A scratchpad workspace's tree lives in the server's scratchpad tree, above its dim rect and blur.
+    wlr_scene_tree* tree() const { return m_tree; }
     bool floatingLayerRaised() const;
     // The focused tile is drawn above floating fullscreen windows and, in scrolling, fullscreen in its column.
     bool liftedAboveFullscreen(const View* view) const;
@@ -229,8 +231,8 @@ namespace umbriel {
     bool cycleFocusedHeight(int direction);
     bool setFocusedWidth(double fraction);
     bool centerFocusedColumn();
-    // Incremental width change: apply `delta` to the focused column's current
-    // width fraction, clamped to [0.1, 1.0].
+    // Incremental width change: step the focused column's current width
+    // fraction by `delta`, as `stepFraction` does.
     bool modifyFocusedWidth(double delta);
     bool setFocusedHeight(double fraction);
     bool modifyFocusedHeight(double delta);
@@ -290,7 +292,8 @@ namespace umbriel {
     // overscrolls on purpose.
     void clampScrollToRange();
     // Own every view close snapshot so it follows workspace visibility and translation: the workspace translates the
-    // snapshot with its slides and hides it while the workspace is not showing.
+    // snapshot with its slides and hides it while the workspace is not showing. A scratchpad workspace is always
+    // active, so its snapshots instead follow the pad's own visibility fade.
     void trackCloseSnapshot(CloseSnapshotId id, const wlr_box& outputBox);
     // Drop `view` from the running motion without touching its presentation; the caller now owns its box.
     void releaseLayoutMotion(View* view);
@@ -300,6 +303,7 @@ namespace umbriel {
     bool tickLayoutMotion(double nowMsec);
     // The size half of the running motion, while windows_resize animates it.
     bool layoutSizeAnimating() const { return m_motion.size.animating(); }
+    bool layoutMotionWaiting() const { return m_motion.waiting; }
     // Ends a motion held for its clients as soon as the last of them has answered, on the commit that answered it.
     void releaseAnsweredLayoutHold();
     bool layoutMotionActive() const {
@@ -323,14 +327,15 @@ namespace umbriel {
     // Resize the focused floating window by usable-area fractions; an axis
     // without a fraction keeps its current basis size. False when no float is
     // focused or the usable area is degenerate.
-    bool resizeFocusedFloating(const std::optional<double>& widthFrac, const std::optional<double>& heightFrac);
+    bool resizeFocusedFloating(
+        const std::optional<double>& widthFrac, const std::optional<double>& heightFrac, bool animate = true
+    );
     // The focused floating window's pixel size and usable extent on one axis,
     // as {size, extent}; nullopt when unavailable.
     std::optional<std::array<int, 2>> focusedFloatingAxis(bool width) const;
     // The focused floating window's size as a fraction of the usable axis; nullopt when unavailable.
     std::optional<double> focusedFloatingFraction(bool width) const;
     View* focusAlongStrip(int direction);
-    View* floatingFocusTarget(bool horizontal, int direction) const;
     View* focusWithinLane(int direction);
     // Directional focus lands on the most recently focused window of the group
     // the move entered (target column, or crossed dwindle subtree). Moves that
@@ -350,6 +355,7 @@ namespace umbriel {
     bool heldOpenerAlive(const View* view) const;
     void resumeHeldOpeners();
     void endLayoutMotion();
+    // A scratchpad workspace reads its pad's visibility fade here, so every caller presents its snapshots the same way.
     void syncCloseSnapshots();
     void discardCloseSnapshots();
     WorkspaceGroup* m_group = nullptr;
@@ -423,8 +429,9 @@ namespace umbriel {
       // and windows_resize from the held boxes once the hold ends, instead of switching in one frame.
       bool waiting = false;
       bool animateAfterWait = false;
+      double pendingPositionSpeed = 0.0;
+      double pendingSizeSpeed = 0.0;
       std::optional<double> waitStartMsec;
-      // Openers kept hidden, and members whose frame is frozen, until the held motion switches.
       struct Opener {
         View* view = nullptr;
         wlr_box box{};

@@ -627,6 +627,20 @@ UMBRIEL_TEST(clientMinWidthWidensAColumn) {
   CHECK_EQ(fixture.layout.columnWidth(0, kViewport), 900);
 }
 
+UMBRIEL_TEST(widthStepsStartFromTheClientMinimum) {
+  Fixture fixture;
+  fixture.addColumns(1);
+  CHECK(fixture.layout.setWidthFraction(0, 1.0 / 3));
+  CHECK_NEAR(fixture.layout.steppableWidthFraction(0, kViewport), 1.0 / 3, 1e-9);
+
+  fixture.layout.setConstraints([](const View*) { return LayoutConstraints{.minWidth = 900}; });
+  CHECK(fixture.layout.setWidthFraction(0, 0.1));
+  const double atMinimum = fixture.layout.steppableWidthFraction(0, kViewport);
+  CHECK(atMinimum > 0.1);
+  CHECK(fixture.layout.setWidthFraction(0, atMinimum));
+  CHECK_EQ(fixture.layout.columnWidth(0, kViewport), 900);
+}
+
 UMBRIEL_TEST(clientMaxWidthNarrowsAColumn) {
   Fixture fixture;
   fixture.addColumns(1);

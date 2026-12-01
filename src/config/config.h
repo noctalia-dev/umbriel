@@ -418,6 +418,7 @@ namespace umbriel {
   struct WindowRuleState {
     bool focused = false;
     bool floating = false;
+    bool maximized = false;
     bool maximizedToEdges = false;
     bool pinned = false;
     bool scratchpad = false;
@@ -456,10 +457,13 @@ namespace umbriel {
     RegexPatterns appIdPatterns;
     RegexPatterns titlePatterns;
     RegexPatterns xdgTagPatterns;
+    // The output the window is on or about to open on: connector name or "<make> <model> <serial>" descriptor.
+    RegexPatterns outputPatterns;
     std::optional<ContentType> matchContentType;
     std::vector<LayoutMode> matchLayouts;
     std::optional<bool> matchFocused;
     std::optional<bool> matchFloating;
+    std::optional<bool> matchMaximized;
     std::optional<bool> matchMaximizedToEdges;
     std::optional<bool> matchPinned;
     std::optional<bool> matchScratchpad;
@@ -535,10 +539,12 @@ namespace umbriel {
       return appIdPatterns == other.appIdPatterns
           && titlePatterns == other.titlePatterns
           && xdgTagPatterns == other.xdgTagPatterns
+          && outputPatterns == other.outputPatterns
           && matchContentType == other.matchContentType
           && matchLayouts == other.matchLayouts
           && matchFocused == other.matchFocused
           && matchFloating == other.matchFloating
+          && matchMaximized == other.matchMaximized
           && matchMaximizedToEdges == other.matchMaximizedToEdges
           && matchPinned == other.matchPinned
           && matchScratchpad == other.matchScratchpad
@@ -1023,6 +1029,7 @@ namespace umbriel {
         case AnimationEvent::Window:
         case AnimationEvent::Overlay:
         case AnimationEvent::BorderEffect:
+        case AnimationEvent::WindowsResize:
         case AnimationEvent::Drag:
           return {};
         }
