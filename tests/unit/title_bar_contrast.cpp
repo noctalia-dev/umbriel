@@ -1,6 +1,5 @@
-#include "scene/color.h"
-
 #include "check.h"
+#include "scene/color.h"
 
 #include <array>
 
