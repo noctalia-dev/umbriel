@@ -177,6 +177,94 @@ expect_frame redrawn 100 50
 
 echo "a slow floating client kept its drawn frame through resize and release, then landed with anchored edges"
 
+# Explicit moves own the position even if an earlier resize remains unanswered. Later frames and a late answer may
+# change the content, but must not restore that resize's old anchor.
+cat >> "$UMBRIEL_CONFIG" <<'EOF'
+
+[layout]
+gap = 10
+
+[[window_rule]]
+match.title = "^floating-resize-move-"
+default_floating = true
+default_floating_size_px = { width = 400, height = 300 }
+default_position = { x = 400, y = 250, anchor = "top_left" }
+
+[[window_rule]]
+match.title = "^floating-resize-move-title$"
+title_bar = "forced"
+EOF
+"$UMBRIEL" msg config-reload > /dev/null
+
+for move in by to center edge pointer title; do
+  title=floating-resize-move-$move
+  log=$UMBRIEL_RUNTIME_DIR/$title.log
+  fifo=$UMBRIEL_RUNTIME_DIR/$title-control
+  mkfifo "$fifo"
+  exec {move_fd}<>"$fifo"
+  FILL_COLOR=0xFFFF0000 FOLLOW_CONFIGURES=1 RESIZE_ON_STDIN=1 REPAINT_ON_STDIN=1 \
+    "$UMBRIEL_UNMAP_CLIENT" "$title" 400 300 < "$fifo" > "$log" 2>&1 &
+  await_window "$title"
+  "$UMBRIEL" settle
+  read -r frame_x frame_y frame_w frame_h < <(frame_box "$move-before")
+
+  pointer_hold 1280 720 move 402 252 mod logo press 273 move 352 227 -- release 273 mod none
+  pointer_release
+  await_lines "$log" 'resize-pending 450x325' 1 0.025
+  expect_frame "$move-resize-unanswered" 0 0
+
+  target_x=480
+  target_y=280
+  case $move in
+    by) "$UMBRIEL" msg window-move-by 80 30 > /dev/null ;;
+    to)
+      target_x=600
+      target_y=100
+      "$UMBRIEL" msg window-move-to top_left "$target_x" "$target_y" > /dev/null
+      ;;
+    center)
+      target_x=440
+      target_y=210
+      "$UMBRIEL" msg window-center > /dev/null
+      ;;
+    edge)
+      target_x=14
+      target_y=250
+      "$UMBRIEL" msg window-move-left > /dev/null
+      ;;
+    pointer)
+      pointer_hold 1280 720 move 600 400 mod logo press 272 move 680 430 -- release 272 mod none
+      pointer_release
+      ;;
+    title)
+      pointer_hold 1280 720 move 600 236 press 272 move 680 266 -- release 272
+      pointer_release
+      ;;
+  esac
+
+  # Poll a fresh repaint, so an unchanged IPC target cannot conceal a snap on the next surface commit.
+  echo G >&"$move_fd"
+  await_lines "$log" 'repainted ' 1 0.025
+  read -r x y w h < <(frame_box "$move-repainted")
+  expected_x=$((frame_x + target_x - 400))
+  expected_y=$((frame_y + target_y - 250))
+  if [[ "$x $y $w $h" != "$expected_x $expected_y $frame_w $frame_h" ]]; then
+    echo "$move: an unanswered resize overrode the moved frame: $x $y $w $h, expected $expected_x $expected_y $frame_w $frame_h"
+    exit 1
+  fi
+
+  echo r >&"$move_fd"
+  await_lines "$log" 'resized 450x325' 1 0.025
+  "$UMBRIEL" settle
+  read -r x y w h < <(frame_box "$move-late-answer")
+  if [[ "$x $y $w $h" != "$expected_x $expected_y $((frame_w + 50)) $((frame_h + 25))" ]]; then
+    echo "$move: a late resize answer overrode the move: $x $y $w $h, expected $expected_x $expected_y $((frame_w + 50)) $((frame_h + 25))"
+    exit 1
+  fi
+done
+
+echo "explicit floating moves survived unanswered resize frames and late answers"
+
 # A client may acknowledge a smaller size by committing the new window geometry over its old buffer. The buffer is
 # cropped to that geometry; drawing it whole leaves pixels outside the frame that later frames never repaint.
 cat >> "$UMBRIEL_CONFIG" <<'EOF'

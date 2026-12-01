@@ -79,7 +79,7 @@ spawn() {
   title=$1
   client_log="$UMBRIEL_RUNTIME_DIR/$title.log"
   local fifo="$UMBRIEL_RUNTIME_DIR/$title.ctl"
-  local initial=${3:-REQUEST_FULLSCREEN_BEFORE_MAP}
+  local initial=${3:-REQUEST_FULLSCREEN_BEFORE_INITIAL_COMMIT}
   mkfifo "$fifo"
   exec {control_fd}<>"$fifo"
   env "$initial=1" APP_ID="$2" FULLSCREEN_ON_STDIN=1 MAXIMIZE_ON_STDIN=1 \
