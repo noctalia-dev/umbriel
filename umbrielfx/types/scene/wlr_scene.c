@@ -1258,13 +1258,23 @@ static bool scene_node_update_iterator(
   struct wlr_box box = {.x = lx, .y = ly};
   scene_node_get_size(node, &box.width, &box.height);
 
-  // Occluders never cull a persistent effect's input, which its program may sample anywhere.
-  // A fully covered window with a persistent effect keeps its output membership and frame callbacks.
+  // Occluders never cull a persistent or freeze-history effect's input: persistent programs may sample anywhere, and
+  // freeze_history must still capture its initial frame even when an opaque held snapshot sits above the node.
   struct scene_animation* animation = NULL;
-  if (data->effects != NULL && data->effects->persistent > 0) {
+  if (data->effects != NULL
+      && (data->effects->persistent > 0 || data->effects->bounded > 0 || data->effects->transient > 0)) {
     animation = effect_over_node(node);
   }
-  const bool keep_input = animation != NULL && animation->persistent;
+  bool freeze_history = false;
+  if (animation != NULL) {
+    for (unsigned slot = 0; slot < FX_ANIMATION_SLOTS; slot++) {
+      if (animation->shaders[slot] != NULL && animation->parameters[slot].freeze_history) {
+        freeze_history = true;
+        break;
+      }
+    }
+  }
+  const bool keep_input = animation != NULL && (animation->persistent || freeze_history);
   pixman_region32_subtract(&node->visible, &node->visible, data->update_region);
   pixman_region32_union(&node->visible, &node->visible, keep_input ? data->update_region : data->visible);
   pixman_region32_intersect_rect(&node->visible, &node->visible, lx, ly, box.width, box.height);
@@ -1795,6 +1805,7 @@ static bool parameters_equal(const struct fx_animation_parameters* a, const stru
       && a->light.spread == b->light.spread
       && a->light.intensity == b->light.intensity
       && a->light.threshold == b->light.threshold
+      && a->freeze_history == b->freeze_history
       && uniforms_equal(a, b);
 }
 
@@ -3478,6 +3489,81 @@ static bool excluded_from_backdrop(struct wlr_scene_node* node, const void* grou
   return owner != NULL && owner != group;
 }
 
+struct blur_mask_collector {
+  const struct render_data* data;
+  const pixman_region32_t* render_region;
+  int origin_x;
+  int origin_y;
+  struct wlr_surface* root_surface;
+  struct fx_render_texture_options* items;
+  size_t count;
+  size_t cap;
+  struct wlr_box* clip_boxes;
+  float* opacities;
+};
+
+static void collect_blur_mask_buffer(struct wlr_scene_buffer* buffer, int sx, int sy, void* user_data) {
+  struct blur_mask_collector* col = user_data;
+  if (col->root_surface != NULL) {
+    struct wlr_scene_surface* scene_surface = wlr_scene_surface_try_from_buffer(buffer);
+    if (scene_surface == NULL || wlr_surface_get_root_surface(scene_surface->surface) != col->root_surface) {
+      return;
+    }
+  }
+  struct wlr_texture* tex = scene_buffer_get_texture(buffer, col->data->output->output->renderer);
+  if (tex == NULL) {
+    return;
+  }
+  if (col->count == col->cap) {
+    size_t new_cap = col->cap == 0 ? 4 : col->cap * 2;
+    struct fx_render_texture_options* new_items = realloc(col->items, new_cap * sizeof(*new_items));
+    struct wlr_box* new_boxes = realloc(col->clip_boxes, new_cap * sizeof(*new_boxes));
+    float* new_opacities = realloc(col->opacities, new_cap * sizeof(*new_opacities));
+    if (new_items == NULL || new_boxes == NULL || new_opacities == NULL) {
+      free(new_items != NULL ? new_items : col->items);
+      free(new_boxes != NULL ? new_boxes : col->clip_boxes);
+      free(new_opacities != NULL ? new_opacities : col->opacities);
+      col->items = NULL;
+      col->clip_boxes = NULL;
+      col->opacities = NULL;
+      col->count = 0;
+      col->cap = 0;
+      return;
+    }
+    col->items = new_items;
+    col->clip_boxes = new_boxes;
+    col->opacities = new_opacities;
+    col->cap = new_cap;
+  }
+  struct wlr_box buf_dst = {
+      .x = col->origin_x + sx - col->data->logical.x,
+      .y = col->origin_y + sy - col->data->logical.y,
+  };
+  scene_node_get_size(&buffer->node, &buf_dst.width, &buf_dst.height);
+  transform_output_box(&buf_dst, col->data);
+  enum wl_output_transform buf_transform = wlr_output_transform_invert(buffer->transform);
+  buf_transform = wlr_output_transform_compose(buf_transform, col->data->transform);
+  const size_t idx = col->count++;
+  col->clip_boxes[idx] = buf_dst;
+  col->opacities[idx] = buffer->opacity;
+  col->items[idx] = (struct fx_render_texture_options){
+      .base =
+          (struct wlr_render_texture_options){
+              .texture = tex,
+              .src_box = buffer->src_box,
+              .dst_box = buf_dst,
+              .transform = buf_transform,
+              .clip = col->render_region,
+              .alpha = &col->opacities[idx],
+              .filter_mode = WLR_SCALE_FILTER_BILINEAR,
+              .blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
+          },
+      .clip_box = &col->clip_boxes[idx],
+      .corners = {0},
+      .discard_transparent = false,
+  };
+}
+
 static void scene_entry_render(struct render_list_entry* entry, const struct render_data* data) {
   struct wlr_scene_node* node = entry->node;
   // Backdrop effects are not part of a window's shadow caster. Shadows are
@@ -3939,9 +4025,37 @@ static void scene_entry_render(struct render_list_entry* entry, const struct ren
     struct wlr_scene_buffer* mask = wlr_scene_blur_get_transparency_mask_source(blur);
 
     enum wl_output_transform mask_transform = WL_OUTPUT_TRANSFORM_NORMAL;
-
     struct wlr_fbox mask_src_box = {0};
-    if (mask != NULL) {
+    struct blur_mask_collector mask_col = {
+        .data = data,
+        .render_region = &render_region,
+    };
+    if (mask != NULL && blur->ignore_alpha > 0.0f) {
+      struct wlr_scene_surface* mask_surface = wlr_scene_surface_try_from_buffer(mask);
+      mask_col.root_surface = mask_surface != NULL ? mask_surface->surface : NULL;
+      // Surface-backed masks collect every buffer in the parent tree belonging to the same root surface (so subsurfaces
+      // contribute to the stencil). Non-surface buffers (e.g. overview card mirrors) collect all sibling buffers in the
+      // parent tree, since a card tree holds only that window's mirrored buffers.
+      struct wlr_scene_node* walk_root = node->parent != NULL ? &node->parent->node : &mask->node;
+      int root_lx = 0, root_ly = 0;
+      if (wlr_scene_node_coords(walk_root, &root_lx, &root_ly)) {
+        // wlr_scene_node_for_each_buffer starts at (0, 0) and adds walk_root->x/y itself, so subtract them to land
+        // on scene-absolute coordinates.
+        mask_col.origin_x = root_lx - walk_root->x;
+        mask_col.origin_y = root_ly - walk_root->y;
+        wlr_scene_node_for_each_buffer(walk_root, collect_blur_mask_buffer, &mask_col);
+        for (size_t i = 0; i < mask_col.count; i++) {
+          mask_col.items[i].clip_box = &mask_col.clip_boxes[i];
+          mask_col.items[i].base.alpha = &mask_col.opacities[i];
+        }
+      }
+      if (mask_col.count == 0) {
+        tex = scene_buffer_get_texture(mask, data->output->output->renderer);
+        mask_transform = wlr_output_transform_invert(mask->transform);
+        mask_transform = wlr_output_transform_compose(mask_transform, data->transform);
+        mask_src_box = mask->src_box;
+      }
+    } else if (mask != NULL) {
       tex = scene_buffer_get_texture(mask, data->output->output->renderer);
       mask_transform = wlr_output_transform_invert(mask->transform);
       mask_transform = wlr_output_transform_compose(mask_transform, data->transform);
@@ -3975,6 +4089,8 @@ static void scene_entry_render(struct render_list_entry* entry, const struct ren
                 .corners = fx_corner_radii_scale(blur_corners, data->scale),
                 .discard_transparent = false,
             },
+        .mask_textures = mask_col.items,
+        .mask_texture_count = mask_col.count,
         .use_optimized_blur = blur->should_only_blur_bottom_layer && !(data->capture_exclusion && data->effect_capture),
         .blur_data = &scene->blur_data,
         .ignore_alpha = mask != NULL ? blur->ignore_alpha : 0.0f,
@@ -3986,6 +4102,9 @@ static void scene_entry_render(struct render_list_entry* entry, const struct ren
         },
     };
     fx_render_pass_add_blur(fx_pass, &blur_options);
+    free(mask_col.items);
+    free(mask_col.clip_boxes);
+    free(mask_col.opacities);
     break;
   }
 
@@ -4036,7 +4155,8 @@ static bool render_animation_shadow(struct render_list_entry* entry, const struc
   struct wlr_scene_node* stop = source->parent != NULL ? &source->parent->node : NULL;
   // Ancestor (workspace/overview) shaders already enclose both window and
   // shadow. Capture only the window's own effects, never those ancestors twice.
-  // Shape-preserving effects leave the analytic shadow correct as it is.
+  // Closing snapshots follow their captured alpha even when the effect only
+  // fades: the client may already have cleared its content before unmap.
   bool animated = false;
   if (data->effects == NULL) {
     return false;
@@ -4048,7 +4168,9 @@ static bool render_animation_shadow(struct render_list_entry* entry, const struc
     }
     for (unsigned i = 0; i < FX_ANIMATION_SLOTS && !animated; i++) {
       const struct fx_effect_shader* shader = effect->shaders[i];
-      animated = shader != NULL && shader->renderer == pass->buffer->renderer && !shader->shape_preserving;
+      animated = shader != NULL
+          && shader->renderer == pass->buffer->renderer
+          && (i == FX_SLOT_WINDOWS_OUT || !shader->shape_preserving);
     }
     if (animated) {
       break;
@@ -6471,6 +6593,53 @@ static void render_background(
   );
 }
 
+static bool
+capture_blur_iterator(struct wlr_scene_node* node, int lx, int ly, const pixman_region32_t* clip, void* data) {
+  return node->type == WLR_SCENE_NODE_BLUR && !umbrielfx_scene_node_capture_excluded(node);
+}
+
+static bool capture_list_has_blur(struct wlr_scene_output* scene_output, struct wlr_box box) {
+  return scene_nodes_in_box(&scene_output->scene->tree.node, &box, capture_blur_iterator, NULL);
+}
+
+static bool node_in_drag_animation(struct wlr_scene_node* node) {
+  for (; node != NULL; node = node->parent != NULL ? &node->parent->node : NULL) {
+    const struct scene_animation* animation = scene_animation_get(node);
+    if (animation != NULL && animation->shaders[FX_SLOT_DRAG] != NULL) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool blur_samples_composition(
+    struct wlr_scene_output* scene_output, struct wlr_buffer* buffer, const struct render_list_entry* list,
+    int list_len, bool linear, bool reads_composition
+) {
+  bool has_marker = false, has_blur = false;
+  for (int i = 0; i < list_len; i++) {
+    struct wlr_scene_node* node = list[i].node;
+    if (node->type == WLR_SCENE_NODE_OPTIMIZED_BLUR) {
+      if (wlr_scene_optimized_blur_from_node(node)->dirty) {
+        return true;
+      }
+      has_marker = true;
+    } else if (node->type == WLR_SCENE_NODE_BLUR) {
+      if (!wlr_scene_blur_from_node(node)->should_only_blur_bottom_layer || node_in_drag_animation(node)) {
+        return true;
+      }
+      has_blur = true;
+    }
+  }
+  if (!has_marker && !has_blur) {
+    return false;
+  }
+  return linear
+      || reads_composition
+      || !fx_renderer_sdr_direct_matches_composition(buffer)
+      || (has_blur && !fx_renderer_optimized_blur_ready(scene_output->output, buffer));
+}
+
 static bool scene_output_build_state(
     struct wlr_scene_output* scene_output, struct wlr_output_state* state,
     const struct wlr_scene_output_state_options* options
@@ -6825,9 +6994,23 @@ static bool scene_output_build_state(
       .signal_timeline = scene_output->in_timeline,
       .signal_point = scene_output->in_point,
   };
-  struct wlr_render_pass* render_pass = wlr_renderer_is_fx(output->renderer)
-      ? fx_renderer_begin_output_buffer_pass(output, buffer, &pass_options)
-      : wlr_renderer_begin_buffer_pass(output->renderer, buffer, &pass_options);
+
+  const bool blur_composition = wlr_renderer_is_fx(output->renderer)
+      && is_scene_blur_enabled(&scene_output->scene->blur_data)
+      && (blur_samples_composition(
+              scene_output, buffer, list_data, list_len, pass_options.color_transform != NULL,
+              unfiltered_pass || render_data.transient_effects || render_data.persistent_visible
+          )
+          || (unfiltered_pass && capture_exclusion && capture_list_has_blur(scene_output, render_data.logical)));
+
+  struct wlr_render_pass* render_pass;
+  if (wlr_renderer_is_fx(output->renderer)) {
+    render_pass = blur_composition ? fx_renderer_begin_offscreen_output_buffer_pass(output, buffer, &pass_options)
+                                   : fx_renderer_begin_output_buffer_pass(output, buffer, &pass_options);
+  } else {
+    render_pass = wlr_renderer_begin_buffer_pass(output->renderer, buffer, &pass_options);
+  }
+
   if (render_pass == NULL) {
     wlr_buffer_unlock(buffer);
 
@@ -6892,6 +7075,11 @@ static bool scene_output_build_state(
       struct wlr_scene_node* node = entry->node;
       struct blur_data blur_data = scene_output->scene->blur_data;
       if (!should_blur_node_extend_damage(node, fx_pass, &blur_data)) {
+        continue;
+      }
+
+      if (!blur_composition && node->type == WLR_SCENE_NODE_BLUR) {
+        fx_pass->has_blur = true;
         continue;
       }
 

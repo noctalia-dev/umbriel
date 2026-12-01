@@ -26,6 +26,8 @@
 #include <iterator>
 #include <limits>
 #include <ranges>
+#include <string_view>
+#include <tuple>
 #include <utility>
 #include "wlr.h"
 // clang-format on
@@ -300,7 +302,8 @@ namespace umbriel {
       view->notifyOutputScale();
       if (view->mapped()) {
         view->enterForeignOutput(group.output());
-        view->syncMinimizeEligibility();
+        // Also re-resolves `match.output` rules against the new output.
+        view->refreshStateRuleEffects();
       }
     }
     group.server()->scheduleIpcWindowsEvent();
@@ -916,9 +919,12 @@ namespace umbriel {
     m_tabs.released(view);
     releaseLayoutMotion(view);
     std::erase_if(m_motion.openers, [view](const LayoutMotion::Opener& opener) { return opener.view == view; });
-    std::erase(m_motion.frozen, view);
-    // Outside the layout it no longer waits for an arrange.
+    if (std::erase(m_motion.frozen, view) > 0) {
+      view->setHeldSnapshotMasking(false);
+    }
+    // Outside the layout it no longer waits for an arrange, and an opener held for one shows wherever it goes.
     view->applyDeferredBorderFocus();
+    view->resumeTiledOpening();
     view->endLayoutMotion();
     if (scrolling != nullptr && shift != 0.0) {
       scrolling->setScroll(scrolling->scroll() - shift);
@@ -942,10 +948,7 @@ namespace umbriel {
     }
   }
 
-  void Workspace::deferFocusChrome() {
-    const auto& animation = config().animation;
-    m_focusChromeDeferred = animation.windowsResize.waitsForClient(animation.enabled);
-  }
+  void Workspace::deferFocusChrome() { m_focusChromeDeferred = true; }
 
   bool Workspace::defersFocusChrome(const View* view) const {
     return (m_focusChromeDeferred && m_layout->columnOf(view) >= 0)
@@ -1205,7 +1208,8 @@ namespace umbriel {
       }
 
       if (view->layoutFullscreen()) {
-        if (m_layout->columnOf(view) < 0) {
+        // A tiled transfer can be between layouts; its next arrange still owns the position.
+        if (!view->tiled() && m_layout->columnOf(view) < 0) {
           view->applyFullscreenLayout();
           view->setNodeEnabled(normallyVisible);
           return;
@@ -1432,13 +1436,43 @@ namespace umbriel {
       });
     }
 
-    // windows_resize.wait_for_redraw turns a reflow that resizes established members into one switch: their frames are
-    // frozen and openers stay hidden until every resized client has redrawn, then all land in the same frame.
+    // A reflow that resizes shown members, or admits an opener whose first frame does not fit its slot while its slot's
+    // configure is still unanswered, is held: members keep their frames (frozen when resized) and openers stay hidden
+    // until every client involved has answered, then the motion starts from the held boxes, or lands in one frame
+    // without windows_move. A hidden tab's redraw is not seen, and an opener that already answered with a size of its
+    // own shows at once, centered in its slot. A member whose resize is still animating already shows a stretched
+    // frame, so it bends from there instead of holding again, and steps that outpace its client's redraw (a held resize
+    // key) keep it moving.
+    constexpr int kResizeAnimationThresholdPx = 10;
+    const auto significantResize = [](const wlr_box& from, const wlr_box& to) {
+      return std::max(std::abs(to.width - from.width), std::abs(to.height - from.height)) > kResizeAnimationThresholdPx;
+    };
+    const auto resizing = [this](const View* view) {
+      return m_motion.size.animating()
+          && std::ranges::any_of(m_motion.views, [view](const LayoutMotion::ViewEntry& entry) {
+               return entry.view == view
+                   && (entry.from.width != entry.to.width || entry.from.height != entry.to.height);
+             });
+    };
     const bool wait = animate
-        && animation.windowsResize.waitsForClient(animation.enabled)
-        && std::ranges::any_of(views, [](const LayoutMotion::ViewEntry& entry) {
-                        return entry.from.width != entry.to.width || entry.from.height != entry.to.height;
-                      });
+        && (std::ranges::any_of(
+                views,
+                [&](const LayoutMotion::ViewEntry& entry) {
+                  return !entry.view->presentationSuppressed()
+                      && !resizing(entry.view)
+                      && significantResize(entry.from, entry.to);
+                }
+            )
+            || std::ranges::any_of(members, [](const Member& member) {
+                 const wlr_box drawn = member.view->committedContentBox();
+                 const View::ClientSize scheduled = member.view->scheduledSize();
+                 const bool unanswered = !member.view->configureAcknowledged()
+                     || scheduled.width != member.to.width
+                     || scheduled.height != member.to.height;
+                 return member.opening
+                     && unanswered
+                     && (drawn.width != member.to.width || drawn.height != member.to.height);
+               }));
 
     // A fresh map starts windows_in in its final slot on the same tick established members begin windows_move. The
     // opener never joins the geometry motion, so its box is never interpolated, and the reflow it causes does not run
@@ -1511,7 +1545,7 @@ namespace umbriel {
       }
     }
 
-    if (views.empty()) {
+    if (views.empty() && !wait) {
       endLayoutMotion();
       return;
     }
@@ -1527,40 +1561,62 @@ namespace umbriel {
       return;
     }
 
+    // An interrupted motion hands its speed to the next one, so repeated actions bend the motion instead of stopping
+    // it and starting again from rest.
+    const double positionSpeed = m_motion.progress.animating()
+        ? carriedProgressSpeed(m_motion.views, views, m_motion.progress.velocity(), false)
+        : 0.0;
+    const double sizeSpeed =
+        m_motion.size.animating() ? carriedProgressSpeed(m_motion.views, views, m_motion.size.velocity(), true) : 0.0;
+    const bool anySignificantResize = std::ranges::any_of(views, [&](const LayoutMotion::ViewEntry& entry) {
+      return significantResize(entry.from, entry.to);
+    });
     if (wait) {
+      // Retargeting a held motion keeps its deadline, so steps that outpace a client's redraw cannot hold it forever.
+      if (!m_motion.waiting) {
+        m_motion.waitStartMsec.reset();
+      }
       m_motion.views = std::move(views);
       m_motion.progress.snap(0.0);
       m_motion.size.snap(0.0);
       m_motion.progressPhysics = false;
       m_motion.sizePhysics = false;
       m_motion.waiting = true;
-      m_motion.waitStartMsec.reset();
+      m_motion.animateAfterWait = animateMove;
+      m_motion.pendingPositionSpeed = positionSpeed;
+      m_motion.pendingSizeSpeed = sizeSpeed;
     } else {
-      // An interrupted motion hands its speed to the next one, so repeated actions bend the motion instead of stopping
-      // it and starting again from rest.
-      const double positionSpeed = m_motion.progress.animating()
-          ? carriedProgressSpeed(m_motion.views, views, m_motion.progress.velocity(), false)
-          : 0.0;
-      const double sizeSpeed =
-          m_motion.size.animating() ? carriedProgressSpeed(m_motion.views, views, m_motion.size.velocity(), true) : 0.0;
       m_motion.views = std::move(views);
       m_motion.waiting = false;
+      m_motion.pendingPositionSpeed = 0.0;
+      m_motion.pendingSizeSpeed = 0.0;
       startLayoutTimelines(positionSpeed, sizeSpeed);
+      if (!anySignificantResize) {
+        m_motion.size.snap(1.0);
+        m_motion.sizePhysics = false;
+      }
     }
 
     for (size_t i = 0; i < m_motion.views.size(); ++i) {
       const LayoutMotion::ViewEntry& entry = m_motion.views[i];
+      const bool resized = significantResize(entry.from, entry.to);
       entry.view->beginLayoutMotion(entry.direction);
-      entry.view->presentTiledBox(entry.from);
-      // Freeze what a resized member shows, so its client's redraw stays out of sight until the switch.
-      if (wait
-          && (entry.from.width != entry.to.width || entry.from.height != entry.to.height)
-          && !std::ranges::contains(m_motion.frozen, entry.view)) {
+      // Snapshot the view as it currently appears before presentTiledBox() updates presentation for the wait.
+      if (wait && resized && !std::ranges::contains(m_motion.frozen, entry.view)) {
         if (const CloseSnapshotId id = entry.view->captureHeldSnapshot(); id != kInvalidCloseSnapshot) {
           trackCloseSnapshot(id, entry.view->presentedBox());
           m_heldCloseSnapshots.push_back(id);
           m_motion.frozen.push_back(entry.view);
+          // Hide the live view underneath the held snapshot so semi-transparent windows never double-composite.
+          entry.view->setHeldSnapshotMasking(true);
         }
+      }
+      if (resized && wait && m_motion.animateAfterWait) {
+        entry.view->beginResizeCrossfade();
+      }
+      entry.view->presentTiledBox(entry.from);
+      if (wait && resized && m_motion.animateAfterWait) {
+        entry.view->syncAnimationEffects();
       }
       if (raise[i] && entry.view != m_focusedView) {
         entry.view->raiseToTop();
@@ -1594,30 +1650,60 @@ namespace umbriel {
     }
   }
 
-  bool Workspace::tickLayoutMotionWait(double nowMsec) {
-    if (!m_motion.waitStartMsec) {
-      m_motion.waitStartMsec = nowMsec;
-    }
-    const auto answered = [](const View* view) { return !view->tiledSizeRequestPending(); };
-    bool ready =
-        std::ranges::all_of(m_motion.views, [&](const LayoutMotion::ViewEntry& entry) { return answered(entry.view); });
-    for (const LayoutMotion::Opener& opener : m_motion.openers) {
-      ready = ready && (!heldOpenerAlive(opener.view) || answered(opener.view));
-    }
-    if (!ready && nowMsec - *m_motion.waitStartMsec < kRedrawWaitMs) {
-      return true;
-    }
+  bool Workspace::layoutHoldAnswered() const {
+    const bool members = std::ranges::all_of(m_motion.views, [](const LayoutMotion::ViewEntry& entry) {
+      return entry.view->presentationSuppressed() || !entry.view->tiledSizeRequestPending();
+    });
+    // An opener only needs to have acknowledged its slot's configure: the commit carrying that acknowledgement is what
+    // it shows, and one that keeps a size of its own is then drawn centered in its slot.
+    return members && std::ranges::all_of(m_motion.openers, [this](const LayoutMotion::Opener& opener) {
+             return !heldOpenerAlive(opener.view) || opener.view->configureAcknowledged();
+           });
+  }
 
-    // One switch: the frozen frames go, the openers appear, and every member lands at its target in this tick.
+  void Workspace::releaseLayoutHold() {
+    // The frozen frames go and the openers appear; the members move from their held boxes, or land on the next tick.
     m_motion.waiting = false;
     m_motion.waitStartMsec.reset();
     releaseHeldCloseSnapshots();
     resumeHeldOpeners();
-    m_motion.progress.snap(1.0);
-    m_motion.size.snap(1.0);
-    if (Cursor* cursor = m_group != nullptr ? m_group->server()->cursor() : nullptr; cursor != nullptr) {
-      cursor->resumeTiledResize(this);
+    if (m_motion.animateAfterWait && !m_motion.views.empty()) {
+      startLayoutTimelines(
+          std::exchange(m_motion.pendingPositionSpeed, 0.0), std::exchange(m_motion.pendingSizeSpeed, 0.0)
+      );
+      // The windows_move effect binds to the running timeline, which only exists from here.
+      for (const LayoutMotion::ViewEntry& entry : m_motion.views) {
+        entry.view->syncAnimationEffects();
+      }
+    } else {
+      m_motion.progress.snap(1.0);
+      m_motion.size.snap(1.0);
     }
+  }
+
+  void Workspace::releaseAnsweredLayoutHold() {
+    if (!m_motion.waiting || !layoutHoldAnswered()) {
+      return;
+    }
+    releaseLayoutHold();
+    if (m_group == nullptr || m_group->output() == nullptr) {
+      return;
+    }
+    if (!m_motion.progress.animating()) {
+      // A switch without windows_move lands with the commit that answered, not on a later tick.
+      (void)tickLayoutMotion(static_cast<double>(m_group->server()->animationClockMsec()));
+    }
+    wlr_output_schedule_frame(m_group->output()->wlr());
+  }
+
+  bool Workspace::tickLayoutMotionWait(double nowMsec) {
+    if (!m_motion.waitStartMsec) {
+      m_motion.waitStartMsec = nowMsec;
+    }
+    if (!layoutHoldAnswered() && nowMsec - *m_motion.waitStartMsec < kRedrawWaitMs) {
+      return true;
+    }
+    releaseLayoutHold();
     return false;
   }
 
@@ -1627,6 +1713,11 @@ namespace umbriel {
 
   void Workspace::resumeHeldOpeners() {
     m_motion.frozen.clear();
+    for (View* view : m_views) {
+      if (view != nullptr) {
+        view->setHeldSnapshotMasking(false);
+      }
+    }
     // A frozen frame showed its member's focus as it was; the live member takes the focus it was given meanwhile.
     applyDeferredFocusChrome();
     for (const LayoutMotion::Opener& opener : std::exchange(m_motion.openers, {})) {
@@ -1675,6 +1766,9 @@ namespace umbriel {
     for (const LayoutMotion::ViewEntry& entry : m_motion.views) {
       if (entry.view->mapped() && m_layout->columnOf(entry.view) >= 0) {
         entry.view->presentTiledBox(interpolateBox(entry.from, entry.to, position, size));
+        if (m_motion.size.animating()) {
+          entry.view->syncAnimationEffects();
+        }
       }
     }
     if (running) {
@@ -1695,6 +1789,8 @@ namespace umbriel {
 
   void Workspace::endLayoutMotion() {
     m_motion.waiting = false;
+    m_motion.pendingPositionSpeed = 0.0;
+    m_motion.pendingSizeSpeed = 0.0;
     m_motion.waitStartMsec.reset();
     releaseHeldCloseSnapshots();
     resumeHeldOpeners();
@@ -1722,17 +1818,34 @@ namespace umbriel {
       return !server->closeSnapshotAlive(snapshot.id);
     });
 
-    const bool visible = m_active || m_inSwitchTransition;
+    bool visible = m_active || m_inSwitchTransition;
+    float fade = 1.0F;
+    if (m_scratchpad) {
+      // A pad workspace stays active; its snapshots follow the owning pad's own visibility fade instead.
+      const ScratchpadManager* scratchpads = server->scratchpadManager();
+      fade = scratchpads != nullptr ? scratchpads->fadeFor(this) : 0.0F;
+      visible = fade > 0.001F;
+    }
     for (const TrackedCloseSnapshot& snapshot : m_trackedCloseSnapshots) {
       server->presentCloseSnapshot(
           snapshot.id, snapshot.canvas.x + m_slideOffsetX, snapshot.canvas.y + m_slideOffsetY, visible
       );
+      if (m_scratchpad) {
+        server->setCloseSnapshotFade(snapshot.id, fade);
+      }
     }
   }
 
   void Workspace::discardCloseSnapshots() {
     if (m_group != nullptr) {
       Server* server = m_group->server();
+      if (m_scratchpad) {
+        // The snapshot lives in this pad's tree; move it out before the tree is destroyed so the server can still
+        // reap it without destroying its node twice.
+        for (const TrackedCloseSnapshot& snapshot : m_trackedCloseSnapshots) {
+          server->reparentCloseSnapshot(snapshot.id, server->scratchpadTree());
+        }
+      }
       for (const TrackedCloseSnapshot& snapshot : m_trackedCloseSnapshots) {
         // Keep the server-owned animation object alive until the normal post-tick reap. Destroying it while a
         // WorkspaceGroup animation tick is iterating the server's owner snapshot would invalidate that iteration.
@@ -1749,7 +1862,6 @@ namespace umbriel {
   const AnimatedValue* Workspace::layoutMotionValue() const {
     return m_motion.progress.animating() ? &m_motion.progress : nullptr;
   }
-
   bool Workspace::inTabGroup(const View* view) const {
     const int column = m_layout->columnOf(view);
     return column >= 0 && tabGroupOf(m_layout->columns()[static_cast<size_t>(column)], view) != nullptr;
@@ -1860,57 +1972,16 @@ namespace umbriel {
     return target;
   }
 
-  View* Workspace::floatingFocusTarget(bool horizontal, int direction) const {
-    if (m_focusedView == nullptr || direction == 0) {
-      return nullptr;
-    }
-    std::vector<LayoutTarget> targets;
-    for (View* view : m_floatingStack) {
-      if (view->mapped()
-          && !view->minimized()
-          && !view->pinned()
-          && !view->currentFullscreen()
-          && !view->scheduledFullscreen()) {
-        const wlr_box& geo = view->geometryBox();
-        targets.push_back({view, view->layoutX(), view->layoutY(), geo.width, geo.height});
-      }
-    }
-    if (View* neighbor = directionalNeighbor(targets, m_focusedView, horizontal, direction)) {
-      return neighbor;
-    }
-    // Cascaded windows overlap. When no edge neighbor exists, use centers to reach overlapping windows too.
-    const auto source =
-        std::ranges::find_if(targets, [this](const auto& target) { return target.view == m_focusedView; });
-    if (source == targets.end()) {
-      return nullptr;
-    }
-    View* best = nullptr;
-    double bestDistance = std::numeric_limits<double>::max();
-    for (const auto& candidate : targets) {
-      const double dx = candidate.x + candidate.width / 2.0 - source->x - source->width / 2.0;
-      const double dy = candidate.y + candidate.height / 2.0 - source->y - source->height / 2.0;
-      if ((horizontal ? dx : dy) * direction <= 0) {
-        continue;
-      }
-      const double distance = dx * dx + dy * dy;
-      if (distance < bestDistance) {
-        best = candidate.view;
-        bestDistance = distance;
-      }
-    }
-    return best;
-  }
-
   View* Workspace::focusAdjacent(int direction) {
     if (m_layoutMode == LayoutMode::Stacking) {
-      return floatingFocusTarget(true, direction);
+      return cycleFocusTarget(direction);
     }
     return preferRecentPeer(scrollingVertical() ? focusWithinLane(direction) : focusAlongStrip(direction));
   }
 
   View* Workspace::focusVertical(int direction) {
     if (m_layoutMode == LayoutMode::Stacking) {
-      return floatingFocusTarget(false, direction);
+      return cycleFocusTarget(direction);
     }
     return preferRecentPeer(scrollingVertical() ? focusAlongStrip(direction) : focusWithinLane(direction));
   }
@@ -2029,6 +2100,7 @@ namespace umbriel {
   }
 
   View* Workspace::cycleFocusTarget(int direction) const {
+    const bool stacking = m_layoutMode == LayoutMode::Stacking;
     std::vector<View*> ring;
     // A tab group is one stop, at the tab it shows.
     for (const Column& column : m_layout->columns()) {
@@ -2036,11 +2108,23 @@ namespace umbriel {
         ring.push_back(unitEntry(column, row));
       }
     }
-    // Stacking navigation follows workspace membership order, which stays stable when focus raises a window.
-    const auto& floatingOrder = m_layoutMode == LayoutMode::Stacking ? m_views : m_floatingStack;
+    const auto& floatingOrder = stacking ? m_views : m_floatingStack;
     std::ranges::copy_if(floatingOrder, std::back_inserter(ring), [](const View* view) {
       return view->floating() && !view->minimized();
     });
+    if (stacking) {
+      const Cursor* cursor = m_group != nullptr ? m_group->server()->cursor() : nullptr;
+      // Match the position and identity order exposed to per-window taskbars, including live floating drags.
+      std::ranges::stable_sort(ring, {}, [cursor](const View* view) {
+        const bool dragging = cursor != nullptr && (cursor->isDraggingView(view) || cursor->toplevelDragView() == view);
+        const char* id = view->extForeignIdentifier();
+        return std::tuple{
+            dragging ? view->layoutX() : view->layoutTargetX(),
+            dragging ? view->layoutY() : view->layoutTargetY(),
+            std::string_view(id != nullptr ? id : ""),
+        };
+      });
+    }
     if (ring.size() < 2) {
       return nullptr;
     }
@@ -2297,10 +2381,11 @@ namespace umbriel {
     return m_focusedView != nullptr ? m_focusedView->floatingFraction(width) : std::nullopt;
   }
 
-  bool
-  Workspace::resizeFocusedFloating(const std::optional<double>& widthFrac, const std::optional<double>& heightFrac) {
+  bool Workspace::resizeFocusedFloating(
+      const std::optional<double>& widthFrac, const std::optional<double>& heightFrac, bool animate
+  ) {
     View* view = m_focusedView;
-    return view != nullptr && view->resizeFloatingFractions(widthFrac, heightFrac);
+    return view != nullptr && view->resizeFloatingFractions(widthFrac, heightFrac, animate);
   }
 
   bool Workspace::cycleFocusedWidth(int direction) {
@@ -2400,30 +2485,31 @@ namespace umbriel {
 
   bool Workspace::modifyFocusedWidth(double delta) {
     if (m_focusedView != nullptr && m_focusedView->floating()) {
-      if (const auto current = focusedFloatingFraction(true)) {
-        return resizeFocusedFloating(std::clamp(*current + delta, 0.1, 1.0), std::nullopt);
-      }
-      return false;
+      const auto current = focusedFloatingFraction(true);
+      const auto stepped = current ? stepFraction(*current, delta, 1.0) : std::nullopt;
+      return stepped && resizeFocusedFloating(stepped, std::nullopt, false);
     }
     const int column = m_layout->columnOf(m_focusedView);
     if (column < 0) {
       return false;
     }
-    // Clamp here, not in the layouts: ScrollingLayout clamps internally but
-    // DwindleLayout does not, and both must land in [0.1, the layout's ceiling].
-    return setFocusedWidth(std::clamp(m_layout->widthFraction(column) + delta, 0.1, m_layout->maxExtentFraction()));
+    // Clamp here, not in the layouts: ScrollingLayout clamps internally but DwindleLayout does not.
+    const ScrollingLayout* scrolling = scrollingLayout();
+    const double current = scrolling != nullptr ? scrolling->steppableWidthFraction(column, scrollViewportExtent())
+                                                : m_layout->widthFraction(column);
+    const auto stepped = stepFraction(current, delta, m_layout->maxExtentFraction());
+    return stepped && setFocusedWidth(*stepped);
   }
 
   bool Workspace::modifyFocusedHeight(double delta) {
     if (m_focusedView != nullptr && m_focusedView->floating()) {
-      if (const auto current = focusedFloatingFraction(false)) {
-        return resizeFocusedFloating(std::nullopt, std::clamp(*current + delta, 0.1, 1.0));
-      }
-      return false;
+      const auto current = focusedFloatingFraction(false);
+      const auto stepped = current ? stepFraction(*current, delta, 1.0) : std::nullopt;
+      return stepped && resizeFocusedFloating(std::nullopt, stepped, false);
     }
-    // Clamp here, not in the layouts: DwindleLayout does not clamp the overall
-    // fraction, and every layout must land in [0.1, 1.0].
-    return setFocusedHeight(std::clamp(m_layout->heightFraction(m_focusedView) + delta, 0.1, 1.0));
+    // Clamp here, not in the layouts: DwindleLayout does not clamp the overall fraction.
+    const auto stepped = stepFraction(m_layout->heightFraction(m_focusedView), delta, 1.0);
+    return stepped && setFocusedHeight(*stepped);
   }
 
   bool Workspace::resizeFocusedEdge(uint32_t edges, double delta) {
@@ -2671,6 +2757,7 @@ namespace umbriel {
     if (m_scratchpad) {
       return;
     }
+    const Cursor* cursor = m_group->server()->cursor();
     for (View* view : m_views) {
       if (view->pinned()) {
         continue;
@@ -2679,7 +2766,7 @@ namespace umbriel {
       // Persistent resting state: an inactive workspace keeps its nodes disabled so the shared scene never renders them
       // on any output. Active (and in-transition) views are enabled + clipped to their home output by
       // syncViewPresentation (arrange / slide).
-      if (!m_active && !m_inSwitchTransition) {
+      if (!m_active && !m_inSwitchTransition && (cursor == nullptr || !cursor->isDraggingView(view))) {
         view->setNodeEnabled(false);
       }
     }
@@ -2703,8 +2790,12 @@ namespace umbriel {
       wlr_scene_tree_set_clip(m_fullscreenTree, usedClip);
     }
     m_switchViews.clear();
+    const Cursor* cursor = m_group->server()->cursor();
     for (View* view : m_views) {
-      if (!view->pinned() && view->mapped() && (view->sceneTree()->node.enabled || !m_active)) {
+      if (!view->pinned()
+          && view->mapped()
+          && (cursor == nullptr || !cursor->isDraggingView(view))
+          && (view->sceneTree()->node.enabled || !m_active)) {
         m_switchViews.push_back(view);
       }
     }

@@ -250,6 +250,9 @@ if build_tests
     'shared-sdr-capture-storage-change',
     'capture-read-format',
     'framebuffer-texture-binding',
+    'sdr-composition-selection',
+    'sdr-composition-10bit-selection',
+    'sdr-composition-alpha-copy',
   ]
     test(
       'color-' + case_name,
@@ -314,6 +317,7 @@ if build_tests
     'capture-policy',
     'capture-policy-encoding',
     'capture-feedback',
+    'freeze-history',
     'workspace-reveal',
     'in-place-feedback',
     'capture-composition',
