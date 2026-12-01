@@ -45,11 +45,12 @@ namespace umbriel {
     const EffectPreset* presetConfig(std::string_view name) const;
     std::string_view programState(std::string_view name) const;
     // The preset bound to an animation event through `effect =`, or null.
-    fx_effect_shader* animationEffect(AnimationEvent event) const;
+    fx_effect_shader* animationEffect(AnimationEvent event, const std::string* effectOverride = nullptr) const;
     // The program a lifecycle fade composes through: the event's preset, or for windows_in and windows_out without
     // one, a built-in fade that applies the lifecycle alpha to the whole window at once. Null when buffers fade
     // individually; prepare() compiles every program, never this lookup.
-    fx_effect_shader* lifecycleEffect(AnimationEvent event) const;
+    fx_effect_shader*
+    lifecycleEffect(AnimationEvent event, const std::string* effectOverride = nullptr, bool slide = false) const;
     // The drag slot's built-in deformation program, compiled by prepare() for the current renderer. Null while
     // animations or windows_drag.physics are off, or when it failed to compile.
     fx_effect_shader* deformationShader() const;
@@ -57,7 +58,7 @@ namespace umbriel {
     // animations or windows_resize are off, or when it failed to compile.
     fx_effect_shader* resizeCrossfadeShader() const;
     // The preset bound to an animation event through `effect =`, or null (also null for the built-in fade).
-    const EffectPreset* animationPreset(AnimationEvent event) const;
+    const EffectPreset* animationPreset(AnimationEvent event, const std::string* effectOverride = nullptr) const;
     // The animation clock in seconds, read only when a program needs it. Measured from an epoch
     // taken on the first call, so the millisecond count backing it can exceed a float's exact
     // integer range without the returned value losing precision.
@@ -130,9 +131,14 @@ namespace umbriel {
 
   // Binds `event`'s slot on `node` to its lifecycle effect while `value` animates, and clears it otherwise. For an
   // AnimatedValue, a zero `direction` follows the sign of the value's travel.
-  void
-  bindAnimationEffect(wlr_scene_node* node, AnimationEvent event, const AnimatedValue& value, float direction = 0.0F);
-  void bindAnimationEffect(wlr_scene_node* node, AnimationEvent event, const AnimatedColor& value, float direction);
+  void bindAnimationEffect(
+      wlr_scene_node* node, AnimationEvent event, const AnimatedValue& value, float direction = 0.0F,
+      const std::string* effectOverride = nullptr, bool slide = false
+  );
+  void bindAnimationEffect(
+      wlr_scene_node* node, AnimationEvent event, const AnimatedColor& value, float direction,
+      const std::string* effectOverride = nullptr, bool slide = false
+  );
 
   // Seconds elapsed from `epochMsec` to `nowMsec`, computed in double precision so the result keeps
   // sub-millisecond resolution long after the raw millisecond count exceeds a float's exact range.

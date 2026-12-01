@@ -1009,6 +1009,9 @@ namespace umbriel {
     Config::Animation::WindowsOpacity windowsOpacityAnimation();
     Config::Animation::Border borderAnimation();
     Config::Animation::DimUnfocused dimUnfocusedAnimation();
+    // The animation preset name a rule selects for `event`'s window-scoped slot, or null when the rule leaves it to
+    // [animation]. An empty string clears the global selection. Reads the cache populated by applyDynamicRules.
+    const std::string* animationEffectOverride(AnimationEvent event);
 
     // Cache for resolvedRules(); m_rulesGeneration 0 means never resolved.
     ResolvedWindowRule m_rules;
@@ -1285,6 +1288,14 @@ namespace umbriel {
     bool m_customFade = false;
     // The resolved windows_in style is "slide": per-buffer alpha instead of the whole-window fade shader.
     bool m_windowsInSlide = false;
+    // The built-in windows_in fade shader composites this window's open (resolved style != "slide", no custom effect).
+    bool m_windowsInBuiltinFade = false;
+    // The rule-selected animation preset name per window-scoped event; nullopt keeps [animation].
+    std::optional<std::string> m_windowsInEffect;
+    std::optional<std::string> m_windowsOutEffect;
+    std::optional<std::string> m_windowsMoveEffect;
+    std::optional<std::string> m_borderEffect;
+    std::optional<std::string> m_dimUnfocusedEffect;
     AnimatedColor m_borderColorAnim;
     AnimatedColor m_outerBorderColorAnim;
     // The brightness m_focusShade leaves: 1 when focused, 1 - animation.dim_unfocused.dim when unfocused.

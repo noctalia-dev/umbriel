@@ -797,6 +797,23 @@ namespace umbriel {
     return dim;
   }
 
+  const std::string* View::animationEffectOverride(AnimationEvent event) {
+    switch (event) {
+    case AnimationEvent::WindowsIn:
+      return m_windowsInEffect ? &*m_windowsInEffect : nullptr;
+    case AnimationEvent::WindowsOut:
+      return m_windowsOutEffect ? &*m_windowsOutEffect : nullptr;
+    case AnimationEvent::WindowsMove:
+      return m_windowsMoveEffect ? &*m_windowsMoveEffect : nullptr;
+    case AnimationEvent::Border:
+      return m_borderEffect ? &*m_borderEffect : nullptr;
+    case AnimationEvent::DimUnfocused:
+      return m_dimUnfocusedEffect ? &*m_dimUnfocusedEffect : nullptr;
+    default:
+      return nullptr;
+    }
+  }
+
   void View::refreshEffectSelection() {
     applyDynamicRules();
     scheduleFrame();
@@ -818,6 +835,11 @@ namespace umbriel {
       m_effectSelectionIdle = nullptr;
     }
     const ResolvedWindowRule& rule = resolved != nullptr ? *resolved : resolvedRules();
+    m_windowsInEffect = rule.animationWindowsInEffect;
+    m_windowsOutEffect = rule.animationWindowsOutEffect;
+    m_windowsMoveEffect = rule.animationWindowsMoveEffect;
+    m_borderEffect = rule.animationBorderEffect;
+    m_dimUnfocusedEffect = rule.animationDimUnfocusedEffect;
     const bool focusChanged = m_appliedRuleState.focused != ruleState().focused;
     m_appliedRuleState = ruleState();
     m_appliedRuleOutput = currentOutput();

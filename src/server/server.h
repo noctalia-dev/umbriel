@@ -451,6 +451,8 @@ namespace umbriel {
       std::string style = "fade";
       double scale = 0.8;
       AnimationEvent event = AnimationEvent::WindowsOut;
+      // windows_out animation preset override; nullopt keeps [animation.windows_out] effect, "" clears it.
+      std::optional<std::string> effect = std::nullopt;
       // Show the captured frame unchanged, without any lifecycle, until releaseCloseSnapshot or kMaxCloseHoldMs.
       bool held = false;
     };
@@ -667,7 +669,8 @@ namespace umbriel {
       CloseSnapshot(
           Server& server, CloseSnapshotId id, Output* output, wlr_scene_tree* tree, wlr_scene_tree* content,
           std::vector<BorderSnapshot> borders, const wlr_box& box, int durationMs, const AnimationCurve& curve,
-          std::string_view style, double scale, AnimationEvent event, ShadowSnapshot shadow, int topExtension, bool held
+          std::string_view style, double scale, AnimationEvent event, std::optional<std::string> effect,
+          ShadowSnapshot shadow, int topExtension, bool held
       );
       ~CloseSnapshot() override;
 
@@ -703,6 +706,8 @@ namespace umbriel {
       Output* m_output = nullptr;
       AnimatedValue m_alpha;
       AnimationEvent m_event = AnimationEvent::WindowsOut;
+      std::optional<std::string> m_effect;
+      bool m_styleSlide = false;
       // Slide style: vertical offset of the whole snapshot, 0 to 80.
       AnimatedValue m_slide;
       wlr_box m_captured{};

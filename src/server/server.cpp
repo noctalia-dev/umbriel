@@ -1479,11 +1479,12 @@ namespace umbriel {
   Server::CloseSnapshot::CloseSnapshot(
       Server& server, CloseSnapshotId id, Output* output, wlr_scene_tree* tree, wlr_scene_tree* content,
       std::vector<BorderSnapshot> borders, const wlr_box& box, int durationMs, const AnimationCurve& curve,
-      std::string_view style, double scale, AnimationEvent event, ShadowSnapshot shadow, int topExtension, bool held
+      std::string_view style, double scale, AnimationEvent event, std::optional<std::string> effect,
+      ShadowSnapshot shadow, int topExtension, bool held
   )
       : m_server(&server), m_id(id), m_tree(tree), m_content(content != nullptr ? content : tree), m_output(output),
-        m_captured(box), m_canvasX(tree->node.x), m_canvasY(tree->node.y), m_borders(std::move(borders)),
-        m_shadow(shadow) {
+        m_effect(std::move(effect)), m_captured(box), m_canvasX(tree->node.x), m_canvasY(tree->node.y),
+        m_borders(std::move(borders)), m_shadow(shadow) {
     // Undo the parent's map to retain the node-local correction when its canvas
     // moves. Workspace offsets must not discard an interrupted resize's scale.
     const auto localPresentation = [](wlr_scene_node* node) {
@@ -1511,6 +1512,7 @@ namespace umbriel {
 
     m_topExtension = topExtension;
     m_event = event;
+    m_styleSlide = style == "slide";
     m_blurBackground =
         output != nullptr && tree->node.parent == output->layerTree(ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND);
     const fx_effect_requirements requirements = wlr_scene_node_effect_requirements(&tree->node);
@@ -1583,7 +1585,7 @@ namespace umbriel {
     }
     m_alpha.retarget(0.0, durationMs, curve);
 
-    if (effectRegistry().animationEffect(event) == nullptr) {
+    if (effectRegistry().animationEffect(event, m_effect ? &*m_effect : nullptr) == nullptr) {
       if (style == "slide") {
         m_slide.snap(0.0);
         m_slide.retarget(80.0, durationMs, curve);
@@ -1819,7 +1821,8 @@ namespace umbriel {
     // Overshooting curves can push this out of range; wlr_scene_buffer_set_opacity asserts opacity is in [0, 1].
     const float rawAlpha = std::clamp(static_cast<float>(m_alpha.current()), 0.0F, 1.0F);
     // A lifecycle shader fades the whole snapshot at once, so its buffers and borders stay opaque under it.
-    const bool composited = effectRegistry().lifecycleEffect(m_event) != nullptr;
+    const bool composited =
+        effectRegistry().lifecycleEffect(m_event, m_effect ? &*m_effect : nullptr, m_styleSlide) != nullptr;
     const bool builtInSlide = !composited && m_slide.target() != m_slide.from();
     // Keep the moving snapshot visible long enough for slide to read as motion. Fade keeps the configured timeline.
     const float lifecycle = composited ? 1.0F : (builtInSlide ? std::sqrt(rawAlpha) : rawAlpha);
@@ -1864,7 +1867,7 @@ namespace umbriel {
     }
     const bool movedAlpha = m_alpha.tick(nowMsec);
     const bool movedSlide = m_slide.tick(nowMsec);
-    bindAnimationEffect(&m_tree->node, m_event, m_alpha, -1.0F);
+    bindAnimationEffect(&m_tree->node, m_event, m_alpha, -1.0F, m_effect ? &*m_effect : nullptr, m_styleSlide);
 
     if (!movedAlpha && !movedSlide) {
       return false;
@@ -2114,7 +2117,8 @@ namespace umbriel {
     const CloseSnapshotId id = m_nextCloseSnapshotId++;
     auto snapshot = std::make_unique<CloseSnapshot>(
         *this, id, output, tree, content, std::move(borders), box, durationMs, curve, style, scale,
-        overrides ? overrides->event : AnimationEvent::WindowsOut, shadow, topExtension, overrides && overrides->held
+        overrides ? overrides->event : AnimationEvent::WindowsOut, overrides ? overrides->effect : std::nullopt, shadow,
+        topExtension, overrides && overrides->held
     );
     registerAnimatable(snapshot.get());
     m_closeSnapshots.push_back(std::move(snapshot));

@@ -72,10 +72,10 @@ vec4 animation(vec2 uv) {
     // Slide keeps per-buffer alpha: its opacity curve differs from the lifecycle progress.
     bool builtinFadeApplies(const Config::Animation& settings, AnimationEvent event) {
       return settings.enabled
-          && ((event == AnimationEvent::WindowsIn && settings.windowsIn.enabled && settings.windowsIn.style != "slide")
+          && ((event == AnimationEvent::WindowsIn && settings.windowsIn.enabled && !settings.windowsIn.isSlide())
               || (event == AnimationEvent::WindowsOut
                   && settings.windowsOut.enabled
-                  && settings.windowsOut.style != "slide"));
+                  && !settings.windowsOut.isSlide()));
     }
 
     fx_effect_kind toFxKind(EffectKind kind) {
@@ -97,7 +97,10 @@ vec4 animation(vec2 uv) {
     }
 
     template <typename Value>
-    void bind(wlr_scene_node* node, AnimationEvent event, const Value& value, float progress, float direction) {
+    void bind(
+        wlr_scene_node* node, AnimationEvent event, const Value& value, float progress, float direction,
+        const std::string* effectOverride, bool slide
+    ) {
       if (node == nullptr) {
         return;
       }
@@ -108,11 +111,11 @@ vec4 animation(vec2 uv) {
       parameters.transition_id = value.transitionId();
       std::ranges::copy(value.shaderSeed(), parameters.random_seed);
       EffectRegistry& registry = effectRegistry();
-      fx_effect_shader* shader = value.animating() ? registry.lifecycleEffect(event) : nullptr;
+      fx_effect_shader* shader = value.animating() ? registry.lifecycleEffect(event, effectOverride, slide) : nullptr;
       // A preset bound to this event gets the shared uniforms too: umbriel_time (when it reads it) and, for
       // palette = true, the [colors] palette. The built-in fade has no preset and reads neither.
       if (shader != nullptr) {
-        if (const EffectPreset* preset = registry.animationPreset(event)) {
+        if (const EffectPreset* preset = registry.animationPreset(event, effectOverride)) {
           registry.fillTimeUniforms(parameters, registry.clockSeconds(), *preset, shader);
         }
       }
@@ -185,6 +188,11 @@ vec4 animation(vec2 uv) {
       add(rule.borderEffect.value_or(""));
       add(rule.windowEffect.value_or(""));
       add(rule.backdropEffect.value_or(""));
+      add(rule.animationWindowsInEffect.value_or(""));
+      add(rule.animationWindowsOutEffect.value_or(""));
+      add(rule.animationWindowsMoveEffect.value_or(""));
+      add(rule.animationBorderEffect.value_or(""));
+      add(rule.animationDimUnfocusedEffect.value_or(""));
     }
     for (const OutputRule& rule : settings.outputs) {
       add(rule.screenEffect.value_or(""));
@@ -273,7 +281,13 @@ vec4 animation(vec2 uv) {
     });
     updateCursorActive();
     const bool fadeNeeded = builtinFadeApplies(settings.animation, AnimationEvent::WindowsIn)
-        || builtinFadeApplies(settings.animation, AnimationEvent::WindowsOut);
+        || builtinFadeApplies(settings.animation, AnimationEvent::WindowsOut)
+        || std::ranges::any_of(settings.windowRules, [](const WindowRule& rule) {
+                              return rule.animationWindowsInStyle.has_value()
+                                  || rule.animationWindowsOutStyle.has_value()
+                                  || rule.animationWindowsInEffect.has_value()
+                                  || rule.animationWindowsOutEffect.has_value();
+                            });
     if (fadeNeeded && m_builtinFade == nullptr) {
       m_builtinFade = {
           fx_effect_shader_create(m_renderer, FX_EFFECT_ANIMATION, kBuiltinFade, "animation.builtin_fade"),
@@ -404,7 +418,10 @@ vec4 animation(vec2 uv) {
     return findEffectPreset(config().effects, name);
   }
 
-  fx_effect_shader* EffectRegistry::animationEffect(AnimationEvent event) const {
+  fx_effect_shader* EffectRegistry::animationEffect(AnimationEvent event, const std::string* effectOverride) const {
+    if (effectOverride != nullptr) {
+      return effectOverride->empty() ? nullptr : preset(*effectOverride, EffectKind::Animation);
+    }
     const Config::Animation& settings = config().animation;
     const auto binding = settings.eventEffect(event);
     if (binding.effect == nullptr || !settings.enabled || !binding.enabled || binding.effect->empty()) {
@@ -413,11 +430,17 @@ vec4 animation(vec2 uv) {
     return preset(*binding.effect, EffectKind::Animation);
   }
 
-  fx_effect_shader* EffectRegistry::lifecycleEffect(AnimationEvent event) const {
-    if (fx_effect_shader* custom = animationEffect(event)) {
+  fx_effect_shader*
+  EffectRegistry::lifecycleEffect(AnimationEvent event, const std::string* effectOverride, bool slide) const {
+    if (fx_effect_shader* custom = animationEffect(event, effectOverride)) {
       return custom;
     }
-    return builtinFadeApplies(config().animation, event) ? m_builtinFade.get() : nullptr;
+    if (!config().animation.enabled
+        || slide
+        || (event != AnimationEvent::WindowsIn && event != AnimationEvent::WindowsOut)) {
+      return nullptr;
+    }
+    return m_builtinFade.get();
   }
 
   void EffectRegistry::dropDeformation() {
@@ -435,7 +458,10 @@ vec4 animation(vec2 uv) {
     return settings.enabled && settings.windowsResize.enabled ? m_resizeCrossfade.get() : nullptr;
   }
 
-  const EffectPreset* EffectRegistry::animationPreset(AnimationEvent event) const {
+  const EffectPreset* EffectRegistry::animationPreset(AnimationEvent event, const std::string* effectOverride) const {
+    if (effectOverride != nullptr) {
+      return effectOverride->empty() ? nullptr : findEffectPreset(config().effects, *effectOverride);
+    }
     const auto binding = config().animation.eventEffect(event);
     return binding.effect != nullptr && !binding.effect->empty() ? findEffectPreset(config().effects, *binding.effect)
                                                                  : nullptr;
@@ -474,16 +500,28 @@ vec4 animation(vec2 uv) {
     }
   }
 
-  void bindAnimationEffect(wlr_scene_node* node, AnimationEvent event, const AnimatedValue& value, float direction) {
+  void bindAnimationEffect(
+      wlr_scene_node* node, AnimationEvent event, const AnimatedValue& value, float direction,
+      const std::string* effectOverride, bool slide
+  ) {
     const double distance = value.target() - value.from();
     const auto progress = static_cast<float>(
         distance != 0.0 ? (value.current() - value.from()) / distance : evaluateCurve(value.curve(), value.progress())
     );
-    bind(node, event, value, progress, direction != 0.0F ? direction : (distance < 0.0 ? -1.0F : 1.0F));
+    bind(
+        node, event, value, progress, direction != 0.0F ? direction : (distance < 0.0 ? -1.0F : 1.0F), effectOverride,
+        slide
+    );
   }
 
-  void bindAnimationEffect(wlr_scene_node* node, AnimationEvent event, const AnimatedColor& value, float direction) {
-    bind(node, event, value, static_cast<float>(evaluateCurve(value.curve(), value.progress())), direction);
+  void bindAnimationEffect(
+      wlr_scene_node* node, AnimationEvent event, const AnimatedColor& value, float direction,
+      const std::string* effectOverride, bool slide
+  ) {
+    bind(
+        node, event, value, static_cast<float>(evaluateCurve(value.curve(), value.progress())), direction,
+        effectOverride, slide
+    );
   }
 
 } // namespace umbriel
