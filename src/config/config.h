@@ -418,6 +418,7 @@ namespace umbriel {
   struct WindowRuleState {
     bool focused = false;
     bool floating = false;
+    bool fullscreen = false;
     bool maximized = false;
     bool maximizedToEdges = false;
     bool pinned = false;
@@ -463,6 +464,7 @@ namespace umbriel {
     std::vector<LayoutMode> matchLayouts;
     std::optional<bool> matchFocused;
     std::optional<bool> matchFloating;
+    std::optional<bool> matchFullscreen;
     std::optional<bool> matchMaximized;
     std::optional<bool> matchMaximizedToEdges;
     std::optional<bool> matchPinned;
@@ -542,6 +544,7 @@ namespace umbriel {
           && matchLayouts == other.matchLayouts
           && matchFocused == other.matchFocused
           && matchFloating == other.matchFloating
+          && matchFullscreen == other.matchFullscreen
           && matchMaximized == other.matchMaximized
           && matchMaximizedToEdges == other.matchMaximizedToEdges
           && matchPinned == other.matchPinned

@@ -26,11 +26,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795931367,
-        "narHash": "sha256-+cXBxE2PVXfpvwgTzD3j31jnoS7xneIcewqOUX6nLaY=",
+        "lastModified": 1796145220,
+        "narHash": "sha256-lV7JUWwSZdvvOGyEghv+fllPshRxWIuTm78CuxSdn9E=",
         "owner": "noctalia-dev",
         "repo": "xdg-desktop-portal-umbriel",
-        "rev": "12a0bdca2d3bfdd0ba837d6e4aaed8d9840ec93a",
+        "rev": "bda20e2cfb49892f04c75749937d1407a072a0d4",
         "type": "github"
       },
       "original": {
