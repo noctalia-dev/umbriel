@@ -161,6 +161,53 @@ namespace umbriel {
       );
     }
 
+    // A rule curve key: a built-in easing, a [animation.beziers]/[animation.springs] name, or inline syntax.
+    std::optional<AnimationCurve>
+    parseRuleCurve(const toml::node& node, const std::string& path, const Config& loaded) {
+      const auto* value = node.as_string();
+      if (value == nullptr) {
+        warnAt(node.source(), "{} must be a string", path);
+        return std::nullopt;
+      }
+      const std::string name = lowercase(value->get());
+      for (const auto& [bezierName, curve] : loaded.animation.beziers) {
+        if (lowercase(bezierName) == name) {
+          return AnimationCurve{.easing = Easing::CustomBezier, .bezier = curve};
+        }
+      }
+      for (const auto& [springName, spring] : loaded.animation.springs) {
+        if (lowercase(springName) == name) {
+          return AnimationCurve{.easing = Easing::Spring, .spring = spring};
+        }
+      }
+      if (auto curve = CurveRegistry::parse(name)) {
+        return curve;
+      }
+      warnAt(node.source(), R"(invalid curve "{}" in {})", value->get(), path);
+      return std::nullopt;
+    }
+
+    template <typename T>
+    registry::Field<T> ruleCurveField(std::string_view key, std::optional<AnimationCurve> T::* member) {
+      return registry::custom<T>(
+          key, registry::KeyDescription("string").withFormat("curve"),
+          [member](const toml::node& node, const std::string& path, T& target, registry::ReadContext& context) {
+            registry::assign(target.*member, parseRuleCurve(node, path, context.loaded));
+          }
+      );
+    }
+
+    template <typename T>
+    registry::Field<T> ruleStyleField(
+        std::string_view key, std::initializer_list<std::string_view> styles, std::optional<std::string> T::* member
+    ) {
+      registry::Choices<std::string> choices;
+      for (const std::string_view style : styles) {
+        choices.push_back({.name = style, .value = std::string(style)});
+      }
+      return registry::choice(key, member, std::move(choices));
+    }
+
     const registry::Fields<WindowRule>& windowRuleFields() {
       using registry::boolean;
       using registry::color;
@@ -224,6 +271,56 @@ namespace umbriel {
       static const registry::Fields<W> floatingSizePx{
           integer("width", 1, 100000, &W::defaultFloatingWidthPx),
           integer("height", 1, 100000, &W::defaultFloatingHeightPx),
+      };
+      // Per-window [animation] overrides; the dotted keys mirror [animation]'s window-scoped sub-tables.
+      static const registry::Fields<W> animationWindowsIn{
+          boolean("enabled", &W::animationWindowsInEnabled),
+          integer("duration_ms", 1, 10000, &W::animationWindowsInDurationMs),
+          ruleCurveField("curve", &W::animationWindowsInCurve),
+          ruleStyleField<W>("style", {"popin", "zoom", "slide", "fade", "none"}, &W::animationWindowsInStyle),
+          real("scale", 0.1, 1.0, &W::animationWindowsInScale),
+      };
+      static const registry::Fields<W> animationWindowsOut{
+          boolean("enabled", &W::animationWindowsOutEnabled),
+          integer("duration_ms", 1, 10000, &W::animationWindowsOutDurationMs),
+          ruleCurveField("curve", &W::animationWindowsOutCurve),
+          ruleStyleField<W>("style", {"fade", "slide", "popin", "zoom"}, &W::animationWindowsOutStyle),
+          real("scale", 0.1, 1.0, &W::animationWindowsOutScale),
+      };
+      static const registry::Fields<W> animationWindowsMove{
+          boolean("enabled", &W::animationWindowsMoveEnabled),
+          integer("duration_ms", 1, 10000, &W::animationWindowsMoveDurationMs),
+          ruleCurveField("curve", &W::animationWindowsMoveCurve),
+      };
+      static const registry::Fields<W> animationWindowsResize{
+          boolean("enabled", &W::animationWindowsResizeEnabled),
+          integer("duration_ms", 1, 10000, &W::animationWindowsResizeDurationMs),
+          ruleCurveField("curve", &W::animationWindowsResizeCurve),
+      };
+      static const registry::Fields<W> animationWindowsOpacity{
+          boolean("enabled", &W::animationWindowsOpacityEnabled),
+          integer("duration_ms", 1, 10000, &W::animationWindowsOpacityDurationMs),
+          ruleCurveField("curve", &W::animationWindowsOpacityCurve),
+      };
+      static const registry::Fields<W> animationBorder{
+          boolean("enabled", &W::animationBorderEnabled),
+          integer("duration_ms", 1, 10000, &W::animationBorderDurationMs),
+          ruleCurveField("curve", &W::animationBorderCurve),
+      };
+      static const registry::Fields<W> animationDimUnfocused{
+          boolean("enabled", &W::animationDimUnfocusedEnabled),
+          integer("duration_ms", 1, 10000, &W::animationDimUnfocusedDurationMs),
+          ruleCurveField("curve", &W::animationDimUnfocusedCurve),
+          real("dim", 0.0, 1.0, &W::animationDimUnfocusedDim),
+      };
+      static const registry::Fields<W> animation{
+          registry::table<W>("windows_in", self, animationWindowsIn),
+          registry::table<W>("windows_out", self, animationWindowsOut),
+          registry::table<W>("windows_move", self, animationWindowsMove),
+          registry::table<W>("windows_resize", self, animationWindowsResize),
+          registry::table<W>("windows_opacity", self, animationWindowsOpacity),
+          registry::table<W>("border", self, animationBorder),
+          registry::table<W>("dim_unfocused", self, animationDimUnfocused),
       };
       static const registry::Fields<W> fields{
           registry::table<W>(
@@ -314,6 +411,7 @@ namespace umbriel {
           boolean("border_effect_unfocused", &W::borderUnfocused),
           optionalEffectField("window_effect", &W::windowEffect),
           optionalEffectField("backdrop_effect", &W::backdropEffect),
+          registry::table<W>("animation", self, animation),
           registry::table<W>("default_floating_size", self, floatingSize),
           registry::table<W>("default_floating_size_px", self, floatingSizePx),
           registry::choice("vrr", &W::vrr, vrrModes()),
