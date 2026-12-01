@@ -4,7 +4,6 @@
 #include "core/log.h"
 #include "input/cursor.h"
 #include "input/seat.h"
-#include "output/output.h"
 #include "server/server.h"
 #include "wlr.h"
 #include "xwayland/primary.h"

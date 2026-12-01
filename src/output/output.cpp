@@ -764,22 +764,24 @@ namespace umbriel {
   }
 
   double Output::surfaceRenderScale(wlr_surface* surface) const {
-    // Subsurfaces and popups answer for their window, so a game or video
-    // drawing into a subsurface stays with the rest of its window.
-    View* view = surface != nullptr ? View::fromSurface(wlr_surface_get_root_surface(surface)) : nullptr;
-    // Layer surfaces and their popups answer for their layer surface, which a
-    // `supersample` layer rule can keep at the logical scale.
-    const LayerSurface* layer = view == nullptr && surface != nullptr ? LayerSurface::fromSurface(surface) : nullptr;
     const OutputRule* rule = findOutputRule(config(), identity());
-    const bool supersampleFullscreen = rule != nullptr && rule->supersampleFullscreen;
-    const bool exempt =
-        (view != nullptr && !view->supersampled(supersampleFullscreen)) || (layer != nullptr && !layer->supersampled());
-    const bool configured = rule != nullptr && rule->renderScale.has_value();
-    const double scale = exempt ? static_cast<double>(m_output->scale) : clientRenderScale();
-    // An unset render_scale never shrinks client buffers below the neutral
-    // scale, so a legal sub-1 logical scale still asks for logical-size
-    // buffers. An explicit render_scale, a sub-1 one included, is honoured.
-    return configured ? scale : std::max(scale, 1.0);
+    if (rule == nullptr || !rule->renderScale.has_value()) {
+      // Keep the legacy hint floor for outputs without an explicit render scale.
+      return std::max<double>(m_output->scale, 1.0);
+    }
+
+    wlr_surface* root = wlr_surface_get_root_surface(surface);
+    if (wlr_xwayland_surface_try_from_wlr_surface(root) != nullptr) {
+      return std::max<double>(m_output->scale, 1.0);
+    }
+
+    // Subsurfaces and popups follow their window or layer surface.
+    View* view = View::fromSurface(root);
+    const LayerSurface* layer = view == nullptr ? LayerSurface::fromSurface(surface) : nullptr;
+    const bool exempt = (view != nullptr && !view->supersampled(rule->supersampleFullscreen))
+        || (layer != nullptr && !layer->supersampled());
+    const double scale = exempt ? m_output->scale : *rule->renderScale;
+    return scale;
   }
 
   double Output::clientRenderScale() const {
@@ -1690,26 +1692,7 @@ namespace umbriel {
     if (surface == nullptr || self == nullptr || self->m_output == nullptr) {
       return;
     }
-    // The hints carry the render scale alone: the scene samples the larger
-    // buffers down to the output's `scale` raster, and logical geometry is
-    // untouched. Derive the same max the scene's provider does across every
-    // output presenting the surface: a state change seen through one output
-    // must not lower a hint the scene raises through another, and a window
-    // straddling two outputs with different render scales follows the larger.
-    double renderScale = 0;
-    wlr_surface_output* entered = nullptr;
-    wl_list_for_each(entered, &surface->current_outputs, link) {
-      if (const Output* output = self->m_server->outputFromWlr(entered->output)) {
-        renderScale = std::max(renderScale, output->surfaceRenderScale(surface));
-      }
-    }
-    if (renderScale <= 0) {
-      // Not entered anywhere yet (a popup before its first commit): answer for
-      // the output asking.
-      renderScale = self->surfaceRenderScale(surface);
-    }
-    wlr_fractional_scale_v1_notify_scale(surface, renderScale);
-    wlr_surface_set_preferred_buffer_scale(surface, static_cast<int32_t>(std::ceil(renderScale)));
+    wlr_scene_notify_surface_scale(self->m_server->scene(), surface, self->m_output);
   }
 
   Output::~Output() {

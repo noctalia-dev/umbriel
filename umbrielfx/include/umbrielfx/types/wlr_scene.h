@@ -650,6 +650,11 @@ void wlr_scene_set_preferred_scale_provider(
     void* data
 );
 
+/** Re-send client scale hints, using fallback_output before a surface enters an output. */
+void wlr_scene_notify_surface_scale(
+    struct wlr_scene* scene, struct wlr_surface* surface, struct wlr_output* fallback_output
+);
+
 /**
  * Add a node displaying nothing but its children.
  */

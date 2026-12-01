@@ -173,11 +173,9 @@ match.app_id = ["^my-game$", "^my-other-game$"]
 supersample = false
 ```
 
-Games that run through Xwayland need no rule while `force_x11_supersample` is off.
-
 Fullscreen windows use `scale` by default, while windowed and maximized windows use `render_scale` unless their content type is `game` or `video`. For a 3D application such as Blender that does not advertise either content type, this can make windowed rendering more demanding and less responsive than fullscreen. Set `supersample_fullscreen = true` on an output to keep the higher rendering resolution in fullscreen as well. This increases fullscreen rendering cost and can prevent direct scanout. To reduce rendering cost in every mode for a particular application, use a `supersample = false` window rule instead. Window rules take precedence over both the fullscreen setting and content-type exemptions.
 
-Layer surfaces supersample too, with no exemption of their own. A `supersample = false` [layer rule](layer-rules.md) keeps a surface and its popups at `scale`, for example a screenshot overlay that shows a frozen capture of the output, which supersampling would scale up and back down:
+Layer surfaces supersample by default. A `supersample = false` [layer rule](layer-rules.md) keeps a surface and its popups at `scale`, for example a screenshot overlay that shows a frozen capture of the output, which supersampling would scale up and back down:
 
 ```toml
 [[layer_rule]]

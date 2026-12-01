@@ -504,7 +504,6 @@ namespace umbriel {
           auto* server = static_cast<Server*>(data);
           const Output* bound = server->outputFromWlr(output);
           // Unbound outputs are capture mirrors and must not drive hints.
-          // Same per-surface answer as Output::notifySurfaceScaleIter.
           return bound != nullptr ? bound->surfaceRenderScale(surface) : -1.0;
         },
         this
