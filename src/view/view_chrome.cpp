@@ -203,7 +203,7 @@ namespace umbriel {
 
   void View::retargetFocusShade(bool focusChanged) {
     const auto& animation = config().animation;
-    const auto& dim = animation.dimUnfocused;
+    const auto& dim = dimUnfocusedAnimation();
     const double target = m_borderFocusedState || !m_mapped ? 1.0 : 1.0 - dim.dim;
     const bool fades = m_mapped && animation.enabled && dim.enabled;
     // A running fade lands at once when a reload turns fading off.
@@ -278,7 +278,7 @@ namespace umbriel {
     const auto& animation = config().animation;
     const Config::Colors::Border& colors = m_decoration.borderColors();
     const auto& targetBase = m_borderFocusedState ? colors.focused : colors.unfocused;
-    const auto& border = animation.border;
+    const auto& border = borderAnimation();
     const bool borderAnimates = m_mapped && animation.enabled && border.enabled && borderInset() > 0;
     const auto update = [&](AnimatedColor& value, const auto& target, bool focusEvent) {
       if (borderAnimates && (focusChanged || value.animating())) {

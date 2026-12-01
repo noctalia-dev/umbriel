@@ -575,7 +575,7 @@ namespace umbriel {
       m_fade.snap(1.0);
     } else if (m_onActiveWorkspace) {
       const auto& animation = config().animation;
-      const auto& open = animation.windowsIn;
+      const auto& open = windowsInAnimation();
       const bool customShader = effectRegistry().animationEffect(AnimationEvent::WindowsIn) != nullptr;
       m_customFade = animation.enabled && open.enabled && customShader;
       const bool animates = animation.enabled && open.enabled && (open.style != "none" || customShader);

@@ -652,7 +652,7 @@ namespace umbriel {
       return;
     }
     const auto& animation = config().animation;
-    const auto& resize = animation.windowsResize;
+    const auto& resize = windowsResizeAnimation();
     if (!animation.enabled || !resize.enabled) {
       m_presentation.setSize(width, height);
       m_presentation.setRegion(width, height);
@@ -734,7 +734,7 @@ namespace umbriel {
     }
 
     const auto& animation = config().animation;
-    const auto& open = animation.windowsIn;
+    const auto& open = windowsInAnimation();
     m_customFade =
         animation.enabled && open.enabled && effectRegistry().animationEffect(AnimationEvent::WindowsIn) != nullptr;
     m_openingScale = 1.0;
@@ -905,7 +905,7 @@ namespace umbriel {
       return;
     }
     const auto& animation = config().animation;
-    const auto& move = animation.windowsMove;
+    const auto& move = windowsMoveAnimation();
     if (!animation.enabled || !move.enabled) {
       setPosition(x, y);
       return;
@@ -1248,7 +1248,7 @@ namespace umbriel {
       const bool builtInSlide = !m_inScratchpad
           && !m_minimizeFade
           && !m_customFade
-          && config().animation.windowsIn.style == "slide"
+          && windowsInAnimation().style == "slide"
           && effectRegistry().animationEffect(AnimationEvent::WindowsIn) == nullptr;
       // Keep the window visible through more of its travel so slide is clearly distinct from fade.
       setFadeAlpha(builtInSlide ? std::sqrt(rawAlpha) : rawAlpha);
@@ -1411,10 +1411,11 @@ namespace umbriel {
   CloseSnapshotId View::beginCloseAnimation(Workspace* resolvedWorkspace) {
     const auto& animation = config().animation;
     const bool held = m_tiled && m_workspace != nullptr && animation.holdsClosedTile();
+    const auto& close = windowsOutAnimation();
     if (!m_mapped
         || presentationSuppressed()
         || !m_onActiveWorkspace
-        || (!held && (!animation.enabled || !animation.windowsOut.enabled))
+        || (!held && (!animation.enabled || !close.enabled))
         || m_server->sessionLocked()
         || (m_server->overview() != nullptr && m_server->overview()->active())) {
       return kInvalidCloseSnapshot;
@@ -1548,9 +1549,16 @@ namespace umbriel {
     const auto shadow = withShadow
         ? m_decoration.snapshotShadow(output->viewRoot(), &snap->node, m_decoration.shadowPooled())
         : ShadowSnapshot{};
+    Server::CloseSnapshotOverrides overrides{.held = held};
+    if (!held) {
+      const auto& close = windowsOutAnimation();
+      overrides.durationMs = close.durationMs;
+      overrides.curve = close.curve;
+      overrides.style = close.style;
+      overrides.scale = close.scale;
+    }
     const CloseSnapshotId id = m_server->animateCloseSnapshot(
-        output, snap, content, std::move(snapBorders), m_presentedBox,
-        held ? std::optional{Server::CloseSnapshotOverrides{.held = true}} : std::nullopt, shadow, titleBarHeight()
+        output, snap, content, std::move(snapBorders), m_presentedBox, std::move(overrides), shadow, titleBarHeight()
     );
     // A pad draws its members above its dim rect and blur, so a fading member joins the pad's own tree. The pad
     // workspace then hides and fades it with the pad.
