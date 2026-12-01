@@ -616,6 +616,10 @@ namespace umbriel {
       scratchpad->fade.snap(fadeTarget);
     }
     updateDimAndBlur(scratchpad->output);
+    // Retargeting keeps the current alpha, so an empty pad may produce no scene damage to start its fade.
+    if (scratchpad->output != nullptr && scratchpad->fade.animating()) {
+      wlr_output_schedule_frame(scratchpad->output->wlr());
+    }
   }
 
   void ScratchpadManager::setVisible(std::string_view name, bool visible, bool animateTransition) {
