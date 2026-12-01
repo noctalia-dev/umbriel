@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -229,7 +230,7 @@ namespace umbriel {
           boolean("scroll_switches_tabs", &Tabs::scrollSwitchesTabs),
           boolean("middle_click_closes", &Tabs::middleClickCloses),
       };
-      static const Fields<L> fields{
+      static const Fields<L> baseFields{
           choice("mode", &L::mode, layoutModes()),
           integer("gap", 0, 500, &L::gap),
           table("struts", &L::struts, struts),
@@ -263,6 +264,14 @@ namespace umbriel {
           table("stacking", &L::stacking, stacking),
           table("tabs", &L::tabs, tabs),
       };
+      static const Fields<L> fields = [] {
+        Fields<L> result = baseFields;
+        if constexpr (std::is_same_v<L, Config::Layout>) {
+          // Global only: a per-workspace setting would make a cross-workspace drag ambiguous.
+          result.insert(result.begin() + 1, boolean("drag_move_swap", &L::dragMoveSwap));
+        }
+        return result;
+      }();
       return fields;
     }
 

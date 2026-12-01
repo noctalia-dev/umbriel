@@ -329,6 +329,11 @@ extent_presets = [0.333, 0.5, 0.667]
 # or borders. The window-toggle-maximize action is unaffected.
 # client_maximize = "column"
 
+# Park a tiled window during Mod+drag. The centre swaps it; in scrolling and
+# master the sides insert between windows, and dwindle sides split beside the
+# hovered tile.
+# drag_move_swap = false
+
 [layout.stacking]
 # drop_zones = false # Disable edge and corner drop zones when dragging in the stacking layout.
 # What each drop zone does with a window dropped on it: "region" puts it in the zone's

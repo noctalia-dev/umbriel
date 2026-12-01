@@ -24,6 +24,10 @@ namespace umbriel {
     constexpr int kRowHintEdgeHeight = 150;
     constexpr int kRowHintMidHeight = 300;
     constexpr int kScrollingEdgeDropWidth = 32;
+    // Dwindle hints as a fraction of the hovered leaf. The sides shrank from a
+    // half to 40%; the centre grew from a third to 43%.
+    constexpr double kDwindleSideFraction = 0.40;
+    constexpr double kSwapCentreFraction = 0.43;
 
     struct ScrollingTarget {
       int column = 0;
@@ -155,16 +159,63 @@ namespace umbriel {
       };
     }
 
-    DwindleTarget
-    computeDwindleTarget(const DwindleLayout& layout, double worldX, double worldY, const View* excludedView) {
+    wlr_box swapCentreHint(const wlr_box& targetBox) {
+      const double centreStart = (1.0 - kSwapCentreFraction) / 2.0;
+      const int insetW = static_cast<int>(std::lround(targetBox.width * centreStart));
+      const int insetH = static_cast<int>(std::lround(targetBox.height * centreStart));
+      return {
+          .x = targetBox.x + insetW,
+          .y = targetBox.y + insetH,
+          .width = targetBox.width - 2 * insetW,
+          .height = targetBox.height - 2 * insetH,
+      };
+    }
+
+    struct ViewHit {
+      View* view = nullptr;
+      wlr_box box{};
+    };
+
+    // The visible view under the pointer. Fullscreen views use their output-sized box so a hidden sibling behind one
+    // is never targeted.
+    ViewHit
+    viewAtPoint(const Workspace& workspace, const Layout& layout, double worldX, double worldY, bool fullscreen) {
+      for (const Column& column : layout.columns()) {
+        for (size_t row = 0; row < column.views.size(); row = column.tabs.unitEnd(row)) {
+          View* view = unitEntry(column, row);
+          if (view == nullptr || !view->mapped()) {
+            continue;
+          }
+          const bool isFullscreen = view->scheduledFullscreen() || view->currentFullscreen();
+          if (isFullscreen != fullscreen) {
+            continue;
+          }
+          const wlr_box box = isFullscreen ? workspace.fullscreenTargetBox(view) : layout.targetBox(view);
+          if (box.width <= 0
+              || box.height <= 0
+              || worldX < box.x
+              || worldX >= box.x + box.width
+              || worldY < box.y
+              || worldY >= box.y + box.height) {
+            continue;
+          }
+          return {.view = view, .box = box};
+        }
+      }
+      return {};
+    }
+
+    DwindleTarget computeDwindleTarget(
+        const DwindleLayout& layout, double worldX, double worldY, const View* excludedView, bool dragMoveSwap
+    ) {
       DwindleTarget result{};
+      const auto& leaves = layout.columns();
       result.leaf = layout.leafIndexAt(worldX, worldY);
       if (result.leaf < 0) {
         return result;
       }
 
       const wlr_box targetBox = layout.targetBoxByIndex(result.leaf);
-      const auto& leaves = layout.columns();
       if (targetBox.width <= 0
           || targetBox.height <= 0
           || result.leaf >= static_cast<int>(leaves.size())
@@ -181,22 +232,32 @@ namespace umbriel {
       const double fx = (worldX - targetBox.x) / static_cast<double>(targetBox.width);
       const double fy = (worldY - targetBox.y) / static_cast<double>(targetBox.height);
       result.hint = targetBox;
+      const int sideW = dragMoveSwap
+          ? std::max(1, static_cast<int>(std::lround(targetBox.width * kDwindleSideFraction)))
+          : targetBox.width / 2;
+      const int sideH = dragMoveSwap
+          ? std::max(1, static_cast<int>(std::lround(targetBox.height * kDwindleSideFraction)))
+          : targetBox.height / 2;
+      const int rightX = dragMoveSwap ? targetBox.x + targetBox.width - sideW : targetBox.x + targetBox.width / 2;
+      const int rightW = dragMoveSwap ? sideW : targetBox.width - targetBox.width / 2;
+      const int bottomY = dragMoveSwap ? targetBox.y + targetBox.height - sideH : targetBox.y + targetBox.height / 2;
+      const int bottomH = dragMoveSwap ? sideH : targetBox.height - targetBox.height / 2;
       if (std::min(fx, 1.0 - fx) <= std::min(fy, 1.0 - fy)) {
         if (fx <= 0.5) {
           result.edge = WLR_EDGE_LEFT;
-          result.hint.width = targetBox.width / 2;
+          result.hint.width = sideW;
         } else {
           result.edge = WLR_EDGE_RIGHT;
-          result.hint.x = targetBox.x + targetBox.width / 2;
-          result.hint.width = targetBox.width - targetBox.width / 2;
+          result.hint.x = rightX;
+          result.hint.width = rightW;
         }
       } else if (fy <= 0.5) {
         result.edge = WLR_EDGE_TOP;
-        result.hint.height = targetBox.height / 2;
+        result.hint.height = sideH;
       } else {
         result.edge = WLR_EDGE_BOTTOM;
-        result.hint.y = targetBox.y + targetBox.height / 2;
-        result.hint.height = targetBox.height - targetBox.height / 2;
+        result.hint.y = bottomY;
+        result.hint.height = bottomH;
       }
       return result;
     }
@@ -427,6 +488,147 @@ namespace umbriel {
       layout.insertViewIntoColumn(&view, spot.column, spot.row);
       return true;
     }
+    wlr_box scrollingDropHint(
+        const Workspace& workspace, const ScrollingLayout& layout, const wlr_box& usable, const wlr_box& visible,
+        const ScrollingTarget& target, double worldX, double worldY, double scroll, const DropTargetOptions& options
+    ) {
+      if (target.row >= 0) {
+        return stackHintBox(workspace, layout, usable, target.column, target.row, scroll);
+      }
+      const bool v = workspace.scrollingVertical();
+      const double primaryWorld = v ? worldY : worldX;
+      const int primaryOrigin = v ? visible.y : visible.x;
+      const int primaryExtent = v ? visible.height : visible.width;
+      const int edgePad = workspace.layoutConfig().edgePad;
+      if (options.reserveScrollingViewportEdges
+          && target.column == 0
+          && !layout.columns().empty()
+          && atStripStartEdge(primaryWorld, primaryOrigin)) {
+        return v ? wlr_box{
+                       .x = usable.x + edgePad,
+                       .y = visible.y,
+                       .width = std::max(1, usable.width - 2 * edgePad),
+                       .height = kColumnHintWidth,
+                   }
+                 : wlr_box{
+                       .x = visible.x,
+                       .y = usable.y + edgePad,
+                       .width = kColumnHintWidth,
+                       .height = std::max(1, usable.height - 2 * edgePad),
+                   };
+      }
+      if (options.reserveScrollingViewportEdges
+          && target.column == static_cast<int>(layout.columns().size())
+          && atStripEndEdge(primaryWorld, primaryOrigin, primaryExtent)) {
+        return v ? wlr_box{
+                       .x = usable.x + edgePad,
+                       .y = visible.y + visible.height - kColumnHintWidth,
+                       .width = std::max(1, usable.width - 2 * edgePad),
+                       .height = kColumnHintWidth,
+                   }
+                 : wlr_box{
+                       .x = visible.x + visible.width - kColumnHintWidth,
+                       .y = usable.y + edgePad,
+                       .width = kColumnHintWidth,
+                       .height = std::max(1, usable.height - 2 * edgePad),
+                   };
+      }
+      return columnHintBox(workspace, layout, usable, target.column, scroll);
+    }
+
+    struct LayoutInsertion {
+      int column = -1;
+      int row = -1;
+      wlr_box hint{};
+    };
+
+    std::optional<LayoutInsertion> insertionTarget(
+        Workspace& workspace, const wlr_box& usable, const wlr_box& visible, double worldX, double worldY,
+        const DropTargetOptions& options
+    ) {
+      if (const MasterStackLayout* master = workspace.masterLayout()) {
+        const MasterTarget target = computeMasterTarget(workspace, *master, usable, worldX, worldY);
+        return LayoutInsertion{.column = target.column, .row = target.row, .hint = target.hint};
+      }
+      if (const ScrollingLayout* scrolling = workspace.scrollingLayout()) {
+        const ScrollingTarget target = computeScrollingTarget(
+            workspace, *scrolling, usable, visible, scrolling->scroll(), worldX, worldY, options
+        );
+        return LayoutInsertion{
+            .column = target.column,
+            .row = target.row,
+            .hint = scrollingDropHint(
+                workspace, *scrolling, usable, visible, target, worldX, worldY, scrolling->scroll(), options
+            ),
+        };
+      }
+      return std::nullopt;
+    }
+
+    // Scrolling and master side inserts anchor to the visible window on the far side of the hint. The source stays
+    // parked; release resolves the anchor after removing it, so the raw index shift cannot move the drop.
+    void setSideAnchor(DropTarget& drop, Workspace& workspace, const View* source) {
+      if (drop.swap || drop.unchanged || drop.tab != nullptr || drop.view != nullptr || drop.anchor != nullptr) {
+        return;
+      }
+      const std::vector<Column>* columns = nullptr;
+      if (const ScrollingLayout* scrolling = workspace.scrollingLayout()) {
+        columns = &scrolling->columns();
+      } else if (const MasterStackLayout* master = workspace.masterLayout()) {
+        columns = &master->columns();
+      }
+      if (columns == nullptr || columns->empty()) {
+        return;
+      }
+      const auto& areas = *columns;
+      const auto choose = [&](View* anchor, uint32_t edge) {
+        if (anchor == nullptr || anchor == source) {
+          return false;
+        }
+        drop.anchor = anchor;
+        drop.anchorEdge = edge;
+        return true;
+      };
+      if (drop.row >= 0) {
+        if (drop.column < 0 || drop.column >= static_cast<int>(areas.size())) {
+          return;
+        }
+        const Column& area = areas[static_cast<size_t>(drop.column)];
+        const int rows = static_cast<int>(area.views.size());
+        const int row = std::min(drop.row, rows);
+        const auto rowAnchor = [&](int candidate, uint32_t edge) {
+          return candidate >= 0 && candidate < rows && choose(unitEntry(area, static_cast<size_t>(candidate)), edge);
+        };
+        if (rowAnchor(row, WLR_EDGE_TOP)) {
+          return;
+        }
+        if (rowAnchor(row - 1, WLR_EDGE_BOTTOM)) {
+          return;
+        }
+        if (rowAnchor(row + 1, WLR_EDGE_TOP)) {
+          return;
+        }
+        rowAnchor(row - 2, WLR_EDGE_BOTTOM);
+        return;
+      }
+      const int gap = drop.column < 0 ? static_cast<int>(areas.size()) : drop.column;
+      const auto columnAnchor = [&](int candidate, uint32_t edge) {
+        return candidate >= 0
+            && candidate < static_cast<int>(areas.size())
+            && choose(columnEntry(areas[static_cast<size_t>(candidate)]), edge);
+      };
+      if (columnAnchor(gap, WLR_EDGE_LEFT)) {
+        return;
+      }
+      if (columnAnchor(gap - 1, WLR_EDGE_RIGHT)) {
+        return;
+      }
+      if (columnAnchor(gap + 1, WLR_EDGE_LEFT)) {
+        return;
+      }
+      columnAnchor(gap - 2, WLR_EDGE_RIGHT);
+    }
+
   } // namespace
   std::optional<DropColumnWidth> captureDropColumnWidth(const Workspace& source, const View* view) {
     const ScrollingLayout* scrolling = source.scrollingLayout();
@@ -517,6 +719,24 @@ namespace umbriel {
     workspace.markArrange(animate);
   }
 
+  // A swap exchanges what each window occupies, including its fullscreen state.
+  // Leave the old fullscreen owner first so only the new owner arranges and
+  // reparents into the fullscreen tree.
+  void exchangeFullscreenState(View& first, View& second) {
+    const bool firstFullscreen = first.currentFullscreen() || first.scheduledFullscreen();
+    const bool secondFullscreen = second.currentFullscreen() || second.scheduledFullscreen();
+    if (firstFullscreen == secondFullscreen) {
+      return;
+    }
+    if (firstFullscreen) {
+      first.setFullscreenForSwap(false);
+      second.setFullscreenForSwap(true);
+    } else {
+      second.setFullscreenForSwap(false);
+      first.setFullscreenForSwap(true);
+    }
+  }
+
   DropTarget computeDropTarget(
       Workspace& workspace, double worldX, double worldY, const View* excludedView, const DropTargetOptions& options
   ) {
@@ -537,7 +757,7 @@ namespace umbriel {
     // Layout mode is a genuine policy fork here. Each layout wants different
     // drop targets and hint shapes.
     if (DwindleLayout* dwindle = workspace.dwindleLayout()) {
-      const DwindleTarget target = computeDwindleTarget(*dwindle, worldX, worldY, excludedView);
+      const DwindleTarget target = computeDwindleTarget(*dwindle, worldX, worldY, excludedView, options.dragMoveSwap);
       result.column = target.leaf >= 0 ? target.leaf : static_cast<int>(workspace.layout().columns().size());
       result.view = target.view;
       result.edge = target.edge;
@@ -547,77 +767,80 @@ namespace umbriel {
         // The first window takes the whole area.
         result.hintBox = dwindle->contentArea(usable);
       }
-    } else if (const MasterStackLayout* master = workspace.masterLayout()) {
-      const MasterTarget target = computeMasterTarget(workspace, *master, usable, worldX, worldY);
-      result.column = target.column;
-      result.row = target.row;
-      result.hintBox = target.hint;
-    } else if (const ScrollingLayout* scrolling = workspace.scrollingLayout()) {
-      const ScrollingLayout& layout = *scrolling;
-      const double scroll = layout.scroll();
-      const ScrollingTarget target =
-          computeScrollingTarget(workspace, layout, usable, visible, scroll, worldX, worldY, options);
-      result.column = target.column;
-      result.row = target.row;
-      if (target.row >= 0) {
-        result.hintBox = stackHintBox(workspace, layout, usable, target.column, target.row, scroll);
-      } else {
-        const bool v = workspace.scrollingVertical();
-        const double primaryWorld = v ? worldY : worldX;
-        const int primaryOrigin = v ? visible.y : visible.x;
-        const int primaryExtent = v ? visible.height : visible.width;
-        const int edgePad = workspace.layoutConfig().edgePad;
-        if (options.reserveScrollingViewportEdges
-            && target.column == 0
-            && !layout.columns().empty()
-            && atStripStartEdge(primaryWorld, primaryOrigin)) {
-          result.hintBox = v
-              ? wlr_box{
-                    .x = usable.x + edgePad,
-                    .y = visible.y,
-                    .width = std::max(1, usable.width - 2 * edgePad),
-                    .height = kColumnHintWidth,
-                }
-              : wlr_box{
-                    .x = visible.x,
-                    .y = usable.y + edgePad,
-                    .width = kColumnHintWidth,
-                    .height = std::max(1, usable.height - 2 * edgePad),
-                };
-        } else if (
-            options.reserveScrollingViewportEdges
-            && target.column == static_cast<int>(layout.columns().size())
-            && atStripEndEdge(primaryWorld, primaryOrigin, primaryExtent)
-        ) {
-          result.hintBox = v
-              ? wlr_box{
-                    .x = usable.x + edgePad,
-                    .y = visible.y + visible.height - kColumnHintWidth,
-                    .width = std::max(1, usable.width - 2 * edgePad),
-                    .height = kColumnHintWidth,
-                }
-              : wlr_box{
-                    .x = visible.x + visible.width - kColumnHintWidth,
-                    .y = usable.y + edgePad,
-                    .width = kColumnHintWidth,
-                    .height = std::max(1, usable.height - 2 * edgePad),
-                };
-        } else {
-          result.hintBox = columnHintBox(workspace, layout, usable, target.column, scroll);
-        }
-      }
+    } else if (
+        const auto insertion = insertionTarget(workspace, usable, visible, worldX, worldY, options);
+        insertion.has_value()
+    ) {
+      result.column = insertion->column;
+      result.row = insertion->row;
+      result.hintBox = insertion->hint;
     } else {
       result.column = static_cast<int>(workspace.layout().columns().size());
     }
 
+    // A centre drop swaps the two tiles in place. Fullscreen wins over the
+    // hidden siblings behind it, and a pointer still on the held tile is a
+    // no-op. Otherwise the layout-specific side/edge insertion target stays.
+    if (options.dragMoveSwap) {
+      const auto markUnchanged = [&result] {
+        result.view = nullptr;
+        result.edge = 0;
+        result.swap = false;
+        result.unchanged = true;
+        result.tab = nullptr;
+        result.hintBox = {};
+      };
+      ViewHit fullscreen = viewAtPoint(workspace, workspace.layout(), worldX, worldY, true);
+      // The dragged fullscreen view covers the output, but it must not hide the
+      // tile the user is aiming at behind it.
+      if (fullscreen.view == excludedView) {
+        fullscreen = {};
+      }
+      const ViewHit hit =
+          fullscreen.view != nullptr ? fullscreen : viewAtPoint(workspace, workspace.layout(), worldX, worldY, false);
+      if (hit.view != nullptr) {
+        const wlr_box centre = swapCentreHint(hit.box);
+        const bool inCentre = worldX >= centre.x
+            && worldX < centre.x + centre.width
+            && worldY >= centre.y
+            && worldY < centre.y + centre.height;
+        if (hit.view == excludedView) {
+          markUnchanged();
+        } else if (fullscreen.view != nullptr || inCentre) {
+          result.view = hit.view;
+          result.edge = 0;
+          result.swap = true;
+          result.tab = nullptr;
+          result.column = workspace.layout().columnOf(hit.view);
+          result.row = workspace.layout().rowOf(hit.view);
+          result.hintBox = centre;
+        }
+      } else if (excludedView != nullptr && excludedView->workspace() == &workspace) {
+        const bool sourceFullscreen = excludedView->scheduledFullscreen() || excludedView->currentFullscreen();
+        const wlr_box sourceBox =
+            sourceFullscreen ? workspace.fullscreenTargetBox(excludedView) : workspace.layout().targetBox(excludedView);
+        if (sourceBox.width > 0
+            && sourceBox.height > 0
+            && worldX >= sourceBox.x
+            && worldX < sourceBox.x + sourceBox.width
+            && worldY >= sourceBox.y
+            && worldY < sourceBox.y + sourceBox.height) {
+          markUnchanged();
+        }
+      }
+    }
+
     // Tabs share one box, so a drop over a tab group's bar or middle picks its place among the tabs rather than a row
     // boundary.
-    if (result.row >= 0) {
+    if (!result.swap && !result.unchanged && result.row >= 0) {
       if (const std::optional<TabDrop> tab = workspace.tabs().dropSlot(result.column, worldX, worldY)) {
         result.row = tab->row;
         result.tab = tab->member;
         result.hintBox = tab->hint;
       }
+    }
+    if (options.dragMoveSwap) {
+      setSideAnchor(result, workspace, excludedView);
     }
 
     if (options.clipHintToUsable) {
@@ -630,6 +853,11 @@ namespace umbriel {
       Server& server, View& view, Workspace& target, const DropTarget& drop, const DropColumnWidth* columnWidth,
       bool animate
   ) {
+    // The pointer never left the dragged tile. The caller still ends the grab and restores drag presentation, but no
+    // layout membership or geometry may change here.
+    if (drop.unchanged) {
+      return;
+    }
     // A scratchpad window drops only into its own scratchpad's layout.
     if (server.scratchpadManager() != nullptr
         && server.scratchpadManager()->contains(&view)
@@ -647,8 +875,43 @@ namespace umbriel {
       const bool fullscreen = view.currentFullscreen() || view.scheduledFullscreen();
       view.setSceneParent(fullscreen ? target.fullscreenTree() : target.viewLayer(true));
     };
-    // Policy fork again: a dwindle drop splits a leaf, while other layouts use
-    // the generic column and row insertion interface.
+    // The centre hint exchanges the two views in place. Same-workspace swaps
+    // keep each layout's slots; cross-workspace swaps exchange the slots'
+    // occupants between the two layouts.
+    if (drop.swap && drop.view != nullptr && drop.view != &view) {
+      Workspace* source = view.workspace();
+      if (source == &target) {
+        if (target.layout().swapViews(&view, drop.view)) {
+          exchangeFullscreenState(view, *drop.view);
+          restoreSceneParent();
+          target.markArrange(animate);
+          server.focusView(&view, FocusReason::DragDrop);
+          return;
+        }
+      } else if (source != nullptr) {
+        Layout& sourceLayout = source->layout();
+        Layout& targetLayout = target.layout();
+        if (sourceLayout.replaceViewInPlace(&view, drop.view)) {
+          if (targetLayout.replaceViewInPlace(drop.view, &view)) {
+            // The slots already point at their new owners. Move both views
+            // without auto-attaching so arrange keeps the inherited boxes.
+            view.moveToWorkspace(&target, /*attachToLayout=*/false);
+            drop.view->moveToWorkspace(source, /*attachToLayout=*/false);
+            exchangeFullscreenState(view, *drop.view);
+            restoreSceneParent();
+            const bool otherFullscreen = drop.view->currentFullscreen() || drop.view->scheduledFullscreen();
+            drop.view->setSceneParent(otherFullscreen ? source->fullscreenTree() : source->viewLayer(true));
+            source->markArrange(animate);
+            target.markArrange(animate);
+            server.focusView(&view, FocusReason::DragDrop);
+            return;
+          }
+          sourceLayout.replaceViewInPlace(drop.view, &view);
+        }
+      }
+    }
+    // Policy fork again: a dwindle drop splits a leaf or falls back to appending.
+    // Other layouts use the generic column and row insertion interface.
     if (DwindleLayout* dwindle = target.dwindleLayout()) {
       const bool splitDrop =
           drop.view != nullptr && drop.view != &view && drop.edge != 0 && dwindle->columnOf(drop.view) >= 0;
@@ -677,19 +940,42 @@ namespace umbriel {
     } else {
       target.layout().removeView(&view);
     }
+    // The source just left its slot. Resolve the side hint's neighbor now, so
+    // inserting beside it keeps the drop between the same two windows.
+    int dropColumn = drop.column;
+    int dropRow = drop.row;
+    if (drop.anchor != nullptr && drop.tab == nullptr) {
+      const int anchorColumn = target.layout().columnOf(drop.anchor);
+      if (anchorColumn >= 0) {
+        const Column& area = target.layout().columns()[static_cast<size_t>(anchorColumn)];
+        if (drop.row >= 0) {
+          const int anchorRow = target.layout().rowOf(drop.anchor);
+          if (anchorRow >= 0) {
+            // A tab group is one unit: insert at its boundary, not inside it.
+            const size_t row = drop.anchorEdge == WLR_EDGE_BOTTOM ? area.tabs.unitEnd(static_cast<size_t>(anchorRow))
+                                                                  : area.tabs.unitStart(static_cast<size_t>(anchorRow));
+            dropColumn = anchorColumn;
+            dropRow = static_cast<int>(row);
+          }
+        } else {
+          dropColumn = anchorColumn + (drop.anchorEdge == WLR_EDGE_RIGHT ? 1 : 0);
+          dropRow = -1;
+        }
+      }
+    }
     TabbedContainers* containers = target.layout().tabbedContainers();
-    const bool joinedTabs = drop.row >= 0
+    const bool joinedTabs = dropRow >= 0
         && drop.tab != nullptr
         && containers != nullptr
-        && containers->insertTab(&view, std::max(0, drop.column), drop.row, drop.tab);
-    if (drop.row >= 0) {
+        && containers->insertTab(&view, std::max(0, dropColumn), dropRow, drop.tab);
+    if (dropRow >= 0) {
       if (!joinedTabs) {
-        target.layout().insertViewIntoColumn(&view, std::max(0, drop.column), drop.row);
+        target.layout().insertViewIntoColumn(&view, std::max(0, dropColumn), dropRow);
       }
     } else if (
-        MasterStackLayout* master = target.masterLayout(); master == nullptr || !master->openStack(&view, drop.column)
+        MasterStackLayout* master = target.masterLayout(); master == nullptr || !master->openStack(&view, dropColumn)
     ) {
-      target.layout().insertView(&view, std::max(0, drop.column));
+      target.layout().insertView(&view, std::max(0, dropColumn));
       if (columnWidth != nullptr) {
         const int column = target.layout().columnOf(&view);
         target.layout().setWidthFraction(column, columnWidth->fraction);

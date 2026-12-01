@@ -62,6 +62,8 @@ namespace umbriel {
     // tile. The split is locked, so arrange keeps the flipped direction whatever preserve_split is set to.
     bool toggleSplit(View* view);
     bool swapViews(View* a, View* b) override;
+    // Reassigns oldView's leaf to newView without changing the tree or its geometry; newView must not be here yet.
+    bool replaceViewInPlace(View* oldView, View* newView) override;
     void removeView(View* view) override;
     void moveColumn(int from, int to) override;
     void arrange(const wlr_box& usable) override;

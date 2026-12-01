@@ -699,6 +699,7 @@ namespace umbriel {
     resolved.extentPresets = config.layout.extentPresets;
     resolved.newExitsFullscreen = config.layout.newExitsFullscreen;
     resolved.clientMaximize = config.layout.clientMaximize;
+    resolved.dragMoveSwap = config.layout.dragMoveSwap;
     resolved.scrolling.defaultExtentFraction = config.layout.scrolling.defaultExtentFraction;
     resolved.scrolling.centerUnderfullStrip = config.layout.scrolling.centerUnderfullStrip;
     resolved.scrolling.centerFocused = config.layout.scrolling.centerFocused;

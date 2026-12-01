@@ -310,6 +310,9 @@ namespace umbriel {
     virtual bool consumeFrom(View* view, int direction) = 0;
     virtual bool moveViewVertical(View* view, int direction) = 0;
     virtual bool swapViews(View* a, View* b) = 0;
+    // Replaces the view occupying `oldView`'s slot with `newView`, keeping the slot's geometry and tab membership.
+    // `newView` must not already be in this layout. Used to exchange slots across workspaces and layout modes.
+    virtual bool replaceViewInPlace(View* /*oldView*/, View* /*newView*/) { return false; }
     virtual void removeView(View* view) = 0;
     virtual void moveColumn(int from, int to) = 0;
     virtual void arrange(const wlr_box& usable) = 0;

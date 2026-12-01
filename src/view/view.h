@@ -522,6 +522,8 @@ namespace umbriel {
     // compositor treats the window as windowed throughout; a client unfullscreen request leaves this state.
     void toggleWindowedFullscreen();
     bool windowedFullscreen() const { return m_windowedFullscreen; }
+    // Compositor-driven fullscreen transfer for a layout swap. A deferred exit leaves the arrange to the swap caller.
+    void setFullscreenForSwap(bool fullscreen);
     void applyDeferredUnfullscreen();
     void setMaximizedToEdges(bool maximized, bool animate = true, bool reveal = true);
     void toggleMaximizedToEdges();
