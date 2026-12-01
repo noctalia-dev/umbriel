@@ -51,6 +51,8 @@ Copy [`examples/config.toml`](examples/config.toml) to `~/.config/umbriel/config
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development builds, code style, and checks, and [SCOPE.md](SCOPE.md) for what the project takes on and declines; please skim it before opening a feature request. Bug reports are always welcome, and help and design discussion happen on [Discord](https://discord.noctalia.dev).
 
+See [MAINTAINERS.md](MAINTAINERS.md) for trusted release signers and the signature policy.
+
 ## Acknowledgements
 
 Umbriel would not exist without the work of these projects, and we are grateful to everyone who builds and maintains them:
