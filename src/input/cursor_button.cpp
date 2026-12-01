@@ -422,7 +422,7 @@ namespace umbriel {
       }
     } else if (button == BTN_LEFT && keyboardFree) {
       m_server->focusView(hit->tab, FocusReason::PointerPress);
-      if (beginMove(hit->tab, button)) {
+      if (beginMove(hit->tab, button, /*deferUntilThreshold=*/false, /*stationary=*/true)) {
         return true;
       }
     } else if (button == BTN_MIDDLE && keyboardFree && home != nullptr && home->layoutConfig().tabs.middleClickCloses) {
@@ -435,7 +435,7 @@ namespace umbriel {
   bool Cursor::pressModGrab(uint32_t timeMsec, uint32_t button, View* view) {
     if (button == BTN_LEFT) {
       m_server->focusView(view, FocusReason::Grab);
-      if (beginMove(view, button)) {
+      if (beginMove(view, button, /*deferUntilThreshold=*/false, /*stationary=*/true)) {
         std::get<MoveGrab>(m_grab).carryTabGroup = true;
       }
       return true;
