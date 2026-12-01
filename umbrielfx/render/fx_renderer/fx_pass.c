@@ -806,21 +806,17 @@ push_capture_slot(struct fx_gles_render_pass* pass, const struct wlr_box* box, b
   return true;
 }
 
-static bool push_capture(struct fx_gles_render_pass* pass, const struct wlr_box* box, bool group) {
-  return push_capture_slot(pass, box, group, false);
-}
-
 bool fx_render_pass_begin_capture(struct fx_gles_render_pass* pass, const struct wlr_box* box) {
-  return push_capture(pass, box, true);
+  return push_capture_slot(pass, box, true, false);
 }
 
 bool fx_render_pass_begin_animation(struct fx_gles_render_pass* pass) {
   const struct wlr_box box = {.width = pass->buffer->buffer->width, .height = pass->buffer->buffer->height};
-  return push_capture(pass, &box, false);
+  return push_capture_slot(pass, &box, false, false);
 }
 
 bool fx_render_pass_begin_animation_box(struct fx_gles_render_pass* pass, const struct wlr_box* box) {
-  return push_capture(pass, box, false);
+  return push_capture_slot(pass, box, false, false);
 }
 
 bool fx_render_pass_begin_isolation(struct fx_gles_render_pass* pass) {

@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/param.h>
 #include <wlr/backend.h>
 #include <wlr/config.h>
 #include <wlr/render/drm_syncobj.h>
@@ -993,6 +994,7 @@ struct render_data {
   struct render_list_entry* entries;
   int entry_count;
   bool shadow_capture;
+  bool suppress_sample;
   // Rendering an unfiltered effect capture: in-place slots do not run and
   // capture composites use the capture role's history.
   bool effect_capture;
@@ -3514,54 +3516,6 @@ static bool excluded_from_backdrop(struct wlr_scene_node* node, const void* grou
   return owner != NULL && owner != group;
 }
 
-static bool entry_render_region(
-    const struct render_list_entry* entry, const struct render_data* data, pixman_region32_t* render_region
-) {
-  pixman_region32_init(render_region);
-  pixman_region32_copy(render_region, entry->capture_visible != NULL ? entry->capture_visible : &entry->node->visible);
-  pixman_region32_translate(render_region, -data->logical.x, -data->logical.y);
-  logical_to_buffer_coords(render_region, data, true);
-  pixman_region32_intersect(render_region, render_region, &data->damage);
-  if (pixman_region32_empty(render_region)) {
-    pixman_region32_fini(render_region);
-    return false;
-  }
-  return true;
-}
-
-static void emit_buffer_output_sample(
-    const struct render_list_entry* entry, struct wlr_scene_buffer* scene_buffer, const struct render_data* data
-) {
-  if (data->shadow_capture
-      || !(
-          !data->sampled_earlier
-          || (data->capture_exclusion && !(scene_buffer->capture_outputs & (UINT64_C(1) << data->output->index)))
-      )
-      || data->backdrop_group != NULL
-      || workspace_repeated(entry->node, data)) {
-    return;
-  }
-  struct wlr_scene_output_sample_event sample_event = {
-      .output = data->output,
-      .direct_scanout = false,
-      .release_timeline = data->output->in_timeline,
-      .release_point = data->output->in_point,
-  };
-  if (data->capture_exclusion && data->effect_capture) {
-    scene_buffer->capture_outputs |= UINT64_C(1) << data->output->index;
-  }
-  wl_signal_emit_mutable(&scene_buffer->events.output_sample, &sample_event);
-}
-
-static bool buffer_uses_single_pixel_fast_path(const struct wlr_scene_buffer* scene_buffer) {
-  return scene_buffer->is_single_pixel_buffer
-      && scene_buffer->transfer_function == 0
-      && !scene_buffer->has_custom_primaries
-      && scene_buffer->luminances.reference == 0.0f
-      && scene_buffer->luminance_multiplier == 1.0f
-      && !scene_buffer->absolute_luminance;
-}
-
 struct blur_mask_collector {
   const struct render_data* data;
   const pixman_region32_t* render_region;
@@ -3650,7 +3604,13 @@ static void scene_entry_render(struct render_list_entry* entry, const struct ren
   struct fx_gles_render_pass* fx_pass = fx_get_render_pass(data->render_pass);
 
   pixman_region32_t render_region;
-  if (!entry_render_region(entry, data, &render_region)) {
+  pixman_region32_init(&render_region);
+  pixman_region32_copy(&render_region, entry->capture_visible != NULL ? entry->capture_visible : &node->visible);
+  pixman_region32_translate(&render_region, -data->logical.x, -data->logical.y);
+  logical_to_buffer_coords(&render_region, data, true);
+  pixman_region32_intersect(&render_region, &render_region, &data->damage);
+  if (pixman_region32_empty(&render_region)) {
+    pixman_region32_fini(&render_region);
     return;
   }
 
@@ -3786,7 +3746,12 @@ static void scene_entry_render(struct render_list_entry* entry, const struct ren
     struct wlr_scene_buffer* scene_buffer = wlr_scene_buffer_from_node(node);
     struct fx_corner_radii buffer_corners = scene_buffer->corners;
 
-    if (buffer_uses_single_pixel_fast_path(scene_buffer)) {
+    if (scene_buffer->is_single_pixel_buffer
+        && scene_buffer->transfer_function == 0
+        && !scene_buffer->has_custom_primaries
+        && scene_buffer->luminances.reference == 0.0f
+        && scene_buffer->luminance_multiplier == 1.0f
+        && !scene_buffer->absolute_luminance) {
       // TODO: Render blur/rounded corners/etc here:
 
       // Render the buffer as a rect, this is likely to be more efficient
@@ -3986,7 +3951,22 @@ static void scene_entry_render(struct render_list_entry* entry, const struct ren
     // TODO: Use the base wlr_render_pass_add_texture as a fast-path in the future
     fx_render_pass_add_texture(fx_pass, &tex_options);
 
-    emit_buffer_output_sample(entry, scene_buffer, data);
+    if (!data->suppress_sample
+        && (!data->sampled_earlier
+            || (data->capture_exclusion && !(scene_buffer->capture_outputs & (UINT64_C(1) << data->output->index))))
+        && data->backdrop_group == NULL
+        && !workspace_repeated(node, data)) {
+      struct wlr_scene_output_sample_event sample_event = {
+          .output = data->output,
+          .direct_scanout = false,
+          .release_timeline = data->output->in_timeline,
+          .release_point = data->output->in_point,
+      };
+      if (data->capture_exclusion && data->effect_capture) {
+        scene_buffer->capture_outputs |= UINT64_C(1) << data->output->index;
+      }
+      wl_signal_emit_mutable(&scene_buffer->events.output_sample, &sample_event);
+    }
 
     if (entry->highlight_transparent_region) {
       wlr_render_pass_add_rect(
@@ -4218,22 +4198,10 @@ static struct wlr_box quantize_capture_box(struct wlr_box box, int target_w, int
   if (!wlr_box_intersection(&clipped, &box, &target)) {
     return (struct wlr_box){0};
   }
-  int w = round_capture_extent(box.width);
-  int h = round_capture_extent(box.height);
-  if (w > target_w) {
-    w = target_w;
-  }
-  if (h > target_h) {
-    h = target_h;
-  }
-  int x = box.x < 0 ? 0 : box.x;
-  int y = box.y < 0 ? 0 : box.y;
-  if (x + w > target_w) {
-    x = target_w - w;
-  }
-  if (y + h > target_h) {
-    y = target_h - h;
-  }
+  const int w = MIN(round_capture_extent(box.width), target_w);
+  const int h = MIN(round_capture_extent(box.height), target_h);
+  const int x = MIN(MAX(box.x, 0), target_w - w);
+  const int y = MIN(MAX(box.y, 0), target_h - h);
   return (struct wlr_box){.x = x, .y = y, .width = w, .height = h};
 }
 
@@ -4349,6 +4317,17 @@ static bool drag_offscreen_capture_box(
   return true;
 }
 
+static void
+init_capture_render_data(struct render_data* capture, const struct render_data* data, const struct wlr_box* box) {
+  *capture = *data;
+  capture->capture_x -= box->x;
+  capture->capture_y -= box->y;
+  pixman_region32_init(&capture->damage);
+  pixman_region32_copy(&capture->damage, &data->damage);
+  pixman_region32_translate(&capture->damage, -box->x, -box->y);
+  pixman_region32_intersect_rect(&capture->damage, &capture->damage, 0, 0, box->width, box->height);
+}
+
 static void render_animated_range(
     struct render_list_entry* entries, int high, int low, struct wlr_scene_node* stop, const struct render_data* data
 );
@@ -4430,14 +4409,12 @@ static bool render_animation_shadow(
   if (!fx_render_pass_begin_animation_box(pass, &caster_box)) {
     return false;
   }
-  struct render_data capture = *data;
+  const bool reusable =
+      cached->texture == NULL && shadow_capture_reusable(data, shadow_index, source, outer_stop, high, low);
+  struct render_data capture;
+  init_capture_render_data(&capture, data, &caster_box);
   capture.shadow_capture = true;
-  capture.capture_x -= caster_box.x;
-  capture.capture_y -= caster_box.y;
-  pixman_region32_init(&capture.damage);
-  pixman_region32_copy(&capture.damage, &data->damage);
-  pixman_region32_translate(&capture.damage, -caster_box.x, -caster_box.y);
-  pixman_region32_intersect_rect(&capture.damage, &capture.damage, 0, 0, caster_box.width, caster_box.height);
+  capture.suppress_sample = !reusable;
   render_animated_range(data->entries, high, low, stop, &capture);
   pixman_region32_fini(&capture.damage);
   pixman_region32_t clip;
@@ -4455,9 +4432,6 @@ static bool render_animation_shadow(
   };
   transform_output_box(&origin, data);
   transform_output_box(&offset, data);
-  const bool reusable = cached != NULL
-      && cached->texture == NULL
-      && shadow_capture_reusable(data, shadow_index, source, outer_stop, high, low);
   struct wlr_texture* reused = NULL;
   bool rendered = fx_render_pass_end_animation_shadow(
       pass, node->blur_sigma * data->scale, offset.x - origin.x, offset.y - origin.y, shadow->color, &clip,
@@ -4467,8 +4441,6 @@ static bool render_animation_shadow(
     cached->node = source;
     cached->box = caster_box;
     cached->texture = reused;
-  } else if (reused != NULL) {
-    wlr_texture_destroy(reused);
   }
   pixman_region32_fini(&clip);
   return rendered;
@@ -4723,35 +4695,6 @@ static void render_animated_range(
         fx_render_pass_add_texture(pass, &options);
         fx_render_pass_note_shadow_caster_reuse(pass);
       }
-      struct wlr_box capture_box = {0};
-      struct render_data sample_data = *data;
-      const bool offscreen_drag = drag_offscreen_capture_box(animation, data, &bounds, &capture_box);
-      if (offscreen_drag) {
-        sample_data.capture_x -= capture_box.x;
-        sample_data.capture_y -= capture_box.y;
-        pixman_region32_init_rect(&sample_data.damage, 0, 0, capture_box.width, capture_box.height);
-      }
-      for (int k = i; k >= end; k--) {
-        if (entries[k].node->type != WLR_SCENE_NODE_BUFFER
-            || excluded_from_backdrop(entries[k].node, data->backdrop_group)
-            || excluded_from_backdrop(entries[k].node, data->workspace_group)) {
-          continue;
-        }
-        pixman_region32_t render_region;
-        if (!entry_render_region(&entries[k], offscreen_drag ? &sample_data : data, &render_region)) {
-          continue;
-        }
-        pixman_region32_fini(&render_region);
-        struct wlr_scene_buffer* scene_buffer = wlr_scene_buffer_from_node(entries[k].node);
-        if (buffer_uses_single_pixel_fast_path(scene_buffer)
-            || scene_buffer_get_texture(scene_buffer, data->output->output->renderer) == NULL) {
-          continue;
-        }
-        emit_buffer_output_sample(&entries[k], scene_buffer, offscreen_drag ? &sample_data : data);
-      }
-      if (offscreen_drag) {
-        pixman_region32_fini(&sample_data.damage);
-      }
       pixman_region32_fini(&bounds);
       pixman_region32_fini(&clip);
       wlr_texture_destroy(cached.texture);
@@ -4759,9 +4702,6 @@ static void render_animated_range(
       i = end - 1;
       continue;
     }
-    // Keep off-output pixels until after deformation: they can bend back on screen.
-    // Test containment on the undeformed bounds (plus non-drag expand margins) so
-    // an on-screen node's deformation margin never forces a group capture.
     struct wlr_box capture_box = {0};
     if (drag_offscreen_capture_box(animation, data, &bounds, &capture_box)
         && fx_render_pass_begin_capture(pass, &capture_box)) {
@@ -4842,13 +4782,7 @@ static void render_animated_range(
     struct render_data subtree_data;
     const struct render_data* subtree = data;
     if (captured_any) {
-      subtree_data = *data;
-      subtree_data.capture_x -= anim_box.x;
-      subtree_data.capture_y -= anim_box.y;
-      pixman_region32_init(&subtree_data.damage);
-      pixman_region32_copy(&subtree_data.damage, &data->damage);
-      pixman_region32_translate(&subtree_data.damage, -anim_box.x, -anim_box.y);
-      pixman_region32_intersect_rect(&subtree_data.damage, &subtree_data.damage, 0, 0, anim_box.width, anim_box.height);
+      init_capture_render_data(&subtree_data, data, &anim_box);
       subtree = &subtree_data;
     } else if (has_animation_clip) {
       subtree_data = *data;
