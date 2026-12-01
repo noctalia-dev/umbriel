@@ -17,8 +17,12 @@
 #include <wlr/util/region.h>
 #include <wlr/util/transform.h>
 
-// Only the provider-gated path calls this, so the provider is always set.
-static double get_surface_preferred_buffer_scale(struct wlr_scene* scene, struct wlr_surface* surface) {
+void wlr_scene_notify_surface_scale(
+    struct wlr_scene* scene, struct wlr_surface* surface, struct wlr_output* fallback_output
+) {
+  if (scene->preferred_scale_provider == NULL) {
+    return;
+  }
   double scale = 0;
   struct wlr_surface_output* surface_output;
   wl_list_for_each(surface_output, &surface->current_outputs, link) {
@@ -31,8 +35,12 @@ static double get_surface_preferred_buffer_scale(struct wlr_scene* scene, struct
       scale = outputScale;
     }
   }
-  // Nothing derivable left keeps the neutral scale.
-  return scale > 0 ? scale : 1;
+  if (scale <= 0 && fallback_output != NULL) {
+    scale = scene->preferred_scale_provider(fallback_output, surface, scene->preferred_scale_provider_data);
+  }
+  scale = scale > 0 ? scale : 1;
+  wlr_fractional_scale_v1_notify_scale(surface, scale);
+  wlr_surface_set_preferred_buffer_scale(surface, ceil(scale));
 }
 
 // Output used for frame pacing (surface frame callbacks, presentation
@@ -151,15 +159,7 @@ static void handle_scene_buffer_outputs_update(struct wl_listener* listener, voi
     wlr_surface_send_enter(surface->surface, event->active[i]->output);
   }
 
-  // A render-only mirror scene (window capture) wraps the same client surfaces
-  // on a synthetic output and shares the membership bookkeeping above for
-  // capture frame pacing — but the client does not render FOR the mirror, so
-  // the mirror must not publish presentation hints.
-  if (scene->preferred_scale_provider != NULL) {
-    double scale = get_surface_preferred_buffer_scale(scene, surface->surface);
-    wlr_fractional_scale_v1_notify_scale(surface->surface, scale);
-    wlr_surface_set_preferred_buffer_scale(surface->surface, ceil(scale));
-  }
+  wlr_scene_notify_surface_scale(scene, surface->surface, NULL);
 
   if (scene->color_manager_v1 != NULL) {
     struct wlr_image_description_v1_data img_desc = {0};
