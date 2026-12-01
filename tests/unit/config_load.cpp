@@ -2761,23 +2761,6 @@ UMBRIEL_TEST(nvidiaSyncWorkaroundReloadsAndDefaultsOn) {
   CHECK(!containsDiagnostic(store, "unknown key general.nvidia_sync_workaround"));
 }
 
-UMBRIEL_TEST(forceX11SupersampleLoadsAndDefaultsOff) {
-  const TempConfig file;
-  ConfigStore& store = umbriel::configStore();
-  store.setRootPath(file.path(), true);
-
-  file.write("[general]\nforce_x11_supersample = true\n");
-  CHECK(store.reload().success);
-  CHECK(store.config().general.forceX11Supersample);
-  file.write("[general]\nforce_x11_supersample = \"true\"\n");
-  CHECK(store.reload().success);
-  CHECK(!store.config().general.forceX11Supersample);
-  CHECK(containsDiagnostic(store, "ignoring general.force_x11_supersample (expected boolean)"));
-  file.write("[general]\n");
-  CHECK(store.reload().success);
-  CHECK(!store.config().general.forceX11Supersample);
-}
-
 UMBRIEL_TEST(xwaylandPrimaryOutputLoadsAndCanBeRemoved) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();

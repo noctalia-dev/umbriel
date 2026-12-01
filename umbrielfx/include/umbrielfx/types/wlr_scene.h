@@ -173,7 +173,6 @@ struct wlr_scene {
 
     // May be NULL: the scale clients should render at for a surface presented
     // on a given output (its render scale, which may depend on the surface).
-    // Derivation falls back to the output's own scale.
     double (*preferred_scale_provider)(struct wlr_output* output, struct wlr_surface* surface, void* data);
     void* preferred_scale_provider_data;
   } WLR_PRIVATE;
@@ -612,6 +611,11 @@ void wlr_scene_set_color_manager_v1(struct wlr_scene* scene, struct wlr_color_ma
 void wlr_scene_set_preferred_scale_provider(
     struct wlr_scene* scene, double (*get)(struct wlr_output* output, struct wlr_surface* surface, void* data),
     void* data
+);
+
+/** Re-send client scale hints, using fallback_output before a surface enters an output. */
+void wlr_scene_notify_surface_scale(
+    struct wlr_scene* scene, struct wlr_surface* surface, struct wlr_output* fallback_output
 );
 
 /**

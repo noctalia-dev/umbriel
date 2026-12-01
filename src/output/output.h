@@ -157,7 +157,7 @@ namespace umbriel {
     const std::string& bitDepthFallbackReason() const { return m_bitDepthFallbackReason; }
     bool configuredDirectScanoutEnabled() const;
     // The configured render scale: the rule's render_scale, or the logical
-    // scale when it is unset. Reported by IPC, logs and the X11 mapping, which
+    // scale when it is unset. Reported by IPC and logs, which
     // want the configured value rather than the hint's floor.
     double clientRenderScale() const;
     // The scale hint for `surface`: the configured render scale, or the logical

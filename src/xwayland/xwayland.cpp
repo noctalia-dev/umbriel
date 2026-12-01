@@ -4,7 +4,6 @@
 #include "core/log.h"
 #include "input/cursor.h"
 #include "input/seat.h"
-#include "output/output.h"
 #include "server/server.h"
 #include "wlr.h"
 #include "xwayland/primary.h"
@@ -77,13 +76,7 @@ namespace umbriel {
       kLog.error("failed to create the Xwayland server");
       return;
     }
-    m_outputs = std::make_unique<XwaylandOutputs>(
-        server.display(), server.outputLayout(), m_nativeResolution,
-        [forceSupersample = config().general.forceX11Supersample](const wlr_output* output) {
-          const auto* bound = static_cast<const Output*>(output->data);
-          return forceSupersample && bound != nullptr ? bound->clientRenderScale() : static_cast<double>(output->scale);
-        }
-    );
+    m_outputs = std::make_unique<XwaylandOutputs>(server.display(), server.outputLayout(), m_nativeResolution);
     m_shapes = std::make_unique<XwaylandShapes>(server.display());
     m_primary = std::make_unique<XwaylandPrimary>(server.display());
     m_wlr->data = this;
