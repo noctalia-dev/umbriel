@@ -447,7 +447,8 @@ namespace umbriel {
 
   double ScrollingLayout::steppableWidthFraction(int columnIndex, int viewportPrimary) const {
     const double stored = widthFraction(columnIndex);
-    if (columnIndex < 0 || columnIndex >= static_cast<int>(m_columns.size())
+    if (columnIndex < 0
+        || columnIndex >= static_cast<int>(m_columns.size())
         || columnFillsViewport(m_columns[static_cast<size_t>(columnIndex)], *this)) {
       return stored;
     }
