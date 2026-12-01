@@ -74,47 +74,28 @@ namespace umbriel {
     void redraw();
     void updateColors();
     void updateAdaptive(bool fromCommit);
-    // Resolves the fill, then repaints when it moved what the title or the bare symbols are judged against. Returns
-    // whether it repainted, which stops a caller that would otherwise draw with what the repaint replaces.
+    // Resolves the fill and repaints if contrast inputs changed; returns true when it repainted.
     bool refreshFill(bool fromCommit);
     void hideAdaptive();
-    // The source this window resolved, or the global one when no rule set it.
     TitleBarColorSource colorSource() const;
-    // Whether `box` of the client buffer changed in this commit's damage. The caller gates it on a commit.
     bool stripTouched(const wlr_fbox& box) const;
-    // Whether this commit's explicit-sync acquire point has signalled, or has no fence at all.
     bool stripFenceSignalled() const;
-    // The part of the edge worth sampling, as a fraction of the visible width. An empty span reads the whole edge.
-    double sampleLeftFraction(const SampleSpan& span) const;
-    double sampleWidthFraction(const SampleSpan& span) const;
-    // Re-measures the sampled spans for this layout: the title first, then one per shown button.
+    // Re-measures sampled spans: index 0 = title, 1 + index = bare button.
     void cacheSampleSpans(const TitleBarLayout& layout, int labelX, int labelWidth);
-    // Reads one union box and averages each span out of the same pixels: one readback, one mean per region.
+    // Reads one union box and averages each span out of the same pixels.
     std::array<StripSample, 1 + kTitleBarButtonCount>
     readSampleRegions(const std::array<wlr_fbox, 1 + kTitleBarButtonCount>& boxes);
-    // Reads the edge once `delayMsec` has passed, for a fence that outlived its wait or a read the cadence skipped.
     void armStripFallback(std::uint32_t delayMsec);
     static int onStripFallbackTimer(void* data);
-    // A one-pixel buffer of `color`, kept until the color changes.
     wlr_buffer* averageBufferFor(const std::array<float, 4>& color);
-    // The bar's own fill: the window's sample, the mean, or the palette. The contrast rule judges against
-    // `displayedBarColor()`, which composites this as shown.
     std::optional<std::array<float, 4>> barFillColor() const;
-    // `fill` as the screen shows it: over the palette it is drawn on, and dimmed over the unfocused palette when the
-    // window is inactive. This is what the contrast rule judges against, so a verdict cannot disagree with the screen.
     std::array<float, 4> fillAsShown(const std::array<float, 4>& fill) const;
-    // `barFillColor()` composited as shown; empty when there is no color to judge against.
     std::optional<std::array<float, 4>> displayedBarColor() const;
-    // What a bare symbol on `which` sits on: the edge under that button composited as shown, or the bar when that
-    // region read as empty.
     std::optional<std::array<float, 4>> glyphBackground(TitleBarButton which) const;
-    // The title's color after the contrast rule, judged against the bar as shown.
     std::array<float, 4> resolvedTitleColor() const;
-    // Let wlroots keep reusing the mirrored client buffer's texture for in-place shm damage, and withdraw that when the
-    // mirror is replaced or cleared.
     void allowInPlaceDamage(wlr_buffer* buffer);
     void withdrawInPlaceDamage();
-    void holdLabelBuffer(wlr_buffer*& slot, wlr_buffer* buffer);
+    void holdBuffer(wlr_buffer*& slot, wlr_buffer* buffer);
     void updateButtonIcon(
         TitleBarButton button, const std::array<float, 4>& color, float alpha, bool visible,
         const std::optional<std::array<float, 4>>& outline
@@ -163,29 +144,15 @@ namespace umbriel {
     wlr_buffer* m_adaptiveBuffer = nullptr;
     wlr_fbox m_adaptiveStrip{};
     std::optional<std::array<float, 4>> m_averageColor;
-    // What "window" paid a strip readback for, taken once per edge change.
-    std::optional<std::array<float, 4>> m_contrastSample;
-    // The same for each button drawn straight on the bar, so a symbol is judged against the edge under it.
-    std::array<std::optional<std::array<float, 4>>, kTitleBarButtonCount> m_glyphSamples{};
-    std::array<bool, kTitleBarButtonCount> m_glyphSampleEmpty{};
-    // The last read found an edge with no color in it, so the palette is what shows and `barFillColor()` returns it
-    // live.
-    bool m_contrastSampleEmpty = false;
-    // The color baked into `m_averageBuffer`, which is not the same thing as the current mean.
+    // Per-span readback state in window mode: index 0 = title, 1 + index = button.
+    std::array<StripSample, 1 + kTitleBarButtonCount> m_samples{};
+    // The color baked into `m_averageBuffer`, which may lag `m_averageColor`.
     std::array<float, 4> m_averageBufferColor{};
     wlr_buffer* m_averageBuffer = nullptr;
-    // Scratch for one strip readback, reused while consecutive reads cover the same area.
     std::vector<uint32_t> m_stripPixels;
-    // The mode the contents were built for: a switch is not a commit, so it must force the work.
     TitleBarColorSource m_adaptiveMode = TitleBarColorSource::Fixed;
-    // A `title_bar_color_source` window rule; unset follows [appearance.title_bar].
     std::optional<TitleBarColorSource> m_colorSourceOverride;
-    wl_output_transform m_adaptiveTransform = WL_OUTPUT_TRANSFORM_NORMAL;
-    // Whether the last update sampled for contrast, so turning the setting on reads the edge without a repaint.
     bool m_contrastSampling = false;
-    int m_adaptiveWidth = 0;
-    int m_adaptiveHeight = 0;
-    float m_adaptiveOpacity = 0.0F;
     ColorManager* m_colors = nullptr;
     wlr_scene_rect* m_close = nullptr;
     wlr_scene_rect* m_maximize = nullptr;

@@ -84,6 +84,22 @@ namespace {
   constexpr uint32_t kColorManagerVersion = 2;
 #endif
 
+  std::optional<uint32_t> parseHexEnv(const char* name, bool& invalid) {
+    invalid = false;
+    const char* raw = std::getenv(name);
+    if (raw == nullptr) {
+      return std::nullopt;
+    }
+    char* end = nullptr;
+    errno = 0;
+    const unsigned long value = std::strtoul(raw, &end, 0);
+    if (*raw == '\0' || end == nullptr || *end != '\0' || errno != 0 || value > 0xFFFFFFFFUL) {
+      invalid = true;
+      return std::nullopt;
+    }
+    return static_cast<uint32_t>(value);
+  }
+
   int parseContentType(const char* value) {
     if (value == nullptr || std::strcmp(value, "none") == 0) {
       return WP_CONTENT_TYPE_V1_TYPE_NONE;
@@ -1012,43 +1028,28 @@ int main(int argc, char** argv) {
       return EXIT_FAILURE;
     }
   }
-  if (const char* band = std::getenv("TOP_BAND_COLOR")) {
-    char* end = nullptr;
-    const auto value = std::strtoul(band, &end, 0);
-    if (end != band) {
-      state.topBandColor = static_cast<uint32_t>(value);
-      state.topBandEnabled = true;
-    }
+  bool invalidHex = false;
+  if (const auto band = parseHexEnv("TOP_BAND_COLOR", invalidHex)) {
+    state.topBandColor = *band;
+    state.topBandEnabled = true;
   }
-  if (const char* split = std::getenv("TOP_BAND_SPLIT")) {
-    char* end = nullptr;
-    const auto value = std::strtoul(split, &end, 0);
-    if (end != split) {
-      state.topBandSplit = static_cast<uint32_t>(value);
-    }
+  if (const auto split = parseHexEnv("TOP_BAND_SPLIT", invalidHex)) {
+    state.topBandSplit = *split;
   }
   if (const char* rows = std::getenv("TOP_BAND_HEIGHT")) {
     state.topBandHeight = static_cast<int>(std::strtol(rows, nullptr, 10));
   }
-  if (const char* fill = std::getenv("FILL_COLOR")) {
-    char* end = nullptr;
-    errno = 0;
-    const unsigned long value = std::strtoul(fill, &end, 0);
-    if (*fill == '\0' || end == nullptr || *end != '\0' || errno != 0 || value > 0xFFFFFFFFUL) {
-      std::println(stderr, "unmap-client: FILL_COLOR must be a 32-bit ARGB value");
-      return EXIT_FAILURE;
-    }
-    state.fillColor = static_cast<uint32_t>(value);
+  if (const auto fill = parseHexEnv("FILL_COLOR", invalidHex)) {
+    state.fillColor = *fill;
+  } else if (invalidHex) {
+    std::println(stderr, "unmap-client: FILL_COLOR must be a 32-bit ARGB value");
+    return EXIT_FAILURE;
   }
-  if (const char* fill = std::getenv("RESIZE_FILL_COLOR")) {
-    char* end = nullptr;
-    errno = 0;
-    const unsigned long value = std::strtoul(fill, &end, 0);
-    if (*fill == '\0' || end == nullptr || *end != '\0' || errno != 0 || value > 0xFFFFFFFFUL) {
-      std::println(stderr, "unmap-client: RESIZE_FILL_COLOR must be a 32-bit ARGB value");
-      return EXIT_FAILURE;
-    }
-    state.resizeFillColor = static_cast<uint32_t>(value);
+  if (const auto fill = parseHexEnv("RESIZE_FILL_COLOR", invalidHex)) {
+    state.resizeFillColor = *fill;
+  } else if (invalidHex) {
+    std::println(stderr, "unmap-client: RESIZE_FILL_COLOR must be a 32-bit ARGB value");
+    return EXIT_FAILURE;
   }
   if (argc > 2) {
     state.width = std::max(1, std::stoi(argv[2]));

@@ -5,7 +5,6 @@
 #include "scene/cairo_buffer.h"
 #include "scene/color.h"
 #include "scene/tab_label_cache.h"
-#include "scene/title_bar_contrast.h"
 #include "scene/title_bar_icon.h"
 #include "server/color_manager.h"
 #include "view/border_ring.h"
@@ -35,8 +34,6 @@ namespace umbriel {
       );
     }
 
-    // Any bar can be any color the window paints, so text and symbols keep a dark edge, scaled by their own alpha so an
-    // invisible one leaves no ghost.
     constexpr std::array<float, 4> kTitleShadowColor{0.0F, 0.0F, 0.0F, 0.55F};
     std::optional<std::array<float, 4>> glyphOutline(float glyphAlpha) {
       if (glyphAlpha <= 0.0F) {
@@ -45,6 +42,36 @@ namespace umbriel {
       std::array<float, 4> outline = kTitleShadowColor;
       outline[3] *= glyphAlpha;
       return outline;
+    }
+
+    wlr_box roundOutward(const wlr_fbox& box) {
+      const int left = static_cast<int>(std::floor(box.x));
+      const int top = static_cast<int>(std::floor(box.y));
+      const int right = static_cast<int>(std::ceil(box.x + box.width));
+      const int bottom = static_cast<int>(std::ceil(box.y + box.height));
+      return {left, top, std::max(0, right - left), std::max(0, bottom - top)};
+    }
+
+    void applyStripSample(const StripSample& sample, StripSample& slot) {
+      bool empty = slot.state == StripSample::State::Empty;
+      resolveStripSample(sample, slot.color, empty);
+      if (slot.color.has_value()) {
+        slot.state = StripSample::State::Fresh;
+      } else if (empty) {
+        slot.state = StripSample::State::Empty;
+      }
+    }
+
+    bool samplesEqual(
+        const std::array<StripSample, 1 + kTitleBarButtonCount>& a,
+        const std::array<StripSample, 1 + kTitleBarButtonCount>& b
+    ) {
+      for (size_t i = 0; i < a.size(); ++i) {
+        if (a[i].state != b[i].state || a[i].color != b[i].color) {
+          return false;
+        }
+      }
+      return true;
     }
   } // namespace
 
@@ -87,7 +114,6 @@ namespace umbriel {
     wlr_scene_node_destroy(&m_backgroundTree->node);
     if (m_averageBuffer != nullptr) {
       wlr_buffer_unlock(m_averageBuffer);
-      m_averageBuffer = nullptr;
     }
     if (m_labelBuffer != nullptr) {
       wlr_buffer_unlock(m_labelBuffer);
@@ -250,35 +276,16 @@ namespace umbriel {
     if (m_content == nullptr) {
       return false;
     }
-    // Round outward: the strip is fractional at fractional scales.
-    const int left = static_cast<int>(std::floor(box.x));
-    const int top = static_cast<int>(std::floor(box.y));
-    const int right = static_cast<int>(std::ceil(box.x + box.width));
-    const int bottom = static_cast<int>(std::ceil(box.y + box.height));
+    const wlr_box rect = roundOutward(box);
     pixman_region32_t region;
-    pixman_region32_init_rect(&region, left, top, std::max(0, right - left), std::max(0, bottom - top));
-    // `pixman_region32_intersect` reports success, not emptiness: a disjoint strip and damage still returns true.
+    pixman_region32_init_rect(&region, rect.x, rect.y, rect.width, rect.height);
+    // `pixman_region32_intersect` reports success, not emptiness.
     bool touched = false;
     if (pixman_region32_intersect(&region, &region, &m_content->buffer_damage)) {
       touched = !pixman_region32_empty(&region);
     }
     pixman_region32_fini(&region);
     return touched;
-  }
-
-  double SsdFrame::sampleLeftFraction(const SampleSpan& span) const {
-    if (span.empty() || m_geometry.contentWidth <= 0) {
-      return 0.0;
-    }
-    return std::clamp(static_cast<double>(span.left) / static_cast<double>(m_geometry.contentWidth), 0.0, 1.0);
-  }
-
-  double SsdFrame::sampleWidthFraction(const SampleSpan& span) const {
-    if (span.empty() || m_geometry.contentWidth <= 0) {
-      return 1.0;
-    }
-    const double width = static_cast<double>(span.width) / static_cast<double>(m_geometry.contentWidth);
-    return std::clamp(width, 0.0, 1.0 - sampleLeftFraction(span));
   }
 
   void SsdFrame::cacheSampleSpans(const TitleBarLayout& layout, int labelX, int labelWidth) {
@@ -385,7 +392,7 @@ namespace umbriel {
     wlr_scene_blur_set_alpha(m_blur, m_blurAlpha);
   }
 
-  void SsdFrame::holdLabelBuffer(wlr_buffer*& slot, wlr_buffer* buffer) {
+  void SsdFrame::holdBuffer(wlr_buffer*& slot, wlr_buffer* buffer) {
     if (slot == buffer) {
       return;
     }
@@ -440,12 +447,7 @@ namespace umbriel {
     if (!unionSet) {
       return results;
     }
-    // Round outward: the strip is fractional at fractional scales.
-    const int left = static_cast<int>(std::floor(unionLeft));
-    const int top = static_cast<int>(std::floor(unionTop));
-    const int right = static_cast<int>(std::ceil(unionRight));
-    const int bottom = static_cast<int>(std::ceil(unionBottom));
-    const wlr_box readBox{left, top, std::max(0, right - left), std::max(0, bottom - top)};
+    const wlr_box readBox = roundOutward({unionLeft, unionTop, unionRight - unionLeft, unionBottom - unionTop});
     if (readBox.width <= 0 || readBox.height <= 0) {
       return results;
     }
@@ -489,10 +491,11 @@ namespace umbriel {
       if (box.width <= 0.0 || box.height <= 0.0) {
         continue;
       }
-      const int regionLeft = std::max(readBox.x, static_cast<int>(std::floor(box.x)));
-      const int regionTop = std::max(readBox.y, static_cast<int>(std::floor(box.y)));
-      const int regionRight = std::min(readBox.x + readBox.width, static_cast<int>(std::ceil(box.x + box.width)));
-      const int regionBottom = std::min(readBox.y + readBox.height, static_cast<int>(std::ceil(box.y + box.height)));
+      const wlr_box region = roundOutward(box);
+      const int regionLeft = std::max(readBox.x, region.x);
+      const int regionTop = std::max(readBox.y, region.y);
+      const int regionRight = std::min(readBox.x + readBox.width, region.x + region.width);
+      const int regionBottom = std::min(readBox.y + readBox.height, region.y + region.height);
       if (regionRight <= regionLeft || regionBottom <= regionTop) {
         continue;
       }
@@ -515,19 +518,17 @@ namespace umbriel {
 
   std::optional<std::array<float, 4>> SsdFrame::barFillColor() const {
     const auto& colors = config().colors.titleBar;
-    // The palette shows when the adaptive fill has nothing to draw, so it is the fallback: a transparent edge, an
-    // unreadable buffer and `"fixed"` all land on it.
     const std::array<float, 4>& palette = m_focused ? colors.background : colors.backgroundUnfocused;
     switch (colorSource()) {
     case TitleBarColorSource::Average:
       return m_averageColor.value_or(palette);
     case TitleBarColorSource::Window:
-      // Mirrored pixels, not a color: with no sample there is nothing to judge the title against, and the palette is
-      // not what is on screen. An edge read as empty is the exception, since the palette is what shows through it.
-      if (m_contrastSample.has_value()) {
-        return m_contrastSample;
+      // Unsampled mirrored pixels have no known fill; an empty edge reveals the palette underneath.
+      if (m_samples[0].color.has_value()) {
+        return m_samples[0].color;
       }
-      return m_contrastSampleEmpty ? std::optional<std::array<float, 4>>(palette) : std::nullopt;
+      return m_samples[0].state == StripSample::State::Empty ? std::optional<std::array<float, 4>>(palette)
+                                                             : std::nullopt;
     case TitleBarColorSource::Fixed:
       break;
     }
@@ -537,8 +538,6 @@ namespace umbriel {
   std::array<float, 4> SsdFrame::fillAsShown(const std::array<float, 4>& fill) const {
     const auto& colors = config().colors.titleBar;
     const std::array<float, 4>& palette = m_focused ? colors.background : colors.backgroundUnfocused;
-    // Only an adaptive fill is drawn dimmed over the palette when the window is inactive; a fixed bar is the palette
-    // itself, drawn over itself, and the palette is what shows through a fill with nothing in it.
     const bool dimmed = colorSource() != TitleBarColorSource::Fixed && !m_focused;
     return asShownBarColor(fill, dimmed ? kAdaptiveUnfocusedOpacity : 1.0F, palette);
   }
@@ -549,12 +548,11 @@ namespace umbriel {
   }
 
   std::optional<std::array<float, 4>> SsdFrame::glyphBackground(TitleBarButton which) const {
-    const auto index = static_cast<size_t>(which);
-    if (m_glyphSamples[index].has_value()) {
-      return fillAsShown(*m_glyphSamples[index]);
+    const StripSample& sample = m_samples[1 + static_cast<size_t>(which)];
+    if (sample.color.has_value()) {
+      return fillAsShown(*sample.color);
     }
-    if (m_glyphSampleEmpty[index]) {
-      // A transparent edge shows the palette through the mirrored bar, which is what the symbol sits on.
+    if (sample.state == StripSample::State::Empty) {
       const auto& colors = config().colors.titleBar;
       return m_focused ? colors.background : colors.backgroundUnfocused;
     }
@@ -565,18 +563,14 @@ namespace umbriel {
     const auto& style = config().appearance.titleBar;
     const auto& colors = config().colors.titleBar;
     const std::array<float, 4>& configured = m_focused ? colors.text : colors.textUnfocused;
-    // Judged against the bar as shown — the fill dimmed over the unfocused palette when the window is inactive — so
-    // the title cannot sink into the dimming the verdict never saw.
     const auto background = displayedBarColor();
     return style.titleContrast && background.has_value() ? contrastAdjusted(configured, *background) : configured;
   }
 
   wlr_buffer* SsdFrame::averageBufferFor(const std::array<float, 4>& color) {
-    // Compare against the baked color: `m_averageColor` already holds the new mean, so it would always match.
     if (m_averageBuffer != nullptr && m_averageBufferColor == color) {
       return m_averageBuffer;
     }
-    // One pixel stretched over the bar, so no per-frame readback follows.
     cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
     cairo_t* cr = cairo_create(surface);
     cairo_set_source_rgba(cr, color[0], color[1], color[2], color[3]);
@@ -586,14 +580,9 @@ namespace umbriel {
     if (created == nullptr) {
       return nullptr;
     }
-    // Hold the mean ourselves: once the scene has uploaded it, the scene drops its own lock, which would clear its
-    // buffer and leave `snapshot()` with nothing to copy and a rebuilt renderer with no buffer to upload again.
-    wlr_buffer* held = wlr_buffer_lock(created);
+    // Keep a consumer lock for snapshots and renderer recovery after the scene uploads the texture.
+    holdBuffer(m_averageBuffer, created);
     wlr_buffer_drop(created);
-    if (m_averageBuffer != nullptr) {
-      wlr_buffer_unlock(m_averageBuffer);
-    }
-    m_averageBuffer = held;
     m_averageBufferColor = color;
     return m_averageBuffer;
   }
@@ -601,19 +590,13 @@ namespace umbriel {
   bool SsdFrame::refreshFill(bool fromCommit) {
     const std::array<float, 4> title = resolvedTitleColor();
     const auto fill = barFillColor();
-    const auto glyphs = m_glyphSamples;
-    const auto glyphEmpty = m_glyphSampleEmpty;
+    const auto samples = m_samples;
     updateAdaptive(fromCommit);
-    // Only the contrast rule turns a resolved color into a repaint; the mirror follows the commit on its own. A symbol
-    // on its own button color never sees a sample, but a bare one does, so a sample under any button can move it.
     const auto& style = config().appearance.titleBar;
     if (!style.titleContrast) {
       return false;
     }
-    if (resolvedTitleColor() == title
-        && barFillColor() == fill
-        && m_glyphSamples == glyphs
-        && m_glyphSampleEmpty == glyphEmpty) {
+    if (resolvedTitleColor() == title && barFillColor() == fill && samplesEqual(m_samples, samples)) {
       return false;
     }
     redraw();
@@ -636,13 +619,10 @@ namespace umbriel {
     if (buffer == nullptr) {
       hideAdaptive();
       m_adaptiveMode = TitleBarColorSource::Fixed;
-      // A preview can never read a color back, so it keeps the one its window resolved until it is laid out.
+      // A preview cannot read back, so it keeps the colors its window resolved until laid out.
       if (!m_preview) {
         m_averageColor.reset();
-        m_contrastSample.reset();
-        m_contrastSampleEmpty = false;
-        m_glyphSamples = {};
-        m_glyphSampleEmpty = {};
+        m_samples = {};
         m_stripDeferred = false;
         m_sampling.reset();
       }
@@ -689,28 +669,23 @@ namespace umbriel {
     const bool samplingChanged = m_contrastSampling != sampling;
     m_contrastSampling = sampling;
     if (!sampling) {
-      // A kept sample would keep reversing the title or a symbol against an edge nothing reads any more.
-      m_contrastSample.reset();
-      m_contrastSampleEmpty = false;
-      m_glyphSamples = {};
-      m_glyphSampleEmpty = {};
+      m_samples = {};
       if (!average) {
         m_stripDeferred = false;
       }
     }
     if (!average) {
-      // The mean belongs to the mode that read it, and a read that is refused on the way back must not reuse it.
       m_averageColor.reset();
     }
-    // Both modes pay the same readback: "average" paints it, "window" judges the title against it. Only the mirror is
-    // free, so the read covers the title and a little slack instead of the whole edge. A mirror still needs all of it.
-    // Bare symbols add one span each, so a symbol is judged against the edge under its own button; all of it comes from
-    // a single read of the union.
     std::array<wlr_fbox, 1 + kTitleBarButtonCount> sampleBoxes{};
     if (average || sampling) {
       const auto spanBox = [&](const SampleSpan& span) {
-        const double start = sampleLeftFraction(span);
-        const double fraction = sampleWidthFraction(span);
+        if (span.empty() || m_geometry.contentWidth <= 0) {
+          return strip;
+        }
+        const double contentWidth = static_cast<double>(m_geometry.contentWidth);
+        const double start = std::clamp(static_cast<double>(span.left) / contentWidth, 0.0, 1.0);
+        const double fraction = std::clamp(static_cast<double>(span.width) / contentWidth, 0.0, 1.0 - start);
         if (start <= 0.0 && fraction >= 1.0) {
           return strip;
         }
@@ -786,9 +761,8 @@ namespace umbriel {
           }
         }
         if (sampling) {
-          resolveStripSample(samples[0], m_contrastSample, m_contrastSampleEmpty);
-          for (size_t index = 0; index < kTitleBarButtonCount; ++index) {
-            resolveStripSample(samples[1 + index], m_glyphSamples[index], m_glyphSampleEmpty[index]);
+          for (size_t index = 0; index < m_samples.size(); ++index) {
+            applyStripSample(samples[index], m_samples[index]);
           }
         }
         break;
@@ -813,20 +787,18 @@ namespace umbriel {
     }
     const bool reshaped = m_adaptiveBuffer != shown
         || stripMoved
-        || m_adaptiveTransform != transform
-        || m_adaptiveWidth != m_background->width
-        || m_adaptiveHeight != m_background->height
-        || m_adaptiveOpacity != opacity
+        || m_adaptive->transform != transform
+        || m_adaptive->dst_width != m_background->width
+        || m_adaptive->dst_height != m_background->height
+        || m_adaptive->opacity != opacity
         || m_adaptive->node.x != barX
         || m_adaptive->node.y != barY
         || !fx_corner_radii_eq(m_adaptive->corners, clip.corners)
         || !wlr_box_equal(&m_adaptive->corner_box, &clipBox);
-    // A commit that leaves the top edge alone, and changes nothing about the bar, costs nothing.
     if (!restrip && !reshaped) {
       return;
     }
     if (m_adaptiveBuffer != shown || (touched && !average)) {
-      // Mirrored like an overview card: committed buffer, its damage, and the explicit-sync point when there is one.
       wlr_scene_buffer_set_buffer_options options{
           .damage = fromCommit && !average ? &m_content->buffer_damage : nullptr,
           .wait_timeline = nullptr,
@@ -840,7 +812,6 @@ namespace umbriel {
       }
       withdrawInPlaceDamage();
       wlr_scene_buffer_set_buffer_with_options(m_adaptive, shown, &options);
-      // Without this wlroots rebuilds the whole texture per commit instead of reusing it for in-place shm damage.
       if (!average) {
         allowInPlaceDamage(shown);
       }
@@ -848,16 +819,11 @@ namespace umbriel {
     m_adaptiveBuffer = shown;
     m_adaptiveMode = source;
     m_adaptiveStrip = strip;
-    m_adaptiveTransform = transform;
-    m_adaptiveWidth = m_background->width;
-    m_adaptiveHeight = m_background->height;
-    m_adaptiveOpacity = opacity;
     wlr_scene_buffer_set_source_box(m_adaptive, sourceBox);
     wlr_scene_buffer_set_transform(m_adaptive, transform);
     wlr_scene_buffer_set_dest_size(m_adaptive, m_background->width, m_background->height);
     wlr_scene_buffer_set_corner_radii(m_adaptive, clip.corners);
     wlr_scene_buffer_set_corner_box(m_adaptive, clip.inside ? &clip.area : nullptr);
-    // Unfocus dims the window's own color over the palette's unfocused tone rather than dropping back to it.
     wlr_scene_buffer_set_opacity(m_adaptive, opacity);
     wlr_scene_node_set_position(&m_adaptive->node, barX, barY);
     wlr_scene_node_set_enabled(&m_adaptive->node, true);
@@ -1136,7 +1102,7 @@ namespace umbriel {
     const TabLabel* label = measureTitle(textColor, 1.0F, parts, radius, shadowed);
     // Held before anything else can ask the cache for a label and evict this one. The frame keeps the lock for
     // snapshots.
-    holdLabelBuffer(m_labelBuffer, label != nullptr ? label->buffer : nullptr);
+    holdBuffer(m_labelBuffer, label != nullptr ? label->buffer : nullptr);
     const int labelWidth = label != nullptr ? label->width : 0;
     const int labelHeight = label != nullptr ? label->height : 0;
     const int labelX = titleBarLabelX(parts, g.contentWidth, labelWidth, style.titleAlign);
@@ -1218,20 +1184,21 @@ namespace umbriel {
       wlr_scene_rect_set_clipped_region(copy, source->clipped_region);
       wlr_scene_node_set_position(&copy->node, m_tree->node.x + source->node.x, m_tree->node.y + source->node.y);
     };
-    // Palette, fill, buttons, text: the live order, or the fill covers the buttons for the whole animation.
+    // Palette, fill, buttons, text: keep the live stacking order.
     copyRect(m_background);
-    // The scene drops its buffer field once the texture is uploaded, so fall back to a buffer this frame still locks.
-    const auto copyBuffer = [&](const wlr_scene_buffer* source, wlr_buffer* fallback) {
+    // The scene drops its buffer field once uploaded, so fall back to a buffer this frame still locks.
+    const auto copyBuffer = [&](wlr_scene_tree* dstTree, const wlr_scene_buffer* source,
+                                wlr_buffer* fallback) -> wlr_scene_buffer* {
       if (source == nullptr || !source->node.enabled) {
-        return;
+        return nullptr;
       }
       wlr_buffer* buffer = source->buffer != nullptr ? source->buffer : fallback;
       if (buffer == nullptr) {
-        return;
+        return nullptr;
       }
-      auto* copy = wlr_scene_buffer_create(tree, buffer);
+      auto* copy = wlr_scene_buffer_create(dstTree, buffer);
       if (copy == nullptr) {
-        return;
+        return nullptr;
       }
       copy->point_accepts_input = rejectInput;
       wlr_scene_buffer_set_dest_size(copy, source->dst_width, source->dst_height);
@@ -1239,31 +1206,19 @@ namespace umbriel {
       wlr_scene_buffer_set_corner_radii(copy, source->corners);
       wlr_scene_buffer_set_corner_box(copy, &source->corner_box);
       wlr_scene_node_set_position(&copy->node, m_tree->node.x + source->node.x, m_tree->node.y + source->node.y);
+      return copy;
     };
-    // Above the palette rects and below the text, as in the live tree.
-    if (m_adaptive != nullptr && m_adaptive->node.enabled && m_adaptive->buffer != nullptr) {
-      auto* copy = wlr_scene_buffer_create(backgroundTree, m_adaptive->buffer);
-      if (copy != nullptr) {
-        copy->point_accepts_input = rejectInput;
-        wlr_scene_buffer_set_source_box(copy, &m_adaptive->src_box);
-        wlr_scene_buffer_set_transform(copy, m_adaptive->transform);
-        wlr_scene_buffer_set_dest_size(copy, m_adaptive->dst_width, m_adaptive->dst_height);
-        wlr_scene_buffer_set_corner_radii(copy, m_adaptive->corners);
-        wlr_scene_buffer_set_corner_box(copy, &m_adaptive->corner_box);
-        wlr_scene_buffer_set_opacity(copy, m_adaptive->opacity);
-        wlr_scene_buffer_copy_color(copy, m_adaptive);
-        wlr_scene_node_set_position(
-            &copy->node, m_tree->node.x + m_adaptive->node.x, m_tree->node.y + m_adaptive->node.y
-        );
-      }
+    if (auto* copy = copyBuffer(backgroundTree, m_adaptive, m_averageBuffer)) {
+      wlr_scene_buffer_set_source_box(copy, &m_adaptive->src_box);
+      wlr_scene_buffer_set_transform(copy, m_adaptive->transform);
+      wlr_scene_buffer_copy_color(copy, m_adaptive);
     }
     copyRect(m_close);
     copyRect(m_maximize);
     copyRect(m_minimize);
-    copyBuffer(m_label, m_labelBuffer);
+    copyBuffer(tree, m_label, m_labelBuffer);
     for (size_t index = 0; index < m_icons.size(); ++index) {
-      // `m_iconBuffers` holds a lock for exactly this copy.
-      copyBuffer(m_icons[index], m_iconBuffers[index]);
+      copyBuffer(tree, m_icons[index], m_iconBuffers[index]);
     }
   }
   std::unique_ptr<ViewChromeAttachment> SsdFrame::makePreview(wlr_scene_tree* parent) const {
@@ -1282,14 +1237,9 @@ namespace umbriel {
       frame->setFocused(m_focused);
       frame->setOpaqueBorderInset(m_opaqueBorderInset);
       frame->setBlurOptions(m_blurOptions);
-      // The card takes the colors its window already resolved rather than reading them again per card, and they are in
-      // place before anything that draws: an un-laid-out card would otherwise drop them.
+      // Seed the preview with resolved colors before layout/redraw so it never reads back.
       frame->m_averageColor = m_averageColor;
-      frame->m_contrastSample = m_contrastSample;
-      frame->m_contrastSampleEmpty = m_contrastSampleEmpty;
-      frame->m_glyphSamples = m_glyphSamples;
-      frame->m_glyphSampleEmpty = m_glyphSampleEmpty;
-      frame->m_stripDeferred = m_stripDeferred;
+      frame->m_samples = m_samples;
       frame->setColorSource(m_colorSourceOverride);
       frame->setContentSurface(m_content, m_contentGeometry);
       frame->reloadConfig();

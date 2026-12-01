@@ -53,7 +53,7 @@ namespace umbriel {
 
   std::string escapeMarkup(std::string_view text);
 
-  TextBufferSize measureTextBuffer(const TextBufferParams& params, const TextShadow& shadow = {});
+  TextBufferSize measureTextBuffer(const TextBufferParams& params);
 
   // Render Pango-markup text into a Cairo-backed wlr_buffer.
   // Returns a buffer the caller owns (drop after wlr_scene_buffer_create).

@@ -13,6 +13,10 @@ extern "C" {
 #include <utility>
 
 namespace umbriel {
+  namespace {
+    // How far the edge sits from the text it shades, in logical pixels.
+    constexpr int kTabLabelShadowOffset = 1;
+  } // namespace
 
   TabLabelCache::TabLabelCache(size_t capacity) : m_capacity(std::max<size_t>(1, capacity)) {}
 
@@ -31,8 +35,6 @@ namespace umbriel {
     // The edge is the same text in another colour, so it is a different entry only in its colour attribute.
     const bool shadowed = request.shadow[3] > 0.0F;
     const std::string shadowColor = shadowed ? rgbaHex(request.shadow) : std::string();
-    const std::string shadowMarkup =
-        shadowed ? std::format("<span foreground='{}'>{}</span>", shadowColor, escaped) : std::string();
     std::string key =
         std::format("{}\x1f{}\x1f{}\x1f{}\x1f{}", markup, shadowColor, request.font, request.maxWidth, request.scale);
     if (const auto found = m_index.find(key); found != m_index.end()) {
@@ -40,6 +42,8 @@ namespace umbriel {
       return &found->second->label;
     }
 
+    const std::string shadowMarkup =
+        shadowed ? std::format("<span foreground='{}'>{}</span>", shadowColor, escaped) : std::string();
     const TextBufferResult rendered = renderTextBuffer(
         {
             .markup = markup,

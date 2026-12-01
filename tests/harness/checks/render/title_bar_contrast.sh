@@ -17,63 +17,18 @@ readonly BUTTONS="90x26+555+82"
 # The title area's trailing end, on the light half of the split edge and clear of the button row.
 readonly TITLE_END="95x26+455+82"
 
-fail() {
-  echo "$1"
-  exit 1
-}
-
 # $1 color_source, $2 bar color, $3 title color, $4 extra [appearance.title_bar] lines, $5 extra [colors.title_bar],
 # $6 button glyph visibility, $7 painted button backgrounds, $8 unfocused bar color (defaults to $2), $9 unfocused
 # title color (defaults to $3).
 configure() {
   local source=$1 background=$2 text=$3 title_bar=${4:-} colors=${5:-} glyph=${6:-never} backgrounds=${7:-false}
   local background_unfocused=${8:-$background} text_unfocused=${9:-$text}
-  cat > "$UMBRIEL_CONFIG" <<EOF
-[general]
-xwayland = false
-show_cheatsheet = false
-autostart = []
-
-[output.HEADLESS-1]
-scale = 1.0
-
-[animation]
-enabled = false
-
-[appearance]
-border_width = 0
-outer_border_width = 0
-corner_radius = 0
-
-[appearance.shadow]
-enabled = false
-
-[appearance.blur]
-enabled = false
-
-[appearance.title_bar]
-mode = "forced"
-height = 28
-color_source = "$source"
-button_position = "right"
-button_glyph = "$glyph"
+  title_bar_adaptive_config "$source" '^contrast-bar$' "$background" "$text" \
+    "button_position = \"right\"
+button_glyph = \"$glyph\"
 button_background = $backgrounds
-$title_bar
-
-[colors.title_bar]
-background = "$background"
-background_unfocused = "$background_unfocused"
-text = "$text"
-text_unfocused = "$text_unfocused"
-$colors
-
-[[window_rule]]
-match.title = "^contrast-bar\$"
-default_floating = true
-default_floating_size_px = { width = 480, height = 300 }
-default_position = { x = 173, y = 109, anchor = "top_left" }
-EOF
-  "$UMBRIEL" msg config-reload > /dev/null
+$title_bar" \
+    "$colors" 0 'enabled = false' '' "$background_unfocused" "$text_unfocused"
 }
 
 # The same bar with visible symbols drawn on the bar itself (button_background is off) and the title in the bar's own
@@ -82,20 +37,6 @@ configure_buttons() {
   configure fixed "$1" "$1" "$3" "close_glyph = \"$2\"
 maximize_glyph = \"$2\"
 minimize_glyph = \"$2\"" always
-}
-
-count() { "$UMBRIEL_PIXEL_PROBE" "$FRAME" count "$1" "${2:-$BAR}"; }
-
-expect_at_least() {
-  local predicate=$1 minimum=$2 what=$3 region=${4:-$BAR} found
-  found=$(count "$predicate" "$region")
-  ((found >= minimum)) || fail "$what: only $found pixels match '$predicate'"
-}
-
-expect_none() {
-  local predicate=$1 what=$2 region=${3:-$BAR} found
-  found=$(count "$predicate" "$region")
-  ((found == 0)) || fail "$what: $found pixels still match '$predicate'"
 }
 
 # A reversal paints pure white, which the palette's light grey (#E8E8E8) cannot reach. Counting it is how a flip is told
@@ -120,10 +61,6 @@ FILL_COLOR=0xFFFF0000 TOP_BAND_COLOR=0xFFF0F0F0 TOP_BAND_HEIGHT=1 REPAINT_ON_STD
   "$CLIENT" contrast-bar 480 300 < "$UMBRIEL_RUNTIME_DIR/title-bar-contrast.fifo" > "$LOG" 2>&1 &
 CLIENT_PID=$!
 exec 3> "$UMBRIEL_RUNTIME_DIR/title-bar-contrast.fifo"
-shot() {
-  "$UMBRIEL" settle
-  grim -o HEADLESS-1 "$FRAME"
-}
 await_lines "$LOG" mapped 1
 
 # A dark title on a dark bar reverses to white.
@@ -172,11 +109,6 @@ expect_none "$dark" "title_shadow = false still shaded a window-colored title"
 # flip the title — a decision taken on the palette would leave it light grey.
 # A readback is invisible in a screenshot, so its count is read from the compositor's own line for it, as the adaptive
 # check does. The match stops at the verb so a rewording does not break the check.
-readbacks() {
-  local found
-  found=$(rg -c 'strip read back' "$UMBRIEL_RUNTIME_DIR/compositor.log" || true)
-  echo "${found:-0}"
-}
 configure window '#101010FF' '#E8E8E8FF' 'title_shadow = false'
 shot
 expect_none "$dark" "a window-colored title reversed without the sample"

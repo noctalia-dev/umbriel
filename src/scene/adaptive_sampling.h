@@ -57,11 +57,66 @@ namespace umbriel {
       std::uint64_t nowMsec = 0;
     };
 
-    [[nodiscard]] Action decide(const Input& input) const;
-    void record(Action action, const Input& input);
+    [[nodiscard]] Action decide(const Input& input) const {
+      if (!input.fenceSignalled) {
+        // A commit brings a new generation, so this covers the redraws and timers that follow an abandoned fence.
+        if (m_gaveUpGeneration == input.generation) {
+          return Action::GiveUp;
+        }
+        if (m_fenceSinceMsec && input.nowMsec - *m_fenceSinceMsec >= kFenceGiveUpMsec) {
+          return Action::ReadAnyway;
+        }
+        return Action::Wait;
+      }
+      // A mode, surface, config or title change is not a commit and is never worth delaying.
+      if (!input.fromCommit || !m_haveRead) {
+        return Action::Read;
+      }
+      const bool commitsDue = m_commitsSinceRead + 1 >= kSampleEveryCommits;
+      const bool intervalDue = input.nowMsec - m_lastReadMsec >= kSampleMinIntervalMsec;
+      return commitsDue && intervalDue ? Action::Read : Action::Skip;
+    }
+
+    void record(Action action, const Input& input) {
+      if (input.fenceSignalled) {
+        m_fenceSinceMsec.reset();
+        m_gaveUpGeneration.reset();
+      }
+      switch (action) {
+      case Action::Skip:
+        ++m_commitsSinceRead;
+        return;
+      case Action::Wait:
+        if (!m_fenceSinceMsec) {
+          m_fenceSinceMsec = input.nowMsec;
+        }
+        return;
+      case Action::GiveUp:
+        return;
+      case Action::Read:
+      case Action::ReadAnyway:
+        m_commitsSinceRead = 0;
+        m_lastReadMsec = input.nowMsec;
+        // The read consumed the wait, signalled or not; the next unsignalled commit starts its own.
+        m_fenceSinceMsec.reset();
+        // A read that answered a state change starts a new burst, whose first commit reads.
+        m_haveRead = input.fromCommit;
+        if (action == Action::ReadAnyway) {
+          m_gaveUpGeneration = input.generation;
+        } else {
+          m_gaveUpGeneration.reset();
+        }
+        return;
+      }
+    }
+
     // A commit that left the edge alone ends the burst, so the next repaint of it is the first of a new one and reads.
-    void noteQuietCommit();
-    void reset();
+    void noteQuietCommit() {
+      m_haveRead = false;
+      m_commitsSinceRead = 0;
+    }
+
+    void reset() { *this = {}; }
 
     // One read per two commits, and never sooner than the interval while commits stay dense, so a pathological commit
     // rate cannot become one readback per commit.
@@ -74,76 +129,8 @@ namespace umbriel {
     int m_commitsSinceRead = 0;
     std::uint64_t m_lastReadMsec = 0;
     bool m_haveRead = false;
-    bool m_fenceWaiting = false;
-    std::uint64_t m_fenceSinceMsec = 0;
-    bool m_gaveUp = false;
-    std::uint64_t m_gaveUpGeneration = 0;
+    std::optional<std::uint64_t> m_fenceSinceMsec;
+    std::optional<std::uint64_t> m_gaveUpGeneration;
   };
-
-  inline AdaptiveSampling::Action AdaptiveSampling::decide(const Input& input) const {
-    if (!input.fenceSignalled) {
-      // A commit brings a new generation, so this covers the redraws and timers that follow an abandoned fence.
-      if (m_gaveUp && m_gaveUpGeneration == input.generation) {
-        return Action::GiveUp;
-      }
-      if (m_fenceWaiting && input.nowMsec - m_fenceSinceMsec >= kFenceGiveUpMsec) {
-        return Action::ReadAnyway;
-      }
-      return Action::Wait;
-    }
-    // A mode, surface, config or title change is not a commit and is never worth delaying.
-    if (!input.fromCommit || !m_haveRead) {
-      return Action::Read;
-    }
-    const bool commitsDue = m_commitsSinceRead + 1 >= kSampleEveryCommits;
-    const bool intervalDue = input.nowMsec - m_lastReadMsec >= kSampleMinIntervalMsec;
-    return commitsDue && intervalDue ? Action::Read : Action::Skip;
-  }
-
-  inline void AdaptiveSampling::record(Action action, const Input& input) {
-    if (input.fenceSignalled) {
-      m_fenceWaiting = false;
-      m_gaveUp = false;
-    }
-    switch (action) {
-    case Action::Skip:
-      ++m_commitsSinceRead;
-      return;
-    case Action::Wait:
-      if (!m_fenceWaiting) {
-        m_fenceSinceMsec = input.nowMsec;
-        m_fenceWaiting = true;
-      }
-      return;
-    case Action::GiveUp:
-      return;
-    case Action::Read:
-    case Action::ReadAnyway:
-      m_commitsSinceRead = 0;
-      m_lastReadMsec = input.nowMsec;
-      // The read consumed the wait, signalled or not; the next unsignalled commit starts its own.
-      m_fenceWaiting = false;
-      // A read that answered a state change starts a new burst, whose first commit reads.
-      m_haveRead = input.fromCommit;
-      m_gaveUp = action == Action::ReadAnyway;
-      m_gaveUpGeneration = input.generation;
-      return;
-    }
-  }
-
-  inline void AdaptiveSampling::noteQuietCommit() {
-    m_haveRead = false;
-    m_commitsSinceRead = 0;
-  }
-
-  inline void AdaptiveSampling::reset() {
-    m_commitsSinceRead = 0;
-    m_lastReadMsec = 0;
-    m_haveRead = false;
-    m_fenceWaiting = false;
-    m_fenceSinceMsec = 0;
-    m_gaveUp = false;
-    m_gaveUpGeneration = 0;
-  }
 
 } // namespace umbriel
