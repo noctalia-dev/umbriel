@@ -104,7 +104,6 @@ namespace umbriel {
 
   void View::setMaximized(bool maximized, bool animate) {
     if (maximized) {
-      // A maximize re-places a window that has to be seen, so a conceal in flight is dropped.
       abandonMinimizeTransition();
     }
     if (m_tiled && m_workspace != nullptr) {
@@ -1023,7 +1022,6 @@ namespace umbriel {
   void View::setFullscreen(bool fullscreen, FullscreenExitLayout exitLayout) {
     assert(!attached());
     if (fullscreen) {
-      // Fullscreen re-places a window that must be visible, so a conceal in flight is dropped.
       abandonMinimizeTransition();
     }
     m_deferredUnfullscreen.clear();

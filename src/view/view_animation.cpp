@@ -127,12 +127,7 @@ namespace umbriel {
   }
 
   void View::cancelFadeAnimation() {
-    // An unmap or a fresh map abandons a minimize transition. A conceal left the node and box collapsed, and a re-map
-    // may never issue the presentation that would put them back.
-    if (minimizeConcealing()) {
-      abandonMinimizeTransition();
-    }
-    m_minimizePhase = MinimizePhase::None;
+    abandonMinimizeTransition();
     m_fade.snap(1.0);
     setFadeAlpha(1.0F);
     releaseOpeningPresentation();
@@ -796,8 +791,7 @@ namespace umbriel {
     if (minimizeConcealing()) {
       return;
     }
-    const auto& animation = config().animation;
-    const auto& minimize = animation.windowsMinimize;
+    const auto& minimize = config().animation.windowsMinimize;
     const auto [width, height] = floatingSize();
     m_minimizeResting = {layoutTargetX(), layoutTargetY(), width, height};
     m_minimizePhase = MinimizePhase::Concealing;
@@ -815,12 +809,6 @@ namespace umbriel {
   }
 
   void View::finishMinimizeConceal() {
-    if (!m_minimized) {
-      // A restore overtook the conceal: nothing is being hidden, so the window goes back to its resting box instead of
-      // disappearing while it reports itself visible.
-      abandonMinimizeTransition();
-      return;
-    }
     m_minimizePhase = MinimizePhase::None;
     setNodeEnabled(false);
     // Below runs off screen, so the window returns to its resting box and full opacity without a visible snap.
@@ -831,8 +819,7 @@ namespace umbriel {
   }
 
   void View::beginMinimizeReveal() {
-    const auto& animation = config().animation;
-    const auto& minimize = animation.windowsMinimize;
+    const auto& minimize = config().animation.windowsMinimize;
     const auto [width, height] = floatingSize();
     // A conceal already retargeted the live box to its collapsed origin, so the resting box is the one it captured.
     const bool reversing = minimizeConcealing();
@@ -981,7 +968,7 @@ namespace umbriel {
     }
     // A minimize transition deforms its own box, so no `windows_move` preset warps it on top.
     if (minimizeFadeActive()) {
-      clearAnimationEffect(&target->node, AnimationEvent::WindowsMove);
+      wlr_scene_node_set_animation(&target->node, static_cast<unsigned>(AnimationEvent::WindowsMove), nullptr, nullptr);
     } else if (m_posX.animating() || m_posY.animating() || m_presentation.animating()) {
       const auto& movement = m_posX.animating() ? m_posX : (m_posY.animating() ? m_posY : m_presentation.animation());
       bindAnimationEffect(&target->node, AnimationEvent::WindowsMove, movement);
@@ -1072,7 +1059,7 @@ namespace umbriel {
       bindAnimationEffect(&target->node, fadeEvent, m_fade);
     } else {
       // Drop a shader an earlier open bound to this node; minimize has no effect slot of its own.
-      clearAnimationEffect(&target->node, fadeEvent);
+      wlr_scene_node_set_animation(&target->node, static_cast<unsigned>(fadeEvent), nullptr, nullptr);
     }
     wlr_scene_node_set_animation(
         &target->node, static_cast<unsigned>(m_inScratchpad ? AnimationEvent::WindowsIn : AnimationEvent::Scratchpad),
