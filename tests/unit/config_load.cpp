@@ -882,34 +882,6 @@ render_scale = 1.0
   CHECK(!containsDiagnostic(store, "render_scale"));
 }
 
-UMBRIEL_TEST(appearanceDownsampleSelectsTheSamplingMethod) {
-  const TempConfig file;
-  ConfigStore& store = umbriel::configStore();
-  store.setRootPath(file.path(), true);
-
-  // Box is the default: minified sources area-average their texel footprint.
-  file.write("[appearance]\nborder_width = 1\n");
-  CHECK(store.reload().success);
-  CHECK(store.config().appearance.downsample == umbriel::DownsampleMode::Box);
-  CHECK(!containsDiagnostic(store, "downsample"));
-
-  file.write("[appearance]\ndownsample = \"bilinear\"\n");
-  CHECK(store.reload().success);
-  CHECK(store.config().appearance.downsample == umbriel::DownsampleMode::Bilinear);
-
-  file.write("[appearance]\ndownsample = \"nearest\"\n");
-  CHECK(store.reload().success);
-  CHECK(store.config().appearance.downsample == umbriel::DownsampleMode::Nearest);
-
-  file.write("[appearance]\ndownsample = \"lanczos\"\n");
-  CHECK(store.reload().success);
-  CHECK(store.config().appearance.downsample == umbriel::DownsampleMode::Box);
-
-  file.write("[appearance]\ndownsample = true\n");
-  CHECK(store.reload().success);
-  CHECK(store.config().appearance.downsample == umbriel::DownsampleMode::Box);
-}
-
 UMBRIEL_TEST(outputWorkspaceAxisAcceptsOnlyItsTwoNames) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
@@ -2787,23 +2759,6 @@ UMBRIEL_TEST(nvidiaSyncWorkaroundReloadsAndDefaultsOn) {
   CHECK(store.config().general.nvidiaSyncWorkaround);
   CHECK(containsDiagnostic(store, "ignoring general.nvidia_sync_workaround (expected boolean)"));
   CHECK(!containsDiagnostic(store, "unknown key general.nvidia_sync_workaround"));
-}
-
-UMBRIEL_TEST(forceX11SupersampleLoadsAndDefaultsOff) {
-  const TempConfig file;
-  ConfigStore& store = umbriel::configStore();
-  store.setRootPath(file.path(), true);
-
-  file.write("[general]\nforce_x11_supersample = true\n");
-  CHECK(store.reload().success);
-  CHECK(store.config().general.forceX11Supersample);
-  file.write("[general]\nforce_x11_supersample = \"true\"\n");
-  CHECK(store.reload().success);
-  CHECK(!store.config().general.forceX11Supersample);
-  CHECK(containsDiagnostic(store, "ignoring general.force_x11_supersample (expected boolean)"));
-  file.write("[general]\n");
-  CHECK(store.reload().success);
-  CHECK(!store.config().general.forceX11Supersample);
 }
 
 UMBRIEL_TEST(xwaylandPrimaryOutputLoadsAndCanBeRemoved) {

@@ -1993,8 +1993,6 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
     return;
   }
 
-  struct tex_shader* shader = NULL;
-
   bool use_effects =
       !fx_corner_fradii_is_empty(&fx_options->corners) || clipped_fregion_is_valid(&fx_options->clipped_region);
   // A non-empty sample box selects the clamp variant. Everything else runs
@@ -2002,64 +2000,32 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
   // the extra uniform on fractionally cropped surfaces.
   bool use_clamp = !wlr_fbox_empty(&fx_options->sample_box);
   bool use_box = fx_options->downsample_box;
+  enum fx_tex_shader_source source;
   switch (texture->target) {
   case GL_TEXTURE_2D:
-    if (texture->has_alpha) {
-      shader = use_box
-          ? (use_clamp
-                 ? (use_effects ? &renderer->shaders.tex_box_clamp_effects_rgba : &renderer->shaders.tex_box_clamp_rgba)
-                 : (use_effects ? &renderer->shaders.tex_box_effects_rgba : &renderer->shaders.tex_box_rgba))
-          : (use_clamp ? (use_effects ? &renderer->shaders.tex_clamp_effects_rgba : &renderer->shaders.tex_clamp_rgba)
-                       : (use_effects ? &renderer->shaders.tex_effects_rgba : &renderer->shaders.tex_rgba));
-    } else {
-      shader = use_box
-          ? (use_clamp
-                 ? (use_effects ? &renderer->shaders.tex_box_clamp_effects_rgbx : &renderer->shaders.tex_box_clamp_rgbx)
-                 : (use_effects ? &renderer->shaders.tex_box_effects_rgbx : &renderer->shaders.tex_box_rgbx))
-          : (use_clamp ? (use_effects ? &renderer->shaders.tex_clamp_effects_rgbx : &renderer->shaders.tex_clamp_rgbx)
-                       : (use_effects ? &renderer->shaders.tex_effects_rgbx : &renderer->shaders.tex_rgbx));
-    }
+    source = texture->has_alpha ? SHADER_SOURCE_TEXTURE_RGBA : SHADER_SOURCE_TEXTURE_RGBX;
     break;
   case GL_TEXTURE_EXTERNAL_OES:
-    // EGL_EXT_image_dma_buf_import_modifiers requires
-    // GL_OES_EGL_image_external
     assert(renderer->exts.OES_egl_image_external);
-    shader = use_box
-        ? (use_clamp
-               ? (use_effects ? &renderer->shaders.tex_box_clamp_effects_ext : &renderer->shaders.tex_box_clamp_ext)
-               : (use_effects ? &renderer->shaders.tex_box_effects_ext : &renderer->shaders.tex_box_ext))
-        : (use_clamp ? (use_effects ? &renderer->shaders.tex_clamp_effects_ext : &renderer->shaders.tex_clamp_ext)
-                     : (use_effects ? &renderer->shaders.tex_effects_ext : &renderer->shaders.tex_ext));
+    source = SHADER_SOURCE_TEXTURE_EXTERNAL;
     break;
   default:
     abort();
   }
-
+  struct tex_shader* shader = &renderer->shaders.tex[source][use_effects][use_clamp][use_box];
   struct wlr_box dst_box;
+
   struct wlr_fbox src_fbox;
   wlr_render_texture_options_get_src_box(options, &src_fbox);
   wlr_render_texture_options_get_dst_box(options, &dst_box);
   float alpha = wlr_render_texture_options_get_alpha(options);
 
-  // The box footprint is ratio texels per destination pixel on each buffer
-  // axis (at least one): the shader weights every texel by the area it covers
-  // up to 4:1 on that axis, and above that tiles the axis with K taps at
-  // ratio/K texel steps. A rotated draw swaps which destination extent each
-  // buffer axis shrinks into, so the ratios derive from the transformed extents.
   float box_ratio_x = 1.0f, box_ratio_y = 1.0f;
-  float taps_x = 1.0f, taps_y = 1.0f;
-  float step_x = 1.0f, step_y = 1.0f;
   if (use_box) {
     int dst_width = dst_box.width, dst_height = dst_box.height;
     wlr_output_transform_coords(options->transform, &dst_width, &dst_height);
-    const double ratio_x = dst_width > 0 ? src_fbox.width / dst_width : 1.0;
-    const double ratio_y = dst_height > 0 ? src_fbox.height / dst_height : 1.0;
-    box_ratio_x = fmax(ratio_x, 1.0);
-    box_ratio_y = fmax(ratio_y, 1.0);
-    taps_x = fmin(fmax(ceil(ratio_x), 1.0), 4.0);
-    taps_y = fmin(fmax(ceil(ratio_y), 1.0), 4.0);
-    step_x = fmax(ratio_x, 1.0) / taps_x;
-    step_y = fmax(ratio_y, 1.0) / taps_y;
+    box_ratio_x = fmax(src_fbox.width / dst_width, 1.0);
+    box_ratio_y = fmax(src_fbox.height / dst_height, 1.0);
   }
 
   const struct wlr_box* clip_box = &dst_box;
@@ -2086,15 +2052,7 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
   TRACY_ZONE_TEXT_f("dst_box (WxH, X, Y): %dx%d, %d, %d", dst_box.width, dst_box.height, dst_box.x, dst_box.y);
   TRACY_ZONE_TEXT_f("clip_box (WxH, X, Y): %dx%d, %d, %d", clip_box->width, clip_box->height, clip_box->x, clip_box->y);
   TRACY_ZONE_TEXT_f("src_box (WxH, X, Y): %lfx%lf, %lf, %lf", src_fbox.width, src_fbox.height, src_fbox.x, src_fbox.y);
-  TRACY_ZONE_TEXT_f(
-      "Shader Type: %s",
-      use_effects ? (shader == &renderer->shaders.tex_effects_rgba       ? "Effects RGBA"
-                         : shader == &renderer->shaders.tex_effects_rgbx ? "Effects RGBX"
-                                                                         : "Effects EXT")
-                  : (shader == &renderer->shaders.tex_rgba       ? "RGBA"
-                         : shader == &renderer->shaders.tex_rgbx ? "RGBX"
-                                                                 : "EXT")
-  );
+  TRACY_ZONE_TEXT_f("Texture shader: source=%d effects=%d clamp=%d box=%d", source, use_effects, use_clamp, use_box);
   push_fx_debug(renderer);
 
   if (options->wait_timeline != NULL) {
@@ -2169,8 +2127,6 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
   if (use_box) {
     glUniform2f(shader->box_ratio, box_ratio_x, box_ratio_y);
     glUniform2f(shader->box_texture_size, options->texture->width, options->texture->height);
-    glUniform2f(shader->taps, taps_x, taps_y);
-    glUniform2f(shader->tap_step, step_x / options->texture->width, step_y / options->texture->height);
   }
 
   struct wlr_color_primaries primaries_srgb;

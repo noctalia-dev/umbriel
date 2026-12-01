@@ -1318,23 +1318,6 @@ static bool test_box_downsample_area(struct fixture* fixture) {
   return ok;
 }
 
-// One axis inside 4:1 and one above it: 3x5 texels into 2x1 pixels gives an x
-// ratio of 1.5 and a y ratio of 5. The rows are identical, so y can sample them
-// any way it likes and the x weights must still be exact. A dispatch on the
-// larger ratio alone sends x through the tap grid too and reports the blended
-// encoded pair instead of the 2/3 area result.
-static bool test_box_downsample_axes(struct fixture* fixture) {
-  static const uint8_t texels[5][3][4] = {
-      {{255, 255, 255, 255}, {0, 0, 0, 255}, {0, 0, 0, 255}}, {{255, 255, 255, 255}, {0, 0, 0, 255}, {0, 0, 0, 255}},
-      {{255, 255, 255, 255}, {0, 0, 0, 255}, {0, 0, 0, 255}}, {{255, 255, 255, 255}, {0, 0, 0, 255}, {0, 0, 0, 255}},
-      {{255, 255, 255, 255}, {0, 0, 0, 255}, {0, 0, 0, 255}},
-  };
-  uint8_t pixels[2][4] = {{0}};
-  return render_box_grid(fixture, &texels[0][0], 3, 5, 2, 1, WLR_COLOR_TRANSFER_FUNCTION_SRGB, NULL, pixels)
-      && check_box_grey(pixels[0], to_u8(linear_to_srgb(2.0f / 3.0f)), "exact axis beside a tapped axis")
-      && check_box_grey(pixels[1], 0, "footprint without the texel beside a tapped axis");
-}
-
 static bool test_gamma22_to_srgb(struct fixture* fixture) {
   const uint8_t dark_input[4] = {24, 24, 49, 255};
   const uint8_t dark_expected[4] = {17, 17, 45, 255};
@@ -3989,8 +3972,7 @@ int main(int argc, char* argv[]) {
     ok = test_box_downsample_curves(&fixture);
   } else if (strcmp(argv[1], "box-downsample-area") == 0) {
     ok = test_box_downsample_area(&fixture);
-  } else if (strcmp(argv[1], "box-downsample-axes") == 0) {
-    ok = test_box_downsample_axes(&fixture);
+
   } else if (strcmp(argv[1], "gamma22-to-srgb") == 0) {
     ok = test_gamma22_to_srgb(&fixture);
   } else if (strcmp(argv[1], "pq-roundtrip") == 0) {

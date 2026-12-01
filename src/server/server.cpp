@@ -825,17 +825,15 @@ namespace umbriel {
     // clients supersample while the scene samples down to the `scale` raster.
     wlr_scene_set_preferred_scale_provider(
         m_scene,
-        [](wlr_output* output, wlr_surface* surface, void* data) -> double {
+        [](wlr_output* output, wlr_surface* surface, void* data) -> wlr_scene_surface_scale {
           auto* server = static_cast<Server*>(data);
           const Output* bound = server->outputFromWlr(output);
           // Unbound outputs are capture mirrors and must not drive hints.
-          // Same per-surface answer as Output::notifySurfaceScaleIter.
-          return bound != nullptr ? bound->surfaceRenderScale(surface) : -1.0;
+          return bound != nullptr ? bound->surfaceRenderScale(surface)
+                                  : wlr_scene_surface_scale{.hint = -1.0, .supersampled = false};
         },
         this
     );
-    // Minified buffers sample with the configured method (box by default).
-    applyDownsampleMode();
     if (linuxDmabuf != nullptr) {
       wlr_scene_set_linux_dmabuf_v1(m_scene, linuxDmabuf);
     }
