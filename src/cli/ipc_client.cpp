@@ -5,9 +5,14 @@
 #include "server/ipc_commands.h"
 
 #include <array>
+#include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <fcntl.h>
 #include <nlohmann/json.hpp>
+#include <optional>
+#include <poll.h>
 #include <print>
 #include <string>
 #include <sys/socket.h>
@@ -74,6 +79,55 @@ namespace umbriel {
         sent += static_cast<size_t>(written);
       }
       return true;
+    }
+
+    // A reply is one JSON line from a compositor this CLI started talking to; the cap only keeps a peer from growing
+    // the buffer without bound while the deadline runs down.
+    constexpr size_t kMaxReplySize = 1U << 20;
+
+    // Milliseconds left until `deadline`, rounded up so a sub-millisecond remainder still waits, and 0 once spent.
+    int remainingMs(std::chrono::steady_clock::time_point deadline) {
+      const auto left = std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+      return left.count() > 0 ? static_cast<int>(left.count()) : 0;
+    }
+
+    // Arms `option` with what `deadline` has left. False once it is spent, because a zero timeval means no timeout.
+    bool setTimeout(int fd, int option, std::chrono::steady_clock::time_point deadline) {
+      const int remaining = remainingMs(deadline);
+      if (remaining <= 0) {
+        return false;
+      }
+      // A sub-second budget needs the microsecond field; the second field alone would round it to nothing.
+      timeval tv{};
+      tv.tv_sec = remaining / 1000;
+      tv.tv_usec = (remaining % 1000) * 1000;
+      return setsockopt(fd, SOL_SOCKET, option, &tv, sizeof(tv)) == 0;
+    }
+
+    // One reply line without its terminator, or nullopt when the peer closed without one, the reply exceeded the cap,
+    // or the deadline passed. A timeout covers a single `recv`, so a peer that trickles the reply is re-armed against
+    // the same deadline, and reading stops at the first newline.
+    std::optional<std::string> receiveLine(int fd, std::chrono::steady_clock::time_point deadline) {
+      std::string buf;
+      char chunk[4096];
+      while (true) {
+        if (!setTimeout(fd, SO_RCVTIMEO, deadline)) {
+          return std::nullopt;
+        }
+        const ssize_t received = recv(fd, chunk, sizeof(chunk), 0);
+        if (received <= 0) {
+          return std::nullopt;
+        }
+        buf.append(chunk, static_cast<size_t>(received));
+        const size_t newline = buf.find('\n');
+        if (newline != std::string::npos) {
+          buf.resize(newline);
+          return buf;
+        }
+        if (buf.size() > kMaxReplySize) {
+          return std::nullopt;
+        }
+      }
     }
 
     std::string requestPayload(nlohmann::json request) {
@@ -238,6 +292,67 @@ namespace umbriel {
       return EXIT_FAILURE;
     }
     return EXIT_SUCCESS;
+  }
+
+  std::optional<nlohmann::json> queryIpcJson(std::string_view command, std::chrono::steady_clock::time_point deadline) {
+    // Silent and bounded end to end: completion degrades to the compiled-in vocabulary rather than print or block.
+    if (remainingMs(deadline) <= 0) {
+      return std::nullopt;
+    }
+    const std::string socketPath = resolveSocketPath();
+    if (socketPath.empty()) {
+      return std::nullopt;
+    }
+    // A listener with a full accept queue refuses at once only for a non-blocking socket, so the connect is polled
+    // against the budget and the fd turns blocking again before the send and receive timeouts can apply.
+    const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (fd < 0) {
+      return std::nullopt;
+    }
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    if (socketPath.size() >= sizeof(addr.sun_path)) {
+      close(fd);
+      return std::nullopt;
+    }
+    socketPath.copy(addr.sun_path, socketPath.size());
+    if (connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+      pollfd pending{fd, POLLOUT, 0};
+      if (errno != EINPROGRESS || poll(&pending, 1, remainingMs(deadline)) <= 0) {
+        close(fd);
+        return std::nullopt;
+      }
+    }
+    const int flags = fcntl(fd, F_GETFL);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) < 0) {
+      close(fd);
+      return std::nullopt;
+    }
+
+    nlohmann::json request;
+    request["cmd"] = command;
+    const std::string payload = request.dump() + "\n";
+    bool sent = setTimeout(fd, SO_SNDTIMEO, deadline);
+    for (size_t offset = 0; sent && offset < payload.size();) {
+      const ssize_t written = send(fd, payload.data() + offset, payload.size() - offset, MSG_NOSIGNAL);
+      if (written <= 0) {
+        sent = false;
+        break;
+      }
+      offset += static_cast<size_t>(written);
+    }
+    const std::optional<std::string> line = sent ? receiveLine(fd, deadline) : std::nullopt;
+    close(fd);
+    if (!line) {
+      return std::nullopt;
+    }
+    const nlohmann::json resp = nlohmann::json::parse(*line, nullptr, false);
+    if (resp.is_discarded() || !resp.is_object() || !resp.contains("ok")) {
+      return std::nullopt;
+    }
+    // nlohmann 3.12 answers both optional<json>'s converting constructor and json's conversion operator, so the
+    // implicit conversion is ambiguous; in_place names the one constructor meant.
+    return std::optional<nlohmann::json>{std::in_place, resp["ok"]};
   }
 
 } // namespace umbriel
