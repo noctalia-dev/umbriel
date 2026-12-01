@@ -121,7 +121,7 @@ if [[ $presented != *"buffer 400x300"* || $presented != *"scale 120/120"* ]]; th
   exit 1
 fi
 # The floor belongs to the hint alone: the configured value other consumers see
-# (IPC, the startup/reload log, the X11 mapping) still follows `scale`.
+# (IPC and the startup/reload log) still follows `scale`.
 reported=$("$UMBRIEL" outputs --json | jq -r '.[] | select(.name == "HEADLESS-1") | .render_scale')
 if ! awk -v value="$reported" 'BEGIN { delta = value - 0.8; exit !(delta < 0.001 && delta > -0.001) }'; then
   echo "outputs reports render_scale $reported for an unset key on a 0.8 output"

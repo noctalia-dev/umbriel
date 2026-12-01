@@ -46,7 +46,6 @@ namespace umbriel {
           && lhs.mode == rhs.mode
           && lhs.position == rhs.position
           && lhs.scale == rhs.scale
-          && lhs.renderScale == rhs.renderScale
           && lhs.transform == rhs.transform
           && lhs.vrr == rhs.vrr
           && lhs.hdr == rhs.hdr
@@ -69,7 +68,7 @@ namespace umbriel {
       static const OutputRule defaults;
       const OutputRule& lhs = before != nullptr ? *before : defaults;
       const OutputRule& rhs = after != nullptr ? *after : defaults;
-      return lhs.supersampleFullscreen == rhs.supersampleFullscreen;
+      return lhs.renderScale == rhs.renderScale && lhs.supersampleFullscreen == rhs.supersampleFullscreen;
     }
 
     bool sameOutputScreenEffect(const OutputRule* before, const OutputRule* after) {

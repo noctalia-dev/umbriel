@@ -1,6 +1,5 @@
 #pragma once
 
-#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -104,7 +103,6 @@ namespace umbriel {
     wlr_output_layout* m_layout = nullptr;
     wl_global* m_global = nullptr;
     bool m_nativeResolution = false;
-    RenderScale m_renderScale;
     double m_scale = 1.0;
     // Stands in when no output is in the layout: a plain translation to the X origin.
     XwaylandRegion m_fallback;
