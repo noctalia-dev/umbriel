@@ -1,71 +1,82 @@
 #!/usr/bin/env bash
-# Maximizing a tiled window to the usable-area edges must pass through the shared size animation instead of snapping.
-# A solid client on the black headless output makes its presented width measurable before, during, and after the action.
+# Both directions of the manual maximize-to-edges toggle must animate a tiled window's size.
 set -euo pipefail
+source "$UMBRIEL_HARNESS_LIB"
 
-readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
-readonly CLIENT_LOG="$UMBRIEL_RUNTIME_DIR/maximize-to-edges-animation-client.log"
-readonly BEFORE="$UMBRIEL_RUNTIME_DIR/maximize-to-edges-before.png"
-readonly DURING="$UMBRIEL_RUNTIME_DIR/maximize-to-edges-during.png"
-readonly AFTER="$UMBRIEL_RUNTIME_DIR/maximize-to-edges-after.png"
+readonly TITLE=maximize-to-edges-animation
+readonly IMAGE="$UMBRIEL_RUNTIME_DIR/maximize-to-edges.png"
 
-# Pixels on the middle row within 2% of the client's #5577AA fill.
 presented_width() {
-  "$UMBRIEL_PIXEL_PROBE" "$1" count \
-    'r > 0.313 && r < 0.354 && g > 0.447 && g < 0.487 && b > 0.647 && b < 0.687' 1280x1+0+360
+  grim -o HEADLESS-1 "$IMAGE"
+  "$UMBRIEL_PIXEL_PROBE" "$IMAGE" count 'r > 0.9 && g < 0.1 && b < 0.1' 1280x1+0+360
 }
 
 cat >> "$UMBRIEL_CONFIG" <<'EOF'
-
 [animation]
-duration_ms = 2000
+enabled = true
+[animation.windows_in]
+enabled = false
+[animation.windows_move]
+enabled = true
+duration_ms = 1000
 curve = "linear"
-
+[animation.windows_resize]
+enabled = true
+duration_ms = 1000
+curve = "linear"
 [appearance]
 border_width = 0
 outer_border_width = 0
 corner_radius = 0
-
+[appearance.title_bar]
+mode = "off"
+[appearance.shadow]
+enabled = false
+[colors]
+backdrop = "#000000FF"
+[layout]
+mode = "scrolling"
+gap = 8
 [layout.scrolling]
 default_extent_fraction = 0.5
+center_focused = "never"
+center_underfull_strip = false
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
-# Animation time only moves by clock-advance: the sample lands halfway through the 2000 ms linear timeline.
+FILL_COLOR=0xFFFF0000 RESIZE_FILL_COLOR=0xFFFF0000 \
+  "$UMBRIEL_UNMAP_CLIENT" "$TITLE" 1280 720 > "$UMBRIEL_RUNTIME_DIR/client.log" 2>&1 &
+await_window "$TITLE"
+"$UMBRIEL" settle
+normal_width=$(presented_width)
+(( normal_width > 0 && normal_width < 980 )) || {
+  echo "expected a half-width tile, got $normal_width"; exit 1;
+}
+
+check_toggle() {
+  local label=$1 from=$2 to=$3 committed during after midpoint=$(( ($2 + $3) / 2 ))
+  "$UMBRIEL" msg window-toggle-maximize-to-edges > /dev/null
+  # The layout waits for the client to commit its new buffer before starting the resize timeline.
+  for _ in $(seq 100); do
+    committed=$(window_by_title "$TITLE" | jq -r .w)
+    [[ $committed == "$to" ]] && break
+    sleep 0.025
+  done
+  [[ $committed == "$to" ]] || { echo "$label: expected committed width $to, got $committed"; return 1; }
+  "$UMBRIEL" clock-advance 1
+  "$UMBRIEL" clock-advance 500
+  during=$(presented_width)
+  (( during >= midpoint - 4 && during <= midpoint + 4 )) || {
+    echo "$label: expected midpoint near $midpoint ($from -> $to), got $during"; return 1;
+  }
+  "$UMBRIEL" clock-advance 500
+  "$UMBRIEL" settle
+  after=$(presented_width)
+  (( after == to )) || { echo "$label: expected final width $to, got $after"; return 1; }
+}
+
 "$UMBRIEL" clock-freeze
-"$CLIENT" "maximize-to-edges-animation" 1280 720 > "$CLIENT_LOG" 2>&1 &
+check_toggle maximize "$normal_width" 1280
+check_toggle restore 1280 "$normal_width"
 
-for _ in $(seq 60); do
-  "$UMBRIEL" windows --json | jq -e '.[] | select(.title == "maximize-to-edges-animation")' > /dev/null && break
-  sleep 0.05
-done
-if ! grep -q '^mapped$' "$CLIENT_LOG"; then
-  echo "maximize-to-edges client never mapped: $(cat "$CLIENT_LOG")"
-  exit 1
-fi
-
-"$UMBRIEL" clock-advance 2500
-"$UMBRIEL" settle
-grim "$BEFORE"
-before_width=$(presented_width "$BEFORE")
-
-"$UMBRIEL" msg window-toggle-maximize-to-edges > /dev/null
-"$UMBRIEL" clock-advance 1000
-grim "$DURING"
-during_width=$(presented_width "$DURING")
-
-"$UMBRIEL" clock-advance 2000
-"$UMBRIEL" settle
-grim "$AFTER"
-after_width=$(presented_width "$AFTER")
-
-if (( after_width - before_width < 300 )); then
-  echo "maximize-to-edges did not substantially widen the window: before=$before_width after=$after_width"
-  exit 1
-fi
-if (( during_width <= before_width + 10 || during_width >= after_width - 10 )); then
-  echo "maximize-to-edges snapped instead of presenting an intermediate width: before=$before_width during=$during_width after=$after_width"
-  exit 1
-fi
-
-echo "maximize-to-edges animated through an intermediate width: $before_width -> $during_width -> $after_width"
+echo 'manual maximize-to-edges and restore both animated through intermediate widths'

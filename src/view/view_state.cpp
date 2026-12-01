@@ -366,6 +366,9 @@ namespace umbriel {
       cancelSizeAnimation();
     }
 
+    if (m_workspace != nullptr) {
+      m_workspace->markArrange(animate);
+    }
     m_maximizedToEdges = maximized;
     bool columnFullWidth = false;
     if (!maximized && m_tiled && m_workspace != nullptr && !scheduledFullscreen()) {
@@ -384,8 +387,6 @@ namespace umbriel {
         // setFullscreen deferred its layout so this final maximize state and edge size replace the pending fullscreen
         // configure together.
         m_workspace->arrange(animate);
-      } else {
-        m_workspace->markArrange(animate);
       }
     }
     updateForeignState();
