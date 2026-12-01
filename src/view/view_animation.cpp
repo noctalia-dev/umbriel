@@ -737,6 +737,7 @@ namespace umbriel {
     const auto& open = windowsInAnimation();
     m_customFade =
         animation.enabled && open.enabled && effectRegistry().animationEffect(AnimationEvent::WindowsIn) != nullptr;
+    m_windowsInSlide = open.isSlide();
     m_openingScale = 1.0;
     m_openingSlide = 0;
     if (!animation.enabled
@@ -1245,11 +1246,7 @@ namespace umbriel {
           && effectRegistry().animationEffect(m_inScratchpad ? AnimationEvent::Scratchpad : AnimationEvent::WindowsIn)
               != nullptr;
       const float rawAlpha = std::clamp(static_cast<float>(m_fade.current()), 0.0F, 1.0F);
-      const bool builtInSlide = !m_inScratchpad
-          && !m_minimizeFade
-          && !m_customFade
-          && windowsInAnimation().style == "slide"
-          && effectRegistry().animationEffect(AnimationEvent::WindowsIn) == nullptr;
+      const bool builtInSlide = !m_inScratchpad && !m_minimizeFade && !m_customFade && m_windowsInSlide;
       // Keep the window visible through more of its travel so slide is clearly distinct from fade.
       setFadeAlpha(builtInSlide ? std::sqrt(rawAlpha) : rawAlpha);
       if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
