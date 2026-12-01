@@ -93,8 +93,9 @@ namespace umbriel {
 
   void Seat::handleDragDrop() {
     updateDragModifierClient(nullptr);
-    // wlroots emits drop only for an accepted offer.
-    m_dropTarget = m_toplevelDrags->active() ? nullptr : View::fromSurface(m_seat->drag->focus);
+    // wlroots emits drop only for an accepted offer; the focus may be a subsurface of the target window.
+    m_dropTarget =
+        m_toplevelDrags->active() ? nullptr : View::fromSurface(wlr_surface_get_root_surface(m_seat->drag->focus));
   }
 
   void Seat::handleDragModifierClientDestroy() {
