@@ -822,21 +822,17 @@ push_capture_slot(struct fx_gles_render_pass* pass, const struct wlr_box* box, b
   return true;
 }
 
-static bool push_capture(struct fx_gles_render_pass* pass, const struct wlr_box* box, bool group) {
-  return push_capture_slot(pass, box, group, false);
-}
-
 bool fx_render_pass_begin_capture(struct fx_gles_render_pass* pass, const struct wlr_box* box) {
-  return push_capture(pass, box, true);
+  return push_capture_slot(pass, box, true, false);
 }
 
 bool fx_render_pass_begin_animation(struct fx_gles_render_pass* pass) {
   const struct wlr_box box = {.width = pass->buffer->buffer->width, .height = pass->buffer->buffer->height};
-  return push_capture(pass, &box, false);
+  return push_capture_slot(pass, &box, false, false);
 }
 
 bool fx_render_pass_begin_animation_box(struct fx_gles_render_pass* pass, const struct wlr_box* box) {
-  return push_capture(pass, box, false);
+  return push_capture_slot(pass, box, false, false);
 }
 
 bool fx_render_pass_begin_isolation(struct fx_gles_render_pass* pass) {
@@ -2308,14 +2304,12 @@ static struct fx_framebuffer* animation_backdrop(
       &backdrop_clip, fx_options->tex_options.base.clip, &fx_options->tex_options.base.dst_box, blur_data,
       target->buffer->width, target->buffer->height
   );
-  const pixman_region32_t* draw_clip = &backdrop_clip;
   const bool prev_suppress_capture = pass->suppress_capture_draws;
   pass->suppress_capture_draws = true;
   pass->buffer = target;
   fx_framebuffer_bind(target);
-  bool cleared = false;
   for (unsigned i = pass->isolation_depth; i <= pass->animation_depth; i++) {
-    if (i > pass->isolation_depth && i > 0 && !pass->animation_has_draws[i - 1]) {
+    if (i > pass->isolation_depth && !pass->animation_has_draws[i - 1]) {
       continue;
     }
     struct fx_framebuffer* layer = i == pass->animation_depth ? saved : pass->animation_parents[i];
@@ -2330,17 +2324,16 @@ static struct fx_framebuffer* animation_backdrop(
         && layer_box.y <= 0
         && layer_box.x + layer_box.width >= target->buffer->width
         && layer_box.y + layer_box.height >= target->buffer->height;
-    if (first && !covers_target && !cleared) {
+    if (first && !covers_target) {
       const struct fx_render_rect_options clear_options = {
           .base = {
               .box = {.width = target->buffer->width, .height = target->buffer->height},
               .color = {0, 0, 0, 0},
-              .clip = draw_clip,
+              .clip = &backdrop_clip,
               .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
           },
       };
       fx_render_pass_add_rect(pass, &clear_options);
-      cleared = true;
     }
     struct wlr_texture* texture = fx_texture_from_buffer(&target->renderer->wlr_renderer, layer->buffer);
     if (texture == NULL) {
@@ -2351,7 +2344,7 @@ static struct fx_framebuffer* animation_backdrop(
     struct wlr_render_texture_options options = {
         .texture = texture,
         .dst_box = layer_box,
-        .clip = draw_clip,
+        .clip = &backdrop_clip,
         .transfer_function =
             pass->has_color_transform ? WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR : WLR_COLOR_TRANSFER_FUNCTION_SRGB,
         .blend_mode = covers_target ? WLR_RENDER_BLEND_MODE_NONE : WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
@@ -3449,8 +3442,7 @@ bool fx_render_pass_add_optimized_blur(
   struct fx_framebuffer* fx_buffer = NULL;
   struct fx_render_blur_pass_options blur_options = *fx_options;
   blur_options.tex_options.base.clip = &clip;
-  struct blur_data opt_blur = *fx_options->blur_data;
-  struct fx_framebuffer* backdrop = animation_backdrop(pass, &blur_options, &opt_blur);
+  struct fx_framebuffer* backdrop = animation_backdrop(pass, &blur_options, fx_options->blur_data);
   if (blur_buffer != NULL && (pass->skip_optimized_no_blur || no_blur_buffer != NULL)) {
     blur_options.current_buffer = backdrop;
     fx_buffer = get_main_buffer_blur(pass, &blur_options, true, NULL);

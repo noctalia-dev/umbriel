@@ -645,9 +645,13 @@ static bool test_occlusion(struct fixture* fixture) {
   return ok;
 }
 
-static struct wlr_swapchain* create_swapchain(struct fixture* fixture) {
+static struct wlr_swapchain* create_swapchain_sized(struct fixture* fixture, int width, int height) {
   const struct wlr_drm_format* format = get_render_format(fixture, DRM_FORMAT_ARGB8888);
-  return format != NULL ? wlr_swapchain_create(fixture->allocator, TEST_WIDTH, TEST_HEIGHT, format) : NULL;
+  return format != NULL ? wlr_swapchain_create(fixture->allocator, width, height, format) : NULL;
+}
+
+static struct wlr_swapchain* create_swapchain(struct fixture* fixture) {
+  return create_swapchain_sized(fixture, TEST_WIDTH, TEST_HEIGHT);
 }
 
 // Builds a frame on `swapchain`, which outlives the frame so buffer age limits
@@ -1056,6 +1060,22 @@ static bool test_offscreen_margin(struct fixture* fixture) {
   return ok;
 }
 
+static bool render_scene_and_read(
+    struct fixture* fixture, struct wlr_scene_output* scene_output, const char* label, int x, int y, uint8_t pixel[4]
+) {
+  struct wlr_output_state state;
+  struct wlr_buffer* rendered = fixture_render_scene(fixture, scene_output, &state);
+  bool ok = check(rendered != NULL, label);
+  if (rendered != NULL) {
+    if (pixel != NULL) {
+      ok &= fixture_read_pixel(fixture, rendered, x, y, pixel);
+    }
+    wlr_buffer_unlock(rendered);
+  }
+  wlr_output_state_finish(&state);
+  return ok;
+}
+
 // A node with FX_SLOT_DRAG whose undeformed bounds fit inside the output must
 // not enter a group capture even when its drag expand crosses an output edge.
 static bool test_drag_onscreen_capture(struct fixture* fixture) {
@@ -1076,13 +1096,7 @@ static bool test_drag_onscreen_capture(struct fixture* fixture) {
   };
   wlr_scene_node_set_animation(&rect->node, FX_SLOT_DRAG, drag, &parameters);
 
-  struct wlr_output_state state;
-  struct wlr_buffer* rendered = fixture_render_scene(fixture, scene_output, &state);
-  ok &= check(rendered != NULL, "onscreen drag scene renders");
-  if (rendered != NULL) {
-    wlr_buffer_unlock(rendered);
-  }
-  wlr_output_state_finish(&state);
+  ok &= render_scene_and_read(fixture, scene_output, "onscreen drag scene renders", 0, 0, NULL);
   struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_try_get(fixture->output);
   ok &= check(fbos != NULL, "offscreen buffers exist");
   if (fbos != NULL) {
@@ -1093,12 +1107,7 @@ static bool test_drag_onscreen_capture(struct fixture* fixture) {
 
   // Moving the node partially offscreen triggers the group capture so clipped pixels survive.
   wlr_scene_node_set_position(&rect->node, -2, 3);
-  rendered = fixture_render_scene(fixture, scene_output, &state);
-  ok &= check(rendered != NULL, "offscreen drag scene renders");
-  if (rendered != NULL) {
-    wlr_buffer_unlock(rendered);
-  }
-  wlr_output_state_finish(&state);
+  ok &= render_scene_and_read(fixture, scene_output, "offscreen drag scene renders", 0, 0, NULL);
   if (fbos != NULL) {
     ok &= check(
         fbos->group.animation_buffers[0] != NULL, "partially offscreen FX_SLOT_DRAG node uses group capture buffer"
@@ -1138,19 +1147,12 @@ static bool test_animation_backdrop_fast_path(struct fixture* fixture) {
   struct fx_animation_parameters parameters = {.progress = 1, .linear_progress = 1, .direction = 1, .transition_id = 1};
   wlr_scene_node_set_animation(&animated->node, FX_SLOT_WINDOWS_IN, identity, &parameters);
 
-  struct wlr_output_state state;
-  struct wlr_buffer* rendered = fixture_render_scene(fixture, scene_output, &state);
-  ok &= check(rendered != NULL, "clean animated blur scene renders");
-  if (rendered != NULL) {
-    uint8_t seam[4];
-    if (fixture_read_pixel(fixture, rendered, TEST_WIDTH / 2, 8, seam)) {
-      ok &= check(seam[0] > 20 && seam[1] > 20, "clean capture blurs parent scene background across seam");
-    } else {
-      ok = false;
-    }
-    wlr_buffer_unlock(rendered);
+  uint8_t seam[4];
+  if (render_scene_and_read(fixture, scene_output, "clean animated blur scene renders", TEST_WIDTH / 2, 8, seam)) {
+    ok &= check(seam[0] > 20 && seam[1] > 20, "clean capture blurs parent scene background across seam");
+  } else {
+    ok = false;
   }
-  wlr_output_state_finish(&state);
 
   struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_try_get(fixture->output);
   ok &= check(fbos != NULL, "offscreen buffers exist");
@@ -1162,18 +1164,12 @@ static bool test_animation_backdrop_fast_path(struct fixture* fixture) {
   struct wlr_scene_rect* sibling = wlr_scene_rect_create(animated, 6, 10, red);
   wlr_scene_node_set_position(&sibling->node, 3, 3);
   wlr_scene_node_lower_to_bottom(&sibling->node);
-  rendered = fixture_render_scene(fixture, scene_output, &state);
-  ok &= check(rendered != NULL, "dirty animated blur scene renders");
-  if (rendered != NULL) {
-    uint8_t over_sibling[4];
-    if (fixture_read_pixel(fixture, rendered, 5, 8, over_sibling)) {
-      ok &= check(over_sibling[2] > 100, "blur samples sibling rendered earlier inside the same capture");
-    } else {
-      ok = false;
-    }
-    wlr_buffer_unlock(rendered);
+  uint8_t over_sibling[4];
+  if (render_scene_and_read(fixture, scene_output, "dirty animated blur scene renders", 5, 8, over_sibling)) {
+    ok &= check(over_sibling[2] > 100, "blur samples sibling rendered earlier inside the same capture");
+  } else {
+    ok = false;
   }
-  wlr_output_state_finish(&state);
   if (fbos != NULL) {
     ok &= check(fbos->output.animation_backdrop != NULL, "dirty depth-1 capture composites animation_backdrop");
   }
@@ -1184,32 +1180,27 @@ static bool test_animation_backdrop_fast_path(struct fixture* fixture) {
   wlr_scene_node_set_position(&inner_blur->node, 4, 6);
   wlr_scene_blur_set_alpha(inner_blur, 1.0F);
   wlr_scene_node_set_animation(&nested->node, FX_SLOT_WINDOWS_OUT, identity, &parameters);
-  rendered = fixture_render_scene(fixture, scene_output, &state);
-  ok &= check(rendered != NULL, "nested animated blur scene renders");
-  if (rendered != NULL) {
-    uint8_t nested_px[4];
-    if (fixture_read_pixel(fixture, rendered, 5, 8, nested_px)) {
-      ok &= check(nested_px[2] > 100, "depth-2 capture blur composites enclosing capture sibling");
-    } else {
-      ok = false;
-    }
-    wlr_buffer_unlock(rendered);
+  uint8_t nested_px[4];
+  if (render_scene_and_read(fixture, scene_output, "nested animated blur scene renders", 5, 8, nested_px)) {
+    ok &= check(nested_px[2] > 100, "depth-2 capture blur composites enclosing capture sibling");
+  } else {
+    ok = false;
   }
-  wlr_output_state_finish(&state);
 
   // An offset group capture at depth 1 must composite animation_backdrop rather
   // than aliasing the unshifted output parent buffer.
-  const struct wlr_drm_format* fmt = get_render_format(fixture, DRM_FORMAT_ARGB8888);
-  struct wlr_swapchain* cap_swapchain =
-      fmt != NULL ? wlr_swapchain_create(fixture->allocator, TEST_WIDTH, TEST_HEIGHT, fmt) : NULL;
-  struct wlr_buffer* cap_buf = cap_swapchain != NULL ? wlr_swapchain_acquire(cap_swapchain) : NULL;
-  if (check(cap_buf != NULL, "acquire buffer for group-captured blur")) {
+  struct wlr_buffer* cap_buf = create_output_buffer(fixture, DRM_FORMAT_ARGB8888, TEST_WIDTH, TEST_HEIGHT);
+  const bool got_buf = check(cap_buf != NULL, "acquire buffer for group-captured blur");
+  ok &= got_buf;
+  if (got_buf) {
     struct wlr_render_pass* wlr_pass =
         wlr_renderer_begin_buffer_pass(fixture->renderer, cap_buf, &(struct wlr_buffer_pass_options){0});
     struct fx_gles_render_pass* fx_pass = wlr_pass != NULL ? fx_get_render_pass(wlr_pass) : NULL;
-    if (check(
-            fx_pass != NULL && fx_render_pass_init_offscreen_buffers(wlr_pass, fixture->output), "begin group blur pass"
-        )) {
+    const bool got_pass = check(
+        fx_pass != NULL && fx_render_pass_init_offscreen_buffers(wlr_pass, fixture->output), "begin group blur pass"
+    );
+    ok &= got_pass;
+    if (got_pass) {
       wlr_render_pass_add_rect(
           wlr_pass, &(struct wlr_render_rect_options){.box = {0, 0, TEST_WIDTH, TEST_HEIGHT}, .color = {0, 0, 0, 1}}
       );
@@ -1217,7 +1208,10 @@ static bool test_animation_backdrop_fast_path(struct fixture* fixture) {
           wlr_pass, &(struct wlr_render_rect_options){.box = {8, 0, TEST_WIDTH - 8, TEST_HEIGHT}, .color = {0, 1, 0, 1}}
       );
       const struct wlr_box capture_box = {.x = 6, .y = 2, .width = 10, .height = 10};
-      if (check(fx_render_pass_begin_capture(fx_pass, &capture_box), "begin offset group capture")) {
+      const bool began_capture =
+          check(fx_render_pass_begin_capture(fx_pass, &capture_box), "begin offset group capture");
+      ok &= began_capture;
+      if (began_capture) {
         const struct wlr_box local_box = {.x = 0, .y = 0, .width = 6, .height = 6};
         pixman_region32_t local_clip;
         pixman_region32_init_rect(&local_clip, 0, 0, 6, 6);
@@ -1253,10 +1247,7 @@ static bool test_animation_backdrop_fast_path(struct fixture* fixture) {
         ok = false;
       }
     }
-    wlr_buffer_unlock(cap_buf);
-  }
-  if (cap_swapchain != NULL) {
-    wlr_swapchain_destroy(cap_swapchain);
+    wlr_buffer_drop(cap_buf);
   }
 
   wlr_scene_node_destroy(&scene->tree.node);
@@ -3441,26 +3432,99 @@ static bool read_output_pixel(
   return ok;
 }
 
-static struct wlr_buffer* render_sized_scene(
-    struct fixture* fixture, struct wlr_scene_output* scene_output, int width, int height,
-    struct wlr_output_state* state
-) {
-  const struct wlr_drm_format* format = get_render_format(fixture, DRM_FORMAT_ARGB8888);
-  if (format == NULL) {
-    return NULL;
+struct sized_scene {
+  int size;
+  struct wlr_output* output;
+  struct wlr_scene* scene;
+  struct wlr_scene_output* scene_output;
+};
+
+static bool sized_scene_init(struct sized_scene* s, struct fixture* fixture, int size) {
+  *s = (struct sized_scene){.size = size};
+  s->output = wlr_headless_add_output(fixture->backend, size, size);
+  if (!check(
+          s->output != NULL && wlr_output_init_render(s->output, fixture->allocator, fixture->renderer),
+          "256x256 output"
+      )) {
+    return false;
   }
-  struct wlr_swapchain* swapchain = wlr_swapchain_create(fixture->allocator, width, height, format);
+  s->scene = wlr_scene_create();
+  s->scene_output = wlr_scene_output_create(s->scene, s->output);
+  return true;
+}
+
+static void sized_scene_finish(struct sized_scene* s) {
+  wlr_scene_node_destroy(&s->scene->tree.node);
+  wlr_output_destroy(s->output);
+}
+
+static struct wlr_buffer*
+sized_scene_render(struct sized_scene* s, struct fixture* fixture, struct wlr_output_state* state) {
+  struct wlr_swapchain* swapchain = create_swapchain_sized(fixture, s->size, s->size);
   if (swapchain == NULL) {
+    wlr_output_state_init(state);
     return NULL;
   }
-  wlr_output_state_init(state);
-  struct wlr_scene_output_state_options options = {.swapchain = swapchain};
-  struct wlr_buffer* rendered = NULL;
-  if (wlr_scene_output_build_state(scene_output, state, &options) && state->buffer != NULL) {
-    rendered = wlr_buffer_lock(state->buffer);
-  }
+  struct wlr_buffer* rendered = render_frame(s->scene_output, swapchain, state);
   wlr_swapchain_destroy(swapchain);
   return rendered;
+}
+
+struct shadow_reuse_pair {
+  struct wlr_output_state state;
+  struct wlr_output_state ref_state;
+  struct wlr_buffer* reused;
+  struct wlr_buffer* reference;
+  struct wlr_scene_rect* blocker;
+};
+
+static bool shadow_reuse_pair_render(
+    struct shadow_reuse_pair* pair, struct sized_scene* s, struct fixture* fixture, struct wlr_scene_tree* view,
+    struct wlr_scene_shadow* shadow, struct fx_effect_shader* fade, const float bg[4], int blocker_x,
+    struct capture_test_samples* samples
+) {
+  *pair = (struct shadow_reuse_pair){0};
+  const unsigned reuses_before = fx_renderer_shadow_caster_reuses_for_test(fixture->renderer);
+  pair->reused = sized_scene_render(s, fixture, &pair->state);
+  bool ok = check(pair->reused != NULL, "reused shadow scene renders");
+  if (samples != NULL) {
+    ok &= check(samples->count == 1, "output_sample fires once when shadow caster is reused");
+  }
+  ok &= check(
+      fx_renderer_shadow_caster_reuses_for_test(fixture->renderer) == reuses_before + 1,
+      "the eligible frame reuses the caster"
+  );
+
+  // Add an animated sibling between shadow and content so reuse is bypassed.
+  pair->blocker = wlr_scene_rect_create(view, 4, 4, bg);
+  wlr_scene_node_place_above(&pair->blocker->node, &shadow->node);
+  struct fx_animation_parameters fade_params = {
+      .progress = 1, .linear_progress = 1, .direction = 1, .transition_id = 2
+  };
+  wlr_scene_node_set_animation(&pair->blocker->node, FX_SLOT_WINDOWS_IN, fade, &fade_params);
+  wlr_scene_node_set_position(&pair->blocker->node, blocker_x, 8);
+
+  pair->reference = sized_scene_render(s, fixture, &pair->ref_state);
+  ok &= check(pair->reference != NULL, "reference non-reused shadow scene renders");
+  if (samples != NULL) {
+    ok &= check(samples->count == 2, "output_sample fires once in fallback frame");
+  }
+  ok &= check(
+      fx_renderer_shadow_caster_reuses_for_test(fixture->renderer) == reuses_before + 1,
+      "the bypassed frame renders the caster"
+  );
+  return ok;
+}
+
+static void shadow_reuse_pair_finish(struct shadow_reuse_pair* pair) {
+  if (pair->reused != NULL) {
+    wlr_buffer_unlock(pair->reused);
+  }
+  if (pair->reference != NULL) {
+    wlr_buffer_unlock(pair->reference);
+  }
+  wlr_output_state_finish(&pair->state);
+  wlr_output_state_finish(&pair->ref_state);
 }
 
 // Node animation captures size to the quantized drawn box rather than the full
@@ -3468,10 +3532,8 @@ static struct wlr_buffer* render_sized_scene(
 // the capture's output origin rather than (0, 0).
 static bool test_animation_box_capture(struct fixture* fixture) {
   const int out_size = 256;
-  struct wlr_output* output = wlr_headless_add_output(fixture->backend, out_size, out_size);
-  if (!check(
-          output != NULL && wlr_output_init_render(output, fixture->allocator, fixture->renderer), "256x256 output"
-      )) {
+  struct sized_scene s;
+  if (!sized_scene_init(&s, fixture, out_size)) {
     return false;
   }
   struct fx_effect_shader* identity = fx_effect_shader_create(
@@ -3485,21 +3547,19 @@ static bool test_animation_box_capture(struct fixture* fixture) {
   if (!ok) {
     fx_effect_shader_unref(identity);
     fx_effect_shader_unref(tint);
-    wlr_output_destroy(output);
+    sized_scene_finish(&s);
     return false;
   }
 
-  struct wlr_scene* scene = wlr_scene_create();
-  struct wlr_scene_output* scene_output = wlr_scene_output_create(scene, output);
-  wlr_scene_set_blur_data(scene, 1, 1, 0, 1, 1, 1);
+  wlr_scene_set_blur_data(s.scene, 1, 1, 0, 1, 1, 1);
 
   const float blue[4] = {0, 0, 1, 1}, green[4] = {0, 1, 0, 1}, red[4] = {1, 0, 0, 1};
-  wlr_scene_rect_create(&scene->tree, out_size / 2, out_size, blue);
-  struct wlr_scene_rect* right = wlr_scene_rect_create(&scene->tree, out_size / 2, out_size, green);
+  wlr_scene_rect_create(&s.scene->tree, out_size / 2, out_size, blue);
+  struct wlr_scene_rect* right = wlr_scene_rect_create(&s.scene->tree, out_size / 2, out_size, green);
   wlr_scene_node_set_position(&right->node, out_size / 2, 0);
 
   // Dual-slot offset rect at (16, 20) with expand = 4 -> drawn box 24x24 -> 128x128 capture (< 256).
-  struct wlr_scene_tree* dual = wlr_scene_tree_create(&scene->tree);
+  struct wlr_scene_tree* dual = wlr_scene_tree_create(&s.scene->tree);
   wlr_scene_node_set_position(&dual->node, 16, 20);
   wlr_scene_rect_create(dual, 16, 16, red);
   struct fx_animation_parameters drag_params = {
@@ -3510,14 +3570,14 @@ static bool test_animation_box_capture(struct fixture* fixture) {
   wlr_scene_node_set_animation(&dual->node, FX_SLOT_WINDOWS_IN, tint, &in_params);
 
   // Offset blur at depth 1 straddling the blue/green seam at x = 128.
-  struct wlr_scene_tree* blurred = wlr_scene_tree_create(&scene->tree);
+  struct wlr_scene_tree* blurred = wlr_scene_tree_create(&s.scene->tree);
   wlr_scene_node_set_position(&blurred->node, 120, 60);
   struct wlr_scene_blur* blur = wlr_scene_blur_create(blurred, 16, 16);
   wlr_scene_blur_set_alpha(blur, 1.0F);
   wlr_scene_node_set_animation(&blurred->node, FX_SLOT_WINDOWS_IN, identity, &in_params);
 
   // Box capture at (0, 0) smaller than the output must not take the full-output backdrop fast path.
-  struct wlr_scene_tree* opt_origin = wlr_scene_tree_create(&scene->tree);
+  struct wlr_scene_tree* opt_origin = wlr_scene_tree_create(&s.scene->tree);
   struct wlr_scene_optimized_blur* origin_opt_blur = wlr_scene_optimized_blur_create(opt_origin, 96, 16);
   wlr_scene_optimized_blur_mark_dirty(origin_opt_blur);
   struct wlr_scene_blur* origin_blur = wlr_scene_blur_create(opt_origin, 96, 16);
@@ -3527,7 +3587,7 @@ static bool test_animation_box_capture(struct fixture* fixture) {
   wlr_scene_node_set_animation(&opt_origin->node, FX_SLOT_WINDOWS_IN, identity, &in_params);
 
   struct wlr_output_state state;
-  struct wlr_buffer* rendered = render_sized_scene(fixture, scene_output, out_size, out_size, &state);
+  struct wlr_buffer* rendered = sized_scene_render(&s, fixture, &state);
   ok &= check(rendered != NULL, "box capture scene renders");
   if (rendered != NULL) {
     uint8_t px[4];
@@ -3550,7 +3610,7 @@ static bool test_animation_box_capture(struct fixture* fixture) {
   }
   wlr_output_state_finish(&state);
 
-  struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_try_get(output);
+  struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_try_get(s.output);
   ok &= check(fbos != NULL, "offscreen buffers exist on 256x256 output");
   if (fbos != NULL && fbos->output.animation_buffers[0] != NULL) {
     ok &= check(
@@ -3562,10 +3622,9 @@ static bool test_animation_box_capture(struct fixture* fixture) {
     ok = false;
   }
 
-  wlr_scene_node_destroy(&scene->tree.node);
   fx_effect_shader_unref(identity);
   fx_effect_shader_unref(tint);
-  wlr_output_destroy(output);
+  sized_scene_finish(&s);
   return ok;
 }
 
@@ -3776,10 +3835,8 @@ static bool test_animation_box_capture_blur_non_thrash(struct fixture* fixture) 
 // intervening animations accurate.
 static bool test_animation_shadow_reuse(struct fixture* fixture) {
   const int out_size = 256;
-  struct wlr_output* output = wlr_headless_add_output(fixture->backend, out_size, out_size);
-  if (!check(
-          output != NULL && wlr_output_init_render(output, fixture->allocator, fixture->renderer), "256x256 output"
-      )) {
+  struct sized_scene s;
+  if (!sized_scene_init(&s, fixture, out_size)) {
     return false;
   }
   struct fx_effect_shader* drag = fx_effect_shader_create(
@@ -3794,16 +3851,14 @@ static bool test_animation_shadow_reuse(struct fixture* fixture) {
   if (!ok) {
     fx_effect_shader_unref(drag);
     fx_effect_shader_unref(fade);
-    wlr_output_destroy(output);
+    sized_scene_finish(&s);
     return false;
   }
 
-  struct wlr_scene* scene = wlr_scene_create();
-  struct wlr_scene_output* scene_output = wlr_scene_output_create(scene, output);
   const float bg[4] = {0.2F, 0.2F, 0.2F, 1.0F};
-  wlr_scene_rect_create(&scene->tree, out_size, out_size, bg);
+  wlr_scene_rect_create(&s.scene->tree, out_size, out_size, bg);
 
-  struct wlr_scene_tree* view = wlr_scene_tree_create(&scene->tree);
+  struct wlr_scene_tree* view = wlr_scene_tree_create(&s.scene->tree);
   wlr_scene_node_set_position(&view->node, 64, 64);
   const float shadow_color[4] = {0.0F, 1.0F, 0.0F, 1.0F};
   struct wlr_scene_shadow* shadow = wlr_scene_shadow_create(view, 48, 48, 0, 16.0F, shadow_color);
@@ -3826,17 +3881,10 @@ static bool test_animation_shadow_reuse(struct fixture* fixture) {
 
   // Render once with reuse eligible, then compare against a frame where an
   // intervening animated node prevents reuse so both paths produce identical pixels.
-  const unsigned reuses_before = fx_renderer_shadow_caster_reuses_for_test(fixture->renderer);
-  struct wlr_output_state state;
-  struct wlr_buffer* reused = render_sized_scene(fixture, scene_output, out_size, out_size, &state);
-  ok &= check(reused != NULL, "reused shadow scene renders");
-  ok &= check(samples.count == 1, "output_sample fires once when shadow caster is reused");
-  ok &= check(
-      fx_renderer_shadow_caster_reuses_for_test(fixture->renderer) == reuses_before + 1,
-      "the eligible frame reuses the caster"
-  );
+  struct shadow_reuse_pair pair;
+  ok &= shadow_reuse_pair_render(&pair, &s, fixture, view, shadow, fade, bg, 150, &samples);
 
-  struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_try_get(output);
+  struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_try_get(s.output);
   ok &= check(
       fbos != NULL
           && fbos->output.animation_buffers[0] != NULL
@@ -3849,33 +3897,16 @@ static bool test_animation_shadow_reuse(struct fixture* fixture) {
       "shadow caster and blur use distinct box-sized slots without resizing animation_buffers[1]"
   );
 
-  // Add an animated sibling between shadow and content so reuse is bypassed.
-  struct wlr_scene_rect* blocker = wlr_scene_rect_create(view, 4, 4, bg);
-  wlr_scene_node_place_above(&blocker->node, &shadow->node);
-  struct fx_animation_parameters fade_params = {
-      .progress = 1, .linear_progress = 1, .direction = 1, .transition_id = 2
-  };
-  wlr_scene_node_set_animation(&blocker->node, FX_SLOT_WINDOWS_IN, fade, &fade_params);
-  wlr_scene_node_set_position(&blocker->node, 150, 8);
-
-  struct wlr_output_state ref_state;
-  struct wlr_buffer* reference = render_sized_scene(fixture, scene_output, out_size, out_size, &ref_state);
-  ok &= check(reference != NULL, "reference non-reused shadow scene renders");
-  ok &= check(samples.count == 2, "output_sample fires once in fallback frame");
-  ok &= check(
-      fx_renderer_shadow_caster_reuses_for_test(fixture->renderer) == reuses_before + 1,
-      "the bypassed frame renders the caster"
-  );
-
   uint8_t ref_blur_base[4] = {0};
-  if (reused != NULL && reference != NULL) {
-    ok &=
-        check(read_output_pixel(fixture, reference, out_size, out_size, 82, 80, ref_blur_base), "read baseline pixel");
+  if (pair.reused != NULL && pair.reference != NULL) {
+    ok &= check(
+        read_output_pixel(fixture, pair.reference, out_size, out_size, 82, 80, ref_blur_base), "read baseline pixel"
+    );
     const int pts[][2] = {{60, 80}, {72, 80}, {80, 80}, {100, 80}};
     for (unsigned p = 0; p < sizeof(pts) / sizeof(pts[0]); p++) {
       uint8_t a[4], b[4];
-      if (read_output_pixel(fixture, reused, out_size, out_size, pts[p][0], pts[p][1], a)
-          && read_output_pixel(fixture, reference, out_size, out_size, pts[p][0], pts[p][1], b)) {
+      if (read_output_pixel(fixture, pair.reused, out_size, out_size, pts[p][0], pts[p][1], a)
+          && read_output_pixel(fixture, pair.reference, out_size, out_size, pts[p][0], pts[p][1], b)) {
         ok &= check(
             abs((int)a[0] - (int)b[0]) <= 1 && abs((int)a[1] - (int)b[1]) <= 1 && abs((int)a[2] - (int)b[2]) <= 1,
             "reused shadow and window match non-reused reference pixels"
@@ -3885,29 +3916,22 @@ static bool test_animation_shadow_reuse(struct fixture* fixture) {
       }
     }
   }
-  if (reused != NULL) {
-    wlr_buffer_unlock(reused);
-  }
-  if (reference != NULL) {
-    wlr_buffer_unlock(reference);
-  }
-  wlr_output_state_finish(&state);
-  wlr_output_state_finish(&ref_state);
+  shadow_reuse_pair_finish(&pair);
 
   // Remove the intervening blocker and add an inner WLR_SCENE_NODE_BLUR over a
   // bright backdrop stripe: reuse must be bypassed so the backdrop blur still renders.
-  wlr_scene_node_destroy(&blocker->node);
+  wlr_scene_node_destroy(&pair.blocker->node);
   const float stripe_color[4] = {0.0F, 0.0F, 1.0F, 1.0F};
-  struct wlr_scene_rect* stripe = wlr_scene_rect_create(&scene->tree, 16, 32, stripe_color);
+  struct wlr_scene_rect* stripe = wlr_scene_rect_create(&s.scene->tree, 16, 32, stripe_color);
   wlr_scene_node_set_position(&stripe->node, 64, 64);
   wlr_scene_node_place_below(&stripe->node, &view->node);
 
   struct wlr_scene_blur* inner_blur = wlr_scene_blur_create(content, 32, 32);
   wlr_scene_node_lower_to_bottom(&inner_blur->node);
-  wlr_scene_set_blur_data(scene, 3, 8, 0.0F, 1.0F, 1.0F, 1.0F);
+  wlr_scene_set_blur_data(s.scene, 3, 8, 0.0F, 1.0F, 1.0F, 1.0F);
 
   struct wlr_output_state blur_state;
-  struct wlr_buffer* blur_frame = render_sized_scene(fixture, scene_output, out_size, out_size, &blur_state);
+  struct wlr_buffer* blur_frame = sized_scene_render(&s, fixture, &blur_state);
   ok &= check(blur_frame != NULL, "blur-excluding shadow scene renders");
   if (blur_frame != NULL) {
     uint8_t bled[4];
@@ -3940,8 +3964,7 @@ static bool test_animation_shadow_reuse(struct fixture* fixture) {
   wlr_scene_node_place_above(&shadow_b->node, &shadow->node);
 
   struct wlr_output_state nested_shadow_state;
-  struct wlr_buffer* nested_shadow_frame =
-      render_sized_scene(fixture, scene_output, out_size, out_size, &nested_shadow_state);
+  struct wlr_buffer* nested_shadow_frame = sized_scene_render(&s, fixture, &nested_shadow_state);
   ok &= check(nested_shadow_frame != NULL, "intervening shadow scene renders");
   if (nested_shadow_frame != NULL) {
     uint8_t px[4];
@@ -3955,10 +3978,9 @@ static bool test_animation_shadow_reuse(struct fixture* fixture) {
   wlr_output_state_finish(&nested_shadow_state);
 
   wl_list_remove(&samples.listener.link);
-  wlr_scene_node_destroy(&scene->tree.node);
   fx_effect_shader_unref(drag);
   fx_effect_shader_unref(fade);
-  wlr_output_destroy(output);
+  sized_scene_finish(&s);
   return ok;
 }
 
@@ -3967,10 +3989,8 @@ static bool test_animation_shadow_reuse(struct fixture* fixture) {
 // screen, whether it renders them or captures again.
 static bool test_animation_shadow_reuse_offscreen(struct fixture* fixture) {
   const int out_size = 256;
-  struct wlr_output* output = wlr_headless_add_output(fixture->backend, out_size, out_size);
-  if (!check(
-          output != NULL && wlr_output_init_render(output, fixture->allocator, fixture->renderer), "256x256 output"
-      )) {
+  struct sized_scene s;
+  if (!sized_scene_init(&s, fixture, out_size)) {
     return false;
   }
   struct fx_effect_shader* drag = fx_effect_shader_create(
@@ -3985,17 +4005,15 @@ static bool test_animation_shadow_reuse_offscreen(struct fixture* fixture) {
   if (!ok) {
     fx_effect_shader_unref(drag);
     fx_effect_shader_unref(fade);
-    wlr_output_destroy(output);
+    sized_scene_finish(&s);
     return false;
   }
 
-  struct wlr_scene* scene = wlr_scene_create();
-  struct wlr_scene_output* scene_output = wlr_scene_output_create(scene, output);
   const float bg[4] = {0.2F, 0.2F, 0.2F, 1.0F};
-  wlr_scene_rect_create(&scene->tree, out_size, out_size, bg);
+  wlr_scene_rect_create(&s.scene->tree, out_size, out_size, bg);
 
   // The view starts 8 px off the left edge, so the first 8 px of content are off output.
-  struct wlr_scene_tree* view = wlr_scene_tree_create(&scene->tree);
+  struct wlr_scene_tree* view = wlr_scene_tree_create(&s.scene->tree);
   wlr_scene_node_set_position(&view->node, -8, 96);
   const float shadow_color[4] = {0.0F, 1.0F, 0.0F, 1.0F};
   struct wlr_scene_shadow* shadow = wlr_scene_shadow_create(view, 48, 48, 0, 16.0F, shadow_color);
@@ -4016,71 +4034,47 @@ static bool test_animation_shadow_reuse_offscreen(struct fixture* fixture) {
   };
   wlr_scene_node_set_animation(&content->node, FX_SLOT_DRAG, drag, &drag_params);
 
-  struct wlr_output_state state;
-  const unsigned reuses_before = fx_renderer_shadow_caster_reuses_for_test(fixture->renderer);
-  struct wlr_buffer* reused = render_sized_scene(fixture, scene_output, out_size, out_size, &state);
-  ok &= check(reused != NULL, "offscreen shadow scene renders");
-  ok &= check(
-      fx_renderer_shadow_caster_reuses_for_test(fixture->renderer) == reuses_before + 1,
-      "the offscreen frame reuses the caster"
-  );
+  struct shadow_reuse_pair pair;
+  ok &= shadow_reuse_pair_render(&pair, &s, fixture, view, shadow, fade, bg, 200, NULL);
 
-  // An intervening animated sibling refuses reuse, making that frame the reference.
-  struct wlr_scene_rect* blocker = wlr_scene_rect_create(view, 4, 4, bg);
-  wlr_scene_node_place_above(&blocker->node, &shadow->node);
-  wlr_scene_node_set_position(&blocker->node, 200, 8);
-  struct fx_animation_parameters fade_params = {
-      .progress = 1, .linear_progress = 1, .direction = 1, .transition_id = 2
-  };
-  wlr_scene_node_set_animation(&blocker->node, FX_SLOT_WINDOWS_IN, fade, &fade_params);
-
-  struct wlr_output_state ref_state;
-  struct wlr_buffer* reference = render_sized_scene(fixture, scene_output, out_size, out_size, &ref_state);
-  ok &= check(reference != NULL, "offscreen reference shadow scene renders");
-  ok &= check(
-      fx_renderer_shadow_caster_reuses_for_test(fixture->renderer) == reuses_before + 1,
-      "the blocked offscreen frame renders the caster"
-  );
-
-  if (reused != NULL && reference != NULL) {
-    // Only the drag capture nested inside the caster can supply the off-output
-    // third of the window the deformation bends back on screen: a caster
-    // clamped at x = 0 would repeat the green edge instead.
-    uint8_t bent[4];
-    if (read_output_pixel(fixture, reused, out_size, out_size, 1, 100, bent)) {
+  if (pair.reused != NULL && pair.reference != NULL) {
+    const size_t stride = (size_t)out_size * 4;
+    uint8_t* reused_px = malloc(stride * (size_t)out_size);
+    uint8_t* ref_px = malloc(stride * (size_t)out_size);
+    if (check(
+            reused_px != NULL
+                && ref_px != NULL
+                && read_buffer(fixture, pair.reused, DRM_FORMAT_ARGB8888, (uint32_t)stride, reused_px)
+                && read_buffer(fixture, pair.reference, DRM_FORMAT_ARGB8888, (uint32_t)stride, ref_px),
+            "offscreen pixel readback"
+        )) {
+      // Only the drag capture nested inside the caster can supply the off-output
+      // third of the window the deformation bends back on screen: a caster
+      // clamped at x = 0 would repeat the green edge instead.
+      const uint8_t* bent = &reused_px[(100 * (size_t)out_size + 1) * 4];
       ok &= check(bent[0] > 200 && bent[1] < 60, "reused caster bends the off-output third back on screen");
+      int diffs = 0;
+      for (int y = 88; y < 136; y++) {
+        for (int x = 0; x < 64; x++) {
+          const uint8_t* a = &reused_px[((size_t)y * (size_t)out_size + (size_t)x) * 4];
+          const uint8_t* b = &ref_px[((size_t)y * (size_t)out_size + (size_t)x) * 4];
+          if (abs((int)a[0] - (int)b[0]) > 1 || abs((int)a[1] - (int)b[1]) > 1 || abs((int)a[2] - (int)b[2]) > 1) {
+            diffs++;
+          }
+        }
+      }
+      ok &= check(diffs == 0, "reused caster matches the offscreen capture across the deformed edge");
     } else {
       ok = false;
     }
-    int diffs = 0;
-    for (int y = 88; y < 136; y++) {
-      for (int x = 0; x < 64; x++) {
-        uint8_t a[4], b[4];
-        if (!read_output_pixel(fixture, reused, out_size, out_size, x, y, a)
-            || !read_output_pixel(fixture, reference, out_size, out_size, x, y, b)) {
-          ok = false;
-          continue;
-        }
-        if (abs((int)a[0] - (int)b[0]) > 1 || abs((int)a[1] - (int)b[1]) > 1 || abs((int)a[2] - (int)b[2]) > 1) {
-          diffs++;
-        }
-      }
-    }
-    ok &= check(diffs == 0, "reused caster matches the offscreen capture across the deformed edge");
+    free(reused_px);
+    free(ref_px);
   }
-  if (reused != NULL) {
-    wlr_buffer_unlock(reused);
-  }
-  if (reference != NULL) {
-    wlr_buffer_unlock(reference);
-  }
-  wlr_output_state_finish(&state);
-  wlr_output_state_finish(&ref_state);
+  shadow_reuse_pair_finish(&pair);
 
-  wlr_scene_node_destroy(&scene->tree.node);
   fx_effect_shader_unref(drag);
   fx_effect_shader_unref(fade);
-  wlr_output_destroy(output);
+  sized_scene_finish(&s);
   return ok;
 }
 
