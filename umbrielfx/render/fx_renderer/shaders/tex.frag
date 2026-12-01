@@ -73,23 +73,15 @@ uniform float discard_transparent;
 // an interior crop, including its integer edges. Clamp to the retained texel
 // centers so the client's transparent CSD margin cannot bleed into the content.
 uniform vec4 sample_bounds;
-#define SAMPLE_UV clamp(v_texcoord, sample_bounds.xy, sample_bounds.zw)
 #define SAMPLE_AT(uv) clamp((uv), sample_bounds.xy, sample_bounds.zw)
 #else
-#define SAMPLE_UV v_texcoord
 #define SAMPLE_AT(uv) (uv)
 #endif
 
 #if DOWNSAMPLE
-// Area (box) average for a minified source. Along each axis independently, up
-// to 4:1 every texel the fragment's footprint touches is fetched at its center
-// and weighted by the area it covers (box_ratio texels per pixel, at least
-// one). Above 4:1 on an axis, `taps` bilinear samples at ratio/taps texel steps
-// tile that axis instead, which bounds the cost of thumbnails.
+// Source footprint in texels, limited to four texels wide on either axis.
 uniform vec2 box_ratio;
 uniform vec2 box_texture_size;
-uniform vec2 taps;
-uniform vec2 tap_step;
 // The curve a passthrough pass's content is in (0 when the pass converts). A passthrough draw converts nothing, so
 // `source_tf` says the pass is passthrough and `box_tf` says whether its content is encoded or already linear.
 uniform int box_tf;
@@ -171,14 +163,12 @@ vec3 hdr_to_sdr(vec3 color) {
   return color * (mapped_peak / peak);
 }
 
-// Premultiplied source color to premultiplied linear light, before any
-// luminance, primaries or target encoding is applied.
-vec4 decode_color(vec4 color) {
-  float color_alpha = color.a;
-  vec3 rgb = color_alpha == 0.0 ? vec3(0.0) : color.rgb / color_alpha;
+vec3 straight_rgb(vec4 color) { return color.a == 0.0 ? vec3(0.0) : color.rgb / color.a; }
+
+vec3 decode_rgb(vec3 rgb, int tf) {
   // Extended-linear negative channels carry colors outside the source gamut.
   // Preserve them through the primary conversion and linear blend buffer.
-  if (source_tf != TRANSFER_FUNCTION_EXT_LINEAR) {
+  if (tf != TRANSFER_FUNCTION_EXT_LINEAR) {
     rgb = max(rgb, vec3(0.0));
   }
 
@@ -187,26 +177,22 @@ vec4 decode_color(vec4 color) {
     rgb = sample_icc_lut(source_lut, source_lut_dim, rgb) * 3.0 - 1.0;
   } else if (source_tf == TRANSFER_FUNCTION_LUT) {
     rgb = vec3(sample_source_lut(rgb.r, 0.0), sample_source_lut(rgb.g, 1.0), sample_source_lut(rgb.b, 2.0));
-  } else if (source_tf == TRANSFER_FUNCTION_SRGB) {
+  } else if (tf == TRANSFER_FUNCTION_SRGB) {
     rgb = srgb_color_to_linear(rgb);
-  } else if (source_tf == TRANSFER_FUNCTION_ST2084_PQ) {
+  } else if (tf == TRANSFER_FUNCTION_ST2084_PQ) {
     rgb = pq_color_to_linear(rgb);
-  } else if (source_tf == TRANSFER_FUNCTION_GAMMA22) {
+  } else if (tf == TRANSFER_FUNCTION_GAMMA22) {
     rgb = pow(rgb, vec3(2.2));
-  } else if (source_tf == TRANSFER_FUNCTION_POWER) {
+  } else if (tf == TRANSFER_FUNCTION_POWER) {
     rgb = pow(rgb, vec3(source_tf_power));
-  } else if (source_tf == TRANSFER_FUNCTION_BT1886) {
+  } else if (tf == TRANSFER_FUNCTION_BT1886) {
     rgb = bt1886_color_to_linear(rgb);
   }
 
-  return vec4(rgb * color_alpha, color_alpha);
+  return rgb;
 }
 
-// Premultiplied linear light from decode_color() to the pass's target.
-vec4 encode_color(vec4 color) {
-  float color_alpha = color.a;
-  vec3 rgb = color_alpha == 0.0 ? vec3(0.0) : color.rgb / color_alpha;
-
+vec3 encode_rgb(vec3 rgb) {
   rgb *= lum_multiplier;
   rgb = primaries_matrix * rgb;
   if (map_hdr_to_sdr) {
@@ -218,102 +204,52 @@ vec4 encode_color(vec4 color) {
     rgb = linear_color_to_gamma22(rgb);
   }
 
-  return vec4(rgb * color_alpha, color_alpha);
-}
-
-vec4 convert_color(vec4 color) {
-  if (source_tf == TRANSFER_FUNCTION_PASSTHROUGH) {
-    return color;
-  }
-  return encode_color(decode_color(color));
+  return rgb;
 }
 
 #if DOWNSAMPLE
-// The box averages in linear light, so a passthrough draw still needs a curve: its content is already in the pass's
-// own target space, which `box_tf` names. That space is only ever an SDR swapchain, which the compositor writes
-// sRGB-encoded, or extended linear, which is already linear and needs no curve (treating it as encoded
-// over-brightens every mixed pixel). The output's gamma 2.2 SDR transfer is not the swapchain curve, so it never
-// reaches a passthrough draw.
-vec4 passthrough_to_linear(vec4 color) {
-  float color_alpha = color.a;
-  vec3 rgb = color_alpha == 0.0 ? vec3(0.0) : color.rgb / color_alpha;
-  if (box_tf == TRANSFER_FUNCTION_SRGB) {
-    rgb = srgb_color_to_linear(max(rgb, vec3(0.0)));
-  }
-  return vec4(rgb * color_alpha, color_alpha);
-}
-
-vec4 linear_to_passthrough(vec4 color) {
-  float color_alpha = color.a;
-  vec3 rgb = color_alpha == 0.0 ? vec3(0.0) : color.rgb / color_alpha;
-  if (box_tf == TRANSFER_FUNCTION_SRGB) {
-    rgb = linear_color_to_srgb(max(rgb, vec3(0.0)));
-  }
-  return vec4(rgb * color_alpha, color_alpha);
-}
-
 vec4 sample_linear(vec2 uv) {
   vec4 color = sample_texel(uv);
-  if (source_tf == TRANSFER_FUNCTION_PASSTHROUGH) {
-    return passthrough_to_linear(color);
-  }
-  return decode_color(color);
+  int tf = source_tf == TRANSFER_FUNCTION_PASSTHROUGH ? box_tf : source_tf;
+  return vec4(decode_rgb(straight_rgb(color), tf) * color.a, color.a);
 }
 
 vec4 encode_linear(vec4 color) {
-  if (source_tf == TRANSFER_FUNCTION_PASSTHROUGH) {
-    return linear_to_passthrough(color);
+  vec3 rgb = straight_rgb(color);
+  if (source_tf != TRANSFER_FUNCTION_PASSTHROUGH) {
+    rgb = encode_rgb(rgb);
+  } else if (box_tf == TRANSFER_FUNCTION_SRGB) {
+    rgb = linear_color_to_srgb(max(rgb, vec3(0.0)));
   }
-  return encode_color(color);
-}
-#endif
-
-#if DOWNSAMPLE
-// One axis of a footprint: up to 4:1 every texel center the axis touches, with
-// the weight of the area it covers; above that `taps` bilinear samples at
-// ratio/taps texel steps. `box_ratio` texels per pixel, at least one.
-void box_axis_sample(
-    int index, float ratio, float taps, float coord, float size, float step, out float uv, out float weight
-) {
-  if (ratio <= 4.0) {
-    float lo = coord * size - 0.5 * ratio;
-    float texel = floor(lo) + float(index);
-    weight = min(lo + ratio, texel + 1.0) - max(lo, texel);
-    uv = (texel + 0.5) / size;
-  } else {
-    weight = float(index) < taps ? 1.0 / taps : 0.0;
-    uv = coord + (float(index) + 0.5 - taps * 0.5) * step;
-  }
+  return vec4(rgb * color.a, color.a);
 }
 
-// Exact area average on every axis within 4:1: each texel is fetched at its
-// center, where the bilinear filter returns it unmixed, and decoded before it
-// is weighted, so encoded values are never blended and the result conserves
-// coverage at every ratio and phase. Above 4:1 on an axis the tap grid tiles
-// that axis instead, which bounds the cost of thumbnails. The axes dispatch
-// independently, so an anisotropic draw stays exact on the axis it can.
+// A four-texel footprint can straddle five texels when its edge is fractional.
+void box_axis_sample(int index, float ratio, float coord, float size, out float uv, out float weight) {
+  float lo = coord * size - 0.5 * ratio;
+  float texel = floor(lo) + float(index);
+  weight = min(lo + ratio, texel + 1.0) - max(lo, texel);
+  uv = (texel + 0.5) / size;
+}
+
 vec4 sample_box() {
   vec4 acc = vec4(0.0);
   for (int y = 0; y < 5; y++) {
     float uv_y, weight_y;
-    box_axis_sample(y, box_ratio.y, taps.y, v_texcoord.y, box_texture_size.y, tap_step.y, uv_y, weight_y);
+    box_axis_sample(y, box_ratio.y, v_texcoord.y, box_texture_size.y, uv_y, weight_y);
     if (weight_y <= 0.0) {
       continue;
     }
     for (int x = 0; x < 5; x++) {
       float uv_x, weight_x;
-      box_axis_sample(x, box_ratio.x, taps.x, v_texcoord.x, box_texture_size.x, tap_step.x, uv_x, weight_x);
+      box_axis_sample(x, box_ratio.x, v_texcoord.x, box_texture_size.x, uv_x, weight_x);
       if (weight_x <= 0.0) {
         continue;
       }
       acc += (weight_x * weight_y) * sample_linear(vec2(uv_x, uv_y));
     }
   }
-  // A texel-path axis normalizes by the whole covered area, a tap-path axis by
-  // its unit sample weights.
-  float norm_x = box_ratio.x <= 4.0 ? box_ratio.x : 1.0;
-  float norm_y = box_ratio.y <= 4.0 ? box_ratio.y : 1.0;
-  return encode_linear(acc / (norm_x * norm_y));
+  return encode_linear(acc / (box_ratio.x * box_ratio.y));
 }
 #endif
 
@@ -324,7 +260,12 @@ vec4 sample_converted() {
 #if DOWNSAMPLE
   return sample_box();
 #else
-  return convert_color(sample_texel(SAMPLE_UV));
+  vec4 color = sample_texel(v_texcoord);
+  if (source_tf == TRANSFER_FUNCTION_PASSTHROUGH) {
+    return color;
+  }
+  vec3 rgb = encode_rgb(decode_rgb(straight_rgb(color), source_tf));
+  return vec4(rgb * color.a, color.a);
 #endif
 }
 

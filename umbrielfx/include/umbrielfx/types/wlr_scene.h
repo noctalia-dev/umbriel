@@ -123,19 +123,6 @@ enum wlr_scene_direct_scanout_status {
 };
 
 /**
- * How a scene samples a source that shrinks into its destination (a client
- * rendering above the output scale, a scaled-down window, a thumbnail).
- */
-enum wlr_scene_downsample_mode {
-  /** Single-tap linear fetch (default). */
-  WLR_SCENE_DOWNSAMPLE_BILINEAR,
-  /** Area (box) average over the source's whole texel footprint. */
-  WLR_SCENE_DOWNSAMPLE_BOX,
-  /** Single-tap nearest fetch. */
-  WLR_SCENE_DOWNSAMPLE_NEAREST,
-};
-
-/**
  * A sub-tree in the scene-graph.
  *
  * Do not add members here. struct wlr_scene embeds this struct by value, so its
@@ -150,6 +137,11 @@ struct wlr_scene_tree {
   struct wlr_scene_node node;
 
   struct wl_list children; // wlr_scene_node.link
+};
+
+struct wlr_scene_surface_scale {
+  double hint;
+  bool supersampled; // Explicit render scale above the logical output scale.
 };
 
 /** The root scene-graph node. */
@@ -192,10 +184,6 @@ struct wlr_scene {
     // on a given output (its render scale, which may depend on the surface).
     double (*preferred_scale_provider)(struct wlr_output* output, struct wlr_surface* surface, void* data);
     void* preferred_scale_provider_data;
-
-    // How minified scene buffers sample their source; see
-    // wlr_scene_set_downsample_mode. Zero is WLR_SCENE_DOWNSAMPLE_BILINEAR.
-    enum wlr_scene_downsample_mode downsample_mode;
   } WLR_PRIVATE;
 };
 
@@ -662,12 +650,13 @@ void wlr_scene_set_color_manager_v1(struct wlr_scene* scene, struct wlr_color_ma
 /**
  * Overrides the preferred client scale derived when a surface's outputs
  * change. `get` answers with the scale clients should render at for the given
- * output; answers of 0 or below exclude that output from the derivation. A
+ * output; non-positive hints exclude that output from the derivation. A
  * scene without a provider is a render-only mirror: it keeps output membership
  * for frame pacing but publishes no scale hints to its surfaces' clients.
  */
 void wlr_scene_set_preferred_scale_provider(
-    struct wlr_scene* scene, double (*get)(struct wlr_output* output, struct wlr_surface* surface, void* data),
+    struct wlr_scene* scene,
+    struct wlr_scene_surface_scale (*get)(struct wlr_output* output, struct wlr_surface* surface, void* data),
     void* data
 );
 

@@ -2342,7 +2342,7 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
                 .transform = transform,
                 .clip = &render_region, // Render with the smaller region, clipping CSD
                 .alpha = &scene_buffer->opacity,
-                .filter_mode = filter_mode,
+                .filter_mode = scene_buffer->filter_mode,
                 .blend_mode = !data->output->scene->calculate_visibility || !pixman_region32_empty(&opaque)
                     ? WLR_RENDER_BLEND_MODE_PREMULTIPLIED
                     : WLR_RENDER_BLEND_MODE_NONE,
@@ -2504,24 +2504,12 @@ void wlr_scene_set_color_manager_v1(struct wlr_scene* scene, struct wlr_color_ma
 }
 
 void wlr_scene_set_preferred_scale_provider(
-    struct wlr_scene* scene, double (*get)(struct wlr_output* output, struct wlr_surface* surface, void* data),
+    struct wlr_scene* scene,
+    struct wlr_scene_surface_scale (*get)(struct wlr_output* output, struct wlr_surface* surface, void* data),
     void* data
 ) {
   scene->preferred_scale_provider = get;
   scene->preferred_scale_provider_data = data;
-}
-
-void wlr_scene_set_downsample_mode(struct wlr_scene* scene, enum wlr_scene_downsample_mode mode) {
-  if (scene->downsample_mode == mode) {
-    return;
-  }
-  scene->downsample_mode = mode;
-
-  // The choice changes how every output of this scene builds its next frame,
-  // and a mirror's last frame is not otherwise invalidated: a window-capture
-  // source renders only when its scene output has damage.
-  struct wlr_scene_output* scene_output;
-  wl_list_for_each(scene_output, &scene->outputs, link) { scene_output_damage_whole(scene_output); }
 }
 
 static void scene_output_handle_destroy(struct wlr_addon* addon) {

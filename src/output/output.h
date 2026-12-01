@@ -28,6 +28,7 @@ struct wlr_buffer;
 struct wlr_output_layout_output;
 struct wlr_scene_rect;
 struct wlr_scene_output;
+struct wlr_scene_surface_scale;
 struct wlr_scene_optimized_blur;
 struct wlr_scene_tree;
 struct wlr_surface;
@@ -172,7 +173,7 @@ namespace umbriel {
     // with the neutral 1.0 floor applied while render_scale is unset. Layer
     // surfaces follow the output unless a `supersample` layer rule opts them
     // out; other surfaces outside a window always follow it.
-    double surfaceRenderScale(wlr_surface* surface) const;
+    wlr_scene_surface_scale surfaceRenderScale(wlr_surface* surface) const;
     bool configuredTearingAllowed() const;
     // Whether a workspace step wraps around the ends of this output's inventory.
     bool configuredCyclicWorkspaces() const;

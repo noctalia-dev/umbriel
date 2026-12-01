@@ -1057,15 +1057,6 @@ namespace umbriel {
 
       int totalBorderWidth() const { return borderWidth + outerBorderWidth; }
       bool operator==(const Appearance&) const = default;
-
-      // Whether a change to the decoration itself separates these two: the
-      // sampling method is a scene policy, refreshed by a frame, and must not
-      // read as a chrome rebuild that dismisses the overview.
-      bool chromeEquals(const Appearance& other) const {
-        Appearance lhs = *this;
-        lhs.downsample = other.downsample;
-        return lhs == other;
-      }
     } appearance;
 
     struct Animation {
