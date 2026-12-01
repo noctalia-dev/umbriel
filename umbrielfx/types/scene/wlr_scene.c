@@ -6252,10 +6252,23 @@ capture_list_iterator(struct wlr_scene_node* node, int lx, int ly, const pixman_
   return false;
 }
 
+static bool node_in_drag_animation(struct wlr_scene_node* node) {
+  for (; node != NULL; node = node->parent != NULL ? &node->parent->node : NULL) {
+    const struct scene_animation* animation = scene_animation_get(node);
+    if (animation != NULL && animation->shaders[FX_SLOT_DRAG] != NULL) {
+      return true;
+    }
+  }
+  return false;
+}
+
 struct scene_blur_usage {
   bool has_consumer;
+  bool has_live_consumer;
   bool has_optimized_consumer;
   bool has_partial_optimized;
+  bool has_optimized_marker;
+  bool has_dirty_optimized_marker;
 };
 
 static struct scene_blur_usage
@@ -6265,14 +6278,25 @@ scene_entries_classify_blur(struct wlr_scene* scene, const struct render_list_en
     return usage;
   }
   for (int i = 0; i < count; ++i) {
-    if (entries[i].node->type != WLR_SCENE_NODE_BLUR) {
+    struct wlr_scene_node* node = entries[i].node;
+    if (node->type == WLR_SCENE_NODE_OPTIMIZED_BLUR) {
+      usage.has_optimized_marker = true;
+      if (wlr_scene_optimized_blur_from_node(node)->dirty) {
+        usage.has_dirty_optimized_marker = true;
+      }
       continue;
     }
-    const struct wlr_scene_blur* blur = wlr_scene_blur_from_node(entries[i].node);
+    if (node->type != WLR_SCENE_NODE_BLUR) {
+      continue;
+    }
+    const struct wlr_scene_blur* blur = wlr_scene_blur_from_node(node);
     if (!scene_blur_node_effective(scene, blur, NULL)) {
       continue;
     }
     usage.has_consumer = true;
+    if (!blur->should_only_blur_bottom_layer || node_in_drag_animation(node)) {
+      usage.has_live_consumer = true;
+    }
     if (blur->should_only_blur_bottom_layer) {
       usage.has_optimized_consumer = true;
       if (blur->strength < 1.0f) {
@@ -7039,50 +7063,24 @@ static bool capture_list_has_blur(struct wlr_scene_output* scene_output, struct 
   return scene_nodes_in_box(&scene_output->scene->tree.node, &box, capture_blur_iterator, NULL);
 }
 
-static bool node_in_drag_animation(struct wlr_scene_node* node) {
-  for (; node != NULL; node = node->parent != NULL ? &node->parent->node : NULL) {
-    const struct scene_animation* animation = scene_animation_get(node);
-    if (animation != NULL && animation->shaders[FX_SLOT_DRAG] != NULL) {
-      return true;
-    }
-  }
-  return false;
-}
-
 static bool blur_samples_composition(
-    struct wlr_scene_output* scene_output, struct wlr_buffer* buffer, const struct render_list_entry* list,
-    int list_len, bool linear, bool reads_composition
+    struct wlr_scene_output* scene_output, struct wlr_buffer* buffer, const struct scene_blur_usage* usage, bool linear,
+    bool reads_composition
 ) {
-  bool has_marker = false, has_marker_dirty = false, has_blur = false, needs_no_blur = false;
-  for (int i = 0; i < list_len; i++) {
-    struct wlr_scene_node* node = list[i].node;
-    if (node->type == WLR_SCENE_NODE_OPTIMIZED_BLUR) {
-      if (wlr_scene_optimized_blur_from_node(node)->dirty) {
-        has_marker_dirty = true;
-      }
-      has_marker = true;
-    } else if (node->type == WLR_SCENE_NODE_BLUR) {
-      struct wlr_scene_blur* blur = wlr_scene_blur_from_node(node);
-      if (!scene_blur_node_effective(scene_output->scene, blur, NULL)) {
-        continue;
-      }
-      if (!blur->should_only_blur_bottom_layer || node_in_drag_animation(node)) {
-        return true;
-      }
-      has_blur = true;
-      needs_no_blur |= blur->strength < 1.0f;
-    }
+  if (usage->has_live_consumer) {
+    return true;
   }
-  if (!has_marker && !has_blur) {
+  if (!usage->has_optimized_marker && !usage->has_optimized_consumer) {
     return false;
   }
-  if (has_marker_dirty && has_blur) {
+  if (usage->has_dirty_optimized_marker && usage->has_optimized_consumer) {
     return true;
   }
   return linear
       || reads_composition
       || !fx_renderer_sdr_direct_matches_composition(buffer)
-      || (has_blur && !fx_renderer_optimized_blur_ready(scene_output->output, buffer, needs_no_blur));
+      || (usage->has_optimized_consumer
+          && !fx_renderer_optimized_blur_ready(scene_output->output, buffer, usage->has_partial_optimized));
 }
 
 static bool scene_output_build_state(
@@ -7209,9 +7207,10 @@ static bool scene_output_build_state(
   struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_lookup(output);
   const bool capture_exclusion = options->capture_exclusion;
   struct scene_blur_usage blur_usage = scene_entries_classify_blur(scene_output->scene, list_data, list_len);
+  const bool has_optimized_blur = fbos != NULL && fbos->optimized_blur_buffer != NULL && fbos->optimized_blur_valid;
+  const bool has_optimized_no_blur = fbos != NULL && fbos->optimized_no_blur_buffer != NULL;
   const bool need_optimized_uncull = blur_usage.has_optimized_consumer
-      && (!fx_offscreen_buffers_has_optimized_blur(fbos)
-          || (blur_usage.has_partial_optimized && !fx_offscreen_buffers_has_optimized_no_blur(fbos)));
+      && (!has_optimized_blur || (blur_usage.has_partial_optimized && !has_optimized_no_blur));
   struct wlr_box rebuild_box = {0};
   const bool rebuild_optimized_blur = need_optimized_uncull
       && scene_output_mark_optimized_blur_dirty(
@@ -7238,21 +7237,20 @@ static bool scene_output_build_state(
     rebuild_render_list(&scene_output->scene->tree.node, &list_walk_box, &list_con, &render_data);
     list_data = render_data.entries;
     list_len = render_data.entry_count;
-    blur_usage = scene_entries_classify_blur(scene_output->scene, list_data, list_len);
+    blur_usage.has_dirty_optimized_marker = true;
   }
   render_data.has_optimized_blur_consumer = blur_usage.has_optimized_consumer;
 
-  if (!blur_usage.has_consumer && !capture_exclusion && fx_offscreen_buffers_clear_blur(fbos)) {
-    scene_output_mark_optimized_blur_dirty(&render_data.logical, &scene_output->scene->tree.node, false, NULL);
-  } else if (
-      blur_usage.has_consumer
-      && !blur_usage.has_optimized_consumer
-      && !capture_exclusion
-      && fx_offscreen_buffers_clear_optimized_blur(fbos)
-  ) {
-    scene_output_mark_optimized_blur_dirty(&render_data.logical, &scene_output->scene->tree.node, false, NULL);
-  } else if (blur_usage.has_optimized_consumer && !blur_usage.has_partial_optimized) {
-    fx_offscreen_buffers_clear_optimized_no_blur(fbos);
+  if (!capture_exclusion) {
+    const bool evicted = !blur_usage.has_consumer
+        ? fx_offscreen_buffers_clear_blur(fbos)
+        : (!blur_usage.has_optimized_consumer && fx_offscreen_buffers_clear_optimized_blur(fbos));
+    if (evicted) {
+      scene_output_mark_optimized_blur_dirty(&render_data.logical, &scene_output->scene->tree.node, false, NULL);
+    } else if (blur_usage.has_optimized_consumer && !blur_usage.has_partial_optimized && has_optimized_no_blur) {
+      wlr_buffer_drop(fbos->optimized_no_blur_buffer->buffer);
+      fbos->optimized_no_blur_buffer = NULL;
+    }
   }
 
   // Looked up only with scene effects, output slots, or a pending capture; otherwise
@@ -7485,7 +7483,7 @@ static bool scene_output_build_state(
   const bool blur_composition = wlr_renderer_is_fx(output->renderer)
       && is_scene_blur_enabled(&scene_output->scene->blur_data)
       && (blur_samples_composition(
-              scene_output, buffer, list_data, list_len, pass_options.color_transform != NULL,
+              scene_output, buffer, &blur_usage, pass_options.color_transform != NULL,
               unfiltered_pass || render_data.transient_effects || render_data.persistent_visible
           )
           || (unfiltered_pass && capture_exclusion && capture_list_has_blur(scene_output, render_data.logical)));

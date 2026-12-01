@@ -125,8 +125,13 @@ bool fx_renderer_sdr_direct_matches_composition(struct wlr_buffer* buffer) {
   }
 }
 
+static int blur_level_dim(int size, int divisor) {
+  const int dim = (size + divisor - 1) / divisor;
+  return dim > 0 ? dim : 1;
+}
+
 bool fx_renderer_optimized_blur_ready(struct wlr_output* output, struct wlr_buffer* buffer, bool needs_no_blur) {
-  const struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_try_get(output);
+  const struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_lookup(output);
   struct wlr_dmabuf_attributes dmabuf;
   if (fbos == NULL
       || !wlr_buffer_get_dmabuf(buffer, &dmabuf)
@@ -135,8 +140,8 @@ bool fx_renderer_optimized_blur_ready(struct wlr_output* output, struct wlr_buff
     return false;
   }
   const uint32_t format = effect_buffer_format(fbos->renderer, dmabuf.format, false, false);
-  const int half_w = (buffer->width + 1) / 2;
-  const int half_h = (buffer->height + 1) / 2;
+  const int half_w = blur_level_dim(buffer->width, 2);
+  const int half_h = blur_level_dim(buffer->height, 2);
   const struct fx_framebuffer* blurred = fbos->optimized_blur_buffer;
   if (blurred == NULL
       || fbos->optimized_blur_source_width != buffer->width
@@ -2770,9 +2775,35 @@ void fx_render_pass_add_box_shadow(
   TRACY_BOTH_ZONES_END;
 }
 
-static int blur_level_dim(int size, int divisor) {
-  const int dim = (size + divisor - 1) / divisor;
-  return dim > 0 ? dim : 1;
+struct temp_viewport {
+  bool active;
+  int saved_w;
+  int saved_h;
+  float saved_projection[9];
+};
+
+static struct temp_viewport temp_viewport_begin(struct fx_gles_render_pass* pass, int width, int height) {
+  struct temp_viewport vp = {
+      .saved_w = pass->buffer->buffer->width,
+      .saved_h = pass->buffer->buffer->height,
+  };
+  // When the destination fits inside the current viewport, pass->projection_matrix
+  // maps pixel coords identically without churning GL viewport state.
+  if (width > vp.saved_w || height > vp.saved_h) {
+    vp.active = true;
+    memcpy(vp.saved_projection, pass->projection_matrix, sizeof(vp.saved_projection));
+    matrix_projection(pass->projection_matrix, width, height, WL_OUTPUT_TRANSFORM_FLIPPED_180);
+    glViewport(0, 0, width, height);
+  }
+  return vp;
+}
+
+static void temp_viewport_end(struct fx_gles_render_pass* pass, const struct temp_viewport* vp) {
+  if (!vp->active) {
+    return;
+  }
+  memcpy(pass->projection_matrix, vp->saved_projection, sizeof(vp->saved_projection));
+  glViewport(0, 0, vp->saved_w, vp->saved_h);
 }
 
 // Sizes output blur scratch buffers to at least the output dimensions so a
@@ -2816,18 +2847,7 @@ static void render_blur_segments(
   fx_framebuffer_bind(dst_buffer);
   const int dst_w = blur_level_dim(full_bounds->width, dst_divisor);
   const int dst_h = blur_level_dim(full_bounds->height, dst_divisor);
-  const int pass_w = pass->buffer->buffer->width;
-  const int pass_h = pass->buffer->buffer->height;
-  // When dst fits inside the current viewport, pass->projection_matrix maps
-  // pixel coords identically onto dst_buffer without churning GL viewport state.
-  const bool resize_viewport = dst_w > pass_w || dst_h > pass_h;
-  float dst_projection[9];
-  const float* proj = pass->projection_matrix;
-  if (resize_viewport) {
-    glViewport(0, 0, dst_w, dst_h);
-    matrix_projection(dst_projection, dst_w, dst_h, WL_OUTPUT_TRANSFORM_FLIPPED_180);
-    proj = dst_projection;
-  }
+  const struct temp_viewport vp = temp_viewport_begin(pass, dst_w, dst_h);
 
   options->texture = fx_texture_from_buffer(&renderer->wlr_renderer, fx_options->current_buffer->buffer);
   struct fx_texture* texture = fx_get_texture(options->texture);
@@ -2889,15 +2909,13 @@ static void render_blur_segments(
     glUniform2f(shader->halfpixel, 0.5F / (options->texture->width * 2.0F), 0.5F / (options->texture->height * 2.0F));
   }
 
-  set_proj_matrix(shader->proj, proj, &dst_box);
+  set_proj_matrix(shader->proj, pass->projection_matrix, &dst_box);
   set_tex_matrix(shader->tex_proj, options->transform, &src_fbox);
 
   render(&dst_box, options->clip, shader->pos_attrib);
 
   glBindTexture(texture->target, 0);
-  if (resize_viewport) {
-    glViewport(0, 0, pass_w, pass_h);
-  }
+  temp_viewport_end(pass, &vp);
   pop_fx_debug(renderer);
   TRACY_BOTH_ZONES_END;
 
@@ -3075,9 +3093,6 @@ static bool optimized_blur_target_aligned(const struct fx_gles_render_pass* pass
 }
 
 static bool optimized_buffers_fit(const struct fx_gles_render_pass* pass, const struct fx_offscreen_buffers* fbos) {
-  if (!optimized_blur_target_aligned(pass)) {
-    return false;
-  }
   int width, height;
   output_target_size(pass, &width, &height);
   return offscreen_buffer_matches(
@@ -3226,9 +3241,10 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
   // pass target rather than an empty buffer.
   const bool use_optimized = fx_options->use_optimized_blur
       && optimized_blur_target_aligned(pass)
-      && fbos->optimized_blur_buffer != NULL
-      && (!has_strength || offscreen_buffer_matches(pass, fbos->optimized_no_blur_buffer, out_w, out_h))
-      && !fx_render_pass_optimized_blur_stale(pass);
+      && fbos->optimized_blur_valid
+      && fbos->optimized_blur_sdr_tf == linear_sdr_tf(pass)
+      && optimized_buffers_fit(pass, fbos)
+      && (!has_strength || offscreen_buffer_matches(pass, fbos->optimized_no_blur_buffer, out_w, out_h));
   struct fx_framebuffer* buffer = NULL;
   const bool fuse = blur_composite_is_copy(pass, tex_options);
   struct blur_data final_upsample = {0};
@@ -3536,31 +3552,18 @@ bool fx_render_pass_read_to_buffer(
   // region that gets copied out at submit time.
   const bool suppress_updated = pass->suppress_updated;
   const bool suppress_capture = pass->suppress_capture_draws;
-  const int pass_w = pass->buffer->buffer->width;
-  const int pass_h = pass->buffer->buffer->height;
-  const bool resize_viewport = copy_w > pass_w || copy_h > pass_h;
-  float saved_projection[9];
-  if (resize_viewport) {
-    memcpy(saved_projection, pass->projection_matrix, sizeof(saved_projection));
-    matrix_projection(pass->projection_matrix, copy_w, copy_h, WL_OUTPUT_TRANSFORM_FLIPPED_180);
-    glViewport(0, 0, copy_w, copy_h);
-  }
+  const struct temp_viewport vp = temp_viewport_begin(pass, copy_w, copy_h);
   pass->suppress_updated = suppress_updated || dst_buffer != pass->buffer;
   pass->suppress_capture_draws = suppress_capture || dst_buffer != pass->buffer;
   fx_framebuffer_bind(dst_buffer);
   wlr_render_pass_add_texture(&pass->base, &options);
-  if (resize_viewport) {
-    memcpy(pass->projection_matrix, saved_projection, sizeof(saved_projection));
-  }
   pass->suppress_updated = suppress_updated;
   pass->suppress_capture_draws = suppress_capture;
   wlr_texture_destroy(src_tex);
 
   // Bind back to the main WLR buffer
   fx_framebuffer_bind(pass->buffer);
-  if (resize_viewport) {
-    glViewport(0, 0, pass_w, pass_h);
-  }
+  temp_viewport_end(pass, &vp);
   copied = true;
 
 done:

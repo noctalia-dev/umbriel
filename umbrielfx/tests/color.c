@@ -2031,6 +2031,29 @@ static bool test_sdr10_blur_buffer_format(struct fixture* fixture) {
   return ok;
 }
 
+static struct fx_render_blur_pass_options init_blur_pass_options(
+    const struct wlr_box* box, pixman_region32_t* clip, const float* alpha, enum wlr_render_blend_mode blend_mode,
+    struct blur_data* blur_data
+) {
+  return (struct fx_render_blur_pass_options){
+      .tex_options =
+          {
+              .base =
+                  {
+                      .dst_box = *box,
+                      .clip = clip,
+                      .transform = WL_OUTPUT_TRANSFORM_NORMAL,
+                      .filter_mode = WLR_SCALE_FILTER_BILINEAR,
+                      .blend_mode = blend_mode,
+                      .alpha = alpha,
+                  },
+              .clip_box = box,
+          },
+      .blur_data = blur_data,
+      .blur_strength = 1.0f,
+  };
+}
+
 static bool compare_odd_blur_modes(
     struct fixture* fixture, struct wlr_buffer* fused_target, struct wlr_buffer* split_target, int width, int height,
     struct blur_data* blur_data, bool optimized
@@ -2069,24 +2092,10 @@ static bool compare_odd_blur_modes(
       pixman_region32_t region;
       pixman_region32_init_rect(&region, 0, 0, width, height);
       const float opacity = 0.9f;
-      struct fx_render_blur_pass_options blur_options = {
-          .tex_options =
-              {
-                  .base =
-                      {
-                          .dst_box = box,
-                          .clip = &region,
-                          .transform = WL_OUTPUT_TRANSFORM_NORMAL,
-                          .filter_mode = WLR_SCALE_FILTER_BILINEAR,
-                          .blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
-                          .alpha = &opacity,
-                      },
-                  .corners = {.top_left = 12.0f, .top_right = 12.0f, .bottom_left = 12.0f, .bottom_right = 12.0f},
-                  .clip_box = &box,
-              },
-          .blur_data = blur_data,
-          .blur_strength = 1.0f,
-      };
+      struct fx_render_blur_pass_options blur_options =
+          init_blur_pass_options(&box, &region, &opacity, WLR_RENDER_BLEND_MODE_PREMULTIPLIED, blur_data);
+      blur_options.tex_options.corners =
+          (struct fx_corner_fradii){.top_left = 12.0f, .top_right = 12.0f, .bottom_left = 12.0f, .bottom_right = 12.0f};
       if (optimized) {
         if (!split) {
           ok = check(fx_render_pass_add_optimized_blur(fx_pass, &blur_options), "render odd-size optimized blur") && ok;
@@ -2209,23 +2218,8 @@ static bool test_blur_ping_pong_size(struct fixture* fixture) {
         pixman_region32_t region;
         pixman_region32_init_rect(&region, 0, 0, width, height);
         const float opacity = 0.9f;
-        struct fx_render_blur_pass_options mixed_opts = {
-            .tex_options =
-                {
-                    .base =
-                        {
-                            .dst_box = box,
-                            .clip = &region,
-                            .transform = WL_OUTPUT_TRANSFORM_NORMAL,
-                            .filter_mode = WLR_SCALE_FILTER_BILINEAR,
-                            .blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
-                            .alpha = &opacity,
-                        },
-                    .clip_box = &box,
-                },
-            .blur_data = &blur_data,
-            .blur_strength = 1.0f,
-        };
+        struct fx_render_blur_pass_options mixed_opts =
+            init_blur_pass_options(&box, &region, &opacity, WLR_RENDER_BLEND_MODE_PREMULTIPLIED, &blur_data);
         fx_render_pass_add_blur(fx_pass, &mixed_opts);
         pixman_region32_fini(&region);
         struct fx_offscreen_buffers* fbos = fx_pass->fx_offscreen_buffers;
@@ -2251,20 +2245,15 @@ static bool test_blur_ping_pong_size(struct fixture* fixture) {
   }
   fx_renderer_split_blur_composite_for_test(fixture->renderer, false);
 
-  wlr_buffer_drop(fused_target);
   wlr_buffer_drop(split_target);
 
   // Single-pass fused and split blur never upscale through effects_buffer_swapped and must not allocate it.
   fx_offscreen_buffers_clear_blur(fx_offscreen_buffers_lookup(fixture->output));
-  struct wlr_buffer* single_target = create_output_buffer(fixture, DRM_FORMAT_ABGR8888, width, height);
-  if (!check(single_target != NULL, "allocate single-pass target")) {
-    return false;
-  }
   for (int split_mode = 0; split_mode < 2 && ok; split_mode++) {
     const bool split_single = split_mode == 1;
     fx_offscreen_buffers_clear_blur(fx_offscreen_buffers_lookup(fixture->output));
     fx_renderer_split_blur_composite_for_test(fixture->renderer, split_single);
-    struct wlr_render_pass* single_pass = wlr_renderer_begin_buffer_pass(fixture->renderer, single_target, NULL);
+    struct wlr_render_pass* single_pass = wlr_renderer_begin_buffer_pass(fixture->renderer, fused_target, NULL);
     ok = check(single_pass != NULL, "begin single-pass blur pass") && ok;
     if (single_pass != NULL) {
       struct wlr_box box = {.width = width, .height = height};
@@ -2284,23 +2273,8 @@ static bool test_blur_ping_pong_size(struct fixture* fixture) {
         struct blur_data single_blur = blur_data;
         single_blur.num_passes = 1;
         const float opacity = 0.9f;
-        struct fx_render_blur_pass_options single_opts = {
-            .tex_options =
-                {
-                    .base =
-                        {
-                            .dst_box = box,
-                            .clip = &region,
-                            .transform = WL_OUTPUT_TRANSFORM_NORMAL,
-                            .filter_mode = WLR_SCALE_FILTER_BILINEAR,
-                            .blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
-                            .alpha = &opacity,
-                        },
-                    .clip_box = &box,
-                },
-            .blur_data = &single_blur,
-            .blur_strength = 1.0f,
-        };
+        struct fx_render_blur_pass_options single_opts =
+            init_blur_pass_options(&box, &region, &opacity, WLR_RENDER_BLEND_MODE_PREMULTIPLIED, &single_blur);
         fx_render_pass_add_blur(fx_pass, &single_opts);
         pixman_region32_fini(&region);
         struct fx_offscreen_buffers* fbos = fx_pass->fx_offscreen_buffers;
@@ -2321,19 +2295,14 @@ static bool test_blur_ping_pong_size(struct fixture* fixture) {
     }
   }
   fx_renderer_split_blur_composite_for_test(fixture->renderer, false);
-  wlr_buffer_drop(single_target);
 
   // Partial-box optimized blur must populate blur2 kernel padding outside dst_box
   // so boundary taps inside dst_box do not sample stale/black outer buffer texels.
   fx_offscreen_buffers_clear_blur(fx_offscreen_buffers_lookup(fixture->output));
-  struct wlr_buffer* partial_target = create_output_buffer(fixture, DRM_FORMAT_ABGR8888, width, height);
-  if (!check(partial_target != NULL, "allocate partial optimized blur target")) {
-    return false;
-  }
   const float black_bg[4] = {0.0f, 0.0f, 0.0f, 1.0f};
   const float bright_bg[4] = {0.8f, 0.8f, 0.8f, 1.0f};
   for (int stage = 0; stage < 2 && ok; stage++) {
-    struct wlr_render_pass* opt_pass = wlr_renderer_begin_buffer_pass(fixture->renderer, partial_target, NULL);
+    struct wlr_render_pass* opt_pass = wlr_renderer_begin_buffer_pass(fixture->renderer, fused_target, NULL);
     ok = check(opt_pass != NULL, "begin partial optimized blur stage") && ok;
     if (opt_pass == NULL) {
       break;
@@ -2357,23 +2326,8 @@ static bool test_blur_ping_pong_size(struct fixture* fixture) {
       pixman_region32_t region;
       pixman_region32_init_rect(&region, capture_box.x, capture_box.y, capture_box.width, capture_box.height);
       const float opacity = 1.0f;
-      struct fx_render_blur_pass_options opt_blur = {
-          .tex_options =
-              {
-                  .base =
-                      {
-                          .dst_box = capture_box,
-                          .clip = &region,
-                          .transform = WL_OUTPUT_TRANSFORM_NORMAL,
-                          .filter_mode = WLR_SCALE_FILTER_BILINEAR,
-                          .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
-                          .alpha = &opacity,
-                      },
-                  .clip_box = &capture_box,
-              },
-          .blur_data = &blur_data,
-          .blur_strength = 1.0f,
-      };
+      struct fx_render_blur_pass_options opt_blur =
+          init_blur_pass_options(&capture_box, &region, &opacity, WLR_RENDER_BLEND_MODE_NONE, &blur_data);
       ok = check(fx_render_pass_add_optimized_blur(fx_pass, &opt_blur), "capture partial optimized blur") && ok;
       if (stage == 1) {
         opt_blur.use_optimized_blur = true;
@@ -2386,7 +2340,7 @@ static bool test_blur_ping_pong_size(struct fixture* fixture) {
   if (ok) {
     uint32_t out_pixels[width * height];
     ok = check(
-        read_buffer(fixture, partial_target, DRM_FORMAT_ABGR8888, width * sizeof(uint32_t), out_pixels), "readback"
+        read_buffer(fixture, fused_target, DRM_FORMAT_ABGR8888, width * sizeof(uint32_t), out_pixels), "readback"
     );
     if (ok) {
       const uint32_t edge_px = out_pixels[40 * width + 20];
@@ -2400,7 +2354,7 @@ static bool test_blur_ping_pong_size(struct fixture* fixture) {
           && ok;
     }
   }
-  wlr_buffer_drop(partial_target);
+  wlr_buffer_drop(fused_target);
   return ok;
 }
 
@@ -2414,20 +2368,38 @@ static bool blur_scratch_buffers_empty(const struct fx_offscreen_buffers* fbos) 
           && fbos->blur_saved_pixels_buffer == NULL);
 }
 
-static bool scene_commit_and_sample(
-    struct fixture* fixture, struct wlr_scene_output* scene_output, int sample_x, int sample_y, uint8_t pixel[static 4],
+static bool scene_commit_output_and_sample(
+    struct fixture* fixture, struct wlr_scene_output* scene_output, const struct wlr_scene_output_state_options* opts,
+    int sample_x, int sample_y, uint8_t* pixel, pixman_box32_t* damage_extents, bool acknowledge_damage,
     const char* label
 ) {
   struct wlr_output_state state;
   wlr_output_state_init(&state);
-  bool ok = check(wlr_scene_output_build_state(scene_output, &state, NULL), label)
+  bool ok = check(wlr_scene_output_build_state(scene_output, &state, opts), label)
       && check(state.buffer != NULL, "scene commit produced output buffer");
   if (ok) {
-    ok = check(fixture_read_display_pixel(fixture, state.buffer, sample_x, sample_y, pixel), "read scene pixel");
-    ok = check(wlr_output_commit_state(fixture->output, &state), "commit scene state") && ok;
+    if (damage_extents != NULL) {
+      ok = check((state.committed & WLR_OUTPUT_STATE_DAMAGE) != 0, "scene commit reported damage") && ok;
+      *damage_extents = *pixman_region32_extents(&state.damage);
+    }
+    if (pixel != NULL) {
+      ok =
+          check(fixture_read_display_pixel(fixture, state.buffer, sample_x, sample_y, pixel), "read scene pixel") && ok;
+    }
+    if (acknowledge_damage) {
+      wlr_scene_output_acknowledge_damage_for_test(scene_output, &state);
+    }
+    ok = check(wlr_output_commit_state(scene_output->output, &state), "commit scene state") && ok;
   }
   wlr_output_state_finish(&state);
   return ok;
+}
+
+static bool scene_commit_and_sample(
+    struct fixture* fixture, struct wlr_scene_output* scene_output, int sample_x, int sample_y, uint8_t pixel[static 4],
+    const char* label
+) {
+  return scene_commit_output_and_sample(fixture, scene_output, NULL, sample_x, sample_y, pixel, NULL, false, label);
 }
 
 static bool test_blur_scratch_lifecycle(struct fixture* fixture) {
@@ -2729,19 +2701,15 @@ static bool test_blur_scratch_lifecycle(struct fixture* fixture) {
             fmt != NULL ? wlr_swapchain_create(fixture->allocator, sub_size, sub_size, fmt) : NULL;
         if (check(sc != NULL, "sub-output damage swapchain")) {
           // Warm up swapchain buffers, then evict by disabling the consumer.
+          const struct wlr_scene_output_state_options opts = {.swapchain = sc};
           for (int w = 0; w < 6 && ok; w++) {
             if (w == 2) {
               wlr_scene_node_set_enabled(&sub_consumer->node, false);
             }
-            struct wlr_output_state ws;
-            wlr_output_state_init(&ws);
-            const struct wlr_scene_output_state_options opts = {.swapchain = sc};
-            ok = check(wlr_scene_output_build_state(sub_scene_out, &ws, &opts), "warm sub-output scene") && ok;
-            if (ok && ws.buffer != NULL) {
-              wlr_scene_output_acknowledge_damage_for_test(sub_scene_out, &ws);
-              ok = check(wlr_output_commit_state(sub_out, &ws), "commit warm sub-output state") && ok;
-            }
-            wlr_output_state_finish(&ws);
+            ok = scene_commit_output_and_sample(
+                     fixture, sub_scene_out, &opts, 0, 0, NULL, NULL, true, "warm sub-output scene"
+                 )
+                && ok;
           }
           struct fx_offscreen_buffers* sub_fbos = fx_offscreen_buffers_try_get(sub_out);
           ok = check(
@@ -2754,25 +2722,18 @@ static bool test_blur_scratch_lifecycle(struct fixture* fixture) {
 
           // Re-enable the small 8x8 consumer at (80, 80) inside (16, 16, 96, 96).
           wlr_scene_node_set_enabled(&sub_consumer->node, true);
-          struct wlr_output_state rs;
-          wlr_output_state_init(&rs);
-          const struct wlr_scene_output_state_options ropts = {.swapchain = sc};
-          ok = check(wlr_scene_output_build_state(sub_scene_out, &rs, &ropts), "rebuild sub-output optimized blur")
+          uint8_t spx[4] = {0};
+          pixman_box32_t ext = {0};
+          ok = scene_commit_output_and_sample(
+                   fixture, sub_scene_out, &opts, 84, 84, spx, &ext, true, "rebuild sub-output optimized blur"
+               )
               && ok;
-          if (ok && rs.buffer != NULL) {
-            const pixman_box32_t* ext = pixman_region32_extents(&rs.damage);
-            ok = check(
-                     (rs.committed & WLR_OUTPUT_STATE_DAMAGE) != 0 && ext->x1 > 32 && ext->x2 < 144,
-                     "sub-output optimized blur rebuild keeps output damage bounded to consumer region"
-                 )
-                && ok;
-            uint8_t spx[4] = {0};
-            ok = check(fixture_read_display_pixel(fixture, rs.buffer, 84, 84, spx), "read sub-output blur pixel") && ok;
-            ok = check(spx[1] > 5, "sub-output rebuild blurs seam cleanly") && ok;
-            wlr_scene_output_acknowledge_damage_for_test(sub_scene_out, &rs);
-            ok = check(wlr_output_commit_state(sub_out, &rs), "commit sub-output rebuild state") && ok;
-          }
-          wlr_output_state_finish(&rs);
+          ok = check(
+                   ext.x1 > 32 && ext.x2 < 144,
+                   "sub-output optimized blur rebuild keeps output damage bounded to consumer region"
+               )
+              && check(spx[1] > 5, "sub-output rebuild blurs seam cleanly")
+              && ok;
           wlr_swapchain_destroy(sc);
         }
         wlr_scene_node_destroy(&sub_scene->tree.node);

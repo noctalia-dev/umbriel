@@ -172,26 +172,12 @@ void fx_renderer_clear_output_effect_buffers(struct wlr_output* output) {
   }
 }
 
-bool fx_offscreen_buffers_has_optimized_blur(const struct fx_offscreen_buffers* fbos) {
-  return fbos != NULL && fbos->optimized_blur_buffer != NULL && fbos->optimized_blur_valid;
-}
-
-bool fx_offscreen_buffers_has_optimized_no_blur(const struct fx_offscreen_buffers* fbos) {
-  return fbos != NULL && fbos->optimized_no_blur_buffer != NULL;
-}
-
 bool fx_offscreen_buffers_clear_blur(struct fx_offscreen_buffers* fbos) {
   return fbos != NULL && clear_blur_buffers(fbos);
 }
 
 bool fx_offscreen_buffers_clear_optimized_blur(struct fx_offscreen_buffers* fbos) {
   return fbos != NULL && clear_optimized_blur_buffers(fbos);
-}
-
-void fx_offscreen_buffers_clear_optimized_no_blur(struct fx_offscreen_buffers* fbos) {
-  if (fbos != NULL) {
-    drop_framebuffer(&fbos->optimized_no_blur_buffer);
-  }
 }
 
 void fx_offscreen_buffers_clear_animation(struct fx_offscreen_buffers* fbos) {

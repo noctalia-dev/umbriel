@@ -78,11 +78,8 @@ void fx_offscreen_buffers_clear_group(struct fx_offscreen_buffers* fbos);
 struct fx_offscreen_buffers* fx_offscreen_buffers_lookup(struct wlr_output* output);
 struct fx_offscreen_buffers* fx_offscreen_buffers_try_get(struct wlr_output* output);
 void fx_offscreen_buffers_invalidate_blend(struct wlr_output* output);
-bool fx_offscreen_buffers_has_optimized_blur(const struct fx_offscreen_buffers* fbos);
-bool fx_offscreen_buffers_has_optimized_no_blur(const struct fx_offscreen_buffers* fbos);
 bool fx_offscreen_buffers_clear_blur(struct fx_offscreen_buffers* fbos);
 bool fx_offscreen_buffers_clear_optimized_blur(struct fx_offscreen_buffers* fbos);
-void fx_offscreen_buffers_clear_optimized_no_blur(struct fx_offscreen_buffers* fbos);
 void fx_offscreen_buffers_clear_animation(struct fx_offscreen_buffers* fbos);
 
 #endif
