@@ -217,6 +217,7 @@ struct scene_animation {
   bool persistent;
   bool bounded;
   bool in_place;
+  bool full_damage_box;
   struct scene_light* light;
 };
 
@@ -287,20 +288,24 @@ static void scene_animation_classify(struct scene_animation* animation) {
   animation->persistent = false;
   animation->in_place = false;
   bool bounded = false;
+  bool bounded_full_damage = false;
   for (unsigned slot = 0; slot < FX_ANIMATION_SLOTS; slot++) {
-    if (animation->shaders[slot] == NULL) {
+    const struct fx_effect_shader* shader = animation->shaders[slot];
+    if (shader == NULL) {
       continue;
     }
     if (fx_slot_persistent(slot)) {
       animation->persistent = true;
-    } else if (slot_bounded(slot, animation->shaders[slot])) {
+    } else if (slot_bounded(slot, shader)) {
       bounded = true;
+      bounded_full_damage |= fx_slot_expands(slot) || !shader->shape_preserving;
     } else {
       animation->transient = true;
     }
     animation->in_place |= fx_slot_in_place(slot);
   }
   animation->bounded = bounded && !animation->transient;
+  animation->full_damage_box = animation->persistent || (animation->bounded && bounded_full_damage);
 }
 
 static void scene_effects_recount(struct scene_effects* effects) {
@@ -313,22 +318,6 @@ static void scene_effects_recount(struct scene_effects* effects) {
     effects->persistent += animation->persistent;
     effects->bounded += animation->bounded;
   }
-}
-
-static bool animation_needs_full_damage_box(const struct scene_animation* animation) {
-  if (animation->persistent) {
-    return true;
-  }
-  if (!animation->bounded) {
-    return false;
-  }
-  for (unsigned slot = 0; slot < FX_ANIMATION_SLOTS; slot++) {
-    const struct fx_effect_shader* shader = animation->shaders[slot];
-    if (shader != NULL && (fx_slot_expands(slot) || !shader->shape_preserving)) {
-      return true;
-    }
-  }
-  return false;
 }
 
 static int animation_expand_excluding(const struct scene_animation* animation, unsigned excluded_slot) {
@@ -1299,7 +1288,7 @@ static bool scene_node_update_iterator(
       }
     }
   }
-  const bool keep_input = animation != NULL && (animation_needs_full_damage_box(animation) || freeze_history);
+  const bool keep_input = animation != NULL && (animation->full_damage_box || freeze_history);
   pixman_region32_subtract(&node->visible, &node->visible, data->update_region);
   pixman_region32_union(&node->visible, &node->visible, keep_input ? data->update_region : data->visible);
   pixman_region32_intersect_rect(&node->visible, &node->visible, lx, ly, box.width, box.height);
@@ -6602,7 +6591,7 @@ static bool expand_damage_to_effects(
       struct scene_animation* animation;
       wl_list_for_each(animation, &effects->animations, link) {
         struct wlr_box box;
-        if (animation_needs_full_damage_box(animation) && animation_effect_box(animation, data, &box)) {
+        if (animation->full_damage_box && animation_effect_box(animation, data, &box)) {
           grew |= damage_grow_to_box(scene_output, damage, &box, commit);
         }
       }
