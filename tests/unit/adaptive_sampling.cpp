@@ -13,10 +13,6 @@ namespace {
     return {.fromCommit = true, .fenceSignalled = fenceSignalled, .generation = generation, .nowMsec = nowMsec};
   }
 
-  AdaptiveSampling::Input stateChange(std::uint64_t nowMsec) {
-    return {.fromCommit = false, .fenceSignalled = true, .generation = 1, .nowMsec = nowMsec};
-  }
-
   AdaptiveSampling::Input redraw(std::uint64_t nowMsec, bool fenceSignalled = true, std::uint64_t generation = 1) {
     return {.fromCommit = false, .fenceSignalled = fenceSignalled, .generation = generation, .nowMsec = nowMsec};
   }
@@ -60,8 +56,8 @@ UMBRIEL_TEST(aQuietCommitEndsTheBurst) {
 UMBRIEL_TEST(stateChangesAlwaysReadAndRestartTheBurst) {
   AdaptiveSampling sampling;
   sampling.record(AdaptiveSampling::Action::Read, commit(0));
-  CHECK(sampling.decide(stateChange(1)) == AdaptiveSampling::Action::Read);
-  sampling.record(AdaptiveSampling::Action::Read, stateChange(1));
+  CHECK(sampling.decide(redraw(1)) == AdaptiveSampling::Action::Read);
+  sampling.record(AdaptiveSampling::Action::Read, redraw(1));
   // The next commit is the first of a new burst, so an idle window that repaints once follows immediately.
   CHECK(sampling.decide(commit(2)) == AdaptiveSampling::Action::Read);
 }
@@ -114,24 +110,20 @@ UMBRIEL_TEST(resetForgetsTheBurstAndTheAbandonedFence) {
   CHECK(sampling.decide(commit(103, false)) == AdaptiveSampling::Action::Wait);
 }
 
-UMBRIEL_TEST(aFreshMeanReplacesTheRememberedSample) {
+UMBRIEL_TEST(resolveStripSampleFreshAndEmpty) {
   const std::array<float, 4> mean{0.2F, 0.2F, 0.2F, 1.0F};
   std::optional<std::array<float, 4>> color;
   bool empty = true;
   resolveStripSample(StripSample{StripSample::State::Fresh, mean}, color, empty);
   CHECK(color == mean);
   CHECK(!empty);
-}
 
-UMBRIEL_TEST(anEmptyEdgeHandsTheSpotToThePalette) {
-  std::optional<std::array<float, 4>> color = std::array<float, 4>{0.2F, 0.2F, 0.2F, 1.0F};
-  bool empty = false;
   resolveStripSample(StripSample{StripSample::State::Empty, std::nullopt}, color, empty);
   CHECK(!color.has_value());
   CHECK(empty);
 }
 
-UMBRIEL_TEST(aRefusedReadKeepsTheLastColor) {
+UMBRIEL_TEST(resolveStripSampleRefused) {
   // The documented contract: a window that cannot be read keeps the last color it gave. Clearing it here dropped
   // the contrast verdict on protected or external-only content even though a previous sample was available.
   const std::array<float, 4> given{0.2F, 0.2F, 0.2F, 1.0F};
@@ -140,20 +132,20 @@ UMBRIEL_TEST(aRefusedReadKeepsTheLastColor) {
   resolveStripSample(StripSample{StripSample::State::Refused, std::nullopt}, color, empty);
   CHECK(color == given);
   CHECK(!empty);
+
   // A refusal after an empty edge keeps that answer too: the palette is still what shows through it.
   color.reset();
   empty = true;
   resolveStripSample(StripSample{StripSample::State::Refused, std::nullopt}, color, empty);
   CHECK(!color.has_value());
   CHECK(empty);
-}
 
-UMBRIEL_TEST(aRefusedReadWithNothingGivenLeavesTheBarUnjudged) {
-  std::optional<std::array<float, 4>> color;
-  bool empty = false;
+  // A refusal with nothing given leaves the bar unjudged (no sample and not empty: the title stays as configured).
+  color.reset();
+  empty = false;
   resolveStripSample(StripSample{StripSample::State::Refused, std::nullopt}, color, empty);
   CHECK(!color.has_value());
-  CHECK(!empty); // no sample and not empty: the title stays as configured
+  CHECK(!empty);
 }
 
 int main() { return RUN_TESTS(); }

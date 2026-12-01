@@ -1,4 +1,4 @@
-#include "scene/title_bar_contrast.h"
+#include "scene/color.h"
 
 #include "check.h"
 
@@ -25,23 +25,16 @@ UMBRIEL_TEST(contrastAdjustedKeepsAColourThatAlreadyReads) {
   CHECK(umbriel::contrastAdjusted(dark, color(0.9F, 0.9F, 0.9F)) == dark);
 }
 
-UMBRIEL_TEST(contrastAdjustedReversesIntoALightBar) {
-  // Dark text on a bar the window painted dark: the title flips to white, keeping its own alpha.
-  const auto text = color(0.15F, 0.15F, 0.15F, 0.75F);
-  const auto adjusted = umbriel::contrastAdjusted(text, color(0.2F, 0.2F, 0.25F));
-  CHECK_EQ(adjusted[0], 1.0F);
-  CHECK_EQ(adjusted[1], 1.0F);
-  CHECK_EQ(adjusted[2], 1.0F);
-  CHECK_EQ(adjusted[3], 0.75F);
-}
-
-UMBRIEL_TEST(contrastAdjustedReversesIntoADarkBar) {
-  const auto text = color(0.85F, 0.85F, 0.85F, 1.0F);
-  const auto adjusted = umbriel::contrastAdjusted(text, color(0.8F, 0.82F, 0.8F));
-  CHECK_EQ(adjusted[0], 0.0F);
-  CHECK_EQ(adjusted[1], 0.0F);
-  CHECK_EQ(adjusted[2], 0.0F);
-  CHECK_EQ(adjusted[3], 1.0F);
+UMBRIEL_TEST(contrastAdjustedReversesLowContrastText) {
+  // Dark text on a dark bar flips to white, keeping its own alpha; light text on a light bar flips to black.
+  CHECK(
+      umbriel::contrastAdjusted(color(0.15F, 0.15F, 0.15F, 0.75F), color(0.2F, 0.2F, 0.25F))
+      == color(1.0F, 1.0F, 1.0F, 0.75F)
+  );
+  CHECK(
+      umbriel::contrastAdjusted(color(0.85F, 0.85F, 0.85F, 1.0F), color(0.8F, 0.82F, 0.8F))
+      == color(0.0F, 0.0F, 0.0F, 1.0F)
+  );
 }
 
 UMBRIEL_TEST(contrastAdjustedFlipsOnlyBelowTheThreshold) {
@@ -50,49 +43,31 @@ UMBRIEL_TEST(contrastAdjustedFlipsOnlyBelowTheThreshold) {
   const auto text = color(0.0F, 0.0F, 0.0F, 1.0F);
   const float justUnder = umbriel::kTitleContrastThreshold - 0.01F;
   const float justOver = umbriel::kTitleContrastThreshold + 0.01F;
-  const auto reversed = umbriel::contrastAdjusted(text, color(justUnder, justUnder, justUnder));
-  CHECK_EQ(reversed[0], 1.0F);
+  CHECK(umbriel::contrastAdjusted(text, color(justUnder, justUnder, justUnder)) == color(1.0F, 1.0F, 1.0F));
   CHECK(umbriel::contrastAdjusted(text, color(justOver, justOver, justOver)) == text);
 }
 
-UMBRIEL_TEST(contrastAdjustedLeavesAnInvisibleTitleAlone) {
-  // An alpha of zero is how a palette hides the title. Reversing it would leave a bright color behind a transparent
-  // composite, which the renderer cannot mask away.
+UMBRIEL_TEST(contrastAdjustedLeavesTransparentTitleOrBackgroundAlone) {
+  // Zero-alpha text is hidden; zero-alpha background is not what shows. Neither should be flipped.
   const auto hidden = color(0.1F, 0.1F, 0.1F, 0.0F);
   CHECK(umbriel::contrastAdjusted(hidden, color(0.1F, 0.1F, 0.1F)) == hidden);
-}
-
-UMBRIEL_TEST(contrastAdjustedLeavesATitleAloneOnNoBackground) {
-  // A bar with no alpha is not what shows, so its color says nothing about what the title sits on.
   const auto text = color(0.1F, 0.1F, 0.1F, 1.0F);
   CHECK(umbriel::contrastAdjusted(text, color(0.1F, 0.1F, 0.1F, 0.0F)) == text);
 }
 
-UMBRIEL_TEST(asShownBarColorKeepsAnOpaqueFillAtFullOpacity) {
-  // The focused ordinary case: an opaque fill is what shows, whatever the palette behind it would have said.
+UMBRIEL_TEST(asShownBarColorCompositesFillOverPalette) {
+  // An opaque fill at full opacity is what shows; a translucent or dimmed fill blends over the backdrop; the palette
+  // drawn over itself stays unchanged without inflating alpha.
   const auto fill = color(0.2F, 0.35F, 0.8F);
   CHECK(umbriel::asShownBarColor(fill, 1.0F, color(0.9F, 0.1F, 0.1F)) == fill);
-}
-
-UMBRIEL_TEST(asShownBarColorBlendsATranslucentFillWithThePalette) {
-  // A translucent edge drawn over a white palette reads grey, not the edge's straight black.
-  const auto shown = umbriel::asShownBarColor(color(0.0F, 0.0F, 0.0F, 0.5F), 1.0F, color(1.0F, 1.0F, 1.0F));
-  CHECK_EQ(shown[0], 0.5F);
-  CHECK_EQ(shown[1], 0.5F);
-  CHECK_EQ(shown[2], 0.5F);
-  CHECK_EQ(shown[3], 1.0F);
-}
-
-UMBRIEL_TEST(asShownBarColorDimsAnInactiveFillOverTheMask) {
-  // A half-strength dim over a mask of the same tone lands the composite exactly between the two.
-  const auto shown = umbriel::asShownBarColor(color(0.25F, 0.25F, 0.25F), 0.5F, color(0.5F, 0.5F, 0.5F));
-  CHECK_EQ(shown[0], 0.375F);
-  CHECK_EQ(shown[3], 1.0F);
-}
-
-UMBRIEL_TEST(asShownBarColorLeavesThePaletteOverItself) {
-  // An edge read as empty shows the palette alone; compositing the palette over itself must not move it at all. The
-  // general formula would inflate the coverage alpha, which then corrupts a translucent button's own composite.
+  CHECK(
+      umbriel::asShownBarColor(color(0.0F, 0.0F, 0.0F, 0.5F), 1.0F, color(1.0F, 1.0F, 1.0F))
+      == color(0.5F, 0.5F, 0.5F, 1.0F)
+  );
+  CHECK(
+      umbriel::asShownBarColor(color(0.25F, 0.25F, 0.25F), 0.5F, color(0.5F, 0.5F, 0.5F))
+      == color(0.375F, 0.375F, 0.375F, 1.0F)
+  );
   const auto palette = color(0.4F, 0.4F, 0.45F, 0.8F);
   CHECK(umbriel::asShownBarColor(palette, 0.65F, palette) == palette);
   CHECK(umbriel::asShownBarColor(palette, 1.0F, palette) == palette);
@@ -106,10 +81,7 @@ UMBRIEL_TEST(contrastAdjustedJudgesTheInactiveBarAsShown) {
   const auto mask = color(0.5F, 0.5F, 0.5F);
   CHECK(umbriel::contrastAdjusted(text, edge) == text); // the raw edge reads fine: the old, wrong verdict
   const auto adjusted = umbriel::contrastAdjusted(text, umbriel::asShownBarColor(edge, 0.65F, mask));
-  CHECK(adjusted != text);
-  CHECK_EQ(adjusted[0], 1.0F);
-  CHECK_EQ(adjusted[1], 1.0F);
-  CHECK_EQ(adjusted[2], 1.0F);
+  CHECK(adjusted == color(1.0F, 1.0F, 1.0F));
 }
 
 UMBRIEL_TEST(contrastAdjustedJudgesAPaintedButtonAtItsOpacity) {
@@ -120,10 +92,7 @@ UMBRIEL_TEST(contrastAdjustedJudgesAPaintedButtonAtItsOpacity) {
   CHECK(umbriel::contrastAdjusted(glyph, button) == glyph); // reads on the raw color: the old, wrong verdict
   const auto adjusted =
       umbriel::contrastAdjusted(glyph, umbriel::asShownBarColor(button, 0.35F, color(1.0F, 1.0F, 1.0F)));
-  CHECK(adjusted != glyph);
-  CHECK_EQ(adjusted[0], 0.0F);
-  CHECK_EQ(adjusted[1], 0.0F);
-  CHECK_EQ(adjusted[2], 0.0F);
+  CHECK(adjusted == color(0.0F, 0.0F, 0.0F));
 }
 
 int main() { return RUN_TESTS(); }

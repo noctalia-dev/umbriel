@@ -25,9 +25,6 @@ namespace umbriel {
     double scale = 1.0;
   };
 
-  // How far the edge sits from the text it shades, in logical pixels.
-  constexpr int kTabLabelShadowOffset = 1;
-
   struct TabLabel {
     wlr_buffer* buffer = nullptr;
     // The text's own box: what a layout centres and clips to.
