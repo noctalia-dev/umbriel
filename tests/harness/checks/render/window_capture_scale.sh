@@ -2,6 +2,7 @@
 # harness: outputs=2
 # A persistent window capture must renegotiate physical buffer sizes after both
 # output scale changes and moves, while preserving native client pixel detail.
+# A capture-scale override replaces the output scale for live and new sessions.
 # An unmapped auxiliary subsurface outside the window must never enlarge its capture.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
@@ -100,6 +101,19 @@ counts=$("$UMBRIEL_PIXEL_PROBE" "$IMAGE" count 'b>0.99&&g<0.01&&r<0.01' 'g>0.99&
 capture_pid=$!
 expect_capture 5 2 1 'initial fractional capture'
 
+for scale in banana 0.5junk -0.5 1.5 nan; do
+  if "$UMBRIEL" capture-scale "$window_id" "$scale" > /dev/null 2>&1; then
+    echo "capture-scale accepted $scale"
+    exit 1
+  fi
+done
+from_line=$(($(wc -l < "$CAPTURE_LOG") + 1))
+"$UMBRIEL" capture-scale "$window_id" 0.5 > /dev/null
+expect_capture 1 2 "$from_line" 'capture-scale override on a live session'
+from_line=$(($(wc -l < "$CAPTURE_LOG") + 1))
+"$UMBRIEL" capture-scale "$window_id" auto > /dev/null
+expect_capture 5 2 "$from_line" 'capture-scale auto restoring the output scale'
+
 from_line=$(($(wc -l < "$CAPTURE_LOG") + 1))
 # Freeze this contained client so no new surface commit can hide a missing
 # capture-source refresh. Capturing its last committed buffer must still work.
@@ -132,5 +146,11 @@ wait "$capture_pid" || true
 "$UMBRIEL" settle > /dev/null
 grim -T "$window_id" "$IMAGE"
 [[ $("$UMBRIEL_PIXEL_PROBE" "$IMAGE" size) == '3200x2000' ]]
+"$UMBRIEL" capture-scale "$window_id" 0.5 > /dev/null
+grim -T "$window_id" "$IMAGE"
+[[ $("$UMBRIEL_PIXEL_PROBE" "$IMAGE" size) == '640x400' ]] || {
+  echo "new capture under the override: expected 640x400, got $("$UMBRIEL_PIXEL_PROBE" "$IMAGE" size)"
+  exit 1
+}
 
-echo 'window captures kept native pixels and updated the same session across scale changes, output moves, and fullscreen'
+echo 'window captures kept native pixels and followed scale changes, output moves, fullscreen, and capture-scale overrides'
