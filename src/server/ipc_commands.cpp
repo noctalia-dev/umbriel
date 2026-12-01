@@ -911,8 +911,6 @@ namespace umbriel {
     return nlohmann::json{{"ok", windows}};
   }
 
-  // The view the window actions target. The qualified call keeps the shared
-  // focus policy distinct from this command's own name.
   nlohmann::json IpcCommands::captureScale(Server& server, IpcArgs args) {
     if (args.size() != 2) {
       return nlohmann::json{{"err", "usage: capture-scale <window-id> <scale|auto>"}};
@@ -947,6 +945,8 @@ namespace umbriel {
     return nlohmann::json{{"ok", nullptr}};
   }
 
+  // The view the window actions target. The qualified call keeps the shared
+  // focus policy distinct from this command's own name.
   nlohmann::json IpcCommands::focusedWindow(Server& server, IpcArgs /*args*/) {
     View* view = umbriel::focusedWindow(server);
     if (view == nullptr) {
