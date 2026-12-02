@@ -2,27 +2,37 @@
 #define _FX_OFFSCREEN_BUFFERS_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <umbrielfx/render/effect.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/util/addon.h>
 
-// Scratch buffers sized to the current render target.
-struct fx_target_buffers {
-  // Blur swaps between the two effects buffers every time it scales the image
-  // Buffer used for effects
-  struct fx_framebuffer* effects_buffer;
-  // Swap buffer used for effects
-  struct fx_framebuffer* effects_buffer_swapped;
-  // Copy of the target under an in-place effect, which the program samples
-  struct fx_framebuffer* in_place_source;
-  struct fx_framebuffer* animation_buffers[FX_ANIMATION_DEPTH];
-  struct fx_framebuffer* animation_backdrop;
+struct fx_framebuffer;
+
+#define FX_OFFSCREEN_IDLE_FRAME_LIMIT 2
+
+// A single leased or idle transient framebuffer in fx_scratch_pool.
+struct fx_scratch_entry {
+  struct fx_framebuffer* fb;
+  int width;
+  int height;
+  uint32_t drm_format;
+  bool in_use;
+  uint32_t idle_frames;
+};
+
+// Per-output pool of transient offscreen framebuffers keyed by (width, height, drm_format).
+struct fx_scratch_pool {
+  struct fx_scratch_entry* entries;
+  size_t count;
+  size_t capacity;
 };
 
 /**
- * Per-output renderer framebuffers. Each buffer is allocated on first use and
- * kept until it is no longer needed or the output goes away.
+ * Per-output renderer framebuffers. Transient buffers are leased from the
+ * scratch pool and aged out when idle; persistent caches are evicted when
+ * unused for consecutive frames or when the output goes away.
  */
 struct fx_offscreen_buffers {
   struct wl_list link; // fx_renderer.offscreen_buffers
@@ -51,27 +61,37 @@ struct fx_offscreen_buffers {
 
   // Contains the blurred background for tiled windows
   struct fx_framebuffer* optimized_blur_buffer;
+  // Full-resolution source dimensions that produced optimized_blur_buffer
+  int optimized_blur_source_width;
+  int optimized_blur_source_height;
   // Whether the optimized blur buffers hold a completed render
   bool optimized_blur_valid;
   // sdr_tf the optimized blur buffers were rendered in linear light with, or 0
   // when they hold encoded values
   enum wlr_color_transfer_function optimized_blur_sdr_tf;
   // Contains the non-blurred background for tiled windows. Used for blurring
-  // optimized surfaces with an alpha. Just as inefficient as the regular blur.
+  // optimized surfaces with an alpha.
   struct fx_framebuffer* optimized_no_blur_buffer;
-  // Contains the original pixels to draw over the areas where artifact are visible
-  struct fx_framebuffer* blur_saved_pixels_buffer;
-  // Sized to the output
-  struct fx_target_buffers output;
-  // Sized to a group capture and everything nested in it, so a group capture
-  // never resizes the output set. Dropped after a pass that uses none.
-  struct fx_target_buffers group;
+  uint32_t optimized_blur_idle_frames;
+  uint32_t optimized_no_blur_idle_frames;
+
+  // Per-output transient scratch FBO pool
+  struct fx_scratch_pool scratch;
 };
 
+struct fx_framebuffer*
+fx_scratch_acquire(struct fx_offscreen_buffers* fbos, int width, int height, uint32_t drm_format);
+void fx_scratch_release(struct fx_offscreen_buffers* fbos, struct fx_framebuffer* fb);
+void fx_scratch_end_frame(struct fx_offscreen_buffers* fbos, uint32_t max_idle_frames);
+
+bool fx_offscreen_buffers_age_optimized_blur(
+    struct fx_offscreen_buffers* fbos, bool used_blur, bool used_no_blur, uint32_t max_idle_frames
+);
+
 void fx_offscreen_buffers_destroy(struct fx_offscreen_buffers* fbos);
-void fx_offscreen_buffers_clear_group(struct fx_offscreen_buffers* fbos);
+// Non-allocating lookup; returns NULL if the output has no offscreen buffers yet.
+struct fx_offscreen_buffers* fx_offscreen_buffers_lookup(struct wlr_output* output);
 struct fx_offscreen_buffers* fx_offscreen_buffers_try_get(struct wlr_output* output);
 void fx_offscreen_buffers_invalidate_blend(struct wlr_output* output);
-void fx_renderer_clear_animation_buffers(struct wlr_output* output);
 
 #endif
