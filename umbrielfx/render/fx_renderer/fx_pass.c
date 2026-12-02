@@ -38,6 +38,7 @@
 // wlr_color_transfer_function values, which stop at BT.1886.
 #define FX_TRANSFER_FUNCTION_POWER 32
 #define FX_TRANSFER_FUNCTION_LUT 64
+#define FX_TRANSFER_FUNCTION_ICC_LUT 128
 
 struct fx_render_texture_options fx_render_texture_options_default(const struct wlr_render_texture_options* base) {
   struct fx_render_texture_options options = {
@@ -456,6 +457,12 @@ static bool render_pass_apply_output_transform(struct fx_gles_render_pass* pass)
     glUniform1i(shader->inverse_eotf, pass->output_tf);
     glUniform1i(shader->has_lut, pass->output_lut != 0);
     glUniform1f(shader->lut_dim, pass->output_lut_dim);
+    glUniform1f(shader->icc_lut_dim, pass->output_icc_lut_dim);
+    if (pass->output_icc_lut != 0) {
+      glActiveTexture(GL_TEXTURE2);
+      glBindTexture(GL_TEXTURE_2D, pass->output_icc_lut);
+      glUniform1i(shader->icc_lut, 2);
+    }
     if (pass->output_lut != 0) {
       glActiveTexture(GL_TEXTURE1);
       glBindTexture(GL_TEXTURE_2D, pass->output_lut);
@@ -467,6 +474,8 @@ static bool render_pass_apply_output_transform(struct fx_gles_render_pass* pass)
   set_tex_matrix(shader->tex_proj, WL_OUTPUT_TRANSFORM_NORMAL, &src_box);
   render(&box, &pass->updated_region, shader->pos_attrib);
 
+  glActiveTexture(GL_TEXTURE2);
+  glBindTexture(GL_TEXTURE_2D, 0);
   glActiveTexture(GL_TEXTURE1);
   glBindTexture(GL_TEXTURE_2D, 0);
   glActiveTexture(GL_TEXTURE0);
@@ -1924,6 +1933,7 @@ struct output_transform_state {
   float matrix[9];
   enum wlr_color_transfer_function tf;
   struct wlr_color_transform_lut_3x1d* lut;
+  struct wlr_color_transform* icc;
   bool has_matrix;
   bool has_eotf;
 };
@@ -1931,7 +1941,7 @@ struct output_transform_state {
 static bool output_transform_collect(struct output_transform_state* state, struct wlr_color_transform* transform) {
   switch (transform->type) {
   case COLOR_TRANSFORM_MATRIX: {
-    if (state->has_matrix || state->has_eotf || state->lut != NULL) {
+    if (state->has_matrix || state->has_eotf || state->icc != NULL || state->lut != NULL) {
       return false;
     }
     struct wlr_color_transform_matrix* matrix = wl_container_of(transform, matrix, base);
@@ -1940,7 +1950,7 @@ static bool output_transform_collect(struct output_transform_state* state, struc
     return true;
   }
   case COLOR_TRANSFORM_INVERSE_EOTF: {
-    if (state->has_eotf || state->lut != NULL) {
+    if (state->has_eotf || state->icc != NULL || state->lut != NULL) {
       return false;
     }
     struct wlr_color_transform_inverse_eotf* eotf = wlr_color_transform_inverse_eotf_from_base(transform);
@@ -1964,7 +1974,11 @@ static bool output_transform_collect(struct output_transform_state* state, struc
     return true;
   }
   case COLOR_TRANSFORM_LCMS2:
-    return false;
+    if (state->icc != NULL || state->has_matrix || state->has_eotf || state->lut != NULL) {
+      return false;
+    }
+    state->icc = transform;
+    return true;
   }
   return false;
 }
@@ -1980,13 +1994,44 @@ static void log_unsupported_output_transform(void) {
   wlr_log(WLR_ERROR, "Unsupported output color transform");
 }
 
-static bool upload_lut_texture(const struct wlr_color_transform_lut_3x1d* lut, GLuint* texture) {
+static bool
+upload_color_table(size_t width, size_t height, GLenum format, GLint filter, const uint8_t* data, GLuint* texture) {
   GLint max_size;
   glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_size);
-  if (lut->dim > (size_t)max_size || lut->dim > INT32_MAX / 6) {
+  if (width > (size_t)max_size || height > (size_t)max_size) {
     return false;
   }
 
+  while (glGetError() != GL_NO_ERROR) {
+  }
+  glGenTextures(1, texture);
+  glBindTexture(GL_TEXTURE_2D, *texture);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  GLint alignment;
+  glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glTexImage2D(GL_TEXTURE_2D, 0, format, width, height, 0, format, GL_UNSIGNED_BYTE, data);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  bool upload_failed = false;
+  while (glGetError() != GL_NO_ERROR) {
+    upload_failed = true;
+  }
+  if (upload_failed || *texture == 0) {
+    glDeleteTextures(1, texture);
+    *texture = 0;
+    return false;
+  }
+  return true;
+}
+
+static bool upload_lut_texture(const struct wlr_color_transform_lut_3x1d* lut, GLuint* texture) {
+  if (lut->dim > INT32_MAX / 6) {
+    return false;
+  }
   uint8_t* data = malloc(lut->dim * 3 * 2);
   if (data == NULL) {
     return false;
@@ -1995,30 +2040,67 @@ static bool upload_lut_texture(const struct wlr_color_transform_lut_3x1d* lut, G
     data[i * 2] = lut->lut_3x1d[i] >> 8;
     data[i * 2 + 1] = lut->lut_3x1d[i] & 0xFF;
   }
-
-  while (glGetError() != GL_NO_ERROR) {
-  }
-  glGenTextures(1, texture);
-  glBindTexture(GL_TEXTURE_2D, *texture);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE_ALPHA, lut->dim, 3, 0, GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE, data);
-  glBindTexture(GL_TEXTURE_2D, 0);
+  const bool uploaded = upload_color_table(lut->dim, 3, GL_LUMINANCE_ALPHA, GL_NEAREST, data, texture);
   free(data);
-  bool upload_failed = false;
-  while (glGetError() != GL_NO_ERROR) {
-    upload_failed = true;
+  return uploaded;
+}
+
+enum { ICC_LUT_DIM = 65, ICC_LUT_TILES_PER_ROW = 8 };
+
+static float icc_input_coordinate(size_t index, bool decode) {
+  const float value = (float)index / (ICC_LUT_DIM - 1);
+  // Sample the output transform on a grid uniform in sRGB code values so
+  // small steps in linear light near black still have enough samples.
+  if (decode) {
+    return value;
   }
-  if (upload_failed || *texture == 0) {
-    glDeleteTextures(1, texture);
-    *texture = 0;
-    while (glGetError() != GL_NO_ERROR) {
-    }
+  return value <= 0.04045f ? value / 12.92f : powf((value + 0.055f) / 1.055f, 2.4f);
+}
+
+static bool upload_icc_lut_texture(struct wlr_color_transform* transform, bool decode, GLuint* texture) {
+  const size_t dim = ICC_LUT_DIM;
+  const size_t columns = ICC_LUT_TILES_PER_ROW;
+  // Each B slice contains two adjacent RGB tiles for the high and low bytes.
+  // Bilinear filtering on each tile and interpolation between B slices give
+  // trilinear RGB16 sampling on GLES2 without requiring a 3D texture extension.
+  const size_t width = 2 * columns * dim;
+  const size_t height = ((dim + columns - 1) / columns) * dim;
+  uint8_t* data = calloc(width * height, 3);
+  if (data == NULL) {
     return false;
   }
-  return true;
+  float coordinates[ICC_LUT_DIM];
+  for (size_t i = 0; i < dim; i++) {
+    coordinates[i] = icc_input_coordinate(i, decode);
+  }
+  for (size_t b = 0; b < dim; b++) {
+    const size_t tile_x = 2 * (b % columns) * dim;
+    const size_t tile_y = (b / columns) * dim;
+    for (size_t g = 0; g < dim; g++) {
+      for (size_t r = 0; r < dim; r++) {
+        const float in[3] = {coordinates[r], coordinates[g], coordinates[b]};
+        float out[3];
+        wlr_color_transform_eval(transform, out, in);
+        uint8_t* high = &data[3 * ((tile_y + g) * width + tile_x + r)];
+        uint8_t* low = high + 3 * dim;
+        for (size_t channel = 0; channel < 3; channel++) {
+          if (!isfinite(out[channel])) {
+            free(data);
+            return false;
+          }
+          // The inverse returns extended linear sRGB; reserve [-1, 2] to
+          // keep typical wide-gamut display coordinates through composition.
+          const float value = decode ? (out[channel] + 1.0f) / 3.0f : out[channel];
+          const uint16_t code = lroundf(fminf(fmaxf(value, 0.0f), 1.0f) * UINT16_MAX);
+          high[channel] = code >> 8;
+          low[channel] = code & 0xff;
+        }
+      }
+    }
+  }
+  const bool uploaded = upload_color_table(width, height, GL_RGB, GL_LINEAR, data, texture);
+  free(data);
+  return uploaded;
 }
 
 void fx_lut_texture_destroy(struct fx_lut_texture* lut) {
@@ -2048,8 +2130,8 @@ static const struct wlr_addon_interface lut_texture_addon_impl = {
 };
 
 static struct fx_lut_texture*
-get_or_create_lut_texture(struct fx_renderer* renderer, struct wlr_color_transform_lut_3x1d* transform) {
-  struct wlr_addon* addon = wlr_addon_find(&transform->base.addons, renderer, &lut_texture_addon_impl);
+get_or_create_lut_texture(struct fx_renderer* renderer, struct wlr_color_transform* transform, bool decode) {
+  struct wlr_addon* addon = wlr_addon_find(&transform->addons, renderer, &lut_texture_addon_impl);
   if (addon != NULL) {
     struct fx_lut_texture* lut = NULL;
     return wl_container_of(addon, lut, addon);
@@ -2060,13 +2142,21 @@ get_or_create_lut_texture(struct fx_renderer* renderer, struct wlr_color_transfo
     return NULL;
   }
   lut->renderer = renderer;
-  lut->dim = transform->dim;
-  if (!upload_lut_texture(transform, &lut->texture)) {
+  bool uploaded;
+  if (transform->type == COLOR_TRANSFORM_LCMS2) {
+    lut->dim = ICC_LUT_DIM;
+    uploaded = upload_icc_lut_texture(transform, decode, &lut->texture);
+  } else {
+    struct wlr_color_transform_lut_3x1d* table = color_transform_lut_3x1d_from_base(transform);
+    lut->dim = table->dim;
+    uploaded = upload_lut_texture(table, &lut->texture);
+  }
+  if (!uploaded) {
     free(lut);
     return NULL;
   }
 
-  wlr_addon_init(&lut->addon, &transform->base.addons, renderer, &lut_texture_addon_impl);
+  wlr_addon_init(&lut->addon, &transform->addons, renderer, &lut_texture_addon_impl);
   wl_list_insert(&renderer->lut_textures, &lut->link);
   return lut;
 }
@@ -2191,12 +2281,14 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
   glUseProgram(shader->program);
 
   // A curve the named enum cannot express decodes through an exponent or a
-  // 3x1D LUT. Both are resolved before the source texture binds, so a LUT
+  // 3x1D or ICC LUT. These are resolved before the source texture binds, so a LUT
   // upload cannot disturb unit 0.
   const bool source_power = fx_options->transfer_function_power > 0.0F;
+  struct wlr_color_transform* decode = fx_options->decode_transform;
+  const bool source_icc = decode != NULL && decode->type == COLOR_TRANSFORM_LCMS2;
   struct fx_lut_texture* source_lut = NULL;
-  if (fx_options->decode_transform != NULL && fx_options->decode_transform->type == COLOR_TRANSFORM_LUT_3X1D) {
-    source_lut = get_or_create_lut_texture(renderer, color_transform_lut_3x1d_from_base(fx_options->decode_transform));
+  if (source_icc || (decode != NULL && decode->type == COLOR_TRANSFORM_LUT_3X1D)) {
+    source_lut = get_or_create_lut_texture(renderer, decode, true);
   }
   if (fx_options->decode_transform != NULL && source_lut == NULL && !renderer->content_decode_fallback_logged) {
     renderer->content_decode_fallback_logged = true;
@@ -2248,7 +2340,8 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
     color_primaries_transform_relative_colorimetric(options->primaries, &primaries_srgb, matrix);
     transpose_color_matrix(primaries_matrix, matrix);
   }
-  const int decode_tf = source_power ? FX_TRANSFER_FUNCTION_POWER : source_lut != NULL ? FX_TRANSFER_FUNCTION_LUT : 0;
+  const int lut_tf = source_icc ? FX_TRANSFER_FUNCTION_ICC_LUT : FX_TRANSFER_FUNCTION_LUT;
+  const int decode_tf = source_power ? FX_TRANSFER_FUNCTION_POWER : source_lut != NULL ? lut_tf : 0;
   glUniform1i(shader->source_tf, color_passthrough ? 0 : decode_tf != 0 ? decode_tf : (int)source_tf);
   glUniform1f(shader->source_tf_power, source_power ? fx_options->transfer_function_power : 1.0F);
   if (source_lut != NULL) {
@@ -3844,8 +3937,17 @@ struct fx_gles_render_pass* fx_begin_buffer_pass(
     target = *blend_buffer;
     memcpy(pass->output_matrix, state.matrix, sizeof(pass->output_matrix));
     pass->output_tf = state.tf;
+    if (state.icc != NULL) {
+      struct fx_lut_texture* lut = get_or_create_lut_texture(renderer, state.icc, false);
+      if (lut == NULL) {
+        free(pass);
+        return NULL;
+      }
+      pass->output_icc_lut = lut->texture;
+      pass->output_icc_lut_dim = lut->dim;
+    }
     if (state.lut != NULL) {
-      struct fx_lut_texture* lut = get_or_create_lut_texture(renderer, state.lut);
+      struct fx_lut_texture* lut = get_or_create_lut_texture(renderer, &state.lut->base, false);
       if (lut == NULL) {
         free(pass);
         return NULL;

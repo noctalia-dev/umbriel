@@ -4,6 +4,7 @@
 #include "output/colorimetry.h"
 
 #include "check.h"
+#include "output/colorimetry_internal.h"
 #include "output/hdr_metadata.h"
 #include "server/color_description.h"
 
@@ -638,7 +639,7 @@ UMBRIEL_TEST(iccTabulatedTrcBakesEncodeCurve) {
 #endif
 }
 
-UMBRIEL_TEST(iccLutProfilesAreRejected) {
+UMBRIEL_TEST(incompleteIccLutProfilesAreRejected) {
 #if !UMBRIEL_HAS_LCMS2
   std::println("skip: built without lcms2");
 #else
@@ -659,17 +660,31 @@ UMBRIEL_TEST(iccLutProfilesAreRejected) {
   if (profile == nullptr) {
     return;
   }
-  // A presence-only probe: lcms2 refuses to serialize ad-hoc pipelines as
-  // mAB/mBA, but the parser rejects on the tag's presence alone, so a raw
-  // A2B0 tag is exactly what the rejection must key on.
-  const std::array<uint8_t, 4> lutTag{0x6D, 0x66, 0x74, 0x32}; // 'mft2'
+  // A LUT16 with three input and output channels, a 2³ grid and two-entry curves.
+  std::vector<uint8_t> lutTag(52 + 2 * (3 * 2 + 3 * 2 + 8 * 3));
+  writeU32Be(lutTag, 0, 0x6d667432); // 'mft2'
+  lutTag[8] = 3;
+  lutTag[9] = 3;
+  lutTag[10] = 2;
+  writeU16Be(lutTag, 48, 2);
+  writeU16Be(lutTag, 50, 2);
   CHECK(cmsWriteRawTag(profile, cmsSigAToB0Tag, lutTag.data(), static_cast<cmsUInt32Number>(lutTag.size())));
-  const std::vector<uint8_t> bytes = saveProfile(profile);
+  std::vector<uint8_t> bytes = saveProfile(profile);
   cmsCloseProfile(profile);
 
+  // A missing reverse LUT must fall back even when matrix-shaper tags exist.
   const umbriel::IccParse parsed = umbriel::parseIccProfile(bytes);
   CHECK(!parsed.colorimetry.has_value());
-  CHECK(parsed.error.contains("LUT"));
+  CHECK(!parsed.hasDisplayLuts);
+  CHECK(!parsed.error.empty());
+
+  const auto tag = findTag(bytes, {'A', '2', 'B', '0'});
+  CHECK(tag.has_value());
+  if (!tag) {
+    return;
+  }
+  writeU32Be(bytes, tag->entryOffset + 8, 52);
+  CHECK(!umbriel::color_detail::iccStructureError(bytes).empty());
 #endif
 }
 
@@ -780,7 +795,7 @@ UMBRIEL_TEST(sdrGamutTransformRefusesAnUnadaptableWhite) {
   }
 }
 
-UMBRIEL_TEST(iccVcgtIsIgnoredOnMatrixShaperProfiles) {
+UMBRIEL_TEST(invalidIccVcgtIsIgnoredOnMatrixShaperProfiles) {
 #if !UMBRIEL_HAS_LCMS2
   std::println("skip: built without lcms2");
 #else
@@ -801,14 +816,30 @@ UMBRIEL_TEST(iccVcgtIsIgnoredOnMatrixShaperProfiles) {
   if (profile == nullptr) {
     return;
   }
-  // vcgt is a pre-dispatch gamma ramp, not content colorimetry: parse must warn and ignore it.
-  const std::array<uint8_t, 4> ramp{0x00, 0x00, 0xFF, 0xFF};
+  // Two 16-bit values per channel, with distinct white endpoints.
+  const std::array<uint8_t, 30> ramp{
+      'v', 'c', 'g', 't', 0, 0,    0,    0, 0, 0,    0,    0, 0, 3,    0,
+      2,   0,   2,   0,   0, 0xff, 0xff, 0, 0, 0xbf, 0xff, 0, 0, 0x7f, 0xff,
+  };
   CHECK(cmsWriteRawTag(profile, cmsSigVcgtTag, ramp.data(), static_cast<cmsUInt32Number>(ramp.size())));
-  const std::vector<uint8_t> bytes = saveProfile(profile);
+  std::vector<uint8_t> bytes = saveProfile(profile);
   cmsCloseProfile(profile);
 
+  const umbriel::IccParse valid = umbriel::parseIccProfile(bytes);
+  CHECK(valid.colorimetry.has_value());
+  CHECK(valid.calibration != nullptr);
+
+  // Keep the ramp's bytes in the profile but shorten its declared tag. A
+  // malformed calibration tag should leave the matrix-shaper transform usable.
+  const auto tag = findTag(bytes, {'v', 'c', 'g', 't'});
+  CHECK(tag.has_value());
+  if (!tag) {
+    return;
+  }
+  writeU32Be(bytes, tag->entryOffset + 8, 20);
   const umbriel::IccParse parsed = umbriel::parseIccProfile(bytes);
   CHECK(parsed.colorimetry.has_value());
+  CHECK(parsed.calibration == nullptr);
   CHECK(std::ranges::any_of(parsed.warnings, [](const std::string& warning) { return warning.contains("vcgt"); }));
 #endif
 }

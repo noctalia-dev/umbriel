@@ -44,6 +44,8 @@ namespace umbriel {
     // advertised encoding and what it renders never disagree. Null when the
     // named curve or tfPower above is already exact.
     SharedColorTransform decodeTransform;
+    // A configured display LUT is only representable by its ICC profile.
+    bool iccOnly = false;
     ColorLuminances luminances;
     float luminanceMultiplier = 1.0F;
     bool customLuminances = false;

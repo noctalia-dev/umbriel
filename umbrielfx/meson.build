@@ -148,6 +148,7 @@ foreach shader : [
   'corner_alpha.frag',
   'effect_light.frag',
   'gradient.frag',
+  'icc_lut.frag',
   'output.frag',
   'quad.frag',
   'quad_grad.frag',
