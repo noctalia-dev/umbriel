@@ -456,7 +456,7 @@ namespace umbriel {
             && !entry->minimized()
             && entry->workspace() == workspace
             && entry->inputDelegate()->acceptsKeyboardFocus()) {
-          focusView(entry.get());
+          focusView(entry.get(), FocusReason::Refocus);
           return true;
         }
       }
