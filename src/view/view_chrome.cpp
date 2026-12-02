@@ -185,6 +185,9 @@ namespace umbriel {
       const double target = focused || !m_mapped || !animation.enabled || !dim.enabled ? 1.0 : 1.0 - dim.dim;
       if (m_mapped && focusChanged && animation.enabled && dim.enabled) {
         m_focusDim.retarget(target, dim.durationMs, dim.curve);
+        if (const Output* out = currentOutput()) {
+          m_focusDim.seedStartMsec(out->latestVblankMsec());
+        }
         scheduleFrame();
       } else {
         m_focusDim.snap(target);

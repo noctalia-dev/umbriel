@@ -2121,10 +2121,7 @@ namespace umbriel {
     }
     // Sample animations on this output's vblank cadence rather than when the frame event got dispatched, so event-loop
     // latency and other outputs' rendering do not make motion steps uneven.
-    const uint64_t nowNs = static_cast<uint64_t>(now.tv_sec) * 1'000'000'000 + static_cast<uint64_t>(now.tv_nsec);
-    const uint64_t vblankNs = latestVblankNs(nowNs, m_lastPresentNs, m_refreshNs);
-    const uint64_t sampleNs = vblankNs != 0 ? vblankNs : nowNs;
-    m_server->tickAnimations(m_server->animationFrameClockMsec(static_cast<double>(sampleNs) / 1e6));
+    m_server->tickAnimations(latestVblankMsec());
     if (stampEffectTime && m_outputEffectsTimed) {
       applyOutputEffects();
     }
@@ -2535,6 +2532,15 @@ namespace umbriel {
         }
       }
     }
+  }
+
+  double Output::latestVblankMsec() const {
+    timespec now{};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    const uint64_t nowNs = static_cast<uint64_t>(now.tv_sec) * 1'000'000'000 + static_cast<uint64_t>(now.tv_nsec);
+    const uint64_t vblankNs = latestVblankNs(nowNs, m_lastPresentNs, m_refreshNs);
+    const uint64_t sampleNs = vblankNs != 0 ? vblankNs : nowNs;
+    return m_server->animationFrameClockMsec(static_cast<double>(sampleNs) / 1e6);
   }
 
   void Output::handleDestroy() {
