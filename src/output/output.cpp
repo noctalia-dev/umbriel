@@ -1675,6 +1675,7 @@ namespace umbriel {
     wlr_box outputArea{};
     wlr_output_effective_resolution(m_output, &outputArea.width, &outputArea.height);
     if (outputArea.width <= 0 || outputArea.height <= 0) {
+      m_arrangedUsableArea = {};
       return;
     }
 
@@ -1744,21 +1745,22 @@ namespace umbriel {
     m_server->scheduleIpcLayersEvent();
     m_server->scheduleIpcOutputsEvent();
     const wlr_box layoutUsableArea = this->usableArea();
-    // Arrangement runs on every layer commit; only a changed result is worth a line.
-    const wlr_box& logged = m_loggedUsableArea;
-    if (layoutUsableArea.x != logged.x
-        || layoutUsableArea.y != logged.y
-        || layoutUsableArea.width != logged.width
-        || layoutUsableArea.height != logged.height) {
-      m_loggedUsableArea = layoutUsableArea;
+    // Arrangement runs on every layer commit. Only a changed usable area re-lays out the workspace: that arrange is
+    // unanimated, so running it for a layer that reserves nothing (an OSD) would land an in-flight scroll at once.
+    const wlr_box& arranged = m_arrangedUsableArea;
+    if (layoutUsableArea.x != arranged.x
+        || layoutUsableArea.y != arranged.y
+        || layoutUsableArea.width != arranged.width
+        || layoutUsableArea.height != arranged.height) {
+      m_arrangedUsableArea = layoutUsableArea;
       markDirty(Dirty::QuitConfirm);
       kLog.debug(
           "{} usable={}x{}+{}+{}", m_output->name, layoutUsableArea.width, layoutUsableArea.height, layoutUsableArea.x,
           layoutUsableArea.y
       );
-    }
-    if (m_workspaceGroup != nullptr && m_workspaceGroup->active() != nullptr) {
-      m_workspaceGroup->active()->markArrange(false);
+      if (m_workspaceGroup != nullptr && m_workspaceGroup->active() != nullptr) {
+        m_workspaceGroup->active()->markArrange(false);
+      }
     }
   }
 
