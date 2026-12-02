@@ -104,6 +104,7 @@ namespace umbriel {
     // Seconds persistent effects on this output draw at. Advances on effect frames, follows the clock while nothing
     // here needs them, and holds the frozen instant while the clock is frozen.
     float effectSeconds() const { return m_effectSeconds; }
+    // The animation clock at this output's latest vblank, the instant its frames sample animations at.
     double latestVblankMsec() const;
     // Effect instances on this output that need frames of their own.
     unsigned effectEligible() const;

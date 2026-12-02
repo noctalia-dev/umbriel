@@ -866,7 +866,7 @@ namespace umbriel {
     const double roundedTarget = std::round(targetSteps);
     const double roundingMargin = 0.5 - std::abs(targetSteps - roundedTarget);
     const double remaining = springDisplacementBound(m_current, m_target, m_velocity, m_curve.spring) * stepsPerUnit;
-    if (!std::isfinite(remaining) || roundingMargin <= 0.0 || remaining >= roundingMargin) {
+    if (roundingMargin <= 0.0 || remaining >= roundingMargin) {
       return false;
     }
     snap(m_target);
