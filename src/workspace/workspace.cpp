@@ -2218,7 +2218,7 @@ namespace umbriel {
     }
     const auto& floatingOrder = stacking ? m_views : m_floatingStack;
     std::ranges::copy_if(floatingOrder, std::back_inserter(ring), [](const View* view) {
-      return view->floating() && !view->minimized();
+      return view->mapped() && view->floating() && !view->minimized();
     });
     if (stacking) {
       const Cursor* cursor = m_group != nullptr ? m_group->server()->cursor() : nullptr;
