@@ -148,6 +148,9 @@ namespace umbriel {
 
   bool LayerSurface::tickAnimations(double nowMsec) {
     const bool ticked = m_fade.tick(nowMsec);
+    if (ticked && effectRegistry().animationPreset(AnimationEvent::Layers) == nullptr) {
+      m_fade.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
+    }
     if (m_scene != nullptr) {
       bindAnimationEffect(&m_scene->tree->node, AnimationEvent::Layers, m_fade);
       bindAnimationEffect(&m_popupTree->node, AnimationEvent::Layers, m_fade);
