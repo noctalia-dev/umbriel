@@ -192,6 +192,25 @@ global_shortcuts_protocol_c = custom_target(
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
 
+capture_scale_server_h = custom_target(
+  'umbriel-capture-scale-v1-server-protocol.h',
+  input: 'protocols/umbriel-capture-scale-v1.xml',
+  output: 'umbriel-capture-scale-v1-server-protocol.h',
+  command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+)
+capture_scale_client_h = custom_target(
+  'umbriel-capture-scale-v1-client-protocol.h',
+  input: 'protocols/umbriel-capture-scale-v1.xml',
+  output: 'umbriel-capture-scale-v1-client-protocol.h',
+  command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
+)
+capture_scale_protocol_c = custom_target(
+  'umbriel-capture-scale-v1-protocol.c',
+  input: 'protocols/umbriel-capture-scale-v1.xml',
+  output: 'umbriel-capture-scale-v1-protocol.c',
+  command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+)
+
 # umbrielfx's vendored layer-shell scene helper needs this server header, so it
 # is generated before the subdir that consumes it.
 layer_shell_protocol_h = custom_target(
@@ -563,7 +582,7 @@ ext_foreign_toplevel_list_client_h = custom_target(
   output: 'ext-foreign-toplevel-list-v1-client-protocol.h',
   command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
 )
-ext_foreign_toplevel_list_client_c = custom_target(
+ext_foreign_toplevel_list_protocol_c = custom_target(
   'ext-foreign-toplevel-list-v1-protocol.c',
   input: wayland_protocols_dep.get_variable(pkgconfig: 'pkgdatadir') / 'staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml',
   output: 'ext-foreign-toplevel-list-v1-protocol.c',
@@ -821,6 +840,7 @@ core_sources = files(
   'src/server/allocator.cpp',
   'src/server/server.cpp',
   'src/server/server_events.cpp',
+  'src/server/capture_scale_protocol.cpp',
   'src/server/server_keybinds.cpp',
   'src/server/server_outputs.cpp',
   'src/server/dmabuf_implicit_barrier.cpp',
@@ -947,6 +967,9 @@ umbriel_core = static_library(
     input_capture_protocol_c,
     global_shortcuts_server_h,
     global_shortcuts_protocol_c,
+    capture_scale_server_h,
+    capture_scale_protocol_c,
+    ext_foreign_toplevel_list_protocol_c,
     toplevel_drag_server_h,
     toplevel_drag_c,
     xdg_shell_client_c,

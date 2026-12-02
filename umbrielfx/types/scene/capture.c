@@ -25,6 +25,7 @@ struct scene_node_source {
 
   size_t num_started;
   float scale;
+  bool frame_requested;
   bool revoked;
   struct wl_event_source* revoke_timer;
 
@@ -161,6 +162,7 @@ static void source_stop(struct wlr_ext_image_capture_source_v1* base) {
     return;
   }
 
+  source->frame_requested = false;
   struct wlr_output_state state;
   wlr_output_state_init(&state);
   wlr_output_state_set_enabled(&state, false);
@@ -170,11 +172,15 @@ static void source_stop(struct wlr_ext_image_capture_source_v1* base) {
 
 static void source_request_frame(struct wlr_ext_image_capture_source_v1* base, bool schedule_frame) {
   struct scene_node_source* source = wl_container_of(base, source, base);
+  if (schedule_frame) {
+    // A session can have accumulated damage even when the shared scene has none.
+    source->frame_requested = true;
+  }
   if (source->output.frame_pending) {
     wlr_output_send_frame(&source->output);
   }
-  if (schedule_frame) {
-    wlr_output_update_needs_frame(&source->output);
+  if (source->frame_requested) {
+    wlr_output_schedule_frame(&source->output);
   }
 }
 
@@ -305,6 +311,16 @@ static void source_destroy(struct scene_node_source* source) {
   free(source);
 }
 
+bool umbrielfx_scene_capture_source_destroy_if_unused(struct wlr_ext_image_capture_source_v1* base) {
+  assert(base != NULL && base->impl == &source_impl);
+  struct scene_node_source* source = wl_container_of(base, source, base);
+  if (source->revoked || source->num_started != 0 || !wl_list_empty(&base->resources)) {
+    return false;
+  }
+  source_destroy(source);
+  return true;
+}
+
 static int source_finish_revoke(void* data) {
   source_destroy(data);
   return 0;
@@ -340,12 +356,12 @@ static void source_handle_output_frame(struct wl_listener* listener, void* data)
     return;
   }
 
-  if (!wlr_scene_output_needs_frame(source->scene_output)) {
+  if (!source->frame_requested && !wlr_scene_output_needs_frame(source->scene_output)) {
     return;
   }
 
-  // We can only emit frames with damage
-  if (!pixman_region32_empty(&source->scene_output->pending_commit_damage)) {
+  if (source->frame_requested || !pixman_region32_empty(&source->scene_output->pending_commit_damage)) {
+    source->frame_requested = false;
     source_render(source);
   }
 
@@ -358,6 +374,11 @@ struct wlr_ext_image_capture_source_v1* wlr_ext_image_capture_source_v1_create_w
     struct wlr_scene_node* node, struct wl_event_loop* event_loop, struct wlr_allocator* allocator,
     struct wlr_renderer* renderer
 ) {
+  struct wlr_scene* scene = scene_node_get_root(node);
+  if (wl_list_length(&scene->outputs) >= UMBRIELFX_SCENE_CAPTURE_MAX_OUTPUTS) {
+    wlr_log(WLR_ERROR, "Too many scene outputs for window capture");
+    return NULL;
+  }
   struct scene_node_source* source = calloc(1, sizeof(*source));
   if (source == NULL) {
     return NULL;
@@ -386,7 +407,6 @@ struct wlr_ext_image_capture_source_v1* wlr_ext_image_capture_source_v1_create_w
     return NULL;
   }
 
-  struct wlr_scene* scene = scene_node_get_root(node);
   source->scene_output = wlr_scene_output_create(scene, &source->output);
   if (source->scene_output == NULL) {
     wlr_output_finish(&source->output);
@@ -424,6 +444,30 @@ void umbrielfx_scene_capture_source_set_scale(struct wlr_ext_image_capture_sourc
   source->scale = scale;
   // Cached but idle sources must not allocate or render until capture starts.
   if (source->num_started > 0 && source->scene_output != NULL) {
+    source_render(source);
+  }
+}
+
+void umbrielfx_scene_capture_source_refresh(struct wlr_ext_image_capture_source_v1* base) {
+  if (base == NULL) {
+    return;
+  }
+  assert(base->impl == &source_impl);
+  struct scene_node_source* source = wl_container_of(base, source, base);
+  if (source->num_started > 0 && source->scene_output != NULL) {
+    struct wlr_box extents;
+    get_scene_node_extents(source->node, &extents);
+    if (extents.width <= 0 || extents.height <= 0) {
+      return;
+    }
+    double width = ceil(extents.width * (double)source->scale);
+    double height = ceil(extents.height * (double)source->scale);
+    if (extents.x == source->scene_output->x
+        && extents.y == source->scene_output->y
+        && width == source->output.width
+        && height == source->output.height) {
+      return;
+    }
     source_render(source);
   }
 }

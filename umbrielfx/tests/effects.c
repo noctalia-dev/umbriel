@@ -8,6 +8,7 @@
 #include "umbrielfx/types/scene_capture.h"
 
 #include <stdarg.h>
+#include <wlr/interfaces/wlr_ext_image_capture_source_v1.h>
 #include <wlr/util/log.h>
 #include <wlr/util/transform.h>
 
@@ -3153,6 +3154,62 @@ static bool test_output_effects(struct fixture* fixture) {
 
 #include "workspace_reveal.h"
 
+static bool test_capture_scheduling(struct fixture* fixture) {
+  const float white[4] = {1, 1, 1, 1};
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_rect* rect = wlr_scene_rect_create(&scene->tree, 16, 16, white);
+  struct wlr_ext_image_capture_source_v1* source = wlr_ext_image_capture_source_v1_create_with_scene_node(
+      &scene->tree.node, wl_display_get_event_loop(fixture->display), fixture->allocator, fixture->renderer
+  );
+  if (!check(source != NULL, "capture source created")) {
+    wlr_scene_node_destroy(&scene->tree.node);
+    return false;
+  }
+  struct wlr_scene_output* capture = wl_container_of(scene->outputs.next, capture, link);
+  struct wlr_output* output = capture->output;
+  source->impl->start(source, false);
+  bool ok = check(output->width == 16 && output->height == 16, "capture starts at scene size");
+  ok &= check(!umbrielfx_scene_capture_source_destroy_if_unused(source), "an active session keeps its source");
+
+  pixman_region32_clear(&capture->pending_commit_damage);
+  output->needs_frame = false;
+  uint32_t commits = output->commit_seq;
+  for (int i = 0; i < 10; i++) {
+    umbrielfx_scene_capture_source_refresh(source);
+  }
+  ok &= check(output->commit_seq == commits, "unchanged bounds do not render");
+  commits = output->commit_seq;
+  for (int i = 0; i < 10; i++) {
+    wl_signal_emit_mutable(&output->events.frame, output);
+  }
+  ok &= check(output->commit_seq == commits, "idle frame events do not render");
+
+  commits = output->commit_seq;
+  source->impl->request_frame(source, true);
+  wl_signal_emit_mutable(&output->events.frame, output);
+  ok &= check(output->commit_seq == commits + 1, "a session with accumulated damage gets a frame");
+  commits = output->commit_seq;
+  pixman_region32_clear(&capture->pending_commit_damage);
+  output->needs_frame = false;
+  wl_signal_emit_mutable(&output->events.frame, output);
+  ok &= check(output->commit_seq == commits, "the requested frame is not repeated");
+
+  const float red[4] = {1, 0, 0, 1};
+  wlr_scene_rect_set_color(rect, red);
+  wl_signal_emit_mutable(&output->events.frame, output);
+  ok &= check(output->commit_seq == commits + 1, "scene damage renders a new frame");
+  commits = output->commit_seq;
+
+  wlr_scene_rect_set_size(rect, 12, 8);
+  umbrielfx_scene_capture_source_refresh(source);
+  ok &= check(output->width == 12 && output->height == 8, "changed bounds refresh capture constraints");
+  ok &= check(output->commit_seq == commits + 1, "changed bounds render once");
+  source->impl->stop(source);
+  ok &= check(umbrielfx_scene_capture_source_destroy_if_unused(source), "an unreferenced idle source is released");
+  wlr_scene_node_destroy(&scene->tree.node);
+  return ok;
+}
+
 int main(int argc, char* argv[]) {
   if (argc != 2) {
     fprintf(stderr, "usage: %s CASE\n", argv[0]);
@@ -3165,7 +3222,9 @@ int main(int argc, char* argv[]) {
     return 77;
   }
   bool ok;
-  if (strcmp(argv[1], "workspace-reveal") == 0) {
+  if (strcmp(argv[1], "capture-scheduling") == 0) {
+    ok = test_capture_scheduling(&fixture);
+  } else if (strcmp(argv[1], "workspace-reveal") == 0) {
     ok = test_workspace_reveal(&fixture);
     ok &= test_workspace_pair(&fixture);
   } else if (strcmp(argv[1], "kinds") == 0) {

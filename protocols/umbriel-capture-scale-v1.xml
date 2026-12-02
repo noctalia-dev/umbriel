@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="umbriel_capture_scale_v1">
+  <copyright>
+    Copyright 2026 Umbriel contributors
+    SPDX-License-Identifier: MIT
+  </copyright>
+  <description summary="control the render scale of window capture sources">
+    Private protocol for capture clients to request lower-resolution window
+    capture buffers. Clients that do not opt in continue sharing the native
+    resolution capture source.
+  </description>
+  <interface name="umbriel_capture_scale_manager_v1" version="1">
+    <request name="destroy" type="destructor"/>
+    <request name="get_toplevel_scale">
+      <description summary="create a scale controller for window capture">
+        The toplevel is an ext_foreign_toplevel_handle_v1 belonging to this
+        client. This request and the initial factor must be sent before
+        requesting an image capture source. A client which has already
+        requested a source cannot opt in later.
+      </description>
+      <arg name="id" type="new_id" interface="umbriel_capture_scale_v1"/>
+      <arg name="toplevel" type="object" interface="ext_foreign_toplevel_handle_v1"/>
+      <arg name="initial_factor" type="fixed"/>
+    </request>
+    <enum name="error">
+      <entry name="invalid_toplevel" value="0" summary="the toplevel handle is closed or invalid"/>
+      <entry name="source_already_requested" value="1" summary="the client already requested a capture source"/>
+      <entry name="invalid_factor" value="2" summary="the initial factor is outside the range [0, 1]"/>
+    </enum>
+  </interface>
+  <interface name="umbriel_capture_scale_v1" version="1">
+    <description summary="scale control for one client's window capture source">
+      A client opting in gets an isolated capture source. The setting applies
+      to all of its sessions sharing that source and does not affect other
+      clients. Only one controller may exist for a client and toplevel.
+    </description>
+    <request name="destroy" type="destructor">
+      <description summary="release this scale controller">
+        Existing sessions on this client's isolated source return to the
+        current output scale. New source requests use the shared native source.
+        Once a source has been requested, a new controller cannot be created
+        for this client and toplevel until the toplevel is destroyed.
+      </description>
+    </request>
+    <request name="set_scale">
+      <description summary="set the capture render scale factor">
+        The factor must be in the range [0, 1] and multiplies the window's
+        current output scale. A factor of zero restores the output scale.
+        Changes update an opted-in source and follow output scale changes and
+        moves. A client using the shared native source cannot change its scale
+        after requesting that source. If the isolated source has been revoked,
+        the factor applies to a later source requested with this controller.
+        Fixed-point values have 1/256 precision; zero selects the output scale.
+      </description>
+      <arg name="factor" type="fixed"/>
+    </request>
+    <event name="closed">
+      <description summary="the associated toplevel was destroyed"/>
+    </event>
+    <enum name="error">
+      <entry name="invalid_factor" value="0" summary="the factor is outside the range [0, 1]"/>
+      <entry name="source_already_requested" value="1" summary="the shared source cannot be scaled"/>
+      <entry name="toplevel_closed" value="2" summary="the toplevel was destroyed"/>
+    </enum>
+  </interface>
+</protocol>
