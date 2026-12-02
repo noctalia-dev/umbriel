@@ -710,19 +710,30 @@ namespace umbriel {
     }
     View* previous = std::ranges::find(m_views, m_dwindleMaximized) != m_views.end() ? m_dwindleMaximized : nullptr;
     // A tile maximized without focus (a client's own request) ends as well, since focus stays on another tile.
+    View* rejected = nullptr;
     if (maximized != nullptr && m_focusedView != maximized && inLayout(m_focusedView)) {
       dwindle->clearFullWidthState(dwindle->columnOf(maximized));
-      previous = maximized;
+      rejected = maximized;
       maximized = nullptr;
+      // That request replaced the focused tile's maximize in the layout, so the focused tile gets it back.
+      if (previous != nullptr && previous == m_focusedView && previous->scheduledMaximized()) {
+        dwindle->toggleFullWidth(dwindle->columnOf(previous));
+        maximized = previous;
+      }
     }
     // A floated window keeps its maximize, so only a window still tiled is told it ended.
-    if (previous != maximized
-        && inLayout(previous)
-        && !m_layout->isFullWidth(m_layout->columnOf(previous))
-        && previous->scheduledMaximized()
-        && !previous->maximizedToEdges()) {
-      previous->setMaximizedState(false);
-    }
+    const auto endMaximize = [&](View* view) {
+      if (view != nullptr
+          && view != maximized
+          && inLayout(view)
+          && !m_layout->isFullWidth(m_layout->columnOf(view))
+          && view->scheduledMaximized()
+          && !view->maximizedToEdges()) {
+        view->setMaximizedState(false);
+      }
+    };
+    endMaximize(previous);
+    endMaximize(rejected);
     m_dwindleMaximized = maximized;
     for (View* view : m_views) {
       if (view != nullptr) {

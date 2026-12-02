@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Dwindle maximize: the window fills the area inside the gaps and the other tiles are hidden. Restoring returns the
-# same tile. Focusing another tile, opening a new one, moving the tile away, or leaving dwindle ends the maximize.
+# same tile. Focusing another tile, opening a new one, moving the tile away, or leaving dwindle ends the maximize. A
+# covered tile asking to maximize itself is refused without ending the focused tile's maximize.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 readonly FRAME="$UMBRIEL_RUNTIME_DIR/dwindle-maximize.png"
@@ -75,11 +76,32 @@ expect "maximized windows" "$(maximized)" '[]'
 expect "visible windows" "$(visible)" '["new"]'
 
 "$UMBRIEL" msg workspace-switch 1 > /dev/null
+
+# A covered tile asking to maximize itself is refused, and the focused tile keeps its maximize.
+readonly ASKER_LOG="$UMBRIEL_RUNTIME_DIR/asker.log"
+mkfifo "$UMBRIEL_RUNTIME_DIR/asker-control"
+exec {control_fd}<> "$UMBRIEL_RUNTIME_DIR/asker-control"
+MAXIMIZE_ON_STDIN=1 FILL_COLOR=0xFFFF00FF FOLLOW_CONFIGURES=1 "$UMBRIEL_UNMAP_CLIENT" asker 400 300 \
+  <&"$control_fd" > "$ASKER_LOG" 2>&1 &
+await_window asker
 "$UMBRIEL" msg window-focus "$(window_by_title left | jq -r .id)" > /dev/null
+toggle_maximize
+# The surface commit's roundtrip returns once Umbriel has handled the maximize request queued ahead of it.
+committed=$(events "$ASKER_LOG" surface-committed)
+printf ms >&"$control_fd"
+await_lines "$ASKER_LOG" surface-committed $((committed + 1))
+"$UMBRIEL" settle
+expect "maximized windows after a covered tile's request" "$(maximized)" '["left"]'
+expect "visible windows after a covered tile's request" "$(visible)" '["left"]'
+expect "maximized box after a covered tile's request" "$(box_of left)" '[20,20,1240,680]'
+toggle_maximize
+expect "maximized windows" "$(maximized)" '[]'
+expect "visible windows" "$(visible)" '["asker","bottom","left","top"]'
+
 toggle_maximize
 "$UMBRIEL" msg workspace-set-layout scrolling > /dev/null
 "$UMBRIEL" settle
 expect "maximized windows" "$(maximized)" '[]'
-expect "visible windows" "$(visible)" '["bottom","left","top"]'
+expect "visible windows" "$(visible)" '["asker","bottom","left","top"]'
 
-echo "dwindle maximize fills the gapped area, hides the other tiles, restores, and ends on focus, arrival, move, or layout change"
+echo "dwindle maximize fills the gapped area, hides the other tiles, restores, ends on focus, arrival, move, or layout change, and survives a covered tile's request"
