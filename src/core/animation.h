@@ -193,6 +193,7 @@ namespace umbriel {
     static constexpr double kAlphaQuantizationSteps = 255.0;
     // finishSpringTail() for any spring (physics or duration-based) and any quantization: stop once the remaining
     // energy cannot leave the target's rounding cell at `stepsPerUnit`. Returns true only when the spring was finished.
+    // For alpha this bounds the value itself; the composed pixel may still shift by at most one output step.
     bool finishQuantizedSpringTail(double stepsPerUnit);
     // Seed the animation start clock (e.g. from the latest vblank) so the first tick advances immediately instead of
     // stalling for one frame at elapsed = 0. No-op if not animating or already started.
