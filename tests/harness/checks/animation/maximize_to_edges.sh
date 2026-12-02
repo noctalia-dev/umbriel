@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Maximizing a tiled window to the usable-area edges must pass through the shared size animation instead of snapping.
+# Maximizing a tiled window to the usable-area edges must pass through the shared size animation instead of snapping,
+# from its first frame.
 # A solid client on the black headless output makes its presented width measurable before, during, and after the action.
 set -euo pipefail
 
 readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
 readonly CLIENT_LOG="$UMBRIEL_RUNTIME_DIR/maximize-to-edges-animation-client.log"
 readonly BEFORE="$UMBRIEL_RUNTIME_DIR/maximize-to-edges-before.png"
+readonly START="$UMBRIEL_RUNTIME_DIR/maximize-to-edges-start.png"
 readonly DURING="$UMBRIEL_RUNTIME_DIR/maximize-to-edges-during.png"
 readonly AFTER="$UMBRIEL_RUNTIME_DIR/maximize-to-edges-after.png"
 
@@ -50,7 +52,11 @@ grim "$BEFORE"
 before_width=$(presented_width "$BEFORE")
 
 "$UMBRIEL" msg window-toggle-maximize-to-edges > /dev/null
-"$UMBRIEL" clock-advance 1000
+"$UMBRIEL" clock-advance 1
+grim "$START"
+start_width=$(presented_width "$START")
+
+"$UMBRIEL" clock-advance 999
 grim "$DURING"
 during_width=$(presented_width "$DURING")
 
@@ -61,6 +67,11 @@ after_width=$(presented_width "$AFTER")
 
 if (( after_width - before_width < 300 )); then
   echo "maximize-to-edges did not substantially widen the window: before=$before_width after=$after_width"
+  exit 1
+fi
+# Both edges move together: the window must not show its new width before the motion has started.
+if (( start_width > before_width + 10 )); then
+  echo "maximize-to-edges showed its new width before animating: before=$before_width start=$start_width"
   exit 1
 fi
 if (( during_width <= before_width + 10 || during_width >= after_width - 10 )); then

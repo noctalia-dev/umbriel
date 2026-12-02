@@ -367,6 +367,12 @@ namespace umbriel {
     }
 
     m_maximizedToEdges = maximized;
+    if (m_tiled && m_workspace != nullptr && !leavingFullscreen) {
+      // The state changes below re-present the window at its new tile size. Arrange first, so the motion starts from
+      // the box on screen and owns the presentation from here on.
+      m_workspace->snapVisible(this);
+      m_workspace->arrange(animate);
+    }
     bool columnFullWidth = false;
     if (!maximized && m_tiled && m_workspace != nullptr && !scheduledFullscreen()) {
       const int column = m_workspace->layout().columnOf(this);
