@@ -74,6 +74,8 @@ enabled = false
 
 Each event other than `windows_drag` also accepts `enabled`, `duration_ms`, and `curve`. A spring curve chooses its own duration, so `duration_ms` has no effect on that event.
 
+A [window rule](window-rules-animation.md) can override a window's own events for the windows it matches, so one application or layout can animate differently. The workspace timeline and every other window keep the global values.
+
 ## Event tables
 
 | Table                          | Additional fields                                                   | Transition                                                 |
