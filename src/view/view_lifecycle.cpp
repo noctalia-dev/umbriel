@@ -313,7 +313,6 @@ namespace umbriel {
     m_effects.resetSlots();
     m_tiledOpeningDeferred = false;
     m_heldSnapshotMasked = false;
-    m_pendingFocusWarp = false;
     m_presentedTiledBox = {};
     m_acceptClientMaximizeRequests = config().general.honorRestoredMaximize;
     // Firefox often re-assert session maximize after map. With honor off, consume that one request so
@@ -519,17 +518,14 @@ namespace umbriel {
     const bool focusOnMap =
         activateOnMap || (!deferredActivation.value_or(false) && rule.defaultFocused.value_or(!protectsFullscreen));
     const bool hiddenScratchpad = assignedScratchpad && !m_onActiveWorkspace;
+    bool warpOnMap = false;
     if (!m_server->sessionLocked() && focusOnMap && !hiddenScratchpad && !launchPlacementSilent) {
       if (m_tiled && m_workspace != nullptr) {
         m_workspace->deferFocusChrome();
       }
       m_server->focusView(this, activateOnMap ? FocusReason::XdgActivation : FocusReason::Startup);
-      // A newly mapped window that receives initial focus counts as a keyboard-driven focus transfer; warp after the
-      // map completes, since warping flushes the pending arrange while the map is still placing the view.
       Overview* overview = m_server->overview();
-      if (config().input.cursor.followsFocus && (overview == nullptr || !overview->active())) {
-        m_pendingFocusWarp = true;
-      }
+      warpOnMap = config().input.cursor.followsFocus && (overview == nullptr || !overview->active());
     } else if (deferredActivation.has_value()) {
       setUrgent(true);
     }
@@ -637,24 +633,11 @@ namespace umbriel {
       // A remap can retain membership in an empty workspace without going through addView().
       m_workspace->group()->reconcileDynamic();
     }
-    if (m_pendingFocusWarp) {
-      applyPendingFocusWarp();
+    // Warp once the map has placed the view: warping flushes the pending arrange. An attached dialog hands focus to its
+    // placement root and does not warp.
+    if (warpOnMap && m_workspace != nullptr && m_workspace->focusedView() == this) {
+      m_server->cursor()->warpToView(*this);
     }
-  }
-
-  void View::applyPendingFocusWarp() {
-    m_pendingFocusWarp = false;
-    const Workspace* workspace = m_workspace;
-    // Attached dialogs focus their placement root and may already have no workspace of their own, so they never
-    // receive the initial keyboard focus themselves and do not warp.
-    if (!m_mapped || workspace == nullptr || workspace->focusedView() != this) {
-      return;
-    }
-    const Overview* overview = m_server->overview();
-    if (!config().input.cursor.followsFocus || (overview != nullptr && overview->active())) {
-      return;
-    }
-    m_server->cursor()->warpToView(*this);
   }
 
   void View::handleUnmap(bool animateClose) {
