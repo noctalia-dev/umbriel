@@ -323,7 +323,7 @@ default_extent_fraction = 0.5
 # middle_click_closes = true
 #
 # [appearance.tab_bar]
-# style = "block"          # or "folder", "underline", "pill"
+# style = "block"          # or "folder"
 # framed = false           # true runs one border around the bar and its window
 # height = 24
 # gap = -1                 # space between bar and window; 0 joins them, -1 follows layout.gap

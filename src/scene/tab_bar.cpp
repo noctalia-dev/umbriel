@@ -16,10 +16,6 @@ namespace umbriel {
     // Thickness of the marker a drop onto the bar draws between two slots.
     constexpr int kDropMarkerThickness = 6;
 
-    // Bar left showing around a folder or pill, and the thickness of an underline.
-    constexpr int kShapeInset = 3;
-    constexpr int kUnderlineThickness = 2;
-
     // Clicks on the bar are the compositor's (TabPresenter::tabAt), never a window's.
     bool rejectInput(wlr_scene_buffer* /*buffer*/, double* /*x*/, double* /*y*/) { return false; }
 
@@ -289,10 +285,6 @@ namespace umbriel {
 
   const std::array<float, 4>& TabBar::textColor(size_t index) const {
     const Config::Colors::TabBar& colors = m_style.colors;
-    // An underline leaves the title on the bar's own background.
-    if (m_style.style == TabStyle::Underline) {
-      return index != m_model.active && m_model.tabs[index].urgent ? colors.urgent : colors.text;
-    }
     if (index == m_model.active) {
       return m_focused ? colors.activeText : colors.activeUnfocusedText;
     }
@@ -304,9 +296,7 @@ namespace umbriel {
     if (marked || !backed()) {
       // An attached fill stays below the border, which covers the edge they share.
       wlr_scene_tree* parent = attached() ? m_backingTree : m_tree;
-      const wlr_box box = shapeBox(rect);
-      const bool meetsWindow = m_style.style != TabStyle::Pill;
-      drawFill(parent, slot.fill, meetsWindow ? underBorder(box) : box, fillColor(index), m_style.style);
+      drawFill(parent, slot.fill, underBorder(rect), fillColor(index), m_style.style);
       stackFill(slot);
     } else if (slot.fill != nullptr) {
       wlr_scene_node_set_enabled(&slot.fill->node, false);
@@ -355,35 +345,6 @@ namespace umbriel {
     return box;
   }
 
-  wlr_box TabBar::shapeBox(const wlr_box& rect) const {
-    const int depth = thickness();
-    const int inset = std::min(kShapeInset, depth / 4);
-    const bool leading = m_style.position == TabBarPosition::Top || m_style.position == TabBarPosition::Left;
-    wlr_box box = rect;
-    int& start = across() ? box.y : box.x;
-    int& extent = across() ? box.height : box.width;
-    switch (m_style.style) {
-    case TabStyle::Block:
-    case TabStyle::Folder:
-      break;
-    case TabStyle::Underline: {
-      const int line = std::min(kUnderlineThickness, depth);
-      start += leading ? depth - line : 0;
-      extent = line;
-      break;
-    }
-    case TabStyle::Pill:
-      box = {
-          .x = rect.x + inset,
-          .y = rect.y + inset,
-          .width = rect.width - 2 * inset,
-          .height = rect.height - 2 * inset,
-      };
-      break;
-    }
-    return box;
-  }
-
   void TabBar::drawFill(
       wlr_scene_tree* parent, wlr_scene_rect*& fill, const wlr_box& rect, const std::array<float, 4>& color,
       TabStyle style
@@ -398,8 +359,7 @@ namespace umbriel {
     const wlr_box drawn = zoomed(rect);
     const int width = std::max(1, drawn.width);
     const int height = std::max(1, drawn.height);
-    const int limit = std::min(width, height) / 2;
-    const int radius = std::min(zoomed(m_style.cornerRadius), limit);
+    const int radius = std::min(zoomed(m_style.cornerRadius), std::min(width, height) / 2);
     fx_corner_radii corners = corner_radii_none();
     switch (style) {
     case TabStyle::Block:
@@ -428,12 +388,6 @@ namespace umbriel {
       }
       break;
     }
-    case TabStyle::Underline:
-      break;
-    case TabStyle::Pill:
-      // A side bar's slots are too tall to round in full.
-      corners = corner_radii_all(across() ? limit : radius);
-      break;
     }
     wlr_scene_node_set_position(&fill->node, drawn.x, drawn.y);
     wlr_scene_rect_set_size(fill, width, height);

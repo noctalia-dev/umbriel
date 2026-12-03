@@ -98,8 +98,6 @@ namespace umbriel {
     void drawBacking();
     // `box` running on under a joined bar's border, whose outer edge a fractional scale antialiases.
     wlr_box underBorder(wlr_box box) const;
-    // The part of a slot its style fills.
-    wlr_box shapeBox(const wlr_box& rect) const;
     // Whether the bar runs across the column, top or bottom, rather than down it.
     bool across() const { return tabBarAcross(m_style.position); }
     // The bar relative to the frame of the window carrying it.

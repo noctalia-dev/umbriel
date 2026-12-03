@@ -54,7 +54,7 @@ for title in MMMM WWWW; do
 done
 "$UMBRIEL" msg window-consume-left > /dev/null
 
-for style in folder pill block; do
+for style in folder block; do
   for bar in "false 4" "false 0" "true 4" "false 4"; do
     read -r framed gap <<< "$bar"
     sed -i "s/^style = .*/style = \"$style\"/; s/^framed = .*/framed = $framed/; s/^gap = .*/gap = $gap/" "$UMBRIEL_CONFIG"

@@ -170,8 +170,6 @@ namespace umbriel {
               {
                   {.name = "block", .value = TabStyle::Block},
                   {.name = "folder", .value = TabStyle::Folder},
-                  {.name = "underline", .value = TabStyle::Underline},
-                  {.name = "pill", .value = TabStyle::Pill},
               }
           ),
           integer("height", 2, 400, &A::TabBar::height),

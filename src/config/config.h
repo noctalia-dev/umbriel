@@ -64,8 +64,6 @@ namespace umbriel {
   enum class TabStyle : uint8_t {
     Block,
     Folder,
-    Underline,
-    Pill,
   };
 
   // What a tab bar does with more tabs than its max_tabs.
