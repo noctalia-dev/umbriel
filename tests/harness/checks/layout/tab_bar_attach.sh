@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # A framed bar sits inside its window's border, so a tab group's frame matches a plain window's on every edge, and the
-# border returns to the window when the bar hides. A joined bar touches the border's outside. A lone folder tab fills its
-# bar.
+# border returns to the window when the bar hides. A joined bar touches the border's outside. A lone tab fills its bar.
 set -euo pipefail
 
 readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
@@ -33,7 +32,6 @@ title_format = ""
 position = "top"
 framed = true
 gap = 0
-style = "folder"
 corner_radius = 8
 
 [colors.border]
@@ -102,7 +100,7 @@ if [[ $(box "$BORDER_PX") != "$frame" || $("$UMBRIEL_PIXEL_PROBE" "$FRAME" count
   exit 1
 fi
 
-# A 3px border ends between two pixels at this scale, so whatever is under its edge shows through: the tab, not the bar.
+# A 3px border ends between two pixels at this scale, so whatever is under its edge shows through: the tab and nothing else.
 "$UMBRIEL" msg column-show-tab-bar > /dev/null
 sed -i 's/^border_width = .*/border_width = 3/; s/^framed = .*/framed = false/' "$UMBRIEL_CONFIG"
 printf '\n[output.HEADLESS-1]\nscale = 1.5\n' >> "$UMBRIEL_CONFIG"

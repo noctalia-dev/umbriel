@@ -165,13 +165,6 @@ namespace umbriel {
               }
           ),
           boolean("framed", &A::TabBar::framed),
-          registry::choice(
-              "style", &A::TabBar::style,
-              {
-                  {.name = "block", .value = TabStyle::Block},
-                  {.name = "folder", .value = TabStyle::Folder},
-              }
-          ),
           integer("height", 2, 400, &A::TabBar::height),
           registry::text("font", &A::TabBar::font),
           integer("padding", 0, 64, &A::TabBar::padding),

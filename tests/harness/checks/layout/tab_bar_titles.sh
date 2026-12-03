@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The shown tab keeps its title above its fill, whichever style the bar has, after another tab shows and after a reload
-# changes how the bar meets its window.
+# The shown tab keeps its title above its fill after another tab shows and after a reload changes how the bar meets its
+# window.
 set -euo pipefail
 
 readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
@@ -16,7 +16,6 @@ enabled = false
 default_display = "tabbed"
 
 [appearance.tab_bar]
-style = "block"
 framed = false
 gap = 4
 font = "sans 14"
@@ -54,17 +53,15 @@ for title in MMMM WWWW; do
 done
 "$UMBRIEL" msg window-consume-left > /dev/null
 
-for style in folder block; do
-  for bar in "false 4" "false 0" "true 4" "false 4"; do
-    read -r framed gap <<< "$bar"
-    sed -i "s/^style = .*/style = \"$style\"/; s/^framed = .*/framed = $framed/; s/^gap = .*/gap = $gap/" "$UMBRIEL_CONFIG"
-    "$UMBRIEL" msg config-reload > /dev/null
-    assert_title "$style, framed $framed, gap $gap, reloaded"
-    for _ in 1 2; do
-      "$UMBRIEL" msg column-focus-tab-next > /dev/null
-      assert_title "$style, framed $framed, gap $gap, next tab"
-    done
+for bar in "false 4" "false 0" "true 4" "false 4"; do
+  read -r framed gap <<< "$bar"
+  sed -i "s/^framed = .*/framed = $framed/; s/^gap = .*/gap = $gap/" "$UMBRIEL_CONFIG"
+  "$UMBRIEL" msg config-reload > /dev/null
+  assert_title "framed $framed, gap $gap, reloaded"
+  for _ in 1 2; do
+    "$UMBRIEL" msg column-focus-tab-next > /dev/null
+    assert_title "framed $framed, gap $gap, next tab"
   done
 done
 
-echo "every style kept the shown tab's title above its fill"
+echo "the shown tab kept its title above its fill"

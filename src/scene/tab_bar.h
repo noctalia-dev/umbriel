@@ -75,6 +75,7 @@ namespace umbriel {
     void layout(const ViewChromeGeometry& geometry) override;
     ChromeFrame frame() const override;
     void setFocused(bool focused) override;
+    void setBorderColor(const std::array<float, 4>& color) override;
     void setAlpha(float alpha) override;
     void reloadConfig() override;
     // An overview card's copy of this bar: the same tabs, drawn at the card's zoom.
@@ -91,11 +92,10 @@ namespace umbriel {
     bool drawn() const;
     // Whether the bar and its window draw as one surface: they share a border, or nothing lies between them.
     bool attached() const { return m_style.framed || m_model.gap == 0; }
-    // Whether one fill runs behind every tab, rather than each tab filling its own slot.
-    bool backed() const { return attached() || m_style.style != TabStyle::Block; }
     // The frame an attached bar shares with its window, rounded, relative to a node at `x`, `y` in the bar.
     clipped_region frameClip(int x, int y) const;
-    void drawBacking();
+    // Divider `index`, filling the space between two of an attached bar's parts.
+    void drawDivider(size_t index, int start, int end);
     // `box` running on under a joined bar's border, whose outer edge a fractional scale antialiases.
     wlr_box underBorder(wlr_box box) const;
     // Whether the bar runs across the column, top or bottom, rather than down it.
@@ -116,12 +116,9 @@ namespace umbriel {
     void drawSlot(Slot& slot, size_t index, const wlr_box& rect);
     // A button in `rect` that cycles to the previous or next tab.
     void drawButton(Slot& button, bool shown, const wlr_box& rect, std::string_view glyph);
-    void drawFill(
-        wlr_scene_tree* parent, wlr_scene_rect*& fill, const wlr_box& rect, const std::array<float, 4>& color,
-        TabStyle style
-    );
-    // A fill can join its tree after the slot's label did, so it is put back under it.
-    void stackFill(Slot& slot);
+    void drawFill(Slot& slot, const wlr_box& rect, const std::array<float, 4>& color);
+    void
+    drawRect(wlr_scene_tree* parent, wlr_scene_rect*& fill, const wlr_box& rect, const std::array<float, 4>& color);
     // `text` cut to the width of `rect` less `padding` at each end, placed in it by `align` and centred in its height;
     // no text drops what was there.
     void drawText(
@@ -136,12 +133,13 @@ namespace umbriel {
 
     wlr_scene_tree* m_tree = nullptr;
     // Below the window's border, which covers the edge of a joined bar.
-    wlr_scene_tree* m_backingTree = nullptr;
+    wlr_scene_tree* m_attachedTree = nullptr;
     std::shared_ptr<TabLabelCache> m_labels;
     TabBarStyle m_style;
     TabBarModel m_model;
     ViewChromeGeometry m_geometry;
-    wlr_scene_rect* m_backing = nullptr;
+    std::vector<wlr_scene_rect*> m_dividers;
+    std::array<float, 4> m_borderColor{};
     std::vector<Slot> m_slots;
     Slot m_previousButton;
     Slot m_nextButton;

@@ -254,6 +254,9 @@ namespace umbriel {
     const auto& outer = m_outerBorderColorAnim.current();
     const float opacity = effectiveOpacity();
     m_decoration.setBorderRawColors(inner, outer, opacity);
+    if (m_chromeAttachment != nullptr) {
+      m_chromeAttachment->setBorderColor(inner);
+    }
     if (m_ssdFrame != nullptr) {
       int inset = 0;
       // Only opaque rings adjacent to the content can hide the title fill's overlap.
@@ -495,6 +498,7 @@ namespace umbriel {
       return;
     }
     m_chromeAttachment->setFocused(m_borderFocusedState);
+    m_chromeAttachment->setBorderColor(m_borderColorAnim.current());
     m_chromeAttachment->setAlpha(chromeAlpha());
     if (m_chromeContentWidth <= 0 || m_chromeContentHeight <= 0) {
       const wlr_box content = committedContentBox();

@@ -9,7 +9,6 @@ namespace umbriel {
   // Everything about how a tab bar looks, resolved from [appearance.tab_bar] and [colors.tab_bar]. The bar draws from
   // this alone, so its drawing never reads the global configuration.
   struct TabBarStyle {
-    TabStyle style = TabStyle::Block;
     // Whether the slots carry titles.
     bool titles = true;
     TabBarPosition position = TabBarPosition::Top;

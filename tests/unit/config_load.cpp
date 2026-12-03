@@ -697,7 +697,6 @@ scroll_switches_tabs = false
 middle_click_closes = true
 
 [appearance.tab_bar]
-style = "folder"
 framed = true
 position = "bottom"
 height = 4
@@ -739,7 +738,6 @@ default_column_display = "tabbed"
   CHECK(!config.layout.tabs.wrapFocus);
   CHECK(!config.layout.tabs.scrollSwitchesTabs);
   CHECK(config.layout.tabs.middleClickCloses);
-  CHECK(config.appearance.tabBar.style == umbriel::TabStyle::Folder);
   CHECK(config.appearance.tabBar.framed);
   CHECK(config.appearance.tabBar.position == umbriel::TabBarPosition::Bottom);
   CHECK_EQ(config.appearance.tabBar.height, 4);

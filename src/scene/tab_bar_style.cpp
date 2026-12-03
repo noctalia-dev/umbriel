@@ -5,7 +5,6 @@ namespace umbriel {
   TabBarStyle resolveTabBarStyle(const Config& config) {
     const Config::Appearance::TabBar& bar = config.appearance.tabBar;
     return {
-        .style = bar.style,
         .titles = !bar.titleFormat.empty(),
         .position = bar.position,
         .framed = bar.framed,

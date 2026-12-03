@@ -2,6 +2,7 @@
 
 #include "scene/chrome_frame.h"
 
+#include <array>
 #include <memory>
 
 struct wlr_scene_tree;
@@ -41,6 +42,8 @@ namespace umbriel {
 
     virtual void layout(const ViewChromeGeometry& geometry) = 0;
     virtual void setFocused(bool focused) = 0;
+    // The colour the view's border is drawn with right now, before any fade.
+    virtual void setBorderColor(const std::array<float, 4>& /*color*/) {}
     // The view's fade, drag, and overview opacity, with shader-composited fades applied by the shared tree.
     virtual void setAlpha(float alpha) = 0;
     // How this chrome shares the view's frame; empty for chrome that stands apart from it.

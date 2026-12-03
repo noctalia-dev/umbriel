@@ -60,12 +60,6 @@ namespace umbriel {
     Edges,
   };
 
-  // How a bar marks its shown and urgent tabs.
-  enum class TabStyle : uint8_t {
-    Block,
-    Folder,
-  };
-
   // What a tab bar does with more tabs than its max_tabs.
   enum class TabOverflow : uint8_t {
     // Keep the slots at their size and scroll the strip.
@@ -835,7 +829,6 @@ namespace umbriel {
       } shadow;
       // The strip a tabbed column draws across one edge.
       struct TabBar {
-        TabStyle style = TabStyle::Block;
         TabBarPosition position = TabBarPosition::Top;
         // One border runs around the bar and its window, which meet inside it whatever the gap.
         bool framed = false;
