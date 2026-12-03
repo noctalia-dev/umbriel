@@ -765,24 +765,16 @@ default_column_display = "tabbed"
   CHECK(resolved.tabs.hideWhenSingle);
 }
 
-UMBRIEL_TEST(anAttachedTabBarTakesNoGapAndCanFollowTheTitleBarsHeight) {
+UMBRIEL_TEST(anAttachedTabBarTakesNoGap) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
   store.setRootPath(file.path(), true);
 
-  file.write(
-      "[appearance.title_bar]\nheight = 40\n"
-      "[appearance.tab_bar]\nattach = \"framed\"\ntab_shape = \"folder\"\nheight = -1\ngap = 12\n"
-  );
+  file.write("[appearance.tab_bar]\nattach = \"framed\"\ntab_shape = \"folder\"\ngap = 12\n");
   CHECK(store.reload().success);
   CHECK(store.config().appearance.tabBar.tabShape == umbriel::TabShape::Folder);
   const umbriel::ResolvedLayoutConfig framed = umbriel::resolveGlobalLayout(store.config());
-  CHECK_EQ(framed.tabs.barHeight, 40);
   CHECK_EQ(framed.tabs.barGap, 0);
-
-  file.write("[appearance.tab_bar]\nheight = 0\n");
-  CHECK(store.reload().success);
-  CHECK_EQ(store.config().appearance.tabBar.height, 2);
 }
 
 UMBRIEL_TEST(masterPositionAcceptsCenterAndRejectsOtherValues) {

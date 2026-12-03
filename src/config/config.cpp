@@ -158,16 +158,6 @@ namespace umbriel {
           );
           titleBar.buttonSize = used;
         }
-        auto& tabBar = loaded.appearance.tabBar;
-        constexpr int kMinTabBarHeight = 2;
-        if (tabBar.height >= 0 && tabBar.height < kMinTabBarHeight) {
-          warnAt(
-              result.merged.at_path("appearance.tab_bar.height").node()->source(),
-              "appearance.tab_bar.height = {} out of range (-1 or {} to 400), clamped to {}", tabBar.height,
-              kMinTabBarHeight, kMinTabBarHeight
-          );
-          tabBar.height = kMinTabBarHeight;
-        }
         if (titleBar.buttonGlyphSize == 0) {
           warnAt(
               result.merged.at_path("appearance.title_bar.button_glyph_size").node()->source(),

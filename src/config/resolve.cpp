@@ -552,7 +552,7 @@ namespace umbriel {
     resolved.tabs.wrapFocus = config.layout.tabs.wrapFocus;
     resolved.tabs.scrollSwitchesTabs = config.layout.tabs.scrollSwitchesTabs;
     resolved.tabs.middleClickCloses = config.layout.tabs.middleClickCloses;
-    resolved.tabs.barHeight = config.appearance.tabBarHeight();
+    resolved.tabs.barHeight = config.appearance.tabBar.height;
     resolved.tabs.barPosition = config.appearance.tabBar.position;
     resolved.tabs.hideWhenSingle = config.appearance.tabBar.hideWhenSingle;
     resolved.tabs.barVisible = config.appearance.tabBar.visible;

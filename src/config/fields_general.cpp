@@ -188,7 +188,7 @@ namespace umbriel {
                   {.name = "pill", .value = TabShape::Pill},
               }
           ),
-          integer("height", -1, 400, &A::TabBar::height),
+          integer("height", 2, 400, &A::TabBar::height),
           registry::text("font", &A::TabBar::font),
           integer("padding", 0, 64, &A::TabBar::padding),
           integer("tab_gap", 0, 64, &A::TabBar::tabGap),

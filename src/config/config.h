@@ -848,8 +848,7 @@ namespace umbriel {
         TabBarPosition position = TabBarPosition::Top;
         TabBarAttach attach = TabBarAttach::Separate;
         TabShape tabShape = TabShape::Block;
-        // Thickness: the bar's height on the top or bottom edge, its width on the left or right. -1 follows the title
-        // bar's height.
+        // Thickness: the bar's height on the top or bottom edge, its width on the left or right.
         int height = 24;
         // A Pango font description.
         std::string font = "sans 10";
@@ -877,7 +876,6 @@ namespace umbriel {
       bool preferNoCsd = true;
 
       int totalBorderWidth() const { return borderWidth + outerBorderWidth; }
-      int tabBarHeight() const { return tabBar.height < 0 ? titleBar.height : tabBar.height; }
       bool operator==(const Appearance&) const = default;
     } appearance;
 
