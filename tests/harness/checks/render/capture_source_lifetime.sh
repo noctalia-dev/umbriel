@@ -51,7 +51,7 @@ kill "$native_pid"
 wait "$native_pid" || true
 
 check_reserved_native_slot() {
-  local order=$1 window_pid id pid fd
+  local order=$1 window_pid id pid fd first_fd
   local -a private_pids=()
   FILL_COLOR=0xFF00FF00 "$UMBRIEL_UNMAP_CLIENT" "capture-capacity-$order" 80 80 \
     > "$UMBRIEL_RUNTIME_DIR/window-$order.log" 2>&1 &
@@ -63,9 +63,16 @@ check_reserved_native_slot() {
     native_pid=$!
     await_lines "$UMBRIEL_RUNTIME_DIR/native-$order.log" 'frame ' 1 0.01
   fi
+  mkfifo "$UMBRIEL_RUNTIME_DIR/$order-first.fifo"
   for n in $(seq 1 63); do
-    "$UMBRIEL_CAPTURE_CLIENT" --window "$id" --capture-scale 0.5 \
-      > "$UMBRIEL_RUNTIME_DIR/$order-private-$n.log" 2>&1 &
+    if ((n == 1)); then
+      CAPTURE_CONTROL=1 "$UMBRIEL_CAPTURE_CLIENT" --window "$id" --capture-scale 0.5 \
+        < "$UMBRIEL_RUNTIME_DIR/$order-first.fifo" > "$UMBRIEL_RUNTIME_DIR/$order-private-1.log" 2>&1 &
+      exec {first_fd}>"$UMBRIEL_RUNTIME_DIR/$order-first.fifo"
+    else
+      "$UMBRIEL_CAPTURE_CLIENT" --window "$id" --capture-scale 0.5 \
+        > "$UMBRIEL_RUNTIME_DIR/$order-private-$n.log" 2>&1 &
+    fi
     private_pids+=("$!")
     await_lines "$UMBRIEL_RUNTIME_DIR/$order-private-$n.log" 'frame ' 1 0.01
   done
@@ -84,15 +91,14 @@ check_reserved_native_slot() {
     native_pid=$!
     await_lines "$UMBRIEL_RUNTIME_DIR/native-$order.log" 'frame ' 1 0.01
   fi
-  kill "${private_pids[0]}"
-  wait "${private_pids[0]}" || true
-  sleep 0.1
+  printf 'release\n' >&"$first_fd"
+  await_lines "$UMBRIEL_RUNTIME_DIR/$order-private-1.log" 'capture-released' 1 0.01
   printf 'release\nresume\n' >&"$fd"
   await_lines "$UMBRIEL_RUNTIME_DIR/$order-extra.log" 'frame ' 1 0.01
   kill "$pid" "$native_pid"
-  exec {fd}>&-
+  exec {fd}>&- {first_fd}>&-
   wait "$pid" "$native_pid" || true
-  for pid in "${private_pids[@]:1}"; do
+  for pid in "${private_pids[@]}"; do
     kill "$pid"
     wait "$pid" || true
   done
