@@ -387,7 +387,7 @@ namespace {
       }
     });
     // A workspace is named either by a `[[workspace]]` rule or by a string inventory on an output; a numeric
-    // inventory creates anonymous members, which only a positional index reaches — completion never offers them.
+    // inventory creates anonymous members, which only a positional index reaches, so completion never offers them.
     values.workspaces = umbriel::CompletionList([=](std::vector<std::string>& target) {
       const umbriel::Config& config = completionConfig(*loaded);
       configNames(target, [](const umbriel::Config& loadedConfig) -> const auto& {

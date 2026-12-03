@@ -8,7 +8,7 @@ namespace umbriel {
     // Every script defers to `umbriel complete`, so the vocabulary stays in the binary and cannot drift from the
     // tables. Exit 2 asks the shell for a path, exit 3 for a command name.
     constexpr std::string_view kBash =
-        R"BASH(# bash completion for umbriel: installed by `meson install`, or load it with
+        R"BASH(# bash completion for umbriel: installed by packages, or load it with
 #   eval "$(umbriel completions bash)"
 # The words up to the cursor, as the line spells them: readline splits COMP_WORDS on `COMP_WORDBREAKS`, which
 # includes `:`, and leaves backslash escapes in place, so neither reaches `umbriel complete` intact otherwise.
@@ -121,7 +121,7 @@ complete -F _umbriel umbriel
 )BASH";
 
     constexpr std::string_view kZsh = R"ZSH(#compdef umbriel
-# zsh completion for umbriel: installed by `meson install`, or load it with
+# zsh completion for umbriel: installed by packages, or load it with
 #   eval "$(umbriel completions zsh)"
 _umbriel() {
   local -a lines values displays args
@@ -170,7 +170,7 @@ fi
 )ZSH";
 
     constexpr std::string_view kFish =
-        R"FISH(# fish completion for umbriel: installed by `meson install`, or load it with
+        R"FISH(# fish completion for umbriel: installed by packages, or load it with
 #   umbriel completions fish | source
 function __umbriel_complete
     set -l tokens (commandline -opc)
