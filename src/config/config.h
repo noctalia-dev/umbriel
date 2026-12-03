@@ -769,6 +769,7 @@ namespace umbriel {
           && animationBorderCurve == other.animationBorderCurve
           && animationDimUnfocusedEnabled == other.animationDimUnfocusedEnabled
           && animationDimUnfocusedDurationMs == other.animationDimUnfocusedDurationMs
+          && animationDimUnfocusedCurve == other.animationDimUnfocusedCurve
           && animationDimUnfocusedDim == other.animationDimUnfocusedDim
           && animationWindowsInEffect == other.animationWindowsInEffect
           && animationWindowsOutEffect == other.animationWindowsOutEffect
