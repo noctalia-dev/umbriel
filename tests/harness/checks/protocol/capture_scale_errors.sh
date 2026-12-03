@@ -86,7 +86,7 @@ FILL_COLOR=0xFF00FF00 "$UMBRIEL_UNMAP_CLIENT" capture-scale-closed 80 80 \
 closed_window_pid=$!
 await_window capture-scale-closed
 id=$(window_by_title capture-scale-closed | jq -r .id)
-check_error closed closed scale-after-close "$controller" 2
+check_error closed closed scale-after-close "$controller" 1
 FILL_COLOR=0xFF00FF00 "$UMBRIEL_UNMAP_CLIENT" capture-scale-inert 80 80 \
   > "$UMBRIEL_RUNTIME_DIR/inert-window.log" 2>&1 &
 closed_window_pid=$!

@@ -1028,56 +1028,45 @@ namespace umbriel {
     layoutChromeAttachment(m_chromeContentWidth, m_chromeContentHeight);
   }
 
-  bool View::prepareCaptureScaleClient(wl_client* client, float initialFactor) {
-    if (client == nullptr || !m_mapped || m_extForeign == nullptr || initialFactor < 0.0F || initialFactor > 1.0F) {
-      return false;
-    }
+  View::CaptureScaleClient& View::captureScaleClient(wl_client* client) {
     auto existing =
         std::ranges::find_if(m_captureScaleClients, [client](const auto& entry) { return entry->client == client; });
     if (existing != m_captureScaleClients.end()) {
-      if ((*existing)->controller || (*existing)->sourceRequested) {
-        return false;
-      }
-      (*existing)->factor = initialFactor > 0.0F ? initialFactor : 1.0F;
-      (*existing)->controller = true;
-      return true;
-    }
-    if (std::ranges::any_of(m_captureSources, [client](const auto& entry) {
-          return entry->client == client && !entry->revoked;
-        })) {
-      return false;
+      return **existing;
     }
     auto entry = std::make_unique<CaptureScaleClient>();
     entry->view = this;
     entry->client = client;
-    entry->factor = initialFactor > 0.0F ? initialFactor : 1.0F;
-    entry->controller = true;
     entry->destroy.notify = onCaptureScaleClientDestroy;
     wl_client_add_destroy_listener(client, &entry->destroy);
-    m_captureScaleClients.push_back(std::move(entry));
+    return *m_captureScaleClients.emplace_back(std::move(entry));
+  }
+
+  bool View::prepareCaptureScaleClient(wl_client* client, float initialFactor) {
+    if (!m_mapped) {
+      return false;
+    }
+    CaptureScaleClient& settings = captureScaleClient(client);
+    if (settings.controller || settings.sourceRequested) {
+      return false;
+    }
+    settings.factor = initialFactor > 0.0F ? initialFactor : 1.0F;
+    settings.controller = true;
     return true;
   }
 
-  bool View::setCaptureScaleOverride(wl_client* client, float factor) {
-    auto settings = std::ranges::find_if(m_captureScaleClients, [client](const auto& entry) {
-      return entry->client == client && entry->controller;
-    });
-    if (settings == m_captureScaleClients.end()) {
-      return false;
-    }
+  void View::setCaptureScaleOverride(wl_client* client, float factor) {
     const float normalizedFactor = factor > 0.0F ? factor : 1.0F;
+    captureScaleClient(client).factor = normalizedFactor;
     auto capture = std::ranges::find_if(m_captureSources, [client](const auto& entry) {
       return entry->client == client && !entry->revoked;
     });
-    (*settings)->factor = normalizedFactor;
-    Output* output = currentOutput();
     if (capture != m_captureSources.end()) {
       (*capture)->factor = normalizedFactor;
-      if (output != nullptr) {
+      if (Output* output = currentOutput()) {
         umbrielfx_scene_capture_source_set_scale((*capture)->source, output->wlr()->scale * (*capture)->factor);
       }
     }
-    return true;
   }
 
   void View::removeCaptureScaleController(wl_client* client) {

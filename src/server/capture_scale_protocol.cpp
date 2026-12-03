@@ -56,13 +56,7 @@ namespace umbriel {
         );
         return;
       }
-      if (control->view->setCaptureScaleOverride(control->client, static_cast<float>(factor))) {
-        return;
-      }
-      wl_resource_post_error(
-          resource, UMBRIEL_CAPTURE_SCALE_V1_ERROR_SOURCE_ALREADY_REQUESTED,
-          "capture scale must be configured before requesting the shared source"
-      );
+      control->view->setCaptureScaleOverride(control->client, static_cast<float>(factor));
     }
 
     void getToplevelScale(

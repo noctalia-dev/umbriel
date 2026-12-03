@@ -4296,19 +4296,8 @@ namespace umbriel {
       return;
     }
 
-    auto scaleClient = std::ranges::find_if(view->m_captureScaleClients, [request](const auto& entry) {
-      return entry->client == request->client;
-    });
-    if (scaleClient == view->m_captureScaleClients.end()) {
-      auto entry = std::make_unique<View::CaptureScaleClient>();
-      entry->view = view;
-      entry->client = request->client;
-      entry->destroy.notify = View::onCaptureScaleClientDestroy;
-      wl_client_add_destroy_listener(entry->client, &entry->destroy);
-      scaleClient = view->m_captureScaleClients.insert(view->m_captureScaleClients.end(), std::move(entry));
-    }
-
-    const bool privateSource = (*scaleClient)->controller;
+    View::CaptureScaleClient& scaleClient = view->captureScaleClient(request->client);
+    const bool privateSource = scaleClient.controller;
     wl_client* sourceClient = privateSource ? request->client : nullptr;
     auto existing = std::ranges::find_if(view->m_captureSources, [sourceClient](const auto& capture) {
       return capture->client == sourceClient && !capture->revoked;
@@ -4340,7 +4329,7 @@ namespace umbriel {
       auto entry = std::make_unique<View::CaptureSource>();
       entry->view = view;
       entry->client = sourceClient;
-      entry->factor = privateSource ? (*scaleClient)->factor : 1.0F;
+      entry->factor = privateSource ? scaleClient.factor : 1.0F;
       entry->source = wlr_ext_image_capture_source_v1_create_with_scene_node(
           &captureTree->node, wl_display_get_event_loop(self->m_display), self->m_allocator, self->m_renderer
       );
@@ -4358,7 +4347,7 @@ namespace umbriel {
       view->m_captureSources.push_back(std::move(entry));
     }
 
-    (*scaleClient)->sourceRequested = true;
+    scaleClient.sourceRequested = true;
     view->syncCaptureClip();
 
     if (Output* output = view->currentOutput()) {

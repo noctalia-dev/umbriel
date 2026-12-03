@@ -207,7 +207,7 @@ namespace umbriel {
     const char* extForeignIdentifier() const { return m_extForeign != nullptr ? m_extForeign->identifier : nullptr; }
     wlr_ext_foreign_toplevel_handle_v1* extForeignHandle() const { return m_extForeign; }
     bool prepareCaptureScaleClient(wl_client* client, float initialFactor);
-    bool setCaptureScaleOverride(wl_client* client, float factor);
+    void setCaptureScaleOverride(wl_client* client, float factor);
     void removeCaptureScaleController(wl_client* client);
     // Seat-global activation, tracked independently of the per-workspace focus
     // state the IPC `focused` field reports.
@@ -1074,6 +1074,7 @@ namespace umbriel {
       wl_listener destroy{};
     };
     std::vector<std::unique_ptr<CaptureScaleClient>> m_captureScaleClients;
+    CaptureScaleClient& captureScaleClient(wl_client* client);
     struct CaptureSource {
       View* view = nullptr;
       wl_client* client = nullptr;
