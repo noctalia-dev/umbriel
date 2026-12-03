@@ -5,6 +5,7 @@
 #include <cmath> // IWYU pragma: keep
 #include "wlr.h"
 // clang-format on
+#include "scene/chrome_frame.h"
 
 namespace umbriel {
 
@@ -30,5 +31,11 @@ namespace umbriel {
   // `padding` is transparent space around the ring that a border effect may paint into.
   BorderRing
   makeBorderRing(int contentWidth, int contentHeight, int outerRadius, int innerWidth, int outerWidth, int padding = 0);
+
+  // `radius` on every corner but those along an edge the chrome reaches past.
+  fx_corner_radii seamCorners(int radius, const FrameExtension& extension);
+
+  // Chrome joined to the border's outside meets it along a straight edge.
+  void squareJoinedEdge(BorderRing& ring, const ChromeFrame& frame);
 
 } // namespace umbriel

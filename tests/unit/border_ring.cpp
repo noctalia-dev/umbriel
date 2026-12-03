@@ -4,6 +4,7 @@
 
 using umbriel::makeBorderRing;
 using umbriel::nestedRadius;
+using umbriel::seamCorners;
 
 UMBRIEL_TEST(nestedRadiusStaysRounded) {
   CHECK_EQ(nestedRadius(0, 4), 0);
@@ -80,6 +81,19 @@ UMBRIEL_TEST(paddingAloneSetsTheExtentOfARinglessBorder) {
   CHECK_EQ(ring.box.height, 144);
   CHECK_EQ(ring.hole.x, 12);
   CHECK_EQ(ring.hole.y, 12);
+}
+
+UMBRIEL_TEST(seamCornersSquareOnlyTheEdgeTheChromeReachesPast) {
+  const auto bottom = seamCorners(10, {.bottom = 24});
+  CHECK_EQ(bottom.top_left, 10);
+  CHECK_EQ(bottom.top_right, 10);
+  CHECK_EQ(bottom.bottom_right, 0);
+  CHECK_EQ(bottom.bottom_left, 0);
+  const auto left = seamCorners(10, {.left = 24});
+  CHECK_EQ(left.top_left, 0);
+  CHECK_EQ(left.bottom_left, 0);
+  CHECK_EQ(left.top_right, 10);
+  CHECK_EQ(left.bottom_right, 10);
 }
 
 UMBRIEL_TEST(negativePaddingIsClampedToZero) {

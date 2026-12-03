@@ -42,6 +42,25 @@ namespace umbriel {
     return config().appearance.titleBar.height;
   }
 
+  ChromeFrame View::chromeFrame() const {
+    if (const int height = titleBarHeight(); height > 0) {
+      return {.extension = {.top = height}, .insideBorder = true};
+    }
+    if (m_chromeAttachment == nullptr || m_maximizedToEdges || scheduledFullscreen() || currentFullscreen()) {
+      return {};
+    }
+    return m_chromeAttachment->frame();
+  }
+
+  void View::syncChromeFrame() {
+    if (m_mapped && m_drawnChromeFrame != chromeFrame()) {
+      updateBorderGeometry();
+      applyCornerRadius();
+      updateBlur();
+      updateShadow();
+    }
+  }
+
   bool View::wantsTitleBar(TitleBarMode mode) const {
     if (mode == TitleBarMode::Off) {
       return false;
@@ -300,11 +319,11 @@ namespace umbriel {
       int radius;
       int contentWidth;
       int contentHeight;
-      int titleHeight;
+      FrameExtension extension;
       int treeX;
       int treeY;
     } ctx{
-        this, radius, size.width, size.height, titleBarHeight(), m_contentTree->node.x, m_contentTree->node.y,
+        this, radius, size.width, size.height, chromeFrame().extension, m_contentTree->node.x, m_contentTree->node.y,
     };
     wlr_scene_node_for_each_buffer(
         &m_contentTree->node,
@@ -320,10 +339,10 @@ namespace umbriel {
           // yields tree-local coordinates. The xdg scene helper places the surface tree at (-geometry.x, -geometry.y),
           // which puts the content box at the tree origin, and the corner box is node-relative.
           const wlr_box cornerBox{
-              ctx->treeX - sx,
-              ctx->treeY - sy - ctx->titleHeight,
-              ctx->contentWidth,
-              ctx->contentHeight + ctx->titleHeight,
+              ctx->treeX - sx - ctx->extension.left,
+              ctx->treeY - sy - ctx->extension.top,
+              ctx->contentWidth + ctx->extension.left + ctx->extension.right,
+              ctx->contentHeight + ctx->extension.top + ctx->extension.bottom,
           };
           // Always set, zeros included: a window that lost its radius must lose the box with it.
           wlr_scene_buffer_set_corner_radii(buffer, corner_radii_all(ctx->radius));
@@ -403,9 +422,8 @@ namespace umbriel {
     }
     const wlr_box nodeBox{0, 0, contentWidth, contentHeight};
     const int radius = surfaceRadius();
-    // Content and its backdrop share a square seam below the title bar.
-    const fx_corner_radii corners =
-        titleBarHeight() > 0 ? corner_radii_new(0, 0, radius, radius) : corner_radii_all(radius);
+    // Content and its backdrop share a square seam beside the chrome.
+    const fx_corner_radii corners = seamCorners(radius, chromeFrame().extension);
     // A client request (ext_background_effect_v1) opts the surface in and clips the blur to its region.
     const pixman_region32_t* clientRegion =
         m_server->backgroundEffect() != nullptr ? m_server->backgroundEffect()->region(rootSurface()) : nullptr;
@@ -444,7 +462,7 @@ namespace umbriel {
     UMBRIEL_ZONE("View::updateShadow");
     const int borderTotal = borderInset();
     m_decoration.updateShadow(
-        contentWidth, contentHeight, borderTotal, decorated() ? m_decoration.cornerRadius() : 0, titleBarHeight()
+        contentWidth, contentHeight, borderTotal, decorated() ? m_decoration.cornerRadius() : 0, chromeFrame().extension
     );
     m_decoration.setShadowAnimationSource(&m_contentTree->node);
   }
@@ -465,13 +483,15 @@ namespace umbriel {
 
   void View::updateBorderGeometry(int contentWidth, int contentHeight) {
     syncSsdFrame();
-    m_decoration.updateBorderGeometry(contentWidth, contentHeight, titleBarHeight());
+    m_drawnChromeFrame = chromeFrame();
+    m_decoration.updateBorderGeometry(contentWidth, contentHeight, m_drawnChromeFrame);
     layoutChromeAttachment(contentWidth, contentHeight);
   }
 
   void View::setChromeAttachment(std::unique_ptr<ViewChromeAttachment> attachment) {
     m_chromeAttachment = std::move(attachment);
     if (m_chromeAttachment == nullptr) {
+      syncChromeFrame();
       return;
     }
     m_chromeAttachment->setFocused(m_borderFocusedState);

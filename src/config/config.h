@@ -66,6 +66,14 @@ namespace umbriel {
     Indicator,
   };
 
+  // How a bar marks its shown and urgent tabs.
+  enum class TabShape : uint8_t {
+    Block,
+    Folder,
+    Underline,
+    Pill,
+  };
+
   // What a tab bar does with more tabs than its max_tabs.
   enum class TabOverflow : uint8_t {
     // Keep the slots at their size and scroll the strip.
@@ -838,7 +846,10 @@ namespace umbriel {
         // Titles shows each tab's title in its slot; indicator draws the slots alone, as a thin strip.
         TabBarLook style = TabBarLook::Titles;
         TabBarPosition position = TabBarPosition::Top;
-        // Thickness: the bar's height on the top or bottom edge, its width on the left or right.
+        TabBarAttach attach = TabBarAttach::Separate;
+        TabShape tabShape = TabShape::Block;
+        // Thickness: the bar's height on the top or bottom edge, its width on the left or right. -1 follows the title
+        // bar's height.
         int height = 24;
         // A Pango font description.
         std::string font = "sans 10";
@@ -866,6 +877,7 @@ namespace umbriel {
       bool preferNoCsd = true;
 
       int totalBorderWidth() const { return borderWidth + outerBorderWidth; }
+      int tabBarHeight() const { return tabBar.height < 0 ? titleBar.height : tabBar.height; }
       bool operator==(const Appearance&) const = default;
     } appearance;
 

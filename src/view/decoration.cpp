@@ -34,20 +34,19 @@ namespace umbriel {
     }
   }
 
-  void ViewDecoration::updateBorderGeometry(int contentWidth, int contentHeight, int topExtension) {
+  void ViewDecoration::updateBorderGeometry(int contentWidth, int contentHeight, const ChromeFrame& frame) {
     if (m_border == nullptr) {
       return;
     }
 
-    wlr_scene_node_set_position(&m_borderTree->node, 0, -topExtension);
-    applyBorderGeometry(
-        m_border,
-        makeBorderRing(
-            contentWidth, contentHeight + topExtension, m_cornerRadius, m_borderWidth, m_outerBorderWidth,
-            m_borderPadding
-        ),
-        m_borderWidth, m_outerBorderWidth
+    const FrameExtension extension = frame.borderExtension();
+    wlr_scene_node_set_position(&m_borderTree->node, -extension.left, -extension.top);
+    BorderRing ring = makeBorderRing(
+        contentWidth + extension.left + extension.right, contentHeight + extension.top + extension.bottom,
+        m_cornerRadius, m_borderWidth, m_outerBorderWidth, m_borderPadding
     );
+    squareJoinedEdge(ring, frame);
+    applyBorderGeometry(m_border, ring, m_borderWidth, m_outerBorderWidth);
   }
 
   void ViewDecoration::setBorderRawColors(
@@ -195,12 +194,12 @@ namespace umbriel {
   }
 
   void ViewDecoration::updateShadow(
-      int contentWidth, int contentHeight, int borderInset, int cornerRadius, int topExtension
+      int contentWidth, int contentHeight, int borderInset, int cornerRadius, const FrameExtension& extension
   ) {
     if (m_shadowContainer == nullptr) {
       return;
     }
-    m_shadow.update(m_shadowContainer, contentWidth, contentHeight, borderInset, cornerRadius, topExtension);
+    m_shadow.update(m_shadowContainer, contentWidth, contentHeight, borderInset, cornerRadius, extension);
   }
 
   void ViewDecoration::hideShadow() { m_shadow.hide(); }

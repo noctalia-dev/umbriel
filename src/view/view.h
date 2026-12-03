@@ -228,6 +228,10 @@ namespace umbriel {
     void setXdgDecorationPreference(std::optional<bool> serverSide);
     void setLegacyDecorationPreference(std::optional<bool> serverSide);
     int titleBarHeight() const;
+    // The title bar, or the attached chrome, that shares this window's frame.
+    ChromeFrame chromeFrame() const;
+    // Redraw the frame if its chrome changed since it was last drawn.
+    void syncChromeFrame();
     void syncSsdFrame();
     SsdFramePoint ssdFramePointAt(double lx, double ly) const;
     SsdFrame* ssdFrame() const { return m_ssdFrame.get(); }
@@ -1023,6 +1027,8 @@ namespace umbriel {
     wlr_scene* m_captureScene = nullptr;
     ViewDecoration m_decoration;
     std::unique_ptr<ViewChromeAttachment> m_chromeAttachment;
+    // What the border was last drawn around.
+    ChromeFrame m_drawnChromeFrame;
     std::unique_ptr<SsdFrame> m_ssdFrame;
     std::optional<bool> m_xdgDecorationPreference;
     std::optional<bool> m_legacyDecorationPreference;

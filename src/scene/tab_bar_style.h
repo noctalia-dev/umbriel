@@ -11,6 +11,8 @@ namespace umbriel {
   struct TabBarStyle {
     TabBarLook look = TabBarLook::Titles;
     TabBarPosition position = TabBarPosition::Top;
+    TabBarAttach attach = TabBarAttach::Separate;
+    TabShape tabShape = TabShape::Block;
     int height = 24;
     std::string font = "sans 10";
     int padding = 8;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "scene/chrome_frame.h"
+
 #include <memory>
 
 struct wlr_scene_tree;
@@ -41,6 +43,8 @@ namespace umbriel {
     virtual void setFocused(bool focused) = 0;
     // The view's fade, drag, and overview opacity, with shader-composited fades applied by the shared tree.
     virtual void setAlpha(float alpha) = 0;
+    // How this chrome shares the view's frame; empty for chrome that stands apart from it.
+    virtual ChromeFrame frame() const { return {}; }
     // The configuration was reloaded.
     virtual void reloadConfig() = 0;
 

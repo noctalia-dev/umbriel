@@ -7,7 +7,9 @@ namespace umbriel {
     return {
         .look = bar.style,
         .position = bar.position,
-        .height = bar.height,
+        .attach = bar.attach,
+        .tabShape = bar.tabShape,
+        .height = config.appearance.tabBarHeight(),
         .font = bar.font,
         .padding = bar.padding,
         .tabGap = bar.tabGap,

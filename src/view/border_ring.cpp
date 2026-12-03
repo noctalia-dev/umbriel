@@ -20,4 +20,21 @@ namespace umbriel {
     };
   }
 
+  fx_corner_radii seamCorners(int radius, const FrameExtension& extension) {
+    const auto corner = [radius](int first, int second) { return first > 0 || second > 0 ? 0 : radius; };
+    return corner_radii_new(
+        corner(extension.top, extension.left), corner(extension.top, extension.right),
+        corner(extension.bottom, extension.right), corner(extension.bottom, extension.left)
+    );
+  }
+
+  void squareJoinedEdge(BorderRing& ring, const ChromeFrame& frame) {
+    if (frame.insideBorder) {
+      return;
+    }
+    ring.inner = seamCorners(ring.inner.top_left, frame.extension);
+    ring.seam = seamCorners(ring.seam.top_left, frame.extension);
+    ring.outer = seamCorners(ring.outer.top_left, frame.extension);
+  }
+
 } // namespace umbriel

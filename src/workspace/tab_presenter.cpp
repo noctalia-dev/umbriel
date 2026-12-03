@@ -134,6 +134,7 @@ namespace umbriel {
         view->setChromeAttachment(std::move(created));
       }
       bar->setModel(model);
+      view->syncChromeFrame();
       view->syncSsdFrame();
     }
   }

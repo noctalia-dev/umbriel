@@ -171,7 +171,24 @@ namespace umbriel {
                   {.name = "right", .value = TabBarPosition::Right},
               }
           ),
-          integer("height", 2, 400, &A::TabBar::height),
+          registry::choice(
+              "attach", &A::TabBar::attach,
+              {
+                  {.name = "separate", .value = TabBarAttach::Separate},
+                  {.name = "joined", .value = TabBarAttach::Joined},
+                  {.name = "framed", .value = TabBarAttach::Framed},
+              }
+          ),
+          registry::choice(
+              "tab_shape", &A::TabBar::tabShape,
+              {
+                  {.name = "block", .value = TabShape::Block},
+                  {.name = "folder", .value = TabShape::Folder},
+                  {.name = "underline", .value = TabShape::Underline},
+                  {.name = "pill", .value = TabShape::Pill},
+              }
+          ),
+          integer("height", -1, 400, &A::TabBar::height),
           registry::text("font", &A::TabBar::font),
           integer("padding", 0, 64, &A::TabBar::padding),
           integer("tab_gap", 0, 64, &A::TabBar::tabGap),
