@@ -283,7 +283,11 @@ vec4 animation(vec2 uv) {
     const bool fadeNeeded = builtinFadeApplies(settings.animation, AnimationEvent::WindowsIn)
         || builtinFadeApplies(settings.animation, AnimationEvent::WindowsOut)
         || std::ranges::any_of(settings.windowRules, [](const WindowRule& rule) {
-                              return rule.animationWindowsInStyle.has_value()
+                              // A rule that enables an animation needs the fade program even without naming a style, or
+                              // the window appears at full opacity before the built-in fade can run.
+                              return rule.animationWindowsInEnabled.value_or(false)
+                                  || rule.animationWindowsOutEnabled.value_or(false)
+                                  || rule.animationWindowsInStyle.has_value()
                                   || rule.animationWindowsOutStyle.has_value()
                                   || rule.animationWindowsInEffect.has_value()
                                   || rule.animationWindowsOutEffect.has_value();
