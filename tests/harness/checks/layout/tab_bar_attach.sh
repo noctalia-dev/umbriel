@@ -30,8 +30,8 @@ enabled = false
 [appearance.tab_bar]
 title_format = ""
 position = "top"
-framed = true
-gap = 0
+attach = "framed"
+gap = 5
 corner_radius = 8
 
 [colors.border]
@@ -62,9 +62,7 @@ frame=$(box "$BORDER_PX")
 
 for position in top bottom left right; do
   for attach in framed joined; do
-    framed=false
-    [[ $attach == framed ]] && framed=true
-    sed -i "s/^position = .*/position = \"$position\"/; s/^framed = .*/framed = $framed/" "$UMBRIEL_CONFIG"
+    sed -i "s/^position = .*/position = \"$position\"/; s/^attach = .*/attach = \"$attach\"/" "$UMBRIEL_CONFIG"
     "$UMBRIEL" msg config-reload > /dev/null
     capture
     read -r bx by bw bh <<< "$(box "$BAR_PX")"
@@ -102,7 +100,7 @@ fi
 
 # A 3px border ends between two pixels at this scale, so whatever is under its edge shows through: the tab and nothing else.
 "$UMBRIEL" msg column-show-tab-bar > /dev/null
-sed -i 's/^border_width = .*/border_width = 3/; s/^framed = .*/framed = false/' "$UMBRIEL_CONFIG"
+sed -i 's/^border_width = .*/border_width = 3/; s/^attach = .*/attach = "joined"/' "$UMBRIEL_CONFIG"
 printf '\n[output.HEADLESS-1]\nscale = 1.5\n' >> "$UMBRIEL_CONFIG"
 for position in top bottom left right; do
   sed -i "s/^position = .*/position = \"$position\"/" "$UMBRIEL_CONFIG"

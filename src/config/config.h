@@ -60,6 +60,16 @@ namespace umbriel {
     Edges,
   };
 
+  // How a tab bar meets its window.
+  enum class TabBarAttach : uint8_t {
+    // Apart from it, by the bar's gap.
+    None,
+    // Against the outside of its border, with a straight seam.
+    Joined,
+    // Inside its border, which runs around both.
+    Framed,
+  };
+
   // What a tab bar does with more tabs than its max_tabs.
   enum class TabOverflow : uint8_t {
     // Keep the slots at their size and scroll the strip.
@@ -189,7 +199,7 @@ namespace umbriel {
       bool middleClickCloses = false;
       // Derived from [appearance.tab_bar]; set by resolve function. The bar's space is part of the layout.
       int barHeight = 24;
-      // [appearance.tab_bar] gap, or the layout gap when that is -1.
+      // [appearance.tab_bar] gap, or the layout gap when that is -1; none when the bar is attached.
       int barGap = 8;
       TabBarPosition barPosition = TabBarPosition::Top;
       bool hideWhenSingle = false;
@@ -830,17 +840,16 @@ namespace umbriel {
       // The strip a tabbed column draws across one edge.
       struct TabBar {
         TabBarPosition position = TabBarPosition::Top;
-        // One border runs around the bar and its window, which meet inside it whatever the gap.
-        bool framed = false;
+        TabBarAttach attach = TabBarAttach::None;
         // Thickness: the bar's height on the top or bottom edge, its width on the left or right.
         int height = 24;
         // A Pango font description.
         std::string font = "sans 10";
         // Space a title keeps from either end of its slot.
         int padding = 8;
-        // Space between neighbouring slots.
+        // Space between neighbouring slots of a bar that is not attached.
         int tabGap = 2;
-        // Space between the bar and its window, which join when there is none; -1 follows the layout gap.
+        // Space between the bar and its window when it is not attached; -1 follows the layout gap.
         int gap = -1;
         // -1 follows corner_radius.
         int cornerRadius = -1;

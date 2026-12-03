@@ -697,7 +697,7 @@ scroll_switches_tabs = false
 middle_click_closes = true
 
 [appearance.tab_bar]
-framed = true
+attach = "framed"
 position = "bottom"
 height = 4
 font = "Inter Bold 9"
@@ -738,7 +738,7 @@ default_column_display = "tabbed"
   CHECK(!config.layout.tabs.wrapFocus);
   CHECK(!config.layout.tabs.scrollSwitchesTabs);
   CHECK(config.layout.tabs.middleClickCloses);
-  CHECK(config.appearance.tabBar.framed);
+  CHECK(config.appearance.tabBar.attach == umbriel::TabBarAttach::Framed);
   CHECK(config.appearance.tabBar.position == umbriel::TabBarPosition::Bottom);
   CHECK_EQ(config.appearance.tabBar.height, 4);
   CHECK_EQ(config.appearance.tabBar.font, std::string{"Inter Bold 9"});
@@ -766,7 +766,7 @@ default_column_display = "tabbed"
   CHECK(resolved.tabs.hideWhenSingle);
 }
 
-UMBRIEL_TEST(anUnframedTabBarKeepsItsGap) {
+UMBRIEL_TEST(onlyAnAttachedTabBarDropsItsGap) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
   store.setRootPath(file.path(), true);
@@ -775,7 +775,12 @@ UMBRIEL_TEST(anUnframedTabBarKeepsItsGap) {
   CHECK(store.reload().success);
   CHECK_EQ(umbriel::resolveGlobalLayout(store.config()).tabs.barGap, 3);
 
-  file.write("[layout]\ngap = 9\n[appearance.tab_bar]\ngap = -1\ntitle_format = \"\"\n");
+  file.write("[layout]\ngap = 9\n[appearance.tab_bar]\nattach = \"joined\"\ngap = 3\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().appearance.tabBar.attach == umbriel::TabBarAttach::Joined);
+  CHECK_EQ(umbriel::resolveGlobalLayout(store.config()).tabs.barGap, 0);
+
+  file.write("[layout]\ngap = 9\n[appearance.tab_bar]\nattach = \"none\"\ngap = -1\ntitle_format = \"\"\n");
   CHECK(store.reload().success);
   CHECK_EQ(umbriel::resolveGlobalLayout(store.config()).tabs.barGap, 9);
   CHECK(store.config().appearance.tabBar.titleFormat.empty());

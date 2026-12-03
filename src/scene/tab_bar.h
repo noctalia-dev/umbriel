@@ -89,8 +89,9 @@ namespace umbriel {
     };
 
     bool drawn() const;
-    // Whether the bar and its window draw as one surface: they share a border, or nothing lies between them.
-    bool attached() const { return m_style.framed || m_model.gap == 0; }
+    // Whether the bar and its window draw as one surface.
+    bool attached() const { return m_style.attach != TabBarAttach::None; }
+    bool framed() const { return m_style.attach == TabBarAttach::Framed; }
     // Space between neighbouring slots, which an attached bar does not leave: its window's frame holds no holes.
     int tabGap() const { return attached() ? 0 : m_style.tabGap; }
     // The frame an attached bar shares with its window, rounded, relative to a node at `x`, `y` in the bar.

@@ -12,7 +12,7 @@ namespace umbriel {
     // Whether the slots carry titles.
     bool titles = true;
     TabBarPosition position = TabBarPosition::Top;
-    bool framed = false;
+    TabBarAttach attach = TabBarAttach::None;
     int height = 24;
     std::string font = "sans 10";
     int padding = 8;

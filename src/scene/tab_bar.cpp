@@ -123,7 +123,7 @@ namespace umbriel {
     if (m_model.tabs.empty() || !attached()) {
       return {};
     }
-    ChromeFrame frame{.extension = {}, .insideBorder = m_style.framed};
+    ChromeFrame frame{.extension = {}, .insideBorder = framed()};
     switch (m_style.position) {
     case TabBarPosition::Top:
       frame.extension.top = m_style.height;
@@ -165,7 +165,7 @@ namespace umbriel {
   wlr_box TabBar::localBox() const {
     // The column reserved the bar and one gap beside its tabs' borders, so the bar spans the border's outer extent
     // along that edge and ends one gap short of it. A framed bar meets the content inside the border instead.
-    const int inset = m_style.framed ? 0 : m_geometry.borderInset;
+    const int inset = framed() ? 0 : m_geometry.borderInset;
     const int outerX = m_geometry.contentX - inset;
     const int outerY = m_geometry.contentY - inset;
     const int outerWidth = m_geometry.contentWidth + 2 * inset;
@@ -308,7 +308,7 @@ namespace umbriel {
   }
 
   wlr_box TabBar::underBorder(wlr_box box) const {
-    if (attached() && !m_style.framed && m_geometry.borderInset > 0) {
+    if (m_style.attach == TabBarAttach::Joined && m_geometry.borderInset > 0) {
       const bool trailing = m_style.position == TabBarPosition::Bottom || m_style.position == TabBarPosition::Right;
       (across() ? box.y : box.x) -= trailing ? 1 : 0;
       (across() ? box.height : box.width) += 1;
@@ -340,7 +340,7 @@ namespace umbriel {
     // The shared frame rounds an attached bar.
     wlr_scene_rect_set_corner_radii(fill, corner_radii_all(attached() ? 0 : radius));
     clipped_region clip = frameClip(drawn.x, drawn.y);
-    if (m_style.framed && m_geometry.borderInset > 0 && clip.area.width > 0) {
+    if (framed() && m_geometry.borderInset > 0 && clip.area.width > 0) {
       // Both curves are antialiased, so the fill's runs on under the border's.
       clip.area = {
           .x = clip.area.x - 1, .y = clip.area.y - 1, .width = clip.area.width + 2, .height = clip.area.height + 2

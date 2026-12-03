@@ -16,7 +16,7 @@ enabled = false
 default_display = "tabbed"
 
 [appearance.tab_bar]
-framed = false
+attach = "none"
 gap = 4
 font = "sans 14"
 
@@ -53,14 +53,14 @@ for title in MMMM WWWW; do
 done
 "$UMBRIEL" msg window-consume-left > /dev/null
 
-for bar in "false 4" "false 0" "true 4" "false 4"; do
-  read -r framed gap <<< "$bar"
-  sed -i "s/^framed = .*/framed = $framed/; s/^gap = .*/gap = $gap/" "$UMBRIEL_CONFIG"
+for bar in "none 4" "joined 4" "framed 4" "none 0" "joined 0" "none 4"; do
+  read -r attach gap <<< "$bar"
+  sed -i "s/^attach = .*/attach = \"$attach\"/; s/^gap = .*/gap = $gap/" "$UMBRIEL_CONFIG"
   "$UMBRIEL" msg config-reload > /dev/null
-  assert_title "framed $framed, gap $gap, reloaded"
+  assert_title "attach $attach, gap $gap, reloaded"
   for _ in 1 2; do
     "$UMBRIEL" msg column-focus-tab-next > /dev/null
-    assert_title "framed $framed, gap $gap, next tab"
+    assert_title "attach $attach, gap $gap, next tab"
   done
 done
 

@@ -323,9 +323,9 @@ default_extent_fraction = 0.5
 # middle_click_closes = true
 #
 # [appearance.tab_bar]
-# framed = false           # true runs one border around the bar and its window
+# attach = "none"          # "joined" meets the window, "framed" shares its border
 # height = 24
-# gap = -1                 # space between bar and window; 0 joins them, -1 follows layout.gap
+# gap = -1                 # space between bar and window; -1 follows layout.gap
 # font = "sans 10"
 # title_format = "{title}" # "" draws the slots without titles
 # visible = true           # false hides every bar; tabs keep working

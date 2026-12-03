@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The tabs of a bar that meets its window touch, leaving nothing of the bar uncovered; apart from it they keep tab_gap.
+# The tabs of a joined or framed bar touch, leaving nothing of the bar uncovered; otherwise they keep tab_gap, even with
+# no gap between the bar and its window.
 set -euo pipefail
 
 readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
@@ -24,7 +25,7 @@ enabled = false
 
 [appearance.tab_bar]
 title_format = ""
-framed = false
+attach = "none"
 gap = 0
 height = 24
 tab_gap = 6
@@ -47,21 +48,24 @@ for title in one two; do
 done
 "$UMBRIEL" msg window-consume-left > /dev/null
 
-while read -r framed gap uncovered; do
-  sed -i "s/^framed = .*/framed = $framed/; s/^gap = .*/gap = $gap/" "$UMBRIEL_CONFIG"
+while read -r attach gap uncovered; do
+  sed -i "s/^attach = .*/attach = \"$attach\"/; s/^gap = .*/gap = $gap/" "$UMBRIEL_CONFIG"
   "$UMBRIEL" msg config-reload > /dev/null
   "$UMBRIEL" settle
   grim "$FRAME"
   read -r _ _ w h <<< "$("$UMBRIEL_PIXEL_PROBE" "$FRAME" bbox "$TAB_PX")"
   left=$((w * h - $("$UMBRIEL_PIXEL_PROBE" "$FRAME" count "$TAB_PX")))
   if [[ $left != "$uncovered" ]]; then
-    echo "framed $framed, gap $gap: the tabs leave $left pixels of their bar uncovered, not $uncovered"
+    echo "attach $attach, gap $gap: the tabs leave $left pixels of their bar uncovered, not $uncovered"
     exit 1
   fi
 done << 'EOC'
-false 0 0
-true 4 0
-false 4 144
+none 0 144
+joined 0 0
+none 0 144
+framed 4 0
+none 4 144
+joined 4 0
 EOC
 
 echo "attached tabs touched, and separate ones kept their gap"

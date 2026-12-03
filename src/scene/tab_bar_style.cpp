@@ -7,7 +7,7 @@ namespace umbriel {
     return {
         .titles = !bar.titleFormat.empty(),
         .position = bar.position,
-        .framed = bar.framed,
+        .attach = bar.attach,
         .height = bar.height,
         .font = bar.font,
         .padding = bar.padding,
