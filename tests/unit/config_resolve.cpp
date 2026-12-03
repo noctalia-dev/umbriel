@@ -709,6 +709,66 @@ UMBRIEL_TEST(windowRuleDecorationOverridesMergePerField) {
   CHECK(!appOnly.cornerRadius);
 }
 
+// A rule's animation overrides resolve per field for the windows it matches, and nothing else: the last matching rule
+// wins a field, a field no rule sets stays unset so the window keeps the global [animation] value, an explicit false
+// survives, and an unmatched window resolves nothing.
+UMBRIEL_TEST(windowRuleAnimationOverridesMergePerField) {
+  Config config;
+
+  WindowRule app;
+  app.appIdPatterns.add("^foot$");
+  app.animationWindowsInStyle = "slide";
+  app.animationWindowsInDurationMs = 1200;
+  app.animationWindowsOutEnabled = false;
+  app.animationWindowsMoveCurve = umbriel::AnimationCurve{.easing = umbriel::Easing::Linear};
+  config.windowRules.push_back(std::move(app));
+
+  WindowRule title;
+  title.titlePatterns.add("editor");
+  title.animationWindowsInStyle = "fade";
+  title.animationWindowsInScale = 0.3;
+  config.windowRules.push_back(std::move(title));
+
+  const auto both = umbriel::resolveWindowRules(config, "foot", "editor", std::nullopt, ContentType::None, {}, 0);
+  CHECK(both.animationWindowsInStyle && *both.animationWindowsInStyle == "fade");
+  CHECK(both.animationWindowsInDurationMs && *both.animationWindowsInDurationMs == 1200);
+  CHECK(both.animationWindowsInScale && *both.animationWindowsInScale == 0.3);
+  CHECK(both.animationWindowsOutEnabled && !*both.animationWindowsOutEnabled);
+  CHECK(both.animationWindowsMoveCurve && both.animationWindowsMoveCurve->easing == umbriel::Easing::Linear);
+
+  const auto appOnly = umbriel::resolveWindowRules(config, "foot", "docs", std::nullopt, ContentType::None, {}, 0);
+  CHECK(appOnly.animationWindowsInStyle && *appOnly.animationWindowsInStyle == "slide");
+  CHECK(!appOnly.animationWindowsInScale);
+
+  const auto unmatched =
+      umbriel::resolveWindowRules(config, "other", std::nullopt, std::nullopt, ContentType::None, {}, 0);
+  CHECK(!unmatched.animationWindowsInStyle.has_value());
+  CHECK(!unmatched.animationWindowsOutEnabled.has_value());
+}
+
+// Effect names merge by the same last-writer-wins rule, and an explicit "" clears an inherited override.
+UMBRIEL_TEST(windowRuleAnimationEffectOverridesUseLastWriterWins) {
+  Config config;
+  WindowRule first;
+  first.appIdPatterns.add("foot");
+  first.animationWindowsInEffect = "wipe";
+  first.animationWindowsOutEffect = "fade";
+  WindowRule second = first;
+  second.animationWindowsInEffect = "spin";
+  second.animationWindowsOutEffect.reset();
+  config.windowRules = {first, second};
+
+  const auto resolved =
+      umbriel::resolveWindowRules(config, "foot", std::nullopt, std::nullopt, ContentType::None, {}, 0);
+  CHECK(resolved.animationWindowsInEffect == "spin");
+  CHECK(resolved.animationWindowsOutEffect == "fade");
+
+  config.windowRules[1].animationWindowsOutEffect = "";
+  const auto cleared =
+      umbriel::resolveWindowRules(config, "foot", std::nullopt, std::nullopt, ContentType::None, {}, 0);
+  CHECK(cleared.animationWindowsOutEffect == "");
+}
+
 UMBRIEL_TEST(windowRuleEffectOverridesUseLastWriterWins) {
   umbriel::Config config;
   umbriel::WindowRule first;
