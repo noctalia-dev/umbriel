@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # harness: outputs=2
 # follows_focus warps the pointer to a newly mapped window that receives initial keyboard focus, including a window
-# that opens on another output. With the setting off, a new window still takes focus but the pointer stays where it was.
+# that opens on another output, but not while a button is held. With the setting off, a new window still takes focus
+# but the pointer stays where it was.
 set -euo pipefail
+source "$UMBRIEL_HARNESS_LIB"
 
 readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
 readonly POINTER="${UMBRIEL_POINTER_CLIENT:-./build-debug/tests/pointer-client}"
@@ -59,6 +61,15 @@ default_output = "HEADLESS-2"
 [[window_rule]]
 match.title = "^follow-open-off$"
 default_output = "HEADLESS-2"
+
+[[window_rule]]
+match.title = "^follow-open-float$"
+default_output = "HEADLESS-1"
+default_floating = true
+
+[[window_rule]]
+match.title = "^follow-open-held$"
+default_output = "HEADLESS-2"
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
@@ -97,4 +108,31 @@ done
   exit 1
 }
 
-echo "follows_focus warps to a window that receives initial focus across outputs, and stays put when disabled"
+# A window that opens while a floating window is being dragged takes focus without warping: the warp would carry the
+# dragged window along with the pointer.
+sed -i 's/^follows_focus = false$/follows_focus = true/' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+APP_ID=follow-open-float "$CLIENT" follow-open-float 300 200 > "$UMBRIEL_RUNTIME_DIR/follow-open-float.log" 2>&1 &
+wait_for_windows 4
+float_id=$(window_id follow-open-float)
+"$UMBRIEL" settle
+float_x=$(window_center_x "$float_id")
+float_y=$(window_center_y "$float_id")
+before=$(windows | jq -c --arg id "$float_id" '.[] | select(.id == $id) | [.x, .y]')
+pointer_hold "$OUTPUT_W" "$OUTPUT_H" mod logo move "$float_x" "$float_y" press "$BTN_LEFT" \
+  move "$((float_x + 40))" "$float_y" move "$((float_x + 60))" "$float_y" -- release "$BTN_LEFT" mod none
+"$UMBRIEL" settle
+dragged=$(windows | jq -c --arg id "$float_id" '.[] | select(.id == $id) | [.x, .y]')
+[[ $dragged != "$before" ]] || { echo "the mod-drag did not move follow-open-float: $(windows)"; exit 1; }
+APP_ID=follow-open-held "$CLIENT" follow-open-held 420 260 > "$UMBRIEL_RUNTIME_DIR/follow-open-held.log" 2>&1 &
+wait_for_windows 5
+wait_for_active "$(window_id follow-open-held)"
+"$UMBRIEL" settle
+held=$(windows | jq -c --arg id "$float_id" '.[] | select(.id == $id) | [.x, .y]')
+pointer_release
+[[ $held == "$dragged" ]] || {
+  echo "a window mapped during a drag warped the pointer and moved the dragged window from $dragged to $held"
+  exit 1
+}
+
+echo "follows_focus warps to a window that receives initial focus across outputs, not during a drag, and stays put when disabled"

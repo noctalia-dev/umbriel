@@ -634,8 +634,14 @@ namespace umbriel {
       m_workspace->group()->reconcileDynamic();
     }
     // Warp once the map has placed the view: warping flushes the pending arrange. An attached dialog hands focus to its
-    // placement root and does not warp.
-    if (warpOnMap && m_workspace != nullptr && m_workspace->focusedView() == this) {
+    // placement root and does not warp, and a held button or drag keeps the pointer where the user has it.
+    const wlr_seat* seat = m_server->seat()->wlr();
+    if (warpOnMap
+        && m_workspace != nullptr
+        && m_workspace->focusedView() == this
+        && m_server->cursor()->isPassthrough()
+        && seat->drag == nullptr
+        && seat->pointer_state.button_count == 0) {
       m_server->cursor()->warpToView(*this);
     }
   }
