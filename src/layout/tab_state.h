@@ -29,13 +29,6 @@ namespace umbriel {
     Right,
   };
 
-  // How a tab bar meets its window: on its own, touching the border, or inside it.
-  enum class TabBarAttach : uint8_t {
-    Separate,
-    Joined,
-    Framed,
-  };
-
   // Whether a bar on that edge runs across the column, its slots side by side, rather than down it, stacked.
   constexpr bool tabBarAcross(TabBarPosition position) {
     return position == TabBarPosition::Top || position == TabBarPosition::Bottom;

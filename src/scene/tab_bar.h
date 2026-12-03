@@ -50,7 +50,7 @@ namespace umbriel {
   };
 
   // The strip along one edge of a tabbed column: a rounded slot per tab, coloured by its state, with the tab's title
-  // in it unless the style draws slots alone. On the top or bottom edge the slots sit side by side; on the left or
+  // in it unless the title format is empty. On the top or bottom edge the slots sit side by side; on the left or
   // right they stack, their titles still reading across. While it shows only some of its tabs, a button at each end
   // cycles to the previous or next tab. The window on show carries it as its chrome attachment, so the bar follows
   // every move, slide, fade, and hide that window makes. A title renders once into the shared label cache, so repeating
@@ -82,19 +82,23 @@ namespace umbriel {
     void syncPreview(ViewChromeAttachment& preview) const override;
 
   private:
-    // A tab slot or a cycle button. Its text, when it has some, is created after its fill and so stacks above it.
+    // A tab slot or a cycle button. Its text, when it has some, stacks above its fill.
     struct Slot {
       wlr_scene_rect* fill = nullptr;
       wlr_scene_buffer* label = nullptr;
     };
 
     bool drawn() const;
+    // Whether the bar and its window draw as one surface: they share a border, or nothing lies between them.
+    bool attached() const { return m_style.framed || m_model.gap == 0; }
     // Whether one fill runs behind every tab, rather than each tab filling its own slot.
-    bool backed() const { return m_style.attach != TabBarAttach::Separate || m_style.tabShape != TabShape::Block; }
+    bool backed() const { return attached() || m_style.style != TabStyle::Block; }
     // The frame an attached bar shares with its window, rounded, relative to a node at `x`, `y` in the bar.
     clipped_region frameClip(int x, int y) const;
     void drawBacking();
-    // The part of a slot the tab shape fills.
+    // `box` running on under a joined bar's border, whose outer edge a fractional scale antialiases.
+    wlr_box underBorder(wlr_box box) const;
+    // The part of a slot its style fills.
     wlr_box shapeBox(const wlr_box& rect) const;
     // Whether the bar runs across the column, top or bottom, rather than down it.
     bool across() const { return tabBarAcross(m_style.position); }
@@ -116,8 +120,10 @@ namespace umbriel {
     void drawButton(Slot& button, bool shown, const wlr_box& rect, std::string_view glyph);
     void drawFill(
         wlr_scene_tree* parent, wlr_scene_rect*& fill, const wlr_box& rect, const std::array<float, 4>& color,
-        TabShape shape
+        TabStyle style
     );
+    // A fill can join its tree after the slot's label did, so it is put back under it.
+    void stackFill(Slot& slot);
     // `text` cut to the width of `rect` less `padding` at each end, placed in it by `align` and centred in its height;
     // no text drops what was there.
     void drawText(

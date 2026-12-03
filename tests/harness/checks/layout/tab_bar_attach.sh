@@ -9,6 +9,7 @@ readonly FRAME="$UMBRIEL_RUNTIME_DIR/frame.png"
 readonly BAR_PX='r > 0.9 && g < 0.1 && b < 0.1'
 readonly TAB_PX='g > 0.9 && r < 0.1 && b < 0.1'
 readonly BACKING_PX='r > 0.9 && g > 0.9 && b < 0.1'
+readonly BACKING_BLEND_PX='r > 0.1 && g > 0.1'
 readonly BORDER_PX='b > 0.9 && r < 0.1 && g < 0.1'
 
 cat >> "$UMBRIEL_CONFIG" <<'EOC'
@@ -28,10 +29,11 @@ corner_radius = 0
 enabled = false
 
 [appearance.tab_bar]
-style = "indicator"
+title_format = ""
 position = "top"
-attach = "framed"
-tab_shape = "folder"
+framed = true
+gap = 0
+style = "folder"
 corner_radius = 8
 
 [colors.border]
@@ -62,7 +64,9 @@ frame=$(box "$BORDER_PX")
 
 for position in top bottom left right; do
   for attach in framed joined; do
-    sed -i "s/^position = .*/position = \"$position\"/; s/^attach = .*/attach = \"$attach\"/" "$UMBRIEL_CONFIG"
+    framed=false
+    [[ $attach == framed ]] && framed=true
+    sed -i "s/^position = .*/position = \"$position\"/; s/^framed = .*/framed = $framed/" "$UMBRIEL_CONFIG"
     "$UMBRIEL" msg config-reload > /dev/null
     capture
     read -r bx by bw bh <<< "$(box "$BAR_PX")"
@@ -97,5 +101,19 @@ if [[ $(box "$BORDER_PX") != "$frame" || $("$UMBRIEL_PIXEL_PROBE" "$FRAME" count
   echo "hiding a joined bar left the border at $(box "$BORDER_PX"), not $frame"
   exit 1
 fi
+
+# A 3px border ends between two pixels at this scale, so whatever is under its edge shows through: the tab, not the bar.
+"$UMBRIEL" msg column-show-tab-bar > /dev/null
+sed -i 's/^border_width = .*/border_width = 3/; s/^framed = .*/framed = false/' "$UMBRIEL_CONFIG"
+printf '\n[output.HEADLESS-1]\nscale = 1.5\n' >> "$UMBRIEL_CONFIG"
+for position in top bottom left right; do
+  sed -i "s/^position = .*/position = \"$position\"/" "$UMBRIEL_CONFIG"
+  "$UMBRIEL" msg config-reload > /dev/null
+  capture
+  if [[ $("$UMBRIEL_PIXEL_PROBE" "$FRAME" count "$BACKING_BLEND_PX") != 0 ]]; then
+    echo "$position: the bar's background shows between the tab and its border at a fractional scale"
+    exit 1
+  fi
+done
 
 echo "framed and joined bars met their window on every edge, and hiding the bar gave the border back"

@@ -185,11 +185,15 @@ namespace umbriel {
   }
 
   std::string TabPresenter::titleFor(const View* view, size_t index) const {
+    const std::string& format = config().appearance.tabBar.titleFormat;
+    if (format.empty()) {
+      return {};
+    }
     const char* title = view->title();
     const char* appId = view->appId();
     const std::string_view titleText = title != nullptr ? title : "";
     const std::string_view appIdText = appId != nullptr ? appId : "";
-    std::string label = config().appearance.tabBar.titleFormat;
+    std::string label = format;
     replaceAll(label, "{title}", titleText.empty() ? appIdText : titleText);
     replaceAll(label, "{app_id}", appIdText);
     replaceAll(label, "{index}", std::to_string(index + 1));

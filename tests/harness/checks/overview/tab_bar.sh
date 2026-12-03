@@ -25,7 +25,7 @@ enabled = false
 background_blur = false
 
 [appearance.tab_bar]
-style = "indicator"
+title_format = ""
 height = 24
 
 [colors.tab_bar]

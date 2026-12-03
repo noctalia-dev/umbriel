@@ -156,13 +156,6 @@ namespace umbriel {
       };
       static const registry::Fields<A::TabBar> tabBar{
           registry::choice(
-              "style", &A::TabBar::style,
-              {
-                  {.name = "titles", .value = TabBarLook::Titles},
-                  {.name = "indicator", .value = TabBarLook::Indicator},
-              }
-          ),
-          registry::choice(
               "position", &A::TabBar::position,
               {
                   {.name = "top", .value = TabBarPosition::Top},
@@ -171,21 +164,14 @@ namespace umbriel {
                   {.name = "right", .value = TabBarPosition::Right},
               }
           ),
+          boolean("framed", &A::TabBar::framed),
           registry::choice(
-              "attach", &A::TabBar::attach,
+              "style", &A::TabBar::style,
               {
-                  {.name = "separate", .value = TabBarAttach::Separate},
-                  {.name = "joined", .value = TabBarAttach::Joined},
-                  {.name = "framed", .value = TabBarAttach::Framed},
-              }
-          ),
-          registry::choice(
-              "tab_shape", &A::TabBar::tabShape,
-              {
-                  {.name = "block", .value = TabShape::Block},
-                  {.name = "folder", .value = TabShape::Folder},
-                  {.name = "underline", .value = TabShape::Underline},
-                  {.name = "pill", .value = TabShape::Pill},
+                  {.name = "block", .value = TabStyle::Block},
+                  {.name = "folder", .value = TabStyle::Folder},
+                  {.name = "underline", .value = TabStyle::Underline},
+                  {.name = "pill", .value = TabStyle::Pill},
               }
           ),
           integer("height", 2, 400, &A::TabBar::height),

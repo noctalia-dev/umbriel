@@ -60,14 +60,8 @@ namespace umbriel {
     Edges,
   };
 
-  // What a tab bar draws in each slot.
-  enum class TabBarLook : uint8_t {
-    Titles,
-    Indicator,
-  };
-
   // How a bar marks its shown and urgent tabs.
-  enum class TabShape : uint8_t {
+  enum class TabStyle : uint8_t {
     Block,
     Folder,
     Underline,
@@ -843,11 +837,10 @@ namespace umbriel {
       } shadow;
       // The strip a tabbed column draws across one edge.
       struct TabBar {
-        // Titles shows each tab's title in its slot; indicator draws the slots alone, as a thin strip.
-        TabBarLook style = TabBarLook::Titles;
+        TabStyle style = TabStyle::Block;
         TabBarPosition position = TabBarPosition::Top;
-        TabBarAttach attach = TabBarAttach::Separate;
-        TabShape tabShape = TabShape::Block;
+        // One border runs around the bar and its window, which meet inside it whatever the gap.
+        bool framed = false;
         // Thickness: the bar's height on the top or bottom edge, its width on the left or right.
         int height = 24;
         // A Pango font description.
@@ -856,11 +849,12 @@ namespace umbriel {
         int padding = 8;
         // Space between neighbouring slots.
         int tabGap = 2;
-        // Space between the bar and its window; -1 follows the layout gap.
+        // Space between the bar and its window, which join when there is none; -1 follows the layout gap.
         int gap = -1;
         // -1 follows corner_radius.
         int cornerRadius = -1;
-        // {title}, {app_id} and {index} are replaced; a window without a title shows its app id instead.
+        // {title}, {app_id} and {index} are replaced; a window without a title shows its app id instead. Empty
+        // draws the slots alone.
         std::string titleFormat = "{title}";
         TitleAlign titleAlign = TitleAlign::Center;
         // A tabbed column of one window draws no bar and gives up its space.

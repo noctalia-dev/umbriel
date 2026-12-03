@@ -697,7 +697,8 @@ scroll_switches_tabs = false
 middle_click_closes = true
 
 [appearance.tab_bar]
-style = "indicator"
+style = "folder"
+framed = true
 position = "bottom"
 height = 4
 font = "Inter Bold 9"
@@ -738,7 +739,8 @@ default_column_display = "tabbed"
   CHECK(!config.layout.tabs.wrapFocus);
   CHECK(!config.layout.tabs.scrollSwitchesTabs);
   CHECK(config.layout.tabs.middleClickCloses);
-  CHECK(config.appearance.tabBar.style == umbriel::TabBarLook::Indicator);
+  CHECK(config.appearance.tabBar.style == umbriel::TabStyle::Folder);
+  CHECK(config.appearance.tabBar.framed);
   CHECK(config.appearance.tabBar.position == umbriel::TabBarPosition::Bottom);
   CHECK_EQ(config.appearance.tabBar.height, 4);
   CHECK_EQ(config.appearance.tabBar.font, std::string{"Inter Bold 9"});
@@ -760,21 +762,25 @@ default_column_display = "tabbed"
   const umbriel::ResolvedLayoutConfig resolved = umbriel::resolveGlobalLayout(config);
   CHECK(resolved.tabs.defaultDisplay == umbriel::ColumnDisplay::Tabbed);
   CHECK_EQ(resolved.tabs.barHeight, 4);
-  CHECK_EQ(resolved.tabs.barGap, 3);
+  // A framed bar meets its window, whatever its gap.
+  CHECK_EQ(resolved.tabs.barGap, 0);
   CHECK(resolved.tabs.barPosition == umbriel::TabBarPosition::Bottom);
   CHECK(resolved.tabs.hideWhenSingle);
 }
 
-UMBRIEL_TEST(anAttachedTabBarTakesNoGap) {
+UMBRIEL_TEST(anUnframedTabBarKeepsItsGap) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
   store.setRootPath(file.path(), true);
 
-  file.write("[appearance.tab_bar]\nattach = \"framed\"\ntab_shape = \"folder\"\ngap = 12\n");
+  file.write("[layout]\ngap = 9\n[appearance.tab_bar]\ngap = 3\n");
   CHECK(store.reload().success);
-  CHECK(store.config().appearance.tabBar.tabShape == umbriel::TabShape::Folder);
-  const umbriel::ResolvedLayoutConfig framed = umbriel::resolveGlobalLayout(store.config());
-  CHECK_EQ(framed.tabs.barGap, 0);
+  CHECK_EQ(umbriel::resolveGlobalLayout(store.config()).tabs.barGap, 3);
+
+  file.write("[layout]\ngap = 9\n[appearance.tab_bar]\ngap = -1\ntitle_format = \"\"\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(umbriel::resolveGlobalLayout(store.config()).tabs.barGap, 9);
+  CHECK(store.config().appearance.tabBar.titleFormat.empty());
 }
 
 UMBRIEL_TEST(masterPositionAcceptsCenterAndRejectsOtherValues) {

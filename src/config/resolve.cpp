@@ -11,7 +11,7 @@ namespace umbriel {
   namespace {
     int tabBarGap(const Config& config, int layoutGap) {
       const Config::Appearance::TabBar& bar = config.appearance.tabBar;
-      if (bar.attach != TabBarAttach::Separate) {
+      if (bar.framed) {
         return 0;
       }
       return bar.gap < 0 ? layoutGap : bar.gap;
