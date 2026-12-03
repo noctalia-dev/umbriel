@@ -86,7 +86,7 @@ Each check runs against its own contained headless instance that starts pristine
 - **No cleanup.** Append the config you need, spawn what you need, assert. Do not restore config, close the overview, switch back to workspace 1, or reap clients. A check that needs a different compositor lifecycle boots and tears down a private instance, as `session/quit` does.
 - **Stay contained.** The check body already runs with `XDG_RUNTIME_DIR` and `WAYLAND_DISPLAY` pointing at its instance; never re-apply them or `-u DBUS_SESSION_BUS_ADDRESS` per command. Never use a machine-wide resource a parallel check could share: a fixed port, a path outside `$UMBRIEL_RUNTIME_DIR`, `pkill` by name.
 - **Never keep `$!` from a backgrounded shell function.** It is the subshell's pid, not the client's. Background the client binary directly.
-- **Never wait on the wall clock.** `umbriel settle` replies once animations, arranges, configures, and frames have all settled. For mid-animation samples, `umbriel clock-freeze` and `umbriel clock-advance <ms>` drive the animation clock (`animation/builtin_window_styles`). Poll a client's log or IPC state for anything a client does. `pointer_hold`, `pointer_step`, and `pointer_release` in `lib.sh` keep input held across screenshots (`drag/overhanging_card`). `check.sh` rejects a `sleep` of 0.2s or more outside a polling loop unless the line ends with `# real time: <reason>`. `windows --json` reports layout targets, not what has been drawn.
+- **Never wait on the wall clock.** `umbriel settle` replies once animations, arranges, configures, and frames have all settled. For mid-animation samples, `umbriel clock-freeze` and `umbriel clock-advance <ms>` drive the animation clock (`animation/builtin_window_styles`). Poll a client's log or IPC state for anything a client does. A surface commit draws no reply, and `settle` can answer before the compositor has read it, so a check that turns on a commit a popup makes (or stops one) has the client ask for a frame callback on a mapped surface and waits for that line: the compositor can only honour the callback after dispatching everything the client sent before it (`popup_client` answers a `sync` line with `frame`). `pointer_hold`, `pointer_step`, and `pointer_release` in `lib.sh` keep input held across screenshots (`drag/overhanging_card`). `check.sh` rejects a `sleep` of 0.2s or more outside a polling loop unless the line ends with `# real time: <reason>`. `windows --json` reports layout targets, not what has been drawn.
 - **Read pixels with `$UMBRIEL_PIXEL_PROBE`** (`count`, `bbox`, `mean`, `max`, `pixel`, `size`), on the values `grim` encodes, without colourspace conversion.
 - **Declare non-default instances in the header:** `# harness: outputs=N`, `xwayland=true`, `config-watch=true`, `keyboard=none`, `xcursor-theme=true`, and the others `check.sh` documents. Without the watcher, apply config with `umbriel msg config-reload`.
 
@@ -112,16 +112,32 @@ Global shortcut approval uses backend-boundary input devices in a private headle
 
 The public check covers binding, activation, ownership and promotion, cancellation and teardown, restart persistence, cache-write failures, and revocation. See the portal's [GlobalShortcuts verification](../xdg-desktop-portal-umbriel/README.md#globalshortcuts-verification) for build commands and coverage. Both checks use private state and services; failed runs retain their logs, and `UMBRIEL_SHORTCUTS_KEEP_LOGS=1` also retains successful runs. A visual check in a nested desktop additionally needs its window focused in the parent compositor.
 
-## Releases
+## Releases and signing
 
-`VERSION` is the canonical build version and Meson reads it directly. A release remains an explicit tag push: after the version bump is committed to the intended release commit, create and push the matching tag:
+`VERSION` is the canonical build version and Meson reads it directly. The release tag must be `v` followed by that exact version. Release tags must be annotated OpenPGP-signed tags made by a maintainer in [MAINTAINERS.md](MAINTAINERS.md). Valid signing subkeys bound to a listed primary fingerprint are accepted. A signed commit with a lightweight tag does not satisfy this policy.
+
+Merge the release workflow, verifier and signing policy into the default branch before releasing. After committing the intended version, create, verify and push the signed tag locally:
 
 ```sh
-git tag -a "v$(<VERSION)" -m "Umbriel $(<VERSION)"
-git push origin "v$(<VERSION)"
+version=$(<VERSION)
+git -c gpg.format=openpgp tag -s "v$version" -m "Umbriel v$version"
+git verify-tag "v$version"
+git push origin "v$version"
 ```
 
-The release workflow runs only for `v*` tags. It rejects a tag that does not exactly match `VERSION` at its target and creates the GitHub release when one does not already exist. It never creates or moves tags.
+The verification job reads `MAINTAINERS.md`, `.github/release_keys/` and the verifier from the default branch, independently of the tagged source. It checks the signature, tag name, version and triggering commit before publication. The publication job checks out that verified commit and refuses a changed remote tag object before creating the GitHub release with generated notes. The workflow never creates or moves tags. The `gh release create --verify-tag` option checks tag existence; the separate verification job checks the OpenPGP signature.
+
+Store exactly one armored public key per maintainer at `.github/release_keys/<lowercase-primary-fingerprint>.asc`. Public-key fingerprints must match the full primary fingerprints in `MAINTAINERS.md`. Verification uses a temporary keyring, requires no maintainer private key in CI and retrieves no keys from a keyserver. Invalid, missing, expired, revoked or unapproved tag signatures stop publication. The Release signing checks workflow validates the public-key policy on pull requests and pushes to main or master, including Markdown-only policy changes.
+
+To add, rotate or remove a key, update the maintainer table and public key files together. Sign that change's commit with a previously approved key as required by `MAINTAINERS.md`, and have reviewers check it against the previous list. A newly added key cannot authorize its own addition. Current default-branch policy also governs reruns of older releases.
+
+Run the public-key check locally with Python 3 and GnuPG:
+
+```sh
+python3 .github/workflows/scripts/verify_release_tag.py check-policy --policy .
+```
+
+This step enforces tag signatures. Archive signing remains separate under the policy in `MAINTAINERS.md`.
 
 ## Contribution Rules
 

@@ -1178,7 +1178,7 @@ namespace umbriel {
       if (!view->inputDelegate()->acceptsKeyboardFocus()) {
         return false;
       }
-      m_server->focusView(view);
+      m_server->focusView(view, FocusReason::Refocus);
     } else if (m_server->exclusiveKeyboardLayer() != nullptr) {
       m_server->refocus();
     } else {
