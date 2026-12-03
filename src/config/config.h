@@ -814,6 +814,9 @@ namespace umbriel {
       bool opaqueFullscreen = true;
       struct Blur {
         bool enabled = true;
+        // Honor client-requested backdrop blur (ext_background_effect_v1). Off withdraws the protocol's blur
+        // capability and ignores requests.
+        bool clientRequests = true;
         bool optimized = true;
         int passes = 2;
         int radius = 5;
