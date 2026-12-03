@@ -7403,7 +7403,7 @@ static bool scene_output_build_state(
       fx_offscreen_buffers_invalidate_blend(output);
       struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_lookup(output);
       if (fbos != NULL) {
-        fx_scratch_end_frame(fbos, FX_OFFSCREEN_IDLE_FRAME_LIMIT);
+        fx_scratch_end_frame(fbos, FX_SCRATCH_IDLE_FRAME_LIMIT);
         fx_offscreen_buffers_age_optimized_blur(fbos, false, false, FX_OFFSCREEN_IDLE_FRAME_LIMIT);
       }
     }

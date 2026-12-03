@@ -627,7 +627,7 @@ out:
       fx_scratch_release(fbos, pass->shadow_caster_fb);
       pass->shadow_caster_fb = NULL;
     }
-    fx_scratch_end_frame(fbos, FX_OFFSCREEN_IDLE_FRAME_LIMIT);
+    fx_scratch_end_frame(fbos, FX_SCRATCH_IDLE_FRAME_LIMIT);
   }
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
