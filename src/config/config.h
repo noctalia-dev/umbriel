@@ -814,6 +814,9 @@ namespace umbriel {
       bool opaqueFullscreen = true;
       struct Blur {
         bool enabled = true;
+        // Honor client-requested backdrop blur (ext_background_effect_v1). Off withdraws the protocol's blur
+        // capability and ignores requests.
+        bool clientRequests = true;
         bool optimized = true;
         int passes = 2;
         int radius = 5;
@@ -1287,6 +1290,9 @@ namespace umbriel {
         // false narrows hover to focus alone: raising is left to clicks, keybinds, and activation, so sweeping the
         // pointer across a larger window underneath cannot bury the window above it.
         bool hoverRaises = true;
+        // false narrows refocus to focus alone: anything considered a refocus (workspace/output switch, layer unfocus,
+        // or higher up window close) does not raise the window.
+        bool refocusRaises = true;
         bool operator==(const Focus&) const = default;
       } focus;
 

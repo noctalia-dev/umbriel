@@ -161,6 +161,7 @@ namespace umbriel {
     ViewSurfaceWatch* watch;
     watch = wl_container_of(listener, watch, commit);
     watch->view->syncContentType(watch->surface);
+    watch->view->syncClientBlur(watch->surface);
   }
 
   void View::onViewSurfaceNewSubsurface(wl_listener* listener, void* data) {
@@ -749,7 +750,7 @@ namespace umbriel {
             && View::fromSurface(seat->keyboard_state.focused_surface) == this
             && !m_server->sessionLocked()
             && !padTookFocus) {
-          m_server->focusView(replacement, FocusReason::Directional);
+          m_server->focusView(replacement, m_tiled ? FocusReason::Directional : FocusReason::Refocus);
         } else {
           m_workspace->setFocusedView(replacement);
         }

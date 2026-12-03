@@ -546,7 +546,9 @@ static bool test_persistent_scene(struct fixture* fixture) {
   );
 
   struct wlr_output_state state;
+  fx_renderer_fail_animation_capture_for_test(fixture->renderer, true);
   struct wlr_buffer* rendered = fixture_render_scene(fixture, scene_output, &state);
+  fx_renderer_fail_animation_capture_for_test(fixture->renderer, false);
   ok &= check(rendered != NULL, "scene renders with a persistent slot");
   if (rendered != NULL) {
     uint8_t at_effect[4], at_bystander[4], at_background[4];
@@ -564,13 +566,12 @@ static bool test_persistent_scene(struct fixture* fixture) {
   wlr_output_state_finish(&state);
   struct fx_offscreen_buffers* captured = fx_offscreen_buffers_try_get(fixture->output);
   ok &= check(
-      captured != NULL && captured->output.in_place_source != NULL && captured->output.animation_buffers[0] == NULL,
-      "the in-place window slot copies its target without a capture"
+      captured != NULL && captured->scratch.count == 1, "the in-place window slot copies its target without a capture"
   );
 
   // With the slot removed nothing keeps the scene's effect list: the next
-  // render must not re-add offscreen buffers (a second render succeeds and the
-  // output's fx_offscreen_buffers hold no effect buffers).
+  // render must not re-add offscreen buffers. Existing scratch is released
+  // after the configured idle grace period.
   wlr_scene_node_set_animation(&effect->node, FX_SLOT_WINDOW, NULL, NULL);
   requirements = wlr_scene_node_effect_requirements(&scene->tree.node);
   ok &= check(
@@ -580,15 +581,28 @@ static bool test_persistent_scene(struct fixture* fixture) {
   struct wlr_output_state again;
   struct wlr_buffer* plain = fixture_render_scene(fixture, scene_output, &again);
   ok &= check(plain != NULL, "scene renders after the slot is removed");
-  struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_try_get(fixture->output);
-  ok &= check(
-      fbos == NULL || (fbos->output.animation_buffers[0] == NULL && fbos->output.in_place_source == NULL),
-      "effect buffers are released without effects"
-  );
   if (plain != NULL) {
     wlr_buffer_unlock(plain);
   }
   wlr_output_state_finish(&again);
+  struct wlr_output_state again2;
+  struct wlr_buffer* plain2 = fixture_render_scene(fixture, scene_output, &again2);
+  ok &= check(plain2 != NULL, "second idle frame renders after the slot is removed");
+  if (plain2 != NULL) {
+    wlr_buffer_unlock(plain2);
+  }
+  wlr_output_state_finish(&again2);
+  for (int i = 2; i < FX_SCRATCH_IDLE_FRAME_LIMIT; i++) {
+    struct wlr_output_state idle;
+    struct wlr_buffer* buffer = fixture_render_scene(fixture, scene_output, &idle);
+    ok &= check(buffer != NULL, "retained scratch retirement frame renders");
+    if (buffer != NULL) {
+      wlr_buffer_unlock(buffer);
+    }
+    wlr_output_state_finish(&idle);
+  }
+  struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_try_get(fixture->output);
+  ok &= check(fbos == NULL || fbos->scratch.count == 0, "effect buffers are released without effects");
 
   // Scene teardown finishes the root's effect state before the nodes that
   // still carry slots.
