@@ -88,7 +88,7 @@ static bool test_scratch_pool_eviction(struct fixture* fixture) {
         idle_bytes += fx_framebuffer_bytes(entry->fb);
       }
     }
-    ok &= check(idle_bytes <= 32 * 1024 * 1024, "extended idle scratch stays within budget");
+    ok &= check(idle_bytes <= FX_SCRATCH_IDLE_BUDGET_BYTES, "extended idle scratch stays within budget");
     ok &= check(lease_present, "budget preserves active scratch leases");
     fx_scratch_release(pool, leased);
     fx_scratch_end_frame(pool, FX_SCRATCH_IDLE_FRAME_LIMIT);

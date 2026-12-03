@@ -591,16 +591,14 @@ static bool test_persistent_scene(struct fixture* fixture) {
     wlr_buffer_unlock(plain2);
   }
   wlr_output_state_finish(&again2);
-  {
-    for (int i = 2; i < FX_SCRATCH_IDLE_FRAME_LIMIT; i++) {
-      struct wlr_output_state idle;
-      struct wlr_buffer* buffer = fixture_render_scene(fixture, scene_output, &idle);
-      ok &= check(buffer != NULL, "retained scratch retirement frame renders");
-      if (buffer != NULL) {
-        wlr_buffer_unlock(buffer);
-      }
-      wlr_output_state_finish(&idle);
+  for (int i = 2; i < FX_SCRATCH_IDLE_FRAME_LIMIT; i++) {
+    struct wlr_output_state idle;
+    struct wlr_buffer* buffer = fixture_render_scene(fixture, scene_output, &idle);
+    ok &= check(buffer != NULL, "retained scratch retirement frame renders");
+    if (buffer != NULL) {
+      wlr_buffer_unlock(buffer);
     }
+    wlr_output_state_finish(&idle);
   }
   struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_try_get(fixture->output);
   ok &= check(fbos == NULL || fbos->scratch.count == 0, "effect buffers are released without effects");

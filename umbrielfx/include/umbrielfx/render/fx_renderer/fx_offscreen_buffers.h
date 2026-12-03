@@ -12,6 +12,8 @@ struct fx_framebuffer;
 
 #define FX_OFFSCREEN_IDLE_FRAME_LIMIT 2
 #define FX_SCRATCH_IDLE_FRAME_LIMIT 8
+// Per-output cap on scratch kept idle beyond FX_OFFSCREEN_IDLE_FRAME_LIMIT.
+#define FX_SCRATCH_IDLE_BUDGET_BYTES (32ull * 1024 * 1024)
 
 // A single leased or idle transient framebuffer in fx_scratch_pool.
 struct fx_scratch_entry {
