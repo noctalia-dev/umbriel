@@ -1512,7 +1512,7 @@ namespace umbriel {
 
     m_topExtension = topExtension;
     m_event = event;
-    m_styleSlide = style == "slide";
+    m_builtinFade = config().animation.enabled && style != "slide";
     m_blurBackground =
         output != nullptr && tree->node.parent == output->layerTree(ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND);
     const fx_effect_requirements requirements = wlr_scene_node_effect_requirements(&tree->node);
@@ -1822,7 +1822,7 @@ namespace umbriel {
     const float rawAlpha = std::clamp(static_cast<float>(m_alpha.current()), 0.0F, 1.0F);
     // A lifecycle shader fades the whole snapshot at once, so its buffers and borders stay opaque under it.
     const bool composited =
-        effectRegistry().lifecycleEffect(m_event, m_effect ? &*m_effect : nullptr, m_styleSlide) != nullptr;
+        effectRegistry().lifecycleEffect(m_event, m_effect ? &*m_effect : nullptr, m_builtinFade) != nullptr;
     const bool builtInSlide = !composited && m_slide.target() != m_slide.from();
     // Keep the moving snapshot visible long enough for slide to read as motion. Fade keeps the configured timeline.
     const float lifecycle = composited ? 1.0F : (builtInSlide ? std::sqrt(rawAlpha) : rawAlpha);
@@ -1867,7 +1867,7 @@ namespace umbriel {
     }
     const bool movedAlpha = m_alpha.tick(nowMsec);
     const bool movedSlide = m_slide.tick(nowMsec);
-    bindAnimationEffect(&m_tree->node, m_event, m_alpha, -1.0F, m_effect ? &*m_effect : nullptr, m_styleSlide);
+    bindAnimationEffect(&m_tree->node, m_event, m_alpha, -1.0F, m_effect ? &*m_effect : nullptr, m_builtinFade);
 
     if (!movedAlpha && !movedSlide) {
       return false;

@@ -99,7 +99,7 @@ vec4 animation(vec2 uv) {
     template <typename Value>
     void bind(
         wlr_scene_node* node, AnimationEvent event, const Value& value, float progress, float direction,
-        const std::string* effectOverride, bool slide
+        const std::string* effectOverride, bool builtinFade
     ) {
       if (node == nullptr) {
         return;
@@ -111,7 +111,8 @@ vec4 animation(vec2 uv) {
       parameters.transition_id = value.transitionId();
       std::ranges::copy(value.shaderSeed(), parameters.random_seed);
       EffectRegistry& registry = effectRegistry();
-      fx_effect_shader* shader = value.animating() ? registry.lifecycleEffect(event, effectOverride, slide) : nullptr;
+      fx_effect_shader* shader =
+          value.animating() ? registry.lifecycleEffect(event, effectOverride, builtinFade) : nullptr;
       // A preset bound to this event gets the shared uniforms too: umbriel_time (when it reads it) and, for
       // palette = true, the [colors] palette. The built-in fade has no preset and reads neither.
       if (shader != nullptr) {
@@ -435,16 +436,11 @@ vec4 animation(vec2 uv) {
   }
 
   fx_effect_shader*
-  EffectRegistry::lifecycleEffect(AnimationEvent event, const std::string* effectOverride, bool slide) const {
+  EffectRegistry::lifecycleEffect(AnimationEvent event, const std::string* effectOverride, bool builtinFade) const {
     if (fx_effect_shader* custom = animationEffect(event, effectOverride)) {
       return custom;
     }
-    if (!config().animation.enabled
-        || slide
-        || (event != AnimationEvent::WindowsIn && event != AnimationEvent::WindowsOut)) {
-      return nullptr;
-    }
-    return m_builtinFade.get();
+    return builtinFade ? m_builtinFade.get() : nullptr;
   }
 
   void EffectRegistry::dropDeformation() {
@@ -506,7 +502,7 @@ vec4 animation(vec2 uv) {
 
   void bindAnimationEffect(
       wlr_scene_node* node, AnimationEvent event, const AnimatedValue& value, float direction,
-      const std::string* effectOverride, bool slide
+      const std::string* effectOverride, bool builtinFade
   ) {
     const double distance = value.target() - value.from();
     const auto progress = static_cast<float>(
@@ -514,17 +510,17 @@ vec4 animation(vec2 uv) {
     );
     bind(
         node, event, value, progress, direction != 0.0F ? direction : (distance < 0.0 ? -1.0F : 1.0F), effectOverride,
-        slide
+        builtinFade
     );
   }
 
   void bindAnimationEffect(
       wlr_scene_node* node, AnimationEvent event, const AnimatedColor& value, float direction,
-      const std::string* effectOverride, bool slide
+      const std::string* effectOverride, bool builtinFade
   ) {
     bind(
         node, event, value, static_cast<float>(evaluateCurve(value.curve(), value.progress())), direction,
-        effectOverride, slide
+        effectOverride, builtinFade
     );
   }
 

@@ -963,7 +963,7 @@ namespace umbriel {
     const std::string* dimEffect = animationEffectOverride(AnimationEvent::DimUnfocused);
     const std::string* inEffect = m_inScratchpad ? nullptr : animationEffectOverride(AnimationEvent::WindowsIn);
     const std::string* borderEffectOverride = animationEffectOverride(AnimationEvent::Border);
-    const bool inSlide = !m_inScratchpad && m_windowsInSlide;
+    const bool inBuiltinFade = !m_inScratchpad && m_windowsInBuiltinFade;
     if (m_posX.animating() || m_posY.animating() || m_presentation.animating()) {
       const auto& movement = m_posX.animating() ? m_posX : (m_posY.animating() ? m_posY : m_presentation.animation());
       bindAnimationEffect(&target->node, AnimationEvent::WindowsMove, movement, 0.0F, moveEffect);
@@ -1058,7 +1058,7 @@ namespace umbriel {
       // Minimize has no effect slot; drop whatever an earlier open bound.
       wlr_scene_node_set_animation(&target->node, static_cast<unsigned>(fadeEvent), nullptr, nullptr);
     } else {
-      bindAnimationEffect(&target->node, fadeEvent, m_fade, 0.0F, inEffect, inSlide);
+      bindAnimationEffect(&target->node, fadeEvent, m_fade, 0.0F, inEffect, inBuiltinFade);
     }
     wlr_scene_node_set_animation(
         &target->node, static_cast<unsigned>(m_inScratchpad ? AnimationEvent::WindowsIn : AnimationEvent::Scratchpad),
