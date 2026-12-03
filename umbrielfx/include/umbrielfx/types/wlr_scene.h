@@ -248,8 +248,6 @@ struct wlr_scene_optimized_blur {
   int width, height;
 
   bool dirty;
-  bool partial_damage;
-  pixman_region32_t damage; // layout coordinates; valid only with partial_damage
 };
 
 struct wlr_scene_outputs_update_event {
@@ -499,16 +497,6 @@ bool wlr_scene_node_coords(struct wlr_scene_node* node, int* lx, int* ly);
  * Returns false if the observer cannot be allocated.
  */
 bool wlr_scene_node_add_update_listener(struct wlr_scene_node* node, struct wl_listener* listener);
-
-// Conservative visual damage. NULL damage means an unknown/full update; a
-// non-NULL region describes untransformed pixel changes in layout coordinates.
-// The event and region are borrowed only for the duration of the callback.
-struct wlr_scene_node_damage_event {
-  struct wlr_scene_node* node;
-  const pixman_region32_t* damage;
-};
-bool wlr_scene_node_add_damage_listener(struct wlr_scene_node* node, struct wl_listener* listener);
-void wlr_scene_optimized_blur_mark_damage(struct wlr_scene_optimized_blur* node, const pixman_region32_t* damage);
 
 /**
  * Update an input-transparent black backdrop below node, outside its transforms

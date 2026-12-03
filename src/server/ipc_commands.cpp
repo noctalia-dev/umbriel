@@ -1575,18 +1575,6 @@ namespace umbriel {
     return nlohmann::json{{"ok", nullptr}};
   }
 
-  nlohmann::json IpcCommands::blurCacheRefresh(Server& server, IpcArgs args) {
-    if (!args.empty()) {
-      return nlohmann::json{{"err", "expected no arguments"}};
-    }
-    const auto partial = fx_renderer_partial_blur_update_count(server.renderer());
-    for (const auto& output : server.outputs()) {
-      output->markBlurBackgroundDirty();
-      output->scheduleFullFrame();
-    }
-    return nlohmann::json{{"ok", {{"partial_updates", partial}}}};
-  }
-
   nlohmann::json IpcCommands::blurCompositeSplit(Server& server, IpcArgs args) {
     if (!onOrOff(args)) {
       return nlohmann::json{{"err", "expected on or off"}};
@@ -1723,8 +1711,6 @@ namespace umbriel {
        IpcCommandGroup::Harness, true, &IpcCommands::swipeForTest, nullptr},
       {"animation-capture-fail", "<on|off>", "inject animation capture failure (harness only)",
        IpcCommandGroup::Harness, true, &IpcCommands::animationCaptureFail, nullptr},
-      {"blur-cache-refresh", "", "force full blur cache rebuild for image comparison (harness only)",
-       IpcCommandGroup::Harness, false, &IpcCommands::blurCacheRefresh, nullptr, 35},
       {"blur-composite-split", "<on|off>",
        "composite backdrop blur through an effect buffer and wait until every output has drawn it (harness only)",
        IpcCommandGroup::Harness, true, &IpcCommands::blurCompositeSplit, nullptr, 35},

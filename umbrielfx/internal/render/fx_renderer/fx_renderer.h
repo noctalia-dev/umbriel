@@ -306,7 +306,6 @@ struct fx_renderer {
   bool fail_animation_capture_for_test;
   // Set only through fx_renderer_split_blur_composite_for_test.
   bool split_blur_composite_for_test;
-  uint64_t partial_blur_update_count; // Regression-test coverage of incremental cache writes.
   struct fx_renderer_stats stats;
   struct fx_effect_shader* animation_shadow_horizontal;
   struct fx_effect_shader* animation_shadow_vertical;

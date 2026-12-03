@@ -112,7 +112,7 @@ static bool test_scratch_pool_eviction(struct fixture* fixture) {
         fx_renderer_get_stats_for_test(fixture->renderer).live_scratch_bytes > 0,
         "retained scratch survives two idle frames"
     );
-    for (int i = 2; i < 8; i++) {
+    for (int i = 2; i < FX_SCRATCH_IDLE_FRAME_LIMIT; i++) {
       float color[4] = {0.4f + i * 0.01f, 0.3f, 0.4f, 1.0f};
       wlr_scene_rect_set_color(bg, color);
       render_frame(fixture, scene_output, &rendered);
@@ -176,35 +176,6 @@ static bool test_persistent_cache_eviction(struct fixture* fixture) {
   return ok;
 }
 
-static bool test_blur_damage_accumulation(void) {
-  struct wlr_scene* scene = wlr_scene_create();
-  if (!check(scene != NULL, "damage test scene")) {
-    return false;
-  }
-  struct wlr_scene_optimized_blur* blur = wlr_scene_optimized_blur_create(&scene->tree, 400, 300);
-  bool ok = check(blur != NULL, "damage test marker");
-  if (blur != NULL) {
-    pixman_region32_t damage;
-    pixman_region32_init_rect(&damage, 11, 17, 7, 9);
-    wlr_scene_optimized_blur_mark_damage(blur, &damage);
-    pixman_region32_translate(&damage, 200, 100);
-    wlr_scene_optimized_blur_mark_damage(blur, &damage);
-    ok &= check(blur->dirty && blur->partial_damage, "partial updates accumulate");
-    ok &= check(
-        pixman_region32_contains_point(&blur->damage, 12, 18, NULL)
-            && pixman_region32_contains_point(&blur->damage, 212, 118, NULL),
-        "both updates preserved"
-    );
-    ok &= check(!pixman_region32_contains_point(&blur->damage, 100, 100, NULL), "unaffected pixels excluded");
-    wlr_scene_optimized_blur_mark_dirty(blur);
-    wlr_scene_optimized_blur_mark_damage(blur, &damage);
-    ok &= check(blur->dirty && !blur->partial_damage, "full invalidation dominates later partial updates");
-    pixman_region32_fini(&damage);
-  }
-  wlr_scene_node_destroy(&scene->tree.node);
-  return ok;
-}
-
 int main(int argc, char** argv) {
   if (argc != 2) {
     fprintf(stderr, "usage: %s <case>\n", argv[0]);
@@ -219,9 +190,7 @@ int main(int argc, char** argv) {
 
   (void)create_output_buffer;
   bool ok = false;
-  if (strcmp(argv[1], "blur-damage-accumulation") == 0) {
-    ok = test_blur_damage_accumulation();
-  } else if (strcmp(argv[1], "scratch-pool-eviction") == 0) {
+  if (strcmp(argv[1], "scratch-pool-eviction") == 0) {
     ok = test_scratch_pool_eviction(&fixture);
   } else if (strcmp(argv[1], "persistent-cache-eviction") == 0) {
     ok = test_persistent_cache_eviction(&fixture);

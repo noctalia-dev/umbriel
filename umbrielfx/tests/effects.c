@@ -592,7 +592,7 @@ static bool test_persistent_scene(struct fixture* fixture) {
   }
   wlr_output_state_finish(&again2);
   {
-    for (int i = 2; i < 8; i++) {
+    for (int i = 2; i < FX_SCRATCH_IDLE_FRAME_LIMIT; i++) {
       struct wlr_output_state idle;
       struct wlr_buffer* buffer = fixture_render_scene(fixture, scene_output, &idle);
       ok &= check(buffer != NULL, "retained scratch retirement frame renders");

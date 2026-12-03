@@ -771,7 +771,3 @@ error:
   free(renderer);
   return NULL;
 }
-
-uint64_t fx_renderer_partial_blur_update_count(struct wlr_renderer* renderer) {
-  return fx_get_renderer(renderer)->partial_blur_update_count;
-}
