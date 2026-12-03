@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # A framed bar sits inside its window's border, so a tab group's frame matches a plain window's on every edge, and the
-# border returns to the window when the bar hides. A joined bar touches the border's outside.
+# border returns to the window when the bar hides. A joined bar touches the border's outside. A lone folder tab fills its
+# bar.
 set -euo pipefail
 
 readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
 readonly FRAME="$UMBRIEL_RUNTIME_DIR/frame.png"
 readonly BAR_PX='r > 0.9 && g < 0.1 && b < 0.1'
 readonly TAB_PX='g > 0.9 && r < 0.1 && b < 0.1'
+readonly BACKING_PX='r > 0.9 && g > 0.9 && b < 0.1'
 readonly BORDER_PX='b > 0.9 && r < 0.1 && g < 0.1'
 
 cat >> "$UMBRIEL_CONFIG" <<'EOC'
@@ -29,12 +31,15 @@ enabled = false
 style = "indicator"
 position = "top"
 attach = "framed"
+tab_shape = "folder"
+corner_radius = 8
 
 [colors.border]
 focused = "#0000FFFF"
 
 [colors.tab_bar]
 active = "#FF0000FF"
+background = "#FFFF00FF"
 EOC
 "$UMBRIEL" msg config-reload > /dev/null
 
@@ -77,6 +82,10 @@ for position in top bottom left right; do
     fi
     if [[ $attach == framed && $(box "$BORDER_PX") != "$frame" ]]; then
       echo "$position: the border covers $(box "$BORDER_PX"), not the plain window's $frame"
+      exit 1
+    fi
+    if [[ $("$UMBRIEL_PIXEL_PROBE" "$FRAME" count "$BACKING_PX") != 0 ]]; then
+      echo "$attach $position: the bar's background shows around its only tab"
       exit 1
     fi
   done

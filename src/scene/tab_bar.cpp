@@ -302,7 +302,9 @@ namespace umbriel {
   void TabBar::drawSlot(Slot& slot, size_t index, const wlr_box& rect) {
     const bool marked = index == m_model.active || m_model.tabs[index].urgent;
     if (marked || !backed()) {
-      drawFill(m_tree, slot.fill, shapeBox(rect), fillColor(index), m_style.tabShape);
+      // A framed fill stays below the border, which covers its rounded edge.
+      wlr_scene_tree* parent = m_style.attach == TabBarAttach::Framed ? m_backingTree : m_tree;
+      drawFill(parent, slot.fill, shapeBox(rect), fillColor(index), m_style.tabShape);
     } else if (slot.fill != nullptr) {
       wlr_scene_node_set_enabled(&slot.fill->node, false);
     }
@@ -338,6 +340,7 @@ namespace umbriel {
       (across() ? box.height : box.width) += 1;
     }
     drawFill(m_backingTree, m_backing, box, m_style.colors.background, TabShape::Block);
+    wlr_scene_node_lower_to_bottom(&m_backing->node);
   }
 
   wlr_box TabBar::shapeBox(const wlr_box& rect) const {
@@ -349,10 +352,7 @@ namespace umbriel {
     int& extent = across() ? box.height : box.width;
     switch (m_style.tabShape) {
     case TabShape::Block:
-      break;
     case TabShape::Folder:
-      start += leading ? inset : 0;
-      extent -= inset;
       break;
     case TabShape::Underline: {
       const int line = std::min(kUnderlineThickness, depth);
@@ -380,6 +380,8 @@ namespace umbriel {
       const float clear[4]{};
       fill = wlr_scene_rect_create(parent, 1, 1, clear);
       fill->accepts_input = false;
+    } else if (fill->node.parent != parent) {
+      wlr_scene_node_reparent(&fill->node, parent);
     }
     const wlr_box drawn = zoomed(rect);
     const int width = std::max(1, drawn.width);
@@ -391,23 +393,30 @@ namespace umbriel {
     case TabShape::Block:
       corners = corner_radii_all(m_style.attach == TabBarAttach::Separate ? radius : 0);
       break;
-    case TabShape::Folder:
-      // Rounded away from the window, square where the tab opens into it.
+    case TabShape::Folder: {
+      // Rounded away from the window, square where the tab opens into it. The shared frame rounds an attached bar's
+      // ends.
+      const bool attached = m_style.attach != TabBarAttach::Separate;
+      const int start = across() ? rect.x : rect.y;
+      const int end = start + (across() ? rect.width : rect.height);
+      const int first = attached && start <= 0 ? 0 : radius;
+      const int last = attached && end >= length() ? 0 : radius;
       switch (m_style.position) {
       case TabBarPosition::Top:
-        corners = corner_radii_new(radius, radius, 0, 0);
+        corners = corner_radii_new(first, last, 0, 0);
         break;
       case TabBarPosition::Bottom:
-        corners = corner_radii_new(0, 0, radius, radius);
+        corners = corner_radii_new(0, 0, last, first);
         break;
       case TabBarPosition::Left:
-        corners = corner_radii_new(radius, 0, 0, radius);
+        corners = corner_radii_new(first, 0, 0, last);
         break;
       case TabBarPosition::Right:
-        corners = corner_radii_new(0, radius, radius, 0);
+        corners = corner_radii_new(0, first, last, 0);
         break;
       }
       break;
+    }
     case TabShape::Underline:
       break;
     case TabShape::Pill:
@@ -418,7 +427,15 @@ namespace umbriel {
     wlr_scene_node_set_position(&fill->node, drawn.x, drawn.y);
     wlr_scene_rect_set_size(fill, width, height);
     wlr_scene_rect_set_corner_radii(fill, corners);
-    wlr_scene_rect_set_clipped_region(fill, frameClip(drawn.x, drawn.y));
+    clipped_region clip = frameClip(drawn.x, drawn.y);
+    if (m_style.attach == TabBarAttach::Framed && m_geometry.borderInset > 0 && clip.area.width > 0) {
+      // Both curves are antialiased, so the fill's runs on under the border's.
+      clip.area = {
+          .x = clip.area.x - 1, .y = clip.area.y - 1, .width = clip.area.width + 2, .height = clip.area.height + 2
+      };
+      clip.corners = corner_radii_all(clip.corners.top_left + 1);
+    }
+    wlr_scene_rect_set_clipped_region(fill, clip);
     setRectColor(fill, color, m_alpha);
     wlr_scene_node_set_enabled(&fill->node, true);
   }
