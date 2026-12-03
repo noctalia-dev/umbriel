@@ -4068,6 +4068,22 @@ static void scene_entry_render(struct render_list_entry* entry, const struct ren
     if (!scene_blur_node_effective(scene, blur, NULL)) {
       break;
     }
+    // Visibility grows by a physical pixel at fractional scales, which a buffer's dst_box takes back. The blur draws
+    // over its whole node box, so clip it to its own region scaled without that pixel, or it spills past a requested
+    // edge.
+    struct scene_node_clip* blur_clip = scene_node_clip_try_get(node);
+    if (blur_clip != NULL) {
+      pixman_region32_t exact;
+      pixman_region32_init(&exact);
+      pixman_region32_copy(&exact, &blur_clip->region);
+      pixman_region32_translate(&exact, x, y);
+      logical_to_buffer_coords(&exact, data, false);
+      pixman_region32_intersect(&render_region, &render_region, &exact);
+      pixman_region32_fini(&exact);
+      if (pixman_region32_empty(&render_region)) {
+        break;
+      }
+    }
 
     struct wlr_texture* tex = NULL;
     struct wlr_scene_buffer* mask = wlr_scene_blur_get_transparency_mask_source(blur);

@@ -8,6 +8,7 @@ source "$UMBRIEL_HARNESS_LIB"
 
 readonly BASE="$UMBRIEL_RUNTIME_DIR/background-blur-base.png"
 readonly FRAME="$UMBRIEL_RUNTIME_DIR/background-blur.png"
+readonly EDGE_BASE="$UMBRIEL_RUNTIME_DIR/background-blur-edge-base.png"
 readonly CLIENT_LOG="$UMBRIEL_RUNTIME_DIR/background-blur-client.log"
 # The wallpaper's square ends at (200, 200) and the window spans (100, 100) to (500, 400), so this crop goes through
 # the square's corner: a crisp edge holds green and backdrop values only, while blur fills it with the mixture.
@@ -52,8 +53,8 @@ crisp() {
 readonly INTERIOR="40x40+120+120"
 green() { "$UMBRIEL_PIXEL_PROBE" "$1" count 'g > 0.9 && r < 0.1' "$INTERIOR"; }
 
-# $1 blur rule on the window, $2 client_requests, $3 optimized, $4 enabled. The window paints alpha 0, so a rule sets
-# its alpha threshold to 0 to blur it at all; a request without a rule must not need that.
+# $1 blur rule on the window, $2 client_requests, $3 optimized, $4 enabled, $5 output scale. The window paints alpha 0,
+# so a rule sets its alpha threshold to 0 to blur it at all; a request without a rule must not need that.
 configure() {
   cat > "$UMBRIEL_CONFIG" <<EOF
 [general]
@@ -62,7 +63,7 @@ show_cheatsheet = false
 autostart = []
 
 [output.HEADLESS-1]
-scale = 1.0
+scale = ${5:-1.0}
 
 [animation]
 enabled = false
@@ -155,6 +156,23 @@ await_lines "$CLIENT_LOG" 'region none' 1
 "$UMBRIEL" settle
 grim "$FRAME"
 identical "$FRAME" "cleared region"
+
+# At a fractional scale the blur stops at the requested edge's own physical pixel. The region starts at logical x 201,
+# physical 251.25, so physical column 250 (the backdrop just right of the square) must keep its unblurred pixels while
+# the columns inside pick up the square's blur.
+configure false true false true 1.25
+"$UMBRIEL" settle
+grim "$EDGE_BASE"
+send "r 101 0 200 300"
+await_lines "$CLIENT_LOG" 'region 101 0 200 300' 1
+"$UMBRIEL" settle
+grim "$FRAME"
+read -r _ outside < <("$UMBRIEL_PIXEL_PROBE" "$EDGE_BASE" diff "$FRAME" 1x100+250+130)
+((outside == 0)) || fail "fractional scale: the blur spilled $outside pixels past the requested edge"
+read -r _ inside < <("$UMBRIEL_PIXEL_PROBE" "$EDGE_BASE" diff "$FRAME" 4x100+251+130)
+((inside > 0)) || fail "fractional scale: the requested region did not blur"
+send "n"
+await_lines "$CLIENT_LOG" 'region none' 2
 
 # While the object lives the client owns the blur: an enabled window rule cannot override its NULL region, a region
 # narrows the rule, and a region wholly outside the surface clips to nothing.
