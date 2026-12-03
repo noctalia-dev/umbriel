@@ -102,6 +102,17 @@ namespace umbriel {
       });
     }
 
+    // A rule that enables or restyles an animation changes which shared animation programs are needed (the built-in
+    // fade) even without naming an effect, so the registry must re-prepare.
+    bool affectsAnimationPrograms(const std::vector<WindowRule>& rules) {
+      return std::ranges::any_of(rules, [](const WindowRule& rule) {
+        return rule.animationWindowsInEnabled.has_value()
+            || rule.animationWindowsOutEnabled.has_value()
+            || rule.animationWindowsInStyle.has_value()
+            || rule.animationWindowsOutStyle.has_value();
+      });
+    }
+
     bool decidesAttachment(const std::vector<WindowRule>& rules) {
       return std::ranges::any_of(rules, [](const WindowRule& rule) { return rule.attachToParent.has_value(); });
     }
@@ -243,7 +254,10 @@ namespace umbriel {
         || outputProjectionChanged(before, after, sameOutputScreenEffect)
         || !sameAnimationEffects(before.animation, after.animation)
         || (before.windowRules != after.windowRules
-            && (selectsEffect(before.windowRules) || selectsEffect(after.windowRules)));
+            && (selectsEffect(before.windowRules)
+                || selectsEffect(after.windowRules)
+                || affectsAnimationPrograms(before.windowRules)
+                || affectsAnimationPrograms(after.windowRules)));
     return {
         .outputState = outputState,
         .tearingPolicy = tearingPolicy,
