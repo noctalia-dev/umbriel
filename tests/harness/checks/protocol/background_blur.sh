@@ -157,19 +157,19 @@ await_lines "$CLIENT_LOG" 'region none' 1
 grim "$FRAME"
 identical "$FRAME" "cleared region"
 
-# At a fractional scale the blur stops at the requested edge's own physical pixel. The region starts at logical x 201,
-# physical 251.25, so physical column 250 (the backdrop just right of the square) must keep its unblurred pixels while
-# the columns inside pick up the square's blur.
+# At a fractional scale the blur covers the physical pixels whose centers the requested region covers. The region
+# starts at logical x 203, physical 253.75, so columns up to 253 (center 253.5, only a quarter covered) keep their
+# unblurred pixels while the columns from 254 pick up the square's blur.
 configure false true false true 1.25
 "$UMBRIEL" settle
 grim "$EDGE_BASE"
-send "r 101 0 200 300"
-await_lines "$CLIENT_LOG" 'region 101 0 200 300' 1
+send "r 103 0 200 300"
+await_lines "$CLIENT_LOG" 'region 103 0 200 300' 1
 "$UMBRIEL" settle
 grim "$FRAME"
-read -r _ outside < <("$UMBRIEL_PIXEL_PROBE" "$EDGE_BASE" diff "$FRAME" 1x100+250+130)
+read -r _ outside < <("$UMBRIEL_PIXEL_PROBE" "$EDGE_BASE" diff "$FRAME" 4x100+250+130)
 ((outside == 0)) || fail "fractional scale: the blur spilled $outside pixels past the requested edge"
-read -r _ inside < <("$UMBRIEL_PIXEL_PROBE" "$EDGE_BASE" diff "$FRAME" 4x100+251+130)
+read -r _ inside < <("$UMBRIEL_PIXEL_PROBE" "$EDGE_BASE" diff "$FRAME" 4x100+254+130)
 ((inside > 0)) || fail "fractional scale: the requested region did not blur"
 send "n"
 await_lines "$CLIENT_LOG" 'region none' 2

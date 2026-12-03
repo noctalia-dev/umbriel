@@ -1017,6 +1017,29 @@ static void logical_to_buffer_coords(pixman_region32_t* region, const struct ren
   pixman_region32_translate(region, data->capture_x, data->capture_y);
 }
 
+// Like logical_to_buffer_coords, but a physical pixel belongs to the result only when its center lies inside the
+// region: each edge rounds to the nearest pixel instead of outward.
+static void logical_to_buffer_pixel_centers(pixman_region32_t* region, const struct render_data* data) {
+  int count = 0;
+  const pixman_box32_t* rects = pixman_region32_rectangles(region, &count);
+  pixman_region32_t scaled;
+  pixman_region32_init(&scaled);
+  for (int i = 0; i < count; i++) {
+    const int x1 = (int)round(rects[i].x1 * data->scale);
+    const int y1 = (int)round(rects[i].y1 * data->scale);
+    const int x2 = (int)round(rects[i].x2 * data->scale);
+    const int y2 = (int)round(rects[i].y2 * data->scale);
+    if (x2 > x1 && y2 > y1) {
+      pixman_region32_union_rect(&scaled, &scaled, x1, y1, x2 - x1, y2 - y1);
+    }
+  }
+  pixman_region32_fini(region);
+  *region = scaled;
+  enum wl_output_transform transform = wlr_output_transform_invert(data->transform);
+  wlr_region_transform(region, region, transform, data->trans_width, data->trans_height);
+  pixman_region32_translate(region, data->capture_x, data->capture_y);
+}
+
 static void output_to_buffer_coords(pixman_region32_t* damage, struct wlr_output* output) {
   int width, height;
   wlr_output_transformed_resolution(output, &width, &height);
@@ -4069,15 +4092,15 @@ static void scene_entry_render(struct render_list_entry* entry, const struct ren
       break;
     }
     // Visibility grows by a physical pixel at fractional scales, which a buffer's dst_box takes back. The blur draws
-    // over its whole node box, so clip it to its own region scaled without that pixel, or it spills past a requested
-    // edge.
+    // over its whole node box, so clip it to its own region, keeping only the pixels whose centers the region covers:
+    // a partly covered edge pixel would otherwise show a full blur under the client's antialiased edge.
     struct scene_node_clip* blur_clip = scene_node_clip_try_get(node);
     if (blur_clip != NULL) {
       pixman_region32_t exact;
       pixman_region32_init(&exact);
       pixman_region32_copy(&exact, &blur_clip->region);
       pixman_region32_translate(&exact, x, y);
-      logical_to_buffer_coords(&exact, data, false);
+      logical_to_buffer_pixel_centers(&exact, data);
       pixman_region32_intersect(&render_region, &render_region, &exact);
       pixman_region32_fini(&exact);
       if (pixman_region32_empty(&render_region)) {
