@@ -460,7 +460,7 @@ default_pinned = true
 [[layer_rule]]
 match.namespace = "^noctalia-(bar-[^\"]+|notification|dock|panel|attached-panel|osd|desktop-widget-[^\"]*)$"
 blur = true
-blur_ignore_alpha = 0.5
+blur_ignore_alpha = 0.4
 blur_popups = true
 
 # Panels, the dock, notifications and OSDs open over windows, so they blur the
