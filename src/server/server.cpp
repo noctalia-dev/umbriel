@@ -835,11 +835,11 @@ namespace umbriel {
     // Client-requested backdrop blur (ext_background_effect_v1). Created after
     // the compositor so ext-background-effect's surfaces can be looked up, and
     // before any client can bind it.
-    m_backgroundEffect = std::make_unique<BackgroundEffectManager>(m_display);
+    const Config::Appearance::Blur& blur = config().appearance.blur;
+    m_backgroundEffect = std::make_unique<BackgroundEffectManager>(m_display, blur.enabled && blur.clientRequests);
     if (m_backgroundEffect->global() == nullptr) {
       throw std::runtime_error("failed to create ext-background-effect manager");
     }
-    const Config::Appearance::Blur& blur = config().appearance.blur;
     wlr_scene_set_blur_data(
         m_scene, blur.passes, blur.radius, static_cast<float>(blur.noise), static_cast<float>(blur.brightness),
         static_cast<float>(blur.contrast), static_cast<float>(blur.saturation)

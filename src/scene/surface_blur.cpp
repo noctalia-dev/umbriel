@@ -113,7 +113,10 @@ namespace umbriel {
       return;
     }
 
-    if (m_node != nullptr && m_masked != (options.ignoreAlpha > 0.0F)) {
+    // A request already names what to blur, so only a threshold the user set explicitly applies to it.
+    const float ignoreAlpha =
+        clientArea ? options.requestIgnoreAlpha.value_or(options.ignoreAlpha) : options.ignoreAlpha;
+    if (m_node != nullptr && m_masked != (ignoreAlpha > 0.0F)) {
       wlr_scene_node_destroy(&m_node->node);
       m_node = nullptr;
     }
@@ -124,7 +127,7 @@ namespace umbriel {
         return;
       }
       wlr_scene_node_lower_to_bottom(&m_node->node);
-      m_masked = options.ignoreAlpha > 0.0F;
+      m_masked = ignoreAlpha > 0.0F;
     }
 
     wlr_scene_buffer* currentMask = wlr_scene_blur_get_transparency_mask_source(m_node);
@@ -138,8 +141,8 @@ namespace umbriel {
       }
     }
 
-    if (m_node->ignore_alpha != options.ignoreAlpha) {
-      wlr_scene_blur_set_ignore_alpha(m_node, options.ignoreAlpha);
+    if (m_node->ignore_alpha != ignoreAlpha) {
+      wlr_scene_blur_set_ignore_alpha(m_node, ignoreAlpha);
     }
 
     m_optimized = options.optimized.value_or(cfg.optimized);

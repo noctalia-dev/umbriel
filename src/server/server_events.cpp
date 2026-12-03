@@ -24,6 +24,7 @@
 #include "scene/quit_confirm.h"
 #include "server/allocator.h"
 #include "server/backend_manager.h"
+#include "server/background_effect.h"
 #include "server/drm_lease.h"
 #include "server/ipc.h"
 #include "server/server.h"
@@ -806,6 +807,7 @@ namespace umbriel {
           m_scene, blur.passes, blur.radius, static_cast<float>(blur.noise), static_cast<float>(blur.brightness),
           static_cast<float>(blur.contrast), static_cast<float>(blur.saturation)
       );
+      m_backgroundEffect->setBlurAvailable(blur.enabled && blur.clientRequests);
       for (const auto& output : m_outputs) {
         output->markDirty(Dirty::LayerArrange);
       }

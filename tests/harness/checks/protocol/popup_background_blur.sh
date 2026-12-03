@@ -56,6 +56,7 @@ enabled = false
 [[window_rule]]
 match.title = "^popup-focus-regression$"
 blur_popups = true
+blur_ignore_alpha = 0.0
 default_floating = true
 default_position = { x = 0, y = 0, anchor = "top_left" }
 CONFIG

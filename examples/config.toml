@@ -84,7 +84,7 @@ files = []
 radius = 3
 
 # Applications using ext_background_effect_v1 ask for blur on their own surface.
-# Set to false to keep the protocol advertised but ignore the requests.
+# Set to false to stop offering blur to them and ignore their requests.
 # client_requests = true
 
 # Optional title bar with modifier-free dragging and floating frame resizing.

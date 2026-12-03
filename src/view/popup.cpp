@@ -114,10 +114,7 @@ namespace umbriel {
     }
     // A client-requested region follows the popup's own surface, like the rule. The popup surface is drawn 1:1 from
     // its geometry origin, so that box is what the blur node shows.
-    const pixman_region32_t* clientRegion = nullptr;
-    if (m_server != nullptr && m_server->backgroundEffect() != nullptr) {
-      clientRegion = m_server->backgroundEffect()->region(m_popup->base->surface);
-    }
+    const pixman_region32_t* clientRegion = m_server->backgroundEffect()->region(m_popup->base->surface);
     m_blur.update(
         tree, m_popup->base->surface, wlr_box{0, 0, geometry.width, geometry.height}, geometry, corner_radii_none(),
         nullptr, blurOptions, 1.0F, nullptr, ClientBlurRegion{.region = clientRegion, .source = geometry}

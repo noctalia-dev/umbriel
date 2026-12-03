@@ -12,9 +12,9 @@ namespace umbriel {
 
   namespace {
 
-    // One surface's double-buffered blur request. `requested` separates "no
-    // request" from a request whose region is empty; the protocol's NULL region
-    // clears the request entirely.
+    // One surface's double-buffered blur state. `requested` holds while the surface has a live effect object: the
+    // client then owns the blur, and its region (empty initially, empty again after a NULL region) is all that is
+    // blurred. A destroyed object drops it on the next commit, handing the surface back to window and layer rules.
     struct RegionState {
       pixman_region32_t region;
       bool requested = false;
@@ -75,7 +75,9 @@ namespace umbriel {
       }
     };
 
-    wl_display* display = nullptr;
+    // Bound manager resources, so a policy change reaches every client as a capabilities event.
+    wl_list managers{};
+    std::uint32_t capabilities = 0;
     wl_global* global = nullptr;
     std::unordered_map<wlr_surface*, std::unique_ptr<Surface>> surfaces;
 
@@ -122,12 +124,11 @@ namespace umbriel {
         );
         return;
       }
+      // A NULL region removes the effect: the object keeps owning the blur, with nothing to blur.
       RegionState* pending = surface->slot(true);
       pixman_region32_clear(&pending->region);
-      pending->requested = regionResource != nullptr;
       if (regionResource != nullptr) {
-        const pixman_region32_t* region = wlr_region_from_resource(regionResource);
-        if (region != nullptr) {
+        if (const pixman_region32_t* region = wlr_region_from_resource(regionResource)) {
           pixman_region32_copy(&pending->region, region);
         }
       }
@@ -161,18 +162,17 @@ namespace umbriel {
         }
         // The previous object was destroyed before its commit; the surface may bind a new one, which reuses the slot.
         Surface* reused = found->second.get();
-        reused->destroyPending = false;
-        RegionState* pending = reused->slot(true);
-        pixman_region32_clear(&pending->region);
-        pending->requested = false;
         wl_resource* reusedResource = wl_resource_create(
             client, &ext_background_effect_surface_v1_interface, wl_resource_get_version(managerResource), id
         );
         if (reusedResource == nullptr) {
-          reused->destroyPending = true;
           wl_client_post_no_memory(client);
           return;
         }
+        reused->destroyPending = false;
+        RegionState* pending = reused->slot(true);
+        pixman_region32_clear(&pending->region);
+        pending->requested = true;
         reused->resource = reusedResource;
         wl_resource_set_implementation(reusedResource, &surfaceImplementation(), reused, handleSurfaceResourceDestroy);
         return;
@@ -192,6 +192,8 @@ namespace umbriel {
         return;
       }
       owned->resource = resource;
+      // The new object owns the blur from the next commit on, starting with the protocol's empty region.
+      owned->slot(true)->requested = true;
       wl_resource_set_implementation(resource, &surfaceImplementation(), owned.get(), handleSurfaceResourceDestroy);
 
       Surface* surfaceState = owned.get();
@@ -210,6 +212,8 @@ namespace umbriel {
       return implementation;
     }
 
+    static void handleManagerResourceDestroy(wl_resource* resource) { wl_list_remove(wl_resource_get_link(resource)); }
+
     static void bindManager(wl_client* client, void* data, uint32_t version, uint32_t id) {
       auto* impl = static_cast<Impl*>(data);
       wl_resource* resource =
@@ -218,13 +222,16 @@ namespace umbriel {
         wl_client_post_no_memory(client);
         return;
       }
-      wl_resource_set_implementation(resource, &managerImplementation(), impl, nullptr);
-      ext_background_effect_manager_v1_send_capabilities(resource, EXT_BACKGROUND_EFFECT_MANAGER_V1_CAPABILITY_BLUR);
+      wl_resource_set_implementation(resource, &managerImplementation(), impl, handleManagerResourceDestroy);
+      wl_list_insert(&impl->managers, wl_resource_get_link(resource));
+      ext_background_effect_manager_v1_send_capabilities(resource, impl->capabilities);
     }
   };
 
-  BackgroundEffectManager::BackgroundEffectManager(wl_display* display) : m_impl(std::make_unique<Impl>()) {
-    m_impl->display = display;
+  BackgroundEffectManager::BackgroundEffectManager(wl_display* display, bool blurAvailable)
+      : m_impl(std::make_unique<Impl>()) {
+    wl_list_init(&m_impl->managers);
+    m_impl->capabilities = blurAvailable ? EXT_BACKGROUND_EFFECT_MANAGER_V1_CAPABILITY_BLUR : 0;
     m_impl->global =
         wl_global_create(display, &ext_background_effect_manager_v1_interface, 1, m_impl.get(), Impl::bindManager);
   }
@@ -233,6 +240,10 @@ namespace umbriel {
     if (m_impl->global != nullptr) {
       wl_global_destroy(m_impl->global);
     }
+    // A manager resource destroyed later must not unlink itself from a freed list.
+    wl_resource* resource;
+    wl_resource* next;
+    wl_resource_for_each_safe(resource, next, &m_impl->managers) { wl_list_init(wl_resource_get_link(resource)); }
     for (auto& [surface, state] : m_impl->surfaces) {
       (void)surface;
       // A resource destroyed later must not call back into a Surface this manager is about to free.
@@ -245,6 +256,18 @@ namespace umbriel {
   }
 
   wl_global* BackgroundEffectManager::global() const { return m_impl->global; }
+
+  void BackgroundEffectManager::setBlurAvailable(bool available) {
+    const std::uint32_t capabilities = available ? EXT_BACKGROUND_EFFECT_MANAGER_V1_CAPABILITY_BLUR : 0;
+    if (capabilities == m_impl->capabilities) {
+      return;
+    }
+    m_impl->capabilities = capabilities;
+    wl_resource* resource;
+    wl_resource_for_each(resource, &m_impl->managers) {
+      ext_background_effect_manager_v1_send_capabilities(resource, capabilities);
+    }
+  }
 
   const pixman_region32_t* BackgroundEffectManager::region(wlr_surface* surface) {
     const auto found = m_impl->surfaces.find(surface);

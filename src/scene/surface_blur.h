@@ -19,6 +19,9 @@ namespace umbriel {
     float ignoreAlpha = 0.0F;
     std::optional<bool> enabled;
     std::optional<bool> optimized;
+    // Threshold for a client-requested blur; unset means ignoreAlpha. Owners with an implicit default set the
+    // explicit rule value here.
+    std::optional<float> requestIgnoreAlpha = std::nullopt;
   };
 
   // True when the surface's opaque region does not cover surfaceBox, given in surface-local coordinates.

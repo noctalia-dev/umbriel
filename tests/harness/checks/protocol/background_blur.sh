@@ -52,7 +52,8 @@ crisp() {
 readonly INTERIOR="40x40+120+120"
 green() { "$UMBRIEL_PIXEL_PROBE" "$1" count 'g > 0.9 && r < 0.1' "$INTERIOR"; }
 
-# $1 blur rule on the window, $2 client_requests, $3 optimized, $4 enabled.
+# $1 blur rule on the window, $2 client_requests, $3 optimized, $4 enabled. The window paints alpha 0, so a rule sets
+# its alpha threshold to 0 to blur it at all; a request without a rule must not need that.
 configure() {
   cat > "$UMBRIEL_CONFIG" <<EOF
 [general]
@@ -94,6 +95,7 @@ default_floating = true
 default_floating_size_px = { width = 400, height = 300 }
 default_position = { x = 100, y = 100, anchor = "top_left" }
 blur = ${1:-false}
+$([[ ${1:-false} == true ]] && echo 'blur_ignore_alpha = 0.0' || :)
 EOF
   "$UMBRIEL" msg config-reload > /dev/null
 }
@@ -129,7 +131,7 @@ read -r wx wy ww wh < <(
   || fail "window is at $wx,$wy ${ww}x${wh}, not the 400x300 at 100,100 the region arithmetic assumes"
 "$UMBRIEL" settle
 
-# No request: the window stays invisible and no blur appears.
+# A fresh object starts with the protocol's empty region: the window stays invisible and no blur appears.
 grim "$FRAME"
 identical "$FRAME" "no request"
 
@@ -147,23 +149,29 @@ await_lines "$CLIENT_LOG" 'region 200 0 400 300' 1
 grim "$FRAME"
 crisp "$FRAME" "right-half region"
 
-# NULL clears the request entirely.
+# A NULL region removes the blur.
 send "n"
 await_lines "$CLIENT_LOG" 'region none' 1
 "$UMBRIEL" settle
 grim "$FRAME"
 identical "$FRAME" "cleared region"
 
-# A window rule still blurs the whole surface on its own, and a request narrows it to the region.
+# While the object lives the client owns the blur: an enabled window rule cannot override its NULL region, a region
+# narrows the rule, and a region wholly outside the surface clips to nothing.
 configure true
 "$UMBRIEL" settle
 grim "$FRAME"
-blurred "$FRAME" "rule without a region"
+identical "$FRAME" "rule under a NULL region"
 send "r 200 0 400 300"
 await_lines "$CLIENT_LOG" 'region 200 0 400 300' 2
 "$UMBRIEL" settle
 grim "$FRAME"
 crisp "$FRAME" "rule restricted by a region"
+send "r 400 300 500 400"
+await_lines "$CLIENT_LOG" 'region 400 300 500 400' 1
+"$UMBRIEL" settle
+grim "$FRAME"
+identical "$FRAME" "region outside the surface"
 
 # The master switch wins over both.
 configure true true false false
@@ -173,16 +181,14 @@ await_lines "$CLIENT_LOG" 'region 0 0 200 300' 2
 "$UMBRIEL" settle
 grim "$FRAME"
 identical "$FRAME" "blur disabled"
-# A new client proves the global is still advertised while blur is off; the long-lived log cannot show that.
+# Disabled blur withdraws the capability from bound clients, and a new client binds without it; the global stays.
+await_lines "$CLIENT_LOG" 'capabilities 0' 1
 probe=$("$UMBRIEL_BACKGROUND_EFFECT_CLIENT" --probe 2>&1) \
   || fail "the manager disappeared when blur was disabled: $probe"
-grep -qx 'capabilities 1' <<<"$probe" \
-  || fail "a new client lost the blur capability when blur was disabled: $probe"
-if grep -qx 'capabilities 0' "$CLIENT_LOG"; then
-  fail "the manager sent an empty capability set"
-fi
+grep -qx 'capabilities 0' <<<"$probe" \
+  || fail "a new client was offered blur while blur was disabled: $probe"
 
-# The opt-out key keeps the global advertised but ignores the request, so the rule covers the whole surface again.
+# The opt-out key ignores the request (the capability stays withdrawn), so the rule covers the whole surface again.
 configure true false
 "$UMBRIEL" settle
 send "r 200 0 400 300"
@@ -202,6 +208,7 @@ identical "$FRAME" "client requests disabled without a rule"
 
 # Optimized blur has to honor the same region boundary.
 configure false true true
+await_lines "$CLIENT_LOG" 'capabilities 1' 2
 "$UMBRIEL" settle
 send "r 0 0 200 300"
 await_lines "$CLIENT_LOG" 'region 0 0 200 300' 3
@@ -248,6 +255,14 @@ grim "$FRAME"
 green_count=$(green "$FRAME")
 if ((green_count < 1500)); then
   fail "the commit after destroy kept the blur: only $green_count square pixels came back"
+fi
+# Without an object the surface is the rule's again, which blurs all of it.
+configure true true true
+"$UMBRIEL" settle
+grim "$FRAME"
+green_count=$(green "$FRAME")
+if ((green_count > 100)); then
+  fail "the rule did not take the surface back after the object was destroyed: $green_count square pixels survived"
 fi
 
 # Animated leg: a client-only blur has no window rule, so the rule's own blur fade must not zero it while the window
