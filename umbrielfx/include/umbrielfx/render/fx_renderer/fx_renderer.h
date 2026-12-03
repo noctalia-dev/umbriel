@@ -26,6 +26,7 @@ bool fx_renderer_check_ext(struct wlr_renderer* renderer, const char* ext);
 void fx_renderer_set_nvidia_sync_workaround(struct wlr_renderer* renderer, bool enabled);
 GLuint fx_renderer_get_buffer_fbo(struct wlr_renderer* renderer, struct wlr_buffer* buffer);
 void fx_renderer_clear_output_effect_buffers(struct wlr_output* output);
+uint64_t fx_renderer_partial_blur_update_count(struct wlr_renderer* renderer);
 
 /**
  * Begins a pass for an output swapchain buffer. HDR passes use output-local

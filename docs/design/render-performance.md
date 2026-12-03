@@ -45,6 +45,14 @@ Frame callback requests with no visual changes leave the cache valid. Multiple c
 
 `render/optimized_blur_idle` checks that a background client receives a batch of callbacks without producing captured pixel damage, then verifies new parent and child pixels, child placement, and layer geometry through a blurred window. `render/optimized_blur_layer_exit` covers animated map and unmap transitions.
 
+## Retained scratch and incremental blur cache updates
+
+Transient scratch buffers are reused for eight idle rendered frames, avoiding allocation churn when a 30 Hz background update arrives between 144 Hz animation frames. Buffers kept beyond the original two-frame grace period share a 32 MiB budget per output; the oldest idle entries are evicted first. Active leases and the current working set are excluded from that cap. Persistent blur-cache eviction is unchanged.
+
+Precise background pixel damage accumulates in layout coordinates before visibility culling. For eligible scale-1, normal-transform output draws with compatible caches, the renderer rebuilds the changed region plus the blur kernel margin. Intermediate calculations include additional sampling margins; unaffected cached pixels remain intact. Scene redraw damage remains conservative. Geometry changes, ancestor effects, scaling, uncertain damage, captures and incompatible caches retain full rebuilding. Full invalidation takes precedence over pending partial updates.
+
+`perf-budget-scratch-pool-eviction` covers reuse, idle-memory limits, live-lease protection and eventual retirement. `perf-budget-blur-damage-accumulation` checks accumulated regions and full-invalidation precedence. `render/partial_blur_cache` and `effect/partial_blur_cache` compare the full output image with a forced complete cache rebuild, including multiple radii, odd coordinates, movement and fractional-scale fallback.
+
 ## Surface opacity
 
 Each window's content tree owns its compositor opacity multiplier in a node addon. A scene surface resolves the closest multiplier on itself or its ancestors and combines it with committed client alpha before the guarded buffer setter runs. Unchanged commits, clip changes, and scale changes therefore preserve rule, fade, drag, and focus opacity without resetting to client alpha and damaging the same pixels again.

@@ -711,12 +711,13 @@ namespace umbriel {
       beginFrameWait(connection, FrameWait::Drawn, IpcCommands::clockAdvance(*m_server, *args).dump());
       return std::nullopt;
     }
-    if (cmd == "blur-composite-split") {
-      const auto args = requestArgs(req);
+    if (cmd == "blur-composite-split" || cmd == "blur-cache-refresh") {
+      const auto args = cmd == "blur-cache-refresh" ? std::optional{std::vector<std::string>{}} : requestArgs(req);
       if (!args) {
         return R"({"err":"malformed request"})";
       }
-      nlohmann::json reply = IpcCommands::blurCompositeSplit(*m_server, *args);
+      nlohmann::json reply = cmd == "blur-cache-refresh" ? IpcCommands::blurCacheRefresh(*m_server, *args)
+                                                         : IpcCommands::blurCompositeSplit(*m_server, *args);
       if (reply.contains("err")) {
         return reply.dump();
       }

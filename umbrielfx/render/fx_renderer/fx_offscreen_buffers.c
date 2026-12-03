@@ -157,6 +157,34 @@ void fx_scratch_end_frame(struct fx_offscreen_buffers* fbos, uint32_t max_idle_f
     pool->entries[out++] = entry;
   }
   pool->count = out;
+
+  // Only buffers beyond the original two-frame grace period count toward this
+  // budget. Never evict a live lease or constrain the current frame's working set.
+  const uint64_t idle_budget = 32 * 1024 * 1024;
+  uint64_t idle_bytes = 0;
+  for (size_t i = 0; i < pool->count; i++) {
+    const struct fx_scratch_entry* entry = &pool->entries[i];
+    if (!entry->in_use && entry->idle_frames > FX_OFFSCREEN_IDLE_FRAME_LIMIT) {
+      idle_bytes += fx_framebuffer_bytes(entry->fb);
+    }
+  }
+  while (idle_bytes > idle_budget) {
+    size_t oldest = SIZE_MAX;
+    for (size_t i = 0; i < pool->count; i++) {
+      const struct fx_scratch_entry* entry = &pool->entries[i];
+      if (!entry->in_use
+          && entry->idle_frames > FX_OFFSCREEN_IDLE_FRAME_LIMIT
+          && (oldest == SIZE_MAX || entry->idle_frames > pool->entries[oldest].idle_frames)) {
+        oldest = i;
+      }
+    }
+    if (oldest == SIZE_MAX) {
+      break;
+    }
+    idle_bytes -= fx_framebuffer_bytes(pool->entries[oldest].fb);
+    drop_framebuffer(&pool->entries[oldest].fb);
+    pool->entries[oldest] = pool->entries[--pool->count];
+  }
 }
 
 static void fx_scratch_clear(struct fx_offscreen_buffers* fbos) {

@@ -206,6 +206,7 @@ struct fx_render_box_shadow_options {
 };
 
 struct fx_render_blur_pass_options {
+  const pixman_region32_t* cache_damage; // optional changed source pixels for optimized cache rebuilds
   struct fx_render_texture_options tex_options;
   const struct fx_render_texture_options* mask_textures;
   size_t mask_texture_count;

@@ -131,11 +131,13 @@ static void scene_node_init(struct wlr_scene_node* node, enum wlr_scene_node_typ
 struct scene_node_update_observer {
   struct wlr_addon addon;
   struct wl_signal update;
+  struct wl_signal damage;
 };
 
 static void scene_node_update_observer_destroy(struct wlr_addon* addon) {
   struct scene_node_update_observer* observer = wl_container_of(addon, observer, addon);
   assert(wl_list_empty(&observer->update.listener_list));
+  assert(wl_list_empty(&observer->damage.listener_list));
   wlr_addon_finish(addon);
   free(observer);
 }
@@ -155,7 +157,7 @@ static struct scene_node_update_observer* scene_node_update_observer_get(struct 
   return observer;
 }
 
-bool wlr_scene_node_add_update_listener(struct wlr_scene_node* node, struct wl_listener* listener) {
+static bool scene_node_add_listener(struct wlr_scene_node* node, struct wl_listener* listener, bool damage) {
   struct scene_node_update_observer* observer = scene_node_update_observer_get(node);
   if (observer == NULL) {
     observer = calloc(1, sizeof(*observer));
@@ -163,15 +165,24 @@ bool wlr_scene_node_add_update_listener(struct wlr_scene_node* node, struct wl_l
       return false;
     }
     wl_signal_init(&observer->update);
+    wl_signal_init(&observer->damage);
     wlr_addon_init(&observer->addon, &node->addons, &scene_node_update_observer_impl, &scene_node_update_observer_impl);
   }
-  wl_signal_add(&observer->update, listener);
+  wl_signal_add(damage ? &observer->damage : &observer->update, listener);
   return true;
+}
+
+bool wlr_scene_node_add_update_listener(struct wlr_scene_node* node, struct wl_listener* listener) {
+  return scene_node_add_listener(node, listener, false);
+}
+
+bool wlr_scene_node_add_damage_listener(struct wlr_scene_node* node, struct wl_listener* listener) {
+  return scene_node_add_listener(node, listener, true);
 }
 
 static void scene_output_damage_whole(struct wlr_scene_output* scene_output);
 
-static void scene_node_note_update(struct wlr_scene_node* node) {
+static void scene_node_note_damage(struct wlr_scene_node* node, const pixman_region32_t* damage) {
   struct wlr_scene_output* output;
   wl_list_for_each(output, &scene_node_get_root(node)->outputs, link) {
     if (output->capture_exclusion_active) {
@@ -183,9 +194,13 @@ static void scene_node_note_update(struct wlr_scene_node* node) {
     struct scene_node_update_observer* observer = scene_node_update_observer_get(node);
     if (observer != NULL) {
       wl_signal_emit_mutable(&observer->update, changed);
+      struct wlr_scene_node_damage_event event = {.node = changed, .damage = damage};
+      wl_signal_emit_mutable(&observer->damage, &event);
     }
   }
 }
+
+static void scene_node_note_update(struct wlr_scene_node* node) { scene_node_note_damage(node, NULL); }
 
 struct highlight_region {
   pixman_region32_t region;
@@ -563,6 +578,8 @@ void wlr_scene_node_destroy(struct wlr_scene_node* node) {
 
     struct wlr_scene_node *child, *child_tmp;
     wl_list_for_each_safe(child, child_tmp, &scene_tree->children, link) { wlr_scene_node_destroy(child); }
+  } else if (node->type == WLR_SCENE_NODE_OPTIMIZED_BLUR) {
+    pixman_region32_fini(&wlr_scene_optimized_blur_from_node(node)->damage);
   } else if (node->type == WLR_SCENE_NODE_BLUR) {
     struct wlr_scene_blur* blur = wlr_scene_blur_from_node(node);
     linked_node_destroy(&blur->transparency_mask_source);
@@ -2619,6 +2636,7 @@ struct wlr_scene_optimized_blur* wlr_scene_optimized_blur_create(struct wlr_scen
   scene_blur->width = width;
   scene_blur->height = height;
   scene_blur->dirty = false;
+  pixman_region32_init(&scene_blur->damage);
 
   scene_node_update(&scene_blur->node, NULL);
 
@@ -2644,8 +2662,40 @@ void wlr_scene_optimized_blur_mark_dirty(struct wlr_scene_optimized_blur* blur_n
   }
 
   blur_node->dirty = true;
+  blur_node->partial_damage = false;
+  pixman_region32_clear(&blur_node->damage);
 
   scene_node_update(&blur_node->node, NULL);
+}
+
+void wlr_scene_optimized_blur_mark_damage(struct wlr_scene_optimized_blur* node, const pixman_region32_t* damage) {
+  if (node == NULL || !node->node.enabled) {
+    return;
+  }
+  if (damage == NULL) {
+    wlr_scene_optimized_blur_mark_dirty(node);
+    return;
+  }
+  // A full invalidation always wins over later partial notifications.
+  if (node->dirty && !node->partial_damage) {
+    return;
+  }
+  int x, y;
+  if (!wlr_scene_node_coords(&node->node, &x, &y)) {
+    return;
+  }
+  pixman_region32_t clipped;
+  pixman_region32_init(&clipped);
+  pixman_region32_intersect_rect(&clipped, damage, x, y, node->width, node->height);
+  if (pixman_region32_not_empty(&clipped)) {
+    node->dirty = true;
+    node->partial_damage = true;
+    pixman_region32_union(&node->damage, &node->damage, &clipped);
+    // Keep conservative scene damage/visibility. Only cache work is restricted;
+    // all required backdrop pixels remain available for the sampling halo.
+    scene_node_update(&node->node, NULL);
+  }
+  pixman_region32_fini(&clipped);
 }
 
 struct wlr_scene_buffer* wlr_scene_buffer_create(struct wlr_scene_tree* parent, struct wlr_buffer* buffer) {
@@ -2781,7 +2831,24 @@ void wlr_scene_buffer_set_buffer_with_options(
   // Background content can be covered by a window while its cached blur is
   // still visible through that window. Track damage before visibility culling.
   if (!pixman_region32_empty(&trans_damage)) {
-    scene_node_note_update(&scene_buffer->node);
+    bool precise = scale_x == 1.0f
+        && scale_y == 1.0f
+        && box.x == 0
+        && box.y == 0
+        && scene_buffer->transform == WL_OUTPUT_TRANSFORM_NORMAL
+        && scene_buffer->opacity == 1.0f;
+    for (struct wlr_scene_node* ancestor = &scene_buffer->node; ancestor != NULL;
+         ancestor = ancestor->parent != NULL ? &ancestor->parent->node : NULL) {
+      if (scene_animation_get(ancestor) != NULL) {
+        precise = false;
+      }
+    }
+    pixman_region32_t layout_damage;
+    pixman_region32_init(&layout_damage);
+    pixman_region32_copy(&layout_damage, &trans_damage);
+    pixman_region32_translate(&layout_damage, lx, ly);
+    scene_node_note_damage(&scene_buffer->node, precise ? &layout_damage : NULL);
+    pixman_region32_fini(&layout_damage);
   }
 
   struct wlr_scene* scene = scene_node_get_root(&scene_buffer->node);
@@ -4057,9 +4124,24 @@ static void scene_entry_render(struct render_list_entry* entry, const struct ren
           .blur_data = &scene->blur_data,
           .blur_strength = 1.0f,
       };
+      pixman_region32_t cache_damage;
+      pixman_region32_init(&cache_damage);
+      if (scene_blur->partial_damage
+          && data->scale == 1.0f
+          && data->transform == WL_OUTPUT_TRANSFORM_NORMAL
+          && !data->effect_capture
+          && !data->capture_exclusion) {
+        pixman_region32_copy(&cache_damage, &scene_blur->damage);
+        pixman_region32_translate(&cache_damage, -data->logical.x, -data->logical.y);
+        logical_to_buffer_coords(&cache_damage, data, true);
+        blur_options.cache_damage = &cache_damage;
+      }
       bool result = fx_render_pass_add_optimized_blur(fx_pass, &blur_options);
+      pixman_region32_fini(&cache_damage);
       if (result) {
         scene_blur->dirty = false;
+        scene_blur->partial_damage = false;
+        pixman_region32_clear(&scene_blur->damage);
       }
     }
     break;
@@ -5852,6 +5934,8 @@ static bool scene_output_mark_optimized_blur_dirty(
         wlr_scene_optimized_blur_mark_dirty(blur);
       } else {
         blur->dirty = true;
+        blur->partial_damage = false;
+        pixman_region32_clear(&blur->damage);
       }
       if (dirty_bounds != NULL) {
         *dirty_bounds = box_union(*dirty_bounds, overlap);
@@ -7364,7 +7448,7 @@ static bool scene_output_build_state(
       fx_offscreen_buffers_invalidate_blend(output);
       struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_lookup(output);
       if (fbos != NULL) {
-        fx_scratch_end_frame(fbos, FX_OFFSCREEN_IDLE_FRAME_LIMIT);
+        fx_scratch_end_frame(fbos, FX_SCRATCH_IDLE_FRAME_LIMIT);
         fx_offscreen_buffers_age_optimized_blur(fbos, false, false, FX_OFFSCREEN_IDLE_FRAME_LIMIT);
       }
     }

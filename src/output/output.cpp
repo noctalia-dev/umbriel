@@ -227,14 +227,14 @@ namespace umbriel {
       m_layerPopupTrees[layer] = wlr_scene_tree_create(m_server->shellLayerTree(layer));
     }
     m_backgroundUpdate.notify = onBackgroundUpdate;
-    if (!wlr_scene_node_add_update_listener(
+    if (!wlr_scene_node_add_damage_listener(
             &layerTree(ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND)->node, &m_backgroundUpdate
         )) {
       kLog.error("output '{}': failed to watch background scene updates", m_output->name);
       std::abort();
     }
     m_backgroundPopupUpdate.notify = onBackgroundPopupUpdate;
-    if (!wlr_scene_node_add_update_listener(
+    if (!wlr_scene_node_add_damage_listener(
             &layerPopupTree(ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND)->node, &m_backgroundPopupUpdate
         )) {
       kLog.error("output '{}': failed to watch background popup updates", m_output->name);
@@ -1797,7 +1797,7 @@ namespace umbriel {
   }
 
   void Output::markBlurBackgroundDirty() {
-    if (m_optimizedBlur != nullptr && !m_optimizedBlur->dirty) {
+    if (m_optimizedBlur != nullptr && (!m_optimizedBlur->dirty || m_optimizedBlur->partial_damage)) {
       wlr_scene_optimized_blur_mark_dirty(m_optimizedBlur);
     }
   }
@@ -1821,15 +1821,17 @@ namespace umbriel {
     self->handleFrame();
   }
 
-  void Output::onBackgroundUpdate(wl_listener* listener, void* /*data*/) {
+  void Output::onBackgroundUpdate(wl_listener* listener, void* data) {
     Output* self;
     self = wl_container_of(listener, self, m_backgroundUpdate);
-    self->markBlurBackgroundDirty();
+    const auto* event = static_cast<const wlr_scene_node_damage_event*>(data);
+    wlr_scene_optimized_blur_mark_damage(self->m_optimizedBlur, event->damage);
   }
 
-  void Output::onBackgroundPopupUpdate(wl_listener* listener, void* /*data*/) {
+  void Output::onBackgroundPopupUpdate(wl_listener* listener, void* data) {
     Output* self = wl_container_of(listener, self, m_backgroundPopupUpdate); // NOLINT(modernize-use-auto)
-    self->markBlurBackgroundDirty();
+    const auto* event = static_cast<const wlr_scene_node_damage_event*>(data);
+    wlr_scene_optimized_blur_mark_damage(self->m_optimizedBlur, event->damage);
   }
 
   void Output::onRequestState(wl_listener* listener, void* data) {
