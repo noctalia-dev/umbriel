@@ -43,18 +43,18 @@ The dialog leaves when it stops being modal or closes, and becomes an ordinary f
 
 ## Minimize
 
-Only floating windows minimize: `window-minimize`, the minimize button of Umbriel's [title bar](title-bars.md) or of the application, or a taskbar can hide one. Tiled, pinned, fullscreen, and scratchpad windows do not minimize, and applications and the title bar offer minimize only while the window floats. Tiling a minimized window, for example by switching its workspace to a tiling layout, shows it again.
+Only floating windows minimize: `window-minimize`, the minimize button of Umbriel's [title bar](title-bars.md) or of the application, or the desktop shell can hide one. Tiled, pinned, fullscreen, and scratchpad windows do not minimize, and applications and the title bar offer minimize only while the window floats. Tiling a minimized window, for example by switching its workspace to a tiling layout, shows it again.
 
-A minimized window keeps its workspace, position, size, and stacking. It stays in taskbars and in `umbriel windows`, where it reports `minimized` (see [IPC](ipc.md)). When the focused window is minimized, focus moves to another window on the workspace. Focus cycling, directional focus, `window-focus-last`, and the overview skip minimized windows.
+A minimized window keeps its workspace, position, size, and stacking. It stays listed in the desktop shell and in `umbriel windows`, where it reports `minimized` (see [IPC](ipc.md)). When the focused window is minimized, focus moves to another window on the workspace. Focus cycling, directional focus, `window-focus-last`, and the overview skip minimized windows.
 
 A minimized window comes back when:
 
-- a taskbar activates or unminimizes it,
+- the desktop shell activates or unminimizes it,
 - the application activates itself with a valid activation token, for example when it is launched again or a notification is clicked,
 - `window-focus` or `window-focus-warp` names it,
 - a modal dialog attaches to it.
 
-Without a taskbar, `window-restore-minimized` restores the most recently minimized window of the active workspace; repeat it to restore the one before. For a specific window, find its ID with `umbriel windows --json` and run `umbriel msg window-focus <window-id>`.
+When the desktop shell offers no way to restore it, `window-restore-minimized` restores the most recently minimized window of the active workspace; repeat it to restore the one before. For a specific window, find its ID with `umbriel windows --json` and run `umbriel msg window-focus <window-id>`.
 
 `workspace-toggle-show-desktop` minimizes every floating window of the active workspace. Once none is left to hide, the next toggle restores every minimized window of that workspace, including ones minimized another way, and returns focus to the window that had it.
 
