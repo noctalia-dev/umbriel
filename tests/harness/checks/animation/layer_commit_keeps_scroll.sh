@@ -17,15 +17,7 @@ printf '\n[layout.scrolling]\ndefault_extent_fraction = 0.5\n\n[colors]\nbackdro
 
 spawn_client() {
   FILL_COLOR=$2 RESIZE_FILL_COLOR=$2 "$UMBRIEL_UNMAP_CLIENT" "$1" 400 300 > "$UMBRIEL_RUNTIME_DIR/$1.log" 2>&1 &
-}
-
-wait_for_windows() {
-  for _ in $(seq 60); do
-    [[ $("$UMBRIEL" windows --json | jq 'length') -eq $1 ]] && return 0
-    sleep 0.25
-  done
-  echo "timed out waiting for $1 windows, saw $("$UMBRIEL" windows --json | jq 'length')"
-  return 1
+  await_window "$1"
 }
 
 finish() {
@@ -39,11 +31,8 @@ green_box() {
 }
 
 spawn_client scroll-blue 0xFF0000FF
-wait_for_windows 1
 spawn_client scroll-magenta 0xFFFF00FF
-wait_for_windows 2
 spawn_client scroll-green 0xFF00FF00
-wait_for_windows 3
 "$UMBRIEL" msg window-focus-left > /dev/null
 "$UMBRIEL" msg window-focus-left > /dev/null
 finish
