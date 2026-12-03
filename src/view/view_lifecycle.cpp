@@ -519,11 +519,14 @@ namespace umbriel {
     const bool focusOnMap =
         activateOnMap || (!deferredActivation.value_or(false) && rule.defaultFocused.value_or(!protectsFullscreen));
     const bool hiddenScratchpad = assignedScratchpad && !m_onActiveWorkspace;
+    bool warpOnMap = false;
     if (!m_server->sessionLocked() && focusOnMap && !hiddenScratchpad && !launchPlacementSilent) {
       if (m_tiled && m_workspace != nullptr) {
         m_workspace->deferFocusChrome();
       }
       m_server->focusView(this, activateOnMap ? FocusReason::XdgActivation : FocusReason::Startup);
+      Overview* overview = m_server->overview();
+      warpOnMap = config().input.cursor.followsFocus && (overview == nullptr || !overview->active());
     } else if (deferredActivation.has_value()) {
       setUrgent(true);
     }
@@ -630,6 +633,17 @@ namespace umbriel {
     if (m_workspace != nullptr) {
       // A remap can retain membership in an empty workspace without going through addView().
       m_workspace->group()->reconcileDynamic();
+    }
+    // Warp once the map has placed the view: warping flushes the pending arrange. An attached dialog hands focus to its
+    // placement root and does not warp, and a held button or drag keeps the pointer where the user has it.
+    const wlr_seat* seat = m_server->seat()->wlr();
+    if (warpOnMap
+        && m_workspace != nullptr
+        && m_workspace->focusedView() == this
+        && m_server->cursor()->isPassthrough()
+        && seat->drag == nullptr
+        && seat->pointer_state.button_count == 0) {
+      m_server->cursor()->warpToView(*this);
     }
   }
 
