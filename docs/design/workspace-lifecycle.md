@@ -85,7 +85,7 @@ Layout movement can place a new drop target beneath a pointer that has not moved
 
 With `follows_mouse` enabled, that refresh selects the window under the pointer when it is not already focused. Activation, border state, and keyboard focus then follow the drag target without requiring another border crossing. With `follows_mouse` disabled, the refresh restores normal pointer delivery and the client cursor while retaining the existing window focus during the drag.
 
-An accepted drop focuses the window that received it once the grab ends, even with `follows_mouse` disabled. Umbriel resolves the view from wlroots' drop focus, so hover policy never decides which window gets the payload and the keyboard. An unaccepted drop or a drop outside a window keeps the existing replay of the previously activated view.
+An accepted drop focuses the window that received it, even with `follows_mouse` disabled. Umbriel resolves the view from wlroots' drop focus, so hover policy never decides which window gets the payload and the keyboard. An unaccepted drop or a drop outside a window keeps the existing replay of the previously activated view.
 
 ## Static inventory
 

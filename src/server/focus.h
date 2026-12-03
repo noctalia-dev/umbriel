@@ -53,8 +53,8 @@ namespace umbriel {
     void xwaylandHintsChanged(View* view);
 
     // A data-device drag suppresses seat keyboard enters while its grab is
-    // active. Without an accepted drop target, replay the view whose activation
-    // chrome already won once that grab ends, without choosing a new target.
+    // active. Replay the view whose activation chrome already won once that
+    // grab ends, without choosing a new focus target.
     void restoreActivatedViewKeyboardFocus();
 
     // Reconcile focus after infrastructure changes. A still-valid keyboard
