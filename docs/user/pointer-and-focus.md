@@ -19,7 +19,7 @@ hover_raises = true
 
 | Value      | Behavior                                                                                                             |
 | ---------- | -------------------------------------------------------------------------------------------------------------------- |
-| `"off"`    | Only clicks, keybinds, and activation move focus.                                                                    |
+| `"off"`    | Only clicks, keybinds, activation, and an accepted data drop onto a window move focus.                               |
 | `"sloppy"` | Moving onto a window focuses it. Focus given elsewhere, by a keybind or a new window, stays until the pointer moves. |
 | `"always"` | Every pointer motion focuses the window under the pointer, including inside the window it is already over.           |
 
@@ -31,6 +31,7 @@ hover_raises = true
 | `refocus_raises`           | `true`  | Raise the refocused window above its neighbors. Applies on workspace/output switch, layer unfocus, or closing a floating window. `false` keeps refocus to focus only. |
 
 - Scrolling or rearranging the layout under a still pointer never changes focus by itself. With `"always"`, focus moves to the window under a still pointer once the layout settles.
+- Dropping files or another payload onto a window focuses it, even with `"off"`. A cancelled or unaccepted drop leaves focus where it was.
 - While a dialog has focus, moving over its parent keeps the dialog focused, so the pointer can reach it.
 - Open menus, such as a tray menu, stay open while you hover other windows.
 
