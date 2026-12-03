@@ -79,4 +79,14 @@ if (( during_width <= before_width + 10 || during_width >= after_width - 10 )); 
   exit 1
 fi
 
+# Entering fullscreen from the edges grows from the box on screen, without dropping back to the column first.
+"$UMBRIEL" msg window-toggle-fullscreen > /dev/null
+"$UMBRIEL" clock-advance 1
+grim "$START"
+fullscreen_start_width=$(presented_width "$START")
+if (( fullscreen_start_width < after_width - 10 )); then
+  echo "fullscreen from maximize-to-edges dropped back to its column first: edges=$after_width start=$fullscreen_start_width"
+  exit 1
+fi
+
 echo "maximize-to-edges animated through an intermediate width: $before_width -> $during_width -> $after_width"
