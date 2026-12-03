@@ -8,30 +8,6 @@ readonly SHOT="$UMBRIEL_RUNTIME_DIR/unfocused-opening-reveal.png"
 
 windows() { "$UMBRIEL" windows --json; }
 
-wait_for_window() {
-  local title=$1
-  for _ in $(seq 80); do
-    if windows | jq -e --arg title "$title" 'any(.[]; .title == $title)' >/dev/null; then
-      return 0
-    fi
-    sleep 0.025
-  done
-  echo "window $title did not map: $(windows)"
-  return 1
-}
-
-wait_for_absent() {
-  local title=$1
-  for _ in $(seq 80); do
-    if windows | jq -e --arg title "$title" 'all(.[]; .title != $title)' >/dev/null; then
-      return 0
-    fi
-    sleep 0.025
-  done
-  echo "window $title did not unmap: $(windows)"
-  return 1
-}
-
 field_of() {
   windows | jq -r --arg title "$1" --arg field "$2" '.[] | select(.title == $title) | .[$field]'
 }
@@ -57,13 +33,13 @@ spawn_client() {
   local title=$1 color=$2
   env FOLLOW_CONFIGURES=1 FILL_COLOR="$color" "$CLIENT" "$title" 400 300 >"$UMBRIEL_RUNTIME_DIR/$title.log" 2>&1 &
   CLIENT_PID=$!
-  wait_for_window "$title"
+  await_window "$title"
 }
 
 stop_client() {
   kill -KILL "$CLIENT_PID" 2>/dev/null || true
   wait "$CLIENT_PID" 2>/dev/null || true
-  wait_for_absent "$1"
+  await_window_closed "$1"
 }
 
 cat >>"$UMBRIEL_CONFIG" <<'EOF'
