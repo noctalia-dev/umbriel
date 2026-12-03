@@ -75,7 +75,6 @@ namespace umbriel {
     void layout(const ViewChromeGeometry& geometry) override;
     ChromeFrame frame() const override;
     void setFocused(bool focused) override;
-    void setBorderColor(const std::array<float, 4>& color) override;
     void setAlpha(float alpha) override;
     void reloadConfig() override;
     // An overview card's copy of this bar: the same tabs, drawn at the card's zoom.
@@ -92,10 +91,10 @@ namespace umbriel {
     bool drawn() const;
     // Whether the bar and its window draw as one surface: they share a border, or nothing lies between them.
     bool attached() const { return m_style.framed || m_model.gap == 0; }
+    // Space between neighbouring slots, which an attached bar does not leave: its window's frame holds no holes.
+    int tabGap() const { return attached() ? 0 : m_style.tabGap; }
     // The frame an attached bar shares with its window, rounded, relative to a node at `x`, `y` in the bar.
     clipped_region frameClip(int x, int y) const;
-    // Divider `index`, filling the space between two of an attached bar's parts.
-    void drawDivider(size_t index, int start, int end);
     // `box` running on under a joined bar's border, whose outer edge a fractional scale antialiases.
     wlr_box underBorder(wlr_box box) const;
     // Whether the bar runs across the column, top or bottom, rather than down it.
@@ -117,8 +116,6 @@ namespace umbriel {
     // A button in `rect` that cycles to the previous or next tab.
     void drawButton(Slot& button, bool shown, const wlr_box& rect, std::string_view glyph);
     void drawFill(Slot& slot, const wlr_box& rect, const std::array<float, 4>& color);
-    void
-    drawRect(wlr_scene_tree* parent, wlr_scene_rect*& fill, const wlr_box& rect, const std::array<float, 4>& color);
     // `text` cut to the width of `rect` less `padding` at each end, placed in it by `align` and centred in its height;
     // no text drops what was there.
     void drawText(
@@ -138,8 +135,6 @@ namespace umbriel {
     TabBarStyle m_style;
     TabBarModel m_model;
     ViewChromeGeometry m_geometry;
-    std::vector<wlr_scene_rect*> m_dividers;
-    std::array<float, 4> m_borderColor{};
     std::vector<Slot> m_slots;
     Slot m_previousButton;
     Slot m_nextButton;

@@ -66,16 +66,6 @@ namespace umbriel {
     redraw();
   }
 
-  void TabBar::setBorderColor(const std::array<float, 4>& color) {
-    if (m_borderColor == color) {
-      return;
-    }
-    m_borderColor = color;
-    for (wlr_scene_rect* divider : m_dividers) {
-      setRectColor(divider, m_borderColor, m_alpha);
-    }
-  }
-
   void TabBar::setAlpha(float alpha) {
     alpha = std::clamp(alpha, 0.0F, 1.0F);
     if (m_alpha == alpha) {
@@ -239,30 +229,15 @@ namespace umbriel {
     const TabStrip strip = visibleStrip();
     const size_t tabs = m_model.tabs.size();
     const int barLength = length();
-    const TabBarParts parts = tabBarParts(barLength, thickness(), m_style.tabGap, strip.count < tabs);
+    const TabBarParts parts = tabBarParts(barLength, thickness(), tabGap(), strip.count < tabs);
     while (m_slots.size() > strip.count) {
       destroySlot(m_slots.back());
       m_slots.pop_back();
     }
     m_slots.resize(strip.count);
-    size_t dividers = 0;
-    int end = parts.buttonWidth;
-    const auto divideUpTo = [&](int start) {
-      if (attached() && end > 0 && start > end) {
-        drawDivider(dividers++, end, start);
-      }
-    };
     for (size_t position = 0; position < m_slots.size(); ++position) {
-      const TabSlot slot = tabSlot(parts.slotsWidth, strip.count, position, m_style.tabGap);
-      const int start = parts.slotsX + slot.x;
-      divideUpTo(start);
-      drawSlot(m_slots[position], strip.first + position, span(start, slot.width));
-      end = start + slot.width;
-    }
-    divideUpTo(barLength - parts.buttonWidth);
-    while (m_dividers.size() > dividers) {
-      wlr_scene_node_destroy(&m_dividers.back()->node);
-      m_dividers.pop_back();
+      const TabSlot slot = tabSlot(parts.slotsWidth, strip.count, position, tabGap());
+      drawSlot(m_slots[position], strip.first + position, span(parts.slotsX + slot.x, slot.width));
     }
     // The buttons cycle through every tab, wrapping at the ends, so neither ever has nothing to do.
     const bool cycles = parts.buttonWidth > 0;
@@ -288,14 +263,13 @@ namespace umbriel {
     if (through < 0.0 || through >= static_cast<double>(thickness())) {
       return {};
     }
-    return tabBarPointAt(length(), thickness(), m_style.tabGap, visibleStrip(), m_model.tabs.size(), along);
+    return tabBarPointAt(length(), thickness(), tabGap(), visibleStrip(), m_model.tabs.size(), along);
   }
 
   TabBarDrop TabBar::dropAt(double localX, double localY) const {
     const int barLength = length();
-    const TabDropPoint point = tabBarDropAt(
-        barLength, thickness(), m_style.tabGap, visibleStrip(), m_model.tabs.size(), across() ? localX : localY
-    );
+    const TabDropPoint point =
+        tabBarDropAt(barLength, thickness(), tabGap(), visibleStrip(), m_model.tabs.size(), across() ? localX : localY);
     const int start =
         std::clamp(point.boundary - kDropMarkerThickness / 2, 0, std::max(0, barLength - kDropMarkerThickness));
     return {.row = point.row, .marker = span(start, kDropMarkerThickness)};
@@ -333,22 +307,6 @@ namespace umbriel {
     drawText(button, text, m_style.colors.text, rect, 0, TitleAlign::Center, m_alpha);
   }
 
-  void TabBar::drawFill(Slot& slot, const wlr_box& rect, const std::array<float, 4>& color) {
-    // An attached fill stays below the border, which covers the edge they share.
-    drawRect(attached() ? m_attachedTree : m_tree, slot.fill, underBorder(rect), color);
-    // A fill can join this tree after its label did.
-    if (slot.label != nullptr && slot.fill->node.parent == m_tree) {
-      wlr_scene_node_place_below(&slot.fill->node, &slot.label->node);
-    }
-  }
-
-  void TabBar::drawDivider(size_t index, int start, int end) {
-    if (index == m_dividers.size()) {
-      m_dividers.push_back(nullptr);
-    }
-    drawRect(m_attachedTree, m_dividers[index], underBorder(span(start, end - start)), m_borderColor);
-  }
-
   wlr_box TabBar::underBorder(wlr_box box) const {
     if (attached() && !m_style.framed && m_geometry.borderInset > 0) {
       const bool trailing = m_style.position == TabBarPosition::Bottom || m_style.position == TabBarPosition::Right;
@@ -358,9 +316,10 @@ namespace umbriel {
     return box;
   }
 
-  void TabBar::drawRect(
-      wlr_scene_tree* parent, wlr_scene_rect*& fill, const wlr_box& rect, const std::array<float, 4>& color
-  ) {
+  void TabBar::drawFill(Slot& slot, const wlr_box& rect, const std::array<float, 4>& color) {
+    // An attached fill stays below the border, which covers the edge they share.
+    wlr_scene_tree* parent = attached() ? m_attachedTree : m_tree;
+    wlr_scene_rect*& fill = slot.fill;
     if (fill == nullptr) {
       const float clear[4]{};
       fill = wlr_scene_rect_create(parent, 1, 1, clear);
@@ -368,7 +327,11 @@ namespace umbriel {
     } else if (fill->node.parent != parent) {
       wlr_scene_node_reparent(&fill->node, parent);
     }
-    const wlr_box drawn = zoomed(rect);
+    // A fill can join this tree after its label did.
+    if (slot.label != nullptr && parent == m_tree) {
+      wlr_scene_node_place_below(&fill->node, &slot.label->node);
+    }
+    const wlr_box drawn = zoomed(underBorder(rect));
     const int width = std::max(1, drawn.width);
     const int height = std::max(1, drawn.height);
     const int radius = std::min(zoomed(m_style.cornerRadius), std::min(width, height) / 2);

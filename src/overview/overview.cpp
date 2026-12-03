@@ -351,9 +351,6 @@ namespace umbriel {
       wlr_scene_border_set_colors(card.border, innerColor.data(), outerColor.data());
     }
     layoutCardChrome(card, world, decorated ? total : 0, z, presentedOpacity);
-    if (card.chrome != nullptr) {
-      card.chrome->setBorderColor(cardBorderColor(card, liveTarget));
-    }
     syncCardEffects(card);
 
     if (card.badge != nullptr) {
