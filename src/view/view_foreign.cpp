@@ -176,7 +176,7 @@ namespace umbriel {
     if (!m_mapped) {
       return;
     }
-    // Unminimizing shows the window where it was without focusing it; a taskbar activates separately.
+    // Unminimizing shows the window where it was without focusing it; a foreign-toplevel client activates separately.
     if (static_cast<wlr_foreign_toplevel_handle_v1_minimized_event*>(data)->minimized) {
       requestMinimize();
     } else {

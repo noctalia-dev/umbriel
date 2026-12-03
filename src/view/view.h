@@ -311,8 +311,8 @@ namespace umbriel {
     // at that size, but its frame stays disabled whatever else asks to enable it.
     void setTabHidden(bool hidden);
     bool tabHidden() const { return m_tabHidden; }
-    // Minimized: hidden, but keeping its workspace, floating box, stacking slot, and taskbar entries. Focusing the
-    // window shows it again.
+    // Minimized: hidden, but keeping its workspace, floating box, stacking slot, and foreign-toplevel handles. Focusing
+    // the window shows it again.
     bool minimized() const { return m_minimized; }
     // Only a mapped, unattached floating window on a workspace can be minimized; tiled, pinned, and scratchpad
     // windows cannot.
