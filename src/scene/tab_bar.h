@@ -89,10 +89,8 @@ namespace umbriel {
     };
 
     bool drawn() const;
-    // A separate bar with no gap touches its window, so it draws as joined.
-    TabBarAttach attach() const;
     // Whether one fill runs behind every tab, rather than each tab filling its own slot.
-    bool backed() const { return attach() != TabBarAttach::Separate || m_style.tabShape != TabShape::Block; }
+    bool backed() const { return m_style.attach != TabBarAttach::Separate || m_style.tabShape != TabShape::Block; }
     // The frame an attached bar shares with its window, rounded, relative to a node at `x`, `y` in the bar.
     clipped_region frameClip(int x, int y) const;
     void drawBacking();
@@ -116,7 +114,10 @@ namespace umbriel {
     void drawSlot(Slot& slot, size_t index, const wlr_box& rect);
     // A button in `rect` that cycles to the previous or next tab.
     void drawButton(Slot& button, bool shown, const wlr_box& rect, std::string_view glyph);
-    void drawFill(wlr_scene_rect*& fill, const wlr_box& rect, const std::array<float, 4>& color, TabShape shape);
+    void drawFill(
+        wlr_scene_tree* parent, wlr_scene_rect*& fill, const wlr_box& rect, const std::array<float, 4>& color,
+        TabShape shape
+    );
     // `text` cut to the width of `rect` less `padding` at each end, placed in it by `align` and centred in its height;
     // no text drops what was there.
     void drawText(
@@ -130,6 +131,8 @@ namespace umbriel {
     void destroySlot(Slot& slot);
 
     wlr_scene_tree* m_tree = nullptr;
+    // Below the window's border, which covers the edge of a joined bar.
+    wlr_scene_tree* m_backingTree = nullptr;
     std::shared_ptr<TabLabelCache> m_labels;
     TabBarStyle m_style;
     TabBarModel m_model;
