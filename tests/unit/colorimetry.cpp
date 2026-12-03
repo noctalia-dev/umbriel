@@ -484,8 +484,7 @@ UMBRIEL_TEST(sdrGamutStagingDecisionPreservesNativePixels) {
 }
 
 UMBRIEL_TEST(sdrGamutTransformBakesPanelEncodeCurve) {
-  // A sampled encode curve runs through the LUT stage, which clamps negatives
-  // the float matrix can leave behind, so the eval pins are exact here.
+  // Gamma encoding clamps negative matrix roundoff before the residual LUT.
   umbriel::PanelColorimetry panel{
       .primaries = srgbPrimaries(),
       .transfer = {.kind = umbriel::PanelTransfer::Kind::Curve, .encode = {}},
@@ -504,6 +503,22 @@ UMBRIEL_TEST(sdrGamutTransformBakesPanelEncodeCurve) {
   CHECK(closeTo(output[0], std::pow(0.5, 1.0 / 2.2), 1e-3));
   CHECK(closeTo(output[1], 0.0, 1e-4));
   CHECK(closeTo(output[2], 0.0, 1e-4));
+  wlr_color_transform_unref(transform);
+}
+
+UMBRIEL_TEST(gamma22EncodeClampsNegativeLinearChannels) {
+  wlr_color_transform* transform = wlr_color_transform_init_linear_to_inverse_eotf(WLR_COLOR_TRANSFER_FUNCTION_GAMMA22);
+  CHECK(transform != nullptr);
+  if (transform == nullptr) {
+    return;
+  }
+  // Gamut matrices can produce both negative roundoff and out-of-gamut channels.
+  const float input[3]{-1e-8F, -0.25F, 0.5F};
+  float output[3]{};
+  wlr_color_transform_eval(transform, output, input);
+  CHECK_EQ(output[0], 0.0F);
+  CHECK_EQ(output[1], 0.0F);
+  CHECK_NEAR(output[2], std::pow(0.5F, 1.0F / 2.2F), 1e-6F);
   wlr_color_transform_unref(transform);
 }
 

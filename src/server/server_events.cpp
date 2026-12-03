@@ -24,6 +24,7 @@
 #include "scene/quit_confirm.h"
 #include "server/allocator.h"
 #include "server/backend_manager.h"
+#include "server/background_effect.h"
 #include "server/drm_lease.h"
 #include "server/ipc.h"
 #include "server/server.h"
@@ -806,6 +807,7 @@ namespace umbriel {
           m_scene, blur.passes, blur.radius, static_cast<float>(blur.noise), static_cast<float>(blur.brightness),
           static_cast<float>(blur.contrast), static_cast<float>(blur.saturation)
       );
+      m_backgroundEffect->setBlurAvailable(blur.enabled && blur.clientRequests);
       for (const auto& output : m_outputs) {
         output->markDirty(Dirty::LayerArrange);
       }
@@ -893,6 +895,8 @@ namespace umbriel {
       for (View* view : sortedEffectViews()) {
         view->refreshConfigChrome();
       }
+      // An open menu never commits again, so a blur change would otherwise wait for its next frame.
+      Popup::refreshAllBlur();
       // Screen and cursor presets take their palette from [colors] too.
       m_effects.applyOutputEffects();
       markDirty(Dirty::Backdrop);
@@ -1360,7 +1364,9 @@ namespace umbriel {
     }
   }
 
-  void Server::onNewXdgPopup(wl_listener* /*listener*/, void* data) {
+  void Server::onNewXdgPopup(wl_listener* listener, void* data) {
+    Server* self;
+    self = wl_container_of(listener, self, m_newXdgPopup);
     auto* popup = static_cast<wlr_xdg_popup*>(data);
     // Layer-shell popups (and any popup without a parent yet) are handled
     // elsewhere; parent can be null when xdg_shell emits new_popup.
@@ -1368,7 +1374,7 @@ namespace umbriel {
       return;
     }
     View* owner = View::fromSurface(popup->parent);
-    new Popup(popup, nullptr, owner != nullptr ? owner->captureTree() : nullptr);
+    new Popup(popup, nullptr, owner != nullptr ? owner->captureTree() : nullptr, self);
   }
 
   void Server::onNewXdgDecoration(wl_listener* listener, void* data) {
@@ -1482,6 +1488,9 @@ namespace umbriel {
     // Attach to the cursor exactly like a physical pointer (see addPointer), so a virtual pointer runs the same Cursor
     // pipeline: hover, click-to-focus, mouse binds, and interactive move and resize.
     self->m_cursor->attachInputDevice(&vpointer->pointer.base);
+    if (event->suggested_output != nullptr) {
+      wlr_cursor_map_input_to_output(self->m_cursor->wlr(), &vpointer->pointer.base, event->suggested_output);
+    }
 
     self->m_virtualPointers.push_back(std::move(device));
   }
@@ -3801,6 +3810,7 @@ namespace umbriel {
     }
     const bool restoreAfterRemoval = view->displacedHome().has_value();
     m_cursor->forgetView(view);
+    m_focus.forgetView(view);
     m_registry.remove(view);
     if (restoreAfterRemoval) {
       scheduleDisplacedViewRestore();
@@ -4300,6 +4310,8 @@ namespace umbriel {
       view->m_captureSourceDestroy.notify = View::onCaptureSourceDestroy;
       wl_signal_add(&view->m_captureSource->events.destroy, &view->m_captureSourceDestroy);
     }
+
+    view->syncCaptureClip();
 
     if (Output* output = view->currentOutput()) {
       umbrielfx_scene_capture_source_set_scale(view->m_captureSource, output->wlr()->scale);

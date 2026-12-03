@@ -83,6 +83,10 @@ files = []
 [appearance.blur]
 radius = 3
 
+# Applications using ext_background_effect_v1 ask for blur on their own surface.
+# Set to false to stop offering blur to them and ignore their requests.
+# client_requests = true
+
 # Optional title bar with modifier-free dragging and floating frame resizing.
 # [appearance.title_bar]
 # mode = "on" # Follow client decoration preferences.
@@ -171,6 +175,7 @@ numlock_toggle = true
 # [input.focus]
 # follows_mouse = "sloppy" # "off", "sloppy", or "always"; always also refocuses after layout and workspace changes.
 # hover_raises = false # Hover focuses only; clicks and keybinds raise.
+# refocus_raises = false # Refocused windows (workspace/output switches, unfocusing layers, etc) only focus and do not raise the window.
 
 # Confine touch input to one display.
 #
@@ -392,7 +397,7 @@ default_pinned = true
 # background_render = true
 
 # Keep matching windows visible locally but absent from screenshots and recordings.
-# See docs/user/window-rules.md#capture-protection.
+# https://docs.noctalia.dev/umbriel/window-rules-behavior/#hide-a-window-from-screenshots
 # [[window_rule]]
 # match.app_id = "^private-app$"
 # block_capture = true
@@ -402,6 +407,13 @@ default_pinned = true
 # match.app_id = "^gimp"
 # match.is_dialog = true
 # attach_to_parent = false
+
+# Size a window differently on each monitor. match.output accepts a connector
+# name ("HDMI-A-1") or a monitor descriptor as `umbriel outputs` prints it.
+# [[window_rule]]
+# match.app_id = "^obsidian$"
+# match.output = "AU Optronics"
+# default_scrolling_extent = 1
 
 # Named scratchpads can launch an application when toggled while empty.
 # [[scratchpad]]
@@ -452,7 +464,7 @@ default_pinned = true
 [[layer_rule]]
 match.namespace = "^noctalia-(bar-[^\"]+|notification|dock|panel|attached-panel|osd|desktop-widget-[^\"]*)$"
 blur = true
-blur_ignore_alpha = 0.5
+blur_ignore_alpha = 0.4
 blur_popups = true
 
 # Panels, the dock, notifications and OSDs open over windows, so they blur the
@@ -496,4 +508,4 @@ action = "overview-open"
 # [[layer_rule]]
 # match.namespace = "^vicinae$"
 # dim_behind = 0.5
-# Window rules accept dim_behind too; see docs/user/window-rules.md.
+# Window rules accept dim_behind too: https://docs.noctalia.dev/umbriel/window-rules-appearance/#dim-behind

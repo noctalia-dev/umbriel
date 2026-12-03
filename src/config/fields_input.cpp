@@ -362,6 +362,7 @@ namespace umbriel {
           ),
           real("follows_mouse_max_scroll", 0.0, kMaxFollowsMouseScroll, &In::Focus::followsMouseMaxScroll),
           boolean("hover_raises", &In::Focus::hoverRaises),
+          boolean("refocus_raises", &In::Focus::refocusRaises),
       };
       static const Fields<In::Device> device{
           custom<In::Device>(

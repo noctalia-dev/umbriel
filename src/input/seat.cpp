@@ -5,6 +5,7 @@
 #include "input/input_capture.h"
 #include "input/toplevel_drag.h"
 #include "server/server.h"
+#include "view/view.h"
 #include "wlr.h"
 
 namespace {
@@ -90,7 +91,16 @@ namespace umbriel {
     notifyPointerModifiers();
   }
 
-  void Seat::handleDragDrop() { updateDragModifierClient(nullptr); }
+  void Seat::handleDragDrop() {
+    updateDragModifierClient(nullptr);
+    if (m_toplevelDrags->active()) {
+      return;
+    }
+    // wlroots emits drop only for an accepted offer; the focus may be a subsurface of the target window.
+    if (View* target = View::fromSurface(wlr_surface_get_root_surface(m_seat->drag->focus))) {
+      m_server->focusView(target, FocusReason::DragDrop);
+    }
+  }
 
   void Seat::handleDragModifierClientDestroy() {
     wl_list_remove(&m_dragModifierClientDestroy.link);

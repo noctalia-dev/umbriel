@@ -17,6 +17,7 @@ unit_tests = [
   ['effects', ['unit/effects.cpp'], []],
   ['effect-selection', ['unit/effect_selection.cpp'], []],
   ['window-opacity-blur', ['unit/window_opacity_blur.cpp'], [umbriel_core_dep]],
+  ['blur-region', ['unit/blur_region.cpp'], [umbriel_core_dep]],
   ['value-parse', ['unit/value_parse.cpp'], []],
   ['keybind-parse', ['unit/keybind_parse.cpp'], []],
   ['lid-state', ['unit/lid_state.cpp'], []],
@@ -55,6 +56,7 @@ unit_tests = [
   ['output-mode-selection', ['unit/output_mode_selection.cpp'], []],
   ['cursor-plane-pace', ['unit/cursor_plane_pace.cpp'], []],
   ['output-frame-schedule', ['unit/output_frame_schedule.cpp'], []],
+  ['output-vrr-transition', ['unit/output_vrr_transition.cpp'], []],
   ['output-direct-scanout', ['unit/output_direct_scanout.cpp'], []],
   ['output-hdr-transition', ['unit/output_hdr_transition.cpp'], []],
   ['output-connector-hdr-state', ['unit/output_connector_hdr_state.cpp'], []],
@@ -85,6 +87,7 @@ unit_tests = [
   ['preset-cycle', ['unit/preset_cycle.cpp'], []],
   ['maximize', ['unit/maximize.cpp'], []],
   ['deferred-unfullscreen', ['unit/deferred_unfullscreen.cpp'], []],
+  ['popup-constraint', ['unit/popup_constraint.cpp'], []],
   ['config-section', ['unit/config_section.cpp'], []],
   ['config-change', ['unit/config_change.cpp'], []],
   ['config-schema', ['unit/config_schema.cpp'], [umbriel_core_dep]],
@@ -406,6 +409,19 @@ color_feedback_client = executable(
   dependencies: [wayland_client_dep],
 )
 
+# Harness helper that asks for backdrop blur through ext_background_effect_v1 and applies regions on demand.
+background_effect_client = executable(
+  'background-effect-client',
+  [
+    'harness/clients/background_effect_client.cpp',
+    xdg_shell_client_h,
+    xdg_shell_client_c,
+    ext_background_effect_client_h,
+    ext_background_effect_client_c,
+  ],
+  dependencies: [wayland_client_dep],
+)
+
 # Harness helper that logs the seat input events a window receives, for input state checks.
 seat_log_client = executable(
   'seat-log-client',
@@ -566,6 +582,7 @@ harness_client_targets = [
   input_capture_client,
   global_shortcuts_client,
   color_feedback_client,
+  background_effect_client,
   pixel_probe,
   capture_client,
   pointer_client,
