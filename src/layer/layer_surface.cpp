@@ -14,6 +14,7 @@ extern "C" {
 #include "server/background_effect.h"
 #include "server/server.h"
 #include "view/popup.h"
+#include "view/view.h"
 #include "wlr.h"
 
 #include <algorithm>
@@ -148,6 +149,9 @@ namespace umbriel {
 
   bool LayerSurface::tickAnimations(double nowMsec) {
     const bool ticked = m_fade.tick(nowMsec);
+    if (ticked && effectRegistry().animationPreset(AnimationEvent::Layers) == nullptr) {
+      m_fade.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
+    }
     if (m_scene != nullptr) {
       bindAnimationEffect(&m_scene->tree->node, AnimationEvent::Layers, m_fade);
       bindAnimationEffect(&m_popupTree->node, AnimationEvent::Layers, m_fade);
@@ -328,6 +332,10 @@ namespace umbriel {
 
     wlr_seat* seat = m_server->seat()->wlr();
     wlr_surface* surface = m_layerSurface->surface;
+    // Remember the window losing the keyboard so releasing the layer can hand it back, even on another output.
+    if (View* previous = View::fromSurface(seat->keyboard_state.focused_surface)) {
+      m_server->noteSeatHandoffToLayer(previous);
+    }
     // Layers take the seat: drop every window's activated/border so none stay "focused".
     m_server->deactivateViews(nullptr);
     if (seat->keyboard_state.focused_surface == surface) {

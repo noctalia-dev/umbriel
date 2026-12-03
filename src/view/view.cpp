@@ -461,7 +461,9 @@ namespace umbriel {
         m_pendingFloatingWidthPx.reset();
         m_pendingFloatingWidth.reset();
       } else if (m_pendingFloatingWidth && usable.width > 0) {
-        width = clampWidth(floatingFractionSize(*m_pendingFloatingWidth, usable.width), hints);
+        width = clampWidth(
+            floatingFractionSize(*m_pendingFloatingWidth, usable.width, 2 * m_decoration.totalBorderWidth()), hints
+        );
         m_pendingFloatingWidth.reset();
       }
       if (m_pendingFloatingHeightPx) {
@@ -469,7 +471,12 @@ namespace umbriel {
         m_pendingFloatingHeightPx.reset();
         m_pendingFloatingHeight.reset();
       } else if (m_pendingFloatingHeight && usable.height > 0) {
-        height = clampHeight(floatingFractionSize(*m_pendingFloatingHeight, usable.height), hints);
+        height = clampHeight(
+            floatingFractionSize(
+                *m_pendingFloatingHeight, usable.height, 2 * m_decoration.totalBorderWidth() + titleBarHeight()
+            ),
+            hints
+        );
         m_pendingFloatingHeight.reset();
       }
       if (width > 0 && height > 0 && (scheduledSize().width != width || scheduledSize().height != height)) {
@@ -513,7 +520,7 @@ namespace umbriel {
   }
 
   bool View::attachToAvailableWorkspace(const ResolvedWindowRule& rule, LayoutAttachOrigin origin) {
-    Output* preferred = m_server->outputFromWlr(m_server->preferredOutput());
+    Output* preferred = preferredOpeningOutput(rule);
     WorkspaceGroup* preferredGroup = preferred != nullptr ? preferred->workspaceGroup() : nullptr;
     WorkspaceGroup* targetGroup = windowRuleWorkspaceGroup(*m_server, rule, preferredGroup);
     Workspace* target = windowRuleWorkspace(targetGroup, rule);
@@ -627,8 +634,10 @@ namespace umbriel {
       return;
     }
     m_onActiveWorkspace = active;
-    // A hidden tab or a minimized window stays hidden when its workspace comes back.
-    const bool shown = active && !m_tabHidden && !m_minimized;
+    // The pointer grab owns visibility until it restores the window to its workspace.
+    const Cursor* cursor = m_server->cursor();
+    const bool dragging = cursor != nullptr && cursor->isDraggingView(this);
+    const bool shown = dragging || (active && !m_tabHidden && !m_minimized);
     if (m_sceneTree != nullptr) {
       wlr_scene_node_set_enabled(&m_sceneTree->node, shown);
     }
