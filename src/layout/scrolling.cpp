@@ -445,6 +445,22 @@ namespace umbriel {
     return std::clamp(width, 1, fractionalWidth(viewportPrimary, kMaxWideFraction));
   }
 
+  double ScrollingLayout::steppableWidthFraction(int columnIndex, int viewportPrimary) const {
+    const double stored = widthFraction(columnIndex);
+    if (columnIndex < 0
+        || columnIndex >= static_cast<int>(m_columns.size())
+        || columnFillsViewport(m_columns[static_cast<size_t>(columnIndex)], *this)) {
+      return stored;
+    }
+    const int width = columnWidth(columnIndex, viewportPrimary);
+    // Slot rounding moves an unclamped column by a pixel; keep the stored fraction exact there.
+    if (std::abs(width - fractionalWidth(viewportPrimary, stored)) <= 1) {
+      return stored;
+    }
+    const int gap = m_config->totalGap;
+    return static_cast<double>(width + gap) / static_cast<double>(std::max(1, viewportPrimary) + gap);
+  }
+
   bool ScrollingLayout::setWidthFromPixels(int columnIndex, int viewportPrimary, int width) {
     if (columnIndex < 0 || columnIndex >= static_cast<int>(m_columns.size())) {
       return false;

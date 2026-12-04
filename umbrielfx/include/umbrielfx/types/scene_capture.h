@@ -8,11 +8,16 @@ struct wlr_scene_buffer;
 struct wlr_scene_output;
 struct wlr_scene;
 
+enum { UMBRIELFX_SCENE_CAPTURE_MAX_OUTPUTS = 64 };
+
 /**
  * Immediately reject new copies, then stop sessions and destroy the owned
  * source at a safe event-loop boundary. The scene remains alive. NULL is accepted.
  */
 void umbrielfx_scene_capture_source_revoke(struct wlr_ext_image_capture_source_v1* source);
+
+/** Destroy a source only when no source resources or capture sessions reference it. */
+bool umbrielfx_scene_capture_source_destroy_if_unused(struct wlr_ext_image_capture_source_v1* source);
 
 /** Exclude a node's descendants from capture without changing local visibility. */
 bool umbrielfx_scene_node_set_capture_excluded(struct wlr_scene_node* node, bool excluded);
@@ -29,5 +34,8 @@ bool umbrielfx_scene_has_capture_exclusion(struct wlr_scene* scene);
  * constraints and a new frame; idle sources do not render until started.
  */
 void umbrielfx_scene_capture_source_set_scale(struct wlr_ext_image_capture_source_v1* source, float scale);
+
+/** Refresh an active source if its scene bounds have changed. */
+void umbrielfx_scene_capture_source_refresh(struct wlr_ext_image_capture_source_v1* source);
 
 #endif

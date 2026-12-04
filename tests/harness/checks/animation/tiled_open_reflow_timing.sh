@@ -3,11 +3,13 @@
 # windows_move reflow, once the resized neighbour and the opener have redrawn at their slots. Both clocks run
 # independently: the opener is already visible while the neighbour is mid-reflow, and still mid-fade after that
 # shorter reflow has settled. An opener that takes the whole width through default_maximize reflows them on that same
-# clock.
+# clock. A further opening during the resize crossfade keeps the established neighbour fully opaque.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
 readonly IMAGE="$UMBRIEL_RUNTIME_DIR/tiled-open-reflow.png"
+readonly BASE_CONFIG="$UMBRIEL_RUNTIME_DIR/base-config.toml"
+cp "$UMBRIEL_CONFIG" "$BASE_CONFIG"
 
 # Keep most of the opener transparent during windows_in so the established tile stays observable behind it. A blue
 # strip near the bottom exposes the opener's own progress before the fully blue client replaces it at completion.
@@ -170,4 +172,63 @@ if ((maximized_early <= maximized_final + 20 || maximized_early >= settled - 20)
   exit 1
 fi
 
-echo "tiled opener ran windows_in in its final slot alongside the neighbour reflow, and a maximized opener reflowed that neighbour on windows_move too"
+# Keep the built-in popin while two admissions overlap. The third tile resizes the second while the first is still
+# crossfading its resize, so the new hold must capture its surface without the held-snapshot opacity mask.
+{
+  cat "$BASE_CONFIG"
+  cat <<'EOF'
+[layout]
+mode = "dwindle"
+[colors]
+backdrop = "#000000FF"
+[appearance]
+border_width = 0
+outer_border_width = 0
+corner_radius = 0
+[appearance.shadow]
+enabled = false
+[animation]
+duration_ms = 1000
+curve = "linear"
+EOF
+} > "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" clock-advance 1600 > /dev/null
+"$UMBRIEL" settle
+
+assert_survivor_opaque() {
+  local phase=$1 red green blue
+  grim "$IMAGE"
+  read -r red green blue <<< "$("$UMBRIEL_PIXEL_PROBE" "$IMAGE" pixel 100 100)"
+  if ((red < 245 || green > 10 || blue > 10)); then
+    echo "$phase: established window flickered to rgb=($red, $green, $blue)"
+    exit 1
+  fi
+}
+
+spawn rapid-survivor 0xFFFF0000
+"$UMBRIEL" clock-advance 1600 > /dev/null
+"$UMBRIEL" settle
+rapid_width=$(window_by_title rapid-survivor | jq .w)
+spawn rapid-second 0xFF00FF00
+await_redrawn rapid-survivor "$rapid_width"
+"$UMBRIEL" clock-advance 40 > /dev/null
+assert_survivor_opaque "before the third opening"
+rapid_height=$(window_by_title rapid-second | jq .h)
+spawn rapid-third 0xFF0000FF
+for _ in $(seq 80); do
+  (($(window_by_title rapid-second | jq .h) != rapid_height)) && break
+  sleep 0.025
+done
+if (($(window_by_title rapid-second | jq .h) == rapid_height)); then
+  echo "the third opening never resized the second tile"
+  exit 1
+fi
+assert_survivor_opaque "at the third opening"
+for elapsed in 20 40 60; do
+  "$UMBRIEL" clock-advance 20 > /dev/null
+  assert_survivor_opaque "$elapsed ms after the third opening"
+done
+
+echo "tiled openers kept their lifecycle timing alongside reflow, and overlapping openings preserved the established window's opacity"

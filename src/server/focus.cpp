@@ -41,6 +41,8 @@ namespace umbriel {
         return "gesture";
       case FocusReason::Startup:
         return "startup";
+      case FocusReason::Refocus:
+        return "refocus";
       case FocusReason::XdgActivation:
         return "xdg-activation";
       case FocusReason::ForeignActivation:
@@ -115,9 +117,12 @@ namespace umbriel {
     }
 
     // Raise is decided once: only follows_mouse may focus without lifting the window. Every other reason (clicks,
-    // keybinds, activation, workspace switches, mapping) raises.
+    // keybinds, activation, workspace switches, mapping) raises. However, workspace switches (alongside any other
+    // refocus) can be configured to not raise.
     const bool followsPointer = reason == FocusReason::PointerHover || reason == FocusReason::PointerScene;
-    const bool raise = !followsPointer || config().input.focus.hoverRaises;
+    const bool raise = followsPointer    ? config().input.focus.hoverRaises
+        : reason == FocusReason::Refocus ? config().input.focus.refocusRaises
+                                         : true;
     m_lastRaise = raise;
     // A focus choice made after a scene change outranks the pending refocus of the window under the pointer.
     if (reason != FocusReason::PointerScene) {
@@ -171,6 +176,7 @@ namespace umbriel {
     case FocusReason::PointerHover:
     case FocusReason::DragDrop:
     case FocusReason::Startup:
+    case FocusReason::Refocus:
     case FocusReason::XdgActivation:
     case FocusReason::ForeignActivation:
       workspace->activateFocusedColumn();
@@ -362,7 +368,7 @@ namespace umbriel {
       return;
     }
     m_deferredView = from->placementRoot();
-    m_deferredReason = FocusReason::Startup;
+    m_deferredReason = FocusReason::Refocus;
   }
 
   View* FocusManager::takeDeferredView() {
@@ -442,7 +448,7 @@ namespace umbriel {
           && focused->onActiveWorkspace()
           && !focused->minimized()
           && focused->inputDelegate()->acceptsKeyboardFocus()) {
-        focusView(focused);
+        focusView(focused, FocusReason::Refocus);
         return true;
       }
       for (const auto& entry : m_server.registry().placementRoots()) {
@@ -450,7 +456,7 @@ namespace umbriel {
             && !entry->minimized()
             && entry->workspace() == workspace
             && entry->inputDelegate()->acceptsKeyboardFocus()) {
-          focusView(entry.get());
+          focusView(entry.get(), FocusReason::Refocus);
           return true;
         }
       }

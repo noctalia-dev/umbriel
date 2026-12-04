@@ -651,6 +651,7 @@ namespace umbriel {
     return {
         .focused = m_borderFocusedState,
         .floating = !m_tiled,
+        .fullscreen = scheduledFullscreen(),
         .maximized = scheduledMaximized(),
         .maximizedToEdges = m_maximizedToEdges,
         .pinned = m_pinned,

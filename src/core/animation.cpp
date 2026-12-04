@@ -855,21 +855,31 @@ namespace umbriel {
   }
 
   bool AnimatedValue::finishSpringTail(double pixelsPerUnit) {
-    if (!m_animating || !m_physics || !std::isfinite(pixelsPerUnit) || pixelsPerUnit <= 0.0) {
+    return m_physics && finishQuantizedSpringTail(pixelsPerUnit);
+  }
+
+  bool AnimatedValue::finishQuantizedSpringTail(double stepsPerUnit) {
+    if (!m_animating || m_curve.easing != Easing::Spring || !std::isfinite(stepsPerUnit) || stepsPerUnit <= 0.0) {
       return false;
     }
-    const double targetPixels = m_target * pixelsPerUnit;
-    if (!std::isfinite(targetPixels)) {
+    const double targetSteps = m_target * stepsPerUnit;
+    if (!std::isfinite(targetSteps)) {
       return false;
     }
-    const double roundedTarget = std::round(targetPixels);
-    const double roundingMargin = 0.5 - std::abs(targetPixels - roundedTarget);
-    const double remaining = springDisplacementBound(m_current, m_target, m_velocity, m_curve.spring) * pixelsPerUnit;
-    if (roundingMargin <= 0.0 || remaining >= roundingMargin) {
+    const double roundedTarget = std::round(targetSteps);
+    const double roundingMargin = 0.5 - std::abs(targetSteps - roundedTarget);
+    const double remaining = springDisplacementBound(m_current, m_target, m_velocity, m_curve.spring) * stepsPerUnit;
+    if (!std::isfinite(remaining) || roundingMargin <= 0.0 || remaining >= roundingMargin) {
       return false;
     }
     snap(m_target);
     return true;
+  }
+
+  void AnimatedValue::seedStartMsec(double startMsec) {
+    if (m_animating && m_startMsec == 0 && std::isfinite(startMsec) && startMsec > 0.0) {
+      m_startMsec = startMsec;
+    }
   }
 
   void AnimatedValue::translate(double delta) {

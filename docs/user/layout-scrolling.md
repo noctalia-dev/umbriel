@@ -14,6 +14,7 @@ default_extent_fraction = 0.5
 center_underfull_strip = true
 center_focused = "never"
 center_on_overview_select = false
+scroll_step = 60
 ```
 
 | Key                         | Default   | Description                                                                                                                                                   |
@@ -22,6 +23,7 @@ center_on_overview_select = false
 | `center_underfull_strip`    | `true`    | Center a strip narrower than the viewport.                                                                                                                    |
 | `center_focused`            | `"never"` | Use `"never"`, `"always"`, or `"on_overflow"` to control focus centering.                                                                                     |
 | `center_on_overview_select` | `false`   | Center the column picked in the overview on close, like `column-center`, whatever `center_focused` says.                                                      |
+| `scroll_step`               | `60`      | Logical pixels the strip moves per `layout-scroll-*` action, 1 to 1000. Global only. Scrolling inside applications is unaffected.                             |
 
 ## Horizontal and vertical scrolling
 
@@ -49,7 +51,7 @@ A workspace rule can override both global and output defaults. Reloading these s
 
 When focus moves to a hidden column, Umbriel scrolls just far enough to reveal it. Dragged windows show an insertion preview and can be dropped into a new or existing column.
 
-During an application drag-and-drop operation, holding the pointer near either edge of the scrolling axis reveals offscreen columns after a short delay. The strip moves faster as the pointer approaches the edge, and stops when the pointer moves away or the drag ends. A window revealed beneath a stationary pointer becomes the active drop target, so the file or other payload can be dropped without extra pointer motion.
+During an application drag-and-drop operation, holding the pointer near either edge of the scrolling axis reveals offscreen columns after a short delay. The strip moves faster as the pointer approaches the edge, and stops when the pointer moves away or the drag ends. A window revealed beneath a stationary pointer becomes the active drop target, so the file or other payload can be dropped without extra pointer motion. Dropping onto that window focuses it even when `follows_mouse` is `"off"`.
 
 Rearranging a tiled window by dragging it (Mod+left-click or its tab) pans the strip the same way, reaching columns beyond the current scroll extent. The trigger zone, delay, and speed are set in [Drag edge scroll](pointer-and-focus.md#drag-edge-scroll).
 

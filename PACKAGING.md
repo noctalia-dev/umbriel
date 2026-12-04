@@ -123,6 +123,18 @@ Bundled effect presets install under `share/umbriel/effects/`; users include an 
 
 The desktop entry must launch `start-umbriel`. The generated launcher and compositor service definitions contain the configured absolute path to the `umbriel` binary. Packages using nonstandard paths must preserve these configured references.
 
+### Shell completions
+
+Meson does not install completion files. Generate them from the built binary and install them in the distribution's completion directories:
+
+```text
+umbriel completions bash  → share/bash-completion/completions/umbriel
+umbriel completions zsh   → share/zsh/site-functions/_umbriel
+umbriel completions fish  → share/fish/vendor_completions.d/umbriel.fish
+```
+
+This is a packaging step rather than a Meson install rule because running the target binary during installation breaks cross-compilation.
+
 ## Configuration lookup
 
 Without `-c`, Umbriel selects the first existing configuration in this order:
@@ -169,7 +181,7 @@ The systemd-managed path imports the resulting login environment, including `PAT
 
 In a systemd-managed native session, Umbriel creates a separate transient scope under `app.slice` for the `-s` startup command and every autostart, event hook, and `spawn` command. Each scope is part of `umbriel-session.target` and bound to the systemd unit that owns the compositor, normally `umbriel.service`. Each scope is ordered after its owner so the application stops before the compositor. An application gets 5 seconds after `SIGTERM` to exit before systemd sends `SIGKILL`, so an unresponsive application cannot stall logout. Stopping either one, or an unexpected compositor exit, cleans up the scope, including when session-target activation fails. An application failure or OOM kill does not propagate in the other direction, so it cannot stop `umbriel.service`. `systemd-run` waits for scope creation before it replaces itself with the command. If isolation cannot be confirmed, the command is aborted instead of running inside `umbriel.service`. Direct and nested sessions launch the same commands as ordinary compositor children.
 
-The dinit user service files install under `lib/dinit.d/user`; distributions with another service search path must place them accordingly. This integration requires dinit 0.23 or newer for dependency failure reporting. The compositor service depends on the distribution's `dbus` user service and uses `ready-notification = pipevar:UMBRIEL_DINIT_READY_FD`. Umbriel consumes that descriptor, makes it close on exec, publishes the session environment to dinit and D-Bus, and then writes its readiness line. Failed publication fails startup. `umbriel-session` groups enabled services; each session service must depend on `umbriel` to get readiness and shutdown ordering. User quits ask dinit to stop the compositor and its dependents before exiting. The launcher also handles service failure and interrupted startup, and clears graphical manager and D-Bus activation variables afterwards. No user service manager is started automatically.
+The dinit user service files install under `lib/dinit.d/user`; distributions with another service search path must place them accordingly. This integration requires dinit 0.23 or newer for dependency failure reporting. The launcher warns and omits inherited entries that exceed the control protocol's 1021-byte limit for `NAME=value`, removing any older dinit value for the same name. The full inherited environment still reaches D-Bus activation. Other import failures remain fatal. The compositor service depends on the distribution's `dbus` user service and uses `ready-notification = pipevar:UMBRIEL_DINIT_READY_FD`. Umbriel consumes that descriptor, makes it close on exec, publishes the session environment to dinit and D-Bus, and then writes its readiness line. Failed publication fails startup. `umbriel-session` groups enabled services; each session service must depend on `umbriel` to get readiness and shutdown ordering. User quits ask dinit to stop the compositor and its dependents before exiting. The launcher also handles service failure and interrupted startup, and clears graphical manager and D-Bus activation variables afterwards. No user service manager is started automatically.
 
 dinit-managed autostart and `spawn` commands use direct child processes in the compositor's process group. A managed stop signals that group; there is no application scope isolation or guarantee that detached or uncooperative descendants, or applications left by a compositor crash, will be terminated. Background services requiring supervised cleanup should run as dinit services depending on `umbriel`. Explicit launcher arguments and nested launches retain direct execution; custom supervised compositor options belong in the dinit service's `command`.
 

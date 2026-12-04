@@ -282,7 +282,8 @@ namespace umbriel {
       origin.x = area.x + area.width - geo.width;
       break;
     case WLR_EDGE_TOP:
-      origin.y = area.y;
+      // The origin is the client's top; a title bar sits above it inside the margin.
+      origin.y = area.y + titleBarHeight();
       break;
     case WLR_EDGE_BOTTOM:
       origin.y = area.y + area.height - geo.height;

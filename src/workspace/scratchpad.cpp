@@ -1,6 +1,7 @@
 #include "workspace/scratchpad.h"
 
 #include "config/config.h"
+#include "config/keybind_parse.h"
 #include "config/resolve.h"
 #include "input/cursor.h"
 #include "input/seat.h"
@@ -24,7 +25,6 @@
 namespace umbriel {
 
   namespace {
-    constexpr std::string_view kImplicitScratchpad = "default";
     constexpr std::chrono::seconds kSpawnTimeout{10};
     // How far a dialog's parent chain is followed. The bound keeps a parent cycle from looping.
     constexpr int kMaxParentDepth = 8;
@@ -616,6 +616,10 @@ namespace umbriel {
       scratchpad->fade.snap(fadeTarget);
     }
     updateDimAndBlur(scratchpad->output);
+    // Retargeting keeps the current alpha, so an empty pad may produce no scene damage to start its fade.
+    if (scratchpad->output != nullptr && scratchpad->fade.animating()) {
+      wlr_output_schedule_frame(scratchpad->output->wlr());
+    }
   }
 
   void ScratchpadManager::setVisible(std::string_view name, bool visible, bool animateTransition) {
@@ -1174,7 +1178,7 @@ namespace umbriel {
       if (!view->inputDelegate()->acceptsKeyboardFocus()) {
         return false;
       }
-      m_server->focusView(view);
+      m_server->focusView(view, FocusReason::Refocus);
     } else if (m_server->exclusiveKeyboardLayer() != nullptr) {
       m_server->refocus();
     } else {

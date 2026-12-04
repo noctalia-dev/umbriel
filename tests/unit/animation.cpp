@@ -516,4 +516,54 @@ UMBRIEL_TEST(fixedTimelineReversesFromCurrentValue) {
   CHECK(!value.animating());
 }
 
+UMBRIEL_TEST(quantizedSpringTailCutsOverdampedAlphaTail) {
+  umbriel::AnimatedValue dim{1.0};
+  dim.retargetSpring(0.8, 3.0, 1800.0);
+  const uint64_t rawDurationMs = dim.durationMs();
+  CHECK(rawDurationMs > 1000);
+
+  CHECK(dim.tick(1000.0));
+  CHECK(!dim.finishQuantizedSpringTail(255.0));
+  CHECK(dim.animating());
+
+  double settledAt = 0.0;
+  for (int frame = 1; frame <= 120 && dim.animating(); ++frame) {
+    const double now = 1000.0 + static_cast<double>(frame) * (1000.0 / 60.0);
+    CHECK(dim.tick(now));
+    if (dim.finishQuantizedSpringTail(255.0)) {
+      settledAt = now - 1000.0;
+    }
+  }
+  CHECK(!dim.animating());
+  CHECK_EQ(dim.current(), 0.8);
+  CHECK(settledAt > 0.0);
+  CHECK(settledAt < static_cast<double>(rawDurationMs) * 0.75);
+
+  // Half-integer 8-bit target (0.5 * 255 = 127.5) sits on a rounding boundary and must not snap early.
+  umbriel::AnimatedValue halfDim{0.0};
+  halfDim.retargetSpring(0.5, 3.0, 1800.0);
+  CHECK(halfDim.tick(1000.0));
+  for (int frame = 1; frame <= 120 && halfDim.animating(); ++frame) {
+    CHECK(halfDim.tick(1000.0 + static_cast<double>(frame) * (1000.0 / 60.0)));
+    CHECK(!halfDim.finishQuantizedSpringTail(255.0));
+  }
+}
+
+UMBRIEL_TEST(seedStartMsecAdvancesOnFirstTick) {
+  umbriel::AnimatedValue dim{1.0};
+  dim.retargetSpring(0.8, 3.0, 1800.0);
+  dim.seedStartMsec(1000.0);
+
+  // First tick at the next vblank advances immediately instead of stalling at elapsed = 0.
+  CHECK(dim.tick(1016.0));
+  CHECK(dim.current() < 1.0);
+  CHECK(dim.current() > 0.8);
+
+  // Subsequent seedStartMsec after start is a no-op.
+  const double afterFirst = dim.current();
+  dim.seedStartMsec(2000.0);
+  CHECK(dim.tick(1032.0));
+  CHECK(dim.current() < afterFirst);
+}
+
 int main() { return RUN_TESTS(); }

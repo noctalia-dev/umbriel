@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A window whose root surface is transparent while a translucent subsurface draws its content must still receive
-# backdrop blur when ignore_alpha is non-zero (the default 0.5). The transparency mask must include subsurfaces of
+# backdrop blur when ignore_alpha is non-zero (the default 0.4). The transparency mask must include subsurfaces of
 # the root surface, not only the root surface buffer.
 set -euo pipefail
 
