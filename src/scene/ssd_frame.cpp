@@ -268,26 +268,14 @@ namespace umbriel {
     const auto& background = m_focused ? colors.background : colors.backgroundUnfocused;
     premultiplied(color, background, m_alpha);
     wlr_scene_rect_set_color(m_background, color);
-    const float contrast =
-        background[0] * 0.2126F + background[1] * 0.7152F + background[2] * 0.0722F < 0.5F ? 1.0F : 0.0F;
     const auto button = [&](wlr_scene_rect* rect, const std::array<float, 4>& base,
                             const std::array<float, 4>& idleGlyph, const std::array<float, 4>& hoverGlyph,
                             SsdFramePart part, bool enabled, TitleBarButton which) {
-      auto value = base;
       const bool hovered = m_hovered == part;
       const bool pressed = m_pressed == part;
-      const float alpha = !enabled ? 0.35F : (hovered ? 1.0F : 0.85F);
-      if (enabled && hovered) {
-        for (size_t i = 0; i < 3; ++i) {
-          value[i] += (contrast - value[i]) * 0.2F;
-        }
-      }
-      if (enabled && pressed) {
-        for (size_t i = 0; i < 3; ++i) {
-          value[i] *= 0.8F;
-        }
-      }
-      premultiplied(color, value, backgrounds ? m_alpha * alpha : 0.0F);
+      premultiplied(
+          color, titleBarButtonFill(base, background, hovered, pressed, enabled), backgrounds ? m_alpha : 0.0F
+      );
       wlr_scene_rect_set_color(rect, color);
       const auto& glyphColor = enabled && (hovered || pressed) ? hoverGlyph : idleGlyph;
       const bool glyphVisible = style.buttonGlyph == TitleBarButtonGlyph::Always

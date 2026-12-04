@@ -108,7 +108,6 @@ namespace umbriel {
     OverviewToggle,
     OverviewOpen,
     OverviewClose,
-    OverviewSpread,
     CheatsheetToggle,
     CheatsheetOpen,
     CheatsheetClose,
@@ -322,6 +321,10 @@ namespace umbriel {
     bool skipConfirmation = false;
     bool operator==(const QuitArg&) const = default;
   };
+  struct OverviewModeArg {
+    bool spread = false; // the window spread instead of the workspace overview
+    bool operator==(const OverviewModeArg&) const = default;
+  };
   struct SdrWhiteArg {
     // SDR reference white in cd/m², in the same range the config's `sdr_white` accepts.
     double nits = 0.0;
@@ -357,8 +360,9 @@ namespace umbriel {
 
   using KeybindPayload = std::variant<
       std::monostate, SpawnArg, SubmapArg, FractionArg, WorkspaceArg, OutputArg, ScratchpadArg, WindowIdArg,
-      LayoutModeArg, ArrangeLayoutArg, ColumnDisplayArg, TabIndexArg, QuitArg, EffectWindowArg, EffectScreenArg,
-      EffectCursorArg, SdrWhiteArg, WindowMoveToArg, WindowMoveByArg, WindowRegionArg, WorkspaceMoveToOutputArg>;
+      LayoutModeArg, ArrangeLayoutArg, ColumnDisplayArg, TabIndexArg, QuitArg, OverviewModeArg, EffectWindowArg,
+      EffectScreenArg, EffectCursorArg, SdrWhiteArg, WindowMoveToArg, WindowMoveByArg, WindowRegionArg,
+      WorkspaceMoveToOutputArg>;
 
   struct Keybind {
     // What triggers the bind.
@@ -424,6 +428,7 @@ namespace umbriel {
     ColumnDisplay,
     TabIndex,
     SkipConfirmation,
+    OverviewMode,
     WindowEffectSet,
     WindowEffectCycle,
     ScreenEffectSet,
@@ -481,6 +486,8 @@ namespace umbriel {
   std::string_view layoutModeName(LayoutMode mode);
   // `session-quit`'s only word.
   inline constexpr std::string_view kSkipConfirmationWord = "skip-confirmation";
+  // `overview-open` and `overview-toggle`: the window spread, matching the overview event's `mode`.
+  inline constexpr std::string_view kOverviewSpreadWord = "spread";
   // `workspace-set-layout`'s cycle keyword.
   inline constexpr std::string_view kLayoutModeToggleWord = "toggle";
   // `workspace-move-to-output`'s destination word for the output under the pointer.

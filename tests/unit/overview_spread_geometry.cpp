@@ -158,15 +158,10 @@ UMBRIEL_TEST(spatialNavigationCrossesMonitorsAndStopsAtDesktopEdges) {
   CHECK_EQ(umbriel::spreadNeighbor(cells, 1, 0, -1), size_t{0});
 }
 
-UMBRIEL_TEST(sizeLimitAndCaptionReservationAffectFit) {
-  const SpreadBox origin{0, 0, 800, 600};
-  const auto small = spreadFit(origin, {0, 0, 1600, 1200}, 0.5);
-  CHECK_EQ(small.width, 400);
-  CHECK_EQ(small.height, 300);
-  const std::array<SpreadBox, 1> origins{{{0, 0, 2400, 1800}}};
-  const auto withCaption = spreadLayout({0, 0, 1200, 900}, origins);
-  const auto withoutCaption = spreadLayout({0, 0, 1200, 900}, origins, {.caption = false});
-  CHECK(withoutCaption.cells[0].height > withCaption.cells[0].height);
+UMBRIEL_TEST(smallWindowsAreNeverEnlarged) {
+  const auto fit = spreadFit({0, 0, 800, 600}, {0, 0, 1600, 1200});
+  CHECK_EQ(fit.width, 800);
+  CHECK_EQ(fit.height, 600);
 }
 
 UMBRIEL_TEST(insetWallpaperUsesPanelWorkAreaWithoutMovingWindows) {

@@ -2079,23 +2079,23 @@ namespace umbriel {
     }
 
     // Overlays
-    bool actionOverviewToggle(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      server.overview()->toggle();
+    bool spreadMode(const Keybind& bind) {
+      const auto* mode = payloadIf<OverviewModeArg>(bind);
+      return mode != nullptr && mode->spread;
+    }
+
+    bool actionOverviewToggle(Server& server, const Keybind& bind, std::string* /*error*/) {
+      server.overview()->toggle(spreadMode(bind));
       return true;
     }
 
-    bool actionOverviewOpen(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      server.overview()->open();
+    bool actionOverviewOpen(Server& server, const Keybind& bind, std::string* /*error*/) {
+      server.overview()->open(spreadMode(bind));
       return true;
     }
 
     bool actionOverviewClose(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       server.overview()->close();
-      return true;
-    }
-
-    bool actionOverviewSpread(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      server.overview()->toggleSpread();
       return true;
     }
 
@@ -2363,7 +2363,6 @@ namespace umbriel {
         &actionOverviewToggle,
         &actionOverviewOpen,
         &actionOverviewClose,
-        &actionOverviewSpread,
         &actionCheatsheetToggle,
         &actionCheatsheetOpen,
         &actionCheatsheetClose,

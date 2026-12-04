@@ -5,6 +5,9 @@
 #include <limits>
 
 namespace umbriel {
+  namespace {
+    constexpr double kSpreadSpacing = 32.0;
+  } // namespace
 
   SpreadBox
   spreadWallpaperBox(SpreadBox output, SpreadBox usable, std::span<const SpreadBox> windows, double progress) {
@@ -36,13 +39,10 @@ namespace umbriel {
     return window;
   }
 
-  SpreadBox spreadFit(SpreadBox window, SpreadBox cell, double maxScale) {
+  SpreadBox spreadFit(SpreadBox window, SpreadBox cell) {
+    // Previews shrink to fit their cell but never grow past the window's own size.
     const double scale = std::max(
-        0.0,
-        std::min(
-            {std::clamp(maxScale, 0.1, 1.0), cell.width / std::max(1.0, window.width),
-             cell.height / std::max(1.0, window.height)}
-        )
+        0.0, std::min({1.0, cell.width / std::max(1.0, window.width), cell.height / std::max(1.0, window.height)})
     );
     const double width = window.width * scale;
     const double height = window.height * scale;
@@ -58,7 +58,7 @@ namespace umbriel {
     };
   }
 
-  SpreadLayout spreadLayout(SpreadBox usable, std::span<const SpreadBox> origins, SpreadLayoutOptions options) {
+  SpreadLayout spreadLayout(SpreadBox usable, std::span<const SpreadBox> origins) {
     SpreadLayout layout;
     const size_t count = origins.size();
     if (count == 0 || usable.width <= 0 || usable.height <= 0) {
@@ -69,8 +69,7 @@ namespace umbriel {
     usable.width *= 0.88;
     usable.height *= 0.82;
     const double density = std::min(1.0, std::sqrt(usable.width * usable.height / (count * 240.0 * 180.0)));
-    const double gap = std::clamp(options.spacing, 0.0, 128.0) * density;
-    const double caption = options.caption ? 40 * density : 0.0;
+    const double gap = kSpreadSpacing * density;
     double bestArea = -1;
     double cellWidth = 0;
     double cellHeight = 0;
@@ -80,7 +79,7 @@ namespace umbriel {
       const double height = (usable.height - gap * (candidateRows - 1)) / candidateRows;
       double area = 0;
       for (const SpreadBox& origin : origins) {
-        const SpreadBox fit = spreadFit(origin, {0, 0, width, height - caption}, options.maxScale);
+        const SpreadBox fit = spreadFit(origin, {0, 0, width, height});
         area += fit.width * fit.height;
       }
       if (area > bestArea) {
@@ -100,7 +99,7 @@ namespace umbriel {
               + (slot % layout.columns) * (cellWidth + gap),
           usable.y + row * (cellHeight + gap),
           cellWidth,
-          std::max(1.0, cellHeight - caption),
+          cellHeight,
       });
     }
     // Minimize total Euclidean travel. Uncrossing two intersecting center paths shortens their total length, so
@@ -170,7 +169,7 @@ namespace umbriel {
 
   SpreadLayout spreadLayoutOnOutputs(
       std::span<const SpreadBox> outputs, std::span<const SpreadBox> origins, std::span<const size_t> owners,
-      size_t invoking, bool gather, SpreadLayoutOptions options
+      size_t invoking, bool gather
   ) {
     SpreadLayout result;
     if (owners.size() != origins.size() || (gather && invoking >= outputs.size())) {
@@ -189,7 +188,7 @@ namespace umbriel {
           indices.push_back(window);
         }
       }
-      const auto layout = spreadLayout(outputs[output], group, options);
+      const auto layout = spreadLayout(outputs[output], group);
       for (size_t i = 0; i < layout.cells.size(); ++i) {
         result.cells[indices[i]] = layout.cells[i];
       }

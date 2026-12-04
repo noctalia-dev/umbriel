@@ -161,7 +161,7 @@ UMBRIEL_TEST(msgJsonFlagsComeBeforeTheAction) {
   CHECK(contains(complete({"msg", "-"}), "-j"));
   CHECK(contains(complete({"msg", "--json", "workspace-sw"}), "workspace-switch"));
   CHECK(!contains(complete({"msg", "--json", "workspace-sw"}), "window-close"));
-  CHECK_EQ(complete({"msg", "-j", "overview-toggle", ""}), (std::vector<std::string>{}));
+  CHECK_EQ(complete({"msg", "-j", "overview-close", ""}), (std::vector<std::string>{}));
 }
 
 UMBRIEL_TEST(argumentVocabularyParsesThroughTheGrammar) {
@@ -448,8 +448,8 @@ UMBRIEL_TEST(spawnTakesAnyCommandWordAsTheCommandName) {
 }
 
 UMBRIEL_TEST(argumentsStopWhenTheActionTakesNone) {
-  CHECK(complete({"msg", "overview-toggle", ""}).empty());
-  CHECK(complete({"msg", "overview-toggle", "x"}).empty());
+  CHECK(complete({"msg", "overview-close", ""}).empty());
+  CHECK(complete({"msg", "overview-close", "x"}).empty());
 }
 
 UMBRIEL_TEST(subscribeCompletesEventsAndKeepsTheList) {
@@ -548,7 +548,7 @@ UMBRIEL_TEST(valuesLoadOnlyWhenAPositionReadsThem) {
   // A position whose words are compiled in asks for nothing, which is what keeps a session out of the static path.
   CHECK(!complete({"msg", "window-set-region", ""}, values).empty());
   CHECK(reads.empty());
-  CHECK(complete({"msg", "overview-toggle", ""}, values).empty());
+  CHECK(complete({"msg", "overview-close", ""}, values).empty());
   CHECK(reads.empty());
 
   CompletionOutcome outcome = CompletionOutcome::Candidates;

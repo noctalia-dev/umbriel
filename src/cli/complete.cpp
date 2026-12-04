@@ -267,6 +267,7 @@ namespace umbriel {
       case ActionArgKind::ColumnDisplay:
       case ActionArgKind::TabIndex:
       case ActionArgKind::SkipConfirmation:
+      case ActionArgKind::OverviewMode:
       case ActionArgKind::WindowEffectSet:
       case ActionArgKind::WindowEffectCycle:
       case ActionArgKind::ScreenEffectSet:
@@ -430,6 +431,11 @@ namespace umbriel {
       case ActionArgKind::SkipConfirmation:
         if (index == 0) {
           emit(kSkipConfirmationWord, "quit without the on-screen confirmation");
+        }
+        return CompletionOutcome::Candidates;
+      case ActionArgKind::OverviewMode:
+        if (index == 0) {
+          emit(kOverviewSpreadWord, "the window spread");
         }
         return CompletionOutcome::Candidates;
       case ActionArgKind::LayoutMode: {

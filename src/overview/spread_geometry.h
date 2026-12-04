@@ -22,23 +22,17 @@ namespace umbriel {
     size_t columns = 0;
   };
 
-  struct SpreadLayoutOptions {
-    double spacing = 32;
-    double maxScale = 1;
-    bool caption = true;
-  };
-
   SpreadBox spreadWallpaperBox(SpreadBox output, SpreadBox usable, std::span<const SpreadBox> windows, double progress);
 
   SpreadBox spreadOrigin(SpreadBox window, SpreadBox output, double workspaceDelta, bool horizontal);
-  SpreadBox spreadFit(SpreadBox window, SpreadBox cell, double maxScale = 1.0);
+  SpreadBox spreadFit(SpreadBox window, SpreadBox cell);
   SpreadBox spreadInterpolate(SpreadBox origin, SpreadBox target, double progress);
-  SpreadLayout spreadLayout(SpreadBox usable, std::span<const SpreadBox> origins, SpreadLayoutOptions options = {});
+  SpreadLayout spreadLayout(SpreadBox usable, std::span<const SpreadBox> origins);
 
   // Distribute windows to their owner output, or gather them onto the invoking output.
   SpreadLayout spreadLayoutOnOutputs(
       std::span<const SpreadBox> outputs, std::span<const SpreadBox> origins, std::span<const size_t> owners,
-      size_t invoking, bool gather, SpreadLayoutOptions options = {}
+      size_t invoking, bool gather
   );
   size_t spreadNeighbor(std::span<const SpreadBox> cells, size_t current, int dx, int dy);
 
