@@ -14,6 +14,7 @@ default_extent_fraction = 0.5
 center_underfull_strip = true
 center_focused = "never"
 center_on_overview_select = false
+scroll_step = 60
 ```
 
 | Key                         | Default   | Description                                                                                                                                                   |
@@ -22,6 +23,7 @@ center_on_overview_select = false
 | `center_underfull_strip`    | `true`    | Center a strip narrower than the viewport.                                                                                                                    |
 | `center_focused`            | `"never"` | Use `"never"`, `"always"`, or `"on_overflow"` to control focus centering.                                                                                     |
 | `center_on_overview_select` | `false`   | Center the column picked in the overview on close, like `column-center`, whatever `center_focused` says.                                                      |
+| `scroll_step`               | `60`      | Logical pixels the strip moves per `layout-scroll-*` action, 1 to 1000. Global only. Scrolling inside applications is unaffected.                             |
 
 ## Horizontal and vertical scrolling
 

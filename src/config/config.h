@@ -1090,6 +1090,8 @@ namespace umbriel {
         CenterFocusedColumn centerFocused = CenterFocusedColumn::Never;
         // Center the column picked in the overview on close, like column-center, whatever centerFocused says.
         bool centerOnOverviewSelect = false;
+        // Logical pixels per layout-scroll action.
+        int scrollStep = 60;
         bool operator==(const Scrolling&) const = default;
       } scrolling;
       struct Dwindle {
@@ -1256,7 +1258,6 @@ namespace umbriel {
         // One press latches scrolling on, the next releases it, instead of requiring a hold.
         std::optional<bool> scrollButtonLock;
         double sensitivity = 0.0;
-        int scrollWheelStep = 60;
         // Wheel scroll multiplier for applications, same shape as the touchpad's; scales both the delta and the
         // value120 notches, since most clients size a wheel step from the notches alone.
         std::optional<Touchpad::ScrollFactor> scrollFactor;

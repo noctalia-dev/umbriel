@@ -911,7 +911,7 @@ namespace umbriel {
       if (scrolling == nullptr || workspace->group()->output() == nullptr) {
         return;
       }
-      const auto step = static_cast<double>(config().input.mouse.scrollWheelStep * multiplier);
+      const auto step = static_cast<double>(config().layout.scrolling.scrollStep * multiplier);
       const int viewportPrimary = workspace->scrollViewportExtent();
       const auto maxScroll = static_cast<double>(scrolling->maxScroll(viewportPrimary));
       const double oldScroll = scrolling->scroll();

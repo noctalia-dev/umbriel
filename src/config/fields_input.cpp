@@ -315,7 +315,6 @@ namespace umbriel {
           boolean("natural_scroll", &In::Mouse::naturalScroll),
           boolean("left_handed", &In::Mouse::leftHanded),
           real("sensitivity", -1.0, 1.0, &In::Mouse::sensitivity),
-          integer("scroll_wheel_step", 1, 1000, &In::Mouse::scrollWheelStep),
           scrollFactorField(&In::Mouse::scrollFactor),
           boolean("scroll_button_lock", &In::Mouse::scrollButtonLock),
           accelProfileField(&In::Mouse::accelProfile),

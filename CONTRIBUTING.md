@@ -195,7 +195,7 @@ Use `[[nodiscard]]` only where ignoring the result is likely a bug: a call with 
 
 |                                     | Convention | Example                                           |
 | ----------------------------------- | ---------- | ------------------------------------------------- |
-| TOML keys                           | snake_case | `scroll_wheel_step`, `click_method`               |
+| TOML keys                           | snake_case | `scroll_step`, `click_method`                     |
 | Enumerated values Umbriel defines   | snake_case | `top_left`, `button_areas`, `on`                  |
 | Action and IPC identifiers          | kebab-case | `window-close`, `layout-scroll-left`              |
 | Identifiers owned by another system | verbatim   | `variant = "altgr-intl"`, output `DP-1`, `app_id` |
