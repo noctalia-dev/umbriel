@@ -39,7 +39,10 @@ namespace umbriel {
     template <wlr_direction D> bool actionColumnMoveToOutput(Server& server, const Keybind& bind, std::string* error);
     void finishWorkspaceTransfer(Server& server, View& focused);
 
-    std::optional<std::string_view> scratchpadName(Server& server, const Keybind& bind, std::string* error) {
+    // The scratchpad an action names, resolved from the seat when it names none. `output` is the invoking output,
+    // where at most one pad can be visible.
+    std::optional<std::string_view>
+    scratchpadName(Server& server, const Keybind& bind, Output* output, std::string* error) {
       const auto* arg = payloadIf<ScratchpadArg>(bind);
       ScratchpadManager* manager = server.scratchpadManager();
       if (arg == nullptr || manager == nullptr) {
@@ -49,16 +52,20 @@ namespace umbriel {
         return std::nullopt;
       }
 
-      const std::string_view name = arg->name.empty() ? std::string_view("default") : std::string_view(arg->name);
-      if (arg->name.empty() && !config().scratchpads.empty()) {
+      if (!arg->name.empty()) {
+        if (!manager->hasScratchpad(arg->name)) {
+          if (error != nullptr) {
+            *error = "unknown scratchpad: " + std::string(arg->name);
+          }
+          return std::nullopt;
+        }
+        return std::string_view(arg->name);
+      }
+
+      const std::string_view name = manager->resolveName(output, seatFocusedWindow(server));
+      if (name.empty()) {
         if (error != nullptr) {
           *error = "scratchpad name required";
-        }
-        return std::nullopt;
-      }
-      if (!manager->hasScratchpad(name)) {
-        if (error != nullptr) {
-          *error = "unknown scratchpad: " + std::string(name);
         }
         return std::nullopt;
       }
@@ -2116,8 +2123,8 @@ namespace umbriel {
 
     // Scratchpad
     bool actionMoveToScratchpad(Server& server, const Keybind& bind, std::string* error) {
-      const auto name = scratchpadName(server, bind, error);
       Output* output = server.outputFromWlr(server.preferredOutput());
+      const auto name = scratchpadName(server, bind, output, error);
       if (!name || output == nullptr) {
         return false;
       }
@@ -2127,8 +2134,8 @@ namespace umbriel {
     }
 
     bool actionScratchpadToggle(Server& server, const Keybind& bind, std::string* error) {
-      const auto name = scratchpadName(server, bind, error);
       Output* output = server.outputFromWlr(server.preferredOutput());
+      const auto name = scratchpadName(server, bind, output, error);
       if (!name || output == nullptr) {
         return false;
       }
@@ -2138,8 +2145,8 @@ namespace umbriel {
 
     template <int Direction>
     bool actionScratchpadWindowShowStep(Server& server, const Keybind& bind, std::string* error) {
-      const auto name = scratchpadName(server, bind, error);
       Output* output = server.outputFromWlr(server.preferredOutput());
+      const auto name = scratchpadName(server, bind, output, error);
       if (!name || output == nullptr) {
         return false;
       }
@@ -2148,8 +2155,8 @@ namespace umbriel {
     }
 
     template <int Direction> bool actionScratchpadWindowCycle(Server& server, const Keybind& bind, std::string* error) {
-      const auto name = scratchpadName(server, bind, error);
       Output* output = server.outputFromWlr(server.preferredOutput());
+      const auto name = scratchpadName(server, bind, output, error);
       if (!name || output == nullptr) {
         return false;
       }
@@ -2158,7 +2165,8 @@ namespace umbriel {
     }
 
     bool actionRestoreFromScratchpad(Server& server, const Keybind& bind, std::string* error) {
-      const auto name = scratchpadName(server, bind, error);
+      Output* output = server.outputFromWlr(server.preferredOutput());
+      const auto name = scratchpadName(server, bind, output, error);
       if (!name) {
         return false;
       }
@@ -2168,8 +2176,8 @@ namespace umbriel {
 
     // Restores the focused window if it is the scratchpad's focused entry, otherwise moves it into the scratchpad.
     bool actionToggleScratchpad(Server& server, const Keybind& bind, std::string* error) {
-      const auto name = scratchpadName(server, bind, error);
       Output* output = server.outputFromWlr(server.preferredOutput());
+      const auto name = scratchpadName(server, bind, output, error);
       if (!name || output == nullptr) {
         return false;
       }
@@ -2185,7 +2193,8 @@ namespace umbriel {
     }
 
     bool actionScratchpadFocusNext(Server& server, const Keybind& bind, std::string* error) {
-      const auto name = scratchpadName(server, bind, error);
+      Output* output = server.outputFromWlr(server.preferredOutput());
+      const auto name = scratchpadName(server, bind, output, error);
       if (!name) {
         return false;
       }

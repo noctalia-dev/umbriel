@@ -247,7 +247,7 @@ With no `[[scratchpad]]` entries, Umbriel provides one implicit scratchpad named
 "Mod+Space" = "scratchpad-toggle"
 ```
 
-To configure several scratchpads, give each one a unique name and include that name in its actions:
+To configure several scratchpads, give each one a unique name and name the pad each action should use:
 
 ```toml
 [[scratchpad]]

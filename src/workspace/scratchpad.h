@@ -67,6 +67,9 @@ namespace umbriel {
     [[nodiscard]] bool assignFromParent(View* view, const View* parent, const AutomaticAdmission& options);
     // Launch context survives an empty pad. Explicit workspace focus relinquishes it on that output.
     std::string_view activeOn(const Output* output) const;
+    // The scratchpad a nameless action means: the pad owning `focus`, else the one visible on `output`, else the only
+    // pad that exists. Empty when none of those identifies one, which is when a name is required.
+    std::string_view resolveName(const Output* output, const View* focus) const;
     void deactivateOn(const Output* output);
     // Whether the scratchpad shown on `output` is modal: it owns the output's input, so windows behind it get neither
     // pointer nor focus, and it draws the backdrop.
@@ -175,6 +178,10 @@ namespace umbriel {
     // The scratchpad `view` belongs to, resolving an attached dialog through its placement root.
     const Scratchpad* scratchpadFor(const View* view) const;
     bool hasEntries(std::string_view name) const;
+    // The scratchpad visible on `output`, whether or not it holds the keyboard. Only one can be, so this is a name.
+    std::string_view visibleOn(const Output* output) const;
+    // The only scratchpad that exists, empty when there is more than one.
+    std::string_view soleScratchpad() const;
     // Whether `view`, a member of `scratchpad`, is on screen.
     static bool presents(const Scratchpad& scratchpad, const View* view);
     // Whether `view` is a dialog of another member of scratchpad `name`, shown along with that member.

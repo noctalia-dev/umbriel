@@ -1137,6 +1137,41 @@ namespace umbriel {
     return {};
   }
 
+  std::string_view ScratchpadManager::visibleOn(const Output* output) const {
+    if (output == nullptr) {
+      return {};
+    }
+    for (const auto& [name, scratchpad] : m_scratchpads) {
+      if (scratchpad.visible && scratchpad.output == output) {
+        return name;
+      }
+    }
+    return {};
+  }
+
+  std::string_view ScratchpadManager::soleScratchpad() const {
+    if (m_scratchpads.size() != 1) {
+      return {};
+    }
+    return m_scratchpads.begin()->first;
+  }
+
+  std::string_view ScratchpadManager::resolveName(const Output* output, const View* focus) const {
+    // The pad the keyboard is in comes first: a nameless action on a scratchpad window means that window's pad.
+    if (const std::string_view owner = nameFor(focus); !owner.empty()) {
+      const auto pad = m_scratchpads.find(owner);
+      if (pad != m_scratchpads.end()) {
+        // The map key outlives the entry, whose string the vector may move.
+        return pad->first;
+      }
+    }
+    // Only one pad shows on an output, so the one there is unambiguous even when several are configured.
+    if (const std::string_view shown = visibleOn(output); !shown.empty()) {
+      return shown;
+    }
+    return soleScratchpad();
+  }
+
   void ScratchpadManager::deactivateOn(const Output* output) {
     for (auto& [name, scratchpad] : m_scratchpads) {
       if (scratchpad.output == output) {

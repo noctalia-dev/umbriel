@@ -552,7 +552,7 @@ UMBRIEL_TEST(implicitScratchpadActionsAcceptOnlyTheDefaultTarget) {
   CHECK(containsDiagnostic(store, "ignoring keybind 'Mod+3' (unknown scratchpad 'other')"));
 }
 
-UMBRIEL_TEST(namedScratchpadActionsRequireAConfiguredName) {
+UMBRIEL_TEST(namedScratchpadActionsAcceptAnEmptySelector) {
   const TempConfig file;
   file.write(R"(
 [[scratchpad]]
@@ -580,11 +580,11 @@ name = "term"
 
   CHECK(result.success);
   CHECK_EQ(store.config().scratchpads.size(), size_t{1});
-  CHECK_EQ(countTarget(""), size_t{0});
+  // A nameless action resolves to the scratchpad the seat is on, so it loads without a name.
+  CHECK_EQ(countTarget(""), size_t{1});
   CHECK_EQ(countTarget("term"), size_t{1});
   CHECK_EQ(countTarget("missing"), size_t{0});
   CHECK_EQ(countTarget("default"), size_t{0});
-  CHECK(containsDiagnostic(store, "ignoring keybind 'Mod+1' (scratchpad name required)"));
   CHECK(containsDiagnostic(store, "ignoring keybind 'Mod+3' (unknown scratchpad 'missing')"));
   CHECK(containsDiagnostic(store, "ignoring keybind 'Mod+4' (unknown scratchpad 'default')"));
 }
@@ -1249,7 +1249,7 @@ action = "scratchpad-focus-next missing"
   CHECK(containsDiagnostic(store, "ignoring hot_corners.bottom_left.action (unknown scratchpad 'missing')"));
 }
 
-UMBRIEL_TEST(namedScratchpadHotCornersRequireAConfiguredName) {
+UMBRIEL_TEST(namedScratchpadHotCornersAcceptAnEmptySelector) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
   store.setRootPath(file.path(), true);
@@ -1273,13 +1273,15 @@ action = "window-restore-from-scratchpad missing"
   CHECK(store.reload().success);
 
   const auto& corners = store.config().hotCorners.corners;
-  CHECK(!corners[0].action.has_value());
+  CHECK(corners[0].action.has_value());
   CHECK(corners[1].action.has_value());
   CHECK(!corners[2].action.has_value());
+  const auto* bare = corners[0].action ? umbriel::payloadIf<umbriel::ScratchpadArg>(*corners[0].action) : nullptr;
   const auto* configured = corners[1].action ? umbriel::payloadIf<umbriel::ScratchpadArg>(*corners[1].action) : nullptr;
+  CHECK(bare != nullptr);
+  CHECK(bare != nullptr && bare->name.empty());
   CHECK(configured != nullptr);
   CHECK(configured != nullptr && configured->name == "term");
-  CHECK(containsDiagnostic(store, "ignoring hot_corners.top_left.action (scratchpad name required)"));
   CHECK(containsDiagnostic(store, "ignoring hot_corners.bottom_left.action (unknown scratchpad 'missing')"));
 }
 

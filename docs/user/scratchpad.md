@@ -60,6 +60,8 @@ Both styles work on the same scratchpad, so each binding can pick the one it wan
 - If the scratchpad is shown but another window has focus, such as a pinned window or one on another output, it focuses the scratchpad, moving it to this output if needed.
 - Otherwise it shows the window after the one you used last, or before it with `scratchpad-window-cycle-previous`. If the scratchpad was dismissed some other way, such as by focusing a window behind it, it shows the same window again.
 
+With several pads configured, a nameless press picks the pad holding focus, the pad visible on this output, or the only pad configured.
+
 With windows A, B and C, repeated presses show A, hide, show B, hide, show C, hide, and start again at A. The order is the same as `scratchpad-window-show-next`, so both can be bound together.
 
 ## Named scratchpads
@@ -80,7 +82,9 @@ name = "music"
 "Mod+M" = "scratchpad-toggle music"
 ```
 
-Defining any named scratchpad removes the implicit `default`. Every scratchpad action must then include a configured name. Names must be unique and `default` is reserved.
+Defining any named scratchpad removes the implicit `default`. Names must be unique and `default` is reserved.
+
+A scratchpad action that names no scratchpad uses the pad holding the focused window, the pad visible on the output the action is invoked on, or the only pad configured, in that order. With several pads configured and none of those, the action reports that a name is required.
 
 Removing a scratchpad on reload restores its windows to their saved destinations.
 
@@ -175,7 +179,7 @@ Only losing the last window hides the pad. An empty pad you open explicitly stay
 | `scratchpad-window-cycle [<scratchpad>]`          | Show only the next member, or hide the scratchpad when it has focus.                                                                       |
 | `scratchpad-window-cycle-previous [<scratchpad>]` | Show only the previous member, or hide the scratchpad when it has focus.                                                                   |
 
-The argument is optional only for the implicit `default` scratchpad. Restore and focus-next require the scratchpad to be visible.
+The argument is optional: a nameless action uses the pad holding the focused window, the pad visible on the invoking output, or the only pad configured. Restore and focus-next require the scratchpad to be visible.
 
 `window-focus <window-id>` summons a matching hidden scratchpad window before focusing it. `window-focus-warp <window-id>` also moves the cursor to it.
 
@@ -260,5 +264,6 @@ Window state, size, and [layout](#layout) actions work on a focused scratchpad w
 - If an empty pad is hard to distinguish, check its backdrop dim and blur settings.
 - If restore or focus-next does nothing, show the scratchpad first.
 - If a named action does nothing, check its suffix against configured names.
+- If a nameless action reports that a name is required, several pads are configured with none visible and no pad window focused.
 - If it appears on the wrong monitor, move the pointer before showing it.
 - Restore a window before minimizing it.
