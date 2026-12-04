@@ -331,6 +331,8 @@ namespace umbriel {
       // touchpad releases all animate this one value; a gesture in flight snaps it to follow the fingers.
       AnimatedValue rowScroll;
       size_t activeWorkspaceIndex = 0;
+      // Close snapshots fading in `tree`, moved out before the tree goes so the server can reap them.
+      std::vector<CloseSnapshotId> closeSnapshots;
     };
 
     // Workspace preview placement for one output at the current progress. Previews
@@ -387,10 +389,12 @@ namespace umbriel {
     void buildState();
     void populateCards(OutputState& state);
     Card* createCard(OutputState& state, View* view, size_t workspaceIndex);
-    void snapshotCardForClose(Card& card);
-    void destroyCard(Card* card);
     // Restacks a card appended to `state.cards` into its layer: above tiled cards, below floating and fullscreen ones.
     void stackCard(OutputState& state, Card& card);
+    void snapshotCardForClose(Card& card);
+    // Destroys an output state's tree, first moving its fading close snapshots to the overview root.
+    void destroyStateTree(OutputState& state);
+    void destroyCard(Card* card);
     void layoutCardShadow(Card& card, double zoom, float alpha) const;
     static void destroyCardShadow(Card& card);
     // Lay the card's chrome copy over `world`, the view's presented box, at `zoom`, or drop it with the view's chrome.

@@ -214,6 +214,7 @@ namespace umbriel {
     // layer under all of them, so a tile never shadows the tile beside it; every other window keeps its own.
     m_tileShadowLayer = wlr_scene_tree_create(m_tree);
     m_tiledLayer = wlr_scene_tree_create(m_tree);
+    m_tiledSnapshotLayer = wlr_scene_tree_create(m_tree);
     m_floatingLayer = wlr_scene_tree_create(m_tree);
     m_fullscreenTree = wlr_scene_tree_create(m_group->output()->fullscreenRoot());
   }
@@ -249,6 +250,7 @@ namespace umbriel {
       m_tree = nullptr;
       m_tileShadowLayer = nullptr;
       m_tiledLayer = nullptr;
+      m_tiledSnapshotLayer = nullptr;
       m_floatingLayer = nullptr;
     }
     if (m_fullscreenTree != nullptr) {
@@ -1712,7 +1714,7 @@ namespace umbriel {
       // Snapshot the view as it currently appears before presentTiledBox() updates presentation for the wait.
       if (wait && resized && !std::ranges::contains(m_motion.frozen, entry.view)) {
         if (const CloseSnapshotId id = entry.view->captureHeldSnapshot(); id != kInvalidCloseSnapshot) {
-          trackCloseSnapshot(id, entry.view->presentedBox());
+          trackCloseSnapshot(id, entry.view->presentedBox(), entry.view->sceneTree()->node.parent == m_tiledLayer);
           m_heldCloseSnapshots.push_back(id);
           m_motion.frozen.push_back(entry.view);
           // Hide the live view underneath the held snapshot so semi-transparent windows never double-composite.
@@ -1911,9 +1913,14 @@ namespace umbriel {
     }
   }
 
-  void Workspace::trackCloseSnapshot(CloseSnapshotId id, const wlr_box& outputBox) {
+  void Workspace::trackCloseSnapshot(CloseSnapshotId id, const wlr_box& outputBox, bool tiled) {
     const wlr_box canvas{outputBox.x - m_slideOffsetX, outputBox.y - m_slideOffsetY, outputBox.width, outputBox.height};
-    m_trackedCloseSnapshots.push_back({.id = id, .canvas = canvas});
+    // A pad snapshot already lives in the pad's tree (View::captureSnapshot).
+    const bool inTree = tiled && !m_scratchpad && m_tiledSnapshotLayer != nullptr && m_group != nullptr;
+    if (inTree) {
+      m_group->server()->reparentCloseSnapshot(id, m_tiledSnapshotLayer);
+    }
+    m_trackedCloseSnapshots.push_back({.id = id, .canvas = canvas, .inTree = inTree});
     syncCloseSnapshots();
   }
 
@@ -1935,9 +1942,9 @@ namespace umbriel {
       visible = fade > 0.001F;
     }
     for (const TrackedCloseSnapshot& snapshot : m_trackedCloseSnapshots) {
-      server->presentCloseSnapshot(
-          snapshot.id, snapshot.canvas.x + m_slideOffsetX, snapshot.canvas.y + m_slideOffsetY, visible
-      );
+      const int slideX = snapshot.inTree ? 0 : m_slideOffsetX;
+      const int slideY = snapshot.inTree ? 0 : m_slideOffsetY;
+      server->presentCloseSnapshot(snapshot.id, snapshot.canvas.x + slideX, snapshot.canvas.y + slideY, visible);
       if (m_scratchpad) {
         server->setCloseSnapshotFade(snapshot.id, fade);
       }
@@ -1947,11 +1954,13 @@ namespace umbriel {
   void Workspace::discardCloseSnapshots() {
     if (m_group != nullptr) {
       Server* server = m_group->server();
-      if (m_scratchpad) {
-        // The snapshot lives in this pad's tree; move it out before the tree is destroyed so the server can still
-        // reap it without destroying its node twice.
-        for (const TrackedCloseSnapshot& snapshot : m_trackedCloseSnapshots) {
+      // A snapshot in this workspace's tree moves out before the tree is destroyed, so the server can still reap it
+      // without destroying its node twice.
+      for (const TrackedCloseSnapshot& snapshot : m_trackedCloseSnapshots) {
+        if (m_scratchpad) {
           server->reparentCloseSnapshot(snapshot.id, server->scratchpadTree());
+        } else if (snapshot.inTree) {
+          server->reparentCloseSnapshot(snapshot.id, m_group->output()->viewRoot());
         }
       }
       for (const TrackedCloseSnapshot& snapshot : m_trackedCloseSnapshots) {

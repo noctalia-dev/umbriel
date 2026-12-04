@@ -1535,10 +1535,12 @@ namespace umbriel {
       return;
     }
 
-    wlr_scene_tree* snapshot = wlr_scene_tree_create(m_tree);
+    // Takes the card's place in the stack, so a closing tile fades under the floating cards as the live one sat.
+    wlr_scene_tree* snapshot = wlr_scene_tree_create(card.tree->node.parent);
     if (snapshot == nullptr) {
       return;
     }
+    wlr_scene_node_place_above(&snapshot->node, &card.tree->node);
     if (!umbrielfx_scene_node_share_capture_policy(&snapshot->node, &card.tree->node)) {
       wlr_scene_node_destroy(&snapshot->node);
       return;
@@ -1623,8 +1625,28 @@ namespace umbriel {
     // The frozen card owns its captured geometry and windows_out lifecycle. Retain an interrupted windows_in effect,
     // but do not carry the live card's windows_move effect into the close snapshot.
     wlr_scene_node_set_animation(&snapshot->node, static_cast<unsigned>(AnimationEvent::WindowsMove), nullptr, nullptr);
-    (void)m_server->animateCloseSnapshot(card.owner->output, snapshot, snapshot, std::move(borders), {});
+    if (const CloseSnapshotId id =
+            m_server->animateCloseSnapshot(card.owner->output, snapshot, snapshot, std::move(borders), {});
+        id != kInvalidCloseSnapshot && snapshot->node.parent == card.owner->tree) {
+      std::erase_if(card.owner->closeSnapshots, [this](CloseSnapshotId held) {
+        return !m_server->closeSnapshotAlive(held);
+      });
+      card.owner->closeSnapshots.push_back(id);
+    }
     wlr_output_schedule_frame(card.owner->output->wlr());
+  }
+
+  void Overview::destroyStateTree(OutputState& state) {
+    if (state.tree == nullptr) {
+      return;
+    }
+    // A snapshot the server already reaped is skipped by id.
+    for (const CloseSnapshotId id : state.closeSnapshots) {
+      m_server->reparentCloseSnapshot(id, m_tree);
+    }
+    state.closeSnapshots.clear();
+    wlr_scene_node_destroy(&state.tree->node);
+    state.tree = nullptr;
   }
 
   void Overview::destroyCard(Card* card) {
@@ -2419,10 +2441,7 @@ namespace umbriel {
         wlr_scene_node_destroy(&state->backgroundBlur->node);
         state->backgroundBlur = nullptr;
       }
-      if (state->tree != nullptr) {
-        wlr_scene_node_destroy(&state->tree->node);
-        state->tree = nullptr;
-      }
+      destroyStateTree(*state);
       state->output->markBlurBackgroundDirty();
       wlr_output_schedule_frame(state->output->wlr());
     }
@@ -2912,9 +2931,7 @@ namespace umbriel {
       destroyCard(card.get());
     }
     (*it)->cards.clear();
-    if ((*it)->tree != nullptr) {
-      wlr_scene_node_destroy(&(*it)->tree->node);
-    }
+    destroyStateTree(**it);
     m_outputs.erase(it);
     if (m_outputs.empty()) {
       forceClose();

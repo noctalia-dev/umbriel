@@ -298,7 +298,9 @@ namespace umbriel {
     // Own every view close snapshot so it follows workspace visibility and translation: the workspace translates the
     // snapshot with its slides and hides it while the workspace is not showing. A scratchpad workspace is always
     // active, so its snapshots instead follow the pad's own visibility fade.
-    void trackCloseSnapshot(CloseSnapshotId id, const wlr_box& outputBox);
+    // `tiled`: the snapshot is of a window in this workspace's tiled layer, so it fades in place under the floating
+    // layer instead of over every window.
+    void trackCloseSnapshot(CloseSnapshotId id, const wlr_box& outputBox, bool tiled);
     // Drop `view` from the running motion without touching its presentation; the caller now owns its box.
     void releaseLayoutMotion(View* view);
     // The running motion's progress, for the windows_move shader; null when no motion runs.
@@ -410,6 +412,8 @@ namespace umbriel {
     wlr_scene_tree* m_tree = nullptr;
     wlr_scene_tree* m_tileShadowLayer = nullptr;
     wlr_scene_tree* m_tiledLayer = nullptr;
+    // Close and held snapshots of tiles, above the live tiles and below the floating layer.
+    wlr_scene_tree* m_tiledSnapshotLayer = nullptr;
     wlr_scene_tree* m_floatingLayer = nullptr;
     wlr_scene_tree* m_fullscreenTree = nullptr;
     struct LayoutMotion {
@@ -448,6 +452,7 @@ namespace umbriel {
     struct TrackedCloseSnapshot {
       CloseSnapshotId id = kInvalidCloseSnapshot;
       wlr_box canvas{};
+      bool inTree = false; // under m_tree, so it already follows the workspace slide
     };
     std::vector<TrackedCloseSnapshot> m_trackedCloseSnapshots;
     TabPresenter m_tabs{*this};
