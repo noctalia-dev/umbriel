@@ -312,13 +312,13 @@ Column and extent actions adapt to the active layout:
 | ----------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | --------------------------------------- |
 | Column movement   | Reorders columns                                                                                        | Same as window left/right                                       | Exchanges master and stack contents     |
 | Window left/right | Expels the window or stacks it into the neighboring column; moves it along its lane in a vertical strip | Moves the window into the neighboring tile                      | Moves between master and stack          |
-| Consume and expel | Joins or splits columns                                                                                 | Swaps directional neighbors                                     | Moves between master and stack          |
+| Consume and expel | Joins or splits columns                                                                                 | Swaps untabbed neighbors; a tabbed tile absorbs or releases one | Moves between master and stack          |
 | Primary extent    | Changes column width                                                                                    | Adjusts horizontal splits                                       | Changes master fraction                 |
 | Secondary extent  | Changes a row                                                                                           | Adjusts vertical splits                                         | Changes a row                           |
 | Layout scrolling  | Pans the strip                                                                                          | No effect                                                       | No effect                               |
 | Master count      | No effect                                                                                               | No effect                                                       | Moves a window between master and stack |
 | Toggle split      | Refused                                                                                                 | Flips the focused tile's split between side by side and stacked | Refused                                 |
-| Tabs              | Tabs the focused column                                                                                 | Refused                                                         | Tabs the focused master or stack area   |
+| Tabs              | Tabs the focused column                                                                                 | Tabs the focused tile                                           | Tabs the focused master or stack area   |
 
 See [Layout](layout.md) for geometry, directions, and resizing behavior.
 

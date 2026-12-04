@@ -119,19 +119,18 @@ UMBRIEL_TEST(swapOperationsRefreshTheColumnMapping) {
   CHECK_EQ(fixture.layout.columnOf(stub(1)), first);
 }
 
-UMBRIEL_TEST(horizontalConsumeSwapsWithTheVisualNeighbor) {
+UMBRIEL_TEST(horizontalConsumePullsTheVisualNeighborIntoAGroup) {
   Fixture fixture;
   fixture.addLeaves(3);
   fixture.layout.arrange(kUsable);
 
-  const wlr_box leftSlot = fixture.layout.targetBox(stub(0));
-  const wlr_box bottomRightSlot = fixture.layout.targetBox(stub(2));
-  CHECK(leftSlot.x < bottomRightSlot.x);
+  CHECK(fixture.layout.targetBox(stub(0)).x < fixture.layout.targetBox(stub(2)).x);
   CHECK(fixture.layout.consume(stub(2), -1));
-  CHECK_EQ(fixture.layout.targetBox(stub(2)).x, leftSlot.x);
-  CHECK_EQ(fixture.layout.targetBox(stub(2)).y, leftSlot.y);
-  CHECK_EQ(fixture.layout.targetBox(stub(0)).x, bottomRightSlot.x);
-  CHECK_EQ(fixture.layout.targetBox(stub(0)).y, bottomRightSlot.y);
+  CHECK_EQ(fixture.layout.columnOf(stub(0)), fixture.layout.columnOf(stub(2)));
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).x, fixture.layout.targetBox(stub(2)).x);
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).y, fixture.layout.targetBox(stub(2)).y);
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).width, fixture.layout.targetBox(stub(2)).width);
+  CHECK(fixture.layout.columnOf(stub(1)) != fixture.layout.columnOf(stub(2)));
 }
 
 UMBRIEL_TEST(consumeFromLeavesDwindleAlone) {
@@ -415,7 +414,7 @@ UMBRIEL_TEST(horizontalMoveSplitsTheEnteredTileAlongItsLongerEdge) {
   CHECK_EQ(right.height, left.height);
 }
 
-UMBRIEL_TEST(moveTowardALoneSiblingTradesSides) {
+UMBRIEL_TEST(moveTowardALoneSiblingPullsItIntoAGroup) {
   Fixture fixture;
   fixture.addLeaves(2);
   fixture.layout.arrange(kUsable);
@@ -423,11 +422,10 @@ UMBRIEL_TEST(moveTowardALoneSiblingTradesSides) {
   fixture.layout.arrange(kUsable);
 
   CHECK(fixture.layout.moveView(stub(0), true, 1));
-  const wlr_box left = fixture.layout.targetBox(stub(1));
-  const wlr_box right = fixture.layout.targetBox(stub(0));
-  CHECK(left.x < right.x);
-  CHECK_EQ(left.y, right.y);
-  CHECK_EQ(left.width, right.width);
+  CHECK_EQ(fixture.layout.columns().size(), size_t{1});
+  CHECK_EQ(fixture.layout.columnOf(stub(0)), fixture.layout.columnOf(stub(1)));
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).x, fixture.layout.targetBox(stub(1)).x);
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).width, fixture.layout.targetBox(stub(1)).width);
 }
 
 UMBRIEL_TEST(moveTowardTheContentEdgeIsRefused) {
@@ -1028,6 +1026,31 @@ UMBRIEL_TEST(snapshotKeepsTheMaximizedLeaf) {
   Fixture restored;
   CHECK(restored.layout.restoreState(*capture.snapshot, capture.members));
   CHECK_EQ(restored.layout.maximizedView(), stub(1));
+}
+
+UMBRIEL_TEST(tabbedLeafAbsorbsItsHorizontalNeighbor) {
+  Fixture fixture;
+  fixture.addLeaves(2);
+  fixture.layout.arrange(kUsable);
+  CHECK(fixture.layout.targetBox(stub(0)).x < fixture.layout.targetBox(stub(1)).x);
+
+  CHECK(fixture.layout.setTabbed(stub(0), true));
+  CHECK(!fixture.layout.setTabbed(stub(0), true));
+  const int column = fixture.layout.columnOf(stub(0));
+  CHECK(column >= 0);
+  CHECK(fixture.layout.columns()[static_cast<size_t>(column)].tabs.groupAt(0) != nullptr);
+
+  CHECK(fixture.layout.consume(stub(0), 1));
+  CHECK_EQ(fixture.layout.columns().size(), size_t{1});
+  CHECK_EQ(fixture.layout.columnOf(stub(0)), fixture.layout.columnOf(stub(1)));
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).x, fixture.layout.targetBox(stub(1)).x);
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).y, fixture.layout.targetBox(stub(1)).y);
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).width, fixture.layout.targetBox(stub(1)).width);
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).height, fixture.layout.targetBox(stub(1)).height);
+
+  CHECK(fixture.layout.setTabbed(stub(0), false));
+  CHECK_EQ(fixture.layout.columns().size(), size_t{2});
+  CHECK(fixture.layout.columnOf(stub(0)) != fixture.layout.columnOf(stub(1)));
 }
 
 int main() { return RUN_TESTS(); }

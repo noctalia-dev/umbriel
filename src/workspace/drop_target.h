@@ -34,7 +34,9 @@ namespace umbriel {
   // Where a dragged tile would land, plus the world-space hint rectangle. Scrolling: row >= 0 inserts into column
   // `column` at that row; row < 0 opens a new column at gap index `column`. Master: as scrolling, except row < 0 starts
   // the empty stack at gap index `column`. Dwindle: `view`/`edge` name a directional split; when there is no splittable
-  // leaf they are null/0 and `column` falls back to the append index. A zero-sized hintBox means "draw nothing".
+  // leaf they are null/0 and `column` falls back to the append index. A drop on a tabbed tile's bar, or on the middle
+  // of its window, sets `tab` and `row` and clears `edge` so the window joins that group. A zero-sized hintBox means
+  // "draw nothing".
   struct DropTarget {
     Workspace* workspace = nullptr;
     int column = -1;
@@ -101,8 +103,8 @@ namespace umbriel {
   // Puts the detached `tabs` of a lifted group back at `home` on `shown`'s workspace, as a group showing `shown`.
   void returnTabGroup(View& shown, std::span<View* const> tabs, std::optional<bool> bar, const TabGroupHome& home);
 
-  // A tab group lifted off its scrolling column while one of its tabs is dragged. `tabs` is the whole group in row
-  // order, the dragged tab among them.
+  // A tab group lifted while one of its tabs is dragged. `tabs` is the whole group in row order, the dragged tab among
+  // them. Scrolling records the column the group came from; dwindle records the leaf.
   struct LiftedTabGroup {
     std::vector<View*> tabs;
     std::optional<bool> bar;
@@ -110,11 +112,12 @@ namespace umbriel {
   };
 
   // Detaches and hides the other tabs of `view`'s group so a drag of `view` carries them. Empty when `view` is not a
-  // tab in a scrolling column.
+  // tab in a scrolling column or a dwindle tile.
   [[nodiscard]] LiftedTabGroup liftTabGroup(Workspace& workspace, View& view);
 
-  // Regroups `lifted` once the drag of `view` ends: around `view` in the scrolling column it landed in, all back home
-  // when the drag was cancelled, else back home without `view`, showing the tab before it as a closed tab would.
+  // Regroups `lifted` once the drag of `view` ends: around `view` in the scrolling column or dwindle tile it landed in,
+  // all back home when the drag was cancelled, else back home without `view`, showing the tab before it as a closed tab
+  // would.
   void landTabGroup(View& view, const LiftedTabGroup& lifted, bool closing);
 
 } // namespace umbriel

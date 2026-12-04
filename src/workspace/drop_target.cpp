@@ -14,6 +14,7 @@
 // clang-format off
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include "wlr.h"
 // clang-format on
 
@@ -155,25 +156,82 @@ namespace umbriel {
       };
     }
 
+    bool boxContains(const wlr_box& box, double x, double y) {
+      return box.width > 0
+          && box.height > 0
+          && x >= box.x
+          && x < box.x + box.width
+          && y >= box.y
+          && y < box.y + box.height;
+    }
+
+    // A tabbed dwindle tile joins a drop on its bar, or in the middle of the window. The outer quarter on each edge
+    // still splits, which is the untabbed gesture.
+    std::optional<TabDrop> dwindleTabJoin(
+        Workspace& workspace, const DwindleLayout& layout, int column, const View* view, double worldX, double worldY
+    ) {
+      if (view == nullptr || column < 0 || column >= static_cast<int>(layout.columns().size())) {
+        return std::nullopt;
+      }
+      if (layout.columns()[static_cast<size_t>(column)].tabs.groups().empty()) {
+        return std::nullopt;
+      }
+      const std::optional<TabDrop> tab = workspace.tabs().dropSlot(column, worldX, worldY);
+      if (!tab) {
+        return std::nullopt;
+      }
+      const wlr_box box = layout.targetBox(view);
+      if (!boxContains(box, worldX, worldY)) {
+        return tab;
+      }
+      const double fx = (worldX - box.x) / static_cast<double>(box.width);
+      const double fy = (worldY - box.y) / static_cast<double>(box.height);
+      if (fx >= 0.25 && fx < 0.75 && fy >= 0.25 && fy < 0.75) {
+        return tab;
+      }
+      return std::nullopt;
+    }
+
+    // The tab bar is outside the window box, so a point on it misses viewAt. The column whose bar contains it joins.
+    std::optional<std::pair<int, TabDrop>> dwindleBarJoin(
+        Workspace& workspace, const DwindleLayout& layout, double worldX, double worldY, const View* excludedView
+    ) {
+      const auto& columns = layout.columns();
+      for (int column = 0; column < static_cast<int>(columns.size()); ++column) {
+        const Column& leaf = columns[static_cast<size_t>(column)];
+        if (leaf.tabs.groups().empty() || (leaf.views.size() == 1 && leaf.views.front() == excludedView)) {
+          continue;
+        }
+        const std::optional<TabDrop> tab = workspace.tabs().dropSlot(column, worldX, worldY);
+        if (!tab || tab->member == nullptr) {
+          continue;
+        }
+        const View* placed = tab->member != excludedView ? tab->member : nullptr;
+        if (placed == nullptr) {
+          for (View* other : leaf.views) {
+            if (other != excludedView) {
+              placed = other;
+              break;
+            }
+          }
+        }
+        if (placed != nullptr && !boxContains(layout.targetBox(placed), worldX, worldY)) {
+          return std::pair<int, TabDrop>{column, *tab};
+        }
+      }
+      return std::nullopt;
+    }
+
     DwindleTarget
     computeDwindleTarget(const DwindleLayout& layout, double worldX, double worldY, const View* excludedView) {
       DwindleTarget result{};
-      result.leaf = layout.leafIndexAt(worldX, worldY);
-      if (result.leaf < 0) {
+      result.view = layout.viewAt(worldX, worldY, excludedView);
+      if (result.view == nullptr) {
         return result;
       }
-
-      const wlr_box targetBox = layout.targetBoxByIndex(result.leaf);
-      const auto& leaves = layout.columns();
-      if (targetBox.width <= 0
-          || targetBox.height <= 0
-          || result.leaf >= static_cast<int>(leaves.size())
-          || leaves[static_cast<size_t>(result.leaf)].views.empty()) {
-        return result;
-      }
-
-      result.view = leaves[static_cast<size_t>(result.leaf)].views.front();
-      if (result.view == excludedView) {
+      result.leaf = layout.columnOf(result.view);
+      const wlr_box targetBox = layout.targetBox(result.view);
+      if (targetBox.width <= 0 || targetBox.height <= 0 || result.leaf < 0) {
         result.view = nullptr;
         return result;
       }
@@ -543,6 +601,28 @@ namespace umbriel {
       result.edge = target.edge;
       if (target.view != nullptr && target.edge != 0) {
         result.hintBox = target.hint;
+        if (const std::optional<TabDrop> joined =
+                dwindleTabJoin(workspace, *dwindle, target.leaf, target.view, worldX, worldY)) {
+          result.row = joined->row;
+          result.tab = joined->member;
+          result.edge = 0;
+          result.hintBox = joined->hint;
+        }
+      } else if (
+          const std::optional<std::pair<int, TabDrop>> bar =
+              dwindleBarJoin(workspace, *dwindle, worldX, worldY, excludedView)
+      ) {
+        result.column = bar->first;
+        result.row = bar->second.row;
+        result.tab = bar->second.member;
+        result.edge = 0;
+        result.hintBox = bar->second.hint;
+        for (View* candidate : dwindle->columns()[static_cast<size_t>(bar->first)].views) {
+          if (candidate != excludedView) {
+            result.view = candidate;
+            break;
+          }
+        }
       } else if (dwindle->columns().empty()) {
         // The first window takes the whole area.
         result.hintBox = dwindle->contentArea(usable);
@@ -647,11 +727,33 @@ namespace umbriel {
       const bool fullscreen = view.currentFullscreen() || view.scheduledFullscreen();
       view.setSceneParent(fullscreen ? target.fullscreenTree() : target.viewLayer(true));
     };
-    // Policy fork again: a dwindle drop splits a leaf, while other layouts use
-    // the generic column and row insertion interface.
+    // Policy fork again: a dwindle drop splits a leaf, or joins a tab group when the pointer was on its bar or
+    // middle. Other layouts use the generic column and row insertion interface.
     if (DwindleLayout* dwindle = target.dwindleLayout()) {
       const bool splitDrop =
           drop.view != nullptr && drop.view != &view && drop.edge != 0 && dwindle->columnOf(drop.view) >= 0;
+      const bool joinDrop = drop.tab != nullptr && drop.row >= 0 && drop.edge == 0;
+      const View* member = drop.tab;
+      int row = drop.row;
+      if (joinDrop) {
+        const int group = dwindle->columnOf(member);
+        if (group >= 0 && group < static_cast<int>(dwindle->columns().size())) {
+          const std::vector<View*>& views = dwindle->columns()[static_cast<size_t>(group)].views;
+          const auto from = std::ranges::find(views, &view);
+          if (from != views.end() && static_cast<int>(from - views.begin()) < row) {
+            --row;
+          }
+          if (member == &view) {
+            member = nullptr;
+            for (View* other : views) {
+              if (other != &view) {
+                member = other;
+                break;
+              }
+            }
+          }
+        }
+      }
       if (view.workspace() != &target) {
         // Auto-attach would split the focused leaf and send a stale configure
         // before the explicit placement below.
@@ -660,10 +762,12 @@ namespace umbriel {
       } else {
         dwindle->removeView(&view);
       }
-      if (splitDrop) {
-        dwindle->insertViewSplitOnView(&view, drop.view, drop.edge);
-      } else {
-        dwindle->insertView(&view, static_cast<int>(dwindle->columns().size()));
+      if (!(joinDrop && member != nullptr && dwindle->insertTab(&view, std::max(0, drop.column), row, member))) {
+        if (splitDrop) {
+          dwindle->insertViewSplitOnView(&view, drop.view, drop.edge);
+        } else {
+          dwindle->insertView(&view, static_cast<int>(dwindle->columns().size()));
+        }
       }
       restoreSceneParent();
       target.markArrange(animate);
@@ -708,13 +812,19 @@ namespace umbriel {
     Layout& layout = workspace.layout();
     const int column = layout.columnOf(&view);
     // A window that landed on its own becomes a group of one, which the other tabs then join.
-    if (ScrollingLayout* scrolling = workspace.scrollingLayout(); scrolling != nullptr && column >= 0) {
-      const Column& landed = scrolling->columns()[static_cast<size_t>(column)];
-      if (tabGroupOf(landed, &view) == nullptr) {
-        ColumnTabs groups = landed.tabs;
+    if (column >= 0 && tabGroupOf(layout.columns()[static_cast<size_t>(column)], &view) == nullptr) {
+      if (ScrollingLayout* scrolling = workspace.scrollingLayout()) {
+        ColumnTabs groups = scrolling->columns()[static_cast<size_t>(column)].tabs;
         const auto row = static_cast<size_t>(scrolling->rowOf(&view));
         groups.form(row, 1, row, bar);
         scrolling->adoptTabs(column, groups);
+      } else if (DwindleLayout* dwindle = workspace.dwindleLayout()) {
+        // A split drop lands an ordinary tile. Tab it before the other windows join, and keep a bar the group had
+        // chosen.
+        dwindle->setTabbed(&view, true);
+        if (bar.has_value()) {
+          dwindle->setTabBar(&view, bar);
+        }
       }
     }
     TabbedContainers* containers = layout.tabbedContainers();
@@ -766,7 +876,41 @@ namespace umbriel {
     rebuildTabGroup(shown, workspace, tabs, bar);
   }
 
+  LiftedTabGroup liftDwindleTabGroup(Workspace& workspace, DwindleLayout& dwindle, View& view) {
+    const int columnIndex = dwindle.columnOf(&view);
+    if (columnIndex < 0 || columnIndex >= static_cast<int>(dwindle.columns().size())) {
+      return {};
+    }
+    const Column& column = dwindle.columns()[static_cast<size_t>(columnIndex)];
+    const TabGroup* group = tabGroupOf(column, &view);
+    if (group == nullptr) {
+      return {};
+    }
+    // Copy first. Detaching rebuilds the column list and drops this reference.
+    const std::vector<View*> members(
+        column.views.begin() + static_cast<std::ptrdiff_t>(group->first),
+        column.views.begin() + static_cast<std::ptrdiff_t>(group->end())
+    );
+    const std::optional<bool> bar = group->bar;
+    const bool wholeColumn = column.views.size() == group->count;
+    const int row = wholeColumn ? -1 : dwindle.rowOf(&view);
+    for (View* tab : members) {
+      if (tab != &view) {
+        workspace.layoutDetach(tab);
+        tab->setTabHidden(true);
+      }
+    }
+    return {
+        .tabs = members,
+        .bar = bar,
+        .home = {.column = columnIndex, .row = row, .weight = 1.0, .width = std::nullopt},
+    };
+  }
+
   LiftedTabGroup liftTabGroup(Workspace& workspace, View& view) {
+    if (DwindleLayout* dwindle = workspace.dwindleLayout()) {
+      return liftDwindleTabGroup(workspace, *dwindle, view);
+    }
     const ScrollingLayout* scrolling = workspace.scrollingLayout();
     const int columnIndex = scrolling != nullptr ? scrolling->columnOf(&view) : -1;
     if (columnIndex < 0) {
@@ -801,7 +945,7 @@ namespace umbriel {
   void landTabGroup(View& view, const LiftedTabGroup& lifted, bool closing) {
     Workspace* landed = view.workspace();
     const bool placed = landed != nullptr && landed->layout().columnOf(&view) >= 0;
-    if (placed && landed->scrollingLayout() != nullptr) {
+    if (placed && (landed->scrollingLayout() != nullptr || landed->dwindleLayout() != nullptr)) {
       rebuildTabGroup(view, *landed, lifted.tabs, lifted.bar);
     } else if (!placed && !closing && view.tiled()) {
       returnTabGroup(view, lifted.tabs, lifted.bar, lifted.home);

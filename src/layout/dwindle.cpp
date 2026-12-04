@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <ranges>
 
 // wlr_box and WLR_EDGE_* only; see the note in scrolling.cpp.
@@ -24,7 +25,11 @@ namespace umbriel {
         std::unique_ptr<SavedNode> right;
         double ratio = 0.5;
         bool locked = false;
-        LayoutMemberId member = 0;
+        // Every window of a leaf, in tab order. A single-window leaf has one entry.
+        std::vector<LayoutMemberId> leafMembers;
+        bool tabbed = false;
+        size_t active = 0;
+        std::optional<bool> bar;
       };
 
       LayoutMode mode() const override { return LayoutMode::Dwindle; }
@@ -33,6 +38,32 @@ namespace umbriel {
       std::unique_ptr<SavedNode> root;
       size_t members = 0;
     };
+
+    View* leafShown(const DwindleLayout::Node* node) {
+      if (node == nullptr || node->views.empty()) {
+        return nullptr;
+      }
+      if (!node->tabs.tabbed()) {
+        return node->views.front();
+      }
+      return node->views[std::min(node->tabs.active(), node->views.size() - 1)];
+    }
+
+    void setSoleView(DwindleLayout::Node* node, View* view) {
+      node->views.clear();
+      node->tabs = {};
+      if (view != nullptr) {
+        node->views.push_back(view);
+      }
+    }
+
+    size_t viewIndex(const DwindleLayout::Node* node, const View* view) {
+      if (node == nullptr) {
+        return 0;
+      }
+      const auto it = std::ranges::find(node->views, view);
+      return it == node->views.end() ? node->views.size() : static_cast<size_t>(it - node->views.begin());
+    }
 
   } // namespace
 
@@ -46,7 +77,7 @@ namespace umbriel {
       Node* node = stack.back();
       stack.pop_back();
       if (node->type == Node::Leaf) {
-        if (node->view == view) {
+        if (std::ranges::find(node->views, view) != node->views.end()) {
           return node;
         }
       } else {
@@ -140,8 +171,11 @@ namespace umbriel {
     if (node == nullptr) {
       return;
     }
-    View* oldView = node->view;
-    node->view = nullptr;
+    // The leaf becomes the split. Its windows, including a tab group, stay together on one side.
+    std::vector<View*> oldViews = std::move(node->views);
+    const TabState oldTabs = node->tabs;
+    node->views.clear();
+    node->tabs = {};
     node->type = split;
     node->ratio = 0.5;
 
@@ -153,8 +187,13 @@ namespace umbriel {
     second->type = Node::Leaf;
     second->parent = node;
 
-    first->view = newFirst ? newView : oldView;
-    second->view = newFirst ? oldView : newView;
+    Node* kept = newFirst ? second.get() : first.get();
+    Node* added = newFirst ? first.get() : second.get();
+    kept->views = std::move(oldViews);
+    kept->tabs = oldTabs;
+    if (newView != nullptr) {
+      added->views.push_back(newView);
+    }
 
     node->left = std::move(first);
     node->right = std::move(second);
@@ -213,14 +252,25 @@ namespace umbriel {
     node->areaW = area.width;
     node->areaH = area.height;
     if (node->type == Node::Leaf) {
-      if (node->view != nullptr) {
-        m_targets.push_back({
-            .view = node->view,
-            .x = area.x,
-            .y = area.y,
-            .width = area.width,
-            .height = area.height,
-        });
+      if (node->views.empty()) {
+        return;
+      }
+      wlr_box box = area;
+      if (node->tabs.tabbed()) {
+        box = tabbedBox(area, node->views.size(), node->tabs.bar());
+      }
+      const auto place = [&](View* view) {
+        if (view == nullptr) {
+          return;
+        }
+        m_targets.push_back({.view = view, .x = box.x, .y = box.y, .width = box.width, .height = box.height});
+      };
+      if (node->tabs.tabbed()) {
+        for (View* view : node->views) {
+          place(view);
+        }
+      } else {
+        place(leafShown(node));
       }
       return;
     }
@@ -276,11 +326,21 @@ namespace umbriel {
       return;
     }
     if (node->type == Node::Leaf) {
-      if (node->view != nullptr) {
-        Column col;
-        col.views.push_back(node->view);
+      if (node->views.empty()) {
+        return;
+      }
+      Column col;
+      col.widthFrac = 0.5;
+      if (node->tabs.tabbed()) {
+        col.views = node->views;
+        const size_t active = std::min(node->tabs.active(), node->views.size() - 1);
+        col.tabs.form(0, node->views.size(), active, node->tabs.bar());
+        col.heightWeights.assign(node->views.size(), 1.0);
+      } else if (View* shown = leafShown(node)) {
+        col.views.push_back(shown);
         col.heightWeights.push_back(1.0);
-        col.widthFrac = 0.5;
+      }
+      if (!col.views.empty()) {
         m_flatColumns.push_back(std::move(col));
       }
       return;
@@ -306,31 +366,54 @@ namespace umbriel {
         || second->type != Node::Leaf) {
       return false;
     }
-    View* firstView = first->view;
-    View* secondView = second->view;
-    std::swap(first->view, second->view);
-    for (LayoutTarget& target : m_targets) {
-      if (target.view == firstView) {
-        target.view = secondView;
-      } else if (target.view == secondView) {
-        target.view = firstView;
+    const bool simple = first->views.size() <= 1 && second->views.size() <= 1;
+    View* firstView = first->views.empty() ? nullptr : first->views.front();
+    View* secondView = second->views.empty() ? nullptr : second->views.front();
+    std::swap(first->views, second->views);
+    std::swap(first->tabs, second->tabs);
+    // A single window on each side keeps the slot and only the view changes, which is what consume checks before the
+    // next arrange. A tab group is rearranged so every member of the leaf shares the leaf's box.
+    if (simple) {
+      for (LayoutTarget& target : m_targets) {
+        if (target.view == firstView) {
+          target.view = secondView;
+        } else if (target.view == secondView) {
+          target.view = firstView;
+        }
       }
+      rebuildFlatColumns();
+      return true;
     }
-    rebuildFlatColumns();
+    if (m_root != nullptr && m_root->areaW > 0 && m_root->areaH > 0 && m_config != nullptr) {
+      arrangeArea({.x = m_root->areaX, .y = m_root->areaY, .width = m_root->areaW, .height = m_root->areaH});
+    } else {
+      rebuildFlatColumns();
+    }
     return true;
   }
 
   // Public Layout interface
   int DwindleLayout::columnOf(const View* view) const {
+    if (view == nullptr) {
+      return -1;
+    }
     for (size_t i = 0; i < m_flatColumns.size(); ++i) {
-      if (!m_flatColumns[i].views.empty() && m_flatColumns[i].views[0] == view) {
+      if (std::ranges::find(m_flatColumns[i].views, view) != m_flatColumns[i].views.end()) {
         return static_cast<int>(i);
       }
     }
     return -1;
   }
 
-  int DwindleLayout::rowOf(const View* /*view*/) const { return 0; }
+  int DwindleLayout::rowOf(const View* view) const {
+    const int column = columnOf(view);
+    if (column < 0) {
+      return 0;
+    }
+    const std::vector<View*>& views = m_flatColumns[static_cast<size_t>(column)].views;
+    const auto it = std::ranges::find(views, view);
+    return it == views.end() ? 0 : static_cast<int>(it - views.begin());
+  }
 
   LayoutCapture DwindleLayout::captureState() const {
     auto snapshot = std::make_shared<DwindleSnapshot>();
@@ -344,9 +427,14 @@ namespace umbriel {
       saved->ratio = node->ratio;
       saved->locked = node->locked;
       if (node->type == Node::Leaf) {
-        const auto id = static_cast<LayoutMemberId>(capture.members.size());
-        capture.members.push_back({.id = id, .view = node->view});
-        saved->member = id;
+        for (View* view : node->views) {
+          const auto id = static_cast<LayoutMemberId>(capture.members.size());
+          capture.members.push_back({.id = id, .view = view});
+          saved->leafMembers.push_back(id);
+        }
+        saved->tabbed = node->tabs.tabbed();
+        saved->active = node->tabs.active();
+        saved->bar = node->tabs.bar();
       } else {
         saved->left = self(self, node->left.get());
         saved->right = self(self, node->right.get());
@@ -375,14 +463,23 @@ namespace umbriel {
         return nullptr;
       }
       if (saved->type == Node::Leaf) {
-        View* view = (*resolved)[static_cast<size_t>(saved->member)];
-        if (view == nullptr) {
-          return nullptr;
-        }
         auto node = std::make_unique<Node>();
         node->type = Node::Leaf;
         node->parent = parent;
-        node->view = view;
+        for (const LayoutMemberId id : saved->leafMembers) {
+          View* view = (*resolved)[static_cast<size_t>(id)];
+          if (view != nullptr) {
+            node->views.push_back(view);
+          }
+        }
+        if (node->views.empty()) {
+          return nullptr;
+        }
+        if (saved->tabbed) {
+          node->tabs.setTabbed(true, node->views.size());
+          node->tabs.select(saved->active, node->views.size());
+          node->tabs.setBar(saved->bar);
+        }
         return node;
       }
 
@@ -420,7 +517,7 @@ namespace umbriel {
     if (m_root == nullptr) {
       auto node = std::make_unique<Node>();
       node->type = Node::Leaf;
-      node->view = view;
+      setSoleView(node.get(), view);
       m_root = std::move(node);
       rebuildFlatColumns();
       return;
@@ -454,21 +551,25 @@ namespace umbriel {
     splitLeaf(target, view, Node::AutoSplit, newFirst);
   }
 
-  void DwindleLayout::insertViewIntoColumn(View* view, int columnIndex, int /*rowIndex*/) {
+  void DwindleLayout::insertViewIntoColumn(View* view, int columnIndex, int rowIndex) {
     if (view == nullptr || findNode(view) != nullptr) {
       return;
     }
     if (m_root == nullptr) {
       auto node = std::make_unique<Node>();
       node->type = Node::Leaf;
-      node->view = view;
+      setSoleView(node.get(), view);
       m_root = std::move(node);
       rebuildFlatColumns();
       return;
     }
     const int count = static_cast<int>(m_flatColumns.size());
     Node* target = nodeAtFlatIndex(std::clamp(columnIndex, 0, count - 1));
-    if (target != nullptr && target->type == Node::Leaf) {
+    if (target != nullptr && target->type == Node::Leaf && target->tabs.tabbed()) {
+      const size_t at = std::min(static_cast<size_t>(std::max(rowIndex, 0)), target->views.size());
+      target->views.insert(target->views.begin() + static_cast<std::ptrdiff_t>(at), view);
+      target->tabs.rowInserted(at, target->views.size());
+    } else if (target != nullptr && target->type == Node::Leaf) {
       splitLeaf(target, view, Node::AutoSplit, /*newFirst=*/false);
     }
     rebuildFlatColumns();
@@ -479,11 +580,42 @@ namespace umbriel {
     if ((direction != -1 && direction != 1) || node == nullptr) {
       return false;
     }
-    Node* destination = findNode(umbriel::directionalNeighbor(m_targets, view, true, direction));
-    return swapLeafViews(node, destination);
+    // An untabbed tile becomes a group so the neighbor can join it. No neighbor leaves the tile untabbed.
+    const bool wasTabbed = node->tabs.tabbed();
+    if (!wasTabbed && !setTabbed(view, true)) {
+      return false;
+    }
+    if (absorbNeighbor(node, true, direction)) {
+      return true;
+    }
+    if (!wasTabbed) {
+      setTabbed(view, false);
+    }
+    return false;
   }
 
-  bool DwindleLayout::expel(View* view, int direction) { return consume(view, direction); }
+  bool DwindleLayout::expel(View* view, int direction) {
+    Node* node = findNode(view);
+    if ((direction != -1 && direction != 1) || node == nullptr) {
+      return false;
+    }
+    // A plain tile has nothing to expel. consume-or-expel then pulls the neighbor in. A group of one does the same.
+    if (!node->tabs.tabbed()) {
+      return false;
+    }
+    if (node->views.size() <= 1) {
+      return false;
+    }
+    return extractTab(node, view, true, direction);
+  }
+
+  bool DwindleLayout::consumeFrom(View* view, int direction) {
+    Node* node = findNode(view);
+    if (node == nullptr || !node->tabs.tabbed()) {
+      return false;
+    }
+    return absorbNeighbor(node, true, direction);
+  }
 
   bool DwindleLayout::moveViewVertical(View* view, int direction) { return moveView(view, false, direction); }
 
@@ -509,6 +641,10 @@ namespace umbriel {
     if (content.width <= 0 || content.height <= 0 || node->areaW <= 0 || node->areaH <= 0) {
       return false;
     }
+    // One tab leaves the group and the rest of the leaf stays. A lone window still moves its whole tile.
+    if (node->views.size() > 1) {
+      return extractTab(node, view, horizontal, direction);
+    }
 
     // The first pixel across the gap from the middle of the edge the view leaves through. Outside the content area
     // there is no tile to enter, and the caller falls back to its output or workspace action.
@@ -527,7 +663,7 @@ namespace umbriel {
       return false;
     }
 
-    // Toward a lone sibling across the parent's own split, the view trades sides with it.
+    // Toward a lone sibling across the parent's own split, that sibling joins this tile as a tab.
     Node* parent = node->parent;
     const bool first = parent->left.get() == node;
     const Node* sibling = first ? parent->right.get() : parent->left.get();
@@ -535,10 +671,13 @@ namespace umbriel {
         && first == (direction > 0)
         && sibling != nullptr
         && sibling->type == Node::Leaf) {
-      std::swap(parent->left, parent->right);
-      parent->ratio = 0.5;
-      arrangeArea(content);
-      return true;
+      const bool wasTabbed = node->tabs.tabbed();
+      if ((wasTabbed || setTabbed(view, true)) && absorbNeighbor(node, horizontal, direction)) {
+        return true;
+      }
+      if (!wasTabbed) {
+        setTabbed(view, false);
+      }
     }
 
     // Otherwise the view leaves its split, which hands its area back to its sibling, and splits the tile it enters.
@@ -566,7 +705,17 @@ namespace umbriel {
     if (node == nullptr) {
       return;
     }
-    detachNode(node);
+    const size_t index = viewIndex(node, view);
+    if (index >= node->views.size()) {
+      return;
+    }
+    node->views.erase(node->views.begin() + static_cast<std::ptrdiff_t>(index));
+    if (node->tabs.tabbed()) {
+      node->tabs.rowErased(index, node->views.size());
+    }
+    if (node->views.empty()) {
+      detachNode(node);
+    }
     if (view == m_maximized) {
       m_maximized = nullptr;
     }
@@ -648,6 +797,18 @@ namespace umbriel {
     return -1;
   }
 
+  View* DwindleLayout::viewAt(double cx, double cy, const View* exclude) const {
+    for (const LayoutTarget& target : m_targets) {
+      if (target.view == nullptr || target.view == exclude) {
+        continue;
+      }
+      if (cx >= target.x && cx < target.x + target.width && cy >= target.y && cy < target.y + target.height) {
+        return target.view;
+      }
+    }
+    return nullptr;
+  }
+
   wlr_box DwindleLayout::targetBoxByIndex(int index) const {
     if (index < 0 || index >= static_cast<int>(m_targets.size())) {
       return {};
@@ -657,11 +818,13 @@ namespace umbriel {
   }
 
   std::optional<View*> DwindleLayout::focusHorizontalLeaf(const View* view, int direction) const {
-    return umbriel::directionalNeighbor(m_targets, view, true, direction);
+    const std::vector<LayoutTarget> shown = shownTargets();
+    return umbriel::directionalNeighbor(shown.empty() ? m_targets : shown, view, true, direction);
   }
 
   std::optional<View*> DwindleLayout::focusVerticalLeaf(const View* view, int direction) const {
-    return umbriel::directionalNeighbor(m_targets, view, false, direction);
+    const std::vector<LayoutTarget> shown = shownTargets();
+    return umbriel::directionalNeighbor(shown.empty() ? m_targets : shown, view, false, direction);
   }
 
   std::vector<View*> DwindleLayout::focusPeers(const View* from, const View* target) const {
@@ -690,8 +853,10 @@ namespace umbriel {
       const Node* node = stack.back();
       stack.pop_back();
       if (node->type == Node::Leaf) {
-        if (node->view != nullptr) {
-          peers.push_back(node->view);
+        for (View* member : node->views) {
+          if (member != nullptr) {
+            peers.push_back(member);
+          }
         }
         continue;
       }
@@ -935,6 +1100,192 @@ namespace umbriel {
     return std::make_unique<DwindleResizeGrab>(
         this, view, hActive, hEdge, hRatio, hSpan, vActive, vEdge, vRatio, vSpan
     );
+  }
+
+  std::vector<LayoutTarget> DwindleLayout::shownTargets() const {
+    std::vector<LayoutTarget> shown;
+    for (const LayoutTarget& target : m_targets) {
+      if (leafShown(findNode(target.view)) == target.view) {
+        shown.push_back(target);
+      }
+    }
+    return shown;
+  }
+
+  bool DwindleLayout::absorbNeighbor(Node* node, bool horizontal, int direction) {
+    if (node == nullptr || !node->tabs.tabbed() || (direction != -1 && direction != 1)) {
+      return false;
+    }
+    View* neighbor = umbriel::directionalNeighbor(shownTargets(), leafShown(node), horizontal, direction);
+    Node* destination = findNode(neighbor);
+    if (destination == nullptr
+        || destination == node
+        || destination->type != Node::Leaf
+        || destination->views.empty()) {
+      return false;
+    }
+    const size_t active = std::min(node->tabs.active(), node->views.size() - 1);
+    for (View* member : destination->views) {
+      if (member != nullptr) {
+        node->views.push_back(member);
+      }
+    }
+    destination->views.clear();
+    destination->tabs = {};
+    detachNode(destination);
+    node->tabs.select(active, node->views.size());
+    if (m_root != nullptr && m_root->areaW > 0 && m_root->areaH > 0 && m_config != nullptr) {
+      arrangeArea({.x = m_root->areaX, .y = m_root->areaY, .width = m_root->areaW, .height = m_root->areaH});
+    } else {
+      rebuildFlatColumns();
+    }
+    return true;
+  }
+
+  bool DwindleLayout::extractTab(Node* node, View* view, bool horizontal, int direction) {
+    if (node == nullptr || view == nullptr || node->views.size() <= 1 || m_root == nullptr || m_config == nullptr) {
+      return false;
+    }
+    const size_t index = viewIndex(node, view);
+    if (index >= node->views.size()) {
+      return false;
+    }
+    node->views.erase(node->views.begin() + static_cast<std::ptrdiff_t>(index));
+    if (node->tabs.tabbed()) {
+      node->tabs.rowErased(index, node->views.size());
+    }
+    const auto putBack = [&] {
+      const size_t at = std::min(index, node->views.size());
+      node->views.insert(node->views.begin() + static_cast<std::ptrdiff_t>(at), view);
+      if (node->tabs.tabbed()) {
+        node->tabs.rowInserted(at, node->views.size());
+      }
+      rebuildFlatColumns();
+    };
+    const wlr_box content{.x = m_root->areaX, .y = m_root->areaY, .width = m_root->areaW, .height = m_root->areaH};
+    if (content.width <= 0 || content.height <= 0 || node->areaW <= 0 || node->areaH <= 0) {
+      putBack();
+      return false;
+    }
+    const int gap = m_config->totalGap;
+    double focalX = node->areaX + (node->areaW / 2.0);
+    double focalY = node->areaY + (node->areaH / 2.0);
+    if (horizontal) {
+      focalX = direction < 0 ? node->areaX - gap - 1 : node->areaX + node->areaW + gap;
+    } else {
+      focalY = direction < 0 ? node->areaY - gap - 1 : node->areaY + node->areaH + gap;
+    }
+    if (focalX < content.x
+        || focalX >= content.x + content.width
+        || focalY < content.y
+        || focalY >= content.y + content.height) {
+      putBack();
+      return false;
+    }
+    arrangeArea(content);
+    const LayoutTarget* entered = nullptr;
+    double nearest = std::numeric_limits<double>::infinity();
+    for (const LayoutTarget& target : shownTargets()) {
+      const double dx = std::max({target.x - focalX, 0.0, focalX - (target.x + target.width - 1)});
+      const double dy = std::max({target.y - focalY, 0.0, focalY - (target.y + target.height - 1)});
+      if (const double distance = (dx * dx) + (dy * dy); distance < nearest) {
+        nearest = distance;
+        entered = &target;
+      }
+    }
+    Node* home = entered != nullptr ? findNode(entered->view) : nullptr;
+    if (home == nullptr || home->type != Node::Leaf) {
+      putBack();
+      arrangeArea(content);
+      return false;
+    }
+    splitLeafToward(home, view, focalX, focalY);
+    arrangeArea(content);
+    return true;
+  }
+
+  bool DwindleLayout::setTabbed(const View* view, bool tabbed) {
+    Node* node = findNode(view);
+    if (node == nullptr || node->type != Node::Leaf || node->views.empty() || node->tabs.tabbed() == tabbed) {
+      return false;
+    }
+    const size_t index = viewIndex(node, view);
+    if (index < node->views.size()) {
+      node->tabs.select(index, node->views.size());
+    }
+    if (!tabbed && node->views.size() > 1) {
+      // The group becomes ordinary tiles again: the shown window keeps this leaf, and each other tab splits off it.
+      const size_t active = std::min(node->tabs.active(), node->views.size() - 1);
+      View* keep = node->views[active];
+      std::vector<View*> extras;
+      for (size_t i = 0; i < node->views.size(); ++i) {
+        if (i != active) {
+          extras.push_back(node->views[i]);
+        }
+      }
+      setSoleView(node, keep);
+      for (View* extra : extras) {
+        splitLeaf(findNode(keep), extra, Node::AutoSplit, /*newFirst=*/false);
+      }
+      rebuildFlatColumns();
+      return true;
+    }
+    node->tabs.setTabbed(tabbed, node->views.size());
+    rebuildFlatColumns();
+    return true;
+  }
+
+  bool DwindleLayout::selectTab(const View* view) {
+    Node* node = findNode(view);
+    if (node == nullptr || !node->tabs.tabbed()) {
+      return false;
+    }
+    const size_t index = viewIndex(node, view);
+    if (index >= node->views.size() || !node->tabs.select(index, node->views.size())) {
+      return false;
+    }
+    rebuildFlatColumns();
+    return true;
+  }
+
+  bool DwindleLayout::insertTab(View* view, int /*column*/, int row, const View* member) {
+    Node* node = findNode(member);
+    if (view == nullptr || node == nullptr || !node->tabs.tabbed() || findNode(view) != nullptr || row < 0) {
+      return false;
+    }
+    const size_t at = std::min(static_cast<size_t>(row), node->views.size());
+    node->views.insert(node->views.begin() + static_cast<std::ptrdiff_t>(at), view);
+    node->tabs.rowInserted(at, node->views.size());
+    rebuildFlatColumns();
+    return true;
+  }
+
+  bool DwindleLayout::moveTab(const View* view, int direction) {
+    Node* node = findNode(view);
+    if (node == nullptr || !node->tabs.tabbed() || (direction != -1 && direction != 1)) {
+      return false;
+    }
+    const int row = static_cast<int>(viewIndex(node, view));
+    const int target = row + direction;
+    if (target < 0 || target >= static_cast<int>(node->views.size())) {
+      return false;
+    }
+    std::swap(node->views[static_cast<size_t>(row)], node->views[static_cast<size_t>(target)]);
+    node->tabs.rowsSwapped(static_cast<size_t>(row), static_cast<size_t>(target));
+    rebuildFlatColumns();
+    return true;
+  }
+
+  bool DwindleLayout::setTabBar(const View* view, std::optional<bool> shown) {
+    Node* node = findNode(view);
+    if (node == nullptr || !node->tabs.tabbed() || m_config == nullptr) {
+      return false;
+    }
+    const bool current = tabBarShown(*m_config, node->views.size(), node->tabs.bar());
+    const bool target = shown.value_or(!current);
+    node->tabs.setBar(target);
+    rebuildFlatColumns();
+    return target != current;
   }
 
 } // namespace umbriel

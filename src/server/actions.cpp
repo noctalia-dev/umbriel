@@ -1025,7 +1025,7 @@ namespace umbriel {
         return true;
       }
       if (workspace->layout().tabbedContainers() == nullptr) {
-        return reject(error, "tabs need a layout with columns: scrolling or master");
+        return reject(error, "this layout cannot tab windows");
       }
       workspace->setFocusedColumnTabbed(tabbed);
       return true;
