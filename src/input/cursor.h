@@ -66,7 +66,8 @@ namespace umbriel {
       int preDragY = 0;
       wlr_box preDragArea{};
       Output* dwellOutput = nullptr;
-      uint32_t dwellEdges = 0;
+      // The regions whose edge is shared with another output; they open after the dwell.
+      WindowRegionMask dwellEdges = 0;
       bool dwellReady = false;
       // Tiled and title bar moves wait for the drag threshold before taking over presentation.
       bool pending = true;

@@ -3218,23 +3218,24 @@ namespace umbriel {
       clearDropZonePreview();
       return;
     }
+    const DropZoneActions& zones = workspace->layoutConfig().stacking.dropZoneActions;
     const wlr_box area = output->layoutBox();
-    uint32_t shared = 0;
+    WindowRegionMask shared = 0;
     const auto adjacent = [&](double x, double y) {
       wlr_output* other = wlr_output_layout_output_at(m_server->outputLayout(), x, y);
       return other != nullptr && other != output->wlr();
     };
     if (m_cursor->x - area.x < kDropZoneEdge && adjacent(area.x - 1, m_cursor->y)) {
-      shared |= WLR_EDGE_LEFT;
+      shared |= windowRegionBit(WindowRegion::Left);
     }
     if (area.x + area.width - m_cursor->x <= kDropZoneEdge && adjacent(area.x + area.width, m_cursor->y)) {
-      shared |= WLR_EDGE_RIGHT;
+      shared |= windowRegionBit(WindowRegion::Right);
     }
     if (m_cursor->y - area.y < kDropZoneEdge && adjacent(m_cursor->x, area.y - 1)) {
-      shared |= WLR_EDGE_TOP;
+      shared |= windowRegionBit(WindowRegion::Top);
     }
     if (area.y + area.height - m_cursor->y <= kDropZoneEdge && adjacent(m_cursor->x, area.y + area.height)) {
-      shared |= WLR_EDGE_BOTTOM;
+      shared |= windowRegionBit(WindowRegion::Bottom);
     }
     if (grab->dwellOutput != output || grab->dwellEdges != shared) {
       if (m_dropZoneDwellTimer != nullptr) {
@@ -3253,15 +3254,30 @@ namespace umbriel {
         }
       }
     }
-    const auto hit = dropZoneAt(area, m_cursor->x, m_cursor->y, grab->dwellReady ? 0 : shared);
+    // A zone that catches nothing stays closed; a shared edge opens once the drag dwell expires.
+    WindowRegionMask closed = grab->dwellReady ? 0U : shared;
+    for (size_t index = 0; index < kWindowRegionCount; ++index) {
+      const auto region = static_cast<WindowRegion>(index);
+      if (zones.forRegion(region) == DropZoneAction::None) {
+        closed |= windowRegionBit(region);
+      }
+    }
+    const auto hit = dropZoneAt(area, m_cursor->x, m_cursor->y, closed);
     if (!hit) {
       grab->region.reset();
       grab->regionOutput = nullptr;
       m_server->hideInsertHint();
       return;
     }
-    std::optional<wlr_box> content =
-        grab->view->floatingRegionBox(*hit, output->usableArea(), &workspace->layoutConfig());
+    std::optional<wlr_box> content;
+    if (zones.forRegion(*hit) == DropZoneAction::Maximize) {
+      // The zone maximizes: the preview shows the box the window will take, not the region.
+      content = grab->view->floatingMaximizedBox(
+          output->usableArea(), false, grab->view->titleBarHeight(), &workspace->layoutConfig()
+      );
+    } else {
+      content = grab->view->floatingRegionBox(*hit, output->usableArea(), &workspace->layoutConfig());
+    }
     if (!content || content->width <= 0 || content->height <= 0) {
       grab->region.reset();
       grab->regionOutput = nullptr;
@@ -3402,13 +3418,17 @@ namespace umbriel {
         && workspace != nullptr
         && workspace->layoutConfig().stacking.dropZones
         && view->canSetRegion(workspace)) {
+      // A maximizing zone maximizes instead of taking a region.
+      const bool maximize =
+          workspace->layoutConfig().stacking.dropZoneActions.forRegion(*region) == DropZoneAction::Maximize;
       FloatingGeometry normalPosition;
       normalPosition.rememberPositionFraction({preDragX, preDragY}, preDragArea);
       // The restore is a placement too: the remembered fraction can resolve outside the margin on a smaller output.
       const FloatingPoint restore = view->grabbableOrigin(
           normalPosition.restoredOrigin(usable).value_or(FloatingPoint{preDragX, preDragY}), usable
       );
-      if (!view->setRegion(*region, restore)) {
+      const bool placed = maximize ? view->setMaximizedForDrop(restore) : view->setRegion(*region, restore);
+      if (!placed) {
         // Client constraints can change after the preview was drawn. Keep the free drop when it no longer fits.
         view->setPosition(settled.x, settled.y);
       }

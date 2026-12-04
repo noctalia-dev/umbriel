@@ -184,6 +184,7 @@ Later values replace earlier ones. Strut edges are resolved independently, so a 
 | `layout.new_exits_fullscreen`                | Choose which arriving windows exit fullscreen; see [Leaving fullscreen](layout.md#leaving-fullscreen).                                                         |
 | `layout.client_maximize`                     | Choose `"column"` or `"edges"` for a tiled or stacking window's own maximize request; see [Maximize and fullscreen](window-states.md#maximize-and-fullscreen). |
 | `layout.stacking.drop_zones`                 | Enable edge and corner drag previews and placement in stacking; defaults to `true`.                                                                            |
+| `layout.stacking.drop_zone_actions.*`        | Choose `"half"`, `"maximize"`, or `"none"` for what each drop zone does with a dropped window; defaults to `"half"`.                                           |
 | `layout.scrolling.default_extent_fraction`   | Set the initial scrolling-column extent.                                                                                                                       |
 | `layout.scrolling.center_underfull_strip`    | Center or start-align an underfull strip.                                                                                                                      |
 | `layout.scrolling.center_focused`            | Control when focus changes center a column.                                                                                                                    |

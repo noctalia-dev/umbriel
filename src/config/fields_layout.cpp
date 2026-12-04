@@ -56,6 +56,30 @@ namespace umbriel {
       return choices;
     }
 
+    const registry::Choices<DropZoneAction>& dropZoneActions() {
+      static const registry::Choices<DropZoneAction> choices{
+          {.name = "half", .value = DropZoneAction::Half},
+          {.name = "maximize", .value = DropZoneAction::Maximize},
+          {.name = "none", .value = DropZoneAction::None},
+      };
+      return choices;
+    }
+
+    // One key per region, spelled the way `window-set-region` spells it.
+    const registry::Fields<DropZoneActions>& dropZoneActionFields() {
+      static const registry::Fields<DropZoneActions> fields{
+          choice("left", &DropZoneActions::left, dropZoneActions()),
+          choice("right", &DropZoneActions::right, dropZoneActions()),
+          choice("top", &DropZoneActions::top, dropZoneActions()),
+          choice("bottom", &DropZoneActions::bottom, dropZoneActions()),
+          choice("top_left", &DropZoneActions::topLeft, dropZoneActions()),
+          choice("top_right", &DropZoneActions::topRight, dropZoneActions()),
+          choice("bottom_left", &DropZoneActions::bottomLeft, dropZoneActions()),
+          choice("bottom_right", &DropZoneActions::bottomRight, dropZoneActions()),
+      };
+      return fields;
+    }
+
     const registry::Choices<NewTabPosition>& newTabPositions() {
       static const registry::Choices<NewTabPosition> choices{
           {.name = "end", .value = NewTabPosition::End},
@@ -196,6 +220,7 @@ namespace umbriel {
       };
       static const Fields<Stacking> stacking{
           boolean("drop_zones", &Stacking::dropZones),
+          table("drop_zone_actions", &Stacking::dropZoneActions, dropZoneActionFields()),
       };
       static const Fields<Tabs> tabs{
           choice("default_display", &Tabs::defaultDisplay, columnDisplays()),
