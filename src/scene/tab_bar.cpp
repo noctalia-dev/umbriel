@@ -228,14 +228,21 @@ namespace umbriel {
     const TabStrip strip = visibleStrip();
     const size_t tabs = m_model.tabs.size();
     const int barLength = length();
-    const TabBarParts parts = tabBarParts(barLength, thickness(), tabGap(), strip.count < tabs);
+    const TabBarParts parts = tabBarParts(barLength, thickness(), m_style.tabGap, strip.count < tabs);
+    // An attached bar is part of its window's frame, so the space between its slots is filled too.
+    if (attached()) {
+      drawFill(m_strip, span(0, barLength), m_style.colors.gap, m_alpha);
+      wlr_scene_node_lower_to_bottom(&m_strip.fill->node);
+    } else {
+      destroySlot(m_strip);
+    }
     while (m_slots.size() > strip.count) {
       destroySlot(m_slots.back());
       m_slots.pop_back();
     }
     m_slots.resize(strip.count);
     for (size_t position = 0; position < m_slots.size(); ++position) {
-      const TabSlot slot = tabSlot(parts.slotsWidth, strip.count, position, tabGap());
+      const TabSlot slot = tabSlot(parts.slotsWidth, strip.count, position, m_style.tabGap);
       drawSlot(m_slots[position], strip.first + position, span(parts.slotsX + slot.x, slot.width));
     }
     // The buttons cycle through every tab, wrapping at the ends, so neither ever has nothing to do.
@@ -262,13 +269,14 @@ namespace umbriel {
     if (through < 0.0 || through >= static_cast<double>(thickness())) {
       return {};
     }
-    return tabBarPointAt(length(), thickness(), tabGap(), visibleStrip(), m_model.tabs.size(), along);
+    return tabBarPointAt(length(), thickness(), m_style.tabGap, visibleStrip(), m_model.tabs.size(), along);
   }
 
   TabBarDrop TabBar::dropAt(double localX, double localY) const {
     const int barLength = length();
-    const TabDropPoint point =
-        tabBarDropAt(barLength, thickness(), tabGap(), visibleStrip(), m_model.tabs.size(), across() ? localX : localY);
+    const TabDropPoint point = tabBarDropAt(
+        barLength, thickness(), m_style.tabGap, visibleStrip(), m_model.tabs.size(), across() ? localX : localY
+    );
     const int start =
         std::clamp(point.boundary - kDropMarkerThickness / 2, 0, std::max(0, barLength - kDropMarkerThickness));
     return {.row = point.row, .marker = span(start, kDropMarkerThickness)};

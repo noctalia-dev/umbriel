@@ -8,8 +8,9 @@ readonly POINTER="${UMBRIEL_POINTER_CLIENT:-./build-debug/tests/pointer-client}"
 readonly FRAME="$UMBRIEL_RUNTIME_DIR/frame.png"
 readonly BAR_PX='r > 0.9 && g < 0.1 && b < 0.1'
 readonly BORDER_PX='b > 0.9 && r < 0.1 && g < 0.1'
-# Only the backdrop has green. The border's own antialiasing leaves a trace of it in a square corner.
+# Only the backdrop has green, and only the space an attached bar fills between its slots has magenta. The border's own antialiasing leaves a trace of it in a square corner.
 readonly BEHIND_PX='g > 0.1'
+readonly GAP_PX='r > 0.9 && b > 0.9 && g < 0.1'
 
 cat >> "$UMBRIEL_CONFIG" <<'EOC'
 
@@ -56,6 +57,7 @@ unfocused = "#0000FFFF"
 [colors.tab_bar]
 active = "#FF0000FF"
 background = "#FF0000FF"
+  gap = "#FF00FFFF"
 EOC
 
 # Set `key = value` in the configuration.
@@ -116,38 +118,26 @@ capture
 plain=$(box "$BORDER_PX")
 "$UMBRIEL" msg column-show-tab-bar > /dev/null
 
-# The backdrop left between two slots: none of an attached bar, and tab_gap of any other, even against its window.
-while read -r attach gap between; do
+# What shows between two slots, tab_gap wide: the backdrop beside a bar that is not attached, even against its window,
+# and the gap colour in one that is.
+while read -r attach gap behind filled; do
   position=top
   configure attach "\"$attach\""
   configure gap "$gap"
   configure corner_radius 0
   capture
   measure
-  shown=$(count "$BEHIND_PX" "${bw}x1+$bx+$((by + 12))")
-  ((shown == between)) || fail "with gap $gap the slots are ${shown}px apart, not $between"
+  read -r shown between <<< "$(count "$BEHIND_PX" "$GAP_PX" "${bw}x1+$bx+$((by + 12))" | xargs)"
+  ((shown == behind && between == filled)) || fail "with gap $gap, $shown pixels show the backdrop and $between the gap colour"
 done << 'EOC'
-none 0 60
-joined 5 0
-none 0 60
-framed 5 0
-none 5 60
+none 0 60 0
+joined 5 0 60
+none 0 60 0
+framed 5 0 60
+none 5 60 0
 EOC
 
-# A press just inside the second slot, where a bar that is not attached has space between its slots.
-shown_tab() { "$UMBRIEL" windows --json | jq -r '.[] | select(.tab_hidden | not) | .title'; }
-for attach in joined framed; do
-  configure attach "\"$attach\""
-  capture
-  measure
-  "$POINTER" 1280 720 move $((bx + 5)) $((by + 12)) click 272
-  "$UMBRIEL" settle
-  first=$(shown_tab)
-  "$POINTER" 1280 720 move $((bx + bw / 2 + 5)) $((by + 12)) click 272
-  "$UMBRIEL" settle
-  [[ $(shown_tab) != "$first" ]] || fail "a click at the second slot's start did not select it"
-done
-
+configure tab_gap 0
 for position in top bottom left right; do
   configure position "\"$position\""
   for attach in joined framed; do

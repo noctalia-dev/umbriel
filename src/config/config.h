@@ -780,6 +780,8 @@ namespace umbriel {
         // A hidden tab whose window asks for attention.
         std::array<float, 4> urgent{1.0F, 0.4196078F, 0.4196078F, 1.0F};
         std::array<float, 4> urgentText{0.0784314F, 0.0784314F, 0.0980392F, 1.0F};
+        // Between the slots of a joined or framed bar.
+        std::array<float, 4> gap{0.0509804F, 0.0509804F, 0.0627451F, 1.0F};
         bool operator==(const TabBar&) const = default;
       } tabBar;
 
@@ -847,7 +849,7 @@ namespace umbriel {
         std::string font = "sans 10";
         // Space a title keeps from either end of its slot.
         int padding = 8;
-        // Space between neighbouring slots of a bar that is not attached.
+        // Space between neighbouring slots.
         int tabGap = 2;
         // Space between the bar and its window when it is not attached; -1 follows the layout gap.
         int gap = -1;

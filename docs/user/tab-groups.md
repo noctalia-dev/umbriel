@@ -74,7 +74,7 @@ overflow = "scroll"
 | `height`           | `24`        | Thickness in logical pixels, from 2 to 400: the bar's height on the top or bottom, its width on the left or right. The group reserves the bar and its `gap` beside it. Give a side bar with titles room for them, such as `160`.                                                |
 | `font`             | `"sans 10"` | Title font as a Pango description, such as `"Inter Bold 9"`.                                                                                                                                                                                                                    |
 | `padding`          | `8`         | Space a title keeps from either end of its slot.                                                                                                                                                                                                                                |
-| `tab_gap`          | `2`         | Space between neighbouring slots. The slots of a bar that is joined or framed touch.                                                                                                                                                                                            |
+| `tab_gap`          | `2`         | Space between neighbouring slots. A bar that is joined or framed fills it with the `gap` colour.                                                                                                                                                                                |
 | `gap`              | `-1`        | Space between the bar and its window, from 0 to 500; `-1` follows the [layout `gap`](layout.md#settings-for-every-layout). A bar that is joined or framed has none.                                                                                                             |
 | `corner_radius`    | `-1`        | Slot corner radius; `-1` follows `corner_radius`. A bar that is joined or framed rounds its outer corners with its window's instead.                                                                                                                                            |
 | `title_format`     | `"{title}"` | Slot label. `{title}`, `{app_id}`, and `{index}` (from 1) are replaced; a window without a title shows its app id. `""` draws the slots alone; pair it with a small `height` for a thin strip.                                                                                  |
@@ -98,15 +98,17 @@ active_unfocused = "#292933FF"
 active_unfocused_text = "#E8E8EAFF"
 urgent = "#FF6B6BFF"
 urgent_text = "#141419FF"
+gap = "#0D0D10FF"
 ```
 
-| Key                     | Description                                       |
-| ----------------------- | ------------------------------------------------- |
-| `background`            | Slots of tabs that are neither active nor urgent. |
-| `text`                  | Their titles.                                     |
-| `active`                | The active tab's slot in the focused column.      |
-| `active_text`           | Its title.                                        |
-| `active_unfocused`      | The active tab's slot in any other column.        |
-| `active_unfocused_text` | Its title.                                        |
-| `urgent`                | The slot of a hidden tab that asks for attention. |
-| `urgent_text`           | Its title.                                        |
+| Key                     | Description                                          |
+| ----------------------- | ---------------------------------------------------- |
+| `background`            | Slots of tabs that are neither active nor urgent.    |
+| `text`                  | Their titles.                                        |
+| `active`                | The active tab's slot in the focused column.         |
+| `active_text`           | Its title.                                           |
+| `active_unfocused`      | The active tab's slot in any other column.           |
+| `active_unfocused_text` | Its title.                                           |
+| `urgent`                | The slot of a hidden tab that asks for attention.    |
+| `urgent_text`           | Its title.                                           |
+| `gap`                   | Between the slots of a bar that is joined or framed. |

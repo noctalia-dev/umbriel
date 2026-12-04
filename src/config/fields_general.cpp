@@ -69,6 +69,7 @@ namespace umbriel {
           color("active_unfocused_text", &C::TabBar::activeUnfocusedText),
           color("urgent", &C::TabBar::urgent),
           color("urgent_text", &C::TabBar::urgentText),
+          color("gap", &C::TabBar::gap),
       };
       static const registry::Fields<C> fields{
           color("background", &C::background),

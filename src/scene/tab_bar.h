@@ -93,8 +93,6 @@ namespace umbriel {
     // Whether the bar and its window draw as one surface.
     bool attached() const { return m_style.attach != TabBarAttach::None; }
     bool framed() const { return m_style.attach == TabBarAttach::Framed; }
-    // Space between neighbouring slots, which an attached bar does not leave: its window's frame holds no holes.
-    int tabGap() const { return attached() ? 0 : m_style.tabGap; }
     // The frame an attached bar shares with its window, rounded, for a fill at `x`, `y` in the bar.
     clipped_region attachedClip(int x, int y) const;
     // `box` running on under a joined bar's border, whose outer edge a fractional scale antialiases.
@@ -140,6 +138,8 @@ namespace umbriel {
     std::vector<Slot> m_slots;
     Slot m_previousButton;
     Slot m_nextButton;
+    // Behind the slots of an attached bar, showing between them.
+    Slot m_strip;
     bool m_focused = false;
     float m_alpha = 1.0F;
     int m_opaqueBorderInset = 0;
