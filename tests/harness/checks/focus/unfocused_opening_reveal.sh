@@ -5,6 +5,7 @@ source "$UMBRIEL_HARNESS_LIB"
 
 readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
 readonly SHOT="$UMBRIEL_RUNTIME_DIR/unfocused-opening-reveal.png"
+readonly PANEL_LOG="$UMBRIEL_RUNTIME_DIR/unfocused-opening-reveal-panel.log"
 
 windows() { "$UMBRIEL" windows --json; }
 
@@ -21,10 +22,10 @@ assert_active() {
 }
 
 assert_pixel() {
-  local expected=$1 context=$2 actual
-  actual=$("$UMBRIEL_PIXEL_PROBE" "$SHOT" pixel 300 360)
+  local x=$1 y=$2 expected=$3 context=$4 actual
+  actual=$("$UMBRIEL_PIXEL_PROBE" "$SHOT" pixel "$x" "$y")
   if [[ $actual != "$expected" ]]; then
-    echo "$context: expected RGB $expected at 300,360, got $actual"
+    echo "$context: expected RGB $expected at $x,$y, got $actual"
     return 1
   fi
 }
@@ -71,6 +72,12 @@ default_focused = false
 EOF
 "$UMBRIEL" msg config-reload >/dev/null
 
+# A top-layer panel proves an unfocused fullscreen column stays below shell layers instead of covering them.
+"$UMBRIEL_LAYER_CLIENT" HEADLESS-1 40 >"$PANEL_LOG" 2>&1 &
+PANEL_PID=$!
+await_lines "$PANEL_LOG" ready 1 0.025
+"$UMBRIEL" settle
+
 spawn_client reveal-focus 0xFF0000FF
 "$UMBRIEL" settle
 assert_active reveal-focus
@@ -88,7 +95,9 @@ if [[ $(field_of reveal-focus x) != "$focused_x" ]]; then
   exit 1
 fi
 grim -o HEADLESS-1 "$SHOT"
-assert_pixel '0 0 255' "an unfocused edge-maximized opener covered the focused window"
+assert_pixel 300 360 '0 0 255' "an unfocused edge-maximized opener covered the focused window"
+assert_pixel 700 360 '0 255 0' "an unfocused edge-maximized opener is not beside the focused column"
+assert_pixel 1200 20 '32 32 32' "an unfocused edge-maximized opener covered the top layer"
 stop_client reveal-edges
 "$UMBRIEL" settle
 assert_active reveal-focus
@@ -106,6 +115,11 @@ if [[ $(field_of reveal-focus x) != "$focused_x" ]]; then
   exit 1
 fi
 grim -o HEADLESS-1 "$SHOT"
-assert_pixel '0 0 255' "an unfocused fullscreen opener covered the focused window"
+assert_pixel 300 360 '0 0 255' "an unfocused fullscreen opener covered the focused window"
+assert_pixel 700 360 '0 255 0' "an unfocused fullscreen opener is not beside the focused column"
+assert_pixel 1200 20 '32 32 32' "an unfocused fullscreen opener covered the top layer"
 
-echo "unfocused fullscreen and edge-maximized openers kept the focused scrolling column revealed"
+kill "$PANEL_PID" 2>/dev/null || true
+wait "$PANEL_PID" 2>/dev/null || true
+
+echo "unfocused fullscreen and edge-maximized openers kept the focused scrolling column revealed and stayed below top layers"

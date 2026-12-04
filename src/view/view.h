@@ -481,7 +481,7 @@ namespace umbriel {
     // Compositor-driven fullscreen toggle (keybind); client requests use handleRequestFullscreen.
     void toggleFullscreen();
     void applyDeferredUnfullscreen();
-    void setMaximizedToEdges(bool maximized, bool animate = true);
+    void setMaximizedToEdges(bool maximized, bool animate = true, bool reveal = true);
     void toggleMaximizedToEdges();
     // Compositor-driven maximize toggle (keybind). A floating window fills its
     // output's usable area and restores to the box it had before; tiled windows
@@ -651,7 +651,9 @@ namespace umbriel {
     void recordOpeningParentRequest(bool parentRequested);
     bool openingParented() const;
     void handleSetParent();
-    void setFullscreen(bool fullscreen, FullscreenExitLayout exitLayout = FullscreenExitLayout::Immediate);
+    void setFullscreen(
+        bool fullscreen, FullscreenExitLayout exitLayout = FullscreenExitLayout::Immediate, bool reveal = true
+    );
     void handleSetTitle();
     void handleSetAppId();
     void handleForeignActivate();

@@ -351,7 +351,7 @@ namespace umbriel {
     }
   }
 
-  void View::setMaximizedToEdges(bool maximized, bool animate) {
+  void View::setMaximizedToEdges(bool maximized, bool animate, bool reveal) {
     if (!maximized) {
       m_restoreMaximizedToEdges = false;
     }
@@ -371,7 +371,9 @@ namespace umbriel {
       // The state changes below re-present the window at its new tile size. Arrange first, so the motion starts from
       // the box on screen and owns the presentation from here on. Unanimated callers (entering fullscreen, floating, a
       // drag) arrange the result themselves and must not snap to the intermediate tile first.
-      m_workspace->snapVisible(this);
+      if (reveal) {
+        m_workspace->snapVisible(this);
+      }
       m_workspace->arrange(true);
     }
     bool columnFullWidth = false;
@@ -386,7 +388,9 @@ namespace umbriel {
     }
     showDecorations(!maximized && !scheduledFullscreen());
     if (m_workspace != nullptr) {
-      m_workspace->snapVisible(this);
+      if (reveal) {
+        m_workspace->snapVisible(this);
+      }
       if (leavingFullscreen) {
         // setFullscreen deferred its layout so this final maximize state and edge size replace the pending fullscreen
         // configure together.
@@ -1003,7 +1007,7 @@ namespace umbriel {
     refreshStateRuleEffects();
   }
 
-  void View::setFullscreen(bool fullscreen, FullscreenExitLayout exitLayout) {
+  void View::setFullscreen(bool fullscreen, FullscreenExitLayout exitLayout, bool reveal) {
     assert(!attached());
     m_deferredUnfullscreen.clear();
     const bool refreshHoverFocus = !fullscreen
@@ -1016,7 +1020,7 @@ namespace umbriel {
         static_cast<const void*>(this), fullscreen, m_tiled, m_workspace != nullptr && m_workspace->active()
     );
     if (fullscreen && m_maximizedToEdges) {
-      setMaximizedToEdges(false, false);
+      setMaximizedToEdges(false, false, reveal);
       m_restoreMaximizedToEdges = true;
     }
     if (fullscreen && !m_tiled && !scheduledFullscreen() && !currentFullscreen()) {
@@ -1070,7 +1074,9 @@ namespace umbriel {
       raiseToTop();
       // Snap scroll to the now viewport-wide column and reflow neighbors.
       if (m_workspace != nullptr) {
-        m_workspace->snapVisible(this);
+        if (reveal) {
+          m_workspace->snapVisible(this);
+        }
         // Arrange now, not at the next frame: the fullscreen configure must carry the output size, and the resize
         // animation must own the presentation before a fast client commits, or that commit shows its old buffer
         // centered on the backdrop. arrange() sends the full-output size even when this workspace is hidden.
