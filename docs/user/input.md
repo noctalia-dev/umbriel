@@ -147,7 +147,7 @@ map_to_output = "eDP-1"
 
 Without `map_to_output`, a touchscreen maps to the output its device reports, or to the built-in panel (`eDP-`, `LVDS-`, or `DSI-`) when exactly one is enabled. Otherwise it spans all outputs.
 
-A touchscreen reports its output through the `WL_OUTPUT` udev property. A udev rule can set it, so each touchscreen keeps its own monitor:
+A touchscreen reports its output through the `WL_OUTPUT` udev property. With several touchscreens, leave `map_to_output` unset, since it applies to all of them, and give each one a udev rule so it keeps its own monitor:
 
 ```text
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="1234", ATTRS{idProduct}=="5678", ENV{WL_OUTPUT}="DP-1"
