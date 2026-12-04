@@ -6,6 +6,7 @@
 #include "view/chrome_attachment.h"
 
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <span>
 #include <string>
@@ -55,6 +56,7 @@ namespace umbriel {
     void redraw();
     void updateColors();
     void updateButtonIcon(TitleBarButton button, const std::array<float, 4>& color, float alpha, bool visible);
+    void setLabelBuffer(wlr_buffer* buffer);
     std::span<const TitleBarButton> visibleButtons() const;
     void updateBlur();
     clipped_region frameClip(int x, int y, int outset = 0) const;
@@ -69,6 +71,8 @@ namespace umbriel {
     SurfaceBlurOptions m_blurOptions;
     bool m_blurLive = false;
     wlr_scene_buffer* m_label = nullptr;
+    // The label buffer m_label shows, locked so an unchanged label is recognized and keeps its uploaded texture.
+    wlr_buffer* m_labelBuffer = nullptr;
     wlr_scene_rect* m_close = nullptr;
     wlr_scene_rect* m_maximize = nullptr;
     wlr_scene_rect* m_minimize = nullptr;
@@ -88,6 +92,8 @@ namespace umbriel {
     bool m_maximizeEnabled = true;
     bool m_maximized = false;
     bool m_preview = false;
+    // Configuration a preview last redrew for. Previews sync on every overview layout and redraw only after a reload.
+    uint64_t m_configGeneration = 0;
     int m_opaqueBorderInset = 0;
     float m_alpha = 1.0F;
     float m_blurAlpha = 1.0F;

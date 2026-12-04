@@ -98,6 +98,12 @@ Scene construction queries hardware gamma capability only when a gamma transform
 
 This reduces unnecessary DRM work, but did not resolve the reported DDC-triggered lag on the affected hardware.
 
+### Batched scene updates
+
+Every scene setter that changes a node recomputes visibility and output membership for every node under the changed area, then damages the outputs. An overview frame changes dozens of nodes per card. `umbrielfx_scene_begin_update_batch` and `umbrielfx_scene_end_update_batch` defer that work: inside a batch a change only records its old visible region and new bounds, and the outermost end walks the union once and damages the old regions plus what is visible in it now. The overview wraps each layout pass and each card relayout after a client commit in a batch. Visibility, output membership, and damage are stale inside one, so nothing may build an output's state until it ends; `scene_output_build_state` asserts this. `perf-budget-update-batch` checks that a batch ends with the visibility separate updates reach and damages at least what they damage.
+
+Setting a scene buffer's buffer drops its uploaded texture, even for the same buffer. Title and tab bar labels therefore keep a lock on the label buffer they show and set it only when it changes, so a redraw during a resize or an overview animation uploads only labels that changed. Overview card captions are re-rendered on a width change only when the title is cut at the old or the new width.
+
 ### Hardware-cursor capture pacing
 
 **Invariant:** a plane-cursor transition on an output whose capture source carries a live cursor-metadata session must deliver a frame, even when nothing else damaged the output. A cursor that is already hidden and merely moves presents nothing and therefore lands no damage.

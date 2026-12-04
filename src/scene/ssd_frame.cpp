@@ -1,6 +1,7 @@
 #include "scene/ssd_frame.h"
 
 #include "config/config.h"
+#include "config/store.h"
 #include "scene/color.h"
 #include "scene/tab_label_cache.h"
 #include "scene/title_bar_icon.h"
@@ -50,6 +51,7 @@ namespace umbriel {
         wlr_buffer_unlock(buffer);
       }
     }
+    setLabelBuffer(nullptr);
   }
 
   void SsdFrame::layout(const ViewChromeGeometry& geometry) {
@@ -300,6 +302,16 @@ namespace umbriel {
     updateBlur();
   }
 
+  void SsdFrame::setLabelBuffer(wlr_buffer* buffer) {
+    if (buffer == m_labelBuffer) {
+      return;
+    }
+    if (m_labelBuffer != nullptr) {
+      wlr_buffer_unlock(m_labelBuffer);
+    }
+    m_labelBuffer = buffer != nullptr ? wlr_buffer_lock(buffer) : nullptr;
+  }
+
   void SsdFrame::redraw() {
     const auto& g = m_geometry;
     const int h = g.titleBarHeight;
@@ -386,14 +398,17 @@ namespace umbriel {
         wlr_scene_node_destroy(&m_label->node);
         m_label = nullptr;
       }
+      setLabelBuffer(nullptr);
     } else {
       if (m_label == nullptr) {
         m_label = wlr_scene_buffer_create(m_tree, label->buffer);
         m_label->point_accepts_input = rejectInput;
         wlr_scene_node_lower_to_bottom(&m_label->node);
-      } else {
+      } else if (label->buffer != m_labelBuffer) {
+        // Setting a buffer drops the uploaded texture, so only a different label is set.
         wlr_scene_buffer_set_buffer(m_label, label->buffer);
       }
+      setLabelBuffer(label->buffer);
       wlr_scene_buffer_set_dest_size(m_label, std::max(1, zoomed(label->width)), std::max(1, zoomed(label->height)));
       const int x = titleBarLabelX(parts, g.contentWidth, label->width, style.titleAlign);
       wlr_scene_node_set_position(&m_label->node, zoomed(x), zoomed(-h + (h - label->height) / 2));
@@ -473,6 +488,7 @@ namespace umbriel {
   std::unique_ptr<ViewChromeAttachment> SsdFrame::makePreview(wlr_scene_tree* parent) const {
     auto preview = std::make_unique<SsdFrame>(parent, m_labels);
     preview->m_preview = true;
+    preview->m_configGeneration = configStore().generation();
     syncPreview(*preview);
     return preview;
   }
@@ -486,7 +502,10 @@ namespace umbriel {
       frame->setFocused(m_focused);
       frame->setOpaqueBorderInset(m_opaqueBorderInset);
       frame->setBlurOptions(m_blurOptions);
-      frame->reloadConfig();
+      if (const uint64_t generation = configStore().generation(); frame->m_configGeneration != generation) {
+        frame->m_configGeneration = generation;
+        frame->reloadConfig();
+      }
     }
   }
 } // namespace umbriel

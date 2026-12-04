@@ -1,5 +1,6 @@
 // Compact budget tests for offscreen scratch pool eviction, persistent cache
-// eviction, and 8-bit quantized opacity setter dirty-checking.
+// eviction, 8-bit quantized opacity setter dirty-checking, and batched node
+// updates.
 #include "render_fixture.h"
 
 static void render_frame(struct fixture* fixture, struct wlr_scene_output* scene_output, bool* rendered_out) {
@@ -176,6 +177,88 @@ static bool test_persistent_cache_eviction(struct fixture* fixture) {
   return ok;
 }
 
+// Two copies of one scene: rects[0] covers the output, the others overlap it.
+struct batch_scene {
+  struct wlr_scene* scene;
+  struct wlr_scene_output* output;
+  struct wlr_scene_rect* rects[3];
+};
+
+static bool batch_scene_init(struct fixture* fixture, struct batch_scene* s) {
+  *s = (struct batch_scene){0};
+  s->scene = wlr_scene_create();
+  if (s->scene == NULL) {
+    return false;
+  }
+  s->output = wlr_scene_output_create(s->scene, fixture->output);
+  const float opaque[4] = {0.2f, 0.4f, 0.6f, 1.0f};
+  s->rects[0] = wlr_scene_rect_create(&s->scene->tree, TEST_WIDTH, TEST_HEIGHT, opaque);
+  s->rects[1] = wlr_scene_rect_create(&s->scene->tree, 6, 6, opaque);
+  s->rects[2] = wlr_scene_rect_create(&s->scene->tree, 4, 4, opaque);
+  if (s->output == NULL || s->rects[0] == NULL || s->rects[1] == NULL || s->rects[2] == NULL) {
+    return false;
+  }
+  wlr_scene_node_set_position(&s->rects[2]->node, 8, 8);
+  pixman_region32_clear(&s->output->pending_commit_damage);
+  return true;
+}
+
+// Moves one rect twice, resizes it between the moves, and hides the other.
+static void batch_scene_change(struct batch_scene* s) {
+  wlr_scene_node_set_position(&s->rects[1]->node, 5, 3);
+  wlr_scene_rect_set_size(s->rects[1], 7, 9);
+  wlr_scene_node_set_enabled(&s->rects[2]->node, false);
+  wlr_scene_node_set_position(&s->rects[1]->node, 2, 4);
+}
+
+static void batch_scene_finish(struct batch_scene* s) {
+  if (s->output != NULL) {
+    wlr_scene_output_destroy(s->output);
+  }
+  if (s->scene != NULL) {
+    wlr_scene_node_destroy(&s->scene->tree.node);
+  }
+}
+
+static bool test_update_batch(struct fixture* fixture) {
+  struct batch_scene separate, batched;
+  bool ok = check(batch_scene_init(fixture, &separate), "separate scene created");
+  ok &= check(batch_scene_init(fixture, &batched), "batched scene created");
+  if (!ok) {
+    batch_scene_finish(&separate);
+    batch_scene_finish(&batched);
+    return false;
+  }
+
+  batch_scene_change(&separate);
+
+  umbrielfx_scene_begin_update_batch(batched.scene);
+  umbrielfx_scene_begin_update_batch(batched.scene);
+  batch_scene_change(&batched);
+  umbrielfx_scene_end_update_batch(batched.scene);
+  ok &= check(pixman_region32_empty(&batched.output->pending_commit_damage), "a nested batch end defers the damage");
+  umbrielfx_scene_end_update_batch(batched.scene);
+
+  for (size_t i = 0; i < 3; i++) {
+    ok &= check(
+        pixman_region32_equal(&separate.rects[i]->node.visible, &batched.rects[i]->node.visible),
+        "a batch ends with the visibility separate updates reach"
+    );
+  }
+  pixman_region32_t missed;
+  pixman_region32_init(&missed);
+  pixman_region32_subtract(&missed, &separate.output->pending_commit_damage, &batched.output->pending_commit_damage);
+  ok &= check(
+      pixman_region32_not_empty(&batched.output->pending_commit_damage) && pixman_region32_empty(&missed),
+      "a batch damages everything separate updates do"
+  );
+  pixman_region32_fini(&missed);
+
+  batch_scene_finish(&separate);
+  batch_scene_finish(&batched);
+  return ok;
+}
+
 int main(int argc, char** argv) {
   if (argc != 2) {
     fprintf(stderr, "usage: %s <case>\n", argv[0]);
@@ -194,6 +277,8 @@ int main(int argc, char** argv) {
     ok = test_scratch_pool_eviction(&fixture);
   } else if (strcmp(argv[1], "persistent-cache-eviction") == 0) {
     ok = test_persistent_cache_eviction(&fixture);
+  } else if (strcmp(argv[1], "update-batch") == 0) {
+    ok = test_update_batch(&fixture);
   } else {
     fprintf(stderr, "unknown case: %s\n", argv[1]);
     ok = false;

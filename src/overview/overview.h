@@ -237,8 +237,12 @@ namespace umbriel {
       bool closeShown = false; // the button takes presses, even while a hover-only glyph is hidden
       wlr_scene_rect* captionBackground = nullptr;
       wlr_scene_buffer* caption = nullptr;
-      std::string captionText;
+      // What the caption was rendered from. Only a caption cut to its width depends on that width: one whose uncut
+      // width fits both the old and the new width renders the same.
+      std::string captionMarkup;
+      std::string captionFont;
       int captionMaxWidth = 0;
+      int captionUncutWidth = 0;
       double captionScale = 0;
     };
 
