@@ -18,16 +18,14 @@ namespace umbriel {
     return glyph;
   }
 
-  wlr_buffer*
-  renderTitleBarIcon(TitleBarButton button, int pixels, const std::array<float, 4>& color, const TitleBarGlyph& glyph) {
+  wlr_buffer* renderTitleBarIcon(
+      TitleBarButton button, int pixels, const std::array<float, 4>& color, const TitleBarGlyph& glyph,
+      const std::optional<std::array<float, 4>>& outline
+  ) {
     pixels = std::max(1, pixels);
     cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pixels, pixels);
     cairo_t* cr = cairo_create(surface);
     cairo_scale(cr, pixels, pixels);
-    cairo_set_source_rgba(cr, color[0], color[1], color[2], color[3]);
-    cairo_set_line_width(cr, glyph.stroke);
-    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
-    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
     const double lo = 0.5 - (glyph.size / 2.0);
     const double hi = 0.5 + (glyph.size / 2.0);
     switch (button) {
@@ -48,6 +46,15 @@ namespace umbriel {
       break;
     }
     }
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    if (outline) {
+      cairo_set_source_rgba(cr, (*outline)[0], (*outline)[1], (*outline)[2], (*outline)[3]);
+      cairo_set_line_width(cr, glyph.stroke * 2.5);
+      cairo_stroke_preserve(cr);
+    }
+    cairo_set_source_rgba(cr, color[0], color[1], color[2], color[3]);
+    cairo_set_line_width(cr, glyph.stroke);
     cairo_stroke(cr);
     cairo_destroy(cr);
     return createCairoBuffer(surface);

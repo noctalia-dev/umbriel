@@ -32,7 +32,6 @@ namespace umbriel {
   TextBufferSize measureTextBuffer(const TextBufferParams& params) {
     const double scale = std::max(1.0, params.scale);
 
-    // Measure text with a throwaway 1×1 surface, scaled for HiDPI.
     cairo_surface_t* measureSurface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
     cairo_t* measureCr = cairo_create(measureSurface);
     cairo_scale(measureCr, scale, scale);
@@ -40,20 +39,16 @@ namespace umbriel {
     PangoLayout* measureLayout = pango_cairo_create_layout(measureCr);
     PangoFontDescription* fontDesc = pango_font_description_from_string(params.font.c_str());
     pango_layout_set_font_description(measureLayout, fontDesc);
-    const auto shapeLayout = [&params](PangoLayout* layout, int width) {
-      pango_layout_set_width(layout, width * PANGO_SCALE);
-      if (params.ellipsize) {
-        pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_END);
-        pango_layout_set_single_paragraph_mode(layout, TRUE);
-      } else {
-        pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
-        pango_layout_set_indent(layout, -params.hangingIndent * PANGO_SCALE);
-      }
-    };
-    shapeLayout(measureLayout, params.maxWidth);
+    pango_layout_set_width(measureLayout, params.maxWidth * PANGO_SCALE);
+    if (params.ellipsize) {
+      pango_layout_set_ellipsize(measureLayout, PANGO_ELLIPSIZE_END);
+      pango_layout_set_single_paragraph_mode(measureLayout, TRUE);
+    } else {
+      pango_layout_set_wrap(measureLayout, PANGO_WRAP_WORD_CHAR);
+      pango_layout_set_indent(measureLayout, -params.hangingIndent * PANGO_SCALE);
+    }
     pango_layout_set_markup(measureLayout, params.markup.c_str(), -1);
 
-    // pango_layout_get_pixel_size returns logical (pre-transform) dimensions.
     int textW = 0;
     int textH = 0;
     pango_layout_get_pixel_size(measureLayout, &textW, &textH);
@@ -62,18 +57,23 @@ namespace umbriel {
     cairo_destroy(measureCr);
     cairo_surface_destroy(measureSurface);
 
+    if (params.fixedWidth) {
+      textW = std::max(params.maxWidth, textW);
+    }
     return {
-        .logicalWidth = (params.fixedWidth ? std::max(params.maxWidth, textW) : textW) + params.padding * 2,
+        .logicalWidth = textW + params.padding * 2,
         .logicalHeight = textH + params.padding * 2,
     };
   }
 
-  TextBufferResult renderTextBuffer(const TextBufferParams& params) {
+  TextBufferResult renderTextBuffer(const TextBufferParams& params, const TextShadow& shadow) {
     const double scale = std::max(1.0, params.scale);
-    const auto measured = measureTextBuffer(params);
+    const TextBufferSize measured = measureTextBuffer(params);
     const int textW = measured.logicalWidth - params.padding * 2;
-    const int logicalW = measured.logicalWidth;
-    const int logicalH = measured.logicalHeight;
+    const int extraW = !shadow.markup.empty() ? std::max(0, shadow.dx) : 0;
+    const int extraH = !shadow.markup.empty() ? std::max(0, shadow.dy) : 0;
+    const int logicalW = measured.logicalWidth + extraW;
+    const int logicalH = measured.logicalHeight + extraH;
 
     // Compute logical and device-pixel dimensions.
     int pixelW = static_cast<int>(std::ceil(logicalW * scale));
@@ -104,6 +104,12 @@ namespace umbriel {
       pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
       pango_layout_set_indent(layout, -params.hangingIndent * PANGO_SCALE);
     }
+    // The shadow first, so the text lands on top of it and the two composite into one surface.
+    if (!shadow.markup.empty() && (shadow.dx != 0 || shadow.dy != 0)) {
+      pango_layout_set_markup(layout, shadow.markup.c_str(), -1);
+      cairo_move_to(cr, params.padding + shadow.dx, params.padding + shadow.dy);
+      pango_cairo_show_layout(cr, layout);
+    }
     pango_layout_set_markup(layout, params.markup.c_str(), -1);
     cairo_move_to(cr, params.padding, params.padding);
     pango_cairo_show_layout(cr, layout);
@@ -116,6 +122,8 @@ namespace umbriel {
         .buffer = createCairoBuffer(surface),
         .logicalWidth = logicalW,
         .logicalHeight = logicalH,
+        .textWidth = measured.logicalWidth,
+        .textHeight = measured.logicalHeight,
     };
   }
 
