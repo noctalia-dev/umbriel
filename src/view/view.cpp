@@ -889,8 +889,6 @@ namespace umbriel {
 
   void View::collectTransientTree(std::vector<wlr_scene_node*>& frames) { walkTransientTree(&frames); }
 
-  void View::syncTransientChildren() { walkTransientTree(nullptr); }
-
   void View::walkTransientTree(std::vector<wlr_scene_node*>* frames) {
     // An attached dialog stacks inside its parent's frame, which its parent's own raise already carried. Only the
     // raise stops there: the re-home still reaches an attached dialog, because the parent's frame can travel between
