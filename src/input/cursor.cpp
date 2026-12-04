@@ -82,20 +82,21 @@ namespace umbriel {
       return workspace != nullptr ? workspace->tabs().tabAt(lx, ly) : std::nullopt;
     }
 
-    // `[input.touchpad] scroll_factor` (overridden per direction by `horizontal`/`vertical`), times the
-    // `touchpad_scroll_factor` rule of the window under the pointer, scales a touchpad's smooth scroll delta, never the
-    // discrete value120 notches. Read per event so a reload applies on the next axis; non-touchpads and unset values
-    // stay at 1.0.
-    double touchpadScrollFactor(wlr_pointer* pointer, bool vertical, View* view) {
+    // Application scroll multiplier for one axis event. Touchpads use `[input.touchpad] scroll_factor` times the
+    // `touchpad_scroll_factor` rule of the window under the pointer; other libinput pointers use
+    // `[input.mouse] scroll_factor`. Read per event so a reload applies on the next axis; unset values stay at 1.0.
+    double appScrollFactor(wlr_pointer* pointer, bool vertical, View* view) {
       if (pointer == nullptr || !wlr_input_device_is_libinput(&pointer->base)) {
         return 1.0;
       }
       libinput_device* device = wlr_libinput_get_device_handle(&pointer->base);
-      if (device == nullptr || libinput_device_config_tap_get_finger_count(device) == 0) {
+      if (device == nullptr) {
         return 1.0;
       }
-      const std::optional<Config::Input::Touchpad::ScrollFactor>& factor = config().input.touchpad.scrollFactor;
-      const double windowFactor = view != nullptr ? view->touchpadScrollFactor() : 1.0;
+      const bool touchpad = libinput_device_config_tap_get_finger_count(device) != 0;
+      const std::optional<Config::Input::Touchpad::ScrollFactor>& factor =
+          touchpad ? config().input.touchpad.scrollFactor : config().input.mouse.scrollFactor;
+      const double windowFactor = touchpad && view != nullptr ? view->touchpadScrollFactor() : 1.0;
       return windowFactor * (factor ? (vertical ? factor->vertical : factor->horizontal).value_or(1.0) : 1.0);
     }
 
@@ -2201,10 +2202,11 @@ namespace umbriel {
       m_wheelAccum[orientation] = 0;
       wlr_surface* focused = m_server->seat()->wlr()->pointer_state.focused_surface;
       View* view = focused != nullptr ? View::fromSurface(wlr_surface_get_root_surface(focused)) : nullptr;
-      const double scale = touchpadScrollFactor(event->pointer, isVertical, view);
+      const double scale = appScrollFactor(event->pointer, isVertical, view);
+      // Touchpads send no value120, so this only scales wheel notches; wlroots accumulates partial ones.
       wlr_seat_pointer_notify_axis(
-          m_server->seat()->wlr(), event->time_msec, event->orientation, event->delta * scale, event->delta_discrete,
-          event->source, event->relative_direction
+          m_server->seat()->wlr(), event->time_msec, event->orientation, event->delta * scale,
+          static_cast<int32_t>(std::lround(event->delta_discrete * scale)), event->source, event->relative_direction
       );
       return;
     }

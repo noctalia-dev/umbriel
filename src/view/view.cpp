@@ -149,6 +149,7 @@ namespace umbriel {
   }
 
   void View::initCommon() {
+    pixman_region32_init(&m_clientBlurRegion);
     wlr_surface* surface = rootSurface();
     m_server->registerAnimatable(this);
     // Register map/unmap listeners BEFORE creating the scene tree so our handlers fire before wlroots' internal unmap
@@ -290,6 +291,7 @@ namespace umbriel {
   }
 
   View::~View() {
+    pixman_region32_fini(&m_clientBlurRegion);
     clearLaunchPlacement(true, true);
     if (m_effectSelectionIdle != nullptr) {
       wl_event_source_remove(m_effectSelectionIdle);
@@ -342,10 +344,7 @@ namespace umbriel {
       wlr_ext_foreign_toplevel_handle_v1_destroy(m_extForeign);
       m_extForeign = nullptr;
     }
-    if (m_captureSource != nullptr) {
-      wl_list_remove(&m_captureSourceDestroy.link);
-      m_captureSource = nullptr;
-    }
+    clearCaptureSources();
     if (m_captureScene != nullptr) {
       wlr_scene_node_destroy(&m_captureScene->tree.node);
       m_captureScene = nullptr;
@@ -1198,13 +1197,74 @@ namespace umbriel {
     if (output == nullptr || rootSurface() == nullptr) {
       return;
     }
-    if (m_captureSource != nullptr) {
-      umbrielfx_scene_capture_source_set_scale(m_captureSource, output->wlr()->scale);
+    for (const auto& capture : m_captureSources) {
+      umbrielfx_scene_capture_source_set_scale(capture->source, output->wlr()->scale * capture->factor);
     }
     forEachSurface(&Output::notifySurfaceScaleIter, output);
     forEachPopupSurface(&Output::notifySurfaceScaleIter, output);
     // Chrome that renders text follows the scale too.
     layoutChromeAttachment(m_chromeContentWidth, m_chromeContentHeight);
+  }
+
+  View::CaptureScaleClient& View::captureScaleClient(wl_client* client) {
+    auto existing =
+        std::ranges::find_if(m_captureScaleClients, [client](const auto& entry) { return entry->client == client; });
+    if (existing != m_captureScaleClients.end()) {
+      return **existing;
+    }
+    auto entry = std::make_unique<CaptureScaleClient>();
+    entry->view = this;
+    entry->client = client;
+    entry->destroy.notify = onCaptureScaleClientDestroy;
+    wl_client_add_destroy_listener(client, &entry->destroy);
+    return *m_captureScaleClients.emplace_back(std::move(entry));
+  }
+
+  bool View::prepareCaptureScaleClient(wl_client* client, float initialFactor) {
+    if (!m_mapped) {
+      return false;
+    }
+    CaptureScaleClient& settings = captureScaleClient(client);
+    if (settings.controller || settings.sourceRequested) {
+      return false;
+    }
+    settings.factor = initialFactor > 0.0F ? initialFactor : 1.0F;
+    settings.controller = true;
+    return true;
+  }
+
+  void View::setCaptureScaleOverride(wl_client* client, float factor) {
+    const float normalizedFactor = factor > 0.0F ? factor : 1.0F;
+    captureScaleClient(client).factor = normalizedFactor;
+    auto capture = std::ranges::find_if(m_captureSources, [client](const auto& entry) {
+      return entry->client == client && !entry->revoked;
+    });
+    if (capture != m_captureSources.end()) {
+      (*capture)->factor = normalizedFactor;
+      if (Output* output = currentOutput()) {
+        umbrielfx_scene_capture_source_set_scale((*capture)->source, output->wlr()->scale * (*capture)->factor);
+      }
+    }
+  }
+
+  void View::removeCaptureScaleController(wl_client* client) {
+    auto settings = std::ranges::find_if(m_captureScaleClients, [client](const auto& entry) {
+      return entry->client == client && entry->controller;
+    });
+    if (settings == m_captureScaleClients.end()) {
+      return;
+    }
+    Output* output = currentOutput();
+    for (const auto& capture : m_captureSources) {
+      if (capture->client == client && !capture->revoked) {
+        capture->factor = 1.0F;
+        if (output != nullptr) {
+          umbrielfx_scene_capture_source_set_scale(capture->source, output->wlr()->scale);
+        }
+      }
+    }
+    (*settings)->controller = false;
+    (*settings)->factor = 1.0F;
   }
 
   void View::unconstrainPopup(wlr_xdg_popup* popup) {

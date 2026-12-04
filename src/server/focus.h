@@ -26,14 +26,15 @@ namespace umbriel {
   // reveal would shift the grab offsets under the pointer), and a hover has a configurable limit on how far it may
   // scroll before it declines to focus at all.
   enum class FocusReason : uint8_t {
-    Directional,  // window-focus-* keybinds, focus-adjacent after close
+    Directional,  // window-focus-* keybinds, focus-adjacent after tiled close
     PointerPress, // plain click-to-focus
     PointerHover, // follows_mouse enter
     PointerScene, // follows_mouse = "always": a scene change left another window under a stationary pointer
     Grab,         // Mod+drag / Mod+resize start
-    DragDrop,     // tile/float drag finished
+    DragDrop,     // completed window move or accepted data drop
     Gesture,      // touchpad pan finished: the gesture already placed the strip
-    Startup,      // map, setFloating, refocus fallback
+    Startup,      // map, setFloating
+    Refocus,      // workspace/output switch, layer unfocus, floating refocus after closing
     XdgActivation,
     ForeignActivation,
   };

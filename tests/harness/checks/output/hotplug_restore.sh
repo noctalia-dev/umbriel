@@ -141,7 +141,7 @@ if [[ $("$UMBRIEL" workspaces --json | jq \
   exit 1
 fi
 # Workspace 2 was neither the recreated group's initial workspace nor its
-# restored active workspace. Taskbars must learn this membership
+# restored active workspace. Foreign-toplevel clients must learn this membership
 # without making the user visit the restored workspace first.
 "$FOREIGN_TOPLEVEL" hotplug-second HEADLESS-1
 

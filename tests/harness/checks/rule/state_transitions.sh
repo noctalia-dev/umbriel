@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# A float or pin transition re-selects window rules, so `match.is_floating` and
-# `match.is_pinned` effects must land on the toggle itself. Nothing here moves
-# focus or identity, so no other rule refresh can produce the effect.
+# A float, pin, maximize, or fullscreen transition re-selects window rules, so
+# `match.is_floating`, `match.is_pinned`, `match.is_maximized`, and
+# `match.is_fullscreen` effects must land on the toggle itself. Nothing here
+# moves focus or identity, so no other rule refresh can produce the effect.
 set -euo pipefail
 
 readonly CLIENT="${UMBRIEL_SUBSURFACE_CLIENT:-./build-debug/tests/subsurface-client}"
@@ -23,6 +24,7 @@ backdrop = "#00FF00FF"
 [appearance]
 border_width = 0
 corner_radius = 0
+opaque_fullscreen = false
 
 [[window_rule]]
 match.title = "^state-rules$"
@@ -37,6 +39,11 @@ opacity = 0.5
 [[window_rule]]
 match.title = "^state-rules$"
 match.is_maximized = true
+opacity = 0.5
+
+[[window_rule]]
+match.title = "^state-rules$"
+match.is_fullscreen = true
 opacity = 0.5
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
@@ -112,4 +119,12 @@ maximized=$(expect_state "maximized" applied)
 wait_for_field maximized false
 unmaximized=$(expect_state "unmaximized" absent)
 
-echo "float, pin, and maximize transitions re-apply state rules: $tiled, $floated, $retiled, $pinned, $unpinned, $maximized, $unmaximized"
+"$UMBRIEL" msg window-toggle-fullscreen > /dev/null
+wait_for_field fullscreen true
+fullscreen=$(expect_state "fullscreen" applied)
+
+"$UMBRIEL" msg window-toggle-fullscreen > /dev/null
+wait_for_field fullscreen false
+unfullscreen=$(expect_state "unfullscreen" absent)
+
+echo "float, pin, maximize, and fullscreen transitions re-apply state rules: $tiled, $floated, $retiled, $pinned, $unpinned, $maximized, $unmaximized, $fullscreen, $unfullscreen"

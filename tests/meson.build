@@ -17,6 +17,7 @@ unit_tests = [
   ['effects', ['unit/effects.cpp'], []],
   ['effect-selection', ['unit/effect_selection.cpp'], []],
   ['window-opacity-blur', ['unit/window_opacity_blur.cpp'], [umbriel_core_dep]],
+  ['blur-region', ['unit/blur_region.cpp'], [umbriel_core_dep]],
   ['value-parse', ['unit/value_parse.cpp'], []],
   ['keybind-parse', ['unit/keybind_parse.cpp'], []],
   ['lid-state', ['unit/lid_state.cpp'], []],
@@ -408,6 +409,19 @@ color_feedback_client = executable(
   dependencies: [wayland_client_dep],
 )
 
+# Harness helper that asks for backdrop blur through ext_background_effect_v1 and applies regions on demand.
+background_effect_client = executable(
+  'background-effect-client',
+  [
+    'harness/clients/background_effect_client.cpp',
+    xdg_shell_client_h,
+    xdg_shell_client_c,
+    ext_background_effect_client_h,
+    ext_background_effect_client_c,
+  ],
+  dependencies: [wayland_client_dep],
+)
+
 # Harness helper that logs the seat input events a window receives, for input state checks.
 seat_log_client = executable(
   'seat-log-client',
@@ -540,10 +554,14 @@ capture_client = executable(
     ext_image_capture_source_client_c,
     ext_image_copy_capture_client_h,
     ext_image_copy_capture_client_c,
+    capture_scale_client_h,
+    capture_scale_protocol_c,
+    linux_dmabuf_client_h,
+    linux_dmabuf_client_c,
     ext_foreign_toplevel_list_client_h,
-    ext_foreign_toplevel_list_client_c,
+    ext_foreign_toplevel_list_protocol_c,
   ],
-  dependencies: [wayland_client_dep],
+  dependencies: [wayland_client_dep, libdrm_dep, dependency('gbm')],
 )
 
 # Uses real backend devices in an isolated compositor to verify physical consent.
@@ -568,6 +586,7 @@ harness_client_targets = [
   input_capture_client,
   global_shortcuts_client,
   color_feedback_client,
+  background_effect_client,
   pixel_probe,
   capture_client,
   pointer_client,
