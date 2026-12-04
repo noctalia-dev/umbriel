@@ -143,6 +143,24 @@ namespace umbriel {
       return Config::Input::Touchpad::ScrollFactor{.horizontal = used, .vertical = used};
     }
 
+    template <typename T>
+    registry::Field<T> scrollFactorField(std::optional<Config::Input::Touchpad::ScrollFactor> T::* member) {
+      return registry::custom<T>(
+          "scroll_factor", registry::KeyDescription("float_or_table").withRange(0.1, 10.0),
+          [member](const toml::node& node, const std::string& path, T& target, registry::ReadContext& context) {
+            if (auto factor = parseScrollFactor(node, path, context)) {
+              target.*member = factor;
+            }
+          },
+          nullptr,
+          [] {
+            registry::Descriptions axes;
+            registry::describeFields(scrollFactorAxes(), {}, "", axes);
+            return axes;
+          }()
+      );
+    }
+
     std::optional<std::array<float, 6>> parseCalibrationMatrix(const toml::node& node, const std::string& path) {
       const auto* array = node.as_array();
       if (array == nullptr || array->size() != 6) {
@@ -287,21 +305,7 @@ namespace umbriel {
           real("sensitivity", -1.0, 1.0, &In::Touchpad::sensitivity),
           boolean("disable_while_typing", &In::Touchpad::disableWhileTyping),
           boolean("disable_on_external_mouse", &In::Touchpad::disableOnExternalMouse),
-          custom<In::Touchpad>(
-              "scroll_factor", registry::KeyDescription("float_or_table").withRange(0.1, 10.0),
-              [](const toml::node& node, const std::string& path, In::Touchpad& target,
-                 registry::ReadContext& context) {
-                if (auto factor = parseScrollFactor(node, path, context)) {
-                  target.scrollFactor = factor;
-                }
-              },
-              nullptr,
-              [] {
-                registry::Descriptions axes;
-                registry::describeFields(scrollFactorAxes(), {}, "", axes);
-                return axes;
-              }()
-          ),
+          scrollFactorField(&In::Touchpad::scrollFactor),
           accelProfileField(&In::Touchpad::accelProfile),
           choice("scroll_method", &In::Touchpad::scrollMethod, scrollMethods, Case::Fold),
           choice("click_method", &In::Touchpad::clickMethod, clickMethods, Case::Fold),
@@ -312,6 +316,7 @@ namespace umbriel {
           boolean("left_handed", &In::Mouse::leftHanded),
           real("sensitivity", -1.0, 1.0, &In::Mouse::sensitivity),
           integer("scroll_wheel_step", 1, 1000, &In::Mouse::scrollWheelStep),
+          scrollFactorField(&In::Mouse::scrollFactor),
           boolean("scroll_button_lock", &In::Mouse::scrollButtonLock),
           accelProfileField(&In::Mouse::accelProfile),
           choice("scroll_button", &In::Mouse::scrollButton, scrollButtons, Case::Fold),

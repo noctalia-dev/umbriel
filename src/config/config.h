@@ -1257,6 +1257,9 @@ namespace umbriel {
         std::optional<bool> scrollButtonLock;
         double sensitivity = 0.0;
         int scrollWheelStep = 60;
+        // Wheel scroll multiplier for applications, same shape as the touchpad's; scales both the delta and the
+        // value120 notches, since most clients size a wheel step from the notches alone.
+        std::optional<Touchpad::ScrollFactor> scrollFactor;
         bool operator==(const Mouse&) const = default;
       } mouse;
 

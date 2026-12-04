@@ -107,6 +107,7 @@ scroll_wheel_step = 60
 | `accel_profile`      | device default | `"flat"`, `"adaptive"`, or a custom libinput curve such as `"custom 0.2 0.0 0.5 1.0 2.0"`.                                      |
 | `sensitivity`        | `0.0`          | Pointer speed, -1.0 to 1.0.                                                                                                     |
 | `scroll_wheel_step`  | `60`           | Logical pixels per layout scroll action, 1 to 1000. Scrolling inside applications is unaffected.                                |
+| `scroll_factor`      | unset          | Application wheel scroll multiplier, 0.1 to 10.0, or per axis: `{ horizontal = 2.0, vertical = 1.5 }`.                          |
 | `scroll_button`      | unset          | Scroll by moving the mouse while this button is held: `MouseLeft`, `MouseRight`, `MouseMiddle`, `MouseBack`, or `MouseForward`. |
 | `scroll_button_lock` | `false`        | Toggle `scroll_button` scrolling with a press instead of holding.                                                               |
 
