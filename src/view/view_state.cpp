@@ -367,6 +367,13 @@ namespace umbriel {
     }
 
     m_maximizedToEdges = maximized;
+    if (animate && m_tiled && m_workspace != nullptr && !leavingFullscreen) {
+      // The state changes below re-present the window at its new tile size. Arrange first, so the motion starts from
+      // the box on screen and owns the presentation from here on. Unanimated callers (entering fullscreen, floating, a
+      // drag) arrange the result themselves and must not snap to the intermediate tile first.
+      m_workspace->snapVisible(this);
+      m_workspace->arrange(true);
+    }
     bool columnFullWidth = false;
     if (!maximized && m_tiled && m_workspace != nullptr && !scheduledFullscreen()) {
       const int column = m_workspace->layout().columnOf(this);
@@ -455,6 +462,17 @@ namespace umbriel {
     refreshStateRuleEffects();
   }
 
+  Output* View::requestedFullscreenOutput() const {
+    if (m_toplevel == nullptr || !m_toplevel->requested.fullscreen) {
+      return nullptr;
+    }
+    Output* output = m_server->outputFromWlr(m_toplevel->requested.fullscreen_output);
+    if (output == nullptr || wlr_output_layout_get(m_server->outputLayout(), output->wlr()) == nullptr) {
+      return nullptr;
+    }
+    return output;
+  }
+
   void View::handleRequestFullscreen() {
     if (!roleInitialized()) {
       return;
@@ -469,15 +487,32 @@ namespace umbriel {
       reassertRoleState();
       return;
     }
+    if (!m_mapped) {
+      handleCommit(true);
+      return;
+    }
     if (!requested && scheduledFullscreen() && m_xCompositorFullscreen) {
       kLog.debug("request_fullscreen denied for compositor-owned X11 '{}'", appId() != nullptr ? appId() : "?");
       reassertRoleState();
       return;
     }
+    bool movedOutput = false;
+    if (Output* output = requestedFullscreenOutput(); output != nullptr && !m_inScratchpad) {
+      WorkspaceGroup* group = output->workspaceGroup();
+      Workspace* destination = group != nullptr ? group->active() : nullptr;
+      if (destination != nullptr && destination != m_workspace) {
+        const bool activated = scheduledActivated();
+        moveToWorkspace(destination);
+        movedOutput = m_workspace == destination;
+        if (movedOutput && activated) {
+          m_server->focusView(this, FocusReason::Directional);
+        }
+      }
+    }
     const FullscreenRequestDisposition disposition =
         m_deferredUnfullscreen.observeClientRequest(requested, scheduledActivated(), scheduledFullscreen());
 
-    if (disposition == FullscreenRequestDisposition::Acknowledge) {
+    if (disposition == FullscreenRequestDisposition::Acknowledge && !movedOutput) {
       // Wine spams set_fullscreen while already fullscreen. Acknowledge without the visible reparent, scroll snap, and
       // arrange churn that a full setFullscreen() would run. Observing this newer request also clears any parked
       // unfullscreen, so activation cannot apply stale client intent.
@@ -832,7 +867,7 @@ namespace umbriel {
         m_pendingFloatingWidthPx.reset();
         m_pendingFloatingWidth.reset();
       } else if (m_pendingFloatingWidth && usable.width > 0) {
-        keepWidth = clampWidth(floatingFractionSize(*m_pendingFloatingWidth, usable.width), hints);
+        keepWidth = clampWidth(floatingFractionSize(*m_pendingFloatingWidth, usable.width, 2 * border), hints);
         m_pendingFloatingWidth.reset();
       }
       if (m_pendingFloatingHeightPx) {
@@ -840,7 +875,9 @@ namespace umbriel {
         m_pendingFloatingHeightPx.reset();
         m_pendingFloatingHeight.reset();
       } else if (m_pendingFloatingHeight && usable.height > 0) {
-        keepHeight = clampHeight(floatingFractionSize(*m_pendingFloatingHeight, usable.height), hints);
+        keepHeight = clampHeight(
+            floatingFractionSize(*m_pendingFloatingHeight, usable.height, 2 * border + titleBarHeight()), hints
+        );
         m_pendingFloatingHeight.reset();
       }
       // Do not clear xdg tiled edges: GTK/Qt often resize (CSD / preferred size) when

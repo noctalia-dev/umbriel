@@ -87,11 +87,13 @@ namespace umbriel {
     m_fadeAlpha = std::clamp(alpha, 0.0F, 1.0F);
     applyEffectiveOpacity();
     const float effective = effectiveOpacity();
+    // A composited fade captures the backdrop with the window; otherwise only surfaces carry the fade.
+    m_presentation.setBackdropAlpha(fadeComposited() ? 1.0F : m_fadeAlpha);
     applyBorderColors();
     // The analytic fallback still follows the lifecycle fade. Shader-shaped
     // shadows get their opacity from captured pixels instead of this multiplier.
     const float shadowOpacity = fadeComposited() ? effective * m_fadeAlpha : effective;
-    m_decoration.setAlpha(shadowOpacity, blurAlpha());
+    m_decoration.setAlpha(shadowOpacity, surfaceBlurAlpha());
     if (m_chromeAttachment != nullptr) {
       m_chromeAttachment->setAlpha(chromeAlpha());
     }
@@ -113,7 +115,11 @@ namespace umbriel {
     if (m_sceneTree == nullptr) {
       return;
     }
-    if (!wlr_scene_node_set_surface_opacity(&m_contentTree->node, effectiveOpacity())) {
+    // When a held snapshot masks this view without an active resize crossfade, hide the live surface so
+    // semi-transparent surfaces do not double-composite. When a crossfade is bound, its empty output clip hides it
+    // while letting frozen history capture the unattenuated pre-resize frame.
+    const float opacity = m_heldSnapshotMasked && !m_resizeCrossfadeSlotBound ? 0.0F : effectiveOpacity();
+    if (!wlr_scene_node_set_surface_opacity(&m_contentTree->node, opacity)) {
       kLog.error("failed to store compositor surface opacity");
       wl_resource_post_no_memory(rootSurface()->resource);
     }
@@ -396,7 +402,10 @@ namespace umbriel {
 
   bool View::presentsCommittedSize() const { return sizeGrabTracksPointer() || m_pointerResizeSettling; }
 
-  void View::enterDragPresentation() {
+  void View::enterDragPresentation(bool preservePendingSize) {
+    if (!preservePendingSize) {
+      clearFloatingSizeRequest();
+    }
     cancelPositionAnimation();
     m_dragOpacity = config().appearance.dragOpacity;
     // The insert hint sits below the dragged window, out of reach of the cached background blur.
@@ -578,6 +587,8 @@ namespace umbriel {
       return;
     }
     m_presentation.animateTo(width, height, resize.durationMs, resize.curve);
+    beginResizeCrossfade();
+    syncAnimationEffects();
     scheduleFrame();
   }
 
@@ -675,6 +686,30 @@ namespace umbriel {
     m_layoutMotionDirection = direction;
   }
 
+  void View::beginResizeCrossfade() {
+    m_resizeCrossfadeStartMsec.reset();
+    if (effectRegistry().resizeCrossfadeShader() == nullptr) {
+      m_resizeCrossfadeTransitionId = 0;
+      return;
+    }
+    m_resizeCrossfadeTransitionId = nextAnimationTransitionId();
+  }
+
+  void View::setHeldSnapshotMasking(bool masked) {
+    if (m_heldSnapshotMasked == masked) {
+      return;
+    }
+    m_heldSnapshotMasked = masked;
+    if (m_sceneTree == nullptr) {
+      return;
+    }
+    applyEffectiveOpacity();
+    if (wlr_scene_node* surfaceNode = toplevelSurfaceTreeNode(m_contentTree, rootSurface())) {
+      const wlr_box empty{};
+      wlr_scene_node_set_animation_output_clip(surfaceNode, masked && m_resizeCrossfadeSlotBound ? &empty : nullptr);
+    }
+  }
+
   void View::requestTiledSize(int width, int height) {
     const wlr_box content = committedContentBox();
     const wlr_surface* surface = rootSurface();
@@ -738,13 +773,15 @@ namespace umbriel {
     }
     m_layoutMotion = false;
     m_layoutPresentationHeld = false;
+    m_resizeCrossfadeTransitionId = 0;
+    m_resizeCrossfadeStartMsec.reset();
     if (tiledOpeningActive() && m_workspace != nullptr) {
       presentTiledBox(m_workspace->presentedTiledBox(this));
     } else {
       dropOpeningInset();
       finishSizeAnimation();
     }
-    // Clears the windows_move effect on the frame the motion ends.
+    // Clears the windows_move and windows_resize effects on the frame the motion ends.
     syncAnimationEffects();
   }
 
@@ -822,7 +859,15 @@ namespace umbriel {
     if (!m_mapped) {
       wlr_scene_node_clear_animations(&target->node);
       if (ownTrees) {
+        if (m_resizeCrossfadeSlotBound) {
+          if (wlr_scene_node* surfaceNode = toplevelSurfaceTreeNode(m_contentTree, rootSurface())) {
+            wlr_scene_node_set_animation(surfaceNode, FX_SLOT_WINDOWS_RESIZE, nullptr, nullptr);
+          }
+        }
         m_dragSlotBound = false;
+        m_resizeCrossfadeSlotBound = false;
+        m_resizeCrossfadeTransitionId = 0;
+        m_resizeCrossfadeStartMsec.reset();
       }
       if (border != nullptr) {
         wlr_scene_node_clear_animations(border);
@@ -841,6 +886,56 @@ namespace umbriel {
       bindAnimationEffect(&target->node, AnimationEvent::WindowsMove, *motion, m_layoutMotionDirection);
     } else {
       bindAnimationEffect(&target->node, AnimationEvent::WindowsMove, m_presentation.animation());
+    }
+    // Crossfade the frozen pre-resize client surface into the resized live surface over a fixed short duration,
+    // independent of the resize curve or duration so slow animations never ghost. Attaching to the surface tree
+    // (not m_contentTree) leaves borders and the SSD title bar sharp and unstretched at the live frame size.
+    if (ownTrees) {
+      constexpr int kResizeCrossfadeMs = 60;
+      wlr_scene_node* surfaceNode = toplevelSurfaceTreeNode(m_contentTree, rootSurface());
+      fx_effect_shader* resizeShader = effectRegistry().resizeCrossfadeShader();
+      const bool layoutWaiting = m_layoutMotion && m_workspace != nullptr && m_workspace->layoutMotionWaiting();
+      const bool layoutResizeActive =
+          m_layoutMotion && m_workspace != nullptr && (layoutWaiting || m_workspace->layoutSizeAnimating());
+      const bool floatingResizeActive = m_presentation.animating() && !openingInsetActive();
+      const bool crossfadeActive = surfaceNode != nullptr
+          && resizeShader != nullptr
+          && m_resizeCrossfadeTransitionId != 0
+          && !presentsCommittedSize()
+          && (layoutResizeActive || floatingResizeActive);
+      float crossfade = 1.0F;
+      if (crossfadeActive) {
+        if (layoutWaiting) {
+          crossfade = 0.0F;
+        } else {
+          const auto now = static_cast<double>(m_server->animationClockMsec());
+          if (!m_resizeCrossfadeStartMsec) {
+            m_resizeCrossfadeStartMsec = now;
+          }
+          const int durationMs = std::min(kResizeCrossfadeMs, std::max(1, config().animation.windowsResize.durationMs));
+          crossfade = static_cast<float>(std::max(0.0, now - *m_resizeCrossfadeStartMsec) / durationMs);
+        }
+      }
+      if (crossfadeActive && crossfade < 1.0F) {
+        fx_animation_parameters parameters{};
+        parameters.progress = crossfade;
+        parameters.linear_progress = crossfade;
+        parameters.direction = 1.0F;
+        parameters.transition_id = m_resizeCrossfadeTransitionId;
+        parameters.freeze_history = true;
+        wlr_scene_node_set_animation(surfaceNode, FX_SLOT_WINDOWS_RESIZE, resizeShader, &parameters);
+        const wlr_box empty{};
+        wlr_scene_node_set_animation_output_clip(surfaceNode, m_heldSnapshotMasked ? &empty : nullptr);
+        m_resizeCrossfadeSlotBound = true;
+      } else if (m_resizeCrossfadeSlotBound) {
+        if (surfaceNode != nullptr) {
+          wlr_scene_node_set_animation_output_clip(surfaceNode, nullptr);
+          wlr_scene_node_set_animation(surfaceNode, FX_SLOT_WINDOWS_RESIZE, nullptr, nullptr);
+        }
+        m_resizeCrossfadeSlotBound = false;
+        m_resizeCrossfadeTransitionId = 0;
+        m_resizeCrossfadeStartMsec.reset();
+      }
     }
     // Only the view's own content tree deforms; overview cards stay rigid.
     if (ownTrees && m_dragPhysics.active()) {
@@ -1008,10 +1103,16 @@ namespace umbriel {
       openingFinished = m_mapped && !m_inScratchpad && !m_fade.animating() && m_fade.target() > m_fade.from();
     }
     if (m_focusDim.tick(nowMsec)) {
+      if (effectRegistry().animationPreset(AnimationEvent::DimUnfocused) == nullptr) {
+        m_focusDim.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
+      }
       setFadeAlpha(m_fadeAlpha);
       active = active || m_focusDim.animating();
     }
     const bool opacityChanged = m_ruleOpacity.tick(nowMsec);
+    if (opacityChanged) {
+      m_ruleOpacity.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
+    }
     const bool blurChanged = m_ruleBlur.tick(nowMsec);
     if (opacityChanged || blurChanged) {
       setFadeAlpha(m_fadeAlpha);
@@ -1023,6 +1124,7 @@ namespace umbriel {
       active = active || m_ruleOpacity.animating() || m_ruleBlur.animating();
     }
     if (m_modalShadeAlpha.tick(nowMsec)) {
+      m_modalShadeAlpha.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
       syncModalShade();
       active = active || m_modalShadeAlpha.animating();
     }
@@ -1215,10 +1317,11 @@ namespace umbriel {
 
     wlr_scene_node_copy_animations_for_snapshot(&snap->node, &m_contentTree->node);
     // Window and overlay effects live on the surface tree; the snapshot's content tree takes them over with time
-    // frozen.
+    // frozen. Clear any in-flight resize crossfade from the snapshot copy.
     if (m_effects.needsSurface()) {
       if (wlr_scene_node* surface = toplevelSurfaceTreeNode(m_contentTree, rootSurface())) {
         wlr_scene_node_copy_animations_for_snapshot(&content->node, surface);
+        wlr_scene_node_set_animation(&content->node, FX_SLOT_WINDOWS_RESIZE, nullptr, nullptr);
       }
     }
     // A close snapshot owns its windows_out lifecycle. Keep a possible interrupted windows_in effect, but do not
@@ -1323,7 +1426,9 @@ namespace umbriel {
     const bool committedSize = presentsCommittedSize();
     // Only a running size animation scales the buffer. At rest, and while a layout motion only moves the window, a
     // tile's buffer is drawn 1:1, centered in the tile when it is smaller.
-    const bool layoutResizing = m_layoutMotion && m_workspace != nullptr && m_workspace->layoutSizeAnimating();
+    const bool layoutWaiting = m_layoutMotion && m_workspace != nullptr && m_workspace->layoutMotionWaiting();
+    const bool layoutResizing =
+        m_layoutMotion && m_workspace != nullptr && (layoutWaiting || m_workspace->layoutSizeAnimating());
     const bool stretch =
         !committedSize && (m_presentation.animating() || layoutResizing || openingInsetActive() || sizeGrabActive());
     const wlr_box& geometry = geometryBox();

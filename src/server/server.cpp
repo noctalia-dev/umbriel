@@ -30,6 +30,8 @@
 #include "scene/quit_confirm.h"
 #include "server/allocator.h"
 #include "server/backend_manager.h"
+#include "server/background_effect.h"
+#include "server/capture_scale_protocol.h"
 #include "server/color_manager.h"
 #include "server/dmabuf_implicit_barrier.h"
 #include "server/drm_lease.h"
@@ -74,7 +76,7 @@ namespace umbriel {
     // Security-context clients only receive reviewed, ordinary application
     // protocols. New globals stay unavailable until they are classified here.
     // [[security_context_rule]] widens the set for matching clients.
-    constexpr std::array<std::string_view, 33> kAllowedSecurityContextGlobals{
+    constexpr std::array<std::string_view, 34> kAllowedSecurityContextGlobals{
         "wl_shm",
         "wl_drm",
         "zwp_linux_dmabuf_v1",
@@ -108,6 +110,7 @@ namespace umbriel {
         "wl_seat",
         "wp_cursor_shape_manager_v1",
         "zwp_text_input_manager_v3",
+        "ext_background_effect_manager_v1",
     };
 
     bool isAllowedSecurityContextGlobal(std::string_view interface) {
@@ -843,7 +846,14 @@ namespace umbriel {
         throw std::runtime_error("failed to create color-management manager");
       }
     }
+    // Client-requested backdrop blur (ext_background_effect_v1). Created after
+    // the compositor so ext-background-effect's surfaces can be looked up, and
+    // before any client can bind it.
     const Config::Appearance::Blur& blur = config().appearance.blur;
+    m_backgroundEffect = std::make_unique<BackgroundEffectManager>(m_display, blur.enabled && blur.clientRequests);
+    if (m_backgroundEffect->global() == nullptr) {
+      throw std::runtime_error("failed to create ext-background-effect manager");
+    }
     wlr_scene_set_blur_data(
         m_scene, blur.passes, blur.radius, static_cast<float>(blur.noise), static_cast<float>(blur.brightness),
         static_cast<float>(blur.contrast), static_cast<float>(blur.saturation)
@@ -980,6 +990,7 @@ namespace umbriel {
     }
     m_newImageCopySession.notify = onNewImageCopySession;
     wl_signal_add(&imageCopyManager->events.new_session, &m_newImageCopySession);
+    m_captureScaleProtocol = std::make_unique<CaptureScaleProtocol>(*this);
 
     // Create the manager so apply/test listeners stay wired, but leave heads empty (see updateOutputManagerConfig).
     // Advertising a full configuration on bind currently takes down the desktop shell from this flake.
@@ -1091,6 +1102,7 @@ namespace umbriel {
       wl_display_flush_clients(m_display);
     }
     m_inputCapture.reset();
+    m_captureScaleProtocol.reset();
     if (m_sessionActive.link.next != nullptr) {
       wl_list_remove(&m_sessionActive.link);
     }
@@ -1237,6 +1249,7 @@ namespace umbriel {
     m_drmLeaseManager.reset();
     m_colorManager.reset();
     m_dmabufImplicitBarrier.reset();
+    m_backgroundEffect.reset();
     m_syncobjAcquireBarrier.reset();
     m_syncobjUnmapRelease.reset();
     m_syncobjSupersededRelease.reset();
@@ -1263,6 +1276,28 @@ namespace umbriel {
       }
     }
     return nullptr;
+  }
+
+  bool Server::surfaceTreeTearingAsync(wlr_surface* surface) const {
+    if (surface == nullptr || m_tearingControlManager == nullptr) {
+      return false;
+    }
+    struct Context {
+      wlr_tearing_control_manager_v1* manager;
+      bool async = false;
+    } context{.manager = m_tearingControlManager};
+    // Clients such as Wine present from a subsurface and set the hint there.
+    wlr_surface_for_each_surface(
+        surface,
+        [](wlr_surface* candidate, int, int, void* data) {
+          auto* context = static_cast<Context*>(data);
+          context->async = context->async
+              || wlr_tearing_control_manager_v1_surface_hint_from_surface(context->manager, candidate)
+                  == WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC;
+        },
+        &context
+    );
+    return context.async;
   }
 
   const ColorDescription* Server::surfaceTreeHdrDescription(wlr_surface* surface) const {

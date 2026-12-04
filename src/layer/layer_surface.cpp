@@ -11,8 +11,10 @@ extern "C" {
 #include "input/seat.h"
 #include "output/output.h"
 #include "overview/overview.h"
+#include "server/background_effect.h"
 #include "server/server.h"
 #include "view/popup.h"
+#include "view/view.h"
 #include "wlr.h"
 
 #include <algorithm>
@@ -147,6 +149,9 @@ namespace umbriel {
 
   bool LayerSurface::tickAnimations(double nowMsec) {
     const bool ticked = m_fade.tick(nowMsec);
+    if (ticked && effectRegistry().animationPreset(AnimationEvent::Layers) == nullptr) {
+      m_fade.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
+    }
     if (m_scene != nullptr) {
       bindAnimationEffect(&m_scene->tree->node, AnimationEvent::Layers, m_fade);
       bindAnimationEffect(&m_popupTree->node, AnimationEvent::Layers, m_fade);
@@ -327,6 +332,10 @@ namespace umbriel {
 
     wlr_seat* seat = m_server->seat()->wlr();
     wlr_surface* surface = m_layerSurface->surface;
+    // Remember the window losing the keyboard so releasing the layer can hand it back, even on another output.
+    if (View* previous = View::fromSurface(seat->keyboard_state.focused_surface)) {
+      m_server->noteSeatHandoffToLayer(previous);
+    }
     // Layers take the seat: drop every window's activated/border so none stay "focused".
     m_server->deactivateViews(nullptr);
     if (seat->keyboard_state.focused_surface == surface) {
@@ -408,7 +417,15 @@ namespace umbriel {
 
   void LayerSurface::updateBlur() {
     const wlr_box box{0, 0, m_layerSurface->surface->current.width, m_layerSurface->surface->current.height};
-    m_blur.update(m_scene->tree, m_layerSurface->surface, box, box, corner_radii_none(), nullptr, blurOptions());
+    const pixman_region32_t* clientRegion = nullptr;
+    if (m_server->backgroundEffect() != nullptr) {
+      clientRegion = m_server->backgroundEffect()->region(m_layerSurface->surface);
+    }
+    // A layer surface is drawn 1:1 at its own origin, so the surface box is what the node shows.
+    m_blur.update(
+        m_scene->tree, m_layerSurface->surface, box, box, corner_radii_none(), nullptr, blurOptions(), 1.0F, nullptr,
+        ClientBlurRegion{.region = clientRegion, .source = box}
+    );
   }
 
   void LayerSurface::applyConfig() {
@@ -609,7 +626,7 @@ namespace umbriel {
     auto* popup = static_cast<wlr_xdg_popup*>(data);
     // The popup tree shares the surface origin and stacks above its shell layer's regular surfaces.
     wlr_scene_node_raise_to_top(&m_popupTree->node);
-    new Popup(popup, m_popupTree);
+    new Popup(popup, m_popupTree, nullptr, m_server);
   }
 
 } // namespace umbriel

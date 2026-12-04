@@ -121,20 +121,23 @@ test m=mode: (_ensure-configured m) (_enable-tests m)
     meson compile -C build-{{m}} unit-tests
     meson test -C build-{{m}} --print-errorlogs
 
-# The umbrielfx renderer ownership check needs a real DRM render node, which a
-# container or a headless runner does not have, so it is a tool rather than a
-# suite entry. This runs it against every render node this machine exposes.
+# GPU checks need a real DRM render node, which a container or headless runner
+# may not have. The renderer test runs against every node this machine exposes.
 [no-exit-message]
-gpu-test m=mode: (_ensure-configured m) (_enable-tests m)
+gpu-test m=mode: (_ensure-configured m) (_enable-tests m "yes")
     #!/usr/bin/env bash
     set -euo pipefail
+    if [[ "{{m}}" == "asan" ]]; then
+        export ASAN_OPTIONS="{{asan-options}}${ASAN_OPTIONS:+:${ASAN_OPTIONS}}"
+    fi
     nodes=(/dev/dri/renderD*)
     if [[ ! -e ${nodes[0]} ]]; then
         echo "no DRM render node under /dev/dri: nothing to check" >&2
         exit 1
     fi
-    ninja -C build-{{m}} umbrielfx/umbrielfx-renderer-test
+    meson compile -C build-{{m}} umbriel harness-clients umbrielfx-renderer-test
     ./build-{{m}}/umbrielfx/umbrielfx-renderer-test "${nodes[@]}"
+    CHECK_DIR="$PWD/tests/harness/gpu-checks" bash tests/harness/check.sh ./build-{{m}}/umbriel
 
 # Regressions for the GitHub workflow scripts. Pure Python, builds nothing.
 test-workflows:

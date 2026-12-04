@@ -11,6 +11,8 @@
 // `log-scale` prints "scale N/120" for every preferred fractional scale the surface receives. `hold-map` creates the
 // surface without committing it and prints "held"; the control command `map` commits it, so a check can change the
 // rules the surface maps under.
+// `commit-on-stdin` prints waiting and holds the initial commit until a line arrives on stdin, so a check can map the
+// surface right after another request, as a shell OSD does.
 
 #include <wayland-client.h>
 
@@ -623,7 +625,7 @@ int main(int argc, char** argv) {
   if (argc < 3) {
     std::println(
         "usage: layer-client <output> <exclusive-height-or-zero-background> [bottom-layer|overlay-layer] "
-        "[log-configures] "
+        "[log-configures] [commit-on-stdin] "
         "[keyboard=none|on-demand|exclusive] [release-on-escape] [popup-on-click|popup-on-release] "
         "[popup-color=<ARGB>] [log-scale] [hold-map]"
     );
@@ -640,6 +642,7 @@ int main(int argc, char** argv) {
   // A 200x200 bottom-layer square in the top-left corner, which the overview mirrors into every workspace preview.
   bool bottom = false;
   bool overlay = false;
+  bool commitOnStdin = false;
   for (int index = 3; index < argc; ++index) {
     const std::string option = argv[index];
     if (option == "bottom-layer") {
@@ -658,6 +661,8 @@ int main(int argc, char** argv) {
       state.logScale = true;
     } else if (option == "hold-map") {
       state.holdMap = true;
+    } else if (option == "commit-on-stdin") {
+      commitOnStdin = true;
     } else if (option == "log-configures") {
       state.logConfigures = true;
     } else if (option == "popup-on-click") {
@@ -764,6 +769,12 @@ int main(int argc, char** argv) {
   if (state.holdMap) {
     std::println("held");
   } else {
+    if (commitOnStdin) {
+      std::println("waiting");
+      char byte = 0;
+      while (read(STDIN_FILENO, &byte, 1) == 1 && byte != '\n') {
+      }
+    }
     state.mapped = true;
     wl_surface_commit(state.surface);
   }

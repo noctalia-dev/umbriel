@@ -26,6 +26,7 @@ extern "C" {
 #include "scene/ssd_frame.h"
 #include "scene/surface_shape.h"
 #include "scene/text_buffer.h"
+#include "server/background_effect.h"
 #include "server/color_manager.h"
 #include "server/focus.h"
 #include "server/server.h"
@@ -459,10 +460,14 @@ namespace umbriel {
       applySurfaceShape(entry->buffer, surface, shape);
       roundToCardBox(entry->buffer);
       const wlr_box blurBox{0, 0, contentW, contentH};
+      // The card draws the committed geometry over the card box, so a client-requested region maps with that source.
+      const pixman_region32_t* clientRegion = m_server->backgroundEffect() != nullptr && entry->isRoot
+          ? m_server->backgroundEffect()->region(surface)
+          : nullptr;
       card.blur.setAlpha(1.0F);
       card.blur.update(
           card.tree, surface, blurBox, geometry, contentCorners, nullptr, view->blurOptions(), entry->buffer->opacity,
-          entry->buffer
+          entry->buffer, ClientBlurRegion{.region = clientRegion, .source = geometry}
       );
       blurUpdated = true;
     }
@@ -2601,6 +2606,7 @@ namespace umbriel {
   Workspace* Overview::workspaceAtPoint(
       double lx, double ly, OutputState** outState, size_t* outIndex, bool extendScrollingAxis, bool extendFilmstripEnds
   ) {
+    const bool floatingDrag = m_dragCard != nullptr && m_dragCard->view != nullptr && m_dragCard->view->floating();
     for (const auto& state : m_outputs) {
       PreviewMetrics metrics{};
       if (!previewMetrics(*state, *m_server, zoom(), metrics)) {
@@ -2621,11 +2627,9 @@ namespace umbriel {
         if (workspace == nullptr) {
           continue;
         }
-        // Cards intentionally form one output-wide strip even when they overhang
-        // the centered preview. Drag targeting must cover that same visible area
-        // along the scrolling axis or the extreme gaps become dead zones.
-        // Background clicks retain the narrower preview hitbox.
-        const bool extend = extendScrollingAxis && workspace->scrollingLayout() != nullptr;
+        // Scrolling strips and floating drags can overhang the centered preview.
+        // Their drop targets cover those margins; background clicks keep the preview hitbox.
+        const bool extend = extendScrollingAxis && (workspace->scrollingLayout() != nullptr || floatingDrag);
         wlr_box box = previewBox(metrics, state->rowScroll.current(), index);
         if (extend) {
           if (horizontalWorkspaces) {
@@ -3707,7 +3711,8 @@ namespace umbriel {
           target->exitFullscreenForIncomingView(view);
         }
         if (view->floating()) {
-          view->setPosition(x, y);
+          const FloatingPoint origin = view->grabbableOrigin({x, y}, view->floatingUsableArea());
+          view->setPosition(origin.x, origin.y);
           view->rememberFloatingPosition();
         }
         // Cards are laid out from the presented box, which setPosition does not refresh.
