@@ -1279,6 +1279,8 @@ namespace umbriel {
             ? *extent++
             : std::max(1, stackStart + gapsTotal + stackCross - extents.back() - cross);
         if (const TabGroup* group = column.tabs.groupAt(start)) {
+          // A group holds its minimum, bar included, as a window holds its own, even when the column overflows.
+          crossSize = std::max(crossSize, unitMinCross(column, start, *this, v));
           const wlr_box unit = v ? wlr_box{.x = cross, .y = primary, .width = crossSize, .height = primarySize}
                                  : wlr_box{.x = primary, .y = cross, .width = primarySize, .height = crossSize};
           pushTabTargets(column, *group, unit);
