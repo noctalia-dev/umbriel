@@ -3932,6 +3932,26 @@ static void scene_entry_render(struct render_list_entry* entry, const struct ren
       snapped_src_box.height = src_dst_height;
     }
 
+    // Only the desktop scale policy can opt a client surface into area filtering.
+    // Keep the existing crop bounds and one-pixel damage expansion.
+    bool downsample_box = false;
+    if (scene->preferred_scale_provider != NULL
+        && scene_buffer->filter_mode == WLR_SCALE_FILTER_BILINEAR
+        && !wlr_fbox_empty(&sample_box)
+        && src_dst_width > 0
+        && src_dst_height > 0
+        && (snapped_src_box.width > src_dst_width || snapped_src_box.height > src_dst_height)
+        && snapped_src_box.width <= 4.0 * src_dst_width
+        && snapped_src_box.height <= 4.0 * src_dst_height) {
+      struct wlr_scene_surface* scene_surface = wlr_scene_surface_try_from_buffer(scene_buffer);
+      downsample_box = scene_surface != NULL
+          && scene
+                 ->preferred_scale_provider(
+                     data->output->output, scene_surface->surface, scene->preferred_scale_provider_data
+                 )
+                 .supersampled;
+    }
+
     // Adopting a one-texel-larger destination extent deliberately reaches
     // past the source region so that sampling stays exactly texel-centered
     // and the final row or column duplicates the edge texel. Whether that
@@ -3951,6 +3971,9 @@ static void scene_entry_render(struct render_list_entry* entry, const struct ren
           || (snapped_src_box.y + snapped_src_box.height > sample_box.y + sample_box.height
               && sample_box.y + sample_box.height < texture->height);
     }
+    // Whole textures already clamp to their edge; cropped box taps need the crop bounds.
+    crosses_crop_edge |=
+        downsample_box && (src_box.x > 0.0 || src_box.y > 0.0 || src_x2 < texture->width || src_y2 < texture->height);
     if (!crosses_crop_edge) {
       sample_box = (struct wlr_fbox){0};
     }
@@ -3980,6 +4003,7 @@ static void scene_entry_render(struct render_list_entry* entry, const struct ren
         .corners = fx_corner_radii_scale(buffer_corners, data->scale),
         .clipped_region = {0},
         .sample_box = sample_box,
+        .downsample_box = downsample_box,
         .luminances = scene_buffer->luminances.reference > 0.0f ? &scene_buffer->luminances : NULL,
         .map_hdr_to_sdr = !data->hdr
             && (source_tf == WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ
@@ -5064,6 +5088,15 @@ void wlr_scene_set_color_manager_v1(struct wlr_scene* scene, struct wlr_color_ma
 
   scene->color_manager_v1_destroy.notify = scene_handle_color_manager_v1_destroy;
   wl_signal_add(&manager->events.destroy, &scene->color_manager_v1_destroy);
+}
+
+void wlr_scene_set_preferred_scale_provider(
+    struct wlr_scene* scene,
+    struct wlr_scene_surface_scale (*get)(struct wlr_output* output, struct wlr_surface* surface, void* data),
+    void* data
+) {
+  scene->preferred_scale_provider = get;
+  scene->preferred_scale_provider_data = data;
 }
 
 static void scene_output_handle_destroy(struct wlr_addon* addon) {
