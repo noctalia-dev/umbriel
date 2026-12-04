@@ -172,12 +172,18 @@ namespace umbriel {
           integer("top", -kStrutLimit, kStrutLimit, &Struts::top),
           integer("bottom", -kStrutLimit, kStrutLimit, &Struts::bottom),
       };
-      static const Fields<Scrolling> scrolling{
-          real("default_extent_fraction", 0.1, kMaxWideFraction, &Scrolling::defaultExtentFraction),
-          boolean("center_underfull_strip", &Scrolling::centerUnderfullStrip),
-          choice("center_focused", &Scrolling::centerFocused, centerFocusedModes()),
-          boolean("center_on_overview_select", &Scrolling::centerOnOverviewSelect),
-      };
+      static const Fields<Scrolling> scrolling = [] {
+        Fields<Scrolling> fields{
+            real("default_extent_fraction", 0.1, kMaxWideFraction, &Scrolling::defaultExtentFraction),
+            boolean("center_underfull_strip", &Scrolling::centerUnderfullStrip),
+            choice("center_focused", &Scrolling::centerFocused, centerFocusedModes()),
+            boolean("center_on_overview_select", &Scrolling::centerOnOverviewSelect),
+        };
+        if constexpr (std::is_same_v<L, Config::Layout>) {
+          fields.push_back(integer("scroll_step", 1, 1000, &Scrolling::scrollStep));
+        }
+        return fields;
+      }();
       static const Fields<Dwindle> dwindle{
           boolean("preserve_split", &Dwindle::preserveSplit),
           boolean("new_toward_cursor", &Dwindle::newTowardCursor),

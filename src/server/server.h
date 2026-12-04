@@ -168,6 +168,7 @@ namespace umbriel {
   class Cheatsheet;
   class QuitConfirm;
   class Ipc;
+  class CaptureScaleProtocol;
 
   class Server {
   public:
@@ -787,6 +788,7 @@ namespace umbriel {
     wlr_content_type_manager_v1* m_contentTypeManager = nullptr;
     wlr_security_context_manager_v1* m_securityContextManager = nullptr;
     std::unique_ptr<ColorManager> m_colorManager;
+    std::unique_ptr<CaptureScaleProtocol> m_captureScaleProtocol;
     std::unique_ptr<DmabufImplicitBarrier> m_dmabufImplicitBarrier;
     std::unique_ptr<BackgroundEffectManager> m_backgroundEffect;
     std::unique_ptr<SyncobjAcquireBarrier> m_syncobjAcquireBarrier;

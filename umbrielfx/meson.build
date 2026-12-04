@@ -288,6 +288,7 @@ if build_tests
     build_by_default: false,
   )
   foreach case_name : [
+    'capture-scheduling',
     'kinds',
     'reads',
     'uniforms',

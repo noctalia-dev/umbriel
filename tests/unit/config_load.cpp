@@ -1334,6 +1334,10 @@ UMBRIEL_TEST(touchpadScrollFactorLoadsAsScalarOrTable) {
   file.write("[input.touchpad]\nscroll_factor = \"fast\"\n");
   CHECK(store.reload().success);
   CHECK(!store.config().input.touchpad.scrollFactor.has_value());
+  file.write("[input.mouse]\nscroll_factor = { vertical = 2.0 }\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().input.mouse.scrollFactor->vertical, (2.0));
+  CHECK(!store.config().input.mouse.scrollFactor->horizontal.has_value());
 }
 
 UMBRIEL_TEST(overviewWorkspaceCurveLoadsAndFallsBackToItsSpring) {

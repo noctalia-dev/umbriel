@@ -2222,7 +2222,7 @@ namespace umbriel {
     });
     if (stacking) {
       const Cursor* cursor = m_group != nullptr ? m_group->server()->cursor() : nullptr;
-      // Match the position and identity order exposed to per-window taskbars, including live floating drags.
+      // Match the position and identity order exposed to foreign-toplevel clients, including live floating drags.
       std::ranges::stable_sort(ring, {}, [cursor](const View* view) {
         const bool dragging = cursor != nullptr && (cursor->isDraggingView(view) || cursor->toplevelDragView() == view);
         const char* id = view->extForeignIdentifier();

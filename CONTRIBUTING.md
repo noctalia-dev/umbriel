@@ -40,7 +40,7 @@ The README covers routine builds and running Umbriel. Contributor checks and spe
 | `just asan`                      | Build with AddressSanitizer (see [AddressSanitizer](#addresssanitizer))                                                                                    |
 | `just run <mode> [startup]`      | Build and run a nested session, optionally spawning a command                                                                                              |
 | `just test`                      | Run the Meson test suite: unit tests plus the umbrielfx suites                                                                                             |
-| `just gpu-test`                  | Run the umbrielfx renderer ownership check against this machine's DRM render nodes; it needs a GPU, so `just test` does not cover it                       |
+| `just gpu-test`                  | Run GPU-dependent renderer and capture checks; they need a DRM render node, so `just test` does not cover them                                             |
 | `just check [filter ...]`        | Run the headless compositor harness (`tests/harness/check.sh`): every check, or the ones whose names contain a fragment. See [Tests](#tests)               |
 | `just check-stress <name> [n]`   | Run `n` copies (default 32) of one harness check at once, to expose races that load reveals                                                                |
 | `just check-names`               | List every harness check name. Builds nothing                                                                                                              |
@@ -92,7 +92,7 @@ Each check runs against its own contained headless instance that starts pristine
 
 A check that stops making progress is killed after `CHECK_TIMEOUT` (default 120s). A failing check prints its whole output and keeps its runtime directory (compositor log, config, client logs); `-v` keeps the output of passing checks too. `-j N` or `CHECK_JOBS` sets parallelism, and `just mode=asan check <name>` selects another build directory.
 
-Test targets exist only where the `tests` option resolves to enabled (`auto`: unsanitized debug builds), and checks need the `harness` option (`auto`: debug and asan builds). `just test`, `gpu-test`, `check`, `check-stress`, and `lint` enable `tests` on whichever build directory they select, and `check` and `check-stress` also enable `harness`, so they work in every mode.
+Test targets exist only where the `tests` option resolves to enabled (`auto`: unsanitized debug builds), and checks need the `harness` option (`auto`: debug and asan builds). `just test`, `gpu-test`, `check`, `check-stress`, and `lint` enable `tests` on whichever build directory they select, and `gpu-test`, `check`, and `check-stress` also enable `harness`, so they work in every mode.
 
 ### Writing regression checks
 
@@ -195,7 +195,7 @@ Use `[[nodiscard]]` only where ignoring the result is likely a bug: a call with 
 
 |                                     | Convention | Example                                           |
 | ----------------------------------- | ---------- | ------------------------------------------------- |
-| TOML keys                           | snake_case | `scroll_wheel_step`, `click_method`               |
+| TOML keys                           | snake_case | `scroll_step`, `click_method`                     |
 | Enumerated values Umbriel defines   | snake_case | `top_left`, `button_areas`, `on`                  |
 | Action and IPC identifiers          | kebab-case | `window-close`, `layout-scroll-left`              |
 | Identifiers owned by another system | verbatim   | `variant = "altgr-intl"`, output `DP-1`, `app_id` |
@@ -276,7 +276,7 @@ meson test -C build-debug --suite umbrielfx
 
 For a configured release build, enable tests first with `meson configure build-release -Dtests=enabled`.
 
-Renderer ownership and descriptor stability need a real GPU, so that check is a tool rather than a suite entry: `umbrielfx-renderer-test` takes DRM render nodes as arguments, and `just gpu-test` passes every node the machine has.
+Renderer ownership and descriptor stability need a real GPU, so that check is a tool rather than a suite entry: `umbrielfx-renderer-test` takes DRM render nodes as arguments, and `just gpu-test` passes every node the machine has. It then runs the checks in `tests/harness/gpu-checks/`, including scaled window capture through dmabuf buffers.
 
 ```sh
 just gpu-test                 # every /dev/dri/renderD*
