@@ -970,6 +970,11 @@ namespace umbriel {
     // stay visible and buffer content outside the window is excluded; window-owned popups are separate children.
     const wlr_box captureClip = committedContentBox();
     wlr_scene_subsurface_tree_set_clip(&m_captureScene->tree.node, &captureClip);
+    for (const auto& capture : m_captureSources) {
+      if (!capture->revoked) {
+        umbrielfx_scene_capture_source_refresh(capture->source);
+      }
+    }
   }
 
   void View::handleCommit(bool reconfigureOpeningState) {
@@ -1280,11 +1285,7 @@ namespace umbriel {
       wlr_ext_foreign_toplevel_handle_v1_destroy(m_extForeign);
       m_extForeign = nullptr;
     }
-    if (m_captureSource != nullptr) {
-      wl_list_remove(&m_captureSourceDestroy.link);
-      m_captureSourceDestroy.link.next = nullptr;
-      m_captureSource = nullptr;
-    }
+    clearCaptureSources();
 
     clearViewSurfaceWatches();
 

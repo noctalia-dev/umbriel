@@ -104,4 +104,44 @@ id=$(window_by_title dynamic | jq -r .id)
 "$UMBRIEL_CAPTURE_CLIENT" --window "$id" > "$UMBRIEL_RUNTIME_DIR/dynamic-capture.log" 2>&1 &
 await_lines "$UMBRIEL_RUNTIME_DIR/dynamic-capture.log" 'session-stopped ' 1
 if rg '^frame |protocol error' "$UMBRIEL_RUNTIME_DIR/dynamic-capture.log"; then exit 1; fi
-echo 'inherited protection, retained images, and reentrant session revocation verified'
+# A protection change must revoke both the shared native source and a scaled source.
+"$UMBRIEL_UNMAP_CLIENT" multi-capture > "$UMBRIEL_RUNTIME_DIR/multi.log" 2>&1 &
+await_window multi-capture
+id=$(window_by_title multi-capture | jq -r .id)
+for n in 1 2; do
+  "$UMBRIEL_CAPTURE_CLIENT" --window "$id" > "$UMBRIEL_RUNTIME_DIR/multi-capture-$n.log" 2>&1 &
+  await_lines "$UMBRIEL_RUNTIME_DIR/multi-capture-$n.log" 'frame ' 1
+done
+mkfifo "$UMBRIEL_RUNTIME_DIR/scaled-control"
+CAPTURE_CONTROL=1 "$UMBRIEL_CAPTURE_CLIENT" --window "$id" --capture-scale 0.5 \
+  < "$UMBRIEL_RUNTIME_DIR/scaled-control" > "$UMBRIEL_RUNTIME_DIR/multi-capture-scaled.log" 2>&1 &
+exec {scaled_fd}> "$UMBRIEL_RUNTIME_DIR/scaled-control"
+await_lines "$UMBRIEL_RUNTIME_DIR/multi-capture-scaled.log" 'frame ' 1
+read -r half_width half_height < <(awk '/^constraints / {print $3, $4; exit}' "$UMBRIEL_RUNTIME_DIR/multi-capture-scaled.log")
+cp "$UMBRIEL_CONFIG" "$UMBRIEL_RUNTIME_DIR/before-multi-protection.toml"
+cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
+[[window_rule]]
+match.title = "^multi-capture$"
+block_capture = true
+CONFIG
+"$UMBRIEL" msg config-reload > /dev/null
+for n in 1 2; do
+  await_lines "$UMBRIEL_RUNTIME_DIR/multi-capture-$n.log" 'session-stopped ' 1
+done
+await_lines "$UMBRIEL_RUNTIME_DIR/multi-capture-scaled.log" 'session-stopped ' 1
+printf 'scale 0.25\nrelease\n' >&"$scaled_fd"
+await_lines "$UMBRIEL_RUNTIME_DIR/multi-capture-scaled.log" 'scale-set' 1
+await_lines "$UMBRIEL_RUNTIME_DIR/multi-capture-scaled.log" 'capture-released' 1
+cp "$UMBRIEL_RUNTIME_DIR/before-multi-protection.toml" "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+printf 'resume\n' >&"$scaled_fd"
+await_lines "$UMBRIEL_RUNTIME_DIR/multi-capture-scaled.log" 'frame ' 2
+expected_width=$(((half_width + 1) / 2))
+expected_height=$(((half_height + 1) / 2))
+if ! awk -v w="$expected_width" -v h="$expected_height" \
+  '$1 == "frame" && $7 == w && $8 == h { found = 1 } END { exit !found }' "$UMBRIEL_RUNTIME_DIR/multi-capture-scaled.log"; then
+  echo "resumed scaled capture did not use ${expected_width}x${expected_height}"
+  cat "$UMBRIEL_RUNTIME_DIR/multi-capture-scaled.log"
+  exit 1
+fi
+echo 'inherited protection, retained images, and revocation of shared and scaled sessions verified'

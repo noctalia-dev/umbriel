@@ -31,6 +31,7 @@
 #include "server/allocator.h"
 #include "server/backend_manager.h"
 #include "server/background_effect.h"
+#include "server/capture_scale_protocol.h"
 #include "server/color_manager.h"
 #include "server/dmabuf_implicit_barrier.h"
 #include "server/drm_lease.h"
@@ -976,6 +977,7 @@ namespace umbriel {
     }
     m_newImageCopySession.notify = onNewImageCopySession;
     wl_signal_add(&imageCopyManager->events.new_session, &m_newImageCopySession);
+    m_captureScaleProtocol = std::make_unique<CaptureScaleProtocol>(*this);
 
     // Create the manager so apply/test listeners stay wired, but leave heads empty (see updateOutputManagerConfig).
     // Advertising a full configuration on bind currently takes down the desktop shell from this flake.
@@ -1087,6 +1089,7 @@ namespace umbriel {
       wl_display_flush_clients(m_display);
     }
     m_inputCapture.reset();
+    m_captureScaleProtocol.reset();
     if (m_sessionActive.link.next != nullptr) {
       wl_list_remove(&m_sessionActive.link);
     }
