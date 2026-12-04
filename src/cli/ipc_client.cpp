@@ -5,14 +5,11 @@
 #include "server/ipc_commands.h"
 
 #include <array>
-#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <fcntl.h>
 #include <nlohmann/json.hpp>
 #include <optional>
-#include <poll.h>
 #include <print>
 #include <string>
 #include <sys/socket.h>
@@ -84,9 +81,7 @@ namespace umbriel {
         return -1;
       }
 
-      // A listener with a full accept queue refuses at once only for a non-blocking socket, so the connect is polled
-      // against the budget; no deadline waits as long as the compositor takes.
-      const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+      const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
       if (fd < 0) {
         if (narrate) {
           std::println(stderr, "error: failed to create socket");
@@ -105,22 +100,10 @@ namespace umbriel {
       }
       socketPath.copy(addr.sun_path, socketPath.size());
 
-      if (connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
-        pollfd pending{fd, POLLOUT, 0};
-        if (errno != EINPROGRESS || poll(&pending, 1, remainingMs(deadline)) <= 0) {
-          if (narrate) {
-            std::println(stderr, "error: cannot connect to umbriel socket (is the compositor running?)");
-          }
-          close(fd);
-          return -1;
-        }
-      }
-
-      // Blocking again, so the send and receive timeouts are the only bound on the exchange.
-      const int flags = fcntl(fd, F_GETFL);
-      if (flags < 0 || fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) < 0) {
+      // A blocking connect waits while the compositor's accept queue is full; the send timeout bounds that wait.
+      if (!setTimeout(fd, SO_SNDTIMEO, deadline) || connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
         if (narrate) {
-          std::println(stderr, "error: failed to configure socket");
+          std::println(stderr, "error: cannot connect to umbriel socket (is the compositor running?)");
         }
         close(fd);
         return -1;
