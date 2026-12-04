@@ -418,6 +418,7 @@ namespace umbriel {
   struct WindowRuleState {
     bool focused = false;
     bool floating = false;
+    bool fullscreen = false;
     bool maximized = false;
     bool maximizedToEdges = false;
     bool pinned = false;
@@ -463,6 +464,7 @@ namespace umbriel {
     std::vector<LayoutMode> matchLayouts;
     std::optional<bool> matchFocused;
     std::optional<bool> matchFloating;
+    std::optional<bool> matchFullscreen;
     std::optional<bool> matchMaximized;
     std::optional<bool> matchMaximizedToEdges;
     std::optional<bool> matchPinned;
@@ -542,6 +544,7 @@ namespace umbriel {
           && matchLayouts == other.matchLayouts
           && matchFocused == other.matchFocused
           && matchFloating == other.matchFloating
+          && matchFullscreen == other.matchFullscreen
           && matchMaximized == other.matchMaximized
           && matchMaximizedToEdges == other.matchMaximizedToEdges
           && matchPinned == other.matchPinned
@@ -811,6 +814,9 @@ namespace umbriel {
       bool opaqueFullscreen = true;
       struct Blur {
         bool enabled = true;
+        // Honor client-requested backdrop blur (ext_background_effect_v1). Off withdraws the protocol's blur
+        // capability and ignores requests.
+        bool clientRequests = true;
         bool optimized = true;
         int passes = 2;
         int radius = 5;
@@ -1084,6 +1090,8 @@ namespace umbriel {
         CenterFocusedColumn centerFocused = CenterFocusedColumn::Never;
         // Center the column picked in the overview on close, like column-center, whatever centerFocused says.
         bool centerOnOverviewSelect = false;
+        // Logical pixels per layout-scroll action.
+        int scrollStep = 60;
         bool operator==(const Scrolling&) const = default;
       } scrolling;
       struct Dwindle {
@@ -1250,7 +1258,9 @@ namespace umbriel {
         // One press latches scrolling on, the next releases it, instead of requiring a hold.
         std::optional<bool> scrollButtonLock;
         double sensitivity = 0.0;
-        int scrollWheelStep = 60;
+        // Wheel scroll multiplier for applications, same shape as the touchpad's; scales both the delta and the
+        // value120 notches, since most clients size a wheel step from the notches alone.
+        std::optional<Touchpad::ScrollFactor> scrollFactor;
         bool operator==(const Mouse&) const = default;
       } mouse;
 
@@ -1284,6 +1294,9 @@ namespace umbriel {
         // false narrows hover to focus alone: raising is left to clicks, keybinds, and activation, so sweeping the
         // pointer across a larger window underneath cannot bury the window above it.
         bool hoverRaises = true;
+        // false narrows refocus to focus alone: anything considered a refocus (workspace/output switch, layer unfocus,
+        // or higher up window close) does not raise the window.
+        bool refocusRaises = true;
         bool operator==(const Focus&) const = default;
       } focus;
 

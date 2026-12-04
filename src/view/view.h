@@ -18,6 +18,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <pixman.h>
 #include <span>
 #include <string>
 #include <string_view>
@@ -204,6 +205,10 @@ namespace umbriel {
     // The window id the ext-foreign-toplevel protocol hands to clients, which the IPC surface reuses verbatim for its
     // own window identity. Null only while no ext handle exists (the handle lives for the whole map lifetime).
     const char* extForeignIdentifier() const { return m_extForeign != nullptr ? m_extForeign->identifier : nullptr; }
+    wlr_ext_foreign_toplevel_handle_v1* extForeignHandle() const { return m_extForeign; }
+    bool prepareCaptureScaleClient(wl_client* client, float initialFactor);
+    void setCaptureScaleOverride(wl_client* client, float factor);
+    void removeCaptureScaleController(wl_client* client);
     // Seat-global activation, tracked independently of the per-workspace focus
     // state the IPC `focused` field reports.
     bool activated() const { return m_activated; }
@@ -314,8 +319,8 @@ namespace umbriel {
     // subtree. A workspace must not show or hide a view this returns true for.
     bool dragPresentationOwnsVisibility() const;
     bool tabHidden() const { return m_tabHidden; }
-    // Minimized: hidden, but keeping its workspace, floating box, stacking slot, and taskbar entries. Focusing the
-    // window shows it again.
+    // Minimized: hidden, but keeping its workspace, floating box, stacking slot, and foreign-toplevel handles. Focusing
+    // the window shows it again.
     bool minimized() const { return m_minimized; }
     // Only a mapped, unattached floating window on a workspace can be minimized; tiled, pinned, and scratchpad
     // windows cannot.
@@ -633,6 +638,8 @@ namespace umbriel {
     static void onViewSurfaceDestroy(wl_listener* listener, void* data);
 
     static void onCaptureSourceDestroy(wl_listener* listener, void* data);
+    static void onCaptureClientDestroy(wl_listener* listener, void* data);
+    static void onCaptureScaleClientDestroy(wl_listener* listener, void* data);
     void handleMap();
     void handleUnmap(bool animateClose = true);
     void handleCommit(bool reconfigureOpeningState = false);
@@ -659,7 +666,7 @@ namespace umbriel {
     void syncMinimizeEligibility();
     void handleForeignDestroy();
     void handleExtForeignDestroy();
-    void handleCaptureSourceDestroy();
+    void clearCaptureSources();
     void updateBorderGeometry();
     void updateBorderGeometry(int contentWidth, int contentHeight);
     ClientSize chromeContentSize() const;
@@ -671,8 +678,13 @@ namespace umbriel {
     void refreshConfigChrome();
     void updateBlur();
     void updateBlur(int contentWidth, int contentHeight);
+    // Picks up a committed ext_background_effect_v1 request for the root surface. Subsurfaces keep their own owners,
+    // and popups have theirs, so only the root surface is tracked here.
+    void syncClientBlur(wlr_surface* surface);
     SurfaceBlurOptions blurOptions() const;
     float blurAlpha() const;
+    // Blur alpha that also counts a client's ext_background_effect_v1 request, which opts in without a rule.
+    float surfaceBlurAlpha() const;
     SurfaceBlurOptions popupBlurOptions() const { return m_decoration.popupBlurOptions(); }
     void updateShadow();
     void updateShadow(int contentWidth, int contentHeight);
@@ -1097,7 +1109,26 @@ namespace umbriel {
     wlr_foreign_toplevel_handle_v1* m_foreign = nullptr;
     wlr_ext_foreign_toplevel_handle_v1* m_extForeign = nullptr;
     wlr_output* m_foreignOutput = nullptr;
-    wlr_ext_image_capture_source_v1* m_captureSource = nullptr;
+    struct CaptureScaleClient {
+      View* view = nullptr;
+      wl_client* client = nullptr;
+      float factor = 1.0F;
+      bool controller = false;
+      bool sourceRequested = false;
+      wl_listener destroy{};
+    };
+    std::vector<std::unique_ptr<CaptureScaleClient>> m_captureScaleClients;
+    CaptureScaleClient& captureScaleClient(wl_client* client);
+    struct CaptureSource {
+      View* view = nullptr;
+      wl_client* client = nullptr;
+      wlr_ext_image_capture_source_v1* source = nullptr;
+      float factor = 1.0F;
+      bool revoked = false;
+      wl_listener sourceDestroy{};
+      wl_listener clientDestroy{};
+    };
+    std::vector<std::unique_ptr<CaptureSource>> m_captureSources;
     bool m_captureBlocked = false;
     bool m_ruleCaptureBlocked = false;
     wlr_xdg_dialog_v1* m_dialog = nullptr;
@@ -1205,6 +1236,8 @@ namespace umbriel {
     AnimatedValue m_ruleOpacity{1.0};
     AnimatedValue m_ruleBlur{0.0};
     bool m_backgroundRender = false;
+    bool m_clientBlurRequested = false;
+    pixman_region32_t m_clientBlurRegion{};
     bool m_allowShortcutsInhibit = true;
     float m_dragOpacity = 1.0F;
     float m_overviewOpacity = 1.0F;
@@ -1242,7 +1275,6 @@ namespace umbriel {
     wl_listener m_foreignMinimize{};
     wl_listener m_foreignDestroy{};
     wl_listener m_extForeignDestroy{};
-    wl_listener m_captureSourceDestroy{};
     wl_listener m_xRequestConfigure{};
     wl_listener m_xRequestActivate{};
     wl_listener m_xSetHints{};

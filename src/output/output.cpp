@@ -1675,6 +1675,7 @@ namespace umbriel {
     wlr_box outputArea{};
     wlr_output_effective_resolution(m_output, &outputArea.width, &outputArea.height);
     if (outputArea.width <= 0 || outputArea.height <= 0) {
+      m_arrangedUsableArea = {};
       return;
     }
 
@@ -1744,21 +1745,22 @@ namespace umbriel {
     m_server->scheduleIpcLayersEvent();
     m_server->scheduleIpcOutputsEvent();
     const wlr_box layoutUsableArea = this->usableArea();
-    // Arrangement runs on every layer commit; only a changed result is worth a line.
-    const wlr_box& logged = m_loggedUsableArea;
-    if (layoutUsableArea.x != logged.x
-        || layoutUsableArea.y != logged.y
-        || layoutUsableArea.width != logged.width
-        || layoutUsableArea.height != logged.height) {
-      m_loggedUsableArea = layoutUsableArea;
+    // Arrangement runs on every layer commit. Only a changed usable area re-lays out the workspace: that arrange is
+    // unanimated, so running it for a layer that reserves nothing (an OSD) would land an in-flight scroll at once.
+    const wlr_box& arranged = m_arrangedUsableArea;
+    if (layoutUsableArea.x != arranged.x
+        || layoutUsableArea.y != arranged.y
+        || layoutUsableArea.width != arranged.width
+        || layoutUsableArea.height != arranged.height) {
+      m_arrangedUsableArea = layoutUsableArea;
       markDirty(Dirty::QuitConfirm);
       kLog.debug(
           "{} usable={}x{}+{}+{}", m_output->name, layoutUsableArea.width, layoutUsableArea.height, layoutUsableArea.x,
           layoutUsableArea.y
       );
-    }
-    if (m_workspaceGroup != nullptr && m_workspaceGroup->active() != nullptr) {
-      m_workspaceGroup->active()->markArrange(false);
+      if (m_workspaceGroup != nullptr && m_workspaceGroup->active() != nullptr) {
+        m_workspaceGroup->active()->markArrange(false);
+      }
     }
   }
 
@@ -2121,10 +2123,7 @@ namespace umbriel {
     }
     // Sample animations on this output's vblank cadence rather than when the frame event got dispatched, so event-loop
     // latency and other outputs' rendering do not make motion steps uneven.
-    const uint64_t nowNs = static_cast<uint64_t>(now.tv_sec) * 1'000'000'000 + static_cast<uint64_t>(now.tv_nsec);
-    const uint64_t vblankNs = latestVblankNs(nowNs, m_lastPresentNs, m_refreshNs);
-    const uint64_t sampleNs = vblankNs != 0 ? vblankNs : nowNs;
-    m_server->tickAnimations(m_server->animationFrameClockMsec(static_cast<double>(sampleNs) / 1e6));
+    m_server->tickAnimations(latestVblankMsec());
     if (stampEffectTime && m_outputEffectsTimed) {
       applyOutputEffects();
     }
@@ -2535,6 +2534,15 @@ namespace umbriel {
         }
       }
     }
+  }
+
+  double Output::latestVblankMsec() const {
+    timespec now{};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    const uint64_t nowNs = static_cast<uint64_t>(now.tv_sec) * 1'000'000'000 + static_cast<uint64_t>(now.tv_nsec);
+    const uint64_t vblankNs = latestVblankNs(nowNs, m_lastPresentNs, m_refreshNs);
+    const uint64_t sampleNs = vblankNs != 0 ? vblankNs : nowNs;
+    return m_server->animationFrameClockMsec(static_cast<double>(sampleNs) / 1e6);
   }
 
   void Output::handleDestroy() {

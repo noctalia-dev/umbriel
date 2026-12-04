@@ -2011,18 +2011,15 @@ static bool test_sdr10_blur_buffer_format(struct fixture* fixture) {
     struct fx_offscreen_buffers* fbos = fx_pass->fx_offscreen_buffers;
     uint32_t expected =
         fx_get_renderer(fixture->renderer)->exts.half_float_linear ? DRM_FORMAT_ABGR16161616F : DRM_FORMAT_ABGR8888;
-    ok = check(
-             fbos != NULL && fbos->output.effects_buffer != NULL && fbos->output.effects_buffer_swapped != NULL,
-             "10-bit blur allocates both effect buffers"
-         )
-        && ok;
-    if (fbos != NULL && fbos->output.effects_buffer != NULL && fbos->output.effects_buffer_swapped != NULL) {
-      ok = check(
-               fbos->output.effects_buffer->drm_format == expected
-                   && fbos->output.effects_buffer_swapped->drm_format == expected,
-               "untransformed 10-bit blur uses the expected effect format"
-           )
-          && ok;
+    ok = check(fbos != NULL && fbos->scratch.count >= 1, "10-bit blur allocates scratch effect buffers") && ok;
+    if (fbos != NULL && fbos->scratch.count >= 1) {
+      bool all_expected = true;
+      for (size_t i = 0; i < fbos->scratch.count; i++) {
+        if (fbos->scratch.entries[i].drm_format != expected) {
+          all_expected = false;
+        }
+      }
+      ok = check(all_expected, "untransformed 10-bit blur uses the expected effect format") && ok;
     }
   }
   pixman_region32_fini(&region);
@@ -2726,7 +2723,10 @@ static bool render_cached_blur_frame(
       }
   );
   bool ok = fx_render_pass_init_offscreen_buffers(pass, fixture->output);
-  *stale = ok && fx_render_pass_optimized_blur_stale(fx_pass);
+  *stale = ok
+      && fx_pass->fx_offscreen_buffers != NULL
+      && fx_pass->fx_offscreen_buffers->optimized_blur_buffer != NULL
+      && !fx_render_pass_has_usable_optimized_blur(fx_pass, fx_pass->fx_offscreen_buffers);
   struct blur_data blur_data = {
       .num_passes = 1,
       .radius = 1.0f,
@@ -3460,6 +3460,12 @@ static bool test_sdr_composition_selection(struct fixture* fixture) {
   // strength, blur that reads the cache must not expand that damage for
   // padding it would never need to restore.
   wlr_scene_blur_set_strength(blur, 0.5f);
+  ok = render_metadata_scene(fixture, output, false, pixels) && ok;
+  ok = check(
+           fbos->optimized_no_blur_buffer != NULL && !optimized->dirty,
+           "first reduced-strength frame rebuilds the no-blur cache"
+       )
+      && ok;
   ok = render_metadata_scene(fixture, output, false, pixels) && ok;
   ok = check(!fbos->sdr_composition_valid && !optimized->dirty, "reduced-strength clean cache renders directly") && ok;
   const struct wlr_drm_format* format = get_render_format(fixture, fixture->output->render_format);
