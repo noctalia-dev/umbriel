@@ -631,10 +631,11 @@ namespace umbriel {
       return;
     }
     m_onActiveWorkspace = active;
-    // The pointer grab owns visibility until it restores the window to its workspace.
+    // The pointer grab owns visibility until it restores the window to its workspace. Otherwise a hidden tab, a covered
+    // tile, or a minimized window stays hidden when its workspace comes back.
     const Cursor* cursor = m_server->cursor();
     const bool dragging = cursor != nullptr && cursor->isDraggingView(this);
-    const bool shown = dragging || (active && !m_tabHidden && !m_minimized);
+    const bool shown = dragging || (active && !m_tabHidden && !m_layoutCovered && !m_minimized);
     if (m_sceneTree != nullptr) {
       wlr_scene_node_set_enabled(&m_sceneTree->node, shown);
     }
@@ -671,6 +672,20 @@ namespace umbriel {
     if (m_sceneTree != nullptr) {
       // A revealed tab shows exactly when its workspace does.
       setNodeEnabled(!hidden && m_mapped && m_onActiveWorkspace);
+    }
+    if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
+      overview->onViewPresentationChanged(this);
+    }
+    m_server->scheduleIpcWindowsEvent();
+  }
+
+  void View::setLayoutCovered(bool covered) {
+    if (m_layoutCovered == covered) {
+      return;
+    }
+    m_layoutCovered = covered;
+    if (m_sceneTree != nullptr) {
+      setNodeEnabled(m_mapped && m_onActiveWorkspace);
     }
     if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
       overview->onViewPresentationChanged(this);
