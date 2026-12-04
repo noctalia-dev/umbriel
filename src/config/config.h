@@ -1063,8 +1063,17 @@ namespace umbriel {
       // Keyboard shortcut badges on overview cards. Pressing a badge key focuses
       // that window and closes the overview.
       bool shortcuts = true;
+      // Window title on every overview card.
+      bool titles = true;
+      // Close button on every overview card.
+      bool closeButtons = true;
       // Favorite badge keys in preference order, one ASCII character each.
       std::string shortcutKeys = "1234567890";
+      struct Spread {
+        bool allWorkspaces = true;
+        bool allOutputs = true;
+        bool operator==(const Spread&) const = default;
+      } spread;
       bool operator==(const Overview&) const = default;
     } overview;
 

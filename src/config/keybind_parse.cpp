@@ -447,9 +447,11 @@ namespace umbriel {
          KeybindAction::OutputSdrWhite, ActionArgKind::SdrWhite},
         {"output-toggle", "<output>", "Add or remove an output from the desktop", KeybindAction::OutputToggle,
          ActionArgKind::Output},
-        {"overview-close", "", "Close the workspace overview", KeybindAction::OverviewClose},
-        {"overview-open", "", "Open the workspace overview", KeybindAction::OverviewOpen},
-        {"overview-toggle", "", "Open or close the workspace overview", KeybindAction::OverviewToggle},
+        {"overview-close", "", "Close the workspace overview or window spread", KeybindAction::OverviewClose},
+        {"overview-open", "[spread]", "Open the workspace overview, or the window spread", KeybindAction::OverviewOpen,
+         ActionArgKind::OverviewMode},
+        {"overview-toggle", "[spread]", "Open or close the workspace overview, or the window spread",
+         KeybindAction::OverviewToggle, ActionArgKind::OverviewMode},
         {"scratchpad-focus-next", "[<scratchpad>]", "Focus the next visible scratchpad window",
          KeybindAction::ScratchpadFocusNext, ActionArgKind::OptionalScratchpad},
         {"scratchpad-toggle", "[<scratchpad>]", "Show or hide the selected scratchpad windows",
@@ -1030,6 +1032,13 @@ namespace umbriel {
           return std::nullopt;
         }
         return QuitArg{.skipConfirmation = !word->empty()};
+      }
+      case ActionArgKind::OverviewMode: {
+        const auto word = optionalWord(words);
+        if (!word || (!word->empty() && *word != kOverviewSpreadWord)) {
+          return std::nullopt;
+        }
+        return OverviewModeArg{.spread = !word->empty()};
       }
       case ActionArgKind::SdrWhite:
         return parseSdrWhiteWords(words);

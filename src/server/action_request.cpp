@@ -347,6 +347,17 @@ namespace umbriel {
         }
         return arg;
       }
+      case ActionArgKind::OverviewMode: {
+        std::string mode;
+        if (!fields.only({"mode"}) || !fields.string("mode", false, mode)) {
+          return std::nullopt;
+        }
+        if (!mode.empty() && mode != "workspaces" && mode != kOverviewSpreadWord) {
+          fields.fail("\"mode\" must be workspaces or spread");
+          return std::nullopt;
+        }
+        return OverviewModeArg{.spread = mode == kOverviewSpreadWord};
+      }
       case ActionArgKind::SdrWhite: {
         SdrWhiteArg arg;
         if (!fields.only({"nits", "output"})
@@ -503,6 +514,10 @@ namespace umbriel {
           } else if constexpr (std::is_same_v<Arg, QuitArg>) {
             if (arg.skipConfirmation) {
               request["skip_confirmation"] = true;
+            }
+          } else if constexpr (std::is_same_v<Arg, OverviewModeArg>) {
+            if (arg.spread) {
+              request["mode"] = kOverviewSpreadWord;
             }
           } else if constexpr (
               std::is_same_v<Arg, EffectWindowArg>

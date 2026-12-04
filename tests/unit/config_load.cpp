@@ -1283,6 +1283,33 @@ action = "window-restore-from-scratchpad missing"
   CHECK(containsDiagnostic(store, "ignoring hot_corners.bottom_left.action (unknown scratchpad 'missing')"));
 }
 
+UMBRIEL_TEST(overviewSpreadConfigurationLoadsIndependently) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write(R"(
+[overview]
+titles = false
+close_buttons = false
+[overview.spread]
+all_workspaces = false
+all_outputs = false
+)");
+  CHECK(store.reload().success);
+  const auto& spread = store.config().overview.spread;
+  CHECK(!spread.allWorkspaces && !spread.allOutputs);
+  CHECK(!store.config().overview.titles);
+  CHECK(!store.config().overview.closeButtons);
+
+  // The spread reuses the workspace overview's dim, blur, wallpaper, and timing settings.
+  file.write(R"(
+[overview.spread]
+dim = 0.5
+)");
+  static_cast<void>(store.reload());
+  CHECK(containsDiagnostic(store, "unknown key overview.spread.dim"));
+}
+
 UMBRIEL_TEST(overviewBackgroundBlurLoads) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();

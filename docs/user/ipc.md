@@ -188,6 +188,8 @@ Floating-window moves and windows carried by `xdg-toplevel-drag-v1` are reported
 
 An unknown family returns an error and closes the subscription.
 
+The `overview` payload contains `open` and `mode` (`"workspaces"` or `"spread"`). `open` becomes false when closing starts.
+
 ### Screencast payload
 
 The `screencast` event carries a monotonically increasing serial and one of six commands:
