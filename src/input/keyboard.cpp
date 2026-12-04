@@ -412,8 +412,9 @@ namespace umbriel {
 
     bool handled = false;
     // An XF86 key can arrive from a dedicated hotkey device while its modifiers are held on the main keyboard. Match
-    // against the combined seat-wide state so those chords behave like keys on one device.
-    uint32_t modifiers = m_server->keyboardModifiers(true);
+    // against the combined seat-wide state so those chords behave like keys on one device. A virtual keyboard sends
+    // its own modifiers, so it uses only those.
+    uint32_t modifiers = m_virtual ? wlr_keyboard_get_modifiers(m_keyboard) : m_server->keyboardModifiers(true);
     if (QuitConfirm* confirm = m_server->quitConfirm(); confirm != nullptr
         && confirm->visible()
         && m_virtual

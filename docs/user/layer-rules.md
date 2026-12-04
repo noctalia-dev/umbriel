@@ -56,7 +56,7 @@ While a fullscreen window covers an entire output, top-layer surfaces on that ou
 ```toml
 [[layer_rule]]
 match.namespace = "^vicinae$"
-dim_behind = 0.5
+dim_behind = 0.4
 ```
 
 The dim covers the layer's output, below that layer in the scene stack. The layer, its popups, and surfaces above it retain their normal brightness. It follows the layer's opening fade and clears when the layer unmaps. It does not require keyboard focus and does not intercept pointer input. Several dimming surfaces stack their dimming; set `dim_behind = 0.0` in a later matching rule to disable it.

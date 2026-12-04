@@ -8,6 +8,7 @@
 #include "umbrielfx/types/scene_capture.h"
 
 #include <stdarg.h>
+#include <wlr/interfaces/wlr_ext_image_capture_source_v1.h>
 #include <wlr/util/log.h>
 #include <wlr/util/transform.h>
 
@@ -545,7 +546,9 @@ static bool test_persistent_scene(struct fixture* fixture) {
   );
 
   struct wlr_output_state state;
+  fx_renderer_fail_animation_capture_for_test(fixture->renderer, true);
   struct wlr_buffer* rendered = fixture_render_scene(fixture, scene_output, &state);
+  fx_renderer_fail_animation_capture_for_test(fixture->renderer, false);
   ok &= check(rendered != NULL, "scene renders with a persistent slot");
   if (rendered != NULL) {
     uint8_t at_effect[4], at_bystander[4], at_background[4];
@@ -563,13 +566,12 @@ static bool test_persistent_scene(struct fixture* fixture) {
   wlr_output_state_finish(&state);
   struct fx_offscreen_buffers* captured = fx_offscreen_buffers_try_get(fixture->output);
   ok &= check(
-      captured != NULL && captured->output.in_place_source != NULL && captured->output.animation_buffers[0] == NULL,
-      "the in-place window slot copies its target without a capture"
+      captured != NULL && captured->scratch.count == 1, "the in-place window slot copies its target without a capture"
   );
 
   // With the slot removed nothing keeps the scene's effect list: the next
-  // render must not re-add offscreen buffers (a second render succeeds and the
-  // output's fx_offscreen_buffers hold no effect buffers).
+  // render must not re-add offscreen buffers. Existing scratch is released
+  // after the configured idle grace period.
   wlr_scene_node_set_animation(&effect->node, FX_SLOT_WINDOW, NULL, NULL);
   requirements = wlr_scene_node_effect_requirements(&scene->tree.node);
   ok &= check(
@@ -579,15 +581,28 @@ static bool test_persistent_scene(struct fixture* fixture) {
   struct wlr_output_state again;
   struct wlr_buffer* plain = fixture_render_scene(fixture, scene_output, &again);
   ok &= check(plain != NULL, "scene renders after the slot is removed");
-  struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_try_get(fixture->output);
-  ok &= check(
-      fbos == NULL || (fbos->output.animation_buffers[0] == NULL && fbos->output.in_place_source == NULL),
-      "effect buffers are released without effects"
-  );
   if (plain != NULL) {
     wlr_buffer_unlock(plain);
   }
   wlr_output_state_finish(&again);
+  struct wlr_output_state again2;
+  struct wlr_buffer* plain2 = fixture_render_scene(fixture, scene_output, &again2);
+  ok &= check(plain2 != NULL, "second idle frame renders after the slot is removed");
+  if (plain2 != NULL) {
+    wlr_buffer_unlock(plain2);
+  }
+  wlr_output_state_finish(&again2);
+  for (int i = 2; i < FX_SCRATCH_IDLE_FRAME_LIMIT; i++) {
+    struct wlr_output_state idle;
+    struct wlr_buffer* buffer = fixture_render_scene(fixture, scene_output, &idle);
+    ok &= check(buffer != NULL, "retained scratch retirement frame renders");
+    if (buffer != NULL) {
+      wlr_buffer_unlock(buffer);
+    }
+    wlr_output_state_finish(&idle);
+  }
+  struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_try_get(fixture->output);
+  ok &= check(fbos == NULL || fbos->scratch.count == 0, "effect buffers are released without effects");
 
   // Scene teardown finishes the root's effect state before the nodes that
   // still carry slots.
@@ -2248,6 +2263,83 @@ static bool test_capture_feedback(struct fixture* fixture) {
   return ok;
 }
 
+// With freeze_history set, feedback history captures frame 0 and retains it
+// across subsequent frames of the same transition_id without overwriting it.
+static bool test_freeze_history(struct fixture* fixture) {
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* scene_output = wlr_scene_output_create(scene, fixture->output);
+  const float black[4] = {0, 0, 0, 1}, red[4] = {1, 0, 0, 1}, blue[4] = {0, 0, 1, 1};
+  wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, black);
+  struct wlr_scene_rect* window = wlr_scene_rect_create(&scene->tree, 8, 8, red);
+  wlr_scene_node_set_position(&window->node, 4, 4);
+  struct fx_effect_shader* crossfade = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_ANIMATION,
+      "vec4 animation(vec2 uv) { return mix(umbriel_sample_previous(uv), umbriel_sample(uv), "
+      "umbriel_clamped_progress); }",
+      "freeze-crossfade"
+  );
+  bool ok = check(crossfade != NULL, "crossfade program compiles");
+  struct fx_animation_parameters parameters = {
+      .progress = 0.0F,
+      .linear_progress = 0.0F,
+      .direction = 1.0F,
+      .transition_id = 19,
+      .freeze_history = true,
+  };
+  wlr_scene_node_set_animation(&window->node, FX_SLOT_WINDOWS_RESIZE, crossfade, &parameters);
+  const struct wlr_drm_format* format = get_render_format(fixture, DRM_FORMAT_ARGB8888);
+  struct wlr_swapchain* swapchain = wlr_swapchain_create(fixture->allocator, TEST_WIDTH, TEST_HEIGHT, format);
+  uint8_t pixel[4];
+
+  // Frame 0: captures the initial red window into frozen history.
+  {
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    struct wlr_scene_output_state_options options = {.swapchain = swapchain};
+    wlr_scene_output_damage_whole_for_test(scene_output);
+    ok &=
+        check(wlr_scene_output_build_state(scene_output, &state, &options) && state.buffer != NULL, "frame 0 renders");
+    if (ok) {
+      ok &= fixture_read_display_pixel(fixture, state.buffer, 8, 8, pixel);
+      ok &= check(pixel[2] > 250 && pixel[0] < 5, "frame 0 outputs initial red");
+    }
+    wlr_output_state_finish(&state);
+  }
+
+  // Switch the live window to blue and render two frames at progress 0.5 and 0.25.
+  // If history were overwritten on frame 1, frame 2 would see blended purple instead of pure red.
+  wlr_scene_rect_set_color(window, blue);
+  const float steps[2] = {0.5F, 0.25F};
+  for (int i = 0; i < 2; i++) {
+    parameters.progress = steps[i];
+    parameters.linear_progress = steps[i];
+    wlr_scene_node_set_animation(&window->node, FX_SLOT_WINDOWS_RESIZE, crossfade, &parameters);
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    struct wlr_scene_output_state_options options = {.swapchain = swapchain};
+    wlr_scene_output_damage_whole_for_test(scene_output);
+    ok &= check(wlr_scene_output_build_state(scene_output, &state, &options) && state.buffer != NULL, "blend renders");
+    if (ok) {
+      ok &= fixture_read_display_pixel(fixture, state.buffer, 8, 8, pixel);
+      const int expected_red = (int)((1.0F - steps[i]) * 255.0F);
+      const int expected_blue = (int)(steps[i] * 255.0F);
+      ok &= check(
+          pixel[2] > expected_red - 12
+              && pixel[2] < expected_red + 12
+              && pixel[0] > expected_blue - 12
+              && pixel[0] < expected_blue + 12,
+          "frozen history stays at frame 0 across subsequent frames"
+      );
+    }
+    wlr_output_state_finish(&state);
+  }
+
+  wlr_swapchain_destroy(swapchain);
+  fx_effect_shader_unref(crossfade);
+  wlr_scene_node_destroy(&scene->tree.node);
+  return ok;
+}
+
 // The capture is encoded like what an import reads without one: the plain
 // frame, the transformed frame, or the SDR view of a transformed output.
 static bool test_capture_policy_encoding(struct fixture* fixture) {
@@ -3076,6 +3168,62 @@ static bool test_output_effects(struct fixture* fixture) {
 
 #include "workspace_reveal.h"
 
+static bool test_capture_scheduling(struct fixture* fixture) {
+  const float white[4] = {1, 1, 1, 1};
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_rect* rect = wlr_scene_rect_create(&scene->tree, 16, 16, white);
+  struct wlr_ext_image_capture_source_v1* source = wlr_ext_image_capture_source_v1_create_with_scene_node(
+      &scene->tree.node, wl_display_get_event_loop(fixture->display), fixture->allocator, fixture->renderer
+  );
+  if (!check(source != NULL, "capture source created")) {
+    wlr_scene_node_destroy(&scene->tree.node);
+    return false;
+  }
+  struct wlr_scene_output* capture = wl_container_of(scene->outputs.next, capture, link);
+  struct wlr_output* output = capture->output;
+  source->impl->start(source, false);
+  bool ok = check(output->width == 16 && output->height == 16, "capture starts at scene size");
+  ok &= check(!umbrielfx_scene_capture_source_destroy_if_unused(source), "an active session keeps its source");
+
+  pixman_region32_clear(&capture->pending_commit_damage);
+  output->needs_frame = false;
+  uint32_t commits = output->commit_seq;
+  for (int i = 0; i < 10; i++) {
+    umbrielfx_scene_capture_source_refresh(source);
+  }
+  ok &= check(output->commit_seq == commits, "unchanged bounds do not render");
+  commits = output->commit_seq;
+  for (int i = 0; i < 10; i++) {
+    wl_signal_emit_mutable(&output->events.frame, output);
+  }
+  ok &= check(output->commit_seq == commits, "idle frame events do not render");
+
+  commits = output->commit_seq;
+  source->impl->request_frame(source, true);
+  wl_signal_emit_mutable(&output->events.frame, output);
+  ok &= check(output->commit_seq == commits + 1, "a session with accumulated damage gets a frame");
+  commits = output->commit_seq;
+  pixman_region32_clear(&capture->pending_commit_damage);
+  output->needs_frame = false;
+  wl_signal_emit_mutable(&output->events.frame, output);
+  ok &= check(output->commit_seq == commits, "the requested frame is not repeated");
+
+  const float red[4] = {1, 0, 0, 1};
+  wlr_scene_rect_set_color(rect, red);
+  wl_signal_emit_mutable(&output->events.frame, output);
+  ok &= check(output->commit_seq == commits + 1, "scene damage renders a new frame");
+  commits = output->commit_seq;
+
+  wlr_scene_rect_set_size(rect, 12, 8);
+  umbrielfx_scene_capture_source_refresh(source);
+  ok &= check(output->width == 12 && output->height == 8, "changed bounds refresh capture constraints");
+  ok &= check(output->commit_seq == commits + 1, "changed bounds render once");
+  source->impl->stop(source);
+  ok &= check(umbrielfx_scene_capture_source_destroy_if_unused(source), "an unreferenced idle source is released");
+  wlr_scene_node_destroy(&scene->tree.node);
+  return ok;
+}
+
 int main(int argc, char* argv[]) {
   if (argc != 2) {
     fprintf(stderr, "usage: %s CASE\n", argv[0]);
@@ -3088,7 +3236,9 @@ int main(int argc, char* argv[]) {
     return 77;
   }
   bool ok;
-  if (strcmp(argv[1], "workspace-reveal") == 0) {
+  if (strcmp(argv[1], "capture-scheduling") == 0) {
+    ok = test_capture_scheduling(&fixture);
+  } else if (strcmp(argv[1], "workspace-reveal") == 0) {
     ok = test_workspace_reveal(&fixture);
     ok &= test_workspace_pair(&fixture);
   } else if (strcmp(argv[1], "kinds") == 0) {
@@ -3150,6 +3300,8 @@ int main(int argc, char* argv[]) {
     ok = test_capture_policy_encoding(&fixture);
   } else if (strcmp(argv[1], "capture-feedback") == 0) {
     ok = test_capture_feedback(&fixture);
+  } else if (strcmp(argv[1], "freeze-history") == 0) {
+    ok = test_freeze_history(&fixture);
   } else if (strcmp(argv[1], "in-place-feedback") == 0) {
     ok = test_in_place_feedback(&fixture);
   } else if (strcmp(argv[1], "capture-exclusion") == 0) {
