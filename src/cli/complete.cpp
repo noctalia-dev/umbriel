@@ -95,16 +95,18 @@ namespace umbriel {
 
     constexpr unsigned kStartupConfigFlag = 1U << 0;
     constexpr unsigned kStartupSpawnFlag = 1U << 1;
-    bool isJsonFlagWord(std::string_view word) { return word == kCliJsonFlag || word == kCliJsonShortFlag; }
+    bool isJsonFlagWord(std::string_view word) {
+      return word == completion::kCliJsonFlag || word == completion::kCliJsonShortFlag;
+    }
 
     // `-j` and `--json` are one option under two spellings, so both are offered from here.
     void emitJsonFlags(std::string_view partial, const CompletionSink& sink) {
       constexpr std::string_view kDescription = "print the reply as JSON";
-      if (kCliJsonFlag.starts_with(partial)) {
-        sink(kCliJsonFlag, kDescription);
+      if (completion::kCliJsonFlag.starts_with(partial)) {
+        sink(completion::kCliJsonFlag, kDescription);
       }
-      if (kCliJsonShortFlag.starts_with(partial)) {
-        sink(kCliJsonShortFlag, kDescription);
+      if (completion::kCliJsonShortFlag.starts_with(partial)) {
+        sink(completion::kCliJsonShortFlag, kDescription);
       }
     }
 
@@ -122,7 +124,7 @@ namespace umbriel {
       const size_t position = words.size() - 1;
       const auto completeArgs = [&words, position](size_t start) { return words.subspan(start, position - start); };
 
-      if (first == kCliMsg) {
+      if (first == completion::kCliMsg) {
         if (position == 1) {
           analysis.form = Form::MsgAction;
           return analysis;
@@ -145,23 +147,23 @@ namespace umbriel {
         }
         return analysis;
       }
-      if (first == kCliSubscribe) {
+      if (first == completion::kCliSubscribe) {
         analysis.form = Form::SubscribeEvent;
         return analysis;
       }
-      if (first == kCliConfig) {
+      if (first == completion::kCliConfig) {
         if (position == 1) {
           analysis.form = Form::ConfigWord;
           return analysis;
         }
         analysis.configSub = words[1];
         const std::string_view sub{words[1]};
-        if (sub == kCliConfigValidate) {
+        if (sub == completion::kCliConfigValidate) {
           // `-c` takes the path that follows it; every other word leaves the flags and their order to complete.
-          analysis.form = words[position - 1] == kCliConfigFlag ? Form::ConfigPath : Form::ConfigWord;
+          analysis.form = words[position - 1] == completion::kCliConfigFlag ? Form::ConfigPath : Form::ConfigWord;
           return analysis;
         }
-        if (sub == kCliConfigSchema) {
+        if (sub == completion::kCliConfigSchema) {
           analysis.form = Form::ConfigWord;
           return analysis;
         }
@@ -175,7 +177,7 @@ namespace umbriel {
         analysis.form = Form::Nothing;
         return analysis;
       }
-      if (first == kCliCompletions) {
+      if (first == completion::kCliCompletions) {
         analysis.form = position == 1 ? Form::CompletionsShell : Form::Nothing;
         return analysis;
       }
@@ -196,12 +198,12 @@ namespace umbriel {
       // The compositor's startup flags each take a value and come in either order; their values are the only
       // positions the line has. The walk consumes them in pairs, as the dispatch does, so a value that happens to
       // spell `-c` or `-s` stays a value.
-      if (first == kCliConfigFlag || first == kCliSpawnFlag) {
+      if (first == completion::kCliConfigFlag || first == completion::kCliSpawnFlag) {
         size_t index = 0;
         while (index < position) {
           const std::string_view word{words[index]};
-          const bool isConfig = word == kCliConfigFlag;
-          if (!isConfig && word != kCliSpawnFlag) {
+          const bool isConfig = word == completion::kCliConfigFlag;
+          if (!isConfig && word != completion::kCliSpawnFlag) {
             // A word the dispatch refuses leaves no position; an empty one is the value being typed.
             analysis.form = word.empty() ? Form::StartupFlag : Form::Nothing;
             return analysis;
@@ -512,19 +514,19 @@ namespace umbriel {
       std::vector<std::string_view> emitted;
       auto emit = uniqueSink(partial, emitted, sink);
 
-      emit(kCliMsg, "send an action to the compositor");
-      emit(kCliSubscribe, "stream events as JSON lines");
-      emit(kCliConfig, "validate or describe the configuration");
-      emit(kCliCompletions, "print a shell completion script");
-      emit(kCliComplete, "answer a completion request (used by the scripts)");
-      emit(kCliHelp, "show help");
-      emit(kCliSpawnFlag, "spawn a command once the compositor starts");
-      emit(kCliConfigFlag, "use <config> instead of the default configuration");
-      emit(kCliHelpShortFlag, "show help");
-      emit(kCliHelpFlag, "show help");
-      emit(kCliVersionShortFlag, "print the version");
-      emit(kCliVersionUpperFlag, "print the version");
-      emit(kCliVersionFlag, "print the version");
+      emit(completion::kCliMsg, "send an action to the compositor");
+      emit(completion::kCliSubscribe, "stream events as JSON lines");
+      emit(completion::kCliConfig, "validate or describe the configuration");
+      emit(completion::kCliCompletions, "print a shell completion script");
+      emit(completion::kCliComplete, "answer a completion request (used by the scripts)");
+      emit(completion::kCliHelp, "show help");
+      emit(completion::kCliSpawnFlag, "spawn a command once the compositor starts");
+      emit(completion::kCliConfigFlag, "use <config> instead of the default configuration");
+      emit(completion::kCliHelpShortFlag, "show help");
+      emit(completion::kCliHelpFlag, "show help");
+      emit(completion::kCliVersionShortFlag, "print the version");
+      emit(completion::kCliVersionUpperFlag, "print the version");
+      emit(completion::kCliVersionFlag, "print the version");
       for (const IpcCommandSpec& spec : ipcCommands()) {
         // The Config group is spelled `config <sub>` on the command line, so `config-replace`'s neighbours must not be
         // offered as words no dispatch reaches.
@@ -564,11 +566,11 @@ namespace umbriel {
 
     void emitConfigWords(std::string_view sub, std::string_view partial, const CompletionSink& sink) {
       if (sub.empty()) {
-        if (kCliConfigValidate.starts_with(partial)) {
-          sink(kCliConfigValidate, "check a configuration");
+        if (completion::kCliConfigValidate.starts_with(partial)) {
+          sink(completion::kCliConfigValidate, "check a configuration");
         }
-        if (kCliConfigSchema.starts_with(partial)) {
-          sink(kCliConfigSchema, "list every configuration key");
+        if (completion::kCliConfigSchema.starts_with(partial)) {
+          sink(completion::kCliConfigSchema, "list every configuration key");
         }
         // The Config group's commands, offered under the subcommand words the dispatch accepts.
         for (const IpcCommandSpec& spec : ipcCommands()) {
@@ -582,12 +584,12 @@ namespace umbriel {
         }
         return;
       }
-      if (sub == kCliConfigValidate) {
-        if (kCliConfigFlag.starts_with(partial)) {
-          sink(kCliConfigFlag, "path to the configuration file");
+      if (sub == completion::kCliConfigValidate) {
+        if (completion::kCliConfigFlag.starts_with(partial)) {
+          sink(completion::kCliConfigFlag, "path to the configuration file");
         }
         emitJsonFlags(partial, sink);
-      } else if (sub == kCliConfigSchema) {
+      } else if (sub == completion::kCliConfigSchema) {
         emitJsonFlags(partial, sink);
       }
     }
@@ -595,11 +597,11 @@ namespace umbriel {
     // A startup line takes one `-c` and one `-s`, each with its value, so what completes is whatever the line still
     // lacks.
     void emitStartupFlags(unsigned seen, std::string_view partial, const CompletionSink& sink) {
-      if ((seen & kStartupSpawnFlag) == 0 && kCliSpawnFlag.starts_with(partial)) {
-        sink(kCliSpawnFlag, "command to run once the session is up");
+      if ((seen & kStartupSpawnFlag) == 0 && completion::kCliSpawnFlag.starts_with(partial)) {
+        sink(completion::kCliSpawnFlag, "command to run once the session is up");
       }
-      if ((seen & kStartupConfigFlag) == 0 && kCliConfigFlag.starts_with(partial)) {
-        sink(kCliConfigFlag, "path to the configuration file");
+      if ((seen & kStartupConfigFlag) == 0 && completion::kCliConfigFlag.starts_with(partial)) {
+        sink(completion::kCliConfigFlag, "path to the configuration file");
       }
     }
 

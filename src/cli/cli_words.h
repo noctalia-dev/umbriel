@@ -2,10 +2,10 @@
 
 #include <string_view>
 
-namespace umbriel {
+namespace umbriel::completion {
 
-  // The words the CLI spells for itself, shared by the dispatch in `main.cpp` and the completion engine, so a rename
-  // cannot leave the two disagreeing about what the command line accepts.
+  // The words the completion engine offers. Nothing outside the engine reads them: the dispatch in `main.cpp` spells
+  // the command line with its own literals.
   inline constexpr std::string_view kCliMsg = "msg";
   inline constexpr std::string_view kCliSubscribe = "subscribe";
   inline constexpr std::string_view kCliConfig = "config";
@@ -24,4 +24,4 @@ namespace umbriel {
   inline constexpr std::string_view kCliVersionShortFlag = "-v";
   inline constexpr std::string_view kCliVersionUpperFlag = "-V";
 
-} // namespace umbriel
+} // namespace umbriel::completion

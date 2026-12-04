@@ -478,9 +478,9 @@ UMBRIEL_TEST(configSubcommandsAndThePathFlag) {
 
 UMBRIEL_TEST(configValidateKeepsItsFlagsAfterAValue) {
   // `validateConfig` takes `-c` and the JSON flags in any order, so every position after a value still completes.
-  CHECK(contains(complete({"config", "validate", "--json", ""}), umbriel::kCliConfigFlag));
-  CHECK(contains(complete({"config", "validate", "-c", "umbriel.toml", ""}), umbriel::kCliJsonFlag));
-  CHECK(contains(complete({"config", "validate", "-j", ""}), umbriel::kCliConfigFlag));
+  CHECK(contains(complete({"config", "validate", "--json", ""}), umbriel::completion::kCliConfigFlag));
+  CHECK(contains(complete({"config", "validate", "-c", "umbriel.toml", ""}), umbriel::completion::kCliJsonFlag));
+  CHECK(contains(complete({"config", "validate", "-j", ""}), umbriel::completion::kCliConfigFlag));
 
   CompletionOutcome outcome = CompletionOutcome::Candidates;
   complete({"config", "validate", "-c", ""}, {}, &outcome);

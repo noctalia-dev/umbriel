@@ -1,4 +1,3 @@
-#include "cli/cli_words.h"
 #include "cli/complete.h"
 #include "cli/ipc_client.h"
 #include "config/config.h"
@@ -41,15 +40,13 @@
 namespace {
   constexpr Logger kLog("main");
 
-  bool isJsonFlag(const char* arg) { return arg == umbriel::kCliJsonFlag || arg == umbriel::kCliJsonShortFlag; }
-
-  bool isHelpFlag(const char* arg) { return arg == umbriel::kCliHelpFlag || arg == umbriel::kCliHelpShortFlag; }
+  bool isJsonFlag(const char* arg) { return std::strcmp(arg, "--json") == 0 || std::strcmp(arg, "-j") == 0; }
 
   int validateConfig(int argc, char** argv) {
     const char* configPath = nullptr;
     bool json = false;
     for (int i = 3; i < argc; ++i) {
-      if (argv[i] == umbriel::kCliConfigFlag && i + 1 < argc) {
+      if (std::strcmp(argv[i], "-c") == 0 && i + 1 < argc) {
         configPath = argv[++i];
       } else if (isJsonFlag(argv[i])) {
         json = true;
@@ -229,7 +226,9 @@ namespace {
 
   // Runs an IpcCommandSpec whose words start at argv[first].
   int runSpecCommand(const umbriel::IpcCommandSpec& spec, int argc, char** argv, int first) {
-
+    const auto isHelpFlag = [](const char* arg) {
+      return std::strcmp(arg, "--help") == 0 || std::strcmp(arg, "-h") == 0;
+    };
     if (!spec.takesArgs) {
       bool jf = false;
       for (int i = first; i < argc; ++i) {
@@ -484,14 +483,15 @@ int main(int argc, char** argv) {
   mallopt(M_ARENA_MAX, 2);
 #endif
   if (argc >= 2) {
+    auto isHelpFlag = [](const char* arg) { return std::strcmp(arg, "--help") == 0 || std::strcmp(arg, "-h") == 0; };
 
     // `config validate` and `config schema` read the config without a running compositor; the other verbs are runtime
     // overrides in the running one.
-    if (argv[1] == umbriel::kCliConfig) {
-      if (argc >= 3 && argv[2] == umbriel::kCliConfigValidate) {
+    if (std::strcmp(argv[1], "config") == 0) {
+      if (argc >= 3 && std::strcmp(argv[2], "validate") == 0) {
         return validateConfig(argc, argv);
       }
-      if (argc >= 3 && argv[2] == umbriel::kCliConfigSchema) {
+      if (argc >= 3 && std::strcmp(argv[2], "schema") == 0) {
         bool json = false;
         for (int i = 3; i < argc; ++i) {
           if (isHelpFlag(argv[i])) {
@@ -515,13 +515,11 @@ int main(int argc, char** argv) {
       printHelp(help ? stdout : stderr);
       return help ? EXIT_SUCCESS : EXIT_FAILURE;
     }
-    if (argv[1] == umbriel::kCliHelp || argv[1] == umbriel::kCliHelpShortFlag || argv[1] == umbriel::kCliHelpFlag) {
+    if (std::strcmp(argv[1], "help") == 0 || std::strcmp(argv[1], "-h") == 0 || std::strcmp(argv[1], "--help") == 0) {
       printHelp(stdout);
       return EXIT_SUCCESS;
     }
-    if (argv[1] == umbriel::kCliVersionFlag
-        || argv[1] == umbriel::kCliVersionShortFlag
-        || argv[1] == umbriel::kCliVersionUpperFlag) {
+    if (std::strcmp(argv[1], "--version") == 0 || std::strcmp(argv[1], "-v") == 0 || std::strcmp(argv[1], "-V") == 0) {
       constexpr std::string_view unknownRevision = "unknown";
       const std::string_view revision = umbriel::build_info::revision();
       if (!revision.empty() && revision != unknownRevision) {
@@ -533,7 +531,7 @@ int main(int argc, char** argv) {
     }
 
     // Completion reads the compiled tables, and the live state only when a session answers within the budget.
-    if (argv[1] == umbriel::kCliCompletions) {
+    if (std::strcmp(argv[1], "completions") == 0) {
       if (argc == 3 && isHelpFlag(argv[2])) {
         std::println("Usage: umbriel completions <{}>", completionShellList("|"));
         return EXIT_SUCCESS;
@@ -552,7 +550,7 @@ int main(int argc, char** argv) {
       return EXIT_SUCCESS;
     }
 
-    if (argv[1] == umbriel::kCliComplete) {
+    if (std::strcmp(argv[1], "complete") == 0) {
       std::vector<std::string> words;
       for (int i = 2; i < argc; ++i) {
         if (i == 2 && std::strcmp(argv[i], "--") == 0) {
@@ -595,7 +593,7 @@ int main(int argc, char** argv) {
     // IPC subcommands
 
     // Not an IpcCommandSpec: the reply is a stream, not one response, so it has its own client path.
-    if (argv[1] == umbriel::kCliSubscribe) {
+    if (std::strcmp(argv[1], "subscribe") == 0) {
       std::vector<std::string> events;
       for (int i = 2; i < argc; ++i) {
         if (isHelpFlag(argv[i])) {
@@ -630,7 +628,7 @@ int main(int argc, char** argv) {
     }
 
     // Not an IpcCommandSpec: the words are parsed here and sent as a structured action request.
-    if (argv[1] == umbriel::kCliMsg) {
+    if (std::strcmp(argv[1], "msg") == 0) {
       if (argc == 3 && isHelpFlag(argv[2])) {
         printActionHelp();
         return EXIT_SUCCESS;
@@ -676,9 +674,9 @@ int main(int argc, char** argv) {
   const char* startupCmd = nullptr;
   const char* configPath = nullptr;
   for (int i = 1; i < argc; ++i) {
-    if (argv[i] == umbriel::kCliSpawnFlag && i + 1 < argc) {
+    if (std::strcmp(argv[i], "-s") == 0 && i + 1 < argc) {
       startupCmd = argv[++i];
-    } else if (argv[i] == umbriel::kCliConfigFlag && i + 1 < argc) {
+    } else if (std::strcmp(argv[i], "-c") == 0 && i + 1 < argc) {
       configPath = argv[++i];
     } else {
       printHelp(stderr);
