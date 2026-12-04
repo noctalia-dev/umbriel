@@ -6,7 +6,7 @@ The overview displays every workspace and lets you navigate, focus, close, and m
 
 ## All-window spread
 
-`umbriel msg overview-toggle spread` toggles a fullscreen spread of windows from every workspace and output on the invoking output. It shares the workspace overview's live windows, decorations, and effects, and its settings: `background_blur`, `colors.overview.background_tint`, and `[animation.overview]`.
+`umbriel msg overview-toggle spread` toggles a fullscreen spread of windows from every workspace and output on the invoking output. A [touchpad gesture](input.md#touchpad-gestures) set to `"overview_spread"` opens it following the fingers. It shares the workspace overview's live windows, decorations, and effects, and its settings: `background_blur`, `colors.overview.background_tint`, and `[animation.overview]`.
 
 Windows travel from their desktop positions. Inactive workspaces supply virtual origins above or below, or to the left or right, following each output's `workspace_axis`. The grid assigns windows to nearby slots to reduce crossings, and never enlarges a window past its own size.
 
@@ -63,7 +63,7 @@ Press `Mod+O` by default, or use an [overview action](actions.md#overview). Open
 - Click a card's close button, or middle-click the card, to close the window.
 - Drag a window to move it to another workspace.
 - Use the wheel to navigate vertically and Shift+wheel horizontally.
-- Use a four-finger swipe to open or close the overview.
+- Use a four-finger swipe up to open the overview and down to close it, or bind other directions in [touchpad gestures](input.md#touchpad-gestures).
 
 Two-finger scrolling and three-finger swipes navigate continuously. Movement along the output's [workspace axis](workspaces.md#workspace-axis) moves between workspaces. Movement across it pans a scrolling workspace preview. Dwindle and Master layouts have no strip to pan.
 

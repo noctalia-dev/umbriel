@@ -78,10 +78,11 @@ namespace umbriel {
     // Instant teardown with no animation (session lock, config reload, output loss).
     void forceClose();
 
-    // 4-finger swipe. `progress` is rubber-banded by the caller, so it can sit slightly outside [0, 1] at either end.
+    // Touchpad overview swipe. Presenting from closed opens the window spread when `spread`; an open overview keeps its
+    // mode. `progress` is rubber-banded by the caller, so it can sit slightly outside [0, 1] at either end.
     // `releaseVelocity` is the speed the fingers were still moving at when they left, in overview progress per second,
     // and is zero for callers that are not a gesture.
-    void gestureUpdate(double progress);
+    void gestureUpdate(double progress, bool spread);
     void gestureEnd(bool commitOpen, double releaseVelocity = 0);
 
     AnimationPhase animationPhase() const override { return AnimationPhase::Overlays; }

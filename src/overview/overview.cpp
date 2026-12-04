@@ -2538,9 +2538,14 @@ namespace umbriel {
 
   // -: gesture
 
-  void Overview::gestureUpdate(double progress) {
+  void Overview::gestureUpdate(double progress, bool spread) {
     if (!m_active) {
-      if (progress <= 0.0 || !beginPresentation()) {
+      if (progress <= 0.0) {
+        return;
+      }
+      m_spread = spread;
+      if (!beginPresentation()) {
+        m_spread = false;
         return;
       }
       m_gestureOpenedHere = true;

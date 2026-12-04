@@ -279,6 +279,15 @@ namespace umbriel {
     Sticky,
   };
 
+  // What a touchpad swipe in one direction drives. Workspaces switches along the workspace axis and scrolls the strip
+  // across it; the overview values open that overview mode.
+  enum class SwipeAction : uint8_t {
+    None,
+    Workspaces,
+    Overview,
+    OverviewSpread,
+  };
+
   enum class WindowDragToggle : uint8_t {
     None,
     Floating,
@@ -1258,6 +1267,24 @@ namespace umbriel {
         std::optional<ScrollMethod> scrollMethod;
         std::optional<ClickMethod> clickMethod;
         std::optional<TapButtonMap> tapButtonMap;
+        // Physical finger directions of a 3- or 4-finger swipe, independent of natural scrolling.
+        struct SwipeDirections {
+          SwipeAction up = SwipeAction::Workspaces;
+          SwipeAction down = SwipeAction::Workspaces;
+          SwipeAction left = SwipeAction::Workspaces;
+          SwipeAction right = SwipeAction::Workspaces;
+          bool operator==(const SwipeDirections&) const = default;
+        };
+        struct Gestures {
+          SwipeDirections threeFinger;
+          SwipeDirections fourFinger{
+              .up = SwipeAction::Overview,
+              .down = SwipeAction::None,
+              .left = SwipeAction::None,
+              .right = SwipeAction::None,
+          };
+          bool operator==(const Gestures&) const = default;
+        } gestures;
         bool operator==(const Touchpad&) const = default;
       } touchpad;
 
