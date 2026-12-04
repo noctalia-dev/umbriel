@@ -30,7 +30,7 @@ if role == "import":
     os.execv(os.environ["UMBRIEL_DINIT_TEST_DBUS_UPDATE"],
              [os.environ["UMBRIEL_DINIT_TEST_DBUS_UPDATE"], *sys.argv[1:]])
 keys = ("WAYLAND_DISPLAY", "DISPLAY", "UMBRIEL_SOCKET", "PATH", "DINIT_SOCKET_PATH",
-        "UMBRIEL_DINIT_TEST_VALUE", "UMBRIEL_LOGIN_PROFILE_MARKER")
+        "UMBRIEL_DINIT_TEST_VALUE", "UMBRIEL_LOGIN_PROFILE_MARKER", "UMBRIEL_DINIT_TEST_LONG")
 record = {name: os.environ[name] for name in keys if name in os.environ}
 record["pid"] = os.getpid()
 record["arguments"] = sys.argv[2:]
@@ -129,7 +129,8 @@ def main():
             '<auth>EXTERNAL</auth><servicedir>' + str(root / "bus-services") + '</servicedir>'
             '<policy context="default"><allow own="*"/><allow send_destination="*"/>'
             '<allow receive_sender="*"/></policy></busconfig>')
-        bus_probes = ("normal_ready", "normal_stopped", "crash_stopped", "signal_stopped",
+        bus_probes = ("normal_ready", "normal_stopped", "oversized_ready", "oversized_stopped",
+                      "crash_stopped", "signal_stopped",
                       "failed_manager_stopped", "failed_import_stopped", "interrupted_start_stopped")
         for label in bus_probes:
             name = "org.umbriel.SessionProbe." + label
@@ -281,10 +282,24 @@ def main():
             assert interrupted.wait(timeout=10) == 143
             inspect("signal")
 
+            control("setenv", "UMBRIEL_DINIT_TEST_LONG=old value")
+            oversized_value = "x" * 2048
             oversized = launch([str(launcher)], "oversized",
-                               dict(environment, UMBRIEL_LOGIN_REENTRY="1", UMBRIEL_DINIT_TEST_LONG="x" * 2048))
-            assert oversized.wait(timeout=10) != 0
-            assert control("is-started", "umbriel", check=False).returncode != 0
+                               dict(environment, UMBRIEL_LOGIN_REENTRY="1",
+                                    UMBRIEL_LOGIN_PROFILE_MARKER="login profile",
+                                    UMBRIEL_DINIT_TEST_PHASE="oversized",
+                                    UMBRIEL_DINIT_TEST_LONG=oversized_value))
+            ready("oversized")
+            for role in ("service", "app"):
+                record = json.loads((root / ("oversized-" + role + ".json")).read_text())
+                assert "UMBRIEL_DINIT_TEST_LONG" not in record, "stale oversized variable survived"
+            warning = (root / "oversized.log").read_text()
+            assert "UMBRIEL_DINIT_TEST_LONG" in warning, "omitted variable was not reported"
+            assert oversized_value not in warning, "warning exposed the variable value"
+            assert bus_environment("oversized", "ready")["UMBRIEL_DINIT_TEST_LONG"] == oversized_value
+            assert ipc("msg", "session-quit", "skip-confirmation").returncode == 0
+            assert oversized.wait(timeout=10) == 0
+            inspect("oversized")
 
             (root / "fail-manager").touch()
             failed = start("failed-manager")

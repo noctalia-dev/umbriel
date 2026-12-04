@@ -49,6 +49,8 @@ Change the launcher and terminal commands under `[keybinds]` if you use another 
 
 Bare keys such as `XF86AudioMute` are also valid.
 
+Shortcuts sent through a virtual keyboard, such as `wtype`, use only that keyboard's modifiers.
+
 A modifier can be bound by itself:
 
 ```toml

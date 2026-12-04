@@ -45,6 +45,12 @@ Frame callback requests with no visual changes leave the cache valid. Multiple c
 
 `render/optimized_blur_idle` checks that a background client receives a batch of callbacks without producing captured pixel damage, then verifies new parent and child pixels, child placement, and layer geometry through a blurred window. `render/optimized_blur_layer_exit` covers animated map and unmap transitions.
 
+## Retained scratch
+
+Transient scratch buffers are reused for eight idle rendered frames, avoiding allocation churn when a 30 Hz background update arrives between 144 Hz animation frames. Buffers kept beyond the original two-frame grace period share a 32 MiB budget per output; the oldest idle entries are evicted first. Active leases and the current working set are excluded from that cap. Persistent blur-cache eviction is unchanged.
+
+`perf-budget-scratch-pool-eviction` covers reuse, idle-memory limits, live-lease protection and eventual retirement.
+
 ## Surface opacity
 
 Each window's content tree owns its compositor opacity multiplier in a node addon. A scene surface resolves the closest multiplier on itself or its ancestors and combines it with committed client alpha before the guarded buffer setter runs. Unchanged commits, clip changes, and scale changes therefore preserve rule, fade, drag, and focus opacity without resetting to client alpha and damaging the same pixels again.

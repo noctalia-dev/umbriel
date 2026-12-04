@@ -40,7 +40,7 @@ The README covers routine builds and running Umbriel. Contributor checks and spe
 | `just asan`                      | Build with AddressSanitizer (see [AddressSanitizer](#addresssanitizer))                                                                                    |
 | `just run <mode> [startup]`      | Build and run a nested session, optionally spawning a command                                                                                              |
 | `just test`                      | Run the Meson test suite: unit tests plus the umbrielfx suites                                                                                             |
-| `just gpu-test`                  | Run the umbrielfx renderer ownership check against this machine's DRM render nodes; it needs a GPU, so `just test` does not cover it                       |
+| `just gpu-test`                  | Run GPU-dependent renderer and capture checks; they need a DRM render node, so `just test` does not cover them                                             |
 | `just check [filter ...]`        | Run the headless compositor harness (`tests/harness/check.sh`): every check, or the ones whose names contain a fragment. See [Tests](#tests)               |
 | `just check-stress <name> [n]`   | Run `n` copies (default 32) of one harness check at once, to expose races that load reveals                                                                |
 | `just check-names`               | List every harness check name. Builds nothing                                                                                                              |
@@ -86,13 +86,13 @@ Each check runs against its own contained headless instance that starts pristine
 - **No cleanup.** Append the config you need, spawn what you need, assert. Do not restore config, close the overview, switch back to workspace 1, or reap clients. A check that needs a different compositor lifecycle boots and tears down a private instance, as `session/quit` does.
 - **Stay contained.** The check body already runs with `XDG_RUNTIME_DIR` and `WAYLAND_DISPLAY` pointing at its instance; never re-apply them or `-u DBUS_SESSION_BUS_ADDRESS` per command. Never use a machine-wide resource a parallel check could share: a fixed port, a path outside `$UMBRIEL_RUNTIME_DIR`, `pkill` by name.
 - **Never keep `$!` from a backgrounded shell function.** It is the subshell's pid, not the client's. Background the client binary directly.
-- **Never wait on the wall clock.** `umbriel settle` replies once animations, arranges, configures, and frames have all settled. For mid-animation samples, `umbriel clock-freeze` and `umbriel clock-advance <ms>` drive the animation clock (`animation/builtin_window_styles`). Poll a client's log or IPC state for anything a client does. `pointer_hold`, `pointer_step`, and `pointer_release` in `lib.sh` keep input held across screenshots (`drag/overhanging_card`). `check.sh` rejects a `sleep` of 0.2s or more outside a polling loop unless the line ends with `# real time: <reason>`. `windows --json` reports layout targets, not what has been drawn.
+- **Never wait on the wall clock.** `umbriel settle` replies once animations, arranges, configures, and frames have all settled. For mid-animation samples, `umbriel clock-freeze` and `umbriel clock-advance <ms>` drive the animation clock (`animation/builtin_window_styles`). Poll a client's log or IPC state for anything a client does. A surface commit draws no reply, and `settle` can answer before the compositor has read it, so a check that turns on a commit a popup makes (or stops one) has the client ask for a frame callback on a mapped surface and waits for that line: the compositor can only honour the callback after dispatching everything the client sent before it (`popup_client` answers a `sync` line with `frame`). `pointer_hold`, `pointer_step`, and `pointer_release` in `lib.sh` keep input held across screenshots (`drag/overhanging_card`). `check.sh` rejects a `sleep` of 0.2s or more outside a polling loop unless the line ends with `# real time: <reason>`. `windows --json` reports layout targets, not what has been drawn.
 - **Read pixels with `$UMBRIEL_PIXEL_PROBE`** (`count`, `bbox`, `mean`, `max`, `pixel`, `size`), on the values `grim` encodes, without colourspace conversion.
 - **Declare non-default instances in the header:** `# harness: outputs=N`, `xwayland=true`, `config-watch=true`, `keyboard=none`, `xcursor-theme=true`, and the others `check.sh` documents. Without the watcher, apply config with `umbriel msg config-reload`.
 
 A check that stops making progress is killed after `CHECK_TIMEOUT` (default 120s). A failing check prints its whole output and keeps its runtime directory (compositor log, config, client logs); `-v` keeps the output of passing checks too. `-j N` or `CHECK_JOBS` sets parallelism, and `just mode=asan check <name>` selects another build directory.
 
-Test targets exist only where the `tests` option resolves to enabled (`auto`: unsanitized debug builds), and checks need the `harness` option (`auto`: debug and asan builds). `just test`, `gpu-test`, `check`, `check-stress`, and `lint` enable `tests` on whichever build directory they select, and `check` and `check-stress` also enable `harness`, so they work in every mode.
+Test targets exist only where the `tests` option resolves to enabled (`auto`: unsanitized debug builds), and checks need the `harness` option (`auto`: debug and asan builds). `just test`, `gpu-test`, `check`, `check-stress`, and `lint` enable `tests` on whichever build directory they select, and `gpu-test`, `check`, and `check-stress` also enable `harness`, so they work in every mode.
 
 ### Writing regression checks
 
@@ -112,16 +112,32 @@ Global shortcut approval uses backend-boundary input devices in a private headle
 
 The public check covers binding, activation, ownership and promotion, cancellation and teardown, restart persistence, cache-write failures, and revocation. See the portal's [GlobalShortcuts verification](../xdg-desktop-portal-umbriel/README.md#globalshortcuts-verification) for build commands and coverage. Both checks use private state and services; failed runs retain their logs, and `UMBRIEL_SHORTCUTS_KEEP_LOGS=1` also retains successful runs. A visual check in a nested desktop additionally needs its window focused in the parent compositor.
 
-## Releases
+## Releases and signing
 
-`VERSION` is the canonical build version and Meson reads it directly. A release remains an explicit tag push: after the version bump is committed to the intended release commit, create and push the matching tag:
+`VERSION` is the canonical build version and Meson reads it directly. The release tag must be `v` followed by that exact version. Release tags must be annotated OpenPGP-signed tags made by a maintainer in [MAINTAINERS.md](MAINTAINERS.md). Valid signing subkeys bound to a listed primary fingerprint are accepted. A signed commit with a lightweight tag does not satisfy this policy.
+
+Merge the release workflow, verifier and signing policy into the default branch before releasing. After committing the intended version, create, verify and push the signed tag locally:
 
 ```sh
-git tag -a "v$(<VERSION)" -m "Umbriel $(<VERSION)"
-git push origin "v$(<VERSION)"
+version=$(<VERSION)
+git -c gpg.format=openpgp tag -s "v$version" -m "Umbriel v$version"
+git verify-tag "v$version"
+git push origin "v$version"
 ```
 
-The release workflow runs only for `v*` tags. It rejects a tag that does not exactly match `VERSION` at its target and creates the GitHub release when one does not already exist. It never creates or moves tags.
+The verification job reads `MAINTAINERS.md`, `.github/release_keys/` and the verifier from the default branch, independently of the tagged source. It checks the signature, tag name, version and triggering commit before publication. The publication job checks out that verified commit and refuses a changed remote tag object before creating the GitHub release with generated notes. The workflow never creates or moves tags. The `gh release create --verify-tag` option checks tag existence; the separate verification job checks the OpenPGP signature.
+
+Store exactly one armored public key per maintainer at `.github/release_keys/<lowercase-primary-fingerprint>.asc`. Public-key fingerprints must match the full primary fingerprints in `MAINTAINERS.md`. Verification uses a temporary keyring, requires no maintainer private key in CI and retrieves no keys from a keyserver. Invalid, missing, expired, revoked or unapproved tag signatures stop publication. The Release signing checks workflow validates the public-key policy on pull requests and pushes to main or master, including Markdown-only policy changes.
+
+To add, rotate or remove a key, update the maintainer table and public key files together. Sign that change's commit with a previously approved key as required by `MAINTAINERS.md`, and have reviewers check it against the previous list. A newly added key cannot authorize its own addition. Current default-branch policy also governs reruns of older releases.
+
+Run the public-key check locally with Python 3 and GnuPG:
+
+```sh
+python3 .github/workflows/scripts/verify_release_tag.py check-policy --policy .
+```
+
+This step enforces tag signatures. Archive signing remains separate under the policy in `MAINTAINERS.md`.
 
 ## Contribution Rules
 
@@ -179,7 +195,7 @@ Use `[[nodiscard]]` only where ignoring the result is likely a bug: a call with 
 
 |                                     | Convention | Example                                           |
 | ----------------------------------- | ---------- | ------------------------------------------------- |
-| TOML keys                           | snake_case | `scroll_wheel_step`, `click_method`               |
+| TOML keys                           | snake_case | `scroll_step`, `click_method`                     |
 | Enumerated values Umbriel defines   | snake_case | `top_left`, `button_areas`, `on`                  |
 | Action and IPC identifiers          | kebab-case | `window-close`, `layout-scroll-left`              |
 | Identifiers owned by another system | verbatim   | `variant = "altgr-intl"`, output `DP-1`, `app_id` |
@@ -260,7 +276,7 @@ meson test -C build-debug --suite umbrielfx
 
 For a configured release build, enable tests first with `meson configure build-release -Dtests=enabled`.
 
-Renderer ownership and descriptor stability need a real GPU, so that check is a tool rather than a suite entry: `umbrielfx-renderer-test` takes DRM render nodes as arguments, and `just gpu-test` passes every node the machine has.
+Renderer ownership and descriptor stability need a real GPU, so that check is a tool rather than a suite entry: `umbrielfx-renderer-test` takes DRM render nodes as arguments, and `just gpu-test` passes every node the machine has. It then runs the checks in `tests/harness/gpu-checks/`, including scaled window capture through dmabuf buffers.
 
 ```sh
 just gpu-test                 # every /dev/dri/renderD*

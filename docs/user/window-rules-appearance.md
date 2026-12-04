@@ -17,7 +17,7 @@ blur = true
 | `opacity`           | `1.0`   | Surface opacity, 0.0 to 1.0.                                                              |
 | `blur`              | off     | Blur behind the window, including a translucent Umbriel title bar.                        |
 | `blur_popups`       | off     | Also blur the window's popups. Popups always blur the live content behind them.           |
-| `blur_ignore_alpha` | `0.0`   | Skip blur where the content is more transparent than this, 0.0 to 1.0.                    |
+| `blur_ignore_alpha` | `0.4`   | Skip blur where the content is more transparent than this, 0.0 to 1.0.                    |
 | `blur_optimized`    | global  | Override `appearance.blur.optimized`.                                                     |
 | `dim_behind`        | `0.0`   | Darken what is below the window on its output, 0.0 to 1.0. See [Dim behind](#dim-behind). |
 

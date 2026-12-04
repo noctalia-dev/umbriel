@@ -306,6 +306,7 @@ if build_tests
     build_by_default: false,
   )
   foreach case_name : [
+    'capture-scheduling',
     'kinds',
     'reads',
     'uniforms',
@@ -335,6 +336,7 @@ if build_tests
     'capture-policy',
     'capture-policy-encoding',
     'capture-feedback',
+    'freeze-history',
     'workspace-reveal',
     'in-place-feedback',
     'capture-composition',
@@ -344,6 +346,22 @@ if build_tests
     'audio-spectrum',
   ]
     test('effects-' + case_name, umbrielfx_effects_test, args: case_name, suite: 'umbrielfx')
+  endforeach
+
+  umbrielfx_perf_budget_test = executable(
+    'umbrielfx-perf-budget-test',
+    'tests/perf_budget.c',
+    c_args: umbrielfx_c_args,
+    dependencies: umbrielfx_deps,
+    include_directories: [umbrielfx_inc, umbrielfx_internal_inc],
+    link_with: umbrielfx_lib,
+    build_by_default: false,
+  )
+  foreach case_name : [
+    'scratch-pool-eviction',
+    'persistent-cache-eviction',
+  ]
+    test('perf-budget-' + case_name, umbrielfx_perf_budget_test, args: case_name, suite: 'umbrielfx')
   endforeach
 
   # Renderer ownership and descriptor stability against a real GPU. It takes

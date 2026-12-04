@@ -188,6 +188,10 @@ namespace umbriel {
     // Whether `view` records focus changes instead of drawing them; see deferFocusChrome.
     bool defersFocusChrome(const View* view) const;
     void arrange(bool animate = true);
+    // Calculate boxes with a temporary tiling layout and apply them to the ordinary floating windows in a stacking
+    // workspace. The active layout is never replaced or otherwise mutated. False when no window was placed. When the
+    // focused window was placed and `focusedTarget` is set, it receives that window's final content box.
+    bool arrangeFloatingWithLayout(LayoutMode mode, wlr_box* focusedTarget = nullptr);
     // Record that the layout is stale instead of rebuilding it now. The work runs once, before the next frame, however
     // many times this is called in between: a touchpad swipe marks on every motion event, and unrelated paths reached
     // in the same frame (a focus change, a config reload, a client's fullscreen commit) coalesce into one arrange.
@@ -303,6 +307,7 @@ namespace umbriel {
     bool tickLayoutMotion(double nowMsec);
     // The size half of the running motion, while windows_resize animates it.
     bool layoutSizeAnimating() const { return m_motion.size.animating(); }
+    bool layoutMotionWaiting() const { return m_motion.waiting; }
     // Ends a motion held for its clients as soon as the last of them has answered, on the commit that answered it.
     void releaseAnsweredLayoutHold();
     bool layoutMotionActive() const {
@@ -326,14 +331,15 @@ namespace umbriel {
     // Resize the focused floating window by usable-area fractions; an axis
     // without a fraction keeps its current basis size. False when no float is
     // focused or the usable area is degenerate.
-    bool resizeFocusedFloating(const std::optional<double>& widthFrac, const std::optional<double>& heightFrac);
+    bool resizeFocusedFloating(
+        const std::optional<double>& widthFrac, const std::optional<double>& heightFrac, bool animate = true
+    );
     // The focused floating window's pixel size and usable extent on one axis,
     // as {size, extent}; nullopt when unavailable.
     std::optional<std::array<int, 2>> focusedFloatingAxis(bool width) const;
     // The focused floating window's size as a fraction of the usable axis; nullopt when unavailable.
     std::optional<double> focusedFloatingFraction(bool width) const;
     View* focusAlongStrip(int direction);
-    View* floatingFocusTarget(bool horizontal, int direction) const;
     View* focusWithinLane(int direction);
     // Directional focus lands on the most recently focused window of the group
     // the move entered (target column, or crossed dwindle subtree). Moves that
@@ -427,8 +433,9 @@ namespace umbriel {
       // and windows_resize from the held boxes once the hold ends, instead of switching in one frame.
       bool waiting = false;
       bool animateAfterWait = false;
+      double pendingPositionSpeed = 0.0;
+      double pendingSizeSpeed = 0.0;
       std::optional<double> waitStartMsec;
-      // Openers kept hidden, and members whose frame is frozen, until the held motion switches.
       struct Opener {
         View* view = nullptr;
         wlr_box box{};

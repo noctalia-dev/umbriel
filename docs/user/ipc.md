@@ -52,6 +52,7 @@ Programs run an [action](actions.md) with a typed request instead of the words p
 | effect `cycle`                                           | optional `pool`: string; optional `window` or `output` as for `set`                                              |
 | `<nits> [--output <output>]`                             | `nits`: number; optional `output`: string                                                                        |
 | layout mode                                              | `layout`: `"scrolling"`, `"dwindle"`, `"master"`, `"stacking"`, or `"toggle"`; with `"toggle"`, optional `cycle` |
+| arrangement layout                                       | `layout`: `"scrolling"`, `"dwindle"`, or `"master"` for `workspace-arrange`                                      |
 | `<normal\|tabbed>`                                       | `display`: `"normal"` or `"tabbed"`                                                                              |
 | `<index>`                                                | `index`: integer                                                                                                 |
 | `[skip-confirmation]`                                    | optional `skip_confirmation`: boolean                                                                            |
@@ -70,6 +71,7 @@ Programs run an [action](actions.md) with a typed request instead of the words p
 ```json
 {"cmd":"action","action":"workspace-switch","workspace":2,"output":"DP-1"}
 {"cmd":"action","action":"workspace-set-layout","layout":"toggle","cycle":["scrolling","master"]}
+{"cmd":"action","action":"workspace-arrange","layout":"master"}
 {"cmd":"action","action":"session-quit","skip_confirmation":true}
 ```
 
@@ -89,7 +91,7 @@ Window state follows what Umbriel has decided, ahead of the client's redraw, the
 | `maximized_to_edges` | Maximized without gaps, struts, or borders                                                                                                                                                                                                                                   |
 | `pinned`             | Pinned above other windows on every workspace of its output. Its `workspace` is always the output's active workspace                                                                                                                                                         |
 | `minimizable`        | Supports minimize in its current placement: a mapped, unattached floating window on a workspace, outside a scratchpad and not pinned. Matches the minimize capability offered to the application; fullscreen or an active move or resize can still reject a minimize request |
-| `minimized`          | Hidden by `window-minimize`, the application, or a taskbar; see [Minimize](window-states.md#minimize)                                                                                                                                                                        |
+| `minimized`          | Hidden by `window-minimize`, the application, or the desktop shell; see [Minimize](window-states.md#minimize)                                                                                                                                                                |
 | `visible`            | On its output's active workspace (or pinned), not a hidden tab, not minimized, and not in a hidden scratchpad; it may still be scrolled out of view                                                                                                                          |
 | `parent`             | ID of the window the client named as its parent, or `""`                                                                                                                                                                                                                     |
 | `column`, `row`      | Place in a scrolling strip, from 0; `-1` for floating windows and other layouts                                                                                                                                                                                              |
