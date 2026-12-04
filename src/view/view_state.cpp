@@ -178,6 +178,25 @@ namespace umbriel {
     }
   }
 
+  bool View::setMaximizedForDrop(std::optional<FloatingPoint> restoreOrigin) {
+    if (!canUseRegionGeometry()) {
+      return false;
+    }
+    // A region placement and a maximization are different placements; the drop picks one.
+    clearRegionState();
+    if (scheduledMaximized()) {
+      // Already maximized: the drop leaves it that way.
+      return true;
+    }
+    setMaximized(true, true);
+    if (restoreOrigin && m_hasMaximizeRestoreBox) {
+      // The normal box is the one the window had before the drag, not where the pointer released it.
+      m_maximizeRestoreBox.x = restoreOrigin->x;
+      m_maximizeRestoreBox.y = restoreOrigin->y;
+    }
+    return true;
+  }
+
   void View::refitFloatingMaximized() {
     // A scratchpad window has no workspace: its manager refits it with the box this view computes.
     if (m_tiled || !m_mapped || !m_floatingMaximized || m_workspace == nullptr || scheduledFullscreen()) {

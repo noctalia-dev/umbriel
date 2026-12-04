@@ -25,11 +25,36 @@ Focus cycles through windows in reading order: left to right, then top to bottom
 ```toml
 [layout.stacking]
 drop_zones = true
+
+[layout.stacking.drop_zone_actions]
+top = "half"
 ```
 
 Drop zones are enabled by default in the stacking layout. Drag an ordinary eligible window by its title bar, a client-side move control, or Mod+drag to preview a half-screen placement on any edge or a quarter-screen placement in any corner. Targets respect panels, layout struts, gaps, borders, title bars, and client size limits in logical coordinates. Both windows floated by the layout and explicitly floating windows inside stacking can use them.
 
 Set `drop_zones = false` to keep free dragging without edge previews or placement. This leaves existing region placements and the explicit `window-set-region` and `window-clear-region` actions available. Override it per workspace with `layout.stacking.drop_zones` in a `[[workspace]]` rule.
+
+Each zone decides what it does with the window it catches. The keys are the region names `window-set-region` uses:
+
+```toml
+[layout.stacking.drop_zone_actions]
+left = "half"
+right = "half"
+top = "maximize"
+bottom = "half"
+top_left = "half"
+top_right = "half"
+bottom_left = "half"
+bottom_right = "half"
+```
+
+| Value        | Behavior                                                                        |
+| ------------ | ------------------------------------------------------------------------------- |
+| `"half"`     | The default: the window takes the region's half or quarter.                     |
+| `"maximize"` | The window maximizes instead, filling the usable area inside the layout margin. |
+| `"none"`     | The zone catches nothing; a drop there stays a free drop.                       |
+
+A zone nobody names keeps the default. A maximizing zone previews the box the window will take, and the window restores to the box it had before the drag, the way a region placement restores its own normal box. A zone set to `"none"` takes the pointer with it: a closed corner does not hand the drop to the edge it shares. Override the zones per workspace with `layout.stacking.drop_zone_actions` in a `[[workspace]]` rule.
 
 `window-set-region <region>` selects a half or quarter. Repeating the selected region leaves it in place; changing regions preserves the original normal box. `window-clear-region` restores that box, and clearing an unplaced window does nothing. A maximized window can be returned to its retained region with `window-set-region`. Fullscreen windows reject new region placement. Maximize and fullscreen round trips within stacking preserve the placement.
 
