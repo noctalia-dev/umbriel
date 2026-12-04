@@ -178,12 +178,11 @@ Umbriel does not bind or unbind PCI drivers. Configure that lifecycle in libvirt
 [environment]
 ELECTRON_OZONE_PLATFORM_HINT = "auto"
 SDL_VIDEODRIVER = "wayland"
-SDL_VIDEO_DRIVER = "wayland"
 ```
 
 These variables apply to Umbriel and commands started in its session. In a managed native session, they are also published to the active user service manager for session services such as Noctalia. Nested sessions do not modify the host session environment.
 
-SDL2 uses `SDL_VIDEODRIVER`; SDL3 uses `SDL_VIDEO_DRIVER`. To select Wayland for one affected game, see [Mouse look jitters or snaps back in SDL games](troubleshooting.md#mouse-look-jitters-or-snaps-back-in-sdl-games) for a per-game override.
+`SDL_VIDEODRIVER` works with both SDL2 and SDL3. SDL3 also accepts `SDL_VIDEO_DRIVER`, which takes precedence if both names are set. To select Wayland for one affected game, see [Mouse look jitters or snaps back in SDL games](troubleshooting.md#mouse-look-jitters-or-snaps-back-in-sdl-games) for a per-game override.
 
 Names must match `[A-Za-z_][A-Za-z0-9_]*`, and values must be strings. Umbriel owns its display, input-emulation, session, and readiness variables, so this section cannot override `WAYLAND_DISPLAY`, `WAYLAND_SOCKET`, `DISPLAY`, `UMBRIEL_SOCKET`, `LIBEI_SOCKET`, `XDG_CURRENT_DESKTOP`, `XDG_SESSION_DESKTOP`, `XDG_SESSION_TYPE`, or `UMBRIEL_DINIT_READY_FD`.
 
