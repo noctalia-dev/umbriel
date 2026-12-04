@@ -153,6 +153,8 @@ A touchscreen reports its output through the `WL_OUTPUT` udev property. With sev
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="1234", ATTRS{idProduct}=="5678", ENV{WL_OUTPUT}="DP-1"
 ```
 
+Two identical touchscreens share these IDs; match on `ATTRS{name}` or the physical path (`KERNELS==`) instead.
+
 ## Per-device overrides
 
 Use `[[input.device]]` for one device. `name` must exactly match the `Device` value from `libinput list-devices`, case included.
