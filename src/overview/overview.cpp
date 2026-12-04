@@ -62,6 +62,15 @@ namespace umbriel {
     // Inset of a shortcut badge, close button, or title pill from the card edge it hugs.
     constexpr int kBadgeMargin = 6;
 
+    // Stacking layer of a window's card: tiled, then floating, then fullscreen, the per-workspace scene layer split, so
+    // overlapping cards stack the way the real windows do.
+    int cardLayer(const View& view) {
+      if (view.currentFullscreen()) {
+        return 2;
+      }
+      return view.tiled() ? 0 : 1;
+    }
+
     // Offset of an item of `itemExtent` along a card edge at `origin` with `extent`: just far enough to clear
     // `clipStart`, the start of the usable area, never past the card's opposite inset, where a card scrolled out of
     // view keeps it.
@@ -1493,6 +1502,7 @@ namespace umbriel {
     }
     Card* raw = card.get();
     state.cards.push_back(std::move(card));
+    stackCard(state, *raw);
     m_shortcutsDirty = true;
     m_spreadLayoutDirty = true;
 
@@ -1502,6 +1512,22 @@ namespace umbriel {
     // pace clients from frames where their content was actually sampled.
     m_server->scheduleSuspensionSync();
     return raw;
+  }
+
+  void Overview::stackCard(OutputState& state, Card& card) {
+    // A card added while the overview is up starts on top. Move it below the first card of a higher layer, in both the
+    // scene and the hit-testing order, so a new tiled window does not cover the floating ones.
+    const int layer = cardLayer(*card.view);
+    const auto above = std::ranges::find_if(state.cards, [&card, layer](const std::unique_ptr<Card>& other) {
+      return other.get() != &card && cardLayer(*other->view) > layer;
+    });
+    if (above == state.cards.end()) {
+      return;
+    }
+    wlr_scene_node_place_below(&card.tree->node, &(*above)->tree->node);
+    const auto self =
+        std::ranges::find_if(state.cards, [&card](const std::unique_ptr<Card>& other) { return other.get() == &card; });
+    std::rotate(above, self, std::next(self));
   }
 
   void Overview::snapshotCardForClose(Card& card) {
@@ -1952,16 +1978,13 @@ namespace umbriel {
       if (workspace == nullptr) {
         continue;
       }
-      // Tiled, then floating, then fullscreen: mirrors the per-workspace scene
-      // layer split so overlapping cards stack the way the real windows do.
+      // One pass per cardLayer, so cards are created already in stacking order.
       for (int pass = 0; pass < 3; ++pass) {
         for (View* view : workspace->allViews()) {
           if (view == nullptr || !view->mapped() || (view->pinned() && !m_spread)) {
             continue;
           }
-          const bool fullscreen = view->currentFullscreen();
-          const int layer = fullscreen ? 2 : (view->tiled() ? 0 : 1);
-          if (layer == pass) {
+          if (cardLayer(*view) == pass) {
             createCard(state, view, row);
           }
         }
@@ -2737,7 +2760,8 @@ namespace umbriel {
     destroyCardShadow(*moved);
     moved->owner = target;
     wlr_scene_node_reparent(&moved->tree->node, cardParent(*target));
-    target->cards.push_back(std::move(moved));
+    Card& placed = *target->cards.emplace_back(std::move(moved));
+    stackCard(*target, placed);
     layoutOutput(*source);
     layoutOutput(*target);
     wlr_output_schedule_frame(source->output->wlr());

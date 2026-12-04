@@ -389,6 +389,8 @@ namespace umbriel {
     Card* createCard(OutputState& state, View* view, size_t workspaceIndex);
     void snapshotCardForClose(Card& card);
     void destroyCard(Card* card);
+    // Restacks a card appended to `state.cards` into its layer: above tiled cards, below floating and fullscreen ones.
+    void stackCard(OutputState& state, Card& card);
     void layoutCardShadow(Card& card, double zoom, float alpha) const;
     static void destroyCardShadow(Card& card);
     // Lay the card's chrome copy over `world`, the view's presented box, at `zoom`, or drop it with the view's chrome.
