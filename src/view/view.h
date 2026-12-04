@@ -907,8 +907,6 @@ namespace umbriel {
     void demoteDragTreeIfIdle();
     // Appends the frames a raise of this transient tree lifts, in the order it lifts them.
     void collectTransientTree(std::vector<wlr_scene_node*>& frames);
-    // Re-points transient children at the trees this view now lives under.
-    void syncTransientChildren();
     // The one transient walk: re-homes each node, and appends it when `frames` is given. An attached dialog's subtree
     // is skipped, because its parent's own frame already carries it.
     void walkTransientTree(std::vector<wlr_scene_node*>* frames);
