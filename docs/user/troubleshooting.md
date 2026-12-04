@@ -60,6 +60,26 @@ PROTON_ENABLE_WAYLAND=0 PROTON_USE_WAYLAND=0 %command%
 
 Restart the game afterward. Its window should then report `xwayland: true` in `umbriel windows --json`.
 
+## Mouse look jitters or snaps back in SDL games
+
+An [SDL X11 input bug](https://github.com/libsdl-org/SDL/issues/16163) can make captured mouse movement jitter or snap back while menus still work normally. Fullscreen, workspace, or focus changes can expose the problem. The SDL3 fix is included in 3.4.18; a game may bundle an older SDL even when the system package is current.
+
+If the game's SDL build supports Wayland, select its native Wayland backend. The environment variable depends on the SDL version:
+
+| Runtime                                                    | Environment variable       |
+| ---------------------------------------------------------- | -------------------------- |
+| [SDL3](https://wiki.libsdl.org/SDL3/SDL_HINT_VIDEO_DRIVER) | `SDL_VIDEO_DRIVER=wayland` |
+| [SDL2](https://wiki.libsdl.org/SDL2/SDL_HINT_VIDEODRIVER)  | `SDL_VIDEODRIVER=wayland`  |
+
+Set the variable on the game process. For SDL3:
+
+- **Native Steam games:** set **Launch Options** to `SDL_VIDEO_DRIVER=wayland %command%`.
+- **Prism Launcher, for SDL-based Minecraft versions and modpacks:** open the instance's **Edit → Settings → Custom Commands**, enable the instance's custom command settings, and set **Wrapper command** to `env SDL_VIDEO_DRIVER=wayland`. The wrapper applies the variable even when Prism Launcher is already running.
+
+For SDL2 games, use `SDL_VIDEODRIVER` in those commands instead. Restart the game, test mouse look, and check that its window reports `xwayland: false` in `umbriel windows --json`. Remove the launch option or wrapper command to undo the override.
+
+If the bundled SDL3 lacks a Wayland backend, update the game's bundled SDL3 runtime to 3.4.18 or newer to get the X11 input fix. Keep the override specific to the affected game; the session-wide [environment settings](configuration.md#environment) affect all applications started in the session.
+
 ## Reporting a problem
 
 Report problems on the [issue tracker](https://github.com/noctalia-dev/umbriel/issues) or ask on [Discord](https://discord.noctalia.dev). Include the Umbriel version (`umbriel --version`), your distribution and GPU, the relevant part of `umbriel.log`, and a small reproduction.
