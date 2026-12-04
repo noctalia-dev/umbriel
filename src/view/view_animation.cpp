@@ -926,7 +926,10 @@ namespace umbriel {
         wlr_scene_node_set_animation(surfaceNode, FX_SLOT_WINDOWS_RESIZE, resizeShader, &parameters);
         const wlr_box empty{};
         wlr_scene_node_set_animation_output_clip(surfaceNode, m_heldSnapshotMasked ? &empty : nullptr);
-        m_resizeCrossfadeSlotBound = true;
+        if (!m_resizeCrossfadeSlotBound) {
+          m_resizeCrossfadeSlotBound = true;
+          applyEffectiveOpacity();
+        }
       } else if (m_resizeCrossfadeSlotBound) {
         if (surfaceNode != nullptr) {
           wlr_scene_node_set_animation_output_clip(surfaceNode, nullptr);
@@ -935,6 +938,7 @@ namespace umbriel {
         m_resizeCrossfadeSlotBound = false;
         m_resizeCrossfadeTransitionId = 0;
         m_resizeCrossfadeStartMsec.reset();
+        applyEffectiveOpacity();
       }
     }
     // Only the view's own content tree deforms; overview cards stay rigid.
