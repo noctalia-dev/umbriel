@@ -51,6 +51,7 @@ namespace umbriel {
     bool consumeFrom(View* view, int direction) override;
     bool moveViewVertical(View* view, int direction) override;
     bool swapViews(View* a, View* b) override;
+    bool replaceViewInPlace(View* oldView, View* newView) override;
     void removeView(View* view) override;
     void moveColumn(int from, int to) override;
     // Raw scroll mutation. `centeredRest` is true only when restoring a saved column-center resting position.

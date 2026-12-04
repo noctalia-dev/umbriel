@@ -559,6 +559,24 @@ namespace umbriel {
 
   bool DwindleLayout::swapViews(View* a, View* b) { return swapLeafViews(findNode(a), findNode(b)); }
 
+  bool DwindleLayout::replaceViewInPlace(View* oldView, View* newView) {
+    if (oldView == nullptr || newView == nullptr || oldView == newView) {
+      return false;
+    }
+    Node* node = findNode(oldView);
+    if (node == nullptr || node->type != Node::Leaf || findNode(newView) != nullptr) {
+      return false;
+    }
+    node->view = newView;
+    for (LayoutTarget& target : m_targets) {
+      if (target.view == oldView) {
+        target.view = newView;
+      }
+    }
+    rebuildFlatColumns();
+    return true;
+  }
+
   void DwindleLayout::removeView(View* view) {
     Node* node = findNode(view);
     if (node == nullptr) {

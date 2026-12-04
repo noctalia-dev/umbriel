@@ -66,19 +66,29 @@ hide_on_touch = true
 ## Move and resize with the mouse
 
 ```toml
+[layout]
+drag_move_swap = false
+
 [input]
 client_window_drag = true
 window_drag_toggle = "none"
 mod_right_double_click = "none"
 ```
 
-- Mod+drag moves any window. With an Umbriel [title bar](title-bars.md), dragging the bar moves it and a double-click maximizes it.
+- Mod+drag moves any window. With the default `drag_move_swap = false`, the dragged tile follows the pointer and a drop inserts or splits at the pointer. With `drag_move_swap = true`, the dragged window stays parked. The smaller centre rectangle swaps positions, sizes, workspaces, and fullscreen state with the hovered window, even across monitors and layout modes. In scrolling and master a side or edge rectangle outside the source's own column shows the usual between-window insert hint, and release places the window between the same two neighbors; inside the source's own column it marks the half of the row beside the pointer, and release reorders the column. In dwindle it splits beside the hovered tile. A fullscreen tile offers only the centre swap target. Stacking and floating windows still follow the pointer. With an Umbriel [title bar](title-bars.md), dragging the bar moves it and a double-click maximizes it.
 - Floating windows resize from their edges and corners without a modifier, with or without a title bar.
 - Mod+right-drag resizes tiled windows from the nearest edge or corner.
 - A floating window dropped mostly off-screen slides back until at least a quarter of it is visible.
 - Stacking workspaces snap windows dropped on an edge or corner; see [Drop zones](layout-stacking.md#drop-zones-and-region-placement).
 
 `client_window_drag = false` ignores move requests from applications, such as dragging their own title bar or the empty tab strip of a browser. Resizing from their borders and tearing off tabs still work.
+
+`drag_move_swap` enables the swap move for tiled windows:
+
+| Value   | Behavior                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `false` | The tile follows the pointer; every drop inserts or splits at the pointer. This is the default.                                                                                                                                                                                                                                                                                                                                         |
+| `true`  | The dragged window stays parked. The centre rectangle swaps it with the hovered window, including workspaces and fullscreen state, across layout modes and outputs. Side and edge rectangles show the usual between-window insert hint in scrolling and master, or the half of the row beside the pointer inside the source's own column; dwindle keeps its parked side splits. Stacking and floating windows still follow the pointer. |
 
 `window_drag_toggle` sets what the other main mouse button does during a window drag:
 

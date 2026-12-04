@@ -570,6 +570,14 @@ namespace umbriel {
     setFullscreen(fullscreen);
   }
 
+  void View::setFullscreenForSwap(bool fullscreen) {
+    if (!roleInitialized()) {
+      return;
+    }
+    m_xCompositorFullscreen = m_xsurface != nullptr && fullscreen;
+    setFullscreen(fullscreen, FullscreenExitLayout::DeferToCaller);
+  }
+
   void View::applyDeferredUnfullscreen() {
     if (!m_deferredUnfullscreen.takeOnActivation() || !roleInitialized()) {
       return;
