@@ -85,6 +85,10 @@ files = []
 [appearance.blur]
 radius = 3
 
+# Applications using ext_background_effect_v1 ask for blur on their own surface.
+# Set to false to stop offering blur to them and ignore their requests.
+# client_requests = true
+
 # Optional title bar with modifier-free dragging and floating frame resizing.
 # [appearance.title_bar]
 # mode = "on" # Follow client decoration preferences.
@@ -173,6 +177,7 @@ numlock_toggle = true
 # [input.focus]
 # follows_mouse = "sloppy" # "off", "sloppy", or "always"; always also refocuses after layout and workspace changes.
 # hover_raises = false # Hover focuses only; clicks and keybinds raise.
+# refocus_raises = false # Refocused windows (workspace/output switches, unfocusing layers, etc) only focus and do not raise the window.
 
 # Confine touch input to one display.
 #
@@ -461,7 +466,7 @@ default_pinned = true
 [[layer_rule]]
 match.namespace = "^noctalia-(bar-[^\"]+|notification|dock|panel|attached-panel|osd|desktop-widget-[^\"]*)$"
 blur = true
-blur_ignore_alpha = 0.5
+blur_ignore_alpha = 0.4
 blur_popups = true
 
 # Panels, the dock, notifications and OSDs open over windows, so they blur the

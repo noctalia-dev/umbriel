@@ -445,6 +445,22 @@ namespace umbriel {
     return std::clamp(width, 1, fractionalWidth(viewportPrimary, kMaxWideFraction));
   }
 
+  double ScrollingLayout::steppableWidthFraction(int columnIndex, int viewportPrimary) const {
+    const double stored = widthFraction(columnIndex);
+    if (columnIndex < 0
+        || columnIndex >= static_cast<int>(m_columns.size())
+        || columnFillsViewport(m_columns[static_cast<size_t>(columnIndex)], *this)) {
+      return stored;
+    }
+    const int width = columnWidth(columnIndex, viewportPrimary);
+    // Slot rounding moves an unclamped column by a pixel; keep the stored fraction exact there.
+    if (std::abs(width - fractionalWidth(viewportPrimary, stored)) <= 1) {
+      return stored;
+    }
+    const int gap = m_config->totalGap;
+    return static_cast<double>(width + gap) / static_cast<double>(std::max(1, viewportPrimary) + gap);
+  }
+
   bool ScrollingLayout::setWidthFromPixels(int columnIndex, int viewportPrimary, int width) {
     if (columnIndex < 0 || columnIndex >= static_cast<int>(m_columns.size())) {
       return false;
@@ -1471,6 +1487,20 @@ namespace umbriel {
       return setHeightWeight(columnIndex, row, total * target);
     }
     const double oldWeight = std::max(kMinHeightWeight, heightWeight(columnIndex, row));
+    // A column with free space trades the change with that space, as a lone row does, so the other units keep their
+    // size. Growing past it falls through to the units sharing the column.
+    const double total = columnTotalWeight(column);
+    const double topGap = std::max(0.0, column.topGapWeight);
+    const double gaps = topGap + std::max(0.0, column.bottomGapWeight);
+    if (gaps > 0.0) {
+      const double weight = std::max(kMinHeightWeight, std::max(0.1, fraction) * total);
+      const double kept = std::max(0.0, gaps + oldWeight - weight) / gaps;
+      column.topGapWeight = topGap * kept;
+      column.bottomGapWeight = (gaps - topGap) * kept;
+      if (kept > 0.0) {
+        return setHeightWeight(columnIndex, row, weight);
+      }
+    }
     const double others = columnTotalWeight(column) - oldWeight;
     double target = fraction;
     // Growing stops where another unit would show less than its minimum, so no weight claims less than is shown.

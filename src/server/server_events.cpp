@@ -24,6 +24,7 @@
 #include "scene/quit_confirm.h"
 #include "server/allocator.h"
 #include "server/backend_manager.h"
+#include "server/background_effect.h"
 #include "server/drm_lease.h"
 #include "server/ipc.h"
 #include "server/server.h"
@@ -806,6 +807,7 @@ namespace umbriel {
           m_scene, blur.passes, blur.radius, static_cast<float>(blur.noise), static_cast<float>(blur.brightness),
           static_cast<float>(blur.contrast), static_cast<float>(blur.saturation)
       );
+      m_backgroundEffect->setBlurAvailable(blur.enabled && blur.clientRequests);
       for (const auto& output : m_outputs) {
         output->markDirty(Dirty::LayerArrange);
       }
@@ -893,6 +895,8 @@ namespace umbriel {
       for (View* view : sortedEffectViews()) {
         view->refreshConfigChrome();
       }
+      // An open menu never commits again, so a blur change would otherwise wait for its next frame.
+      Popup::refreshAllBlur();
       // Screen and cursor presets take their palette from [colors] too.
       m_effects.applyOutputEffects();
       markDirty(Dirty::Backdrop);
@@ -1153,10 +1157,11 @@ namespace umbriel {
   }
 
   bool Server::viewCaptured(const View& view) const {
-    return view.m_captureSource != nullptr
-        && std::ranges::any_of(m_imageCopySessions, [&view](const std::unique_ptr<ImageCopySessionWatch>& watch) {
-             return watch->session != nullptr && watch->session->source == view.m_captureSource;
-           });
+    return std::ranges::any_of(m_imageCopySessions, [&view](const std::unique_ptr<ImageCopySessionWatch>& watch) {
+      return watch->session != nullptr && std::ranges::any_of(view.m_captureSources, [&watch](const auto& capture) {
+               return capture->source == watch->session->source;
+             });
+    });
   }
 
   int Server::onStartupRulesTimer(void* data) {
@@ -1360,7 +1365,9 @@ namespace umbriel {
     }
   }
 
-  void Server::onNewXdgPopup(wl_listener* /*listener*/, void* data) {
+  void Server::onNewXdgPopup(wl_listener* listener, void* data) {
+    Server* self;
+    self = wl_container_of(listener, self, m_newXdgPopup);
     auto* popup = static_cast<wlr_xdg_popup*>(data);
     // Layer-shell popups (and any popup without a parent yet) are handled
     // elsewhere; parent can be null when xdg_shell emits new_popup.
@@ -1368,7 +1375,7 @@ namespace umbriel {
       return;
     }
     View* owner = View::fromSurface(popup->parent);
-    new Popup(popup, nullptr, owner != nullptr ? owner->captureTree() : nullptr);
+    new Popup(popup, nullptr, owner != nullptr ? owner->captureTree() : nullptr, self);
   }
 
   void Server::onNewXdgDecoration(wl_listener* listener, void* data) {
@@ -1482,6 +1489,9 @@ namespace umbriel {
     // Attach to the cursor exactly like a physical pointer (see addPointer), so a virtual pointer runs the same Cursor
     // pipeline: hover, click-to-focus, mouse binds, and interactive move and resize.
     self->m_cursor->attachInputDevice(&vpointer->pointer.base);
+    if (event->suggested_output != nullptr) {
+      wlr_cursor_map_input_to_output(self->m_cursor->wlr(), &vpointer->pointer.base, event->suggested_output);
+    }
 
     self->m_virtualPointers.push_back(std::move(device));
   }
@@ -1570,7 +1580,9 @@ namespace umbriel {
   // Closing a cast window ends its session from inside ~View, while the registry holds the dying entry as null.
   void Server::refreshCaptureRuleEffects(const wlr_ext_image_capture_source_v1* source) {
     for (const auto& view : m_registry.all()) {
-      if (view != nullptr && view->m_captureSource == source) {
+      if (view != nullptr && std::ranges::any_of(view->m_captureSources, [source](const auto& capture) {
+            return capture->source == source;
+          })) {
         view->refreshStateRuleEffects();
       }
     }
@@ -3801,6 +3813,7 @@ namespace umbriel {
     }
     const bool restoreAfterRemoval = view->displacedHome().has_value();
     m_cursor->forgetView(view);
+    m_focus.forgetView(view);
     m_registry.remove(view);
     if (restoreAfterRemoval) {
       scheduleDisplacedViewRestore();
@@ -4283,30 +4296,64 @@ namespace umbriel {
       return;
     }
 
-    // Reuse a cached capture source when one already exists for this view.
-    if (view->m_captureSource == nullptr) {
+    View::CaptureScaleClient& scaleClient = view->captureScaleClient(request->client);
+    const bool privateSource = scaleClient.controller;
+    wl_client* sourceClient = privateSource ? request->client : nullptr;
+    auto existing = std::ranges::find_if(view->m_captureSources, [sourceClient](const auto& capture) {
+      return capture->client == sourceClient && !capture->revoked;
+    });
+    View::CaptureSource* capture = existing != view->m_captureSources.end() ? existing->get() : nullptr;
+    if (capture == nullptr) {
+      // Retain reusable source resources and live sessions, but reclaim abandoned
+      // sources before allocating another scene output.
+      for (size_t i = 0; i < view->m_captureSources.size();) {
+        if (!umbrielfx_scene_capture_source_destroy_if_unused(view->m_captureSources[i]->source)) {
+          ++i;
+        }
+      }
       wlr_scene_tree* captureTree = view->captureTree();
       if (captureTree == nullptr) {
         wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(request, nullptr);
         return;
       }
-      view->m_captureSource = wlr_ext_image_capture_source_v1_create_with_scene_node(
-          &captureTree->node, wl_display_get_event_loop(self->m_display), self->m_allocator, self->m_renderer
-      );
-      if (view->m_captureSource == nullptr) {
+      const bool hasSharedSource = std::ranges::any_of(view->m_captureSources, [](const auto& source) {
+        return source->client == nullptr && !source->revoked;
+      });
+      if (privateSource
+          && !hasSharedSource
+          && wl_list_length(&view->m_captureScene->outputs) >= UMBRIELFX_SCENE_CAPTURE_MAX_OUTPUTS - 1) {
+        kLog.warn("window capture source limit reached; reserving a source for native capture");
         wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(request, nullptr);
         return;
       }
-      view->m_captureSourceDestroy.notify = View::onCaptureSourceDestroy;
-      wl_signal_add(&view->m_captureSource->events.destroy, &view->m_captureSourceDestroy);
+      auto entry = std::make_unique<View::CaptureSource>();
+      entry->view = view;
+      entry->client = sourceClient;
+      entry->factor = privateSource ? scaleClient.factor : 1.0F;
+      entry->source = wlr_ext_image_capture_source_v1_create_with_scene_node(
+          &captureTree->node, wl_display_get_event_loop(self->m_display), self->m_allocator, self->m_renderer
+      );
+      if (entry->source == nullptr) {
+        wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(request, nullptr);
+        return;
+      }
+      entry->sourceDestroy.notify = View::onCaptureSourceDestroy;
+      wl_signal_add(&entry->source->events.destroy, &entry->sourceDestroy);
+      if (entry->client != nullptr) {
+        entry->clientDestroy.notify = View::onCaptureClientDestroy;
+        wl_client_add_destroy_listener(entry->client, &entry->clientDestroy);
+      }
+      capture = entry.get();
+      view->m_captureSources.push_back(std::move(entry));
     }
 
+    scaleClient.sourceRequested = true;
     view->syncCaptureClip();
 
     if (Output* output = view->currentOutput()) {
-      umbrielfx_scene_capture_source_set_scale(view->m_captureSource, output->wlr()->scale);
+      umbrielfx_scene_capture_source_set_scale(capture->source, output->wlr()->scale * capture->factor);
     }
 
-    wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(request, view->m_captureSource);
+    wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(request, capture->source);
   }
 } // namespace umbriel

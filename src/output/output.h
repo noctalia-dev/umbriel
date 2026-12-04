@@ -104,6 +104,7 @@ namespace umbriel {
     // Seconds persistent effects on this output draw at. Advances on effect frames, follows the clock while nothing
     // here needs them, and holds the frozen instant while the clock is frozen.
     float effectSeconds() const { return m_effectSeconds; }
+    double latestVblankMsec() const;
     // Effect instances on this output that need frames of their own.
     unsigned effectEligible() const;
     void onGammaChanged(wlr_gamma_control_v1* control);
@@ -194,7 +195,6 @@ namespace umbriel {
       DirectScanoutState m_state;
       wl_listener m_commit{};
     };
-    bool clientTearingHintAsync(const View* view) const;
     bool tearingEligible(View* view) const;
     View* tearingCandidate() const;
     void resetTearingState();
@@ -314,7 +314,7 @@ namespace umbriel {
     wlr_scene_optimized_blur* m_optimizedBlur = nullptr;
     std::unique_ptr<WorkspaceGroup> m_workspaceGroup;
     wlr_box m_localUsableArea{};
-    wlr_box m_loggedUsableArea{};
+    wlr_box m_arrangedUsableArea{};
     int m_arrangedLayoutX = 0;
     int m_arrangedLayoutY = 0;
 

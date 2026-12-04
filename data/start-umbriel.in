@@ -69,6 +69,20 @@ session_environment_names() {
   }' </dev/null
 }
 
+dinit_environment_names() {
+  session_environment_names | env LC_ALL=C awk -v oversized="$1" '
+    BEGIN {
+      # Count bytes in the C locale, but check the original LC_ALL value.
+      ENVIRON["LC_ALL"] = ARGV[1]
+      delete ARGV[1]
+    }
+    {
+      # The 1024-byte control message has a three-byte header before NAME=value.
+      if ((length($0 "=" ENVIRON[$0]) > 1021) == oversized)
+        print
+    }' "${LC_ALL-}"
+}
+
 dinit_available() {
   command -v dinitctl >/dev/null 2>&1 &&
     dinitctl --user --quiet list >/dev/null 2>&1
@@ -125,7 +139,11 @@ if [ "$session_manager" = dinit ]; then
     XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE
   dinitctl --user --quiet unsetenv WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY \
     XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE UMBRIEL_SOCKET || exit 1
-  session_environment_names | xargs -r dinitctl --user --quiet setenv || exit 1
+  dinit_environment_names 1 | while IFS= read -r name; do
+    printf 'start-umbriel: skipping inherited variable %s, too large for dinit\n' "$name" >&2
+    dinitctl --user --quiet unsetenv "$name" || exit 1
+  done || exit 1
+  dinit_environment_names 0 | xargs -r dinitctl --user --quiet setenv || exit 1
   if command -v dbus-update-activation-environment >/dev/null 2>&1; then
     session_environment_names | xargs -r dbus-update-activation-environment || exit 1
   fi

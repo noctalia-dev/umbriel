@@ -1375,6 +1375,10 @@ UMBRIEL_TEST(touchpadScrollFactorLoadsAsScalarOrTable) {
   file.write("[input.touchpad]\nscroll_factor = \"fast\"\n");
   CHECK(store.reload().success);
   CHECK(!store.config().input.touchpad.scrollFactor.has_value());
+  file.write("[input.mouse]\nscroll_factor = { vertical = 2.0 }\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().input.mouse.scrollFactor->vertical, (2.0));
+  CHECK(!store.config().input.mouse.scrollFactor->horizontal.has_value());
 }
 
 UMBRIEL_TEST(overviewWorkspaceCurveLoadsAndFallsBackToItsSpring) {
@@ -2441,19 +2445,24 @@ UMBRIEL_TEST(windowStateMatchersLoadBooleans) {
   store.setRootPath(file.path(), true);
 
   file.write(
-      "[[window_rule]]\nmatch.is_floating = true\nmatch.is_pinned = false\nmatch.is_scratchpad = true\nopacity = "
-      "0.9\n"
+      "[[window_rule]]\nmatch.is_floating = true\nmatch.is_fullscreen = false\nmatch.is_pinned = false\n"
+      "match.is_scratchpad = true\nopacity = 0.9\n"
   );
   CHECK(store.reload().success);
   CHECK_EQ(store.config().windowRules.size(), size_t{1});
   CHECK(store.config().windowRules[0].matchFloating == true);
+  CHECK(store.config().windowRules[0].matchFullscreen == false);
   CHECK(store.config().windowRules[0].matchPinned == false);
   CHECK(store.config().windowRules[0].matchScratchpad == true);
 
-  file.write("[[window_rule]]\nmatch.is_floating = \"yes\"\nmatch.is_pinned = 1\nmatch.is_scratchpad = 0.5\n");
+  file.write(
+      "[[window_rule]]\nmatch.is_floating = \"yes\"\nmatch.is_fullscreen = \"yes\"\nmatch.is_pinned = 1\n"
+      "match.is_scratchpad = 0.5\n"
+  );
   CHECK(store.reload().success);
   CHECK(store.config().windowRules.empty());
   CHECK(!containsDiagnostic(store, "unknown key window_rule.match.is_floating"));
+  CHECK(!containsDiagnostic(store, "unknown key window_rule.match.is_fullscreen"));
   CHECK(!containsDiagnostic(store, "unknown key window_rule.match.is_pinned"));
   CHECK(!containsDiagnostic(store, "unknown key window_rule.match.is_scratchpad"));
 }
