@@ -43,8 +43,10 @@ namespace umbriel {
     virtual void setFocused(bool focused) = 0;
     // The view's fade, drag, and overview opacity, with shader-composited fades applied by the shared tree.
     virtual void setAlpha(float alpha) = 0;
+    // How far past the content the border hides what chrome draws under it.
+    virtual void setOpaqueBorderInset(int inset) = 0;
     // How this chrome shares the view's frame; empty for chrome that stands apart from it.
-    virtual ChromeFrame frame() const { return {}; }
+    virtual ChromeFrame sharedFrame() const { return {}; }
     // The configuration was reloaded.
     virtual void reloadConfig() = 0;
 

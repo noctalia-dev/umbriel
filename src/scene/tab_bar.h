@@ -73,9 +73,10 @@ namespace umbriel {
     TabBarDrop dropAt(double localX, double localY) const;
 
     void layout(const ViewChromeGeometry& geometry) override;
-    ChromeFrame frame() const override;
+    ChromeFrame sharedFrame() const override;
     void setFocused(bool focused) override;
     void setAlpha(float alpha) override;
+    void setOpaqueBorderInset(int inset) override;
     void reloadConfig() override;
     // An overview card's copy of this bar: the same tabs, drawn at the card's zoom.
     std::unique_ptr<ViewChromeAttachment> makePreview(wlr_scene_tree* parent) const override;
@@ -94,8 +95,8 @@ namespace umbriel {
     bool framed() const { return m_style.attach == TabBarAttach::Framed; }
     // Space between neighbouring slots, which an attached bar does not leave: its window's frame holds no holes.
     int tabGap() const { return attached() ? 0 : m_style.tabGap; }
-    // The frame an attached bar shares with its window, rounded, relative to a node at `x`, `y` in the bar.
-    clipped_region frameClip(int x, int y) const;
+    // The frame an attached bar shares with its window, rounded, for a fill at `x`, `y` in the bar.
+    clipped_region attachedClip(int x, int y) const;
     // `box` running on under a joined bar's border, whose outer edge a fractional scale antialiases.
     wlr_box underBorder(wlr_box box) const;
     // Whether the bar runs across the column, top or bottom, rather than down it.
@@ -116,7 +117,7 @@ namespace umbriel {
     void drawSlot(Slot& slot, size_t index, const wlr_box& rect);
     // A button in `rect` that cycles to the previous or next tab.
     void drawButton(Slot& button, bool shown, const wlr_box& rect, std::string_view glyph);
-    void drawFill(Slot& slot, const wlr_box& rect, const std::array<float, 4>& color);
+    void drawFill(Slot& slot, const wlr_box& rect, const std::array<float, 4>& color, float alpha);
     // `text` cut to the width of `rect` less `padding` at each end, placed in it by `align` and centred in its height;
     // no text drops what was there.
     void drawText(
@@ -141,6 +142,7 @@ namespace umbriel {
     Slot m_nextButton;
     bool m_focused = false;
     float m_alpha = 1.0F;
+    int m_opaqueBorderInset = 0;
   };
 
 } // namespace umbriel

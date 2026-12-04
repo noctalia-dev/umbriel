@@ -28,13 +28,43 @@ namespace umbriel {
     );
   }
 
-  void squareJoinedEdge(BorderRing& ring, const ChromeFrame& frame) {
-    if (frame.insideBorder) {
-      return;
+  fx_corner_radii borderCorners(int radius, const ChromeFrame& frame) {
+    return frame.insideBorder ? corner_radii_all(radius) : seamCorners(radius, frame.extension);
+  }
+
+  BorderRing makeFrameRing(
+      int contentWidth, int contentHeight, const ChromeFrame& frame, int outerRadius, int innerWidth, int outerWidth,
+      int padding
+  ) {
+    const FrameExtension wrapped = frame.borderExtension();
+    BorderRing ring = makeBorderRing(
+        contentWidth + wrapped.left + wrapped.right, contentHeight + wrapped.top + wrapped.bottom, outerRadius,
+        innerWidth, outerWidth, padding
+    );
+    ring.box.x -= wrapped.left;
+    ring.box.y -= wrapped.top;
+    ring.inner = borderCorners(ring.inner.top_left, frame);
+    ring.seam = borderCorners(ring.seam.top_left, frame);
+    ring.outer = borderCorners(ring.outer.top_left, frame);
+    return ring;
+  }
+
+  clipped_region
+  frameClip(const ViewChromeGeometry& geometry, const FrameExtension& extension, int outset, int x, int y) {
+    const auto zoomed = [&geometry](int value) { return static_cast<int>(std::lround(value * geometry.zoom)); };
+    const int radius = zoomed(nestedRadius(geometry.cornerRadius, geometry.borderInset - outset));
+    if (radius <= 0) {
+      return {};
     }
-    ring.inner = seamCorners(ring.inner.top_left, frame.extension);
-    ring.seam = seamCorners(ring.seam.top_left, frame.extension);
-    ring.outer = seamCorners(ring.outer.top_left, frame.extension);
+    const int left = zoomed(geometry.contentX - extension.left - outset);
+    const int top = zoomed(geometry.contentY - extension.top - outset);
+    const int right = zoomed(geometry.contentX + geometry.contentWidth + extension.right + outset);
+    const int bottom = zoomed(geometry.contentY + geometry.contentHeight + extension.bottom + outset);
+    return {
+        .area = {left - x, top - y, right - left, bottom - top},
+        .corners = corner_radii_all(radius),
+        .inside = true,
+    };
   }
 
 } // namespace umbriel

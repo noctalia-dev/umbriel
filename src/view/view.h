@@ -230,8 +230,6 @@ namespace umbriel {
     int titleBarHeight() const;
     // The title bar, or the attached chrome, that shares this window's frame.
     ChromeFrame chromeFrame() const;
-    // Redraw the frame if its chrome changed since it was last drawn.
-    void syncChromeFrame();
     void syncSsdFrame();
     SsdFramePoint ssdFramePointAt(double lx, double ly) const;
     SsdFrame* ssdFrame() const { return m_ssdFrame.get(); }
@@ -773,6 +771,8 @@ namespace umbriel {
     // Radius to round the surface itself by: a fullscreen window is square even
     // though its borders are only hidden, not destroyed.
     int surfaceRadius() const;
+    // Thickness of the opaque rings next to the content.
+    int opaqueBorderInset() const;
     // True while an interactive grab owns this view's size, so the layout must
     // not animate it (the drag tracks the pointer 1:1).
     bool sizeGrabActive() const;
@@ -1027,8 +1027,6 @@ namespace umbriel {
     wlr_scene* m_captureScene = nullptr;
     ViewDecoration m_decoration;
     std::unique_ptr<ViewChromeAttachment> m_chromeAttachment;
-    // What the border was last drawn around.
-    ChromeFrame m_drawnChromeFrame;
     std::unique_ptr<SsdFrame> m_ssdFrame;
     std::optional<bool> m_xdgDecorationPreference;
     std::optional<bool> m_legacyDecorationPreference;

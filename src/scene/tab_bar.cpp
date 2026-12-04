@@ -75,6 +75,14 @@ namespace umbriel {
     redraw();
   }
 
+  void TabBar::setOpaqueBorderInset(int inset) {
+    if (m_opaqueBorderInset == inset) {
+      return;
+    }
+    m_opaqueBorderInset = inset;
+    redraw();
+  }
+
   void TabBar::reloadConfig() {
     TabBarStyle style = resolveTabBarStyle(config());
     if (m_style == style) {
@@ -97,6 +105,7 @@ namespace umbriel {
     }
     bar->reloadConfig();
     bar->setFocused(m_focused);
+    bar->setOpaqueBorderInset(m_opaqueBorderInset);
     bar->setModel(m_model);
   }
 
@@ -119,47 +128,37 @@ namespace umbriel {
         && m_style.height > 0;
   }
 
-  ChromeFrame TabBar::frame() const {
+  ChromeFrame TabBar::sharedFrame() const {
     if (m_model.tabs.empty() || !attached()) {
       return {};
     }
-    ChromeFrame frame{.extension = {}, .insideBorder = framed()};
-    switch (m_style.position) {
-    case TabBarPosition::Top:
-      frame.extension.top = m_style.height;
-      break;
-    case TabBarPosition::Bottom:
-      frame.extension.bottom = m_style.height;
-      break;
-    case TabBarPosition::Left:
-      frame.extension.left = m_style.height;
-      break;
-    case TabBarPosition::Right:
-      frame.extension.right = m_style.height;
-      break;
-    }
-    return frame;
+    const auto reach = [this](TabBarPosition edge) { return m_style.position == edge ? m_style.height : 0; };
+    return {
+        .extension =
+            {
+                .top = reach(TabBarPosition::Top),
+                .bottom = reach(TabBarPosition::Bottom),
+                .left = reach(TabBarPosition::Left),
+                .right = reach(TabBarPosition::Right),
+            },
+        .insideBorder = framed(),
+    };
   }
 
-  clipped_region TabBar::frameClip(int x, int y) const {
-    const ChromeFrame shared = frame();
-    const int outset = shared.insideBorder ? 0 : m_geometry.borderInset;
-    const int radius = zoomed(nestedRadius(m_geometry.cornerRadius, m_geometry.borderInset - outset));
-    if (shared == ChromeFrame{} || radius <= 0) {
+  clipped_region TabBar::attachedClip(int x, int y) const {
+    if (!attached()) {
       return {};
     }
-    const FrameExtension& extension = shared.extension;
-    wlr_box area = zoomed(
-        wlr_box{
-            .x = m_geometry.contentX - extension.left - outset,
-            .y = m_geometry.contentY - extension.top - outset,
-            .width = m_geometry.contentWidth + extension.left + extension.right + 2 * outset,
-            .height = m_geometry.contentHeight + extension.top + extension.bottom + 2 * outset,
-        }
-    );
-    area.x -= m_tree->node.x + x;
-    area.y -= m_tree->node.y + y;
-    return {.area = area, .corners = corner_radii_all(radius), .inside = true};
+    // A joined bar lies outside the border. A framed one runs on under the border's opaque part, which hides both
+    // antialiased edges.
+    const int outset = framed() ? std::min(m_opaqueBorderInset, m_geometry.borderInset) : m_geometry.borderInset;
+    clipped_region clip =
+        frameClip(m_geometry, sharedFrame().extension, outset, m_tree->node.x + x, m_tree->node.y + y);
+    if (!framed()) {
+      // A joined bar's curve ends at its seam.
+      clip.corners = corner_radii_all(std::min(static_cast<int>(clip.corners.top_left), zoomed(m_style.height)));
+    }
+    return clip;
   }
 
   wlr_box TabBar::localBox() const {
@@ -292,7 +291,7 @@ namespace umbriel {
   }
 
   void TabBar::drawSlot(Slot& slot, size_t index, const wlr_box& rect) {
-    drawFill(slot, rect, fillColor(index));
+    drawFill(slot, rect, fillColor(index), m_alpha);
     const std::string_view title = m_style.titles ? m_model.tabs[index].title : std::string_view{};
     drawText(slot, title, textColor(index), rect, m_style.padding, m_style.titleAlign, m_alpha);
   }
@@ -302,13 +301,14 @@ namespace umbriel {
       destroySlot(button);
       return;
     }
-    drawFill(button, rect, m_style.colors.background);
+    drawFill(button, rect, m_style.colors.background, m_alpha);
     const std::string_view text = m_style.titles ? glyph : std::string_view{};
     drawText(button, text, m_style.colors.text, rect, 0, TitleAlign::Center, m_alpha);
   }
 
   wlr_box TabBar::underBorder(wlr_box box) const {
-    if (m_style.attach == TabBarAttach::Joined && m_geometry.borderInset > 0) {
+    const bool borderHides = m_geometry.borderInset > 0 && m_opaqueBorderInset >= m_geometry.borderInset;
+    if (m_style.attach == TabBarAttach::Joined && borderHides) {
       const bool trailing = m_style.position == TabBarPosition::Bottom || m_style.position == TabBarPosition::Right;
       (across() ? box.y : box.x) -= trailing ? 1 : 0;
       (across() ? box.height : box.width) += 1;
@@ -316,40 +316,30 @@ namespace umbriel {
     return box;
   }
 
-  void TabBar::drawFill(Slot& slot, const wlr_box& rect, const std::array<float, 4>& color) {
+  void TabBar::drawFill(Slot& slot, const wlr_box& rect, const std::array<float, 4>& color, float alpha) {
     // An attached fill stays below the border, which covers the edge they share.
     wlr_scene_tree* parent = attached() ? m_attachedTree : m_tree;
-    wlr_scene_rect*& fill = slot.fill;
-    if (fill == nullptr) {
+    if (slot.fill == nullptr) {
       const float clear[4]{};
-      fill = wlr_scene_rect_create(parent, 1, 1, clear);
-      fill->accepts_input = false;
-    } else if (fill->node.parent != parent) {
-      wlr_scene_node_reparent(&fill->node, parent);
+      slot.fill = wlr_scene_rect_create(parent, 1, 1, clear);
+      slot.fill->accepts_input = false;
+    } else if (slot.fill->node.parent != parent) {
+      wlr_scene_node_reparent(&slot.fill->node, parent);
     }
     // A fill can join this tree after its label did.
     if (slot.label != nullptr && parent == m_tree) {
-      wlr_scene_node_place_below(&fill->node, &slot.label->node);
+      wlr_scene_node_place_below(&slot.fill->node, &slot.label->node);
     }
     const wlr_box drawn = zoomed(underBorder(rect));
     const int width = std::max(1, drawn.width);
     const int height = std::max(1, drawn.height);
-    const int radius = std::min(zoomed(m_style.cornerRadius), std::min(width, height) / 2);
-    wlr_scene_node_set_position(&fill->node, drawn.x, drawn.y);
-    wlr_scene_rect_set_size(fill, width, height);
     // The shared frame rounds an attached bar.
-    wlr_scene_rect_set_corner_radii(fill, corner_radii_all(attached() ? 0 : radius));
-    clipped_region clip = frameClip(drawn.x, drawn.y);
-    if (framed() && m_geometry.borderInset > 0 && clip.area.width > 0) {
-      // Both curves are antialiased, so the fill's runs on under the border's.
-      clip.area = {
-          .x = clip.area.x - 1, .y = clip.area.y - 1, .width = clip.area.width + 2, .height = clip.area.height + 2
-      };
-      clip.corners = corner_radii_all(clip.corners.top_left + 1);
-    }
-    wlr_scene_rect_set_clipped_region(fill, clip);
-    setRectColor(fill, color, m_alpha);
-    wlr_scene_node_set_enabled(&fill->node, true);
+    const int radius = attached() ? 0 : std::min({zoomed(m_style.cornerRadius), height / 2, width / 2});
+    wlr_scene_node_set_position(&slot.fill->node, drawn.x, drawn.y);
+    wlr_scene_rect_set_size(slot.fill, width, height);
+    wlr_scene_rect_set_corner_radius(slot.fill, radius);
+    wlr_scene_rect_set_clipped_region(slot.fill, attachedClip(drawn.x, drawn.y));
+    setRectColor(slot.fill, color, alpha);
   }
 
   void TabBar::drawText(
@@ -392,9 +382,6 @@ namespace umbriel {
     wlr_scene_node_set_position(
         &slot.label->node, zoomed(x), zoomed(rect.y + std::max(0, (rect.height - label->height) / 2))
     );
-    const clipped_region clip = frameClip(slot.label->node.x, slot.label->node.y);
-    wlr_scene_buffer_set_corner_radii(slot.label, clip.corners);
-    wlr_scene_buffer_set_corner_box(slot.label, clip.inside ? &clip.area : nullptr);
   }
 
   void TabBar::dropLabel(Slot& slot) {

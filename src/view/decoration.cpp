@@ -39,14 +39,13 @@ namespace umbriel {
       return;
     }
 
-    const FrameExtension extension = frame.borderExtension();
-    wlr_scene_node_set_position(&m_borderTree->node, -extension.left, -extension.top);
-    BorderRing ring = makeBorderRing(
-        contentWidth + extension.left + extension.right, contentHeight + extension.top + extension.bottom,
-        m_cornerRadius, m_borderWidth, m_outerBorderWidth, m_borderPadding
+    applyBorderGeometry(
+        m_border,
+        makeFrameRing(
+            contentWidth, contentHeight, frame, m_cornerRadius, m_borderWidth, m_outerBorderWidth, m_borderPadding
+        ),
+        m_borderWidth, m_outerBorderWidth
     );
-    squareJoinedEdge(ring, frame);
-    applyBorderGeometry(m_border, ring, m_borderWidth, m_outerBorderWidth);
   }
 
   void ViewDecoration::setBorderRawColors(
@@ -60,18 +59,6 @@ namespace umbriel {
     premultiplied(innerColor, inner, alpha);
     premultiplied(outerColor, outer, alpha);
     wlr_scene_border_set_colors(m_border, innerColor, outerColor);
-  }
-
-  bool ViewDecoration::borderGeometryStale(int contentWidth, int contentHeight, int topExtension) const {
-    if (m_border == nullptr) {
-      return false;
-    }
-    const BorderRing ring = makeBorderRing(
-        contentWidth, contentHeight + topExtension, m_cornerRadius, m_borderWidth, m_outerBorderWidth, m_borderPadding
-    );
-    return m_border->width != ring.box.width
-        || m_border->height != ring.box.height
-        || m_borderTree->node.y != -topExtension;
   }
 
   void ViewDecoration::snapshotBorders(

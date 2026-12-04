@@ -182,18 +182,7 @@ namespace umbriel {
 
   clipped_region SsdFrame::frameClip(int x, int y, int outset) const {
     outset = std::clamp(outset, 0, m_geometry.borderInset);
-    const int radius = zoomed(nestedRadius(m_geometry.cornerRadius, m_geometry.borderInset - outset));
-    if (radius <= 0) {
-      return {};
-    }
-    return {
-        .area =
-            {zoomed(-outset) - x, zoomed(-m_geometry.titleBarHeight - outset) - y,
-             zoomed(m_geometry.contentWidth + 2 * outset),
-             zoomed(m_geometry.contentHeight + m_geometry.titleBarHeight + 2 * outset)},
-        .corners = corner_radii_all(radius),
-        .inside = true,
-    };
+    return umbriel::frameClip(m_geometry, {.top = m_geometry.titleBarHeight}, outset, x, y);
   }
 
   void SsdFrame::clipBuffer(wlr_scene_buffer* buffer) const {
