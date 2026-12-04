@@ -187,7 +187,7 @@ namespace umbriel {
         }
         return LayoutModeArg{.mode = mode, .toggleSequence = {}};
       }
-      if (layout != "toggle") {
+      if (layout != kLayoutModeToggleWord) {
         fields.fail(std::format("unknown layout \"{}\"", layout));
         return std::nullopt;
       }
@@ -485,7 +485,7 @@ namespace umbriel {
             if (arg.mode) {
               request["layout"] = layoutModeName(*arg.mode);
             } else {
-              request["layout"] = "toggle";
+              request["layout"] = kLayoutModeToggleWord;
               if (!arg.toggleSequence.empty()) {
                 nlohmann::json cycle = nlohmann::json::array();
                 for (const LayoutMode mode : arg.toggleSequence) {

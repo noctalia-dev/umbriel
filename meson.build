@@ -944,6 +944,8 @@ core_sources = files(
   'src/workspace/tab_presenter.cpp',
   'src/workspace/scratchpad.cpp',
   'src/cli/ipc_client.cpp',
+  'src/cli/complete.cpp',
+  'src/cli/completion_script.cpp',
   'src/server/action_request.cpp',
   'src/server/event_pacer.cpp',
   'src/server/ipc.cpp',
