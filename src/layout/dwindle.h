@@ -59,6 +59,9 @@ namespace umbriel {
     void insertViewIntoColumn(View* view, int columnIndex, int rowIndex) override;
     bool consume(View* view, int direction) override;
     bool expel(View* view, int direction) override;
+    // Same as consume and expel, on either axis. `horizontal` false is up and down.
+    bool consumeOnAxis(View* view, bool horizontal, int direction);
+    bool expelOnAxis(View* view, bool horizontal, int direction);
     // Untabbed, there is no group to pull from, so this leaves the tree alone. A tabbed leaf absorbs the neighbor.
     bool consumeFrom(View* view, int direction) override;
     bool moveViewVertical(View* view, int direction) override;
@@ -129,7 +132,7 @@ namespace umbriel {
     void splitLeaf(Node* node, View* newView, Node::Type split, bool newFirst);
     // Pull the neighbor in `direction` into a tabbed leaf, and drop the neighbor's tile.
     bool absorbNeighbor(Node* node, bool horizontal, int direction);
-    // Take one window out of a tabbed leaf and split it into the tile across `direction`.
+    // Take one window out of a tabbed leaf and place it beside the group, on the side of `direction`.
     bool extractTab(Node* node, View* view, bool horizontal, int direction);
     // Targets for the window each leaf is showing. Hidden tabs share that box and are left out.
     std::vector<LayoutTarget> shownTargets() const;

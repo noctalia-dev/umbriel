@@ -1267,15 +1267,24 @@ namespace umbriel {
       return true;
     }
 
-    template <int Direction>
-    bool actionConsumeOrExpel(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
+    template <bool Horizontal, int Direction>
+    bool actionConsumeOrExpelOnAxis(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       if (Workspace* workspace = windowActionWorkspace(server)) {
         const FocusedMove move = beginFocusedMove(server);
-        const bool changed = workspace->expelFocused(Direction) || workspace->consumeFocused(Direction);
+        const bool changed = workspace->consumeOrExpelFocused(Horizontal, Direction);
         invalidateHoverFocusAfterSceneChange(server, changed);
         finishFocusedMove(server, move);
       }
       return true;
+    }
+
+    template <int Direction> bool actionConsumeOrExpel(Server& server, const Keybind& bind, std::string* error) {
+      return actionConsumeOrExpelOnAxis<true, Direction>(server, bind, error);
+    }
+
+    template <int Direction>
+    bool actionConsumeOrExpelVertical(Server& server, const Keybind& bind, std::string* error) {
+      return actionConsumeOrExpelOnAxis<false, Direction>(server, bind, error);
     }
 
     // The mirror of actionConsume: pulls the neighboring column's window in, leaving focus where it was.
@@ -2652,6 +2661,8 @@ namespace umbriel {
         &actionWorkspaceArrange,
         &actionWorkspaceReturnHome,
         &actionSpawn,
+        &actionConsumeOrExpelVertical<-1>,
+        &actionConsumeOrExpelVertical<1>,
     };
 
     consteval bool everyActionHasHandler() {

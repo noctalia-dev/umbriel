@@ -447,6 +447,8 @@ namespace {
     case A::WindowConsumeFromRight:
     case A::WindowConsumeLeft:
     case A::WindowConsumeOrExpelLeft:
+    case A::WindowConsumeOrExpelUp:
+    case A::WindowConsumeOrExpelDown:
     case A::WindowConsumeRight:
     case A::WindowConsumeOrExpelRight:
     case A::WindowCyclePrimaryExtent:

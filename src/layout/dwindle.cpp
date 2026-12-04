@@ -575,7 +575,11 @@ namespace umbriel {
     rebuildFlatColumns();
   }
 
-  bool DwindleLayout::consume(View* view, int direction) {
+  bool DwindleLayout::consume(View* view, int direction) { return consumeOnAxis(view, true, direction); }
+
+  bool DwindleLayout::expel(View* view, int direction) { return expelOnAxis(view, true, direction); }
+
+  bool DwindleLayout::consumeOnAxis(View* view, bool horizontal, int direction) {
     Node* node = findNode(view);
     if ((direction != -1 && direction != 1) || node == nullptr) {
       return false;
@@ -585,7 +589,7 @@ namespace umbriel {
     if (!wasTabbed && !setTabbed(view, true)) {
       return false;
     }
-    if (absorbNeighbor(node, true, direction)) {
+    if (absorbNeighbor(node, horizontal, direction)) {
       return true;
     }
     if (!wasTabbed) {
@@ -594,19 +598,16 @@ namespace umbriel {
     return false;
   }
 
-  bool DwindleLayout::expel(View* view, int direction) {
+  bool DwindleLayout::expelOnAxis(View* view, bool horizontal, int direction) {
     Node* node = findNode(view);
     if ((direction != -1 && direction != 1) || node == nullptr) {
       return false;
     }
     // A plain tile has nothing to expel. consume-or-expel then pulls the neighbor in. A group of one does the same.
-    if (!node->tabs.tabbed()) {
+    if (!node->tabs.tabbed() || node->views.size() <= 1) {
       return false;
     }
-    if (node->views.size() <= 1) {
-      return false;
-    }
-    return extractTab(node, view, true, direction);
+    return extractTab(node, view, horizontal, direction);
   }
 
   bool DwindleLayout::consumeFrom(View* view, int direction) {
@@ -1175,29 +1176,33 @@ namespace umbriel {
     } else {
       focalY = direction < 0 ? node->areaY - gap - 1 : node->areaY + node->areaH + gap;
     }
-    if (focalX < content.x
+    const bool outside = focalX < content.x
         || focalX >= content.x + content.width
         || focalY < content.y
-        || focalY >= content.y + content.height) {
-      putBack();
-      return false;
-    }
-    arrangeArea(content);
-    const LayoutTarget* entered = nullptr;
-    double nearest = std::numeric_limits<double>::infinity();
-    for (const LayoutTarget& target : shownTargets()) {
-      const double dx = std::max({target.x - focalX, 0.0, focalX - (target.x + target.width - 1)});
-      const double dy = std::max({target.y - focalY, 0.0, focalY - (target.y + target.height - 1)});
-      if (const double distance = (dx * dx) + (dy * dy); distance < nearest) {
-        nearest = distance;
-        entered = &target;
-      }
-    }
-    Node* home = entered != nullptr ? findNode(entered->view) : nullptr;
-    if (home == nullptr || home->type != Node::Leaf) {
-      putBack();
+        || focalY >= content.y + content.height;
+    Node* home = nullptr;
+    if (!outside) {
       arrangeArea(content);
-      return false;
+      const LayoutTarget* entered = nullptr;
+      double nearest = std::numeric_limits<double>::infinity();
+      for (const LayoutTarget& target : shownTargets()) {
+        const double dx = std::max({target.x - focalX, 0.0, focalX - (target.x + target.width - 1)});
+        const double dy = std::max({target.y - focalY, 0.0, focalY - (target.y + target.height - 1)});
+        if (const double distance = (dx * dx) + (dy * dy); distance < nearest) {
+          nearest = distance;
+          entered = &target;
+        }
+      }
+      home = entered != nullptr ? findNode(entered->view) : nullptr;
+    }
+    // At the workspace edge there is no tile past the group. Split the group itself so the window still comes out
+    // on the side the chord pointed at.
+    if (home == nullptr || home == node || home->type != Node::Leaf) {
+      splitLeaf(node, view, horizontal ? Node::HSplit : Node::VSplit, direction < 0);
+      // The chord names the axis, so a portrait tile still splits left and right.
+      node->locked = true;
+      arrangeArea(content);
+      return true;
     }
     splitLeafToward(home, view, focalX, focalY);
     arrangeArea(content);

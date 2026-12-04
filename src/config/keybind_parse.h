@@ -228,6 +228,8 @@ namespace umbriel {
     WorkspaceArrange,
     WorkspaceReturnHome,
     SpawnFloating,
+    WindowConsumeOrExpelUp,
+    WindowConsumeOrExpelDown,
     Count,
   };
 

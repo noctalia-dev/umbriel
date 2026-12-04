@@ -2786,6 +2786,27 @@ namespace umbriel {
     return true;
   }
 
+  bool Workspace::consumeOrExpelFocused(bool horizontal, int direction) {
+    if (DwindleLayout* dwindle = dwindleLayout()) {
+      if (m_focusedView != nullptr) {
+        m_focusedView->releaseColumnWideAloneEffect();
+      }
+      flushArrange();
+      const bool changed = dwindle->expelOnAxis(m_focusedView, horizontal, direction)
+          || dwindle->consumeOnAxis(m_focusedView, horizontal, direction);
+      if (!changed) {
+        return false;
+      }
+      ensureFocusedVisible();
+      markArrange();
+      return true;
+    }
+    if (!horizontal) {
+      return false;
+    }
+    return expelFocused(direction) || consumeFocused(direction);
+  }
+
   bool Workspace::expelFocused(int direction) {
     // Expel splits the window out inside the layout, without a detach, so release the column-wide effect here.
     if (m_focusedView != nullptr) {

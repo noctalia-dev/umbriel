@@ -148,6 +148,36 @@ UMBRIEL_TEST(consumeFromLeavesDwindleAlone) {
   CHECK_EQ(fixture.layout.targetBox(stub(1)).width, second.width);
 }
 
+UMBRIEL_TEST(expelAtTheWorkspaceEdgeSplitsTheWindowOut) {
+  Fixture fixture;
+  fixture.addLeaves(2);
+  fixture.layout.arrange(kUsable);
+  CHECK(fixture.layout.consume(stub(0), 1));
+  CHECK_EQ(fixture.layout.columns().size(), size_t{1});
+
+  CHECK(fixture.layout.expel(stub(0), 1));
+  fixture.layout.arrange(kUsable);
+  const wlr_box kept = fixture.layout.targetBox(stub(1));
+  const wlr_box extracted = fixture.layout.targetBox(stub(0));
+  CHECK(fixture.layout.columnOf(stub(0)) != fixture.layout.columnOf(stub(1)));
+  CHECK(kept.x < extracted.x);
+  CHECK(!overlaps(kept, extracted));
+}
+
+UMBRIEL_TEST(verticalConsumePullsTheNeighborAboveIntoAGroup) {
+  Fixture fixture;
+  fixture.addLeaves(3);
+  fixture.layout.arrange(kUsable);
+  CHECK(fixture.layout.targetBox(stub(1)).y < fixture.layout.targetBox(stub(2)).y);
+  CHECK_EQ(fixture.layout.targetBox(stub(1)).x, fixture.layout.targetBox(stub(2)).x);
+
+  CHECK(fixture.layout.consumeOnAxis(stub(2), false, -1));
+  CHECK_EQ(fixture.layout.columnOf(stub(1)), fixture.layout.columnOf(stub(2)));
+  CHECK_EQ(fixture.layout.targetBox(stub(1)).x, fixture.layout.targetBox(stub(2)).x);
+  CHECK_EQ(fixture.layout.targetBox(stub(1)).y, fixture.layout.targetBox(stub(2)).y);
+  CHECK(fixture.layout.columnOf(stub(0)) != fixture.layout.columnOf(stub(2)));
+}
+
 UMBRIEL_TEST(horizontalExpelDoesNotSwapWithAVerticalNeighbor) {
   Fixture fixture;
   fixture.addLeaves(3);
