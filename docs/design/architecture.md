@@ -22,7 +22,7 @@ The tree does not meet this ordering yet: [`dependency-baseline.txt`](../../.git
 
 ## Ownership rules
 
-- The owner decides; callers report. An input handler reports that a press happened at a position, and the owner decides what it means: `Overlays::dismissForPress` (`src/server/overlays.h`) decides whether the configuration banner hides and whether the press is consumed, and the cursor only acts on the answer.
+- The owner decides; callers report. An input handler reports that a press happened, and the owner decides what it means: `Overlays::dismissForPress` (`src/server/overlays.h`) decides whether the configuration banner hides and whether a pointer press is consumed, and `Permissions::handleKeyPress` (`src/server/permissions.h`) decides how a key answers the visible approval prompt. The cursor and keyboard only act on the answer.
 - `Server` composes and wires components. It does not hold their policy. A feature that needs state from several components gets a component of its own, owned by `Server`, instead of new `Server` methods.
 - Do not add a raw accessor to `Server` so a caller can reach a component's internals. Add a method on the owning component that does the job.
 - When the right owner does not exist, create it. Putting the logic in the file where the event arrives is the pattern this note exists to stop.
@@ -40,8 +40,7 @@ CI fails on a new entry and on a stale one, so the baseline only ever shrinks un
 
 In order of value:
 
-1. Permission prompts: the screen cast, input emulation, input capture, and global shortcut approval flows in `src/server/server.cpp` (`requestScreenCastCommand` through `cancelGlobalShortcuts`), plus `confirmDialog` and `Keyboard::handleConfirmationPress` in `src/input/keyboard.cpp`. One owner, so the keyboard reports keys and the owner decides.
-2. `src/server/server_events.cpp`: split by protocol domain into the components that own each protocol's state.
-3. Scene tree accessors on `Server` (`xdgTree`, `overviewTree`, `fullscreenTree`, `pinnedTree`, `dragTree`, `dragIconTree`, `lockTree`, `imPopupTree`, and similar): one scene stacking owner that hands out trees by role.
-4. `src/output/output.cpp` frame policy that queries `Server` state (tearing eligibility, dirty relayouts): move each decision to the owner being queried.
-5. The `view`, `workspace`, and `layout` cycles: decide which side owns placement state and remove the reverse includes.
+1. `src/server/server_events.cpp`: split by protocol domain into the components that own each protocol's state.
+2. Scene tree accessors on `Server` (`xdgTree`, `overviewTree`, `fullscreenTree`, `pinnedTree`, `dragTree`, `dragIconTree`, `lockTree`, `imPopupTree`, and similar): one scene stacking owner that hands out trees by role.
+3. `src/output/output.cpp` frame policy that queries `Server` state (tearing eligibility, dirty relayouts): move each decision to the owner being queried.
+4. The `view`, `workspace`, and `layout` cycles: decide which side owns placement state and remove the reverse includes.

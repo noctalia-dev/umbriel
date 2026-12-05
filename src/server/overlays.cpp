@@ -47,7 +47,7 @@ namespace umbriel {
 
   bool Overlays::dismissForPress(double lx, double ly) {
     if (confirmationVisible()) {
-      m_server.dismissConfirmation();
+      m_server.permissions().dismissConfirmation();
     }
     if (m_banner == nullptr || !m_banner->contains(lx, ly)) {
       return false;

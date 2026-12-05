@@ -10,8 +10,6 @@
 #include "layer/layer_surface.h"
 #include "output/output.h"
 #include "overview/overview.h"
-#include "scene/cheatsheet.h"
-#include "scene/quit_confirm.h"
 #include "server/actions.h"
 #include "server/overlays.h"
 #include "server/server.h"
@@ -227,24 +225,9 @@ namespace umbriel {
     if (!pending || !releaseBindAllowed(*pending)) {
       return;
     }
-    if (!confirmsVisibleDialog(pending->action)) {
+    if (!m_permissions->confirmsVisibleDialog(pending->action)) {
       executeAction(*pending);
     }
-  }
-
-  bool Server::confirmsVisibleDialog(KeybindAction action) const {
-    const QuitConfirm* confirm = m_overlays->confirmation();
-    if (confirm == nullptr || !confirm->visible()) {
-      return false;
-    }
-    if (confirm->kind() == QuitConfirm::Kind::SessionQuit) {
-      return action == KeybindAction::SessionQuit;
-    }
-    return confirm->kind() == QuitConfirm::Kind::ScreenCastDynamic
-        && (action == KeybindAction::ScreenCastSetOutput
-            || action == KeybindAction::ScreenCastSetWindow
-            || action == KeybindAction::ScreenCastFollowWindow
-            || action == KeybindAction::ScreenCastFollowOutput);
   }
 
   bool Server::keyboardShortcutsInhibited() const {

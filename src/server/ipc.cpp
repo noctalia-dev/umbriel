@@ -138,7 +138,7 @@ namespace umbriel {
     }
 
     nlohmann::json screenCastEvent(Server& server) {
-      const ScreenCastCommand& command = server.screenCastCommand();
+      const ScreenCastCommand& command = server.permissions().screenCastCommand();
       nlohmann::json data{{"serial", command.serial}};
       switch (command.kind) {
       case ScreenCastCommandKind::Clear:
@@ -515,7 +515,7 @@ namespace umbriel {
   }
 
   void Ipc::refreshScreenCastActive() {
-    m_server->setScreenCastActive(std::ranges::any_of(m_connections, [](const auto& connection) {
+    m_server->permissions().setScreenCastActive(std::ranges::any_of(m_connections, [](const auto& connection) {
       return connection->screenCastActive;
     }));
   }

@@ -16,6 +16,7 @@
 #include "scene/effect_selection.h"
 #include "scene/surface_shadow.h"
 #include "server/focus.h"
+#include "server/permissions.h"
 #include "view/registry.h"
 
 #include <array>
@@ -96,21 +97,6 @@ struct wlr_virtual_pointer_v1;
 namespace umbriel {
   enum class ContentType;
   struct ConfigEffects;
-
-  enum class ScreenCastCommandKind : uint8_t {
-    Clear,
-    SetOutput,
-    SetWindow,
-    FollowWindow,
-    FollowOutput,
-    FollowStop,
-  };
-
-  struct ScreenCastCommand {
-    ScreenCastCommandKind kind = ScreenCastCommandKind::Clear;
-    std::string value;
-    uint64_t serial = 0;
-  };
 
   // Slow tick that ferries wl_surface.frame callbacks to mapped toplevels that are off the rendered scene but could not
   // be told they are suspended (X11 windows and xdg clients older than version 6). wlroots' scene helper only walks
@@ -225,6 +211,7 @@ namespace umbriel {
     wlr_scene_tree* overviewTree() const { return m_overviewTree; }
     Overview* overview() const { return m_overview.get(); }
     Overlays& overlays() const { return *m_overlays; }
+    Permissions& permissions() const { return *m_permissions; }
     // Above xdg windows, below layer-shell top/overlay (drag/drop insert hint).
     wlr_scene_tree* dragTree() const { return m_dragTree; }
     // Parent for wl_data_device drag icons; moved to the cursor while a drag is active.
@@ -287,20 +274,6 @@ namespace umbriel {
     [[nodiscard]] bool injectPlaneCursor(std::string_view spec, std::string* error);
 #endif
     Ipc* ipc() const { return m_ipc.get(); }
-    const ScreenCastCommand& screenCastCommand() const { return m_screenCastCommand; }
-    void setScreenCastActive(bool active);
-    void clearScreenCastTarget();
-    bool setScreenCastOutput(const Output& output, std::string* error = nullptr);
-    bool setScreenCastWindow(const View& view, std::string* error = nullptr);
-    bool followScreenCastWindow(std::string* error = nullptr);
-    bool followScreenCastOutput(std::string* error = nullptr);
-    void stopFollowingScreenCast();
-    void confirmScreenCastDynamic();
-    void confirmInputEmulation();
-    void confirmInputCapture(bool remember = false);
-    void confirmGlobalShortcuts();
-    void failGlobalShortcuts();
-    void dismissConfirmation();
     // Owners register themselves for the frame tick. The registry is kept in phase order, so the three traversals above
     // never re-state which owners exist or in what order they run.
     void registerAnimatable(Animatable* animatable);
@@ -438,8 +411,6 @@ namespace umbriel {
     // Dispatch only after the release has been delivered/consumed and its interactive grab has ended. An action that
     // would confirm the visible dialog is skipped: only presses confirm.
     void executeReleaseBind(const void* source, uint32_t code);
-    // Whether `action` confirms the visible confirmation dialog.
-    bool confirmsVisibleDialog(KeybindAction action) const;
     // Combined state across independent keyboard devices. Media and brightness
     // keys commonly come from a device separate from held modifiers. An input
     // method's mirrored keyboard is not independent and is excluded.
@@ -561,18 +532,10 @@ namespace umbriel {
 
   private:
     friend class EisInput;
-    void requestInputEmulation(uint64_t id, std::string_view name);
-    void cancelInputEmulation(uint64_t id);
-    void requestInputCapture(uint64_t id, std::string_view name, uint32_t persistMode);
-    void cancelInputCapture(uint64_t id);
     void inputCaptureStateChanged(bool active);
-    void requestGlobalShortcuts(uint64_t id, std::string_view application, const GlobalShortcutBind& bind);
-    void cancelGlobalShortcuts(uint64_t id);
     static void onSessionActive(wl_listener* listener, void* data);
     void updateDrmLeaseState();
     friend class Output;
-
-    bool requestScreenCastCommand(ScreenCastCommandKind kind, std::string value, std::string* error);
 
     static void
     onProtocolMessage(void* data, wl_protocol_logger_type direction, const wl_protocol_logger_message* message);
@@ -967,15 +930,12 @@ namespace umbriel {
     std::unique_ptr<HintRect> m_insertHint;
     std::unique_ptr<ConfigWatcher> m_configWatcher;
     std::unique_ptr<Ipc> m_ipc;
-    ScreenCastCommand m_screenCastCommand;
-    std::optional<ScreenCastCommand> m_pendingScreenCastCommand;
-    bool m_screenCastActive = false;
-    bool m_screenCastDynamicConfirmed = false;
 #ifdef UMBRIEL_HARNESS
     std::optional<uint64_t> m_frozenAnimationClockMsec;
     int64_t m_animationClockOffsetMsec = 0;
 #endif
     std::unique_ptr<Overlays> m_overlays;
+    std::unique_ptr<Permissions> m_permissions;
 
     bool m_nested = false;
     bool m_stopping = false;
@@ -999,13 +959,7 @@ namespace umbriel {
     std::unique_ptr<EisInput> m_eisInput;
     std::unique_ptr<InputCapture> m_inputCapture;
     std::unique_ptr<GlobalShortcuts> m_globalShortcuts;
-    uint64_t m_pendingGlobalShortcutsId = 0;
-    uint64_t m_pendingCaptureId = 0;
     uint32_t m_inputCaptureCapabilities = 0;
-    uint64_t m_pendingInputId = 0;
-    std::string m_pendingInputName;
-    std::unordered_set<std::string> m_allowedInputNames;
-    std::unordered_set<std::string> m_deniedInputNames;
     wl_event_source* m_backgroundFrameTimer = nullptr;
     // Paces hidden `background_render` windows at their output's refresh rate; disarmed while none is hidden.
     wl_event_source* m_backgroundRenderTimer = nullptr;

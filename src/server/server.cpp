@@ -25,7 +25,6 @@
 #include "scene/color.h"
 #include "scene/effect_registry.h"
 #include "scene/hint_rect.h"
-#include "scene/quit_confirm.h"
 #include "server/allocator.h"
 #include "server/backend_manager.h"
 #include "server/background_effect.h"
@@ -35,6 +34,7 @@
 #include "server/drm_lease.h"
 #include "server/ipc.h"
 #include "server/overlays.h"
+#include "server/permissions.h"
 #include "server/syncobj_acquire_barrier.h"
 #include "server/syncobj_superseded_release.h"
 #include "server/syncobj_unmap_release.h"
@@ -277,328 +277,12 @@ namespace umbriel {
 
   } // namespace
 
-  void Server::setScreenCastActive(bool active) {
-    if (m_screenCastActive == active) {
-      return;
-    }
-    m_screenCastActive = active;
-    m_screenCastDynamicConfirmed = false;
-    m_pendingScreenCastCommand.reset();
-    if (m_overlays->confirmation() != nullptr
-        && m_overlays->confirmation()->visible()
-        && m_overlays->confirmation()->kind() == QuitConfirm::Kind::ScreenCastDynamic) {
-      m_overlays->confirmation()->hide();
-    }
-  }
-
-  void Server::clearScreenCastTarget() {
-    if (m_overlays->confirmation() != nullptr
-        && m_overlays->confirmation()->visible()
-        && m_overlays->confirmation()->kind() == QuitConfirm::Kind::ScreenCastDynamic) {
-      dismissConfirmation();
-    }
-    m_screenCastCommand.kind = ScreenCastCommandKind::Clear;
-    m_screenCastCommand.value.clear();
-    ++m_screenCastCommand.serial;
-    if (m_ipc != nullptr) {
-      m_ipc->notifyScreenCastChanged();
-    }
-  }
-
-  bool Server::requestScreenCastCommand(ScreenCastCommandKind kind, std::string value, std::string* error) {
-    if (!m_screenCastActive) {
-      if (error != nullptr) {
-        *error = "no active screencast";
-      }
-      return false;
-    }
-
-    ScreenCastCommand requested{.kind = kind, .value = std::move(value)};
-    if (config().screenCast.disableDynamicConfirmation || m_screenCastDynamicConfirmed) {
-      if (m_overlays->confirmation() != nullptr
-          && m_overlays->confirmation()->visible()
-          && m_overlays->confirmation()->kind() == QuitConfirm::Kind::ScreenCastDynamic) {
-        dismissConfirmation();
-      }
-      m_screenCastCommand.kind = requested.kind;
-      m_screenCastCommand.value = std::move(requested.value);
-      ++m_screenCastCommand.serial;
-      if (m_ipc != nullptr) {
-        m_ipc->notifyScreenCastChanged();
-      }
-      return true;
-    }
-
-    if (m_overlays->confirmation() == nullptr || sessionLocked()) {
-      if (error != nullptr) {
-        *error = "screencast target change confirmation is unavailable";
-      }
-      return false;
-    }
-    if (m_overlays->confirmation()->visible()) {
-      if (m_overlays->confirmation()->kind() != QuitConfirm::Kind::ScreenCastDynamic) {
-        if (error != nullptr) {
-          *error = "another confirmation is active";
-        }
-        return false;
-      }
-      m_pendingScreenCastCommand = std::move(requested);
-      confirmScreenCastDynamic();
-      return true;
-    }
-
-    m_pendingScreenCastCommand = std::move(requested);
-    m_overlays->confirmation()->show(QuitConfirm::Kind::ScreenCastDynamic);
-    return true;
-  }
-
-  bool Server::setScreenCastOutput(const Output& output, std::string* error) {
-    return requestScreenCastCommand(ScreenCastCommandKind::SetOutput, output.wlr()->name, error);
-  }
-
-  bool Server::setScreenCastWindow(const View& view, std::string* error) {
-    const char* identifier = view.extForeignIdentifier();
-    if (identifier == nullptr) {
-      if (error != nullptr) {
-        *error = "window has no capture identifier";
-      }
-      return false;
-    }
-    return requestScreenCastCommand(ScreenCastCommandKind::SetWindow, identifier, error);
-  }
-
-  bool Server::followScreenCastWindow(std::string* error) {
-    return requestScreenCastCommand(ScreenCastCommandKind::FollowWindow, {}, error);
-  }
-
-  bool Server::followScreenCastOutput(std::string* error) {
-    return requestScreenCastCommand(ScreenCastCommandKind::FollowOutput, {}, error);
-  }
-
-  void Server::confirmScreenCastDynamic() {
-    if (!m_screenCastActive || !m_pendingScreenCastCommand) {
-      dismissConfirmation();
-      return;
-    }
-    ScreenCastCommand requested = std::move(*m_pendingScreenCastCommand);
-    m_pendingScreenCastCommand.reset();
-    m_screenCastDynamicConfirmed = true;
-    if (m_overlays->confirmation() != nullptr) {
-      m_overlays->confirmation()->hide();
-    }
-    m_screenCastCommand.kind = requested.kind;
-    m_screenCastCommand.value = std::move(requested.value);
-    ++m_screenCastCommand.serial;
-    if (m_ipc != nullptr) {
-      m_ipc->notifyScreenCastChanged();
-    }
-  }
-
-  void Server::dismissConfirmation() {
-    if (m_pendingGlobalShortcutsId != 0 && m_globalShortcuts != nullptr) {
-      const auto id = std::exchange(m_pendingGlobalShortcutsId, 0);
-      m_globalShortcuts->authorizeSession(id, GlobalShortcutsBridge::Authorization::Cancelled);
-    }
-    if (m_pendingCaptureId != 0 && m_inputCapture != nullptr) {
-      const auto id = std::exchange(m_pendingCaptureId, 0);
-      m_inputCapture->authorizeSession(id, false);
-    }
-    if (m_pendingInputId != 0) {
-      const auto id = std::exchange(m_pendingInputId, 0);
-      m_deniedInputNames.insert(m_pendingInputName);
-      kLog.info("input permission denied id={} app='{}'", id, m_pendingInputName);
-      m_pendingInputName.clear();
-      if (m_eisInput != nullptr) {
-        m_eisInput->authorizeClient(id, false);
-      }
-    }
-    if (m_overlays->confirmation() != nullptr
-        && m_overlays->confirmation()->visible()
-        && m_overlays->confirmation()->kind() == QuitConfirm::Kind::ScreenCastDynamic) {
-      m_pendingScreenCastCommand.reset();
-    }
-    if (m_overlays->confirmation() != nullptr) {
-      m_overlays->confirmation()->hide();
-    }
-  }
-
-  void Server::requestInputEmulation(uint64_t id, std::string_view name) {
-    const std::string application(name);
-    if (m_allowedInputNames.contains(application) && !sessionLocked()) {
-      m_eisInput->authorizeClient(id, true);
-      return;
-    }
-    if (application.empty()
-        || application.size() > 256
-        || sessionLocked()
-        || m_deniedInputNames.contains(application)
-        || m_overlays->confirmation() == nullptr
-        || m_overlays->confirmation()->visible()) {
-      m_eisInput->authorizeClient(id, false);
-      return;
-    }
-    m_pendingInputId = id;
-    m_pendingInputName = application;
-    std::string displayName;
-    for (const unsigned char character : application) {
-      displayName += character >= 32 && character < 127 ? static_cast<char>(character) : '?';
-    }
-    kLog.info("input permission requested id={} app='{}'", id, displayName);
-    m_overlays->confirmation()->showInputEmulation(displayName);
-  }
-
-  void Server::confirmInputEmulation() {
-    if (m_pendingInputId == 0 || m_eisInput == nullptr || sessionLocked()) {
-      dismissConfirmation();
-      return;
-    }
-    const auto id = std::exchange(m_pendingInputId, 0);
-    m_allowedInputNames.insert(m_pendingInputName);
-    kLog.info("input permission granted id={} app='{}'", id, m_pendingInputName);
-    m_pendingInputName.clear();
-    m_overlays->confirmation()->hide();
-    m_eisInput->authorizeClient(id, true);
-  }
-
-  void Server::cancelInputEmulation(uint64_t id) {
-    if (id != m_pendingInputId) {
-      return;
-    }
-    m_pendingInputId = 0;
-    m_pendingInputName.clear();
-    if (m_overlays->confirmation() != nullptr
-        && m_overlays->confirmation()->kind() == QuitConfirm::Kind::InputEmulation) {
-      m_overlays->confirmation()->hide();
-    }
-  }
-
-  void Server::requestInputCapture(uint64_t id, std::string_view name, uint32_t persistMode) {
-    if (m_stopping
-        || m_sessionLock != nullptr
-        || sessionLocked()
-        || (m_session != nullptr && !m_session->active)
-        || name.size() > 256
-        || m_overlays->confirmation() == nullptr
-        || m_overlays->confirmation()->visible()
-        || (m_inputCapture != nullptr && m_inputCapture->active())) {
-      m_inputCapture->authorizeSession(id, false);
-      return;
-    }
-    m_pendingCaptureId = id;
-    std::string label;
-    for (const unsigned char character : name) {
-      label += character >= 32 && character < 127 ? static_cast<char>(character) : '?';
-    }
-    m_overlays->confirmation()->showInputCapture(label.empty() ? "Unknown application" : label, persistMode);
-    if (!m_overlays->confirmation()->visible()) {
-      dismissConfirmation();
-    }
-  }
-
-  void Server::confirmInputCapture(bool remember) {
-    if (m_pendingCaptureId == 0
-        || m_inputCapture == nullptr
-        || m_sessionLock != nullptr
-        || sessionLocked()
-        || (m_session != nullptr && !m_session->active)
-        || (remember
-            && (m_overlays->confirmation() == nullptr || !m_overlays->confirmation()->canRememberInputCapture()))) {
-      dismissConfirmation();
-      return;
-    }
-    const auto id = std::exchange(m_pendingCaptureId, 0);
-    m_overlays->confirmation()->hide();
-    m_inputCapture->authorizeSession(id, true, remember);
-  }
-
-  void Server::cancelInputCapture(uint64_t id) {
-    if (m_pendingCaptureId != id) {
-      return;
-    }
-    m_pendingCaptureId = 0;
-    if (m_overlays->confirmation() != nullptr
-        && m_overlays->confirmation()->kind() == QuitConfirm::Kind::InputCapture) {
-      m_overlays->confirmation()->hide();
-    }
-  }
-
-  void Server::requestGlobalShortcuts(uint64_t id, std::string_view application, const GlobalShortcutBind& bind) {
-    if (m_stopping
-        || m_sessionLock != nullptr
-        || sessionLocked()
-        || (m_session != nullptr && !m_session->active)
-        || m_overlays->confirmation() == nullptr
-        || m_overlays->confirmation()->visible()
-        || m_pendingGlobalShortcutsId != 0
-        || (m_inputCapture != nullptr && m_inputCapture->active())) {
-      m_globalShortcuts->authorizeSession(id, GlobalShortcutsBridge::Authorization::Failed);
-      return;
-    }
-    m_pendingGlobalShortcutsId = id;
-    m_overlays->confirmation()->showGlobalShortcuts(application, bind.shortcuts);
-    if (!m_overlays->confirmation()->visible()) {
-      failGlobalShortcuts();
-    }
-  }
-
-  void Server::confirmGlobalShortcuts() {
-    if (m_pendingGlobalShortcutsId == 0) {
-      return;
-    }
-    if (m_stopping
-        || m_sessionLock != nullptr
-        || sessionLocked()
-        || (m_session != nullptr && !m_session->active)
-        || (m_inputCapture != nullptr && m_inputCapture->active())
-        || m_overlays->confirmation() == nullptr
-        || !m_overlays->confirmation()->visible()
-        || m_overlays->confirmation()->kind() != QuitConfirm::Kind::GlobalShortcuts) {
-      failGlobalShortcuts();
-      return;
-    }
-    if (m_overlays->confirmation()->refreshShortcutApproval()) {
-      return;
-    }
-    if (!m_overlays->confirmation()->shortcutPageFinal()) {
-      m_overlays->confirmation()->advanceShortcutPage();
-      return;
-    }
-    const auto id = std::exchange(m_pendingGlobalShortcutsId, 0);
-    m_overlays->confirmation()->hide();
-    m_globalShortcuts->authorizeSession(id, GlobalShortcutsBridge::Authorization::Approved);
-  }
-
-  void Server::failGlobalShortcuts() {
-    if (m_pendingGlobalShortcutsId == 0) {
-      return;
-    }
-    const auto id = std::exchange(m_pendingGlobalShortcutsId, 0);
-    if (m_overlays->confirmation() != nullptr
-        && m_overlays->confirmation()->kind() == QuitConfirm::Kind::GlobalShortcuts) {
-      m_overlays->confirmation()->hide();
-    }
-    if (m_globalShortcuts != nullptr) {
-      m_globalShortcuts->authorizeSession(id, GlobalShortcutsBridge::Authorization::Failed);
-    }
-  }
-
-  void Server::cancelGlobalShortcuts(uint64_t id) {
-    if (id != m_pendingGlobalShortcutsId) {
-      return;
-    }
-    m_pendingGlobalShortcutsId = 0;
-    if (m_overlays->confirmation() != nullptr
-        && m_overlays->confirmation()->kind() == QuitConfirm::Kind::GlobalShortcuts) {
-      m_overlays->confirmation()->hide();
-    }
-  }
-
   void Server::inputCaptureStateChanged(bool active) {
     if (m_stopping) {
       return;
     }
     if (active && m_globalShortcuts != nullptr) {
-      failGlobalShortcuts();
+      m_permissions->failGlobalShortcuts();
       m_globalShortcuts->suspend();
     }
     const uint32_t capabilities = active ? m_inputCapture->capabilities() : m_inputCaptureCapabilities;
@@ -644,15 +328,15 @@ namespace umbriel {
     self = wl_container_of(listener, self, m_sessionActive);
     self->updateDrmLeaseState();
     if (!self->m_session->active) {
-      self->failGlobalShortcuts();
+      self->m_permissions->failGlobalShortcuts();
       if (self->m_globalShortcuts != nullptr) {
         self->m_globalShortcuts->suspend();
       }
       if (self->m_inputCapture != nullptr) {
         self->m_inputCapture->suspend();
       }
-      if (self->m_pendingCaptureId != 0) {
-        self->dismissConfirmation();
+      if (self->m_permissions->captureApprovalPending()) {
+        self->m_permissions->dismissConfirmation();
       }
     }
   }
@@ -662,20 +346,6 @@ namespace umbriel {
       m_drmLeaseManager->setActive(
           !m_stopping && !m_sessionLocked && m_sessionLock == nullptr && (m_session == nullptr || m_session->active)
       );
-    }
-  }
-
-  void Server::stopFollowingScreenCast() {
-    if (m_overlays->confirmation() != nullptr
-        && m_overlays->confirmation()->visible()
-        && m_overlays->confirmation()->kind() == QuitConfirm::Kind::ScreenCastDynamic) {
-      dismissConfirmation();
-    }
-    m_screenCastCommand.kind = ScreenCastCommandKind::FollowStop;
-    m_screenCastCommand.value.clear();
-    ++m_screenCastCommand.serial;
-    if (m_ipc != nullptr) {
-      m_ipc->notifyScreenCastChanged();
     }
   }
 
@@ -876,6 +546,7 @@ namespace umbriel {
     m_shellLayerTrees[ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY] = wlr_scene_tree_create(&m_scene->tree);
     m_imPopupTree = wlr_scene_tree_create(&m_scene->tree);
     m_overlays = std::make_unique<Overlays>(*this, &m_scene->tree);
+    m_permissions = std::make_unique<Permissions>(*this);
     m_lockTree = wlr_scene_tree_create(&m_scene->tree);
     m_lockBlank = wlr_scene_rect_create(m_lockTree, 0, 0, config().colors.backdrop.data());
     wlr_scene_rect_set_corner_radius(m_lockBlank, 0);
@@ -1239,6 +910,8 @@ namespace umbriel {
     m_syncobjAcquireBarrier.reset();
     m_syncobjUnmapRelease.reset();
     m_syncobjSupersededRelease.reset();
+    // Ipc and portal teardown above can still report screen cast and approval changes.
+    m_permissions.reset();
     // Chrome components destroy scene nodes in their destructors, so they must go before the scene tree does; otherwise
     // the destructor body frees the nodes and the member destructors touch already-freed memory.
     m_overlays.reset();
@@ -1435,15 +1108,15 @@ namespace umbriel {
 
     m_inputCapture = std::make_unique<InputCapture>(*this);
     m_inputCapture->setAuthorize([this](uint64_t id, std::string_view name, uint32_t persistMode) {
-      requestInputCapture(id, name, persistMode);
+      m_permissions->requestInputCapture(id, name, persistMode);
     });
-    m_inputCapture->setAuthorizationCancelled([this](uint64_t id) { cancelInputCapture(id); });
+    m_inputCapture->setAuthorizationCancelled([this](uint64_t id) { m_permissions->cancelInputCapture(id); });
     m_inputCapture->setActiveChanged([this](bool active) { inputCaptureStateChanged(active); });
     m_globalShortcuts = std::make_unique<GlobalShortcuts>(*this);
     m_globalShortcuts->setAuthorize([this](auto id, auto application, const auto& bind) {
-      requestGlobalShortcuts(id, application, bind);
+      m_permissions->requestGlobalShortcuts(id, application, bind);
     });
-    m_globalShortcuts->setAuthorizationCancelled([this](auto id) { cancelGlobalShortcuts(id); });
+    m_globalShortcuts->setAuthorizationCancelled([this](auto id) { m_permissions->cancelGlobalShortcuts(id); });
     for (const auto& keyboard : m_keyboards) {
       for (size_t index = 0; index < keyboard->wlr()->num_keycodes; ++index) {
         m_globalShortcuts->observeKey(keyboard.get(), keyboard->wlr()->keycodes[index], 0, true);
@@ -1465,8 +1138,10 @@ namespace umbriel {
       m_eisInput->setAuthenticate([this](pid_t peer) {
         return m_xwayland != nullptr && m_xwayland->authenticateInputPeer(peer);
       });
-      m_eisInput->setAuthorize([this](uint64_t id, std::string_view name) { requestInputEmulation(id, name); });
-      m_eisInput->setAuthorizationCancelled([this](uint64_t id) { cancelInputEmulation(id); });
+      m_eisInput->setAuthorize([this](uint64_t id, std::string_view name) {
+        m_permissions->requestInputEmulation(id, name);
+      });
+      m_eisInput->setAuthorizationCancelled([this](uint64_t id) { m_permissions->cancelInputEmulation(id); });
       m_xwayland = std::make_unique<Xwayland>(*this);
       if (m_xwayland->available() && m_xwayland->setInputSocket(m_eisInput->socketFd())) {
         setenv("DISPLAY", m_xwayland->displayName(), 1);
@@ -1570,7 +1245,7 @@ namespace umbriel {
 
   void Server::stop() {
     m_stopping = true;
-    failGlobalShortcuts();
+    m_permissions->failGlobalShortcuts();
     if (m_globalShortcuts != nullptr) {
       m_globalShortcuts->suspend();
       wl_display_flush_clients(m_display);

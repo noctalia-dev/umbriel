@@ -711,7 +711,7 @@ namespace umbriel {
     }
 
     bool actionScreenCastClear(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      server.clearScreenCastTarget();
+      server.permissions().clearScreenCastTarget();
       return true;
     }
 
@@ -727,7 +727,7 @@ namespace umbriel {
       if (view->extForeignIdentifier() == nullptr) {
         return reject(error, "window has no capture identifier");
       }
-      return server.setScreenCastWindow(*view, error);
+      return server.permissions().setScreenCastWindow(*view, error);
     }
 
     bool actionScreenCastSetOutput(Server& server, const Keybind& bind, std::string* error) {
@@ -739,19 +739,19 @@ namespace umbriel {
             error, arg != nullptr && !arg->output.empty() ? "unknown output: " + arg->output : "no focused output"
         );
       }
-      return server.setScreenCastOutput(*output, error);
+      return server.permissions().setScreenCastOutput(*output, error);
     }
 
     bool actionScreenCastFollowWindow(Server& server, const Keybind& /*bind*/, std::string* error) {
-      return server.followScreenCastWindow(error);
+      return server.permissions().followScreenCastWindow(error);
     }
 
     bool actionScreenCastFollowOutput(Server& server, const Keybind& /*bind*/, std::string* error) {
-      return server.followScreenCastOutput(error);
+      return server.permissions().followScreenCastOutput(error);
     }
 
     bool actionScreenCastFollowStop(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      server.stopFollowingScreenCast();
+      server.permissions().stopFollowingScreenCast();
       return true;
     }
 

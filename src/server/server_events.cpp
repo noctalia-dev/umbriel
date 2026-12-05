@@ -2051,15 +2051,15 @@ namespace umbriel {
   }
 
   void Server::beginSessionLock(wlr_session_lock_v1* lock) {
-    failGlobalShortcuts();
+    m_permissions->failGlobalShortcuts();
     if (m_globalShortcuts != nullptr) {
       m_globalShortcuts->suspend();
     }
     if (m_inputCapture != nullptr) {
       m_inputCapture->suspend();
     }
-    if (m_pendingCaptureId != 0) {
-      dismissConfirmation();
+    if (m_permissions->captureApprovalPending()) {
+      m_permissions->dismissConfirmation();
     }
     if (m_sessionLock != nullptr) {
       kLog.info("denying session lock; one is already active");
@@ -2087,7 +2087,7 @@ namespace umbriel {
         }
       }
 
-      dismissConfirmation();
+      m_permissions->dismissConfirmation();
       if (m_inputCapture != nullptr) {
         m_inputCapture->suspend();
       }

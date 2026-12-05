@@ -94,7 +94,7 @@ namespace umbriel {
     }
     render();
     if (!visible()) {
-      m_server.failGlobalShortcuts();
+      m_server.permissions().failGlobalShortcuts();
     }
     return true;
   }
@@ -110,7 +110,7 @@ namespace umbriel {
     ++m_shortcutPage;
     render();
     if (!visible()) {
-      m_server.failGlobalShortcuts();
+      m_server.permissions().failGlobalShortcuts();
     }
   }
 
@@ -130,7 +130,7 @@ namespace umbriel {
     if (m_tree != nullptr) {
       render();
       if (m_kind == Kind::GlobalShortcuts && !visible()) {
-        m_server.failGlobalShortcuts();
+        m_server.permissions().failGlobalShortcuts();
       }
     }
   }

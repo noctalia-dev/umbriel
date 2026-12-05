@@ -12,7 +12,6 @@
 #include "input/shortcut_keysym.h"
 #include "input/text_input.h"
 #include "overview/overview.h"
-#include "scene/quit_confirm.h"
 #include "server/overlays.h"
 #include "server/server.h"
 #include "wlr.h"
@@ -24,26 +23,6 @@ namespace umbriel {
 
   namespace {
     constexpr Logger kLog("keyboard");
-
-    void confirmDialog(Server& server, QuitConfirm::Kind kind, bool rememberCapture = false) {
-      switch (kind) {
-      case QuitConfirm::Kind::SessionQuit:
-        server.requestSessionExit();
-        return;
-      case QuitConfirm::Kind::ScreenCastDynamic:
-        server.confirmScreenCastDynamic();
-        return;
-      case QuitConfirm::Kind::InputEmulation:
-        server.confirmInputEmulation();
-        return;
-      case QuitConfirm::Kind::InputCapture:
-        server.confirmInputCapture(rememberCapture);
-        return;
-      case QuitConfirm::Kind::GlobalShortcuts:
-        server.confirmGlobalShortcuts();
-        return;
-      }
-    }
   } // namespace
 
   Keyboard::Keyboard(Server& server, wlr_input_device* device)
@@ -315,53 +294,6 @@ namespace umbriel {
     notifyLayoutIfChanged();
   }
 
-  bool Keyboard::handleConfirmationPress(
-      std::span<const uint32_t> keysyms, uint32_t rawKeysym, uint32_t modifiers, bool modifierOnly, bool freshPress
-  ) {
-    QuitConfirm* confirm = m_server->overlays().confirmation();
-    if (confirm == nullptr || !confirm->visible() || modifierOnly) {
-      return false;
-    }
-
-    bool enterPressed = false;
-    bool rememberCapture = false;
-    for (const uint32_t keysym : keysyms) {
-      enterPressed = enterPressed || keysym == XKB_KEY_Return || keysym == XKB_KEY_KP_Enter;
-      if (!m_virtual && confirm->canRememberInputCapture() && (keysym == XKB_KEY_r || keysym == XKB_KEY_R)) {
-        rememberCapture = true;
-      }
-    }
-    if (rememberCapture) {
-      confirmDialog(*m_server, confirm->kind(), true);
-      return true;
-    }
-    if (confirm->kind() == QuitConfirm::Kind::GlobalShortcuts) {
-      if (!m_virtual && freshPress) {
-        if (enterPressed) {
-          m_server->confirmGlobalShortcuts();
-        } else {
-          m_server->dismissConfirmation();
-        }
-      }
-      return true;
-    }
-
-    // Match without dispatching, preserving the screencast command whose warning is visible.
-    for (const uint32_t keysym : keysyms) {
-      const Keybind* matched = m_server->matchKeybind(keysym, rawKeysym, modifiers);
-      if (matched != nullptr && m_server->confirmsVisibleDialog(matched->action)) {
-        confirmDialog(*m_server, confirm->kind());
-        return true;
-      }
-    }
-    if (enterPressed) {
-      confirmDialog(*m_server, confirm->kind());
-      return true;
-    }
-    m_server->dismissConfirmation();
-    return true;
-  }
-
   void Keyboard::handleKey(void* data) {
     auto* event = static_cast<wlr_keyboard_key_event*>(data);
     const bool freshPress =
@@ -378,11 +310,8 @@ namespace umbriel {
         return;
       }
     }
-    if (!freshPress && event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-      const auto* confirm = m_server->overlays().confirmation();
-      if (confirm != nullptr && confirm->visible() && confirm->kind() == QuitConfirm::Kind::GlobalShortcuts) {
-        return;
-      }
+    if (!freshPress && event->state == WL_KEYBOARD_KEY_STATE_PRESSED && m_server->permissions().swallowsKeyRepeat()) {
+      return;
     }
     if (InputCapture* capture = m_server->inputCapture();
         capture != nullptr && (capture->capabilities() & 1U) != 0 && m_virtual) {
@@ -415,11 +344,7 @@ namespace umbriel {
     // against the combined seat-wide state so those chords behave like keys on one device. A virtual keyboard sends
     // its own modifiers, so it uses only those.
     uint32_t modifiers = m_virtual ? wlr_keyboard_get_modifiers(m_keyboard) : m_server->keyboardModifiers(true);
-    if (QuitConfirm* confirm = m_server->overlays().confirmation(); confirm != nullptr
-        && confirm->visible()
-        && m_virtual
-        && (confirm->kind() == QuitConfirm::Kind::InputCapture
-            || confirm->kind() == QuitConfirm::Kind::GlobalShortcuts)) {
+    if (m_virtual && m_server->permissions().blocksVirtualKeyboard()) {
       if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
         m_consumedKeycodes.insert(event->keycode);
       } else {
@@ -481,9 +406,9 @@ namespace umbriel {
       // Modal confirmation consumes non-modifier presses before binds or clients.
       // Enter or a matching press action confirms; release bindings never confirm.
       // Input capture can also offer R to remember approval. Modifier-only presses keep held chords intact.
-      const bool confirmationConsumed = handleConfirmationPress(
+      const bool confirmationConsumed = m_server->permissions().handleKeyPress(
           std::span<const uint32_t>(syms, nsyms > 0 ? static_cast<size_t>(nsyms) : 0), rawSym, modifiers, modifierOnly,
-          freshPress
+          freshPress, m_virtual
       );
       handled = handled || confirmationConsumed;
       std::optional<Keybind> matched;
