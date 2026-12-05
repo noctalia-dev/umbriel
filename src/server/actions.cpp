@@ -13,6 +13,8 @@
 #include "scene/cheatsheet.h"
 #include "scene/quit_confirm.h"
 #include "server/focus.h"
+#include "server/keyboards.h"
+#include "server/overlays.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -545,7 +547,7 @@ namespace umbriel {
     bool actionSessionQuit(Server& server, const Keybind& bind, std::string* /*error*/) {
       const auto* arg = payloadIf<QuitArg>(bind);
       const bool skip = arg != nullptr && arg->skipConfirmation;
-      QuitConfirm* confirm = server.quitConfirm();
+      QuitConfirm* confirm = server.overlays().confirmation();
       // While locked the dialog would be hidden behind the lock surface, so quit
       // directly; the lock client's own UI is the confirmation there.
       if (!skip && !server.sessionLocked() && confirm != nullptr && !confirm->visible()) {
@@ -683,7 +685,7 @@ namespace umbriel {
     }
 
     bool actionKeyboardLayoutNext(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      return server.cycleKeyboardLayout();
+      return server.keyboards().cycleLayout();
     }
 
     bool actionShortcutsInhibitToggle(Server& server, const Keybind& /*bind*/, std::string* error) {
@@ -710,7 +712,7 @@ namespace umbriel {
     }
 
     bool actionScreenCastClear(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      server.clearScreenCastTarget();
+      server.permissions().clearScreenCastTarget();
       return true;
     }
 
@@ -726,7 +728,7 @@ namespace umbriel {
       if (view->extForeignIdentifier() == nullptr) {
         return reject(error, "window has no capture identifier");
       }
-      return server.setScreenCastWindow(*view, error);
+      return server.permissions().setScreenCastWindow(*view, error);
     }
 
     bool actionScreenCastSetOutput(Server& server, const Keybind& bind, std::string* error) {
@@ -738,19 +740,19 @@ namespace umbriel {
             error, arg != nullptr && !arg->output.empty() ? "unknown output: " + arg->output : "no focused output"
         );
       }
-      return server.setScreenCastOutput(*output, error);
+      return server.permissions().setScreenCastOutput(*output, error);
     }
 
     bool actionScreenCastFollowWindow(Server& server, const Keybind& /*bind*/, std::string* error) {
-      return server.followScreenCastWindow(error);
+      return server.permissions().followScreenCastWindow(error);
     }
 
     bool actionScreenCastFollowOutput(Server& server, const Keybind& /*bind*/, std::string* error) {
-      return server.followScreenCastOutput(error);
+      return server.permissions().followScreenCastOutput(error);
     }
 
     bool actionScreenCastFollowStop(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      server.stopFollowingScreenCast();
+      server.permissions().stopFollowingScreenCast();
       return true;
     }
 
@@ -1918,20 +1920,9 @@ namespace umbriel {
                                : reject(error, std::move(message));
     }
 
-    bool swapActiveWorkspaceWindows(Server& server, Output* sourceOutput, Output* targetOutput, std::string* error) {
-      if (sourceOutput == nullptr || targetOutput == nullptr || sourceOutput == targetOutput) {
-        return reject(error, "invalid outputs for swap");
-      }
-      WorkspaceGroup* sourceGroup = sourceOutput->workspaceGroup();
-      WorkspaceGroup* targetGroup = targetOutput->workspaceGroup();
-      if (sourceGroup == nullptr || targetGroup == nullptr) {
-        return reject(error, "output has no workspace group");
-      }
-      Workspace* sourceWs = sourceGroup->active();
-      Workspace* targetWs = targetGroup->active();
-      if (sourceWs == nullptr || targetWs == nullptr) {
-        return reject(error, "output has no active workspace");
-      }
+    // Exchanges every window of two workspaces, replaying each layout's own snapshot so split trees, ratios and
+    // scroll offsets arrive unchanged. The seat stays on the source workspace's output unless follow-warp is on.
+    bool swapWorkspaceWindows(Server& server, Workspace* sourceWs, Workspace* targetWs) {
       if (!sourceWs->hasViews() && !targetWs->hasViews()) {
         return true;
       }
@@ -2058,6 +2049,61 @@ namespace umbriel {
       return true;
     }
 
+    bool swapActiveWorkspaceWindows(Server& server, Output* sourceOutput, Output* targetOutput, std::string* error) {
+      if (sourceOutput == nullptr || targetOutput == nullptr || sourceOutput == targetOutput) {
+        return reject(error, "invalid outputs for swap");
+      }
+      WorkspaceGroup* sourceGroup = sourceOutput->workspaceGroup();
+      WorkspaceGroup* targetGroup = targetOutput->workspaceGroup();
+      if (sourceGroup == nullptr || targetGroup == nullptr) {
+        return reject(error, "output has no workspace group");
+      }
+      Workspace* sourceWs = sourceGroup->active();
+      Workspace* targetWs = targetGroup->active();
+      if (sourceWs == nullptr || targetWs == nullptr) {
+        return reject(error, "output has no active workspace");
+      }
+      return swapWorkspaceWindows(server, sourceWs, targetWs);
+    }
+
+    // Swaps the active workspace's windows with any selected workspace, on this or another output, then follows them:
+    // the selected workspace becomes active and keeps the arrangement the windows had. Workspace names and indices stay
+    // where they are, so this is how a fixed-name layout "renumbers" a workspace.
+    bool actionWorkspaceSwap(Server& server, const Keybind& bind, std::string* error) {
+      const auto* selector = payloadIf<WorkspaceArg>(bind);
+      if (selector == nullptr) {
+        return reject(error, "action carries no workspace selector");
+      }
+      const std::expected<Workspace*, std::string> target = resolveWorkspaceSelector(server, *selector);
+      if (!target.has_value()) {
+        return reject(error, target.error());
+      }
+      Workspace* source = activeWorkspace(server);
+      if (source == nullptr) {
+        return reject(error, "no active workspace");
+      }
+      Workspace* destination = *target;
+      if (destination == source) {
+        return true;
+      }
+      if (!swapWorkspaceWindows(server, source, destination)) {
+        return false;
+      }
+
+      WorkspaceGroup* group = destination->group();
+      group->select(destination);
+      if (View* focused = destination->focusedView(); focused != nullptr && focused->mapped()) {
+        server.focusView(focused, FocusReason::Gesture);
+        finishWorkspaceTransfer(server, *focused);
+      } else if (
+          Output* output = group->output();
+          output != nullptr && output != server.outputFromWlr(server.preferredOutput())
+      ) {
+        warpToOutputCenter(server, *output);
+      }
+      return true;
+    }
+
     template <wlr_direction D>
     bool actionWorkspaceSwapActiveOutput(Server& server, const Keybind& /*bind*/, std::string* error) {
       std::string message;
@@ -2100,21 +2146,21 @@ namespace umbriel {
     }
 
     bool actionCheatsheetToggle(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (Cheatsheet* sheet = server.cheatsheet()) {
+      if (Cheatsheet* sheet = server.overlays().cheatsheet()) {
         sheet->toggle();
       }
       return true;
     }
 
     bool actionCheatsheetOpen(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (Cheatsheet* sheet = server.cheatsheet()) {
+      if (Cheatsheet* sheet = server.overlays().cheatsheet()) {
         sheet->show();
       }
       return true;
     }
 
     bool actionCheatsheetClose(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (Cheatsheet* sheet = server.cheatsheet()) {
+      if (Cheatsheet* sheet = server.overlays().cheatsheet()) {
         sheet->hide();
       }
       return true;
@@ -2405,6 +2451,7 @@ namespace umbriel {
         &actionWorkspaceSwapActiveOutput<WLR_DIRECTION_DOWN>,
         &actionWorkspaceSwapActiveOutputCycle<1>,
         &actionWorkspaceSwapActiveOutputCycle<-1>,
+        &actionWorkspaceSwap,
         &actionModifyWidth,
         &actionWindowCenter,
         &actionWindowMoveTo,

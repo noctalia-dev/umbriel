@@ -84,7 +84,7 @@ files = []
 radius = 3
 
 # Applications using ext_background_effect_v1 ask for blur on their own surface.
-# Set to false to stop offering blur to them and ignore their requests.
+# Set to false to ignore their requests by default; window rules can override it.
 # client_requests = true
 
 # Optional title bar with modifier-free dragging and floating frame resizing.
@@ -183,6 +183,13 @@ numlock_toggle = true
 # enabled = true
 # map_to_output = "eDP-1"
 
+# Touchpad swipes per finger count and direction: "workspaces", "overview",
+# "overview_spread", or "none". https://docs.noctalia.dev/umbriel/input/#touchpad-gestures
+#
+# [input.touchpad.gestures.four_finger]
+# up = "overview"
+# down = "overview_spread"
+
 # ==============================================================================
 # Global shortcut overrides use exact application and shortcut IDs.
 # An empty value disables a shortcut; new IDs still require physical approval.
@@ -266,6 +273,8 @@ numlock_toggle = true
 # "Mod+Ctrl+Page_Down" = "workspace-move-to-output-next"
 # "Mod+Ctrl+Page_Up" = "workspace-move-to-output-previous"
 # "Mod+Ctrl+W" = "workspace-move-to-output current WEB --output DP-1"
+# Swap the active workspace's windows with workspace 3, keeping their layout. Names stay in place.
+# "Mod+Ctrl+3" = "workspace-swap 3"
 "Mod+1" = "workspace-switch 1"
 "Mod+2" = "workspace-switch 2"
 "Mod+3" = "workspace-switch 3"
@@ -354,6 +363,11 @@ default_extent_fraction = 0.5
 # moves anything behind them.
 [[window_rule]]
 blur = true
+
+# Ignore client blur requests for one application and its popups.
+# [[window_rule]]
+# match.app_id = "^org[.]gnome[.]Nautilus$"
+# blur_client_requests = false
 
 [[window_rule]]
 match.app_id = "^dev.noctalia.Noctalia$"
@@ -522,8 +536,19 @@ action = "overview-open"
 # [animation.dialogs]
 # dim = 0.3
 
+# Darken unfocused windows. For translucent unfocused windows, use a window rule
+# with match.is_focused = false and opacity instead.
+# [animation.dim_unfocused]
+# dim = 0.2
+
 # Darken the output below a launcher while it is visible:
 # [[layer_rule]]
 # match.namespace = "^vicinae$"
 # dim_behind = 0.5
 # Window rules accept dim_behind too: https://docs.noctalia.dev/umbriel/window-rules-appearance/#dim-behind
+
+# Keep notifications visible locally but absent from screenshots and recordings.
+# https://docs.noctalia.dev/umbriel/layer-rules/#hide-a-layer-from-screenshots
+# [[layer_rule]]
+# match.namespace = "^noctalia-notification$"
+# block_capture = true

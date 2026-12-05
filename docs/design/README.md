@@ -4,6 +4,7 @@ The main documentation explains how to configure and use Umbriel. The notes in t
 
 Start with the user guide when a detail affects configuration or normal use. Use a design note when the detail explains state transitions, subsystem boundaries, or regression-sensitive behavior.
 
+- [Architecture and ownership](architecture.md)
 - [Configuration reload](configuration-reload.md)
 - [Effects](effects.md)
 - [Client-requested background blur](background-effect.md)

@@ -4,6 +4,7 @@ unit_tests = [
   ['overview-navigation', ['unit/overview_navigation.cpp'], []],
   ['overview-spread-geometry', ['unit/overview_spread_geometry.cpp'], []],
   ['gesture-physics', ['unit/gesture_physics.cpp'], []],
+  ['swipe-binding', ['unit/swipe_binding.cpp'], []],
   ['overview-preview-geometry', ['unit/overview_preview_geometry.cpp'], [umbriel_core_dep]],
   ['presented-crop', ['unit/presented_crop.cpp'], []],
   ['scene-node', ['unit/scene_node.cpp'], []],
@@ -14,6 +15,7 @@ unit_tests = [
   ['animation', ['unit/animation.cpp'], [umbriel_core_dep]],
   ['application-scope', ['unit/application_scope.cpp'], [umbriel_core_dep], [], ['-Wl,--wrap=umbrielCloseRange']],
   ['session-ready', ['unit/session_ready.cpp'], [umbriel_core_dep]],
+  ['toplevel-icon', ['unit/toplevel_icon.cpp'], [umbriel_core_dep, wayland_server_dep]],
   ['shader-source', ['unit/shader_source.cpp'], []],
   ['effects', ['unit/effects.cpp'], []],
   ['effect-selection', ['unit/effect_selection.cpp'], []],
@@ -279,6 +281,22 @@ foreign_toplevel_client = executable(
     foreign_toplevel_client_c,
   ],
   dependencies: [wayland_client_dep],
+)
+
+toplevel_icon_client = executable(
+  'toplevel-icon-client',
+  [
+    'harness/clients/toplevel_icon_client.cpp',
+    xdg_shell_client_h,
+    xdg_shell_client_c,
+    xdg_toplevel_icon_client_h,
+    xdg_toplevel_icon_client_c,
+    ext_foreign_toplevel_list_client_h,
+    ext_foreign_toplevel_list_protocol_c,
+    toplevel_icon_client_h,
+    toplevel_icon_protocol_c,
+  ],
+  dependencies: [wayland_client_dep, libdrm_dep],
 )
 
 # Harness helper that unmaps its toplevel on a close request without destroying
@@ -601,6 +619,7 @@ harness_client_targets = [
   data_control_client,
   workspace_client,
   foreign_toplevel_client,
+  toplevel_icon_client,
   unmap_client,
   popup_client,
   subsurface_client,

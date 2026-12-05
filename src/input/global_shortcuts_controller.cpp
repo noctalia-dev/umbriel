@@ -6,7 +6,7 @@
 #include "input/global_shortcuts_input.h"
 #include "input/global_shortcuts_store.h"
 #include "input/input_capture.h"
-#include "scene/quit_confirm.h"
+#include "server/overlays.h"
 #include "server/server.h"
 #include "wlr.h"
 
@@ -42,7 +42,7 @@ namespace umbriel {
           && server.sessionLock() == nullptr
           && (server.session() == nullptr || server.session()->active)
           && (server.inputCapture() == nullptr || !server.inputCapture()->active())
-          && (server.quitConfirm() == nullptr || !server.quitConfirm()->visible())
+          && !server.overlays().confirmationVisible()
           && !server.inSubmap()
           && !server.keyboardShortcutsInhibited();
     }

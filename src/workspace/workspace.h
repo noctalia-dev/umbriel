@@ -179,6 +179,35 @@ namespace umbriel {
         NamedScrollingColumnChange change
     );
     void layoutDetach(View* view, bool animate = false);
+    // What a tile leaves behind when its view starts floating: where the layout drew it, and the column extent to
+    // restore if the view tiles again. `slot` is empty when the view was not in the layout.
+    struct ReleasedTile {
+      std::optional<wlr_box> slot;
+      std::optional<double> extent;
+      bool remaximize = false;
+    };
+    // Takes `view` out of the layout so it can float, settling any pending arrange first so the slot does not depend
+    // on frame timing. A full-width column gives up that state with it.
+    ReleasedTile releaseTile(View& view);
+    // Gives the scrolling column `view` just created back the extent it had before it floated; joining a named column
+    // keeps that column's established extent, so `ownsExtent` is false there. Returns whether `view` has a scrolling
+    // column, which consumes the saved extent either way.
+    bool restoreTileExtent(View& view, std::optional<int> extentPx, std::optional<double> extent, bool ownsExtent);
+    // A tiled view changed the size it presents (fullscreen, maximize to edges): scroll it into view unless `reveal` is
+    // false (an opener that leaves focus elsewhere), and arrange.
+    // `Now` arranges on this stack, for transitions whose client configure is already scheduled or must carry the new
+    // size before the client commits again; `NextFrame` records the arrange for the next frame.
+    enum class ArrangeTiming : uint8_t { Now, NextFrame };
+    void presentTileChange(View& view, ArrangeTiming timing, bool animate, bool reveal = true);
+    // Sets whether `view`'s column spans the viewport (maximize of a tiled window) and arranges at the next frame.
+    void setColumnFullWidth(View& view, bool fullWidth, bool animate);
+    // The width fraction of `view`'s scrolling column, or nullopt when it is not in one.
+    std::optional<double> columnWidthFraction(const View& view) const;
+    // The width fraction a new scrolling column gets. Only meaningful on a scrolling workspace.
+    double defaultColumnWidthFraction() const;
+    // Applies a window rule's extent to `view`'s scrolling column, pixels over a fraction, and arranges at the next
+    // frame. Does nothing when the view has no scrolling column.
+    void setColumnExtent(View& view, std::optional<int> extentPx, std::optional<double> extent);
     // Keeps a closed tile's held snapshot until the tiles filling its space have redrawn at their new sizes.
     void holdCloseSnapshot(CloseSnapshotId snapshot);
     // Focus is about to move with a layout change: to an opening tile, or away from a closing one. Members keep drawing
@@ -270,7 +299,7 @@ namespace umbriel {
     // A removal hands focus to a survivor while the column focus came from is leaving, so the reveal that follows can
     // only fit: the removal itself is what judges the pair.
     void noteRemovalOfFocusedColumn(int columnIndex);
-    void snapVisible(const View* view);
+    void snapAcrossViewportFill(const View* view);
     double scrollFractionToReveal(const View* view) const;
     void applyVisibility();
     void beginSwitchTransition();
