@@ -13,6 +13,7 @@
 #include "scene/cheatsheet.h"
 #include "scene/quit_confirm.h"
 #include "server/actions.h"
+#include "server/overlays.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -232,7 +233,7 @@ namespace umbriel {
   }
 
   bool Server::confirmsVisibleDialog(KeybindAction action) const {
-    const QuitConfirm* confirm = quitConfirm();
+    const QuitConfirm* confirm = m_overlays->confirmation();
     if (confirm == nullptr || !confirm->visible()) {
       return false;
     }

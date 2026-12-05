@@ -164,9 +164,7 @@ namespace umbriel {
   struct DisplacedWorkspace;
   struct WorkspaceLaunchAnchor;
   class ScratchpadManager;
-  class ConfigBanner;
-  class Cheatsheet;
-  class QuitConfirm;
+  class Overlays;
   class Ipc;
   class CaptureScaleProtocol;
 
@@ -226,9 +224,7 @@ namespace umbriel {
     // while the real window trees are disabled.
     wlr_scene_tree* overviewTree() const { return m_overviewTree; }
     Overview* overview() const { return m_overview.get(); }
-    ConfigBanner* configBanner() const { return m_configBanner.get(); }
-    Cheatsheet* cheatsheet() const { return m_cheatsheet.get(); }
-    QuitConfirm* quitConfirm() const { return m_quitConfirm.get(); }
+    Overlays& overlays() const { return *m_overlays; }
     // Above xdg windows, below layer-shell top/overlay (drag/drop insert hint).
     wlr_scene_tree* dragTree() const { return m_dragTree; }
     // Parent for wl_data_device drag icons; moved to the cursor while a drag is active.
@@ -361,20 +357,6 @@ namespace umbriel {
       m_dirty = Dirty::None;
       return pending;
     }
-    void relayoutBanner();
-    // A pointer press at (lx, ly): cancels a visible quit confirmation (the press still reaches what it hit) and hides
-    // the config banner when the press lands on it. Returns true when the press is consumed.
-    bool dismissOverlaysForPress(double lx, double ly);
-    // Hides the cheatsheet if it is visible; returns whether it was.
-    bool hideCheatsheet();
-    bool cheatsheetVisible() const;
-    bool quitConfirmVisible() const;
-    // Whether the quit confirmation or the cheatsheet is up.
-    bool modalOverlayVisible() const { return quitConfirmVisible() || cheatsheetVisible(); }
-    // Name of the first compositor overlay on screen (config banner, cheatsheet, quit confirmation), or nullptr.
-    const char* visibleOverlayName() const;
-    void relayoutCheatsheet();
-    void relayoutQuitConfirm();
     void spawn(
         const char* command, const char* description = nullptr, bool withActivationToken = false, bool floating = false
     );
@@ -993,12 +975,7 @@ namespace umbriel {
     std::optional<uint64_t> m_frozenAnimationClockMsec;
     int64_t m_animationClockOffsetMsec = 0;
 #endif
-    wlr_scene_tree* m_bannerTree = nullptr;
-    std::unique_ptr<ConfigBanner> m_configBanner;
-    wlr_scene_tree* m_cheatsheetTree = nullptr;
-    std::unique_ptr<Cheatsheet> m_cheatsheet;
-    wlr_scene_tree* m_quitConfirmTree = nullptr;
-    std::unique_ptr<QuitConfirm> m_quitConfirm;
+    std::unique_ptr<Overlays> m_overlays;
 
     bool m_nested = false;
     bool m_stopping = false;

@@ -8,6 +8,7 @@
 #include "input/keyboard.h"
 #include "input/keyboard_layout.h"
 #include "input/seat.h"
+#include "server/overlays.h"
 #include "server/server.h"
 #include "wlr.h"
 #include "xwayland/xwayland.h"
@@ -494,7 +495,7 @@ namespace umbriel {
       if (locked || server.sessionLocked()) {
         return;
       }
-      if (server.quitConfirmVisible()) {
+      if (server.overlays().confirmationVisible()) {
         const bool emulating = device->emulating;
         device->release();
         device->emulating = emulating;

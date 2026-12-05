@@ -867,6 +867,7 @@ core_sources = files(
   'src/server/drm_lease.cpp',
   'src/server/allocator.cpp',
   'src/server/server.cpp',
+  'src/server/overlays.cpp',
   'src/server/server_events.cpp',
   'src/server/capture_scale_protocol.cpp',
   'src/server/server_keybinds.cpp',

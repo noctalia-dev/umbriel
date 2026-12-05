@@ -13,6 +13,7 @@
 #include "input/text_input.h"
 #include "overview/overview.h"
 #include "scene/quit_confirm.h"
+#include "server/overlays.h"
 #include "server/server.h"
 #include "wlr.h"
 
@@ -317,7 +318,7 @@ namespace umbriel {
   bool Keyboard::handleConfirmationPress(
       std::span<const uint32_t> keysyms, uint32_t rawKeysym, uint32_t modifiers, bool modifierOnly, bool freshPress
   ) {
-    QuitConfirm* confirm = m_server->quitConfirm();
+    QuitConfirm* confirm = m_server->overlays().confirmation();
     if (confirm == nullptr || !confirm->visible() || modifierOnly) {
       return false;
     }
@@ -378,7 +379,7 @@ namespace umbriel {
       }
     }
     if (!freshPress && event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-      const auto* confirm = m_server->quitConfirm();
+      const auto* confirm = m_server->overlays().confirmation();
       if (confirm != nullptr && confirm->visible() && confirm->kind() == QuitConfirm::Kind::GlobalShortcuts) {
         return;
       }
@@ -414,7 +415,7 @@ namespace umbriel {
     // against the combined seat-wide state so those chords behave like keys on one device. A virtual keyboard sends
     // its own modifiers, so it uses only those.
     uint32_t modifiers = m_virtual ? wlr_keyboard_get_modifiers(m_keyboard) : m_server->keyboardModifiers(true);
-    if (QuitConfirm* confirm = m_server->quitConfirm(); confirm != nullptr
+    if (QuitConfirm* confirm = m_server->overlays().confirmation(); confirm != nullptr
         && confirm->visible()
         && m_virtual
         && (confirm->kind() == QuitConfirm::Kind::InputCapture
@@ -536,12 +537,12 @@ namespace umbriel {
         }
       }
       // Non-modifier presses dismiss the cheatsheet unless a press or pending release action controls it.
-      if (!modifierOnly && m_server->cheatsheetVisible()) {
+      if (!modifierOnly && m_server->overlays().cheatsheetVisible()) {
         const Keybind* release = m_server->pendingReleases().releaseBind(this, event->keycode);
         const bool cheatsheetBind = (matched.has_value() && isCheatsheetAction(matched->action))
             || (release != nullptr && isCheatsheetAction(release->action));
         if (!cheatsheetBind) {
-          m_server->hideCheatsheet();
+          m_server->overlays().hideCheatsheet();
         }
       }
       if (handled) {

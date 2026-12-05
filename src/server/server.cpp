@@ -22,9 +22,7 @@
 #include "lock/session_lock.h"
 #include "output/output.h"
 #include "overview/overview.h"
-#include "scene/cheatsheet.h"
 #include "scene/color.h"
-#include "scene/config_banner.h"
 #include "scene/effect_registry.h"
 #include "scene/hint_rect.h"
 #include "scene/quit_confirm.h"
@@ -36,6 +34,7 @@
 #include "server/dmabuf_implicit_barrier.h"
 #include "server/drm_lease.h"
 #include "server/ipc.h"
+#include "server/overlays.h"
 #include "server/syncobj_acquire_barrier.h"
 #include "server/syncobj_superseded_release.h"
 #include "server/syncobj_unmap_release.h"
@@ -285,17 +284,17 @@ namespace umbriel {
     m_screenCastActive = active;
     m_screenCastDynamicConfirmed = false;
     m_pendingScreenCastCommand.reset();
-    if (m_quitConfirm != nullptr
-        && m_quitConfirm->visible()
-        && m_quitConfirm->kind() == QuitConfirm::Kind::ScreenCastDynamic) {
-      m_quitConfirm->hide();
+    if (m_overlays->confirmation() != nullptr
+        && m_overlays->confirmation()->visible()
+        && m_overlays->confirmation()->kind() == QuitConfirm::Kind::ScreenCastDynamic) {
+      m_overlays->confirmation()->hide();
     }
   }
 
   void Server::clearScreenCastTarget() {
-    if (m_quitConfirm != nullptr
-        && m_quitConfirm->visible()
-        && m_quitConfirm->kind() == QuitConfirm::Kind::ScreenCastDynamic) {
+    if (m_overlays->confirmation() != nullptr
+        && m_overlays->confirmation()->visible()
+        && m_overlays->confirmation()->kind() == QuitConfirm::Kind::ScreenCastDynamic) {
       dismissConfirmation();
     }
     m_screenCastCommand.kind = ScreenCastCommandKind::Clear;
@@ -316,9 +315,9 @@ namespace umbriel {
 
     ScreenCastCommand requested{.kind = kind, .value = std::move(value)};
     if (config().screenCast.disableDynamicConfirmation || m_screenCastDynamicConfirmed) {
-      if (m_quitConfirm != nullptr
-          && m_quitConfirm->visible()
-          && m_quitConfirm->kind() == QuitConfirm::Kind::ScreenCastDynamic) {
+      if (m_overlays->confirmation() != nullptr
+          && m_overlays->confirmation()->visible()
+          && m_overlays->confirmation()->kind() == QuitConfirm::Kind::ScreenCastDynamic) {
         dismissConfirmation();
       }
       m_screenCastCommand.kind = requested.kind;
@@ -330,14 +329,14 @@ namespace umbriel {
       return true;
     }
 
-    if (m_quitConfirm == nullptr || sessionLocked()) {
+    if (m_overlays->confirmation() == nullptr || sessionLocked()) {
       if (error != nullptr) {
         *error = "screencast target change confirmation is unavailable";
       }
       return false;
     }
-    if (m_quitConfirm->visible()) {
-      if (m_quitConfirm->kind() != QuitConfirm::Kind::ScreenCastDynamic) {
+    if (m_overlays->confirmation()->visible()) {
+      if (m_overlays->confirmation()->kind() != QuitConfirm::Kind::ScreenCastDynamic) {
         if (error != nullptr) {
           *error = "another confirmation is active";
         }
@@ -349,7 +348,7 @@ namespace umbriel {
     }
 
     m_pendingScreenCastCommand = std::move(requested);
-    m_quitConfirm->show(QuitConfirm::Kind::ScreenCastDynamic);
+    m_overlays->confirmation()->show(QuitConfirm::Kind::ScreenCastDynamic);
     return true;
   }
 
@@ -384,8 +383,8 @@ namespace umbriel {
     ScreenCastCommand requested = std::move(*m_pendingScreenCastCommand);
     m_pendingScreenCastCommand.reset();
     m_screenCastDynamicConfirmed = true;
-    if (m_quitConfirm != nullptr) {
-      m_quitConfirm->hide();
+    if (m_overlays->confirmation() != nullptr) {
+      m_overlays->confirmation()->hide();
     }
     m_screenCastCommand.kind = requested.kind;
     m_screenCastCommand.value = std::move(requested.value);
@@ -413,13 +412,13 @@ namespace umbriel {
         m_eisInput->authorizeClient(id, false);
       }
     }
-    if (m_quitConfirm != nullptr
-        && m_quitConfirm->visible()
-        && m_quitConfirm->kind() == QuitConfirm::Kind::ScreenCastDynamic) {
+    if (m_overlays->confirmation() != nullptr
+        && m_overlays->confirmation()->visible()
+        && m_overlays->confirmation()->kind() == QuitConfirm::Kind::ScreenCastDynamic) {
       m_pendingScreenCastCommand.reset();
     }
-    if (m_quitConfirm != nullptr) {
-      m_quitConfirm->hide();
+    if (m_overlays->confirmation() != nullptr) {
+      m_overlays->confirmation()->hide();
     }
   }
 
@@ -433,8 +432,8 @@ namespace umbriel {
         || application.size() > 256
         || sessionLocked()
         || m_deniedInputNames.contains(application)
-        || m_quitConfirm == nullptr
-        || m_quitConfirm->visible()) {
+        || m_overlays->confirmation() == nullptr
+        || m_overlays->confirmation()->visible()) {
       m_eisInput->authorizeClient(id, false);
       return;
     }
@@ -445,7 +444,7 @@ namespace umbriel {
       displayName += character >= 32 && character < 127 ? static_cast<char>(character) : '?';
     }
     kLog.info("input permission requested id={} app='{}'", id, displayName);
-    m_quitConfirm->showInputEmulation(displayName);
+    m_overlays->confirmation()->showInputEmulation(displayName);
   }
 
   void Server::confirmInputEmulation() {
@@ -457,7 +456,7 @@ namespace umbriel {
     m_allowedInputNames.insert(m_pendingInputName);
     kLog.info("input permission granted id={} app='{}'", id, m_pendingInputName);
     m_pendingInputName.clear();
-    m_quitConfirm->hide();
+    m_overlays->confirmation()->hide();
     m_eisInput->authorizeClient(id, true);
   }
 
@@ -467,8 +466,9 @@ namespace umbriel {
     }
     m_pendingInputId = 0;
     m_pendingInputName.clear();
-    if (m_quitConfirm != nullptr && m_quitConfirm->kind() == QuitConfirm::Kind::InputEmulation) {
-      m_quitConfirm->hide();
+    if (m_overlays->confirmation() != nullptr
+        && m_overlays->confirmation()->kind() == QuitConfirm::Kind::InputEmulation) {
+      m_overlays->confirmation()->hide();
     }
   }
 
@@ -478,8 +478,8 @@ namespace umbriel {
         || sessionLocked()
         || (m_session != nullptr && !m_session->active)
         || name.size() > 256
-        || m_quitConfirm == nullptr
-        || m_quitConfirm->visible()
+        || m_overlays->confirmation() == nullptr
+        || m_overlays->confirmation()->visible()
         || (m_inputCapture != nullptr && m_inputCapture->active())) {
       m_inputCapture->authorizeSession(id, false);
       return;
@@ -489,8 +489,8 @@ namespace umbriel {
     for (const unsigned char character : name) {
       label += character >= 32 && character < 127 ? static_cast<char>(character) : '?';
     }
-    m_quitConfirm->showInputCapture(label.empty() ? "Unknown application" : label, persistMode);
-    if (!m_quitConfirm->visible()) {
+    m_overlays->confirmation()->showInputCapture(label.empty() ? "Unknown application" : label, persistMode);
+    if (!m_overlays->confirmation()->visible()) {
       dismissConfirmation();
     }
   }
@@ -501,12 +501,13 @@ namespace umbriel {
         || m_sessionLock != nullptr
         || sessionLocked()
         || (m_session != nullptr && !m_session->active)
-        || (remember && (m_quitConfirm == nullptr || !m_quitConfirm->canRememberInputCapture()))) {
+        || (remember
+            && (m_overlays->confirmation() == nullptr || !m_overlays->confirmation()->canRememberInputCapture()))) {
       dismissConfirmation();
       return;
     }
     const auto id = std::exchange(m_pendingCaptureId, 0);
-    m_quitConfirm->hide();
+    m_overlays->confirmation()->hide();
     m_inputCapture->authorizeSession(id, true, remember);
   }
 
@@ -515,8 +516,9 @@ namespace umbriel {
       return;
     }
     m_pendingCaptureId = 0;
-    if (m_quitConfirm != nullptr && m_quitConfirm->kind() == QuitConfirm::Kind::InputCapture) {
-      m_quitConfirm->hide();
+    if (m_overlays->confirmation() != nullptr
+        && m_overlays->confirmation()->kind() == QuitConfirm::Kind::InputCapture) {
+      m_overlays->confirmation()->hide();
     }
   }
 
@@ -525,16 +527,16 @@ namespace umbriel {
         || m_sessionLock != nullptr
         || sessionLocked()
         || (m_session != nullptr && !m_session->active)
-        || m_quitConfirm == nullptr
-        || m_quitConfirm->visible()
+        || m_overlays->confirmation() == nullptr
+        || m_overlays->confirmation()->visible()
         || m_pendingGlobalShortcutsId != 0
         || (m_inputCapture != nullptr && m_inputCapture->active())) {
       m_globalShortcuts->authorizeSession(id, GlobalShortcutsBridge::Authorization::Failed);
       return;
     }
     m_pendingGlobalShortcutsId = id;
-    m_quitConfirm->showGlobalShortcuts(application, bind.shortcuts);
-    if (!m_quitConfirm->visible()) {
+    m_overlays->confirmation()->showGlobalShortcuts(application, bind.shortcuts);
+    if (!m_overlays->confirmation()->visible()) {
       failGlobalShortcuts();
     }
   }
@@ -548,21 +550,21 @@ namespace umbriel {
         || sessionLocked()
         || (m_session != nullptr && !m_session->active)
         || (m_inputCapture != nullptr && m_inputCapture->active())
-        || m_quitConfirm == nullptr
-        || !m_quitConfirm->visible()
-        || m_quitConfirm->kind() != QuitConfirm::Kind::GlobalShortcuts) {
+        || m_overlays->confirmation() == nullptr
+        || !m_overlays->confirmation()->visible()
+        || m_overlays->confirmation()->kind() != QuitConfirm::Kind::GlobalShortcuts) {
       failGlobalShortcuts();
       return;
     }
-    if (m_quitConfirm->refreshShortcutApproval()) {
+    if (m_overlays->confirmation()->refreshShortcutApproval()) {
       return;
     }
-    if (!m_quitConfirm->shortcutPageFinal()) {
-      m_quitConfirm->advanceShortcutPage();
+    if (!m_overlays->confirmation()->shortcutPageFinal()) {
+      m_overlays->confirmation()->advanceShortcutPage();
       return;
     }
     const auto id = std::exchange(m_pendingGlobalShortcutsId, 0);
-    m_quitConfirm->hide();
+    m_overlays->confirmation()->hide();
     m_globalShortcuts->authorizeSession(id, GlobalShortcutsBridge::Authorization::Approved);
   }
 
@@ -571,8 +573,9 @@ namespace umbriel {
       return;
     }
     const auto id = std::exchange(m_pendingGlobalShortcutsId, 0);
-    if (m_quitConfirm != nullptr && m_quitConfirm->kind() == QuitConfirm::Kind::GlobalShortcuts) {
-      m_quitConfirm->hide();
+    if (m_overlays->confirmation() != nullptr
+        && m_overlays->confirmation()->kind() == QuitConfirm::Kind::GlobalShortcuts) {
+      m_overlays->confirmation()->hide();
     }
     if (m_globalShortcuts != nullptr) {
       m_globalShortcuts->authorizeSession(id, GlobalShortcutsBridge::Authorization::Failed);
@@ -584,8 +587,9 @@ namespace umbriel {
       return;
     }
     m_pendingGlobalShortcutsId = 0;
-    if (m_quitConfirm != nullptr && m_quitConfirm->kind() == QuitConfirm::Kind::GlobalShortcuts) {
-      m_quitConfirm->hide();
+    if (m_overlays->confirmation() != nullptr
+        && m_overlays->confirmation()->kind() == QuitConfirm::Kind::GlobalShortcuts) {
+      m_overlays->confirmation()->hide();
     }
   }
 
@@ -662,9 +666,9 @@ namespace umbriel {
   }
 
   void Server::stopFollowingScreenCast() {
-    if (m_quitConfirm != nullptr
-        && m_quitConfirm->visible()
-        && m_quitConfirm->kind() == QuitConfirm::Kind::ScreenCastDynamic) {
+    if (m_overlays->confirmation() != nullptr
+        && m_overlays->confirmation()->visible()
+        && m_overlays->confirmation()->kind() == QuitConfirm::Kind::ScreenCastDynamic) {
       dismissConfirmation();
     }
     m_screenCastCommand.kind = ScreenCastCommandKind::FollowStop;
@@ -871,9 +875,7 @@ namespace umbriel {
     m_xwaylandUnmanagedTree = wlr_scene_tree_create(&m_scene->tree);
     m_shellLayerTrees[ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY] = wlr_scene_tree_create(&m_scene->tree);
     m_imPopupTree = wlr_scene_tree_create(&m_scene->tree);
-    m_cheatsheetTree = wlr_scene_tree_create(&m_scene->tree);
-    m_bannerTree = wlr_scene_tree_create(&m_scene->tree);
-    m_quitConfirmTree = wlr_scene_tree_create(&m_scene->tree);
+    m_overlays = std::make_unique<Overlays>(*this, &m_scene->tree);
     m_lockTree = wlr_scene_tree_create(&m_scene->tree);
     m_lockBlank = wlr_scene_rect_create(m_lockTree, 0, 0, config().colors.backdrop.data());
     wlr_scene_rect_set_corner_radius(m_lockBlank, 0);
@@ -1168,9 +1170,6 @@ namespace umbriel {
     m_insertHint.reset();
     // Each snapshot destroys its own scene tree.
     m_closeSnapshots.clear();
-    m_configBanner.reset();
-    // Owns scene nodes under m_scene; must go before the scene teardown below.
-    m_cheatsheet.reset();
     m_overview.reset();
     m_sessionLock.reset();
     m_layerSurfaces.clear();
@@ -1242,9 +1241,7 @@ namespace umbriel {
     m_syncobjSupersededRelease.reset();
     // Chrome components destroy scene nodes in their destructors, so they must go before the scene tree does; otherwise
     // the destructor body frees the nodes and the member destructors touch already-freed memory.
-    m_quitConfirm.reset();
-    m_cheatsheet.reset();
-    m_configBanner.reset();
+    m_overlays.reset();
     m_scratchpadManager.reset();
     wlr_scene_node_destroy(&m_scene->tree.node);
     wlr_allocator_destroy(m_allocator);
@@ -1523,13 +1520,8 @@ namespace umbriel {
       });
       m_configWatcher->watch(configWatchPaths());
     }
-    m_configBanner = std::make_unique<ConfigBanner>(*this, m_bannerTree);
+    m_overlays->start(config().general.showCheatsheet);
     showConfigDiagnostics();
-    m_cheatsheet = std::make_unique<Cheatsheet>(*this, m_cheatsheetTree);
-    if (config().general.showCheatsheet) {
-      m_cheatsheet->showOnStartup();
-    }
-    m_quitConfirm = std::make_unique<QuitConfirm>(*this, m_quitConfirmTree);
     if (!notifyServiceReady(notifySocket) || (!m_nested && !dinitReady.notify())) {
       kLog.error("failed to report session readiness: {}", std::strerror(errno));
       return false;
@@ -1554,7 +1546,7 @@ namespace umbriel {
           "general.xwayland is enabled, but the Xwayland server could not be created; X11 applications will not work";
       diagnostics.push_back(std::move(diagnostic));
     }
-    m_configBanner->show(diagnostics);
+    m_overlays->showDiagnostics(diagnostics);
   }
 
   void Server::markDirty(Dirty what) {
@@ -1565,60 +1557,6 @@ namespace umbriel {
       if (output->wlr() != nullptr) {
         wlr_output_schedule_frame(output->wlr());
       }
-    }
-  }
-
-  void Server::relayoutBanner() {
-    if (m_configBanner != nullptr) {
-      m_configBanner->relayout();
-    }
-  }
-
-  bool Server::dismissOverlaysForPress(double lx, double ly) {
-    if (m_quitConfirm != nullptr && m_quitConfirm->visible()) {
-      dismissConfirmation();
-    }
-    if (m_configBanner == nullptr || !m_configBanner->contains(lx, ly)) {
-      return false;
-    }
-    m_configBanner->hide();
-    return true;
-  }
-
-  bool Server::hideCheatsheet() {
-    if (m_cheatsheet == nullptr || !m_cheatsheet->visible()) {
-      return false;
-    }
-    m_cheatsheet->hide();
-    return true;
-  }
-
-  bool Server::cheatsheetVisible() const { return m_cheatsheet != nullptr && m_cheatsheet->visible(); }
-
-  bool Server::quitConfirmVisible() const { return m_quitConfirm != nullptr && m_quitConfirm->visible(); }
-
-  const char* Server::visibleOverlayName() const {
-    if (m_configBanner != nullptr && m_configBanner->visible()) {
-      return "configuration banner";
-    }
-    if (cheatsheetVisible()) {
-      return "cheatsheet";
-    }
-    if (quitConfirmVisible()) {
-      return "quit confirmation";
-    }
-    return nullptr;
-  }
-
-  void Server::relayoutCheatsheet() {
-    if (m_cheatsheet != nullptr) {
-      m_cheatsheet->relayout();
-    }
-  }
-
-  void Server::relayoutQuitConfirm() {
-    if (m_quitConfirm != nullptr) {
-      m_quitConfirm->relayout();
     }
   }
 

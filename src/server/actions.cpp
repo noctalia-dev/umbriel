@@ -13,6 +13,7 @@
 #include "scene/cheatsheet.h"
 #include "scene/quit_confirm.h"
 #include "server/focus.h"
+#include "server/overlays.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -545,7 +546,7 @@ namespace umbriel {
     bool actionSessionQuit(Server& server, const Keybind& bind, std::string* /*error*/) {
       const auto* arg = payloadIf<QuitArg>(bind);
       const bool skip = arg != nullptr && arg->skipConfirmation;
-      QuitConfirm* confirm = server.quitConfirm();
+      QuitConfirm* confirm = server.overlays().confirmation();
       // While locked the dialog would be hidden behind the lock surface, so quit
       // directly; the lock client's own UI is the confirmation there.
       if (!skip && !server.sessionLocked() && confirm != nullptr && !confirm->visible()) {
@@ -2100,21 +2101,21 @@ namespace umbriel {
     }
 
     bool actionCheatsheetToggle(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (Cheatsheet* sheet = server.cheatsheet()) {
+      if (Cheatsheet* sheet = server.overlays().cheatsheet()) {
         sheet->toggle();
       }
       return true;
     }
 
     bool actionCheatsheetOpen(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (Cheatsheet* sheet = server.cheatsheet()) {
+      if (Cheatsheet* sheet = server.overlays().cheatsheet()) {
         sheet->show();
       }
       return true;
     }
 
     bool actionCheatsheetClose(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (Cheatsheet* sheet = server.cheatsheet()) {
+      if (Cheatsheet* sheet = server.overlays().cheatsheet()) {
         sheet->hide();
       }
       return true;

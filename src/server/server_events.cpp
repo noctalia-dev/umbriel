@@ -18,15 +18,14 @@
 #include "lock/session_lock.h"
 #include "output/output.h"
 #include "overview/overview.h"
-#include "scene/cheatsheet.h"
 #include "scene/effect_registry.h"
 #include "scene/hint_rect.h"
-#include "scene/quit_confirm.h"
 #include "server/allocator.h"
 #include "server/backend_manager.h"
 #include "server/background_effect.h"
 #include "server/drm_lease.h"
 #include "server/ipc.h"
+#include "server/overlays.h"
 #include "server/server.h"
 #include "view/popup.h"
 #include "view/view.h"
@@ -2102,12 +2101,7 @@ namespace umbriel {
       m_effects.setSuspended(true);
       m_effects.applyOutputEffects();
       m_overview->forceClose();
-      if (m_cheatsheet != nullptr) {
-        m_cheatsheet->hide();
-      }
-      if (m_quitConfirm != nullptr) {
-        m_quitConfirm->hide();
-      }
+      m_overlays->hideForLock();
       m_cursor->resetMode();
       m_cursor->clearConstraint();
       clearNormalFocus();

@@ -13,6 +13,7 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/ssd_frame.h"
+#include "server/overlays.h"
 #include "server/server.h"
 #include "view/view.h"
 // clang-format off
@@ -1039,7 +1040,7 @@ namespace umbriel {
         && !m_server->sessionLocked()
         && m_server->sessionLock() == nullptr
         && (m_server->session() == nullptr || m_server->session()->active)
-        && !m_server->modalOverlayVisible()
+        && !m_server->overlays().modalVisible()
         && (m_server->overview() == nullptr || !m_server->overview()->active());
   }
 

@@ -23,6 +23,7 @@
 #include "scene/node.h"
 #include "server/color_manager.h"
 #include "server/ipc.h"
+#include "server/overlays.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -2034,16 +2035,16 @@ namespace umbriel {
       m_workspaceGroup->flushArrange();
     }
     if (has(pending, Dirty::Banner)) {
-      m_server->relayoutBanner();
+      m_server->overlays().relayoutBanner();
     }
     if (has(pending, Dirty::Backdrop)) {
       m_server->updateBackdrop();
     }
     if (has(pending, Dirty::Cheatsheet)) {
-      m_server->relayoutCheatsheet();
+      m_server->overlays().relayoutCheatsheet();
     }
     if (has(pending, Dirty::QuitConfirm)) {
-      m_server->relayoutQuitConfirm();
+      m_server->overlays().relayoutConfirmation();
     }
   }
 
@@ -2186,7 +2187,7 @@ namespace umbriel {
     } else if (m_server->overview() != nullptr && m_server->overview()->active()) {
       tearingFrameEligible = false;
       m_tearingFallbackReason = "overview active";
-    } else if (const char* overlay = m_server->visibleOverlayName(); overlay != nullptr) {
+    } else if (const char* overlay = m_server->overlays().visibleName(); overlay != nullptr) {
       tearingFrameEligible = false;
       m_tearingFallbackReason = std::format("{} visible", overlay);
     } else if (animationsActive) {

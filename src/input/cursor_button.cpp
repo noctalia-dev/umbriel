@@ -9,6 +9,7 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/ssd_frame.h"
+#include "server/overlays.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -45,7 +46,7 @@ namespace umbriel {
       cancelHotCorner();
       m_server->cancelModifierTap();
       // Any press cancels the quit confirmation (not consumed); a press on the config banner hides it and is consumed.
-      if (m_server->dismissOverlaysForPress(m_cursor->x, m_cursor->y)) {
+      if (m_server->overlays().dismissForPress(m_cursor->x, m_cursor->y)) {
         m_swallowedButtons.push_back(button);
         return;
       }
@@ -156,7 +157,7 @@ namespace umbriel {
     // reach that surface.
     const bool keepCheatsheet =
         (bound.has_value() && mouseBindExecuted && isCheatsheetAction(bound->action)) || releaseCheatsheetBind;
-    if (!keepCheatsheet && m_server->hideCheatsheet() && !bound.has_value() && !releaseBound) {
+    if (!keepCheatsheet && m_server->overlays().hideCheatsheet() && !bound.has_value() && !releaseBound) {
       m_swallowedButtons.push_back(button);
       return true;
     }
