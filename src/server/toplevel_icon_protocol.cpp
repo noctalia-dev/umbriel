@@ -1,6 +1,5 @@
 #include "server/toplevel_icon_protocol.h"
 
-#include "server/server.h"
 #include "view/view.h"
 
 #include <algorithm>
@@ -17,7 +16,6 @@
 namespace umbriel {
 
   struct ToplevelIconProtocol::State {
-    Server* server = nullptr;
     struct Observer {
       State* state = nullptr;
       const View* view = nullptr;
@@ -133,8 +131,8 @@ namespace umbriel {
     }
   } // namespace
 
-  ToplevelIconProtocol::ToplevelIconProtocol(Server& server) : m_state(new State{.server = &server, .observers = {}}) {
-    m_global = wl_global_create(server.display(), &umbriel_toplevel_icon_manager_v1_interface, 1, m_state, bindManager);
+  ToplevelIconProtocol::ToplevelIconProtocol(wl_display* display) : m_state(new State{.observers = {}}) {
+    m_global = wl_global_create(display, &umbriel_toplevel_icon_manager_v1_interface, 1, m_state, bindManager);
     if (m_global == nullptr) {
       delete m_state;
       m_state = nullptr;

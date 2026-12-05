@@ -1,14 +1,14 @@
 #pragma once
 
+struct wl_display;
 struct wl_global;
 
 namespace umbriel {
-  class Server;
   class View;
 
   class ToplevelIconProtocol {
   public:
-    explicit ToplevelIconProtocol(Server& server);
+    explicit ToplevelIconProtocol(wl_display* display);
     ~ToplevelIconProtocol();
 
     ToplevelIconProtocol(const ToplevelIconProtocol&) = delete;

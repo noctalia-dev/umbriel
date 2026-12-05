@@ -290,8 +290,12 @@ int main() {
 
   state.windowBuffer = createSolidBuffer(state.shm, 64, 64, 0xFF222222U);
   ShmBuffer icon1Buf = createSolidBuffer(state.shm, 4, 4, 0xFF112233U);
-  ShmBuffer icon2Buf = createSolidBuffer(state.shm, 8, 8, 0xFF445566U);
-  if (state.windowBuffer.resource == nullptr || icon1Buf.resource == nullptr || icon2Buf.resource == nullptr) {
+  ShmBuffer icon2Buf48 = createSolidBuffer(state.shm, 48, 48, 0xFF445566U);
+  ShmBuffer icon2Buf32 = createSolidBuffer(state.shm, 32, 32, 0xFF778899U);
+  if (state.windowBuffer.resource == nullptr
+      || icon1Buf.resource == nullptr
+      || icon2Buf48.resource == nullptr
+      || icon2Buf32.resource == nullptr) {
     std::println(stderr, "failed to allocate shm buffers");
     return EXIT_FAILURE;
   }
@@ -344,35 +348,57 @@ int main() {
     return EXIT_FAILURE;
   }
 
-  // 2. Replace icon with a new name and buffer.
+  // 2. Replace icon with multiple sizes/scales (48x48 @1 and 32x32 @2). Must stay pending until commit.
   xdg_toplevel_icon_v1* icon2 = xdg_toplevel_icon_manager_v1_create_icon(state.xdgIconManager);
   xdg_toplevel_icon_v1_set_name(icon2, "updated-icon");
-  xdg_toplevel_icon_v1_add_buffer(icon2, icon2Buf.resource, 1);
+  xdg_toplevel_icon_v1_add_buffer(icon2, icon2Buf32.resource, 2);
+  xdg_toplevel_icon_v1_add_buffer(icon2, icon2Buf48.resource, 1);
   xdg_toplevel_icon_manager_v1_set_icon(state.xdgIconManager, state.toplevel, icon2);
   xdg_toplevel_icon_v1_destroy(icon2);
 
+  wl_display_roundtrip(state.display);
+  if (state.doneCount != 1 || state.committedName != "initial-icon" || state.committedWidth != 4) {
+    std::println(
+        stderr, "icon update applied before wl_surface.commit: doneCount={} name='{}' {}x{}", state.doneCount,
+        state.committedName, state.committedWidth, state.committedHeight
+    );
+    return EXIT_FAILURE;
+  }
+
+  wl_surface_commit(state.surface);
   if (!waitUntil(state.display, [&] { return state.doneCount >= 2; })
       || state.committedName != "updated-icon"
-      || state.committedWidth != 8
-      || state.committedHeight != 8) {
+      || state.committedWidth != 48
+      || state.committedHeight != 48
+      || state.committedScale != 1) {
     std::println(
-        stderr, "updated icon metadata mismatch: name='{}' {}x{}", state.committedName, state.committedWidth,
-        state.committedHeight
+        stderr, "updated icon metadata mismatch: name='{}' {}x{} @{}", state.committedName, state.committedWidth,
+        state.committedHeight, state.committedScale
     );
     return EXIT_FAILURE;
   }
 
   umbriel_toplevel_icon_v1_request_pixels(state.iconObserver);
   if (!waitUntil(state.display, [&] { return state.pixelsCount == 2; })
-      || state.lastPixelsWidth != 8
-      || state.lastPixelsHeight != 8
+      || state.lastPixelsWidth != 48
+      || state.lastPixelsHeight != 48
       || state.lastPixel != 0xFF445566U) {
     std::println(stderr, "updated icon pixel mismatch: got {:#x}", state.lastPixel);
     return EXIT_FAILURE;
   }
 
-  // 3. Clear icon and verify empty metadata + pixels_failed.
+  // 3. Clear icon: must stay pending until commit, then deliver empty metadata + pixels_failed.
   xdg_toplevel_icon_manager_v1_set_icon(state.xdgIconManager, state.toplevel, nullptr);
+  wl_display_roundtrip(state.display);
+  if (state.doneCount != 2 || state.committedName != "updated-icon" || state.committedWidth != 48) {
+    std::println(
+        stderr, "icon clear applied before wl_surface.commit: doneCount={} name='{}' {}x{}", state.doneCount,
+        state.committedName, state.committedWidth, state.committedHeight
+    );
+    return EXIT_FAILURE;
+  }
+
+  wl_surface_commit(state.surface);
   if (!waitUntil(state.display, [&] { return state.doneCount >= 3; })
       || !state.committedName.empty()
       || state.committedWidth != 0
@@ -409,7 +435,8 @@ int main() {
   ext_foreign_toplevel_list_v1_destroy(state.extList);
   xdg_toplevel_icon_manager_v1_destroy(state.xdgIconManager);
   xdg_wm_base_destroy(state.wmBase);
-  destroyBuffer(icon2Buf);
+  destroyBuffer(icon2Buf32);
+  destroyBuffer(icon2Buf48);
   destroyBuffer(icon1Buf);
   destroyBuffer(state.windowBuffer);
   wl_shm_destroy(state.shm);

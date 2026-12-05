@@ -301,6 +301,7 @@ namespace umbriel {
     // Refresh only the root cache here, then let each descendant's own commit
     // keep its cached double-buffered state authoritative.
     syncContentType(rootSurface());
+    applyPendingXdgToplevelIcon();
     if (m_xsurface != nullptr) {
       // X11 has no initial-commit handshake: send the opening configure now. The first buffer is presented through
       // committedContentBox() until the client redraws at the configured size.
@@ -982,6 +983,7 @@ namespace umbriel {
 
   void View::handleCommit(bool reconfigureOpeningState) {
     UMBRIEL_ZONE("View::handleCommit");
+    applyPendingXdgToplevelIcon();
     // Client transparency can change on any commit. An unmap commit reaches here after handleUnmap hid the backdrop.
     if (m_mapped) {
       m_presentation.setFullscreenOpaque(fullscreenOpaque());

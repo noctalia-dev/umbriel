@@ -147,6 +147,7 @@ namespace umbriel {
     const std::string& iconName() const { return m_iconName; }
     std::optional<IconBufferInfo> iconBufferInfo() const;
     std::optional<ExportedIconShm> exportIconShm() const;
+    static const wlr_xdg_toplevel_icon_v1_buffer* selectBestIconBuffer(const wlr_xdg_toplevel_icon_v1* icon);
     ContentType contentType() const { return m_contentType; }
     // The view's frame: it carries the position, parent, stacking order, and visibility of the whole window. Its
     // content tree (surfaces, borders, backdrop, blur, and animation effects) sits at (0, 0) inside it, above the
@@ -656,7 +657,9 @@ namespace umbriel {
     void handleMap();
     void handleUnmap(bool animateClose = true);
     void handleCommit(bool reconfigureOpeningState = false);
+    // Stages an xdg-toplevel-icon-v1 update; takes effect on the next wl_surface.commit.
     void setXdgToplevelIcon(wlr_xdg_toplevel_icon_v1* icon);
+    void applyPendingXdgToplevelIcon();
     void setXdgTag(std::string_view tag);
     void syncContentType(wlr_surface* committedSurface = nullptr);
     void handleRequestMove(void* data);
@@ -1034,6 +1037,8 @@ namespace umbriel {
     bool m_presentedCropActive = false;
     std::optional<std::string> m_xdgTag;
     wlr_xdg_toplevel_icon_v1* m_xdgIcon = nullptr;
+    wlr_xdg_toplevel_icon_v1* m_pendingXdgIcon = nullptr;
+    bool m_hasPendingXdgIcon = false;
     std::string m_iconName;
     ContentType m_contentType = ContentType::None;
     wlr_scene_tree* m_sceneTree = nullptr;

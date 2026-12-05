@@ -14,6 +14,7 @@ unit_tests = [
   ['animation', ['unit/animation.cpp'], [umbriel_core_dep]],
   ['application-scope', ['unit/application_scope.cpp'], [umbriel_core_dep], [], ['-Wl,--wrap=umbrielCloseRange']],
   ['session-ready', ['unit/session_ready.cpp'], [umbriel_core_dep]],
+  ['toplevel-icon', ['unit/toplevel_icon.cpp'], [umbriel_core_dep, wayland_server_dep]],
   ['shader-source', ['unit/shader_source.cpp'], []],
   ['effects', ['unit/effects.cpp'], []],
   ['effect-selection', ['unit/effect_selection.cpp'], []],

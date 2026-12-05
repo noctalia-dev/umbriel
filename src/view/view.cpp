@@ -302,6 +302,10 @@ namespace umbriel {
       wlr_xdg_toplevel_icon_v1_unref(m_xdgIcon);
       m_xdgIcon = nullptr;
     }
+    if (m_pendingXdgIcon != nullptr) {
+      wlr_xdg_toplevel_icon_v1_unref(m_pendingXdgIcon);
+      m_pendingXdgIcon = nullptr;
+    }
     pixman_region32_fini(&m_clientBlurRegion);
     clearLaunchPlacement(true, true);
     if (m_effectSelectionIdle != nullptr) {
@@ -1205,43 +1209,61 @@ namespace umbriel {
     }
   }
 
-  namespace {
-    const wlr_xdg_toplevel_icon_v1_buffer* selectBestIconBuffer(const wlr_xdg_toplevel_icon_v1* icon) {
-      if (icon == nullptr || wl_list_empty(&icon->buffers) != 0) {
-        return nullptr;
-      }
-      const wlr_xdg_toplevel_icon_v1_buffer* bestEntry = nullptr;
-      uint64_t bestScore = 0;
-      wlr_xdg_toplevel_icon_v1_buffer* entry = nullptr;
-      wl_list_for_each(entry, &icon->buffers, link) {
-        if (entry->buffer == nullptr || entry->buffer->width <= 0 || entry->buffer->height <= 0 || entry->scale <= 0) {
-          continue;
-        }
-        const uint64_t scaledW = static_cast<uint64_t>(entry->buffer->width) * static_cast<uint64_t>(entry->scale);
-        const uint64_t scaledH = static_cast<uint64_t>(entry->buffer->height) * static_cast<uint64_t>(entry->scale);
-        const uint64_t score = scaledW * scaledH;
-        if (bestEntry == nullptr || score > bestScore) {
-          bestEntry = entry;
-          bestScore = score;
-        }
-      }
-      return bestEntry;
+  const wlr_xdg_toplevel_icon_v1_buffer* View::selectBestIconBuffer(const wlr_xdg_toplevel_icon_v1* icon) {
+    if (icon == nullptr || wl_list_empty(&icon->buffers) != 0) {
+      return nullptr;
     }
-  } // namespace
+    const wlr_xdg_toplevel_icon_v1_buffer* bestEntry = nullptr;
+    uint64_t bestPixels = 0;
+    wlr_xdg_toplevel_icon_v1_buffer* entry = nullptr;
+    wl_list_for_each(entry, &icon->buffers, link) {
+      if (entry->buffer == nullptr || entry->buffer->width <= 0 || entry->buffer->height <= 0 || entry->scale <= 0) {
+        continue;
+      }
+      const uint64_t pixels =
+          static_cast<uint64_t>(entry->buffer->width) * static_cast<uint64_t>(entry->buffer->height);
+      if (bestEntry == nullptr || pixels > bestPixels) {
+        bestEntry = entry;
+        bestPixels = pixels;
+      }
+    }
+    return bestEntry;
+  }
 
   void View::setXdgToplevelIcon(wlr_xdg_toplevel_icon_v1* icon) {
+    if (m_pendingXdgIcon != nullptr) {
+      wlr_xdg_toplevel_icon_v1_unref(m_pendingXdgIcon);
+      m_pendingXdgIcon = nullptr;
+    }
+    if (icon != nullptr) {
+      m_pendingXdgIcon = wlr_xdg_toplevel_icon_v1_ref(icon);
+    }
+    m_hasPendingXdgIcon = true;
+  }
+
+  void View::applyPendingXdgToplevelIcon() {
+    if (!m_hasPendingXdgIcon) {
+      return;
+    }
+    m_hasPendingXdgIcon = false;
+    wlr_xdg_toplevel_icon_v1* pending = std::exchange(m_pendingXdgIcon, nullptr);
+
     if (m_xdgIcon != nullptr) {
       wlr_xdg_toplevel_icon_v1_unref(m_xdgIcon);
       m_xdgIcon = nullptr;
     }
     m_iconName.clear();
 
-    if (icon != nullptr) {
-      if (icon->name != nullptr) {
-        m_iconName = icon->name;
+    if (pending != nullptr) {
+      if (pending->name != nullptr) {
+        m_iconName = pending->name;
       }
-      if (wl_list_empty(&icon->buffers) == 0) {
-        m_xdgIcon = wlr_xdg_toplevel_icon_v1_ref(icon);
+      if (wl_list_empty(&pending->buffers) == 0) {
+        m_xdgIcon = pending;
+        pending = nullptr;
+      }
+      if (pending != nullptr) {
+        wlr_xdg_toplevel_icon_v1_unref(pending);
       }
     }
 
