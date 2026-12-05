@@ -25,9 +25,6 @@ Focus cycles through windows in reading order: left to right, then top to bottom
 ```toml
 [layout.stacking]
 drop_zones = true
-
-[layout.stacking.drop_zone_actions]
-top = "half"
 ```
 
 Drop zones are enabled by default in the stacking layout. Drag an ordinary eligible window by its title bar, a client-side move control, or Mod+drag to preview a half-screen placement on any edge or a quarter-screen placement in any corner. Targets respect panels, layout struts, gaps, borders, title bars, and client size limits in logical coordinates. Both windows floated by the layout and explicitly floating windows inside stacking can use them.
