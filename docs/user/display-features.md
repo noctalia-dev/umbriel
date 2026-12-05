@@ -97,6 +97,8 @@ tearing = true
 
 Umbriel uses asynchronous presentation only for an eligible fullscreen window that requests it or matches a `tearing = true` window rule. A window rule can also veto a client request. Run `umbriel tearing` to inspect eligibility and fallback reasons.
 
+Capturing the whole output forces composition, but it does not veto tearing. Screencopy and image-copy clients copy committed frames, so the capture stays whole while the monitor keeps its asynchronous presentation.
+
 ## HDR
 
 `hdr` accepts:
@@ -193,7 +195,7 @@ ICC import accepts matrix-shaper profiles whose three color channels share one t
 
 While a mapping is staged, direct scanout is disabled (`color_profile = "none"` restores it) and SDR frames leave the 8-bit fast path for FP16 composition with a per-damage re-encode. That increases composition and encoding work on redraws and may increase GPU power use. Output screenshots and recordings show the on-screen mapped result. A window capture keeps the client's own colorimetry and metadata instead, so the same window can differ from the screen while a mapping is staged.
 
-Clients may also import their own ICC profiles through the color-management protocol. Only the three exactly renderable curves are accepted; anything else fails that description instead of rendering an approximation. A client that stages or retains more ICC bytes than its budget allows, holds too many ICC creators at once, or passes an unusable file descriptor gets a protocol error and is disconnected rather than a graceful failure. See the [color-management design note](../design/color-management.md) for the request contract and the limits.
+Clients may also import their own ICC profiles through the color-management protocol. Only the three exactly renderable curves are accepted; anything else fails that description instead of rendering an approximation. A client that stages or retains more ICC bytes than its budget allows, holds too many ICC creators at once, or passes an unusable file descriptor gets a protocol error and is disconnected rather than a graceful failure.
 
 Run `umbriel color` to inspect the effective state: the configured `color_profile` and the source that actually characterized the output (`color_profile_resolved`, which reports `edid` after a profile fell back), `sdr_gamut`, whether a mapping is staged (`mapping staged`, the JSON's `sdr_gamut_staged`), and the panel's `panel_primaries` and `panel_transfer`. The JSON form (`umbriel color --json`) reports the same fields plus the active bit depth and fallback reason.
 

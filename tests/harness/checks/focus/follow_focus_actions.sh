@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # harness: outputs=2
 # follows_focus keeps the pointer on the focused window after an ID-targeted focus, an in-workspace move, an output
-# focus action, a foreign-toplevel activation such as a taskbar or dock request, and an overview shortcut selection.
+# focus action, a foreign-toplevel activation, and an overview shortcut selection.
 set -euo pipefail
 
 readonly BTN_LEFT=272

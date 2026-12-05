@@ -125,8 +125,13 @@ bool fx_renderer_sdr_direct_matches_composition(struct wlr_buffer* buffer) {
   }
 }
 
-bool fx_renderer_optimized_blur_ready(struct wlr_output* output, struct wlr_buffer* buffer) {
-  const struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_try_get(output);
+static int blur_level_dim(int size, int divisor) {
+  const int dim = (size + divisor - 1) / divisor;
+  return dim > 0 ? dim : 1;
+}
+
+bool fx_renderer_optimized_blur_ready(struct wlr_output* output, struct wlr_buffer* buffer, bool needs_no_blur) {
+  const struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_lookup(output);
   struct wlr_dmabuf_attributes dmabuf;
   if (fbos == NULL
       || !wlr_buffer_get_dmabuf(buffer, &dmabuf)
@@ -135,12 +140,23 @@ bool fx_renderer_optimized_blur_ready(struct wlr_output* output, struct wlr_buff
     return false;
   }
   const uint32_t format = effect_buffer_format(fbos->renderer, dmabuf.format, false, false);
-  const struct fx_framebuffer* cached[] = {fbos->optimized_blur_buffer, fbos->optimized_no_blur_buffer};
-  for (size_t i = 0; i < sizeof(cached) / sizeof(cached[0]); i++) {
-    if (cached[i] == NULL
-        || cached[i]->buffer->width != buffer->width
-        || cached[i]->buffer->height != buffer->height
-        || cached[i]->drm_format != format) {
+  const int half_w = blur_level_dim(buffer->width, 2);
+  const int half_h = blur_level_dim(buffer->height, 2);
+  const struct fx_framebuffer* blurred = fbos->optimized_blur_buffer;
+  if (blurred == NULL
+      || fbos->optimized_blur_source_width != buffer->width
+      || fbos->optimized_blur_source_height != buffer->height
+      || blurred->buffer->width != half_w
+      || blurred->buffer->height != half_h
+      || blurred->drm_format != format) {
+    return false;
+  }
+  if (needs_no_blur) {
+    const struct fx_framebuffer* unblurred = fbos->optimized_no_blur_buffer;
+    if (unblurred == NULL
+        || unblurred->buffer->width != buffer->width
+        || unblurred->buffer->height != buffer->height
+        || unblurred->drm_format != format) {
       return false;
     }
   }
@@ -174,9 +190,22 @@ ensure_offscreen_buffer(struct fx_gles_render_pass* pass, struct fx_framebuffer*
   return ensure_offscreen_buffer_size(pass, slot, alpha, pass->buffer->buffer->width, pass->buffer->buffer->height);
 }
 
-// The offscreen set sized like the current target.
-static struct fx_target_buffers* target_buffers(struct fx_gles_render_pass* pass) {
-  return pass->group_depth != 0 ? &pass->fx_offscreen_buffers->group : &pass->fx_offscreen_buffers->output;
+static struct fx_framebuffer*
+acquire_scratch_buffer(struct fx_gles_render_pass* pass, bool alpha, int width, int height) {
+  struct fx_offscreen_buffers* fbos = pass->fx_offscreen_buffers;
+  if (fbos == NULL) {
+    pass->animation_failed = true;
+    return NULL;
+  }
+  const uint32_t format = offscreen_buffer_format(pass, alpha);
+  struct fx_framebuffer* fb = fx_scratch_acquire(fbos, width, height, format);
+  fx_framebuffer_bind(pass->buffer);
+  if (fb == NULL) {
+    pass->animation_failed = true;
+    wlr_log(WLR_ERROR, "Failed to acquire scratch framebuffer");
+    return NULL;
+  }
+  return fb;
 }
 
 struct fx_animation_output_history {
@@ -363,7 +392,11 @@ struct fx_framebuffer* fx_render_pass_blur_saved_pixels_buffer(struct fx_gles_re
   if (pass->fx_offscreen_buffers == NULL) {
     return NULL;
   }
-  return ensure_offscreen_buffer(pass, &pass->fx_offscreen_buffers->blur_saved_pixels_buffer, false);
+  if (pass->blur_saved_pixels_buffer == NULL) {
+    pass->blur_saved_pixels_buffer =
+        acquire_scratch_buffer(pass, false, pass->buffer->buffer->width, pass->buffer->buffer->height);
+  }
+  return pass->blur_saved_pixels_buffer;
 }
 
 ///
@@ -583,8 +616,18 @@ out:
       pass->output_buffer->output_generation = 0;
     }
   }
-  if (pass->fx_offscreen_buffers != NULL && !pass->group_used) {
-    fx_offscreen_buffers_clear_group(pass->fx_offscreen_buffers);
+  struct fx_offscreen_buffers* fbos =
+      pass->fx_offscreen_buffers != NULL ? pass->fx_offscreen_buffers : pass->output_buffers;
+  if (fbos != NULL) {
+    if (pass->blur_saved_pixels_buffer != NULL) {
+      fx_scratch_release(fbos, pass->blur_saved_pixels_buffer);
+      pass->blur_saved_pixels_buffer = NULL;
+    }
+    if (pass->shadow_caster_fb != NULL) {
+      fx_scratch_release(fbos, pass->shadow_caster_fb);
+      pass->shadow_caster_fb = NULL;
+    }
+    fx_scratch_end_frame(fbos, FX_SCRATCH_IDLE_FRAME_LIMIT);
   }
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
@@ -760,14 +803,14 @@ static bool push_capture(struct fx_gles_render_pass* pass, const struct wlr_box*
   if (pass->fx_offscreen_buffers == NULL
       || pass->animation_depth == FX_ANIMATION_DEPTH
       || (group && pass->group_depth != 0)
-      || pass->buffer->renderer->fail_animation_capture_for_test) {
+      || pass->buffer->renderer->fail_animation_capture_for_test
+      || box->width <= 0
+      || box->height <= 0) {
     pass->animation_failed = true;
     return false;
   }
-  struct fx_target_buffers* buffers = group ? &pass->fx_offscreen_buffers->group : target_buffers(pass);
   const int width = box->width, height = box->height;
-  struct fx_framebuffer* target =
-      ensure_offscreen_buffer_size(pass, &buffers->animation_buffers[pass->animation_depth], true, width, height);
+  struct fx_framebuffer* target = acquire_scratch_buffer(pass, true, width, height);
   if (target == NULL) {
     return false;
   }
@@ -776,19 +819,21 @@ static bool push_capture(struct fx_gles_render_pass* pass, const struct wlr_box*
     if (texture != NULL) {
       wlr_texture_destroy(texture);
     }
+    fx_scratch_release(pass->fx_offscreen_buffers, target);
     fx_framebuffer_bind(pass->buffer);
     pass->animation_failed = true;
     wlr_log(WLR_ERROR, "Cannot sample animation target; using normal presentation");
     return false;
   }
+  pass->animation_buffers[pass->animation_depth] = target;
   pass->animation_textures[pass->animation_depth] = texture;
   pass->animation_parents[pass->animation_depth] = pass->buffer;
   pass->animation_suppress[pass->animation_depth] = pass->suppress_updated;
+  pass->animation_has_draws[pass->animation_depth] = false;
   pass->animation_boxes[pass->animation_depth] = *box;
   pass->animation_depth++;
   if (group) {
     pass->group_depth = pass->animation_depth;
-    pass->group_used = true;
   }
   pass->buffer = target;
   pass->suppress_updated = true;
@@ -808,6 +853,10 @@ bool fx_render_pass_begin_capture(struct fx_gles_render_pass* pass, const struct
 bool fx_render_pass_begin_animation(struct fx_gles_render_pass* pass) {
   const struct wlr_box box = {.width = pass->buffer->buffer->width, .height = pass->buffer->buffer->height};
   return push_capture(pass, &box, false);
+}
+
+bool fx_render_pass_begin_animation_box(struct fx_gles_render_pass* pass, const struct wlr_box* box) {
+  return push_capture(pass, box, false);
 }
 
 bool fx_render_pass_begin_isolation(struct fx_gles_render_pass* pass) {
@@ -1025,11 +1074,18 @@ static void draw_animation_texture(
   TRACY_BOTH_ZONES_END;
 }
 
-static struct wlr_texture* pop_animation_capture(struct fx_gles_render_pass* pass) {
+static struct wlr_texture* pop_animation_capture_fb(struct fx_gles_render_pass* pass, struct fx_framebuffer** out_fb) {
   assert(pass->animation_depth > 0);
   pass->animation_depth--;
   if (pass->animation_depth < pass->group_depth) {
     pass->group_depth = 0;
+  }
+  struct fx_framebuffer* fb = pass->animation_buffers[pass->animation_depth];
+  pass->animation_buffers[pass->animation_depth] = NULL;
+  if (out_fb != NULL) {
+    *out_fb = fb;
+  } else {
+    fx_scratch_release(pass->fx_offscreen_buffers, fb);
   }
   pass->buffer = pass->animation_parents[pass->animation_depth];
   pass->suppress_updated = pass->animation_suppress[pass->animation_depth];
@@ -1038,6 +1094,10 @@ static struct wlr_texture* pop_animation_capture(struct fx_gles_render_pass* pas
   matrix_projection(pass->projection_matrix, width, height, WL_OUTPUT_TRANSFORM_FLIPPED_180);
   glViewport(0, 0, width, height);
   return pass->animation_textures[pass->animation_depth];
+}
+
+static struct wlr_texture* pop_animation_capture(struct fx_gles_render_pass* pass) {
+  return pop_animation_capture_fb(pass, NULL);
 }
 
 void fx_render_pass_cancel_isolation(struct fx_gles_render_pass* pass) {
@@ -1515,11 +1575,15 @@ void fx_render_pass_end_workspace(struct fx_gles_render_pass* pass, const struct
 void fx_render_pass_end_effect(struct fx_gles_render_pass* pass, const struct fx_effect_composite* composite) {
   struct fx_effect_composite drawn = *composite;
   expand_animation_boxes(&drawn.box, &drawn.logical_box, composite->expand);
+  const struct wlr_box capture_box = pass->animation_boxes[pass->animation_depth - 1];
   struct wlr_texture* texture = pop_animation_capture(pass);
   if (pass->isolation_content && pass->animation_depth == pass->isolation_depth) {
     fx_render_pass_cancel_isolation(pass);
   }
-  effect_composite(pass, &drawn, texture, &drawn.box);
+  struct wlr_box source_box = drawn.box;
+  source_box.x -= capture_box.x;
+  source_box.y -= capture_box.y;
+  effect_composite(pass, &drawn, texture, &source_box);
   wlr_texture_destroy(texture);
 }
 
@@ -1538,7 +1602,8 @@ void fx_render_pass_effect_in_place(struct fx_gles_render_pass* pass, const stru
   }
   // Sampled from a copy: a program may read any texel of its rectangle while
   // writing others, which GL forbids on the bound target.
-  struct fx_framebuffer* source = ensure_offscreen_buffer(pass, &target_buffers(pass)->in_place_source, true);
+  struct fx_framebuffer* source =
+      acquire_scratch_buffer(pass, true, pass->buffer->buffer->width, pass->buffer->buffer->height);
   if (source == NULL) {
     return;
   }
@@ -1553,6 +1618,7 @@ void fx_render_pass_effect_in_place(struct fx_gles_render_pass* pass, const stru
     if (texture != NULL) {
       wlr_texture_destroy(texture);
     }
+    fx_scratch_release(pass->fx_offscreen_buffers, source);
     pass->animation_failed = true;
     fx_framebuffer_bind(pass->buffer);
     struct fx_renderer* renderer = pass->buffer->renderer;
@@ -1564,6 +1630,7 @@ void fx_render_pass_effect_in_place(struct fx_gles_render_pass* pass, const stru
   }
   effect_composite(pass, &in_place, texture, &in_place.box);
   wlr_texture_destroy(texture);
+  fx_scratch_release(pass->fx_offscreen_buffers, source);
 }
 
 void fx_render_pass_end_animation(
@@ -1606,8 +1673,11 @@ static float sdr_to_linear(const struct fx_gles_render_pass* pass, float electri
 
 bool fx_render_pass_end_animation_shadow(
     struct fx_gles_render_pass* pass, float softness, float offset_x, float offset_y, const float color[4],
-    const pixman_region32_t* clip
+    const pixman_region32_t* clip, struct wlr_texture** out_caster
 ) {
+  if (out_caster != NULL) {
+    *out_caster = NULL;
+  }
   struct fx_renderer* renderer = pass->buffer->renderer;
   if (!renderer->animation_shadow_attempted) {
     renderer->animation_shadow_attempted = true;
@@ -1662,23 +1732,22 @@ bool fx_render_pass_end_animation_shadow(
   }
   struct fx_effect_shader* horizontal = renderer->animation_shadow_horizontal;
   struct fx_effect_shader* vertical = renderer->animation_shadow_vertical;
-  // Keep the caster's framebuffer reserved while allocating the horizontal
-  // pass, otherwise the depth-indexed pool would clear the texture we sample.
+  // The blur pass leases its own scratch buffer, so the caster below it stays in_use while sampled.
+  const struct wlr_box caster_box = pass->animation_boxes[pass->animation_depth - 1];
   struct wlr_texture* caster = pass->animation_textures[pass->animation_depth - 1];
-  if (horizontal == NULL || vertical == NULL || !fx_render_pass_begin_animation(pass)) {
-    wlr_texture_destroy(pop_animation_capture(pass));
-    return false;
-  }
   const struct wlr_box full = {.width = caster->width, .height = caster->height};
   // Render the horizontal result on a grid matching the kernel spacing.
   // Linear reconstruction then interpolates between taps instead of leaving
-  // visible bands at large softness. The existing full-sized pooled target
-  // holds this smaller rectangle, so no additional buffer allocation is needed.
+  // visible bands at large softness.
   const float reduction = fmaxf(1.0F, softness / 8.0F);
   const struct wlr_box reduced = {
       .width = (int)ceilf(full.width / reduction),
       .height = (int)ceilf(full.height / reduction),
   };
+  if (horizontal == NULL || vertical == NULL || !push_capture(pass, &reduced, false)) {
+    wlr_texture_destroy(pop_animation_capture(pass));
+    return false;
+  }
   const struct fx_animation_parameters params = {0};
   glUseProgram(horizontal->program);
   glUniform2f(glGetUniformLocation(horizontal->program, "shadow_step"), softness / (8.0F * full.width), 0);
@@ -1687,7 +1756,8 @@ bool fx_render_pass_end_animation_shadow(
       WL_OUTPUT_TRANSFORM_NORMAL, NULL, NULL, NULL, pass->projection_matrix, true, true
   );
   struct wlr_texture* blurred = pop_animation_capture(pass);
-  pop_animation_capture(pass);
+  struct fx_framebuffer* caster_fb = NULL;
+  pop_animation_capture_fb(pass, &caster_fb);
   glUseProgram(vertical->program);
   glUniform1i(
       glGetUniformLocation(vertical->program, "shadow_nearest"),
@@ -1704,19 +1774,34 @@ bool fx_render_pass_end_animation_shadow(
   glBindTexture(GL_TEXTURE_2D, fx_get_texture(caster)->tex);
   glUniform1i(glGetUniformLocation(vertical->program, "shadow_mask"), 1);
   draw_animation_texture(
-      pass, blurred, vertical, &params, &full, &reduced, &reduced, 0, NULL, NULL, NULL, NULL, NULL,
+      pass, blurred, vertical, &params, &caster_box, &reduced, &reduced, 0, NULL, NULL, NULL, NULL, NULL,
       WL_OUTPUT_TRANSFORM_NORMAL, clip, NULL, NULL, pass->projection_matrix, true, true
   );
   glActiveTexture(GL_TEXTURE1);
   glBindTexture(GL_TEXTURE_2D, 0);
   glActiveTexture(GL_TEXTURE0);
   wlr_texture_destroy(blurred);
-  wlr_texture_destroy(caster);
+  if (out_caster != NULL) {
+    assert(pass->shadow_caster_fb == NULL);
+    pass->shadow_caster_fb = caster_fb;
+    *out_caster = caster;
+  } else {
+    wlr_texture_destroy(caster);
+    fx_scratch_release(pass->fx_offscreen_buffers, caster_fb);
+  }
   return true;
 }
 
 static void
 render_pass_mark_updated(struct fx_gles_render_pass* pass, const struct wlr_box* box, const pixman_region32_t* clip) {
+  if (pass->animation_depth > 0
+      && !pass->suppress_capture_draws
+      && box != NULL
+      && box->width > 0
+      && box->height > 0
+      && (clip == NULL || pixman_region32_not_empty(clip))) {
+    pass->animation_has_draws[pass->animation_depth - 1] = true;
+  }
   if ((!pass->has_color_transform && !pass->offscreen_composition) || pass->suppress_updated) {
     return;
   }
@@ -2213,29 +2298,88 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
   TRACY_BOTH_ZONES_END;
 }
 
+// Expands clip by the blur kernel and clamps it to the target. With no clip the
+// fallback box bounds the damage, and with neither the whole target is damaged:
+// a caller that has a dst box pays only for the kernel halo around it.
+static void init_blur_damage_region(
+    pixman_region32_t* damage, const pixman_region32_t* clip, const struct wlr_box* fallback,
+    struct blur_data* blur_data, int width, int height
+) {
+  if (clip != NULL) {
+    pixman_region32_init(damage);
+    pixman_region32_copy(damage, clip);
+  } else if (fallback != NULL) {
+    pixman_region32_init_rect(damage, fallback->x, fallback->y, fallback->width, fallback->height);
+  } else {
+    pixman_region32_init_rect(damage, 0, 0, width, height);
+  }
+  wlr_region_expand(damage, damage, blur_data_calc_size(blur_data));
+  pixman_region32_intersect_rect(damage, damage, 0, 0, width, height);
+}
+
 // Backdrop blur inside a captured group must see the scene beneath the group,
 // plus already rendered siblings in every enclosing capture, not transparent
 // scratch storage. Build that view without applying the pending parent effects.
-static struct fx_framebuffer* animation_backdrop(struct fx_gles_render_pass* pass) {
+static struct fx_framebuffer* animation_backdrop(
+    struct fx_gles_render_pass* pass, const struct fx_render_blur_pass_options* fx_options, struct blur_data* blur_data,
+    bool* out_leased
+) {
+  *out_leased = false;
   if (pass->animation_depth == 0) {
     return pass->buffer;
   }
+  if (pass->animation_depth == 1
+      && pass->group_depth == 0
+      && pass->isolation_depth == 0
+      && !pass->animation_has_draws[0]
+      && pass->animation_boxes[0].x == 0
+      && pass->animation_boxes[0].y == 0
+      && pass->animation_boxes[0].width == pass->animation_parents[0]->buffer->width
+      && pass->animation_boxes[0].height == pass->animation_parents[0]->buffer->height) {
+    return pass->animation_parents[0];
+  }
   struct fx_framebuffer* saved = pass->buffer;
-  struct fx_framebuffer* target = ensure_offscreen_buffer(pass, &target_buffers(pass)->animation_backdrop, true);
+  struct fx_framebuffer* target =
+      acquire_scratch_buffer(pass, true, pass->buffer->buffer->width, pass->buffer->buffer->height);
   if (target == NULL) {
     return saved;
   }
+  *out_leased = true;
+  pixman_region32_t backdrop_clip;
+  init_blur_damage_region(
+      &backdrop_clip, fx_options->tex_options.base.clip, &fx_options->tex_options.base.dst_box, blur_data,
+      target->buffer->width, target->buffer->height
+  );
+  const bool prev_suppress_capture = pass->suppress_capture_draws;
+  pass->suppress_capture_draws = true;
   pass->buffer = target;
   fx_framebuffer_bind(target);
-  glDisable(GL_SCISSOR_TEST);
-  glClearColor(0, 0, 0, 0);
-  glClear(GL_COLOR_BUFFER_BIT);
   for (unsigned i = pass->isolation_depth; i <= pass->animation_depth; i++) {
+    if (i > pass->isolation_depth && !pass->animation_has_draws[i - 1]) {
+      continue;
+    }
     struct fx_framebuffer* layer = i == pass->animation_depth ? saved : pass->animation_parents[i];
     struct wlr_box layer_box = {.width = layer->buffer->width, .height = layer->buffer->height};
     for (unsigned j = i; j < pass->animation_depth; j++) {
       layer_box.x -= pass->animation_boxes[j].x;
       layer_box.y -= pass->animation_boxes[j].y;
+    }
+    const bool first = i == pass->isolation_depth;
+    const bool covers_target = first
+        && layer_box.x <= 0
+        && layer_box.y <= 0
+        && layer_box.x + layer_box.width >= target->buffer->width
+        && layer_box.y + layer_box.height >= target->buffer->height;
+    if (first && !covers_target) {
+      const struct fx_render_rect_options clear_options = {
+          .base = {
+              .box = {.width = target->buffer->width, .height = target->buffer->height},
+              .color = {0, 0, 0, 0},
+              .clip = &backdrop_clip,
+              .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
+          },
+      };
+      fx_render_pass_add_rect(pass, &clear_options);
     }
     struct wlr_texture* texture = fx_texture_from_buffer(&target->renderer->wlr_renderer, layer->buffer);
     if (texture == NULL) {
@@ -2246,15 +2390,18 @@ static struct fx_framebuffer* animation_backdrop(struct fx_gles_render_pass* pas
     struct wlr_render_texture_options options = {
         .texture = texture,
         .dst_box = layer_box,
+        .clip = &backdrop_clip,
         .transfer_function =
             pass->has_color_transform ? WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR : WLR_COLOR_TRANSFER_FUNCTION_SRGB,
-        .blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
+        .blend_mode = covers_target ? WLR_RENDER_BLEND_MODE_NONE : WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
     };
-    struct fx_render_texture_options fx_options = fx_render_texture_options_default(&options);
-    fx_render_pass_add_texture(pass, &fx_options);
+    struct fx_render_texture_options fx_options_copy = fx_render_texture_options_default(&options);
+    fx_render_pass_add_texture(pass, &fx_options_copy);
     wlr_texture_destroy(texture);
   }
+  pixman_region32_fini(&backdrop_clip);
   pass->buffer = saved;
+  pass->suppress_capture_draws = prev_suppress_capture;
   fx_framebuffer_bind(saved);
   return target;
 }
@@ -2344,14 +2491,16 @@ void fx_render_pass_add_rect_grad(
   struct fx_renderer* renderer = pass->buffer->renderer;
 
   if (renderer->shaders.quad_grad.max_len <= fx_options->gradient.count) {
-    glDeleteProgram(renderer->shaders.quad_grad.program);
-    if (!link_quad_grad_program(&renderer->shaders.quad_grad, fx_options->gradient.count + 1)) {
+    struct quad_grad_shader next = {0};
+    if (!link_quad_grad_program(&next, fx_options->gradient.count + 1)) {
       wlr_log(
-          WLR_ERROR, "Could not link quad shader after updating max_len to %d. Aborting renderer",
+          WLR_ERROR, "Could not link quad gradient shader for max_len=%d; skipping gradient draw",
           fx_options->gradient.count + 1
       );
-      abort();
+      return;
     }
+    glDeleteProgram(renderer->shaders.quad_grad.program);
+    renderer->shaders.quad_grad = next;
   }
 
   struct wlr_box box;
@@ -2667,11 +2816,44 @@ void fx_render_pass_add_box_shadow(
   TRACY_BOTH_ZONES_END;
 }
 
-// Renders the blur for each damaged rect and swaps the buffer. A non-NULL
-// blur_with_effects_shader also applies the blur effects when they are enabled.
+struct temp_viewport {
+  bool active;
+  int saved_w;
+  int saved_h;
+  float saved_projection[9];
+};
+
+static struct temp_viewport temp_viewport_begin(struct fx_gles_render_pass* pass, int width, int height) {
+  struct temp_viewport vp = {
+      .saved_w = pass->buffer->buffer->width,
+      .saved_h = pass->buffer->buffer->height,
+  };
+  // When the destination fits inside the current viewport, pass->projection_matrix
+  // maps pixel coords identically without churning GL viewport state.
+  if (width > vp.saved_w || height > vp.saved_h) {
+    vp.active = true;
+    memcpy(vp.saved_projection, pass->projection_matrix, sizeof(vp.saved_projection));
+    matrix_projection(pass->projection_matrix, width, height, WL_OUTPUT_TRANSFORM_FLIPPED_180);
+    glViewport(0, 0, width, height);
+  }
+  return vp;
+}
+
+static void temp_viewport_end(struct fx_gles_render_pass* pass, const struct temp_viewport* vp) {
+  if (!vp->active) {
+    return;
+  }
+  memcpy(pass->projection_matrix, vp->saved_projection, sizeof(vp->saved_projection));
+  glViewport(0, 0, vp->saved_w, vp->saved_h);
+}
+
+// Renders one blur pass for the damaged clip into dst_buffer and advances
+// fx_options->current_buffer. full_bounds is the unscaled source size divided
+// by sample_divisor / dst_divisor.
 static void render_blur_segments(
     struct fx_gles_render_pass* pass, struct fx_render_blur_pass_options* fx_options, struct blur_shader* blur_shader,
-    struct blur2_with_effects_shader* blur_with_effects_shader, int sample_divisor
+    struct blur2_with_effects_shader* blur_with_effects_shader, int sample_divisor, int dst_divisor,
+    const struct wlr_box* full_bounds, struct fx_framebuffer* dst_buffer
 ) {
   struct fx_render_texture_options* tex_options = &fx_options->tex_options;
   struct wlr_render_texture_options* options = &tex_options->base;
@@ -2681,12 +2863,10 @@ static void render_blur_segments(
   TRACY_BOTH_ZONES_START(renderer);
   push_fx_debug(renderer);
 
-  // Swap fbo
-  if (fx_options->current_buffer == target_buffers(pass)->effects_buffer) {
-    fx_framebuffer_bind(target_buffers(pass)->effects_buffer_swapped);
-  } else {
-    fx_framebuffer_bind(target_buffers(pass)->effects_buffer);
-  }
+  fx_framebuffer_bind(dst_buffer);
+  const int dst_w = blur_level_dim(full_bounds->width, dst_divisor);
+  const int dst_h = blur_level_dim(full_bounds->height, dst_divisor);
+  const struct temp_viewport vp = temp_viewport_begin(pass, dst_w, dst_h);
 
   options->texture = fx_texture_from_buffer(&renderer->wlr_renderer, fx_options->current_buffer->buffer);
   struct fx_texture* texture = fx_get_texture(options->texture);
@@ -2695,14 +2875,11 @@ static void render_blur_segments(
    * Render
    */
 
-  struct wlr_box dst_box;
-  struct wlr_fbox src_fbox;
-  wlr_render_texture_options_get_src_box(options, &src_fbox);
-  wlr_render_texture_options_get_dst_box(options, &dst_box);
-  src_fbox.x /= options->texture->width;
-  src_fbox.y /= options->texture->height;
-  src_fbox.width /= options->texture->width;
-  src_fbox.height /= options->texture->height;
+  const struct wlr_box dst_box = {.width = dst_w, .height = dst_h};
+  const struct wlr_fbox src_fbox = {
+      .width = (double)dst_w / options->texture->width,
+      .height = (double)dst_h / options->texture->height,
+  };
 
   glDisable(GL_BLEND);
   glDisable(GL_STENCIL_TEST);
@@ -2736,11 +2913,10 @@ static void render_blur_segments(
 
   glUniform1i(shader->tex, 0);
   glUniform1f(shader->radius, blur_data->radius);
-  // Reduced blur levels occupy the top-left of full-size textures. Clamp to
-  // that level's edge texels so the kernel never samples the unused remainder.
-  const int sample_width = options->texture->width / sample_divisor + (options->texture->width % sample_divisor != 0);
-  const int sample_height =
-      options->texture->height / sample_divisor + (options->texture->height % sample_divisor != 0);
+  // Reduced blur levels occupy the top-left of their buffer. Clamp to that
+  // level's edge texels so the kernel never samples padding past it.
+  const int sample_width = blur_level_dim(full_bounds->width, sample_divisor);
+  const int sample_height = blur_level_dim(full_bounds->height, sample_divisor);
   glUniform4f(
       shader->sample_bounds, 0.5F / options->texture->width, 0.5F / options->texture->height,
       (sample_width - 0.5F) / options->texture->width, (sample_height - 0.5F) / options->texture->height
@@ -2758,26 +2934,23 @@ static void render_blur_segments(
   render(&dst_box, options->clip, shader->pos_attrib);
 
   glBindTexture(texture->target, 0);
+  temp_viewport_end(pass, &vp);
   pop_fx_debug(renderer);
   TRACY_BOTH_ZONES_END;
 
   wlr_texture_destroy(options->texture);
 
-  // Swap buffer. We don't want to draw to the same buffer
-  if (fx_options->current_buffer != target_buffers(pass)->effects_buffer) {
-    fx_options->current_buffer = target_buffers(pass)->effects_buffer;
-  } else {
-    fx_options->current_buffer = target_buffers(pass)->effects_buffer_swapped;
-  }
+  fx_options->current_buffer = dst_buffer;
 }
 
-// Blurs the fx_options current_buffer content and returns the blurred framebuffer.
-// Returns NULL when the blur parameters reach 0. A non-NULL final_upsample
-// leaves the last upsample to the caller: the returned framebuffer then holds
-// the half-resolution level, and final_upsample receives the blur parameters
-// with the strength applied.
+// Blurs the fx_options current_buffer content and returns a leased scratch
+// framebuffer (caller must release via fx_scratch_release), or NULL when the
+// blur parameters reach 0. When skip_final_upsample is true, the returned
+// framebuffer holds the half-resolution level and the caller performs the final
+// upsample; final_upsample (when non-NULL) receives strength-adjusted parameters.
 static struct fx_framebuffer* get_main_buffer_blur(
-    struct fx_gles_render_pass* pass, struct fx_render_blur_pass_options* fx_options, struct blur_data* final_upsample
+    struct fx_gles_render_pass* pass, struct fx_render_blur_pass_options* fx_options, bool skip_final_upsample,
+    struct blur_data* final_upsample
 ) {
   if (pass->fx_offscreen_buffers == NULL) {
     wlr_log(WLR_ERROR, "FX Pass offscreen buffers not initialized. Skipping getting blur...");
@@ -2799,9 +2972,20 @@ static struct fx_framebuffer* get_main_buffer_blur(
   }
   fx_options->blur_data = &blur_data;
 
-  struct fx_target_buffers* buffers = target_buffers(pass);
-  if (ensure_offscreen_buffer(pass, &buffers->effects_buffer, true) == NULL
-      || ensure_offscreen_buffer(pass, &buffers->effects_buffer_swapped, true) == NULL) {
+  struct fx_offscreen_buffers* fbos = pass->fx_offscreen_buffers;
+  const int half_w = blur_level_dim(buffer_bounds.width, 2);
+  const int half_h = blur_level_dim(buffer_bounds.height, 2);
+  const bool need_swapped = blur_data.num_passes > 1;
+  const int swap_w = blur_level_dim(buffer_bounds.width, 4);
+  const int swap_h = blur_level_dim(buffer_bounds.height, 4);
+  struct fx_framebuffer* half_buf = acquire_scratch_buffer(pass, true, half_w, half_h);
+  struct fx_framebuffer* swap_buf = need_swapped ? acquire_scratch_buffer(pass, true, swap_w, swap_h) : NULL;
+  struct fx_framebuffer* full_buf =
+      !skip_final_upsample ? acquire_scratch_buffer(pass, true, buffer_bounds.width, buffer_bounds.height) : NULL;
+  if (half_buf == NULL || (need_swapped && swap_buf == NULL) || (!skip_final_upsample && full_buf == NULL)) {
+    fx_scratch_release(fbos, half_buf);
+    fx_scratch_release(fbos, swap_buf);
+    fx_scratch_release(fbos, full_buf);
     return NULL;
   }
 
@@ -2811,12 +2995,9 @@ static struct fx_framebuffer* get_main_buffer_blur(
   fx_options->tex_options.base.transform = WL_OUTPUT_TRANSFORM_NORMAL;
 
   pixman_region32_t damage;
-  pixman_region32_init(&damage);
-  pixman_region32_copy(&damage, fx_options->tex_options.base.clip);
-
-  wlr_region_expand(&damage, &damage, blur_data_calc_size(&blur_data));
-  // Make sure that the region doesn't expand past the buffer bounds
-  pixman_region32_intersect_rect(&damage, &damage, 0, 0, buffer_bounds.width, buffer_bounds.height);
+  init_blur_damage_region(
+      &damage, fx_options->tex_options.base.clip, NULL, &blur_data, buffer_bounds.width, buffer_bounds.height
+  );
 
   // damage region will be scaled, make a temp
   pixman_region32_t scaled_damage;
@@ -2868,16 +3049,19 @@ static struct fx_framebuffer* get_main_buffer_blur(
   // Downscale
   for (int i = 0; i < blur_data.num_passes; ++i) {
     wlr_region_scale(&scaled_damage, &damage, 1.0F / (1 << (i + 1)));
-    render_blur_segments(pass, fx_options, &renderer->shaders.blur1, NULL, 1 << i);
+    struct fx_framebuffer* dst = fx_options->current_buffer == half_buf ? swap_buf : half_buf;
+    render_blur_segments(pass, fx_options, &renderer->shaders.blur1, NULL, 1 << i, 1 << (i + 1), &buffer_bounds, dst);
   }
 
   // Upscale
-  const int last_upsample = final_upsample != NULL ? 1 : 0;
+  const int last_upsample = skip_final_upsample ? 1 : 0;
   for (int i = blur_data.num_passes - 1; i >= last_upsample; --i) {
     // when upsampling we make the region twice as big; the final pass also applies the blur effects
     wlr_region_scale(&scaled_damage, &damage, 1.0F / (1 << i));
+    struct fx_framebuffer* dst = i == 0 ? full_buf : (fx_options->current_buffer == half_buf ? swap_buf : half_buf);
     render_blur_segments(
-        pass, fx_options, &renderer->shaders.blur2, i == 0 ? &renderer->shaders.blur2_with_effects : NULL, 1 << (i + 1)
+        pass, fx_options, &renderer->shaders.blur2, i == 0 ? &renderer->shaders.blur2_with_effects : NULL, 1 << (i + 1),
+        1 << i, &buffer_bounds, dst
     );
   }
   if (final_upsample != NULL) {
@@ -2894,15 +3078,72 @@ static struct fx_framebuffer* get_main_buffer_blur(
   pop_fx_debug(renderer);
   TRACY_BOTH_ZONES_END;
 
-  return fx_options->current_buffer;
+  struct fx_framebuffer* result = fx_options->current_buffer;
+  if (half_buf != result) {
+    fx_scratch_release(fbos, half_buf);
+  }
+  if (swap_buf != result) {
+    fx_scratch_release(fbos, swap_buf);
+  }
+  if (full_buf != result) {
+    fx_scratch_release(fbos, full_buf);
+  }
+  return result;
 }
 
-// Whether an optimized blur buffer has the size and format this pass uses.
-static bool optimized_buffer_fits(const struct fx_gles_render_pass* pass, const struct fx_framebuffer* buffer) {
+static bool offscreen_buffer_matches(
+    const struct fx_gles_render_pass* pass, const struct fx_framebuffer* buffer, int width, int height
+) {
   return buffer != NULL
-      && buffer->buffer->width == pass->buffer->buffer->width
-      && buffer->buffer->height == pass->buffer->buffer->height
+      && buffer->buffer->width == width
+      && buffer->buffer->height == height
       && buffer->drm_format == offscreen_buffer_format(pass, false);
+}
+
+static void output_target_size(const struct fx_gles_render_pass* pass, int* out_w, int* out_h) {
+  const struct fx_framebuffer* target = pass->output_buffer != NULL ? pass->output_buffer : pass->buffer;
+  *out_w = target->buffer->width;
+  *out_h = target->buffer->height;
+}
+
+static bool optimized_blur_target_offset(const struct fx_gles_render_pass* pass, int* out_x, int* out_y) {
+  if (pass->group_depth != 0 || pass->isolation_depth != 0) {
+    return false;
+  }
+  int ox = 0;
+  int oy = 0;
+  for (unsigned i = 0; i < pass->animation_depth; i++) {
+    ox += pass->animation_boxes[i].x;
+    oy += pass->animation_boxes[i].y;
+  }
+  int out_w, out_h;
+  output_target_size(pass, &out_w, &out_h);
+  if (pass->animation_depth == 0 && (pass->buffer->buffer->width != out_w || pass->buffer->buffer->height != out_h)) {
+    return false;
+  }
+  *out_x = ox;
+  *out_y = oy;
+  return true;
+}
+
+static bool optimized_blur_target_aligned(const struct fx_gles_render_pass* pass) {
+  int ox, oy;
+  if (!optimized_blur_target_offset(pass, &ox, &oy) || ox != 0 || oy != 0) {
+    return false;
+  }
+  int out_w, out_h;
+  output_target_size(pass, &out_w, &out_h);
+  return pass->buffer->buffer->width == out_w && pass->buffer->buffer->height == out_h;
+}
+
+static bool optimized_buffers_fit(const struct fx_gles_render_pass* pass, const struct fx_offscreen_buffers* fbos) {
+  int width, height;
+  output_target_size(pass, &width, &height);
+  return offscreen_buffer_matches(
+             pass, fbos->optimized_blur_buffer, blur_level_dim(width, 2), blur_level_dim(height, 2)
+         )
+      && fbos->optimized_blur_source_width == width
+      && fbos->optimized_blur_source_height == height;
 }
 
 // True when fx_render_pass_add_texture would draw the full-resolution blur
@@ -2930,7 +3171,8 @@ blur_composite_is_copy(const struct fx_gles_render_pass* pass, const struct fx_r
 // blending and the clip.
 static void render_blur_composite(
     struct fx_gles_render_pass* pass, struct fx_render_blur_pass_options* fx_options, struct fx_framebuffer* level,
-    struct fx_texture* texture, struct blur_data* blur_data
+    struct fx_texture* texture, struct blur_data* blur_data, int source_width, int source_height, int offset_x,
+    int offset_y
 ) {
   const struct fx_render_texture_options* tex_options = &fx_options->tex_options;
   const struct wlr_render_texture_options* options = &tex_options->base;
@@ -2944,8 +3186,10 @@ static void render_blur_composite(
                  : &renderer->shaders.blur2_with_effects_composite)
       : (corners ? &renderer->shaders.blur2_composite_corners : &renderer->shaders.blur2_composite);
 
-  const int width = texture->wlr_texture.width;
-  const int height = texture->wlr_texture.height;
+  const int width = pass->buffer->buffer->width;
+  const int height = pass->buffer->buffer->height;
+  const int level_width = level->buffer->width;
+  const int level_height = level->buffer->height;
   const struct wlr_box dst_box = {.width = width, .height = height};
   const struct wlr_box* clip_box = wlr_box_empty(tex_options->clip_box) ? &dst_box : tex_options->clip_box;
 
@@ -2976,13 +3220,13 @@ static void render_blur_composite(
 
   glUniform1i(blur->tex, 0);
   glUniform1f(blur->radius, blur_data->radius);
-  // The half-resolution level occupies the top-left of the full-size texture.
-  const int sample_width = width / 2 + width % 2;
-  const int sample_height = height / 2 + height % 2;
+  const int sample_width = blur_level_dim(source_width, 2);
+  const int sample_height = blur_level_dim(source_height, 2);
   glUniform4f(
-      blur->sample_bounds, 0.5F / width, 0.5F / height, (sample_width - 0.5F) / width, (sample_height - 0.5F) / height
+      blur->sample_bounds, 0.5F / level_width, 0.5F / level_height, (sample_width - 0.5F) / level_width,
+      (sample_height - 0.5F) / level_height
   );
-  glUniform2f(blur->halfpixel, 0.5F / (width * 2.0F), 0.5F / (height * 2.0F));
+  glUniform2f(blur->halfpixel, 0.5F / (level_width * 2.0F), 0.5F / (level_height * 2.0F));
   if (effects) {
     glUniform1f(shader->blur.noise, blur_data->noise);
     glUniform1f(shader->blur.brightness, blur_data->brightness);
@@ -3007,7 +3251,15 @@ static void render_blur_composite(
   }
 
   set_proj_matrix(blur->proj, pass->projection_matrix, &dst_box);
-  set_tex_matrix(blur->tex_proj, WL_OUTPUT_TRANSFORM_NORMAL, &(struct wlr_fbox){.width = 1, .height = 1});
+  set_tex_matrix(
+      blur->tex_proj, WL_OUTPUT_TRANSFORM_NORMAL,
+      &(struct wlr_fbox){
+          .x = (double)offset_x / level_width,
+          .y = (double)offset_y / level_height,
+          .width = (double)width / level_width,
+          .height = (double)height / level_height,
+      }
+  );
 
   render(&dst_box, &clip_region, blur->pos_attrib);
   pixman_region32_fini(&clip_region);
@@ -3019,6 +3271,16 @@ static void render_blur_composite(
 }
 
 void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_blur_pass_options* fx_options) {
+  if (fx_options->blur_data == NULL || fx_options->blur_strength <= 0.0F) {
+    return;
+  }
+  const bool has_strength = fx_options->blur_strength < 1.0F;
+  struct blur_data effective_blur = has_strength
+      ? blur_data_apply_strength(fx_options->blur_data, fx_options->blur_strength)
+      : *fx_options->blur_data;
+  if (!is_scene_blur_enabled(&effective_blur)) {
+    return;
+  }
   if (pass->fx_offscreen_buffers == NULL) {
     wlr_log(WLR_ERROR, "FX Pass offscreen buffers not initialized. Skipping blur...");
     return;
@@ -3030,37 +3292,83 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
   TRACY_BOTH_ZONES_START(renderer);
   push_fx_debug(renderer);
 
-  const bool has_strength = fx_options->blur_strength < 1.0;
   struct fx_offscreen_buffers* fbos = pass->fx_offscreen_buffers;
+  int out_w, out_h;
+  output_target_size(pass, &out_w, &out_h);
+  int opt_x = 0;
+  int opt_y = 0;
+  const bool can_sample_optimized =
+      has_strength ? optimized_blur_target_aligned(pass) : optimized_blur_target_offset(pass, &opt_x, &opt_y);
   // The optimized buffers only hold content once an optimized blur node has
   // rendered on this output at the current size. Without that, blur the live
   // pass target rather than an empty buffer.
-  // Not in a group capture; the stale check covers size, format, curve and validity.
   const bool use_optimized = fx_options->use_optimized_blur
-      && pass->group_depth == 0
-      && fbos->optimized_blur_buffer != NULL
-      && !fx_render_pass_optimized_blur_stale(pass);
+      && can_sample_optimized
+      && fbos->optimized_blur_valid
+      && fbos->optimized_blur_sdr_tf == linear_sdr_tf(pass)
+      && optimized_buffers_fit(pass, fbos)
+      && (!has_strength || offscreen_buffer_matches(pass, fbos->optimized_no_blur_buffer, out_w, out_h));
   struct fx_framebuffer* buffer = NULL;
-  // The final upsample draws straight into the pass target unless the
-  // optimized buffer already holds the finished blur or the composite would do
-  // more than copy it.
-  const bool fuse = (!use_optimized || has_strength) && blur_composite_is_copy(pass, tex_options);
+  bool buffer_leased = false;
+  const bool fuse = blur_composite_is_copy(pass, tex_options);
   struct blur_data final_upsample = {0};
   TRACY_ZONE_TEXT_f("Use Optimized Blur: %d", fx_options->use_optimized_blur);
   TRACY_ZONE_TEXT_f("Fused Composite: %d", fuse);
   if (!use_optimized || has_strength) {
     // Render the blur into its own buffer
     struct fx_render_blur_pass_options blur_options = *fx_options;
+    bool backdrop_leased = false;
+    struct fx_framebuffer* backdrop = NULL;
     if (use_optimized) {
       // Re-blur the saved non-blurred version of the optimized blur.
       // Isn't as efficient as just using the optimized blur buffer
       blur_options.current_buffer = fbos->optimized_no_blur_buffer;
     } else {
-      blur_options.current_buffer = animation_backdrop(pass);
+      backdrop = animation_backdrop(pass, fx_options, &effective_blur, &backdrop_leased);
+      blur_options.current_buffer = backdrop;
     }
-    buffer = get_main_buffer_blur(pass, &blur_options, fuse ? &final_upsample : NULL);
+    buffer = get_main_buffer_blur(pass, &blur_options, fuse, fuse ? &final_upsample : NULL);
+    buffer_leased = buffer != NULL;
+    if (backdrop_leased) {
+      fx_scratch_release(fbos, backdrop);
+    }
   } else {
-    buffer = fbos->optimized_blur_buffer;
+    final_upsample = effective_blur;
+    if (fuse) {
+      buffer = fbos->optimized_blur_buffer;
+    } else {
+      const struct wlr_box full_bounds = {0, 0, out_w, out_h};
+      struct fx_framebuffer* full_buffer = acquire_scratch_buffer(pass, true, full_bounds.width, full_bounds.height);
+      if (full_buffer != NULL) {
+        struct fx_render_blur_pass_options upsample_opts = *fx_options;
+        pixman_region32_t shifted_clip;
+        pixman_region32_t* clip_for_damage = NULL;
+        if (fx_options->tex_options.base.clip != NULL) {
+          pixman_region32_init(&shifted_clip);
+          pixman_region32_copy(&shifted_clip, fx_options->tex_options.base.clip);
+          pixman_region32_translate(&shifted_clip, opt_x, opt_y);
+          clip_for_damage = &shifted_clip;
+        }
+        pixman_region32_t damage;
+        init_blur_damage_region(&damage, clip_for_damage, NULL, &final_upsample, full_bounds.width, full_bounds.height);
+        if (clip_for_damage != NULL) {
+          pixman_region32_fini(&shifted_clip);
+        }
+        upsample_opts.current_buffer = fbos->optimized_blur_buffer;
+        upsample_opts.blur_data = &final_upsample;
+        upsample_opts.tex_options.base.transform = WL_OUTPUT_TRANSFORM_NORMAL;
+        upsample_opts.tex_options.base.filter_mode = WLR_SCALE_FILTER_BILINEAR;
+        upsample_opts.tex_options.base.clip = &damage;
+        render_blur_segments(
+            pass, &upsample_opts, &renderer->shaders.blur2, &renderer->shaders.blur2_with_effects, 2, 1, &full_bounds,
+            full_buffer
+        );
+        pixman_region32_fini(&damage);
+        fx_framebuffer_bind(pass->buffer);
+        buffer = full_buffer;
+        buffer_leased = true;
+      }
+    }
   }
   TRACY_ZONE_TEXT_f("Optimized Blur Successfully Used: %d", buffer && use_optimized);
   if (!buffer) {
@@ -3081,6 +3389,8 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
     masked = stencil_mask_init(pass);
   }
   if (masked) {
+    const bool prev_suppress_capture = pass->suppress_capture_draws;
+    pass->suppress_capture_draws = true;
     if (fx_options->mask_texture_count > 0) {
       for (size_t i = 0; i < fx_options->mask_texture_count; i++) {
         struct fx_render_texture_options mask_options = fx_options->mask_textures[i];
@@ -3094,25 +3404,52 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
       mask_options.clipped_region = fx_options->clipped_region;
       fx_render_pass_add_texture(pass, &mask_options);
     }
+    pass->suppress_capture_draws = prev_suppress_capture;
 
     stencil_mask_close(true);
   }
 
+  // Visibility/damage regions can extend beyond the node at fractional
+  // output scales. The full-output composite quad must still paint only the
+  // original blur box; the expanded blur kernel is sampling support, not ink.
+  const pixman_region32_t* original_clip = tex_options->base.clip;
+  pixman_region32_t composite_clip;
+  pixman_region32_init_rect(
+      &composite_clip, tex_options->base.dst_box.x, tex_options->base.dst_box.y, tex_options->base.dst_box.width,
+      tex_options->base.dst_box.height
+  );
+  if (original_clip != NULL) {
+    pixman_region32_intersect(&composite_clip, &composite_clip, original_clip);
+  }
+  tex_options->base.clip = &composite_clip;
+
+  const bool sampled_optimized = use_optimized && !has_strength;
   if (fuse) {
-    render_blur_composite(pass, fx_options, buffer, blur_texture, &final_upsample);
+    render_blur_composite(
+        pass, fx_options, buffer, blur_texture, &final_upsample,
+        sampled_optimized ? out_w : pass->buffer->buffer->width,
+        sampled_optimized ? out_h : pass->buffer->buffer->height, sampled_optimized ? opt_x : 0,
+        sampled_optimized ? opt_y : 0
+    );
   } else {
+    const int src_x = sampled_optimized ? opt_x : 0;
+    const int src_y = sampled_optimized ? opt_y : 0;
+    const int draw_w =
+        pass->buffer->buffer->width < buffer->buffer->width ? pass->buffer->buffer->width : buffer->buffer->width;
+    const int draw_h =
+        pass->buffer->buffer->height < buffer->buffer->height ? pass->buffer->buffer->height : buffer->buffer->height;
     // Draw the blurred texture
     tex_options->base.dst_box = (struct wlr_box){
         .x = 0,
         .y = 0,
-        .width = buffer->buffer->width,
-        .height = buffer->buffer->height,
+        .width = draw_w,
+        .height = draw_h,
     };
     tex_options->base.src_box = (struct wlr_fbox){
-        .x = 0,
-        .y = 0,
-        .width = buffer->buffer->width,
-        .height = buffer->buffer->height,
+        .x = src_x,
+        .y = src_y,
+        .width = draw_w,
+        .height = draw_h,
     };
     tex_options->base.texture = &blur_texture->wlr_texture;
     if (pass->has_color_transform) {
@@ -3124,6 +3461,9 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
     fx_render_pass_add_texture(pass, tex_options);
   }
 
+  tex_options->base.clip = original_clip;
+  pixman_region32_fini(&composite_clip);
+
   wlr_texture_destroy(&blur_texture->wlr_texture);
 
   // Finish stenciling
@@ -3132,25 +3472,34 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
   }
 
 finish:
+  if (buffer_leased) {
+    fx_scratch_release(fbos, buffer);
+  }
   pop_fx_debug(renderer);
   TRACY_BOTH_ZONES_END;
 }
 
-bool fx_render_pass_optimized_blur_stale(const struct fx_gles_render_pass* pass) {
-  const struct fx_offscreen_buffers* fbos = pass->fx_offscreen_buffers;
-  // A group capture neither draws the output blur nor can render it.
-  return pass->group_depth == 0
+static bool optimized_blur_usable(const struct fx_gles_render_pass* pass, const struct fx_offscreen_buffers* fbos) {
+  return optimized_blur_target_aligned(pass)
       && fbos != NULL
       && fbos->optimized_blur_buffer != NULL
-      && (!fbos->optimized_blur_valid
-          || fbos->optimized_blur_sdr_tf != linear_sdr_tf(pass)
-          || !optimized_buffer_fits(pass, fbos->optimized_blur_buffer)
-          || !optimized_buffer_fits(pass, fbos->optimized_no_blur_buffer));
+      && fbos->optimized_blur_valid
+      && fbos->optimized_blur_sdr_tf == linear_sdr_tf(pass)
+      && optimized_buffers_fit(pass, fbos);
+}
+
+bool fx_render_pass_has_usable_optimized_blur(
+    const struct fx_gles_render_pass* pass, const struct fx_offscreen_buffers* fbos
+) {
+  return optimized_blur_usable(pass, fbos);
 }
 
 bool fx_render_pass_add_optimized_blur(
     struct fx_gles_render_pass* pass, struct fx_render_blur_pass_options* fx_options
 ) {
+  if (!optimized_blur_target_aligned(pass)) {
+    return false;
+  }
   if (pass->fx_offscreen_buffers == NULL) {
     wlr_log(WLR_ERROR, "FX Pass offscreen buffers not initialized. Skipping optimized blur...");
     return false;
@@ -3188,33 +3537,65 @@ bool fx_render_pass_add_optimized_blur(
   pixman_region32_t clip;
   pixman_region32_init_rect(&clip, dst_box.x, dst_box.y, dst_box.width, dst_box.height);
 
-  // Render the blur into its own buffer. Buffers that don't fit are replaced
-  // below and hold nothing yet; buffers that fit keep their last render until
-  // a new one is written.
+  // Render the half-resolution blur into optimized_blur_buffer so consumers
+  // fuse the final upsample without storing a full-resolution copy.
   struct fx_offscreen_buffers* fbos = pass->fx_offscreen_buffers;
-  if (!optimized_buffer_fits(pass, fbos->optimized_blur_buffer)
-      || !optimized_buffer_fits(pass, fbos->optimized_no_blur_buffer)) {
+  const int half_w = blur_level_dim(pass->buffer->buffer->width, 2);
+  const int half_h = blur_level_dim(pass->buffer->buffer->height, 2);
+  if (!optimized_buffers_fit(pass, fbos)) {
     fbos->optimized_blur_valid = false;
   }
-  struct fx_framebuffer* blur_buffer = ensure_offscreen_buffer(pass, &fbos->optimized_blur_buffer, false);
-  struct fx_framebuffer* no_blur_buffer = ensure_offscreen_buffer(pass, &fbos->optimized_no_blur_buffer, false);
+  struct fx_framebuffer* blur_buffer =
+      ensure_offscreen_buffer_size(pass, &fbos->optimized_blur_buffer, false, half_w, half_h);
+  if (blur_buffer != NULL) {
+    fbos->optimized_blur_source_width = pass->buffer->buffer->width;
+    fbos->optimized_blur_source_height = pass->buffer->buffer->height;
+  }
+  if (pass->skip_optimized_no_blur && fbos->optimized_no_blur_buffer != NULL) {
+    if (fbos->optimized_no_blur_buffer->buffer != NULL) {
+      wlr_buffer_drop(fbos->optimized_no_blur_buffer->buffer);
+    } else {
+      fx_framebuffer_destroy(fbos->optimized_no_blur_buffer);
+    }
+    fbos->optimized_no_blur_buffer = NULL;
+  }
+  struct fx_framebuffer* no_blur_buffer =
+      pass->skip_optimized_no_blur ? NULL : ensure_offscreen_buffer(pass, &fbos->optimized_no_blur_buffer, false);
   struct fx_framebuffer* fx_buffer = NULL;
-  struct fx_framebuffer* backdrop = animation_backdrop(pass);
-  if (blur_buffer != NULL && no_blur_buffer != NULL) {
-    struct fx_render_blur_pass_options blur_options = *fx_options;
+  struct fx_render_blur_pass_options blur_options = *fx_options;
+  blur_options.tex_options.base.clip = &clip;
+  bool backdrop_leased = false;
+  struct fx_framebuffer* backdrop = animation_backdrop(pass, &blur_options, fx_options->blur_data, &backdrop_leased);
+  if (blur_buffer != NULL && (pass->skip_optimized_no_blur || no_blur_buffer != NULL)) {
     blur_options.current_buffer = backdrop;
-    blur_options.tex_options.base.clip = &clip;
-    fx_buffer = get_main_buffer_blur(pass, &blur_options, NULL);
+    fx_buffer = get_main_buffer_blur(pass, &blur_options, true, NULL);
   }
   bool rendered = false;
   if (fx_buffer != NULL) {
-    // Render the newly blurred content into the blur_buffer
-    rendered = fx_render_pass_read_to_buffer(pass, &clip, blur_buffer, fx_buffer);
+    // Include the Down/Up-sample kernel halo around dst_box so fused/split
+    // consumers and partial-strength re-blurs near dst_box edges have valid neighbors.
+    struct blur_data effective_blur = blur_data_apply_strength(fx_options->blur_data, fx_options->blur_strength);
+    pixman_region32_t expanded_clip;
+    init_blur_damage_region(
+        &expanded_clip, &clip, NULL, &effective_blur, pass->buffer->buffer->width, pass->buffer->buffer->height
+    );
 
-    // Save the current scene pass state
-    rendered = fx_render_pass_read_to_buffer(pass, &clip, no_blur_buffer, backdrop) && rendered;
+    pixman_region32_t half_clip;
+    pixman_region32_init(&half_clip);
+    wlr_region_scale(&half_clip, &expanded_clip, 0.5F);
+    rendered = fx_render_pass_read_to_buffer(pass, &half_clip, blur_buffer, fx_buffer);
+    pixman_region32_fini(&half_clip);
+
+    if (!pass->skip_optimized_no_blur) {
+      rendered = fx_render_pass_read_to_buffer(pass, &expanded_clip, no_blur_buffer, backdrop) && rendered;
+    }
+    pixman_region32_fini(&expanded_clip);
+    fx_scratch_release(fbos, fx_buffer);
     fbos->optimized_blur_valid = rendered;
     fbos->optimized_blur_sdr_tf = linear_sdr_tf(pass);
+  }
+  if (backdrop_leased) {
+    fx_scratch_release(fbos, backdrop);
   }
 
   pixman_region32_fini(&clip);
@@ -3246,6 +3627,13 @@ bool fx_render_pass_read_to_buffer(
     goto done;
   }
 
+  const int dst_w = dst_buffer->buffer->width;
+  const int dst_h = dst_buffer->buffer->height;
+  const int src_w = src_buffer->buffer->width;
+  const int src_h = src_buffer->buffer->height;
+  const int copy_w = dst_w < src_w ? dst_w : src_w;
+  const int copy_h = dst_h < src_h ? dst_h : src_h;
+
   // These buffers hold whatever the pass target holds, so the copy must not
   // convert anything. In two-pass mode that is linear light: leaving the
   // transfer function unset would make the texture path treat the source as
@@ -3264,14 +3652,14 @@ bool fx_render_pass_read_to_buffer(
           (struct wlr_box){
               .x = 0,
               .y = 0,
-              .width = dst_buffer->buffer->width,
-              .height = dst_buffer->buffer->height,
+              .width = copy_w,
+              .height = copy_h,
           },
       .src_box = (struct wlr_fbox){
           .x = 0,
           .y = 0,
-          .width = src_buffer->buffer->width,
-          .height = src_buffer->buffer->height,
+          .width = copy_w,
+          .height = copy_h,
       },
   };
   if (pass->has_color_transform) {
@@ -3282,14 +3670,21 @@ bool fx_render_pass_read_to_buffer(
   // transform, so a copy into an offscreen buffer must not extend the
   // region that gets copied out at submit time.
   const bool suppress_updated = pass->suppress_updated;
+  const bool suppress_capture = pass->suppress_capture_draws;
+  const struct temp_viewport vp = temp_viewport_begin(pass, copy_w, copy_h);
   pass->suppress_updated = suppress_updated || dst_buffer != pass->buffer;
+  pass->suppress_capture_draws = suppress_capture || dst_buffer != pass->buffer;
+  if (dst_buffer != pass->buffer) {
+  }
   fx_framebuffer_bind(dst_buffer);
   wlr_render_pass_add_texture(&pass->base, &options);
   pass->suppress_updated = suppress_updated;
+  pass->suppress_capture_draws = suppress_capture;
   wlr_texture_destroy(src_tex);
 
   // Bind back to the main WLR buffer
   fx_framebuffer_bind(pass->buffer);
+  temp_viewport_end(pass, &vp);
   copied = true;
 
 done:
@@ -3345,6 +3740,16 @@ void fx_renderer_fail_target_copies_for_test(struct wlr_renderer* renderer, bool
 
 void fx_renderer_fail_animation_capture_for_test(struct wlr_renderer* renderer, bool fail) {
   fx_get_renderer(renderer)->fail_animation_capture_for_test = fail;
+}
+
+void fx_render_pass_release_shadow_caster(struct fx_gles_render_pass* pass, struct wlr_texture* caster) {
+  if (caster != NULL) {
+    wlr_texture_destroy(caster);
+  }
+  if (pass != NULL && pass->shadow_caster_fb != NULL) {
+    fx_scratch_release(pass->fx_offscreen_buffers, pass->shadow_caster_fb);
+    pass->shadow_caster_fb = NULL;
+  }
 }
 
 void fx_renderer_fail_effect_capture_for_test(struct wlr_renderer* renderer, bool fail) {

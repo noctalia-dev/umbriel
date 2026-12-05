@@ -224,6 +224,11 @@ namespace {
           return label;
         }
         return name;
+      case umbriel::ActionArgKind::ArrangeLayout:
+        if (const auto* arg = umbriel::payloadIf<umbriel::ArrangeLayoutArg>(bind)) {
+          return name + " " + std::string(umbriel::layoutModeName(arg->mode));
+        }
+        return name;
       case umbriel::ActionArgKind::WindowRegion:
         if (const auto* arg = umbriel::payloadIf<umbriel::WindowRegionArg>(bind)) {
           return name + " " + std::string(umbriel::windowRegionName(arg->region));
@@ -304,6 +309,11 @@ namespace {
       case umbriel::ActionArgKind::SkipConfirmation:
         if (const auto* quit = umbriel::payloadIf<umbriel::QuitArg>(bind); quit != nullptr && quit->skipConfirmation) {
           return name + " skip-confirmation";
+        }
+        return name;
+      case umbriel::ActionArgKind::OverviewMode:
+        if (const auto* mode = umbriel::payloadIf<umbriel::OverviewModeArg>(bind); mode != nullptr && mode->spread) {
+          return name + " spread";
         }
         return name;
       case umbriel::ActionArgKind::SdrWhite:
@@ -504,6 +514,7 @@ namespace {
     case A::WorkspaceMoveDown:
     case A::WorkspaceMoveUp:
     case A::WorkspaceSetLayout:
+    case A::WorkspaceArrange:
     case A::WorkspaceMoveToOutput:
     case A::WorkspaceMoveToOutputLeft:
     case A::WorkspaceMoveToOutputRight:
@@ -517,6 +528,7 @@ namespace {
     case A::WorkspaceSwapActiveOutputDown:
     case A::WorkspaceSwapActiveOutputNext:
     case A::WorkspaceSwapActiveOutputPrevious:
+    case A::WorkspaceSwap:
       return Group::Workspaces;
     case A::OutputFocusLeft:
     case A::OutputFocusRight:

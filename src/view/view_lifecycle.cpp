@@ -154,6 +154,7 @@ namespace umbriel {
 
   void View::onCommit(wl_listener* listener, void* /*data*/) {
     View* self = wl_container_of(listener, self, m_commit);
+    self->applyPendingXdgToplevelIcon();
     self->handleCommit();
   }
 
@@ -161,6 +162,7 @@ namespace umbriel {
     ViewSurfaceWatch* watch;
     watch = wl_container_of(listener, watch, commit);
     watch->view->syncContentType(watch->surface);
+    watch->view->syncClientBlur(watch->surface);
   }
 
   void View::onViewSurfaceNewSubsurface(wl_listener* listener, void* data) {
@@ -300,6 +302,7 @@ namespace umbriel {
     // Refresh only the root cache here, then let each descendant's own commit
     // keep its cached double-buffered state authoritative.
     syncContentType(rootSurface());
+    applyPendingXdgToplevelIcon();
     if (m_xsurface != nullptr) {
       // X11 has no initial-commit handshake: send the opening configure now. The first buffer is presented through
       // committedContentBox() until the client redraws at the configured size.
@@ -518,11 +521,14 @@ namespace umbriel {
     const bool focusOnMap =
         activateOnMap || (!deferredActivation.value_or(false) && rule.defaultFocused.value_or(!protectsFullscreen));
     const bool hiddenScratchpad = assignedScratchpad && !m_onActiveWorkspace;
+    bool warpOnMap = false;
     if (!m_server->sessionLocked() && focusOnMap && !hiddenScratchpad && !launchPlacementSilent) {
       if (m_tiled && m_workspace != nullptr) {
         m_workspace->deferFocusChrome();
       }
       m_server->focusView(this, activateOnMap ? FocusReason::XdgActivation : FocusReason::Startup);
+      Overview* overview = m_server->overview();
+      warpOnMap = config().input.cursor.warpOnOpen && (overview == nullptr || !overview->active());
     } else if (deferredActivation.has_value()) {
       setUrgent(true);
     }
@@ -541,19 +547,19 @@ namespace umbriel {
       setMaximized(true);
     }
     if (placed && !assignedScratchpad && restoreToEdges) {
-      setMaximizedToEdges(true);
+      setMaximizedToEdges(true, true, focusOnMap);
     }
 
     // After default_maximize so maximize-to-edges wins the column, but before
     // fullscreen: setFullscreen leaves and restores the maximize-to-edges state.
     // These two also present a window that opens into a scratchpad.
     if (placed && rule.defaultMaximizeToEdges && *rule.defaultMaximizeToEdges) {
-      setMaximizedToEdges(true);
+      setMaximizedToEdges(true, true, focusOnMap);
     }
 
     // Fullscreen after workspace + focus so the view lands in the right place.
     if (placed && rule.defaultFullscreen && *rule.defaultFullscreen) {
-      setFullscreen(true);
+      setFullscreen(true, FullscreenExitLayout::Immediate, focusOnMap);
     }
 
     if (placed) {
@@ -629,6 +635,17 @@ namespace umbriel {
     if (m_workspace != nullptr) {
       // A remap can retain membership in an empty workspace without going through addView().
       m_workspace->group()->reconcileDynamic();
+    }
+    // Warp once the map has placed the view: warping flushes the pending arrange. An attached dialog hands focus to its
+    // placement root and does not warp, and a held button or drag keeps the pointer where the user has it.
+    const wlr_seat* seat = m_server->seat()->wlr();
+    if (warpOnMap
+        && m_workspace != nullptr
+        && m_workspace->focusedView() == this
+        && m_server->cursor()->isPassthrough()
+        && seat->drag == nullptr
+        && seat->pointer_state.button_count == 0) {
+      m_server->cursor()->warpToView(*this);
     }
   }
 
@@ -722,6 +739,9 @@ namespace umbriel {
     }
     // Replacement focus can hide the closing tab. Capture while its current visibility still decides eligibility.
     const CloseSnapshotId snapshot = animateClose ? beginCloseAnimation(snapshotWorkspace) : kInvalidCloseSnapshot;
+    // Where the live window stacks decides where its snapshot fades: a tile stays under the floating windows.
+    const bool snapshotTiled =
+        snapshotWorkspace != nullptr && m_sceneTree->node.parent == snapshotWorkspace->viewLayer(true);
     // After the close capture, so a minimized window closes unseen. The live node is not re-enabled: a remap shows the
     // window normally.
     if (m_minimized) {
@@ -749,7 +769,7 @@ namespace umbriel {
             && View::fromSurface(seat->keyboard_state.focused_surface) == this
             && !m_server->sessionLocked()
             && !padTookFocus) {
-          m_server->focusView(replacement, FocusReason::Directional);
+          m_server->focusView(replacement, m_tiled ? FocusReason::Directional : FocusReason::Refocus);
         } else {
           m_workspace->setFocusedView(replacement);
         }
@@ -783,7 +803,7 @@ namespace umbriel {
     cancelFadeAnimation();
     // The workspace owns the snapshot's visibility and its slide translation from here.
     if (snapshot != kInvalidCloseSnapshot && snapshotWorkspace != nullptr) {
-      snapshotWorkspace->trackCloseSnapshot(snapshot, m_presentedBox);
+      snapshotWorkspace->trackCloseSnapshot(snapshot, m_presentedBox, snapshotTiled);
     }
     cancelSizeAnimation();
     m_tiledSizeRequest.reset();
@@ -795,7 +815,7 @@ namespace umbriel {
     m_presentation.setBackdropEnabled(false);
     if (currentFullscreen() || scheduledFullscreen()) {
       // Move out of the fullscreen layer back to the normal workspace/xdg tree.
-      setSceneParent(m_workspace ? m_workspace->viewLayer(m_tiled) : m_server->xdgTree());
+      setSceneParent(m_workspace ? m_workspace->viewLayer(m_tiled) : m_server->sceneRoots().tree(SceneRoot::Windows));
     }
     const bool hadRuntimeEffects = m_effects.slot(EffectKind::Border).runtimeSelector.has_value()
         || m_effects.slot(EffectKind::Window).runtimeSelector.has_value();
@@ -955,6 +975,11 @@ namespace umbriel {
     // stay visible and buffer content outside the window is excluded; window-owned popups are separate children.
     const wlr_box captureClip = committedContentBox();
     wlr_scene_subsurface_tree_set_clip(&m_captureScene->tree.node, &captureClip);
+    for (const auto& capture : m_captureSources) {
+      if (!capture->revoked) {
+        umbrielfx_scene_capture_source_refresh(capture->source);
+      }
+    }
   }
 
   void View::handleCommit(bool reconfigureOpeningState) {
@@ -1265,11 +1290,7 @@ namespace umbriel {
       wlr_ext_foreign_toplevel_handle_v1_destroy(m_extForeign);
       m_extForeign = nullptr;
     }
-    if (m_captureSource != nullptr) {
-      wl_list_remove(&m_captureSourceDestroy.link);
-      m_captureSourceDestroy.link.next = nullptr;
-      m_captureSource = nullptr;
-    }
+    clearCaptureSources();
 
     clearViewSurfaceWatches();
 

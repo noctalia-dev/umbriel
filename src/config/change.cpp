@@ -138,6 +138,7 @@ namespace umbriel {
             || lhs.matchContentType != rhs.matchContentType
             || lhs.matchFocused != rhs.matchFocused
             || lhs.matchFloating != rhs.matchFloating
+            || lhs.matchFullscreen != rhs.matchFullscreen
             || lhs.matchMaximized != rhs.matchMaximized
             || lhs.matchMaximizedToEdges != rhs.matchMaximizedToEdges
             || lhs.matchPinned != rhs.matchPinned
@@ -223,8 +224,9 @@ namespace umbriel {
         || before.workspaces.emptyAbove != after.workspaces.emptyAbove
         || !sameDynamicWorkspaceDeclarations(before, after);
     const bool outputLayout = outputNamesChanged || outputProjectionChanged(before, after, sameOutputLayout);
-    const bool sceneBlur =
-        before.appearance.blur != after.appearance.blur || before.optimizedBlurNeeded() != after.optimizedBlurNeeded();
+    const bool sceneBlur = before.appearance.blur != after.appearance.blur
+        || before.optimizedBlurNeeded() != after.optimizedBlurNeeded()
+        || before.clientBlurAvailable() != after.clientBlurAvailable();
     const bool focusAppearance = before.animation.enabled != after.animation.enabled
         || before.animation.dimUnfocused != after.animation.dimUnfocused
         || before.animation.windowsOpacity != after.animation.windowsOpacity;

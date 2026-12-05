@@ -12,28 +12,58 @@ blur = true
 
 ### Transparency and blur
 
-| Key                 | Default | Description                                                                               |
-| ------------------- | ------- | ----------------------------------------------------------------------------------------- |
-| `opacity`           | `1.0`   | Surface opacity, 0.0 to 1.0.                                                              |
-| `blur`              | off     | Blur behind the window, including a translucent Umbriel title bar.                        |
-| `blur_popups`       | off     | Also blur the window's popups. Popups always blur the live content behind them.           |
-| `blur_ignore_alpha` | `0.5`   | Skip blur where the content is more transparent than this, 0.0 to 1.0.                    |
-| `blur_optimized`    | global  | Override `appearance.blur.optimized`.                                                     |
-| `dim_behind`        | `0.0`   | Darken what is below the window on its output, 0.0 to 1.0. See [Dim behind](#dim-behind). |
+| Key                    | Default | Description                                                                                            |
+| ---------------------- | ------- | ------------------------------------------------------------------------------------------------------ |
+| `opacity`              | `1.0`   | Surface opacity, 0.0 to 1.0.                                                                           |
+| `blur`                 | off     | Blur behind the window, including a translucent Umbriel title bar.                                     |
+| `blur_popups`          | off     | Also blur the window's popups. Popups always blur the live content behind them.                        |
+| `blur_client_requests` | global  | Honor client blur requests for the window and its popups; overrides `appearance.blur.client_requests`. |
+| `blur_ignore_alpha`    | `0.4`   | Skip blur where the content is more transparent than this, 0.0 to 1.0.                                 |
+| `blur_optimized`       | global  | Override `appearance.blur.optimized`.                                                                  |
+| `dim_behind`           | `0.0`   | Darken what is below the window on its output, 0.0 to 1.0. See [Dim behind](#dim-behind).              |
+
+### Client blur requests
+
+`blur_client_requests` decides whether an application controls blur through `ext_background_effect_v1`. When `true`, a non-empty client region enables blur for that surface without a `blur` or `blur_popups` rule, and an empty region disables it even under a rule. When `false`, the application's requests are ignored and `blur` and `blur_popups` control their respective surfaces.
+
+An unset value inherits `[appearance.blur].client_requests`. Later matching rules override earlier ones. The setting follows the window and its popups as rules change or the config is reloaded; it does not hide the protocol from the application.
+
+```toml
+# Keep compositor-controlled blur for this application's transparent windows.
+[[window_rule]]
+match.app_id = '^org\.gnome\.Nautilus$'
+blur = true
+blur_client_requests = false
+```
+
+A rule can also set `blur_client_requests = true` when the global default is `false`. The protocol advertises blur whenever the global default or any window rule allows client requests, so applications can still request it. `[appearance.blur].enabled = false` remains the master switch.
 
 ### Borders, corners, and shadow
 
-| Key                      | Default | Description                                                                                                                     |
-| ------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `border_width`           | global  | Override `appearance.border_width`, 0 to 100.                                                                                   |
-| `outer_border_width`     | global  | Override `appearance.outer_border_width`, 0 to 100.                                                                             |
-| `border_color_focused`   | global  | Override `colors.border.focused`.                                                                                               |
-| `border_color_unfocused` | global  | Override `colors.border.unfocused`.                                                                                             |
-| `border_color_outer`     | global  | Override `colors.border.outer`.                                                                                                 |
-| `corner_radius`          | global  | Override `appearance.corner_radius`, 0 to 100.                                                                                  |
-| `shadow`                 | global  | Override `appearance.shadow.enabled`.                                                                                           |
-| `title_bar`              | global  | `"on"`, `"negotiated"`, `"forced"`, or `"off"`; overrides `appearance.title_bar.mode`.                                          |
-| `title_bar_buttons`      | global  | Override `appearance.title_bar.buttons`: any of `"minimize"`, `"maximize"`, `"close"` from the title outward, or `[]` for none. |
+| Key                              | Default | Description                                                                                                                     |
+| -------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `border_width`                   | global  | Override `appearance.border_width`, 0 to 100.                                                                                   |
+| `outer_border_width`             | global  | Override `appearance.outer_border_width`, 0 to 100.                                                                             |
+| `border_color_focused`           | global  | Override `colors.border.focused`.                                                                                               |
+| `border_color_unfocused`         | global  | Override `colors.border.unfocused`.                                                                                             |
+| `border_color_outer`             | global  | Override `colors.border.outer`.                                                                                                 |
+| `corner_radius`                  | global  | Override `appearance.corner_radius`, 0 to 100.                                                                                  |
+| `shadow`                         | global  | Override `appearance.shadow.enabled`.                                                                                           |
+| `title_bar`                      | global  | `"on"`, `"negotiated"`, `"forced"`, or `"off"`; overrides `appearance.title_bar.mode`.                                          |
+| `title_bar_buttons`              | global  | Override `appearance.title_bar.buttons`: any of `"minimize"`, `"maximize"`, `"close"` from the title outward, or `[]` for none. |
+| `title_bar_background`           | global  | Override `colors.title_bar.background`.                                                                                         |
+| `title_bar_background_unfocused` | global  | Override `colors.title_bar.background_unfocused`.                                                                               |
+| `title_bar_text`                 | global  | Override `colors.title_bar.text`.                                                                                               |
+| `title_bar_text_unfocused`       | global  | Override `colors.title_bar.text_unfocused`.                                                                                     |
+| `title_bar_close`                | global  | Override `colors.title_bar.close`.                                                                                              |
+| `title_bar_close_glyph`          | global  | Override `colors.title_bar.close_glyph`.                                                                                        |
+| `title_bar_close_glyph_hover`    | global  | Override `colors.title_bar.close_glyph_hover`.                                                                                  |
+| `title_bar_maximize`             | global  | Override `colors.title_bar.maximize`.                                                                                           |
+| `title_bar_maximize_glyph`       | global  | Override `colors.title_bar.maximize_glyph`.                                                                                     |
+| `title_bar_maximize_glyph_hover` | global  | Override `colors.title_bar.maximize_glyph_hover`.                                                                               |
+| `title_bar_minimize`             | global  | Override `colors.title_bar.minimize`.                                                                                           |
+| `title_bar_minimize_glyph`       | global  | Override `colors.title_bar.minimize_glyph`.                                                                                     |
+| `title_bar_minimize_glyph_hover` | global  | Override `colors.title_bar.minimize_glyph_hover`.                                                                               |
 
 ### Effects
 

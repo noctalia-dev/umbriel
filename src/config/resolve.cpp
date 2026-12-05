@@ -168,13 +168,20 @@ namespace umbriel {
     // A rule without a pattern places no constraint, which an empty pattern does not change. With any, the value must
     // be present and one of them must match: a client that never set an identity string matches nothing, while one that
     // set it to empty matches a pattern accepting the empty string.
+    constexpr size_t kMaxRuleMatchLength = 1024;
+
     bool patternMatches(const RegexPatterns& patterns, const std::optional<std::string_view>& value) {
       if (!patterns.constrains()) {
         return true;
       }
-      return value.has_value() && std::ranges::any_of(patterns.regexes, [&](const std::regex& regex) {
-               return std::regex_search(value->begin(), value->end(), regex);
-             });
+      if (!value.has_value()) {
+        return false;
+      }
+      // Client-controlled titles and IDs can be arbitrarily long; cap before backtracking regex matching.
+      const std::string_view bounded = value->substr(0, kMaxRuleMatchLength);
+      return std::ranges::any_of(patterns.regexes, [&](const std::regex& regex) {
+        return std::regex_search(bounded.begin(), bounded.end(), regex);
+      });
     }
 
     // `match.output` searches the connector name and the EDID descriptor, so a rule can name a port
@@ -204,7 +211,10 @@ namespace umbriel {
     // Unlike window rules, the whole value must match: a substring grant would let an application choose an ID
     // embedding someone else's pattern.
     bool matchesWhole(const RegexPatterns& patterns, std::string_view value) {
-      return !value.empty() && std::ranges::any_of(patterns.regexes, [&](const std::regex& regex) {
+      if (value.empty() || value.size() > kMaxRuleMatchLength) {
+        return false;
+      }
+      return std::ranges::any_of(patterns.regexes, [&](const std::regex& regex) {
         return std::regex_match(value.begin(), value.end(), regex);
       });
     }
@@ -289,6 +299,9 @@ namespace umbriel {
         continue;
       }
       if (rule.matchFloating && *rule.matchFloating != state.floating) {
+        continue;
+      }
+      if (rule.matchFullscreen && *rule.matchFullscreen != state.fullscreen) {
         continue;
       }
       if (rule.matchMaximized && *rule.matchMaximized != state.maximized) {
@@ -412,6 +425,9 @@ namespace umbriel {
       if (rule.blurPopups) {
         resolved.blurPopups = rule.blurPopups;
       }
+      if (rule.blurClientRequests) {
+        resolved.blurClientRequests = rule.blurClientRequests;
+      }
       if (rule.blurIgnoreAlpha) {
         resolved.blurIgnoreAlpha = rule.blurIgnoreAlpha;
       }
@@ -432,6 +448,45 @@ namespace umbriel {
       }
       if (rule.borderColorOuter) {
         resolved.borderColorOuter = rule.borderColorOuter;
+      }
+      if (rule.titleBarBackground) {
+        resolved.titleBarBackground = rule.titleBarBackground;
+      }
+      if (rule.titleBarBackgroundUnfocused) {
+        resolved.titleBarBackgroundUnfocused = rule.titleBarBackgroundUnfocused;
+      }
+      if (rule.titleBarText) {
+        resolved.titleBarText = rule.titleBarText;
+      }
+      if (rule.titleBarTextUnfocused) {
+        resolved.titleBarTextUnfocused = rule.titleBarTextUnfocused;
+      }
+      if (rule.titleBarClose) {
+        resolved.titleBarClose = rule.titleBarClose;
+      }
+      if (rule.titleBarCloseGlyph) {
+        resolved.titleBarCloseGlyph = rule.titleBarCloseGlyph;
+      }
+      if (rule.titleBarCloseGlyphHover) {
+        resolved.titleBarCloseGlyphHover = rule.titleBarCloseGlyphHover;
+      }
+      if (rule.titleBarMaximize) {
+        resolved.titleBarMaximize = rule.titleBarMaximize;
+      }
+      if (rule.titleBarMaximizeGlyph) {
+        resolved.titleBarMaximizeGlyph = rule.titleBarMaximizeGlyph;
+      }
+      if (rule.titleBarMaximizeGlyphHover) {
+        resolved.titleBarMaximizeGlyphHover = rule.titleBarMaximizeGlyphHover;
+      }
+      if (rule.titleBarMinimize) {
+        resolved.titleBarMinimize = rule.titleBarMinimize;
+      }
+      if (rule.titleBarMinimizeGlyph) {
+        resolved.titleBarMinimizeGlyph = rule.titleBarMinimizeGlyph;
+      }
+      if (rule.titleBarMinimizeGlyphHover) {
+        resolved.titleBarMinimizeGlyphHover = rule.titleBarMinimizeGlyphHover;
       }
       if (rule.borderWidth) {
         resolved.borderWidth = rule.borderWidth;
@@ -456,6 +511,24 @@ namespace umbriel {
       }
     }
     return resolved;
+  }
+
+  Config::Colors::TitleBar resolveTitleBarColors(const Config::Colors::TitleBar& base, const ResolvedWindowRule& rule) {
+    return {
+        .background = rule.titleBarBackground.value_or(base.background),
+        .backgroundUnfocused = rule.titleBarBackgroundUnfocused.value_or(base.backgroundUnfocused),
+        .text = rule.titleBarText.value_or(base.text),
+        .textUnfocused = rule.titleBarTextUnfocused.value_or(base.textUnfocused),
+        .close = rule.titleBarClose.value_or(base.close),
+        .closeGlyph = rule.titleBarCloseGlyph.value_or(base.closeGlyph),
+        .closeGlyphHover = rule.titleBarCloseGlyphHover.value_or(base.closeGlyphHover),
+        .maximize = rule.titleBarMaximize.value_or(base.maximize),
+        .maximizeGlyph = rule.titleBarMaximizeGlyph.value_or(base.maximizeGlyph),
+        .maximizeGlyphHover = rule.titleBarMaximizeGlyphHover.value_or(base.maximizeGlyphHover),
+        .minimize = rule.titleBarMinimize.value_or(base.minimize),
+        .minimizeGlyph = rule.titleBarMinimizeGlyph.value_or(base.minimizeGlyph),
+        .minimizeGlyphHover = rule.titleBarMinimizeGlyphHover.value_or(base.minimizeGlyphHover),
+    };
   }
 
   ResolvedLayerRule resolveLayerRules(
@@ -486,6 +559,9 @@ namespace umbriel {
       }
       if (rule.optimized) {
         resolved.optimized = rule.optimized;
+      }
+      if (rule.blockCapture) {
+        resolved.blockCapture = rule.blockCapture;
       }
     }
     return resolved;

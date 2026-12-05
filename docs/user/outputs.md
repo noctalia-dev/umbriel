@@ -163,6 +163,10 @@ The `direct_scanout`, `vrr`, `tearing`, `hdr`, `sdr_white`, `sdr_transfer`, `col
 
 Window screenshots and window sharing render at the window's current output scale. A fullscreen window on a 3200×2000 output at scale 2.5 therefore captures at 3200×2000 pixels, while its logical size remains 1280×800. Fractional pixel dimensions round up. Moving the window to an output with a different scale or changing its output's scale updates ongoing capture sessions' buffer sizes.
 
+The `umbriel-capture-scale-v1` private protocol lets a client pass an `ext_foreign_toplevel_handle_v1` to opt in to an isolated window capture source and set a factor in `[0, 1]` before requesting that source. The factor multiplies the output scale; zero restores the output scale. Smaller factors shrink buffers and reduce capture rendering and readback cost without changing other clients' captures. Later changes update that client's source and follow output moves and scale changes. Destroying the controller restores the source to output scale; new source requests use the shared native source. Clients that do not opt in continue sharing the native-resolution source; opting in after requesting a source is not allowed.
+
+Each window supports up to 63 simultaneously retained private capture sources and one shared native source. The native source's slot is reserved even when it is not in use. Unreferenced sources are reclaimed when another source is requested; existing source handles and sessions remain usable.
+
 Larger capture buffers increase memory use, rendering and copying work, and may increase encoding work for window sharing. At scale 2.5 they contain 6.25 times as many pixels as a scale 1 capture of the same logical window. Applications that supply low-resolution buffers still have only that source detail. Idle capture sources do not render, and stopping the last session releases their output swapchain.
 
 ## Virtual outputs

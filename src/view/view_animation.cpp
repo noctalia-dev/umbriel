@@ -93,7 +93,7 @@ namespace umbriel {
     // The analytic fallback still follows the lifecycle fade. Shader-shaped
     // shadows get their opacity from captured pixels instead of this multiplier.
     const float shadowOpacity = fadeComposited() ? effective * m_fadeAlpha : effective;
-    m_decoration.setAlpha(shadowOpacity, blurAlpha());
+    m_decoration.setAlpha(shadowOpacity, surfaceBlurAlpha());
     if (m_chromeAttachment != nullptr) {
       m_chromeAttachment->setAlpha(chromeAlpha());
     }
@@ -416,13 +416,13 @@ namespace umbriel {
     setFadeAlpha(m_fadeAlpha);
     if (m_inScratchpad) {
       // A scratchpad lifted over fullscreen sits above the drag tree's usual place; keep the member above its backdrop.
-      wlr_scene_node_place_above(&m_server->dragTree()->node, &m_server->scratchpadTree()->node);
+      m_server->sceneRoots().liftDragAbove(SceneRoot::Scratchpads);
     } else if (m_pinned) {
-      wlr_scene_node_place_above(&m_server->dragTree()->node, &m_server->pinnedTree()->node);
+      m_server->sceneRoots().liftDragAbove(SceneRoot::Pinned);
     } else if (m_workspace != nullptr && m_workspace->floatingLayerRaised()) {
-      wlr_scene_node_place_above(&m_server->dragTree()->node, &m_server->fullscreenTree()->node);
+      m_server->sceneRoots().liftDragAbove(SceneRoot::Fullscreen);
     }
-    setSceneParent(m_server->dragTree());
+    setSceneParent(m_server->sceneRoots().tree(SceneRoot::Drag));
     setNodeEnabled(true);
     resetSurfaceClip();
     raiseToTop();
@@ -535,7 +535,7 @@ namespace umbriel {
       m_ssdFrame->setBlurLive(false);
     }
     setFadeAlpha(m_fadeAlpha);
-    wlr_scene_node_place_below(&m_server->dragTree()->node, &m_server->dragIconTree()->node);
+    m_server->sceneRoots().settleDrag();
     if (m_pinned) {
       restorePinnedSceneParent();
       if (m_workspace != nullptr) {
@@ -926,7 +926,10 @@ namespace umbriel {
         wlr_scene_node_set_animation(surfaceNode, FX_SLOT_WINDOWS_RESIZE, resizeShader, &parameters);
         const wlr_box empty{};
         wlr_scene_node_set_animation_output_clip(surfaceNode, m_heldSnapshotMasked ? &empty : nullptr);
-        m_resizeCrossfadeSlotBound = true;
+        if (!m_resizeCrossfadeSlotBound) {
+          m_resizeCrossfadeSlotBound = true;
+          applyEffectiveOpacity();
+        }
       } else if (m_resizeCrossfadeSlotBound) {
         if (surfaceNode != nullptr) {
           wlr_scene_node_set_animation_output_clip(surfaceNode, nullptr);
@@ -935,6 +938,7 @@ namespace umbriel {
         m_resizeCrossfadeSlotBound = false;
         m_resizeCrossfadeTransitionId = 0;
         m_resizeCrossfadeStartMsec.reset();
+        applyEffectiveOpacity();
       }
     }
     // Only the view's own content tree deforms; overview cards stay rigid.
@@ -1103,10 +1107,16 @@ namespace umbriel {
       openingFinished = m_mapped && !m_inScratchpad && !m_fade.animating() && m_fade.target() > m_fade.from();
     }
     if (m_focusDim.tick(nowMsec)) {
+      if (effectRegistry().animationPreset(AnimationEvent::DimUnfocused) == nullptr) {
+        m_focusDim.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
+      }
       setFadeAlpha(m_fadeAlpha);
       active = active || m_focusDim.animating();
     }
     const bool opacityChanged = m_ruleOpacity.tick(nowMsec);
+    if (opacityChanged) {
+      m_ruleOpacity.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
+    }
     const bool blurChanged = m_ruleBlur.tick(nowMsec);
     if (opacityChanged || blurChanged) {
       setFadeAlpha(m_fadeAlpha);
@@ -1118,6 +1128,7 @@ namespace umbriel {
       active = active || m_ruleOpacity.animating() || m_ruleBlur.animating();
     }
     if (m_modalShadeAlpha.tick(nowMsec)) {
+      m_modalShadeAlpha.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
       syncModalShade();
       active = active || m_modalShadeAlpha.animating();
     }

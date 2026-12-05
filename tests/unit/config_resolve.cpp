@@ -802,6 +802,30 @@ UMBRIEL_TEST(windowRuleOutputMatchesConnectorOrDescriptor) {
   CHECK(!noOutput.defaultScrollingExtent);
 }
 
+UMBRIEL_TEST(windowRulesMergeClientBlurRequestsLastWriterWins) {
+  Config config;
+  const auto resolve = [&](std::string_view appId, std::string_view title) {
+    return umbriel::resolveWindowRules(config, appId, title, std::nullopt, ContentType::None, {}, 0);
+  };
+  CHECK(!resolve("app", "window").blurClientRequests.has_value());
+
+  WindowRule defaults;
+  defaults.blurClientRequests = false;
+  config.windowRules.push_back(defaults);
+  WindowRule allowed;
+  allowed.appIdPatterns.add("^app$");
+  allowed.blurClientRequests = true;
+  config.windowRules.push_back(allowed);
+  WindowRule denied;
+  denied.titlePatterns.add("^private$");
+  denied.blurClientRequests = false;
+  config.windowRules.push_back(denied);
+
+  CHECK(resolve("app", "window").blurClientRequests == true);
+  CHECK(resolve("app", "private").blurClientRequests == false);
+  CHECK(resolve("other", "window").blurClientRequests == false);
+}
+
 UMBRIEL_TEST(windowRulesMergeDefaultScratchpadLastWriterWins) {
   Config config;
 
@@ -887,6 +911,27 @@ UMBRIEL_TEST(windowRulesMergeBorderColorsLastWriterWins) {
   CHECK(merged.borderColorOuter && (*merged.borderColorOuter)[2] == 0.3F);
 }
 
+UMBRIEL_TEST(windowRulesMergeTitleBarColors) {
+  Config config;
+  WindowRule first;
+  first.appIdPatterns.add("^foot$");
+  first.titleBarBackground = std::array<float, 4>{0.2F, 0.3F, 0.4F, 1.0F};
+  first.titleBarClose = std::array<float, 4>{0.9F, 0.1F, 0.1F, 1.0F};
+  config.windowRules.push_back(std::move(first));
+
+  WindowRule second;
+  second.titlePatterns.add("override");
+  second.titleBarText = std::array<float, 4>{0.8F, 0.8F, 0.8F, 1.0F};
+  config.windowRules.push_back(std::move(second));
+
+  const auto merged = umbriel::resolveWindowRules(config, "foot", "override", std::nullopt, ContentType::None, {}, 0);
+  const auto colors = umbriel::resolveTitleBarColors(config.colors.titleBar, merged);
+  CHECK(colors.background == (std::array<float, 4>{0.2F, 0.3F, 0.4F, 1.0F}));
+  CHECK(colors.close == (std::array<float, 4>{0.9F, 0.1F, 0.1F, 1.0F}));
+  CHECK(colors.text == (std::array<float, 4>{0.8F, 0.8F, 0.8F, 1.0F}));
+  CHECK(colors.backgroundUnfocused == config.colors.titleBar.backgroundUnfocused);
+}
+
 UMBRIEL_TEST(windowRulesMatchContentTypesAndComposeSelectors) {
   Config config;
 
@@ -968,6 +1013,11 @@ UMBRIEL_TEST(windowRulesMatchWindowStateSelectors) {
   scratchpadRule.opacity = 0.9;
   config.windowRules.push_back(std::move(scratchpadRule));
 
+  WindowRule fullscreenRule;
+  fullscreenRule.matchFullscreen = true;
+  fullscreenRule.allowTearing = true;
+  config.windowRules.push_back(std::move(fullscreenRule));
+
   WindowRule maximizedRule;
   maximizedRule.matchMaximized = true;
   maximizedRule.borderWidth = 0;
@@ -977,6 +1027,11 @@ UMBRIEL_TEST(windowRulesMatchWindowStateSelectors) {
   CHECK(!tiled.opacity);
   CHECK(!tiled.blur);
   CHECK(!tiled.borderWidth);
+  CHECK(!tiled.allowTearing);
+
+  const auto fullscreen =
+      umbriel::resolveWindowRules(config, "foot", "shell", std::nullopt, ContentType::None, {.fullscreen = true}, 0);
+  CHECK(fullscreen.allowTearing && *fullscreen.allowTearing);
 
   const auto maximized =
       umbriel::resolveWindowRules(config, "foot", "shell", std::nullopt, ContentType::None, {.maximized = true}, 0);
@@ -1334,23 +1389,27 @@ UMBRIEL_TEST(layerRulesMergeMatchingFieldsInOrder) {
   first.namespacePatterns.add("^panel$");
   first.blur = true;
   first.ignoreAlpha = 0.2;
+  first.blockCapture = true;
   config.layerRules.push_back(std::move(first));
 
   LayerRule second;
   second.namespacePatterns.add("^panel$");
   second.ignoreAlpha = 0.75;
   second.optimized = true;
+  second.blockCapture = false;
   config.layerRules.push_back(std::move(second));
 
   const auto resolved = umbriel::resolveLayerRules(config, "panel", umbriel::LayerShellLayer::Top, 0);
   CHECK(resolved.blur && *resolved.blur);
   CHECK(resolved.ignoreAlpha && *resolved.ignoreAlpha == 0.75);
   CHECK(resolved.optimized && *resolved.optimized);
+  CHECK(resolved.blockCapture && !*resolved.blockCapture);
 
   const auto unmatched = umbriel::resolveLayerRules(config, "wallpaper", umbriel::LayerShellLayer::Top, 0);
   CHECK(!unmatched.blur);
   CHECK(!unmatched.ignoreAlpha);
   CHECK(!unmatched.optimized);
+  CHECK(!unmatched.blockCapture);
 
   LayerRule blank;
   blank.namespacePatterns.add("^$");
@@ -1608,6 +1667,22 @@ UMBRIEL_TEST(scratchpadLayoutDefaultsToStackingAndTakesItsOwnOverrides) {
   CHECK(resolved.mode == LayoutMode::Master);
   CHECK_EQ(resolved.gap, 3);
   CHECK_EQ(resolved.totalGap, 3 + 2 * config.appearance.totalBorderWidth());
+}
+
+UMBRIEL_TEST(windowRuleMatchingCapsOverlongClientTitles) {
+  Config config;
+  WindowRule prefixRule;
+  prefixRule.titlePatterns.add("needle");
+  prefixRule.defaultFloating = true;
+  config.windowRules.push_back(std::move(prefixRule));
+
+  const std::string earlyTitle = "needle" + std::string(4096, 'a');
+  const auto early = umbriel::resolveWindowRules(config, "app", earlyTitle, std::nullopt, ContentType::None, {}, 0);
+  CHECK(early.defaultFloating.value_or(false));
+
+  const std::string lateTitle = std::string(2048, 'a') + "needle";
+  const auto late = umbriel::resolveWindowRules(config, "app", lateTitle, std::nullopt, ContentType::None, {}, 0);
+  CHECK(!late.defaultFloating.has_value());
 }
 
 int main() { return RUN_TESTS(); }

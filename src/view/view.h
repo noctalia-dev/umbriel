@@ -18,6 +18,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <pixman.h>
 #include <span>
 #include <string>
 #include <string_view>
@@ -40,6 +41,7 @@ struct wlr_surface;
 struct wlr_xdg_popup;
 struct wlr_xdg_dialog_v1;
 struct wlr_xdg_toplevel;
+struct wlr_xdg_toplevel_icon_v1;
 struct wlr_xwayland_surface;
 struct wlr_xwayland_surface_configure_event;
 
@@ -128,7 +130,24 @@ namespace umbriel {
     // Every surface of the window, and every xdg popup surface under it (X11 menus are separate windows).
     void forEachSurface(SurfaceIterator iterator, void* data) const;
     void forEachPopupSurface(SurfaceIterator iterator, void* data) const;
+    struct IconBufferInfo {
+      uint32_t width = 0;
+      uint32_t height = 0;
+      uint32_t scale = 0;
+      uint32_t format = 0;
+    };
+    struct [[nodiscard]] ExportedIconShm {
+      int fd = -1;
+      uint32_t width = 0;
+      uint32_t height = 0;
+      uint32_t stride = 0;
+      uint32_t format = 0;
+    };
     const std::optional<std::string>& xdgTag() const { return m_xdgTag; }
+    const std::string& iconName() const { return m_iconName; }
+    std::optional<IconBufferInfo> iconBufferInfo() const;
+    std::optional<ExportedIconShm> exportIconShm() const;
+    static const wlr_xdg_toplevel_icon_v1_buffer* selectBestIconBuffer(const wlr_xdg_toplevel_icon_v1* icon);
     ContentType contentType() const { return m_contentType; }
     // The view's frame: it carries the position, parent, stacking order, and visibility of the whole window. Its
     // content tree (surfaces, borders, backdrop, blur, and animation effects) sits at (0, 0) inside it, above the
@@ -204,6 +223,10 @@ namespace umbriel {
     // The window id the ext-foreign-toplevel protocol hands to clients, which the IPC surface reuses verbatim for its
     // own window identity. Null only while no ext handle exists (the handle lives for the whole map lifetime).
     const char* extForeignIdentifier() const { return m_extForeign != nullptr ? m_extForeign->identifier : nullptr; }
+    wlr_ext_foreign_toplevel_handle_v1* extForeignHandle() const { return m_extForeign; }
+    bool prepareCaptureScaleClient(wl_client* client, float initialFactor);
+    void setCaptureScaleOverride(wl_client* client, float factor);
+    void removeCaptureScaleController(wl_client* client);
     // Seat-global activation, tracked independently of the per-workspace focus
     // state the IPC `focused` field reports.
     bool activated() const { return m_activated; }
@@ -242,6 +265,10 @@ namespace umbriel {
     // The toplevel view owning `surface` after walking xdg popup parents, or
     // nullptr when the surface is not under a view (layer surfaces, cursors).
     static View* fromSurface(wlr_surface* surface);
+    // Workspace installs this so a view can report that a fact its workspace's arrangement reads changed (title bar
+    // height, pinned state, alone state) without deciding the arrangement itself.
+    using PlacementObserver = void (*)(Workspace& workspace);
+    static void setPlacementObserver(PlacementObserver observer) { s_placementObserver = observer; }
 
     // Mechanism only: applies seat keyboard, activation chrome, and raise. Policy lives in Server::focusView; do not
     // call from input/event code. `withKeyboard` is false while overview owns the seat: chrome and activation still
@@ -310,8 +337,8 @@ namespace umbriel {
     // at that size, but its frame stays disabled whatever else asks to enable it.
     void setTabHidden(bool hidden);
     bool tabHidden() const { return m_tabHidden; }
-    // Minimized: hidden, but keeping its workspace, floating box, stacking slot, and taskbar entries. Focusing the
-    // window shows it again.
+    // Minimized: hidden, but keeping its workspace, floating box, stacking slot, and foreign-toplevel handles. Focusing
+    // the window shows it again.
     bool minimized() const { return m_minimized; }
     // Only a mapped, unattached floating window on a workspace can be minimized; tiled, pinned, and scratchpad
     // windows cannot.
@@ -476,7 +503,7 @@ namespace umbriel {
     // Compositor-driven fullscreen toggle (keybind); client requests use handleRequestFullscreen.
     void toggleFullscreen();
     void applyDeferredUnfullscreen();
-    void setMaximizedToEdges(bool maximized, bool animate = true);
+    void setMaximizedToEdges(bool maximized, bool animate = true, bool reveal = true);
     void toggleMaximizedToEdges();
     // Compositor-driven maximize toggle (keybind). A floating window fills its
     // output's usable area and restores to the box it had before; tiled windows
@@ -522,9 +549,16 @@ namespace umbriel {
     bool animatesOn(const Output* output) const override;
 
   private:
+    void placementFactsChanged() const {
+      if (m_workspace != nullptr && s_placementObserver != nullptr) {
+        s_placementObserver(*m_workspace);
+      }
+    }
+    inline static PlacementObserver s_placementObserver = nullptr;
     // `withShadow` copies the shadow. `resolvedWorkspace` is the workspace `handleUnmap` resolved before an attached
     // dialog loses its link; null falls back to this view's own workspace.
     CloseSnapshotId captureSnapshot(bool held, bool withShadow, Workspace* resolvedWorkspace = nullptr);
+    friend class Activation;
     friend class Cursor;
     friend class ScratchpadManager;
     friend class ColorManager;
@@ -629,9 +663,14 @@ namespace umbriel {
     static void onViewSurfaceDestroy(wl_listener* listener, void* data);
 
     static void onCaptureSourceDestroy(wl_listener* listener, void* data);
+    static void onCaptureClientDestroy(wl_listener* listener, void* data);
+    static void onCaptureScaleClientDestroy(wl_listener* listener, void* data);
     void handleMap();
     void handleUnmap(bool animateClose = true);
     void handleCommit(bool reconfigureOpeningState = false);
+    // Stages an xdg-toplevel-icon-v1 update; takes effect on the next wl_surface.commit.
+    void setXdgToplevelIcon(wlr_xdg_toplevel_icon_v1* icon);
+    void applyPendingXdgToplevelIcon();
     void setXdgTag(std::string_view tag);
     void syncContentType(wlr_surface* committedSurface = nullptr);
     void handleRequestMove(void* data);
@@ -644,7 +683,9 @@ namespace umbriel {
     void recordOpeningParentRequest(bool parentRequested);
     bool openingParented() const;
     void handleSetParent();
-    void setFullscreen(bool fullscreen, FullscreenExitLayout exitLayout = FullscreenExitLayout::Immediate);
+    void setFullscreen(
+        bool fullscreen, FullscreenExitLayout exitLayout = FullscreenExitLayout::Immediate, bool reveal = true
+    );
     void handleSetTitle();
     void handleSetAppId();
     void handleForeignActivate();
@@ -655,7 +696,7 @@ namespace umbriel {
     void syncMinimizeEligibility();
     void handleForeignDestroy();
     void handleExtForeignDestroy();
-    void handleCaptureSourceDestroy();
+    void clearCaptureSources();
     void updateBorderGeometry();
     void updateBorderGeometry(int contentWidth, int contentHeight);
     ClientSize chromeContentSize() const;
@@ -667,8 +708,13 @@ namespace umbriel {
     void refreshConfigChrome();
     void updateBlur();
     void updateBlur(int contentWidth, int contentHeight);
+    // Picks up a committed ext_background_effect_v1 request for the root surface. Subsurfaces keep their own owners,
+    // and popups have theirs, so only the root surface is tracked here.
+    void syncClientBlur(wlr_surface* surface);
     SurfaceBlurOptions blurOptions() const;
     float blurAlpha() const;
+    // Blur alpha that also counts a client's ext_background_effect_v1 request, which opts in without a rule.
+    float surfaceBlurAlpha() const;
     SurfaceBlurOptions popupBlurOptions() const { return m_decoration.popupBlurOptions(); }
     void updateShadow();
     void updateShadow(int contentWidth, int contentHeight);
@@ -1003,6 +1049,10 @@ namespace umbriel {
     // applyPresentedCrop programmed the buffer; the surface clip alone no longer describes it.
     bool m_presentedCropActive = false;
     std::optional<std::string> m_xdgTag;
+    wlr_xdg_toplevel_icon_v1* m_xdgIcon = nullptr;
+    wlr_xdg_toplevel_icon_v1* m_pendingXdgIcon = nullptr;
+    bool m_hasPendingXdgIcon = false;
+    std::string m_iconName;
     ContentType m_contentType = ContentType::None;
     wlr_scene_tree* m_sceneTree = nullptr;
     wlr_scene_tree* m_contentTree = nullptr;
@@ -1025,8 +1075,10 @@ namespace umbriel {
     void refreshTitleBar();
     // A window rule's title_bar_buttons, which replaces [appearance.title_bar] buttons.
     std::optional<std::vector<TitleBarButton>> m_titleBarButtons;
+    Config::Colors::TitleBar m_titleBarColors = config().colors.titleBar;
     // Hand the frame the configured buttons this window can use now: minimize only while it can minimize.
     void syncTitleBarButtons();
+    void syncTitleBarColors();
     int m_chromeContentWidth = 0;
     int m_chromeContentHeight = 0;
     bool m_tabHidden = false;
@@ -1053,7 +1105,26 @@ namespace umbriel {
     wlr_foreign_toplevel_handle_v1* m_foreign = nullptr;
     wlr_ext_foreign_toplevel_handle_v1* m_extForeign = nullptr;
     wlr_output* m_foreignOutput = nullptr;
-    wlr_ext_image_capture_source_v1* m_captureSource = nullptr;
+    struct CaptureScaleClient {
+      View* view = nullptr;
+      wl_client* client = nullptr;
+      float factor = 1.0F;
+      bool controller = false;
+      bool sourceRequested = false;
+      wl_listener destroy{};
+    };
+    std::vector<std::unique_ptr<CaptureScaleClient>> m_captureScaleClients;
+    CaptureScaleClient& captureScaleClient(wl_client* client);
+    struct CaptureSource {
+      View* view = nullptr;
+      wl_client* client = nullptr;
+      wlr_ext_image_capture_source_v1* source = nullptr;
+      float factor = 1.0F;
+      bool revoked = false;
+      wl_listener sourceDestroy{};
+      wl_listener clientDestroy{};
+    };
+    std::vector<std::unique_ptr<CaptureSource>> m_captureSources;
     bool m_captureBlocked = false;
     bool m_ruleCaptureBlocked = false;
     wlr_xdg_dialog_v1* m_dialog = nullptr;
@@ -1161,6 +1232,8 @@ namespace umbriel {
     AnimatedValue m_ruleOpacity{1.0};
     AnimatedValue m_ruleBlur{0.0};
     bool m_backgroundRender = false;
+    bool m_clientBlurRequested = false;
+    pixman_region32_t m_clientBlurRegion{};
     bool m_allowShortcutsInhibit = true;
     float m_dragOpacity = 1.0F;
     float m_overviewOpacity = 1.0F;
@@ -1198,7 +1271,6 @@ namespace umbriel {
     wl_listener m_foreignMinimize{};
     wl_listener m_foreignDestroy{};
     wl_listener m_extForeignDestroy{};
-    wl_listener m_captureSourceDestroy{};
     wl_listener m_xRequestConfigure{};
     wl_listener m_xRequestActivate{};
     wl_listener m_xSetHints{};

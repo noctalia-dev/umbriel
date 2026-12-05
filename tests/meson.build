@@ -2,7 +2,9 @@
 # needs compositor code. Either way a test never lists or recompiles a source.
 unit_tests = [
   ['overview-navigation', ['unit/overview_navigation.cpp'], []],
+  ['overview-spread-geometry', ['unit/overview_spread_geometry.cpp'], []],
   ['gesture-physics', ['unit/gesture_physics.cpp'], []],
+  ['swipe-binding', ['unit/swipe_binding.cpp'], []],
   ['overview-preview-geometry', ['unit/overview_preview_geometry.cpp'], [umbriel_core_dep]],
   ['presented-crop', ['unit/presented_crop.cpp'], []],
   ['scene-node', ['unit/scene_node.cpp'], []],
@@ -13,10 +15,12 @@ unit_tests = [
   ['animation', ['unit/animation.cpp'], [umbriel_core_dep]],
   ['application-scope', ['unit/application_scope.cpp'], [umbriel_core_dep], [], ['-Wl,--wrap=umbrielCloseRange']],
   ['session-ready', ['unit/session_ready.cpp'], [umbriel_core_dep]],
+  ['toplevel-icon', ['unit/toplevel_icon.cpp'], [umbriel_core_dep, wayland_server_dep]],
   ['shader-source', ['unit/shader_source.cpp'], []],
   ['effects', ['unit/effects.cpp'], []],
   ['effect-selection', ['unit/effect_selection.cpp'], []],
   ['window-opacity-blur', ['unit/window_opacity_blur.cpp'], [umbriel_core_dep]],
+  ['blur-region', ['unit/blur_region.cpp'], [umbriel_core_dep]],
   ['value-parse', ['unit/value_parse.cpp'], []],
   ['keybind-parse', ['unit/keybind_parse.cpp'], []],
   ['lid-state', ['unit/lid_state.cpp'], []],
@@ -103,6 +107,7 @@ unit_tests = [
   ['drm-policy', ['unit/drm_policy.cpp'], []],
   ['config-watcher', ['unit/config_watcher.cpp'], [umbriel_core_dep]],
   ['action-registry', ['unit/action_registry.cpp'], [umbriel_core_dep]],
+  ['completion', ['unit/completion.cpp'], [umbriel_core_dep]],
   ['ipc-commands', ['unit/ipc_commands.cpp'], [umbriel_core_dep]],
   ['config-resolve', ['unit/config_resolve.cpp'], []],
   # Reads docs/user/actions.md from the source tree: the doc's tables are generated from the same spec strings the CLI
@@ -278,6 +283,22 @@ foreign_toplevel_client = executable(
   dependencies: [wayland_client_dep],
 )
 
+toplevel_icon_client = executable(
+  'toplevel-icon-client',
+  [
+    'harness/clients/toplevel_icon_client.cpp',
+    xdg_shell_client_h,
+    xdg_shell_client_c,
+    xdg_toplevel_icon_client_h,
+    xdg_toplevel_icon_client_c,
+    ext_foreign_toplevel_list_client_h,
+    ext_foreign_toplevel_list_protocol_c,
+    toplevel_icon_client_h,
+    toplevel_icon_protocol_c,
+  ],
+  dependencies: [wayland_client_dep, libdrm_dep],
+)
+
 # Harness helper that unmaps its toplevel on a close request without destroying
 # it, so the compositor keeps the View registered but unmapped.
 unmap_client = executable(
@@ -404,6 +425,19 @@ color_feedback_client = executable(
     xdg_shell_client_c,
     color_management_client_h,
     color_management_client_c,
+  ],
+  dependencies: [wayland_client_dep],
+)
+
+# Harness helper that asks for backdrop blur through ext_background_effect_v1 and applies regions on demand.
+background_effect_client = executable(
+  'background-effect-client',
+  [
+    'harness/clients/background_effect_client.cpp',
+    xdg_shell_client_h,
+    xdg_shell_client_c,
+    ext_background_effect_client_h,
+    ext_background_effect_client_c,
   ],
   dependencies: [wayland_client_dep],
 )
@@ -540,10 +574,14 @@ capture_client = executable(
     ext_image_capture_source_client_c,
     ext_image_copy_capture_client_h,
     ext_image_copy_capture_client_c,
+    capture_scale_client_h,
+    capture_scale_protocol_c,
+    linux_dmabuf_client_h,
+    linux_dmabuf_client_c,
     ext_foreign_toplevel_list_client_h,
-    ext_foreign_toplevel_list_client_c,
+    ext_foreign_toplevel_list_protocol_c,
   ],
-  dependencies: [wayland_client_dep],
+  dependencies: [wayland_client_dep, libdrm_dep, dependency('gbm')],
 )
 
 # Uses real backend devices in an isolated compositor to verify physical consent.
@@ -568,6 +606,7 @@ harness_client_targets = [
   input_capture_client,
   global_shortcuts_client,
   color_feedback_client,
+  background_effect_client,
   pixel_probe,
   capture_client,
   pointer_client,
@@ -580,6 +619,7 @@ harness_client_targets = [
   data_control_client,
   workspace_client,
   foreign_toplevel_client,
+  toplevel_icon_client,
   unmap_client,
   popup_client,
   subsurface_client,
