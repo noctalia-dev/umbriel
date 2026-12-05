@@ -3773,6 +3773,22 @@ UMBRIEL_TEST(tabletConfigDefaults) {
   CHECK(!tablet.calibrationMatrix.has_value());
 }
 
+// `dim` alone shades unfocused windows: the table is enabled by default and shades nothing until `dim` is set.
+UMBRIEL_TEST(dimUnfocusedDimAloneShadesWithTheDefaultFade) {
+  const umbriel::Config defaults;
+  CHECK(defaults.animation.dimUnfocused.enabled);
+  CHECK_EQ(defaults.animation.dimUnfocused.dim, 0.0);
+
+  const TempConfig file;
+  file.write("[animation.dim_unfocused]\ndim = 0.35\n");
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  CHECK(store.reload().success);
+  const auto& dim = store.config().animation.dimUnfocused;
+  CHECK(dim.enabled);
+  CHECK_EQ(dim.dim, 0.35);
+}
+
 UMBRIEL_TEST(animationEffectsResolveIncludedPresetsAcrossAllEventsAndTrackContentChanges) {
   const TempConfigTree tree;
   const std::array sections{"windows_in", "windows_out", "windows_move",  "workspaces", "overview",
