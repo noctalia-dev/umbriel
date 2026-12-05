@@ -23,6 +23,7 @@ Arguments follow the action name as separate words. On the command line each wor
 | `<scrolling\|dwindle\|master>`                                     | Temporary layout template for `workspace-arrange`; stacking is not a valid template                                                                                                                                                                                  |
 | `<normal\|tabbed>`                                                 | How `column-set-display` shows the rows around the focused window: stacked, or as a tab group                                                                                                                                                                        |
 | `<index>`                                                          | Tab position for `column-focus-tab`, counted from `1` within the focused tab group; negative counts back from the last tab, `-1`                                                                                                                                     |
+| `[spread]`                                                         | `overview-open` and `overview-toggle`: the window spread instead of the workspace overview                                                                                                                                                                           |
 | `[skip-confirmation]`                                              | `session-quit` only: quit without the on-screen confirmation                                                                                                                                                                                                         |
 | `<anchor> <x> <y> [--window <window-id>]`                          | `window-move-to` only: an anchor from [Float, size, and position](window-rules-placement.md#float-size-and-position) and signed offsets in logical pixels. Right and bottom anchors measure inward from those edges; the result is kept inside the usable area       |
 | `<delta-x> <delta-y> [--window <window-id>]`                       | `window-move-by` only: signed offsets in logical pixels from the current position, kept inside the usable area                                                                                                                                                       |
@@ -254,11 +255,11 @@ Selector resolution, including forced numeric names and `--output` qualifiers, i
 
 Dragging windows between previews and creating workspaces by dropping into a gap are described in [Overview](workspaces-overview.md).
 
-| Action            | Effect                               |
-| ----------------- | ------------------------------------ |
-| `overview-close`  | Close the workspace overview         |
-| `overview-open`   | Open the workspace overview          |
-| `overview-toggle` | Open or close the workspace overview |
+| Action                     | Effect                                                     |
+| -------------------------- | ---------------------------------------------------------- |
+| `overview-close`           | Close the workspace overview or window spread              |
+| `overview-open [spread]`   | Open the workspace overview, or the window spread          |
+| `overview-toggle [spread]` | Open or close the workspace overview, or the window spread |
 
 ## System
 

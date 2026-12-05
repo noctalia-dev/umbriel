@@ -34,7 +34,7 @@ scroll_step = 60
 
 Primary extent actions resize a column along the strip. Secondary extent actions resize a window within its column.
 
-A three-finger swipe along the workspace axis switches workspaces. A swipe across it scrolls the strip. Touchpad direction follows `input.touchpad.natural_scroll`.
+By default, a three-finger swipe along the workspace axis switches workspaces. A swipe across it scrolls the strip. Touchpad direction follows `input.touchpad.natural_scroll`. See [touchpad gestures](input.md#touchpad-gestures).
 
 ## Scrolling behavior
 

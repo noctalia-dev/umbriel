@@ -2,16 +2,19 @@
 
 #include "config/config.h"
 #include "core/animation.h"
-#include "layout/drop_target.h"
 #include "overview/navigation.h"
+#include "overview/spread_geometry.h"
 #include "scene/hint_rect.h"
 #include "scene/surface_blur.h"
+#include "scene/title_bar_icon.h"
 #include "view/chrome_attachment.h"
+#include "workspace/drop_target.h"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 #include <wayland-server-core.h>
@@ -56,11 +59,16 @@ namespace umbriel {
     // Open and not already zooming back in: pointer/keyboard edits still apply. The IPC `overview` event reports this
     // as `open`, so clients drop overview-scoped surfaces while the windows are still hidden.
     bool interactive() const { return m_active && !m_closing; }
+    bool spread() const { return m_spread; }
     // True while a card mirrors `view`, so its client must keep drawing although its real frame is hidden.
     bool presentsLive(const View* view) const;
 
-    void toggle();
-    void open();
+    // Open the workspace overview, or with `spread` the window spread. Opening one mode while the other is up switches
+    // to it at once.
+    void open(bool spread = false);
+    // Close whichever mode is open, otherwise open the requested one. Switching modes is `open`'s job: a toggle never
+    // restarts the opening animation of an overview that is already up.
+    void toggle(bool spread = false);
     // Zoom back into each output's active workspace, restoring normal focus.
     void close();
     // Activate `workspace` (no slide, the real trees are hidden), focus `focus`
@@ -70,10 +78,11 @@ namespace umbriel {
     // Instant teardown with no animation (session lock, config reload, output loss).
     void forceClose();
 
-    // 4-finger swipe. `progress` is rubber-banded by the caller, so it can sit slightly outside [0, 1] at either end.
+    // Touchpad overview swipe. Presenting from closed opens the window spread when `spread`; an open overview keeps its
+    // mode. `progress` is rubber-banded by the caller, so it can sit slightly outside [0, 1] at either end.
     // `releaseVelocity` is the speed the fingers were still moving at when they left, in overview progress per second,
     // and is zero for callers that are not a gesture.
-    void gestureUpdate(double progress);
+    void gestureUpdate(double progress, bool spread);
     void gestureEnd(bool commitOpen, double releaseVelocity = 0);
 
     AnimationPhase animationPhase() const override { return AnimationPhase::Overlays; }
@@ -199,6 +208,45 @@ namespace umbriel {
       wl_listener frameDone{};
     };
 
+    // The spread's grid slot for a card; `cellFrom` is where a reflow started.
+    struct SpreadCard {
+      SpreadBox cell{};
+      SpreadBox cellFrom{};
+      bool included = true;
+      double scale = 1.0;
+    };
+
+    // Where a card sits this frame, and how it draws: computed per mode, applied by layoutCard.
+    struct CardPose {
+      wlr_box box{};
+      double zoom = 1.0;
+      float opacity = 1.0F;
+      float shadowAlpha = 1.0F;
+      // Card-tree-local clip; none lets the card overhang its preview inside the output clip.
+      std::optional<wlr_box> clip;
+    };
+
+    // Close button and title pill drawn over a card in both overview modes, under `tree`.
+    struct CardControls {
+      wlr_scene_tree* tree = nullptr;
+      wlr_scene_rect* closeBackground = nullptr;
+      wlr_scene_buffer* closeIcon = nullptr;
+      std::array<float, 4> closeGlyphColor{};
+      int closeIconPixels = 0;
+      TitleBarGlyph closeGlyph{};
+      wlr_box closeBox{};      // layout coordinates, for hit testing
+      bool closeShown = false; // the button takes presses, even while a hover-only glyph is hidden
+      wlr_scene_rect* captionBackground = nullptr;
+      wlr_scene_buffer* caption = nullptr;
+      // What the caption was rendered from. Only a caption cut to its width depends on that width: one whose uncut
+      // width fits both the old and the new width renders the same.
+      std::string captionMarkup;
+      std::string captionFont;
+      int captionMaxWidth = 0;
+      int captionUncutWidth = 0;
+      double captionScale = 0;
+    };
+
     struct Card {
       Overview* overview = nullptr;
       OutputState* owner = nullptr;
@@ -228,6 +276,8 @@ namespace umbriel {
       std::array<float, 4> badgeBackground{};
       std::string shortcut;
       size_t shortcutMatched = 0;
+      SpreadCard spread;
+      CardControls controls;
     };
 
     struct ShortcutAssignment {
@@ -266,6 +316,8 @@ namespace umbriel {
     // `[overview] workspace_wallpaper` is on. The fill is what an output with an empty stack shows.
     struct WorkspaceBackground {
       wlr_scene_tree* tree = nullptr;
+      wlr_scene_tree* content = nullptr;
+      wlr_scene_shadow* shadow = nullptr;
       wlr_scene_rect* fill = nullptr;
       std::vector<std::unique_ptr<DesktopMirror>> mirrors;
     };
@@ -284,6 +336,8 @@ namespace umbriel {
       // touchpad releases all animate this one value; a gesture in flight snaps it to follow the fingers.
       AnimatedValue rowScroll;
       size_t activeWorkspaceIndex = 0;
+      // Close snapshots fading in `tree`, moved out before the tree goes so the server can reap them.
+      std::vector<CloseSnapshotId> closeSnapshots;
     };
 
     // Workspace preview placement for one output at the current progress. Previews
@@ -340,13 +394,19 @@ namespace umbriel {
     void buildState();
     void populateCards(OutputState& state);
     Card* createCard(OutputState& state, View* view, size_t workspaceIndex);
+    // Restacks a card appended to `state.cards` into its layer: above tiled cards, below floating and fullscreen ones.
+    void stackCard(OutputState& state, Card& card);
     void snapshotCardForClose(Card& card);
+    // Destroys an output state's tree, first moving its fading close snapshots to the overview root.
+    void destroyStateTree(OutputState& state);
     void destroyCard(Card* card);
     void layoutCardShadow(Card& card, double zoom, float alpha) const;
     static void destroyCardShadow(Card& card);
     // Lay the card's chrome copy over `world`, the view's presented box, at `zoom`, or drop it with the view's chrome.
     void layoutCardChrome(Card& card, const wlr_box& world, int borderInset, double zoom, float alpha) const;
     static void syncCardBuffer(CardSurface& entry);
+    // The size `surface` is shown at in its view, through the view's scene buffer `source`.
+    static void viewSurfaceSize(wlr_scene_buffer* source, const wlr_surface* surface, int* width, int* height);
     void dropCard(View* view);
     void rebuildCard(View* view);
     OutputState* stateFor(const Output* output);
@@ -368,6 +428,32 @@ namespace umbriel {
     void applyPinnedOpacity(float alpha) const;
     void layoutOutput(OutputState& state);
     void layoutCard(Card& card, const PreviewMetrics& metrics, double workspaceScroll, const View* liveTarget);
+    // The output a card is drawn on: the invoking output for a gathered spread, otherwise its owner.
+    Output* cardOutput(const Card& card) const;
+    wlr_scene_tree* cardParent(OutputState& state) const;
+    CardPose workspaceCardPose(
+        const Card& card, const PreviewMetrics& metrics, double workspaceScroll, const wlr_box& world
+    ) const;
+    CardPose spreadCardPose(Card& card, const PreviewMetrics& metrics, const wlr_box& world);
+    // Corner radius of a workspace background, the same in both modes.
+    int workspaceBackgroundRadius() const;
+    void layoutWorkspaceBackgrounds(OutputState& state, const PreviewMetrics& metrics) const;
+    // The spread wallpaper inset of an output at `progress`.
+    SpreadBox spreadInsetBox(const OutputState& state, const PreviewMetrics& metrics, double progress) const;
+    void layoutSpreadBackground(OutputState& state, const PreviewMetrics& metrics) const;
+    // Lays one row's fill and mirrors inside `full` at `z`, shifted by the offsets; `roundToFull` rounds
+    // output-spanning mirrors against `full` instead of their own box.
+    void layoutBackgroundRow(
+        const WorkspaceBackground& background, const PreviewMetrics& metrics, const wlr_box& full, double z,
+        double offsetX, double offsetY, int radius, bool roundToFull
+    ) const;
+    SpreadBox spreadCardOrigin(const Card& card) const;
+    void refreshSpreadLayout();
+    // Lays out the card's close button and title pill; `radius` is the card's zoomed corner radius.
+    void layoutCardControls(Card& card, const PreviewMetrics& metrics, int radius);
+    bool handleSpreadButton(uint32_t button, bool pressed, double lx, double ly);
+    bool handleSpreadKey(uint32_t keysym);
+    void selectSpreadCard(Card* card);
     // Refreshes a card's animation and persistent effect slots from its view.
     void syncCardEffects(Card& card);
     void syncCardEffects();
@@ -398,6 +484,10 @@ namespace umbriel {
     void scheduleFrames() const;
 
     Card* cardAt(double lx, double ly);
+    // The card whose visible close button is under a point.
+    Card* closeButtonAt(double lx, double ly);
+    // Tracks the close button under the pointer: its hover tint and the pointer cursor.
+    void updateCloseHover(double lx, double ly);
     // The tab under a point on a preview's tab bar.
     View* tabAt(double lx, double ly);
     // Hit-test a workspace preview. `extendScrollingAxis` widens the boxes over the whole output along the
@@ -428,9 +518,20 @@ namespace umbriel {
     void hideDropHint();
 
     Server* m_server = nullptr;
-    wlr_scene_tree* m_tree = nullptr; // Server::overviewTree()
+    wlr_scene_tree* m_tree = nullptr; // SceneRoot::Overview
     std::unique_ptr<HintRect> m_dropHint;
     std::vector<std::unique_ptr<OutputState>> m_outputs;
+
+    bool m_spread = false;
+    bool m_spreadLayoutDirty = true;
+    bool m_spreadClosePressed = false;
+    bool m_spreadBackgroundPressed = false;
+    Output* m_spreadOutput = nullptr;
+    View* m_spreadSelected = nullptr;
+    wlr_scene_tree* m_spreadTree = nullptr;
+    std::vector<Card*> m_spreadOrder;
+    size_t m_spreadColumns = 0;
+    AnimatedValue m_spreadReflow;
 
     bool m_active = false;
     bool m_closing = false;
@@ -450,6 +551,10 @@ namespace umbriel {
     Output* m_pointerOutput = nullptr;
 
     Card* m_pressCard = nullptr;
+    // The window whose close button the left button went down on; it closes if released over the same button.
+    View* m_closePressView = nullptr;
+    // The window whose close button the pointer is over; it shows the hover tint and the pointer cursor.
+    View* m_closeHoverView = nullptr;
     Workspace* m_pressWorkspace = nullptr;
     View* m_pressTab = nullptr;
     double m_pressX = 0;

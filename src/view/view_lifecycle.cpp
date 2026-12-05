@@ -526,7 +526,7 @@ namespace umbriel {
       }
       m_server->focusView(this, activateOnMap ? FocusReason::XdgActivation : FocusReason::Startup);
       Overview* overview = m_server->overview();
-      warpOnMap = config().input.cursor.followsFocus && (overview == nullptr || !overview->active());
+      warpOnMap = config().input.cursor.warpOnOpen && (overview == nullptr || !overview->active());
     } else if (deferredActivation.has_value()) {
       setUrgent(true);
     }
@@ -737,6 +737,9 @@ namespace umbriel {
     }
     // Replacement focus can hide the closing tab. Capture while its current visibility still decides eligibility.
     const CloseSnapshotId snapshot = animateClose ? beginCloseAnimation(snapshotWorkspace) : kInvalidCloseSnapshot;
+    // Where the live window stacks decides where its snapshot fades: a tile stays under the floating windows.
+    const bool snapshotTiled =
+        snapshotWorkspace != nullptr && m_sceneTree->node.parent == snapshotWorkspace->viewLayer(true);
     // After the close capture, so a minimized window closes unseen. The live node is not re-enabled: a remap shows the
     // window normally.
     if (m_minimized) {
@@ -798,7 +801,7 @@ namespace umbriel {
     cancelFadeAnimation();
     // The workspace owns the snapshot's visibility and its slide translation from here.
     if (snapshot != kInvalidCloseSnapshot && snapshotWorkspace != nullptr) {
-      snapshotWorkspace->trackCloseSnapshot(snapshot, m_presentedBox);
+      snapshotWorkspace->trackCloseSnapshot(snapshot, m_presentedBox, snapshotTiled);
     }
     cancelSizeAnimation();
     m_tiledSizeRequest.reset();
@@ -810,7 +813,7 @@ namespace umbriel {
     m_presentation.setBackdropEnabled(false);
     if (currentFullscreen() || scheduledFullscreen()) {
       // Move out of the fullscreen layer back to the normal workspace/xdg tree.
-      setSceneParent(m_workspace ? m_workspace->viewLayer(m_tiled) : m_server->xdgTree());
+      setSceneParent(m_workspace ? m_workspace->viewLayer(m_tiled) : m_server->sceneRoots().tree(SceneRoot::Windows));
     }
     const bool hadRuntimeEffects = m_effects.slot(EffectKind::Border).runtimeSelector.has_value()
         || m_effects.slot(EffectKind::Window).runtimeSelector.has_value();

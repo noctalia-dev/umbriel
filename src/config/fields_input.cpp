@@ -281,6 +281,23 @@ namespace umbriel {
           {.name = "MouseMiddle", .value = BTN_MIDDLE}, {.name = "MouseBack", .value = BTN_SIDE},
           {.name = "MouseForward", .value = BTN_EXTRA},
       };
+      static const std::vector<Choice<SwipeAction>> swipeActions{
+          {.name = "none", .value = SwipeAction::None},
+          {.name = "workspaces", .value = SwipeAction::Workspaces},
+          {.name = "overview", .value = SwipeAction::Overview},
+          {.name = "overview_spread", .value = SwipeAction::OverviewSpread},
+      };
+      using Swipe = In::Touchpad::SwipeDirections;
+      static const Fields<Swipe> swipeDirections{
+          choice("up", &Swipe::up, swipeActions),
+          choice("down", &Swipe::down, swipeActions),
+          choice("left", &Swipe::left, swipeActions),
+          choice("right", &Swipe::right, swipeActions),
+      };
+      static const Fields<In::Touchpad::Gestures> gestures{
+          table("three_finger", &In::Touchpad::Gestures::threeFinger, swipeDirections),
+          table("four_finger", &In::Touchpad::Gestures::fourFinger, swipeDirections),
+      };
 
       static const Fields<In::Keyboard> keyboard{
           text("layout", &In::Keyboard::layout),
@@ -310,6 +327,7 @@ namespace umbriel {
           choice("scroll_method", &In::Touchpad::scrollMethod, scrollMethods, Case::Fold),
           choice("click_method", &In::Touchpad::clickMethod, clickMethods, Case::Fold),
           choice("tap_button_map", &In::Touchpad::tapButtonMap, tapButtonMaps, Case::Fold),
+          table("gestures", &In::Touchpad::gestures, gestures),
       };
       static const Fields<In::Mouse> mouse{
           boolean("natural_scroll", &In::Mouse::naturalScroll),
@@ -344,6 +362,7 @@ namespace umbriel {
           integer("size", 1, 512, &In::Cursor::size),
           boolean("hardware_cursor", &In::Cursor::hardwareCursor),
           boolean("follows_focus", &In::Cursor::followsFocus),
+          boolean("warp_on_open", &In::Cursor::warpOnOpen),
           boolean("hide_when_typing", &In::Cursor::hideWhenTyping),
           integer("hide_timeout_ms", 0, 3600000, &In::Cursor::hideTimeoutMs),
           boolean("hide_on_touch", &In::Cursor::hideOnTouch),

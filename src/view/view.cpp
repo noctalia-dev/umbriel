@@ -13,6 +13,7 @@
 #include "scene/ssd_frame.h"
 #include "scene/surface_blur.h"
 #include "server/color_manager.h"
+#include "server/keyboards.h"
 #include "server/server.h"
 extern "C" {
 #include <umbrielfx/render/effect.h>
@@ -161,7 +162,7 @@ namespace umbriel {
     m_rootSurfaceDestroy.notify = onRootSurfaceDestroy;
     wl_signal_add(&surface->events.destroy, &m_rootSurfaceDestroy);
 
-    m_sceneTree = wlr_scene_tree_create(m_server->xdgTree());
+    m_sceneTree = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::Windows));
     (void)umbrielfx_scene_node_set_capture_excluded(&m_sceneTree->node, false);
     m_decoration.createShadow(m_sceneTree);
     // The content tree's direct child is the root surface's subsurface tree for both roles; the effect and clip paths
@@ -311,7 +312,7 @@ namespace umbriel {
     }
     for (View* attachment : m_attachments) {
       attachment->m_attachedTo = nullptr;
-      wlr_scene_node_reparent(&attachment->m_sceneTree->node, m_server->xdgTree());
+      wlr_scene_node_reparent(&attachment->m_sceneTree->node, m_server->sceneRoots().tree(SceneRoot::Windows));
     }
     m_attachments.clear();
     setWorkspace(nullptr);
@@ -436,7 +437,7 @@ namespace umbriel {
       // root before the last output is destroyed, then addView() can rehome it when an output returns. Leaving it under
       // the dying output frees nodes that the live View still owns.
       if (m_pinned) {
-        setSceneParent(m_server->pinnedTree());
+        setSceneParent(m_server->sceneRoots().tree(SceneRoot::Pinned));
       }
       setOnActiveWorkspace(true);
       refreshStateRuleEffects();
@@ -695,7 +696,11 @@ namespace umbriel {
     std::vector<wlr_scene_node*> frames;
     for (View* view : views) {
       View* root = view;
-      while (View* parent = root->transientParent()) {
+      for (int depth = 0; depth < 16; ++depth) {
+        View* parent = root->transientParent();
+        if (parent == nullptr) {
+          break;
+        }
         root = parent;
       }
       root->collectTransientTree(frames);
@@ -726,22 +731,41 @@ namespace umbriel {
   }
 
   View* View::shellParent() const {
-    wlr_surface* parentSurface = nullptr;
-    if (m_toplevel != nullptr) {
-      if (m_toplevel->parent != nullptr && m_toplevel->parent->base != nullptr) {
-        parentSurface = m_toplevel->parent->base->surface;
+    constexpr int kMaxTransientDepth = 16;
+    const auto directParent = [](const View* view) -> View* {
+      wlr_surface* parentSurface = nullptr;
+      if (view->m_toplevel != nullptr) {
+        if (view->m_toplevel->parent != nullptr && view->m_toplevel->parent->base != nullptr) {
+          parentSurface = view->m_toplevel->parent->base->surface;
+        }
+      } else if (view->m_xsurface != nullptr && view->m_xsurface->parent != nullptr) {
+        parentSurface = view->m_xsurface->parent->surface;
       }
-    } else if (m_xsurface->parent != nullptr) {
-      parentSurface = m_xsurface->parent->surface;
-    }
-    if (parentSurface == nullptr) {
+      if (parentSurface == nullptr) {
+        return nullptr;
+      }
+      View* parent = fromSurface(parentSurface);
+      if (parent == view || parent == nullptr || !parent->m_mapped) {
+        return nullptr;
+      }
+      return parent;
+    };
+
+    View* parent = directParent(this);
+    if (parent == nullptr) {
       return nullptr;
     }
-    View* parent = fromSurface(parentSurface);
-    if (parent == this || parent == nullptr || !parent->m_mapped) {
-      return nullptr;
+    const View* ancestor = parent;
+    for (int depth = 0; depth < kMaxTransientDepth; ++depth) {
+      ancestor = directParent(ancestor);
+      if (ancestor == nullptr) {
+        return parent;
+      }
+      if (ancestor == this) {
+        return nullptr;
+      }
     }
-    return parent;
+    return nullptr;
   }
 
   View* View::transientParent() const {
@@ -806,7 +830,7 @@ namespace umbriel {
       wlr_scene_tree* parentTree = parent->m_sceneTree->node.parent;
       Output* output = currentOutput();
       const bool inRaisedFloatingLayer = !m_tiled && !scheduledFullscreen() && m_workspace->floatingLayerRaised();
-      const bool parentElevated = parentTree == m_server->dragTree()
+      const bool parentElevated = parentTree == m_server->sceneRoots().tree(SceneRoot::Drag)
           || (parentTree == m_workspace->fullscreenTree() && !inRaisedFloatingLayer)
           || (output != nullptr && parentTree == output->pinnedRoot());
       if (parentElevated) {
@@ -822,7 +846,7 @@ namespace umbriel {
 
   void View::collectTransientTree(std::vector<wlr_scene_node*>& frames) {
     // An attached dialog stacks inside its parent's frame, which its parent's own raise already carried.
-    if (attached()) {
+    if (attached() || std::ranges::contains(frames, &m_sceneTree->node)) {
       return;
     }
     syncTransientSceneParent();
@@ -935,7 +959,7 @@ namespace umbriel {
     if (seat->drag == nullptr && wlr_seat_keyboard_has_grab(seat)) {
       wlr_seat_keyboard_end_grab(seat);
     }
-    m_server->notifyKeyboardEnter(surface);
+    m_server->keyboards().notifyEnter(surface);
   }
 
   void View::scheduleFrame() {
@@ -1183,7 +1207,7 @@ namespace umbriel {
       return fs || m_workspace->liftedAboveFullscreen(this) ? m_workspace->fullscreenTree()
                                                             : m_workspace->viewLayer(m_tiled);
     }
-    return fs ? m_server->fullscreenTree() : m_server->xdgTree();
+    return fs ? m_server->sceneRoots().tree(SceneRoot::Fullscreen) : m_server->sceneRoots().tree(SceneRoot::Windows);
   }
 
   void View::deferActivation(bool trusted) {

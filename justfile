@@ -143,6 +143,10 @@ gpu-test m=mode: (_ensure-configured m) (_enable-tests m "yes")
 test-workflows:
     python3 -m unittest discover -s .github/workflows/scripts -p 'test_*.py'
 
+# Fail on a new dependency between src/ directories or a new server/server.h includer; `just check-deps --update` rewrites the baseline.
+check-deps *args:
+    python3 .github/workflows/scripts/check-dependencies.py {{args}}
+
 # Harness checks: the whole suite, or the ones whose names contain any given fragment, each against its own headless compositor instance. `just check overview/wheel`, `just check overview/wheel input_method`, `just check overview/`, `just check overview/wheel -v` to keep the output of passing checks. Checks run several at a time; `just check -j16` or `CHECK_JOBS=16` changes how many. Another build directory is `mode=`, as in `just mode=asan check overview/wheel`.
 [no-exit-message]
 check *filters: (_ensure-configured mode) (_enable-tests mode "yes")
