@@ -199,7 +199,8 @@ namespace umbriel {
     // size before the client commits again; `NextFrame` records the arrange for the next frame.
     enum class ArrangeTiming : uint8_t { Now, NextFrame };
     void presentTileChange(View& view, ArrangeTiming timing, bool animate, bool reveal = true);
-    // Sets whether `view`'s column spans the viewport (maximize of a tiled window) and arranges at the next frame.
+    // Maximizes a tiled window: its scrolling column spans the viewport, or in Dwindle and Master the tile fills the
+    // layout area over the others. Arranges at the next frame.
     void setColumnFullWidth(View& view, bool fullWidth, bool animate);
     // The width fraction of `view`'s scrolling column, or nullopt when it is not in one.
     std::optional<double> columnWidthFraction(const View& view) const;
@@ -390,6 +391,12 @@ namespace umbriel {
     bool heldOpenerAlive(const View* view) const;
     void resumeHeldOpeners();
     void endLayoutMotion();
+    // Dwindle and Master maximize: only the focused tile maximizes, and the motion starts from the boxes on screen.
+    void setTileMaximized(View& view, bool maximized, bool animate);
+    void endMaximizedTile();
+    // Follows the layout's maximized tile: clears the maximize flag of a window that lost it, and hides covered tiles,
+    // only once `settled` (no layout motion) when they are not hidden yet.
+    void syncMaximizedTile(bool settled);
     // A scratchpad workspace reads its pad's visibility fade here, so every caller presents its snapshots the same way.
     void syncCloseSnapshots();
     void discardCloseSnapshots();
@@ -434,6 +441,8 @@ namespace umbriel {
     std::vector<View*> m_lastAloneViews;
     size_t m_lastOnlyWindowCount = 0;
     View* m_lastOnlyWindowView = nullptr;
+    // Some tile is still waiting to be hidden under the maximized one.
+    bool m_coverPending = false;
     uint64_t m_lastAloneGeneration = 0;
     int m_slideOffsetX = 0;
     int m_slideOffsetY = 0;

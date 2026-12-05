@@ -2,8 +2,8 @@
 # A tiled opener starts its windows_in in its final slot on the same tick established neighbours begin their
 # windows_move reflow, once the resized neighbour and the opener have redrawn at their slots. Both clocks run
 # independently: the opener is already visible while the neighbour is mid-reflow, and still mid-fade after that
-# shorter reflow has settled. An opener that takes the whole width through default_maximize reflows them on that same
-# clock. A further opening during the resize crossfade keeps the established neighbour fully opaque.
+# shorter reflow has settled. A further opening during the resize crossfade keeps the established neighbour fully
+# opaque.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -60,10 +60,6 @@ curve = "linear"
 enabled = true
 duration_ms = 600
 curve = "linear"
-
-[[window_rule]]
-match.title = "^tiled-maximized-opener$"
-default_maximize = true
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
@@ -150,25 +146,6 @@ if ((mid < final - 20 || mid > final + 20)); then
 fi
 if ! ((mid_blue > early_blue + 40 && mid_blue <= 220 && final_blue > 220)); then
   echo "opener windows_in did not keep its own clock past the reflow: early=$early_blue mid=$mid_blue final=$final_blue"
-  exit 1
-fi
-
-settled=$(red_width)
-survivor_w=$(survivor_width)
-spawn tiled-maximized-opener 0xFF00FF00
-await_redrawn tiled-open-survivor "$survivor_w"
-"$UMBRIEL" clock-advance 300
-maximized_early=$(red_width)
-"$UMBRIEL" clock-advance 1600
-"$UMBRIEL" settle
-maximized_final=$(red_width)
-
-if ((settled - maximized_final < 200)); then
-  echo "the maximized opener did not take width from the survivor: ${settled} -> ${maximized_final}"
-  exit 1
-fi
-if ((maximized_early <= maximized_final + 20 || maximized_early >= settled - 20)); then
-  echo "the survivor snapped instead of reflowing under the maximized opener: ${settled} -> ${maximized_early} -> ${maximized_final}"
   exit 1
 fi
 

@@ -344,8 +344,6 @@ wait_for_windows_query '
 ' "master width or topology did not reach the requested state"
 wait_for_stable_geometry > /dev/null
 master_unmax_width=$(field_of master-c w)
-"$UMBRIEL" msg window-toggle-maximize > /dev/null
-wait_for_width_change master-c "$master_unmax_width"
 
 # HEADLESS-2 is a populated dynamic refuge, not an empty fixed workspace. Its
 # first workspace owns a nontrivial scrolling layout, while workspaces 2 and 3
@@ -396,9 +394,13 @@ wait_for_windows_query '
 
 # Make focus history disagree with the layout orders. Finish on HEADLESS-2
 # workspace 1 so evacuation must leave that populated active workspace intact.
-for title in scroll-c scroll-b scroll-a dwindle-c dwindle-b dwindle-a master-c master-b master-a; do
+for title in scroll-c scroll-b scroll-a dwindle-c dwindle-b dwindle-a master-b master-a master-c; do
   focus_window "$title"
 done
+# Focusing another tile ends a master maximize, so master-c maximizes once it has focus for good.
+"$UMBRIEL" msg workspace-switch 3 --output HEADLESS-1 > /dev/null
+"$UMBRIEL" msg window-toggle-maximize > /dev/null
+wait_for_width_change master-c "$master_unmax_width"
 for title in refuge-scroll-c refuge-scroll-b refuge-scroll-a; do
   focus_window "$title"
 done

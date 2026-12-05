@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# Dwindle and Master maximize: the focused tile grows from its own box over the others, which stay visible until it
+# covers them, then fills the area inside the gaps while the others are hidden. Restoring returns the same tile.
+# Focusing another tile, opening one, moving the tile away, or switching layout ends the maximize. A covered tile
+# asking to maximize itself is refused, and a covered tile going fullscreen shows above it.
+set -euo pipefail
+source "$UMBRIEL_HARNESS_LIB"
+readonly FRAME="$UMBRIEL_RUNTIME_DIR/tile-maximize.png"
+
+capture_config
+cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
+[colors]
+backdrop = "#FFFFFFFF"
+[layout]
+mode = "dwindle"
+gap = 20
+[output.HEADLESS-1]
+workspaces = 2
+CONFIG
+"$UMBRIEL" msg config-reload > /dev/null
+
+open() {
+  FILL_COLOR=$2 FOLLOW_CONFIGURES=1 "$UMBRIEL_UNMAP_CLIENT" "$1" 400 300 > "$UMBRIEL_RUNTIME_DIR/$1.log" 2>&1 &
+  await_window "$1"
+}
+focus() { "$UMBRIEL" msg window-focus "$(window_by_title "$1" | jq -r .id)" > /dev/null; }
+box_of() { window_by_title "$1" | jq -c '[.x, .y, .w, .h]'; }
+visible() { "$UMBRIEL" windows --json | jq -c '[.[] | select(.visible) | .title] | sort'; }
+maximized() { "$UMBRIEL" windows --json | jq -c '[.[] | select(.maximized) | .title]'; }
+focused() { "$UMBRIEL" windows --json | jq -r '.[] | select(.focused) | .title'; }
+expect() {
+  [[ $2 == "$3" ]] || { echo "$1: got $2, expected $3"; exit 1; }
+}
+toggle_maximize() {
+  "$UMBRIEL" msg window-toggle-maximize > /dev/null
+  "$UMBRIEL" settle
+}
+
+# The output is 1280x720: left takes the left half, top and bottom share the right half.
+open left 0xFFFF0000
+open top 0xFF00FF00
+open bottom 0xFF0000FF
+
+# Halfway through a 2000 ms linear motion, top has grown left and down from its own box while keeping its top right
+# corner, and the tiles it is growing over still show where it has not reached yet.
+for key in animation animation.windows_move animation.windows_resize; do
+  "$UMBRIEL" config set "$key.curve" '"linear"' > /dev/null
+  "$UMBRIEL" config set "$key.duration_ms" 2000 > /dev/null
+done
+"$UMBRIEL" config set animation.enabled true > /dev/null
+focus top
+"$UMBRIEL" settle
+"$UMBRIEL" clock-freeze
+"$UMBRIEL" msg window-toggle-maximize > /dev/null
+"$UMBRIEL" clock-advance 1 > /dev/null
+"$UMBRIEL" clock-advance 999 > /dev/null
+grim "$FRAME"
+assert_region_rgb "$FRAME" 20x20+1220+30 0 255 0 "top keeps its top right corner"
+assert_region_rgb "$FRAME" 20x20+450+30 0 255 0 "top grows left"
+assert_region_rgb "$FRAME" 20x20+1000+450 0 255 0 "top grows down"
+assert_region_rgb "$FRAME" 20x20+60+620 255 0 0 "left shows where top has not reached"
+assert_region_rgb "$FRAME" 20x20+1000+640 0 0 255 "bottom shows where top has not reached"
+"$UMBRIEL" clock-advance 3000 > /dev/null
+"$UMBRIEL" settle
+expect "visible windows once grown" "$(visible)" '["top"]'
+"$UMBRIEL" msg window-toggle-maximize > /dev/null
+"$UMBRIEL" clock-advance 1 > /dev/null
+"$UMBRIEL" clock-advance 999 > /dev/null
+grim "$FRAME"
+assert_region_rgb "$FRAME" 20x20+60+620 255 0 0 "left shows again while top shrinks"
+"$UMBRIEL" clock-advance 3000 > /dev/null
+"$UMBRIEL" clock-resume > /dev/null
+"$UMBRIEL" config unset --all > /dev/null
+"$UMBRIEL" settle
+
+focus left
+"$UMBRIEL" settle
+left_tile=$(box_of left)
+
+toggle_maximize
+expect "maximized box" "$(box_of left)" '[20,20,1240,680]'
+expect "visible windows" "$(visible)" '["left"]'
+grim "$FRAME"
+assert_region_rgb "$FRAME" 20x20+1000+200 255 0 0 "left over the place of top"
+assert_region_rgb "$FRAME" 20x20+1000+550 255 0 0 "left over the place of bottom"
+assert_region_rgb "$FRAME" 4x4+2+360 255 255 255 "gap shows the backdrop"
+
+toggle_maximize
+expect "restored box" "$(box_of left)" "$left_tile"
+expect "visible windows" "$(visible)" '["bottom","left","top"]'
+
+toggle_maximize
+"$UMBRIEL" msg window-focus-right > /dev/null
+"$UMBRIEL" settle
+expect "maximized windows after focus moved" "$(maximized)" '[]'
+expect "visible windows after focus moved" "$(visible)" '["bottom","left","top"]'
+[[ $(focused) != left ]] || { echo "focus stayed on left"; exit 1; }
+
+focus left
+toggle_maximize
+open new 0xFFFFFF00
+"$UMBRIEL" settle
+expect "maximized windows after a window opened" "$(maximized)" '[]'
+expect "visible windows after a window opened" "$(visible)" '["bottom","left","new","top"]'
+
+focus new
+toggle_maximize
+"$UMBRIEL" msg window-move-to-workspace 2 > /dev/null
+"$UMBRIEL" settle
+expect "maximized windows after the move" "$(maximized)" '[]'
+expect "visible windows after the move" "$(visible)" '["new"]'
+
+"$UMBRIEL" msg workspace-switch 1 > /dev/null
+
+# The surface commit's roundtrip returns once Umbriel has handled the request queued ahead of it.
+readonly ASKER_LOG="$UMBRIEL_RUNTIME_DIR/asker.log"
+mkfifo "$UMBRIEL_RUNTIME_DIR/asker-control"
+exec {control_fd}<> "$UMBRIEL_RUNTIME_DIR/asker-control"
+MAXIMIZE_ON_STDIN=1 FULLSCREEN_ON_STDIN=1 FILL_COLOR=0xFFFF00FF FOLLOW_CONFIGURES=1 "$UMBRIEL_UNMAP_CLIENT" asker 400 300 \
+  <&"$control_fd" > "$ASKER_LOG" 2>&1 &
+await_window asker
+asker() {
+  local committed
+  committed=$(events "$ASKER_LOG" surface-committed)
+  printf '%ss' "$1" >&"$control_fd"
+  await_lines "$ASKER_LOG" surface-committed $((committed + 1))
+  "$UMBRIEL" settle
+}
+focus left
+toggle_maximize
+asker m
+expect "maximized windows after a covered tile's request" "$(maximized)" '["left"]'
+expect "visible windows after a covered tile's request" "$(visible)" '["left"]'
+expect "maximized box after a covered tile's request" "$(box_of left)" '[20,20,1240,680]'
+asker f
+expect "visible windows with a covered tile fullscreen" "$(visible)" '["asker","left"]'
+expect "maximized windows with a covered tile fullscreen" "$(maximized)" '["left"]'
+toggle_maximize
+expect "maximized windows" "$(maximized)" '[]'
+expect "visible windows" "$(visible)" '["asker","bottom","left","top"]'
+
+focus left
+toggle_maximize
+"$UMBRIEL" msg workspace-set-layout master > /dev/null
+"$UMBRIEL" settle
+expect "maximized windows after the layout switch" "$(maximized)" '[]'
+expect "visible windows after the layout switch" "$(visible)" '["asker","bottom","left","top"]'
+
+# Master maximizes the same way, from the master area or a stack.
+for title in left top; do
+  focus "$title"
+  "$UMBRIEL" settle
+  tile=$(box_of "$title")
+  toggle_maximize
+  expect "master: maximized box of $title" "$(box_of "$title")" '[20,20,1240,680]'
+  expect "master: visible windows with $title maximized, asker still fullscreen" "$(visible)" "[\"asker\",\"$title\"]"
+  toggle_maximize
+  expect "master: restored box of $title" "$(box_of "$title")" "$tile"
+done
+expect "master: visible windows" "$(visible)" '["asker","bottom","left","top"]'
+
+echo "dwindle and master maximize grow from the tile over visible neighbours, hide them once covering, restore, end on focus, arrival, move, or layout switch, refuse a covered tile's request, and show a covered fullscreen"

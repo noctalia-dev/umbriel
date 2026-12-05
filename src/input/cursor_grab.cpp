@@ -37,6 +37,12 @@ namespace umbriel {
       }
       return output != nullptr && output->workspaceGroup() != nullptr ? output->workspaceGroup()->active() : nullptr;
     }
+
+    // The pointer does not resize a maximized tile.
+    bool maximizedTile(const View* view) {
+      const Workspace* workspace = view->workspace();
+      return workspace != nullptr && workspace->layout().maximizedView() == view;
+    }
   } // namespace
 
   using cursor_detail::kDoubleClickMsec;
@@ -202,7 +208,7 @@ namespace umbriel {
       }
       Layout& layout = workspace->layout();
       uint32_t resolvedEdges = 0;
-      if (edges != 0) {
+      if (edges != 0 && !maximizedTile(view)) {
         resolvedEdges = layout.resolveResizeEdges(view, edges, m_cursor->x, m_cursor->y);
       } else {
         resolvedEdges = tiledResizeEdges(view, m_cursor->x, m_cursor->y);
@@ -833,7 +839,10 @@ namespace umbriel {
 
   uint32_t Cursor::tiledResizeEdges(View* view, double x, double y) const {
     Workspace* workspace = view->workspace();
-    if (workspace == nullptr || workspace->group() == nullptr || workspace->group()->output() == nullptr) {
+    if (workspace == nullptr
+        || workspace->group() == nullptr
+        || workspace->group()->output() == nullptr
+        || maximizedTile(view)) {
       return 0;
     }
     const wlr_box presented = workspace->presentedTiledBox(view);
