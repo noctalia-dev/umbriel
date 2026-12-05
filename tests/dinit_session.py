@@ -346,7 +346,6 @@ def main():
             assert not (root / "should-not-exist").exists()
             print("dinit readiness, environment, service ordering, arguments, crash, failed import and interruption passed")
         except Exception:
-            print(control("catlog", "umbriel", check=False).stdout, file=sys.stderr)
             for log in root.glob("*.log"):
                 print("\n" + log.name + ":\n" + log.read_text(), file=sys.stderr)
             raise
