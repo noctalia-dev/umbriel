@@ -14,7 +14,6 @@ extern "C" {
 #include "input/gestures.h"
 #include "input/seat.h"
 #include "layer/layer_surface.h"
-#include "layout/drop_target.h"
 #include "layout/layout.h"
 #include "layout/scrolling.h"
 #include "output/output.h"
@@ -32,6 +31,7 @@ extern "C" {
 #include "server/focus.h"
 #include "server/server.h"
 #include "view/view.h"
+#include "workspace/drop_target.h"
 // clang-format off
 #include <algorithm>
 #include <cmath>
@@ -61,6 +61,8 @@ namespace umbriel {
     constexpr float kLandingTargetBlend = 0.4F;
     // Inset of a shortcut badge, close button, or title pill from the card edge it hugs.
     constexpr int kBadgeMargin = 6;
+    // A width no caption reaches, to measure one uncut. Pango widths are in 1/1024 pixel units in an int.
+    constexpr int kUncutCaptionWidth = 1 << 16;
 
     // Stacking layer of a window's card: tiled, then floating, then fullscreen, the per-workspace scene layer split, so
     // overlapping cards stack the way the real windows do.
@@ -204,6 +206,18 @@ namespace umbriel {
       *width = surface->current.width;
       *height = surface->current.height;
     }
+
+    // Defers the scene's visibility and damage walk for every node a layout pass changes to one walk when it ends.
+    class SceneUpdateBatch {
+    public:
+      explicit SceneUpdateBatch(wlr_scene* scene) : m_scene(scene) { umbrielfx_scene_begin_update_batch(scene); }
+      ~SceneUpdateBatch() { umbrielfx_scene_end_update_batch(m_scene); }
+      SceneUpdateBatch(const SceneUpdateBatch&) = delete;
+      SceneUpdateBatch& operator=(const SceneUpdateBatch&) = delete;
+
+    private:
+      wlr_scene* m_scene;
+    };
   } // namespace
 
   Overview::Overview(Server& server) : m_server(&server) { m_server->registerAnimatable(this); }
@@ -349,13 +363,16 @@ namespace umbriel {
 
   void Overview::layoutCard(Card& card, const PreviewMetrics& metrics, double workspaceScroll, const View* liveTarget) {
     View* view = card.view;
-    if (card.shadowTree != nullptr) {
-      wlr_scene_node_set_enabled(&card.shadowTree->node, false);
-    }
+    const auto hide = [&card] {
+      card.blur.hide();
+      if (card.shadowTree != nullptr) {
+        wlr_scene_node_set_enabled(&card.shadowTree->node, false);
+      }
+      wlr_scene_node_set_enabled(&card.tree->node, false);
+    };
     const wlr_box& geometry = view->geometryBox();
     if (geometry.width <= 0 || geometry.height <= 0) {
-      card.blur.hide();
-      wlr_scene_node_set_enabled(&card.tree->node, false);
+      hide();
       syncCardEffects(card);
       return;
     }
@@ -363,16 +380,14 @@ namespace umbriel {
     // A tiled opener waiting for the arrange that places it is not showing yet, and a hidden tab shares its box with
     // the tab on show. Their cards follow.
     if (view->presentationSuppressed() && !m_spread) {
-      card.blur.hide();
-      wlr_scene_node_set_enabled(&card.tree->node, false);
+      hide();
       syncCardEffects(card);
       return;
     }
 
     const wlr_box& world = view->presentedBox();
     if (world.width <= 0 || world.height <= 0) {
-      card.blur.hide();
-      wlr_scene_node_set_enabled(&card.tree->node, false);
+      hide();
       syncCardEffects(card);
       return;
     }
@@ -639,36 +654,49 @@ namespace umbriel {
     bool captionOn = config().overview.titles && maxWidth > 0;
     const char* title = card.view->title();
     const std::string text = title != nullptr ? title : "Window";
-    if (captionOn
-        && (controls.caption == nullptr
-            || text != controls.captionText
-            || maxWidth != controls.captionMaxWidth
-            || scale != controls.captionScale)) {
-      TextBufferResult rendered = renderTextBuffer({
-          .markup = std::format("<span foreground='{}'>{}</span>", rgbaHex(colors.textPrimary), escapeMarkup(text)),
-          .font = config().appearance.titleBar.font,
-          .maxWidth = maxWidth,
-          .padding = 0,
-          .scale = scale,
-          .ellipsize = true,
-          .bgA = 0.0,
-      });
-      if (rendered.buffer != nullptr) {
-        if (controls.caption == nullptr) {
-          controls.caption = wlr_scene_buffer_create(controls.tree, rendered.buffer);
-          if (controls.caption != nullptr) {
-            controls.caption->point_accepts_input = rejectInput;
+    if (captionOn) {
+      std::string markup =
+          std::format("<span foreground='{}'>{}</span>", rgbaHex(colors.textPrimary), escapeMarkup(text));
+      const std::string& font = config().appearance.titleBar.font;
+      const bool sameText = controls.caption != nullptr
+          && markup == controls.captionMarkup
+          && font == controls.captionFont
+          && scale == controls.captionScale;
+      const bool sameCut = maxWidth == controls.captionMaxWidth
+          || (controls.captionUncutWidth <= maxWidth && controls.captionUncutWidth <= controls.captionMaxWidth);
+      if (!sameText || !sameCut) {
+        TextBufferParams params{
+            .markup = std::move(markup),
+            .font = font,
+            .maxWidth = maxWidth,
+            .padding = 0,
+            .scale = scale,
+            .ellipsize = true,
+            .bgA = 0.0,
+        };
+        TextBufferResult rendered = renderTextBuffer(params);
+        if (rendered.buffer != nullptr) {
+          if (controls.caption == nullptr) {
+            controls.caption = wlr_scene_buffer_create(controls.tree, rendered.buffer);
+            if (controls.caption != nullptr) {
+              controls.caption->point_accepts_input = rejectInput;
+            }
+          } else {
+            wlr_scene_buffer_set_buffer(controls.caption, rendered.buffer);
           }
-        } else {
-          wlr_scene_buffer_set_buffer(controls.caption, rendered.buffer);
+          wlr_buffer_drop(rendered.buffer);
+          if (controls.caption != nullptr) {
+            wlr_scene_buffer_set_dest_size(controls.caption, rendered.logicalWidth, rendered.logicalHeight);
+          }
+          if (!sameText) {
+            params.maxWidth = kUncutCaptionWidth;
+            controls.captionUncutWidth = measureTextBuffer(params).logicalWidth;
+          }
+          controls.captionMarkup = std::move(params.markup);
+          controls.captionFont = font;
+          controls.captionMaxWidth = maxWidth;
+          controls.captionScale = scale;
         }
-        wlr_buffer_drop(rendered.buffer);
-        if (controls.caption != nullptr) {
-          wlr_scene_buffer_set_dest_size(controls.caption, rendered.logicalWidth, rendered.logicalHeight);
-        }
-        controls.captionText = text;
-        controls.captionMaxWidth = maxWidth;
-        controls.captionScale = scale;
       }
     }
     captionOn = captionOn && controls.caption != nullptr;
@@ -736,10 +764,16 @@ namespace umbriel {
   void Overview::layoutCardShadow(Card& card, double zoom, float alpha) const {
     const wlr_scene_shadow* source = card.view->shadowNode();
     if (alpha <= 0.0F || source == nullptr || !source->node.enabled || &card == m_dragCard) {
+      if (card.shadowTree != nullptr) {
+        wlr_scene_node_set_enabled(&card.shadowTree->node, false);
+      }
       return;
     }
     wlr_scene_tree* parent = !m_spread && card.view->shadowPooled() ? card.owner->tileShadows : card.tree;
     if (parent == nullptr) {
+      if (card.shadowTree != nullptr) {
+        wlr_scene_node_set_enabled(&card.shadowTree->node, false);
+      }
       return;
     }
     if (card.shadowTree == nullptr) {
@@ -992,13 +1026,16 @@ namespace umbriel {
       m_shortcutsDirty = false;
       updateShortcutAssignments();
     }
-    for (const auto& state : m_outputs) {
-      layoutOutput(*state);
+    {
+      const SceneUpdateBatch batch(m_server->scene());
+      for (const auto& state : m_outputs) {
+        layoutOutput(*state);
+      }
+      // Pinned windows get no card: the real ones fade over the filmstrip instead of blinking at either end.
+      const float chrome = desktopChromeAlpha();
+      applyPinnedOpacity(m_spread ? 1.0F : chrome);
+      m_server->sceneRoots().setEnabled(SceneRoot::Pinned, !m_spread && chrome > 0.0F);
     }
-    // Pinned windows get no card: the real ones fade over the filmstrip instead of blinking at either end.
-    const float chrome = desktopChromeAlpha();
-    applyPinnedOpacity(m_spread ? 1.0F : chrome);
-    wlr_scene_node_set_enabled(&m_server->pinnedTree()->node, !m_spread && chrome > 0.0F);
     scheduleFrames();
   }
 
@@ -1415,6 +1452,7 @@ namespace umbriel {
     }
     // The source scene surface reconfigures on every commit. Refresh the
     // passive buffer mirrors, then re-derive their overview crop and scale.
+    const SceneUpdateBatch batch(self->m_server->scene());
     syncCardSurfaces(card);
     PreviewMetrics metrics{};
     if (previewMetrics(*card->owner, *self->m_server, self->zoom(), metrics)) {
@@ -2016,7 +2054,7 @@ namespace umbriel {
 
   void Overview::buildState() {
     UMBRIEL_ZONE("Overview::buildState");
-    m_tree = m_server->overviewTree();
+    m_tree = m_server->sceneRoots().tree(SceneRoot::Overview);
     if (m_spread) {
       m_spreadTree = wlr_scene_tree_create(m_tree);
       if (m_spreadTree == nullptr) {
@@ -2035,7 +2073,7 @@ namespace umbriel {
         continue;
       }
       if (config().overview.backgroundBlur && config().appearance.blur.enabled) {
-        state->backgroundBlur = wlr_scene_blur_create(m_server->overviewBlurTree(), 1, 1);
+        state->backgroundBlur = wlr_scene_blur_create(m_server->sceneRoots().tree(SceneRoot::OverviewBlur), 1, 1);
         if (state->backgroundBlur != nullptr) {
           wlr_scene_blur_set_should_only_blur_bottom_layer(state->backgroundBlur, config().appearance.blur.optimized);
         }
@@ -2143,13 +2181,13 @@ namespace umbriel {
     }
     assignShortcuts();
 
-    wlr_scene_node_set_enabled(&m_server->xdgTree()->node, false);
-    wlr_scene_node_set_enabled(&m_server->fullscreenTree()->node, false);
+    m_server->sceneRoots().setEnabled(SceneRoot::Windows, false);
+    m_server->sceneRoots().setEnabled(SceneRoot::Fullscreen, false);
     wlr_scene_node_set_enabled(&m_tree->node, true);
     // Bottom-layer surfaces are mirrored into every row, so the real ones step aside the way windows do. The
     // background layer stays: it is the blur source and what shows around the filmstrip.
     if (config().overview.workspaceWallpaper && !m_spread) {
-      wlr_scene_node_set_enabled(&m_server->shellLayerTree(ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM)->node, false);
+      m_server->sceneRoots().setEnabled(SceneRoot::ShellBottom, false);
     }
 
     m_server->clearKeyboardFocus();
@@ -2158,7 +2196,7 @@ namespace umbriel {
     m_server->cursor()->clearConstraint();
 
     applyProgress();
-    wlr_scene_node_set_enabled(&m_server->overviewBlurTree()->node, true);
+    m_server->sceneRoots().setEnabled(SceneRoot::OverviewBlur, true);
     for (const auto& state : m_outputs) {
       state->output->markBlurBackgroundDirty();
     }
@@ -2289,6 +2327,9 @@ namespace umbriel {
     } else {
       m_zoomAnim.retarget(1.0, overview.durationMs, overview.curve);
     }
+    // A gesture release hands over mid-motion. Starting the clock at the release, not at the next tick, keeps that tick
+    // from repeating the last gesture frame.
+    m_zoomAnim.seedStartMsec(static_cast<double>(m_server->animationClockMsec()));
     // Animations only tick from an output frame; kick one so an idle desktop starts the zoom.
     scheduleFrames();
   }
@@ -2310,6 +2351,7 @@ namespace umbriel {
     } else {
       state.rowScroll.retarget(target, overview.durationMs, overview.workspaceCurve);
     }
+    state.rowScroll.seedStartMsec(static_cast<double>(m_server->animationClockMsec()));
     // Animations only tick from an output frame; kick one so an idle desktop
     // starts both timelines from the same frame.
     scheduleFrames();
@@ -2462,18 +2504,18 @@ namespace umbriel {
       m_server->cursor()->overrideCursor(nullptr);
     }
     m_spreadReflow.snap(1.0);
-    wlr_scene_node_set_enabled(&m_server->overviewBlurTree()->node, false);
+    m_server->sceneRoots().setEnabled(SceneRoot::OverviewBlur, false);
 
     if (m_tree != nullptr) {
       wlr_scene_node_set_enabled(&m_tree->node, false);
     }
-    wlr_scene_node_set_enabled(&m_server->xdgTree()->node, true);
-    wlr_scene_node_set_enabled(&m_server->fullscreenTree()->node, true);
-    wlr_scene_node_set_enabled(&m_server->pinnedTree()->node, true);
+    m_server->sceneRoots().setEnabled(SceneRoot::Windows, true);
+    m_server->sceneRoots().setEnabled(SceneRoot::Fullscreen, true);
+    m_server->sceneRoots().setEnabled(SceneRoot::Pinned, true);
     if (m_active) {
       applyPinnedOpacity(1.0F);
     }
-    wlr_scene_node_set_enabled(&m_server->shellLayerTree(ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM)->node, true);
+    m_server->sceneRoots().setEnabled(SceneRoot::ShellBottom, true);
 
     m_active = false;
     m_closing = false;
@@ -2500,9 +2542,14 @@ namespace umbriel {
 
   // -: gesture
 
-  void Overview::gestureUpdate(double progress) {
+  void Overview::gestureUpdate(double progress, bool spread) {
     if (!m_active) {
-      if (progress <= 0.0 || !beginPresentation()) {
+      if (progress <= 0.0) {
+        return;
+      }
+      m_spread = spread;
+      if (!beginPresentation()) {
+        m_spread = false;
         return;
       }
       m_gestureOpenedHere = true;

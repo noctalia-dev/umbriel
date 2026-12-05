@@ -2,13 +2,13 @@
 
 #include "config/config.h"
 #include "core/animation.h"
-#include "layout/drop_target.h"
 #include "overview/navigation.h"
 #include "overview/spread_geometry.h"
 #include "scene/hint_rect.h"
 #include "scene/surface_blur.h"
 #include "scene/title_bar_icon.h"
 #include "view/chrome_attachment.h"
+#include "workspace/drop_target.h"
 
 #include <array>
 #include <cstddef>
@@ -78,10 +78,11 @@ namespace umbriel {
     // Instant teardown with no animation (session lock, config reload, output loss).
     void forceClose();
 
-    // 4-finger swipe. `progress` is rubber-banded by the caller, so it can sit slightly outside [0, 1] at either end.
+    // Touchpad overview swipe. Presenting from closed opens the window spread when `spread`; an open overview keeps its
+    // mode. `progress` is rubber-banded by the caller, so it can sit slightly outside [0, 1] at either end.
     // `releaseVelocity` is the speed the fingers were still moving at when they left, in overview progress per second,
     // and is zero for callers that are not a gesture.
-    void gestureUpdate(double progress);
+    void gestureUpdate(double progress, bool spread);
     void gestureEnd(bool commitOpen, double releaseVelocity = 0);
 
     AnimationPhase animationPhase() const override { return AnimationPhase::Overlays; }
@@ -237,8 +238,12 @@ namespace umbriel {
       bool closeShown = false; // the button takes presses, even while a hover-only glyph is hidden
       wlr_scene_rect* captionBackground = nullptr;
       wlr_scene_buffer* caption = nullptr;
-      std::string captionText;
+      // What the caption was rendered from. Only a caption cut to its width depends on that width: one whose uncut
+      // width fits both the old and the new width renders the same.
+      std::string captionMarkup;
+      std::string captionFont;
       int captionMaxWidth = 0;
+      int captionUncutWidth = 0;
       double captionScale = 0;
     };
 
@@ -511,7 +516,7 @@ namespace umbriel {
     void hideDropHint();
 
     Server* m_server = nullptr;
-    wlr_scene_tree* m_tree = nullptr; // Server::overviewTree()
+    wlr_scene_tree* m_tree = nullptr; // SceneRoot::Overview
     std::unique_ptr<HintRect> m_dropHint;
     std::vector<std::unique_ptr<OutputState>> m_outputs;
 

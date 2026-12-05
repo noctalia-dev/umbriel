@@ -1007,10 +1007,7 @@ namespace umbriel {
                     && (entry.view->scheduledFullscreen() || entry.view->currentFullscreen());
               }));
     };
-    // Anchor to the tree below, so a drag tree that View::enterDragPresentation stacks above the pad stays there.
-    wlr_scene_tree* below =
-        std::ranges::any_of(m_scratchpads, overFullscreen) ? m_server->fullscreenTree() : m_server->xdgTree();
-    wlr_scene_node_place_above(&m_root->node, &below->node);
+    m_server->sceneRoots().placeScratchpads(std::ranges::any_of(m_scratchpads, overFullscreen));
   }
 
   void ScratchpadManager::releaseOutput(Output* output) {

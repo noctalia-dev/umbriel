@@ -802,6 +802,30 @@ UMBRIEL_TEST(windowRuleOutputMatchesConnectorOrDescriptor) {
   CHECK(!noOutput.defaultScrollingExtent);
 }
 
+UMBRIEL_TEST(windowRulesMergeClientBlurRequestsLastWriterWins) {
+  Config config;
+  const auto resolve = [&](std::string_view appId, std::string_view title) {
+    return umbriel::resolveWindowRules(config, appId, title, std::nullopt, ContentType::None, {}, 0);
+  };
+  CHECK(!resolve("app", "window").blurClientRequests.has_value());
+
+  WindowRule defaults;
+  defaults.blurClientRequests = false;
+  config.windowRules.push_back(defaults);
+  WindowRule allowed;
+  allowed.appIdPatterns.add("^app$");
+  allowed.blurClientRequests = true;
+  config.windowRules.push_back(allowed);
+  WindowRule denied;
+  denied.titlePatterns.add("^private$");
+  denied.blurClientRequests = false;
+  config.windowRules.push_back(denied);
+
+  CHECK(resolve("app", "window").blurClientRequests == true);
+  CHECK(resolve("app", "private").blurClientRequests == false);
+  CHECK(resolve("other", "window").blurClientRequests == false);
+}
+
 UMBRIEL_TEST(windowRulesMergeDefaultScratchpadLastWriterWins) {
   Config config;
 

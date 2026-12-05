@@ -74,7 +74,7 @@ Omitted keys keep the device's default.
 | `tap`                       | device default | Tap to click.                                                                                                      |
 | `tap_and_drag`              | device default | Keep dragging after a tap when the finger stays down and moves.                                                    |
 | `drag_lock`                 | device default | After a tap-and-drag: `"off"`, `"timeout"` to end shortly after lifting, or `"sticky"` to hold until the next tap. |
-| `natural_scroll`            | device default | Reverse scrolling and three-finger gesture direction.                                                              |
+| `natural_scroll`            | device default | Reverse scrolling and the content direction of `"workspaces"` swipes.                                              |
 | `left_handed`               | device default | Swap the primary and secondary buttons.                                                                            |
 | `accel_profile`             | device default | `"flat"`, `"adaptive"`, or a custom curve, as for the [mouse](#mouse).                                             |
 | `sensitivity`               | device default | Pointer speed, -1.0 to 1.0.                                                                                        |
@@ -89,6 +89,42 @@ The [`touchpad_scroll_factor`](window-rules-behavior.md#touchpad-scroll-speed) w
 
 > [!NOTE]
 > A device supports only some scroll methods (`libinput list-devices` shows them); an unsupported one is logged and ignored. In a [per-device rule](#per-device-overrides), `scroll_method` and the mouse `scroll_button` replace each other.
+
+### Touchpad gestures
+
+Choose what a three- or four-finger swipe does in each direction. These are the defaults:
+
+```toml
+[input.touchpad.gestures.three_finger]
+up = "workspaces"
+down = "workspaces"
+left = "workspaces"
+right = "workspaces"
+
+[input.touchpad.gestures.four_finger]
+up = "overview"
+down = "none"
+left = "none"
+right = "none"
+```
+
+Each key is the direction the fingers move, independent of `natural_scroll`. The direction is decided after a short travel, and the swipe then follows the fingers.
+
+| Value               | Swipe                                                                                                                                                                                                            |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `"workspaces"`      | Along the [workspace axis](workspaces.md#workspace-axis) switches workspaces; across it scrolls the strip. In the workspace overview it moves the filmstrip and pans previews. Content follows `natural_scroll`. |
+| `"overview"`        | Opens the [workspace overview](workspaces-overview.md).                                                                                                                                                          |
+| `"overview_spread"` | Opens the [window spread](workspaces-overview.md#all-window-spread).                                                                                                                                             |
+| `"none"`            | Nothing. When all four directions of a finger count are `"none"`, its swipes go to the focused application.                                                                                                      |
+
+While the overview or the spread is open, a swipe opposite to the direction that opens it closes it. A mode opened another way closes with a swipe opposite to any overview direction.
+
+```toml
+# Four fingers up for the workspace overview, down for the window spread.
+[input.touchpad.gestures.four_finger]
+up = "overview"
+down = "overview_spread"
+```
 
 ## Mouse
 

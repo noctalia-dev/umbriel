@@ -944,6 +944,9 @@ struct scene_update_data {
   bool calculate_visibility;
   bool restack_xwayland_surfaces;
   bool seen_optimized_blur_consumer;
+  // When set, collects every recomputed visible region, so a batched update
+  // can damage what the nodes show now.
+  pixman_region32_t* visible_out;
 
 #if WLR_HAS_XWAYLAND
   struct wlr_xwayland_surface* restack_above;
@@ -1330,6 +1333,9 @@ static bool scene_node_update_iterator(
     // and dmabuf feedback in one place.
     pixman_region32_intersect(&node->visible, &node->visible, acc_clip);
   }
+  if (data->visible_out != NULL) {
+    pixman_region32_union(data->visible_out, data->visible_out, &node->visible);
+  }
 
   if (node->type == WLR_SCENE_NODE_BLUR && pixman_region32_not_empty(&node->visible)) {
     const struct wlr_scene_blur* blur = wlr_scene_blur_from_node(node);
@@ -1567,7 +1573,9 @@ void wlr_scene_set_effect_light_layer(struct wlr_scene* scene, struct wlr_scene_
   wl_list_for_each(animation, &effects->animations, link) { scene_light_sync(effects, animation); }
 }
 
-static void scene_update_region(struct wlr_scene* scene, const pixman_region32_t* update_region) {
+static void scene_update_region_collect(
+    struct wlr_scene* scene, const pixman_region32_t* update_region, pixman_region32_t* visible_out
+) {
   pixman_region32_t visible;
   pixman_region32_init(&visible);
   pixman_region32_copy(&visible, update_region);
@@ -1588,12 +1596,64 @@ static void scene_update_region(struct wlr_scene* scene, const pixman_region32_t
       .outputs = &scene->outputs,
       .calculate_visibility = scene->calculate_visibility,
       .restack_xwayland_surfaces = scene->restack_xwayland_surfaces,
+      .visible_out = visible_out,
   };
 
   // update node visibility and output enter/leave events
   scene_nodes_in_box(&scene->tree.node, &data.update_box, scene_node_update_iterator, &data);
 
   pixman_region32_fini(&visible);
+}
+
+static void scene_update_region(struct wlr_scene* scene, const pixman_region32_t* update_region) {
+  scene_update_region_collect(scene, update_region, NULL);
+}
+
+// Records an update for the open batch: `update` is where visibility must be
+// recomputed, `damage` what must be repainted whatever the nodes show now.
+static void
+scene_batch_update(struct wlr_scene* scene, const pixman_region32_t* update, const pixman_region32_t* damage) {
+  pixman_region32_union(&scene->batch_update_region, &scene->batch_update_region, update);
+  if (damage != NULL) {
+    pixman_region32_union(&scene->batch_damage, &scene->batch_damage, damage);
+  }
+}
+
+void umbrielfx_scene_begin_update_batch(struct wlr_scene* scene) {
+  if (scene->update_batch_depth++ == 0) {
+    pixman_region32_init(&scene->batch_update_region);
+    pixman_region32_init(&scene->batch_damage);
+  }
+}
+
+void umbrielfx_scene_end_update_batch(struct wlr_scene* scene) {
+  assert(scene->update_batch_depth > 0);
+  if (--scene->update_batch_depth > 0) {
+    return;
+  }
+  // Flush from copies: output enter and leave listeners run inside the walk
+  // and may update nodes, which apply at once or open a new batch.
+  pixman_region32_t update, damage, visible;
+  pixman_region32_init(&update);
+  pixman_region32_init(&damage);
+  pixman_region32_init(&visible);
+  pixman_region32_copy(&update, &scene->batch_update_region);
+  pixman_region32_copy(&damage, &scene->batch_damage);
+  pixman_region32_fini(&scene->batch_update_region);
+  pixman_region32_fini(&scene->batch_damage);
+
+  if (pixman_region32_not_empty(&update)) {
+    // Every changed node's new visible region lies inside the update region,
+    // so what is visible there now covers it.
+    scene_update_region_collect(scene, &update, &visible);
+    pixman_region32_intersect(&visible, &visible, &update);
+    pixman_region32_union(&damage, &damage, &visible);
+  }
+  scene_damage_outputs(scene, &damage);
+
+  pixman_region32_fini(&visible);
+  pixman_region32_fini(&damage);
+  pixman_region32_fini(&update);
 }
 
 static void
@@ -1721,8 +1781,12 @@ static void scene_node_update(struct wlr_scene_node* node, pixman_region32_t* da
         }
       }
 
-      scene_update_region(scene, damage);
-      scene_damage_outputs(scene, damage);
+      if (scene->update_batch_depth > 0) {
+        scene_batch_update(scene, damage, damage);
+      } else {
+        scene_update_region(scene, damage);
+        scene_damage_outputs(scene, damage);
+      }
       pixman_region32_fini(damage);
     }
 
@@ -1754,6 +1818,13 @@ static void scene_node_update(struct wlr_scene_node* node, pixman_region32_t* da
     }
   }
 
+  if (scene->update_batch_depth > 0) {
+    // The new visible region is only known after the flush, which damages it.
+    scene_batch_update(scene, &update_region, damage);
+    pixman_region32_fini(&update_region);
+    pixman_region32_fini(damage);
+    return;
+  }
   scene_update_region(scene, &update_region);
   pixman_region32_fini(&update_region);
 
@@ -2882,7 +2953,12 @@ void wlr_scene_buffer_set_opaque_region(struct wlr_scene_buffer* scene_buffer, c
   pixman_region32_t update_region;
   pixman_region32_init(&update_region);
   scene_node_bounds(&scene_buffer->node, x, y, &update_region);
-  scene_update_region(scene_node_get_root(&scene_buffer->node), &update_region);
+  struct wlr_scene* scene = scene_node_get_root(&scene_buffer->node);
+  if (scene->update_batch_depth > 0) {
+    scene_batch_update(scene, &update_region, NULL);
+  } else {
+    scene_update_region(scene, &update_region);
+  }
   pixman_region32_fini(&update_region);
 }
 
@@ -7079,6 +7155,8 @@ static bool scene_output_build_state(
     struct wlr_scene_output* scene_output, struct wlr_output_state* state,
     const struct wlr_scene_output_state_options* options
 ) {
+  // A batch leaves visibility and damage stale until it ends.
+  assert(scene_output->scene->update_batch_depth == 0);
   struct wlr_scene_output_state_options default_options = {0};
   if (!options) {
     options = &default_options;

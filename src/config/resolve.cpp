@@ -415,6 +415,9 @@ namespace umbriel {
       if (rule.blurPopups) {
         resolved.blurPopups = rule.blurPopups;
       }
+      if (rule.blurClientRequests) {
+        resolved.blurClientRequests = rule.blurClientRequests;
+      }
       if (rule.blurIgnoreAlpha) {
         resolved.blurIgnoreAlpha = rule.blurIgnoreAlpha;
       }

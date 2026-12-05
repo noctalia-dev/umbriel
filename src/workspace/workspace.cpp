@@ -202,6 +202,7 @@ namespace umbriel {
     m_launchAnchor->workspace = this;
     m_layout->setConfig(&m_layoutConfig);
     m_layout->setConstraints(&viewLayoutConstraints);
+    View::setPlacementObserver([](Workspace& workspace) { workspace.markArrange(); });
     if (m_handle != nullptr) {
       m_handle->data = this;
       wlr_ext_workspace_handle_v1_set_group(m_handle, m_group->handle());
@@ -226,10 +227,10 @@ namespace umbriel {
         ) {
     m_scratchpad = true;
     m_active = true;
-    wlr_scene_node_reparent(&m_tree->node, m_group->server()->scratchpadTree());
+    wlr_scene_node_reparent(&m_tree->node, m_group->server()->sceneRoots().tree(SceneRoot::Scratchpads));
     // Fullscreen windows stay with their pad, above its backdrop; ScratchpadManager::updateStacking() lifts the pad
     // over fullscreen windows for them.
-    wlr_scene_node_reparent(&m_fullscreenTree->node, m_group->server()->scratchpadTree());
+    wlr_scene_node_reparent(&m_fullscreenTree->node, m_group->server()->sceneRoots().tree(SceneRoot::Scratchpads));
   }
 
   Workspace::~Workspace() {
@@ -241,7 +242,10 @@ namespace umbriel {
     for (View* view : m_views) {
       view->cancelPositionAnimation();
       const bool fs = view->currentFullscreen() || view->scheduledFullscreen();
-      view->setSceneParent(fs ? m_group->server()->fullscreenTree() : m_group->server()->xdgTree());
+      view->setSceneParent(
+          fs ? m_group->server()->sceneRoots().tree(SceneRoot::Fullscreen)
+             : m_group->server()->sceneRoots().tree(SceneRoot::Windows)
+      );
       view->detachWorkspace();
     }
     m_views.clear();
@@ -541,7 +545,10 @@ namespace umbriel {
     }
     if (!view->pinned()) {
       const bool fs = view->currentFullscreen() || view->scheduledFullscreen();
-      view->setSceneParent(fs ? m_group->server()->fullscreenTree() : m_group->server()->xdgTree());
+      view->setSceneParent(
+          fs ? m_group->server()->sceneRoots().tree(SceneRoot::Fullscreen)
+             : m_group->server()->sceneRoots().tree(SceneRoot::Windows)
+      );
     }
     const bool focusedHere = m_focusedView == view;
     View* replacement = focusedHere ? focusReplacementForRemoval(view) : nullptr;
@@ -875,6 +882,84 @@ namespace umbriel {
     clampScrollToRange();
     ensureFocusedVisible();
     markArrange(true);
+  }
+
+  Workspace::ReleasedTile Workspace::releaseTile(View& view) {
+    ReleasedTile released;
+    if (m_layout->columnOf(&view) >= 0) {
+      flushArrange();
+      released.slot = m_layout->targetBox(&view);
+    }
+    const int column = m_layout->columnOf(&view);
+    if (const ScrollingLayout* scrolling = scrollingLayout(); scrolling != nullptr && column >= 0) {
+      const Column& tile = scrolling->columns()[static_cast<size_t>(column)];
+      released.extent = tile.savedWidthFrac > 0 ? tile.savedWidthFrac : tile.widthFrac;
+      released.remaximize = tile.savedWidthFrac > 0;
+    }
+    if (column >= 0 && m_layout->isFullWidth(column)) {
+      m_layout->clearFullWidthState(column);
+      view.setMaximizedState(false);
+    }
+    // Animated, so the reflow holds the remaining tiles until their clients redraw at the new size; unanimated, a
+    // grown tile shows its old buffer centered in the larger box for a frame.
+    layoutDetach(&view, true);
+    return released;
+  }
+
+  bool
+  Workspace::restoreTileExtent(View& view, std::optional<int> extentPx, std::optional<double> extent, bool ownsExtent) {
+    ScrollingLayout* scrolling = scrollingLayout();
+    const int column = scrolling != nullptr ? scrolling->columnOf(&view) : -1;
+    if (column < 0) {
+      return false;
+    }
+    if (ownsExtent && extentPx) {
+      scrolling->setWidthFromPixels(column, scrollViewportExtent(), *extentPx);
+    } else if (ownsExtent && extent) {
+      scrolling->setWidthFraction(column, *extent);
+    }
+    return true;
+  }
+
+  void Workspace::presentTileChange(View& view, ArrangeTiming timing, bool animate) {
+    snapVisible(&view);
+    if (timing == ArrangeTiming::Now) {
+      arrange(animate);
+    } else {
+      markArrange(animate);
+    }
+  }
+
+  void Workspace::setColumnFullWidth(View& view, bool fullWidth, bool animate) {
+    const int column = m_layout->columnOf(&view);
+    if (column >= 0 && m_layout->isFullWidth(column) != fullWidth) {
+      m_layout->toggleFullWidth(column);
+    }
+    view.setMaximizedState(fullWidth);
+    reevaluateFocusedColumn();
+    markArrange(animate);
+  }
+
+  std::optional<double> Workspace::columnWidthFraction(const View& view) const {
+    const ScrollingLayout* scrolling = scrollingLayout();
+    const int column = scrolling != nullptr ? scrolling->columnOf(&view) : -1;
+    return column >= 0 ? std::optional{scrolling->widthFraction(column)} : std::nullopt;
+  }
+
+  double Workspace::defaultColumnWidthFraction() const { return scrollingLayout()->widthFraction(-1); }
+
+  void Workspace::setColumnExtent(View& view, std::optional<int> extentPx, std::optional<double> extent) {
+    ScrollingLayout* scrolling = scrollingLayout();
+    const int column = scrolling != nullptr ? scrolling->columnOf(&view) : -1;
+    if (column < 0) {
+      return;
+    }
+    if (extentPx) {
+      scrolling->setWidthFromPixels(column, scrollViewportExtent(), *extentPx);
+    } else if (extent) {
+      scrolling->setWidthFraction(column, *extent);
+    }
+    markArrange();
   }
 
   void Workspace::layoutDetach(View* view, bool animate) {
@@ -1958,7 +2043,7 @@ namespace umbriel {
       // without destroying its node twice.
       for (const TrackedCloseSnapshot& snapshot : m_trackedCloseSnapshots) {
         if (m_scratchpad) {
-          server->reparentCloseSnapshot(snapshot.id, server->scratchpadTree());
+          server->reparentCloseSnapshot(snapshot.id, server->sceneRoots().tree(SceneRoot::Scratchpads));
         } else if (snapshot.inTree) {
           server->reparentCloseSnapshot(snapshot.id, m_group->output()->viewRoot());
         }

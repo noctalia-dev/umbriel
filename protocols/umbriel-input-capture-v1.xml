@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="umbriel_input_capture_v1">
   <copyright>
-    Copyright 2026 Umbriel contributors
+    Copyright 2026 noctalia-dev
     SPDX-License-Identifier: MIT
   </copyright>
   <description summary="compositor-controlled portal input capture">

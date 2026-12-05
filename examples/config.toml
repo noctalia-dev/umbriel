@@ -84,7 +84,7 @@ files = []
 radius = 3
 
 # Applications using ext_background_effect_v1 ask for blur on their own surface.
-# Set to false to stop offering blur to them and ignore their requests.
+# Set to false to ignore their requests by default; window rules can override it.
 # client_requests = true
 
 # Optional title bar with modifier-free dragging and floating frame resizing.
@@ -182,6 +182,13 @@ numlock_toggle = true
 # [input.touch]
 # enabled = true
 # map_to_output = "eDP-1"
+
+# Touchpad swipes per finger count and direction: "workspaces", "overview",
+# "overview_spread", or "none". https://docs.noctalia.dev/umbriel/input/#touchpad-gestures
+#
+# [input.touchpad.gestures.four_finger]
+# up = "overview"
+# down = "overview_spread"
 
 # ==============================================================================
 # Global shortcut overrides use exact application and shortcut IDs.
@@ -349,6 +356,11 @@ default_extent_fraction = 0.5
 # moves anything behind them.
 [[window_rule]]
 blur = true
+
+# Ignore client blur requests for one application and its popups.
+# [[window_rule]]
+# match.app_id = "^org[.]gnome[.]Nautilus$"
+# blur_client_requests = false
 
 [[window_rule]]
 match.app_id = "^dev.noctalia.Noctalia$"

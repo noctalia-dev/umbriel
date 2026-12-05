@@ -20,12 +20,10 @@
 #include "output/rendered_state_commit.h"
 #include "output/sdr_format.h"
 #include "overview/overview.h"
-#include "scene/cheatsheet.h"
-#include "scene/config_banner.h"
 #include "scene/node.h"
-#include "scene/quit_confirm.h"
 #include "server/color_manager.h"
 #include "server/ipc.h"
+#include "server/overlays.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -223,8 +221,8 @@ namespace umbriel {
     applyOutputEffects();
 
     for (uint32_t layer = 0; layer < kLayerCount; ++layer) {
-      m_layerTrees[layer] = wlr_scene_tree_create(m_server->shellLayerTree(layer));
-      m_layerPopupTrees[layer] = wlr_scene_tree_create(m_server->shellLayerTree(layer));
+      m_layerTrees[layer] = wlr_scene_tree_create(m_server->sceneRoots().shellLayer(layer));
+      m_layerPopupTrees[layer] = wlr_scene_tree_create(m_server->sceneRoots().shellLayer(layer));
     }
     m_backgroundUpdate.notify = onBackgroundUpdate;
     if (!wlr_scene_node_add_update_listener(
@@ -240,9 +238,9 @@ namespace umbriel {
       kLog.error("output '{}': failed to watch background popup updates", m_output->name);
       std::abort();
     }
-    m_viewRoot = wlr_scene_tree_create(m_server->xdgTree());
-    m_fullscreenRoot = wlr_scene_tree_create(m_server->fullscreenTree());
-    m_pinnedRoot = wlr_scene_tree_create(m_server->pinnedTree());
+    m_viewRoot = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::Windows));
+    m_fullscreenRoot = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::Fullscreen));
+    m_pinnedRoot = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::Pinned));
     arrangeLayers();
     m_workspaceGroup = std::make_unique<WorkspaceGroup>(*m_server, *this);
   }
@@ -1779,7 +1777,7 @@ namespace umbriel {
 
     if (m_optimizedBlur == nullptr) {
       m_optimizedBlur = wlr_scene_optimized_blur_create(
-          m_server->shellLayerTree(ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND), fullArea.width, fullArea.height
+          m_server->sceneRoots().shellLayer(ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND), fullArea.width, fullArea.height
       );
       if (m_optimizedBlur == nullptr) {
         return;
@@ -2019,10 +2017,7 @@ namespace umbriel {
 
   void Output::flushDirty() {
     UMBRIEL_ZONE("Output::flushDirty");
-    // Server-wide chrome is recorded on the Server and flushed by whichever
-    // output frames first; each of these is idempotent and cheap.
-    Dirty pending = m_dirty | m_server->takeDirty();
-    m_dirty = Dirty::None;
+    Dirty pending = std::exchange(m_dirty, Dirty::None);
     // Order matters: exclusive zones define the usable area, the layout fills
     // it, and the chrome sits over the result.
     if (has(pending, Dirty::LayerArrange)) {
@@ -2030,24 +2025,13 @@ namespace umbriel {
       // Changing the usable area makes the layout stale, so arrangeLayers marks it, after this set was taken. Take
       // again rather than let that wait a frame; the same holds for anything a later step records for a step further
       // down.
-      pending |= m_dirty;
-      m_dirty = Dirty::None;
+      pending |= std::exchange(m_dirty, Dirty::None);
     }
     if (has(pending, Dirty::Layout) && m_workspaceGroup != nullptr) {
       m_workspaceGroup->flushArrange();
     }
-    if (has(pending, Dirty::Banner)) {
-      m_server->relayoutBanner();
-    }
-    if (has(pending, Dirty::Backdrop)) {
-      m_server->updateBackdrop();
-    }
-    if (has(pending, Dirty::Cheatsheet)) {
-      m_server->relayoutCheatsheet();
-    }
-    if (has(pending, Dirty::QuitConfirm)) {
-      m_server->relayoutQuitConfirm();
-    }
+    // Server-wide chrome is flushed by whichever output frames first; each step is idempotent and cheap.
+    m_server->flushChrome(pending);
   }
 
   void Output::updateFullscreenStack() {
@@ -2055,7 +2039,8 @@ namespace umbriel {
       return;
     }
     const bool above = fullscreenCoversOutput();
-    wlr_scene_tree* parent = above ? m_server->fullscreenTree() : m_server->xdgTree();
+    wlr_scene_tree* parent =
+        above ? m_server->sceneRoots().tree(SceneRoot::Fullscreen) : m_server->sceneRoots().tree(SceneRoot::Windows);
     if (m_fullscreenRoot->node.parent != parent) {
       wlr_scene_node_reparent(&m_fullscreenRoot->node, parent);
       if (!above) {
@@ -2189,15 +2174,9 @@ namespace umbriel {
     } else if (m_server->overview() != nullptr && m_server->overview()->active()) {
       tearingFrameEligible = false;
       m_tearingFallbackReason = "overview active";
-    } else if (m_server->configBanner() != nullptr && m_server->configBanner()->visible()) {
+    } else if (const char* overlay = m_server->overlays().visibleName(); overlay != nullptr) {
       tearingFrameEligible = false;
-      m_tearingFallbackReason = "configuration banner visible";
-    } else if (m_server->cheatsheet() != nullptr && m_server->cheatsheet()->visible()) {
-      tearingFrameEligible = false;
-      m_tearingFallbackReason = "cheatsheet visible";
-    } else if (m_server->quitConfirm() != nullptr && m_server->quitConfirm()->visible()) {
-      tearingFrameEligible = false;
-      m_tearingFallbackReason = "quit confirmation visible";
+      m_tearingFallbackReason = std::format("{} visible", overlay);
     } else if (animationsActive) {
       tearingFrameEligible = false;
       m_tearingFallbackReason = "output animation active";
