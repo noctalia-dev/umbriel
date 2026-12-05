@@ -883,6 +883,41 @@ namespace umbriel {
     markArrange(true);
   }
 
+  Workspace::ReleasedTile Workspace::releaseTile(View& view) {
+    ReleasedTile released;
+    if (m_layout->columnOf(&view) >= 0) {
+      flushArrange();
+      released.slot = m_layout->targetBox(&view);
+    }
+    const int column = m_layout->columnOf(&view);
+    if (const ScrollingLayout* scrolling = scrollingLayout(); scrolling != nullptr && column >= 0) {
+      const Column& tile = scrolling->columns()[static_cast<size_t>(column)];
+      released.extent = tile.savedWidthFrac > 0 ? tile.savedWidthFrac : tile.widthFrac;
+      released.remaximize = tile.savedWidthFrac > 0;
+    }
+    if (column >= 0 && m_layout->isFullWidth(column)) {
+      m_layout->clearFullWidthState(column);
+      view.setMaximizedState(false);
+    }
+    layoutDetach(&view);
+    return released;
+  }
+
+  bool
+  Workspace::restoreTileExtent(View& view, std::optional<int> extentPx, std::optional<double> extent, bool ownsExtent) {
+    ScrollingLayout* scrolling = scrollingLayout();
+    const int column = scrolling != nullptr ? scrolling->columnOf(&view) : -1;
+    if (column < 0) {
+      return false;
+    }
+    if (ownsExtent && extentPx) {
+      scrolling->setWidthFromPixels(column, scrollViewportExtent(), *extentPx);
+    } else if (ownsExtent && extent) {
+      scrolling->setWidthFraction(column, *extent);
+    }
+    return true;
+  }
+
   void Workspace::layoutDetach(View* view, bool animate) {
     detachFromLayout(view);
     // Removing the column can leave the offset past the end of the strip; clamp it now. Not done in arrange(), since a

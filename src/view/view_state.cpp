@@ -821,25 +821,17 @@ namespace umbriel {
       auto [keepWidth, keepHeight] = floatingRestoreSize();
       // Where the layout puts the tile, read before it leaves the layout. The drawn node lags behind a pending arrange
       // (after a move to another output it is still on the old one), so placing from it would depend on frame timing.
-      const bool inLayout = m_workspace != nullptr && m_workspace->layout().columnOf(this) >= 0;
-      if (inLayout) {
-        m_workspace->flushArrange();
-      }
-      const wlr_box slot = inLayout ? m_workspace->layout().targetBox(this)
-                                    : wlr_box{.x = layoutTargetX(), .y = layoutTargetY(), .width = 0, .height = 0};
+      wlr_box slot{.x = layoutTargetX(), .y = layoutTargetY(), .width = 0, .height = 0};
       if (m_workspace != nullptr) {
-        const int column = m_workspace->layout().columnOf(this);
-        if (m_workspace->scrollingLayout() != nullptr && column >= 0) {
-          const Column& tile = m_workspace->scrollingLayout()->columns()[static_cast<size_t>(column)];
+        const Workspace::ReleasedTile released = m_workspace->releaseTile(*this);
+        if (released.slot) {
+          slot = *released.slot;
+        }
+        if (released.extent) {
           m_savedScrollingExtentPx.reset();
-          m_savedScrollingExtent = tile.savedWidthFrac > 0 ? tile.savedWidthFrac : tile.widthFrac;
-          m_remaximizeOnTile = tile.savedWidthFrac > 0;
+          m_savedScrollingExtent = released.extent;
+          m_remaximizeOnTile = released.remaximize;
         }
-        if (column >= 0 && m_workspace->layout().isFullWidth(column)) {
-          m_workspace->layout().clearFullWidthState(column);
-          setMaximizedState(false);
-        }
-        m_workspace->layoutDetach(this);
       }
       const int keepX = slot.x;
       const int keepY = slot.y;
@@ -974,19 +966,14 @@ namespace umbriel {
     }
     // Restore a saved extent only when this view owns the column it created. Joining a named column preserves that
     // column's established extent.
-    if (!wantFullscreen && m_workspace != nullptr && m_workspace->scrollingLayout() != nullptr) {
-      ScrollingLayout* scrolling = m_workspace->scrollingLayout();
-      const int column = scrolling->columnOf(this);
-      if (column >= 0) {
-        const bool ownsExtent = !m_namedScrollingColumnName || m_ownsNamedScrollingColumnExtent;
-        if (ownsExtent && m_savedScrollingExtentPx) {
-          scrolling->setWidthFromPixels(column, m_workspace->scrollViewportExtent(), *m_savedScrollingExtentPx);
-        } else if (ownsExtent && m_savedScrollingExtent) {
-          scrolling->setWidthFraction(column, *m_savedScrollingExtent);
-        }
-        m_savedScrollingExtentPx.reset();
-        m_savedScrollingExtent.reset();
-      }
+    if (!wantFullscreen
+        && m_workspace != nullptr
+        && m_workspace->restoreTileExtent(
+            *this, m_savedScrollingExtentPx, m_savedScrollingExtent,
+            !m_namedScrollingColumnName || m_ownsNamedScrollingColumnExtent
+        )) {
+      m_savedScrollingExtentPx.reset();
+      m_savedScrollingExtent.reset();
     }
     if (remaximize && !wantFullscreen && placement == TilePlacement::Layout) {
       setMaximized(true);
