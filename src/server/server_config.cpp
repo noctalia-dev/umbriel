@@ -9,6 +9,7 @@
 #include "overview/overview.h"
 #include "server/background_effect.h"
 #include "server/ipc.h"
+#include "server/pointer_devices.h"
 #include "server/server.h"
 #include "server/tablet_devices.h"
 #include "server/touch_devices.h"
@@ -72,9 +73,7 @@ namespace umbriel {
     }
     if (effects.input) {
       applyKeyboardConfig();
-      for (const auto& pointer : m_pointers) {
-        applyPointerConfig(pointer->device);
-      }
+      m_pointers->applyConfig();
       m_tabletDevices->applyConfig();
       m_touchDevices->applyConfig();
       m_seat->applyConfig();

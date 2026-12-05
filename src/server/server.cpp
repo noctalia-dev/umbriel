@@ -35,6 +35,7 @@
 #include "server/ipc.h"
 #include "server/overlays.h"
 #include "server/permissions.h"
+#include "server/pointer_devices.h"
 #include "server/switches.h"
 #include "server/syncobj_acquire_barrier.h"
 #include "server/syncobj_superseded_release.h"
@@ -532,6 +533,7 @@ namespace umbriel {
     m_scratchpadManager = std::make_unique<ScratchpadManager>(*this, m_sceneRoots->tree(SceneRoot::Scratchpads));
     m_overlays = std::make_unique<Overlays>(*this, m_sceneRoots->tree(SceneRoot::Overlays));
     m_permissions = std::make_unique<Permissions>(*this);
+    m_pointers = std::make_unique<PointerDevices>(*this);
     m_switches = std::make_unique<Switches>(*this);
     m_touchDevices = std::make_unique<TouchDevices>(*this);
     m_lockBlank = wlr_scene_rect_create(m_sceneRoots->tree(SceneRoot::Lock), 0, 0, config().colors.backdrop.data());
@@ -830,10 +832,7 @@ namespace umbriel {
     m_keyboards.clear();
     m_manualShortcutsInhibit.clear();
     // The backend destroys physical input devices below, after the seat and cursor; detach their watchers first.
-    for (const auto& pointer : m_pointers) {
-      wl_list_remove(&pointer->destroy.link);
-    }
-    m_pointers.clear();
+    m_pointers.reset();
     m_touchDevices.reset();
     m_tabletDevices.reset();
     m_switches.reset();

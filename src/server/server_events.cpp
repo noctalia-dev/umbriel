@@ -10,6 +10,7 @@
 #include "server/backend_manager.h"
 #include "server/drm_lease.h"
 #include "server/ipc.h"
+#include "server/pointer_devices.h"
 #include "server/server.h"
 #include "server/server_internal.h"
 #include "server/switches.h"
@@ -425,7 +426,7 @@ namespace umbriel {
       self->addKeyboard(device);
       break;
     case WLR_INPUT_DEVICE_POINTER:
-      self->addPointer(device);
+      self->m_pointers->add(device);
       break;
     case WLR_INPUT_DEVICE_TOUCH:
       self->m_touchDevices->add(device);
@@ -721,23 +722,6 @@ namespace umbriel {
     });
     kLog.debug("keyboard shortcuts inhibitor removed");
   }
-  void Server::onPointerDestroy(wl_listener* listener, void* /*data*/) {
-    PointerDevice* watch;
-    watch = wl_container_of(listener, watch, destroy);
-    Server* server = watch->server;
-    server->m_pendingReleases.forgetSource(watch->device);
-    if (server->m_inputCapture != nullptr) {
-      server->m_inputCapture->forgetAbsoluteDevice(watch->device);
-      if ((server->m_inputCapture->capabilities() & 2U) != 0) {
-        server->m_inputCapture->suspend();
-      }
-    }
-    wl_list_remove(&watch->destroy.link);
-    std::erase_if(server->m_pointers, [watch](const std::unique_ptr<PointerDevice>& pointer) {
-      return pointer.get() == watch;
-    });
-  }
-
   void Server::onWorkspaceCommit(wl_listener* listener, void* data) {
     Server* self;
     self = wl_container_of(listener, self, m_workspaceCommit);

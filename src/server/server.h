@@ -151,6 +151,7 @@ namespace umbriel {
   struct WorkspaceLaunchAnchor;
   class ScratchpadManager;
   class Overlays;
+  class PointerDevices;
   class Switches;
   class TabletDevices;
   class TouchDevices;
@@ -214,7 +215,7 @@ namespace umbriel {
     void addEmulatedKeyboard(wlr_input_device* device);
     // Advertise keyboard and touch to clients when such devices exist.
     void updateSeatCapabilities();
-    void addEmulatedPointer(wlr_input_device* device) { addPointer(device); }
+    void addEmulatedPointer(wlr_input_device* device);
     // The keyboard whose layout the others follow, or nullptr before any keyboard reported one.
     wlr_keyboard* layoutSourceKeyboard() const;
     wlr_output_layout* outputLayout() const { return m_outputLayout; }
@@ -550,7 +551,6 @@ namespace umbriel {
     static void onRequestActivate(wl_listener* listener, void* data);
     static void onWorkspaceCommit(wl_listener* listener, void* data);
     static void onSetGamma(wl_listener* listener, void* data);
-    static void onPointerDestroy(wl_listener* listener, void* data);
     static void onOutputManagerApply(wl_listener* listener, void* data);
     static void onOutputManagerTest(wl_listener* listener, void* data);
     static void onOutputLayoutChange(wl_listener* listener, void* data);
@@ -586,8 +586,6 @@ namespace umbriel {
     void syncKeyboardLayout(Keyboard* source);
     // Restore a remembered named layout through a compatible physical keyboard.
     bool setKeyboardLayout(std::string_view layout);
-    void addPointer(wlr_input_device* device);
-    void applyPointerConfig(wlr_input_device* device);
     void beginSessionLock(wlr_session_lock_v1* lock);
     void recreateRenderer();
     void applyConfig(const ConfigEffects& effects);
@@ -627,11 +625,6 @@ namespace umbriel {
       wlr_ext_image_copy_capture_session_v1* session = nullptr;
       // Identity only; never dereferenced, so output teardown order cannot dangle.
       wlr_output* output = nullptr;
-      wl_listener destroy{};
-    };
-    struct PointerDevice {
-      Server* server = nullptr;
-      wlr_input_device* device = nullptr;
       wl_listener destroy{};
     };
     struct VirtualPointerDevice {
@@ -946,7 +939,7 @@ namespace umbriel {
     Keyboard* m_keyboardLayoutSource = nullptr;
     Keyboard* m_keyboardInputSource = nullptr;
     PendingReleases m_pendingReleases;
-    std::vector<std::unique_ptr<PointerDevice>> m_pointers;
+    std::unique_ptr<PointerDevices> m_pointers;
     std::unique_ptr<TouchDevices> m_touchDevices;
     std::unique_ptr<TabletDevices> m_tabletDevices;
     std::unique_ptr<Switches> m_switches;
