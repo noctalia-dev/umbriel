@@ -226,10 +226,10 @@ namespace umbriel {
         ) {
     m_scratchpad = true;
     m_active = true;
-    wlr_scene_node_reparent(&m_tree->node, m_group->server()->scratchpadTree());
+    wlr_scene_node_reparent(&m_tree->node, m_group->server()->sceneRoots().tree(SceneRoot::Scratchpads));
     // Fullscreen windows stay with their pad, above its backdrop; ScratchpadManager::updateStacking() lifts the pad
     // over fullscreen windows for them.
-    wlr_scene_node_reparent(&m_fullscreenTree->node, m_group->server()->scratchpadTree());
+    wlr_scene_node_reparent(&m_fullscreenTree->node, m_group->server()->sceneRoots().tree(SceneRoot::Scratchpads));
   }
 
   Workspace::~Workspace() {
@@ -241,7 +241,10 @@ namespace umbriel {
     for (View* view : m_views) {
       view->cancelPositionAnimation();
       const bool fs = view->currentFullscreen() || view->scheduledFullscreen();
-      view->setSceneParent(fs ? m_group->server()->fullscreenTree() : m_group->server()->xdgTree());
+      view->setSceneParent(
+          fs ? m_group->server()->sceneRoots().tree(SceneRoot::Fullscreen)
+             : m_group->server()->sceneRoots().tree(SceneRoot::Windows)
+      );
       view->detachWorkspace();
     }
     m_views.clear();
@@ -541,7 +544,10 @@ namespace umbriel {
     }
     if (!view->pinned()) {
       const bool fs = view->currentFullscreen() || view->scheduledFullscreen();
-      view->setSceneParent(fs ? m_group->server()->fullscreenTree() : m_group->server()->xdgTree());
+      view->setSceneParent(
+          fs ? m_group->server()->sceneRoots().tree(SceneRoot::Fullscreen)
+             : m_group->server()->sceneRoots().tree(SceneRoot::Windows)
+      );
     }
     const bool focusedHere = m_focusedView == view;
     View* replacement = focusedHere ? focusReplacementForRemoval(view) : nullptr;
@@ -1958,7 +1964,7 @@ namespace umbriel {
       // without destroying its node twice.
       for (const TrackedCloseSnapshot& snapshot : m_trackedCloseSnapshots) {
         if (m_scratchpad) {
-          server->reparentCloseSnapshot(snapshot.id, server->scratchpadTree());
+          server->reparentCloseSnapshot(snapshot.id, server->sceneRoots().tree(SceneRoot::Scratchpads));
         } else if (snapshot.inTree) {
           server->reparentCloseSnapshot(snapshot.id, m_group->output()->viewRoot());
         }

@@ -29,7 +29,7 @@ namespace umbriel {
 
   XwaylandUnmanaged::XwaylandUnmanaged(Server& server, wlr_xwayland_surface* xsurface, bool captureBlocked)
       : m_server(server), m_xsurface(xsurface), m_captureBlockedBeforePopup(captureBlocked) {
-    m_tree = wlr_scene_tree_create(server.xwaylandUnmanagedTree());
+    m_tree = wlr_scene_tree_create(server.sceneRoots().tree(SceneRoot::XwaylandUnmanaged));
     wlr_scene_node_set_enabled(&m_tree->node, false);
     wlr_scene_subsurface_tree_create(m_tree, xsurface->surface);
     syncPosition();

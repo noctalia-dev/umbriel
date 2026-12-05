@@ -17,6 +17,7 @@
 #include "scene/surface_shadow.h"
 #include "server/focus.h"
 #include "server/permissions.h"
+#include "server/scene_roots.h"
 #include "view/registry.h"
 
 #include <array>
@@ -156,8 +157,6 @@ namespace umbriel {
 
   class Server {
   public:
-    static constexpr uint32_t kLayerCount = 4;
-
     Server();
     ~Server();
 
@@ -200,32 +199,13 @@ namespace umbriel {
     const ColorDescription* surfaceImageDescription(wlr_surface* surface) const;
     const ColorDescription* surfaceTreeHdrDescription(wlr_surface* surface) const;
     void updateColorPreferences();
-    wlr_scene_tree* xdgTree() const { return m_xdgTree; }
-    wlr_scene_tree* scratchpadTree() const { return m_scratchpadTree; }
+    SceneRoots& sceneRoots() const { return *m_sceneRoots; }
     ScratchpadManager* scratchpadManager() const { return m_scratchpadManager.get(); }
-    // Between layer-shell background and bottom: overview wallpaper blur renders
-    // before bottom-layer surfaces so they remain sharp.
-    wlr_scene_tree* overviewBlurTree() const { return m_overviewBlurTree; }
-    // Between windows and the drag/insert-hint tree: overview cards render here
-    // while the real window trees are disabled.
-    wlr_scene_tree* overviewTree() const { return m_overviewTree; }
     Overview* overview() const { return m_overview.get(); }
     Overlays& overlays() const { return *m_overlays; }
     Permissions& permissions() const { return *m_permissions; }
-    // Above xdg windows, below layer-shell top/overlay (drag/drop insert hint).
-    wlr_scene_tree* dragTree() const { return m_dragTree; }
-    // Parent for wl_data_device drag icons; moved to the cursor while a drag is active.
-    wlr_scene_tree* dragIconTree() const { return m_dragIconTree; }
-    // Creates the border light layer once the scene exists, or destroys it and unregisters it from the scene.
+    // Creates the border light root once the scene exists, or destroys it and unregisters it from the scene.
     void setEffectLightLayer(bool present);
-    // Above top panels, below overlay/lock (fullscreen xdg views).
-    wlr_scene_tree* fullscreenTree() const { return m_fullscreenTree; }
-    wlr_scene_tree* pinnedTree() const { return m_pinnedTree; }
-    // Override-redirect X11 windows (menus, tooltips, drag icons), above every window.
-    wlr_scene_tree* xwaylandUnmanagedTree() const { return m_xwaylandUnmanagedTree; }
-    wlr_scene_tree* imPopupTree() const { return m_imPopupTree; }
-    wlr_scene_tree* lockTree() const { return m_lockTree; }
-    wlr_scene_tree* shellLayerTree(uint32_t layer) const;
     wlr_output_layout* outputLayout() const { return m_outputLayout; }
     wlr_scene_output_layout* sceneLayout() const { return m_sceneLayout; }
     InputMethodRelay* inputMethodRelay() const { return m_inputMethodRelay.get(); }
@@ -477,7 +457,6 @@ namespace umbriel {
     void removeSessionLock(SessionLock* lock);
     void activateSessionLock(SessionLock* lock);
     void unlockSession();
-    void raiseLockTree();
     void updateLockBlank();
     void updateBackdrop();
     // Continuations such as releases and repeats still reset the idle timer, but only a new press or motion may wake
@@ -782,19 +761,7 @@ namespace umbriel {
     // Layout mutations emit synchronously. Hold manager publication until a
     // multi-output transaction has reached its final logical state.
     bool m_deferOutputManagerConfig = false;
-    wlr_scene_tree* m_shellLayerTrees[kLayerCount]{};
-    wlr_scene_tree* m_xdgTree = nullptr;
-    wlr_scene_tree* m_scratchpadTree = nullptr;
-    wlr_scene_tree* m_overviewBlurTree = nullptr;
-    wlr_scene_tree* m_overviewTree = nullptr;
-    wlr_scene_tree* m_dragTree = nullptr;
-    wlr_scene_tree* m_dragIconTree = nullptr;
-    wlr_scene_tree* m_effectLightTree = nullptr;
-    wlr_scene_tree* m_fullscreenTree = nullptr;
-    wlr_scene_tree* m_pinnedTree = nullptr;
-    wlr_scene_tree* m_xwaylandUnmanagedTree = nullptr;
-    wlr_scene_tree* m_imPopupTree = nullptr;
-    wlr_scene_tree* m_lockTree = nullptr;
+    std::unique_ptr<SceneRoots> m_sceneRoots;
     wlr_scene_rect* m_lockBlank = nullptr;
     wlr_scene_rect* m_backdrop = nullptr;
     bool m_sessionLocked = false;

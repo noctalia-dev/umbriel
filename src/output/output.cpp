@@ -221,8 +221,8 @@ namespace umbriel {
     applyOutputEffects();
 
     for (uint32_t layer = 0; layer < kLayerCount; ++layer) {
-      m_layerTrees[layer] = wlr_scene_tree_create(m_server->shellLayerTree(layer));
-      m_layerPopupTrees[layer] = wlr_scene_tree_create(m_server->shellLayerTree(layer));
+      m_layerTrees[layer] = wlr_scene_tree_create(m_server->sceneRoots().shellLayer(layer));
+      m_layerPopupTrees[layer] = wlr_scene_tree_create(m_server->sceneRoots().shellLayer(layer));
     }
     m_backgroundUpdate.notify = onBackgroundUpdate;
     if (!wlr_scene_node_add_update_listener(
@@ -238,9 +238,9 @@ namespace umbriel {
       kLog.error("output '{}': failed to watch background popup updates", m_output->name);
       std::abort();
     }
-    m_viewRoot = wlr_scene_tree_create(m_server->xdgTree());
-    m_fullscreenRoot = wlr_scene_tree_create(m_server->fullscreenTree());
-    m_pinnedRoot = wlr_scene_tree_create(m_server->pinnedTree());
+    m_viewRoot = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::Windows));
+    m_fullscreenRoot = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::Fullscreen));
+    m_pinnedRoot = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::Pinned));
     arrangeLayers();
     m_workspaceGroup = std::make_unique<WorkspaceGroup>(*m_server, *this);
   }
@@ -1777,7 +1777,7 @@ namespace umbriel {
 
     if (m_optimizedBlur == nullptr) {
       m_optimizedBlur = wlr_scene_optimized_blur_create(
-          m_server->shellLayerTree(ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND), fullArea.width, fullArea.height
+          m_server->sceneRoots().shellLayer(ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND), fullArea.width, fullArea.height
       );
       if (m_optimizedBlur == nullptr) {
         return;
@@ -2053,7 +2053,8 @@ namespace umbriel {
       return;
     }
     const bool above = fullscreenCoversOutput();
-    wlr_scene_tree* parent = above ? m_server->fullscreenTree() : m_server->xdgTree();
+    wlr_scene_tree* parent =
+        above ? m_server->sceneRoots().tree(SceneRoot::Fullscreen) : m_server->sceneRoots().tree(SceneRoot::Windows);
     if (m_fullscreenRoot->node.parent != parent) {
       wlr_scene_node_reparent(&m_fullscreenRoot->node, parent);
       if (!above) {

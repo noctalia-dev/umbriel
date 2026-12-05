@@ -168,7 +168,7 @@ namespace umbriel {
   SessionLock::SessionLock(Server& server, wlr_session_lock_v1* lock) : m_server(&server), m_lock(lock) {
     m_lock->data = this;
 
-    m_sceneTree = wlr_scene_tree_create(m_server->lockTree());
+    m_sceneTree = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::Lock));
     if (m_sceneTree == nullptr) {
       kLog.error("failed to create session lock scene tree");
     } else {

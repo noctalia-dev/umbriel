@@ -2110,7 +2110,7 @@ namespace umbriel {
 
     updateLockBlank();
     setLockBlankEnabled(true);
-    raiseLockTree();
+    m_sceneRoots->raiseLock();
   }
 
   void Server::unlockSession() {
@@ -2142,15 +2142,15 @@ namespace umbriel {
     m_sessionLock.reset();
     updateDrmLeaseState();
     if (!m_sessionLocked) {
-      wlr_scene_node_set_enabled(&m_lockTree->node, false);
+      m_sceneRoots->setEnabled(SceneRoot::Lock, false);
     }
   }
 
   void Server::setLockBlankEnabled(bool enabled) {
-    wlr_scene_node_set_enabled(&m_lockTree->node, enabled);
+    m_sceneRoots->setEnabled(SceneRoot::Lock, enabled);
     wlr_scene_node_set_enabled(&m_lockBlank->node, enabled);
     if (enabled) {
-      raiseLockTree();
+      m_sceneRoots->raiseLock();
     }
   }
 
@@ -2184,8 +2184,6 @@ namespace umbriel {
     }
   }
 
-  void Server::raiseLockTree() { wlr_scene_node_raise_to_top(&m_lockTree->node); }
-
   void Server::addOutput(wlr_output* output) {
     if (output->non_desktop) {
       if (m_drmLeaseManager == nullptr || !m_drmLeaseManager->offerOutput(output)) {
@@ -2202,7 +2200,7 @@ namespace umbriel {
     markDirty(Dirty::Backdrop | Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
     if (m_sessionLocked) {
       updateLockBlank();
-      raiseLockTree();
+      m_sceneRoots->raiseLock();
     }
     if (m_sessionLock != nullptr) {
       m_sessionLock->outputsChanged();

@@ -161,7 +161,7 @@ namespace umbriel {
     m_rootSurfaceDestroy.notify = onRootSurfaceDestroy;
     wl_signal_add(&surface->events.destroy, &m_rootSurfaceDestroy);
 
-    m_sceneTree = wlr_scene_tree_create(m_server->xdgTree());
+    m_sceneTree = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::Windows));
     (void)umbrielfx_scene_node_set_capture_excluded(&m_sceneTree->node, false);
     m_decoration.createShadow(m_sceneTree);
     // The content tree's direct child is the root surface's subsurface tree for both roles; the effect and clip paths
@@ -311,7 +311,7 @@ namespace umbriel {
     }
     for (View* attachment : m_attachments) {
       attachment->m_attachedTo = nullptr;
-      wlr_scene_node_reparent(&attachment->m_sceneTree->node, m_server->xdgTree());
+      wlr_scene_node_reparent(&attachment->m_sceneTree->node, m_server->sceneRoots().tree(SceneRoot::Windows));
     }
     m_attachments.clear();
     setWorkspace(nullptr);
@@ -436,7 +436,7 @@ namespace umbriel {
       // root before the last output is destroyed, then addView() can rehome it when an output returns. Leaving it under
       // the dying output frees nodes that the live View still owns.
       if (m_pinned) {
-        setSceneParent(m_server->pinnedTree());
+        setSceneParent(m_server->sceneRoots().tree(SceneRoot::Pinned));
       }
       setOnActiveWorkspace(true);
       refreshStateRuleEffects();
@@ -806,7 +806,7 @@ namespace umbriel {
       wlr_scene_tree* parentTree = parent->m_sceneTree->node.parent;
       Output* output = currentOutput();
       const bool inRaisedFloatingLayer = !m_tiled && !scheduledFullscreen() && m_workspace->floatingLayerRaised();
-      const bool parentElevated = parentTree == m_server->dragTree()
+      const bool parentElevated = parentTree == m_server->sceneRoots().tree(SceneRoot::Drag)
           || (parentTree == m_workspace->fullscreenTree() && !inRaisedFloatingLayer)
           || (output != nullptr && parentTree == output->pinnedRoot());
       if (parentElevated) {
@@ -1183,7 +1183,7 @@ namespace umbriel {
       return fs || m_workspace->liftedAboveFullscreen(this) ? m_workspace->fullscreenTree()
                                                             : m_workspace->viewLayer(m_tiled);
     }
-    return fs ? m_server->fullscreenTree() : m_server->xdgTree();
+    return fs ? m_server->sceneRoots().tree(SceneRoot::Fullscreen) : m_server->sceneRoots().tree(SceneRoot::Windows);
   }
 
   void View::deferActivation(bool trusted) {

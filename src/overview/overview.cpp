@@ -1034,7 +1034,7 @@ namespace umbriel {
       // Pinned windows get no card: the real ones fade over the filmstrip instead of blinking at either end.
       const float chrome = desktopChromeAlpha();
       applyPinnedOpacity(m_spread ? 1.0F : chrome);
-      wlr_scene_node_set_enabled(&m_server->pinnedTree()->node, !m_spread && chrome > 0.0F);
+      m_server->sceneRoots().setEnabled(SceneRoot::Pinned, !m_spread && chrome > 0.0F);
     }
     scheduleFrames();
   }
@@ -2054,7 +2054,7 @@ namespace umbriel {
 
   void Overview::buildState() {
     UMBRIEL_ZONE("Overview::buildState");
-    m_tree = m_server->overviewTree();
+    m_tree = m_server->sceneRoots().tree(SceneRoot::Overview);
     if (m_spread) {
       m_spreadTree = wlr_scene_tree_create(m_tree);
       if (m_spreadTree == nullptr) {
@@ -2073,7 +2073,7 @@ namespace umbriel {
         continue;
       }
       if (config().overview.backgroundBlur && config().appearance.blur.enabled) {
-        state->backgroundBlur = wlr_scene_blur_create(m_server->overviewBlurTree(), 1, 1);
+        state->backgroundBlur = wlr_scene_blur_create(m_server->sceneRoots().tree(SceneRoot::OverviewBlur), 1, 1);
         if (state->backgroundBlur != nullptr) {
           wlr_scene_blur_set_should_only_blur_bottom_layer(state->backgroundBlur, config().appearance.blur.optimized);
         }
@@ -2181,13 +2181,13 @@ namespace umbriel {
     }
     assignShortcuts();
 
-    wlr_scene_node_set_enabled(&m_server->xdgTree()->node, false);
-    wlr_scene_node_set_enabled(&m_server->fullscreenTree()->node, false);
+    m_server->sceneRoots().setEnabled(SceneRoot::Windows, false);
+    m_server->sceneRoots().setEnabled(SceneRoot::Fullscreen, false);
     wlr_scene_node_set_enabled(&m_tree->node, true);
     // Bottom-layer surfaces are mirrored into every row, so the real ones step aside the way windows do. The
     // background layer stays: it is the blur source and what shows around the filmstrip.
     if (config().overview.workspaceWallpaper && !m_spread) {
-      wlr_scene_node_set_enabled(&m_server->shellLayerTree(ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM)->node, false);
+      m_server->sceneRoots().setEnabled(SceneRoot::ShellBottom, false);
     }
 
     m_server->clearKeyboardFocus();
@@ -2196,7 +2196,7 @@ namespace umbriel {
     m_server->cursor()->clearConstraint();
 
     applyProgress();
-    wlr_scene_node_set_enabled(&m_server->overviewBlurTree()->node, true);
+    m_server->sceneRoots().setEnabled(SceneRoot::OverviewBlur, true);
     for (const auto& state : m_outputs) {
       state->output->markBlurBackgroundDirty();
     }
@@ -2504,18 +2504,18 @@ namespace umbriel {
       m_server->cursor()->overrideCursor(nullptr);
     }
     m_spreadReflow.snap(1.0);
-    wlr_scene_node_set_enabled(&m_server->overviewBlurTree()->node, false);
+    m_server->sceneRoots().setEnabled(SceneRoot::OverviewBlur, false);
 
     if (m_tree != nullptr) {
       wlr_scene_node_set_enabled(&m_tree->node, false);
     }
-    wlr_scene_node_set_enabled(&m_server->xdgTree()->node, true);
-    wlr_scene_node_set_enabled(&m_server->fullscreenTree()->node, true);
-    wlr_scene_node_set_enabled(&m_server->pinnedTree()->node, true);
+    m_server->sceneRoots().setEnabled(SceneRoot::Windows, true);
+    m_server->sceneRoots().setEnabled(SceneRoot::Fullscreen, true);
+    m_server->sceneRoots().setEnabled(SceneRoot::Pinned, true);
     if (m_active) {
       applyPinnedOpacity(1.0F);
     }
-    wlr_scene_node_set_enabled(&m_server->shellLayerTree(ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM)->node, true);
+    m_server->sceneRoots().setEnabled(SceneRoot::ShellBottom, true);
 
     m_active = false;
     m_closing = false;

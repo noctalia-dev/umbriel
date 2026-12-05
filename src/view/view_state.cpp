@@ -649,9 +649,8 @@ namespace umbriel {
       return;
     }
     Output* output = currentOutput();
-    // Ordering stays on the server-level trees; only the content hangs under the output's clipped roots.
-    wlr_scene_node_place_above(&m_server->pinnedTree()->node, &m_server->fullscreenTree()->node);
-    setSceneParent(output != nullptr ? output->pinnedRoot() : m_server->pinnedTree());
+    m_server->sceneRoots().liftPinnedAboveFullscreen();
+    setSceneParent(output != nullptr ? output->pinnedRoot() : m_server->sceneRoots().tree(SceneRoot::Pinned));
     setNodeEnabled(true);
     raiseToTop();
   }

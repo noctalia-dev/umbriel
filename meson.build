@@ -869,6 +869,7 @@ core_sources = files(
   'src/server/server.cpp',
   'src/server/overlays.cpp',
   'src/server/permissions.cpp',
+  'src/server/scene_roots.cpp',
   'src/server/server_events.cpp',
   'src/server/capture_scale_protocol.cpp',
   'src/server/server_keybinds.cpp',

@@ -522,37 +522,16 @@ namespace umbriel {
     m_sceneLayout = wlr_scene_attach_output_layout(m_scene, m_outputLayout);
     wlr_scene_set_background_color(m_scene, config().colors.backdrop.data());
 
-    // Global stacking keeps scratchpads above normal windows and below drag, panels, fullscreen, overlays, and lock.
-    // ScratchpadManager::updateStacking() lifts them above fullscreen windows, still below pinned ones, while a shown
-    // pad would otherwise be hidden behind fullscreen.
-    // Per-output layer trees keep normal windows below panels.
     m_backdrop = wlr_scene_rect_create(&m_scene->tree, 0, 0, config().colors.backdrop.data());
     wlr_scene_rect_set_corner_radius(m_backdrop, 0);
-    m_shellLayerTrees[ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND] = wlr_scene_tree_create(&m_scene->tree);
-    m_overviewBlurTree = wlr_scene_tree_create(&m_scene->tree);
-    wlr_scene_node_set_enabled(&m_overviewBlurTree->node, false);
-    m_shellLayerTrees[ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM] = wlr_scene_tree_create(&m_scene->tree);
-    m_xdgTree = wlr_scene_tree_create(&m_scene->tree);
-    m_scratchpadTree = wlr_scene_tree_create(&m_scene->tree);
-    m_scratchpadManager = std::make_unique<ScratchpadManager>(*this, m_scratchpadTree);
-    m_overviewTree = wlr_scene_tree_create(&m_scene->tree);
-    wlr_scene_node_set_enabled(&m_overviewTree->node, false);
-    m_dragTree = wlr_scene_tree_create(&m_scene->tree);
-    m_dragIconTree = wlr_scene_tree_create(&m_scene->tree);
-    m_shellLayerTrees[ZWLR_LAYER_SHELL_V1_LAYER_TOP] = wlr_scene_tree_create(&m_scene->tree);
-    m_fullscreenTree = wlr_scene_tree_create(&m_scene->tree);
-    m_pinnedTree = wlr_scene_tree_create(&m_scene->tree);
-    m_xwaylandUnmanagedTree = wlr_scene_tree_create(&m_scene->tree);
-    m_shellLayerTrees[ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY] = wlr_scene_tree_create(&m_scene->tree);
-    m_imPopupTree = wlr_scene_tree_create(&m_scene->tree);
-    m_overlays = std::make_unique<Overlays>(*this, &m_scene->tree);
+    m_sceneRoots = std::make_unique<SceneRoots>(m_scene);
+    wlr_scene_node_lower_to_bottom(&m_backdrop->node);
+    m_scratchpadManager = std::make_unique<ScratchpadManager>(*this, m_sceneRoots->tree(SceneRoot::Scratchpads));
+    m_overlays = std::make_unique<Overlays>(*this, m_sceneRoots->tree(SceneRoot::Overlays));
     m_permissions = std::make_unique<Permissions>(*this);
-    m_lockTree = wlr_scene_tree_create(&m_scene->tree);
-    m_lockBlank = wlr_scene_rect_create(m_lockTree, 0, 0, config().colors.backdrop.data());
+    m_lockBlank = wlr_scene_rect_create(m_sceneRoots->tree(SceneRoot::Lock), 0, 0, config().colors.backdrop.data());
     wlr_scene_rect_set_corner_radius(m_lockBlank, 0);
     wlr_scene_node_set_enabled(&m_lockBlank->node, false);
-    wlr_scene_node_set_enabled(&m_lockTree->node, false);
-    wlr_scene_node_lower_to_bottom(&m_backdrop->node);
     m_effects.syncLightLayer();
 
     m_gammaManager = wlr_gamma_control_manager_v1_create(m_display);
@@ -1362,7 +1341,7 @@ namespace umbriel {
 
   HintRect& Server::insertHint() {
     if (m_insertHint == nullptr) {
-      m_insertHint = std::make_unique<HintRect>(*this, dragTree());
+      m_insertHint = std::make_unique<HintRect>(*this, m_sceneRoots->tree(SceneRoot::Drag));
     }
     return *m_insertHint;
   }
@@ -1374,23 +1353,10 @@ namespace umbriel {
   }
 
   void Server::setEffectLightLayer(bool present) {
-    if (present && m_effectLightTree == nullptr && m_dragIconTree != nullptr) {
-      // Ring illumination stays below panels and pinned content, above dragged windows.
-      m_effectLightTree = wlr_scene_tree_create(&m_scene->tree);
-      wlr_scene_node_place_above(&m_effectLightTree->node, &m_dragIconTree->node);
-      wlr_scene_set_effect_light_layer(m_scene, m_effectLightTree);
-    } else if (!present && m_effectLightTree != nullptr) {
-      wlr_scene_set_effect_light_layer(m_scene, nullptr);
-      wlr_scene_node_destroy(&m_effectLightTree->node);
-      m_effectLightTree = nullptr;
+    // Effects can ask before the scene exists.
+    if (m_sceneRoots != nullptr) {
+      m_sceneRoots->setEffectLight(present);
     }
-  }
-
-  wlr_scene_tree* Server::shellLayerTree(uint32_t layer) const {
-    if (layer >= kLayerCount) {
-      return m_shellLayerTrees[ZWLR_LAYER_SHELL_V1_LAYER_TOP];
-    }
-    return m_shellLayerTrees[layer];
   }
 
   void Server::spawn(const char* command, const char* description, bool withActivationToken, bool floating) {

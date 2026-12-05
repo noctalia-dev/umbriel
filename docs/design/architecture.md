@@ -6,17 +6,17 @@ Each `src/` directory owns one domain (see [Project Layout](../../CONTRIBUTING.m
 
 The intended direction of dependencies: a layer includes only the layers above it in this table.
 
-| Layer | Directories                                                              |
-| ----- | ------------------------------------------------------------------------ |
-| 0     | `core`                                                                   |
-| 1     | `config`                                                                 |
-| 2     | `scene` (rendering helpers and panels; panels never decide input policy) |
-| 3     | `layout`                                                                 |
-| 4     | `view`, `layer`, `lock`, `xwayland`                                      |
-| 5     | `workspace`, `overview`                                                  |
-| 6     | `output`, `input`                                                        |
-| 7     | `server` (composition and wiring)                                        |
-| top   | `src/main.cpp`, `cli`                                                    |
+| Layer | Directories                                                                                   |
+| ----- | --------------------------------------------------------------------------------------------- |
+| 0     | `core`                                                                                        |
+| 1     | `config`                                                                                      |
+| 2     | `scene` (rendering helpers and the compositor's overlays; overlays never decide input policy) |
+| 3     | `layout`                                                                                      |
+| 4     | `view`, `layer`, `lock`, `xwayland`                                                           |
+| 5     | `workspace`, `overview`                                                                       |
+| 6     | `output`, `input`                                                                             |
+| 7     | `server` (composition and wiring)                                                             |
+| top   | `src/main.cpp`, `cli`                                                                         |
 
 The tree does not meet this ordering yet: [`dependency-baseline.txt`](../../.github/workflows/scripts/dependency-baseline.txt) lists every existing violation, and the list may only shrink.
 
@@ -41,6 +41,5 @@ CI fails on a new entry and on a stale one, so the baseline only ever shrinks un
 In order of value:
 
 1. `src/server/server_events.cpp`: split by protocol domain into the components that own each protocol's state.
-2. Scene tree accessors on `Server` (`xdgTree`, `overviewTree`, `fullscreenTree`, `pinnedTree`, `dragTree`, `dragIconTree`, `lockTree`, `imPopupTree`, and similar): one scene stacking owner that hands out trees by role.
-3. `src/output/output.cpp` frame policy that queries `Server` state (tearing eligibility, dirty relayouts): move each decision to the owner being queried.
-4. The `view`, `workspace`, and `layout` cycles: decide which side owns placement state and remove the reverse includes.
+2. `src/output/output.cpp` frame policy that queries `Server` state (tearing eligibility, dirty relayouts): move each decision to the owner being queried.
+3. The `view`, `workspace`, and `layout` cycles: decide which side owns placement state and remove the reverse includes.

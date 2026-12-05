@@ -1362,7 +1362,8 @@ namespace umbriel {
     // Update the drag icon after seat motion so drop targets are recognized.
     if (seat->drag != nullptr && seat->drag->icon != nullptr) {
       wlr_scene_node_set_position(
-          &m_server->dragIconTree()->node, static_cast<int>(m_cursor->x), static_cast<int>(m_cursor->y)
+          &m_server->sceneRoots().tree(SceneRoot::DragIcon)->node, static_cast<int>(m_cursor->x),
+          static_cast<int>(m_cursor->y)
       );
     }
 

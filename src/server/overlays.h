@@ -12,7 +12,7 @@ namespace umbriel {
   class Server;
   struct ConfigDiagnostic;
 
-  // Owns the compositor's own panels (configuration banner, cheatsheet, confirmation dialog), their stacking trees, and
+  // Owns the compositor's own overlays (configuration banner, cheatsheet, confirmation dialog), their scene trees, and
   // how input and frames treat them.
   class Overlays {
   public:
@@ -23,7 +23,7 @@ namespace umbriel {
     Overlays(const Overlays&) = delete;
     Overlays& operator=(const Overlays&) = delete;
 
-    // Builds the panels once startup has outputs and configuration.
+    // Builds the overlays once startup has outputs and configuration.
     void start(bool showCheatsheet);
     void showDiagnostics(const std::vector<ConfigDiagnostic>& diagnostics);
     void relayoutBanner();
@@ -40,7 +40,7 @@ namespace umbriel {
     bool confirmationVisible() const;
     // Whether the confirmation or the cheatsheet is up.
     bool modalVisible() const { return confirmationVisible() || cheatsheetVisible(); }
-    // Name of the first panel on screen (banner, cheatsheet, confirmation), or nullptr.
+    // Name of the first overlay on screen (banner, cheatsheet, confirmation), or nullptr.
     const char* visibleName() const;
     // Null before start().
     Cheatsheet* cheatsheet() const { return m_cheatsheet.get(); }

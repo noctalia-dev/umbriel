@@ -356,9 +356,9 @@ namespace umbriel {
       return;
     }
     // Scene node is destroyed with the icon; no extra listener needed.
-    wlr_scene_drag_icon_create(m_server->dragIconTree(), drag->icon);
+    wlr_scene_drag_icon_create(m_server->sceneRoots().tree(SceneRoot::DragIcon), drag->icon);
     wlr_scene_node_set_position(
-        &m_server->dragIconTree()->node, static_cast<int>(m_server->cursor()->wlr()->x),
+        &m_server->sceneRoots().tree(SceneRoot::DragIcon)->node, static_cast<int>(m_server->cursor()->wlr()->x),
         static_cast<int>(m_server->cursor()->wlr()->y)
     );
   }
