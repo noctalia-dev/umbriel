@@ -149,6 +149,7 @@ namespace umbriel {
       if (buffer == nullptr) {
         continue;
       }
+      (void)umbrielfx_scene_node_share_capture_policy(&buffer->node, &source->tree->node);
       wlr_scene_buffer_set_filter_mode(buffer, WLR_SCALE_FILTER_BILINEAR);
       buffer->point_accepts_input = rejectInput;
       auto mirror = std::make_unique<DesktopMirror>();

@@ -299,7 +299,7 @@ namespace umbriel {
     // A removal hands focus to a survivor while the column focus came from is leaving, so the reveal that follows can
     // only fit: the removal itself is what judges the pair.
     void noteRemovalOfFocusedColumn(int columnIndex);
-    void snapVisible(const View* view);
+    void snapAcrossViewportFill(const View* view);
     double scrollFractionToReveal(const View* view) const;
     void applyVisibility();
     void beginSwitchTransition();
