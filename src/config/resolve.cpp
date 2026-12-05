@@ -716,12 +716,6 @@ namespace umbriel {
     resolved.master.position = config.layout.master.position;
     resolved.stacking.dropZones = config.layout.stacking.dropZones;
     resolved.stacking.dropZoneActions = config.layout.stacking.dropZoneActions;
-    // A region nobody named keeps the default action.
-    for (const auto member : kDropZoneActionMembers) {
-      if (!(resolved.stacking.dropZoneActions.*member)) {
-        resolved.stacking.dropZoneActions.*member = DropZoneAction::Half;
-      }
-    }
     resolved.tabs.defaultDisplay = config.layout.tabs.defaultDisplay;
     resolved.tabs.newTabPosition = config.layout.tabs.newTabPosition;
     resolved.tabs.wrapFocus = config.layout.tabs.wrapFocus;

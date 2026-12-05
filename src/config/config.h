@@ -71,8 +71,8 @@ namespace umbriel {
     None,
   };
 
-  // What each drop zone does, by region. The members are the region names. A parsed
-  // value leaves the regions it does not mention unset; the resolved value fills them in.
+  // What each drop zone does, by region. The members are the region names; a region the
+  // config does not mention stays unset and keeps the default.
   struct DropZoneActions {
     std::optional<DropZoneAction> left;
     std::optional<DropZoneAction> right;
