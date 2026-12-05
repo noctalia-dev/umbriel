@@ -494,7 +494,7 @@ namespace umbriel {
     // Acquire a temporary workspace for one absent home, including on a fixed output. Explicit names survive, while
     // anonymous workspaces use their new numeric position. Original identities keep matching names separate.
     Workspace* displacedDestination(std::shared_ptr<const DisplacedWorkspace> origin);
-    // Recreate runtime inventory at its saved position when the output receiving a transfer returns.
+    // Recreate transferred or missing named inventory at its saved position on a returning output.
     Workspace* restoreTransferredWorkspace(const DisplacedWorkspace& origin);
     // Insert an empty numbered workspace into a dynamic group and renumber the following workspaces. Static configured
     // groups cannot be extended this way and return null.
