@@ -6056,4 +6056,17 @@ UMBRIEL_TEST(globalShortcutRuntimeOverridesUseTheDeclaredSchemaAndValidation) {
   CHECK_EQ(store.config().globalShortcuts.at("org.test.App").at("action.with.dots"), "F16");
 }
 
+UMBRIEL_TEST(outputPositionClampingReportsWarning) {
+  const TempConfig file;
+  file.write("[output.\"DP-1\"]\nposition = [250000, -500]\n");
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().outputs.size(), 1U);
+  CHECK(store.config().outputs[0].position.has_value());
+  CHECK_EQ((*store.config().outputs[0].position)[0], 100000);
+  CHECK_EQ((*store.config().outputs[0].position)[1], -500);
+  CHECK(containsDiagnostic(store, "out of range, clamped to 100000"));
+}
+
 int main() { return RUN_TESTS(); }
