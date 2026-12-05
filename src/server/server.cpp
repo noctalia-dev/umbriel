@@ -39,6 +39,7 @@
 #include "server/syncobj_acquire_barrier.h"
 #include "server/syncobj_superseded_release.h"
 #include "server/syncobj_unmap_release.h"
+#include "server/touch_devices.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
@@ -531,6 +532,7 @@ namespace umbriel {
     m_overlays = std::make_unique<Overlays>(*this, m_sceneRoots->tree(SceneRoot::Overlays));
     m_permissions = std::make_unique<Permissions>(*this);
     m_switches = std::make_unique<Switches>(*this);
+    m_touchDevices = std::make_unique<TouchDevices>(*this);
     m_lockBlank = wlr_scene_rect_create(m_sceneRoots->tree(SceneRoot::Lock), 0, 0, config().colors.backdrop.data());
     wlr_scene_rect_set_corner_radius(m_lockBlank, 0);
     wlr_scene_node_set_enabled(&m_lockBlank->node, false);
@@ -833,10 +835,7 @@ namespace umbriel {
       wl_list_remove(&pointer->destroy.link);
     }
     m_pointers.clear();
-    for (const auto& touch : m_touchDevices) {
-      wl_list_remove(&touch->destroy.link);
-    }
-    m_touchDevices.clear();
+    m_touchDevices.reset();
     for (const auto& pad : m_tabletPads) {
       wl_list_remove(&pad->destroy.link);
       wl_list_remove(&pad->button.link);
@@ -1473,7 +1472,7 @@ namespace umbriel {
     );
   }
 
-  void Server::updateSeatCapabilities() { m_seat->updateCapabilities(!m_keyboards.empty(), !m_touchDevices.empty()); }
+  void Server::updateSeatCapabilities() { m_seat->updateCapabilities(!m_keyboards.empty(), !m_touchDevices->empty()); }
 
   void Server::reconcileDynamicWorkspaces() {
     for (const auto& output : m_outputs) {

@@ -315,26 +315,6 @@ namespace umbriel {
       }
     }
 
-    // A touchscreen is a physical panel, so with no map_to_output it follows the output the device reports, or else
-    // the only enabled built-in panel. Two built-in panels are ambiguous and leave the device on the full layout.
-    Output* defaultTouchOutput(std::span<const std::unique_ptr<Output>> outputs, const char* reported) {
-      Output* builtin = nullptr;
-      bool ambiguous = false;
-      for (const auto& output : outputs) {
-        if (!output->wlr()->enabled) {
-          continue;
-        }
-        const std::string_view name = output->wlr()->name;
-        if (reported != nullptr && name == reported) {
-          return output.get();
-        }
-        if (name.starts_with("eDP-") || name.starts_with("LVDS-") || name.starts_with("DSI-")) {
-          ambiguous = builtin != nullptr;
-          builtin = output.get();
-        }
-      }
-      return ambiguous ? nullptr : builtin;
-    }
   } // namespace
 
   void Server::applyPointerConfig(wlr_input_device* device) {
@@ -657,29 +637,6 @@ namespace umbriel {
     m_pointers.push_back(std::move(pointer));
   }
 
-  void Server::addTouch(wlr_input_device* device) {
-    auto touch = std::make_unique<TouchDevice>();
-    touch->server = this;
-    touch->device = device;
-    touch->destroy.notify = onTouchDestroy;
-    wl_signal_add(&device->events.destroy, &touch->destroy);
-    m_cursor->attachInputDevice(device);
-    applyTouchConfig(*touch);
-    m_touchDevices.push_back(std::move(touch));
-    kLog.info("input: added touch device '{}'", deviceName(device));
-  }
-
-  void Server::onTouchDestroy(wl_listener* listener, void* /*data*/) {
-    TouchDevice* watch;
-    watch = wl_container_of(listener, watch, destroy);
-    Server* server = watch->server;
-    wl_list_remove(&watch->destroy.link);
-    std::erase_if(server->m_touchDevices, [watch](const std::unique_ptr<TouchDevice>& entry) {
-      return entry.get() == watch;
-    });
-    server->updateSeatCapabilities();
-  }
-
   void Server::addTablet(wlr_input_device* device) {
     auto tablet = std::make_unique<TabletDevice>();
     tablet->server = this;
@@ -726,25 +683,6 @@ namespace umbriel {
       }
     }
     remapTablets();
-  }
-
-  void Server::applyTouchConfig(TouchDevice& touch) {
-    if (wlr_input_device_is_libinput(touch.device) == 0) {
-      kLog.debug("input: touch device '{}' is not a libinput device; touch settings skipped", deviceName(touch.device));
-      return;
-    }
-    libinput_device* libinputDevice = wlr_libinput_get_device_handle(touch.device);
-    if (libinputDevice == nullptr) {
-      return;
-    }
-    const Config::Input::Touch& cfg = config().input.touch;
-    if ((libinput_device_config_send_events_get_modes(libinputDevice) & LIBINPUT_CONFIG_SEND_EVENTS_DISABLED) != 0) {
-      libinput_device_config_send_events_set_mode(
-          libinputDevice, cfg.enabled ? LIBINPUT_CONFIG_SEND_EVENTS_ENABLED : LIBINPUT_CONFIG_SEND_EVENTS_DISABLED
-      );
-    } else if (!cfg.enabled) {
-      kLog.warn("input: '{}' cannot be disabled", deviceName(touch.device));
-    }
   }
 
   void Server::addTabletPad(wlr_input_device* device) {
@@ -844,20 +782,6 @@ namespace umbriel {
       }
       wlr_cursor_map_input_to_region(m_cursor->wlr(), tablet->device, &region);
       wlr_cursor_map_input_to_output(m_cursor->wlr(), tablet->device, output);
-    }
-  }
-
-  void Server::remapTouches() {
-    const Config::Input::Touch& cfg = config().input.touch;
-    for (const auto& touch : m_touchDevices) {
-      // wlroots leaves output_name unset for libinput devices; fall back to libinput's WL_OUTPUT udev property.
-      const char* reported = wlr_touch_from_input_device(touch->device)->output_name;
-      if (reported == nullptr && wlr_input_device_is_libinput(touch->device)) {
-        reported = libinput_device_get_output_name(wlr_libinput_get_device_handle(touch->device));
-      }
-      Output* target =
-          !cfg.mapToOutput.empty() ? outputFromName(cfg.mapToOutput) : defaultTouchOutput(outputs(), reported);
-      wlr_cursor_map_input_to_output(m_cursor->wlr(), touch->device, target != nullptr ? target->wlr() : nullptr);
     }
   }
 

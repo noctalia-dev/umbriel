@@ -8,6 +8,7 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "server/server.h"
+#include "server/touch_devices.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
@@ -62,7 +63,7 @@ namespace umbriel {
     auto* event = static_cast<wlr_touch_down_event*>(data);
     m_server->notifyInputActivity();
     m_server->cancelModifierTap();
-    m_server->remapTouches();
+    m_server->touchDevices().remap();
     if (config().input.cursor.hideOnTouch) {
       hideCursor();
     }

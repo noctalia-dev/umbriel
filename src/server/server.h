@@ -152,6 +152,7 @@ namespace umbriel {
   class ScratchpadManager;
   class Overlays;
   class Switches;
+  class TouchDevices;
   class Ipc;
   class CaptureScaleProtocol;
 
@@ -204,10 +205,13 @@ namespace umbriel {
     Overview* overview() const { return m_overview.get(); }
     Overlays& overlays() const { return *m_overlays; }
     Permissions& permissions() const { return *m_permissions; }
+    TouchDevices& touchDevices() const { return *m_touchDevices; }
     // Creates the border light root once the scene exists, or destroys it and unregisters it from the scene.
     void setEffectLightLayer(bool present);
     // Devices created for an emulated-input (EIS) client join the seat like physical ones.
     void addEmulatedKeyboard(wlr_input_device* device);
+    // Advertise keyboard and touch to clients when such devices exist.
+    void updateSeatCapabilities();
     void addEmulatedPointer(wlr_input_device* device) { addPointer(device); }
     // The keyboard whose layout the others follow, or nullptr before any keyboard reported one.
     wlr_keyboard* layoutSourceKeyboard() const;
@@ -435,9 +439,6 @@ namespace umbriel {
     // Recompute the mapping for every tablet: focused window, focused output, named output, or full layout. Called at
     // the start of every tablet event so dynamic targets reflect current focus without signal hooks.
     void remapTablets();
-    // Recompute the mapping for every touch device. Called on every touch down so a hotplugged or reconfigured target
-    // output applies to the next touch sequence without signal hooks.
-    void remapTouches();
     // The tablet-v2 handle for a wlroots tablet, or nullptr when unknown.
     wlr_tablet_v2_tablet* tabletV2FromWlr(const wlr_tablet* tablet) const;
 
@@ -550,7 +551,6 @@ namespace umbriel {
     static void onWorkspaceCommit(wl_listener* listener, void* data);
     static void onSetGamma(wl_listener* listener, void* data);
     static void onPointerDestroy(wl_listener* listener, void* data);
-    static void onTouchDestroy(wl_listener* listener, void* data);
     static void onTabletDestroy(wl_listener* listener, void* data);
     static void onTabletPadDestroy(wl_listener* listener, void* data);
     static void onTabletPadButton(wl_listener* listener, void* data);
@@ -593,7 +593,6 @@ namespace umbriel {
     // Restore a remembered named layout through a compatible physical keyboard.
     bool setKeyboardLayout(std::string_view layout);
     void addPointer(wlr_input_device* device);
-    void addTouch(wlr_input_device* device);
     struct TabletDevice {
       Server* server = nullptr;
       wlr_input_device* device = nullptr;
@@ -622,7 +621,6 @@ namespace umbriel {
     // The output holding keyboard focus, or nullptr when focus is not on any
     // output (no surface, or an unmapped workspace).
     Output* focusedOutput() const;
-    void updateSeatCapabilities();
     void beginSessionLock(wlr_session_lock_v1* lock);
     void recreateRenderer();
     void applyConfig(const ConfigEffects& effects);
@@ -669,12 +667,6 @@ namespace umbriel {
       wlr_input_device* device = nullptr;
       wl_listener destroy{};
     };
-    struct TouchDevice {
-      Server* server = nullptr;
-      wlr_input_device* device = nullptr;
-      wl_listener destroy{};
-    };
-    void applyTouchConfig(TouchDevice& touch);
     struct VirtualPointerDevice {
       Server* server = nullptr;
       wlr_virtual_pointer_v1* vpointer = nullptr;
@@ -989,7 +981,7 @@ namespace umbriel {
     Keyboard* m_keyboardInputSource = nullptr;
     PendingReleases m_pendingReleases;
     std::vector<std::unique_ptr<PointerDevice>> m_pointers;
-    std::vector<std::unique_ptr<TouchDevice>> m_touchDevices;
+    std::unique_ptr<TouchDevices> m_touchDevices;
     std::vector<std::unique_ptr<TabletDevice>> m_tabletDevices;
     std::vector<std::unique_ptr<TabletPadDevice>> m_tabletPads;
     std::unique_ptr<Switches> m_switches;
