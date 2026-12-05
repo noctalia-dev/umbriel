@@ -107,9 +107,7 @@ namespace umbriel {
     }
     const int previousHeight = m_ssdFrame != nullptr ? m_ssdFrame->titleBarHeight() : 0;
     if (previousHeight != titleBarHeight()) {
-      if (m_workspace != nullptr) {
-        m_workspace->markArrange();
-      }
+      placementFactsChanged();
       m_server->scheduleIpcWindowsEvent();
     }
     if ((titleBarHeight() > 0 || !m_tiled) && m_ssdFrame == nullptr) {
@@ -527,8 +525,8 @@ namespace umbriel {
     updateBorderGeometry();
     applyCornerRadius();
     applyDynamicRules();
-    if (notifyAloneStateChanged() && m_workspace != nullptr) {
-      m_workspace->markArrange();
+    if (notifyAloneStateChanged()) {
+      placementFactsChanged();
     }
     updateShadow();
     reloadBackdropColor();

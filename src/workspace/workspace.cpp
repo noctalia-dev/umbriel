@@ -202,6 +202,7 @@ namespace umbriel {
     m_launchAnchor->workspace = this;
     m_layout->setConfig(&m_layoutConfig);
     m_layout->setConstraints(&viewLayoutConstraints);
+    View::setPlacementObserver([](Workspace& workspace) { workspace.markArrange(); });
     if (m_handle != nullptr) {
       m_handle->data = this;
       wlr_ext_workspace_handle_v1_set_group(m_handle, m_group->handle());

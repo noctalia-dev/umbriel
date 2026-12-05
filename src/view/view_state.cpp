@@ -697,9 +697,7 @@ namespace umbriel {
       }
       refreshStateRuleEffects();
       // A float pins without touching the layout, so the occupancy questions need a pass of their own.
-      if (m_workspace != nullptr) {
-        m_workspace->markArrange();
-      }
+      placementFactsChanged();
       return;
     }
 
@@ -725,9 +723,7 @@ namespace umbriel {
       overview->onViewPinnedChanged(this);
     }
     refreshStateRuleEffects();
-    if (m_workspace != nullptr) {
-      m_workspace->markArrange();
-    }
+    placementFactsChanged();
   }
 
   void View::floatForStackingLayout() {
