@@ -1368,23 +1368,27 @@ UMBRIEL_TEST(layerRulesMergeMatchingFieldsInOrder) {
   first.namespacePatterns.add("^panel$");
   first.blur = true;
   first.ignoreAlpha = 0.2;
+  first.blockCapture = true;
   config.layerRules.push_back(std::move(first));
 
   LayerRule second;
   second.namespacePatterns.add("^panel$");
   second.ignoreAlpha = 0.75;
   second.optimized = true;
+  second.blockCapture = false;
   config.layerRules.push_back(std::move(second));
 
   const auto resolved = umbriel::resolveLayerRules(config, "panel", umbriel::LayerShellLayer::Top, 0);
   CHECK(resolved.blur && *resolved.blur);
   CHECK(resolved.ignoreAlpha && *resolved.ignoreAlpha == 0.75);
   CHECK(resolved.optimized && *resolved.optimized);
+  CHECK(resolved.blockCapture && !*resolved.blockCapture);
 
   const auto unmatched = umbriel::resolveLayerRules(config, "wallpaper", umbriel::LayerShellLayer::Top, 0);
   CHECK(!unmatched.blur);
   CHECK(!unmatched.ignoreAlpha);
   CHECK(!unmatched.optimized);
+  CHECK(!unmatched.blockCapture);
 
   LayerRule blank;
   blank.namespacePatterns.add("^$");
