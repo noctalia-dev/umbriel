@@ -126,6 +126,7 @@ src/input/toplevel_drag.cpp
 src/layer/layer_surface.cpp
 src/lock/session_lock.cpp
 src/output/output.cpp
+src/overview/mirrors.cpp
 src/overview/overview.cpp
 src/overview/spread.cpp
 src/scene/cheatsheet.cpp

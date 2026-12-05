@@ -955,6 +955,7 @@ core_sources = files(
   'src/scene/tab_label_cache.cpp',
   'src/lock/session_lock.cpp',
   'src/overview/overview.cpp',
+  'src/overview/mirrors.cpp',
   'src/overview/spread.cpp',
   'src/workspace/workspace.cpp',
   'src/workspace/workspace_group.cpp',

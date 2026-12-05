@@ -405,6 +405,8 @@ namespace umbriel {
     // Lay the card's chrome copy over `world`, the view's presented box, at `zoom`, or drop it with the view's chrome.
     void layoutCardChrome(Card& card, const wlr_box& world, int borderInset, double zoom, float alpha) const;
     static void syncCardBuffer(CardSurface& entry);
+    // The size `surface` is shown at in its view, through the view's scene buffer `source`.
+    static void viewSurfaceSize(wlr_scene_buffer* source, const wlr_surface* surface, int* width, int* height);
     void dropCard(View* view);
     void rebuildCard(View* view);
     OutputState* stateFor(const Output* output);
