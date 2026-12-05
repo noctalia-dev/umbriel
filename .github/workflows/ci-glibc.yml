@@ -24,7 +24,7 @@ jobs:
       # Arch's rolling `clang` package is the pinned major; the guard fails loudly when Arch moves on.
       - name: Install tools
         run: |
-          pacman -Syu --noconfirm --needed git clang
+          pacman -Syu --noconfirm --needed git clang python
           clang-format --version | grep -q 'version 23\.' || { clang-format --version; echo "error: expected clang-format 23" >&2; exit 1; }
 
       - name: Check out repository
@@ -41,6 +41,9 @@ jobs:
             printf 'Source files contain trailing whitespace.\n' >&2
             exit 1
           fi
+
+      - name: Check source dependencies
+        run: python3 .github/workflows/scripts/check-dependencies.py
 
   format-docs:
     name: Docs format
