@@ -9,6 +9,10 @@ cat >> "$UMBRIEL_CONFIG" <<'EOF'
 [layout.scrolling]
 default_extent_fraction = 0.5
 center_focused = "never"
+
+[animation]
+duration_ms = 1
+curve = "linear"
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
