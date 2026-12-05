@@ -1,10 +1,12 @@
 #include "core/log.h"
 #include "input/cursor.h"
+#include "input/eis.h"
 #include "input/global_shortcuts_controller.h"
 #include "input/input_capture.h"
 #include "input/keyboard.h"
 #include "input/keyboard_leds.h"
 #include "input/seat.h"
+#include "input/system_keymap.h"
 #include "input/text_input.h"
 #include "output/output.h"
 #include "server/ipc.h"
@@ -1242,6 +1244,68 @@ namespace umbriel {
       notifyKeyboardLayoutIpc();
     }
     updateSeatCapabilities();
+  }
+
+  void Server::applyKeyboardConfig() {
+    xkb_keymap_unref(m_compiledKeymap);
+    m_compiledKeymap = nullptr;
+    m_surfaceLayouts.clear();
+    for (const auto& keyboard : m_keyboards) {
+      keyboard->applyConfig();
+      if (m_inputCapture != nullptr && !keyboard->virtualDevice()) {
+        m_inputCapture->updateKeymap(keyboard->wlr());
+      }
+      // A rebuilt keymap can gain locks absent from its predecessor. Reapply
+      // shared state after the per-device restoration has finished.
+      refreshKeyboardLeds();
+    }
+    if (m_eisInput != nullptr) {
+      m_eisInput->applyConfig();
+    }
+    if (m_keyboardLayoutSource != nullptr) {
+      syncKeyboardLayout(m_keyboardLayoutSource);
+      notifyKeyboardLayoutIpc();
+    }
+  }
+
+  xkb_keymap* Server::compileKeymap(const XkbNames& names) {
+    if (m_compiledKeymap == nullptr || names != m_compiledKeymapNames) {
+      xkb_context* context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+      if (context == nullptr) {
+        return nullptr;
+      }
+      const xkb_rule_names rules{
+          .rules = nullptr,
+          .model = names.model.empty() ? nullptr : names.model.c_str(),
+          .layout = names.layout.empty() ? nullptr : names.layout.c_str(),
+          .variant = names.variant.empty() ? nullptr : names.variant.c_str(),
+          .options = names.options.empty() ? nullptr : names.options.c_str(),
+      };
+      xkb_keymap* keymap = xkb_keymap_new_from_names(context, &rules, XKB_KEYMAP_COMPILE_NO_FLAGS);
+      xkb_context_unref(context);
+      if (keymap == nullptr) {
+        return nullptr;
+      }
+      xkb_keymap_unref(m_compiledKeymap);
+      m_compiledKeymap = keymap;
+      m_compiledKeymapNames = names;
+    }
+    return xkb_keymap_ref(m_compiledKeymap);
+  }
+
+  bool Server::refreshSystemKeymap() {
+    XkbNames names = usesSystemXkbNames(config().input) ? querySystemKeymap() : XkbNames{};
+    if (names == m_systemKeymap) {
+      return false;
+    }
+    if (!names.empty()) {
+      kLog.info(
+          "using the systemd-localed keymap: layout='{}' variant='{}' options='{}' model='{}'", names.layout,
+          names.variant, names.options, names.model
+      );
+    }
+    m_systemKeymap = std::move(names);
+    return true;
   }
 
 } // namespace umbriel

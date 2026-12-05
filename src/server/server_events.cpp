@@ -1,48 +1,28 @@
-#include "config/change.h"
-#include "config/config.h"
-#include "config/config_watcher.h"
-#include "config/store.h"
 #include "core/log.h"
 #include "input/cursor.h"
-#include "input/eis.h"
-#include "input/gestures.h"
-#include "input/global_shortcuts_controller.h"
 #include "input/input_capture.h"
-#include "input/keyboard.h"
-#include "input/keyboard_leds.h"
 #include "input/seat.h"
-#include "input/system_keymap.h"
-#include "input/text_input.h"
 #include "layer/layer_surface.h"
-#include "layout/scrolling.h"
 #include "lock/session_lock.h"
 #include "output/output.h"
 #include "overview/overview.h"
-#include "scene/effect_registry.h"
-#include "scene/hint_rect.h"
 #include "server/allocator.h"
 #include "server/backend_manager.h"
-#include "server/background_effect.h"
 #include "server/drm_lease.h"
 #include "server/ipc.h"
-#include "server/overlays.h"
 #include "server/server.h"
+#include "server/server_internal.h"
 #include "view/popup.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
-#include "xwayland/xwayland.h"
 
 #include <algorithm>
-#include <array>
-#include <fstream>
 #include <memory>
 #include <optional>
-#include <span>
 #include <string>
 #include <string_view>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -50,69 +30,6 @@ namespace umbriel {
 
   namespace {
     constexpr Logger kLog("server");
-
-    View* viewForToplevel(Server& server, wlr_xdg_toplevel* toplevel) {
-      if (toplevel == nullptr) {
-        return nullptr;
-      }
-      for (const auto& entry : server.registry().all()) {
-        if (entry->toplevel() == toplevel) {
-          return entry.get();
-        }
-      }
-      return nullptr;
-    }
-
-    View* viewForSurface(Server& server, wlr_surface* surface) {
-      if (surface == nullptr) {
-        return nullptr;
-      }
-      if (View* view = View::fromSurface(surface)) {
-        return view;
-      }
-      wlr_surface* root = wlr_surface_get_root_surface(surface);
-      return viewForToplevel(server, wlr_xdg_toplevel_try_from_wlr_surface(root));
-    }
-
-    bool sameWaylandClient(const wlr_surface* first, const wlr_surface* second) {
-      if (first == nullptr || second == nullptr || first->resource == nullptr || second->resource == nullptr) {
-        return false;
-      }
-      return wl_resource_get_client(first->resource) == wl_resource_get_client(second->resource);
-    }
-
-    std::optional<std::string> processEnvironmentValue(pid_t pid, std::string_view name) {
-      if (pid <= 0 || name.empty()) {
-        return std::nullopt;
-      }
-      constexpr size_t kMaximumEnvironmentSize = 1024 * 1024;
-      std::ifstream stream("/proc/" + std::to_string(pid) + "/environ", std::ios::binary);
-      if (!stream) {
-        return std::nullopt;
-      }
-      std::string environment(kMaximumEnvironmentSize, '\0');
-      stream.read(environment.data(), static_cast<std::streamsize>(environment.size()));
-      const auto size = static_cast<size_t>(stream.gcount());
-      if (size == environment.size()) {
-        return std::nullopt;
-      }
-      environment.resize(size);
-      const std::string prefix = std::string(name) + "=";
-      size_t offset = 0;
-      while (offset < environment.size()) {
-        const size_t end = environment.find('\0', offset);
-        const size_t length = (end == std::string::npos ? environment.size() : end) - offset;
-        const std::string_view entry(environment.data() + offset, length);
-        if (entry.starts_with(prefix)) {
-          return std::string(entry.substr(prefix.size()));
-        }
-        if (end == std::string::npos) {
-          break;
-        }
-        offset = end + 1;
-      }
-      return std::nullopt;
-    }
 
     wlr_xdg_toplevel_decoration_v1_mode resolvedDecorationMode(wlr_xdg_toplevel_decoration_v1* decoration) {
       // Only clients whose connection prefers SSD can see the manager. Honor
@@ -230,281 +147,17 @@ namespace umbriel {
     }
 
   } // namespace
-  void Server::applyConfig(const ConfigEffects& effects) {
-    if (!effects.any()) {
-      return;
-    }
-    // Settle every interaction whose meaning depends on the workspace axis or the
-    // layout objects about to be replaced, while those still exist.
-    if (effects.workspaceLayout || effects.workspaceInventory || effects.outputState) {
-      m_cursor->cancelLayoutInteraction();
-      m_gestures->cancelForLayoutChange();
-      for (const auto& output : m_outputs) {
-        if (WorkspaceGroup* group = output->workspaceGroup()) {
-          group->slideFinish();
-        }
-      }
-    }
-    if (effects.effects) {
-      reconcileEffectSelections();
-    }
-    if (effects.animation || effects.effects) {
-      effectRegistry().prepare(m_renderer);
-    }
-    if (effects.effects) {
-      // The next frame re-arms the effect timer from the new max_fps.
-      for (const auto& output : m_outputs) {
-        if (output->effectEligible() > 0) {
-          output->scheduleEffectFrame();
-        }
-      }
-    }
 
-    if (effects.sceneBlur) {
-      const Config::Appearance::Blur& blur = config().appearance.blur;
-      wlr_scene_set_blur_data(
-          m_scene, blur.passes, blur.radius, static_cast<float>(blur.noise), static_cast<float>(blur.brightness),
-          static_cast<float>(blur.contrast), static_cast<float>(blur.saturation)
-      );
-      m_backgroundEffect->setBlurAvailable(blur.enabled && blur.clientRequests);
-      for (const auto& output : m_outputs) {
-        output->markDirty(Dirty::LayerArrange);
+  View* server_detail::viewForToplevel(Server& server, wlr_xdg_toplevel* toplevel) {
+    if (toplevel == nullptr) {
+      return nullptr;
+    }
+    for (const auto& entry : server.registry().all()) {
+      if (entry->toplevel() == toplevel) {
+        return entry.get();
       }
     }
-    if (effects.input) {
-      applyKeyboardConfig();
-      for (const auto& pointer : m_pointers) {
-        applyPointerConfig(pointer->device);
-      }
-      for (const auto& tablet : m_tabletDevices) {
-        applyTabletConfig(*tablet);
-      }
-      for (const auto& touch : m_touchDevices) {
-        applyTouchConfig(*touch);
-      }
-      for (const auto& pad : m_tabletPads) {
-        applyTabletPadConfig(*pad);
-      }
-      m_seat->applyConfig();
-      m_cursor->applyConfig();
-      for (const auto& output : m_outputs) {
-        output->applyCursorConfig();
-      }
-    }
-    if (effects.internalUi) {
-      markDirty(Dirty::Cheatsheet);
-    }
-    if (effects.outputState) {
-      // A successful output-policy reload is the explicit boundary for
-      // temporary output-management choices, including overrides retained for
-      // a currently disconnected monitor.
-      m_outputEnableOverrides.clear();
-      m_deferOutputManagerConfig = true;
-      for (const auto& output : m_outputs) {
-        (void)output->applyOutputState();
-      }
-      m_deferOutputManagerConfig = false;
-      for (const auto& output : m_outputs) {
-        if (output->desktopEnabled()) {
-          continue;
-        }
-        Output* fallback = nullptr;
-        for (const auto& candidate : m_outputs) {
-          if (candidate.get() != output.get() && candidate->desktopEnabled() && candidate->wlr()->enabled) {
-            fallback = candidate.get();
-            break;
-          }
-        }
-        reassignOutputViews(output.get(), fallback);
-      }
-      scheduleDisplacedViewRestore();
-      updateOutputManagerConfig();
-      // A disabled output must not keep keyboard focus: pull it onto a live one.
-      refocus();
-      // Scale may have changed; every surface must hear about it or scale-aware
-      // clients keep mapping input with the stale scale.
-      refreshSurfaceScales();
-    }
-    if (effects.tearingPolicy) {
-      for (const auto& output : m_outputs) {
-        output->resetTearingState();
-      }
-    }
-    if (effects.directScanoutPolicy) {
-      for (const auto& output : m_outputs) {
-        output->applyDirectScanoutConfig();
-      }
-    }
-    if (effects.workspaceInventory) {
-      for (const auto& output : m_outputs) {
-        if (WorkspaceGroup* group = output->workspaceGroup()) {
-          group->reconcileInventory();
-        }
-      }
-    }
-    if (effects.workspaceLayout) {
-      for (const auto& output : m_outputs) {
-        if (WorkspaceGroup* group = output->workspaceGroup()) {
-          group->refreshLayouts();
-        }
-      }
-      m_cursor->cancelStaleTiledResize();
-    }
-    if (effects.viewChrome) {
-      for (View* view : sortedEffectViews()) {
-        view->refreshConfigChrome();
-      }
-      // An open menu never commits again, so a blur change would otherwise wait for its next frame.
-      Popup::refreshAllBlur();
-      // Screen and cursor presets take their palette from [colors] too.
-      m_effects.applyOutputEffects();
-      markDirty(Dirty::Backdrop);
-      if (m_sessionLocked) {
-        updateLockBlank();
-      }
-    }
-    if (effects.effects && !effects.viewChrome) {
-      for (View* view : sortedEffectViews()) {
-        view->applyDynamicRules();
-      }
-    }
-    if (effects.animation && m_scratchpadManager != nullptr) {
-      m_scratchpadManager->applyConfig();
-    }
-    // Scratchpad workspaces are in no output's inventory, so the refreshLayouts pass above does not reach them.
-    if ((effects.workspaceLayout || effects.viewChrome) && m_scratchpadManager != nullptr) {
-      m_scratchpadManager->refreshLayouts();
-    }
-    if (effects.layerEffects) {
-      for (const auto& layer : m_layerSurfaces) {
-        if (layer->mapped()) {
-          layer->applyConfig();
-        }
-      }
-    }
-    if (effects.dialogAttachment) {
-      // Focus moves promote views in the registry, so walk a snapshot.
-      std::vector<View*> views;
-      views.reserve(m_registry.all().size());
-      for (const auto& view : m_registry.all()) {
-        views.push_back(view.get());
-      }
-      for (View* view : views) {
-        if (view->mapped()) {
-          view->reconcileAttachment();
-        }
-      }
-    }
-  }
-
-  void Server::applyKeyboardConfig() {
-    xkb_keymap_unref(m_compiledKeymap);
-    m_compiledKeymap = nullptr;
-    m_surfaceLayouts.clear();
-    for (const auto& keyboard : m_keyboards) {
-      keyboard->applyConfig();
-      if (m_inputCapture != nullptr && !keyboard->virtualDevice()) {
-        m_inputCapture->updateKeymap(keyboard->wlr());
-      }
-      // A rebuilt keymap can gain locks absent from its predecessor. Reapply
-      // shared state after the per-device restoration has finished.
-      refreshKeyboardLeds();
-    }
-    if (m_eisInput != nullptr) {
-      m_eisInput->applyConfig();
-    }
-    if (m_keyboardLayoutSource != nullptr) {
-      syncKeyboardLayout(m_keyboardLayoutSource);
-      notifyKeyboardLayoutIpc();
-    }
-  }
-
-  xkb_keymap* Server::compileKeymap(const XkbNames& names) {
-    if (m_compiledKeymap == nullptr || names != m_compiledKeymapNames) {
-      xkb_context* context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-      if (context == nullptr) {
-        return nullptr;
-      }
-      const xkb_rule_names rules{
-          .rules = nullptr,
-          .model = names.model.empty() ? nullptr : names.model.c_str(),
-          .layout = names.layout.empty() ? nullptr : names.layout.c_str(),
-          .variant = names.variant.empty() ? nullptr : names.variant.c_str(),
-          .options = names.options.empty() ? nullptr : names.options.c_str(),
-      };
-      xkb_keymap* keymap = xkb_keymap_new_from_names(context, &rules, XKB_KEYMAP_COMPILE_NO_FLAGS);
-      xkb_context_unref(context);
-      if (keymap == nullptr) {
-        return nullptr;
-      }
-      xkb_keymap_unref(m_compiledKeymap);
-      m_compiledKeymap = keymap;
-      m_compiledKeymapNames = names;
-    }
-    return xkb_keymap_ref(m_compiledKeymap);
-  }
-
-  bool Server::refreshSystemKeymap() {
-    XkbNames names = usesSystemXkbNames(config().input) ? querySystemKeymap() : XkbNames{};
-    if (names == m_systemKeymap) {
-      return false;
-    }
-    if (!names.empty()) {
-      kLog.info(
-          "using the systemd-localed keymap: layout='{}' variant='{}' options='{}' model='{}'", names.layout,
-          names.variant, names.options, names.model
-      );
-    }
-    m_systemKeymap = std::move(names);
-    return true;
-  }
-
-  void Server::handleConfigReload(const ConfigReloadResult& result) {
-    if (result.success) {
-      if (m_globalShortcuts != nullptr) {
-        m_globalShortcuts->refreshConfig();
-      }
-      const bool systemKeymapChanged = refreshSystemKeymap();
-      if (result.change.drm) {
-        kLog.warn("DRM configuration changed; restart Umbriel to apply it");
-      }
-      if (result.change.keybinds) {
-        m_bindCooldowns.clear();
-        m_pendingReleases.reconcileReleaseBinds(config().keybinds);
-      }
-      if (result.change.scratchpads && m_scratchpadManager != nullptr) {
-        m_scratchpadManager->reconcileConfig();
-      }
-      if (result.effects.invalidatesOverview()) {
-        // A four-finger gesture must not reopen a presentation this close invalidates.
-        m_gestures->cancelForLayoutChange();
-        m_overview->forceClose();
-      }
-      applyConfig(result.effects);
-      if (result.change.general) {
-        fx_renderer_set_nvidia_sync_workaround(m_renderer, config().general.nvidiaSyncWorkaround);
-        if (m_xwayland != nullptr) {
-          m_xwayland->updatePrimaryOutput();
-        }
-      }
-      if (systemKeymapChanged && !result.effects.input) {
-        applyKeyboardConfig();
-      }
-      if ((result.change.colors || result.change.appearance) && m_ipc != nullptr) {
-        m_ipc->notifyThemeChanged();
-      }
-      const std::string changed = result.change.summary();
-      const std::string effects = result.effects.summary();
-      kLog.info(
-          "config reloaded (sections: {}; effects: {})", changed.empty() ? "none" : changed,
-          effects.empty() ? "none" : effects
-      );
-    }
-    showConfigDiagnostics();
-    markDirty(Dirty::Cheatsheet);
-    if (m_configWatcher != nullptr) {
-      m_configWatcher->watch(configWatchPaths());
-    }
+    return nullptr;
   }
 
   // Sends frame callbacks to toplevels off the rendered scene that could not be suspended (see
@@ -747,7 +400,7 @@ namespace umbriel {
 
     auto* server = static_cast<Server*>(data);
     wlr_xdg_toplevel* toplevel = wlr_xdg_toplevel_from_resource(message->resource);
-    if (View* view = viewForToplevel(*server, toplevel)) {
+    if (View* view = server_detail::viewForToplevel(*server, toplevel)) {
       // wlroots has not handled the request yet, so the raw nullable object is
       // still available even when its toplevel has not mapped.
       view->recordOpeningParentRequest(message->arguments[0].o != nullptr);
@@ -812,7 +465,7 @@ namespace umbriel {
     Server* self;
     self = wl_container_of(listener, self, m_setXdgToplevelTag);
     const auto* event = static_cast<wlr_xdg_toplevel_tag_manager_v1_set_tag_event*>(data);
-    if (View* view = viewForToplevel(*self, event->toplevel)) {
+    if (View* view = server_detail::viewForToplevel(*self, event->toplevel)) {
       view->setXdgTag(event->tag != nullptr ? event->tag : "");
     }
   }
@@ -870,12 +523,6 @@ namespace umbriel {
     }
     self->m_layerSurfaces.push_back(std::move(surface));
     self->scheduleIpcLayersEvent();
-  }
-
-  void Server::onNewSessionLock(wl_listener* listener, void* data) {
-    Server* self;
-    self = wl_container_of(listener, self, m_newSessionLock);
-    self->beginSessionLock(static_cast<wlr_session_lock_v1*>(data));
   }
 
   void Server::onNewPointerConstraint(wl_listener* listener, void* data) {
@@ -1088,303 +735,6 @@ namespace umbriel {
     });
   }
 
-  void Server::onRequestActivate(wl_listener* listener, void* data) {
-    Server* self;
-    self = wl_container_of(listener, self, m_requestActivate);
-    auto* event = static_cast<wlr_xdg_activation_v1_request_activate_event*>(data);
-    wlr_xdg_activation_token_v1* token = event->token;
-    const char* tokenName = token != nullptr ? wlr_xdg_activation_token_v1_get_name(token) : nullptr;
-    const auto* watch = token != nullptr ? static_cast<ActivationTokenWatch*>(token->data) : nullptr;
-    const bool trusted = watch != nullptr && (watch->compositorIssued || watch->inputBacked);
-    const auto age = watch != nullptr
-        ? std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - watch->createdAt)
-              .count()
-        : -1;
-    View* source = token != nullptr ? viewForSurface(*self, token->surface) : nullptr;
-    View* target = viewForSurface(*self, event->surface);
-    Workspace* targetWorkspace = target != nullptr ? target->workspace() : nullptr;
-    const bool targetKeyboardFocused = self->m_seat != nullptr
-        && self->m_seat->wlr()->keyboard_state.focused_surface != nullptr
-        && wlr_surface_get_root_surface(self->m_seat->wlr()->keyboard_state.focused_surface)
-            == wlr_surface_get_root_surface(event->surface);
-    const bool targetPointerFocused = self->m_seat != nullptr
-        && self->m_seat->wlr()->pointer_state.focused_surface != nullptr
-        && wlr_surface_get_root_surface(self->m_seat->wlr()->pointer_state.focused_surface)
-            == wlr_surface_get_root_surface(event->surface);
-    kLog.debug(
-        "xdg-activation activate token='{}' age_ms={} serial={} seat={} source_surface={} source_pid={} "
-        "source_app_id='{}' app_id_hint='{}' target_surface={} target_pid={} target_app_id='{}' mapped={} "
-        "visible={} keyboard_focused={} pointer_focused={} workspace='{}' workspace_active={} other_workspace={} "
-        "locked={}",
-        tokenName != nullptr ? tokenName : "<unknown>", age, token != nullptr ? token->serial : 0,
-        static_cast<const void*>(token != nullptr ? token->seat : nullptr),
-        static_cast<const void*>(token != nullptr ? token->surface : nullptr),
-        surfaceClientPid(token != nullptr ? token->surface : nullptr),
-        source != nullptr && source->appId() != nullptr ? source->appId() : "",
-        token != nullptr && token->app_id != nullptr ? token->app_id : "", static_cast<const void*>(event->surface),
-        surfaceClientPid(event->surface), target != nullptr && target->appId() != nullptr ? target->appId() : "",
-        target != nullptr && target->mapped(), target != nullptr && target->onActiveWorkspace(), targetKeyboardFocused,
-        targetPointerFocused, targetWorkspace != nullptr ? targetWorkspace->name() : "",
-        targetWorkspace != nullptr && targetWorkspace->active(),
-        targetWorkspace != nullptr && !targetWorkspace->active(), self->m_sessionLocked
-    );
-    bool launchStartup = false;
-    if (target != nullptr && token != nullptr) {
-      const bool assigned = self->claimLaunchOrigin(*target, token);
-      const bool associated = tokenName != nullptr && target->consumeLaunchActivation(tokenName);
-      launchStartup = assigned || associated;
-    }
-    if (launchStartup && target != nullptr && !target->mapped()) {
-      target->deferActivation(trusted);
-      kLog.debug(
-          "xdg-activation startup placement target_app_id='{}' mapped={} action=defer",
-          target != nullptr && target->appId() != nullptr ? target->appId() : "", target != nullptr && target->mapped()
-      );
-      return;
-    }
-    if (self->m_sessionLocked) {
-      return;
-    }
-
-    wlr_surface* root = wlr_surface_get_root_surface(event->surface);
-    wlr_xdg_toplevel* toplevel = wlr_xdg_toplevel_try_from_wlr_surface(root);
-    if (toplevel == nullptr) {
-      return;
-    }
-
-    for (const auto& entry : self->m_registry.all()) {
-      if (entry->toplevel() == toplevel) {
-        const std::optional<bool> rulePolicy = entry->resolvedRules().focusOnActivate;
-        const bool focusOnActivate = rulePolicy.value_or(trusted || config().general.focusOnActivate);
-        Output* preferredOutput = self->outputFromWlr(self->preferredOutput());
-        Workspace* preferredWorkspace = preferredOutput != nullptr && preferredOutput->workspaceGroup() != nullptr
-            ? preferredOutput->workspaceGroup()->active()
-            : nullptr;
-        const bool launchAway = launchStartup
-            && (self->m_scratchpadManager != nullptr && self->m_scratchpadManager->contains(entry.get())
-                    ? self->m_scratchpadManager->activeOn(preferredOutput)
-                        != self->m_scratchpadManager->nameFor(entry.get())
-                    : entry->workspace() != preferredWorkspace);
-        const bool alreadyFocused = entry->activated();
-        kLog.debug(
-            "xdg-activation policy target_app_id='{}' trusted={} compositor_issued={} input_backed={} mapped={} "
-            "focus_on_activate={} already_focused={} action={}",
-            entry->appId() != nullptr ? entry->appId() : "", trusted, watch != nullptr && watch->compositorIssued,
-            watch != nullptr && watch->inputBacked, entry->mapped(), focusOnActivate, alreadyFocused,
-            alreadyFocused ? "none"
-                           : (entry->mapped() ? (focusOnActivate && !launchAway ? "focus" : "urgent") : "defer")
-        );
-        if (alreadyFocused) {
-          entry->setUrgent(false);
-        } else if (!entry->mapped()) {
-          entry->deferActivation(trusted);
-        } else if (focusOnActivate && !launchAway) {
-          self->focusView(entry.get(), FocusReason::XdgActivation);
-        } else {
-          entry->setUrgent(true);
-        }
-        return;
-      }
-    }
-  }
-
-  void Server::onNewActivationToken(wl_listener* listener, void* data) {
-    Server* self;
-    self = wl_container_of(listener, self, m_newActivationToken);
-    auto* token = static_cast<wlr_xdg_activation_token_v1*>(data);
-    self->trackActivationToken(token, false);
-
-    View* source = viewForSurface(*self, token->surface);
-    const char* tokenName = wlr_xdg_activation_token_v1_get_name(token);
-    kLog.debug(
-        "xdg-activation token token='{}' serial={} seat={} source_surface={} source_pid={} source_app_id='{}' "
-        "app_id_hint='{}' source_mapped={} source_visible={} source_keyboard_focused={} source_pointer_focused={}",
-        tokenName != nullptr ? tokenName : "<unknown>", token->serial, static_cast<const void*>(token->seat),
-        static_cast<const void*>(token->surface), surfaceClientPid(token->surface),
-        source != nullptr && source->appId() != nullptr ? source->appId() : "",
-        token->app_id != nullptr ? token->app_id : "", source != nullptr && source->mapped(),
-        source != nullptr && source->onActiveWorkspace(),
-        source != nullptr
-            && self->m_seat != nullptr
-            && self->m_seat->wlr()->keyboard_state.focused_surface != nullptr
-            && wlr_surface_get_root_surface(self->m_seat->wlr()->keyboard_state.focused_surface)
-                == wlr_surface_get_root_surface(token->surface),
-        source != nullptr
-            && self->m_seat != nullptr
-            && self->m_seat->wlr()->pointer_state.focused_surface != nullptr
-            && wlr_surface_get_root_surface(self->m_seat->wlr()->pointer_state.focused_surface)
-                == wlr_surface_get_root_surface(token->surface)
-    );
-  }
-
-  void Server::trackActivationToken(
-      wlr_xdg_activation_token_v1* token, bool compositorIssued, pid_t launchPid, bool launchFloating
-  ) {
-    auto* watch = new ActivationTokenWatch();
-    watch->server = this;
-    watch->createdAt = std::chrono::steady_clock::now();
-    watch->compositorIssued = compositorIssued;
-    watch->launchPid = launchPid;
-    watch->launchFloating = launchFloating;
-    watch->inputBacked = !compositorIssued && token->seat != nullptr && token->surface != nullptr;
-    watch->pointerBacked = watch->inputBacked && token->seat->pointer_state.grab_serial == token->serial;
-    if (const char* tokenName = wlr_xdg_activation_token_v1_get_name(token)) {
-      watch->tokenName = tokenName;
-    }
-
-    Workspace* launchWorkspace = nullptr;
-    if (compositorIssued) {
-      if (Output* output = outputFromWlr(preferredOutput()); output != nullptr && output->workspaceGroup() != nullptr) {
-        launchWorkspace = output->workspaceGroup()->active();
-        if (m_scratchpadManager != nullptr) {
-          watch->launchScratchpad = m_scratchpadManager->activeOn(output);
-        }
-      }
-    } else if (watch->inputBacked) {
-      if (View* source = viewForSurface(*this, token->surface); source != nullptr) {
-        if (m_scratchpadManager != nullptr) {
-          watch->launchScratchpad = m_scratchpadManager->nameFor(source);
-        }
-        launchWorkspace = source->workspace();
-        // A scratchpad window's launch returns to the workspace under the pad, as its own windows do.
-        if (source->pinned() || launchWorkspace == nullptr || launchWorkspace->scratchpad()) {
-          if (Output* output = source->currentOutput(); output != nullptr && output->workspaceGroup() != nullptr) {
-            launchWorkspace = output->workspaceGroup()->active();
-          }
-        }
-      } else if (
-          LayerSurface* source = LayerSurface::fromSurface(token->surface);
-          source != nullptr && source->output() != nullptr && source->output()->workspaceGroup() != nullptr
-      ) {
-        launchWorkspace = source->output()->workspaceGroup()->active();
-        if (m_scratchpadManager != nullptr) {
-          watch->launchScratchpad = m_scratchpadManager->activeOn(source->output());
-        }
-      }
-    }
-    if (launchWorkspace != nullptr && launchWorkspace->group() != nullptr) {
-      watch->launchWorkspace = launchWorkspace->reserveForLaunch();
-      watch->launchWorkspaceId = launchWorkspace->id();
-      if (Output* output = launchWorkspace->group()->output(); output != nullptr && output->wlr()->name != nullptr) {
-        watch->launchOutputName = output->wlr()->name;
-      }
-    }
-    watch->destroy.notify = onActivationTokenDestroy;
-    wl_signal_add(&token->events.destroy, &watch->destroy);
-    token->data = watch;
-  }
-
-  bool Server::claimLaunchOrigin(View& view, wlr_xdg_activation_token_v1* token) {
-    auto* watch = token != nullptr ? static_cast<ActivationTokenWatch*>(token->data) : nullptr;
-    if (watch == nullptr || watch->launchClaimed || watch->launchWorkspace == nullptr) {
-      return false;
-    }
-    watch->launchClaimed = true;
-    std::shared_ptr<WorkspaceLaunchAnchor> launchWorkspace = watch->launchWorkspace;
-    Workspace* workspace = launchWorkspace->workspace;
-    WorkspaceGroup* sourceGroup = workspace != nullptr ? workspace->group() : nullptr;
-    WorkspaceGroup* targetGroup = sourceGroup;
-    std::string launchOutputName = watch->launchOutputName;
-    std::string launchWorkspaceId = watch->launchWorkspaceId;
-    bool pointerDrop = false;
-    if (watch->launchScratchpad.empty()
-        && watch->pointerBacked
-        && sameWaylandClient(token->surface, view.rootSurface())) {
-      Output* output = outputFromWlr(preferredOutput());
-      Workspace* pointerWorkspace =
-          output != nullptr && output->workspaceGroup() != nullptr ? output->workspaceGroup()->active() : nullptr;
-      if (pointerWorkspace != nullptr
-          && pointerWorkspace->group() != nullptr
-          && pointerWorkspace->group() != sourceGroup) {
-        launchWorkspace = pointerWorkspace->reserveForLaunch();
-        workspace = pointerWorkspace;
-        targetGroup = pointerWorkspace->group();
-        launchWorkspaceId = pointerWorkspace->id();
-        launchOutputName = output->wlr()->name != nullptr ? output->wlr()->name : "";
-        pointerDrop = true;
-      }
-    }
-    const char* tokenName = wlr_xdg_activation_token_v1_get_name(token);
-    uint32_t timeoutMsec = 0;
-    if (token->activation != nullptr && token->activation->token_timeout_msec > 0) {
-      const auto age =
-          std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - watch->createdAt)
-              .count();
-      const uint32_t configured = token->activation->token_timeout_msec;
-      timeoutMsec = age >= 0 && static_cast<uint64_t>(age) < configured ? configured - static_cast<uint32_t>(age) : 1;
-    }
-    const bool assigned = workspace != nullptr
-        && tokenName != nullptr
-        && view.assignLaunchOrigin(
-            tokenName, std::move(launchWorkspace), timeoutMsec, watch->launchScratchpad, watch->launchFloating
-        );
-    watch->launchWorkspace.reset();
-    if (sourceGroup != nullptr && !m_stopping) {
-      sourceGroup->reconcileDynamic();
-    }
-    if (targetGroup != nullptr && targetGroup != sourceGroup && !m_stopping) {
-      targetGroup->reconcileDynamic();
-    }
-    kLog.debug(
-        "launch placement token='{}' output='{}' workspace='{}' scratchpad='{}' floating={} target_app_id='{}' "
-        "pointer_drop={} assigned={}",
-        tokenName != nullptr ? tokenName : "<unknown>", launchOutputName, launchWorkspaceId, watch->launchScratchpad,
-        watch->launchFloating, view.appId() != nullptr ? view.appId() : "", pointerDrop, assigned
-    );
-    return assigned;
-  }
-
-  void Server::assignLaunchOriginFromEnvironment(View& view) {
-    if (m_xdgActivation == nullptr || view.pid() <= 0) {
-      return;
-    }
-    const std::optional<std::string> tokenName = processEnvironmentValue(view.pid(), kLaunchTokenEnvironment);
-    if (!tokenName || tokenName->empty()) {
-      return;
-    }
-    wlr_xdg_activation_token_v1* token = wlr_xdg_activation_v1_find_token(m_xdgActivation, tokenName->c_str());
-    const auto* watch = token != nullptr ? static_cast<ActivationTokenWatch*>(token->data) : nullptr;
-    if (watch == nullptr || !watch->compositorIssued) {
-      return;
-    }
-    claimLaunchOrigin(view, token);
-  }
-
-  void Server::completeIpcLaunch(std::string_view tokenName, pid_t pid) {
-    if (m_xdgActivation == nullptr || tokenName.empty() || pid <= 0) {
-      return;
-    }
-    const std::string name(tokenName);
-    wlr_xdg_activation_token_v1* token = wlr_xdg_activation_v1_find_token(m_xdgActivation, name.c_str());
-    const auto* watch = token != nullptr ? static_cast<ActivationTokenWatch*>(token->data) : nullptr;
-    // A CLI helper inside a launch script must leave the script's application placement intact.
-    if (watch != nullptr && watch->compositorIssued && !watch->launchClaimed && watch->launchPid == pid) {
-      wlr_xdg_activation_token_v1_destroy(token);
-    }
-  }
-
-  void Server::onActivationTokenDestroy(wl_listener* listener, void* /*data*/) {
-    ActivationTokenWatch* watch;
-    watch = wl_container_of(listener, watch, destroy);
-    Workspace* workspace = watch->launchWorkspace != nullptr ? watch->launchWorkspace->workspace : nullptr;
-    WorkspaceGroup* group = workspace != nullptr ? workspace->group() : nullptr;
-    Server* server = watch->server;
-    const std::string tokenName = watch->tokenName;
-    watch->launchWorkspace.reset();
-    wl_list_remove(&watch->destroy.link);
-    delete watch;
-    if (server != nullptr && !tokenName.empty()) {
-      for (const auto& entry : server->m_registry.all()) {
-        if (entry->cancelLaunchOrigin(tokenName)) {
-          break;
-        }
-      }
-    }
-    if (group != nullptr && server != nullptr && !server->m_stopping) {
-      group->reconcileDynamic();
-    }
-  }
-
   void Server::onWorkspaceCommit(wl_listener* listener, void* data) {
     Server* self;
     self = wl_container_of(listener, self, m_workspaceCommit);
@@ -1508,125 +858,6 @@ namespace umbriel {
         (void)output->setPowered(true);
       }
     }
-  }
-
-  void Server::beginSessionLock(wlr_session_lock_v1* lock) {
-    m_permissions->failGlobalShortcuts();
-    if (m_globalShortcuts != nullptr) {
-      m_globalShortcuts->suspend();
-    }
-    if (m_inputCapture != nullptr) {
-      m_inputCapture->suspend();
-    }
-    if (m_permissions->captureApprovalPending()) {
-      m_permissions->dismissConfirmation();
-    }
-    if (m_sessionLock != nullptr) {
-      kLog.info("denying session lock; one is already active");
-      wlr_session_lock_v1_destroy(lock);
-      return;
-    }
-
-    m_sessionLock = std::make_unique<SessionLock>(*this, lock);
-    updateDrmLeaseState();
-    m_sessionLock->start();
-  }
-
-  void Server::activateSessionLock(SessionLock* lock) {
-    if (m_sessionLock.get() != lock) {
-      return;
-    }
-
-    if (!m_sessionLocked) {
-      m_lockFocusOutput.clear();
-      if (View* focused = View::fromSurface(m_seat->wlr()->keyboard_state.focused_surface)) {
-        if (Workspace* workspace = focused->workspace(); workspace != nullptr && workspace->group() != nullptr) {
-          if (const Output* output = workspace->group()->output(); output != nullptr) {
-            m_lockFocusOutput = output->wlr()->name;
-          }
-        }
-      }
-
-      m_permissions->dismissConfirmation();
-      if (m_inputCapture != nullptr) {
-        m_inputCapture->suspend();
-      }
-      if (m_globalShortcuts != nullptr) {
-        m_globalShortcuts->suspend();
-      }
-      if (m_eisInput != nullptr) {
-        m_eisInput->setSessionLocked(true);
-      }
-      m_sessionLocked = true;
-      m_effects.setSuspended(true);
-      m_effects.applyOutputEffects();
-      m_overview->forceClose();
-      m_overlays->hideForLock();
-      m_cursor->resetMode();
-      m_cursor->clearConstraint();
-      clearNormalFocus();
-      updateIdleInhibit();
-    }
-
-    updateLockBlank();
-    setLockBlankEnabled(true);
-    m_sceneRoots->raiseLock();
-  }
-
-  void Server::unlockSession() {
-    m_sessionLocked = false;
-    if (m_eisInput != nullptr) {
-      m_eisInput->setSessionLocked(false);
-    }
-    m_effects.setSuspended(false);
-    m_effects.applyOutputEffects();
-    for (const auto& output : m_outputs) {
-      if (output->effectEligible() > 0) {
-        output->scheduleEffectFrame();
-      }
-    }
-    updateIdleInhibit();
-    setLockBlankEnabled(false);
-    // The cursor need not sit on the output that had focus, so restore the
-    // remembered one. refocus() then keeps that output's active workspace, which
-    // is what makes unlocking on an empty workspace stay there.
-    Output* output = m_lockFocusOutput.empty() ? nullptr : outputFromName(m_lockFocusOutput);
-    m_lockFocusOutput.clear();
-    refocus(output);
-  }
-
-  void Server::removeSessionLock(SessionLock* lock) {
-    if (m_sessionLock.get() != lock) {
-      return;
-    }
-    m_sessionLock.reset();
-    updateDrmLeaseState();
-    if (!m_sessionLocked) {
-      m_sceneRoots->setEnabled(SceneRoot::Lock, false);
-    }
-  }
-
-  void Server::setLockBlankEnabled(bool enabled) {
-    m_sceneRoots->setEnabled(SceneRoot::Lock, enabled);
-    wlr_scene_node_set_enabled(&m_lockBlank->node, enabled);
-    if (enabled) {
-      m_sceneRoots->raiseLock();
-    }
-  }
-
-  // Security boundary: never defer this through Dirty. One stale frame can
-  // expose content that the lock exists to hide.
-  void Server::updateLockBlank() {
-    wlr_box layoutBox{};
-    wlr_output_layout_get_box(m_outputLayout, nullptr, &layoutBox);
-    if (layoutBox.width <= 0 || layoutBox.height <= 0) {
-      return;
-    }
-    auto color = config().colors.backdrop;
-    color[3] = 1.0F;
-    wlr_scene_rect_set_color(m_lockBlank, color.data());
-    wlr_scene_rect_set_size(m_lockBlank, layoutBox.width, layoutBox.height);
-    wlr_scene_node_set_position(&m_lockBlank->node, layoutBox.x, layoutBox.y);
   }
 
   void Server::updateBackdrop() {
