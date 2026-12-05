@@ -28,7 +28,7 @@ namespace umbriel {
                   errorAt(node.source(), "{} must be a string", path);
                 } else if (name->empty()) {
                   errorAt(node.source(), "{} must not be empty", path);
-                } else if (*name == "default") {
+                } else if (*name == kImplicitScratchpad) {
                   errorAt(node.source(), "{} 'default' is reserved for the implicit scratchpad", path);
                 } else {
                   target.name = *name;
@@ -176,6 +176,7 @@ namespace umbriel {
           strict(regexField("app_id", &W::appIdPatterns)),
           strict(regexField("title", &W::titlePatterns)),
           strict(regexField("xdg_tag", &W::xdgTagPatterns)),
+          strict(regexField("output", &W::outputPatterns)),
           strict(registry::choice("content_type", &W::matchContentType, contentTypes())),
           registry::checked<W>(
               "layout", KeyDescription("enum_or_array").withValues(registry::choiceNames(layoutModes())),
@@ -205,6 +206,8 @@ namespace umbriel {
           ),
           strict(boolean("is_focused", &W::matchFocused)),
           strict(boolean("is_floating", &W::matchFloating)),
+          strict(boolean("is_fullscreen", &W::matchFullscreen)),
+          strict(boolean("is_maximized", &W::matchMaximized)),
           strict(boolean("is_maximized_to_edges", &W::matchMaximizedToEdges)),
           strict(boolean("is_pinned", &W::matchPinned)),
           strict(boolean("is_scratchpad", &W::matchScratchpad)),
@@ -243,6 +246,7 @@ namespace umbriel {
           boolean("tearing", &W::allowTearing),
           boolean("blur", &W::blur),
           boolean("blur_popups", &W::blurPopups),
+          boolean("blur_client_requests", &W::blurClientRequests),
           boolean("blur_optimized", &W::blurOptimized),
           real("dim_behind", 0.0, 1.0, &W::dimBehind),
           real("opacity", 0.0, 1.0, &W::opacity),
@@ -398,6 +402,7 @@ namespace umbriel {
           registry::boolean("blur_popups", &L::blurPopups),
           registry::real("blur_ignore_alpha", 0.0, 1.0, &L::ignoreAlpha),
           registry::boolean("blur_optimized", &L::optimized),
+          registry::boolean("block_capture", &L::blockCapture),
       };
       return fields;
     }

@@ -168,19 +168,53 @@ namespace umbriel {
     // A rule without a pattern places no constraint, which an empty pattern does not change. With any, the value must
     // be present and one of them must match: a client that never set an identity string matches nothing, while one that
     // set it to empty matches a pattern accepting the empty string.
+    constexpr size_t kMaxRuleMatchLength = 1024;
+
     bool patternMatches(const RegexPatterns& patterns, const std::optional<std::string_view>& value) {
       if (!patterns.constrains()) {
         return true;
       }
-      return value.has_value() && std::ranges::any_of(patterns.regexes, [&](const std::regex& regex) {
-               return std::regex_search(value->begin(), value->end(), regex);
-             });
+      if (!value.has_value()) {
+        return false;
+      }
+      // Client-controlled titles and IDs can be arbitrarily long; cap before backtracking regex matching.
+      const std::string_view bounded = value->substr(0, kMaxRuleMatchLength);
+      return std::ranges::any_of(patterns.regexes, [&](const std::regex& regex) {
+        return std::regex_search(bounded.begin(), bounded.end(), regex);
+      });
+    }
+
+    // `match.output` searches the connector name and the EDID descriptor, so a rule can name a port
+    // ("HDMI-A-1") or a panel ("AU Optronics 0x6693 Unknown"). Like output rules, a display reporting no
+    // EDID fields at all only answers to its connector: its descriptor would be "Unknown Unknown Unknown".
+    bool outputPatternMatches(const RegexPatterns& patterns, const OutputIdentity* output) {
+      if (!patterns.constrains()) {
+        return true;
+      }
+      if (output == nullptr) {
+        return false;
+      }
+      const auto matches = [&](std::string_view value) {
+        return !value.empty() && std::ranges::any_of(patterns.regexes, [&](const std::regex& regex) {
+          return std::regex_search(value.begin(), value.end(), regex);
+        });
+      };
+      if (matches(output->connector)) {
+        return true;
+      }
+      if (output->make.empty() && output->model.empty() && output->serial.empty()) {
+        return false;
+      }
+      return matches(outputDescriptor(*output));
     }
 
     // Unlike window rules, the whole value must match: a substring grant would let an application choose an ID
     // embedding someone else's pattern.
     bool matchesWhole(const RegexPatterns& patterns, std::string_view value) {
-      return !value.empty() && std::ranges::any_of(patterns.regexes, [&](const std::regex& regex) {
+      if (value.empty() || value.size() > kMaxRuleMatchLength) {
+        return false;
+      }
+      return std::ranges::any_of(patterns.regexes, [&](const std::regex& regex) {
         return std::regex_match(value.begin(), value.end(), regex);
       });
     }
@@ -242,14 +276,16 @@ namespace umbriel {
 
   ResolvedWindowRule resolveWindowRules(
       const Config& config, std::optional<std::string_view> appId, std::optional<std::string_view> title,
-      std::optional<std::string_view> xdgTag, ContentType contentType, const WindowRuleState& state, uint64_t uptimeMs
+      std::optional<std::string_view> xdgTag, ContentType contentType, const WindowRuleState& state, uint64_t uptimeMs,
+      const OutputIdentity* output
   ) {
     ResolvedWindowRule resolved;
 
     for (const auto& rule : config.windowRules) {
       if (!patternMatches(rule.appIdPatterns, appId)
           || !patternMatches(rule.titlePatterns, title)
-          || !patternMatches(rule.xdgTagPatterns, xdgTag)) {
+          || !patternMatches(rule.xdgTagPatterns, xdgTag)
+          || !outputPatternMatches(rule.outputPatterns, output)) {
         continue;
       }
       if (rule.matchContentType && *rule.matchContentType != contentType) {
@@ -263,6 +299,12 @@ namespace umbriel {
         continue;
       }
       if (rule.matchFloating && *rule.matchFloating != state.floating) {
+        continue;
+      }
+      if (rule.matchFullscreen && *rule.matchFullscreen != state.fullscreen) {
+        continue;
+      }
+      if (rule.matchMaximized && *rule.matchMaximized != state.maximized) {
         continue;
       }
       if (rule.matchMaximizedToEdges && *rule.matchMaximizedToEdges != state.maximizedToEdges) {
@@ -382,6 +424,9 @@ namespace umbriel {
       }
       if (rule.blurPopups) {
         resolved.blurPopups = rule.blurPopups;
+      }
+      if (rule.blurClientRequests) {
+        resolved.blurClientRequests = rule.blurClientRequests;
       }
       if (rule.blurIgnoreAlpha) {
         resolved.blurIgnoreAlpha = rule.blurIgnoreAlpha;
@@ -514,6 +559,9 @@ namespace umbriel {
       }
       if (rule.optimized) {
         resolved.optimized = rule.optimized;
+      }
+      if (rule.blockCapture) {
+        resolved.blockCapture = rule.blockCapture;
       }
     }
     return resolved;

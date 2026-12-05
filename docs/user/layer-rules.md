@@ -1,6 +1,6 @@
 # Layer Rules
 
-Layer rules apply visual effects to layer-shell surfaces such as bars, launchers, and notifications. Run `umbriel layers` to list active namespaces.
+Layer rules apply visual effects and capture protection to layer-shell surfaces such as bars, launchers, and notifications. Run `umbriel layers` to list active namespaces.
 
 ```toml
 [[layer_rule]]
@@ -24,17 +24,29 @@ Selectors are optional: a rule without them matches every layer surface, and eve
 
 ## Effects
 
-| Key                 | Type  | Description                                                                |
-| ------------------- | ----- | -------------------------------------------------------------------------- |
-| `dim_behind`        | float | Darken content below this layer on its output; `0.0`–`1.0`, default `0.0`. |
-| `blur`              | bool  | Enable/disable blur for the layer surface.                                 |
-| `blur_popups`       | bool  | Enable/disable blur for descendant XDG popups.                             |
-| `blur_ignore_alpha` | float | Skip blur below an alpha threshold.                                        |
-| `blur_optimized`    | bool  | Override the global optimized-blur choice.                                 |
+| Key                 | Type  | Description                                                                                                               |
+| ------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------- |
+| `dim_behind`        | float | Darken content below this layer on its output; `0.0`–`1.0`, default `0.0`.                                                |
+| `blur`              | bool  | Enable/disable blur for the layer surface.                                                                                |
+| `blur_popups`       | bool  | Enable/disable blur for descendant XDG popups.                                                                            |
+| `blur_ignore_alpha` | float | Skip blur below an alpha threshold.                                                                                       |
+| `blur_optimized`    | bool  | Override the global optimized-blur choice.                                                                                |
+| `block_capture`     | bool  | Leave the surface out of screenshots and recordings; see [Hide a layer from screenshots](#hide-a-layer-from-screenshots). |
 
 Layer-shell blur is off by default. Every matching rule contributes its settings, and later values take precedence.
 
 Optimized blur samples the cached wallpaper blur, so a surface that opens over windows shows the wallpaper through it instead of the windows. Set `blur_optimized = false` on such surfaces (panels, docks, notifications) to blur the live content behind them; it costs GPU time on every frame they are visible and something behind them changes. Surfaces that only cover the wallpaper, such as a bar, keep the cheaper optimized blur. Popups, such as a bar's menus and tooltips, always blur the live content behind them, whatever `blur_optimized` says.
+
+## Hide a layer from screenshots
+
+```toml
+# Keep notifications out of screenshots and recordings
+[[layer_rule]]
+match.namespace = "^noctalia-notification$"
+block_capture = true
+```
+
+`block_capture` works as it does for [windows](window-rules-behavior.md#hide-a-window-from-screenshots): output and region captures show what is underneath, the surface stays visible locally, and frames already recorded cannot be recalled. Its subsurfaces, popups, closing fade, and overview copy are left out too.
 
 ## Keyboard focus
 
@@ -55,7 +67,7 @@ While a fullscreen window covers an entire output, top-layer surfaces on that ou
 ```toml
 [[layer_rule]]
 match.namespace = "^vicinae$"
-dim_behind = 0.5
+dim_behind = 0.4
 ```
 
 The dim covers the layer's output, below that layer in the scene stack. The layer, its popups, and surfaces above it retain their normal brightness. It follows the layer's opening fade and clears when the layer unmaps. It does not require keyboard focus and does not intercept pointer input. Several dimming surfaces stack their dimming; set `dim_behind = 0.0` in a later matching rule to disable it.

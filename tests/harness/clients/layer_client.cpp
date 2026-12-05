@@ -7,7 +7,10 @@
 // `popup-color=<ARGB>` paints that menu in a premultiplied colour, so a translucent menu can show what lies below it.
 // LAYER_CONTROL enables stdin commands: frames LABEL COUNT, color LABEL AARRGGBB, child-color LABEL AARRGGBB,
 // child-move LABEL X Y, and margins LABEL TOP RIGHT BOTTOM LEFT. Each prints done after its frame callbacks arrive.
+// unmap LABEL and map LABEL unmap the surface and map it again; they print nothing.
 // popup-resize LABEL WIDTH HEIGHT overlaps two reposition requests and waits for its own token before redrawing.
+// `commit-on-stdin` prints waiting and holds the initial commit until a line arrives on stdin, so a check can map the
+// surface right after another request, as a shell OSD does.
 
 #include <wayland-client.h>
 
@@ -249,6 +252,14 @@ namespace {
       } else {
         wl_subsurface_set_position(state.childSubsurface, x, y);
       }
+    } else if (action == "unmap") {
+      wl_surface_attach(state.surface, nullptr, 0, 0);
+      wl_surface_commit(state.surface);
+      return;
+    } else if (action == "map") {
+      // An unmapped layer surface starts over: an empty commit asks for a new configure.
+      wl_surface_commit(state.surface);
+      return;
     } else if (action == "margins") {
       int top = 0;
       int right = 0;
@@ -594,7 +605,7 @@ int main(int argc, char** argv) {
   if (argc < 3) {
     std::println(
         "usage: layer-client <output> <exclusive-height-or-zero-background> [bottom-layer|overlay-layer] "
-        "[log-configures] "
+        "[log-configures] [commit-on-stdin] "
         "[keyboard=none|on-demand|exclusive] [release-on-escape] [popup-on-click|popup-on-release] "
         "[popup-color=<ARGB>]"
     );
@@ -611,6 +622,7 @@ int main(int argc, char** argv) {
   // A 200x200 bottom-layer square in the top-left corner, which the overview mirrors into every workspace preview.
   bool bottom = false;
   bool overlay = false;
+  bool commitOnStdin = false;
   for (int index = 3; index < argc; ++index) {
     const std::string option = argv[index];
     if (option == "bottom-layer") {
@@ -625,6 +637,8 @@ int main(int argc, char** argv) {
       state.keyboardInteractivity = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE;
     } else if (option == "release-on-escape") {
       state.releaseOnEscape = true;
+    } else if (option == "commit-on-stdin") {
+      commitOnStdin = true;
     } else if (option == "log-configures") {
       state.logConfigures = true;
     } else if (option == "popup-on-click") {
@@ -722,6 +736,12 @@ int main(int argc, char** argv) {
     }
   }
   zwlr_layer_surface_v1_set_anchor(state.layerSurface, anchors);
+  if (commitOnStdin) {
+    std::println("waiting");
+    char byte = 0;
+    while (read(STDIN_FILENO, &byte, 1) == 1 && byte != '\n') {
+    }
+  }
   wl_surface_commit(state.surface);
 
   const bool control = std::getenv("LAYER_CONTROL") != nullptr;

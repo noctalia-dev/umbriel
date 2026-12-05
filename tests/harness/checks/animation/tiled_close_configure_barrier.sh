@@ -255,10 +255,11 @@ wait_for_log "$UMBRIEL_RUNTIME_DIR/close-configure-stale-third.log" '^unmapped$'
 # The survivor presents again once it has acknowledged its target configure, still at its old size.
 wait_for_log_since "$STALE_LOG" "$stale_mark" '^mapped 640x720' "stale-size survivor did not acknowledge its target"
 "$UMBRIEL" clock-advance 1200
+"$UMBRIEL" clock-advance 1200
 grim "$SHOTS/stale-final.png"
 read -r final_x final_y final_w final_h <<< "$(pattern_bounds "$SHOTS/stale-final.png")"
-if ! bounds_match 3 "$final_x" "$final_y" "$final_w" "$final_h" 0 0 640 720; then
-  echo "stale-size survivor was not drawn 1:1 at its own size: got=$final_x $final_y $final_w $final_h"
+if ! bounds_match 3 "$final_x" "$final_y" "$final_w" "$final_h" 320 0 640 720; then
+  echo "stale-size survivor was not drawn 1:1 and centered at its own size: got=$final_x $final_y $final_w $final_h"
   exit 1
 fi
 

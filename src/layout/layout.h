@@ -2,6 +2,7 @@
 
 #include "layout/tab_state.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -129,6 +130,14 @@ namespace umbriel {
     double bottomGapWeight = 0.0;
     double widthFrac = 0.5;
     double savedWidthFrac = 0.0;
+    // Where the strip rested, measured from the column's lane, before the column last came to fill the viewport.
+    struct StripRest {
+      double offset = 0.0;
+      bool centered = false;
+      // Still filling, so a repeated snap on the way in keeps the rest from before it.
+      bool filling = true;
+    };
+    std::optional<StripRest> restBeforeFill;
     std::vector<double> rememberedScrollingExtents;
     // Runs of rows shown as tabs, each one unit of the stack.
     ColumnTabs tabs;
@@ -220,6 +229,13 @@ namespace umbriel {
       }
     }
     return presets.front();
+  }
+
+  // `current` stepped by `delta` within [0.1, ceiling], or nullopt when the step does not move it. A size already
+  // outside that range never moves against the step: shrinking never grows it and growing never shrinks it.
+  inline std::optional<double> stepFraction(double current, double delta, double ceiling) {
+    const double stepped = std::clamp(current + delta, std::min(current, 0.1), std::max(current, ceiling));
+    return stepped == current ? std::nullopt : std::optional(stepped);
   }
 
   // Steps a layout extent to the next preset. `apply` sets a fraction, clamped to what the layout can realize, and

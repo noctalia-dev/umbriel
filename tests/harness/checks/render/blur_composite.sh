@@ -52,6 +52,7 @@ duration_ms = 5000
 [[window_rule]]
 match.title = "^blur-clear$"
 blur = true
+blur_ignore_alpha = 0.0
 default_floating = true
 default_floating_size_px = { width = 500, height = 300 }
 default_position = { x = 100, y = 100, anchor = "top_left" }
@@ -75,6 +76,7 @@ default_position = { x = 700, y = 100, anchor = "top_left" }
 [[window_rule]]
 match.title = "^blur-bright$"
 blur = true
+blur_ignore_alpha = 0.0
 default_floating = true
 default_floating_size_px = { width = 300, height = 200 }
 default_position = { x = 50, y = 50, anchor = "top_left" }

@@ -57,6 +57,7 @@ default_fullscreen = true
 ## Float, size, and position
 
 - `_px` sizes take precedence over fractions, and each axis is optional.
+- Fractional sizes leave room for title bars and borders inside the usable area. Explicit pixel sizes and application size limits take precedence.
 - A tiled window remembers its floating size and position until it first floats. A floating window remembers its scrolling width until it first tiles.
 - The application can still resize itself afterward.
 
@@ -101,6 +102,7 @@ The name is local to a workspace. The first matching window creates the column a
 - `default_maximize_to_edges` also drops gaps, struts, and borders.
 - The application's own maximize request follows [`client_maximize`](window-states.md#maximize-and-fullscreen) instead.
 - `default_focused = true` focuses and reveals a floating window that opens above a fullscreen one.
+- `default_focused = false` leaves focus where it was. In scrolling, a `default_fullscreen` or `default_maximize_to_edges` window then does not scroll the strip to itself or cover the focused column.
 - `default_pinned = true` opens the window floating and pinned.
 
 ## Open in a scratchpad
