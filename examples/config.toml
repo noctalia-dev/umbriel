@@ -534,3 +534,9 @@ action = "overview-open"
 # match.namespace = "^vicinae$"
 # dim_behind = 0.5
 # Window rules accept dim_behind too: https://docs.noctalia.dev/umbriel/window-rules-appearance/#dim-behind
+
+# Keep notifications visible locally but absent from screenshots and recordings.
+# https://docs.noctalia.dev/umbriel/layer-rules/#hide-a-layer-from-screenshots
+# [[layer_rule]]
+# match.namespace = "^noctalia-notification$"
+# block_capture = true
