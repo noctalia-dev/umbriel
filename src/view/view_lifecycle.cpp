@@ -154,6 +154,7 @@ namespace umbriel {
 
   void View::onCommit(wl_listener* listener, void* /*data*/) {
     View* self = wl_container_of(listener, self, m_commit);
+    self->applyPendingXdgToplevelIcon();
     self->handleCommit();
   }
 
@@ -983,7 +984,6 @@ namespace umbriel {
 
   void View::handleCommit(bool reconfigureOpeningState) {
     UMBRIEL_ZONE("View::handleCommit");
-    applyPendingXdgToplevelIcon();
     // Client transparency can change on any commit. An unmap commit reaches here after handleUnmap hid the backdrop.
     if (m_mapped) {
       m_presentation.setFullscreenOpaque(fullscreenOpaque());

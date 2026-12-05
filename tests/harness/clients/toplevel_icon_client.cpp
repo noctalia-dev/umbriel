@@ -119,11 +119,7 @@ namespace {
   void xdgSurfaceConfigure(void* data, xdg_surface* xdgSurface, uint32_t serial) {
     auto* state = static_cast<State*>(data);
     xdg_surface_ack_configure(xdgSurface, serial);
-    if (!state->configured) {
-      wl_surface_attach(state->surface, state->windowBuffer.resource, 0, 0);
-      wl_surface_commit(state->surface);
-      state->configured = true;
-    }
+    state->configured = true;
   }
   constexpr xdg_surface_listener kXdgSurfaceListener = {.configure = xdgSurfaceConfigure};
 
@@ -308,7 +304,7 @@ int main() {
   xdg_toplevel_set_app_id(state.toplevel, "toplevel-icon-test");
   xdg_toplevel_set_title(state.toplevel, "toplevel-icon-test");
 
-  // 1. Set initial icon before initial commit.
+  // 1. Set initial icon before initial commit (window stays configured but unmapped).
   xdg_toplevel_icon_v1* icon1 = xdg_toplevel_icon_manager_v1_create_icon(state.xdgIconManager);
   xdg_toplevel_icon_v1_set_name(icon1, "initial-icon");
   xdg_toplevel_icon_v1_add_buffer(icon1, icon1Buf.resource, 1);
@@ -348,13 +344,16 @@ int main() {
     return EXIT_FAILURE;
   }
 
-  // 2. Replace icon with multiple sizes/scales (48x48 @1 and 32x32 @2). Must stay pending until commit.
+  // 2. While still unmapped, stage a replacement icon (48x48 @1 and 32x32 @2) and request
+  // fullscreen without committing. Neither set_icon nor the unmapped fullscreen request may
+  // publish the pending icon before wl_surface.commit.
   xdg_toplevel_icon_v1* icon2 = xdg_toplevel_icon_manager_v1_create_icon(state.xdgIconManager);
   xdg_toplevel_icon_v1_set_name(icon2, "updated-icon");
   xdg_toplevel_icon_v1_add_buffer(icon2, icon2Buf32.resource, 2);
   xdg_toplevel_icon_v1_add_buffer(icon2, icon2Buf48.resource, 1);
   xdg_toplevel_icon_manager_v1_set_icon(state.xdgIconManager, state.toplevel, icon2);
   xdg_toplevel_icon_v1_destroy(icon2);
+  xdg_toplevel_set_fullscreen(state.toplevel, nullptr);
 
   wl_display_roundtrip(state.display);
   if (state.doneCount != 1 || state.committedName != "initial-icon" || state.committedWidth != 4) {
@@ -365,6 +364,9 @@ int main() {
     return EXIT_FAILURE;
   }
 
+  // Map the window and commit the staged replacement icon.
+  xdg_toplevel_unset_fullscreen(state.toplevel);
+  wl_surface_attach(state.surface, state.windowBuffer.resource, 0, 0);
   wl_surface_commit(state.surface);
   if (!waitUntil(state.display, [&] { return state.doneCount >= 2; })
       || state.committedName != "updated-icon"
