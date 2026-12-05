@@ -503,6 +503,9 @@ namespace umbriel {
       if (rule.optimized) {
         resolved.optimized = rule.optimized;
       }
+      if (rule.blockCapture) {
+        resolved.blockCapture = rule.blockCapture;
+      }
     }
     return resolved;
   }
