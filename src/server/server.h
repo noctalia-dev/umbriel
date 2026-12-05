@@ -500,7 +500,6 @@ namespace umbriel {
     static void onPendingVirtualKeyboardKeymap(wl_listener* listener, void* data);
     static void onPendingVirtualKeyboardDestroy(wl_listener* listener, void* data);
     static void onNewVirtualPointer(wl_listener* listener, void* data);
-    static void onVirtualPointerDestroy(wl_listener* listener, void* data);
     static void onNewIdleInhibitor(wl_listener* listener, void* data);
     static void onIdleInhibitorDestroy(wl_listener* listener, void* data);
     static void onNewShortcutsInhibitor(wl_listener* listener, void* data);
@@ -572,11 +571,6 @@ namespace umbriel {
       wlr_ext_image_copy_capture_session_v1* session = nullptr;
       // Identity only; never dereferenced, so output teardown order cannot dangle.
       wlr_output* output = nullptr;
-      wl_listener destroy{};
-    };
-    struct VirtualPointerDevice {
-      Server* server = nullptr;
-      wlr_virtual_pointer_v1* vpointer = nullptr;
       wl_listener destroy{};
     };
 
@@ -863,7 +857,6 @@ namespace umbriel {
     std::unique_ptr<TouchDevices> m_touchDevices;
     std::unique_ptr<TabletDevices> m_tabletDevices;
     std::unique_ptr<Switches> m_switches;
-    std::vector<std::unique_ptr<VirtualPointerDevice>> m_virtualPointers;
     // Output-management choices are session state. Preserve them across
     // backend object recreation, without transferring a choice between
     // different identified monitors. An output-policy config reload clears

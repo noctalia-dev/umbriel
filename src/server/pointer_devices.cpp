@@ -8,6 +8,7 @@
 #include "server/server.h"
 #include "wlr.h"
 
+#include <algorithm>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -309,6 +310,44 @@ namespace umbriel {
     for (const auto& pointer : m_devices) {
       wl_list_remove(&pointer->destroy.link);
     }
+    for (const auto& pointer : m_virtual) {
+      wl_list_remove(&pointer->destroy.link);
+    }
+  }
+
+  void PointerDevices::addVirtual(const wlr_virtual_pointer_v1_new_pointer_event& event) {
+    wlr_virtual_pointer_v1* vpointer = event.new_pointer;
+    auto device = std::make_unique<Virtual>();
+    device->owner = this;
+    device->vpointer = vpointer;
+    device->destroy.notify = onVirtualDestroy;
+    wl_resource_add_destroy_listener(vpointer->resource, &device->destroy);
+
+    // Attach to the cursor exactly like a physical pointer (see add), so a virtual pointer runs the same Cursor
+    // pipeline: hover, click-to-focus, mouse binds, and interactive move and resize.
+    m_server.cursor()->attachInputDevice(&vpointer->pointer.base);
+    if (event.suggested_output != nullptr) {
+      wlr_cursor_map_input_to_output(m_server.cursor()->wlr(), &vpointer->pointer.base, event.suggested_output);
+    }
+    m_virtual.push_back(std::move(device));
+  }
+
+  bool PointerDevices::isVirtual(const wlr_input_device* device) const {
+    return std::ranges::any_of(m_virtual, [device](const auto& pointer) {
+      return &pointer->vpointer->pointer.base == device;
+    });
+  }
+
+  void PointerDevices::onVirtualDestroy(wl_listener* listener, void* /*data*/) {
+    Virtual* device;
+    device = wl_container_of(listener, device, destroy);
+    PointerDevices* self = device->owner;
+    // wlr_cursor detaches the device itself when the pointer is destroyed.
+    self->m_server.pendingReleases().forgetSource(&device->vpointer->pointer.base);
+    wl_list_remove(&device->destroy.link);
+    std::erase_if(self->m_virtual, [device](const std::unique_ptr<Virtual>& pointer) {
+      return pointer.get() == device;
+    });
   }
 
   void PointerDevices::add(wlr_input_device* device) {

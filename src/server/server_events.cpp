@@ -589,34 +589,7 @@ namespace umbriel {
   void Server::onNewVirtualPointer(wl_listener* listener, void* data) {
     Server* self;
     self = wl_container_of(listener, self, m_newVirtualPointer);
-    auto* event = static_cast<wlr_virtual_pointer_v1_new_pointer_event*>(data);
-    auto* vpointer = event->new_pointer;
-
-    auto device = std::make_unique<VirtualPointerDevice>();
-    device->server = self;
-    device->vpointer = vpointer;
-    device->destroy.notify = onVirtualPointerDestroy;
-    wl_resource_add_destroy_listener(vpointer->resource, &device->destroy);
-
-    // Attach to the cursor exactly like a physical pointer (see addPointer), so a virtual pointer runs the same Cursor
-    // pipeline: hover, click-to-focus, mouse binds, and interactive move and resize.
-    self->m_cursor->attachInputDevice(&vpointer->pointer.base);
-    if (event->suggested_output != nullptr) {
-      wlr_cursor_map_input_to_output(self->m_cursor->wlr(), &vpointer->pointer.base, event->suggested_output);
-    }
-
-    self->m_virtualPointers.push_back(std::move(device));
-  }
-
-  void Server::onVirtualPointerDestroy(wl_listener* listener, void* /*data*/) {
-    VirtualPointerDevice* device;
-    device = wl_container_of(listener, device, destroy);
-    // wlr_cursor detaches the device itself when the pointer is destroyed.
-    device->server->m_pendingReleases.forgetSource(&device->vpointer->pointer.base);
-    wl_list_remove(&device->destroy.link);
-    std::erase_if(device->server->m_virtualPointers, [device](const std::unique_ptr<VirtualPointerDevice>& ptr) {
-      return ptr.get() == device;
-    });
+    self->m_pointers->addVirtual(*static_cast<wlr_virtual_pointer_v1_new_pointer_event*>(data));
   }
 
   void Server::onNewIdleInhibitor(wl_listener* listener, void* data) {

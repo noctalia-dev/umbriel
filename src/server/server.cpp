@@ -318,9 +318,7 @@ namespace umbriel {
   bool Server::physicalInputDevice(const wlr_input_device* device) const {
     return device != nullptr
         && (m_eisInput == nullptr || !m_eisInput->ownsDevice(device))
-        && std::ranges::none_of(m_virtualPointers, [device](const auto& pointer) {
-             return &pointer->vpointer->pointer.base == device;
-           });
+        && (m_pointers == nullptr || !m_pointers->isVirtual(device));
   }
 
   void Server::onSessionActive(wl_listener* listener, void* /*data*/) {
