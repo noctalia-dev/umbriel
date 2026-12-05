@@ -61,7 +61,7 @@ namespace umbriel {
       static const OutputRule defaults;
       const OutputRule& lhs = before != nullptr ? *before : defaults;
       const OutputRule& rhs = after != nullptr ? *after : defaults;
-      return lhs.allowTearing == rhs.allowTearing;
+      return lhs.allowTearing == rhs.allowTearing && lhs.allowTearingInCapture == rhs.allowTearingInCapture;
     }
 
     bool sameOutputScreenEffect(const OutputRule* before, const OutputRule* after) {

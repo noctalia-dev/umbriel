@@ -97,6 +97,16 @@ tearing = true
 
 Umbriel uses asynchronous presentation only for an eligible fullscreen window that requests it or matches a `tearing = true` window rule. A window rule can also veto a client request. Run `umbriel tearing` to inspect eligibility and fallback reasons.
 
+A screencopy or image-copy client that captures the whole output forces composition and therefore vetoes tearing; `umbriel tearing` reports `output capture active`. Set `tearing_in_capture = true` on that output to keep tearing enabled during capture:
+
+```toml
+[output.DP-1]
+tearing = true
+tearing_in_capture = true
+```
+
+This trades clean captured frames for lower latency: the capture may show the same torn frames the monitor displays. Capturing a single window does not lock the output and does not need this option.
+
 ## HDR
 
 `hdr` accepts:

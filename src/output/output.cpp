@@ -665,6 +665,11 @@ namespace umbriel {
     return rule != nullptr && rule->allowTearing;
   }
 
+  bool Output::configuredTearingInCapture() const {
+    const OutputRule* rule = findOutputRule(config(), identity());
+    return rule != nullptr && rule->allowTearingInCapture;
+  }
+
   bool Output::configuredCyclicWorkspaces() const {
     const OutputRule* rule = findOutputRule(config(), identity());
     return rule != nullptr && rule->cyclicWorkspaces;
@@ -2180,7 +2185,7 @@ namespace umbriel {
     } else if (animationsActive) {
       tearingFrameEligible = false;
       m_tearingFallbackReason = "output animation active";
-    } else if (captureActive) {
+    } else if (captureActive && !configuredTearingInCapture()) {
       tearingFrameEligible = false;
       m_tearingFallbackReason = "output capture active";
     } else if (m_tearingRecovery.regularCommitPending()) {

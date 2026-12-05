@@ -7,11 +7,14 @@ set -euo pipefail
 
 readonly GLOBAL_CLIENT="${UMBRIEL_GLOBAL_CLIENT:-./build-debug/tests/global-client}"
 readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
+readonly CAPTURE_CLIENT="${UMBRIEL_CAPTURE_CLIENT:-./build-debug/tests/capture-client}"
 readonly BASELINE="$(< "$UMBRIEL_CONFIG")"
 CLIENT_PID=
 CLIENT_LOG=
+CAPTURE_PID=
+CAPTURE_LOG=
 
-if [[ ! -x $GLOBAL_CLIENT || ! -x $CLIENT ]]; then
+if [[ ! -x $GLOBAL_CLIENT || ! -x $CLIENT || ! -x $CAPTURE_CLIENT ]]; then
   echo "required harness clients are not built"
   exit 1
 fi
@@ -87,6 +90,31 @@ stop_client() {
   wait_for_state '(.surfaces | length) == 0' > /dev/null
 }
 
+start_capture() {
+  CAPTURE_LOG="$UMBRIEL_RUNTIME_DIR/capture.log"
+  "$CAPTURE_CLIENT" --output HEADLESS-1 > "$CAPTURE_LOG" 2>&1 &
+  CAPTURE_PID=$!
+  for _ in $(seq 80); do
+    grep -q '^frame HEADLESS-1' "$CAPTURE_LOG" && return 0
+    if ! kill -0 "$CAPTURE_PID" 2>/dev/null; then
+      wait "$CAPTURE_PID" 2>/dev/null || true
+      echo "capture client exited before delivering a frame: $(< "$CAPTURE_LOG")"
+      return 1
+    fi
+    sleep 0.05
+  done
+  echo "capture client delivered no frame: $(< "$CAPTURE_LOG")"
+  return 1
+}
+
+stop_capture() {
+  if [[ -n $CAPTURE_PID ]]; then
+    kill -TERM "$CAPTURE_PID" 2>/dev/null || true
+    wait "$CAPTURE_PID" 2>/dev/null || true
+    CAPTURE_PID=
+  fi
+}
+
 start_client tearing-async async
 wait_for_state '
   (.surfaces | length) == 1
@@ -136,6 +164,44 @@ if ! grep -F "tearing control: yes" <<< "$tearing_human" > /dev/null \
   echo "unexpected human-readable tearing diagnostics: $tearing_human"
   exit 1
 fi
+
+# A whole-output capture holds a render lock, so it vetoes tearing until the output opts in.
+start_capture
+redraw_client
+wait_for_state '
+  .outputs[0].allowed == true
+  and .outputs[0].requested == true
+  and .outputs[0].last_commit_tearing == false
+  and .outputs[0].fallback_reason == "output capture active"
+  and .surfaces[0].fullscreen == true
+  and .surfaces[0].eligible == true
+' > /dev/null
+
+write_config '[output.HEADLESS-1]
+tearing = true
+tearing_in_capture = true'
+redraw_client
+wait_for_state '
+  .outputs[0].allowed == true
+  and .outputs[0].requested == true
+  and .outputs[0].last_commit_tearing == true
+  and .outputs[0].fallback_reason == ""
+  and .surfaces[0].fullscreen == true
+  and .surfaces[0].eligible == true
+' > /dev/null
+
+stop_capture
+redraw_client
+wait_for_state '
+  .outputs[0].requested == true
+  and .outputs[0].last_commit_tearing == true
+  and .outputs[0].fallback_reason == ""
+  and .surfaces[0].eligible == true
+' > /dev/null
+
+write_config '[output.HEADLESS-1]
+tearing = true'
+redraw_client
 
 "$UMBRIEL" msg window-toggle-fullscreen > /dev/null
 wait_for_state '.surfaces[0].fullscreen == false' > /dev/null

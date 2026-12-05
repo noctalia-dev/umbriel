@@ -47,6 +47,7 @@ Locking the session or switching away from its active VT revokes outstanding lea
 | `transform`                                | string                            | `"normal"`   | Rotation or reflection.                                                                               |
 | `vrr`                                      | string                            | `"disabled"` | Variable refresh rate policy.                                                                         |
 | `tearing`                                  | bool                              | `false`      | Allow eligible fullscreen windows to use asynchronous page flips.                                     |
+| `tearing_in_capture`                       | bool                              | `false`      | Keep tearing enabled while a client captures this output. Captured frames may tear.                   |
 | `direct_scanout`                           | bool                              | `true`       | Allow eligible fullscreen buffers to bypass composition.                                              |
 | `hdr`                                      | string                            | `"off"`      | HDR activation policy.                                                                                |
 | `sdr_white`                                | float                             | `203`        | SDR reference white in cd/m² while HDR is active, from 80 to 1000.                                    |
