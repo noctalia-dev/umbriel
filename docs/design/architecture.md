@@ -35,11 +35,3 @@ The tree does not meet this ordering yet: [`dependency-baseline.txt`](../../.git
 Run it with `just check-deps`. After removing a dependency, `just check-deps --update` drops the stale entries from the baseline.
 
 CI fails on a new entry and on a stale one, so the baseline only ever shrinks unless a pull request adds an entry on purpose and explains why.
-
-## Refactor candidates
-
-In order of value:
-
-1. `src/server/server_events.cpp`: split by protocol domain into the components that own each protocol's state.
-2. `src/output/output.cpp` frame policy that queries `Server` state (tearing eligibility, dirty relayouts): move each decision to the owner being queried.
-3. The `view`, `workspace`, and `layout` cycles: decide which side owns placement state and remove the reverse includes.

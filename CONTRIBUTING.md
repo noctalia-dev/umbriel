@@ -148,11 +148,11 @@ Keep each pull request to a single feature, fix, or refactor. Unrelated changes,
 
 ### Architecture and ownership
 
-[Architecture and ownership](docs/design/architecture.md) defines the source layers, who owns what, and the ranked refactor candidates. These rules are binding:
+[Architecture and ownership](docs/design/architecture.md) defines the source layers and who owns what. These rules are binding:
 
 - Put a behavior in the class that owns the state it changes. Input handlers, frame code, and IPC report what happened; the owner decides what it means.
 - Do not add a `Server` accessor that exposes a component so callers can apply policy to it. Add a method to the owning component, or create the owner when none exists.
-- Do not copy a nearby pattern without checking it against the design note. Extending a listed refactor candidate in its current shape needs a reason in the pull request.
+- Do not copy a nearby pattern without checking it against the design note.
 - `just check-deps` fails on a new dependency between `src/` directories or a new file outside `src/server/` that includes `server/server.h`. Remove dependencies freely and run `just check-deps --update`. Adding one requires updating `.github/workflows/scripts/dependency-baseline.txt` in the same pull request and explaining in its description why the dependency belongs there.
 
 ### Configuration changes are clean cutovers
