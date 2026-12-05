@@ -919,6 +919,47 @@ namespace umbriel {
     return true;
   }
 
+  void Workspace::presentTileChange(View& view, ArrangeTiming timing, bool animate) {
+    snapVisible(&view);
+    if (timing == ArrangeTiming::Now) {
+      arrange(animate);
+    } else {
+      markArrange(animate);
+    }
+  }
+
+  void Workspace::setColumnFullWidth(View& view, bool fullWidth, bool animate) {
+    const int column = m_layout->columnOf(&view);
+    if (column >= 0 && m_layout->isFullWidth(column) != fullWidth) {
+      m_layout->toggleFullWidth(column);
+    }
+    view.setMaximizedState(fullWidth);
+    reevaluateFocusedColumn();
+    markArrange(animate);
+  }
+
+  std::optional<double> Workspace::columnWidthFraction(const View& view) const {
+    const ScrollingLayout* scrolling = scrollingLayout();
+    const int column = scrolling != nullptr ? scrolling->columnOf(&view) : -1;
+    return column >= 0 ? std::optional{scrolling->widthFraction(column)} : std::nullopt;
+  }
+
+  double Workspace::defaultColumnWidthFraction() const { return scrollingLayout()->widthFraction(-1); }
+
+  void Workspace::setColumnExtent(View& view, std::optional<int> extentPx, std::optional<double> extent) {
+    ScrollingLayout* scrolling = scrollingLayout();
+    const int column = scrolling != nullptr ? scrolling->columnOf(&view) : -1;
+    if (column < 0) {
+      return;
+    }
+    if (extentPx) {
+      scrolling->setWidthFromPixels(column, scrollViewportExtent(), *extentPx);
+    } else if (extent) {
+      scrolling->setWidthFraction(column, *extent);
+    }
+    markArrange();
+  }
+
   void Workspace::layoutDetach(View* view, bool animate) {
     detachFromLayout(view);
     // Removing the column can leave the offset past the end of the strip; clamp it now. Not done in arrange(), since a

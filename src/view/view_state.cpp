@@ -108,13 +108,7 @@ namespace umbriel {
       if (m_maximizedToEdges) {
         setMaximizedToEdges(false);
       }
-      const int column = m_workspace->layout().columnOf(this);
-      if (column >= 0 && m_workspace->layout().isFullWidth(column) != maximized) {
-        m_workspace->layout().toggleFullWidth(column);
-      }
-      setMaximizedState(maximized);
-      m_workspace->reevaluateFocusedColumn();
-      m_workspace->markArrange(animate);
+      m_workspace->setColumnFullWidth(*this, maximized, animate);
       updateForeignState();
       return;
     }
@@ -371,8 +365,7 @@ namespace umbriel {
       // The state changes below re-present the window at its new tile size. Arrange first, so the motion starts from
       // the box on screen and owns the presentation from here on. Unanimated callers (entering fullscreen, floating, a
       // drag) arrange the result themselves and must not snap to the intermediate tile first.
-      m_workspace->snapVisible(this);
-      m_workspace->arrange(true);
+      m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::Now, true);
     }
     bool columnFullWidth = false;
     if (!maximized && m_tiled && m_workspace != nullptr && !scheduledFullscreen()) {
@@ -386,14 +379,11 @@ namespace umbriel {
     }
     showDecorations(!maximized && !scheduledFullscreen());
     if (m_workspace != nullptr) {
-      m_workspace->snapVisible(this);
-      if (leavingFullscreen) {
-        // setFullscreen deferred its layout so this final maximize state and edge size replace the pending fullscreen
-        // configure together.
-        m_workspace->arrange(animate);
-      } else {
-        m_workspace->markArrange(animate);
-      }
+      // Leaving fullscreen deferred its layout so this final maximize state and edge size replace the pending
+      // fullscreen configure together.
+      m_workspace->presentTileChange(
+          *this, leavingFullscreen ? Workspace::ArrangeTiming::Now : Workspace::ArrangeTiming::NextFrame, animate
+      );
     }
     updateForeignState();
     refreshStateRuleEffects();
@@ -957,8 +947,7 @@ namespace umbriel {
     // setFullscreen(true) is not re-run on this path, so its scroll snap does not happen; without it the strip can rest
     // showing the neighbor column beside a viewport-wide fullscreen column.
     if (wantFullscreen && m_workspace != nullptr && placement == TilePlacement::Layout) {
-      m_workspace->snapVisible(this);
-      m_workspace->markArrange(false);
+      m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::NextFrame, false);
     }
     // Restore a saved extent only when this view owns the column it created. Joining a named column preserves that
     // column's established extent.
@@ -1052,11 +1041,10 @@ namespace umbriel {
       raiseToTop();
       // Snap scroll to the now viewport-wide column and reflow neighbors.
       if (m_workspace != nullptr) {
-        m_workspace->snapVisible(this);
         // Arrange now, not at the next frame: the fullscreen configure must carry the output size, and the resize
         // animation must own the presentation before a fast client commits, or that commit shows its old buffer
         // centered on the backdrop. arrange() sends the full-output size even when this workspace is hidden.
-        m_workspace->arrange(true);
+        m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::Now, true);
       }
       if (!m_tiled || m_workspace == nullptr) {
         // Floating fullscreen is not part of the layout; size it directly.
@@ -1096,8 +1084,7 @@ namespace umbriel {
           // wlroots has already scheduled the fullscreen-state configure. Arrange synchronously so its size is
           // replaced with the restored tile before that configure is sent, keeping state and geometry in one client
           // transition.
-          m_workspace->snapVisible(this);
-          m_workspace->arrange(true);
+          m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::Now, true);
         } else {
           // A compound transition, such as floating or maximize-to-edges, sets its final geometry after this returns.
           m_workspace->markArrange(true);
