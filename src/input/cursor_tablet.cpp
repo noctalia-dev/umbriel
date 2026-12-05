@@ -6,6 +6,7 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "server/server.h"
+#include "server/tablet_devices.h"
 #include "view/view.h"
 #include "wlr.h"
 
@@ -104,7 +105,7 @@ namespace umbriel {
 
   void
   Cursor::processTabletMotion(uint32_t timeMsec, double oldX, double oldY, TabletToolState* state, wlr_tablet* tablet) {
-    wlr_tablet_v2_tablet* v2tablet = m_server->tabletV2FromWlr(tablet);
+    wlr_tablet_v2_tablet* v2tablet = m_server->tabletDevices().v2From(tablet);
     wlr_seat* seat = m_server->seat()->wlr();
     // Emulation wholesale: no tablet-v2 handle for this device, or a compositor state (overview, grab, lock, drag) that
     // must see a plain pointer. A stroke already being emulated stays emulated for its whole tip-down so a mid-stroke
@@ -173,7 +174,7 @@ namespace umbriel {
     TabletToolState* state = toolState(event->tool);
     const double oldX = m_cursor->x;
     const double oldY = m_cursor->y;
-    m_server->remapTablets();
+    m_server->tabletDevices().remap();
     if (event->tool->type == WLR_TABLET_TOOL_TYPE_MOUSE || event->tool->type == WLR_TABLET_TOOL_TYPE_LENS) {
       wlr_cursor_move(m_cursor, &event->tablet->base, event->dx, event->dy);
     } else {
@@ -224,7 +225,7 @@ namespace umbriel {
       state->y = event->y;
       const double oldX = m_cursor->x;
       const double oldY = m_cursor->y;
-      m_server->remapTablets();
+      m_server->tabletDevices().remap();
       wlr_cursor_warp_absolute(m_cursor, &event->tablet->base, event->x, event->y);
       processTabletMotion(event->time_msec, oldX, oldY, state, event->tablet);
       return;

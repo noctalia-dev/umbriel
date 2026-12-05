@@ -13,6 +13,7 @@
 #include "server/server.h"
 #include "server/server_internal.h"
 #include "server/switches.h"
+#include "server/tablet_devices.h"
 #include "server/touch_devices.h"
 #include "view/popup.h"
 #include "view/view.h"
@@ -430,10 +431,10 @@ namespace umbriel {
       self->m_touchDevices->add(device);
       break;
     case WLR_INPUT_DEVICE_TABLET:
-      self->addTablet(device);
+      self->m_tabletDevices->addTablet(device);
       break;
     case WLR_INPUT_DEVICE_TABLET_PAD:
-      self->addTabletPad(device);
+      self->m_tabletDevices->addPad(device);
       break;
     case WLR_INPUT_DEVICE_SWITCH:
       self->m_switches->add(device);

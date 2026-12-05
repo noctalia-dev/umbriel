@@ -10,6 +10,7 @@
 #include "server/background_effect.h"
 #include "server/ipc.h"
 #include "server/server.h"
+#include "server/tablet_devices.h"
 #include "server/touch_devices.h"
 #include "view/popup.h"
 #include "view/view.h"
@@ -74,13 +75,8 @@ namespace umbriel {
       for (const auto& pointer : m_pointers) {
         applyPointerConfig(pointer->device);
       }
-      for (const auto& tablet : m_tabletDevices) {
-        applyTabletConfig(*tablet);
-      }
+      m_tabletDevices->applyConfig();
       m_touchDevices->applyConfig();
-      for (const auto& pad : m_tabletPads) {
-        applyTabletPadConfig(*pad);
-      }
       m_seat->applyConfig();
       m_cursor->applyConfig();
       for (const auto& output : m_outputs) {

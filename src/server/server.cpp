@@ -39,6 +39,7 @@
 #include "server/syncobj_acquire_barrier.h"
 #include "server/syncobj_superseded_release.h"
 #include "server/syncobj_unmap_release.h"
+#include "server/tablet_devices.h"
 #include "server/touch_devices.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -654,8 +655,7 @@ namespace umbriel {
     m_outputLayoutChange.notify = onOutputLayoutChange;
     wl_signal_add(&m_outputLayout->events.change, &m_outputLayoutChange);
     m_seat = std::make_unique<Seat>(*this);
-    m_padKeyboardFocusChange.notify = onPadKeyboardFocusChange;
-    wl_signal_add(&m_seat->wlr()->keyboard_state.events.focus_change, &m_padKeyboardFocusChange);
+    m_tabletDevices = std::make_unique<TabletDevices>(*this);
     m_layerKeyboardFocusChange.notify = onLayerKeyboardFocusChange;
     wl_signal_add(&m_seat->wlr()->keyboard_state.events.focus_change, &m_layerKeyboardFocusChange);
     m_inputMethodRelay = std::make_unique<InputMethodRelay>(*this);
@@ -807,7 +807,6 @@ namespace umbriel {
     wl_list_remove(&m_outputLayoutChange.link);
     wl_list_remove(&m_rendererLost.link);
     wl_list_remove(&m_toplevelCaptureRequest.link);
-    wl_list_remove(&m_padKeyboardFocusChange.link);
     wl_list_remove(&m_layerKeyboardFocusChange.link);
     // Scratchpad workspaces reference their output's group and their windows; park them while both still exist.
     if (m_scratchpadManager != nullptr) {
@@ -836,17 +835,7 @@ namespace umbriel {
     }
     m_pointers.clear();
     m_touchDevices.reset();
-    for (const auto& pad : m_tabletPads) {
-      wl_list_remove(&pad->destroy.link);
-      wl_list_remove(&pad->button.link);
-      wl_list_remove(&pad->ring.link);
-      wl_list_remove(&pad->strip.link);
-    }
-    m_tabletPads.clear();
-    for (const auto& tablet : m_tabletDevices) {
-      wl_list_remove(&tablet->destroy.link);
-    }
-    m_tabletDevices.clear();
+    m_tabletDevices.reset();
     m_switches.reset();
     m_outputs.clear();
     m_inputMethodRelay.reset();

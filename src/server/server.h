@@ -152,6 +152,7 @@ namespace umbriel {
   class ScratchpadManager;
   class Overlays;
   class Switches;
+  class TabletDevices;
   class TouchDevices;
   class Ipc;
   class CaptureScaleProtocol;
@@ -205,6 +206,7 @@ namespace umbriel {
     Overview* overview() const { return m_overview.get(); }
     Overlays& overlays() const { return *m_overlays; }
     Permissions& permissions() const { return *m_permissions; }
+    TabletDevices& tabletDevices() const { return *m_tabletDevices; }
     TouchDevices& touchDevices() const { return *m_touchDevices; }
     // Creates the border light root once the scene exists, or destroys it and unregisters it from the scene.
     void setEffectLightLayer(bool present);
@@ -422,6 +424,9 @@ namespace umbriel {
     wlr_output* preferredOutput() const;
     Output* outputFromWlr(wlr_output* output) const;
     Output* outputFromName(const std::string& name) const;
+    // The output holding keyboard focus, or nullptr when focus is not on any
+    // output (no surface, or an unmapped workspace).
+    Output* focusedOutput() const;
     // Named workspaces on enabled outputs, with native local names taking precedence over displaced ones. A qualifier
     // for an unavailable output identifies a displaced workspace's original output; positions remain output-local.
     [[nodiscard]] std::expected<Workspace*, std::string> resolveNamedWorkspace(
@@ -436,11 +441,6 @@ namespace umbriel {
     // Change logical desktop membership through the same atomic transaction as
     // wlr-output-management. Unlike DPMS, this displaces and restores views.
     bool setOutputEnabled(Output& output, bool enabled);
-    // Recompute the mapping for every tablet: focused window, focused output, named output, or full layout. Called at
-    // the start of every tablet event so dynamic targets reflect current focus without signal hooks.
-    void remapTablets();
-    // The tablet-v2 handle for a wlroots tablet, or nullptr when unknown.
-    wlr_tablet_v2_tablet* tabletV2FromWlr(const wlr_tablet* tablet) const;
 
     // Create and destroy headless outputs at runtime, which is how a test drives a monitor being unplugged and coming
     // back. `mode` sizes the new output and paces its frames; without one it starts at 1280x720. Returns the new
@@ -551,12 +551,6 @@ namespace umbriel {
     static void onWorkspaceCommit(wl_listener* listener, void* data);
     static void onSetGamma(wl_listener* listener, void* data);
     static void onPointerDestroy(wl_listener* listener, void* data);
-    static void onTabletDestroy(wl_listener* listener, void* data);
-    static void onTabletPadDestroy(wl_listener* listener, void* data);
-    static void onTabletPadButton(wl_listener* listener, void* data);
-    static void onTabletPadRing(wl_listener* listener, void* data);
-    static void onTabletPadStrip(wl_listener* listener, void* data);
-    static void onPadKeyboardFocusChange(wl_listener* listener, void* data);
     static void onOutputManagerApply(wl_listener* listener, void* data);
     static void onOutputManagerTest(wl_listener* listener, void* data);
     static void onOutputLayoutChange(wl_listener* listener, void* data);
@@ -593,34 +587,7 @@ namespace umbriel {
     // Restore a remembered named layout through a compatible physical keyboard.
     bool setKeyboardLayout(std::string_view layout);
     void addPointer(wlr_input_device* device);
-    struct TabletDevice {
-      Server* server = nullptr;
-      wlr_input_device* device = nullptr;
-      wlr_tablet_v2_tablet* v2 = nullptr;
-      wl_listener destroy{};
-    };
-    struct TabletPadDevice {
-      Server* server = nullptr;
-      wlr_input_device* device = nullptr;
-      wlr_tablet_v2_tablet_pad* v2 = nullptr;
-      // The tablet this pad is paired with for enter/leave delivery; may be null.
-      TabletDevice* tablet = nullptr;
-      // Surface currently sent pad enter; the paired tablet's focused surface.
-      wlr_surface* enteredSurface = nullptr;
-      wl_listener destroy{};
-      wl_listener button{};
-      wl_listener ring{};
-      wl_listener strip{};
-    };
-    void addTablet(wlr_input_device* device);
-    void addTabletPad(wlr_input_device* device);
     void applyPointerConfig(wlr_input_device* device);
-    void applyTabletConfig(TabletDevice& tablet);
-    void applyTabletPadConfig(TabletPadDevice& pad);
-    void pairTabletPads();
-    // The output holding keyboard focus, or nullptr when focus is not on any
-    // output (no surface, or an unmapped workspace).
-    Output* focusedOutput() const;
     void beginSessionLock(wlr_session_lock_v1* lock);
     void recreateRenderer();
     void applyConfig(const ConfigEffects& effects);
@@ -962,7 +929,6 @@ namespace umbriel {
     wl_listener m_outputLayoutChange{};
     wl_listener m_toplevelCaptureRequest{};
     wl_listener m_rendererLost{};
-    wl_listener m_padKeyboardFocusChange{};
     // The IPC layer listing reports which layer surface holds the keyboard.
     wl_listener m_layerKeyboardFocusChange{};
 
@@ -982,8 +948,7 @@ namespace umbriel {
     PendingReleases m_pendingReleases;
     std::vector<std::unique_ptr<PointerDevice>> m_pointers;
     std::unique_ptr<TouchDevices> m_touchDevices;
-    std::vector<std::unique_ptr<TabletDevice>> m_tabletDevices;
-    std::vector<std::unique_ptr<TabletPadDevice>> m_tabletPads;
+    std::unique_ptr<TabletDevices> m_tabletDevices;
     std::unique_ptr<Switches> m_switches;
     std::vector<std::unique_ptr<VirtualPointerDevice>> m_virtualPointers;
     // Output-management choices are session state. Preserve them across
