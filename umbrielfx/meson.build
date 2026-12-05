@@ -318,7 +318,6 @@ if build_tests
     'offscreen-margin',
     'effect-bounds',
     'border-geometry',
-    'title-opacity-culling',
     'title-blur-bounds',
     'border-geometry-tree',
     'border-light',

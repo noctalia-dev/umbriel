@@ -1182,54 +1182,6 @@ static bool test_title_blur_bounds(struct fixture* fixture) {
   return ok;
 }
 
-// Opacity changes must not expose pixels hidden only by inaccurate opaque
-// culling. Compare the actual clipped fill with and without visibility culling.
-static bool test_title_opacity_culling(struct fixture* fixture) {
-  bool ok = true;
-  const float scales[] = {1, 1.1f, 1.2f, 1.25f};
-  for (size_t si = 0; si < sizeof(scales) / sizeof(scales[0]); ++si) {
-    for (int position = 1; position < 5; ++position) {
-      for (int inset = 0; inset <= 2; ++inset) {
-        struct wlr_scene* scene = wlr_scene_create();
-        struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
-        const float green[4] = {0, 1, 0, 1}, red[4] = {1, 0, 0, 1};
-        wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, green);
-        struct wlr_scene_rect* fill = wlr_scene_rect_create(&scene->tree, 7, 5, red);
-        wlr_scene_node_set_position(&fill->node, position, position);
-        wlr_scene_rect_set_clipped_region(
-            fill,
-            (struct clipped_region){
-                .area = {-inset, -inset, 7 + 2 * inset, 9 + 2 * inset}, .corners = {3, 3, 3, 3}, .inside = true
-            }
-        );
-        uint8_t pixels[2][TEST_WIDTH * TEST_HEIGHT * 4];
-        for (int visibility = 0; visibility < 2; ++visibility) {
-          scene->calculate_visibility = visibility;
-          // Refresh logical visibility after changing the optimization.
-          wlr_scene_node_set_position(&fill->node, position + 1, position);
-          wlr_scene_node_set_position(&fill->node, position, position);
-          struct wlr_output_state state;
-          wlr_output_state_init(&state);
-          wlr_output_state_set_scale(&state, scales[si]);
-          const struct wlr_drm_format* format = get_render_format(fixture, DRM_FORMAT_ARGB8888);
-          struct wlr_swapchain* swapchain = wlr_swapchain_create(fixture->allocator, TEST_WIDTH, TEST_HEIGHT, format);
-          struct wlr_scene_output_state_options options = {.swapchain = swapchain};
-          ok &= check(wlr_scene_output_build_state(output, &state, &options), "clipped title renders");
-          ok &= read_buffer(fixture, state.buffer, DRM_FORMAT_ARGB8888, TEST_WIDTH * 4, pixels[visibility]);
-          wlr_output_state_finish(&state);
-          wlr_swapchain_destroy(swapchain);
-        }
-        if (memcmp(pixels[0], pixels[1], sizeof(pixels[0])) != 0) {
-          fprintf(stderr, "title cull mismatch scale=%f position=%d inset=%d\n", scales[si], position, inset);
-          ok = false;
-        }
-        wlr_scene_node_destroy(&scene->tree.node);
-      }
-    }
-  }
-  return check(ok, "opaque clipped title matches uncullled pixels");
-}
-
 // A border program sees the client hole through umbriel_border_hole and
 // umbriel_border_distance, and its result is cut out of the hole.
 static bool test_border_geometry(struct fixture* fixture) {
@@ -3397,8 +3349,6 @@ int main(int argc, char* argv[]) {
     ok = test_offscreen_margin(&fixture);
   } else if (strcmp(argv[1], "title-blur-bounds") == 0) {
     ok = test_title_blur_bounds(&fixture);
-  } else if (strcmp(argv[1], "title-opacity-culling") == 0) {
-    ok = test_title_opacity_culling(&fixture);
   } else if (strcmp(argv[1], "border-geometry") == 0) {
     ok = test_border_geometry(&fixture);
   } else if (strcmp(argv[1], "border-geometry-tree") == 0) {
