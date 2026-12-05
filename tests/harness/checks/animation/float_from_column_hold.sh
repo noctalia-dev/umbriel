@@ -60,13 +60,16 @@ await_lines "$log" 'resized 1280x360' 1 0.025
 "$UMBRIEL" settle
 expect_red "top tile in the shared column" "$UMBRIEL_RUNTIME_DIR/shared.png" "0 0 1280 360"
 
+# Animation time only moves by clock-advance, so the compositor's fixed redraw wait cannot release the hold before the
+# screenshot; clients still configure and commit in real time.
+"$UMBRIEL" clock-freeze
 "$UMBRIEL" msg window-toggle-floating "$(window_by_title bottom | jq -r .id)" > /dev/null
 await_lines "$log" 'resize-pending 1280x720' 1 0.025
 expect_red "top tile before its client redrew" "$UMBRIEL_RUNTIME_DIR/held.png" "0 0 1280 360"
 
 echo r >&"$control_fd"
 await_lines "$log" 'resized 1280x720' 1 0.025
-"$UMBRIEL" settle
+"$UMBRIEL" clock-advance 1 > /dev/null
 expect_red "top tile after its client redrew" "$UMBRIEL_RUNTIME_DIR/grown.png" "0 0 1280 720"
 
 echo "the remaining tile held its box until its client redrew"
