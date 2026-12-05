@@ -74,7 +74,6 @@ EOF
 
 # A top-layer panel proves an unfocused fullscreen column stays below shell layers instead of covering them.
 "$UMBRIEL_LAYER_CLIENT" HEADLESS-1 40 >"$PANEL_LOG" 2>&1 &
-PANEL_PID=$!
 await_lines "$PANEL_LOG" ready 1 0.025
 "$UMBRIEL" settle
 
@@ -118,8 +117,5 @@ grim -o HEADLESS-1 "$SHOT"
 assert_pixel 300 360 '0 0 255' "an unfocused fullscreen opener covered the focused window"
 assert_pixel 700 360 '0 255 0' "an unfocused fullscreen opener is not beside the focused column"
 assert_pixel 1200 20 '32 32 32' "an unfocused fullscreen opener covered the top layer"
-
-kill "$PANEL_PID" 2>/dev/null || true
-wait "$PANEL_PID" 2>/dev/null || true
 
 echo "unfocused fullscreen and edge-maximized openers kept the focused scrolling column revealed and stayed below top layers"
