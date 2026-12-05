@@ -653,10 +653,9 @@ namespace umbriel {
       return;
     }
     const int column = dwindle->columnOf(dwindle->maximizedView());
-    if (const auto it = std::ranges::find(m_views, dwindle->maximizedView()); it != m_views.end()) {
-      if (!(*it)->maximizedToEdges()) {
-        (*it)->setMaximizedState(false);
-      }
+    if (const auto it = std::ranges::find(m_views, dwindle->maximizedView());
+        it != m_views.end() && !(*it)->maximizedToEdges()) {
+      (*it)->setMaximizedState(false);
     }
     dwindle->clearFullWidthState(column);
     m_dwindleMaximized = nullptr;
