@@ -305,7 +305,7 @@ namespace umbriel {
     const int contentH = std::max(1, static_cast<int>(std::lround(world.height * z)));
     CardPose pose;
     pose.zoom = z;
-    pose.opacity = &card == m_dragCard ? card.view->dragOpacity() : 1.0F;
+    pose.opacity = &card == m_dragCard ? static_cast<float>(config().appearance.dragOpacity) : 1.0F;
     pose.shadowAlpha = desktopChromeAlpha();
     if (&card == m_dragCard) {
       // The drag owns the card origin; only the scale still tracks progress.

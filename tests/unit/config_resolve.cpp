@@ -915,7 +915,6 @@ UMBRIEL_TEST(windowRulesMergeAndClampAppearanceOverrides) {
   Config config;
   WindowRule first;
   first.appIdPatterns.add("^foot$");
-  first.dragOpacity = 0.4;
   first.titleBarHeight = 20;
   first.titleBarButtonSize = 50;         // exceeds height 20 -> clamped to 20
   first.titleBarButtonGlyphSize = 0;     // clamped to 1
@@ -923,8 +922,6 @@ UMBRIEL_TEST(windowRulesMergeAndClampAppearanceOverrides) {
   config.windowRules.push_back(std::move(first));
 
   const auto resolved = umbriel::resolveWindowRules(config, "foot", "shell", std::nullopt, ContentType::None, {}, 0);
-  CHECK(resolved.dragOpacity && *resolved.dragOpacity == 0.4);
-
   const auto style = umbriel::resolveTitleBarStyle(config.appearance.titleBar, resolved);
   CHECK_EQ(style.height, 20);
   CHECK_EQ(style.buttonSize, 20);

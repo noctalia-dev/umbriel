@@ -305,7 +305,6 @@ namespace umbriel {
           integer("title_bar_button_glyph_size", -1, 128, &W::titleBarButtonGlyphSize),
           real("title_bar_button_glyph_stroke", -1.0, 16.0, &W::titleBarButtonGlyphStroke),
           boolean("title_bar_button_background", &W::titleBarButtonBackground),
-          real("drag_opacity", 0.0, 1.0, &W::dragOpacity),
           integer("border_width", 0, 100, &W::borderWidth),
           integer("outer_border_width", 0, 100, &W::outerBorderWidth),
           integer("corner_radius", 0, 100, &W::cornerRadius),

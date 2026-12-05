@@ -43,10 +43,6 @@ namespace umbriel {
     return m_titleBarStyle.height;
   }
 
-  float View::dragOpacity() const {
-    return static_cast<float>(m_ruleDragOpacity.value_or(config().appearance.dragOpacity));
-  }
-
   bool View::wantsTitleBar(TitleBarMode mode) const {
     if (mode == TitleBarMode::Off) {
       return false;

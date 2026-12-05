@@ -476,9 +476,6 @@ namespace umbriel {
       if (rule.titleBarButtonBackground) {
         resolved.titleBarButtonBackground = rule.titleBarButtonBackground;
       }
-      if (rule.dragOpacity) {
-        resolved.dragOpacity = rule.dragOpacity;
-      }
       if (rule.borderColorFocused) {
         resolved.borderColorFocused = rule.borderColorFocused;
       }

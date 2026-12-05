@@ -406,7 +406,7 @@ namespace umbriel {
       clearFloatingSizeRequest();
     }
     cancelPositionAnimation();
-    m_dragOpacity = dragOpacity();
+    m_dragOpacity = config().appearance.dragOpacity;
     // The insert hint sits below the dragged window, out of reach of the cached background blur.
     m_decoration.setBlurLive(true);
     if (m_ssdFrame != nullptr) {

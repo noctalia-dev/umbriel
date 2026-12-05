@@ -722,14 +722,6 @@ namespace umbriel {
         refreshTitleBar();
       }
     }
-    m_ruleDragOpacity = rule.dragOpacity;
-    if (m_server->cursor() != nullptr && m_server->cursor()->isDraggingView(this)) {
-      const float targetDragOpacity = dragOpacity();
-      if (m_dragOpacity != targetDragOpacity) {
-        m_dragOpacity = targetDragOpacity;
-        setFadeAlpha(m_fadeAlpha);
-      }
-    }
     const Config::Colors::TitleBar titleBarColors = resolveTitleBarColors(config().colors.titleBar, rule);
     if (m_titleBarColors != titleBarColors) {
       m_titleBarColors = titleBarColors;
