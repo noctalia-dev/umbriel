@@ -322,11 +322,18 @@ namespace umbriel {
       failGlobalShortcuts();
       return;
     }
+    // Re-rendering can lose the dialog when no output fits it; a dialog the user cannot see cannot approve.
     if (confirmation()->refreshShortcutApproval()) {
+      if (!confirmation()->visible()) {
+        failGlobalShortcuts();
+      }
       return;
     }
     if (!confirmation()->shortcutPageFinal()) {
       confirmation()->advanceShortcutPage();
+      if (!confirmation()->visible()) {
+        failGlobalShortcuts();
+      }
       return;
     }
     const auto id = std::exchange(m_pendingGlobalShortcutsId, 0);

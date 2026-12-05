@@ -4,6 +4,7 @@
 #include "scene/cheatsheet.h"
 #include "scene/config_banner.h"
 #include "scene/quit_confirm.h"
+#include "server/permissions.h"
 #include "server/server.h"
 #include "wlr.h"
 
@@ -40,8 +41,10 @@ namespace umbriel {
   }
 
   void Overlays::relayoutConfirmation() {
-    if (m_confirmation != nullptr) {
-      m_confirmation->relayout();
+    if (m_confirmation != nullptr
+        && m_confirmation->relayout()
+        && m_confirmation->kind() == QuitConfirm::Kind::GlobalShortcuts) {
+      m_server.permissions().failGlobalShortcuts();
     }
   }
 
