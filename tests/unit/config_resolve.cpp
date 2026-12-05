@@ -1644,4 +1644,20 @@ UMBRIEL_TEST(scratchpadLayoutDefaultsToStackingAndTakesItsOwnOverrides) {
   CHECK_EQ(resolved.totalGap, 3 + 2 * config.appearance.totalBorderWidth());
 }
 
+UMBRIEL_TEST(windowRuleMatchingCapsOverlongClientTitles) {
+  Config config;
+  WindowRule prefixRule;
+  prefixRule.titlePatterns.add("needle");
+  prefixRule.defaultFloating = true;
+  config.windowRules.push_back(std::move(prefixRule));
+
+  const std::string earlyTitle = "needle" + std::string(4096, 'a');
+  const auto early = umbriel::resolveWindowRules(config, "app", earlyTitle, std::nullopt, ContentType::None, {}, 0);
+  CHECK(early.defaultFloating.value_or(false));
+
+  const std::string lateTitle = std::string(2048, 'a') + "needle";
+  const auto late = umbriel::resolveWindowRules(config, "app", lateTitle, std::nullopt, ContentType::None, {}, 0);
+  CHECK(!late.defaultFloating.has_value());
+}
+
 int main() { return RUN_TESTS(); }
