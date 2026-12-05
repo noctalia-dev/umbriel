@@ -165,21 +165,8 @@ if ! grep -F "tearing control: yes" <<< "$tearing_human" > /dev/null \
   exit 1
 fi
 
-# A whole-output capture holds a render lock, so it vetoes tearing until the output opts in.
+# A whole-output capture forces composition, but it must not veto tearing.
 start_capture
-redraw_client
-wait_for_state '
-  .outputs[0].allowed == true
-  and .outputs[0].requested == true
-  and .outputs[0].last_commit_tearing == false
-  and .outputs[0].fallback_reason == "output capture active"
-  and .surfaces[0].fullscreen == true
-  and .surfaces[0].eligible == true
-' > /dev/null
-
-write_config '[output.HEADLESS-1]
-tearing = true
-tearing_in_capture = true'
 redraw_client
 wait_for_state '
   .outputs[0].allowed == true
@@ -198,10 +185,6 @@ wait_for_state '
   and .outputs[0].fallback_reason == ""
   and .surfaces[0].eligible == true
 ' > /dev/null
-
-write_config '[output.HEADLESS-1]
-tearing = true'
-redraw_client
 
 "$UMBRIEL" msg window-toggle-fullscreen > /dev/null
 wait_for_state '.surfaces[0].fullscreen == false' > /dev/null
@@ -293,4 +276,4 @@ wait_for_state '
 ' > /dev/null
 
 stop_client
-echo "tearing requires output opt-in and fullscreen, honors hints on any surface, and applies window overrides"
+echo "tearing requires output opt-in and fullscreen, survives output capture, honors hints on any surface, and applies window overrides"

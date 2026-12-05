@@ -665,11 +665,6 @@ namespace umbriel {
     return rule != nullptr && rule->allowTearing;
   }
 
-  bool Output::configuredTearingInCapture() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
-    return rule != nullptr && rule->allowTearingInCapture;
-  }
-
   bool Output::configuredCyclicWorkspaces() const {
     const OutputRule* rule = findOutputRule(config(), identity());
     return rule != nullptr && rule->cyclicWorkspaces;
@@ -2158,7 +2153,6 @@ namespace umbriel {
     }
 
     const int externalLocks = externalRenderLocks();
-    const bool captureActive = externalLocks > 0;
     View* tearingView = tearingCandidate();
     const bool tearingPolicyRequested = tearingEligible(tearingView);
 
@@ -2185,9 +2179,6 @@ namespace umbriel {
     } else if (animationsActive) {
       tearingFrameEligible = false;
       m_tearingFallbackReason = "output animation active";
-    } else if (captureActive && !configuredTearingInCapture()) {
-      tearingFrameEligible = false;
-      m_tearingFallbackReason = "output capture active";
     } else if (m_tearingRecovery.regularCommitPending()) {
       tearingFrameEligible = false;
       m_tearingFallbackReason = "recovering from failed async commit";

@@ -1795,32 +1795,6 @@ UMBRIEL_TEST(outputTearingPermissionLoadsAndDefaultsDisabled) {
   CHECK(containsDiagnostic(store, "ignoring output.DP-1.tearing (expected boolean)"));
 }
 
-UMBRIEL_TEST(outputTearingInCaptureLoadsAndDefaultsDisabled) {
-  const TempConfig file;
-  ConfigStore& store = umbriel::configStore();
-  store.setRootPath(file.path(), true);
-
-  file.write("[output.DP-1]\ntearing = true\ntearing_in_capture = true\n");
-  CHECK(store.reload().success);
-  CHECK_EQ(store.config().outputs.size(), size_t{1});
-  CHECK(store.config().outputs[0].allowTearing);
-  CHECK(store.config().outputs[0].allowTearingInCapture);
-
-  file.write("[output.DP-1]\ntearing = true\ntearing_in_capture = false\n");
-  CHECK(store.reload().success);
-  CHECK(store.config().outputs[0].allowTearing);
-  CHECK(!store.config().outputs[0].allowTearingInCapture);
-
-  file.write("[output.DP-1]\ntearing = true\n");
-  CHECK(store.reload().success);
-  CHECK(!store.config().outputs[0].allowTearingInCapture);
-
-  file.write("[output.DP-1]\ntearing = true\ntearing_in_capture = \"yes\"\n");
-  CHECK(store.reload().success);
-  CHECK(!store.config().outputs[0].allowTearingInCapture);
-  CHECK(containsDiagnostic(store, "ignoring output.DP-1.tearing_in_capture (expected boolean)"));
-}
-
 UMBRIEL_TEST(outputDirectScanoutPolicyLoadsAndDefaultsEnabled) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();

@@ -161,7 +161,6 @@ namespace umbriel {
           boolean("enabled", &O::enabled),
           boolean("focus_at_startup", &O::focusAtStartup),
           boolean("tearing", &O::allowTearing),
-          boolean("tearing_in_capture", &O::allowTearingInCapture),
           boolean("direct_scanout", &O::directScanout),
           optionalEffectField("screen_effect", &O::screenEffect),
           optionalEffectField("screen_cast_effect", &O::screenCastEffect),

@@ -863,13 +863,6 @@ UMBRIEL_TEST(tearingPolicyDoesNotReapplyOutputStateOrInvalidateOverview) {
   CHECK(!outputEffects.invalidatesOverview());
   CHECK_EQ(outputEffects.summary(), std::string("tearing policy"));
 
-  Config allowedInCapture = allowed;
-  allowedInCapture.outputs[0].allowTearingInCapture = true;
-  const ConfigEffects captureEffects = ConfigEffects::between(allowed, allowedInCapture);
-  CHECK(captureEffects.tearingPolicy);
-  CHECK(!captureEffects.outputState);
-  CHECK_EQ(captureEffects.summary(), std::string("tearing policy"));
-
   Config forcedByRule = before;
   WindowRule game;
   game.appIdPatterns.add("^game$");
