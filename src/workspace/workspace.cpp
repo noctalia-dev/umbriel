@@ -705,7 +705,10 @@ namespace umbriel {
     m_dwindleMaximized = maximized;
     for (View* view : m_views) {
       if (view != nullptr) {
-        view->setLayoutCovered(maximized != nullptr && view != maximized && inLayout(view));
+        // A fullscreen tile shows above the maximized one, as it would above any tile.
+        view->setLayoutCovered(
+            maximized != nullptr && view != maximized && inLayout(view) && !view->scheduledFullscreen()
+        );
       }
     }
   }
