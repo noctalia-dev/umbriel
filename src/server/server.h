@@ -150,6 +150,7 @@ namespace umbriel {
   class ScratchpadManager;
   class Overlays;
   class PointerDevices;
+  class Activation;
   class Keyboards;
   class Switches;
   class TabletDevices;
@@ -205,6 +206,7 @@ namespace umbriel {
     Overview* overview() const { return m_overview.get(); }
     Overlays& overlays() const { return *m_overlays; }
     Permissions& permissions() const { return *m_permissions; }
+    Activation& activation() const { return *m_activation; }
     Keyboards& keyboards() const { return *m_keyboards; }
     TabletDevices& tabletDevices() const { return *m_tabletDevices; }
     TouchDevices& touchDevices() const { return *m_touchDevices; }
@@ -319,7 +321,6 @@ namespace umbriel {
     void spawn(
         const char* command, const char* description = nullptr, bool withActivationToken = false, bool floating = false
     );
-    void completeIpcLaunch(std::string_view tokenName, pid_t pid);
     void handleConfigReload(const ConfigReloadResult& result);
     // Re-evaluate application idle inhibitors after a surface's presentation
     // visibility changes.
@@ -509,9 +510,6 @@ namespace umbriel {
     static void onImageCopySessionDestroy(wl_listener* listener, void* data);
     void refreshCaptureRuleEffects(const wlr_ext_image_capture_source_v1* source);
     void refreshScreenCastEffect(wlr_output* output);
-    static void onNewActivationToken(wl_listener* listener, void* data);
-    static void onActivationTokenDestroy(wl_listener* listener, void* data);
-    static void onRequestActivate(wl_listener* listener, void* data);
     static void onWorkspaceCommit(wl_listener* listener, void* data);
     static void onSetGamma(wl_listener* listener, void* data);
     static void onOutputManagerApply(wl_listener* listener, void* data);
@@ -530,12 +528,6 @@ namespace umbriel {
     static void onLayerKeyboardFocusChange(wl_listener* listener, void* data);
     static void onDisplacedRestoreIdle(void* data);
     static void onSuspensionSyncIdle(void* data);
-
-    void trackActivationToken(
-        wlr_xdg_activation_token_v1* token, bool compositorIssued, pid_t launchPid = 0, bool launchFloating = false
-    );
-    void assignLaunchOriginFromEnvironment(View& view);
-    bool claimLaunchOrigin(View& view, wlr_xdg_activation_token_v1* token);
 
     void addOutput(wlr_output* output);
     struct PendingVirtualKeyboard {
@@ -587,22 +579,6 @@ namespace umbriel {
       wlr_virtual_pointer_v1* vpointer = nullptr;
       wl_listener destroy{};
     };
-    struct ActivationTokenWatch {
-      Server* server = nullptr;
-      std::chrono::steady_clock::time_point createdAt;
-      bool compositorIssued = false;
-      bool inputBacked = false;
-      bool pointerBacked = false;
-      bool launchClaimed = false;
-      bool launchFloating = false;
-      pid_t launchPid = 0;
-      std::shared_ptr<WorkspaceLaunchAnchor> launchWorkspace;
-      std::string launchScratchpad;
-      std::string tokenName;
-      std::string launchOutputName;
-      std::string launchWorkspaceId;
-      wl_listener destroy{};
-    };
 
     wl_display* m_display = nullptr;
     wl_protocol_logger* m_protocolLogger = nullptr;
@@ -651,7 +627,7 @@ namespace umbriel {
     wlr_keyboard_shortcuts_inhibit_manager_v1* m_shortcutsInhibitManager = nullptr;
     wlr_idle_notifier_v1* m_idleNotifier = nullptr;
     bool m_idleInhibited = false;
-    wlr_xdg_activation_v1* m_xdgActivation = nullptr;
+    std::unique_ptr<Activation> m_activation;
     wlr_gamma_control_manager_v1* m_gammaManager = nullptr;
     wlr_output_manager_v1* m_outputManager = nullptr;
     // Layout mutations emit synchronously. Hold manager publication until a
@@ -868,8 +844,6 @@ namespace umbriel {
     // Live ext-image-copy-capture sessions, the cursor-metadata pacing gate reads them per output, then
     // per client, to find the cursor session attached to that output's source.
     std::vector<std::unique_ptr<ImageCopySessionWatch>> m_imageCopySessions;
-    wl_listener m_newActivationToken{};
-    wl_listener m_requestActivate{};
     wl_listener m_workspaceCommit{};
     wl_listener m_setGamma{};
     wl_listener m_outputManagerApply{};

@@ -25,6 +25,7 @@
 #include "scene/color.h"
 #include "scene/effect_registry.h"
 #include "scene/hint_rect.h"
+#include "server/activation.h"
 #include "server/allocator.h"
 #include "server/backend_manager.h"
 #include "server/background_effect.h"
@@ -641,11 +642,7 @@ namespace umbriel {
     m_outputManagerTest.notify = onOutputManagerTest;
     wl_signal_add(&m_outputManager->events.test, &m_outputManagerTest);
 
-    m_xdgActivation = wlr_xdg_activation_v1_create(m_display);
-    m_newActivationToken.notify = onNewActivationToken;
-    wl_signal_add(&m_xdgActivation->events.new_token, &m_newActivationToken);
-    m_requestActivate.notify = onRequestActivate;
-    wl_signal_add(&m_xdgActivation->events.request_activate, &m_requestActivate);
+    m_activation = std::make_unique<Activation>(*this, m_display);
 
     m_cursor = std::make_unique<Cursor>(*this);
     // Registered after the cursor attaches to the layout: wlr_cursor's own listener clamps the pointer first.
@@ -790,8 +787,7 @@ namespace umbriel {
       wl_list_remove(&track->destroy.link);
     }
     m_imageCopySessions.clear();
-    wl_list_remove(&m_newActivationToken.link);
-    wl_list_remove(&m_requestActivate.link);
+    m_activation.reset();
     wl_list_remove(&m_workspaceCommit.link);
     wl_list_remove(&m_setGamma.link);
     wl_list_remove(&m_outputManagerApply.link);
@@ -1367,8 +1363,8 @@ namespace umbriel {
 
     wlr_xdg_activation_token_v1* launchToken = nullptr;
     std::string launchTokenName;
-    if (withActivationToken && m_xdgActivation != nullptr) {
-      launchToken = wlr_xdg_activation_token_v1_create(m_xdgActivation);
+    if (withActivationToken && m_activation != nullptr) {
+      launchToken = m_activation->createLaunchToken();
       if (launchToken != nullptr) {
         const char* name = wlr_xdg_activation_token_v1_get_name(launchToken);
         if (name != nullptr) {
@@ -1422,7 +1418,7 @@ namespace umbriel {
     }
 
     if (launchToken != nullptr) {
-      trackActivationToken(launchToken, true, pid, floating);
+      m_activation->track(launchToken, true, pid, floating);
     }
     // Bound the label and the command so a long one cannot push the pid and unit past the log line cap; those two
     // are the only trace a program that starts nothing leaves. Bytes, not display width: a run of zero-width

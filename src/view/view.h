@@ -540,6 +540,7 @@ namespace umbriel {
     // `withShadow` copies the shadow. `resolvedWorkspace` is the workspace `handleUnmap` resolved before an attached
     // dialog loses its link; null falls back to this view's own workspace.
     CloseSnapshotId captureSnapshot(bool held, bool withShadow, Workspace* resolvedWorkspace = nullptr);
+    friend class Activation;
     friend class Cursor;
     friend class ScratchpadManager;
     friend class ColorManager;

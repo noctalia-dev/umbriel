@@ -6,6 +6,7 @@
 #include "lock/session_lock.h"
 #include "output/output.h"
 #include "overview/overview.h"
+#include "server/activation.h"
 #include "server/allocator.h"
 #include "server/backend_manager.h"
 #include "server/drm_lease.h"
@@ -462,7 +463,7 @@ namespace umbriel {
 
   View& Server::adoptView(std::unique_ptr<View> view) {
     View& adopted = m_registry.add(std::move(view));
-    assignLaunchOriginFromEnvironment(adopted);
+    m_activation->assignLaunchOriginFromEnvironment(adopted);
     return adopted;
   }
 

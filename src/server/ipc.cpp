@@ -5,6 +5,7 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/color.h"
+#include "server/activation.h"
 #include "server/ipc_commands.h"
 #include "server/keyboards.h"
 #include "server/server.h"
@@ -557,7 +558,7 @@ namespace umbriel {
       ucred credentials{};
       socklen_t length = sizeof(credentials);
       if (getsockopt(connection.fd, SOL_SOCKET, SO_PEERCRED, &credentials, &length) == 0) {
-        m_server->completeIpcLaunch(launchToken, credentials.pid);
+        m_server->activation().completeIpcLaunch(launchToken, credentials.pid);
       }
     }
     return response;
