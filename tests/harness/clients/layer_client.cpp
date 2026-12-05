@@ -7,6 +7,7 @@
 // `popup-color=<ARGB>` paints that menu in a premultiplied colour, so a translucent menu can show what lies below it.
 // LAYER_CONTROL enables stdin commands: frames LABEL COUNT, color LABEL AARRGGBB, child-color LABEL AARRGGBB,
 // child-move LABEL X Y, and margins LABEL TOP RIGHT BOTTOM LEFT. Each prints done after its frame callbacks arrive.
+// unmap LABEL and map LABEL unmap the surface and map it again; they print nothing.
 // popup-resize LABEL WIDTH HEIGHT overlaps two reposition requests and waits for its own token before redrawing.
 // `commit-on-stdin` prints waiting and holds the initial commit until a line arrives on stdin, so a check can map the
 // surface right after another request, as a shell OSD does.
@@ -251,6 +252,14 @@ namespace {
       } else {
         wl_subsurface_set_position(state.childSubsurface, x, y);
       }
+    } else if (action == "unmap") {
+      wl_surface_attach(state.surface, nullptr, 0, 0);
+      wl_surface_commit(state.surface);
+      return;
+    } else if (action == "map") {
+      // An unmapped layer surface starts over: an empty commit asks for a new configure.
+      wl_surface_commit(state.surface);
+      return;
     } else if (action == "margins") {
       int top = 0;
       int right = 0;

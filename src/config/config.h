@@ -533,10 +533,37 @@ namespace umbriel {
     std::optional<TitleBarMode> titleBar;
     // Overrides [appearance.title_bar] buttons, read from the title outward.
     std::optional<std::vector<TitleBarButton>> titleBarButtons;
+    // Overrides the remaining [appearance.title_bar] fields for windows this rule matches.
+    std::optional<int> titleBarHeight;
+    std::optional<std::string> titleBarFont;
+    std::optional<TitleAlign> titleBarTitleAlign;
+    std::optional<TitleBarButtonSide> titleBarButtonPosition;
+    std::optional<int> titleBarButtonCornerRadius;
+    std::optional<int> titleBarButtonSize;
+    std::optional<int> titleBarButtonGap;
+    std::optional<int> titleBarButtonPadding;
+    std::optional<TitleBarButtonGlyph> titleBarButtonGlyph;
+    std::optional<int> titleBarButtonGlyphSize;
+    std::optional<double> titleBarButtonGlyphStroke;
+    std::optional<bool> titleBarButtonBackground;
     // Overrides [colors.border] for windows this rule matches.
     std::optional<std::array<float, 4>> borderColorFocused;
     std::optional<std::array<float, 4>> borderColorUnfocused;
     std::optional<std::array<float, 4>> borderColorOuter;
+    // Overrides [colors.title_bar] for windows this rule matches.
+    std::optional<std::array<float, 4>> titleBarBackground;
+    std::optional<std::array<float, 4>> titleBarBackgroundUnfocused;
+    std::optional<std::array<float, 4>> titleBarText;
+    std::optional<std::array<float, 4>> titleBarTextUnfocused;
+    std::optional<std::array<float, 4>> titleBarClose;
+    std::optional<std::array<float, 4>> titleBarCloseGlyph;
+    std::optional<std::array<float, 4>> titleBarCloseGlyphHover;
+    std::optional<std::array<float, 4>> titleBarMaximize;
+    std::optional<std::array<float, 4>> titleBarMaximizeGlyph;
+    std::optional<std::array<float, 4>> titleBarMaximizeGlyphHover;
+    std::optional<std::array<float, 4>> titleBarMinimize;
+    std::optional<std::array<float, 4>> titleBarMinimizeGlyph;
+    std::optional<std::array<float, 4>> titleBarMinimizeGlyphHover;
     // Override [appearance] border_width, outer_border_width, corner_radius, and shadow.enabled for windows this rule
     // matches.
     std::optional<int> borderWidth;
@@ -606,9 +633,34 @@ namespace umbriel {
           && blurOptimized == other.blurOptimized
           && titleBar == other.titleBar
           && titleBarButtons == other.titleBarButtons
+          && titleBarHeight == other.titleBarHeight
+          && titleBarFont == other.titleBarFont
+          && titleBarTitleAlign == other.titleBarTitleAlign
+          && titleBarButtonPosition == other.titleBarButtonPosition
+          && titleBarButtonCornerRadius == other.titleBarButtonCornerRadius
+          && titleBarButtonSize == other.titleBarButtonSize
+          && titleBarButtonGap == other.titleBarButtonGap
+          && titleBarButtonPadding == other.titleBarButtonPadding
+          && titleBarButtonGlyph == other.titleBarButtonGlyph
+          && titleBarButtonGlyphSize == other.titleBarButtonGlyphSize
+          && titleBarButtonGlyphStroke == other.titleBarButtonGlyphStroke
+          && titleBarButtonBackground == other.titleBarButtonBackground
           && borderColorFocused == other.borderColorFocused
           && borderColorUnfocused == other.borderColorUnfocused
           && borderColorOuter == other.borderColorOuter
+          && titleBarBackground == other.titleBarBackground
+          && titleBarBackgroundUnfocused == other.titleBarBackgroundUnfocused
+          && titleBarText == other.titleBarText
+          && titleBarTextUnfocused == other.titleBarTextUnfocused
+          && titleBarClose == other.titleBarClose
+          && titleBarCloseGlyph == other.titleBarCloseGlyph
+          && titleBarCloseGlyphHover == other.titleBarCloseGlyphHover
+          && titleBarMaximize == other.titleBarMaximize
+          && titleBarMaximizeGlyph == other.titleBarMaximizeGlyph
+          && titleBarMaximizeGlyphHover == other.titleBarMaximizeGlyphHover
+          && titleBarMinimize == other.titleBarMinimize
+          && titleBarMinimizeGlyph == other.titleBarMinimizeGlyph
+          && titleBarMinimizeGlyphHover == other.titleBarMinimizeGlyphHover
           && borderWidth == other.borderWidth
           && outerBorderWidth == other.outerBorderWidth
           && cornerRadius == other.cornerRadius
@@ -659,9 +711,34 @@ namespace umbriel {
     std::optional<bool> blurOptimized;
     std::optional<TitleBarMode> titleBar;
     std::optional<std::vector<TitleBarButton>> titleBarButtons;
+    std::optional<int> titleBarHeight;
+    std::optional<std::string> titleBarFont;
+    std::optional<TitleAlign> titleBarTitleAlign;
+    std::optional<TitleBarButtonSide> titleBarButtonPosition;
+    std::optional<int> titleBarButtonCornerRadius;
+    std::optional<int> titleBarButtonSize;
+    std::optional<int> titleBarButtonGap;
+    std::optional<int> titleBarButtonPadding;
+    std::optional<TitleBarButtonGlyph> titleBarButtonGlyph;
+    std::optional<int> titleBarButtonGlyphSize;
+    std::optional<double> titleBarButtonGlyphStroke;
+    std::optional<bool> titleBarButtonBackground;
     std::optional<std::array<float, 4>> borderColorFocused;
     std::optional<std::array<float, 4>> borderColorUnfocused;
     std::optional<std::array<float, 4>> borderColorOuter;
+    std::optional<std::array<float, 4>> titleBarBackground;
+    std::optional<std::array<float, 4>> titleBarBackgroundUnfocused;
+    std::optional<std::array<float, 4>> titleBarText;
+    std::optional<std::array<float, 4>> titleBarTextUnfocused;
+    std::optional<std::array<float, 4>> titleBarClose;
+    std::optional<std::array<float, 4>> titleBarCloseGlyph;
+    std::optional<std::array<float, 4>> titleBarCloseGlyphHover;
+    std::optional<std::array<float, 4>> titleBarMaximize;
+    std::optional<std::array<float, 4>> titleBarMaximizeGlyph;
+    std::optional<std::array<float, 4>> titleBarMaximizeGlyphHover;
+    std::optional<std::array<float, 4>> titleBarMinimize;
+    std::optional<std::array<float, 4>> titleBarMinimizeGlyph;
+    std::optional<std::array<float, 4>> titleBarMinimizeGlyphHover;
     std::optional<int> borderWidth;
     std::optional<int> outerBorderWidth;
     std::optional<int> cornerRadius;
@@ -689,6 +766,7 @@ namespace umbriel {
     std::optional<double> dimBehind;
     std::optional<double> ignoreAlpha;
     std::optional<bool> optimized;
+    std::optional<bool> blockCapture;
 
     // See WindowRule: the regexes are derived from the patterns.
     bool operator==(const LayerRule& other) const {
@@ -699,7 +777,8 @@ namespace umbriel {
           && blurPopups == other.blurPopups
           && dimBehind == other.dimBehind
           && ignoreAlpha == other.ignoreAlpha
-          && optimized == other.optimized;
+          && optimized == other.optimized
+          && blockCapture == other.blockCapture;
     }
   };
 
@@ -709,6 +788,7 @@ namespace umbriel {
     std::optional<double> dimBehind;
     std::optional<double> ignoreAlpha;
     std::optional<bool> optimized;
+    std::optional<bool> blockCapture;
     bool operator==(const ResolvedLayerRule&) const = default;
   };
 
@@ -986,9 +1066,10 @@ namespace umbriel {
         bool operator==(const WindowsOpacity&) const = default;
       } windowsOpacity;
 
+      // The black shade over unfocused windows. With `enabled = false` or animation off it applies unfaded.
       struct DimUnfocused {
         std::string effect;
-        bool enabled = false;
+        bool enabled = true;
         int durationMs = 250;
         AnimationCurve curve{.easing = Easing::EaseOutCubic};
         double dim = 0.0;
@@ -1281,7 +1362,7 @@ namespace umbriel {
           SwipeDirections threeFinger;
           SwipeDirections fourFinger{
               .up = SwipeAction::Overview,
-              .down = SwipeAction::None,
+              .down = SwipeAction::OverviewSpread,
               .left = SwipeAction::None,
               .right = SwipeAction::None,
           };

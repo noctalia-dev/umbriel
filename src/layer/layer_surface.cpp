@@ -112,6 +112,9 @@ namespace umbriel {
     wl_signal_add(&m_scene->tree->node.events.destroy, &m_sceneDestroy);
 
     m_rule = resolveLayerRules(config(), ruleText(m_layerSurface->namespace_), layerOf(layer), m_server->uptimeMs());
+    updateCaptureProtection();
+    // Popups stack in the shell layer's popup tree, outside the surface's own subtree.
+    (void)umbrielfx_scene_node_share_capture_policy(&m_popupTree->node, &m_scene->tree->node);
     m_scene->tree->node.data = sceneNodeData(this);
     m_layerSurface->data = this;
 
@@ -202,6 +205,10 @@ namespace umbriel {
     wlr_scene_tree* parentTree = tree == m_popupTree ? out->layerPopupTree(layer) : out->layerTree(layer);
     wlr_scene_tree* snap = wlr_scene_tree_create(parentTree);
     if (snap == nullptr) {
+      return;
+    }
+    if (!umbrielfx_scene_node_share_capture_policy(&snap->node, &tree->node)) {
+      wlr_scene_node_destroy(&snap->node);
       return;
     }
     wlr_scene_node_set_position(&snap->node, tree->node.x, tree->node.y);
@@ -416,6 +423,11 @@ namespace umbriel {
     }
   }
 
+  void LayerSurface::updateCaptureProtection() {
+    // Allocation failure makes scene captures fail closed, without hiding the local surface.
+    (void)umbrielfx_scene_node_set_capture_excluded(&m_scene->tree->node, m_rule.blockCapture.value_or(false));
+  }
+
   void LayerSurface::updateBlur() {
     const wlr_box box{0, 0, m_layerSurface->surface->current.width, m_layerSurface->surface->current.height};
     const pixman_region32_t* clientRegion = nullptr;
@@ -434,6 +446,7 @@ namespace umbriel {
         config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer), m_server->uptimeMs()
     );
     updateDimBehind();
+    updateCaptureProtection();
     updateBlur();
   }
 
@@ -441,6 +454,7 @@ namespace umbriel {
     m_rule = resolveLayerRules(
         config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer), m_server->uptimeMs()
     );
+    updateCaptureProtection();
     if (m_mapped) {
       updateBlur();
     }
@@ -477,6 +491,11 @@ namespace umbriel {
   }
 
   void LayerSurface::handleMap() {
+    // Reloads skip unmapped surfaces, and the layer can change before the first commit.
+    m_rule = resolveLayerRules(
+        config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer), m_server->uptimeMs()
+    );
+    updateCaptureProtection();
     m_mapped = true;
     syncPopupTree();
     m_server->scheduleIpcLayersEvent();
@@ -563,6 +582,7 @@ namespace umbriel {
       m_rule = resolveLayerRules(
           config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer), m_server->uptimeMs()
       );
+      updateCaptureProtection();
       updateBlur();
       reparentToLayer(m_layerSurface->current.layer);
       notifyDesktopStack();

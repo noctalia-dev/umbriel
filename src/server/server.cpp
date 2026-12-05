@@ -43,6 +43,7 @@
 #include "server/syncobj_superseded_release.h"
 #include "server/syncobj_unmap_release.h"
 #include "server/tablet_devices.h"
+#include "server/toplevel_icon_protocol.h"
 #include "server/touch_devices.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -568,6 +569,17 @@ namespace umbriel {
     m_setXdgToplevelTag.notify = onSetXdgToplevelTag;
     wl_signal_add(&m_xdgToplevelTagManager->events.set_tag, &m_setXdgToplevelTag);
 
+    m_xdgToplevelIconManager = wlr_xdg_toplevel_icon_manager_v1_create(m_display, 1);
+    if (m_xdgToplevelIconManager == nullptr) {
+      throw std::runtime_error("failed to create XDG toplevel icon manager");
+    }
+    std::array<int, 8> preferredIconSizes = {16, 24, 32, 48, 64, 96, 128, 256};
+    wlr_xdg_toplevel_icon_manager_v1_set_sizes(
+        m_xdgToplevelIconManager, preferredIconSizes.data(), preferredIconSizes.size()
+    );
+    m_setXdgToplevelIcon.notify = onSetXdgToplevelIcon;
+    wl_signal_add(&m_xdgToplevelIconManager->events.set_icon, &m_setXdgToplevelIcon);
+
     m_xdgDecorationManager = wlr_xdg_decoration_manager_v1_create(m_display);
     m_newXdgDecoration.notify = onNewXdgDecoration;
     wl_signal_add(&m_xdgDecorationManager->events.new_toplevel_decoration, &m_newXdgDecoration);
@@ -631,6 +643,7 @@ namespace umbriel {
     m_newImageCopySession.notify = onNewImageCopySession;
     wl_signal_add(&imageCopyManager->events.new_session, &m_newImageCopySession);
     m_captureScaleProtocol = std::make_unique<CaptureScaleProtocol>(*this);
+    m_toplevelIconProtocol = std::make_unique<ToplevelIconProtocol>(m_display);
 
     // Create the manager so apply/test listeners stay wired, but leave heads empty (see updateOutputManagerConfig).
     // Advertising a full configuration on bind currently takes down the desktop shell from this flake.
@@ -763,6 +776,7 @@ namespace umbriel {
     wl_list_remove(&m_newOutput.link);
     wl_list_remove(&m_newInput.link);
     wl_list_remove(&m_newXdgToplevel.link);
+    wl_list_remove(&m_setXdgToplevelIcon.link);
     wl_list_remove(&m_setXdgToplevelTag.link);
     wl_list_remove(&m_newXdgDialog.link);
     wl_list_remove(&m_newXdgPopup.link);
@@ -847,6 +861,7 @@ namespace umbriel {
       }
     }
     wl_display_destroy_clients(m_display);
+    m_toplevelIconProtocol.reset();
     m_drmLeaseManager.reset();
     m_colorManager.reset();
     m_dmabufImplicitBarrier.reset();
@@ -1522,7 +1537,7 @@ namespace umbriel {
               {rect,
                {rect->color[0], rect->color[1], rect->color[2], rect->color[3]},
                {node->x, node->y, rect->width, rect->height},
-               rect->corners.top_left}
+               {rect->corners.top_left, rect->corners.top_right, rect->corners.bottom_right, rect->corners.bottom_left}}
           );
         } else if (node->type == WLR_SCENE_NODE_BLUR) {
           auto* blur = wlr_scene_blur_from_node(node);
@@ -1623,9 +1638,10 @@ namespace umbriel {
             rect.node, std::max(1, static_cast<int>(std::lround(rect.box.width * scaleX))),
             std::max(1, static_cast<int>(std::lround(rect.box.height * scaleY)))
         );
-        const int r = static_cast<int>(std::lround(rect.radius * std::min(scaleX, scaleY)));
-        const bool background = rect.box.y == -m_topExtension && rect.box.width == m_captured.width;
-        wlr_scene_rect_set_corner_radii(rect.node, background ? corner_radii_new(r, r, 0, 0) : corner_radii_all(r));
+        const auto radius = [&](size_t corner) {
+          return static_cast<int>(std::lround(rect.radii[corner] * std::min(scaleX, scaleY)));
+        };
+        wlr_scene_rect_set_corner_radii(rect.node, corner_radii_new(radius(0), radius(1), radius(2), radius(3)));
       }
       for (const Blur& blur : m_blurs) {
         wlr_scene_node_set_position(

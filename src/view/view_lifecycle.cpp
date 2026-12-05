@@ -154,6 +154,7 @@ namespace umbriel {
 
   void View::onCommit(wl_listener* listener, void* /*data*/) {
     View* self = wl_container_of(listener, self, m_commit);
+    self->applyPendingXdgToplevelIcon();
     self->handleCommit();
   }
 
@@ -301,6 +302,7 @@ namespace umbriel {
     // Refresh only the root cache here, then let each descendant's own commit
     // keep its cached double-buffered state authoritative.
     syncContentType(rootSurface());
+    applyPendingXdgToplevelIcon();
     if (m_xsurface != nullptr) {
       // X11 has no initial-commit handshake: send the opening configure now. The first buffer is presented through
       // committedContentBox() until the client redraws at the configured size.
@@ -545,19 +547,19 @@ namespace umbriel {
       setMaximized(true);
     }
     if (placed && !assignedScratchpad && restoreToEdges) {
-      setMaximizedToEdges(true);
+      setMaximizedToEdges(true, true, focusOnMap);
     }
 
     // After default_maximize so maximize-to-edges wins the column, but before
     // fullscreen: setFullscreen leaves and restores the maximize-to-edges state.
     // These two also present a window that opens into a scratchpad.
     if (placed && rule.defaultMaximizeToEdges && *rule.defaultMaximizeToEdges) {
-      setMaximizedToEdges(true);
+      setMaximizedToEdges(true, true, focusOnMap);
     }
 
     // Fullscreen after workspace + focus so the view lands in the right place.
     if (placed && rule.defaultFullscreen && *rule.defaultFullscreen) {
-      setFullscreen(true);
+      setFullscreen(true, FullscreenExitLayout::Immediate, focusOnMap);
     }
 
     if (placed) {
@@ -623,6 +625,8 @@ namespace umbriel {
       // Replay their shared structure now that this member is visible again.
       m_server->scheduleDisplacedViewRestore();
     }
+    // A window that maps without focus takes its shade at once; focus changes before now found it unmapped.
+    retargetFocusShade(false);
     // Opening rules resolve before default_floating and default_pinned move the window, so the state selectors may
     // pick a different set of dynamic effects than the ones applied above.
     applyDynamicRules();
@@ -818,6 +822,9 @@ namespace umbriel {
     const bool hadRuntimeEffects = m_effects.slot(EffectKind::Border).runtimeSelector.has_value()
         || m_effects.slot(EffectKind::Window).runtimeSelector.has_value();
     m_mapped = false;
+    // The close snapshot already carries the shade. Unfocusing on the way out may have started a fade.
+    m_focusDim.snap(1.0);
+    syncFocusShade();
     m_floatedByStackingLayout = false;
     if (m_workspace != nullptr) {
       m_workspace->syncFloatingStack(this);
@@ -1166,7 +1173,8 @@ namespace umbriel {
         if (!wantMaximizeToEdges
             && wantsTitleBar(rule.titleBar.value_or(config().appearance.titleBar.mode))
             && !opensTabbed) {
-          initial.height = std::max(1, initial.height - config().appearance.titleBar.height);
+          initial.height =
+              std::max(1, initial.height - rule.titleBarHeight.value_or(config().appearance.titleBar.height));
         }
         const SizeHints hints = sizeHints();
         const int width =
@@ -1187,7 +1195,7 @@ namespace umbriel {
       } else {
         if (wantMaximized) {
           const int barHeight = wantsTitleBar(rule.titleBar.value_or(config().appearance.titleBar.mode))
-              ? config().appearance.titleBar.height
+              ? rule.titleBarHeight.value_or(config().appearance.titleBar.height)
               : 0;
           const wlr_box box = floatingMaximizedBox(
               openingUsableArea(targetOutput), wantMaximizeToEdges, barHeight,

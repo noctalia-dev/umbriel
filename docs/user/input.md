@@ -103,7 +103,7 @@ right = "workspaces"
 
 [input.touchpad.gestures.four_finger]
 up = "overview"
-down = "none"
+down = "overview_spread"
 left = "none"
 right = "none"
 ```
@@ -118,13 +118,6 @@ Each key is the direction the fingers move, independent of `natural_scroll`. The
 | `"none"`            | Nothing. When all four directions of a finger count are `"none"`, its swipes go to the focused application.                                                                                                      |
 
 While the overview or the spread is open, a swipe opposite to the direction that opens it closes it. A mode opened another way closes with a swipe opposite to any overview direction.
-
-```toml
-# Four fingers up for the workspace overview, down for the window spread.
-[input.touchpad.gestures.four_finger]
-up = "overview"
-down = "overview_spread"
-```
 
 ## Mouse
 

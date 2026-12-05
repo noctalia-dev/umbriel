@@ -173,7 +173,7 @@ Effect state is attached through scene-node addons, preserving the scene ABI. Th
 | `overview`      | Per-output overview tree when entering or leaving overview and zoom/row settling |
 | `scratchpad`    | View show/hide fade and separate dim/blur backdrop targets                       |
 | `border`        | Border tree and focus-color animation                                            |
-| `dim_unfocused` | View tree and focus-opacity animation                                            |
+| `dim_unfocused` | View tree and unfocused shade animation                                          |
 | `layers`        | Layer tree or close snapshot and map/unmap fade                                  |
 
 The renderer captures contiguous descendants from the scene's paint-ordered render list into an alpha framebuffer, recursively processes inner effects, then runs each enclosing shader once. Subsurfaces therefore share the window's effect rather than restarting it. Overview cards reuse the source view's animation state. Window shadows sit beside the animated content tree, never inside it.

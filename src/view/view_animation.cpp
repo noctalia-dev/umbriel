@@ -53,9 +53,7 @@ namespace umbriel {
         ? 1.0F
         : static_cast<float>(m_ruleOpacity.current());
     const float fade = fadeComposited() ? 1.0F : m_fadeAlpha;
-    return std::clamp(
-        fade * ruleOpacity * m_dragOpacity * m_overviewOpacity * static_cast<float>(m_focusDim.current()), 0.0F, 1.0F
-    );
+    return std::clamp(fade * ruleOpacity * m_dragOpacity * m_overviewOpacity, 0.0F, 1.0F);
   }
 
   bool View::fullscreenOpaque() const {
@@ -100,6 +98,7 @@ namespace umbriel {
     if (m_ssdFrame != nullptr) {
       m_ssdFrame->setAlphas(chromeAlpha(), blurAlpha());
     }
+    syncFocusShade();
   }
 
   void View::setOverviewOpacity(float opacity) {
@@ -1110,7 +1109,7 @@ namespace umbriel {
       if (effectRegistry().animationPreset(AnimationEvent::DimUnfocused) == nullptr) {
         m_focusDim.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
       }
-      setFadeAlpha(m_fadeAlpha);
+      syncFocusShade();
       active = active || m_focusDim.animating();
     }
     const bool opacityChanged = m_ruleOpacity.tick(nowMsec);
@@ -1317,6 +1316,15 @@ namespace umbriel {
     if (ctx.buffersCopied == 0) {
       wlr_scene_node_destroy(&snap->node);
       return kInvalidCloseSnapshot;
+    }
+    // The copy keeps the unfocused shade, so a window closing unfocused does not brighten as it goes.
+    if (m_focusShade != nullptr && m_focusShade->node.enabled) {
+      if (wlr_scene_rect* shade =
+              wlr_scene_rect_create(content, m_focusShade->width, m_focusShade->height, m_focusShade->color)) {
+        shade->accepts_input = false;
+        wlr_scene_node_set_position(&shade->node, m_focusShade->node.x, m_focusShade->node.y);
+        wlr_scene_rect_set_corner_radii(shade, m_focusShade->corners);
+      }
     }
 
     wlr_scene_node_copy_animations_for_snapshot(&snap->node, &m_contentTree->node);

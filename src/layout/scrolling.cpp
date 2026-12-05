@@ -373,6 +373,7 @@ namespace umbriel {
           .bottomGapWeight = saved.bottomGapWeight,
           .widthFrac = saved.widthFraction,
           .savedWidthFrac = saved.savedWidthFraction,
+          .restBeforeFill = std::nullopt,
           .rememberedScrollingExtents = {},
           .tabs = saved.tabs,
       };
@@ -475,7 +476,9 @@ namespace umbriel {
     const auto slotExtent = static_cast<double>(viewportPrimary + gap);
     double slotStart = 0.0;
     for (int i = 0; i < columnIndex; ++i) {
-      slotStart += m_columns[static_cast<size_t>(i)].widthFrac * slotExtent;
+      // A full-width column keeps its normal slot, so toggling it does not re-round the columns after it.
+      const Column& earlier = m_columns[static_cast<size_t>(i)];
+      slotStart += (earlier.savedWidthFrac > 0.0 ? earlier.savedWidthFrac : earlier.widthFrac) * slotExtent;
     }
     const double slotEnd = slotStart + column.widthFrac * slotExtent;
     int width = static_cast<int>(std::lround(slotEnd) - std::lround(slotStart)) - gap;
@@ -1233,6 +1236,37 @@ namespace umbriel {
     applyCenteringPolicy(columnIndex, viewportPrimary, true);
   }
 
+  // The rest is kept against the column's lane, not the strip, so columns opening or closing meanwhile do not shift it.
+  void ScrollingLayout::snapAcrossViewportFill(int columnIndex, int viewportPrimary) {
+    if (columnIndex < 0 || columnIndex >= static_cast<int>(m_columns.size())) {
+      return;
+    }
+    Column& column = m_columns[static_cast<size_t>(columnIndex)];
+    const int x = columnX(columnIndex, viewportPrimary);
+    const double lane = x - columnBleed(column, *this).before;
+    const int width = columnWidth(columnIndex, viewportPrimary);
+    if (width >= viewportPrimary) {
+      if (!column.restBeforeFill || !column.restBeforeFill->filling) {
+        column.restBeforeFill = Column::StripRest{.offset = m_scroll - lane, .centered = m_centeredRest};
+      }
+      snapVisible(columnIndex, viewportPrimary);
+      return;
+    }
+    if (!column.restBeforeFill) {
+      snapVisible(columnIndex, viewportPrimary);
+      return;
+    }
+    // Kept after use: leaving maximize-to-edges snaps twice, and both must land on the same rest.
+    const Column::StripRest& rest = *column.restBeforeFill;
+    // The column stays whole even when the strip around it changed while it filled the viewport. A centered rest may
+    // sit past the strip's ends on purpose; any other stays within them.
+    const double whole =
+        std::clamp(lane + rest.offset, static_cast<double>(x + width - viewportPrimary), static_cast<double>(x));
+    const double max = static_cast<double>(std::max(0, totalWidth(viewportPrimary) - viewportPrimary));
+    m_scroll = rest.centered ? whole : std::clamp(whole, 0.0, max);
+    m_centeredRest = rest.centered;
+  }
+
   void ScrollingLayout::arrange(const wlr_box& usable) {
     m_targets.clear();
     // Include outer border in the usable-area inset so decorations stay clear of
@@ -1256,6 +1290,10 @@ namespace umbriel {
       const ColumnBleed bleed = columnBleed(column, *this);
       runningColumnX += bleed.before;
       const int primarySize = columnWidth(static_cast<int>(columnIndex), viewportPrimary);
+      // Whatever narrowed the column, its next fill records the rest it then leaves.
+      if (column.restBeforeFill && primarySize < viewportPrimary) {
+        column.restBeforeFill->filling = false;
+      }
       if (column.views.empty()) {
         runningColumnX += primarySize + gap + bleed.after;
         continue;
