@@ -2152,7 +2152,6 @@ namespace umbriel {
     }
 
     const int externalLocks = externalRenderLocks();
-    const bool captureActive = externalLocks > 0;
     View* tearingView = tearingCandidate();
     const bool tearingPolicyRequested = tearingEligible(tearingView);
 
@@ -2179,9 +2178,6 @@ namespace umbriel {
     } else if (animationsActive) {
       tearingFrameEligible = false;
       m_tearingFallbackReason = "output animation active";
-    } else if (captureActive) {
-      tearingFrameEligible = false;
-      m_tearingFallbackReason = "output capture active";
     } else if (m_tearingRecovery.regularCommitPending()) {
       tearingFrameEligible = false;
       m_tearingFallbackReason = "recovering from failed async commit";
