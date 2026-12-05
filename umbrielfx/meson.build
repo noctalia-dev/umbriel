@@ -318,7 +318,7 @@ if build_tests
     'offscreen-margin',
     'effect-bounds',
     'border-geometry',
-    'title-blur-bounds',
+    'blur-bounds',
     'border-geometry-tree',
     'border-light',
     'border-light-capture',
