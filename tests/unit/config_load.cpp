@@ -1283,6 +1283,33 @@ action = "window-restore-from-scratchpad missing"
   CHECK(containsDiagnostic(store, "ignoring hot_corners.bottom_left.action (unknown scratchpad 'missing')"));
 }
 
+UMBRIEL_TEST(overviewSpreadConfigurationLoadsIndependently) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write(R"(
+[overview]
+titles = false
+close_buttons = false
+[overview.spread]
+all_workspaces = false
+all_outputs = false
+)");
+  CHECK(store.reload().success);
+  const auto& spread = store.config().overview.spread;
+  CHECK(!spread.allWorkspaces && !spread.allOutputs);
+  CHECK(!store.config().overview.titles);
+  CHECK(!store.config().overview.closeButtons);
+
+  // The spread reuses the workspace overview's dim, blur, wallpaper, and timing settings.
+  file.write(R"(
+[overview.spread]
+dim = 0.5
+)");
+  static_cast<void>(store.reload());
+  CHECK(containsDiagnostic(store, "unknown key overview.spread.dim"));
+}
+
 UMBRIEL_TEST(overviewBackgroundBlurLoads) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
@@ -3033,6 +3060,7 @@ UMBRIEL_TEST(windowRuleDecorationKeysAreRead) {
       "outer_border_width = 6\n"
       "corner_radius = 0\n"
       "shadow = false\n"
+      "blur_client_requests = false\n"
   );
 
   ConfigStore& store = umbriel::configStore();
@@ -3049,6 +3077,7 @@ UMBRIEL_TEST(windowRuleDecorationKeysAreRead) {
   CHECK(rule.outerBorderWidth && *rule.outerBorderWidth == 6);
   CHECK(rule.cornerRadius && *rule.cornerRadius == 0);
   CHECK(rule.shadow && !*rule.shadow);
+  CHECK(rule.blurClientRequests && !*rule.blurClientRequests);
   CHECK(store.diagnostics().empty());
 }
 
@@ -6025,6 +6054,40 @@ UMBRIEL_TEST(globalShortcutRuntimeOverridesUseTheDeclaredSchemaAndValidation) {
   CHECK_EQ(store.config().globalShortcuts.at("org.test.App").at("action.with.dots"), "");
   CHECK(store.applyOverrides({}, false, errors).success);
   CHECK_EQ(store.config().globalShortcuts.at("org.test.App").at("action.with.dots"), "F16");
+}
+
+UMBRIEL_TEST(outputPositionClampingReportsWarning) {
+  const TempConfig file;
+  file.write("[output.\"DP-1\"]\nposition = [250000, -500]\n");
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().outputs.size(), 1U);
+  CHECK(store.config().outputs[0].position.has_value());
+  CHECK_EQ((*store.config().outputs[0].position)[0], 100000);
+  CHECK_EQ((*store.config().outputs[0].position)[1], -500);
+  CHECK(containsDiagnostic(store, "out of range, clamped to 100000"));
+}
+
+UMBRIEL_TEST(deepIncludeChainStopsAtDepthLimit) {
+  const auto dir = std::filesystem::temp_directory_path() / ("umbriel-include-depth-" + std::to_string(getpid()));
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  constexpr int kFiles = 35;
+  for (int i = 0; i < kFiles; ++i) {
+    std::ofstream out(dir / ("level_" + std::to_string(i) + ".toml"));
+    if (i + 1 < kFiles) {
+      out << "[include]\nfiles = [\"level_" << (i + 1) << ".toml\"]\n";
+    } else {
+      out << "[layout]\ngap = 12\n";
+    }
+  }
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(dir / "level_0.toml", true);
+  const auto reloaded = store.reload();
+  CHECK(!reloaded.success);
+  CHECK(containsDiagnostic(store, "include depth limit"));
+  std::filesystem::remove_all(dir);
 }
 
 int main() { return RUN_TESTS(); }

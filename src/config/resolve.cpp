@@ -168,13 +168,20 @@ namespace umbriel {
     // A rule without a pattern places no constraint, which an empty pattern does not change. With any, the value must
     // be present and one of them must match: a client that never set an identity string matches nothing, while one that
     // set it to empty matches a pattern accepting the empty string.
+    constexpr size_t kMaxRuleMatchLength = 1024;
+
     bool patternMatches(const RegexPatterns& patterns, const std::optional<std::string_view>& value) {
       if (!patterns.constrains()) {
         return true;
       }
-      return value.has_value() && std::ranges::any_of(patterns.regexes, [&](const std::regex& regex) {
-               return std::regex_search(value->begin(), value->end(), regex);
-             });
+      if (!value.has_value()) {
+        return false;
+      }
+      // Client-controlled titles and IDs can be arbitrarily long; cap before backtracking regex matching.
+      const std::string_view bounded = value->substr(0, kMaxRuleMatchLength);
+      return std::ranges::any_of(patterns.regexes, [&](const std::regex& regex) {
+        return std::regex_search(bounded.begin(), bounded.end(), regex);
+      });
     }
 
     // `match.output` searches the connector name and the EDID descriptor, so a rule can name a port
@@ -204,7 +211,10 @@ namespace umbriel {
     // Unlike window rules, the whole value must match: a substring grant would let an application choose an ID
     // embedding someone else's pattern.
     bool matchesWhole(const RegexPatterns& patterns, std::string_view value) {
-      return !value.empty() && std::ranges::any_of(patterns.regexes, [&](const std::regex& regex) {
+      if (value.empty() || value.size() > kMaxRuleMatchLength) {
+        return false;
+      }
+      return std::ranges::any_of(patterns.regexes, [&](const std::regex& regex) {
         return std::regex_match(value.begin(), value.end(), regex);
       });
     }
@@ -414,6 +424,9 @@ namespace umbriel {
       }
       if (rule.blurPopups) {
         resolved.blurPopups = rule.blurPopups;
+      }
+      if (rule.blurClientRequests) {
+        resolved.blurClientRequests = rule.blurClientRequests;
       }
       if (rule.blurIgnoreAlpha) {
         resolved.blurIgnoreAlpha = rule.blurIgnoreAlpha;

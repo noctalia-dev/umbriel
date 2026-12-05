@@ -53,8 +53,8 @@ crisp() {
 readonly INTERIOR="40x40+120+120"
 green() { "$UMBRIEL_PIXEL_PROBE" "$1" count 'g > 0.9 && r < 0.1' "$INTERIOR"; }
 
-# $1 blur rule on the window, $2 client_requests, $3 optimized, $4 enabled, $5 output scale. The window paints alpha 0,
-# so a rule sets its alpha threshold to 0 to blur it at all; a request without a rule must not need that.
+# $1 blur rule, $2 client_requests, $3 optimized, $4 enabled, $5 scale, $6 optional blur_client_requests override.
+# The window paints alpha 0, so a rule sets its alpha threshold to 0; a request without a rule must not need that.
 configure() {
   cat > "$UMBRIEL_CONFIG" <<EOF
 [general]
@@ -98,6 +98,9 @@ default_position = { x = 100, y = 100, anchor = "top_left" }
 blur = ${1:-false}
 $([[ ${1:-false} == true ]] && echo 'blur_ignore_alpha = 0.0' || :)
 EOF
+  if [[ -n ${6:-} ]]; then
+    printf 'blur_client_requests = %s\n' "$6" >> "$UMBRIEL_CONFIG"
+  fi
   "$UMBRIEL" msg config-reload > /dev/null
 }
 
@@ -180,11 +183,30 @@ configure true
 "$UMBRIEL" settle
 grim "$FRAME"
 identical "$FRAME" "rule under a NULL region"
+
+# A matching window rule can ignore the empty request, and removing that override restores the global default.
+configure true true false true 1.0 false
+"$UMBRIEL" settle
+grim "$FRAME"
+blurred "$FRAME" "window override ignores a NULL region"
+configure true
+"$UMBRIEL" settle
+grim "$FRAME"
+identical "$FRAME" "removed window override inherits client requests"
+
 send "r 200 0 400 300"
 await_lines "$CLIENT_LOG" 'region 200 0 400 300' 2
 "$UMBRIEL" settle
 grim "$FRAME"
 crisp "$FRAME" "rule restricted by a region"
+configure true true false true 1.0 false
+"$UMBRIEL" settle
+grim "$FRAME"
+blurred "$FRAME" "window override ignores a restricted region"
+configure true
+"$UMBRIEL" settle
+grim "$FRAME"
+crisp "$FRAME" "removed window override restores the restricted region"
 send "r 400 300 500 400"
 await_lines "$CLIENT_LOG" 'region 400 300 500 400' 1
 "$UMBRIEL" settle
@@ -224,9 +246,29 @@ await_lines "$CLIENT_LOG" 'region 0 0 400 300' 1
 grim "$FRAME"
 identical "$FRAME" "client requests disabled without a rule"
 
+# A window can opt back in under a disabled default. Existing and newly bound clients learn that blur is available.
+configure false false false true 1.0 true
+await_lines "$CLIENT_LOG" 'capabilities 1' 2
+probe=$("$UMBRIEL_BACKGROUND_EFFECT_CLIENT" --probe 2>&1) \
+  || fail "the manager disappeared with a window opt-in: $probe"
+grep -qx 'capabilities 1' <<<"$probe" \
+  || fail "a new client was not offered blur with a window opt-in: $probe"
+"$UMBRIEL" settle
+grim "$FRAME"
+blurred "$FRAME" "window override enables client requests without rule blur"
+configure false false
+await_lines "$CLIENT_LOG" 'capabilities 0' 2
+"$UMBRIEL" settle
+grim "$FRAME"
+identical "$FRAME" "removed opt-in withdraws client blur"
+configure false false false false 1.0 true
+"$UMBRIEL" settle
+grim "$FRAME"
+identical "$FRAME" "master switch disables a window opt-in"
+
 # Optimized blur has to honor the same region boundary.
 configure false true true
-await_lines "$CLIENT_LOG" 'capabilities 1' 2
+await_lines "$CLIENT_LOG" 'capabilities 1' 3
 "$UMBRIEL" settle
 send "r 0 0 200 300"
 await_lines "$CLIENT_LOG" 'region 0 0 200 300' 3
@@ -321,7 +363,7 @@ enabled = false
 
 [appearance.blur]
 enabled = true
-client_requests = true
+client_requests = false
 optimized = false
 passes = 2
 radius = 6
@@ -332,6 +374,7 @@ saturation = 1.0
 
 [[window_rule]]
 match.title = "^background-blur-anim\$"
+blur_client_requests = true
 default_floating = true
 default_floating_size_px = { width = 400, height = 300 }
 default_position = { x = 100, y = 100, anchor = "top_left" }

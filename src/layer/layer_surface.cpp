@@ -12,6 +12,7 @@ extern "C" {
 #include "output/output.h"
 #include "overview/overview.h"
 #include "server/background_effect.h"
+#include "server/keyboards.h"
 #include "server/server.h"
 #include "view/popup.h"
 #include "view/view.h"
@@ -347,7 +348,7 @@ namespace umbriel {
     wlr_seat_keyboard_end_grab(seat);
 
     // Give the layer seat keyboard focus so clients (e.g. Noctalia) receive Escape.
-    m_server->notifyKeyboardEnter(surface);
+    m_server->keyboards().notifyEnter(surface);
     m_server->refreshOutputPolicies();
   }
 
@@ -361,7 +362,7 @@ namespace umbriel {
 
     m_server->deactivateViews(nullptr);
     // focus() would end the popup's keyboard grab, and wlroots answers that by dismissing the popup. Enter past it.
-    m_server->notifyKeyboardEnter(m_layerSurface->surface, Server::KeyboardGrab::Bypass);
+    m_server->keyboards().notifyEnter(m_layerSurface->surface, Keyboards::Grab::Bypass);
     m_server->refreshOutputPolicies();
   }
 

@@ -416,13 +416,13 @@ namespace umbriel {
     setFadeAlpha(m_fadeAlpha);
     if (m_inScratchpad) {
       // A scratchpad lifted over fullscreen sits above the drag tree's usual place; keep the member above its backdrop.
-      wlr_scene_node_place_above(&m_server->dragTree()->node, &m_server->scratchpadTree()->node);
+      m_server->sceneRoots().liftDragAbove(SceneRoot::Scratchpads);
     } else if (m_pinned) {
-      wlr_scene_node_place_above(&m_server->dragTree()->node, &m_server->pinnedTree()->node);
+      m_server->sceneRoots().liftDragAbove(SceneRoot::Pinned);
     } else if (m_workspace != nullptr && m_workspace->floatingLayerRaised()) {
-      wlr_scene_node_place_above(&m_server->dragTree()->node, &m_server->fullscreenTree()->node);
+      m_server->sceneRoots().liftDragAbove(SceneRoot::Fullscreen);
     }
-    setSceneParent(m_server->dragTree());
+    setSceneParent(m_server->sceneRoots().tree(SceneRoot::Drag));
     setNodeEnabled(true);
     resetSurfaceClip();
     raiseToTop();
@@ -535,7 +535,7 @@ namespace umbriel {
       m_ssdFrame->setBlurLive(false);
     }
     setFadeAlpha(m_fadeAlpha);
-    wlr_scene_node_place_below(&m_server->dragTree()->node, &m_server->dragIconTree()->node);
+    m_server->sceneRoots().settleDrag();
     if (m_pinned) {
       restorePinnedSceneParent();
       if (m_workspace != nullptr) {
@@ -926,7 +926,10 @@ namespace umbriel {
         wlr_scene_node_set_animation(surfaceNode, FX_SLOT_WINDOWS_RESIZE, resizeShader, &parameters);
         const wlr_box empty{};
         wlr_scene_node_set_animation_output_clip(surfaceNode, m_heldSnapshotMasked ? &empty : nullptr);
-        m_resizeCrossfadeSlotBound = true;
+        if (!m_resizeCrossfadeSlotBound) {
+          m_resizeCrossfadeSlotBound = true;
+          applyEffectiveOpacity();
+        }
       } else if (m_resizeCrossfadeSlotBound) {
         if (surfaceNode != nullptr) {
           wlr_scene_node_set_animation_output_clip(surfaceNode, nullptr);
@@ -935,6 +938,7 @@ namespace umbriel {
         m_resizeCrossfadeSlotBound = false;
         m_resizeCrossfadeTransitionId = 0;
         m_resizeCrossfadeStartMsec.reset();
+        applyEffectiveOpacity();
       }
     }
     // Only the view's own content tree deforms; overview cards stay rigid.

@@ -204,6 +204,18 @@ UMBRIEL_TEST(parsesSimpleActions) {
   CHECK(bind.action == KeybindAction::SessionQuit);
 }
 
+UMBRIEL_TEST(overviewActionsTakeAnOptionalSpreadMode) {
+  Keybind bind;
+  CHECK(parseAction("overview-toggle", bind));
+  const auto* plain = umbriel::payloadIf<umbriel::OverviewModeArg>(bind);
+  CHECK(plain == nullptr || !plain->spread);
+  CHECK(parseAction("overview-open spread", bind));
+  CHECK(bind.action == KeybindAction::OverviewOpen);
+  const auto* spread = umbriel::payloadIf<umbriel::OverviewModeArg>(bind);
+  CHECK(spread != nullptr && spread->spread);
+  CHECK(!parseAction("overview-close spread", bind));
+}
+
 UMBRIEL_TEST(parsesSessionQuitConfirmation) {
   Keybind bind;
   CHECK(parseAction("session-quit", bind));
@@ -762,6 +774,7 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
     case ActionArgKind::OptionalScratchpad:
     case ActionArgKind::OptionalWindowId:
     case ActionArgKind::SkipConfirmation:
+    case ActionArgKind::OverviewMode:
       break;
     case ActionArgKind::Command:
       input += " value";
@@ -883,6 +896,9 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
     case ActionArgKind::SkipConfirmation:
       CHECK(umbriel::payloadIf<umbriel::QuitArg>(bind) != nullptr);
       break;
+    case ActionArgKind::OverviewMode:
+      CHECK(umbriel::payloadIf<umbriel::OverviewModeArg>(bind) != nullptr);
+      break;
     case ActionArgKind::SdrWhite:
       CHECK(umbriel::payloadIf<umbriel::SdrWhiteArg>(bind) != nullptr);
       break;
@@ -900,14 +916,15 @@ UMBRIEL_TEST(rejectsUnknownActions) {
   Keybind bind;
   CHECK(!parseAction("", bind));
   CHECK(!parseAction("not-an-action", bind));
-  CHECK(!parseAction("window-clos", bind));        // truncated
-  CHECK(!parseAction("window-close-extra", bind)); // superstring
-  CHECK(!parseAction("overview-open arg", bind));  // takes no argument
-  CHECK(!parseAction("window-focus", bind));       // requires an argument
-  CHECK(!parseAction("window-focus ''", bind));    // requires a non-empty argument
-  CHECK(!parseAction("spawn", bind));              // requires an argument
-  CHECK(!parseAction("spawn   ", bind));           // requires a non-empty argument
-  CHECK(!parseAction("window-close:abc", bind));   // colon form is not an action name
+  CHECK(!parseAction("window-clos", bind));                // truncated
+  CHECK(!parseAction("window-close-extra", bind));         // superstring
+  CHECK(!parseAction("overview-open arg", bind));          // takes no argument
+  CHECK(!parseAction("overview-toggle workspaces", bind)); // only `spread` names a mode
+  CHECK(!parseAction("window-focus", bind));               // requires an argument
+  CHECK(!parseAction("window-focus ''", bind));            // requires a non-empty argument
+  CHECK(!parseAction("spawn", bind));                      // requires an argument
+  CHECK(!parseAction("spawn   ", bind));                   // requires a non-empty argument
+  CHECK(!parseAction("window-close:abc", bind));           // colon form is not an action name
   CHECK(!parseAction("workspace-switch:2", bind));
   CHECK(!parseAction("spawn:kitty", bind));
 }
@@ -925,6 +942,7 @@ UMBRIEL_TEST(everyActionSpecRoundTripsThroughParseAction) {
     case ActionArgKind::OptionalScratchpad:
     case ActionArgKind::OptionalWindowId:
     case ActionArgKind::SkipConfirmation:
+    case ActionArgKind::OverviewMode:
       break;
     case ActionArgKind::Command:
       input += " true";
@@ -1135,6 +1153,8 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       return " -1";
     case ActionArgKind::SkipConfirmation:
       return " skip-confirmation";
+    case ActionArgKind::OverviewMode:
+      return " spread";
     case ActionArgKind::SdrWhite:
       return " 200 --output DP-1";
     case ActionArgKind::WindowMoveTo:
@@ -1197,6 +1217,8 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       return "<nits> [--output <output>]";
     case ActionArgKind::SkipConfirmation:
       return "[skip-confirmation]";
+    case ActionArgKind::OverviewMode:
+      return "[spread]";
     case ActionArgKind::WindowMoveTo:
       return "<anchor> <x> <y> [--window <window-id>]";
     case ActionArgKind::WindowMoveBy:
@@ -1215,7 +1237,8 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
     if (spec.argKind == ActionArgKind::OptionalOutput
         || spec.argKind == ActionArgKind::OptionalScratchpad
         || spec.argKind == ActionArgKind::OptionalWindowId
-        || spec.argKind == ActionArgKind::SkipConfirmation) {
+        || spec.argKind == ActionArgKind::SkipConfirmation
+        || spec.argKind == ActionArgKind::OverviewMode) {
       Keybind bare;
       CHECK(parseAction(spec.name, bare));
       CHECK(bare.action == spec.action);

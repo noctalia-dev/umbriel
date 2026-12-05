@@ -180,6 +180,34 @@ namespace umbriel {
         NamedScrollingColumnChange change
     );
     void layoutDetach(View* view, bool animate = false);
+    // What a tile leaves behind when its view starts floating: where the layout drew it, and the column extent to
+    // restore if the view tiles again. `slot` is empty when the view was not in the layout.
+    struct ReleasedTile {
+      std::optional<wlr_box> slot;
+      std::optional<double> extent;
+      bool remaximize = false;
+    };
+    // Takes `view` out of the layout so it can float, settling any pending arrange first so the slot does not depend
+    // on frame timing. A full-width column gives up that state with it.
+    ReleasedTile releaseTile(View& view);
+    // Gives the scrolling column `view` just created back the extent it had before it floated; joining a named column
+    // keeps that column's established extent, so `ownsExtent` is false there. Returns whether `view` has a scrolling
+    // column, which consumes the saved extent either way.
+    bool restoreTileExtent(View& view, std::optional<int> extentPx, std::optional<double> extent, bool ownsExtent);
+    // A tiled view changed the size it presents (fullscreen, maximize to edges): scroll it into view and arrange.
+    // `Now` arranges on this stack, for transitions whose client configure is already scheduled or must carry the new
+    // size before the client commits again; `NextFrame` records the arrange for the next frame.
+    enum class ArrangeTiming : uint8_t { Now, NextFrame };
+    void presentTileChange(View& view, ArrangeTiming timing, bool animate);
+    // Sets whether `view`'s column spans the viewport (maximize of a tiled window) and arranges at the next frame.
+    void setColumnFullWidth(View& view, bool fullWidth, bool animate);
+    // The width fraction of `view`'s scrolling column, or nullopt when it is not in one.
+    std::optional<double> columnWidthFraction(const View& view) const;
+    // The width fraction a new scrolling column gets. Only meaningful on a scrolling workspace.
+    double defaultColumnWidthFraction() const;
+    // Applies a window rule's extent to `view`'s scrolling column, pixels over a fraction, and arranges at the next
+    // frame. Does nothing when the view has no scrolling column.
+    void setColumnExtent(View& view, std::optional<int> extentPx, std::optional<double> extent);
     // Keeps a closed tile's held snapshot until the tiles filling its space have redrawn at their new sizes.
     void holdCloseSnapshot(CloseSnapshotId snapshot);
     // Focus is about to move with a layout change: to an opening tile, or away from a closing one. Members keep drawing
@@ -299,7 +327,9 @@ namespace umbriel {
     // Own every view close snapshot so it follows workspace visibility and translation: the workspace translates the
     // snapshot with its slides and hides it while the workspace is not showing. A scratchpad workspace is always
     // active, so its snapshots instead follow the pad's own visibility fade.
-    void trackCloseSnapshot(CloseSnapshotId id, const wlr_box& outputBox);
+    // `tiled`: the snapshot is of a window in this workspace's tiled layer, so it fades in place under the floating
+    // layer instead of over every window.
+    void trackCloseSnapshot(CloseSnapshotId id, const wlr_box& outputBox, bool tiled);
     // Drop `view` from the running motion without touching its presentation; the caller now owns its box.
     void releaseLayoutMotion(View* view);
     // The running motion's progress, for the windows_move shader; null when no motion runs.
@@ -414,6 +444,8 @@ namespace umbriel {
     wlr_scene_tree* m_tree = nullptr;
     wlr_scene_tree* m_tileShadowLayer = nullptr;
     wlr_scene_tree* m_tiledLayer = nullptr;
+    // Close and held snapshots of tiles, above the live tiles and below the floating layer.
+    wlr_scene_tree* m_tiledSnapshotLayer = nullptr;
     wlr_scene_tree* m_floatingLayer = nullptr;
     wlr_scene_tree* m_fullscreenTree = nullptr;
     struct LayoutMotion {
@@ -452,6 +484,7 @@ namespace umbriel {
     struct TrackedCloseSnapshot {
       CloseSnapshotId id = kInvalidCloseSnapshot;
       wlr_box canvas{};
+      bool inTree = false; // under m_tree, so it already follows the workspace slide
     };
     std::vector<TrackedCloseSnapshot> m_trackedCloseSnapshots;
     TabPresenter m_tabs{*this};

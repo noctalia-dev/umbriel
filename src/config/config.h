@@ -138,8 +138,12 @@ namespace umbriel {
     bool operator==(const WorkspaceConfig&) const = default;
   };
 
-  // A user-defined scratchpad. An empty list means that Umbriel provides the
-  // implicit scratchpad named "default" instead.
+  // The scratchpad Umbriel provides when the configuration defines none; a wordless scratchpad action addresses it
+  // too.
+  inline constexpr std::string_view kImplicitScratchpad = "default";
+
+  // A user-defined scratchpad. An empty list means Umbriel provides the implicit scratchpad
+  // `kImplicitScratchpad` instead.
   struct ScratchpadConfig {
     std::string name;
     std::string spawnWhenEmpty;
@@ -273,6 +277,15 @@ namespace umbriel {
     Off,
     Timeout,
     Sticky,
+  };
+
+  // What a touchpad swipe in one direction drives. Workspaces switches along the workspace axis and scrolls the strip
+  // across it; the overview values open that overview mode.
+  enum class SwipeAction : uint8_t {
+    None,
+    Workspaces,
+    Overview,
+    OverviewSpread,
   };
 
   enum class WindowDragToggle : uint8_t {
@@ -514,6 +527,7 @@ namespace umbriel {
     std::optional<double> opacity; // 0.0-1.0
     std::optional<bool> blur;
     std::optional<bool> blurPopups;
+    std::optional<bool> blurClientRequests;
     std::optional<double> blurIgnoreAlpha;
     std::optional<bool> blurOptimized;
     std::optional<TitleBarMode> titleBar;
@@ -587,6 +601,7 @@ namespace umbriel {
           && opacity == other.opacity
           && blur == other.blur
           && blurPopups == other.blurPopups
+          && blurClientRequests == other.blurClientRequests
           && blurIgnoreAlpha == other.blurIgnoreAlpha
           && blurOptimized == other.blurOptimized
           && titleBar == other.titleBar
@@ -639,6 +654,7 @@ namespace umbriel {
     std::optional<double> opacity;
     std::optional<bool> blur;
     std::optional<bool> blurPopups;
+    std::optional<bool> blurClientRequests;
     std::optional<double> blurIgnoreAlpha;
     std::optional<bool> blurOptimized;
     std::optional<TitleBarMode> titleBar;
@@ -814,8 +830,7 @@ namespace umbriel {
       bool opaqueFullscreen = true;
       struct Blur {
         bool enabled = true;
-        // Honor client-requested backdrop blur (ext_background_effect_v1). Off withdraws the protocol's blur
-        // capability and ignores requests.
+        // Default for honoring client-requested backdrop blur; window rules may override it.
         bool clientRequests = true;
         bool optimized = true;
         int passes = 2;
@@ -1059,8 +1074,17 @@ namespace umbriel {
       // Keyboard shortcut badges on overview cards. Pressing a badge key focuses
       // that window and closes the overview.
       bool shortcuts = true;
+      // Window title on every overview card.
+      bool titles = true;
+      // Close button on every overview card.
+      bool closeButtons = true;
       // Favorite badge keys in preference order, one ASCII character each.
       std::string shortcutKeys = "1234567890";
+      struct Spread {
+        bool allWorkspaces = true;
+        bool allOutputs = true;
+        bool operator==(const Spread&) const = default;
+      } spread;
       bool operator==(const Overview&) const = default;
     } overview;
 
@@ -1245,6 +1269,24 @@ namespace umbriel {
         std::optional<ScrollMethod> scrollMethod;
         std::optional<ClickMethod> clickMethod;
         std::optional<TapButtonMap> tapButtonMap;
+        // Physical finger directions of a 3- or 4-finger swipe, independent of natural scrolling.
+        struct SwipeDirections {
+          SwipeAction up = SwipeAction::Workspaces;
+          SwipeAction down = SwipeAction::Workspaces;
+          SwipeAction left = SwipeAction::Workspaces;
+          SwipeAction right = SwipeAction::Workspaces;
+          bool operator==(const SwipeDirections&) const = default;
+        };
+        struct Gestures {
+          SwipeDirections threeFinger;
+          SwipeDirections fourFinger{
+              .up = SwipeAction::Overview,
+              .down = SwipeAction::None,
+              .left = SwipeAction::None,
+              .right = SwipeAction::None,
+          };
+          bool operator==(const Gestures&) const = default;
+        } gestures;
         bool operator==(const Touchpad&) const = default;
       } touchpad;
 
@@ -1270,6 +1312,8 @@ namespace umbriel {
         bool hardwareCursor = true;
         // Warp to the window selected by explicit focus-navigation actions.
         bool followsFocus = false;
+        // Warp to a newly mapped window that receives initial focus.
+        bool warpOnOpen = false;
         bool hideWhenTyping = false;
         // Milliseconds without pointer activity before hiding the cursor. Zero disables it.
         int hideTimeoutMs = 0;
@@ -1357,6 +1401,14 @@ namespace umbriel {
     std::vector<SecurityContextRule> securityContextRules;
     std::vector<ScratchpadConfig> scratchpads;   // [[scratchpad]] definitions
     std::vector<WorkspaceConfig> workspaceRules; // [[workspace]] declarations and layout rules
+
+    // Capabilities are manager-wide, so a window rule may require blur even when the default is off.
+    bool clientBlurAvailable() const {
+      return appearance.blur.enabled
+          && (appearance.blur.clientRequests || std::ranges::any_of(windowRules, [](const WindowRule& rule) {
+                return rule.blurClientRequests.value_or(false);
+              }));
+    }
 
     // True when any surface may sample the cached background blur, so every
     // output has to keep its optimized blur node alive.

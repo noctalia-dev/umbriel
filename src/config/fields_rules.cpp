@@ -28,7 +28,7 @@ namespace umbriel {
                   errorAt(node.source(), "{} must be a string", path);
                 } else if (name->empty()) {
                   errorAt(node.source(), "{} must not be empty", path);
-                } else if (*name == "default") {
+                } else if (*name == kImplicitScratchpad) {
                   errorAt(node.source(), "{} 'default' is reserved for the implicit scratchpad", path);
                 } else {
                   target.name = *name;
@@ -246,6 +246,7 @@ namespace umbriel {
           boolean("tearing", &W::allowTearing),
           boolean("blur", &W::blur),
           boolean("blur_popups", &W::blurPopups),
+          boolean("blur_client_requests", &W::blurClientRequests),
           boolean("blur_optimized", &W::blurOptimized),
           real("dim_behind", 0.0, 1.0, &W::dimBehind),
           real("opacity", 0.0, 1.0, &W::opacity),

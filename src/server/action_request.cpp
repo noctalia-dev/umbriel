@@ -187,7 +187,7 @@ namespace umbriel {
         }
         return LayoutModeArg{.mode = mode, .toggleSequence = {}};
       }
-      if (layout != "toggle") {
+      if (layout != kLayoutModeToggleWord) {
         fields.fail(std::format("unknown layout \"{}\"", layout));
         return std::nullopt;
       }
@@ -347,6 +347,17 @@ namespace umbriel {
         }
         return arg;
       }
+      case ActionArgKind::OverviewMode: {
+        std::string mode;
+        if (!fields.only({"mode"}) || !fields.string("mode", false, mode)) {
+          return std::nullopt;
+        }
+        if (!mode.empty() && mode != "workspaces" && mode != kOverviewSpreadWord) {
+          fields.fail("\"mode\" must be workspaces or spread");
+          return std::nullopt;
+        }
+        return OverviewModeArg{.spread = mode == kOverviewSpreadWord};
+      }
       case ActionArgKind::SdrWhite: {
         SdrWhiteArg arg;
         if (!fields.only({"nits", "output"})
@@ -485,7 +496,7 @@ namespace umbriel {
             if (arg.mode) {
               request["layout"] = layoutModeName(*arg.mode);
             } else {
-              request["layout"] = "toggle";
+              request["layout"] = kLayoutModeToggleWord;
               if (!arg.toggleSequence.empty()) {
                 nlohmann::json cycle = nlohmann::json::array();
                 for (const LayoutMode mode : arg.toggleSequence) {
@@ -503,6 +514,10 @@ namespace umbriel {
           } else if constexpr (std::is_same_v<Arg, QuitArg>) {
             if (arg.skipConfirmation) {
               request["skip_confirmation"] = true;
+            }
+          } else if constexpr (std::is_same_v<Arg, OverviewModeArg>) {
+            if (arg.spread) {
+              request["mode"] = kOverviewSpreadWord;
             }
           } else if constexpr (
               std::is_same_v<Arg, EffectWindowArg>

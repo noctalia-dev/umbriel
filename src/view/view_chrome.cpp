@@ -107,9 +107,7 @@ namespace umbriel {
     }
     const int previousHeight = m_ssdFrame != nullptr ? m_ssdFrame->titleBarHeight() : 0;
     if (previousHeight != titleBarHeight()) {
-      if (m_workspace != nullptr) {
-        m_workspace->markArrange();
-      }
+      placementFactsChanged();
       m_server->scheduleIpcWindowsEvent();
     }
     if ((titleBarHeight() > 0 || !m_tiled) && m_ssdFrame == nullptr) {
@@ -367,8 +365,10 @@ namespace umbriel {
   float View::surfaceBlurAlpha() const {
     // A client request is its own opt-in, so the rule's blur fade must not gate it; a window with a rule keeps the
     // rule's fade. Both paths still follow the lifecycle fade and the overview dim.
-    const bool clientBlur =
-        m_clientBlurRequested && config().appearance.blur.enabled && config().appearance.blur.clientRequests;
+    const auto& blur = config().appearance.blur;
+    const bool clientBlur = m_clientBlurRequested
+        && blur.enabled
+        && m_decoration.blurOptions().clientRequests.value_or(blur.clientRequests);
     return clientBlur ? m_fadeAlpha * m_overviewOpacity : blurAlpha();
   }
 
@@ -527,8 +527,8 @@ namespace umbriel {
     updateBorderGeometry();
     applyCornerRadius();
     applyDynamicRules();
-    if (notifyAloneStateChanged() && m_workspace != nullptr) {
-      m_workspace->markArrange();
+    if (notifyAloneStateChanged()) {
+      placementFactsChanged();
     }
     updateShadow();
     reloadBackdropColor();

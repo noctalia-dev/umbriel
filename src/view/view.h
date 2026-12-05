@@ -247,6 +247,10 @@ namespace umbriel {
     // The toplevel view owning `surface` after walking xdg popup parents, or
     // nullptr when the surface is not under a view (layer surfaces, cursors).
     static View* fromSurface(wlr_surface* surface);
+    // Workspace installs this so a view can report that a fact its workspace's arrangement reads changed (title bar
+    // height, pinned state, alone state) without deciding the arrangement itself.
+    using PlacementObserver = void (*)(Workspace& workspace);
+    static void setPlacementObserver(PlacementObserver observer) { s_placementObserver = observer; }
 
     // Mechanism only: applies seat keyboard, activation chrome, and raise. Policy lives in Server::focusView; do not
     // call from input/event code. `withKeyboard` is false while overview owns the seat: chrome and activation still
@@ -533,9 +537,16 @@ namespace umbriel {
     bool animatesOn(const Output* output) const override;
 
   private:
+    void placementFactsChanged() const {
+      if (m_workspace != nullptr && s_placementObserver != nullptr) {
+        s_placementObserver(*m_workspace);
+      }
+    }
+    inline static PlacementObserver s_placementObserver = nullptr;
     // `withShadow` copies the shadow. `resolvedWorkspace` is the workspace `handleUnmap` resolved before an attached
     // dialog loses its link; null falls back to this view's own workspace.
     CloseSnapshotId captureSnapshot(bool held, bool withShadow, Workspace* resolvedWorkspace = nullptr);
+    friend class Activation;
     friend class Cursor;
     friend class ScratchpadManager;
     friend class ColorManager;
