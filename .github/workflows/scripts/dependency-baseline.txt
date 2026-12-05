@@ -148,6 +148,7 @@ src/view/view_state.cpp
 src/workspace/drop_target.cpp
 src/workspace/scratchpad.cpp
 src/workspace/workspace.cpp
+src/workspace/workspace_group.cpp
 src/xwayland/unmanaged.cpp
 src/xwayland/window.cpp
 src/xwayland/xwayland.cpp
