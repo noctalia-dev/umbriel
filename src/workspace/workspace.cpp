@@ -883,7 +883,7 @@ namespace umbriel {
 
   void Workspace::presentTileChange(View& view, ArrangeTiming timing, bool animate, bool reveal) {
     if (reveal) {
-      snapVisible(&view);
+      snapAcrossViewportFill(&view);
     }
     if (timing == ArrangeTiming::Now) {
       arrange(animate);
@@ -894,11 +894,16 @@ namespace umbriel {
 
   void Workspace::setColumnFullWidth(View& view, bool fullWidth, bool animate) {
     const int column = m_layout->columnOf(&view);
-    if (column >= 0 && m_layout->isFullWidth(column) != fullWidth) {
+    const bool toggled = column >= 0 && m_layout->isFullWidth(column) != fullWidth;
+    if (toggled) {
       m_layout->toggleFullWidth(column);
     }
     view.setMaximizedState(fullWidth);
-    reevaluateFocusedColumn();
+    if (toggled && &view == m_focusedView) {
+      snapAcrossViewportFill(&view);
+    } else {
+      reevaluateFocusedColumn();
+    }
     markArrange(animate);
   }
 
@@ -2743,7 +2748,7 @@ namespace umbriel {
     }
     const bool fullWidth = m_layout->toggleFullWidth(column);
     m_focusedView->setMaximizedState(fullWidth);
-    reevaluateFocusedColumn();
+    snapAcrossViewportFill(m_focusedView);
     markArrange();
     return true;
   }
@@ -2899,12 +2904,12 @@ namespace umbriel {
     }
   }
 
-  void Workspace::snapVisible(const View* view) {
+  void Workspace::snapAcrossViewportFill(const View* view) {
     ScrollingLayout* scrolling = scrollingLayout();
     if (scrolling == nullptr || m_group == nullptr || m_group->output() == nullptr) {
       return;
     }
-    scrolling->snapVisible(scrolling->columnOf(view), scrollViewportExtent());
+    scrolling->snapAcrossViewportFill(scrolling->columnOf(view), scrollViewportExtent());
   }
 
   double Workspace::scrollFractionToReveal(const View* view) const {
