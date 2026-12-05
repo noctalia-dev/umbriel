@@ -42,15 +42,6 @@ UMBRIEL_TEST(onlyThreeAndFourFingersHaveSlotsAndAllNoneForwards) {
   );
 }
 
-UMBRIEL_TEST(defaultFourFingerSwipeDownClosesEitherMode) {
-  const SwipeSlots& slots = Gestures{}.fourFinger;
-  CHECK(umbriel::openOverviewDirection(slots, SwipeDirection::Down, false) == kUp);
-  CHECK(umbriel::openOverviewDirection(slots, SwipeDirection::Up, false) == kUp);
-  CHECK(!umbriel::openOverviewDirection(slots, SwipeDirection::Left, false).has_value());
-  CHECK(umbriel::openOverviewDirection(slots, SwipeDirection::Down, true) == kUp);
-  CHECK(umbriel::openOverviewDirection(slots, SwipeDirection::Up, true) == kUp);
-}
-
 UMBRIEL_TEST(eachModeClosesAgainstTheDirectionThatOpensIt) {
   const SwipeSlots slots{
       .up = SwipeAction::Overview,

@@ -1284,7 +1284,7 @@ namespace umbriel {
           SwipeDirections threeFinger;
           SwipeDirections fourFinger{
               .up = SwipeAction::Overview,
-              .down = SwipeAction::None,
+              .down = SwipeAction::OverviewSpread,
               .left = SwipeAction::None,
               .right = SwipeAction::None,
           };
