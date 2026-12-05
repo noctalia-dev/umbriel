@@ -28,6 +28,12 @@ namespace umbriel {
     self->beginSessionLock(static_cast<wlr_session_lock_v1*>(data));
   }
   void Server::beginSessionLock(wlr_session_lock_v1* lock) {
+    if (m_sessionLock != nullptr) {
+      kLog.info("denying session lock; one is already active");
+      wlr_session_lock_v1_destroy(lock);
+      return;
+    }
+
     m_permissions->failGlobalShortcuts();
     if (m_globalShortcuts != nullptr) {
       m_globalShortcuts->suspend();
@@ -37,11 +43,6 @@ namespace umbriel {
     }
     if (m_permissions->captureApprovalPending()) {
       m_permissions->dismissConfirmation();
-    }
-    if (m_sessionLock != nullptr) {
-      kLog.info("denying session lock; one is already active");
-      wlr_session_lock_v1_destroy(lock);
-      return;
     }
 
     m_sessionLock = std::make_unique<SessionLock>(*this, lock);

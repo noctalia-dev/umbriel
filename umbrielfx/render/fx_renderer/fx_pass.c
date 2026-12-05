@@ -2491,14 +2491,16 @@ void fx_render_pass_add_rect_grad(
   struct fx_renderer* renderer = pass->buffer->renderer;
 
   if (renderer->shaders.quad_grad.max_len <= fx_options->gradient.count) {
-    glDeleteProgram(renderer->shaders.quad_grad.program);
-    if (!link_quad_grad_program(&renderer->shaders.quad_grad, fx_options->gradient.count + 1)) {
+    struct quad_grad_shader next = {0};
+    if (!link_quad_grad_program(&next, fx_options->gradient.count + 1)) {
       wlr_log(
-          WLR_ERROR, "Could not link quad shader after updating max_len to %d. Aborting renderer",
+          WLR_ERROR, "Could not link quad gradient shader for max_len=%d; skipping gradient draw",
           fx_options->gradient.count + 1
       );
-      abort();
+      return;
     }
+    glDeleteProgram(renderer->shaders.quad_grad.program);
+    renderer->shaders.quad_grad = next;
   }
 
   struct wlr_box box;
