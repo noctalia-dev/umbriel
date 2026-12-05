@@ -362,6 +362,10 @@ namespace umbriel {
       }
       // Whatever focused a tab, a click on its bar, a keybind, activation, or IPC, puts that tab on show.
       m_tabs.focusChanged(view);
+      // Focusing a covered tile ends the maximize, so the focused tile is never hidden.
+      if (view != nullptr && view != m_layout->maximizedView() && view->tiled() && m_layout->columnOf(view) >= 0) {
+        endMaximizedTile();
+      }
     }
   }
 
@@ -522,6 +526,7 @@ namespace umbriel {
     if (std::erase(m_views, view) > 0) {
       m_group->server()->scheduleIpcWorkspacesEvent();
     }
+    view->setLayoutCovered(false);
     // Drop the cached holders, so a replacement window is still noticed as new.
     std::erase(m_lastAloneViews, view);
     if (view == m_lastOnlyWindowView) {
@@ -649,6 +654,7 @@ namespace umbriel {
     }
     if (origin == LayoutAttachOrigin::OpeningView || origin == LayoutAttachOrigin::MovedView) {
       exitFullscreenForIncomingView(view);
+      endMaximizedTile();
     }
     ScrollingLayout* scrolling = scrollingLayout();
     const std::optional<std::string>& name = view->namedScrollingColumnName();
@@ -892,7 +898,64 @@ namespace umbriel {
     }
   }
 
+  void Workspace::setTileMaximized(View& view, bool maximized, bool animate) {
+    const bool current = m_layout->maximizedView() == &view;
+    // Only the focused tile maximizes, so a request from a tile in the background never covers the one in use.
+    if (maximized && !current && (&view != m_focusedView || m_layout->columnOf(&view) < 0)) {
+      view.setMaximizedState(false);
+      return;
+    }
+    if (current == maximized) {
+      view.setMaximizedState(maximized);
+      return;
+    }
+    m_layout->setMaximizedView(maximized ? &view : nullptr);
+    if (maximized) {
+      view.raiseToTop();
+    }
+    if (animate) {
+      // Arrange before the window hears of its new state, so the motion starts from the box on screen and owns the
+      // presentation from its first frame.
+      arrange(true);
+    }
+    view.setMaximizedState(maximized);
+    markArrange(animate);
+  }
+
+  void Workspace::endMaximizedTile() {
+    if (m_layout->maximizedView() == nullptr) {
+      return;
+    }
+    m_layout->setMaximizedView(nullptr);
+    markArrange();
+  }
+
+  void Workspace::syncMaximizedTile(bool settled) {
+    const View* maximized = m_layout->maximizedView();
+    const bool tileMaximize = scrollingLayout() == nullptr;
+    m_coverPending = false;
+    for (View* view : m_views) {
+      if (view == nullptr) {
+        continue;
+      }
+      const bool tile = view->tiled() && m_layout->columnOf(view) >= 0;
+      // A maximize the layout ended on its own (a resize, a layout switch) ends on the window as well.
+      if (tileMaximize && tile && view != maximized && view->scheduledMaximized() && !view->maximizedToEdges()) {
+        view->setMaximizedState(false);
+      }
+      // Covered tiles hide once the maximized tile has grown over them, and show again before it shrinks. A fullscreen
+      // tile shows above it, as above any tile.
+      const bool covered = maximized != nullptr && tile && view != maximized && !view->scheduledFullscreen();
+      view->setLayoutCovered(covered && (settled || view->layoutCovered()));
+      m_coverPending = m_coverPending || (covered && !view->layoutCovered());
+    }
+  }
+
   void Workspace::setColumnFullWidth(View& view, bool fullWidth, bool animate) {
+    if (scrollingLayout() == nullptr) {
+      setTileMaximized(view, fullWidth, animate);
+      return;
+    }
     const int column = m_layout->columnOf(&view);
     const bool toggled = column >= 0 && m_layout->isFullWidth(column) != fullWidth;
     if (toggled) {
@@ -1313,6 +1376,7 @@ namespace umbriel {
       for (const ResizeRequest& request : resizeRequests) {
         request.view->requestTiledSize(request.width, request.height);
       }
+      syncMaximizedTile(false);
       return;
     }
 
@@ -1326,6 +1390,7 @@ namespace umbriel {
     if (overviewActive) {
       overview->onWorkspaceArranged(this);
     }
+    syncMaximizedTile(false);
   }
 
   void Workspace::syncViewPresentation(View* view) {
@@ -1894,6 +1959,10 @@ namespace umbriel {
   }
 
   bool Workspace::tickLayoutMotion(double nowMsec) {
+    // A motion can end without a final tick, as when a hold for an opener releases with nothing to move.
+    if (m_coverPending && !layoutMotionActive()) {
+      syncMaximizedTile(true);
+    }
     if (m_motion.waiting && tickLayoutMotionWait(nowMsec)) {
       return true;
     }
@@ -1946,6 +2015,7 @@ namespace umbriel {
         entry.view->endLayoutMotion();
       }
     }
+    syncMaximizedTile(true);
     return false;
   }
 
@@ -1963,6 +2033,7 @@ namespace umbriel {
     for (const LayoutMotion::ViewEntry& entry : views) {
       entry.view->endLayoutMotion();
     }
+    syncMaximizedTile(true);
   }
 
   void Workspace::trackCloseSnapshot(CloseSnapshotId id, const wlr_box& outputBox, bool tiled) {
@@ -2350,6 +2421,7 @@ namespace umbriel {
   }
 
   bool Workspace::swapFocusedInCycle(int direction) {
+    endMaximizedTile();
     std::vector<View*> ring;
     for (const Column& column : m_layout->columns()) {
       ring.insert(ring.end(), column.views.begin(), column.views.end());
@@ -2374,6 +2446,7 @@ namespace umbriel {
   }
 
   bool Workspace::swapFocusedInDirection(bool horizontal, int direction) {
+    endMaximizedTile();
     flushArrange();
     // Geometry only: the focus memory directional focus applies could pick a diagonal tile.
     std::vector<LayoutTarget> targets;
@@ -2492,6 +2565,7 @@ namespace umbriel {
     if (m_focusedView != nullptr && m_focusedView->floating()) {
       return m_focusedView->moveFloatingToEdge(direction < 0 ? WLR_EDGE_LEFT : WLR_EDGE_RIGHT);
     }
+    endMaximizedTile();
     if (DwindleLayout* dwindle = dwindleLayout()) {
       if (!dwindle->moveView(m_focusedView, true, direction)) {
         return false;
@@ -2509,6 +2583,7 @@ namespace umbriel {
     if (m_focusedView != nullptr && m_focusedView->floating()) {
       return m_focusedView->moveFloatingToEdge(direction < 0 ? WLR_EDGE_TOP : WLR_EDGE_BOTTOM);
     }
+    endMaximizedTile();
     return scrollingVertical() ? moveLaneAlongStrip(direction) : moveWithinLane(direction);
   }
 
@@ -2516,6 +2591,7 @@ namespace umbriel {
     if (m_focusedView == nullptr) {
       return false;
     }
+    endMaximizedTile();
     const int current = m_layout->columnOf(m_focusedView);
     if (current <= 0) {
       return false;
@@ -2530,6 +2606,7 @@ namespace umbriel {
     if (m_focusedView == nullptr) {
       return false;
     }
+    endMaximizedTile();
     const int current = m_layout->columnOf(m_focusedView);
     const int last = static_cast<int>(m_layout->columns().size()) - 1;
     if (current < 0 || current >= last) {
@@ -2745,6 +2822,10 @@ namespace umbriel {
     const int column = m_layout->columnOf(m_focusedView);
     if (column < 0) {
       return false;
+    }
+    if (scrollingLayout() == nullptr) {
+      setTileMaximized(*m_focusedView, m_layout->maximizedView() != m_focusedView, true);
+      return true;
     }
     const bool fullWidth = m_layout->toggleFullWidth(column);
     m_focusedView->setMaximizedState(fullWidth);

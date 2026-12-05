@@ -77,6 +77,9 @@ namespace umbriel {
     virtual ~LayoutSnapshot() = default;
     virtual LayoutMode mode() const = 0;
     virtual size_t memberCount() const = 0;
+
+    // The tile a Dwindle or Master maximize was filling the layout area with.
+    std::optional<LayoutMemberId> maximized;
   };
 
   struct LayoutCapture {
@@ -388,6 +391,12 @@ namespace umbriel {
     // is hidden.
     int tabBarReserve(size_t tabs, std::optional<bool> bar) const;
 
+    // Dwindle and Master maximize one tile: it fills the content area of the last arrange while every other tile keeps
+    // its slot underneath. Scrolling widens a column instead and never sets this.
+    const View* maximizedView() const { return m_maximized; }
+    // nullptr ends the maximize.
+    void setMaximizedView(const View* view) { m_maximized = view; }
+
     // Anything only one layout can answer lives on that layout. Reach it through the single downcast seam,
     // Workspace::scrollingLayout(), rather than by asking every layout a question most of them have no answer to.
 
@@ -403,8 +412,23 @@ namespace umbriel {
     // g makes N columns whose fractions sum to 1 tile the viewport exactly.
     int fractionalWidth(int viewportPrimary, double fraction) const;
 
+    // The full-width interface of a layout that maximizes one tile: a column is full width while it holds the
+    // maximized tile, and turning one on maximizes its first view.
+    bool toggleMaximizedColumn(int columnIndex);
+    bool isMaximizedColumn(int columnIndex) const;
+    void clearMaximizedColumn(int columnIndex);
+    // Records the area a maximized tile fills; arrange() calls it.
+    void setMaximizedArea(const wlr_box& usable);
+    // True, with `box` set, when `view` is the maximized tile.
+    bool maximizedBox(const View* view, wlr_box& box) const;
+    // Carry the maximized tile through captureState() and restoreState().
+    void saveMaximized(LayoutSnapshot& snapshot, std::span<const LayoutMember> members) const;
+    void restoreMaximized(const LayoutSnapshot& snapshot, std::span<const LayoutMember> members);
+
     const ResolvedLayoutConfig* m_config = nullptr;
     LayoutConstraintsFn m_constraints = nullptr;
+    const View* m_maximized = nullptr;
+    LayoutTarget m_maximizedArea;
   };
 
   // Single source of truth for the pointer-to-edge proposal shared by every layout and by floating resize:

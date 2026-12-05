@@ -355,6 +355,7 @@ namespace umbriel {
     };
     snapshot->root = saveNode(saveNode, m_root.get());
     snapshot->members = capture.members.size();
+    saveMaximized(*snapshot, capture.members);
     return capture;
   }
 
@@ -406,6 +407,7 @@ namespace umbriel {
     };
 
     m_root = restoreNode(restoreNode, snapshot->root.get(), nullptr);
+    restoreMaximized(*snapshot, members);
     m_targets.clear();
     rebuildFlatColumns();
     return true;
@@ -565,6 +567,9 @@ namespace umbriel {
       return;
     }
     detachNode(node);
+    if (view == m_maximized) {
+      m_maximized = nullptr;
+    }
     std::erase_if(m_targets, [view](const LayoutTarget& t) { return t.view == view; });
     rebuildFlatColumns();
   }
@@ -583,7 +588,10 @@ namespace umbriel {
     swapLeafViews(a, b);
   }
 
-  void DwindleLayout::arrange(const wlr_box& usable) { arrangeArea(contentArea(usable)); }
+  void DwindleLayout::arrange(const wlr_box& usable) {
+    setMaximizedArea(usable);
+    arrangeArea(contentArea(usable));
+  }
 
   void DwindleLayout::arrangeArea(const wlr_box& area) {
     m_targets.clear();
@@ -619,6 +627,10 @@ namespace umbriel {
   }
 
   wlr_box DwindleLayout::targetBox(const View* view) const {
+    wlr_box box{};
+    if (maximizedBox(view, box)) {
+      return box;
+    }
     const auto it = std::ranges::find_if(m_targets, [view](const LayoutTarget& t) { return t.view == view; });
     if (it == m_targets.end()) {
       return {};
@@ -702,45 +714,19 @@ namespace umbriel {
     );
   }
 
-  bool DwindleLayout::toggleFullWidth(int columnIndex) {
-    Node* node = nodeAtFlatIndex(columnIndex);
-    const std::vector<Split> axisSplits = splits(node, Node::HSplit);
-    if (axisSplits.empty()) {
+  bool DwindleLayout::toggleFullWidth(int columnIndex) { return toggleMaximizedColumn(columnIndex); }
+
+  bool DwindleLayout::isFullWidth(int columnIndex) const { return isMaximizedColumn(columnIndex); }
+
+  bool DwindleLayout::setWidthFraction(int columnIndex, double fraction) {
+    if (!applyFraction(splits(nodeAtFlatIndex(columnIndex), Node::HSplit), fraction)) {
       return false;
     }
-    double current = 1.0;
-    double maximum = 1.0;
-    for (const Split& split : axisSplits) {
-      current *= splitShare(split);
-      maximum *= 0.9;
-    }
-    if (current >= maximum - kFractionEpsilon) {
-      applyFraction(axisSplits, 0.5);
-      return false;
-    }
-    applyFraction(axisSplits, 1.0);
+    m_maximized = nullptr;
     return true;
   }
 
-  bool DwindleLayout::isFullWidth(int columnIndex) const {
-    const std::vector<Split> axisSplits = splits(nodeAtFlatIndex(columnIndex), Node::HSplit);
-    if (axisSplits.empty()) {
-      return false;
-    }
-    double current = 1.0;
-    double maximum = 1.0;
-    for (const Split& split : axisSplits) {
-      current *= splitShare(split);
-      maximum *= 0.9;
-    }
-    return current >= maximum - kFractionEpsilon;
-  }
-
-  bool DwindleLayout::setWidthFraction(int columnIndex, double fraction) {
-    return applyFraction(splits(nodeAtFlatIndex(columnIndex), Node::HSplit), fraction);
-  }
-
-  void DwindleLayout::clearFullWidthState(int /*columnIndex*/) {}
+  void DwindleLayout::clearFullWidthState(int columnIndex) { clearMaximizedColumn(columnIndex); }
 
   double DwindleLayout::widthFraction(int columnIndex) const {
     const std::vector<Split> axisSplits = splits(nodeAtFlatIndex(columnIndex), Node::HSplit);
@@ -767,7 +753,11 @@ namespace umbriel {
   }
 
   bool DwindleLayout::setHeightFraction(View* view, double fraction) {
-    return applyFraction(splits(findNode(view), Node::VSplit), fraction);
+    if (!applyFraction(splits(findNode(view), Node::VSplit), fraction)) {
+      return false;
+    }
+    m_maximized = nullptr;
+    return true;
   }
 
   // Drag-and-drop directional insertion
@@ -941,6 +931,7 @@ namespace umbriel {
     if (!hActive && !vActive) {
       return nullptr;
     }
+    m_maximized = nullptr;
     return std::make_unique<DwindleResizeGrab>(
         this, view, hActive, hEdge, hRatio, hSpan, vActive, vEdge, vRatio, vSpan
     );
