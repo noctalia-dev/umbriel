@@ -1109,6 +1109,127 @@ static bool test_effect_bounds(struct fixture* fixture) {
   return ok;
 }
 
+// A live title blur becomes enabled when drag alpha changes 1 -> .99.
+// Its logical visibility expands for fractional damage, not its paint bounds.
+static bool test_title_blur_bounds(struct fixture* fixture) {
+  bool ok = true;
+  const float scales[] = {1, 1.1f, 1.2f, 1.25f};
+  for (size_t si = 0; si < sizeof(scales) / sizeof(scales[0]); ++si) {
+    for (int radius = 0; radius <= 2; radius += 2) {
+      for (int split = 0; split < 2; ++split) {
+        fx_renderer_split_blur_composite_for_test(fixture->renderer, split);
+        struct wlr_scene* scene = wlr_scene_create();
+        struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+        scene->blur_data =
+            (struct blur_data){.radius = 1, .num_passes = 1, .brightness = 0.25f, .contrast = 1, .saturation = 1};
+        const float white[4] = {1, 1, 1, 1};
+        wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, white);
+        struct wlr_scene_blur* blur = wlr_scene_blur_create(&scene->tree, 5, 4);
+        wlr_scene_node_set_position(&blur->node, 4, 4);
+        if (radius > 0) {
+          // Same content-wide inside clip used by a non-overlay SSD title fill.
+          wlr_scene_blur_set_clipped_region(
+              blur,
+              (struct clipped_region){.area = {0, 0, 5, 9}, .corners = {radius, radius, radius, radius}, .inside = true}
+          );
+        }
+        const float translucent_title[4] = {.99f, 0, 0, .99f};
+        struct wlr_scene_rect* title = wlr_scene_rect_create(&scene->tree, 5, 4, translucent_title);
+        wlr_scene_node_set_position(&title->node, 4, 4);
+        if (radius > 0) {
+          wlr_scene_rect_set_clipped_region(title, blur->clipped_region);
+        }
+        for (int phase = 0; phase < 3; ++phase) {
+          const bool dragging = phase == 1;
+          const float alpha = dragging ? .99f : 1;
+          const float color[4] = {alpha, 0, 0, alpha};
+          wlr_scene_rect_set_color(title, color);
+          wlr_scene_node_set_enabled(&blur->node, dragging);
+          // No geometry changes between rest, static grab, and release.
+          struct wlr_output_state state;
+          wlr_output_state_init(&state);
+          wlr_output_state_set_scale(&state, scales[si]);
+          const struct wlr_drm_format* format = get_render_format(fixture, DRM_FORMAT_ARGB8888);
+          struct wlr_swapchain* swapchain = wlr_swapchain_create(fixture->allocator, TEST_WIDTH, TEST_HEIGHT, format);
+          struct wlr_scene_output_state_options options = {.swapchain = swapchain};
+          ok &= check(wlr_scene_output_build_state(output, &state, &options), "live title blur renders");
+          const int left = round(4 * scales[si]), top = left;
+          const int right = round(9 * scales[si]), bottom = round(8 * scales[si]);
+          const int cx = (left + right) / 2, cy = (top + bottom) / 2;
+          const int points[][2] = {{left - 1, cy}, {right, cy}, {cx, top - 1}, {cx, bottom}};
+          for (size_t edge = 0; edge < 4; ++edge) {
+            uint8_t outside[4];
+            ok &= fixture_read_pixel(fixture, state.buffer, points[edge][0], points[edge][1], outside);
+            if (outside[0] != 255) {
+              fprintf(
+                  stderr, "blur fringe scale=%.2f radius=%d split=%d phase=%d edge=%zu value=%u\n", scales[si], radius,
+                  split, phase, edge, outside[0]
+              );
+              ok = false;
+            }
+          }
+          uint8_t inside[4];
+          ok &= fixture_read_pixel(fixture, state.buffer, cx, cy, inside);
+          ok &= check(inside[2] > 200 && inside[0] < 20, "translucent title is composited above the live blur");
+          wlr_output_state_finish(&state);
+          wlr_swapchain_destroy(swapchain);
+        }
+        wlr_scene_node_destroy(&scene->tree.node);
+      }
+    }
+  }
+  fx_renderer_split_blur_composite_for_test(fixture->renderer, false);
+  return ok;
+}
+
+// Opacity changes must not expose pixels hidden only by inaccurate opaque
+// culling. Compare the actual clipped fill with and without visibility culling.
+static bool test_title_opacity_culling(struct fixture* fixture) {
+  bool ok = true;
+  const float scales[] = {1, 1.1f, 1.2f, 1.25f};
+  for (size_t si = 0; si < sizeof(scales) / sizeof(scales[0]); ++si) {
+    for (int position = 1; position < 5; ++position) {
+      for (int inset = 0; inset <= 2; ++inset) {
+        struct wlr_scene* scene = wlr_scene_create();
+        struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+        const float green[4] = {0, 1, 0, 1}, red[4] = {1, 0, 0, 1};
+        wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, green);
+        struct wlr_scene_rect* fill = wlr_scene_rect_create(&scene->tree, 7, 5, red);
+        wlr_scene_node_set_position(&fill->node, position, position);
+        wlr_scene_rect_set_clipped_region(
+            fill,
+            (struct clipped_region){
+                .area = {-inset, -inset, 7 + 2 * inset, 9 + 2 * inset}, .corners = {3, 3, 3, 3}, .inside = true
+            }
+        );
+        uint8_t pixels[2][TEST_WIDTH * TEST_HEIGHT * 4];
+        for (int visibility = 0; visibility < 2; ++visibility) {
+          scene->calculate_visibility = visibility;
+          // Refresh logical visibility after changing the optimization.
+          wlr_scene_node_set_position(&fill->node, position + 1, position);
+          wlr_scene_node_set_position(&fill->node, position, position);
+          struct wlr_output_state state;
+          wlr_output_state_init(&state);
+          wlr_output_state_set_scale(&state, scales[si]);
+          const struct wlr_drm_format* format = get_render_format(fixture, DRM_FORMAT_ARGB8888);
+          struct wlr_swapchain* swapchain = wlr_swapchain_create(fixture->allocator, TEST_WIDTH, TEST_HEIGHT, format);
+          struct wlr_scene_output_state_options options = {.swapchain = swapchain};
+          ok &= check(wlr_scene_output_build_state(output, &state, &options), "clipped title renders");
+          ok &= read_buffer(fixture, state.buffer, DRM_FORMAT_ARGB8888, TEST_WIDTH * 4, pixels[visibility]);
+          wlr_output_state_finish(&state);
+          wlr_swapchain_destroy(swapchain);
+        }
+        if (memcmp(pixels[0], pixels[1], sizeof(pixels[0])) != 0) {
+          fprintf(stderr, "title cull mismatch scale=%f position=%d inset=%d\n", scales[si], position, inset);
+          ok = false;
+        }
+        wlr_scene_node_destroy(&scene->tree.node);
+      }
+    }
+  }
+  return check(ok, "opaque clipped title matches uncullled pixels");
+}
+
 // A border program sees the client hole through umbriel_border_hole and
 // umbriel_border_distance, and its result is cut out of the hole.
 static bool test_border_geometry(struct fixture* fixture) {
@@ -3274,6 +3395,10 @@ int main(int argc, char* argv[]) {
     ok = test_move_margin_damage(&fixture);
   } else if (strcmp(argv[1], "offscreen-margin") == 0) {
     ok = test_offscreen_margin(&fixture);
+  } else if (strcmp(argv[1], "title-blur-bounds") == 0) {
+    ok = test_title_blur_bounds(&fixture);
+  } else if (strcmp(argv[1], "title-opacity-culling") == 0) {
+    ok = test_title_opacity_culling(&fixture);
   } else if (strcmp(argv[1], "border-geometry") == 0) {
     ok = test_border_geometry(&fixture);
   } else if (strcmp(argv[1], "border-geometry-tree") == 0) {

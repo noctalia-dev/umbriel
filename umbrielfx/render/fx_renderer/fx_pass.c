@@ -3407,6 +3407,20 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
     stencil_mask_close(true);
   }
 
+  // Visibility/damage regions can extend beyond the node at fractional
+  // output scales. The full-output composite quad must still paint only the
+  // original blur box; the expanded blur kernel is sampling support, not ink.
+  const pixman_region32_t* original_clip = tex_options->base.clip;
+  pixman_region32_t composite_clip;
+  pixman_region32_init_rect(
+      &composite_clip, tex_options->base.dst_box.x, tex_options->base.dst_box.y, tex_options->base.dst_box.width,
+      tex_options->base.dst_box.height
+  );
+  if (original_clip != NULL) {
+    pixman_region32_intersect(&composite_clip, &composite_clip, original_clip);
+  }
+  tex_options->base.clip = &composite_clip;
+
   const bool sampled_optimized = use_optimized && !has_strength;
   if (fuse) {
     render_blur_composite(
@@ -3444,6 +3458,9 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
     tex_options->clipped_region = fx_options->clipped_region;
     fx_render_pass_add_texture(pass, tex_options);
   }
+
+  tex_options->base.clip = original_clip;
+  pixman_region32_fini(&composite_clip);
 
   wlr_texture_destroy(&blur_texture->wlr_texture);
 
