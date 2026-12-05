@@ -40,7 +40,7 @@ namespace umbriel {
         || (m_tiled && m_workspace != nullptr && m_workspace->inTabGroup(this))) {
       return 0;
     }
-    return config().appearance.titleBar.height;
+    return m_titleBarStyle.height;
   }
 
   bool View::wantsTitleBar(TitleBarMode mode) const {
@@ -129,6 +129,7 @@ namespace umbriel {
     m_ssdFrame->setMaximized(scheduledMaximized() || floatingMaximized());
     m_ssdFrame->setFocused(m_borderFocusedState);
     m_ssdFrame->setAlphas(chromeAlpha(), blurAlpha());
+    m_ssdFrame->setStyle(m_titleBarStyle);
     m_ssdFrame->setColors(m_titleBarColors);
     applyBorderColors();
     m_ssdFrame->setBlurOptions(blurOptions());
@@ -154,6 +155,12 @@ namespace umbriel {
       }
     }
     m_ssdFrame->setButtons(std::span(shown.data(), count));
+  }
+
+  void View::syncTitleBarStyle() {
+    if (m_ssdFrame != nullptr) {
+      m_ssdFrame->setStyle(m_titleBarStyle);
+    }
   }
 
   void View::syncTitleBarColors() {

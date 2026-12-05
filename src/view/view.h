@@ -1082,9 +1082,11 @@ namespace umbriel {
     void refreshTitleBar();
     // A window rule's title_bar_buttons, which replaces [appearance.title_bar] buttons.
     std::optional<std::vector<TitleBarButton>> m_titleBarButtons;
+    Config::Appearance::TitleBar m_titleBarStyle = config().appearance.titleBar;
     Config::Colors::TitleBar m_titleBarColors = config().colors.titleBar;
     // Hand the frame the configured buttons this window can use now: minimize only while it can minimize.
     void syncTitleBarButtons();
+    void syncTitleBarStyle();
     void syncTitleBarColors();
     int m_chromeContentWidth = 0;
     int m_chromeContentHeight = 0;
