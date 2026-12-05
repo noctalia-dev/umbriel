@@ -5,7 +5,6 @@
 #include "input/gestures.h"
 #include "input/seat.h"
 #include "input/toplevel_drag.h"
-#include "layout/drop_target.h"
 #include "layout/layout.h"
 #include "layout/scrolling.h"
 #include "output/output.h"
@@ -17,6 +16,7 @@
 #include "view/view.h"
 #include "wlr.h"
 #include "wlr/util/edges.h"
+#include "workspace/drop_target.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
 

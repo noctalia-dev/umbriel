@@ -2,13 +2,13 @@
 
 #include "config/config.h"
 #include "core/animation.h"
-#include "layout/drop_target.h"
 #include "overview/navigation.h"
 #include "overview/spread_geometry.h"
 #include "scene/hint_rect.h"
 #include "scene/surface_blur.h"
 #include "scene/title_bar_icon.h"
 #include "view/chrome_attachment.h"
+#include "workspace/drop_target.h"
 
 #include <array>
 #include <cstddef>

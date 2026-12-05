@@ -7,7 +7,6 @@
 #include "input/input_capture.h"
 #include "input/seat.h"
 #include "layer/layer_surface.h"
-#include "layout/drop_target.h"
 #include "layout/layout.h"
 #include "layout/scrolling.h"
 #include "output/output.h"
@@ -16,6 +15,7 @@
 #include "server/overlays.h"
 #include "server/server.h"
 #include "view/view.h"
+#include "workspace/drop_target.h"
 // clang-format off
 #include <algorithm>
 #include <cmath>

@@ -35,10 +35,6 @@ layer -> scene
 layer -> server
 layer -> view
 layout -> config
-layout -> output
-layout -> server
-layout -> view
-layout -> workspace
 lock -> core
 lock -> input
 lock -> output
@@ -128,7 +124,6 @@ src/input/seat.cpp
 src/input/text_input.cpp
 src/input/toplevel_drag.cpp
 src/layer/layer_surface.cpp
-src/layout/drop_target.cpp
 src/lock/session_lock.cpp
 src/output/output.cpp
 src/overview/overview.cpp
@@ -150,6 +145,7 @@ src/view/view_region.cpp
 src/view/view_role.cpp
 src/view/view_rules.cpp
 src/view/view_state.cpp
+src/workspace/drop_target.cpp
 src/workspace/scratchpad.cpp
 src/workspace/workspace.cpp
 src/xwayland/unmanaged.cpp

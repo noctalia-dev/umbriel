@@ -14,7 +14,6 @@ extern "C" {
 #include "input/gestures.h"
 #include "input/seat.h"
 #include "layer/layer_surface.h"
-#include "layout/drop_target.h"
 #include "layout/layout.h"
 #include "layout/scrolling.h"
 #include "output/output.h"
@@ -32,6 +31,7 @@ extern "C" {
 #include "server/focus.h"
 #include "server/server.h"
 #include "view/view.h"
+#include "workspace/drop_target.h"
 // clang-format off
 #include <algorithm>
 #include <cmath>
