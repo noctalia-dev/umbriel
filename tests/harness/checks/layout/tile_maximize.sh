@@ -16,6 +16,9 @@ mode = "dwindle"
 gap = 20
 [output.HEADLESS-1]
 workspaces = 2
+[[window_rule]]
+match.title = "^ruled$"
+default_maximize = true
 CONFIG
 "$UMBRIEL" msg config-reload > /dev/null
 
@@ -159,4 +162,26 @@ for title in left top; do
 done
 expect "master: visible windows" "$(visible)" '["asker","bottom","left","top"]'
 
-echo "dwindle and master maximize grow from the tile over visible neighbours, hide them once covering, restore, end on focus, arrival, move, or layout switch, refuse a covered tile's request, and show a covered fullscreen"
+# An opener with default_maximize next to a maximized stack tile asks for the whole area in its first configure.
+focus top
+toggle_maximize
+LOG_CONFIGURES=1 FILL_COLOR=0xFF00FFFF FOLLOW_CONFIGURES=1 "$UMBRIEL_UNMAP_CLIENT" ruled 400 300 \
+  > "$UMBRIEL_RUNTIME_DIR/ruled.log" 2>&1 &
+await_window ruled
+"$UMBRIEL" settle
+expect "first configure of a maximized opener" "$(grep -m1 '^configured-size=' "$UMBRIEL_RUNTIME_DIR/ruled.log")" \
+  "configured-size=1240x680"
+
+# Unfloating a maximized window by id keeps its maximize while focus is on a float, which it does not cover.
+focus bottom
+"$UMBRIEL" msg window-toggle-floating > /dev/null
+focus left
+toggle_maximize
+"$UMBRIEL" msg window-toggle-floating > /dev/null
+focus bottom
+"$UMBRIEL" msg window-toggle-floating "$(window_by_title left | jq -r .id)" > /dev/null
+"$UMBRIEL" settle
+expect "maximized windows after unfloating in the background" "$(maximized)" '["left"]'
+expect "box after unfloating in the background" "$(box_of left)" '[20,20,1240,680]'
+
+echo "dwindle and master maximize grow from the tile over visible neighbours, hide them once covering, restore, end on focus, arrival, move, or layout switch, refuse a covered tile's request, show a covered fullscreen, size a maximized opener, and survive unfloating in the background"

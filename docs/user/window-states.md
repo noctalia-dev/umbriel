@@ -66,7 +66,7 @@ Visible floating windows above fullscreen require composition on that output. On
 
 `window-toggle-maximize` fills the layout area. Tiled columns keep struts and gaps; floating windows fill the output's usable area inside the same margin, and follow it when the gap, borders, struts, or usable area change.
 
-In Dwindle and Master, the maximized tile grows over the other tiles, which keep their places and come back unchanged when you toggle it again. Only the focused tile maximizes; a covered window's own maximize request is refused. Focusing another tile, a tiled window joining the workspace, moving, swapping, or resizing the tile, moving it to another workspace, or switching layout ends the maximize.
+In Dwindle and Master, the maximized tile grows over the other tiles, which keep their places and come back unchanged when you toggle it again. A tile never maximizes over the focused tile, so a covered window's own maximize request is refused. Focusing another tile, a tiled window joining the workspace, moving, swapping, or resizing the tile, moving it to another workspace, or switching layout ends the maximize.
 
 A maximized window stays maximized when you float it and then unfloat it. Pressing the maximize binding after that round trip restores the column's extent from before the initial maximize. Repeated float/unfloat cycles preserve that restore extent until you unmaximize manually.
 

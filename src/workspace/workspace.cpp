@@ -737,8 +737,10 @@ namespace umbriel {
       return m_layout->initialSize(usable, true, std::nullopt, std::nullopt, m_focusedView);
     }
     preview->insertView(view, layoutAttachIndex(view));
-    const int column = preview->columnOf(view);
-    if (column >= 0 && !preview->isFullWidth(column)) {
+    if (scrollingLayout() == nullptr) {
+      // A tile maximize names the view, not its column: a Master stack or tab group holds other views.
+      preview->setMaximizedView(view);
+    } else if (const int column = preview->columnOf(view); column >= 0 && !preview->isFullWidth(column)) {
       preview->toggleFullWidth(column);
     }
     preview->arrange(usable);
@@ -900,8 +902,13 @@ namespace umbriel {
 
   void Workspace::setTileMaximized(View& view, bool maximized, bool animate) {
     const bool current = m_layout->maximizedView() == &view;
-    // Only the focused tile maximizes, so a request from a tile in the background never covers the one in use.
-    if (maximized && !current && (&view != m_focusedView || m_layout->columnOf(&view) < 0)) {
+    // A tile never maximizes over the focused tile, so a request from a tile in the background never covers the one
+    // in use. With focus on a float or nowhere, it may.
+    const bool focusedTileElsewhere = m_focusedView != nullptr
+        && m_focusedView != &view
+        && m_focusedView->tiled()
+        && m_layout->columnOf(m_focusedView) >= 0;
+    if (maximized && !current && (m_layout->columnOf(&view) < 0 || focusedTileElsewhere)) {
       view.setMaximizedState(false);
       return;
     }
