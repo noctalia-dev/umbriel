@@ -221,7 +221,8 @@ format-docs-check: _docs_formatter
 lint *files: (_ensure-configured mode) (_enable-tests mode)
     #!/usr/bin/env bash
     set -euo pipefail
-    meson compile -C build-{{mode}} umbriel unit-tests harness-clients
+    # clang-tidy needs the generated headers, not a build.
+    ninja -C build-{{mode}} $(ninja -C build-{{mode}} -t targets all | sed -n 's/^\([^:]*\.h\): CUSTOM_COMMAND.*/\1/p')
     opts=(-quiet -p "build-{{mode}}" -warnings-as-errors='*' -extra-arg=-Wno-error)
     if (($# > 0)); then
         exec clang-tidy --use-color "${opts[@]}" "$@"
