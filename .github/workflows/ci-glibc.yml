@@ -158,8 +158,8 @@ jobs:
           useradd --create-home ci
           chown -R ci:ci "$GITHUB_WORKSPACE"
 
-      # A PR that only touches src/ and tests/ .cpp files (plus docs) tidies just those
-      # files; anything else, and every push to main, runs the full pass.
+      # A PR tidies the changed .cpp files and the sources that include changed headers;
+      # anything else, and every push to main, runs the full pass.
       - name: Run clang-tidy
         env:
           EVENT: ${{ github.event_name }}
@@ -169,10 +169,11 @@ jobs:
           if [[ "$EVENT" == pull_request ]]; then
             git config --global --add safe.directory "$GITHUB_WORKSPACE"
             git fetch --depth=1 origin "$BASE_SHA"
-            mapfile -t changed < <(git diff --name-only --diff-filter=d "$BASE_SHA" HEAD)
-            if ! printf '%s\n' "${changed[@]}" | grep -qvE '^(src|tests)/.*\.cpp$|^(docs|examples|\.github)/|\.md$'; then
-              mapfile -t files < <(printf '%s\n' "${changed[@]}" | grep -E '^(src|tests)/.*\.cpp$' || true)
-              if (( ${#files[@]} == 0 )); then echo "No C++ sources changed."; exit 0; fi
+            mapfile -t files < <(git diff --name-only --diff-filter=d "$BASE_SHA" HEAD | python3 .github/workflows/scripts/tidy-targets.py src tests)
+            if [[ "${files[0]-}" == ALL ]]; then
+              files=()
+            elif (( ${#files[@]} == 0 )); then
+              echo "No C++ sources changed."; exit 0
             fi
           fi
           runuser --user ci -- env HOME=/home/ci just lint "${files[@]}"
