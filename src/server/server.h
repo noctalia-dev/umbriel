@@ -811,23 +811,9 @@ namespace umbriel {
     // Coalesces renderer-loss notifications until their signal dispatch and
     // active render calls have unwound.
     wl_event_source* m_rendererRecoveryIdle = nullptr;
-    struct DisplacedWorkspaceSelection {
-      std::string outputName;
-      std::string outputMake;
-      std::string outputModel;
-      std::string outputSerial;
-      bool reconnectByConnector = false;
-      std::string workspaceName;
-      size_t workspaceIndex = 0;
-      bool workspaceNamed = false;
-      uint64_t configGeneration = 0;
-      OutputIdentity reconnectIdentity() const {
-        return {outputName, outputMake, outputModel, reconnectByConnector ? std::string_view{} : outputSerial};
-      }
-    };
     // Output objects do not survive physical hotplug, so selected workspaces
     // wait here until their monitor returns.
-    std::vector<DisplacedWorkspaceSelection> m_displacedWorkspaceSelections;
+    std::vector<DisplacedWorkspace> m_displacedWorkspaceSelections;
     // Name to give the next output the backend hands over, set while createHeadlessOutput is adding one.
     std::string m_pendingOutputName;
     // SIGINT / SIGTERM, delivered on the event loop rather than in a signal

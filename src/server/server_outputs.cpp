@@ -428,27 +428,23 @@ namespace umbriel {
         && !sourceGroup->active()->displacedWorkspace()
         && sourceName != nullptr) {
       const OutputIdentity sourceIdentity = source->identity();
-      const bool reconnectByConnector = ambiguousIdentity(source);
-      OutputIdentity reconnectIdentity = sourceIdentity;
-      if (reconnectByConnector) {
-        reconnectIdentity.serial = {};
-      }
-      const auto existing =
-          std::ranges::find_if(m_displacedWorkspaceSelections, [reconnectIdentity](const auto& selection) {
-            return outputIdentityMatches(selection.reconnectIdentity(), reconnectIdentity);
-          });
-      if (existing == m_displacedWorkspaceSelections.end()) {
-        m_displacedWorkspaceSelections.push_back({
-            .outputName = sourceName,
-            .outputMake = std::string(sourceIdentity.make),
-            .outputModel = std::string(sourceIdentity.model),
-            .outputSerial = std::string(sourceIdentity.serial),
-            .reconnectByConnector = reconnectByConnector,
-            .workspaceName = sourceGroup->active()->name(),
-            .workspaceIndex = sourceGroup->active()->index(),
-            .workspaceNamed = sourceGroup->active()->named(),
-            .configGeneration = configStore().generation(),
-        });
+      DisplacedWorkspace selection{
+          .outputName = sourceName,
+          .outputMake = std::string(sourceIdentity.make),
+          .outputModel = std::string(sourceIdentity.model),
+          .outputSerial = std::string(sourceIdentity.serial),
+          .reconnectByConnector = ambiguousIdentity(source),
+          .workspaceName = sourceGroup->active()->name(),
+          .workspaceIndex = sourceGroup->active()->index(),
+          .workspaceNamed = sourceGroup->active()->named(),
+          .configGeneration = configStore().generation(),
+          .layoutModeOverride = std::nullopt,
+          .transferredLayout = std::nullopt,
+      };
+      if (std::ranges::none_of(m_displacedWorkspaceSelections, [&selection](const DisplacedWorkspace& existing) {
+            return outputIdentityMatches(existing.reconnectIdentity(), selection.reconnectIdentity());
+          })) {
+        m_displacedWorkspaceSelections.push_back(std::move(selection));
       }
     }
     const auto rememberWorkspace = [this, &ambiguousIdentity](Workspace* workspace, Output* output, bool tiledOnly) {
@@ -1137,19 +1133,7 @@ namespace umbriel {
           && (workspace == nullptr || workspace->displacedWorkspace())
           && selection->configGeneration == configStore().generation()
           && !outputNamesEqual(selection->outputName, output->identity().connector)) {
-        DisplacedWorkspace origin{
-            .outputName = selection->outputName,
-            .outputMake = selection->outputMake,
-            .outputModel = selection->outputModel,
-            .outputSerial = selection->outputSerial,
-            .workspaceName = selection->workspaceName,
-            .workspaceIndex = selection->workspaceIndex,
-            .workspaceNamed = true,
-            .configGeneration = selection->configGeneration,
-            .layoutModeOverride = std::nullopt,
-            .transferredLayout = std::nullopt,
-        };
-        workspace = group->restoreTransferredWorkspace(origin);
+        workspace = group->restoreTransferredWorkspace(*selection);
       }
       if (!selection->workspaceNamed && group->dynamic()) {
         while (group->workspaceCount() <= selection->workspaceIndex) {
