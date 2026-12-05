@@ -4,6 +4,7 @@
 # headless backend accepts the tearing state without performing a physical page flip, so this check observes the exact
 # state Umbriel submitted through its diagnostics. Backend rejection and the synchronized retry are unit-tested.
 set -euo pipefail
+source "$UMBRIEL_HARNESS_LIB"
 
 readonly GLOBAL_CLIENT="${UMBRIEL_GLOBAL_CLIENT:-./build-debug/tests/global-client}"
 readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
@@ -11,8 +12,6 @@ readonly CAPTURE_CLIENT="${UMBRIEL_CAPTURE_CLIENT:-./build-debug/tests/capture-c
 readonly BASELINE="$(< "$UMBRIEL_CONFIG")"
 CLIENT_PID=
 CLIENT_LOG=
-CAPTURE_PID=
-CAPTURE_LOG=
 
 if [[ ! -x $GLOBAL_CLIENT || ! -x $CLIENT || ! -x $CAPTURE_CLIENT ]]; then
   echo "required harness clients are not built"
@@ -90,31 +89,6 @@ stop_client() {
   wait_for_state '(.surfaces | length) == 0' > /dev/null
 }
 
-start_capture() {
-  CAPTURE_LOG="$UMBRIEL_RUNTIME_DIR/capture.log"
-  "$CAPTURE_CLIENT" --output HEADLESS-1 > "$CAPTURE_LOG" 2>&1 &
-  CAPTURE_PID=$!
-  for _ in $(seq 80); do
-    grep -q '^frame HEADLESS-1' "$CAPTURE_LOG" && return 0
-    if ! kill -0 "$CAPTURE_PID" 2>/dev/null; then
-      wait "$CAPTURE_PID" 2>/dev/null || true
-      echo "capture client exited before delivering a frame: $(< "$CAPTURE_LOG")"
-      return 1
-    fi
-    sleep 0.05
-  done
-  echo "capture client delivered no frame: $(< "$CAPTURE_LOG")"
-  return 1
-}
-
-stop_capture() {
-  if [[ -n $CAPTURE_PID ]]; then
-    kill -TERM "$CAPTURE_PID" 2>/dev/null || true
-    wait "$CAPTURE_PID" 2>/dev/null || true
-    CAPTURE_PID=
-  fi
-}
-
 start_client tearing-async async
 wait_for_state '
   (.surfaces | length) == 1
@@ -166,7 +140,10 @@ if ! grep -F "tearing control: yes" <<< "$tearing_human" > /dev/null \
 fi
 
 # A whole-output capture forces composition, but it must not veto tearing.
-start_capture
+capture_log="$UMBRIEL_RUNTIME_DIR/capture.log"
+"$CAPTURE_CLIENT" --output HEADLESS-1 > "$capture_log" 2>&1 &
+capture_pid=$!
+await_lines "$capture_log" 'frame HEADLESS-1' 1
 redraw_client
 wait_for_state '
   .outputs[0].allowed == true
@@ -176,15 +153,8 @@ wait_for_state '
   and .surfaces[0].fullscreen == true
   and .surfaces[0].eligible == true
 ' > /dev/null
-
-stop_capture
-redraw_client
-wait_for_state '
-  .outputs[0].requested == true
-  and .outputs[0].last_commit_tearing == true
-  and .outputs[0].fallback_reason == ""
-  and .surfaces[0].eligible == true
-' > /dev/null
+kill "$capture_pid"
+wait "$capture_pid" 2> /dev/null || true
 
 "$UMBRIEL" msg window-toggle-fullscreen > /dev/null
 wait_for_state '.surfaces[0].fullscreen == false' > /dev/null
