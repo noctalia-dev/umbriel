@@ -1,5 +1,6 @@
 // Harness helper exercising xdg-toplevel-icon-v1 (producer) and umbriel-toplevel-icon-v1 (observer)
 // across initial icon metadata + lazy shm pixel transfer, icon updates, icon clearing, and window closure.
+// With --x11 the producer is an X11 window on DISPLAY that sets _NET_WM_ICON instead.
 
 #include "ext-foreign-toplevel-list-v1-client-protocol.h"
 #include "umbriel-toplevel-icon-v1-client-protocol.h"
@@ -12,11 +13,15 @@
 #include <cstdlib>
 #include <cstring>
 #include <drm_fourcc.h>
+#include <poll.h>
 #include <print>
 #include <string>
+#include <string_view>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <vector>
 #include <wayland-client.h>
+#include <xcb/xcb.h>
 
 namespace {
   struct ShmBuffer {
@@ -87,6 +92,7 @@ namespace {
     bool configured = false;
 
     ext_foreign_toplevel_handle_v1* foreignHandle = nullptr;
+    std::string expectedAppId = "toplevel-icon-test";
     std::string foreignAppId;
     bool foreignReady = false;
 
@@ -137,7 +143,7 @@ namespace {
   void foreignClosed(void*, ext_foreign_toplevel_handle_v1*) {}
   void foreignDone(void* data, ext_foreign_toplevel_handle_v1* handle) {
     auto* state = static_cast<State*>(data);
-    if (state->foreignAppId == "toplevel-icon-test" && state->foreignHandle == nullptr) {
+    if (state->foreignAppId == state->expectedAppId && state->foreignHandle == nullptr) {
       state->foreignHandle = handle;
       state->foreignReady = true;
     }
@@ -260,9 +266,158 @@ namespace {
     }
     return predicate();
   }
+
+  // Dispatches events as they arrive, for state that depends on another connection (Xwayland) catching up.
+  bool waitForEvent(wl_display* display, auto&& predicate) {
+    while (!predicate()) {
+      if (wl_display_flush(display) < 0) {
+        return false;
+      }
+      pollfd fd{.fd = wl_display_get_fd(display), .events = POLLIN, .revents = 0};
+      if (poll(&fd, 1, 5000) <= 0 || wl_display_dispatch(display) < 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  constexpr char kX11AppId[] = "toplevel-icon-x11";
+  // WM_CLASS: instance and class, each NUL-terminated.
+  constexpr char kX11WmClass[] = "toplevel-icon-x11\0toplevel-icon-x11";
+
+  // Appends one _NET_WM_ICON image: width, height, then straight-alpha ARGB pixels, the first one distinct.
+  void appendWmIconImage(std::vector<uint32_t>& property, uint32_t size, uint32_t firstPixel, uint32_t otherPixels) {
+    property.push_back(size);
+    property.push_back(size);
+    property.push_back(firstPixel);
+    property.insert(property.end(), static_cast<size_t>(size) * size - 1, otherPixels);
+  }
+
+  int runX11(State& state) {
+    xcb_connection_t* connection = xcb_connect(nullptr, nullptr);
+    if (xcb_connection_has_error(connection) != 0) {
+      std::println(stderr, "failed to connect to Xwayland");
+      return EXIT_FAILURE;
+    }
+    constexpr std::string_view kNetWmIcon = "_NET_WM_ICON";
+    xcb_intern_atom_reply_t* atom = xcb_intern_atom_reply(
+        connection, xcb_intern_atom(connection, 0, kNetWmIcon.size(), kNetWmIcon.data()), nullptr
+    );
+    if (atom == nullptr) {
+      std::println(stderr, "failed to intern _NET_WM_ICON");
+      return EXIT_FAILURE;
+    }
+    const xcb_atom_t netWmIcon = atom->atom;
+    std::free(atom);
+
+    xcb_screen_t* screen = xcb_setup_roots_iterator(xcb_get_setup(connection)).data;
+    const xcb_window_t window = xcb_generate_id(connection);
+    const uint32_t backPixel = screen->black_pixel;
+    xcb_create_window(
+        connection, XCB_COPY_FROM_PARENT, window, screen->root, 0, 0, 64, 64, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT,
+        screen->root_visual, XCB_CW_BACK_PIXEL, &backPixel
+    );
+    xcb_change_property(
+        connection, XCB_PROP_MODE_REPLACE, window, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8, sizeof(kX11WmClass),
+        kX11WmClass
+    );
+
+    const auto setIcon = [&](const std::vector<uint32_t>& property) {
+      xcb_change_property(
+          connection, XCB_PROP_MODE_REPLACE, window, netWmIcon, XCB_ATOM_CARDINAL, 32,
+          static_cast<uint32_t>(property.size()), property.data()
+      );
+      xcb_flush(connection);
+    };
+
+    // 1. Two images: the larger one is exported, its straight-alpha half-transparent red premultiplied.
+    std::vector<uint32_t> initial;
+    appendWmIconImage(initial, 2, 0xFF0000FFU, 0xFF0000FFU);
+    appendWmIconImage(initial, 3, 0x80FF0000U, 0xFFFFFFFFU);
+    setIcon(initial);
+    xcb_map_window(connection, window);
+    xcb_flush(connection);
+
+    state.expectedAppId = kX11AppId;
+    if (!waitForEvent(state.display, [&] { return state.foreignReady; })) {
+      std::println(stderr, "timed out waiting for the X11 window's foreign toplevel handle");
+      return EXIT_FAILURE;
+    }
+    state.iconObserver =
+        umbriel_toplevel_icon_manager_v1_get_toplevel_icon(state.umbrielIconManager, state.foreignHandle);
+    umbriel_toplevel_icon_v1_add_listener(state.iconObserver, &kIconListener, &state);
+
+    if (!waitForEvent(state.display, [&] { return state.doneCount >= 1; })
+        || !state.committedName.empty()
+        || state.committedWidth != 3
+        || state.committedHeight != 3
+        || state.committedScale != 1
+        || state.committedFormat != DRM_FORMAT_ARGB8888) {
+      std::println(
+          stderr, "initial X11 icon metadata mismatch: name='{}' {}x{} @{}", state.committedName, state.committedWidth,
+          state.committedHeight, state.committedScale
+      );
+      return EXIT_FAILURE;
+    }
+    umbriel_toplevel_icon_v1_request_pixels(state.iconObserver);
+    if (!waitForEvent(state.display, [&] { return state.pixelsCount == 1; })
+        || state.lastPixelsWidth != 3
+        || state.lastPixelsHeight != 3
+        || state.lastPixelsFormat != DRM_FORMAT_ARGB8888
+        || state.lastPixel != 0x80800000U) {
+      std::println(stderr, "initial X11 icon pixel mismatch: got {:#x}", state.lastPixel);
+      return EXIT_FAILURE;
+    }
+
+    // 2. Replacing the property publishes the new icon.
+    std::vector<uint32_t> updated;
+    appendWmIconImage(updated, 5, 0xFF00FF00U, 0xFF00FF00U);
+    setIcon(updated);
+    if (!waitForEvent(state.display, [&] { return state.doneCount >= 2; })
+        || state.committedWidth != 5
+        || state.committedHeight != 5) {
+      std::println(stderr, "updated X11 icon metadata mismatch: {}x{}", state.committedWidth, state.committedHeight);
+      return EXIT_FAILURE;
+    }
+    umbriel_toplevel_icon_v1_request_pixels(state.iconObserver);
+    if (!waitForEvent(state.display, [&] { return state.pixelsCount == 2; }) || state.lastPixel != 0xFF00FF00U) {
+      std::println(stderr, "updated X11 icon pixel mismatch: got {:#x}", state.lastPixel);
+      return EXIT_FAILURE;
+    }
+
+    // 3. Deleting the property clears the icon.
+    xcb_delete_property(connection, window, netWmIcon);
+    xcb_flush(connection);
+    if (!waitForEvent(state.display, [&] { return state.doneCount >= 3; })
+        || state.committedWidth != 0
+        || state.committedHeight != 0) {
+      std::println(stderr, "cleared X11 icon metadata mismatch: {}x{}", state.committedWidth, state.committedHeight);
+      return EXIT_FAILURE;
+    }
+    umbriel_toplevel_icon_v1_request_pixels(state.iconObserver);
+    if (!waitForEvent(state.display, [&] { return state.pixelsFailedCount == 1; })) {
+      std::println(stderr, "expected pixels_failed after the X11 icon was cleared");
+      return EXIT_FAILURE;
+    }
+
+    // 4. Destroying the window closes the observer.
+    xcb_destroy_window(connection, window);
+    xcb_flush(connection);
+    if (!waitForEvent(state.display, [&] { return state.closed; })) {
+      std::println(stderr, "expected closed event after the X11 window was destroyed");
+      return EXIT_FAILURE;
+    }
+
+    umbriel_toplevel_icon_v1_destroy(state.iconObserver);
+    ext_foreign_toplevel_handle_v1_destroy(state.foreignHandle);
+    xcb_disconnect(connection);
+    std::println("X11 toplevel-icon lifecycle verified: initial, update, clear, and close");
+    return EXIT_SUCCESS;
+  }
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  const bool x11 = argc > 1 && std::string_view(argv[1]) == "--x11";
   State state{};
   state.display = wl_display_connect(nullptr);
   if (state.display == nullptr) {
@@ -273,6 +428,16 @@ int main() {
   wl_registry* registry = wl_display_get_registry(state.display);
   wl_registry_add_listener(registry, &kRegistryListener, &state);
   wl_display_roundtrip(state.display);
+
+  if (x11) {
+    if (state.extList == nullptr || state.umbrielIconManager == nullptr) {
+      std::println(stderr, "missing required Wayland globals");
+      return EXIT_FAILURE;
+    }
+    const int status = runX11(state);
+    wl_display_disconnect(state.display);
+    return status;
+  }
 
   if (state.compositor == nullptr
       || state.shm == nullptr
