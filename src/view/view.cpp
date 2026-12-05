@@ -696,7 +696,11 @@ namespace umbriel {
     std::vector<wlr_scene_node*> frames;
     for (View* view : views) {
       View* root = view;
-      while (View* parent = root->transientParent()) {
+      for (int depth = 0; depth < 16; ++depth) {
+        View* parent = root->transientParent();
+        if (parent == nullptr) {
+          break;
+        }
         root = parent;
       }
       root->collectTransientTree(frames);
@@ -727,22 +731,41 @@ namespace umbriel {
   }
 
   View* View::shellParent() const {
-    wlr_surface* parentSurface = nullptr;
-    if (m_toplevel != nullptr) {
-      if (m_toplevel->parent != nullptr && m_toplevel->parent->base != nullptr) {
-        parentSurface = m_toplevel->parent->base->surface;
+    constexpr int kMaxTransientDepth = 16;
+    const auto directParent = [](const View* view) -> View* {
+      wlr_surface* parentSurface = nullptr;
+      if (view->m_toplevel != nullptr) {
+        if (view->m_toplevel->parent != nullptr && view->m_toplevel->parent->base != nullptr) {
+          parentSurface = view->m_toplevel->parent->base->surface;
+        }
+      } else if (view->m_xsurface != nullptr && view->m_xsurface->parent != nullptr) {
+        parentSurface = view->m_xsurface->parent->surface;
       }
-    } else if (m_xsurface->parent != nullptr) {
-      parentSurface = m_xsurface->parent->surface;
-    }
-    if (parentSurface == nullptr) {
+      if (parentSurface == nullptr) {
+        return nullptr;
+      }
+      View* parent = fromSurface(parentSurface);
+      if (parent == view || parent == nullptr || !parent->m_mapped) {
+        return nullptr;
+      }
+      return parent;
+    };
+
+    View* parent = directParent(this);
+    if (parent == nullptr) {
       return nullptr;
     }
-    View* parent = fromSurface(parentSurface);
-    if (parent == this || parent == nullptr || !parent->m_mapped) {
-      return nullptr;
+    const View* ancestor = parent;
+    for (int depth = 0; depth < kMaxTransientDepth; ++depth) {
+      ancestor = directParent(ancestor);
+      if (ancestor == nullptr) {
+        return parent;
+      }
+      if (ancestor == this) {
+        return nullptr;
+      }
     }
-    return parent;
+    return nullptr;
   }
 
   View* View::transientParent() const {
@@ -823,7 +846,7 @@ namespace umbriel {
 
   void View::collectTransientTree(std::vector<wlr_scene_node*>& frames) {
     // An attached dialog stacks inside its parent's frame, which its parent's own raise already carried.
-    if (attached()) {
+    if (attached() || std::ranges::contains(frames, &m_sceneTree->node)) {
       return;
     }
     syncTransientSceneParent();

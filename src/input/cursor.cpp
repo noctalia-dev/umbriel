@@ -1478,7 +1478,8 @@ namespace umbriel {
     if (focused == nullptr || focused->workspace() != view.workspace()) {
       return false;
     }
-    for (const View* parent = focused->transientParent(); parent != nullptr; parent = parent->transientParent()) {
+    const View* parent = focused->transientParent();
+    for (int depth = 0; depth < 16 && parent != nullptr; ++depth, parent = parent->transientParent()) {
       if (parent == &view) {
         return true;
       }
