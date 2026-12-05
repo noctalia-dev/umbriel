@@ -369,6 +369,7 @@ namespace umbriel {
     if (attached()) {
       return;
     }
+    abandonMinimizeTransition();
     const wlr_box usable = floatingUsableArea();
 
     const bool automatic = !placementSize

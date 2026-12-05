@@ -58,6 +58,8 @@ When the desktop shell offers no way to restore it, `window-restore-minimized` r
 
 `workspace-toggle-show-desktop` minimizes every floating window of the active workspace. Once none is left to hide, the next toggle restores every minimized window of that workspace, including ones minimized another way, and returns focus to the window that had it.
 
+Minimizing and restoring animate the live window under [`animation.windows_minimize`](animation.md#event-tables): it shrinks toward its anchor while it fades out, and grows back from the same box. The state itself changes immediately: `minimized` and `visible` report the new value while the window is still leaving.
+
 ## Maximize and fullscreen
 
 `window-toggle-fullscreen` fills the complete output, ignoring struts and panel exclusive zones. A floating window keeps its normal size and position when moved through a tiled workspace while fullscreen and back to a stacking workspace. Leaving fullscreen then restores that original floating box. Entering fullscreen during a resize still restores the requested size afterward.
