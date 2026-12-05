@@ -4,7 +4,7 @@ Each `src/` directory owns one domain (see [Project Layout](../../CONTRIBUTING.m
 
 ## Layers
 
-The intended direction of dependencies: a layer includes only the layers above it in this table.
+The intended direction of dependencies: a layer includes its own layer and the layers above it in this table.
 
 | Layer | Directories                                                                                   |
 | ----- | --------------------------------------------------------------------------------------------- |
@@ -12,8 +12,8 @@ The intended direction of dependencies: a layer includes only the layers above i
 | 1     | `config`                                                                                      |
 | 2     | `scene` (rendering helpers and the compositor's overlays; overlays never decide input policy) |
 | 3     | `layout`                                                                                      |
-| 4     | `view`, `layer`, `lock`, `xwayland`                                                           |
-| 5     | `workspace`, `overview`                                                                       |
+| 4     | `layer`, `lock`, `xwayland`                                                                   |
+| 5     | `view`, `workspace`, `overview`                                                               |
 | 6     | `output`, `input`                                                                             |
 | 7     | `server` (composition and wiring)                                                             |
 | top   | `src/main.cpp`, `cli`                                                                         |
@@ -27,6 +27,7 @@ The tree does not meet this ordering yet: [`dependency-baseline.txt`](../../.git
 - Do not add a raw accessor to `Server` so a caller can reach a component's internals. Add a method on the owning component that does the job.
 - When the right owner does not exist, create it. Putting the logic in the file where the event arrives is the pattern this note exists to stop.
 - A pattern that exists nearby is not evidence that it is right. Check it against these rules before copying it.
+- A view reads its workspace's state (its group and output, scene layer, layout mode, whether it is active), but placement changes go through `Workspace`: layout membership, column extent and full width, and when to arrange (`Workspace::releaseTile`, `presentTileChange`, `setColumnExtent`). A change to the view's own facts that the arrangement reads, such as its title bar height, is reported through `View::placementFactsChanged`.
 
 ## Dependency ratchet
 
