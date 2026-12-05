@@ -1255,8 +1255,7 @@ namespace umbriel {
       return;
     }
     // Kept after use: leaving maximize-to-edges snaps twice, and both must land on the same rest.
-    Column::StripRest& rest = *column.restBeforeFill;
-    rest.filling = false;
+    const Column::StripRest& rest = *column.restBeforeFill;
     // The column stays whole even when the strip around it changed while it filled the viewport. A centered rest may
     // sit past the strip's ends on purpose; any other stays within them.
     const double whole =
@@ -1289,6 +1288,10 @@ namespace umbriel {
       const ColumnBleed bleed = columnBleed(column, *this);
       runningColumnX += bleed.before;
       const int primarySize = columnWidth(static_cast<int>(columnIndex), viewportPrimary);
+      // Whatever narrowed the column, its next fill records the rest it then leaves.
+      if (column.restBeforeFill && primarySize < viewportPrimary) {
+        column.restBeforeFill->filling = false;
+      }
       if (column.views.empty()) {
         runningColumnX += primarySize + gap + bleed.after;
         continue;

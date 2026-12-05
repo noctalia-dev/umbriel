@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Leaving maximize, fullscreen or maximize-to-edges puts the strip back where it rested before, whether a focus move or
-# a manual scroll left it there.
+# Leaving maximize, fullscreen or maximize-to-edges puts the strip back where it rested before, whether a focus move,
+# a manual scroll or a resize left it there.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -40,3 +40,10 @@ act window-focus-right
 expect_restored "reached from the left"
 act layout-scroll-left
 expect_restored "scrolled by hand"
+
+# Resizing out of full width bypasses the toggle, so the rest it recorded must not outlive it.
+act window-toggle-maximize
+act window-modify-width-right -0.5
+act window-focus-right
+act window-focus-left
+expect_restored "resized out of full width"
