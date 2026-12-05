@@ -8,10 +8,10 @@
 #include "util/array.h"
 
 #include <pixman.h>
-#include <stdlib.h>
 
 struct capture_list {
   struct wl_array entries;
+  struct wl_array regions;
   struct wlr_box box;
   bool failed;
 };
@@ -37,42 +37,49 @@ capture_list_iterator(struct wlr_scene_node* node, int lx, int ly, const pixman_
   if (scene_node_invisible(node) || umbrielfx_scene_node_capture_excluded(node)) {
     return false;
   }
-  pixman_region32_t* visible = calloc(1, sizeof(*visible));
-  if (visible == NULL) {
-    list->failed = true;
-    return true;
-  }
   int width, height;
   scene_node_get_size(node, &width, &height);
-  pixman_region32_init_rect(visible, lx, ly, width, height);
+  pixman_region32_t visible;
+  pixman_region32_init_rect(&visible, lx, ly, width, height);
   bool ok =
-      pixman_region32_intersect_rect(visible, visible, list->box.x, list->box.y, list->box.width, list->box.height);
+      pixman_region32_intersect_rect(&visible, &visible, list->box.x, list->box.y, list->box.width, list->box.height);
   if (clip != NULL) {
-    ok = pixman_region32_intersect(visible, visible, clip) && ok;
+    ok = pixman_region32_intersect(&visible, &visible, clip) && ok;
   }
-  if (!ok || pixman_region32_empty(visible)) {
-    pixman_region32_fini(visible);
-    free(visible);
+  if (!ok || pixman_region32_empty(&visible)) {
+    pixman_region32_fini(&visible);
     list->failed |= !ok;
     return !ok;
   }
   struct render_list_entry* entry = wl_array_add(&list->entries, sizeof(*entry));
   if (entry == NULL) {
-    pixman_region32_fini(visible);
-    free(visible);
+    pixman_region32_fini(&visible);
     list->failed = true;
     return true;
   }
-  *entry = (struct render_list_entry){.node = node, .x = lx, .y = ly, .capture_visible = visible};
+  pixman_region32_t* slot = wl_array_add(&list->regions, sizeof(*slot));
+  if (slot == NULL) {
+    list->entries.size -= sizeof(*entry);
+    pixman_region32_fini(&visible);
+    list->failed = true;
+    return true;
+  }
+  *slot = visible;
+  *entry = (struct render_list_entry){.node = node, .x = lx, .y = ly, .capture_visible = NULL};
   return false;
 }
 
 bool render_capture_exclusion(struct render_data* data, const struct wlr_scene_output_state_options* options) {
   struct capture_list list = {.box = data->logical};
   wl_array_init(&list.entries);
+  wl_array_init(&list.regions);
   scene_nodes_in_box(&data->output->scene->tree.node, &list.box, capture_list_iterator, &list);
   struct render_list_entry* entries = list.entries.data;
+  pixman_region32_t* regions = list.regions.data;
   const int count = list.entries.size / sizeof(*entries);
+  for (int i = 0; i < count; ++i) {
+    entries[i].capture_visible = &regions[i];
+  }
   struct fx_gles_render_pass* pass = fx_get_render_pass(data->render_pass);
   if (!list.failed
       && pass->fx_offscreen_buffers == NULL
@@ -95,9 +102,9 @@ bool render_capture_exclusion(struct render_data* data, const struct wlr_scene_o
     list.failed = pass->animation_failed;
   }
   for (int i = 0; i < count; ++i) {
-    pixman_region32_fini(entries[i].capture_visible);
-    free(entries[i].capture_visible);
+    pixman_region32_fini(&regions[i]);
   }
+  wl_array_release(&list.regions);
   wl_array_release(&list.entries);
   return !list.failed;
 }
