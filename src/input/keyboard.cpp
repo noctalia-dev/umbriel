@@ -12,7 +12,6 @@
 #include "input/shortcut_keysym.h"
 #include "input/text_input.h"
 #include "overview/overview.h"
-#include "scene/cheatsheet.h"
 #include "scene/quit_confirm.h"
 #include "server/server.h"
 #include "wlr.h"
@@ -537,12 +536,12 @@ namespace umbriel {
         }
       }
       // Non-modifier presses dismiss the cheatsheet unless a press or pending release action controls it.
-      if (Cheatsheet* sheet = m_server->cheatsheet(); sheet != nullptr && sheet->visible()) {
+      if (!modifierOnly && m_server->cheatsheetVisible()) {
         const Keybind* release = m_server->pendingReleases().releaseBind(this, event->keycode);
         const bool cheatsheetBind = (matched.has_value() && isCheatsheetAction(matched->action))
             || (release != nullptr && isCheatsheetAction(release->action));
-        if (!cheatsheetBind && !modifierOnly) {
-          sheet->hide();
+        if (!cheatsheetBind) {
+          m_server->hideCheatsheet();
         }
       }
       if (handled) {

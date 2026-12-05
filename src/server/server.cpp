@@ -1593,9 +1593,21 @@ namespace umbriel {
     return true;
   }
 
-  bool Server::modalOverlayVisible() const {
-    return (m_quitConfirm != nullptr && m_quitConfirm->visible())
-        || (m_cheatsheet != nullptr && m_cheatsheet->visible());
+  bool Server::cheatsheetVisible() const { return m_cheatsheet != nullptr && m_cheatsheet->visible(); }
+
+  bool Server::quitConfirmVisible() const { return m_quitConfirm != nullptr && m_quitConfirm->visible(); }
+
+  const char* Server::visibleOverlayName() const {
+    if (m_configBanner != nullptr && m_configBanner->visible()) {
+      return "configuration banner";
+    }
+    if (cheatsheetVisible()) {
+      return "cheatsheet";
+    }
+    if (quitConfirmVisible()) {
+      return "quit confirmation";
+    }
+    return nullptr;
   }
 
   void Server::relayoutCheatsheet() {

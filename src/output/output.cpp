@@ -20,10 +20,7 @@
 #include "output/rendered_state_commit.h"
 #include "output/sdr_format.h"
 #include "overview/overview.h"
-#include "scene/cheatsheet.h"
-#include "scene/config_banner.h"
 #include "scene/node.h"
-#include "scene/quit_confirm.h"
 #include "server/color_manager.h"
 #include "server/ipc.h"
 #include "server/server.h"
@@ -2189,15 +2186,9 @@ namespace umbriel {
     } else if (m_server->overview() != nullptr && m_server->overview()->active()) {
       tearingFrameEligible = false;
       m_tearingFallbackReason = "overview active";
-    } else if (m_server->configBanner() != nullptr && m_server->configBanner()->visible()) {
+    } else if (const char* overlay = m_server->visibleOverlayName(); overlay != nullptr) {
       tearingFrameEligible = false;
-      m_tearingFallbackReason = "configuration banner visible";
-    } else if (m_server->cheatsheet() != nullptr && m_server->cheatsheet()->visible()) {
-      tearingFrameEligible = false;
-      m_tearingFallbackReason = "cheatsheet visible";
-    } else if (m_server->quitConfirm() != nullptr && m_server->quitConfirm()->visible()) {
-      tearingFrameEligible = false;
-      m_tearingFallbackReason = "quit confirmation visible";
+      m_tearingFallbackReason = std::format("{} visible", overlay);
     } else if (animationsActive) {
       tearingFrameEligible = false;
       m_tearingFallbackReason = "output animation active";

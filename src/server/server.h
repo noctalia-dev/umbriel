@@ -367,8 +367,12 @@ namespace umbriel {
     bool dismissOverlaysForPress(double lx, double ly);
     // Hides the cheatsheet if it is visible; returns whether it was.
     bool hideCheatsheet();
+    bool cheatsheetVisible() const;
+    bool quitConfirmVisible() const;
     // Whether the quit confirmation or the cheatsheet is up.
-    bool modalOverlayVisible() const;
+    bool modalOverlayVisible() const { return quitConfirmVisible() || cheatsheetVisible(); }
+    // Name of the first compositor overlay on screen (config banner, cheatsheet, quit confirmation), or nullptr.
+    const char* visibleOverlayName() const;
     void relayoutCheatsheet();
     void relayoutQuitConfirm();
     void spawn(
