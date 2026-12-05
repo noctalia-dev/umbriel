@@ -6069,4 +6069,25 @@ UMBRIEL_TEST(outputPositionClampingReportsWarning) {
   CHECK(containsDiagnostic(store, "out of range, clamped to 100000"));
 }
 
+UMBRIEL_TEST(deepIncludeChainStopsAtDepthLimit) {
+  const auto dir = std::filesystem::temp_directory_path() / ("umbriel-include-depth-" + std::to_string(getpid()));
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  constexpr int kFiles = 35;
+  for (int i = 0; i < kFiles; ++i) {
+    std::ofstream out(dir / ("level_" + std::to_string(i) + ".toml"));
+    if (i + 1 < kFiles) {
+      out << "[include]\nfiles = [\"level_" << (i + 1) << ".toml\"]\n";
+    } else {
+      out << "[layout]\ngap = 12\n";
+    }
+  }
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(dir / "level_0.toml", true);
+  const auto reloaded = store.reload();
+  CHECK(!reloaded.success);
+  CHECK(containsDiagnostic(store, "include depth limit"));
+  std::filesystem::remove_all(dir);
+}
+
 int main() { return RUN_TESTS(); }
