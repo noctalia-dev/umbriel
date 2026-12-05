@@ -29,6 +29,7 @@ match.title = "^blur-"
 default_floating = true
 default_position = { x = 140, y = 60, anchor = "top_left" }
 blur = true
+blur_ignore_alpha = 0.0
 CONFIG
 "$UMBRIEL" msg config-reload > /dev/null
 "$UMBRIEL_LAYER_CLIENT" HEADLESS-1 32 > "$UMBRIEL_RUNTIME_DIR/panel.log" 2>&1 &

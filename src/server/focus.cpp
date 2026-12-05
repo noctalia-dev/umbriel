@@ -9,6 +9,7 @@
 #include "overview/overview.h"
 #include "scene/node.h"
 #include "scene/ssd_frame.h"
+#include "server/keyboards.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -16,6 +17,7 @@
 #include "workspace/workspace.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace umbriel {
 
@@ -40,6 +42,8 @@ namespace umbriel {
         return "gesture";
       case FocusReason::Startup:
         return "startup";
+      case FocusReason::Refocus:
+        return "refocus";
       case FocusReason::XdgActivation:
         return "xdg-activation";
       case FocusReason::ForeignActivation:
@@ -114,9 +118,12 @@ namespace umbriel {
     }
 
     // Raise is decided once: only follows_mouse may focus without lifting the window. Every other reason (clicks,
-    // keybinds, activation, workspace switches, mapping) raises.
+    // keybinds, activation, workspace switches, mapping) raises. However, workspace switches (alongside any other
+    // refocus) can be configured to not raise.
     const bool followsPointer = reason == FocusReason::PointerHover || reason == FocusReason::PointerScene;
-    const bool raise = !followsPointer || config().input.focus.hoverRaises;
+    const bool raise = followsPointer    ? config().input.focus.hoverRaises
+        : reason == FocusReason::Refocus ? config().input.focus.refocusRaises
+                                         : true;
     m_lastRaise = raise;
     // A focus choice made after a scene change outranks the pending refocus of the window under the pointer.
     if (reason != FocusReason::PointerScene) {
@@ -129,7 +136,12 @@ namespace umbriel {
     const bool overviewActive = m_server.overview() != nullptr && m_server.overview()->active();
     if (LayerSurface* layer = exclusiveKeyboardLayer()) {
       layer->focus();
+      // The workspace focus set below reaches the keyboard only through the pointer output's workspace, so remember
+      // the choice for refocus() when the layer releases the seat.
+      m_deferredView = view;
+      m_deferredReason = reason;
     } else {
+      m_deferredView = nullptr;
       seatTarget->applySeatFocus(!overviewActive, raise);
     }
     Workspace* workspace = view->workspace();
@@ -165,6 +177,7 @@ namespace umbriel {
     case FocusReason::PointerHover:
     case FocusReason::DragDrop:
     case FocusReason::Startup:
+    case FocusReason::Refocus:
     case FocusReason::XdgActivation:
     case FocusReason::ForeignActivation:
       workspace->activateFocusedColumn();
@@ -325,6 +338,14 @@ namespace umbriel {
       layer->focus();
       return;
     }
+    // A window chosen under a released exclusive layer wins over the pointer output's workspace focus, unless a
+    // window took the keyboard meanwhile.
+    if (View::fromSurface(m_server.seat()->wlr()->keyboard_state.focused_surface) == nullptr) {
+      if (View* deferred = takeDeferredView()) {
+        focusView(deferred, m_deferredReason);
+        return;
+      }
+    }
     if (retainCurrentKeyboardFocus()) {
       return;
     }
@@ -341,6 +362,34 @@ namespace umbriel {
       }
     }
     refocusFallback(nullptr);
+  }
+
+  void FocusManager::noteSeatHandoffToLayer(View* from) {
+    if (from == nullptr) {
+      return;
+    }
+    m_deferredView = from->placementRoot();
+    m_deferredReason = FocusReason::Refocus;
+  }
+
+  View* FocusManager::takeDeferredView() {
+    View* candidate = std::exchange(m_deferredView, nullptr);
+    // Keybinds still run under the layer: a window minimized or left on an inactive workspace meanwhile must not be
+    // brought back, exactly as retainCurrentKeyboardFocus() would not keep it.
+    if (candidate == nullptr
+        || !candidate->mapped()
+        || !candidate->acceptsKeyboardFocus()
+        || candidate->placementRoot()->minimized()
+        || (!candidate->onActiveWorkspace() && !candidate->pinned())) {
+      return nullptr;
+    }
+    return candidate;
+  }
+
+  void FocusManager::forgetView(View* view) {
+    if (m_deferredView == view) {
+      m_deferredView = nullptr;
+    }
   }
 
   void FocusManager::refocus(Output* preferred) {
@@ -400,7 +449,7 @@ namespace umbriel {
           && focused->onActiveWorkspace()
           && !focused->minimized()
           && focused->inputDelegate()->acceptsKeyboardFocus()) {
-        focusView(focused);
+        focusView(focused, FocusReason::Refocus);
         return true;
       }
       for (const auto& entry : m_server.registry().placementRoots()) {
@@ -408,7 +457,7 @@ namespace umbriel {
             && !entry->minimized()
             && entry->workspace() == workspace
             && entry->inputDelegate()->acceptsKeyboardFocus()) {
-          focusView(entry.get());
+          focusView(entry.get(), FocusReason::Refocus);
           return true;
         }
       }
@@ -458,7 +507,7 @@ namespace umbriel {
     if (seat->drag == nullptr && wlr_seat_keyboard_has_grab(seat)) {
       wlr_seat_keyboard_end_grab(seat);
     }
-    m_server.notifyKeyboardClearFocus();
+    m_server.keyboards().notifyClearFocus();
     m_server.refreshOutputPolicies();
   }
 

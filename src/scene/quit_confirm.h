@@ -48,7 +48,9 @@ namespace umbriel {
     bool canRememberInputCapture() const {
       return m_kind == Kind::InputCapture && (m_inputCapturePersistMode == 1 || m_inputCapturePersistMode == 2);
     }
-    void relayout(); // re-render if visible (output add/remove/scale change)
+    // Re-renders if visible (output add/remove/scale change). Returns true when the dialog no longer fits anywhere and
+    // disappeared.
+    bool relayout();
 
   private:
     void render();
