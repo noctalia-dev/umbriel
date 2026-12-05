@@ -43,9 +43,13 @@
       <description summary="consume and replace a private approval credential">
         A successful restore emits grant before restored. Invalid credentials
         leave the session unapproved; its one bind may request fresh approval.
-        Restore creates no live bindings. Application labels alone never restore
-        approval. The backend must save the replacement credential before
-        completing the corresponding public request.
+        Restore registers the grant's previously successful shortcut IDs using
+        current configuration and conflict resolution. A grant may remember up
+        to 512 IDs accumulated across bind requests. Restore does not consume the
+        session's one bind attempt; a valid bind replaces those registrations.
+        Application labels alone never restore approval. The backend must save
+        the replacement credential before completing the corresponding public
+        request or forwarding activation and change events.
       </description>
       <arg name="request_id" type="uint"/>
       <arg name="credential" type="string"/>
@@ -66,11 +70,11 @@
     </request>
     <request name="bind"><arg name="request_id" type="uint"/></request>
     <request name="list">
-      <description summary="list successful bindings without activating them">
-        Before bind, return only previously successful bindings from a restored
-        grant. After bind, return the current live subset. Shortcut events precede
-        listed, including an empty successful list. Trigger descriptions are
-        human-readable. An unassigned shortcut is omitted from bound results.
+      <description summary="list current successful bindings">
+        Return the current live subset, including registrations from a restored
+        grant before an explicit bind. Shortcut events precede listed, including
+        an empty successful list. Trigger descriptions are human-readable.
+        Unassigned, disabled, reserved and conflicting shortcuts are omitted.
       </description>
       <arg name="request_id" type="uint"/>
     </request>

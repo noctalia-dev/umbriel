@@ -156,11 +156,20 @@ namespace umbriel {
     }
     auto& session = m_sessions.at(id);
     session.restoreAttempted = true;
-    if (!grant || !validGlobalShortcutGrant(*grant) || grant->application != session.state.application) {
+    if (!grant
+        || !validGlobalShortcutGrant(*grant)
+        || grant->application != session.state.application
+        || m_nextOrder == std::numeric_limits<uint64_t>::max()) {
       return false;
     }
     session.state.grantId = grant->id;
     session.grant = std::move(grant);
+    for (const auto& shortcut : session.grant->previous) {
+      session.requests.push_back({shortcut.id, shortcut.description, {}});
+    }
+    session.state.bound = true;
+    session.order = ++m_nextOrder;
+    reconcile(id);
     return true;
   }
 
@@ -218,7 +227,9 @@ namespace umbriel {
     }
     std::set<std::pair<uint32_t, xkb_keysym_t>> claimed;
     for (const auto& [otherId, other] : m_sessions) {
-      (void)otherId;
+      if (otherId == id) {
+        continue;
+      }
       for (const auto& shortcut : other.state.shortcuts) {
         if (shortcut.trigger) {
           claimed.emplace(shortcut.trigger->modifiers, shortcut.trigger->keysym);
@@ -245,6 +256,8 @@ namespace umbriel {
     session.requests = std::move(shortcuts);
     session.state.shortcuts = pending.shortcuts;
     session.state.pending = true;
+    session.state.bound = false;
+    reconcile(id);
     return pending;
   }
 
@@ -512,10 +525,7 @@ namespace umbriel {
     }
     auto& session = found->second;
     session.listed = true;
-    if (session.state.bindAttempted) {
-      return bindings(session.state);
-    }
-    return session.grant ? session.grant->previous : std::vector<GlobalShortcut>{};
+    return bindings(session.state);
   }
 
   GlobalShortcutChanges GlobalShortcutsRegistry::takeChanges() { return std::exchange(m_changes, {}); }
