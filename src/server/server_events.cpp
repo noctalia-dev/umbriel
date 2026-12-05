@@ -1349,6 +1349,15 @@ namespace umbriel {
     return adopted;
   }
 
+  void Server::onSetXdgToplevelIcon(wl_listener* listener, void* data) {
+    Server* self;
+    self = wl_container_of(listener, self, m_setXdgToplevelIcon);
+    const auto* event = static_cast<wlr_xdg_toplevel_icon_manager_v1_set_icon_event*>(data);
+    if (View* view = viewForToplevel(*self, event->toplevel)) {
+      view->setXdgToplevelIcon(event->icon);
+    }
+  }
+
   void Server::onSetXdgToplevelTag(wl_listener* listener, void* data) {
     Server* self;
     self = wl_container_of(listener, self, m_setXdgToplevelTag);

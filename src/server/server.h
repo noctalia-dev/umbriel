@@ -80,6 +80,7 @@ struct wlr_xdg_activation_v1;
 struct wlr_xdg_activation_token_v1;
 struct wlr_xdg_decoration_manager_v1;
 struct wlr_xdg_shell;
+struct wlr_xdg_toplevel_icon_manager_v1;
 struct wlr_xdg_toplevel_tag_manager_v1;
 struct wlr_server_decoration_manager;
 struct wlr_ext_workspace_group_handle_v1;
@@ -169,6 +170,7 @@ namespace umbriel {
   class QuitConfirm;
   class Ipc;
   class CaptureScaleProtocol;
+  class ToplevelIconProtocol;
 
   class Server {
   public:
@@ -337,6 +339,7 @@ namespace umbriel {
     bool nested() const { return m_nested; }
     uint32_t modKey() const;
     std::string_view modKeyName() const;
+    ToplevelIconProtocol* toplevelIconProtocol() const { return m_toplevelIconProtocol.get(); }
 
     // Read-only iteration over the registries. These replace the friend list: callers can walk the registry without
     // reaching into Server's internals or being able to add to and remove from it.
@@ -586,6 +589,7 @@ namespace umbriel {
     static void onNewOutput(wl_listener* listener, void* data);
     static void onNewInput(wl_listener* listener, void* data);
     static void onNewXdgToplevel(wl_listener* listener, void* data);
+    static void onSetXdgToplevelIcon(wl_listener* listener, void* data);
     static void onSetXdgToplevelTag(wl_listener* listener, void* data);
     static void onNewXdgDialog(wl_listener* listener, void* data);
     static void onNewXdgPopup(wl_listener* listener, void* data);
@@ -789,6 +793,7 @@ namespace umbriel {
     wlr_security_context_manager_v1* m_securityContextManager = nullptr;
     std::unique_ptr<ColorManager> m_colorManager;
     std::unique_ptr<CaptureScaleProtocol> m_captureScaleProtocol;
+    std::unique_ptr<ToplevelIconProtocol> m_toplevelIconProtocol;
     std::unique_ptr<DmabufImplicitBarrier> m_dmabufImplicitBarrier;
     std::unique_ptr<BackgroundEffectManager> m_backgroundEffect;
     std::unique_ptr<SyncobjAcquireBarrier> m_syncobjAcquireBarrier;
@@ -800,6 +805,7 @@ namespace umbriel {
     unsigned m_outputFrameDepth = 0;
     wlr_scene_output_layout* m_sceneLayout = nullptr;
     wlr_xdg_shell* m_xdgShell = nullptr;
+    wlr_xdg_toplevel_icon_manager_v1* m_xdgToplevelIconManager = nullptr;
     wlr_xdg_toplevel_tag_manager_v1* m_xdgToplevelTagManager = nullptr;
     wlr_xdg_decoration_manager_v1* m_xdgDecorationManager = nullptr;
     wlr_server_decoration_manager* m_serverDecorationManager = nullptr;
@@ -1048,6 +1054,7 @@ namespace umbriel {
     wl_listener m_newOutput{};
     wl_listener m_newInput{};
     wl_listener m_newXdgToplevel{};
+    wl_listener m_setXdgToplevelIcon{};
     wl_listener m_setXdgToplevelTag{};
     wl_listener m_newXdgDialog{};
     wl_listener m_newXdgPopup{};

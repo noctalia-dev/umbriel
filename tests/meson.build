@@ -281,6 +281,22 @@ foreign_toplevel_client = executable(
   dependencies: [wayland_client_dep],
 )
 
+toplevel_icon_client = executable(
+  'toplevel-icon-client',
+  [
+    'harness/clients/toplevel_icon_client.cpp',
+    xdg_shell_client_h,
+    xdg_shell_client_c,
+    xdg_toplevel_icon_client_h,
+    xdg_toplevel_icon_client_c,
+    ext_foreign_toplevel_list_client_h,
+    ext_foreign_toplevel_list_protocol_c,
+    toplevel_icon_client_h,
+    toplevel_icon_protocol_c,
+  ],
+  dependencies: [wayland_client_dep, libdrm_dep],
+)
+
 # Harness helper that unmaps its toplevel on a close request without destroying
 # it, so the compositor keeps the View registered but unmapped.
 unmap_client = executable(
@@ -601,6 +617,7 @@ harness_client_targets = [
   data_control_client,
   workspace_client,
   foreign_toplevel_client,
+  toplevel_icon_client,
   unmap_client,
   popup_client,
   subsurface_client,
