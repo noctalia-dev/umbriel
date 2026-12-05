@@ -984,7 +984,7 @@ namespace umbriel {
         bool operator==(const WindowsOpacity&) const = default;
       } windowsOpacity;
 
-      // The black shade over unfocused windows. `enabled = false` removes it; with animation off it applies unfaded.
+      // The black shade over unfocused windows. With `enabled = false` or animation off it applies unfaded.
       struct DimUnfocused {
         std::string effect;
         bool enabled = true;

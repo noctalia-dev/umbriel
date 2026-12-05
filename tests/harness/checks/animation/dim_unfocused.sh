@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # animation.dim_unfocused darkens an unfocused window toward black rather than letting what lies behind it show
 # through. The shade fades with the focus change, leaves the window's popups bright, still applies at once when
-# animation is disabled, leaves no shade after unmap, blacks out at dim = 1.0 without stalling frame callbacks, and
-# goes away when the table is disabled.
+# animation or the table is disabled, leaves no shade after unmap, blacks out at dim = 1.0 without stalling frame
+# callbacks, and goes away at dim = 0.0.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 readonly FRAME="$UMBRIEL_RUNTIME_DIR/shade.png"
@@ -135,9 +135,15 @@ assert_pixel 545 295 0 0 0 'dim = 1.0 turns an unfocused window black'
 echo R >&"$repaint_fd"
 await_lines "$UMBRIEL_RUNTIME_DIR/opaque.log" repainted 1
 
-# Disabling the table removes the shade from windows that are already unfocused.
+# Disabling the table drops the fade, not the shade.
 sed -i '/^\[animation.dim_unfocused\]$/,/^duration_ms = /s/^enabled = true$/enabled = false/' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
 shot
-assert_pixel 195 495 85 119 170 'disabling dim_unfocused removes the shade'
-echo "unfocused windows darken toward black by dim, fade with focus, keep popups bright, unshade on unmap, keep frame callbacks at dim = 1.0, and turn off"
+assert_pixel 195 495 0 0 0 'disabling dim_unfocused keeps the shade'
+
+# dim = 0.0 removes the shade from windows that are already unfocused.
+sed -i '/^\[animation\.dim_unfocused\]$/,/^duration_ms = /s/^dim = 1\.0$/dim = 0.0/' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+shot
+assert_pixel 195 495 85 119 170 'dim = 0.0 removes the shade'
+echo "unfocused windows darken toward black by dim, fade with focus, keep popups bright, unshade on unmap, keep frame callbacks at dim = 1.0, and clear at dim = 0.0"
