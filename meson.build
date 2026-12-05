@@ -871,6 +871,7 @@ core_sources = files(
   'src/server/permissions.cpp',
   'src/server/scene_roots.cpp',
   'src/server/server_events.cpp',
+  'src/server/server_input.cpp',
   'src/server/capture_scale_protocol.cpp',
   'src/server/server_keybinds.cpp',
   'src/server/server_outputs.cpp',

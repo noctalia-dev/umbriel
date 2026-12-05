@@ -624,6 +624,7 @@ namespace umbriel {
     void scheduleLidStateReconcile();
     void reconcileLidState();
     static void onLidStateReconcileIdle(void* data);
+    void applyPointerConfig(wlr_input_device* device);
     void applyTabletConfig(TabletDevice& tablet);
     void applyTabletPadConfig(TabletPadDevice& pad);
     void pairTabletPads();
