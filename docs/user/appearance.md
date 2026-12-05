@@ -128,6 +128,28 @@ saturation = 1.1
 - Optimized blur samples the wallpaper. Set `optimized = false` to blur the live windows behind a surface, at a higher rendering cost.
 - Apps that clear their content before closing can leave a blurred rectangle; see [Transparent content and blur](window-rules-appearance.md#transparent-content-and-blur).
 
+### GTK 4 applications
+
+Some GTK 4 applications create a background-effect object even when their content does not request blur. Its empty blur region asks Umbriel to leave the background unblurred, including when a matching window rule sets `blur = true`.
+
+To let Umbriel's rules control blur for all applications, ignore client requests:
+
+```toml
+[appearance.blur]
+enabled = true
+client_requests = false
+```
+
+Keep `blur = true` on a matching [window rule](window-rules-appearance.md#borders-corners-and-shadow). The window still needs transparency for the blur to show. This setting affects all applications, including those that request blur without a rule.
+
+To disable the protocol for just one GTK application instead, keep `client_requests = true` and launch the application with GTK's [`GDK_WAYLAND_DISABLE`](https://docs.gtk.org/gtk4/running.html#GDK_WAYLAND_DISABLE) environment variable, replacing `your-app` with its command:
+
+```sh
+GDK_WAYLAND_DISABLE=ext_background_effect_manager_v1 your-app
+```
+
+Fully quit the application before relaunching it so the new process reads the variable. Both approaches let window rules control blur; only one is needed.
+
 ## Shadow
 
 ```toml
