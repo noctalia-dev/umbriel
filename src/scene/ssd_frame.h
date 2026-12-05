@@ -45,6 +45,7 @@ namespace umbriel {
     void setPressed(SsdFramePart part);
     void setBlurOptions(const SurfaceBlurOptions& options);
     void setBlurLive(bool live);
+    void setStyle(const Config::Appearance::TitleBar& style);
     void setColors(const Config::Colors::TitleBar& colors);
     bool maximizeEnabled() const { return m_maximizeEnabled; }
     int titleBarHeight() const { return m_geometry.titleBarHeight; }
@@ -85,6 +86,7 @@ namespace umbriel {
     std::array<int, kTitleBarButtonCount> m_iconSizes{};
     std::array<TitleBarGlyph, kTitleBarButtonCount> m_iconGlyphs{};
     std::vector<TitleBarButton> m_buttons;
+    Config::Appearance::TitleBar m_style = config().appearance.titleBar;
     Config::Colors::TitleBar m_colors = config().colors.titleBar;
     std::array<wlr_scene_rect*, 4> m_grips{};
     std::shared_ptr<TabLabelCache> m_labels;

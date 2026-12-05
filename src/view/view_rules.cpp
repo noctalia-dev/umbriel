@@ -713,6 +713,15 @@ namespace umbriel {
       m_titleBarButtons = rule.titleBarButtons;
       syncTitleBarButtons();
     }
+    const Config::Appearance::TitleBar titleBarStyle = resolveTitleBarStyle(config().appearance.titleBar, rule);
+    if (m_titleBarStyle != titleBarStyle) {
+      const bool heightChanged = m_titleBarStyle.height != titleBarStyle.height;
+      m_titleBarStyle = titleBarStyle;
+      syncTitleBarStyle();
+      if (heightChanged) {
+        refreshTitleBar();
+      }
+    }
     const Config::Colors::TitleBar titleBarColors = resolveTitleBarColors(config().colors.titleBar, rule);
     if (m_titleBarColors != titleBarColors) {
       m_titleBarColors = titleBarColors;

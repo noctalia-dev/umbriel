@@ -725,7 +725,7 @@ namespace umbriel {
     // presentation consumers must not infer their size independently from the committed geometry.
     void trackPresentedSize(int width, int height);
     // Re-apply compositor-owned opacity to surface buffers. With opaque_fullscreen, fullscreen bypasses window-rule
-    // opacity, while fades, drag opacity, focus dimming, and client-provided alpha remain active.
+    // opacity, while fades, drag opacity, and client-provided alpha remain active.
     float effectiveOpacity() const;
     // A fullscreen window in this state hides everything behind it: it draws over the backdrop and skips blur. Without
     // opaque_fullscreen, rule opacity below 1, client alpha below 1, or an opaque region short of the window geometry
@@ -903,6 +903,10 @@ namespace umbriel {
     // Fade the shade in while a dialog is attached and out once none is; animation.dialogs times it.
     void retargetModalShade();
     void syncModalShade();
+    // Head the unfocused shade for the current focus, fading it on a focus change and snapping it otherwise;
+    // animation.dim_unfocused times it.
+    void retargetFocusShade(bool focusChanged);
+    void syncFocusShade();
     void releaseDialog();
     [[nodiscard]] bool inheritScratchpadFromParent(bool restoreTiled);
     void syncTransientSceneParent();
@@ -1062,6 +1066,9 @@ namespace umbriel {
     wlr_scene_rect* m_modalShade = nullptr;
     // 0 to 1 of animation.dialogs.dim.
     AnimatedValue m_modalShadeAlpha{0.0};
+    // Darkens the client content while unfocused: directly above the root surface tree in the content tree, so it
+    // travels with content effects while popups, borders, and the title bar stay above it.
+    wlr_scene_rect* m_focusShade = nullptr;
     // A separate scene containing only client-owned surfaces. Window capture
     // must never sample the composited desktop behind translucent content.
     wlr_scene* m_captureScene = nullptr;
@@ -1075,9 +1082,11 @@ namespace umbriel {
     void refreshTitleBar();
     // A window rule's title_bar_buttons, which replaces [appearance.title_bar] buttons.
     std::optional<std::vector<TitleBarButton>> m_titleBarButtons;
+    Config::Appearance::TitleBar m_titleBarStyle = config().appearance.titleBar;
     Config::Colors::TitleBar m_titleBarColors = config().colors.titleBar;
     // Hand the frame the configured buttons this window can use now: minimize only while it can minimize.
     void syncTitleBarButtons();
+    void syncTitleBarStyle();
     void syncTitleBarColors();
     int m_chromeContentWidth = 0;
     int m_chromeContentHeight = 0;
@@ -1220,11 +1229,11 @@ namespace umbriel {
     bool m_customFade = false;
     AnimatedColor m_borderColorAnim;
     AnimatedColor m_outerBorderColorAnim;
+    // The brightness m_focusShade leaves: 1 when focused, 1 - animation.dim_unfocused.dim when unfocused.
     AnimatedValue m_focusDim{1.0};
     float m_fadeAlpha = 1.0F;
     bool m_borderFocusedState = false;
     std::optional<bool> m_deferredBorderFocus;
-    bool m_focusDimInitialized = false;
     // Opening identity can settle independently. The first title and first
     // non-none content type each get one chance to add one-shot rule effects.
     bool m_initialTitleRulesSettled = false;
