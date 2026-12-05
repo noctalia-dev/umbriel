@@ -874,7 +874,6 @@ core_sources = files(
   'src/server/server_activation.cpp',
   'src/server/server_config.cpp',
   'src/server/server_events.cpp',
-  'src/server/server_input.cpp',
   'src/server/capture_scale_protocol.cpp',
   'src/server/server_keybinds.cpp',
   'src/server/server_lock.cpp',
@@ -968,6 +967,7 @@ core_sources = files(
   'src/server/event_pacer.cpp',
   'src/server/ipc.cpp',
   'src/server/ipc_commands.cpp',
+  'src/server/keyboards.cpp',
 )
 
 # The ICC characterization unit has two shapes: lcms2 parsing, or an inert

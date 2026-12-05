@@ -3,6 +3,7 @@
 #include "core/log.h"
 #include "input/seat.h"
 #include "output/output.h"
+#include "server/keyboards.h"
 #include "server/server.h"
 #include "wlr.h"
 
@@ -72,7 +73,7 @@ namespace umbriel {
       return;
     }
 
-    m_server->notifyKeyboardEnter(surface);
+    m_server->keyboards().notifyEnter(surface);
     m_server->refreshOutputPolicies();
   }
 
@@ -453,7 +454,7 @@ namespace umbriel {
     if (surface != m_surfaces.end()) {
       (*surface)->focus();
     } else {
-      m_server->notifyKeyboardClearFocus();
+      m_server->keyboards().notifyClearFocus();
       m_server->refreshOutputPolicies();
     }
   }

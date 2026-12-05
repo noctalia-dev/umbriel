@@ -11,6 +11,7 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "server/actions.h"
+#include "server/keyboards.h"
 #include "server/overlays.h"
 #include "server/server.h"
 #include "view/view.h"
@@ -339,7 +340,7 @@ namespace umbriel {
       return 0;
     }
     uint32_t modifiers = 0;
-    for (const auto& keyboard : m_keyboards) {
+    for (const auto& keyboard : m_keyboards->all()) {
       if (keyboard == nullptr
           || keyboard->wlr() == nullptr
           || (m_inputMethodRelay != nullptr && m_inputMethodRelay->ownsKeyboard(keyboard->wlr()))) {

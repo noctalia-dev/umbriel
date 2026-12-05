@@ -12,6 +12,7 @@
 #include "input/shortcut_keysym.h"
 #include "input/text_input.h"
 #include "overview/overview.h"
+#include "server/keyboards.h"
 #include "server/overlays.h"
 #include "server/server.h"
 #include "wlr.h"
@@ -71,11 +72,11 @@ namespace umbriel {
       }
     }
 
-    const XkbNames names = resolveXkbNames(input.keyboard, device, m_server->systemKeymap());
+    const XkbNames names = resolveXkbNames(input.keyboard, device, m_server->keyboards().systemKeymap());
     const int repeatRate = device != nullptr && device->repeatRate ? *device->repeatRate : input.keyboard.repeatRate;
     const int repeatDelay =
         device != nullptr && device->repeatDelay ? *device->repeatDelay : input.keyboard.repeatDelay;
-    xkb_keymap* keymap = m_server->compileKeymap(names);
+    xkb_keymap* keymap = m_server->keyboards().compileKeymap(names);
     if (keymap != nullptr) {
       // Restoring lock state emits a synthetic modifiers event. It must not
       // select an inactive keyboard as the user's current input source.
@@ -180,7 +181,7 @@ namespace umbriel {
       return;
     }
     m_lastNotifiedLayout = effective;
-    m_server->keyboardLayoutChanged(this);
+    m_server->keyboards().layoutChanged(this);
   }
 
   wlr_input_method_keyboard_grab_v2* Keyboard::activeInputMethodGrab() const {
@@ -245,8 +246,8 @@ namespace umbriel {
 
   void Keyboard::handleModifiers() {
     if (InputCapture* capture = m_server->inputCapture(); capture != nullptr && (capture->capabilities() & 1U) != 0) {
-      if (!m_syncingLayout && !m_server->syncingKeyboardLocks() && !m_virtual) {
-        m_server->rememberKeyboardInputSource(*this);
+      if (!m_syncingLayout && !m_server->keyboards().syncingLocks() && !m_virtual) {
+        m_server->keyboards().rememberInputSource(*this);
       }
       if (!m_virtual) {
         capture->captureModifiers(m_keyboard);
@@ -254,8 +255,8 @@ namespace umbriel {
       return;
     }
     wlr_seat* seat = m_server->seat()->wlr();
-    if (m_syncingLayout || m_server->syncingKeyboardLocks()) {
-      m_server->refreshKeyboardLeds();
+    if (m_syncingLayout || m_server->keyboards().syncingLocks()) {
+      m_server->keyboards().refreshLeds();
       // A config reload can remap the seat's current keyboard to a differently
       // ordered matching group. Forward that current state, but never select or
       // forward a sibling keyboard merely because it was synchronized.
@@ -274,7 +275,7 @@ namespace umbriel {
     if (!m_virtual && m_server->eisInput() != nullptr) {
       m_server->eisInput()->updateModifiers(m_keyboard->modifiers);
     }
-    m_server->rememberKeyboardInputSource(*this);
+    m_server->keyboards().rememberInputSource(*this);
     cancelRepeat();
     m_server->notifyIdleActivity();
     wlr_input_method_keyboard_grab_v2* grab = activeInputMethodGrab();
@@ -323,7 +324,7 @@ namespace umbriel {
       }
       return;
     }
-    m_server->rememberKeyboardInputSource(*this);
+    m_server->keyboards().rememberInputSource(*this);
     if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
       m_server->notifyInputActivity();
     } else {
@@ -476,7 +477,7 @@ namespace umbriel {
       if (vtSwitched) {
         // Every release lands on the other VT, so keeping the pressed-key
         // bookkeeping would swallow a later, unrelated release on this one.
-        m_server->forgetConsumedKeycodes();
+        m_server->keyboards().forgetConsumedKeycodes();
       }
     } else if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
       if (m_repeatArmed && event->keycode == m_repeatKeycode) {
@@ -526,7 +527,7 @@ namespace umbriel {
     if (GlobalShortcuts* shortcuts = m_server->globalShortcuts()) {
       shortcuts->forgetSource(this);
     }
-    m_server->removeKeyboard(this);
+    m_server->keyboards().remove(this);
   }
 
   void Keyboard::armRepeat(const Keybind& bind, uint32_t keycode) {

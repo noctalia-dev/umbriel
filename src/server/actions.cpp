@@ -13,6 +13,7 @@
 #include "scene/cheatsheet.h"
 #include "scene/quit_confirm.h"
 #include "server/focus.h"
+#include "server/keyboards.h"
 #include "server/overlays.h"
 #include "server/server.h"
 #include "view/view.h"
@@ -684,7 +685,7 @@ namespace umbriel {
     }
 
     bool actionKeyboardLayoutNext(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      return server.cycleKeyboardLayout();
+      return server.keyboards().cycleLayout();
     }
 
     bool actionShortcutsInhibitToggle(Server& server, const Keybind& /*bind*/, std::string* error) {

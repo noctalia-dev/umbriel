@@ -16,6 +16,7 @@
 #include "server/color_description.h"
 #include "server/focus.h"
 #include "server/ipc.h"
+#include "server/keyboards.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -1345,7 +1346,7 @@ namespace umbriel {
   }
 
   nlohmann::json IpcCommands::keyboardLayouts(Server& server, IpcArgs /*args*/) {
-    const auto state = server.keyboardLayoutState();
+    const auto state = server.keyboards().layoutState();
     if (!state.has_value()) {
       return nlohmann::json{{"err", "no keyboard"}};
     }

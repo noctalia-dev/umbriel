@@ -7,6 +7,7 @@
 #include "input/event_time.h"
 #include "input/keyboard_layout.h"
 #include "input/seat.h"
+#include "server/keyboards.h"
 #include "server/overlays.h"
 #include "server/server.h"
 #include "wlr.h"
@@ -299,7 +300,7 @@ namespace umbriel {
         const auto& mods = source->modifiers;
         wlr_keyboard_notify_modifiers(&device.keyboard, 0, 0, mods.locked, mods.group);
       } else {
-        const XkbNames names = resolveXkbNames(config().input.keyboard, nullptr, server.systemKeymap());
+        const XkbNames names = resolveXkbNames(config().input.keyboard, nullptr, server.keyboards().systemKeymap());
         const xkb_rule_names rules{
             .rules = nullptr,
             .model = names.model.empty() ? nullptr : names.model.c_str(),
@@ -672,6 +673,6 @@ namespace umbriel {
   }
   void EisInput::addKeyboard(wlr_input_device* device) { m_impl->server.addEmulatedKeyboard(device); }
   void EisInput::addPointer(wlr_input_device* device) { m_impl->server.addEmulatedPointer(device); }
-  wlr_keyboard* EisInput::sourceKeyboard() const { return m_impl->server.layoutSourceKeyboard(); }
+  wlr_keyboard* EisInput::sourceKeyboard() const { return m_impl->server.keyboards().layoutSource(); }
 
 } // namespace umbriel

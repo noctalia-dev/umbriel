@@ -10,6 +10,7 @@
 #include "server/backend_manager.h"
 #include "server/drm_lease.h"
 #include "server/ipc.h"
+#include "server/keyboards.h"
 #include "server/pointer_devices.h"
 #include "server/server.h"
 #include "server/server_internal.h"
@@ -423,7 +424,7 @@ namespace umbriel {
     auto* device = static_cast<wlr_input_device*>(data);
     switch (device->type) {
     case WLR_INPUT_DEVICE_KEYBOARD:
-      self->addKeyboard(device);
+      self->m_keyboards->add(device);
       break;
     case WLR_INPUT_DEVICE_POINTER:
       self->m_pointers->add(device);
@@ -540,7 +541,7 @@ namespace umbriel {
     self = wl_container_of(listener, self, m_newVirtualKeyboard);
     auto* keyboard = static_cast<wlr_virtual_keyboard_v1*>(data);
     if (keyboard->keyboard.keymap != nullptr) {
-      self->addKeyboard(&keyboard->keyboard.base);
+      self->m_keyboards->add(&keyboard->keyboard.base);
       self->updateSeatCapabilities();
       return;
     }
@@ -568,7 +569,7 @@ namespace umbriel {
     Server* server = pending->server;
     wlr_input_device* device = &pending->keyboard->base;
     destroyPendingVirtualKeyboard(pending);
-    server->addKeyboard(device);
+    server->m_keyboards->add(device);
     server->updateSeatCapabilities();
   }
 
@@ -959,7 +960,7 @@ namespace umbriel {
       scheduleDisplacedViewRestore();
     }
     if (hadKeyboardFocus) {
-      notifyKeyboardClearFocus();
+      m_keyboards->notifyClearFocus();
       // A scratchpad's replacement can be a window its single-window mode is not showing.
       if (replacement != nullptr && replacement->onActiveWorkspace()) {
         focusView(replacement);

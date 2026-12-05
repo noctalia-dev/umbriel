@@ -13,6 +13,7 @@
 #include "scene/ssd_frame.h"
 #include "scene/surface_blur.h"
 #include "server/color_manager.h"
+#include "server/keyboards.h"
 #include "server/server.h"
 extern "C" {
 #include <umbrielfx/render/effect.h>
@@ -935,7 +936,7 @@ namespace umbriel {
     if (seat->drag == nullptr && wlr_seat_keyboard_has_grab(seat)) {
       wlr_seat_keyboard_end_grab(seat);
     }
-    m_server->notifyKeyboardEnter(surface);
+    m_server->keyboards().notifyEnter(surface);
   }
 
   void View::scheduleFrame() {

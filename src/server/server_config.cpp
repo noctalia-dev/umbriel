@@ -9,6 +9,7 @@
 #include "overview/overview.h"
 #include "server/background_effect.h"
 #include "server/ipc.h"
+#include "server/keyboards.h"
 #include "server/pointer_devices.h"
 #include "server/server.h"
 #include "server/tablet_devices.h"
@@ -72,7 +73,7 @@ namespace umbriel {
       }
     }
     if (effects.input) {
-      applyKeyboardConfig();
+      m_keyboards->applyConfig();
       m_pointers->applyConfig();
       m_tabletDevices->applyConfig();
       m_touchDevices->applyConfig();
@@ -192,7 +193,7 @@ namespace umbriel {
       if (m_globalShortcuts != nullptr) {
         m_globalShortcuts->refreshConfig();
       }
-      const bool systemKeymapChanged = refreshSystemKeymap();
+      const bool systemKeymapChanged = m_keyboards->refreshSystemKeymap();
       if (result.change.drm) {
         kLog.warn("DRM configuration changed; restart Umbriel to apply it");
       }
@@ -216,7 +217,7 @@ namespace umbriel {
         }
       }
       if (systemKeymapChanged && !result.effects.input) {
-        applyKeyboardConfig();
+        m_keyboards->applyConfig();
       }
       if ((result.change.colors || result.change.appearance) && m_ipc != nullptr) {
         m_ipc->notifyThemeChanged();

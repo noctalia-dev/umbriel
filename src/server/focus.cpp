@@ -9,6 +9,7 @@
 #include "overview/overview.h"
 #include "scene/node.h"
 #include "scene/ssd_frame.h"
+#include "server/keyboards.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -506,7 +507,7 @@ namespace umbriel {
     if (seat->drag == nullptr && wlr_seat_keyboard_has_grab(seat)) {
       wlr_seat_keyboard_end_grab(seat);
     }
-    m_server.notifyKeyboardClearFocus();
+    m_server.keyboards().notifyClearFocus();
     m_server.refreshOutputPolicies();
   }
 

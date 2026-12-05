@@ -6,6 +6,7 @@
 #include "overview/overview.h"
 #include "scene/color.h"
 #include "server/ipc_commands.h"
+#include "server/keyboards.h"
 #include "server/server.h"
 
 #include <algorithm>
@@ -103,7 +104,7 @@ namespace umbriel {
     // Nullopt when no physical keyboard exists; the caller then skips the send
     // entirely so the event stream simply starts when a keyboard arrives.
     std::optional<nlohmann::json> keyboardLayoutEvent(Server& server) {
-      const auto state = server.keyboardLayoutState();
+      const auto state = server.keyboards().layoutState();
       if (!state.has_value()) {
         return std::nullopt;
       }

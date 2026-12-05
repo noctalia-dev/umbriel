@@ -1,5 +1,7 @@
+#include "server/keyboards.h"
+
+#include "config/config.h"
 #include "core/log.h"
-#include "input/cursor.h"
 #include "input/eis.h"
 #include "input/global_shortcuts_controller.h"
 #include "input/input_capture.h"
@@ -8,22 +10,15 @@
 #include "input/seat.h"
 #include "input/system_keymap.h"
 #include "input/text_input.h"
-#include "output/output.h"
 #include "server/ipc.h"
-#include "server/pointer_devices.h"
 #include "server/server.h"
-#include "view/view.h"
 #include "wlr.h"
 #include "xwayland/xwayland.h"
 
+#include <algorithm>
 #include <array>
-#include <memory>
-#include <optional>
-#include <span>
-#include <string_view>
 #include <unordered_set>
 #include <utility>
-#include <vector>
 
 namespace umbriel {
 
@@ -31,20 +26,44 @@ namespace umbriel {
     constexpr Logger kLog("server");
   } // namespace
 
-  void Server::addKeyboard(wlr_input_device* device) {
-    wlr_seat* seat = m_seat->wlr();
+  Keyboards::Keyboards(Server& server)
+      : m_server(server),
+        m_leds(
+            std::make_unique<KeyboardLeds>(
+                wl_display_get_event_loop(server.display()), [&server](wlr_keyboard* keyboard) {
+                  return server.inputMethodRelay() == nullptr || !server.inputMethodRelay()->ownsKeyboard(keyboard);
+                }
+            )
+        ) {}
+
+  Keyboards::~Keyboards() {
+    m_keyboards.clear();
+    m_leds.reset();
+    xkb_keymap_unref(m_compiledKeymap);
+  }
+
+  bool Keyboards::keyConsumed(wlr_keyboard* keyboard, uint32_t keycode) const {
+    const auto entry =
+        std::ranges::find_if(m_keyboards, [keyboard](const auto& candidate) { return candidate->wlr() == keyboard; });
+    return entry != m_keyboards.end() && (*entry)->consumedKeycodes().contains(keycode);
+  }
+
+  wlr_keyboard* Keyboards::layoutSource() const { return m_layoutSource != nullptr ? m_layoutSource->wlr() : nullptr; }
+
+  void Keyboards::add(wlr_input_device* device) {
+    wlr_seat* seat = m_server.seat()->wlr();
     const bool seatHasKeyboard = wlr_seat_get_keyboard(seat) != nullptr;
-    auto entry = std::make_unique<Keyboard>(*this, device);
+    auto entry = std::make_unique<Keyboard>(m_server, device);
     Keyboard* keyboard = entry.get();
     m_keyboards.push_back(std::move(entry));
 
     if (!keyboard->virtualDevice()) {
-      if (m_keyboardLayoutSource == nullptr) {
-        m_keyboardLayoutSource = keyboard;
+      if (m_layoutSource == nullptr) {
+        m_layoutSource = keyboard;
       } else {
-        keyboard->syncLayoutFrom(*m_keyboardLayoutSource);
+        keyboard->syncLayoutFrom(*m_layoutSource);
       }
-      notifyKeyboardLayoutIpc();
+      notifyLayoutIpc();
     }
 
     // Pending virtual keyboards are promoted only after their first keymap.
@@ -53,30 +72,30 @@ namespace umbriel {
     if (!seatHasKeyboard && keyboard->wlr()->keymap != nullptr) {
       wlr_seat_set_keyboard(seat, keyboard->wlr());
     }
-    m_keyboardLeds->add(keyboard->wlr(), keyboard->virtualDevice(), config().input.keyboard.numlockToggle);
-    if (m_globalShortcuts != nullptr) {
+    m_leds->add(keyboard->wlr(), keyboard->virtualDevice(), config().input.keyboard.numlockToggle);
+    if (m_server.globalShortcuts() != nullptr) {
       for (size_t index = 0; index < keyboard->wlr()->num_keycodes; ++index) {
-        m_globalShortcuts->observeKey(keyboard, keyboard->wlr()->keycodes[index], 0, true);
+        m_server.globalShortcuts()->observeKey(keyboard, keyboard->wlr()->keycodes[index], 0, true);
       }
     }
-    if (m_inputCapture != nullptr && !keyboard->virtualDevice()) {
-      m_inputCapture->addKeyboard(keyboard->wlr());
+    if (m_server.inputCapture() != nullptr && !keyboard->virtualDevice()) {
+      m_server.inputCapture()->addKeyboard(keyboard->wlr());
     }
   }
 
-  bool Server::cycleKeyboardLayout() {
-    if (m_keyboardLayoutSource != nullptr && m_keyboardLayoutSource->cycleLayout()) {
+  bool Keyboards::cycleLayout() {
+    if (m_layoutSource != nullptr && m_layoutSource->cycleLayout()) {
       return true;
     }
     for (const auto& keyboard : m_keyboards) {
-      if (keyboard.get() != m_keyboardLayoutSource && keyboard->cycleLayout()) {
+      if (keyboard.get() != m_layoutSource && keyboard->cycleLayout()) {
         return true;
       }
     }
     return false;
   }
 
-  void Server::syncKeyboardLayout(Keyboard* source) {
+  void Keyboards::syncLayout(Keyboard* source) {
     for (const auto& keyboard : m_keyboards) {
       if (keyboard.get() != source) {
         keyboard->syncLayoutFrom(*source);
@@ -84,14 +103,14 @@ namespace umbriel {
     }
   }
 
-  void Server::keyboardLayoutChanged(Keyboard* origin) {
-    m_keyboardLayoutSource = origin;
-    syncKeyboardLayout(origin);
-    notifyKeyboardLayoutIpc();
+  void Keyboards::layoutChanged(Keyboard* origin) {
+    m_layoutSource = origin;
+    syncLayout(origin);
+    notifyLayoutIpc();
   }
 
-  std::optional<Server::KeyboardLayoutState> Server::keyboardLayoutState() const {
-    const Keyboard* source = m_keyboardLayoutSource;
+  std::optional<Keyboards::LayoutState> Keyboards::layoutState() const {
+    const Keyboard* source = m_layoutSource;
     auto usable = [](const Keyboard* keyboard) {
       return keyboard != nullptr
           && !keyboard->virtualDevice()
@@ -112,7 +131,7 @@ namespace umbriel {
     }
 
     wlr_keyboard* wlrKeyboard = source->wlr();
-    KeyboardLayoutState state;
+    LayoutState state;
     const xkb_layout_index_t count = xkb_keymap_num_layouts(wlrKeyboard->keymap);
     state.names.reserve(count);
     for (xkb_layout_index_t i = 0; i < count; ++i) {
@@ -123,33 +142,22 @@ namespace umbriel {
     return state;
   }
 
-  void Server::notifyKeyboardLayoutIpc() {
-    if (m_ipc != nullptr) {
-      m_ipc->notifyKeyboardLayoutChanged();
+  void Keyboards::notifyLayoutIpc() {
+    if (m_server.ipc() != nullptr) {
+      m_server.ipc()->notifyKeyboardLayoutChanged();
     }
   }
 
-  void Server::addEmulatedKeyboard(wlr_input_device* device) {
-    addKeyboard(device);
-    updateSeatCapabilities();
-  }
-
-  void Server::addEmulatedPointer(wlr_input_device* device) { m_pointers->add(device); }
-
-  wlr_keyboard* Server::layoutSourceKeyboard() const {
-    return m_keyboardLayoutSource != nullptr ? m_keyboardLayoutSource->wlr() : nullptr;
-  }
-
-  bool Server::setKeyboardLayout(std::string_view layout) {
+  bool Keyboards::setLayout(std::string_view layout) {
     if (layout.empty()) {
       return false;
     }
     Keyboard* source = nullptr;
-    if (m_keyboardLayoutSource != nullptr && m_keyboardLayoutSource->setLayoutByName(layout)) {
-      source = m_keyboardLayoutSource;
+    if (m_layoutSource != nullptr && m_layoutSource->setLayoutByName(layout)) {
+      source = m_layoutSource;
     } else {
       for (const auto& keyboard : m_keyboards) {
-        if (keyboard.get() != m_keyboardLayoutSource && keyboard->setLayoutByName(layout)) {
+        if (keyboard.get() != m_layoutSource && keyboard->setLayoutByName(layout)) {
           source = keyboard.get();
           break;
         }
@@ -158,26 +166,26 @@ namespace umbriel {
     if (source == nullptr) {
       return false;
     }
-    m_keyboardLayoutSource = source;
-    syncKeyboardLayout(source);
-    notifyKeyboardLayoutIpc();
+    m_layoutSource = source;
+    syncLayout(source);
+    notifyLayoutIpc();
     return true;
   }
 
-  void Server::notifyKeyboardEnter(wlr_surface* surface, KeyboardGrab grab) {
-    if (m_inputCapture != nullptr && (m_inputCapture->capabilities() & 1U) != 0) {
+  void Keyboards::notifyEnter(wlr_surface* surface, Grab grab) {
+    if (m_server.inputCapture() != nullptr && (m_server.inputCapture()->capabilities() & 1U) != 0) {
       return;
     }
-    wlr_seat* seat = m_seat->wlr();
+    wlr_seat* seat = m_server.seat()->wlr();
     wlr_surface* previous = seat->keyboard_state.focused_surface;
-    const bool leavesXwayland = m_xwayland != nullptr
+    const bool leavesXwayland = m_server.xwayland() != nullptr
         && previous != nullptr
         && wlr_xwayland_surface_try_from_wlr_surface(previous) != nullptr
         && surface != nullptr
         && wlr_xwayland_surface_try_from_wlr_surface(surface) == nullptr;
 
     if (config().input.keyboard.trackLayout == TrackLayout::Window) {
-      if (const auto state = keyboardLayoutState();
+      if (const auto state = layoutState();
           state.has_value() && state->currentIndex < state->names.size() && !state->names.empty()) {
         const std::string_view current = state->names[state->currentIndex];
         if (!current.empty()) {
@@ -189,9 +197,9 @@ namespace umbriel {
               // Drop focus before changing the group so the outgoing client
               // cannot receive the incoming surface's modifier state.
               wlr_seat_keyboard_notify_clear_focus(seat);
-              if (!setKeyboardLayout(target) && recalled.has_value()) {
+              if (!setLayout(target) && recalled.has_value()) {
                 m_surfaceLayouts.forget(surface);
-                setKeyboardLayout(state->names.front());
+                setLayout(state->names.front());
               }
             }
           }
@@ -203,7 +211,7 @@ namespace umbriel {
     const auto enter =
         [seat,
          grab](wlr_surface* target, const uint32_t* keycodes, size_t count, const wlr_keyboard_modifiers* modifiers) {
-          if (grab == KeyboardGrab::Bypass) {
+          if (grab == Grab::Bypass) {
             wlr_seat_keyboard_enter(seat, target, keycodes, count, modifiers);
           } else {
             wlr_seat_keyboard_notify_enter(seat, target, keycodes, count, modifiers);
@@ -214,7 +222,7 @@ namespace umbriel {
     if (keyboard == nullptr) {
       enter(surface, nullptr, 0, nullptr);
       if (leavesXwayland) {
-        m_xwayland->scheduleFocusClear();
+        m_server.xwayland()->scheduleFocusClear();
       }
       return;
     }
@@ -232,7 +240,7 @@ namespace umbriel {
     if (consumed == nullptr || consumed->empty()) {
       enter(surface, keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
       if (leavesXwayland) {
-        m_xwayland->scheduleFocusClear();
+        m_server.xwayland()->scheduleFocusClear();
       }
       return;
     }
@@ -245,61 +253,61 @@ namespace umbriel {
     }
     enter(surface, forwarded.data(), count, &keyboard->modifiers);
     if (leavesXwayland) {
-      m_xwayland->scheduleFocusClear();
+      m_server.xwayland()->scheduleFocusClear();
     }
   }
 
-  void Server::forgetConsumedKeycodes() {
+  void Keyboards::forgetConsumedKeycodes() {
     for (const std::unique_ptr<Keyboard>& entry : m_keyboards) {
       entry->forgetConsumedKeycodes();
     }
   }
 
-  void Server::notifyKeyboardClearFocus() {
-    wlr_seat* seat = m_seat->wlr();
+  void Keyboards::notifyClearFocus() {
+    wlr_seat* seat = m_server.seat()->wlr();
     // Remember what the outgoing surface was using, but leave the active layout
     // alone because no incoming surface has a layout to restore.
     if (config().input.keyboard.trackLayout == TrackLayout::Window) {
-      if (const auto state = keyboardLayoutState(); state.has_value() && state->currentIndex < state->names.size()) {
+      if (const auto state = layoutState(); state.has_value() && state->currentIndex < state->names.size()) {
         m_surfaceLayouts.remember(seat->keyboard_state.focused_surface, state->names[state->currentIndex]);
       }
     }
     wlr_seat_keyboard_notify_clear_focus(seat);
   }
 
-  void Server::rememberKeyboardInputSource(Keyboard& keyboard) {
-    if (m_inputMethodRelay == nullptr || !m_inputMethodRelay->ownsKeyboard(keyboard.wlr())) {
-      m_keyboardInputSource = &keyboard;
+  void Keyboards::rememberInputSource(Keyboard& keyboard) {
+    if (m_server.inputMethodRelay() == nullptr || !m_server.inputMethodRelay()->ownsKeyboard(keyboard.wlr())) {
+      m_inputSource = &keyboard;
     }
-    if (!m_stopping && m_keyboardLeds != nullptr) {
-      m_keyboardLeds->update(keyboard.wlr());
-    }
-  }
-
-  bool Server::syncingKeyboardLocks() const { return m_keyboardLeds != nullptr && m_keyboardLeds->syncing(); }
-
-  void Server::refreshKeyboardLeds() {
-    if (!m_stopping && m_keyboardLeds != nullptr) {
-      m_keyboardLeds->update();
+    if (!m_server.stopping() && m_leds != nullptr) {
+      m_leds->update(keyboard.wlr());
     }
   }
 
-  void Server::removeKeyboard(Keyboard* keyboard) {
-    if (m_inputCapture != nullptr) {
-      m_inputCapture->removeKeyboard(keyboard->wlr());
+  bool Keyboards::syncingLocks() const { return m_leds != nullptr && m_leds->syncing(); }
+
+  void Keyboards::refreshLeds() {
+    if (!m_server.stopping() && m_leds != nullptr) {
+      m_leds->update();
     }
-    wlr_seat* seat = m_seat->wlr();
+  }
+
+  void Keyboards::remove(Keyboard* keyboard) {
+    if (m_server.inputCapture() != nullptr) {
+      m_server.inputCapture()->removeKeyboard(keyboard->wlr());
+    }
+    wlr_seat* seat = m_server.seat()->wlr();
     const bool seatKeyboardRemoved = wlr_seat_get_keyboard(seat) == keyboard->wlr();
-    const bool sourceRemoved = m_keyboardLayoutSource == keyboard;
-    if (m_keyboardInputSource == keyboard) {
-      m_keyboardInputSource = nullptr;
+    const bool sourceRemoved = m_layoutSource == keyboard;
+    if (m_inputSource == keyboard) {
+      m_inputSource = nullptr;
     }
-    if (m_keyboardLeds != nullptr) {
-      m_keyboardLeds->remove(keyboard->wlr());
+    if (m_leds != nullptr) {
+      m_leds->remove(keyboard->wlr());
     }
     std::erase_if(m_keyboards, [keyboard](const std::unique_ptr<Keyboard>& entry) { return entry.get() == keyboard; });
     if (seatKeyboardRemoved) {
-      wlr_keyboard* replacement = m_keyboardInputSource != nullptr ? m_keyboardInputSource->wlr() : nullptr;
+      wlr_keyboard* replacement = m_inputSource != nullptr ? m_inputSource->wlr() : nullptr;
       if (replacement == nullptr) {
         for (const auto& entry : m_keyboards) {
           if (entry->wlr()->keymap != nullptr) {
@@ -312,44 +320,44 @@ namespace umbriel {
       wlr_seat_set_keyboard(seat, replacement);
       // Publish the replacement keymap before its masks, or neutralize the
       // pointer-only client before removing the final keyboard capability.
-      m_seat->notifyPointerModifiers(replacement == nullptr);
+      m_server.seat()->notifyPointerModifiers(replacement == nullptr);
     }
     if (sourceRemoved) {
-      m_keyboardLayoutSource = nullptr;
+      m_layoutSource = nullptr;
       for (const auto& entry : m_keyboards) {
         if (!entry->virtualDevice()) {
-          m_keyboardLayoutSource = entry.get();
+          m_layoutSource = entry.get();
           break;
         }
       }
-      notifyKeyboardLayoutIpc();
+      notifyLayoutIpc();
     }
-    updateSeatCapabilities();
+    m_server.updateSeatCapabilities();
   }
 
-  void Server::applyKeyboardConfig() {
+  void Keyboards::applyConfig() {
     xkb_keymap_unref(m_compiledKeymap);
     m_compiledKeymap = nullptr;
     m_surfaceLayouts.clear();
     for (const auto& keyboard : m_keyboards) {
       keyboard->applyConfig();
-      if (m_inputCapture != nullptr && !keyboard->virtualDevice()) {
-        m_inputCapture->updateKeymap(keyboard->wlr());
+      if (m_server.inputCapture() != nullptr && !keyboard->virtualDevice()) {
+        m_server.inputCapture()->updateKeymap(keyboard->wlr());
       }
       // A rebuilt keymap can gain locks absent from its predecessor. Reapply
       // shared state after the per-device restoration has finished.
-      refreshKeyboardLeds();
+      refreshLeds();
     }
-    if (m_eisInput != nullptr) {
-      m_eisInput->applyConfig();
+    if (m_server.eisInput() != nullptr) {
+      m_server.eisInput()->applyConfig();
     }
-    if (m_keyboardLayoutSource != nullptr) {
-      syncKeyboardLayout(m_keyboardLayoutSource);
-      notifyKeyboardLayoutIpc();
+    if (m_layoutSource != nullptr) {
+      syncLayout(m_layoutSource);
+      notifyLayoutIpc();
     }
   }
 
-  xkb_keymap* Server::compileKeymap(const XkbNames& names) {
+  xkb_keymap* Keyboards::compileKeymap(const XkbNames& names) {
     if (m_compiledKeymap == nullptr || names != m_compiledKeymapNames) {
       xkb_context* context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
       if (context == nullptr) {
@@ -374,7 +382,7 @@ namespace umbriel {
     return xkb_keymap_ref(m_compiledKeymap);
   }
 
-  bool Server::refreshSystemKeymap() {
+  bool Keyboards::refreshSystemKeymap() {
     XkbNames names = usesSystemXkbNames(config().input) ? querySystemKeymap() : XkbNames{};
     if (names == m_systemKeymap) {
       return false;

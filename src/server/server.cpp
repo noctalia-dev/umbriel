@@ -33,6 +33,7 @@
 #include "server/dmabuf_implicit_barrier.h"
 #include "server/drm_lease.h"
 #include "server/ipc.h"
+#include "server/keyboards.h"
 #include "server/overlays.h"
 #include "server/permissions.h"
 #include "server/pointer_devices.h"
@@ -293,11 +294,11 @@ namespace umbriel {
     m_inputCaptureCapabilities = active ? capabilities : 0;
     m_pendingReleases.clearForCapture((capabilities & 1U) != 0, (capabilities & 2U) != 0);
     if ((capabilities & 1U) != 0) {
-      for (const auto& keyboard : m_keyboards) {
+      for (const auto& keyboard : m_keyboards->all()) {
         keyboard->prepareInputCapture(!active);
       }
       if (active) {
-        notifyKeyboardClearFocus();
+        m_keyboards->notifyClearFocus();
         m_seat->notifyPointerModifiers(true);
       } else if (!sessionLocked()) {
         refocus();
@@ -319,12 +320,6 @@ namespace umbriel {
         && std::ranges::none_of(m_virtualPointers, [device](const auto& pointer) {
              return &pointer->vpointer->pointer.base == device;
            });
-  }
-
-  bool Server::keyboardKeyConsumed(wlr_keyboard* keyboard, uint32_t keycode) const {
-    const auto entry =
-        std::ranges::find_if(m_keyboards, [keyboard](const auto& candidate) { return candidate->wlr() == keyboard; });
-    return entry != m_keyboards.end() && (*entry)->consumedKeycodes().contains(keycode);
   }
 
   void Server::onSessionActive(wl_listener* listener, void* /*data*/) {
@@ -661,10 +656,7 @@ namespace umbriel {
     m_layerKeyboardFocusChange.notify = onLayerKeyboardFocusChange;
     wl_signal_add(&m_seat->wlr()->keyboard_state.events.focus_change, &m_layerKeyboardFocusChange);
     m_inputMethodRelay = std::make_unique<InputMethodRelay>(*this);
-    m_keyboardLeds =
-        std::make_unique<KeyboardLeds>(wl_display_get_event_loop(m_display), [this](wlr_keyboard* keyboard) {
-          return m_inputMethodRelay == nullptr || !m_inputMethodRelay->ownsKeyboard(keyboard);
-        });
+    m_keyboards = std::make_unique<Keyboards>(*this);
     m_gestures = std::make_unique<Gestures>(*this);
     m_overview = std::make_unique<Overview>(*this);
     updateSeatCapabilities();
@@ -751,8 +743,6 @@ namespace umbriel {
     if (m_sessionActive.link.next != nullptr) {
       wl_list_remove(&m_sessionActive.link);
     }
-    m_keyboardLeds.reset();
-    xkb_keymap_unref(m_compiledKeymap);
     if (m_cursor != nullptr) {
       m_cursor->finishToplevelDrag(false);
     }
@@ -829,7 +819,7 @@ namespace umbriel {
     // keyboard focus through. The Xwayland client itself goes with the other Wayland clients below.
     m_xwayland.reset();
     m_eisInput.reset();
-    m_keyboards.clear();
+    m_keyboards.reset();
     m_manualShortcutsInhibit.clear();
     // The backend destroys physical input devices below, after the seat and cursor; detach their watchers first.
     m_pointers.reset();
@@ -979,7 +969,7 @@ namespace umbriel {
     }
     m_socketName = socket;
 
-    refreshSystemKeymap();
+    m_keyboards->refreshSystemKeymap();
     if (!wlr_backend_start(m_backend)) {
       wlr_log(WLR_ERROR, "failed to start backend");
       return false;
@@ -1077,7 +1067,7 @@ namespace umbriel {
       m_permissions->requestGlobalShortcuts(id, application, bind);
     });
     m_globalShortcuts->setAuthorizationCancelled([this](auto id) { m_permissions->cancelGlobalShortcuts(id); });
-    for (const auto& keyboard : m_keyboards) {
+    for (const auto& keyboard : m_keyboards->all()) {
       for (size_t index = 0; index < keyboard->wlr()->num_keycodes; ++index) {
         m_globalShortcuts->observeKey(keyboard.get(), keyboard->wlr()->keycodes[index], 0, true);
       }
@@ -1460,7 +1450,14 @@ namespace umbriel {
     );
   }
 
-  void Server::updateSeatCapabilities() { m_seat->updateCapabilities(!m_keyboards.empty(), !m_touchDevices->empty()); }
+  void Server::addEmulatedKeyboard(wlr_input_device* device) {
+    m_keyboards->add(device);
+    updateSeatCapabilities();
+  }
+
+  void Server::addEmulatedPointer(wlr_input_device* device) { m_pointers->add(device); }
+
+  void Server::updateSeatCapabilities() { m_seat->updateCapabilities(!m_keyboards->empty(), !m_touchDevices->empty()); }
 
   void Server::reconcileDynamicWorkspaces() {
     for (const auto& output : m_outputs) {

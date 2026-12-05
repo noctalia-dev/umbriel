@@ -4,10 +4,8 @@
 #include "core/animation.h"
 #include "core/application_scope.h"
 #include "core/dirty.h"
-#include "input/keyboard_layout.h"
 #include "input/pending_releases.h"
 #include "input/shortcuts_inhibit.h"
-#include "input/surface_layouts.h"
 #include "output/connector_hdr_state.h"
 #include "output/enable_overrides.h"
 #include "scene/border_rect.h"
@@ -152,6 +150,7 @@ namespace umbriel {
   class ScratchpadManager;
   class Overlays;
   class PointerDevices;
+  class Keyboards;
   class Switches;
   class TabletDevices;
   class TouchDevices;
@@ -180,7 +179,6 @@ namespace umbriel {
     InputCapture* inputCapture() const { return m_inputCapture.get(); }
     GlobalShortcuts* globalShortcuts() const { return m_globalShortcuts.get(); }
     bool physicalInputDevice(const wlr_input_device* device) const;
-    bool keyboardKeyConsumed(wlr_keyboard* keyboard, uint32_t keycode) const;
     wlr_backend* backend() const { return m_backend; }
     wlr_session* session() const { return m_session; }
     wlr_renderer* renderer() const { return m_renderer; }
@@ -207,6 +205,7 @@ namespace umbriel {
     Overview* overview() const { return m_overview.get(); }
     Overlays& overlays() const { return *m_overlays; }
     Permissions& permissions() const { return *m_permissions; }
+    Keyboards& keyboards() const { return *m_keyboards; }
     TabletDevices& tabletDevices() const { return *m_tabletDevices; }
     TouchDevices& touchDevices() const { return *m_touchDevices; }
     // Creates the border light root once the scene exists, or destroys it and unregisters it from the scene.
@@ -216,8 +215,6 @@ namespace umbriel {
     // Advertise keyboard and touch to clients when such devices exist.
     void updateSeatCapabilities();
     void addEmulatedPointer(wlr_input_device* device);
-    // The keyboard whose layout the others follow, or nullptr before any keyboard reported one.
-    wlr_keyboard* layoutSourceKeyboard() const;
     wlr_output_layout* outputLayout() const { return m_outputLayout; }
     wlr_scene_output_layout* sceneLayout() const { return m_sceneLayout; }
     InputMethodRelay* inputMethodRelay() const { return m_inputMethodRelay.get(); }
@@ -337,36 +334,6 @@ namespace umbriel {
     bool viewCaptured(const View& view) const;
     // Lock the next group on one physical keyboard, then synchronize matching
     // named layouts across the remaining keyboards.
-    bool cycleKeyboardLayout();
-    // A physical keyboard changed groups through real input. It becomes the
-    // canonical source for IPC state and compatible keyboard synchronization.
-    void keyboardLayoutChanged(Keyboard* origin);
-
-    // The one way keyboard focus reaches a surface. Toplevels, layer-shell
-    // surfaces and the lock screen all route through here so that
-    // input.keyboard.track_layout sees every focus change. Bypass delivers the
-    // enter through an active keyboard grab instead of letting the grab swallow it.
-    enum class KeyboardGrab : uint8_t { Respect, Bypass };
-    void notifyKeyboardEnter(wlr_surface* surface, KeyboardGrab grab = KeyboardGrab::Respect);
-    void notifyKeyboardClearFocus();
-    // Drop every keyboard's consumed-press bookkeeping, for transitions that
-    // eat the matching releases.
-    void forgetConsumedKeycodes();
-
-    struct KeyboardLayoutState {
-      std::vector<std::string> names;
-      uint32_t currentIndex = 0;
-    };
-    // The canonical physical keyboard's layout vocabulary and effective group.
-    // Nullopt when no configured physical keyboard exists.
-    std::optional<KeyboardLayoutState> keyboardLayoutState() const;
-    // systemd-localed's keymap, for keyboards whose config sets no XKB names. Empty when unused or unavailable.
-    const XkbNames& systemKeymap() const { return m_systemKeymap; }
-    // The keymap compiled from `names`, shared by every keyboard that resolves to the same names: a desk's keyboard
-    // devices (consumer control, system control, mouse-with-keys nodes) otherwise each compile and keep a copy. Returns
-    // a new reference the caller unrefs, or null when the names do not compile.
-    xkb_keymap* compileKeymap(const XkbNames& names);
-    void notifyKeyboardLayoutIpc();
     void notifyOverviewChanged();
     void notifySubmapChanged();
     // Paced windows-event notification: one snapshot per interval (see EventPacer), however many window-list-relevant
@@ -452,10 +419,6 @@ namespace umbriel {
     void removeOutput(Output* output);
     void reassignOutputViews(Output* source, Output* destination);
     void scheduleDisplacedViewRestore();
-    void rememberKeyboardInputSource(Keyboard& keyboard);
-    void refreshKeyboardLeds();
-    bool syncingKeyboardLocks() const;
-    void removeKeyboard(Keyboard* keyboard);
     void removeView(View* view);
     void removeLayerSurface(LayerSurface* layerSurface, wlr_output* output);
     void removeSessionLock(SessionLock* lock);
@@ -575,7 +538,6 @@ namespace umbriel {
     bool claimLaunchOrigin(View& view, wlr_xdg_activation_token_v1* token);
 
     void addOutput(wlr_output* output);
-    void addKeyboard(wlr_input_device* device);
     struct PendingVirtualKeyboard {
       Server* server = nullptr;
       wlr_keyboard* keyboard = nullptr;
@@ -583,16 +545,9 @@ namespace umbriel {
       wl_listener destroy{};
     };
     static void destroyPendingVirtualKeyboard(PendingVirtualKeyboard* pending);
-    void syncKeyboardLayout(Keyboard* source);
-    // Restore a remembered named layout through a compatible physical keyboard.
-    bool setKeyboardLayout(std::string_view layout);
     void beginSessionLock(wlr_session_lock_v1* lock);
     void recreateRenderer();
     void applyConfig(const ConfigEffects& effects);
-    // Recompile every keyboard's keymap from the current config and system keymap.
-    void applyKeyboardConfig();
-    // Re-read the system keymap when the config uses it; true when it changed.
-    bool refreshSystemKeymap();
     void showConfigDiagnostics();
     void clearNormalFocus() { m_focus.clearNormalFocus(); }
     void setLockBlankEnabled(bool enabled);
@@ -926,18 +881,9 @@ namespace umbriel {
     wl_listener m_layerKeyboardFocusChange{};
 
     std::vector<std::unique_ptr<Output>> m_outputs;
-    std::vector<std::unique_ptr<Keyboard>> m_keyboards;
-    std::unique_ptr<KeyboardLeds> m_keyboardLeds;
+    std::unique_ptr<Keyboards> m_keyboards;
     std::vector<std::unique_ptr<ShortcutsInhibitorWatch>> m_shortcutsInhibitors;
     ManualShortcutsInhibit m_manualShortcutsInhibit;
-    SurfaceLayoutMemory m_surfaceLayouts;
-    XkbNames m_systemKeymap;
-    // Last keymap compileKeymap built and the names it came from. applyKeyboardConfig drops it so a reload reads the
-    // XKB files again.
-    XkbNames m_compiledKeymapNames;
-    xkb_keymap* m_compiledKeymap = nullptr;
-    Keyboard* m_keyboardLayoutSource = nullptr;
-    Keyboard* m_keyboardInputSource = nullptr;
     PendingReleases m_pendingReleases;
     std::unique_ptr<PointerDevices> m_pointers;
     std::unique_ptr<TouchDevices> m_touchDevices;
