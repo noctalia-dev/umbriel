@@ -276,6 +276,7 @@ It extends wlroots' scene structs, so a scene node is only valid if umbrielfx al
 - Every struct in `umbrielfx/include/umbrielfx/types/wlr_scene.h` that wlroots also declares stays a strict prefix extension: fields Umbriel adds go after every wlroots field, never interleaved. `umbrielfx/tests/abi.c` enforces this.
 - The `wlr_scene_*`, `wlr_egl_*`, `wlr_color_transform_*`, and `wlr_matrix_*` symbols umbrielfx exports intentionally shadow `libwlroots`. Never rename them to an `umbrielfx_` prefix: calls under the wlroots names would then resolve to `libwlroots` and allocate wlroots-sized nodes that umbrielfx reads as larger ones.
 - umbrielfx is pinned to one wlroots minor series. A wlroots bump means porting upstream `wlr_scene.c` changes by hand and re-reading the `wlr_scene.h` diff for new or moved struct fields.
+- `types/scene/wlr_scene.c` stays the upstream wlroots scene graph plus the hooks umbrielfx needs. An umbrielfx-only subsystem goes in its own file under `types/scene/` (as `effects.c`, `clip.c`, `render_animation.c` and the others do), with private declarations in `internal/types/scene/`.
 
 Its regressions run in their own suite:
 
