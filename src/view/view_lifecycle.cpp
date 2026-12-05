@@ -526,7 +526,7 @@ namespace umbriel {
       }
       m_server->focusView(this, activateOnMap ? FocusReason::XdgActivation : FocusReason::Startup);
       Overview* overview = m_server->overview();
-      warpOnMap = config().input.cursor.followsFocus && (overview == nullptr || !overview->active());
+      warpOnMap = config().input.cursor.warpOnOpen && (overview == nullptr || !overview->active());
     } else if (deferredActivation.has_value()) {
       setUrgent(true);
     }

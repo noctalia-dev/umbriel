@@ -1312,6 +1312,8 @@ namespace umbriel {
         bool hardwareCursor = true;
         // Warp to the window selected by explicit focus-navigation actions.
         bool followsFocus = false;
+        // Warp to a newly mapped window that receives initial focus.
+        bool warpOnOpen = false;
         bool hideWhenTyping = false;
         // Milliseconds without pointer activity before hiding the cursor. Zero disables it.
         int hideTimeoutMs = 0;
