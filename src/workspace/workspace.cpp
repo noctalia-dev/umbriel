@@ -900,7 +900,9 @@ namespace umbriel {
       m_layout->clearFullWidthState(column);
       view.setMaximizedState(false);
     }
-    layoutDetach(&view);
+    // Animated, so the reflow holds the remaining tiles until their clients redraw at the new size; unanimated, a
+    // grown tile shows its old buffer centered in the larger box for a frame.
+    layoutDetach(&view, true);
     return released;
   }
 
