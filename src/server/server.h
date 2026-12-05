@@ -362,8 +362,13 @@ namespace umbriel {
       return pending;
     }
     void relayoutBanner();
-    // Hides the config banner when (lx, ly) lies on it; returns whether it did.
-    bool dismissBannerAt(double lx, double ly);
+    // A pointer press at (lx, ly): cancels a visible quit confirmation (the press still reaches what it hit) and hides
+    // the config banner when the press lands on it. Returns true when the press is consumed.
+    bool dismissOverlaysForPress(double lx, double ly);
+    // Hides the cheatsheet if it is visible; returns whether it was.
+    bool hideCheatsheet();
+    // Whether the quit confirmation or the cheatsheet is up.
+    bool modalOverlayVisible() const;
     void relayoutCheatsheet();
     void relayoutQuitConfirm();
     void spawn(

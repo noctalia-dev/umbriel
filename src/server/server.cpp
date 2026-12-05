@@ -1574,12 +1574,28 @@ namespace umbriel {
     }
   }
 
-  bool Server::dismissBannerAt(double lx, double ly) {
+  bool Server::dismissOverlaysForPress(double lx, double ly) {
+    if (m_quitConfirm != nullptr && m_quitConfirm->visible()) {
+      dismissConfirmation();
+    }
     if (m_configBanner == nullptr || !m_configBanner->contains(lx, ly)) {
       return false;
     }
     m_configBanner->hide();
     return true;
+  }
+
+  bool Server::hideCheatsheet() {
+    if (m_cheatsheet == nullptr || !m_cheatsheet->visible()) {
+      return false;
+    }
+    m_cheatsheet->hide();
+    return true;
+  }
+
+  bool Server::modalOverlayVisible() const {
+    return (m_quitConfirm != nullptr && m_quitConfirm->visible())
+        || (m_cheatsheet != nullptr && m_cheatsheet->visible());
   }
 
   void Server::relayoutCheatsheet() {
