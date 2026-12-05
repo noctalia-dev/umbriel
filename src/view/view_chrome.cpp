@@ -14,6 +14,7 @@
 #include "view/view.h"
 
 #include <algorithm>
+#include <array>
 extern "C" {
 #include <umbrielfx/render/effect.h>
 }
@@ -184,28 +185,80 @@ namespace umbriel {
       m_ssdFrame->setFocused(focused);
     }
 
-    const auto& animation = config().animation;
-    const auto& dim = animation.dimUnfocused;
-    if (focusChanged || !m_focusDimInitialized) {
-      m_focusDimInitialized = true;
-      const double target = focused || !m_mapped || !animation.enabled || !dim.enabled ? 1.0 : 1.0 - dim.dim;
-      if (m_mapped && focusChanged && animation.enabled && dim.enabled) {
-        m_focusDim.retarget(target, dim.durationMs, dim.curve);
-        if (const Output* out = currentOutput()) {
-          m_focusDim.seedStartMsec(out->latestVblankMsec());
-        }
-        scheduleFrame();
-      } else {
-        m_focusDim.snap(target);
-      }
-      setFadeAlpha(m_fadeAlpha);
-    }
+    retargetFocusShade(focusChanged);
 
     if (focusChanged && m_mapped) {
       applyDynamicRules();
     } else {
       updateBorderColor(focusChanged);
     }
+  }
+
+  void View::retargetFocusShade(bool focusChanged) {
+    const auto& animation = config().animation;
+    const auto& dim = animation.dimUnfocused;
+    const double target = m_borderFocusedState || !m_mapped ? 1.0 : 1.0 - dim.dim;
+    const bool fades = m_mapped && animation.enabled && dim.enabled;
+    // A running fade lands at once when a reload turns fading off.
+    if (!focusChanged && target == m_focusDim.target() && (fades || !m_focusDim.animating())) {
+      return;
+    }
+    // A preset on the event plays on every focus change, even one that leaves the shade where it is.
+    const bool moves =
+        target != m_focusDim.current() || effectRegistry().animationEffect(AnimationEvent::DimUnfocused) != nullptr;
+    if (focusChanged && fades && moves) {
+      m_focusDim.retarget(target, dim.durationMs, dim.curve);
+      if (const Output* out = currentOutput()) {
+        m_focusDim.seedStartMsec(out->latestVblankMsec());
+      }
+      scheduleFrame();
+    } else {
+      m_focusDim.snap(target);
+    }
+    syncFocusShade();
+  }
+
+  void View::syncFocusShade() {
+    if (m_sceneTree == nullptr || m_contentTree == nullptr) {
+      return;
+    }
+    // Overshooting curves can push the brightness past [0, 1]. The shade fades with the window it covers. A fully
+    // opaque shade would cull the surface below it, and a window that stays presented gets no frame callbacks from
+    // anywhere else, so the shade stops one step short of opaque, which still draws black.
+    static constexpr float kDarkest = 1.0F - 0x1p-24F;
+    const float alpha =
+        std::min(static_cast<float>(std::clamp(1.0 - m_focusDim.current(), 0.0, 1.0)) * effectiveOpacity(), kDarkest);
+    // The content tree outlives an unmap, and only the shade's place directly above the surface keeps popups, borders,
+    // and title-bar chrome undimmed above it.
+    wlr_scene_node* surface =
+        m_mapped && alpha > 0.0F ? view_detail::toplevelSurfaceTreeNode(m_contentTree, rootSurface()) : nullptr;
+    if (surface == nullptr) {
+      if (m_focusShade != nullptr) {
+        wlr_scene_node_set_enabled(&m_focusShade->node, false);
+      }
+      return;
+    }
+    if (m_focusShade == nullptr) {
+      static constexpr std::array<float, 4> kClear{0.0F, 0.0F, 0.0F, 0.0F};
+      m_focusShade = wlr_scene_rect_create(m_contentTree, 0, 0, kClear.data());
+      if (m_focusShade == nullptr) {
+        return;
+      }
+      // Hidden until it is placed and sized, so creation damages nothing. Presses reach the client below it.
+      wlr_scene_node_set_enabled(&m_focusShade->node, false);
+      m_focusShade->accepts_input = false;
+    }
+    wlr_scene_node_place_above(&m_focusShade->node, surface);
+    const ClientSize size = chromeContentSize();
+    const int radius = surfaceRadius();
+    const std::array<float, 4> color{0.0F, 0.0F, 0.0F, alpha};
+    wlr_scene_rect_set_color(m_focusShade, color.data());
+    wlr_scene_rect_set_size(m_focusShade, std::max(size.width, 0), std::max(size.height, 0));
+    // Content meets the title bar along a square seam.
+    wlr_scene_rect_set_corner_radii(
+        m_focusShade, titleBarHeight() > 0 ? corner_radii_new(0, 0, radius, radius) : corner_radii_all(radius)
+    );
+    wlr_scene_node_set_enabled(&m_focusShade->node, true);
   }
 
   void View::applyDeferredBorderFocus() {
@@ -336,6 +389,7 @@ namespace umbriel {
         },
         &ctx
     );
+    syncFocusShade();
   }
 
   void View::updateDimBehind() {
@@ -528,7 +582,6 @@ namespace umbriel {
     if (m_chromeAttachment != nullptr) {
       m_chromeAttachment->reloadConfig();
     }
-    m_focusDimInitialized = false;
     // Temporary unfocus would consume pool selections during an unrelated reload.
     setBorderFocused(m_borderFocusedState);
     updateBorderGeometry();

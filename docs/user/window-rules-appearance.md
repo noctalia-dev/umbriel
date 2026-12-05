@@ -89,7 +89,7 @@ match.is_focused = true
 opacity = 1.0
 ```
 
-Opacity and blur fade when focus changes. The fade timing is set in [Window opacity](animation.md#window-opacity).
+Opacity and blur fade when focus changes. The fade timing is set in [Window opacity](animation.md#window-opacity). To darken unfocused windows without making them transparent, use [Unfocused dimming](animation.md#unfocused-dimming).
 
 ## Borders that show window state
 

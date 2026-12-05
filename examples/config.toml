@@ -531,6 +531,11 @@ action = "overview-open"
 # [animation.dialogs]
 # dim = 0.3
 
+# Darken unfocused windows. For translucent unfocused windows, use a window rule
+# with match.is_focused = false and opacity instead.
+# [animation.dim_unfocused]
+# dim = 0.2
+
 # Darken the output below a launcher while it is visible:
 # [[layer_rule]]
 # match.namespace = "^vicinae$"
