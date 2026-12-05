@@ -1214,6 +1214,22 @@ namespace umbriel {
     }
   }
 
+  void Server::flushChrome(Dirty fromOutput) {
+    const Dirty pending = fromOutput | std::exchange(m_dirty, Dirty::None);
+    if (has(pending, Dirty::Banner)) {
+      m_overlays->relayoutBanner();
+    }
+    if (has(pending, Dirty::Backdrop)) {
+      updateBackdrop();
+    }
+    if (has(pending, Dirty::Cheatsheet)) {
+      m_overlays->relayoutCheatsheet();
+    }
+    if (has(pending, Dirty::QuitConfirm)) {
+      m_overlays->relayoutConfirmation();
+    }
+  }
+
   int Server::onTerminateSignal(int signal, void* data) {
     kLog.info("received signal {}, shutting down", signal);
     static_cast<Server*>(data)->stop();

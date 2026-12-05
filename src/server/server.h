@@ -301,15 +301,12 @@ namespace umbriel {
     bool cooldownAllows(const Keybind& bind);
     // Re-evaluates alone rules on every workspace whose arrange is still pending.
     void refreshPendingAloneRules();
-    // Record that something server-wide became stale. The work happens once, in a fixed order, at the top of the next
-    // frame (see Output::flushDirty). Schedules a frame on every output, so recording is always enough.
+    // Record that server-wide chrome became stale. Schedules a frame on every output; the first output to frame
+    // flushes it (see Output::flushDirty).
     void markDirty(Dirty what);
-    // Hand the pending set to the flush and clear it.
-    [[nodiscard]] Dirty takeDirty() {
-      const Dirty pending = m_dirty;
-      m_dirty = Dirty::None;
-      return pending;
-    }
+    // Rebuilds stale server-wide chrome: what markDirty recorded plus the chrome bits an output recorded for itself.
+    // Runs after the output's own layer and layout work, since the chrome sits over the result.
+    void flushChrome(Dirty fromOutput);
     void spawn(
         const char* command, const char* description = nullptr, bool withActivationToken = false, bool floating = false
     );

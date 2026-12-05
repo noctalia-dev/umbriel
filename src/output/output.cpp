@@ -2017,10 +2017,7 @@ namespace umbriel {
 
   void Output::flushDirty() {
     UMBRIEL_ZONE("Output::flushDirty");
-    // Server-wide chrome is recorded on the Server and flushed by whichever
-    // output frames first; each of these is idempotent and cheap.
-    Dirty pending = m_dirty | m_server->takeDirty();
-    m_dirty = Dirty::None;
+    Dirty pending = std::exchange(m_dirty, Dirty::None);
     // Order matters: exclusive zones define the usable area, the layout fills
     // it, and the chrome sits over the result.
     if (has(pending, Dirty::LayerArrange)) {
@@ -2028,24 +2025,13 @@ namespace umbriel {
       // Changing the usable area makes the layout stale, so arrangeLayers marks it, after this set was taken. Take
       // again rather than let that wait a frame; the same holds for anything a later step records for a step further
       // down.
-      pending |= m_dirty;
-      m_dirty = Dirty::None;
+      pending |= std::exchange(m_dirty, Dirty::None);
     }
     if (has(pending, Dirty::Layout) && m_workspaceGroup != nullptr) {
       m_workspaceGroup->flushArrange();
     }
-    if (has(pending, Dirty::Banner)) {
-      m_server->overlays().relayoutBanner();
-    }
-    if (has(pending, Dirty::Backdrop)) {
-      m_server->updateBackdrop();
-    }
-    if (has(pending, Dirty::Cheatsheet)) {
-      m_server->overlays().relayoutCheatsheet();
-    }
-    if (has(pending, Dirty::QuitConfirm)) {
-      m_server->overlays().relayoutConfirmation();
-    }
+    // Server-wide chrome is flushed by whichever output frames first; each step is idempotent and cheap.
+    m_server->flushChrome(pending);
   }
 
   void Output::updateFullscreenStack() {
