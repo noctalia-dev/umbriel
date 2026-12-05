@@ -157,14 +157,12 @@ namespace umbriel {
               "appearance.title_bar.button_size = {} out of range (-1 or 1 to height {}), clamped to {}",
               titleBar.buttonSize, titleBar.height, used
           );
-          titleBar.buttonSize = used;
         }
         if (titleBar.buttonGlyphSize == 0) {
           warnAt(
               result.merged.at_path("appearance.title_bar.button_glyph_size").node()->source(),
               "appearance.title_bar.button_glyph_size = 0 out of range (-1 or 1 to 128), clamped to 1"
           );
-          titleBar.buttonGlyphSize = 1;
         }
         // A thinner stroke antialiases to nothing visible at scale 1.
         if (titleBar.buttonGlyphStroke != -1.0 && titleBar.buttonGlyphStroke < kMinTitleBarGlyphStroke) {
