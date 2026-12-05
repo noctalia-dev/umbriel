@@ -45,6 +45,9 @@ jobs:
       - name: Check source dependencies
         run: python3 .github/workflows/scripts/check-dependencies.py
 
+      - name: Test workflow scripts
+        run: python3 -m unittest discover -s .github/workflows/scripts -p 'test_*.py'
+
   format-docs:
     name: Docs format
     runs-on: ubuntu-latest
