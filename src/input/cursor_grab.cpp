@@ -511,22 +511,22 @@ namespace umbriel {
     }
     const DropZoneActions& zones = workspace->layoutConfig().stacking.dropZoneActions;
     const wlr_box area = output->layoutBox();
-    WindowRegionMask shared = 0;
+    uint32_t shared = 0;
     const auto adjacent = [&](double x, double y) {
       wlr_output* other = wlr_output_layout_output_at(m_server->outputLayout(), x, y);
       return other != nullptr && other != output->wlr();
     };
     if (m_cursor->x - area.x < kDropZoneEdge && adjacent(area.x - 1, m_cursor->y)) {
-      shared |= windowRegionBit(WindowRegion::Left);
+      shared |= WLR_EDGE_LEFT;
     }
     if (area.x + area.width - m_cursor->x <= kDropZoneEdge && adjacent(area.x + area.width, m_cursor->y)) {
-      shared |= windowRegionBit(WindowRegion::Right);
+      shared |= WLR_EDGE_RIGHT;
     }
     if (m_cursor->y - area.y < kDropZoneEdge && adjacent(m_cursor->x, area.y - 1)) {
-      shared |= windowRegionBit(WindowRegion::Top);
+      shared |= WLR_EDGE_TOP;
     }
     if (area.y + area.height - m_cursor->y <= kDropZoneEdge && adjacent(m_cursor->x, area.y + area.height)) {
-      shared |= windowRegionBit(WindowRegion::Bottom);
+      shared |= WLR_EDGE_BOTTOM;
     }
     if (grab->dwellOutput != output || grab->dwellEdges != shared) {
       if (m_dropZoneDwellTimer != nullptr) {
@@ -545,23 +545,17 @@ namespace umbriel {
         }
       }
     }
-    // A zone that catches nothing stays closed; a shared edge opens once the drag dwell expires.
-    WindowRegionMask closed = grab->dwellReady ? 0U : shared;
-    for (size_t index = 0; index < kWindowRegionCount; ++index) {
-      const auto region = static_cast<WindowRegion>(index);
-      if (zones.forRegion(region) == DropZoneAction::None) {
-        closed |= windowRegionBit(region);
-      }
-    }
-    const auto hit = dropZoneAt(area, m_cursor->x, m_cursor->y, closed);
-    if (!hit) {
+    const auto hit = dropZoneAt(area, m_cursor->x, m_cursor->y, grab->dwellReady ? 0 : shared);
+    // A zone that catches nothing leaves the drop free instead of handing the pointer to a neighboring zone.
+    const DropZoneAction action = hit ? zones.forRegion(*hit) : DropZoneAction::None;
+    if (action == DropZoneAction::None) {
       grab->region.reset();
       grab->regionOutput = nullptr;
       m_server->hideInsertHint();
       return;
     }
     std::optional<wlr_box> content;
-    if (zones.forRegion(*hit) == DropZoneAction::Maximize) {
+    if (action == DropZoneAction::Maximize) {
       // The zone maximizes: the preview shows the box the window will take, not the region.
       content = grab->view->floatingMaximizedBox(
           output->usableArea(), false, grab->view->titleBarHeight(), &workspace->layoutConfig()

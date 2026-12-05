@@ -111,8 +111,16 @@ wait_preview "644 364 628 348"
 pointer_release
 title_bar_wait_field zone-action region bottom_right
 
+# A closed edge leaves the corners along it catching.
+sed -i 's/^top = "half"$/top = "none"/' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload >/dev/null
+drag_to 50 0
+wait_preview "8 8 628 348"
+pointer_release
+title_bar_wait_field zone-action region top_left
+
 # The default keeps the halves.
-sed -i 's/^bottom_left = "none"$//' "$UMBRIEL_CONFIG"
+sed -i -e 's/^bottom_left = "none"$//' -e 's/^top = "none"$//' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload >/dev/null
 drag_to 640 0
 wait_preview "8 8 1264 348"

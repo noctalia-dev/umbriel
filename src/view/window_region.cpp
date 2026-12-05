@@ -4,6 +4,10 @@
 #include <array>
 #include <utility>
 
+extern "C" {
+#include <wlr/util/edges.h>
+}
+
 namespace umbriel {
   namespace {
     constexpr std::array<std::string_view, 8> kWindowRegionNames{"left",        "right",       "top",
@@ -43,7 +47,7 @@ namespace umbriel {
     };
   }
 
-  std::optional<WindowRegion> dropZoneAt(const wlr_box& output, double x, double y, WindowRegionMask closed) {
+  std::optional<WindowRegion> dropZoneAt(const wlr_box& output, double x, double y, uint32_t closedEdges) {
     if (output.width <= 0
         || output.height <= 0
         || x < output.x
@@ -52,40 +56,24 @@ namespace umbriel {
         || y >= output.y + output.height) {
       return std::nullopt;
     }
-    const auto isClosed = [closed](WindowRegion region) { return (closed & windowRegionBit(region)) != 0; };
     const double left = x - output.x;
     const double right = output.x + output.width - x;
     const double top = y - output.y;
     const double bottom = output.y + output.height - y;
-    // A closed edge takes its corner strips with it: the corner is reached through the edge it shares.
-    const bool onLeft = left < kDropZoneEdge && !isClosed(WindowRegion::Left);
-    const bool onRight = right <= kDropZoneEdge && !isClosed(WindowRegion::Right);
-    const bool onTop = top < kDropZoneEdge && !isClosed(WindowRegion::Top);
-    const bool onBottom = bottom <= kDropZoneEdge && !isClosed(WindowRegion::Bottom);
-    // The pointer is in a corner when it is inside the corner's span. A corner that catches nothing takes the pointer
-    // with it, rather than handing it to the edge it shares.
+    const bool onLeft = left < kDropZoneEdge && (closedEdges & WLR_EDGE_LEFT) == 0;
+    const bool onRight = right <= kDropZoneEdge && (closedEdges & WLR_EDGE_RIGHT) == 0;
+    const bool onTop = top < kDropZoneEdge && (closedEdges & WLR_EDGE_TOP) == 0;
+    const bool onBottom = bottom <= kDropZoneEdge && (closedEdges & WLR_EDGE_BOTTOM) == 0;
     if ((onLeft && top < kDropZoneCornerSpan) || (onTop && left < kDropZoneCornerSpan)) {
-      if (isClosed(WindowRegion::TopLeft)) {
-        return std::nullopt;
-      }
       return WindowRegion::TopLeft;
     }
     if ((onRight && top < kDropZoneCornerSpan) || (onTop && right <= kDropZoneCornerSpan)) {
-      if (isClosed(WindowRegion::TopRight)) {
-        return std::nullopt;
-      }
       return WindowRegion::TopRight;
     }
     if ((onLeft && bottom <= kDropZoneCornerSpan) || (onBottom && left < kDropZoneCornerSpan)) {
-      if (isClosed(WindowRegion::BottomLeft)) {
-        return std::nullopt;
-      }
       return WindowRegion::BottomLeft;
     }
     if ((onRight && bottom <= kDropZoneCornerSpan) || (onBottom && right <= kDropZoneCornerSpan)) {
-      if (isClosed(WindowRegion::BottomRight)) {
-        return std::nullopt;
-      }
       return WindowRegion::BottomRight;
     }
     if (onTop) {

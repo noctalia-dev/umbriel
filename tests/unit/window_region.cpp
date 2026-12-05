@@ -2,6 +2,10 @@
 
 #include "check.h"
 
+extern "C" {
+#include <wlr/util/edges.h>
+}
+
 using namespace umbriel;
 
 UMBRIEL_TEST(halvesShareABoundary) {
@@ -36,8 +40,8 @@ UMBRIEL_TEST(cornerBeatsEdge) {
 UMBRIEL_TEST(verticalEdgeDropZonesSelectHalves) {
   CHECK(dropZoneAt({0, 0, 1280, 720}, 640, 0, 0) == WindowRegion::Top);
   CHECK(dropZoneAt({0, 0, 1280, 720}, 640, 719, 0) == WindowRegion::Bottom);
-  CHECK(!dropZoneAt({0, 0, 1280, 720}, 640, 719, windowRegionBit(WindowRegion::Bottom)));
-  CHECK(!dropZoneAt({0, 0, 1280, 720}, 640, 0, windowRegionBit(WindowRegion::Top)));
+  CHECK(!dropZoneAt({0, 0, 1280, 720}, 640, 719, WLR_EDGE_BOTTOM));
+  CHECK(!dropZoneAt({0, 0, 1280, 720}, 640, 0, WLR_EDGE_TOP));
 }
 
 UMBRIEL_TEST(verticalHalvesKeepFullWidthAndGiveRemainderToBottom) {
@@ -53,23 +57,9 @@ UMBRIEL_TEST(verticalHalvesKeepFullWidthAndGiveRemainderToBottom) {
   CHECK_EQ(bottom.height, 349);
 }
 
-UMBRIEL_TEST(closedRegionsHaveNoDropZones) {
-  CHECK(!dropZoneAt({0, 0, 1280, 720}, 1279, 360, windowRegionBit(WindowRegion::Right)));
-  CHECK(!dropZoneAt({0, 0, 1280, 720}, 2, 2, windowRegionBit(WindowRegion::Left) | windowRegionBit(WindowRegion::Top)));
-}
-
-UMBRIEL_TEST(aClosedEdgeLeavesItsCornersReachableThroughTheOtherEdge) {
-  // The top edge catches nothing, but the corners still do through the side edges.
-  CHECK(dropZoneAt({0, 0, 1280, 720}, 2, 2, windowRegionBit(WindowRegion::Top)) == WindowRegion::TopLeft);
-  CHECK(dropZoneAt({0, 0, 1280, 720}, 1279, 2, windowRegionBit(WindowRegion::Top)) == WindowRegion::TopRight);
-  CHECK(!dropZoneAt({0, 0, 1280, 720}, 640, 0, windowRegionBit(WindowRegion::Top)));
-}
-
-UMBRIEL_TEST(aClosedCornerCatchesNothingAndLeavesItsEdgesAlone) {
-  // A closed corner takes the pointer with it; the edges it shares still catch their own zones.
-  CHECK(!dropZoneAt({0, 0, 1280, 720}, 2, 2, windowRegionBit(WindowRegion::TopLeft)));
-  CHECK(dropZoneAt({0, 0, 1280, 720}, 640, 0, windowRegionBit(WindowRegion::TopLeft)) == WindowRegion::Top);
-  CHECK(dropZoneAt({0, 0, 1280, 720}, 0, 360, windowRegionBit(WindowRegion::TopLeft)) == WindowRegion::Left);
+UMBRIEL_TEST(closedEdgesHaveNoDropZones) {
+  CHECK(!dropZoneAt({0, 0, 1280, 720}, 1279, 360, WLR_EDGE_RIGHT));
+  CHECK(!dropZoneAt({0, 0, 1280, 720}, 2, 2, WLR_EDGE_LEFT | WLR_EDGE_TOP));
 }
 
 UMBRIEL_TEST(regionsUseLogicalCoordinatesOnNegativeOutputs) {
