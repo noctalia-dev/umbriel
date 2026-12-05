@@ -1713,6 +1713,11 @@ namespace umbriel {
       if (QuitConfirm* confirm = m_server->quitConfirm(); confirm != nullptr && confirm->visible()) {
         m_server->dismissConfirmation();
       }
+      // A click on the config banner dismisses it and is consumed.
+      if (m_server->dismissBannerAt(m_cursor->x, m_cursor->y)) {
+        m_swallowedButtons.push_back(button);
+        return;
+      }
     }
 
     // Config mouse binds win over the overview and the built-in Mod+drag / Mod+resize grabs. Presses consumed here

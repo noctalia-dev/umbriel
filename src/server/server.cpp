@@ -1574,6 +1574,14 @@ namespace umbriel {
     }
   }
 
+  bool Server::dismissBannerAt(double lx, double ly) {
+    if (m_configBanner == nullptr || !m_configBanner->contains(lx, ly)) {
+      return false;
+    }
+    m_configBanner->hide();
+    return true;
+  }
+
   void Server::relayoutCheatsheet() {
     if (m_cheatsheet != nullptr) {
       m_cheatsheet->relayout();

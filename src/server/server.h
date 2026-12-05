@@ -362,6 +362,8 @@ namespace umbriel {
       return pending;
     }
     void relayoutBanner();
+    // Hides the config banner when (lx, ly) lies on it; returns whether it did.
+    bool dismissBannerAt(double lx, double ly);
     void relayoutCheatsheet();
     void relayoutQuitConfirm();
     void spawn(
