@@ -509,7 +509,7 @@ namespace umbriel {
     // the compositor so ext-background-effect's surfaces can be looked up, and
     // before any client can bind it.
     const Config::Appearance::Blur& blur = config().appearance.blur;
-    m_backgroundEffect = std::make_unique<BackgroundEffectManager>(m_display, blur.enabled && blur.clientRequests);
+    m_backgroundEffect = std::make_unique<BackgroundEffectManager>(m_display, config().clientBlurAvailable());
     if (m_backgroundEffect->global() == nullptr) {
       throw std::runtime_error("failed to create ext-background-effect manager");
     }

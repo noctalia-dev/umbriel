@@ -3060,6 +3060,7 @@ UMBRIEL_TEST(windowRuleDecorationKeysAreRead) {
       "outer_border_width = 6\n"
       "corner_radius = 0\n"
       "shadow = false\n"
+      "blur_client_requests = false\n"
   );
 
   ConfigStore& store = umbriel::configStore();
@@ -3076,6 +3077,7 @@ UMBRIEL_TEST(windowRuleDecorationKeysAreRead) {
   CHECK(rule.outerBorderWidth && *rule.outerBorderWidth == 6);
   CHECK(rule.cornerRadius && *rule.cornerRadius == 0);
   CHECK(rule.shadow && !*rule.shadow);
+  CHECK(rule.blurClientRequests && !*rule.blurClientRequests);
   CHECK(store.diagnostics().empty());
 }
 

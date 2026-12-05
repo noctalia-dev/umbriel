@@ -527,6 +527,7 @@ namespace umbriel {
     std::optional<double> opacity; // 0.0-1.0
     std::optional<bool> blur;
     std::optional<bool> blurPopups;
+    std::optional<bool> blurClientRequests;
     std::optional<double> blurIgnoreAlpha;
     std::optional<bool> blurOptimized;
     std::optional<TitleBarMode> titleBar;
@@ -600,6 +601,7 @@ namespace umbriel {
           && opacity == other.opacity
           && blur == other.blur
           && blurPopups == other.blurPopups
+          && blurClientRequests == other.blurClientRequests
           && blurIgnoreAlpha == other.blurIgnoreAlpha
           && blurOptimized == other.blurOptimized
           && titleBar == other.titleBar
@@ -652,6 +654,7 @@ namespace umbriel {
     std::optional<double> opacity;
     std::optional<bool> blur;
     std::optional<bool> blurPopups;
+    std::optional<bool> blurClientRequests;
     std::optional<double> blurIgnoreAlpha;
     std::optional<bool> blurOptimized;
     std::optional<TitleBarMode> titleBar;
@@ -827,8 +830,7 @@ namespace umbriel {
       bool opaqueFullscreen = true;
       struct Blur {
         bool enabled = true;
-        // Honor client-requested backdrop blur (ext_background_effect_v1). Off withdraws the protocol's blur
-        // capability and ignores requests.
+        // Default for honoring client-requested backdrop blur; window rules may override it.
         bool clientRequests = true;
         bool optimized = true;
         int passes = 2;
@@ -1397,6 +1399,14 @@ namespace umbriel {
     std::vector<SecurityContextRule> securityContextRules;
     std::vector<ScratchpadConfig> scratchpads;   // [[scratchpad]] definitions
     std::vector<WorkspaceConfig> workspaceRules; // [[workspace]] declarations and layout rules
+
+    // Capabilities are manager-wide, so a window rule may require blur even when the default is off.
+    bool clientBlurAvailable() const {
+      return appearance.blur.enabled
+          && (appearance.blur.clientRequests || std::ranges::any_of(windowRules, [](const WindowRule& rule) {
+                return rule.blurClientRequests.value_or(false);
+              }));
+    }
 
     // True when any surface may sample the cached background blur, so every
     // output has to keep its optimized blur node alive.
