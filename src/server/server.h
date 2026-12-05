@@ -206,6 +206,11 @@ namespace umbriel {
     Permissions& permissions() const { return *m_permissions; }
     // Creates the border light root once the scene exists, or destroys it and unregisters it from the scene.
     void setEffectLightLayer(bool present);
+    // Devices created for an emulated-input (EIS) client join the seat like physical ones.
+    void addEmulatedKeyboard(wlr_input_device* device);
+    void addEmulatedPointer(wlr_input_device* device) { addPointer(device); }
+    // The keyboard whose layout the others follow, or nullptr before any keyboard reported one.
+    wlr_keyboard* layoutSourceKeyboard() const;
     wlr_output_layout* outputLayout() const { return m_outputLayout; }
     wlr_scene_output_layout* sceneLayout() const { return m_sceneLayout; }
     InputMethodRelay* inputMethodRelay() const { return m_inputMethodRelay.get(); }
@@ -455,7 +460,6 @@ namespace umbriel {
     void activateSessionLock(SessionLock* lock);
     void unlockSession();
     void updateLockBlank();
-    void updateBackdrop();
     // Continuations such as releases and repeats still reset the idle timer, but only a new press or motion may wake
     // outputs that were powered off through a DPMS action.
     void notifyIdleActivity();
@@ -507,8 +511,8 @@ namespace umbriel {
     void releaseCloseSnapshot(CloseSnapshotId id);
 
   private:
-    friend class EisInput;
     void inputCaptureStateChanged(bool active);
+    void updateBackdrop();
     static void onSessionActive(wl_listener* listener, void* data);
     void updateDrmLeaseState();
     friend class Output;

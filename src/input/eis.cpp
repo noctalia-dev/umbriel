@@ -5,7 +5,6 @@
 #include "input/cursor.h"
 #include "input/eis_socket.h"
 #include "input/event_time.h"
-#include "input/keyboard.h"
 #include "input/keyboard_layout.h"
 #include "input/seat.h"
 #include "server/overlays.h"
@@ -671,14 +670,8 @@ namespace umbriel {
       }
     }
   }
-  void EisInput::addKeyboard(wlr_input_device* device) {
-    m_impl->server.addKeyboard(device);
-    m_impl->server.updateSeatCapabilities();
-  }
-  void EisInput::addPointer(wlr_input_device* device) { m_impl->server.addPointer(device); }
-  wlr_keyboard* EisInput::sourceKeyboard() const {
-    Keyboard* source = m_impl->server.m_keyboardLayoutSource;
-    return source != nullptr ? source->wlr() : nullptr;
-  }
+  void EisInput::addKeyboard(wlr_input_device* device) { m_impl->server.addEmulatedKeyboard(device); }
+  void EisInput::addPointer(wlr_input_device* device) { m_impl->server.addEmulatedPointer(device); }
+  wlr_keyboard* EisInput::sourceKeyboard() const { return m_impl->server.layoutSourceKeyboard(); }
 
 } // namespace umbriel

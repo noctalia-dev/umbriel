@@ -637,6 +637,15 @@ namespace umbriel {
     }
   }
 
+  void Server::addEmulatedKeyboard(wlr_input_device* device) {
+    addKeyboard(device);
+    updateSeatCapabilities();
+  }
+
+  wlr_keyboard* Server::layoutSourceKeyboard() const {
+    return m_keyboardLayoutSource != nullptr ? m_keyboardLayoutSource->wlr() : nullptr;
+  }
+
   void Server::addPointer(wlr_input_device* device) {
     auto pointer = std::make_unique<PointerDevice>();
     pointer->server = this;
