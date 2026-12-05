@@ -606,6 +606,22 @@ UMBRIEL_TEST(toggleFullWidthRestoresThePreviousFraction) {
   CHECK(!fixture.layout.toggleFullWidth(9));
 }
 
+UMBRIEL_TEST(toggleFullWidthKeepsLaterColumnWidths) {
+  Fixture fixture;
+  fixture.config.scrolling.defaultExtentFraction = 0.4;
+  fixture.addColumns(4);
+  std::array<int, 3> before{};
+  for (int i = 1; i < 4; ++i) {
+    before[static_cast<size_t>(i - 1)] = fixture.layout.columnWidth(i, kViewport);
+  }
+
+  CHECK(fixture.layout.toggleFullWidth(0));
+  CHECK_EQ(fixture.layout.columnWidth(0, kViewport), kViewport);
+  for (int i = 1; i < 4; ++i) {
+    CHECK_EQ(fixture.layout.columnWidth(i, kViewport), before[static_cast<size_t>(i - 1)]);
+  }
+}
+
 UMBRIEL_TEST(clearFullWidthStateDropsTheRestorePoint) {
   Fixture fixture;
   fixture.addColumns(2);

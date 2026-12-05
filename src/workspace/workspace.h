@@ -193,11 +193,12 @@ namespace umbriel {
     // keeps that column's established extent, so `ownsExtent` is false there. Returns whether `view` has a scrolling
     // column, which consumes the saved extent either way.
     bool restoreTileExtent(View& view, std::optional<int> extentPx, std::optional<double> extent, bool ownsExtent);
-    // A tiled view changed the size it presents (fullscreen, maximize to edges): scroll it into view and arrange.
+    // A tiled view changed the size it presents (fullscreen, maximize to edges): scroll it into view unless `reveal` is
+    // false (an opener that leaves focus elsewhere), and arrange.
     // `Now` arranges on this stack, for transitions whose client configure is already scheduled or must carry the new
     // size before the client commits again; `NextFrame` records the arrange for the next frame.
     enum class ArrangeTiming : uint8_t { Now, NextFrame };
-    void presentTileChange(View& view, ArrangeTiming timing, bool animate);
+    void presentTileChange(View& view, ArrangeTiming timing, bool animate, bool reveal = true);
     // Sets whether `view`'s column spans the viewport (maximize of a tiled window) and arranges at the next frame.
     void setColumnFullWidth(View& view, bool fullWidth, bool animate);
     // The width fraction of `view`'s scrolling column, or nullopt when it is not in one.

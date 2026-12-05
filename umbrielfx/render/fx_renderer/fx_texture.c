@@ -239,15 +239,13 @@ out:
 static uint32_t fx_texture_preferred_read_format(struct wlr_texture* wlr_texture) {
   struct fx_texture* texture = fx_get_texture(wlr_texture);
 
-  push_fx_debug(texture->fx_renderer);
-
   uint32_t fmt = DRM_FORMAT_INVALID;
 
   struct wlr_egl_context prev_ctx;
   if (!wlr_egl_make_current(texture->fx_renderer->egl, &prev_ctx)) {
     return fmt;
   }
-
+  push_fx_debug(texture->fx_renderer);
   if (!fx_texture_bind(texture)) {
     goto out;
   }
@@ -258,7 +256,6 @@ static uint32_t fx_texture_preferred_read_format(struct wlr_texture* wlr_texture
   glGetIntegerv(GL_ALPHA_BITS, &alpha_size);
 
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
-  pop_fx_debug(texture->fx_renderer);
 
   // GLES2 can always read a framebuffer back as GL_RGBA/GL_UNSIGNED_BYTE, and
   // as GL_BGRA_EXT with EXT_read_format_bgra. Capture clients are commonly
@@ -300,6 +297,7 @@ static uint32_t fx_texture_preferred_read_format(struct wlr_texture* wlr_texture
   }
 
 out:
+  pop_fx_debug(texture->fx_renderer);
   wlr_egl_restore_context(&prev_ctx);
   return fmt;
 }

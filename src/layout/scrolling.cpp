@@ -476,7 +476,9 @@ namespace umbriel {
     const auto slotExtent = static_cast<double>(viewportPrimary + gap);
     double slotStart = 0.0;
     for (int i = 0; i < columnIndex; ++i) {
-      slotStart += m_columns[static_cast<size_t>(i)].widthFrac * slotExtent;
+      // A full-width column keeps its normal slot, so toggling it does not re-round the columns after it.
+      const Column& earlier = m_columns[static_cast<size_t>(i)];
+      slotStart += (earlier.savedWidthFrac > 0.0 ? earlier.savedWidthFrac : earlier.widthFrac) * slotExtent;
     }
     const double slotEnd = slotStart + column.widthFrac * slotExtent;
     int width = static_cast<int>(std::lround(slotEnd) - std::lround(slotStart)) - gap;

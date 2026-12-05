@@ -345,7 +345,7 @@ namespace umbriel {
     }
   }
 
-  void View::setMaximizedToEdges(bool maximized, bool animate) {
+  void View::setMaximizedToEdges(bool maximized, bool animate, bool reveal) {
     if (!maximized) {
       m_restoreMaximizedToEdges = false;
     }
@@ -365,7 +365,7 @@ namespace umbriel {
       // The state changes below re-present the window at its new tile size. Arrange first, so the motion starts from
       // the box on screen and owns the presentation from here on. Unanimated callers (entering fullscreen, floating, a
       // drag) arrange the result themselves and must not snap to the intermediate tile first.
-      m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::Now, true);
+      m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::Now, true, reveal);
     }
     bool columnFullWidth = false;
     if (!maximized && m_tiled && m_workspace != nullptr && !scheduledFullscreen()) {
@@ -382,7 +382,8 @@ namespace umbriel {
       // Leaving fullscreen deferred its layout so this final maximize state and edge size replace the pending
       // fullscreen configure together.
       m_workspace->presentTileChange(
-          *this, leavingFullscreen ? Workspace::ArrangeTiming::Now : Workspace::ArrangeTiming::NextFrame, animate
+          *this, leavingFullscreen ? Workspace::ArrangeTiming::Now : Workspace::ArrangeTiming::NextFrame, animate,
+          reveal
       );
     }
     updateForeignState();
@@ -974,7 +975,7 @@ namespace umbriel {
     refreshStateRuleEffects();
   }
 
-  void View::setFullscreen(bool fullscreen, FullscreenExitLayout exitLayout) {
+  void View::setFullscreen(bool fullscreen, FullscreenExitLayout exitLayout, bool reveal) {
     assert(!attached());
     m_deferredUnfullscreen.clear();
     const bool refreshHoverFocus = !fullscreen
@@ -987,7 +988,7 @@ namespace umbriel {
         static_cast<const void*>(this), fullscreen, m_tiled, m_workspace != nullptr && m_workspace->active()
     );
     if (fullscreen && m_maximizedToEdges) {
-      setMaximizedToEdges(false, false);
+      setMaximizedToEdges(false, false, reveal);
       m_restoreMaximizedToEdges = true;
     }
     if (fullscreen && !m_tiled && !scheduledFullscreen() && !currentFullscreen()) {
@@ -1044,7 +1045,7 @@ namespace umbriel {
         // Arrange now, not at the next frame: the fullscreen configure must carry the output size, and the resize
         // animation must own the presentation before a fast client commits, or that commit shows its old buffer
         // centered on the backdrop. arrange() sends the full-output size even when this workspace is hidden.
-        m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::Now, true);
+        m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::Now, true, reveal);
       }
       if (!m_tiled || m_workspace == nullptr) {
         // Floating fullscreen is not part of the layout; size it directly.

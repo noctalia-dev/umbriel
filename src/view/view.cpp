@@ -15,6 +15,7 @@
 #include "server/color_manager.h"
 #include "server/keyboards.h"
 #include "server/server.h"
+#include "server/toplevel_icon_protocol.h"
 extern "C" {
 #include <umbrielfx/render/effect.h>
 }
@@ -23,7 +24,13 @@ extern "C" {
 #include "view/view_internal.h"
 // clang-format off
 #include <cassert>
+#include <cstdint>
+#include <cstring>
+#include <drm_fourcc.h>
+#include <limits>
 #include <ranges>
+#include <sys/mman.h>
+#include <unistd.h>
 #include <utility>
 #include <variant>
 #include "wlr.h"
@@ -292,6 +299,14 @@ namespace umbriel {
   }
 
   View::~View() {
+    if (m_xdgIcon != nullptr) {
+      wlr_xdg_toplevel_icon_v1_unref(m_xdgIcon);
+      m_xdgIcon = nullptr;
+    }
+    if (m_pendingXdgIcon != nullptr) {
+      wlr_xdg_toplevel_icon_v1_unref(m_pendingXdgIcon);
+      m_pendingXdgIcon = nullptr;
+    }
     pixman_region32_fini(&m_clientBlurRegion);
     clearLaunchPlacement(true, true);
     if (m_effectSelectionIdle != nullptr) {
@@ -696,7 +711,11 @@ namespace umbriel {
     std::vector<wlr_scene_node*> frames;
     for (View* view : views) {
       View* root = view;
-      while (View* parent = root->transientParent()) {
+      for (int depth = 0; depth < 16; ++depth) {
+        View* parent = root->transientParent();
+        if (parent == nullptr) {
+          break;
+        }
         root = parent;
       }
       root->collectTransientTree(frames);
@@ -727,22 +746,41 @@ namespace umbriel {
   }
 
   View* View::shellParent() const {
-    wlr_surface* parentSurface = nullptr;
-    if (m_toplevel != nullptr) {
-      if (m_toplevel->parent != nullptr && m_toplevel->parent->base != nullptr) {
-        parentSurface = m_toplevel->parent->base->surface;
+    constexpr int kMaxTransientDepth = 16;
+    const auto directParent = [](const View* view) -> View* {
+      wlr_surface* parentSurface = nullptr;
+      if (view->m_toplevel != nullptr) {
+        if (view->m_toplevel->parent != nullptr && view->m_toplevel->parent->base != nullptr) {
+          parentSurface = view->m_toplevel->parent->base->surface;
+        }
+      } else if (view->m_xsurface != nullptr && view->m_xsurface->parent != nullptr) {
+        parentSurface = view->m_xsurface->parent->surface;
       }
-    } else if (m_xsurface->parent != nullptr) {
-      parentSurface = m_xsurface->parent->surface;
-    }
-    if (parentSurface == nullptr) {
+      if (parentSurface == nullptr) {
+        return nullptr;
+      }
+      View* parent = fromSurface(parentSurface);
+      if (parent == view || parent == nullptr || !parent->m_mapped) {
+        return nullptr;
+      }
+      return parent;
+    };
+
+    View* parent = directParent(this);
+    if (parent == nullptr) {
       return nullptr;
     }
-    View* parent = fromSurface(parentSurface);
-    if (parent == this || parent == nullptr || !parent->m_mapped) {
-      return nullptr;
+    const View* ancestor = parent;
+    for (int depth = 0; depth < kMaxTransientDepth; ++depth) {
+      ancestor = directParent(ancestor);
+      if (ancestor == nullptr) {
+        return parent;
+      }
+      if (ancestor == this) {
+        return nullptr;
+      }
     }
-    return parent;
+    return nullptr;
   }
 
   View* View::transientParent() const {
@@ -823,7 +861,7 @@ namespace umbriel {
 
   void View::collectTransientTree(std::vector<wlr_scene_node*>& frames) {
     // An attached dialog stacks inside its parent's frame, which its parent's own raise already carried.
-    if (attached()) {
+    if (attached() || std::ranges::contains(frames, &m_sceneTree->node)) {
       return;
     }
     syncTransientSceneParent();
@@ -1193,6 +1231,150 @@ namespace umbriel {
     if (trusted || !m_deferredActivationTrusted.has_value()) {
       m_deferredActivationTrusted = trusted;
     }
+  }
+
+  const wlr_xdg_toplevel_icon_v1_buffer* View::selectBestIconBuffer(const wlr_xdg_toplevel_icon_v1* icon) {
+    if (icon == nullptr || wl_list_empty(&icon->buffers) != 0) {
+      return nullptr;
+    }
+    const wlr_xdg_toplevel_icon_v1_buffer* bestEntry = nullptr;
+    uint64_t bestPixels = 0;
+    wlr_xdg_toplevel_icon_v1_buffer* entry = nullptr;
+    wl_list_for_each(entry, &icon->buffers, link) {
+      if (entry->buffer == nullptr || entry->buffer->width <= 0 || entry->buffer->height <= 0 || entry->scale <= 0) {
+        continue;
+      }
+      const uint64_t pixels =
+          static_cast<uint64_t>(entry->buffer->width) * static_cast<uint64_t>(entry->buffer->height);
+      if (bestEntry == nullptr || pixels > bestPixels) {
+        bestEntry = entry;
+        bestPixels = pixels;
+      }
+    }
+    return bestEntry;
+  }
+
+  void View::setXdgToplevelIcon(wlr_xdg_toplevel_icon_v1* icon) {
+    if (m_pendingXdgIcon != nullptr) {
+      wlr_xdg_toplevel_icon_v1_unref(m_pendingXdgIcon);
+      m_pendingXdgIcon = nullptr;
+    }
+    if (icon != nullptr) {
+      m_pendingXdgIcon = wlr_xdg_toplevel_icon_v1_ref(icon);
+    }
+    m_hasPendingXdgIcon = true;
+  }
+
+  void View::applyPendingXdgToplevelIcon() {
+    if (!m_hasPendingXdgIcon) {
+      return;
+    }
+    m_hasPendingXdgIcon = false;
+    wlr_xdg_toplevel_icon_v1* pending = std::exchange(m_pendingXdgIcon, nullptr);
+
+    if (m_xdgIcon != nullptr) {
+      wlr_xdg_toplevel_icon_v1_unref(m_xdgIcon);
+      m_xdgIcon = nullptr;
+    }
+    m_iconName.clear();
+
+    if (pending != nullptr) {
+      if (pending->name != nullptr) {
+        m_iconName = pending->name;
+      }
+      if (wl_list_empty(&pending->buffers) == 0) {
+        m_xdgIcon = pending;
+        pending = nullptr;
+      }
+      if (pending != nullptr) {
+        wlr_xdg_toplevel_icon_v1_unref(pending);
+      }
+    }
+
+    if (ToplevelIconProtocol* protocol = m_server->toplevelIconProtocol(); protocol != nullptr) {
+      protocol->notifyViewIconChanged(*this);
+    }
+  }
+
+  std::optional<View::IconBufferInfo> View::iconBufferInfo() const {
+    const wlr_xdg_toplevel_icon_v1_buffer* bestEntry = selectBestIconBuffer(m_xdgIcon);
+    if (bestEntry == nullptr) {
+      return std::nullopt;
+    }
+    void* pixels = nullptr;
+    uint32_t format = DRM_FORMAT_INVALID;
+    size_t stride = 0;
+    if (!wlr_buffer_begin_data_ptr_access(
+            bestEntry->buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ, &pixels, &format, &stride
+        )) {
+      return std::nullopt;
+    }
+    const bool supported = (format == DRM_FORMAT_ARGB8888 || format == DRM_FORMAT_XRGB8888)
+        && pixels != nullptr
+        && stride >= static_cast<size_t>(bestEntry->buffer->width) * sizeof(uint32_t);
+    wlr_buffer_end_data_ptr_access(bestEntry->buffer);
+    if (!supported) {
+      return std::nullopt;
+    }
+    return IconBufferInfo{
+        .width = static_cast<uint32_t>(bestEntry->buffer->width),
+        .height = static_cast<uint32_t>(bestEntry->buffer->height),
+        .scale = static_cast<uint32_t>(bestEntry->scale),
+        .format = format,
+    };
+  }
+
+  std::optional<View::ExportedIconShm> View::exportIconShm() const {
+    const wlr_xdg_toplevel_icon_v1_buffer* bestEntry = selectBestIconBuffer(m_xdgIcon);
+    if (bestEntry == nullptr) {
+      return std::nullopt;
+    }
+    wlr_buffer* buffer = bestEntry->buffer;
+    void* pixels = nullptr;
+    uint32_t format = DRM_FORMAT_INVALID;
+    size_t srcStride = 0;
+    if (!wlr_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ, &pixels, &format, &srcStride)) {
+      return std::nullopt;
+    }
+
+    std::optional<ExportedIconShm> result;
+    const auto width = static_cast<uint32_t>(buffer->width);
+    const auto height = static_cast<uint32_t>(buffer->height);
+    const size_t rowBytes = static_cast<size_t>(width) * sizeof(uint32_t);
+    const bool supportedFormat = (format == DRM_FORMAT_ARGB8888 || format == DRM_FORMAT_XRGB8888);
+    const bool sizeValid = rowBytes > 0
+        && rowBytes <= std::numeric_limits<uint32_t>::max()
+        && static_cast<size_t>(height) <= std::numeric_limits<size_t>::max() / rowBytes;
+    if (supportedFormat && pixels != nullptr && srcStride >= rowBytes && sizeValid) {
+      const size_t totalBytes = rowBytes * static_cast<size_t>(height);
+      const int fd = memfd_create("umbriel-toplevel-icon", MFD_CLOEXEC);
+      if (fd >= 0) {
+        if (ftruncate(fd, static_cast<off_t>(totalBytes)) == 0) {
+          void* mapped = mmap(nullptr, totalBytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+          if (mapped != MAP_FAILED) {
+            const auto* src = static_cast<const uint8_t*>(pixels);
+            auto* dst = static_cast<uint8_t*>(mapped);
+            for (uint32_t y = 0; y < height; ++y) {
+              std::memcpy(dst + static_cast<size_t>(y) * rowBytes, src + static_cast<size_t>(y) * srcStride, rowBytes);
+            }
+            munmap(mapped, totalBytes);
+            result = ExportedIconShm{
+                .fd = fd,
+                .width = width,
+                .height = height,
+                .stride = static_cast<uint32_t>(rowBytes),
+                .format = format,
+            };
+          } else {
+            ::close(fd);
+          }
+        } else {
+          ::close(fd);
+        }
+      }
+    }
+    wlr_buffer_end_data_ptr_access(buffer);
+    return result;
   }
 
   void View::setXdgTag(std::string_view tag) {
