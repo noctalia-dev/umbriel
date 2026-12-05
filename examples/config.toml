@@ -332,10 +332,11 @@ default_extent_fraction = 0.5
 # middle_click_closes = true
 #
 # [appearance.tab_bar]
-# style = "titles"         # "indicator" draws thin slots without titles
+# attach = "none"          # "joined" meets the window, "framed" shares its border
 # height = 24
 # gap = -1                 # space between bar and window; -1 follows layout.gap
 # font = "sans 10"
+# title_format = "{title}" # "" draws the slots without titles
 # visible = true           # false hides every bar; tabs keep working
 # hide_when_single = false
 # max_tabs = 6            # show at most 6 slots; more tabs scroll

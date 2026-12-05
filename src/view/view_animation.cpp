@@ -1336,7 +1336,7 @@ namespace umbriel {
         : ShadowSnapshot{};
     const CloseSnapshotId id = m_server->animateCloseSnapshot(
         output, snap, content, std::move(snapBorders), m_presentedBox,
-        held ? std::optional{Server::CloseSnapshotOverrides{.held = true}} : std::nullopt, shadow, titleBarHeight()
+        held ? std::optional{Server::CloseSnapshotOverrides{.held = true}} : std::nullopt, shadow, chromeFrame()
     );
     // A pad draws its members above its dim rect and blur, so a fading member joins the pad's own tree. The pad
     // workspace then hides and fades it with the pad.

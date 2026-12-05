@@ -60,10 +60,14 @@ namespace umbriel {
     Edges,
   };
 
-  // What a tab bar draws in each slot.
-  enum class TabBarLook : uint8_t {
-    Titles,
-    Indicator,
+  // How a tab bar meets its window.
+  enum class TabBarAttach : uint8_t {
+    // Apart from it, by the bar's gap.
+    None,
+    // Against the outside of its border, with a straight seam.
+    Joined,
+    // Inside its border, which runs around both.
+    Framed,
   };
 
   // What a tab bar does with more tabs than its max_tabs.
@@ -199,7 +203,7 @@ namespace umbriel {
       bool middleClickCloses = false;
       // Derived from [appearance.tab_bar]; set by resolve function. The bar's space is part of the layout.
       int barHeight = 24;
-      // [appearance.tab_bar] gap, or the layout gap when that is -1.
+      // [appearance.tab_bar] gap, or the layout gap when that is -1; none when the bar is attached.
       int barGap = 8;
       TabBarPosition barPosition = TabBarPosition::Top;
       bool hideWhenSingle = false;
@@ -789,6 +793,8 @@ namespace umbriel {
         // A hidden tab whose window asks for attention.
         std::array<float, 4> urgent{1.0F, 0.4196078F, 0.4196078F, 1.0F};
         std::array<float, 4> urgentText{0.0784314F, 0.0784314F, 0.0980392F, 1.0F};
+        // Between the slots of a joined or framed bar.
+        std::array<float, 4> gap{0.0509804F, 0.0509804F, 0.0627451F, 1.0F};
         bool operator==(const TabBar&) const = default;
       } tabBar;
 
@@ -848,9 +854,8 @@ namespace umbriel {
       } shadow;
       // The strip a tabbed column draws across one edge.
       struct TabBar {
-        // Titles shows each tab's title in its slot; indicator draws the slots alone, as a thin strip.
-        TabBarLook style = TabBarLook::Titles;
         TabBarPosition position = TabBarPosition::Top;
+        TabBarAttach attach = TabBarAttach::None;
         // Thickness: the bar's height on the top or bottom edge, its width on the left or right.
         int height = 24;
         // A Pango font description.
@@ -859,11 +864,12 @@ namespace umbriel {
         int padding = 8;
         // Space between neighbouring slots.
         int tabGap = 2;
-        // Space between the bar and its window; -1 follows the layout gap.
+        // Space between the bar and its window when it is not attached; -1 follows the layout gap.
         int gap = -1;
         // -1 follows corner_radius.
         int cornerRadius = -1;
-        // {title}, {app_id} and {index} are replaced; a window without a title shows its app id instead.
+        // {title}, {app_id} and {index} are replaced; a window without a title shows its app id instead. Empty
+        // draws the slots alone.
         std::string titleFormat = "{title}";
         TitleAlign titleAlign = TitleAlign::Center;
         // A tabbed column of one window draws no bar and gives up its space.

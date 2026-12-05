@@ -14,7 +14,8 @@ extern "C" {
 namespace umbriel {
 
   void SurfaceShadow::update(
-      wlr_scene_tree* parent, int contentWidth, int contentHeight, int borderTotal, int cornerRadius, int topExtension
+      wlr_scene_tree* parent, int contentWidth, int contentHeight, int borderTotal, int cornerRadius,
+      const FrameExtension& extension
   ) {
     const auto& cfg = config().appearance.shadow;
     const auto& shadow = config().colors.shadow;
@@ -22,8 +23,8 @@ namespace umbriel {
 
     // Decorated box origin (in parent coords): (-borderTotal, -borderTotal)
     // Decorated box size: (contentWidth + 2*borderTotal, contentHeight + 2*borderTotal)
-    const int decWidth = contentWidth + 2 * borderTotal;
-    const int decHeight = contentHeight + topExtension + 2 * borderTotal;
+    const int decWidth = contentWidth + extension.left + extension.right + 2 * borderTotal;
+    const int decHeight = contentHeight + extension.top + extension.bottom + 2 * borderTotal;
 
     const bool enabled = m_enabled.value_or(cfg.enabled);
     const bool want = enabled && shadow[3] > 0.0F && contentWidth > 0 && contentHeight > 0;
@@ -47,8 +48,8 @@ namespace umbriel {
     // Node geometry: shadow extends sigma px beyond the decorated box on each side.
     int nodeWidth = decWidth + 2 * sigma;
     int nodeHeight = decHeight + 2 * sigma;
-    int nodeX = -borderTotal - sigma + cfg.offsetX;
-    int nodeY = -borderTotal - sigma + cfg.offsetY - topExtension;
+    int nodeX = -borderTotal - sigma + cfg.offsetX - extension.left;
+    int nodeY = -borderTotal - sigma + cfg.offsetY - extension.top;
 
     // Hole punched over the window+borders so the shadow never shows through
     // transparent surfaces. Node-local coordinates.

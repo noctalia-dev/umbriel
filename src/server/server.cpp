@@ -1464,12 +1464,13 @@ namespace umbriel {
   Server::CloseSnapshot::CloseSnapshot(
       Server& server, CloseSnapshotId id, Output* output, wlr_scene_tree* tree, wlr_scene_tree* content,
       std::vector<BorderSnapshot> borders, const wlr_box& box, int durationMs, const AnimationCurve& curve,
-      std::string_view style, double scale, AnimationEvent event, ShadowSnapshot shadow, int topExtension, bool held
+      std::string_view style, double scale, AnimationEvent event, ShadowSnapshot shadow, const ChromeFrame& frame,
+      bool held
   )
       : m_server(&server), m_id(id), m_tree(tree), m_content(content != nullptr ? content : tree), m_output(output),
         m_captured(box), m_canvasX(tree->node.x), m_canvasY(tree->node.y), m_borders(std::move(borders)),
         m_shadow(shadow) {
-    m_topExtension = topExtension;
+    m_frame = frame;
     m_event = event;
     m_blurBackground =
         output != nullptr && tree->node.parent == output->layerTree(ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND);
@@ -1587,13 +1588,22 @@ namespace umbriel {
     const int outerWidth = static_cast<int>(std::lround(captured.outerWidth * ringScale));
     const int radius = static_cast<int>(std::lround(captured.cornerRadius * ringScale));
     const int padding = static_cast<int>(std::lround(captured.padding * ringScale));
-    const int top = m_captured.height > 0
-        ? static_cast<int>(std::lround(static_cast<double>(m_topExtension) * height / m_captured.height))
-        : 0;
-    BorderRing ring = makeBorderRing(width, height + top, radius, innerWidth, outerWidth, padding);
-    ring.box.y -= top;
+    const auto shrunk = [](int value, int extent, int captured) {
+      return captured > 0 ? static_cast<int>(std::lround(static_cast<double>(value) * extent / captured)) : 0;
+    };
+    ChromeFrame frame = m_frame;
+    frame.extension = {
+        .top = shrunk(m_frame.extension.top, height, m_captured.height),
+        .bottom = shrunk(m_frame.extension.bottom, height, m_captured.height),
+        .left = shrunk(m_frame.extension.left, width, m_captured.width),
+        .right = shrunk(m_frame.extension.right, width, m_captured.width),
+    };
+    const BorderRing ring = makeFrameRing(width, height, frame, radius, innerWidth, outerWidth, padding);
     const bool ringVisible = innerWidth + outerWidth > 0;
-    wlr_box treeClip = m_borders.empty() || !ringVisible ? wlr_box{0, -top, width, height + top} : ring.box;
+    const FrameExtension wrapped = frame.borderExtension();
+    wlr_box treeClip = m_borders.empty() || !ringVisible
+        ? wlr_box{-wrapped.left, -wrapped.top, width + wrapped.left + wrapped.right, height + wrapped.top + wrapped.bottom}
+        : ring.box;
     // A frozen drag deformation draws past the box by its slot's expand.
     const int expand = wlr_scene_node_animation_expand(&m_tree->node);
     treeClip = {treeClip.x - expand, treeClip.y - expand, treeClip.width + 2 * expand, treeClip.height + 2 * expand};
@@ -1624,7 +1634,7 @@ namespace umbriel {
             std::max(1, static_cast<int>(std::lround(rect.box.height * scaleY)))
         );
         const int r = static_cast<int>(std::lround(rect.radius * std::min(scaleX, scaleY)));
-        const bool background = rect.box.y == -m_topExtension && rect.box.width == m_captured.width;
+        const bool background = rect.box.y == -m_frame.extension.top && rect.box.width == m_captured.width;
         wlr_scene_rect_set_corner_radii(rect.node, background ? corner_radii_new(r, r, 0, 0) : corner_radii_all(r));
       }
       for (const Blur& blur : m_blurs) {
@@ -2019,7 +2029,8 @@ namespace umbriel {
 
   CloseSnapshotId Server::animateCloseSnapshot(
       Output* output, wlr_scene_tree* tree, wlr_scene_tree* content, std::vector<BorderSnapshot> borders,
-      const wlr_box& box, std::optional<CloseSnapshotOverrides> overrides, ShadowSnapshot shadow, int topExtension
+      const wlr_box& box, std::optional<CloseSnapshotOverrides> overrides, ShadowSnapshot shadow,
+      const ChromeFrame& frame
   ) {
     int durationMs = 0;
     AnimationCurve curve{.easing = Easing::Snappy};
@@ -2056,7 +2067,7 @@ namespace umbriel {
     const CloseSnapshotId id = m_nextCloseSnapshotId++;
     auto snapshot = std::make_unique<CloseSnapshot>(
         *this, id, output, tree, content, std::move(borders), box, durationMs, curve, style, scale,
-        overrides ? overrides->event : AnimationEvent::WindowsOut, shadow, topExtension, overrides && overrides->held
+        overrides ? overrides->event : AnimationEvent::WindowsOut, shadow, frame, overrides && overrides->held
     );
     registerAnimatable(snapshot.get());
     m_closeSnapshots.push_back(std::move(snapshot));
