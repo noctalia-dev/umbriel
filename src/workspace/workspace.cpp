@@ -881,8 +881,10 @@ namespace umbriel {
     return true;
   }
 
-  void Workspace::presentTileChange(View& view, ArrangeTiming timing, bool animate) {
-    snapVisible(&view);
+  void Workspace::presentTileChange(View& view, ArrangeTiming timing, bool animate, bool reveal) {
+    if (reveal) {
+      snapVisible(&view);
+    }
     if (timing == ArrangeTiming::Now) {
       arrange(animate);
     } else {
