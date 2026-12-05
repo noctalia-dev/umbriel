@@ -79,6 +79,8 @@ namespace umbriel {
     // Re-applies it to the survivor of a removed focused column, against the column that took the removed one's place.
     void reevaluateAfterRemoval(int columnIndex, int viewportPrimary);
     void snapVisible(int columnIndex, int viewportPrimary);
+    // Snaps a column entering or leaving a viewport-filling state, putting the strip back where it rested before.
+    void snapAcrossViewportFill(int columnIndex, int viewportPrimary);
     double scrollAmountToEnsureVisible(int columnIndex, int viewportPrimary) const;
     void arrange(const wlr_box& usable) override;
     wlr_box targetBox(const View* view) const override;
