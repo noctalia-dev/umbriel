@@ -2327,6 +2327,9 @@ namespace umbriel {
     } else {
       m_zoomAnim.retarget(1.0, overview.durationMs, overview.curve);
     }
+    // A gesture release hands over mid-motion. Starting the clock at the release, not at the next tick, keeps that tick
+    // from repeating the last gesture frame.
+    m_zoomAnim.seedStartMsec(static_cast<double>(m_server->animationClockMsec()));
     // Animations only tick from an output frame; kick one so an idle desktop starts the zoom.
     scheduleFrames();
   }
@@ -2348,6 +2351,7 @@ namespace umbriel {
     } else {
       state.rowScroll.retarget(target, overview.durationMs, overview.workspaceCurve);
     }
+    state.rowScroll.seedStartMsec(static_cast<double>(m_server->animationClockMsec()));
     // Animations only tick from an output frame; kick one so an idle desktop
     // starts both timelines from the same frame.
     scheduleFrames();
