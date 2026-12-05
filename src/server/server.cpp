@@ -35,6 +35,7 @@
 #include "server/ipc.h"
 #include "server/overlays.h"
 #include "server/permissions.h"
+#include "server/switches.h"
 #include "server/syncobj_acquire_barrier.h"
 #include "server/syncobj_superseded_release.h"
 #include "server/syncobj_unmap_release.h"
@@ -529,6 +530,7 @@ namespace umbriel {
     m_scratchpadManager = std::make_unique<ScratchpadManager>(*this, m_sceneRoots->tree(SceneRoot::Scratchpads));
     m_overlays = std::make_unique<Overlays>(*this, m_sceneRoots->tree(SceneRoot::Overlays));
     m_permissions = std::make_unique<Permissions>(*this);
+    m_switches = std::make_unique<Switches>(*this);
     m_lockBlank = wlr_scene_rect_create(m_sceneRoots->tree(SceneRoot::Lock), 0, 0, config().colors.backdrop.data());
     wlr_scene_rect_set_corner_radius(m_lockBlank, 0);
     wlr_scene_node_set_enabled(&m_lockBlank->node, false);
@@ -756,10 +758,6 @@ namespace umbriel {
     if (m_sessionExitResultFd >= 0) {
       close(m_sessionExitResultFd);
     }
-    if (m_lidStateReconcileIdle != nullptr) {
-      wl_event_source_remove(m_lidStateReconcileIdle);
-      m_lidStateReconcileIdle = nullptr;
-    }
     if (m_rendererRecoveryIdle != nullptr) {
       wl_event_source_remove(m_rendererRecoveryIdle);
       m_rendererRecoveryIdle = nullptr;
@@ -850,11 +848,7 @@ namespace umbriel {
       wl_list_remove(&tablet->destroy.link);
     }
     m_tabletDevices.clear();
-    for (const auto& entry : m_switchDevices) {
-      wl_list_remove(&entry->destroy.link);
-      wl_list_remove(&entry->toggle.link);
-    }
-    m_switchDevices.clear();
+    m_switches.reset();
     m_outputs.clear();
     m_inputMethodRelay.reset();
     m_seat.reset();
@@ -1151,8 +1145,7 @@ namespace umbriel {
     // Initial libinput switch events are dispatched synchronously inside
     // wlr_backend_start(). Publish their settled aggregate only after IPC and
     // the configured child environment are ready.
-    m_lidState.setReady();
-    reconcileLidState();
+    m_switches->start();
 
     m_startTime = std::chrono::steady_clock::now();
     m_startupRulesTimer = wl_event_loop_add_timer(loop, onStartupRulesTimer, this);

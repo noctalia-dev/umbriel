@@ -878,6 +878,7 @@ core_sources = files(
   'src/server/server_keybinds.cpp',
   'src/server/server_lock.cpp',
   'src/server/server_outputs.cpp',
+  'src/server/switches.cpp',
   'src/server/dmabuf_implicit_barrier.cpp',
   'src/server/syncobj_acquire_barrier.cpp',
   'src/server/syncobj_superseded_release.cpp',

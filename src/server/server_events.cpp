@@ -12,6 +12,7 @@
 #include "server/ipc.h"
 #include "server/server.h"
 #include "server/server_internal.h"
+#include "server/switches.h"
 #include "view/popup.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -434,7 +435,7 @@ namespace umbriel {
       self->addTabletPad(device);
       break;
     case WLR_INPUT_DEVICE_SWITCH:
-      self->addSwitch(device);
+      self->m_switches->add(device);
       break;
     default:
       break;

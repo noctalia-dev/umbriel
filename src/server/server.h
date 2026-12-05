@@ -5,7 +5,6 @@
 #include "core/application_scope.h"
 #include "core/dirty.h"
 #include "input/keyboard_layout.h"
-#include "input/lid_state.h"
 #include "input/pending_releases.h"
 #include "input/shortcuts_inhibit.h"
 #include "input/surface_layouts.h"
@@ -152,6 +151,7 @@ namespace umbriel {
   struct WorkspaceLaunchAnchor;
   class ScratchpadManager;
   class Overlays;
+  class Switches;
   class Ipc;
   class CaptureScaleProtocol;
 
@@ -557,8 +557,6 @@ namespace umbriel {
     static void onTabletPadRing(wl_listener* listener, void* data);
     static void onTabletPadStrip(wl_listener* listener, void* data);
     static void onPadKeyboardFocusChange(wl_listener* listener, void* data);
-    static void onSwitchDestroy(wl_listener* listener, void* data);
-    static void onSwitchToggle(wl_listener* listener, void* data);
     static void onOutputManagerApply(wl_listener* listener, void* data);
     static void onOutputManagerTest(wl_listener* listener, void* data);
     static void onOutputLayoutChange(wl_listener* listener, void* data);
@@ -617,17 +615,6 @@ namespace umbriel {
     };
     void addTablet(wlr_input_device* device);
     void addTabletPad(wlr_input_device* device);
-    struct SwitchDevice {
-      Server* server = nullptr;
-      wlr_input_device* device = nullptr;
-      std::optional<LidStateCoordinator::SourceId> lidSource;
-      wl_listener destroy{};
-      wl_listener toggle{};
-    };
-    void addSwitch(wlr_input_device* device);
-    void scheduleLidStateReconcile();
-    void reconcileLidState();
-    static void onLidStateReconcileIdle(void* data);
     void applyPointerConfig(wlr_input_device* device);
     void applyTabletConfig(TabletDevice& tablet);
     void applyTabletPadConfig(TabletPadDevice& pad);
@@ -934,7 +921,6 @@ namespace umbriel {
     wl_event_source* m_backgroundRenderTimer = nullptr;
     // One-shot refresh when dynamic startup rules expire.
     wl_event_source* m_startupRulesTimer = nullptr;
-    wl_event_source* m_lidStateReconcileIdle = nullptr;
     wl_event_source* m_displacedRestoreIdle = nullptr;
     wl_event_source* m_suspensionSyncIdle = nullptr;
     // Coalesces renderer-loss notifications until their signal dispatch and
@@ -1006,8 +992,7 @@ namespace umbriel {
     std::vector<std::unique_ptr<TouchDevice>> m_touchDevices;
     std::vector<std::unique_ptr<TabletDevice>> m_tabletDevices;
     std::vector<std::unique_ptr<TabletPadDevice>> m_tabletPads;
-    LidStateCoordinator m_lidState;
-    std::vector<std::unique_ptr<SwitchDevice>> m_switchDevices;
+    std::unique_ptr<Switches> m_switches;
     std::vector<std::unique_ptr<VirtualPointerDevice>> m_virtualPointers;
     // Output-management choices are session state. Preserve them across
     // backend object recreation, without transferring a choice between
