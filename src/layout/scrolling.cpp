@@ -373,6 +373,7 @@ namespace umbriel {
           .bottomGapWeight = saved.bottomGapWeight,
           .widthFrac = saved.widthFraction,
           .savedWidthFrac = saved.savedWidthFraction,
+          .restBeforeFill = std::nullopt,
           .rememberedScrollingExtents = {},
           .tabs = saved.tabs,
       };
@@ -1231,6 +1232,38 @@ namespace umbriel {
   // A fullscreen or maximize-to-edges transition is a width change, so the snap judges it instead of only revealing it.
   void ScrollingLayout::snapVisible(int columnIndex, int viewportPrimary) {
     applyCenteringPolicy(columnIndex, viewportPrimary, true);
+  }
+
+  // The rest is kept against the column's lane, not the strip, so columns opening or closing meanwhile do not shift it.
+  void ScrollingLayout::snapAcrossViewportFill(int columnIndex, int viewportPrimary) {
+    if (columnIndex < 0 || columnIndex >= static_cast<int>(m_columns.size())) {
+      return;
+    }
+    Column& column = m_columns[static_cast<size_t>(columnIndex)];
+    const int x = columnX(columnIndex, viewportPrimary);
+    const double lane = x - columnBleed(column, *this).before;
+    const int width = columnWidth(columnIndex, viewportPrimary);
+    if (width >= viewportPrimary) {
+      if (!column.restBeforeFill || !column.restBeforeFill->filling) {
+        column.restBeforeFill = Column::StripRest{.offset = m_scroll - lane, .centered = m_centeredRest};
+      }
+      snapVisible(columnIndex, viewportPrimary);
+      return;
+    }
+    if (!column.restBeforeFill) {
+      snapVisible(columnIndex, viewportPrimary);
+      return;
+    }
+    // Kept after use: leaving maximize-to-edges snaps twice, and both must land on the same rest.
+    Column::StripRest& rest = *column.restBeforeFill;
+    rest.filling = false;
+    // The column stays whole even when the strip around it changed while it filled the viewport. A centered rest may
+    // sit past the strip's ends on purpose; any other stays within them.
+    const double whole =
+        std::clamp(lane + rest.offset, static_cast<double>(x + width - viewportPrimary), static_cast<double>(x));
+    const double max = static_cast<double>(std::max(0, totalWidth(viewportPrimary) - viewportPrimary));
+    m_scroll = rest.centered ? whole : std::clamp(whole, 0.0, max);
+    m_centeredRest = rest.centered;
   }
 
   void ScrollingLayout::arrange(const wlr_box& usable) {
