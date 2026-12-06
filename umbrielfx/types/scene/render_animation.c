@@ -429,7 +429,10 @@ static void render_in_place_slots(
   bool shape_known = false;
   for (unsigned slot = 0; slot < FX_ANIMATION_SLOTS; slot++) {
     struct fx_effect_shader* shader = animation->shaders[slot];
-    if (!fx_slot_in_place(slot) || shader == NULL || shader->renderer != pass->buffer->renderer) {
+    if (!fx_slot_in_place(slot)
+        || shader == NULL
+        || shader->kind == FX_EFFECT_BACKDROP
+        || shader->renderer != pass->buffer->renderer) {
       continue;
     }
     if (!shape_known) {
