@@ -880,6 +880,8 @@ namespace umbriel {
     const size_t idx = m_active->index();
     m_slide.previous = (includePrev && idx > 0) ? workspaceAt(idx - 1) : nullptr;
     m_slide.next = includeNext ? workspaceAt(idx + 1) : nullptr;
+    // A gesture moves these trees while the outgoing workspace is still active (it
+    // deactivates at commit); beginSwitchTransition() lands any parked wait first.
     m_slide.base->beginSwitchTransition();
     if (m_slide.previous != nullptr) {
       m_slide.previous->beginSwitchTransition();
@@ -1055,6 +1057,8 @@ namespace umbriel {
     } else {
       m_slide.previous = workspace;
     }
+    // The trees travel before the outgoing workspace deactivates; the transition
+    // these two enter lands the waits first.
     m_slide.base->beginSwitchTransition();
     workspace->beginSwitchTransition();
     slideApply(0.0);
@@ -1137,6 +1141,8 @@ namespace umbriel {
       return reject("output already has a workspace with that name");
     }
 
+    // Both groups' slides end here, and the deactivation below lands the moving
+    // workspace's parked waits before its tree is reparented.
     slideFinish();
     destination.slideFinish();
     const size_t sourceIndex = workspace->index();

@@ -861,6 +861,9 @@ namespace umbriel {
         restoreColumnHeights(*workspace, *view, move->sourceHeights, /*animate=*/true);
       }
     }
+    if (view != nullptr) {
+      view->closeReleaseRehomeWindow();
+    }
     // Resize scaling belongs to the grab, including every sibling tile it resizes. Clear it before restoring clips:
     // an unchanged clip otherwise keeps the scaled source/destination until the client commits again.
     if (resizedWorkspace != nullptr) {
