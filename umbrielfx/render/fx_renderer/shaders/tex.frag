@@ -1,12 +1,13 @@
 #define SOURCE % d
 #define EFFECTS % d
 #define SAMPLE_CLAMP % d
+#define DOWNSAMPLE % d
 
 #define SOURCE_TEXTURE_RGBA 1
 #define SOURCE_TEXTURE_RGBX 2
 #define SOURCE_TEXTURE_EXTERNAL 3
 
-#if !defined(SOURCE) || !defined(EFFECTS) || !defined(SAMPLE_CLAMP)
+#if !defined(SOURCE) || !defined(EFFECTS) || !defined(SAMPLE_CLAMP) || !defined(DOWNSAMPLE)
 #error "Missing shader preamble"
 #endif
 
@@ -73,16 +74,25 @@ uniform float discard_transparent;
 // The clamp is compiled only into the variants selected for such crops, so
 // every other draw keeps the exact fetch drivers already handle well.
 uniform vec4 sample_bounds;
-#define SAMPLE_UV clamp(v_texcoord, sample_bounds.xy, sample_bounds.zw)
+#define SAMPLE_AT(uv) clamp((uv), sample_bounds.xy, sample_bounds.zw)
 #else
-#define SAMPLE_UV v_texcoord
+#define SAMPLE_AT(uv) (uv)
 #endif
 
-vec4 sample_texture() {
+#if DOWNSAMPLE
+// Source footprint in texels, limited to four texels wide on either axis.
+uniform vec2 box_ratio;
+uniform vec2 box_texture_size;
+// The curve a passthrough pass's content is in (0 when the pass converts). A passthrough draw converts nothing, so
+// `source_tf` says the pass is passthrough and `box_tf` says whether its content is encoded or already linear.
+uniform int box_tf;
+#endif
+
+vec4 sample_texel(vec2 uv) {
 #if SOURCE == SOURCE_TEXTURE_RGBA || SOURCE == SOURCE_TEXTURE_EXTERNAL
-  return texture2D(tex, SAMPLE_UV);
+  return texture2D(tex, SAMPLE_AT(uv));
 #elif SOURCE == SOURCE_TEXTURE_RGBX
-  return vec4(texture2D(tex, SAMPLE_UV).rgb, 1.0);
+  return vec4(texture2D(tex, SAMPLE_AT(uv)).rgb, 1.0);
 #endif
 }
 
@@ -154,33 +164,33 @@ vec3 hdr_to_sdr(vec3 color) {
   return color * (mapped_peak / peak);
 }
 
-vec4 convert_color(vec4 color) {
-  if (source_tf == TRANSFER_FUNCTION_PASSTHROUGH) {
-    return color;
-  }
+vec3 straight_rgb(vec4 color) { return color.a == 0.0 ? vec3(0.0) : color.rgb / color.a; }
 
-  float color_alpha = color.a;
-  vec3 rgb = color_alpha == 0.0 ? vec3(0.0) : color.rgb / color_alpha;
+vec3 decode_rgb(vec3 rgb, int tf) {
   // Extended-linear negative channels carry colors outside the source gamut.
   // Preserve them through the primary conversion and linear blend buffer.
-  if (source_tf != TRANSFER_FUNCTION_EXT_LINEAR) {
+  if (tf != TRANSFER_FUNCTION_EXT_LINEAR) {
     rgb = max(rgb, vec3(0.0));
   }
 
-  if (source_tf == TRANSFER_FUNCTION_LUT) {
+  if (tf == TRANSFER_FUNCTION_LUT) {
     rgb = vec3(sample_source_lut(rgb.r, 0.0), sample_source_lut(rgb.g, 1.0), sample_source_lut(rgb.b, 2.0));
-  } else if (source_tf == TRANSFER_FUNCTION_SRGB) {
+  } else if (tf == TRANSFER_FUNCTION_SRGB) {
     rgb = srgb_color_to_linear(rgb);
-  } else if (source_tf == TRANSFER_FUNCTION_ST2084_PQ) {
+  } else if (tf == TRANSFER_FUNCTION_ST2084_PQ) {
     rgb = pq_color_to_linear(rgb);
-  } else if (source_tf == TRANSFER_FUNCTION_GAMMA22) {
+  } else if (tf == TRANSFER_FUNCTION_GAMMA22) {
     rgb = pow(rgb, vec3(2.2));
-  } else if (source_tf == TRANSFER_FUNCTION_POWER) {
+  } else if (tf == TRANSFER_FUNCTION_POWER) {
     rgb = pow(rgb, vec3(source_tf_power));
-  } else if (source_tf == TRANSFER_FUNCTION_BT1886) {
+  } else if (tf == TRANSFER_FUNCTION_BT1886) {
     rgb = bt1886_color_to_linear(rgb);
   }
 
+  return rgb;
+}
+
+vec3 encode_rgb(vec3 rgb) {
   rgb *= lum_multiplier;
   rgb = primaries_matrix * rgb;
   if (map_hdr_to_sdr) {
@@ -192,7 +202,69 @@ vec4 convert_color(vec4 color) {
     rgb = linear_color_to_gamma22(rgb);
   }
 
-  return vec4(rgb * color_alpha, color_alpha);
+  return rgb;
+}
+
+#if DOWNSAMPLE
+vec4 sample_linear(vec2 uv) {
+  vec4 color = sample_texel(uv);
+  int tf = source_tf == TRANSFER_FUNCTION_PASSTHROUGH ? box_tf : source_tf;
+  return vec4(decode_rgb(straight_rgb(color), tf) * color.a, color.a);
+}
+
+vec4 encode_linear(vec4 color) {
+  vec3 rgb = straight_rgb(color);
+  if (source_tf != TRANSFER_FUNCTION_PASSTHROUGH) {
+    rgb = encode_rgb(rgb);
+  } else if (box_tf == TRANSFER_FUNCTION_SRGB) {
+    rgb = linear_color_to_srgb(max(rgb, vec3(0.0)));
+  }
+  return vec4(rgb * color.a, color.a);
+}
+
+// A four-texel footprint can straddle five texels when its edge is fractional.
+void box_axis_sample(int index, float ratio, float coord, float size, out float uv, out float weight) {
+  float lo = coord * size - 0.5 * ratio;
+  float texel = floor(lo) + float(index);
+  weight = min(lo + ratio, texel + 1.0) - max(lo, texel);
+  uv = (texel + 0.5) / size;
+}
+
+vec4 sample_box() {
+  vec4 acc = vec4(0.0);
+  for (int y = 0; y < 5; y++) {
+    float uv_y, weight_y;
+    box_axis_sample(y, box_ratio.y, v_texcoord.y, box_texture_size.y, uv_y, weight_y);
+    if (weight_y <= 0.0) {
+      continue;
+    }
+    for (int x = 0; x < 5; x++) {
+      float uv_x, weight_x;
+      box_axis_sample(x, box_ratio.x, v_texcoord.x, box_texture_size.x, uv_x, weight_x);
+      if (weight_x <= 0.0) {
+        continue;
+      }
+      acc += (weight_x * weight_y) * sample_linear(vec2(uv_x, uv_y));
+    }
+  }
+  return encode_linear(acc / (box_ratio.x * box_ratio.y));
+}
+#endif
+
+// Source color converted for the pass. Downsampling averages the box in linear
+// light: averaging encoded values darkens every partially covered pixel, which
+// thins light text on dark backgrounds and fattens dark text on light ones.
+vec4 sample_converted() {
+#if DOWNSAMPLE
+  return sample_box();
+#else
+  vec4 color = sample_texel(v_texcoord);
+  if (source_tf == TRANSFER_FUNCTION_PASSTHROUGH) {
+    return color;
+  }
+  vec3 rgb = encode_rgb(decode_rgb(straight_rgb(color), source_tf));
+  return vec4(rgb * color.a, color.a);
+#endif
 }
 
 #if EFFECTS
@@ -202,7 +274,7 @@ float corner_alpha(
 #endif
 
 void main() {
-  vec4 color = convert_color(sample_texture());
+  vec4 color = sample_converted();
 #if EFFECTS
   float quad_corner_alpha = corner_alpha(
       size - 0.5, position + 0.25, false, radius_top_left, radius_top_right, radius_bottom_left, radius_bottom_right
