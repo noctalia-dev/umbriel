@@ -153,6 +153,24 @@ namespace umbriel {
     return shared;
   }
 
+  wlr_box Layout::tileBox(const View* view) const {
+    wlr_box box = targetBox(view);
+    const int column = columnOf(view);
+    const TabGroup* group = column >= 0 ? tabGroupOf(columns()[static_cast<size_t>(column)], view) : nullptr;
+    if (group == nullptr) {
+      return box;
+    }
+    const TabBarPosition position = m_config != nullptr ? m_config->tabs.barPosition : TabBarPosition::Top;
+    const int reserve = tabBarReserve(group->count, group->bar);
+    (tabBarAcross(position) ? box.height : box.width) += reserve;
+    if (position == TabBarPosition::Top) {
+      box.y -= reserve;
+    } else if (position == TabBarPosition::Left) {
+      box.x -= reserve;
+    }
+    return box;
+  }
+
   bool Layout::opensTabbed() const {
     return m_config != nullptr && m_config->tabs.defaultDisplay == ColumnDisplay::Tabbed;
   }
@@ -292,6 +310,66 @@ namespace umbriel {
       edges |= WLR_EDGE_BOTTOM;
     }
     return edges;
+  }
+
+  namespace {
+    // Whether `other` lies across `spacing` from `edge` of `tile` and shares part of that edge. Tile boxes round to
+    // whole pixels, so the spacing between two of them can be one pixel wider.
+    bool facesAcrossSpacing(const wlr_box& tile, uint32_t edge, const wlr_box& other, int spacing) {
+      const auto across = [spacing](int from, int to) { return to >= from && to - from <= spacing + 1; };
+      const bool sharesRows = other.y < tile.y + tile.height && tile.y < other.y + other.height;
+      const bool sharesColumns = other.x < tile.x + tile.width && tile.x < other.x + other.width;
+      switch (edge) {
+      case WLR_EDGE_LEFT:
+        return sharesRows && across(other.x + other.width, tile.x);
+      case WLR_EDGE_RIGHT:
+        return sharesRows && across(tile.x + tile.width, other.x);
+      case WLR_EDGE_TOP:
+        return sharesColumns && across(other.y + other.height, tile.y);
+      case WLR_EDGE_BOTTOM:
+        return sharesColumns && across(tile.y + tile.height, other.y);
+      default:
+        return false;
+      }
+    }
+  } // namespace
+
+  std::optional<TileGapHit> tileGapAt(std::span<const wlr_box> tiles, int spacing, double cx, double cy) {
+    const int reach = (spacing + 1) / 2;
+    for (size_t index = 0; index < tiles.size(); ++index) {
+      const wlr_box& tile = tiles[index];
+      const int right = tile.x + tile.width;
+      const int bottom = tile.y + tile.height;
+      if (cx < tile.x - reach || cx >= right + reach || cy < tile.y - reach || cy >= bottom + reach) {
+        continue;
+      }
+      uint32_t edges = 0;
+      if (cx < tile.x) {
+        edges |= WLR_EDGE_LEFT;
+      } else if (cx >= right) {
+        edges |= WLR_EDGE_RIGHT;
+      }
+      if (cy < tile.y) {
+        edges |= WLR_EDGE_TOP;
+      } else if (cy >= bottom) {
+        edges |= WLR_EDGE_BOTTOM;
+      }
+      if (edges == 0) {
+        return std::nullopt;
+      }
+      uint32_t facing = 0;
+      for (const uint32_t edge : {WLR_EDGE_LEFT, WLR_EDGE_RIGHT, WLR_EDGE_TOP, WLR_EDGE_BOTTOM}) {
+        if ((edges & edge) != 0 && std::ranges::any_of(tiles, [&](const wlr_box& other) {
+              return &other != &tile && facesAcrossSpacing(tile, edge, other, spacing);
+            })) {
+          facing |= edge;
+        }
+      }
+      if (facing != 0) {
+        return TileGapHit{.tile = index, .edges = facing};
+      }
+    }
+    return std::nullopt;
   }
 
 } // namespace umbriel

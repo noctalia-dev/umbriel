@@ -138,7 +138,23 @@ namespace umbriel {
     if (modHeld && view != nullptr && pressModGrab(timeMsec, button, view)) {
       return;
     }
+    if (!modHeld && view == nullptr && pressTiledBorder(button)) {
+      return;
+    }
     deliverPress(timeMsec, button, surface, sx, sy, view, layer);
+  }
+
+  bool Cursor::pressTiledBorder(uint32_t button) {
+    if (button != BTN_LEFT) {
+      return false;
+    }
+    const auto hit = tiledBorderAt();
+    if (!hit) {
+      return false;
+    }
+    clearPointerFocus();
+    m_server->focusView(hit->view, FocusReason::Grab);
+    return beginResize(hit->view, hit->edges, button);
   }
 
   bool Cursor::pressMouseBind(const void* source, uint32_t button) {

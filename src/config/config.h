@@ -1351,6 +1351,8 @@ namespace umbriel {
       // double-click window does. "none" keeps Mod+right-click a pure resize
       // drag.
       ModRightDoubleClick modRightDoubleClick = ModRightDoubleClick::None;
+      // Resize tiled windows by dragging the gap and borders between them, without the modifier.
+      bool tiledBorderResize = false;
 
       struct Keyboard {
         // Comma-separated XKB layout list ("us,de"); the first entry is active at startup. `options` carries XKB option

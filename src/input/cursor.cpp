@@ -1757,6 +1757,11 @@ namespace umbriel {
         setCompositorCursor(name != nullptr ? name : "default");
         return;
       }
+      if (const auto hit = under == nullptr ? tiledBorderAt() : std::nullopt) {
+        const char* name = wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(hit->edges));
+        setCompositorCursor(name != nullptr ? name : "default");
+        return;
+      }
     }
     setCompositorCursor(nullptr);
   }

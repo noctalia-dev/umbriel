@@ -391,6 +391,14 @@ namespace umbriel {
     // layout cannot resize. Shared with beginResize so a deferred grab and a
     // live one cannot drift apart.
     uint32_t tiledResizeEdges(View* view, double x, double y) const;
+    struct TiledBorderHit {
+      View* view = nullptr;
+      uint32_t edges = 0;
+    };
+    // The tile and edges a plain drag at the pointer resizes, when tiled_border_resize is on and the pointer is on the
+    // gap or borders between two tiles that nothing above covers.
+    std::optional<TiledBorderHit> tiledBorderAt() const;
+    bool pressTiledBorder(uint32_t button);
     // A Mod+right click that resized nothing still reveals the focused tile,
     // since a grab focus skips the reveal.
     void revealClickedTile(View* view);

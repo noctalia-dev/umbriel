@@ -311,6 +311,8 @@ namespace umbriel {
     virtual void arrange(const wlr_box& usable) = 0;
 
     virtual wlr_box targetBox(const View* view) const = 0;
+    // The tile showing `view`: its target box with its tab group's bar.
+    wlr_box tileBox(const View* view) const;
 
     struct InitialSize {
       int width = 0;
@@ -435,6 +437,16 @@ namespace umbriel {
   // the outer thirds of the box propose that side's edge per axis, the middle third proposes none, and a
   // corner ninth proposes both axes. Callers guard degenerate boxes; layouts mask via sanitizeResizeEdges.
   uint32_t resizeEdgesForPoint(const wlr_box& box, double cx, double cy);
+
+  struct TileGapHit {
+    size_t tile = 0;
+    uint32_t edges = 0;
+  };
+
+  // The tile owning a point in the `spacing` the layout keeps between tiles, with its edges that face another tile
+  // there. Each tile owns the half of the spacing beside it. A point inside a tile, or by an edge with no tile across,
+  // hits nothing.
+  std::optional<TileGapHit> tileGapAt(std::span<const wlr_box> tiles, int spacing, double cx, double cy);
 
   [[nodiscard]] std::unique_ptr<Layout> createLayout(LayoutMode mode);
 
