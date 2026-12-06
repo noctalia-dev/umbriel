@@ -37,6 +37,7 @@ extern "C" {
 
 namespace umbriel {
 
+  enum class FormatCommitResult : uint8_t;
   enum class FormatTier : uint8_t;
   enum class HdrMode;
   enum class SdrGamut;
@@ -248,6 +249,9 @@ namespace umbriel {
     // Full configuration stages geometry. Frame-bound HDR transitions reuse
     // the live geometry and carry a freshly rendered scene buffer.
     [[nodiscard]] bool applyConfiguredState(bool stageGeometry = true);
+    // Render and commit a staged configured state; sets `deferredForPageFlip` when the commit waits for a page flip.
+    FormatCommitResult
+    commitConfiguredFrame(const wlr_output_state& state, bool stageGeometry, bool* deferredForPageFlip);
     bool autoHdrEligible(const View* view) const;
     View* findAutoHdrCandidate() const;
     bool configuredVrrEnabled() const;
@@ -304,7 +308,7 @@ namespace umbriel {
     wlr_scene_optimized_blur* m_optimizedBlur = nullptr;
     std::unique_ptr<WorkspaceGroup> m_workspaceGroup;
     wlr_box m_localUsableArea{};
-    wlr_box m_loggedUsableArea{};
+    wlr_box m_arrangedUsableArea{};
     int m_arrangedLayoutX = 0;
     int m_arrangedLayoutY = 0;
 

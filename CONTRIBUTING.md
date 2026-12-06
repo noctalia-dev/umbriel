@@ -40,11 +40,12 @@ The README covers routine builds and running Umbriel. Contributor checks and spe
 | `just asan`                      | Build with AddressSanitizer (see [AddressSanitizer](#addresssanitizer))                                                                                    |
 | `just run <mode> [startup]`      | Build and run a nested session, optionally spawning a command                                                                                              |
 | `just test`                      | Run the Meson test suite: unit tests plus the umbrielfx suites                                                                                             |
-| `just gpu-test`                  | Run the umbrielfx renderer ownership check against this machine's DRM render nodes; it needs a GPU, so `just test` does not cover it                       |
+| `just gpu-test`                  | Run GPU-dependent renderer and capture checks; they need a DRM render node, so `just test` does not cover them                                             |
 | `just check [filter ...]`        | Run the headless compositor harness (`tests/harness/check.sh`): every check, or the ones whose names contain a fragment. See [Tests](#tests)               |
 | `just check-stress <name> [n]`   | Run `n` copies (default 32) of one harness check at once, to expose races that load reveals                                                                |
 | `just check-names`               | List every harness check name. Builds nothing                                                                                                              |
 | `just lint [file ...]`           | Build the compositor, unit tests, and harness clients, then run clang-tidy on everything or only the given files                                           |
+| `just check-deps [--update]`     | Check dependencies between source directories against the recorded baseline; `--update` rewrites the baseline                                              |
 | `just format`                    | Format code (`just format-code`: the C++ and umbrielfx C sources, tests, and GLSL shaders, including `examples/effects`) and Markdown (`just format-docs`) |
 | `just format-docs-check`         | Report tracked Markdown and MDX files that `just format-docs` would change                                                                                 |
 | `just install`                   | Build a release binary and install it with `meson install`                                                                                                 |
@@ -92,7 +93,7 @@ Each check runs against its own contained headless instance that starts pristine
 
 A check that stops making progress is killed after `CHECK_TIMEOUT` (default 120s). A failing check prints its whole output and keeps its runtime directory (compositor log, config, client logs); `-v` keeps the output of passing checks too. `-j N` or `CHECK_JOBS` sets parallelism, and `just mode=asan check <name>` selects another build directory.
 
-Test targets exist only where the `tests` option resolves to enabled (`auto`: unsanitized debug builds), and checks need the `harness` option (`auto`: debug and asan builds). `just test`, `gpu-test`, `check`, `check-stress`, and `lint` enable `tests` on whichever build directory they select, and `check` and `check-stress` also enable `harness`, so they work in every mode.
+Test targets exist only where the `tests` option resolves to enabled (`auto`: unsanitized debug builds), and checks need the `harness` option (`auto`: debug and asan builds). `just test`, `gpu-test`, `check`, `check-stress`, and `lint` enable `tests` on whichever build directory they select, and `gpu-test`, `check`, and `check-stress` also enable `harness`, so they work in every mode.
 
 ### Writing regression checks
 
@@ -145,6 +146,15 @@ This step enforces tag signatures. Archive signing remains separate under the po
 
 Keep each pull request to a single feature, fix, or refactor. Unrelated changes, including drive-by cleanups and formatting of untouched code, go in separate pull requests so each can be reviewed and reverted on its own.
 
+### Architecture and ownership
+
+[Architecture and ownership](docs/design/architecture.md) defines the source layers and who owns what. These rules are binding:
+
+- Put a behavior in the class that owns the state it changes. Input handlers, frame code, and IPC report what happened; the owner decides what it means.
+- Do not add a `Server` accessor that exposes a component so callers can apply policy to it. Add a method to the owning component, or create the owner when none exists.
+- Do not copy a nearby pattern without checking it against the design note.
+- `just check-deps` fails on a new dependency between `src/` directories or a new file outside `src/server/` that includes `server/server.h`. Remove dependencies freely and run `just check-deps --update`. Adding one requires updating `.github/workflows/scripts/dependency-baseline.txt` in the same pull request and explaining in its description why the dependency belongs there.
+
 ### Configuration changes are clean cutovers
 
 Never add deprecated keys, migration readers, compatibility aliases, shims, or silent fallbacks to old names or forms. Removed configuration becomes unknown through normal validation. Alternate vocabulary is allowed only as a deliberate, documented first-class interface, never as compatibility behavior.
@@ -195,7 +205,7 @@ Use `[[nodiscard]]` only where ignoring the result is likely a bug: a call with 
 
 |                                     | Convention | Example                                           |
 | ----------------------------------- | ---------- | ------------------------------------------------- |
-| TOML keys                           | snake_case | `scroll_wheel_step`, `click_method`               |
+| TOML keys                           | snake_case | `scroll_step`, `click_method`                     |
 | Enumerated values Umbriel defines   | snake_case | `top_left`, `button_areas`, `on`                  |
 | Action and IPC identifiers          | kebab-case | `window-close`, `layout-scroll-left`              |
 | Identifiers owned by another system | verbatim   | `variant = "altgr-intl"`, output `DP-1`, `app_id` |
@@ -266,6 +276,7 @@ It extends wlroots' scene structs, so a scene node is only valid if umbrielfx al
 - Every struct in `umbrielfx/include/umbrielfx/types/wlr_scene.h` that wlroots also declares stays a strict prefix extension: fields Umbriel adds go after every wlroots field, never interleaved. `umbrielfx/tests/abi.c` enforces this.
 - The `wlr_scene_*`, `wlr_egl_*`, `wlr_color_transform_*`, and `wlr_matrix_*` symbols umbrielfx exports intentionally shadow `libwlroots`. Never rename them to an `umbrielfx_` prefix: calls under the wlroots names would then resolve to `libwlroots` and allocate wlroots-sized nodes that umbrielfx reads as larger ones.
 - umbrielfx is pinned to one wlroots minor series. A wlroots bump means porting upstream `wlr_scene.c` changes by hand and re-reading the `wlr_scene.h` diff for new or moved struct fields.
+- `types/scene/wlr_scene.c` stays the upstream wlroots scene graph plus the hooks umbrielfx needs. An umbrielfx-only subsystem goes in its own file under `types/scene/` (as `effects.c`, `clip.c`, `render_animation.c` and the others do), with private declarations in `internal/types/scene/`.
 
 Its regressions run in their own suite:
 
@@ -276,7 +287,7 @@ meson test -C build-debug --suite umbrielfx
 
 For a configured release build, enable tests first with `meson configure build-release -Dtests=enabled`.
 
-Renderer ownership and descriptor stability need a real GPU, so that check is a tool rather than a suite entry: `umbrielfx-renderer-test` takes DRM render nodes as arguments, and `just gpu-test` passes every node the machine has.
+Renderer ownership and descriptor stability need a real GPU, so that check is a tool rather than a suite entry: `umbrielfx-renderer-test` takes DRM render nodes as arguments, and `just gpu-test` passes every node the machine has. It then runs the checks in `tests/harness/gpu-checks/`, including scaled window capture through dmabuf buffers.
 
 ```sh
 just gpu-test                 # every /dev/dri/renderD*
@@ -363,3 +374,5 @@ umbriel msg <action> [args...]   # send an action to the running compositor
 Use [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): imperative summary`, with lowercase types such as `feat`, `fix`, `refactor`, `chore`, `test`, or `docs` and a focused subsystem scope when it helps.
 
 Default to the summary line alone. Add a body only when it carries information a reader would otherwise miss: a non-obvious root cause, a constraint that forced the approach, a behavior change users will notice, or a `Fixes #N` reference. Do not restate the diff or list touched files.
+
+Commits are authored by the person who makes them, and that person is responsible for every line in them. Do not add credit trailers for tools (`Co-authored-by`, `Generated-by`, `Assisted-by`) or "Generated with" footers. Squash merges keep only the PR title and `Co-authored-by` lines, so CI checks those.

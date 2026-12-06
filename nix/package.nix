@@ -84,6 +84,9 @@ stdenv.mkDerivation {
       substituteInPlace "$out/share/wayland-sessions/umbriel.desktop" \
         --replace-fail 'Exec=start-umbriel' "Exec=$out/bin/start-umbriel"
     fi
+    $out/bin/umbriel completions bash | install -D /dev/stdin $out/share/bash-completion/completions/umbriel
+    $out/bin/umbriel completions zsh  | install -D /dev/stdin $out/share/zsh/site-functions/_umbriel
+    $out/bin/umbriel completions fish | install -D /dev/stdin $out/share/fish/vendor_completions.d/umbriel.fish
     wrapProgram $out/bin/umbriel \
       --prefix PATH : ${lib.makeBinPath [ xwayland ]} \
   '';

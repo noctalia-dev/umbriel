@@ -1,11 +1,13 @@
 #pragma once
 
+#include "config/config.h"
 #include "scene/ssd_frame_geometry.h"
 #include "scene/surface_blur.h"
 #include "scene/title_bar_icon.h"
 #include "view/chrome_attachment.h"
 
 #include <array>
+#include <cstdint>
 #include <memory>
 #include <span>
 #include <string>
@@ -43,6 +45,8 @@ namespace umbriel {
     void setPressed(SsdFramePart part);
     void setBlurOptions(const SurfaceBlurOptions& options);
     void setBlurLive(bool live);
+    void setStyle(const Config::Appearance::TitleBar& style);
+    void setColors(const Config::Colors::TitleBar& colors);
     bool maximizeEnabled() const { return m_maximizeEnabled; }
     int titleBarHeight() const { return m_geometry.titleBarHeight; }
     bool contains(const wlr_scene_node* node) const;
@@ -55,6 +59,7 @@ namespace umbriel {
     void redraw();
     void updateColors();
     void updateButtonIcon(TitleBarButton button, const std::array<float, 4>& color, float alpha, bool visible);
+    void setLabelBuffer(wlr_buffer* buffer);
     std::span<const TitleBarButton> visibleButtons() const;
     void updateBlur();
     clipped_region frameClip(int x, int y, int outset = 0) const;
@@ -69,6 +74,8 @@ namespace umbriel {
     SurfaceBlurOptions m_blurOptions;
     bool m_blurLive = false;
     wlr_scene_buffer* m_label = nullptr;
+    // The label buffer m_label shows, locked so an unchanged label is recognized and keeps its uploaded texture.
+    wlr_buffer* m_labelBuffer = nullptr;
     wlr_scene_rect* m_close = nullptr;
     wlr_scene_rect* m_maximize = nullptr;
     wlr_scene_rect* m_minimize = nullptr;
@@ -79,6 +86,8 @@ namespace umbriel {
     std::array<int, kTitleBarButtonCount> m_iconSizes{};
     std::array<TitleBarGlyph, kTitleBarButtonCount> m_iconGlyphs{};
     std::vector<TitleBarButton> m_buttons;
+    Config::Appearance::TitleBar m_style = config().appearance.titleBar;
+    Config::Colors::TitleBar m_colors = config().colors.titleBar;
     std::array<wlr_scene_rect*, 4> m_grips{};
     std::shared_ptr<TabLabelCache> m_labels;
     ViewChromeGeometry m_geometry;
@@ -88,6 +97,8 @@ namespace umbriel {
     bool m_maximizeEnabled = true;
     bool m_maximized = false;
     bool m_preview = false;
+    // Configuration a preview last redrew for. Previews sync on every overview layout and redraw only after a reload.
+    uint64_t m_configGeneration = 0;
     int m_opaqueBorderInset = 0;
     float m_alpha = 1.0F;
     float m_blurAlpha = 1.0F;

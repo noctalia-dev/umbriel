@@ -5,6 +5,7 @@
 #include "input/input_capture.h"
 #include "input/toplevel_drag.h"
 #include "server/server.h"
+#include "view/view.h"
 #include "wlr.h"
 
 namespace {
@@ -90,7 +91,16 @@ namespace umbriel {
     notifyPointerModifiers();
   }
 
-  void Seat::handleDragDrop() { updateDragModifierClient(nullptr); }
+  void Seat::handleDragDrop() {
+    updateDragModifierClient(nullptr);
+    if (m_toplevelDrags->active()) {
+      return;
+    }
+    // wlroots emits drop only for an accepted offer; the focus may be a subsurface of the target window.
+    if (View* target = View::fromSurface(wlr_surface_get_root_surface(m_seat->drag->focus))) {
+      m_server->focusView(target, FocusReason::DragDrop);
+    }
+  }
 
   void Seat::handleDragModifierClientDestroy() {
     wl_list_remove(&m_dragModifierClientDestroy.link);
@@ -346,9 +356,9 @@ namespace umbriel {
       return;
     }
     // Scene node is destroyed with the icon; no extra listener needed.
-    wlr_scene_drag_icon_create(m_server->dragIconTree(), drag->icon);
+    wlr_scene_drag_icon_create(m_server->sceneRoots().tree(SceneRoot::DragIcon), drag->icon);
     wlr_scene_node_set_position(
-        &m_server->dragIconTree()->node, static_cast<int>(m_server->cursor()->wlr()->x),
+        &m_server->sceneRoots().tree(SceneRoot::DragIcon)->node, static_cast<int>(m_server->cursor()->wlr()->x),
         static_cast<int>(m_server->cursor()->wlr()->y)
     );
   }

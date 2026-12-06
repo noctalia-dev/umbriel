@@ -19,7 +19,7 @@ hover_raises = true
 
 | Value      | Behavior                                                                                                             |
 | ---------- | -------------------------------------------------------------------------------------------------------------------- |
-| `"off"`    | Only clicks, keybinds, and activation move focus.                                                                    |
+| `"off"`    | Only clicks, keybinds, activation, and an accepted data drop onto a window move focus.                               |
 | `"sloppy"` | Moving onto a window focuses it. Focus given elsewhere, by a keybind or a new window, stays until the pointer moves. |
 | `"always"` | Every pointer motion focuses the window under the pointer, including inside the window it is already over.           |
 
@@ -31,6 +31,7 @@ hover_raises = true
 | `refocus_raises`           | `true`  | Raise the refocused window above its neighbors. Applies on workspace/output switch, layer unfocus, or closing a floating window. `false` keeps refocus to focus only. |
 
 - Scrolling or rearranging the layout under a still pointer never changes focus by itself. With `"always"`, focus moves to the window under a still pointer once the layout settles.
+- Dropping files or another payload onto a window focuses it, even with `"off"`. A cancelled or unaccepted drop leaves focus where it was.
 - While a dialog has focus, moving over its parent keeps the dialog focused, so the pointer can reach it.
 - Open menus, such as a tray menu, stay open while you hover other windows.
 
@@ -42,6 +43,7 @@ theme = ""
 size = 24
 hardware_cursor = true
 follows_focus = false
+warp_on_open = false
 hide_when_typing = false
 hide_timeout_ms = 0
 hide_on_touch = true
@@ -53,13 +55,15 @@ hide_on_touch = true
 | `size`             | `24`    | Cursor size in logical pixels, 1 to 512.                          |
 | `hardware_cursor`  | `true`  | Use a hardware cursor plane when available.                       |
 | `follows_focus`    | `false` | Move the cursor to the window focused from the keyboard.          |
+| `warp_on_open`     | `false` | Move the cursor to a new window that takes focus as it opens.     |
 | `hide_when_typing` | `false` | Hide the cursor after a non-modifier key press.                   |
 | `hide_timeout_ms`  | `0`     | Hide after this many idle milliseconds, up to 3600000; `0` never. |
 | `hide_on_touch`    | `true`  | Hide the cursor while using the touchscreen.                      |
 
 - Set `hardware_cursor = false` if the cursor flickers or disappears.
 - A hidden cursor releases hover, so the window under it stops showing hover state until the pointer moves. Games that lock the pointer keep it.
-- `follows_focus` moves the cursor on keyboard focus changes and keyboard window moves, to the window's center. New windows, activations, and pointer-driven focus do not move it.
+- `follows_focus` moves the cursor to the window's center on keyboard focus changes, keyboard window moves, and activation from the desktop shell. New windows, an application activating one of its open windows, pointer-driven focus, gestures, and the replacement focus after a close do not move it.
+- `warp_on_open` moves the cursor to the center of a new window that takes focus as it opens, so a window opened from a launcher on another output brings the pointer along. Windows that open without focus, attached dialogs (focus goes to their parent), and windows opened while a button is held do not move it. Leave it off to keep the pointer on a dock or panel between launches.
 - `window-focus-warp <id>` always moves the cursor.
 
 ## Move and resize with the mouse
