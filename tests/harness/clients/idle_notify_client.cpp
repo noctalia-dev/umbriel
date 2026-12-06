@@ -1,8 +1,10 @@
-// Holds an ext-idle-notification and reports its idled and resumed events.
+// Holds an ext-idle-notification and reports its idled and resumed events. Once idle, each stdin line answers with
+// `synced` after a roundtrip, so every event the compositor sent before reading the line has been reported.
 
 #include "ext-idle-notify-v1-client-protocol.h"
 
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <print>
@@ -12,9 +14,11 @@ namespace {
   struct State {
     wl_seat* seat = nullptr;
     ext_idle_notifier_v1* notifier = nullptr;
+    bool idled = false;
   };
 
-  void idleIdled(void*, ext_idle_notification_v1*) {
+  void idleIdled(void* data, ext_idle_notification_v1*) {
+    static_cast<State*>(data)->idled = true;
     std::println("idled");
     std::fflush(stdout);
   }
@@ -40,8 +44,7 @@ namespace {
   constexpr wl_registry_listener kRegistryListener = {.global = registryGlobal, .global_remove = registryRemove};
 } // namespace
 
-int main(int argc, char** argv) {
-  const uint32_t timeoutMs = argc > 1 ? static_cast<uint32_t>(std::strtoul(argv[1], nullptr, 10)) : 200;
+int main() {
   State state;
   wl_display* display = wl_display_connect(nullptr);
   if (display == nullptr) {
@@ -55,14 +58,21 @@ int main(int argc, char** argv) {
     std::println(stderr, "idle-notify-client: missing required global");
     return EXIT_FAILURE;
   }
-  ext_idle_notification_v1* notification =
-      ext_idle_notifier_v1_get_idle_notification(state.notifier, timeoutMs, state.seat);
-  ext_idle_notification_v1_add_listener(notification, &kIdleListener, nullptr);
-  wl_display_roundtrip(display);
-  std::println("ready");
-  std::fflush(stdout);
+  ext_idle_notification_v1* notification = ext_idle_notifier_v1_get_idle_notification(state.notifier, 200, state.seat);
+  ext_idle_notification_v1_add_listener(notification, &kIdleListener, &state);
 
-  while (wl_display_dispatch(display) >= 0) {
+  while (!state.idled) {
+    if (wl_display_dispatch(display) < 0) {
+      return EXIT_FAILURE;
+    }
+  }
+  char line[64];
+  while (std::fgets(line, sizeof line, stdin) != nullptr) {
+    if (wl_display_roundtrip(display) < 0) {
+      return EXIT_FAILURE;
+    }
+    std::println("synced");
+    std::fflush(stdout);
   }
   return EXIT_SUCCESS;
 }
