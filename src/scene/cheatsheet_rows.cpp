@@ -311,6 +311,11 @@ namespace {
           return name + " skip-confirmation";
         }
         return name;
+      case umbriel::ActionArgKind::OverviewMode:
+        if (const auto* mode = umbriel::payloadIf<umbriel::OverviewModeArg>(bind); mode != nullptr && mode->spread) {
+          return name + " spread";
+        }
+        return name;
       case umbriel::ActionArgKind::SdrWhite:
         if (const auto* arg = umbriel::payloadIf<umbriel::SdrWhiteArg>(bind)) {
           std::string value = std::format("{:g}", arg->nits);
@@ -523,6 +528,7 @@ namespace {
     case A::WorkspaceSwapActiveOutputDown:
     case A::WorkspaceSwapActiveOutputNext:
     case A::WorkspaceSwapActiveOutputPrevious:
+    case A::WorkspaceSwap:
       return Group::Workspaces;
     case A::OutputFocusLeft:
     case A::OutputFocusRight:

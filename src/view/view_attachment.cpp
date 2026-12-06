@@ -199,7 +199,7 @@ namespace umbriel {
     const int y = layoutY();
     std::erase(parent->m_attachments, this);
     m_attachedTo = nullptr;
-    wlr_scene_node_reparent(&m_sceneTree->node, m_server->xdgTree());
+    wlr_scene_node_reparent(&m_sceneTree->node, m_server->sceneRoots().tree(SceneRoot::Windows));
     setPosition(x, y);
     parent->layoutAttachments();
     parent->retargetModalShade();

@@ -488,6 +488,8 @@ namespace {
       return {" -1"};
     case ActionArgKind::SkipConfirmation:
       return {"", " skip-confirmation"};
+    case ActionArgKind::OverviewMode:
+      return {"", " spread"};
     case ActionArgKind::SdrWhite:
       return {" 200", " 300 --output DP-1"};
     case ActionArgKind::LayoutMode:

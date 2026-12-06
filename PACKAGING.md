@@ -123,6 +123,18 @@ Bundled effect presets install under `share/umbriel/effects/`; users include an 
 
 The desktop entry must launch `start-umbriel`. The generated launcher and compositor service definitions contain the configured absolute path to the `umbriel` binary. Packages using nonstandard paths must preserve these configured references.
 
+### Shell completions
+
+Meson does not install completion files. Generate them from the built binary and install them in the distribution's completion directories:
+
+```text
+umbriel completions bash  → share/bash-completion/completions/umbriel
+umbriel completions zsh   → share/zsh/site-functions/_umbriel
+umbriel completions fish  → share/fish/vendor_completions.d/umbriel.fish
+```
+
+This is a packaging step rather than a Meson install rule because running the target binary during installation breaks cross-compilation.
+
 ## Configuration lookup
 
 Without `-c`, Umbriel selects the first existing configuration in this order:
