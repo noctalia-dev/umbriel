@@ -66,6 +66,59 @@ namespace umbriel {
     };
   }
 
+  bool Layout::isMaximizedColumn(int columnIndex) const {
+    const std::vector<Column>& all = columns();
+    return m_maximized != nullptr
+        && columnIndex >= 0
+        && columnIndex < static_cast<int>(all.size())
+        && std::ranges::contains(all[static_cast<size_t>(columnIndex)].views, m_maximized);
+  }
+
+  bool Layout::toggleMaximizedColumn(int columnIndex) {
+    const std::vector<Column>& all = columns();
+    if (columnIndex < 0 || columnIndex >= static_cast<int>(all.size())) {
+      return false;
+    }
+    const std::vector<View*>& views = all[static_cast<size_t>(columnIndex)].views;
+    m_maximized = isMaximizedColumn(columnIndex) || views.empty() ? nullptr : views.front();
+    return m_maximized != nullptr;
+  }
+
+  void Layout::clearMaximizedColumn(int columnIndex) {
+    if (isMaximizedColumn(columnIndex)) {
+      m_maximized = nullptr;
+    }
+  }
+
+  void Layout::setMaximizedArea(const wlr_box& usable) {
+    const wlr_box area = contentArea(usable);
+    m_maximizedArea = {.x = area.x, .y = area.y, .width = area.width, .height = area.height};
+  }
+
+  bool Layout::maximizedBox(const View* view, wlr_box& box) const {
+    if (view == nullptr || view != m_maximized) {
+      return false;
+    }
+    box = {
+        .x = m_maximizedArea.x,
+        .y = m_maximizedArea.y,
+        .width = m_maximizedArea.width,
+        .height = m_maximizedArea.height,
+    };
+    return true;
+  }
+
+  void Layout::saveMaximized(LayoutSnapshot& snapshot, std::span<const LayoutMember> members) const {
+    const auto it = std::ranges::find(members, m_maximized, &LayoutMember::view);
+    snapshot.maximized = m_maximized != nullptr && it != members.end() ? std::optional{it->id} : std::nullopt;
+  }
+
+  void Layout::restoreMaximized(const LayoutSnapshot& snapshot, std::span<const LayoutMember> members) {
+    const auto it =
+        snapshot.maximized ? std::ranges::find(members, *snapshot.maximized, &LayoutMember::id) : members.end();
+    m_maximized = it != members.end() ? it->view : nullptr;
+  }
+
   int Layout::fractionalWidth(int viewportPrimary, double fraction) const {
     const int gap = m_config != nullptr ? m_config->totalGap : 0;
     return std::max(1, static_cast<int>(std::lround(fraction * (viewportPrimary + gap) - gap)));

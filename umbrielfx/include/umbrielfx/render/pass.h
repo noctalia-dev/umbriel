@@ -41,6 +41,8 @@ struct fx_gles_render_pass {
   enum wlr_color_transfer_function sdr_tf;
   GLuint output_lut;
   float output_lut_dim;
+  GLuint output_icc_lut;
+  float output_icc_lut_dim;
   pixman_region32_t updated_region;
   // A new, resized or invalidated shared composition target needs every pixel initialized.
   bool needs_full_damage;

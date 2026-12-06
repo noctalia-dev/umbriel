@@ -54,7 +54,10 @@ Checks: >-
   readability-use-anyofallof,
   readability-use-concise-preprocessor-directives,
   readability-use-std-min-max,
-HeaderFilterRegex: '(^|/)src/.*\.h$'
+# compile_commands.json stores build-relative paths, so clang-tidy emits header diagnostics as ../src/... and ../tests/...;
+# the filter must match that form (an absolute repository anchor never matches). The ../ prefix also excludes headers
+# generated into the build directory.
+HeaderFilterRegex: '\.\./(src|tests)/.*'
 CheckOptions:
   readability-identifier-naming.EnumConstantCase: CamelCase
   readability-identifier-naming.PrivateMemberCase: camelBack

@@ -182,6 +182,8 @@ SDL_VIDEODRIVER = "wayland"
 
 These variables apply to Umbriel and commands started in its session. In a managed native session, they are also published to the active user service manager for session services such as Noctalia. Nested sessions do not modify the host session environment.
 
+`SDL_VIDEODRIVER` works with both SDL2 and SDL3. SDL3 also accepts `SDL_VIDEO_DRIVER`, which takes precedence if both names are set. To select Wayland for one affected game, see [Mouse look jitters or snaps back in SDL games](troubleshooting.md#mouse-look-jitters-or-snaps-back-in-sdl-games) for a per-game override.
+
 Names must match `[A-Za-z_][A-Za-z0-9_]*`, and values must be strings. Umbriel owns its display, input-emulation, session, and readiness variables, so this section cannot override `WAYLAND_DISPLAY`, `WAYLAND_SOCKET`, `DISPLAY`, `UMBRIEL_SOCKET`, `LIBEI_SOCKET`, `XDG_CURRENT_DESKTOP`, `XDG_SESSION_DESKTOP`, `XDG_SESSION_TYPE`, or `UMBRIEL_DINIT_READY_FD`.
 
 Environment changes require an Umbriel restart. Fully quit and relaunch long-running applications that survived the restart.
@@ -222,6 +224,8 @@ disable_dynamic_confirmation = false
 | `disable_dynamic_confirmation` | bool | `false` | Apply set and follow actions immediately without first confirming them. This can expose another window or output after an accidental key press. |
 
 ## Global shortcuts
+
+With the portal's graphical editor installed, run `umbriel global-shortcuts-configure` to choose an application and assign or clear its registered shortcuts. Review the proposed changes in Umbriel's confirmation panel to save them. Configured overrides remain authoritative; edit those in the configuration file.
 
 Override an application's registered shortcuts by its exact application ID and shortcut IDs:
 

@@ -209,17 +209,46 @@ namespace umbriel {
   }
 
   void View::onCaptureSourceDestroy(wl_listener* listener, void* /*data*/) {
-    View* self = wl_container_of(listener, self, m_captureSourceDestroy);
-    self->handleCaptureSourceDestroy();
+    CaptureSource* capture = wl_container_of(listener, capture, sourceDestroy); // NOLINT(modernize-use-auto)
+    View* view = capture->view;
+    wl_list_remove(&capture->sourceDestroy.link);
+    if (capture->client != nullptr) {
+      wl_list_remove(&capture->clientDestroy.link);
+    }
+    std::erase_if(view->m_captureSources, [capture](const auto& entry) { return entry.get() == capture; });
+    if (view->m_mapped) {
+      view->refreshStateRuleEffects();
+    }
   }
 
-  void View::handleCaptureSourceDestroy() {
-    wl_list_remove(&m_captureSourceDestroy.link);
-    m_captureSourceDestroy.link.next = nullptr;
-    m_captureSource = nullptr;
-    if (m_mapped) {
-      refreshStateRuleEffects();
+  void View::onCaptureClientDestroy(wl_listener* listener, void* /*data*/) {
+    CaptureSource* capture = wl_container_of(listener, capture, clientDestroy); // NOLINT(modernize-use-auto)
+    wl_list_remove(&capture->clientDestroy.link);
+    capture->client = nullptr;
+    capture->revoked = true;
+    umbrielfx_scene_capture_source_revoke(capture->source);
+  }
+
+  void View::onCaptureScaleClientDestroy(wl_listener* listener, void* /*data*/) {
+    CaptureScaleClient* capture = wl_container_of(listener, capture, destroy); // NOLINT(modernize-use-auto)
+    View* view = capture->view;
+    wl_list_remove(&capture->destroy.link);
+    std::erase_if(view->m_captureScaleClients, [capture](const auto& entry) { return entry.get() == capture; });
+  }
+
+  void View::clearCaptureSources() {
+    for (const auto& capture : m_captureSources) {
+      wl_list_remove(&capture->sourceDestroy.link);
+      if (capture->client != nullptr) {
+        wl_list_remove(&capture->clientDestroy.link);
+      }
+      umbrielfx_scene_capture_source_revoke(capture->source);
     }
+    m_captureSources.clear();
+    for (const auto& client : m_captureScaleClients) {
+      wl_list_remove(&client->destroy.link);
+    }
+    m_captureScaleClients.clear();
   }
 
   void View::refreshCaptureProtection() {
@@ -257,10 +286,13 @@ namespace umbriel {
       view.m_captureBlocked = excluded;
       // Allocation failure makes scene captures fail closed, without hiding the local view.
       (void)umbrielfx_scene_node_set_capture_excluded(&view.m_sceneTree->node, excluded);
-      if (excluded && view.m_captureSource != nullptr) {
+      if (excluded) {
         // Copy submission stops immediately; destruction is deferred past the
         // new-session/rule-evaluation stack that may have enabled protection.
-        umbrielfx_scene_capture_source_revoke(view.m_captureSource);
+        for (const auto& capture : view.m_captureSources) {
+          capture->revoked = true;
+          umbrielfx_scene_capture_source_revoke(capture->source);
+        }
       }
     }
     if (m_server->xwayland() != nullptr) {

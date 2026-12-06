@@ -118,6 +118,7 @@ namespace umbriel {
         .ignoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.4)),
         .enabled = rule.blur.value_or(false),
         .optimized = rule.blurOptimized,
+        .clientRequests = rule.blurClientRequests,
         .requestIgnoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.0)),
     };
     m_popupBlurOptions = SurfaceBlurOptions{
@@ -125,6 +126,7 @@ namespace umbriel {
         .enabled = rule.blurPopups.value_or(false),
         // A popup covers its own window, which the cached wallpaper blur never contains.
         .optimized = false,
+        .clientRequests = rule.blurClientRequests,
         .requestIgnoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.0)),
     };
     const auto& appearance = config().appearance;

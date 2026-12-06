@@ -37,6 +37,7 @@ extern "C" {
 
 namespace umbriel {
 
+  enum class FormatCommitResult : uint8_t;
   enum class FormatTier : uint8_t;
   enum class HdrMode;
   enum class SdrGamut;
@@ -150,6 +151,7 @@ namespace umbriel {
     // staged: the frame paths' sdrGamutStaged decision, exposed for frame
     // builders outside Output (the output-management test-frame path).
     wlr_color_transform* stagedSdrGamutTransform() const;
+    bool sdrCalibrationStaged() const { return m_sdrCalibration && stagedSdrGamutTransform() != nullptr; }
     // Content decode for a sampled panel curve, shared with the descriptions
     // that advertise it. Null when the curve is named or an exact power.
     const SharedColorTransform& panelDecodeTransform() const { return m_panelDecodeTransform; }
@@ -248,6 +250,9 @@ namespace umbriel {
     // Full configuration stages geometry. Frame-bound HDR transitions reuse
     // the live geometry and carry a freshly rendered scene buffer.
     [[nodiscard]] bool applyConfiguredState(bool stageGeometry = true);
+    // Render and commit a staged configured state; sets `deferredForPageFlip` when the commit waits for a page flip.
+    FormatCommitResult
+    commitConfiguredFrame(const wlr_output_state& state, bool stageGeometry, bool* deferredForPageFlip);
     bool autoHdrEligible(const View* view) const;
     View* findAutoHdrCandidate() const;
     bool configuredVrrEnabled() const;
@@ -282,6 +287,7 @@ namespace umbriel {
     // Cached SDR gamut transform, staged as the scene's supplied transform
     // while a characterization is active and sdr_gamut is "srgb".
     ColorTransformPtr m_sdrGamutTransform;
+    bool m_sdrCalibration = false;
     // Cached panel characterization feeding protocol descriptions and
     // diagnostics. Populated for both sdr_gamut policies ("native" stages no
     // transform at all but the panel is still characterized).

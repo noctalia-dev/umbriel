@@ -2,17 +2,21 @@
 # needs compositor code. Either way a test never lists or recompiles a source.
 unit_tests = [
   ['overview-navigation', ['unit/overview_navigation.cpp'], []],
+  ['overview-spread-geometry', ['unit/overview_spread_geometry.cpp'], []],
   ['gesture-physics', ['unit/gesture_physics.cpp'], []],
+  ['swipe-binding', ['unit/swipe_binding.cpp'], []],
   ['overview-preview-geometry', ['unit/overview_preview_geometry.cpp'], [umbriel_core_dep]],
   ['presented-crop', ['unit/presented_crop.cpp'], []],
   ['scene-node', ['unit/scene_node.cpp'], []],
   ['scene-clip', ['unit/scene_clip.cpp'], [wayland_server_dep]],
   ['xwayland-outputs', ['unit/xwayland_outputs.cpp'], [umbriel_core_dep]],
   ['xwayland-xsettings', ['unit/xwayland_xsettings.cpp'], []],
+  ['xwayland-wm-icon', ['unit/xwayland_wm_icon.cpp'], []],
   ['presentation', ['unit/presentation.cpp'], [umbriel_core_dep]],
   ['animation', ['unit/animation.cpp'], [umbriel_core_dep]],
   ['application-scope', ['unit/application_scope.cpp'], [umbriel_core_dep], [], ['-Wl,--wrap=umbrielCloseRange']],
   ['session-ready', ['unit/session_ready.cpp'], [umbriel_core_dep]],
+  ['toplevel-icon', ['unit/toplevel_icon.cpp'], [umbriel_core_dep, wayland_server_dep]],
   ['shader-source', ['unit/shader_source.cpp'], []],
   ['effects', ['unit/effects.cpp'], []],
   ['effect-selection', ['unit/effect_selection.cpp'], []],
@@ -104,6 +108,7 @@ unit_tests = [
   ['drm-policy', ['unit/drm_policy.cpp'], []],
   ['config-watcher', ['unit/config_watcher.cpp'], [umbriel_core_dep]],
   ['action-registry', ['unit/action_registry.cpp'], [umbriel_core_dep]],
+  ['completion', ['unit/completion.cpp'], [umbriel_core_dep]],
   ['ipc-commands', ['unit/ipc_commands.cpp'], [umbriel_core_dep]],
   ['config-resolve', ['unit/config_resolve.cpp'], []],
   # Reads docs/user/actions.md from the source tree: the doc's tables are generated from the same spec strings the CLI
@@ -279,6 +284,22 @@ foreign_toplevel_client = executable(
   dependencies: [wayland_client_dep],
 )
 
+toplevel_icon_client = executable(
+  'toplevel-icon-client',
+  [
+    'harness/clients/toplevel_icon_client.cpp',
+    xdg_shell_client_h,
+    xdg_shell_client_c,
+    xdg_toplevel_icon_client_h,
+    xdg_toplevel_icon_client_c,
+    ext_foreign_toplevel_list_client_h,
+    ext_foreign_toplevel_list_protocol_c,
+    toplevel_icon_client_h,
+    toplevel_icon_protocol_c,
+  ],
+  dependencies: [wayland_client_dep, libdrm_dep, xcb_dep],
+)
+
 # Harness helper that unmaps its toplevel on a close request without destroying
 # it, so the compositor keeps the View registered but unmapped.
 unmap_client = executable(
@@ -367,6 +388,18 @@ idle_inhibit_client = executable(
     xdg_shell_client_c,
     idle_inhibit_client_h,
     idle_inhibit_client_c,
+    ext_idle_notify_client_h,
+    ext_idle_notify_client_c,
+  ],
+  dependencies: [wayland_client_dep],
+)
+
+# Harness helper that holds an ext-idle-notification and reports when it idles
+# and resumes.
+idle_notify_client = executable(
+  'idle-notify-client',
+  [
+    'harness/clients/idle_notify_client.cpp',
     ext_idle_notify_client_h,
     ext_idle_notify_client_c,
   ],
@@ -554,10 +587,14 @@ capture_client = executable(
     ext_image_capture_source_client_c,
     ext_image_copy_capture_client_h,
     ext_image_copy_capture_client_c,
+    capture_scale_client_h,
+    capture_scale_protocol_c,
+    linux_dmabuf_client_h,
+    linux_dmabuf_client_c,
     ext_foreign_toplevel_list_client_h,
-    ext_foreign_toplevel_list_client_c,
+    ext_foreign_toplevel_list_protocol_c,
   ],
-  dependencies: [wayland_client_dep],
+  dependencies: [wayland_client_dep, libdrm_dep, dependency('gbm')],
 )
 
 # Uses real backend devices in an isolated compositor to verify physical consent.
@@ -595,12 +632,14 @@ harness_client_targets = [
   data_control_client,
   workspace_client,
   foreign_toplevel_client,
+  toplevel_icon_client,
   unmap_client,
   popup_client,
   subsurface_client,
   fractional_client,
   syncobj_client,
   idle_inhibit_client,
+  idle_notify_client,
   lock_client,
   security_context_client,
   seat_log_client,

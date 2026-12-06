@@ -1,0 +1,319 @@
+#include "types/scene/render_fx_nodes.h"
+
+#include "types/scene/presentation.h"
+#include "types/wlr_scene.h"
+#include "umbrielfx/render/pass.h"
+#include "umbrielfx/types/wlr_scene.h"
+#include "util/array.h"
+
+#include <pixman.h>
+#include <stdlib.h>
+#include <wlr/types/wlr_compositor.h>
+#include <wlr/util/transform.h>
+
+struct blur_mask_collector {
+  const struct render_data* data;
+  const pixman_region32_t* render_region;
+  int origin_x;
+  int origin_y;
+  struct wlr_surface* root_surface;
+  struct fx_render_texture_options* items;
+  size_t count;
+  size_t cap;
+  struct wlr_box* clip_boxes;
+  float* opacities;
+};
+
+static void collect_blur_mask_buffer(struct wlr_scene_buffer* buffer, int sx, int sy, void* user_data) {
+  struct blur_mask_collector* col = user_data;
+  if (col->root_surface != NULL) {
+    struct wlr_scene_surface* scene_surface = wlr_scene_surface_try_from_buffer(buffer);
+    if (scene_surface == NULL || wlr_surface_get_root_surface(scene_surface->surface) != col->root_surface) {
+      return;
+    }
+  }
+  struct wlr_texture* tex = scene_buffer_get_texture(buffer, col->data->output->output->renderer);
+  if (tex == NULL) {
+    return;
+  }
+  if (col->count == col->cap) {
+    size_t new_cap = col->cap == 0 ? 4 : col->cap * 2;
+    struct fx_render_texture_options* new_items = realloc(col->items, new_cap * sizeof(*new_items));
+    struct wlr_box* new_boxes = realloc(col->clip_boxes, new_cap * sizeof(*new_boxes));
+    float* new_opacities = realloc(col->opacities, new_cap * sizeof(*new_opacities));
+    if (new_items == NULL || new_boxes == NULL || new_opacities == NULL) {
+      free(new_items != NULL ? new_items : col->items);
+      free(new_boxes != NULL ? new_boxes : col->clip_boxes);
+      free(new_opacities != NULL ? new_opacities : col->opacities);
+      col->items = NULL;
+      col->clip_boxes = NULL;
+      col->opacities = NULL;
+      col->count = 0;
+      col->cap = 0;
+      return;
+    }
+    col->items = new_items;
+    col->clip_boxes = new_boxes;
+    col->opacities = new_opacities;
+    col->cap = new_cap;
+  }
+  struct wlr_box buf_dst = {
+      .x = col->origin_x + sx - col->data->logical.x,
+      .y = col->origin_y + sy - col->data->logical.y,
+  };
+  scene_node_get_size(&buffer->node, &buf_dst.width, &buf_dst.height);
+  transform_node_box(&buf_dst, col->data, &buffer->node);
+  enum wl_output_transform buf_transform = wlr_output_transform_invert(buffer->transform);
+  buf_transform = wlr_output_transform_compose(buf_transform, col->data->transform);
+  const size_t idx = col->count++;
+  col->clip_boxes[idx] = buf_dst;
+  col->opacities[idx] = buffer->opacity;
+  col->items[idx] = (struct fx_render_texture_options){
+      .base =
+          (struct wlr_render_texture_options){
+              .texture = tex,
+              .src_box = buffer->src_box,
+              .dst_box = buf_dst,
+              .transform = buf_transform,
+              .clip = col->render_region,
+              .alpha = &col->opacities[idx],
+              .filter_mode = WLR_SCALE_FILTER_BILINEAR,
+              .blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
+          },
+      .clip_box = &col->clip_boxes[idx],
+      .corners = {0},
+      .discard_transparent = false,
+  };
+}
+void render_border_entry(
+    struct wlr_scene_node* node, const struct render_data* data, struct fx_gles_render_pass* fx_pass,
+    pixman_region32_t* render_region, struct wlr_box dst_box, int x, int y, enum wl_output_transform node_transform
+) {
+  struct wlr_scene_border* scene_border = wlr_scene_border_from_node(node);
+  struct wlr_box border_clipped_region_box = scene_border->clipped_region.area;
+  struct fx_corner_radii border_clipped_corners = scene_border->clipped_region.corners;
+  struct fx_corner_radii border_seam_corners = scene_border->seam_corners;
+  struct fx_corner_radii border_outer_corners = scene_border->outer_corners;
+
+  border_clipped_region_box.x += x;
+  border_clipped_region_box.y += y;
+  transform_node_box(&border_clipped_region_box, data, node);
+  fx_corner_radii_transform(node_transform, &border_clipped_corners);
+  fx_corner_radii_transform(node_transform, &border_seam_corners);
+  fx_corner_radii_transform(node_transform, &border_outer_corners);
+
+  fx_render_pass_add_border(
+      fx_pass,
+      &(struct fx_render_border_options){
+          .box = dst_box,
+          .clip = render_region,
+          .clipped_region =
+              {
+                  .area = border_clipped_region_box,
+                  .corners = fx_corner_radii_scale(border_clipped_corners, data->scale),
+              },
+          .seam_corners = fx_corner_radii_scale(border_seam_corners, data->scale),
+          .outer_corners = fx_corner_radii_scale(border_outer_corners, data->scale),
+          .inner_width = scene_border->inner_width * data->scale,
+          .outer_width = scene_border->outer_width * data->scale,
+          .inner_color =
+              {
+                  .r = scene_border->inner_color[0],
+                  .g = scene_border->inner_color[1],
+                  .b = scene_border->inner_color[2],
+                  .a = scene_border->inner_color[3],
+              },
+          .outer_color = {
+              .r = scene_border->outer_color[0],
+              .g = scene_border->outer_color[1],
+              .b = scene_border->outer_color[2],
+              .a = scene_border->outer_color[3],
+          },
+      }
+  );
+}
+
+void render_shadow_entry(
+    struct wlr_scene_node* node, const struct render_data* data, struct fx_gles_render_pass* fx_pass,
+    pixman_region32_t* render_region, struct wlr_box dst_box, int x, int y, enum wl_output_transform node_transform
+) {
+  struct wlr_scene_shadow* scene_shadow = wlr_scene_shadow_from_node(node);
+
+  struct wlr_box shadow_clipped_region_box = scene_shadow->clipped_region.area;
+  struct fx_corner_radii shadow_clipped_corners = scene_shadow->clipped_region.corners;
+
+  // Node relative -> Root relative
+  shadow_clipped_region_box.x += x;
+  shadow_clipped_region_box.y += y;
+
+  transform_node_box(&shadow_clipped_region_box, data, node);
+  fx_corner_radii_transform(node_transform, &shadow_clipped_corners);
+
+  struct fx_render_box_shadow_options shadow_options = {
+      .box = dst_box,
+      .clipped_region =
+          {
+              .area = shadow_clipped_region_box,
+              .corners = fx_corner_radii_scale(shadow_clipped_corners, data->scale),
+              .inside = scene_shadow->clipped_region.inside,
+          },
+      .blur_sigma = scene_shadow->blur_sigma * data->scale,
+      .corner_radius = scene_shadow->corner_radius * data->scale,
+      .color =
+          {
+              .r = scene_shadow->color[0],
+              .g = scene_shadow->color[1],
+              .b = scene_shadow->color[2],
+              .a = scene_shadow->color[3],
+          },
+      .clip = render_region,
+  };
+  fx_render_pass_add_box_shadow(fx_pass, &shadow_options);
+}
+
+void render_optimized_blur_entry(
+    struct wlr_scene_node* node, const struct render_data* data, struct fx_gles_render_pass* fx_pass,
+    struct wlr_scene* scene, struct wlr_box dst_box
+) {
+  if (!data->has_optimized_blur_consumer || (data->capture_exclusion && data->effect_capture)) {
+    return;
+  }
+  struct wlr_scene_optimized_blur* scene_blur = wlr_scene_optimized_blur_from_node(node);
+  // Re-render the optimized blur buffer when needed. Retry rendering
+  // until there's a visible blur_node. A stale cache waits for a dirty mark.
+  if (fx_pass->has_blur && is_scene_blur_enabled(&scene->blur_data) && scene_blur->dirty) {
+    const float opacity = 1.0f;
+    enum wl_output_transform transform = wlr_output_transform_invert(data->transform);
+    transform = wlr_output_transform_compose(transform, data->transform);
+    struct fx_render_blur_pass_options blur_options = {
+        .tex_options =
+            {.base =
+                 {
+                     .transform = transform,
+                     .alpha = &opacity,
+                     .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
+                     .dst_box = dst_box,
+                 },
+             .clip_box = &dst_box,
+             .discard_transparent = false,
+             .clipped_region = {0}},
+        .blur_data = &scene->blur_data,
+        .blur_strength = 1.0f,
+    };
+    bool result = fx_render_pass_add_optimized_blur(fx_pass, &blur_options);
+    if (result) {
+      scene_blur->dirty = false;
+    }
+  }
+}
+
+void render_blur_entry(
+    struct wlr_scene_node* node, const struct render_data* data, struct fx_gles_render_pass* fx_pass,
+    struct wlr_scene* scene, pixman_region32_t* render_region, struct wlr_box dst_box, int x, int y,
+    enum wl_output_transform node_transform
+) {
+  struct wlr_scene_blur* blur = wlr_scene_blur_from_node(node);
+  if (!scene_blur_node_effective(scene, blur, NULL)) {
+    return;
+  }
+  // Visibility grows by a physical pixel at fractional scales. Clip the blur to the pixels whose centers its
+  // region covers; fractional presentation already applied that clip in scene_entry_render.
+  const pixman_region32_t* blur_clip = wlr_scene_node_get_clip_region(node);
+  if (blur_clip != NULL && !scene_presentation_transform(node).active) {
+    pixman_region32_t exact;
+    pixman_region32_init(&exact);
+    pixman_region32_copy(&exact, blur_clip);
+    pixman_region32_translate(&exact, x, y);
+    logical_to_buffer_pixel_centers(&exact, data);
+    pixman_region32_intersect(render_region, render_region, &exact);
+    pixman_region32_fini(&exact);
+    if (pixman_region32_empty(render_region)) {
+      return;
+    }
+  }
+
+  struct wlr_texture* tex = NULL;
+  struct wlr_scene_buffer* mask = wlr_scene_blur_get_transparency_mask_source(blur);
+
+  enum wl_output_transform mask_transform = WL_OUTPUT_TRANSFORM_NORMAL;
+  struct wlr_fbox mask_src_box = {0};
+  struct blur_mask_collector mask_col = {
+      .data = data,
+      .render_region = render_region,
+  };
+  if (mask != NULL && blur->ignore_alpha > 0.0f) {
+    struct wlr_scene_surface* mask_surface = wlr_scene_surface_try_from_buffer(mask);
+    mask_col.root_surface = mask_surface != NULL ? mask_surface->surface : NULL;
+    // Surface-backed masks collect every buffer in the parent tree belonging to the same root surface (so subsurfaces
+    // contribute to the stencil). Non-surface buffers (e.g. overview card mirrors) collect all sibling buffers in the
+    // parent tree, since a card tree holds only that window's mirrored buffers.
+    struct wlr_scene_node* walk_root = node->parent != NULL ? &node->parent->node : &mask->node;
+    int root_lx = 0, root_ly = 0;
+    if (wlr_scene_node_coords(walk_root, &root_lx, &root_ly)) {
+      // wlr_scene_node_for_each_buffer starts at (0, 0) and adds walk_root->x/y itself, so subtract them to land
+      // on scene-absolute coordinates.
+      mask_col.origin_x = root_lx - walk_root->x;
+      mask_col.origin_y = root_ly - walk_root->y;
+      wlr_scene_node_for_each_buffer(walk_root, collect_blur_mask_buffer, &mask_col);
+      for (size_t i = 0; i < mask_col.count; i++) {
+        mask_col.items[i].clip_box = &mask_col.clip_boxes[i];
+        mask_col.items[i].base.alpha = &mask_col.opacities[i];
+      }
+    }
+    if (mask_col.count == 0) {
+      tex = scene_buffer_get_texture(mask, data->output->output->renderer);
+      mask_transform = wlr_output_transform_invert(mask->transform);
+      mask_transform = wlr_output_transform_compose(mask_transform, data->transform);
+      mask_src_box = mask->src_box;
+    }
+  } else if (mask != NULL) {
+    tex = scene_buffer_get_texture(mask, data->output->output->renderer);
+    mask_transform = wlr_output_transform_invert(mask->transform);
+    mask_transform = wlr_output_transform_compose(mask_transform, data->transform);
+    mask_src_box = mask->src_box;
+  }
+
+  struct fx_corner_radii blur_corners = blur->corners;
+  fx_corner_radii_transform(node_transform, &blur_corners);
+  struct wlr_box blur_clip_box = blur->clipped_region.area;
+  struct fx_corner_radii blur_clip_corners = blur->clipped_region.corners;
+  blur_clip_box.x += x;
+  blur_clip_box.y += y;
+  transform_node_box(&blur_clip_box, data, node);
+  fx_corner_radii_transform(node_transform, &blur_clip_corners);
+
+  struct fx_render_blur_pass_options blur_options = {
+      .tex_options =
+          {
+              .base =
+                  (struct wlr_render_texture_options){
+                      .texture = tex,
+                      .src_box = mask_src_box,
+                      .dst_box = dst_box,
+                      .transform = mask_transform,
+                      .clip = render_region,
+                      .alpha = &blur->alpha,
+                      .filter_mode = WLR_SCALE_FILTER_BILINEAR,
+                      .blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
+                  },
+              .clip_box = &dst_box,
+              .corners = fx_corner_radii_scale(blur_corners, data->scale),
+              .discard_transparent = false,
+          },
+      .mask_textures = mask_col.items,
+      .mask_texture_count = mask_col.count,
+      .use_optimized_blur = blur->should_only_blur_bottom_layer && !(data->capture_exclusion && data->effect_capture),
+      .blur_data = &scene->blur_data,
+      .ignore_alpha = mask != NULL ? blur->ignore_alpha : 0.0f,
+      .blur_strength = blur->strength,
+      .clipped_region = {
+          .area = blur_clip_box,
+          .corners = fx_corner_radii_scale(blur_clip_corners, data->scale),
+          .inside = blur->clipped_region.inside,
+      },
+  };
+  fx_render_pass_add_blur(fx_pass, &blur_options);
+  free(mask_col.items);
+  free(mask_col.clip_boxes);
+  free(mask_col.opacities);
+}

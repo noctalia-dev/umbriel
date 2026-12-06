@@ -43,6 +43,9 @@ uniform float source_lut_dim;
 #define TRANSFER_FUNCTION_BT1886 16
 #define TRANSFER_FUNCTION_POWER 32
 #define TRANSFER_FUNCTION_LUT 64
+#define TRANSFER_FUNCTION_ICC_LUT 128
+
+vec3 sample_icc_lut(sampler2D table, float dim, vec3 rgb);
 
 #if EFFECTS
 uniform vec2 size;
@@ -163,7 +166,10 @@ vec4 convert_color(vec4 color) {
     rgb = max(rgb, vec3(0.0));
   }
 
-  if (source_tf == TRANSFER_FUNCTION_LUT) {
+  if (source_tf == TRANSFER_FUNCTION_ICC_LUT) {
+    // The inverse atlas packs extended linear sRGB in [-1, 2].
+    rgb = sample_icc_lut(source_lut, source_lut_dim, rgb) * 3.0 - 1.0;
+  } else if (source_tf == TRANSFER_FUNCTION_LUT) {
     rgb = vec3(sample_source_lut(rgb.r, 0.0), sample_source_lut(rgb.g, 1.0), sample_source_lut(rgb.b, 2.0));
   } else if (source_tf == TRANSFER_FUNCTION_SRGB) {
     rgb = srgb_color_to_linear(rgb);

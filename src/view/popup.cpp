@@ -143,10 +143,16 @@ namespace umbriel {
   }
 
   void Popup::handleReposition() {
+    constexpr size_t kMaxPendingRepositions = 64;
     unconstrain();
     // Clients can wait for a particular token before drawing. Preserve each request's placement and token until
-    // wlroots sends its configure, then schedule the next request through the same configure path.
-    m_repositions.push_back(m_popup->scheduled);
+    // wlroots sends its configure, then schedule the next request through the same configure path. Coalesce at the
+    // tail if a client floods repositions faster than configures drain.
+    if (m_repositions.size() >= kMaxPendingRepositions) {
+      m_repositions.back() = m_popup->scheduled;
+    } else {
+      m_repositions.push_back(m_popup->scheduled);
+    }
     m_popup->scheduled = m_repositions.front();
   }
 

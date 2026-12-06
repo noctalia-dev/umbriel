@@ -58,13 +58,19 @@ When the desktop shell offers no way to restore it, `window-restore-minimized` r
 
 `workspace-toggle-show-desktop` minimizes every floating window of the active workspace. Once none is left to hide, the next toggle restores every minimized window of that workspace, including ones minimized another way, and returns focus to the window that had it.
 
+Minimizing and restoring animate under [`animation.windows_minimize`](animation.md#event-tables): the window shrinks toward the bottom center of its output while it fades out, and grows back from there.
+
 ## Maximize and fullscreen
 
 `window-toggle-fullscreen` fills the complete output, ignoring struts and panel exclusive zones. A floating window keeps its normal size and position when moved through a tiled workspace while fullscreen and back to a stacking workspace. Leaving fullscreen then restores that original floating box. Entering fullscreen during a resize still restores the requested size afterward.
 
+In Dwindle and Master, the tiles under a fullscreen tile no longer count as visible over IPC. Focusing one of them with a focus binding (including directional focus), `window-focus`, or a taskbar takes the fullscreen tile out of fullscreen; a new window or an application activation leaves it fullscreen.
+
 Visible floating windows above fullscreen require composition on that output. Once fullscreen covers them again, direct scanout can resume if the fullscreen buffer meets the other scanout requirements.
 
 `window-toggle-maximize` fills the layout area. Tiled columns keep struts and gaps; floating windows fill the output's usable area inside the same margin, and follow it when the gap, borders, struts, or usable area change.
+
+In Dwindle and Master, the maximized tile grows over the other tiles, which keep their places and come back unchanged when you toggle it again. The covered tiles stay drawn underneath, but they no longer count as visible over IPC and the overview gives them no keyboard label. A tile never maximizes over the focused tile, so a covered window's own maximize request is refused. Focusing another tile, a tiled window joining the workspace, moving, swapping, or resizing the tile, moving it to another workspace, or switching layout ends the maximize.
 
 A maximized window stays maximized when you float it and then unfloat it. Pressing the maximize binding after that round trip restores the column's extent from before the initial maximize. Repeated float/unfloat cycles preserve that restore extent until you unmaximize manually.
 
@@ -72,6 +78,6 @@ Unmaximizing while floating restores the remembered normal floating size and pos
 
 `window-toggle-maximize-to-edges` removes layout struts, gaps, and borders while leaving panel exclusive zones visible. An enabled title bar stays at the top of that usable area and reserves its height above the content, keeping the restore button reachable. This applies to tiled and floating windows.
 
-In Master and Dwindle, an existing tiled window leaves maximize-to-edges when another window joins the tiled layout, restoring their normal tile sizes. Floating windows keep their maximized state.
+In Master and Dwindle, maximize-to-edges covers the other tiles the same way, and the same actions end it, except that it carries over a layout switch. Floating windows keep their maximized state.
 
 With `client_maximize = "edges"`, a tiled or stacking window's own maximize button (or titlebar double-click) behaves like `window-toggle-maximize-to-edges` instead of `window-toggle-maximize`. In stacking, `"column"` keeps the normal floating maximize inside the layout margins. Floating windows above tiling layouts keep their normal floating maximize behavior. The `window-toggle-maximize` action keeps its normal layout behavior, so bind `window-toggle-maximize-to-edges` to get the edges from a keybind. Windows without their own maximize control, such as most terminals, never send that request. Unmaximizing runs that toggle in reverse: the edges are left first, and a window whose column is also at full width leaves the column on the next unmaximize. A maximize restored at open under `honor_restored_maximize` follows the same policy in tiled and stacking layouts. On a `default_maximize` tile the edges sit above the rule's full-width column, so unmaximizing it takes two steps; without a client request the rule opens the column only.
