@@ -10,8 +10,17 @@ readonly ERROR='#FF6B6B'
 readonly BORDER_ROWS=1280x6+0+22
 readonly MIN_BORDER_PIXELS=200
 
+# A probe predicate matching exactly the 8-bit colour #RRGGBB.
+color_predicate() {
+  local hex=${1#\#}
+  awk -v r=$((16#${hex:0:2})) -v g=$((16#${hex:2:2})) -v b=$((16#${hex:4:2})) 'BEGIN {
+    printf "r > %.6f && r < %.6f && g > %.6f && g < %.6f && b > %.6f && b < %.6f\n",
+      (r - 0.5) / 255, (r + 0.5) / 255, (g - 0.5) / 255, (g + 0.5) / 255, (b - 0.5) / 255, (b + 0.5) / 255
+  }'
+}
+
 border_pixels() {
-  magick "$SHOT" -crop "$BORDER_ROWS" +repage txt: | grep -c "$1" || true
+  "$UMBRIEL_PIXEL_PROBE" "$SHOT" count "$(color_predicate "$1")" "$BORDER_ROWS"
 }
 
 capture() {
@@ -28,6 +37,9 @@ if (( clean_warning > 0 || clean_error > 0 )); then
 fi
 
 printf '\n[appearance]\nnot_a_real_key = true\n' >> "$UMBRIEL_CONFIG"
+# The panel closes after ten seconds and a session started from a display manager has no terminal, so the same
+# diagnostic has to reach the log to be readable at all.
+LOG_MARK=$(($(wc -l < "$UMBRIEL_LOG") + 1))
 "$UMBRIEL" msg config-reload > /dev/null
 capture
 warned_warning=$(border_pixels "$WARNING")
@@ -38,6 +50,11 @@ if (( warned_warning < MIN_BORDER_PIXELS )); then
 fi
 if (( warned_error > 0 )); then
   echo "a warning drew the error border: error=$warned_error"
+  exit 1
+fi
+if ! tail -n +"$LOG_MARK" "$UMBRIEL_LOG" | grep -q "unknown key appearance.not_a_real_key"; then
+  echo "an unknown key reached the banner but not the log:"
+  tail -n +"$LOG_MARK" "$UMBRIEL_LOG" | tail -n 5 | sed "s/^/    /"
   exit 1
 fi
 
@@ -53,6 +70,13 @@ if (( failed_error < MIN_BORDER_PIXELS )); then
 fi
 if ! grep -q "config reload failed; keeping previous configuration" "$UMBRIEL_LOG"; then
   echo "the error banner appeared for a configuration that was still applied"
+  exit 1
+fi
+# A rejected reload keeps the previous configuration, so its diagnostics describe a file that was never applied. They
+# are still logged: without them the refusal leaves no record once the panel goes.
+if ! tail -n +"$LOG_MARK" "$UMBRIEL_LOG" | grep -q "workspace\[0\] must set exactly one of name or index"; then
+  echo "a rejected reload logged nothing about why the file was refused:"
+  tail -n +"$LOG_MARK" "$UMBRIEL_LOG" | tail -n 5 | sed "s/^/    /"
   exit 1
 fi
 

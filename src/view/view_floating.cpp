@@ -2,6 +2,7 @@
 #include "input/cursor.h"
 #include "input/seat.h"
 #include "layer/layer_surface.h"
+#include "layout/layout.h"
 #include "layout/scrolling.h"
 #include "output/output.h"
 #include "overview/overview.h"
@@ -24,6 +25,28 @@ extern "C" {
 #include "xwayland/xwayland.h"
 
 namespace umbriel {
+  std::array<int, 2> View::floatingRuleSize(const ResolvedWindowRule& rule, const wlr_box& usable) const {
+    const SizeHints hints = sizeHints();
+    const int border = rule.borderWidth.value_or(config().appearance.borderWidth)
+        + rule.outerBorderWidth.value_or(config().appearance.outerBorderWidth);
+    const int bar = wantsTitleBar(rule.titleBar.value_or(config().appearance.titleBar.mode))
+        ? rule.titleBarHeight.value_or(config().appearance.titleBar.height)
+        : 0;
+    int width = 0;
+    int height = 0;
+    if (rule.defaultFloatingWidthPx) {
+      width = clampWidth(*rule.defaultFloatingWidthPx, hints);
+    } else if (rule.defaultFloatingWidth && usable.width > 0) {
+      width = clampWidth(floatingFractionSize(*rule.defaultFloatingWidth, usable.width, 2 * border), hints);
+    }
+    if (rule.defaultFloatingHeightPx) {
+      height = clampHeight(*rule.defaultFloatingHeightPx, hints);
+    } else if (rule.defaultFloatingHeight && usable.height > 0) {
+      height = clampHeight(floatingFractionSize(*rule.defaultFloatingHeight, usable.height, 2 * border + bar), hints);
+    }
+    return {width, height};
+  }
+
   wlr_box View::floatingUsableArea() const {
     if (m_workspace != nullptr && m_workspace->group() != nullptr && m_workspace->group()->output() != nullptr) {
       return m_workspace->group()->output()->usableArea();
@@ -53,11 +76,16 @@ namespace umbriel {
   }
 
   wlr_box View::floatingMaximizedBox(const wlr_box& usable, const ResolvedLayoutConfig* layout) const {
+    return floatingMaximizedBox(usable, m_maximizedToEdges, titleBarHeight(), layout);
+  }
+
+  wlr_box View::floatingMaximizedBox(
+      const wlr_box& usable, bool maximizedToEdges, int barHeight, const ResolvedLayoutConfig* layout
+  ) const {
     if (usable.width <= 0 || usable.height <= 0) {
       return usable;
     }
-    const wlr_box area =
-        contentBoxInTile(m_maximizedToEdges ? usable : floatingMarginArea(usable, layout), titleBarHeight());
+    const wlr_box area = contentBoxInTile(maximizedToEdges ? usable : floatingMarginArea(usable, layout), barHeight);
     // A client whose maximum size is below the area (a fixed-size splash) keeps that size, centered in the area
     // rather than pinned to its corner.
     const SizeHints hints = sizeHints();
@@ -91,6 +119,9 @@ namespace umbriel {
   }
 
   FloatingPoint View::settleFloatingDrop(int x, int y) {
+    if (m_floating.anchor()) {
+      clearFloatingSizeRequest();
+    }
     const wlr_box usable = floatingUsableArea();
     const FloatingPoint settled = grabbableOrigin({x, y}, usable);
     if (settled.x != x || settled.y != y) {
@@ -188,6 +219,7 @@ namespace umbriel {
     }
     FloatingPoint origin = centeredOrigin(usable, geo.width, geo.height + titleBarHeight());
     origin.y += titleBarHeight();
+    clearFloatingSizeRequest();
     clearRegionState();
     animateTo(origin.x, origin.y);
     m_floating.rememberPositionFraction(origin, usable);
@@ -205,6 +237,7 @@ namespace umbriel {
     if (!floatingPosition) {
       return false;
     }
+    clearFloatingSizeRequest();
     clearRegionState();
     animateTo(floatingPosition->x, floatingPosition->y);
     m_floating.rememberPositionFraction(*floatingPosition, usable);
@@ -222,6 +255,7 @@ namespace umbriel {
     }
     FloatingPoint origin = {.x = layoutTargetX() + deltaX, .y = layoutTargetY() + deltaY};
     origin = clampFloatingOrigin(origin, geo, usable);
+    clearFloatingSizeRequest();
     clearRegionState();
     animateTo(origin.x, origin.y);
     m_floating.rememberPositionFraction(origin, usable);
@@ -248,7 +282,8 @@ namespace umbriel {
       origin.x = area.x + area.width - geo.width;
       break;
     case WLR_EDGE_TOP:
-      origin.y = area.y;
+      // The origin is the client's top; a title bar sits above it inside the margin.
+      origin.y = area.y + titleBarHeight();
       break;
     case WLR_EDGE_BOTTOM:
       origin.y = area.y + area.height - geo.height;
@@ -259,6 +294,7 @@ namespace umbriel {
     if (origin.x == current.x && origin.y == current.y) {
       return false;
     }
+    clearFloatingSizeRequest();
     clearRegionState();
     animateTo(origin.x, origin.y);
     m_floating.rememberPositionFraction(origin, usable);
@@ -366,6 +402,10 @@ namespace umbriel {
     }
     if (position) {
       m_floating.rememberPositionFraction(*origin, usable);
+    } else if (passiveXwaylandUtility()) {
+      const XwaylandRegion region = m_server->xwayland()->outputs().regionAtX(m_xsurface->x, m_xsurface->y);
+      setPosition(region.toLayoutX(m_xsurface->x), region.toLayoutY(m_xsurface->y));
+      return;
     } else if (const View* parent = transientParent()) {
       // Where the parent is headed, not where its node is mid-animation right after it mapped. A fullscreen parent
       // shows over any panel, so the whole output counts as visible for it.
@@ -412,10 +452,69 @@ namespace umbriel {
   }
 
   void View::requestFloatingSize(int width, int height) {
-    if (m_xsurface != nullptr) {
-      m_xFloatingRequestBase = currentSize();
+    if (m_floating.pendingSize() == std::optional{std::array{width, height}}) {
+      return;
     }
-    m_floating.recordSizeRequest(width, height, configureSize(width, height));
+    m_pointerResizeSettling = false;
+    m_floating.setPendingSize(width, height);
+
+    // Replace queued pointer targets without flooding a client retaining its buffer.
+    if (m_floatingSizeConfigure && m_floatingSizeConfigure->throttled) {
+      return;
+    }
+    sendFloatingSize(width, height);
+  }
+
+  void View::sendFloatingSize(int width, int height) {
+    const wlr_box content = committedContentBox();
+    const wlr_surface* surface = rootSurface();
+    const Cursor* cursor = m_server->cursor();
+    const bool pointerResize = !m_tiled && cursor != nullptr && cursor->isResizingView(this);
+    m_xwaylandResizeConfigurePending = pointerResize && m_xsurface != nullptr;
+    const uint32_t serial = configureSize(width, height);
+    m_floating.recordSizeRequest(width, height, serial);
+    m_floatingSizeConfigure = FloatingSizeConfigure{
+        .size = {width, height},
+        .base = {content.width, content.height},
+        .serial = serial,
+        .surfaceSeq = surface != nullptr ? surface->current.seq : 0,
+        .supplied = false,
+        .throttled = pointerResize && (width != content.width || height != content.height),
+    };
+  }
+
+  void View::commitFloatingSize() {
+    if (!m_floatingSizeConfigure || !configureSettled(m_floatingSizeConfigure->serial)) {
+      return;
+    }
+    FloatingSizeConfigure& sent = *m_floatingSizeConfigure;
+    const wlr_surface* surface = rootSurface();
+    if (m_toplevel != nullptr
+        && surface != nullptr
+        && surface->current.seq != sent.surfaceSeq
+        && (surface->current.committed & WLR_SURFACE_STATE_BUFFER) != 0
+        && surface->buffer != nullptr) {
+      // A same-sized buffer answers a constrained resize only after an acknowledged configure serial. Xwayland can
+      // still commit buffers at the old size while its new X pixmap is being created.
+      sent.supplied = true;
+    }
+    const wlr_box content = committedContentBox();
+    if (!sent.throttled || !floatingSizeResponseUsable({content.width, content.height}, sent.base, sent.supplied)) {
+      return;
+    }
+    sent.throttled = false;
+    if (const auto pending = m_floating.pendingSize(); pending && *pending != sent.size) {
+      sendFloatingSize((*pending)[0], (*pending)[1]);
+    } else if (m_xsurface != nullptr) {
+      syncXwaylandConfigure();
+    }
+  }
+
+  void View::clearFloatingSizeRequest() {
+    m_floating.clearSizeRequest();
+    m_floatingSizeConfigure.reset();
+    m_xwaylandResizeConfigurePending = false;
+    m_pointerResizeSettling = false;
   }
 
   std::array<int, 2> View::floatingSize() const {
@@ -449,7 +548,7 @@ namespace umbriel {
   }
 
   bool View::resizeFloatingFractions(
-      const std::optional<double>& widthFraction, const std::optional<double>& heightFraction
+      const std::optional<double>& widthFraction, const std::optional<double>& heightFraction, bool animate
   ) {
     if (!m_mapped || m_tiled || currentFullscreen() || scheduledFullscreen()) {
       return false;
@@ -470,7 +569,12 @@ namespace umbriel {
     clearRegionState();
     dropMaximizedForResize();
     requestFloatingSize(width, height);
-    beginResizeAnimation(width, height);
+    if (animate) {
+      beginResizeAnimation(width, height);
+    } else {
+      cancelSizeAnimation();
+      m_pointerResizeSettling = m_floatingSizeConfigure.has_value();
+    }
     clampFloatingPositionForSize(width, height);
     return true;
   }
@@ -504,17 +608,26 @@ namespace umbriel {
   }
 
   void View::beginFloatingResize(uint32_t edges) {
+    releaseOpeningPresentation(false, true);
     clearRegionState();
-    const wlr_box& geo = geometryBox();
-    m_floating.beginResize(
-        {.x = layoutX() + geo.x, .y = layoutY() + geo.y, .width = geo.width, .height = geo.height}, edges
-    );
-    syncFloatingResizePosition();
+    cancelPositionAnimation();
+    // The grab shows the client's frame as drawn, so a size animation in flight ends at the committed size.
+    const wlr_box content = committedContentBox();
+    m_presentation.setRegion(content.width, content.height);
+    const wlr_box box{layoutX(), layoutY(), content.width, content.height};
+    m_floating.beginResize(box, edges);
+    resizeFloating(box.width, box.height);
+    syncOwnedPresentation();
   }
 
   void View::resizeFloating(int width, int height) {
-    syncFloatingResizePosition();
+    // Only the request follows the pointer: the frame, position included, follows the client's commits.
+    m_deferXwaylandConfigure = true;
     requestFloatingSize(width, height);
+    m_deferXwaylandConfigure = false;
+    if (m_xsurface != nullptr) {
+      syncXwaylandConfigure();
+    }
   }
 
   void View::resizeFloatingEdge(uint32_t edges, double delta) {
@@ -533,23 +646,25 @@ namespace umbriel {
     if (!current) {
       return;
     }
-    // The same 0.1 fraction floor the fraction path enforces, so a hint-less
-    // client cannot collapse to a single pixel.
-    const double target = std::clamp(*current + delta, 0.1, 1.0);
+    // The same step rule as the fraction path: a 0.1 floor so a hint-less client cannot collapse to a single pixel,
+    // and a float already past a limit never moves against the step.
+    const auto target = stepFraction(*current, delta, 1.0);
+    if (!target) {
+      return;
+    }
     const SizeHints hints = sizeHints();
     const auto [basisWidth, basisHeight] = floatingSize();
     // A pending size and the position animation target form one logical box.
     // Anchor that box rather than the in-flight scene node, so repeated actions
     // keep the same far edge while the previous resize is still animating.
-    const wlr_box& geo = geometryBox();
     const wlr_box anchor{
-        .x = layoutTargetX() + geo.x,
-        .y = layoutTargetY() + geo.y,
+        .x = layoutTargetX(),
+        .y = layoutTargetY(),
         .width = basisWidth,
         .height = basisHeight,
     };
-    const int width = widthAxis ? clampWidth(floatingFractionSize(target, usable.width), hints) : basisWidth;
-    const int height = widthAxis ? basisHeight : clampHeight(floatingFractionSize(target, usable.height), hints);
+    const int width = widthAxis ? clampWidth(floatingFractionSize(*target, usable.width), hints) : basisWidth;
+    const int height = widthAxis ? basisHeight : clampHeight(floatingFractionSize(*target, usable.height), hints);
     if (width <= 0 || height <= 0) {
       return;
     }
@@ -567,37 +682,59 @@ namespace umbriel {
     dropMaximizedForResize();
     requestFloatingSize(width, height);
     beginResizeAnimation(width, height);
-    animateTo(anchoredOrigin.x - geo.x, anchoredOrigin.y - geo.y);
+    animateTo(anchoredOrigin.x, anchoredOrigin.y);
     clampFloatingPositionForSize(width, height);
     finishFloatingResize();
   }
 
-  void View::finishFloatingResize() { m_floating.endResize(); }
+  void View::finishFloatingResize() {
+    const bool pointerResize = sizeGrabTracksPointer();
+    m_floating.endResize();
+    const auto pending = m_floating.pendingSize();
+    const bool queued = m_floatingSizeConfigure
+        && m_floatingSizeConfigure->throttled
+        && pending
+        && *pending != m_floatingSizeConfigure->size;
+    if (m_floatingSizeConfigure) {
+      m_floatingSizeConfigure->throttled = false;
+    }
+    if (m_mapped && queued) {
+      // A client may redraw only after release. Flush the final target once.
+      sendFloatingSize((*pending)[0], (*pending)[1]);
+      m_floatingSizeConfigure->throttled = false;
+    }
+    if (m_mapped && m_xsurface != nullptr) {
+      syncXwaylandConfigure();
+    }
+    m_xwaylandResizeConfigurePending = false;
+    m_pointerResizeSettling = pointerResize && m_floatingSizeConfigure.has_value();
+  }
 
   void View::syncFloatingResizePosition() {
     // An attached dialog resizes around its centre, which its parent's layoutAttachments() keeps.
     if (!m_floating.anchor() || attached()) {
       return;
     }
-    const wlr_box& geo = geometryBox();
-    const FloatingPoint content = anchoredContentOrigin(*m_floating.anchor(), m_floating.edges(), geo);
-    const int x = content.x - geo.x;
-    const int y = content.y - geo.y;
-    // A keybind resize animates the origin with the size, so a commit implying a different origin retargets that
-    // animation (a matching target is left alone). A pointer drag places the origin directly to follow the cursor.
-    if ((m_posX.animating() || m_posY.animating()) && !sizeGrabActive()) {
-      if (layoutTargetX() != x || layoutTargetY() != y) {
-        animateTo(x, y);
-      }
+    const bool committed = presentsCommittedSize();
+    if (!committed && (sizeGrabActive() || sizeAnimating() || m_posX.animating() || m_posY.animating())) {
+      // Client commits cannot reposition a move grab or retarget an animated trajectory.
       return;
     }
-    setPosition(x, y);
+    // A pointer resize holds the opposite edges against the size the client drew.
+    const wlr_box drawn = committedContentBox();
+    const auto [width, height] = committed ? std::array{drawn.width, drawn.height} : floatingSize();
+    const FloatingPoint content =
+        anchoredContentOrigin(*m_floating.anchor(), m_floating.edges(), {0, 0, width, height});
+    setPosition(content.x, content.y);
   }
 
   void View::adoptFloatingClientSize() {
-    if (m_tiled || !m_mapped || scheduledFullscreen() || scheduledMaximized() || m_region) {
+    if (m_tiled || !m_mapped || scheduledFullscreen() || scheduledMaximized() || m_region || sizeGrabTracksPointer()) {
       return;
     }
+    const auto requested = m_floating.pendingSize();
+    const auto anchor = m_floating.anchor();
+    const uint32_t edges = m_floating.edges();
     if (!retireFloatingSizeRequest()) {
       return;
     }
@@ -605,12 +742,21 @@ namespace umbriel {
     if (geo.width <= 0 || geo.height <= 0) {
       return;
     }
+    // An opener's inset already scales from the size its client draws.
+    if (!openingAnimationActive() && requested && (geo.width != (*requested)[0] || geo.height != (*requested)[1])) {
+      beginResizeAnimation(geo.width, geo.height);
+      if (anchor && !attached()) {
+        const FloatingPoint origin = anchoredContentOrigin(*anchor, edges, geo);
+        animateTo(origin.x, origin.y);
+      }
+    }
     if (scheduledSize().width != geo.width || scheduledSize().height != geo.height) {
       // Once the latest compositor size request is committed, a floating
       // client owns its size. Direct assignment avoids an echo configure.
       adoptScheduledSize(geo.width, geo.height);
       const wlr_box usable = floatingUsableArea();
-      if (m_workspace != nullptr
+      if (!requested
+          && m_workspace != nullptr
           && m_workspace->layoutMode() == LayoutMode::Stacking
           && !m_floating.restoredOrigin(usable)
           && transientParent() == nullptr) {

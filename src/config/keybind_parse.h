@@ -8,6 +8,9 @@
 #include "layout/layout.h"
 #include "view/window_region.h"
 
+#include <algorithm>
+#include <array>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -147,6 +150,7 @@ namespace umbriel {
     WorkspaceSwapActiveOutputDown,
     WorkspaceSwapActiveOutputNext,
     WorkspaceSwapActiveOutputPrevious,
+    WorkspaceSwap,
     WindowModifyPrimaryExtent,
     WindowCenter,
     WindowMoveTo,
@@ -211,10 +215,14 @@ namespace umbriel {
     ColumnHideTabBar,
     ScratchpadWindowShowNext,
     ScratchpadWindowShowPrevious,
+    ScratchpadWindowCycle,
+    ScratchpadWindowCyclePrevious,
     LayoutToggleSplit,
     OutputSdrWhite,
     WindowSetRegion,
     WindowClearRegion,
+    WorkspaceArrange,
+    SpawnFloating,
     Count,
   };
 
@@ -228,8 +236,27 @@ namespace umbriel {
     bool operator==(const SubmapArg&) const = default;
   };
 
-  [[nodiscard]] inline bool validSubmapName(std::string_view name) {
+  inline bool validSubmapName(std::string_view name) {
     return !name.empty() && name != "disable" && !name.contains(']');
+  }
+
+  // A positional workspace word is a 1-based index when it is all digits, so a name made only of digits has to go
+  // through `--name`.
+  inline bool allDigits(std::string_view word) {
+    return std::ranges::all_of(word, [](char value) { return value >= '0' && value <= '9'; });
+  }
+
+  // The workspace index a positional word denotes, or nullopt when the word is not a usable one.
+  inline std::optional<size_t> workspaceSelectorIndex(std::string_view word) {
+    if (!allDigits(word)) {
+      return std::nullopt;
+    }
+    size_t index = 0;
+    const auto [end, error] = std::from_chars(word.data(), word.data() + word.size(), index);
+    if (error != std::errc{} || end != word.data() + word.size() || index < 1 || index > kMaxWorkspaces) {
+      return std::nullopt;
+    }
+    return index;
   }
 
   struct FractionArg {
@@ -273,6 +300,12 @@ namespace umbriel {
         toggleSequence; // distinct modes in toggle order; empty = scrolling, dwindle, master, stacking
     bool operator==(const LayoutModeArg&) const = default;
   };
+  // A one-shot arrangement template. Unlike LayoutModeArg, this cannot toggle
+  // or select stacking: it only describes geometry for a temporary layout.
+  struct ArrangeLayoutArg {
+    LayoutMode mode = LayoutMode::Master;
+    bool operator==(const ArrangeLayoutArg&) const = default;
+  };
   struct WindowRegionArg {
     WindowRegion region = WindowRegion::Left;
     bool operator==(const WindowRegionArg&) const = default;
@@ -288,6 +321,10 @@ namespace umbriel {
   struct QuitArg {
     bool skipConfirmation = false;
     bool operator==(const QuitArg&) const = default;
+  };
+  struct OverviewModeArg {
+    bool spread = false; // the window spread instead of the workspace overview
+    bool operator==(const OverviewModeArg&) const = default;
   };
   struct SdrWhiteArg {
     // SDR reference white in cd/m², in the same range the config's `sdr_white` accepts.
@@ -324,8 +361,9 @@ namespace umbriel {
 
   using KeybindPayload = std::variant<
       std::monostate, SpawnArg, SubmapArg, FractionArg, WorkspaceArg, OutputArg, ScratchpadArg, WindowIdArg,
-      LayoutModeArg, ColumnDisplayArg, TabIndexArg, QuitArg, EffectWindowArg, EffectScreenArg, EffectCursorArg,
-      SdrWhiteArg, WindowMoveToArg, WindowMoveByArg, WindowRegionArg, WorkspaceMoveToOutputArg>;
+      LayoutModeArg, ArrangeLayoutArg, ColumnDisplayArg, TabIndexArg, QuitArg, OverviewModeArg, EffectWindowArg,
+      EffectScreenArg, EffectCursorArg, SdrWhiteArg, WindowMoveToArg, WindowMoveByArg, WindowRegionArg,
+      WorkspaceMoveToOutputArg>;
 
   struct Keybind {
     // What triggers the bind.
@@ -333,6 +371,7 @@ namespace umbriel {
     uint32_t modifiers = 0;
     bool useMod = false;
     bool modifierOnly = false;
+    bool onRelease = false;
     uint32_t keysym = 0;
     WheelDirection wheel = WheelDirection::None;
     uint32_t mouseButton = 0; // evdev BTN_* code, 0 = not a mouse bind
@@ -351,22 +390,21 @@ namespace umbriel {
   };
 
   // Null unless the bind carries that payload alternative.
-  template <typename Arg> [[nodiscard]] const Arg* payloadIf(const Keybind& bind) {
-    return std::get_if<Arg>(&bind.payload);
-  }
+  template <typename Arg> const Arg* payloadIf(const Keybind& bind) { return std::get_if<Arg>(&bind.payload); }
 
-  // "reset" pops the current submap instead of pushing a new one. Recognised in
-  // both the action and matcher so a default-context bind can be an emergency exit.
-  [[nodiscard]] inline bool isSubmapReset(const SubmapArg& arg) { return arg.name == "reset"; }
+  // Pops the current submap instead of pushing a new one. Recognised in both the action and matcher so a
+  // default-context bind can be an emergency exit.
+  inline constexpr std::string_view kSubmapResetWord = "reset";
+  inline bool isSubmapReset(const SubmapArg& arg) { return arg.name == kSubmapResetWord; }
 
-  [[nodiscard]] inline bool isSubmapResetBind(const Keybind& bind) {
+  inline bool isSubmapResetBind(const Keybind& bind) {
     const auto* arg = payloadIf<SubmapArg>(bind);
     return bind.action == KeybindAction::Submap && arg != nullptr && isSubmapReset(*arg);
   }
 
   // The cheatsheet's own binds must not dismiss it: the press or chord that
   // opened the overlay would otherwise close it again in the same event.
-  [[nodiscard]] inline bool isCheatsheetAction(KeybindAction action) {
+  inline bool isCheatsheetAction(KeybindAction action) {
     return action == KeybindAction::CheatsheetToggle
         || action == KeybindAction::CheatsheetOpen
         || action == KeybindAction::CheatsheetClose;
@@ -386,10 +424,12 @@ namespace umbriel {
     OptionalWindowId,
     FractionDelta,
     LayoutMode,
+    ArrangeLayout,
     WindowRegion,
     ColumnDisplay,
     TabIndex,
     SkipConfirmation,
+    OverviewMode,
     WindowEffectSet,
     WindowEffectCycle,
     ScreenEffectSet,
@@ -413,14 +453,14 @@ namespace umbriel {
 
   // Evdev BTN_* code for a canonical mouse button name such as "MouseBack", or 0 when the name is not one. Matching is
   // case-insensitive.
-  [[nodiscard]] uint32_t mouseButtonFromName(std::string_view name);
+  uint32_t mouseButtonFromName(std::string_view name);
 
   // Canonical name for an evdev BTN_* code, or nullptr for a button Umbriel does not name.
-  [[nodiscard]] const char* mouseButtonName(uint32_t button);
+  const char* mouseButtonName(uint32_t button);
 
   // The BTN_* code binds store for a pressed button. Mice report their thumb buttons as either BTN_SIDE/BTN_EXTRA or
   // BTN_BACK/BTN_FORWARD; both pairs map to BTN_SIDE/BTN_EXTRA.
-  [[nodiscard]] uint32_t canonicalMouseButton(uint32_t button);
+  uint32_t canonicalMouseButton(uint32_t button);
 
   // Parse a chord such as "Mod+Shift+h", "Ctrl+Alt+Delete", "Mod+WheelUp", "Mod+MouseBack", or "submap[resize],Escape".
   // Only the trigger fields are written; the action is set separately by parseAction. Returns false and leaves `output`
@@ -440,17 +480,35 @@ namespace umbriel {
   // Splits a config action string into words: whitespace separates words outside quotes, '…' is literal, "…" honours
   // \" and \\, and a backslash outside quotes escapes the next character. Adjacent pieces join into one word. Returns
   // nullopt on an unterminated quote or a trailing lone backslash.
-  [[nodiscard]] std::optional<std::vector<std::string>> splitActionString(std::string_view text);
+  std::optional<std::vector<std::string>> splitActionString(std::string_view text);
 
   // Argument values every action encoding shares, so the word grammar and the IPC action request accept the same set.
-  [[nodiscard]] std::optional<LayoutMode> layoutModeNamed(std::string_view name);
-  [[nodiscard]] std::string_view layoutModeName(LayoutMode mode);
+  std::optional<LayoutMode> layoutModeNamed(std::string_view name);
+  std::string_view layoutModeName(LayoutMode mode);
+  // `session-quit`'s only word.
+  inline constexpr std::string_view kSkipConfirmationWord = "skip-confirmation";
+  // `overview-open` and `overview-toggle`: the window spread, matching the overview event's `mode`.
+  inline constexpr std::string_view kOverviewSpreadWord = "spread";
+  // `workspace-set-layout`'s cycle keyword.
+  inline constexpr std::string_view kLayoutModeToggleWord = "toggle";
+  // `workspace-move-to-output`'s destination word for the output under the pointer.
+  inline constexpr std::string_view kCurrentOutputWord = "current";
+  // The one table mapping an argument kind to the flags it accepts, so the parser and completion agree.
+  inline constexpr std::string_view kActionFlagOutputWord = "--output";
+  inline constexpr std::string_view kActionFlagWindowWord = "--window";
+  inline constexpr std::string_view kActionFlagNameWord = "--name";
+  inline constexpr unsigned kActionFlagOutput = 1U << 0;
+  inline constexpr unsigned kActionFlagWindow = 1U << 1;
+  inline constexpr unsigned kActionFlagName = 1U << 2;
+  unsigned actionAllowedFlags(ActionArgKind kind);
+  // The mask a flag word selects, or 0 when the word is no argument flag. The inverse of the words above.
+  unsigned actionFlagMask(std::string_view word);
   // A primary or secondary extent: 0.1 up to the widest scrolling column.
-  [[nodiscard]] bool validActionFraction(double fraction);
+  bool validActionFraction(double fraction);
   // A signed, non-zero extent change of at most 0.9.
-  [[nodiscard]] bool validActionFractionDelta(double delta);
+  bool validActionFractionDelta(double delta);
   // The span the config's `output.<name>.sdr_white` accepts.
-  [[nodiscard]] bool validSdrWhiteNits(double nits);
+  bool validSdrWhiteNits(double nits);
 
   // Named action roots only; suppression and current-pool cycle have no named reference.
   struct EffectActionReference {
@@ -458,11 +516,14 @@ namespace umbriel {
     EffectKind kind;
     bool poolRequired;
   };
-  [[nodiscard]] std::optional<EffectActionReference> effectActionReference(const Keybind& bind);
+  std::optional<EffectActionReference> effectActionReference(const Keybind& bind);
+  // The slot an effect action selects into, or nullopt when the action is not an effect action. `Animation` is not a
+  // slot, so no action ever names it.
+  std::optional<EffectKind> effectSlotKind(KeybindAction action);
 
   std::span<const ActionSpec> actionSpecs();
   // The spec with exactly this name, or null.
-  [[nodiscard]] const ActionSpec* findActionSpec(std::string_view name);
+  const ActionSpec* findActionSpec(std::string_view name);
 
   // The binds used when no config file supplies any.
   std::vector<Keybind> defaultKeybinds();

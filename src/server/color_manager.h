@@ -11,6 +11,7 @@ struct wlr_surface;
 namespace umbriel {
 
   class Server;
+  struct ColorDescription;
 
   class ColorManager {
   public:
@@ -20,10 +21,12 @@ namespace umbriel {
     ColorManager(const ColorManager&) = delete;
     ColorManager& operator=(const ColorManager&) = delete;
 
-    [[nodiscard]] bool valid() const;
-    [[nodiscard]] wl_global* global() const;
-    [[nodiscard]] const wlr_image_description_v1_data* surfaceDescription(wlr_surface* surface) const;
-    [[nodiscard]] bool surfaceRequiresHdrOutput(wlr_surface* surface) const;
+    bool valid() const;
+    wl_global* global() const;
+    // The surface's whole committed description: its protocol data plus the
+    // custom primaries and ICC payload the bare data cannot carry.
+    const ColorDescription* surfaceDescription(wlr_surface* surface) const;
+    bool surfaceRequiresHdrOutput(wlr_surface* surface) const;
     // Register before adding surfaces. Scene destruction removes the registration.
     [[nodiscard]] bool registerScene(wlr_scene* scene);
     void applySurfaceDescriptionToBuffer(wlr_surface* surface, wlr_scene_buffer* buffer) const;

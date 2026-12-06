@@ -4,6 +4,7 @@
 #include "core/log.h"
 #include "input/cursor.h"
 #include "input/eis.h"
+#include "input/global_shortcuts_controller.h"
 #include "input/input_capture.h"
 #include "input/keyboard_layout.h"
 #include "input/keyboard_state.h"
@@ -11,8 +12,8 @@
 #include "input/shortcut_keysym.h"
 #include "input/text_input.h"
 #include "overview/overview.h"
-#include "scene/cheatsheet.h"
-#include "scene/quit_confirm.h"
+#include "server/keyboards.h"
+#include "server/overlays.h"
 #include "server/server.h"
 #include "wlr.h"
 
@@ -36,6 +37,7 @@ namespace umbriel {
       m_server->inputMethodRelay()->canonicalizeOwnedKeyboardKeymap(m_keyboard);
     }
     applyConfig();
+    m_pressedKeycodes.insert(m_keyboard->keycodes, m_keyboard->keycodes + m_keyboard->num_keycodes);
     m_modifiers.notify = onModifiers;
     wl_signal_add(&m_keyboard->events.modifiers, &m_modifiers);
     m_key.notify = onKey;
@@ -70,20 +72,11 @@ namespace umbriel {
       }
     }
 
-    const XkbNames names = resolveXkbNames(input.keyboard, device, m_server->systemKeymap());
+    const XkbNames names = resolveXkbNames(input.keyboard, device, m_server->keyboards().systemKeymap());
     const int repeatRate = device != nullptr && device->repeatRate ? *device->repeatRate : input.keyboard.repeatRate;
     const int repeatDelay =
         device != nullptr && device->repeatDelay ? *device->repeatDelay : input.keyboard.repeatDelay;
-    xkb_context* context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-    const xkb_rule_names rules{
-        .rules = nullptr,
-        .model = names.model.empty() ? nullptr : names.model.c_str(),
-        .layout = names.layout.empty() ? nullptr : names.layout.c_str(),
-        .variant = names.variant.empty() ? nullptr : names.variant.c_str(),
-        .options = names.options.empty() ? nullptr : names.options.c_str(),
-    };
-    xkb_keymap* keymap =
-        context == nullptr ? nullptr : xkb_keymap_new_from_names(context, &rules, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    xkb_keymap* keymap = m_server->keyboards().compileKeymap(names);
     if (keymap != nullptr) {
       // Restoring lock state emits a synthetic modifiers event. It must not
       // select an inactive keyboard as the user's current input source.
@@ -96,9 +89,6 @@ namespace umbriel {
       xkb_keymap_unref(keymap);
     } else {
       wlr_log(WLR_ERROR, "failed to create keyboard keymap");
-    }
-    if (context != nullptr) {
-      xkb_context_unref(context);
     }
     wlr_keyboard_set_repeat_info(m_keyboard, repeatRate, repeatDelay);
     // A changed keymap starts in group zero; an identical map keeps its state.
@@ -191,7 +181,7 @@ namespace umbriel {
       return;
     }
     m_lastNotifiedLayout = effective;
-    m_server->keyboardLayoutChanged(this);
+    m_server->keyboards().layoutChanged(this);
   }
 
   wlr_input_method_keyboard_grab_v2* Keyboard::activeInputMethodGrab() const {
@@ -202,6 +192,9 @@ namespace umbriel {
   }
 
   Keyboard::~Keyboard() {
+    if (GlobalShortcuts* shortcuts = m_server->globalShortcuts()) {
+      shortcuts->forgetSource(this);
+    }
     if (m_repeatTimer != nullptr) {
       wl_event_source_remove(m_repeatTimer);
       m_repeatTimer = nullptr;
@@ -253,8 +246,8 @@ namespace umbriel {
 
   void Keyboard::handleModifiers() {
     if (InputCapture* capture = m_server->inputCapture(); capture != nullptr && (capture->capabilities() & 1U) != 0) {
-      if (!m_syncingLayout && !m_server->syncingKeyboardLocks() && !m_virtual) {
-        m_server->rememberKeyboardInputSource(*this);
+      if (!m_syncingLayout && !m_server->keyboards().syncingLocks() && !m_virtual) {
+        m_server->keyboards().rememberInputSource(*this);
       }
       if (!m_virtual) {
         capture->captureModifiers(m_keyboard);
@@ -262,8 +255,8 @@ namespace umbriel {
       return;
     }
     wlr_seat* seat = m_server->seat()->wlr();
-    if (m_syncingLayout || m_server->syncingKeyboardLocks()) {
-      m_server->refreshKeyboardLeds();
+    if (m_syncingLayout || m_server->keyboards().syncingLocks()) {
+      m_server->keyboards().refreshLeds();
       // A config reload can remap the seat's current keyboard to a differently
       // ordered matching group. Forward that current state, but never select or
       // forward a sibling keyboard merely because it was synchronized.
@@ -282,7 +275,7 @@ namespace umbriel {
     if (!m_virtual && m_server->eisInput() != nullptr) {
       m_server->eisInput()->updateModifiers(m_keyboard->modifiers);
     }
-    m_server->rememberKeyboardInputSource(*this);
+    m_server->keyboards().rememberInputSource(*this);
     cancelRepeat();
     m_server->notifyIdleActivity();
     wlr_input_method_keyboard_grab_v2* grab = activeInputMethodGrab();
@@ -304,16 +297,34 @@ namespace umbriel {
 
   void Keyboard::handleKey(void* data) {
     auto* event = static_cast<wlr_keyboard_key_event*>(data);
+    const bool freshPress =
+        event->state == WL_KEYBOARD_KEY_STATE_PRESSED ? m_pressedKeycodes.insert(event->keycode).second : false;
+    if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
+      m_pressedKeycodes.erase(event->keycode);
+    }
+    bool shortcutConsumed = false;
+    if (GlobalShortcuts* shortcuts = m_server->globalShortcuts()) {
+      shortcutConsumed =
+          shortcuts->observeKey(this, event->keycode, event->time_msec, event->state == WL_KEYBOARD_KEY_STATE_PRESSED);
+      if (shortcutConsumed && event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+        m_consumedKeycodes.insert(event->keycode);
+        return;
+      }
+    }
+    if (!freshPress && event->state == WL_KEYBOARD_KEY_STATE_PRESSED && m_server->permissions().swallowsKeyRepeat()) {
+      return;
+    }
     if (InputCapture* capture = m_server->inputCapture();
         capture != nullptr && (capture->capabilities() & 1U) != 0 && m_virtual) {
       if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
         m_consumedKeycodes.insert(event->keycode);
       } else {
         m_consumedKeycodes.erase(event->keycode);
+        m_server->pendingReleases().forgetPress(this, event->keycode);
       }
       return;
     }
-    m_server->rememberKeyboardInputSource(*this);
+    m_server->keyboards().rememberInputSource(*this);
     if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
       m_server->notifyInputActivity();
     } else {
@@ -330,16 +341,16 @@ namespace umbriel {
     const bool modifierOnly = nsyms > 0 && syms[0] >= XKB_KEY_Shift_L && syms[0] <= XKB_KEY_Hyper_R;
 
     bool handled = false;
-    std::optional<Keybind> modifierTap;
     // An XF86 key can arrive from a dedicated hotkey device while its modifiers are held on the main keyboard. Match
-    // against the combined seat-wide state so those chords behave like keys on one device.
-    uint32_t modifiers = m_server->keyboardModifiers(true);
-    if (QuitConfirm* confirm = m_server->quitConfirm();
-        confirm != nullptr && confirm->visible() && confirm->kind() == QuitConfirm::Kind::InputCapture && m_virtual) {
+    // against the combined seat-wide state so those chords behave like keys on one device. A virtual keyboard sends
+    // its own modifiers, so it uses only those.
+    uint32_t modifiers = m_virtual ? wlr_keyboard_get_modifiers(m_keyboard) : m_server->keyboardModifiers(true);
+    if (m_virtual && m_server->permissions().blocksVirtualKeyboard()) {
       if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
         m_consumedKeycodes.insert(event->keycode);
       } else {
         m_consumedKeycodes.erase(event->keycode);
+        m_server->pendingReleases().forgetPress(this, event->keycode);
       }
       return;
     }
@@ -367,6 +378,7 @@ namespace umbriel {
           m_consumedKeycodes.insert(event->keycode);
         } else {
           m_consumedKeycodes.erase(event->keycode);
+          m_server->pendingReleases().forgetPress(this, event->keycode);
         }
         if (!m_virtual) {
           capture->captureKey(event->time_msec, m_keyboard, event->keycode, pressed);
@@ -393,56 +405,25 @@ namespace umbriel {
         }
       }
       // Modal confirmation consumes non-modifier presses before binds or clients.
-      // Enter or a matching action confirms; input capture can also offer R to
-      // remember approval. Modifier-only presses keep held chords intact.
-      bool confirmationConsumed = false;
-      if (QuitConfirm* confirm = m_server->quitConfirm(); confirm != nullptr && confirm->visible()) {
-        if (!modifierOnly) {
-          bool confirmed = false;
-          bool rememberCapture = false;
-          for (int i = 0; i < nsyms; ++i) {
-            confirmed = confirmed || syms[i] == XKB_KEY_Return || syms[i] == XKB_KEY_KP_Enter;
-            if (!m_virtual && confirm->canRememberInputCapture() && (syms[i] == XKB_KEY_r || syms[i] == XKB_KEY_R)) {
-              confirmed = true;
-              rememberCapture = true;
-            }
-          }
-          // Repeating the quit action or any target-changing screencast action confirms its corresponding panel.
-          // matchKeybind mirrors handleKeybind without running the action, so the pending screencast command remains
-          // the one whose warning is visible.
-          for (int i = 0; i < nsyms && !confirmed; ++i) {
-            const Keybind* matched = m_server->matchKeybind(syms[i], rawSym, modifiers);
-            if (matched == nullptr) {
-              continue;
-            }
-            if (confirm->kind() == QuitConfirm::Kind::SessionQuit) {
-              confirmed = matched->action == KeybindAction::SessionQuit;
-            } else if (confirm->kind() == QuitConfirm::Kind::ScreenCastDynamic) {
-              confirmed = matched->action == KeybindAction::ScreenCastSetOutput
-                  || matched->action == KeybindAction::ScreenCastSetWindow
-                  || matched->action == KeybindAction::ScreenCastFollowWindow
-                  || matched->action == KeybindAction::ScreenCastFollowOutput;
-            }
-          }
-          if (confirmed) {
-            if (confirm->kind() == QuitConfirm::Kind::SessionQuit) {
-              m_server->requestSessionExit();
-            } else if (confirm->kind() == QuitConfirm::Kind::InputEmulation) {
-              m_server->confirmInputEmulation();
-            } else if (confirm->kind() == QuitConfirm::Kind::InputCapture) {
-              m_server->confirmInputCapture(rememberCapture);
-            } else {
-              m_server->confirmScreenCastDynamic();
-            }
-          } else {
-            m_server->dismissConfirmation();
-          }
-          handled = true;
-          confirmationConsumed = true;
-        }
-      }
+      // Enter or a matching press action confirms; release bindings never confirm.
+      // Input capture can also offer R to remember approval. Modifier-only presses keep held chords intact.
+      const bool confirmationConsumed = m_server->permissions().handleKeyPress(
+          std::span<const uint32_t>(syms, nsyms > 0 ? static_cast<size_t>(nsyms) : 0), rawSym, modifiers, modifierOnly,
+          freshPress, m_virtual
+      );
+      handled = handled || confirmationConsumed;
       std::optional<Keybind> matched;
       if (!confirmationConsumed) {
+        // Snapshot before the press action can change focus, submap, or configuration.
+        for (int i = 0; i < nsyms; ++i) {
+          const Keybind* release = m_server->matchKeybind(syms[i], rawSym, modifiers, true);
+          if (release != nullptr) {
+            m_server->pendingReleases().armRelease(this, event->keycode, *release);
+            m_consumedKeycodes.insert(event->keycode);
+            handled = true;
+            break;
+          }
+        }
         for (int i = 0; i < nsyms; ++i) {
           // The action can move focus, and the enter it sends must already know
           // this press is consumed, or the incoming surface is handed a held key
@@ -454,11 +435,21 @@ namespace umbriel {
             handled = true;
             break;
           }
-          m_consumedKeycodes.erase(event->keycode);
+          if (!handled) {
+            m_consumedKeycodes.erase(event->keycode);
+          }
         }
       }
       if (matched.has_value()) {
         armRepeat(*matched, event->keycode);
+      }
+      if (!handled && !m_server->inputMethodRelay()->ownsKeyboard(m_keyboard)) {
+        if (GlobalShortcuts* shortcuts = m_server->globalShortcuts()) {
+          handled = shortcuts->handlePress(
+              this, event->keycode, event->time_msec, std::span(syms, nsyms > 0 ? static_cast<size_t>(nsyms) : 0),
+              rawSym, modifiers
+          );
+        }
       }
       // Unbound plain keys drive overview navigation instead of reaching clients, unless a layer surface (launcher,
       // panel) holds the keyboard: its Escape/arrows belong to it, not to the filmstrip.
@@ -471,12 +462,13 @@ namespace umbriel {
           }
         }
       }
-      // Any non-modifier key press dismisses the cheatsheet, except the key
-      // that just toggled it.
-      if (Cheatsheet* sheet = m_server->cheatsheet(); sheet != nullptr && sheet->visible()) {
-        const bool cheatsheetBind = matched.has_value() && isCheatsheetAction(matched->action);
-        if (!cheatsheetBind && !modifierOnly) {
-          sheet->hide();
+      // Non-modifier presses dismiss the cheatsheet unless a press or pending release action controls it.
+      if (!modifierOnly && m_server->overlays().cheatsheetVisible()) {
+        const Keybind* release = m_server->pendingReleases().releaseBind(this, event->keycode);
+        const bool cheatsheetBind = (matched.has_value() && isCheatsheetAction(matched->action))
+            || (release != nullptr && isCheatsheetAction(release->action));
+        if (!cheatsheetBind) {
+          m_server->overlays().hideCheatsheet();
         }
       }
       if (handled) {
@@ -485,14 +477,13 @@ namespace umbriel {
       if (vtSwitched) {
         // Every release lands on the other VT, so keeping the pressed-key
         // bookkeeping would swallow a later, unrelated release on this one.
-        m_server->forgetConsumedKeycodes();
+        m_server->keyboards().forgetConsumedKeycodes();
       }
     } else if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
       if (m_repeatArmed && event->keycode == m_repeatKeycode) {
         cancelRepeat();
       }
-      modifierTap = m_server->releaseModifierTap(this, event->keycode);
-      handled = m_consumedKeycodes.erase(event->keycode) > 0;
+      handled = shortcutConsumed || m_consumedKeycodes.contains(event->keycode);
     }
 
     if (!handled) {
@@ -513,10 +504,11 @@ namespace umbriel {
         }
       }
     }
-    // A modifier-only action runs after its release reaches the focused
-    // client, so opening a surface cannot strand the old focus with Mod held.
-    if (modifierTap.has_value()) {
-      m_server->executeAction(*modifierTap);
+    // Every release action runs after delivery/consumption, so focus changes cannot strand a held modifier.
+    if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
+      m_server->executeReleaseBind(this, event->keycode);
+      // Keep consumed keys excluded from any focus enter performed by the release action.
+      m_consumedKeycodes.erase(event->keycode);
     }
   }
 
@@ -531,8 +523,11 @@ namespace umbriel {
     m_modifiers.link.next = nullptr;
     m_key.link.next = nullptr;
     m_destroy.link.next = nullptr;
-    m_server->cancelModifierTap();
-    m_server->removeKeyboard(this);
+    m_server->pendingReleases().forgetSource(this);
+    if (GlobalShortcuts* shortcuts = m_server->globalShortcuts()) {
+      shortcuts->forgetSource(this);
+    }
+    m_server->keyboards().remove(this);
   }
 
   void Keyboard::armRepeat(const Keybind& bind, uint32_t keycode) {
@@ -541,7 +536,9 @@ namespace umbriel {
     const bool repeatable = bind.action != KeybindAction::ScratchpadToggle
         && bind.action != KeybindAction::ScratchpadFocusNext
         && bind.action != KeybindAction::ScratchpadWindowShowNext
-        && bind.action != KeybindAction::ScratchpadWindowShowPrevious;
+        && bind.action != KeybindAction::ScratchpadWindowShowPrevious
+        && bind.action != KeybindAction::ScratchpadWindowCycle
+        && bind.action != KeybindAction::ScratchpadWindowCyclePrevious;
     if (!bind.repeat || !repeatable || rate <= 0 || delay <= 0) {
       cancelRepeat();
       return;

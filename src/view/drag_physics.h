@@ -7,8 +7,8 @@ namespace umbriel {
 
   // A dragged window deforms as an elastic sheet pinned at the grab point and
   // relaxes back to rest after release. A 4x4 grid of point masses (kPoints,
-  // row-major) carries the deformation; the shader samples it with the same
-  // bicubic Bernstein weights used to pin the grab point here.
+  // row-major) carries the deformation. Bernstein weights pin the grab point;
+  // the shader evaluates the same bicubic surface in the power basis.
   class DragPhysics {
   public:
     static constexpr int kPoints = 16;
@@ -45,7 +45,7 @@ namespace umbriel {
     void resize(float width, float height, float grabX, float grabY);
     // The grab point as fractions of the box the sheet spans, for a pointer at (localX, localY); the box and the
     // pointer share one coordinate space.
-    [[nodiscard]] static std::array<float, 2>
+    static std::array<float, 2>
     grabIn(float boxX, float boxY, float boxWidth, float boxHeight, double localX, double localY);
     // Pointer delta in logical pixels since the previous call.
     void move(float dx, float dy);
@@ -54,19 +54,22 @@ namespace umbriel {
     // frame period `cadenceS` when it is known (> 0), settles immediately. Returns active().
     bool tick(double seconds, double cadenceS);
     bool tick(double seconds) { return tick(seconds, 0.0); }
-    [[nodiscard]] bool active() const { return m_active; }
-    [[nodiscard]] bool grabbed() const { return m_grabbed; }
-    [[nodiscard]] uint64_t transitionId() const { return m_transitionId; }
-    // Displacements divided by the window size, as the shader expects.
-    [[nodiscard]] Sheet normalizedDisplacement() const;
+    bool active() const { return m_active; }
+    bool grabbed() const { return m_grabbed; }
+    uint64_t transitionId() const { return m_transitionId; }
+    // Bernstein control-point displacements divided by the window size.
+    Sheet normalizedDisplacement() const;
+    // The same normalized bicubic surface in the power basis, row-major in y then x.
+    // Evaluate each row with Horner's method in x, then the four results in y.
+    Sheet normalizedPolynomial() const;
     // Largest displacement in logical pixels.
-    [[nodiscard]] float maxDisplacement() const;
+    float maxDisplacement() const;
     // Largest speed of any mass on either axis, in logical pixels per second.
-    [[nodiscard]] float maxVelocity() const;
+    float maxVelocity() const;
     // The displacement at (u, v) of the window (0-1) in logical pixels, interpolated as the shader does.
-    [[nodiscard]] std::array<float, 2> displacementAt(float u, float v) const;
+    std::array<float, 2> displacementAt(float u, float v) const;
     // The largest displacement constrain() allows on either axis, in logical pixels.
-    [[nodiscard]] float displacementBound() const;
+    float displacementBound() const;
 
   private:
     void setGrab(float grabX, float grabY);

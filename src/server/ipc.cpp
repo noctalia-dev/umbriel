@@ -5,7 +5,9 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/color.h"
+#include "server/activation.h"
 #include "server/ipc_commands.h"
+#include "server/keyboards.h"
 #include "server/server.h"
 
 #include <algorithm>
@@ -31,6 +33,8 @@ namespace umbriel {
     constexpr size_t kMaxRequestSize = 65536;
     // A subscriber that stops reading must not grow the compositor's heap without bound.
     constexpr size_t kMaxOutboundBacklog = 256 * 1024;
+    // About one 60 Hz frame, so a brief subscriber pause during a drag stays under kMaxOutboundBacklog.
+    constexpr int kSnapshotEventIntervalMs = 16;
     constexpr int kConnectionTimeoutMs = 1000;
     constexpr size_t kMaxAudioRequestSize = 4096;
     constexpr int kAudioFreshnessMs = 250;
@@ -92,14 +96,16 @@ namespace umbriel {
       const Overview* overview = server.overview();
       return nlohmann::json{
           {"event", "overview"},
-          {"data", {{"open", overview != nullptr && overview->interactive()}}},
+          {"data",
+           {{"open", overview != nullptr && overview->interactive()},
+            {"mode", overview != nullptr && overview->spread() ? "spread" : "workspaces"}}},
       };
     }
 
     // Nullopt when no physical keyboard exists; the caller then skips the send
     // entirely so the event stream simply starts when a keyboard arrives.
     std::optional<nlohmann::json> keyboardLayoutEvent(Server& server) {
-      const auto state = server.keyboardLayoutState();
+      const auto state = server.keyboards().layoutState();
       if (!state.has_value()) {
         return std::nullopt;
       }
@@ -134,7 +140,7 @@ namespace umbriel {
     }
 
     nlohmann::json screenCastEvent(Server& server) {
-      const ScreenCastCommand& command = server.screenCastCommand();
+      const ScreenCastCommand& command = server.permissions().screenCastCommand();
       nlohmann::json data{{"serial", command.serial}};
       switch (command.kind) {
       case ScreenCastCommandKind::Clear:
@@ -162,7 +168,11 @@ namespace umbriel {
     }
   } // namespace
 
-  Ipc::Ipc(Server& server, const std::string& waylandSocketName) : m_server(&server) {
+  Ipc::Ipc(Server& server, const std::string& waylandSocketName)
+      : m_server(&server), m_windowsPacer(snapshotPacer(EventWindows, windowsEvent)),
+        m_workspacesPacer(snapshotPacer(EventWorkspaces, workspacesEvent)),
+        m_layersPacer(snapshotPacer(EventLayers, layersEvent)),
+        m_outputsPacer(snapshotPacer(EventOutputs, outputsEvent)) {
     const char* runtimeDir = std::getenv("XDG_RUNTIME_DIR");
     if (runtimeDir == nullptr || runtimeDir[0] == '\0') {
       kLog.error("XDG_RUNTIME_DIR not set, IPC socket disabled");
@@ -331,6 +341,9 @@ namespace umbriel {
           return false;
         }
         if (connection.input.size() > kMaxRequestSize) {
+          // Close after the error even when subscribed, or input would keep growing.
+          connection.input.clear();
+          connection.subscribedEvents = 0;
           prepareResponse(connection, R"({"err":"request too long"})");
           return true;
         }
@@ -355,7 +368,13 @@ namespace umbriel {
   }
 
   void Ipc::prepareResponse(Connection& connection, std::string response) {
-    connection.output = std::move(response);
+    // A command may have broadcast an event into output already; keep it ahead of the reply.
+    if (connection.responding) {
+      connection.output += response;
+    } else {
+      connection.output = std::move(response);
+      connection.writeOffset = 0;
+    }
     connection.output += '\n';
     connection.responding = true;
   }
@@ -498,7 +517,7 @@ namespace umbriel {
   }
 
   void Ipc::refreshScreenCastActive() {
-    m_server->setScreenCastActive(std::ranges::any_of(m_connections, [](const auto& connection) {
+    m_server->permissions().setScreenCastActive(std::ranges::any_of(m_connections, [](const auto& connection) {
       return connection->screenCastActive;
     }));
   }
@@ -539,7 +558,7 @@ namespace umbriel {
       ucred credentials{};
       socklen_t length = sizeof(credentials);
       if (getsockopt(connection.fd, SOL_SOCKET, SO_PEERCRED, &credentials, &length) == 0) {
-        m_server->completeIpcLaunch(launchToken, credentials.pid);
+        m_server->activation().completeIpcLaunch(launchToken, credentials.pid);
       }
     }
     return response;
@@ -631,34 +650,42 @@ namespace umbriel {
         }
         response += event.dump();
       };
-      if ((requested & Ipc::kEventTheme) != 0) {
+      // A change waiting for its pacing interval makes this snapshot newer than the cache. If that change is undone
+      // before the interval ends, the emission would match the cache, so forget it to reach this subscriber.
+      auto appendPaced = [this, &append](uint16_t event, const nlohmann::json& snapshot) {
+        append(snapshot);
+        if (std::string& last = lastBroadcast(event); last != snapshot.dump() + '\n') {
+          last.clear();
+        }
+      };
+      if ((requested & Ipc::EventTheme) != 0) {
         append(themeEvent());
       }
-      if ((requested & Ipc::kEventOverview) != 0) {
+      if ((requested & Ipc::EventOverview) != 0) {
         append(overviewEvent(*m_server));
       }
-      if ((requested & Ipc::kEventKeyboardLayout) != 0) {
+      if ((requested & Ipc::EventKeyboardLayout) != 0) {
         if (const auto event = keyboardLayoutEvent(*m_server)) {
           append(*event);
         }
       }
-      if ((requested & Ipc::kEventWindows) != 0) {
-        append(windowsEvent(*m_server));
+      if ((requested & Ipc::EventWindows) != 0) {
+        appendPaced(Ipc::EventWindows, windowsEvent(*m_server));
       }
-      if ((requested & Ipc::kEventWorkspaces) != 0) {
-        append(workspacesEvent(*m_server));
+      if ((requested & Ipc::EventWorkspaces) != 0) {
+        appendPaced(Ipc::EventWorkspaces, workspacesEvent(*m_server));
       }
-      if ((requested & Ipc::kEventSubmap) != 0) {
+      if ((requested & Ipc::EventSubmap) != 0) {
         append(submapEvent(*m_server));
       }
-      if ((requested & Ipc::kEventScreenCast) != 0) {
+      if ((requested & Ipc::EventScreenCast) != 0) {
         append(screenCastEvent(*m_server));
       }
-      if ((requested & Ipc::kEventLayers) != 0) {
-        append(layersEvent(*m_server));
+      if ((requested & Ipc::EventLayers) != 0) {
+        appendPaced(Ipc::EventLayers, layersEvent(*m_server));
       }
-      if ((requested & Ipc::kEventOutputs) != 0) {
-        append(outputsEvent(*m_server));
+      if ((requested & Ipc::EventOutputs) != 0) {
+        appendPaced(Ipc::EventOutputs, outputsEvent(*m_server));
       }
       return response;
     }
@@ -717,12 +744,36 @@ namespace umbriel {
     return spec->handle(*m_server, args).dump();
   }
 
+  EventPacer Ipc::snapshotPacer(uint16_t event, nlohmann::json (*buildEvent)(Server&)) {
+    return {wl_display_get_event_loop(m_server->display()), kSnapshotEventIntervalMs, [this, event, buildEvent] {
+              // A later subscriber still gets a fresh snapshot: subscribe clears lastBroadcast when it differs.
+              if (std::ranges::none_of(m_connections, [event](const auto& c) {
+                    return (c->subscribedEvents & event) != 0;
+                  })) {
+                return;
+              }
+              broadcastEvent(event, buildEvent(*m_server));
+            }};
+  }
+
+#ifdef UMBRIEL_HARNESS
+  void Ipc::setEventPacingHeld(bool held) {
+    for (EventPacer* pacer : {&m_windowsPacer, &m_workspacesPacer, &m_layersPacer, &m_outputsPacer}) {
+      pacer->setIntervalHeld(held);
+    }
+  }
+#endif
+
+  std::string& Ipc::lastBroadcast(uint16_t event) {
+    return m_lastBroadcast.at(static_cast<size_t>(std::countr_zero(event)));
+  }
+
   void Ipc::broadcastEvent(uint16_t event, const nlohmann::json& payload) {
     std::string update = payload.dump() + '\n';
-    // Coalescing bounds how often a family is rebuilt; this bounds what leaves the compositor. An arrange that ends
+    // Pacing bounds how often a family is rebuilt; this bounds what leaves the compositor. An arrange that ends
     // where it started, or a window field the payload does not carry, produces the same bytes as last time and is
     // dropped here instead of waking every subscriber's JSON parser.
-    std::string& last = m_lastBroadcast.at(static_cast<size_t>(std::countr_zero(event)));
+    std::string& last = lastBroadcast(event);
     if (last == update) {
       return;
     }
@@ -753,26 +804,18 @@ namespace umbriel {
     }
   }
 
-  void Ipc::notifyThemeChanged() { broadcastEvent(kEventTheme, themeEvent()); }
+  void Ipc::notifyThemeChanged() { broadcastEvent(EventTheme, themeEvent()); }
 
-  void Ipc::notifyOverviewChanged() { broadcastEvent(kEventOverview, overviewEvent(*m_server)); }
+  void Ipc::notifyOverviewChanged() { broadcastEvent(EventOverview, overviewEvent(*m_server)); }
 
   void Ipc::notifyKeyboardLayoutChanged() {
     if (const auto event = keyboardLayoutEvent(*m_server)) {
-      broadcastEvent(kEventKeyboardLayout, *event);
+      broadcastEvent(EventKeyboardLayout, *event);
     }
   }
 
-  void Ipc::notifyWindowsChanged() { broadcastEvent(kEventWindows, windowsEvent(*m_server)); }
+  void Ipc::notifySubmapChanged() { broadcastEvent(EventSubmap, submapEvent(*m_server)); }
 
-  void Ipc::notifyWorkspacesChanged() { broadcastEvent(kEventWorkspaces, workspacesEvent(*m_server)); }
-
-  void Ipc::notifySubmapChanged() { broadcastEvent(kEventSubmap, submapEvent(*m_server)); }
-
-  void Ipc::notifyScreenCastChanged() { broadcastEvent(kEventScreenCast, screenCastEvent(*m_server)); }
-
-  void Ipc::notifyLayersChanged() { broadcastEvent(kEventLayers, layersEvent(*m_server)); }
-
-  void Ipc::notifyOutputsChanged() { broadcastEvent(kEventOutputs, outputsEvent(*m_server)); }
+  void Ipc::notifyScreenCastChanged() { broadcastEvent(EventScreenCast, screenCastEvent(*m_server)); }
 
 } // namespace umbriel

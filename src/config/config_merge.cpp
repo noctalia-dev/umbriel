@@ -1,7 +1,6 @@
 #include "config/config_merge.h"
 
 #include "config/config_diag.h"
-#include "core/log.h"
 
 #include <algorithm>
 #include <cctype>
@@ -18,27 +17,9 @@ namespace umbriel::configmerge {
 
   namespace {
 
-    constexpr Logger kLog("config");
-
     void
     report(MergeResult& result, ConfigDiagnostic::Severity severity, const toml::source_region* src, std::string msg) {
-      ConfigDiagnostic diag;
-      diag.severity = severity;
-      diag.message = msg;
-      if (src != nullptr) {
-        diag.line = src->begin.line;
-        diag.column = src->begin.column;
-        if (src->path != nullptr) {
-          diag.file = *src->path;
-        }
-      }
-      const std::string loc = diag.location();
-      if (severity == ConfigDiagnostic::Severity::Error) {
-        kLog.error("{}{}", loc.empty() ? "" : loc + ": ", msg);
-      } else {
-        kLog.warn("{}{}", loc.empty() ? "" : loc + ": ", msg);
-      }
-      result.diagnostics.push_back(std::move(diag));
+      result.diagnostics.push_back(makeDiagnostic(severity, src, std::move(msg)));
     }
 
     // Like report, but an Error also sets hadError, which fails the load even at startup.
@@ -281,8 +262,11 @@ namespace umbriel::configmerge {
       return directive;
     }
 
-    toml::table
-    loadAndExpand(const std::filesystem::path& path, std::set<std::filesystem::path>& visited, MergeResult& result);
+    constexpr int kMaxIncludeDepth = 32;
+
+    toml::table loadAndExpand(
+        const std::filesystem::path& path, std::set<std::filesystem::path>& visited, MergeResult& result, int depth
+    );
 
     // Preserve declarations before deepMerge loses key source regions and table ordering.
     void recordEffectOrigins(const toml::table& parsed, MergeResult& result) {
@@ -323,7 +307,7 @@ namespace umbriel::configmerge {
 
     toml::table expandFile(
         const std::filesystem::path& path, toml::table parsed, std::set<std::filesystem::path>& visited,
-        MergeResult& result
+        MergeResult& result, int depth
     ) {
       const auto key = canonicalKey(path);
       if (visited.contains(key)) {
@@ -353,7 +337,14 @@ namespace umbriel::configmerge {
           std::error_code error;
           const std::filesystem::file_status status = std::filesystem::status(target, error);
           if (!error && std::filesystem::is_regular_file(status)) {
-            deepMerge(base, loadAndExpand(target, visited, result));
+            if (depth >= kMaxIncludeDepth) {
+              emit(
+                  result, ConfigDiagnostic::Severity::Error, &entry.source,
+                  std::format("include depth limit ({}) exceeded: {}", kMaxIncludeDepth, target.string())
+              );
+              continue;
+            }
+            deepMerge(base, loadAndExpand(target, visited, result, depth + 1));
             continue;
           }
           result.loadedFiles.push_back(canonicalKey(target));
@@ -387,8 +378,9 @@ namespace umbriel::configmerge {
       return base;
     }
 
-    toml::table
-    loadAndExpand(const std::filesystem::path& path, std::set<std::filesystem::path>& visited, MergeResult& result) {
+    toml::table loadAndExpand(
+        const std::filesystem::path& path, std::set<std::filesystem::path>& visited, MergeResult& result, int depth
+    ) {
       toml::table parsed;
       try {
         parsed = toml::parse_file(path.string());
@@ -404,7 +396,7 @@ namespace umbriel::configmerge {
         emit(result, ConfigDiagnostic::Severity::Error, &source, parseErrorMessage(error, path));
         return {};
       }
-      return expandFile(path, std::move(parsed), visited, result);
+      return expandFile(path, std::move(parsed), visited, result, depth);
     }
 
     // Whether every element is a table. That shape is exactly the rule collections (`[[window_rule]]`,
@@ -451,7 +443,7 @@ namespace umbriel::configmerge {
   MergeResult mergeWithIncludes(const std::filesystem::path& rootFile) {
     MergeResult result;
     std::set<std::filesystem::path> visited;
-    result.merged = loadAndExpand(rootFile, visited, result);
+    result.merged = loadAndExpand(rootFile, visited, result, 0);
     for (const auto& pool : result.pools) {
       const auto preset = std::ranges::find(result.presets, pool.name, &EffectDeclaration::name);
       if (preset == result.presets.end()) {

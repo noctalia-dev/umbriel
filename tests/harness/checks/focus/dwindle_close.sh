@@ -11,22 +11,13 @@ readonly OUTPUT_H=720
 readonly POINTER="${UMBRIEL_POINTER_CLIENT:-./build-debug/tests/pointer-client}"
 readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
 
-pointer_pid=
-cleanup() {
-  if [[ -n $pointer_pid ]]; then
-    kill "$pointer_pid" 2>/dev/null || true
-    wait "$pointer_pid" 2>/dev/null || true
-  fi
-}
-trap cleanup EXIT
-
 pointer() {
   "$POINTER" "$OUTPUT_W" "$OUTPUT_H" "$@"
 }
 
 spawn_client() {
   local title=$1
-  "$CLIENT" "$title" 1200 700 > "$UMBRIEL_RUNTIME_DIR/$title.log" 2>&1 &
+  FOLLOW_CONFIGURES=1 "$CLIENT" "$title" 1200 700 > "$UMBRIEL_RUNTIME_DIR/$title.log" 2>&1 &
 }
 
 wait_for_count() {
@@ -75,7 +66,7 @@ duration_ms = 1
 curve = "linear"
 
 [input.focus]
-follows_mouse = true
+follows_mouse = "sloppy"
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
@@ -88,8 +79,8 @@ wait_for_count 2
 spawn_client "dwindle-close-focused"
 wait_for_count 3
 
-# Let the one-millisecond opening animation settle before using target positions for hit-testing.
-sleep 0.1
+# Let the opening animation and the clients' redraws at their tile sizes settle before hit-testing target positions.
+"$UMBRIEL" settle
 windows=$("$UMBRIEL" windows --json)
 other_id=$(jq -r '.[] | select(.title == "dwindle-close-pointer") | .id' <<< "$windows")
 predecessor_id=$(jq -r '.[] | select(.title == "dwindle-close-predecessor") | .id' <<< "$windows")
@@ -135,8 +126,8 @@ for title in dwindle-close-a dwindle-close-b dwindle-reveal-predecessor dwindle-
   wait_for_count "$count"
 done
 
-# Let the opening animation settle before reading target positions for hit-testing.
-sleep 0.1
+# Let the opening animation and the clients' redraws at their tile sizes settle before hit-testing target positions.
+"$UMBRIEL" settle
 windows=$("$UMBRIEL" windows --json)
 closing_id=$(jq -r '.[] | select(.title == "dwindle-close-under-pointer") | .id' <<< "$windows")
 expander_id=$(jq -r '.[] | select(.title == "dwindle-close-expander") | .id' <<< "$windows")
@@ -152,7 +143,6 @@ fi
 # from its gaps. Waiting for focus proves the initial move landed before the close request is sent.
 "$POINTER" "$OUTPUT_W" "$OUTPUT_H" move "$((closing_x + 50))" "$((closing_y + 50))" pause 10000 \
   > "$UMBRIEL_RUNTIME_DIR/stationary-pointer.log" 2>&1 &
-pointer_pid=$!
 wait_for_focus "$closing_id"
 
 "$UMBRIEL" msg window-close "$closing_id" > /dev/null

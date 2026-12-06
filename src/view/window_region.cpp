@@ -10,15 +10,18 @@ extern "C" {
 
 namespace umbriel {
   namespace {
-    constexpr std::array kNames{"left",     "right",     "top",         "bottom",
-                                "top_left", "top_right", "bottom_left", "bottom_right"};
+    constexpr std::array<std::string_view, 8> kWindowRegionNames{"left",        "right",       "top",
+                                                                 "bottom",      "top_left",    "top_right",
+                                                                 "bottom_left", "bottom_right"};
   }
 
-  std::string_view windowRegionName(WindowRegion region) { return kNames[static_cast<size_t>(region)]; }
+  std::span<const std::string_view> windowRegionNames() { return kWindowRegionNames; }
+
+  std::string_view windowRegionName(WindowRegion region) { return kWindowRegionNames[static_cast<size_t>(region)]; }
 
   std::optional<WindowRegion> windowRegionNamed(std::string_view name) {
-    for (size_t i = 0; i < kNames.size(); ++i) {
-      if (name == kNames[i]) {
+    for (size_t i = 0; i < kWindowRegionNames.size(); ++i) {
+      if (name == kWindowRegionNames[i]) {
         return static_cast<WindowRegion>(i);
       }
     }
@@ -61,22 +64,30 @@ namespace umbriel {
     const bool onRight = right <= kDropZoneEdge && (closedEdges & WLR_EDGE_RIGHT) == 0;
     const bool onTop = top < kDropZoneEdge && (closedEdges & WLR_EDGE_TOP) == 0;
     const bool onBottom = bottom <= kDropZoneEdge && (closedEdges & WLR_EDGE_BOTTOM) == 0;
-    if ((onLeft && top < kDropZoneCornerSpan) || (onTop && left < kDropZoneCornerSpan))
+    if ((onLeft && top < kDropZoneCornerSpan) || (onTop && left < kDropZoneCornerSpan)) {
       return WindowRegion::TopLeft;
-    if ((onRight && top < kDropZoneCornerSpan) || (onTop && right <= kDropZoneCornerSpan))
+    }
+    if ((onRight && top < kDropZoneCornerSpan) || (onTop && right <= kDropZoneCornerSpan)) {
       return WindowRegion::TopRight;
-    if ((onLeft && bottom <= kDropZoneCornerSpan) || (onBottom && left < kDropZoneCornerSpan))
+    }
+    if ((onLeft && bottom <= kDropZoneCornerSpan) || (onBottom && left < kDropZoneCornerSpan)) {
       return WindowRegion::BottomLeft;
-    if ((onRight && bottom <= kDropZoneCornerSpan) || (onBottom && right <= kDropZoneCornerSpan))
+    }
+    if ((onRight && bottom <= kDropZoneCornerSpan) || (onBottom && right <= kDropZoneCornerSpan)) {
       return WindowRegion::BottomRight;
-    if (onTop)
+    }
+    if (onTop) {
       return WindowRegion::Top;
-    if (onBottom)
+    }
+    if (onBottom) {
       return WindowRegion::Bottom;
-    if (onLeft)
+    }
+    if (onLeft) {
       return WindowRegion::Left;
-    if (onRight)
+    }
+    if (onRight) {
       return WindowRegion::Right;
+    }
     return std::nullopt;
   }
 } // namespace umbriel

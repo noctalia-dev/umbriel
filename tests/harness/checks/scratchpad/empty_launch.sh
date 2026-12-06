@@ -21,7 +21,7 @@ blur = false
 backdrop = "#FFFFFFFF"
 
 [input.focus]
-follows_mouse = false
+follows_mouse = "off"
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
@@ -44,7 +44,7 @@ assert_backdrop() {
   local red= image="$UMBRIEL_RUNTIME_DIR/empty-launch.png"
   "$UMBRIEL" settle > /dev/null
   grim "$image"
-  red=$(magick "$image" -crop 10x10+5+5 -format '%[fx:round(255*mean.r)]' info:)
+  read -r red _ _ <<< "$("$UMBRIEL_PIXEL_PROBE" "$image" mean 10x10+5+5)"
   if ((red < $1 || red > $2)); then
     echo "expected backdrop in [$1,$2], got $red"
     return 1
@@ -69,7 +69,11 @@ assert_backdrop 120 135
 home_workspace=$(field empty-home workspace)
 for action in window-toggle-floating column-focus-first "window-move-to-workspace-silent 2" \
   window-move-to-scratchpad window-toggle-scratchpad; do
-  "$UMBRIEL" msg $action > /dev/null
+  # An empty stacking pad rejects window-toggle-floating as any stacking workspace does.
+  if ! out=$("$UMBRIEL" msg $action 2>&1) && [[ $action != window-toggle-floating ]]; then
+    echo "$action failed: $out"
+    exit 1
+  fi
   if [[ $(field empty-home floating) != false || $(field empty-home active) != false \
       || $(field empty-home workspace) != "$home_workspace" || $(field empty-home scratchpad) != "" ]]; then
     echo "empty scratchpad let $action reach the workspace window: $("$UMBRIEL" windows --json)"

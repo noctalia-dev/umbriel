@@ -43,30 +43,32 @@ namespace umbriel {
     Xwayland& operator=(const Xwayland&) = delete;
 
     // False when wlroots could not create the server; the caller drops the object.
-    [[nodiscard]] bool available() const { return m_wlr != nullptr; }
+    bool available() const { return m_wlr != nullptr; }
     // The value children get as DISPLAY.
-    [[nodiscard]] const char* displayName() const;
+    const char* displayName() const;
     [[nodiscard]] bool setInputSocket(int fd);
-    [[nodiscard]] bool authenticateInputPeer(pid_t peer) const;
+    bool authenticateInputPeer(pid_t peer) const;
     // The cursor X clients see over their windows until they set their own. The buffer belongs to `manager`, so this
     // must run again before a replaced manager is destroyed. Also republishes the cursor theme in XSETTINGS.
     void applyCursor(wlr_xcursor_manager* manager);
+    // Disconnect the owning X11 client and destroy its resources, including windows retained after client exit.
+    [[nodiscard]] bool killClient(const wlr_xwayland_surface* xsurface);
     // Called by a window whose X11 surface was destroyed; deletes it.
     void forget(XwaylandWindow* window);
     // Mapping between layout and X coordinates.
-    [[nodiscard]] const XwaylandOutputs& outputs() const { return *m_outputs; }
+    const XwaylandOutputs& outputs() const { return *m_outputs; }
     // X pixels per layout unit in `surface`: the scale its X11 window is drawn at. 1 for every other surface.
-    [[nodiscard]] double surfaceScale(wlr_surface* surface) const;
+    double surfaceScale(wlr_surface* surface) const;
     // Bounding shape in X surface-local coordinates. NULL means unshaped; an empty region cuts all pixels away.
     // A new surface remains empty until its initial asynchronous query completes.
-    [[nodiscard]] const pixman_region32_t* surfaceShape(wlr_surface* surface) const;
+    const pixman_region32_t* surfaceShape(wlr_surface* surface) const;
     // Emits wlr_surface* after a bounding-shape query or removal changes its rendering mask.
-    [[nodiscard]] wl_signal* shapeChanged() const;
+    wl_signal* shapeChanged() const;
     // Cursor surfaces have no wlr_xwayland_surface role. Identify them by the
     // Wayland client owned by this Xwayland server instead.
-    [[nodiscard]] bool ownsSurface(const wlr_surface* surface) const;
+    bool ownsSurface(const wlr_surface* surface) const;
     // Whether an xdg-output manager global may be advertised to `client`.
-    [[nodiscard]] bool advertiseOutputManager(const wl_client* client, const wl_global* global) const;
+    bool advertiseOutputManager(const wl_client* client, const wl_global* global) const;
     // Republishes the X screen and moves every X11 window to match it.
     void handleOutputLayoutChange();
     void refreshCaptureProtection();
@@ -74,9 +76,13 @@ namespace umbriel {
     void updatePrimaryOutput();
     // Completes through the XWM event stream after earlier X geometry events have been dispatched. Zero means failure.
     [[nodiscard]] uint64_t requestXwmSync(wlr_xwayland_surface* xsurface);
-    // An Xwayland surface just yielded the keyboard to a native Wayland client. Clear both X focus channels after the
-    // Wayland enter has reached the client, so the native client holds keyboard focus before X11 loses it.
+    // An Xwayland surface just yielded the keyboard, to a native Wayland client or to nothing. Clear both X focus
+    // channels after the Wayland enter has reached the client, so a native client holds keyboard focus before X11
+    // loses it.
     void scheduleFocusClear();
+    // Every wlr_xwayland_surface_activate call goes through here so the XWM focus record can be mirrored: wlroots
+    // parks X core focus at PointerRoot when the record is retired, and keeps the record private.
+    void activateSurface(wlr_xwayland_surface* xsurface, bool activated);
 
   private:
     static void onServerStart(wl_listener* listener, void* data);
@@ -122,6 +128,8 @@ namespace umbriel {
     uint32_t m_xsettingsSerial = 0;
     XsettingsValues m_xsettings;
     wl_event_source* m_focusClearTimer = nullptr;
+    // The surface the XWM holds as focused, as wlr_xwayland_surface_activate maintains it.
+    const wlr_xwayland_surface* m_focusRecord = nullptr;
     wl_event_source* m_selectionRefreshTimer = nullptr;
     wl_listener m_serverStart{};
     wl_listener m_clientDestroy{};

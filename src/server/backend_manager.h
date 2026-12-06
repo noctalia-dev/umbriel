@@ -2,6 +2,7 @@
 
 #include "config/config.h"
 
+#include <functional>
 #include <memory>
 #include <string_view>
 
@@ -21,11 +22,12 @@ namespace umbriel {
     BackendManager(const BackendManager&) = delete;
     BackendManager& operator=(const BackendManager&) = delete;
 
-    [[nodiscard]] wlr_backend* backend() const;
-    [[nodiscard]] wlr_session* session() const;
+    wlr_backend* backend() const;
+    wlr_session* session() const;
     [[nodiscard]] wlr_renderer* createRenderer();
     [[nodiscard]] bool verifyOpenDevices(std::string_view context);
     void markStarted();
+    void setDrmBackendRemovedHandler(std::function<void(const wlr_backend*)> handler);
 
   private:
     class Impl;

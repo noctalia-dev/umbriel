@@ -124,10 +124,6 @@ namespace umbriel {
 
     bool isActionSpace(char character) { return kActionSpace.contains(character); }
 
-    constexpr unsigned kFlagOutput = 1U << 0;
-    constexpr unsigned kFlagWindow = 1U << 1;
-    constexpr unsigned kFlagName = 1U << 2;
-
     // An action's argument words, sorted into positional words and the flags its kind allows.
     struct ActionWords {
       std::vector<std::string_view> positional;
@@ -150,11 +146,12 @@ namespace umbriel {
           continue;
         }
         std::optional<std::string_view>* slot = nullptr;
-        if (word == "--output" && (allowed & kFlagOutput) != 0) {
+        const unsigned mask = actionFlagMask(word);
+        if (mask == kActionFlagOutput && (allowed & kActionFlagOutput) != 0) {
           slot = &result.output;
-        } else if (word == "--window" && (allowed & kFlagWindow) != 0) {
+        } else if (mask == kActionFlagWindow && (allowed & kActionFlagWindow) != 0) {
           slot = &result.window;
-        } else if (word == "--name" && (allowed & kFlagName) != 0) {
+        } else if (mask == kActionFlagName && (allowed & kActionFlagName) != 0) {
           slot = &result.name;
         }
         if (slot == nullptr || slot->has_value() || index + 1 >= words.size() || words[index + 1].empty()) {
@@ -196,14 +193,14 @@ namespace umbriel {
         return workspace;
       }
       const std::string_view selector = split.positional.front();
-      if (std::ranges::all_of(selector, [](char value) { return value >= '0' && value <= '9'; })) {
-        size_t index = 0;
-        const auto [end, error] = std::from_chars(selector.data(), selector.data() + selector.size(), index);
-        if (error != std::errc{} || end != selector.data() + selector.size() || index < 1 || index > kMaxWorkspaces) {
-          return std::nullopt;
-        }
-        workspace.reference = WorkspaceIndex{index};
+      const std::optional<size_t> index = workspaceSelectorIndex(selector);
+      if (index) {
+        workspace.reference = WorkspaceIndex{*index};
         return workspace;
+      }
+      // A digit-only word is an index this range refuses, never a name.
+      if (allDigits(selector)) {
+        return std::nullopt;
       }
       workspace.reference = WorkspaceName{std::string(selector)};
       return workspace;
@@ -250,12 +247,12 @@ namespace umbriel {
         if (const auto mode = layoutModeNamed(positional.front())) {
           return LayoutModeArg{.mode = mode, .toggleSequence = {}};
         }
-        if (positional.front() == "toggle") {
+        if (positional.front() == kLayoutModeToggleWord) {
           return LayoutModeArg{};
         }
         return std::nullopt;
       }
-      if (positional.front() != "toggle") {
+      if (positional.front() != kLayoutModeToggleWord) {
         return std::nullopt;
       }
       std::vector<LayoutMode> sequence;
@@ -278,7 +275,7 @@ namespace umbriel {
           || kind == ActionArgKind::CursorEffectCycle;
       const bool cursor = kind == ActionArgKind::CursorEffectSet || kind == ActionArgKind::CursorEffectCycle;
       const bool screen = kind == ActionArgKind::ScreenEffectSet || kind == ActionArgKind::ScreenEffectCycle;
-      const unsigned flags = cursor ? 0U : (screen ? kFlagOutput : kFlagWindow);
+      const unsigned flags = actionAllowedFlags(kind);
       const auto split = splitActionWords(words, flags);
       if (!split || split->positional.size() > 1) {
         return std::nullopt;
@@ -297,7 +294,7 @@ namespace umbriel {
     }
 
     std::optional<KeybindPayload> parseSdrWhiteWords(std::span<const std::string> words) {
-      const auto split = splitActionWords(words, kFlagOutput);
+      const auto split = splitActionWords(words, actionAllowedFlags(ActionArgKind::SdrWhite));
       if (!split || split->positional.size() != 1) {
         return std::nullopt;
       }
@@ -311,7 +308,7 @@ namespace umbriel {
     }
 
     std::optional<KeybindPayload> parseWindowMoveToWords(std::span<const std::string> words) {
-      const auto split = splitActionWords(words, kFlagWindow);
+      const auto split = splitActionWords(words, actionAllowedFlags(ActionArgKind::WindowMoveTo));
       if (!split || split->positional.size() != 3) {
         return std::nullopt;
       }
@@ -327,7 +324,7 @@ namespace umbriel {
     }
 
     std::optional<KeybindPayload> parseWindowMoveByWords(std::span<const std::string> words) {
-      const auto split = splitActionWords(words, kFlagWindow);
+      const auto split = splitActionWords(words, actionAllowedFlags(ActionArgKind::WindowMoveBy));
       int deltaX = 0;
       int deltaY = 0;
       if (!split
@@ -450,13 +447,20 @@ namespace umbriel {
          KeybindAction::OutputSdrWhite, ActionArgKind::SdrWhite},
         {"output-toggle", "<output>", "Add or remove an output from the desktop", KeybindAction::OutputToggle,
          ActionArgKind::Output},
-        {"overview-close", "", "Close the workspace overview", KeybindAction::OverviewClose},
-        {"overview-open", "", "Open the workspace overview", KeybindAction::OverviewOpen},
-        {"overview-toggle", "", "Open or close the workspace overview", KeybindAction::OverviewToggle},
+        {"overview-close", "", "Close the workspace overview or window spread", KeybindAction::OverviewClose},
+        {"overview-open", "[spread]", "Open the workspace overview, or the window spread", KeybindAction::OverviewOpen,
+         ActionArgKind::OverviewMode},
+        {"overview-toggle", "[spread]", "Open or close the workspace overview, or the window spread",
+         KeybindAction::OverviewToggle, ActionArgKind::OverviewMode},
         {"scratchpad-focus-next", "[<scratchpad>]", "Focus the next visible scratchpad window",
          KeybindAction::ScratchpadFocusNext, ActionArgKind::OptionalScratchpad},
         {"scratchpad-toggle", "[<scratchpad>]", "Show or hide the selected scratchpad windows",
          KeybindAction::ScratchpadToggle, ActionArgKind::OptionalScratchpad},
+        {"scratchpad-window-cycle", "[<scratchpad>]", "Show the next scratchpad window, or hide the scratchpad",
+         KeybindAction::ScratchpadWindowCycle, ActionArgKind::OptionalScratchpad},
+        {"scratchpad-window-cycle-previous", "[<scratchpad>]",
+         "Show the previous scratchpad window, or hide the scratchpad", KeybindAction::ScratchpadWindowCyclePrevious,
+         ActionArgKind::OptionalScratchpad},
         {"scratchpad-window-show-next", "[<scratchpad>]", "Show only the next scratchpad window",
          KeybindAction::ScratchpadWindowShowNext, ActionArgKind::OptionalScratchpad},
         {"scratchpad-window-show-previous", "[<scratchpad>]", "Show only the previous scratchpad window",
@@ -475,6 +479,8 @@ namespace umbriel {
         {"shortcuts-inhibit-toggle", "", "Toggle shortcuts inhibition for the focused surface",
          KeybindAction::ShortcutsInhibitToggle},
         {"spawn", "<cmd...>", "Run a command with a launch activation token", KeybindAction::Spawn,
+         ActionArgKind::Command},
+        {"spawn-floating", "<cmd...>", "Run a command whose first window opens floating", KeybindAction::SpawnFloating,
          ActionArgKind::Command},
         {"submap", "<name>", "Enter a submap layer, or leave one with 'reset'", KeybindAction::Submap,
          ActionArgKind::Submap},
@@ -526,7 +532,7 @@ namespace umbriel {
         {"window-focus-up", "", "Focus the next window up in the column", KeybindAction::WindowFocusUp},
         {"window-focus-warp", "<window-id>", "Focus or reveal a window and warp the cursor to it",
          KeybindAction::WindowFocusWarpId, ActionArgKind::WindowId},
-        {"window-kill", "[<window-id>]", "Kill the process owning the focused or given window",
+        {"window-kill", "[<window-id>]", "Forcefully close the focused or given window's client",
          KeybindAction::WindowKill, ActionArgKind::OptionalWindowId},
         {"window-minimize", "[<window-id>]", "Minimize the focused floating window, or the given window",
          KeybindAction::WindowMinimize, ActionArgKind::OptionalWindowId},
@@ -614,12 +620,14 @@ namespace umbriel {
          KeybindAction::ToggleFloating, ActionArgKind::OptionalWindowId},
         {"window-toggle-fullscreen", "", "Toggle fullscreen or exit a window covering the focus",
          KeybindAction::ToggleFullscreen},
-        {"window-toggle-maximize", "", "Toggle full width for the focused column", KeybindAction::ToggleMaximize},
+        {"window-toggle-maximize", "", "Toggle maximize for the focused window", KeybindAction::ToggleMaximize},
         {"window-toggle-maximize-to-edges", "", "Toggle maximize without gaps, struts, or borders",
          KeybindAction::ToggleMaximizeToEdges},
         {"window-toggle-pinned", "", "Pin the focused window above other windows", KeybindAction::TogglePinned},
         {"window-toggle-scratchpad", "[<scratchpad>]", "Move the focused window to or from a scratchpad",
          KeybindAction::WindowToggleScratchpad, ActionArgKind::OptionalScratchpad},
+        {"workspace-arrange", "<scrolling|dwindle|master>", "Arrange stacking windows with a temporary layout",
+         KeybindAction::WorkspaceArrange, ActionArgKind::ArrangeLayout},
         {"workspace-focus-last", "", "Focus the previously active workspace", KeybindAction::WorkspaceFocusLast},
         {"workspace-move-down", "", "Move the focused workspace down the list", KeybindAction::WorkspaceMoveDown},
         {"workspace-move-to-output", "<destination> [<workspace>] [--output <output>]",
@@ -642,6 +650,9 @@ namespace umbriel {
         {"workspace-previous", "", "Switch to the previous workspace on this output", KeybindAction::WorkspacePrevious},
         {"workspace-set-layout", "<scrolling|dwindle|master|stacking|toggle [mode1 mode2 ...]>",
          "Set the active workspace's layout mode", KeybindAction::WorkspaceSetLayout, ActionArgKind::LayoutMode},
+        {"workspace-swap", "<workspace> [--output <output>]",
+         "Swap the active workspace's windows with the selected one", KeybindAction::WorkspaceSwap,
+         ActionArgKind::Workspace},
         {"workspace-swap-active-output-down", "", "Swap active workspace windows with the output below",
          KeybindAction::WorkspaceSwapActiveOutputDown},
         {"workspace-swap-active-output-left", "", "Swap active workspace windows with the output left",
@@ -691,6 +702,38 @@ namespace umbriel {
       return "stacking";
     }
     return "scrolling";
+  }
+
+  unsigned actionAllowedFlags(ActionArgKind kind) {
+    switch (kind) {
+    case ActionArgKind::Workspace:
+    case ActionArgKind::WorkspaceMoveToOutput:
+      return kActionFlagOutput | kActionFlagName;
+    case ActionArgKind::WindowMoveTo:
+    case ActionArgKind::WindowMoveBy:
+    case ActionArgKind::WindowEffectSet:
+    case ActionArgKind::WindowEffectCycle:
+      return kActionFlagWindow;
+    case ActionArgKind::SdrWhite:
+    case ActionArgKind::ScreenEffectSet:
+    case ActionArgKind::ScreenEffectCycle:
+      return kActionFlagOutput;
+    default:
+      return 0U;
+    }
+  }
+
+  unsigned actionFlagMask(std::string_view word) {
+    if (word == kActionFlagOutputWord) {
+      return kActionFlagOutput;
+    }
+    if (word == kActionFlagWindowWord) {
+      return kActionFlagWindow;
+    }
+    if (word == kActionFlagNameWord) {
+      return kActionFlagName;
+    }
+    return 0U;
   }
 
   bool validActionFraction(double fraction) {
@@ -897,7 +940,7 @@ namespace umbriel {
         return FractionArg{.fraction = *delta};
       }
       case ActionArgKind::Workspace: {
-        const auto split = splitActionWords(words, kFlagOutput | kFlagName);
+        const auto split = splitActionWords(words, actionAllowedFlags(ActionArgKind::Workspace));
         auto workspace = split ? parseWorkspaceSelector(*split) : std::nullopt;
         if (!workspace) {
           return std::nullopt;
@@ -905,7 +948,7 @@ namespace umbriel {
         return std::move(*workspace);
       }
       case ActionArgKind::WorkspaceMoveToOutput: {
-        auto split = splitActionWords(words, kFlagOutput | kFlagName);
+        auto split = splitActionWords(words, actionAllowedFlags(ActionArgKind::WorkspaceMoveToOutput));
         if (!split || split->positional.empty()) {
           return std::nullopt;
         }
@@ -988,10 +1031,17 @@ namespace umbriel {
       }
       case ActionArgKind::SkipConfirmation: {
         const auto word = optionalWord(words);
-        if (!word || (!word->empty() && *word != "skip-confirmation")) {
+        if (!word || (!word->empty() && *word != kSkipConfirmationWord)) {
           return std::nullopt;
         }
         return QuitArg{.skipConfirmation = !word->empty()};
+      }
+      case ActionArgKind::OverviewMode: {
+        const auto word = optionalWord(words);
+        if (!word || (!word->empty() && *word != kOverviewSpreadWord)) {
+          return std::nullopt;
+        }
+        return OverviewModeArg{.spread = !word->empty()};
       }
       case ActionArgKind::SdrWhite:
         return parseSdrWhiteWords(words);
@@ -1001,6 +1051,14 @@ namespace umbriel {
           return std::nullopt;
         }
         return std::move(*mode);
+      }
+      case ActionArgKind::ArrangeLayout: {
+        const auto word = singleWord(words);
+        const auto mode = word ? layoutModeNamed(*word) : std::nullopt;
+        if (!mode || *mode == LayoutMode::Stacking) {
+          return std::nullopt;
+        }
+        return ArrangeLayoutArg{.mode = *mode};
       }
       case ActionArgKind::WindowMoveTo:
         return parseWindowMoveToWords(words);
@@ -1053,50 +1111,63 @@ namespace umbriel {
     return words.has_value() && parseActionWords(*words, output);
   }
 
+  std::optional<EffectKind> effectSlotKind(KeybindAction action) {
+    switch (action) {
+    case KeybindAction::EffectWindowSet:
+    case KeybindAction::EffectWindowCycle:
+      return EffectKind::Window;
+    case KeybindAction::EffectBorderSet:
+    case KeybindAction::EffectBorderCycle:
+      return EffectKind::Border;
+    case KeybindAction::EffectScreenSet:
+    case KeybindAction::EffectScreenCycle:
+      return EffectKind::Screen;
+    case KeybindAction::EffectCursorSet:
+    case KeybindAction::EffectCursorCycle:
+      return EffectKind::Cursor;
+    default:
+      return std::nullopt;
+    }
+  }
+
   std::optional<EffectActionReference> effectActionReference(const Keybind& bind) {
+    const std::optional<EffectKind> kind = effectSlotKind(bind.action);
+    if (!kind) {
+      return std::nullopt;
+    }
     std::string_view name;
-    EffectKind kind = EffectKind::Window;
-    bool poolRequired = false;
     switch (bind.action) {
     case KeybindAction::EffectWindowSet:
     case KeybindAction::EffectWindowCycle:
-      if (const auto* arg = payloadIf<EffectWindowArg>(bind)) {
-        name = arg->name;
-      }
-      kind = EffectKind::Window;
-      poolRequired = bind.action == KeybindAction::EffectWindowCycle;
-      break;
     case KeybindAction::EffectBorderSet:
     case KeybindAction::EffectBorderCycle:
       if (const auto* arg = payloadIf<EffectWindowArg>(bind)) {
         name = arg->name;
       }
-      kind = EffectKind::Border;
-      poolRequired = bind.action == KeybindAction::EffectBorderCycle;
       break;
     case KeybindAction::EffectScreenSet:
     case KeybindAction::EffectScreenCycle:
       if (const auto* arg = payloadIf<EffectScreenArg>(bind)) {
         name = arg->name;
       }
-      kind = EffectKind::Screen;
-      poolRequired = bind.action == KeybindAction::EffectScreenCycle;
       break;
     case KeybindAction::EffectCursorSet:
     case KeybindAction::EffectCursorCycle:
       if (const auto* arg = payloadIf<EffectCursorArg>(bind)) {
         name = arg->name;
       }
-      kind = EffectKind::Cursor;
-      poolRequired = bind.action == KeybindAction::EffectCursorCycle;
       break;
     default:
-      return std::nullopt;
+      break;
     }
     if (name.empty() || name == kEffectOff) {
       return std::nullopt;
     }
-    return EffectActionReference{.name = name, .kind = kind, .poolRequired = poolRequired};
+    const bool cycle = bind.action == KeybindAction::EffectWindowCycle
+        || bind.action == KeybindAction::EffectBorderCycle
+        || bind.action == KeybindAction::EffectScreenCycle
+        || bind.action == KeybindAction::EffectCursorCycle;
+    return EffectActionReference{.name = name, .kind = *kind, .poolRequired = cycle};
   }
 
   std::vector<Keybind> defaultKeybinds() {

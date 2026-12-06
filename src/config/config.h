@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -53,7 +54,7 @@ namespace umbriel {
     All = Tiled | Floating | Pinned,
   };
 
-  // Which maximize state a tiled window's own maximize request enters (client_maximize).
+  // Which maximize state a tiled or stacking window's own maximize request enters (client_maximize).
   enum class ClientMaximize : uint8_t {
     Column,
     Edges,
@@ -71,12 +72,6 @@ namespace umbriel {
     Scroll,
     // Narrow the slots until every tab fits.
     Shrink,
-  };
-
-  enum class TitleAlign : uint8_t {
-    Left,
-    Center,
-    Right,
   };
 
   struct AccelProfile {
@@ -143,11 +138,23 @@ namespace umbriel {
     bool operator==(const WorkspaceConfig&) const = default;
   };
 
-  // A user-defined scratchpad. An empty list means that Umbriel provides the
-  // implicit scratchpad named "default" instead.
+  // The scratchpad Umbriel provides when the configuration defines none; a wordless scratchpad action addresses it
+  // too.
+  inline constexpr std::string_view kImplicitScratchpad = "default";
+
+  // A user-defined scratchpad. An empty list means Umbriel provides the implicit scratchpad
+  // `kImplicitScratchpad` instead.
   struct ScratchpadConfig {
     std::string name;
     std::string spawnWhenEmpty;
+    bool hideWhenEmpty = false;
+    bool proportionalSize = false;
+    // A shown pad holds its output's pointer and keyboard, and leaves when a window behind it would get them.
+    bool modal = true;
+    // A shown pad stays up when its output switches workspace.
+    bool sticky = false;
+    // Layout overrides as in [[workspace]]. Without `mode` the pad uses stacking, not the global [layout] mode.
+    WorkspaceLayoutOverrides layout{};
     bool operator==(const ScratchpadConfig&) const = default;
   };
 
@@ -225,6 +232,8 @@ namespace umbriel {
     Disabled,
     Always,
     Fullscreen,
+    // Like Fullscreen, but counts fullscreen windows on every workspace of the output, not only the active one.
+    FullscreenAny,
   };
 
   // Whether a keyboard layout change applies to the whole session or only to the
@@ -232,6 +241,15 @@ namespace umbriel {
   enum class TrackLayout : uint8_t {
     Global,
     Window,
+  };
+
+  // How the pointer moves keyboard focus. Sloppy focuses the window under a moving pointer only when it differs from
+  // the window the pointer was last over, so focus given elsewhere stays until the pointer reaches another window.
+  // Always focuses the window under the pointer on every motion. Neither changes focus while the pointer is still.
+  enum class FollowsMouse : uint8_t {
+    Off,
+    Sloppy,
+    Always,
   };
 
   // How a touchpad device turns motion into scroll events: two fingers anywhere on the surface, or along
@@ -261,6 +279,15 @@ namespace umbriel {
     Sticky,
   };
 
+  // What a touchpad swipe in one direction drives. Workspaces switches along the workspace axis and scrolls the strip
+  // across it; the overview values open that overview mode.
+  enum class SwipeAction : uint8_t {
+    None,
+    Workspaces,
+    Overview,
+    OverviewSpread,
+  };
+
   enum class WindowDragToggle : uint8_t {
     None,
     Floating,
@@ -284,7 +311,14 @@ namespace umbriel {
     Gamma22,
     Srgb,
   };
-  [[nodiscard]] constexpr std::string_view hdrModeName(HdrMode mode) {
+  // SDR content policy for a characterized panel. `Native` stages no SDR
+  // output transform at all (pixels stay as they are without a profile);
+  // `Srgb` maps untagged SDR from sRGB into the panel's colorimetry.
+  enum class SdrGamut {
+    Srgb,
+    Native,
+  };
+  constexpr std::string_view hdrModeName(HdrMode mode) {
     switch (mode) {
     case HdrMode::Off:
       return "off";
@@ -297,21 +331,20 @@ namespace umbriel {
     }
     return "off";
   }
-  [[nodiscard]] constexpr bool vrrEnabled(VrrMode mode, bool fullscreen) {
-    return mode == VrrMode::Always || (mode == VrrMode::Fullscreen && fullscreen);
+  constexpr bool vrrEnabled(VrrMode mode, bool fullscreen) {
+    return mode == VrrMode::Always || ((mode == VrrMode::Fullscreen || mode == VrrMode::FullscreenAny) && fullscreen);
   }
-  [[nodiscard]] constexpr bool hdrEnabled(HdrMode mode, bool fullscreen, bool autoEligible) {
+  constexpr bool hdrEnabled(HdrMode mode, bool fullscreen, bool autoEligible) {
     return mode == HdrMode::On
         || (mode == HdrMode::Auto && autoEligible)
         || (mode == HdrMode::Fullscreen && fullscreen);
   }
-  [[nodiscard]] constexpr bool effectiveVrrEnabled(
+  constexpr bool effectiveVrrEnabled(
       VrrMode outputMode, bool outputFullscreen, std::optional<VrrMode> windowMode, bool windowFullscreen
   ) {
     return windowMode ? vrrEnabled(*windowMode, windowFullscreen) : vrrEnabled(outputMode, outputFullscreen);
   }
-  [[nodiscard]] constexpr bool
-  tearingEnabled(bool outputAllowed, std::optional<bool> windowOverride, bool clientHintAsync) {
+  constexpr bool tearingEnabled(bool outputAllowed, std::optional<bool> windowOverride, bool clientHintAsync) {
     return outputAllowed && windowOverride.value_or(clientHintAsync);
   }
   struct OutputRule {
@@ -333,7 +366,16 @@ namespace umbriel {
     HdrMode hdr = HdrMode::Off;
     float sdrWhite = 203.0F;
     SdrTransfer sdrTransfer = SdrTransfer::Gamma22;
-    std::optional<std::string> screenEffect; // "off" disables the default
+    // Panel characterization for SDR gamut limiting: "none", "edid", or a path
+    // to an ICC matrix-shaper display profile. The bytes are parsed at apply
+    // time and an unreadable path falls back to "edid". The mtime stamps the
+    // rule so a reload of an edited profile re-reads it (change detection and
+    // the characterization cache both key on it).
+    std::string colorProfile = "none";
+    std::int64_t colorProfileMtime = 0;
+    SdrGamut sdrGamut = SdrGamut::Native;
+    std::optional<std::string> screenEffect;     // "off" disables the default
+    std::optional<std::string> screenCastEffect; // "off" disables effects.screen_cast here
     // Render bit depth for SDR output: 8 (default) or 10 for 10-bit SDR.
     int bitDepth = 8;
     // Explicit workspace inventory. A count creates anonymous positional
@@ -351,6 +393,8 @@ namespace umbriel {
     // it scroll perpendicular to this.
     WorkspaceAxis workspaceAxis = WorkspaceAxis::Vertical;
     struct Layout {
+      // Layout mode inherited by workspaces on this output.
+      std::optional<LayoutMode> mode;
       struct Scrolling {
         // Initial strip-axis extent inherited by workspaces on this output.
         std::optional<double> defaultExtentFraction;
@@ -368,7 +412,7 @@ namespace umbriel {
     Game,
   };
 
-  [[nodiscard]] constexpr std::string_view contentTypeName(ContentType type) {
+  constexpr std::string_view contentTypeName(ContentType type) {
     switch (type) {
     case ContentType::None:
       return "none";
@@ -387,6 +431,8 @@ namespace umbriel {
   struct WindowRuleState {
     bool focused = false;
     bool floating = false;
+    bool fullscreen = false;
+    bool maximized = false;
     bool maximizedToEdges = false;
     bool pinned = false;
     bool scratchpad = false;
@@ -397,8 +443,9 @@ namespace umbriel {
     bool dialog = false;
     // A live image-copy session reads this window's capture source: a window screencast or screenshot.
     bool castTarget = false;
+    std::optional<LayoutMode> layout = std::nullopt;
 
-    [[nodiscard]] bool operator==(const WindowRuleState& other) const = default;
+    bool operator==(const WindowRuleState& other) const = default;
   };
 
   // The alternatives of one selector, written as a single string or as an array of them; a value matches when any one
@@ -414,19 +461,24 @@ namespace umbriel {
       return *this;
     }
     // A list with no pattern, or only an empty one, places no constraint.
-    [[nodiscard]] bool constrains() const {
+    bool constrains() const {
       return std::ranges::any_of(patterns, [](const std::string& pattern) { return !pattern.empty(); });
     }
-    [[nodiscard]] bool operator==(const RegexPatterns& other) const { return patterns == other.patterns; }
+    bool operator==(const RegexPatterns& other) const { return patterns == other.patterns; }
   };
 
   struct WindowRule {
     RegexPatterns appIdPatterns;
     RegexPatterns titlePatterns;
     RegexPatterns xdgTagPatterns;
+    // The output the window is on or about to open on: connector name or "<make> <model> <serial>" descriptor.
+    RegexPatterns outputPatterns;
     std::optional<ContentType> matchContentType;
+    std::vector<LayoutMode> matchLayouts;
     std::optional<bool> matchFocused;
     std::optional<bool> matchFloating;
+    std::optional<bool> matchFullscreen;
+    std::optional<bool> matchMaximized;
     std::optional<bool> matchMaximizedToEdges;
     std::optional<bool> matchPinned;
     std::optional<bool> matchScratchpad;
@@ -458,6 +510,8 @@ namespace umbriel {
     // Lets a modal dialog hang on its parent's frame (true, the default) or opens it as an ordinary window (false).
     std::optional<bool> attachToParent;
     std::optional<bool> confinePointer;
+    // Multiplies touchpad scrolling sent to matching windows, on top of `[input.touchpad] scroll_factor`.
+    std::optional<double> touchpadScrollFactor;
     // Whether matching windows may activate client-requested keyboard shortcut inhibition (true by default).
     std::optional<bool> allowShortcutsInhibit;
     // Keep a hidden window unsuspended and pace its frame callbacks at its output's refresh rate, for clients whose
@@ -469,18 +523,47 @@ namespace umbriel {
     // true forces async preference, and false vetoes it.
     std::optional<bool> allowTearing;
     std::optional<HdrMode> hdr;
+    std::optional<double> dimBehind;
     std::optional<double> opacity; // 0.0-1.0
     std::optional<bool> blur;
     std::optional<bool> blurPopups;
+    std::optional<bool> blurClientRequests;
     std::optional<double> blurIgnoreAlpha;
     std::optional<bool> blurOptimized;
     std::optional<TitleBarMode> titleBar;
     // Overrides [appearance.title_bar] buttons, read from the title outward.
     std::optional<std::vector<TitleBarButton>> titleBarButtons;
+    // Overrides the remaining [appearance.title_bar] fields for windows this rule matches.
+    std::optional<int> titleBarHeight;
+    std::optional<std::string> titleBarFont;
+    std::optional<TitleAlign> titleBarTitleAlign;
+    std::optional<TitleBarButtonSide> titleBarButtonPosition;
+    std::optional<int> titleBarButtonCornerRadius;
+    std::optional<int> titleBarButtonSize;
+    std::optional<int> titleBarButtonGap;
+    std::optional<int> titleBarButtonPadding;
+    std::optional<TitleBarButtonGlyph> titleBarButtonGlyph;
+    std::optional<int> titleBarButtonGlyphSize;
+    std::optional<double> titleBarButtonGlyphStroke;
+    std::optional<bool> titleBarButtonBackground;
     // Overrides [colors.border] for windows this rule matches.
     std::optional<std::array<float, 4>> borderColorFocused;
     std::optional<std::array<float, 4>> borderColorUnfocused;
     std::optional<std::array<float, 4>> borderColorOuter;
+    // Overrides [colors.title_bar] for windows this rule matches.
+    std::optional<std::array<float, 4>> titleBarBackground;
+    std::optional<std::array<float, 4>> titleBarBackgroundUnfocused;
+    std::optional<std::array<float, 4>> titleBarText;
+    std::optional<std::array<float, 4>> titleBarTextUnfocused;
+    std::optional<std::array<float, 4>> titleBarClose;
+    std::optional<std::array<float, 4>> titleBarCloseGlyph;
+    std::optional<std::array<float, 4>> titleBarCloseGlyphHover;
+    std::optional<std::array<float, 4>> titleBarMaximize;
+    std::optional<std::array<float, 4>> titleBarMaximizeGlyph;
+    std::optional<std::array<float, 4>> titleBarMaximizeGlyphHover;
+    std::optional<std::array<float, 4>> titleBarMinimize;
+    std::optional<std::array<float, 4>> titleBarMinimizeGlyph;
+    std::optional<std::array<float, 4>> titleBarMinimizeGlyphHover;
     // Override [appearance] border_width, outer_border_width, corner_radius, and shadow.enabled for windows this rule
     // matches.
     std::optional<int> borderWidth;
@@ -489,16 +572,21 @@ namespace umbriel {
     std::optional<bool> shadow;
     // Override [effects] border and window for windows this rule matches; "off" disables the default.
     std::optional<std::string> borderEffect;
+    std::optional<bool> borderUnfocused;
     std::optional<std::string> windowEffect;
 
     // See RegexPatterns: the regexes are derived from the patterns, so equality compares the patterns alone.
-    [[nodiscard]] bool operator==(const WindowRule& other) const {
+    bool operator==(const WindowRule& other) const {
       return appIdPatterns == other.appIdPatterns
           && titlePatterns == other.titlePatterns
           && xdgTagPatterns == other.xdgTagPatterns
+          && outputPatterns == other.outputPatterns
           && matchContentType == other.matchContentType
+          && matchLayouts == other.matchLayouts
           && matchFocused == other.matchFocused
           && matchFloating == other.matchFloating
+          && matchFullscreen == other.matchFullscreen
+          && matchMaximized == other.matchMaximized
           && matchMaximizedToEdges == other.matchMaximizedToEdges
           && matchPinned == other.matchPinned
           && matchScratchpad == other.matchScratchpad
@@ -529,27 +617,56 @@ namespace umbriel {
           && focusOnActivate == other.focusOnActivate
           && attachToParent == other.attachToParent
           && confinePointer == other.confinePointer
+          && touchpadScrollFactor == other.touchpadScrollFactor
           && allowShortcutsInhibit == other.allowShortcutsInhibit
           && backgroundRender == other.backgroundRender
           && blockCapture == other.blockCapture
           && vrr == other.vrr
           && allowTearing == other.allowTearing
           && hdr == other.hdr
+          && dimBehind == other.dimBehind
           && opacity == other.opacity
           && blur == other.blur
           && blurPopups == other.blurPopups
+          && blurClientRequests == other.blurClientRequests
           && blurIgnoreAlpha == other.blurIgnoreAlpha
           && blurOptimized == other.blurOptimized
           && titleBar == other.titleBar
           && titleBarButtons == other.titleBarButtons
+          && titleBarHeight == other.titleBarHeight
+          && titleBarFont == other.titleBarFont
+          && titleBarTitleAlign == other.titleBarTitleAlign
+          && titleBarButtonPosition == other.titleBarButtonPosition
+          && titleBarButtonCornerRadius == other.titleBarButtonCornerRadius
+          && titleBarButtonSize == other.titleBarButtonSize
+          && titleBarButtonGap == other.titleBarButtonGap
+          && titleBarButtonPadding == other.titleBarButtonPadding
+          && titleBarButtonGlyph == other.titleBarButtonGlyph
+          && titleBarButtonGlyphSize == other.titleBarButtonGlyphSize
+          && titleBarButtonGlyphStroke == other.titleBarButtonGlyphStroke
+          && titleBarButtonBackground == other.titleBarButtonBackground
           && borderColorFocused == other.borderColorFocused
           && borderColorUnfocused == other.borderColorUnfocused
           && borderColorOuter == other.borderColorOuter
+          && titleBarBackground == other.titleBarBackground
+          && titleBarBackgroundUnfocused == other.titleBarBackgroundUnfocused
+          && titleBarText == other.titleBarText
+          && titleBarTextUnfocused == other.titleBarTextUnfocused
+          && titleBarClose == other.titleBarClose
+          && titleBarCloseGlyph == other.titleBarCloseGlyph
+          && titleBarCloseGlyphHover == other.titleBarCloseGlyphHover
+          && titleBarMaximize == other.titleBarMaximize
+          && titleBarMaximizeGlyph == other.titleBarMaximizeGlyph
+          && titleBarMaximizeGlyphHover == other.titleBarMaximizeGlyphHover
+          && titleBarMinimize == other.titleBarMinimize
+          && titleBarMinimizeGlyph == other.titleBarMinimizeGlyph
+          && titleBarMinimizeGlyphHover == other.titleBarMinimizeGlyphHover
           && borderWidth == other.borderWidth
           && outerBorderWidth == other.outerBorderWidth
           && cornerRadius == other.cornerRadius
           && shadow == other.shadow
           && borderEffect == other.borderEffect
+          && borderUnfocused == other.borderUnfocused
           && windowEffect == other.windowEffect;
     }
   };
@@ -578,27 +695,56 @@ namespace umbriel {
     std::optional<bool> focusOnActivate;
     std::optional<bool> attachToParent;
     std::optional<bool> confinePointer;
+    std::optional<double> touchpadScrollFactor;
     std::optional<bool> allowShortcutsInhibit;
     std::optional<bool> backgroundRender;
     std::optional<bool> blockCapture;
     std::optional<VrrMode> vrr;
     std::optional<bool> allowTearing;
     std::optional<HdrMode> hdr;
+    std::optional<double> dimBehind;
     std::optional<double> opacity;
     std::optional<bool> blur;
     std::optional<bool> blurPopups;
+    std::optional<bool> blurClientRequests;
     std::optional<double> blurIgnoreAlpha;
     std::optional<bool> blurOptimized;
     std::optional<TitleBarMode> titleBar;
     std::optional<std::vector<TitleBarButton>> titleBarButtons;
+    std::optional<int> titleBarHeight;
+    std::optional<std::string> titleBarFont;
+    std::optional<TitleAlign> titleBarTitleAlign;
+    std::optional<TitleBarButtonSide> titleBarButtonPosition;
+    std::optional<int> titleBarButtonCornerRadius;
+    std::optional<int> titleBarButtonSize;
+    std::optional<int> titleBarButtonGap;
+    std::optional<int> titleBarButtonPadding;
+    std::optional<TitleBarButtonGlyph> titleBarButtonGlyph;
+    std::optional<int> titleBarButtonGlyphSize;
+    std::optional<double> titleBarButtonGlyphStroke;
+    std::optional<bool> titleBarButtonBackground;
     std::optional<std::array<float, 4>> borderColorFocused;
     std::optional<std::array<float, 4>> borderColorUnfocused;
     std::optional<std::array<float, 4>> borderColorOuter;
+    std::optional<std::array<float, 4>> titleBarBackground;
+    std::optional<std::array<float, 4>> titleBarBackgroundUnfocused;
+    std::optional<std::array<float, 4>> titleBarText;
+    std::optional<std::array<float, 4>> titleBarTextUnfocused;
+    std::optional<std::array<float, 4>> titleBarClose;
+    std::optional<std::array<float, 4>> titleBarCloseGlyph;
+    std::optional<std::array<float, 4>> titleBarCloseGlyphHover;
+    std::optional<std::array<float, 4>> titleBarMaximize;
+    std::optional<std::array<float, 4>> titleBarMaximizeGlyph;
+    std::optional<std::array<float, 4>> titleBarMaximizeGlyphHover;
+    std::optional<std::array<float, 4>> titleBarMinimize;
+    std::optional<std::array<float, 4>> titleBarMinimizeGlyph;
+    std::optional<std::array<float, 4>> titleBarMinimizeGlyphHover;
     std::optional<int> borderWidth;
     std::optional<int> outerBorderWidth;
     std::optional<int> cornerRadius;
     std::optional<bool> shadow;
     std::optional<std::string> borderEffect;
+    std::optional<bool> borderUnfocused;
     std::optional<std::string> windowEffect;
     bool operator==(const ResolvedWindowRule&) const = default;
   };
@@ -617,26 +763,32 @@ namespace umbriel {
     std::optional<bool> matchAtStartup;
     std::optional<bool> blur;
     std::optional<bool> blurPopups;
+    std::optional<double> dimBehind;
     std::optional<double> ignoreAlpha;
     std::optional<bool> optimized;
+    std::optional<bool> blockCapture;
 
     // See WindowRule: the regexes are derived from the patterns.
-    [[nodiscard]] bool operator==(const LayerRule& other) const {
+    bool operator==(const LayerRule& other) const {
       return namespacePatterns == other.namespacePatterns
           && matchLayer == other.matchLayer
           && matchAtStartup == other.matchAtStartup
           && blur == other.blur
           && blurPopups == other.blurPopups
+          && dimBehind == other.dimBehind
           && ignoreAlpha == other.ignoreAlpha
-          && optimized == other.optimized;
+          && optimized == other.optimized
+          && blockCapture == other.blockCapture;
     }
   };
 
   struct ResolvedLayerRule {
     std::optional<bool> blur;
     std::optional<bool> blurPopups;
+    std::optional<double> dimBehind;
     std::optional<double> ignoreAlpha;
     std::optional<bool> optimized;
+    std::optional<bool> blockCapture;
     bool operator==(const ResolvedLayerRule&) const = default;
   };
 
@@ -648,7 +800,7 @@ namespace umbriel {
     std::vector<std::string> allowGlobals;
 
     // See WindowRule: the regexes are derived from the patterns.
-    [[nodiscard]] bool operator==(const SecurityContextRule& other) const {
+    bool operator==(const SecurityContextRule& other) const {
       return sandboxEnginePatterns == other.sandboxEnginePatterns
           && appIdPatterns == other.appIdPatterns
           && allowGlobals == other.allowGlobals;
@@ -731,12 +883,22 @@ namespace umbriel {
         TitleBarMode mode = TitleBarMode::Off;
         int height = 28;
         std::string font = "sans 10";
+        TitleAlign titleAlign = TitleAlign::Left;
         TitleBarButtonSide buttonPosition = TitleBarButtonSide::Right;
         int buttonCornerRadius = -1;
+        int buttonSize = -1;
+        int buttonGap = 8;
+        int buttonPadding = -1;
         TitleBarButtonGlyph buttonGlyph = TitleBarButtonGlyph::Hover;
+        // Symbol side and stroke width in logical pixels; -1 derives each from the button size.
+        int buttonGlyphSize = -1;
+        double buttonGlyphStroke = -1.0;
         bool buttonBackground = true;
         // Read from the title outward: the last one sits at the bar's edge.
         std::vector<TitleBarButton> buttons{TitleBarButton::Minimize, TitleBarButton::Maximize, TitleBarButton::Close};
+        TitleBarButtonGeometry buttonGeometry() const {
+          return {.size = buttonSize, .gap = buttonGap, .padding = buttonPadding};
+        }
         bool operator==(const TitleBar&) const = default;
       } titleBar;
       int borderWidth = 2;
@@ -748,6 +910,8 @@ namespace umbriel {
       bool opaqueFullscreen = true;
       struct Blur {
         bool enabled = true;
+        // Default for honoring client-requested backdrop blur; window rules may override it.
+        bool clientRequests = true;
         bool optimized = true;
         int passes = 2;
         int radius = 5;
@@ -796,7 +960,7 @@ namespace umbriel {
       } tabBar;
       bool preferNoCsd = true;
 
-      [[nodiscard]] int totalBorderWidth() const { return borderWidth + outerBorderWidth; }
+      int totalBorderWidth() const { return borderWidth + outerBorderWidth; }
       bool operator==(const Appearance&) const = default;
     } appearance;
 
@@ -806,6 +970,9 @@ namespace umbriel {
       AnimationCurve curve{.easing = Easing::EaseOutCubic};
       std::map<std::string, BezierCurve> beziers;
       std::map<std::string, SpringConfig> springs;
+      // While the tiles that fill a closed tile's space wait for their clients, an instant close keeps the closed
+      // tile's last frame there until they have redrawn.
+      bool holdsClosedTile() const { return !(enabled && windowsOut.enabled); }
 
       struct WindowsIn {
         std::string effect;
@@ -899,9 +1066,10 @@ namespace umbriel {
         bool operator==(const WindowsOpacity&) const = default;
       } windowsOpacity;
 
+      // The black shade over unfocused windows. With `enabled = false` or animation off it applies unfaded.
       struct DimUnfocused {
         std::string effect;
-        bool enabled = false;
+        bool enabled = true;
         int durationMs = 250;
         AnimationCurve curve{.easing = Easing::EaseOutCubic};
         double dim = 0.0;
@@ -936,7 +1104,7 @@ namespace umbriel {
         const std::string* effect = nullptr;
         bool enabled = false;
       };
-      [[nodiscard]] EventEffect eventEffect(AnimationEvent event) const {
+      EventEffect eventEffect(AnimationEvent event) const {
         switch (event) {
         case AnimationEvent::WindowsIn:
           return {&windowsIn.effect, windowsIn.enabled};
@@ -959,6 +1127,7 @@ namespace umbriel {
         case AnimationEvent::Window:
         case AnimationEvent::Overlay:
         case AnimationEvent::BorderEffect:
+        case AnimationEvent::WindowsResize:
         case AnimationEvent::Drag:
           return {};
         }
@@ -986,8 +1155,17 @@ namespace umbriel {
       // Keyboard shortcut badges on overview cards. Pressing a badge key focuses
       // that window and closes the overview.
       bool shortcuts = true;
+      // Window title on every overview card.
+      bool titles = true;
+      // Close button on every overview card.
+      bool closeButtons = true;
       // Favorite badge keys in preference order, one ASCII character each.
       std::string shortcutKeys = "1234567890";
+      struct Spread {
+        bool allWorkspaces = true;
+        bool allOutputs = true;
+        bool operator==(const Spread&) const = default;
+      } spread;
       bool operator==(const Overview&) const = default;
     } overview;
 
@@ -1017,6 +1195,8 @@ namespace umbriel {
         CenterFocusedColumn centerFocused = CenterFocusedColumn::Never;
         // Center the column picked in the overview on close, like column-center, whatever centerFocused says.
         bool centerOnOverviewSelect = false;
+        // Logical pixels per layout-scroll action.
+        int scrollStep = 60;
         bool operator==(const Scrolling&) const = default;
       } scrolling;
       struct Dwindle {
@@ -1048,8 +1228,8 @@ namespace umbriel {
 
     // Clear `layout.gap` outside decoration edges: borders are drawn outside the
     // surface, so tile spacing and usable-area insets include total border width.
-    [[nodiscard]] int layoutGap() const { return layout.gap + 2 * appearance.totalBorderWidth(); }
-    [[nodiscard]] int layoutEdgePad() const { return layout.gap + appearance.totalBorderWidth(); }
+    int layoutGap() const { return layout.gap + 2 * appearance.totalBorderWidth(); }
+    int layoutEdgePad() const { return layout.gap + appearance.totalBorderWidth(); }
 
     struct Workspaces {
       // Re-selecting the active workspace jumps back to the previous one.
@@ -1098,7 +1278,7 @@ namespace umbriel {
       // Canonical PCI domain:bus:slot.function addresses.
       std::vector<std::string> ignoredPciAddresses;
 
-      [[nodiscard]] bool configured() const { return !ignoredDevices.empty() || !ignoredPciAddresses.empty(); }
+      bool configured() const { return !ignoredDevices.empty() || !ignoredPciAddresses.empty(); }
       bool operator==(const Drm&) const = default;
     } drm;
 
@@ -1170,6 +1350,24 @@ namespace umbriel {
         std::optional<ScrollMethod> scrollMethod;
         std::optional<ClickMethod> clickMethod;
         std::optional<TapButtonMap> tapButtonMap;
+        // Physical finger directions of a 3- or 4-finger swipe, independent of natural scrolling.
+        struct SwipeDirections {
+          SwipeAction up = SwipeAction::Workspaces;
+          SwipeAction down = SwipeAction::Workspaces;
+          SwipeAction left = SwipeAction::Workspaces;
+          SwipeAction right = SwipeAction::Workspaces;
+          bool operator==(const SwipeDirections&) const = default;
+        };
+        struct Gestures {
+          SwipeDirections threeFinger;
+          SwipeDirections fourFinger{
+              .up = SwipeAction::Overview,
+              .down = SwipeAction::OverviewSpread,
+              .left = SwipeAction::None,
+              .right = SwipeAction::None,
+          };
+          bool operator==(const Gestures&) const = default;
+        } gestures;
         bool operator==(const Touchpad&) const = default;
       } touchpad;
 
@@ -1183,7 +1381,9 @@ namespace umbriel {
         // One press latches scrolling on, the next releases it, instead of requiring a hold.
         std::optional<bool> scrollButtonLock;
         double sensitivity = 0.0;
-        int scrollWheelStep = 60;
+        // Wheel scroll multiplier for applications, same shape as the touchpad's; scales both the delta and the
+        // value120 notches, since most clients size a wheel step from the notches alone.
+        std::optional<Touchpad::ScrollFactor> scrollFactor;
         bool operator==(const Mouse&) const = default;
       } mouse;
 
@@ -1193,9 +1393,13 @@ namespace umbriel {
         bool hardwareCursor = true;
         // Warp to the window selected by explicit focus-navigation actions.
         bool followsFocus = false;
+        // Warp to a newly mapped window that receives initial focus.
+        bool warpOnOpen = false;
         bool hideWhenTyping = false;
         // Milliseconds without pointer activity before hiding the cursor. Zero disables it.
         int hideTimeoutMs = 0;
+        // Hide the cursor while the touchscreen is used; pointer activity restores it.
+        bool hideOnTouch = true;
         bool operator==(const Cursor&) const = default;
       } cursor;
 
@@ -1209,11 +1413,15 @@ namespace umbriel {
       } dragEdgeScroll;
 
       struct Focus {
-        bool followsMouse = false;
+        FollowsMouse followsMouse = FollowsMouse::Off;
+        bool followsMouseEnabled() const { return followsMouse != FollowsMouse::Off; }
         std::optional<double> followsMouseMaxScroll;
         // false narrows hover to focus alone: raising is left to clicks, keybinds, and activation, so sweeping the
         // pointer across a larger window underneath cannot bury the window above it.
         bool hoverRaises = true;
+        // false narrows refocus to focus alone: anything considered a refocus (workspace/output switch, layer unfocus,
+        // or higher up window close) does not raise the window.
+        bool refocusRaises = true;
         bool operator==(const Focus&) const = default;
       } focus;
 
@@ -1262,11 +1470,12 @@ namespace umbriel {
       };
 
       std::vector<Device> devices;
-      [[nodiscard]] const Device* findDevice(std::string_view name) const;
+      const Device* findDevice(std::string_view name) const;
       bool operator==(const Input&) const = default;
     } input;
 
     std::vector<Keybind> keybinds;
+    std::map<std::string, std::map<std::string, std::string>> globalShortcuts;
     std::vector<OutputRule> outputs;
     std::vector<WindowRule> windowRules;
     std::vector<LayerRule> layerRules;
@@ -1274,9 +1483,17 @@ namespace umbriel {
     std::vector<ScratchpadConfig> scratchpads;   // [[scratchpad]] definitions
     std::vector<WorkspaceConfig> workspaceRules; // [[workspace]] declarations and layout rules
 
+    // Capabilities are manager-wide, so a window rule may require blur even when the default is off.
+    bool clientBlurAvailable() const {
+      return appearance.blur.enabled
+          && (appearance.blur.clientRequests || std::ranges::any_of(windowRules, [](const WindowRule& rule) {
+                return rule.blurClientRequests.value_or(false);
+              }));
+    }
+
     // True when any surface may sample the cached background blur, so every
     // output has to keep its optimized blur node alive.
-    [[nodiscard]] bool optimizedBlurNeeded() const {
+    bool optimizedBlurNeeded() const {
       if (appearance.blur.optimized) {
         return true;
       }
@@ -1292,17 +1509,20 @@ namespace umbriel {
   };
 
   // Palette order shaders see through umbriel_palette_at: accent_primary, accent_secondary, warning, error.
-  [[nodiscard]] inline std::array<std::array<float, 4>, 4> effectPalette(const Config::Colors& colors) {
+  inline std::array<std::array<float, 4>, 4> effectPalette(const Config::Colors& colors) {
     return {colors.accentPrimary, colors.accentSecondary, colors.warning, colors.error};
   }
 
-  [[nodiscard]] const Config& config();
+  const Config& config();
+  // Write each load's diagnostics to the log. The compositor switches this on before loading; the CLI leaves it off
+  // and prints from `configDiagnostics()`, and a refused override logs nothing because its load is rolled back.
+  void setConfigDiagnosticLogging(bool enabled);
   void loadConfig(const char* explicitPath);
-  [[nodiscard]] ConfigReloadResult replaceConfig(const std::filesystem::path& explicitPath, std::string& errors);
-  [[nodiscard]] ConfigReloadResult reloadConfig();
-  [[nodiscard]] const std::vector<std::filesystem::path>& configWatchPaths();
-  [[nodiscard]] const std::vector<ConfigDiagnostic>& configDiagnostics();
-  [[nodiscard]] const std::filesystem::path& configRootPath();
-  [[nodiscard]] bool configFileMissing();
-  [[nodiscard]] bool configHasMissingIncludes();
+  ConfigReloadResult replaceConfig(const std::filesystem::path& explicitPath, std::string& errors);
+  ConfigReloadResult reloadConfig();
+  const std::vector<std::filesystem::path>& configWatchPaths();
+  const std::vector<ConfigDiagnostic>& configDiagnostics();
+  const std::filesystem::path& configRootPath();
+  bool configFileMissing();
+  bool configHasMissingIncludes();
 } // namespace umbriel

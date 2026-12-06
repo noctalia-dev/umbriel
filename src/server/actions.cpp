@@ -1,6 +1,7 @@
 #include "server/actions.h"
 
 #include "config/config.h"
+#include "config/keybind_parse.h"
 #include "input/cursor.h"
 #include "input/seat.h"
 #include "layout/layout.h"
@@ -12,6 +13,8 @@
 #include "scene/cheatsheet.h"
 #include "scene/quit_confirm.h"
 #include "server/focus.h"
+#include "server/keyboards.h"
+#include "server/overlays.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -20,15 +23,11 @@
 
 #include <algorithm>
 #include <array>
-#include <cerrno>
-#include <csignal>
 #include <cstdint>
-#include <cstring>
 #include <expected>
 #include <optional>
 #include <span>
 #include <string_view>
-#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -39,7 +38,7 @@ namespace umbriel {
     // Forward declarations: the composite focus/move-or-output actions below
     // are defined earlier in the file than the plain output actions they fall
     // through to.
-    template <wlr_direction D> bool actionOutputFocus(Server& server, const Keybind& bind, std::string* error);
+    bool focusOutput(Server& server, Output& target);
     template <wlr_direction D> bool actionColumnMoveToOutput(Server& server, const Keybind& bind, std::string* error);
     void finishWorkspaceTransfer(Server& server, View& focused);
 
@@ -53,7 +52,7 @@ namespace umbriel {
         return std::nullopt;
       }
 
-      const std::string_view name = arg->name.empty() ? std::string_view("default") : std::string_view(arg->name);
+      const std::string_view name = arg->name.empty() ? kImplicitScratchpad : std::string_view(arg->name);
       if (arg->name.empty() && !config().scratchpads.empty()) {
         if (error != nullptr) {
           *error = "scratchpad name required";
@@ -109,11 +108,30 @@ namespace umbriel {
       return target;
     }
 
-    // Layout-relative window actions have no workspace target while a detached
-    // scratchpad owns the seat. Explicit workspace and layout actions continue
-    // to use activeWorkspace(), which intentionally follows the pointer output.
+    // The workspace layout-relative window actions address: the scratchpad holding the seat (its focused window's, or
+    // the empty one open on the pointer output), else the pointer output's active workspace. Explicit workspace actions
+    // use activeWorkspace(), which intentionally follows the pointer output.
     Workspace* windowActionWorkspace(Server& server) {
-      return scratchpadHoldsFocus(server) ? nullptr : activeWorkspace(server);
+      if (View* view = focusedScratchpadWindow(server)) {
+        return view->workspace();
+      }
+      if (ScratchpadManager* scratchpad = server.scratchpadManager()) {
+        if (const std::string_view name = scratchpad->activeOn(server.outputFromWlr(server.preferredOutput()));
+            !name.empty() && seatFocusedWindow(server) == nullptr) {
+          return scratchpad->workspaceOf(name);
+        }
+      }
+      return activeWorkspace(server);
+    }
+
+    Workspace* focusActionWorkspace(Server& server, const Keybind& bind) {
+      if (bind.wheel != WheelDirection::None) {
+        return windowActionWorkspace(server);
+      }
+      View* focused = seatFocusedWindow(server);
+      Workspace* workspace = focused != nullptr ? focused->workspace() : windowActionWorkspace(server);
+      // Pinned windows can retain membership in an inactive workspace on their output.
+      return workspace != nullptr && !workspace->scratchpad() ? workspace->group()->active() : workspace;
     }
 
     // Window IDs are ext-foreign-toplevel identifiers, the same strings
@@ -142,7 +160,7 @@ namespace umbriel {
       Seat,       // the keyboard focus, else the active workspace's focused window
       Scratchpad, // the keyboard focus while it is a scratchpad window, else none
       Workspace,  // the active workspace's focused window, whatever holds the keyboard
-      Layout,     // the same, but none while a scratchpad window holds the keyboard
+      Layout,     // the focused window of windowActionWorkspace(): the scratchpad's while one holds the keyboard
       Recent,     // the most recently focused mapped window on any active workspace
     };
 
@@ -190,28 +208,6 @@ namespace umbriel {
         return viewByForeignIdentifier(server, id);
       }
       return focusedWindow(server);
-    }
-
-    const std::vector<double>& floatingPresetsFor(View& view) {
-      if (Output* output = view.currentOutput(); output != nullptr && output->workspaceGroup() != nullptr) {
-        if (Workspace* workspace = output->workspaceGroup()->active()) {
-          return workspace->layoutConfig().extentPresets;
-        }
-      }
-      return config().layout.extentPresets;
-    }
-
-    template <int Direction> void cycleScratchpadSize(View& view, bool width) {
-      const auto axis = view.floatingAxisBasis(width);
-      if (!axis) {
-        return;
-      }
-      const auto presets = boundedPresets(floatingPresetsFor(view), 1.0);
-      const double current = presetSnappedFraction(presets, (*axis)[0], (*axis)[1]);
-      const double next = nextFractionPreset(presets, current, Direction);
-      view.resizeFloatingFractions(
-          width ? std::optional(next) : std::nullopt, width ? std::nullopt : std::optional(next)
-      );
     }
 
     // Move `view` to `target` (possibly on another output), activate the target workspace, and focus the view. Floats
@@ -352,7 +348,9 @@ namespace umbriel {
     // Move the column of the window FocusSource::Layout picks to `target` as one structural unit. Rebuild it only
     // after snapshotting because every view transfer mutates the source layout. A floating window has no column, so
     // it follows the single-window behavior used by the directional output actions.
-    void moveFocusedColumnToWorkspace(Server& server, Workspace& target) {
+    void moveFocusedColumnToWorkspace(
+        Server& server, Workspace& target, std::optional<wlr_direction> direction = std::nullopt
+    ) {
       Workspace* source = windowActionWorkspace(server);
       View* focused = placementTarget(server, {}, FocusSource::Layout).value_or(nullptr);
       if (source == nullptr || source == &target || focused == nullptr) {
@@ -369,12 +367,26 @@ namespace umbriel {
       if (column.views.empty()) {
         return;
       }
+      // The column leaves its scratchpad as a unit; dropping membership first lets the rebuild move each window.
+      if (source->scratchpad()) {
+        for (View* view : column.views) {
+          server.scratchpadManager()->remove(view);
+        }
+      }
 
       target.exitFullscreenForIncomingView(focused);
 
       const int focusedTargetColumn = target.layout().columnOf(target.focusedView());
-      const int targetIndex =
+      int targetIndex =
           focusedTargetColumn >= 0 ? focusedTargetColumn + 1 : static_cast<int>(target.layout().columns().size());
+      if (direction && target.scrollingLayout() != nullptr) {
+        const bool vertical = target.scrollingVertical();
+        if (*direction == (vertical ? WLR_DIRECTION_DOWN : WLR_DIRECTION_RIGHT)) {
+          targetIndex = 0;
+        } else if (*direction == (vertical ? WLR_DIRECTION_UP : WLR_DIRECTION_LEFT)) {
+          targetIndex = static_cast<int>(target.layout().columns().size());
+        }
+      }
       rebuildTransferredColumn(target, column, targetIndex);
 
       target.markArrange();
@@ -383,10 +395,11 @@ namespace umbriel {
       finishWorkspaceTransfer(server, *focused);
     }
 
-    // Adjacent output in `direction` from the focused (cursor) output; null with
-    // a message when none exists. No wrap-around.
-    Output* adjacentOutput(Server& server, wlr_direction direction, std::string* error) {
-      Output* reference = server.outputFromWlr(server.preferredOutput());
+    // Adjacent to `reference`, or the pointer output when unspecified. No wrap-around.
+    Output* adjacentOutput(Server& server, wlr_direction direction, std::string* error, Output* reference = nullptr) {
+      if (reference == nullptr) {
+        reference = server.outputFromWlr(server.preferredOutput());
+      }
       if (reference == nullptr) {
         if (error != nullptr) {
           *error = "no outputs";
@@ -433,11 +446,15 @@ namespace umbriel {
         boxes.push_back({box.x, box.y, box.width, box.height});
       }
 
-      const std::optional<size_t> adjacent = foundReference
-          ? adjacentOutputIndex(
-                boxes, referenceIndex, outputDirection, server.cursor()->wlr()->x, server.cursor()->wlr()->y
-            )
-          : std::nullopt;
+      double refX = server.cursor()->wlr()->x;
+      double refY = server.cursor()->wlr()->y;
+      if (foundReference && reference != server.outputFromWlr(server.preferredOutput())) {
+        const OutputBox& box = boxes[referenceIndex];
+        refX = box.x + box.width / 2.0;
+        refY = box.y + box.height / 2.0;
+      }
+      const std::optional<size_t> adjacent =
+          foundReference ? adjacentOutputIndex(boxes, referenceIndex, outputDirection, refX, refY) : std::nullopt;
       if (!adjacent) {
         if (error != nullptr) {
           const char* name = nullptr;
@@ -463,6 +480,13 @@ namespace umbriel {
         return nullptr;
       }
       return outputs[*adjacent];
+    }
+
+    bool focusAdjacentOutput(Server& server, Workspace* workspace, wlr_direction direction, std::string* error) {
+      Output* reference = workspace != nullptr && !workspace->scratchpad() ? workspace->group()->output() : nullptr;
+      std::string message;
+      Output* target = adjacentOutput(server, direction, &message, reference);
+      return target != nullptr ? focusOutput(server, *target) : reject(error, std::move(message));
     }
 
     // The output `step` places away from the focused (cursor) output in layout order, wrapping at both ends. Null with
@@ -508,20 +532,22 @@ namespace umbriel {
     // actions resolve against the target monitor (focus is cursor-defined).
     void warpToOutputCenter(Server& server, Output& output) {
       const wlr_box usable = output.usableArea();
-      server.cursor()->warpTo(usable.x + usable.width / 2.0, usable.y + usable.height / 2.0);
+      server.cursor()->warpToPreservingFocus(usable.x + usable.width / 2.0, usable.y + usable.height / 2.0);
     }
 
     // Session
     bool actionSpawn(Server& server, const Keybind& bind, std::string* /*error*/) {
       const auto* arg = payloadIf<SpawnArg>(bind);
-      server.spawn(arg != nullptr ? arg->command.c_str() : "", nullptr, true);
+      server.spawn(
+          arg != nullptr ? arg->command.c_str() : "", nullptr, true, bind.action == KeybindAction::SpawnFloating
+      );
       return true;
     }
 
     bool actionSessionQuit(Server& server, const Keybind& bind, std::string* /*error*/) {
       const auto* arg = payloadIf<QuitArg>(bind);
       const bool skip = arg != nullptr && arg->skipConfirmation;
-      QuitConfirm* confirm = server.quitConfirm();
+      QuitConfirm* confirm = server.overlays().confirmation();
       // While locked the dialog would be hidden behind the lock surface, so quit
       // directly; the lock client's own UI is the confirmation there.
       if (!skip && !server.sessionLocked() && confirm != nullptr && !confirm->visible()) {
@@ -659,7 +685,7 @@ namespace umbriel {
     }
 
     bool actionKeyboardLayoutNext(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      return server.cycleKeyboardLayout();
+      return server.keyboards().cycleLayout();
     }
 
     bool actionShortcutsInhibitToggle(Server& server, const Keybind& /*bind*/, std::string* error) {
@@ -686,7 +712,7 @@ namespace umbriel {
     }
 
     bool actionScreenCastClear(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      server.clearScreenCastTarget();
+      server.permissions().clearScreenCastTarget();
       return true;
     }
 
@@ -702,7 +728,7 @@ namespace umbriel {
       if (view->extForeignIdentifier() == nullptr) {
         return reject(error, "window has no capture identifier");
       }
-      return server.setScreenCastWindow(*view, error);
+      return server.permissions().setScreenCastWindow(*view, error);
     }
 
     bool actionScreenCastSetOutput(Server& server, const Keybind& bind, std::string* error) {
@@ -714,19 +740,19 @@ namespace umbriel {
             error, arg != nullptr && !arg->output.empty() ? "unknown output: " + arg->output : "no focused output"
         );
       }
-      return server.setScreenCastOutput(*output, error);
+      return server.permissions().setScreenCastOutput(*output, error);
     }
 
     bool actionScreenCastFollowWindow(Server& server, const Keybind& /*bind*/, std::string* error) {
-      return server.followScreenCastWindow(error);
+      return server.permissions().followScreenCastWindow(error);
     }
 
     bool actionScreenCastFollowOutput(Server& server, const Keybind& /*bind*/, std::string* error) {
-      return server.followScreenCastOutput(error);
+      return server.permissions().followScreenCastOutput(error);
     }
 
     bool actionScreenCastFollowStop(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      server.stopFollowingScreenCast();
+      server.permissions().stopFollowingScreenCast();
       return true;
     }
 
@@ -754,8 +780,50 @@ namespace umbriel {
       if (view == nullptr) {
         return;
       }
+      // A focus binding reaching a tile under a fullscreen tile shows it.
+      if (Workspace* workspace = view->workspace()) {
+        workspace->endFullscreenOver(*view);
+      }
       server.focusView(view, FocusReason::Directional);
       maybeWarpCursorToWindow(server, view);
+    }
+
+    // The focused window as an action is about to move it, with where it rests, to tell whether the action moved it.
+    struct FocusedMove {
+      View* view = nullptr;
+      wlr_box target{};
+    };
+
+    FocusedMove beginFocusedMove(Server& server) {
+      View* focused = seatFocusedWindow(server);
+      if ((!config().input.cursor.followsFocus && !config().input.focus.followsMouseEnabled()) || focused == nullptr) {
+        return {};
+      }
+      View* view = focused->placementRoot();
+      if (!view->mapped()) {
+        return {};
+      }
+      return {.view = view, .target = server.cursor()->viewTargetBox(*view)};
+    }
+
+    // A moved window leaves another window under a stationary pointer unless the cursor follows it.
+    void finishFocusedMove(Server& server, const FocusedMove& move) {
+      if (move.view == nullptr || !move.view->mapped()) {
+        return;
+      }
+      const View* focused = seatFocusedWindow(server);
+      if (focused == nullptr || focused->placementRoot() != move.view) {
+        return;
+      }
+      const wlr_box target = server.cursor()->viewTargetBox(*move.view);
+      if (wlr_box_equal(&target, &move.target)) {
+        return;
+      }
+      if (config().input.focus.followsMouseEnabled()) {
+        server.cursor()->invalidateHoverFocus();
+        server.cursor()->refocusAfterSceneChange();
+      }
+      maybeWarpCursorToWindow(server, move.view);
     }
 
     bool actionWindowClose(Server& server, const Keybind& bind, std::string* error) {
@@ -781,13 +849,8 @@ namespace umbriel {
       if (view == nullptr) {
         return true;
       }
-      const pid_t pid = view->pid();
-      // Nonpositive PIDs signal process groups, and X11 clients can supply their own PID.
-      if (pid <= 1 || pid == getpid()) {
-        return reject(error, "window has no killable client process");
-      }
-      if (kill(pid, SIGKILL) != 0) {
-        return reject(error, std::string("failed to kill window process: ") + std::strerror(errno));
+      if (auto result = view->killClient(); !result) {
+        return reject(error, std::move(result.error()));
       }
       return true;
     }
@@ -843,18 +906,19 @@ namespace umbriel {
     }
 
     void invalidateHoverFocusAfterSceneChange(Server& server, bool changed) {
-      if (changed && config().input.focus.followsMouse) {
+      if (changed && config().input.focus.followsMouseEnabled()) {
         server.cursor()->invalidateHoverFocus();
+        server.cursor()->refocusAfterSceneChange();
       }
     }
 
     template <int Sign> void scrollActiveLayout(Server& server, int multiplier = 1) {
-      Workspace* workspace = activeWorkspace(server);
+      Workspace* workspace = windowActionWorkspace(server);
       ScrollingLayout* scrolling = workspace != nullptr ? workspace->scrollingLayout() : nullptr;
       if (scrolling == nullptr || workspace->group()->output() == nullptr) {
         return;
       }
-      const auto step = static_cast<double>(config().input.mouse.scrollWheelStep * multiplier);
+      const auto step = static_cast<double>(config().layout.scrolling.scrollStep * multiplier);
       const int viewportPrimary = workspace->scrollViewportExtent();
       const auto maxScroll = static_cast<double>(scrolling->maxScroll(viewportPrimary));
       const double oldScroll = scrolling->scroll();
@@ -864,8 +928,9 @@ namespace umbriel {
       }
       scrolling->setScroll(newScroll);
       workspace->markArrange();
-      if (config().input.focus.followsMouse) {
+      if (config().input.focus.followsMouseEnabled()) {
         workspace->deferScrollHoverFocus();
+        server.cursor()->refocusAfterSceneChange();
       }
     }
 
@@ -885,7 +950,7 @@ namespace umbriel {
         scrollActiveLayout<Direction>(server, 2);
         return true;
       }
-      if (Workspace* workspace = windowActionWorkspace(server)) {
+      if (Workspace* workspace = focusActionWorkspace(server, bind)) {
         if (View* target = workspace->focusAdjacent(Direction)) {
           focusWindowFromNavigation(server, target);
         }
@@ -895,24 +960,26 @@ namespace umbriel {
 
     template <int Direction, wlr_direction WlrDir>
     bool actionFocusHorizontalOrOutput(Server& server, const Keybind& bind, std::string* error) {
-      if (Workspace* workspace = windowActionWorkspace(server)) {
+      Workspace* workspace = focusActionWorkspace(server, bind);
+      if (workspace != nullptr) {
         if (View* target = workspace->focusAdjacent(Direction)) {
           focusWindowFromNavigation(server, target);
           return true;
         }
       }
-      return actionOutputFocus<WlrDir>(server, bind, error);
+      return focusAdjacentOutput(server, workspace, WlrDir, error);
     }
 
     template <int Direction, wlr_direction WlrDir>
     bool actionFocusVerticalOrOutput(Server& server, const Keybind& bind, std::string* error) {
-      if (Workspace* workspace = windowActionWorkspace(server)) {
+      Workspace* workspace = focusActionWorkspace(server, bind);
+      if (workspace != nullptr) {
         if (View* target = workspace->focusVertical(Direction)) {
           focusWindowFromNavigation(server, target);
           return true;
         }
       }
-      return actionOutputFocus<WlrDir>(server, bind, error);
+      return focusAdjacentOutput(server, workspace, WlrDir, error);
     }
 
     // Tab or untab the focused column; nullopt toggles. A layout whose columns cannot be tabbed refuses.
@@ -941,8 +1008,8 @@ namespace umbriel {
     }
 
     template <int Direction>
-    bool actionColumnFocusTabStep(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (Workspace* workspace = windowActionWorkspace(server)) {
+    bool actionColumnFocusTabStep(Server& server, const Keybind& bind, std::string* /*error*/) {
+      if (Workspace* workspace = focusActionWorkspace(server, bind)) {
         focusWindowFromNavigation(server, workspace->tabs().stepTarget(Direction));
       }
       return true;
@@ -950,7 +1017,7 @@ namespace umbriel {
 
     bool actionColumnFocusTab(Server& server, const Keybind& bind, std::string* /*error*/) {
       const auto* arg = payloadIf<TabIndexArg>(bind);
-      Workspace* workspace = windowActionWorkspace(server);
+      Workspace* workspace = focusActionWorkspace(server, bind);
       if (arg != nullptr && workspace != nullptr) {
         focusWindowFromNavigation(server, workspace->tabs().indexTarget(arg->index));
       }
@@ -972,8 +1039,8 @@ namespace umbriel {
       return true;
     }
 
-    template <int Direction> bool actionFocusVertical(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (Workspace* workspace = windowActionWorkspace(server)) {
+    template <int Direction> bool actionFocusVertical(Server& server, const Keybind& bind, std::string* /*error*/) {
+      if (Workspace* workspace = focusActionWorkspace(server, bind)) {
         if (View* target = workspace->focusVertical(Direction)) {
           focusWindowFromNavigation(server, target);
         }
@@ -982,8 +1049,9 @@ namespace umbriel {
     }
 
     template <int Direction>
-    bool actionFocusVerticalOrWorkspace(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (Workspace* workspace = windowActionWorkspace(server)) {
+    bool actionFocusVerticalOrWorkspace(Server& server, const Keybind& bind, std::string* /*error*/) {
+      Workspace* workspace = focusActionWorkspace(server, bind);
+      if (workspace != nullptr) {
         if (View* target = workspace->focusVertical(Direction)) {
           focusWindowFromNavigation(server, target);
           return true;
@@ -991,7 +1059,9 @@ namespace umbriel {
       }
       // No layout window in this direction. A detached scratchpad has no
       // layout neighbor, so retain the composite action's workspace fallback.
-      Workspace* workspace = activeWorkspace(server);
+      if (workspace == nullptr || workspace->scratchpad()) {
+        workspace = activeWorkspace(server);
+      }
       WorkspaceGroup* group = workspace != nullptr ? workspace->group() : nullptr;
       if (group == nullptr) {
         return true;
@@ -1011,7 +1081,9 @@ namespace umbriel {
 
     template <int Direction> bool actionMoveColumn(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       if (Workspace* workspace = windowActionWorkspace(server)) {
+        const FocusedMove move = beginFocusedMove(server);
         invalidateHoverFocusAfterSceneChange(server, workspace->moveFocusedColumn(Direction));
+        finishFocusedMove(server, move);
       }
       return true;
     }
@@ -1019,13 +1091,15 @@ namespace umbriel {
     template <int Direction>
     bool actionMoveHorizontal(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       if (Workspace* workspace = windowActionWorkspace(server)) {
+        const FocusedMove move = beginFocusedMove(server);
         invalidateHoverFocusAfterSceneChange(server, workspace->moveFocusedHorizontal(Direction));
+        finishFocusedMove(server, move);
       }
       return true;
     }
 
-    bool actionFocusFirstColumn(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (Workspace* workspace = windowActionWorkspace(server)) {
+    bool actionFocusFirstColumn(Server& server, const Keybind& bind, std::string* /*error*/) {
+      if (Workspace* workspace = focusActionWorkspace(server, bind)) {
         if (View* target = workspace->focusFirstColumn()) {
           focusWindowFromNavigation(server, target);
         }
@@ -1033,8 +1107,8 @@ namespace umbriel {
       return true;
     }
 
-    bool actionFocusLastColumn(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (Workspace* workspace = windowActionWorkspace(server)) {
+    bool actionFocusLastColumn(Server& server, const Keybind& bind, std::string* /*error*/) {
+      if (Workspace* workspace = focusActionWorkspace(server, bind)) {
         if (View* target = workspace->focusLastColumn()) {
           focusWindowFromNavigation(server, target);
         }
@@ -1044,52 +1118,60 @@ namespace umbriel {
 
     bool actionMoveColumnFirst(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       if (Workspace* workspace = windowActionWorkspace(server)) {
+        const FocusedMove move = beginFocusedMove(server);
         workspace->moveFocusedColumnFirst();
+        finishFocusedMove(server, move);
       }
       return true;
     }
 
     bool actionMoveColumnLast(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       if (Workspace* workspace = windowActionWorkspace(server)) {
+        const FocusedMove move = beginFocusedMove(server);
         workspace->moveFocusedColumnLast();
+        finishFocusedMove(server, move);
       }
       return true;
     }
 
     template <int Direction, wlr_direction WlrDir>
     bool actionMoveHorizontalOrOutput(Server& server, const Keybind& bind, std::string* error) {
-      if (scratchpadHoldsFocus(server)) {
-        return true;
-      }
       if (Workspace* workspace = windowActionWorkspace(server)) {
+        const FocusedMove move = beginFocusedMove(server);
         const View* focused = workspace->focusedView();
         const bool moved = focused != nullptr && focused->floating() ? workspace->moveFocusedHorizontal(Direction)
                                                                      : workspace->moveFocusedColumn(Direction);
         if (moved) {
-          maybeWarpCursorToWindow(server, workspace->focusedView());
+          finishFocusedMove(server, move);
           return true;
         }
+      }
+      // A scratchpad roams between outputs as a unit, so its windows have no output fallback.
+      if (scratchpadHoldsFocus(server)) {
+        return true;
       }
       return actionColumnMoveToOutput<WlrDir>(server, bind, error);
     }
 
     template <int Direction, wlr_direction WlrDir>
     bool actionMoveVerticalOrOutput(Server& server, const Keybind& bind, std::string* error) {
-      if (scratchpadHoldsFocus(server)) {
+      const FocusedMove move = beginFocusedMove(server);
+      if (Workspace* workspace = windowActionWorkspace(server);
+          workspace != nullptr && workspace->moveFocusedVertical(Direction)) {
+        finishFocusedMove(server, move);
         return true;
       }
-      if (Workspace* workspace = windowActionWorkspace(server)) {
-        if (workspace->moveFocusedVertical(Direction)) {
-          maybeWarpCursorToWindow(server, workspace->focusedView());
-          return true;
-        }
+      if (scratchpadHoldsFocus(server)) {
+        return true;
       }
       return actionColumnMoveToOutput<WlrDir>(server, bind, error);
     }
 
     template <int Direction> bool actionMoveVertical(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       if (Workspace* workspace = windowActionWorkspace(server)) {
+        const FocusedMove move = beginFocusedMove(server);
         workspace->moveFocusedVertical(Direction);
+        finishFocusedMove(server, move);
       }
       return true;
     }
@@ -1113,21 +1195,28 @@ namespace umbriel {
       return step < 0 ? group.workspaceAt(count - 1) : group.workspaceAt(0);
     }
 
+    // A scratchpad has no place in its output's inventory; steps start from the workspace it covers.
+    Workspace* inventoryWorkspace(Workspace& workspace) {
+      return workspace.scratchpad() && workspace.group() != nullptr ? workspace.group()->active() : &workspace;
+    }
+
     template <int Direction>
     bool actionMoveVerticalOrWorkspace(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (Workspace* workspace = windowActionWorkspace(server)) {
-        if (!workspace->moveFocusedVertical(Direction)) {
-          Workspace* source = workspace;
-          if (source->group() == nullptr) {
-            return true;
-          }
-          Workspace* target = stepWorkspace(*source->group(), source->index(), Direction);
-          if (target == nullptr || target == source) {
-            return true;
-          }
-          if (View* view = placementTarget(server, {}, FocusSource::Layout).value_or(nullptr)) {
-            moveViewToWorkspace(server, *view, *target);
-          }
+      const FocusedMove move = beginFocusedMove(server);
+      Workspace* source = windowActionWorkspace(server);
+      if (source != nullptr && source->moveFocusedVertical(Direction)) {
+        finishFocusedMove(server, move);
+      } else if (source != nullptr) {
+        Workspace* origin = inventoryWorkspace(*source);
+        if (origin == nullptr || origin->group() == nullptr) {
+          return true;
+        }
+        Workspace* target = stepWorkspace(*origin->group(), origin->index(), Direction);
+        if (target == nullptr || target == origin) {
+          return true;
+        }
+        if (View* view = placementTarget(server, {}, FocusSource::Layout).value_or(nullptr)) {
+          moveViewToWorkspace(server, *view, *target);
         }
       }
       return true;
@@ -1135,7 +1224,9 @@ namespace umbriel {
 
     template <int Direction> bool actionConsume(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       if (Workspace* workspace = windowActionWorkspace(server)) {
+        const FocusedMove move = beginFocusedMove(server);
         invalidateHoverFocusAfterSceneChange(server, workspace->consumeFocused(Direction));
+        finishFocusedMove(server, move);
       }
       return true;
     }
@@ -1143,8 +1234,10 @@ namespace umbriel {
     template <int Direction>
     bool actionConsumeOrExpel(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       if (Workspace* workspace = windowActionWorkspace(server)) {
+        const FocusedMove move = beginFocusedMove(server);
         const bool changed = workspace->expelFocused(Direction) || workspace->consumeFocused(Direction);
         invalidateHoverFocusAfterSceneChange(server, changed);
+        finishFocusedMove(server, move);
       }
       return true;
     }
@@ -1158,35 +1251,21 @@ namespace umbriel {
     }
 
     template <int Direction> bool actionCycleWidth(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (View* view = placementTarget(server, {}, FocusSource::Scratchpad).value_or(nullptr)) {
-        cycleScratchpadSize<Direction>(*view, true);
-        return true;
-      }
-      if (Workspace* workspace = activeWorkspace(server)) {
+      if (Workspace* workspace = windowActionWorkspace(server)) {
         invalidateHoverFocusAfterSceneChange(server, workspace->cycleFocusedWidth(Direction));
       }
       return true;
     }
 
     template <int Direction> bool actionCycleHeight(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (View* view = placementTarget(server, {}, FocusSource::Scratchpad).value_or(nullptr)) {
-        cycleScratchpadSize<Direction>(*view, false);
-        return true;
-      }
-      if (Workspace* workspace = activeWorkspace(server)) {
+      if (Workspace* workspace = windowActionWorkspace(server)) {
         invalidateHoverFocusAfterSceneChange(server, workspace->cycleFocusedHeight(Direction));
       }
       return true;
     }
 
     bool actionSetWidth(Server& server, const Keybind& bind, std::string* /*error*/) {
-      if (View* view = placementTarget(server, {}, FocusSource::Scratchpad).value_or(nullptr)) {
-        if (const auto* arg = payloadIf<FractionArg>(bind)) {
-          view->resizeFloatingFractions(std::clamp(arg->fraction, 0.1, 1.0), std::nullopt);
-        }
-        return true;
-      }
-      if (Workspace* workspace = activeWorkspace(server)) {
+      if (Workspace* workspace = windowActionWorkspace(server)) {
         if (const auto* arg = payloadIf<FractionArg>(bind)) {
           invalidateHoverFocusAfterSceneChange(server, workspace->setFocusedWidth(arg->fraction));
         }
@@ -1195,15 +1274,7 @@ namespace umbriel {
     }
 
     bool actionModifyWidth(Server& server, const Keybind& bind, std::string* /*error*/) {
-      if (View* view = placementTarget(server, {}, FocusSource::Scratchpad).value_or(nullptr)) {
-        if (const auto* arg = payloadIf<FractionArg>(bind); arg != nullptr) {
-          if (const auto current = view->floatingFraction(true)) {
-            view->resizeFloatingFractions(std::clamp(*current + arg->fraction, 0.1, 1.0), std::nullopt);
-          }
-        }
-        return true;
-      }
-      if (Workspace* workspace = activeWorkspace(server)) {
+      if (Workspace* workspace = windowActionWorkspace(server)) {
         if (const auto* arg = payloadIf<FractionArg>(bind)) {
           invalidateHoverFocusAfterSceneChange(server, workspace->modifyFocusedWidth(arg->fraction));
         }
@@ -1212,13 +1283,7 @@ namespace umbriel {
     }
 
     bool actionSetHeight(Server& server, const Keybind& bind, std::string* /*error*/) {
-      if (View* view = placementTarget(server, {}, FocusSource::Scratchpad).value_or(nullptr)) {
-        if (const auto* arg = payloadIf<FractionArg>(bind)) {
-          view->resizeFloatingFractions(std::nullopt, std::clamp(arg->fraction, 0.1, 1.0));
-        }
-        return true;
-      }
-      if (Workspace* workspace = activeWorkspace(server)) {
+      if (Workspace* workspace = windowActionWorkspace(server)) {
         if (const auto* arg = payloadIf<FractionArg>(bind)) {
           invalidateHoverFocusAfterSceneChange(server, workspace->setFocusedHeight(arg->fraction));
         }
@@ -1227,15 +1292,7 @@ namespace umbriel {
     }
 
     bool actionModifyHeight(Server& server, const Keybind& bind, std::string* /*error*/) {
-      if (View* view = placementTarget(server, {}, FocusSource::Scratchpad).value_or(nullptr)) {
-        if (const auto* arg = payloadIf<FractionArg>(bind); arg != nullptr) {
-          if (const auto current = view->floatingFraction(false)) {
-            view->resizeFloatingFractions(std::nullopt, std::clamp(*current + arg->fraction, 0.1, 1.0));
-          }
-        }
-        return true;
-      }
-      if (Workspace* workspace = activeWorkspace(server)) {
+      if (Workspace* workspace = windowActionWorkspace(server)) {
         if (const auto* arg = payloadIf<FractionArg>(bind)) {
           invalidateHoverFocusAfterSceneChange(server, workspace->modifyFocusedHeight(arg->fraction));
         }
@@ -1251,51 +1308,28 @@ namespace umbriel {
       if (arg == nullptr) {
         return true;
       }
-      if (View* view = placementTarget(server, {}, FocusSource::Scratchpad).value_or(nullptr)) {
-        view->resizeFloatingEdge(Edges, arg->fraction);
-        return true;
-      }
-      if (Workspace* workspace = activeWorkspace(server)) {
+      if (Workspace* workspace = windowActionWorkspace(server)) {
         invalidateHoverFocusAfterSceneChange(server, workspace->resizeFocusedEdge(Edges, arg->fraction));
       }
       return true;
     }
 
     bool actionToggleMaximize(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (View* view = placementTarget(server, {}, FocusSource::Scratchpad).value_or(nullptr)) {
-        if (view->maximizedToEdges()) {
-          view->setMaximizedToEdges(false);
-        }
-        if (!view->scheduledFullscreen()) {
-          view->toggleMaximized();
-        }
-        return true;
-      }
-      if (Workspace* workspace = activeWorkspace(server)) {
+      if (Workspace* workspace = windowActionWorkspace(server)) {
         workspace->toggleFocusedFullWidth();
       }
       return true;
     }
 
     bool actionToggleMaximizeToEdges(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (View* view = placementTarget(server, {}, FocusSource::Scratchpad).value_or(nullptr)) {
-        view->toggleMaximizedToEdges();
-        server.scratchpadManager()->restorePresentation(view);
-        return true;
-      }
-      if (Workspace* workspace = activeWorkspace(server)) {
+      if (Workspace* workspace = windowActionWorkspace(server)) {
         workspace->toggleFocusedMaximizedToEdges();
       }
       return true;
     }
 
     bool actionToggleFullscreen(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (View* view = placementTarget(server, {}, FocusSource::Scratchpad).value_or(nullptr)) {
-        view->toggleFullscreen();
-        server.scratchpadManager()->restorePresentation(view);
-        return true;
-      }
-      if (Workspace* workspace = activeWorkspace(server)) {
+      if (Workspace* workspace = windowActionWorkspace(server)) {
         invalidateHoverFocusAfterSceneChange(server, workspace->toggleFocusedFullscreen());
       }
       return true;
@@ -1317,10 +1351,7 @@ namespace umbriel {
         view->toggleFloating(false);
         return true;
       }
-      if (scratchpadHoldsFocus(server)) {
-        return true;
-      }
-      if (Workspace* workspace = activeWorkspace(server)) {
+      if (Workspace* workspace = windowActionWorkspace(server)) {
         if (workspace->layoutMode() == LayoutMode::Stacking) {
           return reject(error, "window-toggle-floating needs a tiling layout");
         }
@@ -1330,12 +1361,24 @@ namespace umbriel {
     }
 
     bool actionTogglePinned(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (scratchpadHoldsFocus(server)) {
+      View* view = placementTarget(server, {}, FocusSource::Seat).value_or(nullptr);
+      if (view == nullptr) {
         return true;
       }
-      if (View* view = placementTarget(server, {}, FocusSource::Seat).value_or(nullptr)) {
-        view->togglePinned();
+      // Pinning a scratchpad window takes it out of the scratchpad: it returns to the workspace under the pad, keeping
+      // its saved tiled state for a later unpin, and is pinned there.
+      if (ScratchpadManager* scratchpad = server.scratchpadManager(); scratchpad != nullptr
+          && scratchpad->contains(view)
+          && !view->scheduledFullscreen()
+          && !view->currentFullscreen()) {
+        Output* output = scratchpad->outputFor(view);
+        Workspace* target =
+            output != nullptr && output->workspaceGroup() != nullptr ? output->workspaceGroup()->active() : nullptr;
+        if (target == nullptr || !scratchpad->restoreToWorkspace(view, target)) {
+          return true;
+        }
       }
+      view->togglePinned();
       return true;
     }
 
@@ -1364,13 +1407,11 @@ namespace umbriel {
     }
 
     bool actionWindowCenter(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (View* view = placementTarget(server, {}, FocusSource::Scratchpad).value_or(nullptr)) {
-        view->centerFloating();
-        return true;
-      }
+      const FocusedMove move = beginFocusedMove(server);
       if (View* view = placementTarget(server, {}, FocusSource::Layout).value_or(nullptr)) {
         view->centerFloating();
       }
+      finishFocusedMove(server, move);
       return true;
     }
 
@@ -1383,7 +1424,9 @@ namespace umbriel {
         if (*target == nullptr) {
           return reject(error, "no focused window");
         }
+        const FocusedMove move = beginFocusedMove(server);
         (*target)->moveFloatingTo(arg->position);
+        finishFocusedMove(server, move);
       }
       return true;
     }
@@ -1397,16 +1440,15 @@ namespace umbriel {
         if (*target == nullptr) {
           return reject(error, "no focused window");
         }
+        const FocusedMove move = beginFocusedMove(server);
         (*target)->moveFloatingBy(arg->deltaX, arg->deltaY);
+        finishFocusedMove(server, move);
       }
       return true;
     }
 
     bool actionColumnCenter(Server& server, const Keybind& /*bind*/, std::string* error) {
-      if (scratchpadHoldsFocus(server)) {
-        return true;
-      }
-      if (Workspace* workspace = activeWorkspace(server)) {
+      if (Workspace* workspace = windowActionWorkspace(server)) {
         if (workspace->layoutMode() != LayoutMode::Scrolling) {
           return reject(error, "column-center requires the scrolling layout");
         }
@@ -1415,8 +1457,8 @@ namespace umbriel {
       return true;
     }
 
-    template <int Direction> bool actionFocusCycle(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (Workspace* workspace = windowActionWorkspace(server)) {
+    template <int Direction> bool actionFocusCycle(Server& server, const Keybind& bind, std::string* /*error*/) {
+      if (Workspace* workspace = focusActionWorkspace(server, bind)) {
         if (View* target = workspace->cycleFocusTarget(Direction)) {
           focusWindowFromNavigation(server, target);
         }
@@ -1426,7 +1468,9 @@ namespace umbriel {
 
     template <int Direction> bool actionSwapCycle(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       if (Workspace* workspace = windowActionWorkspace(server)) {
+        const FocusedMove move = beginFocusedMove(server);
         workspace->swapFocusedInCycle(Direction);
+        finishFocusedMove(server, move);
       }
       return true;
     }
@@ -1434,27 +1478,29 @@ namespace umbriel {
     template <bool Horizontal, int Direction>
     bool actionSwapDirectional(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       if (Workspace* workspace = windowActionWorkspace(server)) {
+        const FocusedMove move = beginFocusedMove(server);
         workspace->swapFocusedInDirection(Horizontal, Direction);
+        finishFocusedMove(server, move);
       }
       return true;
     }
 
     bool actionLayoutMasterCountIncrease(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (Workspace* workspace = activeWorkspace(server)) {
+      if (Workspace* workspace = windowActionWorkspace(server)) {
         workspace->increaseMasterCount();
       }
       return true;
     }
 
     bool actionLayoutMasterCountDecrease(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (Workspace* workspace = activeWorkspace(server)) {
+      if (Workspace* workspace = windowActionWorkspace(server)) {
         workspace->decreaseMasterCount();
       }
       return true;
     }
 
     bool actionLayoutToggleSplit(Server& server, const Keybind& /*bind*/, std::string* error) {
-      if (Workspace* workspace = activeWorkspace(server)) {
+      if (Workspace* workspace = windowActionWorkspace(server)) {
         if (workspace->layoutMode() != LayoutMode::Dwindle) {
           return reject(error, "layout-toggle-split requires the dwindle layout");
         }
@@ -1531,12 +1577,14 @@ namespace umbriel {
       return true;
     }
 
-    bool actionFocusSwitchFloating(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      Workspace* workspace = windowActionWorkspace(server);
+    bool actionFocusSwitchFloating(Server& server, const Keybind& bind, std::string* /*error*/) {
+      Workspace* workspace = focusActionWorkspace(server, bind);
       if (workspace == nullptr) {
         return true;
       }
-      View* focused = placementTarget(server, {}, FocusSource::Layout).value_or(nullptr);
+      View* focused =
+          placementTarget(server, {}, bind.wheel != WheelDirection::None ? FocusSource::Layout : FocusSource::Seat)
+              .value_or(nullptr);
       const bool seekFloating = focused == nullptr || !focused->floating();
       View* target = nullptr;
       for (const auto& entry : server.registry().placementRoots()) {
@@ -1646,11 +1694,12 @@ namespace umbriel {
     template <int Direction>
     bool actionColumnMoveToWorkspaceAdjacent(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       Workspace* source = windowActionWorkspace(server);
-      if (source == nullptr || source->group() == nullptr) {
+      Workspace* origin = source != nullptr ? inventoryWorkspace(*source) : nullptr;
+      if (origin == nullptr || origin->group() == nullptr) {
         return true;
       }
-      Workspace* target = stepWorkspace(*source->group(), source->index(), Direction);
-      if (target == nullptr || target == source) {
+      Workspace* target = stepWorkspace(*origin->group(), origin->index(), Direction);
+      if (target == nullptr || target == origin) {
         return true;
       }
       moveFocusedColumnToWorkspace(server, *target);
@@ -1658,7 +1707,7 @@ namespace umbriel {
     }
 
     bool actionWorkspaceSetLayout(Server& server, const Keybind& bind, std::string* /*error*/) {
-      Workspace* workspace = activeWorkspace(server);
+      Workspace* workspace = windowActionWorkspace(server);
       if (workspace == nullptr) {
         return true;
       }
@@ -1683,6 +1732,38 @@ namespace umbriel {
       // The layout behind an interactive tiled resize is being replaced; drop
       // the stale session, same as the config-reload layout swap.
       server.cursor()->cancelStaleTiledResize();
+      return true;
+    }
+
+    bool actionWorkspaceArrange(Server& server, const Keybind& bind, std::string* error) {
+      Workspace* workspace = windowActionWorkspace(server);
+      if (workspace == nullptr) {
+        return true;
+      }
+      if (workspace->layoutMode() != LayoutMode::Stacking) {
+        return reject(error, "workspace-arrange requires the stacking layout");
+      }
+      const auto* arg = payloadIf<ArrangeLayoutArg>(bind);
+      if (arg == nullptr || arg->mode == LayoutMode::Stacking) {
+        return reject(error, "workspace-arrange requires scrolling, dwindle, or master");
+      }
+
+      // An empty workspace, or one whose windows are all minimized, pinned, attached, or fullscreen, is a no-op.
+      wlr_box focusedTarget{};
+      if (!workspace->arrangeFloatingWithLayout(arg->mode, &focusedTarget)) {
+        return true;
+      }
+      invalidateHoverFocusAfterSceneChange(server, true);
+      // Warp to the box the focused window is heading for. warpToView() would pair the new origin with the size
+      // still presented at the start of the resize animation, which can put the pointer over a neighbouring tile.
+      const Overview* overview = server.overview();
+      if (!wlr_box_empty(&focusedTarget)
+          && config().input.cursor.followsFocus
+          && (overview == nullptr || !overview->active())) {
+        server.cursor()->warpToPreservingFocus(
+            focusedTarget.x + (focusedTarget.width / 2.0), focusedTarget.y + (focusedTarget.height / 2.0)
+        );
+      }
       return true;
     }
 
@@ -1784,7 +1865,7 @@ namespace umbriel {
       if (destination == nullptr) {
         return reject(error, "output has no workspace");
       }
-      moveFocusedColumnToWorkspace(server, *destination); // nothing focused: silent no-op
+      moveFocusedColumnToWorkspace(server, *destination, D); // nothing focused: silent no-op
       return true;
     }
 
@@ -1813,7 +1894,7 @@ namespace umbriel {
       if (arg == nullptr) {
         return reject(error, "action carries no workspace transfer target");
       }
-      const auto target = arg->destination == "current"
+      const auto target = arg->destination == kCurrentOutputWord
           ? std::expected<Output*, std::string>(server.outputFromWlr(server.preferredOutput()))
           : resolveOutputSelector(server, arg->destination);
       if (!target) {
@@ -1843,20 +1924,9 @@ namespace umbriel {
                                : reject(error, std::move(message));
     }
 
-    bool swapActiveWorkspaceWindows(Server& server, Output* sourceOutput, Output* targetOutput, std::string* error) {
-      if (sourceOutput == nullptr || targetOutput == nullptr || sourceOutput == targetOutput) {
-        return reject(error, "invalid outputs for swap");
-      }
-      WorkspaceGroup* sourceGroup = sourceOutput->workspaceGroup();
-      WorkspaceGroup* targetGroup = targetOutput->workspaceGroup();
-      if (sourceGroup == nullptr || targetGroup == nullptr) {
-        return reject(error, "output has no workspace group");
-      }
-      Workspace* sourceWs = sourceGroup->active();
-      Workspace* targetWs = targetGroup->active();
-      if (sourceWs == nullptr || targetWs == nullptr) {
-        return reject(error, "output has no active workspace");
-      }
+    // Exchanges every window of two workspaces, replaying each layout's own snapshot so split trees, ratios and
+    // scroll offsets arrive unchanged. The seat stays on the source workspace's output unless follow-warp is on.
+    bool swapWorkspaceWindows(Server& server, Workspace* sourceWs, Workspace* targetWs) {
       if (!sourceWs->hasViews() && !targetWs->hasViews()) {
         return true;
       }
@@ -1983,6 +2053,61 @@ namespace umbriel {
       return true;
     }
 
+    bool swapActiveWorkspaceWindows(Server& server, Output* sourceOutput, Output* targetOutput, std::string* error) {
+      if (sourceOutput == nullptr || targetOutput == nullptr || sourceOutput == targetOutput) {
+        return reject(error, "invalid outputs for swap");
+      }
+      WorkspaceGroup* sourceGroup = sourceOutput->workspaceGroup();
+      WorkspaceGroup* targetGroup = targetOutput->workspaceGroup();
+      if (sourceGroup == nullptr || targetGroup == nullptr) {
+        return reject(error, "output has no workspace group");
+      }
+      Workspace* sourceWs = sourceGroup->active();
+      Workspace* targetWs = targetGroup->active();
+      if (sourceWs == nullptr || targetWs == nullptr) {
+        return reject(error, "output has no active workspace");
+      }
+      return swapWorkspaceWindows(server, sourceWs, targetWs);
+    }
+
+    // Swaps the active workspace's windows with any selected workspace, on this or another output, then follows them:
+    // the selected workspace becomes active and keeps the arrangement the windows had. Workspace names and indices stay
+    // where they are, so this is how a fixed-name layout "renumbers" a workspace.
+    bool actionWorkspaceSwap(Server& server, const Keybind& bind, std::string* error) {
+      const auto* selector = payloadIf<WorkspaceArg>(bind);
+      if (selector == nullptr) {
+        return reject(error, "action carries no workspace selector");
+      }
+      const std::expected<Workspace*, std::string> target = resolveWorkspaceSelector(server, *selector);
+      if (!target.has_value()) {
+        return reject(error, target.error());
+      }
+      Workspace* source = activeWorkspace(server);
+      if (source == nullptr) {
+        return reject(error, "no active workspace");
+      }
+      Workspace* destination = *target;
+      if (destination == source) {
+        return true;
+      }
+      if (!swapWorkspaceWindows(server, source, destination)) {
+        return false;
+      }
+
+      WorkspaceGroup* group = destination->group();
+      group->select(destination);
+      if (View* focused = destination->focusedView(); focused != nullptr && focused->mapped()) {
+        server.focusView(focused, FocusReason::Gesture);
+        finishWorkspaceTransfer(server, *focused);
+      } else if (
+          Output* output = group->output();
+          output != nullptr && output != server.outputFromWlr(server.preferredOutput())
+      ) {
+        warpToOutputCenter(server, *output);
+      }
+      return true;
+    }
+
     template <wlr_direction D>
     bool actionWorkspaceSwapActiveOutput(Server& server, const Keybind& /*bind*/, std::string* error) {
       std::string message;
@@ -2004,13 +2129,18 @@ namespace umbriel {
     }
 
     // Overlays
-    bool actionOverviewToggle(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      server.overview()->toggle();
+    bool spreadMode(const Keybind& bind) {
+      const auto* mode = payloadIf<OverviewModeArg>(bind);
+      return mode != nullptr && mode->spread;
+    }
+
+    bool actionOverviewToggle(Server& server, const Keybind& bind, std::string* /*error*/) {
+      server.overview()->toggle(spreadMode(bind));
       return true;
     }
 
-    bool actionOverviewOpen(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      server.overview()->open();
+    bool actionOverviewOpen(Server& server, const Keybind& bind, std::string* /*error*/) {
+      server.overview()->open(spreadMode(bind));
       return true;
     }
 
@@ -2020,21 +2150,21 @@ namespace umbriel {
     }
 
     bool actionCheatsheetToggle(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (Cheatsheet* sheet = server.cheatsheet()) {
+      if (Cheatsheet* sheet = server.overlays().cheatsheet()) {
         sheet->toggle();
       }
       return true;
     }
 
     bool actionCheatsheetOpen(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (Cheatsheet* sheet = server.cheatsheet()) {
+      if (Cheatsheet* sheet = server.overlays().cheatsheet()) {
         sheet->show();
       }
       return true;
     }
 
     bool actionCheatsheetClose(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (Cheatsheet* sheet = server.cheatsheet()) {
+      if (Cheatsheet* sheet = server.overlays().cheatsheet()) {
         sheet->hide();
       }
       return true;
@@ -2071,6 +2201,16 @@ namespace umbriel {
       }
       ScratchpadManager* scratchpad = server.scratchpadManager();
       return scratchpad != nullptr && scratchpad->showStep(*name, Direction, output);
+    }
+
+    template <int Direction> bool actionScratchpadWindowCycle(Server& server, const Keybind& bind, std::string* error) {
+      const auto name = scratchpadName(server, bind, error);
+      Output* output = server.outputFromWlr(server.preferredOutput());
+      if (!name || output == nullptr) {
+        return false;
+      }
+      ScratchpadManager* scratchpad = server.scratchpadManager();
+      return scratchpad != nullptr && scratchpad->cycle(*name, Direction, output, seatFocusedWindow(server));
     }
 
     bool actionRestoreFromScratchpad(Server& server, const Keybind& bind, std::string* error) {
@@ -2315,6 +2455,7 @@ namespace umbriel {
         &actionWorkspaceSwapActiveOutput<WLR_DIRECTION_DOWN>,
         &actionWorkspaceSwapActiveOutputCycle<1>,
         &actionWorkspaceSwapActiveOutputCycle<-1>,
+        &actionWorkspaceSwap,
         &actionModifyWidth,
         &actionWindowCenter,
         &actionWindowMoveTo,
@@ -2379,10 +2520,14 @@ namespace umbriel {
         &actionColumnTabBar<0>,
         &actionScratchpadWindowShowStep<1>,
         &actionScratchpadWindowShowStep<-1>,
+        &actionScratchpadWindowCycle<1>,
+        &actionScratchpadWindowCycle<-1>,
         &actionLayoutToggleSplit,
         &actionOutputSdrWhite,
         &actionWindowSetRegion,
         &actionWindowClearRegion,
+        &actionWorkspaceArrange,
+        &actionSpawn,
     };
 
     consteval bool everyActionHasHandler() {

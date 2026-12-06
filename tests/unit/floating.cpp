@@ -81,11 +81,31 @@ UMBRIEL_TEST(aClientPreferenceRequestLeavesNoPendingSize) {
   CHECK(floating.retireSizeRequestIfSettled(5));
 }
 
-UMBRIEL_TEST(clearSizeRequestDropsThePendingSize) {
+UMBRIEL_TEST(clearSizeRequestDropsThePendingSizeAndReleasedAnchor) {
   FloatingGeometry floating;
+  floating.beginResize({10, 20, 300, 200}, WLR_EDGE_LEFT);
+  floating.recordSizeRequest(300, 200, 5);
+  floating.endResize();
+  floating.clearSizeRequest();
+  CHECK(!floating.pendingSize().has_value());
+  CHECK(!floating.anchor().has_value());
+  CHECK_EQ(static_cast<int>(floating.edges()), 0);
+  CHECK(floating.retireSizeRequestIfSettled(0));
+}
+
+UMBRIEL_TEST(clearSizeRequestPreservesAnActiveResizeAnchor) {
+  FloatingGeometry floating;
+  floating.beginResize({10, 20, 300, 200}, WLR_EDGE_LEFT);
   floating.recordSizeRequest(300, 200, 5);
   floating.clearSizeRequest();
   CHECK(!floating.pendingSize().has_value());
+  CHECK(floating.anchor().has_value());
+  CHECK_EQ(static_cast<int>(floating.edges()), static_cast<int>(WLR_EDGE_LEFT));
+  floating.recordSizeRequest(400, 200, 6);
+  CHECK(floating.retireSizeRequestIfSettled(6));
+  CHECK(floating.anchor().has_value());
+  floating.endResize();
+  CHECK(!floating.anchor().has_value());
 }
 
 UMBRIEL_TEST(settlingARequestDropsTheAnchorWhenNotResizing) {
@@ -126,6 +146,52 @@ UMBRIEL_TEST(endResizeDropsTheAnchorWhenNothingIsInFlight) {
   floating.beginResize({10, 20, 300, 200}, WLR_EDGE_LEFT);
   floating.endResize();
   CHECK(!floating.anchor().has_value());
+}
+
+UMBRIEL_TEST(aResizeAckNeedsUsableContentBeforeHandoff) {
+  umbriel::FloatingSizeConfigure sent{.size = {600, 450}, .base = {400, 300}, .serial = 10};
+  CHECK(!sent.settled(9, sent.size, {600, 450}, false));
+  CHECK(!sent.settled(10, sent.size, sent.base, false));
+  CHECK(sent.settled(10, sent.size, {600, 450}, false));
+  CHECK(!sent.settled(10, sent.size, {590, 440}, true));
+  CHECK(sent.settled(10, sent.size, {590, 440}, false));
+  sent.supplied = true;
+  CHECK(!sent.settled(10, sent.size, sent.base, true));
+  CHECK(sent.settled(10, sent.size, sent.base, false));
+  CHECK(!sent.settled(10, sent.size, {0, 450}, false));
+}
+
+UMBRIEL_TEST(queuedPointerTargetsRetainTheSentConfigureAndAnchor) {
+  FloatingGeometry floating;
+  floating.beginResize({200, 200, 400, 300}, WLR_EDGE_LEFT | WLR_EDGE_TOP);
+  floating.recordSizeRequest(440, 340, 20);
+  const umbriel::FloatingSizeConfigure sent{.size = {440, 340}, .base = {400, 300}, .serial = 20, .supplied = true};
+  floating.setPendingSize(520, 420);
+  floating.endResize();
+  CHECK_EQ((*floating.pendingSize())[0], 520);
+  CHECK_EQ((*floating.pendingSize())[1], 420);
+  CHECK(!sent.settled(20, floating.pendingSize(), sent.size, false));
+  CHECK(floating.anchor().has_value());
+  const auto origin = anchoredContentOrigin(*floating.anchor(), floating.edges(), {12, 12, 520, 420});
+  CHECK_EQ(origin.x + 520, 600);
+  CHECK_EQ(origin.y + 420, 500);
+}
+
+UMBRIEL_TEST(sameSizedBuffersCanAdvanceResizeBackpressure) {
+  CHECK(!umbriel::floatingSizeResponseUsable({400, 300}, {400, 300}, false));
+  CHECK(umbriel::floatingSizeResponseUsable({400, 300}, {400, 300}, true));
+  CHECK(umbriel::floatingSizeResponseUsable({500, 300}, {400, 300}, false));
+  CHECK(!umbriel::floatingSizeResponseUsable({0, 300}, {400, 300}, true));
+}
+
+UMBRIEL_TEST(contentHandoffSupportsXwaylandAndSerialWraparound) {
+  umbriel::FloatingSizeConfigure sent{.size = {600, 450}, .base = {400, 300}};
+  CHECK(!sent.settled(0, sent.size, sent.base, false));
+  CHECK(sent.settled(0, sent.size, {590, 440}, false));
+  sent.serial = 0xFFFFFFF0;
+  CHECK(!sent.settled(4, sent.size, sent.base, false));
+  CHECK(sent.settled(4, sent.size, {600, 450}, false));
+  CHECK(sent.settled(4, std::nullopt, {600, 450}, false));
 }
 
 // Clamp arithmetic
@@ -388,6 +454,21 @@ UMBRIEL_TEST(fractionPixelsStayWithinTheAxis) {
   // never leaves the usable axis and never collapses to 0.
   CHECK_EQ(floatingFractionSize(0.0001, 100), 1);
   CHECK_EQ(floatingFractionSize(1.5, 800), 800);
+}
+
+UMBRIEL_TEST(fractionSizesLeaveRoomForFrameChromeAtTheUsableLimit) {
+  CHECK_EQ(floatingFractionSize(1.0, 1280, 10), 1270);
+  CHECK_EQ(floatingFractionSize(1.0, 720, 38), 682);
+  CHECK_EQ(floatingFractionSize(0.99, 720, 38), 682);
+  CHECK_EQ(floatingFractionSize(0.5, 1280, 10), 640);
+  CHECK_EQ(floatingFractionSize(0.5, 720, 38), 360);
+  CHECK_EQ(floatingFractionSize(1.0, 624, 38), 586);
+}
+
+UMBRIEL_TEST(reservedChromeKeepsDegenerateFractionChoicesValid) {
+  CHECK_EQ(floatingFractionSize(1.0, 0, 38), 0);
+  CHECK_EQ(floatingFractionSize(1.0, -1, 38), 0);
+  CHECK_EQ(floatingFractionSize(1.0, 20, 38), 1);
 }
 
 UMBRIEL_TEST(aSizeReadsBackAsTheFractionItCameFrom) {

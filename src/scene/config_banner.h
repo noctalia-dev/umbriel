@@ -13,7 +13,8 @@ namespace umbriel {
 
   // Configuration diagnostics panel, drawn with the same chrome as the
   // cheatsheet and the session-quit confirmation: shadow, severity-colored
-  // border, rounded background. Errors stay up, warnings auto-hide.
+  // border, rounded background. Errors stay up, warnings auto-hide; a click on
+  // the panel dismisses either.
   class ConfigBanner {
   public:
     ConfigBanner(Server& server, wlr_scene_tree* parent);
@@ -24,7 +25,9 @@ namespace umbriel {
 
     void show(const std::vector<ConfigDiagnostic>& diagnostics);
     void hide();
-    [[nodiscard]] bool visible() const { return m_tree != nullptr; }
+    bool visible() const { return m_tree != nullptr; }
+    // Layout-coordinate hit test; a click anywhere on the panel dismisses it.
+    bool contains(double lx, double ly) const;
     void relayout();
 
   private:
@@ -36,6 +39,7 @@ namespace umbriel {
     SurfaceShadow m_shadow;
     wl_event_source* m_hideTimer = nullptr;
     std::vector<ConfigDiagnostic> m_lastDiagnostics;
+    int m_x = 0, m_y = 0, m_width = 0, m_height = 0;
     bool m_persistent = false; // true when errors present
   };
 

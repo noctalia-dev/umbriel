@@ -9,6 +9,9 @@
 
 namespace umbriel {
 
+  // The id both revokes read as "every grant", in place of one hex id.
+  inline constexpr std::string_view kRevokeAllWord = "all";
+
   struct InputCapturePermission {
     std::string id;
     std::string application;
@@ -34,7 +37,7 @@ namespace umbriel {
     [[nodiscard]] std::optional<InputCaptureGrant> restore(
         std::string_view token, std::string_view application, uint32_t capabilities, uint32_t persistMode, uint64_t peer
     );
-    [[nodiscard]] std::vector<InputCapturePermission> list();
+    std::vector<InputCapturePermission> list();
     [[nodiscard]] bool revoke(std::string_view id);
     void expirePeer(uint64_t peer);
 

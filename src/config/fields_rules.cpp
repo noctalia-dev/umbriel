@@ -28,7 +28,7 @@ namespace umbriel {
                   errorAt(node.source(), "{} must be a string", path);
                 } else if (name->empty()) {
                   errorAt(node.source(), "{} must not be empty", path);
-                } else if (*name == "default") {
+                } else if (*name == kImplicitScratchpad) {
                   errorAt(node.source(), "{} 'default' is reserved for the implicit scratchpad", path);
                 } else {
                   target.name = *name;
@@ -38,6 +38,11 @@ namespace umbriel {
               }
           ),
           registry::text("spawn_when_empty", &ScratchpadConfig::spawnWhenEmpty),
+          registry::boolean("hide_when_empty", &ScratchpadConfig::hideWhenEmpty),
+          registry::boolean("proportional_size", &ScratchpadConfig::proportionalSize),
+          registry::boolean("modal", &ScratchpadConfig::modal),
+          registry::boolean("sticky", &ScratchpadConfig::sticky),
+          registry::table("layout", &ScratchpadConfig::layout, workspaceLayoutFields()),
       };
       return fields;
     }
@@ -103,9 +108,11 @@ namespace umbriel {
       );
     }
 
-    // A match table that is not a table leaves its rule selecting nothing it meant to, so the rule is dropped.
-    template <typename T> bool rejectUnlessTable(const toml::node& node, T&, registry::ReadContext&) {
-      return node.is_table();
+    // A match table with an unknown key or of the wrong type would select more than the rule meant to, so the rule is
+    // dropped.
+    template <typename T> bool rejectUnlessDeclared(const registry::Fields<T>& match, const toml::node& node) {
+      const toml::table* table = node.as_table();
+      return table != nullptr && registry::declaresAll(match, *table);
     }
 
     // `{ x, y, anchor }`, placed only when both coordinates are set and the anchor is valid.
@@ -169,9 +176,38 @@ namespace umbriel {
           strict(regexField("app_id", &W::appIdPatterns)),
           strict(regexField("title", &W::titlePatterns)),
           strict(regexField("xdg_tag", &W::xdgTagPatterns)),
+          strict(regexField("output", &W::outputPatterns)),
           strict(registry::choice("content_type", &W::matchContentType, contentTypes())),
+          registry::checked<W>(
+              "layout", KeyDescription("enum_or_array").withValues(registry::choiceNames(layoutModes())),
+              [](const toml::node& node, const std::string& path, W& target, registry::ReadContext&) {
+                const auto read = [&](const toml::node& entry) {
+                  const auto name = entry.value<std::string_view>();
+                  const auto mode = name ? layoutModeNamed(*name) : std::nullopt;
+                  if (!mode) {
+                    warnAt(
+                        entry.source(), "ignoring {} (expected {})", path,
+                        registry::quotedList(registry::choiceNames(layoutModes()))
+                    );
+                    return false;
+                  }
+                  target.matchLayouts.push_back(*mode);
+                  return true;
+                };
+                if (const auto* array = node.as_array()) {
+                  bool accepted = true;
+                  for (const auto& entry : *array) {
+                    accepted = read(entry) && accepted;
+                  }
+                  return accepted;
+                }
+                return read(node);
+              }
+          ),
           strict(boolean("is_focused", &W::matchFocused)),
           strict(boolean("is_floating", &W::matchFloating)),
+          strict(boolean("is_fullscreen", &W::matchFullscreen)),
+          strict(boolean("is_maximized", &W::matchMaximized)),
           strict(boolean("is_maximized_to_edges", &W::matchMaximizedToEdges)),
           strict(boolean("is_pinned", &W::matchPinned)),
           strict(boolean("is_scratchpad", &W::matchScratchpad)),
@@ -190,7 +226,10 @@ namespace umbriel {
           integer("height", 1, 100000, &W::defaultFloatingHeightPx),
       };
       static const registry::Fields<W> fields{
-          registry::table<W>("match", self, match, rejectUnlessTable<W>),
+          registry::table<W>(
+              "match", self, match,
+              [](const toml::node& node, W&, registry::ReadContext&) { return rejectUnlessDeclared(match, node); }
+          ),
           boolean("default_floating", &W::defaultFloating),
           boolean("default_fullscreen", &W::defaultFullscreen),
           boolean("default_maximize_to_edges", &W::defaultMaximizeToEdges),
@@ -200,18 +239,34 @@ namespace umbriel {
           boolean("focus_on_activate", &W::focusOnActivate),
           boolean("attach_to_parent", &W::attachToParent),
           boolean("confine_pointer", &W::confinePointer),
+          real("touchpad_scroll_factor", 0.1, 10.0, &W::touchpadScrollFactor),
           boolean("allow_shortcuts_inhibit", &W::allowShortcutsInhibit),
           boolean("background_render", &W::backgroundRender),
           boolean("block_capture", &W::blockCapture),
           boolean("tearing", &W::allowTearing),
           boolean("blur", &W::blur),
           boolean("blur_popups", &W::blurPopups),
+          boolean("blur_client_requests", &W::blurClientRequests),
           boolean("blur_optimized", &W::blurOptimized),
+          real("dim_behind", 0.0, 1.0, &W::dimBehind),
           real("opacity", 0.0, 1.0, &W::opacity),
           real("blur_ignore_alpha", 0.0, 1.0, &W::blurIgnoreAlpha),
           color("border_color_focused", &W::borderColorFocused),
           color("border_color_unfocused", &W::borderColorUnfocused),
           color("border_color_outer", &W::borderColorOuter),
+          color("title_bar_background", &W::titleBarBackground),
+          color("title_bar_background_unfocused", &W::titleBarBackgroundUnfocused),
+          color("title_bar_text", &W::titleBarText),
+          color("title_bar_text_unfocused", &W::titleBarTextUnfocused),
+          color("title_bar_close", &W::titleBarClose),
+          color("title_bar_close_glyph", &W::titleBarCloseGlyph),
+          color("title_bar_close_glyph_hover", &W::titleBarCloseGlyphHover),
+          color("title_bar_maximize", &W::titleBarMaximize),
+          color("title_bar_maximize_glyph", &W::titleBarMaximizeGlyph),
+          color("title_bar_maximize_glyph_hover", &W::titleBarMaximizeGlyphHover),
+          color("title_bar_minimize", &W::titleBarMinimize),
+          color("title_bar_minimize_glyph", &W::titleBarMinimizeGlyph),
+          color("title_bar_minimize_glyph_hover", &W::titleBarMinimizeGlyphHover),
           registry::choice(
               "title_bar", &W::titleBar,
               {{"on", TitleBarMode::On},
@@ -227,11 +282,35 @@ namespace umbriel {
                 }
               }
           ),
+          integer("title_bar_height", 16, 128, &W::titleBarHeight),
+          registry::text("title_bar_font", &W::titleBarFont),
+          registry::choice(
+              "title_bar_title_align", &W::titleBarTitleAlign,
+              {{"left", TitleAlign::Left}, {"center", TitleAlign::Center}, {"right", TitleAlign::Right}}
+          ),
+          registry::choice(
+              "title_bar_button_position", &W::titleBarButtonPosition,
+              {{"left", TitleBarButtonSide::Left}, {"right", TitleBarButtonSide::Right}}
+          ),
+          integer("title_bar_button_corner_radius", -1, 100, &W::titleBarButtonCornerRadius),
+          integer("title_bar_button_size", -1, 128, &W::titleBarButtonSize),
+          integer("title_bar_button_gap", 0, 100, &W::titleBarButtonGap),
+          integer("title_bar_button_padding", -1, 100, &W::titleBarButtonPadding),
+          registry::choice(
+              "title_bar_button_glyph", &W::titleBarButtonGlyph,
+              {{"always", TitleBarButtonGlyph::Always},
+               {"hover", TitleBarButtonGlyph::Hover},
+               {"never", TitleBarButtonGlyph::Never}}
+          ),
+          integer("title_bar_button_glyph_size", -1, 128, &W::titleBarButtonGlyphSize),
+          real("title_bar_button_glyph_stroke", -1.0, 16.0, &W::titleBarButtonGlyphStroke),
+          boolean("title_bar_button_background", &W::titleBarButtonBackground),
           integer("border_width", 0, 100, &W::borderWidth),
           integer("outer_border_width", 0, 100, &W::outerBorderWidth),
           integer("corner_radius", 0, 100, &W::cornerRadius),
           boolean("shadow", &W::shadow),
           optionalEffectField("border_effect", &W::borderEffect),
+          boolean("border_effect_unfocused", &W::borderUnfocused),
           optionalEffectField("window_effect", &W::windowEffect),
           registry::table<W>("default_floating_size", self, floatingSize),
           registry::table<W>("default_floating_size_px", self, floatingSizePx),
@@ -338,12 +417,15 @@ namespace umbriel {
       };
       static const registry::Fields<L> fields{
           registry::table<L>(
-              "match", [](auto& rule) -> auto& { return rule; }, match
+              "match", [](auto& rule) -> auto& { return rule; }, match,
+              [](const toml::node& node, L&, registry::ReadContext&) { return rejectUnlessDeclared(match, node); }
           ),
+          registry::real("dim_behind", 0.0, 1.0, &L::dimBehind),
           registry::boolean("blur", &L::blur),
           registry::boolean("blur_popups", &L::blurPopups),
           registry::real("blur_ignore_alpha", 0.0, 1.0, &L::ignoreAlpha),
           registry::boolean("blur_optimized", &L::optimized),
+          registry::boolean("block_capture", &L::blockCapture),
       };
       return fields;
     }

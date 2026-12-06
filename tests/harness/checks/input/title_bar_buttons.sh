@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The title bar's minimize button minimizes a floating window and is absent while the window tiles, and a window
-# rule's title_bar_buttons replaces the configured buttons live.
+# rule's title_bar_buttons and title_bar_* colors replace the configured ones live.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -92,18 +92,31 @@ wait_field minimized true
 "$UMBRIEL" msg window-focus "$id" > /dev/null
 wait_field minimized false
 
+# Large corners move the complete controls inward, and their click targets follow the new positions.
+sed -i 's/^corner_radius = 0$/corner_radius = 50/' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+expect_slots 33=green 55=yellow 77=blue
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move 576 95 click 272
+wait_field minimized true
+"$UMBRIEL" msg window-focus "$id" > /dev/null
+wait_field minimized false
+sed -i 's/^corner_radius = 50$/corner_radius = 0/' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+
 # A tiled window cannot minimize, so its bar has no minimize button.
 "$UMBRIEL" msg window-toggle-floating > /dev/null
 wait_field floating false
 expect_slots 14=green 36=yellow 58=bar
 
-# A rule keeping only close replaces the configured buttons on reload.
+# A rule keeping only close, with its own bar and close colors, replaces the configured ones on reload.
 cat >> "$UMBRIEL_CONFIG" <<'EOF'
 [[window_rule]]
 match.title = "^ssd-buttons$"
 title_bar_buttons = ["close"]
+title_bar_background = "#0000FFFF"
+title_bar_close = "#FFFF00FF"
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
-expect_slots 14=green 36=bar
+expect_slots 14=yellow 36=blue
 
-echo "the minimize button minimizes a floating window, tiled bars omit it, and title_bar_buttons rules apply live"
+echo "the minimize button minimizes a floating window, tiled bars omit it, and title bar rules apply live"

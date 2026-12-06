@@ -6,6 +6,7 @@
 #include "input/seat.h"
 #include "layer/layer_surface.h"
 #include "layout/scrolling.h"
+#include "output/identity.h"
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/effect_registry.h"
@@ -54,24 +55,29 @@ namespace umbriel {
   using view_detail::windowRuleWorkspace;
   using view_detail::windowRuleWorkspaceGroup;
 
-  // True when this is the only tiled window in the workspace.
-  bool View::isAloneInLayout() const {
-    return m_tiled
-        && m_workspace != nullptr
-        && m_workspace->layout().columnOf(this) >= 0
-        && m_workspace->isOnlyTiledView(this);
-  }
+  // True when this window is in the workspace's only tiled column.
+  bool View::isAloneInLayout() const { return m_tiled && m_workspace != nullptr && m_workspace->isAloneInLayout(this); }
 
   // True when nothing else occupies the workspace, a float counting as much as a tile.
   bool View::isOnlyWindowOnWorkspace() const { return m_workspace != nullptr && m_workspace->isOnlyVisibleView(this); }
 
+  std::optional<OutputIdentity> View::ruleOutputIdentity(const Output* output) const {
+    const Output* target = output != nullptr ? output : currentOutput();
+    if (target == nullptr) {
+      return std::nullopt;
+    }
+    return target->identity();
+  }
+
   // Reads the rules with the alone state forced either way, so the alone effect knows what it should change, and so
   // the opening configure can read the alone rules while the view is not in the layout yet.
-  ResolvedWindowRule View::resolveRulesWithAlone(bool alone) const {
+  ResolvedWindowRule View::resolveRulesWithAlone(bool alone, const Output* output) const {
     WindowRuleState state = ruleState();
     state.alone = alone;
+    const std::optional<OutputIdentity> identity = ruleOutputIdentity(output);
     return resolveWindowRules(
-        config(), ruleText(appId()), ruleText(title()), m_xdgTag, m_contentType, state, m_server->uptimeMs()
+        config(), ruleText(appId()), ruleText(title()), m_xdgTag, m_contentType, state, m_server->uptimeMs(),
+        identity ? &*identity : nullptr
     );
   }
 
@@ -110,7 +116,7 @@ namespace umbriel {
       return true;
     }
     if (delta.defaultMaximizeToEdges && *delta.defaultMaximizeToEdges) {
-      if (m_maximizedToEdges || scheduledFullscreen()) {
+      if ((m_maximizedToEdges && m_aloneOpeningSeed != AloneSeed::MaximizeToEdges) || scheduledFullscreen()) {
         return false;
       }
       setMaximizedToEdges(true);
@@ -130,36 +136,26 @@ namespace umbriel {
         && !scheduledFullscreen()
         && !m_maximizedToEdges
         && !scheduledMaximized()) {
-      ScrollingLayout* scrolling = m_workspace->scrollingLayout();
-      if (scrolling != nullptr) {
-        const int column = scrolling->columnOf(this);
-        if (column >= 0) {
-          // Pixel rules take precedence over fraction rules
-          if (delta.defaultScrollingExtentPx) {
-            const int target = *delta.defaultScrollingExtentPx;
-            const double current = scrolling->widthFraction(column);
-            if (target != current) {
-              m_aloneSavedWidthFrac = current;
-              scrolling->setWidthFromPixels(column, m_workspace->scrollViewportExtent(), target);
-              m_workspace->markArrange();
-              m_aloneAction = AloneAction::Width;
-              return true;
-            }
-          } else if (delta.defaultScrollingExtent) {
-            const double target = *delta.defaultScrollingExtent;
-            const double current = scrolling->widthFraction(column);
-            if (target != current) {
-              m_aloneSavedWidthFrac = current;
-              scrolling->setWidthFraction(column, target);
-              m_workspace->markArrange();
-              m_aloneAction = AloneAction::Width;
-              return true;
-            }
+      if (const std::optional<double> current = m_workspace->columnWidthFraction(*this)) {
+        // Pixel rules take precedence over fraction rules
+        if (delta.defaultScrollingExtentPx) {
+          if (*delta.defaultScrollingExtentPx != *current) {
+            m_aloneSavedWidthFrac = current;
+            m_workspace->setColumnExtent(*this, delta.defaultScrollingExtentPx, std::nullopt);
+            m_aloneAction = AloneAction::Width;
+            return true;
           }
-          m_aloneSavedWidthFrac = scrolling->widthFraction(-1);
-          m_aloneAction = AloneAction::Width;
-          return true;
+        } else if (delta.defaultScrollingExtent) {
+          if (*delta.defaultScrollingExtent != *current) {
+            m_aloneSavedWidthFrac = current;
+            m_workspace->setColumnExtent(*this, std::nullopt, delta.defaultScrollingExtent);
+            m_aloneAction = AloneAction::Width;
+            return true;
+          }
         }
+        m_aloneSavedWidthFrac = m_workspace->defaultColumnWidthFraction();
+        m_aloneAction = AloneAction::Width;
+        return true;
       }
     }
     return false;
@@ -186,15 +182,12 @@ namespace umbriel {
       break;
     case AloneAction::Width:
       if (m_workspace != nullptr) {
-        ScrollingLayout* scrolling = m_workspace->scrollingLayout();
-        if (scrolling != nullptr) {
-          const int column = scrolling->columnOf(this);
-          if (column >= 0) {
-            const std::optional<double> notAloneWidth = resolveRulesWithAlone(false).defaultScrollingExtent;
-            const double restore = notAloneWidth.value_or(m_aloneSavedWidthFrac.value_or(scrolling->widthFraction(-1)));
-            scrolling->setWidthFraction(column, restore);
-            m_workspace->markArrange();
-          }
+        if (m_workspace->columnWidthFraction(*this)) {
+          const std::optional<double> notAloneWidth = resolveRulesWithAlone(false).defaultScrollingExtent;
+          m_workspace->setColumnExtent(
+              *this, std::nullopt,
+              notAloneWidth.value_or(m_aloneSavedWidthFrac.value_or(m_workspace->defaultColumnWidthFraction()))
+          );
         }
         m_aloneSavedWidthFrac.reset();
       }
@@ -205,17 +198,52 @@ namespace umbriel {
     m_aloneAction = AloneAction::None;
   }
 
-  // Called by the workspace whenever what occupies it changes, or on a config reload. The dynamic rules come first, so
-  // `match.is_only_window` lands with them. If the window is no longer alone, the applied effect is undone. While
-  // alone, the four settings are only re-applied when they changed.
+  void View::releaseColumnWideAloneEffect() {
+    if (!m_aloneEffectsActive || m_workspace == nullptr) {
+      return;
+    }
+    if (m_aloneAction != AloneAction::Maximize && m_aloneAction != AloneAction::Width) {
+      return;
+    }
+    const int column = m_workspace->layout().columnOf(this);
+    if (column < 0) {
+      return;
+    }
+    const auto& views = m_workspace->layout().columns()[static_cast<size_t>(column)].views;
+    if (views.size() <= 1) {
+      return;
+    }
+    // toggleFloating unmaximizes, then re-maximizes the float; keep it owned for the alone pass.
+    const bool maximizeAlreadyUndone =
+        m_aloneAction == AloneAction::Maximize && (!scheduledMaximized() || m_maximizedToEdges);
+    if (!maximizeAlreadyUndone) {
+      revertAloneRuleEffects();
+      m_aloneEffectsActive = false;
+      m_lastAloneDelta = {};
+    }
+    // The column survives, so its peers can reapply their own effects.
+    for (View* other : views) {
+      if (other != this) {
+        other->m_lastAloneDelta = {};
+      }
+    }
+  }
+
+  // Called by the workspace whenever the tiled columns change, or on a config reload. The dynamic rules come first, so
+  // `match.is_only_window` lands with them. If the window leaves the only column, the applied effect is undone. While
+  // alone, the settings are only re-applied when the effective ones changed; gaining or losing a peer in the column
+  // changes them too, because fullscreen and maximize-to-edges stop being applicable.
   bool View::notifyAloneStateChanged() {
     if (!m_mapped || m_workspace == nullptr) {
       return false;
     }
     refreshStateRuleEffects();
     const bool alone = isAloneInLayout();
+    const bool soleTiled = m_workspace->isOnlyTiledView(this);
     if (!alone) {
       if (!m_aloneEffectsActive) {
+        // The window may become alone again with the same rules, so the old answer must not suppress that pass.
+        m_lastAloneDelta = ResolvedWindowRule{};
         return false;
       }
       revertAloneRuleEffects();
@@ -224,7 +252,13 @@ namespace umbriel {
       m_workspace->ensureFocusedVisible();
       return true;
     }
-    const ResolvedWindowRule delta = aloneRuleDiff(resolvedRules(), resolveRulesWithAlone(false));
+    ResolvedWindowRule delta = aloneRuleDiff(resolvedRules(), resolveRulesWithAlone(false));
+    // A column can hold several windows. Fullscreen and maximize-to-edges cover the output, so they still need the
+    // window to be the only tile; maximize and the scrolling extent belong to the whole column and stay applicable.
+    if (!soleTiled) {
+      delta.defaultFullscreen.reset();
+      delta.defaultMaximizeToEdges.reset();
+    }
     if (delta == m_lastAloneDelta) {
       return false;
     }
@@ -234,30 +268,58 @@ namespace umbriel {
       changed = true;
     }
     const bool applied = applyAloneRuleEffects(delta);
-    m_lastAloneDelta = delta;
+    m_lastAloneDelta = std::move(delta);
     m_aloneEffectsActive = applied;
     return changed || applied;
   }
 
-  // The opening configure states a window that would be the only tiled one from its alone rules, before the view is
-  // in the layout. Now that it is, notifyAloneStateChanged hands that state to the alone effect, so leaving alone
+  // The alone rules can name the column the window opens in, and the attach must know that name before it looks for
+  // the column, so a peer opening through the same name finds this window.
+  void View::registerOpeningAloneColumn() {
+    if (m_workspace == nullptr || !m_tiled || m_workspace->layoutMode() == LayoutMode::Stacking) {
+      return;
+    }
+    const ResolvedWindowRule alone = resolveRulesWithAlone(true);
+    if (m_workspace->wouldBeAloneInLayout(
+            this, alone.defaultScrollingColumn.value_or(""), alone.defaultScrollingColumnOrder
+        )) {
+      m_namedScrollingColumnName = alone.defaultScrollingColumn;
+      m_namedScrollingColumnOrder = alone.defaultScrollingColumnOrder;
+    }
+  }
+
+  // The opening configure states a window that will be in the only tiled column from its alone rules, before the view
+  // is in the layout. Now that it is, notifyAloneStateChanged hands that state to the alone effect, so leaving alone
   // undoes it again. The seed is single-use: a later pass must not take over a state the user or the client chose.
   void View::settleOpeningAloneState() {
     // Restored maximize only steals alone ownership when the compositor honors it. Otherwise the alone rule owns the
     // state like any other window, and the client's session flag is ignored.
+    const bool maximizedSeed =
+        m_aloneOpeningSeed == AloneSeed::MaximizeToEdges || m_aloneOpeningSeed == AloneSeed::Maximize;
     const bool clientRequested = m_aloneOpeningSeed == AloneSeed::Fullscreen
         ? requestedFullscreen()
-        : m_aloneOpeningSeed == AloneSeed::Maximize && requestedMaximized() && config().general.honorRestoredMaximize;
+        : maximizedSeed && requestedMaximized() && config().general.honorRestoredMaximize;
+    const bool soleTiled = m_workspace != nullptr && m_workspace->isOnlyTiledView(this);
     if (clientRequested) {
       // The client has asked for the state itself since the opening configure, so it owns it.
       m_aloneOpeningSeed = AloneSeed::None;
     } else if (!isAloneInLayout()) {
-      // Another window reached the workspace first, so nothing owns the seeded state: neither the client nor the
+      // Another column reached the workspace first, so nothing owns the seeded state: neither the client nor the
       // window's not-alone rules. The arrange the attach marked carries the tiled size.
       if (m_aloneOpeningSeed == AloneSeed::Fullscreen) {
         setFullscreen(false, FullscreenExitLayout::DeferToCaller);
+      } else if (m_aloneOpeningSeed == AloneSeed::MaximizeToEdges) {
+        setMaximizedToEdges(false);
       } else if (m_aloneOpeningSeed == AloneSeed::Maximize) {
         setMaximized(false);
+      }
+    } else if (!soleTiled) {
+      // Another window joined the column. The output-covering states no longer apply, while a maximized column and
+      // its extent do.
+      if (m_aloneOpeningSeed == AloneSeed::Fullscreen) {
+        setFullscreen(false, FullscreenExitLayout::DeferToCaller);
+      } else if (m_aloneOpeningSeed == AloneSeed::MaximizeToEdges) {
+        setMaximizedToEdges(false);
       }
     }
     notifyAloneStateChanged();
@@ -266,9 +328,13 @@ namespace umbriel {
 
   bool View::confinePointer() { return resolvedRules().confinePointer.value_or(false); }
 
+  double View::touchpadScrollFactor() { return resolvedRules().touchpadScrollFactor.value_or(1.0); }
+
   bool View::allowsShortcutsInhibit() { return resolvedRules().allowShortcutsInhibit.value_or(true); }
 
   std::optional<bool> View::tearingRuleOverride() { return resolvedRules().allowTearing; }
+
+  bool View::borderUnfocused() { return resolvedRules().borderUnfocused.value_or(config().effects.borderUnfocused); }
 
   void View::applyWindowRules() {
     if (!m_mapped) {
@@ -277,9 +343,10 @@ namespace umbriel {
     // Late app ID or title settlement may select opening rules, but identity hints changed after map must not select
     // new one-shot behavior. is_alone never selects opening settings: alone effects are applied and undone on every
     // change to the workspace's tiled set.
+    const std::optional<OutputIdentity> openingOutput = ruleOutputIdentity();
     const ResolvedWindowRule rule = resolveWindowRules(
         config(), m_initialRulesAppId, m_initialRulesTitle, m_initialRulesXdgTag, m_initialRulesContentType,
-        m_initialRuleState, m_server->uptimeMs()
+        m_initialRuleState, m_server->uptimeMs(), openingOutput ? &*openingOutput : nullptr
     );
     // An attached dialog's placement is its parent's, so the placement rules have nothing to act on.
     if (attached()) {
@@ -450,7 +517,6 @@ namespace umbriel {
       setPinned(*rule.defaultPinned, false);
     }
 
-    ScrollingLayout* scrolling = m_workspace != nullptr ? m_workspace->scrollingLayout() : nullptr;
     const bool defaultExtentChanged = unseenInitialExtentValue(
         rule.defaultScrollingExtentPx, rule.defaultScrollingExtent, m_initialRuleHistory,
         &ResolvedWindowRule::defaultScrollingExtentPx, &ResolvedWindowRule::defaultScrollingExtent
@@ -469,17 +535,9 @@ namespace umbriel {
         ownsNamedScrollingColumnExtent && (!m_displacedHome || m_ownsNamedScrollingColumnExtent);
     if (defaultExtentChanged
         && m_tiled
-        && scrolling != nullptr
+        && m_workspace != nullptr
         && (!m_namedScrollingColumnName || canResizeCurrentNamedScrollingColumn)) {
-      const int column = scrolling->columnOf(this);
-      if (column >= 0) {
-        if (rule.defaultScrollingExtentPx) {
-          scrolling->setWidthFromPixels(column, m_workspace->scrollViewportExtent(), *rule.defaultScrollingExtentPx);
-        } else if (rule.defaultScrollingExtent) {
-          scrolling->setWidthFraction(column, *rule.defaultScrollingExtent);
-        }
-        m_workspace->markArrange();
-      }
+      m_workspace->setColumnExtent(*this, rule.defaultScrollingExtentPx, rule.defaultScrollingExtent);
     }
     if (defaultExtentChanged && !m_tiled) {
       m_savedScrollingExtentPx = rule.defaultScrollingExtentPx;
@@ -488,26 +546,17 @@ namespace umbriel {
 
     if (!inScratchpad && !floatingGeometryAppliedOnTransition && (floatingWidthChanged || floatingHeightChanged)) {
       if (!m_tiled) {
-        const wlr_box usable = floatingUsableArea();
-        const SizeHints hints = sizeHints();
+        const auto size = floatingRuleSize(rule, floatingUsableArea());
         auto [width, height] = floatingSize();
-        if (floatingWidthChanged) {
-          if (rule.defaultFloatingWidthPx) {
-            width = clampWidth(*rule.defaultFloatingWidthPx, hints);
-          } else if (rule.defaultFloatingWidth && usable.width > 0) {
-            width = clampWidth(floatingFractionSize(*rule.defaultFloatingWidth, usable.width), hints);
-          }
+        if (floatingWidthChanged && size[0] > 0) {
+          width = size[0];
         }
-        if (floatingHeightChanged) {
-          if (rule.defaultFloatingHeightPx) {
-            height = clampHeight(*rule.defaultFloatingHeightPx, hints);
-          } else if (rule.defaultFloatingHeight && usable.height > 0) {
-            height = clampHeight(floatingFractionSize(*rule.defaultFloatingHeight, usable.height), hints);
-          }
+        if (floatingHeightChanged && size[1] > 0) {
+          height = size[1];
         }
         if (width > 0 && height > 0) {
           requestFloatingSize(width, height);
-          placeInUsableArea();
+          placeInUsableArea(std::nullopt, std::array{width, height});
         }
       } else {
         if (floatingWidthChanged) {
@@ -571,7 +620,7 @@ namespace umbriel {
 
   void View::refreshStateRuleEffects() {
     syncMinimizeEligibility();
-    if (m_mapped && m_appliedRuleState != ruleState()) {
+    if (m_mapped && (m_appliedRuleState != ruleState() || m_appliedRuleOutput != currentOutput())) {
       applyDynamicRules();
     }
   }
@@ -580,6 +629,8 @@ namespace umbriel {
     return {
         .focused = m_borderFocusedState,
         .floating = !m_tiled,
+        .fullscreen = scheduledFullscreen(),
+        .maximized = scheduledMaximized(),
         .maximizedToEdges = m_maximizedToEdges,
         .pinned = m_pinned,
         .scratchpad = m_inScratchpad,
@@ -587,6 +638,7 @@ namespace umbriel {
         .onlyWindow = isOnlyWindowOnWorkspace(),
         .dialog = shellParent() != nullptr,
         .castTarget = m_server->viewCaptured(*this),
+        .layout = m_workspace != nullptr ? std::optional{m_workspace->layoutMode()} : std::nullopt,
     };
   }
 
@@ -594,12 +646,14 @@ namespace umbriel {
     const std::optional<std::string_view> ruleAppId = ruleText(appId());
     const std::optional<std::string_view> ruleTitle = ruleText(title());
     const uint64_t generation = configStore().generation();
+    Output* ruleOutput = currentOutput();
     const WindowRuleState state = ruleState();
 
     // An unset identity string is a distinct key from an empty one: only the latter matches a pattern accepting the
     // empty string, so a client that replaces a missing title with an empty one must re-resolve.
     if (m_rulesGeneration == generation
         && m_rulesState == state
+        && m_rulesOutput == ruleOutput
         && m_rulesAppId == ruleAppId
         && m_rulesTitle == ruleTitle
         && m_rulesXdgTag == m_xdgTag
@@ -607,9 +661,14 @@ namespace umbriel {
       return m_rules;
     }
 
-    m_rules = resolveWindowRules(config(), ruleAppId, ruleTitle, m_xdgTag, m_contentType, state, m_server->uptimeMs());
+    const std::optional<OutputIdentity> outputIdentity = ruleOutputIdentity(ruleOutput);
+    m_rules = resolveWindowRules(
+        config(), ruleAppId, ruleTitle, m_xdgTag, m_contentType, state, m_server->uptimeMs(),
+        outputIdentity ? &*outputIdentity : nullptr
+    );
     m_rulesGeneration = generation;
     m_rulesState = state;
+    m_rulesOutput = ruleOutput;
     m_rulesAppId = ruleAppId;
     m_rulesTitle = ruleTitle;
     m_rulesXdgTag = m_xdgTag;
@@ -640,6 +699,7 @@ namespace umbriel {
     const ResolvedWindowRule& rule = resolved != nullptr ? *resolved : resolvedRules();
     const bool focusChanged = m_appliedRuleState.focused != ruleState().focused;
     m_appliedRuleState = ruleState();
+    m_appliedRuleOutput = currentOutput();
     if (const bool allowed = rule.allowShortcutsInhibit.value_or(true); allowed != m_allowShortcutsInhibit) {
       m_allowShortcutsInhibit = allowed;
       m_server->refreshKeyboardShortcutsInhibitors();
@@ -652,6 +712,20 @@ namespace umbriel {
     if (m_titleBarButtons != rule.titleBarButtons) {
       m_titleBarButtons = rule.titleBarButtons;
       syncTitleBarButtons();
+    }
+    const Config::Appearance::TitleBar titleBarStyle = resolveTitleBarStyle(config().appearance.titleBar, rule);
+    if (m_titleBarStyle != titleBarStyle) {
+      const bool heightChanged = m_titleBarStyle.height != titleBarStyle.height;
+      m_titleBarStyle = titleBarStyle;
+      syncTitleBarStyle();
+      if (heightChanged) {
+        refreshTitleBar();
+      }
+    }
+    const Config::Colors::TitleBar titleBarColors = resolveTitleBarColors(config().colors.titleBar, rule);
+    if (m_titleBarColors != titleBarColors) {
+      m_titleBarColors = titleBarColors;
+      syncTitleBarColors();
     }
     // Tile spacing stays on the global border width, so a decoration change redraws this window without an arrange.
     const bool ringChanged = m_decoration.applyRule(rule);
@@ -726,6 +800,7 @@ namespace umbriel {
       m_server->scheduleSuspensionSync();
     }
     m_presentation.setFullscreenOpaque(fullscreenOpaque());
+    updateDimBehind();
     updateBlur();
     // updateBlur creates the full node box. Re-apply the owning output's clip immediately, because focus, title, and
     // app-id rule refreshes do not necessarily produce a later surface commit or layout pass.

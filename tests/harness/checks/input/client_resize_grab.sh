@@ -128,9 +128,8 @@ fi
 
 echo "client-requested tiled resize changed the layout and released input to its neighbor"
 
-# A client may acknowledge a configure without changing its buffer. Releasing a
-# resize must restore 1:1 sampling for it and its resized sibling without waiting
-# for another client commit.
+# A client may acknowledge a configure without changing its buffer. A resize samples it and its resized sibling 1:1
+# while held and after release, without waiting for another client commit.
 kill "$source_pid" "$target_pid"
 wait "$source_pid" "$target_pid" 2>/dev/null || true
 await_windows 0
@@ -148,9 +147,10 @@ resize_y=$((source_y + 200))
 readonly HELD="$UMBRIEL_RUNTIME_DIR/resize-held.png"
 readonly RELEASED="$UMBRIEL_RUNTIME_DIR/resize-released.png"
 
+# Pixels in a 120px row that are neither of the pattern's exact colours, pure blue and pure green.
 impure_pixels() {
-  magick "$1" -alpha off -crop "120x1+$2+$resize_y" +repage -depth 8 txt:- |
-    tail -n +2 | grep -c -E -v '#(0000FF|00FF00) ' || true
+  "$UMBRIEL_PIXEL_PROBE" "$1" count '!((r == 0 && g == 0 && b == 1) || (r == 0 && g == 1 && b == 0))' \
+    "120x1+$2+$resize_y"
 }
 
 pointer_hold "$OUTPUT_W" "$OUTPUT_H" \
@@ -164,9 +164,9 @@ read -r target_x target_y target_w target_h < <(window_box "$TARGET")
 for sample_x in "$((source_x + 40))" "$((target_x + 40))"; do
   held_impure=$(impure_pixels "$HELD" "$sample_x")
   released_impure=$(impure_pixels "$RELEASED" "$sample_x")
-  if (( held_impure == 0 || released_impure != 0 )); then
-    echo "resize sampling did not return to 1:1 at x=$sample_x: held=$held_impure released=$released_impure"
+  if (( held_impure != 0 || released_impure != 0 )); then
+    echo "resize sampling was not 1:1 at x=$sample_x: held=$held_impure released=$released_impure"
     exit 1
   fi
 done
-echo "resize release restored 1:1 sampling for both fixed-buffer tiles"
+echo "fixed-buffer tiles sampled 1:1 through a resize and its release"

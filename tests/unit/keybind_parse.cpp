@@ -204,6 +204,18 @@ UMBRIEL_TEST(parsesSimpleActions) {
   CHECK(bind.action == KeybindAction::SessionQuit);
 }
 
+UMBRIEL_TEST(overviewActionsTakeAnOptionalSpreadMode) {
+  Keybind bind;
+  CHECK(parseAction("overview-toggle", bind));
+  const auto* plain = umbriel::payloadIf<umbriel::OverviewModeArg>(bind);
+  CHECK(plain == nullptr || !plain->spread);
+  CHECK(parseAction("overview-open spread", bind));
+  CHECK(bind.action == KeybindAction::OverviewOpen);
+  const auto* spread = umbriel::payloadIf<umbriel::OverviewModeArg>(bind);
+  CHECK(spread != nullptr && spread->spread);
+  CHECK(!parseAction("overview-close spread", bind));
+}
+
 UMBRIEL_TEST(parsesSessionQuitConfirmation) {
   Keybind bind;
   CHECK(parseAction("session-quit", bind));
@@ -267,7 +279,9 @@ UMBRIEL_TEST(parsesPrimaryExtentFractions) {
   CHECK(bind.action == KeybindAction::WindowSetPrimaryExtent);
   const auto* width = umbriel::payloadIf<umbriel::FractionArg>(bind);
   CHECK(width != nullptr);
-  CHECK(width != nullptr && std::fabs(width->fraction - 0.5) < 1e-9);
+  if (width != nullptr) {
+    CHECK_NEAR(width->fraction, 0.5, 1e-9);
+  }
 
   CHECK(parseAction("window-set-primary-extent 1.0", bind));
   CHECK(parseAction("window-set-primary-extent 0.1", bind));
@@ -299,13 +313,13 @@ UMBRIEL_TEST(parsesPrimaryExtentDeltas) {
   Keybind bind;
   CHECK(parseAction("window-modify-primary-extent -0.2", bind));
   CHECK(bind.action == KeybindAction::WindowModifyPrimaryExtent);
-  CHECK(std::fabs(fraction(bind) + 0.2) < 1e-9);
+  CHECK_NEAR(fraction(bind), -0.2, 1e-9);
 
   CHECK(parseAction("window-modify-primary-extent +0.1", bind)); // explicit plus is allowed
-  CHECK(std::fabs(fraction(bind) - 0.1) < 1e-9);
+  CHECK_NEAR(fraction(bind), 0.1, 1e-9);
 
   CHECK(parseAction("window-modify-primary-extent 0.25", bind));
-  CHECK(std::fabs(fraction(bind) - 0.25) < 1e-9);
+  CHECK_NEAR(fraction(bind), 0.25, 1e-9);
 }
 
 UMBRIEL_TEST(rejectsInvalidPrimaryExtentDeltas) {
@@ -327,16 +341,24 @@ UMBRIEL_TEST(parsesSecondaryExtentActions) {
   CHECK(bind.action == KeybindAction::WindowSetSecondaryExtent);
   const auto* height = umbriel::payloadIf<umbriel::FractionArg>(bind);
   CHECK(height != nullptr);
-  CHECK(height != nullptr && std::fabs(height->fraction - 0.5) < 1e-9);
+  if (height != nullptr) {
+    CHECK_NEAR(height->fraction, 0.5, 1e-9);
+  }
 
   CHECK(parseAction("window-modify-secondary-extent -0.2", bind));
   CHECK(bind.action == KeybindAction::WindowModifySecondaryExtent);
   height = umbriel::payloadIf<umbriel::FractionArg>(bind);
-  CHECK(height != nullptr && std::fabs(height->fraction + 0.2) < 1e-9);
+  CHECK(height != nullptr);
+  if (height != nullptr) {
+    CHECK_NEAR(height->fraction, -0.2, 1e-9);
+  }
 
   CHECK(parseAction("window-modify-secondary-extent +0.1", bind));
   height = umbriel::payloadIf<umbriel::FractionArg>(bind);
-  CHECK(height != nullptr && std::fabs(height->fraction - 0.1) < 1e-9);
+  CHECK(height != nullptr);
+  if (height != nullptr) {
+    CHECK_NEAR(height->fraction, 0.1, 1e-9);
+  }
 
   CHECK(!parseAction("window-set-secondary-extent 0.05", bind));
   CHECK(!parseAction("window-modify-secondary-extent 0", bind));
@@ -387,6 +409,15 @@ UMBRIEL_TEST(parsesLayoutModeActions) {
   CHECK(threeMode != nullptr && threeMode->toggleSequence[0] == umbriel::LayoutMode::Master);
   CHECK(threeMode != nullptr && threeMode->toggleSequence[1] == umbriel::LayoutMode::Scrolling);
   CHECK(threeMode != nullptr && threeMode->toggleSequence[2] == umbriel::LayoutMode::Dwindle);
+}
+
+UMBRIEL_TEST(rejectsInvalidTemporaryArrangementLayouts) {
+  Keybind bind;
+  CHECK(!parseAction("workspace-arrange", bind));
+  CHECK(!parseAction("workspace-arrange stacking", bind));
+  CHECK(!parseAction("workspace-arrange spiral", bind));
+  CHECK(!parseAction("workspace-arrange Master", bind));
+  CHECK(!parseAction("workspace-arrange master dwindle", bind));
 }
 
 UMBRIEL_TEST(rejectsInvalidLayoutModeActions) {
@@ -629,16 +660,16 @@ UMBRIEL_TEST(parsesOutputSdrWhiteAction) {
   Keybind bind;
   CHECK(parseAction("output-sdr-white 203", bind));
   CHECK(bind.action == KeybindAction::OutputSdrWhite);
-  CHECK(std::fabs(sdrWhiteOf(bind) - 203.0) < 1e-9);
+  CHECK_NEAR(sdrWhiteOf(bind), 203.0, 1e-9);
   CHECK(outputOf(bind).empty());
 
   CHECK(parseAction("output-sdr-white 120 --output DP-1", bind));
-  CHECK(std::fabs(sdrWhiteOf(bind) - 120.0) < 1e-9);
+  CHECK_NEAR(sdrWhiteOf(bind), 120.0, 1e-9);
   CHECK_EQ(outputOf(bind), std::string{"DP-1"});
 
   // The flag may precede the level, and its value is taken verbatim.
   CHECK(parseAction("output-sdr-white --output vendor/panel 120.5", bind));
-  CHECK(std::fabs(sdrWhiteOf(bind) - 120.5) < 1e-9);
+  CHECK_NEAR(sdrWhiteOf(bind), 120.5, 1e-9);
   CHECK_EQ(outputOf(bind), std::string{"vendor/panel"});
 
   CHECK(parseAction("output-sdr-white 80", bind));
@@ -743,6 +774,7 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
     case ActionArgKind::OptionalScratchpad:
     case ActionArgKind::OptionalWindowId:
     case ActionArgKind::SkipConfirmation:
+    case ActionArgKind::OverviewMode:
       break;
     case ActionArgKind::Command:
       input += " value";
@@ -758,6 +790,9 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
       break;
     case ActionArgKind::LayoutMode:
       input += " toggle";
+      break;
+    case ActionArgKind::ArrangeLayout:
+      input += " master";
       break;
     case ActionArgKind::WindowRegion:
       input += " left";
@@ -817,6 +852,9 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
     case ActionArgKind::LayoutMode:
       CHECK(umbriel::payloadIf<umbriel::LayoutModeArg>(bind) != nullptr);
       break;
+    case ActionArgKind::ArrangeLayout:
+      CHECK(umbriel::payloadIf<umbriel::ArrangeLayoutArg>(bind) != nullptr);
+      break;
     case ActionArgKind::WindowRegion:
       CHECK(umbriel::payloadIf<umbriel::WindowRegionArg>(bind) != nullptr);
       break;
@@ -858,6 +896,9 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
     case ActionArgKind::SkipConfirmation:
       CHECK(umbriel::payloadIf<umbriel::QuitArg>(bind) != nullptr);
       break;
+    case ActionArgKind::OverviewMode:
+      CHECK(umbriel::payloadIf<umbriel::OverviewModeArg>(bind) != nullptr);
+      break;
     case ActionArgKind::SdrWhite:
       CHECK(umbriel::payloadIf<umbriel::SdrWhiteArg>(bind) != nullptr);
       break;
@@ -875,14 +916,15 @@ UMBRIEL_TEST(rejectsUnknownActions) {
   Keybind bind;
   CHECK(!parseAction("", bind));
   CHECK(!parseAction("not-an-action", bind));
-  CHECK(!parseAction("window-clos", bind));        // truncated
-  CHECK(!parseAction("window-close-extra", bind)); // superstring
-  CHECK(!parseAction("overview-open arg", bind));  // takes no argument
-  CHECK(!parseAction("window-focus", bind));       // requires an argument
-  CHECK(!parseAction("window-focus ''", bind));    // requires a non-empty argument
-  CHECK(!parseAction("spawn", bind));              // requires an argument
-  CHECK(!parseAction("spawn   ", bind));           // requires a non-empty argument
-  CHECK(!parseAction("window-close:abc", bind));   // colon form is not an action name
+  CHECK(!parseAction("window-clos", bind));                // truncated
+  CHECK(!parseAction("window-close-extra", bind));         // superstring
+  CHECK(!parseAction("overview-open arg", bind));          // takes no argument
+  CHECK(!parseAction("overview-toggle workspaces", bind)); // only `spread` names a mode
+  CHECK(!parseAction("window-focus", bind));               // requires an argument
+  CHECK(!parseAction("window-focus ''", bind));            // requires a non-empty argument
+  CHECK(!parseAction("spawn", bind));                      // requires an argument
+  CHECK(!parseAction("spawn   ", bind));                   // requires a non-empty argument
+  CHECK(!parseAction("window-close:abc", bind));           // colon form is not an action name
   CHECK(!parseAction("workspace-switch:2", bind));
   CHECK(!parseAction("spawn:kitty", bind));
 }
@@ -900,6 +942,7 @@ UMBRIEL_TEST(everyActionSpecRoundTripsThroughParseAction) {
     case ActionArgKind::OptionalScratchpad:
     case ActionArgKind::OptionalWindowId:
     case ActionArgKind::SkipConfirmation:
+    case ActionArgKind::OverviewMode:
       break;
     case ActionArgKind::Command:
       input += " true";
@@ -915,6 +958,9 @@ UMBRIEL_TEST(everyActionSpecRoundTripsThroughParseAction) {
       break;
     case ActionArgKind::LayoutMode:
       input += " toggle";
+      break;
+    case ActionArgKind::ArrangeLayout:
+      input += " master";
       break;
     case ActionArgKind::WindowRegion:
       input += " left";
@@ -1097,6 +1143,8 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       return " 0.1";
     case ActionArgKind::LayoutMode:
       return " scrolling";
+    case ActionArgKind::ArrangeLayout:
+      return " master";
     case ActionArgKind::WindowRegion:
       return " top_left";
     case ActionArgKind::ColumnDisplay:
@@ -1105,6 +1153,8 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       return " -1";
     case ActionArgKind::SkipConfirmation:
       return " skip-confirmation";
+    case ActionArgKind::OverviewMode:
+      return " spread";
     case ActionArgKind::SdrWhite:
       return " 200 --output DP-1";
     case ActionArgKind::WindowMoveTo:
@@ -1155,6 +1205,8 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       return "<delta>";
     case ActionArgKind::LayoutMode:
       return "<scrolling|dwindle|master|stacking|toggle [mode1 mode2 ...]>";
+    case ActionArgKind::ArrangeLayout:
+      return "<scrolling|dwindle|master>";
     case ActionArgKind::WindowRegion:
       return "<left|right|top|bottom|top_left|top_right|bottom_left|bottom_right>";
     case ActionArgKind::ColumnDisplay:
@@ -1165,6 +1217,8 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       return "<nits> [--output <output>]";
     case ActionArgKind::SkipConfirmation:
       return "[skip-confirmation]";
+    case ActionArgKind::OverviewMode:
+      return "[spread]";
     case ActionArgKind::WindowMoveTo:
       return "<anchor> <x> <y> [--window <window-id>]";
     case ActionArgKind::WindowMoveBy:
@@ -1183,7 +1237,8 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
     if (spec.argKind == ActionArgKind::OptionalOutput
         || spec.argKind == ActionArgKind::OptionalScratchpad
         || spec.argKind == ActionArgKind::OptionalWindowId
-        || spec.argKind == ActionArgKind::SkipConfirmation) {
+        || spec.argKind == ActionArgKind::SkipConfirmation
+        || spec.argKind == ActionArgKind::OverviewMode) {
       Keybind bare;
       CHECK(parseAction(spec.name, bare));
       CHECK(bare.action == spec.action);

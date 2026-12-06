@@ -116,6 +116,9 @@ namespace {
       xkb_keysym_get_name(bind.keysym, buf, sizeof(buf));
       result += prettifyKeysym(buf);
     }
+    if (bind.onRelease) {
+      result += " (release)";
+    }
     return result;
   }
 
@@ -190,30 +193,30 @@ namespace {
         return name;
       case umbriel::ActionArgKind::Command:
         if (const auto* spawn = umbriel::payloadIf<umbriel::SpawnArg>(bind)) {
-          return name + ": " + spawn->command;
+          return name + " " + spawn->command;
         }
         return name;
       case umbriel::ActionArgKind::Submap:
         if (const auto* submap = umbriel::payloadIf<umbriel::SubmapArg>(bind)) {
-          return name + ": " + (submap->name.empty() ? "unnamed" : submap->name);
+          return name + " " + (submap->name.empty() ? "unnamed" : submap->name);
         }
         return name;
       case umbriel::ActionArgKind::Fraction:
         if (const auto* fraction = umbriel::payloadIf<umbriel::FractionArg>(bind)) {
-          return std::format("{}: {:.2g}", name, fraction->fraction);
+          return std::format("{} {:.2g}", name, fraction->fraction);
         }
         return name;
       case umbriel::ActionArgKind::FractionDelta:
         if (const auto* fraction = umbriel::payloadIf<umbriel::FractionArg>(bind)) {
-          return std::format("{}: {:+.2g}", name, fraction->fraction);
+          return std::format("{} {:+.2g}", name, fraction->fraction);
         }
         return name;
       case umbriel::ActionArgKind::LayoutMode:
         if (const auto* arg = umbriel::payloadIf<umbriel::LayoutModeArg>(bind)) {
           if (arg->mode.has_value()) {
-            return name + ": " + std::string(umbriel::layoutModeName(*arg->mode));
+            return name + " " + std::string(umbriel::layoutModeName(*arg->mode));
           }
-          std::string label = name + ": toggle";
+          std::string label = name + " toggle";
           for (const auto mode : arg->toggleSequence) {
             label += ' ';
             label += umbriel::layoutModeName(mode);
@@ -221,24 +224,29 @@ namespace {
           return label;
         }
         return name;
+      case umbriel::ActionArgKind::ArrangeLayout:
+        if (const auto* arg = umbriel::payloadIf<umbriel::ArrangeLayoutArg>(bind)) {
+          return name + " " + std::string(umbriel::layoutModeName(arg->mode));
+        }
+        return name;
       case umbriel::ActionArgKind::WindowRegion:
         if (const auto* arg = umbriel::payloadIf<umbriel::WindowRegionArg>(bind)) {
-          return name + ": " + std::string(umbriel::windowRegionName(arg->region));
+          return name + " " + std::string(umbriel::windowRegionName(arg->region));
         }
         return name;
       case umbriel::ActionArgKind::ColumnDisplay:
         if (const auto* arg = umbriel::payloadIf<umbriel::ColumnDisplayArg>(bind)) {
-          return name + (arg->display == umbriel::ColumnDisplay::Tabbed ? ": tabbed" : ": normal");
+          return name + (arg->display == umbriel::ColumnDisplay::Tabbed ? " tabbed" : " normal");
         }
         return name;
       case umbriel::ActionArgKind::TabIndex:
         if (const auto* arg = umbriel::payloadIf<umbriel::TabIndexArg>(bind)) {
-          return std::format("{}: {}", name, arg->index);
+          return std::format("{} {}", name, arg->index);
         }
         return name;
       case umbriel::ActionArgKind::WorkspaceMoveToOutput:
         if (const auto* arg = umbriel::payloadIf<umbriel::WorkspaceMoveToOutputArg>(bind)) {
-          std::string label = name + ": " + arg->destination;
+          std::string label = name + " " + arg->destination;
           if (arg->workspace) {
             label += " " + workspaceReferenceLabel(arg->workspace->reference);
             appendFlag(label, "output", arg->workspace->output);
@@ -248,7 +256,7 @@ namespace {
         return name;
       case umbriel::ActionArgKind::Workspace:
         if (const auto* workspace = umbriel::payloadIf<umbriel::WorkspaceArg>(bind)) {
-          std::string label = name + ": " + workspaceReferenceLabel(workspace->reference);
+          std::string label = name + " " + workspaceReferenceLabel(workspace->reference);
           if (!workspace->output.empty()) {
             label += " --output " + workspace->output;
           }
@@ -260,7 +268,7 @@ namespace {
         if (const auto* arg = umbriel::payloadIf<umbriel::EffectWindowArg>(bind)) {
           std::string value = arg->name;
           appendFlag(value, "window", arg->id);
-          return value.empty() ? name : std::format("{}: {}", name, value);
+          return value.empty() ? name : std::format("{} {}", name, value);
         }
         return name;
       case umbriel::ActionArgKind::ScreenEffectSet:
@@ -268,46 +276,51 @@ namespace {
         if (const auto* arg = umbriel::payloadIf<umbriel::EffectScreenArg>(bind)) {
           std::string value = arg->name;
           appendFlag(value, "output", arg->output);
-          return value.empty() ? name : std::format("{}: {}", name, value);
+          return value.empty() ? name : std::format("{} {}", name, value);
         }
         return name;
       case umbriel::ActionArgKind::CursorEffectSet:
       case umbriel::ActionArgKind::CursorEffectCycle:
         if (const auto* arg = umbriel::payloadIf<umbriel::EffectCursorArg>(bind)) {
           std::string value = arg->name;
-          return value.empty() ? name : std::format("{}: {}", name, value);
+          return value.empty() ? name : std::format("{} {}", name, value);
         }
         return name;
       case umbriel::ActionArgKind::Output:
       case umbriel::ActionArgKind::OptionalOutput:
         if (const auto* output = umbriel::payloadIf<umbriel::OutputArg>(bind);
             output != nullptr && !output->output.empty()) {
-          return name + ": " + output->output;
+          return name + " " + output->output;
         }
         return name;
       case umbriel::ActionArgKind::OptionalScratchpad:
         if (const auto* scratchpad = umbriel::payloadIf<umbriel::ScratchpadArg>(bind);
             scratchpad != nullptr && !scratchpad->name.empty()) {
-          return name + ": " + scratchpad->name;
+          return name + " " + scratchpad->name;
         }
         return name;
       case umbriel::ActionArgKind::WindowId:
       case umbriel::ActionArgKind::OptionalWindowId:
         if (const auto* window = umbriel::payloadIf<umbriel::WindowIdArg>(bind);
             window != nullptr && !window->id.empty()) {
-          return name + ": " + window->id;
+          return name + " " + window->id;
         }
         return name;
       case umbriel::ActionArgKind::SkipConfirmation:
         if (const auto* quit = umbriel::payloadIf<umbriel::QuitArg>(bind); quit != nullptr && quit->skipConfirmation) {
-          return name + ": skip-confirmation";
+          return name + " skip-confirmation";
+        }
+        return name;
+      case umbriel::ActionArgKind::OverviewMode:
+        if (const auto* mode = umbriel::payloadIf<umbriel::OverviewModeArg>(bind); mode != nullptr && mode->spread) {
+          return name + " spread";
         }
         return name;
       case umbriel::ActionArgKind::SdrWhite:
         if (const auto* arg = umbriel::payloadIf<umbriel::SdrWhiteArg>(bind)) {
           std::string value = std::format("{:g}", arg->nits);
           appendFlag(value, "output", arg->output);
-          return std::format("{}: {}", name, value);
+          return std::format("{} {}", name, value);
         }
         return name;
       case umbriel::ActionArgKind::WindowMoveTo:
@@ -316,7 +329,7 @@ namespace {
           val += " " + std::to_string(moveTo->position.x);
           val += " " + std::to_string(moveTo->position.y);
           appendFlag(val, "window", moveTo->id);
-          return std::format("{}: {}", name, val);
+          return std::format("{} {}", name, val);
         }
         return name;
       case umbriel::ActionArgKind::WindowMoveBy:
@@ -324,7 +337,7 @@ namespace {
           std::string val = std::to_string(moveBy->deltaX);
           val += " " + std::to_string(moveBy->deltaY);
           appendFlag(val, "window", moveBy->id);
-          return std::format("{}: {}", name, val);
+          return std::format("{} {}", name, val);
         }
         return name;
       }
@@ -363,6 +376,7 @@ namespace {
     using A = umbriel::KeybindAction;
     switch (action) {
     case A::Spawn:
+    case A::SpawnFloating:
       return Group::Apps;
     case A::ScreenCastClear:
     case A::ScreenCastSetOutput:
@@ -481,6 +495,8 @@ namespace {
     case A::ScratchpadFocusNext:
     case A::ScratchpadWindowShowNext:
     case A::ScratchpadWindowShowPrevious:
+    case A::ScratchpadWindowCycle:
+    case A::ScratchpadWindowCyclePrevious:
       return Group::Scratchpad;
     case A::WorkspaceSwitch:
     case A::WorkspaceToggleShowDesktop:
@@ -498,6 +514,7 @@ namespace {
     case A::WorkspaceMoveDown:
     case A::WorkspaceMoveUp:
     case A::WorkspaceSetLayout:
+    case A::WorkspaceArrange:
     case A::WorkspaceMoveToOutput:
     case A::WorkspaceMoveToOutputLeft:
     case A::WorkspaceMoveToOutputRight:
@@ -511,6 +528,7 @@ namespace {
     case A::WorkspaceSwapActiveOutputDown:
     case A::WorkspaceSwapActiveOutputNext:
     case A::WorkspaceSwapActiveOutputPrevious:
+    case A::WorkspaceSwap:
       return Group::Workspaces;
     case A::OutputFocusLeft:
     case A::OutputFocusRight:
@@ -553,19 +571,28 @@ namespace {
     std::string actionLabel;
     uint32_t modifiers;
     bool useMod;
+    bool onRelease;
 
     bool operator<(const MergeKey& other) const {
-      if (submap != other.submap)
+      if (submap != other.submap) {
         return submap < other.submap;
-      if (submapAfter != other.submapAfter)
+      }
+      if (submapAfter != other.submapAfter) {
         return submapAfter < other.submapAfter;
-      if (action != other.action)
+      }
+      if (action != other.action) {
         return action < other.action;
-      if (actionLabel != other.actionLabel)
+      }
+      if (actionLabel != other.actionLabel) {
         return actionLabel < other.actionLabel;
-      if (modifiers != other.modifiers)
+      }
+      if (modifiers != other.modifiers) {
         return modifiers < other.modifiers;
-      return useMod < other.useMod;
+      }
+      if (useMod != other.useMod) {
+        return useMod < other.useMod;
+      }
+      return onRelease < other.onRelease;
     }
   };
 
@@ -642,6 +669,7 @@ namespace umbriel {
       std::string workspaceName;
       uint32_t modifiers;
       bool useMod;
+      bool onRelease;
     };
 
     std::map<MergeKey, size_t> mergeIndex;
@@ -663,6 +691,7 @@ namespace umbriel {
           .actionLabel = aLabel,
           .modifiers = bind.modifiers,
           .useMod = bind.useMod,
+          .onRelease = bind.onRelease,
       };
 
       auto it = mergeIndex.find(key);
@@ -680,6 +709,7 @@ namespace umbriel {
             .workspaceName = workspaceSelectorName(bind),
             .modifiers = bind.modifiers,
             .useMod = bind.useMod,
+            .onRelease = bind.onRelease,
         });
       }
     }
@@ -692,10 +722,13 @@ namespace umbriel {
       // For spawn actions, decompose into binary + args for sub-grouped display.
       std::string displayAction = raw.actionStr;
       SpawnParts spawn;
-      if (raw.actionType == KeybindAction::Spawn) {
-        constexpr std::string_view kPrefix = "spawn: ";
-        if (displayAction.starts_with(kPrefix)) {
-          spawn = splitSpawnCommand(std::string(displayAction.substr(kPrefix.size())));
+      if (raw.actionType == KeybindAction::Spawn || raw.actionType == KeybindAction::SpawnFloating) {
+        // actionStr is "<action name> <command>".
+        if (const size_t space = displayAction.find(' '); space != std::string::npos) {
+          spawn = splitSpawnCommand(displayAction.substr(space + 1));
+          if (raw.actionType == KeybindAction::SpawnFloating) {
+            spawn.args = spawn.args.empty() ? "(floating)" : spawn.args + " (floating)";
+          }
           // Display action is the args (or binary if no args).
           displayAction = spawn.args.empty() ? spawn.binary : spawn.args;
         }
@@ -719,6 +752,7 @@ namespace umbriel {
             .workspaceName = raw.workspaceName,
             .modifiers = raw.modifiers,
             .useMod = raw.useMod,
+            .onRelease = raw.onRelease,
         });
       }
     }
@@ -732,21 +766,26 @@ namespace umbriel {
         uint32_t modifiers;
         bool useMod;
         bool operator<(const RunKey& o) const {
-          if (submap != o.submap)
+          if (submap != o.submap) {
             return submap < o.submap;
-          if (submapAfter != o.submapAfter)
+          }
+          if (submapAfter != o.submapAfter) {
             return submapAfter < o.submapAfter;
-          if (modifiers != o.modifiers)
+          }
+          if (modifiers != o.modifiers) {
             return modifiers < o.modifiers;
+          }
           return useMod < o.useMod;
         }
       };
       std::map<RunKey, std::vector<size_t>> groups;
       for (size_t i = 0; i < rows.size(); ++i) {
-        if (rows[i].actionType != wsAction)
+        if (rows[i].actionType != wsAction || rows[i].onRelease) {
           continue;
-        if (!rows[i].submap.empty())
+        }
+        if (!rows[i].submap.empty()) {
           continue; // submaps handled separately
+        }
         RunKey rk{rows[i].submap, rows[i].submapAfter, rows[i].modifiers, rows[i].useMod};
         groups[rk].push_back(i);
       }
@@ -775,27 +814,32 @@ namespace umbriel {
           modPrefix = "Mod";
         }
         if ((rk.modifiers & WLR_MODIFIER_LOGO) != 0) {
-          if (!modPrefix.empty())
+          if (!modPrefix.empty()) {
             modPrefix += '+';
+          }
           modPrefix += "Super";
         }
         if ((rk.modifiers & WLR_MODIFIER_CTRL) != 0) {
-          if (!modPrefix.empty())
+          if (!modPrefix.empty()) {
             modPrefix += '+';
+          }
           modPrefix += "Ctrl";
         }
         if ((rk.modifiers & WLR_MODIFIER_ALT) != 0) {
-          if (!modPrefix.empty())
+          if (!modPrefix.empty()) {
             modPrefix += '+';
+          }
           modPrefix += "Alt";
         }
         if ((rk.modifiers & WLR_MODIFIER_SHIFT) != 0) {
-          if (!modPrefix.empty())
+          if (!modPrefix.empty()) {
             modPrefix += '+';
+          }
           modPrefix += "Shift";
         }
-        if (!modPrefix.empty())
+        if (!modPrefix.empty()) {
           modPrefix += '+';
+        }
 
         // Find the action spec name.
         std::string_view specName;
@@ -810,7 +854,7 @@ namespace umbriel {
         rows[digitIndices[0]].chord = modPrefix
             + "1\xe2\x80\xa6"
               "9"; // 1…9
-        rows[digitIndices[0]].action = std::string(specName) + ": 1-9";
+        rows[digitIndices[0]].action = std::string(specName) + " 1-9";
         if (!rk.submapAfter.empty()) {
           rows[digitIndices[0]].action += " \xe2\x86\x92 " + rk.submapAfter;
         }

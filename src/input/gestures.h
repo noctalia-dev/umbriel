@@ -1,6 +1,7 @@
 #pragma once
 
 #include "input/gesture_physics.h"
+#include "input/swipe_binding.h"
 #include "input/swipe_tracker.h"
 
 #include <cstdint>
@@ -9,6 +10,7 @@
 namespace umbriel {
 
   class Output;
+  class Overview;
   class Server;
   class Workspace;
   class WorkspaceGroup;
@@ -35,7 +37,7 @@ namespace umbriel {
       double offset = 0;
       double velocity = 0; // rows/s
     };
-    [[nodiscard]] SwitchPick pickSwitchForOverview();
+    SwitchPick pickSwitchForOverview();
     // Mouse-button bindings use the same overscroll, velocity projection, and
     // column settling as the three-finger strip gesture, but pointer travel is
     // mapped one-to-one to content travel. The point picks the strip: the active
@@ -44,7 +46,7 @@ namespace umbriel {
     void updatePointerScroll(double dx, double dy, uint32_t timeMsec);
     void endPointerScroll(bool cancelled, uint32_t timeMsec);
     // A gesture or pointer scroll is moving compositor content.
-    [[nodiscard]] bool movingContent() const {
+    bool movingContent() const {
       return m_state != State::Idle && m_state != State::Forward && m_state != State::Pending;
     }
 
@@ -74,6 +76,10 @@ namespace umbriel {
     void finishScroll(bool cancelled, uint32_t timeMsec);
     void finishSwitch(bool cancelled, uint32_t timeMsec);
     void finishOverview(bool cancelled, uint32_t timeMsec);
+    // Starts the overview swipe: travel along `direction` raises progress. `spread` picks the mode a closed overview
+    // presents.
+    void beginOverviewGesture(Overview& overview, SwipeDirection direction, bool spread, uint32_t timeMsec);
+    void updateOverview(double travel, uint32_t timeMsec);
     void silentCancel();
     [[nodiscard]] bool beginScroll(Workspace* workspace, double scale, ScrollSource source);
     void updateScroll(double delta, uint32_t timeMsec);
@@ -81,10 +87,10 @@ namespace umbriel {
     void updateSwitch(double travel, uint32_t timeMsec);
     // Where a released workspace switch lands, and what the slide keeps of its speed. The release uses it, and so does
     // the overview when it takes a swipe that is still in flight.
-    [[nodiscard]] GesturePhysics::StepRelease switchSettle(uint32_t timeMsec);
+    GesturePhysics::StepRelease switchSettle(uint32_t timeMsec);
     // A held mouse button owns the scroll state until it is released, whether it pans the active workspace or an
     // overview row. Touchpad gestures step aside for it.
-    [[nodiscard]] bool pointerScrollActive() const {
+    bool pointerScrollActive() const {
       return m_state == State::Scroll
           && (m_scrollSource == ScrollSource::Pointer || m_scrollSource == ScrollSource::OverviewPointer);
     }
@@ -103,6 +109,9 @@ namespace umbriel {
     Workspace* m_scrollWorkspace = nullptr;
     double m_scrollStart = 0;
     bool m_scrollStartCentered = false;
+    // Resting range of the strip at the gesture start, so travel past either end is damped instead of hitting a wall.
+    double m_scrollLow = 0;
+    double m_scrollHigh = 0;
     int m_viewportPrimary = 0;
     double m_scrollScale = 1.0;
     bool m_scrollVertical = false;
@@ -118,8 +127,13 @@ namespace umbriel {
     bool m_hasPrev = false;
     bool m_hasNext = false;
 
-    // Overview state (vertical 4-finger): swipe up opens, swipe down closes.
+    // Finger count of a swipe waiting for its direction.
+    uint32_t m_fingers = 0;
+
+    // Overview state: travel along m_overviewDirection opens, travel against it closes.
     bool m_overviewWasOpen = false;
+    bool m_overviewSpread = false;
+    SwipeDirection m_overviewDirection{};
     SwipeTracker m_overviewTracker;
 
     wl_listener m_swipeBegin{};

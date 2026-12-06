@@ -87,12 +87,12 @@ namespace {
       return true;
     }
 
-    [[nodiscard]] size_t count(Kind kind) const {
+    size_t count(Kind kind) const {
       return static_cast<size_t>(std::ranges::count_if(calls, [&](const Call& c) { return c.kind == kind; }));
     }
 
     // The staged format and VRR state of every commit attempt, in order.
-    [[nodiscard]] std::vector<Call> commits() const {
+    std::vector<Call> commits() const {
       std::vector<Call> out;
       for (const Call& c : calls) {
         if (c.kind == Kind::Commit) {
@@ -397,6 +397,21 @@ UMBRIEL_TEST(sdr10CommitFailureFallsThroughToSdr8) {
   CHECK_EQ(commits[0].format, uint32_t{DRM_FORMAT_XRGB2101010});
   CHECK_EQ(commits[1].format, uint32_t{DRM_FORMAT_XRGB8888});
   CHECK_EQ(m.count(Kind::Test), size_t{2});
+}
+
+UMBRIEL_TEST(staleHdrIsClearedWhenHdrIsNotRequested) {
+  MockOps m;
+  m.testResults = {true};
+
+  FormatSequenceParams p = sdr8Params();
+  p.hdrWasActive = true;
+
+  const FormatSequenceResult r = runFormatSequence(p, m.ops());
+
+  CHECK(r.committed);
+  CHECK(r.committedTier == FormatTier::Sdr8);
+  CHECK(m.imageDescCleared);
+  CHECK_EQ(m.count(Kind::StageHdr), size_t{0});
 }
 
 // HDR commit failure drops to SDR10 without committing the other HDR format.

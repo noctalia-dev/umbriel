@@ -2,16 +2,19 @@
 
 #include "config/config.h"
 #include "core/animation.h"
-#include "layout/drop_target.h"
 #include "overview/navigation.h"
+#include "overview/spread_geometry.h"
 #include "scene/hint_rect.h"
 #include "scene/surface_blur.h"
+#include "scene/title_bar_icon.h"
 #include "view/chrome_attachment.h"
+#include "workspace/drop_target.h"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 #include <wayland-server-core.h>
@@ -52,15 +55,20 @@ namespace umbriel {
     Overview& operator=(const Overview&) = delete;
 
     // Open, opening, or zooming back in.
-    [[nodiscard]] bool active() const { return m_active; }
+    bool active() const { return m_active; }
     // Open and not already zooming back in: pointer/keyboard edits still apply. The IPC `overview` event reports this
     // as `open`, so clients drop overview-scoped surfaces while the windows are still hidden.
-    [[nodiscard]] bool interactive() const { return m_active && !m_closing; }
+    bool interactive() const { return m_active && !m_closing; }
+    bool spread() const { return m_spread; }
     // True while a card mirrors `view`, so its client must keep drawing although its real frame is hidden.
-    [[nodiscard]] bool presentsLive(const View* view) const;
+    bool presentsLive(const View* view) const;
 
-    void toggle();
-    void open();
+    // Open the workspace overview, or with `spread` the window spread. Opening one mode while the other is up switches
+    // to it at once.
+    void open(bool spread = false);
+    // Close whichever mode is open, otherwise open the requested one. Switching modes is `open`'s job: a toggle never
+    // restarts the opening animation of an overview that is already up.
+    void toggle(bool spread = false);
     // Zoom back into each output's active workspace, restoring normal focus.
     void close();
     // Activate `workspace` (no slide, the real trees are hidden), focus `focus`
@@ -70,18 +78,19 @@ namespace umbriel {
     // Instant teardown with no animation (session lock, config reload, output loss).
     void forceClose();
 
-    // 4-finger swipe. `progress` is rubber-banded by the caller, so it can sit slightly outside [0, 1] at either end.
+    // Touchpad overview swipe. Presenting from closed opens the window spread when `spread`; an open overview keeps its
+    // mode. `progress` is rubber-banded by the caller, so it can sit slightly outside [0, 1] at either end.
     // `releaseVelocity` is the speed the fingers were still moving at when they left, in overview progress per second,
     // and is zero for callers that are not a gesture.
-    void gestureUpdate(double progress);
+    void gestureUpdate(double progress, bool spread);
     void gestureEnd(bool commitOpen, double releaseVelocity = 0);
 
-    [[nodiscard]] AnimationPhase animationPhase() const override { return AnimationPhase::Overlays; }
+    AnimationPhase animationPhase() const override { return AnimationPhase::Overlays; }
     // Advances the zoom and workspace-row animations; returns true while either is still running.
     bool tickAnimations(double nowMsec) override;
-    [[nodiscard]] bool hasActiveAnimations() const override;
+    bool hasActiveAnimations() const override;
     // The overview zooms every output at once.
-    [[nodiscard]] bool animatesOn(const Output* /*output*/) const override { return true; }
+    bool animatesOn(const Output* /*output*/) const override { return true; }
 
     void onViewMapped(View* view);
     void onViewUnmapped(View* view, bool animateClose = true);
@@ -129,15 +138,37 @@ namespace umbriel {
     bool selectRelativeWorkspace(int delta, Output* output);
     // The workspace row a pointer drag at this point pans. The row extends along its scrolling axis across the
     // whole output, because its cards may overhang the centered workspace preview.
-    [[nodiscard]] Workspace* pointerScrollWorkspace(double lx, double ly);
+    Workspace* pointerScrollWorkspace(double lx, double ly);
     // The scale previews rest at once open. Gesture travel maps onto the settled layout, so it must not depend on
     // how far the zoom has come.
-    [[nodiscard]] static double settledZoom();
-    [[nodiscard]] bool dragging() const { return m_dragCard != nullptr || m_middlePressed; }
+    static double settledZoom();
+    bool dragging() const { return m_dragCard != nullptr || m_middlePressed; }
+    bool cardDragging() const { return m_dragCard != nullptr; }
+    // A middle-press pointer-scroll pan owns the motion while it runs (handleMotion routes it ahead of the card
+    // drag), so the held card's drop row must not drive edge-scroll pairing in that window.
+    bool middlePressed() const { return m_middlePressed; }
+    // Re-resolves the drop under the stationary drag pointer after the strip moved beneath it (edge auto-scroll or
+    // finger-scroll pan). A no-op without a live card drag.
+    void refreshDragTarget();
+    // The workspace a held card would drop into: the row under the drag pointer as refreshDragTarget last
+    // resolved it. Null without a live card drag, while the pointer sits in an insertion gap, or when the row
+    // has been pruned from its group underneath the drag.
+    Workspace* dragTargetWorkspace() const;
+    // Workspace-filmstrip twin of the layout-strip edge auto-scroll (input.drag_edge_scroll drives both during a
+    // held card drag): pan the rows along the workspace axis. speedPxPerSec is the edge ramp's signed screen-px/s;
+    // the filmstrip converts it to rows through the preview step so the visible slide matches the strip's.
+    // filmstripEdgeScrolling reports whether the rows can still move that way;
+    // advanceFilmstripEdgeScroll moves them over elapsedMsec, clamped at the ends, re-resolving the drop under the
+    // stationary drag pointer, and returns false when nothing moved.
+    bool filmstripEdgeScrolling(Output& output, double speedPxPerSec);
+    bool advanceFilmstripEdgeScroll(Output& output, double speedPxPerSec, uint32_t elapsedMsec);
 
   private:
     static void onNavigationDeviceDestroyed(wl_listener* listener, void* data);
-    [[nodiscard]] Workspace* navigationWorkspace() const;
+    Workspace* navigationWorkspace() const;
+    // Pointer-identity membership test that never dereferences `workspace`: dynamic-workspace reconciliation can
+    // prune a row while the drop state still holds it (navigationWorkspace()'s pattern).
+    bool workspaceRowAlive(const Workspace* workspace) const;
     OverviewNavigation m_navigation;
     Output* m_navigationOutput = nullptr;
     Workspace* m_navigationWorkspace = nullptr;
@@ -177,6 +208,45 @@ namespace umbriel {
       wl_listener frameDone{};
     };
 
+    // The spread's grid slot for a card; `cellFrom` is where a reflow started.
+    struct SpreadCard {
+      SpreadBox cell{};
+      SpreadBox cellFrom{};
+      bool included = true;
+      double scale = 1.0;
+    };
+
+    // Where a card sits this frame, and how it draws: computed per mode, applied by layoutCard.
+    struct CardPose {
+      wlr_box box{};
+      double zoom = 1.0;
+      float opacity = 1.0F;
+      float shadowAlpha = 1.0F;
+      // Card-tree-local clip; none lets the card overhang its preview inside the output clip.
+      std::optional<wlr_box> clip;
+    };
+
+    // Close button and title pill drawn over a card in both overview modes, under `tree`.
+    struct CardControls {
+      wlr_scene_tree* tree = nullptr;
+      wlr_scene_rect* closeBackground = nullptr;
+      wlr_scene_buffer* closeIcon = nullptr;
+      std::array<float, 4> closeGlyphColor{};
+      int closeIconPixels = 0;
+      TitleBarGlyph closeGlyph{};
+      wlr_box closeBox{};      // layout coordinates, for hit testing
+      bool closeShown = false; // the button takes presses, even while a hover-only glyph is hidden
+      wlr_scene_rect* captionBackground = nullptr;
+      wlr_scene_buffer* caption = nullptr;
+      // What the caption was rendered from. Only a caption cut to its width depends on that width: one whose uncut
+      // width fits both the old and the new width renders the same.
+      std::string captionMarkup;
+      std::string captionFont;
+      int captionMaxWidth = 0;
+      int captionUncutWidth = 0;
+      double captionScale = 0;
+    };
+
     struct Card {
       Overview* overview = nullptr;
       OutputState* owner = nullptr;
@@ -206,6 +276,8 @@ namespace umbriel {
       std::array<float, 4> badgeBackground{};
       std::string shortcut;
       size_t shortcutMatched = 0;
+      SpreadCard spread;
+      CardControls controls;
     };
 
     struct ShortcutAssignment {
@@ -244,6 +316,8 @@ namespace umbriel {
     // `[overview] workspace_wallpaper` is on. The fill is what an output with an empty stack shows.
     struct WorkspaceBackground {
       wlr_scene_tree* tree = nullptr;
+      wlr_scene_tree* content = nullptr;
+      wlr_scene_shadow* shadow = nullptr;
       wlr_scene_rect* fill = nullptr;
       std::vector<std::unique_ptr<DesktopMirror>> mirrors;
     };
@@ -262,6 +336,8 @@ namespace umbriel {
       // touchpad releases all animate this one value; a gesture in flight snaps it to follow the fingers.
       AnimatedValue rowScroll;
       size_t activeWorkspaceIndex = 0;
+      // Close snapshots fading in `tree`, moved out before the tree goes so the server can reap them.
+      std::vector<CloseSnapshotId> closeSnapshots;
     };
 
     // Workspace preview placement for one output at the current progress. Previews
@@ -303,36 +379,40 @@ namespace umbriel {
     static void onDesktopMirrorFrameDone(wl_listener* listener, void* data);
 
     // Preview scale for the current open or close progress.
-    [[nodiscard]] double zoom() const;
+    double zoom() const;
     // How much of the desktop's own chrome (window shadows, pinned windows) shows: 1 at rest on the desktop, fading to
     // 0 over the first stretch of the open, so a close brings it back while the zoom is still settling.
-    [[nodiscard]] float desktopChromeAlpha() const;
+    float desktopChromeAlpha() const;
     // Upper bound on how far any visible card pixel moves per unit of zoom animation value, for ending a spring once
     // its remaining motion can no longer change a pixel.
-    [[nodiscard]] double zoomPixelsPerUnit() const;
-    [[nodiscard]] static bool
-    previewMetrics(const OutputState& state, const Server& server, double zoom, PreviewMetrics& out);
+    double zoomPixelsPerUnit() const;
+    static bool previewMetrics(const OutputState& state, const Server& server, double zoom, PreviewMetrics& out);
     // The workspace preview's box in layout coordinates.
-    [[nodiscard]] static wlr_box
-    previewBox(const PreviewMetrics& metrics, double workspaceScroll, size_t workspaceIndex);
+    static wlr_box previewBox(const PreviewMetrics& metrics, double workspaceScroll, size_t workspaceIndex);
 
     bool beginPresentation();
     void buildState();
     void populateCards(OutputState& state);
     Card* createCard(OutputState& state, View* view, size_t workspaceIndex);
+    // Restacks a card appended to `state.cards` into its layer: above tiled cards, below floating and fullscreen ones.
+    void stackCard(OutputState& state, Card& card);
     void snapshotCardForClose(Card& card);
+    // Destroys an output state's tree, first moving its fading close snapshots to the overview root.
+    void destroyStateTree(OutputState& state);
     void destroyCard(Card* card);
     void layoutCardShadow(Card& card, double zoom, float alpha) const;
     static void destroyCardShadow(Card& card);
     // Lay the card's chrome copy over `world`, the view's presented box, at `zoom`, or drop it with the view's chrome.
     void layoutCardChrome(Card& card, const wlr_box& world, int borderInset, double zoom, float alpha) const;
     static void syncCardBuffer(CardSurface& entry);
+    // The size `surface` is shown at in its view, through the view's scene buffer `source`.
+    static void viewSurfaceSize(wlr_scene_buffer* source, const wlr_surface* surface, int* width, int* height);
     void dropCard(View* view);
     void rebuildCard(View* view);
-    [[nodiscard]] OutputState* stateFor(const Output* output);
-    [[nodiscard]] OutputState* stateForWorkspace(const Workspace* workspace);
-    [[nodiscard]] Card* findCard(const View* view);
-    [[nodiscard]] WorkspaceBackground createWorkspaceBackground(OutputState& state) const;
+    OutputState* stateFor(const Output* output);
+    OutputState* stateForWorkspace(const Workspace* workspace);
+    Card* findCard(const View* view);
+    WorkspaceBackground createWorkspaceBackground(OutputState& state) const;
     // Mapped background- and bottom-layer surfaces of `output`, in render order.
     void collectDesktopSurfaces(const Output& output, std::vector<DesktopEntry>& out) const;
     // Re-resolves the output's mirrored stack, rebuilding every row's mirrors when its surfaces changed.
@@ -341,20 +421,48 @@ namespace umbriel {
     void createRowMirrors(OutputState& state, WorkspaceBackground& background) const;
     // Points every mirror at its surface's committed buffer and copies its color state.
     void syncDesktopMirrors(const OutputState& state) const;
-    [[nodiscard]] static bool desktopSourceBox(const DesktopSurface& source, wlr_box& out);
+    static bool desktopSourceBox(const DesktopSurface& source, wlr_box& out);
 
     void applyProgress();
     // Applies `alpha` to every pinned window and full opacity to every other.
     void applyPinnedOpacity(float alpha) const;
     void layoutOutput(OutputState& state);
     void layoutCard(Card& card, const PreviewMetrics& metrics, double workspaceScroll, const View* liveTarget);
+    // The output a card is drawn on: the invoking output for a gathered spread, otherwise its owner.
+    Output* cardOutput(const Card& card) const;
+    wlr_scene_tree* cardParent(OutputState& state) const;
+    CardPose workspaceCardPose(
+        const Card& card, const PreviewMetrics& metrics, double workspaceScroll, const wlr_box& world
+    ) const;
+    CardPose spreadCardPose(Card& card, const PreviewMetrics& metrics, const wlr_box& world);
+    // Corner radius of a workspace background, the same in both modes.
+    int workspaceBackgroundRadius() const;
+    void layoutWorkspaceBackgrounds(OutputState& state, const PreviewMetrics& metrics) const;
+    // The spread wallpaper inset of an output at `progress`.
+    SpreadBox spreadInsetBox(const OutputState& state, const PreviewMetrics& metrics, double progress) const;
+    void layoutSpreadBackground(OutputState& state, const PreviewMetrics& metrics) const;
+    // Lays one row's fill and mirrors inside `full` at `z`, shifted by the offsets; `roundToFull` rounds
+    // output-spanning mirrors against `full` instead of their own box.
+    void layoutBackgroundRow(
+        const WorkspaceBackground& background, const PreviewMetrics& metrics, const wlr_box& full, double z,
+        double offsetX, double offsetY, int radius, bool roundToFull
+    ) const;
+    SpreadBox spreadCardOrigin(const Card& card) const;
+    void refreshSpreadLayout();
+    // Lays out the card's close button and title pill; `radius` is the card's zoomed corner radius.
+    void layoutCardControls(Card& card, const PreviewMetrics& metrics, int radius);
+    bool handleSpreadButton(uint32_t button, bool pressed, double lx, double ly);
+    bool handleSpreadKey(uint32_t keysym);
+    void selectSpreadCard(Card* card);
     // Refreshes a card's animation and persistent effect slots from its view.
     void syncCardEffects(Card& card);
     void syncCardEffects();
     // The window a focus or close action would act on right now: the focused view of the active workspace on the
     // output holding the cursor. Null when that workspace is empty, which is also when those actions do nothing.
-    [[nodiscard]] View* liveTargetView() const;
-    [[nodiscard]] std::array<float, 4> cardBorderColor(const Card& card, const View* liveTarget) const;
+    View* liveTargetView() const;
+    // The overview holds the keyboard, but the live target keeps its focus chrome and active state.
+    void activateLiveTarget();
+    std::array<float, 4> cardBorderColor(const Card& card, const View* liveTarget) const;
     void assignShortcuts();
     void renderCardShortcut(Card& card);
     bool handleShortcutKey(uint32_t keysym);
@@ -375,17 +483,32 @@ namespace umbriel {
     void restoreFocus(View* focus);
     void scheduleFrames() const;
 
-    [[nodiscard]] Card* cardAt(double lx, double ly);
-    [[nodiscard]] Workspace*
-    workspaceAtPoint(double lx, double ly, OutputState** outState, size_t* outIndex, bool extendScrollingAxis);
-    [[nodiscard]] WorkspaceGroup*
-    workspaceGapAt(double lx, double ly, OutputState** outState, size_t* outIndex, wlr_box* outHintBox);
-    [[nodiscard]] Workspace* preferredWorkspace() const;
+    Card* cardAt(double lx, double ly);
+    // The card whose visible close button is under a point.
+    Card* closeButtonAt(double lx, double ly);
+    // Tracks the close button under the pointer: its hover tint and the pointer cursor.
+    void updateCloseHover(double lx, double ly);
+    // The tab under a point on a preview's tab bar.
+    View* tabAt(double lx, double ly);
+    // Hit-test a workspace preview. `extendScrollingAxis` widens the boxes over the whole output along the
+    // scrolling axis (overhanging cards must stay targetable there). `extendFilmstripEnds` is drop-targeting
+    // only: the rows at either end of the filmstrip claim the space out to the output edge along the workspace
+    // axis, so a card released past the last preview lands on the end workspace instead of nowhere. Wheel,
+    // pointer-scroll and navigation lookups pass it false and keep the narrow preview hitbox in those extremes.
+    Workspace* workspaceAtPoint(
+        double lx, double ly, OutputState** outState, size_t* outIndex, bool extendScrollingAxis,
+        bool extendFilmstripEnds
+    );
+    WorkspaceGroup* workspaceGapAt(double lx, double ly, OutputState** outState, size_t* outIndex, wlr_box* outHintBox);
+    Workspace* preferredWorkspace() const;
     void clearMiddlePress();
 
     void beginDrag();
     void updateDrag(double lx, double ly);
     void endDrag(bool drop);
+    // Edge scroll can leave a filmstrip between rows under a held card. Once the drag ends, every output's rows not
+    // already headed to its active workspace animate there.
+    void settleRowsOnActiveWorkspace();
     void syncWorkspaceRows(OutputState& state, WorkspaceGroup& group);
     void showDropHint(
         const wlr_box& worldBox, const PreviewMetrics& metrics, double workspaceScroll, size_t workspaceIndex,
@@ -395,9 +518,20 @@ namespace umbriel {
     void hideDropHint();
 
     Server* m_server = nullptr;
-    wlr_scene_tree* m_tree = nullptr; // Server::overviewTree()
+    wlr_scene_tree* m_tree = nullptr; // SceneRoot::Overview
     std::unique_ptr<HintRect> m_dropHint;
     std::vector<std::unique_ptr<OutputState>> m_outputs;
+
+    bool m_spread = false;
+    bool m_spreadLayoutDirty = true;
+    bool m_spreadClosePressed = false;
+    bool m_spreadBackgroundPressed = false;
+    Output* m_spreadOutput = nullptr;
+    View* m_spreadSelected = nullptr;
+    wlr_scene_tree* m_spreadTree = nullptr;
+    std::vector<Card*> m_spreadOrder;
+    size_t m_spreadColumns = 0;
+    AnimatedValue m_spreadReflow;
 
     bool m_active = false;
     bool m_closing = false;
@@ -417,7 +551,12 @@ namespace umbriel {
     Output* m_pointerOutput = nullptr;
 
     Card* m_pressCard = nullptr;
+    // The window whose close button the left button went down on; it closes if released over the same button.
+    View* m_closePressView = nullptr;
+    // The window whose close button the pointer is over; it shows the hover tint and the pointer cursor.
+    View* m_closeHoverView = nullptr;
     Workspace* m_pressWorkspace = nullptr;
+    View* m_pressTab = nullptr;
     double m_pressX = 0;
     double m_pressY = 0;
     Card* m_middlePressCard = nullptr;
@@ -433,12 +572,17 @@ namespace umbriel {
     bool m_middleScrolling = false;
 
     Card* m_dragCard = nullptr;
+    // Last pointer position the drag followed; refreshDragTarget() re-resolves the drop from it.
+    double m_dragPointerX = 0;
+    double m_dragPointerY = 0;
     double m_dragOffsetX = 0;
     double m_dragOffsetY = 0;
     Workspace* m_dragSourceWorkspace = nullptr;
     int m_dragSourceColumn = -1;
     int m_dragSourceRow = -1;
     std::optional<DropColumnWidth> m_dragSourceWidth;
+    // A dragged card that is a tab carries its whole group.
+    LiftedTabGroup m_dragTabGroup;
     DropTarget m_drop{};
     WorkspaceGroup* m_dropWorkspaceGroup = nullptr;
     size_t m_dropWorkspaceIndex = 0;

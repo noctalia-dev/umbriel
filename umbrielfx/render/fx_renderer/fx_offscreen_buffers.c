@@ -5,6 +5,7 @@
 #include "umbrielfx/render/fx_renderer/fx_renderer.h"
 
 #include <stdlib.h>
+#include <string.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/util/addon.h>
 #include <wlr/util/log.h>
@@ -63,30 +64,192 @@ static void drop_framebuffer(struct fx_framebuffer** buffer) {
   if (*buffer == NULL) {
     return;
   }
-  wlr_buffer_drop((*buffer)->buffer);
+  if ((*buffer)->buffer != NULL) {
+    wlr_buffer_drop((*buffer)->buffer);
+  } else {
+    fx_framebuffer_destroy(*buffer);
+  }
   *buffer = NULL;
 }
 
-static void clear_animation_buffers(struct fx_target_buffers* buffers) {
-  for (size_t i = 0; i < FX_ANIMATION_DEPTH; i++) {
-    drop_framebuffer(&buffers->animation_buffers[i]);
+struct fx_framebuffer*
+fx_scratch_acquire(struct fx_offscreen_buffers* fbos, int width, int height, uint32_t drm_format) {
+  if (fbos == NULL || fbos->allocator == NULL || width <= 0 || height <= 0) {
+    return NULL;
   }
-  drop_framebuffer(&buffers->animation_backdrop);
-  drop_framebuffer(&buffers->in_place_source);
+
+  struct fx_scratch_pool* pool = &fbos->scratch;
+  for (size_t i = 0; i < pool->count; i++) {
+    struct fx_scratch_entry* entry = &pool->entries[i];
+    if (!entry->in_use
+        && entry->fb != NULL
+        && entry->width == width
+        && entry->height == height
+        && entry->drm_format == drm_format) {
+      entry->in_use = true;
+      entry->idle_frames = 0;
+      return entry->fb;
+    }
+  }
+
+  struct fx_framebuffer* fb = NULL;
+  bool failed = false;
+  fx_framebuffer_get_or_create_custom(fbos->renderer, fbos->allocator, width, height, drm_format, &fb, &failed);
+  if (failed || fb == NULL) {
+    return NULL;
+  }
+
+  if (pool->count == pool->capacity) {
+    size_t new_cap = pool->capacity == 0 ? 8 : pool->capacity * 2;
+    struct fx_scratch_entry* next = realloc(pool->entries, new_cap * sizeof(*next));
+    if (next == NULL) {
+      drop_framebuffer(&fb);
+      return NULL;
+    }
+    pool->entries = next;
+    pool->capacity = new_cap;
+  }
+
+  pool->entries[pool->count++] = (struct fx_scratch_entry){
+      .fb = fb,
+      .width = width,
+      .height = height,
+      .drm_format = drm_format,
+      .in_use = true,
+      .idle_frames = 0,
+  };
+  return fb;
 }
 
-static void clear_target_buffers(struct fx_target_buffers* buffers) {
-  clear_animation_buffers(buffers);
-  drop_framebuffer(&buffers->effects_buffer);
-  drop_framebuffer(&buffers->effects_buffer_swapped);
+void fx_scratch_release(struct fx_offscreen_buffers* fbos, struct fx_framebuffer* fb) {
+  if (fbos == NULL || fb == NULL) {
+    return;
+  }
+  struct fx_scratch_pool* pool = &fbos->scratch;
+  for (size_t i = 0; i < pool->count; i++) {
+    if (pool->entries[i].fb == fb) {
+      pool->entries[i].in_use = false;
+      return;
+    }
+  }
+}
+
+void fx_scratch_end_frame(struct fx_offscreen_buffers* fbos, uint32_t max_idle_frames) {
+  if (fbos == NULL) {
+    return;
+  }
+  struct fx_scratch_pool* pool = &fbos->scratch;
+  size_t out = 0;
+  for (size_t i = 0; i < pool->count; i++) {
+    struct fx_scratch_entry entry = pool->entries[i];
+    if (entry.in_use) {
+      entry.idle_frames = 0;
+      pool->entries[out++] = entry;
+      continue;
+    }
+    // Leases are released before end_frame runs, so a buffer used this frame
+    // reaches idle_frames == 1 here and is evicted after max_idle_frames idle frames.
+    entry.idle_frames++;
+    if (entry.idle_frames > max_idle_frames) {
+      drop_framebuffer(&entry.fb);
+      continue;
+    }
+    pool->entries[out++] = entry;
+  }
+  pool->count = out;
+
+  // Only buffers beyond the original two-frame grace period count toward this
+  // budget. Never evict a live lease or constrain the current frame's working set.
+  uint64_t idle_bytes = 0;
+  for (size_t i = 0; i < pool->count; i++) {
+    const struct fx_scratch_entry* entry = &pool->entries[i];
+    if (!entry->in_use && entry->idle_frames > FX_OFFSCREEN_IDLE_FRAME_LIMIT) {
+      idle_bytes += fx_framebuffer_bytes(entry->fb);
+    }
+  }
+  while (idle_bytes > FX_SCRATCH_IDLE_BUDGET_BYTES) {
+    size_t oldest = SIZE_MAX;
+    for (size_t i = 0; i < pool->count; i++) {
+      const struct fx_scratch_entry* entry = &pool->entries[i];
+      if (!entry->in_use
+          && entry->idle_frames > FX_OFFSCREEN_IDLE_FRAME_LIMIT
+          && (oldest == SIZE_MAX || entry->idle_frames > pool->entries[oldest].idle_frames)) {
+        oldest = i;
+      }
+    }
+    if (oldest == SIZE_MAX) {
+      break;
+    }
+    idle_bytes -= fx_framebuffer_bytes(pool->entries[oldest].fb);
+    drop_framebuffer(&pool->entries[oldest].fb);
+    pool->entries[oldest] = pool->entries[--pool->count];
+  }
+}
+
+static void fx_scratch_clear(struct fx_offscreen_buffers* fbos) {
+  if (fbos == NULL) {
+    return;
+  }
+  struct fx_scratch_pool* pool = &fbos->scratch;
+  for (size_t i = 0; i < pool->count; i++) {
+    drop_framebuffer(&pool->entries[i].fb);
+  }
+  free(pool->entries);
+  pool->entries = NULL;
+  pool->count = 0;
+  pool->capacity = 0;
+}
+
+bool fx_offscreen_buffers_age_optimized_blur(
+    struct fx_offscreen_buffers* fbos, bool used_blur, bool used_no_blur, uint32_t max_idle_frames
+) {
+  if (fbos == NULL) {
+    return false;
+  }
+
+  if (used_no_blur) {
+    fbos->optimized_no_blur_idle_frames = 0;
+  } else if (fbos->optimized_no_blur_buffer != NULL) {
+    fbos->optimized_no_blur_idle_frames++;
+    if (fbos->optimized_no_blur_idle_frames >= max_idle_frames) {
+      drop_framebuffer(&fbos->optimized_no_blur_buffer);
+      fbos->optimized_no_blur_idle_frames = 0;
+    }
+  }
+
+  if (used_blur) {
+    fbos->optimized_blur_idle_frames = 0;
+    return false;
+  }
+
+  if (fbos->optimized_blur_buffer != NULL || fbos->optimized_blur_valid) {
+    fbos->optimized_blur_idle_frames++;
+    if (fbos->optimized_blur_idle_frames >= max_idle_frames) {
+      drop_framebuffer(&fbos->optimized_blur_buffer);
+      drop_framebuffer(&fbos->optimized_no_blur_buffer);
+      fbos->optimized_blur_valid = false;
+      fbos->optimized_blur_source_width = 0;
+      fbos->optimized_blur_source_height = 0;
+      fbos->optimized_blur_idle_frames = 0;
+      fbos->optimized_no_blur_idle_frames = 0;
+      return true;
+    }
+  }
+
+  return false;
 }
 
 static void clear_effect_buffers(struct fx_offscreen_buffers* fbos) {
-  clear_target_buffers(&fbos->output);
-  clear_target_buffers(&fbos->group);
+  fbos->sdr_composition_valid = false;
+  drop_framebuffer(&fbos->sdr_composition_buffer);
+  fx_scratch_clear(fbos);
   drop_framebuffer(&fbos->optimized_blur_buffer);
   drop_framebuffer(&fbos->optimized_no_blur_buffer);
-  drop_framebuffer(&fbos->blur_saved_pixels_buffer);
+  fbos->optimized_blur_valid = false;
+  fbos->optimized_blur_source_width = 0;
+  fbos->optimized_blur_source_height = 0;
+  fbos->optimized_blur_idle_frames = 0;
+  fbos->optimized_no_blur_idle_frames = 0;
 }
 
 static void addon_handle_destroy(struct wlr_addon* addon) {
@@ -128,8 +291,6 @@ static bool fx_offscreen_buffers_assign(struct wlr_output* output, struct fx_off
 
 void fx_offscreen_buffers_destroy(struct fx_offscreen_buffers* fbos) { addon_handle_destroy(&fbos->addon); }
 
-void fx_offscreen_buffers_clear_group(struct fx_offscreen_buffers* fbos) { clear_target_buffers(&fbos->group); }
-
 void fx_renderer_clear_output_effect_buffers(struct wlr_output* output) {
   if (output == NULL) {
     return;
@@ -144,16 +305,6 @@ void fx_renderer_clear_output_effect_buffers(struct wlr_output* output) {
   clear_effect_buffers(fbos);
 }
 
-void fx_renderer_clear_animation_buffers(struct wlr_output* output) {
-  struct wlr_addon* addon = wlr_addon_find(&output->addons, output, &fbos_addon_impl);
-  if (addon == NULL) {
-    return;
-  }
-  struct fx_offscreen_buffers* fbos = wl_container_of(addon, fbos, addon);
-  clear_animation_buffers(&fbos->output);
-  clear_animation_buffers(&fbos->group);
-}
-
 void fx_offscreen_buffers_invalidate_blend(struct wlr_output* output) {
   if (output == NULL) {
     return;
@@ -166,7 +317,19 @@ void fx_offscreen_buffers_invalidate_blend(struct wlr_output* output) {
 
   struct fx_offscreen_buffers* fbos = wl_container_of(addon, fbos, addon);
   fbos->blend_valid = false;
+  fbos->sdr_composition_valid = false;
   fbos->sdr_capture_generation = 0;
+}
+
+struct fx_offscreen_buffers* fx_offscreen_buffers_lookup(struct wlr_output* output) {
+  if (output == NULL) {
+    return NULL;
+  }
+  struct wlr_addon* addon = wlr_addon_find(&output->addons, output, &fbos_addon_impl);
+  if (addon == NULL) {
+    return NULL;
+  }
+  return wl_container_of(addon, (struct fx_offscreen_buffers*)NULL, addon);
 }
 
 struct fx_offscreen_buffers* fx_offscreen_buffers_try_get(struct wlr_output* output) {
@@ -205,4 +368,32 @@ create_new:;
   }
   wl_list_insert(&renderer->offscreen_buffers, &fbos->link);
   return fbos;
+}
+
+void fx_renderer_reset_stats_for_test(struct wlr_renderer* wlr_renderer) {
+  struct fx_renderer* renderer = fx_get_renderer(wlr_renderer);
+  if (renderer == NULL) {
+    return;
+  }
+  memset(&renderer->stats, 0, sizeof(renderer->stats));
+}
+
+struct fx_renderer_stats fx_renderer_get_stats_for_test(struct wlr_renderer* wlr_renderer) {
+  struct fx_renderer_stats out = {0};
+  struct fx_renderer* renderer = fx_get_renderer(wlr_renderer);
+  if (renderer == NULL) {
+    return out;
+  }
+  out = renderer->stats;
+  out.live_scratch_bytes = 0;
+  out.live_cache_bytes = 0;
+  struct fx_offscreen_buffers* fbos;
+  wl_list_for_each(fbos, &renderer->offscreen_buffers, link) {
+    for (size_t i = 0; i < fbos->scratch.count; i++) {
+      out.live_scratch_bytes += fx_framebuffer_bytes(fbos->scratch.entries[i].fb);
+    }
+    out.live_cache_bytes += fx_framebuffer_bytes(fbos->optimized_blur_buffer);
+    out.live_cache_bytes += fx_framebuffer_bytes(fbos->optimized_no_blur_buffer);
+  }
+  return out;
 }

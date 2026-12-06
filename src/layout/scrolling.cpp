@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <utility>
 
 // wlr_box and WLR_EDGE_* only. Layout geometry must not pull src/wlr.h, which
@@ -35,8 +36,8 @@ namespace umbriel {
         ColumnTabs tabs;
       };
 
-      [[nodiscard]] LayoutMode mode() const override { return LayoutMode::Scrolling; }
-      [[nodiscard]] size_t memberCount() const override { return members; }
+      LayoutMode mode() const override { return LayoutMode::Scrolling; }
+      size_t memberCount() const override { return members; }
 
       std::vector<SavedColumn> columns;
       size_t members = 0;
@@ -149,6 +150,51 @@ namespace umbriel {
       return minimum;
     }
 
+    // Takes up to `needed` from `amounts`, each in proportion to its room above its floor, and returns what it took.
+    double takeAboveFloors(std::span<double> amounts, std::span<const double> floors, double needed) {
+      double room = 0.0;
+      for (size_t i = 0; i < amounts.size(); ++i) {
+        room += std::max(0.0, amounts[i] - floors[i]);
+      }
+      const double taken = std::min(needed, room);
+      if (taken <= 0.0) {
+        return 0.0;
+      }
+      for (size_t i = 0; i < amounts.size(); ++i) {
+        amounts[i] -= std::max(0.0, amounts[i] - floors[i]) * (taken / room);
+      }
+      return taken;
+    }
+
+    // The extents of a column's start gap, each unit but the last and its end gap across `stack`. Each takes its
+    // weight's share; a unit below its minimum takes the difference from the gaps first, then from the units above
+    // their minimums, so the column overflows only when its minimums do not fit.
+    std::vector<int> stackExtents(const Column& column, int stack, const Layout& layout, bool vertical) {
+      const double scale = static_cast<double>(stack) / columnTotalWeight(column);
+      std::array<double, 2> gaps{
+          std::max(0.0, column.topGapWeight) * scale, std::max(0.0, column.bottomGapWeight) * scale
+      };
+      std::vector<double> units;
+      std::vector<double> minimums;
+      double missing = 0.0;
+      for (size_t start = 0; start < column.views.size(); start = column.tabs.unitEnd(start)) {
+        const auto minimum = static_cast<double>(unitMinCross(column, start, layout, vertical));
+        const double share = std::max(kMinHeightWeight, column.heightWeights[start]) * scale;
+        missing += std::max(0.0, minimum - share);
+        units.push_back(std::max(share, minimum));
+        minimums.push_back(minimum);
+      }
+      missing -= takeAboveFloors(gaps, std::array<double, 2>{}, missing);
+      takeAboveFloors(units, minimums, missing);
+
+      std::vector<int> extents{static_cast<int>(std::lround(gaps[0]))};
+      for (size_t unit = 0; unit + 1 < units.size(); ++unit) {
+        extents.push_back(std::max(1, static_cast<int>(std::lround(units[unit]))));
+      }
+      extents.push_back(static_cast<int>(std::lround(gaps[1])));
+      return extents;
+    }
+
     // Rotate rows [first, last) of every per-row vector so row `middle` comes first. Tab groups are the caller's to
     // follow.
     void rotateRows(Column& column, size_t first, size_t middle, size_t last) {
@@ -196,14 +242,19 @@ namespace umbriel {
       return any ? maximum : 0;
     }
 
+    // A hidden tab does not count: its group keeps its own width while another tab shows.
     bool columnFillsViewport(const Column& column, const Layout& layout) {
-      return std::ranges::any_of(column.views, [&layout](const View* view) {
-        if (view == nullptr) {
-          return false;
+      for (size_t row = 0; row < column.views.size(); ++row) {
+        const View* view = column.views[row];
+        if (view == nullptr || column.tabs.hidden(row)) {
+          continue;
         }
         const LayoutConstraints constraints = layout.constraintsFor(view);
-        return constraints.fullscreen || constraints.maximizedToEdges;
-      });
+        if (constraints.fullscreen || constraints.maximizedToEdges) {
+          return true;
+        }
+      }
+      return false;
     }
 
     // Fullscreen and maximize-to-edges views are presented against the wider
@@ -322,6 +373,7 @@ namespace umbriel {
           .bottomGapWeight = saved.bottomGapWeight,
           .widthFrac = saved.widthFraction,
           .savedWidthFrac = saved.savedWidthFraction,
+          .restBeforeFill = std::nullopt,
           .rememberedScrollingExtents = {},
           .tabs = saved.tabs,
       };
@@ -424,7 +476,9 @@ namespace umbriel {
     const auto slotExtent = static_cast<double>(viewportPrimary + gap);
     double slotStart = 0.0;
     for (int i = 0; i < columnIndex; ++i) {
-      slotStart += m_columns[static_cast<size_t>(i)].widthFrac * slotExtent;
+      // A full-width column keeps its normal slot, so toggling it does not re-round the columns after it.
+      const Column& earlier = m_columns[static_cast<size_t>(i)];
+      slotStart += (earlier.savedWidthFrac > 0.0 ? earlier.savedWidthFrac : earlier.widthFrac) * slotExtent;
     }
     const double slotEnd = slotStart + column.widthFrac * slotExtent;
     int width = static_cast<int>(std::lround(slotEnd) - std::lround(slotStart)) - gap;
@@ -438,6 +492,22 @@ namespace umbriel {
     // No viewport ceiling: a column may span several viewports (kMaxWideFraction bounds it at set time), so the strip
     // is longer than the output and scrolls.
     return std::clamp(width, 1, fractionalWidth(viewportPrimary, kMaxWideFraction));
+  }
+
+  double ScrollingLayout::steppableWidthFraction(int columnIndex, int viewportPrimary) const {
+    const double stored = widthFraction(columnIndex);
+    if (columnIndex < 0
+        || columnIndex >= static_cast<int>(m_columns.size())
+        || columnFillsViewport(m_columns[static_cast<size_t>(columnIndex)], *this)) {
+      return stored;
+    }
+    const int width = columnWidth(columnIndex, viewportPrimary);
+    // Slot rounding moves an unclamped column by a pixel; keep the stored fraction exact there.
+    if (std::abs(width - fractionalWidth(viewportPrimary, stored)) <= 1) {
+      return stored;
+    }
+    const int gap = m_config->totalGap;
+    return static_cast<double>(width + gap) / static_cast<double>(std::max(1, viewportPrimary) + gap);
   }
 
   bool ScrollingLayout::setWidthFromPixels(int columnIndex, int viewportPrimary, int width) {
@@ -632,11 +702,11 @@ namespace umbriel {
       return false;
     }
     const ErasedRow erased = eraseRow(source, static_cast<size_t>(row));
-    // Joining a tab group adds no unit, so only a row of its own claims the column's free space.
+    // Joining a tab group adds no unit, so only a row of its own claims the column's free space. Its old weight was a
+    // share of another column, so it joins as a new window does.
     const JoinPoint join = joinPoint(destination);
-    const double insertedWeight = join.group
-        ? erased.heightWeight
-        : claimInsertWeight(destination, static_cast<int>(join.row), erased.heightWeight);
+    const double insertedWeight =
+        join.group ? erased.heightWeight : claimInsertWeight(destination, static_cast<int>(join.row), 1.0);
     insertRow(destination, join.row, view, insertedWeight, rememberedExtent, join.group);
     if (source.views.empty()) {
       m_columns.erase(m_columns.begin() + sourceColumn);
@@ -678,7 +748,7 @@ namespace umbriel {
       return true;
     }
     const auto landing = static_cast<size_t>(focusRow + 1);
-    const double insertedWeight = claimInsertWeight(destination, static_cast<int>(landing), erased.heightWeight);
+    const double insertedWeight = claimInsertWeight(destination, static_cast<int>(landing), 1.0);
     insertRow(destination, landing, pulled, insertedWeight, rememberedExtent);
     return true;
   }
@@ -723,16 +793,22 @@ namespace umbriel {
     const auto at = static_cast<size_t>(row);
     const size_t start = col.tabs.unitStart(at);
     const size_t end = col.tabs.unitEnd(at);
-    // A tab steps out of its group toward the move, keeping the group's extent as its own.
+    // A tab steps out of its group toward the move, keeping the group's extent as its own. Out of the column's end it
+    // lands in that end's free space instead, as a row added there would.
     if (end - start > 1) {
       const size_t edge = direction > 0 ? end - 1 : start;
+      const double weight =
+          claimInsertWeight(col, static_cast<int>(direction > 0 ? end : start), col.heightWeights[start]);
+      // The group shows the tab before it, or after it when it was first, as when it closes.
+      const View* shown = col.views[at > start ? at - 1 : at + 1];
       if (direction > 0) {
         rotateRows(col, at, at + 1, end);
       } else {
         rotateRows(col, start, at, at + 1);
       }
-      col.tabs.select(edge);
       col.tabs.leave(edge);
+      col.tabs.select(static_cast<size_t>(rowOf(shown)));
+      col.heightWeights[edge] = weight;
       return true;
     }
     const bool down = direction > 0;
@@ -817,6 +893,11 @@ namespace umbriel {
     eraseRow(column, static_cast<size_t>(rowOf(view)));
     if (column.views.empty()) {
       m_columns.erase(m_columns.begin() + columnIndex);
+      if (m_lastFocusedColumn > columnIndex) {
+        --m_lastFocusedColumn;
+      } else if (m_lastFocusedColumn == columnIndex) {
+        m_lastFocusedColumn = -1;
+      }
       if (m_removedFocusedColumn == columnIndex) {
         m_pendingRemovalReevaluate = true;
       }
@@ -899,13 +980,18 @@ namespace umbriel {
     return {std::clamp(x, 0.0, max), std::clamp(x + width - viewport, 0.0, max)};
   }
 
-  void ScrollingLayout::clampScroll(int viewportPrimary) {
+  std::array<double, 2> ScrollingLayout::scrollBounds(int viewportPrimary) const {
     double low = 0.0;
     auto high = static_cast<double>(maxScroll(viewportPrimary));
     if (m_centeredRest && !m_columns.empty() && viewportPrimary > 0) {
       low = std::min(low, centeredScroll(0, viewportPrimary));
       high = std::max(high, centeredScroll(static_cast<int>(m_columns.size()) - 1, viewportPrimary));
     }
+    return {low, high};
+  }
+
+  void ScrollingLayout::clampScroll(int viewportPrimary) {
+    const auto [low, high] = scrollBounds(viewportPrimary);
     m_scroll = std::clamp(m_scroll, low, high);
   }
 
@@ -1150,6 +1236,37 @@ namespace umbriel {
     applyCenteringPolicy(columnIndex, viewportPrimary, true);
   }
 
+  // The rest is kept against the column's lane, not the strip, so columns opening or closing meanwhile do not shift it.
+  void ScrollingLayout::snapAcrossViewportFill(int columnIndex, int viewportPrimary) {
+    if (columnIndex < 0 || columnIndex >= static_cast<int>(m_columns.size())) {
+      return;
+    }
+    Column& column = m_columns[static_cast<size_t>(columnIndex)];
+    const int x = columnX(columnIndex, viewportPrimary);
+    const double lane = x - columnBleed(column, *this).before;
+    const int width = columnWidth(columnIndex, viewportPrimary);
+    if (width >= viewportPrimary) {
+      if (!column.restBeforeFill || !column.restBeforeFill->filling) {
+        column.restBeforeFill = Column::StripRest{.offset = m_scroll - lane, .centered = m_centeredRest};
+      }
+      snapVisible(columnIndex, viewportPrimary);
+      return;
+    }
+    if (!column.restBeforeFill) {
+      snapVisible(columnIndex, viewportPrimary);
+      return;
+    }
+    // Kept after use: leaving maximize-to-edges snaps twice, and both must land on the same rest.
+    const Column::StripRest& rest = *column.restBeforeFill;
+    // The column stays whole even when the strip around it changed while it filled the viewport. A centered rest may
+    // sit past the strip's ends on purpose; any other stays within them.
+    const double whole =
+        std::clamp(lane + rest.offset, static_cast<double>(x + width - viewportPrimary), static_cast<double>(x));
+    const double max = static_cast<double>(std::max(0, totalWidth(viewportPrimary) - viewportPrimary));
+    m_scroll = rest.centered ? whole : std::clamp(whole, 0.0, max);
+    m_centeredRest = rest.centered;
+  }
+
   void ScrollingLayout::arrange(const wlr_box& usable) {
     m_targets.clear();
     // Include outer border in the usable-area inset so decorations stay clear of
@@ -1173,6 +1290,10 @@ namespace umbriel {
       const ColumnBleed bleed = columnBleed(column, *this);
       runningColumnX += bleed.before;
       const int primarySize = columnWidth(static_cast<int>(columnIndex), viewportPrimary);
+      // Whatever narrowed the column, its next fill records the rest it then leaves.
+      if (column.restBeforeFill && primarySize < viewportPrimary) {
+        column.restBeforeFill->filling = false;
+      }
       if (column.views.empty()) {
         runningColumnX += primarySize + gap + bleed.after;
         continue;
@@ -1185,26 +1306,18 @@ namespace umbriel {
       const int rowCount = static_cast<int>(column.tabs.unitCount(column.views.size()));
       const int gapsTotal = std::max(0, rowCount - 1) * gap;
       const int stackCross = std::max(rowCount, availableCross - gapsTotal);
-      const double totalWeight = columnTotalWeight(column);
+      const std::vector<int> extents = stackExtents(column, stackCross, *this, v);
 
-      int cross = (v ? usable.x : usable.y) + edgePad;
-      const int startGapPx =
-          static_cast<int>(std::lround(std::max(0.0, column.topGapWeight) / totalWeight * stackCross));
-      cross += startGapPx;
-      int used = startGapPx;
-
+      const int stackStart = (v ? usable.x : usable.y) + edgePad;
+      int cross = stackStart + extents.front();
+      auto extent = extents.begin() + 1;
       for (size_t start = 0; start < column.views.size(); start = column.tabs.unitEnd(start)) {
-        const double weight = std::max(kMinHeightWeight, column.heightWeights[start]);
-        int crossSize = static_cast<int>(std::lround(weight / totalWeight * stackCross));
-        if (column.tabs.unitEnd(start) >= column.views.size()) {
-          const int endGapPx =
-              static_cast<int>(std::lround(std::max(0.0, column.bottomGapWeight) / totalWeight * stackCross));
-          crossSize = std::max(1, stackCross - used - endGapPx);
-        } else {
-          crossSize = std::max(1, crossSize);
-        }
+        // The last unit takes what the units above it left, so space a capped window cannot use is not lost.
+        int crossSize = column.tabs.unitEnd(start) < column.views.size()
+            ? *extent++
+            : std::max(1, stackStart + gapsTotal + stackCross - extents.back() - cross);
         if (const TabGroup* group = column.tabs.groupAt(start)) {
-          // A group holds its minimum, bar included, as a window holds its own.
+          // A group holds its minimum, bar included, as a window holds its own, even when the column overflows.
           crossSize = std::max(crossSize, unitMinCross(column, start, *this, v));
           const wlr_box unit = v ? wlr_box{.x = cross, .y = primary, .width = crossSize, .height = primarySize}
                                  : wlr_box{.x = primary, .y = cross, .width = primarySize, .height = crossSize};
@@ -1222,7 +1335,6 @@ namespace umbriel {
           }
         }
         cross += crossSize + gap;
-        used += crossSize;
       }
     }
   }
@@ -1254,21 +1366,20 @@ namespace umbriel {
       if (group == nullptr) {
         return false;
       }
-      // The tabs split the group's extent evenly, so the column keeps its other rows where they were.
-      const size_t first = group->first;
-      const size_t count = group->count;
-      const double share = std::max(kMinHeightWeight, column.heightWeights[first]) / static_cast<double>(count);
-      column.tabs.dissolve(row);
-      for (size_t member = first; member < first + count; ++member) {
-        column.heightWeights[member] = share;
+      // Each tab becomes a row as tall as the group. Alone in its column, the tabs share the group's space and the
+      // column's free space stays.
+      if (column.tabs.unitCount(column.views.size()) == 1) {
+        column.topGapWeight *= static_cast<double>(group->count);
+        column.bottomGapWeight *= static_cast<double>(group->count);
       }
+      column.tabs.dissolve(row);
       return true;
     }
     if (column.tabs.groupAt(row) != nullptr) {
       return false;
     }
-    // The run of rows standing alone around `view`, as far as the nearest tab groups, becomes one group showing it,
-    // taking the extent the run had.
+    // The run of rows standing alone around `view`, as far as the nearest tab groups, becomes one group showing it. The
+    // group counts as one row of the run's average extent; alone in its column, it keeps the space the run had.
     size_t first = row;
     while (first > 0 && column.tabs.groupAt(first - 1) == nullptr) {
       --first;
@@ -1281,8 +1392,13 @@ namespace umbriel {
     for (size_t member = first; member < end; ++member) {
       extent += std::max(kMinHeightWeight, column.heightWeights[member]);
     }
+    const auto count = static_cast<double>(end - first);
     column.tabs.form(first, end - first, row);
-    setUnitWeight(column, row, extent);
+    if (column.tabs.unitCount(column.views.size()) == 1) {
+      column.topGapWeight /= count;
+      column.bottomGapWeight /= count;
+    }
+    setUnitWeight(column, row, extent / count);
     return true;
   }
 
@@ -1428,14 +1544,15 @@ namespace umbriel {
     }
     Column& column = m_columns[static_cast<size_t>(columnIndex)];
     const int row = rowOf(view);
+    ensureWeightCount(column);
+    const double total = columnTotalWeight(column);
+    const int unitCount = static_cast<int>(column.tabs.unitCount(column.views.size()));
     // A tab sizes its whole group, the unit it shows in.
-    if (column.tabs.unitCount(column.views.size()) == 1) {
+    if (unitCount == 1) {
       // No sibling row to trade weight with, so the remainder goes to the column's edge gaps, exactly as dragging the
       // window's top or bottom edge does. An ungapped window keeps its top edge and frees the space below, which is
       // where the next window in the column lands. Existing gaps keep their proportion, so a window a drag pushed
       // against one end stays there.
-      ensureWeightCount(column);
-      const double total = columnTotalWeight(column);
       const double target = std::clamp(fraction, 0.1, 1.0);
       const double remainder = total * (1.0 - target);
       const double topGap = std::max(0.0, column.topGapWeight);
@@ -1445,23 +1562,52 @@ namespace umbriel {
       column.bottomGapWeight = remainder - column.topGapWeight;
       return setHeightWeight(columnIndex, row, total * target);
     }
-    const double oldWeight = std::max(kMinHeightWeight, heightWeight(columnIndex, row));
-    const double others = columnTotalWeight(column) - oldWeight;
-    double target = fraction;
-    // Growing stops where another unit would show less than its minimum, so no weight claims less than is shown.
-    if (m_lastAvailableCross > 0) {
-      const int units = static_cast<int>(column.tabs.unitCount(column.views.size()));
-      const int stack = std::max(units, m_lastAvailableCross - (units - 1) * m_config->totalGap);
-      const size_t own = column.tabs.unitStart(static_cast<size_t>(row));
-      for (size_t start = 0; start < column.views.size(); start = column.tabs.unitEnd(start)) {
-        if (start != own) {
-          const double minimum = static_cast<double>(unitMinCross(column, start, *this, vertical())) / stack;
-          target = std::min(target, 1.0 - minimum * others / std::max(kMinHeightWeight, column.heightWeights[start]));
-        }
+    // The column's total weight stays the same, so the units it does not resize keep their scale. Each unit has a
+    // floor, the weight below which it would show less than its minimum, and none is taken past it.
+    const int stack = std::max(unitCount, m_lastAvailableCross - (unitCount - 1) * m_config->totalGap);
+    const size_t own = column.tabs.unitStart(static_cast<size_t>(row));
+    std::vector<size_t> starts;
+    std::vector<double> weights;
+    std::vector<double> floors;
+    size_t resized = 0;
+    for (size_t start = 0; start < column.views.size(); start = column.tabs.unitEnd(start)) {
+      resized = start == own ? starts.size() : resized;
+      starts.push_back(start);
+      weights.push_back(std::max(kMinHeightWeight, column.heightWeights[start]));
+      const auto minimum = m_lastAvailableCross > 0 ? unitMinCross(column, start, *this, vertical()) : 0;
+      floors.push_back(std::max(kMinHeightWeight, static_cast<double>(minimum) / stack * total));
+    }
+    const double othersFloor = std::accumulate(floors.begin(), floors.end(), 0.0) - floors[resized];
+    const double target = std::clamp(fraction * total, floors[resized], std::max(floors[resized], total - othersFloor));
+    double change = target - weights[resized];
+    // The resized unit gives none of its own growth.
+    floors[resized] = weights[resized];
+
+    // Free space in the column takes the change first, as it does for a lone row, so the other units keep their size.
+    // Growing past it takes from the units with room above their floors; shrinking a column without free space gives to
+    // the other units in proportion.
+    std::array<double, 2> gaps{std::max(0.0, column.topGapWeight), std::max(0.0, column.bottomGapWeight)};
+    const double freeSpace = gaps[0] + gaps[1];
+    if (change > 0.0) {
+      change -= takeAboveFloors(gaps, std::array<double, 2>{}, change);
+      takeAboveFloors(weights, floors, change);
+    } else if (freeSpace > 0.0) {
+      for (double& gap : gaps) {
+        gap -= change * gap / freeSpace;
+      }
+    } else {
+      const double others = total - weights[resized];
+      for (double& weight : weights) {
+        weight -= change * weight / others;
       }
     }
-    target = std::clamp(target, 0.1, 0.95);
-    return setHeightWeight(columnIndex, row, target * others / (1.0 - target));
+    weights[resized] = target;
+    column.topGapWeight = gaps[0];
+    column.bottomGapWeight = gaps[1];
+    for (size_t unit = 0; unit < starts.size(); ++unit) {
+      setUnitWeight(column, starts[unit], weights[unit]);
+    }
+    return true;
   }
 
   bool ScrollingLayout::setRowBoundary(int columnIndex, int upperRow, double upperWeight, double lowerWeight) {
@@ -1552,9 +1698,9 @@ namespace umbriel {
             m_startStripPrimaryPx(startStripPrimaryPx), m_upperRow(upperRow), m_lowerRow(lowerRow),
             m_startUpperWeight(startUpperWeight), m_startLowerWeight(startLowerWeight) {}
 
-      [[nodiscard]] bool unmaximizeOnBegin() const override { return m_clearedFullWidth; }
+      bool unmaximizeOnBegin() const override { return m_clearedFullWidth; }
 
-      [[nodiscard]] const Layout* ownerLayout() const override { return m_layout; }
+      const Layout* ownerLayout() const override { return m_layout; }
 
       void applyDelta(double dx, double dy, const wlr_box& usable) override {
         ScrollingLayout& layout = *m_layout;

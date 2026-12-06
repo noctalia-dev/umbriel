@@ -10,9 +10,13 @@
 #include "xwayland/xwayland.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
+#include <csignal>
 #include <cstdint>
+#include <cstring>
 #include <limits>
+#include <unistd.h>
 
 // Every branch between the xdg-shell and the X11 role of a View lives here.
 
@@ -47,7 +51,18 @@ namespace umbriel {
   }
 
   bool View::acceptsKeyboardFocus() const {
-    return m_xsurface == nullptr || wlr_xwayland_surface_icccm_input_model(m_xsurface) != WLR_ICCCM_INPUT_MODEL_NONE;
+    return m_xsurface == nullptr
+        || (wlr_xwayland_surface_icccm_input_model(m_xsurface) != WLR_ICCCM_INPUT_MODEL_NONE
+            && !passiveXwaylandUtility());
+  }
+
+  bool View::passiveXwaylandUtility() const {
+    return m_xsurface != nullptr
+        && m_xsurface->parent != nullptr
+        && wlr_xwayland_surface_has_window_type(m_xsurface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_UTILITY)
+        && m_xsurface->hints != nullptr
+        && (m_xsurface->hints->flags & XCB_ICCCM_WM_HINT_INPUT) != 0
+        && m_xsurface->hints->input == 0;
   }
 
   void View::setActivatedState(bool activated) {
@@ -61,12 +76,12 @@ namespace umbriel {
       // marked the surface minimized. Reassert NormalState on activation so the client can complete its restore.
       wlr_xwayland_surface_set_minimized(m_xsurface, false);
     }
-    wlr_xwayland_surface_activate(m_xsurface, activated);
+    m_server->xwayland()->activateSurface(m_xsurface, activated);
   }
 
   void View::reclaimXwaylandFocus() {
     if (m_xsurface != nullptr) {
-      wlr_xwayland_surface_activate(m_xsurface, true);
+      m_server->xwayland()->activateSurface(m_xsurface, true);
     }
   }
 
@@ -123,6 +138,7 @@ namespace umbriel {
       wlr_xwayland_surface_set_maximized(m_xsurface, maximized, maximized);
     }
     syncSsdFrame();
+    refreshStateRuleEffects();
   }
 
   void View::requestClose() {
@@ -131,6 +147,25 @@ namespace umbriel {
     } else {
       wlr_xwayland_surface_close(m_xsurface);
     }
+  }
+
+  std::expected<void, std::string> View::killClient() {
+    if (m_xsurface != nullptr) {
+      Xwayland* xwayland = m_server->xwayland();
+      if (xwayland == nullptr || !xwayland->killClient(m_xsurface)) {
+        return std::unexpected("failed to kill X11 client");
+      }
+      return {};
+    }
+    const pid_t clientPid = pid();
+    // Nonpositive PIDs signal process groups rather than an individual client.
+    if (clientPid <= 1 || clientPid == getpid()) {
+      return std::unexpected("window has no killable client process");
+    }
+    if (kill(clientPid, SIGKILL) != 0) {
+      return std::unexpected(std::string("failed to kill window process: ") + std::strerror(errno));
+    }
+    return {};
   }
 
   wlr_box View::geometryBox() const {
@@ -232,25 +267,35 @@ namespace umbriel {
     return surface->configure_idle != nullptr || surface->current.configure_serial != surface->scheduled_serial;
   }
 
+  bool View::configureAcknowledged() const {
+    if (m_toplevel == nullptr) {
+      return true;
+    }
+    const wlr_xdg_surface* surface = m_toplevel->base;
+    return surface->configure_idle == nullptr && surface->pending.configure_serial == surface->scheduled_serial;
+  }
+
   bool View::configureSettled(uint32_t serial) const {
     return m_toplevel == nullptr || serialSettled(m_toplevel->base->current.configure_serial, serial);
   }
 
   bool View::retireFloatingSizeRequest() {
-    if (m_toplevel != nullptr) {
-      return m_floating.retireSizeRequestIfSettled(m_toplevel->base->current.configure_serial);
+    if (!m_floatingSizeConfigure) {
+      return true;
     }
-    // X11 configures carry no serial: the request is answered once the window commits the requested size, or any size
-    // other than the one it had when the request went out.
-    if (const auto& pending = m_floating.pendingSize()) {
-      const ClientSize size = currentSize();
-      const bool exact = size.width == (*pending)[0] && size.height == (*pending)[1];
-      const bool answered = size.width != m_xFloatingRequestBase.width || size.height != m_xFloatingRequestBase.height;
-      if (!exact && !answered) {
-        return false;
-      }
+    const FloatingSizeConfigure& sent = *m_floatingSizeConfigure;
+    const wlr_box content = committedContentBox();
+    const uint32_t serial = m_toplevel != nullptr ? m_toplevel->base->current.configure_serial : 0;
+    if (!sent.settled(serial, m_floating.pendingSize(), {content.width, content.height}, sizeGrabTracksPointer())) {
+      return false;
     }
-    return m_floating.retireSizeRequestIfSettled(0);
+    const bool settled = m_floating.retireSizeRequestIfSettled(sent.serial);
+    if (settled) {
+      m_floatingSizeConfigure.reset();
+      m_pointerResizeSettling = false;
+      resetPresentedSurface();
+    }
+    return settled;
   }
 
   bool View::roleInitialized() const { return m_toplevel == nullptr || m_toplevel->base->initialized; }
@@ -323,6 +368,11 @@ namespace umbriel {
     if (m_xsurface == nullptr || m_xsurface->surface == nullptr || m_contentTree == nullptr) {
       return;
     }
+    if (m_deferXwaylandConfigure
+        || (m_floatingSizeConfigure && m_floatingSizeConfigure->throttled && !m_xwaylandResizeConfigurePending)) {
+      return;
+    }
+    m_xwaylandResizeConfigurePending = false;
     const XwaylandRegion region = xwaylandRegion();
     applyXwaylandScale(region.scale);
     // The frame's position is its place in layout coordinates: a workspace slide moves the workspace tree around it
@@ -337,7 +387,13 @@ namespace umbriel {
     lx = std::clamp(lx, kMinCoordinate, kMaxCoordinate);
     ly = std::clamp(ly, kMinCoordinate, kMaxCoordinate);
     const bool moving = m_posX.animating() || m_posY.animating() || m_layoutMotion || openingInsetActive();
-    if (moving && m_xConfigured.x != INT_MIN) {
+    if (scheduledFullscreen()) {
+      // A fullscreen window is configured where its motion comes to rest, which is its column in a scrolling strip.
+      // Publishing the pre-fullscreen position with the fullscreen size while the motion animates tells Wine its window
+      // no longer covers the monitor, and Wine leaves fullscreen.
+      lx = std::clamp(region.toX(layoutTargetX()), kMinCoordinate, kMaxCoordinate);
+      ly = std::clamp(region.toY(layoutTargetY()), kMinCoordinate, kMaxCoordinate);
+    } else if (moving && m_xConfigured.x != INT_MIN) {
       lx = m_xConfigured.x;
       ly = m_xConfigured.y;
     }
@@ -479,6 +535,10 @@ namespace umbriel {
       requestFloatingSize(xToLayoutLength(width), xToLayoutLength(height));
     }
     // ICCCM expects a ConfigureNotify in reply even when the request is denied.
+    if (m_floatingSizeConfigure && m_floatingSizeConfigure->throttled) {
+      wlr_xwayland_surface_configure(m_xsurface, m_xsurface->x, m_xsurface->y, m_xsurface->width, m_xsurface->height);
+      return;
+    }
     m_xConfigured.x = INT_MIN;
     syncXwaylandConfigure();
   }

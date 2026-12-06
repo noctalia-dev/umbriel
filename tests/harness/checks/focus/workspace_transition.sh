@@ -40,7 +40,7 @@ duration_ms = 1
 curve = "linear"
 
 [input.focus]
-follows_mouse = true
+follows_mouse = "sloppy"
 
 [keybinds]
 "Mod+WheelDown" = "workspace-next"
@@ -111,13 +111,13 @@ id_of() {
 # Mean blue of a 20x20 patch. The harness client paints 0x5577AA, the backdrop is black, so a patch is either client
 # content (blue well above 100) or uncovered output (blue at 0).
 sample_blue() {
-  magick "$SHOT" -crop "20x20+$1+$2" -format '%[fx:round(255*mean.b)]' info:
+  "$UMBRIEL_PIXEL_PROBE" "$SHOT" mean "20x20+$1+$2" | awk '{ print $3 }'
 }
 
 # Brightest blue inside a crop geometry: any client pixel in the region answers well above 100, an empty region
 # answers 0. A region tolerates the eased slide passing through it instead of pinning one displacement.
 region_blue() {
-  magick "$SHOT" -crop "$1" -format '%[fx:round(255*maxima.b)]' info:
+  "$UMBRIEL_PIXEL_PROBE" "$SHOT" max "$1" | awk '{ print $3 }'
 }
 
 fast_animations() {
@@ -180,9 +180,9 @@ if [[ $(active_workspace) != 2 ]]; then
 fi
 
 # Horizontal workspaces scroll vertically, so a tiled window sits at the strip's left gap, centred on the scrolling
-# axis. Its rendered pixels are exactly the box the IPC reports.
+# axis. Its client fills its tile, so its rendered pixels are exactly the box the IPC reports.
 "$UMBRIEL" msg workspace-switch 3 > /dev/null
-spawn_sized axis-tiled 600 300
+FOLLOW_CONFIGURES=1 spawn_sized axis-tiled 600 300
 wait_for_count 3
 "$UMBRIEL" settle
 read -r tiled_x tiled_y tiled_w tiled_h <<< "$(box_of axis-tiled)"

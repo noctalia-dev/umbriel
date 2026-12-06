@@ -51,6 +51,9 @@ namespace umbriel {
           && lhs.hdr == rhs.hdr
           && lhs.sdrWhite == rhs.sdrWhite
           && lhs.sdrTransfer == rhs.sdrTransfer
+          && lhs.colorProfile == rhs.colorProfile
+          && lhs.colorProfileMtime == rhs.colorProfileMtime
+          && lhs.sdrGamut == rhs.sdrGamut
           && lhs.bitDepth == rhs.bitDepth;
     }
 
@@ -65,12 +68,12 @@ namespace umbriel {
       static const OutputRule defaults;
       const OutputRule& lhs = before != nullptr ? *before : defaults;
       const OutputRule& rhs = after != nullptr ? *after : defaults;
-      return lhs.screenEffect == rhs.screenEffect;
+      return lhs.screenEffect == rhs.screenEffect && lhs.screenCastEffect == rhs.screenCastEffect;
     }
 
     bool selectsScreenEffect(const Config& settings) {
       return std::ranges::any_of(settings.outputs, [](const OutputRule& rule) {
-        return rule.screenEffect.has_value();
+        return rule.screenEffect.has_value() || rule.screenCastEffect.has_value();
       });
     }
 
@@ -83,7 +86,7 @@ namespace umbriel {
           return false;
         }
       }
-      return before.windowsDrag == after.windowsDrag;
+      return before.windowsDrag == after.windowsDrag && before.windowsResize.enabled == after.windowsResize.enabled;
     }
 
     bool selectsEffect(const std::vector<WindowRule>& rules) {
@@ -131,13 +134,17 @@ namespace umbriel {
         if (lhs.appIdPatterns != rhs.appIdPatterns
             || lhs.titlePatterns != rhs.titlePatterns
             || lhs.xdgTagPatterns != rhs.xdgTagPatterns
+            || lhs.outputPatterns != rhs.outputPatterns
             || lhs.matchContentType != rhs.matchContentType
             || lhs.matchFocused != rhs.matchFocused
             || lhs.matchFloating != rhs.matchFloating
+            || lhs.matchFullscreen != rhs.matchFullscreen
+            || lhs.matchMaximized != rhs.matchMaximized
             || lhs.matchMaximizedToEdges != rhs.matchMaximizedToEdges
             || lhs.matchPinned != rhs.matchPinned
             || lhs.matchScratchpad != rhs.matchScratchpad
             || lhs.matchAlone != rhs.matchAlone
+            || lhs.matchLayouts != rhs.matchLayouts
             || lhs.matchOnlyWindow != rhs.matchOnlyWindow
             || lhs.matchDialog != rhs.matchDialog
             || lhs.matchCastTarget != rhs.matchCastTarget
@@ -217,8 +224,9 @@ namespace umbriel {
         || before.workspaces.emptyAbove != after.workspaces.emptyAbove
         || !sameDynamicWorkspaceDeclarations(before, after);
     const bool outputLayout = outputNamesChanged || outputProjectionChanged(before, after, sameOutputLayout);
-    const bool sceneBlur =
-        before.appearance.blur != after.appearance.blur || before.optimizedBlurNeeded() != after.optimizedBlurNeeded();
+    const bool sceneBlur = before.appearance.blur != after.appearance.blur
+        || before.optimizedBlurNeeded() != after.optimizedBlurNeeded()
+        || before.clientBlurAvailable() != after.clientBlurAvailable();
     const bool focusAppearance = before.animation.enabled != after.animation.enabled
         || before.animation.dimUnfocused != after.animation.dimUnfocused
         || before.animation.windowsOpacity != after.animation.windowsOpacity;
@@ -294,6 +302,7 @@ namespace umbriel {
         .events = true,
         .input = true,
         .keybinds = true,
+        .globalShortcuts = true,
         .outputs = true,
         .windowRules = true,
         .layerRules = true,
@@ -319,6 +328,7 @@ namespace umbriel {
         .events = before.events != after.events,
         .input = before.input != after.input,
         .keybinds = before.keybinds != after.keybinds,
+        .globalShortcuts = before.globalShortcuts != after.globalShortcuts,
         .outputs = before.outputs != after.outputs,
         .windowRules = before.windowRules != after.windowRules,
         .layerRules = before.layerRules != after.layerRules,
@@ -353,6 +363,7 @@ namespace umbriel {
     add(events, "events");
     add(input, "input");
     add(keybinds, "keybinds");
+    add(globalShortcuts, "global shortcuts");
     add(outputs, "outputs");
     add(windowRules, "window rules");
     add(layerRules, "layer rules");

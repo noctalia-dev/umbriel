@@ -68,7 +68,7 @@ namespace {
       }
     }
 
-    [[nodiscard]] const Column& column(int index = 0) const { return layout.columns()[static_cast<size_t>(index)]; }
+    const Column& column(int index = 0) const { return layout.columns()[static_cast<size_t>(index)]; }
   };
 
   struct MasterFixture {
@@ -393,7 +393,7 @@ UMBRIEL_TEST(resizingATabbedColumnStartsFromTheColumnNotItsTabs) {
   if (grab != nullptr) {
     grab->applyDelta(0.0, 0.0, kUsable);
   }
-  CHECK(std::abs(fixture.layout.widthFraction(0) - before) < 0.001);
+  CHECK_NEAR(fixture.layout.widthFraction(0), before, 0.001);
 }
 
 UMBRIEL_TEST(aLoneTabGivesUpAHiddenBarsSpace) {
@@ -440,6 +440,59 @@ UMBRIEL_TEST(untabbingRestoresTheStackedRows) {
   fixture.layout.setTabbed(stub(1), false);
   fixture.layout.arrange(kUsable);
   CHECK(sameBox(fixture.layout.targetBox(stub(1)), stacked));
+}
+
+UMBRIEL_TEST(untabbingAfterClosingTabsSplitsTheColumnEvenly) {
+  ScrollingFixture fixture;
+  fixture.stack(3);
+  fixture.layout.setTabbed(stub(0), true);
+  fixture.layout.removeView(stub(1));
+  fixture.layout.removeView(stub(2));
+  fixture.layout.setTabbed(stub(0), false);
+  fixture.layout.insertView(stub(3), 1);
+  fixture.layout.consume(stub(3), -1);
+  CHECK_NEAR(fixture.layout.heightFraction(stub(0)), 0.5, 1e-9);
+}
+
+UMBRIEL_TEST(untabbingKeepsTheColumnsProportions) {
+  // Alone in its column, a shrunk group's tabs keep the free space it left.
+  ScrollingFixture alone;
+  alone.stack(2);
+  alone.layout.setTabbed(stub(0), true);
+  CHECK(alone.layout.setHeightFraction(stub(0), 0.5));
+  alone.layout.setTabbed(stub(0), false);
+  CHECK_NEAR(alone.layout.heightFraction(stub(0)), 0.25, 1e-9);
+  CHECK_NEAR(alone.layout.heightFraction(stub(1)), 0.25, 1e-9);
+  // Beside another row, a lone tab keeps the group's extent and that row keeps its own.
+  ScrollingFixture beside;
+  beside.stack(3);
+  beside.layout.setTabbed(stub(0), true);
+  CHECK(beside.layout.moveViewVertical(stub(2), 1));
+  beside.layout.removeView(stub(1));
+  const double below = beside.layout.heightFraction(stub(2));
+  beside.layout.setTabbed(stub(0), false);
+  CHECK_NEAR(beside.layout.heightFraction(stub(2)), below, 1e-9);
+}
+
+UMBRIEL_TEST(tabbingKeepsTheColumnsFreeSpace) {
+  ScrollingFixture fixture;
+  fixture.stack(2);
+  CHECK(fixture.layout.setBottomGapWeight(0, 1.0));
+  CHECK(fixture.layout.setTabbed(stub(0), true));
+  CHECK_NEAR(fixture.layout.heightFraction(stub(0)), 2.0 / 3.0, 1e-9);
+}
+
+UMBRIEL_TEST(aTabGroupTakesOneRowsShareOfItsColumn) {
+  // A window stacked under a group gets as much of the column as the row beside it.
+  ScrollingFixture fixture;
+  fixture.stack(4);
+  CHECK(fixture.layout.setTabbed(stub(0), true));
+  CHECK(fixture.layout.moveViewVertical(stub(3), 1));
+  fixture.layout.insertView(stub(4), 1);
+  CHECK(fixture.layout.consume(stub(4), -1));
+  CHECK_NEAR(fixture.layout.heightFraction(stub(0)), 1.0 / 3.0, 1e-9);
+  CHECK_NEAR(fixture.layout.heightFraction(stub(3)), 1.0 / 3.0, 1e-9);
+  CHECK_NEAR(fixture.layout.heightFraction(stub(4)), 1.0 / 3.0, 1e-9);
 }
 
 UMBRIEL_TEST(aVerticalStripTabsALaneAcrossItsTop) {
@@ -611,7 +664,7 @@ UMBRIEL_TEST(consumeFromBelowAStandaloneRowStandsBeforeTheGroup) {
   CHECK(umbriel::tabGroupOf(fixture.column(), stub(3)) == nullptr);
   CHECK_EQ(fixture.layout.rowOf(stub(3)), 1);
   CHECK_EQ(fixture.column().tabs.unitCount(fixture.column().views.size()), size_t{3});
-  CHECK_EQ(shownTab(fixture.column()), stub(0));
+  CHECK_EQ(shownTab(fixture.column()), stub(1));
 }
 
 UMBRIEL_TEST(movingATabStepsOutOfItsGroup) {
@@ -630,6 +683,56 @@ UMBRIEL_TEST(movingATabStepsOutOfItsGroup) {
   CHECK(umbriel::tabGroupOf(fixture.column(), stub(1)) != nullptr);
   CHECK_EQ(shownTab(fixture.column()), stub(1));
   CHECK_EQ(fixture.layout.rowOf(stub(1)), 2);
+}
+
+UMBRIEL_TEST(aTabSteppingOutShowsTheTabBeforeIt) {
+  ScrollingFixture fixture;
+  fixture.stack(4);
+  fixture.layout.setTabbed(stub(2), true);
+  CHECK(fixture.layout.moveViewVertical(stub(2), -1));
+  CHECK_EQ(shownTab(fixture.column()), stub(1));
+  fixture.layout.selectTab(stub(1));
+  CHECK(fixture.layout.moveViewVertical(stub(1), 1));
+  CHECK_EQ(shownTab(fixture.column()), stub(0));
+  // Back in as the first tab and out again: none is before it, so the tab after it shows.
+  CHECK(fixture.layout.moveViewVertical(stub(2), 1));
+  CHECK(fixture.layout.moveViewVertical(stub(2), 1));
+  CHECK_EQ(shownTab(fixture.column()), stub(0));
+}
+
+UMBRIEL_TEST(aTabSteppingOutBelowTheColumnFillsItsFreeSpace) {
+  ScrollingFixture fixture;
+  fixture.stack(2);
+  CHECK(fixture.layout.setTabbed(stub(0), true));
+  fixture.layout.arrange(kUsable);
+  CHECK(fixture.layout.setHeightFraction(stub(0), 0.5));
+  fixture.layout.arrange(kUsable);
+  const wlr_box group = fixture.layout.targetBox(stub(0));
+  CHECK(fixture.layout.moveViewVertical(stub(1), 1));
+  fixture.layout.arrange(kUsable);
+  // The group keeps its extent and the tab takes everything below it, down to the column's end.
+  CHECK(sameBox(fixture.layout.targetBox(stub(0)), group));
+  const wlr_box below = fixture.layout.targetBox(stub(1));
+  CHECK_EQ(below.y, group.y + group.height + 12);
+  CHECK_EQ(below.y + below.height, kUsable.height - 10);
+  CHECK_NEAR(fixture.layout.bottomGapWeight(0), 0.0, 1e-9);
+}
+
+UMBRIEL_TEST(aTabSteppingOutAboveTheColumnFillsItsFreeSpace) {
+  ScrollingFixture fixture;
+  fixture.stack(2);
+  CHECK(fixture.layout.setTabbed(stub(0), true));
+  CHECK(fixture.layout.setHeightWeight(0, 0, 0.5));
+  CHECK(fixture.layout.setTopGapWeight(0, 0.5));
+  fixture.layout.arrange(kUsable);
+  const wlr_box group = fixture.layout.targetBox(stub(1));
+  CHECK(fixture.layout.moveViewVertical(stub(0), -1));
+  fixture.layout.arrange(kUsable);
+  CHECK(sameBox(fixture.layout.targetBox(stub(1)), group));
+  const wlr_box above = fixture.layout.targetBox(stub(0));
+  CHECK_EQ(above.y, 10);
+  CHECK_EQ(above.y + above.height + 12, group.y - kReserve);
+  CHECK_NEAR(fixture.layout.topGapWeight(0), 0.0, 1e-9);
 }
 
 UMBRIEL_TEST(aOneTabGroupTradesPlacesAsAUnit) {
@@ -669,7 +772,7 @@ UMBRIEL_TEST(aTabGroupResizesAsOneRow) {
   CHECK(sameBox(fixture.layout.targetBox(stub(1)), tab));
   CHECK_EQ(fixture.layout.targetBox(stub(2)).y, 10 + 344 + 12);
   CHECK(fixture.layout.setHeightFraction(stub(0), 0.75));
-  CHECK(std::abs(fixture.layout.heightFraction(stub(1)) - 0.75) < 0.001);
+  CHECK_NEAR(fixture.layout.heightFraction(stub(1)), 0.75, 0.001);
   const uint32_t edges = fixture.layout.sanitizeResizeEdges(stub(0), WLR_EDGE_TOP | WLR_EDGE_BOTTOM);
   CHECK_EQ(edges, static_cast<uint32_t>(WLR_EDGE_TOP | WLR_EDGE_BOTTOM));
 }
@@ -778,7 +881,7 @@ UMBRIEL_TEST(replacingDefaultTabsAllowsIndependentRowWeights) {
   CHECK(target.layout.targetBox(stub(1)).height < target.layout.targetBox(stub(2)).height);
 }
 
-UMBRIEL_TEST(masterGroupsExportTotalWeightAndKeepUntabbedProportions) {
+UMBRIEL_TEST(masterGroupsExportAverageWeightAndKeepUntabbedProportions) {
   MasterFixture source;
   source.addViews(3);
   View* first = source.layout.columns()[1].views[0];
@@ -787,10 +890,11 @@ UMBRIEL_TEST(masterGroupsExportTotalWeightAndKeepUntabbedProportions) {
   source.layout.arrange(kUsable);
   const wlr_box firstBox = source.layout.targetBox(first);
   const wlr_box lastBox = source.layout.targetBox(last);
-  const double totalWeight = source.layout.columns()[1].heightWeights[0] + source.layout.columns()[1].heightWeights[1];
+  const double averageWeight =
+      (source.layout.columns()[1].heightWeights[0] + source.layout.columns()[1].heightWeights[1]) / 2.0;
   CHECK(source.layout.setTabbed(first, true));
-  CHECK(std::abs(source.layout.columns()[1].heightWeights[0] - totalWeight) < 1e-9);
-  CHECK(std::abs(source.layout.columns()[1].heightWeights[1] - totalWeight) < 1e-9);
+  CHECK_NEAR(source.layout.columns()[1].heightWeights[0], averageWeight, 1e-9);
+  CHECK_NEAR(source.layout.columns()[1].heightWeights[1], averageWeight, 1e-9);
   CHECK(source.layout.setTabbed(first, false));
   source.layout.arrange(kUsable);
   CHECK(sameBox(source.layout.targetBox(first), firstBox));
@@ -953,6 +1057,20 @@ UMBRIEL_TEST(aMasterAreaHidesItsBarOnRequest) {
   CHECK(fixture.layout.setTabBar(tab, false));
   fixture.layout.arrange(kUsable);
   CHECK_EQ(fixture.layout.targetBox(tab).height, 700);
+}
+
+UMBRIEL_TEST(aLastTabGroupKeepsItsBarInAnOverfullColumn) {
+  ScrollingFixture fixture;
+  fixture.stack(3);
+  CHECK(fixture.layout.setTabbed(stub(0), true));
+  CHECK(fixture.layout.moveViewVertical(stub(0), -1));
+  fixture.layout.setConstraints([](const View* view) {
+    return umbriel::LayoutConstraints{.minHeight = view == stub(0) ? 700 : 100};
+  });
+  fixture.layout.arrange(kUsable);
+
+  const wlr_box above = fixture.layout.targetBox(stub(0));
+  CHECK_EQ(fixture.layout.targetBox(stub(1)).y, above.y + above.height + fixture.config.totalGap + kReserve);
 }
 
 int main() { return RUN_TESTS(); }

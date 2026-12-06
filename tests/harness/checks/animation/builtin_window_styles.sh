@@ -111,8 +111,7 @@ wait_unmapped() {
 sample_rgb() {
   local x=$1 y=$2
   grim "$IMAGE"
-  magick "$IMAGE" -alpha off -crop "40x40+$x+$y" +repage \
-    -format '%[fx:round(255*mean.r)] %[fx:round(255*mean.b)]\n' info:
+  "$UMBRIEL_PIXEL_PROBE" "$IMAGE" mean "40x40+$x+$y" | awk '{ print $1, $3 }'
 }
 
 assert_group_fade() {
@@ -130,7 +129,7 @@ assert_group_fade() {
 sample_blue() {
   local x=$1 y=$2
   grim "$IMAGE"
-  magick "$IMAGE" -crop "40x40+$x+$y" -format '%[fx:round(255*mean.b)]\n' info:
+  "$UMBRIEL_PIXEL_PROBE" "$IMAGE" mean "40x40+$x+$y" | awk '{ print $3 }'
 }
 
 blue_bounds() {
@@ -223,9 +222,10 @@ assert_group_fade closing "$group_close_red" "$group_close_blue"
 
 "$UMBRIEL" clock-advance 5000
 
-spawn style-tab-red 0xFFFF0000
+# Tabs map at their tile's size, so the centre of the box the listing reports is drawn by the tab.
+RESIZE_FILL_COLOR=0xFFFF0000 spawn style-tab-red 0xFFFF0000
 "$UMBRIEL" clock-advance 5000
-spawn style-tab-blue
+RESIZE_FILL_COLOR=0xFF0000FF spawn style-tab-blue
 "$UMBRIEL" clock-advance 5000
 if ! "$UMBRIEL" windows --json | jq -e '
   any(.[]; .title == "style-tab-blue" and .tabbed and (.tab_hidden | not) and .active)
@@ -260,7 +260,7 @@ if ((red < 240 || green > 15 || blue > 15)); then
   exit 1
 fi
 
-spawn style-tab-hidden
+RESIZE_FILL_COLOR=0xFF0000FF spawn style-tab-hidden
 "$UMBRIEL" clock-advance 5000
 "$UMBRIEL" msg window-focus "$(window_id style-tab-red)" > /dev/null
 "$UMBRIEL" clock-advance 1

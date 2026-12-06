@@ -61,6 +61,10 @@ if ! jq -e '
   and .outputs[0].transfer_function == "none"
   and .outputs[0].primaries == "none"
   and .outputs[0].sdr_white == 203
+  and .outputs[0].color_profile == "none"
+  and .outputs[0].sdr_gamut == "native"
+  and .outputs[0].panel_primaries == null
+  and .outputs[0].panel_transfer == null
   and (.outputs[0].supported_transfer_functions | type) == "array"
   and (.outputs[0].supported_primaries | type) == "array"
   and (.surfaces | length) == 1
@@ -78,6 +82,8 @@ fi
 
 color_human=$("$UMBRIEL" color)
 if ! grep -F "fallback: display does not advertise PQ" <<< "$color_human" > /dev/null \
+    || ! grep -F "color profile: none (resolved none), SDR gamut: native, mapping staged: no" <<< "$color_human" > /dev/null \
+    || ! grep -F "panel primaries: none; panel transfer: none" <<< "$color_human" > /dev/null \
     || ! grep -F "surface " <<< "$color_human" > /dev/null \
     || ! grep -F "mastering luminance: unset; MaxCLL: 0; MaxFALL: 0" <<< "$color_human" > /dev/null; then
   echo "unexpected human-readable color diagnostics: $color_human"
@@ -109,7 +115,8 @@ wait "$CLIENT_PID" 2>/dev/null || true
 CLIENT_PID=
 
 CLIENT_LOG="$UMBRIEL_RUNTIME_DIR/wine-scrgb-client.log"
-env COLOR_WINDOWS_SCRGB=1 REDRAW_ON_CLOSE=once APP_ID=wine-scrgb \
+# The client draws its tile's size in its usual colour, so the centre of the listed box is its own pixels.
+env COLOR_WINDOWS_SCRGB=1 REDRAW_ON_CLOSE=once APP_ID=wine-scrgb RESIZE_FILL_COLOR=0xFF5577AA \
   bash -c 'exec -a wine "$@"' _ \
   "$UNMAP_CLIENT" wine-scrgb > "$CLIENT_LOG" 2>&1 &
 CLIENT_PID=$!
@@ -156,8 +163,7 @@ overview_x=$((320 + normal_x / 2))
 overview_y=$((180 + normal_y / 2))
 
 sample_rgb() {
-  magick "$1" -alpha off -crop "20x20+$(($2 - 10))+$(($3 - 10))" +repage \
-    -format '%[fx:round(255*mean.r)] %[fx:round(255*mean.g)] %[fx:round(255*mean.b)]\n' info:
+  "$UMBRIEL_PIXEL_PROBE" "$1" mean "20x20+$(($2 - 10))+$(($3 - 10))"
 }
 
 # Both samples must come from settled windows: let the opening animation finish first.

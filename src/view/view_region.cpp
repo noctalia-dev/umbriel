@@ -4,19 +4,11 @@
 #include "view/size_hints.h"
 #include "view/view.h"
 #include "view/view_internal.h"
-#include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
 
 namespace umbriel {
   bool View::canUseRegionGeometry() const {
-    const ScratchpadManager* scratchpad = m_server->scratchpadManager();
-    return m_mapped
-        && !m_tiled
-        && !attached()
-        && !m_pinned
-        && !scheduledFullscreen()
-        && !currentFullscreen()
-        && (scratchpad == nullptr || !scratchpad->contains(this));
+    return m_mapped && !m_tiled && !attached() && !m_pinned && !scheduledFullscreen() && !currentFullscreen();
   }
 
   bool View::canSetRegion(const Workspace* destination) const {
@@ -31,9 +23,8 @@ namespace umbriel {
                                             : resolveGlobalLayout(config());
     const wlr_box tile = windowRegionBox(floatingMarginArea(usable, &resolved), region, resolved.totalGap);
     // Region placement leaves maximize-to-edges, which makes the title bar visible again.
-    const int bar = wantsTitleBar(m_titleBarMode.value_or(config().appearance.titleBar.mode))
-        ? config().appearance.titleBar.height
-        : 0;
+    const int bar =
+        wantsTitleBar(m_titleBarMode.value_or(config().appearance.titleBar.mode)) ? m_titleBarStyle.height : 0;
     if (tile.width <= 0 || tile.height <= bar) {
       return std::nullopt;
     }

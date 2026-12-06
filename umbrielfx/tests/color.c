@@ -167,8 +167,8 @@ out:
 
 static size_t output_lut_count(struct fixture* fixture) {
   size_t count = 0;
-  struct fx_output_lut* lut;
-  wl_list_for_each(lut, &fx_get_renderer(fixture->renderer)->output_luts, link) { count++; }
+  struct fx_lut_texture* lut;
+  wl_list_for_each(lut, &fx_get_renderer(fixture->renderer)->lut_textures, link) { count++; }
   return count;
 }
 
@@ -330,6 +330,204 @@ static bool check_matrix_near(const float actual[static 9], const float expected
     }
   }
   return true;
+}
+
+// Reference sampling for the fold pins: apply both tables in series the way the
+// stages evaluate, computed independently of the fold implementation.
+static double lut_table_eval(const uint16_t* lut, size_t dim, double x) {
+  const double position = x * (double)(dim - 1);
+  const size_t lower = (size_t)position;
+  const size_t upper = lower + 1 < dim ? lower + 1 : dim - 1;
+  const double a = lut[lower] / 65535.0;
+  const double b = lut[upper] / 65535.0;
+  return a + (b - a) * (position - (double)lower);
+}
+
+static double curve_encode_22(double x) { return pow(x, 1.0 / 2.2); }
+
+static double curve_smoothstep(double x) { return x * x * (3.0 - 2.0 * x); }
+
+static double curve_decode_20(double x) { return x * x; }
+
+static double curve_decode_24(double x) { return pow(x, 2.4); }
+
+static double curve_decode_30(double x) { return x * x * x; }
+
+struct lut_fold_case {
+  const char* name;
+  size_t first_dim;
+  size_t second_dim;
+  double (*first_curve[3])(double);
+  double (*second_curve[3])(double);
+};
+
+static void bake_curve_row(uint16_t* out, size_t dim, double (*curve)(double)) {
+  for (size_t i = 0; i < dim; i++) {
+    out[i] = (uint16_t)lround(curve((double)i / (double)(dim - 1)) * 65535.0);
+  }
+}
+
+// The folded table must land on the finer grid and equal the composed stages at
+// every node of that grid. Between nodes the bound is single-table sampling
+// error, so a fold that samples the coarser table only at its own knots cannot
+// meet it.
+static bool run_lut_fold_case(const struct lut_fold_case* fold_case) {
+  enum { kMaxDim = 129 };
+  const size_t first_dim = fold_case->first_dim;
+  const size_t second_dim = fold_case->second_dim;
+  const size_t grid = first_dim > second_dim ? first_dim : second_dim;
+  uint16_t first_rows[3][kMaxDim];
+  uint16_t second_rows[3][kMaxDim];
+  for (size_t channel = 0; channel < 3; channel++) {
+    bake_curve_row(first_rows[channel], first_dim, fold_case->first_curve[channel]);
+    bake_curve_row(second_rows[channel], second_dim, fold_case->second_curve[channel]);
+  }
+
+  struct wlr_color_transform* first =
+      wlr_color_transform_init_lut_3x1d(first_dim, first_rows[0], first_rows[1], first_rows[2]);
+  struct wlr_color_transform* second =
+      wlr_color_transform_init_lut_3x1d(second_dim, second_rows[0], second_rows[1], second_rows[2]);
+  if (!check(first != NULL && second != NULL, "build LUT stages")) {
+    return false;
+  }
+  struct wlr_color_transform* stages[] = {first, second};
+  struct wlr_color_transform* folded = NULL;
+  bool ok = check(color_transform_compose(&folded, stages, 2), "compose LUT pair");
+  const bool single_lut = folded != NULL && folded->type == COLOR_TRANSFORM_LUT_3X1D;
+  ok = check(single_lut, "folded into a single LUT stage") && ok;
+  if (single_lut) {
+    struct wlr_color_transform_lut_3x1d* lut = color_transform_lut_3x1d_from_base(folded);
+    ok = check(lut->dim == grid, "fold table keeps the finer dimension") && ok;
+    double node_max = 0.0;
+    double domain_max = 0.0;
+    for (size_t channel = 0; channel < 3; channel++) {
+      // Even samples are grid nodes, odd samples sit between them.
+      for (size_t sample = 0; sample <= 2 * (grid - 1); sample++) {
+        const double x = (double)sample / (double)(2 * (grid - 1));
+        const double reference =
+            lut_table_eval(second_rows[channel], second_dim, lut_table_eval(first_rows[channel], first_dim, x));
+        const float in[3] = {(float)x, (float)x, (float)x};
+        float out[3] = {0.0f, 0.0f, 0.0f};
+        wlr_color_transform_eval(folded, out, in);
+        const double error = fabs((double)out[channel] - reference);
+        if (sample % 2 == 0 && error > node_max) {
+          node_max = error;
+        }
+        if (error > domain_max) {
+          domain_max = error;
+        }
+      }
+    }
+    printf("fold %s: node max %.6f, domain max %.6f\n", fold_case->name, node_max, domain_max);
+    ok = check(node_max < 2e-4, "folded table matches the composed stages at every finer-grid node") && ok;
+    ok = check(domain_max < 5e-3, "folded table tracks the composed stages between nodes") && ok;
+  }
+  wlr_color_transform_unref(first);
+  wlr_color_transform_unref(second);
+  wlr_color_transform_unref(folded);
+  return ok;
+}
+
+// Two 3x1D LUTs in series fold into one stage in the composed transform: a
+// baked panel-TRC curve followed by a gamma-control ramp must stay a shape
+// consumers accept instead of arriving as two LUT stages. No renderer needed.
+static bool test_compose_lut_fold(void) {
+  enum { kDim = 5 };
+  uint16_t halve[kDim];
+  uint16_t invert[kDim];
+  for (size_t i = 0; i < kDim; i++) {
+    const uint16_t v = (uint16_t)(i * 65535 / (kDim - 1));
+    halve[i] = (uint16_t)(v / 2);
+    invert[i] = (uint16_t)(65535 - v);
+  }
+  struct wlr_color_transform* first = wlr_color_transform_init_lut_3x1d(kDim, halve, halve, halve);
+  struct wlr_color_transform* second = wlr_color_transform_init_lut_3x1d(kDim, invert, invert, invert);
+  bool ok = check(first != NULL && second != NULL, "build LUT stages");
+  struct wlr_color_transform* stages[] = {first, second};
+  struct wlr_color_transform* folded = NULL;
+  ok = check(color_transform_compose(&folded, stages, 2), "compose LUT pair") && ok;
+  ok = check(folded != NULL && folded->type == COLOR_TRANSFORM_LUT_3X1D, "folded into a single LUT stage") && ok;
+  if (folded != NULL && folded->type == COLOR_TRANSFORM_LUT_3X1D) {
+    for (int step = 0; step <= 4; step++) {
+      const float x = (float)step / 4.0f;
+      float in[3] = {x, x, x};
+      float out[3] = {0.0f, 0.0f, 0.0f};
+      wlr_color_transform_eval(folded, out, in);
+      ok = check(fabsf(out[0] - (1.0f - x / 2.0f)) < 0.01f, "folded samples match applying both LUTs in series") && ok;
+    }
+  }
+  wlr_color_transform_unref(first);
+  wlr_color_transform_unref(second);
+  wlr_color_transform_unref(folded);
+
+  const struct lut_fold_case cases[] = {
+      {
+          .name = "coarse panel TRC then fine gamma ramp",
+          .first_dim = 5,
+          .second_dim = 129,
+          .first_curve = {curve_encode_22, curve_smoothstep, curve_decode_30},
+          .second_curve = {curve_decode_20, curve_smoothstep, curve_decode_24},
+      },
+      {
+          .name = "fine panel TRC then coarse gamma ramp",
+          .first_dim = 129,
+          .second_dim = 5,
+          .first_curve = {curve_encode_22, curve_smoothstep, curve_decode_30},
+          .second_curve = {curve_decode_20, curve_smoothstep, curve_decode_24},
+      },
+      {
+          .name = "equal fine dims, nonlinear",
+          .first_dim = 129,
+          .second_dim = 129,
+          .first_curve = {curve_encode_22, curve_smoothstep, curve_decode_30},
+          .second_curve = {curve_decode_20, curve_smoothstep, curve_decode_24},
+      },
+  };
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    ok = run_lut_fold_case(&cases[i]) && ok;
+  }
+  return ok;
+}
+
+void color_transform_fail_lut_fold_alloc_for_test(bool fail);
+
+// A failed fold allocation must release every stage exactly once. A held ref
+// keeps each stage alive through cleanup, so a double release surfaces as a
+// wrong ref_count instead of a use-after-free.
+static bool test_compose_lut_fold_alloc_failure(void) {
+  enum { kDim = 5 };
+  uint16_t table[kDim];
+  for (size_t i = 0; i < kDim; i++) {
+    table[i] = (uint16_t)(i * 65535 / (kDim - 1));
+  }
+  struct wlr_color_transform* first = wlr_color_transform_init_lut_3x1d(kDim, table, table, table);
+  struct wlr_color_transform* second = wlr_color_transform_init_lut_3x1d(kDim, table, table, table);
+  if (!check(first != NULL && second != NULL, "build LUT stages for the failure path")) {
+    return false;
+  }
+  struct wlr_color_transform* held = wlr_color_transform_ref(first);
+  const int first_refs = first->ref_count;
+  const int second_refs = second->ref_count;
+  struct wlr_color_transform* stages[] = {first, second};
+  struct wlr_color_transform* folded = NULL;
+  color_transform_fail_lut_fold_alloc_for_test(true);
+  const bool composed = color_transform_compose(&folded, stages, 2);
+  color_transform_fail_lut_fold_alloc_for_test(false);
+
+  bool ok = check(!composed, "compose reports the fold allocation failure");
+  const bool refs_held = first->ref_count == first_refs && second->ref_count == second_refs;
+  ok = check(refs_held, "fold failure releases each stage exactly once") && ok;
+  if (!refs_held) {
+    fprintf(
+        stderr, "FAIL: stage ref_count after fold failure: first %d (expected %d), second %d (expected %d)\n",
+        first->ref_count, first_refs, second->ref_count, second_refs
+    );
+    return false;
+  }
+  wlr_color_transform_unref(held);
+  wlr_color_transform_unref(first);
+  wlr_color_transform_unref(second);
+  return ok;
 }
 
 // These calculations need no renderer. In particular, a uniform dimming ramp
@@ -810,9 +1008,11 @@ static bool render_sdr_on(
   return wlr_render_pass_submit(pass) && saved;
 }
 
-// Untagged SDR and compositor colors use the output's gamma 2.2 policy on PQ
-// and gamma 2.2 outputs. Explicit SDR metadata keeps its own decoding curve.
-// Both SDR capture paths encode the resulting linear values with gamma 2.2.
+// Untagged SDR and compositor colors decode as sRGB on an SDR output; on a PQ
+// output the sdr_transfer policy selects their decode curve. Explicit SDR
+// metadata keeps its own decoding curve. Both SDR capture paths encode the
+// resulting linear values with the curve the SDR content was decoded with:
+// the sdr_transfer policy on PQ, sRGB on an SDR output.
 static bool test_sdr_curve_consistency(struct fixture* fixture) {
   bool ok = true;
   const uint8_t level = 16;
@@ -831,7 +1031,7 @@ static bool test_sdr_curve_consistency(struct fixture* fixture) {
   const int pq_piecewise = to_u8(linear_to_pq(srgb_linear * 203.0f / 10000.0f));
   const int srgb_captured = to_u8(powf(srgb_linear, 1.0f / 2.2f));
   ok = check(pq_piecewise - pq_shown >= 3, "test level separates gamma 2.2 from piecewise sRGB on PQ") && ok;
-  ok = check(srgb_captured - level >= 3, "capture separates explicit sRGB from inherited gamma 2.2") && ok;
+  ok = check(srgb_captured - level >= 3, "the test level separates sRGB from gamma 2.2 capture encoding") && ok;
   const enum wlr_color_transfer_function pq = WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ;
   const enum wlr_color_transfer_function gamma22 = WLR_COLOR_TRANSFER_FUNCTION_GAMMA22;
   const struct {
@@ -888,9 +1088,15 @@ static bool test_sdr_curve_consistency(struct fixture* fixture) {
         ok = false;
         continue;
       }
-      const bool explicit_srgb = side == 0 && cases[i].texture_tf == WLR_COLOR_TRANSFER_FUNCTION_SRGB;
-      const int expected_capture = explicit_srgb ? srgb_captured : level;
-      const int expected = cases[i].output_tf == pq ? (explicit_srgb ? pq_piecewise : pq_shown) : expected_capture;
+      const bool tagged = side == 0 && cases[i].texture_tf != 0;
+      const bool pq_out = cases[i].output_tf == pq;
+      // An explicit description decodes with its own curve. Untagged content
+      // and compositor colors decode with the sdr_transfer policy on PQ and
+      // with sRGB everywhere else.
+      const bool gamma22_content = tagged ? cases[i].texture_tf == WLR_COLOR_TRANSFER_FUNCTION_GAMMA22 : pq_out;
+      const float linear = gamma22_content ? gamma_linear : srgb_linear;
+      const int expected = pq_out ? to_u8(linear_to_pq(linear * 203.0f / 10000.0f)) : to_u8(powf(linear, 1.0f / 2.2f));
+      const int expected_capture = pq_out ? to_u8(powf(linear, 1.0f / 2.2f)) : to_u8(linear_to_srgb(linear));
       if (abs((int)shown[2] - expected) > 1) {
         fprintf(stderr, "%s for %s: shows %u, expected %d\n", sides[side], cases[i].name, shown[2], expected);
         ok = false;
@@ -1664,6 +1870,82 @@ static bool test_fp16_save_restore(struct fixture* fixture) {
   return check(abs(actual - expected) <= 2, "FP16 save/restore round trip preserves luminance");
 }
 
+// The blur-artifact compensation restores only the padding region, so the
+// scratch buffer holds nothing outside it. The copy is a 1:1 texture draw: with
+// bilinear filtering the region's outermost column picks up a fraction of the
+// empty neighbour at large coordinates. On 8-bit targets that rounds away; in
+// the FP16 two-pass (HDR) path it survives and compounds with every frame's
+// save/restore into a visible stripe along the region's edge.
+static bool test_save_restore_region_edge(struct fixture* fixture) {
+  enum { width = 5120, height = 4, edge = 4482, copies = 64 };
+  uint32_t format = select_10bit_format(fixture);
+  if (!check(format != DRM_FORMAT_INVALID, "find 10-bit output format")) {
+    return false;
+  }
+  struct wlr_buffer* target = create_output_buffer(fixture, format, width, height);
+  if (!check(target != NULL, "allocate wide 10-bit target")) {
+    return false;
+  }
+  struct wlr_color_transform* transform =
+      create_output_transform(WLR_COLOR_NAMED_PRIMARIES_SRGB, WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ, 203.0f / 10000.0f);
+  uint32_t* pixels = calloc((size_t)width * height, sizeof(uint32_t));
+  bool ok = check(transform != NULL, "create PQ output transform") && check(pixels != NULL, "allocate readback");
+  struct wlr_render_pass* pass = NULL;
+  if (ok) {
+    pass = wlr_renderer_begin_buffer_pass(
+        fixture->renderer, target, &(struct wlr_buffer_pass_options){.color_transform = transform}
+    );
+    ok = check(pass != NULL, "begin two-pass save/restore pass");
+  }
+  if (ok) {
+    struct fx_gles_render_pass* fx_pass = fx_get_render_pass(pass);
+    ok = check(fx_pass->has_color_transform, "pass renders in two-pass mode");
+    wlr_render_pass_add_rect(
+        pass,
+        &(struct wlr_render_rect_options){
+            .box = {.width = width, .height = height},
+            .color = {.r = 0.4f, .g = 0.25f, .b = 0.5f, .a = 1.0f},
+            .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
+        }
+    );
+    struct fx_framebuffer* saved = NULL;
+    ok = ok && check(fx_render_pass_init_offscreen_buffers(pass, fixture->output), "initialize save/restore buffers");
+    if (ok) {
+      saved = fx_render_pass_blur_saved_pixels_buffer(fx_pass);
+      ok = check(saved != NULL, "allocate save/restore buffer");
+    }
+    pixman_region32_t padding;
+    pixman_region32_init_rect(&padding, edge, 0, width - edge, height);
+    // One save/restore per composited frame; the scene repeats it for as long
+    // as a damaged blur node keeps the same padding region.
+    for (int copy = 0; ok && copy < copies; copy++) {
+      ok = check(fx_render_pass_read_to_buffer(fx_pass, &padding, saved, fx_pass->buffer), "save padding")
+          && check(fx_render_pass_read_to_buffer(fx_pass, &padding, fx_pass->buffer, saved), "restore padding");
+    }
+    pixman_region32_fini(&padding);
+    ok = check(wlr_render_pass_submit(pass), "submit two-pass save/restore pass") && ok;
+  }
+  wlr_color_transform_unref(transform);
+  if (ok) {
+    ok = check(read_buffer(fixture, target, format, width * sizeof(uint32_t), pixels), "read wide 10-bit target");
+  }
+  for (int y = 0; ok && y < height; y++) {
+    const uint32_t outside = pixels[y * width + edge - 1];
+    const uint32_t border = pixels[y * width + edge];
+    const uint32_t inside = pixels[y * width + edge + 1];
+    if (border != outside || inside != outside) {
+      fprintf(
+          stderr, "FAIL: row %d: columns %d/%d/%d are %08x/%08x/%08x after %d save/restore copies\n", y, edge - 1, edge,
+          edge + 1, outside, border, inside, copies
+      );
+      ok = false;
+    }
+  }
+  free(pixels);
+  wlr_buffer_drop(target);
+  return ok;
+}
+
 // An untransformed 10-bit pass must still use FP16 effect buffers for blur when
 // half-float textures can be linearly filtered. Pixel averages alone cannot
 // distinguish an 8-bit intermediate from the intended FP16 intermediate.
@@ -1729,18 +2011,15 @@ static bool test_sdr10_blur_buffer_format(struct fixture* fixture) {
     struct fx_offscreen_buffers* fbos = fx_pass->fx_offscreen_buffers;
     uint32_t expected =
         fx_get_renderer(fixture->renderer)->exts.half_float_linear ? DRM_FORMAT_ABGR16161616F : DRM_FORMAT_ABGR8888;
-    ok = check(
-             fbos != NULL && fbos->output.effects_buffer != NULL && fbos->output.effects_buffer_swapped != NULL,
-             "10-bit blur allocates both effect buffers"
-         )
-        && ok;
-    if (fbos != NULL && fbos->output.effects_buffer != NULL && fbos->output.effects_buffer_swapped != NULL) {
-      ok = check(
-               fbos->output.effects_buffer->drm_format == expected
-                   && fbos->output.effects_buffer_swapped->drm_format == expected,
-               "untransformed 10-bit blur uses the expected effect format"
-           )
-          && ok;
+    ok = check(fbos != NULL && fbos->scratch.count >= 1, "10-bit blur allocates scratch effect buffers") && ok;
+    if (fbos != NULL && fbos->scratch.count >= 1) {
+      bool all_expected = true;
+      for (size_t i = 0; i < fbos->scratch.count; i++) {
+        if (fbos->scratch.entries[i].drm_format != expected) {
+          all_expected = false;
+        }
+      }
+      ok = check(all_expected, "untransformed 10-bit blur uses the expected effect format") && ok;
     }
   }
   pixman_region32_fini(&region);
@@ -2444,7 +2723,10 @@ static bool render_cached_blur_frame(
       }
   );
   bool ok = fx_render_pass_init_offscreen_buffers(pass, fixture->output);
-  *stale = ok && fx_render_pass_optimized_blur_stale(fx_pass);
+  *stale = ok
+      && fx_pass->fx_offscreen_buffers != NULL
+      && fx_pass->fx_offscreen_buffers->optimized_blur_buffer != NULL
+      && !fx_render_pass_has_usable_optimized_blur(fx_pass, fx_pass->fx_offscreen_buffers);
   struct blur_data blur_data = {
       .num_passes = 1,
       .radius = 1.0f,
@@ -2488,7 +2770,11 @@ static bool check_sdr_transfer_pixels(
     enum wlr_color_transfer_function source_tf, enum wlr_color_transfer_function output_tf, const char* label
 ) {
   const float encoded = 16.0f / 255.0f;
-  const float inherited = policy == WLR_COLOR_TRANSFER_FUNCTION_SRGB ? srgb_to_linear(encoded) : powf(encoded, 2.2f);
+  const bool pq_out = output_tf == WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ;
+  // sdr_tf: the output's sdr_transfer policy applies only on a PQ output; an
+  // SDR output keeps the sRGB decode and sRGB SDR-capture encoding.
+  const enum wlr_color_transfer_function sdr_tf = pq_out ? policy : WLR_COLOR_TRANSFER_FUNCTION_SRGB;
+  const float inherited = sdr_tf == WLR_COLOR_TRANSFER_FUNCTION_SRGB ? srgb_to_linear(encoded) : powf(encoded, 2.2f);
   const float source = source_tf == WLR_COLOR_TRANSFER_FUNCTION_SRGB ? srgb_to_linear(encoded)
       : source_tf == WLR_COLOR_TRANSFER_FUNCTION_GAMMA22             ? powf(encoded, 2.2f)
                                                                      : inherited;
@@ -2497,12 +2783,11 @@ static bool check_sdr_transfer_pixels(
   for (size_t side = 0; side < 2; side++) {
     const int x = side == 0 ? TEST_WIDTH / 4 : TEST_WIDTH * 3 / 4, y = TEST_HEIGHT / 2;
     const float linear = side == 0 ? source : inherited;
-    const int display_expected = output_tf == WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ
-        ? to_u8(linear_to_pq(linear * 203.0f / 10000.0f))
+    const int display_expected = pq_out                 ? to_u8(linear_to_pq(linear * 203.0f / 10000.0f))
         : output_tf == WLR_COLOR_TRANSFER_FUNCTION_SRGB ? to_u8(linear_to_srgb(linear))
                                                         : to_u8(powf(linear, 1.0f / 2.2f));
     const int capture_expected =
-        policy == WLR_COLOR_TRANSFER_FUNCTION_SRGB ? to_u8(linear_to_srgb(linear)) : to_u8(powf(linear, 1.0f / 2.2f));
+        sdr_tf == WLR_COLOR_TRANSFER_FUNCTION_SRGB ? to_u8(linear_to_srgb(linear)) : to_u8(powf(linear, 1.0f / 2.2f));
     uint8_t shown[4] = {0};
     ok = fixture_read_display_pixel(fixture, target, x, y, shown) && ok;
     const uint8_t capture_value = captured[(y * TEST_WIDTH + x) * 4];
@@ -3131,6 +3416,250 @@ static bool check_framebuffer_texture_attachment(struct fx_framebuffer* buffer) 
       && check(complete, "texture-backed framebuffer is complete");
 }
 
+// SDR scenes compose into the shared texture-backed target only when blur
+// samples the current composition. A clean optimized-blur cache renders
+// directly, as the swapchain copy would otherwise cost every update.
+static bool test_sdr_composition_selection(struct fixture* fixture) {
+  if (!enable_color_scene_output(fixture)) {
+    return false;
+  }
+  struct wlr_swapchain* swapchain = NULL;
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* output = scene != NULL ? wlr_scene_output_create(scene, fixture->output) : NULL;
+  const float white[4] = {1, 1, 1, 1};
+  struct wlr_scene_rect* background =
+      scene != NULL ? wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, white) : NULL;
+  struct wlr_scene_optimized_blur* optimized =
+      scene != NULL ? wlr_scene_optimized_blur_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT) : NULL;
+  struct wlr_scene_blur* blur = scene != NULL ? wlr_scene_blur_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT) : NULL;
+  bool ok = check(output != NULL && background != NULL && optimized != NULL && blur != NULL, "create selection scene");
+  if (!ok) {
+    goto out;
+  }
+  wlr_scene_output_set_direct_scanout_enabled(output, false);
+  // Darken the white backdrop so a skipped blur fails the pixel check.
+  wlr_scene_set_blur_data(scene, 1, 1, 0, 0.5f, 1, 1);
+  wlr_scene_blur_set_should_only_blur_bottom_layer(blur, true);
+
+  uint8_t pixels[2][4] = {0};
+  const uint8_t blurred[4] = {to_u8(0.5f), to_u8(0.5f), to_u8(0.5f), 255};
+  ok = render_metadata_scene(fixture, output, false, pixels) && ok;
+  struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_try_get(fixture->output);
+  if (!check(fbos != NULL, "create output effect buffers")) {
+    ok = false;
+    goto out;
+  }
+  ok = check(fbos->sdr_composition_valid && !optimized->dirty, "cache rebuild composes offscreen") && ok;
+
+  ok = render_metadata_scene(fixture, output, false, pixels) && ok;
+  ok = check(!fbos->sdr_composition_valid, "clean cache renders directly") && ok;
+  ok = check(codes_close(pixels[0], blurred, 1), "direct frame draws the cached blur") && ok;
+
+  // render_metadata_scene() damages the whole output on every frame. Build
+  // these frames directly so only the overlay's half is damaged. At reduced
+  // strength, blur that reads the cache must not expand that damage for
+  // padding it would never need to restore.
+  wlr_scene_blur_set_strength(blur, 0.5f);
+  ok = render_metadata_scene(fixture, output, false, pixels) && ok;
+  ok = check(
+           fbos->optimized_no_blur_buffer != NULL && !optimized->dirty,
+           "first reduced-strength frame rebuilds the no-blur cache"
+       )
+      && ok;
+  ok = render_metadata_scene(fixture, output, false, pixels) && ok;
+  ok = check(!fbos->sdr_composition_valid && !optimized->dirty, "reduced-strength clean cache renders directly") && ok;
+  const struct wlr_drm_format* format = get_render_format(fixture, fixture->output->render_format);
+  swapchain = format != NULL ? wlr_swapchain_create(fixture->allocator, TEST_WIDTH, TEST_HEIGHT, format) : NULL;
+  const float red[4] = {0.25f, 0, 0, 0.25f}, blue[4] = {0, 0, 0.25f, 0.25f};
+  struct wlr_scene_rect* overlay = wlr_scene_rect_create(&scene->tree, TEST_WIDTH / 2, TEST_HEIGHT, red);
+  if (!check(swapchain != NULL && overlay != NULL, "create partial-damage scene")) {
+    ok = false;
+    goto out;
+  }
+  struct wlr_buffer* warmed = NULL;
+  for (size_t frame = 0; frame < 2; frame++) {
+    if (frame == 1) {
+      wlr_scene_rect_set_color(overlay, blue);
+    }
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    const struct wlr_scene_output_state_options options = {.swapchain = swapchain};
+    bool built = wlr_scene_output_build_state(output, &state, &options) && state.buffer != NULL;
+    ok = check(built, "build partial-damage frame") && ok;
+    ok = check(!fbos->sdr_composition_valid && !optimized->dirty, "partial-damage cached blur renders directly") && ok;
+    if (built) {
+      if (frame == 0) {
+        warmed = state.buffer;
+      } else {
+        const pixman_box32_t* damage = pixman_region32_extents(&state.damage);
+        ok = check(
+                 damage->x1 == 0 && damage->y1 == 0 && damage->x2 == TEST_WIDTH / 2 && damage->y2 == TEST_HEIGHT,
+                 "cached blur does not expand damage for padding"
+             )
+            && ok;
+        ok = check(state.buffer == warmed, "partial frame reuses the warmed swapchain buffer") && ok;
+      }
+      // Bytes are B, G, R, A. The overlay tints a quarter of the half-strength backdrop.
+      const float backdrop = 0.75f, tinted = 0.75f * backdrop;
+      for (size_t half = 0; half < 2; half++) {
+        const float base = half == 0 ? tinted : backdrop;
+        const uint8_t expected[4] = {
+            to_u8(base + (half == 0 && frame == 1 ? 0.25f : 0.0f)),
+            to_u8(base),
+            to_u8(base + (half == 0 && frame == 0 ? 0.25f : 0.0f)),
+            255,
+        };
+        ok = fixture_read_display_pixel(
+                 fixture, state.buffer, TEST_WIDTH * (1 + 2 * half) / 4, TEST_HEIGHT / 2, pixels[half]
+             )
+            && ok;
+        ok = check(codes_close(pixels[half], expected, 1), "partial frame draws the cache and preserves its neighbor")
+            && ok;
+      }
+      wlr_scene_output_acknowledge_damage_for_test(output, &state);
+    }
+    wlr_output_state_finish(&state);
+  }
+  wlr_scene_node_destroy(&overlay->node);
+  wlr_scene_blur_set_strength(blur, 1.0f);
+
+  // Live blur samples the composition even when the cache is clean.
+  wlr_scene_blur_set_should_only_blur_bottom_layer(blur, false);
+  ok = render_metadata_scene(fixture, output, false, pixels) && ok;
+  ok = check(fbos->optimized_blur_valid && fbos->sdr_composition_valid, "live blur composes offscreen") && ok;
+  ok = check(codes_close(pixels[0], blurred, 1), "offscreen frame draws live blur") && ok;
+
+  wlr_scene_blur_set_should_only_blur_bottom_layer(blur, true);
+  ok = render_metadata_scene(fixture, output, false, pixels) && ok;
+  ok = check(!fbos->sdr_composition_valid, "cache-only blur resumes direct rendering") && ok;
+
+  // Without a usable cache, blur falls back to live pixels.
+  fbos->optimized_blur_valid = false;
+  ok = render_metadata_scene(fixture, output, false, pixels) && ok;
+  ok = check(fbos->sdr_composition_valid, "invalid cache composes offscreen") && ok;
+  ok = check(codes_close(pixels[0], blurred, 1), "fallback frame draws live blur") && ok;
+out:
+  wlr_swapchain_destroy(swapchain);
+  if (scene != NULL) {
+    wlr_scene_node_destroy(&scene->tree.node);
+  }
+  return ok;
+}
+
+// An opaque 10-bit output must not switch to direct rendering once the cache is
+// clean, even after the last visible blur is hidden and only its marker remains.
+// The shared target is FP16 or 8-bit depending on renderer support, and neither
+// matches a direct 10-bit frame's precision and clamping.
+static bool test_sdr_composition_10bit_selection(struct fixture* fixture) {
+  const struct wlr_drm_format* format = get_render_format(fixture, DRM_FORMAT_XBGR2101010);
+  if (format == NULL) {
+    format = get_render_format(fixture, DRM_FORMAT_XRGB2101010);
+  }
+  if (format == NULL) {
+    fprintf(stderr, "SKIP: no opaque 10-bit render format\n");
+    return true;
+  }
+  if (!enable_color_scene_output(fixture)) {
+    return false;
+  }
+  struct wlr_swapchain* swapchain = wlr_swapchain_create(fixture->allocator, TEST_WIDTH, TEST_HEIGHT, format);
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* output = scene != NULL ? wlr_scene_output_create(scene, fixture->output) : NULL;
+  const float white[4] = {1, 1, 1, 1}, tint[4] = {0, 0, 0, 0.25f};
+  struct wlr_scene_rect* background =
+      scene != NULL ? wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, white) : NULL;
+  struct wlr_scene_optimized_blur* optimized =
+      scene != NULL ? wlr_scene_optimized_blur_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT) : NULL;
+  struct wlr_scene_blur* blur = scene != NULL ? wlr_scene_blur_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT) : NULL;
+  struct wlr_scene_rect* overlay =
+      scene != NULL ? wlr_scene_rect_create(&scene->tree, TEST_WIDTH / 2, TEST_HEIGHT, tint) : NULL;
+  bool ok = check(
+      swapchain != NULL && output != NULL && background != NULL && optimized != NULL && blur != NULL && overlay != NULL,
+      "create 10-bit selection scene"
+  );
+  if (!ok) {
+    goto out;
+  }
+  wlr_scene_output_set_direct_scanout_enabled(output, false);
+  wlr_scene_set_blur_data(scene, 1, 1, 0, 1.5f, 1, 1);
+  wlr_scene_blur_set_should_only_blur_bottom_layer(blur, true);
+
+  const char* frames[] = {
+      "cache rebuild composes offscreen",
+      "clean cache keeps offscreen composition",
+      "marker-only frame keeps offscreen composition",
+  };
+  struct fx_offscreen_buffers* fbos = NULL;
+  for (size_t frame = 0; frame < 3; frame++) {
+    if (frame == 1) {
+      wlr_scene_rect_set_color(overlay, (float[4]){0, 0, 0, 0.5f});
+    } else if (frame == 2) {
+      wlr_scene_node_set_enabled(&blur->node, false);
+    }
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    const struct wlr_scene_output_state_options options = {.swapchain = swapchain};
+    bool built = wlr_scene_output_build_state(output, &state, &options) && state.buffer != NULL;
+    ok = check(built, "build 10-bit selection frame") && ok;
+    fbos = fx_offscreen_buffers_try_get(fixture->output);
+    ok = check(fbos != NULL && fbos->sdr_composition_valid && !optimized->dirty, frames[frame]) && ok;
+    if (built) {
+      wlr_scene_output_acknowledge_damage_for_test(output, &state);
+    }
+    wlr_output_state_finish(&state);
+  }
+out:
+  wlr_swapchain_destroy(swapchain);
+  if (scene != NULL) {
+    wlr_scene_node_destroy(&scene->tree.node);
+  }
+  return ok;
+}
+
+// The encoded SDR copy must preserve stored channels without unpremultiplying.
+static bool test_sdr_composition_alpha_copy(struct fixture* fixture) {
+  struct wlr_buffer* target = create_output_buffer(fixture, DRM_FORMAT_ABGR8888, TEST_WIDTH, TEST_HEIGHT);
+  if (!check(target != NULL, "allocate SDR copy target")) {
+    return false;
+  }
+
+  // Initialize the destination to a different color so a skipped copy fails too.
+  struct wlr_render_pass* pass = fx_renderer_begin_output_buffer_pass(fixture->output, target, NULL);
+  bool ok = check(pass != NULL, "begin direct SDR pass")
+      && check(submit_solid_frame(pass, TEST_WIDTH, TEST_HEIGHT, 0.0f), "initialize SDR copy destination");
+  if (!ok) {
+    goto out;
+  }
+
+  pass = fx_renderer_begin_offscreen_output_buffer_pass(fixture->output, target, NULL);
+  ok = check(pass != NULL, "begin offscreen SDR pass");
+  if (!ok) {
+    goto out;
+  }
+  struct fx_gles_render_pass* fx_pass = fx_get_render_pass(pass);
+  struct wlr_buffer* source = fx_pass->buffer->buffer;
+  ok = check(source != target && fx_pass->offscreen_composition, "copy uses a separate SDR composition buffer");
+
+  // Seed the attachment directly rather than passing non-premultiplied color
+  // to the scene API. Track the damage the clear would otherwise bypass.
+  glClearColor(1, 0, 1, 0);
+  glClear(GL_COLOR_BUFFER_BIT);
+  ok = check(glGetError() == GL_NO_ERROR, "seed zero-alpha RGB in the composition buffer") && ok;
+  pixman_region32_union_rect(&fx_pass->updated_region, &fx_pass->updated_region, 0, 0, TEST_WIDTH, TEST_HEIGHT);
+  ok = check(wlr_render_pass_submit(pass), "submit SDR composition copy") && ok;
+
+  const uint8_t expected[4] = {255, 0, 255, 0}; // B, G, R, A
+  uint8_t pixel[4];
+  ok = ok
+      && fixture_read_display_pixel(fixture, source, TEST_WIDTH / 2, TEST_HEIGHT / 2, pixel)
+      && check(codes_close(pixel, expected, 0), "composition source contains RGB with zero alpha")
+      && fixture_read_display_pixel(fixture, target, TEST_WIDTH / 2, TEST_HEIGHT / 2, pixel)
+      && check(codes_close(pixel, expected, 0), "SDR copy preserves RGB and zero alpha");
+out:
+  wlr_buffer_drop(target);
+  return ok;
+}
+
 // Check the render-to-sample attachment and partial updates without repeated
 // EGLImage imports. Client buffers retain their separate refresh behavior.
 static bool test_framebuffer_texture_binding(struct fixture* fixture) {
@@ -3227,6 +3756,11 @@ int main(int argc, char* argv[]) {
   if (strcmp(argv[1], "hdr-white-point-math") == 0) {
     return test_hdr_white_point_math() ? EXIT_SUCCESS : EXIT_FAILURE;
   }
+  if (strcmp(argv[1], "compose-lut-fold") == 0) {
+    bool folded_ok = test_compose_lut_fold();
+    folded_ok = test_compose_lut_fold_alloc_failure() && folded_ok;
+    return folded_ok ? EXIT_SUCCESS : EXIT_FAILURE;
+  }
 
   struct fixture fixture;
   if (!fixture_init(&fixture)) {
@@ -3282,6 +3816,8 @@ int main(int argc, char* argv[]) {
     ok = test_fp16_blur_effects(&fixture);
   } else if (strcmp(argv[1], "fp16-save-restore") == 0) {
     ok = test_fp16_save_restore(&fixture);
+  } else if (strcmp(argv[1], "save-restore-region-edge") == 0) {
+    ok = test_save_restore_region_edge(&fixture);
   } else if (strcmp(argv[1], "sdr10-blur-buffer-format") == 0) {
     ok = test_sdr10_blur_buffer_format(&fixture);
   } else if (strcmp(argv[1], "optimized-blur-format-cache") == 0) {
@@ -3302,6 +3838,12 @@ int main(int argc, char* argv[]) {
     ok = test_capture_read_format(&fixture);
   } else if (strcmp(argv[1], "framebuffer-texture-binding") == 0) {
     ok = test_framebuffer_texture_binding(&fixture);
+  } else if (strcmp(argv[1], "sdr-composition-selection") == 0) {
+    ok = test_sdr_composition_selection(&fixture);
+  } else if (strcmp(argv[1], "sdr-composition-alpha-copy") == 0) {
+    ok = test_sdr_composition_alpha_copy(&fixture);
+  } else if (strcmp(argv[1], "sdr-composition-10bit-selection") == 0) {
+    ok = test_sdr_composition_10bit_selection(&fixture);
   } else {
     fprintf(stderr, "unknown case: %s\n", argv[1]);
     ok = false;

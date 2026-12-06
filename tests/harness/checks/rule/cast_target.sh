@@ -8,6 +8,8 @@ source "$UMBRIEL_HARNESS_LIB"
 
 readonly SCREENSHOT="$UMBRIEL_RUNTIME_DIR/rule-cast-target.png"
 readonly CAPTURE_LOG="$UMBRIEL_RUNTIME_DIR/rule-cast-target-capture.log"
+readonly SECOND_CAPTURE_LOG="$UMBRIEL_RUNTIME_DIR/rule-cast-target-second-capture.log"
+readonly SCALED_CAPTURE_LOG="$UMBRIEL_RUNTIME_DIR/rule-cast-target-scaled-capture.log"
 readonly CLOSE_CAPTURE_LOG="$UMBRIEL_RUNTIME_DIR/rule-cast-target-close-capture.log"
 
 cat >> "$UMBRIEL_CONFIG" <<'EOF'
@@ -63,7 +65,7 @@ wait_mapped() {
 }
 
 start_client() {
-  foot --config=/dev/null --app-id="$1" --override=colors.background=000000 sh -c 'sleep 120' \
+  foot --config=/dev/null --app-id="$1" --override=colors-dark.background=000000 sh -c 'sleep 120' \
     > /dev/null 2>&1 &
   client_pid=$!
   wait_mapped "$1"
@@ -75,8 +77,7 @@ frame_of() {
   window=$(window_of "$1")
   x=$(($(jq -r '.x' <<< "$window") - 2))
   y=$(($(jq -r '.y' <<< "$window") + 150))
-  magick "$SCREENSHOT" -alpha off -crop "1x1+$x+$y" +repage -depth 8 txt:- |
-    sed -n 's/.*#\([0-9A-F]\{6\}\).*/\1/p' | head -1
+  printf '%02X%02X%02X\n' $("$UMBRIEL_PIXEL_PROBE" "$SCREENSHOT" pixel "$x" "$y")
 }
 
 expect_frames() {
@@ -100,8 +101,20 @@ capture_pid=$!
 await_lines "$CAPTURE_LOG" 'frame window:' 1
 expect_frames "during the cast" 00FF00 FF0000
 
+"$UMBRIEL_CAPTURE_CLIENT" --window "$(window_of cast-a | jq -r '.id')" > "$SECOND_CAPTURE_LOG" 2>&1 &
+second_capture_pid=$!
+await_lines "$SECOND_CAPTURE_LOG" 'frame window:' 1
+"$UMBRIEL_CAPTURE_CLIENT" --window "$(window_of cast-a | jq -r '.id')" --capture-scale 0.5 > "$SCALED_CAPTURE_LOG" 2>&1 &
+scaled_capture_pid=$!
+await_lines "$SCALED_CAPTURE_LOG" 'frame window:' 1
 kill "$capture_pid"
 wait "$capture_pid" 2> /dev/null || true
+expect_frames "while the second cast remains" 00FF00 FF0000
+kill "$second_capture_pid"
+wait "$second_capture_pid" 2> /dev/null || true
+expect_frames "while only the scaled cast remains" 00FF00 FF0000
+kill "$scaled_capture_pid"
+wait "$scaled_capture_pid" 2> /dev/null || true
 expect_frames "after the cast" FF0000 FF0000
 
 # Closing a cast window ends its session inside ~View. A third window keeps the dying

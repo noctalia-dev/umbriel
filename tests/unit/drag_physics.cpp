@@ -2,6 +2,7 @@
 
 #include "check.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -74,7 +75,8 @@ UMBRIEL_TEST(grabPointStaysPinnedWhileTheSheetMoves) {
   }
   CHECK(physics.active());
   const auto pin = physics.displacementAt(0.25F, 0.8F);
-  CHECK(std::abs(pin[0]) < 0.05F && std::abs(pin[1]) < 0.05F);
+  CHECK_NEAR(pin[0], 0.0F, 0.05F);
+  CHECK_NEAR(pin[1], 0.0F, 0.05F);
   CHECK(physics.maxDisplacement() > 5.0F);
 }
 
@@ -90,7 +92,43 @@ UMBRIEL_TEST(motionTrailsOppositeToThePointer) {
   const auto sheet = physics.normalizedDisplacement();
   // The far corner (index 15) lags behind the motion: negative x displacement, clearly more than the near corner.
   CHECK(sheet[15][0] < -0.02F);
-  CHECK(std::abs(sheet[0][0]) < 0.05F);
+  CHECK_NEAR(sheet[0][0], 0.0F, 0.05F);
+}
+
+UMBRIEL_TEST(polynomialUniformsPreserveThePhysicalSheet) {
+  const auto evaluate = [](const DragPhysics::Sheet& sheet, float u, float v, int axis) {
+    u = std::clamp(u, 0.0F, 1.0F);
+    v = std::clamp(v, 0.0F, 1.0F);
+    std::array<float, 4> rows{};
+    for (int y = 0; y < 4; ++y) {
+      const int i = y * 4;
+      rows[y] = sheet[i][axis] + u * (sheet[i + 1][axis] + u * (sheet[i + 2][axis] + u * sheet[i + 3][axis]));
+    }
+    return rows[0] + v * (rows[1] + v * (rows[2] + v * rows[3]));
+  };
+  for (const auto size :
+       {std::array{1.0F, 1.0F}, std::array{120.0F, 70.0F}, std::array{2532.0F, 1362.0F},
+        std::array{7680.0F, 4320.0F}}) {
+    for (const auto grab : {std::array{0.0F, 0.0F}, std::array{0.25F, 0.8F}, std::array{1.0F, 1.0F}}) {
+      DragPhysics physics;
+      physics.begin(size[0], size[1], grab[0], grab[1], 1);
+      for (int frame = 0; frame < 400; ++frame) {
+        physics.move(frame % 2 == 0 ? 900.0F : -900.0F, frame % 3 == 0 ? 700.0F : -700.0F);
+        physics.tick(1.0 / 240);
+        const auto polynomial = physics.normalizedPolynomial();
+        for (int y = -1; y <= 17; ++y) {
+          for (int x = -1; x <= 17; ++x) {
+            const float u = static_cast<float>(x) / 16.0F;
+            const float v = static_cast<float>(y) / 16.0F;
+            const auto expected = physics.displacementAt(u, v);
+            for (int axis = 0; axis < 2; ++axis) {
+              CHECK_NEAR(evaluate(polynomial, u, v, axis) * size[axis], expected[axis], 0.01F);
+            }
+          }
+        }
+      }
+    }
+  }
 }
 
 UMBRIEL_TEST(displacementStaysBoundedAndTheSheetNeverFoldsUnderExtremeShaking) {
@@ -164,7 +202,8 @@ UMBRIEL_TEST(reGrabbingWhileSettlingKeepsTheSheetAndItsTransition) {
   CHECK_EQ(physics.transitionId(), uint64_t{7});
   CHECK(physics.maxDisplacement() > 1.0F);
   const auto pin = physics.displacementAt(0.7F, 0.6F);
-  CHECK(std::abs(pin[0]) < 0.05F && std::abs(pin[1]) < 0.05F);
+  CHECK_NEAR(pin[0], 0.0F, 0.05F);
+  CHECK_NEAR(pin[1], 0.0F, 0.05F);
   CHECK(contracts(physics, 400, 300));
 }
 
@@ -202,8 +241,8 @@ UMBRIEL_TEST(integrationIsIndependentOfTheCallerFrameRate) {
   const auto a = slow.normalizedDisplacement();
   const auto b = fast.normalizedDisplacement();
   for (int i = 0; i < DragPhysics::kPoints; ++i) {
-    CHECK(std::abs(a[i][0] - b[i][0]) < 1e-4F);
-    CHECK(std::abs(a[i][1] - b[i][1]) < 1e-4F);
+    CHECK_NEAR(a[i][0], b[i][0], 1e-4F);
+    CHECK_NEAR(a[i][1], b[i][1], 1e-4F);
   }
 }
 
@@ -254,15 +293,16 @@ UMBRIEL_TEST(aBorderedWindowKeepsTheGrabbedCornerUnderThePointer) {
   CHECK(physics.maxDisplacement() > 5.0F);
   // Drawn where the shader puts it: the box origin, plus the grab's fraction of the box, plus its displacement.
   auto at = physics.displacementAt(grab[0], grab[1]);
-  CHECK(std::abs(boxX + grab[0] * boxWidth + at[0]) < 0.05F);
-  CHECK(std::abs(boxY + grab[1] * boxHeight + at[1]) < 0.05F);
+  CHECK_NEAR(boxX + grab[0] * boxWidth + at[0], 0.0F, 0.05F);
+  CHECK_NEAR(boxY + grab[1] * boxHeight + at[1], 0.0F, 0.05F);
 
   // Resized with the grab at the same fraction, the deformation keeps its shape relative to the window.
   const auto before = physics.normalizedDisplacement();
   physics.resize(boxWidth * 1.5F, boxHeight * 1.25F, grab[0], grab[1]);
   const auto after = physics.normalizedDisplacement();
   for (int i = 0; i < DragPhysics::kPoints; ++i) {
-    CHECK(std::abs(before[i][0] - after[i][0]) < 1e-5F && std::abs(before[i][1] - after[i][1]) < 1e-5F);
+    CHECK_NEAR(before[i][0], after[i][0], 1e-5F);
+    CHECK_NEAR(before[i][1], after[i][1], 1e-5F);
   }
 
   // A retarget grows the window under the same ring and keeps the pointer on the geometry's corner.
@@ -271,8 +311,8 @@ UMBRIEL_TEST(aBorderedWindowKeepsTheGrabbedCornerUnderThePointer) {
   physics.move(20, 0);
   physics.tick(1.0 / 60);
   at = physics.displacementAt(moved[0], moved[1]);
-  CHECK(std::abs(boxX + moved[0] * 648 + at[0]) < 0.05F);
-  CHECK(std::abs(boxY + moved[1] * 448 + at[1]) < 0.05F);
+  CHECK_NEAR(boxX + moved[0] * 648 + at[0], 0.0F, 0.05F);
+  CHECK_NEAR(boxY + moved[1] * 448 + at[1], 0.0F, 0.05F);
   CHECK(physics.maxDisplacement() <= physics.displacementBound() + 1e-3F);
   CHECK(contracts(physics, 648, 448));
 }

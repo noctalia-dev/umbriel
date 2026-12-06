@@ -132,13 +132,15 @@ assert_size() {
 }
 
 pixel_color() {
-  magick "$1" -alpha off -format "%[hex:p{$2,$3}]" info:
+  local red green blue
+  read -r red green blue < <("$UMBRIEL_PIXEL_PROBE" "$1" pixel "$2" "$3")
+  printf '%02X%02X%02X\n' "$red" "$green" "$blue"
 }
 
 assert_client_pixel() {
   local image=$1 x=$2 y=$3 color
   color=$(pixel_color "$image" "$x" "$y")
-  if [[ $color != 0000FF* && $color != 00FF00* ]]; then
+  if [[ $color != 0000FF && $color != 00FF00 ]]; then
     echo "expected client content at $x,$y, got #$color"
     return 1
   fi
@@ -147,7 +149,7 @@ assert_client_pixel() {
 assert_not_client_pixel() {
   local image=$1 x=$2 y=$3 color
   color=$(pixel_color "$image" "$x" "$y")
-  if [[ $color == 0000FF* || $color == 00FF00* ]]; then
+  if [[ $color == 0000FF || $color == 00FF00 ]]; then
     echo "expected non-client content at $x,$y, got #$color"
     return 1
   fi
@@ -156,7 +158,7 @@ assert_not_client_pixel() {
 assert_not_backdrop_pixel() {
   local image=$1 x=$2 y=$3 color
   color=$(pixel_color "$image" "$x" "$y")
-  if [[ $color == 000000* ]]; then
+  if [[ $color == 000000 ]]; then
     echo "expected content over backdrop at $x,$y, got #$color"
     return 1
   fi
@@ -164,7 +166,7 @@ assert_not_backdrop_pixel() {
 
 assert_image_size() {
   local image=$1 expected="$2x$3" actual
-  actual=$(magick "$image" -format "%wx%h" info:)
+  actual=$("$UMBRIEL_PIXEL_PROBE" "$image" size)
   if [[ $actual != "$expected" ]]; then
     echo "expected screenshot size $expected, got $actual"
     return 1
@@ -233,7 +235,7 @@ capture_maximized_to_edges strut-base
 assert_box strut-base 1240 620 17 71
 
 "$UMBRIEL" msg window-toggle-fullscreen > /dev/null
-assert_size strut-base 1280 720
+assert_box strut-base 1280 720 0 0
 grim -o HEADLESS-1 "$SCREENSHOT"
 assert_client_pixel "$SCREENSHOT" 0 0
 assert_client_pixel "$SCREENSHOT" 1279 0
@@ -278,6 +280,11 @@ assert_box strut-scroll-neighbor 608 604 1288 79
 "$UMBRIEL" msg window-toggle-maximize-to-edges > /dev/null
 assert_box strut-scroll-h 608 604 25 79
 assert_box strut-scroll-neighbor 608 604 641 79
+focus_window strut-scroll-neighbor
+"$UMBRIEL" msg window-toggle-fullscreen > /dev/null
+assert_box strut-scroll-neighbor 1280 720 0 0
+"$UMBRIEL" msg window-toggle-fullscreen > /dev/null
+assert_box strut-scroll-neighbor 608 604 641 79
 
 # Horizontally arranged workspaces turn the strip vertical for the scroll-v phase.
 write_config with-struts horizontal
@@ -306,11 +313,13 @@ write_config without-struts horizontal 1.4 1282x700
 "$UMBRIEL" msg config-reload > /dev/null
 focus_window strut-base
 "$UMBRIEL" msg window-toggle-fullscreen > /dev/null
-assert_size strut-base 915 500
+assert_box strut-base 915 500 0 0
 grim -o HEADLESS-1 "$SCREENSHOT"
 assert_image_size "$SCREENSHOT" 1282 700
 assert_not_backdrop_pixel "$SCREENSHOT" 1281 0
 assert_not_backdrop_pixel "$SCREENSHOT" 1281 699
+# Close the fullscreen window so the background layer below is visible and receives its frame callback.
+"$UMBRIEL" msg window-close > /dev/null
 
 # Fully anchored layer surfaces round outward on both axes, allowing a
 # fractional-scale buffer to cover every physical output pixel.

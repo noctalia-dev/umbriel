@@ -48,7 +48,7 @@ namespace {
       }
     }
 
-    [[nodiscard]] size_t viewCount() const {
+    size_t viewCount() const {
       size_t count = 0;
       for (const auto& column : layout.columns()) {
         count += column.views.size();
@@ -118,18 +118,18 @@ UMBRIEL_TEST(setHeightFractionUpdatesAreaAndColumnWeights) {
   Fixture fixture;
   fixture.addViews(3);
   CHECK(fixture.layout.setHeightFraction(stub(2), 0.7));
-  CHECK(std::fabs(fixture.layout.heightFraction(stub(2)) - 0.7) < 1e-9);
+  CHECK_NEAR(fixture.layout.heightFraction(stub(2)), 0.7, 1e-9);
 
   const auto& weights = fixture.layout.columns()[1].heightWeights;
   CHECK_EQ(weights.size(), size_t{2});
-  CHECK(std::fabs(weights[0] / (weights[0] + weights[1]) - 0.7) < 1e-9);
+  CHECK_NEAR(weights[0] / (weights[0] + weights[1]), 0.7, 1e-9);
 }
 
 UMBRIEL_TEST(setHeightFractionRejectsAViewAloneInItsArea) {
   Fixture fixture;
   fixture.addViews(3);
   CHECK(!fixture.layout.setHeightFraction(stub(0), 0.7));
-  CHECK(std::fabs(fixture.layout.heightFraction(stub(0)) - 1.0) < 1e-9);
+  CHECK_NEAR(fixture.layout.heightFraction(stub(0)), 1.0, 1e-9);
 }
 
 UMBRIEL_TEST(insertIsIdempotentPerView) {
@@ -233,26 +233,26 @@ UMBRIEL_TEST(consumeUsesVisualDirectionWhenMasterIsRight) {
 UMBRIEL_TEST(widthFractionIsComplementaryAcrossColumns) {
   Fixture fixture;
   fixture.addViews(2);
-  CHECK(std::abs(fixture.layout.widthFraction(0) - 0.55) < 1e-9);
-  CHECK(std::abs(fixture.layout.widthFraction(1) - 0.45) < 1e-9);
-  CHECK(std::abs(fixture.layout.widthFraction(0) + fixture.layout.widthFraction(1) - 1.0) < 1e-9);
+  CHECK_NEAR(fixture.layout.widthFraction(0), 0.55, 1e-9);
+  CHECK_NEAR(fixture.layout.widthFraction(1), 0.45, 1e-9);
+  CHECK_NEAR(fixture.layout.widthFraction(0) + fixture.layout.widthFraction(1), 1.0, 1e-9);
 }
 
 UMBRIEL_TEST(setWidthFractionOnTheStackAdjustsTheComplement) {
   Fixture fixture;
   fixture.addViews(2);
   CHECK(fixture.layout.setWidthFraction(1, 0.4));
-  CHECK(std::abs(fixture.layout.widthFraction(0) - 0.6) < 1e-9);
-  CHECK(std::abs(fixture.layout.widthFraction(1) - 0.4) < 1e-9);
+  CHECK_NEAR(fixture.layout.widthFraction(0), 0.6, 1e-9);
+  CHECK_NEAR(fixture.layout.widthFraction(1), 0.4, 1e-9);
 }
 
 UMBRIEL_TEST(cycleWidthWalksThePresets) {
   Fixture fixture;
   fixture.addViews(2);
   CHECK(fixture.layout.cycleWidth(0, 1));
-  CHECK(std::abs(fixture.layout.widthFraction(0) - 2.0 / 3.0) < 1e-9);
+  CHECK_NEAR(fixture.layout.widthFraction(0), 2.0 / 3.0, 1e-9);
   CHECK(fixture.layout.cycleWidth(0, 1));
-  CHECK(std::abs(fixture.layout.widthFraction(0) - 1.0 / 3.0) < 1e-9);
+  CHECK_NEAR(fixture.layout.widthFraction(0), 1.0 / 3.0, 1e-9);
 }
 
 UMBRIEL_TEST(cycleWidthWrapsWhenTheNextPresetIsOutOfReach) {
@@ -260,34 +260,55 @@ UMBRIEL_TEST(cycleWidthWrapsWhenTheNextPresetIsOutOfReach) {
   Fixture fixture;
   fixture.config.master.position = umbriel::MasterPosition::Center;
   fixture.addViews(3);
-  CHECK(std::abs(fixture.layout.widthFraction(0) - 0.225) < 1e-9);
+  CHECK_NEAR(fixture.layout.widthFraction(0), 0.225, 1e-9);
   CHECK(fixture.layout.cycleWidth(0, 1));
-  CHECK(std::abs(fixture.layout.widthFraction(0) - 1.0 / 3.0) < 1e-9);
+  CHECK_NEAR(fixture.layout.widthFraction(0), 1.0 / 3.0, 1e-9);
   CHECK(fixture.layout.cycleWidth(0, 1));
-  CHECK(std::abs(fixture.layout.widthFraction(0) - 0.45) < 1e-9);
+  CHECK_NEAR(fixture.layout.widthFraction(0), 0.45, 1e-9);
   CHECK(fixture.layout.cycleWidth(0, 1));
-  CHECK(std::abs(fixture.layout.widthFraction(0) - 1.0 / 3.0) < 1e-9);
+  CHECK_NEAR(fixture.layout.widthFraction(0), 1.0 / 3.0, 1e-9);
 }
 
-UMBRIEL_TEST(toggleFullWidthExpandsAndRestores) {
+UMBRIEL_TEST(maximizedTileFillsTheLayoutAreaAndRestores) {
   Fixture fixture;
-  fixture.addViews(2);
-  CHECK(fixture.layout.toggleFullWidth(0));
-  CHECK(fixture.layout.isFullWidth(0));
-  CHECK(std::abs(fixture.layout.widthFraction(0) - 0.9) < 1e-9);
-  CHECK(!fixture.layout.toggleFullWidth(0));
-  CHECK(!fixture.layout.isFullWidth(0));
-  CHECK(std::abs(fixture.layout.widthFraction(0) - 0.55) < 1e-9);
+  fixture.addViews(3);
+  fixture.layout.arrange(kUsable);
+  const wlr_box tile = fixture.layout.targetBox(stub(2));
+  const int column = fixture.layout.columnOf(stub(2));
+  fixture.layout.setMaximizedView(stub(2));
+  fixture.layout.arrange(kUsable);
+  CHECK(fixture.layout.isFullWidth(column));
+  const wlr_box box = fixture.layout.targetBox(stub(2));
+  CHECK_EQ(box.x, kUsable.x + fixture.config.edgePad);
+  CHECK_EQ(box.y, kUsable.y + fixture.config.edgePad);
+  CHECK_EQ(box.width, kUsable.width - 2 * fixture.config.edgePad);
+  CHECK_EQ(box.height, kUsable.height - 2 * fixture.config.edgePad);
+
+  CHECK(!fixture.layout.toggleFullWidth(column));
+  fixture.layout.arrange(kUsable);
+  const wlr_box restored = fixture.layout.targetBox(stub(2));
+  CHECK_EQ(restored.x, tile.x);
+  CHECK_EQ(restored.y, tile.y);
+  CHECK_EQ(restored.width, tile.width);
+  CHECK_EQ(restored.height, tile.height);
+}
+
+UMBRIEL_TEST(resizingEndsTheMaximize) {
+  Fixture fixture;
+  fixture.addViews(3);
+  fixture.layout.arrange(kUsable);
+  fixture.layout.setMaximizedView(stub(0));
+  CHECK(fixture.layout.setWidthFraction(fixture.layout.columnOf(stub(0)), 0.7));
+  CHECK_EQ(fixture.layout.maximizedView(), nullptr);
 }
 
 UMBRIEL_TEST(widthActionsFailWithASingleArea) {
   Fixture fixture;
   fixture.addViews(1);
   CHECK(!fixture.layout.cycleWidth(0, 1));
-  CHECK(!fixture.layout.toggleFullWidth(0));
   CHECK(!fixture.layout.setWidthFraction(0, 0.7));
   CHECK(!fixture.layout.isFullWidth(0));
-  CHECK(std::abs(fixture.layout.widthFraction(0) - 1.0) < 1e-9);
+  CHECK_NEAR(fixture.layout.widthFraction(0), 1.0, 1e-9);
 }
 
 UMBRIEL_TEST(moveViewVerticalSwapsStackNeighbors) {
@@ -377,7 +398,7 @@ UMBRIEL_TEST(aResizeGrabMovesTheMasterBoundary) {
   CHECK(resize != nullptr);
   resize->applyDelta(100.0, 0.0, kUsable);
   fixture.layout.arrange(kUsable);
-  CHECK(std::abs(fixture.layout.targetBox(stub(0)).width - before - 100) <= 1);
+  CHECK_NEAR(fixture.layout.targetBox(stub(0)).width - before, 100, 1);
 }
 
 UMBRIEL_TEST(aVerticalGrabTransfersHeightBetweenRows) {
@@ -407,7 +428,6 @@ UMBRIEL_TEST(snapshotRestoresAreasRowsAndWidthState) {
   resize->applyDelta(0.0, 55.0, kUsable);
   const int masterColumn = source.layout.columnOf(stub(2));
   CHECK(source.layout.setWidthFraction(masterColumn, 0.70));
-  CHECK(source.layout.toggleFullWidth(masterColumn));
   source.layout.arrange(kUsable);
 
   const auto capture = source.layout.captureState();
@@ -430,8 +450,7 @@ UMBRIEL_TEST(snapshotRestoresAreasRowsAndWidthState) {
   }
 
   const int restoredMaster = restored.layout.columnOf(stub(2));
-  CHECK(!restored.layout.toggleFullWidth(restoredMaster));
-  CHECK(std::fabs(restored.layout.widthFraction(restoredMaster) - 0.70) < 1e-9);
+  CHECK_NEAR(restored.layout.widthFraction(restoredMaster), 0.70, 1e-9);
 }
 
 UMBRIEL_TEST(snapshotPromotesTheStackWhenTheMasterIsMissing) {
@@ -639,10 +658,10 @@ UMBRIEL_TEST(centerSideFractionIsHalfTheComplement) {
   CenterFixture fixture;
   fixture.addViews(3);
 
-  CHECK(std::fabs(fixture.layout.widthFraction(0) - 0.225) < 1e-9);
+  CHECK_NEAR(fixture.layout.widthFraction(0), 0.225, 1e-9);
   CHECK(fixture.layout.setWidthFraction(0, 0.3));
-  CHECK(std::fabs(fixture.layout.widthFraction(1) - 0.4) < 1e-9);
-  CHECK(std::fabs(fixture.layout.widthFraction(2) - 0.3) < 1e-9);
+  CHECK_NEAR(fixture.layout.widthFraction(1), 0.4, 1e-9);
+  CHECK_NEAR(fixture.layout.widthFraction(2), 0.3, 1e-9);
 }
 
 UMBRIEL_TEST(centerMasterResizesSymmetrically) {
@@ -659,8 +678,8 @@ UMBRIEL_TEST(centerMasterResizesSymmetrically) {
   fixture.layout.arrange(kUsable);
 
   const wlr_box master = fixture.layout.targetBox(stub(0));
-  CHECK(std::abs(master.width - 880) <= 1);
-  CHECK(std::abs(master.x - 200) <= 1);
+  CHECK_NEAR(master.width, 880, 1);
+  CHECK_NEAR(master.x, 200, 1);
 }
 
 UMBRIEL_TEST(centerRemovingTheMasterPromotesFromTheFullerSide) {

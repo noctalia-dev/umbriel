@@ -170,6 +170,11 @@ struct wlr_scene {
     float background_color[4];
     size_t capture_protected_nodes;
     bool capture_policy_failed;
+
+    // Node updates deferred by umbrielfx_scene_begin_update_batch().
+    int update_batch_depth;
+    pixman_region32_t batch_update_region;
+    pixman_region32_t batch_damage;
   } WLR_PRIVATE;
 };
 
@@ -349,6 +354,10 @@ struct wlr_scene_buffer {
   struct wlr_color_luminances luminances;
   // Windows-scRGB uses absolute light on PQ outputs, independent of SDR white.
   bool absolute_luminance;
+  // Decode for a curve the named transfer function cannot express: an EOTF
+  // exponent (0 = none) or a refcounted 3x1D LUT (NULL = none).
+  float transfer_function_power;
+  struct wlr_color_transform* decode_transform;
   // Outputs whose capture composition sampled this buffer in their latest frame.
   uint64_t capture_outputs;
 };
@@ -493,6 +502,15 @@ bool wlr_scene_node_coords(struct wlr_scene_node* node, int* lx, int* ly);
  * Returns false if the observer cannot be allocated.
  */
 bool wlr_scene_node_add_update_listener(struct wlr_scene_node* node, struct wl_listener* listener);
+
+/**
+ * Update an input-transparent black backdrop below node, outside its transforms
+ * and captures. box is in layout coordinates; alpha is in [0, 1]. NULL disables
+ * it. Refresh after arranging/animating, before rendering. Ancestor clips and
+ * owner coverage limit visibility. The backdrop is destroyed with the owner.
+ * Returns false on allocation failure.
+ */
+bool wlr_scene_node_set_dim_behind(struct wlr_scene_node* node, const struct wlr_box* box, float alpha);
 /**
  * Call `iterator` on each buffer in the scene-graph, with the buffer's
  * position in layout coordinates. The function is called from root to leaves
@@ -535,6 +553,15 @@ struct wlr_scene* wlr_scene_create(void);
 // Sets the color painted where no node covers an output. Defaults to opaque
 // black. Fully damages every output.
 void wlr_scene_set_background_color(struct wlr_scene* scene, const float color[4]);
+
+// Defers the visibility, output membership, and damage work of every node
+// update until the matching umbrielfx_scene_end_update_batch(), which does it
+// once over the union of what changed. A layout pass that moves many nodes
+// then walks the scene once instead of once per change. Batches nest, and
+// only the outermost end flushes. Visibility, output membership, and damage
+// are stale until then, so nothing may render the scene in between.
+void umbrielfx_scene_begin_update_batch(struct wlr_scene* scene);
+void umbrielfx_scene_end_update_batch(struct wlr_scene* scene);
 
 // Sets the global blur parameters
 void wlr_scene_set_blur_data(
@@ -668,6 +695,11 @@ struct wlr_scene_surface_color_state {
   const struct wlr_color_primaries* custom_primaries;
   struct wlr_color_luminances luminances;
   bool absolute_luminance;
+  // Decode for a curve the named field cannot express: an EOTF exponent
+  // (0 = none) or a 3x1D LUT transform (NULL = none). Both are exact, so a
+  // description that carries one renders without substitution.
+  float transfer_function_power;
+  struct wlr_color_transform* decode_transform;
 };
 
 typedef void (*wlr_scene_surface_color_resolver_func_t)(
@@ -1046,6 +1078,21 @@ void wlr_scene_buffer_set_transfer_function(
     struct wlr_scene_buffer* scene_buffer, enum wlr_color_transfer_function transfer_function
 );
 
+/**
+ * Decode a source whose curve is exactly a power when no named transfer
+ * function states it. Zero clears it; a curve with neither a name nor a power
+ * decodes through wlr_scene_buffer_set_decode_transform instead.
+ */
+void wlr_scene_buffer_set_transfer_function_power(struct wlr_scene_buffer* scene_buffer, float power);
+
+/**
+ * Decode a source through a 3x1D LUT transform, for a curve that is neither
+ * named nor a power. The buffer holds a reference; NULL releases it.
+ */
+void wlr_scene_buffer_set_decode_transform(
+    struct wlr_scene_buffer* scene_buffer, struct wlr_color_transform* transform
+);
+
 void wlr_scene_buffer_set_primaries(struct wlr_scene_buffer* scene_buffer, enum wlr_color_named_primaries primaries);
 
 void wlr_scene_buffer_set_luminance_multiplier(struct wlr_scene_buffer* scene_buffer, float multiplier);
@@ -1278,6 +1325,14 @@ void wlr_scene_subsurface_tree_set_scale(struct wlr_scene_node* node, double sca
  * divided by its scale (see wlr_scene_subsurface_tree_set_scale()).
  */
 void wlr_scene_surface_get_size(const struct wlr_scene_surface* surface, int* width, int* height);
+
+/**
+ * Gets the clip box of a scene surface, in scene units (see
+ * wlr_scene_subsurface_tree_set_clip()). An empty box means the surface is not
+ * clipped. A clipped surface's buffer is placed at the clip origin, so this is
+ * the offset from the buffer's position back to the surface origin.
+ */
+void wlr_scene_surface_get_clip(const struct wlr_scene_surface* surface, struct wlr_box* clip);
 
 /**
  * Add a node displaying an xdg_surface and all of its sub-surfaces to the
