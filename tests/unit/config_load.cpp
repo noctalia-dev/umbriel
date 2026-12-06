@@ -470,6 +470,36 @@ hide_when_empty = "true"
   CHECK(containsDiagnostic(store, "ignoring scratchpad[2].hide_when_empty (expected boolean)"));
 }
 
+UMBRIEL_TEST(scratchpadCaptureLaunchesIsAnOptionalBoolean) {
+  const TempConfig file;
+  file.write(R"(
+[[scratchpad]]
+name = "term"
+capture_launches = false
+
+[[scratchpad]]
+name = "music"
+
+[[scratchpad]]
+name = "notes"
+capture_launches = true
+
+[[scratchpad]]
+name = "invalid"
+capture_launches = "false"
+)");
+
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().scratchpads.size(), size_t{4});
+  CHECK(!store.config().scratchpads[0].captureLaunches);
+  CHECK(store.config().scratchpads[1].captureLaunches);
+  CHECK(store.config().scratchpads[2].captureLaunches);
+  CHECK(store.config().scratchpads[3].captureLaunches);
+  CHECK(containsDiagnostic(store, "ignoring scratchpad[3].capture_launches (expected boolean)"));
+}
+
 UMBRIEL_TEST(scratchpadDefinitionsRequireValidUniqueNames) {
   const TempConfig file;
   file.write("[[scratchpad]]\nname = \"kept\"\n");

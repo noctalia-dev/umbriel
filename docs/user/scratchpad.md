@@ -113,6 +113,17 @@ Closing the last member leaves the empty pad open. Toggle it to dismiss it, or s
 
 Explicit output, workspace, scratchpad, or enabled pinning rules take priority over the captured scratchpad destination. Unrelated windows without a launch token keep their normal placement. Activating an existing application window does not move it into the scratchpad.
 
+Set `capture_launches = false` on a named scratchpad so launches started while it is shown—through `spawn`, a layer-shell launcher, or a window inside the pad—open on the active workspace below instead of joining the pad:
+
+```toml
+[[scratchpad]]
+name = "files"
+spawn_when_empty = "thunar"
+capture_launches = false
+```
+
+The pad's own `spawn_when_empty` command, parented dialogs of its windows, and explicit `default_scratchpad` window rules still enter the pad. The implicit `default` scratchpad always captures launches.
+
 ### Window rules
 
 Use a `default_scratchpad` window rule:

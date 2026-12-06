@@ -322,7 +322,8 @@ namespace umbriel {
     // Runs after the output's own layer and layout work, since the chrome sits over the result.
     void flushChrome(Dirty fromOutput);
     void spawn(
-        const char* command, const char* description = nullptr, bool withActivationToken = false, bool floating = false
+        const char* command, const char* description = nullptr, bool withActivationToken = false, bool floating = false,
+        std::string_view launchScratchpad = {}
     );
     void handleConfigReload(const ConfigReloadResult& result);
     // Re-evaluate application idle inhibitors after a surface's presentation
