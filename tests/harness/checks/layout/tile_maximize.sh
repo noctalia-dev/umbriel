@@ -19,6 +19,14 @@ workspaces = 2
 [[window_rule]]
 match.title = "^ruled$"
 default_maximize = true
+[[window_rule]]
+match.title = "^quiet$"
+default_maximize = true
+default_focused = false
+[[window_rule]]
+match.title = "^quiet-edges$"
+default_maximize_to_edges = true
+default_focused = false
 CONFIG
 "$UMBRIEL" msg config-reload > /dev/null
 
@@ -207,4 +215,16 @@ expect "focus after directional focus" "$(window_by_title new | jq -c .focused)"
 expect "edges maximize after focus moved" "$(window_by_title glass | jq -c .maximized_to_edges)" false
 expect "visible windows after focus moved" "$(visible)" '["glass","new"]'
 
-echo "dwindle and master maximize grow from the tile over drawn neighbours, restore, end on focus, arrival, move, or layout switch, refuse a covered tile's request, show a covered fullscreen, size a maximized opener, survive unfloating in the background, keep covered tiles drawn, and cover the same way to the edges"
+# A maximize rule on a window opening without focus over a focused tile is refused, so its first configure asks for its
+# tile, not the maximized size.
+for title in quiet quiet-edges; do
+  LOG_CONFIGURES=1 FOLLOW_CONFIGURES=1 "$UMBRIEL_UNMAP_CLIENT" "$title" 400 300 > "$UMBRIEL_RUNTIME_DIR/$title.log" 2>&1 &
+  await_window "$title"
+  "$UMBRIEL" settle
+  first=$(grep -m1 '^configured-size=' "$UMBRIEL_RUNTIME_DIR/$title.log")
+  [[ $first != configured-size=1240x680 && $first != configured-size=1280x720 ]] \
+    || { echo "$title asked for a maximized first configure: $first"; exit 1; }
+  expect "$title maximized" "$(window_by_title "$title" | jq -c '.maximized or .maximized_to_edges')" false
+done
+
+echo "dwindle and master maximize grow from the tile over drawn neighbours, restore, end on focus, arrival, move, or layout switch, refuse a covered tile's request, show a covered fullscreen, size a maximized opener, survive unfloating in the background, keep covered tiles drawn, cover the same way to the edges, and size refused unfocused openers as tiles"

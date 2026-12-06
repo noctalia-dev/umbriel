@@ -205,6 +205,8 @@ namespace umbriel {
     // Whether `view` may maximize (either kind) over the other tiles. In Dwindle and Master a tile never covers the
     // focused tile; with focus on a float or nowhere it may. Other layouts cover nothing, so always true.
     bool mayCover(const View& view) const;
+    // Whether a tiled window opening without focus would be refused a maximize (either kind) here.
+    bool refusesUnfocusedCover() const;
     // The width fraction of `view`'s scrolling column, or nullopt when it is not in one.
     std::optional<double> columnWidthFraction(const View& view) const;
     // The width fraction a new scrolling column gets. Only meaningful on a scrolling workspace.

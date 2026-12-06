@@ -907,15 +907,12 @@ namespace umbriel {
     }
   }
 
+  bool Workspace::refusesUnfocusedCover() const {
+    return tilesCover() && m_focusedView != nullptr && m_focusedView->tiled() && m_layout->columnOf(m_focusedView) >= 0;
+  }
+
   bool Workspace::mayCover(const View& view) const {
-    if (!tilesCover()) {
-      return true;
-    }
-    const bool focusedTileElsewhere = m_focusedView != nullptr
-        && m_focusedView != &view
-        && m_focusedView->tiled()
-        && m_layout->columnOf(m_focusedView) >= 0;
-    return m_layout->columnOf(&view) >= 0 && !focusedTileElsewhere;
+    return !tilesCover() || (m_layout->columnOf(&view) >= 0 && (m_focusedView == &view || !refusesUnfocusedCover()));
   }
 
   View* Workspace::coveringTile() const {
