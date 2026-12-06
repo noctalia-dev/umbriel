@@ -1,5 +1,6 @@
 #include "types/scene/clip.h"
 
+#include "types/scene/presentation.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/types/wlr_scene.h"
 #include "util/array.h"
@@ -71,7 +72,7 @@ static struct scene_node_clip* scene_node_clip_try_get(const struct wlr_scene_no
 
 // Copies this node's combined clip in layout coordinates. Unlike an empty
 // rectangle passed to the rectangular API, an empty region clips everything.
-bool scene_node_local_clip(struct wlr_scene_node* node, int lx, int ly, pixman_region32_t* region) {
+bool scene_node_logical_clip(struct wlr_scene_node* node, int lx, int ly, pixman_region32_t* region) {
   struct scene_node_clip* clip = scene_node_clip_try_get(node);
   struct scene_tree_clip* rectangle =
       node->type == WLR_SCENE_NODE_TREE ? scene_tree_clip_try_get(wlr_scene_tree_from_node(node)) : NULL;
@@ -92,6 +93,15 @@ bool scene_node_local_clip(struct wlr_scene_node* node, int lx, int ly, pixman_r
   }
   pixman_region32_translate(region, lx, ly);
   return true;
+}
+
+// The logical clip mapped through the node's fractional presentation, enclosing its edges.
+bool scene_node_local_clip(struct wlr_scene_node* node, int lx, int ly, pixman_region32_t* region) {
+  const bool clipped = scene_node_logical_clip(node, lx, ly, region);
+  if (clipped) {
+    scene_presentation_region(node, region, true);
+  }
+  return clipped;
 }
 
 // Seeds walks started below the scene root with every ancestor's clip.

@@ -157,7 +157,7 @@ for layout in stacking scrolling; do
     [[ $actual == "$visible_box" ]] \
       || { echo "$layout/$edge: expected visible window $visible_box, got $actual"; exit 1; }
   done <<'CASES'
-vertical left 180 330 -225 200 207 280 0 200 75 200
+vertical left 180 330 -225 200 208 280 0 200 75 200
 vertical right 1100 330 1205 200 923 280 1205 200 75 200
 horizontal top 545 80 300 -150 470 105 300 0 300 50
 horizontal bottom 545 650 300 670 470 515 300 670 300 50

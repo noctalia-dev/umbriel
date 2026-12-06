@@ -1,4 +1,5 @@
 // Adapted from wlroots 0.20.2 types/ext_image_capture_source_v1/scene.c (MIT).
+#include "types/scene/presentation.h"
 #include "types/wlr_output.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/types/scene_capture.h"
@@ -71,6 +72,7 @@ _get_scene_node_extents(struct wlr_scene_node* node, int lx, int ly, int* x_min,
     if (node_box.width <= 0 || node_box.height <= 0) {
       break;
     }
+    scene_presentation_bounds(node, &node_box);
 
     if (node_box.x < *x_min) {
       *x_min = node_box.x;

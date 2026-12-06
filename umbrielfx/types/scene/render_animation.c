@@ -4,6 +4,7 @@
 #include "types/scene/clip.h"
 #include "types/scene/effects.h"
 #include "types/scene/output_effects.h"
+#include "types/scene/presentation.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/render/pass.h"
 #include "umbrielfx/types/wlr_scene.h"
@@ -11,6 +12,7 @@
 #include <pixman.h>
 #include <sys/param.h>
 #include <wlr/util/region.h>
+#include <wlr/util/transform.h>
 
 static struct scene_animation*
 outer_animation(struct wlr_scene_node* node, struct wlr_scene_node* stop, struct fx_renderer* renderer) {
@@ -155,6 +157,9 @@ static bool scene_animation_clip(
   if (has_clip) {
     pixman_region32_translate(clip, -data->logical.x, -data->logical.y);
     logical_to_buffer_coords(clip, data, false);
+    if (scene_presentation_transform(node).active) {
+      scene_presentation_clip(node, data, clip);
+    }
   }
   return has_clip;
 }
@@ -284,7 +289,7 @@ static bool render_animation_shadow(
       .width = node->width,
       .height = node->height,
   };
-  transform_output_box(&shadow_box, data);
+  transform_node_box(&shadow_box, data, entry->node);
   const struct wlr_box caster_box = quantize_capture_box(
       box_union(source_box, shadow_box), pass->buffer->buffer->width, pass->buffer->buffer->height
   );
@@ -307,6 +312,10 @@ static bool render_animation_shadow(
   pixman_region32_copy(&clip, &entry->node->visible);
   pixman_region32_translate(&clip, -data->logical.x, -data->logical.y);
   logical_to_buffer_coords(&clip, data, true);
+  const struct scene_presentation presentation = scene_presentation_transform(entry->node);
+  if (presentation.active) {
+    scene_presentation_clip(entry->node, data, &clip);
+  }
   pixman_region32_intersect(&clip, &clip, &data->damage);
   struct wlr_box origin = {.width = 1, .height = 1};
   struct wlr_box offset = {
@@ -333,9 +342,10 @@ static bool render_animation_shadow(
 
 // The border node a border slot composites: the node itself, or the single
 // enabled border child of a tree (a view's border tree). `hole` comes back in
-// logical coordinates relative to the extents' origin (the animated node's bounds).
+// buffer coordinates relative to the composite's origin, in unrotated texture axes.
 static bool scene_border_geometry(
-    struct wlr_scene_node* node, int lx, int ly, const pixman_box32_t* extents, struct fx_effect_geometry* geometry
+    struct wlr_scene_node* node, int lx, int ly, const struct render_data* data, const struct wlr_box* box,
+    struct fx_effect_geometry* geometry
 ) {
   struct wlr_scene_border* border = NULL;
   int bx = lx, by = ly;
@@ -357,21 +367,29 @@ static bool scene_border_geometry(
   if (border == NULL) {
     return false;
   }
-  geometry->hole = border->clipped_region.area;
-  geometry->hole.x += bx - extents->x1;
-  geometry->hole.y += by - extents->y1;
-  geometry->radius[0] = border->clipped_region.corners.top_left;
-  geometry->radius[1] = border->clipped_region.corners.top_right;
-  geometry->radius[2] = border->clipped_region.corners.bottom_right;
-  geometry->radius[3] = border->clipped_region.corners.bottom_left;
+  struct wlr_box hole = border->clipped_region.area;
+  hole.x += bx - data->logical.x;
+  hole.y += by - data->logical.y;
+  transform_node_box(&hole, data, &border->node);
+  hole.x -= box->x;
+  hole.y -= box->y;
+  // Shader UVs undo the output transform, including reflections.
+  wlr_box_transform(&hole, &hole, data->transform, box->width, box->height);
+  geometry->hole = hole;
+  geometry->radius[0] = border->clipped_region.corners.top_left * data->scale;
+  geometry->radius[1] = border->clipped_region.corners.top_right * data->scale;
+  geometry->radius[2] = border->clipped_region.corners.bottom_right * data->scale;
+  geometry->radius[3] = border->clipped_region.corners.bottom_left * data->scale;
   return true;
 }
 
 // The in-place mask's corner radii: a rect's or buffer's own, or a tree's
 // first enabled buffer (the toplevel surface). When that buffer has a corner
 // box (its content inside client-side margins), `box` receives it in layout
-// coordinates; otherwise `box` is empty.
-static bool in_place_shape(struct wlr_scene_node* node, int lx, int ly, float corners[4], struct wlr_box* box) {
+// coordinates; otherwise it receives the node's own rectangle. Return its owner
+// so the mask includes corrections below the animated tree.
+static struct wlr_scene_node*
+in_place_shape(struct wlr_scene_node* node, int lx, int ly, float corners[4], struct wlr_box* box) {
   *box = (struct wlr_box){0};
   if (node->type == WLR_SCENE_NODE_TREE) {
     struct wlr_scene_node* child;
@@ -383,7 +401,7 @@ static bool in_place_shape(struct wlr_scene_node* node, int lx, int ly, float co
       }
     }
     if (surface == NULL) {
-      return false;
+      return NULL;
     }
     node = surface;
     lx += surface->x;
@@ -402,13 +420,17 @@ static bool in_place_shape(struct wlr_scene_node* node, int lx, int ly, float co
     }
   }
   if (radii == NULL) {
-    return false;
+    return NULL;
+  }
+  if (wlr_box_empty(box)) {
+    *box = (struct wlr_box){.x = lx, .y = ly};
+    scene_node_get_size(node, &box->width, &box->height);
   }
   corners[0] = radii->top_left;
   corners[1] = radii->top_right;
   corners[2] = radii->bottom_right;
   corners[3] = radii->bottom_left;
-  return true;
+  return node;
 }
 
 // Runs the node's in-place slots over what its subtree has drawn into the
@@ -434,8 +456,14 @@ static void render_in_place_slots(
     }
     if (!shape_known) {
       struct wlr_box corner_box;
-      corner_radius = in_place_shape(animation->node, lx, ly, corners, &corner_box) ? corners : NULL;
-      if (!wlr_box_empty(&corner_box)) {
+      struct wlr_scene_node* shape_node = in_place_shape(animation->node, lx, ly, corners, &corner_box);
+      corner_radius = shape_node != NULL ? corners : NULL;
+      if (shape_node != NULL) {
+        struct wlr_box physical_corner = corner_box;
+        physical_corner.x -= data->logical.x;
+        physical_corner.y -= data->logical.y;
+        transform_node_box(&physical_corner, data, shape_node);
+        scene_presentation_bounds(shape_node, &corner_box);
         corner_box.x -= data->logical.x;
         corner_box.y -= data->logical.y;
         // The node bounds can cut edges off the corner box (a client buffer lagging a resize);
@@ -457,17 +485,30 @@ static void render_in_place_slots(
         if (!wlr_box_intersection(&shape_logical, &corner_box, logical_box)) {
           return;
         }
-        shape_box = shape_logical;
-        transform_output_box(&shape_box, data);
+        if (!wlr_box_intersection(&shape_box, &physical_corner, box)) {
+          return;
+        }
       }
       if (!region_touches_box(clip, &shape_box)) {
         return;
       }
+      // Conservative logical bounds can have a different aspect ratio from the
+      // raster rectangle. Express the mask in physical pixels on both axes.
+      shape_logical.width = shape_box.width;
+      shape_logical.height = shape_box.height;
+      wlr_output_transform_coords(data->transform, &shape_logical.width, &shape_logical.height);
+      if (corner_radius != NULL) {
+        for (unsigned corner = 0; corner < 4; ++corner) {
+          corners[corner] *= data->scale;
+        }
+      }
       shape_known = true;
     }
+    struct fx_animation_parameters parameters = animation->parameters[slot];
+    parameters.scale = (parameters.scale > 0.0F ? parameters.scale : 1.0F) * data->scale;
     const struct fx_effect_composite composite = {
         .shader = shader,
-        .parameters = &animation->parameters[slot],
+        .parameters = &parameters,
         .audio = data->audio,
         .box = shape_box,
         .logical_box = shape_logical,
@@ -594,7 +635,7 @@ void render_animated_range(
       output_box = animation->output_clip;
       output_box.x += lx - data->logical.x;
       output_box.y += ly - data->logical.y;
-      transform_output_box(&output_box, data);
+      transform_node_box(&output_box, data, animation->node);
     }
     pixman_region32_t ancestor_clip;
     const bool has_clip = scene_animation_clip(animation->node, lx, ly, data, &ancestor_clip);
@@ -730,7 +771,7 @@ void render_animated_range(
         struct fx_effect_geometry geometry;
         const bool has_geometry = slot == FX_SLOT_BORDER_EFFECT
             && fx_effect_shader_kind(animation->shaders[slot]) == FX_EFFECT_BORDER
-            && scene_border_geometry(animation->node, lx, ly, extents, &geometry);
+            && scene_border_geometry(animation->node, lx, ly, data, &box, &geometry);
         const struct fx_effect_composite composite = {
             .shader = animation->shaders[slot],
             .parameters = &animation->parameters[slot],
