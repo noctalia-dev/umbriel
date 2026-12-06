@@ -422,6 +422,20 @@ namespace umbriel {
     updateInteractiveCursor(grab.view);
   }
 
+  void Cursor::showMoveHint(Output* output, const wlr_box& box) {
+    m_server->insertHint().show(output, box, config().appearance.cornerRadius);
+    if (View* view = grabbedView(); isDraggingView(view)) {
+      view->setDragHintVisible(true);
+    }
+  }
+
+  void Cursor::hideMoveHint() {
+    m_server->hideInsertHint();
+    if (View* view = grabbedView(); isDraggingView(view)) {
+      view->setDragHintVisible(false);
+    }
+  }
+
   void Cursor::updateDropTarget() {
     auto* grab = std::get_if<MoveGrab>(&m_grab);
     if (grab == nullptr || grab->view == nullptr || grab->pending) {
@@ -459,9 +473,9 @@ namespace umbriel {
         }
     );
     if (grab->drop.hintBox.width > 0 && grab->drop.hintBox.height > 0) {
-      m_server->insertHint().show(output, grab->drop.hintBox, config().appearance.cornerRadius);
+      showMoveHint(output, grab->drop.hintBox);
     } else {
-      m_server->hideInsertHint();
+      hideMoveHint();
     }
     grab->view->raiseToTop();
   }
@@ -472,7 +486,7 @@ namespace umbriel {
     }
     if (auto* grab = std::get_if<MoveGrab>(&m_grab)) {
       if (grab->region) {
-        m_server->hideInsertHint();
+        hideMoveHint();
       }
       grab->region.reset();
       grab->regionOutput = nullptr;
@@ -557,7 +571,7 @@ namespace umbriel {
     if (action == DropZoneAction::None) {
       grab->region.reset();
       grab->regionOutput = nullptr;
-      m_server->hideInsertHint();
+      hideMoveHint();
       return;
     }
     std::optional<wlr_box> content;
@@ -572,7 +586,7 @@ namespace umbriel {
     if (!content || content->width <= 0 || content->height <= 0) {
       grab->region.reset();
       grab->regionOutput = nullptr;
-      m_server->hideInsertHint();
+      hideMoveHint();
       return;
     }
     const int bar = grab->view->titleBarHeight();
@@ -580,7 +594,7 @@ namespace umbriel {
     content->height += bar;
     grab->region = hit;
     grab->regionOutput = output;
-    m_server->insertHint().show(output, *content, config().appearance.cornerRadius);
+    showMoveHint(output, *content);
   }
 
   void Cursor::finishMove() {
@@ -642,7 +656,7 @@ namespace umbriel {
   }
 
   void Cursor::finishTileMove() {
-    m_server->hideInsertHint();
+    hideMoveHint();
     auto* grab = std::get_if<MoveGrab>(&m_grab);
     if (grab == nullptr) {
       resetMode();
@@ -763,7 +777,7 @@ namespace umbriel {
       updateDropTarget();
       return;
     }
-    m_server->hideInsertHint();
+    hideMoveHint();
     retargetDragSize(*grab);
   }
 

@@ -809,7 +809,7 @@ namespace umbriel {
 
   void Cursor::resetMode() {
     clearDropZonePreview();
-    m_server->hideInsertHint();
+    hideMoveHint();
     cancelDataDragEdgeScroll();
     View* view = grabbedView();
     if (std::holds_alternative<ScrollDragGrab>(m_grab)) {
