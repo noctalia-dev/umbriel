@@ -93,6 +93,7 @@ namespace umbriel {
         && left.luminances.reference == right.luminances.reference
         && iccProfilesEqual(left.iccProfile, right.iccProfile)
         && left.decodeTransform == right.decodeTransform
+        && left.iccOnly == right.iccOnly
         && left.luminanceMultiplier == right.luminanceMultiplier
         && left.customLuminances == right.customLuminances
         && left.absoluteLuminance == right.absoluteLuminance

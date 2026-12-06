@@ -151,6 +151,7 @@ namespace umbriel {
     // staged: the frame paths' sdrGamutStaged decision, exposed for frame
     // builders outside Output (the output-management test-frame path).
     wlr_color_transform* stagedSdrGamutTransform() const;
+    bool sdrCalibrationStaged() const { return m_sdrCalibration && stagedSdrGamutTransform() != nullptr; }
     // Content decode for a sampled panel curve, shared with the descriptions
     // that advertise it. Null when the curve is named or an exact power.
     const SharedColorTransform& panelDecodeTransform() const { return m_panelDecodeTransform; }
@@ -286,6 +287,7 @@ namespace umbriel {
     // Cached SDR gamut transform, staged as the scene's supplied transform
     // while a characterization is active and sdr_gamut is "srgb".
     ColorTransformPtr m_sdrGamutTransform;
+    bool m_sdrCalibration = false;
     // Cached panel characterization feeding protocol descriptions and
     // diagnostics. Populated for both sdr_gamut policies ("native" stages no
     // transform at all but the panel is still characterized).

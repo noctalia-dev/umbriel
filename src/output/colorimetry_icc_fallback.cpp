@@ -10,9 +10,14 @@ namespace umbriel {
 
   IccParse parseIccProfile(std::span<const uint8_t> data, IccClassScope) {
     if (const std::string structureError = color_detail::iccStructureError(data); !structureError.empty()) {
-      return {.colorimetry = std::nullopt, .error = structureError, .warnings = {}};
+      return {.colorimetry = std::nullopt, .calibration = {}, .error = structureError, .warnings = {}};
     }
-    return {.colorimetry = std::nullopt, .error = "ICC profiles are unsupported (built without lcms2)", .warnings = {}};
+    return {
+        .colorimetry = std::nullopt,
+        .calibration = {},
+        .error = "ICC profiles are unsupported (built without lcms2)",
+        .warnings = {},
+    };
   }
 
   IccProfileStore iccStoreForPanel(const PanelColorimetry*) {
