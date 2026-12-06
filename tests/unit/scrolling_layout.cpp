@@ -149,6 +149,18 @@ UMBRIEL_TEST(aWindowLeftAloneSplitsEvenlyWithTheNextOne) {
   CHECK_NEAR(fixture.layout.targetBox(stub(0)).height, fixture.layout.targetBox(stub(2)).height, 1);
 }
 
+UMBRIEL_TEST(anExpelledWindowSplitsEvenlyWithTheNextOne) {
+  Fixture fixture;
+  fixture.addColumns(3);
+  CHECK(fixture.layout.consume(stub(1), -1));
+  CHECK(fixture.layout.setHeightFraction(stub(1), 0.8));
+  CHECK(fixture.layout.expel(stub(1), 1));
+
+  CHECK(fixture.layout.consume(stub(2), -1));
+  fixture.layout.arrange(kUsable);
+  CHECK_NEAR(fixture.layout.targetBox(stub(1)).height, fixture.layout.targetBox(stub(2)).height, 1);
+}
+
 UMBRIEL_TEST(aWindowLeftAloneKeepsTheFreeSpaceAroundIt) {
   Fixture fixture;
   fixture.addColumns(2);

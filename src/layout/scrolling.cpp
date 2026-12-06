@@ -779,7 +779,7 @@ namespace umbriel {
     Column column;
     column.widthFrac = erased.rememberedExtent > 0.0 ? erased.rememberedExtent
                                                      : m_config->scrolling.defaultExtentFraction.value_or(0.5);
-    insertRow(column, 0, view, erased.heightWeight, 0.0);
+    insertRow(column, 0, view, 1.0, 0.0);
     if (opensTabbed()) {
       column.tabs.form(0, 1, 0);
     }
