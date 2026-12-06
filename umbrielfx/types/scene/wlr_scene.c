@@ -2700,7 +2700,16 @@ bool scene_node_invisible(struct wlr_scene_node* node) {
     return shadow->color[3] == 0.f;
   } else if (node->type == WLR_SCENE_NODE_BLUR) {
     struct wlr_scene_blur* blur = wlr_scene_blur_from_node(node);
-    return blur->alpha <= 0.0f || blur->strength <= 0.0f;
+    if (blur->alpha <= 0.0f) {
+      return true;
+    }
+    // A backdrop program draws at zero native strength, so only then does the addon lookup run.
+    if (blur->strength <= 0.0f) {
+      const struct scene_animation* animation = scene_animation_get(node);
+      return animation == NULL
+          || animation->shaders[FX_SLOT_WINDOW] == NULL
+          || animation->shaders[FX_SLOT_WINDOW]->kind != FX_EFFECT_BACKDROP;
+    }
   }
 
   return false;
@@ -3300,6 +3309,7 @@ static bool scene_output_render_compositions(
       *capture_failed = capture_exclusion && fx_pass->animation_failed;
     }
     wlr_output_add_software_cursors_to_render_pass(output, render_pass, &data->damage);
+    render_output_zoom(output_effects, &clean);
     if (!*capture_failed && fx_render_pass_save_effect_capture(fx_pass)) {
       fx_pass->output_buffer->effect_capture_owner = scene_output;
       // Start the display composition from the background again.
@@ -3855,6 +3865,7 @@ static bool scene_output_build_state(
 
   if (!cursors_drawn) {
     wlr_output_add_software_cursors_to_render_pass(output, render_pass, &render_data.damage);
+    render_output_zoom(output_effects, &render_data);
   }
 
   if (blur_saved_pixels != NULL) {

@@ -299,6 +299,9 @@ Dragging windows between previews and creating workspaces by dropping into a gap
 | `session-quit [skip-confirmation]`                    | Quit the session, confirming first unless told to skip |
 | `shortcuts-inhibit-toggle`                            | Toggle shortcuts inhibition for the focused surface    |
 | `submap <name>`                                       | Enter a submap layer, or leave one with 'reset'        |
+| `zoom-in`                                             | Magnify the output under the pointer one step          |
+| `zoom-out`                                            | Zoom the output under the pointer out one step         |
+| `zoom-reset`                                          | Unzoom the output under the pointer                    |
 
 ## Layout differences
 
@@ -329,5 +332,6 @@ See [Layout](layout.md) for geometry, directions, and resizing behavior.
 - An action unavailable in the active layout does nothing from a keybind and returns an explanatory error through `umbriel msg`.
 - `spawn` supplies an activation token and records the pointer-preferred output and its active workspace. The launched application's first window opens there even if you switch workspaces while it starts. Opening on a workspace you left is silent, and explicit `default_output`, `default_workspace`, and `default_scratchpad` window rules take precedence. `focus_on_activate` controls whether an activation request focuses the window, not the recorded launch destination. Autostart commands do not receive a token or recorded placement. A `spawn` reply says nothing about the launched program, so a program that starts nothing still answers `{"ok": null}`; Umbriel records the launch in its own log, naming the command and the process it created, and [A launched program does not appear](troubleshooting.md#a-launched-program-does-not-appear) describes the queries that find a launch and whatever the program wrote.
 - `spawn-floating` records the same launch and opens that first window floating, as a `default_floating = true` window rule would; a window rule that sets `default_floating` takes precedence.
+- `zoom-in` and `zoom-out` scale an output by 1.25 per step, up to 16 times, and animate between steps. The view is magnified about the pointer and follows it, so the content under the pointer stays under it and clicks land where the cursor shows. The cursor is magnified too. A zoomed output stays zoomed while the pointer is on another output, behind the session lock, and while the pointer is hidden. Screencasts and screenshots show the zoom only with [`effects.in_capture`](effects.md#settings). Bind them to wheel steps for scroll zoom, for example `"Mod+Ctrl+WheelUp" = "zoom-in"` as the example configuration does.
 - Bare `session-quit` asks for confirmation. Use `session-quit skip-confirmation` only when an immediate exit is intended.
 - `workspace-arrange` applies geometry calculated by a temporary layout to eligible windows in a stacking workspace. It does not change the workspace's layout mode. The focused window is inserted first, so it becomes the master in a master arrangement. Minimized, pinned, attached, and fullscreen windows are excluded.

@@ -695,6 +695,9 @@ namespace umbriel {
          "Switch to the selected workspace", KeybindAction::WorkspaceSwitch, ActionArgKind::WorkspaceSwitch},
         {"workspace-toggle-show-desktop", "", "Minimize or restore the workspace's floating windows",
          KeybindAction::WorkspaceToggleShowDesktop},
+        {"zoom-in", "", "Magnify the output under the pointer one step", KeybindAction::ZoomIn},
+        {"zoom-out", "", "Zoom the output under the pointer out one step", KeybindAction::ZoomOut},
+        {"zoom-reset", "", "Unzoom the output under the pointer", KeybindAction::ZoomReset},
     };
 
   } // namespace
