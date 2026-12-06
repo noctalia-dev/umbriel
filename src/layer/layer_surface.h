@@ -80,8 +80,9 @@ namespace umbriel {
     void updateBlur();
     // The rules `layer` matches. The constructor passes the requested layer, which the surface has not committed yet.
     [[nodiscard]] ResolvedLayerRule resolveRule(uint32_t layer) const;
-    // Re-resolve the layer rules and re-send the scale hints when `supersample` flips.
+    // Re-resolve the layer rules, refresh capture protection, and re-send the scale hints when `supersample` flips.
     void resolveRules();
+    void updateCaptureProtection();
     void applyConfig();
     void refreshStartupRuleEffects();
     void applyFadeAlpha();

@@ -22,12 +22,10 @@
 #include "lock/session_lock.h"
 #include "output/output.h"
 #include "overview/overview.h"
-#include "scene/cheatsheet.h"
 #include "scene/color.h"
-#include "scene/config_banner.h"
 #include "scene/effect_registry.h"
 #include "scene/hint_rect.h"
-#include "scene/quit_confirm.h"
+#include "server/activation.h"
 #include "server/allocator.h"
 #include "server/backend_manager.h"
 #include "server/background_effect.h"
@@ -36,9 +34,17 @@
 #include "server/dmabuf_implicit_barrier.h"
 #include "server/drm_lease.h"
 #include "server/ipc.h"
+#include "server/keyboards.h"
+#include "server/overlays.h"
+#include "server/permissions.h"
+#include "server/pointer_devices.h"
+#include "server/switches.h"
 #include "server/syncobj_acquire_barrier.h"
 #include "server/syncobj_superseded_release.h"
 #include "server/syncobj_unmap_release.h"
+#include "server/tablet_devices.h"
+#include "server/toplevel_icon_protocol.h"
+#include "server/touch_devices.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
@@ -278,334 +284,23 @@ namespace umbriel {
 
   } // namespace
 
-  void Server::setScreenCastActive(bool active) {
-    if (m_screenCastActive == active) {
-      return;
-    }
-    m_screenCastActive = active;
-    m_screenCastDynamicConfirmed = false;
-    m_pendingScreenCastCommand.reset();
-    if (m_quitConfirm != nullptr
-        && m_quitConfirm->visible()
-        && m_quitConfirm->kind() == QuitConfirm::Kind::ScreenCastDynamic) {
-      m_quitConfirm->hide();
-    }
-  }
-
-  void Server::clearScreenCastTarget() {
-    if (m_quitConfirm != nullptr
-        && m_quitConfirm->visible()
-        && m_quitConfirm->kind() == QuitConfirm::Kind::ScreenCastDynamic) {
-      dismissConfirmation();
-    }
-    m_screenCastCommand.kind = ScreenCastCommandKind::Clear;
-    m_screenCastCommand.value.clear();
-    ++m_screenCastCommand.serial;
-    if (m_ipc != nullptr) {
-      m_ipc->notifyScreenCastChanged();
-    }
-  }
-
-  bool Server::requestScreenCastCommand(ScreenCastCommandKind kind, std::string value, std::string* error) {
-    if (!m_screenCastActive) {
-      if (error != nullptr) {
-        *error = "no active screencast";
-      }
-      return false;
-    }
-
-    ScreenCastCommand requested{.kind = kind, .value = std::move(value)};
-    if (config().screenCast.disableDynamicConfirmation || m_screenCastDynamicConfirmed) {
-      if (m_quitConfirm != nullptr
-          && m_quitConfirm->visible()
-          && m_quitConfirm->kind() == QuitConfirm::Kind::ScreenCastDynamic) {
-        dismissConfirmation();
-      }
-      m_screenCastCommand.kind = requested.kind;
-      m_screenCastCommand.value = std::move(requested.value);
-      ++m_screenCastCommand.serial;
-      if (m_ipc != nullptr) {
-        m_ipc->notifyScreenCastChanged();
-      }
-      return true;
-    }
-
-    if (m_quitConfirm == nullptr || sessionLocked()) {
-      if (error != nullptr) {
-        *error = "screencast target change confirmation is unavailable";
-      }
-      return false;
-    }
-    if (m_quitConfirm->visible()) {
-      if (m_quitConfirm->kind() != QuitConfirm::Kind::ScreenCastDynamic) {
-        if (error != nullptr) {
-          *error = "another confirmation is active";
-        }
-        return false;
-      }
-      m_pendingScreenCastCommand = std::move(requested);
-      confirmScreenCastDynamic();
-      return true;
-    }
-
-    m_pendingScreenCastCommand = std::move(requested);
-    m_quitConfirm->show(QuitConfirm::Kind::ScreenCastDynamic);
-    return true;
-  }
-
-  bool Server::setScreenCastOutput(const Output& output, std::string* error) {
-    return requestScreenCastCommand(ScreenCastCommandKind::SetOutput, output.wlr()->name, error);
-  }
-
-  bool Server::setScreenCastWindow(const View& view, std::string* error) {
-    const char* identifier = view.extForeignIdentifier();
-    if (identifier == nullptr) {
-      if (error != nullptr) {
-        *error = "window has no capture identifier";
-      }
-      return false;
-    }
-    return requestScreenCastCommand(ScreenCastCommandKind::SetWindow, identifier, error);
-  }
-
-  bool Server::followScreenCastWindow(std::string* error) {
-    return requestScreenCastCommand(ScreenCastCommandKind::FollowWindow, {}, error);
-  }
-
-  bool Server::followScreenCastOutput(std::string* error) {
-    return requestScreenCastCommand(ScreenCastCommandKind::FollowOutput, {}, error);
-  }
-
-  void Server::confirmScreenCastDynamic() {
-    if (!m_screenCastActive || !m_pendingScreenCastCommand) {
-      dismissConfirmation();
-      return;
-    }
-    ScreenCastCommand requested = std::move(*m_pendingScreenCastCommand);
-    m_pendingScreenCastCommand.reset();
-    m_screenCastDynamicConfirmed = true;
-    if (m_quitConfirm != nullptr) {
-      m_quitConfirm->hide();
-    }
-    m_screenCastCommand.kind = requested.kind;
-    m_screenCastCommand.value = std::move(requested.value);
-    ++m_screenCastCommand.serial;
-    if (m_ipc != nullptr) {
-      m_ipc->notifyScreenCastChanged();
-    }
-  }
-
-  void Server::dismissConfirmation() {
-    if (m_pendingGlobalShortcutsId != 0 && m_globalShortcuts != nullptr) {
-      const auto id = std::exchange(m_pendingGlobalShortcutsId, 0);
-      m_globalShortcuts->authorizeSession(id, GlobalShortcutsBridge::Authorization::Cancelled);
-    }
-    if (m_pendingCaptureId != 0 && m_inputCapture != nullptr) {
-      const auto id = std::exchange(m_pendingCaptureId, 0);
-      m_inputCapture->authorizeSession(id, false);
-    }
-    if (m_pendingInputId != 0) {
-      const auto id = std::exchange(m_pendingInputId, 0);
-      m_deniedInputNames.insert(m_pendingInputName);
-      kLog.info("input permission denied id={} app='{}'", id, m_pendingInputName);
-      m_pendingInputName.clear();
-      if (m_eisInput != nullptr) {
-        m_eisInput->authorizeClient(id, false);
-      }
-    }
-    if (m_quitConfirm != nullptr
-        && m_quitConfirm->visible()
-        && m_quitConfirm->kind() == QuitConfirm::Kind::ScreenCastDynamic) {
-      m_pendingScreenCastCommand.reset();
-    }
-    if (m_quitConfirm != nullptr) {
-      m_quitConfirm->hide();
-    }
-  }
-
-  void Server::requestInputEmulation(uint64_t id, std::string_view name) {
-    const std::string application(name);
-    if (m_allowedInputNames.contains(application) && !sessionLocked()) {
-      m_eisInput->authorizeClient(id, true);
-      return;
-    }
-    if (application.empty()
-        || application.size() > 256
-        || sessionLocked()
-        || m_deniedInputNames.contains(application)
-        || m_quitConfirm == nullptr
-        || m_quitConfirm->visible()) {
-      m_eisInput->authorizeClient(id, false);
-      return;
-    }
-    m_pendingInputId = id;
-    m_pendingInputName = application;
-    std::string displayName;
-    for (const unsigned char character : application) {
-      displayName += character >= 32 && character < 127 ? static_cast<char>(character) : '?';
-    }
-    kLog.info("input permission requested id={} app='{}'", id, displayName);
-    m_quitConfirm->showInputEmulation(displayName);
-  }
-
-  void Server::confirmInputEmulation() {
-    if (m_pendingInputId == 0 || m_eisInput == nullptr || sessionLocked()) {
-      dismissConfirmation();
-      return;
-    }
-    const auto id = std::exchange(m_pendingInputId, 0);
-    m_allowedInputNames.insert(m_pendingInputName);
-    kLog.info("input permission granted id={} app='{}'", id, m_pendingInputName);
-    m_pendingInputName.clear();
-    m_quitConfirm->hide();
-    m_eisInput->authorizeClient(id, true);
-  }
-
-  void Server::cancelInputEmulation(uint64_t id) {
-    if (id != m_pendingInputId) {
-      return;
-    }
-    m_pendingInputId = 0;
-    m_pendingInputName.clear();
-    if (m_quitConfirm != nullptr && m_quitConfirm->kind() == QuitConfirm::Kind::InputEmulation) {
-      m_quitConfirm->hide();
-    }
-  }
-
-  void Server::requestInputCapture(uint64_t id, std::string_view name, uint32_t persistMode) {
-    if (m_stopping
-        || m_sessionLock != nullptr
-        || sessionLocked()
-        || (m_session != nullptr && !m_session->active)
-        || name.size() > 256
-        || m_quitConfirm == nullptr
-        || m_quitConfirm->visible()
-        || (m_inputCapture != nullptr && m_inputCapture->active())) {
-      m_inputCapture->authorizeSession(id, false);
-      return;
-    }
-    m_pendingCaptureId = id;
-    std::string label;
-    for (const unsigned char character : name) {
-      label += character >= 32 && character < 127 ? static_cast<char>(character) : '?';
-    }
-    m_quitConfirm->showInputCapture(label.empty() ? "Unknown application" : label, persistMode);
-    if (!m_quitConfirm->visible()) {
-      dismissConfirmation();
-    }
-  }
-
-  void Server::confirmInputCapture(bool remember) {
-    if (m_pendingCaptureId == 0
-        || m_inputCapture == nullptr
-        || m_sessionLock != nullptr
-        || sessionLocked()
-        || (m_session != nullptr && !m_session->active)
-        || (remember && (m_quitConfirm == nullptr || !m_quitConfirm->canRememberInputCapture()))) {
-      dismissConfirmation();
-      return;
-    }
-    const auto id = std::exchange(m_pendingCaptureId, 0);
-    m_quitConfirm->hide();
-    m_inputCapture->authorizeSession(id, true, remember);
-  }
-
-  void Server::cancelInputCapture(uint64_t id) {
-    if (m_pendingCaptureId != id) {
-      return;
-    }
-    m_pendingCaptureId = 0;
-    if (m_quitConfirm != nullptr && m_quitConfirm->kind() == QuitConfirm::Kind::InputCapture) {
-      m_quitConfirm->hide();
-    }
-  }
-
-  void Server::requestGlobalShortcuts(uint64_t id, std::string_view application, const GlobalShortcutBind& bind) {
-    if (m_stopping
-        || m_sessionLock != nullptr
-        || sessionLocked()
-        || (m_session != nullptr && !m_session->active)
-        || m_quitConfirm == nullptr
-        || m_quitConfirm->visible()
-        || m_pendingGlobalShortcutsId != 0
-        || (m_inputCapture != nullptr && m_inputCapture->active())) {
-      m_globalShortcuts->authorizeSession(id, GlobalShortcutsBridge::Authorization::Failed);
-      return;
-    }
-    m_pendingGlobalShortcutsId = id;
-    m_quitConfirm->showGlobalShortcuts(application, bind.shortcuts);
-    if (!m_quitConfirm->visible()) {
-      failGlobalShortcuts();
-    }
-  }
-
-  void Server::confirmGlobalShortcuts() {
-    if (m_pendingGlobalShortcutsId == 0) {
-      return;
-    }
-    if (m_stopping
-        || m_sessionLock != nullptr
-        || sessionLocked()
-        || (m_session != nullptr && !m_session->active)
-        || (m_inputCapture != nullptr && m_inputCapture->active())
-        || m_quitConfirm == nullptr
-        || !m_quitConfirm->visible()
-        || m_quitConfirm->kind() != QuitConfirm::Kind::GlobalShortcuts) {
-      failGlobalShortcuts();
-      return;
-    }
-    if (m_quitConfirm->refreshShortcutApproval()) {
-      return;
-    }
-    if (!m_quitConfirm->shortcutPageFinal()) {
-      m_quitConfirm->advanceShortcutPage();
-      return;
-    }
-    const auto id = std::exchange(m_pendingGlobalShortcutsId, 0);
-    m_quitConfirm->hide();
-    m_globalShortcuts->authorizeSession(id, GlobalShortcutsBridge::Authorization::Approved);
-  }
-
-  void Server::failGlobalShortcuts() {
-    if (m_pendingGlobalShortcutsId == 0) {
-      return;
-    }
-    const auto id = std::exchange(m_pendingGlobalShortcutsId, 0);
-    if (m_quitConfirm != nullptr && m_quitConfirm->kind() == QuitConfirm::Kind::GlobalShortcuts) {
-      m_quitConfirm->hide();
-    }
-    if (m_globalShortcuts != nullptr) {
-      m_globalShortcuts->authorizeSession(id, GlobalShortcutsBridge::Authorization::Failed);
-    }
-  }
-
-  void Server::cancelGlobalShortcuts(uint64_t id) {
-    if (id != m_pendingGlobalShortcutsId) {
-      return;
-    }
-    m_pendingGlobalShortcutsId = 0;
-    if (m_quitConfirm != nullptr && m_quitConfirm->kind() == QuitConfirm::Kind::GlobalShortcuts) {
-      m_quitConfirm->hide();
-    }
-  }
-
   void Server::inputCaptureStateChanged(bool active) {
     if (m_stopping) {
       return;
     }
     if (active && m_globalShortcuts != nullptr) {
-      failGlobalShortcuts();
+      m_permissions->failGlobalShortcuts();
       m_globalShortcuts->suspend();
     }
     const uint32_t capabilities = active ? m_inputCapture->capabilities() : m_inputCaptureCapabilities;
     m_inputCaptureCapabilities = active ? capabilities : 0;
     m_pendingReleases.clearForCapture((capabilities & 1U) != 0, (capabilities & 2U) != 0);
     if ((capabilities & 1U) != 0) {
-      for (const auto& keyboard : m_keyboards) {
+      for (const auto& keyboard : m_keyboards->all()) {
         keyboard->prepareInputCapture(!active);
       }
       if (active) {
-        notifyKeyboardClearFocus();
+        m_keyboards->notifyClearFocus();
         m_seat->notifyPointerModifiers(true);
       } else if (!sessionLocked()) {
         refocus();
@@ -624,15 +319,7 @@ namespace umbriel {
   bool Server::physicalInputDevice(const wlr_input_device* device) const {
     return device != nullptr
         && (m_eisInput == nullptr || !m_eisInput->ownsDevice(device))
-        && std::ranges::none_of(m_virtualPointers, [device](const auto& pointer) {
-             return &pointer->vpointer->pointer.base == device;
-           });
-  }
-
-  bool Server::keyboardKeyConsumed(wlr_keyboard* keyboard, uint32_t keycode) const {
-    const auto entry =
-        std::ranges::find_if(m_keyboards, [keyboard](const auto& candidate) { return candidate->wlr() == keyboard; });
-    return entry != m_keyboards.end() && (*entry)->consumedKeycodes().contains(keycode);
+        && (m_pointers == nullptr || !m_pointers->isVirtual(device));
   }
 
   void Server::onSessionActive(wl_listener* listener, void* /*data*/) {
@@ -640,15 +327,15 @@ namespace umbriel {
     self = wl_container_of(listener, self, m_sessionActive);
     self->updateDrmLeaseState();
     if (!self->m_session->active) {
-      self->failGlobalShortcuts();
+      self->m_permissions->failGlobalShortcuts();
       if (self->m_globalShortcuts != nullptr) {
         self->m_globalShortcuts->suspend();
       }
       if (self->m_inputCapture != nullptr) {
         self->m_inputCapture->suspend();
       }
-      if (self->m_pendingCaptureId != 0) {
-        self->dismissConfirmation();
+      if (self->m_permissions->captureApprovalPending()) {
+        self->m_permissions->dismissConfirmation();
       }
     }
   }
@@ -658,20 +345,6 @@ namespace umbriel {
       m_drmLeaseManager->setActive(
           !m_stopping && !m_sessionLocked && m_sessionLock == nullptr && (m_session == nullptr || m_session->active)
       );
-    }
-  }
-
-  void Server::stopFollowingScreenCast() {
-    if (m_quitConfirm != nullptr
-        && m_quitConfirm->visible()
-        && m_quitConfirm->kind() == QuitConfirm::Kind::ScreenCastDynamic) {
-      dismissConfirmation();
-    }
-    m_screenCastCommand.kind = ScreenCastCommandKind::FollowStop;
-    m_screenCastCommand.value.clear();
-    ++m_screenCastCommand.serial;
-    if (m_ipc != nullptr) {
-      m_ipc->notifyScreenCastChanged();
     }
   }
 
@@ -849,7 +522,7 @@ namespace umbriel {
     // the compositor so ext-background-effect's surfaces can be looked up, and
     // before any client can bind it.
     const Config::Appearance::Blur& blur = config().appearance.blur;
-    m_backgroundEffect = std::make_unique<BackgroundEffectManager>(m_display, blur.enabled && blur.clientRequests);
+    m_backgroundEffect = std::make_unique<BackgroundEffectManager>(m_display, config().clientBlurAvailable());
     if (m_backgroundEffect->global() == nullptr) {
       throw std::runtime_error("failed to create ext-background-effect manager");
     }
@@ -860,38 +533,19 @@ namespace umbriel {
     m_sceneLayout = wlr_scene_attach_output_layout(m_scene, m_outputLayout);
     wlr_scene_set_background_color(m_scene, config().colors.backdrop.data());
 
-    // Global stacking keeps scratchpads above normal windows and below drag, panels, fullscreen, overlays, and lock.
-    // ScratchpadManager::updateStacking() lifts them above fullscreen windows, still below pinned ones, while a shown
-    // pad would otherwise be hidden behind fullscreen.
-    // Per-output layer trees keep normal windows below panels.
     m_backdrop = wlr_scene_rect_create(&m_scene->tree, 0, 0, config().colors.backdrop.data());
     wlr_scene_rect_set_corner_radius(m_backdrop, 0);
-    m_shellLayerTrees[ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND] = wlr_scene_tree_create(&m_scene->tree);
-    m_overviewBlurTree = wlr_scene_tree_create(&m_scene->tree);
-    wlr_scene_node_set_enabled(&m_overviewBlurTree->node, false);
-    m_shellLayerTrees[ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM] = wlr_scene_tree_create(&m_scene->tree);
-    m_xdgTree = wlr_scene_tree_create(&m_scene->tree);
-    m_scratchpadTree = wlr_scene_tree_create(&m_scene->tree);
-    m_scratchpadManager = std::make_unique<ScratchpadManager>(*this, m_scratchpadTree);
-    m_overviewTree = wlr_scene_tree_create(&m_scene->tree);
-    wlr_scene_node_set_enabled(&m_overviewTree->node, false);
-    m_dragTree = wlr_scene_tree_create(&m_scene->tree);
-    m_dragIconTree = wlr_scene_tree_create(&m_scene->tree);
-    m_shellLayerTrees[ZWLR_LAYER_SHELL_V1_LAYER_TOP] = wlr_scene_tree_create(&m_scene->tree);
-    m_fullscreenTree = wlr_scene_tree_create(&m_scene->tree);
-    m_pinnedTree = wlr_scene_tree_create(&m_scene->tree);
-    m_xwaylandUnmanagedTree = wlr_scene_tree_create(&m_scene->tree);
-    m_shellLayerTrees[ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY] = wlr_scene_tree_create(&m_scene->tree);
-    m_imPopupTree = wlr_scene_tree_create(&m_scene->tree);
-    m_cheatsheetTree = wlr_scene_tree_create(&m_scene->tree);
-    m_bannerTree = wlr_scene_tree_create(&m_scene->tree);
-    m_quitConfirmTree = wlr_scene_tree_create(&m_scene->tree);
-    m_lockTree = wlr_scene_tree_create(&m_scene->tree);
-    m_lockBlank = wlr_scene_rect_create(m_lockTree, 0, 0, config().colors.backdrop.data());
+    m_sceneRoots = std::make_unique<SceneRoots>(m_scene);
+    wlr_scene_node_lower_to_bottom(&m_backdrop->node);
+    m_scratchpadManager = std::make_unique<ScratchpadManager>(*this, m_sceneRoots->tree(SceneRoot::Scratchpads));
+    m_overlays = std::make_unique<Overlays>(*this, m_sceneRoots->tree(SceneRoot::Overlays));
+    m_permissions = std::make_unique<Permissions>(*this);
+    m_pointers = std::make_unique<PointerDevices>(*this);
+    m_switches = std::make_unique<Switches>(*this);
+    m_touchDevices = std::make_unique<TouchDevices>(*this);
+    m_lockBlank = wlr_scene_rect_create(m_sceneRoots->tree(SceneRoot::Lock), 0, 0, config().colors.backdrop.data());
     wlr_scene_rect_set_corner_radius(m_lockBlank, 0);
     wlr_scene_node_set_enabled(&m_lockBlank->node, false);
-    wlr_scene_node_set_enabled(&m_lockTree->node, false);
-    wlr_scene_node_lower_to_bottom(&m_backdrop->node);
     m_effects.syncLightLayer();
 
     m_gammaManager = wlr_gamma_control_manager_v1_create(m_display);
@@ -926,6 +580,17 @@ namespace umbriel {
     }
     m_setXdgToplevelTag.notify = onSetXdgToplevelTag;
     wl_signal_add(&m_xdgToplevelTagManager->events.set_tag, &m_setXdgToplevelTag);
+
+    m_xdgToplevelIconManager = wlr_xdg_toplevel_icon_manager_v1_create(m_display, 1);
+    if (m_xdgToplevelIconManager == nullptr) {
+      throw std::runtime_error("failed to create XDG toplevel icon manager");
+    }
+    std::array<int, 8> preferredIconSizes = {16, 24, 32, 48, 64, 96, 128, 256};
+    wlr_xdg_toplevel_icon_manager_v1_set_sizes(
+        m_xdgToplevelIconManager, preferredIconSizes.data(), preferredIconSizes.size()
+    );
+    m_setXdgToplevelIcon.notify = onSetXdgToplevelIcon;
+    wl_signal_add(&m_xdgToplevelIconManager->events.set_icon, &m_setXdgToplevelIcon);
 
     m_xdgDecorationManager = wlr_xdg_decoration_manager_v1_create(m_display);
     m_newXdgDecoration.notify = onNewXdgDecoration;
@@ -990,6 +655,7 @@ namespace umbriel {
     m_newImageCopySession.notify = onNewImageCopySession;
     wl_signal_add(&imageCopyManager->events.new_session, &m_newImageCopySession);
     m_captureScaleProtocol = std::make_unique<CaptureScaleProtocol>(*this);
+    m_toplevelIconProtocol = std::make_unique<ToplevelIconProtocol>(m_display);
 
     // Create the manager so apply/test listeners stay wired, but leave heads empty (see updateOutputManagerConfig).
     // Advertising a full configuration on bind currently takes down the desktop shell from this flake.
@@ -999,26 +665,18 @@ namespace umbriel {
     m_outputManagerTest.notify = onOutputManagerTest;
     wl_signal_add(&m_outputManager->events.test, &m_outputManagerTest);
 
-    m_xdgActivation = wlr_xdg_activation_v1_create(m_display);
-    m_newActivationToken.notify = onNewActivationToken;
-    wl_signal_add(&m_xdgActivation->events.new_token, &m_newActivationToken);
-    m_requestActivate.notify = onRequestActivate;
-    wl_signal_add(&m_xdgActivation->events.request_activate, &m_requestActivate);
+    m_activation = std::make_unique<Activation>(*this, m_display);
 
     m_cursor = std::make_unique<Cursor>(*this);
     // Registered after the cursor attaches to the layout: wlr_cursor's own listener clamps the pointer first.
     m_outputLayoutChange.notify = onOutputLayoutChange;
     wl_signal_add(&m_outputLayout->events.change, &m_outputLayoutChange);
     m_seat = std::make_unique<Seat>(*this);
-    m_padKeyboardFocusChange.notify = onPadKeyboardFocusChange;
-    wl_signal_add(&m_seat->wlr()->keyboard_state.events.focus_change, &m_padKeyboardFocusChange);
+    m_tabletDevices = std::make_unique<TabletDevices>(*this);
     m_layerKeyboardFocusChange.notify = onLayerKeyboardFocusChange;
     wl_signal_add(&m_seat->wlr()->keyboard_state.events.focus_change, &m_layerKeyboardFocusChange);
     m_inputMethodRelay = std::make_unique<InputMethodRelay>(*this);
-    m_keyboardLeds =
-        std::make_unique<KeyboardLeds>(wl_display_get_event_loop(m_display), [this](wlr_keyboard* keyboard) {
-          return m_inputMethodRelay == nullptr || !m_inputMethodRelay->ownsKeyboard(keyboard);
-        });
+    m_keyboards = std::make_unique<Keyboards>(*this);
     m_gestures = std::make_unique<Gestures>(*this);
     m_overview = std::make_unique<Overview>(*this);
     updateSeatCapabilities();
@@ -1105,8 +763,6 @@ namespace umbriel {
     if (m_sessionActive.link.next != nullptr) {
       wl_list_remove(&m_sessionActive.link);
     }
-    m_keyboardLeds.reset();
-    xkb_keymap_unref(m_compiledKeymap);
     if (m_cursor != nullptr) {
       m_cursor->finishToplevelDrag(false);
     }
@@ -1115,10 +771,6 @@ namespace umbriel {
     }
     if (m_sessionExitResultFd >= 0) {
       close(m_sessionExitResultFd);
-    }
-    if (m_lidStateReconcileIdle != nullptr) {
-      wl_event_source_remove(m_lidStateReconcileIdle);
-      m_lidStateReconcileIdle = nullptr;
     }
     if (m_rendererRecoveryIdle != nullptr) {
       wl_event_source_remove(m_rendererRecoveryIdle);
@@ -1136,6 +788,7 @@ namespace umbriel {
     wl_list_remove(&m_newOutput.link);
     wl_list_remove(&m_newInput.link);
     wl_list_remove(&m_newXdgToplevel.link);
+    wl_list_remove(&m_setXdgToplevelIcon.link);
     wl_list_remove(&m_setXdgToplevelTag.link);
     wl_list_remove(&m_newXdgDialog.link);
     wl_list_remove(&m_newXdgPopup.link);
@@ -1158,8 +811,7 @@ namespace umbriel {
       wl_list_remove(&track->destroy.link);
     }
     m_imageCopySessions.clear();
-    wl_list_remove(&m_newActivationToken.link);
-    wl_list_remove(&m_requestActivate.link);
+    m_activation.reset();
     wl_list_remove(&m_workspaceCommit.link);
     wl_list_remove(&m_setGamma.link);
     wl_list_remove(&m_outputManagerApply.link);
@@ -1167,7 +819,6 @@ namespace umbriel {
     wl_list_remove(&m_outputLayoutChange.link);
     wl_list_remove(&m_rendererLost.link);
     wl_list_remove(&m_toplevelCaptureRequest.link);
-    wl_list_remove(&m_padKeyboardFocusChange.link);
     wl_list_remove(&m_layerKeyboardFocusChange.link);
     // Scratchpad workspaces reference their output's group and their windows; park them while both still exist.
     if (m_scratchpadManager != nullptr) {
@@ -1180,9 +831,6 @@ namespace umbriel {
     m_insertHint.reset();
     // Each snapshot destroys its own scene tree.
     m_closeSnapshots.clear();
-    m_configBanner.reset();
-    // Owns scene nodes under m_scene; must go before the scene teardown below.
-    m_cheatsheet.reset();
     m_overview.reset();
     m_sessionLock.reset();
     m_layerSurfaces.clear();
@@ -1191,33 +839,13 @@ namespace umbriel {
     // keyboard focus through. The Xwayland client itself goes with the other Wayland clients below.
     m_xwayland.reset();
     m_eisInput.reset();
-    m_keyboards.clear();
+    m_keyboards.reset();
     m_manualShortcutsInhibit.clear();
     // The backend destroys physical input devices below, after the seat and cursor; detach their watchers first.
-    for (const auto& pointer : m_pointers) {
-      wl_list_remove(&pointer->destroy.link);
-    }
-    m_pointers.clear();
-    for (const auto& touch : m_touchDevices) {
-      wl_list_remove(&touch->destroy.link);
-    }
-    m_touchDevices.clear();
-    for (const auto& pad : m_tabletPads) {
-      wl_list_remove(&pad->destroy.link);
-      wl_list_remove(&pad->button.link);
-      wl_list_remove(&pad->ring.link);
-      wl_list_remove(&pad->strip.link);
-    }
-    m_tabletPads.clear();
-    for (const auto& tablet : m_tabletDevices) {
-      wl_list_remove(&tablet->destroy.link);
-    }
-    m_tabletDevices.clear();
-    for (const auto& entry : m_switchDevices) {
-      wl_list_remove(&entry->destroy.link);
-      wl_list_remove(&entry->toggle.link);
-    }
-    m_switchDevices.clear();
+    m_pointers.reset();
+    m_touchDevices.reset();
+    m_tabletDevices.reset();
+    m_switches.reset();
     m_outputs.clear();
     m_inputMethodRelay.reset();
     m_seat.reset();
@@ -1245,6 +873,7 @@ namespace umbriel {
       }
     }
     wl_display_destroy_clients(m_display);
+    m_toplevelIconProtocol.reset();
     m_drmLeaseManager.reset();
     m_colorManager.reset();
     m_dmabufImplicitBarrier.reset();
@@ -1252,11 +881,11 @@ namespace umbriel {
     m_syncobjAcquireBarrier.reset();
     m_syncobjUnmapRelease.reset();
     m_syncobjSupersededRelease.reset();
+    // Ipc and portal teardown above can still report screen cast and approval changes.
+    m_permissions.reset();
     // Chrome components destroy scene nodes in their destructors, so they must go before the scene tree does; otherwise
     // the destructor body frees the nodes and the member destructors touch already-freed memory.
-    m_quitConfirm.reset();
-    m_cheatsheet.reset();
-    m_configBanner.reset();
+    m_overlays.reset();
     m_scratchpadManager.reset();
     wlr_scene_node_destroy(&m_scene->tree.node);
     wlr_allocator_destroy(m_allocator);
@@ -1361,7 +990,7 @@ namespace umbriel {
     }
     m_socketName = socket;
 
-    refreshSystemKeymap();
+    m_keyboards->refreshSystemKeymap();
     if (!wlr_backend_start(m_backend)) {
       wlr_log(WLR_ERROR, "failed to start backend");
       return false;
@@ -1450,16 +1079,16 @@ namespace umbriel {
 
     m_inputCapture = std::make_unique<InputCapture>(*this);
     m_inputCapture->setAuthorize([this](uint64_t id, std::string_view name, uint32_t persistMode) {
-      requestInputCapture(id, name, persistMode);
+      m_permissions->requestInputCapture(id, name, persistMode);
     });
-    m_inputCapture->setAuthorizationCancelled([this](uint64_t id) { cancelInputCapture(id); });
+    m_inputCapture->setAuthorizationCancelled([this](uint64_t id) { m_permissions->cancelInputCapture(id); });
     m_inputCapture->setActiveChanged([this](bool active) { inputCaptureStateChanged(active); });
     m_globalShortcuts = std::make_unique<GlobalShortcuts>(*this);
     m_globalShortcuts->setAuthorize([this](auto id, auto application, const auto& bind) {
-      requestGlobalShortcuts(id, application, bind);
+      m_permissions->requestGlobalShortcuts(id, application, bind);
     });
-    m_globalShortcuts->setAuthorizationCancelled([this](auto id) { cancelGlobalShortcuts(id); });
-    for (const auto& keyboard : m_keyboards) {
+    m_globalShortcuts->setAuthorizationCancelled([this](auto id) { m_permissions->cancelGlobalShortcuts(id); });
+    for (const auto& keyboard : m_keyboards->all()) {
       for (size_t index = 0; index < keyboard->wlr()->num_keycodes; ++index) {
         m_globalShortcuts->observeKey(keyboard.get(), keyboard->wlr()->keycodes[index], 0, true);
       }
@@ -1480,8 +1109,10 @@ namespace umbriel {
       m_eisInput->setAuthenticate([this](pid_t peer) {
         return m_xwayland != nullptr && m_xwayland->authenticateInputPeer(peer);
       });
-      m_eisInput->setAuthorize([this](uint64_t id, std::string_view name) { requestInputEmulation(id, name); });
-      m_eisInput->setAuthorizationCancelled([this](uint64_t id) { cancelInputEmulation(id); });
+      m_eisInput->setAuthorize([this](uint64_t id, std::string_view name) {
+        m_permissions->requestInputEmulation(id, name);
+      });
+      m_eisInput->setAuthorizationCancelled([this](uint64_t id) { m_permissions->cancelInputEmulation(id); });
       m_xwayland = std::make_unique<Xwayland>(*this);
       if (m_xwayland->available() && m_xwayland->setInputSocket(m_eisInput->socketFd())) {
         setenv("DISPLAY", m_xwayland->displayName(), 1);
@@ -1512,8 +1143,7 @@ namespace umbriel {
     // Initial libinput switch events are dispatched synchronously inside
     // wlr_backend_start(). Publish their settled aggregate only after IPC and
     // the configured child environment are ready.
-    m_lidState.setReady();
-    reconcileLidState();
+    m_switches->start();
 
     m_startTime = std::chrono::steady_clock::now();
     m_startupRulesTimer = wl_event_loop_add_timer(loop, onStartupRulesTimer, this);
@@ -1535,13 +1165,8 @@ namespace umbriel {
       });
       m_configWatcher->watch(configWatchPaths());
     }
-    m_configBanner = std::make_unique<ConfigBanner>(*this, m_bannerTree);
+    m_overlays->start(config().general.showCheatsheet);
     showConfigDiagnostics();
-    m_cheatsheet = std::make_unique<Cheatsheet>(*this, m_cheatsheetTree);
-    if (config().general.showCheatsheet) {
-      m_cheatsheet->showOnStartup();
-    }
-    m_quitConfirm = std::make_unique<QuitConfirm>(*this, m_quitConfirmTree);
     if (!notifyServiceReady(notifySocket) || (!m_nested && !dinitReady.notify())) {
       kLog.error("failed to report session readiness: {}", std::strerror(errno));
       return false;
@@ -1566,7 +1191,7 @@ namespace umbriel {
           "general.xwayland is enabled, but the Xwayland server could not be created; X11 applications will not work";
       diagnostics.push_back(std::move(diagnostic));
     }
-    m_configBanner->show(diagnostics);
+    m_overlays->showDiagnostics(diagnostics);
   }
 
   void Server::markDirty(Dirty what) {
@@ -1580,21 +1205,19 @@ namespace umbriel {
     }
   }
 
-  void Server::relayoutBanner() {
-    if (m_configBanner != nullptr) {
-      m_configBanner->relayout();
+  void Server::flushChrome(Dirty fromOutput) {
+    const Dirty pending = fromOutput | std::exchange(m_dirty, Dirty::None);
+    if (has(pending, Dirty::Banner)) {
+      m_overlays->relayoutBanner();
     }
-  }
-
-  void Server::relayoutCheatsheet() {
-    if (m_cheatsheet != nullptr) {
-      m_cheatsheet->relayout();
+    if (has(pending, Dirty::Backdrop)) {
+      updateBackdrop();
     }
-  }
-
-  void Server::relayoutQuitConfirm() {
-    if (m_quitConfirm != nullptr) {
-      m_quitConfirm->relayout();
+    if (has(pending, Dirty::Cheatsheet)) {
+      m_overlays->relayoutCheatsheet();
+    }
+    if (has(pending, Dirty::QuitConfirm)) {
+      m_overlays->relayoutConfirmation();
     }
   }
 
@@ -1608,7 +1231,7 @@ namespace umbriel {
 
   void Server::stop() {
     m_stopping = true;
-    failGlobalShortcuts();
+    m_permissions->failGlobalShortcuts();
     if (m_globalShortcuts != nullptr) {
       m_globalShortcuts->suspend();
       wl_display_flush_clients(m_display);
@@ -1725,7 +1348,7 @@ namespace umbriel {
 
   HintRect& Server::insertHint() {
     if (m_insertHint == nullptr) {
-      m_insertHint = std::make_unique<HintRect>(*this, dragTree());
+      m_insertHint = std::make_unique<HintRect>(*this, m_sceneRoots->tree(SceneRoot::Drag));
     }
     return *m_insertHint;
   }
@@ -1737,23 +1360,10 @@ namespace umbriel {
   }
 
   void Server::setEffectLightLayer(bool present) {
-    if (present && m_effectLightTree == nullptr && m_dragIconTree != nullptr) {
-      // Ring illumination stays below panels and pinned content, above dragged windows.
-      m_effectLightTree = wlr_scene_tree_create(&m_scene->tree);
-      wlr_scene_node_place_above(&m_effectLightTree->node, &m_dragIconTree->node);
-      wlr_scene_set_effect_light_layer(m_scene, m_effectLightTree);
-    } else if (!present && m_effectLightTree != nullptr) {
-      wlr_scene_set_effect_light_layer(m_scene, nullptr);
-      wlr_scene_node_destroy(&m_effectLightTree->node);
-      m_effectLightTree = nullptr;
+    // Effects can ask before the scene exists.
+    if (m_sceneRoots != nullptr) {
+      m_sceneRoots->setEffectLight(present);
     }
-  }
-
-  wlr_scene_tree* Server::shellLayerTree(uint32_t layer) const {
-    if (layer >= kLayerCount) {
-      return m_shellLayerTrees[ZWLR_LAYER_SHELL_V1_LAYER_TOP];
-    }
-    return m_shellLayerTrees[layer];
   }
 
   void Server::spawn(const char* command, const char* description, bool withActivationToken, bool floating) {
@@ -1778,8 +1388,8 @@ namespace umbriel {
 
     wlr_xdg_activation_token_v1* launchToken = nullptr;
     std::string launchTokenName;
-    if (withActivationToken && m_xdgActivation != nullptr) {
-      launchToken = wlr_xdg_activation_token_v1_create(m_xdgActivation);
+    if (withActivationToken && m_activation != nullptr) {
+      launchToken = m_activation->createLaunchToken();
       if (launchToken != nullptr) {
         const char* name = wlr_xdg_activation_token_v1_get_name(launchToken);
         if (name != nullptr) {
@@ -1833,7 +1443,7 @@ namespace umbriel {
     }
 
     if (launchToken != nullptr) {
-      trackActivationToken(launchToken, true, pid, floating);
+      m_activation->track(launchToken, true, pid, floating);
     }
     // Bound the label and the command so a long one cannot push the pid and unit past the log line cap; those two
     // are the only trace a program that starts nothing leaves. Bytes, not display width: a run of zero-width
@@ -1861,7 +1471,14 @@ namespace umbriel {
     );
   }
 
-  void Server::updateSeatCapabilities() { m_seat->updateCapabilities(!m_keyboards.empty(), !m_touchDevices.empty()); }
+  void Server::addEmulatedKeyboard(wlr_input_device* device) {
+    m_keyboards->add(device);
+    updateSeatCapabilities();
+  }
+
+  void Server::addEmulatedPointer(wlr_input_device* device) { m_pointers->add(device); }
+
+  void Server::updateSeatCapabilities() { m_seat->updateCapabilities(!m_keyboards->empty(), !m_touchDevices->empty()); }
 
   void Server::reconcileDynamicWorkspaces() {
     for (const auto& output : m_outputs) {
@@ -1932,7 +1549,7 @@ namespace umbriel {
               {rect,
                {rect->color[0], rect->color[1], rect->color[2], rect->color[3]},
                {node->x, node->y, rect->width, rect->height},
-               rect->corners.top_left}
+               {rect->corners.top_left, rect->corners.top_right, rect->corners.bottom_right, rect->corners.bottom_left}}
           );
         } else if (node->type == WLR_SCENE_NODE_BLUR) {
           auto* blur = wlr_scene_blur_from_node(node);
@@ -2033,9 +1650,10 @@ namespace umbriel {
             rect.node, std::max(1, static_cast<int>(std::lround(rect.box.width * scaleX))),
             std::max(1, static_cast<int>(std::lround(rect.box.height * scaleY)))
         );
-        const int r = static_cast<int>(std::lround(rect.radius * std::min(scaleX, scaleY)));
-        const bool background = rect.box.y == -m_topExtension && rect.box.width == m_captured.width;
-        wlr_scene_rect_set_corner_radii(rect.node, background ? corner_radii_new(r, r, 0, 0) : corner_radii_all(r));
+        const auto radius = [&](size_t corner) {
+          return static_cast<int>(std::lround(rect.radii[corner] * std::min(scaleX, scaleY)));
+        };
+        wlr_scene_rect_set_corner_radii(rect.node, corner_radii_new(radius(0), radius(1), radius(2), radius(3)));
       }
       for (const Blur& blur : m_blurs) {
         wlr_scene_node_set_position(

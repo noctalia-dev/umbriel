@@ -80,9 +80,8 @@ namespace umbriel {
       wlr_scene_buffer* maskSource, const ClientBlurRegion& clientBlur
   ) {
     const Config::Appearance::Blur& cfg = config().appearance.blur;
-    // The opt-out key is the single place the policy is applied, so every
-    // owner that forwards a request behaves the same.
-    const pixman_region32_t* clientRegion = cfg.clientRequests ? clientBlur.region : nullptr;
+    const pixman_region32_t* clientRegion =
+        options.clientRequests.value_or(cfg.clientRequests) ? clientBlur.region : nullptr;
     wlr_box drawBox = nodeBox;
     if (clipBox != nullptr
         && (!wlr_box_intersection(&drawBox, &nodeBox, clipBox) || drawBox.width <= 0 || drawBox.height <= 0)) {

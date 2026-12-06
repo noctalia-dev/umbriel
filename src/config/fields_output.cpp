@@ -200,19 +200,29 @@ namespace umbriel {
               [](const toml::node& node, const std::string& path, O& target, registry::ReadContext&) {
                 const auto* position = node.as_array();
                 bool valid = position != nullptr && position->size() == 2;
-                std::array<int, 2> parsed{};
-                for (size_t index = 0; valid && index < parsed.size(); ++index) {
+                std::array<std::int64_t, 2> raw{};
+                for (size_t index = 0; valid && index < raw.size(); ++index) {
                   const auto value = (*position)[index].value<std::int64_t>();
                   valid = value.has_value();
                   if (valid) {
-                    parsed[index] = static_cast<int>(
-                        std::clamp(*value, static_cast<std::int64_t>(-100000), static_cast<std::int64_t>(100000))
-                    );
+                    raw[index] = *value;
                   }
                 }
                 if (!valid) {
                   warnAt(node.source(), "ignoring {} (expected [x, y] integers)", path);
                 } else {
+                  std::array<int, 2> parsed{};
+                  for (size_t index = 0; index < parsed.size(); ++index) {
+                    const auto clamped =
+                        std::clamp(raw[index], static_cast<std::int64_t>(-100000), static_cast<std::int64_t>(100000));
+                    if (clamped != raw[index]) {
+                      warnAt(
+                          (*position)[index].source(), "{}[{}] = {} out of range, clamped to {}", path, index,
+                          raw[index], clamped
+                      );
+                    }
+                    parsed[index] = static_cast<int>(clamped);
+                  }
                   target.position = parsed;
                 }
               }

@@ -19,6 +19,7 @@ namespace umbriel {
     float ignoreAlpha = 0.0F;
     std::optional<bool> enabled;
     std::optional<bool> optimized;
+    std::optional<bool> clientRequests = std::nullopt;
     // Threshold for a client-requested blur; unset means ignoreAlpha. Owners with an implicit default set the
     // explicit rule value here.
     std::optional<float> requestIgnoreAlpha = std::nullopt;
