@@ -2700,7 +2700,16 @@ bool scene_node_invisible(struct wlr_scene_node* node) {
     return shadow->color[3] == 0.f;
   } else if (node->type == WLR_SCENE_NODE_BLUR) {
     struct wlr_scene_blur* blur = wlr_scene_blur_from_node(node);
-    return blur->alpha <= 0.0f || blur->strength <= 0.0f;
+    if (blur->alpha <= 0.0f) {
+      return true;
+    }
+    // A backdrop program draws at zero native strength, so only then does the addon lookup run.
+    if (blur->strength <= 0.0f) {
+      const struct scene_animation* animation = scene_animation_get(node);
+      return animation == NULL
+          || animation->shaders[FX_SLOT_WINDOW] == NULL
+          || animation->shaders[FX_SLOT_WINDOW]->kind != FX_EFFECT_BACKDROP;
+    }
   }
 
   return false;

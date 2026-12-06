@@ -195,8 +195,8 @@ cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
 mode = "forced"
 height = 28
 [colors.title_bar]
-background = "#00000040"
-background_unfocused = "#00000040"
+background = "#00000080"
+background_unfocused = "#00000080"
 [colors.overview]
 background_tint = "#00FF00FF"
 workspace_background = "#00FF00FF"
@@ -215,9 +215,9 @@ for state in disabled enabled excluded restored; do
   read -r bx by < <("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "backdrop-opaque") | "\(.x + .w / 2) \(.y - 24)"')
   grim "$IMAGE"
   if [[ $state == disabled || $state == excluded ]]; then
-    assert_region_rgb "$IMAGE" "3x3+$bx+$by" 0 191 0 "titlebar $state"
+    assert_region_rgb "$IMAGE" "3x3+$bx+$by" 0 127 0 "titlebar $state"
   else
-    assert_region_rgb "$IMAGE" "3x3+$bx+$by" 0 0 191 "titlebar $state"
+    assert_region_rgb "$IMAGE" "3x3+$bx+$by" 0 0 127 "titlebar $state"
   fi
   assert_region_rgb "$IMAGE" "3x3+$ox+$oy" 255 0 0 "opaque client under titlebar"
 done
@@ -226,7 +226,7 @@ done
 grim "$IMAGE"
 read -r cx cy cw ch < <("$UMBRIEL_PIXEL_PROBE" "$IMAGE" bbox 'r > 0.98 && g < 0.02 && b < 0.02')
 ((cw > 0 && ch > 0))
-assert_region_rgb "$IMAGE" "1x1+$((cx + cw / 2))+$((cy - 24 * cw / 300))" 0 0 191 "overview titlebar"
+assert_region_rgb "$IMAGE" "1x1+$((cx + cw / 2))+$((cy - 24 * cw / 300))" 0 0 127 "overview titlebar"
 "$UMBRIEL" msg overview-close > /dev/null
 "$UMBRIEL" settle > /dev/null
 
