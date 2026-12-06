@@ -13,6 +13,7 @@
 #include "view/view.h"
 #include "wlr.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace umbriel {
@@ -193,7 +194,7 @@ namespace umbriel {
 
   void Permissions::requestInputEmulation(uint64_t id, std::string_view name) {
     const std::string application(name);
-    if (m_allowedInputNames.contains(application) && !m_server.sessionLocked()) {
+    if ((config().input.x11InputAllow || m_allowedInputNames.contains(application)) && !m_server.sessionLocked()) {
       m_server.eisInput()->authorizeClient(id, true);
       return;
     }
@@ -410,6 +411,16 @@ namespace umbriel {
     }
     if (rememberCapture) {
       confirmDialog(true);
+      return true;
+    }
+    if (confirm->kind() == QuitConfirm::Kind::InputEmulation) {
+      // Only Enter or Escape decide, so a stray key does not deny desktop control by accident.
+      const bool escapePressed = std::ranges::contains(keysyms, static_cast<uint32_t>(XKB_KEY_Escape));
+      if (enterPressed) {
+        confirmInputEmulation();
+      } else if (escapePressed) {
+        dismissConfirmation();
+      }
       return true;
     }
     if (confirm->kind() == QuitConfirm::Kind::GlobalShortcuts) {

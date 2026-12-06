@@ -166,6 +166,7 @@ radius = 3
 # https://docs.noctalia.dev/umbriel/input/
 #
 # [input]
+# x11_input_allow = false # true lets any X11 app control the desktop without a prompt
 #
 [input.keyboard]
 numlock_toggle = true
