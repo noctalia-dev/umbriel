@@ -80,7 +80,7 @@ actual=$(title_bar_window zone-action | jq -r '"\(.w)x\(.h)"')
 }
 
 # A side edge can maximize too.
-sed -i 's/^top = "maximize"$/top = "half"\nleft = "maximize"/' "$UMBRIEL_CONFIG"
+sed -i 's/^top = "maximize"$/top = "region"\nleft = "maximize"/' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload >/dev/null
 drag_to 0 360
 wait_preview "8 8 1264 704"
@@ -99,7 +99,7 @@ title_bar_wait_field zone-action region null
 title_bar_wait_field zone-action maximized false
 
 # A closed corner catches nothing either, and does not hand the pointer to the edge.
-sed -i 's/^left = "none"$/left = "half"\nbottom_left = "none"/' "$UMBRIEL_CONFIG"
+sed -i 's/^left = "none"$/left = "region"\nbottom_left = "none"/' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload >/dev/null
 drag_to 2 719
 pointer_release
@@ -112,7 +112,7 @@ pointer_release
 title_bar_wait_field zone-action region bottom_right
 
 # A closed edge leaves the corners along it catching.
-sed -i 's/^top = "half"$/top = "none"/' "$UMBRIEL_CONFIG"
+sed -i 's/^top = "region"$/top = "none"/' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload >/dev/null
 drag_to 50 0
 wait_preview "8 8 628 348"

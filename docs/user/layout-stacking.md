@@ -35,19 +35,19 @@ Each zone decides what it does with the window it catches. The keys are the regi
 
 ```toml
 [layout.stacking.drop_zone_actions]
-left = "half"
-right = "half"
+left = "region"
+right = "region"
 top = "maximize"
-bottom = "half"
-top_left = "half"
-top_right = "half"
-bottom_left = "half"
-bottom_right = "half"
+bottom = "region"
+top_left = "region"
+top_right = "region"
+bottom_left = "region"
+bottom_right = "region"
 ```
 
 | Value        | Behavior                                                                        |
 | ------------ | ------------------------------------------------------------------------------- |
-| `"half"`     | The default: the window takes the region's half or quarter.                     |
+| `"region"`   | The default: the window takes the region, a half or a quarter.                  |
 | `"maximize"` | The window maximizes instead, filling the usable area inside the layout margin. |
 | `"none"`     | The zone catches nothing; a drop there stays a free drop.                       |
 

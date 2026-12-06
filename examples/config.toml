@@ -317,7 +317,7 @@ extent_presets = [0.333, 0.5, 0.667]
 
 [layout.stacking]
 # drop_zones = false # Disable edge and corner drop zones when dragging in the stacking layout.
-# What each drop zone does with a window dropped on it: "half" puts it in the zone's
+# What each drop zone does with a window dropped on it: "region" puts it in the zone's
 # half or quarter, "maximize" maximizes it instead, and "none" leaves the zone empty.
 # The keys are the region names window-set-region uses.
 # [layout.stacking.drop_zone_actions]

@@ -5761,11 +5761,11 @@ UMBRIEL_TEST(dropZoneActionsMapToTheirRegion) {
   CHECK(actions.forRegion(umbriel::WindowRegion::Left) == DropZoneAction::Maximize);
   CHECK(actions.forRegion(umbriel::WindowRegion::TopRight) == DropZoneAction::None);
   // A region nobody set keeps the default.
-  CHECK(actions.forRegion(umbriel::WindowRegion::Bottom) == DropZoneAction::Half);
-  CHECK(actions.forRegion(umbriel::WindowRegion::BottomLeft) == DropZoneAction::Half);
+  CHECK(actions.forRegion(umbriel::WindowRegion::Bottom) == DropZoneAction::Region);
+  CHECK(actions.forRegion(umbriel::WindowRegion::BottomLeft) == DropZoneAction::Region);
 }
 
-UMBRIEL_TEST(stackingDropZoneActionsDefaultToHalfAndTakeTheThreeActions) {
+UMBRIEL_TEST(stackingDropZoneActionsDefaultToRegionAndTakeTheThreeActions) {
   const TempConfig file;
   file.write("[layout.stacking]\n");
   ConfigStore& store = umbriel::configStore();
@@ -5773,36 +5773,36 @@ UMBRIEL_TEST(stackingDropZoneActionsDefaultToHalfAndTakeTheThreeActions) {
   CHECK(store.reload().success);
   // A region nobody named keeps the default action.
   CHECK(!store.config().layout.stacking.dropZoneActions.top);
-  const auto allHalf = [](const umbriel::ResolvedLayoutConfig& layout) {
+  const auto allRegion = [](const umbriel::ResolvedLayoutConfig& layout) {
     for (size_t index = 0; index < umbriel::kWindowRegionCount; ++index) {
       if (layout.stacking.dropZoneActions.forRegion(static_cast<umbriel::WindowRegion>(index))
-          != DropZoneAction::Half) {
+          != DropZoneAction::Region) {
         return false;
       }
     }
     return true;
   };
-  CHECK(allHalf(umbriel::resolveGlobalLayout(store.config())));
+  CHECK(allRegion(umbriel::resolveGlobalLayout(store.config())));
   file.write("[layout.stacking.drop_zone_actions]\ntop = \"maximize\"\nbottom_left = \"none\"\n");
   CHECK(store.reload().success);
   const umbriel::ResolvedLayoutConfig resolved = umbriel::resolveGlobalLayout(store.config());
   CHECK(resolved.stacking.dropZoneActions.forRegion(umbriel::WindowRegion::Top) == DropZoneAction::Maximize);
   CHECK(resolved.stacking.dropZoneActions.forRegion(umbriel::WindowRegion::BottomLeft) == DropZoneAction::None);
   // The regions nobody named keep the default.
-  CHECK(resolved.stacking.dropZoneActions.forRegion(umbriel::WindowRegion::Left) == DropZoneAction::Half);
-  CHECK(resolved.stacking.dropZoneActions.forRegion(umbriel::WindowRegion::TopLeft) == DropZoneAction::Half);
+  CHECK(resolved.stacking.dropZoneActions.forRegion(umbriel::WindowRegion::Left) == DropZoneAction::Region);
+  CHECK(resolved.stacking.dropZoneActions.forRegion(umbriel::WindowRegion::TopLeft) == DropZoneAction::Region);
   file.write("[layout.stacking.drop_zone_actions]\nleft = \"half\"\n");
   CHECK(store.reload().success);
   CHECK(
       umbriel::resolveGlobalLayout(store.config()).stacking.dropZoneActions.forRegion(umbriel::WindowRegion::Left)
-      == DropZoneAction::Half
+      == DropZoneAction::Region
   );
   // An unknown spelling is reported and leaves the default alone.
   file.write("[layout.stacking.drop_zone_actions]\ntop = \"maximise\"\n");
   CHECK(store.reload().success);
   CHECK(
       umbriel::resolveGlobalLayout(store.config()).stacking.dropZoneActions.forRegion(umbriel::WindowRegion::Top)
-      == DropZoneAction::Half
+      == DropZoneAction::Region
   );
   CHECK(containsDiagnostic(store, "layout.stacking.drop_zone_actions.top"));
   // A region the vocabulary does not have is reported too.
@@ -5815,7 +5815,7 @@ UMBRIEL_TEST(stackingDropZoneActionsResolveWorkspaceOverrides) {
   const TempConfig file;
   file.write(R"(
 [layout.stacking.drop_zone_actions]
-top = "half"
+top = "region"
 [[workspace]]
 name = "inherited"
 layout.mode = "stacking"
@@ -5839,11 +5839,13 @@ layout.stacking.drop_zone_actions.top = "none"
   const auto topOf = [&resolve](std::string_view name) {
     return resolve(name).stacking.dropZoneActions.forRegion(umbriel::WindowRegion::Top);
   };
-  CHECK(topOf("inherited") == DropZoneAction::Half);
+  CHECK(topOf("inherited") == DropZoneAction::Region);
   CHECK(topOf("maximizing") == DropZoneAction::Maximize);
   CHECK(topOf("closed") == DropZoneAction::None);
   // The regions nobody overrode keep the global value.
-  CHECK(resolve("maximizing").stacking.dropZoneActions.forRegion(umbriel::WindowRegion::Left) == DropZoneAction::Half);
+  CHECK(
+      resolve("maximizing").stacking.dropZoneActions.forRegion(umbriel::WindowRegion::Left) == DropZoneAction::Region
+  );
   CHECK(!containsDiagnostic(store, "unknown key"));
 }
 

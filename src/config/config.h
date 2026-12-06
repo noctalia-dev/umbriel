@@ -64,7 +64,7 @@ namespace umbriel {
   // What a drop zone does with the window it catches (layout.stacking.drop_zone_actions).
   enum class DropZoneAction : uint8_t {
     // The window takes the zone's region: a half on an edge, a quarter in a corner.
-    Half,
+    Region,
     // The window maximizes instead of taking a region.
     Maximize,
     // The zone catches nothing.
