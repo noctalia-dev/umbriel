@@ -230,7 +230,6 @@ namespace umbriel {
   }
 
   Ipc::~Ipc() {
-    m_liveUniforms.clear();
     if (m_eventSource != nullptr) {
       wl_event_source_remove(m_eventSource);
       m_eventSource = nullptr;
