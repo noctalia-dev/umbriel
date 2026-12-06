@@ -89,13 +89,10 @@ UMBRIEL_TEST(minimizeCollapseIsIdentityAtFullScaleAndNeverEmpty) {
   CHECK_EQ(full.width, resting.width);
   CHECK_EQ(full.height, resting.height);
 
-  // Out-of-range scales clamp, and the box keeps at least one pixel on each axis.
-  const wlr_box tiny = umbriel::minimizeCollapseBox(resting, 0.0, usable, umbriel::MinimizeAnchor::Center);
+  // The box keeps at least one pixel on each axis at the smallest configurable scale.
+  const wlr_box tiny = umbriel::minimizeCollapseBox({100, 200, 4, 4}, 0.1, usable, umbriel::MinimizeAnchor::Center);
   CHECK_EQ(tiny.width, 1);
   CHECK_EQ(tiny.height, 1);
-  const wlr_box over = umbriel::minimizeCollapseBox(resting, 4.0, usable, umbriel::MinimizeAnchor::Left);
-  CHECK_EQ(over.width, resting.width);
-  CHECK_EQ(over.height, resting.height);
 }
 
 int main() { return RUN_TESTS(); }

@@ -235,10 +235,9 @@ namespace umbriel {
   }
 
   wlr_box minimizeCollapseBox(const wlr_box& resting, double scale, const wlr_box& usable, MinimizeAnchor anchor) {
-    const double factor = std::clamp(scale, 0.0, 1.0);
     wlr_box collapsed = resting;
-    collapsed.width = std::max(1, static_cast<int>(std::lround(resting.width * factor)));
-    collapsed.height = std::max(1, static_cast<int>(std::lround(resting.height * factor)));
+    collapsed.width = std::max(1, static_cast<int>(std::lround(resting.width * scale)));
+    collapsed.height = std::max(1, static_cast<int>(std::lround(resting.height * scale)));
     switch (anchor) {
     case MinimizeAnchor::Center:
       // The scaled box keeps the resting centre.
