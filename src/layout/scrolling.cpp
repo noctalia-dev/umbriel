@@ -102,6 +102,14 @@ namespace umbriel {
       column.heightWeights.erase(column.heightWeights.begin() + at);
       column.rememberedScrollingExtents.erase(column.rememberedScrollingExtents.begin() + at);
       column.tabs.rowErased(row);
+      // A unit left alone forgets its share of the old stack, so the next window to join splits the column evenly. Its
+      // edge gaps scale with it to keep the look unchanged.
+      if (!column.views.empty() && column.tabs.unitCount(column.views.size()) == 1) {
+        const double weight = std::max(kMinHeightWeight, column.heightWeights.front());
+        column.topGapWeight /= weight;
+        column.bottomGapWeight /= weight;
+        std::ranges::fill(column.heightWeights, 1.0);
+      }
       return erased;
     }
 
@@ -771,7 +779,7 @@ namespace umbriel {
     Column column;
     column.widthFrac = erased.rememberedExtent > 0.0 ? erased.rememberedExtent
                                                      : m_config->scrolling.defaultExtentFraction.value_or(0.5);
-    insertRow(column, 0, view, erased.heightWeight, 0.0);
+    insertRow(column, 0, view, 1.0, 0.0);
     if (opensTabbed()) {
       column.tabs.form(0, 1, 0);
     }
@@ -1694,9 +1702,9 @@ namespace umbriel {
       )
           : m_layout(layout), m_column(column), m_row(row), m_edges(edges), m_vertical(vertical),
             m_soloPrimary(soloPrimary), m_clearedFullWidth(clearedFullWidth), m_startScroll(startScroll),
-            m_startColumnX(startColumnX), m_startPrimaryPx(startPrimaryPx), m_startPrevPrimaryPx(startPrevPrimaryPx),
-            m_startStripPrimaryPx(startStripPrimaryPx), m_upperRow(upperRow), m_lowerRow(lowerRow),
-            m_startUpperWeight(startUpperWeight), m_startLowerWeight(startLowerWeight) {}
+            m_startCenteredRest(layout->centeredRest()), m_startColumnX(startColumnX), m_startPrimaryPx(startPrimaryPx),
+            m_startPrevPrimaryPx(startPrevPrimaryPx), m_startStripPrimaryPx(startStripPrimaryPx), m_upperRow(upperRow),
+            m_lowerRow(lowerRow), m_startUpperWeight(startUpperWeight), m_startLowerWeight(startLowerWeight) {}
 
       bool unmaximizeOnBegin() const override { return m_clearedFullWidth; }
 
@@ -1808,13 +1816,13 @@ namespace umbriel {
             }
             setColumnPrimaryPx(m_column - 1, newPrev);
             setColumnPrimaryPx(m_column, newCur);
-            if (growsPastPreviousMinimum) {
-              layout.setScroll(
-                  m_startScroll
-                      + static_cast<double>(layout.columnX(m_column, viewportPrimary) - m_startColumnX)
-                      + static_cast<double>(newCur - m_startPrimaryPx),
-                  true
-              );
+            // Recompute the fixed edge from the grab start, including when the pointer moves back within the pair.
+            const double anchoredScroll = m_startScroll
+                + static_cast<double>(layout.columnX(m_column, viewportPrimary) - m_startColumnX)
+                + static_cast<double>(layout.columnWidth(m_column, viewportPrimary) - m_startPrimaryPx);
+            const bool centeredRest = m_startCenteredRest || growsPastPreviousMinimum;
+            if (layout.scroll() != anchoredScroll || layout.centeredRest() != centeredRest) {
+              layout.setScroll(anchoredScroll, centeredRest);
             }
           } else {
             const double extentDelta = centerUnderfullStrip ? centeredPrimaryDelta(-dPrimary) : -dPrimary;
@@ -1919,6 +1927,7 @@ namespace umbriel {
       bool m_soloPrimary;
       bool m_clearedFullWidth;
       double m_startScroll;
+      bool m_startCenteredRest;
       int m_startColumnX;
       int m_startPrimaryPx;
       int m_startPrevPrimaryPx;
@@ -1971,7 +1980,8 @@ namespace umbriel {
     const int startColumnX = columnX(column, viewportPrimary);
     // The column's own extent, not the window's: a tab group's bar can take part of it.
     const int startPrimaryPx = columnWidth(column, viewportPrimary);
-    if (startPrimaryPx >= viewportPrimary) {
+    // A maximized neighbor retains its extent and restore state during a resize of this column.
+    if (startPrimaryPx >= viewportPrimary || (column > 0 && isFullWidth(column - 1))) {
       soloPrimary = true;
     }
     int startPrevPrimaryPx = 0;

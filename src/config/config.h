@@ -1361,6 +1361,10 @@ namespace umbriel {
       // Let a client start an interactive move from its own drag area
       // (xdg_toplevel.move), such as a CSD title bar or Chromium tab strip.
       bool clientWindowDrag = true;
+      // Let any X11 application emulate desktop input through XTest without
+      // a permission prompt. X11 names are self-reported, so this trusts every
+      // X11 client.
+      bool x11InputAllow = false;
       // Retarget an interactive window drag with the free mouse button: float
       // it, pin it, or leave the drag alone.
       WindowDragToggle windowDragToggle = WindowDragToggle::None;

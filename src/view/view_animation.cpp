@@ -407,11 +407,7 @@ namespace umbriel {
     }
     cancelPositionAnimation();
     m_dragOpacity = config().appearance.dragOpacity;
-    // The insert hint sits below the dragged window, out of reach of the cached background blur.
-    m_decoration.setBlurLive(true);
-    if (m_ssdFrame != nullptr) {
-      m_ssdFrame->setBlurLive(true);
-    }
+    setDragHintVisible(false);
     setFadeAlpha(m_fadeAlpha);
     if (m_inScratchpad) {
       // A scratchpad lifted over fullscreen sits above the drag tree's usual place; keep the member above its backdrop.
@@ -425,6 +421,19 @@ namespace umbriel {
     setNodeEnabled(true);
     resetSurfaceClip();
     raiseToTop();
+  }
+
+  void View::setDragHintVisible(bool visible) {
+    // A translucent drag or a hint below the window needs the live scene, outside the cached background blur.
+    const bool live = visible || m_dragOpacity < 1.0F;
+    if (m_dragBlurLive == live) {
+      return;
+    }
+    m_dragBlurLive = live;
+    m_decoration.setBlurLive(live);
+    if (m_ssdFrame != nullptr) {
+      m_ssdFrame->setBlurLive(live);
+    }
   }
 
   bool View::beginDragPhysics(double localX, double localY) {
@@ -529,10 +538,7 @@ namespace umbriel {
     // resting presentation below is re-applied through a real reconfigure.
     resetPresentedSurface();
     m_dragOpacity = 1.0F;
-    m_decoration.setBlurLive(false);
-    if (m_ssdFrame != nullptr) {
-      m_ssdFrame->setBlurLive(false);
-    }
+    setDragHintVisible(false);
     setFadeAlpha(m_fadeAlpha);
     m_server->sceneRoots().settleDrag();
     if (m_pinned) {

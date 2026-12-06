@@ -136,7 +136,7 @@ namespace umbriel {
     m_ssdFrame->setColors(m_titleBarColors);
     applyBorderColors();
     m_ssdFrame->setBlurOptions(blurOptions());
-    m_ssdFrame->setBlurLive(m_server->cursor() != nullptr && m_server->cursor()->isDraggingView(this));
+    m_ssdFrame->setBlurLive(m_dragBlurLive);
     m_ssdFrame->setContentSurface(rootSurface(), geometryBox());
     const wlr_box content =
         m_presentedBox.width > 0 && m_presentedBox.height > 0 ? m_presentedBox : committedContentBox();

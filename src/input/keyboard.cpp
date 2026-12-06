@@ -406,7 +406,8 @@ namespace umbriel {
       }
       // Modal confirmation consumes non-modifier presses before binds or clients.
       // Enter or a matching press action confirms; release bindings never confirm.
-      // Input capture can also offer R to remember approval. Modifier-only presses keep held chords intact.
+      // Input capture can also offer R to remember approval, and X11 desktop control only accepts Enter or Escape.
+      // Modifier-only presses keep held chords intact.
       const bool confirmationConsumed = m_server->permissions().handleKeyPress(
           std::span<const uint32_t>(syms, nsyms > 0 ? static_cast<size_t>(nsyms) : 0), rawSym, modifiers, modifierOnly,
           freshPress, m_virtual

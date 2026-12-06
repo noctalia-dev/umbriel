@@ -829,6 +829,7 @@ namespace umbriel {
     // Cursor owns when a drag starts and ends; View owns the scene invariants
     // for the temporary global presentation and its resting presentation.
     void enterDragPresentation(bool preservePendingSize = false);
+    void setDragHintVisible(bool visible);
     void restoreHomePresentation();
     // Drag physics follows the pointer grab: the grabbed point in frame-local coordinates, then pointer deltas. The
     // sheet keeps settling after the release. False when the sheet did not take the grab (physics off, or nothing
@@ -1253,6 +1254,7 @@ namespace umbriel {
     pixman_region32_t m_clientBlurRegion{};
     bool m_allowShortcutsInhibit = true;
     float m_dragOpacity = 1.0F;
+    bool m_dragBlurLive = false;
     float m_overviewOpacity = 1.0F;
     std::vector<std::unique_ptr<ViewSurfaceWatch>> m_viewSurfaceWatches;
     bool m_hasMaximizeRestoreBox = false;

@@ -1714,6 +1714,20 @@ UMBRIEL_TEST(cornerRadiusClampsToItsRange) {
   CHECK(containsDiagnostic(store, "appearance.corner_radius = 500 out of range, clamped to 100"));
 }
 
+UMBRIEL_TEST(x11InputAllowLoadsAndDefaultsDisabled) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+
+  file.write("[input]\nx11_input_allow = true\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().input.x11InputAllow);
+
+  file.write("[input]\n");
+  CHECK(store.reload().success);
+  CHECK(!store.config().input.x11InputAllow);
+}
+
 UMBRIEL_TEST(middleClickPasteLoadsAndDefaultsEnabled) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
