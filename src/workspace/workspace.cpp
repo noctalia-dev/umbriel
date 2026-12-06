@@ -2827,29 +2827,35 @@ namespace umbriel {
       view->resizeFloatingEdge(edges, delta);
       return true;
     }
+    // A left or top edge travels against the axis, so growing from there moves in
+    // the negative direction.
+    const bool outwardNegative = (edges & (WLR_EDGE_LEFT | WLR_EDGE_TOP)) != 0;
+    const wlr_box usable = tiledArea();
+    const double pixels = delta * (horizontal ? usable.width : usable.height);
+    return moveTiledEdge(*view, edges, outwardNegative ? -pixels : pixels);
+  }
+
+  bool Workspace::moveTiledEdge(View& view, uint32_t edge, double travel) {
     // Resolve the edges and open the session before anything is mutated: a layout
     // that offers no boundary here, or cannot start the resize, must leave the
     // window exactly as it was, including its maximize-to-edges state.
-    const uint32_t resolved = m_layout->sanitizeResizeEdges(view, edges);
+    const uint32_t resolved = m_layout->sanitizeResizeEdges(&view, edge);
     if (resolved == 0) {
       return false;
     }
     const wlr_box usable = tiledArea();
-    std::unique_ptr<ResizeGrab> session = m_layout->beginResize(view, resolved, usable);
+    std::unique_ptr<ResizeGrab> session = m_layout->beginResize(&view, resolved, usable);
     if (session == nullptr) {
       return false;
     }
-    if (view->maximizedToEdges()) {
-      view->setMaximizedToEdges(false);
+    if (view.maximizedToEdges()) {
+      view.setMaximizedToEdges(false);
     }
-    // A left or top edge travels against the axis, so growing from there moves in
-    // the negative direction. The session applies one total delta from the state
-    // it opened with, exactly like a single pointer move during a drag.
-    const bool outwardNegative = (resolved & (WLR_EDGE_LEFT | WLR_EDGE_TOP)) != 0;
-    const double pixels = delta * (horizontal ? usable.width : usable.height);
-    const double travel = outwardNegative ? -pixels : pixels;
+    // The session applies one total delta from the state it opened with, exactly like a single pointer move during a
+    // drag.
+    const bool horizontal = (resolved & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0;
     session->applyDelta(horizontal ? travel : 0.0, horizontal ? 0.0 : travel, usable);
-    view->setMaximizedState(false);
+    view.setMaximizedState(false);
     reevaluateFocusedColumn();
     markArrange();
     return true;

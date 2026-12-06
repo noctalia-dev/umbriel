@@ -139,13 +139,13 @@ namespace umbriel {
     if (modHeld && view != nullptr && pressModGrab(timeMsec, button, view)) {
       return;
     }
-    if (!modHeld && pressTiledEdge(button)) {
+    if (!modHeld && pressTiledEdge(timeMsec, button)) {
       return;
     }
     deliverPress(timeMsec, button, surface, sx, sy, view, layer);
   }
 
-  bool Cursor::pressTiledEdge(uint32_t button) {
+  bool Cursor::pressTiledEdge(uint32_t timeMsec, uint32_t button) {
     if (button != BTN_LEFT) {
       return false;
     }
@@ -155,6 +155,17 @@ namespace umbriel {
     }
     clearPointerFocus();
     m_server->focusView(hit->view, FocusReason::Grab);
+    const double dx = m_cursor->x - m_lastTiledEdgeClick.x;
+    const double dy = m_cursor->y - m_lastTiledEdgeClick.y;
+    if (m_lastTiledEdgeClick.view == hit->view
+        && timeMsec - m_lastTiledEdgeClick.timeMsec <= kDoubleClickMsec
+        && dx * dx + dy * dy <= kDoubleClickSlop * kDoubleClickSlop) {
+      m_lastTiledEdgeClick = {};
+      evenOutTiledEdge(*hit);
+      m_swallowedButtons.push_back(button);
+      return true;
+    }
+    m_lastTiledEdgeClick = {timeMsec, m_cursor->x, m_cursor->y, hit->view};
     if (!beginResize(hit->view, hit->edges, button)) {
       return false;
     }
@@ -163,6 +174,27 @@ namespace umbriel {
     grab.session->limitToViewport();
     grab.closesStartGap = true;
     return true;
+  }
+
+  void Cursor::evenOutTiledEdge(const TiledEdgeHit& hit) {
+    Workspace* workspace = hit.view->workspace();
+    if (hit.across == nullptr || workspace == nullptr) {
+      return;
+    }
+    const bool horizontal = (hit.edges & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0;
+    const bool towardsEnd = (hit.edges & (WLR_EDGE_RIGHT | WLR_EDGE_BOTTOM)) != 0;
+    View* before = towardsEnd ? hit.view : hit.across;
+    View* after = towardsEnd ? hit.across : hit.view;
+    const Layout& layout = workspace->layout();
+    const wlr_box beforeBox = layout.tileBox(before);
+    const wlr_box afterBox = layout.tileBox(after);
+    const double travel =
+        horizontal ? (afterBox.width - beforeBox.width) / 2.0 : (afterBox.height - beforeBox.height) / 2.0;
+    // Moving the later tile's start edge trades size between the two; where the layout cannot move it, the earlier
+    // tile's end edge is the same boundary.
+    if (!workspace->moveTiledEdge(*after, horizontal ? WLR_EDGE_LEFT : WLR_EDGE_TOP, travel)) {
+      workspace->moveTiledEdge(*before, horizontal ? WLR_EDGE_RIGHT : WLR_EDGE_BOTTOM, travel);
+    }
   }
 
   bool Cursor::pressMouseBind(const void* source, uint32_t button) {

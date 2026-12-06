@@ -8,6 +8,7 @@ extern "C" {
 #include <wlr/util/edges.h>
 }
 
+using umbriel::tileAcross;
 using umbriel::tileEdgeAt;
 
 namespace {
@@ -78,5 +79,16 @@ UMBRIEL_TEST(theInsetInsideATileHitsItsEdge) {
 UMBRIEL_TEST(insideATileHitsNothing) { CHECK(!tileEdgeAt(kTiles, kSpacing, kInset, 250, 500).has_value()); }
 
 UMBRIEL_TEST(beyondHalfTheSpacingHitsNothing) { CHECK(!tileEdgeAt(kTiles, kSpacing, kInset, 1016, 200).has_value()); }
+
+UMBRIEL_TEST(theTileAcrossAnEdgeIsTheNeighbourBesideThePoint) {
+  CHECK_EQ(tileAcross(kTiles, kSpacing, kA, WLR_EDGE_RIGHT, 503, 200), std::optional{kB1});
+  CHECK_EQ(tileAcross(kTiles, kSpacing, kA, WLR_EDGE_RIGHT, 503, 800), std::optional{kB2});
+  CHECK_EQ(tileAcross(kTiles, kSpacing, kB2, WLR_EDGE_TOP, 700, 502), std::optional{kB1});
+}
+
+UMBRIEL_TEST(anOuterEdgeHasNoTileAcross) {
+  CHECK(!tileAcross(kTiles, kSpacing, kB1, WLR_EDGE_RIGHT, 1013, 200).has_value());
+  CHECK(!tileAcross(kTiles, kSpacing, kA, WLR_EDGE_TOP, 250, -3).has_value());
+}
 
 int main() { return RUN_TESTS(); }

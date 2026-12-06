@@ -451,6 +451,9 @@ namespace umbriel {
   // inside the tile, with those edges. Between two tiles each owns the half of the spacing beside it. A point deeper
   // inside a tile hits nothing.
   std::optional<TileEdgeHit> tileEdgeAt(std::span<const wlr_box> tiles, int spacing, int inset, double cx, double cy);
+  // The tile within `spacing` across `edge` of tiles[tile], beside the point (cx, cy).
+  std::optional<size_t>
+  tileAcross(std::span<const wlr_box> tiles, int spacing, size_t tile, uint32_t edge, double cx, double cy);
 
   [[nodiscard]] std::unique_ptr<Layout> createLayout(LayoutMode mode);
 

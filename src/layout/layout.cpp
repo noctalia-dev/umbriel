@@ -340,5 +340,33 @@ namespace umbriel {
     return std::nullopt;
   }
 
+  std::optional<size_t>
+  tileAcross(std::span<const wlr_box> tiles, int spacing, size_t tile, uint32_t edge, double cx, double cy) {
+    const wlr_box& own = tiles[tile];
+    // The near side of a tile across, measured towards `own`; it sits within the spacing outside that edge.
+    const auto gapTo = [&](const wlr_box& other) {
+      switch (edge) {
+      case WLR_EDGE_LEFT:
+        return own.x - (other.x + other.width);
+      case WLR_EDGE_RIGHT:
+        return other.x - (own.x + own.width);
+      case WLR_EDGE_TOP:
+        return own.y - (other.y + other.height);
+      default:
+        return other.y - (own.y + own.height);
+      }
+    };
+    const bool horizontal = (edge & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0;
+    for (size_t index = 0; index < tiles.size(); ++index) {
+      const wlr_box& other = tiles[index];
+      const int gap = gapTo(other);
+      const bool beside = horizontal ? cy >= other.y - spacing && cy < other.y + other.height + spacing
+                                     : cx >= other.x - spacing && cx < other.x + other.width + spacing;
+      if (index != tile && gap >= 0 && gap <= spacing + 1 && beside) {
+        return index;
+      }
+    }
+    return std::nullopt;
+  }
 
 } // namespace umbriel

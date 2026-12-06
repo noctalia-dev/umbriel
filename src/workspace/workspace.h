@@ -285,6 +285,8 @@ namespace umbriel {
     // grows the window from that edge until the size saturates. An edge the active
     // layout cannot resize leaves the window untouched.
     bool resizeFocusedEdge(uint32_t edges, double delta);
+    // Moves one edge of a tile `travel` layout pixels along its axis, as a pointer drag on it would.
+    bool moveTiledEdge(View& view, uint32_t edge, double travel);
     bool toggleFocusedFullWidth();
     bool toggleFocusedMaximizedToEdges();
     bool toggleFocusedFullscreen();

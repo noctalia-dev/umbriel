@@ -22,6 +22,7 @@
 #include "workspace/workspace.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <linux/input-event-codes.h>
@@ -966,12 +967,17 @@ namespace umbriel {
     if (edges == 0) {
       return std::nullopt;
     }
-    return TiledEdgeHit{.view = view, .edges = edges};
+    const bool oneEdge = std::has_single_bit(edges);
+    const auto across = oneEdge ? tileAcross(boxes, spacing, hit->tile, edges, m_cursor->x, m_cursor->y) : std::nullopt;
+    return TiledEdgeHit{.view = view, .edges = edges, .across = across ? tiles[*across] : nullptr};
   }
 
   void Cursor::forgetView(const View* view) {
     if (m_lastTitleBarClick.view == view) {
       m_lastTitleBarClick = {};
+    }
+    if (m_lastTiledEdgeClick.view == view) {
+      m_lastTiledEdgeClick = {};
     }
     if (m_ssdButtonPress.view == view) {
       m_ssdButtonPress = {};

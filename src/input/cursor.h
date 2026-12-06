@@ -396,11 +396,15 @@ namespace umbriel {
     struct TiledEdgeHit {
       View* view = nullptr;
       uint32_t edges = 0;
+      // The tile on the other side of a single edge, if any.
+      View* across = nullptr;
     };
     // The tile and edges a plain drag at the pointer resizes, when tiled_edge_resize is on and the pointer is on a
     // tile's border or the gap beside it, uncovered, at an edge its layout can resize.
     std::optional<TiledEdgeHit> tiledEdgeAtPointer() const;
-    bool pressTiledEdge(uint32_t button);
+    bool pressTiledEdge(uint32_t timeMsec, uint32_t button);
+    // Gives the tiles either side of the edge equal sizes, keeping their combined size.
+    void evenOutTiledEdge(const TiledEdgeHit& hit);
     // A Mod+right click that resized nothing still reveals the focused tile,
     // since a grab focus skips the reveal.
     void revealClickedTile(View* view);
@@ -508,6 +512,12 @@ namespace umbriel {
       double y = 0;
       View* view = nullptr;
     } m_lastTitleBarClick;
+    struct TiledEdgeClick {
+      uint32_t timeMsec = 0;
+      double x = 0;
+      double y = 0;
+      View* view = nullptr;
+    } m_lastTiledEdgeClick;
     struct SsdButtonPress {
       View* view = nullptr;
       SsdFramePart part = SsdFramePart::None;
