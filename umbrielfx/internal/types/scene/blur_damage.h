@@ -15,8 +15,9 @@ struct scene_blur_usage {
   bool has_dirty_optimized_marker;
 };
 
-struct scene_blur_usage
-scene_entries_classify_blur(struct wlr_scene* scene, const struct render_list_entry* entries, int count);
+struct scene_blur_usage scene_entries_classify_blur(
+    struct wlr_scene* scene, const struct scene_effects* effects, const struct render_list_entry* entries, int count
+);
 
 bool blur_samples_composition(
     struct wlr_scene_output* scene_output, struct wlr_buffer* buffer, const struct scene_blur_usage* usage, bool linear,

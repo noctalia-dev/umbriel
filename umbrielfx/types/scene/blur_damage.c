@@ -1,6 +1,7 @@
 #include "types/scene/blur_damage.h"
 
 #include "render/fx_renderer/fx_renderer.h"
+#include "types/scene/effects.h"
 #include "types/scene/render_animation.h"
 #include "umbrielfx/render/pass.h"
 #include "umbrielfx/types/wlr_scene.h"
@@ -8,14 +9,26 @@
 #include <pixman.h>
 #include <wlr/util/region.h>
 
-struct scene_blur_usage
-scene_entries_classify_blur(struct wlr_scene* scene, const struct render_list_entry* entries, int count) {
+struct scene_blur_usage scene_entries_classify_blur(
+    struct wlr_scene* scene, const struct scene_effects* effects, const struct render_list_entry* entries, int count
+) {
   struct scene_blur_usage usage = {0};
-  if (!is_scene_blur_enabled(&scene->blur_data)) {
+  const bool blur_enabled = is_scene_blur_enabled(&scene->blur_data);
+  const bool backdrops = effects != NULL && effects->backdrop > 0;
+  if (!blur_enabled && !backdrops) {
     return usage;
   }
   for (int i = 0; i < count; ++i) {
     struct wlr_scene_node* node = entries[i].node;
+    // A backdrop program reads the live composition under its node.
+    if (backdrops && node->type == WLR_SCENE_NODE_BLUR && scene_backdrop_animation(effects, node) != NULL) {
+      usage.has_consumer = true;
+      usage.has_live_consumer = true;
+      continue;
+    }
+    if (!blur_enabled) {
+      continue;
+    }
     if (node->type == WLR_SCENE_NODE_OPTIMIZED_BLUR) {
       usage.has_optimized_marker = true;
       if (wlr_scene_optimized_blur_from_node(node)->dirty) {
@@ -233,6 +246,11 @@ bool scene_output_prepare_blur_damage(
           optimized_ready = true;
           optimized_no_blur_ready |= blur_usage->has_partial_optimized;
         }
+        continue;
+      }
+      // A backdrop program samples no kernel around its node, so it needs no padding.
+      if (scene_backdrop_animation(data->effects, node) != NULL) {
+        fx_pass->has_blur = true;
         continue;
       }
       bool used_optimized = false;

@@ -120,6 +120,9 @@ namespace umbriel {
         .optimized = rule.blurOptimized,
         .clientRequests = rule.blurClientRequests,
         .requestIgnoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.0)),
+        .backdropEffect = !config().effects.backdropEnabled || rule.backdropEffect.value_or("") == kEffectOff
+            ? ""
+            : rule.backdropEffect.value_or(""),
     };
     m_popupBlurOptions = SurfaceBlurOptions{
         .ignoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.4)),
@@ -128,6 +131,7 @@ namespace umbriel {
         .optimized = false,
         .clientRequests = rule.blurClientRequests,
         .requestIgnoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.0)),
+        .backdropEffect = m_blurOptions.backdropEffect,
     };
     const auto& appearance = config().appearance;
     const int borderWidth = rule.borderWidth.value_or(appearance.borderWidth);

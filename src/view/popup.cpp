@@ -73,6 +73,9 @@ namespace umbriel {
 
   void Popup::onUnmap(wl_listener* listener, void* /*data*/) {
     Popup* self = wl_container_of(listener, self, m_unmap); // NOLINT(modernize-use-auto)
+    if (View* view = View::fromSurface(self->m_popup->parent); view != nullptr && self->m_blur.node() != nullptr) {
+      view->effects().detachNodes(nullptr, nullptr, &self->m_blur.node()->node);
+    }
     self->m_blur.hide();
     self->m_repositions.clear();
   }
@@ -85,6 +88,15 @@ namespace umbriel {
   std::vector<Popup*>& Popup::livePopups() {
     static std::vector<Popup*> popups;
     return popups;
+  }
+
+  Popup* Popup::fromSurface(wlr_surface* surface) {
+    wl_listener* listener = wl_signal_get(&surface->events.commit, onCommit);
+    if (listener == nullptr) {
+      return nullptr;
+    }
+    Popup* popup = wl_container_of(listener, popup, m_commit); // NOLINT(modernize-use-auto)
+    return popup;
   }
 
   void Popup::refreshAllBlur() {
@@ -121,8 +133,15 @@ namespace umbriel {
     );
   }
 
+  void Popup::syncBackdrop() {
+    if (View* view = View::fromSurface(m_popup->parent); view != nullptr && !view->effects().backdropName().empty()) {
+      view->syncAnimationEffects();
+    }
+  }
+
   void Popup::handleCommit() {
     updateBlur();
+    syncBackdrop();
     if (!m_popup->base->initial_commit) {
       return;
     }
@@ -183,6 +202,7 @@ namespace umbriel {
     // The map signal and the commit that maps the surface are not ordered relative to each other, so the blur is
     // derived here as well as on commit.
     updateBlur();
+    syncBackdrop();
     // Only a grabbing popup owns the keyboard. A toplevel's popup reaches it through its already focused window.
     if (m_popup->seat == nullptr) {
       return;
@@ -193,6 +213,9 @@ namespace umbriel {
   }
 
   void Popup::handleDestroy() {
+    if (View* view = View::fromSurface(m_popup->parent); view != nullptr && m_blur.node() != nullptr) {
+      view->effects().detachNodes(nullptr, nullptr, &m_blur.node()->node);
+    }
     wl_list_remove(&m_commit.link);
     wl_list_remove(&m_reposition.link);
     wl_list_remove(&m_configure.link);

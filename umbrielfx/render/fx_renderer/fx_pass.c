@@ -3364,14 +3364,18 @@ static void render_blur_composite(
 }
 
 void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_blur_pass_options* fx_options) {
-  if (fx_options->blur_data == NULL || fx_options->blur_strength <= 0.0F) {
+  const bool backdrop = fx_options->backdrop != NULL;
+  if (!backdrop && (fx_options->blur_data == NULL || fx_options->blur_strength <= 0.0F)) {
     return;
   }
-  const bool has_strength = fx_options->blur_strength < 1.0F;
-  struct blur_data effective_blur = has_strength
-      ? blur_data_apply_strength(fx_options->blur_data, fx_options->blur_strength)
-      : *fx_options->blur_data;
-  if (!is_scene_blur_enabled(&effective_blur)) {
+  const bool has_strength = !backdrop && fx_options->blur_strength < 1.0F;
+  struct blur_data effective_blur = {0};
+  if (has_strength) {
+    effective_blur = blur_data_apply_strength(fx_options->blur_data, fx_options->blur_strength);
+  } else if (fx_options->blur_data != NULL) {
+    effective_blur = *fx_options->blur_data;
+  }
+  if (!backdrop && !is_scene_blur_enabled(&effective_blur)) {
     return;
   }
   if (pass->fx_offscreen_buffers == NULL) {
@@ -3395,7 +3399,8 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
   // The optimized buffers only hold content once an optimized blur node has
   // rendered on this output at the current size. Without that, blur the live
   // pass target rather than an empty buffer.
-  const bool use_optimized = fx_options->use_optimized_blur
+  const bool use_optimized = !backdrop
+      && fx_options->use_optimized_blur
       && can_sample_optimized
       && fbos->optimized_blur_valid
       && fbos->optimized_blur_sdr_tf == linear_sdr_tf(pass)
@@ -3403,11 +3408,39 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
       && (!has_strength || offscreen_buffer_matches(pass, fbos->optimized_no_blur_buffer, out_w, out_h));
   struct fx_framebuffer* buffer = NULL;
   bool buffer_leased = false;
-  const bool fuse = blur_composite_is_copy(pass, tex_options);
+  // A backdrop program replaces the blur, so the composite always draws its buffer.
+  const bool fuse = fx_options->backdrop == NULL && blur_composite_is_copy(pass, tex_options);
   struct blur_data final_upsample = {0};
   TRACY_ZONE_TEXT_f("Use Optimized Blur: %d", fx_options->use_optimized_blur);
   TRACY_ZONE_TEXT_f("Fused Composite: %d", fuse);
-  if (!use_optimized || has_strength) {
+  if (backdrop) {
+    bool source_leased = false;
+    struct fx_framebuffer* source = animation_backdrop(pass, fx_options, &effective_blur, &source_leased);
+    struct wlr_texture* texture = fx_texture_from_buffer(&renderer->wlr_renderer, source->buffer);
+    buffer = acquire_scratch_buffer(pass, true, pass->buffer->buffer->width, pass->buffer->buffer->height);
+    buffer_leased = buffer != NULL;
+    if (texture != NULL && buffer != NULL) {
+      struct fx_framebuffer* saved = pass->buffer;
+      const bool suppress_updated = pass->suppress_updated;
+      pass->buffer = buffer;
+      pass->suppress_updated = true;
+      fx_framebuffer_bind(buffer);
+      effect_composite(pass, fx_options->backdrop, texture, &fx_options->backdrop->box);
+      pass->buffer = saved;
+      pass->suppress_updated = suppress_updated;
+      fx_framebuffer_bind(saved);
+    }
+    if (texture != NULL) {
+      wlr_texture_destroy(texture);
+    }
+    if (source_leased) {
+      fx_scratch_release(fbos, source);
+    }
+    if (texture == NULL || buffer == NULL) {
+      pass->animation_failed = true;
+      goto finish;
+    }
+  } else if (!use_optimized || has_strength) {
     // Render the blur into its own buffer
     struct fx_render_blur_pass_options blur_options = *fx_options;
     bool backdrop_leased = false;
