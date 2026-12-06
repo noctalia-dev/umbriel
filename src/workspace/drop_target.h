@@ -65,7 +65,7 @@ namespace umbriel {
   };
 
   // Empty when `view` is not in a scrolling column.
-  [[nodiscard]] ColumnHeights captureColumnHeights(const Workspace& workspace, const View& view);
+  ColumnHeights captureColumnHeights(const Workspace& workspace, const View& view);
 
   // Gives the column holding `view` its captured heights back once it holds the same rows again, a lone row in the same
   // place, as after a cancelled drag or a drop back where the drag began.
