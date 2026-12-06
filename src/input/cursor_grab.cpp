@@ -130,7 +130,9 @@ namespace umbriel {
         .unpinned = tiledUnderneath ? DragTarget::Tiled : DragTarget::Floating,
         .sourceWorkspace = tiled ? view->workspace() : nullptr,
         .sourceColumn = -1,
+        .sourceRow = -1,
         .sourceWidth = std::nullopt,
+        .sourceHeights = {},
         .drop = {},
         .region = std::nullopt,
         .preDragX = view->layoutTargetX(),
@@ -145,6 +147,7 @@ namespace umbriel {
     };
     if (grab.sourceWorkspace != nullptr) {
       grab.sourceColumn = grab.sourceWorkspace->layout().columnOf(view);
+      grab.sourceRow = grab.sourceWorkspace->layout().rowOf(view);
       grab.sourceWidth = captureDropColumnWidth(*grab.sourceWorkspace, view);
       grab.drop = {
           .workspace = grab.sourceWorkspace,
@@ -407,6 +410,7 @@ namespace umbriel {
     m_lastTitleBarClick = {};
     grab.pending = false;
     if (grab.sourceWorkspace != nullptr) {
+      grab.sourceHeights = captureColumnHeights(*grab.sourceWorkspace, *grab.view);
       if (grab.carryTabGroup) {
         grab.tabGroup = liftTabGroup(*grab.sourceWorkspace, *grab.view);
         if (!grab.tabGroup.tabs.empty()) {

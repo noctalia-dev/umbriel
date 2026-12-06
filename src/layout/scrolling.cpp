@@ -102,6 +102,14 @@ namespace umbriel {
       column.heightWeights.erase(column.heightWeights.begin() + at);
       column.rememberedScrollingExtents.erase(column.rememberedScrollingExtents.begin() + at);
       column.tabs.rowErased(row);
+      // A unit left alone forgets its share of the old stack, so the next window to join splits the column evenly. Its
+      // edge gaps scale with it to keep the look unchanged.
+      if (!column.views.empty() && column.tabs.unitCount(column.views.size()) == 1) {
+        const double weight = std::max(kMinHeightWeight, column.heightWeights.front());
+        column.topGapWeight /= weight;
+        column.bottomGapWeight /= weight;
+        std::ranges::fill(column.heightWeights, 1.0);
+      }
       return erased;
     }
 
@@ -771,7 +779,7 @@ namespace umbriel {
     Column column;
     column.widthFrac = erased.rememberedExtent > 0.0 ? erased.rememberedExtent
                                                      : m_config->scrolling.defaultExtentFraction.value_or(0.5);
-    insertRow(column, 0, view, erased.heightWeight, 0.0);
+    insertRow(column, 0, view, 1.0, 0.0);
     if (opensTabbed()) {
       column.tabs.form(0, 1, 0);
     }
