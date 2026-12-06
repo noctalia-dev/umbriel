@@ -9,10 +9,12 @@
 #include "overview/overview.h"
 #include "scene/effect_registry.h"
 #include "scene/surface_blur.h"
+#include "server/background_effect.h"
 #include "server/server.h"
 #include "view/view.h"
 
 #include <algorithm>
+#include <array>
 extern "C" {
 #include <umbrielfx/render/effect.h>
 }
@@ -38,7 +40,7 @@ namespace umbriel {
         || (m_tiled && m_workspace != nullptr && m_workspace->inTabGroup(this))) {
       return 0;
     }
-    return config().appearance.titleBar.height;
+    return m_titleBarStyle.height;
   }
 
   bool View::wantsTitleBar(TitleBarMode mode) const {
@@ -106,9 +108,7 @@ namespace umbriel {
     }
     const int previousHeight = m_ssdFrame != nullptr ? m_ssdFrame->titleBarHeight() : 0;
     if (previousHeight != titleBarHeight()) {
-      if (m_workspace != nullptr) {
-        m_workspace->markArrange();
-      }
+      placementFactsChanged();
       m_server->scheduleIpcWindowsEvent();
     }
     if ((titleBarHeight() > 0 || !m_tiled) && m_ssdFrame == nullptr) {
@@ -129,9 +129,11 @@ namespace umbriel {
     m_ssdFrame->setMaximized(scheduledMaximized() || floatingMaximized());
     m_ssdFrame->setFocused(m_borderFocusedState);
     m_ssdFrame->setAlphas(chromeAlpha(), blurAlpha());
+    m_ssdFrame->setStyle(m_titleBarStyle);
+    m_ssdFrame->setColors(m_titleBarColors);
     applyBorderColors();
     m_ssdFrame->setBlurOptions(blurOptions());
-    m_ssdFrame->setBlurLive(m_server->cursor() != nullptr && m_server->cursor()->isDraggingView(this));
+    m_ssdFrame->setBlurLive(m_dragBlurLive);
     const wlr_box content =
         m_presentedBox.width > 0 && m_presentedBox.height > 0 ? m_presentedBox : committedContentBox();
     layoutChromeAttachment(content.width, content.height);
@@ -153,6 +155,18 @@ namespace umbriel {
       }
     }
     m_ssdFrame->setButtons(std::span(shown.data(), count));
+  }
+
+  void View::syncTitleBarStyle() {
+    if (m_ssdFrame != nullptr) {
+      m_ssdFrame->setStyle(m_titleBarStyle);
+    }
+  }
+
+  void View::syncTitleBarColors() {
+    if (m_ssdFrame != nullptr) {
+      m_ssdFrame->setColors(m_titleBarColors);
+    }
   }
 
   bool View::decorated() const { return m_decoration.bordersVisible(); }
@@ -178,25 +192,80 @@ namespace umbriel {
       m_ssdFrame->setFocused(focused);
     }
 
-    const auto& animation = config().animation;
-    const auto& dim = animation.dimUnfocused;
-    if (focusChanged || !m_focusDimInitialized) {
-      m_focusDimInitialized = true;
-      const double target = focused || !m_mapped || !animation.enabled || !dim.enabled ? 1.0 : 1.0 - dim.dim;
-      if (m_mapped && focusChanged && animation.enabled && dim.enabled) {
-        m_focusDim.retarget(target, dim.durationMs, dim.curve);
-        scheduleFrame();
-      } else {
-        m_focusDim.snap(target);
-      }
-      setFadeAlpha(m_fadeAlpha);
-    }
+    retargetFocusShade(focusChanged);
 
     if (focusChanged && m_mapped) {
       applyDynamicRules();
     } else {
       updateBorderColor(focusChanged);
     }
+  }
+
+  void View::retargetFocusShade(bool focusChanged) {
+    const auto& animation = config().animation;
+    const auto& dim = animation.dimUnfocused;
+    const double target = m_borderFocusedState || !m_mapped ? 1.0 : 1.0 - dim.dim;
+    const bool fades = m_mapped && animation.enabled && dim.enabled;
+    // A running fade lands at once when a reload turns fading off.
+    if (!focusChanged && target == m_focusDim.target() && (fades || !m_focusDim.animating())) {
+      return;
+    }
+    // A preset on the event plays on every focus change, even one that leaves the shade where it is.
+    const bool moves =
+        target != m_focusDim.current() || effectRegistry().animationEffect(AnimationEvent::DimUnfocused) != nullptr;
+    if (focusChanged && fades && moves) {
+      m_focusDim.retarget(target, dim.durationMs, dim.curve);
+      if (const Output* out = currentOutput()) {
+        m_focusDim.seedStartMsec(out->latestVblankMsec());
+      }
+      scheduleFrame();
+    } else {
+      m_focusDim.snap(target);
+    }
+    syncFocusShade();
+  }
+
+  void View::syncFocusShade() {
+    if (m_sceneTree == nullptr || m_contentTree == nullptr) {
+      return;
+    }
+    // Overshooting curves can push the brightness past [0, 1]. The shade fades with the window it covers. A fully
+    // opaque shade would cull the surface below it, and a window that stays presented gets no frame callbacks from
+    // anywhere else, so the shade stops one step short of opaque, which still draws black.
+    static constexpr float kDarkest = 1.0F - 0x1p-24F;
+    const float alpha =
+        std::min(static_cast<float>(std::clamp(1.0 - m_focusDim.current(), 0.0, 1.0)) * effectiveOpacity(), kDarkest);
+    // The content tree outlives an unmap, and only the shade's place directly above the surface keeps popups, borders,
+    // and title-bar chrome undimmed above it.
+    wlr_scene_node* surface =
+        m_mapped && alpha > 0.0F ? view_detail::toplevelSurfaceTreeNode(m_contentTree, rootSurface()) : nullptr;
+    if (surface == nullptr) {
+      if (m_focusShade != nullptr) {
+        wlr_scene_node_set_enabled(&m_focusShade->node, false);
+      }
+      return;
+    }
+    if (m_focusShade == nullptr) {
+      static constexpr std::array<float, 4> kClear{0.0F, 0.0F, 0.0F, 0.0F};
+      m_focusShade = wlr_scene_rect_create(m_contentTree, 0, 0, kClear.data());
+      if (m_focusShade == nullptr) {
+        return;
+      }
+      // Hidden until it is placed and sized, so creation damages nothing. Presses reach the client below it.
+      wlr_scene_node_set_enabled(&m_focusShade->node, false);
+      m_focusShade->accepts_input = false;
+    }
+    wlr_scene_node_place_above(&m_focusShade->node, surface);
+    const ClientSize size = chromeContentSize();
+    const int radius = surfaceRadius();
+    const std::array<float, 4> color{0.0F, 0.0F, 0.0F, alpha};
+    wlr_scene_rect_set_color(m_focusShade, color.data());
+    wlr_scene_rect_set_size(m_focusShade, std::max(size.width, 0), std::max(size.height, 0));
+    // Content meets the title bar along a square seam.
+    wlr_scene_rect_set_corner_radii(
+        m_focusShade, titleBarHeight() > 0 ? corner_radii_new(0, 0, radius, radius) : corner_radii_all(radius)
+    );
+    wlr_scene_node_set_enabled(&m_focusShade->node, true);
   }
 
   void View::applyDeferredBorderFocus() {
@@ -327,6 +396,7 @@ namespace umbriel {
         },
         &ctx
     );
+    syncFocusShade();
   }
 
   void View::updateDimBehind() {
@@ -357,7 +427,40 @@ namespace umbriel {
   }
 
   float View::blurAlpha() const {
-    return m_fadeAlpha * m_overviewOpacity * static_cast<float>(std::clamp(m_ruleBlur.current(), 0.0, 1.0));
+    const bool backdrop = !m_effects.backdropName().empty()
+        && effectRegistry().preset(m_effects.backdropName(), EffectKind::Backdrop) != nullptr;
+    return m_fadeAlpha
+        * m_overviewOpacity
+        * (backdrop ? 1.0F : static_cast<float>(std::clamp(m_ruleBlur.current(), 0.0, 1.0)));
+  }
+
+  float View::surfaceBlurAlpha() const {
+    // A client request is its own opt-in, so the rule's blur fade must not gate it; a window with a rule keeps the
+    // rule's fade. Both paths still follow the lifecycle fade and the overview dim.
+    const auto& blur = config().appearance.blur;
+    const bool clientBlur = m_clientBlurRequested
+        && blur.enabled
+        && m_decoration.blurOptions().clientRequests.value_or(blur.clientRequests);
+    return clientBlur ? m_fadeAlpha * m_overviewOpacity : blurAlpha();
+  }
+
+  void View::syncClientBlur(wlr_surface* surface) {
+    if (surface == nullptr || surface != rootSurface() || m_server->backgroundEffect() == nullptr) {
+      return;
+    }
+    const pixman_region32_t* committed = m_server->backgroundEffect()->region(surface);
+    const bool requested = committed != nullptr;
+    const bool changed =
+        requested != m_clientBlurRequested || (requested && !pixman_region32_equal(committed, &m_clientBlurRegion));
+    if (!changed) {
+      return;
+    }
+    pixman_region32_clear(&m_clientBlurRegion);
+    if (committed != nullptr) {
+      pixman_region32_copy(&m_clientBlurRegion, committed);
+    }
+    m_clientBlurRequested = requested;
+    updateBlur();
   }
 
   void View::updateBlur(int contentWidth, int contentHeight) {
@@ -375,9 +478,27 @@ namespace umbriel {
     // Content and its backdrop share a square seam below the title bar.
     const fx_corner_radii corners =
         titleBarHeight() > 0 ? corner_radii_new(0, 0, radius, radius) : corner_radii_all(radius);
+    // A client request (ext_background_effect_v1) opts the surface in and clips the blur to its region.
+    const pixman_region32_t* clientRegion =
+        m_server->backgroundEffect() != nullptr ? m_server->backgroundEffect()->region(rootSurface()) : nullptr;
+    m_clientBlurRequested = clientRegion != nullptr;
+    const wlr_box geometry = geometryBox();
+    // An owned or grabbed presentation stretches the committed geometry over the node; otherwise the buffer is drawn
+    // 1:1 from its own origin, which a fullscreen offset shifts and a tile crop keeps.
+    const bool stretched = layoutPresentationOwned() || sizeGrabActive();
+    const ClientBlurRegion clientBlur{
+        .region = clientRegion,
+        .source = stretched ? geometry
+                            : wlr_box{
+                                  geometry.x - m_presentation.offsetX(),
+                                  geometry.y - m_presentation.offsetY(),
+                                  contentWidth,
+                                  contentHeight,
+                              },
+    };
     m_decoration.updateBlur(
-        m_contentTree, rootSurface(), nodeBox, geometryBox(), corners, nullptr, effectiveOpacity(), blurAlpha(),
-        blurOptions()
+        m_contentTree, rootSurface(), nodeBox, geometry, corners, nullptr, effectiveOpacity(), surfaceBlurAlpha(),
+        blurOptions(), clientBlur
     );
   }
 
@@ -472,14 +593,13 @@ namespace umbriel {
     if (m_chromeAttachment != nullptr) {
       m_chromeAttachment->reloadConfig();
     }
-    m_focusDimInitialized = false;
     // Temporary unfocus would consume pool selections during an unrelated reload.
     setBorderFocused(m_borderFocusedState);
     updateBorderGeometry();
     applyCornerRadius();
     applyDynamicRules();
-    if (notifyAloneStateChanged() && m_workspace != nullptr) {
-      m_workspace->markArrange();
+    if (notifyAloneStateChanged()) {
+      placementFactsChanged();
     }
     updateShadow();
     reloadBackdropColor();

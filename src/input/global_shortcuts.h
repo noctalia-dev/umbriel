@@ -58,6 +58,7 @@ namespace umbriel {
     std::optional<GlobalShortcutTrigger> trigger;
     GlobalShortcutSource source = GlobalShortcutSource::None;
     GlobalShortcutConflict conflict = GlobalShortcutConflict::Unassigned;
+    bool operator==(const GlobalShortcutRegistration&) const = default;
   };
 
   using GlobalShortcutSessionId = uint64_t;
@@ -102,6 +103,20 @@ namespace umbriel {
     std::vector<GlobalShortcutInspection> shortcuts;
   };
 
+  // A user-reviewed change to existing approved IDs, not a new application grant.
+  struct GlobalShortcutEdit {
+    std::string application;
+    std::vector<GlobalShortcut> assignments;
+    std::vector<GlobalShortcutGrant> before;
+    std::vector<GlobalShortcutGrant> after;
+    std::vector<GlobalShortcutRegistration> review;
+  };
+
+  std::optional<std::vector<GlobalShortcutGrant>> editGlobalShortcutGrants(
+      std::span<const GlobalShortcutGrant> grants, std::string_view application,
+      std::span<const GlobalShortcut> assignments
+  );
+
   class GlobalShortcutsRegistry {
   public:
     [[nodiscard]] std::optional<GlobalShortcutSessionId> createSession(std::string_view application);
@@ -127,6 +142,7 @@ namespace umbriel {
     std::optional<std::vector<GlobalShortcut>> list(GlobalShortcutSessionId id);
     GlobalShortcutChanges takeChanges();
     std::vector<GlobalShortcutApplication> inspect(std::span<const GlobalShortcutGrant> grants) const;
+    void updateGrants(std::span<const GlobalShortcutGrant> grants);
 
   private:
     struct Session {

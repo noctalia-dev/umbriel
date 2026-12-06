@@ -17,6 +17,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <format>
+#include <span>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
@@ -446,14 +447,19 @@ namespace umbriel {
     updatePrimaryOutput();
     m_primary->start(m_wlr);
     m_shapes->start(m_wlr);
-    const auto atoms =
-        resolveAtoms<4>(m_wlr->display_name, {"_NET_ACTIVE_WINDOW", "_XSETTINGS_S0", "_XSETTINGS_SETTINGS", "MANAGER"});
+    const auto atoms = resolveAtoms<5>(
+        m_wlr->display_name, {"_NET_ACTIVE_WINDOW", "_XSETTINGS_S0", "_XSETTINGS_SETTINGS", "MANAGER", "_NET_WM_ICON"}
+    );
     m_netActiveWindow = atoms[0];
     if (m_netActiveWindow == XCB_ATOM_NONE) {
       kLog.warn("could not resolve _NET_ACTIVE_WINDOW");
     }
+    m_netWmIcon = atoms[4];
+    if (m_netWmIcon == XCB_ATOM_NONE) {
+      kLog.warn("could not resolve _NET_WM_ICON");
+    }
     if (m_xsettingsEnabled) {
-      if (std::ranges::contains(atoms, static_cast<xcb_atom_t>(XCB_ATOM_NONE))) {
+      if (std::ranges::contains(std::span(atoms).subspan(1, 3), static_cast<xcb_atom_t>(XCB_ATOM_NONE))) {
         kLog.warn("could not resolve the XSETTINGS atoms");
       } else {
         m_xsettingsSettingsAtom = atoms[2];
@@ -496,6 +502,25 @@ namespace umbriel {
       }
     }
     xcb_flush(connection);
+  }
+
+  Xwayland::WmIconProperty Xwayland::readWmIcon(const wlr_xwayland_surface* xsurface) const {
+    WmIconProperty property;
+    xcb_connection_t* connection = wlr_xwayland_get_xwm_connection(m_wlr);
+    if (connection == nullptr || m_netWmIcon == XCB_ATOM_NONE) {
+      return property;
+    }
+    const xcb_get_property_cookie_t cookie =
+        xcb_get_property(connection, 0, xsurface->window_id, m_netWmIcon, XCB_ATOM_CARDINAL, 0, kMaxWmIconWords);
+    property.reply.reset(xcb_get_property_reply(connection, cookie, nullptr));
+    const xcb_get_property_reply_t* reply = property.reply.get();
+    if (reply != nullptr && reply->type == XCB_ATOM_CARDINAL && reply->format == 32) {
+      property.values = std::span(
+          static_cast<const uint32_t*>(xcb_get_property_value(reply)),
+          static_cast<size_t>(xcb_get_property_value_length(reply)) / sizeof(uint32_t)
+      );
+    }
+    return property;
   }
 
   void Xwayland::startXsettings(uint32_t selectionAtom, uint32_t managerAtom) {

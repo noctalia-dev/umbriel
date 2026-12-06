@@ -44,7 +44,7 @@ namespace umbriel::color_detail {
 
   // Structural bounds validation for raw ICC bytes before any parser touches
   // them: header size/magic/version, tag-table counts, offset+length overflow,
-  // curv/para counts. Empty result means the bytes are structurally sound.
+  // curv/para counts and legacy LUT lengths. Empty result means these checks passed.
   // Client profiles are untrusted and can run to 32 MB, so this gate is what
   // keeps malformed offsets and counts away from the parsers.
   [[nodiscard]] std::string iccStructureError(std::span<const uint8_t> data);

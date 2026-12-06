@@ -45,6 +45,7 @@ enum fx_effect_kind {
   FX_EFFECT_ANIMATION,
   FX_EFFECT_BORDER,
   FX_EFFECT_WINDOW,
+  FX_EFFECT_BACKDROP,
   FX_EFFECT_SCREEN,
   FX_EFFECT_CURSOR,
 };
@@ -137,7 +138,7 @@ static inline struct fx_uniform* fx_parameters_add_uniform(
 }
 
 // Compilation happens with the renderer's context current. Sources provide the
-// kind's entry point (vec4 animation(vec2 uv), border, window, screen, cursor),
+// kind's entry point (vec4 animation(vec2 uv), border, window, backdrop, screen, cursor),
 // not a main function, version, or precision declaration.
 struct fx_effect_shader*
 fx_effect_shader_create(struct wlr_renderer* renderer, enum fx_effect_kind kind, const char* source, const char* label);
@@ -146,6 +147,10 @@ void fx_effect_shader_unref(struct fx_effect_shader* shader);
 // A shape-preserving shader only scales its input's alpha uniformly. Shadows
 // keep their analytic fast path under it instead of capturing a silhouette.
 void fx_effect_shader_set_shape_preserving(struct fx_effect_shader* shader, bool shape_preserving);
+// A bounded shader writes only inside its drawn box (node bounds plus expand),
+// which must also cover the margin it samples, confining damage and occlusion
+// exemptions.
+void fx_effect_shader_set_bounded(struct fx_effect_shader* shader, bool bounded);
 // True when the linked program has an active uniform of that name.
 bool fx_effect_shader_reads(const struct fx_effect_shader* shader, const char* uniform);
 enum fx_effect_kind fx_effect_shader_kind(const struct fx_effect_shader* shader);

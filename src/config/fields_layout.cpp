@@ -56,6 +56,30 @@ namespace umbriel {
       return choices;
     }
 
+    const registry::Choices<DropZoneAction>& dropZoneActions() {
+      static const registry::Choices<DropZoneAction> choices{
+          {.name = "region", .value = DropZoneAction::Region},
+          {.name = "maximize", .value = DropZoneAction::Maximize},
+          {.name = "none", .value = DropZoneAction::None},
+      };
+      return choices;
+    }
+
+    // One key per region, spelled the way `window-set-region` spells it.
+    const registry::Fields<DropZoneActions>& dropZoneActionFields() {
+      static const registry::Fields<DropZoneActions> fields{
+          choice("left", &DropZoneActions::left, dropZoneActions()),
+          choice("right", &DropZoneActions::right, dropZoneActions()),
+          choice("top", &DropZoneActions::top, dropZoneActions()),
+          choice("bottom", &DropZoneActions::bottom, dropZoneActions()),
+          choice("top_left", &DropZoneActions::topLeft, dropZoneActions()),
+          choice("top_right", &DropZoneActions::topRight, dropZoneActions()),
+          choice("bottom_left", &DropZoneActions::bottomLeft, dropZoneActions()),
+          choice("bottom_right", &DropZoneActions::bottomRight, dropZoneActions()),
+      };
+      return fields;
+    }
+
     const registry::Choices<NewTabPosition>& newTabPositions() {
       static const registry::Choices<NewTabPosition> choices{
           {.name = "end", .value = NewTabPosition::End},
@@ -172,12 +196,18 @@ namespace umbriel {
           integer("top", -kStrutLimit, kStrutLimit, &Struts::top),
           integer("bottom", -kStrutLimit, kStrutLimit, &Struts::bottom),
       };
-      static const Fields<Scrolling> scrolling{
-          real("default_extent_fraction", 0.1, kMaxWideFraction, &Scrolling::defaultExtentFraction),
-          boolean("center_underfull_strip", &Scrolling::centerUnderfullStrip),
-          choice("center_focused", &Scrolling::centerFocused, centerFocusedModes()),
-          boolean("center_on_overview_select", &Scrolling::centerOnOverviewSelect),
-      };
+      static const Fields<Scrolling> scrolling = [] {
+        Fields<Scrolling> fields{
+            real("default_extent_fraction", 0.1, kMaxWideFraction, &Scrolling::defaultExtentFraction),
+            boolean("center_underfull_strip", &Scrolling::centerUnderfullStrip),
+            choice("center_focused", &Scrolling::centerFocused, centerFocusedModes()),
+            boolean("center_on_overview_select", &Scrolling::centerOnOverviewSelect),
+        };
+        if constexpr (std::is_same_v<L, Config::Layout>) {
+          fields.push_back(integer("scroll_step", 1, 1000, &Scrolling::scrollStep));
+        }
+        return fields;
+      }();
       static const Fields<Dwindle> dwindle{
           boolean("preserve_split", &Dwindle::preserveSplit),
           boolean("new_toward_cursor", &Dwindle::newTowardCursor),
@@ -190,6 +220,7 @@ namespace umbriel {
       };
       static const Fields<Stacking> stacking{
           boolean("drop_zones", &Stacking::dropZones),
+          table("drop_zone_actions", &Stacking::dropZoneActions, dropZoneActionFields()),
       };
       static const Fields<Tabs> tabs{
           choice("default_display", &Tabs::defaultDisplay, columnDisplays()),

@@ -179,6 +179,8 @@ struct output_shader {
   GLint lut;
   GLint lut_dim;
   GLint has_lut;
+  GLint icc_lut;
+  GLint icc_lut_dim;
   GLint pos_attrib;
 };
 

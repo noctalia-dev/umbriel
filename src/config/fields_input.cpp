@@ -143,6 +143,24 @@ namespace umbriel {
       return Config::Input::Touchpad::ScrollFactor{.horizontal = used, .vertical = used};
     }
 
+    template <typename T>
+    registry::Field<T> scrollFactorField(std::optional<Config::Input::Touchpad::ScrollFactor> T::* member) {
+      return registry::custom<T>(
+          "scroll_factor", registry::KeyDescription("float_or_table").withRange(0.1, 10.0),
+          [member](const toml::node& node, const std::string& path, T& target, registry::ReadContext& context) {
+            if (auto factor = parseScrollFactor(node, path, context)) {
+              target.*member = factor;
+            }
+          },
+          nullptr,
+          [] {
+            registry::Descriptions axes;
+            registry::describeFields(scrollFactorAxes(), {}, "", axes);
+            return axes;
+          }()
+      );
+    }
+
     std::optional<std::array<float, 6>> parseCalibrationMatrix(const toml::node& node, const std::string& path) {
       const auto* array = node.as_array();
       if (array == nullptr || array->size() != 6) {
@@ -263,6 +281,23 @@ namespace umbriel {
           {.name = "MouseMiddle", .value = BTN_MIDDLE}, {.name = "MouseBack", .value = BTN_SIDE},
           {.name = "MouseForward", .value = BTN_EXTRA},
       };
+      static const std::vector<Choice<SwipeAction>> swipeActions{
+          {.name = "none", .value = SwipeAction::None},
+          {.name = "workspaces", .value = SwipeAction::Workspaces},
+          {.name = "overview", .value = SwipeAction::Overview},
+          {.name = "overview_spread", .value = SwipeAction::OverviewSpread},
+      };
+      using Swipe = In::Touchpad::SwipeDirections;
+      static const Fields<Swipe> swipeDirections{
+          choice("up", &Swipe::up, swipeActions),
+          choice("down", &Swipe::down, swipeActions),
+          choice("left", &Swipe::left, swipeActions),
+          choice("right", &Swipe::right, swipeActions),
+      };
+      static const Fields<In::Touchpad::Gestures> gestures{
+          table("three_finger", &In::Touchpad::Gestures::threeFinger, swipeDirections),
+          table("four_finger", &In::Touchpad::Gestures::fourFinger, swipeDirections),
+      };
 
       static const Fields<In::Keyboard> keyboard{
           text("layout", &In::Keyboard::layout),
@@ -287,31 +322,18 @@ namespace umbriel {
           real("sensitivity", -1.0, 1.0, &In::Touchpad::sensitivity),
           boolean("disable_while_typing", &In::Touchpad::disableWhileTyping),
           boolean("disable_on_external_mouse", &In::Touchpad::disableOnExternalMouse),
-          custom<In::Touchpad>(
-              "scroll_factor", registry::KeyDescription("float_or_table").withRange(0.1, 10.0),
-              [](const toml::node& node, const std::string& path, In::Touchpad& target,
-                 registry::ReadContext& context) {
-                if (auto factor = parseScrollFactor(node, path, context)) {
-                  target.scrollFactor = factor;
-                }
-              },
-              nullptr,
-              [] {
-                registry::Descriptions axes;
-                registry::describeFields(scrollFactorAxes(), {}, "", axes);
-                return axes;
-              }()
-          ),
+          scrollFactorField(&In::Touchpad::scrollFactor),
           accelProfileField(&In::Touchpad::accelProfile),
           choice("scroll_method", &In::Touchpad::scrollMethod, scrollMethods, Case::Fold),
           choice("click_method", &In::Touchpad::clickMethod, clickMethods, Case::Fold),
           choice("tap_button_map", &In::Touchpad::tapButtonMap, tapButtonMaps, Case::Fold),
+          table("gestures", &In::Touchpad::gestures, gestures),
       };
       static const Fields<In::Mouse> mouse{
           boolean("natural_scroll", &In::Mouse::naturalScroll),
           boolean("left_handed", &In::Mouse::leftHanded),
           real("sensitivity", -1.0, 1.0, &In::Mouse::sensitivity),
-          integer("scroll_wheel_step", 1, 1000, &In::Mouse::scrollWheelStep),
+          scrollFactorField(&In::Mouse::scrollFactor),
           boolean("scroll_button_lock", &In::Mouse::scrollButtonLock),
           accelProfileField(&In::Mouse::accelProfile),
           choice("scroll_button", &In::Mouse::scrollButton, scrollButtons, Case::Fold),
@@ -340,6 +362,7 @@ namespace umbriel {
           integer("size", 1, 512, &In::Cursor::size),
           boolean("hardware_cursor", &In::Cursor::hardwareCursor),
           boolean("follows_focus", &In::Cursor::followsFocus),
+          boolean("warp_on_open", &In::Cursor::warpOnOpen),
           boolean("hide_when_typing", &In::Cursor::hideWhenTyping),
           integer("hide_timeout_ms", 0, 3600000, &In::Cursor::hideTimeoutMs),
           boolean("hide_on_touch", &In::Cursor::hideOnTouch),
@@ -362,6 +385,7 @@ namespace umbriel {
           ),
           real("follows_mouse_max_scroll", 0.0, kMaxFollowsMouseScroll, &In::Focus::followsMouseMaxScroll),
           boolean("hover_raises", &In::Focus::hoverRaises),
+          boolean("refocus_raises", &In::Focus::refocusRaises),
       };
       static const Fields<In::Device> device{
           custom<In::Device>(
@@ -398,6 +422,7 @@ namespace umbriel {
       static const Fields<In> fields{
           boolean("middle_click_paste", &In::middleClickPaste),
           boolean("client_window_drag", &In::clientWindowDrag),
+          boolean("x11_input_allow", &In::x11InputAllow),
           choice(
               "window_drag_toggle", &In::windowDragToggle,
               {{.name = "none", .value = WindowDragToggle::None},

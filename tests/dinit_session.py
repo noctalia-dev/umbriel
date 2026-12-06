@@ -34,6 +34,9 @@ keys = ("WAYLAND_DISPLAY", "DISPLAY", "UMBRIEL_SOCKET", "PATH", "DINIT_SOCKET_PA
 record = {name: os.environ[name] for name in keys if name in os.environ}
 record["pid"] = os.getpid()
 record["arguments"] = sys.argv[2:]
+# Read before the handlers below replace the inherited dispositions.
+record["ignored"] = int(next(line for line in Path("/proc/self/status").read_text().splitlines()
+                             if line.startswith("SigIgn:")).split()[1], 16)
 def publish(name, text):
     temporary = root / (name + ".tmp." + str(os.getpid()))
     temporary.write_text(text)
@@ -99,7 +102,9 @@ def main():
         launcher.chmod(0o700)
         login_shell = shutil.which("bash")
         (root / "shells").write_text(login_shell + "\n")
-        config = root / "config.toml"
+        # The launcher starts the compositor without options, so it reads the default path.
+        config = root / "config" / "umbriel" / "config.toml"
+        config.parent.mkdir()
         literal = "quotes ' \" and a newline\n$(touch " + str(root / "should-not-exist") + ")"
         config.write_text(
             '[general]\nxwayland = false\nshow_cheatsheet = false\n'
@@ -111,9 +116,7 @@ def main():
         services = root / "services"
         (services / "boot").write_text("type = internal\n")
         (services / "dbus").write_text("type = internal\n")
-        service = (repo / "data/dinit/umbriel.in").read_text().replace(
-            '"@UMBRIEL_EXECUTABLE@"', f'"{binary}" -c "{config}"')
-        (services / "umbriel").write_text(service)
+        (services / "umbriel").write_text((repo / "data/dinit/umbriel").read_text())
         # A dependent service must see the published environment and a live IPC socket.
         (services / "component").write_text(
             f'type = process\ncommand = {helper} service\nrestart = false\n'
@@ -198,6 +201,11 @@ def main():
                 assert record["DINIT_SOCKET_PATH"] == "/configured/application/socket"
                 assert record["UMBRIEL_LOGIN_PROFILE_MARKER"] == "login profile"
                 assert record["WAYLAND_DISPLAY"] == "wayland-0"
+            # The launcher runs the compositor as a background job, which ignores both signals; its
+            # applications must not inherit that. Services inherit the manager's state, not the launcher's.
+            record = json.loads((root / (phase + "-app.json")).read_text())
+            interrupt = (1 << (signal.SIGINT - 1)) | (1 << (signal.SIGQUIT - 1))
+            assert not record["ignored"] & interrupt, "application inherited ignored SIGINT or SIGQUIT"
             assert control("is-started", "umbriel-session", check=False).returncode == 0
             if phase == "normal":
                 record = bus_environment(phase, "ready")
@@ -221,6 +229,17 @@ def main():
             record = root / (phase + "-bus-" + label + ".json")
             wait_for(record.exists, "D-Bus activation environment: " + label)
             return json.loads(record.read_text())
+        def compositor_pid():
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
+                peer.connect(str(root / "umbriel-wayland-0.sock"))
+                pid, _, _ = struct.unpack("3i", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            return pid
+        def assert_launcher_child(launcher_process):
+            # The compositor must stay in the launcher's login session, not move under the manager.
+            pid = compositor_pid()
+            fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+            assert int(fields[1]) == launcher_process.pid, "compositor is not a child of the launcher"
+            assert int(fields[2]) == pid, "compositor does not lead its own process group"
         def ipc(*args):
             return subprocess.run([str(binary), *args], env=dict(environment,
                                   UMBRIEL_SOCKET=str(root / "umbriel-wayland-0.sock")),
@@ -249,6 +268,7 @@ def main():
             (root / "gate-enabled").unlink()
             (root / "gate").unlink()
             ready("normal")
+            assert_launcher_child(normal)
             argument_launcher = root / "argument-launcher"
             argument_launcher.write_text(launcher.read_text().replace(str(binary), sys.executable))
             argument_launcher.chmod(0o700)
@@ -268,10 +288,8 @@ def main():
 
             crashed = start("crash")
             ready("crash")
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
-                peer.connect(str(root / "umbriel-wayland-0.sock"))
-                pid, _, _ = struct.unpack("3i", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
-            os.kill(pid, signal.SIGKILL)
+            assert_launcher_child(crashed)
+            os.kill(compositor_pid(), signal.SIGKILL)
             assert crashed.wait(timeout=10) != 0
             wait_for(lambda: (root / "crash-service-stopped").exists(), "dependent service after crash")
             inspect("crash")
@@ -290,9 +308,11 @@ def main():
                                     UMBRIEL_DINIT_TEST_PHASE="oversized",
                                     UMBRIEL_DINIT_TEST_LONG=oversized_value))
             ready("oversized")
-            for role in ("service", "app"):
-                record = json.loads((root / ("oversized-" + role + ".json")).read_text())
-                assert "UMBRIEL_DINIT_TEST_LONG" not in record, "stale oversized variable survived"
+            record = json.loads((root / "oversized-service.json").read_text())
+            assert "UMBRIEL_DINIT_TEST_LONG" not in record, "stale oversized variable survived"
+            # The compositor inherits the launcher's environment, not the manager's.
+            record = json.loads((root / "oversized-app.json").read_text())
+            assert record.get("UMBRIEL_DINIT_TEST_LONG") == oversized_value, "compositor lost an inherited variable"
             warning = (root / "oversized.log").read_text()
             assert "UMBRIEL_DINIT_TEST_LONG" in warning, "omitted variable was not reported"
             assert oversized_value not in warning, "warning exposed the variable value"
@@ -334,7 +354,6 @@ def main():
             assert not (root / "should-not-exist").exists()
             print("dinit readiness, environment, service ordering, arguments, crash, failed import and interruption passed")
         except Exception:
-            print(control("catlog", "umbriel", check=False).stdout, file=sys.stderr)
             for log in root.glob("*.log"):
                 print("\n" + log.name + ":\n" + log.read_text(), file=sys.stderr)
             raise

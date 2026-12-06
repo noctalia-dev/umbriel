@@ -43,7 +43,9 @@ namespace umbriel {
     struct sigaction action{};
     action.sa_handler = SIG_DFL;
     sigemptyset(&action.sa_mask);
-    sigaction(SIGCHLD, &action, nullptr);
+    for (const int number : {SIGCHLD, SIGINT, SIGQUIT}) {
+      sigaction(number, &action, nullptr);
+    }
     sigset_t empty;
     sigemptyset(&empty);
     sigprocmask(SIG_SETMASK, &empty, nullptr);

@@ -269,22 +269,43 @@ UMBRIEL_TEST(cycleWidthWrapsWhenTheNextPresetIsOutOfReach) {
   CHECK_NEAR(fixture.layout.widthFraction(0), 1.0 / 3.0, 1e-9);
 }
 
-UMBRIEL_TEST(toggleFullWidthExpandsAndRestores) {
+UMBRIEL_TEST(maximizedTileFillsTheLayoutAreaAndRestores) {
   Fixture fixture;
-  fixture.addViews(2);
-  CHECK(fixture.layout.toggleFullWidth(0));
-  CHECK(fixture.layout.isFullWidth(0));
-  CHECK_NEAR(fixture.layout.widthFraction(0), 0.9, 1e-9);
-  CHECK(!fixture.layout.toggleFullWidth(0));
-  CHECK(!fixture.layout.isFullWidth(0));
-  CHECK_NEAR(fixture.layout.widthFraction(0), 0.55, 1e-9);
+  fixture.addViews(3);
+  fixture.layout.arrange(kUsable);
+  const wlr_box tile = fixture.layout.targetBox(stub(2));
+  const int column = fixture.layout.columnOf(stub(2));
+  fixture.layout.setMaximizedView(stub(2));
+  fixture.layout.arrange(kUsable);
+  CHECK(fixture.layout.isFullWidth(column));
+  const wlr_box box = fixture.layout.targetBox(stub(2));
+  CHECK_EQ(box.x, kUsable.x + fixture.config.edgePad);
+  CHECK_EQ(box.y, kUsable.y + fixture.config.edgePad);
+  CHECK_EQ(box.width, kUsable.width - 2 * fixture.config.edgePad);
+  CHECK_EQ(box.height, kUsable.height - 2 * fixture.config.edgePad);
+
+  CHECK(!fixture.layout.toggleFullWidth(column));
+  fixture.layout.arrange(kUsable);
+  const wlr_box restored = fixture.layout.targetBox(stub(2));
+  CHECK_EQ(restored.x, tile.x);
+  CHECK_EQ(restored.y, tile.y);
+  CHECK_EQ(restored.width, tile.width);
+  CHECK_EQ(restored.height, tile.height);
+}
+
+UMBRIEL_TEST(resizingEndsTheMaximize) {
+  Fixture fixture;
+  fixture.addViews(3);
+  fixture.layout.arrange(kUsable);
+  fixture.layout.setMaximizedView(stub(0));
+  CHECK(fixture.layout.setWidthFraction(fixture.layout.columnOf(stub(0)), 0.7));
+  CHECK_EQ(fixture.layout.maximizedView(), nullptr);
 }
 
 UMBRIEL_TEST(widthActionsFailWithASingleArea) {
   Fixture fixture;
   fixture.addViews(1);
   CHECK(!fixture.layout.cycleWidth(0, 1));
-  CHECK(!fixture.layout.toggleFullWidth(0));
   CHECK(!fixture.layout.setWidthFraction(0, 0.7));
   CHECK(!fixture.layout.isFullWidth(0));
   CHECK_NEAR(fixture.layout.widthFraction(0), 1.0, 1e-9);
@@ -407,7 +428,6 @@ UMBRIEL_TEST(snapshotRestoresAreasRowsAndWidthState) {
   resize->applyDelta(0.0, 55.0, kUsable);
   const int masterColumn = source.layout.columnOf(stub(2));
   CHECK(source.layout.setWidthFraction(masterColumn, 0.70));
-  CHECK(source.layout.toggleFullWidth(masterColumn));
   source.layout.arrange(kUsable);
 
   const auto capture = source.layout.captureState();
@@ -430,7 +450,6 @@ UMBRIEL_TEST(snapshotRestoresAreasRowsAndWidthState) {
   }
 
   const int restoredMaster = restored.layout.columnOf(stub(2));
-  CHECK(!restored.layout.toggleFullWidth(restoredMaster));
   CHECK_NEAR(restored.layout.widthFraction(restoredMaster), 0.70, 1e-9);
 }
 

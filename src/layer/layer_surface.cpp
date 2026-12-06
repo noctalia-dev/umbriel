@@ -11,6 +11,8 @@ extern "C" {
 #include "input/seat.h"
 #include "output/output.h"
 #include "overview/overview.h"
+#include "server/background_effect.h"
+#include "server/keyboards.h"
 #include "server/server.h"
 #include "view/popup.h"
 #include "view/view.h"
@@ -110,6 +112,9 @@ namespace umbriel {
     wl_signal_add(&m_scene->tree->node.events.destroy, &m_sceneDestroy);
 
     m_rule = resolveLayerRules(config(), ruleText(m_layerSurface->namespace_), layerOf(layer), m_server->uptimeMs());
+    updateCaptureProtection();
+    // Popups stack in the shell layer's popup tree, outside the surface's own subtree.
+    (void)umbrielfx_scene_node_share_capture_policy(&m_popupTree->node, &m_scene->tree->node);
     m_scene->tree->node.data = sceneNodeData(this);
     m_layerSurface->data = this;
 
@@ -148,6 +153,9 @@ namespace umbriel {
 
   bool LayerSurface::tickAnimations(double nowMsec) {
     const bool ticked = m_fade.tick(nowMsec);
+    if (ticked && effectRegistry().animationPreset(AnimationEvent::Layers) == nullptr) {
+      m_fade.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
+    }
     if (m_scene != nullptr) {
       bindAnimationEffect(&m_scene->tree->node, AnimationEvent::Layers, m_fade);
       bindAnimationEffect(&m_popupTree->node, AnimationEvent::Layers, m_fade);
@@ -197,6 +205,10 @@ namespace umbriel {
     wlr_scene_tree* parentTree = tree == m_popupTree ? out->layerPopupTree(layer) : out->layerTree(layer);
     wlr_scene_tree* snap = wlr_scene_tree_create(parentTree);
     if (snap == nullptr) {
+      return;
+    }
+    if (!umbrielfx_scene_node_share_capture_policy(&snap->node, &tree->node)) {
+      wlr_scene_node_destroy(&snap->node);
       return;
     }
     wlr_scene_node_set_position(&snap->node, tree->node.x, tree->node.y);
@@ -343,7 +355,7 @@ namespace umbriel {
     wlr_seat_keyboard_end_grab(seat);
 
     // Give the layer seat keyboard focus so clients (e.g. Noctalia) receive Escape.
-    m_server->notifyKeyboardEnter(surface);
+    m_server->keyboards().notifyEnter(surface);
     m_server->refreshOutputPolicies();
   }
 
@@ -357,7 +369,7 @@ namespace umbriel {
 
     m_server->deactivateViews(nullptr);
     // focus() would end the popup's keyboard grab, and wlroots answers that by dismissing the popup. Enter past it.
-    m_server->notifyKeyboardEnter(m_layerSurface->surface, Server::KeyboardGrab::Bypass);
+    m_server->keyboards().notifyEnter(m_layerSurface->surface, Keyboards::Grab::Bypass);
     m_server->refreshOutputPolicies();
   }
 
@@ -366,6 +378,7 @@ namespace umbriel {
         .ignoreAlpha = static_cast<float>(m_rule.ignoreAlpha.value_or(0.0)),
         .enabled = m_rule.blur.value_or(false),
         .optimized = m_rule.optimized,
+        .backdropEffect = {},
     };
   }
 
@@ -375,6 +388,7 @@ namespace umbriel {
         .enabled = m_rule.blurPopups.value_or(false),
         // Menus and tooltips open over windows, which the cached wallpaper blur never contains.
         .optimized = false,
+        .backdropEffect = {},
     };
   }
 
@@ -411,9 +425,22 @@ namespace umbriel {
     }
   }
 
+  void LayerSurface::updateCaptureProtection() {
+    // Allocation failure makes scene captures fail closed, without hiding the local surface.
+    (void)umbrielfx_scene_node_set_capture_excluded(&m_scene->tree->node, m_rule.blockCapture.value_or(false));
+  }
+
   void LayerSurface::updateBlur() {
     const wlr_box box{0, 0, m_layerSurface->surface->current.width, m_layerSurface->surface->current.height};
-    m_blur.update(m_scene->tree, m_layerSurface->surface, box, box, corner_radii_none(), nullptr, blurOptions());
+    const pixman_region32_t* clientRegion = nullptr;
+    if (m_server->backgroundEffect() != nullptr) {
+      clientRegion = m_server->backgroundEffect()->region(m_layerSurface->surface);
+    }
+    // A layer surface is drawn 1:1 at its own origin, so the surface box is what the node shows.
+    m_blur.update(
+        m_scene->tree, m_layerSurface->surface, box, box, corner_radii_none(), nullptr, blurOptions(), 1.0F, nullptr,
+        ClientBlurRegion{.region = clientRegion, .source = box}
+    );
   }
 
   void LayerSurface::applyConfig() {
@@ -421,6 +448,7 @@ namespace umbriel {
         config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer), m_server->uptimeMs()
     );
     updateDimBehind();
+    updateCaptureProtection();
     updateBlur();
   }
 
@@ -428,6 +456,7 @@ namespace umbriel {
     m_rule = resolveLayerRules(
         config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer), m_server->uptimeMs()
     );
+    updateCaptureProtection();
     if (m_mapped) {
       updateBlur();
     }
@@ -464,6 +493,11 @@ namespace umbriel {
   }
 
   void LayerSurface::handleMap() {
+    // Reloads skip unmapped surfaces, and the layer can change before the first commit.
+    m_rule = resolveLayerRules(
+        config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer), m_server->uptimeMs()
+    );
+    updateCaptureProtection();
     m_mapped = true;
     syncPopupTree();
     m_server->scheduleIpcLayersEvent();
@@ -550,6 +584,7 @@ namespace umbriel {
       m_rule = resolveLayerRules(
           config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer), m_server->uptimeMs()
       );
+      updateCaptureProtection();
       updateBlur();
       reparentToLayer(m_layerSurface->current.layer);
       notifyDesktopStack();
@@ -602,7 +637,7 @@ namespace umbriel {
     auto* popup = static_cast<wlr_xdg_popup*>(data);
     // The popup tree shares the surface origin and stacks above its shell layer's regular surfaces.
     wlr_scene_node_raise_to_top(&m_popupTree->node);
-    new Popup(popup, m_popupTree);
+    new Popup(popup, m_popupTree, nullptr, m_server);
   }
 
 } // namespace umbriel

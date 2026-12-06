@@ -7,7 +7,9 @@ namespace umbriel {
 
   // Undo everything the compositor did to the process that a child must not inherit. `wl_event_loop_add_signal` blocks
   // SIGINT/SIGTERM process-wide via sigprocmask, and a blocked mask survives fork and exec. Restore the child defaults
-  // before exec, alongside `restoreFileDescriptorLimit`.
+  // before exec, alongside `restoreFileDescriptorLimit`. SIGINT and SIGQUIT also return to their defaults: a launcher
+  // that runs the compositor as a background job of a shell without job control, as `start-umbriel` does on dinit,
+  // leaves both ignored, and an ignored disposition survives exec too.
   void resetChildSignalState();
 
   // Reap exited children from a SIGCHLD handler. Unlike SIG_IGN, a handler is not inherited across exec, so programs

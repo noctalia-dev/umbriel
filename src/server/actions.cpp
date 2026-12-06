@@ -1,6 +1,7 @@
 #include "server/actions.h"
 
 #include "config/config.h"
+#include "config/keybind_parse.h"
 #include "input/cursor.h"
 #include "input/seat.h"
 #include "layout/layout.h"
@@ -12,6 +13,8 @@
 #include "scene/cheatsheet.h"
 #include "scene/quit_confirm.h"
 #include "server/focus.h"
+#include "server/keyboards.h"
+#include "server/overlays.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -49,7 +52,7 @@ namespace umbriel {
         return std::nullopt;
       }
 
-      const std::string_view name = arg->name.empty() ? std::string_view("default") : std::string_view(arg->name);
+      const std::string_view name = arg->name.empty() ? kImplicitScratchpad : std::string_view(arg->name);
       if (arg->name.empty() && !config().scratchpads.empty()) {
         if (error != nullptr) {
           *error = "scratchpad name required";
@@ -544,7 +547,7 @@ namespace umbriel {
     bool actionSessionQuit(Server& server, const Keybind& bind, std::string* /*error*/) {
       const auto* arg = payloadIf<QuitArg>(bind);
       const bool skip = arg != nullptr && arg->skipConfirmation;
-      QuitConfirm* confirm = server.quitConfirm();
+      QuitConfirm* confirm = server.overlays().confirmation();
       // While locked the dialog would be hidden behind the lock surface, so quit
       // directly; the lock client's own UI is the confirmation there.
       if (!skip && !server.sessionLocked() && confirm != nullptr && !confirm->visible()) {
@@ -682,7 +685,7 @@ namespace umbriel {
     }
 
     bool actionKeyboardLayoutNext(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      return server.cycleKeyboardLayout();
+      return server.keyboards().cycleLayout();
     }
 
     bool actionShortcutsInhibitToggle(Server& server, const Keybind& /*bind*/, std::string* error) {
@@ -709,7 +712,7 @@ namespace umbriel {
     }
 
     bool actionScreenCastClear(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      server.clearScreenCastTarget();
+      server.permissions().clearScreenCastTarget();
       return true;
     }
 
@@ -725,7 +728,7 @@ namespace umbriel {
       if (view->extForeignIdentifier() == nullptr) {
         return reject(error, "window has no capture identifier");
       }
-      return server.setScreenCastWindow(*view, error);
+      return server.permissions().setScreenCastWindow(*view, error);
     }
 
     bool actionScreenCastSetOutput(Server& server, const Keybind& bind, std::string* error) {
@@ -737,19 +740,19 @@ namespace umbriel {
             error, arg != nullptr && !arg->output.empty() ? "unknown output: " + arg->output : "no focused output"
         );
       }
-      return server.setScreenCastOutput(*output, error);
+      return server.permissions().setScreenCastOutput(*output, error);
     }
 
     bool actionScreenCastFollowWindow(Server& server, const Keybind& /*bind*/, std::string* error) {
-      return server.followScreenCastWindow(error);
+      return server.permissions().followScreenCastWindow(error);
     }
 
     bool actionScreenCastFollowOutput(Server& server, const Keybind& /*bind*/, std::string* error) {
-      return server.followScreenCastOutput(error);
+      return server.permissions().followScreenCastOutput(error);
     }
 
     bool actionScreenCastFollowStop(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      server.stopFollowingScreenCast();
+      server.permissions().stopFollowingScreenCast();
       return true;
     }
 
@@ -776,6 +779,10 @@ namespace umbriel {
     void focusWindowFromNavigation(Server& server, View* view) {
       if (view == nullptr) {
         return;
+      }
+      // A focus binding reaching a tile under a fullscreen tile shows it.
+      if (Workspace* workspace = view->workspace()) {
+        workspace->endFullscreenOver(*view);
       }
       server.focusView(view, FocusReason::Directional);
       maybeWarpCursorToWindow(server, view);
@@ -911,7 +918,7 @@ namespace umbriel {
       if (scrolling == nullptr || workspace->group()->output() == nullptr) {
         return;
       }
-      const auto step = static_cast<double>(config().input.mouse.scrollWheelStep * multiplier);
+      const auto step = static_cast<double>(config().layout.scrolling.scrollStep * multiplier);
       const int viewportPrimary = workspace->scrollViewportExtent();
       const auto maxScroll = static_cast<double>(scrolling->maxScroll(viewportPrimary));
       const double oldScroll = scrolling->scroll();
@@ -1736,6 +1743,38 @@ namespace umbriel {
       return true;
     }
 
+    bool actionWorkspaceArrange(Server& server, const Keybind& bind, std::string* error) {
+      Workspace* workspace = windowActionWorkspace(server);
+      if (workspace == nullptr) {
+        return true;
+      }
+      if (workspace->layoutMode() != LayoutMode::Stacking) {
+        return reject(error, "workspace-arrange requires the stacking layout");
+      }
+      const auto* arg = payloadIf<ArrangeLayoutArg>(bind);
+      if (arg == nullptr || arg->mode == LayoutMode::Stacking) {
+        return reject(error, "workspace-arrange requires scrolling, dwindle, or master");
+      }
+
+      // An empty workspace, or one whose windows are all minimized, pinned, attached, or fullscreen, is a no-op.
+      wlr_box focusedTarget{};
+      if (!workspace->arrangeFloatingWithLayout(arg->mode, &focusedTarget)) {
+        return true;
+      }
+      invalidateHoverFocusAfterSceneChange(server, true);
+      // Warp to the box the focused window is heading for. warpToView() would pair the new origin with the size
+      // still presented at the start of the resize animation, which can put the pointer over a neighbouring tile.
+      const Overview* overview = server.overview();
+      if (!wlr_box_empty(&focusedTarget)
+          && config().input.cursor.followsFocus
+          && (overview == nullptr || !overview->active())) {
+        server.cursor()->warpToPreservingFocus(
+            focusedTarget.x + (focusedTarget.width / 2.0), focusedTarget.y + (focusedTarget.height / 2.0)
+        );
+      }
+      return true;
+    }
+
     template <int Direction> bool actionWorkspaceMove(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       Workspace* workspace = activeWorkspace(server);
       if (workspace == nullptr || workspace->group() == nullptr) {
@@ -1863,7 +1902,7 @@ namespace umbriel {
       if (arg == nullptr) {
         return reject(error, "action carries no workspace transfer target");
       }
-      const auto target = arg->destination == "current"
+      const auto target = arg->destination == kCurrentOutputWord
           ? std::expected<Output*, std::string>(server.outputFromWlr(server.preferredOutput()))
           : resolveOutputSelector(server, arg->destination);
       if (!target) {
@@ -1893,20 +1932,9 @@ namespace umbriel {
                                : reject(error, std::move(message));
     }
 
-    bool swapActiveWorkspaceWindows(Server& server, Output* sourceOutput, Output* targetOutput, std::string* error) {
-      if (sourceOutput == nullptr || targetOutput == nullptr || sourceOutput == targetOutput) {
-        return reject(error, "invalid outputs for swap");
-      }
-      WorkspaceGroup* sourceGroup = sourceOutput->workspaceGroup();
-      WorkspaceGroup* targetGroup = targetOutput->workspaceGroup();
-      if (sourceGroup == nullptr || targetGroup == nullptr) {
-        return reject(error, "output has no workspace group");
-      }
-      Workspace* sourceWs = sourceGroup->active();
-      Workspace* targetWs = targetGroup->active();
-      if (sourceWs == nullptr || targetWs == nullptr) {
-        return reject(error, "output has no active workspace");
-      }
+    // Exchanges every window of two workspaces, replaying each layout's own snapshot so split trees, ratios and
+    // scroll offsets arrive unchanged. The seat stays on the source workspace's output unless follow-warp is on.
+    bool swapWorkspaceWindows(Server& server, Workspace* sourceWs, Workspace* targetWs) {
       if (!sourceWs->hasViews() && !targetWs->hasViews()) {
         return true;
       }
@@ -2033,6 +2061,61 @@ namespace umbriel {
       return true;
     }
 
+    bool swapActiveWorkspaceWindows(Server& server, Output* sourceOutput, Output* targetOutput, std::string* error) {
+      if (sourceOutput == nullptr || targetOutput == nullptr || sourceOutput == targetOutput) {
+        return reject(error, "invalid outputs for swap");
+      }
+      WorkspaceGroup* sourceGroup = sourceOutput->workspaceGroup();
+      WorkspaceGroup* targetGroup = targetOutput->workspaceGroup();
+      if (sourceGroup == nullptr || targetGroup == nullptr) {
+        return reject(error, "output has no workspace group");
+      }
+      Workspace* sourceWs = sourceGroup->active();
+      Workspace* targetWs = targetGroup->active();
+      if (sourceWs == nullptr || targetWs == nullptr) {
+        return reject(error, "output has no active workspace");
+      }
+      return swapWorkspaceWindows(server, sourceWs, targetWs);
+    }
+
+    // Swaps the active workspace's windows with any selected workspace, on this or another output, then follows them:
+    // the selected workspace becomes active and keeps the arrangement the windows had. Workspace names and indices stay
+    // where they are, so this is how a fixed-name layout "renumbers" a workspace.
+    bool actionWorkspaceSwap(Server& server, const Keybind& bind, std::string* error) {
+      const auto* selector = payloadIf<WorkspaceArg>(bind);
+      if (selector == nullptr) {
+        return reject(error, "action carries no workspace selector");
+      }
+      const std::expected<Workspace*, std::string> target = resolveWorkspaceSelector(server, *selector);
+      if (!target.has_value()) {
+        return reject(error, target.error());
+      }
+      Workspace* source = activeWorkspace(server);
+      if (source == nullptr) {
+        return reject(error, "no active workspace");
+      }
+      Workspace* destination = *target;
+      if (destination == source) {
+        return true;
+      }
+      if (!swapWorkspaceWindows(server, source, destination)) {
+        return false;
+      }
+
+      WorkspaceGroup* group = destination->group();
+      group->select(destination);
+      if (View* focused = destination->focusedView(); focused != nullptr && focused->mapped()) {
+        server.focusView(focused, FocusReason::Gesture);
+        finishWorkspaceTransfer(server, *focused);
+      } else if (
+          Output* output = group->output();
+          output != nullptr && output != server.outputFromWlr(server.preferredOutput())
+      ) {
+        warpToOutputCenter(server, *output);
+      }
+      return true;
+    }
+
     template <wlr_direction D>
     bool actionWorkspaceSwapActiveOutput(Server& server, const Keybind& /*bind*/, std::string* error) {
       std::string message;
@@ -2054,13 +2137,18 @@ namespace umbriel {
     }
 
     // Overlays
-    bool actionOverviewToggle(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      server.overview()->toggle();
+    bool spreadMode(const Keybind& bind) {
+      const auto* mode = payloadIf<OverviewModeArg>(bind);
+      return mode != nullptr && mode->spread;
+    }
+
+    bool actionOverviewToggle(Server& server, const Keybind& bind, std::string* /*error*/) {
+      server.overview()->toggle(spreadMode(bind));
       return true;
     }
 
-    bool actionOverviewOpen(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      server.overview()->open();
+    bool actionOverviewOpen(Server& server, const Keybind& bind, std::string* /*error*/) {
+      server.overview()->open(spreadMode(bind));
       return true;
     }
 
@@ -2070,21 +2158,21 @@ namespace umbriel {
     }
 
     bool actionCheatsheetToggle(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (Cheatsheet* sheet = server.cheatsheet()) {
+      if (Cheatsheet* sheet = server.overlays().cheatsheet()) {
         sheet->toggle();
       }
       return true;
     }
 
     bool actionCheatsheetOpen(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (Cheatsheet* sheet = server.cheatsheet()) {
+      if (Cheatsheet* sheet = server.overlays().cheatsheet()) {
         sheet->show();
       }
       return true;
     }
 
     bool actionCheatsheetClose(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      if (Cheatsheet* sheet = server.cheatsheet()) {
+      if (Cheatsheet* sheet = server.overlays().cheatsheet()) {
         sheet->hide();
       }
       return true;
@@ -2376,6 +2464,7 @@ namespace umbriel {
         &actionWorkspaceSwapActiveOutput<WLR_DIRECTION_DOWN>,
         &actionWorkspaceSwapActiveOutputCycle<1>,
         &actionWorkspaceSwapActiveOutputCycle<-1>,
+        &actionWorkspaceSwap,
         &actionModifyWidth,
         &actionWindowCenter,
         &actionWindowMoveTo,
@@ -2446,6 +2535,7 @@ namespace umbriel {
         &actionOutputSdrWhite,
         &actionWindowSetRegion,
         &actionWindowClearRegion,
+        &actionWorkspaceArrange,
         &actionSpawn,
     };
 

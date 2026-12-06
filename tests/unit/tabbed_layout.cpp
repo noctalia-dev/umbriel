@@ -1059,4 +1059,18 @@ UMBRIEL_TEST(aMasterAreaHidesItsBarOnRequest) {
   CHECK_EQ(fixture.layout.targetBox(tab).height, 700);
 }
 
+UMBRIEL_TEST(aLastTabGroupKeepsItsBarInAnOverfullColumn) {
+  ScrollingFixture fixture;
+  fixture.stack(3);
+  CHECK(fixture.layout.setTabbed(stub(0), true));
+  CHECK(fixture.layout.moveViewVertical(stub(0), -1));
+  fixture.layout.setConstraints([](const View* view) {
+    return umbriel::LayoutConstraints{.minHeight = view == stub(0) ? 700 : 100};
+  });
+  fixture.layout.arrange(kUsable);
+
+  const wlr_box above = fixture.layout.targetBox(stub(0));
+  CHECK_EQ(fixture.layout.targetBox(stub(1)).y, above.y + above.height + fixture.config.totalGap + kReserve);
+}
+
 int main() { return RUN_TESTS(); }

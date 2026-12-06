@@ -138,6 +138,14 @@ bool fx_framebuffer_ensure_stencil(struct fx_framebuffer* buffer) {
   return buffer->sb != 0;
 }
 
+uint64_t fx_framebuffer_bytes(const struct fx_framebuffer* fb) {
+  if (fb == NULL || fb->buffer == NULL) {
+    return 0;
+  }
+  uint64_t bpp = fb->drm_format == DRM_FORMAT_ABGR16161616F ? 8 : 4;
+  return (uint64_t)fb->buffer->width * (uint64_t)fb->buffer->height * bpp;
+}
+
 void fx_framebuffer_get_or_create_custom(
     struct fx_renderer* renderer, struct wlr_allocator* allocator, int width, int height, uint32_t format,
     struct fx_framebuffer** fx_framebuffer, bool* failed
@@ -195,6 +203,8 @@ void fx_framebuffer_get_or_create_custom(
     *failed = true;
     return;
   }
+
+  renderer->stats.alloc_count++;
 
   // Allocated DMA-BUF contents are undefined. This is especially visible
   // with FP16 effect buffers, where a blur kernel can spread extreme values
@@ -306,20 +316,14 @@ void fx_framebuffer_destroy(struct fx_framebuffer* fx_buffer) {
   wlr_addon_finish(&fx_buffer->addon);
 
   struct wlr_egl_context prev_ctx;
-  wlr_egl_make_current(fx_buffer->renderer->egl, &prev_ctx);
-
-  glDeleteFramebuffers(1, &fx_buffer->fbo);
-  fx_buffer->fbo = -1;
-  glDeleteRenderbuffers(1, &fx_buffer->rbo);
-  fx_buffer->rbo = -1;
-  glDeleteTextures(1, &fx_buffer->tex);
-  fx_buffer->tex = -1;
-  glDeleteRenderbuffers(1, &fx_buffer->sb);
-  fx_buffer->sb = -1;
+  if (wlr_egl_make_current(fx_buffer->renderer->egl, &prev_ctx)) {
+    glDeleteFramebuffers(1, &fx_buffer->fbo);
+    glDeleteRenderbuffers(1, &fx_buffer->rbo);
+    glDeleteTextures(1, &fx_buffer->tex);
+    glDeleteRenderbuffers(1, &fx_buffer->sb);
+    wlr_egl_restore_context(&prev_ctx);
+  }
 
   wlr_egl_destroy_image(fx_buffer->renderer->egl, fx_buffer->image);
-
-  wlr_egl_restore_context(&prev_ctx);
-
   free(fx_buffer);
 }

@@ -67,7 +67,7 @@ done
 # The sampled curve has no exponent, so the description carries a 3x1D decode
 # table instead. Tagging a buffer with it must land unchanged: the panel
 # encoding decodes through that table and the output re-encodes it.
-color_start_client sampled-output untagged output-desc
+color_start_client sampled-output untagged output-desc parametric-desc
 color_fill FF808080
 untagged_gray=$(color_sample_center)
 printf 'tag\n' >&"$CLIENT_FD"
@@ -83,21 +83,32 @@ if [[ ${untagged_gray%% *} -ge 120 ]]; then
   echo "untagged gray was not converted into the sampled panel encoding: [$untagged_gray]"
   exit 1
 fi
-color_stop_client
 
 # The parametric preference is a renderable working encoding, not just a ready
 # event: content tagged with it must render exactly as untagged content does.
-color_start_client sampled-parametric untagged parametric-desc
-color_fill FF808080
-parametric_untagged=$(color_sample_center)
 printf 'parametric\n' >&"$CLIENT_FD"
 await_lines "$CLIENT_LOG" '{"event":"snapshot","label":"parametric"' 1
 "$UMBRIEL" settle > /dev/null
 parametric_tagged=$(color_sample_center)
-if ! color_pixels_close "$parametric_tagged" "$parametric_untagged"; then
+if ! color_pixels_close "$parametric_tagged" "$untagged_gray"; then
   echo "content tagged with the parametric preference did not render like untagged content:" \
-    "untagged [$parametric_untagged] tagged [$parametric_tagged]"
+    "untagged [$untagged_gray] tagged [$parametric_tagged]"
   exit 1
 fi
 
-echo "a sampled curve keeps primaries and icc_file, answers the parametric request with the sRGB working encoding, and renders both tagged paths exactly"
+# Apply calibration to the same frame while the compositor already uses a
+# sampled encode curve. The channel gains must apply to the encoded values.
+CALIBRATED="$RUNTIME/matrix-calibrated.icc"
+write_icc_matrix_profile "$CALIBRATED" 0 1.8 sampled vcgt > /dev/null
+color_config "color_profile = \"$CALIBRATED\"
+sdr_gamut = \"srgb\""
+"$UMBRIEL" color --json | jq -e --arg profile "$CALIBRATED" '
+  .outputs[0] | .color_profile_resolved == $profile and .vcgt_staged
+' > /dev/null
+read -r red green blue <<< "$parametric_tagged"
+expected="$(((red * 3 + 2) / 4)) $(((green * 5 + 4) / 8)) $(((blue + 1) / 2))"
+calibrated=$(color_sample_center)
+if ! color_pixels_close "$calibrated" "$expected"; then
+  echo "calibration after the sampled curve gave [$calibrated], expected [$expected]"
+  exit 1
+fi

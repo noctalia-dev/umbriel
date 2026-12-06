@@ -485,6 +485,11 @@ namespace umbriel {
     }
   }
 
+  void View::onXwaylandSetIcon(wl_listener* listener, void* /*data*/) {
+    View* self = wl_container_of(listener, self, m_xSetIcon); // NOLINT(modernize-use-auto)
+    self->syncXwaylandIcon();
+  }
+
   int View::xToLayoutLength(int length) const {
     return m_xScale == 1.0 ? length : static_cast<int>(std::lround(length / m_xScale));
   }

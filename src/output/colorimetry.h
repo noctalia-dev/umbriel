@@ -89,14 +89,14 @@ namespace umbriel {
   // mapping is white-preserving (relative colorimetric): source white always
   // lands on the panel white, so switching native <-> srgb never changes how
   // white renders, and only chroma is confined to the sRGB gamut. Wideness 1
-  // is the identity matrix — it maps nothing and applies no panel TRC (the
+  // is the identity matrix: it maps nothing and applies no panel TRC (the
   // runtime stages no transform at all instead, see sdrGamutStaged).
   // Intermediate values are the future slider's math and are never selected
   // at runtime yet.
   void sdrGamutMatrix(const wlr_color_primaries& panel, float wideness, float matrix[9]);
 
   // The supplied scene transform for SDR gamut mapping: one matrix stage
-  // (sRGB -> panel, wideness 0) followed by the panel's encode stage — the
+  // (sRGB -> panel, wideness 0) followed by the panel's encode stage: the
   // named inverse-EOTF for named curves, or an analytic gamma 2.2 stage with
   // the residual baked to a 3x1D LUT for sampled curves. Returns NULL on
   // allocation failure.
@@ -115,20 +115,22 @@ namespace umbriel {
     return characterized && gamut == SdrGamut::Srgb && !hdrActive;
   }
 
-  struct IccParse {
-    // Empty when the profile is rejected or the build lacks ICC support.
-    std::optional<PanelColorimetry> colorimetry;
-    // Rejection reason, empty on success.
-    std::string error;
-    // Non-fatal notes (e.g. a vcgt tag that was ignored).
-    std::vector<std::string> warnings;
-  };
-
   // Owning handle for a wlroots color transform.
   struct ColorTransformDeleter {
     void operator()(wlr_color_transform* transform) const;
   };
   using ColorTransformPtr = std::unique_ptr<wlr_color_transform, ColorTransformDeleter>;
+
+  struct IccParse {
+    std::optional<PanelColorimetry> colorimetry;
+    // Configured display profile with usable RGB LUTs in both directions.
+    bool hasDisplayLuts = false;
+    // Optional display calibration to apply after encoding, independent of content colorimetry.
+    ColorTransformPtr calibration;
+    // Rejection reason, empty on success.
+    std::string error;
+    std::vector<std::string> warnings;
+  };
 
   // Refcounted transform ownership for one that outlives the object that built
   // it: a description handed to clients and held by a scene buffer meanwhile.
@@ -145,9 +147,9 @@ namespace umbriel {
   };
 
   // Parses an ICC v2/v4 matrix-shaper profile (rXYZ/gXYZ/bXYZ + wtpt +
-  // chad + rTRC/gTRC/bTRC). LUT profiles (A2B0/B2A0) and out-of-scope classes
-  // are rejected; a vcgt tag is ignored with a warning. Built without lcms2
-  // this always fails with an "unsupported" error.
+  // chad + rTRC/gTRC/bTRC). LUT display profiles are identified separately
+  // for configured outputs. Their optional vcgt tag provides a calibration
+  // transform. Without lcms2 this fails with an "unsupported" error.
   [[nodiscard]] IccParse
   parseIccProfile(std::span<const uint8_t> data, IccClassScope scope = IccClassScope::DisplayOnly);
 

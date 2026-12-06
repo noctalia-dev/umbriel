@@ -6,10 +6,11 @@
 #include "input/global_shortcuts_input.h"
 #include "input/global_shortcuts_store.h"
 #include "input/input_capture.h"
-#include "scene/quit_confirm.h"
+#include "server/overlays.h"
 #include "server/server.h"
 #include "wlr.h"
 
+#include <algorithm>
 #include <chrono>
 #include <utility>
 #include <vector>
@@ -42,7 +43,7 @@ namespace umbriel {
           && server.sessionLock() == nullptr
           && (server.session() == nullptr || server.session()->active)
           && (server.inputCapture() == nullptr || !server.inputCapture()->active())
-          && (server.quitConfirm() == nullptr || !server.quitConfirm()->visible())
+          && !server.overlays().confirmationVisible()
           && !server.inSubmap()
           && !server.keyboardShortcutsInhibited();
     }
@@ -95,6 +96,80 @@ namespace umbriel {
   std::optional<std::vector<GlobalShortcutApplication>> GlobalShortcuts::inspect() const {
     const auto grants = m_impl->store.list();
     return grants ? std::optional{m_impl->registry.inspect(*grants)} : std::nullopt;
+  }
+
+  std::optional<GlobalShortcutEdit>
+  GlobalShortcuts::prepareEdit(std::string_view application, std::span<const GlobalShortcut> assignments) const {
+    const auto grants = m_impl->store.list();
+    if (!grants || !m_impl->configured) {
+      return std::nullopt;
+    }
+    GlobalShortcutEdit edit;
+    edit.application = application;
+    for (const auto& grant : *grants) {
+      if (grant.application == application) {
+        edit.before.push_back(grant);
+      }
+    }
+    const auto after = editGlobalShortcutGrants(edit.before, application, assignments);
+    if (!after || *after == edit.before) {
+      return std::nullopt;
+    }
+    edit.after = *after;
+    edit.assignments.assign(assignments.begin(), assignments.end());
+    const auto inspected = m_impl->registry.inspect(*grants);
+    const auto app = std::ranges::find(inspected, application, &GlobalShortcutApplication::application);
+    if (app == inspected.end()) {
+      return std::nullopt;
+    }
+    for (auto& assignment : edit.assignments) {
+      bool found = false;
+      for (const auto& row : app->shortcuts) {
+        if (row.shortcut.id == assignment.id) {
+          if (row.pending || row.shortcut.source == GlobalShortcutSource::Config) {
+            return std::nullopt;
+          }
+          if (!found) {
+            assignment.description = row.shortcut.description;
+            found = true;
+          }
+        }
+      }
+      if (!found) {
+        return std::nullopt;
+      }
+    }
+    // Preview using the same reservation and ownership rules as the live registry.
+    auto preview = m_impl->registry;
+    preview.updateGrants(edit.after);
+    const auto proposed = preview.inspect(edit.after);
+    const auto next = std::ranges::find(proposed, application, &GlobalShortcutApplication::application);
+    if (next == proposed.end()) {
+      return std::nullopt;
+    }
+    for (const auto& assignment : edit.assignments) {
+      const auto row =
+          std::ranges::find_if(next->shortcuts, [&](const auto& entry) { return entry.shortcut.id == assignment.id; });
+      if (row == next->shortcuts.end()) {
+        return std::nullopt;
+      }
+      edit.review.push_back(row->shortcut);
+    }
+    return edit;
+  }
+
+  bool GlobalShortcuts::approveEdit(const GlobalShortcutEdit& edit) {
+    const auto current = prepareEdit(edit.application, edit.assignments);
+    if (!current
+        || current->before != edit.before
+        || current->after != edit.after
+        || current->review != edit.review
+        || !m_impl->store.editApproved(edit)) {
+      return false;
+    }
+    m_impl->registry.updateGrants(edit.after);
+    m_impl->bridge.dispatchChanges();
+    return true;
   }
 
   bool GlobalShortcuts::revoke(std::string_view application) {
