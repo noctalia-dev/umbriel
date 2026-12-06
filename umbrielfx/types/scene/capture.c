@@ -448,6 +448,22 @@ void umbrielfx_scene_capture_source_set_scale(struct wlr_ext_image_capture_sourc
   }
 }
 
+void umbrielfx_scene_capture_source_init_render(
+    struct wlr_ext_image_capture_source_v1* base, struct wlr_allocator* allocator, struct wlr_renderer* renderer
+) {
+  assert(base->impl == &source_impl);
+  struct scene_node_source* source = wl_container_of(base, source, base);
+  if (!wlr_output_init_render(&source->output, allocator, renderer)) {
+    // The old renderer is about to be destroyed; a source still bound to it must never render again.
+    umbrielfx_scene_capture_source_revoke(base);
+    return;
+  }
+  if (source->num_started > 0) {
+    source->frame_requested = true;
+    wlr_output_schedule_frame(&source->output);
+  }
+}
+
 void umbrielfx_scene_capture_source_refresh(struct wlr_ext_image_capture_source_v1* base) {
   if (base == NULL) {
     return;
