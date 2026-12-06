@@ -312,7 +312,7 @@ namespace umbriel {
     return edges;
   }
 
-  std::optional<TileEdgeHit> tileEdgeAt(std::span<const wlr_box> tiles, int spacing, double cx, double cy) {
+  std::optional<TileEdgeHit> tileEdgeAt(std::span<const wlr_box> tiles, int spacing, int inset, double cx, double cy) {
     const int reach = (spacing + 1) / 2;
     for (size_t index = 0; index < tiles.size(); ++index) {
       const wlr_box& tile = tiles[index];
@@ -322,14 +322,14 @@ namespace umbriel {
         continue;
       }
       uint32_t edges = 0;
-      if (cx < tile.x) {
+      if (cx < tile.x + inset) {
         edges |= WLR_EDGE_LEFT;
-      } else if (cx >= right) {
+      } else if (cx >= right - inset) {
         edges |= WLR_EDGE_RIGHT;
       }
-      if (cy < tile.y) {
+      if (cy < tile.y + inset) {
         edges |= WLR_EDGE_TOP;
-      } else if (cy >= bottom) {
+      } else if (cy >= bottom - inset) {
         edges |= WLR_EDGE_BOTTOM;
       }
       if (edges == 0) {
@@ -339,5 +339,6 @@ namespace umbriel {
     }
     return std::nullopt;
   }
+
 
 } // namespace umbriel

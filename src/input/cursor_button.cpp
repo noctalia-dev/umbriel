@@ -139,7 +139,7 @@ namespace umbriel {
     if (modHeld && view != nullptr && pressModGrab(timeMsec, button, view)) {
       return;
     }
-    if (!modHeld && view == nullptr && pressTiledEdge(button)) {
+    if (!modHeld && pressTiledEdge(button)) {
       return;
     }
     deliverPress(timeMsec, button, surface, sx, sy, view, layer);

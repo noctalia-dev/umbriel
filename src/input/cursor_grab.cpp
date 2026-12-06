@@ -41,6 +41,9 @@ namespace umbriel {
       return output != nullptr && output->workspaceGroup() != nullptr ? output->workspaceGroup()->active() : nullptr;
     }
 
+    // How far into a tile its edge can be grabbed, so the edge is easy to hit even with small gaps and borders.
+    constexpr int kTiledEdgeInset = 4;
+
     // Whether the tiled windows show at (lx, ly): the topmost node there is a tile's own or is drawn beneath the
     // windows. A floating window, panel, or fullscreen window and its backdrop cover them.
     bool tilesUncoveredAt(const Server& server, double lx, double ly) {
@@ -915,7 +918,16 @@ namespace umbriel {
   std::optional<Cursor::TiledEdgeHit> Cursor::tiledEdgeAtPointer() const {
     if (!config().input.tiledEdgeResize
         || m_server->exclusiveKeyboardLayer() != nullptr
+        || pointerFocusPinned()
         || !tilesUncoveredAt(*m_server, m_cursor->x, m_cursor->y)) {
+      return std::nullopt;
+    }
+    wlr_surface* surface = nullptr;
+    LayerSurface* layer = nullptr;
+    double sx = 0;
+    double sy = 0;
+    const View* under = m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+    if (cursor_detail::tabBarHitAt(*m_server, m_cursor->x, m_cursor->y, surface, under, layer)) {
       return std::nullopt;
     }
     const Output* output =
@@ -940,11 +952,16 @@ namespace umbriel {
         }
       }
     }
-    const auto hit = tileEdgeAt(boxes, workspace->layoutConfig().totalGap, m_cursor->x, m_cursor->y);
+    const int spacing = workspace->layoutConfig().totalGap;
+    const auto hit = tileEdgeAt(boxes, spacing, kTiledEdgeInset, m_cursor->x, m_cursor->y);
     if (!hit) {
       return std::nullopt;
     }
     View* view = tiles[hit->tile];
+    // Inside a window its edge band is the window's own surface; a popup over it keeps its clicks.
+    if (under != nullptr && (under != view || cursor_detail::isXdgPopupSurface(surface))) {
+      return std::nullopt;
+    }
     const uint32_t edges = layout.sanitizeResizeEdges(view, hit->edges);
     if (edges == 0) {
       return std::nullopt;
