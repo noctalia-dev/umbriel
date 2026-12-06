@@ -2861,6 +2861,29 @@ namespace umbriel {
     return true;
   }
 
+  bool Workspace::halveColumns(View& first, View& second) {
+    ScrollingLayout* scrolling = scrollingLayout();
+    const int column = scrolling != nullptr ? scrolling->columnOf(&first) : -1;
+    if (column < 0 || scrolling->columnOf(&second) != column + 1) {
+      return false;
+    }
+    for (View* view : {&first, &second}) {
+      if (view->maximizedToEdges()) {
+        view->setMaximizedToEdges(false);
+      }
+      view->setMaximizedState(false);
+    }
+    for (const int index : {column, column + 1}) {
+      scrolling->clearFullWidthState(index);
+      scrolling->setWidthFraction(index, 0.5);
+    }
+    const int viewport = scrollViewportExtent();
+    scrolling->setScroll(scrolling->columnX(column, viewport));
+    clampScrollToRange();
+    markArrange();
+    return true;
+  }
+
   bool Workspace::toggleFocusedFullWidth() {
     if (m_focusedView != nullptr && m_focusedView->maximizedToEdges()) {
       m_focusedView->setMaximizedToEdges(false);

@@ -185,6 +185,9 @@ namespace umbriel {
     const bool towardsEnd = (hit.edges & (WLR_EDGE_RIGHT | WLR_EDGE_BOTTOM)) != 0;
     View* before = towardsEnd ? hit.view : hit.across;
     View* after = towardsEnd ? hit.across : hit.view;
+    if (workspace->halveColumns(*before, *after)) {
+      return;
+    }
     const Layout& layout = workspace->layout();
     const wlr_box beforeBox = layout.tileBox(before);
     const wlr_box afterBox = layout.tileBox(after);

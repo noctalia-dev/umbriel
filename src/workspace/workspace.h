@@ -287,6 +287,9 @@ namespace umbriel {
     bool resizeFocusedEdge(uint32_t edges, double delta);
     // Moves one edge of a tile `travel` layout pixels along its axis, as a pointer drag on it would.
     bool moveTiledEdge(View& view, uint32_t edge, double travel);
+    // Gives the scrolling columns of `first` and the column right after it half the viewport each, shown side by side.
+    // False when the two are not neighbouring scrolling columns.
+    bool halveColumns(View& first, View& second);
     bool toggleFocusedFullWidth();
     bool toggleFocusedMaximizedToEdges();
     bool toggleFocusedFullscreen();

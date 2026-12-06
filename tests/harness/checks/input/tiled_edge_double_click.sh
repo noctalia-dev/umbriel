@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Double-clicking the gap between two columns gives them equal widths, keeping their combined width.
+# Double-clicking the gap between two columns gives each half the screen, side by side, as a maximized tile spans it.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -17,20 +17,23 @@ for title in even-a even-b; do
   foot --title="$title" sh -c 'sleep 120' > /dev/null 2>&1 &
   await_window "$title"
 done
+"$UMBRIEL" msg window-toggle-maximize > /dev/null
+"$UMBRIEL" settle > /dev/null
+screen=$(window_by_title even-b | jq -c '[.x, .x + .w]')
+"$UMBRIEL" msg window-toggle-maximize > /dev/null
 "$UMBRIEL" msg window-set-primary-extent 0.3 > /dev/null
 "$UMBRIEL" settle > /dev/null
 
-a=$(window_by_title even-a | jq -r '.w')
-b=$(window_by_title even-b | jq -r '.w')
 window=$(window_by_title even-b)
 x=$(jq -r '.x - 3' <<< "$window")
 y=$(jq -r '.y + (.h / 2 | floor)' <<< "$window")
 "$UMBRIEL_POINTER_CLIENT" 1280 720 move "$x" "$y" press 272 release 272 press 272 release 272
 "$UMBRIEL" settle > /dev/null
 
-evened_a=$(window_by_title even-a | jq -r '.w')
-evened_b=$(window_by_title even-b | jq -r '.w')
-if (( a == b || evened_a - evened_b > 1 || evened_b - evened_a > 1 || evened_a + evened_b != a + b )); then
-  echo "double-clicking the gap turned widths $a and $b into $evened_a and $evened_b"
+a=$(window_by_title even-a)
+b=$(window_by_title even-b)
+halves=$(jq -nc --argjson a "$a" --argjson b "$b" '[$a.x, $b.x + $b.w, $a.w - $b.w]')
+if [[ $halves != "$(jq -c '. + [0]' <<< "$screen")" ]]; then
+  echo "double-clicking the gap left [left, right, width difference] at $halves, expected the screen $screen"
   exit 1
 fi
