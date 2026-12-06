@@ -1,5 +1,7 @@
 #pragma once
 
+#include "scene/chrome_frame.h"
+
 #include <array>
 #include <optional>
 
@@ -23,7 +25,7 @@ namespace umbriel {
     // borders are disabled/hidden). cornerRadius: radius of the decoration's outer edge (0 = square).
     void update(
         wlr_scene_tree* parent, int contentWidth, int contentHeight, int borderTotal, int cornerRadius,
-        int topExtension = 0
+        const FrameExtension& extension = {}
     );
     // Owner override of appearance.shadow.enabled. std::nullopt follows the global
     // switch, so a window rule can both drop a shadow the global config draws and

@@ -460,7 +460,7 @@ namespace umbriel {
     [[nodiscard]] CloseSnapshotId animateCloseSnapshot(
         Output* output, wlr_scene_tree* tree, wlr_scene_tree* content, std::vector<BorderSnapshot> borders,
         const wlr_box& box, std::optional<CloseSnapshotOverrides> overrides = std::nullopt, ShadowSnapshot shadow = {},
-        int topExtension = 0
+        const ChromeFrame& frame = {}
     );
     // Place a snapshot's captured box at a canvas origin in output-root coordinates, or hide it while its workspace
     // is not showing.
@@ -664,7 +664,8 @@ namespace umbriel {
       CloseSnapshot(
           Server& server, CloseSnapshotId id, Output* output, wlr_scene_tree* tree, wlr_scene_tree* content,
           std::vector<BorderSnapshot> borders, const wlr_box& box, int durationMs, const AnimationCurve& curve,
-          std::string_view style, double scale, AnimationEvent event, ShadowSnapshot shadow, int topExtension, bool held
+          std::string_view style, double scale, AnimationEvent event, ShadowSnapshot shadow, const ChromeFrame& frame,
+          bool held
       );
       ~CloseSnapshot() override;
 
@@ -734,7 +735,8 @@ namespace umbriel {
         std::array<int, 4> radii{};
       };
       std::vector<Blur> m_blurs;
-      int m_topExtension = 0;
+      // The chrome the window shared its frame with when captured.
+      ChromeFrame m_frame;
       // A held snapshot stays as captured until released, or until kMaxCloseHoldMs after its first tick.
       bool m_held = false;
       std::optional<double> m_heldSinceMsec;

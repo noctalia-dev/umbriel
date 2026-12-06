@@ -69,6 +69,7 @@ namespace umbriel {
           color("active_unfocused_text", &C::TabBar::activeUnfocusedText),
           color("urgent", &C::TabBar::urgent),
           color("urgent_text", &C::TabBar::urgentText),
+          color("gap", &C::TabBar::gap),
       };
       static const registry::Fields<C> fields{
           color("background", &C::background),
@@ -156,19 +157,20 @@ namespace umbriel {
       };
       static const registry::Fields<A::TabBar> tabBar{
           registry::choice(
-              "style", &A::TabBar::style,
-              {
-                  {.name = "titles", .value = TabBarLook::Titles},
-                  {.name = "indicator", .value = TabBarLook::Indicator},
-              }
-          ),
-          registry::choice(
               "position", &A::TabBar::position,
               {
                   {.name = "top", .value = TabBarPosition::Top},
                   {.name = "bottom", .value = TabBarPosition::Bottom},
                   {.name = "left", .value = TabBarPosition::Left},
                   {.name = "right", .value = TabBarPosition::Right},
+              }
+          ),
+          registry::choice(
+              "attach", &A::TabBar::attach,
+              {
+                  {.name = "none", .value = TabBarAttach::None},
+                  {.name = "joined", .value = TabBarAttach::Joined},
+                  {.name = "framed", .value = TabBarAttach::Framed},
               }
           ),
           integer("height", 2, 400, &A::TabBar::height),

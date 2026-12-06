@@ -34,17 +34,15 @@ namespace umbriel {
     }
   }
 
-  void ViewDecoration::updateBorderGeometry(int contentWidth, int contentHeight, int topExtension) {
+  void ViewDecoration::updateBorderGeometry(int contentWidth, int contentHeight, const ChromeFrame& frame) {
     if (m_border == nullptr) {
       return;
     }
 
-    wlr_scene_node_set_position(&m_borderTree->node, 0, -topExtension);
     applyBorderGeometry(
         m_border,
-        makeBorderRing(
-            contentWidth, contentHeight + topExtension, m_cornerRadius, m_borderWidth, m_outerBorderWidth,
-            m_borderPadding
+        makeFrameRing(
+            contentWidth, contentHeight, frame, m_cornerRadius, m_borderWidth, m_outerBorderWidth, m_borderPadding
         ),
         m_borderWidth, m_outerBorderWidth
     );
@@ -61,18 +59,6 @@ namespace umbriel {
     premultiplied(innerColor, inner, alpha);
     premultiplied(outerColor, outer, alpha);
     wlr_scene_border_set_colors(m_border, innerColor, outerColor);
-  }
-
-  bool ViewDecoration::borderGeometryStale(int contentWidth, int contentHeight, int topExtension) const {
-    if (m_border == nullptr) {
-      return false;
-    }
-    const BorderRing ring = makeBorderRing(
-        contentWidth, contentHeight + topExtension, m_cornerRadius, m_borderWidth, m_outerBorderWidth, m_borderPadding
-    );
-    return m_border->width != ring.box.width
-        || m_border->height != ring.box.height
-        || m_borderTree->node.y != -topExtension;
   }
 
   void ViewDecoration::snapshotBorders(
@@ -197,12 +183,12 @@ namespace umbriel {
   }
 
   void ViewDecoration::updateShadow(
-      int contentWidth, int contentHeight, int borderInset, int cornerRadius, int topExtension
+      int contentWidth, int contentHeight, int borderInset, int cornerRadius, const FrameExtension& extension
   ) {
     if (m_shadowContainer == nullptr) {
       return;
     }
-    m_shadow.update(m_shadowContainer, contentWidth, contentHeight, borderInset, cornerRadius, topExtension);
+    m_shadow.update(m_shadowContainer, contentWidth, contentHeight, borderInset, cornerRadius, extension);
   }
 
   void ViewDecoration::hideShadow() { m_shadow.hide(); }

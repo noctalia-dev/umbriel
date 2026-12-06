@@ -9,6 +9,13 @@
 namespace umbriel {
 
   namespace {
+    int tabBarGap(const Config& config, int layoutGap) {
+      const Config::Appearance::TabBar& bar = config.appearance.tabBar;
+      if (bar.attach != TabBarAttach::None) {
+        return 0;
+      }
+      return bar.gap < 0 ? layoutGap : bar.gap;
+    }
 
     const OutputRule* matchingOutputRule(const Config& config, const OutputIdentity& identity) {
       const OutputRule* connectorRule = nullptr;
@@ -164,7 +171,7 @@ namespace umbriel {
       if (overrides.tabs.middleClickCloses) {
         resolved.tabs.middleClickCloses = *overrides.tabs.middleClickCloses;
       }
-      resolved.tabs.barGap = config.appearance.tabBar.gap < 0 ? resolved.gap : config.appearance.tabBar.gap;
+      resolved.tabs.barGap = tabBarGap(config, resolved.gap);
       const int borderWidth = config.appearance.totalBorderWidth();
       resolved.totalGap = resolved.gap + 2 * borderWidth;
       resolved.edgePad = resolved.gap + borderWidth;
@@ -725,7 +732,7 @@ namespace umbriel {
     resolved.tabs.barPosition = config.appearance.tabBar.position;
     resolved.tabs.hideWhenSingle = config.appearance.tabBar.hideWhenSingle;
     resolved.tabs.barVisible = config.appearance.tabBar.visible;
-    resolved.tabs.barGap = config.appearance.tabBar.gap < 0 ? resolved.gap : config.appearance.tabBar.gap;
+    resolved.tabs.barGap = tabBarGap(config, resolved.gap);
     const int borderWidth = config.appearance.totalBorderWidth();
     resolved.totalGap = resolved.gap + 2 * borderWidth;
     resolved.edgePad = resolved.gap + borderWidth;
