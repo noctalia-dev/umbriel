@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # harness: outputs=2
 # zoom-in magnifies the output about the pointer, follows the pointer, keeps its focus when the output moves in the
-# layout, and zoom-reset restores the plain frame. A
+# layout or the renderer is recovered, and zoom-reset restores the plain frame. A
 # screen effect paints red left of x = 640 and blue right of it; the zoom runs after it and moves that edge.
 set -euo pipefail
 readonly IMAGE="$UMBRIEL_RUNTIME_DIR/zoom.png"
@@ -69,3 +69,12 @@ expect 600 red "zoom-reset left the output magnified"
 "$UMBRIEL" settle > /dev/null
 expect 670 red "moving the zoomed output lost its focus"
 expect 720 blue "moving the zoomed output changed its magnification"
+
+# A recovered renderer recompiles the zoom program instead of leaving the output unmagnified.
+"$UMBRIEL" renderer-recover > /dev/null
+for _ in $(seq 100); do
+  grep -q "renderer recreated" "$UMBRIEL_LOG" && break
+  sleep 0.02
+done
+"$UMBRIEL" settle > /dev/null
+expect 670 red "renderer recovery dropped the zoom"

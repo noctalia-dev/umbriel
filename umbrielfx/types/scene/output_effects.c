@@ -292,6 +292,18 @@ static const char output_zoom_source[] =
     "uniform vec3 umbriel_zoom;\n"
     "vec4 screen(vec2 uv) { return umbriel_sample(umbriel_zoom.xy + (uv - umbriel_zoom.xy) / umbriel_zoom.z); }\n";
 
+// Compiles the zoom program for `renderer` unless it already belongs to it: a recovered renderer replaces the one the
+// program was linked on.
+static bool output_zoom_program(struct scene_output_effects* effects, struct wlr_renderer* renderer) {
+  if (effects->zoom != NULL && effects->zoom->renderer == fx_get_renderer(renderer)) {
+    return true;
+  }
+  fx_effect_shader_unref(effects->zoom);
+  fx_animation_history_reset(&effects->zoom_history);
+  effects->zoom = fx_effect_shader_create(renderer, FX_EFFECT_SCREEN, output_zoom_source, "output zoom");
+  return effects->zoom != NULL;
+}
+
 void wlr_scene_output_set_zoom(struct wlr_scene_output* output, double factor, double u, double v) {
   const bool active = factor > 1.0;
   struct scene_output_effects* effects = scene_output_effects_get(output, active);
@@ -304,13 +316,9 @@ void wlr_scene_output_set_zoom(struct wlr_scene_output* output, double factor, d
   if (effects->zoom_factor == factor && (!active || (effects->zoom_u == u && effects->zoom_v == v))) {
     return;
   }
-  if (active && effects->zoom == NULL) {
-    effects->zoom =
-        fx_effect_shader_create(output->output->renderer, FX_EFFECT_SCREEN, output_zoom_source, "output zoom");
-    if (effects->zoom == NULL) {
-      wlr_log(WLR_ERROR, "Cannot compile the output zoom program; the output stays unzoomed");
-      return;
-    }
+  if (active && !output_zoom_program(effects, output->output->renderer)) {
+    wlr_log(WLR_ERROR, "Cannot compile the output zoom program; the output stays unzoomed");
+    return;
   }
   effects->zoom_factor = factor;
   effects->zoom_u = u;
@@ -446,6 +454,10 @@ void render_output_effects(struct scene_output_effects* effects, const struct re
 
 void render_output_zoom(struct scene_output_effects* effects, const struct render_data* data) {
   if (effects == NULL || effects->zoom_factor <= 1.0 || (data->effect_capture && !data->include_capture_effects)) {
+    return;
+  }
+  struct fx_gles_render_pass* pass = fx_get_render_pass(data->render_pass);
+  if (!output_zoom_program(effects, &pass->buffer->renderer->wlr_renderer)) {
     return;
   }
   const struct wlr_box whole = {.width = data->logical.width, .height = data->logical.height};
