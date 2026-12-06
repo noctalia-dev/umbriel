@@ -245,6 +245,12 @@ bool wlr_scene_output_cursor_motion_active(struct wlr_scene_output* output);
 // Layout coordinates. A hidden pointer, or one outside the output, draws no
 // cursor effect and resets its history.
 void wlr_scene_output_set_effect_pointer(struct wlr_scene_output* output, double lx, double ly, bool visible);
+// Magnifies the finished frame, software cursors included, by `factor` about
+// (u, v), a point normalized over the output with (0, 0) at its top left, so
+// the content under that point stays put. Being output-relative, the focus
+// survives layout moves and mode changes. Captures follow the in-capture
+// policy. A factor <= 1 removes the zoom.
+void wlr_scene_output_set_zoom(struct wlr_scene_output* output, double factor, double u, double v);
 
 // Exist for tests/effects.c: damage the whole output, and acknowledge a built
 // state's damage the way a commit of its buffer does.

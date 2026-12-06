@@ -871,7 +871,7 @@ bool expand_damage_to_effects(
     return false;
   }
   struct wlr_box screen_box = {0}, cursor_box = {0};
-  if (output_effects != NULL && output_effects->screen != NULL) {
+  if (output_effects != NULL && (output_effects->screen != NULL || output_effects->zoom_factor > 1.0)) {
     screen_box = (struct wlr_box){.width = data->logical.width, .height = data->logical.height};
     effect_buffer_box(&screen_box, data);
   }
