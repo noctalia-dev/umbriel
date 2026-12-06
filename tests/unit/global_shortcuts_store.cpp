@@ -424,4 +424,27 @@ UMBRIEL_TEST(revocationRemovesEveryGrantForOneApplicationAndKeepsOtherApplicatio
   CHECK(stale.list()->empty());
 }
 
+UMBRIEL_TEST(approvedEditPreservesCredentialAndRejectsStaleReview) {
+  Fixture fixture;
+  GlobalShortcutsStore store(fixture.path);
+  const auto credential = approve(store);
+  const auto other = approve(store, "org.test.Other");
+  GlobalShortcutEdit edit;
+  edit.application = credential.grant.application;
+  edit.assignments = {shortcut("unset", "LOGO+F11")};
+  edit.before = {credential.grant};
+  edit.after = *editGlobalShortcutGrants(edit.before, edit.application, edit.assignments);
+  gRejectReplacement = true;
+  CHECK(!store.editApproved(edit));
+  gRejectReplacement = false;
+  CHECK(store.editApproved(edit));
+  CHECK(!store.editApproved(edit));
+  const auto restored = store.restore(credential.token, edit.application);
+  CHECK(restored.has_value());
+  CHECK_EQ(restored->grant, edit.after.front());
+  const auto otherRestored = store.restore(other.token, other.grant.application);
+  CHECK(otherRestored.has_value());
+  CHECK_EQ(otherRestored->grant, other.grant);
+}
+
 int main() { return RUN_TESTS(); }

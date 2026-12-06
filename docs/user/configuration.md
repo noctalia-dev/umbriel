@@ -225,6 +225,8 @@ disable_dynamic_confirmation = false
 
 ## Global shortcuts
 
+With the portal's graphical editor installed, run `umbriel global-shortcuts-configure` to choose an application and assign or clear its registered shortcuts. Review the proposed changes in Umbriel's confirmation panel to save them. Configured overrides remain authoritative; edit those in the configuration file.
+
 Override an application's registered shortcuts by its exact application ID and shortcut IDs:
 
 ```toml

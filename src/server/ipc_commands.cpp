@@ -4,6 +4,7 @@
 #include "config/config.h"
 #include "config/overrides.h"
 #include "config/store.h"
+#include "core/process.h"
 #include "input/cursor.h"
 #include "input/global_shortcuts_controller.h"
 #include "input/input_capture.h"
@@ -17,6 +18,7 @@
 #include "server/focus.h"
 #include "server/ipc.h"
 #include "server/keyboards.h"
+#include "server/permissions.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -142,6 +144,44 @@ namespace umbriel {
       return nlohmann::json{{"err", "unable to save global shortcut revocation; matching live sessions were stopped"}};
     }
     return nlohmann::json{{"ok", true}};
+  }
+
+  nlohmann::json IpcCommands::globalShortcutsConfigure(Server& server, IpcArgs args) {
+    if (!args.empty()) {
+      return {{"err", "usage: global-shortcuts-configure"}};
+    }
+    constexpr const char* editor = "umbriel-global-shortcuts-editor";
+    if (resolveExecutable(editor).empty()) {
+      return {{"err", "global shortcut editor is not installed; install xdg-desktop-portal-umbriel with the picker"}};
+    }
+    server.spawn(editor, "global shortcut editor", true, true);
+    return {{"ok", true}};
+  }
+
+  nlohmann::json IpcCommands::globalShortcutsEdit(Server& server, IpcArgs args) {
+    if (args.size() < 3 || args.size() % 2 == 0 || (args.size() - 1) / 2 > kMaxGlobalShortcuts) {
+      return {{"err", "usage: global-shortcuts-edit <application> <id> <chord> [<id> <chord> ...]"}};
+    }
+    std::vector<GlobalShortcut> assignments;
+    for (size_t i = 1; i < args.size(); i += 2) {
+      std::optional<GlobalShortcutTrigger> trigger;
+      if (!args[i + 1].empty()) {
+        trigger = parseGlobalShortcutOverride(args[i + 1], server.modKey());
+        if (!trigger) {
+          return {{"err", "invalid shortcut chord"}};
+        }
+      }
+      assignments.push_back({args[i], {}, trigger});
+    }
+    auto* shortcuts = server.globalShortcuts();
+    auto edit = shortcuts != nullptr ? shortcuts->prepareEdit(args.front(), assignments) : std::nullopt;
+    if (!edit) {
+      return {{"err", "no editable approved shortcuts match the proposed changes"}};
+    }
+    if (!server.permissions().requestGlobalShortcutEdit(std::move(*edit))) {
+      return {{"err", "unable to show shortcut review"}};
+    }
+    return {{"ok", true}};
   }
 
   nlohmann::json IpcCommands::inputCapturePermissions(Server& server, IpcArgs /*args*/) {
@@ -1683,8 +1723,12 @@ namespace umbriel {
   static constexpr IpcCommandSpec kIpcCommands[] = {
       {"global-shortcuts", "", "inspect live and remembered application shortcuts", IpcCommandGroup::Inspect, false,
        &IpcCommands::globalShortcuts, &printGlobalShortcuts},
+      {"global-shortcuts-configure", "", "open the application global shortcut editor", IpcCommandGroup::Control, false,
+       &IpcCommands::globalShortcutsConfigure, nullptr},
       {"global-shortcuts-revoke", "<application|all>", "forget shortcut approval and close matching live sessions",
        IpcCommandGroup::Control, true, &IpcCommands::globalShortcutsRevoke, nullptr},
+      {"global-shortcuts-edit", "<application> <id> <chord> [<id> <chord> ...]", "review changes to approved shortcuts",
+       IpcCommandGroup::Control, true, &IpcCommands::globalShortcutsEdit, nullptr},
       {"input-capture-permissions", "", "list remembered input capture grants", IpcCommandGroup::Inspect, false,
        &IpcCommands::inputCapturePermissions, nullptr},
       {"input-capture-revoke", "<id|all>", "forget capture permission and stop sessions using it",

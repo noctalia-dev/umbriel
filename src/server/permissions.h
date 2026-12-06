@@ -1,5 +1,7 @@
 #pragma once
 
+#include "input/global_shortcuts.h"
+
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -13,7 +15,6 @@ namespace umbriel {
   class Server;
   class View;
   enum class KeybindAction;
-  struct GlobalShortcutBind;
 
   enum class ScreenCastCommandKind : uint8_t {
     Clear,
@@ -54,6 +55,7 @@ namespace umbriel {
     void cancelInputCapture(uint64_t id);
     bool captureApprovalPending() const { return m_pendingCaptureId != 0; }
     void requestGlobalShortcuts(uint64_t id, std::string_view application, const GlobalShortcutBind& bind);
+    [[nodiscard]] bool requestGlobalShortcutEdit(GlobalShortcutEdit edit);
     void cancelGlobalShortcuts(uint64_t id);
 
     void confirmScreenCastDynamic();
@@ -89,6 +91,7 @@ namespace umbriel {
     bool m_screenCastActive = false;
     bool m_screenCastDynamicConfirmed = false;
     uint64_t m_pendingGlobalShortcutsId = 0;
+    std::optional<GlobalShortcutEdit> m_pendingGlobalShortcutEdit;
     uint64_t m_pendingCaptureId = 0;
     uint64_t m_pendingInputId = 0;
     std::string m_pendingInputName;

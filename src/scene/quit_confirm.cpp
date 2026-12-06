@@ -55,9 +55,10 @@ namespace umbriel {
   }
 
   void QuitConfirm::showGlobalShortcuts(
-      std::string_view application, std::span<const GlobalShortcutRegistration> shortcuts
+      std::string_view application, std::span<const GlobalShortcutRegistration> shortcuts, bool editing
   ) {
     m_application = application;
+    m_editingShortcuts = editing;
     m_shortcuts.assign(shortcuts.begin(), shortcuts.end());
     m_shortcutLayout.reset();
     m_shortcutPage = 0;
@@ -83,7 +84,8 @@ namespace umbriel {
     m_shortcutScale = scale;
     m_shortcutPage = 0;
     m_shortcutLayout = layoutShortcutApproval(
-        m_application, m_shortcuts, area.width - 2 * kMargin, area.height - 2 * kMargin, std::max(1.0, std::ceil(scale))
+        m_application, m_shortcuts, area.width - 2 * kMargin, area.height - 2 * kMargin,
+        std::max(1.0, std::ceil(scale)), m_editingShortcuts
     );
     return true;
   }

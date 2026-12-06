@@ -128,6 +128,35 @@ namespace umbriel {
     });
   }
 
+  std::optional<std::vector<GlobalShortcutGrant>> editGlobalShortcutGrants(
+      std::span<const GlobalShortcutGrant> grants, std::string_view application,
+      std::span<const GlobalShortcut> assignments
+  ) {
+    if (!validGlobalShortcutId(application) || assignments.empty() || !validGlobalShortcutList(assignments)) {
+      return std::nullopt;
+    }
+    std::vector<GlobalShortcutGrant> result;
+    for (const auto& grant : grants) {
+      if (grant.application == application) {
+        result.push_back(grant);
+      }
+    }
+    for (const auto& assignment : assignments) {
+      bool found = false;
+      for (auto& grant : result) {
+        const auto approved = std::ranges::find(grant.approved, assignment.id, &GlobalShortcut::id);
+        if (approved != grant.approved.end()) {
+          approved->trigger = assignment.trigger;
+          found = true;
+        }
+      }
+      if (!found) {
+        return std::nullopt;
+      }
+    }
+    return result;
+  }
+
   std::optional<GlobalShortcutSessionId> GlobalShortcutsRegistry::createSession(std::string_view application) {
     if (!validGlobalShortcutId(application)
         || m_sessions.size() >= kMaxGlobalShortcutSessions
@@ -430,6 +459,20 @@ namespace umbriel {
   std::optional<GlobalShortcutSession> GlobalShortcutsRegistry::session(GlobalShortcutSessionId id) const {
     const auto found = m_sessions.find(id);
     return found != m_sessions.end() ? std::optional{found->second.state} : std::nullopt;
+  }
+
+  void GlobalShortcutsRegistry::updateGrants(std::span<const GlobalShortcutGrant> grants) {
+    for (auto& [id, session] : m_sessions) {
+      const auto grant = std::ranges::find(grants, session.state.grantId, &GlobalShortcutGrant::id);
+      if (grant != grants.end() && grant->application == session.state.application) {
+        session.grant = *grant;
+        if (session.state.pending) {
+          (void)cancelBind(id);
+          appendUnique(m_changes.cancelled, id);
+        }
+      }
+    }
+    reconcile();
   }
 
   std::vector<GlobalShortcutApplication>
