@@ -10,6 +10,7 @@
 #include "view/floating.h"
 #include "view/presentation.h"
 #include "view/window_region.h"
+#include "xwayland/wm_icon.h"
 
 #include <algorithm>
 #include <array>
@@ -613,6 +614,8 @@ namespace umbriel {
     void applyXwaylandScale(double scale);
     // Reproject the X11 bounding shape after a buffer crop, scale, commit, or ShapeNotify.
     void syncXwaylandShape();
+    // Re-read the size of the X11 window's _NET_WM_ICON and announce a set or cleared icon to observers.
+    void syncXwaylandIcon();
     // An X11 length in layout units, rounded as the scene rounds the drawn surface.
     int xToLayoutLength(int length) const;
     void handleXwaylandRequestConfigure(const wlr_xwayland_surface_configure_event* event);
@@ -622,6 +625,7 @@ namespace umbriel {
     static void onXwaylandRequestActivate(wl_listener* listener, void* data);
     static void onXwaylandSetHints(wl_listener* listener, void* data);
     static void onXwaylandShapeChanged(wl_listener* listener, void* data);
+    static void onXwaylandSetIcon(wl_listener* listener, void* data);
     // Lend the shadow to the workspace's tile shadow layer while the frame is in the tiled layer, or take it back.
     void syncShadowPool();
 
@@ -1074,6 +1078,7 @@ namespace umbriel {
     wlr_xdg_toplevel_icon_v1* m_pendingXdgIcon = nullptr;
     bool m_hasPendingXdgIcon = false;
     std::string m_iconName;
+    std::optional<WmIconSize> m_xwaylandIconSize;
     ContentType m_contentType = ContentType::None;
     wlr_scene_tree* m_sceneTree = nullptr;
     wlr_scene_tree* m_contentTree = nullptr;
@@ -1305,6 +1310,7 @@ namespace umbriel {
     wl_listener m_xRequestActivate{};
     wl_listener m_xSetHints{};
     wl_listener m_xShapeChanged{};
+    wl_listener m_xSetIcon{};
     wl_listener m_setDecorations{};
     static void onSetDecorations(wl_listener* listener, void* data);
     void handleSetDecorations();
