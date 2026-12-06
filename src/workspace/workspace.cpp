@@ -964,6 +964,7 @@ namespace umbriel {
 
   void Workspace::syncCoveredTiles() {
     View* covering = coveringTile();
+    const View* fullscreen = fullscreenTile();
     const View* maximized = m_layout->maximizedView();
     const bool tileMaximize = scrollingLayout() == nullptr;
     for (View* view : m_views) {
@@ -975,13 +976,36 @@ namespace umbriel {
       if (tileMaximize && tile && view != maximized && view->scheduledMaximized() && !view->maximizedToEdges()) {
         view->setMaximizedState(false);
       }
-      // A fullscreen tile shows above the covering one, as above any tile.
-      view->setLayoutCovered(covering != nullptr && tile && view != covering && !view->scheduledFullscreen());
+      // A fullscreen tile shows above the covering one, as above any tile, and covers the rest itself.
+      view->setLayoutCovered(
+          tile && !view->scheduledFullscreen() && ((covering != nullptr && view != covering) || fullscreen != nullptr)
+      );
     }
     // Every arrange, not only when it changes: a covered tile leaving fullscreen is raised on its way back to the tiled
     // layer. A frame already on top is not restacked.
     if (covering != nullptr) {
       covering->raiseToTop();
+    }
+  }
+
+  View* Workspace::fullscreenTile() const {
+    if (!tilesCover()) {
+      return nullptr;
+    }
+    for (View* view : m_views) {
+      if (view != nullptr && view->tiled() && m_layout->columnOf(view) >= 0 && view->scheduledFullscreen()) {
+        return view;
+      }
+    }
+    return nullptr;
+  }
+
+  void Workspace::endFullscreenOver(const View& view) {
+    if (!view.tiled() || m_layout->columnOf(&view) < 0) {
+      return;
+    }
+    if (View* fullscreen = fullscreenTile(); fullscreen != nullptr && fullscreen != &view) {
+      fullscreen->toggleFullscreen();
     }
   }
 

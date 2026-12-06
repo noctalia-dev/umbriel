@@ -144,7 +144,7 @@ expect "maximized windows after a covered tile's request" "$(maximized)" '["left
 expect "visible windows after a covered tile's request" "$(visible)" '["left"]'
 expect "maximized box after a covered tile's request" "$(box_of left)" '[20,20,1240,680]'
 asker f
-expect "visible windows with a covered tile fullscreen" "$(visible)" '["asker","left"]'
+expect "visible windows with a covered tile fullscreen" "$(visible)" '["asker"]'
 expect "maximized windows with a covered tile fullscreen" "$(maximized)" '["left"]'
 # Leaving that fullscreen puts the covered tile back under the maximized one, not above it.
 "$UMBRIEL" msg window-toggle-fullscreen > /dev/null
@@ -235,4 +235,22 @@ for title in quiet quiet-edges; do
   expect "$title maximized" "$(window_by_title "$title" | jq -c '.maximized or .maximized_to_edges')" false
 done
 
-echo "dwindle and master maximize grow from the tile over drawn neighbours, restore, end on focus, arrival, move, or layout switch, refuse a covered tile's request, show a covered fullscreen and put it back under, size a maximized opener, survive unfloating in the background, keep covered tiles drawn, cover the same way to the edges, and size refused unfocused openers as tiles"
+# A fullscreen tile covers the others the same way: they are not visible, and focusing one ends the fullscreen.
+focus new
+"$UMBRIEL" msg window-toggle-fullscreen > /dev/null
+"$UMBRIEL" settle
+expect "visible windows under a fullscreen tile" "$(visible)" '["new"]'
+# Only an explicit focus ends it: a tile moved in, with focus following it, arrives under the fullscreen one.
+"$UMBRIEL" msg workspace-switch 1 > /dev/null
+open mover 0xFF00FFFF
+"$UMBRIEL" msg window-move-to-workspace 2 > /dev/null
+"$UMBRIEL" settle
+expect "focus after a tile moved under the fullscreen tile" "$(window_by_title mover | jq -c .focused)" true
+expect "fullscreen after a tile moved under it" "$(window_by_title new | jq -c .fullscreen)" true
+focus new
+"$UMBRIEL" msg window-focus-right > /dev/null
+"$UMBRIEL" settle
+expect "fullscreen after directional focus" "$(window_by_title new | jq -c .fullscreen)" false
+expect "visible windows after focus left the fullscreen tile" "$(visible)" '["glass","mover","new","quiet","quiet-edges"]'
+
+echo "dwindle and master maximize grow from the tile over drawn neighbours, restore, end on focus, arrival, move, or layout switch, refuse a covered tile's request, show a covered fullscreen and put it back under, size a maximized opener, survive unfloating in the background, keep covered tiles drawn, cover the same way to the edges, and size refused unfocused openers as tiles, and cover and end the same way for a fullscreen tile"

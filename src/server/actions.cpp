@@ -780,6 +780,10 @@ namespace umbriel {
       if (view == nullptr) {
         return;
       }
+      // A focus binding reaching a tile under a fullscreen tile shows it.
+      if (Workspace* workspace = view->workspace()) {
+        workspace->endFullscreenOver(*view);
+      }
       server.focusView(view, FocusReason::Directional);
       maybeWarpCursorToWindow(server, view);
     }
