@@ -2,6 +2,7 @@
 # A minimizing floating window stays on screen for `animation.windows_minimize`, shrinking and fading toward its
 # anchor, and a restore grows it back. Animation time is clock-advanced so every sample is deterministic.
 set -euo pipefail
+source "$UMBRIEL_HARNESS_LIB"
 
 readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
 readonly FOREIGN_TOPLEVEL="${UMBRIEL_FOREIGN_TOPLEVEL_CLIENT:-./build-debug/tests/foreign-toplevel-client}"
@@ -99,14 +100,7 @@ EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
 OPAQUE_BUFFER=1 FILL_COLOR=0xFFFF0000 "$CLIENT" minimize-anim 600 400 > "$UMBRIEL_RUNTIME_DIR/minimize-anim-client.log" 2>&1 &
-for _ in $(seq 80); do
-  [[ $("$UMBRIEL" windows --json | jq 'length') -eq 1 ]] && break
-  sleep 0.1
-done
-if [[ $("$UMBRIEL" windows --json | jq 'length') -ne 1 ]]; then
-  echo "the minimize client never mapped: $("$UMBRIEL" windows --json)"
-  exit 1
-fi
+await_window minimize-anim
 WINDOW=$(field_of minimize-anim id)
 "$UMBRIEL" msg window-focus "$WINDOW" > /dev/null
 "$UMBRIEL" settle
