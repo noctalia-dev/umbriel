@@ -303,8 +303,14 @@ namespace umbriel {
     if (minimized) {
       m_minimizeSerial = ++gNextMinimizeSerial;
     }
+    const auto& animation = config().animation;
+    if (animation.enabled && animation.windowsMinimize.enabled && minimizable() && m_onActiveWorkspace) {
+      beginMinimizeFade();
+    } else {
+      endMinimizeFade();
+    }
     if (m_sceneTree != nullptr) {
-      setNodeEnabled(!minimized && m_mapped && m_onActiveWorkspace);
+      setNodeEnabled(m_mapped && m_onActiveWorkspace);
     }
     if (m_foreign != nullptr) {
       wlr_foreign_toplevel_handle_v1_set_minimized(m_foreign, minimized);

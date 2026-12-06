@@ -530,6 +530,13 @@ action = "overview-open"
 # curve = "spring:1,900"
 # duration_ms = 250 # For non-spring curves; a spring sets its own length.
 
+# A minimizing floating window fades out while it shrinks toward the bottom
+# center of its output; a restore plays the same timeline back.
+# [animation.windows_minimize]
+# enabled = true
+# curve = "spring:1,1200"
+# scale = 0.5 # 1.0 fades without shrinking.
+
 # Optional live workspace reveal (see docs/user/animation.md).
 # Add the bundled effects/animation/workspace_wipe/effect.toml to your includes.
 # [animation.workspaces]

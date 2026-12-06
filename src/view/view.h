@@ -793,8 +793,12 @@ namespace umbriel {
     // the fade that drives it reaches rest.
     bool openingInsetPending() const { return m_openingScale < 1.0 || m_openingSlide != 0; }
     bool openingInsetActive() const {
-      return openingInsetPending() && (tiledOpeningActive() || fullscreenOpeningActive() || floatingOpeningActive());
+      return (openingInsetPending() && (tiledOpeningActive() || fullscreenOpeningActive() || floatingOpeningActive()))
+          || minimizeInsetActive();
     }
+    // A minimize or restore fade also insets a floating window: its presented box collapses toward the bottom center of
+    // its usable area while its layout position stays where it rests.
+    bool minimizeInsetActive() const { return m_minimizeFade && !m_tiled && !layoutFullscreen(); }
     // `box` with that inset applied, else `box` itself. Both extents are at least 1.
     wlr_box openingInsetBox(const wlr_box& box) const;
     // The output box a fullscreen view rests in, carrying the scrolling column offset its workspace applies.
@@ -807,6 +811,11 @@ namespace umbriel {
     std::optional<wlr_box> openingLayoutBox() const;
     // Drop the opening inset and put the node back on its resting origin; the caller settles the presented size.
     void dropOpeningInset();
+    // Fade toward the current minimized state from wherever the window is drawn; the node stays enabled until a
+    // minimize lands.
+    void beginMinimizeFade();
+    // Stop a minimize or restore fade at rest: hidden if minimized, otherwise fully shown in its resting box.
+    void endMinimizeFade();
     // True while the border ring exists and is showing. Fullscreen keeps the
     // tree but disables it, so the pointer alone does not answer this.
     bool decorated() const;
@@ -1197,6 +1206,8 @@ namespace umbriel {
     // (1.0 = none) and a slide offset in logical pixels (0 = none).
     double m_openingScale = 1.0;
     int m_openingSlide = 0;
+    // m_fade is driving a minimize or its restore rather than an opening.
+    bool m_minimizeFade = false;
     bool m_tiled = false;
     // Floating because its workspace uses stacking; tiles again when moved to a tiling layout.
     bool m_floatedByStackingLayout = false;

@@ -41,7 +41,8 @@ namespace umbriel {
   }
 
   bool View::fadeComposited() const {
-    if (!m_fade.animating()) {
+    // A minimize fade runs no effect program, so it composites plain alpha.
+    if (!m_fade.animating() || m_minimizeFade) {
       return false;
     }
     return m_customFade || (!m_inScratchpad && effectRegistry().lifecycleEffect(AnimationEvent::WindowsIn) != nullptr);
@@ -125,13 +126,19 @@ namespace umbriel {
   }
 
   void View::cancelFadeAnimation() {
+    endMinimizeFade();
     m_fade.snap(1.0);
     setFadeAlpha(1.0F);
     releaseOpeningPresentation();
   }
 
   bool View::openingAnimationActive() const {
-    return m_mapped && !m_inScratchpad && m_fade.animating() && m_fade.target() > m_fade.from() && !sizeGrabActive();
+    return m_mapped
+        && !m_inScratchpad
+        && !m_minimizeFade
+        && m_fade.animating()
+        && m_fade.target() > m_fade.from()
+        && !sizeGrabActive();
   }
 
   void View::releaseOpeningPresentation(bool completed, bool pointerTakeover) {
@@ -176,7 +183,18 @@ namespace umbriel {
 
   wlr_box View::openingInsetBox(const wlr_box& box) const {
     wlr_box presented = box;
-    if (openingInsetActive()) {
+    if (minimizeInsetActive()) {
+      // Scale the box about the bottom center of the usable area, from `scale` up to rest; 1.0 leaves it in place.
+      const double factor =
+          std::lerp(config().animation.windowsMinimize.scale, 1.0, std::clamp(m_fade.current(), 0.0, 1.0));
+      const wlr_box usable = floatingUsableArea();
+      const double pointX = usable.x + (usable.width / 2.0);
+      const double pointY = usable.y + usable.height;
+      presented.x = static_cast<int>(std::lround(pointX + ((box.x - pointX) * factor)));
+      presented.y = static_cast<int>(std::lround(pointY + ((box.y - pointY) * factor)));
+      presented.width = static_cast<int>(std::lround(box.width * factor));
+      presented.height = static_cast<int>(std::lround(box.height * factor));
+    } else if (openingInsetActive()) {
       const double progress = std::clamp(m_fade.current(), 0.0, 1.0);
       const double scale = std::lerp(m_openingScale, 1.0, progress);
       presented.width = static_cast<int>(std::lround(box.width * scale));
@@ -231,6 +249,41 @@ namespace umbriel {
     } else if (!m_tiled) {
       const wlr_box rest = floatingOpeningBox();
       setScenePosition(rest.x, rest.y);
+    }
+  }
+
+  void View::beginMinimizeFade() {
+    if (!m_minimizeFade) {
+      // From rest a minimize starts fully drawn and a restore fully hidden; a reversal continues from where it is.
+      dropOpeningInset();
+      m_fade.snap(m_minimized ? 1.0 : 0.0);
+      m_minimizeFade = true;
+    }
+    m_customFade = false;
+    const auto& minimize = config().animation.windowsMinimize;
+    m_fade.retarget(m_minimized ? 0.0 : 1.0, minimize.durationMs, minimize.curve);
+    setFadeAlpha(static_cast<float>(m_fade.current()));
+    if (minimizeInsetActive()) {
+      presentBox(floatingOpeningBox());
+    }
+    scheduleFrame();
+  }
+
+  void View::endMinimizeFade() {
+    if (!m_minimizeFade) {
+      return;
+    }
+    const bool inset = minimizeInsetActive();
+    m_minimizeFade = false;
+    if (m_minimized) {
+      setNodeEnabled(false);
+    }
+    m_fade.snap(1.0);
+    setFadeAlpha(1.0F);
+    if (inset && m_mapped) {
+      const wlr_box rest = floatingOpeningBox();
+      setScenePosition(rest.x, rest.y);
+      finishSizeAnimation();
     }
   }
 
@@ -969,7 +1022,13 @@ namespace umbriel {
       m_dragSlotBound = false;
     }
     bindAnimationEffect(&target->node, AnimationEvent::DimUnfocused, m_focusDim);
-    bindAnimationEffect(&target->node, m_inScratchpad ? AnimationEvent::Scratchpad : AnimationEvent::WindowsIn, m_fade);
+    const AnimationEvent fadeEvent = m_inScratchpad ? AnimationEvent::Scratchpad : AnimationEvent::WindowsIn;
+    if (m_minimizeFade) {
+      // Minimize has no effect slot; drop whatever an earlier open bound.
+      wlr_scene_node_set_animation(&target->node, static_cast<unsigned>(fadeEvent), nullptr, nullptr);
+    } else {
+      bindAnimationEffect(&target->node, fadeEvent, m_fade);
+    }
     wlr_scene_node_set_animation(
         &target->node, static_cast<unsigned>(m_inScratchpad ? AnimationEvent::WindowsIn : AnimationEvent::Scratchpad),
         nullptr, nullptr
@@ -1057,6 +1116,7 @@ namespace umbriel {
               != nullptr;
       const float rawAlpha = std::clamp(static_cast<float>(m_fade.current()), 0.0F, 1.0F);
       const bool builtInSlide = !m_inScratchpad
+          && !m_minimizeFade
           && !m_customFade
           && config().animation.windowsIn.style == "slide"
           && effectRegistry().animationEffect(AnimationEvent::WindowsIn) == nullptr;
@@ -1086,7 +1146,13 @@ namespace umbriel {
           && !m_tiled
           && !layoutFullscreen()
           && m_fade.target() > m_fade.from();
-      if (insetFullscreenOpen) {
+      if (m_minimizeFade) {
+        if (!m_fade.animating()) {
+          endMinimizeFade();
+        } else if (minimizeInsetActive()) {
+          presentBox(floatingOpeningBox());
+        }
+      } else if (insetFullscreenOpen) {
         if (fullscreenOpeningActive()) {
           presentBox(fullscreenLayoutBox());
         } else {

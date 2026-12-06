@@ -76,21 +76,24 @@ Each event other than `windows_drag` also accepts `enabled`, `duration_ms`, and 
 
 ## Event tables
 
-| Table                         | Additional fields                                                   | Transition                                                 |
-| ----------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `[animation.windows_in]`      | `style`, `scale`                                                    | Window opening                                             |
-| `[animation.windows_out]`     | `style`, `scale`                                                    | Window closing                                             |
-| `[animation.windows_move]`    | none                                                                | Position during moves, reflow, maximize, and restore       |
-| `[animation.windows_resize]`  | none, and no `effect`                                               | Size during the same changes                               |
-| `[animation.windows_opacity]` | none, and no `effect`                                               | Focus changes to window-rule opacity and backdrop blur     |
-| `[animation.workspaces]`      | `style`                                                             | Workspace switching                                        |
-| `[animation.overview]`        | `workspace_curve`                                                   | Overview opening, closing, and filmstrip movement          |
-| `[animation.scratchpad]`      | `dim`, `blur`                                                       | Scratchpad show and hide, and its backdrop                 |
-| `[animation.dialogs]`         | `dim`, and no `effect`                                              | Shade over a window while a modal dialog is attached to it |
-| `[animation.border]`          | none                                                                | Focus-border color                                         |
-| `[animation.dim_unfocused]`   | `dim`                                                               | Unfocused window dimming                                   |
-| `[animation.layers]`          | none                                                                | Layer-shell map and unmap                                  |
-| `[animation.windows_drag]`    | `physics` (default `false`) plus the drag-physics tuning keys below | Drag physics                                               |
+| Table                          | Additional fields                                                   | Transition                                                 |
+| ------------------------------ | ------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `[animation.windows_in]`       | `style`, `scale`                                                    | Window opening                                             |
+| `[animation.windows_out]`      | `style`, `scale`                                                    | Window closing                                             |
+| `[animation.windows_minimize]` | `scale`, and no `effect`                                            | Floating window minimizing and restoring                   |
+| `[animation.windows_move]`     | none                                                                | Position during moves, reflow, maximize, and restore       |
+| `[animation.windows_resize]`   | none, and no `effect`                                               | Size during the same changes                               |
+| `[animation.windows_opacity]`  | none, and no `effect`                                               | Focus changes to window-rule opacity and backdrop blur     |
+| `[animation.workspaces]`       | `style`                                                             | Workspace switching                                        |
+| `[animation.overview]`         | `workspace_curve`                                                   | Overview opening, closing, and filmstrip movement          |
+| `[animation.scratchpad]`       | `dim`, `blur`                                                       | Scratchpad show and hide, and its backdrop                 |
+| `[animation.dialogs]`          | `dim`, and no `effect`                                              | Shade over a window while a modal dialog is attached to it |
+| `[animation.border]`           | none                                                                | Focus-border color                                         |
+| `[animation.dim_unfocused]`    | `dim`                                                               | Unfocused window dimming                                   |
+| `[animation.layers]`           | none                                                                | Layer-shell map and unmap                                  |
+| `[animation.windows_drag]`     | `physics` (default `false`) plus the drag-physics tuning keys below | Drag physics                                               |
+
+`windows_minimize` fades a minimizing floating window out while it shrinks to `scale` toward the bottom center of its output's usable area; `scale = 1.0` fades without shrinking. A restore plays the same timeline back from wherever the window is drawn. The window's state changes at once: it reports `minimized` and takes no input while it is still fading.
 
 `windows_in` accepts `popin`, `zoom`, `slide`, `fade`, or `none`. `windows_out` accepts `fade`, `slide`, `popin`, or `zoom`. `workspaces` accepts `slide` or `reveal` (see [Workspace reveal](#workspace-reveal)). `scale` applies to `popin`: an opening window grows from it to full size, and a closing window shrinks toward it, while both fade.
 
