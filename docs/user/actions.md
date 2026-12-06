@@ -182,6 +182,7 @@ Sizing rules per layout live in [Window sizing and states](window-states.md#exte
 | `window-toggle-maximize`               | Toggle maximize for the focused window                     |
 | `window-toggle-maximize-to-edges`      | Toggle maximize without gaps, struts, or borders           |
 | `window-toggle-pinned`                 | Pin the focused window above other windows                 |
+| `window-toggle-windowed-fullscreen`    | Tell the window it is fullscreen while it keeps its size   |
 
 Which windows minimize and how they come back is described in [Minimize](window-states.md#minimize).
 
