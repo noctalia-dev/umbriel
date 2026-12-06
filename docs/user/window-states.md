@@ -62,6 +62,8 @@ When the desktop shell offers no way to restore it, `window-restore-minimized` r
 
 `window-toggle-fullscreen` fills the complete output, ignoring struts and panel exclusive zones. A floating window keeps its normal size and position when moved through a tiled workspace while fullscreen and back to a stacking workspace. Leaving fullscreen then restores that original floating box. Entering fullscreen during a resize still restores the requested size afterward.
 
+In Dwindle and Master, the tiles under a fullscreen tile no longer count as visible over IPC. Focusing one of them with a focus binding (including directional focus), `window-focus`, or a taskbar takes the fullscreen tile out of fullscreen; a new window or an application activation leaves it fullscreen.
+
 Visible floating windows above fullscreen require composition on that output. Once fullscreen covers them again, direct scanout can resume if the fullscreen buffer meets the other scanout requirements.
 
 `window-toggle-maximize` fills the layout area. Tiled columns keep struts and gaps; floating windows fill the output's usable area inside the same margin, and follow it when the gap, borders, struts, or usable area change.

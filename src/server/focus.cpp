@@ -116,6 +116,11 @@ namespace umbriel {
     if (reason == FocusReason::XdgActivation || reason == FocusReason::ForeignActivation) {
       view->applyDeferredUnfullscreen();
     }
+    // IPC or a taskbar picking a tile under a fullscreen tile shows it. Mapping, refocus, and application activation
+    // leave the fullscreen alone.
+    if (Workspace* workspace = view->workspace(); workspace != nullptr && reason == FocusReason::ForeignActivation) {
+      workspace->endFullscreenOver(*view);
+    }
 
     // Raise is decided once: only follows_mouse may focus without lifting the window. Every other reason (clicks,
     // keybinds, activation, workspace switches, mapping) raises. However, workspace switches (alongside any other

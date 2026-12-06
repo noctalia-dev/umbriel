@@ -207,6 +207,9 @@ namespace umbriel {
     bool mayCover(const View& view) const;
     // Whether a tiled window opening without focus would be refused a maximize (either kind) here.
     bool refusesUnfocusedCover() const;
+    // Takes a fullscreen tile covering `view` out of fullscreen, for an explicit focus of a tile under it in Dwindle or
+    // Master.
+    void endFullscreenOver(const View& view);
     // The width fraction of `view`'s scrolling column, or nullopt when it is not in one.
     std::optional<double> columnWidthFraction(const View& view) const;
     // The width fraction a new scrolling column gets. Only meaningful on a scrolling workspace.
@@ -401,6 +404,8 @@ namespace umbriel {
     bool tilesCover() const { return m_layoutMode == LayoutMode::Dwindle || m_layoutMode == LayoutMode::Master; }
     // In Dwindle and Master, the tile maximized (either kind) over the others, or nullptr.
     View* coveringTile() const;
+    // In Dwindle and Master, a fullscreen tile, or nullptr.
+    View* fullscreenTile() const;
     // Ends the covering tile's maximize, both kinds.
     void endCovering();
     // Marks the tiles under the covering tile, keeps the covering tile on top, and clears the maximize flag of a window
