@@ -625,8 +625,6 @@ UMBRIEL_TEST(workspaceOutputRequestRejectsMalformedFields) {
   }
 }
 
-int main() { return RUN_TESTS(); }
-
 UMBRIEL_TEST(liveUniformsAcceptTypedSnapshot) {
   const nlohmann::json request = {
       {"cmd", "effect-uniforms"},
@@ -645,7 +643,7 @@ UMBRIEL_TEST(liveUniformsAcceptTypedSnapshot) {
     return;
   }
   CHECK_EQ(parsed->output, "HEADLESS-1");
-  CHECK_EQ(parsed->count, 2u);
+  CHECK_EQ(parsed->count, 2U);
   CHECK_EQ(std::string(parsed->uniforms[0].name), "rotation");
   CHECK_EQ(parsed->uniforms[0].floats[3], 1.0F);
   CHECK_EQ(std::string(parsed->uniforms[1].name), "zoom");
@@ -709,3 +707,5 @@ UMBRIEL_TEST(liveUniformsRejectInvalidMessages) {
   request["uniforms"] = nlohmann::json::array();
   CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
 }
+
+int main() { return RUN_TESTS(); }

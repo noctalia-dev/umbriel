@@ -283,7 +283,7 @@ namespace umbriel {
       if (name.empty()
           || name.size() >= FX_UNIFORM_NAME_MAX
           || name.starts_with("umbriel_")
-          || !(std::isalpha(static_cast<unsigned char>(name[0])) || name[0] == '_')
+          || (!std::isalpha(static_cast<unsigned char>(name[0])) && name[0] != '_')
           || !std::ranges::all_of(name.substr(1), [](unsigned char c) { return std::isalnum(c) || c == '_'; })) {
         return std::nullopt;
       }
@@ -311,7 +311,7 @@ namespace umbriel {
         return std::nullopt;
       }
       fx_uniform& uniform = snapshot.uniforms[snapshot.count];
-      std::copy(name.begin(), name.end(), uniform.name);
+      std::ranges::copy(name, uniform.name);
       uniform.type = kind;
       uniform.count = 1;
       for (unsigned i = 0; i < components; ++i) {
