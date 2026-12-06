@@ -177,17 +177,6 @@ namespace umbriel {
       return registry::choice("style", &E::style, std::move(choices));
     }
 
-    const registry::Choices<MinimizeAnchor>& minimizeAnchors() {
-      static const registry::Choices<MinimizeAnchor> choices{
-          {.name = "center", .value = MinimizeAnchor::Center},
-          {.name = "left", .value = MinimizeAnchor::Left},
-          {.name = "right", .value = MinimizeAnchor::Right},
-          {.name = "top_center", .value = MinimizeAnchor::TopCenter},
-          {.name = "bottom_center", .value = MinimizeAnchor::BottomCenter},
-      };
-      return choices;
-    }
-
     const registry::Fields<Config::Animation>& animationFields() {
       using registry::boolean;
       using registry::real;
@@ -215,8 +204,6 @@ namespace umbriel {
       static const registry::Fields<A::WindowsMinimize> windowsMinimize = timelineFields<A::WindowsMinimize>({
           boolean("enabled", &A::WindowsMinimize::enabled),
           real("scale", 0.1, 1.0, &A::WindowsMinimize::scale),
-          styleField<A::WindowsMinimize>({"popin", "fade"}),
-          registry::choice("anchor", &A::WindowsMinimize::anchor, minimizeAnchors()),
       });
       static const registry::Fields<A::Scratchpad> scratchpad = eventFields<A::Scratchpad>({
           real("dim", 0.0, 1.0, &A::Scratchpad::dim),

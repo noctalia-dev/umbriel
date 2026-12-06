@@ -707,8 +707,8 @@ namespace umbriel {
   }
 
   void View::setNodeEnabled(bool enabled) {
-    // A minimize conceal keeps the node up until its fade lands, so the window can be seen leaving.
-    enabled = enabled && (!presentationSuppressed() || minimizeConcealing());
+    // A minimize fade keeps the node drawn until it lands.
+    enabled = enabled && (!presentationSuppressed() || m_minimizeFade);
     wlr_scene_node_set_enabled(&m_sceneTree->node, enabled);
     m_decoration.setShadowEnabled(enabled);
     m_server->updateIdleInhibit();

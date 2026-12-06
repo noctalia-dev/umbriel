@@ -504,19 +504,6 @@ namespace umbriel {
     void cancelPositionAnimation();
     void snapPosition(int x, int y);
     void animateFadeTo(float toAlpha, int durationMs, const AnimationCurve& curve);
-    // Fade the window out and, for `popin`, collapse it toward the configured anchor. The node stays enabled until the
-    // fade lands, so the window is seen leaving; the reveal plays the same timeline in reverse.
-    void beginMinimizeConceal();
-    void beginMinimizeReveal();
-    // Land a conceal: disable the node and restore the resting presentation while it is off screen.
-    void finishMinimizeConceal();
-    // End a transition early and put the window back at its resting box: a restore that will not animate, an unmap, or
-    // a re-placement that makes the hide meaningless.
-    void abandonMinimizeTransition();
-    // True while a minimize fade runs in either direction. Neither runs a lifecycle shader.
-    bool minimizeFadeActive() const { return m_minimizePhase != MinimizePhase::None; }
-    // True only while the window is on its way out: the node stays enabled and the box belongs to the transition.
-    bool minimizeConcealing() const { return m_minimizePhase == MinimizePhase::Concealing; }
     const ViewPresentation& presentation() const { return m_presentation; }
     // Size/position to the full output and drop tile clips (exclusive zones do not apply).
     void applyFullscreenLayout(bool animate = false);
@@ -806,8 +793,12 @@ namespace umbriel {
     // the fade that drives it reaches rest.
     bool openingInsetPending() const { return m_openingScale < 1.0 || m_openingSlide != 0; }
     bool openingInsetActive() const {
-      return openingInsetPending() && (tiledOpeningActive() || fullscreenOpeningActive() || floatingOpeningActive());
+      return (openingInsetPending() && (tiledOpeningActive() || fullscreenOpeningActive() || floatingOpeningActive()))
+          || minimizeInsetActive();
     }
+    // A minimize or restore fade also insets a floating window: its presented box collapses toward the bottom center of
+    // its usable area while its layout position stays where it rests.
+    bool minimizeInsetActive() const { return m_minimizeFade && !m_tiled && !layoutFullscreen(); }
     // `box` with that inset applied, else `box` itself. Both extents are at least 1.
     wlr_box openingInsetBox(const wlr_box& box) const;
     // The output box a fullscreen view rests in, carrying the scrolling column offset its workspace applies.
@@ -820,6 +811,11 @@ namespace umbriel {
     std::optional<wlr_box> openingLayoutBox() const;
     // Drop the opening inset and put the node back on its resting origin; the caller settles the presented size.
     void dropOpeningInset();
+    // Fade toward the current minimized state from wherever the window is drawn; the node stays enabled until a
+    // minimize lands.
+    void beginMinimizeFade();
+    // Stop a minimize or restore fade at rest: hidden if minimized, otherwise fully shown in its resting box.
+    void endMinimizeFade();
     // True while the border ring exists and is showing. Fullscreen keeps the
     // tree but disables it, so the pointer alone does not answer this.
     bool decorated() const;
@@ -1210,16 +1206,8 @@ namespace umbriel {
     // (1.0 = none) and a slide offset in logical pixels (0 = none).
     double m_openingScale = 1.0;
     int m_openingSlide = 0;
-    // One minimize transition at a time. A conceal owns the node, the fade and the presented box until it lands; the
-    // reveal is the same timeline in reverse, so neither is a lifecycle transition.
-    enum class MinimizePhase : uint8_t {
-      None,
-      Concealing,
-      Revealing,
-    };
-    MinimizePhase m_minimizePhase = MinimizePhase::None;
-    // The resting box a conceal collapses from and returns to, captured when it starts.
-    wlr_box m_minimizeResting{};
+    // m_fade is driving a minimize or its restore rather than an opening.
+    bool m_minimizeFade = false;
     bool m_tiled = false;
     // Floating because its workspace uses stacking; tiles again when moved to a tiling layout.
     bool m_floatedByStackingLayout = false;
