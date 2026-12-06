@@ -1,6 +1,7 @@
 #pragma once
 
 #include "input/gesture_physics.h"
+#include "input/swipe_binding.h"
 #include "input/swipe_tracker.h"
 
 #include <cstdint>
@@ -9,6 +10,7 @@
 namespace umbriel {
 
   class Output;
+  class Overview;
   class Server;
   class Workspace;
   class WorkspaceGroup;
@@ -74,6 +76,10 @@ namespace umbriel {
     void finishScroll(bool cancelled, uint32_t timeMsec);
     void finishSwitch(bool cancelled, uint32_t timeMsec);
     void finishOverview(bool cancelled, uint32_t timeMsec);
+    // Starts the overview swipe: travel along `direction` raises progress. `spread` picks the mode a closed overview
+    // presents.
+    void beginOverviewGesture(Overview& overview, SwipeDirection direction, bool spread, uint32_t timeMsec);
+    void updateOverview(double travel, uint32_t timeMsec);
     void silentCancel();
     [[nodiscard]] bool beginScroll(Workspace* workspace, double scale, ScrollSource source);
     void updateScroll(double delta, uint32_t timeMsec);
@@ -121,8 +127,13 @@ namespace umbriel {
     bool m_hasPrev = false;
     bool m_hasNext = false;
 
-    // Overview state (vertical 4-finger): swipe up opens, swipe down closes.
+    // Finger count of a swipe waiting for its direction.
+    uint32_t m_fingers = 0;
+
+    // Overview state: travel along m_overviewDirection opens, travel against it closes.
     bool m_overviewWasOpen = false;
+    bool m_overviewSpread = false;
+    SwipeDirection m_overviewDirection{};
     SwipeTracker m_overviewTracker;
 
     wl_listener m_swipeBegin{};

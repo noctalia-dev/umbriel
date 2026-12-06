@@ -537,6 +537,11 @@ namespace {
 
   void xdgSurfaceConfigure(void* data, xdg_surface* xdgSurface, uint32_t serial) {
     auto& state = *static_cast<State*>(data);
+    // The compositor may send a configure for the carried role just before it reads `t` destroying that role; acking it
+    // afterwards names a serial wlroots dropped with the role, which is a protocol error.
+    if (xdgSurface == state.detachedXdgSurface && state.detachedToplevel == nullptr) {
+      return;
+    }
     xdg_surface_ack_configure(xdgSurface, serial);
     if (xdgSurface == state.detachedXdgSurface) {
       wl_surface_attach(state.detachedSurface, state.detachedBuffer.resource, 0, 0);

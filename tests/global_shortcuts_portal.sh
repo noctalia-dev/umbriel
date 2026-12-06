@@ -329,17 +329,25 @@ restore_after_restart() {
     return 1
   fi
   review false
-  send '{"op":"bind","tag":"restore-bind","shortcuts":[{"id":"talk","description":"Talk \"quoted\"\nnext line","preferred_trigger":"CTRL+m"}]}'
-  response restore-bind 0
-  expect_restored_snapshot restore-bind "$label"
-  review false
+  # Chromium clients skip BindShortcuts when ListShortcuts contains their IDs.
   physical 'press 29' 'tap 50' 'release 29'
   roundtrip restore-activated
   expect_json '([.[] | select(.event == "activated" and .session == "main" and .id == "talk")] | length) == 1 and
     ([.[] | select(.event == "deactivated" and .session == "main" and .id == "talk")] | length) == 1 and
     all(.[]; .event != "error")'
+  send '{"op":"bind","tag":"restore-bind","shortcuts":[{"id":"talk","description":"Talk \"quoted\"\nnext line","preferred_trigger":"CTRL+m"}]}'
+  response restore-bind 0
+  expect_restored_snapshot restore-bind "$label"
+  review false
+  physical 'press 29' 'tap 50' 'release 29'
+  roundtrip rebound-activated
+  expect_json '([.[] | select(.event == "activated" and .session == "main" and .id == "talk")] | length) == 2 and
+    ([.[] | select(.event == "deactivated" and .session == "main" and .id == "talk")] | length) == 2'
   finish_client
 }
+
+# Restart only the application before restarting any desktop service.
+restore_after_restart application
 
 # Restart each service independently before discarding all compositor memory.
 stop_process "$backend_pid"

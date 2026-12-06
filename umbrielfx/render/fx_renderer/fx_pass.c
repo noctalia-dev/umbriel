@@ -2493,14 +2493,16 @@ void fx_render_pass_add_rect_grad(
   struct fx_renderer* renderer = pass->buffer->renderer;
 
   if (renderer->shaders.quad_grad.max_len <= fx_options->gradient.count) {
-    glDeleteProgram(renderer->shaders.quad_grad.program);
-    if (!link_quad_grad_program(&renderer->shaders.quad_grad, fx_options->gradient.count + 1)) {
+    struct quad_grad_shader next = {0};
+    if (!link_quad_grad_program(&next, fx_options->gradient.count + 1)) {
       wlr_log(
-          WLR_ERROR, "Could not link quad shader after updating max_len to %d. Aborting renderer",
+          WLR_ERROR, "Could not link quad gradient shader for max_len=%d; skipping gradient draw",
           fx_options->gradient.count + 1
       );
-      abort();
+      return;
     }
+    glDeleteProgram(renderer->shaders.quad_grad.program);
+    renderer->shaders.quad_grad = next;
   }
 
   struct wlr_box box;
@@ -3409,6 +3411,20 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
     stencil_mask_close(true);
   }
 
+  // Visibility/damage regions can extend beyond the node at fractional
+  // output scales. The full-output composite quad must still paint only the
+  // original blur box; the expanded blur kernel is sampling support, not ink.
+  const pixman_region32_t* original_clip = tex_options->base.clip;
+  pixman_region32_t composite_clip;
+  pixman_region32_init_rect(
+      &composite_clip, tex_options->base.dst_box.x, tex_options->base.dst_box.y, tex_options->base.dst_box.width,
+      tex_options->base.dst_box.height
+  );
+  if (original_clip != NULL) {
+    pixman_region32_intersect(&composite_clip, &composite_clip, original_clip);
+  }
+  tex_options->base.clip = &composite_clip;
+
   const bool sampled_optimized = use_optimized && !has_strength;
   if (fuse) {
     render_blur_composite(
@@ -3446,6 +3462,9 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
     tex_options->clipped_region = fx_options->clipped_region;
     fx_render_pass_add_texture(pass, tex_options);
   }
+
+  tex_options->base.clip = original_clip;
+  pixman_region32_fini(&composite_clip);
 
   wlr_texture_destroy(&blur_texture->wlr_texture);
 

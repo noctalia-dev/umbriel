@@ -12,6 +12,7 @@ extern "C" {
 #include "output/output.h"
 #include "overview/overview.h"
 #include "server/background_effect.h"
+#include "server/keyboards.h"
 #include "server/server.h"
 #include "view/popup.h"
 #include "view/view.h"
@@ -111,6 +112,9 @@ namespace umbriel {
     wl_signal_add(&m_scene->tree->node.events.destroy, &m_sceneDestroy);
 
     m_rule = resolveRule(layer);
+    updateCaptureProtection();
+    // Popups stack in the shell layer's popup tree, outside the surface's own subtree.
+    (void)umbrielfx_scene_node_share_capture_policy(&m_popupTree->node, &m_scene->tree->node);
     m_scene->tree->node.data = sceneNodeData(this);
     m_layerSurface->data = this;
 
@@ -201,6 +205,10 @@ namespace umbriel {
     wlr_scene_tree* parentTree = tree == m_popupTree ? out->layerPopupTree(layer) : out->layerTree(layer);
     wlr_scene_tree* snap = wlr_scene_tree_create(parentTree);
     if (snap == nullptr) {
+      return;
+    }
+    if (!umbrielfx_scene_node_share_capture_policy(&snap->node, &tree->node)) {
+      wlr_scene_node_destroy(&snap->node);
       return;
     }
     wlr_scene_node_set_position(&snap->node, tree->node.x, tree->node.y);
@@ -347,7 +355,7 @@ namespace umbriel {
     wlr_seat_keyboard_end_grab(seat);
 
     // Give the layer seat keyboard focus so clients (e.g. Noctalia) receive Escape.
-    m_server->notifyKeyboardEnter(surface);
+    m_server->keyboards().notifyEnter(surface);
     m_server->refreshOutputPolicies();
   }
 
@@ -361,7 +369,7 @@ namespace umbriel {
 
     m_server->deactivateViews(nullptr);
     // focus() would end the popup's keyboard grab, and wlroots answers that by dismissing the popup. Enter past it.
-    m_server->notifyKeyboardEnter(m_layerSurface->surface, Server::KeyboardGrab::Bypass);
+    m_server->keyboards().notifyEnter(m_layerSurface->surface, Keyboards::Grab::Bypass);
     m_server->refreshOutputPolicies();
   }
 
@@ -415,6 +423,11 @@ namespace umbriel {
     }
   }
 
+  void LayerSurface::updateCaptureProtection() {
+    // Allocation failure makes scene captures fail closed, without hiding the local surface.
+    (void)umbrielfx_scene_node_set_capture_excluded(&m_scene->tree->node, m_rule.blockCapture.value_or(false));
+  }
+
   void LayerSurface::updateBlur() {
     const wlr_box box{0, 0, m_layerSurface->surface->current.width, m_layerSurface->surface->current.height};
     const pixman_region32_t* clientRegion = nullptr;
@@ -448,6 +461,7 @@ namespace umbriel {
   void LayerSurface::resolveRules() {
     const bool wasSupersampled = supersampled();
     m_rule = resolveRule(m_layerSurface->current.layer);
+    updateCaptureProtection();
     if (supersampled() != wasSupersampled) {
       notifyOutputScale();
     }

@@ -154,6 +154,7 @@ namespace umbriel {
 
   void View::onCommit(wl_listener* listener, void* /*data*/) {
     View* self = wl_container_of(listener, self, m_commit);
+    self->applyPendingXdgToplevelIcon();
     self->handleCommit();
   }
 
@@ -301,6 +302,7 @@ namespace umbriel {
     // Refresh only the root cache here, then let each descendant's own commit
     // keep its cached double-buffered state authoritative.
     syncContentType(rootSurface());
+    applyPendingXdgToplevelIcon();
     if (m_xsurface != nullptr) {
       // X11 has no initial-commit handshake: send the opening configure now. The first buffer is presented through
       // committedContentBox() until the client redraws at the configured size.
@@ -526,7 +528,7 @@ namespace umbriel {
       }
       m_server->focusView(this, activateOnMap ? FocusReason::XdgActivation : FocusReason::Startup);
       Overview* overview = m_server->overview();
-      warpOnMap = config().input.cursor.followsFocus && (overview == nullptr || !overview->active());
+      warpOnMap = config().input.cursor.warpOnOpen && (overview == nullptr || !overview->active());
     } else if (deferredActivation.has_value()) {
       setUrgent(true);
     }
@@ -545,19 +547,19 @@ namespace umbriel {
       setMaximized(true);
     }
     if (placed && !assignedScratchpad && restoreToEdges) {
-      setMaximizedToEdges(true);
+      setMaximizedToEdges(true, true, focusOnMap);
     }
 
     // After default_maximize so maximize-to-edges wins the column, but before
     // fullscreen: setFullscreen leaves and restores the maximize-to-edges state.
     // These two also present a window that opens into a scratchpad.
     if (placed && rule.defaultMaximizeToEdges && *rule.defaultMaximizeToEdges) {
-      setMaximizedToEdges(true);
+      setMaximizedToEdges(true, true, focusOnMap);
     }
 
     // Fullscreen after workspace + focus so the view lands in the right place.
     if (placed && rule.defaultFullscreen && *rule.defaultFullscreen) {
-      setFullscreen(true);
+      setFullscreen(true, FullscreenExitLayout::Immediate, focusOnMap);
     }
 
     if (placed) {
@@ -623,6 +625,8 @@ namespace umbriel {
       // Replay their shared structure now that this member is visible again.
       m_server->scheduleDisplacedViewRestore();
     }
+    // A window that maps without focus takes its shade at once; focus changes before now found it unmapped.
+    retargetFocusShade(false);
     // Opening rules resolve before default_floating and default_pinned move the window, so the state selectors may
     // pick a different set of dynamic effects than the ones applied above.
     applyDynamicRules();
@@ -737,6 +741,9 @@ namespace umbriel {
     }
     // Replacement focus can hide the closing tab. Capture while its current visibility still decides eligibility.
     const CloseSnapshotId snapshot = animateClose ? beginCloseAnimation(snapshotWorkspace) : kInvalidCloseSnapshot;
+    // Where the live window stacks decides where its snapshot fades: a tile stays under the floating windows.
+    const bool snapshotTiled =
+        snapshotWorkspace != nullptr && m_sceneTree->node.parent == snapshotWorkspace->viewLayer(true);
     // After the close capture, so a minimized window closes unseen. The live node is not re-enabled: a remap shows the
     // window normally.
     if (m_minimized) {
@@ -798,7 +805,7 @@ namespace umbriel {
     cancelFadeAnimation();
     // The workspace owns the snapshot's visibility and its slide translation from here.
     if (snapshot != kInvalidCloseSnapshot && snapshotWorkspace != nullptr) {
-      snapshotWorkspace->trackCloseSnapshot(snapshot, m_presentedBox);
+      snapshotWorkspace->trackCloseSnapshot(snapshot, m_presentedBox, snapshotTiled);
     }
     cancelSizeAnimation();
     m_tiledSizeRequest.reset();
@@ -810,11 +817,14 @@ namespace umbriel {
     m_presentation.setBackdropEnabled(false);
     if (currentFullscreen() || scheduledFullscreen()) {
       // Move out of the fullscreen layer back to the normal workspace/xdg tree.
-      setSceneParent(m_workspace ? m_workspace->viewLayer(m_tiled) : m_server->xdgTree());
+      setSceneParent(m_workspace ? m_workspace->viewLayer(m_tiled) : m_server->sceneRoots().tree(SceneRoot::Windows));
     }
     const bool hadRuntimeEffects = m_effects.slot(EffectKind::Border).runtimeSelector.has_value()
         || m_effects.slot(EffectKind::Window).runtimeSelector.has_value();
     m_mapped = false;
+    // The close snapshot already carries the shade. Unfocusing on the way out may have started a fade.
+    m_focusDim.snap(1.0);
+    syncFocusShade();
     m_floatedByStackingLayout = false;
     if (m_workspace != nullptr) {
       m_workspace->syncFloatingStack(this);
@@ -1092,15 +1102,19 @@ namespace umbriel {
       const bool layoutMaximizeToEdges =
           (target != nullptr ? target->layoutConfig().clientMaximize : config().layout.clientMaximize)
           == ClientMaximize::Edges;
-      const bool wantMaximizeToEdges = openingInScratchpad
-          ? !wantFullscreen && rule.defaultMaximizeToEdges && *rule.defaultMaximizeToEdges
-          : (rule.defaultMaximizeToEdges && *rule.defaultMaximizeToEdges)
-              || (config().general.honorRestoredMaximize && requestedMaximized() && layoutMaximizeToEdges);
-      const bool wantMaximized = openingInScratchpad
-          ? wantMaximizeToEdges
-          : (!openingParented() && rule.defaultMaximize && *rule.defaultMaximize)
-              || wantMaximizeToEdges
-              || (config().general.honorRestoredMaximize && requestedMaximized());
+      // Dwindle and Master refuse a maximize to a tile opening without focus over the focused tile, so its first
+      // configure must not ask for one.
+      const bool coverRefused =
+          wantTiled && target != nullptr && !rule.defaultFocused.value_or(true) && target->refusesUnfocusedCover();
+      const bool wantMaximizeToEdges = !coverRefused
+          && (openingInScratchpad ? !wantFullscreen && rule.defaultMaximizeToEdges && *rule.defaultMaximizeToEdges
+                                  : (rule.defaultMaximizeToEdges && *rule.defaultMaximizeToEdges)
+                      || (config().general.honorRestoredMaximize && requestedMaximized() && layoutMaximizeToEdges));
+      const bool wantMaximized = !coverRefused
+          && (openingInScratchpad ? wantMaximizeToEdges
+                                  : (!openingParented() && rule.defaultMaximize && *rule.defaultMaximize)
+                      || wantMaximizeToEdges
+                      || (config().general.honorRestoredMaximize && requestedMaximized()));
 
       Output* targetOutput = targetGroup != nullptr ? targetGroup->output() : preferred;
       if (openingInScratchpad) {
@@ -1165,7 +1179,8 @@ namespace umbriel {
         if (!wantMaximizeToEdges
             && wantsTitleBar(rule.titleBar.value_or(config().appearance.titleBar.mode))
             && !opensTabbed) {
-          initial.height = std::max(1, initial.height - config().appearance.titleBar.height);
+          initial.height =
+              std::max(1, initial.height - rule.titleBarHeight.value_or(config().appearance.titleBar.height));
         }
         const SizeHints hints = sizeHints();
         const int width =
@@ -1186,7 +1201,7 @@ namespace umbriel {
       } else {
         if (wantMaximized) {
           const int barHeight = wantsTitleBar(rule.titleBar.value_or(config().appearance.titleBar.mode))
-              ? config().appearance.titleBar.height
+              ? rule.titleBarHeight.value_or(config().appearance.titleBar.height)
               : 0;
           const wlr_box box = floatingMaximizedBox(
               openingUsableArea(targetOutput), wantMaximizeToEdges, barHeight,

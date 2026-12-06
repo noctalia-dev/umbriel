@@ -1,6 +1,6 @@
 # Layer Rules
 
-Layer rules apply visual effects to layer-shell surfaces such as bars, launchers, and notifications. Run `umbriel layers` to list active namespaces.
+Layer rules apply visual effects and capture protection to layer-shell surfaces such as bars, launchers, and notifications. Run `umbriel layers` to list active namespaces.
 
 ```toml
 [[layer_rule]]
@@ -32,10 +32,22 @@ Selectors are optional: a rule without them matches every layer surface, and eve
 | `blur_ignore_alpha` | float | Skip blur below an alpha threshold.                                                                                          |
 | `blur_optimized`    | bool  | Override the global optimized-blur choice.                                                                                   |
 | `supersample`       | bool  | Render the surface and its popups at the output's `render_scale` (`true`) or at its `scale` (`false`); omitted supersamples. |
+| `block_capture`     | bool  | Leave the surface out of screenshots and recordings; see [Hide a layer from screenshots](#hide-a-layer-from-screenshots).    |
 
 Layer-shell blur is off by default. Every matching rule contributes its settings, and later values take precedence.
 
 Optimized blur samples the cached wallpaper blur, so a surface that opens over windows shows the wallpaper through it instead of the windows. Set `blur_optimized = false` on such surfaces (panels, docks, notifications) to blur the live content behind them; it costs GPU time on every frame they are visible and something behind them changes. Surfaces that only cover the wallpaper, such as a bar, keep the cheaper optimized blur. Popups, such as a bar's menus and tooltips, always blur the live content behind them, whatever `blur_optimized` says.
+
+## Hide a layer from screenshots
+
+```toml
+# Keep notifications out of screenshots and recordings
+[[layer_rule]]
+match.namespace = "^noctalia-notification$"
+block_capture = true
+```
+
+`block_capture` works as it does for [windows](window-rules-behavior.md#hide-a-window-from-screenshots): output and region captures show what is underneath, the surface stays visible locally, and frames already recorded cannot be recalled. Its subsurfaces, popups, closing fade, and overview copy are left out too.
 
 ## Keyboard focus
 
