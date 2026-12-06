@@ -2,7 +2,7 @@
 # harness: outputs=1
 # A window the drag presents is the drag's payload: switching workspace must not
 # steal it. The drag tree owns the window's visibility while it is held, so the
-# workspace that goes away must neither hide it nor take it along — and the drop
+# workspace that goes away must neither hide it nor take it along, and the drop
 # must land it on the workspace the user can see.
 #
 # This is the counterpart of settle_workspace_switch: there the sheet is released

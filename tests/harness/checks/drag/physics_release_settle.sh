@@ -2,7 +2,7 @@
 # harness: outputs=2
 # Window physics displaces a dragged sheet across the shared output edge (each
 # output draws its half). The deform keeps running after release, so the sheet
-# still hangs over the boundary — its far half must keep drawing on the
+# still hangs over the boundary: its far half must keep drawing on the
 # neighbour until the deform settles, or the window's own ring is cut off at
 # the boundary the moment the move ends. Pinned twice: a drop on the home
 # output, and a drop on the neighbour output whose release TRANSFERS workspace
@@ -147,7 +147,7 @@ if ((hnsettled >= 100)); then
 fi
 echo "a released sheet keeps drawing across the shared edge until the deform settles"
 
-# Second release — the drop lands on the NEIGHBOUR output, so it TRANSFERS
+# Second release: the drop lands on the NEIGHBOUR output, so it TRANSFERS
 # workspace: removeView parks the view under the server tree and addView
 # re-homes it onto the destination layer. Both are the release's resting
 # re-home and must wait for the settle just the same; a transfer that lands

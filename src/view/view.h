@@ -856,7 +856,7 @@ namespace umbriel {
     // release handler ends, flush lands the wait immediately.
     void closeReleaseRehomeWindow();
     void flushReleaseRehome();
-    // True while a view rests under the drag tree.
+    // True while another view rests under the drag tree.
     bool dragTreeOccupied() const;
     // Refits the sheet to the content tree's drawn bounds when they changed, or when the grab moved.
     void fitDragPhysics(bool grabMoved);

@@ -2,8 +2,8 @@
 # harness: outputs=1
 # A dragged window carries its transient dialog into the drag tree. A workspace
 # switch must not disable a dialog the drag elevated with its parent: the
-# workspace's own visibility pass would hide it, and the drag tree — not the
-# workspace — owns it for as long as the relation is live, held or settling.
+# workspace's own visibility pass would hide it, and the drag tree (not the
+# workspace) owns it for as long as the relation is live, held or settling.
 #
 # That ownership ends when the sheet lands. The dialog must then follow its
 # parent back into the workspace tree, so leaving the workspace takes it off
@@ -36,7 +36,7 @@ EOF
 
 settle_map_dialog "$PARENT" "$DIALOG"
 
-# Phase 1 — the ride ends when the sheet settles. Releasing on the dialog's own
+# Phase 1: the ride ends when the sheet settles. Releasing on the dialog's own
 # workspace must land both home, so switching that workspace away hides the
 # dialog instead of leaving it drawn under the drag tree.
 "$UMBRIEL" clock-freeze
@@ -74,7 +74,7 @@ if ((returned < SETTLE_DIALOG_FLOOR)); then
   exit 1
 fi
 
-# Phase 2 — the ride is live across a held switch.
+# Phase 2: the ride is live across a held switch.
 settle_drag_corner "$PARENT" "$SPAN" hold
 "$UMBRIEL" clock-freeze
 "$UMBRIEL" clock-advance 16 > /dev/null
