@@ -2276,9 +2276,11 @@ namespace umbriel {
       m_drop.edge = 0;
       hideDropHint();
     }
-    // A hidden tab leaves the lifted group; the dragged window closing sends the rest back where the group was.
+    // A hidden window leaves the lifted group and the rows the tile goes back beside; the dragged window closing sends
+    // the rest back where the group was.
     if (m_dragCard != nullptr && m_dragCard->view != view) {
       std::erase(m_dragTabGroup.tabs, view);
+      std::ranges::replace(m_dragSourceHeights.views, view, nullptr);
     }
     if (m_dragCard != nullptr && m_dragCard->view == view) {
       if (!m_dragTabGroup.tabs.empty()) {
