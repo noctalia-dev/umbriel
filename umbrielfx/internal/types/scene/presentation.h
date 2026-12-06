@@ -15,6 +15,8 @@ struct scene_presentation {
 
 struct scene_presentation scene_presentation_transform(struct wlr_scene_node* node);
 
+void scene_presentation_move_node(struct wlr_scene_node* node, struct wlr_scene* from, struct wlr_scene* to);
+
 struct wlr_fbox presentation_box(const struct wlr_box* box, const struct scene_presentation* map);
 
 void scene_presentation_region(struct wlr_scene_node* node, pixman_region32_t* region, bool outward);

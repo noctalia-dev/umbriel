@@ -103,16 +103,16 @@ struct wlr_scene_blur* wlr_scene_blur_from_node(struct wlr_scene_node* node) {
   return blur;
 }
 
-struct wlr_scene* scene_node_get_root(struct wlr_scene_node* node) {
-  struct wlr_scene_tree* tree;
-  if (node->type == WLR_SCENE_NODE_TREE) {
-    tree = wlr_scene_tree_from_node(node);
-  } else {
-    tree = node->parent;
-  }
+struct scene_branch {
+  struct wlr_scene_tree tree;
+  struct wlr_scene* scene;
+};
 
-  while (tree->node.parent != NULL) {
-    tree = tree->node.parent;
+struct wlr_scene* scene_node_get_root(struct wlr_scene_node* node) {
+  struct wlr_scene_tree* tree = node->parent != NULL ? node->parent : wlr_scene_tree_from_node(node);
+  if (tree->node.parent != NULL) {
+    struct scene_branch* branch = wl_container_of(tree, branch, tree);
+    return branch->scene;
   }
   struct wlr_scene* scene = wl_container_of(tree, scene, tree);
   return scene;
@@ -261,13 +261,14 @@ struct wlr_scene* wlr_scene_create(void) {
 struct wlr_scene_tree* wlr_scene_tree_create(struct wlr_scene_tree* parent) {
   assert(parent);
 
-  struct wlr_scene_tree* tree = calloc(1, sizeof(*tree));
-  if (tree == NULL) {
+  struct scene_branch* branch = calloc(1, sizeof(*branch));
+  if (branch == NULL) {
     return NULL;
   }
 
-  scene_tree_init(tree, parent);
-  return tree;
+  scene_tree_init(&branch->tree, parent);
+  branch->scene = scene_node_get_root(&parent->node);
+  return &branch->tree;
 }
 
 // acc_clip intersects every clip above and on node, in layout coordinates.
@@ -1799,7 +1800,19 @@ void wlr_scene_node_lower_to_bottom(struct wlr_scene_node* node) {
   wlr_scene_node_place_below(node, current_bottom);
 }
 
+static void move_subtree_to_scene(struct wlr_scene_node* node, struct wlr_scene* from, struct wlr_scene* to) {
+  scene_presentation_move_node(node, from, to);
+  if (node->type == WLR_SCENE_NODE_TREE) {
+    struct wlr_scene_tree* tree = wlr_scene_tree_from_node(node);
+    struct scene_branch* branch = wl_container_of(tree, branch, tree);
+    branch->scene = to;
+    struct wlr_scene_node* child;
+    wl_list_for_each(child, &tree->children, link) { move_subtree_to_scene(child, from, to); }
+  }
+}
+
 void wlr_scene_node_reparent(struct wlr_scene_node* node, struct wlr_scene_tree* new_parent) {
+  assert(node->parent != NULL);
   assert(new_parent != NULL);
 
   if (node->parent == new_parent) {
@@ -1821,7 +1834,12 @@ void wlr_scene_node_reparent(struct wlr_scene_node* node, struct wlr_scene_tree*
   // The usual update runs after reparenting, so notify the old ancestry while
   // the node still belongs to it. Both cached backgrounds may have changed.
   scene_node_note_update(node);
-  capture_policy_reparent(node, scene_node_get_root(node), scene_node_get_root(&new_parent->node));
+  struct wlr_scene* from = scene_node_get_root(node);
+  struct wlr_scene* to = scene_node_get_root(&new_parent->node);
+  capture_policy_reparent(node, from, to);
+  if (from != to) {
+    move_subtree_to_scene(node, from, to);
+  }
   wl_list_remove(&node->link);
   node->parent = new_parent;
   wl_list_insert(new_parent->children.prev, &node->link);

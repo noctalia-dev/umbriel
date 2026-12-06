@@ -175,6 +175,7 @@ struct wlr_scene {
     int update_batch_depth;
     pixman_region32_t batch_update_region;
     pixman_region32_t batch_damage;
+    size_t fractional_transform_count;
   } WLR_PRIVATE;
 };
 

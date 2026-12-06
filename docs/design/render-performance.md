@@ -63,6 +63,8 @@ The separate window-capture scene has no desktop opacity marker, so its surfaces
 
 ## Per-frame work outside the render pass
 
+Each scene counts nodes with a non-identity fractional presentation transform. With a zero count, visibility updates, hit tests, and draws use the identity map without walking ancestors. Non-root trees cache their owning scene so checking the count is constant-time. Moving a subtree between scenes transfers its transforms and updates its cached owner before visibility is recomputed.
+
 ### Internal framebuffer texture views
 
 Renderer-owned offscreen buffers with texture-renderable formats bind their EGLImage to one texture when storage is allocated and attach that same texture to their rendering framebuffer. Later passes sample the texture that received the rendering commands, avoiding separate renderbuffer and texture siblings of the EGLImage. The texture and its binding live until the storage is destroyed, so the output color-transform pass does not call `glEGLImageTargetTexture2DOES` again. Replacing the buffer after a size or format change creates a new texture binding. Stencil storage attaches independently. Client-produced 2D DMA-BUFs retain their renderbuffer attachment and refresh their texture view on each import.

@@ -313,6 +313,7 @@ if build_tests
     'occlusion',
     'background-clear',
     'fractional-geometry',
+    'fractional-reparent',
     'fractional-snapshot',
     'fractional-occlusion',
     'continuous-sampling',
