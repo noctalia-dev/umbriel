@@ -464,6 +464,9 @@ namespace umbriel {
     bool canSetRegion(const Workspace* destination = nullptr) const;
     // A pointer drop can preserve its normal restore origin without moving the frame away from the release point.
     bool setRegion(WindowRegion region, std::optional<FloatingPoint> restoreOrigin = std::nullopt);
+    // A pointer drop that maximizes a float keeps the box the window had before the drag as its restore box, the way a
+    // region placement does. False when the window cannot hold a placement.
+    bool setMaximizedForDrop(std::optional<FloatingPoint> restoreOrigin = std::nullopt);
     void clearRegion(bool animate = true);
     void clearRegionState();
     void refitFloatingRegion();

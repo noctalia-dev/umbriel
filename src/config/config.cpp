@@ -108,6 +108,10 @@ namespace umbriel {
 
   } // namespace
 
+  DropZoneAction DropZoneActions::forRegion(WindowRegion region) const {
+    return (*this.*kDropZoneActionMembers[static_cast<size_t>(region)]).value_or(DropZoneAction::Region);
+  }
+
   ConfigParseOutcome parseConfig(Config& out, toml::table& effective, const std::filesystem::path* rootPath) {
     ConfigStore& store = configStore();
     try {

@@ -142,6 +142,11 @@ namespace umbriel {
       if (overrides.stacking.dropZones) {
         resolved.stacking.dropZones = *overrides.stacking.dropZones;
       }
+      for (const auto member : kDropZoneActionMembers) {
+        if (const std::optional<DropZoneAction>& action = overrides.stacking.dropZoneActions.*member) {
+          resolved.stacking.dropZoneActions.*member = action;
+        }
+      }
       if (overrides.extentPresets) {
         resolved.extentPresets = *overrides.extentPresets;
       }
@@ -717,6 +722,7 @@ namespace umbriel {
     resolved.master.newBecomesMaster = config.layout.master.newBecomesMaster;
     resolved.master.position = config.layout.master.position;
     resolved.stacking.dropZones = config.layout.stacking.dropZones;
+    resolved.stacking.dropZoneActions = config.layout.stacking.dropZoneActions;
     resolved.tabs.defaultDisplay = config.layout.tabs.defaultDisplay;
     resolved.tabs.newTabPosition = config.layout.tabs.newTabPosition;
     resolved.tabs.wrapFocus = config.layout.tabs.wrapFocus;
