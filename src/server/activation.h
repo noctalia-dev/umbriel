@@ -25,8 +25,10 @@ namespace umbriel {
     // A token for a compositor-started launch, or null when none could be created. `track` it once the launched
     // process has a pid.
     wlr_xdg_activation_token_v1* createLaunchToken();
-    void
-    track(wlr_xdg_activation_token_v1* token, bool compositorIssued, pid_t launchPid = 0, bool launchFloating = false);
+    void track(
+        wlr_xdg_activation_token_v1* token, bool compositorIssued, pid_t launchPid = 0, bool launchFloating = false,
+        std::string_view launchScratchpad = {}
+    );
     // Places a window from the launch token its process inherited through the environment.
     void assignLaunchOriginFromEnvironment(View& view);
     // A launch the IPC client started for itself ends its placement claim.

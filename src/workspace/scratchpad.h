@@ -73,6 +73,8 @@ namespace umbriel {
     bool modalOn(const Output* output) const;
     // Whether the scratchpad shown on `output` stays up when the output switches workspace.
     bool stickyOn(const Output* output) const;
+    // Whether scratchpad `name` captures new launches (true by default and for the implicit pad).
+    bool capturesLaunches(std::string_view name) const;
     // The animated visibility fade of the scratchpad arranging `workspace`, 0 when it is not a scratchpad workspace.
     // A closing member's snapshot follows it so a pad hidden mid-close takes the snapshot with it.
     [[nodiscard]] float fadeFor(const Workspace* workspace) const;

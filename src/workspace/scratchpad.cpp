@@ -180,6 +180,14 @@ namespace umbriel {
     });
   }
 
+  bool ScratchpadManager::capturesLaunches(std::string_view name) const {
+    if (name.empty()) {
+      return false;
+    }
+    const ScratchpadConfig* definition = definitionFor(name);
+    return definition == nullptr || definition->captureLaunches;
+  }
+
   float ScratchpadManager::fadeFor(const Workspace* workspace) const {
     if (workspace == nullptr) {
       return 0.0F;
@@ -1119,7 +1127,7 @@ namespace umbriel {
       const ScratchpadConfig* definition = definitionFor(name);
       if (definition != nullptr && !definition->spawnWhenEmpty.empty()) {
         scratchpad->pendingSpawn = PendingSpawn{.expiresAt = std::chrono::steady_clock::now() + kSpawnTimeout};
-        m_server->spawn(definition->spawnWhenEmpty.c_str(), "scratchpad.spawn_when_empty", true);
+        m_server->spawn(definition->spawnWhenEmpty.c_str(), "scratchpad.spawn_when_empty", true, false, name);
       }
     }
     return true;
