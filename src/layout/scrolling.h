@@ -33,6 +33,9 @@ namespace umbriel {
     double scroll() const { return m_scroll; }
     int columnX(int columnIndex, int viewportPrimary) const;
     int columnWidth(int columnIndex, int viewportPrimary) const;
+    // The fraction a width step starts from: the stored one, or the width a client size hint holds the column at, so
+    // steps past the hint do not pile up in the stored fraction and stall the steps back.
+    double steppableWidthFraction(int columnIndex, int viewportPrimary) const;
     bool setWidthFromPixels(int columnIndex, int viewportPrimary, int width);
     bool isFullWidth(int columnIndex) const override;
     int maxScroll(int viewportPrimary) const { return std::max(0, totalWidth(viewportPrimary) - viewportPrimary); }
@@ -76,6 +79,8 @@ namespace umbriel {
     // Re-applies it to the survivor of a removed focused column, against the column that took the removed one's place.
     void reevaluateAfterRemoval(int columnIndex, int viewportPrimary);
     void snapVisible(int columnIndex, int viewportPrimary);
+    // Snaps a column entering or leaving a viewport-filling state, putting the strip back where it rested before.
+    void snapAcrossViewportFill(int columnIndex, int viewportPrimary);
     double scrollAmountToEnsureVisible(int columnIndex, int viewportPrimary) const;
     void arrange(const wlr_box& usable) override;
     wlr_box targetBox(const View* view) const override;

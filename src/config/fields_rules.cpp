@@ -28,7 +28,7 @@ namespace umbriel {
                   errorAt(node.source(), "{} must be a string", path);
                 } else if (name->empty()) {
                   errorAt(node.source(), "{} must not be empty", path);
-                } else if (*name == "default") {
+                } else if (*name == kImplicitScratchpad) {
                   errorAt(node.source(), "{} 'default' is reserved for the implicit scratchpad", path);
                 } else {
                   target.name = *name;
@@ -206,6 +206,7 @@ namespace umbriel {
           ),
           strict(boolean("is_focused", &W::matchFocused)),
           strict(boolean("is_floating", &W::matchFloating)),
+          strict(boolean("is_fullscreen", &W::matchFullscreen)),
           strict(boolean("is_maximized", &W::matchMaximized)),
           strict(boolean("is_maximized_to_edges", &W::matchMaximizedToEdges)),
           strict(boolean("is_pinned", &W::matchPinned)),
@@ -245,6 +246,7 @@ namespace umbriel {
           boolean("tearing", &W::allowTearing),
           boolean("blur", &W::blur),
           boolean("blur_popups", &W::blurPopups),
+          boolean("blur_client_requests", &W::blurClientRequests),
           boolean("blur_optimized", &W::blurOptimized),
           real("dim_behind", 0.0, 1.0, &W::dimBehind),
           real("opacity", 0.0, 1.0, &W::opacity),
@@ -252,6 +254,19 @@ namespace umbriel {
           color("border_color_focused", &W::borderColorFocused),
           color("border_color_unfocused", &W::borderColorUnfocused),
           color("border_color_outer", &W::borderColorOuter),
+          color("title_bar_background", &W::titleBarBackground),
+          color("title_bar_background_unfocused", &W::titleBarBackgroundUnfocused),
+          color("title_bar_text", &W::titleBarText),
+          color("title_bar_text_unfocused", &W::titleBarTextUnfocused),
+          color("title_bar_close", &W::titleBarClose),
+          color("title_bar_close_glyph", &W::titleBarCloseGlyph),
+          color("title_bar_close_glyph_hover", &W::titleBarCloseGlyphHover),
+          color("title_bar_maximize", &W::titleBarMaximize),
+          color("title_bar_maximize_glyph", &W::titleBarMaximizeGlyph),
+          color("title_bar_maximize_glyph_hover", &W::titleBarMaximizeGlyphHover),
+          color("title_bar_minimize", &W::titleBarMinimize),
+          color("title_bar_minimize_glyph", &W::titleBarMinimizeGlyph),
+          color("title_bar_minimize_glyph_hover", &W::titleBarMinimizeGlyphHover),
           registry::choice(
               "title_bar", &W::titleBar,
               {{"on", TitleBarMode::On},
@@ -268,6 +283,29 @@ namespace umbriel {
                 }
               }
           ),
+          integer("title_bar_height", 16, 128, &W::titleBarHeight),
+          registry::text("title_bar_font", &W::titleBarFont),
+          registry::choice(
+              "title_bar_title_align", &W::titleBarTitleAlign,
+              {{"left", TitleAlign::Left}, {"center", TitleAlign::Center}, {"right", TitleAlign::Right}}
+          ),
+          registry::choice(
+              "title_bar_button_position", &W::titleBarButtonPosition,
+              {{"left", TitleBarButtonSide::Left}, {"right", TitleBarButtonSide::Right}}
+          ),
+          integer("title_bar_button_corner_radius", -1, 100, &W::titleBarButtonCornerRadius),
+          integer("title_bar_button_size", -1, 128, &W::titleBarButtonSize),
+          integer("title_bar_button_gap", 0, 100, &W::titleBarButtonGap),
+          integer("title_bar_button_padding", -1, 100, &W::titleBarButtonPadding),
+          registry::choice(
+              "title_bar_button_glyph", &W::titleBarButtonGlyph,
+              {{"always", TitleBarButtonGlyph::Always},
+               {"hover", TitleBarButtonGlyph::Hover},
+               {"never", TitleBarButtonGlyph::Never}}
+          ),
+          integer("title_bar_button_glyph_size", -1, 128, &W::titleBarButtonGlyphSize),
+          real("title_bar_button_glyph_stroke", -1.0, 16.0, &W::titleBarButtonGlyphStroke),
+          boolean("title_bar_button_background", &W::titleBarButtonBackground),
           integer("border_width", 0, 100, &W::borderWidth),
           integer("outer_border_width", 0, 100, &W::outerBorderWidth),
           integer("corner_radius", 0, 100, &W::cornerRadius),
@@ -388,6 +426,7 @@ namespace umbriel {
           registry::boolean("blur_popups", &L::blurPopups),
           registry::real("blur_ignore_alpha", 0.0, 1.0, &L::ignoreAlpha),
           registry::boolean("blur_optimized", &L::optimized),
+          registry::boolean("block_capture", &L::blockCapture),
       };
       return fields;
     }

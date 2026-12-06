@@ -101,6 +101,7 @@ opaque_fullscreen = true
 ```toml
 [appearance.blur]
 enabled = true
+client_requests = true
 optimized = true
 passes = 2
 radius = 5
@@ -110,20 +111,55 @@ contrast = 0.9
 saturation = 1.1
 ```
 
-| Key          | Default | Description                                                    |
-| ------------ | ------- | -------------------------------------------------------------- |
-| `enabled`    | `true`  | Enable blur rendering.                                         |
-| `optimized`  | `true`  | Share one cached background blur across surfaces on an output. |
-| `passes`     | `2`     | Blur passes from 0 to 8.                                       |
-| `radius`     | `5`     | Blur radius from 0 to 100.                                     |
-| `noise`      | `0.02`  | Noise overlay from 0.0 to 1.0.                                 |
-| `brightness` | `0.9`   | Brightness multiplier from 0.0 to 2.0.                         |
-| `contrast`   | `0.9`   | Contrast multiplier from 0.0 to 2.0.                           |
-| `saturation` | `1.1`   | Saturation multiplier from 0.0 to 2.0.                         |
+| Key               | Default | Description                                                              |
+| ----------------- | ------- | ------------------------------------------------------------------------ |
+| `enabled`         | `true`  | Enable blur rendering.                                                   |
+| `client_requests` | `true`  | Default for honoring client blur requests; window rules can override it. |
+| `optimized`       | `true`  | Share one cached background blur across surfaces on an output.           |
+| `passes`          | `2`     | Blur passes from 0 to 8.                                                 |
+| `radius`          | `5`     | Blur radius from 0 to 100.                                               |
+| `noise`           | `0.02`  | Noise overlay from 0.0 to 1.0.                                           |
+| `brightness`      | `0.9`   | Brightness multiplier from 0.0 to 2.0.                                   |
+| `contrast`        | `0.9`   | Contrast multiplier from 0.0 to 2.0.                                     |
+| `saturation`      | `1.1`   | Saturation multiplier from 0.0 to 2.0.                                   |
 
 - `enabled` is the master switch. Each window or panel still opts in through a [window rule](window-rules-appearance.md) or [layer rule](layer-rules.md), and blur shows only where it is transparent.
+- Applications can also ask for blur themselves through `ext_background_effect_v1`: the application decides which part of its surface is blurred, even without a rule, and can turn blur off even under a rule. Set `client_requests = false` to ignore these requests by default, or use a window rule's [`blur_client_requests`](window-rules-appearance.md#client-blur-requests) for individual windows and their popups. `enabled = false` disables all blur, including requests allowed by a rule.
 - Optimized blur samples the wallpaper. Set `optimized = false` to blur the live windows behind a surface, at a higher rendering cost.
 - Apps that clear their content before closing can leave a blurred rectangle; see [Transparent content and blur](window-rules-appearance.md#transparent-content-and-blur).
+
+### GTK 4 applications
+
+Some GTK 4 applications create a background-effect object even when their content does not request blur. Its empty blur region asks Umbriel to leave the background unblurred, including when a matching window rule sets `blur = true`.
+
+To let Umbriel's rules control blur for one application and its popups, set `blur_client_requests = false` on a matching rule:
+
+```toml
+[[window_rule]]
+match.app_id = '^org\.gnome\.Nautilus$'
+blur = true
+blur_client_requests = false
+```
+
+The rule takes effect on config reload, including for open windows. The window still needs transparency for the blur to show.
+
+To ignore client requests by default for all applications:
+
+```toml
+[appearance.blur]
+enabled = true
+client_requests = false
+```
+
+Keep `blur = true` on matching window rules. Applications that need to request their own blur can opt back in with `blur_client_requests = true`, even under this disabled default.
+
+To prevent a GTK application from using the protocol at all, launch it with GTK's [`GDK_WAYLAND_DISABLE`](https://docs.gtk.org/gtk4/running.html#GDK_WAYLAND_DISABLE) environment variable, replacing `your-app` with its command:
+
+```sh
+GDK_WAYLAND_DISABLE=ext_background_effect_manager_v1 your-app
+```
+
+Fully quit the application before relaunching it so the new process reads the variable. The environment variable is an alternative to ignoring client requests through Umbriel's configuration; it is not needed with `blur_client_requests = false`.
 
 ## Shadow
 

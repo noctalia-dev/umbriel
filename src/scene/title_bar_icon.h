@@ -24,4 +24,10 @@ namespace umbriel {
       TitleBarButton button, int pixels, const std::array<float, 4>& color, const TitleBarGlyph& glyph,
       const std::optional<std::array<float, 4>>& outline = std::nullopt
   );
+
+  // A title-bar button's straight-alpha fill over a bar of color `bar`: lightened toward the bar's contrast while
+  // hovered, darkened while pressed, and faded when idle or disabled.
+  std::array<float, 4> titleBarButtonFill(
+      std::array<float, 4> base, const std::array<float, 4>& bar, bool hovered, bool pressed, bool enabled = true
+  );
 } // namespace umbriel

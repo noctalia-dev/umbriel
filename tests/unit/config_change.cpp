@@ -889,6 +889,10 @@ UMBRIEL_TEST(tearingPolicyDoesNotReapplyOutputStateOrInvalidateOverview) {
   changedFloatingMatcher.windowRules[0].matchFloating = true;
   CHECK(ConfigEffects::between(forcedByRule, changedFloatingMatcher).tearingPolicy);
 
+  Config changedFullscreenMatcher = forcedByRule;
+  changedFullscreenMatcher.windowRules[0].matchFullscreen = true;
+  CHECK(ConfigEffects::between(forcedByRule, changedFullscreenMatcher).tearingPolicy);
+
   Config changedMaximizedMatcher = forcedByRule;
   changedMaximizedMatcher.windowRules[0].matchMaximized = true;
   CHECK(ConfigEffects::between(forcedByRule, changedMaximizedMatcher).tearingPolicy);
@@ -1110,6 +1114,39 @@ UMBRIEL_TEST(ruleRequestingOptimizedBlurReachesTheOutputs) {
   optedOut.windowRules.push_back(plain);
   CHECK(!optedOut.optimizedBlurNeeded());
   CHECK(!ConfigEffects::between(before, optedOut).sceneBlur);
+}
+
+UMBRIEL_TEST(windowClientBlurRulesUpdateAdvertisedCapabilities) {
+  Config before;
+  CHECK(before.clientBlurAvailable());
+  before.appearance.blur.clientRequests = false;
+  CHECK(!before.clientBlurAvailable());
+
+  Config allowed = before;
+  WindowRule rule;
+  rule.blurClientRequests = true;
+  allowed.windowRules.push_back(rule);
+  CHECK(allowed.clientBlurAvailable());
+  CHECK(ConfigChange::between(before, allowed).windowRules);
+  CHECK(ConfigEffects::between(before, allowed).sceneBlur);
+  CHECK(ConfigEffects::between(before, allowed).viewChrome);
+
+  Config denied = allowed;
+  denied.windowRules.front().blurClientRequests = false;
+  CHECK(!denied.clientBlurAvailable());
+  CHECK(ConfigEffects::between(allowed, denied).sceneBlur);
+  CHECK(ConfigEffects::between(allowed, denied).viewChrome);
+
+  allowed.appearance.blur.enabled = false;
+  CHECK(!allowed.clientBlurAvailable());
+
+  before.appearance.blur.clientRequests = true;
+  before.windowRules.push_back(rule);
+  denied = before;
+  denied.windowRules.front().blurClientRequests = false;
+  CHECK(denied.clientBlurAvailable());
+  CHECK(!ConfigEffects::between(before, denied).sceneBlur);
+  CHECK(ConfigEffects::between(before, denied).viewChrome);
 }
 
 UMBRIEL_TEST(overviewInvalidationExcludesIrrelevantRuntimeEffects) {

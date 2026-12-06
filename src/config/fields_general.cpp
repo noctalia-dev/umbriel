@@ -146,10 +146,15 @@ namespace umbriel {
           ),
       };
       static const registry::Fields<A::Blur> blur{
-          boolean("enabled", &A::Blur::enabled),          boolean("optimized", &A::Blur::optimized),
-          integer("passes", 0, 8, &A::Blur::passes),      integer("radius", 0, 100, &A::Blur::radius),
-          real("noise", 0.0, 1.0, &A::Blur::noise),       real("brightness", 0.0, 2.0, &A::Blur::brightness),
-          real("contrast", 0.0, 2.0, &A::Blur::contrast), real("saturation", 0.0, 2.0, &A::Blur::saturation),
+          boolean("enabled", &A::Blur::enabled),
+          boolean("client_requests", &A::Blur::clientRequests),
+          boolean("optimized", &A::Blur::optimized),
+          integer("passes", 0, 8, &A::Blur::passes),
+          integer("radius", 0, 100, &A::Blur::radius),
+          real("noise", 0.0, 1.0, &A::Blur::noise),
+          real("brightness", 0.0, 2.0, &A::Blur::brightness),
+          real("contrast", 0.0, 2.0, &A::Blur::contrast),
+          real("saturation", 0.0, 2.0, &A::Blur::saturation),
       };
       static const registry::Fields<A::Shadow> shadow{
           boolean("enabled", &A::Shadow::enabled),
@@ -245,13 +250,21 @@ namespace umbriel {
       using registry::boolean;
       using registry::real;
       using O = Config::Overview;
+      using S = O::Spread;
+      static const registry::Fields<S> spread{
+          boolean("all_workspaces", &S::allWorkspaces),
+          boolean("all_outputs", &S::allOutputs),
+      };
       static const registry::Fields<O> fields{
+          registry::table("spread", &O::spread, spread),
           real("zoom", 0.1, 0.75, &O::zoom),
           real("scroll_factor_horizontal", 0.1, 10.0, &O::scrollFactorHorizontal),
           real("scroll_factor_vertical", 0.1, 10.0, &O::scrollFactorVertical),
           boolean("background_blur", &O::backgroundBlur),
           boolean("workspace_wallpaper", &O::workspaceWallpaper),
           boolean("shortcuts", &O::shortcuts),
+          boolean("titles", &O::titles),
+          boolean("close_buttons", &O::closeButtons),
           registry::custom<O>(
               "shortcut_keys", registry::KeyDescription("string"),
               [](const toml::node& node, const std::string& path, O& target, registry::ReadContext&) {

@@ -257,7 +257,9 @@ namespace umbriel {
   bool GlobalShortcutsStore::recordBindings(
       std::string_view grantId, std::string_view application, std::span<const GlobalShortcut> shortcuts
   ) {
-    if (!hexString(grantId, 32) || !validGlobalShortcutId(application) || !validGlobalShortcutList(shortcuts, true)) {
+    if (!hexString(grantId, 32)
+        || !validGlobalShortcutId(application)
+        || !validGlobalShortcutList(shortcuts, true, kMaxGlobalShortcutGrantEntries)) {
       return false;
     }
     PrivateStateFileLock lock(m_path, kStoreLockName);

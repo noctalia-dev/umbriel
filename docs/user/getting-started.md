@@ -33,7 +33,7 @@ dinitctl --user enable --from umbriel-session my-session-service
 
 Each session service must include `depends-on: umbriel` so it waits for compositor readiness and stops before the compositor on logout. Add this dependency in a user service definition or the override mechanism supplied by your distribution. The session target reads enabled services from `$HOME/.config/dinit.d/umbriel-session.d`.
 
-An environment import failure stops startup. This includes entries too large for dinit's control protocol, such as large compiler variables in a development shell. Start from the normal login environment or launch `umbriel` directly when no manager environment import is wanted.
+Inherited environment entries too large for dinit's control protocol are skipped with a warning, and any older dinit value for the same name is removed. These entries are unavailable to Umbriel and dinit services; D-Bus activation still receives them. Other environment import failures stop startup. Explicit `[environment]` values must fit the protocol limit or startup fails.
 
 ```sh
 dinitctl --user status umbriel

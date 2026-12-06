@@ -132,7 +132,6 @@ namespace umbriel {
     // Always empty with position "left" or "right".
     Area m_secondStack;
     double m_masterFrac = -1.0;
-    double m_savedFrac = 0.0;
     mutable std::vector<Column> m_columns;
     std::vector<LayoutTarget> m_targets;
     // True between a structural change and the arrange that re-sizes the rows: m_targets still hold the old boxes.

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # window-toggle-floating on a tiled window while the overview is open raises its card into the floating layer, and the
-# overview it leaves matches one built fresh after the toggle, shortcut badges included.
+# overview it leaves matches one built fresh after the toggle, shortcut badges included. A tiled window mapped while
+# the overview is open stacks its card below the floating ones.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -126,3 +127,19 @@ done
 await_lines "$base_log" keyboard-enter "$((enters + 1))" 0.025
 
 echo 'selecting a floating card published its focus before closing completed and returned the keyboard afterward'
+
+# A tiled window opened while the overview is up gets its card in the tiled layer, under the floating base window's
+# card that covers the whole preview, as a fresh overview would stack it.
+"$UMBRIEL" clock-resume
+"$UMBRIEL" msg overview-open > /dev/null
+"$UMBRIEL" settle
+spawn stacking-tiled 300 200 0xFF00FF00
+"$UMBRIEL" settle
+grim "$IMAGE"
+covered=$("$UMBRIEL_PIXEL_PROBE" "$IMAGE" count 'g > 0.5 && r < 0.2 && b < 0.2')
+if ((covered != 0)); then
+  echo "a tiled window mapped in the overview drew $covered pixels over the floating window's card"
+  exit 1
+fi
+
+echo 'a tiled window mapped while the overview is open stacks below the floating cards'

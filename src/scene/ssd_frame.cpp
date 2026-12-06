@@ -1,6 +1,7 @@
 #include "scene/ssd_frame.h"
 
 #include "config/config.h"
+#include "config/store.h"
 #include "core/log.h"
 #include "scene/cairo_buffer.h"
 #include "scene/color.h"
@@ -81,7 +82,7 @@ namespace umbriel {
   )
       : m_backgroundTree(wlr_scene_tree_create(parent)), m_tree(wlr_scene_tree_create(parent)),
         m_gripTree(wlr_scene_tree_create(inputParent != nullptr ? inputParent : parent)), m_loop(loop),
-        m_colors(colors), m_labels(std::move(labels)) {
+        m_colorManager(colors), m_labels(std::move(labels)) {
     if (inputParent != nullptr && parent->node.parent == inputParent) {
       // Client surfaces and popups keep input priority over invisible resize grips.
       wlr_scene_node_place_below(&m_gripTree->node, &parent->node);
@@ -115,14 +116,12 @@ namespace umbriel {
     if (m_averageBuffer != nullptr) {
       wlr_buffer_unlock(m_averageBuffer);
     }
-    if (m_labelBuffer != nullptr) {
-      wlr_buffer_unlock(m_labelBuffer);
-    }
     for (auto* buffer : m_iconBuffers) {
       if (buffer != nullptr) {
         wlr_buffer_unlock(buffer);
       }
     }
+    setLabelBuffer(nullptr);
   }
 
   void SsdFrame::layout(const ViewChromeGeometry& geometry) {
@@ -187,14 +186,6 @@ namespace umbriel {
       return;
     }
     m_buttons.assign(buttons.begin(), buttons.end());
-    redraw();
-  }
-  void SsdFrame::setColorSource(std::optional<TitleBarColorSource> source) {
-    if (m_colorSourceOverride == source) {
-      return;
-    }
-    m_colorSourceOverride = source;
-    // A mode switch is not a commit, so it has to force the work: an idle window would keep the old fill.
     redraw();
   }
   void SsdFrame::setMaximized(bool maximized) { m_maximized = maximized; }
@@ -302,8 +293,8 @@ namespace umbriel {
       // A bare symbol is judged against the edge under its own button, which a mirrored bar can colour differently
       // from the title's span. A button that paints its own colour never reads that edge, so it adds no span. The
       // button boxes are in the bar's coordinates, like the label.
-      const auto& colors = config().colors.titleBar;
-      const bool backgrounds = config().appearance.titleBar.buttonBackground;
+      const auto& colors = m_colors;
+      const bool backgrounds = m_style.buttonBackground;
       const auto symbolOnBar = [&](TitleBarButton which) {
         if (!backgrounds) {
           return true;
@@ -355,9 +346,25 @@ namespace umbriel {
     return 0;
   }
 
+  void SsdFrame::setStyle(const Config::Appearance::TitleBar& style) {
+    if (m_style == style) {
+      return;
+    }
+    m_style = style;
+    redraw();
+  }
+
+  void SsdFrame::setColors(const Config::Colors::TitleBar& colors) {
+    if (m_colors == colors) {
+      return;
+    }
+    m_colors = colors;
+    redraw();
+  }
+
   void SsdFrame::updateBlur() {
     const auto& cfg = config().appearance.blur;
-    const auto& colors = config().colors.titleBar;
+    const auto& colors = m_colors;
     const float backgroundAlpha = (m_focused ? colors.background : colors.backgroundUnfocused)[3];
     // The title bar has its own transparency, independent of the client's opaque region or alpha mask.
     const bool enabled = m_tree->node.enabled
@@ -513,11 +520,12 @@ namespace umbriel {
   }
 
   TitleBarColorSource SsdFrame::colorSource() const {
-    return m_colorSourceOverride.value_or(config().appearance.titleBar.colorSource);
+    // A window rule's title_bar_color_source folds into the resolved style, so the style is the one source of truth.
+    return m_style.colorSource;
   }
 
   std::optional<std::array<float, 4>> SsdFrame::barFillColor() const {
-    const auto& colors = config().colors.titleBar;
+    const auto& colors = m_colors;
     const std::array<float, 4>& palette = m_focused ? colors.background : colors.backgroundUnfocused;
     switch (colorSource()) {
     case TitleBarColorSource::Average:
@@ -536,7 +544,7 @@ namespace umbriel {
   }
 
   std::array<float, 4> SsdFrame::fillAsShown(const std::array<float, 4>& fill) const {
-    const auto& colors = config().colors.titleBar;
+    const auto& colors = m_colors;
     const std::array<float, 4>& palette = m_focused ? colors.background : colors.backgroundUnfocused;
     const bool dimmed = colorSource() != TitleBarColorSource::Fixed && !m_focused;
     return asShownBarColor(fill, dimmed ? kAdaptiveUnfocusedOpacity : 1.0F, palette);
@@ -553,15 +561,15 @@ namespace umbriel {
       return fillAsShown(*sample.color);
     }
     if (sample.state == StripSample::State::Empty) {
-      const auto& colors = config().colors.titleBar;
+      const auto& colors = m_colors;
       return m_focused ? colors.background : colors.backgroundUnfocused;
     }
     return displayedBarColor();
   }
 
   std::array<float, 4> SsdFrame::resolvedTitleColor() const {
-    const auto& style = config().appearance.titleBar;
-    const auto& colors = config().colors.titleBar;
+    const auto& style = m_style;
+    const auto& colors = m_colors;
     const std::array<float, 4>& configured = m_focused ? colors.text : colors.textUnfocused;
     const auto background = displayedBarColor();
     return style.titleContrast && background.has_value() ? contrastAdjusted(configured, *background) : configured;
@@ -592,7 +600,7 @@ namespace umbriel {
     const auto fill = barFillColor();
     const auto samples = m_samples;
     updateAdaptive(fromCommit);
-    const auto& style = config().appearance.titleBar;
+    const auto& style = m_style;
     if (!style.titleContrast) {
       return false;
     }
@@ -605,7 +613,7 @@ namespace umbriel {
 
   void SsdFrame::updateAdaptive(bool fromCommit) {
     // The palette stays painted underneath, so a transparent edge or a missing buffer leaves no hole.
-    const auto& style = config().appearance.titleBar;
+    const auto& style = m_style;
     const TitleBarColorSource source = colorSource();
     const bool average = source == TitleBarColorSource::Average;
     wlr_buffer* buffer = source != TitleBarColorSource::Fixed
@@ -643,8 +651,8 @@ namespace umbriel {
     wlr_surface_get_buffer_source_box(m_content, &base);
     // Cannot sit behind the guard below: color management can change on a commit with no buffer damage. The readback
     // returns the window's encoded values, so the flat color is described as the window is.
-    if (m_colors != nullptr) {
-      m_colors->applySurfaceDescriptionToBuffer(m_content, m_adaptive);
+    if (m_colorManager != nullptr) {
+      m_colorManager->applySurfaceDescriptionToBuffer(m_content, m_adaptive);
     }
     // The window's geometry, not the buffer's: a client-drawn window's transparent shadow margins stay out of the
     // strip, and the crop happens upright so a quarter turn does not take its offset off the wrong buffer axis.
@@ -857,7 +865,7 @@ namespace umbriel {
   const TabLabel* SsdFrame::measureTitle(
       const std::array<float, 4>& color, float alpha, TitleBarLayout& parts, int radius, bool shadowed
   ) const {
-    const auto& style = config().appearance.titleBar;
+    const auto& style = m_style;
     TabLabelRequest request{
         .text = m_title,
         .color = color,
@@ -887,7 +895,7 @@ namespace umbriel {
   }
 
   std::span<const TitleBarButton> SsdFrame::visibleButtons() const {
-    const auto& style = config().appearance.titleBar;
+    const auto& style = m_style;
     return style.buttonGlyph != TitleBarButtonGlyph::Never || style.buttonBackground
         ? std::span<const TitleBarButton>(m_buttons)
         : std::span<const TitleBarButton>();
@@ -907,7 +915,7 @@ namespace umbriel {
       }
       return;
     }
-    const auto& style = config().appearance.titleBar;
+    const auto& style = m_style;
     const int size = titleBarButtonDiameter(m_geometry.titleBarHeight, style.buttonSize);
     const TitleBarGlyph glyph = titleBarGlyph(size, style.buttonGlyphSize, style.buttonGlyphStroke);
     const float scale = std::max(1.0F, m_geometry.scale);
@@ -955,32 +963,20 @@ namespace umbriel {
     if (refreshFill(false)) {
       return;
     }
-    const auto& colors = config().colors.titleBar;
-    const auto& style = config().appearance.titleBar;
+    const auto& colors = m_colors;
+    const auto& style = m_style;
     const bool backgrounds = style.buttonBackground;
     float color[4];
     const auto& background = m_focused ? colors.background : colors.backgroundUnfocused;
     premultiplied(color, background, m_alpha);
     wlr_scene_rect_set_color(m_background, color);
-    const float contrast = luminance(background) < 0.5F ? 1.0F : 0.0F;
     const auto button = [&](wlr_scene_rect* rect, const std::array<float, 4>& base,
                             const std::array<float, 4>& idleGlyph, const std::array<float, 4>& hoverGlyph,
                             SsdFramePart part, bool enabled, TitleBarButton which) {
-      auto value = base;
       const bool hovered = m_hovered == part;
       const bool pressed = m_pressed == part;
-      const float alpha = !enabled ? 0.35F : (hovered ? 1.0F : 0.85F);
-      if (enabled && hovered) {
-        for (size_t i = 0; i < 3; ++i) {
-          value[i] += (contrast - value[i]) * 0.2F;
-        }
-      }
-      if (enabled && pressed) {
-        for (size_t i = 0; i < 3; ++i) {
-          value[i] *= 0.8F;
-        }
-      }
-      premultiplied(color, value, backgrounds ? m_alpha * alpha : 0.0F);
+      const std::array<float, 4> value = titleBarButtonFill(base, background, hovered, pressed, enabled);
+      premultiplied(color, value, backgrounds ? m_alpha : 0.0F);
       wlr_scene_rect_set_color(rect, color);
       const std::array<float, 4>& configured = enabled && (hovered || pressed) ? hoverGlyph : idleGlyph;
       // A symbol sits on its own button color when backgrounds are painted, and on the bar when they are not or when
@@ -990,9 +986,8 @@ namespace umbriel {
       std::optional<std::array<float, 4>> symbolBackground;
       if (backgrounds && value[3] > 0.0F) {
         const auto bar = displayedBarColor();
-        symbolBackground = bar.has_value() && (alpha < 1.0F || value[3] < 1.0F)
-            ? std::optional(asShownBarColor(value, alpha, *bar))
-            : std::optional(value);
+        symbolBackground = bar.has_value() && value[3] < 1.0F ? std::optional(asShownBarColor(value, 1.0F, *bar))
+                                                              : std::optional(value);
       } else {
         symbolBackground = glyphBackground(which);
       }
@@ -1022,6 +1017,16 @@ namespace umbriel {
       wlr_scene_buffer_set_opacity(m_label, m_alpha);
     }
     updateBlur();
+  }
+
+  void SsdFrame::setLabelBuffer(wlr_buffer* buffer) {
+    if (buffer == m_labelBuffer) {
+      return;
+    }
+    if (m_labelBuffer != nullptr) {
+      wlr_buffer_unlock(m_labelBuffer);
+    }
+    m_labelBuffer = buffer != nullptr ? wlr_buffer_lock(buffer) : nullptr;
   }
 
   void SsdFrame::redraw() {
@@ -1074,7 +1079,7 @@ namespace umbriel {
     // Before the title is measured, not after: the contrast rule reads the color this leaves behind, and a fill that
     // arrives later would make the title one frame stale.
     updateAdaptive(false);
-    const auto& style = config().appearance.titleBar;
+    const auto& style = m_style;
     const int radius = nestedRadius(g.cornerRadius, g.borderInset);
     TitleBarLayout parts =
         titleBarLayout(g.contentWidth, h, style.buttonPosition, visibleButtons(), style.buttonGeometry(), radius);
@@ -1101,7 +1106,8 @@ namespace umbriel {
     const bool shadowed = style.titleShadow && textColor[3] > 0.0F;
     const TabLabel* label = measureTitle(textColor, 1.0F, parts, radius, shadowed);
     // Held before anything else can ask the cache for a label and evict this one. The frame keeps the lock for
-    // snapshots.
+    // snapshots, and the buffer it held before this one is what the scene is still showing.
+    wlr_buffer* const shownLabel = m_labelBuffer;
     holdBuffer(m_labelBuffer, label != nullptr ? label->buffer : nullptr);
     const int labelWidth = label != nullptr ? label->width : 0;
     const int labelHeight = label != nullptr ? label->height : 0;
@@ -1119,7 +1125,8 @@ namespace umbriel {
         m_label = wlr_scene_buffer_create(m_tree, m_labelBuffer);
         m_label->point_accepts_input = rejectInput;
         wlr_scene_node_lower_to_bottom(&m_label->node);
-      } else {
+      } else if (m_labelBuffer != shownLabel) {
+        // Setting a buffer drops the uploaded texture, so only a different label is set.
         wlr_scene_buffer_set_buffer(m_label, m_labelBuffer);
       }
       // Sized to the buffer, which the edge extends past the text, so the edge is neither scaled away nor clipped here;
@@ -1146,7 +1153,7 @@ namespace umbriel {
     if (m_preview || m_geometry.suppressed || (!m_tree->node.enabled && !m_gripTree->node.enabled)) {
       return {};
     }
-    const auto& style = config().appearance.titleBar;
+    const auto& style = m_style;
     return ssdFramePointAt(
         m_geometry.contentWidth, m_geometry.contentHeight, m_geometry.titleBarHeight, m_geometry.borderInset,
         m_resizable, style.buttonPosition, visibleButtons(), style.buttonGeometry(), x, y,
@@ -1222,8 +1229,9 @@ namespace umbriel {
     }
   }
   std::unique_ptr<ViewChromeAttachment> SsdFrame::makePreview(wlr_scene_tree* parent) const {
-    auto preview = std::make_unique<SsdFrame>(parent, m_labels, nullptr, m_colors);
+    auto preview = std::make_unique<SsdFrame>(parent, m_labels, nullptr, m_colorManager);
     preview->m_preview = true;
+    preview->m_configGeneration = configStore().generation();
     syncPreview(*preview);
     return preview;
   }
@@ -1240,9 +1248,13 @@ namespace umbriel {
       // Seed the preview with resolved colors before layout/redraw so it never reads back.
       frame->m_averageColor = m_averageColor;
       frame->m_samples = m_samples;
-      frame->setColorSource(m_colorSourceOverride);
+      frame->setStyle(m_style);
+      frame->setColors(m_colors);
       frame->setContentSurface(m_content, m_contentGeometry);
-      frame->reloadConfig();
+      if (const uint64_t generation = configStore().generation(); frame->m_configGeneration != generation) {
+        frame->m_configGeneration = generation;
+        frame->reloadConfig();
+      }
     }
   }
 } // namespace umbriel

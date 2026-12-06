@@ -50,13 +50,13 @@ namespace umbriel {
     void setMaximizeEnabled(bool enabled);
     // The buttons to show, from the title outward.
     void setButtons(std::span<const TitleBarButton> buttons);
-    // Where the bar's fill comes from for this window, overriding [appearance.title_bar] color_source.
-    void setColorSource(std::optional<TitleBarColorSource> source);
     void setMaximized(bool maximized);
     void setHovered(SsdFramePart part);
     void setPressed(SsdFramePart part);
     void setBlurOptions(const SurfaceBlurOptions& options);
     void setBlurLive(bool live);
+    void setStyle(const Config::Appearance::TitleBar& style);
+    void setColors(const Config::Colors::TitleBar& colors);
     // The window content an adaptive bar takes its color from, and that window's geometry in surface-local
     // coordinates. Borrowed: the view owns the surface.
     void setContentSurface(wlr_surface* surface, const wlr_box& geometry);
@@ -96,6 +96,7 @@ namespace umbriel {
     void allowInPlaceDamage(wlr_buffer* buffer);
     void withdrawInPlaceDamage();
     void holdBuffer(wlr_buffer*& slot, wlr_buffer* buffer);
+    void setLabelBuffer(wlr_buffer* buffer);
     void updateButtonIcon(
         TitleBarButton button, const std::array<float, 4>& color, float alpha, bool visible,
         const std::optional<std::array<float, 4>>& outline
@@ -119,7 +120,8 @@ namespace umbriel {
     SurfaceBlurOptions m_blurOptions;
     bool m_blurLive = false;
     wlr_scene_buffer* m_label = nullptr;
-    // Consumer locks on the title: the scene drops its own after uploading, and snapshots copy this.
+    // Consumer locks on the title: the scene drops its own after uploading, snapshots copy this, and an unchanged
+    // label is recognized by the buffer it keeps.
     wlr_buffer* m_labelBuffer = nullptr;
     // Paints the bar with the top strip of the window content; kept below the label and above the palette color.
     wlr_scene_buffer* m_adaptive = nullptr;
@@ -151,9 +153,8 @@ namespace umbriel {
     wlr_buffer* m_averageBuffer = nullptr;
     std::vector<uint32_t> m_stripPixels;
     TitleBarColorSource m_adaptiveMode = TitleBarColorSource::Fixed;
-    std::optional<TitleBarColorSource> m_colorSourceOverride;
     bool m_contrastSampling = false;
-    ColorManager* m_colors = nullptr;
+    ColorManager* m_colorManager = nullptr;
     wlr_scene_rect* m_close = nullptr;
     wlr_scene_rect* m_maximize = nullptr;
     wlr_scene_rect* m_minimize = nullptr;
@@ -165,6 +166,8 @@ namespace umbriel {
     std::array<int, kTitleBarButtonCount> m_iconSizes{};
     std::array<TitleBarGlyph, kTitleBarButtonCount> m_iconGlyphs{};
     std::vector<TitleBarButton> m_buttons;
+    Config::Appearance::TitleBar m_style = config().appearance.titleBar;
+    Config::Colors::TitleBar m_colors = config().colors.titleBar;
     std::array<wlr_scene_rect*, 4> m_grips{};
     std::shared_ptr<TabLabelCache> m_labels;
     ViewChromeGeometry m_geometry;
@@ -174,6 +177,8 @@ namespace umbriel {
     bool m_maximizeEnabled = true;
     bool m_maximized = false;
     bool m_preview = false;
+    // Configuration a preview last redrew for. Previews sync on every overview layout and redraw only after a reload.
+    uint64_t m_configGeneration = 0;
     int m_opaqueBorderInset = 0;
     float m_alpha = 1.0F;
     float m_blurAlpha = 1.0F;

@@ -132,9 +132,7 @@ gap = 0
 [layout.scrolling]
 default_extent_fraction = 1.0
 center_focused = "never"
-
-[input.mouse]
-scroll_wheel_step = 128
+scroll_step = 128
 
 [appearance]
 border_width = 0

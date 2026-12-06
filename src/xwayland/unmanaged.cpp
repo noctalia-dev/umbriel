@@ -2,6 +2,7 @@
 
 #include "input/seat.h"
 #include "scene/surface_shape.h"
+#include "server/keyboards.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -29,7 +30,7 @@ namespace umbriel {
 
   XwaylandUnmanaged::XwaylandUnmanaged(Server& server, wlr_xwayland_surface* xsurface, bool captureBlocked)
       : m_server(server), m_xsurface(xsurface), m_captureBlockedBeforePopup(captureBlocked) {
-    m_tree = wlr_scene_tree_create(server.xwaylandUnmanagedTree());
+    m_tree = wlr_scene_tree_create(server.sceneRoots().tree(SceneRoot::XwaylandUnmanaged));
     wlr_scene_node_set_enabled(&m_tree->node, false);
     wlr_scene_subsurface_tree_create(m_tree, xsurface->surface);
     syncPosition();
@@ -155,7 +156,7 @@ namespace umbriel {
     if (seat->drag == nullptr && wlr_seat_keyboard_has_grab(seat)) {
       wlr_seat_keyboard_end_grab(seat);
     }
-    m_server.notifyKeyboardEnter(m_xsurface->surface);
+    m_server.keyboards().notifyEnter(m_xsurface->surface);
     // An override-redirect window sets X input focus itself; a managed one waits for the window manager. The
     // activated window reclaims it when it takes the seat back.
     if (!m_xsurface->override_redirect) {
