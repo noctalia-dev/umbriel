@@ -16,37 +16,25 @@ namespace umbriel {
   // Gap between workspace thumbnails, as a fraction of the scaled row height.
   inline constexpr double kPreviewRowGapFraction = 0.1;
 
-  // Workspace preview placement in logical coordinates. Keep the grid fractional
-  // through centering and filmstrip motion. The renderer snaps physical edges.
+  // Workspace preview size and spacing in logical coordinates. Positions come
+  // from projectPreviewPresentationBox, which snaps physical edges.
   struct PreviewGrid {
     double width = 0;
     double height = 0;
-    double baseX = 0;
-    double baseY = 0;
     double gap = 0;
 
     // Distance between neighbouring previews along the workspace axis.
     double step(bool horizontal) const { return (horizontal ? width : height) + gap; }
   };
 
-  // Previews scaled by zoom and centred on the output box; the gap scales with the workspace axis.
-  inline PreviewGrid
-  previewGrid(int outputX, int outputY, int outputWidth, int outputHeight, double zoom, bool horizontal) {
+  // Previews scaled by zoom; the gap scales with the workspace axis.
+  inline PreviewGrid previewGrid(int outputWidth, int outputHeight, double zoom, bool horizontal) {
     PreviewGrid grid;
     grid.width = std::max(1.0, outputWidth * zoom);
     grid.height = std::max(1.0, outputHeight * zoom);
-    grid.baseX = outputX + (outputWidth - grid.width) / 2.0;
-    grid.baseY = outputY + (outputHeight - grid.height) / 2.0;
     const int axisExtent = horizontal ? outputWidth : outputHeight;
     grid.gap = kPreviewRowGapFraction * axisExtent * zoom;
     return grid;
-  }
-
-  // Origin along the workspace axis of the preview for workspaceIndex while the filmstrip is at workspaceScroll.
-  inline double
-  previewAxisOrigin(const PreviewGrid& grid, bool horizontal, size_t workspaceIndex, double workspaceScroll) {
-    const double offset = (static_cast<double>(workspaceIndex) - workspaceScroll) * grid.step(horizontal);
-    return (horizontal ? grid.baseX : grid.baseY) + offset;
   }
 
   // Project an output-local edge between pixel-aligned desktop and overview
@@ -143,8 +131,7 @@ namespace umbriel {
     }
 
     const wlr_box& output = projection.outputBox;
-    const PreviewGrid grid =
-        previewGrid(output.x, output.y, output.width, output.height, projection.zoom, projection.horizontal);
+    const PreviewGrid grid = previewGrid(output.width, output.height, projection.zoom, projection.horizontal);
 
     return scroll.finishSpringTail(grid.step(projection.horizontal) * projection.outputScale);
   }

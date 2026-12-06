@@ -244,7 +244,7 @@ namespace umbriel {
     // fingers one-to-one makes that snap look violent.
     const double limit = GesturePhysics::kOverscrollLimit * std::max(1, m_viewportPrimary);
     const double raw = m_scrollStart - m_scrollTracker.pos() * m_scrollScale;
-    scrolling->setScroll(GesturePhysics::rubberBand(raw, m_scrollLow, m_scrollHigh, limit));
+    scrolling->setInteractiveScroll(GesturePhysics::rubberBand(raw, m_scrollLow, m_scrollHigh, limit));
     m_scrollWorkspace->markArrange(false);
   }
 
@@ -705,6 +705,7 @@ namespace umbriel {
     }
 
     if (best < 0) {
+      scrolling->settleScroll();
       workspace->ensureFocusedVisible();
       workspace->markArrange(true);
       return;

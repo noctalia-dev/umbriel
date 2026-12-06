@@ -605,7 +605,10 @@ namespace umbriel {
         || (targets.filmstrip != nullptr
             && (targets.filmstrip != m_dataDragEdgeScrollFilmstrip
                 || direction(targets.filmstripSpeed) != direction(m_dataDragEdgeScrollFilmstripSpeed)));
-    m_dataDragEdgeScrollWorkspace = targets.workspace;
+    if (restart || m_dataDragEdgeScrollWorkspace != targets.workspace) {
+      settleDataDragEdgeScrollStrip();
+      m_dataDragEdgeScrollWorkspace = targets.workspace;
+    }
     m_dataDragEdgeScrollFilmstrip = targets.filmstrip;
     m_dataDragEdgeScrollSpeed = targets.workspaceSpeed;
     m_dataDragEdgeScrollFilmstripSpeed = targets.filmstripSpeed;
@@ -632,12 +635,28 @@ namespace umbriel {
     if (m_dataDragEdgeScrollTimer != nullptr) {
       wl_event_source_timer_update(m_dataDragEdgeScrollTimer, 0);
     }
-    m_dataDragEdgeScrollWorkspace = nullptr;
+    settleDataDragEdgeScrollStrip();
     m_dataDragEdgeScrollFilmstrip = nullptr;
     m_dataDragEdgeScrollSpeed = 0;
     m_dataDragEdgeScrollFilmstripSpeed = 0;
     m_dataDragEdgeScrollLastMsec = 0;
     m_dataDragEdgeScrollPending = false;
+  }
+
+  void Cursor::settleDataDragEdgeScrollStrip() {
+    if (Workspace* workspace = m_dataDragEdgeScrollWorkspace) {
+      m_dataDragEdgeScrollWorkspace = nullptr;
+      if (ScrollingLayout* scrolling = workspace->scrollingLayout();
+          scrolling != nullptr && scrolling->settleScroll()) {
+        workspace->markArrange(false);
+      }
+    }
+  }
+
+  void Cursor::forgetDataDragEdgeScrollWorkspace(const Workspace* workspace) {
+    if (m_dataDragEdgeScrollWorkspace == workspace) {
+      m_dataDragEdgeScrollWorkspace = nullptr;
+    }
   }
 
   int Cursor::onDataDragEdgeScrollTimer(void* data) {
@@ -661,7 +680,9 @@ namespace umbriel {
       updateDataDragEdgeScroll();
       return 0;
     }
-    m_dataDragEdgeScrollWorkspace = targets.workspace;
+    if (m_dataDragEdgeScrollWorkspace != targets.workspace) {
+      settleDataDragEdgeScrollStrip();
+    }
     m_dataDragEdgeScrollFilmstrip = targets.filmstrip;
     m_dataDragEdgeScrollSpeed = targets.workspaceSpeed;
     m_dataDragEdgeScrollFilmstripSpeed = targets.filmstripSpeed;
@@ -693,10 +714,10 @@ namespace umbriel {
           : oldScroll;
       if (nextScroll == oldScroll) {
         // Nothing left to move: sink the strip and let the filmstrip (if any) carry the machine, else stop.
-        m_dataDragEdgeScrollWorkspace = nullptr;
+        settleDataDragEdgeScrollStrip();
         m_dataDragEdgeScrollSpeed = 0;
       } else {
-        scrolling->setScroll(nextScroll);
+        scrolling->setInteractiveScroll(nextScroll);
         m_dataDragEdgeScrollWorkspace->markArrange(false);
         // The strip moved under a stationary pointer: a live card drag must drop where it visibly sits now.
         if (Overview* overview = m_server->overview(); overview != nullptr && overview->cardDragging()) {

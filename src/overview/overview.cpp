@@ -331,9 +331,8 @@ namespace umbriel {
     out.outputScale = state.output->wlr()->scale;
     wlr_output_transformed_resolution(state.output->wlr(), &out.outputPixelWidth, &out.outputPixelHeight);
     out.axis = group != nullptr ? group->workspaceAxis() : WorkspaceAxis::Vertical;
-    const PreviewGrid grid = previewGrid(
-        outputBox.x, outputBox.y, outputBox.width, outputBox.height, zoom, out.axis == WorkspaceAxis::Horizontal
-    );
+    const PreviewGrid grid =
+        previewGrid(outputBox.width, outputBox.height, zoom, out.axis == WorkspaceAxis::Horizontal);
     out.previewW = grid.width;
     out.previewH = grid.height;
     out.gap = grid.gap;
@@ -3362,7 +3361,7 @@ namespace umbriel {
     const auto maximum = static_cast<double>(scrolling->maxScroll(workspace->scrollViewportExtent()));
     // Centering an edge column parks the strip past the last column, so the band opens onto the scroll the gesture
     // started from: the fingers bring the strip back in, not the pan's first frame.
-    scrolling->setScroll(
+    scrolling->setInteractiveScroll(
         GesturePhysics::rubberBand(
             m_navigationStart + m_navigation.position() * m_navigationScale, std::min(0.0, m_navigationStart),
             std::max(maximum, m_navigationStart), viewport * GesturePhysics::kOverscrollLimit
@@ -3392,14 +3391,27 @@ namespace umbriel {
     m_scrollStopX = m_scrollStopY = false;
     const bool started = m_navigationStarted;
     m_navigationStarted = false;
-    if (!started || output == nullptr || !interactive()) {
+    if (!started || output == nullptr) {
       return;
     }
+
+    const bool alongWorkspaceAxis =
+        (m_navigation.axis() == OverviewNavigation::Axis::Horizontal) == m_navigationHorizontalWorkspaces;
+    if (!interactive()) {
+      if (!alongWorkspaceAxis && workspace != nullptr) {
+        if (ScrollingLayout* scrolling = workspace->scrollingLayout();
+            scrolling != nullptr && scrolling->settleScroll()) {
+          workspace->markArrange(false);
+        }
+      }
+      return;
+    }
+
     if (!cancelled) {
       m_navigation.update(0, 0, timeMsec);
     }
     const double projected = m_navigationStart + m_navigation.projectedPosition() * m_navigationScale;
-    if ((m_navigation.axis() == OverviewNavigation::Axis::Horizontal) == m_navigationHorizontalWorkspaces) {
+    if (alongWorkspaceAxis) {
       OutputState* state = stateFor(output);
       WorkspaceGroup* group = output->workspaceGroup();
       if (state == nullptr || group == nullptr || group->active() == nullptr) {

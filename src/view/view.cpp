@@ -988,10 +988,11 @@ namespace umbriel {
     double y = attached() ? 0.0 : m_fractionalY;
     const Cursor* cursor = m_server->cursor();
     if (m_tiled && m_workspace != nullptr && (cursor == nullptr || !cursor->isDraggingView(this))) {
-      if (const ScrollingLayout* scrolling = m_workspace->scrollingLayout();
-          scrolling != nullptr && scrolling->columnOf(this) >= 0) {
-        const double remainder = std::round(scrolling->scroll()) - scrolling->scroll();
-        (m_workspace->scrollingVertical() ? y : x) += remainder;
+      if (const ScrollingLayout* scrolling = m_workspace->scrollingLayout()) {
+        const double remainder = scrolling->scrollPresentationOffset();
+        if (remainder != 0.0 && scrolling->columnOf(this) >= 0) {
+          (m_workspace->scrollingVertical() ? y : x) += remainder;
+        }
       }
     }
     const bool fractionalSize = !presentsCommittedSize();

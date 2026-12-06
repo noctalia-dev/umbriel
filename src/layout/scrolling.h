@@ -53,8 +53,13 @@ namespace umbriel {
     bool swapViews(View* a, View* b) override;
     void removeView(View* view) override;
     void moveColumn(int from, int to) override;
-    // Raw scroll mutation. `centeredRest` is true only when restoring a saved column-center resting position.
+    // Set a whole-pixel rest without clamping to the scroll bounds. `centeredRest` preserves an intentional overscroll.
     void setScroll(double scroll, bool centeredRest = false);
+    // Direct manipulation keeps subpixel travel until the input settles on a rest.
+    void setInteractiveScroll(double scroll);
+    // Returns true if the presentation needs updating to remove a remainder.
+    bool settleScroll();
+    double scrollPresentationOffset() const;
     bool centerColumn(int columnIndex, int viewportPrimary);
     // Clamps the offset into [0, maxScroll]. A centered rest may lie outside that range, but only as far as centering
     // the first or last column does.
@@ -132,6 +137,7 @@ namespace umbriel {
     int totalWidth(int viewportPrimary) const;
     int rawTotalWidth(int viewportPrimary) const;
     int centeringOffset(int viewportPrimary) const;
+    bool setRestOffset(double scroll);
     double centeredScroll(int columnIndex, int viewportPrimary) const;
     double targetScrollForEnsureVisible(int columnIndex, int viewportPrimary, bool center, bool force = false) const;
     // Which neighbor stands in for the side focus came from. A direction rather than an index: a width change is judged
