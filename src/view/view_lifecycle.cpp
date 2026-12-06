@@ -1100,15 +1100,19 @@ namespace umbriel {
       const bool layoutMaximizeToEdges =
           (target != nullptr ? target->layoutConfig().clientMaximize : config().layout.clientMaximize)
           == ClientMaximize::Edges;
-      const bool wantMaximizeToEdges = openingInScratchpad
-          ? !wantFullscreen && rule.defaultMaximizeToEdges && *rule.defaultMaximizeToEdges
-          : (rule.defaultMaximizeToEdges && *rule.defaultMaximizeToEdges)
-              || (config().general.honorRestoredMaximize && requestedMaximized() && layoutMaximizeToEdges);
-      const bool wantMaximized = openingInScratchpad
-          ? wantMaximizeToEdges
-          : (!openingParented() && rule.defaultMaximize && *rule.defaultMaximize)
-              || wantMaximizeToEdges
-              || (config().general.honorRestoredMaximize && requestedMaximized());
+      // Dwindle and Master refuse a maximize to a tile opening without focus over the focused tile, so its first
+      // configure must not ask for one.
+      const bool coverRefused =
+          wantTiled && target != nullptr && !rule.defaultFocused.value_or(true) && target->refusesUnfocusedCover();
+      const bool wantMaximizeToEdges = !coverRefused
+          && (openingInScratchpad ? !wantFullscreen && rule.defaultMaximizeToEdges && *rule.defaultMaximizeToEdges
+                                  : (rule.defaultMaximizeToEdges && *rule.defaultMaximizeToEdges)
+                      || (config().general.honorRestoredMaximize && requestedMaximized() && layoutMaximizeToEdges));
+      const bool wantMaximized = !coverRefused
+          && (openingInScratchpad ? wantMaximizeToEdges
+                                  : (!openingParented() && rule.defaultMaximize && *rule.defaultMaximize)
+                      || wantMaximizeToEdges
+                      || (config().general.honorRestoredMaximize && requestedMaximized()));
 
       Output* targetOutput = targetGroup != nullptr ? targetGroup->output() : preferred;
       if (openingInScratchpad) {

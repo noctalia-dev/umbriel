@@ -352,6 +352,11 @@ namespace umbriel {
     if (!roleInitialized() || maximized == m_maximizedToEdges) {
       return;
     }
+    if (maximized && m_tiled && m_workspace != nullptr && !m_workspace->mayCover(*this)) {
+      // In Dwindle and Master it would cover the other tiles, and a tile never covers the focused one.
+      setMaximizedState(false);
+      return;
+    }
     const bool leavingFullscreen = maximized && scheduledFullscreen();
     if (leavingFullscreen) {
       setFullscreen(false, FullscreenExitLayout::DeferToCaller);

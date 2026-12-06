@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Dwindle and Master maximize: the focused tile grows from its own box over the others, which stay visible until it
-# covers them, then fills the area inside the gaps while the others are hidden. Restoring returns the same tile.
-# Focusing another tile, opening one, moving the tile away, or switching layout ends the maximize. A covered tile
-# asking to maximize itself is refused, and a covered tile going fullscreen shows above it.
+# Dwindle and Master maximize: the focused tile grows from its own box over the others, then fills the area inside the
+# gaps. The others stay drawn underneath but are not visible over IPC. Restoring returns the same tile. Focusing another
+# tile, opening one, moving the tile away, or switching layout ends the maximize. A covered tile asking to maximize
+# itself is refused, and a covered tile going fullscreen shows above it. Maximize-to-edges covers the same way.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 readonly FRAME="$UMBRIEL_RUNTIME_DIR/tile-maximize.png"
@@ -16,6 +16,17 @@ mode = "dwindle"
 gap = 20
 [output.HEADLESS-1]
 workspaces = 2
+[[window_rule]]
+match.title = "^ruled$"
+default_maximize = true
+[[window_rule]]
+match.title = "^quiet$"
+default_maximize = true
+default_focused = false
+[[window_rule]]
+match.title = "^quiet-edges$"
+default_maximize_to_edges = true
+default_focused = false
 CONFIG
 "$UMBRIEL" msg config-reload > /dev/null
 
@@ -135,6 +146,14 @@ expect "maximized box after a covered tile's request" "$(box_of left)" '[20,20,1
 asker f
 expect "visible windows with a covered tile fullscreen" "$(visible)" '["asker","left"]'
 expect "maximized windows with a covered tile fullscreen" "$(maximized)" '["left"]'
+# Leaving that fullscreen puts the covered tile back under the maximized one, not above it.
+"$UMBRIEL" msg window-toggle-fullscreen > /dev/null
+"$UMBRIEL" settle
+read -r asker_x asker_y asker_w asker_h < <(window_by_title asker | jq -r '"\(.x) \(.y) \(.w) \(.h)"')
+grim "$FRAME"
+assert_region_rgb "$FRAME" 10x10+$((asker_x + asker_w / 2))+$((asker_y + asker_h / 2)) 255 0 0 \
+  "maximized left above the tile that left fullscreen"
+expect "visible windows after the covered tile left fullscreen" "$(visible)" '["left"]'
 toggle_maximize
 expect "maximized windows" "$(maximized)" '[]'
 expect "visible windows" "$(visible)" '["asker","bottom","left","top"]'
@@ -153,10 +172,67 @@ for title in left top; do
   tile=$(box_of "$title")
   toggle_maximize
   expect "master: maximized box of $title" "$(box_of "$title")" '[20,20,1240,680]'
-  expect "master: visible windows with $title maximized, asker still fullscreen" "$(visible)" "[\"asker\",\"$title\"]"
+  expect "master: visible windows with $title maximized" "$(visible)" "[\"$title\"]"
   toggle_maximize
   expect "master: restored box of $title" "$(box_of "$title")" "$tile"
 done
 expect "master: visible windows" "$(visible)" '["asker","bottom","left","top"]'
 
-echo "dwindle and master maximize grow from the tile over visible neighbours, hide them once covering, restore, end on focus, arrival, move, or layout switch, refuse a covered tile's request, and show a covered fullscreen"
+# An opener with default_maximize next to a maximized stack tile asks for the whole area in its first configure.
+focus top
+toggle_maximize
+LOG_CONFIGURES=1 FILL_COLOR=0xFF00FFFF FOLLOW_CONFIGURES=1 "$UMBRIEL_UNMAP_CLIENT" ruled 400 300 \
+  > "$UMBRIEL_RUNTIME_DIR/ruled.log" 2>&1 &
+await_window ruled
+"$UMBRIEL" settle
+expect "first configure of a maximized opener" "$(grep -m1 '^configured-size=' "$UMBRIEL_RUNTIME_DIR/ruled.log")" \
+  "configured-size=1240x680"
+
+# Unfloating a maximized window by id keeps its maximize while focus is on a float, which it does not cover.
+focus bottom
+"$UMBRIEL" msg window-toggle-floating > /dev/null
+focus left
+toggle_maximize
+"$UMBRIEL" msg window-toggle-floating > /dev/null
+focus bottom
+"$UMBRIEL" msg window-toggle-floating "$(window_by_title left | jq -r .id)" > /dev/null
+"$UMBRIEL" settle
+expect "maximized windows after unfloating in the background" "$(maximized)" '["left"]'
+expect "box after unfloating in the background" "$(box_of left)" '[20,20,1240,680]'
+
+# A covered tile stays drawn under a translucent maximized tile but is not visible over IPC. Maximize-to-edges covers
+# the same way, and directional focus ends it.
+"$UMBRIEL" msg workspace-switch 2 > /dev/null
+FILL_COLOR=0x80800000 FOLLOW_CONFIGURES=1 "$UMBRIEL_UNMAP_CLIENT" glass 400 300 > "$UMBRIEL_RUNTIME_DIR/glass.log" 2>&1 &
+await_window glass
+focus glass
+"$UMBRIEL" settle
+read -r new_x new_y new_w new_h < <(window_by_title new | jq -r '"\(.x) \(.y) \(.w) \(.h)"')
+toggle_maximize
+expect "visible windows over a covered tile" "$(visible)" '["glass"]'
+grim "$FRAME"
+read -r red green blue <<< "$("$UMBRIEL_PIXEL_PROBE" "$FRAME" pixel $((new_x + new_w / 2)) $((new_y + new_h / 2)))"
+((green > 100 && blue < 40)) || { echo "covered tile not drawn under the maximized tile: rgb=($red, $green, $blue)"; exit 1; }
+toggle_maximize
+"$UMBRIEL" msg window-toggle-maximize-to-edges > /dev/null
+"$UMBRIEL" settle
+expect "visible windows under an edges maximize" "$(visible)" '["glass"]'
+"$UMBRIEL" msg window-focus-left > /dev/null
+"$UMBRIEL" settle
+expect "focus after directional focus" "$(window_by_title new | jq -c .focused)" true
+expect "edges maximize after focus moved" "$(window_by_title glass | jq -c .maximized_to_edges)" false
+expect "visible windows after focus moved" "$(visible)" '["glass","new"]'
+
+# A maximize rule on a window opening without focus over a focused tile is refused, so its first configure asks for its
+# tile, not the maximized size.
+for title in quiet quiet-edges; do
+  LOG_CONFIGURES=1 FOLLOW_CONFIGURES=1 "$UMBRIEL_UNMAP_CLIENT" "$title" 400 300 > "$UMBRIEL_RUNTIME_DIR/$title.log" 2>&1 &
+  await_window "$title"
+  "$UMBRIEL" settle
+  first=$(grep -m1 '^configured-size=' "$UMBRIEL_RUNTIME_DIR/$title.log")
+  [[ $first != configured-size=1240x680 && $first != configured-size=1280x720 ]] \
+    || { echo "$title asked for a maximized first configure: $first"; exit 1; }
+  expect "$title maximized" "$(window_by_title "$title" | jq -c '.maximized or .maximized_to_edges')" false
+done
+
+echo "dwindle and master maximize grow from the tile over drawn neighbours, restore, end on focus, arrival, move, or layout switch, refuse a covered tile's request, show a covered fullscreen and put it back under, size a maximized opener, survive unfloating in the background, keep covered tiles drawn, cover the same way to the edges, and size refused unfocused openers as tiles"
