@@ -79,7 +79,7 @@ tiled_border_resize = false
 - Mod+drag moves any window. With an Umbriel [title bar](title-bars.md), dragging the bar moves it and a double-click maximizes it.
 - Floating windows resize from their edges and corners without a modifier, with or without a title bar.
 - Mod+right-drag resizes tiled windows from the nearest edge or corner.
-- With `tiled_border_resize = true`, dragging the gap and borders between two tiled windows resizes them without a modifier, and the cursor shows the resize arrows there. Where two gaps cross, the drag resizes both ways. Edges with no window across them, such as at the screen edge, still need Mod+right-drag.
+- With `tiled_border_resize = true`, dragging a tiled window's border, or the gap beside it, resizes it from that edge without a modifier, and the cursor shows the resize arrows there. Between two windows each owns its half of the gap; where two gaps cross, the drag resizes both ways. Edges the layout cannot move, such as a dwindle tile's edge at the screen, do nothing.
 - A floating window dropped mostly off-screen slides back until at least a quarter of it is visible.
 - Stacking workspaces snap windows dropped on an edge or corner; see [Drop zones](layout-stacking.md#drop-zones-and-region-placement).
 

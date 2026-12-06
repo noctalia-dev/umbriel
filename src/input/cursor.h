@@ -395,8 +395,8 @@ namespace umbriel {
       View* view = nullptr;
       uint32_t edges = 0;
     };
-    // The tile and edges a plain drag at the pointer resizes, when tiled_border_resize is on and the pointer is on the
-    // gap or borders between two tiles that nothing above covers.
+    // The tile and edges a plain drag at the pointer resizes, when tiled_border_resize is on and the pointer is on a
+    // tile's border or the gap beside it, uncovered, at an edge its layout can resize.
     std::optional<TiledBorderHit> tiledBorderAt() const;
     bool pressTiledBorder(uint32_t button);
     // A Mod+right click that resized nothing still reveals the focused tile,

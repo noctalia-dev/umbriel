@@ -940,7 +940,7 @@ namespace umbriel {
         }
       }
     }
-    const auto hit = tileGapAt(boxes, workspace->layoutConfig().totalGap, m_cursor->x, m_cursor->y);
+    const auto hit = tileEdgeAt(boxes, workspace->layoutConfig().totalGap, m_cursor->x, m_cursor->y);
     if (!hit) {
       return std::nullopt;
     }

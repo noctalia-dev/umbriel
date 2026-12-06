@@ -438,15 +438,14 @@ namespace umbriel {
   // corner ninth proposes both axes. Callers guard degenerate boxes; layouts mask via sanitizeResizeEdges.
   uint32_t resizeEdgesForPoint(const wlr_box& box, double cx, double cy);
 
-  struct TileGapHit {
+  struct TileEdgeHit {
     size_t tile = 0;
     uint32_t edges = 0;
   };
 
-  // The tile owning a point in the `spacing` the layout keeps between tiles, with its edges that face another tile
-  // there. Each tile owns the half of the spacing beside it. A point inside a tile, or by an edge with no tile across,
-  // hits nothing.
-  std::optional<TileGapHit> tileGapAt(std::span<const wlr_box> tiles, int spacing, double cx, double cy);
+  // The tile whose edges lie within half the `spacing` the layout keeps between tiles of a point outside them, with
+  // those edges. Between two tiles each owns the half of the spacing beside it. A point inside a tile hits nothing.
+  std::optional<TileEdgeHit> tileEdgeAt(std::span<const wlr_box> tiles, int spacing, double cx, double cy);
 
   [[nodiscard]] std::unique_ptr<Layout> createLayout(LayoutMode mode);
 
