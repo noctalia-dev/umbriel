@@ -351,6 +351,8 @@ namespace umbriel {
     // Take the window out of the layout and into the drag presentation, once
     // the pointer has committed to the drag.
     void beginDrag(MoveGrab& grab);
+    void showMoveHint(Output* output, const wlr_box& box);
+    void hideMoveHint();
     void updateDropTarget();
     void updateDropZonePreview();
     void clearDropZonePreview();
