@@ -1074,10 +1074,27 @@ namespace umbriel {
     for (const auto& capture : m_captureSources) {
       umbrielfx_scene_capture_source_set_scale(capture->source, output->wlr()->scale * capture->factor);
     }
-    forEachSurface(&Output::notifySurfaceScaleIter, output);
-    forEachPopupSurface(&Output::notifySurfaceScaleIter, output);
+    refreshScaleHints();
     // Chrome that renders text follows the scale too.
     layoutChromeAttachment(m_chromeContentWidth, m_chromeContentHeight);
+  }
+
+  void View::refreshScaleHints() {
+    Output* output = currentOutput();
+    if (output == nullptr || rootSurface() == nullptr) {
+      return;
+    }
+    forEachSurface(&Output::notifySurfaceScaleIter, output);
+    forEachPopupSurface(&Output::notifySurfaceScaleIter, output);
+  }
+
+  bool View::supersampled(bool supersampleFullscreen) {
+    if (const std::optional<bool> rule = resolvedRules().supersample) {
+      return *rule;
+    }
+    return (!scheduledFullscreen() || supersampleFullscreen)
+        && m_contentType != ContentType::Game
+        && m_contentType != ContentType::Video;
   }
 
   View::CaptureScaleClient& View::captureScaleClient(wl_client* client) {
