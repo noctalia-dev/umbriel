@@ -7,7 +7,9 @@ namespace umbriel {
 
   // Undo everything the compositor did to the process that a child must not inherit. `wl_event_loop_add_signal` blocks
   // SIGINT/SIGTERM process-wide via sigprocmask, and a blocked mask survives fork and exec. Restore the child defaults
-  // before exec, alongside `restoreFileDescriptorLimit`.
+  // before exec, alongside `restoreFileDescriptorLimit`. SIGINT and SIGQUIT also return to their defaults: a launcher
+  // that runs the compositor as a background job of a shell without job control, as `start-umbriel` does on dinit,
+  // leaves both ignored, and an ignored disposition survives exec too.
   void resetChildSignalState();
 
   // Reap exited children from a SIGCHLD handler. Unlike SIG_IGN, a handler is not inherited across exec, so programs
@@ -21,6 +23,24 @@ namespace umbriel {
 
   // Send READY=1 from the compositor process. An empty socket path is a no-op.
   [[nodiscard]] bool notifyServiceReady(std::string_view socketPath);
+
+  // Own an inherited readiness pipe and remove its environment variable before
+  // any child is launched. The descriptor is closed on exec and after reporting.
+  class ServiceReadyPipe {
+  public:
+    explicit ServiceReadyPipe(const char* environmentVariable);
+    ~ServiceReadyPipe();
+    ServiceReadyPipe(const ServiceReadyPipe&) = delete;
+    ServiceReadyPipe& operator=(const ServiceReadyPipe&) = delete;
+
+    bool present() const { return m_present; }
+    bool valid() const { return !m_present || m_fd >= 0; }
+    [[nodiscard]] bool notify();
+
+  private:
+    bool m_present = false;
+    int m_fd = -1;
+  };
 
   // Close every non-standard descriptor before a managed application child
   // hands control to systemd-run. Returns false when a complete close cannot

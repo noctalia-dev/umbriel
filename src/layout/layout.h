@@ -2,6 +2,7 @@
 
 #include "layout/tab_state.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -76,6 +77,9 @@ namespace umbriel {
     virtual ~LayoutSnapshot() = default;
     virtual LayoutMode mode() const = 0;
     virtual size_t memberCount() const = 0;
+
+    // The tile a Dwindle or Master maximize was filling the layout area with.
+    std::optional<LayoutMemberId> maximized;
   };
 
   struct LayoutCapture {
@@ -129,6 +133,14 @@ namespace umbriel {
     double bottomGapWeight = 0.0;
     double widthFrac = 0.5;
     double savedWidthFrac = 0.0;
+    // Where the strip rested, measured from the column's lane, before the column last came to fill the viewport.
+    struct StripRest {
+      double offset = 0.0;
+      bool centered = false;
+      // Still filling, so a repeated snap on the way in keeps the rest from before it.
+      bool filling = true;
+    };
+    std::optional<StripRest> restBeforeFill;
     std::vector<double> rememberedScrollingExtents;
     // Runs of rows shown as tabs, each one unit of the stack.
     ColumnTabs tabs;
@@ -220,6 +232,13 @@ namespace umbriel {
       }
     }
     return presets.front();
+  }
+
+  // `current` stepped by `delta` within [0.1, ceiling], or nullopt when the step does not move it. A size already
+  // outside that range never moves against the step: shrinking never grows it and growing never shrinks it.
+  inline std::optional<double> stepFraction(double current, double delta, double ceiling) {
+    const double stepped = std::clamp(current + delta, std::min(current, 0.1), std::max(current, ceiling));
+    return stepped == current ? std::nullopt : std::optional(stepped);
   }
 
   // Steps a layout extent to the next preset. `apply` sets a fraction, clamped to what the layout can realize, and
@@ -372,6 +391,12 @@ namespace umbriel {
     // is hidden.
     int tabBarReserve(size_t tabs, std::optional<bool> bar) const;
 
+    // Dwindle and Master maximize one tile: it fills the content area of the last arrange while every other tile keeps
+    // its slot underneath. Scrolling widens a column instead and never sets this.
+    const View* maximizedView() const { return m_maximized; }
+    // nullptr ends the maximize.
+    void setMaximizedView(const View* view) { m_maximized = view; }
+
     // Anything only one layout can answer lives on that layout. Reach it through the single downcast seam,
     // Workspace::scrollingLayout(), rather than by asking every layout a question most of them have no answer to.
 
@@ -387,8 +412,23 @@ namespace umbriel {
     // g makes N columns whose fractions sum to 1 tile the viewport exactly.
     int fractionalWidth(int viewportPrimary, double fraction) const;
 
+    // The full-width interface of a layout that maximizes one tile: a column is full width while it holds the
+    // maximized tile, and turning one on maximizes its first view.
+    bool toggleMaximizedColumn(int columnIndex);
+    bool isMaximizedColumn(int columnIndex) const;
+    void clearMaximizedColumn(int columnIndex);
+    // Records the area a maximized tile fills; arrange() calls it.
+    void setMaximizedArea(const wlr_box& usable);
+    // True, with `box` set, when `view` is the maximized tile.
+    bool maximizedBox(const View* view, wlr_box& box) const;
+    // Carry the maximized tile through captureState() and restoreState().
+    void saveMaximized(LayoutSnapshot& snapshot, std::span<const LayoutMember> members) const;
+    void restoreMaximized(const LayoutSnapshot& snapshot, std::span<const LayoutMember> members);
+
     const ResolvedLayoutConfig* m_config = nullptr;
     LayoutConstraintsFn m_constraints = nullptr;
+    const View* m_maximized = nullptr;
+    LayoutTarget m_maximizedArea;
   };
 
   // Single source of truth for the pointer-to-edge proposal shared by every layout and by floating resize:

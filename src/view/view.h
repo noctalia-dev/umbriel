@@ -18,6 +18,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <pixman.h>
 #include <span>
 #include <string>
 #include <string_view>
@@ -40,17 +41,20 @@ struct wlr_surface;
 struct wlr_xdg_popup;
 struct wlr_xdg_dialog_v1;
 struct wlr_xdg_toplevel;
+struct wlr_xdg_toplevel_icon_v1;
 struct wlr_xwayland_surface;
 struct wlr_xwayland_surface_configure_event;
 
 namespace umbriel {
 
   class Server;
+  class Output;
   class SsdFrame;
   class ScratchpadManager;
   class ColorManager;
   class Workspace;
   enum class LayoutAttachOrigin;
+  struct OutputIdentity;
   struct ResolvedWindowRule;
   struct WorkspaceLaunchAnchor;
   struct DisplacedWorkspace;
@@ -100,6 +104,8 @@ namespace umbriel {
     // True while the latest configure is still queued, or sent but not yet acknowledged and committed. Always false for
     // X11 windows, which acknowledge nothing.
     bool configureOutstanding() const;
+    // True once the latest configure has been sent and acknowledged, whether or not a commit has applied it yet.
+    bool configureAcknowledged() const;
     // True while the shared scene draws the window: its frame and every ancestor are enabled.
     bool presented() const;
     void updateDimBehind();
@@ -124,7 +130,24 @@ namespace umbriel {
     // Every surface of the window, and every xdg popup surface under it (X11 menus are separate windows).
     void forEachSurface(SurfaceIterator iterator, void* data) const;
     void forEachPopupSurface(SurfaceIterator iterator, void* data) const;
+    struct IconBufferInfo {
+      uint32_t width = 0;
+      uint32_t height = 0;
+      uint32_t scale = 0;
+      uint32_t format = 0;
+    };
+    struct [[nodiscard]] ExportedIconShm {
+      int fd = -1;
+      uint32_t width = 0;
+      uint32_t height = 0;
+      uint32_t stride = 0;
+      uint32_t format = 0;
+    };
     const std::optional<std::string>& xdgTag() const { return m_xdgTag; }
+    const std::string& iconName() const { return m_iconName; }
+    std::optional<IconBufferInfo> iconBufferInfo() const;
+    std::optional<ExportedIconShm> exportIconShm() const;
+    static const wlr_xdg_toplevel_icon_v1_buffer* selectBestIconBuffer(const wlr_xdg_toplevel_icon_v1* icon);
     ContentType contentType() const { return m_contentType; }
     // The view's frame: it carries the position, parent, stacking order, and visibility of the whole window. Its
     // content tree (surfaces, borders, backdrop, blur, and animation effects) sits at (0, 0) inside it, above the
@@ -200,6 +223,10 @@ namespace umbriel {
     // The window id the ext-foreign-toplevel protocol hands to clients, which the IPC surface reuses verbatim for its
     // own window identity. Null only while no ext handle exists (the handle lives for the whole map lifetime).
     const char* extForeignIdentifier() const { return m_extForeign != nullptr ? m_extForeign->identifier : nullptr; }
+    wlr_ext_foreign_toplevel_handle_v1* extForeignHandle() const { return m_extForeign; }
+    bool prepareCaptureScaleClient(wl_client* client, float initialFactor);
+    void setCaptureScaleOverride(wl_client* client, float factor);
+    void removeCaptureScaleController(wl_client* client);
     // Seat-global activation, tracked independently of the per-workspace focus
     // state the IPC `focused` field reports.
     bool activated() const { return m_activated; }
@@ -238,6 +265,10 @@ namespace umbriel {
     // The toplevel view owning `surface` after walking xdg popup parents, or
     // nullptr when the surface is not under a view (layer surfaces, cursors).
     static View* fromSurface(wlr_surface* surface);
+    // Workspace installs this so a view can report that a fact its workspace's arrangement reads changed (title bar
+    // height, pinned state, alone state) without deciding the arrangement itself.
+    using PlacementObserver = void (*)(Workspace& workspace);
+    static void setPlacementObserver(PlacementObserver observer) { s_placementObserver = observer; }
 
     // Mechanism only: applies seat keyboard, activation chrome, and raise. Policy lives in Server::focusView; do not
     // call from input/event code. `withKeyboard` is false while overview owns the seat: chrome and activation still
@@ -306,8 +337,8 @@ namespace umbriel {
     // at that size, but its frame stays disabled whatever else asks to enable it.
     void setTabHidden(bool hidden);
     bool tabHidden() const { return m_tabHidden; }
-    // Minimized: hidden, but keeping its workspace, floating box, stacking slot, and taskbar entries. Focusing the
-    // window shows it again.
+    // Minimized: hidden, but keeping its workspace, floating box, stacking slot, and foreign-toplevel handles. Focusing
+    // the window shows it again.
     bool minimized() const { return m_minimized; }
     // Only a mapped, unattached floating window on a workspace can be minimized; tiled, pinned, and scratchpad
     // windows cannot.
@@ -318,6 +349,10 @@ namespace umbriel {
     bool requestMinimize();
     // Orders minimized windows by when they were hidden; larger is more recent.
     uint64_t minimizeSerial() const { return m_minimizeSerial; }
+    // A tile under the workspace's covering tile in Dwindle or Master. It stays drawn underneath, but IPC reports it
+    // not visible and overview keyboard navigation skips it.
+    void setLayoutCovered(bool covered);
+    bool layoutCovered() const { return m_layoutCovered; }
     // True while nothing may show the frame: a tiled opener waiting for the arrange that places it, a hidden tab, or a
     // minimized window.
     bool presentationSuppressed() const { return m_tiledOpeningDeferred || m_tabHidden || m_minimized; }
@@ -347,6 +382,11 @@ namespace umbriel {
     bool tiledOpeningDeferred() const { return m_tiledOpeningDeferred; }
     // windows_move owns this established view's box until endLayoutMotion. `direction` feeds its custom shader.
     void beginLayoutMotion(float direction);
+    // Arm the resize crossfade transition while the pre-resize frame is still on screen.
+    void beginResizeCrossfade();
+    // Hide live rendering during a layout redraw hold while a held snapshot covers this view, preventing
+    // semi-transparent surfaces from double-compositing. Keeps the frame node enabled so frame callbacks still flow.
+    void setHeldSnapshotMasking(bool masked);
     // Finish at the workspace target without falling back to an older committed client buffer. If the configure that
     // supplies the target buffer is still outstanding, compositor presentation remains authoritative until it lands.
     void completeLayoutMotion(const wlr_box& target);
@@ -391,8 +431,9 @@ namespace umbriel {
     std::optional<double> floatingFraction(bool width) const;
     // Resize a floating view by usable-area fractions. An omitted axis keeps
     // its current pending or committed size.
-    bool
-    resizeFloatingFractions(const std::optional<double>& widthFraction, const std::optional<double>& heightFraction);
+    bool resizeFloatingFractions(
+        const std::optional<double>& widthFraction, const std::optional<double>& heightFraction, bool animate = true
+    );
     // Edge-anchored floating resize: `edges` names the moving edge and the
     // opposite one stays put, so a positive `delta` (a fraction of the usable
     // extent on that axis) grows the window until the usable extent or the
@@ -421,6 +462,9 @@ namespace umbriel {
     bool canSetRegion(const Workspace* destination = nullptr) const;
     // A pointer drop can preserve its normal restore origin without moving the frame away from the release point.
     bool setRegion(WindowRegion region, std::optional<FloatingPoint> restoreOrigin = std::nullopt);
+    // A pointer drop that maximizes a float keeps the box the window had before the drag as its restore box, the way a
+    // region placement does. False when the window cannot hold a placement.
+    bool setMaximizedForDrop(std::optional<FloatingPoint> restoreOrigin = std::nullopt);
     void clearRegion(bool animate = true);
     void clearRegionState();
     void refitFloatingRegion();
@@ -453,6 +497,8 @@ namespace umbriel {
     // Re-derive the surface clip from committed state alone (tile geometry when tiled, none otherwise), for the paths
     // that leave presentation-driven cropping behind: map, drag entry, drag drop.
     void resetSurfaceClip();
+    // Keep the isolated toplevel capture scene clipped to the window's committed content bounds.
+    void syncCaptureClip();
     void setFadeAlpha(float alpha);
     void cancelFadeAnimation();
     void cancelPositionAnimation();
@@ -464,7 +510,7 @@ namespace umbriel {
     // Compositor-driven fullscreen toggle (keybind); client requests use handleRequestFullscreen.
     void toggleFullscreen();
     void applyDeferredUnfullscreen();
-    void setMaximizedToEdges(bool maximized, bool animate = true);
+    void setMaximizedToEdges(bool maximized, bool animate = true, bool reveal = true);
     void toggleMaximizedToEdges();
     // Compositor-driven maximize toggle (keybind). A floating window fills its
     // output's usable area and restores to the box it had before; tiled windows
@@ -510,8 +556,16 @@ namespace umbriel {
     bool animatesOn(const Output* output) const override;
 
   private:
-    // `withShadow` copies the shadow.
-    CloseSnapshotId captureSnapshot(bool held, bool withShadow);
+    void placementFactsChanged() const {
+      if (m_workspace != nullptr && s_placementObserver != nullptr) {
+        s_placementObserver(*m_workspace);
+      }
+    }
+    inline static PlacementObserver s_placementObserver = nullptr;
+    // `withShadow` copies the shadow. `resolvedWorkspace` is the workspace `handleUnmap` resolved before an attached
+    // dialog loses its link; null falls back to this view's own workspace.
+    CloseSnapshotId captureSnapshot(bool held, bool withShadow, Workspace* resolvedWorkspace = nullptr);
+    friend class Activation;
     friend class Cursor;
     friend class ScratchpadManager;
     friend class ColorManager;
@@ -616,9 +670,14 @@ namespace umbriel {
     static void onViewSurfaceDestroy(wl_listener* listener, void* data);
 
     static void onCaptureSourceDestroy(wl_listener* listener, void* data);
+    static void onCaptureClientDestroy(wl_listener* listener, void* data);
+    static void onCaptureScaleClientDestroy(wl_listener* listener, void* data);
     void handleMap();
     void handleUnmap(bool animateClose = true);
     void handleCommit(bool reconfigureOpeningState = false);
+    // Stages an xdg-toplevel-icon-v1 update; takes effect on the next wl_surface.commit.
+    void setXdgToplevelIcon(wlr_xdg_toplevel_icon_v1* icon);
+    void applyPendingXdgToplevelIcon();
     void setXdgTag(std::string_view tag);
     void syncContentType(wlr_surface* committedSurface = nullptr);
     void handleRequestMove(void* data);
@@ -627,10 +686,13 @@ namespace umbriel {
     void handleRequestMinimize(void* data);
     void setMaximized(bool maximized, bool animate = true);
     void handleRequestFullscreen();
+    Output* requestedFullscreenOutput() const;
     void recordOpeningParentRequest(bool parentRequested);
     bool openingParented() const;
     void handleSetParent();
-    void setFullscreen(bool fullscreen, FullscreenExitLayout exitLayout = FullscreenExitLayout::Immediate);
+    void setFullscreen(
+        bool fullscreen, FullscreenExitLayout exitLayout = FullscreenExitLayout::Immediate, bool reveal = true
+    );
     void handleSetTitle();
     void handleSetAppId();
     void handleForeignActivate();
@@ -641,7 +703,7 @@ namespace umbriel {
     void syncMinimizeEligibility();
     void handleForeignDestroy();
     void handleExtForeignDestroy();
-    void handleCaptureSourceDestroy();
+    void clearCaptureSources();
     void updateBorderGeometry();
     void updateBorderGeometry(int contentWidth, int contentHeight);
     ClientSize chromeContentSize() const;
@@ -653,8 +715,13 @@ namespace umbriel {
     void refreshConfigChrome();
     void updateBlur();
     void updateBlur(int contentWidth, int contentHeight);
+    // Picks up a committed ext_background_effect_v1 request for the root surface. Subsurfaces keep their own owners,
+    // and popups have theirs, so only the root surface is tracked here.
+    void syncClientBlur(wlr_surface* surface);
     SurfaceBlurOptions blurOptions() const;
     float blurAlpha() const;
+    // Blur alpha that also counts a client's ext_background_effect_v1 request, which opts in without a rule.
+    float surfaceBlurAlpha() const;
     SurfaceBlurOptions popupBlurOptions() const { return m_decoration.popupBlurOptions(); }
     void updateShadow();
     void updateShadow(int contentWidth, int contentHeight);
@@ -665,7 +732,7 @@ namespace umbriel {
     // presentation consumers must not infer their size independently from the committed geometry.
     void trackPresentedSize(int width, int height);
     // Re-apply compositor-owned opacity to surface buffers. With opaque_fullscreen, fullscreen bypasses window-rule
-    // opacity, while fades, drag opacity, focus dimming, and client-provided alpha remain active.
+    // opacity, while fades, drag opacity, and client-provided alpha remain active.
     float effectiveOpacity() const;
     // A fullscreen window in this state hides everything behind it: it draws over the backdrop and skips blur. Without
     // opaque_fullscreen, rule opacity below 1, client alpha below 1, or an opaque region short of the window geometry
@@ -677,7 +744,9 @@ namespace umbriel {
     void watchViewSurfaceTree(wlr_surface* root, wlr_subsurface* attachment = nullptr);
     void watchViewSurface(wlr_surface* surface, wlr_subsurface* attachment);
     void clearViewSurfaceWatches();
-    [[nodiscard]] CloseSnapshotId beginCloseAnimation();
+    // `resolvedWorkspace` is the workspace the closing window was drawn in, resolved before an attached dialog loses
+    // its link; null falls back to this view's own.
+    [[nodiscard]] CloseSnapshotId beginCloseAnimation(Workspace* resolvedWorkspace);
     // A frozen copy of this view's content and border, held over it until Server::releaseCloseSnapshot. The live view
     // stays under it at the same box and keeps drawing its own shadow, so the copy takes none.
     [[nodiscard]] CloseSnapshotId captureHeldSnapshot();
@@ -699,14 +768,15 @@ namespace umbriel {
     // Refresh a finished/cancelled resize, retaining layout and pending floating frame ownership.
     void finishSizeAnimation();
     bool sizeAnimating() const {
-      return m_presentation.animating() || m_layoutMotion || tiledOpeningActive() || fullscreenOpeningActive();
+      return m_presentation.animating()
+          || m_layoutMotion
+          || tiledOpeningActive()
+          || fullscreenOpeningActive()
+          || openingInsetActive();
     }
     bool layoutPresentationOwned() const { return sizeAnimating() || m_layoutPresentationHeld; }
     void requestTiledSize(int width, int height);
     [[nodiscard]] bool settleTiledSizeRequest();
-    // Answers a tiled client that settled on a size of its own: the layout size is sent once per such size, and a
-    // client that takes it and then returns to its own size is floated at it.
-    void reassertTiledClientSize();
     // A layout size configure the client has not yet answered with a commit at that size.
     bool tiledSizeRequestPending() const { return m_tiledSizeRequest.has_value(); }
     // While windows_in owns a freshly admitted tiled view, presentation follows its final layout slot rather than the
@@ -715,12 +785,20 @@ namespace umbriel {
     // The same for a window that opens fullscreen: the layout owns the output box it rests in, windows_in owns the
     // scaled box it is presented at until the fade ends.
     bool fullscreenOpeningActive() const;
+    // A floating window that opens with an inset scales from the box it rests in at the size its client last drew, so
+    // a client that resizes itself while opening grows toward its new size instead of being squeezed into the old one.
+    bool floatingOpeningActive() const;
+    wlr_box floatingOpeningBox() const;
     // A built-in popin, zoom, or slide open offsets the presented box inside the box the layout assigned it, until
     // the fade that drives it reaches rest.
     bool openingInsetPending() const { return m_openingScale < 1.0 || m_openingSlide != 0; }
     bool openingInsetActive() const {
-      return openingInsetPending() && (tiledOpeningActive() || fullscreenOpeningActive());
+      return (openingInsetPending() && (tiledOpeningActive() || fullscreenOpeningActive() || floatingOpeningActive()))
+          || minimizeInsetActive();
     }
+    // A minimize or restore fade also insets a floating window: its presented box collapses toward the bottom center of
+    // its usable area while its layout position stays where it rests.
+    bool minimizeInsetActive() const { return m_minimizeFade && !m_tiled && !layoutFullscreen(); }
     // `box` with that inset applied, else `box` itself. Both extents are at least 1.
     wlr_box openingInsetBox(const wlr_box& box) const;
     // The output box a fullscreen view rests in, carrying the scrolling column offset its workspace applies.
@@ -733,6 +811,11 @@ namespace umbriel {
     std::optional<wlr_box> openingLayoutBox() const;
     // Drop the opening inset and put the node back on its resting origin; the caller settles the presented size.
     void dropOpeningInset();
+    // Fade toward the current minimized state from wherever the window is drawn; the node stays enabled until a
+    // minimize lands.
+    void beginMinimizeFade();
+    // Stop a minimize or restore fade at rest: hidden if minimized, otherwise fully shown in its resting box.
+    void endMinimizeFade();
     // True while the border ring exists and is showing. Fullscreen keeps the
     // tree but disables it, so the pointer alone does not answer this.
     bool decorated() const;
@@ -752,11 +835,10 @@ namespace umbriel {
     // A pointer resize, and the final request it flushes on release until the client answers, shows the client's frame
     // as drawn: never scaled, cropped 1:1 to a smaller tile, with the opposite edges of a float held in place.
     bool presentsCommittedSize() const;
-    // A tiled resize grab steps through held switches (windows_resize.wait_for_redraw) instead of stretching buffers.
-    bool tiledResizeWaitsForClient() const;
     // Cursor owns when a drag starts and ends; View owns the scene invariants
     // for the temporary global presentation and its resting presentation.
-    void enterDragPresentation();
+    void enterDragPresentation(bool preservePendingSize = false);
+    void setDragHintVisible(bool visible);
     void restoreHomePresentation();
     // Drag physics follows the pointer grab: the grabbed point in frame-local coordinates, then pointer deltas. The
     // sheet keeps settling after the release. False when the sheet did not take the grab (physics off, or nothing
@@ -781,7 +863,7 @@ namespace umbriel {
     // Kick the owning output so an animation started outside a frame gets ticked.
     void scheduleFrame();
     void cancelSizeAnimation();
-    void updateFullscreenPresentation(int width, int height);
+    void updateFullscreenPresentation(int width, int height, bool centerDrawn = false);
     // Apply subsurface clip to the toplevel surface only, not xdg popup children.
     void setSurfaceTreeClip(const wlr_box* clip);
     void unconstrainPopup(wlr_xdg_popup* popup);
@@ -804,6 +886,7 @@ namespace umbriel {
     // Where `origin` has to move to satisfy the clamp, or nullopt if it already does. `resize` selects
     // clampFloatingOriginForResize over clampFloatingOrigin.
     std::optional<FloatingPoint> floatingClampTarget(FloatingPoint origin, int width, int height, bool resize);
+    std::array<int, 2> floatingRuleSize(const ResolvedWindowRule& rule, const wlr_box& usable) const;
     std::optional<FloatingPoint> getFloatingPosition(
         const wlr_box usable, const std::optional<WindowPosition>& position = std::nullopt,
         const std::optional<std::array<int, 2>> size = std::nullopt
@@ -837,6 +920,10 @@ namespace umbriel {
     // Fade the shade in while a dialog is attached and out once none is; animation.dialogs times it.
     void retargetModalShade();
     void syncModalShade();
+    // Head the unfocused shade for the current focus, fading it on a focus change and snapping it otherwise;
+    // animation.dim_unfocused times it.
+    void retargetFocusShade(bool focusChanged);
+    void syncFocusShade();
     void releaseDialog();
     [[nodiscard]] bool inheritScratchpadFromParent(bool restoreTiled);
     void syncTransientSceneParent();
@@ -864,8 +951,17 @@ namespace umbriel {
     // Applies or undoes the alone size effect after the workspace's tiled set changes.
     bool notifyAloneStateChanged();
     // Resolves the rules with `alone` forced, so the alone effect can compare both outcomes, and so the opening paths
-    // can read the alone rules before the view is in the layout.
-    ResolvedWindowRule resolveRulesWithAlone(bool alone) const;
+    // can read the alone rules before the view is in the layout. `output` selects what `match.output` tests; null
+    // resolves against the window's current output.
+    ResolvedWindowRule resolveRulesWithAlone(bool alone, const Output* output = nullptr) const;
+    // Opening rules resolved against the output the window is about to open on. Placement rules pick that output
+    // and `match.output` rules pick the placement, so resolution iterates until the prediction settles.
+    ResolvedWindowRule resolveRulesForOpening(WindowRuleState state) const;
+    // The output the placement rules in `rule` would open this window on, mirroring the map-time attach order.
+    Output* predictedRuleOutput(const ResolvedWindowRule& rule) const;
+    Output* preferredOpeningOutput(const ResolvedWindowRule& rule) const;
+    // The identity `match.output` tests: `output`, or the window's current output when null.
+    std::optional<OutputIdentity> ruleOutputIdentity(const Output* output = nullptr) const;
     ResolvedWindowRule aloneRuleDiff(const ResolvedWindowRule& alone, const ResolvedWindowRule& other) const;
     bool applyAloneRuleEffects(const ResolvedWindowRule& delta);
     void revertAloneRuleEffects();
@@ -897,9 +993,12 @@ namespace umbriel {
     std::optional<std::string> m_rulesXdgTag;
     ContentType m_rulesContentType = ContentType::None;
     WindowRuleState m_rulesState;
+    // `match.output` resolves against the window's output, so it is part of the resolution key too.
+    Output* m_rulesOutput = nullptr;
     // The state applyDynamicRules last applied effects for. Any resolvedRules() caller refreshes the cache above, so
     // only this tells a transition whether the effects on screen still match the window's state.
     WindowRuleState m_appliedRuleState;
+    Output* m_appliedRuleOutput = nullptr;
     // Alone effects: one of the four size effects applies while the window is alone, and the window remembers which
     // one to undo once it is not alone anymore.
     bool m_aloneEffectsActive = false;
@@ -971,6 +1070,10 @@ namespace umbriel {
     // applyPresentedCrop programmed the buffer; the surface clip alone no longer describes it.
     bool m_presentedCropActive = false;
     std::optional<std::string> m_xdgTag;
+    wlr_xdg_toplevel_icon_v1* m_xdgIcon = nullptr;
+    wlr_xdg_toplevel_icon_v1* m_pendingXdgIcon = nullptr;
+    bool m_hasPendingXdgIcon = false;
+    std::string m_iconName;
     ContentType m_contentType = ContentType::None;
     wlr_scene_tree* m_sceneTree = nullptr;
     wlr_scene_tree* m_contentTree = nullptr;
@@ -980,6 +1083,9 @@ namespace umbriel {
     wlr_scene_rect* m_modalShade = nullptr;
     // 0 to 1 of animation.dialogs.dim.
     AnimatedValue m_modalShadeAlpha{0.0};
+    // Darkens the client content while unfocused: directly above the root surface tree in the content tree, so it
+    // travels with content effects while popups, borders, and the title bar stay above it.
+    wlr_scene_rect* m_focusShade = nullptr;
     // A separate scene containing only client-owned surfaces. Window capture
     // must never sample the composited desktop behind translucent content.
     wlr_scene* m_captureScene = nullptr;
@@ -993,11 +1099,16 @@ namespace umbriel {
     void refreshTitleBar();
     // A window rule's title_bar_buttons, which replaces [appearance.title_bar] buttons.
     std::optional<std::vector<TitleBarButton>> m_titleBarButtons;
+    Config::Appearance::TitleBar m_titleBarStyle = config().appearance.titleBar;
+    Config::Colors::TitleBar m_titleBarColors = config().colors.titleBar;
     // Hand the frame the configured buttons this window can use now: minimize only while it can minimize.
     void syncTitleBarButtons();
+    void syncTitleBarStyle();
+    void syncTitleBarColors();
     int m_chromeContentWidth = 0;
     int m_chromeContentHeight = 0;
     bool m_tabHidden = false;
+    bool m_layoutCovered = false;
     bool m_minimized = false;
     uint64_t m_minimizeSerial = 0;
     ViewEffects m_effects;
@@ -1008,9 +1119,12 @@ namespace umbriel {
     double m_dragGrabX = 0;
     double m_dragGrabY = 0;
     wlr_box m_dragBounds{};
-    bool m_dragSlotBound = false; // the content tree carries the drag slot
+    bool m_dragSlotBound = false;            // the content tree carries the drag slot
+    bool m_resizeCrossfadeSlotBound = false; // the surface tree carries FX_SLOT_WINDOWS_RESIZE
+    bool m_heldSnapshotMasked = false;       // live content/chrome hidden while a held snapshot covers this view
+    std::optional<double> m_resizeCrossfadeStartMsec;
+    uint64_t m_resizeCrossfadeTransitionId = 0;
     wlr_box m_presentedBox{};
-    // Last committed content size considered for the windows event stream.
     ClientSize m_ipcContentSize;
     // Last unscaled box supplied by the workspace. A tiled popin or zoom presents an inset inside this logical box,
     // so a later layout change must animate from the logical box rather than scaling the inset a second time.
@@ -1018,7 +1132,26 @@ namespace umbriel {
     wlr_foreign_toplevel_handle_v1* m_foreign = nullptr;
     wlr_ext_foreign_toplevel_handle_v1* m_extForeign = nullptr;
     wlr_output* m_foreignOutput = nullptr;
-    wlr_ext_image_capture_source_v1* m_captureSource = nullptr;
+    struct CaptureScaleClient {
+      View* view = nullptr;
+      wl_client* client = nullptr;
+      float factor = 1.0F;
+      bool controller = false;
+      bool sourceRequested = false;
+      wl_listener destroy{};
+    };
+    std::vector<std::unique_ptr<CaptureScaleClient>> m_captureScaleClients;
+    CaptureScaleClient& captureScaleClient(wl_client* client);
+    struct CaptureSource {
+      View* view = nullptr;
+      wl_client* client = nullptr;
+      wlr_ext_image_capture_source_v1* source = nullptr;
+      float factor = 1.0F;
+      bool revoked = false;
+      wl_listener sourceDestroy{};
+      wl_listener clientDestroy{};
+    };
+    std::vector<std::unique_ptr<CaptureSource>> m_captureSources;
     bool m_captureBlocked = false;
     bool m_ruleCaptureBlocked = false;
     wlr_xdg_dialog_v1* m_dialog = nullptr;
@@ -1067,16 +1200,14 @@ namespace umbriel {
       ClientSize baseBuffer;
     };
     std::optional<TiledSizeRequest> m_tiledSizeRequest;
-    std::optional<ClientSize> m_reassertedClientSize;
-    // The layout size the client last drew exactly.
-    std::optional<ClientSize> m_layoutFitSize;
     float m_layoutMotionDirection = 1.0F;
     bool m_tiledOpeningDeferred = false;
     // Inset a built-in windows_in style starts an opener at, interpolated to rest by the fade: a popin or zoom scale
     // (1.0 = none) and a slide offset in logical pixels (0 = none).
     double m_openingScale = 1.0;
-    std::optional<std::array<int, 2>> m_openingFloatingSize;
     int m_openingSlide = 0;
+    // m_fade is driving a minimize or its restore rather than an opening.
+    bool m_minimizeFade = false;
     bool m_tiled = false;
     // Floating because its workspace uses stacking; tiles again when moved to a tiling layout.
     bool m_floatedByStackingLayout = false;
@@ -1118,11 +1249,11 @@ namespace umbriel {
     bool m_customFade = false;
     AnimatedColor m_borderColorAnim;
     AnimatedColor m_outerBorderColorAnim;
+    // The brightness m_focusShade leaves: 1 when focused, 1 - animation.dim_unfocused.dim when unfocused.
     AnimatedValue m_focusDim{1.0};
     float m_fadeAlpha = 1.0F;
     bool m_borderFocusedState = false;
     std::optional<bool> m_deferredBorderFocus;
-    bool m_focusDimInitialized = false;
     // Opening identity can settle independently. The first title and first
     // non-none content type each get one chance to add one-shot rule effects.
     bool m_initialTitleRulesSettled = false;
@@ -1130,8 +1261,11 @@ namespace umbriel {
     AnimatedValue m_ruleOpacity{1.0};
     AnimatedValue m_ruleBlur{0.0};
     bool m_backgroundRender = false;
+    bool m_clientBlurRequested = false;
+    pixman_region32_t m_clientBlurRegion{};
     bool m_allowShortcutsInhibit = true;
     float m_dragOpacity = 1.0F;
+    bool m_dragBlurLive = false;
     float m_overviewOpacity = 1.0F;
     std::vector<std::unique_ptr<ViewSurfaceWatch>> m_viewSurfaceWatches;
     bool m_hasMaximizeRestoreBox = false;
@@ -1167,7 +1301,6 @@ namespace umbriel {
     wl_listener m_foreignMinimize{};
     wl_listener m_foreignDestroy{};
     wl_listener m_extForeignDestroy{};
-    wl_listener m_captureSourceDestroy{};
     wl_listener m_xRequestConfigure{};
     wl_listener m_xRequestActivate{};
     wl_listener m_xSetHints{};

@@ -24,18 +24,29 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Restore ccache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .ccache
+          key: ccache-musl-${{ github.sha }}
+          restore-keys: ccache-musl-
+
       - name: Build and test with musl
         run: |
           docker run --rm \
             --env CI_GID="$(id -g)" \
             --env CI_UID="$(id -u)" \
+            --env CCACHE_DIR=/workspace/.ccache \
+            --env CCACHE_MAXSIZE=400M \
+            --env CFLAGS=-g0 --env CXXFLAGS=-g0 \
+            --env CC_LD=mold --env CXX_LD=mold \
             --volume "$GITHUB_WORKSPACE:/workspace" \
             --workdir /workspace \
             alpine:edge \
             /bin/sh -eu -c '
               # libxcb-dev supplies xcb-randr.pc and depends on the RandR runtime in libxcb.
               apk add --no-cache \
-                bash build-base dbus just meson pkgconf samurai su-exec \
+                bash build-base ccache dbus just meson mold pkgconf samurai su-exec \
                 cairo-dev libdisplay-info-dev libei-dev libxcb-dev "libxkbcommon-dev>=1.10.0" nlohmann-json pango-dev tomlplusplus-dev \
                 wayland-dev wayland-protocols wlroots0.20-dev
               mkdir -p /tmp/umbriel-ci-home
@@ -43,4 +54,12 @@ jobs:
               export HOME=/tmp/umbriel-ci-home
               su-exec "$CI_UID:$CI_GID" just build
               su-exec "$CI_UID:$CI_GID" just test
+              su-exec "$CI_UID:$CI_GID" ccache -s
             '
+
+      - name: Save ccache
+        if: github.event_name == 'push'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .ccache
+          key: ccache-musl-${{ github.sha }}

@@ -20,10 +20,12 @@ Arguments follow the action name as separate words. On the command line each wor
 | `<delta>`                                                          | Signed `-0.9` to `0.9`; the result clamps to `0.1` and to the layout's ceiling (`4.0` for scrolling columns, `1.0` otherwise)                                                                                                                                        |
 | `<nits> [--output <output>]`                                       | SDR reference white in cd/m2, `80` to `1000`; add `--output <output>` to select one output, otherwise the preferred output                                                                                                                                           |
 | `<scrolling\|dwindle\|master\|stacking\|toggle [mode1 mode2 ...]>` | Layout mode for `workspace-set-layout`; `toggle` cycles scrolling, dwindle, master, stacking; `toggle mode1 mode2 ...` cycles only the listed modes (two or more, each once) in order, switching to the first from an unlisted mode, as in `toggle scrolling master` |
+| `<scrolling\|dwindle\|master>`                                     | Temporary layout template for `workspace-arrange`; stacking is not a valid template                                                                                                                                                                                  |
 | `<normal\|tabbed>`                                                 | How `column-set-display` shows the rows around the focused window: stacked, or as a tab group                                                                                                                                                                        |
 | `<index>`                                                          | Tab position for `column-focus-tab`, counted from `1` within the focused tab group; negative counts back from the last tab, `-1`                                                                                                                                     |
+| `[spread]`                                                         | `overview-open` and `overview-toggle`: the window spread instead of the workspace overview                                                                                                                                                                           |
 | `[skip-confirmation]`                                              | `session-quit` only: quit without the on-screen confirmation                                                                                                                                                                                                         |
-| `<anchor> <x> <y> [--window <window-id>]`                          | `window-move-to` only: an anchor from [Floating position](window-rules.md#floating-position) and signed offsets in logical pixels. Right and bottom anchors measure inward from those edges; the result is kept inside the usable area                               |
+| `<anchor> <x> <y> [--window <window-id>]`                          | `window-move-to` only: an anchor from [Float, size, and position](window-rules-placement.md#float-size-and-position) and signed offsets in logical pixels. Right and bottom anchors measure inward from those edges; the result is kept inside the usable area       |
 | `<delta-x> <delta-y> [--window <window-id>]`                       | `window-move-by` only: signed offsets in logical pixels from the current position, kept inside the usable area                                                                                                                                                       |
 
 Effect `set` and `cycle` take the preset or pool name as a word and the target as `--window <window-id>` (window and border effects) or `--output <output>` (screen effects). For example, `effect-screen-set cinema --output vendor/panel` selects `cinema` on output `vendor/panel`, and `effect-window-cycle --window <window-id>` cycles that window's current pool. Omit the target for the focused window or preferred output. Cursor actions take no target. `off` is accepted only by `set`.
@@ -89,7 +91,7 @@ Changing a window stream to an output, or an output stream to a window, is suppo
 
 ## Move & size
 
-Sizing rules per layout live in [Sizing behavior](layout.md#sizing-behavior).
+Sizing rules per layout live in [Window sizing and states](window-states.md#extent-actions).
 
 | Action                                                                                         | Effect                                                      |
 | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
@@ -177,11 +179,11 @@ Sizing rules per layout live in [Sizing behavior](layout.md#sizing-behavior).
 | `window-restore-minimized`             | Restore the latest minimized window on this workspace      |
 | `window-toggle-floating [<window-id>]` | Float or tile the focused window, or the given window      |
 | `window-toggle-fullscreen`             | Toggle fullscreen or exit a window covering the focus      |
-| `window-toggle-maximize`               | Toggle full width for the focused column                   |
+| `window-toggle-maximize`               | Toggle maximize for the focused window                     |
 | `window-toggle-maximize-to-edges`      | Toggle maximize without gaps, struts, or borders           |
 | `window-toggle-pinned`                 | Pin the focused window above other windows                 |
 
-Which windows minimize and how they come back is described in [Minimize](layout.md#minimize).
+Which windows minimize and how they come back is described in [Minimize](window-states.md#minimize).
 
 `window-close` asks the application to close a window. `window-kill` forcefully closes its client, even if it ignores close requests, and can lose unsaved work. For native Wayland clients, it sends `SIGKILL` to the owning process and closes all windows owned by that process; an unavailable client PID returns an error. For Xwayland clients, it disconnects the owning X11 connection and destroys its windows and other X11 resources, including windows retained after the process exits. Other windows sharing that X11 connection also close; the process may continue running if it handles losing the connection.
 
@@ -227,6 +229,7 @@ Selector resolution, including forced numeric names and `--output` qualifiers, i
 | `window-move-to-workspace-silent <workspace> [--output <output>]`                       | Move the focused window to the selected workspace silently |
 | `window-move-to-workspace-silent-next`                                                  | Move the focused window to the next workspace silently     |
 | `window-move-to-workspace-silent-previous`                                              | Move the focused window to the previous workspace silently |
+| `workspace-arrange <scrolling\|dwindle\|master>`                                        | Arrange stacking windows with a temporary layout           |
 | `workspace-move-down`                                                                   | Move the focused workspace down the list                   |
 | `workspace-move-to-output <destination> [<workspace>] [--output <output>]`              | Move the active or selected workspace to an output         |
 | `workspace-move-to-output-down`                                                         | Move the workspace to the output below                     |
@@ -239,6 +242,7 @@ Selector resolution, including forced numeric names and `--output` qualifiers, i
 | `workspace-next`                                                                        | Switch to the next workspace on this output                |
 | `workspace-previous`                                                                    | Switch to the previous workspace on this output            |
 | `workspace-set-layout <scrolling\|dwindle\|master\|stacking\|toggle [mode1 mode2 ...]>` | Set the active workspace's layout mode                     |
+| `workspace-swap <workspace> [--output <output>]`                                        | Swap the active workspace's windows with the selected one  |
 | `workspace-swap-active-output-down`                                                     | Swap active workspace windows with the output below        |
 | `workspace-swap-active-output-left`                                                     | Swap active workspace windows with the output left         |
 | `workspace-swap-active-output-next`                                                     | Swap active workspace windows with the next output         |
@@ -252,11 +256,11 @@ Selector resolution, including forced numeric names and `--output` qualifiers, i
 
 Dragging windows between previews and creating workspaces by dropping into a gap are described in [Overview](workspaces-overview.md).
 
-| Action            | Effect                               |
-| ----------------- | ------------------------------------ |
-| `overview-close`  | Close the workspace overview         |
-| `overview-open`   | Open the workspace overview          |
-| `overview-toggle` | Open or close the workspace overview |
+| Action                     | Effect                                                     |
+| -------------------------- | ---------------------------------------------------------- |
+| `overview-close`           | Close the workspace overview or window spread              |
+| `overview-open [spread]`   | Open the workspace overview, or the window spread          |
+| `overview-toggle [spread]` | Open or close the workspace overview, or the window spread |
 
 ## System
 
@@ -322,6 +326,7 @@ See [Layout](layout.md) for geometry, directions, and resizing behavior.
 - `column-focus-tab-next` and `column-focus-tab-previous` wrap unless `layout.tabs.wrap_focus` is off. In the scrolling layout a tab group is one row of its column: `window-focus-up` and `window-focus-down` step over it, and `window-move-up` and `window-move-down` take a tab out of it or a window into it. In a tabbed master area they step through its tabs without wrapping.
 - Floating and pinned behavior is described in [Layout](layout.md) and [Scratchpads](scratchpad.md).
 - An action unavailable in the active layout does nothing from a keybind and returns an explanatory error through `umbriel msg`.
-- `spawn` supplies an activation token and records the pointer-preferred output and its active workspace. The launched application's first window opens there even if you switch workspaces while it starts. Opening on a workspace you left is silent, and explicit `default_output`, `default_workspace`, and `default_scratchpad` window rules take precedence. `focus_on_activate` controls whether an activation request focuses the window, not the recorded launch destination. Autostart commands do not receive a token or recorded placement. A `spawn` reply says nothing about the launched program, so a program that starts nothing still answers `{"ok": null}`; Umbriel records the launch in its own log, naming the command and the process it created, and [Logs](installation.md#logs) describes the queries that find a launch and whatever the program wrote.
+- `spawn` supplies an activation token and records the pointer-preferred output and its active workspace. The launched application's first window opens there even if you switch workspaces while it starts. Opening on a workspace you left is silent, and explicit `default_output`, `default_workspace`, and `default_scratchpad` window rules take precedence. `focus_on_activate` controls whether an activation request focuses the window, not the recorded launch destination. Autostart commands do not receive a token or recorded placement. A `spawn` reply says nothing about the launched program, so a program that starts nothing still answers `{"ok": null}`; Umbriel records the launch in its own log, naming the command and the process it created, and [A launched program does not appear](troubleshooting.md#a-launched-program-does-not-appear) describes the queries that find a launch and whatever the program wrote.
 - `spawn-floating` records the same launch and opens that first window floating, as a `default_floating = true` window rule would; a window rule that sets `default_floating` takes precedence.
 - Bare `session-quit` asks for confirmation. Use `session-quit skip-confirmation` only when an immediate exit is intended.
+- `workspace-arrange` applies geometry calculated by a temporary layout to eligible windows in a stacking workspace. It does not change the workspace's layout mode. The focused window is inserted first, so it becomes the master in a master arrangement. Minimized, pinned, attached, and fullscreen windows are excluded.

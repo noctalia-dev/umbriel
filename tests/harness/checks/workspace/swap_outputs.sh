@@ -8,6 +8,7 @@
 # even when the first swap looked right. Without a follow-warp the pointer and
 # seat stay on the invoking output; with one they follow the focused window.
 set -euo pipefail
+source "$UMBRIEL_HARNESS_LIB"
 
 readonly POINTER="${UMBRIEL_POINTER_CLIENT:-./build-debug/tests/pointer-client}"
 readonly WORKSPACE="${UMBRIEL_WORKSPACE_CLIENT:-./build-debug/tests/workspace-client}"
@@ -237,3 +238,139 @@ wait_for_workspace lone "$left"
 assert_seat_on "$left" lone
 
 echo "active workspace swap preserved geometry and kept pointer, seat, and remembered focus consistent with follows_focus"
+
+# Solid clients make movement observable while the animation clock is held between its endpoints.
+for id in $("$UMBRIEL" windows --json | jq -r '.[].id'); do
+  accepts window-close "$id"
+done
+wait_for_windows 0
+"$POINTER" 2560 720 move 640 360
+accepts workspace-set-layout scrolling
+"$POINTER" 2560 720 move 1920 360
+accepts workspace-set-layout scrolling
+sed -i '/^\[animation\]$/,/^\[/{s/^enabled = false/enabled = true/;}' "$UMBRIEL_CONFIG"
+cat >> "$UMBRIEL_CONFIG" <<'EOF'
+
+[layout]
+gap = 0
+[animation.windows_move]
+enabled = true
+duration_ms = 2000
+curve = "linear"
+[animation.windows_resize]
+enabled = false
+[animation.windows_in]
+enabled = false
+[animation.windows_out]
+enabled = false
+[animation.workspaces]
+enabled = false
+[appearance]
+border_width = 0
+outer_border_width = 0
+corner_radius = 0
+[appearance.shadow]
+enabled = false
+[appearance.title_bar]
+mode = "off"
+[colors]
+backdrop = "#000000FF"
+[[window_rule]]
+match.title = "^swap-red$"
+default_output = "HEADLESS-1"
+[[window_rule]]
+match.title = "^swap-blue$"
+default_output = "HEADLESS-2"
+EOF
+accepts config-reload
+for color in red blue; do
+  fill=0xFFFF0000
+  [[ $color == blue ]] && fill=0xFF0000FF
+  FILL_COLOR=$fill RESIZE_FILL_COLOR=$fill "$UMBRIEL_UNMAP_CLIENT" "swap-$color" 300 200 \
+    > "$UMBRIEL_RUNTIME_DIR/swap-$color.log" 2>&1 &
+  await_window "swap-$color"
+done
+red_id=$(field_of swap-red id)
+blue_id=$(field_of swap-blue id)
+shot=$UMBRIEL_RUNTIME_DIR/swap-motion.png
+
+finish_motion() {
+  for _ in $(seq 20); do
+    "$UMBRIEL" clock-advance 5000
+    if timeout 0.3 "$UMBRIEL" settle; then
+      return 0
+    fi
+  done
+  echo 'swap setup animations never settled'
+  exit 1
+}
+
+vertical=false
+for phase in windowed one-fullscreen both-fullscreen vertical-fullscreen with-peer; do
+  "$UMBRIEL" clock-freeze
+  if [[ $phase == one-fullscreen ]]; then
+    accepts window-focus "$red_id"
+    accepts window-toggle-fullscreen
+  elif [[ $phase == both-fullscreen ]]; then
+    accepts window-focus "$blue_id"
+    accepts window-toggle-fullscreen
+  elif [[ $phase == vertical-fullscreen ]]; then
+    sed -i 's/^position = \[1280, 0\]$/position = [0, 720]/' "$UMBRIEL_CONFIG"
+    accepts config-reload
+    vertical=true
+  elif [[ $phase == with-peer ]]; then
+    FILL_COLOR=0xFF00FF00 RESIZE_FILL_COLOR=0xFF00FF00 "$UMBRIEL_UNMAP_CLIENT" swap-peer 300 200 \
+      > "$UMBRIEL_RUNTIME_DIR/swap-peer.log" 2>&1 &
+    await_window swap-peer
+    [[ $(field_of swap-peer workspace) == "$(field_of swap-red workspace)" ]] \
+      || { echo 'the comparison peer did not join the fullscreen workspace'; exit 1; }
+  fi
+  accepts window-focus "$red_id"
+  finish_motion
+  red_full=false
+  blue_full=false
+  [[ $phase != windowed ]] && red_full=true
+  [[ $phase == both-fullscreen || $phase == vertical-fullscreen || $phase == with-peer ]] && blue_full=true
+  [[ $(field_of swap-red fullscreen) == "$red_full" && $(field_of swap-blue fullscreen) == "$blue_full" ]] \
+    || { echo "$phase: fullscreen setup failed"; exit 1; }
+  red_workspace=$(field_of swap-red workspace)
+  blue_workspace=$(field_of swap-blue workspace)
+  accepts workspace-swap-active-output-next
+  "$UMBRIEL" clock-advance 1000
+  grim "$shot"
+  read -r _ _ red_mid_w red_mid_h < <("$UMBRIEL_PIXEL_PROBE" "$shot" bbox 'r > 0.9 && g < 0.1 && b < 0.1')
+  read -r _ _ blue_mid_w blue_mid_h < <("$UMBRIEL_PIXEL_PROBE" "$shot" bbox 'b > 0.9 && g < 0.1 && r < 0.1')
+  "$UMBRIEL" clock-advance 2000
+  "$UMBRIEL" settle
+  "$UMBRIEL" clock-resume
+  grim "$shot"
+  for color in red blue; do
+    mid_w=$red_mid_w
+    mid_h=$red_mid_h
+    predicate='r > 0.9 && g < 0.1 && b < 0.1'
+    if [[ $color == blue ]]; then
+      mid_w=$blue_mid_w
+      mid_h=$blue_mid_h
+      predicate='b > 0.9 && g < 0.1 && r < 0.1'
+    fi
+    read -r x y width height < <("$UMBRIEL" windows --json | jq -r --arg title "swap-$color" \
+      '.[] | select(.title == $title) | "\(.x) \(.y) \(.w) \(.h)"')
+    mid=$mid_w
+    extent=$width
+    [[ $vertical == true ]] && mid=$mid_h && extent=$height
+    if ((mid <= 0 || mid >= extent)); then
+      echo "$phase/$color: expected partial movement at half time, got visible span $mid of $extent"
+      exit 1
+    fi
+    actual=$("$UMBRIEL_PIXEL_PROBE" "$shot" bbox "$predicate")
+    [[ $actual == "$x $y $width $height" ]] \
+      || { echo "$phase/$color: final drawn box $actual differs from $x $y $width $height"; exit 1; }
+  done
+  [[ $(field_of swap-red fullscreen) == "$red_full" && $(field_of swap-blue fullscreen) == "$blue_full" ]] \
+    || { echo "$phase: swapping changed fullscreen state"; exit 1; }
+  [[ $(field_of swap-red workspace) == "$blue_workspace" && $(field_of swap-blue workspace) == "$red_workspace" ]] \
+    || { echo "$phase: swapping did not exchange the windows' workspaces"; exit 1; }
+  assert_seat_on "$blue_workspace" swap-red
+done
+
+echo 'workspace swaps animated in windowed and fullscreen states, including vertical outputs and fullscreen peers'

@@ -5,7 +5,9 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/color.h"
+#include "server/activation.h"
 #include "server/ipc_commands.h"
+#include "server/keyboards.h"
 #include "server/server.h"
 
 #include <algorithm>
@@ -96,14 +98,16 @@ namespace umbriel {
       const Overview* overview = server.overview();
       return nlohmann::json{
           {"event", "overview"},
-          {"data", {{"open", overview != nullptr && overview->interactive()}}},
+          {"data",
+           {{"open", overview != nullptr && overview->interactive()},
+            {"mode", overview != nullptr && overview->spread() ? "spread" : "workspaces"}}},
       };
     }
 
     // Nullopt when no physical keyboard exists; the caller then skips the send
     // entirely so the event stream simply starts when a keyboard arrives.
     std::optional<nlohmann::json> keyboardLayoutEvent(Server& server) {
-      const auto state = server.keyboardLayoutState();
+      const auto state = server.keyboards().layoutState();
       if (!state.has_value()) {
         return std::nullopt;
       }
@@ -138,7 +142,7 @@ namespace umbriel {
     }
 
     nlohmann::json screenCastEvent(Server& server) {
-      const ScreenCastCommand& command = server.screenCastCommand();
+      const ScreenCastCommand& command = server.permissions().screenCastCommand();
       nlohmann::json data{{"serial", command.serial}};
       switch (command.kind) {
       case ScreenCastCommandKind::Clear:
@@ -551,7 +555,7 @@ namespace umbriel {
   }
 
   void Ipc::refreshScreenCastActive() {
-    m_server->setScreenCastActive(std::ranges::any_of(m_connections, [](const auto& connection) {
+    m_server->permissions().setScreenCastActive(std::ranges::any_of(m_connections, [](const auto& connection) {
       return connection->screenCastActive;
     }));
   }
@@ -596,7 +600,7 @@ namespace umbriel {
       ucred credentials{};
       socklen_t length = sizeof(credentials);
       if (getsockopt(connection.fd, SOL_SOCKET, SO_PEERCRED, &credentials, &length) == 0) {
-        m_server->completeIpcLaunch(launchToken, credentials.pid);
+        m_server->activation().completeIpcLaunch(launchToken, credentials.pid);
       }
     }
     return response;

@@ -8,6 +8,7 @@
 #include <GLES2/gl2.h>
 #include <stdbool.h>
 #include <umbrielfx/render/effect.h>
+#include <umbrielfx/render/fx_renderer/fx_offscreen_buffers.h>
 #include <wlr/render/color.h>
 #include <wlr/render/interface.h>
 #include <wlr/render/pass.h>
@@ -27,6 +28,8 @@ struct fx_gles_render_pass {
   // A composed output swapchain buffer, rather than an internal or capture target.
   bool output_target;
   bool has_color_transform;
+  // SDR blur samples this target.
+  bool offscreen_composition;
   struct wlr_color_transform* color_transform;
   struct fx_offscreen_buffers* output_buffers;
   float output_matrix[9];
@@ -39,11 +42,14 @@ struct fx_gles_render_pass {
   GLuint output_lut;
   float output_lut_dim;
   pixman_region32_t updated_region;
-  // A new or resized shared blend buffer needs every output pixel initialized.
+  // A new, resized or invalidated shared composition target needs every pixel initialized.
   bool needs_full_damage;
   // Set while an add_* call renders into an offscreen buffer instead of the
   // pass target, so it must not extend updated_region.
   bool suppress_updated;
+  // Set while drawing to a scratch target or stencil mask so capture-cleanliness
+  // tracking does not treat internal passes as visible draws in the active capture.
+  bool suppress_capture_draws;
   // Reject the frame instead of displaying a partially applied animation.
   bool require_animation_success;
   bool animation_failed;
@@ -52,23 +58,26 @@ struct fx_gles_render_pass {
   // The region where there's blur
   pixman_region32_t blur_padding_region;
   bool has_blur;
+  bool skip_optimized_no_blur;
   // Contains output-specific framebuffers.
   // NULL when no advanced effects like blur is being used in the current pass.
   // Call `fx_render_pass_init_offscreen_buffers` to use advanced effects.
   struct fx_offscreen_buffers* fx_offscreen_buffers;
+  struct fx_framebuffer* blur_saved_pixels_buffer;
   unsigned animation_depth;
   struct wlr_texture* workspace_incoming; // bound only while compositing a workspace pair
   // A scratch backdrop beneath an isolated subtree, excluded from composition.
   unsigned isolation_depth;
   bool isolation_content;
+  struct fx_framebuffer* animation_buffers[FX_ANIMATION_DEPTH];
   struct fx_framebuffer* animation_parents[FX_ANIMATION_DEPTH];
   struct wlr_texture* animation_textures[FX_ANIMATION_DEPTH];
   bool animation_suppress[FX_ANIMATION_DEPTH];
+  bool animation_has_draws[FX_ANIMATION_DEPTH];
   struct wlr_box animation_boxes[FX_ANIMATION_DEPTH];
-  // One past the capture index of the open group capture, or 0. Captures
-  // inside it allocate from the offscreen group set.
+  struct fx_framebuffer* shadow_caster_fb;
+  // One past the capture index of the open group capture, or 0.
   unsigned group_depth;
-  bool group_used;
   struct wl_list animation_history_updates;
   // The target's unfiltered composition was copied into the output buffer's
   // effect capture; it becomes readable once the pass submits.
@@ -80,6 +89,9 @@ struct fx_gles_render_pass {
 };
 
 bool fx_render_pass_begin_animation(struct fx_gles_render_pass* pass);
+// Opens a node-scoped capture over `box` in parent buffer pixels; callers must
+// translate subtree draws and damage by (-box->x, -box->y).
+bool fx_render_pass_begin_animation_box(struct fx_gles_render_pass* pass, const struct wlr_box* box);
 bool fx_render_pass_begin_isolation(struct fx_gles_render_pass* pass);
 void fx_render_pass_cancel_isolation(struct fx_gles_render_pass* pass);
 // Opens the pass's single group capture. box is in parent pixels; translate
@@ -88,6 +100,8 @@ bool fx_render_pass_begin_capture(struct fx_gles_render_pass* pass, const struct
 void fx_render_pass_end_capture(
     struct fx_gles_render_pass* pass, const struct wlr_box* box, const pixman_region32_t* clip
 );
+// Releases a reusable shadow caster texture and returns its scratch buffer to the pool.
+void fx_render_pass_release_shadow_caster(struct fx_gles_render_pass* pass, struct wlr_texture* caster);
 // `box` and `logical_box` are the node's boxes; `expand` (logical px) grows the
 // drawn rectangle on every side. `uv` in the program spans the drawn rectangle.
 void fx_render_pass_end_animation(
@@ -97,10 +111,13 @@ void fx_render_pass_end_animation(
 );
 
 // Consume the current capture as a shadow caster. Always restores the parent
-// target, including on allocation failure. False requests the analytic fallback.
+// target, including on allocation failure. When `out_caster` is non-NULL and
+// the shadow renders, ownership of the caster texture transfers to `*out_caster`
+// instead of destroying it (release via fx_render_pass_release_shadow_caster).
+// False requests the analytic fallback.
 bool fx_render_pass_end_animation_shadow(
     struct fx_gles_render_pass* pass, float softness, float offset_x, float offset_y, const float color[4],
-    const pixman_region32_t* clip
+    const pixman_region32_t* clip, struct wlr_texture** out_caster
 );
 
 struct fx_gradient {
@@ -190,6 +207,8 @@ struct fx_render_box_shadow_options {
 
 struct fx_render_blur_pass_options {
   struct fx_render_texture_options tex_options;
+  const struct fx_render_texture_options* mask_textures;
+  size_t mask_texture_count;
   struct fx_framebuffer* current_buffer;
   struct blur_data* blur_data;
   bool use_optimized_blur;
@@ -273,12 +292,12 @@ bool fx_render_pass_add_optimized_blur(
 );
 
 /**
- * Whether the optimized blur must be rendered again before it is drawn: its
- * last render did not complete, or has another size or format than the pass,
- * or used another SDR curve, or encoded values where the pass works in linear
- * light or the other way round.
+ * Whether `fbos` holds an optimized blur cache usable by the current pass
+ * without falling back to live blur.
  */
-bool fx_render_pass_optimized_blur_stale(const struct fx_gles_render_pass* pass);
+bool fx_render_pass_has_usable_optimized_blur(
+    const struct fx_gles_render_pass* pass, const struct fx_offscreen_buffers* fbos
+);
 
 /**
  * Render from one buffer to another. False when the source cannot be sampled.

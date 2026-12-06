@@ -1,7 +1,7 @@
 #pragma once
-#include "layout/drop_target.h"
 #include "scene/ssd_frame_geometry.h"
 #include "view/window_region.h"
+#include "workspace/drop_target.h"
 
 #include <cstdint>
 #include <memory>
@@ -58,7 +58,9 @@ namespace umbriel {
       // retarget, so toggling out and back restores the source column width.
       Workspace* sourceWorkspace = nullptr;
       int sourceColumn = -1;
+      int sourceRow = -1;
       std::optional<DropColumnWidth> sourceWidth;
+      ColumnHeights sourceHeights;
       DropTarget drop;
       std::optional<WindowRegion> region;
       Output* regionOutput = nullptr;
@@ -98,8 +100,6 @@ namespace umbriel {
       double startY = 0;
       uint32_t edges = 0;
       std::unique_ptr<ResizeGrab> session;
-      // Pointer motion that arrived while the workspace held a switch for its clients, applied once it lands.
-      bool deferred = false;
     };
     struct ScrollDragGrab {
       uint32_t button = 0;
@@ -186,8 +186,6 @@ namespace umbriel {
     // A tiled resize updates every view in its workspace without size
     // animations trailing the pointer.
     bool isResizingWorkspace(const Workspace* workspace) const;
-    // Applies pointer motion a tiled resize on this workspace deferred while its last step waited for clients.
-    void resumeTiledResize(const Workspace* workspace);
 
     void attachInputDevice(wlr_input_device* device);
     void applyConfig();
@@ -327,6 +325,19 @@ namespace umbriel {
     void processMotion(uint32_t timeMsec, double oldX, double oldY, bool allowFocusChange = true);
     void processButton(const void* source, uint32_t timeMsec, uint32_t button, wl_pointer_button_state state);
     void dispatchButton(const void* source, uint32_t timeMsec, uint32_t button, wl_pointer_button_state state);
+    // Button stages of dispatchButton, in order. A bool stage returns true when it handled the event and dispatch
+    // stops.
+    bool pressMouseBind(const void* source, uint32_t button);
+    void releaseSsdButton();
+    bool buttonDuringDataDrag(uint32_t timeMsec, uint32_t button, wl_pointer_button_state state);
+    bool buttonInOverview(uint32_t timeMsec, uint32_t button, wl_pointer_button_state state);
+    void releaseButton(uint32_t timeMsec, uint32_t button);
+    bool pressSsdFrame(uint32_t timeMsec, uint32_t button, bool modHeld, View** view);
+    bool pressTabBar(uint32_t button, wlr_surface* surface, View* view, LayerSurface* layer);
+    bool pressModGrab(uint32_t timeMsec, uint32_t button, View* view);
+    void deliverPress(
+        uint32_t timeMsec, uint32_t button, wlr_surface* surface, double sx, double sy, View* view, LayerSurface* layer
+    );
     void updatePointerOutput(bool allowFocusChange = true);
     View* hoverFocus(
         View* view, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer, double oldX, double oldY
@@ -342,6 +353,8 @@ namespace umbriel {
     // Take the window out of the layout and into the drag presentation, once
     // the pointer has committed to the drag.
     void beginDrag(MoveGrab& grab);
+    void showMoveHint(Output* output, const wlr_box& box);
+    void hideMoveHint();
     void updateDropTarget();
     void updateDropZonePreview();
     void clearDropZonePreview();

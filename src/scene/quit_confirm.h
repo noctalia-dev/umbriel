@@ -36,7 +36,9 @@ namespace umbriel {
     void show(Kind kind);
     void showInputEmulation(std::string_view application);
     void showInputCapture(std::string_view application, uint32_t persistMode);
-    void showGlobalShortcuts(std::string_view application, std::span<const GlobalShortcutRegistration> shortcuts);
+    void showGlobalShortcuts(
+        std::string_view application, std::span<const GlobalShortcutRegistration> shortcuts, bool editing = false
+    );
     bool refreshShortcutApproval();
     void advanceShortcutPage();
     bool shortcutPageFinal() const;
@@ -48,7 +50,9 @@ namespace umbriel {
     bool canRememberInputCapture() const {
       return m_kind == Kind::InputCapture && (m_inputCapturePersistMode == 1 || m_inputCapturePersistMode == 2);
     }
-    void relayout(); // re-render if visible (output add/remove/scale change)
+    // Re-renders if visible (output add/remove/scale change). Returns true when the dialog no longer fits anywhere and
+    // disappeared.
+    bool relayout();
 
   private:
     void render();
@@ -65,6 +69,7 @@ namespace umbriel {
     std::vector<GlobalShortcutRegistration> m_shortcuts;
     std::optional<ShortcutApprovalLayout> m_shortcutLayout;
     size_t m_shortcutPage = 0;
+    bool m_editingShortcuts = false;
     wlr_output* m_shortcutOutput = nullptr;
     std::array<int, 4> m_shortcutArea{};
     double m_shortcutScale = 1.0;

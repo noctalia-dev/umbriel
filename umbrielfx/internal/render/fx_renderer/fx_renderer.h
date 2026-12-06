@@ -22,6 +22,26 @@ void fx_renderer_set_allocator(struct wlr_renderer* renderer, struct wlr_allocat
 bool fx_output_set_sdr_transfer_function(struct wlr_output* output, enum wlr_color_transfer_function transfer_function);
 enum wlr_color_transfer_function fx_output_get_sdr_transfer_function(struct wlr_output* output);
 
+// Whether rendering this output buffer directly matches the precision and
+// clamping of the shared SDR target, which is 8-bit or FP16. Other formats,
+// such as 10-bit with or without FP16 support, would differ between direct and
+// offscreen frames, so they keep composing offscreen.
+bool fx_renderer_sdr_direct_matches_composition(struct wlr_buffer* buffer);
+
+// Whether the saved optimized blur is valid, encoded SDR and matches this
+// output buffer's size and effect format.
+bool fx_renderer_optimized_blur_ready(struct wlr_output* output, struct wlr_buffer* buffer, bool needs_no_blur);
+
+struct fx_renderer_stats {
+  uint64_t alloc_count;
+  uint64_t live_scratch_bytes;
+  uint64_t live_cache_bytes;
+};
+
+void fx_renderer_reset_stats_for_test(struct wlr_renderer* renderer);
+struct fx_renderer_stats fx_renderer_get_stats_for_test(struct wlr_renderer* renderer);
+uint64_t fx_framebuffer_bytes(const struct fx_framebuffer* fb);
+
 struct fx_pixel_format {
   uint32_t drm_format;
   // optional field, if empty then internalformat = format
@@ -286,6 +306,7 @@ struct fx_renderer {
   bool fail_animation_capture_for_test;
   // Set only through fx_renderer_split_blur_composite_for_test.
   bool split_blur_composite_for_test;
+  struct fx_renderer_stats stats;
   struct fx_effect_shader* animation_shadow_horizontal;
   struct fx_effect_shader* animation_shadow_vertical;
 

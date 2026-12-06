@@ -33,6 +33,9 @@ namespace umbriel {
     void setAuthorizationCancelled(GlobalShortcutsBridge::AuthorizationCancelled cancelled);
     void authorizeSession(GlobalShortcutSessionId id, GlobalShortcutsBridge::Authorization authorization);
     std::optional<std::vector<GlobalShortcutApplication>> inspect() const;
+    std::optional<GlobalShortcutEdit>
+    prepareEdit(std::string_view application, std::span<const GlobalShortcut> assignments) const;
+    [[nodiscard]] bool approveEdit(const GlobalShortcutEdit& edit);
     [[nodiscard]] bool revoke(std::string_view application);
 
   private:
