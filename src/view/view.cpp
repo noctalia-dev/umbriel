@@ -337,11 +337,8 @@ namespace umbriel {
       if (m_toplevel != nullptr) {
         forEachPopupSurface(
             [](wlr_surface* surface, int, int, void*) {
-              wl_listener* listener = wl_signal_get(&surface->events.commit, Popup::onCommit);
-              if (listener != nullptr) {
-                Popup* popup;
-                popup = wl_container_of(listener, popup, m_commit);
-                popup->m_blur = {};
+              if (Popup* popup = Popup::fromSurface(surface)) {
+                popup->forgetBlur();
               }
             },
             nullptr

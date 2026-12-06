@@ -1065,14 +1065,9 @@ namespace umbriel {
         popupBackdrops.assign(backdrops.begin(), backdrops.end());
         forEachPopupSurface(
             [](wlr_surface* surface, int, int, void* data) {
-              wl_listener* listener = wl_signal_get(&surface->events.commit, Popup::onCommit);
-              if (listener == nullptr) {
-                return;
-              }
-              Popup* popup;
-              popup = wl_container_of(listener, popup, m_commit);
-              if (popup->m_blur.node() != nullptr) {
-                static_cast<std::vector<wlr_scene_node*>*>(data)->push_back(&popup->m_blur.node()->node);
+              const Popup* popup = Popup::fromSurface(surface);
+              if (popup != nullptr && popup->blurNode() != nullptr) {
+                static_cast<std::vector<wlr_scene_node*>*>(data)->push_back(&popup->blurNode()->node);
               }
             },
             &popupBackdrops

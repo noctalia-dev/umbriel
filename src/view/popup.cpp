@@ -90,6 +90,15 @@ namespace umbriel {
     return popups;
   }
 
+  Popup* Popup::fromSurface(wlr_surface* surface) {
+    wl_listener* listener = wl_signal_get(&surface->events.commit, onCommit);
+    if (listener == nullptr) {
+      return nullptr;
+    }
+    Popup* popup = wl_container_of(listener, popup, m_commit); // NOLINT(modernize-use-auto)
+    return popup;
+  }
+
   void Popup::refreshAllBlur() {
     for (Popup* popup : livePopups()) {
       popup->updateBlur();
