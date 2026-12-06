@@ -172,13 +172,13 @@ sed -i 's/^backdrop_effect = "off"$/backdrop_effect = "glass"/' "$UMBRIEL_CONFIG
 "$UMBRIEL" msg config-reload > /dev/null
 "$UMBRIEL" settle > /dev/null
 "$UMBRIEL" effect-frames --json | jq -e '[.outputs[].eligible] | add > 0' > /dev/null
-sed -i '/^\[effects\]$/a backdrop_enabled = false' "$UMBRIEL_CONFIG"
+sed -i '/^backdrop_effect = "glass"$/d' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
 "$UMBRIEL" settle > /dev/null
 grim "$IMAGE"
 read -r r g b < <("$UMBRIEL_PIXEL_PROBE" "$IMAGE" pixel "$x" "$y")
 if ((r < 110 || r > 145 || g < 110 || g > 145 || b > 15)); then
-  echo "the global switch did not restore the plain transparent window: $r $g $b"
+  echo "removing the backdrop selection did not restore the plain transparent window: $r $g $b"
   exit 1
 fi
 "$UMBRIEL" effect-frames --json | jq -e '[.outputs[].eligible] | add == 0' > /dev/null
@@ -206,7 +206,7 @@ backdrop_effect = "off"
 CONFIG
 for state in disabled enabled excluded restored; do
   case $state in
-    enabled) sed -i 's/^backdrop_enabled = false$/backdrop_enabled = true/' "$UMBRIEL_CONFIG" ;;
+    enabled) sed -i '/^match.title = "\^backdrop-"$/a backdrop_effect = "glass"' "$UMBRIEL_CONFIG" ;;
     excluded) sed -i 's/^in_capture = true$/in_capture = false/' "$UMBRIEL_CONFIG" ;;
     restored) sed -i 's/^in_capture = false$/in_capture = true/' "$UMBRIEL_CONFIG" ;;
   esac
@@ -275,12 +275,12 @@ read -r px py popup_id < <("$UMBRIEL" windows --json | jq -r '.[] | select(.titl
 "$UMBRIEL_POINTER_CLIENT" 1280 720 move "$((px + 200))" "$((py + 200))" click 272 > /dev/null
 await_lines "$UMBRIEL_RUNTIME_DIR/inherited-popup.log" popup-mapped 1
 px=$((px + 60)) py=$((py + 50))
-for state in enabled excluded off restored disabled; do
+for state in enabled excluded off restored removed; do
   case $state in
     excluded) sed -i 's/^in_capture = true$/in_capture = false/' "$UMBRIEL_CONFIG" ;;
     off) sed -i 's/^in_capture = false$/in_capture = true/; s/^backdrop_effect = "glass"$/backdrop_effect = "off"/' "$UMBRIEL_CONFIG" ;;
     restored) sed -i '/^match.title = "\^popup-focus-regression\$"$/,$s/^backdrop_effect = "off"$/backdrop_effect = "glass"/' "$UMBRIEL_CONFIG" ;;
-    disabled) sed -i 's/^backdrop_enabled = true$/backdrop_enabled = false/' "$UMBRIEL_CONFIG" ;;
+    removed) sed -i '/^backdrop_effect = "glass"$/d' "$UMBRIEL_CONFIG" ;;
   esac
   "$UMBRIEL" msg config-reload > /dev/null
   grim "$IMAGE"
@@ -290,7 +290,7 @@ for state in enabled excluded off restored disabled; do
     assert_region_rgb "$IMAGE" "3x3+$px+$py" 170 59 85 "popup $state"
   fi
 done
-sed -i 's/^backdrop_enabled = false$/backdrop_enabled = true/' "$UMBRIEL_CONFIG"
+sed -i '/^match.title = "\^popup-focus-regression\$"$/a backdrop_effect = "glass"' "$UMBRIEL_CONFIG"
 cat > "$UMBRIEL_RUNTIME_DIR/backdrop.glsl" <<'GLSL'
 vec4 backdrop(vec2 uv) { return vec4(0.0, 0.0, 0.75 + 0.25 * sin(umbriel_time), 1.0); }
 GLSL

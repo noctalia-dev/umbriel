@@ -32,7 +32,7 @@ namespace umbriel {
   }
 
   void ViewEffects::syncNames(const Effects& effects, std::string_view backdrop) {
-    if (backdrop == kEffectOff || !effects.backdropEnabled) {
+    if (backdrop == kEffectOff) {
       backdrop = {};
     }
     if (m_backdrop != backdrop && !m_backdrop.empty()) {

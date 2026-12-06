@@ -987,9 +987,10 @@ UMBRIEL_TEST(windowRulesRaiseEffectsOnlyWhenARuleSelectsAnEffect) {
   disabled.windowRules[0].backdropEffect = "off";
   CHECK(ConfigEffects::between(backdrop, disabled).effects);
   CHECK(ConfigEffects::between(backdrop, disabled).viewChrome);
-  Config globallyDisabled = backdrop;
-  globallyDisabled.effects.backdropEnabled = false;
-  CHECK(ConfigEffects::between(backdrop, globallyDisabled).effects);
+  Config removed = backdrop;
+  removed.windowRules[0].backdropEffect.reset();
+  CHECK(ConfigEffects::between(backdrop, removed).effects);
+  CHECK(ConfigEffects::between(backdrop, removed).viewChrome);
 }
 
 UMBRIEL_TEST(borderUnfocusedRuleChangesRefreshWindowChromeAndOverview) {

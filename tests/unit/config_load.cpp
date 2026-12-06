@@ -4503,12 +4503,9 @@ UMBRIEL_TEST(backdropRulesLoadDisableAndRejectOtherKinds) {
   CHECK(store.reload().success);
   CHECK(umbriel::findEffectPool(store.config().effects, "glasses") == nullptr);
   CHECK(!store.config().windowRules.at(0).backdropEffect);
-  tree.write(
-      "config.toml", "[effects]\nbackdrop_enabled = false\n" + presets + "[[window_rule]]\nbackdrop_effect = 'glass'\n"
-  );
+  tree.write("config.toml", presets + "[[window_rule]]\n");
   CHECK(store.reload().success);
-  CHECK(!store.config().effects.backdropEnabled);
-  CHECK(store.config().windowRules.at(0).backdropEffect == "glass");
+  CHECK(!store.config().windowRules.at(0).backdropEffect);
   CHECK(!containsDiagnostic(store, "unknown key"));
 }
 

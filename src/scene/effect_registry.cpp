@@ -184,9 +184,7 @@ vec4 animation(vec2 uv) {
     for (const WindowRule& rule : settings.windowRules) {
       add(rule.borderEffect.value_or(""));
       add(rule.windowEffect.value_or(""));
-      if (settings.effects.backdropEnabled) {
-        add(rule.backdropEffect.value_or(""));
-      }
+      add(rule.backdropEffect.value_or(""));
     }
     for (const OutputRule& rule : settings.outputs) {
       add(rule.screenEffect.value_or(""));

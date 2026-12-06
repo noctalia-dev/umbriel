@@ -359,7 +359,6 @@ default_extent_fraction = 0.5
 # match.app_id = "^io[.]github[.]nokse22[.]high-tide$"
 # border_effect_unfocused = true
 
-# Set [effects] backdrop_enabled = false to disable all backdrop shaders.
 # [effects.preset.glass]
 # kind = "backdrop"
 # shader = "glass.glsl"
