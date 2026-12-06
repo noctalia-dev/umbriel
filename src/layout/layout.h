@@ -448,6 +448,8 @@ namespace umbriel {
   // The tile whose edges lie within half the `spacing` the layout keeps between tiles of a point outside them, with
   // those edges. Between two tiles each owns the half of the spacing beside it. A point inside a tile hits nothing.
   std::optional<TileEdgeHit> tileEdgeAt(std::span<const wlr_box> tiles, int spacing, double cx, double cy);
+  // The left and top edges of tiles[tile] with no other tile within `spacing` across them beside the point (cx, cy).
+  uint32_t unsharedStartEdges(std::span<const wlr_box> tiles, int spacing, size_t tile, double cx, double cy);
 
   [[nodiscard]] std::unique_ptr<Layout> createLayout(LayoutMode mode);
 

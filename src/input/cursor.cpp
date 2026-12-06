@@ -1794,7 +1794,9 @@ namespace umbriel {
       return;
     }
     const wlr_box usable = grab->workspace->tiledArea();
-    grab->session->applyDelta(m_cursor->x - grab->startX, m_cursor->y - grab->startY, usable);
+    grab->session->applyDelta(
+        (m_cursor->x - grab->startX) * grab->directionX, (m_cursor->y - grab->startY) * grab->directionY, usable
+    );
     grab->view->setMaximizedState(false);
     grab->workspace->markArrange(false);
   }

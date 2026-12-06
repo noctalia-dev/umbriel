@@ -9,6 +9,7 @@ extern "C" {
 }
 
 using umbriel::tileEdgeAt;
+using umbriel::unsharedStartEdges;
 
 namespace {
   constexpr int kSpacing = 10;
@@ -69,5 +70,14 @@ UMBRIEL_TEST(outerEdgesResizeToo) {
 UMBRIEL_TEST(insideATileHitsNothing) { CHECK(!tileEdgeAt(kTiles, kSpacing, 250, 500).has_value()); }
 
 UMBRIEL_TEST(beyondHalfTheSpacingHitsNothing) { CHECK(!tileEdgeAt(kTiles, kSpacing, 1016, 200).has_value()); }
+
+UMBRIEL_TEST(aStartEdgeWithATileAcrossIsShared) {
+  CHECK_EQ(unsharedStartEdges(kTiles, kSpacing, kB1, 507, 200), static_cast<uint32_t>(WLR_EDGE_TOP));
+  CHECK_EQ(unsharedStartEdges(kTiles, kSpacing, kB2, 700, 502), 0U);
+}
+
+UMBRIEL_TEST(startEdgesAtTheOuterSideAreUnshared) {
+  CHECK_EQ(unsharedStartEdges(kTiles, kSpacing, kA, -3, -3), static_cast<uint32_t>(WLR_EDGE_LEFT | WLR_EDGE_TOP));
+}
 
 int main() { return RUN_TESTS(); }

@@ -940,16 +940,25 @@ namespace umbriel {
         }
       }
     }
-    const auto hit = tileEdgeAt(boxes, workspace->layoutConfig().totalGap, m_cursor->x, m_cursor->y);
+    const int spacing = workspace->layoutConfig().totalGap;
+    const auto hit = tileEdgeAt(boxes, spacing, m_cursor->x, m_cursor->y);
     if (!hit) {
       return std::nullopt;
     }
+    const uint32_t mirrored = hit->edges & unsharedStartEdges(boxes, spacing, hit->tile, m_cursor->x, m_cursor->y);
+    uint32_t resized = hit->edges & ~mirrored;
+    resized |= (mirrored & WLR_EDGE_LEFT) != 0 ? WLR_EDGE_RIGHT : 0;
+    resized |= (mirrored & WLR_EDGE_TOP) != 0 ? WLR_EDGE_BOTTOM : 0;
     View* view = tiles[hit->tile];
-    const uint32_t edges = layout.sanitizeResizeEdges(view, hit->edges);
+    resized = layout.sanitizeResizeEdges(view, resized);
+    uint32_t edges = 0;
+    for (const uint32_t axis : {WLR_EDGE_LEFT | WLR_EDGE_RIGHT, WLR_EDGE_TOP | WLR_EDGE_BOTTOM}) {
+      edges |= (resized & axis) != 0 ? hit->edges & axis : 0;
+    }
     if (edges == 0) {
       return std::nullopt;
     }
-    return TiledBorderHit{.view = view, .edges = edges};
+    return TiledBorderHit{.view = view, .edges = edges, .resizedEdges = resized};
   }
 
   void Cursor::forgetView(const View* view) {
