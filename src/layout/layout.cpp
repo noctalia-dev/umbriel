@@ -153,6 +153,24 @@ namespace umbriel {
     return shared;
   }
 
+  wlr_box Layout::tileBox(const View* view) const {
+    wlr_box box = targetBox(view);
+    const int column = columnOf(view);
+    const TabGroup* group = column >= 0 ? tabGroupOf(columns()[static_cast<size_t>(column)], view) : nullptr;
+    if (group == nullptr) {
+      return box;
+    }
+    const TabBarPosition position = m_config != nullptr ? m_config->tabs.barPosition : TabBarPosition::Top;
+    const int reserve = tabBarReserve(group->count, group->bar);
+    (tabBarAcross(position) ? box.height : box.width) += reserve;
+    if (position == TabBarPosition::Top) {
+      box.y -= reserve;
+    } else if (position == TabBarPosition::Left) {
+      box.x -= reserve;
+    }
+    return box;
+  }
+
   bool Layout::opensTabbed() const {
     return m_config != nullptr && m_config->tabs.defaultDisplay == ColumnDisplay::Tabbed;
   }
@@ -292,6 +310,34 @@ namespace umbriel {
       edges |= WLR_EDGE_BOTTOM;
     }
     return edges;
+  }
+
+  std::optional<TileEdgeHit> tileEdgeAt(std::span<const wlr_box> tiles, int spacing, double cx, double cy) {
+    const int reach = (spacing + 1) / 2;
+    for (size_t index = 0; index < tiles.size(); ++index) {
+      const wlr_box& tile = tiles[index];
+      const int right = tile.x + tile.width;
+      const int bottom = tile.y + tile.height;
+      if (cx < tile.x - reach || cx >= right + reach || cy < tile.y - reach || cy >= bottom + reach) {
+        continue;
+      }
+      uint32_t edges = 0;
+      if (cx < tile.x) {
+        edges |= WLR_EDGE_LEFT;
+      } else if (cx >= right) {
+        edges |= WLR_EDGE_RIGHT;
+      }
+      if (cy < tile.y) {
+        edges |= WLR_EDGE_TOP;
+      } else if (cy >= bottom) {
+        edges |= WLR_EDGE_BOTTOM;
+      }
+      if (edges == 0) {
+        return std::nullopt;
+      }
+      return TileEdgeHit{.tile = index, .edges = edges};
+    }
+    return std::nullopt;
   }
 
 } // namespace umbriel

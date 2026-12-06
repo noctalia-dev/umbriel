@@ -5,6 +5,7 @@
 #include "input/seat.h"
 #include "input/toplevel_drag.h"
 #include "layer/layer_surface.h"
+#include "layout/layout.h"
 #include "lock/session_lock.h"
 #include "output/output.h"
 #include "overview/overview.h"
@@ -138,7 +139,30 @@ namespace umbriel {
     if (modHeld && view != nullptr && pressModGrab(timeMsec, button, view)) {
       return;
     }
+    if (!modHeld && view == nullptr && pressTiledEdge(button)) {
+      return;
+    }
     deliverPress(timeMsec, button, surface, sx, sy, view, layer);
+  }
+
+  bool Cursor::pressTiledEdge(uint32_t button) {
+    if (button != BTN_LEFT) {
+      return false;
+    }
+    const auto hit = tiledEdgeAtPointer();
+    if (!hit) {
+      return false;
+    }
+    clearPointerFocus();
+    m_server->focusView(hit->view, FocusReason::Grab);
+    if (!beginResize(hit->view, hit->edges, button)) {
+      return false;
+    }
+    auto& grab = std::get<TiledResizeGrab>(m_grab);
+    // An edge drag grows a tile no further than maximizing it would.
+    grab.session->limitToViewport();
+    grab.closesStartGap = true;
+    return true;
   }
 
   bool Cursor::pressMouseBind(const void* source, uint32_t button) {
@@ -276,6 +300,9 @@ namespace umbriel {
       return;
     }
     if (auto* grab = std::get_if<TiledResizeGrab>(&m_grab)) {
+      if (grab->closesStartGap) {
+        grab->session->closeStartGap();
+      }
       if (grab->workspace != nullptr) {
         if (grab->workspace->focusedView() == grab->view) {
           grab->workspace->reevaluateFocusedColumn();

@@ -273,6 +273,10 @@ namespace umbriel {
     // True when the layout cleared a maximized/full-width state at grab start,
     // so Cursor should un-maximize the toplevel immediately.
     virtual bool unmaximizeOnBegin() const { return false; }
+    // Stop growth at one viewport, the size a maximized tile takes, where the layout would allow more.
+    virtual void limitToViewport() {}
+    // At release: slide the tile over the space the drag opened between it and the start of its column.
+    virtual void closeStartGap() {}
   };
 
   class Layout {
@@ -311,6 +315,8 @@ namespace umbriel {
     virtual void arrange(const wlr_box& usable) = 0;
 
     virtual wlr_box targetBox(const View* view) const = 0;
+    // The tile showing `view`: its target box with its tab group's bar.
+    wlr_box tileBox(const View* view) const;
 
     struct InitialSize {
       int width = 0;
@@ -435,6 +441,15 @@ namespace umbriel {
   // the outer thirds of the box propose that side's edge per axis, the middle third proposes none, and a
   // corner ninth proposes both axes. Callers guard degenerate boxes; layouts mask via sanitizeResizeEdges.
   uint32_t resizeEdgesForPoint(const wlr_box& box, double cx, double cy);
+
+  struct TileEdgeHit {
+    size_t tile = 0;
+    uint32_t edges = 0;
+  };
+
+  // The tile whose edges lie within half the `spacing` the layout keeps between tiles of a point outside them, with
+  // those edges. Between two tiles each owns the half of the spacing beside it. A point inside a tile hits nothing.
+  std::optional<TileEdgeHit> tileEdgeAt(std::span<const wlr_box> tiles, int spacing, double cx, double cy);
 
   [[nodiscard]] std::unique_ptr<Layout> createLayout(LayoutMode mode);
 

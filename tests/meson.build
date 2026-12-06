@@ -80,6 +80,7 @@ unit_tests = [
   ['master-layout', ['unit/master_layout.cpp'], []],
   ['stacking-layout', ['unit/stacking_layout.cpp'], []],
   ['tabbed-layout', ['unit/tabbed_layout.cpp'], []],
+  ['tile-edge', ['unit/tile_edge.cpp'], []],
   ['cheatsheet-rows', ['unit/cheatsheet_rows.cpp'], []],
   ['shortcut-labels', ['unit/shortcut_labels.cpp'], []],
   ['border-ring', ['unit/border_ring.cpp'], []],

@@ -378,6 +378,23 @@ UMBRIEL_TEST(sideBarsReserveBesideTheTabs) {
   CHECK_EQ(rightBox.width, column.width - kReserve);
 }
 
+UMBRIEL_TEST(aTabsTileIsItsGroupWithTheBar) {
+  ScrollingFixture untabbed;
+  untabbed.stack(1);
+  untabbed.layout.arrange(kUsable);
+  const wlr_box column = untabbed.layout.targetBox(stub(0));
+
+  for (const TabBarPosition position :
+       {TabBarPosition::Top, TabBarPosition::Bottom, TabBarPosition::Left, TabBarPosition::Right}) {
+    ScrollingFixture fixture;
+    fixture.config.tabs.barPosition = position;
+    fixture.stack(2);
+    fixture.layout.setTabbed(stub(0), true);
+    fixture.layout.arrange(kUsable);
+    CHECK(sameBox(fixture.layout.tileBox(stub(1)), column));
+  }
+}
+
 UMBRIEL_TEST(resizingATabbedColumnStartsFromTheColumnNotItsTabs) {
   // A side bar makes the tabs narrower than their column; a resize that started from a tab would shrink the column
   // by the bar the moment the pointer moved.
