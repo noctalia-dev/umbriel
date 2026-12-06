@@ -62,34 +62,24 @@ namespace {
 } // namespace
 
 UMBRIEL_TEST(previewGridPreservesFractionalGeometry) {
-  const umbriel::PreviewGrid grid = umbriel::previewGrid(0, 0, kOutputWidth, kOutputHeight, kZoom, false);
+  const umbriel::PreviewGrid grid = umbriel::previewGrid(kOutputWidth, kOutputHeight, kZoom, false);
   CHECK_NEAR(grid.step(false), 586.85, 0.000001);
   CHECK_EQ(grid.width, 853.5);
   CHECK_EQ(grid.height, 533.5);
-  CHECK_EQ(grid.baseX, 426.75);
-  CHECK_EQ(grid.baseY, 266.75);
 
-  const umbriel::PreviewGrid offset = umbriel::previewGrid(1707, 0, kOutputWidth, kOutputHeight, kZoom, true);
-  CHECK_EQ(offset.baseX - 1707, grid.baseX);
+  const umbriel::PreviewGrid offset = umbriel::previewGrid(kOutputWidth, kOutputHeight, kZoom, true);
   CHECK_EQ(offset.step(true), offset.width + offset.gap);
 }
 
 UMBRIEL_TEST(overviewZoomReachesEveryPhysicalPixel) {
   // 4K at 150%: changing zoom by 1/1920 moves each horizontal preview edge
-  // by exactly one physical pixel, including at a nonzero output origin.
-  constexpr int outputX = 2560;
+  // by exactly one physical pixel.
   for (int step = 0; step <= 6; ++step) {
     const double zoom = 0.5 + step / 1920.0;
-    const umbriel::PreviewGrid grid = umbriel::previewGrid(outputX, -1440, 2560, 1440, zoom, false);
-    CHECK_EQ(std::lround((grid.baseX - outputX) * kScale), 960 - step);
-    CHECK_EQ(std::lround((grid.baseX + grid.width - outputX) * kScale), 2880 + step);
     CHECK_EQ(std::lround(umbriel::previewZoomEdge(0.0, 2560.0, zoom, kZoom, kScale) * kScale), 960 - step);
     CHECK_EQ(std::lround(umbriel::previewZoomEdge(2560.0, 2560.0, zoom, kZoom, kScale) * kScale), 2880 + step);
-    CHECK_NEAR(grid.baseX + grid.width / 2.0, outputX + 1280.0, 0.000001);
   }
-  const umbriel::PreviewGrid desktop = umbriel::previewGrid(outputX, -1440, 2560, 1440, 1.0, false);
-  CHECK_EQ(desktop.baseX, outputX);
-  CHECK_EQ(desktop.baseY, -1440);
+  const umbriel::PreviewGrid desktop = umbriel::previewGrid(2560, 1440, 1.0, false);
   CHECK_EQ(desktop.width, 2560);
   CHECK_EQ(desktop.height, 1440);
 }
@@ -155,7 +145,7 @@ UMBRIEL_TEST(previewProjectionCentersRowsOnTranslatedOutputs) {
     const auto adjacent = physicalEdges(projection, neighbor);
     const size_t axis = horizontal ? 0 : 1;
     const size_t other = horizontal ? 1 : 0;
-    const umbriel::PreviewGrid grid = umbriel::previewGrid(0, 0, kOutputWidth, kOutputHeight, kZoom, horizontal);
+    const umbriel::PreviewGrid grid = umbriel::previewGrid(kOutputWidth, kOutputHeight, kZoom, horizontal);
     CHECK(std::abs((adjacent[axis] - centered[axis]) - grid.step(horizontal) * kScale) <= 1.0);
     CHECK_EQ(adjacent[other], centered[other]);
     CHECK_EQ(adjacent[other + 2], centered[other + 2]);

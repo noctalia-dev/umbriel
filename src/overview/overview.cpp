@@ -331,9 +331,8 @@ namespace umbriel {
     out.outputScale = state.output->wlr()->scale;
     wlr_output_transformed_resolution(state.output->wlr(), &out.outputPixelWidth, &out.outputPixelHeight);
     out.axis = group != nullptr ? group->workspaceAxis() : WorkspaceAxis::Vertical;
-    const PreviewGrid grid = previewGrid(
-        outputBox.x, outputBox.y, outputBox.width, outputBox.height, zoom, out.axis == WorkspaceAxis::Horizontal
-    );
+    const PreviewGrid grid =
+        previewGrid(outputBox.width, outputBox.height, zoom, out.axis == WorkspaceAxis::Horizontal);
     out.previewW = grid.width;
     out.previewH = grid.height;
     out.gap = grid.gap;
