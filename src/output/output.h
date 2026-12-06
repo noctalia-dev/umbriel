@@ -42,6 +42,7 @@ namespace umbriel {
   enum class HdrMode;
   enum class SdrGamut;
   enum class SdrTransfer;
+  class OutputZoom;
   class Server;
   class View;
   class WorkspaceGroup;
@@ -98,6 +99,7 @@ namespace umbriel {
     void applyOutputEffects();
     EffectSlot& screenEffectSlot() { return m_screenEffectSlot; }
     const EffectSlot& screenEffectSlot() const { return m_screenEffectSlot; }
+    OutputZoom& zoom() { return *m_zoom; }
     // Captures are released only by a built frame: asks for one when the last frame kept effects out of a capture.
     void scheduleEffectCaptureRelease();
     // Drawn frames that advanced persistent effects' time.
@@ -353,6 +355,7 @@ namespace umbriel {
     bool m_effectFrameDue = false;
     bool m_effectFrameArmed = false;
     EffectSlot m_screenEffectSlot;
+    std::unique_ptr<OutputZoom> m_zoom;
     EffectAudio m_effectAudio{}; // bands and availability latched at the last effect frame
     uint64_t m_effectFrames = 0;
     float m_effectSeconds = 0.0F;

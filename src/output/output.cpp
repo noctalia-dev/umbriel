@@ -17,6 +17,7 @@
 #include "output/hdr_metadata.h"
 #include "output/identity.h"
 #include "output/mode_selection.h"
+#include "output/output_zoom.h"
 #include "output/rendered_state_commit.h"
 #include "output/sdr_format.h"
 #include "overview/overview.h"
@@ -189,6 +190,9 @@ namespace umbriel {
       std::abort();
     }
     wlr_scene_output_set_direct_scanout_enabled(m_sceneOutput, configuredDirectScanoutEnabled());
+    // Before the first commit: effectCapturePending() reads it.
+    m_zoom = std::make_unique<OutputZoom>(*this);
+    m_server->registerAnimatable(m_zoom.get());
 
     m_frame.notify = onFrame;
     wl_signal_add(&m_output->events.frame, &m_frame);
@@ -348,7 +352,9 @@ namespace umbriel {
 
   bool Output::effectCapturePending(int captureLocks) const {
     // Keyed on configuration, not instances: a close snapshot keeps its window slots after its instances leave.
-    return captureLocks > 0 && !config().effects.inCapture && m_server->effects().inPlaceReferenced();
+    return captureLocks > 0
+        && !config().effects.inCapture
+        && (m_server->effects().inPlaceReferenced() || m_zoom->zoomed());
   }
 
   bool Output::captureExclusionPending(int captureLocks) const {
@@ -1603,6 +1609,7 @@ namespace umbriel {
   }
 
   Output::~Output() {
+    m_server->unregisterAnimatable(m_zoom.get());
     if (m_backgroundPopupUpdate.link.next != nullptr) {
       wl_list_remove(&m_backgroundPopupUpdate.link);
       m_backgroundPopupUpdate.link.next = nullptr;

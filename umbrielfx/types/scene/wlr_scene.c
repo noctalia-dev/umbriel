@@ -3295,6 +3295,7 @@ static bool scene_output_render_compositions(
       *capture_failed = capture_exclusion && fx_pass->animation_failed;
     }
     wlr_output_add_software_cursors_to_render_pass(output, render_pass, &data->damage);
+    render_output_zoom(output_effects, &clean);
     if (!*capture_failed && fx_render_pass_save_effect_capture(fx_pass)) {
       fx_pass->output_buffer->effect_capture_owner = scene_output;
       // Start the display composition from the background again.
@@ -3849,6 +3850,7 @@ static bool scene_output_build_state(
 
   if (!cursors_drawn) {
     wlr_output_add_software_cursors_to_render_pass(output, render_pass, &render_data.damage);
+    render_output_zoom(output_effects, &render_data);
   }
 
   if (blur_saved_pixels != NULL) {

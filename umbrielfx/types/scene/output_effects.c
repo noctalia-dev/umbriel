@@ -11,6 +11,7 @@
 #include <pixman.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wlr/util/log.h>
 
 // Drops the effect captures this scene output saved into its swapchain buffers.
 void output_effects_release_capture(struct wlr_scene_output* scene_output) {
@@ -40,8 +41,10 @@ static void scene_output_effects_destroy(struct wlr_addon* addon) {
   effects->output->output_effects_configured = false;
   fx_effect_shader_unref(effects->screen);
   fx_effect_shader_unref(effects->cursor);
+  fx_effect_shader_unref(effects->zoom);
   fx_animation_history_finish(&effects->screen_history);
   fx_animation_history_finish(&effects->cursor_history);
+  fx_animation_history_finish(&effects->zoom_history);
   wl_list_remove(&effects->destroy.link);
   wlr_addon_finish(addon);
   free(effects);
@@ -73,6 +76,7 @@ struct scene_output_effects* scene_output_effects_get(struct wlr_scene_output* o
   effects->output = output;
   fx_animation_history_init(&effects->screen_history);
   fx_animation_history_init(&effects->cursor_history);
+  fx_animation_history_init(&effects->zoom_history);
   wlr_addon_init(&effects->addon, &output->output->addons, output, &scene_output_effects_impl);
   effects->destroy.notify = scene_output_effects_handle_destroy;
   wl_signal_add(&output->events.destroy, &effects->destroy);
@@ -224,7 +228,8 @@ void wlr_scene_output_set_effect_time(struct wlr_scene_output* output, uint64_t 
 }
 
 static void output_effects_update_configured(struct scene_output_effects* effects) {
-  effects->output->output_effects_configured = effects->screen != NULL || effects->cursor != NULL;
+  effects->output->output_effects_configured =
+      effects->screen != NULL || effects->cursor != NULL || effects->zoom_factor > 1.0;
 }
 
 static const struct fx_animation_parameters output_effects_no_parameters = {0};
@@ -283,6 +288,37 @@ void wlr_scene_output_set_cursor_effect(
   output_effects_damage_cursor(effects);
 }
 
+static const char output_zoom_source[] =
+    "uniform vec3 umbriel_zoom;\n"
+    "vec4 screen(vec2 uv) { return umbriel_sample(umbriel_zoom.xy + (uv - umbriel_zoom.xy) / umbriel_zoom.z); }\n";
+
+void wlr_scene_output_set_zoom(struct wlr_scene_output* output, double factor, double u, double v) {
+  const bool active = factor > 1.0;
+  struct scene_output_effects* effects = scene_output_effects_get(output, active);
+  if (effects == NULL) {
+    return;
+  }
+  if (!active) {
+    factor = 0.0;
+  }
+  if (effects->zoom_factor == factor && (!active || (effects->zoom_u == u && effects->zoom_v == v))) {
+    return;
+  }
+  if (active && effects->zoom == NULL) {
+    effects->zoom =
+        fx_effect_shader_create(output->output->renderer, FX_EFFECT_SCREEN, output_zoom_source, "output zoom");
+    if (effects->zoom == NULL) {
+      wlr_log(WLR_ERROR, "Cannot compile the output zoom program; the output stays unzoomed");
+      return;
+    }
+  }
+  effects->zoom_factor = factor;
+  effects->zoom_u = u;
+  effects->zoom_v = v;
+  output_effects_update_configured(effects);
+  scene_output_damage_whole(output);
+}
+
 void wlr_scene_output_set_effect_pointer(struct wlr_scene_output* output, double lx, double ly, bool visible) {
   if (!output->output_effects_configured) {
     return;
@@ -331,7 +367,10 @@ void wlr_scene_output_set_effect_pointer(struct wlr_scene_output* output, double
 }
 
 bool output_effects_active(const struct scene_output_effects* effects) {
-  return effects != NULL && (effects->screen != NULL || (effects->cursor != NULL && effects->pointer_visible));
+  return effects != NULL
+      && (effects->screen != NULL
+          || effects->zoom_factor > 1.0
+          || (effects->cursor != NULL && effects->pointer_visible));
 }
 
 // Runs one output slot in place over `logical_box` of what the target holds.
@@ -403,4 +442,20 @@ void render_output_effects(struct scene_output_effects* effects, const struct re
     }
   }
   render_output_effect(effects->cursor, &parameters, &effects->cursor_history, &box, pointer, &path, data);
+}
+
+void render_output_zoom(struct scene_output_effects* effects, const struct render_data* data) {
+  if (effects == NULL || effects->zoom_factor <= 1.0 || (data->effect_capture && !data->include_capture_effects)) {
+    return;
+  }
+  const struct wlr_box whole = {.width = data->logical.width, .height = data->logical.height};
+  struct fx_animation_parameters parameters = {0};
+  struct fx_uniform* zoom = fx_parameters_add_uniform(&parameters, "umbriel_zoom", FX_UNIFORM_VEC3, 1);
+  if (zoom == NULL || whole.width <= 0 || whole.height <= 0) {
+    return;
+  }
+  zoom->floats[0] = (float)effects->zoom_u;
+  zoom->floats[1] = (float)effects->zoom_v;
+  zoom->floats[2] = (float)effects->zoom_factor;
+  render_output_effect(effects->zoom, &parameters, &effects->zoom_history, &whole, NULL, NULL, data);
 }

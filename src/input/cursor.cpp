@@ -10,6 +10,7 @@
 #include "layout/layout.h"
 #include "layout/scrolling.h"
 #include "output/output.h"
+#include "output/output_zoom.h"
 #include "overview/overview.h"
 #include "scene/ssd_frame.h"
 #include "server/overlays.h"
@@ -361,6 +362,9 @@ namespace umbriel {
   }
 
   void Cursor::forwardEffectPointer() const {
+    for (const auto& output : m_server->outputs()) {
+      output->zoom().pointerMoved(m_cursor->x, m_cursor->y);
+    }
     if (m_server->effects().cursorEffectActive()) {
       m_server->effects().pointerMoved(m_cursor->x, m_cursor->y, !m_cursorHidden);
     }
