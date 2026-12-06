@@ -146,6 +146,14 @@ expect "maximized box after a covered tile's request" "$(box_of left)" '[20,20,1
 asker f
 expect "visible windows with a covered tile fullscreen" "$(visible)" '["asker","left"]'
 expect "maximized windows with a covered tile fullscreen" "$(maximized)" '["left"]'
+# Leaving that fullscreen puts the covered tile back under the maximized one, not above it.
+"$UMBRIEL" msg window-toggle-fullscreen > /dev/null
+"$UMBRIEL" settle
+read -r asker_x asker_y asker_w asker_h < <(window_by_title asker | jq -r '"\(.x) \(.y) \(.w) \(.h)"')
+grim "$FRAME"
+assert_region_rgb "$FRAME" 10x10+$((asker_x + asker_w / 2))+$((asker_y + asker_h / 2)) 255 0 0 \
+  "maximized left above the tile that left fullscreen"
+expect "visible windows after the covered tile left fullscreen" "$(visible)" '["left"]'
 toggle_maximize
 expect "maximized windows" "$(maximized)" '[]'
 expect "visible windows" "$(visible)" '["asker","bottom","left","top"]'
@@ -164,7 +172,7 @@ for title in left top; do
   tile=$(box_of "$title")
   toggle_maximize
   expect "master: maximized box of $title" "$(box_of "$title")" '[20,20,1240,680]'
-  expect "master: visible windows with $title maximized, asker still fullscreen" "$(visible)" "[\"asker\",\"$title\"]"
+  expect "master: visible windows with $title maximized" "$(visible)" "[\"$title\"]"
   toggle_maximize
   expect "master: restored box of $title" "$(box_of "$title")" "$tile"
 done
@@ -227,4 +235,4 @@ for title in quiet quiet-edges; do
   expect "$title maximized" "$(window_by_title "$title" | jq -c '.maximized or .maximized_to_edges')" false
 done
 
-echo "dwindle and master maximize grow from the tile over drawn neighbours, restore, end on focus, arrival, move, or layout switch, refuse a covered tile's request, show a covered fullscreen, size a maximized opener, survive unfloating in the background, keep covered tiles drawn, cover the same way to the edges, and size refused unfocused openers as tiles"
+echo "dwindle and master maximize grow from the tile over drawn neighbours, restore, end on focus, arrival, move, or layout switch, refuse a covered tile's request, show a covered fullscreen and put it back under, size a maximized opener, survive unfloating in the background, keep covered tiles drawn, cover the same way to the edges, and size refused unfocused openers as tiles"

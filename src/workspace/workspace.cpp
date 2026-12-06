@@ -527,9 +527,6 @@ namespace umbriel {
       m_group->server()->scheduleIpcWorkspacesEvent();
     }
     view->setLayoutCovered(false);
-    if (view == m_coveringTile) {
-      m_coveringTile = nullptr;
-    }
     // Drop the cached holders, so a replacement window is still noticed as new.
     std::erase(m_lastAloneViews, view);
     if (view == m_lastOnlyWindowView) {
@@ -981,11 +978,10 @@ namespace umbriel {
       // A fullscreen tile shows above the covering one, as above any tile.
       view->setLayoutCovered(covering != nullptr && tile && view != covering && !view->scheduledFullscreen());
     }
-    if (covering != m_coveringTile) {
-      m_coveringTile = covering;
-      if (covering != nullptr) {
-        covering->raiseToTop();
-      }
+    // Every arrange, not only when it changes: a covered tile leaving fullscreen is raised on its way back to the tiled
+    // layer. A frame already on top is not restacked.
+    if (covering != nullptr) {
+      covering->raiseToTop();
     }
   }
 

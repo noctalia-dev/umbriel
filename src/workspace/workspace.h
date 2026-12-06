@@ -403,8 +403,8 @@ namespace umbriel {
     View* coveringTile() const;
     // Ends the covering tile's maximize, both kinds.
     void endCovering();
-    // Marks the tiles under the covering tile, raises a new covering tile, and clears the maximize flag of a window the
-    // layout no longer maximizes.
+    // Marks the tiles under the covering tile, keeps the covering tile on top, and clears the maximize flag of a window
+    // the layout no longer maximizes.
     void syncCoveredTiles();
     // A scratchpad workspace reads its pad's visibility fade here, so every caller presents its snapshots the same way.
     void syncCloseSnapshots();
@@ -450,8 +450,6 @@ namespace umbriel {
     std::vector<View*> m_lastAloneViews;
     size_t m_lastOnlyWindowCount = 0;
     View* m_lastOnlyWindowView = nullptr;
-    // The covering tile last raised; compared only, never dereferenced.
-    const View* m_coveringTile = nullptr;
     uint64_t m_lastAloneGeneration = 0;
     int m_slideOffsetX = 0;
     int m_slideOffsetY = 0;
