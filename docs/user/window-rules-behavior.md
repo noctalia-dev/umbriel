@@ -35,7 +35,7 @@ match.app_id = "^firefox$"
 windowed_fullscreen = true
 ```
 
-When the application requests fullscreen, it receives fullscreen state while keeping its normal window size, position, borders, and place in the layout. Panels and neighboring windows stay visible. This also applies to a Wayland application's opening fullscreen request; the rule does not make an ordinary application enter fullscreen by itself.
+When the application requests fullscreen, it receives fullscreen state while keeping its normal window size, position, borders, and place in the layout. Panels and neighboring windows stay visible. This also applies to a fullscreen request the application makes while opening; the rule does not make an ordinary application enter fullscreen by itself.
 
 Leaving fullscreen from the application, for example with Escape, exits the mode. The next fullscreen request uses the rule again. The compositor's `window-toggle-fullscreen` action and the placement rule `default_fullscreen = true` still select real fullscreen. Repeated application requests keep an already real-fullscreen window in real fullscreen.
 
