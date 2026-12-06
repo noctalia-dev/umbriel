@@ -91,7 +91,8 @@ bool render_capture_exclusion(struct render_data* data, const struct wlr_scene_o
   if (!list.failed) {
     const bool prev_has_blur = pass->has_blur;
     const bool prev_skip_no_blur = pass->skip_optimized_no_blur;
-    const struct scene_blur_usage capture_blur = scene_entries_classify_blur(data->output->scene, entries, count);
+    const struct scene_blur_usage capture_blur =
+        scene_entries_classify_blur(data->output->scene, data->effects, entries, count);
     struct render_data capture = *data;
     capture.entries = entries;
     capture.entry_count = count;

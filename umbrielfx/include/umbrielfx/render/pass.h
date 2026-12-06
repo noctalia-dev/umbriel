@@ -208,7 +208,10 @@ struct fx_render_box_shadow_options {
   struct wlr_render_color color;
 };
 
+struct fx_effect_composite;
+
 struct fx_render_blur_pass_options {
+  const struct fx_effect_composite* backdrop;
   struct fx_render_texture_options tex_options;
   const struct fx_render_texture_options* mask_textures;
   size_t mask_texture_count;

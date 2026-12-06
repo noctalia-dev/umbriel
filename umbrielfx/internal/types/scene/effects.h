@@ -40,6 +40,7 @@ struct scene_effects {
   struct wl_list animations; // scene_animation.link
   unsigned transient;
   unsigned persistent;
+  unsigned backdrop;
   unsigned bounded;
   struct wlr_scene_tree* light_layer;
   struct wl_listener light_layer_destroy;
@@ -74,6 +75,9 @@ struct animation_shadow* animation_shadow_get(struct wlr_scene_node* node);
 struct scene_light* scene_light_from_node(struct wlr_scene_node* node);
 
 struct scene_animation* scene_animation_get(struct wlr_scene_node* node);
+
+// The node's own animation when its window slot holds a backdrop program; NULL on a scene without backdrops.
+struct scene_animation* scene_backdrop_animation(const struct scene_effects* effects, struct wlr_scene_node* node);
 
 struct scene_animation* effect_over_node(struct wlr_scene_node* node);
 

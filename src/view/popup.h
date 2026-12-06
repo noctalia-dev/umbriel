@@ -24,11 +24,16 @@ namespace umbriel {
     // Re-reads the blur configuration for every live popup; a popup commits no frame while a menu sits open, so a
     // reload would otherwise leave its blur on screen.
     static void refreshAllBlur();
+    // The popup whose commit listener is on `surface`, or nullptr.
+    static Popup* fromSurface(wlr_surface* surface);
+
+    wlr_scene_blur* blurNode() const { return m_blur.node(); }
+    // Drops the blur node without touching it, for a parent whose scene is already gone.
+    void forgetBlur() { m_blur = {}; }
+    void updateBlur();
 
   private:
     static std::vector<Popup*>& livePopups();
-
-    void updateBlur();
 
     static void onCommit(wl_listener* listener, void* data);
     static void onReposition(wl_listener* listener, void* data);
@@ -38,6 +43,7 @@ namespace umbriel {
     static void onDestroy(wl_listener* listener, void* data);
 
     void handleCommit();
+    void syncBackdrop();
     void handleReposition();
     void handleConfigure();
     void unconstrain();

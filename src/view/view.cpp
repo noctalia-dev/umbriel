@@ -19,6 +19,7 @@
 extern "C" {
 #include <umbrielfx/render/effect.h>
 }
+#include "view/popup.h"
 #include "view/popup_constraint.h"
 #include "view/size_hints.h"
 #include "view/view_internal.h"
@@ -379,6 +380,14 @@ namespace umbriel {
     // A view deleted while its role lives on (server teardown) must not leave the role pointing at freed scene nodes.
     if (m_map.link.next != nullptr) {
       if (m_toplevel != nullptr) {
+        forEachPopupSurface(
+            [](wlr_surface* surface, int, int, void*) {
+              if (Popup* popup = Popup::fromSurface(surface)) {
+                popup->forgetBlur();
+              }
+            },
+            nullptr
+        );
         m_toplevel->base->data = nullptr;
       } else {
         m_xsurface->data = nullptr;

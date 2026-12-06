@@ -1,5 +1,8 @@
 #include "types/scene/render_fx_nodes.h"
 
+#include "render/fx_renderer/effect.h"
+#include "render/fx_renderer/fx_renderer.h"
+#include "types/scene/effects.h"
 #include "types/scene/presentation.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/render/pass.h"
@@ -213,7 +216,13 @@ void render_blur_entry(
     enum wl_output_transform node_transform
 ) {
   struct wlr_scene_blur* blur = wlr_scene_blur_from_node(node);
-  if (!scene_blur_node_effective(scene, blur, NULL)) {
+  struct scene_animation* backdrop = scene_backdrop_animation(data->effects, node);
+  if (backdrop != NULL
+      && (backdrop->shaders[FX_SLOT_WINDOW]->renderer != fx_pass->buffer->renderer
+          || (data->effect_capture && !data->include_capture_effects))) {
+    backdrop = NULL;
+  }
+  if (backdrop == NULL && !scene_blur_node_effective(scene, blur, NULL)) {
     return;
   }
   // Visibility grows by a physical pixel at fractional scales. Clip the blur to the pixels whose centers its
@@ -282,7 +291,27 @@ void render_blur_entry(
   transform_node_box(&blur_clip_box, data, node);
   fx_corner_radii_transform(node_transform, &blur_clip_corners);
 
+  struct fx_effect_composite backdrop_effect;
+  if (backdrop != NULL) {
+    backdrop_effect = (struct fx_effect_composite){
+        .shader = backdrop->shaders[FX_SLOT_WINDOW],
+        .parameters = &backdrop->parameters[FX_SLOT_WINDOW],
+        .audio = data->audio,
+        .box = dst_box,
+        .logical_box = {.x = x, .y = y, .width = blur->width, .height = blur->height},
+        .transform = data->transform,
+        .capture_clip = render_region,
+        .output_clip = render_region,
+        .history = &backdrop->histories[FX_SLOT_WINDOW],
+        .output = data->output->output,
+        .update_history = data->backdrop_group == NULL && !workspace_repeated(node, data),
+        .replace = true,
+        .role = data->effect_capture ? 1 : 0,
+    };
+  }
+
   struct fx_render_blur_pass_options blur_options = {
+      .backdrop = backdrop != NULL ? &backdrop_effect : NULL,
       .tex_options =
           {
               .base =
