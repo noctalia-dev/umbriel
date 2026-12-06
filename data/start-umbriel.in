@@ -186,6 +186,8 @@ if [ "$session_manager" = dinit ]; then
   # A process group of its own lets a stop reach the applications it starts.
   new_group=
   if command -v setsid >/dev/null 2>&1; then new_group=setsid; fi
+  # As a background job it starts with SIGINT and SIGQUIT ignored; the
+  # compositor restores both defaults for the applications it starts.
   UMBRIEL_DINIT_READY_FD=3 ${new_group} @UMBRIEL_EXECUTABLE@ 3>"$ready_dir/ready" &
   umbriel_pid=$!
   wait "$dinit_wait_pid"

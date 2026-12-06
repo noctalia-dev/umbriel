@@ -34,6 +34,9 @@ keys = ("WAYLAND_DISPLAY", "DISPLAY", "UMBRIEL_SOCKET", "PATH", "DINIT_SOCKET_PA
 record = {name: os.environ[name] for name in keys if name in os.environ}
 record["pid"] = os.getpid()
 record["arguments"] = sys.argv[2:]
+# Read before the handlers below replace the inherited dispositions.
+record["ignored"] = int(next(line for line in Path("/proc/self/status").read_text().splitlines()
+                             if line.startswith("SigIgn:")).split()[1], 16)
 def publish(name, text):
     temporary = root / (name + ".tmp." + str(os.getpid()))
     temporary.write_text(text)
@@ -198,6 +201,11 @@ def main():
                 assert record["DINIT_SOCKET_PATH"] == "/configured/application/socket"
                 assert record["UMBRIEL_LOGIN_PROFILE_MARKER"] == "login profile"
                 assert record["WAYLAND_DISPLAY"] == "wayland-0"
+            # The launcher runs the compositor as a background job, which ignores both signals; its
+            # applications must not inherit that. Services inherit the manager's state, not the launcher's.
+            record = json.loads((root / (phase + "-app.json")).read_text())
+            interrupt = (1 << (signal.SIGINT - 1)) | (1 << (signal.SIGQUIT - 1))
+            assert not record["ignored"] & interrupt, "application inherited ignored SIGINT or SIGQUIT"
             assert control("is-started", "umbriel-session", check=False).returncode == 0
             if phase == "normal":
                 record = bus_environment(phase, "ready")
