@@ -52,6 +52,7 @@ Programs run an [action](actions.md) with a typed request instead of the words p
 | effect `cycle`                                           | optional `pool`: string; optional `window` or `output` as for `set`                                              |
 | `<nits> [--output <output>]`                             | `nits`: number; optional `output`: string                                                                        |
 | layout mode                                              | `layout`: `"scrolling"`, `"dwindle"`, `"master"`, `"stacking"`, or `"toggle"`; with `"toggle"`, optional `cycle` |
+| arrangement layout                                       | `layout`: `"scrolling"`, `"dwindle"`, or `"master"` for `workspace-arrange`                                      |
 | `<normal\|tabbed>`                                       | `display`: `"normal"` or `"tabbed"`                                                                              |
 | `<index>`                                                | `index`: integer                                                                                                 |
 | `[skip-confirmation]`                                    | optional `skip_confirmation`: boolean                                                                            |
@@ -70,6 +71,7 @@ Programs run an [action](actions.md) with a typed request instead of the words p
 ```json
 {"cmd":"action","action":"workspace-switch","workspace":2,"output":"DP-1"}
 {"cmd":"action","action":"workspace-set-layout","layout":"toggle","cycle":["scrolling","master"]}
+{"cmd":"action","action":"workspace-arrange","layout":"master"}
 {"cmd":"action","action":"session-quit","skip_confirmation":true}
 ```
 
@@ -89,8 +91,8 @@ Window state follows what Umbriel has decided, ahead of the client's redraw, the
 | `maximized_to_edges` | Maximized without gaps, struts, or borders                                                                                                                                                                                                                                   |
 | `pinned`             | Pinned above other windows on every workspace of its output. Its `workspace` is always the output's active workspace                                                                                                                                                         |
 | `minimizable`        | Supports minimize in its current placement: a mapped, unattached floating window on a workspace, outside a scratchpad and not pinned. Matches the minimize capability offered to the application; fullscreen or an active move or resize can still reject a minimize request |
-| `minimized`          | Hidden by `window-minimize`, the application, or a taskbar; see [Minimize](window-states.md#minimize)                                                                                                                                                                        |
-| `visible`            | On its output's active workspace (or pinned), not a hidden tab, not minimized, and not in a hidden scratchpad; it may still be scrolled out of view                                                                                                                          |
+| `minimized`          | Hidden by `window-minimize`, the application, or the desktop shell; see [Minimize](window-states.md#minimize)                                                                                                                                                                |
+| `visible`            | On its output's active workspace (or pinned), not a hidden tab, not covered by a maximized tile, not minimized, and not in a hidden scratchpad; it may still be scrolled out of view                                                                                         |
 | `parent`             | ID of the window the client named as its parent, or `""`                                                                                                                                                                                                                     |
 | `column`, `row`      | Place in a scrolling strip, from 0; `-1` for floating windows and other layouts                                                                                                                                                                                              |
 
@@ -185,6 +187,8 @@ Payloads are full snapshots rather than deltas. Replace local state with the new
 Floating-window moves and windows carried by `xdg-toplevel-drag-v1` are reported while the drag is still held; `x` and `y` follow the drag position, including when a carried window normally belongs to the tiled layout. Outside a drag, positions report layout targets rather than animation progress. Size updates follow committed client geometry, including mouse and keyboard resizes.
 
 An unknown family returns an error and closes the subscription.
+
+The `overview` payload contains `open` and `mode` (`"workspaces"` or `"spread"`). `open` becomes false when closing starts.
 
 ### Screencast payload
 
@@ -295,6 +299,20 @@ Disconnect, malformed or oversized input, or 250 ms without a snapshot closes th
 `umbriel config-replace <path>` loads and watches a different configuration file in the running compositor. The path must be absolute. On success, the new file and its includes replace the previous watch set, and later reloads use the new file. A missing, unreadable, or invalid file returns an error and leaves the active configuration and watch set unchanged. Warnings do not reject a replacement. [Runtime overrides](configuration.md#runtime-overrides) stay applied over the new file.
 
 `umbriel config set`, `config get`, and `config unset` manage [runtime overrides](configuration.md#runtime-overrides). Their requests are `{"cmd":"config-set","args":["<key>","<value>"]}`, `{"cmd":"config-get","args":["<key>"]}`, and `{"cmd":"config-unset","args":["<key>"]}` (or `["--all"]`).
+
+## Shell completions
+
+`umbriel completions <bash|zsh|fish>` prints a completion script. Packages install it for bash, zsh, and fish under `share/bash-completion/completions`, `share/zsh/site-functions`, and `share/fish/vendor_completions.d` with no further setup; an uninstalled build can eval it instead:
+
+```sh
+eval "$(umbriel completions bash)"       # bash
+eval "$(umbriel completions zsh)"        # zsh
+umbriel completions fish | source        # fish
+```
+
+Completion covers every action and its arguments, every IPC subcommand and its flags, the `config` subcommands (`validate`, `schema`, `set`, `get`, `unset`), `subscribe` event names, and `completions` shells. Action arguments complete the vocabulary their parser accepts: layout modes and `toggle` sequences, window regions, stacking anchors, `normal`/`tabbed`, scratchpad and submap names, effect preset and pool names, and `--output`/`--window`/`--name` flags that the action takes.
+
+Configured names (outputs, workspaces, scratchpads, submaps, effect presets and pools) come from the configuration file and need no session. Output names, window ids, workspace names, and effect pool names also come from the running compositor when it answers within a 120 ms budget that covers the whole request (connect, send, and reply); a stopped or absent compositor simply leaves those arguments out. Set `UMBRIEL_COMPLETE_LIVE=0` to skip that query entirely. `umbriel complete -- <word>...` is the callback the scripts use: it prints `candidate<TAB>description` lines, or exits 2 for a path (`-c`) and 3 for a command line (`spawn`, the startup `-s` flag), which the shell completes itself.
 
 ## Virtual outputs
 

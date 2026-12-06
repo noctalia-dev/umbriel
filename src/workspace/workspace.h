@@ -179,6 +179,44 @@ namespace umbriel {
         NamedScrollingColumnChange change
     );
     void layoutDetach(View* view, bool animate = false);
+    // What a tile leaves behind when its view starts floating: where the layout drew it, and the column extent to
+    // restore if the view tiles again. `slot` is empty when the view was not in the layout.
+    struct ReleasedTile {
+      std::optional<wlr_box> slot;
+      std::optional<double> extent;
+      bool remaximize = false;
+    };
+    // Takes `view` out of the layout so it can float, settling any pending arrange first so the slot does not depend
+    // on frame timing. A full-width column gives up that state with it.
+    ReleasedTile releaseTile(View& view);
+    // Gives the scrolling column `view` just created back the extent it had before it floated; joining a named column
+    // keeps that column's established extent, so `ownsExtent` is false there. Returns whether `view` has a scrolling
+    // column, which consumes the saved extent either way.
+    bool restoreTileExtent(View& view, std::optional<int> extentPx, std::optional<double> extent, bool ownsExtent);
+    // A tiled view changed the size it presents (fullscreen, maximize to edges): scroll it into view unless `reveal` is
+    // false (an opener that leaves focus elsewhere), and arrange.
+    // `Now` arranges on this stack, for transitions whose client configure is already scheduled or must carry the new
+    // size before the client commits again; `NextFrame` records the arrange for the next frame.
+    enum class ArrangeTiming : uint8_t { Now, NextFrame };
+    void presentTileChange(View& view, ArrangeTiming timing, bool animate, bool reveal = true);
+    // Maximizes a tiled window: its scrolling column spans the viewport, or in Dwindle and Master the tile fills the
+    // layout area over the others. Arranges at the next frame.
+    void setColumnFullWidth(View& view, bool fullWidth, bool animate);
+    // Whether `view` may maximize (either kind) over the other tiles. In Dwindle and Master a tile never covers the
+    // focused tile; with focus on a float or nowhere it may. Other layouts cover nothing, so always true.
+    bool mayCover(const View& view) const;
+    // Whether a tiled window opening without focus would be refused a maximize (either kind) here.
+    bool refusesUnfocusedCover() const;
+    // Takes a fullscreen tile covering `view` out of fullscreen, for an explicit focus of a tile under it in Dwindle or
+    // Master.
+    void endFullscreenOver(const View& view);
+    // The width fraction of `view`'s scrolling column, or nullopt when it is not in one.
+    std::optional<double> columnWidthFraction(const View& view) const;
+    // The width fraction a new scrolling column gets. Only meaningful on a scrolling workspace.
+    double defaultColumnWidthFraction() const;
+    // Applies a window rule's extent to `view`'s scrolling column, pixels over a fraction, and arranges at the next
+    // frame. Does nothing when the view has no scrolling column.
+    void setColumnExtent(View& view, std::optional<int> extentPx, std::optional<double> extent);
     // Keeps a closed tile's held snapshot until the tiles filling its space have redrawn at their new sizes.
     void holdCloseSnapshot(CloseSnapshotId snapshot);
     // Focus is about to move with a layout change: to an opening tile, or away from a closing one. Members keep drawing
@@ -188,6 +226,10 @@ namespace umbriel {
     // Whether `view` records focus changes instead of drawing them; see deferFocusChrome.
     bool defersFocusChrome(const View* view) const;
     void arrange(bool animate = true);
+    // Calculate boxes with a temporary tiling layout and apply them to the ordinary floating windows in a stacking
+    // workspace. The active layout is never replaced or otherwise mutated. False when no window was placed. When the
+    // focused window was placed and `focusedTarget` is set, it receives that window's final content box.
+    bool arrangeFloatingWithLayout(LayoutMode mode, wlr_box* focusedTarget = nullptr);
     // Record that the layout is stale instead of rebuilding it now. The work runs once, before the next frame, however
     // many times this is called in between: a touchpad swipe marks on every motion event, and unrelated paths reached
     // in the same frame (a focus change, a config reload, a client's fullscreen commit) coalesce into one arrange.
@@ -266,7 +308,7 @@ namespace umbriel {
     // A removal hands focus to a survivor while the column focus came from is leaving, so the reveal that follows can
     // only fit: the removal itself is what judges the pair.
     void noteRemovalOfFocusedColumn(int columnIndex);
-    void snapVisible(const View* view);
+    void snapAcrossViewportFill(const View* view);
     double scrollFractionToReveal(const View* view) const;
     void applyVisibility();
     void beginSwitchTransition();
@@ -294,7 +336,9 @@ namespace umbriel {
     // Own every view close snapshot so it follows workspace visibility and translation: the workspace translates the
     // snapshot with its slides and hides it while the workspace is not showing. A scratchpad workspace is always
     // active, so its snapshots instead follow the pad's own visibility fade.
-    void trackCloseSnapshot(CloseSnapshotId id, const wlr_box& outputBox);
+    // `tiled`: the snapshot is of a window in this workspace's tiled layer, so it fades in place under the floating
+    // layer instead of over every window.
+    void trackCloseSnapshot(CloseSnapshotId id, const wlr_box& outputBox, bool tiled);
     // Drop `view` from the running motion without touching its presentation; the caller now owns its box.
     void releaseLayoutMotion(View* view);
     // The running motion's progress, for the windows_move shader; null when no motion runs.
@@ -355,6 +399,18 @@ namespace umbriel {
     bool heldOpenerAlive(const View* view) const;
     void resumeHeldOpeners();
     void endLayoutMotion();
+    // Dwindle and Master maximize: the motion starts from the boxes on screen.
+    void setTileMaximized(View& view, bool maximized, bool animate);
+    bool tilesCover() const { return m_layoutMode == LayoutMode::Dwindle || m_layoutMode == LayoutMode::Master; }
+    // In Dwindle and Master, the tile maximized (either kind) over the others, or nullptr.
+    View* coveringTile() const;
+    // In Dwindle and Master, a fullscreen tile, or nullptr.
+    View* fullscreenTile() const;
+    // Ends the covering tile's maximize, both kinds.
+    void endCovering();
+    // Marks the tiles under the covering tile, keeps the covering tile on top, and clears the maximize flag of a window
+    // the layout no longer maximizes.
+    void syncCoveredTiles();
     // A scratchpad workspace reads its pad's visibility fade here, so every caller presents its snapshots the same way.
     void syncCloseSnapshots();
     void discardCloseSnapshots();
@@ -406,6 +462,8 @@ namespace umbriel {
     wlr_scene_tree* m_tree = nullptr;
     wlr_scene_tree* m_tileShadowLayer = nullptr;
     wlr_scene_tree* m_tiledLayer = nullptr;
+    // Close and held snapshots of tiles, above the live tiles and below the floating layer.
+    wlr_scene_tree* m_tiledSnapshotLayer = nullptr;
     wlr_scene_tree* m_floatingLayer = nullptr;
     wlr_scene_tree* m_fullscreenTree = nullptr;
     struct LayoutMotion {
@@ -444,6 +502,7 @@ namespace umbriel {
     struct TrackedCloseSnapshot {
       CloseSnapshotId id = kInvalidCloseSnapshot;
       wlr_box canvas{};
+      bool inTree = false; // under m_tree, so it already follows the workspace slide
     };
     std::vector<TrackedCloseSnapshot> m_trackedCloseSnapshots;
     TabPresenter m_tabs{*this};

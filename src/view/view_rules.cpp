@@ -136,36 +136,26 @@ namespace umbriel {
         && !scheduledFullscreen()
         && !m_maximizedToEdges
         && !scheduledMaximized()) {
-      ScrollingLayout* scrolling = m_workspace->scrollingLayout();
-      if (scrolling != nullptr) {
-        const int column = scrolling->columnOf(this);
-        if (column >= 0) {
-          // Pixel rules take precedence over fraction rules
-          if (delta.defaultScrollingExtentPx) {
-            const int target = *delta.defaultScrollingExtentPx;
-            const double current = scrolling->widthFraction(column);
-            if (target != current) {
-              m_aloneSavedWidthFrac = current;
-              scrolling->setWidthFromPixels(column, m_workspace->scrollViewportExtent(), target);
-              m_workspace->markArrange();
-              m_aloneAction = AloneAction::Width;
-              return true;
-            }
-          } else if (delta.defaultScrollingExtent) {
-            const double target = *delta.defaultScrollingExtent;
-            const double current = scrolling->widthFraction(column);
-            if (target != current) {
-              m_aloneSavedWidthFrac = current;
-              scrolling->setWidthFraction(column, target);
-              m_workspace->markArrange();
-              m_aloneAction = AloneAction::Width;
-              return true;
-            }
+      if (const std::optional<double> current = m_workspace->columnWidthFraction(*this)) {
+        // Pixel rules take precedence over fraction rules
+        if (delta.defaultScrollingExtentPx) {
+          if (*delta.defaultScrollingExtentPx != *current) {
+            m_aloneSavedWidthFrac = current;
+            m_workspace->setColumnExtent(*this, delta.defaultScrollingExtentPx, std::nullopt);
+            m_aloneAction = AloneAction::Width;
+            return true;
           }
-          m_aloneSavedWidthFrac = scrolling->widthFraction(-1);
-          m_aloneAction = AloneAction::Width;
-          return true;
+        } else if (delta.defaultScrollingExtent) {
+          if (*delta.defaultScrollingExtent != *current) {
+            m_aloneSavedWidthFrac = current;
+            m_workspace->setColumnExtent(*this, std::nullopt, delta.defaultScrollingExtent);
+            m_aloneAction = AloneAction::Width;
+            return true;
+          }
         }
+        m_aloneSavedWidthFrac = m_workspace->defaultColumnWidthFraction();
+        m_aloneAction = AloneAction::Width;
+        return true;
       }
     }
     return false;
@@ -192,15 +182,12 @@ namespace umbriel {
       break;
     case AloneAction::Width:
       if (m_workspace != nullptr) {
-        ScrollingLayout* scrolling = m_workspace->scrollingLayout();
-        if (scrolling != nullptr) {
-          const int column = scrolling->columnOf(this);
-          if (column >= 0) {
-            const std::optional<double> notAloneWidth = resolveRulesWithAlone(false).defaultScrollingExtent;
-            const double restore = notAloneWidth.value_or(m_aloneSavedWidthFrac.value_or(scrolling->widthFraction(-1)));
-            scrolling->setWidthFraction(column, restore);
-            m_workspace->markArrange();
-          }
+        if (m_workspace->columnWidthFraction(*this)) {
+          const std::optional<double> notAloneWidth = resolveRulesWithAlone(false).defaultScrollingExtent;
+          m_workspace->setColumnExtent(
+              *this, std::nullopt,
+              notAloneWidth.value_or(m_aloneSavedWidthFrac.value_or(m_workspace->defaultColumnWidthFraction()))
+          );
         }
         m_aloneSavedWidthFrac.reset();
       }
@@ -530,7 +517,6 @@ namespace umbriel {
       setPinned(*rule.defaultPinned, false);
     }
 
-    ScrollingLayout* scrolling = m_workspace != nullptr ? m_workspace->scrollingLayout() : nullptr;
     const bool defaultExtentChanged = unseenInitialExtentValue(
         rule.defaultScrollingExtentPx, rule.defaultScrollingExtent, m_initialRuleHistory,
         &ResolvedWindowRule::defaultScrollingExtentPx, &ResolvedWindowRule::defaultScrollingExtent
@@ -549,17 +535,9 @@ namespace umbriel {
         ownsNamedScrollingColumnExtent && (!m_displacedHome || m_ownsNamedScrollingColumnExtent);
     if (defaultExtentChanged
         && m_tiled
-        && scrolling != nullptr
+        && m_workspace != nullptr
         && (!m_namedScrollingColumnName || canResizeCurrentNamedScrollingColumn)) {
-      const int column = scrolling->columnOf(this);
-      if (column >= 0) {
-        if (rule.defaultScrollingExtentPx) {
-          scrolling->setWidthFromPixels(column, m_workspace->scrollViewportExtent(), *rule.defaultScrollingExtentPx);
-        } else if (rule.defaultScrollingExtent) {
-          scrolling->setWidthFraction(column, *rule.defaultScrollingExtent);
-        }
-        m_workspace->markArrange();
-      }
+      m_workspace->setColumnExtent(*this, rule.defaultScrollingExtentPx, rule.defaultScrollingExtent);
     }
     if (defaultExtentChanged && !m_tiled) {
       m_savedScrollingExtentPx = rule.defaultScrollingExtentPx;
@@ -651,6 +629,7 @@ namespace umbriel {
     return {
         .focused = m_borderFocusedState,
         .floating = !m_tiled,
+        .fullscreen = scheduledFullscreen(),
         .maximized = scheduledMaximized(),
         .maximizedToEdges = m_maximizedToEdges,
         .pinned = m_pinned,
@@ -733,6 +712,20 @@ namespace umbriel {
     if (m_titleBarButtons != rule.titleBarButtons) {
       m_titleBarButtons = rule.titleBarButtons;
       syncTitleBarButtons();
+    }
+    const Config::Appearance::TitleBar titleBarStyle = resolveTitleBarStyle(config().appearance.titleBar, rule);
+    if (m_titleBarStyle != titleBarStyle) {
+      const bool heightChanged = m_titleBarStyle.height != titleBarStyle.height;
+      m_titleBarStyle = titleBarStyle;
+      syncTitleBarStyle();
+      if (heightChanged) {
+        refreshTitleBar();
+      }
+    }
+    const Config::Colors::TitleBar titleBarColors = resolveTitleBarColors(config().colors.titleBar, rule);
+    if (m_titleBarColors != titleBarColors) {
+      m_titleBarColors = titleBarColors;
+      syncTitleBarColors();
     }
     // Tile spacing stays on the global border width, so a decoration change redraws this window without an arrange.
     const bool ringChanged = m_decoration.applyRule(rule);

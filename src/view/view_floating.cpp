@@ -30,7 +30,7 @@ namespace umbriel {
     const int border = rule.borderWidth.value_or(config().appearance.borderWidth)
         + rule.outerBorderWidth.value_or(config().appearance.outerBorderWidth);
     const int bar = wantsTitleBar(rule.titleBar.value_or(config().appearance.titleBar.mode))
-        ? config().appearance.titleBar.height
+        ? rule.titleBarHeight.value_or(config().appearance.titleBar.height)
         : 0;
     int width = 0;
     int height = 0;
@@ -282,7 +282,8 @@ namespace umbriel {
       origin.x = area.x + area.width - geo.width;
       break;
     case WLR_EDGE_TOP:
-      origin.y = area.y;
+      // The origin is the client's top; a title bar sits above it inside the margin.
+      origin.y = area.y + titleBarHeight();
       break;
     case WLR_EDGE_BOTTOM:
       origin.y = area.y + area.height - geo.height;

@@ -196,9 +196,16 @@ namespace umbriel {
     // Physics spring: continues from the current value with `initialVelocity` in units per second and settles when
     // the solver reaches the target. Retargeting runs the same solver, but from rest over a precomputed duration.
     void settleSpring(double to, const SpringConfig& spring, double initialVelocity = 0.0);
+    static constexpr double kAlphaQuantizationSteps = 255.0;
     // Stop a physics spring once its remaining energy cannot leave the projected target's pixel rounding cell. Returns
     // true only when the spring was finished. The solver remains untouched while any visible motion is still possible.
     [[nodiscard]] bool finishSpringTail(double pixelsPerUnit);
+    // Stop a spring (physics or duration-based) once its remaining displacement bound is below half a quantized step
+    // (e.g. stepsPerUnit = 255.0 for 8-bit alpha). Returns true only when the spring was finished.
+    bool finishQuantizedSpringTail(double stepsPerUnit);
+    // Seed the animation start clock (e.g. from the latest vblank) so the first tick advances immediately instead of
+    // stalling for one frame at elapsed = 0. No-op if not animating or already started.
+    void seedStartMsec(double startMsec);
     // Shift from, current and target by the same amount, keeping any motion intact. For a coordinate space that is
     // renumbered under a running animation.
     void translate(double delta);

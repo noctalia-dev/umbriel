@@ -93,9 +93,6 @@ namespace umbriel {
       return false;
     }
     render();
-    if (!visible()) {
-      m_server.failGlobalShortcuts();
-    }
     return true;
   }
 
@@ -109,9 +106,6 @@ namespace umbriel {
     }
     ++m_shortcutPage;
     render();
-    if (!visible()) {
-      m_server.failGlobalShortcuts();
-    }
   }
 
   void QuitConfirm::hide() {
@@ -126,13 +120,12 @@ namespace umbriel {
     m_shortcutOutput = nullptr;
   }
 
-  void QuitConfirm::relayout() {
-    if (m_tree != nullptr) {
-      render();
-      if (m_kind == Kind::GlobalShortcuts && !visible()) {
-        m_server.failGlobalShortcuts();
-      }
+  bool QuitConfirm::relayout() {
+    if (m_tree == nullptr) {
+      return false;
     }
+    render();
+    return !visible();
   }
 
   void QuitConfirm::render() {
@@ -197,7 +190,7 @@ namespace umbriel {
         : m_kind == Kind::InputEmulation
         ? std::format(
               "An X11 application claiming to be '{}' wants to control your pointer and keyboard.\n"
-              "Enter allows it for this Umbriel session; any other key or click denies it.",
+              "Enter allows it for this Umbriel session; Escape denies it.",
               m_application
           )
         : m_kind == Kind::SessionQuit

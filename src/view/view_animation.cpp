@@ -54,9 +54,7 @@ namespace umbriel {
         ? 1.0F
         : static_cast<float>(m_ruleOpacity.current());
     const float fade = fadeComposited() ? 1.0F : m_fadeAlpha;
-    return std::clamp(
-        fade * ruleOpacity * m_dragOpacity * m_overviewOpacity * static_cast<float>(m_focusDim.current()), 0.0F, 1.0F
-    );
+    return std::clamp(fade * ruleOpacity * m_dragOpacity * m_overviewOpacity, 0.0F, 1.0F);
   }
 
   bool View::fullscreenOpaque() const {
@@ -94,13 +92,14 @@ namespace umbriel {
     // The analytic fallback still follows the lifecycle fade. Shader-shaped
     // shadows get their opacity from captured pixels instead of this multiplier.
     const float shadowOpacity = fadeComposited() ? effective * m_fadeAlpha : effective;
-    m_decoration.setAlpha(shadowOpacity, blurAlpha());
+    m_decoration.setAlpha(shadowOpacity, surfaceBlurAlpha());
     if (m_chromeAttachment != nullptr) {
       m_chromeAttachment->setAlpha(chromeAlpha());
     }
     if (m_ssdFrame != nullptr) {
       m_ssdFrame->setAlphas(chromeAlpha(), blurAlpha());
     }
+    syncFocusShade();
   }
 
   void View::setOverviewOpacity(float opacity) {
@@ -410,24 +409,33 @@ namespace umbriel {
     }
     cancelPositionAnimation();
     m_dragOpacity = config().appearance.dragOpacity;
-    // The insert hint sits below the dragged window, out of reach of the cached background blur.
-    m_decoration.setBlurLive(true);
-    if (m_ssdFrame != nullptr) {
-      m_ssdFrame->setBlurLive(true);
-    }
+    setDragHintVisible(false);
     setFadeAlpha(m_fadeAlpha);
     if (m_inScratchpad) {
       // A scratchpad lifted over fullscreen sits above the drag tree's usual place; keep the member above its backdrop.
-      wlr_scene_node_place_above(&m_server->dragTree()->node, &m_server->scratchpadTree()->node);
+      m_server->sceneRoots().liftDragAbove(SceneRoot::Scratchpads);
     } else if (m_pinned) {
-      wlr_scene_node_place_above(&m_server->dragTree()->node, &m_server->pinnedTree()->node);
+      m_server->sceneRoots().liftDragAbove(SceneRoot::Pinned);
     } else if (m_workspace != nullptr && m_workspace->floatingLayerRaised()) {
-      wlr_scene_node_place_above(&m_server->dragTree()->node, &m_server->fullscreenTree()->node);
+      m_server->sceneRoots().liftDragAbove(SceneRoot::Fullscreen);
     }
-    setSceneParent(m_server->dragTree());
+    setSceneParent(m_server->sceneRoots().tree(SceneRoot::Drag));
     setNodeEnabled(true);
     resetSurfaceClip();
     raiseToTop();
+  }
+
+  void View::setDragHintVisible(bool visible) {
+    // A translucent drag or a hint below the window needs the live scene, outside the cached background blur.
+    const bool live = visible || m_dragOpacity < 1.0F;
+    if (m_dragBlurLive == live) {
+      return;
+    }
+    m_dragBlurLive = live;
+    m_decoration.setBlurLive(live);
+    if (m_ssdFrame != nullptr) {
+      m_ssdFrame->setBlurLive(live);
+    }
   }
 
   bool View::beginDragPhysics(double localX, double localY) {
@@ -532,12 +540,9 @@ namespace umbriel {
     // resting presentation below is re-applied through a real reconfigure.
     resetPresentedSurface();
     m_dragOpacity = 1.0F;
-    m_decoration.setBlurLive(false);
-    if (m_ssdFrame != nullptr) {
-      m_ssdFrame->setBlurLive(false);
-    }
+    setDragHintVisible(false);
     setFadeAlpha(m_fadeAlpha);
-    wlr_scene_node_place_below(&m_server->dragTree()->node, &m_server->dragIconTree()->node);
+    m_server->sceneRoots().settleDrag();
     if (m_pinned) {
       restorePinnedSceneParent();
       if (m_workspace != nullptr) {
@@ -1020,7 +1025,10 @@ namespace umbriel {
         wlr_scene_node_set_animation(surfaceNode, FX_SLOT_WINDOWS_RESIZE, resizeShader, &parameters);
         const wlr_box empty{};
         wlr_scene_node_set_animation_output_clip(surfaceNode, m_heldSnapshotMasked ? &empty : nullptr);
-        m_resizeCrossfadeSlotBound = true;
+        if (!m_resizeCrossfadeSlotBound) {
+          m_resizeCrossfadeSlotBound = true;
+          applyEffectiveOpacity();
+        }
       } else if (m_resizeCrossfadeSlotBound) {
         if (surfaceNode != nullptr) {
           wlr_scene_node_set_animation_output_clip(surfaceNode, nullptr);
@@ -1029,6 +1037,7 @@ namespace umbriel {
         m_resizeCrossfadeSlotBound = false;
         m_resizeCrossfadeTransitionId = 0;
         m_resizeCrossfadeStartMsec.reset();
+        applyEffectiveOpacity();
       }
     }
     // Only the view's own content tree deforms; overview cards stay rigid.
@@ -1212,10 +1221,16 @@ namespace umbriel {
       active = true;
     }
     if (m_focusDim.tick(nowMsec)) {
-      setFadeAlpha(m_fadeAlpha);
+      if (effectRegistry().animationPreset(AnimationEvent::DimUnfocused) == nullptr) {
+        m_focusDim.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
+      }
+      syncFocusShade();
       active = active || m_focusDim.animating();
     }
     const bool opacityChanged = m_ruleOpacity.tick(nowMsec);
+    if (opacityChanged) {
+      m_ruleOpacity.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
+    }
     const bool blurChanged = m_ruleBlur.tick(nowMsec);
     if (opacityChanged || blurChanged) {
       setFadeAlpha(m_fadeAlpha);
@@ -1227,6 +1242,7 @@ namespace umbriel {
       active = active || m_ruleOpacity.animating() || m_ruleBlur.animating();
     }
     if (m_modalShadeAlpha.tick(nowMsec)) {
+      m_modalShadeAlpha.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
       syncModalShade();
       active = active || m_modalShadeAlpha.animating();
     }
@@ -1416,6 +1432,15 @@ namespace umbriel {
     if (ctx.buffersCopied == 0) {
       wlr_scene_node_destroy(&snap->node);
       return kInvalidCloseSnapshot;
+    }
+    // The copy keeps the unfocused shade, so a window closing unfocused does not brighten as it goes.
+    if (m_focusShade != nullptr && m_focusShade->node.enabled) {
+      if (wlr_scene_rect* shade =
+              wlr_scene_rect_create(content, m_focusShade->width, m_focusShade->height, m_focusShade->color)) {
+        shade->accepts_input = false;
+        wlr_scene_node_set_position(&shade->node, m_focusShade->node.x, m_focusShade->node.y);
+        wlr_scene_rect_set_corner_radii(shade, m_focusShade->corners);
+      }
     }
 
     wlr_scene_node_copy_animations_for_snapshot(&snap->node, &m_contentTree->node);
