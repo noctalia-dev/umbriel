@@ -326,8 +326,8 @@ capture_assert_hidden() {
   [[ $count == 0 ]] || { echo "protected pixels leaked: $count"; return 1; }
 }
 
-# The first protection field belongs to the magenta window. Later rules stay
-# unchanged so feedback tests can keep another owner protected throughout.
+# Toggle the first block_capture key, which a check gives the rule under test.
+# Later rules stay unchanged so feedback tests can keep another owner protected throughout.
 capture_set_protection() {
   sed -i "0,/^block_capture = /s/^block_capture = .*/block_capture = $1/" "$UMBRIEL_CONFIG"
   "$UMBRIEL" msg config-reload > /dev/null

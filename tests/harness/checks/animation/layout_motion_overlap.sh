@@ -169,17 +169,24 @@ run_mode() {
   wait_for_windows 3
   finish
 
+  # Dwindle and Master maximize grow one tile over the others, and restoring shrinks it over them.
+  # A width change still moves the tiles side by side, which is what this check is about.
+  local grow=window-toggle-maximize shrink=window-toggle-maximize
+  if [[ $mode != scrolling ]]; then
+    grow=window-cycle-primary-extent
+    shrink=window-cycle-primary-extent-back
+  fi
   local first="motion-$tag-a"
   local width
   width=$(window_width "$first")
   "$UMBRIEL" msg window-focus "$(window_id "$first")" > /dev/null
-  "$UMBRIEL" msg window-toggle-maximize > /dev/null
+  "$UMBRIEL" msg "$grow" > /dev/null
   wait_for_redraw "$first" "$width"
   "$UMBRIEL" clock-advance 300 > /dev/null
   width=$(window_width "$first")
-  "$UMBRIEL" msg window-toggle-maximize > /dev/null
+  "$UMBRIEL" msg "$shrink" > /dev/null
   wait_for_redraw "$first" "$width"
-  sample "$tag-maximize-interrupt"
+  sample "$tag-resize-interrupt"
   finish
 
   close_all

@@ -102,6 +102,7 @@ The name is local to a workspace. The first matching window creates the column a
 - `default_maximize_to_edges` also drops gaps, struts, and borders.
 - The application's own maximize request follows [`client_maximize`](window-states.md#maximize-and-fullscreen) instead.
 - `default_focused = true` focuses and reveals a floating window that opens above a fullscreen one.
+- `default_focused = false` leaves focus where it was. In scrolling, a `default_fullscreen` or `default_maximize_to_edges` window then does not scroll the strip to itself or cover the focused column.
 - `default_pinned = true` opens the window floating and pinned.
 
 ## Open in a scratchpad

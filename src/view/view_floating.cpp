@@ -30,7 +30,7 @@ namespace umbriel {
     const int border = rule.borderWidth.value_or(config().appearance.borderWidth)
         + rule.outerBorderWidth.value_or(config().appearance.outerBorderWidth);
     const int bar = wantsTitleBar(rule.titleBar.value_or(config().appearance.titleBar.mode))
-        ? config().appearance.titleBar.height
+        ? rule.titleBarHeight.value_or(config().appearance.titleBar.height)
         : 0;
     int width = 0;
     int height = 0;

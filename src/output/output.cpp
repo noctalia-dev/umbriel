@@ -20,12 +20,10 @@
 #include "output/rendered_state_commit.h"
 #include "output/sdr_format.h"
 #include "overview/overview.h"
-#include "scene/cheatsheet.h"
-#include "scene/config_banner.h"
 #include "scene/node.h"
-#include "scene/quit_confirm.h"
 #include "server/color_manager.h"
 #include "server/ipc.h"
+#include "server/overlays.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -223,8 +221,8 @@ namespace umbriel {
     applyOutputEffects();
 
     for (uint32_t layer = 0; layer < kLayerCount; ++layer) {
-      m_layerTrees[layer] = wlr_scene_tree_create(m_server->shellLayerTree(layer));
-      m_layerPopupTrees[layer] = wlr_scene_tree_create(m_server->shellLayerTree(layer));
+      m_layerTrees[layer] = wlr_scene_tree_create(m_server->sceneRoots().shellLayer(layer));
+      m_layerPopupTrees[layer] = wlr_scene_tree_create(m_server->sceneRoots().shellLayer(layer));
     }
     m_backgroundUpdate.notify = onBackgroundUpdate;
     if (!wlr_scene_node_add_update_listener(
@@ -240,9 +238,9 @@ namespace umbriel {
       kLog.error("output '{}': failed to watch background popup updates", m_output->name);
       std::abort();
     }
-    m_viewRoot = wlr_scene_tree_create(m_server->xdgTree());
-    m_fullscreenRoot = wlr_scene_tree_create(m_server->fullscreenTree());
-    m_pinnedRoot = wlr_scene_tree_create(m_server->pinnedTree());
+    m_viewRoot = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::Windows));
+    m_fullscreenRoot = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::Fullscreen));
+    m_pinnedRoot = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::Pinned));
     arrangeLayers();
     m_workspaceGroup = std::make_unique<WorkspaceGroup>(*m_server, *this);
   }
@@ -970,103 +968,6 @@ namespace umbriel {
           .earlyHdrFail = earlyHdrFail,
       };
 
-      const auto commitStagedState = [&] -> FormatCommitResult {
-        const bool targetHdr = state.image_description != nullptr;
-        wlr_scene_output_set_sdr_white_level(m_sceneOutput, targetHdr ? sdrWhite() : 0.0F);
-        wlr_damage_ring_add_whole(&m_sceneOutput->damage_ring);
-        // The cache may need a new size, format or SDR curve; re-render it in this frame.
-        markBlurBackgroundDirty();
-
-        wlr_output_state frameState{};
-        wlr_output_state_init(&frameState);
-        if (!wlr_output_state_copy(&frameState, &state)) {
-          wlr_output_state_finish(&frameState);
-          return FormatCommitResult::Retry;
-        }
-
-        wlr_scene_rect* secureMask = nullptr;
-        const bool unbound = wlr_output_layout_get(m_server->outputLayout(), m_output) == nullptr;
-        if (stageGeometry && (m_server->sessionLocked() || unbound)) {
-          // An unbound scene output still samples the scene origin, and a
-          // locked geometry change can outgrow the permanent blank until the
-          // layout callback resizes it. Render this configured frame through
-          // a temporary opaque mask so neither path exposes unrelated content.
-          secureMask = createConfiguredFrameMask(frameState);
-          if (secureMask == nullptr) {
-            wlr_output_state_finish(&frameState);
-            return FormatCommitResult::Retry;
-          }
-        }
-
-        const int captureLocks = externalRenderLocks();
-        wlr_scene_output_state_options sceneOptions{};
-        sceneOptions.capture_sdr = targetHdr && captureLocks > 0;
-        sceneOptions.effect_capture_pending = effectCapturePending(captureLocks);
-        sceneOptions.capture_exclusion = captureExclusionPending(captureLocks);
-        m_effectCaptureBuilt = sceneOptions.effect_capture_pending || sceneOptions.capture_exclusion;
-        // The SDR gamut mapping rides the scene's supplied transform. An active
-        // HDR image description owns the output transform instead (the scene
-        // asserts the two are never combined).
-        if (sdrGamutStaged(m_sdrGamutTransform != nullptr, configuredSdrGamut(), targetHdr)) {
-          sceneOptions.color_transform = m_sdrGamutTransform.get();
-        }
-
-        const RenderedStateCommitResult commitResult = commitRenderedState(
-            frameState,
-            [&](wlr_output_state& pending) {
-              return wlr_scene_output_build_state(m_sceneOutput, &pending, &sceneOptions);
-            },
-            [&](const wlr_output_state& pending) {
-              SceneCommit observation(*this, pending);
-              return wlr_output_commit_state(m_output, &pending);
-            }
-        );
-        if (secureMask != nullptr) {
-          wlr_scene_node_destroy(&secureMask->node);
-        }
-        const bool commitAttempted = commitResult == RenderedStateCommitResult::Committed
-            || commitResult == RenderedStateCommitResult::CommitFailed;
-        const bool commitOk = commitResult == RenderedStateCommitResult::Committed;
-        if (commitResult == RenderedStateCommitResult::MissingBuffer) {
-          kLog.error("output '{}': configured scene state has no buffer", m_output->name);
-        }
-        const bool recoveringFromFailedCommit = m_tearingRecovery.regularCommitPending();
-        if (commitAttempted) {
-          m_tearingRecovery.recordCommit(false, commitOk);
-        }
-        if (commitOk) {
-          m_lastCommitTearing = false;
-          m_trackingPresentation = true;
-          m_trackedPresentationCommitSeq = m_output->commit_seq;
-          m_lastPresentationPresented.reset();
-          m_lastPresentationFlags.reset();
-          if (recoveringFromFailedCommit && !m_tearingRecovery.regularCommitPending()) {
-            m_tearingFallbackReason = "recovered with regular page flip";
-          }
-          if (SessionLock* lock = m_server->sessionLock()) {
-            lock->handleOutputCommit(*this, m_output->commit_seq);
-          }
-        }
-        const bool modesetAllowed = frameState.allow_reconfiguration;
-        wlr_output_state_finish(&frameState);
-        switch (commitResult) {
-        case RenderedStateCommitResult::Committed:
-          return FormatCommitResult::Committed;
-        case RenderedStateCommitResult::CommitFailed:
-          // wlroots refuses a non-blocking commit while the previous page flip is pending. That is transient, so
-          // retry at the next frame boundary; a commit that fails again there takes the normal fallbacks.
-          if (m_output->enabled && m_pageFlipRetry.shouldDefer(m_output->frame_pending, modesetAllowed)) {
-            deferredForPageFlip = true;
-            return FormatCommitResult::Retry;
-          }
-          return FormatCommitResult::Rejected;
-        case RenderedStateCommitResult::BuildFailed:
-        case RenderedStateCommitResult::MissingBuffer:
-          return FormatCommitResult::Retry;
-        }
-        return FormatCommitResult::Retry;
-      };
-
       const FormatSequenceOps seqOps{
           .stageSdr = stageSdr,
           .stageHdr = stageHdr,
@@ -1079,7 +980,7 @@ namespace umbriel {
                 }
                 return wlr_output_test_state(m_output, &state);
               },
-          .commit = commitStagedState,
+          .commit = [&] { return commitConfiguredFrame(state, stageGeometry, &deferredForPageFlip); },
           .clearImageDescription = [&] { wlr_output_state_set_image_description(&state, nullptr); },
           .stageMode = [&](wlr_output_mode* mode) { wlr_output_state_set_mode(&state, mode); },
           .warnModeFallback =
@@ -1228,6 +1129,102 @@ namespace umbriel {
     }
     m_server->updateColorPreferences();
     return true;
+  }
+
+  FormatCommitResult
+  Output::commitConfiguredFrame(const wlr_output_state& state, bool stageGeometry, bool* deferredForPageFlip) {
+    const bool targetHdr = state.image_description != nullptr;
+    wlr_scene_output_set_sdr_white_level(m_sceneOutput, targetHdr ? sdrWhite() : 0.0F);
+    wlr_damage_ring_add_whole(&m_sceneOutput->damage_ring);
+    // The cache may need a new size, format or SDR curve; re-render it in this frame.
+    markBlurBackgroundDirty();
+
+    wlr_output_state frameState{};
+    wlr_output_state_init(&frameState);
+    if (!wlr_output_state_copy(&frameState, &state)) {
+      wlr_output_state_finish(&frameState);
+      return FormatCommitResult::Retry;
+    }
+
+    wlr_scene_rect* secureMask = nullptr;
+    const bool unbound = wlr_output_layout_get(m_server->outputLayout(), m_output) == nullptr;
+    if (stageGeometry && (m_server->sessionLocked() || unbound)) {
+      // An unbound scene output still samples the scene origin, and a
+      // locked geometry change can outgrow the permanent blank until the
+      // layout callback resizes it. Render this configured frame through
+      // a temporary opaque mask so neither path exposes unrelated content.
+      secureMask = createConfiguredFrameMask(frameState);
+      if (secureMask == nullptr) {
+        wlr_output_state_finish(&frameState);
+        return FormatCommitResult::Retry;
+      }
+    }
+
+    const int captureLocks = externalRenderLocks();
+    wlr_scene_output_state_options sceneOptions{};
+    sceneOptions.capture_sdr = targetHdr && captureLocks > 0;
+    sceneOptions.effect_capture_pending = effectCapturePending(captureLocks);
+    sceneOptions.capture_exclusion = captureExclusionPending(captureLocks);
+    m_effectCaptureBuilt = sceneOptions.effect_capture_pending || sceneOptions.capture_exclusion;
+    // The SDR gamut mapping rides the scene's supplied transform. An active
+    // HDR image description owns the output transform instead (the scene
+    // asserts the two are never combined).
+    if (sdrGamutStaged(m_sdrGamutTransform != nullptr, configuredSdrGamut(), targetHdr)) {
+      sceneOptions.color_transform = m_sdrGamutTransform.get();
+    }
+
+    const RenderedStateCommitResult commitResult = commitRenderedState(
+        frameState,
+        [&](wlr_output_state& pending) { return wlr_scene_output_build_state(m_sceneOutput, &pending, &sceneOptions); },
+        [&](const wlr_output_state& pending) {
+          SceneCommit observation(*this, pending);
+          return wlr_output_commit_state(m_output, &pending);
+        }
+    );
+    if (secureMask != nullptr) {
+      wlr_scene_node_destroy(&secureMask->node);
+    }
+    const bool commitAttempted =
+        commitResult == RenderedStateCommitResult::Committed || commitResult == RenderedStateCommitResult::CommitFailed;
+    const bool commitOk = commitResult == RenderedStateCommitResult::Committed;
+    if (commitResult == RenderedStateCommitResult::MissingBuffer) {
+      kLog.error("output '{}': configured scene state has no buffer", m_output->name);
+    }
+    const bool recoveringFromFailedCommit = m_tearingRecovery.regularCommitPending();
+    if (commitAttempted) {
+      m_tearingRecovery.recordCommit(false, commitOk);
+    }
+    if (commitOk) {
+      m_lastCommitTearing = false;
+      m_trackingPresentation = true;
+      m_trackedPresentationCommitSeq = m_output->commit_seq;
+      m_lastPresentationPresented.reset();
+      m_lastPresentationFlags.reset();
+      if (recoveringFromFailedCommit && !m_tearingRecovery.regularCommitPending()) {
+        m_tearingFallbackReason = "recovered with regular page flip";
+      }
+      if (SessionLock* lock = m_server->sessionLock()) {
+        lock->handleOutputCommit(*this, m_output->commit_seq);
+      }
+    }
+    const bool modesetAllowed = frameState.allow_reconfiguration;
+    wlr_output_state_finish(&frameState);
+    switch (commitResult) {
+    case RenderedStateCommitResult::Committed:
+      return FormatCommitResult::Committed;
+    case RenderedStateCommitResult::CommitFailed:
+      // wlroots refuses a non-blocking commit while the previous page flip is pending. That is transient, so
+      // retry at the next frame boundary; a commit that fails again there takes the normal fallbacks.
+      if (m_output->enabled && m_pageFlipRetry.shouldDefer(m_output->frame_pending, modesetAllowed)) {
+        *deferredForPageFlip = true;
+        return FormatCommitResult::Retry;
+      }
+      return FormatCommitResult::Rejected;
+    case RenderedStateCommitResult::BuildFailed:
+    case RenderedStateCommitResult::MissingBuffer:
+      return FormatCommitResult::Retry;
+    }
+    return FormatCommitResult::Retry;
   }
 
   bool Output::configuredVrrEnabled() const {
@@ -1779,7 +1776,7 @@ namespace umbriel {
 
     if (m_optimizedBlur == nullptr) {
       m_optimizedBlur = wlr_scene_optimized_blur_create(
-          m_server->shellLayerTree(ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND), fullArea.width, fullArea.height
+          m_server->sceneRoots().shellLayer(ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND), fullArea.width, fullArea.height
       );
       if (m_optimizedBlur == nullptr) {
         return;
@@ -2019,10 +2016,7 @@ namespace umbriel {
 
   void Output::flushDirty() {
     UMBRIEL_ZONE("Output::flushDirty");
-    // Server-wide chrome is recorded on the Server and flushed by whichever
-    // output frames first; each of these is idempotent and cheap.
-    Dirty pending = m_dirty | m_server->takeDirty();
-    m_dirty = Dirty::None;
+    Dirty pending = std::exchange(m_dirty, Dirty::None);
     // Order matters: exclusive zones define the usable area, the layout fills
     // it, and the chrome sits over the result.
     if (has(pending, Dirty::LayerArrange)) {
@@ -2030,24 +2024,13 @@ namespace umbriel {
       // Changing the usable area makes the layout stale, so arrangeLayers marks it, after this set was taken. Take
       // again rather than let that wait a frame; the same holds for anything a later step records for a step further
       // down.
-      pending |= m_dirty;
-      m_dirty = Dirty::None;
+      pending |= std::exchange(m_dirty, Dirty::None);
     }
     if (has(pending, Dirty::Layout) && m_workspaceGroup != nullptr) {
       m_workspaceGroup->flushArrange();
     }
-    if (has(pending, Dirty::Banner)) {
-      m_server->relayoutBanner();
-    }
-    if (has(pending, Dirty::Backdrop)) {
-      m_server->updateBackdrop();
-    }
-    if (has(pending, Dirty::Cheatsheet)) {
-      m_server->relayoutCheatsheet();
-    }
-    if (has(pending, Dirty::QuitConfirm)) {
-      m_server->relayoutQuitConfirm();
-    }
+    // Server-wide chrome is flushed by whichever output frames first; each step is idempotent and cheap.
+    m_server->flushChrome(pending);
   }
 
   void Output::updateFullscreenStack() {
@@ -2055,7 +2038,8 @@ namespace umbriel {
       return;
     }
     const bool above = fullscreenCoversOutput();
-    wlr_scene_tree* parent = above ? m_server->fullscreenTree() : m_server->xdgTree();
+    wlr_scene_tree* parent =
+        above ? m_server->sceneRoots().tree(SceneRoot::Fullscreen) : m_server->sceneRoots().tree(SceneRoot::Windows);
     if (m_fullscreenRoot->node.parent != parent) {
       wlr_scene_node_reparent(&m_fullscreenRoot->node, parent);
       if (!above) {
@@ -2168,7 +2152,6 @@ namespace umbriel {
     }
 
     const int externalLocks = externalRenderLocks();
-    const bool captureActive = externalLocks > 0;
     View* tearingView = tearingCandidate();
     const bool tearingPolicyRequested = tearingEligible(tearingView);
 
@@ -2189,21 +2172,12 @@ namespace umbriel {
     } else if (m_server->overview() != nullptr && m_server->overview()->active()) {
       tearingFrameEligible = false;
       m_tearingFallbackReason = "overview active";
-    } else if (m_server->configBanner() != nullptr && m_server->configBanner()->visible()) {
+    } else if (const char* overlay = m_server->overlays().visibleName(); overlay != nullptr) {
       tearingFrameEligible = false;
-      m_tearingFallbackReason = "configuration banner visible";
-    } else if (m_server->cheatsheet() != nullptr && m_server->cheatsheet()->visible()) {
-      tearingFrameEligible = false;
-      m_tearingFallbackReason = "cheatsheet visible";
-    } else if (m_server->quitConfirm() != nullptr && m_server->quitConfirm()->visible()) {
-      tearingFrameEligible = false;
-      m_tearingFallbackReason = "quit confirmation visible";
+      m_tearingFallbackReason = std::format("{} visible", overlay);
     } else if (animationsActive) {
       tearingFrameEligible = false;
       m_tearingFallbackReason = "output animation active";
-    } else if (captureActive) {
-      tearingFrameEligible = false;
-      m_tearingFallbackReason = "output capture active";
     } else if (m_tearingRecovery.regularCommitPending()) {
       tearingFrameEligible = false;
       m_tearingFallbackReason = "recovering from failed async commit";

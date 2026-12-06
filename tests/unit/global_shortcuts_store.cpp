@@ -197,6 +197,29 @@ UMBRIEL_TEST(registryAndStoreRestoreOnlyTheSubsetThatActuallyBound) {
   CHECK_EQ(metadata.front().previous, overridden);
 }
 
+UMBRIEL_TEST(restoringAccumulatedHistoryCanPersistACompleteLiveSnapshot) {
+  Fixture fixture;
+  GlobalShortcutsStore store(fixture.path);
+  GlobalShortcutCredential credential;
+  for (size_t offset = 0; offset < kMaxGlobalShortcutGrantEntries; offset += kMaxGlobalShortcuts) {
+    std::vector<GlobalShortcut> batch;
+    for (size_t index = offset; index < offset + kMaxGlobalShortcuts; ++index) {
+      auto entry = shortcut(std::to_string(index), "CTRL+m");
+      entry.trigger->keysym = 0x01004E00 + static_cast<xkb_keysym_t>(index);
+      batch.push_back(std::move(entry));
+    }
+    credential = store.approve("org.test.App", batch, credential.grant.id).value();
+    CHECK(store.recordBindings(credential.grant.id, "org.test.App", batch));
+  }
+  GlobalShortcutsRegistry registry;
+  const auto session = registry.createSession("org.test.App").value();
+  const auto restored = store.restore(credential.token, "org.test.App").value();
+  CHECK(registry.restore(session, restored.grant));
+  const auto bound = registry.list(session).value();
+  CHECK_EQ(bound.size(), kMaxGlobalShortcutGrantEntries);
+  CHECK(store.recordBindings(restored.grant.id, "org.test.App", bound));
+}
+
 UMBRIEL_TEST(storeTransactionsCannotBypassContentionOrConsumeCredentialsWhileBusy) {
   Fixture fixture;
   GlobalShortcutsStore store(fixture.path);

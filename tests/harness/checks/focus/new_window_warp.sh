@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # harness: outputs=2
-# follows_focus warps the pointer to a newly mapped window that receives initial keyboard focus, including a window
+# warp_on_open warps the pointer to a newly mapped window that receives initial keyboard focus, including a window
 # that opens on another output, but not while a button is held. With the setting off, a new window still takes focus
 # but the pointer stays where it was.
 set -euo pipefail
@@ -48,7 +48,7 @@ enabled = false
 default_extent_fraction = 0.5
 
 [input.cursor]
-follows_focus = true
+warp_on_open = true
 
 [[window_rule]]
 match.title = "^follow-open-old$"
@@ -79,7 +79,7 @@ old_id=$(window_id follow-open-old)
 "$UMBRIEL" msg window-focus "$old_id" > /dev/null
 "$POINTER" "$OUTPUT_W" "$OUTPUT_H" move "$(window_center_x "$old_id")" "$(window_center_y "$old_id")"
 
-# The new window opens on the other output and takes initial focus. follows_focus carries the pointer across, so a
+# The new window opens on the other output and takes initial focus. warp_on_open carries the pointer across, so a
 # click at the pointer's current position keeps the new window focused. Without the warp the click lands on the older
 # window and focuses that instead.
 APP_ID=follow-open-new "$CLIENT" follow-open-new 420 260 > "$UMBRIEL_RUNTIME_DIR/follow-open-new.log" 2>&1 &
@@ -89,9 +89,9 @@ new_id=$(window_id follow-open-new)
 "$POINTER" "$OUTPUT_W" "$OUTPUT_H" click "$BTN_LEFT"
 wait_for_active "$new_id"
 
-# With follows_focus off, the new window still takes focus but leaves the pointer on the previous window, so the same
+# With warp_on_open off, the new window still takes focus but leaves the pointer on the previous window, so the same
 # click returns focus there.
-sed -i 's/^follows_focus = true$/follows_focus = false/' "$UMBRIEL_CONFIG"
+sed -i 's/^warp_on_open = true$/warp_on_open = false/' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
 "$POINTER" "$OUTPUT_W" "$OUTPUT_H" move "$(window_center_x "$old_id")" "$(window_center_y "$old_id")"
 APP_ID=follow-open-off "$CLIENT" follow-open-off 420 260 > "$UMBRIEL_RUNTIME_DIR/follow-open-off.log" 2>&1 &
@@ -104,13 +104,13 @@ for _ in $(seq 80); do
   sleep 0.1
 done
 [[ $(active_id) != "$off_id" ]] || {
-  echo "follows_focus = false still warped the pointer to the newly mapped window: $(windows)"
+  echo "warp_on_open = false still warped the pointer to the newly mapped window: $(windows)"
   exit 1
 }
 
 # A window that opens while a floating window is being dragged takes focus without warping: the warp would carry the
 # dragged window along with the pointer.
-sed -i 's/^follows_focus = false$/follows_focus = true/' "$UMBRIEL_CONFIG"
+sed -i 's/^warp_on_open = false$/warp_on_open = true/' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
 APP_ID=follow-open-float "$CLIENT" follow-open-float 300 200 > "$UMBRIEL_RUNTIME_DIR/follow-open-float.log" 2>&1 &
 wait_for_windows 4
@@ -135,4 +135,4 @@ pointer_release
   exit 1
 }
 
-echo "follows_focus warps to a window that receives initial focus across outputs, not during a drag, and stays put when disabled"
+echo "warp_on_open warps to a window that receives initial focus across outputs, not during a drag, and stays put when disabled"

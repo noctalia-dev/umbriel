@@ -9,6 +9,7 @@
 #include "overview/overview.h"
 #include "scene/node.h"
 #include "scene/ssd_frame.h"
+#include "server/keyboards.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -114,6 +115,11 @@ namespace umbriel {
 
     if (reason == FocusReason::XdgActivation || reason == FocusReason::ForeignActivation) {
       view->applyDeferredUnfullscreen();
+    }
+    // IPC or a taskbar picking a tile under a fullscreen tile shows it. Mapping, refocus, and application activation
+    // leave the fullscreen alone.
+    if (Workspace* workspace = view->workspace(); workspace != nullptr && reason == FocusReason::ForeignActivation) {
+      workspace->endFullscreenOver(*view);
     }
 
     // Raise is decided once: only follows_mouse may focus without lifting the window. Every other reason (clicks,
@@ -506,7 +512,7 @@ namespace umbriel {
     if (seat->drag == nullptr && wlr_seat_keyboard_has_grab(seat)) {
       wlr_seat_keyboard_end_grab(seat);
     }
-    m_server.notifyKeyboardClearFocus();
+    m_server.keyboards().notifyClearFocus();
     m_server.refreshOutputPolicies();
   }
 
