@@ -199,9 +199,24 @@ vec4 animation(vec2 uv) {
       add(rule.screenEffect.value_or(""));
       add(rule.screenCastEffect.value_or(""));
     }
+    const auto ruleEnables = [&settings](AnimationEvent event) {
+      return std::ranges::any_of(settings.windowRules, [event](const WindowRule& rule) {
+        switch (event) {
+        case AnimationEvent::WindowsIn:
+          return rule.animationWindowsInEnabled.value_or(false);
+        case AnimationEvent::WindowsOut:
+          return rule.animationWindowsOutEnabled.value_or(false);
+        default:
+          return false;
+        }
+      });
+    };
     for (unsigned slot = 0; slot < FX_ANIMATION_SLOTS; ++slot) {
-      const auto binding = settings.animation.eventEffect(static_cast<AnimationEvent>(slot));
-      if (binding.effect != nullptr && settings.animation.enabled && binding.enabled) {
+      const auto event = static_cast<AnimationEvent>(slot);
+      const auto binding = settings.animation.eventEffect(event);
+      // A rule can enable a window whose global event is off; that window then keeps the event's global effect, so
+      // compile the preset it would use.
+      if (binding.effect != nullptr && settings.animation.enabled && (binding.enabled || ruleEnables(event))) {
         add(*binding.effect);
       }
     }
@@ -429,7 +444,10 @@ vec4 animation(vec2 uv) {
     }
     const Config::Animation& settings = config().animation;
     const auto binding = settings.eventEffect(event);
-    if (binding.effect == nullptr || !settings.enabled || !binding.enabled || binding.effect->empty()) {
+    // windows_in and windows_out are gated per window: a rule can enable one whose global event is off, and that window
+    // still uses the event's global effect.
+    const bool applies = binding.enabled || event == AnimationEvent::WindowsIn || event == AnimationEvent::WindowsOut;
+    if (binding.effect == nullptr || !settings.enabled || !applies || binding.effect->empty()) {
       return nullptr;
     }
     return preset(*binding.effect, EffectKind::Animation);
