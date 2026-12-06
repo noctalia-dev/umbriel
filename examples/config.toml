@@ -72,7 +72,7 @@ files = []
 # vrr = "fullscreen"
 # hdr = "auto"
 # sdr_transfer = "gamma22" # Or "srgb" for piecewise SDR decoding in HDR.
-# color_profile = "edid" # Or a factory ICC path; with sdr_gamut = "srgb" a characterized panel describes itself to tagged clients.
+# color_profile = "edid" # Or an ICC path. sdr_gamut = "srgb" enables SDR LUT mapping and optional vcgt calibration.
 # sdr_gamut = "srgb" # Map untagged SDR into the panel gamut; "native" stages no mapping.
 
 # ==============================================================================
@@ -82,6 +82,10 @@ files = []
 #
 [appearance.blur]
 radius = 3
+
+# Applications using ext_background_effect_v1 ask for blur on their own surface.
+# Set to false to ignore their requests by default; window rules can override it.
+# client_requests = true
 
 # Optional title bar with modifier-free dragging and floating frame resizing.
 # [appearance.title_bar]
@@ -162,6 +166,7 @@ radius = 3
 # https://docs.noctalia.dev/umbriel/input/
 #
 # [input]
+# x11_input_allow = false # true lets any X11 app control the desktop without a prompt
 #
 [input.keyboard]
 numlock_toggle = true
@@ -171,12 +176,20 @@ numlock_toggle = true
 # [input.focus]
 # follows_mouse = "sloppy" # "off", "sloppy", or "always"; always also refocuses after layout and workspace changes.
 # hover_raises = false # Hover focuses only; clicks and keybinds raise.
+# refocus_raises = false # Refocused windows (workspace/output switches, unfocusing layers, etc) only focus and do not raise the window.
 
 # Confine touch input to one display.
 #
 # [input.touch]
 # enabled = true
 # map_to_output = "eDP-1"
+
+# Touchpad swipes per finger count and direction: "workspaces", "overview",
+# "overview_spread", or "none". https://docs.noctalia.dev/umbriel/input/#touchpad-gestures
+#
+# [input.touchpad.gestures.four_finger]
+# up = "overview"
+# down = "overview_spread"
 
 # ==============================================================================
 # Global shortcut overrides use exact application and shortcut IDs.
@@ -253,12 +266,16 @@ numlock_toggle = true
 "Mod+WheelUp" = "window-focus-left"
 "Mod+WheelDown" = "window-focus-right"
 "Mod+O" = { action = "overview-toggle", repeat = false }
+# Optional live window overview, independent of the workspace overview.
+# "Mod+Shift+O" = { action = "overview-toggle spread", repeat = false }
 
 # Workspaces
 # Move the whole workspace, retaining its name, layout, and windows.
 # "Mod+Ctrl+Page_Down" = "workspace-move-to-output-next"
 # "Mod+Ctrl+Page_Up" = "workspace-move-to-output-previous"
 # "Mod+Ctrl+W" = "workspace-move-to-output current WEB --output DP-1"
+# Swap the active workspace's windows with workspace 3, keeping their layout. Names stay in place.
+# "Mod+Ctrl+3" = "workspace-swap 3"
 "Mod+1" = "workspace-switch 1"
 "Mod+2" = "workspace-switch 2"
 "Mod+3" = "workspace-switch 3"
@@ -301,6 +318,11 @@ extent_presets = [0.333, 0.5, 0.667]
 
 [layout.stacking]
 # drop_zones = false # Disable edge and corner drop zones when dragging in the stacking layout.
+# What each drop zone does with a window dropped on it: "region" puts it in the zone's
+# half or quarter, "maximize" maximizes it instead, and "none" leaves the zone empty.
+# The keys are the region names window-set-region uses.
+# [layout.stacking.drop_zone_actions]
+# top = "maximize"
 
 [layout.scrolling]
 default_extent_fraction = 0.5
@@ -350,6 +372,11 @@ default_extent_fraction = 0.5
 [[window_rule]]
 blur = true
 
+# Ignore client blur requests for one application and its popups.
+# [[window_rule]]
+# match.app_id = "^org[.]gnome[.]Nautilus$"
+# blur_client_requests = false
+
 [[window_rule]]
 match.app_id = "^dev.noctalia.Noctalia$"
 default_floating = true
@@ -359,6 +386,11 @@ default_floating_size_px = { width = 1020, height = 900 }
 match.app_id = "^dev.noctalia.UmbrielSharePicker$"
 default_floating = true
 default_floating_size_px = { width = 800, height = 600 }
+
+[[window_rule]]
+match.app_id = "^dev.noctalia.UmbrielShortcuts$"
+default_floating = true
+default_floating_size_px = { width = 940, height = 640 }
 
 [[window_rule]]
 match.title = "^(Picture-in-Picture|Picture in picture)$"
@@ -410,6 +442,13 @@ default_pinned = true
 # match.is_dialog = true
 # attach_to_parent = false
 
+# Size a window differently on each monitor. match.output accepts a connector
+# name ("HDMI-A-1") or a monitor descriptor as `umbriel outputs` prints it.
+# [[window_rule]]
+# match.app_id = "^obsidian$"
+# match.output = "AU Optronics"
+# default_scrolling_extent = 1
+
 # Named scratchpads can launch an application when toggled while empty.
 # [[scratchpad]]
 # name = "music"
@@ -459,7 +498,7 @@ default_pinned = true
 [[layer_rule]]
 match.namespace = "^noctalia-(bar-[^\"]+|notification|dock|panel|attached-panel|osd|desktop-widget-[^\"]*)$"
 blur = true
-blur_ignore_alpha = 0.5
+blur_ignore_alpha = 0.4
 blur_popups = true
 
 # Panels, the dock, notifications and OSDs open over windows, so they blur the
@@ -475,6 +514,17 @@ blur_optimized = false
 # the overview after a short delay.
 # Overview: https://docs.noctalia.dev/umbriel/workspaces-overview/
 # Animation: https://docs.noctalia.dev/umbriel/animation/
+#
+# [overview]
+# titles = true # Window title along the bottom of each card.
+# close_buttons = true # Close button on each card.
+#
+# Optional window overview preferences. all_outputs = true gathers windows on
+# the invoking screen; false keeps each monitor's windows on their own screen.
+# [overview.spread]
+# all_workspaces = true
+# all_outputs = true
+#
 [hot_corners.top_left]
 enabled = true
 delay_ms = 500
@@ -486,6 +536,13 @@ action = "overview-open"
 # enabled = true
 # curve = "spring:1,900"
 # duration_ms = 250 # For non-spring curves; a spring sets its own length.
+
+# A minimizing floating window fades out while it shrinks toward the bottom
+# center of its output; a restore plays the same timeline back.
+# [animation.windows_minimize]
+# enabled = true
+# curve = "spring:1,1200"
+# scale = 0.5 # 1.0 fades without shrinking.
 
 # Optional live workspace reveal (see docs/user/animation.md).
 # Add the bundled effects/animation/workspace_wipe/effect.toml to your includes.
@@ -499,8 +556,19 @@ action = "overview-open"
 # [animation.dialogs]
 # dim = 0.3
 
+# Darken unfocused windows. For translucent unfocused windows, use a window rule
+# with match.is_focused = false and opacity instead.
+# [animation.dim_unfocused]
+# dim = 0.2
+
 # Darken the output below a launcher while it is visible:
 # [[layer_rule]]
 # match.namespace = "^vicinae$"
 # dim_behind = 0.5
 # Window rules accept dim_behind too: https://docs.noctalia.dev/umbriel/window-rules-appearance/#dim-behind
+
+# Keep notifications visible locally but absent from screenshots and recordings.
+# https://docs.noctalia.dev/umbriel/layer-rules/#hide-a-layer-from-screenshots
+# [[layer_rule]]
+# match.namespace = "^noctalia-notification$"
+# block_capture = true

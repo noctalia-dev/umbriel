@@ -135,6 +135,11 @@ namespace umbriel {
       if (overrides.stacking.dropZones) {
         resolved.stacking.dropZones = *overrides.stacking.dropZones;
       }
+      for (const auto member : kDropZoneActionMembers) {
+        if (const std::optional<DropZoneAction>& action = overrides.stacking.dropZoneActions.*member) {
+          resolved.stacking.dropZoneActions.*member = action;
+        }
+      }
       if (overrides.extentPresets) {
         resolved.extentPresets = *overrides.extentPresets;
       }
@@ -168,19 +173,53 @@ namespace umbriel {
     // A rule without a pattern places no constraint, which an empty pattern does not change. With any, the value must
     // be present and one of them must match: a client that never set an identity string matches nothing, while one that
     // set it to empty matches a pattern accepting the empty string.
+    constexpr size_t kMaxRuleMatchLength = 1024;
+
     bool patternMatches(const RegexPatterns& patterns, const std::optional<std::string_view>& value) {
       if (!patterns.constrains()) {
         return true;
       }
-      return value.has_value() && std::ranges::any_of(patterns.regexes, [&](const std::regex& regex) {
-               return std::regex_search(value->begin(), value->end(), regex);
-             });
+      if (!value.has_value()) {
+        return false;
+      }
+      // Client-controlled titles and IDs can be arbitrarily long; cap before backtracking regex matching.
+      const std::string_view bounded = value->substr(0, kMaxRuleMatchLength);
+      return std::ranges::any_of(patterns.regexes, [&](const std::regex& regex) {
+        return std::regex_search(bounded.begin(), bounded.end(), regex);
+      });
+    }
+
+    // `match.output` searches the connector name and the EDID descriptor, so a rule can name a port
+    // ("HDMI-A-1") or a panel ("AU Optronics 0x6693 Unknown"). Like output rules, a display reporting no
+    // EDID fields at all only answers to its connector: its descriptor would be "Unknown Unknown Unknown".
+    bool outputPatternMatches(const RegexPatterns& patterns, const OutputIdentity* output) {
+      if (!patterns.constrains()) {
+        return true;
+      }
+      if (output == nullptr) {
+        return false;
+      }
+      const auto matches = [&](std::string_view value) {
+        return !value.empty() && std::ranges::any_of(patterns.regexes, [&](const std::regex& regex) {
+          return std::regex_search(value.begin(), value.end(), regex);
+        });
+      };
+      if (matches(output->connector)) {
+        return true;
+      }
+      if (output->make.empty() && output->model.empty() && output->serial.empty()) {
+        return false;
+      }
+      return matches(outputDescriptor(*output));
     }
 
     // Unlike window rules, the whole value must match: a substring grant would let an application choose an ID
     // embedding someone else's pattern.
     bool matchesWhole(const RegexPatterns& patterns, std::string_view value) {
-      return !value.empty() && std::ranges::any_of(patterns.regexes, [&](const std::regex& regex) {
+      if (value.empty() || value.size() > kMaxRuleMatchLength) {
+        return false;
+      }
+      return std::ranges::any_of(patterns.regexes, [&](const std::regex& regex) {
         return std::regex_match(value.begin(), value.end(), regex);
       });
     }
@@ -242,14 +281,16 @@ namespace umbriel {
 
   ResolvedWindowRule resolveWindowRules(
       const Config& config, std::optional<std::string_view> appId, std::optional<std::string_view> title,
-      std::optional<std::string_view> xdgTag, ContentType contentType, const WindowRuleState& state, uint64_t uptimeMs
+      std::optional<std::string_view> xdgTag, ContentType contentType, const WindowRuleState& state, uint64_t uptimeMs,
+      const OutputIdentity* output
   ) {
     ResolvedWindowRule resolved;
 
     for (const auto& rule : config.windowRules) {
       if (!patternMatches(rule.appIdPatterns, appId)
           || !patternMatches(rule.titlePatterns, title)
-          || !patternMatches(rule.xdgTagPatterns, xdgTag)) {
+          || !patternMatches(rule.xdgTagPatterns, xdgTag)
+          || !outputPatternMatches(rule.outputPatterns, output)) {
         continue;
       }
       if (rule.matchContentType && *rule.matchContentType != contentType) {
@@ -263,6 +304,12 @@ namespace umbriel {
         continue;
       }
       if (rule.matchFloating && *rule.matchFloating != state.floating) {
+        continue;
+      }
+      if (rule.matchFullscreen && *rule.matchFullscreen != state.fullscreen) {
+        continue;
+      }
+      if (rule.matchMaximized && *rule.matchMaximized != state.maximized) {
         continue;
       }
       if (rule.matchMaximizedToEdges && *rule.matchMaximizedToEdges != state.maximizedToEdges) {
@@ -383,6 +430,9 @@ namespace umbriel {
       if (rule.blurPopups) {
         resolved.blurPopups = rule.blurPopups;
       }
+      if (rule.blurClientRequests) {
+        resolved.blurClientRequests = rule.blurClientRequests;
+      }
       if (rule.blurIgnoreAlpha) {
         resolved.blurIgnoreAlpha = rule.blurIgnoreAlpha;
       }
@@ -395,6 +445,42 @@ namespace umbriel {
       if (rule.titleBarButtons) {
         resolved.titleBarButtons = rule.titleBarButtons;
       }
+      if (rule.titleBarHeight) {
+        resolved.titleBarHeight = rule.titleBarHeight;
+      }
+      if (rule.titleBarFont) {
+        resolved.titleBarFont = rule.titleBarFont;
+      }
+      if (rule.titleBarTitleAlign) {
+        resolved.titleBarTitleAlign = rule.titleBarTitleAlign;
+      }
+      if (rule.titleBarButtonPosition) {
+        resolved.titleBarButtonPosition = rule.titleBarButtonPosition;
+      }
+      if (rule.titleBarButtonCornerRadius) {
+        resolved.titleBarButtonCornerRadius = rule.titleBarButtonCornerRadius;
+      }
+      if (rule.titleBarButtonSize) {
+        resolved.titleBarButtonSize = rule.titleBarButtonSize;
+      }
+      if (rule.titleBarButtonGap) {
+        resolved.titleBarButtonGap = rule.titleBarButtonGap;
+      }
+      if (rule.titleBarButtonPadding) {
+        resolved.titleBarButtonPadding = rule.titleBarButtonPadding;
+      }
+      if (rule.titleBarButtonGlyph) {
+        resolved.titleBarButtonGlyph = rule.titleBarButtonGlyph;
+      }
+      if (rule.titleBarButtonGlyphSize) {
+        resolved.titleBarButtonGlyphSize = rule.titleBarButtonGlyphSize;
+      }
+      if (rule.titleBarButtonGlyphStroke) {
+        resolved.titleBarButtonGlyphStroke = rule.titleBarButtonGlyphStroke;
+      }
+      if (rule.titleBarButtonBackground) {
+        resolved.titleBarButtonBackground = rule.titleBarButtonBackground;
+      }
       if (rule.borderColorFocused) {
         resolved.borderColorFocused = rule.borderColorFocused;
       }
@@ -403,6 +489,45 @@ namespace umbriel {
       }
       if (rule.borderColorOuter) {
         resolved.borderColorOuter = rule.borderColorOuter;
+      }
+      if (rule.titleBarBackground) {
+        resolved.titleBarBackground = rule.titleBarBackground;
+      }
+      if (rule.titleBarBackgroundUnfocused) {
+        resolved.titleBarBackgroundUnfocused = rule.titleBarBackgroundUnfocused;
+      }
+      if (rule.titleBarText) {
+        resolved.titleBarText = rule.titleBarText;
+      }
+      if (rule.titleBarTextUnfocused) {
+        resolved.titleBarTextUnfocused = rule.titleBarTextUnfocused;
+      }
+      if (rule.titleBarClose) {
+        resolved.titleBarClose = rule.titleBarClose;
+      }
+      if (rule.titleBarCloseGlyph) {
+        resolved.titleBarCloseGlyph = rule.titleBarCloseGlyph;
+      }
+      if (rule.titleBarCloseGlyphHover) {
+        resolved.titleBarCloseGlyphHover = rule.titleBarCloseGlyphHover;
+      }
+      if (rule.titleBarMaximize) {
+        resolved.titleBarMaximize = rule.titleBarMaximize;
+      }
+      if (rule.titleBarMaximizeGlyph) {
+        resolved.titleBarMaximizeGlyph = rule.titleBarMaximizeGlyph;
+      }
+      if (rule.titleBarMaximizeGlyphHover) {
+        resolved.titleBarMaximizeGlyphHover = rule.titleBarMaximizeGlyphHover;
+      }
+      if (rule.titleBarMinimize) {
+        resolved.titleBarMinimize = rule.titleBarMinimize;
+      }
+      if (rule.titleBarMinimizeGlyph) {
+        resolved.titleBarMinimizeGlyph = rule.titleBarMinimizeGlyph;
+      }
+      if (rule.titleBarMinimizeGlyphHover) {
+        resolved.titleBarMinimizeGlyphHover = rule.titleBarMinimizeGlyphHover;
       }
       if (rule.borderWidth) {
         resolved.borderWidth = rule.borderWidth;
@@ -430,6 +555,85 @@ namespace umbriel {
       }
     }
     return resolved;
+  }
+
+  void clampTitleBarStyle(Config::Appearance::TitleBar& style) {
+    if (style.buttonSize == 0 || style.buttonSize > style.height) {
+      style.buttonSize = std::clamp(style.buttonSize, 1, style.height);
+    }
+    if (style.buttonGlyphSize == 0) {
+      style.buttonGlyphSize = 1;
+    }
+    if (style.buttonGlyphStroke != -1.0 && style.buttonGlyphStroke < kMinTitleBarGlyphStroke) {
+      style.buttonGlyphStroke = kMinTitleBarGlyphStroke;
+    }
+  }
+
+  Config::Appearance::TitleBar
+  resolveTitleBarStyle(const Config::Appearance::TitleBar& base, const ResolvedWindowRule& rule) {
+    Config::Appearance::TitleBar style = base;
+    if (rule.titleBar) {
+      style.mode = *rule.titleBar;
+    }
+    if (rule.titleBarHeight) {
+      style.height = *rule.titleBarHeight;
+    }
+    if (rule.titleBarFont) {
+      style.font = *rule.titleBarFont;
+    }
+    if (rule.titleBarTitleAlign) {
+      style.titleAlign = *rule.titleBarTitleAlign;
+    }
+    if (rule.titleBarButtonPosition) {
+      style.buttonPosition = *rule.titleBarButtonPosition;
+    }
+    if (rule.titleBarButtonCornerRadius) {
+      style.buttonCornerRadius = *rule.titleBarButtonCornerRadius;
+    }
+    if (rule.titleBarButtonSize) {
+      style.buttonSize = *rule.titleBarButtonSize;
+    }
+    if (rule.titleBarButtonGap) {
+      style.buttonGap = *rule.titleBarButtonGap;
+    }
+    if (rule.titleBarButtonPadding) {
+      style.buttonPadding = *rule.titleBarButtonPadding;
+    }
+    if (rule.titleBarButtonGlyph) {
+      style.buttonGlyph = *rule.titleBarButtonGlyph;
+    }
+    if (rule.titleBarButtonGlyphSize) {
+      style.buttonGlyphSize = *rule.titleBarButtonGlyphSize;
+    }
+    if (rule.titleBarButtonGlyphStroke) {
+      style.buttonGlyphStroke = *rule.titleBarButtonGlyphStroke;
+    }
+    if (rule.titleBarButtonBackground) {
+      style.buttonBackground = *rule.titleBarButtonBackground;
+    }
+    if (rule.titleBarButtons) {
+      style.buttons = *rule.titleBarButtons;
+    }
+    clampTitleBarStyle(style);
+    return style;
+  }
+
+  Config::Colors::TitleBar resolveTitleBarColors(const Config::Colors::TitleBar& base, const ResolvedWindowRule& rule) {
+    return {
+        .background = rule.titleBarBackground.value_or(base.background),
+        .backgroundUnfocused = rule.titleBarBackgroundUnfocused.value_or(base.backgroundUnfocused),
+        .text = rule.titleBarText.value_or(base.text),
+        .textUnfocused = rule.titleBarTextUnfocused.value_or(base.textUnfocused),
+        .close = rule.titleBarClose.value_or(base.close),
+        .closeGlyph = rule.titleBarCloseGlyph.value_or(base.closeGlyph),
+        .closeGlyphHover = rule.titleBarCloseGlyphHover.value_or(base.closeGlyphHover),
+        .maximize = rule.titleBarMaximize.value_or(base.maximize),
+        .maximizeGlyph = rule.titleBarMaximizeGlyph.value_or(base.maximizeGlyph),
+        .maximizeGlyphHover = rule.titleBarMaximizeGlyphHover.value_or(base.maximizeGlyphHover),
+        .minimize = rule.titleBarMinimize.value_or(base.minimize),
+        .minimizeGlyph = rule.titleBarMinimizeGlyph.value_or(base.minimizeGlyph),
+        .minimizeGlyphHover = rule.titleBarMinimizeGlyphHover.value_or(base.minimizeGlyphHover),
+    };
   }
 
   ResolvedLayerRule resolveLayerRules(
@@ -460,6 +664,9 @@ namespace umbriel {
       }
       if (rule.optimized) {
         resolved.optimized = rule.optimized;
+      }
+      if (rule.blockCapture) {
+        resolved.blockCapture = rule.blockCapture;
       }
     }
     return resolved;
@@ -511,6 +718,7 @@ namespace umbriel {
     resolved.master.newBecomesMaster = config.layout.master.newBecomesMaster;
     resolved.master.position = config.layout.master.position;
     resolved.stacking.dropZones = config.layout.stacking.dropZones;
+    resolved.stacking.dropZoneActions = config.layout.stacking.dropZoneActions;
     resolved.tabs.defaultDisplay = config.layout.tabs.defaultDisplay;
     resolved.tabs.newTabPosition = config.layout.tabs.newTabPosition;
     resolved.tabs.wrapFocus = config.layout.tabs.wrapFocus;

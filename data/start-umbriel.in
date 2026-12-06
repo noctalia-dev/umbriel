@@ -69,6 +69,20 @@ session_environment_names() {
   }' </dev/null
 }
 
+dinit_environment_names() {
+  session_environment_names | env LC_ALL=C awk -v oversized="$1" '
+    BEGIN {
+      # Count bytes in the C locale, but check the original LC_ALL value.
+      ENVIRON["LC_ALL"] = ARGV[1]
+      delete ARGV[1]
+    }
+    {
+      # The 1024-byte control message has a three-byte header before NAME=value.
+      if ((length($0 "=" ENVIRON[$0]) > 1021) == oversized)
+        print
+    }' "${LC_ALL-}"
+}
+
 dinit_available() {
   command -v dinitctl >/dev/null 2>&1 &&
     dinitctl --user --quiet list >/dev/null 2>&1
@@ -84,8 +98,7 @@ elif dinit_available; then
 fi
 
 if [ "$session_manager" = dinit ]; then
-  # Explicit options and commands retain direct launch semantics. Service
-  # configuration supplies options for a supervised compositor.
+  # Explicit options and commands retain direct launch semantics.
   if [ "$#" -ne 0 ]; then
     exec ${drs} @UMBRIEL_EXECUTABLE@ "$@"
   fi
@@ -98,6 +111,13 @@ if [ "$session_manager" = dinit ]; then
     exit 1
   fi
   dinit_wait_pid=
+  umbriel_pid=
+  ready_dir=
+  # Signal the compositor's process group, or only the compositor without setsid.
+  signal_compositor() {
+    kill -s "$1" -- "-$umbriel_pid" 2>/dev/null ||
+      kill -s "$1" "$umbriel_pid" 2>/dev/null
+  }
   cleanup_dinit_session() {
     umbriel_status=$?
     trap '' HUP INT TERM
@@ -106,8 +126,19 @@ if [ "$session_manager" = dinit ]; then
       kill "$dinit_wait_pid" 2>/dev/null || :
       wait "$dinit_wait_pid" 2>/dev/null || :
     fi
+    # Session services stop before the compositor.
     dinitctl --user --quiet stop --force --ignore-unstarted umbriel || :
     dinitctl --user --quiet stop --force --ignore-unstarted umbriel-session || :
+    dinitctl --user --quiet untrigger umbriel || :
+    if [ -n "$umbriel_pid" ]; then
+      signal_compositor TERM || :
+      (sleep 5; signal_compositor KILL) &
+      kill_pid=$!
+      wait "$umbriel_pid" 2>/dev/null || :
+      # TERM is ignored here and in children forked from here.
+      kill -s KILL "$kill_pid" 2>/dev/null || :
+    fi
+    if [ -n "$ready_dir" ]; then rm -rf "$ready_dir"; fi
     dinitctl --user --quiet unsetenv WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY \
       XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE XCURSOR_THEME \
       XCURSOR_SIZE UMBRIEL_SOCKET || :
@@ -125,10 +156,48 @@ if [ "$session_manager" = dinit ]; then
     XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE
   dinitctl --user --quiet unsetenv WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY \
     XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE UMBRIEL_SOCKET || exit 1
-  session_environment_names | xargs -r dinitctl --user --quiet setenv || exit 1
+  dinit_environment_names 1 | while IFS= read -r name; do
+    printf 'start-umbriel: skipping inherited variable %s, too large for dinit\n' "$name" >&2
+    dinitctl --user --quiet unsetenv "$name" || exit 1
+  done || exit 1
+  dinit_environment_names 0 | xargs -r dinitctl --user --quiet setenv || exit 1
   if command -v dbus-update-activation-environment >/dev/null 2>&1; then
     session_environment_names | xargs -r dbus-update-activation-environment || exit 1
   fi
+  # The compositor publishes its environment to D-Bus, so the bus the umbriel
+  # service depends on must run first.
+  dinitctl --user --quiet start dbus &
+  dinit_wait_pid=$!
+  wait "$dinit_wait_pid"
+  umbriel_status=$?
+  dinit_wait_pid=
+  if [ "$umbriel_status" -ne 0 ]; then exit "$umbriel_status"; fi
+  # A trigger left by an earlier session would release session services early.
+  dinitctl --user --quiet untrigger umbriel || exit 1
+
+  # The compositor stays a child of the launcher, in the login session, so
+  # logind and polkit count it and its applications as part of that session.
+  # Its readiness arrives through a FIFO and releases the umbriel service.
+  ready_dir="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/umbriel-ready.XXXXXX")" || exit 1
+  mkfifo "$ready_dir/ready" || exit 1
+  # Read in the background so a signal can interrupt the wait.
+  (IFS= read -r line && [ "$line" = READY=1 ]) <"$ready_dir/ready" &
+  dinit_wait_pid=$!
+  # A process group of its own lets a stop reach the applications it starts.
+  new_group=
+  if command -v setsid >/dev/null 2>&1; then new_group=setsid; fi
+  # As a background job it starts with SIGINT and SIGQUIT ignored; the
+  # compositor restores both defaults for the applications it starts.
+  UMBRIEL_DINIT_READY_FD=3 ${new_group} @UMBRIEL_EXECUTABLE@ 3>"$ready_dir/ready" &
+  umbriel_pid=$!
+  wait "$dinit_wait_pid"
+  umbriel_status=$?
+  dinit_wait_pid=
+  rm -rf "$ready_dir"
+  ready_dir=
+  if [ "$umbriel_status" -ne 0 ]; then exit 1; fi
+
+  dinitctl --user --quiet trigger umbriel || exit 1
   dinitctl --user --quiet start umbriel &
   dinit_wait_pid=$!
   wait "$dinit_wait_pid"
@@ -141,16 +210,32 @@ if [ "$session_manager" = dinit ]; then
   umbriel_status=$?
   dinit_wait_pid=
   if [ "$umbriel_status" -ne 0 ]; then exit "$umbriel_status"; fi
-  # Query current state so a stop between startup and observation cannot be missed.
-  while dinitctl --user --quiet is-started umbriel &&
-        dinitctl --user --quiet is-started umbriel-session; do
-    sleep 1 &
-    dinit_wait_pid=$!
-    wait "$dinit_wait_pid"
-    dinit_wait_pid=
-  done
-  if dinitctl --user --quiet is-failed umbriel ||
-     dinitctl --user --quiet is-failed umbriel-session ||
+
+  # A session quit stops umbriel through dinit, which stops the session
+  # services first; the compositor then waits for its stop signal. Query
+  # current state so a stop between startup and observation cannot be missed.
+  (
+    while dinitctl --user --quiet is-started umbriel &&
+          dinitctl --user --quiet is-started umbriel-session; do
+      sleep 1
+    done
+    signal_compositor TERM
+    sleep 5
+    signal_compositor KILL
+  ) &
+  dinit_wait_pid=$!
+  wait "$umbriel_pid"
+  umbriel_status=$?
+  umbriel_pid=
+  kill "$dinit_wait_pid" 2>/dev/null || :
+  wait "$dinit_wait_pid" 2>/dev/null || :
+  dinit_wait_pid=
+  if dinitctl --user --quiet is-started umbriel &&
+     dinitctl --user --quiet is-started umbriel-session; then
+    # The compositor ended on its own: report a crash, accept a clean exit.
+    exit "$umbriel_status"
+  fi
+  if dinitctl --user --quiet is-failed umbriel-session ||
      ! dinitctl --user --quiet list >/dev/null 2>&1; then
     exit 1
   fi

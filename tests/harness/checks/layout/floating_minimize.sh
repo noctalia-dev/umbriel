@@ -88,7 +88,7 @@ OUTPUT=$(field_of minimize-a output)
 wait_for_minimizable minimize-a true
 wait_for_minimizable minimize-b true
 
-# The action hides the focused window, hands focus on, and taskbars see the state.
+# The action hides the focused window, hands focus on, and foreign-toplevel clients see the state.
 msg window-focus "$A"
 wait_for_field minimize-a active true
 msg window-minimize
@@ -104,7 +104,7 @@ msg window-focus-next
 expect_field minimize-a minimized true
 expect_field minimize-b active true
 
-# A taskbar activation shows and focuses it.
+# A foreign-toplevel activation shows and focuses it.
 foreign activate
 wait_for_field minimize-a minimized false
 expect_field minimize-a visible true
@@ -121,7 +121,7 @@ msg window-focus "$A"
 wait_for_field minimize-a minimized false
 wait_for_field minimize-a active true
 
-# A taskbar's unminimize shows it without taking focus.
+# A foreign-toplevel unminimize shows it without taking focus.
 foreign minimize minimized=1
 wait_for_field minimize-b active true
 foreign unminimize minimized=0
@@ -226,4 +226,4 @@ msg window-toggle-pinned
 wait_for_field minimize-a pinned false
 wait_for_minimizable minimize-a true
 
-echo "floating windows report minimize eligibility, minimize by action, client, and taskbar, return through every explicit focus path, and show desktop restores every minimized window"
+echo "floating windows report minimize eligibility, minimize by action, client, and foreign-toplevel request, return through every explicit focus path, and show desktop restores every minimized window"

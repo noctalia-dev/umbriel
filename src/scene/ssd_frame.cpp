@@ -1,6 +1,7 @@
 #include "scene/ssd_frame.h"
 
 #include "config/config.h"
+#include "config/store.h"
 #include "scene/color.h"
 #include "scene/effect_registry.h"
 
@@ -58,6 +59,7 @@ namespace umbriel {
         wlr_buffer_unlock(buffer);
       }
     }
+    setLabelBuffer(nullptr);
   }
 
   void SsdFrame::layout(const ViewChromeGeometry& geometry) {
@@ -149,9 +151,25 @@ namespace umbriel {
     updateBlur();
   }
 
+  void SsdFrame::setStyle(const Config::Appearance::TitleBar& style) {
+    if (m_style == style) {
+      return;
+    }
+    m_style = style;
+    redraw();
+  }
+
+  void SsdFrame::setColors(const Config::Colors::TitleBar& colors) {
+    if (m_colors == colors) {
+      return;
+    }
+    m_colors = colors;
+    redraw();
+  }
+
   void SsdFrame::updateBlur() {
     const auto& cfg = config().appearance.blur;
-    const auto& colors = config().colors.titleBar;
+    const auto& colors = m_colors;
     const float backgroundAlpha = (m_focused ? colors.background : colors.backgroundUnfocused)[3];
     fx_effect_shader* backdrop = m_blurOptions.backdropEffect.empty()
         ? nullptr
@@ -224,7 +242,7 @@ namespace umbriel {
   }
 
   std::span<const TitleBarButton> SsdFrame::visibleButtons() const {
-    const auto& style = config().appearance.titleBar;
+    const auto& style = m_style;
     return style.buttonGlyph != TitleBarButtonGlyph::Never || style.buttonBackground
         ? std::span<const TitleBarButton>(m_buttons)
         : std::span<const TitleBarButton>();
@@ -241,7 +259,7 @@ namespace umbriel {
       }
       return;
     }
-    const auto& style = config().appearance.titleBar;
+    const auto& style = m_style;
     const int size = titleBarButtonDiameter(m_geometry.titleBarHeight, style.buttonSize);
     const TitleBarGlyph glyph = titleBarGlyph(size, style.buttonGlyphSize, style.buttonGlyphStroke);
     const float scale = std::max(1.0F, m_geometry.scale);
@@ -282,33 +300,21 @@ namespace umbriel {
   }
 
   void SsdFrame::updateColors() {
-    const auto& colors = config().colors.titleBar;
-    const auto& style = config().appearance.titleBar;
+    const auto& colors = m_colors;
+    const auto& style = m_style;
     const bool backgrounds = style.buttonBackground;
     float color[4];
     const auto& background = m_focused ? colors.background : colors.backgroundUnfocused;
     premultiplied(color, background, m_alpha);
     wlr_scene_rect_set_color(m_background, color);
-    const float contrast =
-        background[0] * 0.2126F + background[1] * 0.7152F + background[2] * 0.0722F < 0.5F ? 1.0F : 0.0F;
     const auto button = [&](wlr_scene_rect* rect, const std::array<float, 4>& base,
                             const std::array<float, 4>& idleGlyph, const std::array<float, 4>& hoverGlyph,
                             SsdFramePart part, bool enabled, TitleBarButton which) {
-      auto value = base;
       const bool hovered = m_hovered == part;
       const bool pressed = m_pressed == part;
-      const float alpha = !enabled ? 0.35F : (hovered ? 1.0F : 0.85F);
-      if (enabled && hovered) {
-        for (size_t i = 0; i < 3; ++i) {
-          value[i] += (contrast - value[i]) * 0.2F;
-        }
-      }
-      if (enabled && pressed) {
-        for (size_t i = 0; i < 3; ++i) {
-          value[i] *= 0.8F;
-        }
-      }
-      premultiplied(color, value, backgrounds ? m_alpha * alpha : 0.0F);
+      premultiplied(
+          color, titleBarButtonFill(base, background, hovered, pressed, enabled), backgrounds ? m_alpha : 0.0F
+      );
       wlr_scene_rect_set_color(rect, color);
       const auto& glyphColor = enabled && (hovered || pressed) ? hoverGlyph : idleGlyph;
       const bool glyphVisible = style.buttonGlyph == TitleBarButtonGlyph::Always
@@ -331,6 +337,16 @@ namespace umbriel {
       wlr_scene_buffer_set_opacity(m_label, m_alpha);
     }
     updateBlur();
+  }
+
+  void SsdFrame::setLabelBuffer(wlr_buffer* buffer) {
+    if (buffer == m_labelBuffer) {
+      return;
+    }
+    if (m_labelBuffer != nullptr) {
+      wlr_buffer_unlock(m_labelBuffer);
+    }
+    m_labelBuffer = buffer != nullptr ? wlr_buffer_lock(buffer) : nullptr;
   }
 
   void SsdFrame::redraw() {
@@ -375,7 +391,7 @@ namespace umbriel {
     wlr_scene_rect_set_clipped_region(
         m_background, frameClip(m_background->node.x, m_background->node.y, m_opaqueBorderInset)
     );
-    const auto& style = config().appearance.titleBar;
+    const auto& style = m_style;
     const int radius = nestedRadius(g.cornerRadius, g.borderInset);
     TitleBarLayout parts =
         titleBarLayout(g.contentWidth, h, style.buttonPosition, visibleButtons(), style.buttonGeometry(), radius);
@@ -395,7 +411,7 @@ namespace umbriel {
     drawButton(m_close, parts.button(TitleBarButton::Close));
     drawButton(m_maximize, parts.button(TitleBarButton::Maximize));
     drawButton(m_minimize, parts.button(TitleBarButton::Minimize));
-    const auto& colors = config().colors.titleBar;
+    const auto& colors = m_colors;
     TabLabelRequest request{
         .text = m_title,
         .color = m_focused ? colors.text : colors.textUnfocused,
@@ -419,14 +435,17 @@ namespace umbriel {
         wlr_scene_node_destroy(&m_label->node);
         m_label = nullptr;
       }
+      setLabelBuffer(nullptr);
     } else {
       if (m_label == nullptr) {
         m_label = wlr_scene_buffer_create(m_tree, label->buffer);
         m_label->point_accepts_input = rejectInput;
         wlr_scene_node_lower_to_bottom(&m_label->node);
-      } else {
+      } else if (label->buffer != m_labelBuffer) {
+        // Setting a buffer drops the uploaded texture, so only a different label is set.
         wlr_scene_buffer_set_buffer(m_label, label->buffer);
       }
+      setLabelBuffer(label->buffer);
       wlr_scene_buffer_set_dest_size(m_label, std::max(1, zoomed(label->width)), std::max(1, zoomed(label->height)));
       const int x = titleBarLabelX(parts, g.contentWidth, label->width, style.titleAlign);
       wlr_scene_node_set_position(&m_label->node, zoomed(x), zoomed(-h + (h - label->height) / 2));
@@ -448,7 +467,7 @@ namespace umbriel {
     if (m_preview || m_geometry.suppressed || (!m_tree->node.enabled && !m_gripTree->node.enabled)) {
       return {};
     }
-    const auto& style = config().appearance.titleBar;
+    const auto& style = m_style;
     return ssdFramePointAt(
         m_geometry.contentWidth, m_geometry.contentHeight, m_geometry.titleBarHeight, m_geometry.borderInset,
         m_resizable, style.buttonPosition, visibleButtons(), style.buttonGeometry(), x, y,
@@ -506,6 +525,7 @@ namespace umbriel {
   std::unique_ptr<ViewChromeAttachment> SsdFrame::makePreview(wlr_scene_tree* parent) const {
     auto preview = std::make_unique<SsdFrame>(parent, m_labels);
     preview->m_preview = true;
+    preview->m_configGeneration = configStore().generation();
     syncPreview(*preview);
     return preview;
   }
@@ -519,7 +539,12 @@ namespace umbriel {
       frame->setFocused(m_focused);
       frame->setOpaqueBorderInset(m_opaqueBorderInset);
       frame->setBlurOptions(m_blurOptions);
-      frame->reloadConfig();
+      frame->setStyle(m_style);
+      frame->setColors(m_colors);
+      if (const uint64_t generation = configStore().generation(); frame->m_configGeneration != generation) {
+        frame->m_configGeneration = generation;
+        frame->reloadConfig();
+      }
     }
   }
 } // namespace umbriel

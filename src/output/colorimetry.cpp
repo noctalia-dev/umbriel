@@ -459,6 +459,45 @@ namespace umbriel {
         return {};
       }
 
+      bool legacyLutFitsTag(std::span<const uint8_t> tag) {
+        if (tag.size() < 4) {
+          return true;
+        }
+        const uint32_t type = readU32At(tag, 0);
+        const bool lut16 = type == 0x6d667432; // 'mft2'
+        if (!lut16 && type != 0x6d667431) {    // 'mft1'
+          return true;
+        }
+        const size_t headerSize = lut16 ? 52 : 48;
+        if (tag.size() < headerSize) {
+          return false;
+        }
+        const size_t inputChannels = tag[8];
+        const size_t outputChannels = tag[9];
+        const size_t gridPoints = tag[10];
+        const size_t inputEntries = lut16 ? readU16At(tag, 48) : 256;
+        const size_t outputEntries = lut16 ? readU16At(tag, 50) : 256;
+        const size_t tableEntries = inputChannels * inputEntries + outputChannels * outputEntries;
+        const size_t availableEntries = (tag.size() - headerSize) / (lut16 ? 2 : 1);
+        if (tableEntries > availableEntries) {
+          return false;
+        }
+        // A zero grid size omits the CLUT. Check the product as we go to
+        // avoid overflow when a damaged header claims an enormous grid.
+        if (gridPoints == 0) {
+          return true;
+        }
+        const size_t availableClut = availableEntries - tableEntries;
+        size_t clutEntries = outputChannels;
+        for (size_t channel = 0; channel < inputChannels; ++channel) {
+          if (clutEntries > availableClut / gridPoints) {
+            return false;
+          }
+          clutEntries *= gridPoints;
+        }
+        return clutEntries <= availableClut;
+      }
+
     } // namespace
 
     std::string iccStructureError(std::span<const uint8_t> data) {
@@ -493,6 +532,9 @@ namespace umbriel {
         }
         if (const auto curveError = curveCountError(data, tagOffset, tagSize); !curveError.empty()) {
           return std::string(curveError);
+        }
+        if (!legacyLutFitsTag(data.subspan(tagOffset, tagSize))) {
+          return "ICC LUT table is not in bounds";
         }
       }
       return {};

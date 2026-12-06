@@ -37,7 +37,7 @@ namespace umbriel {
   // every byte of the sanitized content and split only at grapheme boundaries.
   std::optional<ShortcutApprovalLayout> layoutShortcutApproval(
       std::string_view application, std::span<const GlobalShortcutRegistration> shortcuts, int maxWidth, int maxHeight,
-      double scale = 1.0
+      double scale = 1.0, bool editing = false
   );
 
 } // namespace umbriel

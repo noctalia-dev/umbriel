@@ -86,7 +86,7 @@ namespace umbriel {
           return false;
         }
       }
-      return before.windowsDrag == after.windowsDrag;
+      return before.windowsDrag == after.windowsDrag && before.windowsResize.enabled == after.windowsResize.enabled;
     }
 
     bool selectsEffect(const std::vector<WindowRule>& rules) {
@@ -134,9 +134,12 @@ namespace umbriel {
         if (lhs.appIdPatterns != rhs.appIdPatterns
             || lhs.titlePatterns != rhs.titlePatterns
             || lhs.xdgTagPatterns != rhs.xdgTagPatterns
+            || lhs.outputPatterns != rhs.outputPatterns
             || lhs.matchContentType != rhs.matchContentType
             || lhs.matchFocused != rhs.matchFocused
             || lhs.matchFloating != rhs.matchFloating
+            || lhs.matchFullscreen != rhs.matchFullscreen
+            || lhs.matchMaximized != rhs.matchMaximized
             || lhs.matchMaximizedToEdges != rhs.matchMaximizedToEdges
             || lhs.matchPinned != rhs.matchPinned
             || lhs.matchScratchpad != rhs.matchScratchpad
@@ -221,8 +224,9 @@ namespace umbriel {
         || before.workspaces.emptyAbove != after.workspaces.emptyAbove
         || !sameDynamicWorkspaceDeclarations(before, after);
     const bool outputLayout = outputNamesChanged || outputProjectionChanged(before, after, sameOutputLayout);
-    const bool sceneBlur =
-        before.appearance.blur != after.appearance.blur || before.optimizedBlurNeeded() != after.optimizedBlurNeeded();
+    const bool sceneBlur = before.appearance.blur != after.appearance.blur
+        || before.optimizedBlurNeeded() != after.optimizedBlurNeeded()
+        || before.clientBlurAvailable() != after.clientBlurAvailable();
     const bool focusAppearance = before.animation.enabled != after.animation.enabled
         || before.animation.dimUnfocused != after.animation.dimUnfocused
         || before.animation.windowsOpacity != after.animation.windowsOpacity;

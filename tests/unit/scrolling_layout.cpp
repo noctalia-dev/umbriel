@@ -137,6 +137,42 @@ UMBRIEL_TEST(aWindowMovedIntoAColumnTakesAnEvenShare) {
   }
 }
 
+UMBRIEL_TEST(aWindowLeftAloneSplitsEvenlyWithTheNextOne) {
+  Fixture fixture;
+  fixture.addColumns(3);
+  CHECK(fixture.layout.consume(stub(1), -1));
+  CHECK(fixture.layout.setHeightFraction(stub(0), 0.2));
+  fixture.layout.removeView(stub(1));
+
+  CHECK(fixture.layout.consume(stub(2), -1));
+  fixture.layout.arrange(kUsable);
+  CHECK_NEAR(fixture.layout.targetBox(stub(0)).height, fixture.layout.targetBox(stub(2)).height, 1);
+}
+
+UMBRIEL_TEST(anExpelledWindowSplitsEvenlyWithTheNextOne) {
+  Fixture fixture;
+  fixture.addColumns(3);
+  CHECK(fixture.layout.consume(stub(1), -1));
+  CHECK(fixture.layout.setHeightFraction(stub(1), 0.8));
+  CHECK(fixture.layout.expel(stub(1), 1));
+
+  CHECK(fixture.layout.consume(stub(2), -1));
+  fixture.layout.arrange(kUsable);
+  CHECK_NEAR(fixture.layout.targetBox(stub(1)).height, fixture.layout.targetBox(stub(2)).height, 1);
+}
+
+UMBRIEL_TEST(aWindowLeftAloneKeepsTheFreeSpaceAroundIt) {
+  Fixture fixture;
+  fixture.addColumns(2);
+  CHECK(fixture.layout.consume(stub(1), -1));
+  CHECK(fixture.layout.setHeightFraction(stub(0), 0.2));
+  CHECK(fixture.layout.setBottomGapWeight(0, 0.5));
+  const double weight = fixture.layout.heightWeight(0, 0);
+
+  fixture.layout.removeView(stub(1));
+  CHECK_NEAR(fixture.layout.heightFraction(stub(0)), weight / (weight + 0.5), 1e-9);
+}
+
 UMBRIEL_TEST(consumeLeftFailsOnTheFirstColumn) {
   Fixture fixture;
   fixture.addColumns(2);
@@ -606,6 +642,22 @@ UMBRIEL_TEST(toggleFullWidthRestoresThePreviousFraction) {
   CHECK(!fixture.layout.toggleFullWidth(9));
 }
 
+UMBRIEL_TEST(toggleFullWidthKeepsLaterColumnWidths) {
+  Fixture fixture;
+  fixture.config.scrolling.defaultExtentFraction = 0.4;
+  fixture.addColumns(4);
+  std::array<int, 3> before{};
+  for (int i = 1; i < 4; ++i) {
+    before[static_cast<size_t>(i - 1)] = fixture.layout.columnWidth(i, kViewport);
+  }
+
+  CHECK(fixture.layout.toggleFullWidth(0));
+  CHECK_EQ(fixture.layout.columnWidth(0, kViewport), kViewport);
+  for (int i = 1; i < 4; ++i) {
+    CHECK_EQ(fixture.layout.columnWidth(i, kViewport), before[static_cast<size_t>(i - 1)]);
+  }
+}
+
 UMBRIEL_TEST(clearFullWidthStateDropsTheRestorePoint) {
   Fixture fixture;
   fixture.addColumns(2);
@@ -624,6 +676,20 @@ UMBRIEL_TEST(clientMinWidthWidensAColumn) {
 
   fixture.layout.setConstraints([](const View*) { return LayoutConstraints{.minWidth = 900}; });
   CHECK(fixture.layout.columnWidth(0, kViewport) > unconstrained);
+  CHECK_EQ(fixture.layout.columnWidth(0, kViewport), 900);
+}
+
+UMBRIEL_TEST(widthStepsStartFromTheClientMinimum) {
+  Fixture fixture;
+  fixture.addColumns(1);
+  CHECK(fixture.layout.setWidthFraction(0, 1.0 / 3));
+  CHECK_NEAR(fixture.layout.steppableWidthFraction(0, kViewport), 1.0 / 3, 1e-9);
+
+  fixture.layout.setConstraints([](const View*) { return LayoutConstraints{.minWidth = 900}; });
+  CHECK(fixture.layout.setWidthFraction(0, 0.1));
+  const double atMinimum = fixture.layout.steppableWidthFraction(0, kViewport);
+  CHECK(atMinimum > 0.1);
+  CHECK(fixture.layout.setWidthFraction(0, atMinimum));
   CHECK_EQ(fixture.layout.columnWidth(0, kViewport), 900);
 }
 
@@ -1632,6 +1698,60 @@ UMBRIEL_TEST(arrangeHonorsClientMinHeight) {
 
   CHECK(fixture.layout.targetBox(stub(0)).height >= 600);
   CHECK(fixture.layout.targetBox(stub(1)).height >= 600);
+}
+
+UMBRIEL_TEST(rowsJoiningAFullHeightRowFitTheColumn) {
+  Fixture fixture;
+  fixture.addColumns(5);
+  fixture.layout.setConstraints([](const View*) { return LayoutConstraints{.minHeight = 120}; });
+  CHECK(fixture.layout.consume(stub(1), -1));
+  fixture.layout.arrange(kUsable);
+  CHECK(fixture.layout.setHeightFraction(stub(0), 1.0));
+  for (int id = 2; id < 5; ++id) {
+    CHECK(fixture.layout.consume(stub(id), -1));
+    fixture.layout.arrange(kUsable);
+  }
+
+  for (int id = 0; id < 5; ++id) {
+    const wlr_box box = fixture.layout.targetBox(stub(id));
+    CHECK(box.height >= 120);
+    CHECK(box.y + box.height <= kUsable.height - fixture.config.edgePad);
+  }
+}
+
+UMBRIEL_TEST(aRowAtItsMinimumDoesNotStopAnotherFromGrowing) {
+  Fixture fixture;
+  fixture.addColumns(3);
+  fixture.layout.setConstraints([](const View*) { return LayoutConstraints{.minHeight = 100}; });
+  CHECK(fixture.layout.consume(stub(1), -1));
+  CHECK(fixture.layout.consume(stub(2), -1));
+  fixture.layout.arrange(kUsable);
+  CHECK(fixture.layout.setHeightFraction(stub(0), 0.0));
+  fixture.layout.arrange(kUsable);
+  const int topHeight = fixture.layout.targetBox(stub(0)).height;
+  const int bottomHeight = fixture.layout.targetBox(stub(2)).height;
+
+  CHECK(fixture.layout.setHeightFraction(stub(2), fixture.layout.heightFraction(stub(2)) + 0.1));
+  fixture.layout.arrange(kUsable);
+
+  CHECK_EQ(topHeight, 100);
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).height, topHeight);
+  CHECK(fixture.layout.targetBox(stub(2)).height > bottomHeight);
+}
+
+UMBRIEL_TEST(theLastRowTakesTheSpaceACappedRowLeaves) {
+  Fixture fixture;
+  fixture.addColumns(3);
+  fixture.layout.setConstraints([](const View* view) {
+    return LayoutConstraints{.maxHeight = view == stub(1) ? 100 : 0};
+  });
+  CHECK(fixture.layout.consume(stub(1), -1));
+  CHECK(fixture.layout.consume(stub(2), -1));
+  fixture.layout.arrange(kUsable);
+
+  const wlr_box last = fixture.layout.targetBox(stub(2));
+  CHECK_EQ(fixture.layout.targetBox(stub(1)).height, 100);
+  CHECK_EQ(last.y + last.height, kUsable.height - fixture.config.edgePad);
 }
 
 UMBRIEL_TEST(targetBoxOfAnUnknownViewIsEmpty) {

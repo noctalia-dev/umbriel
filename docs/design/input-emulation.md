@@ -12,7 +12,7 @@ The EIS socket peer must hold the private Wayland socket that Umbriel's wlroots 
 
 Umbriel owns the listening socket and reads `SO_PEERCRED` on each accepted connection before creating a libeis client. Authenticated connections are bridged into libeis' FD backend, which is available in 1.3. This avoids the socket-backend PID API introduced in 1.5. The bridge preserves stream order and `SCM_RIGHTS` descriptors, including keyboard keymaps, with nonblocking backpressure and bounded connection, byte, packet, and descriptor queues. Disconnects release both transport endpoints and queued descriptors.
 
-Each authenticated EI connection supplies an X11 application name. The first request displays a compositor confirmation; pending clients receive no seat or devices. Approval and denial are remembered by claimed name for the compositor session. Names are not verified application identities, and the prompt states that distinction. Emulated events are dropped while any confirmation is visible, so an already authorized client cannot approve a different request. Disconnecting a pending client removes its confirmation.
+Each authenticated EI connection supplies an X11 application name. The first request displays a compositor confirmation; pending clients receive no seat or devices. Only Enter approves and only Escape denies; other keys and pointer clicks leave the confirmation open, so a stray press cannot deny by accident. Approval and denial are remembered by claimed name for the compositor session. `input.x11_input_allow` approves every request without a confirmation, except while the session is locked; it is a single switch rather than a list of names because claimed names cannot restrict it. Names are not verified application identities, and the prompt states that distinction. Emulated events are dropped while any confirmation is visible, so an already authorized client cannot approve a different request. Disconnecting a pending client removes its confirmation.
 
 ## Input lifecycle
 
@@ -30,6 +30,7 @@ The real XTest sender in `tests/harness/clients/xwayland_input_client.cpp` maps 
 
 - `input/xwayland_desktop`: consent, mixed output scales, negative origins, native-resolution X11 coordinates, relative motion, clicks, keyboard input, compositor shortcuts, and consent reuse.
 - `input/xwayland_permissions`: denial, prevention of emulated approval, held-input cleanup, physical lock-screen input, and discarded lock-time input without replay after unlock.
+- `input/xwayland_input_allow`: `x11_input_allow` approves without a prompt; with it off, stray keys and clicks leave the prompt open and Escape denies.
 - `input/xwayland_eis_peer`: an unrelated EI process claiming an approved name is rejected while the genuine Xwayland connection remains usable.
 
 A physical Steam Controller check completes the end-to-end Steam validation; the compositor transport and permission lifecycle can be exercised without controller hardware.

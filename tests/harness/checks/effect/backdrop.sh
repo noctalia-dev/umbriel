@@ -268,7 +268,7 @@ blur_popups = false
 backdrop_effect = "glass"
 CONFIG
 "$UMBRIEL" msg config-reload > /dev/null
-POPUP_COLOR=0x80800000 "$UMBRIEL_POPUP_CLIENT" --unmap-on-close > "$UMBRIEL_RUNTIME_DIR/inherited-popup.log" 2>&1 &
+POPUP_FILL_COLOR=0x80800000 "$UMBRIEL_POPUP_CLIENT" --unmap-on-close > "$UMBRIEL_RUNTIME_DIR/inherited-popup.log" 2>&1 &
 await_lines "$UMBRIEL_RUNTIME_DIR/inherited-popup.log" ready 1
 grim "$IMAGE"
 read -r px py popup_id < <("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "popup-focus-regression") | "\(.x) \(.y) \(.id)"')
@@ -316,7 +316,7 @@ await_lines "$UMBRIEL_RUNTIME_DIR/inherited-popup.log" unmapped 1
 grim "$IMAGE"
 "$UMBRIEL" effect-frames --json | jq -e '[.outputs[].eligible] | add == 0' > /dev/null
 
-POPUP_COLOR=0x80800000 "$UMBRIEL_POPUP_CLIENT" --popup-on-stdin <<< open > "$UMBRIEL_RUNTIME_DIR/shutdown-popup.log" 2>&1 &
+POPUP_FILL_COLOR=0x80800000 "$UMBRIEL_POPUP_CLIENT" --popup-on-stdin <<< open > "$UMBRIEL_RUNTIME_DIR/shutdown-popup.log" 2>&1 &
 await_lines "$UMBRIEL_RUNTIME_DIR/shutdown-popup.log" popup-mapped 1
 grim "$IMAGE"
 compositor_pid=$(cat "$UMBRIEL_RUNTIME_DIR/instance.pgid")

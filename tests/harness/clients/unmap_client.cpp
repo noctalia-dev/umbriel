@@ -28,6 +28,10 @@
 // FOLLOW_CONFIGURES maps at its own size, then redraws at every later configured size, as a real client would; by
 // default the window keeps its own size.
 // FULLSCREEN_ON_STDIN makes `f` request fullscreen and `u` request windowed state.
+// REQUEST_FULLSCREEN_BEFORE_MAP requests fullscreen before the first buffered commit rather than after the mapping
+// commit like REQUEST_FULLSCREEN, the way an application that opens fullscreen (satty --fullscreen) does.
+// REQUEST_FULLSCREEN_BEFORE_INITIAL_COMMIT includes the request in the first configure. FULLSCREEN_OUTPUT names
+// the output supplied to fullscreen requests, including the `f` command.
 // REPAINT_ON_STDIN makes R/G/B request a frame callback, then commit a fresh red/green/blue buffer.
 // FILL_COLOR=<ARGB> paints the buffer that colour (default 0xFF5577AA), so screenshots can tell windows apart.
 // OPAQUE_BUFFER uses XRGB so the compositor can cull completely covered clients.
@@ -151,12 +155,16 @@ namespace {
     bool pendingResizeAcked = false;
     std::optional<uint32_t> pendingResizeSerial;
     bool requestFullscreen = false;
+    bool requestFullscreenBeforeMap = false;
     bool fullscreenRequested = false;
+    const char* fullscreenOutputName = nullptr;
+    wl_output* fullscreenOutput = nullptr;
     bool requestHdr = false;
     bool requestWindowsScrgb = false;
     bool requestWindowsBt2100 = false;
     bool colorOnSubsurface = false;
     bool contentTypeOnSubsurface = false;
+    bool tearingOnSubsurface = false;
     bool colorChildLifecycle = false;
     uint32_t colorChildLifecyclePhase = 0;
     bool hasExtendedTargetVolume = false;
@@ -522,6 +530,10 @@ namespace {
       // time it reads this request.
       xdg_toplevel_set_parent(state.toplevel, state.parentOnFirstConfigure);
     }
+    if (state.requestFullscreenBeforeMap && !state.fullscreenRequested) {
+      xdg_toplevel_set_fullscreen(state.toplevel, state.fullscreenOutput);
+      state.fullscreenRequested = true;
+    }
     state.mapped = true;
     wl_surface_attach(state.surface, state.buffer.resource, 0, 0);
     wl_surface_damage_buffer(state.surface, 0, 0, state.width, state.height);
@@ -538,7 +550,7 @@ namespace {
       state.maximizeRequested = true;
     }
     if (state.requestFullscreen && !state.fullscreenRequested) {
-      xdg_toplevel_set_fullscreen(state.toplevel, nullptr);
+      xdg_toplevel_set_fullscreen(state.toplevel, state.fullscreenOutput);
       wl_surface_commit(state.surface);
       state.fullscreenRequested = true;
     }
@@ -644,6 +656,28 @@ namespace {
       .ping = wmBasePing,
   };
 
+  void
+  outputGeometry(void*, wl_output*, int32_t, int32_t, int32_t, int32_t, int32_t, const char*, const char*, int32_t) {}
+  void outputMode(void*, wl_output*, uint32_t, int32_t, int32_t, int32_t) {}
+  void outputDone(void*, wl_output*) {}
+  void outputScale(void*, wl_output*, int32_t) {}
+  void outputName(void* data, wl_output* output, const char* name) {
+    auto& state = *static_cast<State*>(data);
+    if (std::strcmp(state.fullscreenOutputName, name) == 0) {
+      state.fullscreenOutput = output;
+    }
+  }
+  void outputDescription(void*, wl_output*, const char*) {}
+
+  constexpr wl_output_listener kOutputListener = {
+      .geometry = outputGeometry,
+      .mode = outputMode,
+      .done = outputDone,
+      .scale = outputScale,
+      .name = outputName,
+      .description = outputDescription,
+  };
+
   void registryGlobal(void* data, wl_registry* registry, uint32_t name, const char* interface, uint32_t version) {
     auto& state = *static_cast<State*>(data);
     if (std::strcmp(interface, wl_compositor_interface.name) == 0) {
@@ -651,6 +685,11 @@ namespace {
     } else if (std::strcmp(interface, wl_subcompositor_interface.name) == 0) {
       state.subcompositor =
           static_cast<wl_subcompositor*>(wl_registry_bind(registry, name, &wl_subcompositor_interface, 1));
+    } else if (
+        std::strcmp(interface, wl_output_interface.name) == 0 && state.fullscreenOutputName != nullptr && version >= 4
+    ) {
+      auto* output = static_cast<wl_output*>(wl_registry_bind(registry, name, &wl_output_interface, 4));
+      wl_output_add_listener(output, &kOutputListener, &state);
     } else if (std::strcmp(interface, wl_shm_interface.name) == 0) {
       state.shm = static_cast<wl_shm*>(wl_registry_bind(registry, name, &wl_shm_interface, 1));
     } else if (std::strcmp(interface, xdg_wm_base_interface.name) == 0) {
@@ -913,11 +952,17 @@ int main(int argc, char** argv) {
     state.resizeStep = (*parsed)[0];
   }
   state.requestFullscreen = std::getenv("REQUEST_FULLSCREEN") != nullptr;
+  state.requestFullscreenBeforeMap = std::getenv("REQUEST_FULLSCREEN_BEFORE_MAP") != nullptr;
+  state.fullscreenOutputName = std::getenv("FULLSCREEN_OUTPUT");
+  if (state.fullscreenOutputName != nullptr && state.fullscreenOutputName[0] == '\0') {
+    state.fullscreenOutputName = nullptr;
+  }
   state.requestHdr = std::getenv("COLOR_HDR") != nullptr;
   state.requestWindowsScrgb = std::getenv("COLOR_WINDOWS_SCRGB") != nullptr;
   state.requestWindowsBt2100 = std::getenv("COLOR_WINDOWS_BT2100") != nullptr;
   state.colorOnSubsurface = std::getenv("COLOR_ON_SUBSURFACE") != nullptr;
   state.contentTypeOnSubsurface = std::getenv("CONTENT_TYPE_ON_SUBSURFACE") != nullptr;
+  state.tearingOnSubsurface = std::getenv("TEARING_ON_SUBSURFACE") != nullptr;
   state.colorChildLifecycle = std::getenv("COLOR_CHILD_LIFECYCLE") != nullptr;
   if (const char* hint = std::getenv("TEARING_HINT")) {
     if (std::strcmp(hint, "async") == 0) {
@@ -966,6 +1011,10 @@ int main(int argc, char** argv) {
   wl_display_roundtrip(state.display);
   wl_display_roundtrip(state.display);
 
+  if (state.fullscreenOutputName != nullptr && state.fullscreenOutput == nullptr) {
+    std::println(stderr, "unmap-client: fullscreen output '{}' is unavailable", state.fullscreenOutputName);
+    return EXIT_FAILURE;
+  }
   if (state.compositor == nullptr || state.shm == nullptr || state.wmBase == nullptr) {
     std::println(stderr, "unmap-client: compositor is missing a required Wayland global");
     return EXIT_FAILURE;
@@ -1067,14 +1116,6 @@ int main(int argc, char** argv) {
   }
 
   state.surface = wl_compositor_create_surface(state.compositor);
-  if (state.tearingHint >= 0) {
-    if (state.tearingManager == nullptr) {
-      std::println(stderr, "unmap-client: compositor is missing wp_tearing_control_manager_v1");
-      return EXIT_FAILURE;
-    }
-    state.tearingControl = wp_tearing_control_manager_v1_get_tearing_control(state.tearingManager, state.surface);
-    wp_tearing_control_v1_set_presentation_hint(state.tearingControl, static_cast<uint32_t>(state.tearingHint));
-  }
   const bool deferContentTypeChild = state.contentTypeOnSubsurface
       && !state.colorOnSubsurface
       && initialContentType == nullptr
@@ -1106,7 +1147,9 @@ int main(int argc, char** argv) {
     return true;
   };
   wl_surface* colorTargetSurface = state.surface;
-  if (state.colorOnSubsurface || (state.contentTypeOnSubsurface && !deferContentTypeChild)) {
+  if (state.colorOnSubsurface
+      || state.tearingOnSubsurface
+      || (state.contentTypeOnSubsurface && !deferContentTypeChild)) {
     if (state.subcompositor == nullptr) {
       std::println(stderr, "unmap-client: compositor is missing wl_subcompositor");
       return EXIT_FAILURE;
@@ -1118,6 +1161,16 @@ int main(int argc, char** argv) {
     if (state.colorOnSubsurface) {
       colorTargetSurface = state.colorChildSurface;
     }
+  }
+  if (state.tearingHint >= 0) {
+    if (state.tearingManager == nullptr) {
+      std::println(stderr, "unmap-client: compositor is missing wp_tearing_control_manager_v1");
+      return EXIT_FAILURE;
+    }
+    state.tearingControl = wp_tearing_control_manager_v1_get_tearing_control(
+        state.tearingManager, state.tearingOnSubsurface ? state.colorChildSurface : state.surface
+    );
+    wp_tearing_control_v1_set_presentation_hint(state.tearingControl, static_cast<uint32_t>(state.tearingHint));
   }
   if ((initialContentType != nullptr || updatedContentType != nullptr) && !deferContentTypeChild) {
     state.contentTypeSurface = state.contentTypeOnSubsurface ? state.colorChildSurface : state.surface;
@@ -1199,6 +1252,10 @@ int main(int argc, char** argv) {
     // the compositor include it in the first configure instead of treating it
     // as a post-map maximize request.
     xdg_toplevel_set_maximized(state.toplevel);
+  }
+  if (std::getenv("REQUEST_FULLSCREEN_BEFORE_INITIAL_COMMIT") != nullptr) {
+    xdg_toplevel_set_fullscreen(state.toplevel, state.fullscreenOutput);
+    state.fullscreenRequested = true;
   }
   if (mappedTogether) {
     state.parentOnFirstConfigure = transientParent.toplevel;
@@ -1335,7 +1392,7 @@ int main(int argc, char** argv) {
             std::println("unmaximize-requested");
             std::fflush(stdout);
           } else if (state.mapped && fullscreenOnStdin && command == 'f') {
-            xdg_toplevel_set_fullscreen(state.toplevel, nullptr);
+            xdg_toplevel_set_fullscreen(state.toplevel, state.fullscreenOutput);
             wl_surface_commit(state.surface);
             wl_display_flush(state.display);
             std::println("fullscreen-requested");

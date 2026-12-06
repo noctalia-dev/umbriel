@@ -170,6 +170,11 @@ struct wlr_scene {
     float background_color[4];
     size_t capture_protected_nodes;
     bool capture_policy_failed;
+
+    // Node updates deferred by umbrielfx_scene_begin_update_batch().
+    int update_batch_depth;
+    pixman_region32_t batch_update_region;
+    pixman_region32_t batch_damage;
   } WLR_PRIVATE;
 };
 
@@ -548,6 +553,15 @@ struct wlr_scene* wlr_scene_create(void);
 // Sets the color painted where no node covers an output. Defaults to opaque
 // black. Fully damages every output.
 void wlr_scene_set_background_color(struct wlr_scene* scene, const float color[4]);
+
+// Defers the visibility, output membership, and damage work of every node
+// update until the matching umbrielfx_scene_end_update_batch(), which does it
+// once over the union of what changed. A layout pass that moves many nodes
+// then walks the scene once instead of once per change. Batches nest, and
+// only the outermost end flushes. Visibility, output membership, and damage
+// are stale until then, so nothing may render the scene in between.
+void umbrielfx_scene_begin_update_batch(struct wlr_scene* scene);
+void umbrielfx_scene_end_update_batch(struct wlr_scene* scene);
 
 // Sets the global blur parameters
 void wlr_scene_set_blur_data(

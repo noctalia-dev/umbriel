@@ -55,9 +55,10 @@ namespace umbriel {
   }
 
   void QuitConfirm::showGlobalShortcuts(
-      std::string_view application, std::span<const GlobalShortcutRegistration> shortcuts
+      std::string_view application, std::span<const GlobalShortcutRegistration> shortcuts, bool editing
   ) {
     m_application = application;
+    m_editingShortcuts = editing;
     m_shortcuts.assign(shortcuts.begin(), shortcuts.end());
     m_shortcutLayout.reset();
     m_shortcutPage = 0;
@@ -83,7 +84,8 @@ namespace umbriel {
     m_shortcutScale = scale;
     m_shortcutPage = 0;
     m_shortcutLayout = layoutShortcutApproval(
-        m_application, m_shortcuts, area.width - 2 * kMargin, area.height - 2 * kMargin, std::max(1.0, std::ceil(scale))
+        m_application, m_shortcuts, area.width - 2 * kMargin, area.height - 2 * kMargin,
+        std::max(1.0, std::ceil(scale)), m_editingShortcuts
     );
     return true;
   }
@@ -93,9 +95,6 @@ namespace umbriel {
       return false;
     }
     render();
-    if (!visible()) {
-      m_server.failGlobalShortcuts();
-    }
     return true;
   }
 
@@ -109,9 +108,6 @@ namespace umbriel {
     }
     ++m_shortcutPage;
     render();
-    if (!visible()) {
-      m_server.failGlobalShortcuts();
-    }
   }
 
   void QuitConfirm::hide() {
@@ -126,13 +122,12 @@ namespace umbriel {
     m_shortcutOutput = nullptr;
   }
 
-  void QuitConfirm::relayout() {
-    if (m_tree != nullptr) {
-      render();
-      if (m_kind == Kind::GlobalShortcuts && !visible()) {
-        m_server.failGlobalShortcuts();
-      }
+  bool QuitConfirm::relayout() {
+    if (m_tree == nullptr) {
+      return false;
     }
+    render();
+    return !visible();
   }
 
   void QuitConfirm::render() {
@@ -197,7 +192,7 @@ namespace umbriel {
         : m_kind == Kind::InputEmulation
         ? std::format(
               "An X11 application claiming to be '{}' wants to control your pointer and keyboard.\n"
-              "Enter allows it for this Umbriel session; any other key or click denies it.",
+              "Enter allows it for this Umbriel session; Escape denies it.",
               m_application
           )
         : m_kind == Kind::SessionQuit
