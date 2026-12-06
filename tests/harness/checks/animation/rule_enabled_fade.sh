@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 # harness: outputs=1
 # A window rule can enable a window's open animation even when that animation is disabled globally: the matched window
-# fades in while a window without such a rule appears at full opacity. Regression: prepare() must compile the built-in
-# fade for rule-level enablement, not only for the global setting.
+# fades in while a window without such a rule appears at full opacity. When the event also has a global effect
+# configured, the rule-enabled window inherits that effect instead of falling back to the built-in fade. Regression:
+# prepare() must compile the built-in fade for rule-level enablement, and the inherited effect lookup must use the
+# resolved per-window enablement.
 set -euo pipefail
 
 readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
 readonly IMAGE="$UMBRIEL_RUNTIME_DIR/rule-enabled-fade.png"
 readonly DURATION_MS=5000
+
+cat > "${UMBRIEL_CONFIG%/*}/inherit_red.glsl" <<'GLSL'
+vec4 animation(vec2 uv) { return vec4(1.0, 0.0, 0.0, 1.0); }
+GLSL
 
 cat >> "$UMBRIEL_CONFIG" <<'EOF'
 
@@ -29,6 +35,7 @@ curve = "linear"
 [animation.windows_in]
 enabled = false
 style = "fade"
+# EFFECT
 
 [animation.windows_out]
 enabled = false
@@ -38,6 +45,10 @@ enabled = false
 
 [animation.dim_unfocused]
 enabled = false
+
+[effects.preset.inherit_red]
+kind = "animation"
+shader = "inherit_red.glsl"
 
 [[window_rule]]
 match.title = "^rule-enabled$"
@@ -51,6 +62,13 @@ match.title = "^global-off$"
 default_floating = true
 default_floating_size_px = { width = 400, height = 240 }
 default_position = { x = 760, y = 180, anchor = "top_left" }
+
+[[window_rule]]
+match.title = "^inherit-target$"
+default_floating = true
+default_floating_size_px = { width = 400, height = 240 }
+default_position = { x = 100, y = 440, anchor = "top_left" }
+animation.windows_in.enabled = true
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
@@ -71,6 +89,11 @@ sample_blue() {
   "$UMBRIEL_PIXEL_PROBE" "$IMAGE" mean "40x40+$1+$2" | awk '{ print $3 }'
 }
 
+sample_rgb() {
+  grim "$IMAGE"
+  "$UMBRIEL_PIXEL_PROBE" "$IMAGE" mean "40x40+$1+$2" | awk '{ print $1, $2, $3 }'
+}
+
 # A window without a rule keeps the disabled global animation and is opaque from its first frame.
 # Animation time only moves by clock-advance, so both windows sample at half their 5000 ms timeline.
 "$UMBRIEL" clock-freeze
@@ -89,4 +112,16 @@ if ! ((target >= 90 && target <= 165)); then
   exit 1
 fi
 
-echo "a window rule enabled a globally disabled animation and the matched window faded while the control stayed opaque"
+# Configuring a global effect must not change the rule-enabled window's fade into that effect: the window inherits the
+# event's effect even though the event is disabled globally, so it shows the shader's red output.
+sed -i 's/^# EFFECT$/effect = "inherit_red"/' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+spawn inherit-target
+"$UMBRIEL" clock-advance "$((DURATION_MS / 2))"
+read -r inherit_red inherit_green inherit_blue <<< "$(sample_rgb 280 540)"
+if ! ((inherit_red > 200 && inherit_green < 40 && inherit_blue < 40)); then
+  echo "rule-enabled window did not inherit the event's global effect: rgb=$inherit_red $inherit_green $inherit_blue"
+  exit 1
+fi
+
+echo "a window rule enabled a globally disabled animation: the matched window faded, the control stayed opaque, and a rule-enabled window inherited the event's global effect"
