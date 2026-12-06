@@ -1109,10 +1109,7 @@ namespace umbriel {
         // The request policy sees the opening placement before m_tiled and layout membership are committed.
         openingState.floating = !wantTiled;
         openingState.alone = openingAlone;
-        const ResolvedWindowRule fullscreenRule = resolveWindowRules(
-            config(), ruleText(appId()), ruleText(title()), m_xdgTag, m_contentType, openingState, m_server->uptimeMs()
-        );
-        wantWindowedFullscreen = fullscreenRule.windowedFullscreen.value_or(false);
+        wantWindowedFullscreen = resolveRulesForOpening(openingState).windowedFullscreen.value_or(false);
       }
       const bool wantFullscreen =
           (clientFullscreen && !wantWindowedFullscreen) || rule.defaultFullscreen.value_or(false);
