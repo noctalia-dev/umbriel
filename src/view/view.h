@@ -607,7 +607,7 @@ namespace umbriel {
     void applyXwaylandScale(double scale);
     // Reproject the X11 bounding shape after a buffer crop, scale, commit, or ShapeNotify.
     void syncXwaylandShape();
-    // Re-read the X11 window's _NET_WM_ICON and announce a changed icon to observers.
+    // Re-read the size of the X11 window's _NET_WM_ICON and announce a set or cleared icon to observers.
     void syncXwaylandIcon();
     // An X11 length in layout units, rounded as the scene rounds the drawn surface.
     int xToLayoutLength(int length) const;
@@ -1057,7 +1057,7 @@ namespace umbriel {
     wlr_xdg_toplevel_icon_v1* m_pendingXdgIcon = nullptr;
     bool m_hasPendingXdgIcon = false;
     std::string m_iconName;
-    std::optional<WmIcon> m_xwaylandIcon;
+    std::optional<WmIconSize> m_xwaylandIconSize;
     ContentType m_contentType = ContentType::None;
     wlr_scene_tree* m_sceneTree = nullptr;
     wlr_scene_tree* m_contentTree = nullptr;

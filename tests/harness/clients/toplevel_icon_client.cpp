@@ -385,11 +385,47 @@ namespace {
       return EXIT_FAILURE;
     }
 
-    // 3. A header whose pixel count overflows clears the icon instead of stalling the compositor, and a valid
+    // 3. An icon of the same size with new pixels is announced too; observers fetch the pixels again.
+    std::vector<uint32_t> recolored;
+    appendWmIconImage(recolored, 5, 0xFF0000FFU, 0xFF0000FFU);
+    setIcon(recolored);
+    if (!waitForEvent(state.display, [&] { return state.doneCount >= 3; })
+        || state.committedWidth != 5
+        || state.committedHeight != 5) {
+      std::println(stderr, "recolored X11 icon metadata mismatch: {}x{}", state.committedWidth, state.committedHeight);
+      return EXIT_FAILURE;
+    }
+    umbriel_toplevel_icon_v1_request_pixels(state.iconObserver);
+    if (!waitForEvent(state.display, [&] { return state.pixelsCount == 3; }) || state.lastPixel != 0xFF0000FFU) {
+      std::println(stderr, "recolored X11 icon pixel mismatch: got {:#x}", state.lastPixel);
+      return EXIT_FAILURE;
+    }
+
+    // 4. Umbriel reads a bounded prefix of the property: a 1024x1024 image after a 16x16 one lies beyond it, so the
+    // 16x16 image is exported.
+    std::vector<uint32_t> oversized;
+    appendWmIconImage(oversized, 16, 0xFF123456U, 0xFF123456U);
+    appendWmIconImage(oversized, 1024, 0xFFABCDEFU, 0xFFABCDEFU);
+    setIcon(oversized);
+    if (!waitForEvent(state.display, [&] { return state.doneCount >= 4; })
+        || state.committedWidth != 16
+        || state.committedHeight != 16) {
+      std::println(stderr, "oversized X11 icon metadata mismatch: {}x{}", state.committedWidth, state.committedHeight);
+      return EXIT_FAILURE;
+    }
+    umbriel_toplevel_icon_v1_request_pixels(state.iconObserver);
+    if (!waitForEvent(state.display, [&] { return state.pixelsCount == 4; })
+        || state.lastPixelsWidth != 16
+        || state.lastPixel != 0xFF123456U) {
+      std::println(stderr, "oversized X11 icon pixel mismatch: {}x? {:#x}", state.lastPixelsWidth, state.lastPixel);
+      return EXIT_FAILURE;
+    }
+
+    // 5. A header whose pixel count overflows clears the icon instead of stalling the compositor, and a valid
     // replacement after it is published again.
     const std::vector<uint32_t> malformed{0xFFFFFFFEU, 0x80000001U, 0xFF112233U, 1, 1, 0xFF445566U};
     setIcon(malformed);
-    if (!waitForEvent(state.display, [&] { return state.doneCount >= 3; })
+    if (!waitForEvent(state.display, [&] { return state.doneCount >= 5; })
         || state.committedWidth != 0
         || state.committedHeight != 0) {
       std::println(stderr, "malformed X11 icon metadata mismatch: {}x{}", state.committedWidth, state.committedHeight);
@@ -398,7 +434,7 @@ namespace {
     std::vector<uint32_t> replacement;
     appendWmIconImage(replacement, 4, 0xFF0000FFU, 0xFF0000FFU);
     setIcon(replacement);
-    if (!waitForEvent(state.display, [&] { return state.doneCount >= 4; })
+    if (!waitForEvent(state.display, [&] { return state.doneCount >= 6; })
         || state.committedWidth != 4
         || state.committedHeight != 4) {
       std::println(
@@ -407,10 +443,10 @@ namespace {
       return EXIT_FAILURE;
     }
 
-    // 4. Deleting the property clears the icon.
+    // 6. Deleting the property clears the icon.
     xcb_delete_property(connection, window, netWmIcon);
     xcb_flush(connection);
-    if (!waitForEvent(state.display, [&] { return state.doneCount >= 5; })
+    if (!waitForEvent(state.display, [&] { return state.doneCount >= 7; })
         || state.committedWidth != 0
         || state.committedHeight != 0) {
       std::println(stderr, "cleared X11 icon metadata mismatch: {}x{}", state.committedWidth, state.committedHeight);
@@ -422,7 +458,7 @@ namespace {
       return EXIT_FAILURE;
     }
 
-    // 5. Destroying the window closes the observer.
+    // 7. Destroying the window closes the observer.
     xcb_destroy_window(connection, window);
     xcb_flush(connection);
     if (!waitForEvent(state.display, [&] { return state.closed; })) {
@@ -433,7 +469,10 @@ namespace {
     umbriel_toplevel_icon_v1_destroy(state.iconObserver);
     ext_foreign_toplevel_handle_v1_destroy(state.foreignHandle);
     xcb_disconnect(connection);
-    std::println("X11 toplevel-icon lifecycle verified: initial, update, malformed, replacement, clear, and close");
+    std::println(
+        "X11 toplevel-icon lifecycle verified: initial, update, recolor, size cap, malformed, replacement, clear, and "
+        "close"
+    );
     return EXIT_SUCCESS;
   }
 } // namespace

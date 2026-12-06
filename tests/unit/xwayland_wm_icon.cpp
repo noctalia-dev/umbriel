@@ -9,8 +9,9 @@
 
 namespace {
 
-  using umbriel::largestWmIcon;
+  using umbriel::largestWmIconImage;
   using umbriel::parseWmIcon;
+  using umbriel::premultiplyWmIcon;
   using umbriel::WmIconImage;
 
 } // namespace
@@ -25,12 +26,8 @@ UMBRIEL_TEST(picksTheImageWithMostPixelsRegardlessOfOrder) {
       WmIconImage{.width = 32, .height = 32, .argb = medium},
   };
 
-  const auto icon = largestWmIcon(images);
-  CHECK(icon.has_value());
-  CHECK(icon->width == 48);
-  CHECK(icon->height == 48);
-  CHECK(icon->pixels.size() == 48U * 48U);
-  CHECK(icon->pixels.front() == 0xFF00FF00U);
+  const WmIconImage* icon = largestWmIconImage(images);
+  CHECK(icon == &images[1]);
 }
 
 UMBRIEL_TEST(keepsTheFirstOfEquallySizedImages) {
@@ -41,10 +38,7 @@ UMBRIEL_TEST(keepsTheFirstOfEquallySizedImages) {
       WmIconImage{.width = 2, .height = 4, .argb = tall},
   };
 
-  const auto icon = largestWmIcon(images);
-  CHECK(icon.has_value());
-  CHECK(icon->width == 4);
-  CHECK(icon->height == 2);
+  CHECK(largestWmIconImage(images) == images.data());
 }
 
 UMBRIEL_TEST(premultipliesStraightAlpha) {
@@ -54,14 +48,13 @@ UMBRIEL_TEST(premultipliesStraightAlpha) {
       0x80808080U, // half-transparent grey
       0x00FFFFFFU, // fully transparent: every channel cleared
   };
-  const std::array images{WmIconImage{.width = 2, .height = 2, .argb = pixels}};
+  std::array<uint32_t, 4> out{};
 
-  const auto icon = largestWmIcon(images);
-  CHECK(icon.has_value());
-  CHECK(icon->pixels[0] == 0xFF336699U);
-  CHECK(icon->pixels[1] == 0x80800000U);
-  CHECK(icon->pixels[2] == 0x80404040U);
-  CHECK(icon->pixels[3] == 0x00000000U);
+  premultiplyWmIcon(pixels, out);
+  CHECK(out[0] == 0xFF336699U);
+  CHECK(out[1] == 0x80800000U);
+  CHECK(out[2] == 0x80404040U);
+  CHECK(out[3] == 0x00000000U);
 }
 
 UMBRIEL_TEST(skipsEmptyAndTruncatedImages) {
@@ -73,14 +66,11 @@ UMBRIEL_TEST(skipsEmptyAndTruncatedImages) {
       WmIconImage{.width = 2, .height = 2, .argb = valid},
   };
 
-  const auto icon = largestWmIcon(images);
-  CHECK(icon.has_value());
-  CHECK(icon->width == 2);
-  CHECK(icon->pixels.front() == 0xFF123456U);
+  CHECK(largestWmIconImage(images) == &images[2]);
 
   const std::array onlyBroken{WmIconImage{.width = 8, .height = 8, .argb = truncated}};
-  CHECK(!largestWmIcon(onlyBroken).has_value());
-  CHECK(!largestWmIcon({}).has_value());
+  CHECK(largestWmIconImage(onlyBroken) == nullptr);
+  CHECK(largestWmIconImage({}) == nullptr);
 }
 
 UMBRIEL_TEST(parsesEveryImageOfAWellFormedProperty) {
@@ -102,7 +92,7 @@ UMBRIEL_TEST(stopsAtAHeaderWhosePixelCountOverflows) {
   const std::vector<uint32_t> property{0xFFFFFFFEU, 0x80000001U, 0xFF112233U, 1, 1, 0xFF445566U};
 
   CHECK(parseWmIcon(property).empty());
-  CHECK(!largestWmIcon(parseWmIcon(property)).has_value());
+  CHECK(largestWmIconImage(parseWmIcon(property)) == nullptr);
 }
 
 UMBRIEL_TEST(keepsTheImagesBeforeAnUnreadableHeader) {
@@ -116,6 +106,9 @@ UMBRIEL_TEST(keepsTheImagesBeforeAnUnreadableHeader) {
 
   const std::vector<uint32_t> zeroWidth{0, 4, 1, 2, 3, 4};
   CHECK(parseWmIcon(zeroWidth).empty());
+  // A property read is capped, so its last image can be cut short: it is dropped, the ones before it are kept.
+  const std::vector<uint32_t> cut{1, 1, 0xFF0000FFU, 2, 2, 0xFF00FF00U, 0xFF00FF00U};
+  CHECK(parseWmIcon(cut).size() == 1);
   const std::vector<uint32_t> headerOnly{1, 1};
   CHECK(parseWmIcon(headerOnly).empty());
   CHECK(parseWmIcon({}).empty());

@@ -504,24 +504,23 @@ namespace umbriel {
     xcb_flush(connection);
   }
 
-  std::optional<WmIcon> Xwayland::fetchIcon(const wlr_xwayland_surface* xsurface) const {
+  Xwayland::WmIconProperty Xwayland::readWmIcon(const wlr_xwayland_surface* xsurface) const {
+    WmIconProperty property;
     xcb_connection_t* connection = wlr_xwayland_get_xwm_connection(m_wlr);
     if (connection == nullptr || m_netWmIcon == XCB_ATOM_NONE) {
-      return std::nullopt;
+      return property;
     }
     const xcb_get_property_cookie_t cookie =
-        xcb_get_property(connection, 0, xsurface->window_id, m_netWmIcon, XCB_ATOM_CARDINAL, 0, UINT32_MAX);
-    xcb_get_property_reply_t* reply = xcb_get_property_reply(connection, cookie, nullptr);
-    std::optional<WmIcon> icon;
+        xcb_get_property(connection, 0, xsurface->window_id, m_netWmIcon, XCB_ATOM_CARDINAL, 0, kMaxWmIconWords);
+    property.reply.reset(xcb_get_property_reply(connection, cookie, nullptr));
+    const xcb_get_property_reply_t* reply = property.reply.get();
     if (reply != nullptr && reply->type == XCB_ATOM_CARDINAL && reply->format == 32) {
-      const std::span<const uint32_t> property(
+      property.values = std::span(
           static_cast<const uint32_t*>(xcb_get_property_value(reply)),
           static_cast<size_t>(xcb_get_property_value_length(reply)) / sizeof(uint32_t)
       );
-      icon = largestWmIcon(parseWmIcon(property));
     }
-    std::free(reply);
-    return icon;
+    return property;
   }
 
   void Xwayland::startXsettings(uint32_t selectionAtom, uint32_t managerAtom) {

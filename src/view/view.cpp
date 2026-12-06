@@ -30,6 +30,7 @@ extern "C" {
 #include <limits>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <utility>
@@ -68,14 +69,16 @@ namespace umbriel {
       }
     }
 
-    // Copies `height` rows of `width` 32-bit pixels into a memfd an icon observer maps.
+    // Allocates a memfd of `height` rows of `width` 32-bit pixels for an icon observer and lets `fill` write them,
+    // row by row without padding.
+    template <typename Fill>
     std::optional<View::ExportedIconShm>
-    copyIconToShm(const void* pixels, size_t srcStride, uint32_t width, uint32_t height, uint32_t format) {
+    exportIconPixels(uint32_t width, uint32_t height, uint32_t format, const Fill& fill) {
       const size_t rowBytes = static_cast<size_t>(width) * sizeof(uint32_t);
       const bool sizeValid = rowBytes > 0
           && rowBytes <= std::numeric_limits<uint32_t>::max()
           && static_cast<size_t>(height) <= std::numeric_limits<size_t>::max() / rowBytes;
-      if (pixels == nullptr || srcStride < rowBytes || !sizeValid) {
+      if (!sizeValid) {
         return std::nullopt;
       }
       const size_t totalBytes = rowBytes * static_cast<size_t>(height);
@@ -92,11 +95,7 @@ namespace umbriel {
         ::close(fd);
         return std::nullopt;
       }
-      const auto* src = static_cast<const uint8_t*>(pixels);
-      auto* dst = static_cast<uint8_t*>(mapped);
-      for (uint32_t y = 0; y < height; ++y) {
-        std::memcpy(dst + static_cast<size_t>(y) * rowBytes, src + static_cast<size_t>(y) * srcStride, rowBytes);
-      }
+      fill(std::span<uint32_t>(static_cast<uint32_t*>(mapped), totalBytes / sizeof(uint32_t)));
       munmap(mapped, totalBytes);
       return View::ExportedIconShm{
           .fd = fd,
@@ -1342,21 +1341,28 @@ namespace umbriel {
   }
 
   void View::syncXwaylandIcon() {
-    std::optional<WmIcon> icon = m_server->xwayland()->fetchIcon(m_xsurface);
-    if (icon == m_xwaylandIcon) {
+    // Only the size is kept. The pixels stay with the X server until an observer requests them.
+    const Xwayland::WmIconProperty property = m_server->xwayland()->readWmIcon(m_xsurface);
+    const std::vector<WmIconImage> images = parseWmIcon(property.values);
+    std::optional<WmIconSize> size;
+    if (const WmIconImage* image = largestWmIconImage(images); image != nullptr) {
+      size = WmIconSize{.width = image->width, .height = image->height};
+    }
+    // Every change of a set icon is announced, since an icon of the same size can still have new pixels.
+    if (!size.has_value() && !m_xwaylandIconSize.has_value()) {
       return;
     }
-    m_xwaylandIcon = std::move(icon);
+    m_xwaylandIconSize = size;
     if (ToplevelIconProtocol* protocol = m_server->toplevelIconProtocol(); protocol != nullptr) {
       protocol->notifyViewIconChanged(*this);
     }
   }
 
   std::optional<View::IconBufferInfo> View::iconBufferInfo() const {
-    if (m_xwaylandIcon.has_value()) {
+    if (m_xwaylandIconSize.has_value()) {
       return IconBufferInfo{
-          .width = m_xwaylandIcon->width,
-          .height = m_xwaylandIcon->height,
+          .width = m_xwaylandIconSize->width,
+          .height = m_xwaylandIconSize->height,
           .scale = 1,
           .format = DRM_FORMAT_ARGB8888,
       };
@@ -1389,11 +1395,17 @@ namespace umbriel {
   }
 
   std::optional<View::ExportedIconShm> View::exportIconShm() const {
-    if (m_xwaylandIcon.has_value()) {
-      return copyIconToShm(
-          m_xwaylandIcon->pixels.data(), static_cast<size_t>(m_xwaylandIcon->width) * sizeof(uint32_t),
-          m_xwaylandIcon->width, m_xwaylandIcon->height, DRM_FORMAT_ARGB8888
-      );
+    if (m_xwaylandIconSize.has_value()) {
+      // Read again rather than kept: a request costs one bounded round trip, an icon change none beyond its size.
+      const Xwayland::WmIconProperty property = m_server->xwayland()->readWmIcon(m_xsurface);
+      const std::vector<WmIconImage> images = parseWmIcon(property.values);
+      const WmIconImage* image = largestWmIconImage(images);
+      if (image == nullptr) {
+        return std::nullopt;
+      }
+      return exportIconPixels(image->width, image->height, DRM_FORMAT_ARGB8888, [image](std::span<uint32_t> out) {
+        premultiplyWmIcon(image->argb, out);
+      });
     }
     const wlr_xdg_toplevel_icon_v1_buffer* bestEntry = selectBestIconBuffer(m_xdgIcon);
     if (bestEntry == nullptr) {
@@ -1407,10 +1419,20 @@ namespace umbriel {
       return std::nullopt;
     }
     std::optional<ExportedIconShm> result;
-    if (format == DRM_FORMAT_ARGB8888 || format == DRM_FORMAT_XRGB8888) {
-      result = copyIconToShm(
-          pixels, srcStride, static_cast<uint32_t>(buffer->width), static_cast<uint32_t>(buffer->height), format
-      );
+    const auto width = static_cast<uint32_t>(buffer->width);
+    const auto height = static_cast<uint32_t>(buffer->height);
+    const size_t rowBytes = static_cast<size_t>(width) * sizeof(uint32_t);
+    if ((format == DRM_FORMAT_ARGB8888 || format == DRM_FORMAT_XRGB8888)
+        && pixels != nullptr
+        && srcStride >= rowBytes) {
+      const auto* src = static_cast<const uint8_t*>(pixels);
+      result = exportIconPixels(width, height, format, [&](std::span<uint32_t> out) {
+        for (uint32_t y = 0; y < height; ++y) {
+          std::memcpy(
+              out.subspan(static_cast<size_t>(y) * width).data(), src + static_cast<size_t>(y) * srcStride, rowBytes
+          );
+        }
+      });
     }
     wlr_buffer_end_data_ptr_access(buffer);
     return result;

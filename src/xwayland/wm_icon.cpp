@@ -1,7 +1,6 @@
 #include "xwayland/wm_icon.h"
 
 #include <algorithm>
-#include <iterator>
 
 namespace umbriel {
 
@@ -37,7 +36,7 @@ namespace umbriel {
     return images;
   }
 
-  std::optional<WmIcon> largestWmIcon(std::span<const WmIconImage> images) {
+  const WmIconImage* largestWmIconImage(std::span<const WmIconImage> images) {
     const WmIconImage* best = nullptr;
     uint64_t bestPixels = 0;
     for (const WmIconImage& image : images) {
@@ -48,13 +47,11 @@ namespace umbriel {
       best = &image;
       bestPixels = pixels;
     }
-    if (best == nullptr) {
-      return std::nullopt;
-    }
-    WmIcon icon{.width = best->width, .height = best->height, .pixels = {}};
-    icon.pixels.reserve(bestPixels);
-    std::ranges::transform(best->argb.first(bestPixels), std::back_inserter(icon.pixels), premultiply);
-    return icon;
+    return best;
+  }
+
+  void premultiplyWmIcon(std::span<const uint32_t> argb, std::span<uint32_t> out) {
+    std::ranges::transform(argb, out.begin(), premultiply);
   }
 
 } // namespace umbriel
