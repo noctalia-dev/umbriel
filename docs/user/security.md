@@ -62,6 +62,8 @@ Press Enter on a physical keyboard to review the next page. On the final page, a
 
 Remembered approval is restored only with a private, compositor-issued credential for the same application and shortcut IDs. Application labels alone do not restore it. The store is `$XDG_STATE_HOME/umbriel/global-shortcuts.json`, defaulting to `~/.local/state/umbriel/global-shortcuts.json`. Ordinary configured keybinds and compositor escape chords take priority. Shortcuts do not activate during capture, locking, a confirmation, shortcut inhibition, an active submap, or session inactivity.
 
+Changes submitted by the graphical shortcut editor use the same physical review panel. The editor can propose changes only to already approved IDs. A cancelled or stale review leaves stored assignments unchanged; configured overrides remain authoritative.
+
 Inspect and revoke shortcut approval with:
 
 ```sh

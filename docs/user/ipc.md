@@ -14,19 +14,21 @@ Replies use `{"ok": ...}` or `{"err": "..."}`. Commands that take arguments send
 
 ## Queries
 
-| Request                                                      | CLI                                             |
-| ------------------------------------------------------------ | ----------------------------------------------- |
-| `{"cmd":"effects"}`                                          | `umbriel effects --json`                        |
-| `{"cmd":"windows"}`                                          | `umbriel windows --json`                        |
-| `{"cmd":"focused-window"}`                                   | `umbriel focused-window --json`                 |
-| `{"cmd":"workspaces"}`                                       | `umbriel workspaces --json`                     |
-| `{"cmd":"submap"}`                                           | `umbriel submap --json`                         |
-| `{"cmd":"layers"}`                                           | `umbriel layers --json`                         |
-| `{"cmd":"outputs"}`                                          | `umbriel outputs --json`                        |
-| `{"cmd":"input-capture-permissions"}`                        | `umbriel input-capture-permissions --json`      |
-| `{"cmd":"input-capture-revoke","args":["<id>"]}`             | `umbriel input-capture-revoke <id>`             |
-| `{"cmd":"global-shortcuts"}`                                 | `umbriel global-shortcuts --json`               |
-| `{"cmd":"global-shortcuts-revoke","args":["<application>"]}` | `umbriel global-shortcuts-revoke <application>` |
+| Request                                                                     | CLI                                                        |
+| --------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `{"cmd":"effects"}`                                                         | `umbriel effects --json`                                   |
+| `{"cmd":"windows"}`                                                         | `umbriel windows --json`                                   |
+| `{"cmd":"focused-window"}`                                                  | `umbriel focused-window --json`                            |
+| `{"cmd":"workspaces"}`                                                      | `umbriel workspaces --json`                                |
+| `{"cmd":"submap"}`                                                          | `umbriel submap --json`                                    |
+| `{"cmd":"layers"}`                                                          | `umbriel layers --json`                                    |
+| `{"cmd":"outputs"}`                                                         | `umbriel outputs --json`                                   |
+| `{"cmd":"input-capture-permissions"}`                                       | `umbriel input-capture-permissions --json`                 |
+| `{"cmd":"input-capture-revoke","args":["<id>"]}`                            | `umbriel input-capture-revoke <id>`                        |
+| `{"cmd":"global-shortcuts"}`                                                | `umbriel global-shortcuts --json`                          |
+| `{"cmd":"global-shortcuts-configure"}`                                      | `umbriel global-shortcuts-configure`                       |
+| `{"cmd":"global-shortcuts-revoke","args":["<application>"]}`                | `umbriel global-shortcuts-revoke <application>`            |
+| `{"cmd":"global-shortcuts-edit","args":["<application>","<id>","<chord>"]}` | `umbriel global-shortcuts-edit <application> <id> <chord>` |
 
 ## Actions
 
@@ -138,6 +140,8 @@ Inspection never picks, compiles, or binds an effect. Use `effects`, not `output
 
 `global-shortcuts` lists live and remembered shortcuts, grouped by exact `application` ID. Each application has `live` (whether it has an open bridge session) and `shortcuts`. Without `--json`, the command prints a readable listing with quoted requester text. Inspection does not register shortcuts, restore credentials, or change ownership.
 
+`global-shortcuts-configure` opens the application global shortcut editor installed by the portal. It does not modify assignments by itself.
+
 Each shortcut has:
 
 | Field               | Meaning                                                                                                               |
@@ -153,6 +157,8 @@ Each shortcut has:
 Multiple live sessions or remembered grants can contain the same shortcut ID. Session numbers distinguish live registrations; remembered scope remains visible for IDs not registered in any live session using that grant. Offline candidates do not reserve keys. An unreadable or locked state store returns an error instead of an incomplete listing. Credentials are never included.
 
 `global-shortcuts-revoke <application>` forgets every grant for that exact application ID, deactivates its held shortcuts, and closes its live sessions, including pending review. `global-shortcuts-revoke all` does this for every application. Already forgotten valid application IDs succeed. If durable deletion fails, matching live sessions still close and the command reports an error; credentials may remain usable until deletion succeeds. Successful revocation invalidates stale restore credentials. Configuration overrides remain in the config file, and new sessions need fresh approval.
+
+`global-shortcuts-edit <application> <id> <chord> [<id> <chord> ...]` requests review of changes to one application's previously approved shortcuts. An empty chord clears an assignment. The request only opens a confirmation; it does not change bindings before approval. A stale or cancelled review leaves bindings unchanged. Overrides configured in TOML cannot be edited through this command.
 
 See [Global shortcuts](configuration.md#global-shortcuts) for chord overrides and [Global shortcut approval](security.md#global-shortcut-approval) for permission handling.
 

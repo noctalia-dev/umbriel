@@ -166,6 +166,7 @@ namespace umbriel {
   }
 
   void Permissions::dismissConfirmation() {
+    m_pendingGlobalShortcutEdit.reset();
     if (m_pendingGlobalShortcutsId != 0 && m_server.globalShortcuts() != nullptr) {
       const auto id = std::exchange(m_pendingGlobalShortcutsId, 0);
       m_server.globalShortcuts()->authorizeSession(id, GlobalShortcutsBridge::Authorization::Cancelled);
@@ -307,8 +308,31 @@ namespace umbriel {
     }
   }
 
+  bool Permissions::requestGlobalShortcutEdit(GlobalShortcutEdit edit) {
+    if (m_server.stopping()
+        || m_server.sessionLock() != nullptr
+        || m_server.sessionLocked()
+        || (m_server.session() != nullptr && !m_server.session()->active)
+        || confirmation() == nullptr
+        || confirmation()->visible()
+        || m_pendingGlobalShortcutsId != 0
+        || m_pendingGlobalShortcutEdit
+        || (m_server.inputCapture() != nullptr && m_server.inputCapture()->active())) {
+      return false;
+    }
+    m_pendingGlobalShortcutEdit = std::move(edit);
+    confirmation()->showGlobalShortcuts(
+        m_pendingGlobalShortcutEdit->application, m_pendingGlobalShortcutEdit->review, true
+    );
+    if (!confirmation()->visible()) {
+      failGlobalShortcuts();
+      return false;
+    }
+    return true;
+  }
+
   void Permissions::confirmGlobalShortcuts() {
-    if (m_pendingGlobalShortcutsId == 0) {
+    if (m_pendingGlobalShortcutsId == 0 && !m_pendingGlobalShortcutEdit) {
       return;
     }
     if (m_server.stopping()
@@ -336,15 +360,23 @@ namespace umbriel {
       }
       return;
     }
+    if (auto edit = std::exchange(m_pendingGlobalShortcutEdit, std::nullopt)) {
+      confirmation()->hide();
+      if (!m_server.globalShortcuts()->approveEdit(*edit)) {
+        kLog.warn("global shortcut edit no longer valid or could not be saved");
+      }
+      return;
+    }
     const auto id = std::exchange(m_pendingGlobalShortcutsId, 0);
     confirmation()->hide();
     m_server.globalShortcuts()->authorizeSession(id, GlobalShortcutsBridge::Authorization::Approved);
   }
 
   void Permissions::failGlobalShortcuts() {
-    if (m_pendingGlobalShortcutsId == 0) {
+    if (m_pendingGlobalShortcutsId == 0 && !m_pendingGlobalShortcutEdit) {
       return;
     }
+    m_pendingGlobalShortcutEdit.reset();
     const auto id = std::exchange(m_pendingGlobalShortcutsId, 0);
     if (confirmation() != nullptr && confirmation()->kind() == QuitConfirm::Kind::GlobalShortcuts) {
       confirmation()->hide();

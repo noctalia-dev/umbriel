@@ -60,6 +60,13 @@ export XDG_STATE_HOME=$RUNTIME/state XDG_CACHE_HOME=$RUNTIME/cache
 export XDG_DATA_HOME=$RUNTIME/data-home XDG_DATA_DIRS=$RUNTIME/data
 export XDG_CURRENT_DESKTOP=umbriel XDG_SESSION_TYPE=wayland GSETTINGS_BACKEND=memory NO_AT_BRIDGE=1
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$RUNTIME/bus DBUS_SYSTEM_BUS_ADDRESS=unix:path=$RUNTIME/no-system-bus
+mkdir -p "$RUNTIME/bin"
+cat > "$RUNTIME/bin/umbriel-global-shortcuts-editor" <<'EOF'
+#!/usr/bin/env bash
+printf 'display=%s\n' "$WAYLAND_DISPLAY" > "$XDG_RUNTIME_DIR/editor-launch.log"
+EOF
+chmod +x "$RUNTIME/bin/umbriel-global-shortcuts-editor"
+export PATH="$RUNTIME/bin:$PATH"
 unset DISPLAY WAYLAND_SOCKET NOTIFY_SOCKET SYSTEMD_EXEC_PID
 mkdir -p "$XDG_CONFIG_HOME/xdg-desktop-portal" "$XDG_DATA_HOME/applications" "$RUNTIME/portals"
 cp "$PORTAL_REPO/data/umbriel.portal" "$RUNTIME/portals/umbriel.portal"
@@ -166,9 +173,12 @@ start_client() {
   PIDS+=("$client_pid")
 }
 start_compositor core
+"$UMBRIEL" global-shortcuts-configure > /dev/null
+await_lines "$RUNTIME/editor-launch.log" "display=$WAYLAND_DISPLAY" 1
 "$PERMISSION_STORE" > "$RUNTIME/permission-store.log" 2>&1 &
 PIDS+=("$!")
 wait_owner org.freedesktop.impl.portal.PermissionStore
+export UMBRIEL_SHORTCUTS_EDITOR=
 start_backend core
 start_frontend core
 start_client core
@@ -570,5 +580,109 @@ expect_json '([.[] | select(.event == "activated")] | length) == 2 and
   ([.[] | select(.event == "deactivated" and .session == "reapproved" and .id == "talk")] | length) == 1 and
   all(.[]; .event != "error")'
 finish_client
+
+# User-reviewed assignments operate on existing approved IDs and publish live replacement snapshots.
+start_client editing
+client_ready
+send '{"op":"create","tag":"edit-create"}'
+response edit-create 0
+send '{"op":"bind","tag":"edit-bind","shortcuts":[{"id":"save","description":"Save Replay"}]}'
+review true
+physical 'tap 28'
+response edit-bind 0
+review false
+roundtrip edit-unassigned
+expect_json 'any(.[]; .tag == "edit-unassigned" and .shortcuts == [])'
+"$UMBRIEL" global-shortcuts-edit "$APPLICATION" save Super+F11 > /dev/null
+review true
+"$UMBRIEL" global-shortcuts --json | jq -e 'any(.[]; any(.shortcuts[]; .id == "save" and .trigger == null))' > /dev/null
+physical 'tap 1'
+review false
+roundtrip edit-cancelled
+expect_json 'any(.[]; .tag == "edit-cancelled" and .shortcuts == [])'
+"$UMBRIEL" global-shortcuts-edit "$APPLICATION" save Super+F11 > /dev/null
+review true
+physical 'tap 28'
+review false
+await_json 'any(.[]; .event == "changed" and any(.shortcuts[]?; .id == "save" and .trigger_description == "Super+F11"))' "edited shortcut published"
+physical 'press 125' 'tap 87' 'release 125'
+roundtrip edit-activated
+expect_json 'any(.[]; .event == "activated" and .id == "save") and any(.[]; .event == "deactivated" and .id == "save")'
+finish_client
+start_client edit-restored
+client_ready
+send '{"op":"create","tag":"edited-restore"}'
+response edited-restore 0
+roundtrip edited-list
+expect_json 'any(.[]; .tag == "edited-list" and any(.shortcuts[]?; .id == "save" and .trigger_description == "Super+F11"))'
+"$UMBRIEL" global-shortcuts-edit "$APPLICATION" save "" > /dev/null
+review true
+physical 'tap 28'
+review false
+await_json 'any(.[]; .event == "changed" and all(.shortcuts[]?; .id != "save"))' "cleared shortcut published"
+finish_client
+
+# Remembered applications can be edited while they are closed, without replacing their grant.
+"$UMBRIEL" global-shortcuts-edit "$APPLICATION" save Super+F10 > /dev/null
+review true
+physical 'tap 28'
+review false
+start_client offline-edit
+client_ready
+send '{"op":"create","tag":"offline-restore"}'
+response offline-restore 0
+roundtrip offline-list
+expect_json 'any(.[]; .tag == "offline-list" and any(.shortcuts[]?; .id == "save" and .trigger_description == "Super+F10"))'
+finish_client
+
+cat > "$RUNTIME/binds.toml" <<EOF
+[global_shortcuts."$APPLICATION"]
+"save" = "Super+F12"
+EOF
+"$UMBRIEL" msg config-reload > /dev/null
+if "$UMBRIEL" global-shortcuts-edit "$APPLICATION" save Super+F11 > /dev/null 2>&1; then
+  echo 'a configured shortcut must remain read-only in the editor' >&2
+  exit 1
+fi
+review false
+: > "$RUNTIME/binds.toml"
+"$UMBRIEL" msg config-reload > /dev/null
+
+# Exercise the version 2 editor entry points with a private stand-in for the graphical process.
+stop_process "$frontend_pid"
+wait_owner org.freedesktop.portal.Desktop false
+stop_process "$backend_pid"
+wait_owner org.freedesktop.impl.portal.desktop.umbriel false
+export UMBRIEL_SHORTCUTS_EDITOR="$RUNTIME/editor" EDITOR_TEST_LOG="$RUNTIME/editor.jsonl"
+cat > "$UMBRIEL_SHORTCUTS_EDITOR" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+cat >> "$EDITOR_TEST_LOG"
+printf '\n' >> "$EDITOR_TEST_LOG"
+EOF
+chmod +x "$UMBRIEL_SHORTCUTS_EDITOR"
+start_backend editor
+start_frontend editor
+start_client configure-editor
+await_json 'any(.[]; .event == "ready" and .version == 2)' "public version 2"
+send '{"op":"create","tag":"configure-create"}'
+response configure-create 0
+send '{"op":"configure"}'
+await_json 'any(.[]; .event == "configured")' "ConfigureShortcuts succeeds"
+await_lines "$EDITOR_TEST_LOG" ".*$APPLICATION" 1
+jq -e --arg app "$APPLICATION" '.application == $app and .ids == []' "$EDITOR_TEST_LOG" > /dev/null
+finish_client
+start_client automatic-editor
+await_json 'any(.[]; .event == "ready" and .version == 2)' "automatic editor client"
+send '{"op":"create","tag":"automatic-create"}'
+response automatic-create 0
+send '{"op":"bind","tag":"automatic-bind","shortcuts":[{"id":"additional","description":"Additional shortcut"}]}'
+review true
+physical 'tap 28'
+response automatic-bind 0
+review false
+await_lines "$EDITOR_TEST_LOG" ".*$APPLICATION" 2
+jq -se --arg app "$APPLICATION" 'length == 2 and .[1] == {application: $app, ids: ["additional"]}' "$EDITOR_TEST_LOG" > /dev/null
+finish_client
 SUCCESS=1
-echo "public global shortcuts approval, routing, snapshots, persistence, failed saves, ownership, promotion, and revocation passed"
+echo "public global shortcuts approval, routing, snapshots, persistence, editing, editor launch, and revocation passed"
