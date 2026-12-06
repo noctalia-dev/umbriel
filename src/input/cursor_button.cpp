@@ -155,15 +155,13 @@ namespace umbriel {
     }
     clearPointerFocus();
     m_server->focusView(hit->view, FocusReason::Grab);
-    if (!beginResize(hit->view, hit->resizedEdges, button)) {
+    if (!beginResize(hit->view, hit->edges, button)) {
       return false;
     }
     auto& grab = std::get<TiledResizeGrab>(m_grab);
     // A border drag grows a tile no further than maximizing it would.
     grab.session->limitToViewport();
-    grab.edges = hit->edges;
-    grab.directionX = (hit->edges & WLR_EDGE_LEFT) != (hit->resizedEdges & WLR_EDGE_LEFT) ? -1.0 : 1.0;
-    grab.directionY = (hit->edges & WLR_EDGE_TOP) != (hit->resizedEdges & WLR_EDGE_TOP) ? -1.0 : 1.0;
+    grab.closesStartGap = true;
     return true;
   }
 
@@ -302,6 +300,9 @@ namespace umbriel {
       return;
     }
     if (auto* grab = std::get_if<TiledResizeGrab>(&m_grab)) {
+      if (grab->closesStartGap) {
+        grab->session->closeStartGap();
+      }
       if (grab->workspace != nullptr) {
         if (grab->workspace->focusedView() == grab->view) {
           grab->workspace->reevaluateFocusedColumn();

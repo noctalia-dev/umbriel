@@ -1704,6 +1704,18 @@ namespace umbriel {
 
       void limitToViewport() override { m_maxFraction = 1.0; }
 
+      void closeStartGap() override {
+        const uint32_t crossStartEdge = m_vertical ? WLR_EDGE_LEFT : WLR_EDGE_TOP;
+        if ((m_edges & crossStartEdge) == 0
+            || m_upperRow >= 0
+            || m_column < 0
+            || m_column >= static_cast<int>(m_layout->columns().size())) {
+          return;
+        }
+        m_layout->setBottomGapWeight(m_column, m_layout->bottomGapWeight(m_column) + m_layout->topGapWeight(m_column));
+        m_layout->setTopGapWeight(m_column, 0.0);
+      }
+
       void applyDelta(double dx, double dy, const wlr_box& usable) override {
         ScrollingLayout& layout = *m_layout;
         if (m_column < 0 || m_column >= static_cast<int>(layout.columns().size())) {
@@ -1941,15 +1953,7 @@ namespace umbriel {
     if (box.width <= 0 || box.height <= 0) {
       return WLR_EDGE_RIGHT;
     }
-    return sanitizeResizeEdges(view, resizeEdgesForPoint(box, cx, cy));
-  }
-
-  uint32_t ScrollingLayout::sanitizeResizeEdges(const View* view, uint32_t edges) const {
-    const int columnIndex = columnOf(view);
-    if (columnIndex == 0 && !m_config->scrolling.centerUnderfullStrip) {
-      edges &= ~(vertical() ? WLR_EDGE_TOP : WLR_EDGE_LEFT);
-    }
-    return edges;
+    return resizeEdgesForPoint(box, cx, cy);
   }
 
   std::unique_ptr<ResizeGrab> ScrollingLayout::beginResize(View* view, uint32_t edges, const wlr_box& usable) {

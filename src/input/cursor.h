@@ -98,9 +98,8 @@ namespace umbriel {
       double startY = 0;
       uint32_t edges = 0;
       std::unique_ptr<ResizeGrab> session;
-      // -1 on an axis where the drag resizes the edge opposite the one it holds.
-      double directionX = 1.0;
-      double directionY = 1.0;
+      // A border drag slides the tile back over the space it opened above it.
+      bool closesStartGap = false;
     };
     struct ScrollDragGrab {
       uint32_t button = 0;
@@ -396,10 +395,7 @@ namespace umbriel {
     uint32_t tiledResizeEdges(View* view, double x, double y) const;
     struct TiledBorderHit {
       View* view = nullptr;
-      // The edges under the pointer, and the edges the drag resizes: a left or top edge with no tile across resizes
-      // from the opposite side, so the tile stays against what lies beyond it.
       uint32_t edges = 0;
-      uint32_t resizedEdges = 0;
     };
     // The tile and edges a plain drag at the pointer resizes, when tiled_border_resize is on and the pointer is on a
     // tile's border or the gap beside it, uncovered, at an edge its layout can resize.

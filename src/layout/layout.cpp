@@ -340,30 +340,4 @@ namespace umbriel {
     return std::nullopt;
   }
 
-  uint32_t unsharedStartEdges(std::span<const wlr_box> tiles, int spacing, size_t tile, double cx, double cy) {
-    const wlr_box& own = tiles[tile];
-    uint32_t edges = WLR_EDGE_LEFT | WLR_EDGE_TOP;
-    for (size_t index = 0; index < tiles.size(); ++index) {
-      if (index == tile) {
-        continue;
-      }
-      const wlr_box& other = tiles[index];
-      const int otherRight = other.x + other.width;
-      const int otherBottom = other.y + other.height;
-      if (otherRight <= own.x
-          && otherRight >= own.x - spacing - 1
-          && cy >= other.y - spacing
-          && cy < otherBottom + spacing) {
-        edges &= ~WLR_EDGE_LEFT;
-      }
-      if (otherBottom <= own.y
-          && otherBottom >= own.y - spacing - 1
-          && cx >= other.x - spacing
-          && cx < otherRight + spacing) {
-        edges &= ~WLR_EDGE_TOP;
-      }
-    }
-    return edges;
-  }
-
 } // namespace umbriel
