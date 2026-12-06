@@ -137,6 +137,30 @@ UMBRIEL_TEST(aWindowMovedIntoAColumnTakesAnEvenShare) {
   }
 }
 
+UMBRIEL_TEST(aWindowLeftAloneSplitsEvenlyWithTheNextOne) {
+  Fixture fixture;
+  fixture.addColumns(3);
+  CHECK(fixture.layout.consume(stub(1), -1));
+  CHECK(fixture.layout.setHeightFraction(stub(0), 0.2));
+  fixture.layout.removeView(stub(1));
+
+  CHECK(fixture.layout.consume(stub(2), -1));
+  fixture.layout.arrange(kUsable);
+  CHECK_NEAR(fixture.layout.targetBox(stub(0)).height, fixture.layout.targetBox(stub(2)).height, 1);
+}
+
+UMBRIEL_TEST(aWindowLeftAloneKeepsTheFreeSpaceAroundIt) {
+  Fixture fixture;
+  fixture.addColumns(2);
+  CHECK(fixture.layout.consume(stub(1), -1));
+  CHECK(fixture.layout.setHeightFraction(stub(0), 0.2));
+  CHECK(fixture.layout.setBottomGapWeight(0, 0.5));
+  const double weight = fixture.layout.heightWeight(0, 0);
+
+  fixture.layout.removeView(stub(1));
+  CHECK_NEAR(fixture.layout.heightFraction(stub(0)), weight / (weight + 0.5), 1e-9);
+}
+
 UMBRIEL_TEST(consumeLeftFailsOnTheFirstColumn) {
   Fixture fixture;
   fixture.addColumns(2);

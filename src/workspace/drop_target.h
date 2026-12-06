@@ -1,5 +1,7 @@
 #pragma once
 
+#include "layout/tab_state.h"
+
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -49,6 +51,31 @@ namespace umbriel {
   // bounds and use only the scrolling strip's content-space targets.
   DropTarget computeDropTarget(
       Workspace& workspace, double worldX, double worldY, const View* excludedView, const DropTargetOptions& options
+  );
+
+  // The rows of a dragged tile's scrolling column and their heights.
+  struct ColumnHeights {
+    const Workspace* workspace = nullptr;
+    int column = -1;
+    std::vector<View*> views;
+    ColumnTabs tabs;
+    std::vector<double> weights;
+    double topGapWeight = 0.0;
+    double bottomGapWeight = 0.0;
+  };
+
+  // Empty when `view` is not in a scrolling column.
+  [[nodiscard]] ColumnHeights captureColumnHeights(const Workspace& workspace, const View& view);
+
+  // Gives the column holding `view` its captured heights back once it holds the same rows again, a lone row in the same
+  // place, as after a cancelled drag or a drop back where the drag began.
+  void restoreColumnHeights(Workspace& workspace, const View& view, const ColumnHeights& heights, bool animate);
+
+  // Puts a tile a drag detached back where it was on `workspace`: at gap `column`, `width` wide, when it had a column
+  // of its own, beside the rows `heights` captured from its scrolling column, else at `row` of `column`.
+  void returnTile(
+      Workspace& workspace, View& view, int column, int row, const std::optional<DropColumnWidth>& width,
+      const ColumnHeights& heights
   );
 
   // Inserts `view` at `drop` and focuses it. `columnWidth` restores a detached scrolling column when the drop opens a
