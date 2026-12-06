@@ -23,7 +23,6 @@ extern "C" {
 #include "view/size_hints.h"
 #include "view/view_internal.h"
 // clang-format off
-#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <cstring>
@@ -31,7 +30,6 @@ extern "C" {
 #include <limits>
 #include <optional>
 #include <ranges>
-#include <span>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <utility>
@@ -1344,25 +1342,7 @@ namespace umbriel {
   }
 
   void View::syncXwaylandIcon() {
-    std::optional<WmIcon> icon;
-    xcb_ewmh_get_wm_icon_reply_t reply{};
-    if (wlr_xwayland_surface_fetch_icon(m_xsurface, &reply)) {
-      // Each image's pixels are cut off at the end of the property, so an image whose header claims more pixels
-      // than the property holds is left short and largestWmIcon skips it.
-      const std::span<const uint32_t> value(
-          static_cast<const uint32_t*>(xcb_get_property_value(reply._reply)),
-          static_cast<size_t>(xcb_get_property_value_length(reply._reply)) / sizeof(uint32_t)
-      );
-      std::vector<WmIconImage> images;
-      images.reserve(xcb_ewmh_get_wm_icon_length(&reply));
-      for (auto it = xcb_ewmh_get_wm_icon_iterator(&reply); it.rem > 0; xcb_ewmh_get_wm_icon_next(&it)) {
-        const auto offset = std::min(static_cast<size_t>(it.data - value.data()), value.size());
-        const size_t pixels = std::min(static_cast<size_t>(it.width) * it.height, value.size() - offset);
-        images.push_back({.width = it.width, .height = it.height, .argb = value.subspan(offset, pixels)});
-      }
-      icon = largestWmIcon(images);
-      xcb_ewmh_get_wm_icon_reply_wipe(&reply);
-    }
+    std::optional<WmIcon> icon = m_server->xwayland()->fetchIcon(m_xsurface);
     if (icon == m_xwaylandIcon) {
       return;
     }

@@ -21,6 +21,22 @@ namespace umbriel {
 
   } // namespace
 
+  std::vector<WmIconImage> parseWmIcon(std::span<const uint32_t> property) {
+    std::vector<WmIconImage> images;
+    while (property.size() > 2) {
+      const uint32_t width = property[0];
+      const uint32_t height = property[1];
+      property = property.subspan(2);
+      if (width == 0 || height == 0 || width > property.size() / height) {
+        break;
+      }
+      const size_t pixels = static_cast<size_t>(width) * height;
+      images.push_back({.width = width, .height = height, .argb = property.first(pixels)});
+      property = property.subspan(pixels);
+    }
+    return images;
+  }
+
   std::optional<WmIcon> largestWmIcon(std::span<const WmIconImage> images) {
     const WmIconImage* best = nullptr;
     uint64_t bestPixels = 0;

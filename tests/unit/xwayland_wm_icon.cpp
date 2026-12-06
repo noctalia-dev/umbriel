@@ -1,4 +1,5 @@
-// Which _NET_WM_ICON image an X11 window exports, and how its straight-alpha pixels become premultiplied ARGB8888.
+// How a _NET_WM_ICON property splits into images, which image an X11 window exports, and how its straight-alpha
+// pixels become premultiplied ARGB8888.
 #include "check.h"
 #include "xwayland/wm_icon.h"
 
@@ -9,6 +10,7 @@
 namespace {
 
   using umbriel::largestWmIcon;
+  using umbriel::parseWmIcon;
   using umbriel::WmIconImage;
 
 } // namespace
@@ -79,6 +81,44 @@ UMBRIEL_TEST(skipsEmptyAndTruncatedImages) {
   const std::array onlyBroken{WmIconImage{.width = 8, .height = 8, .argb = truncated}};
   CHECK(!largestWmIcon(onlyBroken).has_value());
   CHECK(!largestWmIcon({}).has_value());
+}
+
+UMBRIEL_TEST(parsesEveryImageOfAWellFormedProperty) {
+  const std::vector<uint32_t> property{
+      2, 1, 0xFF000001U, 0xFF000002U,             // 2x1
+      1, 2, 0xFF000003U, 0xFF000004U,             // 1x2
+      2, 2, 0xFF000005U, 0xFF000006U, 7U, 8U, 9U, // 2x2, then one stray word
+  };
+
+  const auto images = parseWmIcon(property);
+  CHECK(images.size() == 3);
+  CHECK(images[0].width == 2 && images[0].height == 1 && images[0].argb.front() == 0xFF000001U);
+  CHECK(images[1].width == 1 && images[1].height == 2 && images[1].argb.back() == 0xFF000004U);
+  CHECK(images[2].argb.size() == 4 && images[2].argb.back() == 8U);
+}
+
+UMBRIEL_TEST(stopsAtAHeaderWhosePixelCountOverflows) {
+  // (0xFFFFFFFE * 0x80000001 + 2) * 4 wraps to zero in 64 bits; a parser that trusts that product never advances.
+  const std::vector<uint32_t> property{0xFFFFFFFEU, 0x80000001U, 0xFF112233U, 1, 1, 0xFF445566U};
+
+  CHECK(parseWmIcon(property).empty());
+  CHECK(!largestWmIcon(parseWmIcon(property)).has_value());
+}
+
+UMBRIEL_TEST(keepsTheImagesBeforeAnUnreadableHeader) {
+  const std::vector<uint32_t> property{
+      1, 1, 0xFF0000FFU, // valid
+      4, 4, 0xFFFFFFFFU, // claims 16 pixels, has 1
+  };
+  const auto images = parseWmIcon(property);
+  CHECK(images.size() == 1);
+  CHECK(images[0].width == 1);
+
+  const std::vector<uint32_t> zeroWidth{0, 4, 1, 2, 3, 4};
+  CHECK(parseWmIcon(zeroWidth).empty());
+  const std::vector<uint32_t> headerOnly{1, 1};
+  CHECK(parseWmIcon(headerOnly).empty());
+  CHECK(parseWmIcon({}).empty());
 }
 
 int main() { return RUN_TESTS(); }

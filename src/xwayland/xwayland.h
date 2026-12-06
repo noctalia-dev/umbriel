@@ -1,6 +1,7 @@
 #pragma once
 
 #include "xwayland/outputs.h"
+#include "xwayland/wm_icon.h"
 #include "xwayland/xsettings.h"
 
 #include <cstdint>
@@ -83,6 +84,8 @@ namespace umbriel {
     // Every wlr_xwayland_surface_activate call goes through here so the XWM focus record can be mirrored: wlroots
     // parks X core focus at PointerRoot when the record is retired, and keeps the record private.
     void activateSurface(wlr_xwayland_surface* xsurface, bool activated);
+    // The window's _NET_WM_ICON, read with a synchronous round trip on the XWM connection.
+    std::optional<WmIcon> fetchIcon(const wlr_xwayland_surface* xsurface) const;
 
   private:
     static void onServerStart(wl_listener* listener, void* data);
@@ -120,6 +123,7 @@ namespace umbriel {
     // Unique across wrappers, remaps, and lazy-server restarts, so stale replies cannot reveal another map.
     uint64_t m_xwmSyncSerial = 0;
     uint32_t m_netActiveWindow = 0;
+    uint32_t m_netWmIcon = 0;
     // The XSETTINGS manager lives on the window manager's connection, so it neither keeps the lazy Xwayland running
     // nor outlives it. `m_xsettingsConnection` tells whether the window belongs to the current Xwayland.
     xcb_connection_t* m_xsettingsConnection = nullptr;
