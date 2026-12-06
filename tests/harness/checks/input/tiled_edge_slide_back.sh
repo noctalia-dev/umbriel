@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A tile's left or top edge follows a border drag, and on release the tile slides back to where that edge started.
+# A tile's left or top edge follows an edge drag, and on release the tile slides back to where that edge started.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -9,7 +9,7 @@ cat >> "$UMBRIEL_CONFIG" <<'CFG'
 enabled = false
 
 [input]
-tiled_border_resize = true
+tiled_edge_resize = true
 
 [layout.scrolling]
 center_underfull_strip = false

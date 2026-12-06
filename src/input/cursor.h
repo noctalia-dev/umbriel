@@ -98,7 +98,7 @@ namespace umbriel {
       double startY = 0;
       uint32_t edges = 0;
       std::unique_ptr<ResizeGrab> session;
-      // A border drag slides the tile back over the space it opened above it.
+      // An edge drag slides the tile back over the space it opened above it.
       bool closesStartGap = false;
     };
     struct ScrollDragGrab {
@@ -393,14 +393,14 @@ namespace umbriel {
     // layout cannot resize. Shared with beginResize so a deferred grab and a
     // live one cannot drift apart.
     uint32_t tiledResizeEdges(View* view, double x, double y) const;
-    struct TiledBorderHit {
+    struct TiledEdgeHit {
       View* view = nullptr;
       uint32_t edges = 0;
     };
-    // The tile and edges a plain drag at the pointer resizes, when tiled_border_resize is on and the pointer is on a
+    // The tile and edges a plain drag at the pointer resizes, when tiled_edge_resize is on and the pointer is on a
     // tile's border or the gap beside it, uncovered, at an edge its layout can resize.
-    std::optional<TiledBorderHit> tiledBorderAt() const;
-    bool pressTiledBorder(uint32_t button);
+    std::optional<TiledEdgeHit> tiledEdgeAtPointer() const;
+    bool pressTiledEdge(uint32_t button);
     // A Mod+right click that resized nothing still reveals the focused tile,
     // since a grab focus skips the reveal.
     void revealClickedTile(View* view);

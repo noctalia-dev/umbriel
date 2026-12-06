@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A plain drag on the gap between two tiles resizes them, only with tiled_border_resize on, and not through a modal
+# A plain drag on the gap between two tiles resizes them, only with tiled_edge_resize on, and not through a modal
 # scratchpad or a fullscreen window's backdrop.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
@@ -46,14 +46,14 @@ drag_gap() {
 before=$(width)
 drag_gap
 if [[ $(width) -ne $before ]]; then
-  echo "a gap drag resized with tiled_border_resize off: $before to $(width)"
+  echo "a gap drag resized with tiled_edge_resize off: $before to $(width)"
   exit 1
 fi
 
 cat >> "$UMBRIEL_CONFIG" <<'EOF'
 
 [input]
-tiled_border_resize = true
+tiled_edge_resize = true
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 

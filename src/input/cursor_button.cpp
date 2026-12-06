@@ -139,17 +139,17 @@ namespace umbriel {
     if (modHeld && view != nullptr && pressModGrab(timeMsec, button, view)) {
       return;
     }
-    if (!modHeld && view == nullptr && pressTiledBorder(button)) {
+    if (!modHeld && view == nullptr && pressTiledEdge(button)) {
       return;
     }
     deliverPress(timeMsec, button, surface, sx, sy, view, layer);
   }
 
-  bool Cursor::pressTiledBorder(uint32_t button) {
+  bool Cursor::pressTiledEdge(uint32_t button) {
     if (button != BTN_LEFT) {
       return false;
     }
-    const auto hit = tiledBorderAt();
+    const auto hit = tiledEdgeAtPointer();
     if (!hit) {
       return false;
     }
@@ -159,7 +159,7 @@ namespace umbriel {
       return false;
     }
     auto& grab = std::get<TiledResizeGrab>(m_grab);
-    // A border drag grows a tile no further than maximizing it would.
+    // An edge drag grows a tile no further than maximizing it would.
     grab.session->limitToViewport();
     grab.closesStartGap = true;
     return true;

@@ -912,8 +912,8 @@ namespace umbriel {
     return workspace->layout().sanitizeResizeEdges(view, resizeEdgesForPoint(reachable, x, y));
   }
 
-  std::optional<Cursor::TiledBorderHit> Cursor::tiledBorderAt() const {
-    if (!config().input.tiledBorderResize
+  std::optional<Cursor::TiledEdgeHit> Cursor::tiledEdgeAtPointer() const {
+    if (!config().input.tiledEdgeResize
         || m_server->exclusiveKeyboardLayer() != nullptr
         || !tilesUncoveredAt(*m_server, m_cursor->x, m_cursor->y)) {
       return std::nullopt;
@@ -949,7 +949,7 @@ namespace umbriel {
     if (edges == 0) {
       return std::nullopt;
     }
-    return TiledBorderHit{.view = view, .edges = edges};
+    return TiledEdgeHit{.view = view, .edges = edges};
   }
 
   void Cursor::forgetView(const View* view) {

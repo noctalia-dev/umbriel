@@ -167,7 +167,7 @@ radius = 3
 #
 # [input]
 # x11_input_allow = false # true lets any X11 app control the desktop without a prompt
-# tiled_border_resize = false # true resizes tiled windows by dragging their borders
+# tiled_edge_resize = false # true resizes tiled windows by dragging their edges
 #
 [input.keyboard]
 numlock_toggle = true
