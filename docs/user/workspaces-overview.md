@@ -12,7 +12,7 @@ Windows travel from their desktop positions. Inactive workspaces supply virtual 
 
 Each output shows its active workspace's background as a rounded inset behind the grid: the mirrored wallpaper with `workspace_wallpaper = true`, otherwise the `workspace_background` fill. Its corners follow `appearance.corner_radius` and its shadow follows `[appearance.shadow]`.
 
-Click a window or press Enter to activate it and return to its workspace. Arrows and Tab select cards; the close button, middle-click, or Delete closes a window. Escape, clicking the background, or `overview-toggle spread` again dismisses the spread. `overview-close` and `overview-toggle` close either mode; `overview-open` and `overview-open spread` switch to their mode when the other one is up. Shortcut badges, close buttons, and title pills work as in the workspace overview. Attached dialogs appear with their parent, and scratchpads retain the workspace overview's hide-on-open behavior. Pinned and minimized windows are included.
+Click a window or press Enter to activate it and return to its workspace. Arrows and Tab select cards; the close button, middle-click, or Delete closes a window. Escape, clicking the background, or `overview-toggle spread` again dismisses the spread. `overview-close` and `overview-toggle` close either mode; `overview-open` and `overview-open spread` switch to their mode when the other one is up. Shortcut badges, close buttons, and title pills work as in the workspace overview. Attached dialogs appear with their parent, and a shown scratchpad fades out in place over the opening. Pinned and minimized windows are included.
 
 Shells can distinguish the modes through the overview event's `mode` field.
 
@@ -57,7 +57,7 @@ Background blur uses `[appearance.blur]`. Preview backgrounds use `colors.overvi
 
 ### Open and navigate
 
-Press `Mod+O` by default, or use an [overview action](actions.md#overview). Opening the overview temporarily hides scratchpads and pinned windows.
+Press `Mod+O` by default, or use an [overview action](actions.md#overview). Opening the overview fades scratchpads out inside their workspace previews and hides pinned windows temporarily.
 
 - Click a window to focus it and close the overview.
 - Click a card's close button, or middle-click the card, to close the window.

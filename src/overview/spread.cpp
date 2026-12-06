@@ -72,8 +72,10 @@ namespace umbriel {
         visible.height = bottom - visible.y;
       }
     } else {
-      // Left out of the spread: fades in place.
-      pose.opacity = hiddenOrigin ? 0.0F : static_cast<float>(std::clamp(1.0 - m_progress, 0.0, 1.0));
+      // Left out of the spread: fades in place. A transient pad card fades from its own opacity even though its pad's
+      // workspace is never the active one, so the hidden-origin rule must not blank it outright.
+      const float fade = static_cast<float>(std::clamp(1.0 - m_progress, 0.0, 1.0));
+      pose.opacity = card.transient ? card.transient->fadeFrom * fade : (hiddenOrigin ? 0.0F : fade);
     }
     pose.clip = wlr_box{visible.x - pose.box.x, visible.y - pose.box.y, visible.width, visible.height};
     pose.shadowAlpha = pose.opacity;
@@ -181,8 +183,9 @@ namespace umbriel {
     for (size_t output = 0; output < m_outputs.size(); ++output) {
       const auto& state = m_outputs[output];
       for (const auto& card : state->cards) {
-        card->spread.included =
-            settings.allWorkspaces || card->view->pinned() || card->workspaceIndex == state->activeWorkspaceIndex;
+        // A transient pad card takes no grid cell; it fades in place at its own position instead.
+        card->spread.included = !card->transient
+            && (settings.allWorkspaces || card->view->pinned() || card->workspaceIndex == state->activeWorkspaceIndex);
         if (!card->spread.included) {
           continue;
         }
