@@ -5,6 +5,7 @@
 #include "input/seat.h"
 #include "input/toplevel_drag.h"
 #include "layer/layer_surface.h"
+#include "layout/layout.h"
 #include "lock/session_lock.h"
 #include "output/output.h"
 #include "overview/overview.h"
@@ -154,7 +155,12 @@ namespace umbriel {
     }
     clearPointerFocus();
     m_server->focusView(hit->view, FocusReason::Grab);
-    return beginResize(hit->view, hit->edges, button);
+    if (!beginResize(hit->view, hit->edges, button)) {
+      return false;
+    }
+    // A border drag grows a tile no further than maximizing it would.
+    std::get<TiledResizeGrab>(m_grab).session->limitToViewport();
+    return true;
   }
 
   bool Cursor::pressMouseBind(const void* source, uint32_t button) {

@@ -1702,6 +1702,8 @@ namespace umbriel {
 
       const Layout* ownerLayout() const override { return m_layout; }
 
+      void limitToViewport() override { m_maxFraction = 1.0; }
+
       void applyDelta(double dx, double dy, const wlr_box& usable) override {
         ScrollingLayout& layout = *m_layout;
         if (m_column < 0 || m_column >= static_cast<int>(layout.columns().size())) {
@@ -1719,11 +1721,11 @@ namespace umbriel {
         const int edgePad = layout.layoutConfig()->edgePad;
         const int viewportPrimary = std::max(1, (m_vertical ? usable.height : usable.width) - 2 * edgePad);
         const int availableCross = std::max(1, (m_vertical ? usable.width : usable.height) - 2 * edgePad);
-        // The wide ceiling, not the viewport, bounds interactive growth (same slot arithmetic as columnWidth). A client
-        // minimum floors only within one viewport, as in columnWidth.
+        // The wide ceiling, not the viewport, bounds interactive growth unless limitToViewport lowered it (same slot
+        // arithmetic as columnWidth). A client minimum floors only within one viewport, as in columnWidth.
         const int gap = layout.layoutConfig()->totalGap;
         const int wideCeiling =
-            std::max(1, static_cast<int>(std::lround(kMaxWideFraction * (viewportPrimary + gap) - gap)));
+            std::max(1, static_cast<int>(std::lround(m_maxFraction * (viewportPrimary + gap) - gap)));
 
         auto columnMinPrimary = [&](int columnIndex) {
           int minimum = static_cast<int>(std::lround(0.15 * viewportPrimary));
@@ -1929,6 +1931,7 @@ namespace umbriel {
       int m_lowerRow;
       double m_startUpperWeight;
       double m_startLowerWeight;
+      double m_maxFraction = kMaxWideFraction;
     };
 
   } // namespace

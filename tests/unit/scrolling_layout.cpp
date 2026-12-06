@@ -443,6 +443,26 @@ UMBRIEL_TEST(horizontalResizeRecentersAnUnderfullStripImmediately) {
   );
 }
 
+UMBRIEL_TEST(aResizeLimitedToTheViewportStopsAtTheMaximizedWidth) {
+  for (const bool limited : {false, true}) {
+    Fixture fixture;
+    fixture.addColumns(1);
+    fixture.layout.arrange(kUsable);
+    auto resize = fixture.layout.beginResize(stub(0), WLR_EDGE_RIGHT, kUsable);
+    CHECK(resize != nullptr);
+    if (resize == nullptr) {
+      return;
+    }
+    if (limited) {
+      resize->limitToViewport();
+    }
+    resize->applyDelta(2000.0, 0.0, kUsable);
+    fixture.layout.arrange(kUsable);
+    const int width = fixture.layout.targetBox(stub(0)).width;
+    CHECK(limited ? width == kViewport : width > kViewport);
+  }
+}
+
 UMBRIEL_TEST(leftwardResizeGrowsCurrentColumnAfterPreviousHitsMinimumWidth) {
   Fixture fixture;
   fixture.addColumns(2);

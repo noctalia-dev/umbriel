@@ -273,6 +273,8 @@ namespace umbriel {
     // True when the layout cleared a maximized/full-width state at grab start,
     // so Cursor should un-maximize the toplevel immediately.
     virtual bool unmaximizeOnBegin() const { return false; }
+    // Stop growth at one viewport, the size a maximized tile takes, where the layout would allow more.
+    virtual void limitToViewport() {}
   };
 
   class Layout {
