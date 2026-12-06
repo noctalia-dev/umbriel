@@ -103,8 +103,8 @@ for _ in $(seq 60); do
   [[ $("$UMBRIEL" windows --json | jq 'length') -eq 2 ]] && break
   sleep 0.1
 done
-placement=$("$UMBRIEL" windows --json | jq -r '[.[] | "\(.app_id)@\(.workspace)"] | sort | join(" ")')
-if [[ $placement != "overview-marker-first@$first:"*"overview-marker-second@$second:"* ]]; then
+placement=$("$UMBRIEL" windows --json | jq -r '[.[] | "\(.app_id)@\(.output)"] | sort | join(" ")')
+if [[ $placement != "overview-marker-first@$first overview-marker-second@$second" ]]; then
   echo "windows did not land one per output: $placement"
   exit 1
 fi

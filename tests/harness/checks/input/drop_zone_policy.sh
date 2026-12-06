@@ -74,7 +74,7 @@ for change in option layout workspace_disabled workspace_tiling; do
   title_bar_wait_field "$title" w 480
   title_bar_wait_field "$title" h 300
   if [[ $change == workspace_* ]]; then
-    title_bar_wait_field "$title" workspace HEADLESS-1:2
+    title_bar_wait_field "$title" workspace "$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.output == "HEADLESS-1" and .index == 2) | .id')"
   fi
   if [[ $change == option ]]; then
     "$UMBRIEL" msg window-set-region left >/dev/null

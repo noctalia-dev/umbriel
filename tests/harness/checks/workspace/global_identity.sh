@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# harness: outputs=2
+# Global workspace identity: unique names across outputs, home_output, persistent=false materialization & pruning,
+# --create, --pull (move inactive / swap active), canonical insertion order, workspace-return-home,
+# cross-output workspace-focus-last, and immutable ws-<N> IDs with updated window output on transfer (#747).
+set -euo pipefail
+
+cat >> "$UMBRIEL_CONFIG" <<'EOF'
+
+[animation]
+enabled = false
+
+[output.HEADLESS-1]
+workspaces = ["1", "2"]
+
+[output.HEADLESS-2]
+workspaces = ["3", "4"]
+
+[[workspace]]
+name = "gaming"
+home_output = "HEADLESS-2"
+persistent = false
+order = 10
+EOF
+
+"$UMBRIEL" msg config-reload > /dev/null
+
+ws_names_on() {
+  "$UMBRIEL" workspaces --json | jq -r --arg out "$1" '[.[] | select(.output == $out) | .name] | join(",")'
+}
+
+ws_field() {
+  "$UMBRIEL" workspaces --json | jq -r --arg name "$1" --arg field "$2" '.[] | select(.name == $name) | .[$field]'
+}
+
+ws_exists() {
+  "$UMBRIEL" workspaces --json | jq -e --arg name "$1" 'any(.[]; .name == $name)' > /dev/null
+}
+
+focused_ws_name() {
+  "$UMBRIEL" workspaces --json | jq -r '.[] | select(.focused) | .name'
+}
+
+wait_for_window() {
+  local title=$1
+  for _ in $(seq 60); do
+    if "$UMBRIEL" windows --json | jq -e --arg t "$title" 'any(.[]; .title == $t)' > /dev/null; then
+      return 0
+    fi
+    sleep 0.05
+  done
+  echo "timed out waiting for window '$title'"
+  return 1
+}
+
+# 1. Persistent workspaces materialize on their home outputs; persistent=false does not.
+if [[ $(ws_names_on HEADLESS-1) != "1,2" ]]; then
+  echo "HEADLESS-1 initial workspaces: got $(ws_names_on HEADLESS-1), want 1,2"
+  exit 1
+fi
+if [[ $(ws_names_on HEADLESS-2) != "3,4" ]]; then
+  echo "HEADLESS-2 initial workspaces: got $(ws_names_on HEADLESS-2), want 3,4"
+  exit 1
+fi
+if ws_exists gaming; then
+  echo "persistent=false workspace 'gaming' should not exist before use"
+  exit 1
+fi
+
+# 2. Cross-output switch by global name focuses target output and activates workspace.
+"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch 3 > /dev/null
+if [[ $(focused_ws_name) != "3" ]]; then
+  echo "expected focused workspace '3', got '$(focused_ws_name)'"
+  exit 1
+fi
+
+# 3. Cross-output workspace-focus-last returns to '1' on HEADLESS-1.
+"$UMBRIEL" msg workspace-focus-last > /dev/null
+if [[ $(focused_ws_name) != "1" ]]; then
+  echo "workspace-focus-last expected '1', got '$(focused_ws_name)'"
+  exit 1
+fi
+
+# 4. Switching to declared persistent=false workspace materializes it on its home_output in canonical order,
+#    and leaving it while empty prunes it.
+"$UMBRIEL" msg workspace-switch gaming > /dev/null
+if [[ $(ws_field gaming output) != "HEADLESS-2" ]]; then
+  echo "expected 'gaming' on HEADLESS-2, got '$(ws_field gaming output)'"
+  exit 1
+fi
+if [[ $(ws_names_on HEADLESS-2) != "3,4,gaming" ]]; then
+  echo "HEADLESS-2 order with gaming: got $(ws_names_on HEADLESS-2), want 3,4,gaming"
+  exit 1
+fi
+"$UMBRIEL" msg workspace-switch 3 > /dev/null
+if ws_exists gaming; then
+  echo "empty persistent=false workspace 'gaming' was not pruned after leaving"
+  exit 1
+fi
+
+# 5. --create makes an ad-hoc runtime named workspace on the focused output and prunes when empty & inactive.
+"$UMBRIEL" msg workspace-switch temp --create > /dev/null
+if [[ $(ws_field temp output) != "HEADLESS-2" ]]; then
+  echo "expected --create 'temp' on HEADLESS-2, got '$(ws_field temp output)'"
+  exit 1
+fi
+"$UMBRIEL" msg workspace-switch 3 > /dev/null
+if ws_exists temp; then
+  echo "empty runtime workspace 'temp' was not pruned after leaving"
+  exit 1
+fi
+
+# 6. Moving a populated workspace to another output keeps its immutable ws-* ID, never duplicates it,
+#    inserts in canonical order, and updates window output (#747).
+foot --title="traveller" sh -c 'sleep 120' > /dev/null 2>&1 &
+wait_for_window traveller
+ws3_id=$(ws_field 3 id)
+if [[ $ws3_id != ws-* ]]; then
+  echo "expected immutable ws-* id for '3', got '$ws3_id'"
+  exit 1
+fi
+
+"$UMBRIEL" msg workspace-move-to-output HEADLESS-1 3 > /dev/null
+if [[ $(ws_names_on HEADLESS-1) != "1,2,3" ]]; then
+  echo "HEADLESS-1 order after moving '3': got $(ws_names_on HEADLESS-1), want 1,2,3"
+  exit 1
+fi
+if [[ $(ws_names_on HEADLESS-2) != "4" ]]; then
+  echo "HEADLESS-2 should no longer have '3': got $(ws_names_on HEADLESS-2), want 4"
+  exit 1
+fi
+if [[ $(ws_field 3 id) != "$ws3_id" ]]; then
+  echo "workspace '3' id changed across move: got $(ws_field 3 id), want $ws3_id"
+  exit 1
+fi
+win_check=$("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "traveller") | "\(.output):\(.workspace)"')
+if [[ $win_check != "HEADLESS-1:$ws3_id" ]]; then
+  echo "window did not follow moved workspace: got '$win_check', want 'HEADLESS-1:$ws3_id'"
+  exit 1
+fi
+
+# 7. --pull on an active remote workspace swaps it with the current output's active workspace.
+"$UMBRIEL" msg workspace-switch 3 > /dev/null
+"$UMBRIEL" msg workspace-switch 4 > /dev/null
+"$UMBRIEL" msg workspace-switch 3 --pull > /dev/null
+if [[ $(ws_field 3 output) != "HEADLESS-2" || $(ws_field 4 output) != "HEADLESS-1" ]]; then
+  echo "--pull active swap failed: 3=$(ws_field 3 output), 4=$(ws_field 4 output)"
+  exit 1
+fi
+
+# 8. workspace-return-home --all restores all moved workspaces to their home outputs in canonical order.
+"$UMBRIEL" msg workspace-return-home --all > /dev/null
+if [[ $(ws_names_on HEADLESS-1) != "1,2" || $(ws_names_on HEADLESS-2) != "3,4" ]]; then
+  echo "workspace-return-home --all failed: H1=$(ws_names_on HEADLESS-1), H2=$(ws_names_on HEADLESS-2)"
+  exit 1
+fi
+
+echo "global workspace identity, home_output, persistent=false, --create, --pull, return-home, and focus-last verified"

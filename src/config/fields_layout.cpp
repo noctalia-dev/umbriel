@@ -288,6 +288,7 @@ namespace umbriel {
       static const registry::Fields<WorkspaceConfig> fields{
           workspaceSelector("name", &WorkspaceConfig::name),
           workspaceSelector("output", &WorkspaceConfig::output),
+          workspaceSelector("home_output", &WorkspaceConfig::homeOutput),
           registry::custom<WorkspaceConfig>(
               "index", registry::KeyDescription("int").withRange(1, kMaxWorkspaces),
               [](const toml::node& node, const std::string& path, WorkspaceConfig& target, registry::ReadContext&) {
@@ -299,6 +300,8 @@ namespace umbriel {
                 }
               }
           ),
+          registry::boolean("persistent", &WorkspaceConfig::persistent),
+          registry::integer("order", -100000, 100000, &WorkspaceConfig::order),
           registry::table("layout", &WorkspaceConfig::layout, layoutFields<WorkspaceLayoutOverrides>()),
       };
       return fields;
@@ -342,6 +345,10 @@ namespace umbriel {
         const bool hasIndex = ws.index.has_value();
         if (hasName == hasIndex) {
           errorAt(entry.source(), "{} must set exactly one of name or index", context);
+        } else if (hasName && !ws.output.empty()) {
+          errorAt(entry.source(), "{}: use home_output for named workspaces; output is only for index rules", context);
+        } else if (hasIndex && (!ws.homeOutput.empty() || ws.persistent.has_value() || ws.order.has_value())) {
+          errorAt(entry.source(), "{}: home_output, persistent, and order apply only to named workspaces", context);
         }
 
         entries.push_back({std::move(ws), entry.source(), entryIndex});
@@ -349,10 +356,14 @@ namespace umbriel {
       }
 
       const auto sameSelector = [](const WorkspaceConfig& left, const WorkspaceConfig& right) {
-        if (!outputNamesEqual(left.output, right.output) || left.index.has_value() != right.index.has_value()) {
+        if (left.index.has_value() != right.index.has_value()) {
           return false;
         }
-        return left.index ? left.index == right.index : left.name == right.name;
+        if (left.index) {
+          return outputNamesEqual(left.output, right.output) && left.index == right.index;
+        }
+        // Named workspaces are globally unique across the session.
+        return left.name == right.name;
       };
 
       for (size_t i = 0; i < entries.size(); ++i) {
@@ -370,68 +381,22 @@ namespace umbriel {
           }
         }
 
-        const bool targetExists = workspaceRuleTargetExists(loaded, ws);
-        if (!targetExists) {
-          const std::string selector =
-              ws.index ? std::format("index {}", *ws.index) : std::format("name '{}'", ws.name);
-          if (ws.output.empty()) {
-            errorAt(current.source, "{}: {} does not match any workspace inventory", context, selector);
-          } else {
-            errorAt(current.source, "{}: {} does not exist on output '{}'", context, selector, ws.output);
+        if (ws.index) {
+          if (!workspaceRuleTargetExists(loaded, ws)) {
+            const std::string selector = std::format("index {}", *ws.index);
+            if (ws.output.empty()) {
+              errorAt(current.source, "{}: {} does not match any workspace inventory", context, selector);
+            } else {
+              errorAt(current.source, "{}: {} does not exist on output '{}'", context, selector, ws.output);
+            }
           }
-        }
-      }
-
-      const size_t sentinelCount = loaded.workspaces.emptyAbove ? 2 : 1;
-      const size_t namedCapacity = kMaxWorkspaces - sentinelCount;
-      const auto reportDynamicNameOverflow = [&](std::string_view output) {
-        std::vector<std::string> names;
-        for (const ParsedEntry& entry : entries) {
-          const WorkspaceConfig& ws = entry.ws;
-          if (ws.name.empty() || ws.index) {
-            continue;
-          }
-          const bool applies =
-              output.empty() ? ws.output.empty() : ws.output.empty() || outputNamesEqual(ws.output, output);
-          if (!applies || std::ranges::find(names, ws.name) != names.end()) {
-            continue;
-          }
-          names.push_back(ws.name);
-          if (names.size() <= namedCapacity) {
-            continue;
-          }
-          const std::string context = std::format("workspace[{}]", entry.arrayIndex);
-          const std::string target =
-              output.empty() ? "unscoped dynamic outputs" : std::format("dynamic output '{}'", output);
-          const std::string_view reservation = sentinelCount == 1
-              ? "one workspace slot is reserved for the empty sentinel"
-              : "two workspace slots are reserved for empty sentinels";
-          errorAt(
-              entry.source, "{} exceeds the limit of {} named workspaces for {} because {}", context, namedCapacity,
-              target, reservation
-          );
-          return true;
-        }
-        return false;
-      };
-
-      const bool globalOverflow = reportDynamicNameOverflow({});
-      if (!globalOverflow) {
-        std::vector<std::string> checkedOutputs;
-        for (const ParsedEntry& entry : entries) {
-          if (entry.ws.name.empty()
-              || entry.ws.output.empty()
-              || std::ranges::any_of(checkedOutputs, [&](const std::string& output) {
-                   return outputNamesEqual(output, entry.ws.output);
-                 })) {
-            continue;
-          }
-          checkedOutputs.push_back(entry.ws.output);
-          const auto configured = std::ranges::find_if(loaded.outputs, [&](const OutputRule& output) {
-            return outputNamesEqual(output.name, entry.ws.output);
-          });
-          if (configured == loaded.outputs.end() || !configured->workspaces) {
-            reportDynamicNameOverflow(entry.ws.output);
+        } else if (!ws.homeOutput.empty()) {
+          if (const OutputRule* fixedOwner = uniqueFixedWorkspaceOwner(loaded, ws.name);
+              fixedOwner != nullptr && !outputNamesEqual(fixedOwner->name, ws.homeOutput)) {
+            errorAt(
+                current.source, "{}: home_output '{}' conflicts with output.{}.workspaces assigning '{}'", context,
+                ws.homeOutput, fixedOwner->name, ws.name
+            );
           }
         }
       }

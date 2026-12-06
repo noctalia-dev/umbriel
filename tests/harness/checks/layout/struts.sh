@@ -78,16 +78,11 @@ bottom = 29
 
 [[workspace]]
 name = "override"
+home_output = "HEADLESS-1"
 
 [workspace.layout.struts]
 left = 50
 top = 5
-
-[[workspace]]
-name = "override"
-output = "HEADLESS-1"
-
-[workspace.layout.struts]
 right = 60
 EOF
   fi

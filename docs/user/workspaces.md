@@ -1,6 +1,6 @@
 # Workspaces
 
-Each output has its own workspaces. Choose a dynamic or fixed model, then use workspace rules to customize individual entries.
+Every output runs a strip of workspaces, and named workspaces have a single global identity across the whole session. Choose an output strip mode (`"dynamic"`, `"manual"`, or a fixed count), then declare named workspaces with optional home outputs and layout rules.
 
 ## Choose a workspace model
 
@@ -14,7 +14,7 @@ workspaces = "dynamic"
 min_workspaces = 3
 ```
 
-A dynamic output keeps an empty workspace at the end and creates another when that workspace gains a window. Empty inactive anonymous workspaces are removed again. `min_workspaces` sets a floor, not a maximum.
+A dynamic output keeps an empty anonymous workspace at the end and creates another when that workspace gains a window. Empty inactive anonymous workspaces are removed again. `min_workspaces` sets a floor, not a maximum.
 
 Closing the last window keeps the current workspace active. Cleanup runs after you leave it and the workspace transition finishes. A client that keeps its closed toplevel alive does not prevent normal empty-workspace cleanup.
 
@@ -22,9 +22,9 @@ An empty anonymous workspace reserved for an application that is still starting 
 
 Set `empty_above = true` under the global [`[workspaces]`](#global-workspace-settings) section to keep an additional empty workspace at the beginning.
 
-#### Persistent names in a dynamic inventory
+### Global named workspaces
 
-A name-based `[[workspace]]` entry creates a persistent named workspace:
+A name-based `[[workspace]]` entry declares one globally unique workspace across the session:
 
 ```toml
 [[workspace]]
@@ -32,32 +32,41 @@ name = "CHAT"
 layout.mode = "master"
 
 [[workspace]]
-name = "STATS"
-output = "DP-1"
+name = "GAMING"
+home_output = "DP-1"
+persistent = false
+order = 10
 layout.mode = "dwindle"
 ```
 
-Names are case-sensitive and local to an output. An entry without `output` applies independently to every dynamic output. Named workspaces remain when empty while anonymous neighbors continue their normal dynamic lifecycle.
+Names are case-sensitive and unique across all outputs; declaring the same name twice is a config error.
 
-Each output supports up to 64 workspaces.
+- `home_output` sets the preferred connector or monitor identity where the workspace lives at startup and returns to on `workspace-return-home` or reconnect. Omit it for an unhomed workspace.
+- `persistent = true` (default) keeps the workspace alive even when empty and inactive. `persistent = false` materializes the workspace on demand (when switched to or targeted by a window rule) and prunes it once empty and inactive.
+- `order` sets its canonical sort rank when placed or moved between outputs. Unset entries follow declaration order.
 
-### Static workspaces
+Each output supports up to 64 workspaces. Anonymous workspaces on a dynamic output skip any display number already claimed by a live or declared named workspace in the session, so labels never collide.
 
-Use an integer for a fixed count or a string array for an ordered list of names:
+### Static and manual workspaces
+
+Use `"manual"` for an output with no automatic anonymous strip, an integer for a fixed count of anonymous slots, or a string array as shorthand for `"manual"` plus persistent global declarations homed to that output:
 
 ```toml
 [output.DP-1]
 workspaces = 5
 
 [output.DP-2]
-workspaces = ["WEB", "CHAT", "VIDEO"]
+workspaces = ["1", "2", "3"]
+
+[output.DP-3]
+workspaces = "manual"
 ```
 
-A count creates anonymous positions. A string list creates exact names, so position 3 and the name `"3"` remain different selectors. Static workspaces are never pruned.
+A count creates anonymous positional slots. A string array sets the output to `"manual"` and declares each name globally with `home_output` set to that output in the listed order.
 
 ### Change workspaces on reload
 
-Workspace changes apply on a valid configuration reload. Umbriel preserves matching names and positions where possible. Windows from a removed workspace move to the nearest remaining workspace.
+Workspace changes apply on a valid configuration reload. Umbriel updates declared metadata (`home_output`, `persistent`, `order`) in place without recreating workspaces. Removing a declared workspace while it still has windows demotes it to a non-persistent runtime workspace so it survives until emptied and left.
 
 Changing to a dynamic model keeps active and populated workspaces, then restores the required empty workspace.
 
@@ -79,46 +88,44 @@ By default, a three-finger swipe along the axis changes workspaces. A swipe acro
 
 ## Workspace selectors
 
-Actions such as `workspace-switch` and `window-move-to-workspace` use these forms:
+Actions such as `workspace-switch`, `window-move-to-workspace`, and `column-move-to-workspace` use two disjoint forms:
 
-- Bare digits from `1` to `64` select a one-based position.
-- Other text selects an exact, case-sensitive name.
-- `--name <name>` forces name lookup, including for an all-digit name.
-- `--output <output>` restricts selection to that output. A named selector can also use its unavailable original output to find an evacuated workspace.
+- `<name>` selects a workspace by its global name (including all-digit names like `1` or `4`).
+  - `--create` creates an undeclared runtime named workspace (`persistent = false`) on the focused output if it does not exist yet.
+  - `--pull` (on `workspace-switch`) pulls a named workspace from another output onto the focused output, or swaps active workspaces if it is currently active there.
+- `--index <1-64> [--output <output>]` selects a one-based position on the focused output (or on `<output>`).
 
 ```text
-workspace-switch 3
-workspace-switch 3 --output DP-2
-workspace-switch CHAT --output DP-2
-workspace-switch --name 3 --output DP-2
+workspace-switch 4
+workspace-switch 4 --create
+workspace-switch CHAT --pull
+workspace-switch --index 2
+workspace-switch --index 2 --output DP-2
 ```
 
-Duplicate names resolve on the pointer-preferred output when possible. Otherwise the selector is ambiguous. On a dynamic output, a numeric position beyond the current count selects the last workspace.
+On a dynamic output, `--index` beyond the current count clamps to the last workspace. Switching to a declared `persistent = false` workspace materializes it on its `home_output` (or the focused output if unhomed or offline) without needing `--create`.
 
 Window move bindings also work on a focused scratchpad window: they remove it from the scratchpad and restore its saved tiled or floating state on the destination workspace. Silent variants keep the current workspace active. See [Moving scratchpad windows](scratchpad.md#moving-scratchpad-windows).
 
-Evacuated named workspaces keep their names even when appended at different positions on another output. Within one output, a native workspace takes precedence over evacuated workspaces with the same name. Multiple evacuated workspaces with the same name are ambiguous unless qualified by their original output. For example, `workspace-switch --name 4 --output DP-1` follows the named workspace `"4"` while `DP-1` is unavailable; `workspace-switch 4 --output DP-1` remains a position on a live `DP-1`. Disabled outputs are excluded from global name lookup.
+`workspace-focus-last` returns to the previously focused workspace across outputs.
 
 ## Moving a workspace between outputs
 
 `workspace-move-to-output-next` and `workspace-move-to-output-previous` move the active workspace through the same output order as `output-focus-next` and `output-focus-previous`, wrapping at either end. The `left`, `right`, `up`, and `down` variants select an adjacent output.
 
-`workspace-move-to-output <destination> [<workspace>] [--output <output>]` selects the destination by connector or monitor identity, or uses `current` for the pointer-preferred output. Omit the workspace to move the active one. A supplied workspace uses the same position/name selection as `workspace-switch`; `--output` qualifies the source, and `--name` selects an explicit name, including numeric names.
+`workspace-move-to-output <destination> [<name> | --index <1-64> [--output <output>]]` selects the destination by connector or monitor identity, or uses `current` for the pointer-preferred output. Omit the workspace to move the active one.
 
 ```sh
 umbriel msg workspace-move-to-output DP-2
-umbriel msg workspace-move-to-output DP-2 WEB --output DP-1
-umbriel msg workspace-move-to-output current WEB --output DP-1
-umbriel msg workspace-move-to-output DP-2 --name 3 --output DP-1
+umbriel msg workspace-move-to-output DP-2 WEB
+umbriel msg workspace-move-to-output current --index 2 --output DP-1
 ```
+
+`workspace-return-home [<name> | --index <1-64> [--output <output>] | --all]` returns the active, selected, or all moved workspaces to their configured `home_output` in canonical order.
 
 Moving an inactive workspace leaves its source output's active workspace selected. Moving a workspace to its existing output succeeds without changing selection or order. Unknown, disabled, or ambiguous destination outputs are rejected.
 
-The workspace keeps its stable ID, explicit name, layout, and its windows, including floating windows. Pinned windows stay on their output, even when the workspace they were pinned on moves. The workspace is inserted immediately after the destination's active workspace and becomes active there. Keyboard focus follows it. When its active workspace moves, the source shows the preceding workspace, or the following one if the first workspace moved. An output whose only workspace moves receives an empty replacement.
-
-Moves also work for empty workspaces and fixed inventories. They change the runtime inventory without editing configuration. Dynamic outputs maintain their empty workspace sentinels and minimum count. Explicit names stay with transferred workspaces; anonymous labels follow their new positions. A move is rejected if the destination already has the same explicit name or has reached the 64-workspace limit.
-
-The transferred workspace retains its layout settings until a relevant configuration reload applies layout rules again. Changing workspace inventory configuration reapplies the configured inventories, including named workspace declarations. Output qualifiers in selectors refer to the workspace's current output. Its ID remains stable, so scripts should read the `output` field rather than infer the current output from the ID.
+Because named workspaces exist once per session, moving a named workspace never leaves a duplicate behind on its source output. The workspace keeps its immutable `id`, `name`, `home_output`, layout, and windows (including floating windows), and inserts at its canonical `order` on the destination. Pinned windows stay on their output. An output whose last workspace leaves receives a temporary fallback workspace.
 
 ## Inspect workspace state
 
@@ -130,7 +137,7 @@ Run `umbriel workspaces` to list workspaces and their effective layout:
 * DP-2: WEB [master]
 ```
 
-Use `umbriel workspaces --json` for scripts. Each entry includes its stable `id`, display `name`, one-based `index`, `output`, active and focused states, and effective `layout`.
+Use `umbriel workspaces --json` for scripts. Each entry includes its immutable `id` (`ws-<n>`), display `name`, one-based `index`, current `output`, `home_output` (or `null`), `persistent`, active and focused states, and effective `layout`. Because `id` never changes across moves or hotplug, scripts should read `output` for the current monitor.
 
 ## Global workspace settings
 
@@ -138,26 +145,28 @@ Use `umbriel workspaces --json` for scripts. Each entry includes its stable `id`
 [workspaces]
 back_and_forth = true
 empty_above = false
+cross_output_switch = "focus"
 ```
 
-| Key              | Default | Description                                                                |
-| ---------------- | ------- | -------------------------------------------------------------------------- |
-| `back_and_forth` | `false` | Selecting the active workspace returns to the previous one on that output. |
-| `empty_above`    | `false` | Keep a leading empty workspace on dynamic outputs.                         |
+| Key                   | Default   | Description                                                                                              |
+| --------------------- | --------- | -------------------------------------------------------------------------------------------------------- |
+| `back_and_forth`      | `false`   | Selecting the active workspace returns to the previous one.                                              |
+| `empty_above`         | `false`   | Keep a leading empty workspace on dynamic outputs.                                                       |
+| `cross_output_switch` | `"focus"` | `"focus"` focuses the output holding a named workspace; `"pull"` pulls or swaps it onto the current one. |
 
 ## Workspace rules
 
-`[[workspace]]` entries customize one workspace. Select it with exactly one of `name` or `index`, and optionally restrict it to an output:
+`[[workspace]]` entries declare a global named workspace (`name`) or customize a positional slot (`index`):
 
 ```toml
 [[workspace]]
 name = "VIDEO"
-output = "DP-2"
+home_output = "DP-2"
 layout.mode = "dwindle"
 layout.gap = 4
 ```
 
-On dynamic outputs, `name` also creates a persistent named workspace. `index` follows whichever workspace currently occupies that position. On static outputs, rules only customize members already present in the configured inventory.
+`name` rules take `home_output`, `persistent`, and `order`. `index` rules take optional `output` and apply to whichever workspace currently occupies that position on the matching output.
 
 ### How settings are combined
 
@@ -165,8 +174,8 @@ Settings apply from least to most specific:
 
 1. Global `[layout]`
 2. Matching output layout defaults (`layout.mode`, `layout.scrolling.default_extent_fraction`)
-3. Matching workspace rule without `output`
-4. Matching workspace rule with `output`
+3. Matching workspace rule by `name`
+4. Matching workspace rule by `index` (without `output`, then with `output`)
 
 Later values replace earlier ones. Strut edges are resolved independently, so a rule can override only `layout.struts.top`.
 
@@ -174,9 +183,12 @@ Later values replace earlier ones. Strut edges are resolved independently, so a 
 
 | Key                                          | Description                                                                                                                                                    |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`                                       | Select an exact name and create it on matching dynamic outputs.                                                                                                |
+| `name`                                       | Declare a globally unique named workspace.                                                                                                                     |
+| `home_output`                                | Preferred connector or monitor identity for a named workspace.                                                                                                 |
+| `persistent`                                 | Keep a named workspace alive when empty and inactive (`true` by default).                                                                                      |
+| `order`                                      | Canonical sort rank for a named workspace.                                                                                                                     |
 | `index`                                      | Select a current one-based position from 1 to 64.                                                                                                              |
-| `output`                                     | Restrict the rule to a connector or monitor name.                                                                                                              |
+| `output`                                     | Restrict an `index` rule to a connector or monitor name.                                                                                                       |
 | `layout.mode`                                | Use `"scrolling"`, `"dwindle"`, `"master"`, or `"stacking"`.                                                                                                   |
 | `layout.gap`                                 | Set the window gap.                                                                                                                                            |
 | `layout.struts.{left,right,top,bottom}`      | Reserve signed logical pixels at each edge.                                                                                                                    |
@@ -200,14 +212,16 @@ Later values replace earlier ones. Strut edges are resolved independently, so a 
 
 ```toml
 [[workspace]]
-output = "HDMI-A-1"
 name = "CHAT"
+home_output = "HDMI-A-1"
 layout.mode = "scrolling"
 layout.scrolling.center_focused = "always"
 
 [[workspace]]
-output = "HDMI-A-1"
-name = "STATS"
+name = "GAMING"
+home_output = "DP-1"
+persistent = false
+order = 10
 layout.mode = "dwindle"
 
 [[workspace]]

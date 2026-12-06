@@ -104,22 +104,22 @@ APP_ID=overview-output-move "$CLIENT" overview-output-move 1200 700 > "$UMBRIEL_
 
 workspace=
 for _ in $(seq 60); do
-  workspace=$("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "overview-output-move") | .workspace')
-  [[ $workspace == "$source":* ]] && break
+  workspace=$("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "overview-output-move") | .output')
+  [[ $workspace == "$source" ]] && break
   sleep 0.1
 done
-if [[ $workspace != "$source":* ]]; then
+if [[ $workspace != "$source" ]]; then
   echo "client did not map on $source: $("$UMBRIEL" windows --json)"
   exit 1
 fi
 
 APP_ID=overview-output-lane "$CLIENT" overview-output-lane 1200 700 > "$UMBRIEL_RUNTIME_DIR/overview-output-lane.log" 2>&1 &
 for _ in $(seq 60); do
-  workspace=$("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "overview-output-lane") | .workspace')
-  [[ $workspace == "$target":* ]] && break
+  workspace=$("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "overview-output-lane") | .output')
+  [[ $workspace == "$target" ]] && break
   sleep 0.1
 done
-if [[ $workspace != "$target":* ]]; then
+if [[ $workspace != "$target" ]]; then
   echo "lane client did not map on $target: $("$UMBRIEL" windows --json)"
   exit 1
 fi
@@ -144,11 +144,11 @@ fi
 
 for _ in $(seq 60); do
   window=$("$UMBRIEL" windows --json | jq -c '.[] | select(.title == "overview-output-move")')
-  workspace=$(jq -r '.workspace' <<< "$window")
-  [[ $workspace == "$target":* ]] && break
+  workspace=$(jq -r '.output' <<< "$window")
+  [[ $workspace == "$target" ]] && break
   sleep 0.1
 done
-if [[ $workspace != "$target":* ]]; then
+if [[ $workspace != "$target" ]]; then
   echo "window state did not move to $target: $("$UMBRIEL" windows --json)"
   exit 1
 fi
@@ -185,7 +185,7 @@ assert_no_card source "$SOURCE_SHOT" 640 360
 
 # Selecting the destination's second workspace slides its previews sideways, because that output arranges workspaces
 # along X. The card of the workspace left behind must appear left of the active preview, not above or below it.
-"$UMBRIEL" msg workspace-switch 2 --output "$target" > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 --output "$target" > /dev/null
 "$UMBRIEL" settle
 grim -o "$target" "$TARGET_SHOT"
 assert_no_card "destination active preview" "$TARGET_SHOT" "$card_x" "$card_y"

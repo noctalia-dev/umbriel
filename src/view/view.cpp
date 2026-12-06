@@ -129,9 +129,21 @@ namespace umbriel {
     WorkspaceGroup* windowRuleWorkspaceGroup(Server& server, const ResolvedWindowRule& rule, WorkspaceGroup* fallback) {
       if (rule.defaultWorkspace) {
         if (const auto* name = std::get_if<WorkspaceName>(&*rule.defaultWorkspace)) {
-          if (const auto target =
-                  server.resolveNamedWorkspace(name->value, fallback, rule.defaultOutput.value_or(""))) {
-            return (*target)->group();
+          if (Workspace* existing = server.findWorkspaceByName(name->value);
+              existing != nullptr && existing->attached()) {
+            return existing->group();
+          }
+          Output* preferred = fallback != nullptr ? fallback->output() : server.outputFromWlr(server.preferredOutput());
+          if (rule.defaultOutput) {
+            if (Output* explicitOut = server.outputFromName(*rule.defaultOutput)) {
+              preferred = explicitOut;
+            }
+          }
+          if (const auto plan = server.planNamedWorkspaceCreation(name->value, false, preferred)) {
+            if (const auto materialized = server.materializeNamedWorkspace(*plan);
+                materialized && (*materialized)->attached()) {
+              return (*materialized)->group();
+            }
           }
           if (rule.defaultOutput) {
             if (Output* output = server.outputFromName(*rule.defaultOutput); output != nullptr) {
@@ -167,13 +179,9 @@ namespace umbriel {
         if (const auto* position = std::get_if<WorkspaceIndex>(&*rule.defaultWorkspace)) {
           ruleTarget = group->workspaceAtClamped(position->value - 1);
         } else if (const auto* name = std::get_if<WorkspaceName>(&*rule.defaultWorkspace)) {
-          if (rule.defaultOutput) {
-            if (const auto resolved = group->server()->resolveNamedWorkspace(name->value, group, *rule.defaultOutput);
-                resolved && (*resolved)->group() == group) {
-              ruleTarget = *resolved;
-            }
-          } else {
-            ruleTarget = group->workspaceNamed(name->value);
+          if (Workspace* existing = group->server()->findWorkspaceByName(name->value);
+              existing != nullptr && existing->group() == group) {
+            ruleTarget = existing;
           }
         }
         if (ruleTarget != nullptr) {

@@ -37,7 +37,7 @@ done
 # against the output-local box "$2", then drops and checks the window filled that box.
 expect_hint() {
   local label=$1 expected=$2 source target target_x from_x from_y to_x drawn
-  source=$("$UMBRIEL" windows --json | jq -r '.[0].workspace | split(":")[0]')
+  source=$("$UMBRIEL" windows --json | jq -r '.[0].output')
   read -r target target_x < <("$UMBRIEL" outputs --json |
     jq -r --arg source "$source" '.[] | select(.name != $source) | "\(.name) \(.position.x)"')
   read -r from_x from_y < <("$UMBRIEL" windows --json | jq -r '.[0] | "\(.x + .w / 2 | round) \(.y + .h / 2 | round)"')
@@ -60,7 +60,7 @@ expect_hint() {
   read -r x y w h <<< "$expected"
   if ! "$UMBRIEL" windows --json | jq -e --arg target "$target" --argjson x $((target_x + x)) --argjson y "$y" \
     --argjson w "$w" --argjson h "$h" \
-    '.[0] | (.workspace | startswith($target + ":")) and .x == $x and .y == $y and .w == $w and .h == $h' > /dev/null; then
+     '.[0] | .output == $target and .x == $x and .y == $y and .w == $w and .h == $h' > /dev/null; then
     echo "$label: the drop did not fill the hinted box on $target: $("$UMBRIEL" windows --json)"
     exit 1
   fi

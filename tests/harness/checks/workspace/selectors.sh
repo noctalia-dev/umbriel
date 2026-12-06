@@ -71,10 +71,10 @@ expect_workspace_layout() {
   fi
 }
 
-rejects_with "unknown output: NOPE" workspace-switch 1 --output NOPE
+rejects_with "unknown output: NOPE" workspace-switch --index 1 --output NOPE
 rejects_with "unknown workspace: nosuchname" workspace-switch nosuchname
-rejects_with "unknown output: NOPE" window-move-to-workspace 1 --output NOPE
-rejects_with "unknown output: NOPE" column-move-to-workspace 1 --output NOPE
+rejects_with "unknown output: NOPE" window-move-to-workspace --index 1 --output NOPE
+rejects_with "unknown output: NOPE" column-move-to-workspace --index 1 --output NOPE
 
 # A bare numeric selector stays positional on the cursor-preferred output even
 # when another output has a static workspace with the same displayed label.
@@ -87,11 +87,11 @@ workspaces = "dynamic"
 
 [[workspace]]
 name = "vesktop"
-output = "HEADLESS-2"
+home_output = "HEADLESS-2"
 
 [[workspace]]
 name = "chat"
-output = "HEADLESS-2"
+home_output = "HEADLESS-2"
 
 [[workspace]]
 index = 2
@@ -103,23 +103,24 @@ index = 3
 output = "HEADLESS-1"
 layout.mode = "master"'
 expect_workspace HEADLESS-1 3 3 false
-accepts workspace-switch 2 --output HEADLESS-1
+accepts workspace-switch --index 2 --output HEADLESS-1
 accepts "workspace-move-down"
 expect_focused HEADLESS-1 3 false
 expect_workspace HEADLESS-1 2 2 false
 expect_workspace HEADLESS-1 3 3 false
 expect_workspace_layout HEADLESS-1 2 dwindle
 expect_workspace_layout HEADLESS-1 3 master
-accepts workspace-switch vesktop --output HEADLESS-2
-accepts workspace-switch 2
+accepts workspace-switch vesktop
+accepts workspace-switch --index 2
 expect_focused HEADLESS-2 chat true
-accepts workspace-switch 3
+accepts workspace-switch --index 3
 expect_focused HEADLESS-2 3 false
 
 # Numeric labels from a static count or a dynamic anonymous workspace never
 # participate in name lookup.
-rejects_with "unknown workspace on output HEADLESS-2: 3" workspace-switch --name 3 --output HEADLESS-2
-rejects_with "unknown workspace on output HEADLESS-1: 3" workspace-switch --name 3 --output HEADLESS-1
+accepts workspace-switch 3
+expect_focused HEADLESS-2 3 false
+rejects_with "invalid arguments" workspace-switch vesktop --output HEADLESS-2
 
 # An explicit static name array supplies exact numeric names. Bare numbers stay
 # positional on the cursor-preferred dynamic output.
@@ -132,24 +133,23 @@ workspaces = "dynamic"
 
 [[workspace]]
 name = "vesktop"
-output = "HEADLESS-2"
+home_output = "HEADLESS-2"
 
 [[workspace]]
 name = "chat"
-output = "HEADLESS-2"'
-accepts workspace-switch vesktop --output HEADLESS-2
+home_output = "HEADLESS-2"'
+accepts workspace-switch vesktop
+accepts workspace-switch --index 3
+expect_focused HEADLESS-2 1 false
 accepts workspace-switch 3
-expect_focused HEADLESS-2 3 false
-accepts workspace-switch --name 3
 expect_focused HEADLESS-1 3 true
 
-# A `--name` numeric selector stays global, while a qualified bare number remains a
-# position. A unique ordinary name can select its owning output globally.
-accepts workspace-switch --name 2
+# Bare numeric names resolve globally, while --index resolves positionally.
+accepts workspace-switch 2
 expect_focused HEADLESS-1 2 true
-accepts workspace-switch 2 --output HEADLESS-2
+accepts workspace-switch --index 2 --output HEADLESS-2
 expect_focused HEADLESS-2 chat true
-accepts workspace-switch --name 3 --output HEADLESS-1
+accepts workspace-switch 3
 accepts workspace-switch vesktop
 expect_focused HEADLESS-2 vesktop true
 
@@ -165,7 +165,7 @@ workspaces = "dynamic"
 
 [[workspace]]
 name = "vesktop"
-output = "HEADLESS-2"
+home_output = "HEADLESS-2"
 
 [[window_rule]]
 match.title = "^fixed-inventory-source$"
@@ -184,8 +184,9 @@ if [[ -z $source_id ]]; then
 fi
 "$UMBRIEL" msg window-focus-warp "$source_id" > /dev/null
 source_workspace=$("$UMBRIEL" windows --json | jq -r --arg id "$source_id" '.[] | select(.id == $id) | .workspace')
-if [[ $source_workspace != HEADLESS-2:* ]]; then
-  echo "fixed-inventory source did not map on HEADLESS-2: $source_workspace"
+source_output=$("$UMBRIEL" windows --json | jq -r --arg id "$source_id" '.[] | select(.id == $id) | .output')
+if [[ $source_output != "HEADLESS-2" ]]; then
+  echo "fixed-inventory source did not map on HEADLESS-2: $source_output ($source_workspace)"
   exit 1
 fi
 accepts "workspace-move-to-output-left"
@@ -200,16 +201,13 @@ if ! jq -e --arg id "$source_workspace" --arg transferred "$transferred_workspac
   echo "workspace transfer lost the named source identity: $snapshot"
   exit 1
 fi
-accepts workspace-switch vesktop --output HEADLESS-1
+accepts workspace-switch vesktop
 expect_focused HEADLESS-1 vesktop true
-rejects_with "workspace" workspace-switch vesktop --output HEADLESS-2
 
-# Protocol create requests cannot extend a fixed inventory.
-before_create=$("$UMBRIEL" workspaces --json | jq -c 'sort_by(.output, .index)')
+# Protocol create requests create a globally unique RuntimeNamed workspace on any output with capacity.
 "$WORKSPACE" --create HEADLESS-1 EXTERNAL
-after_create=$("$UMBRIEL" workspaces --json | jq -c 'sort_by(.output, .index)')
-if [[ $after_create != "$before_create" ]]; then
-  echo "protocol create request changed a fixed inventory: before=$before_create after=$after_create"
+if ! "$UMBRIEL" workspaces --json | jq -e 'any(.[]; .output == "HEADLESS-1" and .name == "EXTERNAL" and .named and (.persistent | not))' > /dev/null; then
+  echo "protocol create request did not create EXTERNAL: $("$UMBRIEL" workspaces --json)"
   exit 1
 fi
 

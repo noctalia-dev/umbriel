@@ -154,10 +154,12 @@ namespace umbriel {
 
   Workspace::Workspace(
       WorkspaceGroup& group, wlr_ext_workspace_handle_v1* handle, std::string id, std::string name, size_t index,
-      bool named, ResolvedLayoutConfig layoutConfig
+      bool named, ResolvedLayoutConfig layoutConfig, WorkspaceOrigin origin, bool persistent, std::string homeOutput,
+      std::optional<int> order
   )
-      : m_group(&group), m_handle(handle), m_id(std::move(id)), m_name(std::move(name)), m_index(index), m_named(named),
-        m_layout(createLayout(layoutConfig.mode)), m_layoutConfig(std::move(layoutConfig)),
+      : m_server(group.server()), m_group(&group), m_handle(handle), m_id(std::move(id)), m_name(std::move(name)),
+        m_index(index), m_named(named), m_origin(origin), m_persistent(persistent), m_homeOutput(std::move(homeOutput)),
+        m_order(order), m_layout(createLayout(layoutConfig.mode)), m_layoutConfig(std::move(layoutConfig)),
         m_layoutMode(m_layoutConfig.mode) {
     m_launchAnchor->workspace = this;
     m_layout->setConfig(&m_layoutConfig);
@@ -180,6 +182,34 @@ namespace umbriel {
     m_fullscreenTree = wlr_scene_tree_create(m_group->output()->fullscreenRoot());
   }
 
+  Workspace::Workspace(
+      Server& server, wlr_ext_workspace_handle_v1* handle, std::string id, std::string name,
+      ResolvedLayoutConfig layoutConfig, WorkspaceOrigin origin, bool persistent, std::string homeOutput,
+      std::optional<int> order
+  )
+      : m_server(&server), m_group(nullptr), m_handle(handle), m_id(std::move(id)), m_name(std::move(name)), m_index(0),
+        m_named(true), m_origin(origin), m_persistent(persistent), m_homeOutput(std::move(homeOutput)), m_order(order),
+        m_layout(createLayout(layoutConfig.mode)), m_layoutConfig(std::move(layoutConfig)),
+        m_layoutMode(m_layoutConfig.mode) {
+    m_launchAnchor->workspace = this;
+    m_layout->setConfig(&m_layoutConfig);
+    m_layout->setConstraints(&viewLayoutConstraints);
+    View::setPlacementObserver([](Workspace& workspace) { workspace.markArrange(); });
+    if (m_handle != nullptr) {
+      m_handle->data = this;
+      wlr_ext_workspace_handle_v1_set_group(m_handle, nullptr);
+      wlr_ext_workspace_handle_v1_set_hidden(m_handle, true);
+      wlr_ext_workspace_handle_v1_set_name(m_handle, m_name.c_str());
+    }
+    m_tree = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::Windows));
+    wlr_scene_node_set_enabled(&m_tree->node, false);
+    m_tileShadowLayer = wlr_scene_tree_create(m_tree);
+    m_tiledLayer = wlr_scene_tree_create(m_tree);
+    m_tiledSnapshotLayer = wlr_scene_tree_create(m_tree);
+    m_floatingLayer = wlr_scene_tree_create(m_tree);
+    m_fullscreenTree = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::Fullscreen));
+    wlr_scene_node_set_enabled(&m_fullscreenTree->node, false);
+  }
   Workspace::Workspace(WorkspaceGroup& group, std::string_view scratchpadName, ResolvedLayoutConfig layoutConfig)
       : Workspace(
             group, nullptr, std::format("scratchpad:{}", scratchpadName), std::string(scratchpadName), 0, true,
@@ -194,6 +224,7 @@ namespace umbriel {
   }
 
   Workspace::~Workspace() {
+    m_server->onWorkspaceDestroyed(this);
     m_launchAnchor->workspace = nullptr;
     // Windows leaving with the workspace are no longer anyone's tabs.
     m_tabs.releaseAll();
@@ -203,8 +234,7 @@ namespace umbriel {
       view->cancelPositionAnimation();
       const bool fs = view->currentFullscreen() || view->scheduledFullscreen();
       view->setSceneParent(
-          fs ? m_group->server()->sceneRoots().tree(SceneRoot::Fullscreen)
-             : m_group->server()->sceneRoots().tree(SceneRoot::Windows)
+          fs ? m_server->sceneRoots().tree(SceneRoot::Fullscreen) : m_server->sceneRoots().tree(SceneRoot::Windows)
       );
       view->detachWorkspace();
     }
@@ -234,6 +264,62 @@ namespace umbriel {
     m_launchAnchor->workspace = nullptr;
     m_launchAnchor = std::make_shared<WorkspaceLaunchAnchor>();
     m_launchAnchor->workspace = this;
+  }
+
+  void Workspace::detachFromGroup() {
+    endSwitchTransition();
+    endLayoutMotion();
+    discardCloseSnapshots();
+    setActive(false);
+    for (View* view : m_views) {
+      view->cancelPositionAnimation();
+      if (!m_scratchpad) {
+        view->rememberFloatingPosition();
+      }
+    }
+    m_group = nullptr;
+    if (m_handle != nullptr) {
+      wlr_ext_workspace_handle_v1_set_group(m_handle, nullptr);
+      wlr_ext_workspace_handle_v1_set_hidden(m_handle, true);
+      wlr_ext_workspace_handle_v1_set_active(m_handle, false);
+    }
+    if (!m_scratchpad) {
+      wlr_scene_node_set_enabled(&m_tree->node, false);
+      wlr_scene_node_set_enabled(&m_fullscreenTree->node, false);
+      wlr_scene_node_reparent(&m_tree->node, m_server->sceneRoots().tree(SceneRoot::Windows));
+      wlr_scene_node_reparent(&m_fullscreenTree->node, m_server->sceneRoots().tree(SceneRoot::Fullscreen));
+    }
+    m_server->scheduleIpcWindowsEvent();
+    m_server->scheduleIpcWorkspacesEvent();
+  }
+
+  void Workspace::attachToGroup(WorkspaceGroup& group) {
+    m_group = &group;
+    if (m_handle != nullptr) {
+      wlr_ext_workspace_handle_v1_set_group(m_handle, group.handle());
+      wlr_ext_workspace_handle_v1_set_hidden(m_handle, false);
+    }
+    if (!m_scratchpad) {
+      wlr_scene_node_reparent(&m_tree->node, group.output()->viewRoot());
+      wlr_scene_node_reparent(&m_fullscreenTree->node, group.output()->fullscreenRoot());
+      for (View* view : m_views) {
+        view->restoreFloatingPosition();
+      }
+      applyVisibility();
+    }
+    for (const auto& view : group.server()->registry().all()) {
+      if (view->workspace() != this) {
+        continue;
+      }
+      view->notifyOutputScale();
+      if (view->mapped()) {
+        view->enterForeignOutput(group.output());
+        view->refreshStateRuleEffects();
+      }
+    }
+    group.server()->scheduleIpcWindowsEvent();
+    group.server()->scheduleIpcWorkspacesEvent();
+    markArrange(false);
   }
 
   void Workspace::transferTo(WorkspaceGroup& group) {
@@ -277,7 +363,6 @@ namespace umbriel {
     group.server()->scheduleIpcWorkspacesEvent();
     markArrange(false);
   }
-
   ScrollingLayout* Workspace::scrollingLayout() {
     return m_layoutMode == LayoutMode::Scrolling ? static_cast<ScrollingLayout*>(m_layout.get()) : nullptr;
   }
@@ -303,10 +388,12 @@ namespace umbriel {
       return;
     }
     m_active = active;
-    wlr_ext_workspace_handle_v1_set_active(m_handle, active);
+    if (m_handle != nullptr) {
+      wlr_ext_workspace_handle_v1_set_active(m_handle, active);
+    }
     applyVisibility();
     syncCloseSnapshots();
-    if (active) {
+    if (active && m_group != nullptr) {
       // Pinned windows belong to their output, so they always follow its active workspace.
       for (size_t index = 0; index < m_group->workspaceCount(); ++index) {
         if (Workspace* sibling = m_group->workspaceAt(index); sibling != nullptr && sibling != this) {
@@ -316,9 +403,9 @@ namespace umbriel {
       markArrange(false);
       m_group->output()->updateVrr();
       m_group->output()->updateHdr();
-      refreshDropZonePreview(*m_group->server());
+      refreshDropZonePreview(*m_server);
     }
-    m_group->server()->scheduleIpcWorkspacesEvent();
+    m_server->scheduleIpcWorkspacesEvent();
   }
 
   void Workspace::updateUrgent() {
@@ -326,7 +413,7 @@ namespace umbriel {
     if (m_handle != nullptr) {
       wlr_ext_workspace_handle_v1_set_urgent(m_handle, urgent);
     }
-    m_group->server()->scheduleIpcWorkspacesEvent();
+    m_server->scheduleIpcWorkspacesEvent();
   }
 
   void Workspace::setFocusedView(View* view, bool raise, bool settleLayers) {
@@ -452,11 +539,13 @@ namespace umbriel {
     if (view == nullptr || std::ranges::find(m_views, view) != m_views.end()) {
       return;
     }
-    m_group->restoreLaunchWorkspace(*this);
+    if (m_group != nullptr) {
+      m_group->restoreLaunchWorkspace(*this);
+    }
     m_views.push_back(view);
     // Occupancy and the window count are part of the IPC workspace listing, so every membership change pushes an event,
     // even on a static output, where reconciliation never adds or removes a workspace.
-    m_group->server()->scheduleIpcWorkspacesEvent();
+    m_server->scheduleIpcWorkspacesEvent();
     updateUrgent();
     const bool fs = view->currentFullscreen() || view->scheduledFullscreen();
     if (view->pinned()) {
@@ -547,7 +636,7 @@ namespace umbriel {
     // right.
     ensureFocusedVisible();
     markArrange();
-    if (reconcile) {
+    if (reconcile && m_group != nullptr) {
       m_group->reconcileDynamic();
     }
     return replacement;

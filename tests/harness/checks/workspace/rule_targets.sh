@@ -10,7 +10,7 @@ readonly LATE_FIFO="$UMBRIEL_RUNTIME_DIR/window-rule-workspace-late-control"
 readonly LATE_LOG="$UMBRIEL_RUNTIME_DIR/window-rule-workspace-late.log"
 
 focus_left_home() {
-  "$UMBRIEL" msg workspace-switch --name 2 --output HEADLESS-1 > /dev/null
+  "$UMBRIEL" msg workspace-switch 2 > /dev/null
 }
 
 spawn_client() {
@@ -18,11 +18,12 @@ spawn_client() {
 }
 
 workspace_location_of() {
-  local title=$1 id name
+  local title=$1 id out name
   id=$("$UMBRIEL" windows --json | jq -r --arg title "$title" '.[] | select(.title == $title) | .workspace')
+  out=$("$UMBRIEL" windows --json | jq -r --arg title "$title" '.[] | select(.title == $title) | .output')
   [[ -n $id ]] || return 0
   name=$("$WORKSPACE" --all | awk -F'\t' -v id="$id" '$1 == id { print $2 }')
-  printf '%s/%s\n' "${id%%:*}" "$name"
+  printf '%s/%s\n' "$out" "$name"
 }
 
 wait_for_location() {
@@ -46,7 +47,7 @@ curve = "linear"
 workspaces = ["2", "CHAT", "LEFT_LATE"]
 
 [output.HEADLESS-2]
-workspaces = ["RIGHT_HOME", "CHAT", "RIGHT_LATE"]
+workspaces = ["RIGHT_HOME", "RIGHT_CHAT", "RIGHT_LATE"]
 
 [[window_rule]]
 match.app_id = "^numeric-name$"
@@ -61,7 +62,7 @@ default_workspace = 2
 [[window_rule]]
 match.app_id = "^scoped-name$"
 default_output = "HEADLESS-2"
-default_workspace = "CHAT"
+default_workspace = "RIGHT_CHAT"
 
 [[window_rule]]
 match.app_id = "^preferred-name$"
@@ -86,7 +87,7 @@ default_workspace = "RIGHT_LATE"
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
-"$UMBRIEL" msg workspace-switch CHAT --output HEADLESS-1 > /dev/null
+"$UMBRIEL" msg workspace-switch CHAT > /dev/null
 spawn_client numeric-name numeric-name
 wait_for_location numeric-name HEADLESS-1/2
 
@@ -97,7 +98,7 @@ wait_for_location position-two HEADLESS-1/CHAT
 # The duplicate CHAT name is resolved within the explicitly selected output.
 focus_left_home
 spawn_client scoped-name scoped-name
-wait_for_location scoped-name HEADLESS-2/CHAT
+wait_for_location scoped-name HEADLESS-2/RIGHT_CHAT
 
 # A duplicate name stays on the preferred output when no explicit output
 # disambiguates it.

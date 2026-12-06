@@ -35,7 +35,7 @@ scale = 1.5
 workspaces = ["TARGET", "TAIL"]
 [[workspace]]
 name = "WORK"
-output = "HEADLESS-1"
+home_output = "HEADLESS-1"
 layout.mode = "dwindle"
 CONFIG
   if [[ $inventory == dynamic* ]]; then
@@ -48,10 +48,16 @@ CONFIG
     selector=2
     [[ $inventory == dynamic* ]] && selector=1
     sed -i -e 's/workspaces = \["BEFORE", "WORK", "AFTER"\]/workspaces = 3/' \
-      -e "s/name = \"WORK\"/index = $selector/" "$UMBRIEL_CONFIG"
+      -e "s/name = \"WORK\"/index = $selector/" \
+      -e 's/home_output = /output = /' "$UMBRIEL_CONFIG"
   fi
   msg config-reload
-  msg workspace-switch "$selector" --output "HEADLESS-1"
+  msg workspace-return-home --all
+  if [[ $named == true ]]; then
+    msg workspace-switch "$selector"
+  else
+    msg workspace-switch --index "$selector" --output "HEADLESS-1"
+  fi
   spawn reconnect-tile-one
   spawn reconnect-tile-two
   spawn reconnect-float
@@ -84,7 +90,7 @@ CONFIG
       printf '\n[animation.windows_move]\nduration_ms = 123\n' >> "$UMBRIEL_CONFIG"
     elif [[ $cycle == 4 ]]; then
       printf '\n[layout]\ngap = 12\n' >> "$UMBRIEL_CONFIG"
-      layout=scrolling
+      if [[ $named == true ]]; then layout=dwindle; else layout=scrolling; fi
       override=false
     fi
     if (( cycle > 1 )); then msg config-reload; fi

@@ -85,7 +85,7 @@ for orientation in horizontal vertical; do
   sed -i "s/^workspace_axis = .*/workspace_axis = \"$axis\"/" "$UMBRIEL_CONFIG"
   sed -i "/^\[output.HEADLESS-2\]/,/^\[/{s/^position = .*/position = $position/;}" "$UMBRIEL_CONFIG"
   action config-reload
-  action workspace-switch RIGHT --output HEADLESS-2
+  action workspace-switch RIGHT
   focus entry-right-2
   focus entry-source-bottom
   action column-move-to-first
@@ -111,12 +111,12 @@ for orientation in horizontal vertical; do
   # A workspace selector retains insertion after remembered focus.
   focus entry-right-1
   focus entry-source-bottom
-  action column-move-to-workspace RIGHT --output HEADLESS-2
+  action column-move-to-workspace RIGHT
   expect_column HEADLESS-2 1
 
   # Empty destinations accept either entry end as their first column.
-  action column-move-to-workspace LEFT --output HEADLESS-1
-  action workspace-switch EMPTY --output HEADLESS-2
+  action column-move-to-workspace LEFT
+  action workspace-switch EMPTY
   focus entry-source-bottom
   action "column-move-to-output-$forward"
   expect_column HEADLESS-2 0

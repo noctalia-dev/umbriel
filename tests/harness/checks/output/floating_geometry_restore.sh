@@ -80,8 +80,8 @@ field_of() {
 wait_for_output() {
   local title=$1 output=$2 workspace=
   for _ in $(seq 80); do
-    workspace=$(field_of "$title" workspace)
-    [[ $workspace == "$output":* ]] && return 0
+    workspace=$(field_of "$title" output)
+    [[ $workspace == "$output" ]] && return 0
     sleep 0.1
   done
   echo "expected '$title' on '$output', got workspace '$workspace'"

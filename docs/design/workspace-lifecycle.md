@@ -113,9 +113,9 @@ Layout settings resolve in this order:
 3. A matching global `[[workspace]]` rule.
 4. A matching output-specific `[[workspace]]` rule.
 
-A name rule materializes its persistent member on a matching dynamic output and then follows that identity. An index rule never creates a workspace and is resolved against the current position after every inventory change. In TOML, `name = "2"` is an explicit numeric-looking name and remains distinct from `index = 2`.
+A declared `[[workspace]]` with `name` defines a globally unique workspace with an optional `home_output`, `persistent` flag (default `true`), and `order`. Persistent named workspaces materialize on their `home_output` (or a live fallback) and follow that immutable identity (`ws-<N>`) across moves and reconnects. An `index` rule never creates a workspace and is resolved against the current 1-based position on its output after every inventory change.
 
-Workspace action parsing preserves the same distinction as a typed reference. Bare digits produce a position, ordinary text produces a name, and `--name <name>` forces a name for numeric-looking values. Resolution never retries one type as the other.
+Workspace action parsing separates explicit positional selectors (`--index <1-64> [--output <output>]`) from global name selectors (`<name> [--create] [--pull]`). Bare digits resolve a matching live or declared named workspace first, and fall back to a 1-based position on the focused output when no matching named workspace exists and `--create` is not set.
 
 ## Output evacuation
 

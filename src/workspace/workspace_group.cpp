@@ -82,22 +82,25 @@ namespace umbriel {
     m_workspaceAxis = resolveWorkspaceAxis(config(), identity);
     auto resolved = resolveWorkspacesForOutput(config(), identity);
     m_dynamic = resolved.dynamic;
-    m_omittedConfiguredNames = resolved.omittedNamed;
-    if (m_omittedConfiguredNames > 0) {
-      kLog.error(
-          "{} named workspace declarations matching {} exceed the output limit and were omitted",
-          m_omittedConfiguredNames, identity.connector.empty() ? "output" : identity.connector
+    m_manual = resolved.manual;
+    const size_t count = resolved.workspaces.size();
+    m_workspaces.reserve(std::max<size_t>(count, 1));
+    for (size_t i = 0; i < count; ++i) {
+      const bool persistent = !m_dynamic;
+      m_workspaces.push_back(
+          createConfiguredWorkspace(std::move(resolved.workspaces[i]), i, WorkspaceOrigin::Anonymous, persistent)
       );
     }
-    const size_t count = resolved.workspaces.size();
-    m_workspaces.reserve(count);
-    for (size_t i = 0; i < count; ++i) {
-      m_workspaces.push_back(createConfiguredWorkspace(std::move(resolved.workspaces[i]), i));
+    if (m_workspaces.empty()) {
+      // Every enabled output keeps at least one workspace; for `manual` outputs this temporary fallback is pruned
+      // automatically once a declared or runtime workspace attaches.
+      appendDynamicWorkspace();
     }
 
     activate(m_workspaces.front().get());
     kLog.info(
-        "workspace group for {} with {} workspaces", identity.connector.empty() ? "output" : identity.connector, count
+        "workspace group for {} with {} workspaces", identity.connector.empty() ? "output" : identity.connector,
+        m_workspaces.size()
     );
   }
 
@@ -120,33 +123,55 @@ namespace umbriel {
     }
     m_server->scheduleIpcWorkspacesEvent();
   }
-  std::string WorkspaceGroup::nextWorkspaceId() {
-    const std::string_view connector = m_output->identity().connector;
-    for (;;) {
-      std::string id = std::format("{}:{}", connector.empty() ? "output" : connector, m_nextHandleSerial++);
-      const bool exists = std::ranges::any_of(m_server->outputs(), [&id](const auto& output) {
-        const WorkspaceGroup* group = output->workspaceGroup();
-        const auto matches = [&id](const auto& workspace) { return workspace->id() == id; };
-        return group != nullptr
-            && (std::ranges::any_of(group->m_workspaces, matches)
-                || std::ranges::any_of(group->m_reservedWorkspaces, matches));
-      });
-      if (!exists) {
-        return id;
-      }
-    }
-  }
-
-  std::unique_ptr<Workspace> WorkspaceGroup::createConfiguredWorkspace(ResolvedWorkspace workspace, size_t index) {
+  std::unique_ptr<Workspace> WorkspaceGroup::createConfiguredWorkspace(
+      ResolvedWorkspace workspace, size_t index, WorkspaceOrigin origin, bool persistent, std::string homeOutput,
+      std::optional<int> order
+  ) {
     wlr_ext_workspace_manager_v1* manager = m_server->workspaceManager();
-    std::string id = nextWorkspaceId();
+    std::string id = m_server->nextWorkspaceId();
     wlr_ext_workspace_handle_v1* handle = wlr_ext_workspace_handle_v1_create(manager, id.c_str(), kWorkspaceCaps);
     // Group construction and the dynamic append/prepend/insert paths all funnel through here, and the payload is read
     // at idle time, after the caller has pushed the workspace into the list.
     m_server->scheduleIpcWorkspacesEvent();
     return std::make_unique<Workspace>(
-        *this, handle, std::move(id), std::move(workspace.name), index, workspace.named, std::move(workspace.layout)
+        *this, handle, std::move(id), std::move(workspace.name), index, workspace.named, std::move(workspace.layout),
+        origin, persistent, std::move(homeOutput), order
     );
+  }
+
+  size_t WorkspaceGroup::canonicalInsertIndex(const Workspace& incoming) const {
+    if (m_workspaces.empty()) {
+      return 0;
+    }
+    const bool hasLeadingSentinel = m_dynamic
+        && config().workspaces.emptyAbove
+        && !m_workspaces.front()->named()
+        && !m_workspaces.front()->occupied();
+    const bool hasTrailingSentinel = m_dynamic
+        && !m_workspaces.back()->named()
+        && !m_workspaces.back()->occupied()
+        && (!hasLeadingSentinel || m_workspaces.size() > 1);
+    const size_t start = hasLeadingSentinel ? 1 : 0;
+    const size_t end = hasTrailingSentinel ? m_workspaces.size() - 1 : m_workspaces.size();
+
+    if (!incoming.named()) {
+      if (m_dynamic) {
+        return end;
+      }
+      return m_active != nullptr ? std::min(m_active->index() + 1, end) : end;
+    }
+
+    const std::optional<int> incomingOrder = incoming.order();
+    for (size_t i = start; i < end; ++i) {
+      const Workspace* existing = m_workspaces[i].get();
+      if (!existing->named()) {
+        continue;
+      }
+      if (incomingOrder && (!existing->order() || *incomingOrder < *existing->order())) {
+        return i;
+      }
+    }
+    return end;
   }
 
   Workspace* WorkspaceGroup::appendDynamicWorkspace() {
@@ -154,7 +179,9 @@ namespace umbriel {
     std::string name = std::to_string(index + 1);
     const OutputIdentity identity = m_output->identity();
     ResolvedLayoutConfig layout = resolveUnnamedWorkspaceLayout(config(), identity, index);
-    auto workspace = createConfiguredWorkspace({std::move(name), false, std::move(layout)}, index);
+    auto workspace = createConfiguredWorkspace(
+        {std::move(name), false, std::move(layout)}, index, WorkspaceOrigin::Anonymous, false
+    );
     Workspace* result = workspace.get();
     m_workspaces.push_back(std::move(workspace));
     return result;
@@ -164,17 +191,40 @@ namespace umbriel {
     const std::string name = "1";
     const OutputIdentity identity = m_output->identity();
     ResolvedLayoutConfig layout = resolveUnnamedWorkspaceLayout(config(), identity, 0);
-    auto workspace = createConfiguredWorkspace({name, false, std::move(layout)}, 0);
+    auto workspace = createConfiguredWorkspace({name, false, std::move(layout)}, 0, WorkspaceOrigin::Anonymous, false);
     Workspace* result = workspace.get();
     m_workspaces.insert(m_workspaces.begin(), std::move(workspace));
     return result;
   }
 
   void WorkspaceGroup::refreshWorkspaceMetadata() {
+    std::vector<std::string> assignedAnonymous;
+    assignedAnonymous.reserve(m_workspaces.size());
+    const auto labelTaken = [&](const std::string& candidate) {
+      if (std::ranges::find(assignedAnonymous, candidate) != assignedAnonymous.end()) {
+        return true;
+      }
+      return m_server->isWorkspaceNameClaimed(candidate);
+    };
     for (size_t index = 0; index < m_workspaces.size(); ++index) {
       Workspace* workspace = m_workspaces[index].get();
       const bool named = workspace->named();
-      const std::string name = named ? workspace->name() : std::to_string(index + 1);
+      std::string name;
+      if (named) {
+        name = workspace->name();
+      } else {
+        name = std::to_string(index + 1);
+        if (labelTaken(name)) {
+          for (size_t candidate = 1;; ++candidate) {
+            std::string label = std::to_string(candidate);
+            if (!labelTaken(label)) {
+              name = std::move(label);
+              break;
+            }
+          }
+        }
+        assignedAnonymous.push_back(name);
+      }
       ResolvedLayoutConfig layout = workspaceLayout(*workspace, index);
       // Keep a runtime layout switch across structural changes to a dynamic
       // group, while allowing numeric workspace rules to follow the new index.
@@ -241,106 +291,11 @@ namespace umbriel {
       reconcileDynamic();
       return true;
     }
-    for (const size_t slot : {index, static_cast<size_t>(target)}) {
-      Workspace* moved = m_workspaces[slot].get();
-      const bool named = moved->named();
-      const std::string name = named ? moved->name() : std::to_string(slot + 1);
-      ResolvedLayoutConfig layout = workspaceLayout(*moved, slot);
-      if (const std::optional<LayoutMode> overrideMode = moved->layoutModeOverride()) {
-        layout.mode = *overrideMode;
-      }
-      if (moved->layoutConfig() != layout) {
-        moved->applyLayoutConfig(std::move(layout));
-      }
-      moved->rename(name, slot, named);
-    }
+    refreshWorkspaceMetadata();
     if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
       overview->onWorkspaceInventoryChanged(this);
     }
     return true;
-  }
-
-  void WorkspaceGroup::reconcileDynamicNames(const std::vector<ResolvedWorkspace>& resolved) {
-    std::vector<std::string> desired;
-    desired.reserve(resolved.size());
-    for (const ResolvedWorkspace& workspace : resolved) {
-      if (workspace.named && std::ranges::find(m_transferredNames, workspace.name) == m_transferredNames.end()) {
-        desired.push_back(workspace.name);
-      }
-    }
-
-    std::vector<std::string> claimed;
-    claimed.reserve(desired.size());
-    for (const auto& workspace : m_workspaces) {
-      if (workspace->displacedWorkspace() || !workspace->named()) {
-        continue;
-      }
-      if (workspace->transferred()) {
-        claimed.push_back(workspace->name());
-        continue;
-      }
-      const bool wanted = std::ranges::find(desired, workspace->name()) != desired.end();
-      const bool duplicate = std::ranges::find(claimed, workspace->name()) != claimed.end();
-      if (wanted && !duplicate) {
-        claimed.push_back(workspace->name());
-        continue;
-      }
-      workspace->rename(std::to_string(workspace->index() + 1), workspace->index(), false);
-    }
-
-    // Declarations added during a live reload enter at the top of
-    // the dynamic list. Preserve declaration order among names added together,
-    // and keep the optional leading unnamed sentinel first.
-    for (const std::string& entry : std::views::reverse(desired)) {
-      if (std::ranges::find(claimed, entry) != claimed.end()) {
-        continue;
-      }
-
-      if (storedWorkspaceCount() >= kMaxWorkspaces) {
-        Workspace* leadingSentinel = nullptr;
-        if (config().workspaces.emptyAbove
-            && !m_workspaces.empty()
-            && !m_workspaces.front()->named()
-            && !m_workspaces.front()->occupied()) {
-          leadingSentinel = m_workspaces.front().get();
-        }
-        Workspace* trailingSentinel = nullptr;
-        if (!m_workspaces.empty() && !m_workspaces.back()->named() && !m_workspaces.back()->occupied()) {
-          trailingSentinel = m_workspaces.back().get();
-        }
-        auto reusable = std::ranges::find_if(m_workspaces, [&](const auto& workspace) {
-          return workspace.get() != leadingSentinel
-              && workspace.get() != trailingSentinel
-              && !workspace->displacedWorkspace()
-              && !workspace->named()
-              && !workspace->occupied()
-              && !workspace->launchReserved();
-        });
-        if (reusable == m_workspaces.end()) {
-          // The declaration remains pending until an ordinary anonymous
-          // workspace becomes empty. Sentinels are never repurposed as names.
-          continue;
-        }
-        Workspace* workspace = reusable->get();
-        ResolvedLayoutConfig layout = resolveWorkspaceLayout(config(), m_output->identity(), entry, workspace->index());
-        workspace->rename(entry, workspace->index(), true);
-        workspace->applyLayoutConfig(std::move(layout));
-        claimed.push_back(entry);
-        continue;
-      }
-
-      size_t index = 0;
-      if (config().workspaces.emptyAbove
-          && !m_workspaces.empty()
-          && !m_workspaces.front()->named()
-          && !m_workspaces.front()->occupied()) {
-        index = 1;
-      }
-      ResolvedLayoutConfig layout = resolveWorkspaceLayout(config(), m_output->identity(), entry, index);
-      auto workspace = createConfiguredWorkspace({entry, true, std::move(layout)}, index);
-      m_workspaces.insert(m_workspaces.begin() + static_cast<std::ptrdiff_t>(index), std::move(workspace));
-      claimed.push_back(entry);
-    }
   }
 
   void WorkspaceGroup::reconcileInventory() {
@@ -348,15 +303,20 @@ namespace umbriel {
     while (!m_reservedWorkspaces.empty()) {
       restoreLaunchWorkspace(*m_reservedWorkspaces.back());
     }
-    m_transferredNames.clear();
     for (const auto& workspace : m_workspaces) {
       workspace->m_transferred = false;
     }
     const OutputIdentity identity = m_output->identity();
     auto resolvedSet = resolveWorkspacesForOutput(config(), identity);
     m_dynamic = resolvedSet.dynamic;
+    m_manual = resolvedSet.manual;
 
     if (m_dynamic) {
+      for (const auto& workspace : m_workspaces) {
+        if (!workspace->named()) {
+          workspace->m_persistent = false;
+        }
+      }
       reconcileDynamic();
       kLog.info(
           "reconciled {} to {} workspaces (0 windows relocated)",
@@ -364,59 +324,59 @@ namespace umbriel {
       );
       return;
     }
-    m_omittedConfiguredNames = 0;
 
-    auto& resolved = resolvedSet.workspaces;
-    auto old = std::move(m_workspaces);
-    std::vector<std::unique_ptr<Workspace>> temporary;
-    for (auto& workspace : old) {
-      if (workspace->displacedWorkspace()) {
-        temporary.push_back(std::move(workspace));
+    if (m_manual) {
+      for (const auto& workspace : m_workspaces) {
+        if (!workspace->named()) {
+          workspace->m_persistent = false;
+        }
       }
+      if (m_workspaces.empty()) {
+        appendDynamicWorkspace();
+      }
+      reconcileDynamic();
+      if (m_active == nullptr && !m_workspaces.empty()) {
+        m_active = m_workspaces.front().get();
+        m_active->setActive(true);
+      }
+      refreshWorkspaceMetadata();
+      if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
+        overview->onWorkspaceInventoryChanged(this);
+      }
+      return;
     }
-    std::erase_if(old, [](const auto& workspace) { return workspace == nullptr; });
-    std::vector<std::unique_ptr<Workspace>> next(resolved.size());
 
-    // Preserve workspace identity by name before using position as a fallback.
-    for (size_t i = 0; i < resolved.size(); ++i) {
-      const auto match = std::ranges::find_if(old, [&](const auto& workspace) {
-        return resolved[i].named && workspace != nullptr && workspace->named() && workspace->name() == resolved[i].name;
-      });
-      if (match != old.end()) {
-        next[i] = std::move(*match);
-      }
-    }
-
-    for (size_t i = 0; i < resolved.size(); ++i) {
-      if (next[i] == nullptr && i < old.size() && old[i] != nullptr) {
-        next[i] = std::move(old[i]);
-      }
-      if (next[i] != nullptr) {
-        next[i]->rename(resolved[i].name, i, resolved[i].named);
+    // Fixed anonymous count (`workspaces = N`): keep all live named workspaces and displaced refuges, and adjust
+    // the anonymous workspace count to match `resolvedSet.workspaces.size()`.
+    const size_t targetAnon = resolvedSet.workspaces.size();
+    std::vector<std::unique_ptr<Workspace>> kept;
+    std::vector<std::unique_ptr<Workspace>> existingAnon;
+    std::vector<std::unique_ptr<Workspace>> removedAnon;
+    for (auto& workspace : m_workspaces) {
+      if (workspace->named() || workspace->displacedWorkspace()) {
+        kept.push_back(std::move(workspace));
       } else {
-        next[i] = createConfiguredWorkspace(std::move(resolved[i]), i);
+        existingAnon.push_back(std::move(workspace));
       }
     }
 
-    size_t excessTemporary = 0;
-    for (auto& workspace : temporary) {
-      if ((workspace->hasViews() || workspace->launchReserved()) && next.size() < kMaxWorkspaces) {
-        const size_t index = next.size();
-        const auto& origin = workspace->displacedWorkspace();
-        workspace->rename(
-            origin->workspaceNamed ? origin->workspaceName : std::to_string(index + 1), index, origin->workspaceNamed
+    std::vector<std::unique_ptr<Workspace>> next;
+    next.reserve(kept.size() + targetAnon);
+    for (size_t i = 0; i < targetAnon; ++i) {
+      if (i < existingAnon.size()) {
+        existingAnon[i]->m_persistent = true;
+        next.push_back(std::move(existingAnon[i]));
+      } else if (next.size() + kept.size() < kMaxWorkspaces) {
+        next.push_back(
+            createConfiguredWorkspace(std::move(resolvedSet.workspaces[i]), i, WorkspaceOrigin::Anonymous, true)
         );
-        next.push_back(std::move(workspace));
-      } else {
-        excessTemporary += workspace->hasViews() ? 1 : 0;
-        old.push_back(std::move(workspace));
       }
     }
-    if (excessTemporary > 0) {
-      kLog.warn(
-          "{} temporary workspaces no longer fit on {}; their windows retain their disconnected homes", excessTemporary,
-          identity.connector.empty() ? "output" : identity.connector
-      );
+    for (size_t i = targetAnon; i < existingAnon.size(); ++i) {
+      removedAnon.push_back(std::move(existingAnon[i]));
+    }
+    for (auto& workspace : kept) {
+      next.push_back(std::move(workspace));
     }
 
     const auto survives = [&](const Workspace* workspace) {
@@ -429,17 +389,15 @@ namespace umbriel {
     size_t relocatedViews = 0;
 
     m_workspaces = std::move(next);
-    for (const auto& removed : old) {
+    for (const auto& removed : removedAnon) {
       if (removed == nullptr) {
         continue;
       }
-      Workspace* fallback = m_workspaces[std::min(removed->index(), resolved.size() - 1)].get();
+      Workspace* fallback = m_workspaces[std::min(removed->index(), m_workspaces.size() - 1)].get();
       if (removed.get() == m_active) {
         removed->setActive(false);
         replacementActive = fallback;
       }
-      // setWorkspace() erases from the source workspace's view list, so relocate from a snapshot: allViews() hands
-      // back the live vector and iterating it here would invalidate the iterator on the first move.
       const std::vector<View*> relocating = removed->allViews();
       for (View* view : relocating) {
         view->setWorkspace(fallback);
@@ -450,19 +408,21 @@ namespace umbriel {
     if (!previousSurvives) {
       m_previous = nullptr;
     }
-    if (!activeSurvives) {
+    if (!activeSurvives && replacementActive != nullptr) {
       m_active = replacementActive;
+      m_active->setActive(true);
+    } else if (m_active == nullptr && !m_workspaces.empty()) {
+      m_active = m_workspaces.front().get();
       m_active->setActive(true);
     }
     if (m_previous == m_active) {
       m_previous = nullptr;
     }
-    old.clear();
+    removedAnon.clear();
     refreshWorkspaceMetadata();
     if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
       overview->onWorkspaceInventoryChanged(this);
     }
-
     if (relocatedViews > 0 || !activeSurvives) {
       m_server->cursor()->clearConstraint();
       m_server->refocus();
@@ -550,14 +510,45 @@ namespace umbriel {
     }
     return removed;
   }
+  bool WorkspaceGroup::pruneEphemeralWorkspaces(Workspace* protect) {
+    bool removed = false;
+    for (size_t index = m_workspaces.size(); index-- > 0;) {
+      if (m_workspaces.size() <= 1) {
+        break;
+      }
+      Workspace* workspace = m_workspaces[index].get();
+      if (workspace == m_active
+          || workspace == protect
+          || workspace->persistent()
+          || workspace->displacedWorkspace()
+          || std::ranges::any_of(workspace->allViews(), &View::mapped)
+          || workspace->hasPendingLaunchView()
+          || workspace->launchReserved()) {
+        continue;
+      }
+      // Ephemeral named workspaces (`persistent = false` declared or `--create` runtime) prune on every output mode.
+      // On `manual` outputs, also prune temporary anonymous fallback workspaces once another workspace is present.
+      if (!workspace->named() && !m_manual) {
+        continue;
+      }
+      if (m_previous == workspace) {
+        m_previous = nullptr;
+      }
+      m_workspaces.erase(m_workspaces.begin() + static_cast<std::ptrdiff_t>(index));
+      removed = true;
+      m_server->scheduleIpcWorkspacesEvent();
+    }
+    return removed;
+  }
 
-  void WorkspaceGroup::reconcileDynamic() {
+  void WorkspaceGroup::reconcileDynamic(Workspace* protect) {
     if (slideActive()) {
       return;
     }
 
     std::erase_if(m_reservedWorkspaces, [](const auto& workspace) { return !workspace->launchReserved(); });
     const bool removedTemporary = pruneDisplacedWorkspaces();
+    const bool removedEphemeral = pruneEphemeralWorkspaces(protect);
     const auto finishInventoryChange = [this] {
       refreshWorkspaceMetadata();
       if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
@@ -565,7 +556,7 @@ namespace umbriel {
       }
     };
     if (!m_dynamic) {
-      if (removedTemporary) {
+      if (removedTemporary || removedEphemeral) {
         finishInventoryChange();
       }
       return;
@@ -576,28 +567,11 @@ namespace umbriel {
     // Config is committed before reload side effects run. Overview teardown can therefore reach this method while
     // m_dynamic still reflects the old inventory type; leave the transition to reconcileInventory().
     if (!resolved.dynamic) {
-      if (removedTemporary) {
+      if (removedTemporary || removedEphemeral) {
         finishInventoryChange();
       }
       return;
     }
-    if (resolved.omittedNamed != m_omittedConfiguredNames) {
-      if (resolved.omittedNamed > 0) {
-        kLog.error(
-            "{} named workspace declarations matching {} exceed the output limit and were omitted",
-            resolved.omittedNamed, identity.connector.empty() ? "output" : identity.connector
-        );
-      } else if (m_omittedConfiguredNames > 0) {
-        kLog.info(
-            "all named workspace declarations now fit on {}", identity.connector.empty() ? "output" : identity.connector
-        );
-      }
-      m_omittedConfiguredNames = resolved.omittedNamed;
-    }
-    reconcileDynamicNames(resolved.workspaces);
-
-    // Dynamic groups keep their active empty workspace until the user leaves it. It can serve as the trailing sentinel
-    // when every workspace after it is another anonymous empty, but not when a named or occupied workspace follows it.
     const bool emptyAbove = config().workspaces.emptyAbove;
     const size_t minimum = resolveDynamicWorkspaceMinimum(config(), identity);
     Workspace* frontKeeper = nullptr;
@@ -679,6 +653,39 @@ namespace umbriel {
       m_active->setActive(true);
     }
     finishInventoryChange();
+    if (!m_server->unattachedWorkspaces().empty()) {
+      m_server->reattachUnattachedWorkspaces();
+    }
+  }
+
+  bool WorkspaceGroup::reclaimEmptyAnonymousForCapacity() {
+    if (hasCapacity()) {
+      return true;
+    }
+    if (!m_dynamic) {
+      return false;
+    }
+    const bool emptyAbove = config().workspaces.emptyAbove;
+    const size_t start = emptyAbove ? 1 : 0;
+    const size_t end = m_workspaces.size() > 1 ? m_workspaces.size() - 1 : 0;
+    for (size_t i = start; i < end; ++i) {
+      Workspace* ws = m_workspaces[i].get();
+      if (!ws->named()
+          && !ws->displacedWorkspace()
+          && !ws->occupied()
+          && ws != m_active
+          && !ws->launchReserved()
+          && !ws->hasPendingLaunchView()) {
+        if (m_previous == ws) {
+          m_previous = nullptr;
+        }
+        m_workspaces.erase(m_workspaces.begin() + static_cast<std::ptrdiff_t>(i));
+        refreshWorkspaceMetadata();
+        m_server->scheduleIpcWorkspacesEvent();
+        return true;
+      }
+    }
+    return false;
   }
 
   void WorkspaceGroup::restoreLaunchWorkspace(Workspace& workspace) {
@@ -1066,8 +1073,17 @@ namespace umbriel {
       return;
     }
     Workspace* selected = workspace;
-    if (m_active == workspace && config().workspaces.backAndForth && m_previous != nullptr && m_previous != m_active) {
-      selected = m_previous;
+    if (m_active == workspace && config().workspaces.backAndForth) {
+      Workspace* last = m_server->lastFocusedWorkspace();
+      if (last != nullptr && last != workspace && last->group() != nullptr) {
+        selected = last;
+      } else if (m_previous != nullptr && m_previous != m_active) {
+        selected = m_previous;
+      }
+    }
+    if (selected->group() != this) {
+      selected->group()->select(selected);
+      return;
     }
     // A scratchpad covers the workspace it was shown over, so switching away from it closes it unless it is sticky.
     if (ScratchpadManager* scratchpads = m_server->scratchpadManager();
@@ -1075,6 +1091,7 @@ namespace umbriel {
       scratchpads->dismissOn(m_output);
     }
     activate(selected);
+    m_server->recordFocusedWorkspace(selected);
     m_server->cursor()->clearConstraint();
     m_server->refocus(m_output);
     m_server->cursor()->refocusAfterSceneChange();
@@ -1100,7 +1117,17 @@ namespace umbriel {
     m_server->refocus(m_output);
   }
 
-  Workspace* WorkspaceGroup::createWorkspace(const char* /*name*/) {
+  Workspace* WorkspaceGroup::createWorkspace(const char* name) {
+    if (name != nullptr && *name != '\0') {
+      if (Workspace* existing = m_server->findWorkspaceByName(name)) {
+        return existing;
+      }
+      std::optional<int> order;
+      if (const auto index = workspaceSelectorIndex(name)) {
+        order = static_cast<int>(*index);
+      }
+      return createNamedWorkspace(name, WorkspaceOrigin::RuntimeNamed, false, {}, order);
+    }
     if (!m_dynamic) {
       return nullptr;
     }
@@ -1114,7 +1141,123 @@ namespace umbriel {
     return insertDynamicWorkspace(m_workspaces.size());
   }
 
-  bool WorkspaceGroup::transferTo(Workspace& source, WorkspaceGroup& destination, std::string* error) {
+  Workspace* WorkspaceGroup::createNamedWorkspace(
+      std::string name, WorkspaceOrigin origin, bool persistent, std::string homeOutput, std::optional<int> order,
+      std::string* error
+  ) {
+    if (m_output == nullptr || m_output->wlr() == nullptr) {
+      if (error != nullptr) {
+        *error = "output is unavailable";
+      }
+      return nullptr;
+    }
+    if (storedWorkspaceCount() >= kMaxWorkspaces) {
+      if (error != nullptr) {
+        *error = "output workspace limit reached";
+      }
+      return nullptr;
+    }
+    if (m_server->findWorkspaceByName(name) != nullptr) {
+      if (error != nullptr) {
+        *error = "workspace already exists: " + name;
+      }
+      return nullptr;
+    }
+    const OutputIdentity identity = m_output->identity();
+    ResolvedLayoutConfig layout = resolveWorkspaceLayout(config(), identity, name, m_workspaces.size());
+    auto workspace = createConfiguredWorkspace(
+        {std::move(name), true, std::move(layout)}, m_workspaces.size(), origin, persistent, std::move(homeOutput),
+        order
+    );
+    const size_t insertIndex = canonicalInsertIndex(*workspace);
+    Workspace* result = workspace.get();
+    m_workspaces.insert(m_workspaces.begin() + static_cast<std::ptrdiff_t>(insertIndex), std::move(workspace));
+    // If this is a manual output holding only a temporary anonymous fallback, switch active to the new workspace
+    // so the fallback can be pruned cleanly.
+    if (m_manual && m_active != nullptr && !m_active->named() && !m_active->occupied() && m_workspaces.size() > 1) {
+      Workspace* oldFallback = m_active;
+      oldFallback->setActive(false);
+      m_active = result;
+      m_active->setActive(true);
+      if (m_previous == oldFallback) {
+        m_previous = nullptr;
+      }
+    }
+    refreshWorkspaceMetadata();
+    reconcileDynamic(result);
+    if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
+      overview->onWorkspaceInventoryChanged(this);
+    }
+    return result;
+  }
+
+  Workspace* WorkspaceGroup::adoptWorkspace(std::unique_ptr<Workspace> workspace, bool activateAdopted) {
+    if (workspace == nullptr
+        || m_output == nullptr
+        || m_output->wlr() == nullptr
+        || storedWorkspaceCount() >= kMaxWorkspaces) {
+      return nullptr;
+    }
+    slideFinish();
+    const size_t insertIndex = canonicalInsertIndex(*workspace);
+    Workspace* result = workspace.get();
+    result->attachToGroup(*this);
+    m_workspaces.insert(m_workspaces.begin() + static_cast<std::ptrdiff_t>(insertIndex), std::move(workspace));
+    const bool replacingManualFallback =
+        m_manual && m_active != nullptr && !m_active->named() && !m_active->occupied() && m_workspaces.size() > 1;
+    if (activateAdopted || replacingManualFallback || m_active == nullptr) {
+      if (m_active != nullptr) {
+        if (!replacingManualFallback) {
+          m_previous = m_active;
+        }
+        m_active->setActive(false);
+      }
+      m_active = result;
+      m_active->setActive(true);
+    }
+    refreshWorkspaceMetadata();
+    reconcileDynamic(result);
+    m_output->updateVrr();
+    m_output->updateHdr();
+    wlr_output_schedule_frame(m_output->wlr());
+    if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
+      overview->onWorkspaceInventoryChanged(this);
+      for (View* view : result->allViews()) {
+        overview->onViewWorkspaceChanged(view);
+      }
+    }
+    return result;
+  }
+
+  std::unique_ptr<Workspace> WorkspaceGroup::detachWorkspace(Workspace& workspace) {
+    const auto entry = std::ranges::find_if(m_workspaces, [&workspace](const auto& candidate) {
+      return candidate.get() == &workspace;
+    });
+    if (entry == m_workspaces.end()) {
+      return nullptr;
+    }
+    slideFinish();
+    const size_t sourceIndex = static_cast<size_t>(entry - m_workspaces.begin());
+    auto detached = std::move(*entry);
+    m_workspaces.erase(entry);
+    if (m_active == &workspace) {
+      m_active = !m_workspaces.empty() ? m_workspaces[sourceIndex > 0 ? sourceIndex - 1 : 0].get() : nullptr;
+      if (m_active != nullptr) {
+        m_active->setActive(true);
+        m_active->adoptPinnedViews(workspace);
+      }
+    }
+    if (m_previous == &workspace || m_previous == m_active) {
+      m_previous = nullptr;
+    }
+    detached->detachFromGroup();
+    refreshWorkspaceMetadata();
+    return detached;
+  }
+
+  bool WorkspaceGroup::transferTo(
+      Workspace& source, WorkspaceGroup& destination, std::string* error, bool clearDisplaced, bool activateDestination
+  ) {
     const auto reject = [error](const char* message) {
       if (error != nullptr) {
         *error = message;
@@ -1131,26 +1274,15 @@ namespace umbriel {
       return reject("output workspace limit reached");
     }
     Workspace* workspace = &source;
-    if (workspace->named() && std::ranges::any_of(destination.m_workspaces, [workspace](const auto& candidate) {
-          return candidate->named() && candidate->name() == workspace->name();
-        })) {
-      return reject("output already has a workspace with that name");
-    }
 
     slideFinish();
     destination.slideFinish();
     const size_t sourceIndex = workspace->index();
-    const size_t destinationIndex = destination.m_active != nullptr ? destination.m_active->index() + 1 : 0;
-    if (workspace->named()) {
-      if (std::ranges::find(m_transferredNames, workspace->name()) == m_transferredNames.end()) {
-        m_transferredNames.push_back(workspace->name());
-      }
-      std::erase(destination.m_transferredNames, workspace->name());
-    }
+    const size_t destinationIndex = destination.canonicalInsertIndex(*workspace);
     workspace->setActive(false);
     auto moving = std::move(m_workspaces[sourceIndex]);
     m_workspaces.erase(m_workspaces.begin() + static_cast<std::ptrdiff_t>(sourceIndex));
-    // Every output retains a workspace, including a fixed inventory whose last member leaves.
+    // Every output retains a workspace, including a fixed or manual inventory whose last member leaves.
     if (m_workspaces.empty()) {
       appendDynamicWorkspace();
     }
@@ -1164,16 +1296,27 @@ namespace umbriel {
     // The moving workspace has already left the inventory, so activation did not see its pinned windows.
     m_active->adoptPinnedViews(*workspace);
 
+    if (clearDisplaced) {
+      workspace->clearDisplacedFrom();
+    }
     workspace->transferTo(destination);
     destination.m_workspaces.insert(
         destination.m_workspaces.begin() + static_cast<std::ptrdiff_t>(destinationIndex), std::move(moving)
     );
-    if (destination.m_active != nullptr) {
-      destination.m_previous = destination.m_active;
-      destination.m_active->setActive(false);
+    const bool replaceManualFallback = destination.m_manual
+        && destination.m_active != nullptr
+        && !destination.m_active->named()
+        && !destination.m_active->occupied();
+    if (activateDestination || destination.m_active == nullptr || replaceManualFallback) {
+      if (destination.m_active != nullptr) {
+        if (!replaceManualFallback) {
+          destination.m_previous = destination.m_active;
+        }
+        destination.m_active->setActive(false);
+      }
+      destination.m_active = workspace;
+      workspace->setActive(true);
     }
-    destination.m_active = workspace;
-    workspace->setActive(true);
     refreshWorkspaceMetadata();
     destination.refreshWorkspaceMetadata();
     reconcileDynamic();

@@ -49,7 +49,7 @@ spawn_case() {
   local timing=$2 color=$3 hint=$5
   expected_color=$4
   shift 5
-  action workspace-switch "$next_workspace" --output HEADLESS-2
+  action workspace-switch --index "$next_workspace" --output HEADLESS-2
   next_workspace=$((next_workspace + 1))
   focus fullscreen-anchor-left
   log=$UMBRIEL_RUNTIME_DIR/$title.log

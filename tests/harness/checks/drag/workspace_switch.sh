@@ -102,7 +102,8 @@ pointer_release
 "$UMBRIEL" clock-advance 2000
 "$UMBRIEL" settle
 assert_drag "dropped on destination" "480 200 400 300"
-if ! window_by_title workspace-drag | jq -e '.workspace == "HEADLESS-1:2" and .visible' > /dev/null; then
+ws2=$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.output == "HEADLESS-1" and .index == 2) | .id')
+if ! window_by_title workspace-drag | jq -e --arg ws2 "$ws2" '.workspace == $ws2 and .visible' > /dev/null; then
   echo "the released window did not join the destination workspace"
   exit 1
 fi

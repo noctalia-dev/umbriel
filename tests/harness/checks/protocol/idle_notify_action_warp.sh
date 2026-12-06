@@ -28,8 +28,8 @@ mkfifo "$CLIENT_FIFO"
 exec {CLIENT_FD}> "$CLIENT_FIFO"
 await_lines "$CLIENT_LOG" idled 1
 
-"$UMBRIEL" msg workspace-switch RIGHT --output HEADLESS-2 > /dev/null
-"$UMBRIEL" msg workspace-switch LEFT --output HEADLESS-1 > /dev/null
+"$UMBRIEL" msg workspace-switch RIGHT > /dev/null
+"$UMBRIEL" msg workspace-switch LEFT > /dev/null
 # The client roundtrips after the switches, so a resume they caused is already in its log.
 echo >&"$CLIENT_FD"
 await_lines "$CLIENT_LOG" synced 1

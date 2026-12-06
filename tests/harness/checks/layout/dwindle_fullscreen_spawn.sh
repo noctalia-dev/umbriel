@@ -119,6 +119,8 @@ wait_for_fullscreen_query \
   '(.surfaces | length) == 3 and all(.surfaces[]; .fullscreen == false)' \
   "mapping a new window did not exit fullscreen"
 
+WS1=$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.index == 1) | .id')
+WS2=$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.index == 2) | .id')
 "$UMBRIEL" msg workspace-switch 2 > /dev/null
 "$CLIENT" dwindle-fullscreen-target > "$TARGET_LOG" 2>&1 &
 wait_for_query \
@@ -135,11 +137,11 @@ exec {title_fd}<>"$TITLE_FIFO"
 TITLE_AFTER_MAP=dwindle-fullscreen-late \
   "$CLIENT" dwindle-fullscreen-placeholder 800 600 <&"$title_fd" > "$LATE_LOG" 2>&1 &
 wait_for_query \
-  '[.[] | select(.title == "dwindle-fullscreen-placeholder" and (.workspace | endswith(":1")))] | length == 1' \
+  '[.[] | select(.title == "dwindle-fullscreen-placeholder" and .workspace == "'"$WS1"'")] | length == 1' \
   "late-title window did not initially map on workspace 1"
 printf 'u' >&"$title_fd"
 wait_for_query \
-  '[.[] | select(.title == "dwindle-fullscreen-late" and (.workspace | endswith(":2")))] | length == 1' \
+  '[.[] | select(.title == "dwindle-fullscreen-late" and .workspace == "'"$WS2"'")] | length == 1' \
   "late title rule did not move the new window to workspace 2"
 wait_for_fullscreen_query \
   '(.surfaces | length) == 5 and all(.surfaces[]; .fullscreen == false)' \
@@ -149,6 +151,8 @@ target_id=$("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "dwindle-f
 third_id=$("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "dwindle-fullscreen-third") | .id')
 late_id=$("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "dwindle-fullscreen-late") | .id')
 
+WS1=$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.index == 1) | .id')
+WS2=$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.index == 2) | .id')
 "$UMBRIEL" msg workspace-switch 2 > /dev/null
 "$UMBRIEL" msg window-focus "$target_id" > /dev/null
 "$UMBRIEL" msg window-toggle-fullscreen > /dev/null
@@ -159,7 +163,7 @@ wait_for_fullscreen_query \
 "$UMBRIEL" msg window-focus "$third_id" > /dev/null
 "$UMBRIEL" msg window-move-to-workspace 2 > /dev/null
 wait_for_query \
-  '[.[] | select(.title == "dwindle-fullscreen-third" and (.workspace | endswith(":2")))] | length == 1' \
+  '[.[] | select(.title == "dwindle-fullscreen-third" and .workspace == "'"$WS2"'")] | length == 1' \
   "third window did not move to workspace 2"
 wait_for_fullscreen_query \
   '[.surfaces[] | select(.title == "dwindle-fullscreen-target") | .fullscreen] == [false]' \
@@ -193,11 +197,11 @@ fi
 
 "$UMBRIEL" msg window-move-to-workspace 1 > /dev/null
 wait_for_query \
-  '[.[] | select(.title == "dwindle-fullscreen-late" and (.workspace | endswith(":1")))] | length == 1' \
+  '[.[] | select(.title == "dwindle-fullscreen-late" and .workspace == "'"$WS1"'")] | length == 1' \
   "late window did not move to workspace 1"
 "$UMBRIEL" msg window-move-to-workspace 2 > /dev/null
 wait_for_query \
-  '[.[] | select(.title == "dwindle-fullscreen-late" and (.workspace | endswith(":2")))] | length == 1' \
+  '[.[] | select(.title == "dwindle-fullscreen-late" and .workspace == "'"$WS2"'")] | length == 1' \
   "late window did not move back to workspace 2"
 wait_for_fullscreen_query \
   '[.surfaces[] | select(.title == "dwindle-fullscreen-target") | .fullscreen] == [false]' \
@@ -215,11 +219,11 @@ wait_for_fullscreen_query \
 "$UMBRIEL" msg window-focus "$third_id" > /dev/null
 "$UMBRIEL" msg window-move-to-workspace 1 > /dev/null
 wait_for_query \
-  '[.[] | select(.title == "dwindle-fullscreen-third" and (.workspace | endswith(":1")))] | length == 1' \
+  '[.[] | select(.title == "dwindle-fullscreen-third" and .workspace == "'"$WS1"'")] | length == 1' \
   "third window did not move to workspace 1"
 "$UMBRIEL" msg window-move-to-workspace 2 > /dev/null
 wait_for_query \
-  '[.[] | select(.title == "dwindle-fullscreen-third" and (.workspace | endswith(":2")))] | length == 1' \
+  '[.[] | select(.title == "dwindle-fullscreen-third" and .workspace == "'"$WS2"'")] | length == 1' \
   "third window did not move back to the scrolling workspace"
 "$UMBRIEL" settle
 state=$("$UMBRIEL" tearing --json)

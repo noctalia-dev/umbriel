@@ -55,7 +55,11 @@ for ws in 2 3 1; do
 done
 "$UMBRIEL" settle
 
-window_workspace() { "$UMBRIEL" windows --json | jq -r '.[] | select(.title == "card-wsedge-1") | .workspace'; }
+window_workspace() {
+  local id
+  id=$("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "card-wsedge-1") | .workspace')
+  "$UMBRIEL" workspaces --json | jq -r --arg id "$id" '.[] | select(.id == $id) | .index'
+}
 
 # Waits until pixels matching the predicate cover part of the region, sampled from live frames while the edge
 # scroll runs.
@@ -93,7 +97,7 @@ await_card "$CARD" 20x10+630+556 || {
 pointer_release
 "$UMBRIEL" settle
 
-[[ $(window_workspace) == *":1" ]] || {
+[[ $(window_workspace) == 1 ]] || {
   echo "the short slide's drop left workspace 1: $(window_workspace)"
   exit 1
 }
@@ -117,7 +121,7 @@ await_card "$RED" 20x20+630+350 || {
 pointer_release
 "$UMBRIEL" settle
 
-[[ $(window_workspace) == *":3" ]] || {
+[[ $(window_workspace) == 3 ]] || {
   echo "the long slide did not drop on workspace 3: $(window_workspace)"
   exit 1
 }

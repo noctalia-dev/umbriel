@@ -60,7 +60,7 @@ default_focused = false
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
-"$UMBRIEL" msg workspace-switch 2 --output HEADLESS-1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 --output HEADLESS-1 > /dev/null
 "$UMBRIEL" settle > /dev/null
 launch_workspace=$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.output == "HEADLESS-1" and .active) | .id')
 rule_workspace=$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.output == "HEADLESS-2" and .index == 2) | .id')
@@ -84,7 +84,7 @@ if [[ ! -s $XDG_TOKEN_FILE ]]; then
   exit 1
 fi
 
-"$UMBRIEL" msg workspace-switch 1 --output HEADLESS-2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 --output HEADLESS-2 > /dev/null
 "$UMBRIEL" settle > /dev/null
 right_workspace=$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.output == "HEADLESS-2" and .focused) | .id')
 printf 'start\n' >&"$xdg_start_fd"
@@ -106,7 +106,7 @@ if [[ $(jq -r '.[] | select(.focused) | .id' <<< "$workspaces") != "$right_works
   exit 1
 fi
 
-"$UMBRIEL" msg workspace-switch 2 --output HEADLESS-1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 --output HEADLESS-1 > /dev/null
 "$UMBRIEL" settle > /dev/null
 "$UMBRIEL" msg \
   spawn "exec env -u UMBRIEL_LAUNCH_TOKEN APP_ID=spawn-workspace-policy ACTIVATE_ON_START=1 '$CLIENT' spawn-workspace-policy > '$POLICY_LOG' 2>&1" \
@@ -136,7 +136,7 @@ if [[ ! -s $RULE_TOKEN_FILE ]]; then
   exit 1
 fi
 
-"$UMBRIEL" msg workspace-switch 1 --output HEADLESS-1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 --output HEADLESS-1 > /dev/null
 "$UMBRIEL" settle > /dev/null
 left_workspace=$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.output == "HEADLESS-1" and .focused) | .id')
 printf 'start\n' >&"$rule_start_fd"

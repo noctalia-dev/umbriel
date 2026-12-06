@@ -56,10 +56,15 @@ namespace umbriel {
   ResolvedLayoutConfig resolveScratchpadLayout(const Config& config, std::string_view name);
   ResolvedLayoutConfig
   resolveWorkspaceLayout(const Config& config, const OutputIdentity& identity, std::string_view name, size_t index);
+  // Resolve layout for an unattached named workspace (no current output).
+  ResolvedLayoutConfig resolveDetachedWorkspaceLayout(const Config& config, std::string_view name);
   // Resolve an unnamed dynamic workspace. Its numeric protocol label is not an
   // explicit name selector, so only index rules match it.
   ResolvedLayoutConfig
   resolveUnnamedWorkspaceLayout(const Config& config, const OutputIdentity& identity, size_t index);
+  // Merged, globally unique named workspace declarations in canonical order.
+  std::vector<DeclaredWorkspace> resolveDeclaredWorkspaces(const Config& config);
+  std::optional<DeclaredWorkspace> findDeclaredWorkspace(const Config& config, std::string_view name);
   ResolvedWorkspaceSet resolveWorkspacesForOutput(const Config& config, const OutputIdentity& identity);
   // Workspace count a dynamic output never shrinks below.
   size_t resolveDynamicWorkspaceMinimum(const Config& config, const OutputIdentity& identity);

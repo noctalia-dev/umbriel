@@ -164,14 +164,39 @@ namespace umbriel {
     bool operator==(const WorkspaceLayoutOverrides&) const = default;
   };
 
-  // Rule parsed from a [[workspace]] entry. Exactly one selector is set. A
-  // name also declares a persistent member of matching dynamic inventories.
+  enum class CrossOutputSwitch : std::uint8_t {
+    Focus,
+    Pull,
+  };
+
+  enum class WorkspaceOrigin : std::uint8_t {
+    Anonymous,
+    Declared,
+    RuntimeNamed,
+  };
+
+  // Rule parsed from a [[workspace]] entry. Exactly one of `name` or `index`
+  // is set. A `name` entry declares or customizes a globally unique named
+  // workspace; an `index` entry applies layout overrides to a 1-based position.
   struct WorkspaceConfig {
     std::string name;
-    std::string output;       // optional output selector
+    std::string output;       // output scope for `index` rules
+    std::string homeOutput;   // optional home output for `name` rules
     std::optional<int> index; // optional 1-based position selector
+    std::optional<bool> persistent;
+    std::optional<int> order;
     WorkspaceLayoutOverrides layout;
     bool operator==(const WorkspaceConfig&) const = default;
+  };
+
+  // Canonical session-wide declaration for a named workspace, merged from
+  // `[output.*] workspaces = [...]` and `[[workspace]]` name entries.
+  struct DeclaredWorkspace {
+    std::string name;
+    std::string homeOutput; // empty = unhomed
+    bool persistent = true;
+    int order = 0;
+    bool operator==(const DeclaredWorkspace&) const = default;
   };
 
   // The scratchpad Umbriel provides when the configuration defines none; a wordless scratchpad action addresses it
@@ -261,6 +286,7 @@ namespace umbriel {
   };
   struct ResolvedWorkspaceSet {
     bool dynamic = false;
+    bool manual = false;
     size_t omittedNamed = 0;
     std::vector<ResolvedWorkspace> workspaces;
     bool operator==(const ResolvedWorkspaceSet&) const = default;
@@ -415,9 +441,14 @@ namespace umbriel {
     std::optional<std::string> screenCastEffect; // "off" disables effects.screen_cast here
     // Render bit depth for SDR output: 8 (default) or 10 for 10-bit SDR.
     int bitDepth = 8;
+    struct ManualWorkspaces {
+      bool operator==(const ManualWorkspaces&) const = default;
+    };
     // Explicit workspace inventory. A count creates anonymous positional
-    // members, while a string list creates named members. Omitted is dynamic.
-    using WorkspaceInventory = std::variant<size_t, std::vector<std::string>>;
+    // members, a string list declares globally unique named workspaces homed on
+    // this output (with manual mode), and "manual" disables anonymous sentinels.
+    // Omitted is dynamic.
+    using WorkspaceInventory = std::variant<size_t, std::vector<std::string>, ManualWorkspaces>;
     std::optional<WorkspaceInventory> workspaces;
     // Smallest workspace count a dynamic output keeps. Rejected alongside an
     // explicit inventory, which already states an exact count.
@@ -1287,6 +1318,7 @@ namespace umbriel {
       // Re-selecting the active workspace jumps back to the previous one.
       bool backAndForth = false;
       bool emptyAbove = false;
+      CrossOutputSwitch crossOutputSwitch = CrossOutputSwitch::Focus;
       bool operator==(const Workspaces&) const = default;
     } workspaces;
 

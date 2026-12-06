@@ -100,16 +100,16 @@ grep -q "pointer-button code=$BTN_LEFT state=pressed" "$BEHIND_LOG" || {
 }
 
 # A workspace switch still closes it, including one that focusing a window on another workspace makes.
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 wait_for_field "$FREE" visible false
 "$CLIENT" "$OTHER" 300 200 > "$UMBRIEL_RUNTIME_DIR/$OTHER.log" 2>&1 &
 wait_for_field "$OTHER" active true
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 show free "$FREE"
 "$UMBRIEL" msg window-focus "$(field_of "$OTHER" id)" > /dev/null
 wait_for_field "$OTHER" active true
 wait_for_field "$FREE" visible false
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 
 # A pad without modal = false stays modal: a click behind it closes it.
 show strict "$STRICT"

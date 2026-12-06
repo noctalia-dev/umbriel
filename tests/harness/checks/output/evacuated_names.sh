@@ -82,27 +82,24 @@ expect_evacuated() {
   "$UMBRIEL" settle
   workspaces=$("$UMBRIEL" workspaces --json)
   inventory=$(jq -c '[.[] | select(.output == "HEADLESS-3")] | sort_by(.index) | map(.name)' <<< "$workspaces")
-  if [[ $inventory != '["8","9","10","1","4"]' ]]; then
+  if [[ $inventory != '["1","2","3","4","5","6","7","8","9","10"]' ]]; then
     echo "$phase did not preserve the receiving inventory names: $workspaces"
     return 1
   fi
   one=$(field source-one workspace)
   four=$(field source-four workspace)
   if ! jq -e --arg one "$one" --arg four "$four" --argjson native "$NATIVE_IDS" '
-    any(.[]; .id == $one and .named and .name == "1" and .index == 4) and
-    any(.[]; .id == $four and .named and .name == "4" and .index == 5) and
-    ([.[] | select(.output == "HEADLESS-3" and .index <= 3) | .id] == $native)
+    any(.[]; .id == $one and .named and .name == "1" and .index == 1) and
+    any(.[]; .id == $four and .named and .name == "4" and .index == 4) and
+    ([.[] | select(.output == "HEADLESS-3" and .index >= 8) | .id] == $native)
   ' <<< "$workspaces" > /dev/null; then
     echo "$phase replaced native workspaces or confused names with positions: $workspaces"
     return 1
   fi
-  expect_selected '--name 1' "$one"
-  expect_selected '--name 4' "$four"
-  expect_selected '--name 1 --output HEADLESS-3' "$one"
-  expect_selected '--name 1 --output HEADLESS-1' "$one"
-  expect_selected '--name 4 --output HEADLESS-1' "$four"
-  expect_selected '4 --output HEADLESS-3' "$one"
-  expect_selected '5 --output HEADLESS-3' "$four"
+  expect_selected '1' "$one"
+  expect_selected '4' "$four"
+  expect_selected '--index 1 --output HEADLESS-3' "$one"
+  expect_selected '--index 4 --output HEADLESS-3' "$four"
 }
 
 expect_restored() {
@@ -112,19 +109,19 @@ expect_restored() {
   if ! jq -e --arg one "$(field source-one workspace)" --arg four "$(field source-four workspace)" '
     any(.[]; .id == $one and .output == "HEADLESS-1" and .name == "1" and .named) and
     any(.[]; .id == $four and .output == "HEADLESS-1" and .name == "4" and .named) and
-    ([.[] | select(.output == "HEADLESS-3")] | length) == 3
+    ([.[] | select(.output == "HEADLESS-1")] | length) == 4
   ' <<< "$workspaces" > /dev/null; then
     echo "$phase did not restore the original named workspaces: $workspaces"
     return 1
   fi
-  expect_selected '--name 1' "$(field source-one workspace)"
-  expect_selected '--name 4' "$(field source-four workspace)"
+  expect_selected '1' "$(field source-one workspace)"
+  expect_selected '4' "$(field source-four workspace)"
 }
 
 write_config enabled
-spawn source-one '--name 1 --output HEADLESS-1' 1
-spawn source-four '--name 4 --output HEADLESS-1' 2
-spawn native-eight '--name 8 --output HEADLESS-3' 3
+spawn source-one '1' 1
+spawn source-four '4' 2
+spawn native-eight '8' 3
 readonly NATIVE_IDS="$("$UMBRIEL" workspaces --json | jq -c '[.[] | select(.output == "HEADLESS-3") | .id]')"
 
 "$UMBRIEL" output-destroy HEADLESS-2 > /dev/null
@@ -147,10 +144,10 @@ expect_restored reenable
 # rule opens from another enabled output, away from the receiving group.
 write_config disabled-source
 rule_refuge=$(field source-one workspace)
-if [[ ${rule_refuge%%:*} == HEADLESS-2 ]]; then
-  rule_start='--name 8 --output HEADLESS-3'
+if [[ $(field source-one output) == HEADLESS-2 ]]; then
+  rule_start='8'
 else
-  rule_start='--name 5 --output HEADLESS-2'
+  rule_start='5'
 fi
 spawn disabled-rule-name "$rule_start" 4 false
 if [[ $(field disabled-rule-name workspace) != "$rule_refuge" ]]; then

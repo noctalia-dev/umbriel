@@ -111,7 +111,8 @@ fi
 
 windows=$("$UMBRIEL" windows --json)
 dropped=$(jq -r '.[] | select(.title == "card-row-1-1") | .workspace' <<< "$windows")
-if [[ $dropped != *":2" ]]; then
+ws2=$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.index == 2) | .id')
+if [[ $dropped != "$ws2" ]]; then
   echo "the drop did not land on the hovered row: $dropped ($windows)"
   exit 1
 fi

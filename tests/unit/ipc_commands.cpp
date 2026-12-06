@@ -454,10 +454,17 @@ namespace {
       return {" -0.25"};
     case ActionArgKind::WorkspaceMoveToOutput:
       return {
-          " DP-2", " current 3 --output DP-1", " --output DP-1 current --name 2", " 'Vendor Model Serial' 'My web'"
+          " DP-2", " current --index 3 --output DP-1", " --output DP-1 current --index 2",
+          " 'Vendor Model Serial' 'My web'"
       };
     case ActionArgKind::Workspace:
-      return {" 3", " --name 2 --output DP-1", " web"};
+      return {" --index 3", " --index 2 --output DP-1", " web", " 4"};
+    case ActionArgKind::WorkspaceSwitch:
+      return {" --index 3", " --index 2 --output DP-1", " web", " 4 --create", " web --pull", " 4 --create --pull"};
+    case ActionArgKind::WorkspaceDestination:
+      return {" --index 3", " --index 2 --output DP-1", " web", " 4 --create"};
+    case ActionArgKind::WorkspaceReturnHome:
+      return {"", " --all", " web", " --index 2 --output DP-1"};
     case ActionArgKind::WindowEffectSet:
       return {" off", " glow --window w1"};
     case ActionArgKind::WindowEffectCycle:
@@ -531,19 +538,21 @@ UMBRIEL_TEST(everyWordFormRoundTripsThroughTheActionRequest) {
 
 UMBRIEL_TEST(actionRequestWorkspaceTypeSelectsPositionOrName) {
   std::string error;
-  const auto position = decode(R"({"cmd":"action","action":"workspace-switch","workspace":2})", error);
+  const auto position = decode(R"({"cmd":"action","action":"workspace-switch","workspace":2,"output":"DP-1"})", error);
   const auto* index = position
       ? std::get_if<umbriel::WorkspaceIndex>(&std::get<umbriel::WorkspaceArg>(position->payload).reference)
       : nullptr;
   CHECK(index != nullptr && index->value == 2);
-  const auto named = decode(R"({"cmd":"action","action":"workspace-switch","workspace":"2","output":"DP-1"})", error);
+  CHECK(position && std::get<umbriel::WorkspaceArg>(position->payload).output == "DP-1");
+  const auto named = decode(R"({"cmd":"action","action":"workspace-switch","workspace":"2","create":true})", error);
   CHECK(named.has_value());
   if (named) {
     const auto& workspace = std::get<umbriel::WorkspaceArg>(named->payload);
     const auto* name = std::get_if<umbriel::WorkspaceName>(&workspace.reference);
     CHECK(name != nullptr && name->value == "2");
-    CHECK_EQ(workspace.output, std::string{"DP-1"});
+    CHECK(workspace.create);
   }
+  CHECK(!decode(R"({"cmd":"action","action":"workspace-switch","workspace":"2","output":"DP-1"})", error).has_value());
 }
 
 UMBRIEL_TEST(workspaceArrangeRequestRoundTripsItsTemplateLayout) {

@@ -138,7 +138,7 @@ if [[ -z $left || -z $right ]]; then
   echo "named workspaces missing: left='$left' right='$right'"
   exit 1
 fi
-accepts workspace-switch LEFT --output HEADLESS-1
+accepts workspace-switch LEFT
 
 spawn_client stack-top
 wait_for_windows 1
@@ -153,10 +153,10 @@ spawn_client wide
 wait_for_windows 3
 accepts window-modify-primary-extent 0.15
 
-accepts workspace-switch RIGHT --output HEADLESS-2
+accepts workspace-switch RIGHT
 spawn_client lone
 wait_for_windows 4
-accepts workspace-switch LEFT --output HEADLESS-1
+accepts workspace-switch LEFT
 "$UMBRIEL" settle
 
 top_before=$(box_of stack-top)
@@ -177,7 +177,7 @@ assert_box wide "$right" "$OFFSET" "$wide_before"
 assert_box lone "$left" "-$OFFSET" "$lone_before"
 
 # The directional action reaches the same pair from the other side.
-accepts workspace-switch RIGHT --output HEADLESS-2
+accepts workspace-switch RIGHT
 accepts workspace-swap-active-output-left
 wait_for_workspace stack-top "$left"
 "$UMBRIEL" settle
@@ -188,9 +188,9 @@ assert_box lone "$right" 0 "$lone_before"
 
 # Dwindle keeps a split tree rather than columns, so its ratios only survive if
 # the transfer replays the layout's own state instead of rebuilding columns.
-accepts workspace-switch RIGHT --output HEADLESS-2
+accepts workspace-switch RIGHT
 accepts workspace-set-layout dwindle
-accepts workspace-switch LEFT --output HEADLESS-1
+accepts workspace-switch LEFT
 accepts workspace-set-layout dwindle
 accepts window-focus "$(field_of wide id)"
 accepts window-modify-primary-extent 0.15

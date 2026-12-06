@@ -21,14 +21,14 @@ CONFIG
 "$UMBRIEL_FRACTIONAL_CLIENT" card 480 300 >"$UMBRIEL_RUNTIME_DIR/card.log" 2>&1 &
 title_bar_wait_field card floating false
 "$UMBRIEL" settle >/dev/null
-origin=$(title_bar_window card | jq -r '.workspace | split(":")[0]')
+origin=$(title_bar_window card | jq -r '.output')
 destination=$("$UMBRIEL" outputs --json | jq -r --arg origin "$origin" '.[] | select(.name != $origin) | .name')
 "$UMBRIEL" msg overview-open >/dev/null
 "$UMBRIEL" settle >/dev/null
 # Each 1280x720 output has a 640x360 preview centered at +320+180.
 drag_to() {
   local dest=$1 output left dest_left x y
-  output=$(title_bar_window card | jq -r '.workspace | split(":")[0]')
+  output=$(title_bar_window card | jq -r '.output')
   left=$("$UMBRIEL" outputs --json | jq -r --arg name "$output" '.[] | select(.name == $name) | .position.x')
   dest_left=$("$UMBRIEL" outputs --json | jq -r --arg name "$dest" '.[] | select(.name == $name) | .position.x')
   read -r x y < <(title_bar_window card | jq -r --argjson left "$left" \
@@ -36,7 +36,7 @@ drag_to() {
   "$UMBRIEL_POINTER_CLIENT" 2560 720 move "$x" "$y" press 272 \
     move $(((x + dest_left + 640) / 2)) 360 move $((dest_left + 640)) 360 pause 100 release 272
   "$UMBRIEL" settle >/dev/null
-  title_bar_wait_field card workspace "$dest:1"
+  title_bar_wait_field card output "$dest"
 }
 drag_to "$destination"
 title_bar_wait_field card floating true
