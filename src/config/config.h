@@ -7,6 +7,7 @@
 #include "core/animation.h"
 #include "layout/layout.h"
 #include "scene/ssd_frame_geometry.h"
+#include "view/window_region.h"
 
 #include <algorithm>
 #include <array>
@@ -58,6 +59,40 @@ namespace umbriel {
   enum class ClientMaximize : uint8_t {
     Column,
     Edges,
+  };
+
+  // What a drop zone does with the window it catches (layout.stacking.drop_zone_actions).
+  enum class DropZoneAction : uint8_t {
+    // The window takes the zone's region: a half on an edge, a quarter in a corner.
+    Region,
+    // The window maximizes instead of taking a region.
+    Maximize,
+    // The zone catches nothing.
+    None,
+  };
+
+  // What each drop zone does, by region. The members are the region names; a region the
+  // config does not mention stays unset and keeps the default.
+  struct DropZoneActions {
+    std::optional<DropZoneAction> left;
+    std::optional<DropZoneAction> right;
+    std::optional<DropZoneAction> top;
+    std::optional<DropZoneAction> bottom;
+    std::optional<DropZoneAction> topLeft;
+    std::optional<DropZoneAction> topRight;
+    std::optional<DropZoneAction> bottomLeft;
+    std::optional<DropZoneAction> bottomRight;
+    // The action of the region a pointer hit. An unset region keeps the default.
+    DropZoneAction forRegion(WindowRegion region) const;
+    bool operator==(const DropZoneActions&) const = default;
+  };
+
+  // The action members, in region order, so a resolution walks them all.
+  inline constexpr std::array<std::optional<DropZoneAction> DropZoneActions::*, kWindowRegionCount>
+      kDropZoneActionMembers{
+          &DropZoneActions::left,       &DropZoneActions::right,       &DropZoneActions::top,
+          &DropZoneActions::bottom,     &DropZoneActions::topLeft,     &DropZoneActions::topRight,
+          &DropZoneActions::bottomLeft, &DropZoneActions::bottomRight,
   };
 
   // What a tab bar draws in each slot.
@@ -114,6 +149,7 @@ namespace umbriel {
     } master;
     struct Stacking {
       std::optional<bool> dropZones;
+      DropZoneActions dropZoneActions;
       bool operator==(const Stacking&) const = default;
     } stacking;
     struct Tabs {
@@ -189,6 +225,7 @@ namespace umbriel {
     } master;
     struct Stacking {
       bool dropZones = true;
+      DropZoneActions dropZoneActions;
       bool operator==(const Stacking&) const = default;
     } stacking;
     struct Tabs {
@@ -1213,6 +1250,8 @@ namespace umbriel {
       } master;
       struct Stacking {
         bool dropZones = true;
+        // What each drop zone does with the window it catches.
+        DropZoneActions dropZoneActions;
         bool operator==(const Stacking&) const = default;
       } stacking;
       struct Tabs {
