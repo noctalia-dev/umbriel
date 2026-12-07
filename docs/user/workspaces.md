@@ -173,7 +173,7 @@ layout.gap = 4
 Settings apply from least to most specific:
 
 1. Global `[layout]`
-2. Matching output layout defaults (`layout.mode`, `layout.scrolling.default_extent_fraction`)
+2. Matching output layout defaults (`layout.mode`, `layout.scrolling.default_extent_fraction`). A named workspace with a `home_output` takes them from its home output wherever it currently is, so moves, evacuation, and reconnects never change its layout.
 3. Matching workspace rule by `name`
 4. Matching workspace rule by `index` (without `output`, then with `output`)
 

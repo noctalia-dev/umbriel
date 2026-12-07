@@ -109,7 +109,7 @@ Switching from a static inventory to dynamic workspaces keeps every populated wo
 Layout settings resolve in this order:
 
 1. Base `[layout]` settings.
-2. The matching output's `layout.mode` and `layout.scrolling.default_extent_fraction`.
+2. The matching output's `layout.mode` and `layout.scrolling.default_extent_fraction`. For a named workspace with a `home_output`, this is the home output (matched by name while absent), not the output currently holding it. Otherwise a declared workspace materialized on a fallback before its home connects would keep the fallback's layout after returning home.
 3. A matching global `[[workspace]]` rule.
 4. A matching output-specific `[[workspace]]` rule.
 

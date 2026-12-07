@@ -147,6 +147,7 @@ namespace umbriel {
   class Workspace;
   class WorkspaceGroup;
   struct DisplacedWorkspace;
+  struct OutputIdentity;
   struct WorkspaceLaunchAnchor;
   class ScratchpadManager;
   class Overlays;
@@ -396,6 +397,9 @@ namespace umbriel {
     wlr_output* preferredOutput() const;
     Output* outputFromWlr(wlr_output* output) const;
     Output* outputFromName(const std::string& name) const;
+    // The output whose layout defaults a workspace inherits: its home output (live, or by configured name while
+    // absent), else the output holding it. A homed workspace keeps one layout wherever it moves or is evacuated.
+    OutputIdentity workspaceLayoutIdentity(const std::string& homeOutput, const Output* current) const;
     // The output holding keyboard focus, or nullptr when focus is not on any
     // output (no surface, or an unmapped workspace).
     Output* focusedOutput() const;

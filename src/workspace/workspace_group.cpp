@@ -65,9 +65,13 @@ namespace umbriel {
       if (const auto& origin = workspace.displacedWorkspace()) {
         return displacedWorkspaceLayout(*origin);
       }
-      const OutputIdentity identity = workspace.group()->output()->identity();
-      return workspace.named() ? resolveWorkspaceLayout(config(), identity, workspace.name(), index)
-                               : resolveUnnamedWorkspaceLayout(config(), identity, index);
+      const Output* output = workspace.group()->output();
+      if (workspace.named()) {
+        const OutputIdentity identity =
+            workspace.group()->server()->workspaceLayoutIdentity(workspace.homeOutput(), output);
+        return resolveWorkspaceLayout(config(), identity, workspace.name(), index);
+      }
+      return resolveUnnamedWorkspaceLayout(config(), output->identity(), index);
     }
   } // namespace
 
@@ -1163,8 +1167,9 @@ namespace umbriel {
       }
       return nullptr;
     }
-    const OutputIdentity identity = m_output->identity();
-    ResolvedLayoutConfig layout = resolveWorkspaceLayout(config(), identity, name, m_workspaces.size());
+    ResolvedLayoutConfig layout = resolveWorkspaceLayout(
+        config(), m_server->workspaceLayoutIdentity(homeOutput, m_output), name, m_workspaces.size()
+    );
     auto workspace = createConfiguredWorkspace(
         {std::move(name), true, std::move(layout)}, m_workspaces.size(), origin, persistent, std::move(homeOutput),
         order

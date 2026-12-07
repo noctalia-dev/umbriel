@@ -196,6 +196,16 @@ namespace umbriel {
     return nullptr;
   }
 
+  OutputIdentity Server::workspaceLayoutIdentity(const std::string& homeOutput, const Output* current) const {
+    if (homeOutput.empty()) {
+      return current != nullptr ? current->identity() : OutputIdentity{};
+    }
+    if (const Output* home = outputFromName(homeOutput)) {
+      return home->identity();
+    }
+    return {.connector = homeOutput, .make = {}, .model = {}, .serial = {}};
+  }
+
   std::string Server::nextWorkspaceId() { return std::format("ws-{}", m_nextWorkspaceId++); }
 
   Workspace* Server::findWorkspaceByName(std::string_view name) const {
@@ -442,7 +452,8 @@ namespace umbriel {
         // No enabled output with capacity: keep live in unattached storage until an output arrives.
         std::string id = nextWorkspaceId();
         wlr_ext_workspace_handle_v1* handle = wlr_ext_workspace_handle_v1_create(m_workspaceManager, id.c_str(), 0);
-        ResolvedLayoutConfig layout = resolveWorkspaceLayout(config(), OutputIdentity{}, decl.name, 0);
+        ResolvedLayoutConfig layout =
+            resolveWorkspaceLayout(config(), workspaceLayoutIdentity(decl.homeOutput, nullptr), decl.name, 0);
         auto ws = std::make_unique<Workspace>(
             *this, handle, std::move(id), decl.name, std::move(layout), WorkspaceOrigin::Declared, true,
             decl.homeOutput, decl.order

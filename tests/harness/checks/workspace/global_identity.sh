@@ -156,4 +156,24 @@ if [[ $(ws_names_on HEADLESS-1) != "1,2" || $(ws_names_on HEADLESS-2) != "3,4" ]
   exit 1
 fi
 
+# 9. A declared workspace whose home output is absent materializes on a fallback with its home's layout, and keeps
+#    it when the home connects and the workspace returns there.
+cat >> "$UMBRIEL_CONFIG" <<'EOF'
+
+[output.HEADLESS-3]
+workspaces = ["5"]
+layout.mode = "master"
+EOF
+"$UMBRIEL" msg config-reload > /dev/null
+if [[ $(ws_field 5 output) == "HEADLESS-3" || $(ws_field 5 layout) != "master" ]]; then
+  echo "fallback '5' did not take its absent home's layout: $("$UMBRIEL" workspaces --json)"
+  exit 1
+fi
+"$UMBRIEL" output-create HEADLESS-3 > /dev/null
+"$UMBRIEL" settle > /dev/null
+if [[ $(ws_field 5 output) != "HEADLESS-3" || $(ws_field 5 layout) != "master" ]]; then
+  echo "'5' did not return home with its home layout: $("$UMBRIEL" workspaces --json)"
+  exit 1
+fi
+
 echo "global workspace identity, home_output, persistent=false, --create, --pull, return-home, and focus-last verified"
