@@ -195,6 +195,22 @@ namespace umbriel {
     return nullptr;
   }
 
+  Output* Server::outputFromIdentity(const OutputIdentity& identity) const {
+    Output* match = nullptr;
+    for (const auto& output : m_outputs) {
+      if (!output->wlr()->enabled || !outputIdentityMatches(identity, output->identity())) {
+        continue;
+      }
+      // Identical or missing serials can make a physical identity ambiguous.
+      // Keep the displaced windows in place rather than picking a random monitor.
+      if (match != nullptr) {
+        return nullptr;
+      }
+      match = output.get();
+    }
+    return match;
+  }
+
   std::expected<Workspace*, std::string>
   Server::resolveNamedWorkspace(std::string_view name, WorkspaceGroup* preferred, std::string_view outputName) const {
     const auto hasName = [name](const Workspace* workspace) { return workspace->named() && workspace->name() == name; };
@@ -399,23 +415,39 @@ namespace umbriel {
       sourceGroup->invalidateLaunchReservations();
     }
     const char* sourceName = source->wlr()->name;
+    const auto ambiguousIdentity = [this](const Output* output) {
+      const OutputIdentity identity = output->identity();
+      return std::ranges::any_of(m_outputs, [output, identity](const auto& candidate) {
+        return candidate.get() != output
+            && candidate->wlr()->enabled
+            && outputIdentityMatches(identity, candidate->identity());
+      });
+    };
     if (sourceGroup != nullptr
         && sourceGroup->active() != nullptr
         && !sourceGroup->active()->displacedWorkspace()
         && sourceName != nullptr) {
-      const auto existing = std::ranges::find_if(m_displacedWorkspaceSelections, [sourceName](const auto& selection) {
-        return selection.outputName == sourceName;
-      });
-      if (existing == m_displacedWorkspaceSelections.end()) {
-        m_displacedWorkspaceSelections.push_back({
-            .outputName = sourceName,
-            .workspaceName = sourceGroup->active()->name(),
-            .workspaceIndex = sourceGroup->active()->index(),
-            .workspaceNamed = sourceGroup->active()->named(),
-        });
+      const OutputIdentity sourceIdentity = source->identity();
+      DisplacedWorkspace selection{
+          .outputName = sourceName,
+          .outputMake = std::string(sourceIdentity.make),
+          .outputModel = std::string(sourceIdentity.model),
+          .outputSerial = std::string(sourceIdentity.serial),
+          .reconnectByConnector = ambiguousIdentity(source),
+          .workspaceName = sourceGroup->active()->name(),
+          .workspaceIndex = sourceGroup->active()->index(),
+          .workspaceNamed = sourceGroup->active()->named(),
+          .configGeneration = configStore().generation(),
+          .layoutModeOverride = std::nullopt,
+          .transferredLayout = std::nullopt,
+      };
+      if (std::ranges::none_of(m_displacedWorkspaceSelections, [&selection](const DisplacedWorkspace& existing) {
+            return outputIdentityMatches(existing.reconnectIdentity(), selection.reconnectIdentity());
+          })) {
+        m_displacedWorkspaceSelections.push_back(std::move(selection));
       }
     }
-    const auto rememberWorkspace = [this](Workspace* workspace, Output* output, bool tiledOnly) {
+    const auto rememberWorkspace = [this, &ambiguousIdentity](Workspace* workspace, Output* output, bool tiledOnly) {
       std::shared_ptr<const DisplacedWorkspace> origin = workspace->displacedWorkspace();
       if (!origin) {
         const OutputIdentity identity = output->identity();
@@ -424,6 +456,7 @@ namespace umbriel {
             .outputMake = std::string(identity.make),
             .outputModel = std::string(identity.model),
             .outputSerial = std::string(identity.serial),
+            .reconnectByConnector = ambiguousIdentity(output),
             .workspaceName = workspace->name(),
             .workspaceIndex = workspace->index(),
             .workspaceNamed = workspace->named(),
@@ -717,7 +750,8 @@ namespace umbriel {
     }
     const auto homeIsAvailable = [this](const View* view) {
       const View::DisplacedHome& home = *view->displacedHome();
-      Output* output = outputFromName(home.outputName);
+      Output* output = home.workspaceOrigin ? outputFromIdentity(home.workspaceOrigin->reconnectIdentity())
+                                            : outputFromName(home.outputName);
       return output != nullptr && output->workspaceGroup() != nullptr;
     };
     // Available homes go first, before refugees can occupy their layouts.
@@ -764,7 +798,8 @@ namespace umbriel {
         ++last;
       }
 
-      Output* target = outputFromName(groupHome.outputName);
+      Output* target = groupHome.workspaceOrigin ? outputFromIdentity(groupHome.workspaceOrigin->reconnectIdentity())
+                                                 : outputFromName(groupHome.outputName);
       WorkspaceGroup* targetGroup = target != nullptr ? target->workspaceGroup() : nullptr;
       const bool homeAvailable = targetGroup != nullptr;
       Workspace* workspace = nullptr;
@@ -813,6 +848,12 @@ namespace umbriel {
         workspace = targetGroup->restoreTransferredWorkspace(*groupHome.workspaceOrigin);
       } else if (groupHome.workspaceNamed) {
         workspace = targetGroup->workspaceNamed(groupHome.workspaceName);
+        if ((workspace == nullptr || workspace->displacedWorkspace())
+            && groupHome.workspaceOrigin
+            && groupHome.workspaceOrigin->configGeneration == configStore().generation()
+            && !outputNamesEqual(groupHome.outputName, target->identity().connector)) {
+          workspace = targetGroup->restoreTransferredWorkspace(*groupHome.workspaceOrigin);
+        }
       } else {
         if (targetGroup->dynamic()) {
           // A recreated dynamic group starts with its configured names and
@@ -1080,7 +1121,7 @@ namespace umbriel {
 
     bool workspaceSelectionRestored = false;
     for (auto selection = m_displacedWorkspaceSelections.begin(); selection != m_displacedWorkspaceSelections.end();) {
-      Output* output = outputFromName(selection->outputName);
+      Output* output = outputFromIdentity(selection->reconnectIdentity());
       WorkspaceGroup* group = output != nullptr ? output->workspaceGroup() : nullptr;
       if (group == nullptr) {
         ++selection;
@@ -1088,6 +1129,12 @@ namespace umbriel {
       }
 
       Workspace* workspace = selection->workspaceNamed ? group->workspaceNamed(selection->workspaceName) : nullptr;
+      if (selection->workspaceNamed
+          && (workspace == nullptr || workspace->displacedWorkspace())
+          && selection->configGeneration == configStore().generation()
+          && !outputNamesEqual(selection->outputName, output->identity().connector)) {
+        workspace = group->restoreTransferredWorkspace(*selection);
+      }
       if (!selection->workspaceNamed && group->dynamic()) {
         while (group->workspaceCount() <= selection->workspaceIndex) {
           if (group->insertDynamicWorkspace(group->workspaceCount()) == nullptr) {

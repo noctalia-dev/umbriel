@@ -1196,7 +1196,7 @@ namespace umbriel {
   }
 
   Workspace* WorkspaceGroup::restoreTransferredWorkspace(const DisplacedWorkspace& origin) {
-    if (!origin.transferredLayout || m_output == nullptr || m_output->wlr() == nullptr) {
+    if ((!origin.transferredLayout && !origin.workspaceNamed) || m_output == nullptr || m_output->wlr() == nullptr) {
       return nullptr;
     }
     Workspace* existing =
