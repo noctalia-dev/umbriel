@@ -321,9 +321,8 @@ namespace umbriel {
   }
 
   void Server::removeOutput(Output* output) {
-    // Release producer ownership before the output's name/scene disappear.
-    if (m_ipc != nullptr && output->wlr()->name != nullptr) {
-      m_ipc->forgetLiveUniformsForOutput(output->wlr()->name);
+    if (m_ipc != nullptr) {
+      m_ipc->forgetLiveProducer(*output);
     }
     const bool hadRuntimeEffect = output->screenEffectSlot().runtimeSelector.has_value();
     m_overview->onOutputRemoved(output);

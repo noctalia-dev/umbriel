@@ -105,12 +105,15 @@ class Producer:
         except (EOFError, OSError, AssertionError) as error:
             self.error = error
 
-    def close(self):
+    def pause(self):
         self.stop.set()
         self.worker.join(3)
         assert not self.worker.is_alive(), 'producer worker stuck'
-        self.sock.close()
         assert self.error is None, f'producer failed: {self.error}'
+
+    def close(self):
+        self.pause()
+        self.sock.close()
 
 
 pixel((0, 0, 0))
@@ -158,8 +161,22 @@ pixel((0, 0, 0))
 pixel((0, 255, 64), 'HEADLESS-2')
 first = Producer('HEADLESS-1', {'external_level': 1.0})
 pixel((255, 255, 0))
-first.close()
-second.close()
+# Stop refreshing but keep the owner connected while its output is unplugged.
+first.pause()
+assert send(first.sock, first.output, first.values) == {'ok': True}
+run(exe, 'output-destroy', first.output)
+run(exe, 'output-create', first.output)
 pixel((0, 0, 0))
+replacement = Producer(first.output, {'external_extra': 1.0})
+first.close()
+pixel((0, 255, 255))
+pixel((0, 255, 64), 'HEADLESS-2')
+
+# Freshness expiry clears the registry snapshot without a client disconnect.
+replacement.pause()
+assert replacement.sock.recv(1) == b'', 'stale producer was not disconnected'
+pixel((0, 0, 0))
+replacement.close()
+second.close()
 pixel((0, 0, 0), 'HEADLESS-2')
 PY

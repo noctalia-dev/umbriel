@@ -299,12 +299,11 @@ namespace umbriel {
     if (!m_output->enabled || m_server->sessionLocked()) {
       return false;
     }
-    const LiveEffectUniforms* live =
-        m_server->ipc() != nullptr ? m_server->ipc()->liveUniformsForOutput(m_output->name) : nullptr;
+    EffectRegistry& registry = m_server->effects();
+    const LiveEffectUniforms* live = registry.liveUniforms(*this);
     if (live == nullptr) {
       return m_effectLiveUniforms.has_value();
     }
-    EffectRegistry& registry = m_server->effects();
     const auto* screen = registry.ledger().suspended()
         ? nullptr
         : registry.preset(m_screenEffectSlot.effectiveName(), EffectKind::Screen);
@@ -343,9 +342,7 @@ namespace umbriel {
 #endif
     wlr_scene_output_set_effect_time(m_sceneOutput, m_server->animationClockMsec());
     m_outputEffectsTimed = false;
-    const LiveEffectUniforms* live =
-        m_server->ipc() != nullptr ? m_server->ipc()->liveUniformsForOutput(m_output->name) : nullptr;
-    m_effectLiveUniforms = screenLiveUniforms(m_output->enabled ? live : nullptr, screen);
+    m_effectLiveUniforms = screenLiveUniforms(m_output->enabled ? registry.liveUniforms(*this) : nullptr, screen);
     // Register demand after the cursor program and motion history have been updated.
     const auto bind = [&](const void* owner, fx_effect_shader* shader, bool visible) {
       const bool motion = fx_effect_shader_reads(shader, "umbriel_pointer_history")
