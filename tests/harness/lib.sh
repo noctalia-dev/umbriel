@@ -299,6 +299,10 @@ await_window_closed() {
   echo "window still open: $1"; return 1
 }
 
+# The border timeline rule_enabled_border_config() writes. assert_rule_enabled_border_effect() advances by it, so the
+# configured duration and the sampled instant cannot drift apart.
+rule_enabled_border_duration_ms=5000
+
 # Shared fixture for the rule-enabled border checks: [animation.border] disabled with a shader configured, a target whose
 # rule enables that animation at $1 ("true" or "false"), and a peer to move focus to. Both windows float at fixed
 # positions so rule_enabled_border_rgb() samples the target's 4px top border strip.
@@ -318,7 +322,7 @@ corner_radius = 0
 enabled = false
 [animation]
 enabled = true
-duration_ms = 5000
+duration_ms = $rule_enabled_border_duration_ms
 curve = "linear"
 [animation.border]
 enabled = false
@@ -361,6 +365,24 @@ spawn_rule_enabled_border_windows() {
 rule_enabled_border_rgb() {
   grim "$UMBRIEL_RUNTIME_DIR/border.png"
   "$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/border.png" mean "40x4+280+177" | awk '{ print $1, $2, $3 }'
+}
+
+# Drive the scenario both border checks assert on and check the result: focus border-target so its border settles on the
+# focused colour, advance past the border timeline, then move focus to border-peer and require the target's top border to
+# show the fixture's shader red halfway through the animation away. Animation time only moves by clock-advance. The first
+# argument names what the caller expected, so a failure says which case broke.
+assert_rule_enabled_border_effect() {
+  local red green blue
+  "$UMBRIEL" clock-freeze
+  "$UMBRIEL" msg window-focus "$(window_by_title border-target | jq -r .id)" > /dev/null
+  "$UMBRIEL" clock-advance "$rule_enabled_border_duration_ms"
+  "$UMBRIEL" msg window-focus "$(window_by_title border-peer | jq -r .id)" > /dev/null
+  "$UMBRIEL" clock-advance "$((rule_enabled_border_duration_ms / 2))"
+  read -r red green blue <<< "$(rule_enabled_border_rgb)"
+  if ! ((red > 200 && green < 40 && blue < 40)); then
+    echo "$1: rgb=$red $green $blue"
+    return 1
+  fi
 }
 
 # Compare mean RGB with three levels of tolerance for framebuffer rounding.
