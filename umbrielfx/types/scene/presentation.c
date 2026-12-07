@@ -1,0 +1,256 @@
+#include "types/scene/presentation.h"
+
+#include "types/scene/clip.h"
+#include "types/wlr_scene.h"
+#include "umbrielfx/types/wlr_scene.h"
+
+#include <assert.h>
+#include <math.h>
+#include <pixman.h>
+#include <stdlib.h>
+#include <wlr/util/addon.h>
+#include <wlr/util/box.h>
+#include <wlr/util/transform.h>
+
+// Corrections live in addons to preserve the embedded wlroots scene structs' ABI.
+struct scene_fractional_transform {
+  struct wlr_addon addon;
+  double x, y, scale_x, scale_y;
+};
+
+// Live corrections across every scene. Umbriel has one scene, so a process-wide
+// count gates the ancestor walks without tracking scene membership.
+static size_t fractional_transform_count;
+
+static void scene_fractional_transform_destroy(struct wlr_addon* addon) {
+  struct scene_fractional_transform* transform = wl_container_of(addon, transform, addon);
+  assert(fractional_transform_count > 0);
+  fractional_transform_count--;
+  wlr_addon_finish(addon);
+  free(transform);
+}
+
+static const struct wlr_addon_interface scene_fractional_transform_impl = {
+    .name = "scene_fractional_transform",
+    .destroy = scene_fractional_transform_destroy,
+};
+
+static struct scene_fractional_transform* scene_fractional_transform_get(struct wlr_scene_node* node) {
+  struct wlr_addon* addon =
+      wlr_addon_find(&node->addons, &scene_fractional_transform_impl, &scene_fractional_transform_impl);
+  struct scene_fractional_transform* transform = NULL;
+  return addon != NULL ? wl_container_of(addon, transform, addon) : NULL;
+}
+
+struct scene_presentation scene_presentation_transform(struct wlr_scene_node* node) {
+  struct scene_presentation map = {.scale_x = 1, .scale_y = 1};
+  if (fractional_transform_count == 0) {
+    return map;
+  }
+  int x, y;
+  wlr_scene_node_coords(node, &x, &y);
+  for (; node != NULL; node = node->parent != NULL ? &node->parent->node : NULL) {
+    const struct scene_fractional_transform* transform = scene_fractional_transform_get(node);
+    if (transform != NULL) {
+      map.x = x + transform->x + (map.x - x) * transform->scale_x;
+      map.y = y + transform->y + (map.y - y) * transform->scale_y;
+      map.scale_x *= transform->scale_x;
+      map.scale_y *= transform->scale_y;
+      map.active = true;
+    }
+    x -= node->x;
+    y -= node->y;
+  }
+  return map;
+}
+
+struct wlr_fbox presentation_box(const struct wlr_box* box, const struct scene_presentation* map) {
+  return (struct wlr_fbox){
+      .x = box->x * map->scale_x + map->x,
+      .y = box->y * map->scale_y + map->y,
+      .width = box->width * map->scale_x,
+      .height = box->height * map->scale_y,
+  };
+}
+
+void wlr_scene_node_get_presentation_box(
+    struct wlr_scene_node* node, const struct wlr_box* box, struct wlr_fbox* presented
+) {
+  const struct scene_presentation map = scene_presentation_transform(node);
+  *presented = presentation_box(box, &map);
+}
+
+static struct wlr_box presentation_bounds(const struct wlr_fbox* box, bool outward) {
+  const int x = outward ? floor(box->x) : ceil(box->x);
+  const int y = outward ? floor(box->y) : ceil(box->y);
+  const int right = outward ? ceil(box->x + box->width) : floor(box->x + box->width);
+  const int bottom = outward ? ceil(box->y + box->height) : floor(box->y + box->height);
+  return (struct wlr_box){x, y, right > x ? right - x : 0, bottom > y ? bottom - y : 0};
+}
+
+void scene_presentation_region(struct wlr_scene_node* node, pixman_region32_t* region, bool outward) {
+  const struct scene_presentation map = scene_presentation_transform(node);
+  if (!map.active) {
+    return;
+  }
+  pixman_region32_t result;
+  pixman_region32_init(&result);
+  int count;
+  const pixman_box32_t* rects = pixman_region32_rectangles(region, &count);
+  for (int i = 0; i < count; ++i) {
+    const struct wlr_box box = {rects[i].x1, rects[i].y1, rects[i].x2 - rects[i].x1, rects[i].y2 - rects[i].y1};
+    const struct wlr_fbox presented = presentation_box(&box, &map);
+    const struct wlr_box bounds = presentation_bounds(&presented, outward);
+    pixman_region32_union_rect(&result, &result, bounds.x, bounds.y, bounds.width, bounds.height);
+  }
+  pixman_region32_copy(region, &result);
+  pixman_region32_fini(&result);
+}
+
+void scene_presentation_bounds(struct wlr_scene_node* node, struct wlr_box* box) {
+  const struct scene_presentation map = scene_presentation_transform(node);
+  if (!map.active) {
+    return;
+  }
+  const struct wlr_fbox presented = presentation_box(box, &map);
+  *box = presentation_bounds(&presented, true);
+}
+
+bool wlr_scene_node_set_fractional_transform(
+    struct wlr_scene_node* node, double x, double y, double scale_x, double scale_y
+) {
+  assert(isfinite(x) && isfinite(y) && isfinite(scale_x) && isfinite(scale_y));
+  assert(scale_x > 0 && scale_y > 0);
+  struct scene_fractional_transform* transform = scene_fractional_transform_get(node);
+  if (x == 0 && y == 0 && scale_x == 1 && scale_y == 1) {
+    if (transform != NULL) {
+      scene_fractional_transform_destroy(&transform->addon);
+      scene_node_update(node, NULL);
+    }
+    return true;
+  }
+  if (transform != NULL
+      && transform->x == x
+      && transform->y == y
+      && transform->scale_x == scale_x
+      && transform->scale_y == scale_y) {
+    return true;
+  }
+  if (transform == NULL) {
+    transform = calloc(1, sizeof(*transform));
+    if (transform == NULL) {
+      return false;
+    }
+    wlr_addon_init(
+        &transform->addon, &node->addons, &scene_fractional_transform_impl, &scene_fractional_transform_impl
+    );
+    fractional_transform_count++;
+  }
+  transform->x = x;
+  transform->y = y;
+  transform->scale_x = scale_x;
+  transform->scale_y = scale_y;
+  scene_node_update(node, NULL);
+  return true;
+}
+
+bool wlr_scene_node_copy_fractional_transform_for_snapshot(struct wlr_scene_node* node, struct wlr_scene_node* source) {
+  const struct scene_presentation source_map = scene_presentation_transform(source);
+  const struct scene_presentation parent_map = node->parent != NULL
+      ? scene_presentation_transform(&node->parent->node)
+      : (struct scene_presentation){.scale_x = 1, .scale_y = 1};
+  int sx, sy, dx, dy;
+  wlr_scene_node_coords(source, &sx, &sy);
+  wlr_scene_node_coords(node, &dx, &dy);
+  return wlr_scene_node_set_fractional_transform(
+      node, (sx * source_map.scale_x + source_map.x - parent_map.x) / parent_map.scale_x - dx,
+      (sy * source_map.scale_y + source_map.y - parent_map.y) / parent_map.scale_y - dy,
+      source_map.scale_x / parent_map.scale_x, source_map.scale_y / parent_map.scale_y
+  );
+}
+
+static struct wlr_fbox node_output_box(
+    const struct wlr_box* box, const struct render_data* data, const struct scene_presentation* presentation
+) {
+  struct wlr_box logical = *box;
+  logical.x += data->logical.x;
+  logical.y += data->logical.y;
+  struct wlr_fbox presented = presentation_box(&logical, presentation);
+  presented.x -= data->logical.x;
+  presented.y -= data->logical.y;
+  const bool touches_right = presented.width > 0 && presented.x + presented.width == data->logical.width;
+  const bool touches_bottom = presented.height > 0 && presented.y + presented.height == data->logical.height;
+  presented.x *= data->scale;
+  presented.y *= data->scale;
+  presented.width *= data->scale;
+  presented.height *= data->scale;
+  // Match transform_output_box's last output pixel for both coverage and sampling.
+  if (touches_right) {
+    presented.width = data->trans_width - presented.x;
+  }
+  if (touches_bottom) {
+    presented.height = data->trans_height - presented.y;
+  }
+  return presented;
+}
+
+void transform_node_box(struct wlr_box* box, const struct render_data* data, struct wlr_scene_node* node) {
+  const struct scene_presentation map = scene_presentation_transform(node);
+  if (!map.active) {
+    transform_output_box(box, data);
+    return;
+  }
+  const struct wlr_fbox presented = node_output_box(box, data, &map);
+  const int x = round(presented.x);
+  const int y = round(presented.y);
+  *box = (struct wlr_box){
+      x,
+      y,
+      round(presented.x + presented.width) - x,
+      round(presented.y + presented.height) - y,
+  };
+  wlr_box_transform(box, box, wlr_output_transform_invert(data->transform), data->trans_width, data->trans_height);
+  box->x += data->capture_x;
+  box->y += data->capture_y;
+}
+
+struct wlr_fbox node_sampling_box(
+    const struct wlr_box* box, const struct render_data* data, const struct scene_presentation* presentation
+) {
+  struct wlr_fbox sampled = node_output_box(box, data, presentation);
+  wlr_fbox_transform(
+      &sampled, &sampled, wlr_output_transform_invert(data->transform), data->trans_width, data->trans_height
+  );
+  sampled.x += data->capture_x;
+  sampled.y += data->capture_y;
+  return sampled;
+}
+
+void scene_presentation_clip(struct wlr_scene_node* node, const struct render_data* data, pixman_region32_t* region) {
+  int lx, ly;
+  wlr_scene_node_coords(node, &lx, &ly);
+  for (; node != NULL; node = node->parent != NULL ? &node->parent->node : NULL) {
+    pixman_region32_t logical, physical;
+    pixman_region32_init(&logical);
+    pixman_region32_init(&physical);
+    if (scene_node_logical_clip(node, lx, ly, &logical)) {
+      int count;
+      const pixman_box32_t* rects = pixman_region32_rectangles(&logical, &count);
+      for (int i = 0; i < count; ++i) {
+        struct wlr_box box = {
+            rects[i].x1 - data->logical.x,
+            rects[i].y1 - data->logical.y,
+            rects[i].x2 - rects[i].x1,
+            rects[i].y2 - rects[i].y1,
+        };
+        transform_node_box(&box, data, node);
+        pixman_region32_union_rect(&physical, &physical, box.x, box.y, box.width, box.height);
+      }
+      pixman_region32_intersect(region, region, &physical);
+    }
+    pixman_region32_fini(&physical);
+    pixman_region32_fini(&logical);
+    lx -= node->x;
+    ly -= node->y;
+  }
+}

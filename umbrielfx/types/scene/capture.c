@@ -1,4 +1,5 @@
 // Adapted from wlroots 0.20.2 types/ext_image_capture_source_v1/scene.c (MIT).
+#include "types/scene/presentation.h"
 #include "types/wlr_output.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/types/scene_capture.h"
@@ -71,6 +72,7 @@ _get_scene_node_extents(struct wlr_scene_node* node, int lx, int ly, int* x_min,
     if (node_box.width <= 0 || node_box.height <= 0) {
       break;
     }
+    scene_presentation_bounds(node, &node_box);
 
     if (node_box.x < *x_min) {
       *x_min = node_box.x;
@@ -445,6 +447,22 @@ void umbrielfx_scene_capture_source_set_scale(struct wlr_ext_image_capture_sourc
   // Cached but idle sources must not allocate or render until capture starts.
   if (source->num_started > 0 && source->scene_output != NULL) {
     source_render(source);
+  }
+}
+
+void umbrielfx_scene_capture_source_init_render(
+    struct wlr_ext_image_capture_source_v1* base, struct wlr_allocator* allocator, struct wlr_renderer* renderer
+) {
+  assert(base->impl == &source_impl);
+  struct scene_node_source* source = wl_container_of(base, source, base);
+  if (!wlr_output_init_render(&source->output, allocator, renderer)) {
+    // The old renderer is about to be destroyed; a source still bound to it must never render again.
+    umbrielfx_scene_capture_source_revoke(base);
+    return;
+  }
+  if (source->num_started > 0) {
+    source->frame_requested = true;
+    wlr_output_schedule_frame(&source->output);
   }
 }
 

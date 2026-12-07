@@ -408,10 +408,10 @@ namespace umbriel {
     }
     m_targets.clear();
     if (m_pendingViewportComplete) {
-      m_scroll = snapshot->scroll;
+      setRestOffset(snapshot->scroll);
       m_centeredRest = snapshot->centeredRest;
     } else {
-      m_scroll = 0.0;
+      setRestOffset(0.0);
       m_centeredRest = false;
     }
     m_lastFocusedColumn = -1;
@@ -450,10 +450,10 @@ namespace umbriel {
         && snapshot->viewportPrimary == viewportPrimary
         && columnGeometryMatches;
     if (exact) {
-      m_scroll = snapshot->scroll;
+      setRestOffset(snapshot->scroll);
       m_centeredRest = snapshot->centeredRest;
     } else if (anchorColumn < 0) {
-      m_scroll = 0.0;
+      setRestOffset(0.0);
       m_centeredRest = false;
     } else if (snapshot->centeredRest) {
       centerColumn(anchorColumn, viewportPrimary);
@@ -461,7 +461,7 @@ namespace umbriel {
       const double center = static_cast<double>(columnX(anchorColumn, viewportPrimary))
           + static_cast<double>(columnWidth(anchorColumn, viewportPrimary)) / 2.0;
       const double restored = center - m_pendingViewportCenterFraction * static_cast<double>(viewportPrimary);
-      m_scroll = std::clamp(restored, 0.0, static_cast<double>(maxScroll(viewportPrimary)));
+      setRestOffset(std::clamp(restored, 0.0, static_cast<double>(maxScroll(viewportPrimary))));
       m_centeredRest = false;
     }
     m_policyCenteredRest = false;
@@ -955,10 +955,28 @@ namespace umbriel {
     m_columns.insert(m_columns.begin() + destination, std::move(column));
   }
 
+  bool ScrollingLayout::setRestOffset(double scroll) {
+    const double rest = std::round(scroll);
+    return std::exchange(m_scroll, rest) != rest;
+  }
+
   void ScrollingLayout::setScroll(double scroll, bool centeredRest) {
-    m_scroll = scroll;
+    setRestOffset(scroll);
     m_centeredRest = centeredRest;
     m_policyCenteredRest = false;
+  }
+
+  void ScrollingLayout::setInteractiveScroll(double scroll) {
+    m_scroll = scroll;
+    m_centeredRest = false;
+    m_policyCenteredRest = false;
+  }
+
+  bool ScrollingLayout::settleScroll() { return setRestOffset(m_scroll); }
+
+  double ScrollingLayout::scrollPresentationOffset() const {
+    // Only interactive scroll can have a remainder.
+    return std::round(m_scroll) - m_scroll;
   }
 
   bool ScrollingLayout::centerColumn(int columnIndex, int viewportPrimary) {
@@ -970,8 +988,8 @@ namespace umbriel {
   }
 
   double ScrollingLayout::centeredScroll(int columnIndex, int viewportPrimary) const {
-    return static_cast<double>(columnX(columnIndex, viewportPrimary))
-        - (viewportPrimary - columnWidth(columnIndex, viewportPrimary)) / 2.0;
+    const double margin = (viewportPrimary - columnWidth(columnIndex, viewportPrimary)) / 2.0;
+    return std::round(columnX(columnIndex, viewportPrimary) - margin);
   }
 
   std::array<double, 2> ScrollingLayout::snapScrolls(int columnIndex, int viewportPrimary) const {
@@ -982,7 +1000,7 @@ namespace umbriel {
     if (width >= viewport && columnFillsViewport(m_columns[static_cast<size_t>(columnIndex)], *this)) {
       // Fullscreen and maximize-to-edges overhang by the edge pads: the single offset covering the viewport. Any other
       // column wider than the viewport is pannable and rests at both edges.
-      const double cover = std::clamp(x + (width - viewport) / 2.0, 0.0, max);
+      const double cover = std::clamp(centeredScroll(columnIndex, viewportPrimary), 0.0, max);
       return {cover, cover};
     }
     return {std::clamp(x, 0.0, max), std::clamp(x + width - viewport, 0.0, max)};
@@ -1000,7 +1018,7 @@ namespace umbriel {
 
   void ScrollingLayout::clampScroll(int viewportPrimary) {
     const auto [low, high] = scrollBounds(viewportPrimary);
-    m_scroll = std::clamp(m_scroll, low, high);
+    setRestOffset(std::clamp(m_scroll, low, high));
   }
 
   void ScrollingLayout::reconcileFocusedColumn(int columnIndex, int viewportPrimary) {
@@ -1097,11 +1115,10 @@ namespace umbriel {
 
     if (width >= viewportPrimary && !pan) {
       // Fullscreen and maximize-to-edges overhang by the edge pads: the single offset covering the viewport.
-      const double cover = static_cast<double>(x) + static_cast<double>(width - viewportPrimary) / 2.0;
-      return std::clamp(cover, 0.0, max);
+      return std::clamp(centeredScroll(columnIndex, viewportPrimary), 0.0, max);
     }
     if (center) {
-      return static_cast<double>(x) - (viewportPrimary - width) / 2.0;
+      return centeredScroll(columnIndex, viewportPrimary);
     }
     if (pan) {
       // A wide column pans instead of snapping to cover: keep where the user panned when the viewport already lies
@@ -1174,7 +1191,7 @@ namespace umbriel {
     m_centeredRest = center || (m_centeredRest && target == m_scroll);
     // A rest the user asked for with column-center outlives a re-judgment, so keep track of who asked for this one.
     m_policyCenteredRest = m_centeredRest && (center || m_policyCenteredRest);
-    m_scroll = target;
+    setRestOffset(target);
   }
 
   void ScrollingLayout::ensureVisible(int columnIndex, int viewportPrimary) {
@@ -1233,7 +1250,7 @@ namespace umbriel {
       // visible already: put the pair back at the edge it reads from, where the focus move left the strip.
       m_centeredRest = false;
       m_policyCenteredRest = false;
-      m_scroll = pairScroll(columnIndex, viewportPrimary, focusNeighbor(columnIndex, side));
+      setRestOffset(pairScroll(columnIndex, viewportPrimary, focusNeighbor(columnIndex, side)));
     } else {
       revealColumn(columnIndex, viewportPrimary, false, force);
     }
@@ -1268,10 +1285,10 @@ namespace umbriel {
     const Column::StripRest& rest = *column.restBeforeFill;
     // The column stays whole even when the strip around it changed while it filled the viewport. A centered rest may
     // sit past the strip's ends on purpose; any other stays within them.
-    const double whole =
+    const double visibleScroll =
         std::clamp(lane + rest.offset, static_cast<double>(x + width - viewportPrimary), static_cast<double>(x));
     const double max = static_cast<double>(std::max(0, totalWidth(viewportPrimary) - viewportPrimary));
-    m_scroll = rest.centered ? whole : std::clamp(whole, 0.0, max);
+    setRestOffset(rest.centered ? visibleScroll : std::clamp(visibleScroll, 0.0, max));
     m_centeredRest = rest.centered;
   }
 

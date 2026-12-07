@@ -973,9 +973,9 @@ namespace umbriel {
   bool WorkspaceGroup::tickAnimations(double nowMsec) {
     const bool ticked = m_slideAnim.tick(nowMsec);
     if (ticked && m_slideAnim.animating() && m_slideAnim.curve().easing == Easing::Spring) {
-      // One step is `extent` pixels, so a spring that can no longer move a pixel has already landed there: end it
+      // One step is `extent` logical pixels, so a spring that can no longer move a physical pixel has landed: end it
       // now rather than letting it creep at amplitudes the pixel grid rounds away.
-      static_cast<void>(m_slideAnim.finishSpringTail(m_slide.extent));
+      static_cast<void>(m_slideAnim.finishSpringTail(m_slide.extent * m_output->wlr()->scale));
     }
     if (config().animation.workspaces.style == "slide") {
       bindAnimationEffect(&m_output->viewRoot()->node, AnimationEvent::Workspaces, m_slideAnim);

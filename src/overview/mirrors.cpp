@@ -151,6 +151,7 @@ namespace umbriel {
       }
       (void)umbrielfx_scene_node_share_capture_policy(&buffer->node, &source->tree->node);
       wlr_scene_buffer_set_filter_mode(buffer, WLR_SCALE_FILTER_BILINEAR);
+      wlr_scene_buffer_set_continuous_sampling(buffer, true);
       buffer->point_accepts_input = rejectInput;
       auto mirror = std::make_unique<DesktopMirror>();
       mirror->source = source.get();
@@ -207,6 +208,10 @@ namespace umbriel {
     }
     out = {source.tree->node.x, source.tree->node.y, source.surface->current.width, source.surface->current.height};
     return out.width > 0 && out.height > 0;
+  }
+
+  wlr_scene_buffer* Overview::desktopSourceBuffer(const DesktopSurface& source) {
+    return sourceBufferForSurface(&source.tree->node, source.surface);
   }
 
   void Overview::onDesktopSurfaceCommit(wl_listener* listener, void* /*data*/) {
@@ -383,6 +388,7 @@ namespace umbriel {
     entry->sy = sy + walk->dy;
     entry->isRoot = surface == card->view->rootSurface();
     wlr_scene_buffer_set_filter_mode(buffer, WLR_SCALE_FILTER_BILINEAR);
+    wlr_scene_buffer_set_continuous_sampling(buffer, true);
     buffer->point_accepts_input = rejectInput;
     entry->commit.notify = onCardSurfaceCommit;
     wl_signal_add(&surface->events.commit, &entry->commit);
