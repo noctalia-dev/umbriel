@@ -126,6 +126,19 @@ UMBRIEL_TEST(presentationMotionKeepsAlignedEndpointsAndRetargets) {
   CHECK(sameBox(umbriel::interpolatePresentationBox(to, output, 1, 1, scale, output, 2560, 1600), output));
 }
 
+UMBRIEL_TEST(presentationMoveKeepsLogicalSize) {
+  // 1.25 maps -350 to -437.5 physical, so rounding both edges independently would present 1151 pixels.
+  constexpr double scale = 1.25;
+  const wlr_box output{0, 0, 1536, 960};
+  const wlr_box from{308, 46, 920, 896};
+  const wlr_box to{-350, 46, 920, 896};
+  for (const double progress : {0.25, 0.5, 0.999}) {
+    const wlr_fbox box = umbriel::interpolatePresentationBox(from, to, progress, progress, scale, output, 1920, 1200);
+    CHECK_EQ(box.width, 920.0);
+    CHECK_EQ(box.height, 896.0);
+  }
+}
+
 UMBRIEL_TEST(establishedColumnsStaySeparateDuringInsertionReflow) {
   const std::vector<MotionBox> peers{
       {{0, 0, 600, 800}, kColumnA},

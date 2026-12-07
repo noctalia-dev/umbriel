@@ -60,17 +60,27 @@ namespace umbriel {
     const wlr_fbox alignedTo = alignedBox(to);
     const double x = std::lerp(alignedFrom.x, alignedTo.x, positionProgress);
     const double y = std::lerp(alignedFrom.y, alignedTo.y, positionProgress);
-    if (positionProgress == sizeProgress) {
-      const double right = std::lerp(alignedFrom.x + alignedFrom.width, alignedTo.x + alignedTo.width, sizeProgress);
-      const double bottom = std::lerp(alignedFrom.y + alignedFrom.height, alignedTo.y + alignedTo.height, sizeProgress);
-      return {x, y, std::max(0.0, right - x), std::max(0.0, bottom - y)};
-    }
-    return {
+    wlr_fbox box{
         x,
         y,
         std::max(0.0, std::lerp(alignedFrom.width, alignedTo.width, sizeProgress)),
         std::max(0.0, std::lerp(alignedFrom.height, alignedTo.height, sizeProgress)),
     };
+    if (positionProgress == sizeProgress) {
+      const double right = std::lerp(alignedFrom.x + alignedFrom.width, alignedTo.x + alignedTo.width, sizeProgress);
+      const double bottom = std::lerp(alignedFrom.y + alignedFrom.height, alignedTo.y + alignedTo.height, sizeProgress);
+      box.width = std::max(0.0, right - x);
+      box.height = std::max(0.0, bottom - y);
+    }
+    // Rounding both edges can change a moving box's size by a pixel, which the view
+    // presents as a resize of a buffer it draws 1:1. A move aligns only its origin.
+    if ((presentedFrom != nullptr ? presentedFrom->width : from.width) == to.width) {
+      box.width = to.width;
+    }
+    if ((presentedFrom != nullptr ? presentedFrom->height : from.height) == to.height) {
+      box.height = to.height;
+    }
+    return box;
   }
 
   bool keepsSeparation(const MotionBox& a, const MotionBox& b) {

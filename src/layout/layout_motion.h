@@ -21,7 +21,8 @@ namespace umbriel {
   // equal progresses this is interpolateBox(from, to, progress). Unequal ones can make neighbours overlap mid-way.
   wlr_fbox interpolateBox(const wlr_box& from, const wlr_box& to, double positionProgress, double sizeProgress);
 
-  // Align motion endpoints on the output's pixel grid. Retargets retain the last fractional presentation.
+  // Align motion endpoints on the output's pixel grid. A size that does not change stays logical, so only a resize
+  // stretches a buffer. Retargets retain the last fractional presentation.
   wlr_fbox interpolatePresentationBox(
       const wlr_box& from, const wlr_box& to, double positionProgress, double sizeProgress, double outputScale,
       const wlr_box& outputBox, int outputPixelWidth, int outputPixelHeight, const wlr_fbox* presentedFrom = nullptr
