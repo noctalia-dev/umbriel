@@ -201,6 +201,7 @@ namespace umbriel {
     View* toplevelDragView() const { return m_toplevelDrag ? grabbedView() : nullptr; }
     void handleDataDragStarted();
     void handleDataDragEnded();
+    void forgetDataDragEdgeScrollWorkspace(const Workspace* workspace);
     void setCursorSurface(wlr_surface* surface, int32_t hotspotX, int32_t hotspotY, wl_client* owner);
     void setXcursor(const char* name);
     void noteActivity();
@@ -439,6 +440,7 @@ namespace umbriel {
     EdgeScrollTargets edgeScrollTargets() const;
     void updateDataDragEdgeScroll();
     void cancelDataDragEdgeScroll();
+    void settleDataDragEdgeScrollStrip();
     static int onDataDragEdgeScrollTimer(void* data);
     int handleDataDragEdgeScrollTimer();
     void setActiveConstraint(wlr_pointer_constraint_v1* constraint);

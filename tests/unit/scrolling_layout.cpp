@@ -1072,6 +1072,46 @@ UMBRIEL_TEST(centerFocusedCentersAnInteriorColumn) {
   CHECK(fixture.layout.centeredRest());
 }
 
+UMBRIEL_TEST(centeringRestsOnWholePixelsWithAnOddLeftoverExtent) {
+  Fixture fixture;
+  fixture.addColumns(3);
+  fixture.config.scrolling.centerFocused = CenterFocusedColumn::Always;
+  constexpr int width = 625;
+  constexpr double halfMargin = (kViewport - width) / 2.0;
+
+  for (const int column : {0, 1}) {
+    CHECK(fixture.layout.setWidthFromPixels(column, kViewport, width));
+    CHECK_EQ(fixture.layout.columnWidth(column, kViewport), width);
+    const double expected = std::round(fixture.layout.columnX(column, kViewport) - halfMargin);
+
+    fixture.layout.ensureVisible(column, kViewport);
+    CHECK_EQ(fixture.layout.scroll(), expected);
+
+    fixture.layout.setScroll(0.0);
+    CHECK(fixture.layout.centerColumn(column, kViewport));
+    CHECK_EQ(fixture.layout.scroll(), expected);
+  }
+}
+
+UMBRIEL_TEST(scrollPresentationUsesFractionsOnlyDuringDirectManipulation) {
+  Fixture fixture;
+  fixture.addColumns(3);
+
+  fixture.layout.setInteractiveScroll(100.75);
+  CHECK_EQ(fixture.layout.scroll(), 100.75);
+  CHECK_EQ(fixture.layout.scrollPresentationOffset(), 0.25);
+
+  CHECK(fixture.layout.settleScroll());
+  CHECK_EQ(fixture.layout.scroll(), 101.0);
+  CHECK_EQ(fixture.layout.scrollPresentationOffset(), 0.0);
+  CHECK(!fixture.layout.settleScroll());
+
+  fixture.layout.setScroll(-100.5, true);
+  CHECK_EQ(fixture.layout.scroll(), -101.0);
+  CHECK_EQ(fixture.layout.scrollPresentationOffset(), 0.0);
+  CHECK(fixture.layout.centeredRest());
+}
+
 UMBRIEL_TEST(centerFocusedAllowsEdgeColumnsToOverscroll) {
   Fixture fixture;
   fixture.addColumns(3);
@@ -2082,11 +2122,9 @@ UMBRIEL_TEST(snapshotKeepsTheAnchorAtTheSameRelativePositionOnANewViewport) {
   restored.layout.restoreSnapshotViewport(*capture.snapshot, newViewport, false);
   restored.layout.arrange(newUsable);
 
-  const double actualFraction = (restored.layout.columnX(anchor, newViewport)
-                                 + restored.layout.columnWidth(anchor, newViewport) / 2.0
-                                 - restored.layout.scroll())
-      / newViewport;
-  CHECK_NEAR(actualFraction, expectedFraction, 1e-9);
+  const double anchorCenter =
+      restored.layout.columnX(anchor, newViewport) + restored.layout.columnWidth(anchor, newViewport) / 2.0;
+  CHECK_EQ(restored.layout.scroll(), std::round(anchorCenter - expectedFraction * newViewport));
   CHECK(restored.layout.scroll() >= 0.0);
   CHECK(restored.layout.scroll() <= restored.layout.maxScroll(newViewport));
 }

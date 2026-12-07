@@ -1,5 +1,6 @@
 #include "types/scene/dim.h"
 
+#include "types/scene/presentation.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/types/scene_capture.h"
 #include "umbrielfx/types/wlr_scene.h"
@@ -68,6 +69,7 @@ scene_dim_visible_iterator(struct wlr_scene_node* node, int lx, int ly, const pi
   const struct wlr_box* box = data;
   struct wlr_box bounds = {.x = lx, .y = ly};
   scene_node_get_size(node, &bounds.width, &bounds.height);
+  scene_presentation_bounds(node, &bounds);
   if (!wlr_box_intersection(&bounds, &bounds, box)) {
     return false;
   }
