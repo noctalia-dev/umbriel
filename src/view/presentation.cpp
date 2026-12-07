@@ -108,7 +108,7 @@ namespace umbriel {
 
   void ViewPresentation::updateFullscreen(
       bool fullscreen, int tileWidth, int tileHeight, wlr_scene_node* surfaceNode, const wlr_box& geometry,
-      int centeredWidth, int centeredHeight
+      int drawnWidth, int drawnHeight, uint32_t endEdges
   ) {
     const bool validSize = tileWidth > 0 && tileHeight > 0;
     m_fullscreenSized = fullscreen && validSize;
@@ -125,8 +125,14 @@ namespace umbriel {
       m_contentCentered = m_offsetX != 0 || m_offsetY != 0;
       return;
     }
-    m_offsetX = centeredWidth > 0 && validSize ? std::max(0, (tileWidth - centeredWidth) / 2) : 0;
-    m_offsetY = centeredHeight > 0 && validSize ? std::max(0, (tileHeight - centeredHeight) / 2) : 0;
+    const auto drawnOffset = [validSize](int tile, int drawn, bool atEnd) {
+      if (drawn <= 0 || !validSize) {
+        return 0;
+      }
+      return atEnd ? tile - drawn : std::max(0, (tile - drawn) / 2);
+    };
+    m_offsetX = drawnOffset(tileWidth, drawnWidth, (endEdges & WLR_EDGE_RIGHT) != 0);
+    m_offsetY = drawnOffset(tileHeight, drawnHeight, (endEdges & WLR_EDGE_BOTTOM) != 0);
     const bool centered = m_offsetX != 0 || m_offsetY != 0;
     if (!fullscreen && (centered || m_contentCentered)) {
       if (surfaceNode != nullptr) {

@@ -186,6 +186,8 @@ namespace umbriel {
     // A tiled resize updates every view in its workspace without size
     // animations trailing the pointer.
     bool isResizingWorkspace(const Workspace* workspace) const;
+    // A tiled resize started by dragging an edge without the modifier.
+    bool isEdgeResizingWorkspace(const Workspace* workspace) const;
 
     void attachInputDevice(wlr_input_device* device);
     void applyConfig();
