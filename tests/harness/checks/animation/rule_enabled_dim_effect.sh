@@ -64,6 +64,20 @@ default_position = { x = 120, y = 120, anchor = "top_left" }
 animation.dim_unfocused.effect = "dim_rule_red"
 
 [[window_rule]]
+match.title = "^dim-focus-target$"
+match.is_focused = false
+default_floating = true
+default_floating_size_px = { width = 300, height = 200 }
+default_position = { x = 120, y = 430, anchor = "top_left" }
+animation.dim_unfocused.effect = "dim_rule_red"
+
+[[window_rule]]
+match.title = "^dim-focus-peer$"
+default_floating = true
+default_floating_size_px = { width = 300, height = 200 }
+default_position = { x = 700, y = 430, anchor = "top_left" }
+
+[[window_rule]]
 match.title = "^dim-rule-peer$"
 default_floating = true
 default_floating_size_px = { width = 300, height = 200 }
@@ -73,6 +87,10 @@ CONFIG
 
 # Green content, so a rule-selected red shader that runs and one that never starts are unmistakable.
 for title in dim-rule-target dim-rule-peer; do
+  FILL_COLOR=0xFF00FF00 "$UMBRIEL_UNMAP_CLIENT" "$title" 300 200 > "$UMBRIEL_RUNTIME_DIR/$title.log" 2>&1 &
+  await_window "$title"
+done
+for title in dim-focus-target dim-focus-peer; do
   FILL_COLOR=0xFF00FF00 "$UMBRIEL_UNMAP_CLIENT" "$title" 300 200 > "$UMBRIEL_RUNTIME_DIR/$title.log" 2>&1 &
   await_window "$title"
 done
@@ -108,3 +126,11 @@ assert_red() {
 "$UMBRIEL" clock-freeze
 assert_red "a rule-selected dimming shader did not start a focus transition at dim = 0.0" \
   "$(focus_away dim-rule-target dim-rule-peer dim-rule-target)"
+
+# A rule that matches on focus state changes its selection exactly as the focus moves, which is when the transition is
+# decided: focusing dim-focus-target leaves the rule unmatched, so the shift away must still start
+# the shader that the moved focus now selects.
+assert_red "a focus-dependent dimming rule did not start the transition away from the window" \
+  "$(focus_away dim-focus-target dim-focus-peer dim-focus-target)"
+
+echo "a rule-selected dimming shader started focus transitions with a zero dim amount, including a focus-dependent rule"
