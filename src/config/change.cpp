@@ -108,6 +108,9 @@ namespace umbriel {
       return std::ranges::any_of(rules, [](const WindowRule& rule) {
         return rule.animationWindowsInEnabled.has_value()
             || rule.animationWindowsOutEnabled.has_value()
+            || rule.animationWindowsMoveEnabled.has_value()
+            || rule.animationBorderEnabled.has_value()
+            || rule.animationDimUnfocusedEnabled.has_value()
             || rule.animationWindowsInStyle.has_value()
             || rule.animationWindowsOutStyle.has_value();
       });
