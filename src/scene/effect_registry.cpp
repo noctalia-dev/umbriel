@@ -78,6 +78,20 @@ vec4 animation(vec2 uv) {
                   && !settings.windowsOut.isSlide()));
     }
 
+    // The events a rule can enable for one window at a time; every other event is gated by its own global flag.
+    bool isPerWindowAnimation(AnimationEvent event) {
+      switch (event) {
+      case AnimationEvent::WindowsIn:
+      case AnimationEvent::WindowsOut:
+      case AnimationEvent::WindowsMove:
+      case AnimationEvent::Border:
+      case AnimationEvent::DimUnfocused:
+        return true;
+      default:
+        return false;
+      }
+    }
+
     fx_effect_kind toFxKind(EffectKind kind) {
       switch (kind) {
       case EffectKind::Animation:
@@ -206,6 +220,12 @@ vec4 animation(vec2 uv) {
           return rule.animationWindowsInEnabled.value_or(false);
         case AnimationEvent::WindowsOut:
           return rule.animationWindowsOutEnabled.value_or(false);
+        case AnimationEvent::WindowsMove:
+          return rule.animationWindowsMoveEnabled.value_or(false);
+        case AnimationEvent::Border:
+          return rule.animationBorderEnabled.value_or(false);
+        case AnimationEvent::DimUnfocused:
+          return rule.animationDimUnfocusedEnabled.value_or(false);
         default:
           return false;
         }
@@ -444,9 +464,9 @@ vec4 animation(vec2 uv) {
     }
     const Config::Animation& settings = config().animation;
     const auto binding = settings.eventEffect(event);
-    // windows_in and windows_out are gated per window: a rule can enable one whose global event is off, and that window
-    // still uses the event's global effect.
-    const bool applies = binding.enabled || event == AnimationEvent::WindowsIn || event == AnimationEvent::WindowsOut;
+    // Per-window events are gated per window: a rule can enable one whose global flag is off, and that window still
+    // uses the event's global effect.
+    const bool applies = binding.enabled || isPerWindowAnimation(event);
     if (binding.effect == nullptr || !settings.enabled || !applies || binding.effect->empty()) {
       return nullptr;
     }
