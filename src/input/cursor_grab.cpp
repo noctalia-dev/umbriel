@@ -964,8 +964,9 @@ namespace umbriel {
       return std::nullopt;
     }
     View* view = tiles[hit->tile];
-    // Inside a window its edge band is the window's own surface; a popup over it keeps its clicks.
-    if (under != nullptr && (under != view || cursor_detail::isXdgPopupSurface(surface))) {
+    // A maximized tile does not resize. Inside a window its edge band is the window's own surface; a popup over it
+    // keeps its clicks.
+    if (maximizedTile(view) || (under != nullptr && (under != view || cursor_detail::isXdgPopupSurface(surface)))) {
       return std::nullopt;
     }
     const uint32_t edges = layout.sanitizeResizeEdges(view, hit->edges);
