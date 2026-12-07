@@ -6,12 +6,12 @@
 # prepare() must compile the built-in fade for rule-level enablement, and the inherited effect lookup must use the
 # resolved per-window enablement.
 set -euo pipefail
+source "$UMBRIEL_HARNESS_LIB"
 
-readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
 readonly IMAGE="$UMBRIEL_RUNTIME_DIR/rule-enabled-fade.png"
 readonly DURATION_MS=5000
 
-cat > "${UMBRIEL_CONFIG%/*}/inherit_red.glsl" <<'GLSL'
+cat > "$UMBRIEL_RUNTIME_DIR/inherit_red.glsl" <<'GLSL'
 vec4 animation(vec2 uv) { return vec4(1.0, 0.0, 0.0, 1.0); }
 GLSL
 
@@ -72,21 +72,10 @@ animation.windows_in.enabled = true
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
+# Spawns a 400x240 red client and waits for it to map, so a sample cannot read a frame from before it appeared.
 spawn() {
-  FILL_COLOR=0xFF0000FF "$CLIENT" "$1" 400 240 > "$UMBRIEL_RUNTIME_DIR/$1.log" 2>&1 &
-  for _ in $(seq 80); do
-    if "$UMBRIEL" windows --json | jq -e --arg title "$1" 'any(.[]; .title == $title)' > /dev/null; then
-      return 0
-    fi
-    sleep 0.025
-  done
-  echo "timed out waiting for $1" >&2
-  return 1
-}
-
-sample_blue() {
-  grim "$IMAGE"
-  "$UMBRIEL_PIXEL_PROBE" "$IMAGE" mean "40x40+$1+$2" | awk '{ print $3 }'
+  FILL_COLOR=0xFF0000FF "$UMBRIEL_UNMAP_CLIENT" "$1" 400 240 > "$UMBRIEL_RUNTIME_DIR/$1.log" 2>&1 &
+  await_window "$1"
 }
 
 sample_rgb() {
@@ -100,8 +89,8 @@ sample_rgb() {
 spawn global-off
 spawn rule-enabled
 "$UMBRIEL" clock-advance "$((DURATION_MS / 2))"
-control=$(sample_blue 940 310)
-target=$(sample_blue 280 280)
+read -r _ _ control <<< "$(sample_rgb 940 310)"
+read -r _ _ target <<< "$(sample_rgb 280 280)"
 
 if ((control < 240)); then
   echo "control window with global animation disabled was not opaque: blue=$control"
