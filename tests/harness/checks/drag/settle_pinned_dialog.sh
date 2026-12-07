@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # harness: outputs=1
-# The ride outlives the grab. A pinned release parks its wait on the output's
-# pinned root, so the sheet settles under the drag tree while its dialog rides it.
-# The switch under test moves the pinned parent onto the active workspace, which
-# breaks the transient chain: the pinned presentation must keep owning its
-# subtree's visibility, and the landing must still present the dialog there.
+# The drag carries the dialog only while the drag tree presents it. A pinned
+# release parks its wait on the output's pinned root, so the sheet settles under
+# the drag tree while its dialog rides it. The switch under test moves the pinned
+# parent onto the active workspace and breaks the transient chain; the dialog
+# hides with the workspace it belongs to, because a pinned presentation does not
+# extend a dialog's visibility across workspaces.
 #
 # The dialog sits on its own workspace and the parent is moved onto it, so the
 # switch under test leaves the dialog's workspace entirely.
@@ -73,18 +74,17 @@ if ((settling < SETTLE_DIALOG_FLOOR)); then
   echo "scenario never engaged: the dialog does not draw while the pinned sheet settles (red=$settling)"
   exit 1
 fi
-if ((across < SETTLE_DIALOG_FLOOR)); then
-  echo "the settling drag's dialog was hidden with the workspace (red=$settling -> $across)"
+if ((across != 0)); then
+  echo "the settling drag's dialog stayed drawn on the other workspace (red=$settling -> $across)"
   exit 1
 fi
-if ((landed < SETTLE_DIALOG_FLOOR)); then
-  echo "the dialog stayed hidden after the pinned sheet landed (red=$across -> $landed)"
+if ((landed != 0)); then
+  echo "the dialog did not stay hidden after the pinned sheet landed (red=$across -> $landed)"
   exit 1
 fi
 
-# The pinned presentation ends when the parent unpins. The dialog belongs to the
-# workspace it was left on, which is not the active one, so it must stop drawing
-# instead of lingering under the pinned root.
+# Unpinning changes nothing for a dialog that already hides with its workspace;
+# the assertion keeps the state honest if a later change re-presents the subtree.
 "$UMBRIEL" msg window-focus "$(settle_id "$PARENT")" > /dev/null
 "$UMBRIEL" msg window-toggle-pinned > /dev/null
 "$UMBRIEL" settle > /dev/null
@@ -97,4 +97,4 @@ if ((unpinned != 0)); then
   echo "the pinned dialog stayed drawn after its parent unpinned (red=$unpinned)"
   exit 1
 fi
-echo "a pinned sheet that settles under the drag tree keeps its dialog shown"
+echo "a pinned sheet that settles under the drag tree leaves its dialog with its own workspace"

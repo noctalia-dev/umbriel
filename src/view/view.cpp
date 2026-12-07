@@ -737,18 +737,7 @@ namespace umbriel {
     return false;
   }
 
-  bool View::dragPresentationOwnsVisibility() const {
-    // The transient chain stops where the workspace changes, but a pinned view's
-    // presentation is output-global: its dialogs stay presented with it even when
-    // a switch moved the parent onto another workspace. Follow declared parents
-    // for that question, so the workspace never hides the subtree.
-    for (const View* view = this; view != nullptr; view = view->shellParent()) {
-      if (view->m_pinned) {
-        return true;
-      }
-    }
-    return dragPresentationLive();
-  }
+  bool View::dragPresentationOwnsVisibility() const { return dragPresentationLive(); }
 
   void View::setNodeEnabled(bool enabled) {
     enabled = enabled && !presentationSuppressed();
@@ -903,15 +892,7 @@ namespace umbriel {
     }
 
     wlr_scene_tree* target = homeTree();
-    // A pinned view's presentation is output-global, so its dialog follows it onto
-    // the pinned root even when a workspace switch moved the parent to another
-    // workspace and broke the transient chain.
     View* parent = transientParent();
-    if (parent == nullptr) {
-      if (View* shell = shellParent(); shell != nullptr && shell->pinned()) {
-        parent = shell;
-      }
-    }
     if (parent != nullptr) {
       wlr_scene_tree* parentTree = parent->m_sceneTree->node.parent;
       Output* output = currentOutput();
@@ -996,15 +977,15 @@ namespace umbriel {
     if (View* parent = transientParent()) {
       return parent;
     }
-    // A drag or a pinned presentation is output-global, so a workspace change can
-    // move the parent away from a rider without ending the sequence. The declared
-    // parent still anchors the subtree while it rests in the drag tree or under an
-    // output's pinned root, so a landing or an unpin carries it along.
+    // A workspace change can move a dragged parent away from a rider without ending
+    // the sequence. The declared parent still anchors the subtree while it rests in
+    // the drag tree, so the landing carries the rider out of it. The drag tree is
+    // the only presentation that outlives the workspace change: a pinned parent
+    // stays put, and the rider hides with the workspace it belongs to.
     if (m_sceneTree == nullptr) {
       return nullptr;
     }
-    const bool presented =
-        m_sceneTree->node.parent == m_server->sceneRoots().tree(SceneRoot::Drag) || underPinnedRoot();
+    const bool presented = m_sceneTree->node.parent == m_server->sceneRoots().tree(SceneRoot::Drag);
     return presented ? shellParent() : nullptr;
   }
 

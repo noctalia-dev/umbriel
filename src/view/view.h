@@ -336,9 +336,8 @@ namespace umbriel {
     // A member of a tabbed column other than the one it shows. It keeps its layout slot and stays mapped and configured
     // at that size, but its frame stays disabled whatever else asks to enable it.
     void setTabHidden(bool hidden);
-    // True while the view's visibility belongs above its workspace: a live drag
-    // presentation, or a pinned transient ancestor whose output root presents the
-    // subtree. A workspace must not show or hide a view this returns true for.
+    // True while a live drag presentation decides the view's visibility. A workspace
+    // must not show or hide a view this returns true for.
     bool dragPresentationOwnsVisibility() const;
     bool tabHidden() const { return m_tabHidden; }
     // Minimized: hidden, but keeping its workspace, floating box, stacking slot, and foreign-toplevel handles. Focusing
