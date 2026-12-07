@@ -25,7 +25,8 @@ Each setup on that page has a configuration and keybinds to copy.
 - [Switching](workspaces-switching.md): how a keybind picks a workspace, `--create`, `--pull`, and going back.
 - [Moving between monitors](workspaces-moving.md): moving a workspace, home monitors, and unplugging a monitor.
 - [Configuration](workspaces-configuration.md): every `[[workspace]]` field, per-workspace layouts, and the workspace axis.
-- [Overview](workspaces-overview.md): see and rearrange every workspace at once.
+- [Workspace overview](workspaces-overview.md): see and rearrange every workspace at once.
+- [Spread overview](spread-overview.md): pick any window from one grid of every workspace.
 - [Scratchpads](scratchpad.md): workspaces that open over the current one when you call them up.
 
 ## Global workspace settings

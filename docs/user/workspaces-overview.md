@@ -1,30 +1,8 @@
-# Workspaces Overview
+# Workspace Overview
 
-The overview displays every workspace and lets you navigate, focus, close, and move windows.
+The workspace overview displays every workspace and lets you navigate, focus, close, and move windows. To pick any window from one flat grid instead, use the [spread overview](spread-overview.md).
 
 ![The workspace overview showing the windows of each workspace](assets/workspaces-overview.webp)
-
-## All-window spread
-
-`umbriel msg overview-toggle spread` toggles a fullscreen spread of windows from every workspace and output on the invoking output. A [touchpad gesture](input.md#touchpad-gestures) set to `"overview_spread"` opens it following the fingers. It shares the workspace overview's live windows, decorations, and effects, and its settings: `background_blur`, `colors.overview.background_tint`, and `[animation.overview]`.
-
-Windows travel from their desktop positions. Inactive workspaces supply virtual origins above or below, or to the left or right, following each output's `workspace_axis`. The grid assigns windows to nearby slots to reduce crossings, and never enlarges a window past its own size.
-
-Each output shows its active workspace's background as a rounded inset behind the grid: the mirrored wallpaper with `workspace_wallpaper = true`, otherwise the `workspace_background` fill. Its corners follow `appearance.corner_radius` and its shadow follows `[appearance.shadow]`.
-
-Click a window or press Enter to activate it and return to its workspace. Arrows and Tab select cards; the close button, middle-click, or Delete closes a window. Escape, clicking the background, or `overview-toggle spread` again dismisses the spread. `overview-close` and `overview-toggle` close either mode; `overview-open` and `overview-open spread` switch to their mode when the other one is up. Shortcut badges, close buttons, and title pills work as in the workspace overview. Attached dialogs appear with their parent, and scratchpads retain the workspace overview's hide-on-open behavior. Pinned and minimized windows are included.
-
-Shells can distinguish the modes through the overview event's `mode` field.
-
-### Spread settings
-
-```toml
-[overview.spread]
-all_workspaces = true
-all_outputs = true
-```
-
-`all_outputs = false` spreads each monitor’s windows on that monitor. `all_outputs = true` gathers windows from every monitor onto the invoking monitor. `all_workspaces = false` includes only the active workspace on each included monitor, including its pinned windows. Other windows fade into the wallpaper during entry and return during dismissal.
 
 ## Settings and behavior
 
@@ -54,6 +32,8 @@ shortcut_keys = "1234567890"
 | `shortcut_keys`            | `"1234567890"` | Preferred keys for shortcut badges.                          |
 
 Background blur uses `[appearance.blur]`. Preview backgrounds use `colors.overview.workspace_background` when wallpaper mirroring is disabled or no background surface is available.
+
+Every key except `zoom` and the two scroll factors also applies to the [spread overview](spread-overview.md#settings), which has its own `[overview.spread]` table.
 
 ### Open and navigate
 

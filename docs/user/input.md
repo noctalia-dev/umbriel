@@ -85,7 +85,7 @@ Omitted keys keep the device's default.
 | `click_method`              | device default | `"button_areas"` or `"clickfinger"`.                                                                               |
 | `tap_button_map`            | device default | Buttons for one-, two-, and three-finger taps: `"left_right_middle"` or `"left_middle_right"`.                     |
 
-The [`touchpad_scroll_factor`](window-rules-behavior.md#touchpad-scroll-speed) window rule scales `scroll_factor` further for matching windows. Overview scrolling has its own factors in [Workspaces Overview](workspaces-overview.md#settings-and-behavior).
+The [`touchpad_scroll_factor`](window-rules-behavior.md#touchpad-scroll-speed) window rule scales `scroll_factor` further for matching windows. Overview scrolling has its own factors in [Workspace overview](workspaces-overview.md#settings-and-behavior).
 
 > [!NOTE]
 > A device supports only some scroll methods (`libinput list-devices` shows them); an unsupported one is logged and ignored. In a [per-device rule](#per-device-overrides), `scroll_method` and the mouse `scroll_button` replace each other.
@@ -114,7 +114,7 @@ Each key is the direction the fingers move, independent of `natural_scroll`. The
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `"workspaces"`      | Along the [workspace axis](workspaces-configuration.md#workspace-axis) switches workspaces; across it scrolls the strip. In the workspace overview it moves the filmstrip and pans previews. Content follows `natural_scroll`. |
 | `"overview"`        | Opens the [workspace overview](workspaces-overview.md).                                                                                                                                                                        |
-| `"overview_spread"` | Opens the [window spread](workspaces-overview.md#all-window-spread).                                                                                                                                                           |
+| `"overview_spread"` | Opens the [spread overview](spread-overview.md).                                                                                                                                                                               |
 | `"none"`            | Nothing. When all four directions of a finger count are `"none"`, its swipes go to the focused application.                                                                                                                    |
 
 While the overview or the spread is open, a swipe opposite to the direction that opens it closes it. A mode opened another way closes with a swipe opposite to any overview direction.

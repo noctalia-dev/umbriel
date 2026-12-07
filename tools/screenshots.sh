@@ -103,8 +103,23 @@ if [[ ${SHOTS_INNER:-} ]]; then
   u msg column-toggle-tabbed >/dev/null
   shot tab-groups
 
+  # A small float alone on a second workspace shows previews differ and gives the spread more than one origin.
+  u msg workspace-switch --index 2 >/dev/null
+  want=$(($(count) + 1))
+  u msg spawn-floating "foot -W 46x9 -T Shell sh -c 'cat \"$HOME/session.txt\"; exec cat'" >/dev/null
+  for _ in $(seq 50); do
+    [[ $(count) -ge $want ]] && break
+    sleep 0.2
+  done
+  u msg window-move-to top_right 56 56 >/dev/null # the top of the preview is what the overview shows
+  u msg workspace-switch --index 1 >/dev/null
+
   u msg overview-open >/dev/null
   shot workspaces-overview
+  u msg overview-close >/dev/null
+
+  u msg overview-open spread >/dev/null
+  shot spread-overview
   u msg overview-close >/dev/null
 
   exit 0
@@ -155,8 +170,10 @@ printf 'include=%s/config/foot/themes/noctalia\nfont=monospace:size=11\npad=12x1
 
 # Render Noctalia's built-in templates (umbriel/noctalia.toml, foot/themes/noctalia, luciole/colors.toml and
 # others) from the Ayu dark palette into the throwaway config. Hooks for absent programs warn harmlessly.
+# Templates such as luciole's also read the light variant, so the dark palette stands in for it.
+jq '.light = .dark' "$root/tools/screenshots/ayu-dark.json" >"$tmp/theme.json"
 HOME=$home XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data" XDG_STATE_HOME="$tmp/state" \
-  XDG_CACHE_HOME="$tmp/cache" noctalia theme --theme-json "$root/tools/screenshots/ayu-dark.json" \
+  XDG_CACHE_HOME="$tmp/cache" noctalia theme --theme-json "$tmp/theme.json" \
   --builtin-config --default-mode dark >/dev/null 2>&1
 
 # luciole's icon theme comes from the desktop settings (GSettings, here a plain key file).

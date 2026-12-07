@@ -256,7 +256,7 @@ Names, `--index` positions, `--create`, and `--pull` are described in [Workspace
 
 ## Overview
 
-Dragging windows between previews and creating workspaces by dropping into a gap are described in [Overview](workspaces-overview.md).
+Dragging windows between previews and creating workspaces by dropping into a gap are described in [Workspace overview](workspaces-overview.md). The window spread is described in [Spread overview](spread-overview.md).
 
 | Action                     | Effect                                                     |
 | -------------------------- | ---------------------------------------------------------- |

@@ -528,6 +528,7 @@ blur_optimized = false
 # Built-in overview and animation values are used. The top-left hot corner opens
 # the overview after a short delay.
 # Overview: https://docs.noctalia.dev/umbriel/workspaces-overview/
+# Spread: https://docs.noctalia.dev/umbriel/spread-overview/
 # Animation: https://docs.noctalia.dev/umbriel/animation/
 #
 # [overview]

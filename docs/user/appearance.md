@@ -66,7 +66,7 @@ badge = "#7AA3FFFF"
 | `workspace_background` | Background behind each workspace preview.  |
 | `badge`                | Shortcut badge color.                      |
 
-See [Workspaces Overview](workspaces-overview.md#settings-and-behavior) for overview behavior.
+See [Workspace overview](workspaces-overview.md#settings-and-behavior) and [Spread overview](spread-overview.md) for overview behavior.
 
 ## Windows
 
