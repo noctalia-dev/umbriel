@@ -299,6 +299,70 @@ await_window_closed() {
   echo "window still open: $1"; return 1
 }
 
+# Shared fixture for the rule-enabled border checks: [animation.border] disabled with a shader configured, a target whose
+# rule enables that animation at $1 ("true" or "false"), and a peer to move focus to. Both windows float at fixed
+# positions so rule_enabled_border_rgb() samples the target's 4px top border strip.
+rule_enabled_border_config() {
+  local enabled=${1:-true}
+  cat > "$UMBRIEL_RUNTIME_DIR/border_inherit_red.glsl" <<'GLSL'
+vec4 animation(vec2 uv) { return vec4(1.0, 0.0, 0.0, 1.0); }
+GLSL
+  cat >> "$UMBRIEL_CONFIG" <<CONFIG
+[colors]
+backdrop = "#000000FF"
+[appearance]
+border_width = 4
+outer_border_width = 0
+corner_radius = 0
+[appearance.shadow]
+enabled = false
+[animation]
+enabled = true
+duration_ms = 5000
+curve = "linear"
+[animation.border]
+enabled = false
+effect = "border_inherit_red"
+[animation.windows_in]
+enabled = false
+[animation.windows_out]
+enabled = false
+[animation.windows_move]
+enabled = false
+[animation.dim_unfocused]
+enabled = false
+[effects.preset.border_inherit_red]
+kind = "animation"
+shader = "border_inherit_red.glsl"
+[[window_rule]]
+match.title = "^border-target\$"
+default_floating = true
+default_floating_size_px = { width = 400, height = 240 }
+default_position = { x = 100, y = 180, anchor = "top_left" }
+animation.border.enabled = $enabled
+[[window_rule]]
+match.title = "^border-peer\$"
+default_floating = true
+default_floating_size_px = { width = 400, height = 240 }
+default_position = { x = 760, y = 180, anchor = "top_left" }
+CONFIG
+}
+
+# Spawns the two floating clients rule_enabled_border_config() positions.
+spawn_rule_enabled_border_windows() {
+  local title
+  for title in border-target border-peer; do
+    FILL_COLOR=0xFF0000FF "$UMBRIEL_UNMAP_CLIENT" "$title" 400 240 > "$UMBRIEL_RUNTIME_DIR/$title.log" 2>&1 &
+    await_window "$title"
+  done
+}
+
+# Mean colour of border-target's 4px top border strip, which the fixture places at x=100 y=180, 400x240.
+rule_enabled_border_rgb() {
+  grim "$UMBRIEL_RUNTIME_DIR/border.png"
+  "$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/border.png" mean "40x4+280+177" | awk '{ print $1, $2, $3 }'
+}
+
 # Compare mean RGB with three levels of tolerance for framebuffer rounding.
 assert_region_rgb() {
   local frame=$1 region=$2 er=$3 eg=$4 eb=$5 label=${6:-$1:$2} r g b
