@@ -4,16 +4,15 @@
 # must then run the animation instead of holding its last frame. Regression: the held-versus-animated decision must
 # follow the resolved per-window close state, and the held list must only take snapshots that were captured held.
 set -euo pipefail
+source "$UMBRIEL_HARNESS_LIB"
 
-readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
 readonly IMAGE="$UMBRIEL_RUNTIME_DIR/rule-enabled-tiled-close.png"
-readonly CLIENT_LOG="$UMBRIEL_RUNTIME_DIR/rule-close-tile.log"
 
-cat > "${UMBRIEL_CONFIG%/*}/rule_close_green.glsl" <<'GLSL'
+cat > "$UMBRIEL_RUNTIME_DIR/rule_close_green.glsl" <<'GLSL'
 vec4 animation(vec2 uv) { return vec4(0.0, 1.0, 0.0, 1.0); }
 GLSL
 
-cat >> "$UMBRIEL_CONFIG" <<'EOF'
+cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
 
 [colors]
 backdrop = "#000000FF"
@@ -53,48 +52,25 @@ shader = "rule_close_green.glsl"
 [[window_rule]]
 match.title = "^rule-close-tile$"
 animation.windows_out.enabled = true
-EOF
+CONFIG
 "$UMBRIEL" msg config-reload > /dev/null
 
-# Red content, so a close that animates through the green effect and one that holds the last frame are both
-# unmistakable against the black backdrop.
-FILL_COLOR=0xFFFF0000 "$CLIENT" rule-close-tile 800 500 > "$CLIENT_LOG" 2>&1 &
-window=
-for _ in $(seq 80); do
-  window=$("$UMBRIEL" windows --json | jq -c '.[] | select(.title == "rule-close-tile")')
-  [[ -n $window ]] && break
-  sleep 0.025
-done
-if [[ -z $window ]]; then
-  echo "rule-enabled close client did not map"
-  exit 1
-fi
+# Red content, so a close that animates through the green effect, one that holds its last frame, and the black backdrop
+# are each unmistakable.
+FILL_COLOR=0xFFFF0000 "$UMBRIEL_UNMAP_CLIENT" rule-close-tile 800 500 > "$UMBRIEL_RUNTIME_DIR/rule-close-tile.log" 2>&1 &
+await_window rule-close-tile
+window=$(window_by_title rule-close-tile)
 if [[ $(jq -r '.floating' <<< "$window") != false ]]; then
   echo "rule-enabled close client did not tile: $window"
   exit 1
 fi
-
 sample_x=$(jq -r '.x + (.w / 2 | floor)' <<< "$window")
 sample_y=$(jq -r '.y + (.h / 2 | floor)' <<< "$window")
-window_id=$(jq -r .id <<< "$window")
 
 # Animation time only moves by clock-advance; the 2000 ms advance later finishes the 1600 ms windows_out timeline.
 "$UMBRIEL" clock-freeze
-"$UMBRIEL" msg window-close "$window_id" > /dev/null
-for _ in $(seq 80); do
-  grep -q '^unmapped$' "$CLIENT_LOG" && break
-  sleep 0.025
-done
-if ! grep -q '^unmapped$' "$CLIENT_LOG"; then
-  echo "rule-enabled close client did not unmap"
-  exit 1
-fi
-for _ in $(seq 80); do
-  if ! "$UMBRIEL" windows --json | jq -e 'any(.[]; .title == "rule-close-tile")' > /dev/null; then
-    break
-  fi
-  sleep 0.025
-done
+"$UMBRIEL" msg window-close "$(jq -r .id <<< "$window")" > /dev/null
+await_window_closed rule-close-tile
 
 sample() {
   grim "$IMAGE"
