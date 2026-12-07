@@ -303,8 +303,11 @@ namespace umbriel {
       wlr_ext_workspace_handle_v1_set_hidden(m_handle, false);
     }
     if (!m_scratchpad) {
+      // An attached workspace's trees stay enabled; per-view visibility follows the active workspace.
       wlr_scene_node_reparent(&m_tree->node, group.output()->viewRoot());
       wlr_scene_node_reparent(&m_fullscreenTree->node, group.output()->fullscreenRoot());
+      wlr_scene_node_set_enabled(&m_tree->node, true);
+      wlr_scene_node_set_enabled(&m_fullscreenTree->node, true);
       for (View* view : m_views) {
         view->restoreFloatingPosition();
       }
@@ -323,6 +326,10 @@ namespace umbriel {
     group.server()->scheduleIpcWindowsEvent();
     group.server()->scheduleIpcWorkspacesEvent();
     markArrange(false);
+  }
+
+  bool Workspace::onPoweredOutput() const {
+    return m_group != nullptr && m_group->output() != nullptr && m_group->output()->wlr()->enabled;
   }
 
   void Workspace::transferTo(WorkspaceGroup& group) {

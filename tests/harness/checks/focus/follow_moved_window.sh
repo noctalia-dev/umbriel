@@ -95,7 +95,7 @@ wait_for_active follow-left
 expect_motion_at follow-left "$(($(field follow-left w) / 2))" "$(($(field follow-left h) / 2))" "after the swap"
 
 # A floating move does the same.
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 spawn follow-float-kept
 "$UMBRIEL" settle
 wait_for_active follow-float-kept

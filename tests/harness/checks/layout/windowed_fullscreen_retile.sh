@@ -74,7 +74,7 @@ expect_windowed_fullscreen() {
 workspace=0
 for layout in dwindle master; do
   workspace=$((workspace + 1))
-  "$UMBRIEL" msg workspace-switch "$workspace" > /dev/null
+  "$UMBRIEL" msg workspace-switch --index "$workspace" > /dev/null
   "$UMBRIEL" msg workspace-set-layout "$layout" > /dev/null
   video="video-$layout"
   spawn "$video"

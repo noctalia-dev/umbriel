@@ -37,7 +37,7 @@ for change in option layout workspace_disabled workspace_tiling; do
   destination_mode=stacking
   [[ $change != workspace_tiling ]] || destination_mode=scrolling
   write_policy true "$destination_mode"
-  "$UMBRIEL" msg workspace-switch 1 >/dev/null
+  "$UMBRIEL" msg workspace-switch --index 1 >/dev/null
   "$UMBRIEL" msg workspace-set-layout stacking >/dev/null
   title=drop-zone-policy-$change
   "$UMBRIEL_FRACTIONAL_CLIENT" "$title" 480 300 >"$UMBRIEL_RUNTIME_DIR/$change.log" 2>&1 &
@@ -59,7 +59,7 @@ for change in option layout workspace_disabled workspace_tiling; do
   elif [[ $change == layout ]]; then
     "$UMBRIEL" msg workspace-set-layout scrolling >/dev/null
   else
-    "$UMBRIEL" msg workspace-switch 2 >/dev/null
+    "$UMBRIEL" msg workspace-switch --index 2 >/dev/null
   fi
   "$UMBRIEL" settle >/dev/null
   grim "$UMBRIEL_RUNTIME_DIR/disabled-$change.png"

@@ -86,7 +86,7 @@ Removing a scratchpad on reload restores its windows to their saved destinations
 
 ## Layout
 
-A scratchpad arranges its windows like a workspace of its own, outside every monitor's workspace list. Its windows float by default, as in the `stacking` layout. A named scratchpad accepts the `layout` keys of a [`[[workspace]]` rule](workspaces.md#available-fields), so it can tile its windows instead:
+A scratchpad arranges its windows like a workspace of its own, outside every monitor's workspace list. Its windows float by default, as in the `stacking` layout. A named scratchpad accepts the `layout` keys of a [`[[workspace]]` rule](workspaces-configuration.md#available-fields), so it can tile its windows instead:
 
 ```toml
 [[scratchpad]]

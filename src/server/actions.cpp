@@ -97,15 +97,6 @@ namespace umbriel {
           const auto plan = server.planNamedWorkspaceCreation(name->value, selector.create, preferred);
           return plan ? server.materializeNamedWorkspace(*plan) : std::unexpected(plan.error());
         }
-        if (!selector.create && !findDeclaredWorkspace(config(), name->value)) {
-          if (const auto parsedIndex = workspaceSelectorIndex(name->value)) {
-            Workspace* target = group != nullptr ? group->workspaceAtClamped(*parsedIndex - 1) : nullptr;
-            if (target == nullptr) {
-              return std::unexpected("unknown workspace position: " + name->value);
-            }
-            return target;
-          }
-        }
         if (!allowMaterialize) {
           return std::unexpected("unknown workspace: " + name->value);
         }
@@ -1722,37 +1713,17 @@ namespace umbriel {
       const bool pull = std::holds_alternative<WorkspaceName>(selector->reference)
           && (selector->pull || config().workspaces.crossOutputSwitch == CrossOutputSwitch::Pull);
       if (pull && focusedGroup != nullptr && targetGroup != nullptr && targetGroup != focusedGroup) {
-        if (destinationWs->active() && focusedGroup->active() != nullptr) {
-          // Active on another output: swap the two workspaces between outputs cleanly without exceeding capacity.
-          Workspace* localActive = focusedGroup->active();
-          auto pulled = targetGroup->detachWorkspace(*destinationWs);
-          if (pulled != nullptr) {
-            pulled->clearDisplacedFrom();
-            std::string transferError;
-            if (!focusedGroup->transferTo(*localActive, *targetGroup, &transferError, true)) {
-              targetGroup->adoptWorkspace(std::move(pulled), true);
-              return reject(error, transferError);
-            }
-            Workspace* adopted = focusedGroup->adoptWorkspace(std::move(pulled), true);
-            if (adopted != nullptr) {
-              server.recordFocusedWorkspace(adopted);
-              server.cursor()->clearConstraint();
-              server.refocus(preferred);
-              server.cursor()->refocusAfterSceneChange();
-            }
-            return true;
-          }
-        } else {
-          std::string transferError;
-          if (!targetGroup->transferTo(*destinationWs, *focusedGroup, &transferError, true)) {
-            return reject(error, transferError);
-          }
-          server.recordFocusedWorkspace(destinationWs);
-          server.cursor()->clearConstraint();
-          server.refocus(preferred);
-          server.cursor()->refocusAfterSceneChange();
-          return true;
+        // Pulling moves the workspace here and never sends this output's workspace away: both outputs keep their
+        // own inventories, and the source shows its previous workspace.
+        std::string transferError;
+        if (!targetGroup->transferTo(*destinationWs, *focusedGroup, &transferError, true)) {
+          return reject(error, transferError);
         }
+        server.recordFocusedWorkspace(destinationWs);
+        server.cursor()->clearConstraint();
+        server.refocus(preferred);
+        server.cursor()->refocusAfterSceneChange();
+        return true;
       }
 
       targetGroup->select(destinationWs);

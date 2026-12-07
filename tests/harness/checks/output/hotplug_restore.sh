@@ -130,7 +130,7 @@ wait_for_output hotplug-second HEADLESS-2
 "$UMBRIEL" output-create HEADLESS-1 > /dev/null
 wait_for_home hotplug-first HEADLESS-1/2
 wait_for_home hotplug-second HEADLESS-1/3
-wait_for_home hotplug-other HEADLESS-2/2
+wait_for_home hotplug-other HEADLESS-2/1
 wait_for_active_workspace HEADLESS-1 4
 if [[ $(workspace_named_for_window hotplug-first) != false \
       || $(workspace_named_for_window hotplug-second) != false ]]; then

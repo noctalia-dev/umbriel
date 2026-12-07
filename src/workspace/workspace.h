@@ -109,6 +109,9 @@ namespace umbriel {
       m_order = order;
     }
     bool attached() const { return m_group != nullptr; }
+    // On an output that is powered and on the desktop. A workspace on a powered-off output keeps its name, but
+    // automatic placement must not send windows or focus to a blank screen.
+    bool onPoweredOutput() const;
     void detachFromGroup();
     void attachToGroup(WorkspaceGroup& group);
     bool transferred() const { return m_transferred; }
@@ -568,7 +571,6 @@ namespace umbriel {
     Workspace* active() const { return m_active; }
     Workspace* previous() const { return m_previous; }
     bool dynamic() const { return m_dynamic; }
-    bool manual() const { return m_manual; }
     bool hasCapacity() const { return storedWorkspaceCount() < kMaxWorkspaces; }
     Workspace* workspaceAt(size_t index) const;
     Workspace* workspaceAtClamped(size_t index) const;
@@ -654,6 +656,13 @@ namespace umbriel {
     );
     size_t canonicalInsertIndex(const Workspace& incoming) const;
     Workspace* appendDynamicWorkspace();
+    // The workspace an output takes when it has none of its own: the lowest free global number on a "global" output,
+    // else an anonymous one.
+    Workspace* appendFallbackWorkspace();
+    // True while the active workspace is the empty fallback of a global output, which an arriving workspace replaces.
+    bool replacesFallback() const;
+    // On a global output, give an anonymous workspace the lowest free global number before it joins the inventory.
+    void claimGlobalName(Workspace& workspace);
     Workspace* prependDynamicWorkspace();
     void refreshWorkspaceMetadata();
     bool pruneDisplacedWorkspaces();
@@ -683,7 +692,7 @@ namespace umbriel {
     Workspace* m_active = nullptr;
     Workspace* m_previous = nullptr;
     bool m_dynamic = false;
-    bool m_manual = false;
+    bool m_global = false;
     WorkspaceAxis m_workspaceAxis = WorkspaceAxis::Vertical;
     std::vector<std::unique_ptr<Workspace>> m_workspaces;
     std::vector<std::unique_ptr<Workspace>> m_reservedWorkspaces;

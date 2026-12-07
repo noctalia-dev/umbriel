@@ -409,6 +409,8 @@ namespace umbriel {
     // Pure session-wide lookup of a live named workspace (attached or unattached). Never mutates or creates.
     Workspace* findWorkspaceByName(std::string_view name) const;
     bool isWorkspaceNameClaimed(std::string_view name) const;
+    // The lowest positive number no live or declared workspace uses as its name.
+    int lowestFreeWorkspaceNumber() const;
     // Pure planner for materializing a declared or `--create` named workspace.
     struct CreateWorkspacePlan {
       std::string name;

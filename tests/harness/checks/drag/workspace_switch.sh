@@ -79,7 +79,7 @@ if ((peer_before < 9000)); then
   exit 1
 fi
 
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 assert_drag "switch start" "480 200 400 300"
 "$UMBRIEL" clock-advance 1000
 assert_drag "switch midpoint" "480 200 400 300"
@@ -92,10 +92,10 @@ if ((peer_after != 0)); then
 fi
 
 # Reverse a switch before it finishes while the same pointer grab stays active.
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 "$UMBRIEL" clock-advance 500
 assert_drag "return toward source" "480 200 400 300"
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 "$UMBRIEL" clock-advance 2000
 assert_drag "interrupted switch" "480 200 400 300"
 pointer_release
@@ -115,7 +115,7 @@ sed -i '/^\[animation.workspaces\]/,/^\[colors\]/{s/^enabled = true$/enabled = f
 pointer_hold 1280 720 mod logo move 580 300 press 272 move 660 300 -- release 272 mod none
 shadow_x=964
 assert_drag "second grab" "560 200 400 300"
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 assert_drag "switch without animation" "560 200 400 300"
 "$UMBRIEL" msg overview-open > /dev/null
 pointer_release
@@ -128,7 +128,7 @@ if [[ $cancelled != "0 0 0 0" ]]; then
   echo "the cancelled drag stayed visible on an inactive workspace: $cancelled"
   exit 1
 fi
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 "$UMBRIEL" settle
 assert_drag "cancelled window shown on its source" "560 200 400 300"
 

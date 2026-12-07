@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # harness: outputs=2
 # Global workspace identity: unique names across outputs, home_output, persistent=false materialization & pruning,
-# --create, --pull (move inactive / swap active), canonical insertion order, workspace-return-home,
+# --create, --pull (moves only the pulled workspace), canonical insertion order, workspace-return-home,
 # cross-output workspace-focus-last, and immutable ws-<N> IDs with updated window output on transfer (#747).
 set -euo pipefail
 
@@ -140,12 +140,12 @@ if [[ $win_check != "HEADLESS-1:$ws3_id" ]]; then
   exit 1
 fi
 
-# 7. --pull on an active remote workspace swaps it with the current output's active workspace.
+# 7. --pull on an active remote workspace moves only that workspace; the pulling output keeps its own.
 "$UMBRIEL" msg workspace-switch 3 > /dev/null
 "$UMBRIEL" msg workspace-switch 4 > /dev/null
 "$UMBRIEL" msg workspace-switch 3 --pull > /dev/null
-if [[ $(ws_field 3 output) != "HEADLESS-2" || $(ws_field 4 output) != "HEADLESS-1" ]]; then
-  echo "--pull active swap failed: 3=$(ws_field 3 output), 4=$(ws_field 4 output)"
+if [[ $(ws_field 3 output) != "HEADLESS-2" || $(ws_field 4 output) != "HEADLESS-2" ]]; then
+  echo "--pull did not move only 3: 3=$(ws_field 3 output), 4=$(ws_field 4 output)"
   exit 1
 fi
 

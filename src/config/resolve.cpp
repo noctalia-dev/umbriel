@@ -55,7 +55,7 @@ namespace umbriel {
 
     bool workspaceRuleMatches(const WorkspaceConfig& rule, const OutputRule::WorkspaceInventory& inventory) {
       if (rule.index) {
-        if (std::holds_alternative<OutputRule::ManualWorkspaces>(inventory)) {
+        if (std::holds_alternative<OutputRule::GlobalWorkspaces>(inventory)) {
           return *rule.index >= 1 && static_cast<size_t>(*rule.index) <= kMaxWorkspaces;
         }
         return static_cast<size_t>(*rule.index) <= workspaceInventorySize(inventory);
@@ -883,9 +883,9 @@ namespace umbriel {
       return result;
     }
 
-    // Both "manual" and string-list shorthand use manual strip mode; declared
+    // Both "global" and string-list shorthand use global strip mode; declared
     // named workspaces are materialized globally by the server.
-    result.manual = true;
+    result.global = true;
     return result;
   }
 

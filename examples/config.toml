@@ -278,7 +278,7 @@ numlock_toggle = true
 # For global named workspaces (e.g. `workspaces = ["1", "2"]` or `[[workspace]]`), drop `--index`:
 #   "Mod+1" = "workspace-switch 1"            # jump to named workspace "1" on whichever output holds it
 #   "Mod+1" = "workspace-switch 1 --create"   # or create "1" on demand if not declared
-#   "Mod+Ctrl+1" = "workspace-switch 1 --pull" # pull "1" onto this output (swaps if active elsewhere)
+#   "Mod+Ctrl+1" = "workspace-switch 1 --pull" # move "1" onto this output, wherever it is
 # Move the whole workspace, retaining its name, layout, and windows.
 # "Mod+Ctrl+Page_Down" = "workspace-move-to-output-next"
 # "Mod+Ctrl+Page_Up" = "workspace-move-to-output-previous"

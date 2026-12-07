@@ -183,7 +183,7 @@ done
 
 XDG_DECORATION=server "$UMBRIEL_FRACTIONAL_CLIENT" bounded-deferred 480 300 > "$UMBRIEL_RUNTIME_DIR/deferred.log" 2>&1 &
 title_bar_wait_field bounded-deferred floating false
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 "$UMBRIEL" msg window-focus-warp "$(title_bar_window bounded-deferred | jq -r .id)" > /dev/null
 "$UMBRIEL" msg window-toggle-floating > /dev/null
 title_bar_wait_box bounded-deferred 1270x682+5+33
@@ -192,7 +192,7 @@ check_frame bounded-deferred
 "$UMBRIEL" msg window-close "$(title_bar_window bounded-deferred | jq -r .id)" > /dev/null
 title_bar_wait_absent bounded-deferred
 
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 sed -i 's/^mode = "1280x720"$/mode = "1600x900"/;s/^scale = 1[.]0$/scale = 1.25/' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
 "$UMBRIEL_LAYER_CLIENT" HEADLESS-1 96 > "$UMBRIEL_RUNTIME_DIR/panel.log" 2>&1 &

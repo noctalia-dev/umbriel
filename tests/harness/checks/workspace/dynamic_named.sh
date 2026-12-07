@@ -163,17 +163,17 @@ expect_named_state() {
   fi
 }
 
-# Initial materialization: "2" is claimed globally, so anonymous sentinels skip "2" and label themselves "1".
+# Initial materialization: anonymous sentinels carry their positions; only a name in the same strip is skipped.
 write_config master present HEADLESS-2
 expect_inventory "initial materialization" \
   '[["2",1,"master"],["GLOBAL",2,"dwindle"],["3",3,"scrolling"]]' \
-  '[["RIGHT",1,"scrolling"],["1",2,"scrolling"]]'
+  '[["RIGHT",1,"scrolling"],["2",2,"scrolling"]]'
 
 numeric_id=$(workspace_id HEADLESS-1 2)
 global_id=$(workspace_id HEADLESS-1 GLOBAL)
 right_id=$(workspace_id HEADLESS-2 RIGHT)
 left_sentinel_id=$(workspace_id HEADLESS-1 3)
-right_sentinel_id=$(workspace_id HEADLESS-2 1)
+right_sentinel_id=$(workspace_id HEADLESS-2 2)
 
 if [[ -z $numeric_id || -z $global_id || -z $right_id || -z $left_sentinel_id || -z $right_sentinel_id ]]; then
   echo "initial workspaces missing ids: $("$UMBRIEL" workspaces --json)"
@@ -210,7 +210,7 @@ destroy_window dynamic-right "$dynamic_right_pid"
 wait_for_focused_workspace "$global_id"
 expect_inventory "empty named persistence" \
   '[["2",1,"master"],["GLOBAL",2,"dwindle"],["3",3,"scrolling"]]' \
-  '[["RIGHT",1,"scrolling"],["1",2,"scrolling"]]'
+  '[["RIGHT",1,"scrolling"],["2",2,"scrolling"]]'
 expect_stable_id HEADLESS-1 2 "$numeric_id"
 expect_stable_id HEADLESS-1 3 "$left_sentinel_id"
 
@@ -225,12 +225,12 @@ wait_for_window_workspace dynamic-position-two "$global_id"
 write_config scrolling present HEADLESS-2
 expect_inventory "layout-only reload" \
   '[["2",1,"scrolling"],["GLOBAL",2,"dwindle"],["3",3,"scrolling"]]' \
-  '[["RIGHT",1,"scrolling"],["1",2,"scrolling"]]'
+  '[["RIGHT",1,"scrolling"],["2",2,"scrolling"]]'
 expect_stable_id HEADLESS-1 2 "$numeric_id"
 expect_stable_id HEADLESS-1 GLOBAL "$global_id"
 expect_stable_id HEADLESS-2 RIGHT "$right_id"
 expect_stable_id HEADLESS-1 3 "$left_sentinel_id"
-expect_stable_id HEADLESS-2 1 "$right_sentinel_id"
+expect_stable_id HEADLESS-2 2 "$right_sentinel_id"
 
 # Removing the empty inactive numeric name prunes it while keeping unrelated IDs intact.
 "$UMBRIEL" msg workspace-switch GLOBAL > /dev/null
@@ -238,18 +238,18 @@ wait_for_focused_workspace "$global_id"
 write_config scrolling absent HEADLESS-2
 expect_inventory "named declaration removal" \
   '[["GLOBAL",1,"scrolling"],["2",2,"dwindle"]]' \
-  '[["RIGHT",1,"scrolling"],["1",2,"scrolling"]]'
+  '[["RIGHT",1,"scrolling"],["2",2,"scrolling"]]'
 expect_missing_id "$numeric_id" "named declaration removal"
 expect_stable_id HEADLESS-1 GLOBAL "$global_id"
 expect_stable_id HEADLESS-2 RIGHT "$right_id"
 expect_stable_id HEADLESS-1 2 "$left_sentinel_id"
-expect_stable_id HEADLESS-2 1 "$right_sentinel_id"
+expect_stable_id HEADLESS-2 2 "$right_sentinel_id"
 
 # Readding the declaration creates a fresh named workspace without disturbing existing IDs.
 write_config scrolling present HEADLESS-2
 expect_inventory "named declaration readdition" \
   '[["2",1,"scrolling"],["GLOBAL",2,"dwindle"],["3",3,"scrolling"]]' \
-  '[["RIGHT",1,"scrolling"],["1",2,"scrolling"]]'
+  '[["RIGHT",1,"scrolling"],["2",2,"scrolling"]]'
 readded_numeric_id=$(workspace_id HEADLESS-1 2)
 if [[ -z $readded_numeric_id || $readded_numeric_id == "$numeric_id" || $readded_numeric_id == "$left_sentinel_id" ]]; then
   echo "readded workspace did not get a fresh id: $readded_numeric_id"

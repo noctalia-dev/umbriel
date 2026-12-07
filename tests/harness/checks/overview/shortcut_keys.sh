@@ -133,7 +133,7 @@ fi
 "$UMBRIEL" msg overview-close > /dev/null
 
 write_config
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 finish
 "$UMBRIEL" msg overview-open > /dev/null
 finish

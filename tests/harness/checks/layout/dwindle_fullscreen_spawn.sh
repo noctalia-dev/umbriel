@@ -121,7 +121,7 @@ wait_for_fullscreen_query \
 
 WS1=$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.index == 1) | .id')
 WS2=$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.index == 2) | .id')
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 "$CLIENT" dwindle-fullscreen-target > "$TARGET_LOG" 2>&1 &
 wait_for_query \
   '[.[] | select(.title == "dwindle-fullscreen-target" and .active and .focused)] | length == 1' \
@@ -130,7 +130,7 @@ wait_for_query \
 wait_for_fullscreen_query \
   '[.surfaces[] | select(.title == "dwindle-fullscreen-target" and .fullscreen)] | length == 1' \
   "target workspace window did not enter fullscreen"
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 
 mkfifo "$TITLE_FIFO"
 exec {title_fd}<>"$TITLE_FIFO"
@@ -153,15 +153,15 @@ late_id=$("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "dwindle-ful
 
 WS1=$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.index == 1) | .id')
 WS2=$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.index == 2) | .id')
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 "$UMBRIEL" msg window-focus "$target_id" > /dev/null
 "$UMBRIEL" msg window-toggle-fullscreen > /dev/null
 wait_for_fullscreen_query \
   '[.surfaces[] | select(.title == "dwindle-fullscreen-target" and .fullscreen)] | length == 1' \
   "target window did not re-enter fullscreen"
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 "$UMBRIEL" msg window-focus "$third_id" > /dev/null
-"$UMBRIEL" msg window-move-to-workspace 2 > /dev/null
+"$UMBRIEL" msg window-move-to-workspace --index 2 > /dev/null
 wait_for_query \
   '[.[] | select(.title == "dwindle-fullscreen-third" and .workspace == "'"$WS2"'")] | length == 1' \
   "third window did not move to workspace 2"
@@ -186,7 +186,7 @@ wait_for_fullscreen_query \
 # A move onto the workspace the window already occupies is not an arrival. settle waits for every configure an
 # erroneous exit would send to be acknowledged, so the fullscreen state read after it is final.
 "$UMBRIEL" msg window-focus "$late_id" > /dev/null
-"$UMBRIEL" msg window-move-to-workspace 2 > /dev/null
+"$UMBRIEL" msg window-move-to-workspace --index 2 > /dev/null
 "$UMBRIEL" settle
 state=$("$UMBRIEL" tearing --json)
 if ! jq -e '[.surfaces[] | select(.title == "dwindle-fullscreen-target") | .fullscreen] == [true]' <<< "$state" \
@@ -195,11 +195,11 @@ if ! jq -e '[.surfaces[] | select(.title == "dwindle-fullscreen-target") | .full
   exit 1
 fi
 
-"$UMBRIEL" msg window-move-to-workspace 1 > /dev/null
+"$UMBRIEL" msg window-move-to-workspace --index 1 > /dev/null
 wait_for_query \
   '[.[] | select(.title == "dwindle-fullscreen-late" and .workspace == "'"$WS1"'")] | length == 1' \
   "late window did not move to workspace 1"
-"$UMBRIEL" msg window-move-to-workspace 2 > /dev/null
+"$UMBRIEL" msg window-move-to-workspace --index 2 > /dev/null
 wait_for_query \
   '[.[] | select(.title == "dwindle-fullscreen-late" and .workspace == "'"$WS2"'")] | length == 1' \
   "late window did not move back to workspace 2"
@@ -217,11 +217,11 @@ wait_for_fullscreen_query \
   '[.surfaces[] | select(.title == "dwindle-fullscreen-target" and .fullscreen)] | length == 1' \
   "target window did not enter fullscreen on the scrolling workspace"
 "$UMBRIEL" msg window-focus "$third_id" > /dev/null
-"$UMBRIEL" msg window-move-to-workspace 1 > /dev/null
+"$UMBRIEL" msg window-move-to-workspace --index 1 > /dev/null
 wait_for_query \
   '[.[] | select(.title == "dwindle-fullscreen-third" and .workspace == "'"$WS1"'")] | length == 1' \
   "third window did not move to workspace 1"
-"$UMBRIEL" msg window-move-to-workspace 2 > /dev/null
+"$UMBRIEL" msg window-move-to-workspace --index 2 > /dev/null
 wait_for_query \
   '[.[] | select(.title == "dwindle-fullscreen-third" and .workspace == "'"$WS2"'")] | length == 1' \
   "third window did not move back to the scrolling workspace"

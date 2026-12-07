@@ -580,7 +580,7 @@ if line is None:
 if occupancy(json.loads(line)) != {1: True, 2: False}:
     raise SystemExit(f"static inventory does not report the mapped window's workspace as occupied: {line!r}")
 
-action("workspace-switch", "2")
+action("workspace-switch", "--index", "2")
 client = subprocess.Popen(
     ["foot", "--title=ipc-occupancy", "sh", "-c", "sleep 120"],
     stdout=subprocess.DEVNULL,
@@ -593,7 +593,7 @@ finally:
     client.wait(timeout=10)
 buf = await_occupancy(sub, buf, {1: True, 2: False}, "closing the workspace's only window")
 sub.close()
-action("workspace-switch", "1")
+action("workspace-switch", "--index", "1")
 PY
 wait_for_windows 1
 

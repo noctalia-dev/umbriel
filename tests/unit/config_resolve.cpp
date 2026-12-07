@@ -268,10 +268,10 @@ UMBRIEL_TEST(workspaceInventoryResolvesStaticAndDynamicOutputs) {
   CHECK(umbriel::workspaceRuleTargetExists(config, countedIndex));
   config.workspaceRules.push_back(std::move(countedIndex));
 
-  // Shorthand `workspaces = ["main", "web"]` sets DP-1 to manual mode and registers global declarations.
+  // Shorthand `workspaces = ["main", "web"]` sets DP-1 to global mode and registers global declarations.
   const auto staticSet = umbriel::resolveWorkspacesForOutput(config, identity("DP-1"));
   CHECK(!staticSet.dynamic);
-  CHECK(staticSet.manual);
+  CHECK(staticSet.global);
   CHECK(staticSet.workspaces.empty());
   const auto declared = umbriel::resolveDeclaredWorkspaces(config);
   CHECK_EQ(declared.size(), size_t{2});
@@ -427,7 +427,7 @@ UMBRIEL_TEST(descriptorOutputRuleOverridesConnectorFallback) {
 
   const auto resolved = umbriel::resolveWorkspacesForOutput(config, monitor);
   CHECK(!resolved.dynamic);
-  CHECK(resolved.manual);
+  CHECK(resolved.global);
   CHECK(resolved.workspaces.empty());
   const auto declared = umbriel::resolveDeclaredWorkspaces(config);
   CHECK_EQ(declared.size(), size_t{2});

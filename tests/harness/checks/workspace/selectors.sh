@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # harness: outputs=2
-# Workspace selectors preserve their kind: bare numbers are positions on the cursor-preferred output, while names
-# resolve globally. `--name` reaches numeric-looking names, `--output` addresses one group, and bad
+# Workspace selectors preserve their kind: a bare token is always a global name, and `--index` is always a position
+# on the cursor-preferred or `--output` output. Numeric labels of anonymous workspaces are never names, and bad
 # targets report useful errors.
 set -euo pipefail
 
@@ -117,13 +117,13 @@ accepts workspace-switch --index 3
 expect_focused HEADLESS-2 3 false
 
 # Numeric labels from a static count or a dynamic anonymous workspace never
-# participate in name lookup.
-accepts workspace-switch 3
+# participate in name lookup, and a bare number never falls back to a position.
+rejects_with "unknown workspace: 3" workspace-switch 3
 expect_focused HEADLESS-2 3 false
 rejects_with "invalid arguments" workspace-switch vesktop --output HEADLESS-2
 
-# An explicit static name array supplies exact numeric names. Bare numbers stay
-# positional on the cursor-preferred dynamic output.
+# An explicit static name array supplies exact numeric names, which bare numbers
+# reach from any output.
 write_config '
 [output.HEADLESS-1]
 workspaces = ["3", "2"]
@@ -140,7 +140,7 @@ name = "chat"
 home_output = "HEADLESS-2"'
 accepts workspace-switch vesktop
 accepts workspace-switch --index 3
-expect_focused HEADLESS-2 1 false
+expect_focused HEADLESS-2 3 false
 accepts workspace-switch 3
 expect_focused HEADLESS-1 3 true
 

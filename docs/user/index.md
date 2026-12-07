@@ -1,13 +1,13 @@
 # Umbriel
 
-Umbriel is a Wayland compositor. It arranges your windows in scrolling, dwindle, master, or stacking layouts, gives every monitor its own workspaces, and draws blur, shadows, and animations without getting in the way. It works on its own or with [Noctalia](https://docs.noctalia.dev/noctalia/), a desktop shell designed to integrate with Umbriel.
+Umbriel is a Wayland compositor. It arranges your windows in scrolling, dwindle, master, or stacking layouts, gives every monitor its own workspaces or shares named ones between them, and draws blur, shadows, and animations without getting in the way. It works on its own or with [Noctalia](https://docs.noctalia.dev/noctalia/), a desktop shell designed to integrate with Umbriel.
 
 ![Umbriel in the scrolling layout: a terminal centered, with the neighboring columns continuing past both edges](assets/index-hero.webp)
 
 ## What it does
 
 - Lays out each workspace as a scrolling strip of columns, a dwindle or master tiling, or freely stacked windows.
-- Keeps independent workspaces on every output, with an overview to see and rearrange them all.
+- Keeps workspaces per monitor or shares named ones across monitors, with an overview to see and rearrange them all.
 - Groups windows into tabs, and hides others in scratchpads you call up with one key.
 - Applies window and layer rules to place, size, and style specific applications.
 - Draws blur, shadows, rounded corners, animations, and custom GLSL effects.

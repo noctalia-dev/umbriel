@@ -34,7 +34,7 @@ namespace umbriel {
       return it != loaded.outputs.end() ? &*it : nullptr;
     }
 
-    // A count, a list of names, "manual", or "dynamic".
+    // A count, a list of names, "global", or "dynamic".
     void parseOutputWorkspaces(const toml::node& node, const std::string& path, OutputRule& rule) {
       if (const auto count = node.value<std::int64_t>()) {
         if (*count < 1 || *count > static_cast<std::int64_t>(kMaxWorkspaces)) {
@@ -75,12 +75,12 @@ namespace umbriel {
         if (*value == "dynamic") {
           return;
         }
-        if (*value == "manual") {
-          rule.workspaces = OutputRule::ManualWorkspaces{};
+        if (*value == "global") {
+          rule.workspaces = OutputRule::GlobalWorkspaces{};
           return;
         }
       }
-      errorAt(node.source(), R"({} must be a count, a name array, "manual", or "dynamic")", path);
+      errorAt(node.source(), R"({} must be a count, a name array, "global", or "dynamic")", path);
     }
 
     // Same "~" semantics as include paths; other placeholders are not
@@ -181,7 +181,7 @@ namespace umbriel {
           ),
           custom<O>(
               "workspaces",
-              KeyDescription("int_or_string_array").withValues({"dynamic", "manual"}).withRange(1, kMaxWorkspaces),
+              KeyDescription("int_or_string_array").withValues({"dynamic", "global"}).withRange(1, kMaxWorkspaces),
               [](const toml::node& node, const std::string& path, O& target, registry::ReadContext&) {
                 parseOutputWorkspaces(node, path, target);
               },

@@ -321,7 +321,7 @@ spawn shader-visible-master-close "$CLOSER_COLOR"
 finish
 verify_close ordinary shader-visible-master-close animated 0 0 1280 720
 
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 sed -i 's/^mode = "master"$/mode = "scrolling"/' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
 finish
@@ -334,7 +334,7 @@ wait_drawn shader-visible-consume-survivor 640 360
 "$UMBRIEL" clock-advance 280
 verify_close consume shader-visible-consume-close animated 0 0 640 720
 
-"$UMBRIEL" msg workspace-switch 3 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 3 > /dev/null
 finish
 spawn shader-visible-expel-survivor "$SURVIVOR_COLOR"
 finish
@@ -347,7 +347,7 @@ wait_drawn shader-visible-expel-survivor 640 720
 "$UMBRIEL" clock-advance 80
 verify_close expel shader-visible-expel-close animated 0 0 640 720
 
-"$UMBRIEL" msg workspace-switch 4 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 4 > /dev/null
 sed -i 's/^mode = "scrolling"$/mode = "master"/' "$UMBRIEL_CONFIG"
 sed -i '/\[animation.windows_move\]/,/^$/s/^enabled = true$/enabled = false/' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null

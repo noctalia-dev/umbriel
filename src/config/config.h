@@ -173,6 +173,9 @@ namespace umbriel {
     Anonymous,
     Declared,
     RuntimeNamed,
+    // The lowest free global number a "global" output takes when it has no workspace of its own; replaced by the
+    // next workspace to arrive while still empty.
+    Fallback,
   };
 
   // Rule parsed from a [[workspace]] entry. Exactly one of `name` or `index`
@@ -286,7 +289,7 @@ namespace umbriel {
   };
   struct ResolvedWorkspaceSet {
     bool dynamic = false;
-    bool manual = false;
+    bool global = false;
     size_t omittedNamed = 0;
     std::vector<ResolvedWorkspace> workspaces;
     bool operator==(const ResolvedWorkspaceSet&) const = default;
@@ -441,14 +444,14 @@ namespace umbriel {
     std::optional<std::string> screenCastEffect; // "off" disables effects.screen_cast here
     // Render bit depth for SDR output: 8 (default) or 10 for 10-bit SDR.
     int bitDepth = 8;
-    struct ManualWorkspaces {
-      bool operator==(const ManualWorkspaces&) const = default;
+    struct GlobalWorkspaces {
+      bool operator==(const GlobalWorkspaces&) const = default;
     };
     // Explicit workspace inventory. A count creates anonymous positional
     // members, a string list declares globally unique named workspaces homed on
-    // this output (with manual mode), and "manual" disables anonymous sentinels.
-    // Omitted is dynamic.
-    using WorkspaceInventory = std::variant<size_t, std::vector<std::string>, ManualWorkspaces>;
+    // this output (with global mode), and "global" gives every workspace on the
+    // output a global name. Omitted is dynamic.
+    using WorkspaceInventory = std::variant<size_t, std::vector<std::string>, GlobalWorkspaces>;
     std::optional<WorkspaceInventory> workspaces;
     // Smallest workspace count a dynamic output keeps. Rejected alongside an
     // explicit inventory, which already states an exact count.

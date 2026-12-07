@@ -116,12 +116,12 @@ expect "visible windows after a window opened" "$(visible)" '["bottom","left","n
 
 focus new
 toggle_maximize
-"$UMBRIEL" msg window-move-to-workspace 2 > /dev/null
+"$UMBRIEL" msg window-move-to-workspace --index 2 > /dev/null
 "$UMBRIEL" settle
 expect "maximized windows after the move" "$(maximized)" '[]'
 expect "visible windows after the move" "$(visible)" '["new"]'
 
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 
 # The surface commit's roundtrip returns once Umbriel has handled the request queued ahead of it.
 readonly ASKER_LOG="$UMBRIEL_RUNTIME_DIR/asker.log"
@@ -202,7 +202,7 @@ expect "box after unfloating in the background" "$(box_of left)" '[20,20,1240,68
 
 # A covered tile stays drawn under a translucent maximized tile but is not visible over IPC. Maximize-to-edges covers
 # the same way, and directional focus ends it.
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 FILL_COLOR=0x80800000 FOLLOW_CONFIGURES=1 "$UMBRIEL_UNMAP_CLIENT" glass 400 300 > "$UMBRIEL_RUNTIME_DIR/glass.log" 2>&1 &
 await_window glass
 focus glass
@@ -241,9 +241,9 @@ focus new
 "$UMBRIEL" settle
 expect "visible windows under a fullscreen tile" "$(visible)" '["new"]'
 # Only an explicit focus ends it: a tile moved in, with focus following it, arrives under the fullscreen one.
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 open mover 0xFF00FFFF
-"$UMBRIEL" msg window-move-to-workspace 2 > /dev/null
+"$UMBRIEL" msg window-move-to-workspace --index 2 > /dev/null
 "$UMBRIEL" settle
 expect "focus after a tile moved under the fullscreen tile" "$(window_by_title mover | jq -c .focused)" true
 expect "fullscreen after a tile moved under it" "$(window_by_title new | jq -c .fullscreen)" true

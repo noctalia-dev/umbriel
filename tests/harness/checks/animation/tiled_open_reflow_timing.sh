@@ -170,7 +170,7 @@ curve = "linear"
 EOF
 } > "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 "$UMBRIEL" clock-advance 1600 > /dev/null
 "$UMBRIEL" settle
 

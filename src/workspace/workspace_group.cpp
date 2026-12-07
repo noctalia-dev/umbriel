@@ -86,7 +86,7 @@ namespace umbriel {
     m_workspaceAxis = resolveWorkspaceAxis(config(), identity);
     auto resolved = resolveWorkspacesForOutput(config(), identity);
     m_dynamic = resolved.dynamic;
-    m_manual = resolved.manual;
+    m_global = resolved.global;
     const size_t count = resolved.workspaces.size();
     m_workspaces.reserve(std::max<size_t>(count, 1));
     for (size_t i = 0; i < count; ++i) {
@@ -96,9 +96,9 @@ namespace umbriel {
       );
     }
     if (m_workspaces.empty()) {
-      // Every enabled output keeps at least one workspace; for `manual` outputs this temporary fallback is pruned
-      // automatically once a declared or runtime workspace attaches.
-      appendDynamicWorkspace();
+      // Every enabled output keeps at least one workspace; on `global` outputs this fallback takes a free global number
+      // and is replaced once a declared or runtime workspace attaches while it is still empty.
+      appendFallbackWorkspace();
     }
 
     activate(m_workspaces.front().get());
@@ -191,6 +191,26 @@ namespace umbriel {
     return result;
   }
 
+  Workspace* WorkspaceGroup::appendFallbackWorkspace() {
+    if (!m_global) {
+      return appendDynamicWorkspace();
+    }
+    const int number = m_server->lowestFreeWorkspaceNumber();
+    std::string name = std::to_string(number);
+    const size_t index = m_workspaces.size();
+    ResolvedLayoutConfig layout = resolveWorkspaceLayout(config(), m_output->identity(), name, index);
+    auto workspace = createConfiguredWorkspace(
+        {std::move(name), true, std::move(layout)}, index, WorkspaceOrigin::Fallback, false, {}, number
+    );
+    Workspace* result = workspace.get();
+    m_workspaces.push_back(std::move(workspace));
+    return result;
+  }
+
+  bool WorkspaceGroup::replacesFallback() const {
+    return m_global && m_active != nullptr && m_active->origin() == WorkspaceOrigin::Fallback && !m_active->occupied();
+  }
+
   Workspace* WorkspaceGroup::prependDynamicWorkspace() {
     const std::string name = "1";
     const OutputIdentity identity = m_output->identity();
@@ -201,33 +221,45 @@ namespace umbriel {
     return result;
   }
 
+  void WorkspaceGroup::claimGlobalName(Workspace& workspace) {
+    if (!m_global || workspace.named()) {
+      return;
+    }
+    // An empty workspace becomes a fallback; one holding windows becomes a runtime workspace.
+    const int number = m_server->lowestFreeWorkspaceNumber();
+    workspace.rename(std::to_string(number), workspace.index(), true);
+    workspace.updateDeclaration(
+        workspace.occupied() ? WorkspaceOrigin::RuntimeNamed : WorkspaceOrigin::Fallback, false, {}, number
+    );
+  }
+
   void WorkspaceGroup::refreshWorkspaceMetadata() {
-    std::vector<std::string> assignedAnonymous;
-    assignedAnonymous.reserve(m_workspaces.size());
-    const auto labelTaken = [&](const std::string& candidate) {
-      if (std::ranges::find(assignedAnonymous, candidate) != assignedAnonymous.end()) {
-        return true;
+    // Every workspace on a global output carries a global name; this names any left over after a reload switches modes.
+    for (const auto& workspace : m_workspaces) {
+      claimGlobalName(*workspace);
+    }
+    // An anonymous workspace is labelled with its position, which `--index` addresses. Only a named workspace in this
+    // same strip moves it to the next free label, so one output never shows a label twice and names on other outputs
+    // never relabel this one.
+    std::vector<std::string> labels;
+    labels.reserve(m_workspaces.size());
+    for (const auto& workspace : m_workspaces) {
+      if (workspace->named()) {
+        labels.push_back(workspace->name());
       }
-      return m_server->isWorkspaceNameClaimed(candidate);
+    }
+    const auto labelTaken = [&labels](const std::string& label) {
+      return std::ranges::find(labels, label) != labels.end();
     };
     for (size_t index = 0; index < m_workspaces.size(); ++index) {
       Workspace* workspace = m_workspaces[index].get();
       const bool named = workspace->named();
-      std::string name;
-      if (named) {
-        name = workspace->name();
-      } else {
-        name = std::to_string(index + 1);
-        if (labelTaken(name)) {
-          for (size_t candidate = 1;; ++candidate) {
-            std::string label = std::to_string(candidate);
-            if (!labelTaken(label)) {
-              name = std::move(label);
-              break;
-            }
-          }
+      std::string name = named ? workspace->name() : std::to_string(index + 1);
+      if (!named) {
+        for (size_t candidate = index + 1; labelTaken(name); ++candidate) {
+          name = std::to_string(candidate + 1);
         }
-        assignedAnonymous.push_back(name);
+        labels.push_back(name);
       }
       ResolvedLayoutConfig layout = workspaceLayout(*workspace, index);
       // Keep a runtime layout switch across structural changes to a dynamic
@@ -313,7 +345,7 @@ namespace umbriel {
     const OutputIdentity identity = m_output->identity();
     auto resolvedSet = resolveWorkspacesForOutput(config(), identity);
     m_dynamic = resolvedSet.dynamic;
-    m_manual = resolvedSet.manual;
+    m_global = resolvedSet.global;
 
     if (m_dynamic) {
       for (const auto& workspace : m_workspaces) {
@@ -329,14 +361,10 @@ namespace umbriel {
       return;
     }
 
-    if (m_manual) {
-      for (const auto& workspace : m_workspaces) {
-        if (!workspace->named()) {
-          workspace->m_persistent = false;
-        }
-      }
+    if (m_global) {
+      refreshWorkspaceMetadata();
       if (m_workspaces.empty()) {
-        appendDynamicWorkspace();
+        appendFallbackWorkspace();
       }
       reconcileDynamic();
       if (m_active == nullptr && !m_workspaces.empty()) {
@@ -530,9 +558,9 @@ namespace umbriel {
           || workspace->launchReserved()) {
         continue;
       }
-      // Ephemeral named workspaces (`persistent = false` declared or `--create` runtime) prune on every output mode.
-      // On `manual` outputs, also prune temporary anonymous fallback workspaces once another workspace is present.
-      if (!workspace->named() && !m_manual) {
+      // Ephemeral named workspaces (`persistent = false` declared, `--create` runtime, or a global fallback) prune on
+      // every output mode.
+      if (!workspace->named()) {
         continue;
       }
       if (m_previous == workspace) {
@@ -560,6 +588,14 @@ namespace umbriel {
       }
     };
     if (!m_dynamic) {
+      // Every output keeps a workspace: pruning the last refuge or ephemeral workspace leaves the fallback behind.
+      if (m_workspaces.empty()) {
+        appendFallbackWorkspace();
+      }
+      if (m_active == nullptr && !m_workspaces.empty()) {
+        m_active = m_workspaces.front().get();
+        m_active->setActive(true);
+      }
       if (removedTemporary || removedEphemeral) {
         finishInventoryChange();
       }
@@ -1177,9 +1213,9 @@ namespace umbriel {
     const size_t insertIndex = canonicalInsertIndex(*workspace);
     Workspace* result = workspace.get();
     m_workspaces.insert(m_workspaces.begin() + static_cast<std::ptrdiff_t>(insertIndex), std::move(workspace));
-    // If this is a manual output holding only a temporary anonymous fallback, switch active to the new workspace
-    // so the fallback can be pruned cleanly.
-    if (m_manual && m_active != nullptr && !m_active->named() && !m_active->occupied() && m_workspaces.size() > 1) {
+    // If this is a global output holding only its empty fallback, switch active to the new workspace so the fallback
+    // can be pruned cleanly.
+    if (replacesFallback() && m_workspaces.size() > 1) {
       Workspace* oldFallback = m_active;
       oldFallback->setActive(false);
       m_active = result;
@@ -1204,15 +1240,15 @@ namespace umbriel {
       return nullptr;
     }
     slideFinish();
-    const size_t insertIndex = canonicalInsertIndex(*workspace);
     Workspace* result = workspace.get();
     result->attachToGroup(*this);
+    claimGlobalName(*result);
+    const size_t insertIndex = canonicalInsertIndex(*result);
     m_workspaces.insert(m_workspaces.begin() + static_cast<std::ptrdiff_t>(insertIndex), std::move(workspace));
-    const bool replacingManualFallback =
-        m_manual && m_active != nullptr && !m_active->named() && !m_active->occupied() && m_workspaces.size() > 1;
-    if (activateAdopted || replacingManualFallback || m_active == nullptr) {
+    const bool replacingFallback = replacesFallback() && m_workspaces.size() > 1;
+    if (activateAdopted || replacingFallback || m_active == nullptr) {
       if (m_active != nullptr) {
-        if (!replacingManualFallback) {
+        if (!replacingFallback) {
           m_previous = m_active;
         }
         m_active->setActive(false);
@@ -1279,20 +1315,31 @@ namespace umbriel {
       return reject("output workspace limit reached");
     }
     Workspace* workspace = &source;
-
     slideFinish();
     destination.slideFinish();
-    const size_t sourceIndex = workspace->index();
+    // The live position, not the cached index: a caller may transfer again before metadata is refreshed.
+    const auto entry =
+        std::ranges::find_if(m_workspaces, [workspace](const auto& candidate) { return candidate.get() == workspace; });
+    if (entry == m_workspaces.end()) {
+      return reject("no workspace to transfer");
+    }
+    const size_t sourceIndex = static_cast<size_t>(entry - m_workspaces.begin());
+    destination.claimGlobalName(*workspace);
     const size_t destinationIndex = destination.canonicalInsertIndex(*workspace);
     workspace->setActive(false);
+    // Every output retains a workspace, including a fixed or global inventory whose last member leaves. The fallback
+    // is added while the leaving workspace still claims its name, so a global fallback never takes that number.
+    if (m_workspaces.size() == 1) {
+      appendFallbackWorkspace();
+    }
     auto moving = std::move(m_workspaces[sourceIndex]);
     m_workspaces.erase(m_workspaces.begin() + static_cast<std::ptrdiff_t>(sourceIndex));
-    // Every output retains a workspace, including a fixed or manual inventory whose last member leaves.
-    if (m_workspaces.empty()) {
-      appendDynamicWorkspace();
-    }
     if (m_active == workspace) {
-      m_active = m_workspaces[sourceIndex > 0 ? sourceIndex - 1 : 0].get();
+      // The source shows the workspace it showed before, else the leaving workspace's neighbour.
+      const bool previousRemains = m_previous != nullptr
+          && m_previous != workspace
+          && std::ranges::any_of(m_workspaces, [this](const auto& candidate) { return candidate.get() == m_previous; });
+      m_active = previousRemains ? m_previous : m_workspaces[sourceIndex > 0 ? sourceIndex - 1 : 0].get();
     }
     if (m_previous == workspace || m_previous == m_active) {
       m_previous = nullptr;
@@ -1308,13 +1355,10 @@ namespace umbriel {
     destination.m_workspaces.insert(
         destination.m_workspaces.begin() + static_cast<std::ptrdiff_t>(destinationIndex), std::move(moving)
     );
-    const bool replaceManualFallback = destination.m_manual
-        && destination.m_active != nullptr
-        && !destination.m_active->named()
-        && !destination.m_active->occupied();
-    if (activateDestination || destination.m_active == nullptr || replaceManualFallback) {
+    const bool replaceFallback = destination.replacesFallback();
+    if (activateDestination || destination.m_active == nullptr || replaceFallback) {
       if (destination.m_active != nullptr) {
-        if (!replaceManualFallback) {
+        if (!replaceFallback) {
           destination.m_previous = destination.m_active;
         }
         destination.m_active->setActive(false);

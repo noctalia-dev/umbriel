@@ -192,13 +192,13 @@ open_case() {
 }
 
 run_case resize-wait-answered answer
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 "$UMBRIEL" clock-advance 1500 > /dev/null
 run_case resize-wait-timeout silent
-"$UMBRIEL" msg workspace-switch 3 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 3 > /dev/null
 "$UMBRIEL" clock-advance 1500 > /dev/null
 open_case
-"$UMBRIEL" msg workspace-switch 4 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 4 > /dev/null
 "$UMBRIEL" clock-advance 1500 > /dev/null
 apply_config true
 run_case resize-wait-motion answer true

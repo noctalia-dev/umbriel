@@ -208,9 +208,18 @@ namespace umbriel {
 
   std::string Server::nextWorkspaceId() { return std::format("ws-{}", m_nextWorkspaceId++); }
 
+  int Server::lowestFreeWorkspaceNumber() const {
+    int number = 1;
+    while (isWorkspaceNameClaimed(std::to_string(number))) {
+      ++number;
+    }
+    return number;
+  }
+
   Workspace* Server::findWorkspaceByName(std::string_view name) const {
+    // Every live group claims its names, including one on a powered-off output: DPMS keeps its inventory.
     for (const auto& output : m_outputs) {
-      if (!output->wlr()->enabled || output->workspaceGroup() == nullptr) {
+      if (output->workspaceGroup() == nullptr) {
         continue;
       }
       WorkspaceGroup* group = output->workspaceGroup();
@@ -383,7 +392,8 @@ namespace umbriel {
     reattachUnattachedWorkspaces();
 
     // 3. Return hotplug-displaced attached named workspaces whose original output is back online.
-    std::vector<std::pair<Workspace*, Output*>> toReturn;
+    // Names, not pointers: a transfer can prune an emptied ephemeral workspace that is also waiting to return.
+    std::vector<std::pair<std::string, Output*>> toReturn;
     for (const auto& output : m_outputs) {
       if (!output->wlr()->enabled || output->workspaceGroup() == nullptr) {
         continue;
@@ -410,12 +420,16 @@ namespace umbriel {
           }
         }
         if (home != nullptr) {
-          toReturn.emplace_back(ws, home);
+          toReturn.emplace_back(ws->name(), home);
         }
       }
     }
-    for (const auto& [ws, home] : toReturn) {
-      if (ws->group() != nullptr && home->workspaceGroup() != nullptr && ws->group() != home->workspaceGroup()) {
+    for (const auto& [name, home] : toReturn) {
+      Workspace* ws = findWorkspaceByName(name);
+      if (ws != nullptr
+          && ws->group() != nullptr
+          && home->workspaceGroup() != nullptr
+          && ws->group() != home->workspaceGroup()) {
         ws->group()->transferTo(*ws, *home->workspaceGroup(), nullptr, true, false);
       }
     }
@@ -578,7 +592,8 @@ namespace umbriel {
   }
 
   size_t Server::returnAllWorkspacesHome(std::string* error) {
-    std::vector<Workspace*> away;
+    // Collect names, not pointers: each return can prune an emptied fallback or ephemeral workspace elsewhere.
+    std::vector<std::string> away;
     for (const auto& output : m_outputs) {
       if (!output->wlr()->enabled || output->workspaceGroup() == nullptr) {
         continue;
@@ -589,19 +604,19 @@ namespace umbriel {
         if (!ws->homeOutput().empty()) {
           if (Output* home = outputFromName(ws->homeOutput());
               home != nullptr && home->workspaceGroup() != nullptr && home->workspaceGroup() != group) {
-            away.push_back(ws);
+            away.push_back(ws->name());
           }
         }
       }
     }
     for (const auto& ws : m_unattachedWorkspaces) {
       if (!ws->homeOutput().empty() && outputFromName(ws->homeOutput()) != nullptr) {
-        away.push_back(ws.get());
+        away.push_back(ws->name());
       }
     }
     size_t moved = 0;
-    for (Workspace* ws : away) {
-      if (returnWorkspaceHome(*ws, error)) {
+    for (const std::string& name : away) {
+      if (Workspace* ws = findWorkspaceByName(name); ws != nullptr && returnWorkspaceHome(*ws, error)) {
         ++moved;
       }
     }
@@ -924,14 +939,19 @@ namespace umbriel {
       }
       // Evacuate named workspaces as whole objects after anonymous indices are captured so their immutable IDs,
       // layouts, tabs, and views survive hotplug without shifting anonymous workspace indices.
-      std::vector<Workspace*> namedWorkspaces;
+      // Names, not pointers: each transfer reconciles the source, which can prune an emptied ephemeral workspace.
+      std::vector<std::string> namedWorkspaces;
       for (size_t i = 0; i < sourceGroup->workspaceCount(); ++i) {
         Workspace* ws = sourceGroup->workspaceAt(i);
         if (ws->named()) {
-          namedWorkspaces.push_back(ws);
+          namedWorkspaces.push_back(ws->name());
         }
       }
-      for (Workspace* ws : namedWorkspaces) {
+      for (const std::string& name : namedWorkspaces) {
+        Workspace* ws = findWorkspaceByName(name);
+        if (ws == nullptr || ws->group() != sourceGroup) {
+          continue;
+        }
         if (!ws->persistent() && !ws->hasViews() && !ws->launchReserved()) {
           continue;
         }
@@ -1215,6 +1235,8 @@ namespace umbriel {
         first = last;
         continue;
       }
+      // Restoring a view reconciles the group it leaves, which could prune this destination while it is still empty.
+      const std::shared_ptr<WorkspaceLaunchAnchor> destinationHold = workspace->reserveForLaunch();
       const auto applyPendingNamedScrollingColumnExtent = [workspace](View* view, const View::DisplacedHome& home) {
         if ((!home.pendingNamedScrollingColumnExtentPx && !home.pendingNamedScrollingColumnExtent)
             || !view->namedScrollingColumnName()) {

@@ -96,7 +96,7 @@ open_case geometry-ahead GEOMETRY_AHEAD=1
 expect "geometry-ahead: lone window after its redraw" "$SHOTS/geometry-ahead-switched.png" "$RED" 0 640
 expect "geometry-ahead: opener with the switch" "$SHOTS/geometry-ahead-switched.png" "$BLUE" 640 640
 
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 "$UMBRIEL" clock-advance 1500 > /dev/null
 # The client answers 640 with 600, its own step; the switch lands with that answer, not at the timeout.
 open_case rounded RESIZE_STEP=100

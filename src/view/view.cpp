@@ -132,7 +132,7 @@ namespace umbriel {
         if (const auto* name = std::get_if<WorkspaceName>(&*rule.defaultWorkspace)) {
           if (Workspace* existing = server.findWorkspaceByName(name->value);
               existing != nullptr && existing->attached()) {
-            return existing->group();
+            return existing->onPoweredOutput() ? existing->group() : fallback;
           }
           Output* preferred = fallback != nullptr ? fallback->output() : server.outputFromWlr(server.preferredOutput());
           if (rule.defaultOutput) {

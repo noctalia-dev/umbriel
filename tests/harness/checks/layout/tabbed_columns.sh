@@ -102,9 +102,9 @@ fi
 wait_for_shown tab-b
 
 # A workspace switch neither reveals the hidden tabs nor changes which one shows.
-accepts workspace-switch 2
+accepts workspace-switch --index 2
 "$UMBRIEL" settle
-accepts workspace-switch 1
+accepts workspace-switch --index 1
 "$UMBRIEL" settle
 wait_for_shown tab-b
 

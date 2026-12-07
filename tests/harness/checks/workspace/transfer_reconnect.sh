@@ -97,10 +97,13 @@ CONFIG
     "$UMBRIEL" output-create HEADLESS-2 > /dev/null
     "$UMBRIEL" settle
     restored=$("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "reconnect-tile-one") | .workspace')
-    if ! state | jq -e --arg id "$restored" --argjson index "$index" --argjson named "$named" \
-      --arg layout "$layout" --argjson override "$override" '
+    # An anonymous workspace moved onto a "global" output (HEADLESS-2's name list) takes a global name there.
+    restored_named=$named
+    [[ $inventory == fixed-anonymous ]] && restored_named=true
+    if ! state | jq -e --arg id "$restored" --argjson index "$index" --argjson named "$restored_named" \
+      --argjson declared "$named" --arg layout "$layout" --argjson override "$override" '
       any(.[]; .id == $id and .output == "HEADLESS-2" and .named == $named
-          and (if $named then .name == "WORK" else true end)
+          and (if $declared then .name == "WORK" else true end)
           and .active and .index == $index and .layout == $layout and .layout_override == $override)
       and (map(.id) | length == (unique | length))' > /dev/null; then
       echo "$inventory reconnect $cycle did not restore the expected workspace and layout"
