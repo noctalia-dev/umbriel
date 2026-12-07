@@ -798,17 +798,20 @@ namespace umbriel {
   }
 
   const std::string* View::animationEffectOverride(AnimationEvent event) {
+    // Read the resolution itself rather than a copy applyDynamicRules took earlier, so the selection a focus-dependent
+    // rule makes is the one this transition sees.
+    const ResolvedWindowRule& rules = resolvedRules();
     switch (event) {
     case AnimationEvent::WindowsIn:
-      return m_windowsInEffect ? &*m_windowsInEffect : nullptr;
+      return rules.animationWindowsInEffect ? &*rules.animationWindowsInEffect : nullptr;
     case AnimationEvent::WindowsOut:
-      return m_windowsOutEffect ? &*m_windowsOutEffect : nullptr;
+      return rules.animationWindowsOutEffect ? &*rules.animationWindowsOutEffect : nullptr;
     case AnimationEvent::WindowsMove:
-      return m_windowsMoveEffect ? &*m_windowsMoveEffect : nullptr;
+      return rules.animationWindowsMoveEffect ? &*rules.animationWindowsMoveEffect : nullptr;
     case AnimationEvent::Border:
-      return m_borderEffect ? &*m_borderEffect : nullptr;
+      return rules.animationBorderEffect ? &*rules.animationBorderEffect : nullptr;
     case AnimationEvent::DimUnfocused:
-      return m_dimUnfocusedEffect ? &*m_dimUnfocusedEffect : nullptr;
+      return rules.animationDimUnfocusedEffect ? &*rules.animationDimUnfocusedEffect : nullptr;
     default:
       return nullptr;
     }
@@ -835,11 +838,6 @@ namespace umbriel {
       m_effectSelectionIdle = nullptr;
     }
     const ResolvedWindowRule& rule = resolved != nullptr ? *resolved : resolvedRules();
-    m_windowsInEffect = rule.animationWindowsInEffect;
-    m_windowsOutEffect = rule.animationWindowsOutEffect;
-    m_windowsMoveEffect = rule.animationWindowsMoveEffect;
-    m_borderEffect = rule.animationBorderEffect;
-    m_dimUnfocusedEffect = rule.animationDimUnfocusedEffect;
     const bool focusChanged = m_appliedRuleState.focused != ruleState().focused;
     m_appliedRuleState = ruleState();
     m_appliedRuleOutput = currentOutput();
