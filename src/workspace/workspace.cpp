@@ -2884,6 +2884,25 @@ namespace umbriel {
     return true;
   }
 
+  void Workspace::evenOutTiledEdge(View& view, uint32_t edge, View& across) {
+    const bool horizontal = (edge & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0;
+    const bool towardsEnd = (edge & (WLR_EDGE_RIGHT | WLR_EDGE_BOTTOM)) != 0;
+    View& before = towardsEnd ? view : across;
+    View& after = towardsEnd ? across : view;
+    if (halveColumns(before, after)) {
+      return;
+    }
+    const wlr_box beforeBox = m_layout->tileBox(&before);
+    const wlr_box afterBox = m_layout->tileBox(&after);
+    const double travel =
+        horizontal ? (afterBox.width - beforeBox.width) / 2.0 : (afterBox.height - beforeBox.height) / 2.0;
+    // Moving the later tile's start edge trades size between the two; where the layout cannot move it, the earlier
+    // tile's end edge is the same boundary.
+    if (!moveTiledEdge(after, horizontal ? WLR_EDGE_LEFT : WLR_EDGE_TOP, travel)) {
+      moveTiledEdge(before, horizontal ? WLR_EDGE_RIGHT : WLR_EDGE_BOTTOM, travel);
+    }
+  }
+
   bool Workspace::toggleFocusedFullWidth() {
     if (m_focusedView != nullptr && m_focusedView->maximizedToEdges()) {
       m_focusedView->setMaximizedToEdges(false);

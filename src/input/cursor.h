@@ -405,9 +405,6 @@ namespace umbriel {
     // tile's border or the gap beside it, uncovered, at an edge its layout can resize.
     std::optional<TiledEdgeHit> tiledEdgeAtPointer() const;
     bool pressTiledEdge(uint32_t timeMsec, uint32_t button);
-    // Splits the space either side of the edge evenly: two scrolling columns take half the viewport each, side by side;
-    // other tiles get equal sizes, keeping their combined size.
-    void evenOutTiledEdge(const TiledEdgeHit& hit);
     // A Mod+right click that resized nothing still reveals the focused tile,
     // since a grab focus skips the reveal.
     void revealClickedTile(View* view);
