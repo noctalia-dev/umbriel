@@ -223,11 +223,11 @@ lint *files: (_ensure-configured mode) (_enable-tests mode)
     set -euo pipefail
     # clang-tidy needs the generated headers, not a build.
     ninja -C build-{{mode}} $(ninja -C build-{{mode}} -t targets all | sed -n 's/^\([^:]*\.h\): CUSTOM_COMMAND.*/\1/p')
-    opts=(-quiet -p "build-{{mode}}" -warnings-as-errors='*' -extra-arg=-Wno-error)
-    if (($# > 0)); then
-        exec clang-tidy --use-color "${opts[@]}" "$@"
-    fi
-    run-clang-tidy -use-color -j "$(nproc)" "${opts[@]}" "^($(realpath src)|$(realpath tests))/.*"
+    # Files go through run-clang-tidy, one process each: a single clang-tidy process over several files applies
+    # the last file's .clang-tidy to all of them.
+    pattern="$(realpath src)/.*|$(realpath tests)/.*"
+    if (($# > 0)); then pattern="$(realpath -e -- "$@" | sed 's/[.]/\\./g' | paste -sd'|')"; fi
+    run-clang-tidy -use-color -quiet -p "build-{{mode}}" -j "$(nproc)" -warnings-as-errors='*' -extra-arg=-Wno-error "^($pattern)$"
 
 clean m=mode:
     #!/usr/bin/env bash
