@@ -9,6 +9,7 @@
 #include "output/direction.h"
 #include "output/identity.h"
 #include "output/output.h"
+#include "output/output_zoom.h"
 #include "overview/overview.h"
 #include "scene/cheatsheet.h"
 #include "scene/quit_confirm.h"
@@ -571,6 +572,22 @@ namespace umbriel {
 
     bool actionCursorShow(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       server.cursor()->noteActivity();
+      return true;
+    }
+
+    // Direction > 0 zooms in, < 0 out, 0 resets; on the output under the pointer.
+    template <int Direction> bool actionZoom(Server& server, const Keybind& /*bind*/, std::string* error) {
+      const wlr_cursor* cursor = server.cursor()->wlr();
+      const wlr_output* under = wlr_output_layout_output_at(server.outputLayout(), cursor->x, cursor->y);
+      if (under == nullptr) {
+        return reject(error, "no output under the pointer");
+      }
+      OutputZoom& zoom = static_cast<Output*>(under->data)->zoom();
+      if constexpr (Direction == 0) {
+        zoom.reset();
+      } else {
+        zoom.step(Direction, cursor->x, cursor->y);
+      }
       return true;
     }
 
@@ -1331,6 +1348,14 @@ namespace umbriel {
     bool actionToggleFullscreen(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       if (Workspace* workspace = windowActionWorkspace(server)) {
         invalidateHoverFocusAfterSceneChange(server, workspace->toggleFocusedFullscreen());
+      }
+      return true;
+    }
+
+    bool actionToggleWindowedFullscreen(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
+      if (View* view = placementTarget(server, {}, FocusSource::Layout).value_or(nullptr);
+          view != nullptr && view->mapped()) {
+        view->toggleWindowedFullscreen();
       }
       return true;
     }
@@ -2384,6 +2409,7 @@ namespace umbriel {
         &actionToggleMaximize,
         &actionToggleMaximizeToEdges,
         &actionToggleFullscreen,
+        &actionToggleWindowedFullscreen,
         &actionToggleFloating,
         &actionTogglePinned,
         &actionFocusCycle<1>,
@@ -2397,6 +2423,9 @@ namespace umbriel {
         &actionConfigReload,
         &actionCursorHide,
         &actionCursorShow,
+        &actionZoom<1>,
+        &actionZoom<-1>,
+        &actionZoom<0>,
         &actionScreenCastClear,
         &actionScreenCastSetOutput,
         &actionScreenCastSetWindow,

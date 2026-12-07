@@ -467,4 +467,27 @@ UMBRIEL_TEST(inspectionKeepsSameApplicationSessionsAndGrantScopesSeparate) {
   CHECK(registry.session(pending)->pending);
 }
 
+UMBRIEL_TEST(approvedEditsKeepScopeAndReconcileLiveBindings) {
+  GlobalShortcutsRegistry registry;
+  const auto approved = grant("org.test.App", {shortcut("save")});
+  const auto id = create(registry);
+  CHECK(registry.restore(id, approved));
+  CHECK(registry.beginBind(id, {{"save", "Save", {}}}).has_value());
+  CHECK(registry.commitBind(id));
+  CHECK(registry.list(id)->empty());
+  const std::array assignments{shortcut("save", "LOGO+F11")};
+  const auto edited = editGlobalShortcutGrants(std::array{approved}, approved.application, assignments);
+  CHECK(edited.has_value());
+  CHECK_EQ(edited->front().approved.size(), size_t{1});
+  registry.updateGrants(*edited);
+  CHECK(registry.owns({id, "save", trigger("LOGO+F11")}));
+  CHECK_EQ(registry.takeChanges().changed, std::vector{id});
+  CHECK(!editGlobalShortcutGrants(*edited, approved.application, std::array{shortcut("other", "F15")}));
+  const auto cleared = editGlobalShortcutGrants(*edited, approved.application, std::array{shortcut("save")});
+  CHECK(cleared.has_value());
+  registry.updateGrants(*cleared);
+  CHECK(registry.list(id)->empty());
+  CHECK_EQ(registry.takeChanges().changed, std::vector{id});
+}
+
 int main() { return RUN_TESTS(); }

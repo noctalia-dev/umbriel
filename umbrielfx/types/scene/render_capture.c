@@ -1,6 +1,7 @@
 #include "types/scene/render_capture.h"
 
 #include "types/scene/blur_damage.h"
+#include "types/scene/presentation.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/render/pass.h"
 #include "umbrielfx/types/scene_capture.h"
@@ -41,6 +42,7 @@ capture_list_iterator(struct wlr_scene_node* node, int lx, int ly, const pixman_
   scene_node_get_size(node, &width, &height);
   pixman_region32_t visible;
   pixman_region32_init_rect(&visible, lx, ly, width, height);
+  scene_presentation_region(node, &visible, true);
   bool ok =
       pixman_region32_intersect_rect(&visible, &visible, list->box.x, list->box.y, list->box.width, list->box.height);
   if (clip != NULL) {
@@ -89,7 +91,8 @@ bool render_capture_exclusion(struct render_data* data, const struct wlr_scene_o
   if (!list.failed) {
     const bool prev_has_blur = pass->has_blur;
     const bool prev_skip_no_blur = pass->skip_optimized_no_blur;
-    const struct scene_blur_usage capture_blur = scene_entries_classify_blur(data->output->scene, entries, count);
+    const struct scene_blur_usage capture_blur =
+        scene_entries_classify_blur(data->output->scene, data->effects, entries, count);
     struct render_data capture = *data;
     capture.entries = entries;
     capture.entry_count = count;

@@ -45,6 +45,7 @@ enum fx_effect_kind {
   FX_EFFECT_ANIMATION,
   FX_EFFECT_BORDER,
   FX_EFFECT_WINDOW,
+  FX_EFFECT_BACKDROP,
   FX_EFFECT_SCREEN,
   FX_EFFECT_CURSOR,
 };
@@ -137,7 +138,7 @@ static inline struct fx_uniform* fx_parameters_add_uniform(
 }
 
 // Compilation happens with the renderer's context current. Sources provide the
-// kind's entry point (vec4 animation(vec2 uv), border, window, screen, cursor),
+// kind's entry point (vec4 animation(vec2 uv), border, window, backdrop, screen, cursor),
 // not a main function, version, or precision declaration.
 struct fx_effect_shader*
 fx_effect_shader_create(struct wlr_renderer* renderer, enum fx_effect_kind kind, const char* source, const char* label);
@@ -244,6 +245,12 @@ bool wlr_scene_output_cursor_motion_active(struct wlr_scene_output* output);
 // Layout coordinates. A hidden pointer, or one outside the output, draws no
 // cursor effect and resets its history.
 void wlr_scene_output_set_effect_pointer(struct wlr_scene_output* output, double lx, double ly, bool visible);
+// Magnifies the finished frame, software cursors included, by `factor` about
+// (u, v), a point normalized over the output with (0, 0) at its top left, so
+// the content under that point stays put. Being output-relative, the focus
+// survives layout moves and mode changes. Captures follow the in-capture
+// policy. A factor <= 1 removes the zoom.
+void wlr_scene_output_set_zoom(struct wlr_scene_output* output, double factor, double u, double v);
 
 // Exist for tests/effects.c: damage the whole output, and acknowledge a built
 // state's damage the way a commit of its buffer does.

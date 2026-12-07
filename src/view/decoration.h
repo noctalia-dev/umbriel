@@ -55,6 +55,7 @@ namespace umbriel {
 
     // Blur
     SurfaceBlurOptions blurOptions() const { return m_blurOptions; }
+    wlr_scene_blur* blurNode() const { return m_blur.node(); }
     SurfaceBlurOptions popupBlurOptions() const { return m_popupBlurOptions; }
     void updateBlur(
         wlr_scene_tree* tree, wlr_surface* surface, const wlr_box& nodeBox, const wlr_box& geometry,
@@ -72,6 +73,7 @@ namespace umbriel {
     bool shadowPooled() const { return m_shadowPooled; }
     // Only a pooled container needs these; under the frame it inherits both.
     void setShadowPosition(int x, int y);
+    bool setShadowFractionalTransform(double x, double y, double scaleX, double scaleY);
     void setShadowEnabled(bool enabled);
     void updateShadow(
         int contentWidth, int contentHeight, int borderInset, int cornerRadius, const FrameExtension& extension

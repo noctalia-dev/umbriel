@@ -384,6 +384,49 @@ namespace umbriel {
       }
       return {.column = selectedColumn, .row = nearestRow, .hint = hint};
     }
+
+    // Where a tile goes back among `rows[first, end)` of its column: just after the nearest row above `at` that is
+    // still in the layout, else just before the nearest one below. No neighbour when none is left.
+    struct ReturnSpot {
+      const View* neighbour = nullptr;
+      int column = -1;
+      int row = -1;
+    };
+
+    ReturnSpot returnSpot(const Layout& layout, std::span<View* const> rows, size_t at, size_t first, size_t end) {
+      for (size_t i = at; i > first; --i) {
+        if (const int column = layout.columnOf(rows[i - 1]); column >= 0) {
+          return {.neighbour = rows[i - 1], .column = column, .row = layout.rowOf(rows[i - 1]) + 1};
+        }
+      }
+      for (size_t i = at + 1; i < end; ++i) {
+        if (const int column = layout.columnOf(rows[i]); column >= 0) {
+          return {.neighbour = rows[i], .column = column, .row = layout.rowOf(rows[i])};
+        }
+      }
+      return {};
+    }
+
+    // Puts `view` back beside the rows `heights` captured with it, found by those rows rather than by index since
+    // columns and rows may have opened or closed meanwhile. A tab rejoins its group, even at its first or last row.
+    bool returnBesideRows(Layout& layout, View& view, const ColumnHeights& heights) {
+      const auto at = static_cast<size_t>(std::ranges::find(heights.views, &view) - heights.views.begin());
+      if (const TabGroup* group = heights.tabs.groupAt(at); group != nullptr) {
+        const ReturnSpot mate = returnSpot(layout, heights.views, at, group->first, group->end());
+        TabbedContainers* containers = layout.tabbedContainers();
+        if (mate.neighbour != nullptr
+            && containers != nullptr
+            && containers->insertTab(&view, mate.column, mate.row, mate.neighbour)) {
+          return true;
+        }
+      }
+      const ReturnSpot spot = returnSpot(layout, heights.views, at, 0, heights.views.size());
+      if (spot.neighbour == nullptr) {
+        return false;
+      }
+      layout.insertViewIntoColumn(&view, spot.column, spot.row);
+      return true;
+    }
   } // namespace
   std::optional<DropColumnWidth> captureDropColumnWidth(const Workspace& source, const View* view) {
     const ScrollingLayout* scrolling = source.scrollingLayout();
@@ -403,6 +446,75 @@ namespace umbriel {
         .fraction = column.savedWidthFrac > 0.0 ? column.savedWidthFrac : column.widthFrac,
         .fullWidth = column.savedWidthFrac > 0.0,
     };
+  }
+
+  void returnTile(
+      Workspace& workspace, View& view, int column, int row, const std::optional<DropColumnWidth>& width,
+      const ColumnHeights& heights
+  ) {
+    Layout& layout = workspace.layout();
+    if (workspace.layoutMode() == LayoutMode::Stacking) {
+      workspace.layoutAttach(&view);
+    } else if (width.has_value()) {
+      layout.insertView(&view, column);
+      const int inserted = layout.columnOf(&view);
+      layout.setWidthFraction(inserted, width->fraction);
+      if (width->fullWidth) {
+        layout.toggleFullWidth(inserted);
+      }
+      view.setMaximizedState(width->fullWidth);
+    } else if (workspace.dwindleLayout() != nullptr) {
+      // Gap-index insert restores the exact flat position the drag removed.
+      layout.insertView(&view, column);
+    } else if (!heights.views.empty()) {
+      // With none of its rows left, its column has gone, so it opens a column of its own there.
+      if (!returnBesideRows(layout, view, heights)) {
+        layout.insertView(&view, column);
+      }
+    } else if (row >= 0) {
+      layout.insertViewIntoColumn(&view, column, row);
+    } else {
+      layout.insertView(&view, column);
+    }
+  }
+
+  ColumnHeights captureColumnHeights(const Workspace& workspace, const View& view) {
+    const ScrollingLayout* scrolling = workspace.scrollingLayout();
+    const int columnIndex = scrolling != nullptr ? scrolling->columnOf(&view) : -1;
+    if (columnIndex < 0) {
+      return {};
+    }
+    const Column& column = scrolling->columns()[static_cast<size_t>(columnIndex)];
+    return {
+        .workspace = &workspace,
+        .column = columnIndex,
+        .views = column.views,
+        .tabs = column.tabs,
+        .weights = column.heightWeights,
+        .topGapWeight = column.topGapWeight,
+        .bottomGapWeight = column.bottomGapWeight,
+    };
+  }
+
+  void restoreColumnHeights(Workspace& workspace, const View& view, const ColumnHeights& heights, bool animate) {
+    ScrollingLayout* scrolling = workspace.scrollingLayout();
+    const int columnIndex = scrolling != nullptr ? scrolling->columnOf(&view) : -1;
+    // A lone row has no other rows to tell its column from any other, so its column must be where it was.
+    if (columnIndex < 0
+        || &workspace != heights.workspace
+        || (heights.views.size() == 1 && columnIndex != heights.column)) {
+      return;
+    }
+    const Column& column = scrolling->columns()[static_cast<size_t>(columnIndex)];
+    if (column.views != heights.views || column.tabs != heights.tabs) {
+      return;
+    }
+    for (size_t row = 0; row < heights.weights.size(); ++row) {
+      scrolling->setHeightWeight(columnIndex, static_cast<int>(row), heights.weights[row]);
+    }
+    scrolling->setTopGapWeight(columnIndex, heights.topGapWeight);
+    scrolling->setBottomGapWeight(columnIndex, heights.bottomGapWeight);
+    workspace.markArrange(animate);
   }
 
   DropTarget computeDropTarget(

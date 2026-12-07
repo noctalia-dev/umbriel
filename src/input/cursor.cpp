@@ -10,6 +10,7 @@
 #include "layout/layout.h"
 #include "layout/scrolling.h"
 #include "output/output.h"
+#include "output/output_zoom.h"
 #include "overview/overview.h"
 #include "scene/ssd_frame.h"
 #include "server/overlays.h"
@@ -361,6 +362,9 @@ namespace umbriel {
   }
 
   void Cursor::forwardEffectPointer() const {
+    for (const auto& output : m_server->outputs()) {
+      output->zoom().pointerMoved(m_cursor->x, m_cursor->y);
+    }
     if (m_server->effects().cursorEffectActive()) {
       m_server->effects().pointerMoved(m_cursor->x, m_cursor->y, !m_cursorHidden);
     }
@@ -605,7 +609,10 @@ namespace umbriel {
         || (targets.filmstrip != nullptr
             && (targets.filmstrip != m_dataDragEdgeScrollFilmstrip
                 || direction(targets.filmstripSpeed) != direction(m_dataDragEdgeScrollFilmstripSpeed)));
-    m_dataDragEdgeScrollWorkspace = targets.workspace;
+    if (restart || m_dataDragEdgeScrollWorkspace != targets.workspace) {
+      settleDataDragEdgeScrollStrip();
+      m_dataDragEdgeScrollWorkspace = targets.workspace;
+    }
     m_dataDragEdgeScrollFilmstrip = targets.filmstrip;
     m_dataDragEdgeScrollSpeed = targets.workspaceSpeed;
     m_dataDragEdgeScrollFilmstripSpeed = targets.filmstripSpeed;
@@ -632,12 +639,28 @@ namespace umbriel {
     if (m_dataDragEdgeScrollTimer != nullptr) {
       wl_event_source_timer_update(m_dataDragEdgeScrollTimer, 0);
     }
-    m_dataDragEdgeScrollWorkspace = nullptr;
+    settleDataDragEdgeScrollStrip();
     m_dataDragEdgeScrollFilmstrip = nullptr;
     m_dataDragEdgeScrollSpeed = 0;
     m_dataDragEdgeScrollFilmstripSpeed = 0;
     m_dataDragEdgeScrollLastMsec = 0;
     m_dataDragEdgeScrollPending = false;
+  }
+
+  void Cursor::settleDataDragEdgeScrollStrip() {
+    if (Workspace* workspace = m_dataDragEdgeScrollWorkspace) {
+      m_dataDragEdgeScrollWorkspace = nullptr;
+      if (ScrollingLayout* scrolling = workspace->scrollingLayout();
+          scrolling != nullptr && scrolling->settleScroll()) {
+        workspace->markArrange(false);
+      }
+    }
+  }
+
+  void Cursor::forgetDataDragEdgeScrollWorkspace(const Workspace* workspace) {
+    if (m_dataDragEdgeScrollWorkspace == workspace) {
+      m_dataDragEdgeScrollWorkspace = nullptr;
+    }
   }
 
   int Cursor::onDataDragEdgeScrollTimer(void* data) {
@@ -661,7 +684,9 @@ namespace umbriel {
       updateDataDragEdgeScroll();
       return 0;
     }
-    m_dataDragEdgeScrollWorkspace = targets.workspace;
+    if (m_dataDragEdgeScrollWorkspace != targets.workspace) {
+      settleDataDragEdgeScrollStrip();
+    }
     m_dataDragEdgeScrollFilmstrip = targets.filmstrip;
     m_dataDragEdgeScrollSpeed = targets.workspaceSpeed;
     m_dataDragEdgeScrollFilmstripSpeed = targets.filmstripSpeed;
@@ -693,10 +718,10 @@ namespace umbriel {
           : oldScroll;
       if (nextScroll == oldScroll) {
         // Nothing left to move: sink the strip and let the filmstrip (if any) carry the machine, else stop.
-        m_dataDragEdgeScrollWorkspace = nullptr;
+        settleDataDragEdgeScrollStrip();
         m_dataDragEdgeScrollSpeed = 0;
       } else {
-        scrolling->setScroll(nextScroll);
+        scrolling->setInteractiveScroll(nextScroll);
         m_dataDragEdgeScrollWorkspace->markArrange(false);
         // The strip moved under a stationary pointer: a live card drag must drop where it visibly sits now.
         if (Overview* overview = m_server->overview(); overview != nullptr && overview->cardDragging()) {
@@ -809,19 +834,19 @@ namespace umbriel {
 
   void Cursor::resetMode() {
     clearDropZonePreview();
-    m_server->hideInsertHint();
+    hideMoveHint();
     cancelDataDragEdgeScroll();
     View* view = grabbedView();
     if (std::holds_alternative<ScrollDragGrab>(m_grab)) {
       m_server->gestures()->endPointerScroll(true, 0);
     }
     const bool restoreDragPresentation = isDraggingView(view);
-    LiftedTabGroup liftedTabs;
+    std::optional<MoveGrab> move;
     if (auto* grab = std::get_if<MoveGrab>(&m_grab); grab != nullptr && grab->view != nullptr) {
       if (grab->physics) {
         grab->view->endDragPhysics();
       }
-      liftedTabs = std::move(grab->tabGroup);
+      move = std::move(*grab);
     }
     const auto* tiledResize = std::get_if<TiledResizeGrab>(&m_grab);
     Workspace* resizedWorkspace = tiledResize != nullptr ? tiledResize->workspace : nullptr;
@@ -842,8 +867,24 @@ namespace umbriel {
         view->settleFloatingDrop(view->layoutX(), view->layoutY());
       }
     }
-    if (!liftedTabs.tabs.empty()) {
-      landTabGroup(*view, liftedTabs, /*closing=*/!view->mapped());
+    if (move.has_value()) {
+      Workspace* workspace = view->workspace();
+      // Puts back a tile the drag left out of the layout by ending without a drop, as when the overview cancels it.
+      if (view->mapped()
+          && view->tiled()
+          && move->tabGroup.tabs.empty()
+          && move->sourceColumn >= 0
+          && workspace == move->sourceWorkspace
+          && workspace->layout().columnOf(view) < 0) {
+        returnTile(*workspace, *view, move->sourceColumn, move->sourceRow, move->sourceWidth, move->sourceHeights);
+        workspace->markArrange(true);
+      }
+      if (!move->tabGroup.tabs.empty()) {
+        landTabGroup(*view, move->tabGroup, /*closing=*/!view->mapped());
+      }
+      if (view->mapped() && workspace != nullptr) {
+        restoreColumnHeights(*workspace, *view, move->sourceHeights, /*animate=*/true);
+      }
     }
     // Resize scaling belongs to the grab, including every sibling tile it resizes. Clear it before restoring clips:
     // an unchanged clip otherwise keeps the scaled source/destination until the client commits again.

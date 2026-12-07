@@ -548,6 +548,8 @@ namespace umbriel {
     std::optional<bool> defaultFocused;
     std::optional<bool> defaultPinned;
     std::optional<bool> focusOnActivate;
+    // Client fullscreen requests keep the normal window geometry; compositor fullscreen actions remain unchanged.
+    std::optional<bool> windowedFullscreen;
     // Lets a modal dialog hang on its parent's frame (true, the default) or opens it as an ordinary window (false).
     std::optional<bool> attachToParent;
     std::optional<bool> confinePointer;
@@ -615,6 +617,7 @@ namespace umbriel {
     std::optional<std::string> borderEffect;
     std::optional<bool> borderUnfocused;
     std::optional<std::string> windowEffect;
+    std::optional<std::string> backdropEffect;
 
     // See RegexPatterns: the regexes are derived from the patterns, so equality compares the patterns alone.
     bool operator==(const WindowRule& other) const {
@@ -656,6 +659,7 @@ namespace umbriel {
           && defaultFocused == other.defaultFocused
           && defaultPinned == other.defaultPinned
           && focusOnActivate == other.focusOnActivate
+          && windowedFullscreen == other.windowedFullscreen
           && attachToParent == other.attachToParent
           && confinePointer == other.confinePointer
           && touchpadScrollFactor == other.touchpadScrollFactor
@@ -708,7 +712,8 @@ namespace umbriel {
           && shadow == other.shadow
           && borderEffect == other.borderEffect
           && borderUnfocused == other.borderUnfocused
-          && windowEffect == other.windowEffect;
+          && windowEffect == other.windowEffect
+          && backdropEffect == other.backdropEffect;
     }
   };
 
@@ -734,6 +739,7 @@ namespace umbriel {
     std::optional<bool> defaultFocused;
     std::optional<bool> defaultPinned;
     std::optional<bool> focusOnActivate;
+    std::optional<bool> windowedFullscreen;
     std::optional<bool> attachToParent;
     std::optional<bool> confinePointer;
     std::optional<double> touchpadScrollFactor;
@@ -787,6 +793,7 @@ namespace umbriel {
     std::optional<std::string> borderEffect;
     std::optional<bool> borderUnfocused;
     std::optional<std::string> windowEffect;
+    std::optional<std::string> backdropEffect;
     bool operator==(const ResolvedWindowRule&) const = default;
   };
 
@@ -1085,6 +1092,16 @@ namespace umbriel {
         bool operator==(const Scratchpad&) const = default;
       } scratchpad;
 
+      // A floating window minimizing and restoring: it fades while shrinking to `scale` toward the bottom center of its
+      // output's usable area. Minimize has no effect slot, so there is no `effect` key.
+      struct WindowsMinimize {
+        bool enabled = true;
+        int durationMs = 250;
+        AnimationCurve curve{.easing = Easing::Spring, .spring = {.damping = 1.0, .stiffness = 1200.0}};
+        double scale = 0.5;
+        bool operator==(const WindowsMinimize&) const = default;
+      } windowsMinimize;
+
       // The shade over a window while a modal dialog is attached to it. `dim` stays without the fade when disabled.
       struct Dialogs {
         bool enabled = true;
@@ -1346,6 +1363,10 @@ namespace umbriel {
       // Let a client start an interactive move from its own drag area
       // (xdg_toplevel.move), such as a CSD title bar or Chromium tab strip.
       bool clientWindowDrag = true;
+      // Let any X11 application emulate desktop input through XTest without
+      // a permission prompt. X11 names are self-reported, so this trusts every
+      // X11 client.
+      bool x11InputAllow = false;
       // Retarget an interactive window drag with the free mouse button: float
       // it, pin it, or leave the drag alone.
       WindowDragToggle windowDragToggle = WindowDragToggle::None;

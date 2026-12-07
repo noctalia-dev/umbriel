@@ -86,7 +86,9 @@ void capture_policy_reparent(struct wlr_scene_node* node, struct wlr_scene* from
   if (from == to) {
     return;
   }
-  capture_policy_move_counts(node, from, to);
+  if (from->capture_protected_nodes > 0) {
+    capture_policy_move_counts(node, from, to);
+  }
   to->capture_policy_failed |= from->capture_policy_failed;
   capture_policy_invalidate(to);
 }

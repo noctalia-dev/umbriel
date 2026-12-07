@@ -1,5 +1,9 @@
 #include "types/scene/render_fx_nodes.h"
 
+#include "render/fx_renderer/effect.h"
+#include "render/fx_renderer/fx_renderer.h"
+#include "types/scene/effects.h"
+#include "types/scene/presentation.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/render/pass.h"
 #include "umbrielfx/types/wlr_scene.h"
@@ -61,7 +65,7 @@ static void collect_blur_mask_buffer(struct wlr_scene_buffer* buffer, int sx, in
       .y = col->origin_y + sy - col->data->logical.y,
   };
   scene_node_get_size(&buffer->node, &buf_dst.width, &buf_dst.height);
-  transform_output_box(&buf_dst, col->data);
+  transform_node_box(&buf_dst, col->data, &buffer->node);
   enum wl_output_transform buf_transform = wlr_output_transform_invert(buffer->transform);
   buf_transform = wlr_output_transform_compose(buf_transform, col->data->transform);
   const size_t idx = col->count++;
@@ -96,7 +100,7 @@ void render_border_entry(
 
   border_clipped_region_box.x += x;
   border_clipped_region_box.y += y;
-  transform_output_box(&border_clipped_region_box, data);
+  transform_node_box(&border_clipped_region_box, data, node);
   fx_corner_radii_transform(node_transform, &border_clipped_corners);
   fx_corner_radii_transform(node_transform, &border_seam_corners);
   fx_corner_radii_transform(node_transform, &border_outer_corners);
@@ -145,7 +149,7 @@ void render_shadow_entry(
   shadow_clipped_region_box.x += x;
   shadow_clipped_region_box.y += y;
 
-  transform_output_box(&shadow_clipped_region_box, data);
+  transform_node_box(&shadow_clipped_region_box, data, node);
   fx_corner_radii_transform(node_transform, &shadow_clipped_corners);
 
   struct fx_render_box_shadow_options shadow_options = {
@@ -212,14 +216,19 @@ void render_blur_entry(
     enum wl_output_transform node_transform
 ) {
   struct wlr_scene_blur* blur = wlr_scene_blur_from_node(node);
-  if (!scene_blur_node_effective(scene, blur, NULL)) {
+  struct scene_animation* backdrop = scene_backdrop_animation(data->effects, node);
+  if (backdrop != NULL
+      && (backdrop->shaders[FX_SLOT_WINDOW]->renderer != fx_pass->buffer->renderer
+          || (data->effect_capture && !data->include_capture_effects))) {
+    backdrop = NULL;
+  }
+  if (backdrop == NULL && !scene_blur_node_effective(scene, blur, NULL)) {
     return;
   }
-  // Visibility grows by a physical pixel at fractional scales, which a buffer's dst_box takes back. The blur draws
-  // over its whole node box, so clip it to its own region, keeping only the pixels whose centers the region covers:
-  // a partly covered edge pixel would otherwise show a full blur under the client's antialiased edge.
+  // Visibility grows by a physical pixel at fractional scales. Clip the blur to the pixels whose centers its
+  // region covers; fractional presentation already applied that clip in scene_entry_render.
   const pixman_region32_t* blur_clip = wlr_scene_node_get_clip_region(node);
-  if (blur_clip != NULL) {
+  if (blur_clip != NULL && !scene_presentation_transform(node).active) {
     pixman_region32_t exact;
     pixman_region32_init(&exact);
     pixman_region32_copy(&exact, blur_clip);
@@ -279,10 +288,30 @@ void render_blur_entry(
   struct fx_corner_radii blur_clip_corners = blur->clipped_region.corners;
   blur_clip_box.x += x;
   blur_clip_box.y += y;
-  transform_output_box(&blur_clip_box, data);
+  transform_node_box(&blur_clip_box, data, node);
   fx_corner_radii_transform(node_transform, &blur_clip_corners);
 
+  struct fx_effect_composite backdrop_effect;
+  if (backdrop != NULL) {
+    backdrop_effect = (struct fx_effect_composite){
+        .shader = backdrop->shaders[FX_SLOT_WINDOW],
+        .parameters = &backdrop->parameters[FX_SLOT_WINDOW],
+        .audio = data->audio,
+        .box = dst_box,
+        .logical_box = {.x = x, .y = y, .width = blur->width, .height = blur->height},
+        .transform = data->transform,
+        .capture_clip = render_region,
+        .output_clip = render_region,
+        .history = &backdrop->histories[FX_SLOT_WINDOW],
+        .output = data->output->output,
+        .update_history = data->backdrop_group == NULL && !workspace_repeated(node, data),
+        .replace = true,
+        .role = data->effect_capture ? 1 : 0,
+    };
+  }
+
   struct fx_render_blur_pass_options blur_options = {
+      .backdrop = backdrop != NULL ? &backdrop_effect : NULL,
       .tex_options =
           {
               .base =

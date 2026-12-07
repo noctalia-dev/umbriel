@@ -546,6 +546,7 @@ namespace umbriel {
       }
       auto* view = static_cast<View*>(tag);
       if (!view->mapped()
+          || view->minimized()
           || (!view->pinned() && !view->onActiveWorkspace())
           || view->ssdFrame() == nullptr
           || !view->ssdFrame()->contains(node)) {
@@ -604,9 +605,9 @@ namespace umbriel {
       return nullptr;
     }
     auto* view = static_cast<View*>(sceneNode);
-    // Workspace transitions and scratchpad fade-outs keep an inactive view's scene enabled until the animation
-    // finishes. They are visual snapshots, not interactive windows.
-    if (!view->pinned() && !view->onActiveWorkspace()) {
+    // Workspace transitions, scratchpad fade-outs, and minimize fades keep a hidden view's scene enabled until the
+    // animation finishes. They are visual snapshots, not interactive windows.
+    if (view->minimized() || (!view->pinned() && !view->onActiveWorkspace())) {
       *surface = nullptr;
       return nullptr;
     }

@@ -20,9 +20,9 @@ Run `umbriel` directly only for a nested development session or an explicitly un
 
 ### dinit sessions
 
-With a running dinit 0.23 or newer user manager, `start-umbriel` can start the packaged `umbriel` and `umbriel-session` services. The user manager needs a `dbus` service. An explicitly configured, reachable `DINIT_SOCKET_PATH` selects dinit; otherwise the launcher prefers a reachable systemd user manager and then tries dinit. If neither is available, it launches Umbriel directly.
+With a running dinit 0.23 or newer user manager, `start-umbriel` runs the compositor in your login session and uses the packaged `umbriel` and `umbriel-session` services to start session services. The user manager needs a `dbus` service. An explicitly configured, reachable `DINIT_SOCKET_PATH` selects dinit; otherwise the launcher prefers a reachable systemd user manager and then tries dinit. If neither is available, it launches Umbriel directly.
 
-The launcher imports the login environment, waits for the compositor's display and IPC sockets and environment publication, and then starts the session services. Configured `[environment]` values also reach dinit services. Logout and launcher interruption stop the compositor and its dependent services, then clear graphical variables from dinit and D-Bus activation. A compositor crash also stops dependent services and causes the launcher to report failure.
+The launcher imports the login environment, starts the compositor, waits for its display and IPC sockets and environment publication, and then starts the `umbriel` service and the session services. Configured `[environment]` values also reach dinit services. Logout and launcher interruption stop the session services and then the compositor, and clear graphical variables from dinit and D-Bus activation. A compositor crash also stops the session services and causes the launcher to report failure.
 
 Enable services for the session with:
 
@@ -33,14 +33,13 @@ dinitctl --user enable --from umbriel-session my-session-service
 
 Each session service must include `depends-on: umbriel` so it waits for compositor readiness and stops before the compositor on logout. Add this dependency in a user service definition or the override mechanism supplied by your distribution. The session target reads enabled services from `$HOME/.config/dinit.d/umbriel-session.d`.
 
-Inherited environment entries too large for dinit's control protocol are skipped with a warning, and any older dinit value for the same name is removed. These entries are unavailable to Umbriel and dinit services; D-Bus activation still receives them. Other environment import failures stop startup. Explicit `[environment]` values must fit the protocol limit or startup fails.
+The compositor and the applications it starts belong to your login session, so polkit grants them the authorizations of an active local session. Session services run where the user manager runs, which can be outside that session: with turnstile and elogind, the manager has a background session of its own, and polkit treats its services as inactive. Start a polkit authentication agent, and other programs that need active-session authorization, from `autostart` instead of as session services.
 
-```sh
-dinitctl --user status umbriel
-dinitctl --user catlog umbriel
-```
+Inherited environment entries too large for dinit's control protocol are skipped with a warning, and any older dinit value for the same name is removed. These entries are unavailable to dinit services; Umbriel, the applications it starts, and D-Bus activation still receive them. Other environment import failures stop startup. Explicit `[environment]` values must fit the protocol limit or startup fails.
 
-Explicit arguments to `start-umbriel`, including `-c` and `-s`, use the direct launch path on dinit. To supervise a compositor with custom arguments, adjust the `command` in its dinit service definition. Nested launches also run directly.
+`dinitctl --user status umbriel` shows whether the session services have been released. The compositor writes to `umbriel.log`; see [Logs](troubleshooting.md#logs).
+
+Explicit arguments to `start-umbriel`, including `-c` and `-s`, use the direct launch path on dinit. Nested launches also run directly.
 
 Applications launched with autostart or `spawn` remain children in the compositor's process group. They receive the group's stop signal during a managed stop, but have no separate application scopes. Applications that detach, ignore that signal, or survive a compositor crash can outlive the session. Run background services under dinit with `depends-on: umbriel` when their lifetime must follow the session.
 

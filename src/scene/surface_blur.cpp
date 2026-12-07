@@ -1,6 +1,11 @@
 #include "scene/surface_blur.h"
 
 #include "config/config.h"
+#include "scene/effect_registry.h"
+
+extern "C" {
+#include <umbrielfx/render/effect.h>
+}
 // clang-format off
 #include <algorithm>
 #include <cmath> // IWYU pragma: keep
@@ -85,14 +90,20 @@ namespace umbriel {
     wlr_box drawBox = nodeBox;
     if (clipBox != nullptr
         && (!wlr_box_intersection(&drawBox, &nodeBox, clipBox) || drawBox.width <= 0 || drawBox.height <= 0)) {
-      if (m_node != nullptr) {
-        wlr_scene_node_set_enabled(&m_node->node, false);
-      }
+      hide();
       return;
     }
     // A compositor opacity below 1 makes even a client-declared opaque surface
     // reveal the backdrop, so it also requires a blur node. Its opacity does
     // not attenuate the blur itself: client-provided alpha does not either.
+    fx_effect_shader* backdrop = options.backdropEffect.empty()
+        ? nullptr
+        : effectRegistry().preset(options.backdropEffect, EffectKind::Backdrop);
+    if (m_backdrop != nullptr && backdrop == nullptr) {
+      wlr_scene_node_set_animation(&m_node->node, FX_SLOT_WINDOW, nullptr, nullptr);
+      effectRegistry().removeInstance(m_node);
+      m_backdrop = nullptr;
+    }
     // A client request stands in for the rule: the client knows what its own
     // surface draws, so it does not have to look opaque.
     // An empty request is a client asking for no blur at all, which also overrides the rule; a missing request leaves
@@ -100,15 +111,13 @@ namespace umbriel {
     const bool clientRequested = clientRegion != nullptr;
     const bool clientArea = clientRequested && !pixman_region32_empty(clientRegion);
     const bool ruleEnabled = options.enabled.value_or(false);
-    const bool want = cfg.enabled
-        && (clientArea || (!clientRequested && ruleEnabled))
+    const bool blur = cfg.enabled && (clientArea || (!clientRequested && ruleEnabled));
+    const bool want = (backdrop != nullptr || blur)
         && drawBox.width > 0
         && drawBox.height > 0
         && (clientArea || surfaceOpacity < 1.0F || surfaceTransparent(surface, surfaceBox));
     if (!want) {
-      if (m_node != nullptr) {
-        wlr_scene_node_set_enabled(&m_node->node, false);
-      }
+      hide();
       return;
     }
 
@@ -116,6 +125,10 @@ namespace umbriel {
     const float ignoreAlpha =
         clientArea ? options.requestIgnoreAlpha.value_or(options.ignoreAlpha) : options.ignoreAlpha;
     if (m_node != nullptr && m_masked != (ignoreAlpha > 0.0F)) {
+      if (m_backdrop != nullptr) {
+        effectRegistry().removeInstance(m_node);
+        m_backdrop = nullptr;
+      }
       wlr_scene_node_destroy(&m_node->node);
       m_node = nullptr;
     }
@@ -144,7 +157,13 @@ namespace umbriel {
       wlr_scene_blur_set_ignore_alpha(m_node, ignoreAlpha);
     }
 
-    m_optimized = options.optimized.value_or(cfg.optimized);
+    if (backdrop != nullptr && backdrop != m_backdrop) {
+      const fx_animation_parameters parameters{};
+      wlr_scene_node_set_animation(&m_node->node, FX_SLOT_WINDOW, backdrop, &parameters);
+      m_backdrop = backdrop;
+    }
+    wlr_scene_blur_set_strength(m_node, blur ? 1.0F : 0.0F);
+    m_optimized = backdrop == nullptr && options.optimized.value_or(cfg.optimized);
     wlr_scene_blur_set_should_only_blur_bottom_layer(m_node, m_optimized && !m_live);
 
     wlr_scene_node_set_enabled(&m_node->node, true);
@@ -219,6 +238,11 @@ namespace umbriel {
   }
 
   void SurfaceBlur::hide() {
+    if (m_backdrop != nullptr) {
+      wlr_scene_node_set_animation(&m_node->node, FX_SLOT_WINDOW, nullptr, nullptr);
+      effectRegistry().removeInstance(m_node);
+      m_backdrop = nullptr;
+    }
     if (m_node != nullptr) {
       wlr_scene_node_set_enabled(&m_node->node, false);
     }

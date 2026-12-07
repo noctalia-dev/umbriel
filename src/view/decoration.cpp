@@ -106,6 +106,7 @@ namespace umbriel {
         .optimized = rule.blurOptimized,
         .clientRequests = rule.blurClientRequests,
         .requestIgnoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.0)),
+        .backdropEffect = rule.backdropEffect.value_or("") == kEffectOff ? "" : rule.backdropEffect.value_or(""),
     };
     m_popupBlurOptions = SurfaceBlurOptions{
         .ignoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.4)),
@@ -114,6 +115,7 @@ namespace umbriel {
         .optimized = false,
         .clientRequests = rule.blurClientRequests,
         .requestIgnoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.0)),
+        .backdropEffect = m_blurOptions.backdropEffect,
     };
     const auto& appearance = config().appearance;
     const int borderWidth = rule.borderWidth.value_or(appearance.borderWidth);
@@ -180,6 +182,14 @@ namespace umbriel {
     if (m_shadowPooled) {
       wlr_scene_node_set_enabled(&m_shadowContainer->node, enabled);
     }
+  }
+
+  bool ViewDecoration::setShadowFractionalTransform(double x, double y, double scaleX, double scaleY) {
+    return m_shadowContainer == nullptr
+        || wlr_scene_node_set_fractional_transform(
+               &m_shadowContainer->node, m_shadowPooled ? x : 0.0, m_shadowPooled ? y : 0.0,
+               m_shadowPooled ? scaleX : 1.0, m_shadowPooled ? scaleY : 1.0
+        );
   }
 
   void ViewDecoration::updateShadow(

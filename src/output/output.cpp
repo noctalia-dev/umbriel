@@ -17,6 +17,7 @@
 #include "output/hdr_metadata.h"
 #include "output/identity.h"
 #include "output/mode_selection.h"
+#include "output/output_zoom.h"
 #include "output/rendered_state_commit.h"
 #include "output/sdr_format.h"
 #include "overview/overview.h"
@@ -29,6 +30,8 @@
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
+
+#include <umbrielfx/render/icc.h>
 
 extern "C" {
 #include <umbrielfx/render/effect.h>
@@ -187,6 +190,9 @@ namespace umbriel {
       std::abort();
     }
     wlr_scene_output_set_direct_scanout_enabled(m_sceneOutput, configuredDirectScanoutEnabled());
+    // Before the first commit: effectCapturePending() reads it.
+    m_zoom = std::make_unique<OutputZoom>(*this);
+    m_server->registerAnimatable(m_zoom.get());
 
     m_frame.notify = onFrame;
     wl_signal_add(&m_output->events.frame, &m_frame);
@@ -346,7 +352,9 @@ namespace umbriel {
 
   bool Output::effectCapturePending(int captureLocks) const {
     // Keyed on configuration, not instances: a close snapshot keeps its window slots after its instances leave.
-    return captureLocks > 0 && !config().effects.inCapture && m_server->effects().inPlaceReferenced();
+    return captureLocks > 0
+        && !config().effects.inCapture
+        && (m_server->effects().inPlaceReferenced() || m_zoom->zoomed());
   }
 
   bool Output::captureExclusionPending(int captureLocks) const {
@@ -511,6 +519,7 @@ namespace umbriel {
     m_sdrGamutSource = key;
     m_sdrGamutResolved = true;
     m_sdrGamutTransform.reset();
+    m_sdrCalibration = false;
     m_panelDecodeTransform.reset();
     m_panelColorimetry.reset();
     m_iccProfile.reset();
@@ -526,6 +535,20 @@ namespace umbriel {
     // Characterization priority: ICC file > EDID > none. Failures fall back
     // down that chain instead of failing the config (never fail the output).
     std::optional<PanelColorimetry> panel;
+    ColorTransformPtr calibration;
+    const auto stageTransform = [this](ColorTransformPtr encode, wlr_color_transform* ramp) {
+      if (ramp != nullptr) {
+        wlr_color_transform* stages[] = {encode.get(), ramp};
+        ColorTransformPtr calibrated(wlr_color_transform_init_pipeline(stages, std::size(stages)));
+        if (calibrated) {
+          m_sdrCalibration = true;
+          encode = std::move(calibrated);
+        } else {
+          kLog.warn("output '{}': failed to stage the vcgt calibration ramp", m_output->name);
+        }
+      }
+      m_sdrGamutTransform = std::move(encode);
+    };
     if (source != "edid") {
       // The apply-time read is authoritative: the load-time check only rejects
       // obviously unusable paths, and the file can have changed or disappeared
@@ -568,8 +591,28 @@ namespace umbriel {
         for (const std::string& warning : parsed.warnings) {
           kLog.warn("output '{}': color profile '{}': {}", m_output->name, profilePath, warning);
         }
+        if (parsed.hasDisplayLuts) {
+          if (gamut == SdrGamut::Srgb && m_server->renderer()->features.output_color_transform) {
+            ColorTransformPtr encode(wlr_color_transform_init_linear_to_icc(bytes.data(), bytes.size()));
+            SharedColorTransform decode =
+                shareColorTransform(fx_color_transform_init_icc_to_linear(bytes.data(), bytes.size()));
+            if (encode && decode) {
+              stageTransform(std::move(encode), parsed.calibration.get());
+              m_panelDecodeTransform = std::move(decode);
+              m_resolvedColorProfile = profilePath;
+              m_iccProfile = iccStoreForFileProfile(bytes);
+              kLog.info("output '{}': SDR gamut mapping active ({} through a 3D ICC LUT)", m_output->name, source);
+              m_server->updateColorPreferences();
+              return;
+            }
+            parsed.error = "failed to build output ICC transforms";
+          } else {
+            parsed.error = "3D ICC LUTs need sdr_gamut = \"srgb\" and an FP16 output renderer";
+          }
+        }
         if (parsed.colorimetry) {
           panel = std::move(parsed.colorimetry);
+          calibration = std::move(parsed.calibration);
           m_resolvedColorProfile = profilePath;
           // The advertised profile is the file exactly as configured.
           m_iccProfile = iccStoreForFileProfile(bytes);
@@ -613,7 +656,7 @@ namespace umbriel {
       return;
     }
 
-    wlr_color_transform* transform = buildSdrGamutTransform(*m_panelColorimetry);
+    ColorTransformPtr transform(buildSdrGamutTransform(*m_panelColorimetry));
     if (transform == nullptr) {
       kLog.error("output '{}': failed to build the SDR gamut transform", m_output->name);
       m_server->updateColorPreferences();
@@ -627,13 +670,12 @@ namespace umbriel {
         && m_panelColorimetry->transfer.exponent <= 0.0F) {
       m_panelDecodeTransform = shareColorTransform(buildPanelDecodeTransform(*m_panelColorimetry));
       if (m_panelDecodeTransform == nullptr) {
-        wlr_color_transform_unref(transform);
         kLog.error("output '{}': failed to build the SDR panel decode table", m_output->name);
         m_server->updateColorPreferences();
         return;
       }
     }
-    m_sdrGamutTransform = ColorTransformPtr(transform);
+    stageTransform(std::move(transform), calibration.get());
     kLog.info("output '{}': SDR gamut mapping active ({} into panel colorimetry)", m_output->name, source);
     m_server->updateColorPreferences();
   }
@@ -1567,6 +1609,7 @@ namespace umbriel {
   }
 
   Output::~Output() {
+    m_server->unregisterAnimatable(m_zoom.get());
     if (m_backgroundPopupUpdate.link.next != nullptr) {
       wl_list_remove(&m_backgroundPopupUpdate.link);
       m_backgroundPopupUpdate.link.next = nullptr;

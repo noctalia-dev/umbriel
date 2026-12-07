@@ -58,11 +58,17 @@ When the desktop shell offers no way to restore it, `window-restore-minimized` r
 
 `workspace-toggle-show-desktop` minimizes every floating window of the active workspace. Once none is left to hide, the next toggle restores every minimized window of that workspace, including ones minimized another way, and returns focus to the window that had it.
 
+Minimizing and restoring animate under [`animation.windows_minimize`](animation.md#event-tables): the window shrinks toward the bottom center of its output while it fades out, and grows back from there.
+
 ## Maximize and fullscreen
 
 `window-toggle-fullscreen` fills the complete output, ignoring struts and panel exclusive zones. A floating window keeps its normal size and position when moved through a tiled workspace while fullscreen and back to a stacking workspace. Leaving fullscreen then restores that original floating box. Entering fullscreen during a resize still restores the requested size afterward.
 
 In Dwindle and Master, the tiles under a fullscreen tile no longer count as visible over IPC. Focusing one of them with a focus binding (including directional focus), `window-focus`, or a taskbar takes the fullscreen tile out of fullscreen; a new window or an application activation leaves it fullscreen.
+
+`window-toggle-windowed-fullscreen` tells the application it is fullscreen without changing the window's size, position, borders, or place in the layout. A video player or browser then shows its fullscreen view inside the tile, so a video can fill a column next to other windows. Umbriel treats the window as windowed throughout: it does not cover panels, and window rules, VRR, and HDR see it as not fullscreen. While it is on, the application's own fullscreen button keeps the window in its tile, and leaving fullscreen from the application (for example pressing Escape in a video player) turns it off. `window-toggle-fullscreen` replaces it with real fullscreen, and leaving that returns the window to its tile. Invoking `window-toggle-windowed-fullscreen` from real fullscreen restores the window's normal geometry while keeping the application in its fullscreen view.
+
+To use this automatically when an application requests fullscreen, set [`windowed_fullscreen = true`](window-rules-behavior.md#fullscreen-inside-a-window) in a matching window rule. Explicit compositor fullscreen actions still select real fullscreen.
 
 Visible floating windows above fullscreen require composition on that output. Once fullscreen covers them again, direct scanout can resume if the fullscreen buffer meets the other scanout requirements.
 

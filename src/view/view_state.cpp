@@ -303,8 +303,14 @@ namespace umbriel {
     if (minimized) {
       m_minimizeSerial = ++gNextMinimizeSerial;
     }
+    const auto& animation = config().animation;
+    if (animation.enabled && animation.windowsMinimize.enabled && minimizable() && m_onActiveWorkspace) {
+      beginMinimizeFade();
+    } else {
+      endMinimizeFade();
+    }
     if (m_sceneTree != nullptr) {
-      setNodeEnabled(!minimized && m_mapped && m_onActiveWorkspace);
+      setNodeEnabled(m_mapped && m_onActiveWorkspace);
     }
     if (m_foreign != nullptr) {
       wlr_foreign_toplevel_handle_v1_set_minimized(m_foreign, minimized);
@@ -502,8 +508,17 @@ namespace umbriel {
       reassertRoleState();
       return;
     }
+    if (m_windowedFullscreen) {
+      // A video player's own fullscreen button stays in the tile; its exit leaves windowed fullscreen.
+      setWindowedFullscreen(requested);
+      return;
+    }
     if (!m_mapped) {
       handleCommit(true);
+      return;
+    }
+    if (requested && !scheduledFullscreen() && resolvedRules().windowedFullscreen.value_or(false)) {
+      setWindowedFullscreen(true);
       return;
     }
     if (!requested && scheduledFullscreen() && m_xCompositorFullscreen) {
@@ -583,6 +598,34 @@ namespace umbriel {
     const bool fullscreen = !scheduledFullscreen();
     m_xCompositorFullscreen = m_xsurface != nullptr && fullscreen;
     setFullscreen(fullscreen);
+  }
+
+  void View::toggleWindowedFullscreen() {
+    if (!roleInitialized() || attached()) {
+      return;
+    }
+    if (!m_windowedFullscreen && scheduledFullscreen()) {
+      setFullscreen(false);
+    }
+    setWindowedFullscreen(!m_windowedFullscreen);
+  }
+
+  void View::setWindowedFullscreen(bool windowed) {
+    if (windowed == m_windowedFullscreen) {
+      reassertRoleState();
+      return;
+    }
+    kLog.debug(
+        "set_windowed_fullscreen '{}' [{}] -> {}", appId() != nullptr ? appId() : "?", static_cast<const void*>(this),
+        windowed
+    );
+    m_deferredUnfullscreen.clear();
+    m_windowedFullscreen = windowed;
+    sendClientFullscreen(windowed);
+    m_windowedFullscreenExitSerial.reset();
+    if (!windowed && m_toplevel != nullptr) {
+      m_windowedFullscreenExitSerial = m_toplevel->base->scheduled_serial;
+    }
   }
 
   void View::applyDeferredUnfullscreen() {

@@ -626,6 +626,8 @@ namespace umbriel {
         {"window-toggle-pinned", "", "Pin the focused window above other windows", KeybindAction::TogglePinned},
         {"window-toggle-scratchpad", "[<scratchpad>]", "Move the focused window to or from a scratchpad",
          KeybindAction::WindowToggleScratchpad, ActionArgKind::OptionalScratchpad},
+        {"window-toggle-windowed-fullscreen", "", "Tell the window it is fullscreen while it keeps its size",
+         KeybindAction::ToggleWindowedFullscreen},
         {"workspace-arrange", "<scrolling|dwindle|master>", "Arrange stacking windows with a temporary layout",
          KeybindAction::WorkspaceArrange, ActionArgKind::ArrangeLayout},
         {"workspace-focus-last", "", "Focus the previously active workspace", KeybindAction::WorkspaceFocusLast},
@@ -669,6 +671,9 @@ namespace umbriel {
          KeybindAction::WorkspaceSwitch, ActionArgKind::Workspace},
         {"workspace-toggle-show-desktop", "", "Minimize or restore the workspace's floating windows",
          KeybindAction::WorkspaceToggleShowDesktop},
+        {"zoom-in", "", "Magnify the output under the pointer one step", KeybindAction::ZoomIn},
+        {"zoom-out", "", "Zoom the output under the pointer out one step", KeybindAction::ZoomOut},
+        {"zoom-reset", "", "Unzoom the output under the pointer", KeybindAction::ZoomReset},
     };
 
   } // namespace

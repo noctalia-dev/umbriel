@@ -38,4 +38,12 @@ void umbrielfx_scene_capture_source_set_scale(struct wlr_ext_image_capture_sourc
 /** Refresh an active source if its scene bounds have changed. */
 void umbrielfx_scene_capture_source_refresh(struct wlr_ext_image_capture_source_v1* source);
 
+/**
+ * Rebind a source created with wlr_ext_image_capture_source_v1_create_with_scene_node() to a replacement renderer
+ * and allocator, before the old ones are destroyed. A source that cannot use them is revoked.
+ */
+void umbrielfx_scene_capture_source_init_render(
+    struct wlr_ext_image_capture_source_v1* source, struct wlr_allocator* allocator, struct wlr_renderer* renderer
+);
+
 #endif

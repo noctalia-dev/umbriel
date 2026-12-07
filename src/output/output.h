@@ -42,6 +42,7 @@ namespace umbriel {
   enum class HdrMode;
   enum class SdrGamut;
   enum class SdrTransfer;
+  class OutputZoom;
   class Server;
   class View;
   class WorkspaceGroup;
@@ -98,6 +99,7 @@ namespace umbriel {
     void applyOutputEffects();
     EffectSlot& screenEffectSlot() { return m_screenEffectSlot; }
     const EffectSlot& screenEffectSlot() const { return m_screenEffectSlot; }
+    OutputZoom& zoom() { return *m_zoom; }
     // Captures are released only by a built frame: asks for one when the last frame kept effects out of a capture.
     void scheduleEffectCaptureRelease();
     // Drawn frames that advanced persistent effects' time.
@@ -151,6 +153,7 @@ namespace umbriel {
     // staged: the frame paths' sdrGamutStaged decision, exposed for frame
     // builders outside Output (the output-management test-frame path).
     wlr_color_transform* stagedSdrGamutTransform() const;
+    bool sdrCalibrationStaged() const { return m_sdrCalibration && stagedSdrGamutTransform() != nullptr; }
     // Content decode for a sampled panel curve, shared with the descriptions
     // that advertise it. Null when the curve is named or an exact power.
     const SharedColorTransform& panelDecodeTransform() const { return m_panelDecodeTransform; }
@@ -286,6 +289,7 @@ namespace umbriel {
     // Cached SDR gamut transform, staged as the scene's supplied transform
     // while a characterization is active and sdr_gamut is "srgb".
     ColorTransformPtr m_sdrGamutTransform;
+    bool m_sdrCalibration = false;
     // Cached panel characterization feeding protocol descriptions and
     // diagnostics. Populated for both sdr_gamut policies ("native" stages no
     // transform at all but the panel is still characterized).
@@ -351,6 +355,7 @@ namespace umbriel {
     bool m_effectFrameDue = false;
     bool m_effectFrameArmed = false;
     EffectSlot m_screenEffectSlot;
+    std::unique_ptr<OutputZoom> m_zoom;
     EffectAudio m_effectAudio{}; // bands and availability latched at the last effect frame
     uint64_t m_effectFrames = 0;
     float m_effectSeconds = 0.0F;

@@ -137,6 +137,42 @@ UMBRIEL_TEST(aWindowMovedIntoAColumnTakesAnEvenShare) {
   }
 }
 
+UMBRIEL_TEST(aWindowLeftAloneSplitsEvenlyWithTheNextOne) {
+  Fixture fixture;
+  fixture.addColumns(3);
+  CHECK(fixture.layout.consume(stub(1), -1));
+  CHECK(fixture.layout.setHeightFraction(stub(0), 0.2));
+  fixture.layout.removeView(stub(1));
+
+  CHECK(fixture.layout.consume(stub(2), -1));
+  fixture.layout.arrange(kUsable);
+  CHECK_NEAR(fixture.layout.targetBox(stub(0)).height, fixture.layout.targetBox(stub(2)).height, 1);
+}
+
+UMBRIEL_TEST(anExpelledWindowSplitsEvenlyWithTheNextOne) {
+  Fixture fixture;
+  fixture.addColumns(3);
+  CHECK(fixture.layout.consume(stub(1), -1));
+  CHECK(fixture.layout.setHeightFraction(stub(1), 0.8));
+  CHECK(fixture.layout.expel(stub(1), 1));
+
+  CHECK(fixture.layout.consume(stub(2), -1));
+  fixture.layout.arrange(kUsable);
+  CHECK_NEAR(fixture.layout.targetBox(stub(1)).height, fixture.layout.targetBox(stub(2)).height, 1);
+}
+
+UMBRIEL_TEST(aWindowLeftAloneKeepsTheFreeSpaceAroundIt) {
+  Fixture fixture;
+  fixture.addColumns(2);
+  CHECK(fixture.layout.consume(stub(1), -1));
+  CHECK(fixture.layout.setHeightFraction(stub(0), 0.2));
+  CHECK(fixture.layout.setBottomGapWeight(0, 0.5));
+  const double weight = fixture.layout.heightWeight(0, 0);
+
+  fixture.layout.removeView(stub(1));
+  CHECK_NEAR(fixture.layout.heightFraction(stub(0)), weight / (weight + 0.5), 1e-9);
+}
+
 UMBRIEL_TEST(consumeLeftFailsOnTheFirstColumn) {
   Fixture fixture;
   fixture.addColumns(2);
@@ -1033,6 +1069,46 @@ UMBRIEL_TEST(centerFocusedCentersAnInteriorColumn) {
       + fixture.layout.columnWidth(1, kViewport) / 2
       - static_cast<int>(std::lround(fixture.layout.scroll()));
   CHECK_EQ(centeredX, kViewport / 2);
+  CHECK(fixture.layout.centeredRest());
+}
+
+UMBRIEL_TEST(centeringRestsOnWholePixelsWithAnOddLeftoverExtent) {
+  Fixture fixture;
+  fixture.addColumns(3);
+  fixture.config.scrolling.centerFocused = CenterFocusedColumn::Always;
+  constexpr int width = 625;
+  constexpr double halfMargin = (kViewport - width) / 2.0;
+
+  for (const int column : {0, 1}) {
+    CHECK(fixture.layout.setWidthFromPixels(column, kViewport, width));
+    CHECK_EQ(fixture.layout.columnWidth(column, kViewport), width);
+    const double expected = std::round(fixture.layout.columnX(column, kViewport) - halfMargin);
+
+    fixture.layout.ensureVisible(column, kViewport);
+    CHECK_EQ(fixture.layout.scroll(), expected);
+
+    fixture.layout.setScroll(0.0);
+    CHECK(fixture.layout.centerColumn(column, kViewport));
+    CHECK_EQ(fixture.layout.scroll(), expected);
+  }
+}
+
+UMBRIEL_TEST(scrollPresentationUsesFractionsOnlyDuringDirectManipulation) {
+  Fixture fixture;
+  fixture.addColumns(3);
+
+  fixture.layout.setInteractiveScroll(100.75);
+  CHECK_EQ(fixture.layout.scroll(), 100.75);
+  CHECK_EQ(fixture.layout.scrollPresentationOffset(), 0.25);
+
+  CHECK(fixture.layout.settleScroll());
+  CHECK_EQ(fixture.layout.scroll(), 101.0);
+  CHECK_EQ(fixture.layout.scrollPresentationOffset(), 0.0);
+  CHECK(!fixture.layout.settleScroll());
+
+  fixture.layout.setScroll(-100.5, true);
+  CHECK_EQ(fixture.layout.scroll(), -101.0);
+  CHECK_EQ(fixture.layout.scrollPresentationOffset(), 0.0);
   CHECK(fixture.layout.centeredRest());
 }
 
@@ -2046,11 +2122,9 @@ UMBRIEL_TEST(snapshotKeepsTheAnchorAtTheSameRelativePositionOnANewViewport) {
   restored.layout.restoreSnapshotViewport(*capture.snapshot, newViewport, false);
   restored.layout.arrange(newUsable);
 
-  const double actualFraction = (restored.layout.columnX(anchor, newViewport)
-                                 + restored.layout.columnWidth(anchor, newViewport) / 2.0
-                                 - restored.layout.scroll())
-      / newViewport;
-  CHECK_NEAR(actualFraction, expectedFraction, 1e-9);
+  const double anchorCenter =
+      restored.layout.columnX(anchor, newViewport) + restored.layout.columnWidth(anchor, newViewport) / 2.0;
+  CHECK_EQ(restored.layout.scroll(), std::round(anchorCenter - expectedFraction * newViewport));
   CHECK(restored.layout.scroll() >= 0.0);
   CHECK(restored.layout.scroll() <= restored.layout.maxScroll(newViewport));
 }

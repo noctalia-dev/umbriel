@@ -479,6 +479,7 @@ namespace {
     case A::ToggleMaximize:
     case A::ToggleMaximizeToEdges:
     case A::ToggleFullscreen:
+    case A::ToggleWindowedFullscreen:
     case A::TogglePinned:
     case A::ColumnToggleTabbed:
     case A::ColumnSetDisplay:
@@ -544,6 +545,9 @@ namespace {
     case A::ConfigReload:
     case A::CursorHide:
     case A::CursorShow:
+    case A::ZoomIn:
+    case A::ZoomOut:
+    case A::ZoomReset:
     case A::DpmsOff:
     case A::DpmsOn:
     case A::OutputDisable:

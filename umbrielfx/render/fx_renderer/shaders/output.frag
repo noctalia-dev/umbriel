@@ -10,6 +10,10 @@ uniform int inverse_eotf;
 uniform sampler2D lut;
 uniform float lut_dim;
 uniform int has_lut;
+uniform sampler2D icc_lut;
+uniform float icc_lut_dim;
+
+vec3 sample_icc_lut(sampler2D table, float dim, vec3 rgb);
 
 #define TF_SRGB 1
 #define TF_PQ 2
@@ -75,7 +79,9 @@ void main() {
   if (inverse_eotf != TF_EXT_LINEAR || has_lut != 0) {
     rgb = max(rgb, vec3(0.0));
   }
-  if (inverse_eotf == TF_SRGB) {
+  if (icc_lut_dim > 0.0) {
+    rgb = sample_icc_lut(icc_lut, icc_lut_dim, linear_color_to_srgb(max(rgb, vec3(0.0))));
+  } else if (inverse_eotf == TF_SRGB) {
     rgb = linear_color_to_srgb(rgb);
   } else if (inverse_eotf == TF_PQ) {
     rgb = linear_color_to_pq(rgb);

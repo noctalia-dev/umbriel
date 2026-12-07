@@ -27,7 +27,7 @@ namespace umbriel {
     wlr_color_primaries customPrimaries{};
     // Output/preferred descriptions only: the EOTF exponent when the panel's
     // transfer is exactly a power with no named protocol value, reported as
-    // the protocol's tf_power. Client-created descriptions never set it — the
+    // the protocol's tf_power. Client-created descriptions never set it; the
     // renderer paints their curves through named transfer functions.
     float tfPower = 0.0F;
     // Raw ICC bytes get_information advertises via its icc_file event ("ICC
@@ -44,6 +44,8 @@ namespace umbriel {
     // advertised encoding and what it renders never disagree. Null when the
     // named curve or tfPower above is already exact.
     SharedColorTransform decodeTransform;
+    // A configured display LUT is only representable by its ICC profile.
+    bool iccOnly = false;
     ColorLuminances luminances;
     float luminanceMultiplier = 1.0F;
     bool customLuminances = false;
@@ -72,7 +74,7 @@ namespace umbriel {
   // Characterized-panel override for the output description of a panel that a
   // staged SDR gamut mapping writes into: its custom primaries, its transfer
   // curve (named when one matches exactly, tf_power when it is a power, and a
-  // decode table otherwise — the ICC file carries the curve exactly in every
+  // decode table otherwise; the ICC file carries the curve exactly in every
   // case), and the profile get_information advertises through icc_file.
   // Callers pass the panel only when that mapping is staged; without one the
   // renderer composes into sRGB and the description must keep saying so. A
@@ -87,7 +89,7 @@ namespace umbriel {
   // (wp_image_description_creator_icc_v1.set_icc_file). The profile must be ICC
   // v2/v4, 3-channel, of Display or ColorSpace class, matrix-shaper only, and
   // at most 32 MB; anything else is rejected here and delivered as
-  // wp_image_description_v1.failed ('unsupported') by the caller — never a
+  // wp_image_description_v1.failed ('unsupported') by the caller, never a
   // protocol error. On success the description carries the client's exact
   // bytes in iccProfile plus the colorimetry the renderer can express:
   // custom primaries from the colorants and one of the exactly representable

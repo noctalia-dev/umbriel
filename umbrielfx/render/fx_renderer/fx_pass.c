@@ -38,6 +38,7 @@
 // wlr_color_transfer_function values, which stop at BT.1886.
 #define FX_TRANSFER_FUNCTION_POWER 32
 #define FX_TRANSFER_FUNCTION_LUT 64
+#define FX_TRANSFER_FUNCTION_ICC_LUT 128
 
 struct fx_render_texture_options fx_render_texture_options_default(const struct wlr_render_texture_options* base) {
   struct fx_render_texture_options options = {
@@ -456,6 +457,12 @@ static bool render_pass_apply_output_transform(struct fx_gles_render_pass* pass)
     glUniform1i(shader->inverse_eotf, pass->output_tf);
     glUniform1i(shader->has_lut, pass->output_lut != 0);
     glUniform1f(shader->lut_dim, pass->output_lut_dim);
+    glUniform1f(shader->icc_lut_dim, pass->output_icc_lut_dim);
+    if (pass->output_icc_lut != 0) {
+      glActiveTexture(GL_TEXTURE2);
+      glBindTexture(GL_TEXTURE_2D, pass->output_icc_lut);
+      glUniform1i(shader->icc_lut, 2);
+    }
     if (pass->output_lut != 0) {
       glActiveTexture(GL_TEXTURE1);
       glBindTexture(GL_TEXTURE_2D, pass->output_lut);
@@ -467,6 +474,8 @@ static bool render_pass_apply_output_transform(struct fx_gles_render_pass* pass)
   set_tex_matrix(shader->tex_proj, WL_OUTPUT_TRANSFORM_NORMAL, &src_box);
   render(&box, &pass->updated_region, shader->pos_attrib);
 
+  glActiveTexture(GL_TEXTURE2);
+  glBindTexture(GL_TEXTURE_2D, 0);
   glActiveTexture(GL_TEXTURE1);
   glBindTexture(GL_TEXTURE_2D, 0);
   glActiveTexture(GL_TEXTURE0);
@@ -969,15 +978,17 @@ static void draw_animation_texture(
   if (shader->kind == FX_EFFECT_BORDER) {
     static const struct fx_effect_geometry no_hole = {0};
     const struct fx_effect_geometry* border = geometry != NULL ? geometry : &no_hole;
+    int width = box->width, height = box->height;
+    wlr_output_transform_coords(transform, &width, &height);
     struct fx_uniform hole = {.name = "umbriel_border_hole", .type = FX_UNIFORM_VEC4, .count = 1};
-    hole.floats[0] = logical_box->width > 0 ? (float)border->hole.x / logical_box->width : 0;
-    hole.floats[1] = logical_box->height > 0 ? (float)border->hole.y / logical_box->height : 0;
-    hole.floats[2] = logical_box->width > 0 ? (float)border->hole.width / logical_box->width : 0;
-    hole.floats[3] = logical_box->height > 0 ? (float)border->hole.height / logical_box->height : 0;
+    hole.floats[0] = width > 0 ? (float)border->hole.x / width : 0;
+    hole.floats[1] = height > 0 ? (float)border->hole.y / height : 0;
+    hole.floats[2] = width > 0 ? (float)border->hole.width / width : 0;
+    hole.floats[3] = height > 0 ? (float)border->hole.height / height : 0;
     fx_effect_shader_bind_uniform(shader, &hole);
     struct fx_uniform radius = {.name = "umbriel_border_radius", .type = FX_UNIFORM_VEC4, .count = 1};
     for (unsigned i = 0; i < 4; i++) {
-      radius.floats[i] = border->radius[i] / effect_scale;
+      radius.floats[i] = border->radius[i] / (animation_box_scale(box, logical_box) * effect_scale);
     }
     fx_effect_shader_bind_uniform(shader, &radius);
   }
@@ -1420,15 +1431,7 @@ static void effect_composite(
   const float* corner_radius = composite->corner_radius;
   const struct wlr_box* box = &composite->box;
   const struct wlr_box* logical_box = &composite->logical_box;
-  // The hole is relative to the node box; the drawn box grew by `expand`.
-  struct fx_effect_geometry shifted;
-  const struct fx_effect_geometry* geometry = NULL;
-  if (composite->geometry != NULL) {
-    shifted = *composite->geometry;
-    shifted.hole.x += expand;
-    shifted.hole.y += expand;
-    geometry = &shifted;
-  }
+  const struct fx_effect_geometry* geometry = composite->geometry;
   struct fx_renderer* renderer = pass->buffer->renderer;
   struct fx_animation_output_history* output_history = NULL;
   struct wlr_texture* previous_texture = NULL;
@@ -1575,6 +1578,16 @@ void fx_render_pass_end_workspace(struct fx_gles_render_pass* pass, const struct
 void fx_render_pass_end_effect(struct fx_gles_render_pass* pass, const struct fx_effect_composite* composite) {
   struct fx_effect_composite drawn = *composite;
   expand_animation_boxes(&drawn.box, &drawn.logical_box, composite->expand);
+  struct fx_effect_geometry shifted;
+  if (composite->geometry != NULL) {
+    shifted = *composite->geometry;
+    int dx = (drawn.box.width - composite->box.width) / 2;
+    int dy = (drawn.box.height - composite->box.height) / 2;
+    wlr_output_transform_coords(composite->transform, &dx, &dy);
+    shifted.hole.x += dx;
+    shifted.hole.y += dy;
+    drawn.geometry = &shifted;
+  }
   const struct wlr_box capture_box = pass->animation_boxes[pass->animation_depth - 1];
   struct wlr_texture* texture = pop_animation_capture(pass);
   if (pass->isolation_content && pass->animation_depth == pass->isolation_depth) {
@@ -1924,6 +1937,7 @@ struct output_transform_state {
   float matrix[9];
   enum wlr_color_transfer_function tf;
   struct wlr_color_transform_lut_3x1d* lut;
+  struct wlr_color_transform* icc;
   bool has_matrix;
   bool has_eotf;
 };
@@ -1931,7 +1945,7 @@ struct output_transform_state {
 static bool output_transform_collect(struct output_transform_state* state, struct wlr_color_transform* transform) {
   switch (transform->type) {
   case COLOR_TRANSFORM_MATRIX: {
-    if (state->has_matrix || state->has_eotf || state->lut != NULL) {
+    if (state->has_matrix || state->has_eotf || state->icc != NULL || state->lut != NULL) {
       return false;
     }
     struct wlr_color_transform_matrix* matrix = wl_container_of(transform, matrix, base);
@@ -1940,7 +1954,7 @@ static bool output_transform_collect(struct output_transform_state* state, struc
     return true;
   }
   case COLOR_TRANSFORM_INVERSE_EOTF: {
-    if (state->has_eotf || state->lut != NULL) {
+    if (state->has_eotf || state->icc != NULL || state->lut != NULL) {
       return false;
     }
     struct wlr_color_transform_inverse_eotf* eotf = wlr_color_transform_inverse_eotf_from_base(transform);
@@ -1964,7 +1978,11 @@ static bool output_transform_collect(struct output_transform_state* state, struc
     return true;
   }
   case COLOR_TRANSFORM_LCMS2:
-    return false;
+    if (state->icc != NULL || state->has_matrix || state->has_eotf || state->lut != NULL) {
+      return false;
+    }
+    state->icc = transform;
+    return true;
   }
   return false;
 }
@@ -1980,13 +1998,44 @@ static void log_unsupported_output_transform(void) {
   wlr_log(WLR_ERROR, "Unsupported output color transform");
 }
 
-static bool upload_lut_texture(const struct wlr_color_transform_lut_3x1d* lut, GLuint* texture) {
+static bool
+upload_color_table(size_t width, size_t height, GLenum format, GLint filter, const uint8_t* data, GLuint* texture) {
   GLint max_size;
   glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_size);
-  if (lut->dim > (size_t)max_size || lut->dim > INT32_MAX / 6) {
+  if (width > (size_t)max_size || height > (size_t)max_size) {
     return false;
   }
 
+  while (glGetError() != GL_NO_ERROR) {
+  }
+  glGenTextures(1, texture);
+  glBindTexture(GL_TEXTURE_2D, *texture);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  GLint alignment;
+  glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glTexImage2D(GL_TEXTURE_2D, 0, format, width, height, 0, format, GL_UNSIGNED_BYTE, data);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  bool upload_failed = false;
+  while (glGetError() != GL_NO_ERROR) {
+    upload_failed = true;
+  }
+  if (upload_failed || *texture == 0) {
+    glDeleteTextures(1, texture);
+    *texture = 0;
+    return false;
+  }
+  return true;
+}
+
+static bool upload_lut_texture(const struct wlr_color_transform_lut_3x1d* lut, GLuint* texture) {
+  if (lut->dim > INT32_MAX / 6) {
+    return false;
+  }
   uint8_t* data = malloc(lut->dim * 3 * 2);
   if (data == NULL) {
     return false;
@@ -1995,30 +2044,67 @@ static bool upload_lut_texture(const struct wlr_color_transform_lut_3x1d* lut, G
     data[i * 2] = lut->lut_3x1d[i] >> 8;
     data[i * 2 + 1] = lut->lut_3x1d[i] & 0xFF;
   }
-
-  while (glGetError() != GL_NO_ERROR) {
-  }
-  glGenTextures(1, texture);
-  glBindTexture(GL_TEXTURE_2D, *texture);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_LUMINANCE_ALPHA, lut->dim, 3, 0, GL_LUMINANCE_ALPHA, GL_UNSIGNED_BYTE, data);
-  glBindTexture(GL_TEXTURE_2D, 0);
+  const bool uploaded = upload_color_table(lut->dim, 3, GL_LUMINANCE_ALPHA, GL_NEAREST, data, texture);
   free(data);
-  bool upload_failed = false;
-  while (glGetError() != GL_NO_ERROR) {
-    upload_failed = true;
+  return uploaded;
+}
+
+enum { ICC_LUT_DIM = 65, ICC_LUT_TILES_PER_ROW = 8 };
+
+static float icc_input_coordinate(size_t index, bool decode) {
+  const float value = (float)index / (ICC_LUT_DIM - 1);
+  // Sample the output transform on a grid uniform in sRGB code values so
+  // small steps in linear light near black still have enough samples.
+  if (decode) {
+    return value;
   }
-  if (upload_failed || *texture == 0) {
-    glDeleteTextures(1, texture);
-    *texture = 0;
-    while (glGetError() != GL_NO_ERROR) {
-    }
+  return value <= 0.04045f ? value / 12.92f : powf((value + 0.055f) / 1.055f, 2.4f);
+}
+
+static bool upload_icc_lut_texture(struct wlr_color_transform* transform, bool decode, GLuint* texture) {
+  const size_t dim = ICC_LUT_DIM;
+  const size_t columns = ICC_LUT_TILES_PER_ROW;
+  // Each B slice contains two adjacent RGB tiles for the high and low bytes.
+  // Bilinear filtering on each tile and interpolation between B slices give
+  // trilinear RGB16 sampling on GLES2 without requiring a 3D texture extension.
+  const size_t width = 2 * columns * dim;
+  const size_t height = ((dim + columns - 1) / columns) * dim;
+  uint8_t* data = calloc(width * height, 3);
+  if (data == NULL) {
     return false;
   }
-  return true;
+  float coordinates[ICC_LUT_DIM];
+  for (size_t i = 0; i < dim; i++) {
+    coordinates[i] = icc_input_coordinate(i, decode);
+  }
+  for (size_t b = 0; b < dim; b++) {
+    const size_t tile_x = 2 * (b % columns) * dim;
+    const size_t tile_y = (b / columns) * dim;
+    for (size_t g = 0; g < dim; g++) {
+      for (size_t r = 0; r < dim; r++) {
+        const float in[3] = {coordinates[r], coordinates[g], coordinates[b]};
+        float out[3];
+        wlr_color_transform_eval(transform, out, in);
+        uint8_t* high = &data[3 * ((tile_y + g) * width + tile_x + r)];
+        uint8_t* low = high + 3 * dim;
+        for (size_t channel = 0; channel < 3; channel++) {
+          if (!isfinite(out[channel])) {
+            free(data);
+            return false;
+          }
+          // The inverse returns extended linear sRGB; reserve [-1, 2] to
+          // keep typical wide-gamut display coordinates through composition.
+          const float value = decode ? (out[channel] + 1.0f) / 3.0f : out[channel];
+          const uint16_t code = lroundf(fminf(fmaxf(value, 0.0f), 1.0f) * UINT16_MAX);
+          high[channel] = code >> 8;
+          low[channel] = code & 0xff;
+        }
+      }
+    }
+  }
+  const bool uploaded = upload_color_table(width, height, GL_RGB, GL_LINEAR, data, texture);
+  free(data);
+  return uploaded;
 }
 
 void fx_lut_texture_destroy(struct fx_lut_texture* lut) {
@@ -2048,8 +2134,8 @@ static const struct wlr_addon_interface lut_texture_addon_impl = {
 };
 
 static struct fx_lut_texture*
-get_or_create_lut_texture(struct fx_renderer* renderer, struct wlr_color_transform_lut_3x1d* transform) {
-  struct wlr_addon* addon = wlr_addon_find(&transform->base.addons, renderer, &lut_texture_addon_impl);
+get_or_create_lut_texture(struct fx_renderer* renderer, struct wlr_color_transform* transform, bool decode) {
+  struct wlr_addon* addon = wlr_addon_find(&transform->addons, renderer, &lut_texture_addon_impl);
   if (addon != NULL) {
     struct fx_lut_texture* lut = NULL;
     return wl_container_of(addon, lut, addon);
@@ -2060,13 +2146,21 @@ get_or_create_lut_texture(struct fx_renderer* renderer, struct wlr_color_transfo
     return NULL;
   }
   lut->renderer = renderer;
-  lut->dim = transform->dim;
-  if (!upload_lut_texture(transform, &lut->texture)) {
+  bool uploaded;
+  if (transform->type == COLOR_TRANSFORM_LCMS2) {
+    lut->dim = ICC_LUT_DIM;
+    uploaded = upload_icc_lut_texture(transform, decode, &lut->texture);
+  } else {
+    struct wlr_color_transform_lut_3x1d* table = color_transform_lut_3x1d_from_base(transform);
+    lut->dim = table->dim;
+    uploaded = upload_lut_texture(table, &lut->texture);
+  }
+  if (!uploaded) {
     free(lut);
     return NULL;
   }
 
-  wlr_addon_init(&lut->addon, &transform->base.addons, renderer, &lut_texture_addon_impl);
+  wlr_addon_init(&lut->addon, &transform->addons, renderer, &lut_texture_addon_impl);
   wl_list_insert(&renderer->lut_textures, &lut->link);
   return lut;
 }
@@ -2183,6 +2277,13 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
   } else {
     pixman_region32_init_rect(&clip_region, dst_box.x, dst_box.y, dst_box.width, dst_box.height);
   }
+  if (!fx_corner_fradii_is_empty(&fx_options->corners)) {
+    // Corner antialiasing extends outside the rounding rectangle. A corner
+    // box inside a larger texture must still confine content to its raster edges.
+    pixman_region32_intersect_rect(
+        &clip_region, &clip_region, clip_box->x, clip_box->y, clip_box->width, clip_box->height
+    );
+  }
   const struct wlr_box clipped_region_box = fx_options->clipped_region.area;
   struct fx_corner_fradii clipped_region_corners = fx_options->clipped_region.corners;
   apply_clip_region(&clip_region, &clipped_region_box, &clipped_region_corners, fx_options->clipped_region.inside);
@@ -2191,12 +2292,14 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
   glUseProgram(shader->program);
 
   // A curve the named enum cannot express decodes through an exponent or a
-  // 3x1D LUT. Both are resolved before the source texture binds, so a LUT
+  // 3x1D or ICC LUT. These are resolved before the source texture binds, so a LUT
   // upload cannot disturb unit 0.
   const bool source_power = fx_options->transfer_function_power > 0.0F;
+  struct wlr_color_transform* decode = fx_options->decode_transform;
+  const bool source_icc = decode != NULL && decode->type == COLOR_TRANSFORM_LCMS2;
   struct fx_lut_texture* source_lut = NULL;
-  if (fx_options->decode_transform != NULL && fx_options->decode_transform->type == COLOR_TRANSFORM_LUT_3X1D) {
-    source_lut = get_or_create_lut_texture(renderer, color_transform_lut_3x1d_from_base(fx_options->decode_transform));
+  if (source_icc || (decode != NULL && decode->type == COLOR_TRANSFORM_LUT_3X1D)) {
+    source_lut = get_or_create_lut_texture(renderer, decode, true);
   }
   if (fx_options->decode_transform != NULL && source_lut == NULL && !renderer->content_decode_fallback_logged) {
     renderer->content_decode_fallback_logged = true;
@@ -2248,7 +2351,8 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
     color_primaries_transform_relative_colorimetric(options->primaries, &primaries_srgb, matrix);
     transpose_color_matrix(primaries_matrix, matrix);
   }
-  const int decode_tf = source_power ? FX_TRANSFER_FUNCTION_POWER : source_lut != NULL ? FX_TRANSFER_FUNCTION_LUT : 0;
+  const int lut_tf = source_icc ? FX_TRANSFER_FUNCTION_ICC_LUT : FX_TRANSFER_FUNCTION_LUT;
+  const int decode_tf = source_power ? FX_TRANSFER_FUNCTION_POWER : source_lut != NULL ? lut_tf : 0;
   glUniform1i(shader->source_tf, color_passthrough ? 0 : decode_tf != 0 ? decode_tf : (int)source_tf);
   glUniform1f(shader->source_tf_power, source_power ? fx_options->transfer_function_power : 1.0F);
   if (source_lut != NULL) {
@@ -2287,7 +2391,22 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
   }
 
   set_proj_matrix(shader->proj, pass->projection_matrix, &dst_box);
-  set_tex_matrix(shader->tex_proj, options->transform, &src_fbox);
+  if (!wlr_fbox_empty(&fx_options->sampling_box)) {
+    const struct wlr_fbox sampling_box = fx_options->sampling_box;
+    float tex_matrix[9];
+    make_tex_matrix(tex_matrix, options->transform, &src_fbox);
+    // Rasterize whole pixels, but map their centers through the continuous
+    // rectangle. Refitting the texture to dst_box makes stationary details
+    // wobble when opposite edges round on different frames.
+    wlr_matrix_translate(
+        tex_matrix, (dst_box.x - sampling_box.x) / sampling_box.width,
+        (dst_box.y - sampling_box.y) / sampling_box.height
+    );
+    wlr_matrix_scale(tex_matrix, dst_box.width / sampling_box.width, dst_box.height / sampling_box.height);
+    glUniformMatrix3fv(shader->tex_proj, 1, GL_FALSE, tex_matrix);
+  } else {
+    set_tex_matrix(shader->tex_proj, options->transform, &src_fbox);
+  }
 
   render(&dst_box, &clip_region, shader->pos_attrib);
   pixman_region32_fini(&clip_region);
@@ -3271,14 +3390,18 @@ static void render_blur_composite(
 }
 
 void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_blur_pass_options* fx_options) {
-  if (fx_options->blur_data == NULL || fx_options->blur_strength <= 0.0F) {
+  const bool backdrop = fx_options->backdrop != NULL;
+  if (!backdrop && (fx_options->blur_data == NULL || fx_options->blur_strength <= 0.0F)) {
     return;
   }
-  const bool has_strength = fx_options->blur_strength < 1.0F;
-  struct blur_data effective_blur = has_strength
-      ? blur_data_apply_strength(fx_options->blur_data, fx_options->blur_strength)
-      : *fx_options->blur_data;
-  if (!is_scene_blur_enabled(&effective_blur)) {
+  const bool has_strength = !backdrop && fx_options->blur_strength < 1.0F;
+  struct blur_data effective_blur = {0};
+  if (has_strength) {
+    effective_blur = blur_data_apply_strength(fx_options->blur_data, fx_options->blur_strength);
+  } else if (fx_options->blur_data != NULL) {
+    effective_blur = *fx_options->blur_data;
+  }
+  if (!backdrop && !is_scene_blur_enabled(&effective_blur)) {
     return;
   }
   if (pass->fx_offscreen_buffers == NULL) {
@@ -3302,7 +3425,8 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
   // The optimized buffers only hold content once an optimized blur node has
   // rendered on this output at the current size. Without that, blur the live
   // pass target rather than an empty buffer.
-  const bool use_optimized = fx_options->use_optimized_blur
+  const bool use_optimized = !backdrop
+      && fx_options->use_optimized_blur
       && can_sample_optimized
       && fbos->optimized_blur_valid
       && fbos->optimized_blur_sdr_tf == linear_sdr_tf(pass)
@@ -3310,11 +3434,39 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
       && (!has_strength || offscreen_buffer_matches(pass, fbos->optimized_no_blur_buffer, out_w, out_h));
   struct fx_framebuffer* buffer = NULL;
   bool buffer_leased = false;
-  const bool fuse = blur_composite_is_copy(pass, tex_options);
+  // A backdrop program replaces the blur, so the composite always draws its buffer.
+  const bool fuse = fx_options->backdrop == NULL && blur_composite_is_copy(pass, tex_options);
   struct blur_data final_upsample = {0};
   TRACY_ZONE_TEXT_f("Use Optimized Blur: %d", fx_options->use_optimized_blur);
   TRACY_ZONE_TEXT_f("Fused Composite: %d", fuse);
-  if (!use_optimized || has_strength) {
+  if (backdrop) {
+    bool source_leased = false;
+    struct fx_framebuffer* source = animation_backdrop(pass, fx_options, &effective_blur, &source_leased);
+    struct wlr_texture* texture = fx_texture_from_buffer(&renderer->wlr_renderer, source->buffer);
+    buffer = acquire_scratch_buffer(pass, true, pass->buffer->buffer->width, pass->buffer->buffer->height);
+    buffer_leased = buffer != NULL;
+    if (texture != NULL && buffer != NULL) {
+      struct fx_framebuffer* saved = pass->buffer;
+      const bool suppress_updated = pass->suppress_updated;
+      pass->buffer = buffer;
+      pass->suppress_updated = true;
+      fx_framebuffer_bind(buffer);
+      effect_composite(pass, fx_options->backdrop, texture, &fx_options->backdrop->box);
+      pass->buffer = saved;
+      pass->suppress_updated = suppress_updated;
+      fx_framebuffer_bind(saved);
+    }
+    if (texture != NULL) {
+      wlr_texture_destroy(texture);
+    }
+    if (source_leased) {
+      fx_scratch_release(fbos, source);
+    }
+    if (texture == NULL || buffer == NULL) {
+      pass->animation_failed = true;
+      goto finish;
+    }
+  } else if (!use_optimized || has_strength) {
     // Render the blur into its own buffer
     struct fx_render_blur_pass_options blur_options = *fx_options;
     bool backdrop_leased = false;
@@ -3863,8 +4015,17 @@ struct fx_gles_render_pass* fx_begin_buffer_pass(
     target = *blend_buffer;
     memcpy(pass->output_matrix, state.matrix, sizeof(pass->output_matrix));
     pass->output_tf = state.tf;
+    if (state.icc != NULL) {
+      struct fx_lut_texture* lut = get_or_create_lut_texture(renderer, state.icc, false);
+      if (lut == NULL) {
+        free(pass);
+        return NULL;
+      }
+      pass->output_icc_lut = lut->texture;
+      pass->output_icc_lut_dim = lut->dim;
+    }
     if (state.lut != NULL) {
-      struct fx_lut_texture* lut = get_or_create_lut_texture(renderer, state.lut);
+      struct fx_lut_texture* lut = get_or_create_lut_texture(renderer, &state.lut->base, false);
       if (lut == NULL) {
         free(pass);
         return NULL;

@@ -92,11 +92,14 @@ static void scene_animation_classify(struct scene_animation* animation) {
 static void scene_effects_recount(struct scene_effects* effects) {
   effects->transient = 0;
   effects->persistent = 0;
+  effects->backdrop = 0;
   effects->bounded = 0;
   struct scene_animation* animation;
   wl_list_for_each(animation, &effects->animations, link) {
     effects->transient += animation->transient;
     effects->persistent += animation->persistent;
+    effects->backdrop +=
+        animation->shaders[FX_SLOT_WINDOW] != NULL && animation->shaders[FX_SLOT_WINDOW]->kind == FX_EFFECT_BACKDROP;
     effects->bounded += animation->bounded;
   }
 }
@@ -242,6 +245,18 @@ struct scene_animation* scene_animation_get(struct wlr_scene_node* node) {
   }
   struct scene_animation* animation = wl_container_of(addon, animation, addon);
   return animation;
+}
+
+struct scene_animation* scene_backdrop_animation(const struct scene_effects* effects, struct wlr_scene_node* node) {
+  if (effects == NULL || effects->backdrop == 0) {
+    return NULL;
+  }
+  struct scene_animation* animation = scene_animation_get(node);
+  return animation != NULL
+          && animation->shaders[FX_SLOT_WINDOW] != NULL
+          && animation->shaders[FX_SLOT_WINDOW]->kind == FX_EFFECT_BACKDROP
+      ? animation
+      : NULL;
 }
 
 // The nearest self-or-ancestor carrying any populated slot. Callers guard

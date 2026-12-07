@@ -2,12 +2,14 @@
 
 #include <optional>
 #include <pixman.h>
+#include <string>
 
 extern "C" {
 #include <wlr/util/box.h>
 }
 
 struct fx_corner_radii;
+struct fx_effect_shader;
 struct wlr_scene_buffer;
 struct wlr_scene_blur;
 struct wlr_scene_tree;
@@ -23,6 +25,7 @@ namespace umbriel {
     // Threshold for a client-requested blur; unset means ignoreAlpha. Owners with an implicit default set the
     // explicit rule value here.
     std::optional<float> requestIgnoreAlpha = std::nullopt;
+    std::string backdropEffect;
   };
 
   // True when the surface's opaque region does not cover surfaceBox, given in surface-local coordinates.
@@ -71,9 +74,11 @@ namespace umbriel {
     void setLive(bool live);
     // Disable the node (unmap path); update() re-enables.
     void hide();
+    wlr_scene_blur* node() const { return m_node; }
 
   private:
     wlr_scene_blur* m_node = nullptr;
+    fx_effect_shader* m_backdrop = nullptr;
     bool m_masked = false;
     bool m_optimized = false;
     bool m_live = false;

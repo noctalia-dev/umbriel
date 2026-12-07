@@ -716,24 +716,30 @@ UMBRIEL_TEST(windowRuleEffectOverridesUseLastWriterWins) {
   first.borderEffect = "pulse";
   first.borderUnfocused = true;
   first.windowEffect = "lines";
+  first.backdropEffect = "glass";
   umbriel::WindowRule second = first;
   second.borderEffect = "off";
   second.borderUnfocused = false;
   second.windowEffect.reset();
+  second.backdropEffect = "off";
   config.windowRules = {first, second};
   const auto resolved =
       umbriel::resolveWindowRules(config, "foot", std::nullopt, std::nullopt, ContentType::None, {}, 0);
   CHECK(resolved.borderEffect == "off");
   CHECK(resolved.borderUnfocused == false);
   CHECK(resolved.windowEffect == "lines");
+  CHECK(resolved.backdropEffect == "off");
 
   config.windowRules[1].borderUnfocused.reset();
+  config.windowRules[1].backdropEffect.reset();
   const auto inherited =
       umbriel::resolveWindowRules(config, "foot", std::nullopt, std::nullopt, ContentType::None, {}, 0);
   CHECK(inherited.borderUnfocused == true);
+  CHECK(inherited.backdropEffect == "glass");
   const auto unmatched =
       umbriel::resolveWindowRules(config, "other", std::nullopt, std::nullopt, ContentType::None, {}, 0);
   CHECK(!unmatched.borderUnfocused.has_value());
+  CHECK(!unmatched.backdropEffect.has_value());
 }
 
 UMBRIEL_TEST(windowRulesMergeWorkspaceTargetsAcrossSelectorKinds) {
@@ -1685,6 +1691,31 @@ UMBRIEL_TEST(scratchpadLayoutDefaultsToStackingAndTakesItsOwnOverrides) {
   CHECK(resolved.mode == LayoutMode::Master);
   CHECK_EQ(resolved.gap, 3);
   CHECK_EQ(resolved.totalGap, 3 + 2 * config.appearance.totalBorderWidth());
+}
+
+UMBRIEL_TEST(windowedFullscreenRuleMatchesAppsAndAllowsFalseOverrides) {
+  Config config;
+  const auto resolve = [&](std::string_view appId, std::string_view title) {
+    return umbriel::resolveWindowRules(config, appId, title, std::nullopt, ContentType::None, {}, 0);
+  };
+  CHECK(!resolve("player", "video").windowedFullscreen.has_value());
+  WindowRule enabled;
+  enabled.appIdPatterns.add("^player$");
+  enabled.windowedFullscreen = true;
+  config.windowRules.push_back(enabled);
+  CHECK(resolve("player", "video").windowedFullscreen.value_or(false));
+  CHECK(!resolve("other", "video").windowedFullscreen.has_value());
+  WindowRule disabled;
+  disabled.appIdPatterns.add("^player$");
+  disabled.titlePatterns.add("^presentation$");
+  disabled.windowedFullscreen = false;
+  config.windowRules.push_back(disabled);
+  CHECK(resolve("player", "presentation").windowedFullscreen.has_value());
+  CHECK(!*resolve("player", "presentation").windowedFullscreen);
+  CHECK(resolve("player", "video").windowedFullscreen.value_or(false));
+  config.windowRules.emplace_back();
+  CHECK(!resolve("player", "presentation").windowedFullscreen.value_or(true));
+  CHECK(resolve("player", "video").windowedFullscreen.value_or(false));
 }
 
 UMBRIEL_TEST(windowRuleMatchingCapsOverlongClientTitles) {

@@ -111,10 +111,12 @@ CONFIG
 # refusal. The optional fourth argument "sampled" writes a tabulated TRC that is no power at all (a 1.6/2.4 mix), the
 # state in which only the profile states the curve. The optional second argument inflates the file with a 'pad ' tag of
 # that many MiB, kept inside the profile so the header size and the tag table still describe the whole file: clients
-# must budget retained bytes for the file exactly as received.
+# must budget retained bytes for the file exactly as received. Shape "lut" adds two-way display LUTs.
+# The optional fifth argument "vcgt" adds a calibration ramp with distinct channel gains.
 write_icc_matrix_profile() {
-  local path=$1 pad_mib=${2:-0} gamma=${3:-1.8} shape=${4:-gamma}
-  python3 - "$path" "$pad_mib" "$gamma" "$shape" <<'PY'
+  local path=$1 pad_mib=${2:-0} gamma=${3:-1.8} shape=${4:-gamma} calibration=${5:-}
+  python3 - "$path" "$pad_mib" "$gamma" "$shape" "$calibration" <<'PY'
+import itertools
 import struct
 import sys
 
@@ -150,6 +152,17 @@ def mul(a, b):
     return [sum(a[i * 3 + k] * b[k * 3 + j] for k in range(3)) for i in range(3) for j in range(3)]
 
 
+def lut16(convert):
+    grid = 17
+    identity = b''.join(s15(int(i % 4 == 0)) for i in range(9))
+    curves = struct.pack('>2H', 0, 65535) * 3
+    table = bytearray()
+    for values in itertools.product(range(grid), repeat=3):
+        rgb = [value / (grid - 1) for value in values]
+        table += struct.pack('>3H', *(round(min(1, max(0, value)) * 65535) for value in convert(rgb)))
+    return b'mft2' + b'\0' * 4 + bytes((3, 3, grid, 0)) + identity + struct.pack('>2H', 2, 2) + curves + table + curves
+
+
 def bradford_adapt(frm, to):
     brad = [0.8951, 0.2664, -0.1614, -0.7502, 1.7135, 0.0367, 0.0389, -0.0685, 1.0296]
     scale = [t / f for t, f in zip(mulv(brad, to), mulv(brad, frm))]
@@ -175,8 +188,10 @@ unit = [columns['rXYZ'], columns['gXYZ'], columns['bXYZ']]
 weights = mulv(inv3([unit[j][i] for i in range(3) for j in range(3)]), white)
 to_pcs = bradford_adapt(white, (0.9642, 1.0, 0.8249))
 blobs = {}
+colorants = []
 for index, name in enumerate(('rXYZ', 'gXYZ', 'bXYZ')):
     column = mulv(to_pcs, [weights[index] * value for value in unit[index]])
+    colorants.append(column)
     blobs[name.encode()] = b'XYZ ' + b'\0' * 4 + s15(column[0]) + s15(column[1]) + s15(column[2])
 blobs[b'wtpt'] = b'XYZ ' + b'\0' * 4 + s15(white[0]) + s15(white[1]) + s15(white[2])
 if sys.argv[4] == 'sampled':
@@ -188,6 +203,17 @@ else:
     curve = b'curv' + b'\0' * 4 + struct.pack('>I', 1) + struct.pack('>H', round(float(sys.argv[3]) * 256))
 for name in ('rTRC', 'gTRC', 'bTRC'):
     blobs[name.encode()] = curve
+if sys.argv[4] == 'lut':
+    # ICC v2 LUT16 encodes the PCS XYZ channels in 1.15 fixed point.
+    matrix = [colorants[j][i] for i in range(3) for j in range(3)]
+    inverse = inv3(matrix)
+    gamma = float(sys.argv[3])
+    to_xyz = lut16(lambda rgb: [value / 2 for value in mulv(matrix, [v ** gamma for v in rgb])])
+    to_rgb = lut16(lambda pcs: [max(0, v) ** (1 / gamma) for v in mulv(inverse, [v * 2 for v in pcs])])
+    blobs.update({b'A2B0': to_xyz, b'A2B1': to_xyz, b'B2A0': to_rgb, b'B2A1': to_rgb})
+if sys.argv[5] == 'vcgt':
+    ramp = [round(i * 257 * gain) for gain in (0.75, 0.625, 0.5) for i in range(256)]
+    blobs[b'vcgt'] = b'vcgt' + b'\0' * 4 + struct.pack('>I3H768H', 0, 3, 256, 2, *ramp)
 pad_mib = int(sys.argv[2])
 if pad_mib > 0:
     blobs[b'pad '] = b'pad ' + b'\0' * (pad_mib * 1024 * 1024)

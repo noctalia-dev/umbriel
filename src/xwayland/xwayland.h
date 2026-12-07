@@ -4,9 +4,11 @@
 #include "xwayland/xsettings.h"
 
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <pixman.h>
+#include <span>
 #include <string>
 #include <sys/types.h>
 #include <vector>
@@ -83,6 +85,16 @@ namespace umbriel {
     // Every wlr_xwayland_surface_activate call goes through here so the XWM focus record can be mirrored: wlroots
     // parks X core focus at PointerRoot when the record is retired, and keeps the record private.
     void activateSurface(wlr_xwayland_surface* xsurface, bool activated);
+    // The window's _NET_WM_ICON as the X server returned it, read with a synchronous round trip on the XWM connection
+    // and capped at kMaxWmIconWords, so a huge property costs bounded work. `values` points into `reply` and is empty
+    // when the property is missing or not CARDINAL/32.
+    struct WmIconProperty {
+      std::unique_ptr<xcb_get_property_reply_t, decltype(&std::free)> reply{nullptr, &std::free};
+      std::span<const uint32_t> values;
+    };
+    // 2 MiB: a 512x512 image plus the usual smaller sizes. An image the cap cuts off is dropped by parseWmIcon.
+    static constexpr uint32_t kMaxWmIconWords = 512U * 1024U;
+    WmIconProperty readWmIcon(const wlr_xwayland_surface* xsurface) const;
 
   private:
     static void onServerStart(wl_listener* listener, void* data);
@@ -120,6 +132,7 @@ namespace umbriel {
     // Unique across wrappers, remaps, and lazy-server restarts, so stale replies cannot reveal another map.
     uint64_t m_xwmSyncSerial = 0;
     uint32_t m_netActiveWindow = 0;
+    uint32_t m_netWmIcon = 0;
     // The XSETTINGS manager lives on the window manager's connection, so it neither keeps the lazy Xwayland running
     // nor outlives it. `m_xsettingsConnection` tells whether the window belongs to the current Xwayland.
     xcb_connection_t* m_xsettingsConnection = nullptr;

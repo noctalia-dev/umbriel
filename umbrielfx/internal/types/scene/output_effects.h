@@ -25,6 +25,11 @@ struct scene_output_effects {
   } motion[64];
   double pointer_x, pointer_y; // layout coordinates
   bool pointer_visible;        // shown and inside the output
+  // Built-in magnifier, drawn last; inactive while zoom_factor <= 1.
+  struct fx_effect_shader* zoom;
+  struct fx_animation_history zoom_history;
+  double zoom_factor;
+  double zoom_u, zoom_v; // normalized over the output
 };
 
 struct scene_output_effects* scene_output_effects_get(struct wlr_scene_output* output, bool create);
@@ -36,6 +41,9 @@ struct wlr_box output_effects_cursor_box(const struct scene_output_effects* effe
 bool output_effects_active(const struct scene_output_effects* effects);
 
 void render_output_effects(struct scene_output_effects* effects, const struct render_data* data);
+
+// Magnifies what the target holds, software cursors included.
+void render_output_zoom(struct scene_output_effects* effects, const struct render_data* data);
 
 void output_effects_release_capture(struct wlr_scene_output* scene_output);
 

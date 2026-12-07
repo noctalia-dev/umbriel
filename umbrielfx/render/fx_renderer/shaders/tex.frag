@@ -43,6 +43,9 @@ uniform float source_lut_dim;
 #define TRANSFER_FUNCTION_BT1886 16
 #define TRANSFER_FUNCTION_POWER 32
 #define TRANSFER_FUNCTION_LUT 64
+#define TRANSFER_FUNCTION_ICC_LUT 128
+
+vec3 sample_icc_lut(sampler2D table, float dim, vec3 rgb);
 
 #if EFFECTS
 uniform vec2 size;
@@ -65,13 +68,9 @@ uniform float discard_transparent;
 
 #if SAMPLE_CLAMP
 // Normalized texel range the fragment may sample: xy is the first sampled texel
-// center, zw the last. A cropped surface whose crop edge falls between texels
-// snaps its source box to whole texels for sharpness, which can leave the box
-// reaching one texel past the crop. Clamping here duplicates the last texel
-// inside the crop instead of pulling in whatever the client left outside it,
-// which for a client-side-decorated window is its transparent shadow margin.
-// The clamp is compiled only into the variants selected for such crops, so
-// every other draw keeps the exact fetch drivers already handle well.
+// center, zw the last. Source snapping and fractional filtering can reach past
+// an interior crop, including its integer edges. Clamp to the retained texel
+// centers so the client's transparent CSD margin cannot bleed into the content.
 uniform vec4 sample_bounds;
 #define SAMPLE_UV clamp(v_texcoord, sample_bounds.xy, sample_bounds.zw)
 #else
@@ -167,7 +166,10 @@ vec4 convert_color(vec4 color) {
     rgb = max(rgb, vec3(0.0));
   }
 
-  if (source_tf == TRANSFER_FUNCTION_LUT) {
+  if (source_tf == TRANSFER_FUNCTION_ICC_LUT) {
+    // The inverse atlas packs extended linear sRGB in [-1, 2].
+    rgb = sample_icc_lut(source_lut, source_lut_dim, rgb) * 3.0 - 1.0;
+  } else if (source_tf == TRANSFER_FUNCTION_LUT) {
     rgb = vec3(sample_source_lut(rgb.r, 0.0), sample_source_lut(rgb.g, 1.0), sample_source_lut(rgb.b, 2.0));
   } else if (source_tf == TRANSFER_FUNCTION_SRGB) {
     rgb = srgb_color_to_linear(rgb);

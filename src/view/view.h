@@ -10,6 +10,7 @@
 #include "view/floating.h"
 #include "view/presentation.h"
 #include "view/window_region.h"
+#include "xwayland/wm_icon.h"
 
 #include <algorithm>
 #include <array>
@@ -157,7 +158,8 @@ namespace umbriel {
     // `border`, and `surface`, gated by `gate` and driven by `cardOutput`.
     void syncAnimationEffects(
         wlr_scene_tree* target = nullptr, wlr_scene_node* border = nullptr, wlr_scene_node* surface = nullptr,
-        const BorderEffectGate* gate = nullptr, Output* cardOutput = nullptr, float scale = 1.0F
+        const BorderEffectGate* gate = nullptr, Output* cardOutput = nullptr, float scale = 1.0F,
+        wlr_scene_blur* backdrop = nullptr, wlr_scene_blur* titlebarBackdrop = nullptr
     );
     ViewEffects& effects() { return m_effects; }
     EffectSlot& effectSlot(EffectKind kind) { return m_effects.slot(kind); }
@@ -239,6 +241,8 @@ namespace umbriel {
     // Canonical box currently presented by this view. The normal scene and overview cards both project this state, so
     // position and size transitions cannot diverge between the two render paths.
     const wlr_box& presentedBox() const { return m_presentedBox; }
+    // Effective layout-coordinate content box, including ancestor presentation corrections.
+    wlr_fbox fractionalPresentedBox() const;
     float presentedOpacity() const { return effectiveOpacity(); }
     // The drop shadow the scene draws for this view, and whether it sits in the workspace's tile shadow layer rather
     // than under the view's own frame. Overview cards mirror it so they match the window they swap with.
@@ -374,9 +378,11 @@ namespace umbriel {
     // Per-frame presentation of a layout-assigned tiled slot. Remembers the unscaled logical box underneath an
     // opening popin or zoom.
     void presentTiledBox(const wlr_box& box);
+    void presentTiledBox(const wlr_fbox& box);
     // Present `box` carrying whatever opening inset is running: position the node, adopt the presented size, refresh
     // the derived chrome. Width and height are clamped to at least 1.
     void presentBox(const wlr_box& box);
+    void presentBox(const wlr_fbox& box);
     // Keep a fresh tiled opener invisible from map until the admitting arrange places it. Resuming starts a fresh
     // windows_in at that slot.
     void deferTiledOpening();
@@ -511,6 +517,10 @@ namespace umbriel {
     void applyFullscreenLayout(bool animate = false);
     // Compositor-driven fullscreen toggle (keybind); client requests use handleRequestFullscreen.
     void toggleFullscreen();
+    // Tell the client it is fullscreen while the window keeps its layout slot, so a video can fill a tile. The
+    // compositor treats the window as windowed throughout; a client unfullscreen request leaves this state.
+    void toggleWindowedFullscreen();
+    bool windowedFullscreen() const { return m_windowedFullscreen; }
     void applyDeferredUnfullscreen();
     void setMaximizedToEdges(bool maximized, bool animate = true, bool reveal = true);
     void toggleMaximizedToEdges();
@@ -583,7 +593,8 @@ namespace umbriel {
     bool canUseRegionGeometry() const;
 
     // Move the frame, and a lent shadow with it.
-    void setScenePosition(int x, int y);
+    void setScenePosition(double x, double y);
+    void syncFractionalPresentation();
     // Shared by both constructors once the role pointer is set.
     void initCommon();
     // Role mechanism behind the opening and configure paths.
@@ -615,6 +626,8 @@ namespace umbriel {
     void applyXwaylandScale(double scale);
     // Reproject the X11 bounding shape after a buffer crop, scale, commit, or ShapeNotify.
     void syncXwaylandShape();
+    // Re-read the size of the X11 window's _NET_WM_ICON and announce a set or cleared icon to observers.
+    void syncXwaylandIcon();
     // An X11 length in layout units, rounded as the scene rounds the drawn surface.
     int xToLayoutLength(int length) const;
     void handleXwaylandRequestConfigure(const wlr_xwayland_surface_configure_event* event);
@@ -624,6 +637,7 @@ namespace umbriel {
     static void onXwaylandRequestActivate(wl_listener* listener, void* data);
     static void onXwaylandSetHints(wl_listener* listener, void* data);
     static void onXwaylandShapeChanged(wl_listener* listener, void* data);
+    static void onXwaylandSetIcon(wl_listener* listener, void* data);
     // Lend the shadow to the workspace's tile shadow layer while the frame is in the tiled layer, or take it back.
     void syncShadowPool();
 
@@ -790,25 +804,35 @@ namespace umbriel {
     // A floating window that opens with an inset scales from the box it rests in at the size its client last drew, so
     // a client that resizes itself while opening grows toward its new size instead of being squeezed into the old one.
     bool floatingOpeningActive() const;
-    wlr_box floatingOpeningBox() const;
+    wlr_fbox floatingOpeningBox() const;
     // A built-in popin, zoom, or slide open offsets the presented box inside the box the layout assigned it, until
     // the fade that drives it reaches rest.
     bool openingInsetPending() const { return m_openingScale < 1.0 || m_openingSlide != 0; }
     bool openingInsetActive() const {
-      return openingInsetPending() && (tiledOpeningActive() || fullscreenOpeningActive() || floatingOpeningActive());
+      return (openingInsetPending() && (tiledOpeningActive() || fullscreenOpeningActive() || floatingOpeningActive()))
+          || minimizeInsetActive();
     }
+    // A minimize or restore fade also insets a floating window: its presented box collapses toward the bottom center of
+    // its usable area while its layout position stays where it rests.
+    bool minimizeInsetActive() const { return m_minimizeFade && !m_tiled && !layoutFullscreen(); }
     // `box` with that inset applied, else `box` itself. Both extents are at least 1.
-    wlr_box openingInsetBox(const wlr_box& box) const;
+    wlr_fbox openingInsetBox(const wlr_fbox& box) const;
     // The output box a fullscreen view rests in, carrying the scrolling column offset its workspace applies.
     wlr_box fullscreenLayoutBox() const;
     // Position the node at `box` with any opening inset applied and adopt that presented size, without refreshing the
     // chrome derived from it.
     void placePresentedBox(const wlr_box& box);
-    // Unscaled logical box underneath an active tiled windows_in presentation. Once another layout change arrives, the
-    // view can retain its lifecycle effect while this box participates independently in windows_move.
-    std::optional<wlr_box> openingLayoutBox() const;
+    void placePresentedBox(const wlr_fbox& box);
+    // Last fractional tiled box before the opening inset. A retarget starts here
+    // while windows_in can retain its independent lifecycle effect.
+    std::optional<wlr_fbox> tiledMotionPresentationBox() const;
     // Drop the opening inset and put the node back on its resting origin; the caller settles the presented size.
     void dropOpeningInset();
+    // Fade toward the current minimized state from wherever the window is drawn; the node stays enabled until a
+    // minimize lands.
+    void beginMinimizeFade();
+    // Stop a minimize or restore fade at rest: hidden if minimized, otherwise fully shown in its resting box.
+    void endMinimizeFade();
     // True while the border ring exists and is showing. Fullscreen keeps the
     // tree but disables it, so the pointer alone does not answer this.
     bool decorated() const;
@@ -833,6 +857,7 @@ namespace umbriel {
     // Cursor owns when a drag starts and ends; View owns the scene invariants
     // for the temporary global presentation and its resting presentation.
     void enterDragPresentation(bool preservePendingSize = false);
+    void setDragHintVisible(bool visible);
     void restoreHomePresentation();
     // Drag physics follows the pointer grab: the grabbed point in frame-local coordinates, then pointer deltas. The
     // sheet keeps settling after the release. False when the sheet did not take the grab (physics off, or nothing
@@ -1068,6 +1093,7 @@ namespace umbriel {
     wlr_xdg_toplevel_icon_v1* m_pendingXdgIcon = nullptr;
     bool m_hasPendingXdgIcon = false;
     std::string m_iconName;
+    std::optional<WmIconSize> m_xwaylandIconSize;
     ContentType m_contentType = ContentType::None;
     wlr_scene_tree* m_sceneTree = nullptr;
     wlr_scene_tree* m_contentTree = nullptr;
@@ -1107,6 +1133,10 @@ namespace umbriel {
     uint64_t m_minimizeSerial = 0;
     ViewEffects m_effects;
     ViewPresentation m_presentation;
+    PositionPixelAlignment m_positionAlignmentX;
+    PositionPixelAlignment m_positionAlignmentY;
+    double m_fractionalX = 0;
+    double m_fractionalY = 0;
     DragPhysics m_dragPhysics;
     double m_dragPhysicsMsec = 0; // animation clock at the sheet's last tick
     // The frame-local grab and the content tree's drawn bounds the sheet was last fitted to.
@@ -1120,9 +1150,9 @@ namespace umbriel {
     uint64_t m_resizeCrossfadeTransitionId = 0;
     wlr_box m_presentedBox{};
     ClientSize m_ipcContentSize;
-    // Last unscaled box supplied by the workspace. A tiled popin or zoom presents an inset inside this logical box,
-    // so a later layout change must animate from the logical box rather than scaling the inset a second time.
-    wlr_box m_presentedTiledBox{};
+    // Last fractional slot supplied by the workspace, before a tiled popin or zoom
+    // applies its inset. Retargeting must not scale that inset a second time.
+    wlr_fbox m_presentedTiledBox{};
     wlr_foreign_toplevel_handle_v1* m_foreign = nullptr;
     wlr_ext_foreign_toplevel_handle_v1* m_extForeign = nullptr;
     wlr_output* m_foreignOutput = nullptr;
@@ -1200,6 +1230,8 @@ namespace umbriel {
     // (1.0 = none) and a slide offset in logical pixels (0 = none).
     double m_openingScale = 1.0;
     int m_openingSlide = 0;
+    // m_fade is driving a minimize or its restore rather than an opening.
+    bool m_minimizeFade = false;
     bool m_tiled = false;
     // Floating because its workspace uses stacking; tiles again when moved to a tiling layout.
     bool m_floatedByStackingLayout = false;
@@ -1225,9 +1257,15 @@ namespace umbriel {
     // Inactive client unfullscreen requests wait briefly for xdg or foreign activation. Any later client request or
     // compositor-driven fullscreen change clears the parked request.
     DeferredUnfullscreen m_deferredUnfullscreen;
+    // Masks older fullscreen configures until the client commits the windowed-fullscreen exit configure.
+    std::optional<uint32_t> m_windowedFullscreenExitSerial;
     // An X11 window entered through the compositor toggle stays fullscreen until another compositor action releases
     // it. This prevents Wine from immediately undoing the explicit user action with a contradictory EWMH request.
     bool m_xCompositorFullscreen = false;
+    // Windowed fullscreen: the client's xdg state says fullscreen, which the fullscreen accessors hide from the layout.
+    bool m_windowedFullscreen = false;
+    void setWindowedFullscreen(bool windowed);
+    void sendClientFullscreen(bool fullscreen);
     bool m_onActiveWorkspace = false;
     bool m_inScratchpad = false;
     bool m_urgent = false;
@@ -1257,6 +1295,7 @@ namespace umbriel {
     pixman_region32_t m_clientBlurRegion{};
     bool m_allowShortcutsInhibit = true;
     float m_dragOpacity = 1.0F;
+    bool m_dragBlurLive = false;
     float m_overviewOpacity = 1.0F;
     std::vector<std::unique_ptr<ViewSurfaceWatch>> m_viewSurfaceWatches;
     bool m_hasMaximizeRestoreBox = false;
@@ -1296,6 +1335,7 @@ namespace umbriel {
     wl_listener m_xRequestActivate{};
     wl_listener m_xSetHints{};
     wl_listener m_xShapeChanged{};
+    wl_listener m_xSetIcon{};
     wl_listener m_setDecorations{};
     static void onSetDecorations(wl_listener* listener, void* data);
     void handleSetDecorations();

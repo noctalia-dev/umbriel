@@ -3,6 +3,7 @@
 #include "config/config.h"
 #include "core/animation.h"
 #include "overview/navigation.h"
+#include "overview/preview_geometry.h"
 #include "overview/spread_geometry.h"
 #include "scene/hint_rect.h"
 #include "scene/surface_blur.h"
@@ -224,6 +225,8 @@ namespace umbriel {
       float shadowAlpha = 1.0F;
       // Card-tree-local clip; none lets the card overhang its preview inside the output clip.
       std::optional<wlr_box> clip;
+      // Fractional box the card tree presents `box` at; none presents `box` itself.
+      std::optional<wlr_fbox> presented;
     };
 
     // Close button and title pill drawn over a card in both overview modes, under `tree`.
@@ -268,6 +271,7 @@ namespace umbriel {
       std::unique_ptr<ViewChromeAttachment> frame;
       std::vector<std::unique_ptr<CardSurface>> surfaces;
       wlr_box box{}; // content box in layout coordinates
+      wlr_fbox presentedBox{};
       wlr_scene_tree* badge = nullptr;
       wlr_scene_rect* badgeRect = nullptr;
       wlr_scene_buffer* badgeText = nullptr;
@@ -349,12 +353,13 @@ namespace umbriel {
       // on-screen for anything the overview wants readable.
       wlr_box usableBox{};
       double zoom = 1.0;
+      double outputScale = 1.0;
+      int outputPixelWidth = 0;
+      int outputPixelHeight = 0;
       WorkspaceAxis axis = WorkspaceAxis::Vertical;
-      int previewW = 0;
-      int previewH = 0;
-      int baseX = 0;
-      int baseY = 0;
-      int gap = 0;
+      double previewW = 0;
+      double previewH = 0;
+      double gap = 0;
     };
 
     static void onCardSurfaceCommit(wl_listener* listener, void* data);
@@ -387,8 +392,15 @@ namespace umbriel {
     // its remaining motion can no longer change a pixel.
     double zoomPixelsPerUnit() const;
     static bool previewMetrics(const OutputState& state, const Server& server, double zoom, PreviewMetrics& out);
+    static PreviewProjection previewProjection(const PreviewMetrics& metrics);
     // The workspace preview's box in layout coordinates.
     static wlr_box previewBox(const PreviewMetrics& metrics, double workspaceScroll, size_t workspaceIndex);
+    static wlr_fbox
+    previewPresentationBox(const PreviewMetrics& metrics, double workspaceScroll, size_t workspaceIndex);
+    static wlr_fbox projectPreviewBox(
+        const PreviewMetrics& metrics, const wlr_fbox& world, double workspaceScroll, size_t workspaceIndex
+    );
+    void finishRowScrollSpringTail(OutputState& state, const PreviewMetrics& metrics) const;
 
     bool beginPresentation();
     void buildState();
@@ -422,6 +434,8 @@ namespace umbriel {
     // Points every mirror at its surface's committed buffer and copies its color state.
     void syncDesktopMirrors(const OutputState& state) const;
     static bool desktopSourceBox(const DesktopSurface& source, wlr_box& out);
+    // The live scene buffer the desktop surface draws through, or null.
+    static wlr_scene_buffer* desktopSourceBuffer(const DesktopSurface& source);
 
     void applyProgress();
     // Applies `alpha` to every pinned window and full opacity to every other.
@@ -445,7 +459,7 @@ namespace umbriel {
     // output-spanning mirrors against `full` instead of their own box.
     void layoutBackgroundRow(
         const WorkspaceBackground& background, const PreviewMetrics& metrics, const wlr_box& full, double z,
-        double offsetX, double offsetY, int radius, bool roundToFull
+        double offsetX, double offsetY, int radius, bool roundToFull, const wlr_fbox* presented = nullptr
     ) const;
     SpreadBox spreadCardOrigin(const Card& card) const;
     void refreshSpreadLayout();
@@ -581,6 +595,7 @@ namespace umbriel {
     int m_dragSourceColumn = -1;
     int m_dragSourceRow = -1;
     std::optional<DropColumnWidth> m_dragSourceWidth;
+    ColumnHeights m_dragSourceHeights;
     // A dragged card that is a tab carries its whole group.
     LiftedTabGroup m_dragTabGroup;
     DropTarget m_drop{};

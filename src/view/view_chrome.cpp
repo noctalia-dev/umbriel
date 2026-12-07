@@ -143,7 +143,7 @@ namespace umbriel {
     m_ssdFrame->setColors(m_titleBarColors);
     applyBorderColors();
     m_ssdFrame->setBlurOptions(blurOptions());
-    m_ssdFrame->setBlurLive(m_server->cursor() != nullptr && m_server->cursor()->isDraggingView(this));
+    m_ssdFrame->setBlurLive(m_dragBlurLive);
     const wlr_box content =
         m_presentedBox.width > 0 && m_presentedBox.height > 0 ? m_presentedBox : committedContentBox();
     layoutChromeAttachment(content.width, content.height);
@@ -452,7 +452,11 @@ namespace umbriel {
   }
 
   float View::blurAlpha() const {
-    return m_fadeAlpha * m_overviewOpacity * static_cast<float>(std::clamp(m_ruleBlur.current(), 0.0, 1.0));
+    const bool backdrop = !m_effects.backdropName().empty()
+        && effectRegistry().preset(m_effects.backdropName(), EffectKind::Backdrop) != nullptr;
+    return m_fadeAlpha
+        * m_overviewOpacity
+        * (backdrop ? 1.0F : static_cast<float>(std::clamp(m_ruleBlur.current(), 0.0, 1.0)));
   }
 
   float View::surfaceBlurAlpha() const {

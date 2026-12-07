@@ -49,7 +49,8 @@ namespace umbriel {
   }
 
   bool Overlays::dismissForPress(double lx, double ly) {
-    if (confirmationVisible()) {
+    // A stray click must not deny desktop control; only Escape does.
+    if (confirmationVisible() && m_confirmation->kind() != QuitConfirm::Kind::InputEmulation) {
       m_server.permissions().dismissConfirmation();
     }
     if (m_banner == nullptr || !m_banner->contains(lx, ly)) {
