@@ -1111,10 +1111,6 @@ namespace umbriel {
       AnimationCurve curve{.easing = Easing::EaseOutCubic};
       std::map<std::string, BezierCurve> beziers;
       std::map<std::string, SpringConfig> springs;
-      // While the tiles that fill a closed tile's space wait for their clients, an instant close keeps the closed
-      // tile's last frame there until they have redrawn.
-      bool holdsClosedTile() const { return !(enabled && windowsOut.enabled); }
-
       struct WindowsIn {
         std::string effect;
         bool enabled = true;

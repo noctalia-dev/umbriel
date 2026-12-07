@@ -481,6 +481,9 @@ namespace umbriel {
     void reparentCloseSnapshot(CloseSnapshotId id, wlr_scene_tree* parent);
     // False once the snapshot has been reaped.
     bool closeSnapshotAlive(CloseSnapshotId id) const;
+    // True while the snapshot shows its captured frame with no lifecycle of its own, so its owner must release it
+    // instead of letting it finish. False once the snapshot has been reaped.
+    bool closeSnapshotHeld(CloseSnapshotId id) const;
     // End a held snapshot; it is reaped at the end of the current animation tick.
     void releaseCloseSnapshot(CloseSnapshotId id);
 
@@ -675,6 +678,8 @@ namespace umbriel {
       ~CloseSnapshot() override;
 
       CloseSnapshotId id() const { return m_id; }
+      // True while the captured frame is shown unchanged until release() or kMaxCloseHoldMs.
+      bool held() const { return m_held; }
       void release() { m_held = false; }
       // Place the captured box at a canvas origin in output-root coordinates, or hide it while its workspace is not
       // showing.

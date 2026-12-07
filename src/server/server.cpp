@@ -2181,6 +2181,12 @@ namespace umbriel {
     });
   }
 
+  bool Server::closeSnapshotHeld(CloseSnapshotId id) const {
+    return std::ranges::any_of(m_closeSnapshots, [id](const std::unique_ptr<CloseSnapshot>& snapshot) {
+      return snapshot->id() == id && snapshot->held();
+    });
+  }
+
   uint64_t Server::uptimeMs() const {
     const auto diff = std::chrono::steady_clock::now() - m_startTime;
     return std::chrono::duration_cast<std::chrono::milliseconds>(diff).count();

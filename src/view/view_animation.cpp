@@ -1416,12 +1416,15 @@ namespace umbriel {
 
   CloseSnapshotId View::beginCloseAnimation(Workspace* resolvedWorkspace) {
     const auto& animation = config().animation;
-    const bool held = m_tiled && m_workspace != nullptr && animation.holdsClosedTile();
     const auto& close = windowsOutAnimation();
+    // A rule can enable closing for one window while the event is off globally, so the held decision follows the
+    // resolved close state rather than the global event.
+    const bool animates = animation.enabled && close.enabled;
+    const bool held = m_tiled && m_workspace != nullptr && !animates;
     if (!m_mapped
         || presentationSuppressed()
         || !m_onActiveWorkspace
-        || (!held && (!animation.enabled || !close.enabled))
+        || (!animates && !held)
         || m_server->sessionLocked()
         || (m_server->overview() != nullptr && m_server->overview()->active())) {
       return kInvalidCloseSnapshot;
