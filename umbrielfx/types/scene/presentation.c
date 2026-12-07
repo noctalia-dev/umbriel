@@ -15,15 +15,17 @@
 // Corrections live in addons to preserve the embedded wlroots scene structs' ABI.
 struct scene_fractional_transform {
   struct wlr_addon addon;
-  struct wlr_scene_node* node;
   double x, y, scale_x, scale_y;
 };
 
+// Live corrections across every scene. Umbriel has one scene, so a process-wide
+// count gates the ancestor walks without tracking scene membership.
+static size_t fractional_transform_count;
+
 static void scene_fractional_transform_destroy(struct wlr_addon* addon) {
   struct scene_fractional_transform* transform = wl_container_of(addon, transform, addon);
-  struct wlr_scene* scene = scene_node_get_root(transform->node);
-  assert(scene->fractional_transform_count > 0);
-  scene->fractional_transform_count--;
+  assert(fractional_transform_count > 0);
+  fractional_transform_count--;
   wlr_addon_finish(addon);
   free(transform);
 }
@@ -40,16 +42,9 @@ static struct scene_fractional_transform* scene_fractional_transform_get(struct 
   return addon != NULL ? wl_container_of(addon, transform, addon) : NULL;
 }
 
-void scene_presentation_move_node(struct wlr_scene_node* node, struct wlr_scene* from, struct wlr_scene* to) {
-  if (from->fractional_transform_count > 0 && scene_fractional_transform_get(node) != NULL) {
-    from->fractional_transform_count--;
-    to->fractional_transform_count++;
-  }
-}
-
 struct scene_presentation scene_presentation_transform(struct wlr_scene_node* node) {
   struct scene_presentation map = {.scale_x = 1, .scale_y = 1};
-  if (scene_node_get_root(node)->fractional_transform_count == 0) {
+  if (fractional_transform_count == 0) {
     return map;
   }
   int x, y;
@@ -149,8 +144,7 @@ bool wlr_scene_node_set_fractional_transform(
     wlr_addon_init(
         &transform->addon, &node->addons, &scene_fractional_transform_impl, &scene_fractional_transform_impl
     );
-    transform->node = node;
-    scene_node_get_root(node)->fractional_transform_count++;
+    fractional_transform_count++;
   }
   transform->x = x;
   transform->y = y;

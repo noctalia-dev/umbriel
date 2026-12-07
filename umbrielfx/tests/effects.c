@@ -3721,40 +3721,10 @@ static bool test_capture_scheduling(struct fixture* fixture) {
   return ok;
 }
 
-static bool test_fractional_reparent(void) {
-  struct wlr_scene* from = wlr_scene_create();
-  struct wlr_scene* to = wlr_scene_create();
-  struct wlr_scene_tree* branch = wlr_scene_tree_create(&from->tree);
-  struct wlr_scene_tree* child = wlr_scene_tree_create(branch);
-  const float white[4] = {1, 1, 1, 1};
-  struct wlr_scene_rect* rect = wlr_scene_rect_create(child, 1, 1, white);
-  bool ok = wlr_scene_node_set_fractional_transform(&branch->node, 0.25, 0, 1, 1);
-  ok &= wlr_scene_node_set_fractional_transform(&rect->node, 0.5, 0, 1, 1);
-  wlr_scene_node_reparent(&branch->node, &to->tree);
-  ok &=
-      check(from->fractional_transform_count == 0, "moving the last corrections restores the source scene's fast path");
-  wlr_scene_node_destroy(&from->tree.node);
-
-  const struct wlr_box box = {0, 0, 1, 1};
-  struct wlr_fbox presented;
-  wlr_scene_node_get_presentation_box(&rect->node, &box, &presented);
-  ok &= check(presented.x == 0.75, "moved subtree retains both corrections in its new scene");
-  ok &= wlr_scene_node_set_fractional_transform(&branch->node, 0, 0, 1, 1);
-  wlr_scene_node_get_presentation_box(&rect->node, &box, &presented);
-  ok &= check(presented.x == 0.5, "clearing a moved ancestor preserves its child's correction");
-  wlr_scene_node_destroy(&branch->node);
-  ok &= check(to->fractional_transform_count == 0, "destroying the last correction restores the fast path");
-  wlr_scene_node_destroy(&to->tree.node);
-  return ok;
-}
-
 int main(int argc, char* argv[]) {
   if (argc != 2) {
     fprintf(stderr, "usage: %s CASE\n", argv[0]);
     return EXIT_FAILURE;
-  }
-  if (strcmp(argv[1], "fractional-reparent") == 0) {
-    return test_fractional_reparent() ? EXIT_SUCCESS : EXIT_FAILURE;
   }
   struct fixture fixture;
   if (!fixture_init(&fixture)) {

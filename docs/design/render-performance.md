@@ -63,7 +63,7 @@ The separate window-capture scene has no desktop opacity marker, so its surfaces
 
 ## Per-frame work outside the render pass
 
-Each scene counts nodes with a non-identity fractional presentation transform. With a zero count, visibility updates, hit tests, and draws use the identity map without walking ancestors. Non-root trees cache their owning scene so checking the count is constant-time. Moving a subtree between scenes transfers its transforms and updates its cached owner before visibility is recomputed.
+UmbrielFX counts live fractional presentation transforms process-wide. With a zero count, visibility updates, hit tests, and draws use the identity map without walking ancestors.
 
 ### Internal framebuffer texture views
 
