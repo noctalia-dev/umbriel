@@ -41,7 +41,7 @@ if ! grep -q '^unmapped$' "$CLIENT_LOG"; then
   exit 1
 fi
 
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 printf c >&"$control_fd"
 for _ in $(seq 60); do
   windows=$("$UMBRIEL" windows --json)
@@ -81,7 +81,7 @@ match.app_id = "^client-activation-target$"
 default_focused = false
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 printf c >&"$control_fd"
 for _ in $(seq 60); do
   windows=$("$UMBRIEL" windows --json)

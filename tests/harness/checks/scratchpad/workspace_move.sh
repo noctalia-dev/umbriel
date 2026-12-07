@@ -51,7 +51,7 @@ two=$(workspace_id TWO)
 three=$(workspace_id THREE)
 right=$(workspace_id RIGHT)
 
-accepts workspace-switch ONE --output HEADLESS-1
+accepts workspace-switch ONE
 "$CLIENT" scratch-move-anchor > "$UMBRIEL_RUNTIME_DIR/anchor.log" 2>&1 &
 wait_field scratch-move-anchor active true
 "$CLIENT" scratch-move-member > "$UMBRIEL_RUNTIME_DIR/member.log" 2>&1 &
@@ -60,7 +60,7 @@ member=$(field scratch-move-member id)
 
 prepare() {
   accepts window-focus "$member"
-  accepts window-move-to-workspace ONE --output HEADLESS-1
+  accepts window-move-to-workspace ONE
   if [[ $(field scratch-move-member floating) != "$1" ]]; then
     accepts window-toggle-floating
   fi
@@ -87,15 +87,15 @@ check_move() {
 }
 
 for floating in false true; do
-  check_move "window-move-to-workspace 2" "$two" "$floating" true
-  check_move "window-move-to-workspace RIGHT --output HEADLESS-2" "$right" "$floating" true
+  check_move "window-move-to-workspace --index 2" "$two" "$floating" true
+  check_move "window-move-to-workspace RIGHT" "$right" "$floating" true
   check_move "window-move-to-workspace-silent TWO" "$two" "$floating" false
-  check_move "window-move-to-workspace-silent RIGHT --output HEADLESS-2" "$right" "$floating" false
+  check_move "window-move-to-workspace-silent RIGHT" "$right" "$floating" false
   check_move window-move-to-workspace-next "$two" "$floating" true
   check_move window-move-to-workspace-silent-next "$two" "$floating" false
   # Adjacent moves use the pad's output even when the pointer selects another.
   prepare "$floating"
-  accepts workspace-switch RIGHT --output HEADLESS-2
+  accepts workspace-switch RIGHT
   accepts window-focus "$member"
   accepts window-move-to-workspace-next
   wait_field scratch-move-member workspace "$two"
@@ -104,7 +104,7 @@ for floating in false true; do
 
   # Switching workspaces on the pad's output closes the pad; its member stays in it.
   prepare "$floating"
-  accepts workspace-switch THREE --output HEADLESS-1
+  accepts workspace-switch THREE
   wait_field scratch-move-member visible false
   wait_field scratch-move-member scratchpad default
 done

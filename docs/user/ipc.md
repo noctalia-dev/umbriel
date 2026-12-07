@@ -40,38 +40,41 @@ Programs run an [action](actions.md) with a typed request instead of the words p
 
 `umbriel msg <action> [args...]` parses its words and sends this same request. The reply is `{"ok": null}` or `{"err": "..."}`. A field that the action does not take, a missing required field, a wrong JSON type, or an empty string is rejected with the field named in the error. Optional fields are left out rather than sent empty.
 
-| Argument form (see [Actions](actions.md#argument-forms)) | Fields                                                                                                           |
-| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `<cmd...>`                                               | `command`: string, run through the shell                                                                         |
-| submap `<name>`                                          | `submap`: string                                                                                                 |
-| `<fraction>`                                             | `fraction`: number                                                                                               |
-| `<delta>`                                                | `delta`: number                                                                                                  |
-| `<workspace> [--output <output>]`                        | `workspace`: a position number, or a name string even when it has only digits; optional `output`: string         |
-| `<output>`, `[<output>]`                                 | `output`: string, required or optional as in the argument form                                                   |
-| `<window-id>`, `[<window-id>]`                           | `window`: string, required or optional as in the argument form                                                   |
-| `[<scratchpad>]`                                         | optional `scratchpad`: string                                                                                    |
-| effect `set`                                             | `effect`: string; optional `window` (window and border effects) or `output` (screen effects)                     |
-| effect `cycle`                                           | optional `pool`: string; optional `window` or `output` as for `set`                                              |
-| `<nits> [--output <output>]`                             | `nits`: number; optional `output`: string                                                                        |
-| layout mode                                              | `layout`: `"scrolling"`, `"dwindle"`, `"master"`, `"stacking"`, or `"toggle"`; with `"toggle"`, optional `cycle` |
-| arrangement layout                                       | `layout`: `"scrolling"`, `"dwindle"`, or `"master"` for `workspace-arrange`                                      |
-| `<normal\|tabbed>`                                       | `display`: `"normal"` or `"tabbed"`                                                                              |
-| `<index>`                                                | `index`: integer                                                                                                 |
-| `[skip-confirmation]`                                    | optional `skip_confirmation`: boolean                                                                            |
-| region                                                   | `region`: string                                                                                                 |
-| `<anchor> <x> <y> [--window <window-id>]`                | `anchor`: string; `x`, `y`: integers; optional `window`: string                                                  |
-| `<delta-x> <delta-y> [--window <window-id>]`             | `dx`, `dy`: integers; optional `window`: string                                                                  |
+| Argument form (see [Actions](actions.md#argument-forms)) | Fields                                                                                                                                                                                                                                                                                    |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<cmd...>`                                               | `command`: string, run through the shell                                                                                                                                                                                                                                                  |
+| submap `<name>`                                          | `submap`: string                                                                                                                                                                                                                                                                          |
+| `<fraction>`                                             | `fraction`: number                                                                                                                                                                                                                                                                        |
+| `<delta>`                                                | `delta`: number                                                                                                                                                                                                                                                                           |
+| workspace selector                                       | `workspace`: a position number (1 to 64) or a name string, even an all-digit one; optional `output`: string, with a position only. `workspace-switch` also takes optional `create` and `pull` booleans, and the window and column moves to a workspace take `create`; both require a name |
+| `<output>`, `[<output>]`                                 | `output`: string, required or optional as in the argument form                                                                                                                                                                                                                            |
+| `<window-id>`, `[<window-id>]`                           | `window`: string, required or optional as in the argument form                                                                                                                                                                                                                            |
+| `[<scratchpad>]`                                         | optional `scratchpad`: string                                                                                                                                                                                                                                                             |
+| effect `set`                                             | `effect`: string; optional `window` (window and border effects) or `output` (screen effects)                                                                                                                                                                                              |
+| effect `cycle`                                           | optional `pool`: string; optional `window` or `output` as for `set`                                                                                                                                                                                                                       |
+| `<nits> [--output <output>]`                             | `nits`: number; optional `output`: string                                                                                                                                                                                                                                                 |
+| layout mode                                              | `layout`: `"scrolling"`, `"dwindle"`, `"master"`, `"stacking"`, or `"toggle"`; with `"toggle"`, optional `cycle`                                                                                                                                                                          |
+| arrangement layout                                       | `layout`: `"scrolling"`, `"dwindle"`, or `"master"` for `workspace-arrange`                                                                                                                                                                                                               |
+| `<normal\|tabbed>`                                       | `display`: `"normal"` or `"tabbed"`                                                                                                                                                                                                                                                       |
+| `<index>`                                                | `index`: integer                                                                                                                                                                                                                                                                          |
+| `[skip-confirmation]`                                    | optional `skip_confirmation`: boolean                                                                                                                                                                                                                                                     |
+| region                                                   | `region`: string                                                                                                                                                                                                                                                                          |
+| `<anchor> <x> <y> [--window <window-id>]`                | `anchor`: string; `x`, `y`: integers; optional `window`: string                                                                                                                                                                                                                           |
+| `<delta-x> <delta-y> [--window <window-id>]`             | `dx`, `dy`: integers; optional `window`: string                                                                                                                                                                                                                                           |
 
-`workspace-move-to-output` requires a `destination` string (connector, monitor identity, or `current`). Optional `workspace` and `output` fields select the source using the same types as `workspace-switch`; `output` requires `workspace`.
+`workspace-move-to-output` requires a `destination` string (connector, monitor identity, or `current`). Optional `workspace` and `output` fields select the source as in `workspace-switch`, without `create` or `pull`; `output` requires a position `workspace`.
 
 ```json
-{"cmd":"action","action":"workspace-move-to-output","destination":"current","workspace":"WEB","output":"DP-1"}
+{"cmd":"action","action":"workspace-move-to-output","destination":"current","workspace":"chat"}
+{"cmd":"action","action":"workspace-move-to-output","destination":"current","workspace":2,"output":"DP-1"}
 ```
 
 `cycle` is an array of two or more distinct layout names. Value ranges match the argument forms. For example:
 
 ```json
 {"cmd":"action","action":"workspace-switch","workspace":2,"output":"DP-1"}
+{"cmd":"action","action":"workspace-switch","workspace":"music","create":true,"pull":true}
+{"cmd":"action","action":"window-move-to-workspace","workspace":"3","create":true}
 {"cmd":"action","action":"workspace-set-layout","layout":"toggle","cycle":["scrolling","master"]}
 {"cmd":"action","action":"workspace-arrange","layout":"master"}
 {"cmd":"action","action":"session-quit","skip_confirmation":true}
@@ -317,7 +320,7 @@ eval "$(umbriel completions zsh)"        # zsh
 umbriel completions fish | source        # fish
 ```
 
-Completion covers every action and its arguments, every IPC subcommand and its flags, the `config` subcommands (`validate`, `schema`, `set`, `get`, `unset`), `subscribe` event names, and `completions` shells. Action arguments complete the vocabulary their parser accepts: layout modes and `toggle` sequences, window regions, stacking anchors, `normal`/`tabbed`, scratchpad and submap names, effect preset and pool names, and `--output`/`--window`/`--name` flags that the action takes.
+Completion covers every action and its arguments, every IPC subcommand and its flags, the `config` subcommands (`validate`, `schema`, `set`, `get`, `unset`), `subscribe` event names, and `completions` shells. Action arguments complete the vocabulary their parser accepts: layout modes and `toggle` sequences, window regions, stacking anchors, `normal`/`tabbed`, scratchpad and submap names, effect preset and pool names, and `--output`/`--window`/`--index`/`--create`/`--pull`/`--all` flags that the action takes.
 
 Configured names (outputs, workspaces, scratchpads, submaps, effect presets and pools) come from the configuration file and need no session. Output names, window ids, workspace names, and effect pool names also come from the running compositor when it answers within a 120 ms budget that covers the whole request (connect, send, and reply); a stopped or absent compositor simply leaves those arguments out. Set `UMBRIEL_COMPLETE_LIVE=0` to skip that query entirely. `umbriel complete -- <word>...` is the callback the scripts use: it prints `candidate<TAB>description` lines, or exits 2 for a path (`-c`) and 3 for a command line (`spawn`, the startup `-s` flag), which the shell completes itself.
 

@@ -18,7 +18,7 @@ Set a different default for every workspace on one output, including dynamic wor
 mode = "master"
 ```
 
-See [Outputs](outputs.md#layout-mode). Change the current workspace at runtime with `workspace-set-layout <mode>`. See [Actions](actions.md#argument-forms) and [Workspace Rules](workspaces.md#workspace-rules).
+See [Outputs](outputs.md#layout-mode). Change the current workspace at runtime with `workspace-set-layout <mode>`. See [Actions](actions.md#argument-forms) and [Per-workspace layout](workspaces-configuration.md#per-workspace-layout).
 
 ## The four layouts
 

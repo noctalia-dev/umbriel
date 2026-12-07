@@ -1469,10 +1469,27 @@ namespace umbriel {
     if (target == nullptr && restoreOutput != nullptr && restoreOutput->workspaceGroup() != nullptr) {
       WorkspaceGroup* group = restoreOutput->workspaceGroup();
       if (!origin && !entry.returnWorkspace.empty()) {
-        workspace = entry.returnWorkspaceNamed ? group->workspaceNamed(entry.returnWorkspace)
-                                               : group->workspaceAtClamped(entry.returnWorkspaceIndex);
-        if (!entry.returnWorkspaceNamed && group->dynamic() && workspace != nullptr && workspace->named()) {
-          workspace = group->insertDynamicWorkspace(entry.returnWorkspaceIndex);
+        if (entry.returnWorkspaceNamed) {
+          Workspace* found = m_server->findWorkspaceByName(entry.returnWorkspace);
+          if (found != nullptr && found->attached() && found->onPoweredOutput()) {
+            workspace = found;
+            restoreOutput = found->group()->output();
+            group = found->group();
+          } else if (found != nullptr && !found->attached()) {
+            if (const auto plan = m_server->planNamedWorkspaceCreation(entry.returnWorkspace, false, restoreOutput)) {
+              if (const auto materialized = m_server->materializeNamedWorkspace(*plan);
+                  materialized && *materialized != nullptr && (*materialized)->group() != nullptr) {
+                workspace = *materialized;
+                restoreOutput = workspace->group()->output();
+                group = workspace->group();
+              }
+            }
+          }
+        } else {
+          workspace = group->workspaceAtClamped(entry.returnWorkspaceIndex);
+          if (group->dynamic() && workspace != nullptr && workspace->named()) {
+            workspace = group->insertDynamicWorkspace(entry.returnWorkspaceIndex);
+          }
         }
       }
       if (workspace == nullptr) {

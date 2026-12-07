@@ -249,7 +249,7 @@ assert_direct_toggle() {
   fi
 }
 
-accepts workspace-switch ONE --output HEADLESS-1
+accepts workspace-switch ONE
 
 background_count=0
 for title in "$LEFT" "$TOP" "$BOTTOM"; do
@@ -325,7 +325,7 @@ if [[ $(background_geometry) != "$baseline_geometry" ]]; then
   echo "workspace fallback changed the background layout: $(windows)"
   exit 1
 fi
-accepts workspace-switch ONE --output HEADLESS-1
+accepts workspace-switch ONE
 accepts window-focus "$(field_of "$TOP" id)"
 accepts window-focus "$scratch_id"
 wait_for_field "$SCRATCH" active true

@@ -297,7 +297,7 @@ replay_id=$(
     <<< "$windows"
 )
 "$UMBRIEL" msg window-focus "$replay_id" > /dev/null
-"$UMBRIEL" msg window-move-to-workspace 1 > /dev/null
+"$UMBRIEL" msg window-move-to-workspace --index 1 > /dev/null
 
 for _ in $(seq 80); do
   windows=$("$UMBRIEL" windows --json)

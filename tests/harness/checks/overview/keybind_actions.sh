@@ -133,10 +133,10 @@ fi
 
 "$CLIENT" overview-vim-right 1200 700 > "$UMBRIEL_RUNTIME_DIR/overview-vim-right.log" 2>&1 &
 wait_for_count 3
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 "$CLIENT" overview-vim-row 1200 700 > "$UMBRIEL_RUNTIME_DIR/overview-vim-row.log" 2>&1 &
 wait_for_count 4
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 
 read -r top_id top_title bottom_id bottom_title <<< "$("$UMBRIEL" windows --json | jq -r \
   '[.[] | select(.title == "overview-vim-first" or .title == "overview-vim-second")] | sort_by(.y)
@@ -257,7 +257,7 @@ cat >> "$UMBRIEL_CONFIG" <<'EOF'
 workspace_axis = "horizontal"
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 wait_for_workspace 1
 
 # The stacked pair keeps its column, which now lays its members out along X.

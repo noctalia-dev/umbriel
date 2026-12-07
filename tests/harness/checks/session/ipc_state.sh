@@ -86,7 +86,7 @@ await_state windows ".[] | select(.id == \"$other\") | (.maximized | not) and (.
 action window-focus "$child"
 action window-toggle-pinned
 await_state windows ".[] | select(.id == \"$child\") | .pinned" "pinning did not reach the listing"
-action workspace-switch 2
+action workspace-switch --index 2
 await_state windows "
   (.[] | select(.id == \"$child\") | .visible)
   and all(.[] | select(.id != \"$child\"); .visible | not)
@@ -103,7 +103,7 @@ await_state windows ".[] | select(.id == \"$child\") | .workspace == \"$(
 )\"" "the pinned window did not follow the active workspace"
 await_state workspaces ". == $("$UMBRIEL" workspaces --json)" \
   "the workspace listing differs from the pushed snapshot"
-action workspace-switch 1
+action workspace-switch --index 1
 await_state windows 'all(.[]; .visible)' "returning to the workspace did not show its windows"
 await_state workspaces "
   ([.[] | select(.previous) | .id] == [\"$second_workspace\"])

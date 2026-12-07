@@ -60,13 +60,13 @@ shot
 assert_pixel 1200 650 128 128 128 'zero override clears upper dim on reload'
 one_id=$(window_by_title dim-one | jq -r .id)
 "$UMBRIEL" msg window-focus "$one_id" > /dev/null
-"$UMBRIEL" msg window-move-to-workspace-silent 2 > /dev/null
+"$UMBRIEL" msg window-move-to-workspace-silent --index 2 > /dev/null
 shot
 assert_pixel 1200 650 255 255 255 'hidden workspace does not dim'
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 shot
 assert_pixel 1200 650 128 128 128 'visible workspace restores dim'
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 shot
 assert_pixel 1200 650 255 255 255 'leaving workspace clears dim'
 kill "$one" "$two"

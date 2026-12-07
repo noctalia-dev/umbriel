@@ -300,7 +300,7 @@ match.is_alone = true
 window_effect = "inspection_alone"
 ''')
 action("config-reload")
-action("workspace-switch", "2")
+action("workspace-switch", "--index", "2")
 inspect_one, _ = spawn("inspect-one", "red")
 inspect_two, _ = spawn("inspect-two", "green")
 selected("tiled-shared-selection", inspect_one, "green", pool="inspection_shared", source="rule")
@@ -364,7 +364,7 @@ match.is_focused = true
 window_effect = "inspection_focus"
 ''')
 action("config-reload")
-action("workspace-switch", "3")
+action("workspace-switch", "--index", "3")
 action("overview-open")
 run("clock-advance", "1000")
 log = open(os.path.join(os.environ["UMBRIEL_RUNTIME_DIR"], "inspect-focus.log"), "w")

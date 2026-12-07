@@ -34,7 +34,7 @@ default_pinned = true
 default_workspace = "HIDDEN"
 CONFIG
 msg config-reload
-msg workspace-switch 1
+msg workspace-switch --index 1
 spawn tiled-one
 spawn pinned
 msg window-toggle-pinned
@@ -53,7 +53,7 @@ on_active pinned
 
 # A pinned window cannot be parked on a hidden workspace.
 msg window-focus "$(window pinned | jq -r .id)"
-msg window-move-to-workspace-silent 1
+msg window-move-to-workspace-silent --index 1
 on_active pinned
 
 # A rule that opens a pinned window on a hidden workspace places it on the active one.

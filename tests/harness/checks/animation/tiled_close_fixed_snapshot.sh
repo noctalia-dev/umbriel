@@ -135,7 +135,7 @@ run_case() {
   ((move_ms + HOLD_MS > max_duration)) && max_duration=$((move_ms + HOLD_MS))
 
   set_durations "$close_ms" "$move_ms"
-  "$UMBRIEL" msg workspace-switch "$workspace" > /dev/null
+  "$UMBRIEL" msg workspace-switch --index "$workspace" > /dev/null
   "$UMBRIEL" clock-advance 100
 
   # The survivor draws only its half-width tile, so the full width the close gives it is a resize it never answers.

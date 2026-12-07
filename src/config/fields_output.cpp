@@ -34,7 +34,7 @@ namespace umbriel {
       return it != loaded.outputs.end() ? &*it : nullptr;
     }
 
-    // A count, a list of names, or "dynamic".
+    // A count, a list of names, "global", or "dynamic".
     void parseOutputWorkspaces(const toml::node& node, const std::string& path, OutputRule& rule) {
       if (const auto count = node.value<std::int64_t>()) {
         if (*count < 1 || *count > static_cast<std::int64_t>(kMaxWorkspaces)) {
@@ -71,9 +71,16 @@ namespace umbriel {
         }
         return;
       }
-      if (node.value<std::string>() != "dynamic") {
-        errorAt(node.source(), R"({} must be a count, a name array, or "dynamic")", path);
+      if (const auto value = node.value<std::string>()) {
+        if (*value == "dynamic") {
+          return;
+        }
+        if (*value == "global") {
+          rule.workspaces = OutputRule::GlobalWorkspaces{};
+          return;
+        }
       }
+      errorAt(node.source(), R"({} must be a count, a name array, "global", or "dynamic")", path);
     }
 
     // Same "~" semantics as include paths; other placeholders are not
@@ -173,7 +180,8 @@ namespace umbriel {
                {.name = "horizontal", .value = WorkspaceAxis::Horizontal}}
           ),
           custom<O>(
-              "workspaces", KeyDescription("int_or_string_array").withValues({"dynamic"}).withRange(1, kMaxWorkspaces),
+              "workspaces",
+              KeyDescription("int_or_string_array").withValues({"dynamic", "global"}).withRange(1, kMaxWorkspaces),
               [](const toml::node& node, const std::string& path, O& target, registry::ReadContext&) {
                 parseOutputWorkspaces(node, path, target);
               },
@@ -298,6 +306,27 @@ namespace umbriel {
       }
       if (const toml::node* minNode = keys.node("min_workspaces"); minNode != nullptr && rule.workspaces) {
         errorAt(minNode->source(), "{} requires dynamic workspaces", keys.qualified("min_workspaces"));
+      }
+      if (rule.workspaces) {
+        if (const auto* names = std::get_if<std::vector<std::string>>(&*rule.workspaces)) {
+          const toml::source_region source =
+              keys.node("workspaces") != nullptr ? keys.node("workspaces")->source() : key.source();
+          for (const std::string& wsName : *names) {
+            for (const OutputRule& existing : loaded.outputs) {
+              if (!existing.workspaces) {
+                continue;
+              }
+              const auto* otherNames = std::get_if<std::vector<std::string>>(&*existing.workspaces);
+              if (otherNames != nullptr && std::ranges::contains(*otherNames, wsName)) {
+                errorAt(
+                    source, "output.{}.workspaces duplicates global workspace name '{}' already assigned to '{}'", name,
+                    wsName, existing.name
+                );
+                break;
+              }
+            }
+          }
+        }
       }
       loaded.outputs.push_back(std::move(rule));
       recordRuleEffect(context, keys, "screen_effect", EffectKind::Screen, [&loaded, name] {

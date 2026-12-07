@@ -101,7 +101,7 @@ if [[ -z $one_id || -z $two_id || -z $three_id || -z $right_one_id || -z $right_
   echo "expected ids for all five configured workspaces"
   exit 1
 fi
-accepts workspace-switch ONE --output HEADLESS-1
+accepts workspace-switch ONE
 
 # Build one two-row column plus an independent source column.
 spawn_client column-top
@@ -139,7 +139,7 @@ if [[ $full_width -lt 1200 ]]; then
   exit 1
 fi
 
-accepts column-move-to-workspace THREE --output HEADLESS-1
+accepts column-move-to-workspace THREE
 wait_for_workspace column-top "$three_id"
 wait_for_workspace column-bottom "$three_id"
 wait_for_workspace source-anchor "$one_id"
@@ -176,7 +176,7 @@ wait_for_workspace column-bottom "$three_id"
 
 # A qualified selector follows the column across outputs. The immediately
 # following adjacent action must therefore resolve on the destination output.
-accepts column-move-to-workspace RIGHT_TWO --output HEADLESS-2
+accepts column-move-to-workspace RIGHT_TWO
 wait_for_workspace column-top "$right_two_id"
 wait_for_workspace column-bottom "$right_two_id"
 wait_for_workspace source-anchor "$one_id"
@@ -266,7 +266,7 @@ groups_before=$(transfer_state)
 # destination's seeded one-tab group with the source's display, not join it.
 printf '\n[layout.tabs]\ndefault_display = "tabbed"\n' >> "$UMBRIEL_CONFIG"
 accepts config-reload
-accepts column-move-to-workspace TWO --output HEADLESS-1
+accepts column-move-to-workspace TWO
 wait_for_workspace transfer-d "$two_id"
 assert_transfer_groups
 accepts column-move-to-output-right
@@ -282,7 +282,7 @@ for title in column-top column-bottom transfer-c; do
 done
 assert_transfer_groups
 wait_for_workspace source-anchor "$one_id"
-accepts column-move-to-workspace THREE --output HEADLESS-1
+accepts column-move-to-workspace THREE
 wait_for_workspace transfer-d "$three_id"
 
 # A master area can retain a whole-column group and its hidden bar, but not
@@ -296,10 +296,10 @@ wait_for_windows 3
 accepts window-focus "$bottom_id"
 "$UMBRIEL" settle
 whole_group_top=$(field_of column-bottom y)
-accepts workspace-switch TWO --output HEADLESS-1
+accepts workspace-switch TWO
 accepts workspace-set-layout master
-accepts workspace-switch THREE --output HEADLESS-1
-accepts column-move-to-workspace TWO --output HEADLESS-1
+accepts workspace-switch THREE
+accepts column-move-to-workspace TWO
 wait_for_workspace column-bottom "$two_id"
 "$UMBRIEL" settle
 if ! "$UMBRIEL" windows --json | jq -e --argjson top "$whole_group_top" '
@@ -329,9 +329,9 @@ master_state() {
     | sort_by(.title) | map({title, y, w, h, tabbed, tab_index, tab_hidden, active})'
 }
 master_before=$(master_state)
-accepts workspace-switch RIGHT_TWO --output HEADLESS-2
+accepts workspace-switch RIGHT_TWO
 accepts workspace-set-layout master
-accepts workspace-switch TWO --output HEADLESS-1
+accepts workspace-switch TWO
 accepts workspace-move-to-output-right
 wait_for_output column-bottom HEADLESS-2
 transferred_workspace=$(field_of column-bottom workspace)
@@ -343,7 +343,7 @@ if [[ $(master_state) != "$master_before" ]]; then
   exit 1
 fi
 # The reverse transfer preserves the master layout on a scrolling output.
-accepts workspace-switch THREE --output HEADLESS-1
+accepts workspace-switch THREE
 accepts workspace-set-layout scrolling
 accepts window-focus-warp "$bottom_id"
 accepts workspace-move-to-output-left
@@ -355,11 +355,11 @@ accepts window-focus "$extra_id"
 accepts window-close
 wait_for_windows 3
 accepts window-focus "$bottom_id"
-accepts column-move-to-workspace THREE --output HEADLESS-1
+accepts column-move-to-workspace THREE
 wait_for_workspace column-bottom "$three_id"
-accepts workspace-switch RIGHT_TWO --output HEADLESS-2
+accepts workspace-switch RIGHT_TWO
 accepts workspace-set-layout scrolling
-accepts workspace-switch THREE --output HEADLESS-1
+accepts workspace-switch THREE
 
 # A normal source stays normal even when the destination creates tabbed areas.
 accepts column-set-display normal
@@ -370,10 +370,10 @@ if [[ $(field_of column-top tabbed) != false || $(field_of column-bottom tabbed)
   echo "destination tabbed default changed a normal source column's display"
   exit 1
 fi
-accepts workspace-switch TWO --output HEADLESS-1
+accepts workspace-switch TWO
 accepts workspace-set-layout master
-accepts workspace-switch RIGHT_TWO --output HEADLESS-2
-accepts column-move-to-workspace TWO --output HEADLESS-1
+accepts workspace-switch RIGHT_TWO
+accepts column-move-to-workspace TWO
 wait_for_workspace column-bottom "$two_id"
 "$UMBRIEL" settle
 if [[ $(field_of column-top tabbed) != false || $(field_of column-bottom tabbed) != false ]]; then
@@ -383,10 +383,10 @@ fi
 
 # Dwindle cannot represent groups and keeps every transferred member visible.
 accepts column-set-display tabbed
-accepts workspace-switch RIGHT_TWO --output HEADLESS-2
+accepts workspace-switch RIGHT_TWO
 accepts workspace-set-layout dwindle
-accepts workspace-switch TWO --output HEADLESS-1
-accepts column-move-to-workspace RIGHT_TWO --output HEADLESS-2
+accepts workspace-switch TWO
+accepts column-move-to-workspace RIGHT_TWO
 wait_for_workspace column-top "$right_two_id"
 wait_for_workspace column-bottom "$right_two_id"
 "$UMBRIEL" settle

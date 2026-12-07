@@ -147,6 +147,7 @@ namespace umbriel {
   class Workspace;
   class WorkspaceGroup;
   struct DisplacedWorkspace;
+  struct OutputIdentity;
   struct WorkspaceLaunchAnchor;
   class ScratchpadManager;
   class Overlays;
@@ -396,11 +397,40 @@ namespace umbriel {
     wlr_output* preferredOutput() const;
     Output* outputFromWlr(wlr_output* output) const;
     Output* outputFromName(const std::string& name) const;
+    // The output whose layout defaults a workspace inherits: its home output (live, or by configured name while
+    // absent), else the output holding it. A homed workspace keeps one layout wherever it moves or is evacuated.
+    OutputIdentity workspaceLayoutIdentity(const std::string& homeOutput, const Output* current) const;
     // The output holding keyboard focus, or nullptr when focus is not on any
     // output (no surface, or an unmapped workspace).
     Output* focusedOutput() const;
-    // Named workspaces on enabled outputs, with native local names taking precedence over displaced ones. A qualifier
-    // for an unavailable output identifies a displaced workspace's original output; positions remain output-local.
+    // Immutable session-wide workspace identifier ("ws-1", "ws-2", ...).
+    std::string nextWorkspaceId();
+    const std::vector<std::unique_ptr<Workspace>>& unattachedWorkspaces() const { return m_unattachedWorkspaces; }
+    // Pure session-wide lookup of a live named workspace (attached or unattached). Never mutates or creates.
+    Workspace* findWorkspaceByName(std::string_view name) const;
+    bool isWorkspaceNameClaimed(std::string_view name) const;
+    // The lowest positive number no live or declared workspace uses as its name.
+    int lowestFreeWorkspaceNumber() const;
+    // Pure planner for materializing a declared or `--create` named workspace.
+    struct CreateWorkspacePlan {
+      std::string name;
+      WorkspaceOrigin origin = WorkspaceOrigin::RuntimeNamed;
+      bool persistent = false;
+      std::string homeOutput;
+      std::optional<int> order;
+      Output* targetOutput = nullptr;
+    };
+    [[nodiscard]] std::expected<CreateWorkspacePlan, std::string>
+    planNamedWorkspaceCreation(std::string_view name, bool allowUndeclaredCreate, Output* fallbackOutput) const;
+    [[nodiscard]] std::expected<Workspace*, std::string> materializeNamedWorkspace(const CreateWorkspacePlan& plan);
+    void reconcileDeclaredWorkspaces();
+    void reattachUnattachedWorkspaces();
+    bool returnWorkspaceHome(Workspace& workspace, std::string* error = nullptr);
+    size_t returnAllWorkspacesHome(std::string* error = nullptr);
+    Workspace* lastFocusedWorkspace() const { return m_lastFocusedWorkspace; }
+    void recordFocusedWorkspace(Workspace* workspace);
+    void onWorkspaceDestroyed(Workspace* workspace);
+    // Pure lookup of a live named workspace across enabled outputs (and unattached workspaces).
     [[nodiscard]] std::expected<Workspace*, std::string> resolveNamedWorkspace(
         std::string_view name, WorkspaceGroup* preferred = nullptr, std::string_view output = {}
     ) const;
@@ -620,6 +650,10 @@ namespace umbriel {
     wlr_tearing_control_manager_v1* m_tearingControlManager = nullptr;
     wlr_ext_workspace_manager_v1* m_workspaceManager = nullptr;
     wlr_session_lock_manager_v1* m_sessionLockManager = nullptr;
+    uint64_t m_nextWorkspaceId = 1;
+    std::vector<std::unique_ptr<Workspace>> m_unattachedWorkspaces;
+    Workspace* m_currentFocusedWorkspace = nullptr;
+    Workspace* m_lastFocusedWorkspace = nullptr;
     wlr_pointer_constraints_v1* m_pointerConstraints = nullptr;
     wlr_relative_pointer_manager_v1* m_relativePointerManager = nullptr;
     wlr_pointer_gestures_v1* m_pointerGestures = nullptr;

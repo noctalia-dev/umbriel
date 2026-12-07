@@ -4,13 +4,13 @@ Actions are the compositor's verbs. Bind one under `[keybinds]`, attach it to a 
 
 ## Argument forms
 
-Arguments follow the action name as separate words. On the command line each word is a shell argument. In config strings words split on whitespace, and single quotes, double quotes, and backslash escapes group a word containing spaces, as in `"Mod+W" = "workspace-switch 'My web'"`. `spawn` and `spawn-floating` take the rest of a config string verbatim; on the command line their remaining words are joined with single spaces and run through the shell, so pass a command needing shell quoting as one quoted argument. `--output <output>`, `--window <window-id>`, and `--name <name>` qualify some actions; they may appear anywhere after the action name, with the value as the next word. `<angle>` forms are required, `[bracket]` forms are optional.
+Arguments follow the action name as separate words. On the command line each word is a shell argument. In config strings words split on whitespace, and single quotes, double quotes, and backslash escapes group a word containing spaces, as in `"Mod+W" = "workspace-switch 'My web'"`. `spawn` and `spawn-floating` take the rest of a config string verbatim; on the command line their remaining words are joined with single spaces and run through the shell, so pass a command needing shell quoting as one quoted argument. `--output <output>`, `--window <window-id>`, `--index <1-64>`, `--create`, and `--pull` qualify some actions; they may appear anywhere after the action name, with the value as the next word. `<angle>` forms are required, `[bracket]` forms are optional.
 
 | Form                                                               | Meaning                                                                                                                                                                                                                                                              |
 | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `<cmd...>`                                                         | Command line, run through the shell: `spawn kitty`                                                                                                                                                                                                                   |
 | `<name>`                                                           | Submap to enter; `submap reset` leaves one level                                                                                                                                                                                                                     |
-| `<workspace> [--output <output>]`                                  | Bare digits select a 1-based position, other text selects a name, and `--name <name>` selects a name even when it is only digits; `--output <output>` scopes either form                                                                                             |
+| `<name> [--create] [--pull] \| --index <1-64> [--output <output>]` | Global workspace name (with `--create` to create on demand or `--pull` to pull to the focused output; a bare number is always a name, never a position), or `--index <1-64>` for a 1-based position on the focused or `--output` output                              |
 | `<output>`                                                         | Connector or monitor name from `umbriel outputs`                                                                                                                                                                                                                     |
 | `<window-id>`                                                      | Window id from `umbriel windows`                                                                                                                                                                                                                                     |
 | `[<window-id>]`                                                    | The same id; the bare action targets the focused window                                                                                                                                                                                                              |
@@ -217,41 +217,42 @@ Scratchpads are global named holding areas that roam between outputs. [Scratchpa
 
 ## Workspaces
 
-Selector resolution, including forced numeric names and `--output` qualifiers, is described in [Workspace selectors](workspaces.md#workspace-selectors).
+Names, `--index` positions, `--create`, and `--pull` are described in [Workspace selectors](workspaces-switching.md#workspace-selectors).
 
-| Action                                                                                  | Effect                                                     |
-| --------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `column-move-to-workspace <workspace> [--output <output>]`                              | Move the focused column to the selected workspace          |
-| `column-move-to-workspace-next`                                                         | Move the focused column to the next workspace              |
-| `column-move-to-workspace-previous`                                                     | Move the focused column to the previous workspace          |
-| `window-move-to-workspace <workspace> [--output <output>]`                              | Move the focused window to the selected workspace          |
-| `window-move-to-workspace-next`                                                         | Move the focused window to the next workspace              |
-| `window-move-to-workspace-previous`                                                     | Move the focused window to the previous workspace          |
-| `window-move-to-workspace-silent <workspace> [--output <output>]`                       | Move the focused window to the selected workspace silently |
-| `window-move-to-workspace-silent-next`                                                  | Move the focused window to the next workspace silently     |
-| `window-move-to-workspace-silent-previous`                                              | Move the focused window to the previous workspace silently |
-| `workspace-arrange <scrolling\|dwindle\|master>`                                        | Arrange stacking windows with a temporary layout           |
-| `workspace-move-down`                                                                   | Move the focused workspace down the list                   |
-| `workspace-move-to-output <destination> [<workspace>] [--output <output>]`              | Move the active or selected workspace to an output         |
-| `workspace-move-to-output-down`                                                         | Move the workspace to the output below                     |
-| `workspace-move-to-output-left`                                                         | Move the workspace to the output left                      |
-| `workspace-move-to-output-next`                                                         | Move the workspace to the next output                      |
-| `workspace-move-to-output-previous`                                                     | Move the workspace to the previous output                  |
-| `workspace-move-to-output-right`                                                        | Move the workspace to the output right                     |
-| `workspace-move-to-output-up`                                                           | Move the workspace to the output above                     |
-| `workspace-move-up`                                                                     | Move the focused workspace up the list                     |
-| `workspace-next`                                                                        | Switch to the next workspace on this output                |
-| `workspace-previous`                                                                    | Switch to the previous workspace on this output            |
-| `workspace-set-layout <scrolling\|dwindle\|master\|stacking\|toggle [mode1 mode2 ...]>` | Set the active workspace's layout mode                     |
-| `workspace-swap <workspace> [--output <output>]`                                        | Swap the active workspace's windows with the selected one  |
-| `workspace-swap-active-output-down`                                                     | Swap active workspace windows with the output below        |
-| `workspace-swap-active-output-left`                                                     | Swap active workspace windows with the output left         |
-| `workspace-swap-active-output-next`                                                     | Swap active workspace windows with the next output         |
-| `workspace-swap-active-output-previous`                                                 | Swap active workspace windows with the previous output     |
-| `workspace-swap-active-output-right`                                                    | Swap active workspace windows with the output right        |
-| `workspace-swap-active-output-up`                                                       | Swap active workspace windows with the output above        |
-| `workspace-switch <workspace> [--output <output>]`                                      | Switch to the selected workspace                           |
-| `workspace-toggle-show-desktop`                                                         | Minimize or restore the workspace's floating windows       |
+| Action                                                                                    | Effect                                                     |
+| ----------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `column-move-to-workspace <name> [--create] \| --index <1-64> [--output <output>]`        | Move the focused column to the selected workspace          |
+| `column-move-to-workspace-next`                                                           | Move the focused column to the next workspace              |
+| `column-move-to-workspace-previous`                                                       | Move the focused column to the previous workspace          |
+| `window-move-to-workspace <name> [--create] \| --index <1-64> [--output <output>]`        | Move the focused window to the selected workspace          |
+| `window-move-to-workspace-next`                                                           | Move the focused window to the next workspace              |
+| `window-move-to-workspace-previous`                                                       | Move the focused window to the previous workspace          |
+| `window-move-to-workspace-silent <name> [--create] \| --index <1-64> [--output <output>]` | Move the focused window to the selected workspace silently |
+| `window-move-to-workspace-silent-next`                                                    | Move the focused window to the next workspace silently     |
+| `window-move-to-workspace-silent-previous`                                                | Move the focused window to the previous workspace silently |
+| `workspace-arrange <scrolling\|dwindle\|master>`                                          | Arrange stacking windows with a temporary layout           |
+| `workspace-move-down`                                                                     | Move the focused workspace down the list                   |
+| `workspace-move-to-output <destination> [<name> \| --index <1-64> [--output <output>]]`   | Move the active or selected workspace to an output         |
+| `workspace-move-to-output-down`                                                           | Move the workspace to the output below                     |
+| `workspace-move-to-output-left`                                                           | Move the workspace to the output left                      |
+| `workspace-move-to-output-next`                                                           | Move the workspace to the next output                      |
+| `workspace-move-to-output-previous`                                                       | Move the workspace to the previous output                  |
+| `workspace-move-to-output-right`                                                          | Move the workspace to the output right                     |
+| `workspace-move-to-output-up`                                                             | Move the workspace to the output above                     |
+| `workspace-move-up`                                                                       | Move the focused workspace up the list                     |
+| `workspace-next`                                                                          | Switch to the next workspace on this output                |
+| `workspace-previous`                                                                      | Switch to the previous workspace on this output            |
+| `workspace-return-home [<name> \| --index <1-64> [--output <output>] \| --all]`           | Return a moved workspace to its home output                |
+| `workspace-set-layout <scrolling\|dwindle\|master\|stacking\|toggle [mode1 mode2 ...]>`   | Set the active workspace's layout mode                     |
+| `workspace-swap <name> \| --index <1-64> [--output <output>]`                             | Swap the active workspace's windows with the selected one  |
+| `workspace-swap-active-output-down`                                                       | Swap active workspace windows with the output below        |
+| `workspace-swap-active-output-left`                                                       | Swap active workspace windows with the output left         |
+| `workspace-swap-active-output-next`                                                       | Swap active workspace windows with the next output         |
+| `workspace-swap-active-output-previous`                                                   | Swap active workspace windows with the previous output     |
+| `workspace-swap-active-output-right`                                                      | Swap active workspace windows with the output right        |
+| `workspace-swap-active-output-up`                                                         | Swap active workspace windows with the output above        |
+| `workspace-switch <name> [--create] [--pull] \| --index <1-64> [--output <output>]`       | Switch to the selected workspace                           |
+| `workspace-toggle-show-desktop`                                                           | Minimize or restore the workspace's floating windows       |
 
 ## Overview
 

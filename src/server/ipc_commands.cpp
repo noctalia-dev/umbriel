@@ -1048,6 +1048,9 @@ namespace umbriel {
             {"id", workspace->id()},
             {"name", workspace->name()},
             {"named", workspace->named()},
+            {"persistent", workspace->persistent()},
+            {"home_output",
+             workspace->homeOutput().empty() ? nlohmann::json(nullptr) : nlohmann::json(workspace->homeOutput())},
             {"index", workspace->index() + 1},
             {"output", output->wlr()->name},
             {"active", workspace->active()},
@@ -1062,6 +1065,32 @@ namespace umbriel {
             {"layout_override", workspace->layoutModeOverride().has_value()},
         });
       }
+    }
+    for (const auto& workspace : server.unattachedWorkspaces()) {
+      const auto& views = workspace->allViews();
+      const View* focusedView = workspace->focusedView();
+      const char* focusedId =
+          focusedView != nullptr && focusedView->mapped() ? focusedView->extForeignIdentifier() : nullptr;
+      workspaces.push_back({
+          {"id", workspace->id()},
+          {"name", workspace->name()},
+          {"named", workspace->named()},
+          {"persistent", workspace->persistent()},
+          {"home_output",
+           workspace->homeOutput().empty() ? nlohmann::json(nullptr) : nlohmann::json(workspace->homeOutput())},
+          {"index", nullptr},
+          {"output", nullptr},
+          {"active", false},
+          {"previous", false},
+          {"focused", false},
+          {"occupied", workspace->occupied()},
+          {"window_count",
+           std::ranges::count_if(views, [](const View* view) { return view->mapped() && !view->pinned(); })},
+          {"focused_window", focusedId != nullptr ? focusedId : ""},
+          {"urgent", std::ranges::any_of(views, [](const View* view) { return view->urgent(); })},
+          {"layout", std::string(layoutModeName(workspace->layoutMode()))},
+          {"layout_override", workspace->layoutModeOverride().has_value()},
+      });
     }
     return nlohmann::json{{"ok", workspaces}};
   }

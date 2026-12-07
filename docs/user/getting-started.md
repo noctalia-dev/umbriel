@@ -68,6 +68,6 @@ On rotated or flipped outputs, the shared cursor may appear offset because of a 
 
 ## Next steps
 
-1. Pick a [layout](layout.md) and a [workspace model](workspaces.md).
+1. Pick a [layout](layout.md) and a [workspace setup](workspaces.md#pick-a-setup).
 2. Configure your [outputs](outputs.md), [input devices](input.md), and [keybinds](keybinds.md).
 3. Use [window rules](window-rules.md) for application-specific behavior.

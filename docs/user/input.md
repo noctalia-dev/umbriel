@@ -110,12 +110,12 @@ right = "none"
 
 Each key is the direction the fingers move, independent of `natural_scroll`. The direction is decided after a short travel, and the swipe then follows the fingers.
 
-| Value               | Swipe                                                                                                                                                                                                            |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `"workspaces"`      | Along the [workspace axis](workspaces.md#workspace-axis) switches workspaces; across it scrolls the strip. In the workspace overview it moves the filmstrip and pans previews. Content follows `natural_scroll`. |
-| `"overview"`        | Opens the [workspace overview](workspaces-overview.md).                                                                                                                                                          |
-| `"overview_spread"` | Opens the [window spread](workspaces-overview.md#all-window-spread).                                                                                                                                             |
-| `"none"`            | Nothing. When all four directions of a finger count are `"none"`, its swipes go to the focused application.                                                                                                      |
+| Value               | Swipe                                                                                                                                                                                                                          |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `"workspaces"`      | Along the [workspace axis](workspaces-configuration.md#workspace-axis) switches workspaces; across it scrolls the strip. In the workspace overview it moves the filmstrip and pans previews. Content follows `natural_scroll`. |
+| `"overview"`        | Opens the [workspace overview](workspaces-overview.md).                                                                                                                                                                        |
+| `"overview_spread"` | Opens the [window spread](workspaces-overview.md#all-window-spread).                                                                                                                                                           |
+| `"none"`            | Nothing. When all four directions of a finger count are `"none"`, its swipes go to the focused application.                                                                                                                    |
 
 While the overview or the spread is open, a swipe opposite to the direction that opens it closes it. A mode opened another way closes with a swipe opposite to any overview direction.
 

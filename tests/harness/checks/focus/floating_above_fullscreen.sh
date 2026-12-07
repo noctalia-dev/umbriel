@@ -210,7 +210,7 @@ assert_pixel 300 260 "0 0 255" "closing a raised float left its peers above refo
 capture
 assert_active default-focus-float
 assert_pixel 1050 260 "255 0 255" "the default-focus float did not raise before moving"
-"$UMBRIEL" msg window-move-to-workspace-silent 2 >/dev/null
+"$UMBRIEL" msg window-move-to-workspace-silent --index 2 >/dev/null
 "$UMBRIEL" msg window-focus "$main_id" >/dev/null
 capture
 assert_active fullscreen-main

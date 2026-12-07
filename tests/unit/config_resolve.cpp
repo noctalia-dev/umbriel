@@ -88,8 +88,9 @@ UMBRIEL_TEST(workspaceOverridesApplyGlobalThenOutputSpecificRules) {
   global.layout.dwindle.preserveSplit = false;
   config.workspaceRules.push_back(std::move(global));
 
+  // Index-based rule scoped to DP-1 overrides global named rule on DP-1.
   WorkspaceConfig dpOne;
-  dpOne.name = "dev";
+  dpOne.index = 1;
   dpOne.output = "DP-1";
   dpOne.layout.gap = 20;
   dpOne.layout.struts.right = 20;
@@ -102,7 +103,7 @@ UMBRIEL_TEST(workspaceOverridesApplyGlobalThenOutputSpecificRules) {
   config.workspaceRules.push_back(std::move(dpOne));
 
   WorkspaceConfig dpTwo;
-  dpTwo.name = "dev";
+  dpTwo.index = 1;
   dpTwo.output = "DP-2";
   dpTwo.layout.gap = 30;
   config.workspaceRules.push_back(std::move(dpTwo));
@@ -168,11 +169,10 @@ UMBRIEL_TEST(outputScrollingDefaultPrecedesWorkspaceRulesAndFollowsGlobalLayout)
   config.workspaceRules.push_back(std::move(globalWorkspace));
 
   WorkspaceConfig outputWorkspace;
-  outputWorkspace.name = "dev";
+  outputWorkspace.index = 1;
   outputWorkspace.output = "DP-1";
   outputWorkspace.layout.scrolling.defaultExtentFraction = 0.5;
   config.workspaceRules.push_back(std::move(outputWorkspace));
-
   const auto outputSpecific = umbriel::resolveWorkspaceLayout(config, identity("DP-1"), "dev", 0);
   CHECK_EQ(*outputSpecific.scrolling.defaultExtentFraction, 0.5);
 
@@ -201,11 +201,10 @@ UMBRIEL_TEST(outputLayoutModePrecedesWorkspaceRulesAndFollowsGlobalLayout) {
   config.workspaceRules.push_back(std::move(globalWorkspace));
 
   WorkspaceConfig outputWorkspace;
-  outputWorkspace.name = "dev";
+  outputWorkspace.index = 1;
   outputWorkspace.output = "DP-1";
   outputWorkspace.layout.mode = LayoutMode::Stacking;
   config.workspaceRules.push_back(std::move(outputWorkspace));
-
   CHECK(umbriel::resolveWorkspaceLayout(config, identity("DP-1"), "dev", 0).mode == LayoutMode::Stacking);
   CHECK(umbriel::resolveWorkspaceLayout(config, identity("DP-1"), "chat", 1).mode == LayoutMode::Dwindle);
   CHECK(umbriel::resolveWorkspaceLayout(config, identity("DP-2"), "dev", 0).mode == LayoutMode::Master);
@@ -217,11 +216,10 @@ UMBRIEL_TEST(outputSpecificWorkspaceRulesBeatLaterGlobalRules) {
   Config config;
 
   WorkspaceConfig specific;
-  specific.name = "dev";
+  specific.index = 1;
   specific.output = "microstep msi g2712f cd6t084401192";
   specific.layout.gap = 20;
   config.workspaceRules.push_back(std::move(specific));
-
   WorkspaceConfig global;
   global.name = "dev";
   global.layout.gap = 12;
@@ -254,7 +252,7 @@ UMBRIEL_TEST(workspaceInventoryResolvesStaticAndDynamicOutputs) {
 
   WorkspaceConfig web;
   web.name = "web";
-  web.output = "DP-1";
+  web.homeOutput = "DP-1";
   web.layout.gap = 24;
   config.workspaceRules.push_back(std::move(web));
 
@@ -270,22 +268,18 @@ UMBRIEL_TEST(workspaceInventoryResolvesStaticAndDynamicOutputs) {
   CHECK(umbriel::workspaceRuleTargetExists(config, countedIndex));
   config.workspaceRules.push_back(std::move(countedIndex));
 
-  WorkspaceConfig countedName;
-  countedName.name = "2";
-  countedName.output = "DP-3";
-  countedName.layout.mode = LayoutMode::Master;
-  CHECK(!umbriel::workspaceRuleTargetExists(config, countedName));
-  config.workspaceRules.push_back(std::move(countedName));
-
+  // Shorthand `workspaces = ["main", "web"]` sets DP-1 to global mode and registers global declarations.
   const auto staticSet = umbriel::resolveWorkspacesForOutput(config, identity("DP-1"));
   CHECK(!staticSet.dynamic);
-  CHECK_EQ(staticSet.workspaces.size(), size_t{2});
-  CHECK_EQ(staticSet.workspaces[0].name, std::string{"main"});
-  CHECK(staticSet.workspaces[0].named);
-  CHECK_EQ(staticSet.workspaces[1].name, std::string{"web"});
-  CHECK(staticSet.workspaces[1].named);
-  CHECK_EQ(staticSet.workspaces[1].layout.gap, 24);
-
+  CHECK(staticSet.global);
+  CHECK(staticSet.workspaces.empty());
+  const auto declared = umbriel::resolveDeclaredWorkspaces(config);
+  CHECK_EQ(declared.size(), size_t{2});
+  CHECK_EQ(declared[0].name, std::string{"main"});
+  CHECK_EQ(declared[0].homeOutput, std::string{"DP-1"});
+  CHECK_EQ(declared[1].name, std::string{"web"});
+  CHECK_EQ(declared[1].homeOutput, std::string{"DP-1"});
+  CHECK_EQ(umbriel::resolveWorkspaceLayout(config, identity("DP-1"), "web", 1).gap, 24);
   const auto countedSet = umbriel::resolveWorkspacesForOutput(config, identity("DP-3"));
   CHECK(!countedSet.dynamic);
   CHECK_EQ(countedSet.workspaces.size(), size_t{3});
@@ -318,9 +312,8 @@ UMBRIEL_TEST(workspaceInventoryResolvesStaticAndDynamicOutputs) {
   }
 }
 
-UMBRIEL_TEST(dynamicWorkspaceNamesMaterializeWithScopeAndRemainDistinctFromNumericLabels) {
+UMBRIEL_TEST(declaredNamedWorkspacesResolveGloballyWithHomeOutputs) {
   Config config;
-  config.workspaces.emptyAbove = true;
 
   WorkspaceConfig numericName;
   numericName.name = "1";
@@ -331,94 +324,33 @@ UMBRIEL_TEST(dynamicWorkspaceNamesMaterializeWithScopeAndRemainDistinctFromNumer
   global.name = "GLOBAL";
   config.workspaceRules.push_back(std::move(global));
 
-  WorkspaceConfig globalLeftOverride;
-  globalLeftOverride.name = "GLOBAL";
-  globalLeftOverride.output = "DP-1";
-  globalLeftOverride.layout.mode = LayoutMode::Dwindle;
-  config.workspaceRules.push_back(std::move(globalLeftOverride));
-
   WorkspaceConfig leftOnly;
   leftOnly.name = "LEFT";
-  leftOnly.output = "DP-1";
+  leftOnly.homeOutput = "DP-1";
   leftOnly.layout.mode = LayoutMode::Dwindle;
   config.workspaceRules.push_back(std::move(leftOnly));
 
+  const auto declared = umbriel::resolveDeclaredWorkspaces(config);
+  CHECK_EQ(declared.size(), size_t{3});
+  if (declared.size() == 3) {
+    CHECK_EQ(declared[0].name, std::string{"1"});
+    CHECK(declared[0].homeOutput.empty());
+    CHECK(declared[0].persistent);
+    CHECK_EQ(declared[1].name, std::string{"GLOBAL"});
+    CHECK_EQ(declared[2].name, std::string{"LEFT"});
+    CHECK_EQ(declared[2].homeOutput, std::string{"DP-1"});
+  }
+
+  // Dynamic outputs only create their anonymous sentinel workspaces; declared names attach via Server.
   const auto left = umbriel::resolveWorkspacesForOutput(config, identity("DP-1"));
   CHECK(left.dynamic);
-  CHECK_EQ(left.workspaces.size(), size_t{5});
-  if (left.workspaces.size() == 5) {
-    CHECK_EQ(left.workspaces[0].name, std::string{"1"});
-    CHECK(!left.workspaces[0].named);
-    CHECK(left.workspaces[0].layout.mode == LayoutMode::Scrolling);
-
-    CHECK_EQ(left.workspaces[1].name, std::string{"1"});
-    CHECK(left.workspaces[1].named);
-    CHECK(left.workspaces[1].layout.mode == LayoutMode::Master);
-
-    CHECK_EQ(left.workspaces[2].name, std::string{"GLOBAL"});
-    CHECK(left.workspaces[2].named);
-    CHECK(left.workspaces[2].layout.mode == LayoutMode::Dwindle);
-    CHECK_EQ(left.workspaces[3].name, std::string{"LEFT"});
-    CHECK(left.workspaces[3].named);
-    CHECK(left.workspaces[3].layout.mode == LayoutMode::Dwindle);
-
-    CHECK_EQ(left.workspaces[4].name, std::string{"5"});
-    CHECK(!left.workspaces[4].named);
-  }
-
-  const auto right = umbriel::resolveWorkspacesForOutput(config, identity("DP-2"));
-  CHECK(right.dynamic);
-  CHECK_EQ(right.workspaces.size(), size_t{4});
-  if (right.workspaces.size() == 4) {
-    CHECK_EQ(right.workspaces[0].name, std::string{"1"});
-    CHECK(!right.workspaces[0].named);
-    CHECK(right.workspaces[0].layout.mode == LayoutMode::Scrolling);
-
-    CHECK_EQ(right.workspaces[1].name, std::string{"1"});
-    CHECK(right.workspaces[1].named);
-    CHECK(right.workspaces[1].layout.mode == LayoutMode::Master);
-
-    CHECK_EQ(right.workspaces[2].name, std::string{"GLOBAL"});
-    CHECK(right.workspaces[2].named);
-    CHECK(right.workspaces[2].layout.mode == LayoutMode::Scrolling);
-    CHECK_EQ(right.workspaces[3].name, std::string{"4"});
-    CHECK(!right.workspaces[3].named);
-  }
-  CHECK(!std::ranges::any_of(right.workspaces, [](const auto& workspace) { return workspace.name == "LEFT"; }));
+  CHECK_EQ(left.workspaces.size(), size_t{1});
+  CHECK(!left.workspaces[0].named);
 
   const auto unnamedNumericLabel = umbriel::resolveUnnamedWorkspaceLayout(config, identity("DP-1"), 0);
   const auto explicitNumericName = umbriel::resolveWorkspaceLayout(config, identity("DP-1"), "1", 0);
   CHECK(unnamedNumericLabel.mode == LayoutMode::Scrolling);
   CHECK(explicitNumericName.mode == LayoutMode::Master);
-}
-
-UMBRIEL_TEST(dynamicWorkspaceResolutionReportsNamesOmittedAcrossOutputAliases) {
-  Config config;
-  for (size_t index = 0; index < 63; ++index) {
-    WorkspaceConfig named;
-    named.name = "connector-" + std::to_string(index);
-    named.output = "HDMI-A-1";
-    config.workspaceRules.push_back(std::move(named));
-  }
-  WorkspaceConfig descriptor;
-  descriptor.name = "descriptor";
-  descriptor.output = "Microstep MSI G2712F CD6T084401192";
-  config.workspaceRules.push_back(std::move(descriptor));
-
-  constexpr OutputIdentity monitor = identity("HDMI-A-1", "Microstep", "MSI G2712F", "CD6T084401192");
-  const auto resolved = umbriel::resolveWorkspacesForOutput(config, monitor);
-  CHECK(resolved.dynamic);
-  CHECK_EQ(resolved.workspaces.size(), umbriel::kMaxWorkspaces);
-  CHECK_EQ(resolved.omittedNamed, size_t{1});
-  CHECK_EQ(
-      std::ranges::count_if(resolved.workspaces, [](const auto& workspace) { return workspace.named; }),
-      static_cast<std::ptrdiff_t>(umbriel::kMaxWorkspaces - 1)
-  );
-  CHECK_EQ(resolved.workspaces.back().name, std::string{"64"});
-  CHECK(!resolved.workspaces.back().named);
-  CHECK(!std::ranges::any_of(resolved.workspaces, [](const auto& workspace) {
-    return workspace.name == "descriptor";
-  }));
 }
 
 UMBRIEL_TEST(dynamicWorkspaceMinimumIsPerOutput) {
@@ -495,11 +427,12 @@ UMBRIEL_TEST(descriptorOutputRuleOverridesConnectorFallback) {
 
   const auto resolved = umbriel::resolveWorkspacesForOutput(config, monitor);
   CHECK(!resolved.dynamic);
-  CHECK_EQ(resolved.workspaces.size(), size_t{1});
-  if (resolved.workspaces.size() == 1) {
-    CHECK_EQ(resolved.workspaces[0].name, std::string{"specific"});
-    CHECK_EQ(*resolved.workspaces[0].layout.scrolling.defaultExtentFraction, 0.75);
-  }
+  CHECK(resolved.global);
+  CHECK(resolved.workspaces.empty());
+  const auto declared = umbriel::resolveDeclaredWorkspaces(config);
+  CHECK_EQ(declared.size(), size_t{2});
+  CHECK_EQ(declared[1].name, std::string{"specific"});
+  CHECK_EQ(umbriel::resolveWorkspaceLayout(config, monitor, "specific", 0).scrolling.defaultExtentFraction, 0.75);
 }
 
 // Scrolling runs perpendicular to the workspace axis, and a descriptor rule that

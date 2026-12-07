@@ -26,22 +26,22 @@ float_after_move() {
     echo "$title never mapped"
     return 1
   fi
-  if [[ $("$UMBRIEL" windows --json | jq -r --arg id "$id" '.[] | select(.id == $id) | .workspace') != HEADLESS-2:* ]]; then
+  if [[ $("$UMBRIEL" windows --json | jq -r --arg id "$id" '.[] | select(.id == $id) | .output') != HEADLESS-2 ]]; then
     echo "$title did not open on HEADLESS-2: $("$UMBRIEL" windows --json)"
     return 1
   fi
   "$UMBRIEL" msg window-focus "$id" > /dev/null
   "$UMBRIEL" settle
-  "$UMBRIEL" msg window-move-to-workspace "$workspace" --output HEADLESS-1 > /dev/null
+  "$UMBRIEL" msg window-move-to-workspace --index "$workspace" --output HEADLESS-1 > /dev/null
   [[ $timing == settled ]] && "$UMBRIEL" settle
   "$UMBRIEL" msg window-toggle-floating > /dev/null
   "$UMBRIEL" settle
-  "$UMBRIEL" windows --json | jq -r --arg id "$id" '.[] | select(.id == $id) | "\(.x) \(.y) \(.workspace)"'
+  "$UMBRIEL" windows --json | jq -r --arg id "$id" '.[] | select(.id == $id) | "\(.x) \(.y) \(.output)"'
 }
 
 pending=$(float_after_move float-pending 2 pending)
 settled=$(float_after_move float-settled 3 settled)
-if [[ ${pending% *} != "${settled% *}" || $pending != *HEADLESS-1:* ]]; then
+if [[ ${pending% *} != "${settled% *}" || $pending != *" HEADLESS-1" ]]; then
   echo "floating before the move's frame placed $pending, after it settled $settled"
   exit 1
 fi

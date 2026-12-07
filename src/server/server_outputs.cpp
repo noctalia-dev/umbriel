@@ -1,3 +1,4 @@
+#include "config/resolve.h"
 #include "config/store.h"
 #include "core/dirty.h"
 #include "core/log.h"
@@ -195,94 +196,455 @@ namespace umbriel {
     return nullptr;
   }
 
-  std::expected<Workspace*, std::string>
-  Server::resolveNamedWorkspace(std::string_view name, WorkspaceGroup* preferred, std::string_view outputName) const {
-    const auto hasName = [name](const Workspace* workspace) { return workspace->named() && workspace->name() == name; };
-    const auto groupHasName = [&hasName](const WorkspaceGroup* group) {
-      for (size_t index = 0; index < group->workspaceCount(); ++index) {
-        if (hasName(group->workspaceAt(index))) {
-          return true;
-        }
+  OutputIdentity Server::workspaceLayoutIdentity(const std::string& homeOutput, const Output* current) const {
+    if (homeOutput.empty()) {
+      return current != nullptr ? current->identity() : OutputIdentity{};
+    }
+    if (const Output* home = outputFromName(homeOutput)) {
+      return home->identity();
+    }
+    return {.connector = homeOutput, .make = {}, .model = {}, .serial = {}};
+  }
+
+  std::string Server::nextWorkspaceId() { return std::format("ws-{}", m_nextWorkspaceId++); }
+
+  int Server::lowestFreeWorkspaceNumber() const {
+    int number = 1;
+    while (isWorkspaceNameClaimed(std::to_string(number))) {
+      ++number;
+    }
+    return number;
+  }
+
+  Workspace* Server::findWorkspaceByName(std::string_view name) const {
+    // Every live group claims its names, including one on a powered-off output: DPMS keeps its inventory.
+    for (const auto& output : m_outputs) {
+      if (output->workspaceGroup() == nullptr) {
+        continue;
       }
-      return false;
-    };
-    const auto ambiguous = [name, outputName] -> std::expected<Workspace*, std::string> {
-      return std::unexpected(
-          "ambiguous workspace: "
-          + std::string(name)
-          + (outputName.empty() ? "" : " on output " + std::string(outputName))
-          + " (qualify with --output <output>; displaced names accept their original output)"
-      );
-    };
-    if (!outputName.empty()) {
-      if (Output* output = outputFromName(std::string(outputName))) {
-        WorkspaceGroup* group = output->workspaceGroup();
-        if (group == nullptr) {
-          return std::unexpected("output has no workspace group: " + std::string(outputName));
-        }
-        if (Workspace* workspace = group->workspaceNamed(name)) {
+      WorkspaceGroup* group = output->workspaceGroup();
+      for (size_t index = 0; index < group->workspaceCount(); ++index) {
+        Workspace* workspace = group->workspaceAt(index);
+        if (workspace->named() && workspace->name() == name) {
           return workspace;
         }
-        if (groupHasName(group)) {
-          return ambiguous();
-        }
-        return std::unexpected("unknown workspace on output " + std::string(outputName) + ": " + std::string(name));
       }
+    }
+    for (const auto& workspace : m_unattachedWorkspaces) {
+      if (workspace->named() && workspace->name() == name) {
+        return workspace.get();
+      }
+    }
+    return nullptr;
+  }
 
-      Workspace* target = nullptr;
+  bool Server::isWorkspaceNameClaimed(std::string_view name) const {
+    if (findWorkspaceByName(name) != nullptr) {
+      return true;
+    }
+    return findDeclaredWorkspace(config(), name).has_value();
+  }
+
+  std::expected<Server::CreateWorkspacePlan, std::string>
+  Server::planNamedWorkspaceCreation(std::string_view name, bool allowUndeclaredCreate, Output* fallbackOutput) const {
+    const auto pickFallback = [this, fallbackOutput] -> Output* {
+      if (fallbackOutput != nullptr
+          && fallbackOutput->wlr()->enabled
+          && fallbackOutput->workspaceGroup() != nullptr
+          && fallbackOutput->workspaceGroup()->hasCapacity()) {
+        return fallbackOutput;
+      }
       for (const auto& output : m_outputs) {
-        if (!output->wlr()->enabled || output->workspaceGroup() == nullptr) {
-          continue;
-        }
-        WorkspaceGroup* group = output->workspaceGroup();
-        for (size_t index = 0; index < group->workspaceCount(); ++index) {
-          Workspace* workspace = group->workspaceAt(index);
-          const auto& origin = workspace->displacedWorkspace();
-          if (!hasName(workspace)
-              || !origin
-              || outputNameMatch(origin->identity(), outputName) == OutputNameMatch::None) {
-            continue;
-          }
-          if (target != nullptr) {
-            return ambiguous();
-          }
-          target = workspace;
+        if (output->wlr()->enabled && output->workspaceGroup() != nullptr && output->workspaceGroup()->hasCapacity()) {
+          return output.get();
         }
       }
-      if (target != nullptr) {
-        return target;
+      return nullptr;
+    };
+    if (const auto declared = findDeclaredWorkspace(config(), name)) {
+      Output* target = nullptr;
+      if (!declared->homeOutput.empty()) {
+        if (Output* home = outputFromName(declared->homeOutput);
+            home != nullptr && home->workspaceGroup() != nullptr && home->workspaceGroup()->hasCapacity()) {
+          target = home;
+        }
       }
-      return std::unexpected("unknown output: " + std::string(outputName));
+      if (target == nullptr) {
+        target = pickFallback();
+      }
+      if (target == nullptr) {
+        return std::unexpected("output workspace limit reached");
+      }
+      return CreateWorkspacePlan{
+          .name = declared->name,
+          .origin = WorkspaceOrigin::Declared,
+          .persistent = declared->persistent,
+          .homeOutput = declared->homeOutput,
+          .order = declared->order,
+          .targetOutput = target,
+      };
+    }
+    if (!allowUndeclaredCreate) {
+      return std::unexpected("unknown workspace: " + std::string(name));
+    }
+    Output* target = pickFallback();
+    if (target == nullptr) {
+      return std::unexpected("output workspace limit reached");
+    }
+    std::optional<int> order;
+    if (const auto index = workspaceSelectorIndex(name)) {
+      order = static_cast<int>(*index);
+    }
+    return CreateWorkspacePlan{
+        .name = std::string(name),
+        .origin = WorkspaceOrigin::RuntimeNamed,
+        .persistent = false,
+        .homeOutput = {},
+        .order = order,
+        .targetOutput = target,
+    };
+  }
+
+  std::expected<Workspace*, std::string> Server::materializeNamedWorkspace(const CreateWorkspacePlan& plan) {
+    if (Workspace* existing = findWorkspaceByName(plan.name)) {
+      if (!existing->attached() && plan.targetOutput != nullptr && plan.targetOutput->workspaceGroup() != nullptr) {
+        const auto it = std::ranges::find_if(m_unattachedWorkspaces, [existing](const auto& entry) {
+          return entry.get() == existing;
+        });
+        if (it != m_unattachedWorkspaces.end()) {
+          auto owned = std::move(*it);
+          m_unattachedWorkspaces.erase(it);
+          Workspace* adopted = plan.targetOutput->workspaceGroup()->adoptWorkspace(std::move(owned), false);
+          if (adopted == nullptr) {
+            return std::unexpected("output workspace limit reached");
+          }
+          return adopted;
+        }
+      }
+      return existing;
+    }
+    if (plan.targetOutput == nullptr || plan.targetOutput->workspaceGroup() == nullptr) {
+      return std::unexpected("no output available for workspace: " + plan.name);
+    }
+    std::string error;
+    Workspace* created = plan.targetOutput->workspaceGroup()->createNamedWorkspace(
+        plan.name, plan.origin, plan.persistent, plan.homeOutput, plan.order, &error
+    );
+    if (created == nullptr) {
+      return std::unexpected(error.empty() ? "failed to create workspace: " + plan.name : error);
+    }
+    if (!plan.homeOutput.empty()
+        && outputNameMatch(plan.targetOutput->identity(), plan.homeOutput) == OutputNameMatch::None) {
+      created->setDisplacedFrom(OutputIdentity{.connector = plan.homeOutput, .make = {}, .model = {}, .serial = {}});
+    }
+    return created;
+  }
+
+  void Server::reconcileDeclaredWorkspaces() {
+    const std::vector<DeclaredWorkspace> declared = resolveDeclaredWorkspaces(config());
+    const auto findDecl = [&declared](std::string_view name) -> const DeclaredWorkspace* {
+      const auto it =
+          std::ranges::find_if(declared, [name](const DeclaredWorkspace& entry) { return entry.name == name; });
+      return it != declared.end() ? &*it : nullptr;
+    };
+    const auto pickFallbackOutput = [this] -> Output* {
+      if (Output* focused = focusedOutput(); focused != nullptr
+          && focused->wlr()->enabled
+          && focused->workspaceGroup() != nullptr
+          && focused->workspaceGroup()->hasCapacity()) {
+        return focused;
+      }
+      for (const auto& output : m_outputs) {
+        if (output->wlr()->enabled && output->workspaceGroup() != nullptr && output->workspaceGroup()->hasCapacity()) {
+          return output.get();
+        }
+      }
+      return nullptr;
+    };
+
+    // 1. Update or demote existing declared workspaces across all groups and unattached storage.
+    const auto updateExisting = [&](Workspace* workspace) {
+      if (!workspace->named()) {
+        return;
+      }
+      if (const DeclaredWorkspace* decl = findDecl(workspace->name())) {
+        workspace->updateDeclaration(WorkspaceOrigin::Declared, decl->persistent, decl->homeOutput, decl->order);
+      } else if (workspace->origin() == WorkspaceOrigin::Declared) {
+        std::optional<int> order;
+        if (const auto index = workspaceSelectorIndex(workspace->name())) {
+          order = static_cast<int>(*index);
+        }
+        workspace->updateDeclaration(WorkspaceOrigin::RuntimeNamed, false, {}, order);
+      }
+    };
+    for (const auto& output : m_outputs) {
+      if (WorkspaceGroup* group = output->workspaceGroup()) {
+        for (size_t i = 0; i < group->workspaceCount(); ++i) {
+          updateExisting(group->workspaceAt(i));
+        }
+      }
+    }
+    for (const auto& workspace : m_unattachedWorkspaces) {
+      updateExisting(workspace.get());
     }
 
-    Workspace* target = nullptr;
-    Workspace* preferredMatch = nullptr;
-    bool multiple = false;
+    // 2. Reattach unattached workspaces whose home (or any fallback output) is now available.
+    reattachUnattachedWorkspaces();
+
+    // 3. Return hotplug-displaced attached named workspaces whose original output is back online.
+    // Names, not pointers: a transfer can prune an emptied ephemeral workspace that is also waiting to return.
+    std::vector<std::pair<std::string, Output*>> toReturn;
     for (const auto& output : m_outputs) {
       if (!output->wlr()->enabled || output->workspaceGroup() == nullptr) {
         continue;
       }
       WorkspaceGroup* group = output->workspaceGroup();
-      Workspace* match = group->workspaceNamed(name);
-      if (group == preferred) {
-        preferredMatch = match;
+      for (size_t i = 0; i < group->workspaceCount(); ++i) {
+        Workspace* ws = group->workspaceAt(i);
+        if (!ws->named() || !ws->displacedFrom()) {
+          continue;
+        }
+        Output* home = nullptr;
+        for (const auto& candidate : m_outputs) {
+          if (candidate.get() != output.get()
+              && candidate->wlr()->enabled
+              && candidate->workspaceGroup() != nullptr
+              && candidate->workspaceGroup()->hasCapacity()
+              && ((!ws->displacedFrom()->serial.empty()
+                   && candidate->identity().serial == ws->displacedFrom()->serial
+                   && candidate->identity().make == ws->displacedFrom()->make
+                   && candidate->identity().model == ws->displacedFrom()->model)
+                  || outputNameMatch(candidate->identity(), ws->displacedFrom()->connector) != OutputNameMatch::None)) {
+            home = candidate.get();
+            break;
+          }
+        }
+        if (home != nullptr) {
+          toReturn.emplace_back(ws->name(), home);
+        }
       }
-      if (match == nullptr) {
-        // A group with several same-named refugees still participates in global ambiguity.
-        multiple |= groupHasName(group);
+    }
+    for (const auto& [name, home] : toReturn) {
+      Workspace* ws = findWorkspaceByName(name);
+      if (ws != nullptr
+          && ws->group() != nullptr
+          && home->workspaceGroup() != nullptr
+          && ws->group() != home->workspaceGroup()) {
+        ws->group()->transferTo(*ws, *home->workspaceGroup(), nullptr, true, false);
+      }
+    }
+
+    // 4. Materialize persistent declared workspaces that do not exist yet.
+    for (const DeclaredWorkspace& decl : declared) {
+      if (!decl.persistent || findWorkspaceByName(decl.name) != nullptr) {
         continue;
       }
-      if (target != nullptr) {
-        multiple = true;
+      Output* target = nullptr;
+      bool displaced = false;
+      if (!decl.homeOutput.empty()) {
+        if (Output* home = outputFromName(decl.homeOutput); home != nullptr
+            && home->workspaceGroup() != nullptr
+            && (home->workspaceGroup()->hasCapacity() || home->workspaceGroup()->reclaimEmptyAnonymousForCapacity())) {
+          target = home;
+        } else {
+          target = pickFallbackOutput();
+          displaced = true;
+        }
       } else {
-        target = match;
+        target = pickFallbackOutput();
+      }
+      if (target != nullptr && target->workspaceGroup() != nullptr) {
+        Workspace* created = target->workspaceGroup()->createNamedWorkspace(
+            decl.name, WorkspaceOrigin::Declared, true, decl.homeOutput, decl.order
+        );
+        if (created != nullptr && displaced) {
+          created->setDisplacedFrom(
+              OutputIdentity{.connector = decl.homeOutput, .make = {}, .model = {}, .serial = {}}
+          );
+        }
+      } else {
+        // No enabled output with capacity: keep live in unattached storage until an output arrives.
+        std::string id = nextWorkspaceId();
+        wlr_ext_workspace_handle_v1* handle = wlr_ext_workspace_handle_v1_create(m_workspaceManager, id.c_str(), 0);
+        ResolvedLayoutConfig layout =
+            resolveWorkspaceLayout(config(), workspaceLayoutIdentity(decl.homeOutput, nullptr), decl.name, 0);
+        auto ws = std::make_unique<Workspace>(
+            *this, handle, std::move(id), decl.name, std::move(layout), WorkspaceOrigin::Declared, true,
+            decl.homeOutput, decl.order
+        );
+        if (!decl.homeOutput.empty()) {
+          ws->setDisplacedFrom(OutputIdentity{.connector = decl.homeOutput, .make = {}, .model = {}, .serial = {}});
+        }
+        m_unattachedWorkspaces.push_back(std::move(ws));
+        scheduleIpcWorkspacesEvent();
       }
     }
-    if (multiple) {
-      return preferredMatch != nullptr ? std::expected<Workspace*, std::string>(preferredMatch) : ambiguous();
+
+    // 5. Prune empty ephemeral unattached workspaces and reconcile all groups.
+    std::erase_if(m_unattachedWorkspaces, [](const std::unique_ptr<Workspace>& ws) {
+      return !ws->persistent() && !ws->hasViews() && !ws->launchReserved();
+    });
+    for (const auto& output : m_outputs) {
+      if (WorkspaceGroup* group = output->workspaceGroup()) {
+        group->reconcileDynamic();
+      }
     }
-    if (target != nullptr) {
-      return target;
+  }
+
+  void Server::reattachUnattachedWorkspaces() {
+    if (m_unattachedWorkspaces.empty()) {
+      return;
+    }
+    const auto pickFallback = [this] -> Output* {
+      if (Output* focused = focusedOutput(); focused != nullptr
+          && focused->wlr()->enabled
+          && focused->workspaceGroup() != nullptr
+          && (focused->workspaceGroup()->hasCapacity()
+              || focused->workspaceGroup()->reclaimEmptyAnonymousForCapacity())) {
+        return focused;
+      }
+      for (const auto& output : m_outputs) {
+        if (output->wlr()->enabled
+            && output->workspaceGroup() != nullptr
+            && (output->workspaceGroup()->hasCapacity()
+                || output->workspaceGroup()->reclaimEmptyAnonymousForCapacity())) {
+          return output.get();
+        }
+      }
+      return nullptr;
+    };
+    for (size_t i = 0; i < m_unattachedWorkspaces.size();) {
+      Workspace* ws = m_unattachedWorkspaces[i].get();
+      Output* target = nullptr;
+      bool reachedHome = false;
+      if (ws->displacedFrom()) {
+        for (const auto& output : m_outputs) {
+          if (output->wlr()->enabled
+              && output->workspaceGroup() != nullptr
+              && outputNameMatch(output->identity(), ws->displacedFrom()->connector) != OutputNameMatch::None
+              && (output->workspaceGroup()->hasCapacity()
+                  || output->workspaceGroup()->reclaimEmptyAnonymousForCapacity())) {
+            target = output.get();
+            reachedHome = true;
+            break;
+          }
+        }
+      }
+      if (target == nullptr && !ws->homeOutput().empty()) {
+        if (Output* home = outputFromName(ws->homeOutput()); home != nullptr
+            && home->workspaceGroup() != nullptr
+            && (home->workspaceGroup()->hasCapacity() || home->workspaceGroup()->reclaimEmptyAnonymousForCapacity())) {
+          target = home;
+          reachedHome = true;
+        }
+      }
+      if (target == nullptr) {
+        target = pickFallback();
+      }
+      if (target != nullptr && target->workspaceGroup() != nullptr) {
+        auto owned = std::move(m_unattachedWorkspaces[i]);
+        m_unattachedWorkspaces.erase(m_unattachedWorkspaces.begin() + static_cast<std::ptrdiff_t>(i));
+        if (reachedHome) {
+          owned->clearDisplacedFrom();
+        }
+        target->workspaceGroup()->adoptWorkspace(std::move(owned), false);
+      } else {
+        ++i;
+      }
+    }
+  }
+
+  bool Server::returnWorkspaceHome(Workspace& workspace, std::string* error) {
+    const auto reject = [error](std::string message) {
+      if (error != nullptr) {
+        *error = std::move(message);
+      }
+      return false;
+    };
+    if (workspace.homeOutput().empty()) {
+      return reject("workspace has no home_output: " + workspace.name());
+    }
+    Output* home = outputFromName(workspace.homeOutput());
+    if (home == nullptr || home->workspaceGroup() == nullptr) {
+      return reject("home output is unavailable: " + workspace.homeOutput());
+    }
+    if (workspace.group() == home->workspaceGroup()) {
+      workspace.clearDisplacedFrom();
+      return true;
+    }
+    if (!workspace.attached()) {
+      const auto it = std::ranges::find_if(m_unattachedWorkspaces, [&workspace](const auto& entry) {
+        return entry.get() == &workspace;
+      });
+      if (it == m_unattachedWorkspaces.end()) {
+        return reject("workspace is unavailable");
+      }
+      if (!home->workspaceGroup()->hasCapacity()) {
+        return reject("output workspace limit reached");
+      }
+      auto owned = std::move(*it);
+      m_unattachedWorkspaces.erase(it);
+      owned->clearDisplacedFrom();
+      home->workspaceGroup()->adoptWorkspace(std::move(owned), false);
+      return true;
+    }
+    return workspace.group()->transferTo(workspace, *home->workspaceGroup(), error, true);
+  }
+
+  size_t Server::returnAllWorkspacesHome(std::string* error) {
+    // Collect names, not pointers: each return can prune an emptied fallback or ephemeral workspace elsewhere.
+    std::vector<std::string> away;
+    for (const auto& output : m_outputs) {
+      if (!output->wlr()->enabled || output->workspaceGroup() == nullptr) {
+        continue;
+      }
+      WorkspaceGroup* group = output->workspaceGroup();
+      for (size_t i = 0; i < group->workspaceCount(); ++i) {
+        Workspace* ws = group->workspaceAt(i);
+        if (!ws->homeOutput().empty()) {
+          if (Output* home = outputFromName(ws->homeOutput());
+              home != nullptr && home->workspaceGroup() != nullptr && home->workspaceGroup() != group) {
+            away.push_back(ws->name());
+          }
+        }
+      }
+    }
+    for (const auto& ws : m_unattachedWorkspaces) {
+      if (!ws->homeOutput().empty() && outputFromName(ws->homeOutput()) != nullptr) {
+        away.push_back(ws->name());
+      }
+    }
+    size_t moved = 0;
+    for (const std::string& name : away) {
+      if (Workspace* ws = findWorkspaceByName(name); ws != nullptr && returnWorkspaceHome(*ws, error)) {
+        ++moved;
+      }
+    }
+    return moved;
+  }
+
+  void Server::recordFocusedWorkspace(Workspace* workspace) {
+    if (workspace == nullptr || workspace->scratchpad() || workspace == m_currentFocusedWorkspace) {
+      return;
+    }
+    m_lastFocusedWorkspace = m_currentFocusedWorkspace;
+    m_currentFocusedWorkspace = workspace;
+  }
+
+  void Server::onWorkspaceDestroyed(Workspace* workspace) {
+    if (m_lastFocusedWorkspace == workspace) {
+      m_lastFocusedWorkspace = nullptr;
+    }
+    if (m_currentFocusedWorkspace == workspace) {
+      m_currentFocusedWorkspace = nullptr;
+    }
+  }
+
+  std::expected<Workspace*, std::string> Server::resolveNamedWorkspace(
+      std::string_view name, WorkspaceGroup* /*preferred*/, std::string_view /*outputName*/
+  ) const {
+    if (Workspace* workspace = findWorkspaceByName(name)) {
+      return workspace;
     }
     return std::unexpected("unknown workspace: " + std::string(name));
   }
@@ -395,9 +757,6 @@ namespace umbriel {
     Workspace* targetWorkspace = destination != nullptr && destination->workspaceGroup() != nullptr
         ? destination->workspaceGroup()->active()
         : nullptr;
-    if (sourceGroup != nullptr) {
-      sourceGroup->invalidateLaunchReservations();
-    }
     const char* sourceName = source->wlr()->name;
     if (sourceGroup != nullptr
         && sourceGroup->active() != nullptr
@@ -414,6 +773,9 @@ namespace umbriel {
             .workspaceNamed = sourceGroup->active()->named(),
         });
       }
+    }
+    if (sourceGroup != nullptr) {
+      sourceGroup->invalidateLaunchReservations();
     }
     const auto rememberWorkspace = [this](Workspace* workspace, Output* output, bool tiledOnly) {
       std::shared_ptr<const DisplacedWorkspace> origin = workspace->displacedWorkspace();
@@ -505,6 +867,9 @@ namespace umbriel {
       // dynamic reconciliation from deleting the batches still being moved.
       for (size_t index = 0; index < sourceGroup->workspaceCount(); ++index) {
         Workspace* workspace = sourceGroup->workspaceAt(index);
+        if (workspace->named()) {
+          continue;
+        }
         refreshDisplacedWorkspace(*workspace);
         EvacuatedWorkspace batch{
             .source = workspace->reserveForLaunch(),
@@ -570,6 +935,35 @@ namespace umbriel {
             );
           }
           refuge->markArrange(false);
+        }
+      }
+      // Evacuate named workspaces as whole objects after anonymous indices are captured so their immutable IDs,
+      // layouts, tabs, and views survive hotplug without shifting anonymous workspace indices.
+      // Names, not pointers: each transfer reconciles the source, which can prune an emptied ephemeral workspace.
+      std::vector<std::string> namedWorkspaces;
+      for (size_t i = 0; i < sourceGroup->workspaceCount(); ++i) {
+        Workspace* ws = sourceGroup->workspaceAt(i);
+        if (ws->named()) {
+          namedWorkspaces.push_back(ws->name());
+        }
+      }
+      for (const std::string& name : namedWorkspaces) {
+        Workspace* ws = findWorkspaceByName(name);
+        if (ws == nullptr || ws->group() != sourceGroup) {
+          continue;
+        }
+        if (!ws->persistent() && !ws->hasViews() && !ws->launchReserved()) {
+          continue;
+        }
+        if (!ws->displacedFrom()) {
+          ws->setDisplacedFrom(source->identity());
+        }
+        if (destination != nullptr
+            && destination->workspaceGroup() != nullptr
+            && destination->workspaceGroup()->hasCapacity()) {
+          sourceGroup->transferTo(*ws, *destination->workspaceGroup(), nullptr, false, false);
+        } else if (auto detached = sourceGroup->detachWorkspace(*ws)) {
+          m_unattachedWorkspaces.push_back(std::move(detached));
         }
       }
     }
@@ -686,6 +1080,7 @@ namespace umbriel {
   }
 
   void Server::restoreDisplacedViews() {
+    reconcileDeclaredWorkspaces();
     Output* fallback = outputFromWlr(preferredOutput());
     if (fallback == nullptr) {
       return;
@@ -840,6 +1235,8 @@ namespace umbriel {
         first = last;
         continue;
       }
+      // Restoring a view reconciles the group it leaves, which could prune this destination while it is still empty.
+      const std::shared_ptr<WorkspaceLaunchAnchor> destinationHold = workspace->reserveForLaunch();
       const auto applyPendingNamedScrollingColumnExtent = [workspace](View* view, const View::DisplacedHome& home) {
         if ((!home.pendingNamedScrollingColumnExtentPx && !home.pendingNamedScrollingColumnExtent)
             || !view->namedScrollingColumnName()) {

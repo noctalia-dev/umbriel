@@ -135,7 +135,7 @@ for mode in scrolling dwindle master; do
 done
 
 "$UMBRIEL_FOREIGN_TOPLEVEL_CLIENT" "$NEIGHBOUR_TITLE" HEADLESS-1 activate
-"$UMBRIEL" msg window-move-to-workspace-silent 2 > /dev/null
+"$UMBRIEL" msg window-move-to-workspace-silent --index 2 > /dev/null
 neighbour_size=$(capture_neighbour)
 if [[ $(window_field "$TITLE" .active) != true || $neighbour_size != 0x0 ]]; then
   echo "moving the focused tiled neighbour away did not restore floating fullscreen focus and visibility"

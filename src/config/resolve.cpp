@@ -47,38 +47,27 @@ namespace umbriel {
       if (const auto* count = std::get_if<size_t>(&inventory)) {
         return *count;
       }
-      return std::get<std::vector<std::string>>(inventory).size();
+      if (const auto* names = std::get_if<std::vector<std::string>>(&inventory)) {
+        return names->size();
+      }
+      return 0;
     }
 
     bool workspaceRuleMatches(const WorkspaceConfig& rule, const OutputRule::WorkspaceInventory& inventory) {
       if (rule.index) {
+        if (std::holds_alternative<OutputRule::GlobalWorkspaces>(inventory)) {
+          return *rule.index >= 1 && static_cast<size_t>(*rule.index) <= kMaxWorkspaces;
+        }
         return static_cast<size_t>(*rule.index) <= workspaceInventorySize(inventory);
       }
-      const auto* names = std::get_if<std::vector<std::string>>(&inventory);
-      return names != nullptr && std::ranges::find(*names, rule.name) != names->end();
+      return !rule.name.empty();
     }
 
     bool dynamicRuleMatches(const WorkspaceConfig& rule) {
       if (rule.index) {
         return *rule.index >= 1 && static_cast<size_t>(*rule.index) <= kMaxWorkspaces;
       }
-      // A name rule declares a persistent named member of every matching
-      // dynamic output. Numeric-looking names remain names and are not folded
-      // into positional selectors.
       return !rule.name.empty();
-    }
-
-    std::vector<std::string> dynamicWorkspaceNames(const Config& config, const OutputIdentity& identity) {
-      std::vector<std::string> names;
-      for (const WorkspaceConfig& rule : config.workspaceRules) {
-        if (rule.name.empty()
-            || (!rule.output.empty() && outputNameMatch(identity, rule.output) == OutputNameMatch::None)
-            || std::ranges::find(names, rule.name) != names.end()) {
-          continue;
-        }
-        names.push_back(rule.name);
-      }
-      return names;
     }
 
     void applyWorkspaceLayoutOverrides(
@@ -750,10 +739,11 @@ namespace umbriel {
 
   namespace {
     ResolvedLayoutConfig resolveWorkspaceLayoutImpl(
-        const Config& config, const OutputIdentity& identity, std::optional<std::string_view> name, size_t index
+        const Config& config, const OutputIdentity* identity, std::optional<std::string_view> name,
+        std::optional<size_t> index
     ) {
       ResolvedLayoutConfig resolved = resolveGlobalLayout(config);
-      const OutputRule* output = matchingOutputRule(config, identity);
+      const OutputRule* output = identity != nullptr ? matchingOutputRule(config, *identity) : nullptr;
       if (output != nullptr) {
         if (output->layout.mode) {
           resolved.mode = *output->layout.mode;
@@ -765,32 +755,101 @@ namespace umbriel {
             ? ScrollingDirection::Vertical
             : ScrollingDirection::Horizontal;
       }
-      const auto applyMatchingRules = [&](bool outputScoped) {
+      // Apply unscoped index rules and global named rules first, then output-scoped index rules.
+      for (const auto& rule : config.workspaceRules) {
+        const bool indexMatch =
+            rule.index && index && rule.output.empty() && static_cast<size_t>(*rule.index - 1) == *index;
+        const bool nameMatch = !rule.index && name && rule.name == *name;
+        if (indexMatch || nameMatch) {
+          applyWorkspaceLayoutOverrides(config, resolved, rule.layout);
+        }
+      }
+      if (identity != nullptr && index) {
         for (const auto& rule : config.workspaceRules) {
-          const bool outputMatches = outputScoped
-              ? !rule.output.empty() && outputNameMatch(identity, rule.output) != OutputNameMatch::None
-              : rule.output.empty();
-          if (outputMatches
-              && ((rule.index && static_cast<size_t>(*rule.index - 1) == index)
-                  || (!rule.index && name && rule.name == *name))) {
+          if (rule.index
+              && !rule.output.empty()
+              && outputNameMatch(*identity, rule.output) != OutputNameMatch::None
+              && static_cast<size_t>(*rule.index - 1) == *index) {
             applyWorkspaceLayoutOverrides(config, resolved, rule.layout);
           }
         }
-      };
-      applyMatchingRules(false);
-      applyMatchingRules(true);
+      }
       return resolved;
     }
   } // namespace
 
   ResolvedLayoutConfig
   resolveWorkspaceLayout(const Config& config, const OutputIdentity& identity, std::string_view name, size_t index) {
-    return resolveWorkspaceLayoutImpl(config, identity, name, index);
+    return resolveWorkspaceLayoutImpl(config, &identity, name, index);
+  }
+
+  ResolvedLayoutConfig resolveDetachedWorkspaceLayout(const Config& config, std::string_view name) {
+    return resolveWorkspaceLayoutImpl(config, nullptr, name, std::nullopt);
   }
 
   ResolvedLayoutConfig
   resolveUnnamedWorkspaceLayout(const Config& config, const OutputIdentity& identity, size_t index) {
-    return resolveWorkspaceLayoutImpl(config, identity, std::nullopt, index);
+    return resolveWorkspaceLayoutImpl(config, &identity, std::nullopt, index);
+  }
+
+  std::vector<DeclaredWorkspace> resolveDeclaredWorkspaces(const Config& config) {
+    std::vector<DeclaredWorkspace> declared;
+    int nextOrder = 1;
+    for (const OutputRule& output : config.outputs) {
+      if (!output.workspaces) {
+        continue;
+      }
+      const auto* names = std::get_if<std::vector<std::string>>(&*output.workspaces);
+      if (names == nullptr) {
+        continue;
+      }
+      for (const std::string& name : *names) {
+        if (std::ranges::any_of(declared, [&](const DeclaredWorkspace& existing) { return existing.name == name; })) {
+          continue;
+        }
+        declared.push_back({
+            .name = name,
+            .homeOutput = output.name,
+            .persistent = true,
+            .order = nextOrder++,
+        });
+      }
+    }
+    for (const WorkspaceConfig& rule : config.workspaceRules) {
+      if (rule.name.empty() || rule.index) {
+        continue;
+      }
+      const auto existing = std::ranges::find(declared, rule.name, &DeclaredWorkspace::name);
+      if (existing != declared.end()) {
+        if (!rule.homeOutput.empty()) {
+          existing->homeOutput = rule.homeOutput;
+        }
+        if (rule.persistent) {
+          existing->persistent = *rule.persistent;
+        }
+        if (rule.order) {
+          existing->order = *rule.order;
+        }
+        continue;
+      }
+      declared.push_back({
+          .name = rule.name,
+          .homeOutput = rule.homeOutput,
+          .persistent = rule.persistent.value_or(true),
+          .order = rule.order.value_or(nextOrder++),
+      });
+    }
+    std::ranges::stable_sort(declared, {}, &DeclaredWorkspace::order);
+    return declared;
+  }
+
+  std::optional<DeclaredWorkspace> findDeclaredWorkspace(const Config& config, std::string_view name) {
+    const auto declared = resolveDeclaredWorkspaces(config);
+    const auto match = std::ranges::find(declared, name, &DeclaredWorkspace::name);
+    if (match == declared.end()) {
+      return std::nullopt;
+    }
+    return *match;
   }
 
   size_t resolveDynamicWorkspaceMinimum(const Config& config, const OutputIdentity& identity) {
@@ -803,30 +862,13 @@ namespace umbriel {
     ResolvedWorkspaceSet result;
     if (inventory == nullptr) {
       result.dynamic = true;
-      std::vector<std::string> named = dynamicWorkspaceNames(config, identity);
       const size_t sentinels = config.workspaces.emptyAbove ? 2 : 1;
-      if (named.size() > kMaxWorkspaces - sentinels) {
-        result.omittedNamed = named.size() - (kMaxWorkspaces - sentinels);
-        named.resize(kMaxWorkspaces - sentinels);
-      }
-      const size_t count = std::max(resolveDynamicWorkspaceMinimum(config, identity), named.size() + sentinels);
+      const size_t count = std::max(resolveDynamicWorkspaceMinimum(config, identity), sentinels);
       result.workspaces.reserve(count);
-
-      const auto appendUnnamed = [&] {
-        const size_t index = result.workspaces.size();
-        const std::string name = std::to_string(index + 1);
-        result.workspaces.push_back({name, false, resolveUnnamedWorkspaceLayout(config, identity, index)});
-      };
-      if (config.workspaces.emptyAbove) {
-        appendUnnamed();
-      }
-      for (std::string& name : named) {
-        const size_t index = result.workspaces.size();
-        ResolvedLayoutConfig layout = resolveWorkspaceLayout(config, identity, name, index);
-        result.workspaces.push_back({std::move(name), true, std::move(layout)});
-      }
-      while (result.workspaces.size() < count) {
-        appendUnnamed();
+      for (size_t index = 0; index < count; ++index) {
+        result.workspaces.push_back(
+            {std::to_string(index + 1), false, resolveUnnamedWorkspaceLayout(config, identity, index)}
+        );
       }
       return result;
     }
@@ -841,12 +883,9 @@ namespace umbriel {
       return result;
     }
 
-    const auto& names = std::get<std::vector<std::string>>(*inventory);
-    result.workspaces.reserve(names.size());
-    for (size_t index = 0; index < names.size(); ++index) {
-      const auto& name = names[index];
-      result.workspaces.push_back({name, true, resolveWorkspaceLayout(config, identity, name, index)});
-    }
+    // Both "global" and string-list shorthand use global strip mode; declared
+    // named workspaces are materialized globally by the server.
+    result.global = true;
     return result;
   }
 

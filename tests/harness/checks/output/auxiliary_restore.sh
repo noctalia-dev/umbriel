@@ -48,7 +48,9 @@ home_of() {
   local workspace=
   workspace=$(field_of "$1" workspace)
   [[ -z $workspace ]] && return 0
-  printf '%s/%s' "${workspace%%:*}" \
+  local output
+  output=$("$UMBRIEL" windows --json | jq -r --arg title "$1" '.[] | select(.title == $title) | .output')
+  printf '%s/%s' "$output" \
     "$("$WORKSPACE" --all | awk -F'\t' -v id="$workspace" '$1 == id { print $2 }')"
 }
 
@@ -72,7 +74,8 @@ assert_workspace_evacuation() {
     found=false
     for _ in $(seq 80); do
       workspace=$(field_of "$title" workspace)
-      if [[ $workspace == HEADLESS-2:* && $workspace != "$native" ]] \
+      local ws_out; ws_out=$("$UMBRIEL" windows --json | jq -r --arg title "$1" '.[] | select(.title == $title) | .output')
+      if [[ $ws_out == HEADLESS-2 && $workspace != "$native" ]] \
         && "$UMBRIEL" workspaces --json | jq -e --arg id "$workspace" \
           'any(.[]; .id == $id and .named == false)' > /dev/null; then
         found=true
@@ -132,7 +135,7 @@ focus_window() {
 move_to_workspace() {
   local title=$1 workspace=$2
   focus_window "$title"
-  "$UMBRIEL" msg window-move-to-workspace "$workspace" --output HEADLESS-1 > /dev/null
+  "$UMBRIEL" msg window-move-to-workspace --index "$workspace" --output HEADLESS-1 > /dev/null
   wait_for_home "$title" "HEADLESS-1/$workspace"
 }
 

@@ -17,9 +17,9 @@ wait_for_window() {
   for _ in $(seq 80); do
     matches=$(window_state "$title")
     if jq -e \
-      --arg output "$expected_output:" \
+      --arg output "$expected_output" \
       --argjson width "$expected_width" \
-      'length == 1 and .[0].w == $width and (.[0].workspace | startswith($output))' \
+      'length == 1 and .[0].w == $width and .[0].output == $output' \
       <<< "$matches" > /dev/null; then
       return 0
     fi

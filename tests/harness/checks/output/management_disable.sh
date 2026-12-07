@@ -33,7 +33,8 @@ wait_for_temporary_workspace() {
   local output=$1 native=$2 workspace=
   for _ in $(seq 40); do
     workspace=$("$UMBRIEL" windows --json | jq -r '.[0].workspace // ""')
-    if [[ $workspace == "$output":* && $workspace != "$native" ]] \
+    ws_out=$("$UMBRIEL" windows --json | jq -r '.[0].output // ""')
+    if [[ $ws_out == "$output" && $workspace != "$native" ]] \
       && "$UMBRIEL" workspaces --json | jq -e --arg id "$workspace" \
         'any(.[]; .id == $id and .named == false)' > /dev/null; then
       return 0
@@ -98,7 +99,7 @@ wait_for_log_since() {
 }
 
 spawn_client
-wait_for_workspace 'HEADLESS-2:1'
+wait_for_workspace "$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.output == "HEADLESS-2" and .index == 1) | .id')"
 native_refuge=$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.output == "HEADLESS-1" and .index == 1) | .id')
 read -r initial_x initial_y < <(
   "$UMBRIEL" outputs --json \
@@ -109,7 +110,7 @@ read -r initial_x initial_y < <(
 # physical state. A capture proves that the test did not commit backend state.
 "$OUTPUT_MANAGEMENT" test disable HEADLESS-2 > /dev/null
 wait_for_enabled HEADLESS-2 true
-wait_for_workspace 'HEADLESS-2:1'
+wait_for_workspace "$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.output == "HEADLESS-2" and .index == 1) | .id')"
 timeout 5s grim -o HEADLESS-2 "$TEST_SHOT"
 
 # Applying the same request removes the output and displaces its window.
@@ -131,13 +132,13 @@ wait_for_workspace "$displaced_workspace"
 "$OUTPUT_MANAGEMENT" apply enable HEADLESS-2 "$initial_x" "$initial_y" > /dev/null
 wait_for_enabled HEADLESS-2 true
 wait_for_position HEADLESS-2 "$initial_x" "$initial_y"
-wait_for_workspace 'HEADLESS-2:1'
+wait_for_workspace "$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.output == "HEADLESS-2" and .index == 1) | .id')"
 
 # If the only remaining logical output is asleep, disabling the powered output
 # must preserve DPMS. Its displaced window waits until input wakes the logical
 # fallback, then restores there instead of remaining unassigned.
-"$UMBRIEL" msg window-move-to-workspace 1 --output HEADLESS-1 > /dev/null
-wait_for_workspace 'HEADLESS-1:1'
+"$UMBRIEL" msg window-move-to-workspace --index 1 --output HEADLESS-1 > /dev/null
+wait_for_workspace "$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.output == "HEADLESS-1" and .index == 1) | .id')"
 sleeping_refuge=$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.output == "HEADLESS-2" and .index == 1) | .id')
 mark=$(log_mark)
 "$UMBRIEL" msg dpms-off HEADLESS-2 > /dev/null

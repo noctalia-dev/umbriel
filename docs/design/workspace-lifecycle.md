@@ -14,12 +14,16 @@ The inventory maintains these invariants:
 - Other empty inactive anonymous workspaces are removed, except that the count never drops below the output's `min_workspaces`. Pruning runs from the end, so the surviving anonymous empties are the lowest-positioned ones.
 - An empty inactive anonymous workspace recorded by a pending launch token is retained outside the visible inventory. Its protocol handle is hidden and leaves the output group. A toplevel claiming the token restores the same workspace and handle before its initial configure. Unclaimed reservations expire privately. Retained destinations count toward the output's workspace limit.
 - Named workspaces remain even when empty.
-- Anonymous workspaces are renamed and all workspaces are reindexed from `1` in their current order. Named workspaces keep their explicit names.
+- Anonymous workspaces are relabelled and all workspaces are reindexed from `1` in their current order. An anonymous label is its position, moved to the next free number only past a named workspace with that label in the same group; names on other outputs never relabel it. Named workspaces keep their explicit names.
 - Workspace layout rules are resolved again after renumbering.
 
 Dynamic reconciliation waits while a workspace slide is active. During the overview it proceeds immediately and notifies the overview so its inventory can be rebuilt.
 
 Occupancy counts mapped, unpinned windows. A client can unmap without destroying its toplevel, so map and unmap events reconcile the inventory even when workspace membership is retained. An eligible empty inactive anonymous workspace is pruned despite retaining unmapped views; those views detach and use normal placement if they remap later. A remap before pruning keeps its workspace and restores the required empty sentinels.
+
+## Global inventory
+
+A `"global"` output, including one with a string-array inventory, never holds an anonymous workspace. Its fallback is a named, non-persistent workspace (`WorkspaceOrigin::Fallback`) taking the lowest number that no live or declared workspace uses. An arriving declared, runtime, adopted, or transferred workspace replaces an empty active fallback, which is then pruned like any ephemeral named workspace. When the last workspace leaves, the fallback is created before the leaving workspace detaches, so it cannot take that workspace's number. Metadata refresh names any anonymous workspace on a global output (one transferred from a positional output, or left over when a reload switches modes) with the lowest free number: a `Fallback` when empty, a runtime workspace when it holds windows.
 
 ### Launch placement
 
@@ -109,13 +113,13 @@ Switching from a static inventory to dynamic workspaces keeps every populated wo
 Layout settings resolve in this order:
 
 1. Base `[layout]` settings.
-2. The matching output's `layout.mode` and `layout.scrolling.default_extent_fraction`.
+2. The matching output's `layout.mode` and `layout.scrolling.default_extent_fraction`. For a named workspace with a `home_output`, this is the home output (matched by name while absent), not the output currently holding it. Otherwise a declared workspace materialized on a fallback before its home connects would keep the fallback's layout after returning home.
 3. A matching global `[[workspace]]` rule.
 4. A matching output-specific `[[workspace]]` rule.
 
-A name rule materializes its persistent member on a matching dynamic output and then follows that identity. An index rule never creates a workspace and is resolved against the current position after every inventory change. In TOML, `name = "2"` is an explicit numeric-looking name and remains distinct from `index = 2`.
+A declared `[[workspace]]` with `name` defines a globally unique workspace with an optional `home_output`, `persistent` flag (default `true`), and `order`. Persistent named workspaces materialize on their `home_output` (or a live fallback) and follow that immutable identity (`ws-<N>`) across moves and reconnects. An `index` rule never creates a workspace and is resolved against the current 1-based position on its output after every inventory change.
 
-Workspace action parsing preserves the same distinction as a typed reference. Bare digits produce a position, ordinary text produces a name, and `--name <name>` forces a name for numeric-looking values. Resolution never retries one type as the other.
+Workspace action parsing separates explicit positional selectors (`--index <1-64> [--output <output>]`) from global name selectors (`<name> [--create] [--pull]`). A bare token always resolves as a name, including all-digit tokens; it never falls back to a position, because the numeric label of an anonymous workspace is not a name and the same binding must not change meaning when a named workspace appears elsewhere.
 
 ## Output evacuation
 

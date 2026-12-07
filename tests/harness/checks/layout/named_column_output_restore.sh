@@ -24,7 +24,7 @@ wait_for_output() {
   local title=$1 expected=$2 output=
   for _ in $(seq 80); do
     output=$("$UMBRIEL" windows --json | jq -r --arg title "$title" \
-      '.[] | select(.title == $title) | .workspace | split(":")[0]')
+      '.[] | select(.title == $title) | .output')
     [[ $output == "$expected" ]] && return 0
     sleep 0.1
   done

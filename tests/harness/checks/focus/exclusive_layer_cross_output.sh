@@ -147,7 +147,7 @@ wait_for_field "$NEAR" active true
 layer_pid=$!
 wait_for_ready "$UMBRIEL_RUNTIME_DIR/layer-switch.log"
 wait_for_field "$NEAR" active false
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 [[ $(active_workspace) == 2 ]]
 kill "$layer_pid" 2> /dev/null || true
 wait "$layer_pid" 2> /dev/null || true
@@ -159,7 +159,7 @@ for _ in $(seq 10); do
   sleep 0.05
 done
 hold_field "$NEAR" active false
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 
 # Phase five: a window minimized under the layer stays minimized when the layer closes.
 "$UMBRIEL" msg window-focus "$near_id" > /dev/null
