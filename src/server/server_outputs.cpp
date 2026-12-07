@@ -14,6 +14,7 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/hint_rect.h"
+#include "server/ipc.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -682,6 +683,9 @@ namespace umbriel {
   }
 
   void Server::removeOutput(Output* output) {
+    if (m_ipc != nullptr) {
+      m_ipc->forgetLiveProducer(*output);
+    }
     const bool hadRuntimeEffect = output->screenEffectSlot().runtimeSelector.has_value();
     m_overview->onOutputRemoved(output);
     m_gestures->cancelForOutput(output);

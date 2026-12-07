@@ -157,12 +157,30 @@ vec4 animation(vec2 uv) {
     }
   }
 
+  const LiveEffectUniforms* EffectRegistry::liveUniforms(const Output& output) const {
+    const auto it = m_liveUniforms.find(&output);
+    return it != m_liveUniforms.end() ? &it->second : nullptr;
+  }
+
+  void EffectRegistry::setLiveUniforms(Output& output, const std::optional<LiveEffectUniforms>& snapshot) {
+    if (snapshot) {
+      if (const auto* current = liveUniforms(output); current != nullptr && *current == *snapshot) {
+        return;
+      }
+      m_liveUniforms.insert_or_assign(&output, *snapshot);
+    } else if (m_liveUniforms.erase(&output) == 0) {
+      return;
+    }
+    output.scheduleLiveUniformsFrame();
+  }
+
   void EffectRegistry::setSuspended(bool suspended) {
     m_ledger.setSuspended(suspended);
     updateCursorActive();
   }
 
   void EffectRegistry::removeOutput(const Output* output) {
+    m_liveUniforms.erase(output);
     m_ledger.removeOutput(output);
     if (m_pointerWlrOutput == output->wlr()) {
       m_pointerWlrOutput = nullptr;
