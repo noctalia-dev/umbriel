@@ -98,8 +98,9 @@ namespace umbriel {
       double startY = 0;
       uint32_t edges = 0;
       std::unique_ptr<ResizeGrab> session;
-      // An edge drag slides the tile back over the space it opened above it.
-      bool closesStartGap = false;
+      // Started on a tile's edge without the modifier: grows the tile no further than one viewport, keeps its last
+      // frame against the fixed edge, and slides it back over the space it opened at its start on release.
+      bool edgeDrag = false;
     };
     struct ScrollDragGrab {
       uint32_t button = 0;

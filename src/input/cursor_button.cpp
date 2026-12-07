@@ -174,7 +174,7 @@ namespace umbriel {
     auto& grab = std::get<TiledResizeGrab>(m_grab);
     // An edge drag grows a tile no further than maximizing it would.
     grab.session->limitToViewport();
-    grab.closesStartGap = true;
+    grab.edgeDrag = true;
     return true;
   }
 
@@ -313,7 +313,7 @@ namespace umbriel {
       return;
     }
     if (auto* grab = std::get_if<TiledResizeGrab>(&m_grab)) {
-      if (grab->closesStartGap) {
+      if (grab->edgeDrag) {
         grab->session->closeStartGap();
       }
       if (grab->workspace != nullptr) {

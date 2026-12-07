@@ -131,7 +131,7 @@ namespace umbriel {
 
   bool Cursor::isEdgeResizingWorkspace(const Workspace* workspace) const {
     const auto* grab = std::get_if<TiledResizeGrab>(&m_grab);
-    return isResizingWorkspace(workspace) && grab->closesStartGap;
+    return isResizingWorkspace(workspace) && grab->edgeDrag;
   }
 
   bool Cursor::beginMove(View* view, uint32_t button, bool deferUntilThreshold) {
