@@ -162,37 +162,13 @@ namespace umbriel {
     }
 
     // A rule curve key: a built-in easing, a [animation.beziers]/[animation.springs] name, or inline syntax.
-    std::optional<AnimationCurve>
-    parseRuleCurve(const toml::node& node, const std::string& path, const Config& loaded) {
-      const auto* value = node.as_string();
-      if (value == nullptr) {
-        warnAt(node.source(), "{} must be a string", path);
-        return std::nullopt;
-      }
-      const std::string name = lowercase(value->get());
-      for (const auto& [bezierName, curve] : loaded.animation.beziers) {
-        if (lowercase(bezierName) == name) {
-          return AnimationCurve{.easing = Easing::CustomBezier, .bezier = curve};
-        }
-      }
-      for (const auto& [springName, spring] : loaded.animation.springs) {
-        if (lowercase(springName) == name) {
-          return AnimationCurve{.easing = Easing::Spring, .spring = spring};
-        }
-      }
-      if (auto curve = CurveRegistry::parse(name)) {
-        return curve;
-      }
-      warnAt(node.source(), R"(invalid curve "{}" in {})", value->get(), path);
-      return std::nullopt;
-    }
-
     template <typename T>
     registry::Field<T> ruleCurveField(std::string_view key, std::optional<AnimationCurve> T::* member) {
       return registry::custom<T>(
           key, registry::KeyDescription("string").withFormat("curve"),
           [member](const toml::node& node, const std::string& path, T& target, registry::ReadContext& context) {
-            registry::assign(target.*member, parseRuleCurve(node, path, context.loaded));
+            const Config::Animation& animation = context.loaded.animation;
+            registry::assign(target.*member, parseCurve(node, path, animation.beziers, animation.springs));
           }
       );
     }
