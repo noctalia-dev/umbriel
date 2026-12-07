@@ -724,7 +724,7 @@ namespace umbriel {
         && dragSheetDisplaced();
   }
 
-  bool View::dragPresentationLive() const {
+  bool View::dragPresentationOwnsVisibility() const {
     // A dragged window carries its transient children into the drag tree, and the
     // ride outlives the grab until the spring settles, so both phases present the
     // subtree. Membership in the drag tree alone does not: a settled draw must be
@@ -736,8 +736,6 @@ namespace umbriel {
     }
     return false;
   }
-
-  bool View::dragPresentationOwnsVisibility() const { return dragPresentationLive(); }
 
   void View::setNodeEnabled(bool enabled) {
     enabled = enabled && !presentationSuppressed();
@@ -887,7 +885,7 @@ namespace umbriel {
     // A view the live drag presents stays where the drag put it. A focus change re-syncs the previous focus, which
     // would otherwise pull a riding dialog out of the drag tree and into the workspace it was carried out of, where a
     // switch clips it away mid-settle. Once the spring settles the subtree belongs to its home tree again.
-    if (m_sceneTree->node.parent == m_server->sceneRoots().tree(SceneRoot::Drag) && dragPresentationLive()) {
+    if (m_sceneTree->node.parent == m_server->sceneRoots().tree(SceneRoot::Drag) && dragPresentationOwnsVisibility()) {
       return false;
     }
 

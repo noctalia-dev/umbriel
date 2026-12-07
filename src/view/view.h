@@ -848,9 +848,6 @@ namespace umbriel {
     // or still displaced after the release. Resting under the drag tree once the
     // spring settles is not presentation.
     bool dragPresented() const;
-    // True while the drag tree actively presents this view or a transient
-    // ancestor: the placement the drag owns, and the stable form of it.
-    bool dragPresentationLive() const;
     // The release's say over where the view rests: the window closes when the
     // release handler ends, flush lands the wait immediately.
     void closeReleaseRehomeWindow();
