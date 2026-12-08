@@ -148,6 +148,7 @@ namespace umbriel {
     }
 
     // Native hover.
+    m_server->notePointerHover(view);
     setToolEmulating(state, false);
     updatePointerOutput();
     if (config().input.focus.followsMouseEnabled() && layer == nullptr && view != nullptr && view->mapped()) {
@@ -251,6 +252,7 @@ namespace umbriel {
     }
     state->tipDown = false;
     state->inProximity = false;
+    m_server->notePointerHover(nullptr);
   }
 
   void Cursor::handleTabletToolTip(void* data) {

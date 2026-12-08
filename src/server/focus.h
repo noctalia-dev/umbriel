@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 
+struct wl_event_source;
 struct wlr_surface;
 
 namespace umbriel {
@@ -51,6 +52,9 @@ namespace umbriel {
 
     void focusView(View* view, FocusReason reason = FocusReason::Startup);
     void xwaylandHintsChanged(View* view);
+    // A hit test reports continuous hover; a real re-entry can restart a cancelled dwell.
+    void notePointerHover(View* view, bool entered = false);
+    void cancelHoverRaise();
 
     // A data-device drag suppresses seat keyboard enters while its grab is
     // active. Replay the view whose activation chrome already won once that
@@ -100,7 +104,14 @@ namespace umbriel {
     // The window chosen while an exclusive layer held the seat, or null when it can no longer take focus.
     [[nodiscard]] View* takeDeferredView();
 
+    void armHoverRaise();
+    void disarmHoverRaise();
+    static int onHoverRaiseTimer(void* data);
+    void applyHoverRaise();
+
     Server& m_server;
+    View* m_hoverRaiseView = nullptr;
+    wl_event_source* m_hoverRaiseTimer = nullptr;
     View* m_deferredView = nullptr;
     FocusReason m_deferredReason = FocusReason::Startup;
     // The last raise decision focusView made. retainCurrentKeyboardFocus replays it, so a focus kept through a

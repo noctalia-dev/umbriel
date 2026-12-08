@@ -238,7 +238,10 @@ namespace umbriel {
   void Cursor::attachInputDevice(wlr_input_device* device) { wlr_cursor_attach_input_device(m_cursor, device); }
   void Cursor::resetWheelAccumulation() { m_wheelAccum[0] = m_wheelAccum[1] = 0; }
 
-  void Cursor::handleDataDragStarted() { updateDataDragEdgeScroll(); }
+  void Cursor::handleDataDragStarted() {
+    m_server->notePointerHover(nullptr);
+    updateDataDragEdgeScroll();
+  }
   void Cursor::handleDataDragEnded() { cancelDataDragEdgeScroll(); }
 
   void Cursor::applyConfig() {
@@ -350,6 +353,7 @@ namespace umbriel {
       return;
     }
     m_cursorHidden = true;
+    m_server->notePointerHover(nullptr);
     forwardEffectPointer();
     wlr_cursor_set_surface(m_cursor, nullptr, 0, 0);
     // An invisible cursor must not keep a client looking pointed at: drop pointer focus so the surface under it
@@ -1384,6 +1388,7 @@ namespace umbriel {
     LayerSurface* layer = nullptr;
     View* view = m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
 
+    m_server->notePointerHover(view);
     if (allowFocusChange
         && config().input.focus.followsMouseEnabled()
         && layer == nullptr
@@ -1497,11 +1502,14 @@ namespace umbriel {
     // switch can own the seat while this view remains its workspace's remembered focus, so only seat-global activation
     // of the window that would take the keyboard (a dialog attached to this one) makes this handoff redundant.
     const bool alreadyFocused = view->placementRoot()->inputDelegate()->activated();
-    if (entered && !alreadyFocused) {
+    if (entered && alreadyFocused) {
+      m_server->notePointerHover(view, true);
+    } else if (entered) {
       m_server->focusView(view, FocusReason::PointerHover);
       // Scroll may have moved another surface under the cursor; refresh hit-test for
       // pointer notify only. Keyboard focus stays on the entered view until a real enter.
       view = m_server->viewAt(m_cursor->x, m_cursor->y, surface, sx, sy, layer);
+      m_server->notePointerHover(view);
     }
     return view;
   }
@@ -1597,6 +1605,30 @@ namespace umbriel {
     }
   }
 
+  View* Cursor::hoverRaiseTarget() const {
+    wlr_seat* seat = m_server->seat()->wlr();
+    const InputCapture* capture = m_server->inputCapture();
+    if (!isPassthrough()
+        || m_cursorHidden
+        || seat->drag != nullptr
+        || seat->pointer_state.button_count != 0
+        || wlr_seat_pointer_has_grab(seat)
+        || wlr_seat_keyboard_has_grab(seat)
+        || m_server->sessionLocked()
+        || m_server->exclusiveKeyboardLayer() != nullptr
+        || (m_server->overview() != nullptr && m_server->overview()->active())
+        || m_server->gestures()->movingContent()
+        || m_server->overlays().modalVisible()
+        || (capture != nullptr && (capture->capabilities() & 2U) != 0)
+        || std::ranges::any_of(m_tools, [](const auto& tool) { return tool->tipDown; })) {
+      return nullptr;
+    }
+    double sx = 0;
+    double sy = 0;
+    wlr_surface* surface = nullptr;
+    return m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy);
+  }
+
   bool Cursor::pointerFocusPinned() const {
     const wlr_seat* seat = m_server->seat()->wlr();
     // A client drag owns the seat grab and moves its own focus, so it is not an
@@ -1662,7 +1694,8 @@ namespace umbriel {
     double sy = 0;
     wlr_surface* surface = nullptr;
     LayerSurface* layer = nullptr;
-    m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+    View* view = m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+    m_server->notePointerHover(view);
     if (const Overview* overview = m_server->overview(); overview != nullptr
         && overview->active()
         && !m_server->sessionLocked()
@@ -1732,6 +1765,7 @@ namespace umbriel {
     wlr_surface* surface = nullptr;
     LayerSurface* layer = nullptr;
     View* view = m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+    m_server->notePointerHover(view);
     if (!pointerContentsStale(surface, sx, sy)) {
       return;
     }

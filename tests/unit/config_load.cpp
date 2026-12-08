@@ -1816,6 +1816,31 @@ UMBRIEL_TEST(hoverRaisesLoadsAndDefaultsEnabled) {
   CHECK(store.config().input.focus.hoverRaises);
 }
 
+UMBRIEL_TEST(hoverRaiseDelayLoadsAndDefaultsImmediate) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+
+  file.write("[input.focus]\nhover_raise_delay_ms = 500\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().input.focus.hoverRaiseDelayMs, 500);
+  CHECK(!containsDiagnostic(store, "unknown key input.focus.hover_raise_delay_ms"));
+
+  file.write("[input.focus]\nhover_raise_delay_ms = -1\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().input.focus.hoverRaiseDelayMs, 0);
+  CHECK(containsDiagnostic(store, "input.focus.hover_raise_delay_ms = -1 out of range"));
+
+  file.write("[input.focus]\nhover_raise_delay_ms = 10001\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().input.focus.hoverRaiseDelayMs, 10000);
+  CHECK(containsDiagnostic(store, "input.focus.hover_raise_delay_ms = 10001 out of range"));
+
+  file.write("[input.focus]\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().input.focus.hoverRaiseDelayMs, 0);
+}
+
 UMBRIEL_TEST(outputNamesDifferingOnlyByCaseAreRejectedAsDuplicates) {
   const TempConfig file;
   file.write(R"(

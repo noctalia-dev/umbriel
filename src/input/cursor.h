@@ -246,6 +246,8 @@ namespace umbriel {
     // nobody aimed at a window: a workspace switch, a close, a layout command. Any later focus choice cancels it.
     void refocusAfterSceneChange();
     void cancelSceneRefocus() { m_sceneRefocusPending = false; }
+    // Recheck the live scene and interaction state before a timed hover raise.
+    View* hoverRaiseTarget() const;
     // A keyboard escape from confinement must wait for an actual pointer re-entry before hover can refocus it.
     void releaseRuleConfinement(View& view);
     // Compositor-owned cursor override for grabs the Cursor does not track

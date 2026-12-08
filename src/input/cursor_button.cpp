@@ -42,6 +42,7 @@ namespace umbriel {
     }
     noteActivity();
     if (pressed) {
+      m_server->notePointerHover(nullptr);
       m_server->notifyInputActivity();
       cancelHotCorner();
       m_server->cancelModifierTap();

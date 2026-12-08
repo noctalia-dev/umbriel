@@ -385,6 +385,7 @@ namespace umbriel {
           ),
           real("follows_mouse_max_scroll", 0.0, kMaxFollowsMouseScroll, &In::Focus::followsMouseMaxScroll),
           boolean("hover_raises", &In::Focus::hoverRaises),
+          integer("hover_raise_delay_ms", 0, 10000, &In::Focus::hoverRaiseDelayMs),
           boolean("refocus_raises", &In::Focus::refocusRaises),
       };
       static const Fields<In::Device> device{
