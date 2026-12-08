@@ -43,6 +43,7 @@ You can also press `Mod+Space` before opening any windows, then use your normal 
 - When `scratchpad-toggle` is showing every window, either action keeps only the window after or before the focused one.
 - `scratchpad-toggle` hides the scratchpad whichever way it was shown.
 - A window moved into the scratchpad while it shows one window becomes the one on show, as does one a `default_focused` rule brings in. Closing or restoring the window on show hides the scratchpad.
+- An application launched while the scratchpad shows one window opens on the workspace, not in the scratchpad.
 
 Both styles work on the same scratchpad, so each binding can pick the one it wants.
 
@@ -105,7 +106,7 @@ While the scratchpad [shows one window at a time](#one-window-at-a-time), that w
 
 ### Launching into the open scratchpad
 
-Opening a scratchpad makes it the launch destination on that output, even when it is empty. Its backdrop appears immediately; an empty pad has no window receiving keyboard input. Window-relative bindings leave the workspace windows behind it untouched. Applications opened through `spawn` join that pad without a window rule. Launchers that pass a trusted XDG activation token can also carry this destination to a new window.
+Opening a scratchpad makes it the launch destination on that output, even when it is empty. Its backdrop appears immediately; an empty pad has no window receiving keyboard input. Window-relative bindings leave the workspace windows behind it untouched. Applications opened through `spawn` join that pad without a window rule. Launchers that pass a trusted XDG activation token can also carry this destination to a new window. A pad that [shows one window at a time](#one-window-at-a-time) is not a launch destination: the new window opens on the workspace.
 
 The destination is recorded at launch. Hiding the pad before the application maps leaves its new window hidden in that pad. Replacing it with another pad does not redirect the pending launch or give its arriving window focus.
 

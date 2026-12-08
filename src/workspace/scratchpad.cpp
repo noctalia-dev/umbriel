@@ -1134,6 +1134,11 @@ namespace umbriel {
     return {};
   }
 
+  std::string_view ScratchpadManager::launchDestination(std::string_view name) const {
+    const Scratchpad* scratchpad = findScratchpad(name);
+    return scratchpad != nullptr && scratchpad->solo == nullptr ? name : std::string_view{};
+  }
+
   void ScratchpadManager::deactivateOn(const Output* output) {
     for (auto& [name, scratchpad] : m_scratchpads) {
       if (scratchpad.output == output) {
