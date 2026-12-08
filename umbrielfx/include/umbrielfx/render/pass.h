@@ -213,6 +213,12 @@ struct fx_render_box_shadow_options {
 
 struct fx_effect_composite;
 
+enum fx_live_blur_cache {
+  FX_LIVE_BLUR_CACHE_NONE = 0,
+  FX_LIVE_BLUR_CACHE_USE,
+  FX_LIVE_BLUR_CACHE_STORE,
+};
+
 struct fx_render_blur_pass_options {
   const struct fx_effect_composite* backdrop;
   struct fx_render_texture_options tex_options;
@@ -225,6 +231,12 @@ struct fx_render_blur_pass_options {
   float blur_strength;
   struct fx_corner_fradii corners;
   struct clipped_fregion clipped_region;
+  // Live blur reuse, set by the scene for live blur nodes it tracks: USE composites the level kept for
+  // the node instead of blurring again, STORE blurs as usual and keeps `live_cache_store` (level texels) of
+  // the half-resolution level. A STORE sets *live_cache_stored once the texels are kept.
+  enum fx_live_blur_cache live_cache;
+  const pixman_region32_t* live_cache_store;
+  bool* live_cache_stored;
 };
 
 struct fx_gles_render_pass* fx_get_render_pass(struct wlr_render_pass* render_pass);
@@ -241,6 +253,14 @@ bool fx_render_pass_init_offscreen_buffers(struct wlr_render_pass* render_pass, 
  * allocation failed.
  */
 struct fx_framebuffer* fx_render_pass_blur_saved_pixels_buffer(struct fx_gles_render_pass* pass);
+
+/**
+ * Whether the live blur level kept in `fbos` was stored at `generation` and still fits this pass: same
+ * half-resolution size and format as the blur levels the pass would compute now.
+ */
+bool fx_render_pass_live_blur_level_ready(
+    const struct fx_gles_render_pass* pass, const struct fx_offscreen_buffers* fbos, uint64_t generation
+);
 
 /**
  * Render a fx texture.

@@ -94,6 +94,16 @@ struct fx_offscreen_buffers {
   uint32_t optimized_blur_idle_frames;
   uint32_t optimized_no_blur_idle_frames;
 
+  // Half-resolution blur levels kept for live blur nodes whose backdrop has not changed since. One buffer holds
+  // every node's texels; the scene tracks which pixels each node's texels are current for. A new generation
+  // starts with every (re)allocation and when the buffer is dropped, so texels stored before are never used.
+  // It ages and counts toward FX_SCRATCH_IDLE_BUDGET_BYTES like an idle scratch buffer, in fx_scratch_end_frame;
+  // a frame that stores into it or composites from it holds it like a lease.
+  struct fx_framebuffer* live_blur_level;
+  uint64_t live_blur_generation;
+  uint32_t live_blur_idle_frames;
+  bool live_blur_used;
+
   // Per-output transient scratch FBO pool
   struct fx_scratch_pool scratch;
 };
@@ -106,6 +116,9 @@ void fx_scratch_end_frame(struct fx_offscreen_buffers* fbos, uint32_t max_idle_f
 bool fx_offscreen_buffers_age_optimized_blur(
     struct fx_offscreen_buffers* fbos, bool used_blur, bool used_no_blur, uint32_t max_idle_frames
 );
+
+// Marks the live blur level used by the current frame.
+void fx_offscreen_buffers_use_live_blur(struct fx_offscreen_buffers* fbos);
 
 void fx_offscreen_buffers_destroy(struct fx_offscreen_buffers* fbos);
 // Non-allocating lookup; returns NULL if the output has no offscreen buffers yet.

@@ -3108,9 +3108,12 @@ static void render_blur_segments(
 // blur parameters reach 0. When skip_final_upsample is true, the returned
 // framebuffer holds the half-resolution level and the caller performs the final
 // upsample; final_upsample (when non-NULL) receives strength-adjusted parameters.
+// A non-NULL cached_level is a half-resolution level kept from an earlier blur
+// of the same backdrop: the downsample and the upsamples above it are skipped,
+// and with skip_final_upsample the level itself is returned, not leased.
 static struct fx_framebuffer* get_main_buffer_blur(
     struct fx_gles_render_pass* pass, struct fx_render_blur_pass_options* fx_options, bool skip_final_upsample,
-    struct blur_data* final_upsample
+    struct blur_data* final_upsample, struct fx_framebuffer* cached_level
 ) {
   if (pass->fx_offscreen_buffers == NULL) {
     wlr_log(WLR_ERROR, "FX Pass offscreen buffers not initialized. Skipping getting blur...");
@@ -3135,14 +3138,17 @@ static struct fx_framebuffer* get_main_buffer_blur(
   struct fx_offscreen_buffers* fbos = pass->fx_offscreen_buffers;
   const int half_w = blur_level_dim(buffer_bounds.width, 2);
   const int half_h = blur_level_dim(buffer_bounds.height, 2);
-  const bool need_swapped = blur_data.num_passes > 1;
+  const bool need_half = cached_level == NULL;
+  const bool need_swapped = cached_level == NULL && blur_data.num_passes > 1;
   const int swap_w = blur_level_dim(buffer_bounds.width, 4);
   const int swap_h = blur_level_dim(buffer_bounds.height, 4);
-  struct fx_framebuffer* half_buf = acquire_scratch_buffer(pass, true, half_w, half_h);
+  struct fx_framebuffer* half_buf = need_half ? acquire_scratch_buffer(pass, true, half_w, half_h) : NULL;
   struct fx_framebuffer* swap_buf = need_swapped ? acquire_scratch_buffer(pass, true, swap_w, swap_h) : NULL;
   struct fx_framebuffer* full_buf =
       !skip_final_upsample ? acquire_scratch_buffer(pass, true, buffer_bounds.width, buffer_bounds.height) : NULL;
-  if (half_buf == NULL || (need_swapped && swap_buf == NULL) || (!skip_final_upsample && full_buf == NULL)) {
+  if ((need_half && half_buf == NULL)
+      || (need_swapped && swap_buf == NULL)
+      || (!skip_final_upsample && full_buf == NULL)) {
     fx_scratch_release(fbos, half_buf);
     fx_scratch_release(fbos, swap_buf);
     fx_scratch_release(fbos, full_buf);
@@ -3206,8 +3212,12 @@ static struct fx_framebuffer* get_main_buffer_blur(
   TRACY_ZONE_TEXT_f("\tSaturation: %f", fx_options->blur_data->saturation);
   push_fx_debug(renderer);
 
+  if (cached_level != NULL) {
+    fx_options->current_buffer = cached_level;
+  }
+
   // Downscale
-  for (int i = 0; i < blur_data.num_passes; ++i) {
+  for (int i = 0; cached_level == NULL && i < blur_data.num_passes; ++i) {
     wlr_region_scale(&scaled_damage, &damage, 1.0F / (1 << (i + 1)));
     struct fx_framebuffer* dst = fx_options->current_buffer == half_buf ? swap_buf : half_buf;
     render_blur_segments(pass, fx_options, &renderer->shaders.blur1, NULL, 1 << i, 1 << (i + 1), &buffer_bounds, dst);
@@ -3215,7 +3225,8 @@ static struct fx_framebuffer* get_main_buffer_blur(
 
   // Upscale
   const int last_upsample = skip_final_upsample ? 1 : 0;
-  for (int i = blur_data.num_passes - 1; i >= last_upsample; --i) {
+  const int first_upsample = cached_level != NULL ? 0 : blur_data.num_passes - 1;
+  for (int i = first_upsample; i >= last_upsample; --i) {
     // when upsampling we make the region twice as big; the final pass also applies the blur effects
     wlr_region_scale(&scaled_damage, &damage, 1.0F / (1 << i));
     struct fx_framebuffer* dst = i == 0 ? full_buf : (fx_options->current_buffer == half_buf ? swap_buf : half_buf);
@@ -3430,6 +3441,51 @@ static void render_blur_composite(
   TRACY_BOTH_ZONES_END;
 }
 
+bool fx_render_pass_live_blur_level_ready(
+    const struct fx_gles_render_pass* pass, const struct fx_offscreen_buffers* fbos, uint64_t generation
+) {
+  if (fbos == NULL || fbos->live_blur_level == NULL || fbos->live_blur_generation != generation) {
+    return false;
+  }
+  const struct fx_framebuffer* level = fbos->live_blur_level;
+  return level->buffer->width == blur_level_dim(pass->buffer->buffer->width, 2)
+      && level->buffer->height == blur_level_dim(pass->buffer->buffer->height, 2)
+      && level->drm_format == offscreen_buffer_format(pass, true);
+}
+
+// Keeps `texels` of a freshly blurred half-resolution level for later frames.
+// The kept buffer has the level's size and format, so a later composite samples
+// it exactly as it would sample the level; a new allocation starts a new
+// generation, which makes every texel kept before stale.
+static bool
+store_live_blur_level(struct fx_gles_render_pass* pass, struct fx_framebuffer* level, const pixman_region32_t* texels) {
+  struct fx_offscreen_buffers* fbos = pass->fx_offscreen_buffers;
+  if (fbos == NULL || texels == NULL) {
+    return false;
+  }
+  const struct fx_framebuffer* kept = fbos->live_blur_level;
+  if (kept == NULL
+      || kept->buffer->width != level->buffer->width
+      || kept->buffer->height != level->buffer->height
+      || kept->drm_format != level->drm_format) {
+    fbos->live_blur_generation++;
+    if (ensure_offscreen_buffer_size(pass, &fbos->live_blur_level, true, level->buffer->width, level->buffer->height)
+        == NULL) {
+      return false;
+    }
+    if (fbos->live_blur_level->drm_format != level->drm_format) {
+      return false;
+    }
+  }
+  fx_offscreen_buffers_use_live_blur(fbos);
+  pixman_region32_t region;
+  pixman_region32_init(&region);
+  pixman_region32_copy(&region, texels);
+  const bool copied = fx_render_pass_read_to_buffer(pass, &region, fbos->live_blur_level, level);
+  pixman_region32_fini(&region);
+  return copied;
+}
+
 void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_blur_pass_options* fx_options) {
   const bool backdrop = fx_options->backdrop != NULL;
   if (!backdrop && (fx_options->blur_data == NULL || fx_options->blur_strength <= 0.0F)) {
@@ -3512,18 +3568,43 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
     struct fx_render_blur_pass_options blur_options = *fx_options;
     bool backdrop_leased = false;
     struct fx_framebuffer* backdrop = NULL;
+    // The scene keeps live blur levels only for blurs of the pass target itself.
+    const bool live_cache = !use_optimized
+        && fx_options->live_cache != FX_LIVE_BLUR_CACHE_NONE
+        && pass->animation_depth == 0
+        && pass->group_depth == 0
+        && pass->isolation_depth == 0;
+    struct fx_framebuffer* cached_level = NULL;
+    if (live_cache && fx_options->live_cache == FX_LIVE_BLUR_CACHE_USE) {
+      cached_level = fbos->live_blur_level;
+      if (!fx_render_pass_live_blur_level_ready(pass, fbos, fbos->live_blur_generation)) {
+        wlr_log(WLR_DEBUG, "Kept live blur level does not fit the pass; blurring again");
+        cached_level = NULL;
+      } else {
+        fx_offscreen_buffers_use_live_blur(fbos);
+      }
+    }
     if (use_optimized) {
       // Re-blur the saved non-blurred version of the optimized blur.
       // Isn't as efficient as just using the optimized blur buffer
       blur_options.current_buffer = fbos->optimized_no_blur_buffer;
+    } else if (cached_level != NULL) {
+      // Only the bounds are read from the backdrop: the kept level replaces its blur.
+      blur_options.current_buffer = pass->buffer;
     } else {
       backdrop = animation_backdrop(pass, fx_options, &effective_blur, &backdrop_leased);
       blur_options.current_buffer = backdrop;
     }
-    buffer = get_main_buffer_blur(pass, &blur_options, fuse, fuse ? &final_upsample : NULL);
-    buffer_leased = buffer != NULL;
+    buffer = get_main_buffer_blur(pass, &blur_options, fuse, fuse ? &final_upsample : NULL, cached_level);
+    buffer_leased = buffer != NULL && buffer != cached_level;
     if (backdrop_leased) {
       fx_scratch_release(fbos, backdrop);
+    }
+    if (live_cache && fx_options->live_cache == FX_LIVE_BLUR_CACHE_STORE && fuse && buffer != NULL) {
+      const bool stored = store_live_blur_level(pass, buffer, fx_options->live_cache_store);
+      if (fx_options->live_cache_stored != NULL) {
+        *fx_options->live_cache_stored = stored;
+      }
     }
   } else {
     final_upsample = effective_blur;
@@ -3763,7 +3844,7 @@ bool fx_render_pass_add_optimized_blur(
   struct fx_framebuffer* backdrop = animation_backdrop(pass, &blur_options, fx_options->blur_data, &backdrop_leased);
   if (blur_buffer != NULL && (pass->skip_optimized_no_blur || no_blur_buffer != NULL)) {
     blur_options.current_buffer = backdrop;
-    fx_buffer = get_main_buffer_blur(pass, &blur_options, true, NULL);
+    fx_buffer = get_main_buffer_blur(pass, &blur_options, true, NULL, NULL);
   }
   bool rendered = false;
   if (fx_buffer != NULL) {

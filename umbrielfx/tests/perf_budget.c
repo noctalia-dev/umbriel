@@ -380,6 +380,101 @@ static bool test_update_batch(struct fixture* fixture) {
   return ok;
 }
 
+static struct fx_framebuffer* live_blur_level_for_test(struct fx_offscreen_buffers* pool, int width, int height) {
+  struct fx_framebuffer* fb = NULL;
+  bool failed = false;
+  fx_framebuffer_get_or_create_custom(
+      pool->renderer, pool->allocator, width, height, DRM_FORMAT_XBGR8888, &fb, &failed
+  );
+  return failed ? NULL : fb;
+}
+
+static uint64_t idle_evictable_bytes(const struct fx_offscreen_buffers* pool) {
+  uint64_t bytes = 0;
+  for (size_t i = 0; i < pool->scratch.count; i++) {
+    if (!pool->scratch.entries[i].in_use
+        && !pool->scratch.entries[i].working_set
+        && !pool->scratch.entries[i].peak_set) {
+      bytes += fx_framebuffer_bytes(pool->scratch.entries[i].fb);
+    }
+  }
+  return bytes;
+}
+
+// Ends a frame that leased only a small buffer, so earlier scratch leaves the working set.
+static bool end_frame_with_small_lease(struct fx_offscreen_buffers* pool) {
+  struct fx_framebuffer* current = fx_scratch_acquire(pool, 64, 64, DRM_FORMAT_XBGR8888);
+  fx_scratch_release(pool, current);
+  fx_scratch_end_frame(pool, FX_SCRATCH_IDLE_FRAME_LIMIT);
+  return current != NULL;
+}
+
+// The kept live blur level ages like the scratch working set: a frame that used it holds it like a lease, it
+// retires after the working set idle limit, and it is never evicted for the idle scratch budget.
+static bool test_live_blur_level_budget(struct fixture* fixture) {
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* scene_output = wlr_scene_output_create(scene, fixture->output);
+  const float color[4] = {0.2f, 0.3f, 0.4f, 1.0f};
+  wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, color);
+  wlr_scene_blur_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT);
+  bool rendered = false;
+  render_frame(fixture, scene_output, &rendered);
+  bool ok = check(rendered, "blur frame rendered");
+  struct wlr_egl_context previous;
+  ok &= check(wlr_egl_make_current(fx_get_renderer(fixture->renderer)->egl, &previous), "level budget context");
+  struct fx_offscreen_buffers* pool = fx_offscreen_buffers_lookup(fixture->output);
+  ok &= check(pool != NULL, "offscreen buffers exist");
+  if (!ok) {
+    wlr_scene_output_destroy(scene_output);
+    wlr_scene_node_destroy(&scene->tree.node);
+    return false;
+  }
+  // Retire the blur frame's scratch, its working set, so only this test's buffers count.
+  for (int i = 0; i <= FX_SCRATCH_WORKING_SET_IDLE_FRAME_LIMIT; i++) {
+    fx_scratch_end_frame(pool, FX_SCRATCH_IDLE_FRAME_LIMIT);
+  }
+  ok &= check(pool->scratch.count == 0 && pool->live_blur_level == NULL, "pool starts empty");
+
+  // An idle level is not evicted for the budget: idle scratch outside the working set pays instead.
+  pool->live_blur_level = live_blur_level_for_test(pool, 2048, 1024);
+  ok &= check(pool->live_blur_level != NULL, "level allocated");
+  const uint64_t generation = pool->live_blur_generation;
+  for (int i = 0; i < 9; i++) {
+    struct fx_framebuffer* scratch = fx_scratch_acquire(pool, 1024, 1024 + i, DRM_FORMAT_XBGR8888);
+    ok &= check(scratch != NULL, "scratch allocated");
+    fx_scratch_release(pool, scratch);
+  }
+  fx_scratch_end_frame(pool, FX_SCRATCH_IDLE_FRAME_LIMIT);
+  ok &= check(end_frame_with_small_lease(pool), "a later frame leases other scratch");
+  for (int i = 0; i < 2; i++) {
+    fx_scratch_end_frame(pool, FX_SCRATCH_IDLE_FRAME_LIMIT);
+  }
+  ok &= check(pool->live_blur_level != NULL, "idle level is not evicted for the budget");
+  ok &= check(pool->live_blur_generation == generation, "the level keeps its generation");
+  ok &= check(idle_evictable_bytes(pool) <= FX_SCRATCH_IDLE_BUDGET_BYTES, "idle scratch evicted to the budget");
+
+  // A frame that used it holds it like a lease.
+  for (int i = 0; i < FX_SCRATCH_WORKING_SET_IDLE_FRAME_LIMIT + 2; i++) {
+    fx_offscreen_buffers_use_live_blur(pool);
+    fx_scratch_end_frame(pool, FX_SCRATCH_IDLE_FRAME_LIMIT);
+  }
+  ok &= check(pool->live_blur_level != NULL, "used level is kept");
+
+  // Unused, it retires after the working set idle limit, not after the scratch idle limit.
+  for (int i = 0; i < FX_SCRATCH_WORKING_SET_IDLE_FRAME_LIMIT; i++) {
+    fx_scratch_end_frame(pool, FX_SCRATCH_IDLE_FRAME_LIMIT);
+  }
+  ok &= check(pool->live_blur_level != NULL, "level kept through the working set idle limit");
+  fx_scratch_end_frame(pool, FX_SCRATCH_IDLE_FRAME_LIMIT);
+  ok &= check(pool->live_blur_level == NULL, "idle level retired after the working set idle limit");
+  ok &= check(pool->live_blur_generation != generation, "retirement starts a new level generation");
+
+  wlr_egl_restore_context(&previous);
+  wlr_scene_output_destroy(scene_output);
+  wlr_scene_node_destroy(&scene->tree.node);
+  return ok;
+}
+
 int main(int argc, char** argv) {
   if (argc != 2) {
     fprintf(stderr, "usage: %s <case>\n", argv[0]);
@@ -400,6 +495,8 @@ int main(int argc, char** argv) {
     ok = test_scratch_large_working_set(&fixture);
   } else if (strcmp(argv[1], "scratch-alternating-users") == 0) {
     ok = test_scratch_alternating_users(&fixture);
+  } else if (strcmp(argv[1], "live-blur-level-budget") == 0) {
+    ok = test_live_blur_level_budget(&fixture);
   } else if (strcmp(argv[1], "persistent-cache-eviction") == 0) {
     ok = test_persistent_cache_eviction(&fixture);
   } else if (strcmp(argv[1], "update-batch") == 0) {

@@ -8,6 +8,7 @@
 #include "umbrielfx/types/scene_capture.h"
 
 #include <stdarg.h>
+#include <stdlib.h>
 #include <wlr/interfaces/wlr_ext_image_capture_source_v1.h>
 #include <wlr/util/log.h>
 #include <wlr/util/transform.h>
@@ -3977,6 +3978,426 @@ static bool test_capture_scheduling(struct fixture* fixture) {
   return ok;
 }
 
+#define LIVE_BLUR_WIDTH 64
+#define LIVE_BLUR_HEIGHT 48
+
+// One of the two scenes test_live_blur_cache steps in lockstep: a backdrop of rects and a window buffer, and a
+// layer holding a live blur with a translucent surface above it, like a notification.
+struct live_blur_scene {
+  struct wlr_output* output;
+  struct wlr_swapchain* swapchain;
+  struct wlr_scene* scene;
+  struct wlr_scene_output* scene_output;
+  struct wlr_scene_rect* near;
+  struct wlr_scene_rect* far;
+  struct wlr_scene_rect* cover;
+  struct wlr_scene_buffer* window;
+  struct wlr_scene_tree* layer;
+  struct wlr_scene_blur* blur;
+  struct wlr_scene_buffer* surface;
+  // A second live blur above the first, overlapping its right edge, and a rect beneath only its own reach.
+  struct wlr_scene_blur* upper;
+  struct wlr_scene_buffer* upper_surface;
+  struct wlr_scene_rect* beneath_upper;
+  // Which surface commits each frame.
+  bool commit_upper;
+  int width, height;
+};
+
+// An output mode, scale and transform under which the scene's logical layout covers about 64x48.
+struct live_blur_output {
+  const char* name;
+  int width, height;
+  float scale;
+  enum wl_output_transform transform;
+};
+
+static bool live_blur_scene_init(
+    struct fixture* fixture, struct live_blur_scene* s, const struct live_blur_output* geometry, bool cache, bool upper
+) {
+  *s = (struct live_blur_scene){.width = geometry->width, .height = geometry->height};
+  s->output = wlr_headless_add_output(fixture->backend, geometry->width, geometry->height);
+  const struct wlr_drm_format* format = get_render_format(fixture, DRM_FORMAT_ARGB8888);
+  if (s->output == NULL
+      || format == NULL
+      || !wlr_output_init_render(s->output, fixture->allocator, fixture->renderer)) {
+    return false;
+  }
+  struct wlr_output_state output_state;
+  wlr_output_state_init(&output_state);
+  wlr_output_state_set_enabled(&output_state, true);
+  wlr_output_state_set_custom_mode(&output_state, geometry->width, geometry->height, 0);
+  wlr_output_state_set_scale(&output_state, geometry->scale);
+  wlr_output_state_set_transform(&output_state, geometry->transform);
+  const bool committed = wlr_output_commit_state(s->output, &output_state);
+  wlr_output_state_finish(&output_state);
+  if (!committed) {
+    return false;
+  }
+  s->swapchain = wlr_swapchain_create(fixture->allocator, geometry->width, geometry->height, format);
+  s->scene = wlr_scene_create();
+  if (s->swapchain == NULL || s->scene == NULL) {
+    return false;
+  }
+  wlr_scene_set_live_blur_cache_for_test(s->scene, cache);
+  s->scene_output = wlr_scene_output_create(s->scene, s->output);
+  wlr_scene_output_set_direct_scanout_enabled(s->scene_output, false);
+  // No noise: it hashes the interpolated texture coordinate, which moves in its last bits with the shape of
+  // the redrawn rectangles, so two correct frames with different damage differ by up to the noise amount.
+  wlr_scene_set_blur_data(s->scene, 2, 2, 0.0f, 0.9f, 1.1f, 1.2f);
+  const float white[4] = {1, 1, 1, 1};
+  const float blue[4] = {0, 0, 1, 1};
+  // Translucent, so raised above the blur it covers nothing.
+  const float green[4] = {0, 0.56f, 0, 0.7f};
+  const float red[4] = {0.9f, 0.1f, 0.1f, 1};
+  wlr_scene_rect_create(&s->scene->tree, LIVE_BLUR_WIDTH, LIVE_BLUR_HEIGHT, white);
+  struct wlr_scene_rect* stripe = wlr_scene_rect_create(&s->scene->tree, 7, LIVE_BLUR_HEIGHT, blue);
+  wlr_scene_node_set_position(&stripe->node, 30, 0);
+  // Within the blur's reach, and far outside it.
+  s->near = wlr_scene_rect_create(&s->scene->tree, 6, 5, green);
+  wlr_scene_node_set_position(&s->near->node, 16, 30);
+  s->far = wlr_scene_rect_create(&s->scene->tree, 3, 3, red);
+  wlr_scene_node_set_position(&s->far->node, 60, 2);
+  const float window_color[4] = {0.5f, 0.2f, 0.1f, 1};
+  struct wlr_buffer* window_buffer = create_mask_window_buffer(fixture, 12, 10, window_color, (struct wlr_box){0});
+  if (window_buffer == NULL) {
+    return false;
+  }
+  s->window = wlr_scene_buffer_create(&s->scene->tree, window_buffer);
+  wlr_buffer_drop(window_buffer);
+  wlr_scene_node_set_position(&s->window->node, 36, 8);
+
+  // Beneath both blurs, within the reach of the upper one only until the lower one moves.
+  const float cyan[4] = {0.1f, 0.6f, 0.6f, 1};
+  s->beneath_upper = wlr_scene_rect_create(&s->scene->tree, 3, 3, cyan);
+  wlr_scene_node_set_position(&s->beneath_upper->node, 60, 22);
+
+  s->layer = wlr_scene_tree_create(&s->scene->tree);
+  wlr_scene_node_set_position(&s->layer->node, 22, 16);
+  s->blur = wlr_scene_blur_create(s->layer, 20, 12);
+  wlr_scene_blur_set_corner_radii(s->blur, (struct fx_corner_radii){3, 3, 3, 3});
+  const float surface_color[4] = {0.1f, 0.1f, 0.2f, 0.5f};
+  struct wlr_buffer* surface_buffer = create_mask_window_buffer(fixture, 20, 12, surface_color, (struct wlr_box){0});
+  if (surface_buffer == NULL) {
+    return false;
+  }
+  s->surface = wlr_scene_buffer_create(s->layer, surface_buffer);
+  wlr_buffer_drop(surface_buffer);
+  wlr_scene_blur_set_transparency_mask_source(s->blur, s->surface);
+  wlr_scene_blur_set_ignore_alpha(s->blur, 0.3f);
+
+  // Its kept texels next to the first blur hold that blur's composite in their backdrop.
+  struct wlr_scene_tree* upper_layer = wlr_scene_tree_create(&s->scene->tree);
+  wlr_scene_node_set_position(&upper_layer->node, 36, 20);
+  s->upper = wlr_scene_blur_create(upper_layer, 24, 20);
+  const float upper_color[4] = {0.2f, 0.1f, 0.1f, 0.4f};
+  struct wlr_buffer* upper_buffer = create_mask_window_buffer(fixture, 24, 20, upper_color, (struct wlr_box){0});
+  if (upper_buffer == NULL) {
+    return false;
+  }
+  s->upper_surface = wlr_scene_buffer_create(upper_layer, upper_buffer);
+  wlr_buffer_drop(upper_buffer);
+  wlr_scene_node_set_enabled(&upper_layer->node, upper);
+
+  // Above everything, kept out of the blur's reach until a step moves it over.
+  const float black[4] = {0, 0, 0, 1};
+  s->cover = wlr_scene_rect_create(&s->scene->tree, 4, 4, black);
+  wlr_scene_node_set_position(&s->cover->node, 0, 44);
+  return true;
+}
+
+static void live_blur_scene_finish(struct live_blur_scene* s) {
+  wlr_swapchain_destroy(s->swapchain);
+  if (s->scene != NULL) {
+    wlr_scene_node_destroy(&s->scene->tree.node);
+  }
+  if (s->output != NULL) {
+    wlr_output_destroy(s->output);
+  }
+}
+
+static bool live_blur_scene_render(
+    struct fixture* fixture, struct live_blur_scene* s, struct wlr_color_transform* transform, uint8_t* pixels
+) {
+  struct wlr_output_state state;
+  wlr_output_state_init(&state);
+  struct wlr_scene_output_state_options options = {.swapchain = s->swapchain, .color_transform = transform};
+  bool ok = wlr_scene_output_build_state(s->scene_output, &state, &options) && state.buffer != NULL;
+  if (ok) {
+    wlr_scene_output_acknowledge_damage_for_test(s->scene_output, &state);
+    ok = read_buffer(fixture, state.buffer, DRM_FORMAT_ARGB8888, s->width * 4, pixels);
+  }
+  wlr_output_state_finish(&state);
+  return ok;
+}
+
+// A surface commits a new buffer and damages only the bar it changed, as a notification's countdown does.
+static bool live_blur_surface_commit(struct fixture* fixture, struct live_blur_scene* s, int step) {
+  struct wlr_scene_blur* blur = s->commit_upper ? s->upper : s->blur;
+  struct wlr_scene_buffer* surface = s->commit_upper ? s->upper_surface : s->surface;
+  const int width = blur->width;
+  const int height = blur->height;
+  const float surface_color[4] = {0.1f, 0.1f, 0.2f, 0.5f};
+  const struct wlr_box bar = {.x = 2, .y = height - 3, .width = 2 + step % (width - 4), .height = 2};
+  struct wlr_buffer* buffer = create_mask_window_buffer(fixture, width, height, surface_color, bar);
+  if (buffer == NULL) {
+    return false;
+  }
+  pixman_region32_t damage;
+  pixman_region32_init_rect(&damage, 0, bar.y, width, bar.height);
+  wlr_scene_buffer_set_buffer_with_damage(surface, buffer, &damage);
+  pixman_region32_fini(&damage);
+  wlr_buffer_drop(buffer);
+  return true;
+}
+
+enum live_blur_step {
+  LIVE_BLUR_SURFACE,
+  LIVE_BLUR_FAR,
+  LIVE_BLUR_NEAR,
+  // Changes beneath on every frame of the step.
+  LIVE_BLUR_NEAR_EVERY,
+  LIVE_BLUR_WINDOW,
+  LIVE_BLUR_MOVE,
+  LIVE_BLUR_SHIFT,
+  LIVE_BLUR_RESIZE,
+  LIVE_BLUR_COVER,
+  LIVE_BLUR_UNCOVER,
+  LIVE_BLUR_RAISE,
+  LIVE_BLUR_LOWER,
+  LIVE_BLUR_BENEATH_UPPER,
+  LIVE_BLUR_COMMIT_UPPER,
+  LIVE_BLUR_COMMIT_LOWER,
+};
+
+static bool live_blur_apply(struct fixture* fixture, struct live_blur_scene* s, enum live_blur_step step, int frame) {
+  switch (step) {
+  case LIVE_BLUR_SURFACE:
+    break;
+  case LIVE_BLUR_FAR: {
+    const float color[4] = {0.1f, 0.9f, 0.9f, 1};
+    wlr_scene_rect_set_color(s->far, color);
+    break;
+  }
+  case LIVE_BLUR_NEAR:
+  case LIVE_BLUR_NEAR_EVERY: {
+    const float shade = s->near->color[0] > 0.5f ? 0.35f : 0.63f;
+    const float color[4] = {shade, shade, 0.07f, 0.7f};
+    wlr_scene_rect_set_color(s->near, color);
+    break;
+  }
+  case LIVE_BLUR_WINDOW: {
+    const float color[4] = {0.1f, 0.3f, 0.8f, 1};
+    const struct wlr_box hole = {.x = 1, .y = 6, .width = 3, .height = 3};
+    struct wlr_buffer* buffer = create_mask_window_buffer(fixture, 12, 10, color, hole);
+    if (buffer == NULL) {
+      return false;
+    }
+    pixman_region32_t damage;
+    pixman_region32_init_rect(&damage, 0, 5, 6, 5);
+    wlr_scene_buffer_set_buffer_with_damage(s->window, buffer, &damage);
+    pixman_region32_fini(&damage);
+    wlr_buffer_drop(buffer);
+    break;
+  }
+  case LIVE_BLUR_MOVE:
+    wlr_scene_node_set_position(&s->layer->node, 25, 18);
+    break;
+  case LIVE_BLUR_SHIFT:
+    // The blur and its surface move within their layer: no damage reaches the blur from beneath.
+    wlr_scene_node_set_position(&s->blur->node, 1, 1);
+    wlr_scene_node_set_position(&s->surface->node, 1, 1);
+    break;
+  case LIVE_BLUR_RESIZE:
+    wlr_scene_blur_set_size(s->blur, 24, 14);
+    break;
+  case LIVE_BLUR_COVER:
+    // An opaque rect above, inside the blur's reach but off its box.
+    wlr_scene_node_set_position(&s->cover->node, 20, 33);
+    break;
+  case LIVE_BLUR_UNCOVER:
+    wlr_scene_node_set_position(&s->cover->node, 0, 44);
+    break;
+  case LIVE_BLUR_RAISE:
+    // A rect beneath the blur moves above it: it leaves the backdrop without changing itself.
+    wlr_scene_node_raise_to_top(&s->near->node);
+    break;
+  case LIVE_BLUR_LOWER:
+    wlr_scene_node_lower_to_bottom(&s->near->node);
+    break;
+  case LIVE_BLUR_BENEATH_UPPER: {
+    const float color[4] = {0.8f, 0.4f, 0.1f, 1};
+    wlr_scene_rect_set_color(s->beneath_upper, color);
+    break;
+  }
+  case LIVE_BLUR_COMMIT_UPPER:
+    s->commit_upper = true;
+    break;
+  case LIVE_BLUR_COMMIT_LOWER:
+    s->commit_upper = false;
+    break;
+  }
+  return live_blur_surface_commit(fixture, s, frame);
+}
+
+// A live blur samples what lies beneath it. A translucent surface above the blur that commits every frame, as a
+// notification does, leaves that backdrop alone, so the blur composites the level it kept instead of blurring
+// again. Every frame must match the same scene drawn without kept levels pixel for pixel: while only the surface
+// commits, when something beneath changes, when the blur moves or resizes, and when content above covers part of
+// its reach or a rect beneath it is restacked above it.
+static bool test_live_blur_cache(struct fixture* fixture) {
+  static const struct {
+    enum live_blur_step step;
+    const char* name;
+    // 1: the cached scene composites its kept level by the step's last frame; 0: not in its first frame;
+    // -1: either. An upper blur keeps no pixel that reads the texels a blur beneath it keeps.
+    int reuse;
+    // Only with the upper blur.
+    bool upper;
+  } steps[] = {
+      {LIVE_BLUR_SURFACE, "surface commit", 1, false},
+      {LIVE_BLUR_SURFACE, "surface commit", 1, false},
+      {LIVE_BLUR_FAR, "change out of reach", 1, false},
+      {LIVE_BLUR_SURFACE, "surface commit", 1, false},
+      {LIVE_BLUR_NEAR, "change beneath", 0, false},
+      {LIVE_BLUR_SURFACE, "surface commit", 1, false},
+      {LIVE_BLUR_WINDOW, "window beneath", 0, false},
+      {LIVE_BLUR_SURFACE, "surface commit", 1, false},
+      // Stores that go to waste pause storing; reuse resumes within a pause once the backdrop holds still.
+      {LIVE_BLUR_NEAR_EVERY, "beneath every frame", 0, false},
+      {LIVE_BLUR_NEAR_EVERY, "beneath every frame", 0, false},
+      {LIVE_BLUR_NEAR_EVERY, "beneath every frame", 0, false},
+      {LIVE_BLUR_NEAR_EVERY, "beneath every frame", 0, false},
+      {LIVE_BLUR_SURFACE, "surface commit after", -1, false},
+      {LIVE_BLUR_SURFACE, "surface commit after", -1, false},
+      {LIVE_BLUR_SURFACE, "surface commit after", -1, false},
+      {LIVE_BLUR_SURFACE, "surface commit after", 1, false},
+      {LIVE_BLUR_COMMIT_UPPER, "upper commits", -1, true},
+      {LIVE_BLUR_SURFACE, "upper commits", -1, true},
+      // Beneath the lower blur near the upper one: the lower blur keeps texels the upper one read.
+      {LIVE_BLUR_NEAR, "change beneath both", 0, true},
+      {LIVE_BLUR_SURFACE, "upper commits", -1, true},
+      {LIVE_BLUR_COMMIT_LOWER, "lower commits", -1, true},
+      {LIVE_BLUR_MOVE, "move", 0, false},
+      {LIVE_BLUR_SURFACE, "surface commit", 1, false},
+      {LIVE_BLUR_SHIFT, "shift within layer", 0, false},
+      {LIVE_BLUR_SURFACE, "surface commit", 1, false},
+      {LIVE_BLUR_RESIZE, "resize", 0, false},
+      {LIVE_BLUR_SURFACE, "surface commit", 1, false},
+      {LIVE_BLUR_COVER, "opaque above", 0, false},
+      {LIVE_BLUR_SURFACE, "surface commit covered", 0, false},
+      {LIVE_BLUR_UNCOVER, "uncover", 0, false},
+      {LIVE_BLUR_SURFACE, "surface commit", 1, false},
+      {LIVE_BLUR_RAISE, "raise above", 0, false},
+      {LIVE_BLUR_SURFACE, "surface commit", 1, false},
+      {LIVE_BLUR_LOWER, "lower beneath", 0, false},
+      {LIVE_BLUR_SURFACE, "surface commit", 1, false},
+      {LIVE_BLUR_BENEATH_UPPER, "beneath upper", 1, false},
+      {LIVE_BLUR_SURFACE, "surface commit", 1, false},
+  };
+  // Fractional and integer scales and rotations: the kept pixels and texels live in buffer coordinates.
+  static const struct live_blur_output outputs[] = {
+      {"1x", 64, 48, 1.0f, WL_OUTPUT_TRANSFORM_NORMAL},
+      {"4/3", 86, 64, 4.0f / 3.0f, WL_OUTPUT_TRANSFORM_NORMAL},
+      {"2x", 128, 96, 2.0f, WL_OUTPUT_TRANSFORM_NORMAL},
+      {"90", 48, 64, 1.0f, WL_OUTPUT_TRANSFORM_90},
+      {"4/3 270", 64, 86, 4.0f / 3.0f, WL_OUTPUT_TRANSFORM_270},
+      {"2x flipped-180", 128, 96, 2.0f, WL_OUTPUT_TRANSFORM_FLIPPED_180},
+  };
+  bool ok = true;
+  const int output_count = (int)(sizeof(outputs) / sizeof(outputs[0]));
+  for (int run = 0; ok && run < output_count * 4; ++run) {
+    const struct live_blur_output* geometry = &outputs[run / 4];
+    const bool linear = run % 2 == 1;
+    const bool upper = run % 4 >= 2;
+    struct wlr_color_transform* transform =
+        linear ? wlr_color_transform_init_linear_to_inverse_eotf(WLR_COLOR_TRANSFER_FUNCTION_SRGB) : NULL;
+    struct live_blur_scene cached, reference;
+    ok &= check(
+        live_blur_scene_init(fixture, &cached, geometry, true, upper)
+            && live_blur_scene_init(fixture, &reference, geometry, false, upper),
+        "live blur scenes"
+    );
+    const int pixel_count = geometry->width * geometry->height;
+    uint8_t* got = calloc((size_t)pixel_count, 4);
+    uint8_t* want = calloc((size_t)pixel_count, 4);
+    ok &= check(got != NULL && want != NULL, "live blur pixels allocated");
+    // Seed both swapchains with full frames.
+    for (int frame = 0; ok && frame < 3; ++frame) {
+      ok &= check(
+          live_blur_scene_render(fixture, &cached, transform, got)
+              && live_blur_scene_render(fixture, &reference, transform, want),
+          "seed frames render"
+      );
+    }
+    const int step_count = (int)(sizeof(steps) / sizeof(steps[0]));
+    // Each step runs three frames, so all three swapchain buffers see it.
+    for (int i = 0; ok && i < step_count * 3; ++i) {
+      const int index = i / 3;
+      if (steps[index].upper && !upper) {
+        continue;
+      }
+      const enum live_blur_step step =
+          i % 3 == 0 || steps[index].step == LIVE_BLUR_NEAR_EVERY ? steps[index].step : LIVE_BLUR_SURFACE;
+      ok &= check(
+          live_blur_apply(fixture, &cached, step, i) && live_blur_apply(fixture, &reference, step, i),
+          "live blur step applies"
+      );
+      const size_t reuses = wlr_scene_output_live_blur_reuses_for_test(cached.scene_output);
+      ok &= check(
+          live_blur_scene_render(fixture, &cached, transform, got)
+              && live_blur_scene_render(fixture, &reference, transform, want),
+          "live blur step frames render"
+      );
+      const bool reused = wlr_scene_output_live_blur_reuses_for_test(cached.scene_output) > reuses;
+      // Off by one step at most: bilinear weights round differently when the redrawn rectangles differ, which
+      // separates a fresh partial repaint from a full one in the same way.
+      size_t mismatches = 0;
+      int first = -1;
+      for (int p = 0; p < pixel_count; ++p) {
+        for (int c = 0; c < 4; ++c) {
+          if (abs(got[p * 4 + c] - want[p * 4 + c]) > 1) {
+            if (mismatches++ == 0) {
+              first = p;
+            }
+            break;
+          }
+        }
+      }
+      if (mismatches != 0) {
+        fprintf(
+            stderr, "live blur %s linear=%d upper=%d step %d (%s) frame %d: %zu pixels differ, first at %d,%d\n",
+            geometry->name, linear, upper, index, steps[index].name, i % 3, mismatches, first % geometry->width,
+            first / geometry->width
+        );
+      }
+      ok &= check(mismatches == 0, "kept live blur matches a fresh blur");
+      if (i % 3 == 0 && steps[index].reuse == 0 && reused) {
+        fprintf(
+            stderr, "live blur %s linear=%d upper=%d step %d (%s) reused its kept level\n", geometry->name, linear,
+            upper, index, steps[index].name
+        );
+        ok = false;
+      }
+      if (i % 3 == 2 && steps[index].reuse == 1 && !reused) {
+        fprintf(
+            stderr, "live blur %s linear=%d upper=%d step %d (%s) blurred again although nothing beneath changed\n",
+            geometry->name, linear, upper, index, steps[index].name
+        );
+        ok = false;
+      }
+    }
+    free(got);
+    free(want);
+    live_blur_scene_finish(&cached);
+    live_blur_scene_finish(&reference);
+    if (transform != NULL) {
+      wlr_color_transform_unref(transform);
+    }
+  }
+  return ok;
+}
+
 int main(int argc, char* argv[]) {
   if (argc != 2) {
     fprintf(stderr, "usage: %s CASE\n", argv[0]);
@@ -4039,6 +4460,8 @@ int main(int argc, char* argv[]) {
     ok = test_blur_bounds(&fixture);
   } else if (strcmp(argv[1], "blur-mask-damage") == 0) {
     ok = test_blur_mask_damage(&fixture);
+  } else if (strcmp(argv[1], "live-blur-cache") == 0) {
+    ok = test_live_blur_cache(&fixture);
   } else if (strcmp(argv[1], "border-geometry") == 0) {
     ok = test_border_geometry(&fixture);
   } else if (strcmp(argv[1], "border-geometry-tree") == 0) {

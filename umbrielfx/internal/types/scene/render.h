@@ -45,6 +45,8 @@ struct render_data {
   // A persistent effect draws on this output this frame: veto scanout and keep effect buffers.
   bool persistent_visible;
   bool has_optimized_blur_consumer;
+  // This frame tracks live blur levels kept from earlier frames (see live_blur_cache.h).
+  bool live_blur_cache;
 };
 
 void transform_output_box(struct wlr_box* box, const struct render_data* data);
@@ -81,6 +83,12 @@ struct wlr_texture* scene_buffer_get_texture(struct wlr_scene_buffer* scene_buff
 bool scene_blur_node_effective(struct wlr_scene* scene, const struct wlr_scene_blur* blur, struct blur_data* effective);
 
 bool node_in_drag_animation(struct wlr_scene_node* node);
+
+// Whether a render-list entry drawn above entry `index` is opaque somewhere in `area` (buffer coordinates).
+bool scene_entries_opaque_above(const struct render_data* data, int index, const pixman_region32_t* area);
+// Identifies the render list entries drawn beneath entry `index` whose visible regions come within `reach` buffer
+// pixels of its own, in drawing order.
+uint64_t scene_entries_beneath_key(const struct render_data* data, int index, int reach);
 
 void render_workspace_scene(const struct wlr_scene_output_state_options* options, const struct render_data* data);
 

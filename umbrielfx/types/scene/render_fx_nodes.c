@@ -3,6 +3,7 @@
 #include "render/fx_renderer/effect.h"
 #include "render/fx_renderer/fx_renderer.h"
 #include "types/scene/effects.h"
+#include "types/scene/live_blur_cache.h"
 #include "types/scene/presentation.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/render/pass.h"
@@ -355,7 +356,10 @@ void render_blur_entry(
           .inside = blur->clipped_region.inside,
       },
   };
+  struct live_blur_cache_draw cache_draw;
+  scene_live_blur_cache_begin_draw(data, fx_pass, blur, render_region, &blur_options, &cache_draw);
   fx_render_pass_add_blur(fx_pass, &blur_options);
+  scene_live_blur_cache_end_draw(fx_pass, &cache_draw);
   free(mask_col.items);
   free(mask_col.clip_boxes);
   free(mask_col.opacities);

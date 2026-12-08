@@ -134,6 +134,13 @@ void fx_scratch_release(struct fx_offscreen_buffers* fbos, struct fx_framebuffer
   }
 }
 
+static void drop_live_blur_level(struct fx_offscreen_buffers* fbos) {
+  drop_framebuffer(&fbos->live_blur_level);
+  fbos->live_blur_generation++;
+  fbos->live_blur_idle_frames = 0;
+  fbos->live_blur_used = false;
+}
+
 void fx_scratch_end_frame(struct fx_offscreen_buffers* fbos, uint32_t max_idle_frames) {
   if (fbos == NULL) {
     return;
@@ -191,6 +198,17 @@ void fx_scratch_end_frame(struct fx_offscreen_buffers* fbos, uint32_t max_idle_f
   }
   if (!peak_left) {
     pool->peak_bytes = 0;
+  }
+
+  // The kept live blur level ages like the working set: a frame that used it
+  // holds it like a lease, and a pause in the live blur does not drop it.
+  if (fbos->live_blur_level != NULL) {
+    if (fbos->live_blur_used) {
+      fbos->live_blur_idle_frames = 0;
+      fbos->live_blur_used = false;
+    } else if (++fbos->live_blur_idle_frames > working_set_limit) {
+      drop_live_blur_level(fbos);
+    }
   }
 
   // Only buffers outside the working and peak sets and beyond the original
@@ -281,6 +299,12 @@ bool fx_offscreen_buffers_age_optimized_blur(
   return false;
 }
 
+void fx_offscreen_buffers_use_live_blur(struct fx_offscreen_buffers* fbos) {
+  if (fbos != NULL && fbos->live_blur_level != NULL) {
+    fbos->live_blur_used = true;
+  }
+}
+
 static void clear_effect_buffers(struct fx_offscreen_buffers* fbos) {
   fbos->sdr_composition_valid = false;
   drop_framebuffer(&fbos->sdr_composition_buffer);
@@ -292,6 +316,7 @@ static void clear_effect_buffers(struct fx_offscreen_buffers* fbos) {
   fbos->optimized_blur_source_height = 0;
   fbos->optimized_blur_idle_frames = 0;
   fbos->optimized_no_blur_idle_frames = 0;
+  drop_live_blur_level(fbos);
 }
 
 static void addon_handle_destroy(struct wlr_addon* addon) {
