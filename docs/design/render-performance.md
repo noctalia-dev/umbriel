@@ -53,9 +53,9 @@ A blur node with `ignore_alpha` writes its window's opaque pixels into the targe
 
 ## Retained scratch
 
-Transient scratch buffers are reused for eight idle rendered frames, avoiding allocation churn when a 30 Hz background update arrives between 144 Hz animation frames. Buffers kept beyond the original two-frame grace period share a 32 MiB budget per output; the oldest idle entries are evicted first. Active leases and the current working set are excluded from that cap. Persistent blur-cache eviction is unchanged.
+Transient scratch buffers are reused for eight idle rendered frames, avoiding allocation churn when a 30 Hz background update arrives between 144 Hz animation frames. The buffers leased by the last frame that leased any scratch form the working set, and those of the frame that leased the most bytes since the previous such set retired form the peak set. Both stay for 600 idle rendered frames, so an effect that pauses for longer, such as blur redrawn on only some frames while the pointer moves or another effect's smaller buffers in between, reuses its whole chain instead of allocating it again. Only frames that end through the pool count: a still output, or a frame presented again without composing, keeps the sets. Other buffers kept beyond the original two-frame grace period share a 32 MiB budget per output; the oldest idle entries are evicted first. Active leases and both sets are excluded from that cap. Persistent blur-cache eviction is unchanged.
 
-`perf-budget-scratch-pool-eviction` covers reuse, idle-memory limits, live-lease protection and eventual retirement.
+`perf-budget-scratch-pool-eviction` covers reuse, idle-memory limits, live-lease protection and eventual retirement; `perf-budget-scratch-large-working-set` covers a large chain across pauses longer than eight frames, and `perf-budget-scratch-alternating-users` one across runs of frames that lease only another effect's smaller buffer.
 
 ## Surface opacity
 
