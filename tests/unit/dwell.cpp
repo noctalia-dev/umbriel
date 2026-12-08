@@ -27,9 +27,7 @@ namespace {
     return cfg;
   }
 
-  DwellClicker::TimePoint ms(int64_t millis) {
-    return DwellClicker::TimePoint{} + std::chrono::milliseconds(millis);
-  }
+  DwellClicker::TimePoint ms(int64_t millis) { return DwellClicker::TimePoint{} + std::chrono::milliseconds(millis); }
 
 } // namespace
 

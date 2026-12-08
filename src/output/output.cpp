@@ -331,9 +331,12 @@ namespace umbriel {
     // Nothing configured: touch nothing (no addon, no scene calls). The registry's counts are zero too; a bound
     // screen or cursor slot keeps a ledger instance, so it is still detached below.
     const Cursor* pointer = m_server->cursor();
-    const bool dwellActive = pointer != nullptr && pointer->dwell().areAnimationsOngoing()
-        && registry.dwellIndicatorShader() != nullptr;
-    if (settings.presets.empty() && !registry.active() && !registry.persistentReferenced() && !dwellActive
+    const bool dwellActive =
+        pointer != nullptr && pointer->dwell().areAnimationsOngoing() && registry.dwellIndicatorShader() != nullptr;
+    if (settings.presets.empty()
+        && !registry.active()
+        && !registry.persistentReferenced()
+        && !dwellActive
         && !m_dwellIndicatorActive) {
       m_effectLiveUniforms.reset();
       return;
@@ -396,9 +399,8 @@ namespace umbriel {
     if (dwellVisual.has_value() && registry.dwellIndicatorShader() != nullptr) {
       fx_effect_shader* dwellShader = registry.dwellIndicatorShader();
       const Config::Input::DwellClick::Indicator& indicator = config().input.dwellClick.indicator;
-      const double radius = std::max(
-          indicator.radius.value_or(static_cast<double>(config().input.cursor.size) * 0.75), 4.0
-      );
+      const double radius =
+          std::max(indicator.radius.value_or(static_cast<double>(config().input.cursor.size) * 0.75), 4.0);
       const double width = std::clamp(indicator.width, 1.0, radius);
       const int boxRadius = static_cast<int>(std::ceil(radius)) + 2;
       const double lx = pointer->wlr()->x;
@@ -2260,7 +2262,9 @@ namespace umbriel {
     // Live inputs are sampled for the target output's frame, not on the
     // producer's clock. Also push a final unavailable state on disconnect.
     const bool dwellOngoing = m_server->cursor() != nullptr && m_server->cursor()->dwell().areAnimationsOngoing();
-    if ((stampEffectTime && m_outputEffectsTimed) || (effectFrame && liveUniformsPending()) || dwellOngoing
+    if ((stampEffectTime && m_outputEffectsTimed)
+        || (effectFrame && liveUniformsPending())
+        || dwellOngoing
         || m_dwellIndicatorActive) {
       applyOutputEffects();
     }

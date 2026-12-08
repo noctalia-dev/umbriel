@@ -1947,9 +1947,8 @@ namespace umbriel {
   int Cursor::onDwellTimer(void* data) {
     auto* self = static_cast<Cursor*>(data);
     const auto now = DwellClicker::Clock::now();
-    const auto nowMsec = static_cast<uint32_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count()
-    );
+    const auto nowMsec =
+        static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
     const std::optional<DwellClickAction> action = self->m_dwell.onTimer(now);
     if (action.has_value()) {
       std::visit(

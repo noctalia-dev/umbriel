@@ -22,9 +22,7 @@ namespace umbriel {
 
   bool DwellClicker::isEnabled() const { return m_enabledOverride.value_or(m_config.enabled); }
 
-  bool DwellClicker::isActive() const {
-    return m_phase == DwellPhase::Delaying || m_phase == DwellPhase::Dwelling;
-  }
+  bool DwellClicker::isActive() const { return m_phase == DwellPhase::Delaying || m_phase == DwellPhase::Dwelling; }
 
   bool DwellClicker::isIdle() const { return m_phase == DwellPhase::Idle && !m_anchor.has_value(); }
 
@@ -39,7 +37,8 @@ namespace umbriel {
   }
 
   bool DwellClicker::areAnimationsOngoing() const {
-    return m_config.indicator.enabled && isEnabled()
+    return m_config.indicator.enabled
+        && isEnabled()
         && (m_phase == DwellPhase::Dwelling || m_phase == DwellPhase::ClickFeedback);
   }
 
@@ -78,7 +77,8 @@ namespace umbriel {
       resetAll();
       return;
     }
-    if (config.delayMs != oldConfig.delayMs || config.dwellMs != oldConfig.dwellMs
+    if (config.delayMs != oldConfig.delayMs
+        || config.dwellMs != oldConfig.dwellMs
         || config.motionThreshold != oldConfig.motionThreshold) {
       resetPending();
     }
