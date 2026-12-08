@@ -318,14 +318,6 @@ namespace umbriel {
     Always,
   };
 
-  enum class DwellClickMode : uint8_t {
-    Left,
-    Right,
-    Middle,
-    Double,
-    Drag,
-  };
-
   // How a touchpad device turns motion into scroll events: two fingers anywhere on the surface, or along
   // its edges. `none` disables scrolling. Device support varies; unset keeps the device's libinput default.
   enum class ScrollMethod : uint8_t {

@@ -228,6 +228,10 @@ namespace umbriel {
     WorkspaceArrange,
     WorkspaceReturnHome,
     SpawnFloating,
+    DwellClickToggle,
+    DwellClickSetMode,
+    DwellClickToggleLock,
+    DwellClickCancelDrag,
     Count,
   };
 
@@ -357,6 +361,53 @@ namespace umbriel {
     std::string name; // empty = cycle the underlying pool
     bool operator==(const EffectCursorArg&) const = default;
   };
+  enum class DwellClickMode : uint8_t {
+    Left,
+    Right,
+    Middle,
+    Double,
+    Drag,
+  };
+
+  constexpr std::string_view dwellClickModeName(DwellClickMode mode) {
+    switch (mode) {
+    case DwellClickMode::Left:
+      return "left";
+    case DwellClickMode::Right:
+      return "right";
+    case DwellClickMode::Middle:
+      return "middle";
+    case DwellClickMode::Double:
+      return "double";
+    case DwellClickMode::Drag:
+      return "drag";
+    }
+    return "left";
+  }
+
+  constexpr std::optional<DwellClickMode> dwellClickModeNamed(std::string_view name) {
+    if (name == "left") {
+      return DwellClickMode::Left;
+    }
+    if (name == "right") {
+      return DwellClickMode::Right;
+    }
+    if (name == "middle") {
+      return DwellClickMode::Middle;
+    }
+    if (name == "double") {
+      return DwellClickMode::Double;
+    }
+    if (name == "drag") {
+      return DwellClickMode::Drag;
+    }
+    return std::nullopt;
+  }
+
+  struct DwellClickModeArg {
+    DwellClickMode mode = DwellClickMode::Left;
+    bool operator==(const DwellClickModeArg&) const = default;
+  };
   struct WindowMoveToArg {
     std::string id; // empty = the focused window
     WindowPosition position;
@@ -373,7 +424,7 @@ namespace umbriel {
       std::monostate, SpawnArg, SubmapArg, FractionArg, WorkspaceArg, OutputArg, ScratchpadArg, WindowIdArg,
       LayoutModeArg, ArrangeLayoutArg, ColumnDisplayArg, TabIndexArg, QuitArg, OverviewModeArg, EffectWindowArg,
       EffectScreenArg, EffectCursorArg, SdrWhiteArg, WindowMoveToArg, WindowMoveByArg, WindowRegionArg,
-      WorkspaceMoveToOutputArg, WorkspaceReturnHomeArg>;
+      WorkspaceMoveToOutputArg, WorkspaceReturnHomeArg, DwellClickModeArg>;
 
   struct Keybind {
     // What triggers the bind.
@@ -452,6 +503,7 @@ namespace umbriel {
     SdrWhite,
     WindowMoveTo,
     WindowMoveBy,
+    DwellClickMode,
   };
 
   struct ActionSpec {

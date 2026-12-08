@@ -271,6 +271,7 @@ namespace umbriel {
       case ActionArgKind::WindowId:
       case ActionArgKind::OptionalWindowId:
       case ActionArgKind::WindowRegion:
+      case ActionArgKind::DwellClickMode:
       case ActionArgKind::ColumnDisplay:
       case ActionArgKind::TabIndex:
       case ActionArgKind::SkipConfirmation:
@@ -433,6 +434,13 @@ namespace umbriel {
         if (index == 0) {
           for (const std::string_view name : windowRegionNames()) {
             emit(name, "region");
+          }
+        }
+        return CompletionOutcome::Candidates;
+      case ActionArgKind::DwellClickMode:
+        if (index == 0) {
+          for (const std::string_view name : {"left", "right", "middle", "double", "drag"}) {
+            emit(name, "dwell click mode");
           }
         }
         return CompletionOutcome::Candidates;

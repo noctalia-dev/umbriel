@@ -234,6 +234,11 @@ namespace {
           return name + " " + std::string(umbriel::windowRegionName(arg->region));
         }
         return name;
+      case umbriel::ActionArgKind::DwellClickMode:
+        if (const auto* arg = umbriel::payloadIf<umbriel::DwellClickModeArg>(bind)) {
+          return name + " " + std::string(umbriel::dwellClickModeName(arg->mode));
+        }
+        return name;
       case umbriel::ActionArgKind::ColumnDisplay:
         if (const auto* arg = umbriel::payloadIf<umbriel::ColumnDisplayArg>(bind)) {
           return name + (arg->display == umbriel::ColumnDisplay::Tabbed ? " tabbed" : " normal");
