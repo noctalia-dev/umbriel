@@ -1291,7 +1291,7 @@ namespace umbriel {
         && overview->active()
         && !m_server->sessionLocked()
         && m_server->seat()->wlr()->drag == nullptr) {
-      overview->handleMotion(m_cursor->x, m_cursor->y, timeMsec);
+      overview->handleMotion(m_cursor->x, m_cursor->y, timeMsec, m_cursor->x != oldX || m_cursor->y != oldY);
       if (overview->dragging()) {
         clearPointerFocus();
         if (overview->cardDragging()) {

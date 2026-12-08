@@ -117,7 +117,7 @@ namespace umbriel {
 
     // Input entry points; called from Cursor/Keyboard while active.
     bool handleButton(uint32_t button, bool pressed, double lx, double ly, uint32_t timeMsec);
-    void handleMotion(double lx, double ly, uint32_t timeMsec);
+    void handleMotion(double lx, double ly, uint32_t timeMsec, bool positionChanged);
     bool handleAxisNotch(bool vertical, double direction, double lx, double ly);
     // Swipe and finger-scroll input both arrive as content-direction deltas and share one navigation lifetime; the
     // source only selects the travel distances and decides who may end the gesture. Scroll samples are combined at

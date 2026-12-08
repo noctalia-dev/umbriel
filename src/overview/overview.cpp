@@ -3092,14 +3092,17 @@ namespace umbriel {
     return true;
   }
 
-  void Overview::handleMotion(double lx, double ly, uint32_t timeMsec) {
+  void Overview::handleMotion(double lx, double ly, uint32_t timeMsec, bool positionChanged) {
     if (!interactive()) {
       return;
     }
     updateCloseHover(lx, ly);
     if (m_spread) {
-      if (Card* card = cardAt(lx, ly)) {
-        selectSpreadCard(card);
+      // A stationary pointer refresh must not steal the selection from keyboard navigation.
+      if (positionChanged) {
+        if (Card* card = cardAt(lx, ly)) {
+          selectSpreadCard(card);
+        }
       }
       return;
     }
