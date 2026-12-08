@@ -66,8 +66,6 @@ namespace umbriel {
     explicit DwellClicker(Config::Input::DwellClick config = {});
 
     [[nodiscard]] bool isEnabled() const;
-    [[nodiscard]] bool isActive() const;
-    [[nodiscard]] bool isIdle() const;
     [[nodiscard]] bool isDragging() const { return m_dragging; }
     [[nodiscard]] DwellPhase phase() const { return m_phase; }
     [[nodiscard]] uint64_t timerSeq() const { return m_timerSeq; }
@@ -77,22 +75,22 @@ namespace umbriel {
     [[nodiscard]] std::optional<DwellVisualState> visualState(TimePoint now) const;
     [[nodiscard]] const Config::Input::DwellClick& config() const { return m_config; }
 
-    void updateConfig(const Config::Input::DwellClick& config);
-    void toggleEnabled();
-    void setMode(DwellClickMode mode);
+    bool updateConfig(const Config::Input::DwellClick& config);
+    bool toggleEnabled();
+    bool setMode(DwellClickMode mode);
     void toggleLock();
-    void cancelDrag();
+    bool cancelDrag();
 
     void onMotion(DwellPoint pos, TimePoint now);
     [[nodiscard]] std::optional<DwellClickAction> onTimer(TimePoint now);
     void onPhysicalButton(uint32_t button, bool pressed);
 
     void resetPending();
-    void resetAll();
+    bool resetAll();
 
   private:
     void resetModeIfUnlocked();
-    void clearDrag();
+    bool clearDrag();
     void enterTimedPhase(DwellPhase phase, TimePoint now);
     [[nodiscard]] DwellClickAction triggerClick(TimePoint now);
 

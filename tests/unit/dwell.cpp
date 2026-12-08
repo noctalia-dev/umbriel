@@ -143,8 +143,9 @@ UMBRIEL_TEST(twoDwellDragAndCancelMidDrag) {
   CHECK(dc.onTimer(t).has_value());
   CHECK(dc.isDragging());
 
-  dc.setMode(DwellClickMode::Left);
+  CHECK(dc.setMode(DwellClickMode::Left));
   CHECK(!dc.isDragging());
+  CHECK(!dc.cancelDrag());
 }
 
 UMBRIEL_TEST(physicalClickCancelsPendingAndSyncsDrag) {

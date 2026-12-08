@@ -254,7 +254,7 @@ namespace umbriel {
     updateHideTimer();
     cancelHotCorner();
     updateHotCorner();
-    m_dwell.updateConfig(config().input.dwellClick);
+    releaseDwellDrag(m_dwell.updateConfig(config().input.dwellClick));
     syncDwellTimer();
     if (configured.theme == m_xcursorTheme && configured.size == m_xcursorSize) {
       return;
@@ -1890,20 +1890,30 @@ namespace umbriel {
     grab->workspace->markArrange(false);
   }
 
+  void Cursor::releaseDwellDrag(bool released) {
+    if (!released) {
+      return;
+    }
+    const auto nowMsec = static_cast<uint32_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(DwellClicker::Clock::now().time_since_epoch()).count()
+    );
+    processButton(&m_dwell, nowMsec, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
+  }
+
   void Cursor::dwellToggleEnabled() {
-    m_dwell.toggleEnabled();
+    releaseDwellDrag(m_dwell.toggleEnabled());
     syncDwellTimer();
   }
 
   void Cursor::dwellSetMode(DwellClickMode mode) {
-    m_dwell.setMode(mode);
+    releaseDwellDrag(m_dwell.setMode(mode));
     syncDwellTimer();
   }
 
   void Cursor::dwellToggleLock() { m_dwell.toggleLock(); }
 
   void Cursor::dwellCancelDrag() {
-    m_dwell.cancelDrag();
+    releaseDwellDrag(m_dwell.cancelDrag());
     syncDwellTimer();
   }
 

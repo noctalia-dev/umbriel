@@ -18,13 +18,9 @@ namespace umbriel {
   } // namespace
 
   DwellClicker::DwellClicker(Config::Input::DwellClick config)
-      : m_config(std::move(config)), m_mode(m_config.defaultMode), m_modeLocked(m_config.modeLocked) {}
+      : m_config(config), m_mode(m_config.defaultMode), m_modeLocked(m_config.modeLocked) {}
 
   bool DwellClicker::isEnabled() const { return m_enabledOverride.value_or(m_config.enabled); }
-
-  bool DwellClicker::isActive() const { return m_phase == DwellPhase::Delaying || m_phase == DwellPhase::Dwelling; }
-
-  bool DwellClicker::isIdle() const { return m_phase == DwellPhase::Idle && !m_anchor.has_value(); }
 
   DwellClickState DwellClicker::state() const {
     return DwellClickState{
@@ -57,7 +53,7 @@ namespace umbriel {
     return std::nullopt;
   }
 
-  void DwellClicker::updateConfig(const Config::Input::DwellClick& config) {
+  bool DwellClicker::updateConfig(const Config::Input::DwellClick& config) {
     const Config::Input::DwellClick oldConfig = m_config;
     const bool wasEnabled = isEnabled();
 
@@ -74,43 +70,45 @@ namespace umbriel {
     }
 
     if (wasEnabled && !isEnabled()) {
-      resetAll();
-      return;
+      return resetAll();
     }
     if (config.delayMs != oldConfig.delayMs
         || config.dwellMs != oldConfig.dwellMs
         || config.motionThreshold != oldConfig.motionThreshold) {
       resetPending();
     }
+    return false;
   }
 
-  void DwellClicker::toggleEnabled() {
+  bool DwellClicker::toggleEnabled() {
     const bool target = !isEnabled();
     m_enabledOverride = target;
 
     if (target) {
       resetPending();
-    } else {
-      resetAll();
+      return false;
     }
+    return resetAll();
   }
 
-  void DwellClicker::setMode(DwellClickMode mode) {
+  bool DwellClicker::setMode(DwellClickMode mode) {
     if (m_mode == mode && !m_dragging) {
-      return;
+      return false;
     }
 
     resetPending();
-    clearDrag();
+    const bool released = clearDrag();
     m_mode = mode;
+    return released;
   }
 
   void DwellClicker::toggleLock() { m_modeLocked = !m_modeLocked; }
 
-  void DwellClicker::cancelDrag() {
+  bool DwellClicker::cancelDrag() {
     if (m_dragging) {
-      resetAll();
+      return resetAll();
     }
+    return false;
   }
 
   void DwellClicker::onMotion(DwellPoint pos, TimePoint now) {
@@ -170,11 +168,13 @@ namespace umbriel {
     }
   }
 
-  void DwellClicker::clearDrag() {
-    if (m_dragging) {
-      m_dragging = false;
-      resetModeIfUnlocked();
+  bool DwellClicker::clearDrag() {
+    if (!m_dragging) {
+      return false;
     }
+    m_dragging = false;
+    resetModeIfUnlocked();
+    return true;
   }
 
   void DwellClicker::enterTimedPhase(DwellPhase phase, TimePoint now) {
@@ -193,9 +193,9 @@ namespace umbriel {
     m_stageStartedAt.reset();
   }
 
-  void DwellClicker::resetAll() {
+  bool DwellClicker::resetAll() {
     resetPending();
-    clearDrag();
+    return clearDrag();
   }
 
   DwellClickAction DwellClicker::triggerClick(TimePoint now) {

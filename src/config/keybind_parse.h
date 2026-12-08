@@ -369,37 +369,28 @@ namespace umbriel {
     Drag,
   };
 
+  inline constexpr std::array<std::pair<DwellClickMode, std::string_view>, 5> kDwellClickModes{{
+      {DwellClickMode::Left, "left"},
+      {DwellClickMode::Right, "right"},
+      {DwellClickMode::Middle, "middle"},
+      {DwellClickMode::Double, "double"},
+      {DwellClickMode::Drag, "drag"},
+  }};
+
   constexpr std::string_view dwellClickModeName(DwellClickMode mode) {
-    switch (mode) {
-    case DwellClickMode::Left:
-      return "left";
-    case DwellClickMode::Right:
-      return "right";
-    case DwellClickMode::Middle:
-      return "middle";
-    case DwellClickMode::Double:
-      return "double";
-    case DwellClickMode::Drag:
-      return "drag";
+    for (const auto& [m, name] : kDwellClickModes) {
+      if (m == mode) {
+        return name;
+      }
     }
     return "left";
   }
 
   constexpr std::optional<DwellClickMode> dwellClickModeNamed(std::string_view name) {
-    if (name == "left") {
-      return DwellClickMode::Left;
-    }
-    if (name == "right") {
-      return DwellClickMode::Right;
-    }
-    if (name == "middle") {
-      return DwellClickMode::Middle;
-    }
-    if (name == "double") {
-      return DwellClickMode::Double;
-    }
-    if (name == "drag") {
-      return DwellClickMode::Drag;
+    for (const auto& [m, n] : kDwellClickModes) {
+      if (n == name) {
+        return m;
+      }
     }
     return std::nullopt;
   }

@@ -377,6 +377,7 @@ namespace umbriel {
     void clearDropZonePreview();
     static int onDropZoneDwellTimer(void* data);
     void updateDwellOnMotion();
+    void releaseDwellDrag(bool released);
     void syncDwellTimer();
     static int onDwellTimer(void* data);
     // Present the size the drop will land on, so the drag is already the right
