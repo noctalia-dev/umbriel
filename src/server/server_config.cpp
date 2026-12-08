@@ -192,10 +192,17 @@ namespace umbriel {
   }
   void Server::handleConfigReload(const ConfigReloadResult& result) {
     if (result.success) {
-      if (m_globalShortcuts != nullptr) {
+      const bool systemKeymapChanged = m_keyboards->refreshSystemKeymap();
+      // Reconfiguring the registry cancels pending shortcut reviews. Keep them alive through cosmetic reloads.
+      if (m_globalShortcuts != nullptr
+          && (result.change.globalShortcuts
+              || result.change.keybinds
+              || result.change.general
+              || result.change.input
+              || result.change.securityContextRules
+              || systemKeymapChanged)) {
         m_globalShortcuts->refreshConfig();
       }
-      const bool systemKeymapChanged = m_keyboards->refreshSystemKeymap();
       if (result.change.drm) {
         kLog.warn("DRM configuration changed; restart Umbriel to apply it");
       }
