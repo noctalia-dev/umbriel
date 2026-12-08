@@ -304,6 +304,7 @@ if build_tests
   )
   foreach case_name : [
     'capture-scheduling',
+    'repeat-frame',
     'kinds',
     'reads',
     'uniforms',

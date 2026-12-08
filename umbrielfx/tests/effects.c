@@ -696,6 +696,98 @@ render_frame(struct wlr_scene_output* scene_output, struct wlr_swapchain* swapch
   return render_frame_pending(scene_output, swapchain, false, state);
 }
 
+// The buffer on screen. Display backends keep it locked until the next page
+// flip; the headless backend does not, so the test holds it.
+static struct wlr_buffer* repeat_front;
+
+static void hold_front(struct wlr_buffer* buffer) {
+  if (buffer != NULL) {
+    wlr_buffer_lock(buffer);
+  }
+  if (repeat_front != NULL) {
+    wlr_buffer_unlock(repeat_front);
+  }
+  repeat_front = buffer;
+}
+
+// Builds a frame on `swapchain` and commits it to the fixture output, as the
+// compositor does. Returns the committed buffer, held as the front buffer, or NULL.
+static struct wlr_buffer* commit_frame(
+    struct fixture* fixture, struct wlr_scene_output* scene_output, struct wlr_swapchain* swapchain,
+    bool capture_pending
+) {
+  struct wlr_output_state state;
+  wlr_output_state_init(&state);
+  struct wlr_scene_output_state_options options = {.swapchain = swapchain, .effect_capture_pending = capture_pending};
+  struct wlr_buffer* buffer = NULL;
+  if (wlr_scene_output_build_state(scene_output, &state, &options)
+      && state.buffer != NULL
+      && wlr_output_commit_state(fixture->output, &state)) {
+    buffer = state.buffer;
+    hold_front(buffer);
+  }
+  wlr_output_state_finish(&state);
+  return buffer;
+}
+
+// A frame without damage commits the last composed buffer again instead of
+// composing; damage, captures and a foreign swapchain still compose.
+static bool test_repeat_frame(struct fixture* fixture) {
+  struct wlr_output_state enable;
+  wlr_output_state_init(&enable);
+  wlr_output_state_set_enabled(&enable, true);
+  wlr_output_state_set_custom_mode(&enable, TEST_WIDTH, TEST_HEIGHT, 0);
+  const bool enabled = wlr_output_commit_state(fixture->output, &enable);
+  wlr_output_state_finish(&enable);
+  struct wlr_swapchain* swapchain = create_swapchain(fixture);
+  struct wlr_swapchain* other = create_swapchain(fixture);
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* scene_output = scene != NULL ? wlr_scene_output_create(scene, fixture->output) : NULL;
+  const float red[] = {1.0f, 0.0f, 0.0f, 1.0f};
+  struct wlr_scene_rect* rect = scene != NULL ? wlr_scene_rect_create(&scene->tree, 4, 4, red) : NULL;
+  bool ok =
+      check(enabled && swapchain != NULL && other != NULL && scene_output != NULL && rect != NULL, "repeat setup");
+  if (!ok) {
+    goto out;
+  }
+  wlr_scene_node_set_position(&rect->node, 2, 2);
+
+  struct wlr_buffer* first = commit_frame(fixture, scene_output, swapchain, false);
+  ok &= check(first != NULL, "first frame composes and commits");
+  struct wlr_buffer* repeat = commit_frame(fixture, scene_output, swapchain, false);
+  ok &= check(repeat != NULL && repeat == first, "undamaged frame commits the last composed buffer again");
+
+  wlr_output_lock_attach_render(fixture->output, true);
+  struct wlr_buffer* copied = commit_frame(fixture, scene_output, swapchain, false);
+  wlr_output_lock_attach_render(fixture->output, false);
+  ok &= check(copied != NULL && copied != first, "screencopy lock composes a fresh frame");
+  struct wlr_buffer* captured = commit_frame(fixture, scene_output, swapchain, true);
+  ok &= check(captured != NULL && captured != copied, "pending image capture composes a fresh frame");
+  struct wlr_buffer* foreign = commit_frame(fixture, scene_output, other, false);
+  ok &= check(foreign != NULL && foreign != captured, "another swapchain composes a fresh frame");
+
+  wlr_scene_node_set_position(&rect->node, 10, 2);
+  struct wlr_buffer* moved = commit_frame(fixture, scene_output, other, false);
+  ok &= check(moved != NULL && moved != foreign, "damage composes a fresh frame");
+  struct wlr_buffer* settled = commit_frame(fixture, scene_output, other, false);
+  ok &= check(settled == moved, "the next undamaged frame repeats the moved composition");
+  uint8_t pixel[4];
+  if (settled != NULL && fixture_read_display_pixel(fixture, settled, 11, 3, pixel)) {
+    ok &= check(pixel[2] > 250 && pixel[0] < 5 && pixel[1] < 5, "repeated buffer shows the moved rect");
+  } else {
+    ok = false;
+  }
+
+out:
+  hold_front(NULL);
+  if (scene != NULL) {
+    wlr_scene_node_destroy(&scene->tree.node);
+  }
+  wlr_swapchain_destroy(other);
+  wlr_swapchain_destroy(swapchain);
+  return ok;
+}
+
 // Moving a node must replace its old pixels even when the scene background
 // has alpha. Keep the swapchain alive and verify that the target is reused.
 static bool test_background_clear(struct fixture* fixture) {
@@ -3817,6 +3909,8 @@ int main(int argc, char* argv[]) {
     ok = test_capture_composition(&fixture);
   } else if (strcmp(argv[1], "in-place-shape") == 0) {
     ok = test_in_place_shape(&fixture);
+  } else if (strcmp(argv[1], "repeat-frame") == 0) {
+    ok = test_repeat_frame(&fixture);
   } else if (strcmp(argv[1], "audio-spectrum") == 0) {
     ok = test_audio_spectrum(&fixture);
   } else if (strcmp(argv[1], "output-effects") == 0) {
