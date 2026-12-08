@@ -198,6 +198,7 @@ struct fx_render_rounded_rect_grad_options {
 };
 
 struct fx_render_box_shadow_options {
+  float clip_outset;
   struct wlr_box box;
   struct clipped_fregion clipped_region;
   /* Clip region, leave NULL to disable clipping */
