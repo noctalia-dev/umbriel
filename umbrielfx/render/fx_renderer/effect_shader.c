@@ -288,6 +288,13 @@ bool fx_effect_shader_uses_history(const struct fx_effect_shader* shader) {
   return shader != NULL && shader->previous_tex >= 0;
 }
 
+bool fx_effect_shader_cacheable(const struct fx_effect_shader* shader) {
+  return shader != NULL
+      && !fx_effect_shader_uses_history(shader)
+      && !fx_effect_shader_reads(shader, "umbriel_audio_bands")
+      && !fx_effect_shader_reads(shader, "umbriel_audio_ready");
+}
+
 static GLenum gl_type(enum fx_uniform_type type) {
   switch (type) {
   case FX_UNIFORM_FLOAT:

@@ -319,6 +319,7 @@ if build_tests
     'continuous-sampling',
     'damage-confinement',
     'whole-box-invalidation',
+    'kept-border-effect',
     'transient-policy',
     'margin-damage',
     'move-margin-damage',

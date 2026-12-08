@@ -59,11 +59,29 @@ void fx_effect_shader_bind_parameters(
     struct fx_effect_shader* shader, const struct fx_animation_parameters* parameters
 );
 bool fx_effect_shader_uses_history(const struct fx_effect_shader* shader);
+// Whether the program's result depends only on its capture, geometry and parameters: it reads
+// neither its previous result nor the audio spectrum, so an unchanged input reproduces it.
+bool fx_effect_shader_cacheable(const struct fx_effect_shader* shader);
 
 // Border geometry in buffer pixels relative to the composite box, in unrotated texture axes.
 struct fx_effect_geometry {
   struct wlr_box hole;
   float radius[4]; // tl, tr, br, bl buffer px
+};
+
+// Everything a persistent composite's result depends on besides the pass's
+// format and color handling. `serial` advances with any change to the node,
+// its subtree, its ancestors, or its slots' parameters.
+struct fx_effect_cache_key {
+  uint64_t serial;
+  const struct fx_effect_shader* shader;
+  struct wlr_box box;         // node box, buffer px
+  struct wlr_box logical_box; // node box, logical
+  float scale;                // output scale
+  enum wl_output_transform transform;
+  int expand;
+  bool has_geometry;
+  struct fx_effect_geometry geometry;
 };
 
 #define FX_LIGHT_LEVELS 6
@@ -99,6 +117,7 @@ struct fx_effect_composite {
   const struct fx_animation_parameters* parameters;
   struct wlr_box box;         // node box, buffer px
   struct wlr_box logical_box; // node box, logical
+  float scale;                // output scale
   enum wl_output_transform transform;
   int expand;
   const pixman_region32_t* capture_clip;
@@ -114,8 +133,32 @@ struct fx_effect_composite {
   const float* pointer;                      // umbriel_pointer, uv in the drawn box; NULL unless a cursor kind
   const struct fx_cursor_path* pointer_path;
   const float* audio; // bands followed by availability; NULL supplies zero
+  // The inputs of a result that may be kept in the history entry, so a later
+  // frame with the same inputs draws it without the capture and program. NULL
+  // for programs that read their previous result. The result is kept only
+  // when the entry's last composite had the same key, so inputs that change
+  // every frame never pay for the copy, and only when `cache_complete`.
+  const struct fx_effect_cache_key* cache;
+  // The capture clip covers every pixel of the box a later frame may draw.
+  bool cache_complete;
 };
 
+// Whether the history entry of `output`, `renderer` and `role` holds a result
+// committed for `key`. With a pass, the result must also match its format and
+// color handling. `light` is the cache the composite would emit into; it must
+// still hold that result's emission.
+bool fx_effect_cache_matches(
+    struct fx_animation_history* history, struct wlr_output* output, struct fx_renderer* renderer, unsigned role,
+    const struct fx_effect_cache_key* key, const struct fx_effect_light_cache* light,
+    const struct fx_gles_render_pass* pass
+);
+// Draws the cached result for `composite->cache` over the drawn box, clipped
+// to `composite->output_clip`. False, drawing nothing, when no result matches
+// or drawing fails; a failed draw also drops the result.
+bool fx_render_pass_draw_effect_cache(struct fx_gles_render_pass* pass, const struct fx_effect_composite* composite);
+// The box a composite over `box` draws in: `box` grown by `expand` in buffer
+// pixels, rounded up.
+struct wlr_box fx_effect_composite_drawn_box(const struct wlr_box* box, const struct wlr_box* logical_box, int expand);
 // Pops the capture begun by fx_render_pass_begin_animation and draws it
 // through the composite's program.
 void fx_render_pass_end_effect(struct fx_gles_render_pass* pass, const struct fx_effect_composite* composite);
