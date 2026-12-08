@@ -2894,8 +2894,8 @@ namespace umbriel {
     }
     const wlr_box beforeBox = m_layout->tileBox(&before);
     const wlr_box afterBox = m_layout->tileBox(&after);
-    const double travel =
-        horizontal ? (afterBox.width - beforeBox.width) / 2.0 : (afterBox.height - beforeBox.height) / 2.0;
+    const double difference = horizontal ? afterBox.width - beforeBox.width : afterBox.height - beforeBox.height;
+    const double travel = difference / m_layout->sizeDifferencePerTravel(horizontal ? WLR_EDGE_LEFT : WLR_EDGE_TOP);
     // Moving the later tile's start edge trades size between the two; where the layout cannot move it, the earlier
     // tile's end edge is the same boundary.
     if (!moveTiledEdge(after, horizontal ? WLR_EDGE_LEFT : WLR_EDGE_TOP, travel)) {
