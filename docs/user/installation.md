@@ -7,7 +7,7 @@ Umbriel is packaged for several Linux distributions. Prefer a distribution packa
 
 ## Arch Linux
 
-Umbriel is available in the [extra] repository.
+Umbriel is available in the \[extra] repository.
 
 ```sh
 sudo pacman -S umbriel
