@@ -693,12 +693,30 @@ static const struct wlr_render_pass_impl render_pass_impl = {
 // Initialize the stenciling work. Returns false when the pass target has no
 // stencil buffer, in which case no mask is active and stencil_mask_close and
 // stencil_mask_fini must be skipped.
-static bool stencil_mask_init(struct fx_gles_render_pass* pass) {
+//
+// Only the pixels inside `bounds` are cleared: the masked draw tests the
+// stencil nowhere else, and every mask clears the pixels it tests before it
+// writes, so values another mask left outside them are never read. Clearing
+// the whole target instead costs a full-target stencil write for every blur
+// node in every frame, whatever the damage.
+static bool stencil_mask_init(struct fx_gles_render_pass* pass, const pixman_box32_t* bounds) {
   if (!fx_framebuffer_ensure_stencil(pass->buffer)) {
     return false;
   }
-  glClearStencil(0);
-  glClear(GL_STENCIL_BUFFER_BIT);
+  const int width = pass->buffer->buffer->width;
+  const int height = pass->buffer->buffer->height;
+  const int x1 = bounds->x1 > 0 ? bounds->x1 : 0;
+  const int y1 = bounds->y1 > 0 ? bounds->y1 : 0;
+  const int x2 = bounds->x2 < width ? bounds->x2 : width;
+  const int y2 = bounds->y2 < height ? bounds->y2 : height;
+  if (x2 > x1 && y2 > y1) {
+    // The pass projects with FLIPPED_180, so GL row y is target row y.
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(x1, y1, x2 - x1, y2 - y1);
+    glClearStencil(0);
+    glClear(GL_STENCIL_BUFFER_BIT);
+    glDisable(GL_SCISSOR_TEST);
+  }
   glEnable(GL_STENCIL_TEST);
 
   glStencilFunc(GL_ALWAYS, 1, 0xFF);
@@ -721,12 +739,8 @@ static void stencil_mask_close(bool draw_inside_mask) {
   glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
 }
 
-// Finish stenciling and clear the buffer
-static void stencil_mask_fini(void) {
-  glClearStencil(0);
-  glClear(GL_STENCIL_BUFFER_BIT);
-  glDisable(GL_STENCIL_TEST);
-}
+// Finish stenciling. The next mask clears the pixels it tests itself.
+static void stencil_mask_fini(void) { glDisable(GL_STENCIL_TEST); }
 
 static void render(const struct wlr_box* box, const pixman_region32_t* clip, GLint attrib) {
   pixman_region32_t region;
@@ -3561,11 +3575,25 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
   }
   struct fx_texture* blur_texture = fx_get_texture(wlr_texture);
 
-  // Get a stencil of the window ignoring transparent regions
+  // Visibility/damage regions can extend beyond the node at fractional
+  // output scales. The full-output composite quad must still paint only the
+  // original blur box; the expanded blur kernel is sampling support, not ink.
+  const pixman_region32_t* original_clip = tex_options->base.clip;
+  pixman_region32_t composite_clip;
+  pixman_region32_init_rect(
+      &composite_clip, tex_options->base.dst_box.x, tex_options->base.dst_box.y, tex_options->base.dst_box.width,
+      tex_options->base.dst_box.height
+  );
+  if (original_clip != NULL) {
+    pixman_region32_intersect(&composite_clip, &composite_clip, original_clip);
+  }
+
+  // Get a stencil of the window ignoring transparent regions. The composite
+  // below draws only inside composite_clip, so only that part is cleared.
   bool masked = false;
   const bool has_mask = fx_options->mask_texture_count > 0 || fx_options->tex_options.base.texture != NULL;
   if (fx_options->ignore_alpha > 0.0F && has_mask) {
-    masked = stencil_mask_init(pass);
+    masked = stencil_mask_init(pass, pixman_region32_extents(&composite_clip));
   }
   if (masked) {
     const bool prev_suppress_capture = pass->suppress_capture_draws;
@@ -3588,18 +3616,6 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
     stencil_mask_close(true);
   }
 
-  // Visibility/damage regions can extend beyond the node at fractional
-  // output scales. The full-output composite quad must still paint only the
-  // original blur box; the expanded blur kernel is sampling support, not ink.
-  const pixman_region32_t* original_clip = tex_options->base.clip;
-  pixman_region32_t composite_clip;
-  pixman_region32_init_rect(
-      &composite_clip, tex_options->base.dst_box.x, tex_options->base.dst_box.y, tex_options->base.dst_box.width,
-      tex_options->base.dst_box.height
-  );
-  if (original_clip != NULL) {
-    pixman_region32_intersect(&composite_clip, &composite_clip, original_clip);
-  }
   tex_options->base.clip = &composite_clip;
 
   const bool sampled_optimized = use_optimized && !has_strength;

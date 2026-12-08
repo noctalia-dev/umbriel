@@ -45,6 +45,12 @@ Frame callback requests with no visual changes leave the cache valid. Multiple c
 
 `render/optimized_blur_idle` checks that a background client receives a batch of callbacks without producing captured pixel damage, then verifies new parent and child pixels, child placement, and layer geometry through a blurred window. `render/optimized_blur_layer_exit` covers animated map and unmap transitions.
 
+## Blur transparency masks
+
+A blur node with `ignore_alpha` writes its window's opaque pixels into the target's stencil and composites the blur only where the stencil is set. The stencil is cleared with a scissor limited to the bounding box of the composite's clip, the pixels that composite tests, and is not cleared again afterwards. Clearing the whole target cost two full-target stencil writes per blur node in every frame, whatever the damage: in a headless 5120x2160 hover frame they took about 130 of the 312 microseconds of GPU time spent before submission. Every mask clears the pixels it tests before it writes them, so stencil values another mask left elsewhere, earlier in the frame or in a previous one, are never read.
+
+`effects-blur-mask-damage` repaints a hover-sized change that opens a hole in a masked window and compares the damaged frame with a full repaint, with a live blur and with the optimized cache. It then stacks two masked windows in one frame, with a hole on the upper window's edge over the lower window's mask, and checks that the hole matches a frame without the upper blur. Skipping the clear, clearing vertically flipped rows, or clearing one pixel short of the bounds each fails it.
+
 ## Retained scratch
 
 Transient scratch buffers are reused for eight idle rendered frames, avoiding allocation churn when a 30 Hz background update arrives between 144 Hz animation frames. Buffers kept beyond the original two-frame grace period share a 32 MiB budget per output; the oldest idle entries are evicted first. Active leases and the current working set are excluded from that cap. Persistent blur-cache eviction is unchanged.

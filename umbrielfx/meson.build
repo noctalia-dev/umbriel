@@ -326,6 +326,7 @@ if build_tests
     'effect-bounds',
     'border-geometry',
     'blur-bounds',
+    'blur-mask-damage',
     'border-geometry-tree',
     'border-light',
     'border-light-capture',
