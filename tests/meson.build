@@ -2,25 +2,32 @@
 # needs compositor code. Either way a test never lists or recompiles a source.
 unit_tests = [
   ['overview-navigation', ['unit/overview_navigation.cpp'], []],
+  ['overview-spread-geometry', ['unit/overview_spread_geometry.cpp'], []],
   ['gesture-physics', ['unit/gesture_physics.cpp'], []],
+  ['swipe-binding', ['unit/swipe_binding.cpp'], []],
   ['overview-preview-geometry', ['unit/overview_preview_geometry.cpp'], [umbriel_core_dep]],
   ['presented-crop', ['unit/presented_crop.cpp'], []],
   ['scene-node', ['unit/scene_node.cpp'], []],
   ['scene-clip', ['unit/scene_clip.cpp'], [wayland_server_dep]],
   ['xwayland-outputs', ['unit/xwayland_outputs.cpp'], [umbriel_core_dep]],
   ['xwayland-xsettings', ['unit/xwayland_xsettings.cpp'], []],
+  ['xwayland-wm-icon', ['unit/xwayland_wm_icon.cpp'], []],
   ['presentation', ['unit/presentation.cpp'], [umbriel_core_dep]],
   ['animation', ['unit/animation.cpp'], [umbriel_core_dep]],
   ['application-scope', ['unit/application_scope.cpp'], [umbriel_core_dep], [], ['-Wl,--wrap=umbrielCloseRange']],
+  ['session-ready', ['unit/session_ready.cpp'], [umbriel_core_dep]],
+  ['toplevel-icon', ['unit/toplevel_icon.cpp'], [umbriel_core_dep, wayland_server_dep]],
   ['shader-source', ['unit/shader_source.cpp'], []],
   ['effects', ['unit/effects.cpp'], []],
   ['effect-selection', ['unit/effect_selection.cpp'], []],
   ['window-opacity-blur', ['unit/window_opacity_blur.cpp'], [umbriel_core_dep]],
+  ['blur-region', ['unit/blur_region.cpp'], [umbriel_core_dep]],
   ['value-parse', ['unit/value_parse.cpp'], []],
   ['keybind-parse', ['unit/keybind_parse.cpp'], []],
   ['lid-state', ['unit/lid_state.cpp'], []],
   ['output-enable-overrides', ['unit/output_enable_overrides.cpp'], []],
   ['modifier-tap', ['unit/modifier_tap.cpp'], []],
+  ['pending-releases', ['unit/pending_releases.cpp'], []],
   ['keyboard-layout', ['unit/keyboard_layout.cpp'], []],
   [
     'event-pacer',
@@ -42,18 +49,29 @@ unit_tests = [
   ['shortcuts-inhibit', ['unit/shortcuts_inhibit.cpp'], []],
   ['vt-switch', ['unit/vt_switch.cpp'], []],
   ['shortcut-keysym', ['unit/shortcut_keysym.cpp'], []],
+  ['global-shortcut-trigger', ['unit/global_shortcut_trigger.cpp'], []],
+  ['global-shortcuts-registry', ['unit/global_shortcuts_registry.cpp'], [umbriel_core_dep]],
+  ['global-shortcuts-input', ['unit/global_shortcuts_input.cpp'], [umbriel_core_dep]],
+  ['shortcut-approval', ['unit/shortcut_approval.cpp'], [umbriel_core_dep]],
+  ['global-shortcuts-store', ['unit/global_shortcuts_store.cpp'], [umbriel_core_dep], [], ['-Wl,--wrap=renameat']],
+  ['global-shortcuts-bridge', ['unit/global_shortcuts_bridge.cpp', global_shortcuts_client_h], [umbriel_core_dep]],
   ['xcursor-matcher', ['unit/xcursor_matcher.cpp'], []],
   ['output-direction', ['unit/output_direction.cpp'], []],
   ['output-identity', ['unit/output_identity.cpp'], []],
   ['output-mode-selection', ['unit/output_mode_selection.cpp'], []],
   ['cursor-plane-pace', ['unit/cursor_plane_pace.cpp'], []],
   ['output-frame-schedule', ['unit/output_frame_schedule.cpp'], []],
+  ['output-vrr-transition', ['unit/output_vrr_transition.cpp'], []],
   ['output-direct-scanout', ['unit/output_direct_scanout.cpp'], []],
   ['output-hdr-transition', ['unit/output_hdr_transition.cpp'], []],
+  ['output-connector-hdr-state', ['unit/output_connector_hdr_state.cpp'], []],
   ['output-format-sequence', ['unit/output_format_sequence.cpp'], []],
   ['output-gamma-transition', ['unit/output_gamma_transition.cpp'], []],
   ['hdr-metadata', ['unit/hdr_metadata.cpp'], [umbriel_core_dep]],
+  # Client-ICC cases skip at runtime when lcms2 is absent at build time.
   ['color-description', ['unit/color_description.cpp'], [umbriel_core_dep]],
+  # ICC cases skip at runtime when lcms2 is absent at build time.
+  ['colorimetry', ['unit/colorimetry.cpp'], [umbriel_core_dep]],
   ['hdr-format', ['unit/hdr_format.cpp'], []],
   ['sdr-format', ['unit/sdr_format.cpp'], []],
   ['layout-struts', ['unit/layout_struts.cpp'], []],
@@ -63,6 +81,7 @@ unit_tests = [
   ['master-layout', ['unit/master_layout.cpp'], []],
   ['stacking-layout', ['unit/stacking_layout.cpp'], []],
   ['tabbed-layout', ['unit/tabbed_layout.cpp'], []],
+  ['tile-edge', ['unit/tile_edge.cpp'], []],
   ['cheatsheet-rows', ['unit/cheatsheet_rows.cpp'], []],
   ['shortcut-labels', ['unit/shortcut_labels.cpp'], []],
   ['border-ring', ['unit/border_ring.cpp'], []],
@@ -74,6 +93,7 @@ unit_tests = [
   ['preset-cycle', ['unit/preset_cycle.cpp'], []],
   ['maximize', ['unit/maximize.cpp'], []],
   ['deferred-unfullscreen', ['unit/deferred_unfullscreen.cpp'], []],
+  ['popup-constraint', ['unit/popup_constraint.cpp'], []],
   ['config-section', ['unit/config_section.cpp'], []],
   ['config-change', ['unit/config_change.cpp'], []],
   ['config-schema', ['unit/config_schema.cpp'], [umbriel_core_dep]],
@@ -90,6 +110,7 @@ unit_tests = [
   ['drm-policy', ['unit/drm_policy.cpp'], []],
   ['config-watcher', ['unit/config_watcher.cpp'], [umbriel_core_dep]],
   ['action-registry', ['unit/action_registry.cpp'], [umbriel_core_dep]],
+  ['completion', ['unit/completion.cpp'], [umbriel_core_dep]],
   ['ipc-commands', ['unit/ipc_commands.cpp'], [umbriel_core_dep]],
   ['config-resolve', ['unit/config_resolve.cpp'], []],
   # Reads docs/user/actions.md from the source tree: the doc's tables are generated from the same spec strings the CLI
@@ -201,7 +222,7 @@ drag_client = executable(
     xdg_shell_client_h, xdg_shell_client_c,
     xdg_activation_client_h, xdg_activation_client_c,
   ],
-  dependencies: [wayland_client_dep],
+  dependencies: [wayland_client_dep, xkbcommon_dep],
 )
 
 # Harness helper that reserves an exclusive zone on a named output. Output
@@ -263,6 +284,22 @@ foreign_toplevel_client = executable(
     foreign_toplevel_client_c,
   ],
   dependencies: [wayland_client_dep],
+)
+
+toplevel_icon_client = executable(
+  'toplevel-icon-client',
+  [
+    'harness/clients/toplevel_icon_client.cpp',
+    xdg_shell_client_h,
+    xdg_shell_client_c,
+    xdg_toplevel_icon_client_h,
+    xdg_toplevel_icon_client_c,
+    ext_foreign_toplevel_list_client_h,
+    ext_foreign_toplevel_list_protocol_c,
+    toplevel_icon_client_h,
+    toplevel_icon_protocol_c,
+  ],
+  dependencies: [wayland_client_dep, libdrm_dep, xcb_dep],
 )
 
 # Harness helper that unmaps its toplevel on a close request without destroying
@@ -359,6 +396,18 @@ idle_inhibit_client = executable(
   dependencies: [wayland_client_dep],
 )
 
+# Harness helper that holds an ext-idle-notification and reports when it idles
+# and resumes.
+idle_notify_client = executable(
+  'idle-notify-client',
+  [
+    'harness/clients/idle_notify_client.cpp',
+    ext_idle_notify_client_h,
+    ext_idle_notify_client_c,
+  ],
+  dependencies: [wayland_client_dep],
+)
+
 # Harness helper that locks the session through ext-session-lock and unlocks it
 # on demand, so checks can compare compositor state across a real lock cycle.
 lock_client = executable(
@@ -391,6 +440,19 @@ color_feedback_client = executable(
     xdg_shell_client_c,
     color_management_client_h,
     color_management_client_c,
+  ],
+  dependencies: [wayland_client_dep],
+)
+
+# Harness helper that asks for backdrop blur through ext_background_effect_v1 and applies regions on demand.
+background_effect_client = executable(
+  'background-effect-client',
+  [
+    'harness/clients/background_effect_client.cpp',
+    xdg_shell_client_h,
+    xdg_shell_client_c,
+    ext_background_effect_client_h,
+    ext_background_effect_client_c,
   ],
   dependencies: [wayland_client_dep],
 )
@@ -527,10 +589,14 @@ capture_client = executable(
     ext_image_capture_source_client_c,
     ext_image_copy_capture_client_h,
     ext_image_copy_capture_client_c,
+    capture_scale_client_h,
+    capture_scale_protocol_c,
+    linux_dmabuf_client_h,
+    linux_dmabuf_client_c,
     ext_foreign_toplevel_list_client_h,
-    ext_foreign_toplevel_list_client_c,
+    ext_foreign_toplevel_list_protocol_c,
   ],
-  dependencies: [wayland_client_dep],
+  dependencies: [wayland_client_dep, libdrm_dep, dependency('gbm')],
 )
 
 # Uses real backend devices in an isolated compositor to verify physical consent.
@@ -544,11 +610,18 @@ input_capture_client = executable(
   ['harness/clients/input_capture_client.cpp', input_capture_client_h, input_capture_protocol_c],
   dependencies: [wayland_client_dep, dependency('libei-1.0', version: '>=1.3')],
 )
+global_shortcuts_client = executable(
+  'global-shortcuts-client',
+  ['harness/clients/global_shortcuts_client.cpp', global_shortcuts_client_h],
+  dependencies: [umbriel_core_dep],
+)
 
 harness_client_targets = [
   input_capture_compositor,
   input_capture_client,
+  global_shortcuts_client,
   color_feedback_client,
+  background_effect_client,
   pixel_probe,
   capture_client,
   pointer_client,
@@ -561,12 +634,14 @@ harness_client_targets = [
   data_control_client,
   workspace_client,
   foreign_toplevel_client,
+  toplevel_icon_client,
   unmap_client,
   popup_client,
   subsurface_client,
   fractional_client,
   syncobj_client,
   idle_inhibit_client,
+  idle_notify_client,
   lock_client,
   security_context_client,
   seat_log_client,

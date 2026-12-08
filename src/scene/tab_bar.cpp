@@ -35,6 +35,12 @@ namespace umbriel {
     if (m_tree != nullptr) {
       wlr_scene_node_destroy(&m_tree->node);
     }
+    for (Slot* slot : {&m_previousButton, &m_nextButton}) {
+      releaseLabelBuffer(*slot);
+    }
+    for (Slot& slot : m_slots) {
+      releaseLabelBuffer(slot);
+    }
   }
 
   void TabBar::setModel(TabBarModel model) {
@@ -158,11 +164,11 @@ namespace umbriel {
   wlr_box TabBar::layoutBox() const {
     int frameX = 0;
     int frameY = 0;
-    if (!drawn()
-        || m_tree->node.parent == nullptr
-        || !wlr_scene_node_coords(&m_tree->node.parent->node, &frameX, &frameY)) {
+    if (!drawn() || m_tree->node.parent == nullptr) {
       return {};
     }
+    // The position holds while the window tree is hidden under the overview.
+    wlr_scene_node_coords(&m_tree->node.parent->node, &frameX, &frameY);
     const wlr_box local = localBox();
     return {.x = frameX + local.x, .y = frameY + local.y, .width = local.width, .height = local.height};
   }
@@ -293,8 +299,13 @@ namespace umbriel {
         return;
       }
       slot.label->point_accepts_input = rejectInput;
-    } else {
+    } else if (label->buffer != slot.labelBuffer) {
+      // Setting a buffer drops the uploaded texture, so only a different label is set.
       wlr_scene_buffer_set_buffer(slot.label, label->buffer);
+    }
+    if (label->buffer != slot.labelBuffer) {
+      releaseLabelBuffer(slot);
+      slot.labelBuffer = wlr_buffer_lock(label->buffer);
     }
     wlr_scene_buffer_set_dest_size(slot.label, std::max(1, zoomed(label->width)), std::max(1, zoomed(label->height)));
     wlr_scene_buffer_set_opacity(slot.label, alpha);
@@ -318,6 +329,14 @@ namespace umbriel {
     if (slot.label != nullptr) {
       wlr_scene_node_destroy(&slot.label->node);
       slot.label = nullptr;
+    }
+    releaseLabelBuffer(slot);
+  }
+
+  void TabBar::releaseLabelBuffer(Slot& slot) {
+    if (slot.labelBuffer != nullptr) {
+      wlr_buffer_unlock(slot.labelBuffer);
+      slot.labelBuffer = nullptr;
     }
   }
 

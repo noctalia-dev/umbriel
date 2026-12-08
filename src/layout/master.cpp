@@ -17,8 +17,6 @@ namespace umbriel {
 
   namespace {
 
-    constexpr double kFullWidth = 0.9;
-
     struct MasterSnapshot final : LayoutSnapshot {
       struct Row {
         LayoutMemberId member = 0;
@@ -36,7 +34,6 @@ namespace umbriel {
       TabState secondStackTabs;
       size_t members = 0;
       double masterFraction = -1.0;
-      double savedFraction = 0.0;
     };
 
     std::pair<int, int> columnWidths(int contentWidth, int gap, double masterFraction) {
@@ -381,7 +378,7 @@ namespace umbriel {
     snapshot->secondStackTabs = m_secondStack.tabs;
     snapshot->members = capture.members.size();
     snapshot->masterFraction = m_masterFrac;
-    snapshot->savedFraction = m_savedFrac;
+    saveMaximized(*snapshot, capture.members);
     return capture;
   }
 
@@ -419,7 +416,7 @@ namespace umbriel {
       }
     }
     m_masterFrac = snapshot->masterFraction;
-    m_savedFrac = snapshot->savedFraction;
+    restoreMaximized(*snapshot, members);
     m_targets.clear();
     rebuildColumns();
     return true;
@@ -451,9 +448,9 @@ namespace umbriel {
       column.widthFrac = area == &m_master ? masterFrac() : sideFrac;
       if (area->tabs.tabbed()) {
         column.tabs.form(0, area->views.size(), area->tabs.active(), area->tabs.bar());
-        // Export the group's total extent without changing the rows restored by untabbing.
+        // Export the group as one row of its rows' average extent without changing the rows restored by untabbing.
         const double weight = std::accumulate(area->weights.begin(), area->weights.end(), 0.0);
-        column.heightWeights.assign(area->views.size(), weight);
+        column.heightWeights.assign(area->views.size(), weight / static_cast<double>(area->views.size()));
       } else {
         column.heightWeights = area->weights;
       }
@@ -705,6 +702,9 @@ namespace umbriel {
       return;
     }
     eraseFromAreas(view);
+    if (view == m_maximized) {
+      m_maximized = nullptr;
+    }
     if (wasMaster && m_master.views.empty()) {
       if (Area* stack = promotionStack(); stack != nullptr) {
         View* promoted = stack->views.front();
@@ -729,6 +729,7 @@ namespace umbriel {
 
   void MasterStackLayout::arrange(const wlr_box& usable) {
     foldSecondStack();
+    setMaximizedArea(usable);
     m_targets.clear();
     const wlr_box content = contentArea(usable);
     const int gap = m_config != nullptr ? m_config->totalGap : 0;
@@ -838,6 +839,10 @@ namespace umbriel {
   }
 
   wlr_box MasterStackLayout::targetBox(const View* view) const {
+    wlr_box box{};
+    if (maximizedBox(view, box)) {
+      return box;
+    }
     const auto it = std::ranges::find_if(m_targets, [view](const LayoutTarget& target) { return target.view == view; });
     if (it == m_targets.end()) {
       return {};
@@ -922,37 +927,9 @@ namespace umbriel {
     );
   }
 
-  bool MasterStackLayout::toggleFullWidth(int columnIndex) {
-    if (!widthAdjustable() || visualArea(columnIndex) == nullptr) {
-      return false;
-    }
-    const Area* area = visualArea(columnIndex);
-    const double current = widthFraction(columnIndex);
-    if (current >= kFullWidth - kFractionEpsilon) {
-      double restore = m_savedFrac;
-      if (restore <= 0.0) {
-        const double defaultFraction = m_config->master.defaultWidthFraction;
-        if (area == &m_master) {
-          restore = defaultFraction;
-        } else {
-          restore = masterIsCenter() ? (1.0 - defaultFraction) / 2.0 : 1.0 - defaultFraction;
-        }
-      }
-      m_savedFrac = 0.0;
-      setWidthFraction(columnIndex, restore);
-      return false;
-    }
-    m_savedFrac = current;
-    setWidthFraction(columnIndex, kFullWidth);
-    m_savedFrac = current;
-    return true;
-  }
+  bool MasterStackLayout::toggleFullWidth(int columnIndex) { return toggleMaximizedColumn(columnIndex); }
 
-  bool MasterStackLayout::isFullWidth(int columnIndex) const {
-    return widthAdjustable()
-        && visualArea(columnIndex) != nullptr
-        && widthFraction(columnIndex) >= kFullWidth - kFractionEpsilon;
-  }
+  bool MasterStackLayout::isFullWidth(int columnIndex) const { return isMaximizedColumn(columnIndex); }
 
   bool MasterStackLayout::setWidthFraction(int columnIndex, double fraction) {
     if (!widthAdjustable()) {
@@ -970,16 +947,12 @@ namespace umbriel {
       m_masterFrac = masterIsCenter() ? 1.0 - 2.0 * used : 1.0 - used;
     }
     m_masterFrac = std::clamp(m_masterFrac, 0.1, 0.9);
-    m_savedFrac = 0.0;
+    m_maximized = nullptr;
     rebuildColumns();
     return true;
   }
 
-  void MasterStackLayout::clearFullWidthState(int columnIndex) {
-    if (widthAdjustable() && visualArea(columnIndex) != nullptr) {
-      m_savedFrac = 0.0;
-    }
-  }
+  void MasterStackLayout::clearFullWidthState(int columnIndex) { clearMaximizedColumn(columnIndex); }
 
   double MasterStackLayout::widthFraction(int columnIndex) const {
     const Area* area = visualArea(columnIndex);
@@ -1019,6 +992,7 @@ namespace umbriel {
     const double others = total - area->weights[index];
     const double target = std::clamp(fraction, 0.1, 0.95);
     area->weights[index] = target * others / (1.0 - target);
+    m_maximized = nullptr;
     rebuildColumns();
     return true;
   }
@@ -1068,6 +1042,11 @@ namespace umbriel {
     return edges & resizableEdges(view);
   }
 
+  double MasterStackLayout::sizeDifferencePerTravel(uint32_t edge) const {
+    // A centered master grows by twice the travel while the column beside it shrinks by the travel.
+    return masterIsCenter() && (edge & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0 ? 3.0 : 2.0;
+  }
+
   std::unique_ptr<ResizeGrab> MasterStackLayout::beginResize(View* view, uint32_t edges, const wlr_box& usable) {
     Area* area = areaOf(view);
     if (area == nullptr) {
@@ -1113,7 +1092,7 @@ namespace umbriel {
     if (horizontalFraction == nullptr && upperRow < 0) {
       return nullptr;
     }
-    m_savedFrac = 0.0;
+    m_maximized = nullptr;
     return std::make_unique<MasterResizeGrab>(
         this, horizontalFraction, masterFrac(), horizontalSpan, horizontalSign, area, upperRow, weightSum, upperHeight,
         lowerHeight

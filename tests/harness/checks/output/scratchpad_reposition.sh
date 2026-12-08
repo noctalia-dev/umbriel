@@ -196,10 +196,10 @@ wait_for_field h 220
 wait_for_field scratchpad ""
 for _ in $(seq 80); do
   workspace=$(field_of workspace)
-  [[ $workspace == HEADLESS-2:* ]] && break
+  [[ $("$UMBRIEL" windows --json | jq -r --arg t "$TITLE" '.[] | select(.title == $t) | .output') == HEADLESS-2 ]] && break
   sleep 0.1
 done
-if [[ $workspace != HEADLESS-2:* ]]; then
+if [[ $("$UMBRIEL" windows --json | jq -r --arg t "$TITLE" '.[] | select(.title == $t) | .output') != HEADLESS-2 ]]; then
   echo "restored window lost its saved HEADLESS-2 workspace: $(windows)"
   exit 1
 fi

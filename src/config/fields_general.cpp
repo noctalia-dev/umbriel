@@ -18,10 +18,19 @@ namespace umbriel {
 
   namespace {
 
-    constexpr std::array<std::string_view, 8> kReservedEnvironmentNames{
-        "WAYLAND_DISPLAY",     "WAYLAND_SOCKET",      "DISPLAY",          "UMBRIEL_SOCKET", "LIBEI_SOCKET",
-        "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "XDG_SESSION_TYPE",
+    constexpr std::array<std::string_view, 9> kReservedEnvironmentNames{
+        "WAYLAND_DISPLAY",     "WAYLAND_SOCKET",      "DISPLAY",          "UMBRIEL_SOCKET",         "LIBEI_SOCKET",
+        "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "XDG_SESSION_TYPE", "UMBRIEL_DINIT_READY_FD",
     };
+
+    const registry::Choices<TitleAlign>& titleAligns() {
+      static const registry::Choices<TitleAlign> choices{
+          {.name = "left", .value = TitleAlign::Left},
+          {.name = "center", .value = TitleAlign::Center},
+          {.name = "right", .value = TitleAlign::Right},
+      };
+      return choices;
+    }
 
     const registry::Fields<Config::Colors>& colorFields() {
       using registry::color;
@@ -106,8 +115,11 @@ namespace umbriel {
                   {.name = "never", .value = TitleBarButtonGlyph::Never},
               }
           ),
+          integer("button_glyph_size", -1, 128, &A::TitleBar::buttonGlyphSize),
+          real("button_glyph_stroke", -1.0, 16.0, &A::TitleBar::buttonGlyphStroke),
           boolean("button_background", &A::TitleBar::buttonBackground),
           registry::text("font", &A::TitleBar::font),
+          registry::choice("title_align", &A::TitleBar::titleAlign, titleAligns()),
           registry::choice(
               "button_position", &A::TitleBar::buttonPosition,
               {
@@ -126,10 +138,15 @@ namespace umbriel {
           ),
       };
       static const registry::Fields<A::Blur> blur{
-          boolean("enabled", &A::Blur::enabled),          boolean("optimized", &A::Blur::optimized),
-          integer("passes", 0, 8, &A::Blur::passes),      integer("radius", 0, 100, &A::Blur::radius),
-          real("noise", 0.0, 1.0, &A::Blur::noise),       real("brightness", 0.0, 2.0, &A::Blur::brightness),
-          real("contrast", 0.0, 2.0, &A::Blur::contrast), real("saturation", 0.0, 2.0, &A::Blur::saturation),
+          boolean("enabled", &A::Blur::enabled),
+          boolean("client_requests", &A::Blur::clientRequests),
+          boolean("optimized", &A::Blur::optimized),
+          integer("passes", 0, 8, &A::Blur::passes),
+          integer("radius", 0, 100, &A::Blur::radius),
+          real("noise", 0.0, 1.0, &A::Blur::noise),
+          real("brightness", 0.0, 2.0, &A::Blur::brightness),
+          real("contrast", 0.0, 2.0, &A::Blur::contrast),
+          real("saturation", 0.0, 2.0, &A::Blur::saturation),
       };
       static const registry::Fields<A::Shadow> shadow{
           boolean("enabled", &A::Shadow::enabled),
@@ -161,14 +178,7 @@ namespace umbriel {
           integer("gap", -1, 500, &A::TabBar::gap),
           integer("corner_radius", -1, 100, &A::TabBar::cornerRadius),
           registry::text("title_format", &A::TabBar::titleFormat),
-          registry::choice(
-              "title_align", &A::TabBar::titleAlign,
-              {
-                  {.name = "left", .value = TitleAlign::Left},
-                  {.name = "center", .value = TitleAlign::Center},
-                  {.name = "right", .value = TitleAlign::Right},
-              }
-          ),
+          registry::choice("title_align", &A::TabBar::titleAlign, titleAligns()),
           boolean("visible", &A::TabBar::visible),
           boolean("hide_when_single", &A::TabBar::hideWhenSingle),
           integer("max_tabs", 0, 64, &A::TabBar::maxTabs),
@@ -232,13 +242,21 @@ namespace umbriel {
       using registry::boolean;
       using registry::real;
       using O = Config::Overview;
+      using S = O::Spread;
+      static const registry::Fields<S> spread{
+          boolean("all_workspaces", &S::allWorkspaces),
+          boolean("all_outputs", &S::allOutputs),
+      };
       static const registry::Fields<O> fields{
+          registry::table("spread", &O::spread, spread),
           real("zoom", 0.1, 0.75, &O::zoom),
           real("scroll_factor_horizontal", 0.1, 10.0, &O::scrollFactorHorizontal),
           real("scroll_factor_vertical", 0.1, 10.0, &O::scrollFactorVertical),
           boolean("background_blur", &O::backgroundBlur),
           boolean("workspace_wallpaper", &O::workspaceWallpaper),
           boolean("shortcuts", &O::shortcuts),
+          boolean("titles", &O::titles),
+          boolean("close_buttons", &O::closeButtons),
           registry::custom<O>(
               "shortcut_keys", registry::KeyDescription("string"),
               [](const toml::node& node, const std::string& path, O& target, registry::ReadContext&) {
@@ -308,6 +326,10 @@ namespace umbriel {
       static const registry::Fields<W> fields{
           registry::boolean("back_and_forth", &W::backAndForth),
           registry::boolean("empty_above", &W::emptyAbove),
+          registry::choice(
+              "cross_output_switch", &W::crossOutputSwitch,
+              {{.name = "focus", .value = CrossOutputSwitch::Focus}, {.name = "pull", .value = CrossOutputSwitch::Pull}}
+          ),
       };
       return fields;
     }

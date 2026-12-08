@@ -47,38 +47,27 @@ namespace umbriel {
       if (const auto* count = std::get_if<size_t>(&inventory)) {
         return *count;
       }
-      return std::get<std::vector<std::string>>(inventory).size();
+      if (const auto* names = std::get_if<std::vector<std::string>>(&inventory)) {
+        return names->size();
+      }
+      return 0;
     }
 
     bool workspaceRuleMatches(const WorkspaceConfig& rule, const OutputRule::WorkspaceInventory& inventory) {
       if (rule.index) {
+        if (std::holds_alternative<OutputRule::GlobalWorkspaces>(inventory)) {
+          return *rule.index >= 1 && static_cast<size_t>(*rule.index) <= kMaxWorkspaces;
+        }
         return static_cast<size_t>(*rule.index) <= workspaceInventorySize(inventory);
       }
-      const auto* names = std::get_if<std::vector<std::string>>(&inventory);
-      return names != nullptr && std::ranges::find(*names, rule.name) != names->end();
+      return !rule.name.empty();
     }
 
     bool dynamicRuleMatches(const WorkspaceConfig& rule) {
       if (rule.index) {
         return *rule.index >= 1 && static_cast<size_t>(*rule.index) <= kMaxWorkspaces;
       }
-      // A name rule declares a persistent named member of every matching
-      // dynamic output. Numeric-looking names remain names and are not folded
-      // into positional selectors.
       return !rule.name.empty();
-    }
-
-    std::vector<std::string> dynamicWorkspaceNames(const Config& config, const OutputIdentity& identity) {
-      std::vector<std::string> names;
-      for (const WorkspaceConfig& rule : config.workspaceRules) {
-        if (rule.name.empty()
-            || (!rule.output.empty() && outputNameMatch(identity, rule.output) == OutputNameMatch::None)
-            || std::ranges::find(names, rule.name) != names.end()) {
-          continue;
-        }
-        names.push_back(rule.name);
-      }
-      return names;
     }
 
     void applyWorkspaceLayoutOverrides(
@@ -135,6 +124,11 @@ namespace umbriel {
       if (overrides.stacking.dropZones) {
         resolved.stacking.dropZones = *overrides.stacking.dropZones;
       }
+      for (const auto member : kDropZoneActionMembers) {
+        if (const std::optional<DropZoneAction>& action = overrides.stacking.dropZoneActions.*member) {
+          resolved.stacking.dropZoneActions.*member = action;
+        }
+      }
       if (overrides.extentPresets) {
         resolved.extentPresets = *overrides.extentPresets;
       }
@@ -168,19 +162,53 @@ namespace umbriel {
     // A rule without a pattern places no constraint, which an empty pattern does not change. With any, the value must
     // be present and one of them must match: a client that never set an identity string matches nothing, while one that
     // set it to empty matches a pattern accepting the empty string.
+    constexpr size_t kMaxRuleMatchLength = 1024;
+
     bool patternMatches(const RegexPatterns& patterns, const std::optional<std::string_view>& value) {
       if (!patterns.constrains()) {
         return true;
       }
-      return value.has_value() && std::ranges::any_of(patterns.regexes, [&](const std::regex& regex) {
-               return std::regex_search(value->begin(), value->end(), regex);
-             });
+      if (!value.has_value()) {
+        return false;
+      }
+      // Client-controlled titles and IDs can be arbitrarily long; cap before backtracking regex matching.
+      const std::string_view bounded = value->substr(0, kMaxRuleMatchLength);
+      return std::ranges::any_of(patterns.regexes, [&](const std::regex& regex) {
+        return std::regex_search(bounded.begin(), bounded.end(), regex);
+      });
+    }
+
+    // `match.output` searches the connector name and the EDID descriptor, so a rule can name a port
+    // ("HDMI-A-1") or a panel ("AU Optronics 0x6693 Unknown"). Like output rules, a display reporting no
+    // EDID fields at all only answers to its connector: its descriptor would be "Unknown Unknown Unknown".
+    bool outputPatternMatches(const RegexPatterns& patterns, const OutputIdentity* output) {
+      if (!patterns.constrains()) {
+        return true;
+      }
+      if (output == nullptr) {
+        return false;
+      }
+      const auto matches = [&](std::string_view value) {
+        return !value.empty() && std::ranges::any_of(patterns.regexes, [&](const std::regex& regex) {
+          return std::regex_search(value.begin(), value.end(), regex);
+        });
+      };
+      if (matches(output->connector)) {
+        return true;
+      }
+      if (output->make.empty() && output->model.empty() && output->serial.empty()) {
+        return false;
+      }
+      return matches(outputDescriptor(*output));
     }
 
     // Unlike window rules, the whole value must match: a substring grant would let an application choose an ID
     // embedding someone else's pattern.
     bool matchesWhole(const RegexPatterns& patterns, std::string_view value) {
-      return !value.empty() && std::ranges::any_of(patterns.regexes, [&](const std::regex& regex) {
+      if (value.empty() || value.size() > kMaxRuleMatchLength) {
+        return false;
+      }
+      return std::ranges::any_of(patterns.regexes, [&](const std::regex& regex) {
         return std::regex_match(value.begin(), value.end(), regex);
       });
     }
@@ -242,14 +270,16 @@ namespace umbriel {
 
   ResolvedWindowRule resolveWindowRules(
       const Config& config, std::optional<std::string_view> appId, std::optional<std::string_view> title,
-      std::optional<std::string_view> xdgTag, ContentType contentType, const WindowRuleState& state, uint64_t uptimeMs
+      std::optional<std::string_view> xdgTag, ContentType contentType, const WindowRuleState& state, uint64_t uptimeMs,
+      const OutputIdentity* output
   ) {
     ResolvedWindowRule resolved;
 
     for (const auto& rule : config.windowRules) {
       if (!patternMatches(rule.appIdPatterns, appId)
           || !patternMatches(rule.titlePatterns, title)
-          || !patternMatches(rule.xdgTagPatterns, xdgTag)) {
+          || !patternMatches(rule.xdgTagPatterns, xdgTag)
+          || !outputPatternMatches(rule.outputPatterns, output)) {
         continue;
       }
       if (rule.matchContentType && *rule.matchContentType != contentType) {
@@ -263,6 +293,12 @@ namespace umbriel {
         continue;
       }
       if (rule.matchFloating && *rule.matchFloating != state.floating) {
+        continue;
+      }
+      if (rule.matchFullscreen && *rule.matchFullscreen != state.fullscreen) {
+        continue;
+      }
+      if (rule.matchMaximized && *rule.matchMaximized != state.maximized) {
         continue;
       }
       if (rule.matchMaximizedToEdges && *rule.matchMaximizedToEdges != state.maximizedToEdges) {
@@ -359,6 +395,9 @@ namespace umbriel {
       if (rule.focusOnActivate) {
         resolved.focusOnActivate = rule.focusOnActivate;
       }
+      if (rule.windowedFullscreen) {
+        resolved.windowedFullscreen = rule.windowedFullscreen;
+      }
       if (rule.attachToParent) {
         resolved.attachToParent = rule.attachToParent;
       }
@@ -383,6 +422,9 @@ namespace umbriel {
       if (rule.blurPopups) {
         resolved.blurPopups = rule.blurPopups;
       }
+      if (rule.blurClientRequests) {
+        resolved.blurClientRequests = rule.blurClientRequests;
+      }
       if (rule.blurIgnoreAlpha) {
         resolved.blurIgnoreAlpha = rule.blurIgnoreAlpha;
       }
@@ -395,6 +437,42 @@ namespace umbriel {
       if (rule.titleBarButtons) {
         resolved.titleBarButtons = rule.titleBarButtons;
       }
+      if (rule.titleBarHeight) {
+        resolved.titleBarHeight = rule.titleBarHeight;
+      }
+      if (rule.titleBarFont) {
+        resolved.titleBarFont = rule.titleBarFont;
+      }
+      if (rule.titleBarTitleAlign) {
+        resolved.titleBarTitleAlign = rule.titleBarTitleAlign;
+      }
+      if (rule.titleBarButtonPosition) {
+        resolved.titleBarButtonPosition = rule.titleBarButtonPosition;
+      }
+      if (rule.titleBarButtonCornerRadius) {
+        resolved.titleBarButtonCornerRadius = rule.titleBarButtonCornerRadius;
+      }
+      if (rule.titleBarButtonSize) {
+        resolved.titleBarButtonSize = rule.titleBarButtonSize;
+      }
+      if (rule.titleBarButtonGap) {
+        resolved.titleBarButtonGap = rule.titleBarButtonGap;
+      }
+      if (rule.titleBarButtonPadding) {
+        resolved.titleBarButtonPadding = rule.titleBarButtonPadding;
+      }
+      if (rule.titleBarButtonGlyph) {
+        resolved.titleBarButtonGlyph = rule.titleBarButtonGlyph;
+      }
+      if (rule.titleBarButtonGlyphSize) {
+        resolved.titleBarButtonGlyphSize = rule.titleBarButtonGlyphSize;
+      }
+      if (rule.titleBarButtonGlyphStroke) {
+        resolved.titleBarButtonGlyphStroke = rule.titleBarButtonGlyphStroke;
+      }
+      if (rule.titleBarButtonBackground) {
+        resolved.titleBarButtonBackground = rule.titleBarButtonBackground;
+      }
       if (rule.borderColorFocused) {
         resolved.borderColorFocused = rule.borderColorFocused;
       }
@@ -403,6 +481,45 @@ namespace umbriel {
       }
       if (rule.borderColorOuter) {
         resolved.borderColorOuter = rule.borderColorOuter;
+      }
+      if (rule.titleBarBackground) {
+        resolved.titleBarBackground = rule.titleBarBackground;
+      }
+      if (rule.titleBarBackgroundUnfocused) {
+        resolved.titleBarBackgroundUnfocused = rule.titleBarBackgroundUnfocused;
+      }
+      if (rule.titleBarText) {
+        resolved.titleBarText = rule.titleBarText;
+      }
+      if (rule.titleBarTextUnfocused) {
+        resolved.titleBarTextUnfocused = rule.titleBarTextUnfocused;
+      }
+      if (rule.titleBarClose) {
+        resolved.titleBarClose = rule.titleBarClose;
+      }
+      if (rule.titleBarCloseGlyph) {
+        resolved.titleBarCloseGlyph = rule.titleBarCloseGlyph;
+      }
+      if (rule.titleBarCloseGlyphHover) {
+        resolved.titleBarCloseGlyphHover = rule.titleBarCloseGlyphHover;
+      }
+      if (rule.titleBarMaximize) {
+        resolved.titleBarMaximize = rule.titleBarMaximize;
+      }
+      if (rule.titleBarMaximizeGlyph) {
+        resolved.titleBarMaximizeGlyph = rule.titleBarMaximizeGlyph;
+      }
+      if (rule.titleBarMaximizeGlyphHover) {
+        resolved.titleBarMaximizeGlyphHover = rule.titleBarMaximizeGlyphHover;
+      }
+      if (rule.titleBarMinimize) {
+        resolved.titleBarMinimize = rule.titleBarMinimize;
+      }
+      if (rule.titleBarMinimizeGlyph) {
+        resolved.titleBarMinimizeGlyph = rule.titleBarMinimizeGlyph;
+      }
+      if (rule.titleBarMinimizeGlyphHover) {
+        resolved.titleBarMinimizeGlyphHover = rule.titleBarMinimizeGlyphHover;
       }
       if (rule.borderWidth) {
         resolved.borderWidth = rule.borderWidth;
@@ -419,11 +536,96 @@ namespace umbriel {
       if (rule.borderEffect) {
         resolved.borderEffect = rule.borderEffect;
       }
+      if (rule.borderUnfocused) {
+        resolved.borderUnfocused = rule.borderUnfocused;
+      }
+      if (rule.backdropEffect) {
+        resolved.backdropEffect = rule.backdropEffect;
+      }
       if (rule.windowEffect) {
         resolved.windowEffect = rule.windowEffect;
       }
     }
     return resolved;
+  }
+
+  void clampTitleBarStyle(Config::Appearance::TitleBar& style) {
+    if (style.buttonSize == 0 || style.buttonSize > style.height) {
+      style.buttonSize = std::clamp(style.buttonSize, 1, style.height);
+    }
+    if (style.buttonGlyphSize == 0) {
+      style.buttonGlyphSize = 1;
+    }
+    if (style.buttonGlyphStroke != -1.0 && style.buttonGlyphStroke < kMinTitleBarGlyphStroke) {
+      style.buttonGlyphStroke = kMinTitleBarGlyphStroke;
+    }
+  }
+
+  Config::Appearance::TitleBar
+  resolveTitleBarStyle(const Config::Appearance::TitleBar& base, const ResolvedWindowRule& rule) {
+    Config::Appearance::TitleBar style = base;
+    if (rule.titleBar) {
+      style.mode = *rule.titleBar;
+    }
+    if (rule.titleBarHeight) {
+      style.height = *rule.titleBarHeight;
+    }
+    if (rule.titleBarFont) {
+      style.font = *rule.titleBarFont;
+    }
+    if (rule.titleBarTitleAlign) {
+      style.titleAlign = *rule.titleBarTitleAlign;
+    }
+    if (rule.titleBarButtonPosition) {
+      style.buttonPosition = *rule.titleBarButtonPosition;
+    }
+    if (rule.titleBarButtonCornerRadius) {
+      style.buttonCornerRadius = *rule.titleBarButtonCornerRadius;
+    }
+    if (rule.titleBarButtonSize) {
+      style.buttonSize = *rule.titleBarButtonSize;
+    }
+    if (rule.titleBarButtonGap) {
+      style.buttonGap = *rule.titleBarButtonGap;
+    }
+    if (rule.titleBarButtonPadding) {
+      style.buttonPadding = *rule.titleBarButtonPadding;
+    }
+    if (rule.titleBarButtonGlyph) {
+      style.buttonGlyph = *rule.titleBarButtonGlyph;
+    }
+    if (rule.titleBarButtonGlyphSize) {
+      style.buttonGlyphSize = *rule.titleBarButtonGlyphSize;
+    }
+    if (rule.titleBarButtonGlyphStroke) {
+      style.buttonGlyphStroke = *rule.titleBarButtonGlyphStroke;
+    }
+    if (rule.titleBarButtonBackground) {
+      style.buttonBackground = *rule.titleBarButtonBackground;
+    }
+    if (rule.titleBarButtons) {
+      style.buttons = *rule.titleBarButtons;
+    }
+    clampTitleBarStyle(style);
+    return style;
+  }
+
+  Config::Colors::TitleBar resolveTitleBarColors(const Config::Colors::TitleBar& base, const ResolvedWindowRule& rule) {
+    return {
+        .background = rule.titleBarBackground.value_or(base.background),
+        .backgroundUnfocused = rule.titleBarBackgroundUnfocused.value_or(base.backgroundUnfocused),
+        .text = rule.titleBarText.value_or(base.text),
+        .textUnfocused = rule.titleBarTextUnfocused.value_or(base.textUnfocused),
+        .close = rule.titleBarClose.value_or(base.close),
+        .closeGlyph = rule.titleBarCloseGlyph.value_or(base.closeGlyph),
+        .closeGlyphHover = rule.titleBarCloseGlyphHover.value_or(base.closeGlyphHover),
+        .maximize = rule.titleBarMaximize.value_or(base.maximize),
+        .maximizeGlyph = rule.titleBarMaximizeGlyph.value_or(base.maximizeGlyph),
+        .maximizeGlyphHover = rule.titleBarMaximizeGlyphHover.value_or(base.maximizeGlyphHover),
+        .minimize = rule.titleBarMinimize.value_or(base.minimize),
+        .minimizeGlyph = rule.titleBarMinimizeGlyph.value_or(base.minimizeGlyph),
+        .minimizeGlyphHover = rule.titleBarMinimizeGlyphHover.value_or(base.minimizeGlyphHover),
+    };
   }
 
   ResolvedLayerRule resolveLayerRules(
@@ -454,6 +656,9 @@ namespace umbriel {
       }
       if (rule.optimized) {
         resolved.optimized = rule.optimized;
+      }
+      if (rule.blockCapture) {
+        resolved.blockCapture = rule.blockCapture;
       }
     }
     return resolved;
@@ -505,6 +710,7 @@ namespace umbriel {
     resolved.master.newBecomesMaster = config.layout.master.newBecomesMaster;
     resolved.master.position = config.layout.master.position;
     resolved.stacking.dropZones = config.layout.stacking.dropZones;
+    resolved.stacking.dropZoneActions = config.layout.stacking.dropZoneActions;
     resolved.tabs.defaultDisplay = config.layout.tabs.defaultDisplay;
     resolved.tabs.newTabPosition = config.layout.tabs.newTabPosition;
     resolved.tabs.wrapFocus = config.layout.tabs.wrapFocus;
@@ -521,13 +727,27 @@ namespace umbriel {
     return resolved;
   }
 
+  ResolvedLayoutConfig resolveScratchpadLayout(const Config& config, std::string_view name) {
+    ResolvedLayoutConfig resolved = resolveGlobalLayout(config);
+    resolved.mode = LayoutMode::Stacking;
+    if (const auto definition = std::ranges::find(config.scratchpads, name, &ScratchpadConfig::name);
+        definition != config.scratchpads.end()) {
+      applyWorkspaceLayoutOverrides(config, resolved, definition->layout);
+    }
+    return resolved;
+  }
+
   namespace {
     ResolvedLayoutConfig resolveWorkspaceLayoutImpl(
-        const Config& config, const OutputIdentity& identity, std::optional<std::string_view> name, size_t index
+        const Config& config, const OutputIdentity* identity, std::optional<std::string_view> name,
+        std::optional<size_t> index
     ) {
       ResolvedLayoutConfig resolved = resolveGlobalLayout(config);
-      const OutputRule* output = matchingOutputRule(config, identity);
+      const OutputRule* output = identity != nullptr ? matchingOutputRule(config, *identity) : nullptr;
       if (output != nullptr) {
+        if (output->layout.mode) {
+          resolved.mode = *output->layout.mode;
+        }
         if (output->layout.scrolling.defaultExtentFraction) {
           resolved.scrolling.defaultExtentFraction = output->layout.scrolling.defaultExtentFraction;
         }
@@ -535,32 +755,101 @@ namespace umbriel {
             ? ScrollingDirection::Vertical
             : ScrollingDirection::Horizontal;
       }
-      const auto applyMatchingRules = [&](bool outputScoped) {
+      // Apply unscoped index rules and global named rules first, then output-scoped index rules.
+      for (const auto& rule : config.workspaceRules) {
+        const bool indexMatch =
+            rule.index && index && rule.output.empty() && static_cast<size_t>(*rule.index - 1) == *index;
+        const bool nameMatch = !rule.index && name && rule.name == *name;
+        if (indexMatch || nameMatch) {
+          applyWorkspaceLayoutOverrides(config, resolved, rule.layout);
+        }
+      }
+      if (identity != nullptr && index) {
         for (const auto& rule : config.workspaceRules) {
-          const bool outputMatches = outputScoped
-              ? !rule.output.empty() && outputNameMatch(identity, rule.output) != OutputNameMatch::None
-              : rule.output.empty();
-          if (outputMatches
-              && ((rule.index && static_cast<size_t>(*rule.index - 1) == index)
-                  || (!rule.index && name && rule.name == *name))) {
+          if (rule.index
+              && !rule.output.empty()
+              && outputNameMatch(*identity, rule.output) != OutputNameMatch::None
+              && static_cast<size_t>(*rule.index - 1) == *index) {
             applyWorkspaceLayoutOverrides(config, resolved, rule.layout);
           }
         }
-      };
-      applyMatchingRules(false);
-      applyMatchingRules(true);
+      }
       return resolved;
     }
   } // namespace
 
   ResolvedLayoutConfig
   resolveWorkspaceLayout(const Config& config, const OutputIdentity& identity, std::string_view name, size_t index) {
-    return resolveWorkspaceLayoutImpl(config, identity, name, index);
+    return resolveWorkspaceLayoutImpl(config, &identity, name, index);
+  }
+
+  ResolvedLayoutConfig resolveDetachedWorkspaceLayout(const Config& config, std::string_view name) {
+    return resolveWorkspaceLayoutImpl(config, nullptr, name, std::nullopt);
   }
 
   ResolvedLayoutConfig
   resolveUnnamedWorkspaceLayout(const Config& config, const OutputIdentity& identity, size_t index) {
-    return resolveWorkspaceLayoutImpl(config, identity, std::nullopt, index);
+    return resolveWorkspaceLayoutImpl(config, &identity, std::nullopt, index);
+  }
+
+  std::vector<DeclaredWorkspace> resolveDeclaredWorkspaces(const Config& config) {
+    std::vector<DeclaredWorkspace> declared;
+    int nextOrder = 1;
+    for (const OutputRule& output : config.outputs) {
+      if (!output.workspaces) {
+        continue;
+      }
+      const auto* names = std::get_if<std::vector<std::string>>(&*output.workspaces);
+      if (names == nullptr) {
+        continue;
+      }
+      for (const std::string& name : *names) {
+        if (std::ranges::any_of(declared, [&](const DeclaredWorkspace& existing) { return existing.name == name; })) {
+          continue;
+        }
+        declared.push_back({
+            .name = name,
+            .homeOutput = output.name,
+            .persistent = true,
+            .order = nextOrder++,
+        });
+      }
+    }
+    for (const WorkspaceConfig& rule : config.workspaceRules) {
+      if (rule.name.empty() || rule.index) {
+        continue;
+      }
+      const auto existing = std::ranges::find(declared, rule.name, &DeclaredWorkspace::name);
+      if (existing != declared.end()) {
+        if (!rule.homeOutput.empty()) {
+          existing->homeOutput = rule.homeOutput;
+        }
+        if (rule.persistent) {
+          existing->persistent = *rule.persistent;
+        }
+        if (rule.order) {
+          existing->order = *rule.order;
+        }
+        continue;
+      }
+      declared.push_back({
+          .name = rule.name,
+          .homeOutput = rule.homeOutput,
+          .persistent = rule.persistent.value_or(true),
+          .order = rule.order.value_or(nextOrder++),
+      });
+    }
+    std::ranges::stable_sort(declared, {}, &DeclaredWorkspace::order);
+    return declared;
+  }
+
+  std::optional<DeclaredWorkspace> findDeclaredWorkspace(const Config& config, std::string_view name) {
+    const auto declared = resolveDeclaredWorkspaces(config);
+    const auto match = std::ranges::find(declared, name, &DeclaredWorkspace::name);
+    if (match == declared.end()) {
+      return std::nullopt;
+    }
+    return *match;
   }
 
   size_t resolveDynamicWorkspaceMinimum(const Config& config, const OutputIdentity& identity) {
@@ -573,30 +862,13 @@ namespace umbriel {
     ResolvedWorkspaceSet result;
     if (inventory == nullptr) {
       result.dynamic = true;
-      std::vector<std::string> named = dynamicWorkspaceNames(config, identity);
       const size_t sentinels = config.workspaces.emptyAbove ? 2 : 1;
-      if (named.size() > kMaxWorkspaces - sentinels) {
-        result.omittedNamed = named.size() - (kMaxWorkspaces - sentinels);
-        named.resize(kMaxWorkspaces - sentinels);
-      }
-      const size_t count = std::max(resolveDynamicWorkspaceMinimum(config, identity), named.size() + sentinels);
+      const size_t count = std::max(resolveDynamicWorkspaceMinimum(config, identity), sentinels);
       result.workspaces.reserve(count);
-
-      const auto appendUnnamed = [&] {
-        const size_t index = result.workspaces.size();
-        const std::string name = std::to_string(index + 1);
-        result.workspaces.push_back({name, false, resolveUnnamedWorkspaceLayout(config, identity, index)});
-      };
-      if (config.workspaces.emptyAbove) {
-        appendUnnamed();
-      }
-      for (std::string& name : named) {
-        const size_t index = result.workspaces.size();
-        ResolvedLayoutConfig layout = resolveWorkspaceLayout(config, identity, name, index);
-        result.workspaces.push_back({std::move(name), true, std::move(layout)});
-      }
-      while (result.workspaces.size() < count) {
-        appendUnnamed();
+      for (size_t index = 0; index < count; ++index) {
+        result.workspaces.push_back(
+            {std::to_string(index + 1), false, resolveUnnamedWorkspaceLayout(config, identity, index)}
+        );
       }
       return result;
     }
@@ -611,12 +883,9 @@ namespace umbriel {
       return result;
     }
 
-    const auto& names = std::get<std::vector<std::string>>(*inventory);
-    result.workspaces.reserve(names.size());
-    for (size_t index = 0; index < names.size(); ++index) {
-      const auto& name = names[index];
-      result.workspaces.push_back({name, true, resolveWorkspaceLayout(config, identity, name, index)});
-    }
+    // Both "global" and string-list shorthand use global strip mode; declared
+    // named workspaces are materialized globally by the server.
+    result.global = true;
     return result;
   }
 

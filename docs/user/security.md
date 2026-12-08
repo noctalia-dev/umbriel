@@ -10,7 +10,16 @@ If a client stalls or omits an output, the handoff continues after the deadline 
 
 X11 applications can request control of the pointer and keyboard through XTest. Steam uses this for its desktop controller mappings. Umbriel receives these requests through its native EIS backend and asks for permission before allowing desktop input.
 
-Press Enter to allow the requesting application for the current Umbriel session. Any other non-modifier key or pointer click denies it. Allow and deny decisions last until Umbriel restarts. Input received through this XTest emulation path cannot approve another permission prompt.
+Press Enter to allow the requesting application for the current Umbriel session, or Escape to deny it. Other keys and pointer clicks leave the prompt open, so a stray press does not deny it by accident. Allow and deny decisions last until Umbriel restarts. Input received through this XTest emulation path cannot approve another permission prompt.
+
+To skip the prompt, set:
+
+```toml
+[input]
+x11_input_allow = true
+```
+
+This lets **any** X11 application running as your user control your pointer and keyboard without asking. X11 applications report their own name, so Umbriel cannot limit this to Steam or another trusted application. It is off by default.
 
 While the session is locked, Umbriel releases held emulated keys and buttons and discards further emulated input. That input is not replayed after unlock. Physical input devices continue to work on the lock screen.
 
@@ -54,6 +63,27 @@ Install matching versions of Umbriel and the portal backend. The portal frontend
 
 For Deskflow with multiple monitors, use version 1.27 or newer. Deskflow 1.26 can submit duplicate barrier IDs and fail to arm capture.
 
+## Global shortcut approval
+
+Umbriel's private global-shortcut bridge asks for approval before registering new shortcut IDs. The requesting application's label is unverified. Review the displayed shortcut IDs, descriptions, candidate chords, and any conflicts. Long requests span multiple pages within the current output's usable area.
+
+Press Enter on a physical keyboard to review the next page. On the final page, a fresh Enter approves the complete request and remembers its shortcut scope. Holding Enter, Wayland virtual keyboards, and emulated input cannot advance or approve. Any other non-modifier physical key or a pointer click cancels. Output changes restart page review. Changes to global shortcuts, keybinds, general settings, input settings, security-context rules, or the system keymap cancel the pending request. Cosmetic reloads leave it open. Approval fails when no panel can be shown or another confirmation, input capture, or session lock prevents review.
+
+Remembered approval is restored only with a private, compositor-issued credential for the same application and shortcut IDs. Application labels alone do not restore it. The store is `$XDG_STATE_HOME/umbriel/global-shortcuts.json`, defaulting to `~/.local/state/umbriel/global-shortcuts.json`. Ordinary configured keybinds and compositor escape chords take priority. Shortcuts do not activate during capture, locking, a confirmation, shortcut inhibition, an active submap, or session inactivity.
+
+Changes submitted by the graphical shortcut editor use the same physical review panel. The editor can propose changes only to already approved IDs. A cancelled or stale review leaves stored assignments unchanged; configured overrides remain authoritative.
+
+Inspect and revoke shortcut approval with:
+
+```sh
+umbriel global-shortcuts
+umbriel global-shortcuts --json
+umbriel global-shortcuts-revoke org.example.App
+umbriel global-shortcuts-revoke all
+```
+
+Inspection includes unassigned candidates and conflict reasons, without exposing restore credentials. Revocation closes matching live sessions and cancels pending review. A durable deletion failure is reported even though live sessions stop; retry revocation before relying on a credential being permanently invalid. See [Global shortcuts IPC](ipc.md#global-shortcuts) for the reply fields and failure behavior.
+
 ## Sandboxed Wayland clients
 
 Umbriel supports version 1 of the [Wayland security-context protocol](https://wayland.app/protocols/security-context-v1). It is always enabled.
@@ -65,7 +95,7 @@ A sandbox engine can create a restricted Wayland connection and label it with th
 Restricted clients retain the protocols needed for ordinary windows, rendering, focused input, clipboard use, output discovery, idle inhibition, and activation. Umbriel withholds compositor-wide authority, including:
 
 - Screen and window capture
-- Direct access to the input-capture bridge
+- Direct access to the input-capture and global-shortcut bridges
 - Virtual input and input-method ownership
 - Clipboard-manager access
 - Layer shell and session locking
@@ -80,7 +110,7 @@ New protocols remain hidden from restricted clients until they receive a securit
 
 ### Per-application grants
 
-Use `[[security_context_rule]]` when a sandboxed application genuinely needs a protocol without a portal equivalent:
+Use `[[security_context_rule]]` when a sandboxed application needs a protocol without a portal equivalent:
 
 ```toml
 [[security_context_rule]]

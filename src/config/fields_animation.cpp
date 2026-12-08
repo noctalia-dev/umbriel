@@ -113,6 +113,7 @@ namespace umbriel {
       apply(animation.windowsResize.durationMs, animation.windowsResize.curve);
       apply(animation.workspaces.durationMs, animation.workspaces.curve);
       apply(animation.overview.durationMs, animation.overview.curve);
+      apply(animation.windowsMinimize.durationMs, animation.windowsMinimize.curve);
       apply(animation.scratchpad.durationMs, animation.scratchpad.curve);
       apply(animation.dialogs.durationMs, animation.dialogs.curve);
       apply(animation.border.durationMs, animation.border.curve);
@@ -192,7 +193,6 @@ namespace umbriel {
       static const registry::Fields<A::WindowsMove> windowsMove = eventFields<A::WindowsMove>({});
       static const registry::Fields<A::WindowsResize> windowsResize = timelineFields<A::WindowsResize>({
           registry::boolean("enabled", &A::WindowsResize::enabled),
-          registry::boolean("wait_for_redraw", &A::WindowsResize::waitForRedraw),
       });
       static const registry::Fields<A::Workspaces> workspaces =
           eventFields<A::Workspaces>({styleField<A::Workspaces>({"slide", "reveal"})});
@@ -201,6 +201,10 @@ namespace umbriel {
         fields.push_back(curveField("workspace_curve", &A::Overview::workspaceCurve));
         return fields;
       }();
+      static const registry::Fields<A::WindowsMinimize> windowsMinimize = timelineFields<A::WindowsMinimize>({
+          boolean("enabled", &A::WindowsMinimize::enabled),
+          real("scale", 0.1, 1.0, &A::WindowsMinimize::scale),
+      });
       static const registry::Fields<A::Scratchpad> scratchpad = eventFields<A::Scratchpad>({
           real("dim", 0.0, 1.0, &A::Scratchpad::dim),
           boolean("blur", &A::Scratchpad::blur),
@@ -284,6 +288,7 @@ namespace umbriel {
           table("windows_resize", &A::windowsResize, windowsResize),
           table("workspaces", &A::workspaces, workspaces),
           table("overview", &A::overview, overview),
+          table("windows_minimize", &A::windowsMinimize, windowsMinimize),
           table("scratchpad", &A::scratchpad, scratchpad),
           table("dialogs", &A::dialogs, dialogs),
           table("border", &A::border, border),
@@ -291,21 +296,6 @@ namespace umbriel {
           table("dim_unfocused", &A::dimUnfocused, dimUnfocused),
           table("layers", &A::layers, layers),
           table("windows_drag", &A::windowsDrag, windowsDrag),
-          // The wait replaces the size animation, so it needs the size not to animate.
-          registry::step<A>([](Section& s, A& animation, registry::ReadContext&) {
-            if (!animation.windowsResize.waitForRedraw || !animation.enabled || !animation.windowsResize.enabled) {
-              return;
-            }
-            const toml::node* resize = s.node("windows_resize");
-            const toml::node* node =
-                resize != nullptr && resize->is_table() ? resize->as_table()->get("wait_for_redraw") : nullptr;
-            if (node != nullptr) {
-              warnAt(
-                  node->source(), "{} has no effect while the size animates; set enabled = false",
-                  s.qualified("windows_resize.wait_for_redraw")
-              );
-            }
-          }),
           // The shared duration reaches nothing once every timeline it feeds derives its own length.
           registry::step<A>([](Section& s, A& animation, registry::ReadContext&) {
             if (!registry::configuredInteger(s, "duration_ms")

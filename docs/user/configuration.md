@@ -1,16 +1,5 @@
 # Configuration
 
-## Starting configuration
-
-The packaged starting configuration is [`examples/config.toml`](https://github.com/noctalia-dev/umbriel/blob/main/examples/config.toml). Copy it before making local changes:
-
-```sh
-mkdir -p ~/.config/umbriel
-cp /usr/share/umbriel/config.toml ~/.config/umbriel/config.toml
-```
-
-A manual installation under `/usr/local` places it at `/usr/local/share/umbriel/config.toml`. Nix users should prefer `programs.umbriel.settings` in Home Manager or hjem.
-
 Umbriel watches the active configuration and applies valid changes when you save. Most options reload immediately; reference tables identify options that require a restart. If a reload fails, Umbriel keeps the last working configuration and tries again on the next save.
 
 Without `-c`, Umbriel checks these locations in order:
@@ -24,6 +13,8 @@ Use `umbriel -c <path>` to select one exact file. Umbriel never creates or modif
 ## Diagnostics
 
 Configuration warnings and errors appear in a panel on the primary output. Errors keep the previous working configuration active. A warning-only panel closes after ten seconds; an error remains until the next successful reload.
+
+Every configuration diagnostic is also written to `umbriel.log` with the same file, line, and column, so a session started without a terminal still records what the panel showed after it closes. Diagnostics are logged where a load's outcome is decided: for the configuration about to be applied, and for a reload that was rejected. A refused `umbriel config set` or `config replace` writes nothing because its load is rolled back.
 
 Check a file without starting the compositor:
 
@@ -78,6 +69,24 @@ Every file must contain valid TOML. Duplicate device or workspace selectors, and
 
 If any included file defines `[drm]`, also declare `[drm]` in the main file. This prevents an incomplete GPU exclusion policy from loading when an include is unavailable.
 
+## Runtime overrides
+
+Change a value in the running session without editing the file, for example to turn a touchpad off for a while:
+
+```sh
+umbriel config set input.touchpad.enabled false
+umbriel config get input.touchpad.enabled
+umbriel config unset input.touchpad.enabled
+```
+
+`config set <key> <value>` takes a dotted key, as in `umbriel config schema --json`, and a TOML value: quote strings for the shell and for TOML, as in `umbriel config set appearance.title_bar.font "'Inter 10'"`. Quote a key segment that holds a dot or other punctuation, as in `'output."HDMI-A-1".scale'`. A table or array value replaces what the file holds at that key, so a rule list such as `[[window_rule]]` cannot be extended one entry at a time, and `include` cannot be set.
+
+Overrides live in memory only. They are never written to a file and last until the compositor exits. They stay on top of the file through reloads and `config-replace`, so saving the file never undoes them. A value that produces any new error or warning is refused and changes nothing; the reply lists why. Relative shader and profile paths need a file to resolve against, so give overrides absolute paths.
+
+`config get <key>` prints the active value: the override, else the file's value, else the built-in default. Strings print bare and other values as JSON. With `--json` the reply is `{"value": ..., "override": true|false}`. A table key prints the whole table.
+
+`config unset <key>` drops one override so the file or default applies again, and `config unset --all` drops every override.
+
 ## General
 
 ```toml
@@ -106,7 +115,7 @@ honor_restored_maximize = false
 | `nvidia_sync_workaround`     | bool         | `true`                    | Wait for GPU completion on composed NVIDIA outputs without explicit synchronization. Applies on reload. See [NVIDIA synchronization](#nvidia-synchronization).                       |
 | `show_cheatsheet`            | bool         | `true`                    | Show the keybind cheatsheet when Umbriel starts.                                                                                                                                     |
 | `focus_on_activate`          | bool         | `false`                   | Let application activation requests focus and reveal their target.                                                                                                                   |
-| `attach_modal_dialogs`       | bool         | `true`                    | Attach a modal dialog to its parent, so it follows the parent and holds its input. See [Dialogs](layout.md#dialogs).                                                                 |
+| `attach_modal_dialogs`       | bool         | `true`                    | Attach a modal dialog to its parent, so it follows the parent and holds its input. See [Dialogs](window-states.md#dialogs).                                                          |
 | `honor_restored_maximize`    | bool         | `false`                   | Honor maximize requests an application makes while its window opens, until it acknowledges its opening layout.                                                                       |
 
 `Xwayland` must be installed and available on `PATH` when X11 support is enabled. It starts when the first X11 application connects.
@@ -171,13 +180,15 @@ ELECTRON_OZONE_PLATFORM_HINT = "auto"
 SDL_VIDEODRIVER = "wayland"
 ```
 
-These variables apply to Umbriel and commands started in its session. In a managed native session, they are also published to the systemd user manager for session services such as Noctalia. Nested sessions do not modify the host session environment.
+These variables apply to Umbriel and commands started in its session. In a managed native session, they are also published to the active user service manager for session services such as Noctalia. Nested sessions do not modify the host session environment.
 
-Names must match `[A-Za-z_][A-Za-z0-9_]*`, and values must be strings. Umbriel owns its display, input-emulation, and session variables, so this section cannot override `WAYLAND_DISPLAY`, `WAYLAND_SOCKET`, `DISPLAY`, `UMBRIEL_SOCKET`, `LIBEI_SOCKET`, `XDG_CURRENT_DESKTOP`, `XDG_SESSION_DESKTOP`, or `XDG_SESSION_TYPE`.
+`SDL_VIDEODRIVER` works with both SDL2 and SDL3. SDL3 also accepts `SDL_VIDEO_DRIVER`, which takes precedence if both names are set. To select Wayland for one affected game, see [Mouse look jitters or snaps back in SDL games](troubleshooting.md#mouse-look-jitters-or-snaps-back-in-sdl-games) for a per-game override.
+
+Names must match `[A-Za-z_][A-Za-z0-9_]*`, and values must be strings. Umbriel owns its display, input-emulation, session, and readiness variables, so this section cannot override `WAYLAND_DISPLAY`, `WAYLAND_SOCKET`, `DISPLAY`, `UMBRIEL_SOCKET`, `LIBEI_SOCKET`, `XDG_CURRENT_DESKTOP`, `XDG_SESSION_DESKTOP`, `XDG_SESSION_TYPE`, or `UMBRIEL_DINIT_READY_FD`.
 
 Environment changes require an Umbriel restart. Fully quit and relaunch long-running applications that survived the restart.
 
-Removing a key does not clear a value already published to the systemd user manager. Run `systemctl --user unset-environment NAME` to remove it immediately, or wait for the user manager to exit.
+Removing a key does not clear a value already published to the user manager. Run `systemctl --user unset-environment NAME` for systemd or `dinitctl --user unsetenv NAME` for dinit to remove it immediately, or wait for the user manager to exit.
 
 ## Events
 
@@ -211,6 +222,24 @@ disable_dynamic_confirmation = false
 | Key                            | Type | Default | Description                                                                                                                                     |
 | ------------------------------ | ---- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `disable_dynamic_confirmation` | bool | `false` | Apply set and follow actions immediately without first confirming them. This can expose another window or output after an accidental key press. |
+
+## Global shortcuts
+
+With the portal's graphical editor installed, run `umbriel global-shortcuts-configure` to choose an application and assign or clear its registered shortcuts. Review the proposed changes in Umbriel's confirmation panel to save them. Configured overrides remain authoritative; edit those in the configuration file.
+
+Override an application's registered shortcuts by its exact application ID and shortcut IDs:
+
+```toml
+[global_shortcuts."org.example.App"]
+"push-to-talk" = "Mod+Shift+M"
+"toggle-overlay" = ""
+```
+
+Values use the keyboard chord syntax from [Keybinds](keybinds.md); an empty string disables the shortcut. Mouse buttons, wheel events, modifier-only chords, and submaps are rejected. Invalid entries reject the configuration load, so a failed reload keeps the current configuration.
+
+An override takes priority over the approved stored trigger and the application's preferred trigger. It does not change the stored preference; removing it restores that preference. New shortcut IDs still require [physical approval](security.md#global-shortcut-approval). Explicit overrides can assign printable keys, so choose them carefully.
+
+Configured keybinds in the default submap, Ctrl+Alt+Escape, and VT-switch chords remain reserved. Live shortcut conflicts follow registration order. Reloading rebinds affected sessions and stops any held activation whose binding changed. `Mod` follows `general.mod_key`, including its native or nested default.
 
 ## Scratchpads
 

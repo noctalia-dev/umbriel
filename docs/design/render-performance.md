@@ -4,13 +4,13 @@ Every output frame resolves to one of two costs: a page flip of the client's own
 
 ## Scanout eligibility
 
-`scene_entry_try_direct_scanout` ([`wlr_scene.c:4694`](../../umbrielfx/types/scene/wlr_scene.c)) is attempted only when the render list holds exactly one entry, no color transform applies, no gamma LUT upload is pending, SDR capture is off, and damage highlighting is off (`:5392-5396`).
+`scene_entry_try_direct_scanout` ([`wlr_scene.c:2917`](../../umbrielfx/types/scene/wlr_scene.c)) is attempted only when the render list holds exactly one entry, no color transform applies, no gamma LUT upload is pending, SDR capture is off, and damage highlighting is off (`:3574-3577`).
 
 The fork adds four conditions upstream does not have:
 
 - A transient animation slot anywhere in the scene vetoes scanout. The same predicate also disables visibility and opaque culling and forces whole-output damage. It is scene-global, not per output and not per subtree, so one animating node changes the cost of every frame on every output until it settles. A bounded slot is exempt: a transient slot whose program is shape-preserving, such as the built-in open and close fade, damages only its node's bounds, keeps culling outside its subtree, and vetoes scanout only on outputs whose render list holds part of that subtree.
-- A persistent effect visible on the output vetoes scanout there (`:4703`). `render_data.persistent_visible` (`:5301-5318`) is set when a render-list entry sits under a node carrying a window, overlay, or border-effect slot, or when the output has a screen or cursor effect. Other outputs keep scanout; [Effects](effects.md#state-scanout-damage-and-culling) has the damage and culling rules.
-- A node's `visible` region must equal its full rect (`:4710-4722`), because scanout bypasses `node->visible`. An ancestor tree clip therefore forces composition even when nothing overlaps the node.
+- A persistent effect visible on the output vetoes scanout there (`:2924`). `render_data.persistent_visible` (`:3242-3260`) is set when a render-list entry sits under a node carrying a window, overlay, or border-effect slot, or when the output has a screen or cursor effect. Other outputs keep scanout; [Effects](effects.md#state-scanout-damage-and-culling) has the damage and culling rules.
+- A node's `visible` region must equal its full rect (`:2933-2946`), because scanout bypasses `node->visible`. An ancestor tree clip therefore forces composition even when nothing overlaps the node.
 - A non-neutral HDR white-point adjustment on a PQ output vetoes direct scanout. It also requires software cursors so the whole displayed image receives the same transform. Restoring neutral white or returning to SDR releases this constraint. The adjustment is folded into the existing output matrix before PQ encoding, without an extra render pass. See [HDR white-point adjustment](client-buffer-constraints.md#hdr-white-point-adjustment).
 
 Umbriel holds `wlr_output_lock_attach_render` while an output animates ([`output.cpp:1343-1346`](../../src/output/output.cpp)) and vetoes tearing for the same frames (`:1385-1387`). Persistent effects trigger neither.
@@ -25,17 +25,17 @@ The `effects-background-clear` regression moves an opaque rectangle, checks that
 
 ## What puts a second entry in the render list
 
-Occlusion culling drops nodes beneath a fully opaque one, so a fullscreen client whose buffer is opaque normally leaves a single entry. Opacity comes from the buffer's format or from the client's declared opaque region (`wlr_scene.c:732-739`). What survives culling in practice:
+Occlusion culling drops nodes beneath a fully opaque one, so a fullscreen client whose buffer is opaque normally leaves a single entry. Opacity comes from the buffer's format or from the client's declared opaque region (`wlr_scene.c:428-435`). What survives culling in practice:
 
 - A per-surface blur node, created whenever the surface does not declare an opaque region covering its content box ([`surface_blur.cpp:63-67`](../../src/scene/surface_blur.cpp)). `surfaceTransparent` at `:39-44` consults only `wlr_surface::opaque_region`, so a client presenting an alpha-channel format without declaring one gets a blur node even though it never blends.
-- A backdrop rect whose color does not match the scene background. The skip (`wlr_scene.c:4557-4566`) compares against `wlr_scene_set_background_color`, which the output clear also paints, so a matching rect renders nothing the clear would not. Measured on a headless output with one fullscreen client: 7 entries with `#000000FF` and 7 with `#26233aFF`, where before the clear took the configured color it was 7 and 8.
+- A backdrop rect whose color does not match the scene background. The skip (`wlr_scene.c:2769-2778`) compares against `wlr_scene_set_background_color`, which the output clear also paints, so a matching rect renders nothing the clear would not. Measured on a headless output with one fullscreen client: 7 entries with `#000000FF` and 7 with `#26233aFF`, where before the clear took the configured color it was 7 and 8.
 - A backdrop rect of any color, on a fractionally scaled output, once anything is above it. The skip additionally requires `render_list->size == 0`, and the list is built top down, so "empty" means nothing is drawn over this rect. A fullscreen window is, so the skip cannot fire. That condition is upstream wlroots, added in `e34cc235`: fractional scaling expands the repaint region in `scale_output_damage()`, so a neighboring node can leak a pixel into the area a skipped rect would have covered (`swaywm/sway#8233`). Relaxing it reintroduces that leak. Confirmed on `3840x2160` at scale `1.25` with a black backdrop: `2 render list entries: 1 buffer, 1 rect`.
 - Any visible layer-shell surface on the output.
 - The overview, the session lock, the configuration banner, the cheatsheet, and the quit confirmation.
 
 Occlusion makes every backdrop condition above moot. A fullscreen client whose buffer the scene sees as opaque empties the rect's `visible` region, and it is dropped at `:4596-4599` regardless of color, scale, or the fractional guard. So backdrop rects only ever cost a client that presents an alpha-channel format without declaring an opaque region. `vkmark` is such a client, which is worth knowing before using it to investigate this.
 
-Fractional scale does not by itself change the buffer size. A client that implements `wp_fractional_scale_v1` and viewporter presents at the full mode size and sets a logical destination, so no plane scaling is involved. A client that ignores the protocol presents at the logical size, and then `scene_entry_try_direct_scanout` stages a `buffer_dst_box` larger than the buffer and asks the backend to accept primary-plane scaling (`wlr_scene.c:4789-4814`). Rejecting every buffer whose size differs from the output pixel size would also exclude this case, but Umbriel keys eligibility on render-list cardinality, so the background node is what must be skipped.
+Fractional scale does not by itself change the buffer size. A client that implements `wp_fractional_scale_v1` and viewporter presents at the full mode size and sets a logical destination, so no plane scaling is involved. A client that ignores the protocol presents at the logical size, and then `scene_entry_try_direct_scanout` stages a `buffer_dst_box` larger than the buffer and asks the backend to accept primary-plane scaling (`wlr_scene.c:3022-3048`). Rejecting every buffer whose size differs from the output pixel size would also exclude this case, but Umbriel keys eligibility on render-list cardinality, so the background node is what must be skipped.
 
 ## Background blur invalidation
 
@@ -44,6 +44,12 @@ Each output observes visual changes in its background scene subtree through an U
 Frame callback requests with no visual changes leave the cache valid. Multiple changes before the next cache rebuild share one invalidation. The cache node lives outside the observed subtree, so rebuilding it cannot invalidate itself. Output and backdrop configuration changes retain their explicit invalidation.
 
 `render/optimized_blur_idle` checks that a background client receives a batch of callbacks without producing captured pixel damage, then verifies new parent and child pixels, child placement, and layer geometry through a blurred window. `render/optimized_blur_layer_exit` covers animated map and unmap transitions.
+
+## Retained scratch
+
+Transient scratch buffers are reused for eight idle rendered frames, avoiding allocation churn when a 30 Hz background update arrives between 144 Hz animation frames. Buffers kept beyond the original two-frame grace period share a 32 MiB budget per output; the oldest idle entries are evicted first. Active leases and the current working set are excluded from that cap. Persistent blur-cache eviction is unchanged.
+
+`perf-budget-scratch-pool-eviction` covers reuse, idle-memory limits, live-lease protection and eventual retirement.
 
 ## Surface opacity
 
@@ -57,21 +63,48 @@ The separate window-capture scene has no desktop opacity marker, so its surfaces
 
 ## Per-frame work outside the render pass
 
+UmbrielFX counts live fractional presentation transforms process-wide. With a zero count, visibility updates, hit tests, and draws use the identity map without walking ancestors.
+
 ### Internal framebuffer texture views
 
 Renderer-owned offscreen buffers with texture-renderable formats bind their EGLImage to one texture when storage is allocated and attach that same texture to their rendering framebuffer. Later passes sample the texture that received the rendering commands, avoiding separate renderbuffer and texture siblings of the EGLImage. The texture and its binding live until the storage is destroyed, so the output color-transform pass does not call `glEGLImageTargetTexture2DOES` again. Replacing the buffer after a size or format change creates a new texture binding. Stencil storage attaches independently. Client-produced 2D DMA-BUFs retain their renderbuffer attachment and refresh their texture view on each import.
 
+When scene blur is enabled and blur needs to sample the current composition, SDR composition uses an output-owned, texture-backed target shared across swapchain buffers. Blur samples the current composition through that texture instead of reimporting the output's renderbuffer image. Pixels retain their normal SDR encoding and alpha blending, and submission copies the updated region to the output unchanged, including RGB where alpha is zero, so a frame looks the same whether it composed offscreen or directly.
+
+The scene selects the target before the pass begins. It is used when:
+
+- An optimized-blur node is dirty and rebuilds its cache.
+- Blur samples live pixels, it doesn't read the cache, the cache is missing or doesn't match the output buffer's size and format, or the node sits under a drag animation, whose capture can lie off the output.
+- A capture-exclusion pass has a blur node the exclusion policy keeps. That pass draws its own node list, which can include blur the display list hides, and its blur never reads the cache.
+- The render list holds any blur or optimized-blur node, even a clean marker with no visible blur, and either the target can't be replaced by the cache or something else reads the composition.
+
+An output format other than 8-bit 8888 keeps composing offscreen. A direct frame would blend at the output's precision, and clamp values above 1.0 that an FP16 target keeps until later layers blend, while the shared target uses 8-bit precision without FP16 support. Mixing the two would make identical layers differ by cache state, and partial damage could leave both in one frame. A linear color transform composes offscreen. Active scene effects and capture saves copy the current target, and would reimport the output image if rendered directly.
+
+Frames whose blur only reads a clean cache render directly, including at reduced strength, and skip the blur padding save, which would otherwise sample the output image. Outputs without blur render directly unless an output color transform requires linear composition.
+
+The SDR target uses ABGR8888, or ABGR16161616F for opaque XR30 and XB30 outputs when FP16 rendering and linear filtering are supported. A new, resized, reformatted, or invalidated target requires whole-output damage before incremental updates can preserve untouched pixels. Failed submission invalidates the target. Direct rendering or scanout invalidates both shared composition targets, and switching between encoded SDR and linear composition invalidates the other target. Effect-buffer cleanup releases the SDR target. It remains separate from the linear FP16 blend buffer and the generation-matched HDR-to-SDR capture sidecar described in [HDR capture view](client-buffer-constraints.md#hdr-capture-view).
+
 Opaque 10-bit XR30 and XB30 buffers use renderbuffer attachments because their RGB10 texture views are not color-renderable in GLES. This includes the SDR sidecar used to capture an HDR output. Their sampling textures refresh the EGLImage view on import so later captures observe the current frame. `hdr-sdr-capture` checks real GPU rendering and 8-bit pixel readback across successive frames for 8-bit, XR30, and XB30 targets, including reuse of the output-local sidecar.
 
-This preserves the purpose of commit `c517ecd6fd2a`: removing repeated EGLImage reattachment from the output color-transform pass. A DDC-enabled NVIDIA trace attributed the dominant driver stalls to DMA unmap/free calls during that reattachment and map calls during the following draw. The earlier gamma query optimization did not resolve the reported lag. Rendering and sampling through one texture retains the reduced attachment count without depending on visibility between separate EGLImage siblings. Intermittent flashing and the effect on the original driver stalls still need running-session verification on the affected NVIDIA system with DDC enabled.
-
 `color-framebuffer-texture-binding` checks the actual color attachment, counts real EGLImage attachments, and samples pixels across full and partial FP16 updates, stencil attachment, storage replacement, and repeated client-buffer imports. A partial update must change the painted region and preserve its neighbor without another EGLImage attachment. Restoring the internal renderbuffer path must fail the texture-attachment check; restoring repeated texture reattachment must fail the owned-buffer reuse check.
+
+`color-sdr-composition-selection` renders a scene through the output pass and checks which frames use the shared SDR target: a dirty cache rebuild, live blur with a clean cache, and an invalid cache use it, while a clean cache renders directly. A partial-damage frame at reduced strength checks that cache-only blur adds no padding to the damage and preserves untouched pixels.
+
+`color-sdr-composition-10bit-selection` repeats the selection on an opaque 10-bit output, with or without FP16 support, and checks that a clean cache and a marker-only frame keep composing offscreen. It skips when the output has no such format.
+
+`color-sdr-composition-alpha-copy` seeds the shared SDR target with nonzero RGB at zero alpha and checks that submission preserves all four channels in the output buffer. This isolates the copy from cache selection and from the scene API's premultiplied color requirements.
 
 ### Gamma capability queries
 
 Scene construction queries hardware gamma capability only when a gamma transform exists and the renderer supports output color transforms. Frames without a gamma transform skip this synchronous backend lookup. On atomic DRM, the lookup reads properties while acquiring the device's modeset locks. Active gamma transforms retain the capability check on each build, so the result follows the current output state. Removing a shader gamma transform still damages the whole output and rebuilds the combined color transform.
 
 This reduces unnecessary DRM work, but did not resolve the reported DDC-triggered lag on the affected hardware.
+
+### Batched scene updates
+
+Every scene setter that changes a node recomputes visibility and output membership for every node under the changed area, then damages the outputs. An overview frame changes dozens of nodes per card. `umbrielfx_scene_begin_update_batch` and `umbrielfx_scene_end_update_batch` defer that work: inside a batch a change only records its old visible region and new bounds, and the outermost end walks the union once and damages the old regions plus what is visible in it now. The overview wraps each layout pass and each card relayout after a client commit in a batch. Visibility, output membership, and damage are stale inside one, so nothing may build an output's state until it ends; `scene_output_build_state` asserts this. `perf-budget-update-batch` checks that a batch ends with the visibility separate updates reach and damages at least what they damage.
+
+Setting a scene buffer's buffer drops its uploaded texture, even for the same buffer. Title and tab bar labels therefore keep a lock on the label buffer they show and set it only when it changes, so a redraw during a resize or an overview animation uploads only labels that changed. Overview card captions are re-rendered on a width change only when the title is cut at the old or the new width.
 
 ### Hardware-cursor capture pacing
 
@@ -109,7 +142,7 @@ umbrielfx adds these zones for effect costs:
 
 | Zone                                    | Where                                                                                              | Fires                                                                                                                                  | Text                                                                                                     |
 | --------------------------------------- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `render list`                           | `wlr_scene_output_build_state`, [`wlr_scene.c:5275-5284`](../../umbrielfx/types/scene/wlr_scene.c) | Every render-list build, including the scanout ones                                                                                    | Output name and render-list length, such as `HEADLESS-2 4`, formatted only while a profiler is connected |
+| `render list`                           | `wlr_scene_output_build_state`, [`wlr_scene.c:3436-3441`](../../umbrielfx/types/scene/wlr_scene.c) | Every render-list build, including the scanout ones                                                                                    | Output name and render-list length, such as `HEADLESS-2 4`, formatted only while a profiler is connected |
 | `fx_render_pass_init_offscreen_buffers` | `:5582-5591`                                                                                       | Only when the output initializes offscreen buffers: blur, a transient slot, or `persistent_visible`                                    | Output name                                                                                              |
 | `scene_node_bounds`                     | `scene_node_update`, `:1524-1526`                                                                  | Every enabled-path node update                                                                                                         |                                                                                                          |
 | `scene_node_drawn_expand`               | `:1457-1463`                                                                                       | The expand walk, over ancestors and descendants, on every node update while the scene has effect state, including the disabled path    |                                                                                                          |
@@ -179,7 +212,7 @@ The deformation program and the shadow it re-captures run through `draw_animatio
 
 A persistent border or window effect costs only the outputs where its result is visible. Four runs check that, each path separately, with two outputs: A carries the effect and B a workload that stays the same. Transient animations are off (`[animation] enabled = false`), blur is off, and the effect is toggled by editing the configuration and running `umbriel msg config-reload`.
 
-- **Scanout.** The scan-out messages are wlroots debug output, so this run starts the compositor with `UMBRIEL_WLR_DEBUG=1`. A shows an ordinary desktop with several visible windows, so it never scans out. B runs an eligible fullscreen client, such as `vkmark --fullscreen --present-mode fifo`, whose `render list` zone reads `1`, and `~/.cache/umbriel/umbriel.log` shows `Direct scan-out enabled`. Toggling A's effect at least three times must add no `Direct scan-out disabled` after that line. The log rotates at 1 MiB and keeps one previous file, so the check reads both, oldest first: `cat umbriel.log.1 umbriel.log 2>/dev/null | sed -n '/Direct scan-out enabled/,$p' | grep -c 'Direct scan-out disabled'` prints `0`. The log names no output (`wlr_scene.c:5414`), so A's fixed ineligibility is what attributes the lines to B. Highlight mode cannot serve this run: scanout requires damage highlighting off (`:5392-5396`), so every output composites while it is on.
+- **Scanout.** The scan-out messages are wlroots debug output, so this run starts the compositor with `UMBRIEL_WLR_DEBUG=1`. A shows an ordinary desktop with several visible windows, so it never scans out. B runs an eligible fullscreen client, such as `vkmark --fullscreen --present-mode fifo`, whose `render list` zone reads `1`, and `~/.cache/umbriel/umbriel.log` shows `Direct scan-out enabled`. Toggling A's effect at least three times must add no `Direct scan-out disabled` after that line. The log rotates at 1 MiB and keeps one previous file, so the check reads both, oldest first: `cat umbriel.log.1 umbriel.log 2>/dev/null | sed -n '/Direct scan-out enabled/,$p' | grep -c 'Direct scan-out disabled'` prints `0`. The log names no output (`wlr_scene.c:3618`), so A's fixed ineligibility is what attributes the lines to B. Highlight mode cannot serve this run: scanout requires damage highlighting off (`:3574-3577`), so every output composites while it is on.
 - **Damage.** With `WLR_SCENE_DEBUG_DAMAGE=highlight`, B shows a small continuous update. Screenshots of B with A's effect off, on, and within 50 ms of each toggle must show highlight only inside that update.
 - **Culling.** B holds a tiled `vkmark` and a floating window over it, so it composites every frame with occluded content. The `render list` zone's length for B must not change across toggles, and A's may change only by the effect's own entries.
 - **Offscreen buffers.** The `fx_render_pass_init_offscreen_buffers` zone must never fire for B while A toggles, and must fire for A only while the effect is on.
@@ -220,8 +253,8 @@ The expand walk runs only while the scene has effect state, and also on the disa
 
 ## Measurement caveats
 
-- Confirm the surface is presented before trusting any uncapped number. A `fifo` run that does not pin to the output's refresh rate means the surface is not reaching the screen: Umbriel culls invisible nodes outright (`wlr_scene.c:4549`), and a culled surface has its buffers released immediately, which looks like an excellent frame rate.
-- A connected profiler reschedules every output frame as soon as the previous one lands (`wlr_scene.c:4305-4308`), so the compositor renders continuously instead of on damage. Zone costs stay comparable; frame rate and idle behavior do not. Take frame rates from an external overlay with the profiler disconnected.
-- Scanout state is logged only on transitions, as `Direct scan-out enabled` or `disabled` with no output name (`wlr_scene.c:5414`). `prev_scanout` starts false, so an output that never scanned out once logs nothing at all rather than logging a refusal, and on a multi-output machine the lines cannot be attributed. Every build records them, since the log file is unfiltered and `wlr_log_init` asks wlroots for every level (`src/main.cpp:303-305`). The neighboring `types/output/render.c` lines are wlroots' render lock, which Umbriel takes while an output animates, not the scene's decision.
+- Confirm the surface is presented before trusting any uncapped number. A `fifo` run that does not pin to the output's refresh rate means the surface is not reaching the screen: Umbriel culls invisible nodes outright (`wlr_scene.c:2761`), and a culled surface has its buffers released immediately, which looks like an excellent frame rate.
+- A connected profiler reschedules every output frame as soon as the previous one lands (`wlr_scene.c:2453-2456`), so the compositor renders continuously instead of on damage. Zone costs stay comparable; frame rate and idle behavior do not. Take frame rates from an external overlay with the profiler disconnected.
+- Scanout state is logged only on transitions, as `Direct scan-out enabled` or `disabled` with no output name (`wlr_scene.c:3618`). `prev_scanout` starts false, so an output that never scanned out once logs nothing at all rather than logging a refusal, and on a multi-output machine the lines cannot be attributed. Every build records them, since the log file is unfiltered and `wlr_log_init` asks wlroots for every level (`src/main.cpp:303-305`). The neighboring `types/output/render.c` lines are wlroots' render lock, which Umbriel takes while an output animates, not the scene's decision.
 - `umbriel tearing` reports per output `last_commit_tearing`, `last_presentation_presented`, and a `fallback_reason` naming whichever tearing veto applied. It says nothing about scanout.
 - GPU zones need `EXT_disjoint_timer_query`. Without it the GPU timeline is empty and the CPU timeline is unaffected.

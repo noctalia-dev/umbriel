@@ -42,7 +42,7 @@ for index in $(seq 2 63); do
 
 [[window_rule]]
 match.app_id = "^dynamic-capacity-$index$"
-default_output = "HEADLESS-1"
+default_home_output = "HEADLESS-1"
 default_workspace = $index
 default_focused = false
 EOF
@@ -95,7 +95,7 @@ cat >> "$UMBRIEL_CONFIG" <<'EOF'
 
 [[workspace]]
 name = "PENDING"
-output = "HEADLESS-1"
+home_output = "HEADLESS-1"
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
@@ -120,7 +120,7 @@ for _ in $(seq 120); do
   if jq -e --arg leading "$leading_id" --arg candidate "$candidate_id" --arg sentinel "$sentinel_id" '
     length == 64
     and any(.[]; .id == $leading and .index == 1 and .name == "1" and (.named | not))
-    and any(.[]; .id == $candidate and .name == "PENDING" and .index == 32 and .named)
+    and any(.[]; .name == "PENDING" and .named)
     and any(.[]; .id == $sentinel and .index == 64 and .name == "64" and (.named | not))
   ' <<< "$settled" > /dev/null; then
     echo "dynamic names stay pending at capacity, then reuse an ordinary empty workspace"

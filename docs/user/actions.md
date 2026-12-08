@@ -4,13 +4,13 @@ Actions are the compositor's verbs. Bind one under `[keybinds]`, attach it to a 
 
 ## Argument forms
 
-Arguments follow the action name as separate words. On the command line each word is a shell argument. In config strings words split on whitespace, and single quotes, double quotes, and backslash escapes group a word containing spaces, as in `"Mod+W" = "workspace-switch 'My web'"`. `spawn` takes the rest of a config string verbatim; on the command line its remaining words are joined with single spaces and run through the shell, so pass a command needing shell quoting as one quoted argument. `--output <output>`, `--window <window-id>`, and `--name <name>` qualify some actions; they may appear anywhere after the action name, with the value as the next word. `<angle>` forms are required, `[bracket]` forms are optional.
+Arguments follow the action name as separate words. On the command line each word is a shell argument. In config strings words split on whitespace, and single quotes, double quotes, and backslash escapes group a word containing spaces, as in `"Mod+W" = "workspace-switch 'My web'"`. `spawn` and `spawn-floating` take the rest of a config string verbatim; on the command line their remaining words are joined with single spaces and run through the shell, so pass a command needing shell quoting as one quoted argument. `--output <output>`, `--window <window-id>`, `--index <1-64>`, `--create`, and `--pull` qualify some actions; they may appear anywhere after the action name, with the value as the next word. `<angle>` forms are required, `[bracket]` forms are optional.
 
 | Form                                                               | Meaning                                                                                                                                                                                                                                                              |
 | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `<cmd...>`                                                         | Command line, run through the shell: `spawn kitty`                                                                                                                                                                                                                   |
 | `<name>`                                                           | Submap to enter; `submap reset` leaves one level                                                                                                                                                                                                                     |
-| `<workspace> [--output <output>]`                                  | Bare digits select a 1-based position, other text selects a name, and `--name <name>` selects a name even when it is only digits; `--output <output>` scopes either form                                                                                             |
+| `<name> [--create] [--pull] \| --index <1-64> [--output <output>]` | Global workspace name (with `--create` to create on demand or `--pull` to pull to the focused output; a bare number is always a name, never a position), or `--index <1-64>` for a 1-based position on the focused or `--output` output                              |
 | `<output>`                                                         | Connector or monitor name from `umbriel outputs`                                                                                                                                                                                                                     |
 | `<window-id>`                                                      | Window id from `umbriel windows`                                                                                                                                                                                                                                     |
 | `[<window-id>]`                                                    | The same id; the bare action targets the focused window                                                                                                                                                                                                              |
@@ -20,10 +20,12 @@ Arguments follow the action name as separate words. On the command line each wor
 | `<delta>`                                                          | Signed `-0.9` to `0.9`; the result clamps to `0.1` and to the layout's ceiling (`4.0` for scrolling columns, `1.0` otherwise)                                                                                                                                        |
 | `<nits> [--output <output>]`                                       | SDR reference white in cd/m2, `80` to `1000`; add `--output <output>` to select one output, otherwise the preferred output                                                                                                                                           |
 | `<scrolling\|dwindle\|master\|stacking\|toggle [mode1 mode2 ...]>` | Layout mode for `workspace-set-layout`; `toggle` cycles scrolling, dwindle, master, stacking; `toggle mode1 mode2 ...` cycles only the listed modes (two or more, each once) in order, switching to the first from an unlisted mode, as in `toggle scrolling master` |
+| `<scrolling\|dwindle\|master>`                                     | Temporary layout template for `workspace-arrange`; stacking is not a valid template                                                                                                                                                                                  |
 | `<normal\|tabbed>`                                                 | How `column-set-display` shows the rows around the focused window: stacked, or as a tab group                                                                                                                                                                        |
 | `<index>`                                                          | Tab position for `column-focus-tab`, counted from `1` within the focused tab group; negative counts back from the last tab, `-1`                                                                                                                                     |
+| `[spread]`                                                         | `overview-open` and `overview-toggle`: the window spread instead of the workspace overview                                                                                                                                                                           |
 | `[skip-confirmation]`                                              | `session-quit` only: quit without the on-screen confirmation                                                                                                                                                                                                         |
-| `<anchor> <x> <y> [--window <window-id>]`                          | `window-move-to` only: an anchor from [Floating position](window-rules.md#floating-position) and signed offsets in logical pixels. Right and bottom anchors measure inward from those edges; the result is kept inside the usable area                               |
+| `<anchor> <x> <y> [--window <window-id>]`                          | `window-move-to` only: an anchor from [Float, size, and position](window-rules-placement.md#float-size-and-position) and signed offsets in logical pixels. Right and bottom anchors measure inward from those edges; the result is kept inside the usable area       |
 | `<delta-x> <delta-y> [--window <window-id>]`                       | `window-move-by` only: signed offsets in logical pixels from the current position, kept inside the usable area                                                                                                                                                       |
 
 Effect `set` and `cycle` take the preset or pool name as a word and the target as `--window <window-id>` (window and border effects) or `--output <output>` (screen effects). For example, `effect-screen-set cinema --output vendor/panel` selects `cinema` on output `vendor/panel`, and `effect-window-cycle --window <window-id>` cycles that window's current pool. Omit the target for the focused window or preferred output. Cursor actions take no target. `off` is accepted only by `set`.
@@ -32,9 +34,10 @@ Named `set` and successful `cycle` create a runtime override and clear suppressi
 
 ## Apps
 
-| Action           | Effect                                       |
-| ---------------- | -------------------------------------------- |
-| `spawn <cmd...>` | Run a command with a launch activation token |
+| Action                    | Effect                                          |
+| ------------------------- | ----------------------------------------------- |
+| `spawn <cmd...>`          | Run a command with a launch activation token    |
+| `spawn-floating <cmd...>` | Run a command whose first window opens floating |
 
 ## Screencasting
 
@@ -88,7 +91,7 @@ Changing a window stream to an output, or an output stream to a window, is suppo
 
 ## Move & size
 
-Sizing rules per layout live in [Sizing behavior](layout.md#sizing-behavior).
+Sizing rules per layout live in [Window sizing and states](window-states.md#extent-actions).
 
 | Action                                                                                         | Effect                                                      |
 | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
@@ -155,7 +158,7 @@ Sizing rules per layout live in [Sizing behavior](layout.md#sizing-behavior).
 | `window-swap-right`                                                                            | Swap with the window to the right                           |
 | `window-swap-up`                                                                               | Swap with the window above                                  |
 
-`window-set-region` works on ordinary eligible windows in stacking, including explicitly floating windows. It rejects windows above tiling layouts, tiled, attached, fullscreen, pinned, and scratchpad windows, and regions smaller than the client's minimum size. Invalid requests leave placement and restore geometry unchanged. Repeating the current region is idempotent; choosing another region preserves the original normal box. `window-clear-region` restores that box and is a no-op without a placement. Setting a retained region while maximized leaves maximize and applies the region. Maximize and fullscreen round trips preserve placement within stacking; manual movement or resizing ends it. These actions remain available when `layout.stacking.drop_zones` is disabled, since that option controls pointer drop zones only.
+`window-set-region` works on ordinary eligible windows in stacking, including explicitly floating windows and windows of a floating scratchpad. It rejects windows above tiling layouts, tiled, attached, fullscreen, and pinned windows, and regions smaller than the client's minimum size. Invalid requests leave placement and restore geometry unchanged. Repeating the current region is idempotent; choosing another region preserves the original normal box. `window-clear-region` restores that box and is a no-op without a placement. Setting a retained region while maximized leaves maximize and applies the region. Maximize and fullscreen round trips preserve placement within stacking; manual movement or resizing ends it. These actions remain available when `layout.stacking.drop_zones` is disabled, since that option controls pointer drop zones only.
 
 ## Windows
 
@@ -171,18 +174,19 @@ Sizing rules per layout live in [Sizing behavior](layout.md#sizing-behavior).
 | `column-toggle-tab-bar`                | Show or hide the focused tab group's bar                   |
 | `column-toggle-tabbed`                 | Tab the rows around the focused window, or stack its tabs  |
 | `window-close [<window-id>]`           | Close the focused window, or the given window              |
-| `window-kill [<window-id>]`            | Kill the process owning the focused or given window        |
+| `window-kill [<window-id>]`            | Forcefully close the focused or given window's client      |
 | `window-minimize [<window-id>]`        | Minimize the focused floating window, or the given window  |
 | `window-restore-minimized`             | Restore the latest minimized window on this workspace      |
 | `window-toggle-floating [<window-id>]` | Float or tile the focused window, or the given window      |
 | `window-toggle-fullscreen`             | Toggle fullscreen or exit a window covering the focus      |
-| `window-toggle-maximize`               | Toggle full width for the focused column                   |
+| `window-toggle-maximize`               | Toggle maximize for the focused window                     |
 | `window-toggle-maximize-to-edges`      | Toggle maximize without gaps, struts, or borders           |
 | `window-toggle-pinned`                 | Pin the focused window above other windows                 |
+| `window-toggle-windowed-fullscreen`    | Tell the window it is fullscreen while it keeps its size   |
 
-Which windows minimize and how they come back is described in [Minimize](layout.md#minimize).
+Which windows minimize and how they come back is described in [Minimize](window-states.md#minimize).
 
-`window-close` asks the application to close a window. `window-kill` sends `SIGKILL` to the process owning the window, even if it ignores close requests. This terminates all windows owned by that process and can lose unsaved work. If the client PID is unavailable, the action returns an error.
+`window-close` asks the application to close a window. `window-kill` forcefully closes its client, even if it ignores close requests, and can lose unsaved work. For native Wayland clients, it sends `SIGKILL` to the owning process and closes all windows owned by that process; an unavailable client PID returns an error. For Xwayland clients, it disconnects the owning X11 connection and destroys its windows and other X11 resources, including windows retained after the process exits. Other windows sharing that X11 connection also close; the process may continue running if it handles losing the connection.
 
 No window ID is needed: a bare `window-kill` targets the focused window, including a focused scratchpad window. For example:
 
@@ -199,61 +203,66 @@ For Xwayland windows, fullscreen entered with `window-toggle-fullscreen` remains
 
 Scratchpads are global named holding areas that roam between outputs. [Scratchpads](scratchpad.md) covers their configuration, restoration rules, and multi-output behavior.
 
-| Action                                           | Effect                                            |
-| ------------------------------------------------ | ------------------------------------------------- |
-| `scratchpad-focus-next [<scratchpad>]`           | Focus the next visible scratchpad window          |
-| `scratchpad-toggle [<scratchpad>]`               | Show or hide the selected scratchpad windows      |
-| `scratchpad-window-show-next [<scratchpad>]`     | Show only the next scratchpad window              |
-| `scratchpad-window-show-previous [<scratchpad>]` | Show only the previous scratchpad window          |
-| `window-move-to-scratchpad [<scratchpad>]`       | Move the focused window into a scratchpad         |
-| `window-restore-from-scratchpad [<scratchpad>]`  | Return a scratchpad window to its saved workspace |
-| `window-toggle-scratchpad [<scratchpad>]`        | Move the focused window to or from a scratchpad   |
+| Action                                            | Effect                                                      |
+| ------------------------------------------------- | ----------------------------------------------------------- |
+| `scratchpad-focus-next [<scratchpad>]`            | Focus the next visible scratchpad window                    |
+| `scratchpad-toggle [<scratchpad>]`                | Show or hide the selected scratchpad windows                |
+| `scratchpad-window-cycle [<scratchpad>]`          | Show the next scratchpad window, or hide the scratchpad     |
+| `scratchpad-window-cycle-previous [<scratchpad>]` | Show the previous scratchpad window, or hide the scratchpad |
+| `scratchpad-window-show-next [<scratchpad>]`      | Show only the next scratchpad window                        |
+| `scratchpad-window-show-previous [<scratchpad>]`  | Show only the previous scratchpad window                    |
+| `window-move-to-scratchpad [<scratchpad>]`        | Move the focused window into a scratchpad                   |
+| `window-restore-from-scratchpad [<scratchpad>]`   | Return a scratchpad window to its saved workspace           |
+| `window-toggle-scratchpad [<scratchpad>]`         | Move the focused window to or from a scratchpad             |
 
 ## Workspaces
 
-Selector resolution, including forced numeric names and `--output` qualifiers, is described in [Workspace selectors](workspaces.md#workspace-selectors).
+Names, `--index` positions, `--create`, and `--pull` are described in [Workspace selectors](workspaces-switching.md#workspace-selectors).
 
-| Action                                                                                  | Effect                                                     |
-| --------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `column-move-to-workspace <workspace> [--output <output>]`                              | Move the focused column to the selected workspace          |
-| `column-move-to-workspace-next`                                                         | Move the focused column to the next workspace              |
-| `column-move-to-workspace-previous`                                                     | Move the focused column to the previous workspace          |
-| `window-move-to-workspace <workspace> [--output <output>]`                              | Move the focused window to the selected workspace          |
-| `window-move-to-workspace-next`                                                         | Move the focused window to the next workspace              |
-| `window-move-to-workspace-previous`                                                     | Move the focused window to the previous workspace          |
-| `window-move-to-workspace-silent <workspace> [--output <output>]`                       | Move the focused window to the selected workspace silently |
-| `window-move-to-workspace-silent-next`                                                  | Move the focused window to the next workspace silently     |
-| `window-move-to-workspace-silent-previous`                                              | Move the focused window to the previous workspace silently |
-| `workspace-move-down`                                                                   | Move the focused workspace down the list                   |
-| `workspace-move-to-output <destination> [<workspace>] [--output <output>]`              | Move the active or selected workspace to an output         |
-| `workspace-move-to-output-down`                                                         | Move the workspace to the output below                     |
-| `workspace-move-to-output-left`                                                         | Move the workspace to the output left                      |
-| `workspace-move-to-output-next`                                                         | Move the workspace to the next output                      |
-| `workspace-move-to-output-previous`                                                     | Move the workspace to the previous output                  |
-| `workspace-move-to-output-right`                                                        | Move the workspace to the output right                     |
-| `workspace-move-to-output-up`                                                           | Move the workspace to the output above                     |
-| `workspace-move-up`                                                                     | Move the focused workspace up the list                     |
-| `workspace-next`                                                                        | Switch to the next workspace on this output                |
-| `workspace-previous`                                                                    | Switch to the previous workspace on this output            |
-| `workspace-set-layout <scrolling\|dwindle\|master\|stacking\|toggle [mode1 mode2 ...]>` | Set the active workspace's layout mode                     |
-| `workspace-swap-active-output-down`                                                     | Swap active workspace windows with the output below        |
-| `workspace-swap-active-output-left`                                                     | Swap active workspace windows with the output left         |
-| `workspace-swap-active-output-next`                                                     | Swap active workspace windows with the next output         |
-| `workspace-swap-active-output-previous`                                                 | Swap active workspace windows with the previous output     |
-| `workspace-swap-active-output-right`                                                    | Swap active workspace windows with the output right        |
-| `workspace-swap-active-output-up`                                                       | Swap active workspace windows with the output above        |
-| `workspace-switch <workspace> [--output <output>]`                                      | Switch to the selected workspace                           |
-| `workspace-toggle-show-desktop`                                                         | Minimize or restore the workspace's floating windows       |
+| Action                                                                                    | Effect                                                     |
+| ----------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `column-move-to-workspace <name> [--create] \| --index <1-64> [--output <output>]`        | Move the focused column to the selected workspace          |
+| `column-move-to-workspace-next`                                                           | Move the focused column to the next workspace              |
+| `column-move-to-workspace-previous`                                                       | Move the focused column to the previous workspace          |
+| `window-move-to-workspace <name> [--create] \| --index <1-64> [--output <output>]`        | Move the focused window to the selected workspace          |
+| `window-move-to-workspace-next`                                                           | Move the focused window to the next workspace              |
+| `window-move-to-workspace-previous`                                                       | Move the focused window to the previous workspace          |
+| `window-move-to-workspace-silent <name> [--create] \| --index <1-64> [--output <output>]` | Move the focused window to the selected workspace silently |
+| `window-move-to-workspace-silent-next`                                                    | Move the focused window to the next workspace silently     |
+| `window-move-to-workspace-silent-previous`                                                | Move the focused window to the previous workspace silently |
+| `workspace-arrange <scrolling\|dwindle\|master>`                                          | Arrange stacking windows with a temporary layout           |
+| `workspace-move-down`                                                                     | Move the focused workspace down the list                   |
+| `workspace-move-to-output <destination> [<name> \| --index <1-64> [--output <output>]]`   | Move the active or selected workspace to an output         |
+| `workspace-move-to-output-down`                                                           | Move the workspace to the output below                     |
+| `workspace-move-to-output-left`                                                           | Move the workspace to the output left                      |
+| `workspace-move-to-output-next`                                                           | Move the workspace to the next output                      |
+| `workspace-move-to-output-previous`                                                       | Move the workspace to the previous output                  |
+| `workspace-move-to-output-right`                                                          | Move the workspace to the output right                     |
+| `workspace-move-to-output-up`                                                             | Move the workspace to the output above                     |
+| `workspace-move-up`                                                                       | Move the focused workspace up the list                     |
+| `workspace-next`                                                                          | Switch to the next workspace on this output                |
+| `workspace-previous`                                                                      | Switch to the previous workspace on this output            |
+| `workspace-return-home [<name> \| --index <1-64> [--output <output>] \| --all]`           | Return a moved workspace to its home output                |
+| `workspace-set-layout <scrolling\|dwindle\|master\|stacking\|toggle [mode1 mode2 ...]>`   | Set the active workspace's layout mode                     |
+| `workspace-swap <name> \| --index <1-64> [--output <output>]`                             | Swap the active workspace's windows with the selected one  |
+| `workspace-swap-active-output-down`                                                       | Swap active workspace windows with the output below        |
+| `workspace-swap-active-output-left`                                                       | Swap active workspace windows with the output left         |
+| `workspace-swap-active-output-next`                                                       | Swap active workspace windows with the next output         |
+| `workspace-swap-active-output-previous`                                                   | Swap active workspace windows with the previous output     |
+| `workspace-swap-active-output-right`                                                      | Swap active workspace windows with the output right        |
+| `workspace-swap-active-output-up`                                                         | Swap active workspace windows with the output above        |
+| `workspace-switch <name> [--create] [--pull] \| --index <1-64> [--output <output>]`       | Switch to the selected workspace                           |
+| `workspace-toggle-show-desktop`                                                           | Minimize or restore the workspace's floating windows       |
 
 ## Overview
 
-Dragging windows between previews and creating workspaces by dropping into a gap are described in [Overview](workspaces-overview.md).
+Dragging windows between previews and creating workspaces by dropping into a gap are described in [Workspace overview](workspaces-overview.md). The window spread is described in [Spread overview](spread-overview.md).
 
-| Action            | Effect                               |
-| ----------------- | ------------------------------------ |
-| `overview-close`  | Close the workspace overview         |
-| `overview-open`   | Open the workspace overview          |
-| `overview-toggle` | Open or close the workspace overview |
+| Action                     | Effect                                                     |
+| -------------------------- | ---------------------------------------------------------- |
+| `overview-close`           | Close the workspace overview or window spread              |
+| `overview-open [spread]`   | Open the workspace overview, or the window spread          |
+| `overview-toggle [spread]` | Open or close the workspace overview, or the window spread |
 
 ## System
 
@@ -291,6 +300,9 @@ Dragging windows between previews and creating workspaces by dropping into a gap
 | `session-quit [skip-confirmation]`                    | Quit the session, confirming first unless told to skip |
 | `shortcuts-inhibit-toggle`                            | Toggle shortcuts inhibition for the focused surface    |
 | `submap <name>`                                       | Enter a submap layer, or leave one with 'reset'        |
+| `zoom-in`                                             | Magnify the output under the pointer one step          |
+| `zoom-out`                                            | Zoom the output under the pointer out one step         |
+| `zoom-reset`                                          | Unzoom the output under the pointer                    |
 
 ## Layout differences
 
@@ -319,5 +331,8 @@ See [Layout](layout.md) for geometry, directions, and resizing behavior.
 - `column-focus-tab-next` and `column-focus-tab-previous` wrap unless `layout.tabs.wrap_focus` is off. In the scrolling layout a tab group is one row of its column: `window-focus-up` and `window-focus-down` step over it, and `window-move-up` and `window-move-down` take a tab out of it or a window into it. In a tabbed master area they step through its tabs without wrapping.
 - Floating and pinned behavior is described in [Layout](layout.md) and [Scratchpads](scratchpad.md).
 - An action unavailable in the active layout does nothing from a keybind and returns an explanatory error through `umbriel msg`.
-- `spawn` supplies an activation token and records the pointer-preferred output and its active workspace. The launched application's first window opens there even if you switch workspaces while it starts. Opening on a workspace you left is silent, and explicit `default_output`, `default_workspace`, and `default_scratchpad` window rules take precedence. `focus_on_activate` controls whether an activation request focuses the window, not the recorded launch destination. Autostart commands do not receive a token or recorded placement.
+- `spawn` supplies an activation token and records the pointer-preferred output and its active workspace. The launched application's first window opens there even if you switch workspaces while it starts. Opening on a workspace you left is silent, and explicit `default_output`, `default_workspace`, and `default_scratchpad` window rules take precedence. `focus_on_activate` controls whether an activation request focuses the window, not the recorded launch destination. Autostart commands do not receive a token or recorded placement. A `spawn` reply says nothing about the launched program, so a program that starts nothing still answers `{"ok": null}`; Umbriel records the launch in its own log, naming the command and the process it created, and [A launched program does not appear](troubleshooting.md#a-launched-program-does-not-appear) describes the queries that find a launch and whatever the program wrote.
+- `spawn-floating` records the same launch and opens that first window floating, as a `default_floating = true` window rule would; a window rule that sets `default_floating` takes precedence.
+- `zoom-in` and `zoom-out` scale an output by 1.25 per step, up to 16 times, and animate between steps. The view is magnified about the pointer and follows it, so the content under the pointer stays under it and clicks land where the cursor shows. The cursor is magnified too. A zoomed output stays zoomed while the pointer is on another output, behind the session lock, and while the pointer is hidden. Screencasts and screenshots show the zoom only with [`effects.in_capture`](effects.md#settings). Bind them to wheel steps for scroll zoom, for example `"Mod+Ctrl+WheelUp" = "zoom-in"` as the example configuration does.
 - Bare `session-quit` asks for confirmation. Use `session-quit skip-confirmation` only when an immediate exit is intended.
+- `workspace-arrange` applies geometry calculated by a temporary layout to eligible windows in a stacking workspace. It does not change the workspace's layout mode. The focused window is inserted first, so it becomes the master in a master arrangement. Minimized, pinned, attached, and fullscreen windows are excluded.

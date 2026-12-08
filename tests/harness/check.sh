@@ -170,6 +170,7 @@ export UMBRIEL_FOREIGN_TOPLEVEL_CLIENT="$CLIENT_DIR/foreign-toplevel-client"
 export UMBRIEL_UNMAP_CLIENT="$CLIENT_DIR/unmap-client"
 export UMBRIEL_POPUP_CLIENT="$CLIENT_DIR/popup-client"
 export UMBRIEL_IDLE_INHIBIT_CLIENT="$CLIENT_DIR/idle-inhibit-client"
+export UMBRIEL_IDLE_NOTIFY_CLIENT="$CLIENT_DIR/idle-notify-client"
 export UMBRIEL_LOCK_CLIENT="$CLIENT_DIR/lock-client"
 export UMBRIEL_SUBSURFACE_CLIENT="$CLIENT_DIR/subsurface-client"
 export UMBRIEL_FRACTIONAL_CLIENT="$CLIENT_DIR/fractional-client"
@@ -177,6 +178,8 @@ export UMBRIEL_SYNCOBJ_CLIENT="$CLIENT_DIR/syncobj-client"
 export UMBRIEL_SECURITY_CONTEXT_CLIENT="$CLIENT_DIR/security-context-client"
 export UMBRIEL_SEAT_LOG_CLIENT="$CLIENT_DIR/seat-log-client"
 export UMBRIEL_COLOR_FEEDBACK_CLIENT="$CLIENT_DIR/color-feedback-client"
+export UMBRIEL_BACKGROUND_EFFECT_CLIENT="$CLIENT_DIR/background-effect-client"
+export UMBRIEL_TOPLEVEL_ICON_CLIENT="$CLIENT_DIR/toplevel-icon-client"
 export UMBRIEL_XWAYLAND_FOCUS_CLIENT="$CLIENT_DIR/xwayland-focus-client"
 export UMBRIEL_XWAYLAND_OUTPUT_CLIENT="$CLIENT_DIR/xwayland-output-client"
 export UMBRIEL_XWAYLAND_ASSOCIATION_CLIENT="$CLIENT_DIR/xwayland-association-client"
@@ -192,6 +195,7 @@ export UMBRIEL_WAYLAND_CURSOR_CLIENT="$CLIENT_DIR/wayland-cursor-client"
 export UMBRIEL_OUTPUT_MANAGEMENT_CLIENT="$CLIENT_DIR/output-management-client"
 export UMBRIEL_PIXEL_PROBE="$CLIENT_DIR/pixel-probe"
 export UMBRIEL_CAPTURE_CLIENT="$CLIENT_DIR/capture-client"
+export UMBRIEL_GLOBAL_SHORTCUTS_CLIENT="$CLIENT_DIR/global-shortcuts-client"
 export UMBRIEL_HARNESS_LIB="$HARNESS_DIR/lib.sh"
 export UMBRIEL=$BINARY
 
@@ -552,6 +556,7 @@ start_instance() {
     "${xwayland_environment[@]}" \
     DBUS_SYSTEM_BUS_ADDRESS="unix:path=$RUNTIME_DIR/no-system-bus" \
     XDG_RUNTIME_DIR="$RUNTIME_DIR" \
+    XDG_STATE_HOME="$RUNTIME_DIR/state" \
     WLR_BACKENDS=headless \
     UMBRIEL_CONFIG_WATCH="$config_watch" \
     WLR_LIBINPUT_NO_DEVICES=1 \
@@ -692,6 +697,7 @@ run_check_body() {
   setsid env -u DISPLAY -u DBUS_SESSION_BUS_ADDRESS "${display_environment[@]}" \
     DBUS_SYSTEM_BUS_ADDRESS="unix:path=$RUNTIME_DIR/no-system-bus" \
     XDG_RUNTIME_DIR="$RUNTIME_DIR" \
+    XDG_STATE_HOME="$RUNTIME_DIR/state" \
     WAYLAND_DISPLAY=wayland-0 \
     bash -c 'echo $$ > "$1"; shift; exec "$@"' _ "$pgid_file" \
     timeout -k 5 "$CHECK_TIMEOUT" bash "$CHECKS_DIR/$name.sh" > "$output_file" 2>&1 &

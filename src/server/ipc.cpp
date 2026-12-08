@@ -5,7 +5,9 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/color.h"
+#include "server/activation.h"
 #include "server/ipc_commands.h"
+#include "server/keyboards.h"
 #include "server/server.h"
 
 #include <algorithm>
@@ -35,6 +37,8 @@ namespace umbriel {
     constexpr int kSnapshotEventIntervalMs = 16;
     constexpr int kConnectionTimeoutMs = 1000;
     constexpr size_t kMaxAudioRequestSize = 4096;
+    constexpr size_t kMaxLiveRequestSize = 4096;
+    constexpr int kLiveFreshnessMs = 250;
     constexpr int kAudioFreshnessMs = 250;
     // Long enough for any configured animation to finish; a compositor that never settles still answers.
     constexpr int kFrameWaitTimeoutMs = 30000;
@@ -94,14 +98,16 @@ namespace umbriel {
       const Overview* overview = server.overview();
       return nlohmann::json{
           {"event", "overview"},
-          {"data", {{"open", overview != nullptr && overview->interactive()}}},
+          {"data",
+           {{"open", overview != nullptr && overview->interactive()},
+            {"mode", overview != nullptr && overview->spread() ? "spread" : "workspaces"}}},
       };
     }
 
     // Nullopt when no physical keyboard exists; the caller then skips the send
     // entirely so the event stream simply starts when a keyboard arrives.
     std::optional<nlohmann::json> keyboardLayoutEvent(Server& server) {
-      const auto state = server.keyboardLayoutState();
+      const auto state = server.keyboards().layoutState();
       if (!state.has_value()) {
         return std::nullopt;
       }
@@ -136,7 +142,7 @@ namespace umbriel {
     }
 
     nlohmann::json screenCastEvent(Server& server) {
-      const ScreenCastCommand& command = server.screenCastCommand();
+      const ScreenCastCommand& command = server.permissions().screenCastCommand();
       nlohmann::json data{{"serial", command.serial}};
       switch (command.kind) {
       case ScreenCastCommandKind::Clear:
@@ -251,6 +257,21 @@ namespace umbriel {
     m_server->effects().setAudio({});
   }
 
+  void Ipc::forgetLiveProducer(const Output& output) {
+    for (const auto& connection : m_connections) {
+      if (connection->liveOutput == &output) {
+        connection->liveOutput = nullptr;
+        return;
+      }
+    }
+  }
+
+  void Ipc::dropLiveOwner(Connection& connection) {
+    if (Output* output = std::exchange(connection.liveOutput, nullptr)) {
+      m_server->effects().setLiveUniforms(*output, std::nullopt);
+    }
+  }
+
   void Ipc::acceptConnections() {
     while (true) {
       const int clientFd = accept4(m_listenFd, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
@@ -333,10 +354,14 @@ namespace umbriel {
       const ssize_t size = recv(connection.fd, chunk, sizeof(chunk), 0);
       if (size > 0) {
         connection.input.append(chunk, static_cast<size_t>(size));
-        if (&connection == m_audio && connection.input.size() > kMaxAudioRequestSize) {
+        if ((&connection == m_audio && connection.input.size() > kMaxAudioRequestSize)
+            || (connection.liveOutput != nullptr && connection.input.size() > kMaxLiveRequestSize)) {
           return false;
         }
         if (connection.input.size() > kMaxRequestSize) {
+          // Close after the error even when subscribed, or input would keep growing.
+          connection.input.clear();
+          connection.subscribedEvents = 0;
           prepareResponse(connection, R"({"err":"request too long"})");
           return true;
         }
@@ -361,7 +386,13 @@ namespace umbriel {
   }
 
   void Ipc::prepareResponse(Connection& connection, std::string response) {
-    connection.output = std::move(response);
+    // A command may have broadcast an event into output already; keep it ahead of the reply.
+    if (connection.responding) {
+      connection.output += response;
+    } else {
+      connection.output = std::move(response);
+      connection.writeOffset = 0;
+    }
     connection.output += '\n';
     connection.responding = true;
   }
@@ -384,7 +415,7 @@ namespace umbriel {
       }
       return false;
     }
-    if (connection.subscribedEvents != 0 || &connection == m_audio) {
+    if (connection.subscribedEvents != 0 || &connection == m_audio || connection.liveOutput != nullptr) {
       connection.output.clear();
       connection.writeOffset = 0;
       connection.responding = false;
@@ -498,13 +529,14 @@ namespace umbriel {
     if (connection == m_audio) {
       dropAudioOwner();
     }
+    dropLiveOwner(*connection);
     closeConnection(**entry);
     m_connections.erase(entry);
     refreshScreenCastActive();
   }
 
   void Ipc::refreshScreenCastActive() {
-    m_server->setScreenCastActive(std::ranges::any_of(m_connections, [](const auto& connection) {
+    m_server->permissions().setScreenCastActive(std::ranges::any_of(m_connections, [](const auto& connection) {
       return connection->screenCastActive;
     }));
   }
@@ -526,7 +558,11 @@ namespace umbriel {
 
   std::optional<std::string> Ipc::handleRequest(Connection& connection, std::string_view line) {
     auto req = nlohmann::json::parse(line, nullptr, false);
-    if (&connection == m_audio || (req.is_object() && req.contains("cmd") && req["cmd"] == "effect-audio")) {
+    if (&connection == m_audio
+        || connection.liveOutput != nullptr
+        || (req.is_object()
+            && req.contains("cmd")
+            && (req["cmd"] == "effect-audio" || req["cmd"] == "effect-uniforms"))) {
       return dispatchRequest(connection, req, line.size() + 1);
     }
     std::string launchToken;
@@ -545,7 +581,7 @@ namespace umbriel {
       ucred credentials{};
       socklen_t length = sizeof(credentials);
       if (getsockopt(connection.fd, SOL_SOCKET, SO_PEERCRED, &credentials, &length) == 0) {
-        m_server->completeIpcLaunch(launchToken, credentials.pid);
+        m_server->activation().completeIpcLaunch(launchToken, credentials.pid);
       }
     }
     return response;
@@ -553,6 +589,49 @@ namespace umbriel {
 
   std::optional<std::string>
   Ipc::dispatchRequest(Connection& connection, const nlohmann::json& req, size_t requestSize) {
+    if (connection.liveOutput != nullptr
+        || (req.is_object() && req.contains("cmd") && req["cmd"] == "effect-uniforms")) {
+      const auto snapshot = IpcCommands::parseLiveEffectUniforms(req);
+      if (requestSize > kMaxLiveRequestSize) {
+        return R"({"err":"live effect request too long"})";
+      }
+      if (!snapshot) {
+        return R"({"err":"malformed live effect request"})";
+      }
+      if (connection.liveOutput != nullptr && snapshot->output != connection.liveOutput->wlr()->name) {
+        return R"({"err":"live effect producer cannot change outputs"})";
+      }
+      if (!connection.input.empty()
+          || connection.subscribedEvents != 0
+          || connection.screenCastActive
+          || &connection == m_audio) {
+        return R"({"err":"live effect input not allowed on this connection"})";
+      }
+      if (m_server->sessionLocked() || !outputFrameAllowed(m_server->stopping(), m_server->session())) {
+        return R"({"err":"live effect input unavailable while locked or inactive"})";
+      }
+      Output* target = nullptr;
+      for (const auto& output : m_server->outputs()) {
+        if (output->wlr()->name != nullptr && snapshot->output == output->wlr()->name && output->wlr()->enabled) {
+          target = output.get();
+          break;
+        }
+      }
+      if (target == nullptr) {
+        return R"({"err":"unknown or disabled output"})";
+      }
+      if (connection.liveOutput == nullptr
+          && std::ranges::any_of(m_connections, [target](const auto& peer) { return peer->liveOutput == target; })) {
+        return R"({"err":"live effect input already owned"})";
+      }
+      connection.liveOutput = target;
+      if (wl_event_source_timer_update(connection.deadline, kLiveFreshnessMs) < 0) {
+        dropLiveOwner(connection);
+        return R"({"err":"live effect input deadline failed"})";
+      }
+      m_server->effects().setLiveUniforms(*target, snapshot);
+      return R"({"ok":true})";
+    }
     if (&connection == m_audio || (req.is_object() && req.contains("cmd") && req["cmd"] == "effect-audio")) {
       const auto audio = IpcCommands::parseAudioSpectrum(req);
       const char* error = nullptr;
@@ -733,6 +812,12 @@ namespace umbriel {
 
   EventPacer Ipc::snapshotPacer(uint16_t event, nlohmann::json (*buildEvent)(Server&)) {
     return {wl_display_get_event_loop(m_server->display()), kSnapshotEventIntervalMs, [this, event, buildEvent] {
+              // A later subscriber still gets a fresh snapshot: subscribe clears lastBroadcast when it differs.
+              if (std::ranges::none_of(m_connections, [event](const auto& c) {
+                    return (c->subscribedEvents & event) != 0;
+                  })) {
+                return;
+              }
               broadcastEvent(event, buildEvent(*m_server));
             }};
   }

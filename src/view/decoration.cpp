@@ -115,14 +115,21 @@ namespace umbriel {
         .outer = rule.borderColorOuter.value_or(border.outer),
     };
     m_blurOptions = SurfaceBlurOptions{
-        .ignoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.0)),
+        .ignoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.4)),
         .enabled = rule.blur.value_or(false),
         .optimized = rule.blurOptimized,
+        .clientRequests = rule.blurClientRequests,
+        .requestIgnoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.0)),
+        .backdropEffect = rule.backdropEffect.value_or("") == kEffectOff ? "" : rule.backdropEffect.value_or(""),
     };
     m_popupBlurOptions = SurfaceBlurOptions{
-        .ignoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.0)),
+        .ignoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.4)),
         .enabled = rule.blurPopups.value_or(false),
-        .optimized = rule.blurOptimized,
+        // A popup covers its own window, which the cached wallpaper blur never contains.
+        .optimized = false,
+        .clientRequests = rule.blurClientRequests,
+        .requestIgnoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.0)),
+        .backdropEffect = m_blurOptions.backdropEffect,
     };
     const auto& appearance = config().appearance;
     const int borderWidth = rule.borderWidth.value_or(appearance.borderWidth);
@@ -144,10 +151,10 @@ namespace umbriel {
   void ViewDecoration::updateBlur(
       wlr_scene_tree* tree, wlr_surface* surface, const wlr_box& nodeBox, const wlr_box& geometry,
       fx_corner_radii corners, const wlr_box* clip, float surfaceOpacity, float blurAlpha,
-      const SurfaceBlurOptions& options
+      const SurfaceBlurOptions& options, const ClientBlurRegion& clientBlur
   ) {
     m_blur.setAlpha(blurAlpha);
-    m_blur.update(tree, surface, nodeBox, geometry, corners, clip, options, surfaceOpacity);
+    m_blur.update(tree, surface, nodeBox, geometry, corners, clip, options, surfaceOpacity, nullptr, clientBlur);
   }
 
   void ViewDecoration::hideBlur() { m_blur.hide(); }
@@ -189,6 +196,14 @@ namespace umbriel {
     if (m_shadowPooled) {
       wlr_scene_node_set_enabled(&m_shadowContainer->node, enabled);
     }
+  }
+
+  bool ViewDecoration::setShadowFractionalTransform(double x, double y, double scaleX, double scaleY) {
+    return m_shadowContainer == nullptr
+        || wlr_scene_node_set_fractional_transform(
+               &m_shadowContainer->node, m_shadowPooled ? x : 0.0, m_shadowPooled ? y : 0.0,
+               m_shadowPooled ? scaleX : 1.0, m_shadowPooled ? scaleY : 1.0
+        );
   }
 
   void ViewDecoration::updateShadow(

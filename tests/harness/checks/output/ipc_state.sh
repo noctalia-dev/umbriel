@@ -55,7 +55,7 @@ action output-focus-next
 await_outputs "[.[] | select(.focused) | .name] == [(.[] | select(.name != \"$focused\") | .name)]" \
   "focusing the next output"
 
-action workspace-switch 2 --output HEADLESS-1
+action workspace-switch --index 2 --output HEADLESS-1
 second_workspace=$(active_workspace HEADLESS-1)
 if [[ $second_workspace == "$first_workspace" ]]; then
   echo "workspace-switch did not change the active workspace of HEADLESS-1"

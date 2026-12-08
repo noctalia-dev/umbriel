@@ -7,6 +7,7 @@ using umbriel::Config;
 using umbriel::ConfigChange;
 using umbriel::ConfigEffects;
 using umbriel::ContentType;
+using umbriel::FollowsMouse;
 using umbriel::Keybind;
 using umbriel::LayerRule;
 using umbriel::ModifierKey;
@@ -36,10 +37,22 @@ UMBRIEL_TEST(aFirstLoadReportsEverything) {
   CHECK(change.input);
   CHECK(change.outputs);
   CHECK(change.scratchpads);
+  CHECK(change.globalShortcuts);
 }
 
 UMBRIEL_TEST(eachSectionIsReportedOnItsOwn) {
   const Config before;
+
+  {
+    Config after;
+    after.globalShortcuts["org.test.App"]["talk"] = "Mod+M";
+    const ConfigChange change = ConfigChange::between(before, after);
+    CHECK(change.any());
+    CHECK(change.globalShortcuts);
+    CHECK(!change.keybinds);
+    CHECK(!ConfigEffects::between(before, after).any());
+    CHECK_EQ(change.summary(), std::string("global shortcuts"));
+  }
 
   {
     Config after;
@@ -242,7 +255,7 @@ UMBRIEL_TEST(nestedAppearanceChangesAreCaught) {
   CHECK(ConfigChange::between(before, scrolled).layout);
 
   Config focused;
-  focused.input.focus.followsMouse = !focused.input.focus.followsMouse;
+  focused.input.focus.followsMouse = FollowsMouse::Sloppy;
   CHECK(ConfigChange::between(before, focused).input);
 }
 
@@ -520,7 +533,7 @@ UMBRIEL_TEST(namedWorkspaceDeclarationChangesRefreshDynamicInventory) {
   CHECK(!renameEffects.outputState);
 
   Config retargeted = configured;
-  retargeted.workspaceRules[0].output = "DP-1";
+  retargeted.workspaceRules[0].homeOutput = "DP-1";
   const ConfigEffects retargetEffects = ConfigEffects::between(configured, retargeted);
   CHECK(retargetEffects.workspaceInventory);
   CHECK(retargetEffects.workspaceLayout);
@@ -649,6 +662,70 @@ UMBRIEL_TEST(outputSdrTransferReloadOnlyRefreshesOutputState) {
   const ConfigEffects changed = ConfigEffects::between(before, after);
   CHECK(changed.outputState);
   CHECK_EQ(changed.summary(), std::string{"output state"});
+
+  const ConfigEffects reset = ConfigEffects::between(after, before);
+  CHECK(reset.outputState);
+  CHECK_EQ(reset.summary(), std::string{"output state"});
+  CHECK(!ConfigEffects::between(after, after).any());
+}
+
+UMBRIEL_TEST(outputColorProfileReloadOnlyRefreshesOutputState) {
+  Config before;
+  OutputRule original;
+  original.name = "HEADLESS-1";
+  before.outputs.push_back(original);
+
+  Config after = before;
+  after.outputs[0].colorProfile = "edid";
+  CHECK(ConfigChange::between(before, after).outputs);
+  const ConfigEffects changed = ConfigEffects::between(before, after);
+  CHECK(changed.outputState);
+  CHECK_EQ(changed.summary(), std::string{"output state"});
+  CHECK(!changed.workspaceInventory);
+  CHECK(!changed.workspaceLayout);
+
+  const ConfigEffects reset = ConfigEffects::between(after, before);
+  CHECK(reset.outputState);
+  CHECK_EQ(reset.summary(), std::string{"output state"});
+  CHECK(!ConfigEffects::between(after, after).any());
+}
+
+UMBRIEL_TEST(aRereadProfileRuleWithUnchangedFileChangesNothing) {
+  // A file profile's rule records the file identity, so re-parsing the same
+  // file must not re-apply output state and risk a flicker.
+  Config before;
+  OutputRule original;
+  original.name = "HEADLESS-1";
+  original.colorProfile = "/profiles/panel.icc";
+  original.colorProfileMtime = 1000000000;
+  before.outputs.push_back(original);
+
+  const Config after = before;
+  CHECK(!ConfigChange::between(before, after).any());
+  CHECK(!ConfigEffects::between(before, after).any());
+
+  Config edited = before;
+  edited.outputs[0].colorProfileMtime = 1000000060;
+  CHECK(ConfigChange::between(before, edited).outputs);
+  const ConfigEffects changed = ConfigEffects::between(before, edited);
+  CHECK(changed.outputState);
+  CHECK_EQ(changed.summary(), std::string{"output state"});
+}
+
+UMBRIEL_TEST(outputSdrGamutReloadOnlyRefreshesOutputState) {
+  Config before;
+  OutputRule original;
+  original.name = "HEADLESS-1";
+  before.outputs.push_back(original);
+
+  Config after = before;
+  after.outputs[0].sdrGamut = umbriel::SdrGamut::Srgb;
+  CHECK(ConfigChange::between(before, after).outputs);
+  const ConfigEffects changed = ConfigEffects::between(before, after);
+  CHECK(changed.outputState);
+  CHECK_EQ(changed.summary(), std::string{"output state"});
+  CHECK(!changed.workspaceInventory);
+  CHECK(!changed.workspaceLayout);
 
   const ConfigEffects reset = ConfigEffects::between(after, before);
   CHECK(reset.outputState);
@@ -812,6 +889,14 @@ UMBRIEL_TEST(tearingPolicyDoesNotReapplyOutputStateOrInvalidateOverview) {
   changedFloatingMatcher.windowRules[0].matchFloating = true;
   CHECK(ConfigEffects::between(forcedByRule, changedFloatingMatcher).tearingPolicy);
 
+  Config changedFullscreenMatcher = forcedByRule;
+  changedFullscreenMatcher.windowRules[0].matchFullscreen = true;
+  CHECK(ConfigEffects::between(forcedByRule, changedFullscreenMatcher).tearingPolicy);
+
+  Config changedMaximizedMatcher = forcedByRule;
+  changedMaximizedMatcher.windowRules[0].matchMaximized = true;
+  CHECK(ConfigEffects::between(forcedByRule, changedMaximizedMatcher).tearingPolicy);
+
   Config changedEdgesMatcher = forcedByRule;
   changedEdgesMatcher.windowRules[0].matchMaximizedToEdges = true;
   CHECK(ConfigEffects::between(forcedByRule, changedEdgesMatcher).tearingPolicy);
@@ -844,6 +929,10 @@ UMBRIEL_TEST(tearingPolicyDoesNotReapplyOutputStateOrInvalidateOverview) {
   Config changedTagMatcher = forcedByRule;
   changedTagMatcher.windowRules[0].xdgTagPatterns = RegexPatterns{}.add("^game-launcher$");
   CHECK(ConfigEffects::between(forcedByRule, changedTagMatcher).tearingPolicy);
+
+  Config changedOutputMatcher = forcedByRule;
+  changedOutputMatcher.windowRules[0].outputPatterns = RegexPatterns{}.add("^HDMI-A-1$");
+  CHECK(ConfigEffects::between(forcedByRule, changedOutputMatcher).tearingPolicy);
 
   Config unrelatedRule = before;
   WindowRule translucent;
@@ -889,6 +978,34 @@ UMBRIEL_TEST(windowRulesRaiseEffectsOnlyWhenARuleSelectsAnEffect) {
   Config rematched = selecting;
   rematched.windowRules[0].appIdPatterns = RegexPatterns{}.add("^kitty$");
   CHECK(ConfigEffects::between(selecting, rematched).effects);
+
+  Config backdrop = before;
+  backdrop.windowRules[0].backdropEffect = "glass";
+  CHECK(ConfigEffects::between(before, backdrop).effects);
+  CHECK(ConfigEffects::between(before, backdrop).viewChrome);
+  Config disabled = backdrop;
+  disabled.windowRules[0].backdropEffect = "off";
+  CHECK(ConfigEffects::between(backdrop, disabled).effects);
+  CHECK(ConfigEffects::between(backdrop, disabled).viewChrome);
+  Config removed = backdrop;
+  removed.windowRules[0].backdropEffect.reset();
+  CHECK(ConfigEffects::between(backdrop, removed).effects);
+  CHECK(ConfigEffects::between(backdrop, removed).viewChrome);
+}
+
+UMBRIEL_TEST(borderUnfocusedRuleChangesRefreshWindowChromeAndOverview) {
+  Config before;
+  before.windowRules.emplace_back().borderUnfocused = true;
+  Config after = before;
+  after.windowRules[0].borderUnfocused = false;
+  CHECK(ConfigChange::between(before, after).windowRules);
+  const ConfigEffects effects = ConfigEffects::between(before, after);
+  CHECK(effects.viewChrome);
+  CHECK(effects.invalidatesOverview());
+  CHECK(!effects.effects);
+
+  after.windowRules[0].borderUnfocused.reset();
+  CHECK(ConfigChange::between(before, after).windowRules);
 }
 
 UMBRIEL_TEST(directScanoutPolicyForcesOnlyItsRuntimeEffect) {
@@ -934,6 +1051,8 @@ UMBRIEL_TEST(vrrPolicyTracksFullscreenOnlyWhenRequested) {
   CHECK(umbriel::vrrEnabled(umbriel::VrrMode::Always, true));
   CHECK(!umbriel::vrrEnabled(umbriel::VrrMode::Fullscreen, false));
   CHECK(umbriel::vrrEnabled(umbriel::VrrMode::Fullscreen, true));
+  CHECK(!umbriel::vrrEnabled(umbriel::VrrMode::FullscreenAny, false));
+  CHECK(umbriel::vrrEnabled(umbriel::VrrMode::FullscreenAny, true));
 }
 
 UMBRIEL_TEST(hdrPolicyTracksEligibilityForEachMode) {
@@ -1008,6 +1127,39 @@ UMBRIEL_TEST(ruleRequestingOptimizedBlurReachesTheOutputs) {
   optedOut.windowRules.push_back(plain);
   CHECK(!optedOut.optimizedBlurNeeded());
   CHECK(!ConfigEffects::between(before, optedOut).sceneBlur);
+}
+
+UMBRIEL_TEST(windowClientBlurRulesUpdateAdvertisedCapabilities) {
+  Config before;
+  CHECK(before.clientBlurAvailable());
+  before.appearance.blur.clientRequests = false;
+  CHECK(!before.clientBlurAvailable());
+
+  Config allowed = before;
+  WindowRule rule;
+  rule.blurClientRequests = true;
+  allowed.windowRules.push_back(rule);
+  CHECK(allowed.clientBlurAvailable());
+  CHECK(ConfigChange::between(before, allowed).windowRules);
+  CHECK(ConfigEffects::between(before, allowed).sceneBlur);
+  CHECK(ConfigEffects::between(before, allowed).viewChrome);
+
+  Config denied = allowed;
+  denied.windowRules.front().blurClientRequests = false;
+  CHECK(!denied.clientBlurAvailable());
+  CHECK(ConfigEffects::between(allowed, denied).sceneBlur);
+  CHECK(ConfigEffects::between(allowed, denied).viewChrome);
+
+  allowed.appearance.blur.enabled = false;
+  CHECK(!allowed.clientBlurAvailable());
+
+  before.appearance.blur.clientRequests = true;
+  before.windowRules.push_back(rule);
+  denied = before;
+  denied.windowRules.front().blurClientRequests = false;
+  CHECK(denied.clientBlurAvailable());
+  CHECK(!ConfigEffects::between(before, denied).sceneBlur);
+  CHECK(ConfigEffects::between(before, denied).viewChrome);
 }
 
 UMBRIEL_TEST(overviewInvalidationExcludesIrrelevantRuntimeEffects) {

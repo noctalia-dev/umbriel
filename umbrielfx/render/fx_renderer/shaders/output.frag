@@ -4,11 +4,16 @@ precision highp float;
 varying vec2 v_texcoord;
 
 uniform sampler2D tex;
+uniform bool copy_encoded_sdr;
 uniform mat3 color_matrix;
 uniform int inverse_eotf;
 uniform sampler2D lut;
 uniform float lut_dim;
 uniform int has_lut;
+uniform sampler2D icc_lut;
+uniform float icc_lut_dim;
+
+vec3 sample_icc_lut(sampler2D table, float dim, vec3 rgb);
 
 #define TF_SRGB 1
 #define TF_PQ 2
@@ -60,6 +65,13 @@ float sample_lut(float value, float row) {
 
 void main() {
   vec4 color = texture2D(tex, v_texcoord);
+
+  // Unconverting would zero RGB where alpha is zero, but a direct frame keeps it.
+  if (copy_encoded_sdr) {
+    gl_FragColor = color;
+    return;
+  }
+
   float alpha = color.a;
   vec3 rgb = alpha == 0.0 ? vec3(0.0) : color.rgb / alpha;
 
@@ -67,7 +79,9 @@ void main() {
   if (inverse_eotf != TF_EXT_LINEAR || has_lut != 0) {
     rgb = max(rgb, vec3(0.0));
   }
-  if (inverse_eotf == TF_SRGB) {
+  if (icc_lut_dim > 0.0) {
+    rgb = sample_icc_lut(icc_lut, icc_lut_dim, linear_color_to_srgb(max(rgb, vec3(0.0))));
+  } else if (inverse_eotf == TF_SRGB) {
     rgb = linear_color_to_srgb(rgb);
   } else if (inverse_eotf == TF_PQ) {
     rgb = linear_color_to_pq(rgb);

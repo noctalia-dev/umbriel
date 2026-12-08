@@ -1,5 +1,6 @@
 // By default, maps a small layer surface and starts a Wayland data-device drag when its left mouse button is pressed.
-// Target mode maps an xdg toplevel that accepts the offered text and reports enter and drop events. Tear-off mode maps
+// Target mode maps an xdg toplevel that accepts the offered text and reports enter and drop events. With
+// UMBRIEL_DRAG_TARGET_KEEP_ALIVE set, it stays mapped after the drop and logs keyboard keys. Tear-off mode maps
 // an xdg source, then requests an input activation token with the saved press serial and maps another toplevel after
 // the drag is cancelled over empty space. Toplevel mode attaches a real window
 // and accepts stdin commands: o unmaps the origin, u unmaps the carried window,
@@ -30,6 +31,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 #include <vector>
+#include <xkbcommon/xkbcommon.h>
 
 namespace {
 
@@ -90,6 +92,14 @@ namespace {
     uint32_t dragSerial = 0;
     const char* title = "drag-target";
     bool targetMode = false;
+    bool modifierMode = false;
+    bool keepTargetAfterDrop = false;
+    bool keyboardFocused = false;
+    wl_keyboard* keyboard = nullptr;
+    xkb_context* xkb = nullptr;
+    xkb_keymap* keymap = nullptr;
+    xkb_state* keyState = nullptr;
+    bool ctrl = false, shift = false, alt = false;
     bool tearOffMode = false;
     bool ready = false;
     bool detachedMapped = false;
@@ -215,6 +225,87 @@ namespace {
     state.offers.push_back(std::move(offer));
   }
 
+  void reportModifiers(const State& state) {
+    std::println("modifiers ctrl={} shift={} alt={}", state.ctrl, state.shift, state.alt);
+    std::fflush(stdout);
+  }
+
+  void keyboardKeymap(void* data, wl_keyboard*, uint32_t format, int32_t fd, uint32_t size) {
+    auto& state = *static_cast<State*>(data);
+    if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 || size == 0) {
+      close(fd);
+      state.failed = true;
+      return;
+    }
+    void* mapping = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (mapping == MAP_FAILED) {
+      state.failed = true;
+      return;
+    }
+    if (state.keyState != nullptr) {
+      xkb_state_unref(state.keyState);
+    }
+    if (state.keymap != nullptr) {
+      xkb_keymap_unref(state.keymap);
+    }
+    state.keymap = xkb_keymap_new_from_buffer(
+        state.xkb, static_cast<const char*>(mapping), size, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS
+    );
+    munmap(mapping, size);
+    state.keyState = state.keymap != nullptr ? xkb_state_new(state.keymap) : nullptr;
+    state.failed = state.failed || state.keyState == nullptr;
+  }
+
+  void keyboardEnter(void* data, wl_keyboard*, uint32_t, wl_surface* surface, wl_array*) {
+    auto& state = *static_cast<State*>(data);
+    state.keyboardFocused = surface == state.surface;
+    if (state.activeOffer != nullptr) {
+      state.failed = true;
+      std::println("unexpected-keyboard-enter");
+      std::fflush(stdout);
+    } else if (state.keepTargetAfterDrop && state.keyboardFocused) {
+      std::println("keyboard-enter");
+      std::fflush(stdout);
+    }
+  }
+  void keyboardLeave(void* data, wl_keyboard*, uint32_t, wl_surface* surface) {
+    auto& state = *static_cast<State*>(data);
+    if (surface == state.surface) {
+      state.keyboardFocused = false;
+    }
+  }
+  void keyboardKey(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t keyState) {
+    auto& state = *static_cast<State*>(data);
+    if (state.activeOffer != nullptr || !state.keepTargetAfterDrop) {
+      state.failed = true;
+      std::println("unexpected-keyboard-key");
+      std::fflush(stdout);
+      return;
+    }
+    if (state.keyboardFocused) {
+      std::println("key {} {}", key, keyState);
+      std::fflush(stdout);
+    }
+  }
+  void keyboardModifiers(
+      void* data, wl_keyboard*, uint32_t, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group
+  ) {
+    auto& state = *static_cast<State*>(data);
+    if (state.keyState == nullptr) {
+      state.failed = true;
+      return;
+    }
+    xkb_state_update_mask(state.keyState, depressed, latched, locked, 0, 0, group);
+    state.ctrl = xkb_state_mod_name_is_active(state.keyState, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0;
+    state.shift = xkb_state_mod_name_is_active(state.keyState, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0;
+    state.alt = xkb_state_mod_name_is_active(state.keyState, XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE) > 0;
+    reportModifiers(state);
+  }
+  void keyboardRepeat(void*, wl_keyboard*, int32_t, int32_t) {}
+  constexpr wl_keyboard_listener kKeyboardListener{keyboardKeymap, keyboardEnter,     keyboardLeave,
+                                                   keyboardKey,    keyboardModifiers, keyboardRepeat};
+
   void deviceEnter(
       void* data, wl_data_device*, uint32_t serial, wl_surface* surface, wl_fixed_t, wl_fixed_t, wl_data_offer* resource
   ) {
@@ -231,6 +322,9 @@ namespace {
     wl_data_offer_set_actions(resource, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
     wl_display_flush(state.display);
     std::println("drag-enter");
+    if (state.modifierMode) {
+      reportModifiers(state);
+    }
     std::fflush(stdout);
   }
 
@@ -253,7 +347,7 @@ namespace {
     wl_data_offer_finish(state.activeOffer->resource);
     wl_display_flush(state.display);
     state.activeOffer = nullptr;
-    state.complete = true;
+    state.complete = !state.keepTargetAfterDrop;
     std::println("drop-received");
     std::fflush(stdout);
   }
@@ -392,6 +486,12 @@ namespace {
 
   void seatCapabilities(void* data, wl_seat* seat, uint32_t capabilities) {
     auto& state = *static_cast<State*>(data);
+    if ((state.modifierMode || state.keepTargetAfterDrop)
+        && (capabilities & WL_SEAT_CAPABILITY_KEYBOARD) != 0
+        && state.keyboard == nullptr) {
+      state.keyboard = wl_seat_get_keyboard(seat);
+      wl_keyboard_add_listener(state.keyboard, &kKeyboardListener, &state);
+    }
     if (!state.targetMode && (capabilities & WL_SEAT_CAPABILITY_POINTER) != 0 && state.pointer == nullptr) {
       state.pointer = wl_seat_get_pointer(seat);
       wl_pointer_add_listener(state.pointer, &kPointerListener, &state);
@@ -437,6 +537,11 @@ namespace {
 
   void xdgSurfaceConfigure(void* data, xdg_surface* xdgSurface, uint32_t serial) {
     auto& state = *static_cast<State*>(data);
+    // The compositor may send a configure for the carried role just before it reads `t` destroying that role; acking it
+    // afterwards names a serial wlroots dropped with the role, which is a protocol error.
+    if (xdgSurface == state.detachedXdgSurface && state.detachedToplevel == nullptr) {
+      return;
+    }
     xdg_surface_ack_configure(xdgSurface, serial);
     if (xdgSurface == state.detachedXdgSurface) {
       wl_surface_attach(state.detachedSurface, state.detachedBuffer.resource, 0, 0);
@@ -557,16 +662,24 @@ namespace {
 } // namespace
 
 int main(int argc, char* argv[]) {
-  const bool targetMode = argc >= 2 && std::string_view(argv[1]) == "target";
+  const bool modifierMode = argc >= 2 && std::string_view(argv[1]) == "target-modifiers";
+  const bool targetMode = modifierMode || (argc >= 2 && std::string_view(argv[1]) == "target");
   const bool cursorRefresh = argc == 2 && std::string_view(argv[1]) == "cursor-refresh";
   const bool tearOffMode = argc == 2 && std::string_view(argv[1]) == "tear-off";
   const bool toplevelMode = argc >= 2 && std::string_view(argv[1]) == "toplevel";
   if ((!targetMode && argc > 1 && !cursorRefresh && !tearOffMode && !toplevelMode) || (targetMode && argc > 3)) {
-    std::println(stderr, "usage: drag-client [cursor-refresh | tear-off | target [title] | toplevel [variant]]");
+    std::println(
+        stderr,
+        "usage: drag-client [cursor-refresh | tear-off | target [title] | target-modifiers [title] | toplevel "
+        "[variant]]"
+    );
     return EXIT_FAILURE;
   }
 
   State state;
+  state.modifierMode = modifierMode;
+  state.keepTargetAfterDrop = targetMode && std::getenv("UMBRIEL_DRAG_TARGET_KEEP_ALIVE") != nullptr;
+  state.xkb = (modifierMode || state.keepTargetAfterDrop) ? xkb_context_new(XKB_CONTEXT_NO_FLAGS) : nullptr;
   state.toplevelMode = toplevelMode;
   state.existingToplevel = toplevelMode && argc == 3 && std::string_view(argv[2]) == "existing";
   state.attachAfterMap = toplevelMode && argc == 3 && std::string_view(argv[2]) == "after-map";
@@ -749,6 +862,18 @@ int main(int argc, char* argv[]) {
   }
   wl_display_roundtrip(state.display);
 
+  if (state.keyboard != nullptr) {
+    wl_keyboard_destroy(state.keyboard);
+  }
+  if (state.keyState != nullptr) {
+    xkb_state_unref(state.keyState);
+  }
+  if (state.keymap != nullptr) {
+    xkb_keymap_unref(state.keymap);
+  }
+  if (state.xkb != nullptr) {
+    xkb_context_unref(state.xkb);
+  }
   if (state.toplevelDrag != nullptr) {
     xdg_toplevel_drag_v1_destroy(state.toplevelDrag);
   }

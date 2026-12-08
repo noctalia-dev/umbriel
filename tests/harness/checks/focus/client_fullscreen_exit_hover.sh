@@ -56,7 +56,7 @@ duration_ms = 1
 curve = "linear"
 
 [input.focus]
-follows_mouse = true
+follows_mouse = "sloppy"
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
@@ -81,7 +81,7 @@ wait_for_query \
   '[.[] | select(.title == "client-fullscreen-left" and .active)] | length == 1' \
   "client fullscreen request changed focus"
 # Entering fullscreen grows the window over the output; the pointer must not cross the area it grows into first.
-sleep 0.1
+"$UMBRIEL" settle
 # The fullscreen client still owns this position. Once it leaves fullscreen,
 # the right tile appears beneath the unchanged pointer without a geometric
 # crossing between the next motion's old and new coordinates.
@@ -91,7 +91,7 @@ wait_for_configured_state windowed
 wait_for_query \
   '[.[] | select(.title == "client-fullscreen-left" and .active)] | length == 1' \
   "client unfullscreen request was not applied without changing focus"
-sleep 0.1
+"$UMBRIEL" settle
 
 "$POINTER" "$OUTPUT_W" "$OUTPUT_H" move 1001 360
 wait_for_query \

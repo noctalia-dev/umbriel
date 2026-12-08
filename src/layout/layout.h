@@ -2,6 +2,7 @@
 
 #include "layout/tab_state.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -76,6 +77,9 @@ namespace umbriel {
     virtual ~LayoutSnapshot() = default;
     virtual LayoutMode mode() const = 0;
     virtual size_t memberCount() const = 0;
+
+    // The tile a Dwindle or Master maximize was filling the layout area with.
+    std::optional<LayoutMemberId> maximized;
   };
 
   struct LayoutCapture {
@@ -129,6 +133,14 @@ namespace umbriel {
     double bottomGapWeight = 0.0;
     double widthFrac = 0.5;
     double savedWidthFrac = 0.0;
+    // Where the strip rested, measured from the column's lane, before the column last came to fill the viewport.
+    struct StripRest {
+      double offset = 0.0;
+      bool centered = false;
+      // Still filling, so a repeated snap on the way in keeps the rest from before it.
+      bool filling = true;
+    };
+    std::optional<StripRest> restBeforeFill;
     std::vector<double> rememberedScrollingExtents;
     // Runs of rows shown as tabs, each one unit of the stack.
     ColumnTabs tabs;
@@ -222,6 +234,13 @@ namespace umbriel {
     return presets.front();
   }
 
+  // `current` stepped by `delta` within [0.1, ceiling], or nullopt when the step does not move it. A size already
+  // outside that range never moves against the step: shrinking never grows it and growing never shrinks it.
+  inline std::optional<double> stepFraction(double current, double delta, double ceiling) {
+    const double stepped = std::clamp(current + delta, std::min(current, 0.1), std::max(current, ceiling));
+    return stepped == current ? std::nullopt : std::optional(stepped);
+  }
+
   // Steps a layout extent to the next preset. `apply` sets a fraction, clamped to what the layout can realize, and
   // returns false when the extent is not adjustable; `realized` reads the fraction back. A preset past that range
   // leaves the extent where it was and would be picked again on every step, so a step that does not move the extent
@@ -254,6 +273,10 @@ namespace umbriel {
     // True when the layout cleared a maximized/full-width state at grab start,
     // so Cursor should un-maximize the toplevel immediately.
     virtual bool unmaximizeOnBegin() const { return false; }
+    // Stop growth at one viewport, the size a maximized tile takes, where the layout would allow more.
+    virtual void limitToViewport() {}
+    // At release: slide the tile over the space the drag opened between it and the start of its column.
+    virtual void closeStartGap() {}
   };
 
   class Layout {
@@ -292,6 +315,8 @@ namespace umbriel {
     virtual void arrange(const wlr_box& usable) = 0;
 
     virtual wlr_box targetBox(const View* view) const = 0;
+    // The tile showing `view`: its target box with its tab group's bar.
+    wlr_box tileBox(const View* view) const;
 
     struct InitialSize {
       int width = 0;
@@ -342,6 +367,13 @@ namespace umbriel {
     virtual uint32_t resizeEdgesAt(const View* /*view*/, double /*cx*/, double /*cy*/) const { return 0; }
     // Drop edges this layout cannot resize. Base = unchanged.
     virtual uint32_t sanitizeResizeEdges(const View* /*view*/, uint32_t edges) const { return edges; }
+    // Drop edges a plain edge drag cannot resize. Base = sanitizeResizeEdges.
+    virtual uint32_t sanitizeEdgeDragEdges(const View* view, uint32_t edges) const {
+      return sanitizeResizeEdges(view, edges);
+    }
+    // How much the size difference between the tiles either side of an `edge` changes per pixel that edge moves.
+    // Base = 2: one tile grows by what the other loses.
+    virtual double sizeDifferencePerTravel(uint32_t /*edge*/) const { return 2.0; }
     // Resolve the final resize edges: an explicit request is sanitized; an empty
     // request (or one sanitized to nothing) falls back to the pointer proposal.
     uint32_t resolveResizeEdges(const View* view, uint32_t requested, double cx, double cy) const {
@@ -372,6 +404,12 @@ namespace umbriel {
     // is hidden.
     int tabBarReserve(size_t tabs, std::optional<bool> bar) const;
 
+    // Dwindle and Master maximize one tile: it fills the content area of the last arrange while every other tile keeps
+    // its slot underneath. Scrolling widens a column instead and never sets this.
+    const View* maximizedView() const { return m_maximized; }
+    // nullptr ends the maximize.
+    void setMaximizedView(const View* view) { m_maximized = view; }
+
     // Anything only one layout can answer lives on that layout. Reach it through the single downcast seam,
     // Workspace::scrollingLayout(), rather than by asking every layout a question most of them have no answer to.
 
@@ -387,14 +425,42 @@ namespace umbriel {
     // g makes N columns whose fractions sum to 1 tile the viewport exactly.
     int fractionalWidth(int viewportPrimary, double fraction) const;
 
+    // The full-width interface of a layout that maximizes one tile: a column is full width while it holds the
+    // maximized tile, and turning one on maximizes its first view.
+    bool toggleMaximizedColumn(int columnIndex);
+    bool isMaximizedColumn(int columnIndex) const;
+    void clearMaximizedColumn(int columnIndex);
+    // Records the area a maximized tile fills; arrange() calls it.
+    void setMaximizedArea(const wlr_box& usable);
+    // True, with `box` set, when `view` is the maximized tile.
+    bool maximizedBox(const View* view, wlr_box& box) const;
+    // Carry the maximized tile through captureState() and restoreState().
+    void saveMaximized(LayoutSnapshot& snapshot, std::span<const LayoutMember> members) const;
+    void restoreMaximized(const LayoutSnapshot& snapshot, std::span<const LayoutMember> members);
+
     const ResolvedLayoutConfig* m_config = nullptr;
     LayoutConstraintsFn m_constraints = nullptr;
+    const View* m_maximized = nullptr;
+    LayoutTarget m_maximizedArea;
   };
 
   // Single source of truth for the pointer-to-edge proposal shared by every layout and by floating resize:
   // the outer thirds of the box propose that side's edge per axis, the middle third proposes none, and a
   // corner ninth proposes both axes. Callers guard degenerate boxes; layouts mask via sanitizeResizeEdges.
   uint32_t resizeEdgesForPoint(const wlr_box& box, double cx, double cy);
+
+  struct TileEdgeHit {
+    size_t tile = 0;
+    uint32_t edges = 0;
+  };
+
+  // The tile whose edges lie within half the `spacing` the layout keeps between tiles of a point, or within `inset`
+  // inside the tile, with those edges. Between two tiles each owns the half of the spacing beside it. A point deeper
+  // inside a tile hits nothing.
+  std::optional<TileEdgeHit> tileEdgeAt(std::span<const wlr_box> tiles, int spacing, int inset, double cx, double cy);
+  // The tile within `spacing` across `edge` of tiles[tile], beside the point (cx, cy).
+  std::optional<size_t>
+  tileAcross(std::span<const wlr_box> tiles, int spacing, size_t tile, uint32_t edge, double cx, double cy);
 
   [[nodiscard]] std::unique_ptr<Layout> createLayout(LayoutMode mode);
 

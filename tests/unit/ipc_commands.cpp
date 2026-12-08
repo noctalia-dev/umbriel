@@ -3,7 +3,9 @@
 #include "check.h"
 #include "config/keybind_parse.h"
 #include "server/action_request.h"
+#include "server/color_description.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <limits>
 #include <nlohmann/json.hpp>
@@ -60,6 +62,12 @@ namespace {
         {"transfer_function", "none"},
         {"primaries", "none"},
         {"sdr_white", 203.0},
+        {"sdr_transfer", "gamma22"},
+        {"color_profile", "none"},
+        {"sdr_gamut", "native"},
+        {"sdr_gamut_staged", false},
+        {"panel_primaries", nullptr},
+        {"panel_transfer", nullptr},
         {"bit_depth", 8},
         {"bit_depth_active", false},
         {"bit_depth_fallback_reason", ""},
@@ -85,6 +93,34 @@ namespace {
   }
 
 } // namespace
+
+UMBRIEL_TEST(globalShortcutHumanOutputShowsConflictsAndEscapesRequesterText) {
+  const auto* spec = umbriel::findIpcCommand("global-shortcuts");
+  CHECK(spec != nullptr && spec->printHuman != nullptr);
+  if (spec == nullptr || spec->printHuman == nullptr) {
+    return;
+  }
+  const auto applications = nlohmann::json::array(
+      {{{"application", "unverified\n\x1B[31m"},
+        {"live", true},
+        {"shortcuts",
+         nlohmann::json::array(
+             {{{"id", "talk\t"},
+               {"description", "Description\n\x1B[0m"},
+               {"session", 42},
+               {"pending", true},
+               {"trigger", nullptr},
+               {"candidate", "Ctrl+M"},
+               {"source", "stored"},
+               {"conflict", "in_use"}}}
+         )}}}
+  );
+  const auto text = captureHumanOutput(*spec, applications);
+  CHECK(text.contains("Ctrl+M") && text.contains("stored") && text.contains("in_use") && text.contains("42"));
+  CHECK(text.contains("\\n") && text.contains("\\t"));
+  CHECK(!text.contains('\x1B'));
+  CHECK_EQ(std::ranges::count(text, '\n'), std::ptrdiff_t{3});
+}
 
 UMBRIEL_TEST(keyboardLayoutsHumanOutputListsAndMarksCurrentLayout) {
   const umbriel::IpcCommandSpec* spec = umbriel::findIpcCommand("keyboard-layouts");
@@ -186,6 +222,61 @@ UMBRIEL_TEST(colorHumanShowsCommittedHdrOutputMetadata) {
       })
   );
   CHECK(out.contains("output metadata: 0.005 to 400 cd/m2; MaxCLL: 400; MaxFALL: 200"));
+}
+
+UMBRIEL_TEST(colorHumanReportsCharacterizationFields) {
+  const umbriel::IpcCommandSpec* spec = umbriel::findIpcCommand("color");
+  CHECK(spec != nullptr && spec->printHuman != nullptr);
+  if (spec == nullptr || spec->printHuman == nullptr) {
+    return;
+  }
+
+  const std::string inert = captureHumanOutput(*spec, colorPayload(nlohmann::json::object()));
+  CHECK(inert.contains("color profile: none (resolved none), SDR gamut: native, mapping staged: no"));
+  CHECK(inert.contains("panel primaries: none; panel transfer: none"));
+
+  const std::string characterized = captureHumanOutput(
+      *spec,
+      colorPayload({
+          {"color_profile", "edid"},
+          {"sdr_gamut", "srgb"},
+          {"sdr_gamut_staged", true},
+          {"panel_primaries",
+           {
+               {"red", {{"x", 0.68}, {"y", 0.32}}},
+               {"green", {{"x", 0.265}, {"y", 0.69}}},
+               {"blue", {{"x", 0.15}, {"y", 0.06}}},
+               {"white", {{"x", 0.3127}, {"y", 0.329}}},
+           }},
+          {"panel_transfer", "gamma22"},
+      })
+  );
+  CHECK(characterized.contains("color profile: edid (resolved edid), SDR gamut: srgb, mapping staged: yes"));
+  CHECK(characterized.contains(
+      "panel primaries: r 0.6800,0.3200 g 0.2650,0.6900 b 0.1500,0.0600 w 0.3127,0.3290; panel transfer: gamma22"
+  ));
+
+  // A configured profile that fell back to EDID reports both sources.
+  const std::string fellBack = captureHumanOutput(
+      *spec,
+      colorPayload(
+          {{"color_profile", "/profiles/factory.icc"}, {"color_profile_resolved", "edid"}, {"sdr_gamut", "srgb"}}
+      )
+  );
+  CHECK(fellBack.contains("color profile: /profiles/factory.icc (resolved edid), SDR gamut: srgb, mapping staged: no"));
+}
+
+UMBRIEL_TEST(surfaceTransferLabelSeparatesNamedAndBare) {
+  CHECK(umbriel::surfaceTransferLabel(nullptr) == "none");
+  umbriel::ColorDescription named{};
+  named.data.tf_named = WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_GAMMA22;
+  CHECK(umbriel::surfaceTransferLabel(&named) == "gamma 2.2");
+  // An output description's panel power curve has no named protocol value.
+  umbriel::ColorDescription powered{};
+  powered.tfPower = 1.8F;
+  CHECK(umbriel::surfaceTransferLabel(&powered) == "power 1.8");
+  umbriel::ColorDescription bare{};
+  CHECK(umbriel::surfaceTransferLabel(&bare) == "unspecified");
 }
 
 namespace {
@@ -363,10 +454,17 @@ namespace {
       return {" -0.25"};
     case ActionArgKind::WorkspaceMoveToOutput:
       return {
-          " DP-2", " current 3 --output DP-1", " --output DP-1 current --name 2", " 'Vendor Model Serial' 'My web'"
+          " DP-2", " current --index 3 --output DP-1", " --output DP-1 current --index 2",
+          " 'Vendor Model Serial' 'My web'"
       };
     case ActionArgKind::Workspace:
-      return {" 3", " --name 2 --output DP-1", " web"};
+      return {" --index 3", " --index 2 --output DP-1", " web", " 4"};
+    case ActionArgKind::WorkspaceSwitch:
+      return {" --index 3", " --index 2 --output DP-1", " web", " 4 --create", " web --pull", " 4 --create --pull"};
+    case ActionArgKind::WorkspaceDestination:
+      return {" --index 3", " --index 2 --output DP-1", " web", " 4 --create"};
+    case ActionArgKind::WorkspaceReturnHome:
+      return {"", " --all", " web", " --index 2 --output DP-1"};
     case ActionArgKind::WindowEffectSet:
       return {" off", " glow --window w1"};
     case ActionArgKind::WindowEffectCycle:
@@ -397,10 +495,14 @@ namespace {
       return {" -1"};
     case ActionArgKind::SkipConfirmation:
       return {"", " skip-confirmation"};
+    case ActionArgKind::OverviewMode:
+      return {"", " spread"};
     case ActionArgKind::SdrWhite:
       return {" 200", " 300 --output DP-1"};
     case ActionArgKind::LayoutMode:
       return {" master", " toggle", " toggle scrolling master"};
+    case ActionArgKind::ArrangeLayout:
+      return {" scrolling", " dwindle", " master"};
     case ActionArgKind::WindowMoveTo:
       return {" top_left -10 20", " center 1 1 --window w1"};
     case ActionArgKind::WindowMoveBy:
@@ -436,19 +538,41 @@ UMBRIEL_TEST(everyWordFormRoundTripsThroughTheActionRequest) {
 
 UMBRIEL_TEST(actionRequestWorkspaceTypeSelectsPositionOrName) {
   std::string error;
-  const auto position = decode(R"({"cmd":"action","action":"workspace-switch","workspace":2})", error);
+  const auto position = decode(R"({"cmd":"action","action":"workspace-switch","workspace":2,"output":"DP-1"})", error);
   const auto* index = position
       ? std::get_if<umbriel::WorkspaceIndex>(&std::get<umbriel::WorkspaceArg>(position->payload).reference)
       : nullptr;
   CHECK(index != nullptr && index->value == 2);
-  const auto named = decode(R"({"cmd":"action","action":"workspace-switch","workspace":"2","output":"DP-1"})", error);
+  CHECK(position && std::get<umbriel::WorkspaceArg>(position->payload).output == "DP-1");
+  const auto named = decode(R"({"cmd":"action","action":"workspace-switch","workspace":"2","create":true})", error);
   CHECK(named.has_value());
   if (named) {
     const auto& workspace = std::get<umbriel::WorkspaceArg>(named->payload);
     const auto* name = std::get_if<umbriel::WorkspaceName>(&workspace.reference);
     CHECK(name != nullptr && name->value == "2");
-    CHECK_EQ(workspace.output, std::string{"DP-1"});
+    CHECK(workspace.create);
   }
+  CHECK(!decode(R"({"cmd":"action","action":"workspace-switch","workspace":"2","output":"DP-1"})", error).has_value());
+}
+
+UMBRIEL_TEST(workspaceArrangeRequestRoundTripsItsTemplateLayout) {
+  std::string error;
+  const auto decoded = decode(R"({"cmd":"action","action":"workspace-arrange","layout":"master"})", error);
+  CHECK(decoded.has_value());
+  CHECK(error.empty());
+  if (!decoded) {
+    return;
+  }
+
+  CHECK(decoded->action == umbriel::KeybindAction::WorkspaceArrange);
+  const auto* arg = umbriel::payloadIf<umbriel::ArrangeLayoutArg>(*decoded);
+  CHECK(arg != nullptr && arg->mode == umbriel::LayoutMode::Master);
+
+  // The JSON encoder used by `umbriel msg` sends the same typed layout field.
+  const nlohmann::json encoded = umbriel::actionRequest(*decoded);
+  CHECK(encoded["action"] == "workspace-arrange");
+  CHECK(encoded["layout"] == "master");
+  CHECK(!encoded.contains("cycle"));
 }
 
 UMBRIEL_TEST(actionRequestsRejectMalformedFieldsWithTheReason) {
@@ -472,6 +596,13 @@ UMBRIEL_TEST(actionRequestsRejectMalformedFieldsWithTheReason) {
        R"("cycle" needs "layout": "toggle")"},
       {R"({"cmd":"action","action":"workspace-set-layout","layout":"toggle","cycle":["master","master"]})",
        "two or more distinct layouts"},
+      {R"({"cmd":"action","action":"workspace-arrange","layout":"stacking"})",
+       "\"layout\" must be scrolling, dwindle, or master"},
+      {R"({"cmd":"action","action":"workspace-arrange","layout":"spiral"})",
+       "\"layout\" must be scrolling, dwindle, or master"},
+      {R"({"cmd":"action","action":"workspace-arrange"})", "missing \"layout\""},
+      {R"({"cmd":"action","action":"workspace-arrange","layout":"master","cycle":["dwindle"]})",
+       R"(unknown field "cycle")"},
       {R"({"cmd":"action","action":"effect-window-cycle","pool":"off"})", R"("pool" cannot be off)"},
       {R"({"cmd":"action","action":"effect-cursor-set","effect":"halo","window":"w1"})", R"(unknown field "window")"},
       {R"({"cmd":"action","action":"effect-screen-set","effect":"x","window":"w1"})", R"(unknown field "window")"},
@@ -501,6 +632,89 @@ UMBRIEL_TEST(workspaceOutputRequestRejectsMalformedFields) {
     bad["action"] = "workspace-move-to-output";
     CHECK(!umbriel::actionFromRequest(bad, error));
   }
+}
+
+UMBRIEL_TEST(liveUniformsAcceptTypedSnapshot) {
+  const nlohmann::json request = {
+      {"cmd", "effect-uniforms"},
+      {"version", 1},
+      {"kind", "screen"},
+      {"output", "HEADLESS-1"},
+      {"uniforms",
+       nlohmann::json::array({
+           {{"name", "rotation"}, {"type", "vec4"}, {"value", {0.0, 0.0, 0.0, 1.0}}},
+           {{"name", "zoom"}, {"type", "float"}, {"value", 0.85}},
+       })},
+  };
+  const auto parsed = umbriel::IpcCommands::parseLiveEffectUniforms(request);
+  CHECK(parsed.has_value());
+  if (!parsed) {
+    return;
+  }
+  CHECK_EQ(parsed->output, "HEADLESS-1");
+  CHECK_EQ(parsed->count, 2U);
+  CHECK_EQ(std::string(parsed->uniforms[0].name), "rotation");
+  CHECK_EQ(parsed->uniforms[0].floats[3], 1.0F);
+  CHECK_EQ(std::string(parsed->uniforms[1].name), "zoom");
+}
+
+UMBRIEL_TEST(liveUniformsRejectInvalidMessages) {
+  nlohmann::json valid = {
+      {"cmd", "effect-uniforms"},
+      {"version", 1},
+      {"kind", "screen"},
+      {"output", "HEADLESS-1"},
+      {"uniforms",
+       nlohmann::json::array({
+           {{"name", "offset"}, {"type", "vec2"}, {"value", {0.5, -0.5}}},
+       })},
+  };
+  CHECK(umbriel::IpcCommands::parseLiveEffectUniforms(valid).has_value());
+
+  auto request = valid;
+  request["cmd"] = 123;
+  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  request = valid;
+  request["kind"] = "cursor";
+  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  request = valid;
+  request["output"] = "";
+  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  request = valid;
+  request["uniforms"][0]["name"] = "umbriel_time";
+  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  request = valid;
+  request["uniforms"][0]["name"] = "bad name";
+  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  request = valid;
+  request["uniforms"][0]["name"] = "2bad";
+  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  request = valid;
+  request["uniforms"][0]["type"] = "mat4";
+  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  request = valid;
+  request["uniforms"][0]["value"] = {0.25};
+  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  request = valid;
+  request["uniforms"][0]["value"] = {0.25, "bad"};
+  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  request = valid;
+  request["uniforms"][0]["value"] = {0.25, 1e100};
+  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  request = valid;
+  request["extra"] = "unexpected";
+  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  request = valid;
+  request["uniforms"].push_back(request["uniforms"][0]);
+  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  request = valid;
+  for (int i = 0; i < 4; ++i) {
+    request["uniforms"].push_back({{"name", "extra_" + std::to_string(i)}, {"type", "float"}, {"value", 0.0}});
+  }
+  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  request = valid;
+  request["uniforms"] = nlohmann::json::array();
+  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
 }
 
 int main() { return RUN_TESTS(); }

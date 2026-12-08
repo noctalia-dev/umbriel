@@ -16,7 +16,7 @@ cat >> "$UMBRIEL_CONFIG" <<'EOF'
 gap = 0
 
 [input.focus]
-follows_mouse = false
+follows_mouse = "off"
 
 [input.cursor]
 follows_focus = false
@@ -138,7 +138,7 @@ assert_size "$TITLE" 480x270
 
 # Restore returns a floating member to its saved workspace without resizing it.
 action window-restore-from-scratchpad scaled
-assert_state '.scratchpad == "" and .floating and (.workspace | startswith("HEADLESS-1:"))'
+assert_state '.scratchpad == "" and .floating and .output == "HEADLESS-1" and .workspace != ""'
 assert_size "$TITLE" 480x270
 
 # Explicit workspace moves likewise retain a resized float's size and release
@@ -149,8 +149,8 @@ action window-focus "$member"
 action window-set-primary-extent 0.5
 action window-set-secondary-extent 0.5
 assert_size "$TITLE" 512x288
-action window-move-to-workspace RIGHT --output HEADLESS-2
-assert_state '.scratchpad == "" and .floating and (.workspace | startswith("HEADLESS-2:"))'
+action window-move-to-workspace RIGHT
+assert_state '.scratchpad == "" and .floating and .output == "HEADLESS-2" and .workspace != ""'
 assert_size "$TITLE" 512x288
 
 # A member originally tiled returns tiled; floating it later recovers the size
@@ -163,7 +163,7 @@ action window-focus "$member"
 action window-set-primary-extent 0.25
 action window-set-secondary-extent 0.25
 assert_size "$TITLE" 480x270
-action window-move-to-workspace OTHER --output HEADLESS-1
+action window-move-to-workspace OTHER
 assert_state '.scratchpad == "" and .floating == false'
 action window-toggle-floating
 assert_size "$TITLE" 480x270

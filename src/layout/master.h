@@ -77,6 +77,7 @@ namespace umbriel {
 
     uint32_t resizeEdgesAt(const View* view, double cx, double cy) const override;
     uint32_t sanitizeResizeEdges(const View* view, uint32_t edges) const override;
+    double sizeDifferencePerTravel(uint32_t edge) const override;
     std::unique_ptr<ResizeGrab> beginResize(View* view, uint32_t edges, const wlr_box& usable) override;
 
     TabbedContainers* tabbedContainers() override { return this; }
@@ -132,7 +133,6 @@ namespace umbriel {
     // Always empty with position "left" or "right".
     Area m_secondStack;
     double m_masterFrac = -1.0;
-    double m_savedFrac = 0.0;
     mutable std::vector<Column> m_columns;
     std::vector<LayoutTarget> m_targets;
     // True between a structural change and the arrange that re-sizes the rows: m_targets still hold the old boxes.

@@ -43,7 +43,7 @@ CONFIG
 msg config-reload
 spawn home
 home_id=$(active_id)
-msg workspace-switch 2
+msg workspace-switch --index 2
 "$UMBRIEL" settle
 source_id=$(active_id)
 mkfifo "$UMBRIEL_RUNTIME_DIR/remap"
@@ -52,11 +52,11 @@ REMAP_ON_STDIN=1 "$UMBRIEL_UNMAP_CLIENT" retained-empty <&"$control_fd" \
   > "$UMBRIEL_RUNTIME_DIR/retained-empty.log" 2>&1 &
 retained_pid=$!
 await_window retained-empty
-msg workspace-switch 3
+msg workspace-switch --index 3
 "$UMBRIEL" settle
 spawn neighbor
 neighbor_id=$(active_id)
-msg workspace-switch 2
+msg workspace-switch --index 2
 "$UMBRIEL" settle
 
 close_retained 1
@@ -65,7 +65,7 @@ kill -0 "$retained_pid"
 assert_workspace 'closing the last window removed its active workspace' \
   'any(.[]; .id == $id and .active and .window_count == 0)'
 "$UMBRIEL" clock-freeze
-msg workspace-switch 1
+msg workspace-switch --index 1
 "$UMBRIEL" clock-advance 100
 assert_workspace 'the outgoing workspace vanished before its slide finished' 'any(.[]; .id == $id)'
 "$UMBRIEL" clock-advance 200
@@ -78,7 +78,7 @@ assert_workspace 'the empty workspace survived departure with its toplevel still
 
 # The old workspace has been pruned. The same toplevel remaps onto the active trailing empty workspace.
 trailing_index=$("$UMBRIEL" workspaces --json | jq 'max_by(.index).index')
-msg workspace-switch "$trailing_index"
+msg workspace-switch --index "$trailing_index"
 "$UMBRIEL" settle
 source_id=$(active_id)
 remap_retained
@@ -91,7 +91,7 @@ assert_workspace 'an unmapped toplevel still occupied the active trailing empty'
 remap_retained
 assert_workspace 'remapping the retained workspace did not append a trailing empty' \
   'length == 4 and any(.[]; .id == $id and .active and .occupied) and (max_by(.index) | (.occupied | not))'
-msg workspace-switch 1
+msg workspace-switch --index 1
 "$UMBRIEL" settle
 close_retained 3
 "$UMBRIEL" settle

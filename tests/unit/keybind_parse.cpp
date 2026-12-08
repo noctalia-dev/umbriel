@@ -204,6 +204,18 @@ UMBRIEL_TEST(parsesSimpleActions) {
   CHECK(bind.action == KeybindAction::SessionQuit);
 }
 
+UMBRIEL_TEST(overviewActionsTakeAnOptionalSpreadMode) {
+  Keybind bind;
+  CHECK(parseAction("overview-toggle", bind));
+  const auto* plain = umbriel::payloadIf<umbriel::OverviewModeArg>(bind);
+  CHECK(plain == nullptr || !plain->spread);
+  CHECK(parseAction("overview-open spread", bind));
+  CHECK(bind.action == KeybindAction::OverviewOpen);
+  const auto* spread = umbriel::payloadIf<umbriel::OverviewModeArg>(bind);
+  CHECK(spread != nullptr && spread->spread);
+  CHECK(!parseAction("overview-close spread", bind));
+}
+
 UMBRIEL_TEST(parsesSessionQuitConfirmation) {
   Keybind bind;
   CHECK(parseAction("session-quit", bind));
@@ -399,6 +411,15 @@ UMBRIEL_TEST(parsesLayoutModeActions) {
   CHECK(threeMode != nullptr && threeMode->toggleSequence[2] == umbriel::LayoutMode::Dwindle);
 }
 
+UMBRIEL_TEST(rejectsInvalidTemporaryArrangementLayouts) {
+  Keybind bind;
+  CHECK(!parseAction("workspace-arrange", bind));
+  CHECK(!parseAction("workspace-arrange stacking", bind));
+  CHECK(!parseAction("workspace-arrange spiral", bind));
+  CHECK(!parseAction("workspace-arrange Master", bind));
+  CHECK(!parseAction("workspace-arrange master dwindle", bind));
+}
+
 UMBRIEL_TEST(rejectsInvalidLayoutModeActions) {
   Keybind bind;
   CHECK(!parseAction("workspace-set-layout spiral", bind));                       // not a known mode
@@ -514,76 +535,86 @@ UMBRIEL_TEST(parsesWorkspaceSelectors) {
   const auto selector = [](const Keybind& bind) { return umbriel::payloadIf<umbriel::WorkspaceArg>(bind); };
 
   Keybind bind;
+  // Bare positional is always a global workspace name (even all digits).
   CHECK(parseAction("workspace-switch 3", bind));
   CHECK(bind.action == KeybindAction::WorkspaceSwitch);
-  const auto* position = selector(bind);
-  CHECK(position != nullptr);
-  const auto* positionValue =
-      position != nullptr ? std::get_if<umbriel::WorkspaceIndex>(&position->reference) : nullptr;
-  CHECK(positionValue != nullptr);
-  CHECK(positionValue != nullptr && positionValue->value == 3);
-  CHECK(position != nullptr && position->output.empty());
-
-  CHECK(parseAction("workspace-switch web --output DP-1", bind));
   const auto* named = selector(bind);
   CHECK(named != nullptr);
   const auto* nameValue = named != nullptr ? std::get_if<umbriel::WorkspaceName>(&named->reference) : nullptr;
-  CHECK(nameValue != nullptr);
-  CHECK(nameValue != nullptr && nameValue->value == "web");
-  CHECK(named != nullptr && named->output == "DP-1");
+  CHECK(nameValue != nullptr && nameValue->value == "3");
+  CHECK(named != nullptr && named->output.empty() && !named->create && !named->pull);
 
-  CHECK(parseAction("window-move-to-workspace 2 --output HDMI-A-1", bind));
+  CHECK(parseAction("workspace-switch 4 --create --pull", bind));
+  named = selector(bind);
+  nameValue = named != nullptr ? std::get_if<umbriel::WorkspaceName>(&named->reference) : nullptr;
+  CHECK(nameValue != nullptr && nameValue->value == "4");
+  CHECK(named != nullptr && named->create && named->pull);
+
+  CHECK(parseAction("workspace-switch --index 3", bind));
+  const auto* position = selector(bind);
+  const auto* positionValue =
+      position != nullptr ? std::get_if<umbriel::WorkspaceIndex>(&position->reference) : nullptr;
+  CHECK(positionValue != nullptr && positionValue->value == 3);
+  CHECK(position != nullptr && position->output.empty());
+
+  CHECK(parseAction("window-move-to-workspace --index 2 --output HDMI-A-1", bind));
   CHECK(bind.action == KeybindAction::WindowMoveToWorkspace);
   position = selector(bind);
   positionValue = position != nullptr ? std::get_if<umbriel::WorkspaceIndex>(&position->reference) : nullptr;
-  CHECK(positionValue != nullptr);
   CHECK(positionValue != nullptr && positionValue->value == 2);
   CHECK(position != nullptr && position->output == "HDMI-A-1");
 
-  CHECK(parseAction("window-move-to-workspace-silent --output HDMI-A-1 2", bind));
+  CHECK(parseAction("window-move-to-workspace-silent --output HDMI-A-1 --index 2", bind));
   CHECK(bind.action == KeybindAction::WindowMoveToWorkspaceSilent);
   position = selector(bind);
   positionValue = position != nullptr ? std::get_if<umbriel::WorkspaceIndex>(&position->reference) : nullptr;
-  CHECK(positionValue != nullptr);
   CHECK(positionValue != nullptr && positionValue->value == 2);
   CHECK(position != nullptr && position->output == "HDMI-A-1");
 
-  CHECK(parseAction("column-move-to-workspace --name 2 --output DP-1", bind));
+  CHECK(parseAction("column-move-to-workspace 2 --create", bind));
   CHECK(bind.action == KeybindAction::ColumnMoveToWorkspace);
   named = selector(bind);
   nameValue = named != nullptr ? std::get_if<umbriel::WorkspaceName>(&named->reference) : nullptr;
-  CHECK(nameValue != nullptr);
   CHECK(nameValue != nullptr && nameValue->value == "2");
-  CHECK(named != nullptr && named->output == "DP-1");
+  CHECK(named != nullptr && named->create);
 
   CHECK(parseAction("workspace-switch 'My web'", bind));
   named = selector(bind);
   nameValue = named != nullptr ? std::get_if<umbriel::WorkspaceName>(&named->reference) : nullptr;
-  CHECK(nameValue != nullptr);
   CHECK(nameValue != nullptr && nameValue->value == "My web");
 
-  // A flag value may itself start with `--`.
-  CHECK(parseAction("workspace-switch --name --web", bind));
-  named = selector(bind);
-  nameValue = named != nullptr ? std::get_if<umbriel::WorkspaceName>(&named->reference) : nullptr;
-  CHECK(nameValue != nullptr && nameValue->value == "--web");
+  CHECK(parseAction("workspace-return-home", bind));
+  CHECK(bind.action == KeybindAction::WorkspaceReturnHome);
+  const auto* ret = umbriel::payloadIf<umbriel::WorkspaceReturnHomeArg>(bind);
+  CHECK(ret != nullptr && !ret->all && !ret->workspace.has_value());
+
+  CHECK(parseAction("workspace-return-home --all", bind));
+  ret = umbriel::payloadIf<umbriel::WorkspaceReturnHomeArg>(bind);
+  CHECK(ret != nullptr && ret->all && !ret->workspace.has_value());
+
+  CHECK(parseAction("workspace-return-home gaming", bind));
+  ret = umbriel::payloadIf<umbriel::WorkspaceReturnHomeArg>(bind);
+  CHECK(ret != nullptr && !ret->all && ret->workspace.has_value());
 }
 
 UMBRIEL_TEST(rejectsMalformedWorkspaceSelectors) {
   Keybind bind;
-  CHECK(!parseAction("workspace-switch ''", bind));              // empty selector
-  CHECK(!parseAction("workspace-switch --output DP-1", bind));   // no selector
-  CHECK(!parseAction("workspace-switch web --output", bind));    // flag without value
-  CHECK(!parseAction("workspace-switch web --output ''", bind)); // empty output
-  CHECK(!parseAction("workspace-switch a b", bind));             // two positionals
-  CHECK(!parseAction("workspace-switch 0", bind));
-  CHECK(!parseAction("workspace-switch 65", bind));
-  CHECK(!parseAction("workspace-switch --name ''", bind));
-  CHECK(!parseAction("workspace-switch \"2", bind));                     // unterminated quote
-  CHECK(!parseAction("workspace-switch 2 --name x", bind));              // both positional and --name
-  CHECK(!parseAction("workspace-switch 2 --output A --output B", bind)); // repeated flag
-  CHECK(!parseAction("workspace-switch 2 --window x", bind));            // flag not allowed here
-  CHECK(!parseAction("workspace-switch 2 --bogus x", bind));             // unknown flag
+  CHECK(!parseAction("workspace-switch ''", bind));                              // empty selector
+  CHECK(!parseAction("workspace-switch --output DP-1", bind));                   // no selector
+  CHECK(!parseAction("workspace-switch web --output DP-1", bind));               // --output only valid with --index
+  CHECK(!parseAction("workspace-switch --index 2 --output", bind));              // flag without value
+  CHECK(!parseAction("workspace-switch --index 2 --output ''", bind));           // empty output
+  CHECK(!parseAction("workspace-switch a b", bind));                             // two positionals
+  CHECK(!parseAction("workspace-switch --index 0", bind));                       // out of range
+  CHECK(!parseAction("workspace-switch --index 65", bind));                      // out of range
+  CHECK(!parseAction("workspace-switch --index 2 --create", bind));              // --create only for names
+  CHECK(!parseAction("workspace-switch --index 2 --pull", bind));                // --pull only for names
+  CHECK(!parseAction("workspace-switch \"2", bind));                             // unterminated quote
+  CHECK(!parseAction("workspace-switch web --index 2", bind));                   // both positional and --index
+  CHECK(!parseAction("workspace-switch --index 2 --output A --output B", bind)); // repeated flag
+  CHECK(!parseAction("workspace-switch web --window x", bind));                  // flag not allowed here
+  CHECK(!parseAction("workspace-switch web --bogus x", bind));                   // unknown flag
+  CHECK(!parseAction("workspace-return-home gaming --all", bind));               // --all with selector
   CHECK(!parseAction("column-move-to-workspace ''", bind));
   CHECK(!parseAction("column-move-to-workspace --output DP-1", bind));
   CHECK(!parseAction("workspace-switch:2", bind));
@@ -753,6 +784,7 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
     case ActionArgKind::OptionalScratchpad:
     case ActionArgKind::OptionalWindowId:
     case ActionArgKind::SkipConfirmation:
+    case ActionArgKind::OverviewMode:
       break;
     case ActionArgKind::Command:
       input += " value";
@@ -769,6 +801,9 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
     case ActionArgKind::LayoutMode:
       input += " toggle";
       break;
+    case ActionArgKind::ArrangeLayout:
+      input += " master";
+      break;
     case ActionArgKind::WindowRegion:
       input += " left";
       break;
@@ -779,10 +814,15 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
       input += " 2";
       break;
     case ActionArgKind::WorkspaceMoveToOutput:
-      input += " current WEB --output DP-1";
+      input += " current --index 1 --output DP-1";
       break;
     case ActionArgKind::Workspace:
-      input += " 1";
+    case ActionArgKind::WorkspaceSwitch:
+    case ActionArgKind::WorkspaceDestination:
+      input += " web";
+      break;
+    case ActionArgKind::WorkspaceReturnHome:
+      input += " --all";
       break;
     case ActionArgKind::WindowEffectSet:
     case ActionArgKind::WindowEffectCycle:
@@ -827,6 +867,9 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
     case ActionArgKind::LayoutMode:
       CHECK(umbriel::payloadIf<umbriel::LayoutModeArg>(bind) != nullptr);
       break;
+    case ActionArgKind::ArrangeLayout:
+      CHECK(umbriel::payloadIf<umbriel::ArrangeLayoutArg>(bind) != nullptr);
+      break;
     case ActionArgKind::WindowRegion:
       CHECK(umbriel::payloadIf<umbriel::WindowRegionArg>(bind) != nullptr);
       break;
@@ -840,7 +883,12 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
       CHECK(umbriel::payloadIf<umbriel::WorkspaceMoveToOutputArg>(bind) != nullptr);
       break;
     case ActionArgKind::Workspace:
+    case ActionArgKind::WorkspaceSwitch:
+    case ActionArgKind::WorkspaceDestination:
       CHECK(umbriel::payloadIf<umbriel::WorkspaceArg>(bind) != nullptr);
+      break;
+    case ActionArgKind::WorkspaceReturnHome:
+      CHECK(umbriel::payloadIf<umbriel::WorkspaceReturnHomeArg>(bind) != nullptr);
       break;
     case ActionArgKind::WindowEffectSet:
     case ActionArgKind::WindowEffectCycle:
@@ -868,6 +916,9 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
     case ActionArgKind::SkipConfirmation:
       CHECK(umbriel::payloadIf<umbriel::QuitArg>(bind) != nullptr);
       break;
+    case ActionArgKind::OverviewMode:
+      CHECK(umbriel::payloadIf<umbriel::OverviewModeArg>(bind) != nullptr);
+      break;
     case ActionArgKind::SdrWhite:
       CHECK(umbriel::payloadIf<umbriel::SdrWhiteArg>(bind) != nullptr);
       break;
@@ -885,14 +936,15 @@ UMBRIEL_TEST(rejectsUnknownActions) {
   Keybind bind;
   CHECK(!parseAction("", bind));
   CHECK(!parseAction("not-an-action", bind));
-  CHECK(!parseAction("window-clos", bind));        // truncated
-  CHECK(!parseAction("window-close-extra", bind)); // superstring
-  CHECK(!parseAction("overview-open arg", bind));  // takes no argument
-  CHECK(!parseAction("window-focus", bind));       // requires an argument
-  CHECK(!parseAction("window-focus ''", bind));    // requires a non-empty argument
-  CHECK(!parseAction("spawn", bind));              // requires an argument
-  CHECK(!parseAction("spawn   ", bind));           // requires a non-empty argument
-  CHECK(!parseAction("window-close:abc", bind));   // colon form is not an action name
+  CHECK(!parseAction("window-clos", bind));                // truncated
+  CHECK(!parseAction("window-close-extra", bind));         // superstring
+  CHECK(!parseAction("overview-open arg", bind));          // takes no argument
+  CHECK(!parseAction("overview-toggle workspaces", bind)); // only `spread` names a mode
+  CHECK(!parseAction("window-focus", bind));               // requires an argument
+  CHECK(!parseAction("window-focus ''", bind));            // requires a non-empty argument
+  CHECK(!parseAction("spawn", bind));                      // requires an argument
+  CHECK(!parseAction("spawn   ", bind));                   // requires a non-empty argument
+  CHECK(!parseAction("window-close:abc", bind));           // colon form is not an action name
   CHECK(!parseAction("workspace-switch:2", bind));
   CHECK(!parseAction("spawn:kitty", bind));
 }
@@ -910,6 +962,7 @@ UMBRIEL_TEST(everyActionSpecRoundTripsThroughParseAction) {
     case ActionArgKind::OptionalScratchpad:
     case ActionArgKind::OptionalWindowId:
     case ActionArgKind::SkipConfirmation:
+    case ActionArgKind::OverviewMode:
       break;
     case ActionArgKind::Command:
       input += " true";
@@ -926,6 +979,9 @@ UMBRIEL_TEST(everyActionSpecRoundTripsThroughParseAction) {
     case ActionArgKind::LayoutMode:
       input += " toggle";
       break;
+    case ActionArgKind::ArrangeLayout:
+      input += " master";
+      break;
     case ActionArgKind::WindowRegion:
       input += " left";
       break;
@@ -936,10 +992,15 @@ UMBRIEL_TEST(everyActionSpecRoundTripsThroughParseAction) {
       input += " 2";
       break;
     case ActionArgKind::WorkspaceMoveToOutput:
-      input += " current WEB --output DP-1";
+      input += " current --index 1 --output DP-1";
       break;
     case ActionArgKind::Workspace:
-      input += " 1";
+    case ActionArgKind::WorkspaceSwitch:
+    case ActionArgKind::WorkspaceDestination:
+      input += " web";
+      break;
+    case ActionArgKind::WorkspaceReturnHome:
+      input += " --all";
       break;
     case ActionArgKind::WindowEffectSet:
     case ActionArgKind::WindowEffectCycle:
@@ -1084,9 +1145,13 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
     case ActionArgKind::Fraction:
       return " 0.5";
     case ActionArgKind::WorkspaceMoveToOutput:
-      return " current WEB --output DP-1";
+      return " current --index 1 --output DP-1";
     case ActionArgKind::Workspace:
-      return " 1";
+    case ActionArgKind::WorkspaceSwitch:
+    case ActionArgKind::WorkspaceDestination:
+      return " web";
+    case ActionArgKind::WorkspaceReturnHome:
+      return " --all";
     case ActionArgKind::WindowEffectSet:
     case ActionArgKind::WindowEffectCycle:
     case ActionArgKind::ScreenEffectSet:
@@ -1107,6 +1172,8 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       return " 0.1";
     case ActionArgKind::LayoutMode:
       return " scrolling";
+    case ActionArgKind::ArrangeLayout:
+      return " master";
     case ActionArgKind::WindowRegion:
       return " top_left";
     case ActionArgKind::ColumnDisplay:
@@ -1115,6 +1182,8 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       return " -1";
     case ActionArgKind::SkipConfirmation:
       return " skip-confirmation";
+    case ActionArgKind::OverviewMode:
+      return " spread";
     case ActionArgKind::SdrWhite:
       return " 200 --output DP-1";
     case ActionArgKind::WindowMoveTo:
@@ -1136,9 +1205,15 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
     case ActionArgKind::Fraction:
       return "<fraction>";
     case ActionArgKind::WorkspaceMoveToOutput:
-      return "<destination> [<workspace>] [--output <output>]";
+      return "<destination> [<name> | --index <1-64> [--output <output>]]";
     case ActionArgKind::Workspace:
-      return "<workspace> [--output <output>]";
+      return "<name> | --index <1-64> [--output <output>]";
+    case ActionArgKind::WorkspaceSwitch:
+      return "<name> [--create] [--pull] | --index <1-64> [--output <output>]";
+    case ActionArgKind::WorkspaceDestination:
+      return "<name> [--create] | --index <1-64> [--output <output>]";
+    case ActionArgKind::WorkspaceReturnHome:
+      return "[<name> | --index <1-64> [--output <output>] | --all]";
     case ActionArgKind::WindowEffectSet:
       return "<name> [--window <window-id>]";
     case ActionArgKind::WindowEffectCycle:
@@ -1165,6 +1240,8 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       return "<delta>";
     case ActionArgKind::LayoutMode:
       return "<scrolling|dwindle|master|stacking|toggle [mode1 mode2 ...]>";
+    case ActionArgKind::ArrangeLayout:
+      return "<scrolling|dwindle|master>";
     case ActionArgKind::WindowRegion:
       return "<left|right|top|bottom|top_left|top_right|bottom_left|bottom_right>";
     case ActionArgKind::ColumnDisplay:
@@ -1175,6 +1252,8 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       return "<nits> [--output <output>]";
     case ActionArgKind::SkipConfirmation:
       return "[skip-confirmation]";
+    case ActionArgKind::OverviewMode:
+      return "[spread]";
     case ActionArgKind::WindowMoveTo:
       return "<anchor> <x> <y> [--window <window-id>]";
     case ActionArgKind::WindowMoveBy:
@@ -1193,7 +1272,8 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
     if (spec.argKind == ActionArgKind::OptionalOutput
         || spec.argKind == ActionArgKind::OptionalScratchpad
         || spec.argKind == ActionArgKind::OptionalWindowId
-        || spec.argKind == ActionArgKind::SkipConfirmation) {
+        || spec.argKind == ActionArgKind::SkipConfirmation
+        || spec.argKind == ActionArgKind::OverviewMode) {
       Keybind bare;
       CHECK(parseAction(spec.name, bare));
       CHECK(bare.action == spec.action);
@@ -1440,7 +1520,7 @@ UMBRIEL_TEST(parsesActionWords) {
   Keybind bind;
   CHECK(!umbriel::parseActionWords(std::vector<std::string>{}, bind));
   CHECK(!umbriel::parseActionWords(std::vector<std::string>{"workspace-switch:2"}, bind));
-  CHECK(umbriel::parseActionWords(std::vector<std::string>{"workspace-switch", "--name", "2"}, bind));
+  CHECK(umbriel::parseActionWords(std::vector<std::string>{"workspace-switch", "2"}, bind));
   const auto* selector = umbriel::payloadIf<umbriel::WorkspaceArg>(bind);
   const auto* name = selector != nullptr ? std::get_if<umbriel::WorkspaceName>(&selector->reference) : nullptr;
   CHECK(name != nullptr && name->value == "2");
@@ -1465,10 +1545,9 @@ UMBRIEL_TEST(workspaceOutputTargetsReuseWorkspaceSelectors) {
     umbriel::WorkspaceMoveToOutputArg expected;
   } cases[] = {
       {"DP-2", {"DP-2", std::nullopt}},
-      {"--output DP-1 current --name 3", {"current", umbriel::WorkspaceArg{umbriel::WorkspaceName{"3"}, "DP-1"}}},
       {"'Vendor Model Serial' 'My web'",
        {"Vendor Model Serial", umbriel::WorkspaceArg{umbriel::WorkspaceName{"My web"}, ""}}},
-      {"DP-2 3 --output DP-1", {"DP-2", umbriel::WorkspaceArg{umbriel::WorkspaceIndex{3}, "DP-1"}}},
+      {"DP-2 --index 3 --output DP-1", {"DP-2", umbriel::WorkspaceArg{umbriel::WorkspaceIndex{3}, "DP-1"}}},
   };
   for (const auto& [input, expected] : cases) {
     Keybind bind;
@@ -1478,10 +1557,10 @@ UMBRIEL_TEST(workspaceOutputTargetsReuseWorkspaceSelectors) {
   }
   for (const std::string_view input :
        {"workspace-move-to-output", "workspace-move-to-output DP-2 --output DP-1",
-        "workspace-move-to-output current WEB OTHER", "workspace-move-to-output current WEB --name WEB",
-        "workspace-move-to-output current WEB --output", "workspace-move-to-output current 0",
-        "workspace-move-to-output current 65", "workspace-move-to-output:DP-2/WEB/DP-1",
-        "workspace-move-to-output DP-2 WEB --output DP-1 --output DP-3"}) {
+        "workspace-move-to-output current WEB OTHER", "workspace-move-to-output current WEB --index 2",
+        "workspace-move-to-output current WEB --output DP-1", "workspace-move-to-output current --index 0",
+        "workspace-move-to-output current --index 65", "workspace-move-to-output:DP-2/WEB/DP-1",
+        "workspace-move-to-output DP-2 --index 2 --output DP-1 --output DP-3"}) {
     Keybind bind;
     CHECK(!parseAction(input, bind));
   }

@@ -116,6 +116,9 @@ namespace {
       xkb_keysym_get_name(bind.keysym, buf, sizeof(buf));
       result += prettifyKeysym(buf);
     }
+    if (bind.onRelease) {
+      result += " (release)";
+    }
     return result;
   }
 
@@ -221,6 +224,11 @@ namespace {
           return label;
         }
         return name;
+      case umbriel::ActionArgKind::ArrangeLayout:
+        if (const auto* arg = umbriel::payloadIf<umbriel::ArrangeLayoutArg>(bind)) {
+          return name + " " + std::string(umbriel::layoutModeName(arg->mode));
+        }
+        return name;
       case umbriel::ActionArgKind::WindowRegion:
         if (const auto* arg = umbriel::payloadIf<umbriel::WindowRegionArg>(bind)) {
           return name + " " + std::string(umbriel::windowRegionName(arg->region));
@@ -247,12 +255,32 @@ namespace {
         }
         return name;
       case umbriel::ActionArgKind::Workspace:
+      case umbriel::ActionArgKind::WorkspaceSwitch:
+      case umbriel::ActionArgKind::WorkspaceDestination:
         if (const auto* workspace = umbriel::payloadIf<umbriel::WorkspaceArg>(bind)) {
           std::string label = name + " " + workspaceReferenceLabel(workspace->reference);
           if (!workspace->output.empty()) {
             label += " --output " + workspace->output;
           }
+          if (workspace->create) {
+            label += " --create";
+          }
+          if (workspace->pull) {
+            label += " --pull";
+          }
           return label;
+        }
+        return name;
+      case umbriel::ActionArgKind::WorkspaceReturnHome:
+        if (const auto* arg = umbriel::payloadIf<umbriel::WorkspaceReturnHomeArg>(bind)) {
+          if (arg->all) {
+            return name + " --all";
+          }
+          if (arg->workspace) {
+            std::string label = name + " " + workspaceReferenceLabel(arg->workspace->reference);
+            appendFlag(label, "output", arg->workspace->output);
+            return label;
+          }
         }
         return name;
       case umbriel::ActionArgKind::WindowEffectSet:
@@ -301,6 +329,11 @@ namespace {
       case umbriel::ActionArgKind::SkipConfirmation:
         if (const auto* quit = umbriel::payloadIf<umbriel::QuitArg>(bind); quit != nullptr && quit->skipConfirmation) {
           return name + " skip-confirmation";
+        }
+        return name;
+      case umbriel::ActionArgKind::OverviewMode:
+        if (const auto* mode = umbriel::payloadIf<umbriel::OverviewModeArg>(bind); mode != nullptr && mode->spread) {
+          return name + " spread";
         }
         return name;
       case umbriel::ActionArgKind::SdrWhite:
@@ -363,6 +396,7 @@ namespace {
     using A = umbriel::KeybindAction;
     switch (action) {
     case A::Spawn:
+    case A::SpawnFloating:
       return Group::Apps;
     case A::ScreenCastClear:
     case A::ScreenCastSetOutput:
@@ -465,6 +499,7 @@ namespace {
     case A::ToggleMaximize:
     case A::ToggleMaximizeToEdges:
     case A::ToggleFullscreen:
+    case A::ToggleWindowedFullscreen:
     case A::TogglePinned:
     case A::ColumnToggleTabbed:
     case A::ColumnSetDisplay:
@@ -481,6 +516,8 @@ namespace {
     case A::ScratchpadFocusNext:
     case A::ScratchpadWindowShowNext:
     case A::ScratchpadWindowShowPrevious:
+    case A::ScratchpadWindowCycle:
+    case A::ScratchpadWindowCyclePrevious:
       return Group::Scratchpad;
     case A::WorkspaceSwitch:
     case A::WorkspaceToggleShowDesktop:
@@ -498,6 +535,7 @@ namespace {
     case A::WorkspaceMoveDown:
     case A::WorkspaceMoveUp:
     case A::WorkspaceSetLayout:
+    case A::WorkspaceArrange:
     case A::WorkspaceMoveToOutput:
     case A::WorkspaceMoveToOutputLeft:
     case A::WorkspaceMoveToOutputRight:
@@ -511,6 +549,8 @@ namespace {
     case A::WorkspaceSwapActiveOutputDown:
     case A::WorkspaceSwapActiveOutputNext:
     case A::WorkspaceSwapActiveOutputPrevious:
+    case A::WorkspaceSwap:
+    case A::WorkspaceReturnHome:
       return Group::Workspaces;
     case A::OutputFocusLeft:
     case A::OutputFocusRight:
@@ -526,6 +566,9 @@ namespace {
     case A::ConfigReload:
     case A::CursorHide:
     case A::CursorShow:
+    case A::ZoomIn:
+    case A::ZoomOut:
+    case A::ZoomReset:
     case A::DpmsOff:
     case A::DpmsOn:
     case A::OutputDisable:
@@ -553,6 +596,7 @@ namespace {
     std::string actionLabel;
     uint32_t modifiers;
     bool useMod;
+    bool onRelease;
 
     bool operator<(const MergeKey& other) const {
       if (submap != other.submap) {
@@ -570,7 +614,10 @@ namespace {
       if (modifiers != other.modifiers) {
         return modifiers < other.modifiers;
       }
-      return useMod < other.useMod;
+      if (useMod != other.useMod) {
+        return useMod < other.useMod;
+      }
+      return onRelease < other.onRelease;
     }
   };
 
@@ -647,6 +694,7 @@ namespace umbriel {
       std::string workspaceName;
       uint32_t modifiers;
       bool useMod;
+      bool onRelease;
     };
 
     std::map<MergeKey, size_t> mergeIndex;
@@ -668,6 +716,7 @@ namespace umbriel {
           .actionLabel = aLabel,
           .modifiers = bind.modifiers,
           .useMod = bind.useMod,
+          .onRelease = bind.onRelease,
       };
 
       auto it = mergeIndex.find(key);
@@ -685,6 +734,7 @@ namespace umbriel {
             .workspaceName = workspaceSelectorName(bind),
             .modifiers = bind.modifiers,
             .useMod = bind.useMod,
+            .onRelease = bind.onRelease,
         });
       }
     }
@@ -697,10 +747,13 @@ namespace umbriel {
       // For spawn actions, decompose into binary + args for sub-grouped display.
       std::string displayAction = raw.actionStr;
       SpawnParts spawn;
-      if (raw.actionType == KeybindAction::Spawn) {
-        constexpr std::string_view kPrefix = "spawn ";
-        if (displayAction.starts_with(kPrefix)) {
-          spawn = splitSpawnCommand(std::string(displayAction.substr(kPrefix.size())));
+      if (raw.actionType == KeybindAction::Spawn || raw.actionType == KeybindAction::SpawnFloating) {
+        // actionStr is "<action name> <command>".
+        if (const size_t space = displayAction.find(' '); space != std::string::npos) {
+          spawn = splitSpawnCommand(displayAction.substr(space + 1));
+          if (raw.actionType == KeybindAction::SpawnFloating) {
+            spawn.args = spawn.args.empty() ? "(floating)" : spawn.args + " (floating)";
+          }
           // Display action is the args (or binary if no args).
           displayAction = spawn.args.empty() ? spawn.binary : spawn.args;
         }
@@ -724,6 +777,7 @@ namespace umbriel {
             .workspaceName = raw.workspaceName,
             .modifiers = raw.modifiers,
             .useMod = raw.useMod,
+            .onRelease = raw.onRelease,
         });
       }
     }
@@ -751,7 +805,7 @@ namespace umbriel {
       };
       std::map<RunKey, std::vector<size_t>> groups;
       for (size_t i = 0; i < rows.size(); ++i) {
-        if (rows[i].actionType != wsAction) {
+        if (rows[i].actionType != wsAction || rows[i].onRelease) {
           continue;
         }
         if (!rows[i].submap.empty()) {

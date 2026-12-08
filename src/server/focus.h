@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 
+struct wl_event_source;
 struct wlr_surface;
 
 namespace umbriel {
@@ -26,13 +27,15 @@ namespace umbriel {
   // reveal would shift the grab offsets under the pointer), and a hover has a configurable limit on how far it may
   // scroll before it declines to focus at all.
   enum class FocusReason : uint8_t {
-    Directional,  // window-focus-* keybinds, focus-adjacent after close
+    Directional,  // window-focus-* keybinds, focus-adjacent after tiled close
     PointerPress, // plain click-to-focus
     PointerHover, // follows_mouse enter
+    PointerScene, // follows_mouse = "always": a scene change left another window under a stationary pointer
     Grab,         // Mod+drag / Mod+resize start
-    DragDrop,     // tile/float drag finished
+    DragDrop,     // completed window move or accepted data drop
     Gesture,      // touchpad pan finished: the gesture already placed the strip
-    Startup,      // map, setFloating, refocus fallback
+    Startup,      // map, setFloating
+    Refocus,      // workspace/output switch, layer unfocus, floating refocus after closing
     XdgActivation,
     ForeignActivation,
   };
@@ -49,6 +52,9 @@ namespace umbriel {
 
     void focusView(View* view, FocusReason reason = FocusReason::Startup);
     void xwaylandHintsChanged(View* view);
+    // A hit test reports continuous hover; a real re-entry can restart a cancelled dwell.
+    void notePointerHover(View* view, bool entered = false);
+    void cancelHoverRaise();
 
     // A data-device drag suppresses seat keyboard enters while its grab is
     // active. Replay the view whose activation chrome already won once that
@@ -67,6 +73,10 @@ namespace umbriel {
     // Deliberately select a fallback on `preferred`. Explicit focus actions use
     // this overload, including with null when no output is available.
     void refocusExplicit(Output* preferred);
+    // A layer is taking the keyboard from `from`; refocus() returns it there unless a window is chosen meanwhile.
+    void noteSeatHandoffToLayer(View* from);
+    // `view` is being destroyed; drop any reference kept for a later refocus.
+    void forgetView(View* view);
 
     // Drop activation, focus ring, and foreign-activated on every mapped view
     // except `except`.
@@ -91,8 +101,19 @@ namespace umbriel {
   private:
     [[nodiscard]] bool retainCurrentKeyboardFocus();
     void refocusFallback(Output* preferred);
+    // The window chosen while an exclusive layer held the seat, or null when it can no longer take focus.
+    [[nodiscard]] View* takeDeferredView();
+
+    void armHoverRaise();
+    void disarmHoverRaise();
+    static int onHoverRaiseTimer(void* data);
+    void applyHoverRaise();
 
     Server& m_server;
+    View* m_hoverRaiseView = nullptr;
+    wl_event_source* m_hoverRaiseTimer = nullptr;
+    View* m_deferredView = nullptr;
+    FocusReason m_deferredReason = FocusReason::Startup;
     // The last raise decision focusView made. retainCurrentKeyboardFocus replays it, so a focus kept through a
     // popup grab or a seat handoff restacks exactly as the transition that selected the view did.
     bool m_lastRaise = true;

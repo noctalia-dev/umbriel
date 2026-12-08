@@ -18,6 +18,7 @@
 #include "common_vert_src.h"
 #include "corner_alpha_frag_src.h"
 #include "gradient_frag_src.h"
+#include "icc_lut_frag_src.h"
 #include "output_frag_src.h"
 #include "quad_frag_src.h"
 #include "quad_grad_frag_src.h"
@@ -276,10 +277,12 @@ bool link_quad_grad_round_program(struct quad_grad_round_shader* shader, int max
 }
 
 bool link_tex_program(struct tex_shader* shader, enum fx_tex_shader_source source, bool effects, bool sample_clamp) {
-  GLchar frag_src_part[8192];
-  GLchar frag_src[12288];
+  GLchar frag_src_part[sizeof(tex_frag_src)];
+  GLchar frag_src[sizeof(tex_frag_src) + sizeof(corner_alpha_frag_src) + sizeof(icc_lut_frag_src) + 3];
   snprintf(frag_src_part, sizeof(frag_src_part), tex_frag_src, source, effects, sample_clamp);
-  snprintf(frag_src, sizeof(frag_src), "%s\n%s\n", frag_src_part, effects ? corner_alpha_frag_src : "");
+  snprintf(
+      frag_src, sizeof(frag_src), "%s\n%s\n%s\n", frag_src_part, effects ? corner_alpha_frag_src : "", icc_lut_frag_src
+  );
 
   GLuint prog;
   shader->program = prog = link_program(frag_src);
@@ -291,11 +294,14 @@ bool link_tex_program(struct tex_shader* shader, enum fx_tex_shader_source sourc
   shader->tex = glGetUniformLocation(prog, "tex");
   shader->alpha = glGetUniformLocation(prog, "alpha");
   shader->source_tf = glGetUniformLocation(prog, "source_tf");
+  shader->source_tf_power = glGetUniformLocation(prog, "source_tf_power");
   shader->primaries_matrix = glGetUniformLocation(prog, "primaries_matrix");
   shader->lum_multiplier = glGetUniformLocation(prog, "lum_multiplier");
   shader->source_luminances = glGetUniformLocation(prog, "source_luminances");
   shader->target_tf = glGetUniformLocation(prog, "target_tf");
   shader->map_hdr_to_sdr = glGetUniformLocation(prog, "map_hdr_to_sdr");
+  shader->source_lut = glGetUniformLocation(prog, "source_lut");
+  shader->source_lut_dim = glGetUniformLocation(prog, "source_lut_dim");
   shader->pos_attrib = glGetAttribLocation(prog, "pos");
   shader->tex_proj = glGetUniformLocation(prog, "tex_proj");
 
@@ -324,8 +330,10 @@ bool link_tex_program(struct tex_shader* shader, enum fx_tex_shader_source sourc
 }
 
 bool link_output_program(struct output_shader* shader) {
+  GLchar frag_src[sizeof(output_frag_src) + sizeof(icc_lut_frag_src) + 1];
+  snprintf(frag_src, sizeof(frag_src), "%s\n%s", output_frag_src, icc_lut_frag_src);
   GLuint prog;
-  shader->program = prog = link_program(output_frag_src);
+  shader->program = prog = link_program(frag_src);
   if (!shader->program) {
     return false;
   }
@@ -333,11 +341,14 @@ bool link_output_program(struct output_shader* shader) {
   shader->proj = glGetUniformLocation(prog, "proj");
   shader->tex_proj = glGetUniformLocation(prog, "tex_proj");
   shader->tex = glGetUniformLocation(prog, "tex");
+  shader->copy_encoded_sdr = glGetUniformLocation(prog, "copy_encoded_sdr");
   shader->matrix = glGetUniformLocation(prog, "color_matrix");
   shader->inverse_eotf = glGetUniformLocation(prog, "inverse_eotf");
   shader->lut = glGetUniformLocation(prog, "lut");
   shader->lut_dim = glGetUniformLocation(prog, "lut_dim");
   shader->has_lut = glGetUniformLocation(prog, "has_lut");
+  shader->icc_lut = glGetUniformLocation(prog, "icc_lut");
+  shader->icc_lut_dim = glGetUniformLocation(prog, "icc_lut_dim");
   shader->pos_attrib = glGetAttribLocation(prog, "pos");
   return true;
 }

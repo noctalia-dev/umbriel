@@ -12,7 +12,7 @@ cat >> "$UMBRIEL_CONFIG" <<'EOF'
 enabled = false
 
 [input.focus]
-follows_mouse = false
+follows_mouse = "off"
 
 [input.cursor]
 follows_focus = false
@@ -51,7 +51,7 @@ two=$(workspace_id TWO)
 three=$(workspace_id THREE)
 right=$(workspace_id RIGHT)
 
-accepts workspace-switch ONE --output HEADLESS-1
+accepts workspace-switch ONE
 "$CLIENT" scratch-move-anchor > "$UMBRIEL_RUNTIME_DIR/anchor.log" 2>&1 &
 wait_field scratch-move-anchor active true
 "$CLIENT" scratch-move-member > "$UMBRIEL_RUNTIME_DIR/member.log" 2>&1 &
@@ -60,7 +60,7 @@ member=$(field scratch-move-member id)
 
 prepare() {
   accepts window-focus "$member"
-  accepts window-move-to-workspace ONE --output HEADLESS-1
+  accepts window-move-to-workspace ONE
   if [[ $(field scratch-move-member floating) != "$1" ]]; then
     accepts window-toggle-floating
   fi
@@ -87,37 +87,26 @@ check_move() {
 }
 
 for floating in false true; do
-  check_move "window-move-to-workspace 2" "$two" "$floating" true
-  check_move "window-move-to-workspace RIGHT --output HEADLESS-2" "$right" "$floating" true
+  check_move "window-move-to-workspace --index 2" "$two" "$floating" true
+  check_move "window-move-to-workspace RIGHT" "$right" "$floating" true
   check_move "window-move-to-workspace-silent TWO" "$two" "$floating" false
-  check_move "window-move-to-workspace-silent RIGHT --output HEADLESS-2" "$right" "$floating" false
+  check_move "window-move-to-workspace-silent RIGHT" "$right" "$floating" false
   check_move window-move-to-workspace-next "$two" "$floating" true
   check_move window-move-to-workspace-silent-next "$two" "$floating" false
   # Adjacent moves use the pad's output even when the pointer selects another.
   prepare "$floating"
-  accepts workspace-switch RIGHT --output HEADLESS-2
+  accepts workspace-switch RIGHT
   accepts window-focus "$member"
   accepts window-move-to-workspace-next
   wait_field scratch-move-member workspace "$two"
   wait_field scratch-move-member scratchpad ""
   wait_field scratch-move-member active true
 
+  # Switching workspaces on the pad's output closes the pad; its member stays in it.
   prepare "$floating"
-  accepts workspace-switch THREE --output HEADLESS-1
-  accepts window-move-to-workspace-previous
-  wait_field scratch-move-member workspace "$two"
-  wait_field scratch-move-member scratchpad ""
-  wait_field scratch-move-member floating "$floating"
-  wait_field scratch-move-member active true
-
-  prepare "$floating"
-  accepts workspace-switch THREE --output HEADLESS-1
-  accepts window-move-to-workspace-silent-previous
-  wait_field scratch-move-member workspace "$two"
-  wait_field scratch-move-member scratchpad ""
-  wait_field scratch-move-member floating "$floating"
-  wait_field scratch-move-member active false
-  [[ $("$UMBRIEL" workspaces --json | jq -r '.[] | select(.output == "HEADLESS-1" and .active) | .id') == "$three" ]]
+  accepts workspace-switch THREE
+  wait_field scratch-move-member visible false
+  wait_field scratch-move-member scratchpad default
 done
 
 # A rejected selector must leave scratchpad membership intact.
@@ -154,4 +143,18 @@ accepts scratchpad-toggle
 wait_field scratch-move-member workspace "$one"
 wait_field scratch-move-peer scratchpad default
 
-echo "workspace moves release scratchpad membership and preserve follow/silent behavior and saved layout state"
+# Pinning a scratchpad window takes it out of the scratchpad onto the workspace under it, and unpinning returns it to
+# its saved tiled state there. The peer stays in the scratchpad.
+prepare false
+accepts window-toggle-pinned
+wait_field scratch-move-member pinned true
+wait_field scratch-move-member scratchpad ""
+wait_field scratch-move-member workspace "$one"
+wait_field scratch-move-member active true
+wait_field scratch-move-peer scratchpad default
+accepts window-toggle-pinned
+wait_field scratch-move-member pinned false
+wait_field scratch-move-member floating false
+wait_field scratch-move-member workspace "$one"
+
+echo "workspace moves and pinning release scratchpad membership and preserve follow/silent behavior and saved layout state"

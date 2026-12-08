@@ -28,7 +28,7 @@ cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
 enabled = false
 
 [input.focus]
-follows_mouse = false
+follows_mouse = "off"
 CONFIG
 "$UMBRIEL" msg config-reload > /dev/null
 home_x=$("$UMBRIEL" outputs | awk '$1 == "HEADLESS-1" {found = 1; next} found && /Position:/ {split($2, p, ","); print p[1]; exit}')
@@ -132,9 +132,7 @@ gap = 0
 [layout.scrolling]
 default_extent_fraction = 1.0
 center_focused = "never"
-
-[input.mouse]
-scroll_wheel_step = 128
+scroll_step = 128
 
 [appearance]
 border_width = 0

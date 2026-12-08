@@ -11,7 +11,7 @@ BASELINE=$(< "$UMBRIEL_CONFIG")
 write_config() {
   {
     printf '%s\n' "$BASELINE"
-    printf '\n[input.focus]\nfollows_mouse = true\n'
+    printf '\n[input.focus]\nfollows_mouse = "sloppy"\n'
     printf '\n[output.HEADLESS-1]\nposition = [0, 0]\n'
     [[ -n $1 ]] && printf 'scale = %s\n' "$1"
     printf '\n[[window_rule]]\nmatch.title = "^auto-scale-left$"\ndefault_output = "HEADLESS-1"\n'
@@ -46,8 +46,8 @@ wait_for_windows() {
   for _ in $(seq 60); do
     windows=$("$UMBRIEL" windows --json)
     if jq -e '
-      any(.[]; .title == "auto-scale-left" and (.workspace | startswith("HEADLESS-1:")))
-      and any(.[]; .title == "auto-scale-right" and (.workspace | startswith("HEADLESS-2:")))
+      any(.[]; .title == "auto-scale-left" and .output == "HEADLESS-1")
+      and any(.[]; .title == "auto-scale-right" and .output == "HEADLESS-2")
     ' <<< "$windows" > /dev/null; then
       return 0
     fi

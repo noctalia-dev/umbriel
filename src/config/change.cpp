@@ -51,6 +51,9 @@ namespace umbriel {
           && lhs.hdr == rhs.hdr
           && lhs.sdrWhite == rhs.sdrWhite
           && lhs.sdrTransfer == rhs.sdrTransfer
+          && lhs.colorProfile == rhs.colorProfile
+          && lhs.colorProfileMtime == rhs.colorProfileMtime
+          && lhs.sdrGamut == rhs.sdrGamut
           && lhs.bitDepth == rhs.bitDepth;
     }
 
@@ -83,12 +86,12 @@ namespace umbriel {
           return false;
         }
       }
-      return before.windowsDrag == after.windowsDrag;
+      return before.windowsDrag == after.windowsDrag && before.windowsResize.enabled == after.windowsResize.enabled;
     }
 
     bool selectsEffect(const std::vector<WindowRule>& rules) {
       return std::ranges::any_of(rules, [](const WindowRule& rule) {
-        return rule.borderEffect.has_value() || rule.windowEffect.has_value();
+        return rule.borderEffect.has_value() || rule.windowEffect.has_value() || rule.backdropEffect.has_value();
       });
     }
 
@@ -131,9 +134,12 @@ namespace umbriel {
         if (lhs.appIdPatterns != rhs.appIdPatterns
             || lhs.titlePatterns != rhs.titlePatterns
             || lhs.xdgTagPatterns != rhs.xdgTagPatterns
+            || lhs.outputPatterns != rhs.outputPatterns
             || lhs.matchContentType != rhs.matchContentType
             || lhs.matchFocused != rhs.matchFocused
             || lhs.matchFloating != rhs.matchFloating
+            || lhs.matchFullscreen != rhs.matchFullscreen
+            || lhs.matchMaximized != rhs.matchMaximized
             || lhs.matchMaximizedToEdges != rhs.matchMaximizedToEdges
             || lhs.matchPinned != rhs.matchPinned
             || lhs.matchScratchpad != rhs.matchScratchpad
@@ -156,7 +162,7 @@ namespace umbriel {
       return lhs.workspaces == rhs.workspaces && lhs.minWorkspaces == rhs.minWorkspaces;
     }
 
-    bool sameDynamicWorkspaceDeclarations(const Config& before, const Config& after) {
+    bool sameWorkspaceDeclarations(const Config& before, const Config& after) {
       size_t beforeIndex = 0;
       size_t afterIndex = 0;
       while (true) {
@@ -174,7 +180,10 @@ namespace umbriel {
 
         const WorkspaceConfig& lhs = before.workspaceRules[beforeIndex++];
         const WorkspaceConfig& rhs = after.workspaceRules[afterIndex++];
-        if (lhs.name != rhs.name || !outputNamesEqual(lhs.output, rhs.output)) {
+        if (lhs.name != rhs.name
+            || !outputNamesEqual(lhs.homeOutput, rhs.homeOutput)
+            || lhs.persistent != rhs.persistent
+            || lhs.order != rhs.order) {
           return false;
         }
       }
@@ -216,10 +225,11 @@ namespace umbriel {
     const bool workspaceInventory = outputNamesChanged
         || outputProjectionChanged(before, after, sameWorkspaceInventory)
         || before.workspaces.emptyAbove != after.workspaces.emptyAbove
-        || !sameDynamicWorkspaceDeclarations(before, after);
+        || !sameWorkspaceDeclarations(before, after);
     const bool outputLayout = outputNamesChanged || outputProjectionChanged(before, after, sameOutputLayout);
-    const bool sceneBlur =
-        before.appearance.blur != after.appearance.blur || before.optimizedBlurNeeded() != after.optimizedBlurNeeded();
+    const bool sceneBlur = before.appearance.blur != after.appearance.blur
+        || before.optimizedBlurNeeded() != after.optimizedBlurNeeded()
+        || before.clientBlurAvailable() != after.clientBlurAvailable();
     const bool focusAppearance = before.animation.enabled != after.animation.enabled
         || before.animation.dimUnfocused != after.animation.dimUnfocused
         || before.animation.windowsOpacity != after.animation.windowsOpacity;
@@ -295,6 +305,7 @@ namespace umbriel {
         .events = true,
         .input = true,
         .keybinds = true,
+        .globalShortcuts = true,
         .outputs = true,
         .windowRules = true,
         .layerRules = true,
@@ -320,6 +331,7 @@ namespace umbriel {
         .events = before.events != after.events,
         .input = before.input != after.input,
         .keybinds = before.keybinds != after.keybinds,
+        .globalShortcuts = before.globalShortcuts != after.globalShortcuts,
         .outputs = before.outputs != after.outputs,
         .windowRules = before.windowRules != after.windowRules,
         .layerRules = before.layerRules != after.layerRules,
@@ -354,6 +366,7 @@ namespace umbriel {
     add(events, "events");
     add(input, "input");
     add(keybinds, "keybinds");
+    add(globalShortcuts, "global shortcuts");
     add(outputs, "outputs");
     add(windowRules, "window rules");
     add(layerRules, "layer rules");

@@ -39,7 +39,9 @@ home_of() {
   local workspace=
   workspace=$(workspace_of "$1")
   [[ -z $workspace ]] && return 0
-  printf '%s/%s' "${workspace%%:*}" "$("$WORKSPACE" --all | awk -F'\t' -v id="$workspace" '$1 == id { print $2 }')"
+  local output
+  output=$("$UMBRIEL" windows --json | jq -r --arg title "$1" '.[] | select(.title == $title) | .output')
+  printf '%s/%s' "$output" "$("$WORKSPACE" --all | awk -F'\t' -v id="$workspace" '$1 == id { print $2 }')"
 }
 
 wait_for_home() {
@@ -56,7 +58,7 @@ wait_for_home() {
 move_to_workspace() {
   local title=$1 selector=$2
   "$UMBRIEL" msg window-focus "$(field_of "$title" id)" > /dev/null
-  "$UMBRIEL" msg window-move-to-workspace "${selector%%/*}" --output "${selector#*/}" > /dev/null
+  "$UMBRIEL" msg window-move-to-workspace --index "${selector%%/*}" --output "${selector#*/}" > /dev/null
   wait_for_home "$title" "${selector#*/}/${selector%%/*}"
 }
 
@@ -72,7 +74,7 @@ wait_for_output() {
 }
 
 active_workspace_on() {
-  "$WORKSPACE" --active | awk -F'\t' -v prefix="$1:" 'index($1, prefix) == 1 { print $2 }'
+  "$UMBRIEL" workspaces --json | jq -r --arg out "$1" '.[] | select(.output == $out and .active) | .name'
 }
 
 wait_for_active_workspace() {
@@ -96,7 +98,7 @@ move_to_workspace hotplug-second 2/HEADLESS-1
 spawn_client hotplug-other
 wait_for_count 3
 move_to_workspace hotplug-other 1/HEADLESS-2
-"$UMBRIEL" msg workspace-switch 3 --output HEADLESS-1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 3 --output HEADLESS-1 > /dev/null
 "$FOREIGN_TOPLEVEL" hotplug-first HEADLESS-1
 "$FOREIGN_TOPLEVEL" hotplug-second HEADLESS-1
 
@@ -111,7 +113,7 @@ done
 # must insert anonymous workspaces for the displaced homes instead of placing those windows on the configured name.
 {
   printf '%s\n' "$BASELINE"
-  printf '\n[[workspace]]\nname = "1"\noutput = "HEADLESS-1"\n'
+  printf '\n[[workspace]]\nname = "1"\nhome_output = "HEADLESS-1"\n'
 } > "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
 
@@ -121,15 +123,15 @@ if [[ $created != HEADLESS-2 ]]; then
   echo "expected the new output to be named HEADLESS-2, got '$created'"
   exit 1
 fi
-wait_for_home hotplug-other HEADLESS-2/1
+wait_for_home hotplug-other HEADLESS-2/2
 wait_for_output hotplug-first HEADLESS-2
 wait_for_output hotplug-second HEADLESS-2
 
 "$UMBRIEL" output-create HEADLESS-1 > /dev/null
-wait_for_home hotplug-first HEADLESS-1/1
-wait_for_home hotplug-second HEADLESS-1/2
+wait_for_home hotplug-first HEADLESS-1/2
+wait_for_home hotplug-second HEADLESS-1/3
 wait_for_home hotplug-other HEADLESS-2/1
-wait_for_active_workspace HEADLESS-1 3
+wait_for_active_workspace HEADLESS-1 4
 if [[ $(workspace_named_for_window hotplug-first) != false \
       || $(workspace_named_for_window hotplug-second) != false ]]; then
   echo "anonymous hotplug homes were restored onto the configured numeric name: $("$UMBRIEL" workspaces --json)"
@@ -141,7 +143,7 @@ if [[ $("$UMBRIEL" workspaces --json | jq \
   exit 1
 fi
 # Workspace 2 was neither the recreated group's initial workspace nor its
-# restored active workspace. Taskbars must learn this membership
+# restored active workspace. Foreign-toplevel clients must learn this membership
 # without making the user visit the restored workspace first.
 "$FOREIGN_TOPLEVEL" hotplug-second HEADLESS-1
 

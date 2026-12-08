@@ -130,6 +130,9 @@ namespace umbriel {
     if (m_attachedTo != nullptr) {
       unlinkAttachment();
     } else {
+      if (m_windowedFullscreen) {
+        setWindowedFullscreen(false);
+      }
       if (scheduledFullscreen() || currentFullscreen()) {
         setFullscreen(false);
       }
@@ -154,6 +157,7 @@ namespace umbriel {
         setMaximizedState(false);
       }
       m_floatingMaximized = false;
+      m_remaximizeOnTile = false;
       m_maximizedToEdges = false;
       m_restoreMaximizedToEdges = false;
       m_aloneOpeningSeed = AloneSeed::None;
@@ -162,8 +166,12 @@ namespace umbriel {
 
     m_attachedTo = parent;
     parent->m_attachments.push_back(this);
-    wlr_scene_node_reparent(&m_sceneTree->node, parent->m_attachmentTree);
-    syncShadowPool();
+    // The attach re-parent supersedes any deferred re-home, and setSceneParent
+    // also runs the leaving-drag-tree bookkeeping (riders follow, then the tree
+    // demotes) that a raw reparent would skip. It syncs the shadow pool itself.
+    m_pendingHomeParent = nullptr;
+    m_releaseRehomeArmed = false;
+    setSceneParent(parent->m_attachmentTree);
     setOnActiveWorkspace(true);
     setNodeEnabled(true);
     parent->layoutAttachments();
@@ -194,7 +202,7 @@ namespace umbriel {
     const int y = layoutY();
     std::erase(parent->m_attachments, this);
     m_attachedTo = nullptr;
-    wlr_scene_node_reparent(&m_sceneTree->node, m_server->xdgTree());
+    wlr_scene_node_reparent(&m_sceneTree->node, m_server->sceneRoots().tree(SceneRoot::Windows));
     setPosition(x, y);
     parent->layoutAttachments();
     parent->retargetModalShade();
@@ -212,7 +220,8 @@ namespace umbriel {
     View* root = placementRoot();
     unlinkAttachment();
     ScratchpadManager* scratchpad = m_server->scratchpadManager();
-    if (root->m_workspace != nullptr) {
+    // A scratchpad's window brings its dialog in through the manager, which records the membership first.
+    if (root->m_workspace != nullptr && (scratchpad == nullptr || !scratchpad->contains(root))) {
       setWorkspace(root->m_workspace, false);
     } else if (
         scratchpad == nullptr

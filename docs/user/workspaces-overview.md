@@ -1,6 +1,8 @@
-# Workspaces Overview
+# Workspace Overview
 
-The overview displays every workspace and lets you navigate, focus, close, and move windows.
+The workspace overview displays every workspace and lets you navigate, focus, close, and move windows. To pick any window from one flat grid instead, use the [spread overview](spread-overview.md).
+
+![The workspace overview showing the windows of each workspace](assets/workspaces-overview.webp)
 
 ## Settings and behavior
 
@@ -12,6 +14,8 @@ scroll_factor_vertical = 1.0
 background_blur = true
 workspace_wallpaper = true
 shortcuts = true
+titles = true
+close_buttons = true
 shortcut_keys = "1234567890"
 ```
 
@@ -23,23 +27,27 @@ shortcut_keys = "1234567890"
 | `background_blur`          | `true`         | Blur the desktop behind the overview.                        |
 | `workspace_wallpaper`      | `true`         | Show each output's background inside its workspace previews. |
 | `shortcuts`                | `true`         | Show and accept keyboard shortcut badges.                    |
+| `titles`                   | `true`         | Show each window's title along the bottom of its card.       |
+| `close_buttons`            | `true`         | Show a close button on each card.                            |
 | `shortcut_keys`            | `"1234567890"` | Preferred keys for shortcut badges.                          |
 
 Background blur uses `[appearance.blur]`. Preview backgrounds use `colors.overview.workspace_background` when wallpaper mirroring is disabled or no background surface is available.
+
+Every key except `zoom` and the two scroll factors also applies to the [spread overview](spread-overview.md#settings), which has its own `[overview.spread]` table.
 
 ### Open and navigate
 
 Press `Mod+O` by default, or use an [overview action](actions.md#overview). Opening the overview temporarily hides scratchpads and pinned windows.
 
 - Click a window to focus it and close the overview.
-- Middle-click a window to close it.
+- Click a card's close button, or middle-click the card, to close the window.
 - Drag a window to move it to another workspace.
 - Use the wheel to navigate vertically and Shift+wheel horizontally.
-- Use a four-finger swipe to open or close the overview.
+- Use a four-finger swipe up to open the overview and down to close it, or bind other directions in [touchpad gestures](input.md#touchpad-gestures).
 
-Two-finger scrolling and three-finger swipes navigate continuously. Movement along the output's [workspace axis](workspaces.md#workspace-axis) moves between workspaces. Movement across it pans a scrolling workspace preview. Dwindle and Master layouts have no strip to pan.
+Two-finger scrolling and three-finger swipes navigate continuously. Movement along the output's [workspace axis](workspaces-configuration.md#workspace-axis) moves between workspaces. Movement across it pans a scrolling workspace preview. Dwindle and Master layouts have no strip to pan.
 
-While a window card drag is held, scrolling stays live and both dimensions use the same mechanic: two-finger travel pans the layout strip across the workspace axis and the workspace rows along it, and holding the dragged card near a screen edge slides whichever dimension runs toward it with [drag edge scroll](input.md#drag-edge-scroll) (the strip at its ends, the workspace rows at theirs). The rows never step to another workspace under the hold; releasing drops the window on the workspace under the pointer, which then becomes active.
+While a window card drag is held, scrolling stays live and both dimensions use the same mechanic: two-finger travel pans the layout strip across the workspace axis and the workspace rows along it, and holding the dragged card near a screen edge slides whichever dimension runs toward it with [drag edge scroll](pointer-and-focus.md#drag-edge-scroll) (the strip at its ends, the workspace rows at theirs). The rows never step to another workspace under the hold; releasing drops the window on the workspace under the pointer, which then becomes active.
 
 Touchpad `natural_scroll` controls gesture direction. The horizontal and vertical overview factors adjust gesture distance and wheel sensitivity without changing application scrolling.
 
@@ -65,6 +73,6 @@ The destination layout shows an insertion preview before the drop. Empty dynamic
 
 ### Appearance
 
-Overview cards reuse each window's borders, corner radius, opacity, blur, and color presentation. Shortcut badges use `colors.overview.badge`.
+Overview cards reuse each window's borders, corner radius, opacity, blur, and color presentation. Shortcut badges use `colors.overview.badge`. Close buttons match the title-bar close button: its size, corner radius, glyph and `button_glyph` visibility, background setting, hover and press tint, and colors (`colors.title_bar.close`, `close_glyph`, and `close_glyph_hover`). Title pills use `colors.background` and `colors.text_primary` with the title-bar font.
 
 Configure overview colors under [`[colors.overview]`](appearance.md#overview-colors).

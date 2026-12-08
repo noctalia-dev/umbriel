@@ -2,6 +2,7 @@
 
 #include "config/config.h"
 
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -84,6 +85,7 @@ namespace umbriel {
     bool m_repeatArmed = false;
     // Keycodes whose press a keybind consumed, so the release is withheld from the focused client too.
     std::unordered_set<uint32_t> m_consumedKeycodes;
+    std::unordered_set<uint32_t> m_pressedKeycodes;
   };
 
 } // namespace umbriel

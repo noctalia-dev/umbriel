@@ -44,7 +44,7 @@ cat >> "$UMBRIEL_CONFIG" <<'EOF'
 enabled = false
 
 [input.focus]
-follows_mouse = true
+follows_mouse = "sloppy"
 
 [[window_rule]]
 match.title = "^pinned-hover$"
@@ -61,7 +61,7 @@ spawn_client pinned-hover 300 200
 wait_for_count 2
 wait_for_active pinned-hover
 
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 spawn_client workspace-two
 wait_for_count 3
 wait_for_active workspace-two

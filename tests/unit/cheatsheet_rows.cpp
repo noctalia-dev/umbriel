@@ -32,8 +32,8 @@ namespace {
     return result;
   }
 
-  Keybind spawnBind(uint32_t keysym, const std::string& command) {
-    Keybind result = bind(KeybindAction::Spawn, keysym);
+  Keybind spawnBind(uint32_t keysym, const std::string& command, KeybindAction action = KeybindAction::Spawn) {
+    Keybind result = bind(action, keysym);
     umbriel::SpawnArg spawn;
     spawn.command = command;
     result.payload = std::move(spawn);
@@ -95,6 +95,21 @@ UMBRIEL_TEST(modifierOnlyBindHasNoTrailingKeysym) {
   const auto rows = buildCheatsheetRows(std::vector<Keybind>{modifier});
   CHECK_EQ(rows.size(), size_t{1});
   CHECK_EQ(rows[0].chord, std::string{"Mod"});
+}
+
+UMBRIEL_TEST(releaseChordsAreLabelledAndDoNotMergeWithPressChords) {
+  const Keybind press = bind(KeybindAction::WindowClose, XKB_KEY_q);
+  Keybind release = press;
+  release.onRelease = true;
+
+  const auto rows = buildCheatsheetRows(std::vector<Keybind>{press, release});
+  CHECK_EQ(rows.size(), size_t{2});
+  CHECK(std::ranges::any_of(rows, [](const auto& row) {
+    return !row.onRelease && row.chord == "Mod+Q" && row.action != kDitto;
+  }));
+  CHECK(std::ranges::any_of(rows, [](const auto& row) {
+    return row.onRelease && row.chord == "Mod+Q (release)" && row.action != kDitto;
+  }));
 }
 
 UMBRIEL_TEST(oneRowPerBindWhenActionsDiffer) {
@@ -172,6 +187,14 @@ UMBRIEL_TEST(spawnWithNoArgumentsFallsBackToTheBinary) {
   CHECK_EQ(rows[0].action, std::string{"foot"});
 }
 
+UMBRIEL_TEST(spawnFloatingIsMarkedInItsArguments) {
+  const std::vector<Keybind> binds = {spawnBind(XKB_KEY_Return, "/usr/bin/foot -e htop", KeybindAction::SpawnFloating)};
+  const auto rows = buildCheatsheetRows(binds);
+  CHECK_EQ(rows.size(), size_t{1});
+  CHECK_EQ(rows[0].spawnBinary, std::string{"foot"});
+  CHECK_EQ(rows[0].spawnArgs, std::string{"-e htop (floating)"});
+}
+
 UMBRIEL_TEST(spawnsWithDifferentCommandsDoNotMerge) {
   const std::vector<Keybind> binds = {
       spawnBind(XKB_KEY_Return, "foot"),
@@ -198,6 +221,14 @@ UMBRIEL_TEST(perDigitWorkspaceBindsCollapseToOneRow) {
     CHECK(rows[0].chord.contains('1'));
     CHECK_EQ(rows[0].action, std::string{"workspace-switch 1-9"});
   }
+  const auto pressBinds = binds;
+  for (auto release : pressBinds) {
+    release.onRelease = true;
+    binds.push_back(std::move(release));
+  }
+  const auto mixedRows = buildCheatsheetRows(binds);
+  CHECK_EQ(mixedRows.size(), size_t{19});
+  CHECK_EQ(std::ranges::count_if(mixedRows, [](const auto& row) { return row.onRelease; }), 18);
 }
 
 UMBRIEL_TEST(numericWorkspaceNamesStayDistinctFromPositionalBinds) {
@@ -406,6 +437,14 @@ UMBRIEL_TEST(stackingLayoutModeIsNamedInTheActionLabel) {
   const auto rows = buildCheatsheetRows(binds);
   CHECK_EQ(rows.size(), size_t{1});
   CHECK_EQ(rows[0].action, std::string{"workspace-set-layout stacking"});
+}
+
+UMBRIEL_TEST(temporaryArrangementActionIncludesItsLayout) {
+  Keybind binding = bind(KeybindAction::WorkspaceArrange, XKB_KEY_m);
+  binding.payload = umbriel::ArrangeLayoutArg{.mode = umbriel::LayoutMode::Master};
+  const auto rows = buildCheatsheetRows(std::vector<Keybind>{binding});
+  CHECK_EQ(rows.size(), size_t{1});
+  CHECK_EQ(rows[0].action, std::string{"workspace-arrange master"});
 }
 
 UMBRIEL_TEST(regionActionLabelsNameTheRegion) {

@@ -11,6 +11,8 @@ Configure bindings under `[keybinds]`. See [Actions](actions.md) for the complet
 "Mod+I" = "overview-toggle"
 ```
 
+Application global shortcuts use a separate [`global_shortcuts` table](configuration.md#global-shortcuts). Configured keybinds in the default submap always take priority over application shortcuts, including explicit overrides.
+
 ## Default keybinds
 
 The packaged starting configuration ([`examples/config.toml`](https://github.com/noctalia-dev/umbriel/blob/main/examples/config.toml)) binds these, among others. `Mod` is Super on a native session and Alt when Umbriel runs nested in another desktop (see [Modifiers](#modifiers)).
@@ -47,13 +49,15 @@ Change the launcher and terminal commands under `[keybinds]` if you use another 
 
 Bare keys such as `XF86AudioMute` are also valid.
 
+Shortcuts sent through a virtual keyboard, such as `wtype`, use only that keyboard's modifiers.
+
 A modifier can be bound by itself:
 
 ```toml
 "Mod" = "spawn noctalia msg panel-toggle launcher"
 ```
 
-Modifier-only binds run on release when no other key, button, scroll, touch, or gesture input occurred while the modifier was held. Pointer motion alone does not cancel them.
+Modifier-only binds are release bindings that are cancelled by other key, button, scroll, touch, or gesture input while the modifier is held. Pointer motion alone does not cancel them. Unlike explicit release actions, they forward the modifier press and release to clients.
 
 ## Special keys
 
@@ -70,15 +74,31 @@ Mouse and wheel binds require at least one modifier:
 
 A matched bind consumes its press and release, so neither reaches the focused application. Unbound input is delivered normally.
 
+## Release bindings
+
+Keyboard and mouse-button chords normally fire on press. Use the table's `release` field to run an action once when the key or button is released. `action` is optional when `release` is set:
+
+```toml
+"Mod+Space" = { action = "overview-open", release = "overview-close", repeat = false }
+
+# Release binding inside the resize submap.
+"submap[resize],Mod+H" = { release = "submap reset" }
+
+# Push to talk: unmute on press, mute on release.
+"Mod+MouseBack" = { action = "spawn wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 0", release = "spawn wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 1", repeat = false }
+```
+
+A pressed release binding stays armed until its key or button is released, even if a submap changes, the configuration reloads without changing that binding, or the session locks. On release it runs only if it is still allowed, so a locked session skips it unless it sets `allow_when_locked`. A release action never confirms a visible confirmation dialog; only a press does.
+
 ## Repeat
 
-Binds repeat using the configured keyboard rate and delay, including `spawn` binds, so held volume and brightness keys keep stepping. Disable repeat for one bind, such as a launcher, with the table form:
+Keyboard press bindings repeat using the configured keyboard rate and delay, including `spawn` binds, so held volume and brightness keys keep stepping. Disable repeat for one bind, such as a launcher, with the table form:
 
 ```toml
 "Mod+Return" = { action = "spawn kitty", repeat = false }
 ```
 
-Scratchpad visibility and cycling actions never repeat. The built-in `Mod+Q` and `Mod+O` binds do not repeat either.
+Scratchpad visibility, cycling actions, release actions, and modifier-only bindings never repeat. The built-in `Mod+Q` and `Mod+O` binds do not repeat either.
 
 ## Allow when locked
 
@@ -104,7 +124,7 @@ Press the binding again to restore ordinary shortcuts. Bindings marked `allow_wh
 
 Manual passthrough belongs to the exact keyboard-focused surface. It pauses when focus moves to another surface and resumes when that surface regains focus. Popups and other surfaces do not inherit it. Destroying the surface clears its manual state. The toggle requires an unlocked session with a focused surface; locking preserves the setting for when focus returns after unlocking.
 
-Use a [window rule](window-rules.md#keyboard-shortcuts-inhibition) with `allow_shortcuts_inhibit = false` to deny automatic client requests for selected applications. The manual toggle still enables passthrough for those windows.
+Use a [window rule](window-rules-behavior.md#keep-compositor-shortcuts) with `allow_shortcuts_inhibit = false` to deny automatic client requests for selected applications. The manual toggle still enables passthrough for those windows.
 
 When the client already has an allowed shortcuts inhibitor, the toggle activates or deactivates that inhibitor. Rule changes preserve a manual deactivation. If the client creates one while manual passthrough is active, one toggle disables both sources together. Destroying a client inhibitor does not clear an existing manual setting.
 
@@ -116,6 +136,8 @@ When the client already has an allowed shortcuts inhibitor, the toggle activates
 "Mod+WheelUp" = { action = "workspace-previous", cooldown_ms = 150 }
 "Mod+WheelDown" = { action = "workspace-next", cooldown_ms = 150 }
 ```
+
+Press and release bindings on the same chord have independent cooldowns.
 
 ## Submaps
 
@@ -198,7 +220,7 @@ Any non-modifier key or mouse button closes it. Normal bound actions still run.
 "Mod+Ctrl+Equal" = "window-modify-secondary-extent +0.02"
 ```
 
-The `window-modify-*` delta is a fraction of the viewport (of the usable area for floating windows). It may start with `+`, must not be zero, and runs from `-0.9` to `0.9`. See [Sizing behavior](layout.md#sizing-behavior) for what primary and secondary mean in each layout.
+The `window-modify-*` delta is a fraction of the viewport (of the usable area for floating windows). It may start with `+`, must not be zero, and runs from `-0.9` to `0.9`. See [Extent actions](window-states.md#extent-actions) for what primary and secondary mean in each layout.
 
 ## Example: scroll-wheel navigation
 

@@ -121,9 +121,15 @@ namespace umbriel {
       std::string& m_error;
     };
 
-    std::optional<WorkspaceArg> workspacePayload(Fields& fields) {
+    std::optional<WorkspaceArg> workspacePayload(Fields& fields, bool allowCreate = false, bool allowPull = false) {
       WorkspaceArg workspace;
       if (!fields.string("output", false, workspace.output)) {
+        return std::nullopt;
+      }
+      if (allowCreate && !fields.boolean("create", workspace.create)) {
+        return std::nullopt;
+      }
+      if (allowPull && !fields.boolean("pull", workspace.pull)) {
         return std::nullopt;
       }
       const nlohmann::json* selector = fields.raw("workspace");
@@ -132,6 +138,10 @@ namespace umbriel {
         return std::nullopt;
       }
       if (selector->is_number_integer()) {
+        if (workspace.create || workspace.pull) {
+          fields.fail(R"("create" and "pull" require a named workspace)");
+          return std::nullopt;
+        }
         const auto index = boundedInteger(*selector, 1, static_cast<long long>(kMaxWorkspaces));
         if (!index) {
           fields.fail(std::format("\"workspace\" position must be 1 to {}", kMaxWorkspaces));
@@ -142,6 +152,10 @@ namespace umbriel {
       }
       if (!selector->is_string() || selector->get_ref<const std::string&>().empty()) {
         fields.fail("\"workspace\" must be a position number or a non-empty name");
+        return std::nullopt;
+      }
+      if (!workspace.output.empty()) {
+        fields.fail("\"output\" applies only to positional workspace selectors");
         return std::nullopt;
       }
       workspace.reference = WorkspaceName{selector->get<std::string>()};
@@ -187,7 +201,7 @@ namespace umbriel {
         }
         return LayoutModeArg{.mode = mode, .toggleSequence = {}};
       }
-      if (layout != "toggle") {
+      if (layout != kLayoutModeToggleWord) {
         fields.fail(std::format("unknown layout \"{}\"", layout));
         return std::nullopt;
       }
@@ -264,11 +278,39 @@ namespace umbriel {
         auto workspace = fields.only({"workspace", "output"}) ? workspacePayload(fields) : std::nullopt;
         return workspace ? std::make_optional<KeybindPayload>(std::move(*workspace)) : std::nullopt;
       }
+      case ActionArgKind::WorkspaceSwitch: {
+        auto workspace = fields.only({"workspace", "output", "create", "pull"}) ? workspacePayload(fields, true, true)
+                                                                                : std::nullopt;
+        return workspace ? std::make_optional<KeybindPayload>(std::move(*workspace)) : std::nullopt;
+      }
+      case ActionArgKind::WorkspaceDestination: {
+        auto workspace =
+            fields.only({"workspace", "output", "create"}) ? workspacePayload(fields, true, false) : std::nullopt;
+        return workspace ? std::make_optional<KeybindPayload>(std::move(*workspace)) : std::nullopt;
+      }
       case ActionArgKind::WorkspaceMoveToOutput: {
         WorkspaceMoveToOutputArg arg;
         if (!fields.only({"destination", "workspace", "output"})
             || !fields.string("destination", true, arg.destination)) {
           return std::nullopt;
+        }
+        if (!fields.has("workspace") && !fields.has("output")) {
+          return arg;
+        }
+        arg.workspace = workspacePayload(fields);
+        return arg.workspace ? std::make_optional<KeybindPayload>(std::move(arg)) : std::nullopt;
+      }
+      case ActionArgKind::WorkspaceReturnHome: {
+        WorkspaceReturnHomeArg arg;
+        if (!fields.only({"workspace", "output", "all"}) || !fields.boolean("all", arg.all)) {
+          return std::nullopt;
+        }
+        if (arg.all) {
+          if (fields.has("workspace") || fields.has("output")) {
+            fields.fail("\"all\" cannot be combined with a workspace selector");
+            return std::nullopt;
+          }
+          return arg;
         }
         if (!fields.has("workspace") && !fields.has("output")) {
           return arg;
@@ -347,6 +389,17 @@ namespace umbriel {
         }
         return arg;
       }
+      case ActionArgKind::OverviewMode: {
+        std::string mode;
+        if (!fields.only({"mode"}) || !fields.string("mode", false, mode)) {
+          return std::nullopt;
+        }
+        if (!mode.empty() && mode != "workspaces" && mode != kOverviewSpreadWord) {
+          fields.fail("\"mode\" must be workspaces or spread");
+          return std::nullopt;
+        }
+        return OverviewModeArg{.spread = mode == kOverviewSpreadWord};
+      }
       case ActionArgKind::SdrWhite: {
         SdrWhiteArg arg;
         if (!fields.only({"nits", "output"})
@@ -362,6 +415,20 @@ namespace umbriel {
       }
       case ActionArgKind::LayoutMode:
         return layoutPayload(fields);
+      case ActionArgKind::ArrangeLayout: {
+        ArrangeLayoutArg arg;
+        std::string layout;
+        if (!fields.only({"layout"}) || !fields.string("layout", true, layout)) {
+          return std::nullopt;
+        }
+        const auto mode = layoutModeNamed(layout);
+        if (!mode || *mode == LayoutMode::Stacking) {
+          fields.fail("\"layout\" must be scrolling, dwindle, or master");
+          return std::nullopt;
+        }
+        arg.mode = *mode;
+        return arg;
+      }
       case ActionArgKind::WindowMoveTo: {
         WindowMoveToArg arg;
         std::string anchor;
@@ -408,6 +475,12 @@ namespace umbriel {
         request["workspace"] = std::get<WorkspaceName>(workspace.reference).value;
       }
       putIfSet(request, "output", workspace.output);
+      if (workspace.create) {
+        request["create"] = true;
+      }
+      if (workspace.pull) {
+        request["pull"] = true;
+      }
     }
 
   } // namespace
@@ -461,6 +534,12 @@ namespace umbriel {
             if (arg.workspace) {
               putWorkspace(request, *arg.workspace);
             }
+          } else if constexpr (std::is_same_v<Arg, WorkspaceReturnHomeArg>) {
+            if (arg.all) {
+              request["all"] = true;
+            } else if (arg.workspace) {
+              putWorkspace(request, *arg.workspace);
+            }
           } else if constexpr (std::is_same_v<Arg, OutputArg>) {
             putIfSet(request, "output", arg.output);
           } else if constexpr (std::is_same_v<Arg, ScratchpadArg>) {
@@ -471,7 +550,7 @@ namespace umbriel {
             if (arg.mode) {
               request["layout"] = layoutModeName(*arg.mode);
             } else {
-              request["layout"] = "toggle";
+              request["layout"] = kLayoutModeToggleWord;
               if (!arg.toggleSequence.empty()) {
                 nlohmann::json cycle = nlohmann::json::array();
                 for (const LayoutMode mode : arg.toggleSequence) {
@@ -480,6 +559,8 @@ namespace umbriel {
                 request["cycle"] = std::move(cycle);
               }
             }
+          } else if constexpr (std::is_same_v<Arg, ArrangeLayoutArg>) {
+            request["layout"] = layoutModeName(arg.mode);
           } else if constexpr (std::is_same_v<Arg, ColumnDisplayArg>) {
             request["display"] = arg.display == ColumnDisplay::Tabbed ? "tabbed" : "normal";
           } else if constexpr (std::is_same_v<Arg, TabIndexArg>) {
@@ -487,6 +568,10 @@ namespace umbriel {
           } else if constexpr (std::is_same_v<Arg, QuitArg>) {
             if (arg.skipConfirmation) {
               request["skip_confirmation"] = true;
+            }
+          } else if constexpr (std::is_same_v<Arg, OverviewModeArg>) {
+            if (arg.spread) {
+              request["mode"] = kOverviewSpreadWord;
             }
           } else if constexpr (
               std::is_same_v<Arg, EffectWindowArg>

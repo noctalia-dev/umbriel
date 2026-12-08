@@ -1,5 +1,6 @@
 #include "input/gestures.h"
 
+#include "config/config.h"
 #include "input/cursor.h"
 #include "input/event_time.h"
 #include "input/gesture_physics.h"
@@ -243,7 +244,7 @@ namespace umbriel {
     // fingers one-to-one makes that snap look violent.
     const double limit = GesturePhysics::kOverscrollLimit * std::max(1, m_viewportPrimary);
     const double raw = m_scrollStart - m_scrollTracker.pos() * m_scrollScale;
-    scrolling->setScroll(GesturePhysics::rubberBand(raw, m_scrollLow, m_scrollHigh, limit));
+    scrolling->setInteractiveScroll(GesturePhysics::rubberBand(raw, m_scrollLow, m_scrollHigh, limit));
     m_scrollWorkspace->markArrange(false);
   }
 
@@ -357,28 +358,11 @@ namespace umbriel {
     if (m_state != State::Idle) {
       cancelActive();
     }
-    Overview* overview = m_server->overview();
-    if (event->fingers == 4 && overview != nullptr) {
-      overview->cancelNavigation();
-      m_state = State::Overview;
-      m_accumX = 0;
-      m_accumY = 0;
-      m_overviewWasOpen = overview->active();
-      m_overviewTracker.reset();
-      return;
-    }
-    if (event->fingers == 3) {
+    const SwipeSlots* slots = swipeSlots(config().input.touchpad.gestures, event->fingers);
+    if (slots != nullptr && !forwardsSwipe(*slots)) {
+      // The direction decides what the swipe drives, so wait for enough travel to tell it.
       m_naturalScrollDirection = touchpadGestureDirection(event->pointer);
-      if (overview != nullptr && overview->active()) {
-        const wlr_cursor* cursor = m_server->cursor()->wlr();
-        overview->beginNavigation(event->pointer, NavigationSource::Swipe, cursor->x, cursor->y);
-        m_state = State::OverviewSelect;
-        m_accumX = 0;
-        m_accumY = 0;
-        m_output = nullptr;
-        return;
-      }
-      // Outside overview, axis lock chooses strip scrolling or workspace switching.
+      m_fingers = event->fingers;
       m_state = State::Pending;
       m_accumX = 0;
       m_accumY = 0;
@@ -416,7 +400,42 @@ namespace umbriel {
       if (maxAccum < GesturePhysics::kAxisLock) {
         return; // Not enough travel to decide axis.
       }
-      // Resolve output.
+      const SwipeSlots& slots = *swipeSlots(config().input.touchpad.gestures, m_fingers);
+      const SwipeDirection direction = swipeDirection(m_accumX, m_accumY);
+      Overview* overview = m_server->overview();
+      if (overview != nullptr && overview->active()) {
+        if (const auto raise = openOverviewDirection(slots, direction, overview->spread())) {
+          beginOverviewGesture(*overview, *raise, false, event->time_msec);
+        } else if (swipeAction(slots, direction) == SwipeAction::Workspaces) {
+          const wlr_cursor* cursor = m_server->cursor()->wlr();
+          overview->beginNavigation(event->pointer, NavigationSource::Swipe, cursor->x, cursor->y);
+          m_state = State::OverviewSelect;
+          // Navigation has seen no travel yet: hand it what decided the direction, as it read every delta before.
+          overview->updateNavigation(
+              -m_accumX * m_naturalScrollDirection, -m_accumY * m_naturalScrollDirection, event->time_msec
+          );
+        } else {
+          m_state = State::Idle;
+        }
+        return;
+      }
+      switch (swipeAction(slots, direction)) {
+      case SwipeAction::None:
+        m_state = State::Idle;
+        return;
+      case SwipeAction::Overview:
+      case SwipeAction::OverviewSpread:
+        if (overview == nullptr) {
+          m_state = State::Idle;
+          return;
+        }
+        beginOverviewGesture(
+            *overview, direction, swipeAction(slots, direction) == SwipeAction::OverviewSpread, event->time_msec
+        );
+        return;
+      case SwipeAction::Workspaces:
+        break;
+      }
       wlr_output* wlrOut = m_server->preferredOutput();
       Output* out = m_server->outputFromWlr(wlrOut);
       if (out == nullptr || out->workspaceGroup() == nullptr) {
@@ -428,13 +447,6 @@ namespace umbriel {
       // Ties resolve to the vertical component, as they always have.
       const bool horizontalTravel = std::abs(m_accumX) > std::abs(m_accumY);
       const bool alongWorkspaceAxis = horizontalTravel == (m_workspaceAxis == WorkspaceAxis::Horizontal);
-
-      if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-        // Overview opened after this swipe began. Do not start a desktop slide
-        // behind it; the next gesture will take ownership of its navigation.
-        m_state = State::Idle;
-        return;
-      }
 
       if (!alongWorkspaceAxis) {
         // Perpendicular to the workspace axis is the strip axis: scroll it.
@@ -507,21 +519,9 @@ namespace umbriel {
       return;
     }
 
-    case State::Overview: {
-      Overview* overview = m_server->overview();
-      if (overview == nullptr) {
-        m_state = State::Idle;
-        return;
-      }
-      // Swipe up opens, swipe down closes; base is where the gesture started.
-      const double base = m_overviewWasOpen ? 1.0 : 0.0;
-      m_overviewTracker.push(-event->dy, event->time_msec);
-      const double p = GesturePhysics::rubberBand(
-          base + m_overviewTracker.pos() / kOverviewDistancePx, 0.0, 1.0, GesturePhysics::kOverscrollLimit
-      );
-      overview->gestureUpdate(p);
+    case State::Overview:
+      updateOverview(travelAlong(m_overviewDirection, event->dx, event->dy), event->time_msec);
       return;
-    }
 
     case State::Idle:
       return;
@@ -575,7 +575,35 @@ namespace umbriel {
     }
   }
 
-  // ===== Overview finish (4-finger) =====
+  // ===== Overview gesture =====
+
+  void Gestures::beginOverviewGesture(Overview& overview, SwipeDirection direction, bool spread, uint32_t timeMsec) {
+    overview.cancelNavigation();
+    m_state = State::Overview;
+    m_overviewWasOpen = overview.active();
+    m_overviewDirection = direction;
+    m_overviewSpread = spread;
+    m_overviewTracker.reset();
+    // The travel that decided the direction is the first reading, so the overview follows the fingers from the start.
+    updateOverview(travelAlong(direction, m_accumX, m_accumY), timeMsec);
+  }
+
+  void Gestures::updateOverview(double travel, uint32_t timeMsec) {
+    Overview* overview = m_server->overview();
+    if (overview == nullptr) {
+      m_state = State::Idle;
+      return;
+    }
+    // Travel along the direction opens, against it closes; base is where the gesture started.
+    const double base = m_overviewWasOpen ? 1.0 : 0.0;
+    m_overviewTracker.push(travel, timeMsec);
+    const double p = GesturePhysics::rubberBand(
+        base + m_overviewTracker.pos() / kOverviewDistancePx, 0.0, 1.0, GesturePhysics::kOverscrollLimit
+    );
+    overview->gestureUpdate(p, m_overviewSpread);
+  }
+
+  // ===== Overview finish =====
 
   void Gestures::finishOverview(bool cancelled, uint32_t timeMsec) {
     m_state = State::Idle;
@@ -677,13 +705,14 @@ namespace umbriel {
     }
 
     if (best < 0) {
+      scrolling->settleScroll();
       workspace->ensureFocusedVisible();
       workspace->markArrange(true);
       return;
     }
 
-    // Park the strip exactly on the chosen snap before selecting its column. Gesture focus must keep this placement
-    // instead of revealing the column again from the overscrolled position.
+    // Park the strip exactly on the chosen snap before selecting its column. Gesture focus keeps this placement instead
+    // of revealing the column again from the overscrolled position; only the centering policy moves it from here.
     scrolling->setScroll(bestSnap);
 
     View* focused = workspace->focusedView();
@@ -696,6 +725,8 @@ namespace umbriel {
       // A tab group is entered on the tab it shows, as a directional focus move enters it.
       View* target = columnEntry(scrolling->columns()[static_cast<size_t>(best)]);
       m_server->focusView(target, FocusReason::Gesture);
+      // The swipe chose the column, so the centering policy says where it rests, as after a focus move.
+      scrolling->activateColumn(best, m_viewportPrimary);
       workspace->markArrange(true);
     } else {
       workspace->ensureFocusedVisible();
@@ -723,6 +754,7 @@ namespace umbriel {
     if (delta != 0) {
       m_server->cursor()->clearConstraint();
       m_server->refocus(m_output);
+      m_server->cursor()->refocusAfterSceneChange();
     }
     m_switchGroup = nullptr;
     m_output = nullptr;

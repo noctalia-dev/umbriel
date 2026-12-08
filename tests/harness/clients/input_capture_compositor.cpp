@@ -3,7 +3,9 @@
 #include "config/config.h"
 #include "input/cursor.h"
 #include "input/input_capture.h"
+#include "output/output.h"
 #include "scene/quit_confirm.h"
+#include "server/overlays.h"
 #include "server/server.h"
 #include "wlr.h"
 
@@ -128,12 +130,30 @@ namespace {
         words >> marker;
         std::println("mark {}", marker);
       } else if (action == "status") {
-        const auto* confirmation = m_server.quitConfirm();
+        const auto* confirmation = m_server.overlays().confirmation();
         std::println(
             "status confirmation={:d} active={:d} x={:.3f} y={:.3f}",
             confirmation != nullptr && confirmation->visible(),
             m_server.inputCapture() != nullptr && m_server.inputCapture()->active(), m_server.cursor()->wlr()->x,
             m_server.cursor()->wlr()->y
+        );
+      } else if (action == "output-mode") {
+        int width = 0;
+        int height = 0;
+        auto* output = m_server.outputFromWlr(m_server.preferredOutput());
+        if (!(words >> width >> height) || width <= 0 || height <= 0 || output == nullptr) {
+          throw std::runtime_error("could not apply the isolated output mode");
+        }
+        output->applyMode(width, height, 60000);
+      } else if (action == "shortcut-status") {
+        std::string tag;
+        words >> tag;
+        const auto* confirm = m_server.overlays().confirmation();
+        const bool visible =
+            confirm != nullptr && confirm->visible() && confirm->kind() == umbriel::QuitConfirm::Kind::GlobalShortcuts;
+        std::println(
+            "shortcut-status tag={} visible={} page={} pages={}", tag, visible,
+            visible ? confirm->shortcutPage() + 1 : 0, visible ? confirm->shortcutPages() : 0
         );
       } else if (action == "quit") {
         m_server.stop();

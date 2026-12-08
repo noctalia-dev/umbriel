@@ -3,6 +3,11 @@
 #include "config/fields.h"
 #include "config/keybind_parse.h"
 #include "config/store.h"
+#include "input/global_shortcuts.h"
+
+extern "C" {
+#include <wlr/types/wlr_keyboard.h>
+}
 
 // clang-format off
 #include <xkbcommon/xkbcommon.h>
@@ -23,6 +28,7 @@ namespace umbriel {
     // The keys a keybind written as a table takes besides its chord.
     struct KeybindOptions {
       std::optional<std::string> action;
+      std::optional<std::string> release;
       bool repeat = true;
       bool allowWhenLocked = false;
       bool allowWhenInhibited = false;
@@ -33,11 +39,17 @@ namespace umbriel {
     const registry::Fields<KeybindOptions>& keybindFields() {
       using K = KeybindOptions;
       static const registry::Fields<K> fields{
-          // A missing or non-string action is reported against the whole bind.
+          // Missing or non-string actions are reported against the whole bind.
           registry::custom<K>(
               "action", registry::KeyDescription("string").withFormat("action"),
               [](const toml::node& node, const std::string&, K& target, registry::ReadContext&) {
                 target.action = node.value<std::string>();
+              }
+          ),
+          registry::custom<K>(
+              "release", registry::KeyDescription("string").withFormat("action"),
+              [](const toml::node& node, const std::string&, K& target, registry::ReadContext&) {
+                target.release = node.value<std::string>();
               }
           ),
           registry::boolean("repeat", &K::repeat),
@@ -70,8 +82,18 @@ namespace umbriel {
           registry::readFields(bind, keybindFields(), options, context);
           const toml::node* submapNode = bind.node("submap");
           hasSubmapAfter = submapNode != nullptr && submapNode->is_string();
-          if (!options.action) {
-            warnAt(entry.source(), "ignoring keybind '{}' (table needs an 'action' string)", chord);
+          bool invalidAction = false;
+          for (const std::string_view field : {"action", "release"}) {
+            if (const toml::node* node = bind.node(field); node != nullptr && !node->is_string()) {
+              warnAt(node->source(), "ignoring keybind '{}' ('{}' must be a string)", chord, field);
+              invalidAction = true;
+            }
+          }
+          if (invalidAction) {
+            continue;
+          }
+          if (!options.action && !options.release) {
+            warnAt(entry.source(), "ignoring keybind '{}' (table needs an 'action' or 'release' string)", chord);
             continue;
           }
         } else {
@@ -92,11 +114,11 @@ namespace umbriel {
 
         Keybind binding;
         if (!parseChord(chord, binding)) {
-          if (binding.keysym != XKB_KEY_NoSymbol && binding.modifiers == 0 && !binding.useMod) {
-            warnAt(key.source(), "ignoring keybind '{}' (needs at least one modifier)", chord);
-          } else {
-            warnAt(key.source(), "ignoring keybind '{}' (bad chord)", chord);
-          }
+          warnAt(key.source(), "ignoring keybind '{}' (bad chord)", chord);
+          continue;
+        }
+        if (options.release && (binding.wheel != WheelDirection::None || binding.modifierOnly)) {
+          warnAt(key.source(), "ignoring keybind '{}' (release requires a keyboard key or mouse button)", chord);
           continue;
         }
         if (hasSubmapAfter) {
@@ -106,14 +128,30 @@ namespace umbriel {
         binding.allowWhenLocked = options.allowWhenLocked;
         binding.allowWhenInhibited = options.allowWhenInhibited;
         binding.cooldownMs = options.cooldownMs;
-        if (!parseAction(*options.action, binding)) {
-          warnAt(key.source(), "ignoring keybind '{}' (unknown action '{}')", chord, *options.action);
-          continue;
-        }
-
-        if (const auto invalid =
-                scratchpadSelectorError(loaded, binding).or_else([&] { return effectActionError(loaded, binding); })) {
-          warnAt(key.source(), "ignoring keybind '{}' ({})", chord, *invalid);
+        // Validate both phases before replacing an inherited entry.
+        std::vector<Keybind> phases;
+        auto addPhase = [&](const std::string& action, bool onRelease) {
+          Keybind phase = binding;
+          phase.onRelease = onRelease;
+          phase.repeat = phase.repeat && !onRelease;
+          if (!parseAction(action, phase)) {
+            warnAt(key.source(), "ignoring keybind '{}' (unknown action '{}')", chord, action);
+            return false;
+          }
+          if (onRelease && phase.action == KeybindAction::LayoutScrollDrag) {
+            warnAt(key.source(), "ignoring keybind '{}' (layout-scroll-drag requires a press binding)", chord);
+            return false;
+          }
+          if (const auto invalid =
+                  scratchpadSelectorError(loaded, phase).or_else([&] { return effectActionError(loaded, phase); })) {
+            warnAt(key.source(), "ignoring keybind '{}' ({})", chord, *invalid);
+            return false;
+          }
+          phases.push_back(std::move(phase));
+          return true;
+        };
+        if ((options.action && !addPhase(*options.action, false))
+            || (options.release && !addPhase(*options.release, true))) {
           continue;
         }
 
@@ -123,7 +161,9 @@ namespace umbriel {
         std::erase_if(configured, [&](const Keybind& existing) { return sameChord(existing, binding); });
         configured.push_back(binding);
         std::erase_if(loaded.keybinds, [&](const Keybind& existing) { return sameChord(existing, binding); });
-        loaded.keybinds.push_back(std::move(binding));
+        for (auto& phase : phases) {
+          loaded.keybinds.push_back(std::move(phase));
+        }
       }
     }
 
@@ -136,6 +176,58 @@ namespace umbriel {
           registry::describeFields(keybindFields(), KeybindOptions{}, "", keys);
           return keys;
         }()
+    );
+  }
+
+  registry::Field<Config> globalShortcutsTable() {
+    using registry::KeyDescription;
+    return registry::handRead<Config>(
+        "global_shortcuts", KeyDescription("map"),
+        [] {
+          registry::Descriptions keys{KeyDescription("map"), KeyDescription("string").withFormat("chord")};
+          keys[0].path = ".<name>";
+          keys[1].path = ".<name>.<name>";
+          return keys;
+        }(),
+        [](Section& root, Config& loaded, registry::ReadContext&) {
+          const auto* node = root.take("global_shortcuts");
+          if (node == nullptr) {
+            return;
+          }
+          const auto* applications = node->as_table();
+          if (applications == nullptr) {
+            root.error(*node, "global_shortcuts must be a table of application tables");
+            return;
+          }
+          for (const auto& [application, entries] : *applications) {
+            const std::string path = std::format("global_shortcuts.{}", application.str());
+            if (!validGlobalShortcutId(application.str())) {
+              errorAt(application.source(), "{} requires a non-empty application ID of at most 256 bytes", path);
+              continue;
+            }
+            const auto* shortcuts = entries.as_table();
+            if (shortcuts == nullptr) {
+              errorAt(entries.source(), "{} must be a table of shortcut IDs", path);
+              continue;
+            }
+            for (const auto& [id, value] : *shortcuts) {
+              const std::string key = std::format("{}.{}", path, id.str());
+              if (!validGlobalShortcutId(id.str())) {
+                errorAt(id.source(), "{} requires a non-empty shortcut ID of at most 256 bytes", key);
+                continue;
+              }
+              const auto chord = value.value<std::string>();
+              // The server resolves symbolic Mod; any supported mask validates its syntax here.
+              if (!chord) {
+                errorAt(value.source(), "{} must be a string", key);
+              } else if (!chord->empty() && !parseGlobalShortcutOverride(*chord, WLR_MODIFIER_LOGO)) {
+                errorAt(value.source(), "{} must be a keyboard chord or an empty string to disable it", key);
+              } else {
+                loaded.globalShortcuts[std::string(application.str())][std::string(id.str())] = *chord;
+              }
+            }
+          }
+        }
     );
   }
 

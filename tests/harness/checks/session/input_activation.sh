@@ -35,7 +35,7 @@ if [[ -z ${target_id:-} ]]; then
   exit 1
 fi
 
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 if [[ $("$UMBRIEL" workspaces --json | jq -r '.[] | select(.active) | .name') != 2 ]]; then
   echo "workspace 2 did not become active before input activation: $("$UMBRIEL" workspaces --json)"
   exit 1
@@ -97,7 +97,7 @@ fi
 
 "$UMBRIEL" msg window-focus "$source_id" > /dev/null
 "$UMBRIEL" msg window-toggle-pinned > /dev/null
-"$UMBRIEL" msg workspace-switch 3 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 3 > /dev/null
 "$UMBRIEL" msg window-focus "$source_id" > /dev/null
 "$UMBRIEL" settle > /dev/null
 pinned_launch_workspace=$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.active) | .id')
@@ -143,7 +143,7 @@ if ! grep -q '^map-pending$' "$PINNED_TARGET_LOG" 2>/dev/null; then
   exit 1
 fi
 
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 "$UMBRIEL" settle > /dev/null
 printf m >&"$pinned_target_fd"
 for _ in $(seq 60); do

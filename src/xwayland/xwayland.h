@@ -4,9 +4,11 @@
 #include "xwayland/xsettings.h"
 
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <pixman.h>
+#include <span>
 #include <string>
 #include <sys/types.h>
 #include <vector>
@@ -51,6 +53,8 @@ namespace umbriel {
     // The cursor X clients see over their windows until they set their own. The buffer belongs to `manager`, so this
     // must run again before a replaced manager is destroyed. Also republishes the cursor theme in XSETTINGS.
     void applyCursor(wlr_xcursor_manager* manager);
+    // Disconnect the owning X11 client and destroy its resources, including windows retained after client exit.
+    [[nodiscard]] bool killClient(const wlr_xwayland_surface* xsurface);
     // Called by a window whose X11 surface was destroyed; deletes it.
     void forget(XwaylandWindow* window);
     // Mapping between layout and X coordinates.
@@ -74,9 +78,23 @@ namespace umbriel {
     void updatePrimaryOutput();
     // Completes through the XWM event stream after earlier X geometry events have been dispatched. Zero means failure.
     [[nodiscard]] uint64_t requestXwmSync(wlr_xwayland_surface* xsurface);
-    // An Xwayland surface just yielded the keyboard to a native Wayland client. Clear both X focus channels after the
-    // Wayland enter has reached the client, so the native client holds keyboard focus before X11 loses it.
+    // An Xwayland surface just yielded the keyboard, to a native Wayland client or to nothing. Clear both X focus
+    // channels after the Wayland enter has reached the client, so a native client holds keyboard focus before X11
+    // loses it.
     void scheduleFocusClear();
+    // Every wlr_xwayland_surface_activate call goes through here so the XWM focus record can be mirrored: wlroots
+    // parks X core focus at PointerRoot when the record is retired, and keeps the record private.
+    void activateSurface(wlr_xwayland_surface* xsurface, bool activated);
+    // The window's _NET_WM_ICON as the X server returned it, read with a synchronous round trip on the XWM connection
+    // and capped at kMaxWmIconWords, so a huge property costs bounded work. `values` points into `reply` and is empty
+    // when the property is missing or not CARDINAL/32.
+    struct WmIconProperty {
+      std::unique_ptr<xcb_get_property_reply_t, decltype(&std::free)> reply{nullptr, &std::free};
+      std::span<const uint32_t> values;
+    };
+    // 2 MiB: a 512x512 image plus the usual smaller sizes. An image the cap cuts off is dropped by parseWmIcon.
+    static constexpr uint32_t kMaxWmIconWords = 512U * 1024U;
+    WmIconProperty readWmIcon(const wlr_xwayland_surface* xsurface) const;
 
   private:
     static void onServerStart(wl_listener* listener, void* data);
@@ -114,6 +132,7 @@ namespace umbriel {
     // Unique across wrappers, remaps, and lazy-server restarts, so stale replies cannot reveal another map.
     uint64_t m_xwmSyncSerial = 0;
     uint32_t m_netActiveWindow = 0;
+    uint32_t m_netWmIcon = 0;
     // The XSETTINGS manager lives on the window manager's connection, so it neither keeps the lazy Xwayland running
     // nor outlives it. `m_xsettingsConnection` tells whether the window belongs to the current Xwayland.
     xcb_connection_t* m_xsettingsConnection = nullptr;
@@ -122,6 +141,8 @@ namespace umbriel {
     uint32_t m_xsettingsSerial = 0;
     XsettingsValues m_xsettings;
     wl_event_source* m_focusClearTimer = nullptr;
+    // The surface the XWM holds as focused, as wlr_xwayland_surface_activate maintains it.
+    const wlr_xwayland_surface* m_focusRecord = nullptr;
     wl_event_source* m_selectionRefreshTimer = nullptr;
     wl_listener m_serverStart{};
     wl_listener m_clientDestroy{};

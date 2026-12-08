@@ -71,7 +71,7 @@ if [[ -z $one_id || -z $right_one_id ]]; then
   echo "expected workspace ids for both outputs"
   exit 1
 fi
-accepts workspace-switch ONE --output HEADLESS-1
+accepts workspace-switch ONE
 
 spawn_client master-a
 wait_for_windows 1

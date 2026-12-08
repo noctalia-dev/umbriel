@@ -53,7 +53,7 @@ duration_ms = 1
 curve = "linear"
 
 [input.focus]
-follows_mouse = true
+follows_mouse = "sloppy"
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
@@ -66,9 +66,9 @@ sleep 0.1
 
 # Clear pointer focus on an empty workspace, then return without moving the pointer. Workspace focus history restores
 # the right window while the pointer's position is over the left window.
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 pointer move 64 64
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 wait_for_active "workspace-hover-right"
 sleep 0.1
 

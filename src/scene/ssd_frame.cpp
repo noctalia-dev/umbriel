@@ -1,7 +1,13 @@
 #include "scene/ssd_frame.h"
 
 #include "config/config.h"
+#include "config/store.h"
 #include "scene/color.h"
+#include "scene/effect_registry.h"
+
+extern "C" {
+#include <umbrielfx/render/effect.h>
+}
 #include "scene/tab_label_cache.h"
 #include "scene/title_bar_icon.h"
 #include "view/border_ring.h"
@@ -17,14 +23,16 @@ namespace umbriel {
   } // namespace
 
   SsdFrame::SsdFrame(wlr_scene_tree* parent, std::shared_ptr<TabLabelCache> labels, wlr_scene_tree* inputParent)
-      : m_tree(wlr_scene_tree_create(parent)),
+      : m_backgroundTree(wlr_scene_tree_create(parent)), m_tree(wlr_scene_tree_create(parent)),
         m_gripTree(wlr_scene_tree_create(inputParent != nullptr ? inputParent : parent)), m_labels(std::move(labels)) {
     if (inputParent != nullptr && parent->node.parent == inputParent) {
       // Client surfaces and popups keep input priority over invisible resize grips.
       wlr_scene_node_place_below(&m_gripTree->node, &parent->node);
     }
+    // The fill overlaps opaque borders at their antialiased inner edge.
+    wlr_scene_node_lower_to_bottom(&m_backgroundTree->node);
     const float clear[4]{};
-    m_background = wlr_scene_rect_create(m_tree, 1, 1, clear);
+    m_background = wlr_scene_rect_create(m_backgroundTree, 1, 1, clear);
     m_close = wlr_scene_rect_create(m_tree, 1, 1, clear);
     m_maximize = wlr_scene_rect_create(m_tree, 1, 1, clear);
     m_minimize = wlr_scene_rect_create(m_tree, 1, 1, clear);
@@ -32,20 +40,26 @@ namespace umbriel {
       grip = wlr_scene_rect_create(m_gripTree, 1, 1, clear);
     }
     wlr_scene_node_set_enabled(&m_tree->node, false);
+    wlr_scene_node_set_enabled(&m_backgroundTree->node, false);
     wlr_scene_node_set_enabled(&m_gripTree->node, false);
   }
 
   SsdFrame::~SsdFrame() {
+    if (m_backdrop != nullptr) {
+      effectRegistry().removeInstance(m_blur);
+    }
     if (m_blur != nullptr) {
       wlr_scene_node_destroy(&m_blur->node);
     }
     wlr_scene_node_destroy(&m_gripTree->node);
     wlr_scene_node_destroy(&m_tree->node);
+    wlr_scene_node_destroy(&m_backgroundTree->node);
     for (auto* buffer : m_iconBuffers) {
       if (buffer != nullptr) {
         wlr_buffer_unlock(buffer);
       }
     }
+    setLabelBuffer(nullptr);
   }
 
   void SsdFrame::layout(const ViewChromeGeometry& geometry) {
@@ -63,6 +77,16 @@ namespace umbriel {
     redraw();
   }
   void SsdFrame::setAlpha(float alpha) { setAlphas(alpha, alpha); }
+  void SsdFrame::setOpaqueBorderInset(int inset) {
+    if (m_opaqueBorderInset == inset) {
+      return;
+    }
+    m_opaqueBorderInset = inset;
+    wlr_scene_rect_set_clipped_region(
+        m_background, frameClip(m_background->node.x, m_background->node.y, m_opaqueBorderInset)
+    );
+    updateBlur();
+  }
   void SsdFrame::setAlphas(float chromeAlpha, float blurAlpha) {
     chromeAlpha = std::clamp(chromeAlpha, 0.0F, 1.0F);
     blurAlpha = std::clamp(blurAlpha, 0.0F, 1.0F);
@@ -127,16 +151,39 @@ namespace umbriel {
     updateBlur();
   }
 
+  void SsdFrame::setStyle(const Config::Appearance::TitleBar& style) {
+    if (m_style == style) {
+      return;
+    }
+    m_style = style;
+    redraw();
+  }
+
+  void SsdFrame::setColors(const Config::Colors::TitleBar& colors) {
+    if (m_colors == colors) {
+      return;
+    }
+    m_colors = colors;
+    redraw();
+  }
+
   void SsdFrame::updateBlur() {
     const auto& cfg = config().appearance.blur;
-    const auto& colors = config().colors.titleBar;
+    const auto& colors = m_colors;
     const float backgroundAlpha = (m_focused ? colors.background : colors.backgroundUnfocused)[3];
+    fx_effect_shader* backdrop = m_blurOptions.backdropEffect.empty()
+        ? nullptr
+        : effectRegistry().preset(m_blurOptions.backdropEffect, EffectKind::Backdrop);
     // The title bar has its own transparency, independent of the client's opaque region or alpha mask.
     const bool enabled = m_tree->node.enabled
-        && cfg.enabled
-        && m_blurOptions.enabled.value_or(false)
+        && (backdrop != nullptr || (cfg.enabled && m_blurOptions.enabled.value_or(false)))
         && backgroundAlpha * m_alpha < 1.0F
         && backgroundAlpha >= m_blurOptions.ignoreAlpha;
+    if (m_backdrop != nullptr && (!enabled || backdrop == nullptr)) {
+      wlr_scene_node_set_animation(&m_blur->node, FX_SLOT_WINDOW, nullptr, nullptr);
+      effectRegistry().removeInstance(m_blur);
+      m_backdrop = nullptr;
+    }
     if (!enabled) {
       if (m_blur != nullptr) {
         wlr_scene_node_set_enabled(&m_blur->node, false);
@@ -151,6 +198,12 @@ namespace umbriel {
       }
       wlr_scene_node_lower_to_bottom(&m_blur->node);
     }
+    if (backdrop != nullptr && backdrop != m_backdrop) {
+      const fx_animation_parameters parameters{};
+      wlr_scene_node_set_animation(&m_blur->node, FX_SLOT_WINDOW, backdrop, &parameters);
+      m_backdrop = backdrop;
+    }
+    wlr_scene_blur_set_strength(m_blur, cfg.enabled && m_blurOptions.enabled.value_or(false) ? 1.0F : 0.0F);
     wlr_scene_node_set_enabled(&m_blur->node, true);
     wlr_scene_node_set_position(
         &m_blur->node, m_tree->node.x + m_background->node.x, m_tree->node.y + m_background->node.y
@@ -159,22 +212,24 @@ namespace umbriel {
     wlr_scene_blur_set_corner_radii(m_blur, m_background->corners);
     wlr_scene_blur_set_clipped_region(m_blur, m_background->clipped_region);
     wlr_scene_blur_set_should_only_blur_bottom_layer(
-        m_blur, m_blurOptions.optimized.value_or(cfg.optimized) && !m_blurLive
+        m_blur, backdrop == nullptr && m_blurOptions.optimized.value_or(cfg.optimized) && !m_blurLive
     );
     wlr_scene_blur_set_alpha(m_blur, m_blurAlpha);
   }
 
   int SsdFrame::zoomed(int value) const { return static_cast<int>(std::lround(value * m_geometry.zoom)); }
 
-  clipped_region SsdFrame::frameClip(int x, int y) const {
-    const int radius = zoomed(nestedRadius(m_geometry.cornerRadius, m_geometry.borderInset));
+  clipped_region SsdFrame::frameClip(int x, int y, int outset) const {
+    outset = std::clamp(outset, 0, m_geometry.borderInset);
+    const int radius = zoomed(nestedRadius(m_geometry.cornerRadius, m_geometry.borderInset - outset));
     if (radius <= 0) {
       return {};
     }
     return {
         .area =
-            {-x, zoomed(-m_geometry.titleBarHeight) - y, zoomed(m_geometry.contentWidth),
-             zoomed(m_geometry.contentHeight + m_geometry.titleBarHeight)},
+            {zoomed(-outset) - x, zoomed(-m_geometry.titleBarHeight - outset) - y,
+             zoomed(m_geometry.contentWidth + 2 * outset),
+             zoomed(m_geometry.contentHeight + m_geometry.titleBarHeight + 2 * outset)},
         .corners = corner_radii_all(radius),
         .inside = true,
     };
@@ -187,7 +242,7 @@ namespace umbriel {
   }
 
   std::span<const TitleBarButton> SsdFrame::visibleButtons() const {
-    const auto& style = config().appearance.titleBar;
+    const auto& style = m_style;
     return style.buttonGlyph != TitleBarButtonGlyph::Never || style.buttonBackground
         ? std::span<const TitleBarButton>(m_buttons)
         : std::span<const TitleBarButton>();
@@ -204,14 +259,19 @@ namespace umbriel {
       }
       return;
     }
-    const int size = titleBarButtonDiameter(m_geometry.titleBarHeight, config().appearance.titleBar.buttonSize);
+    const auto& style = m_style;
+    const int size = titleBarButtonDiameter(m_geometry.titleBarHeight, style.buttonSize);
+    const TitleBarGlyph glyph = titleBarGlyph(size, style.buttonGlyphSize, style.buttonGlyphStroke);
     const float scale = std::max(1.0F, m_geometry.scale);
     // At integer scales the symbol maps 1:1 onto the button. At fractional scales the button's physical size depends
     // on its position, and the renderer copies a buffer within one pixel of that size texel for texel, leaving the
     // symbol half a pixel off center. Twice the resolution makes it resample symmetrically instead.
     const int pixels = static_cast<int>(std::ceil(size * scale)) * (scale == std::floor(scale) ? 1 : 2);
-    if (icon == nullptr || m_iconSizes[index] != pixels || m_iconColors[index] != color) {
-      wlr_buffer* buffer = renderTitleBarIcon(button, pixels, color);
+    if (icon == nullptr
+        || m_iconSizes[index] != pixels
+        || m_iconColors[index] != color
+        || m_iconGlyphs[index] != glyph) {
+      wlr_buffer* buffer = renderTitleBarIcon(button, pixels, color, glyph);
       if (icon == nullptr) {
         icon = wlr_scene_buffer_create(m_tree, buffer);
         if (icon != nullptr) {
@@ -230,6 +290,7 @@ namespace umbriel {
       wlr_buffer_drop(buffer);
       m_iconSizes[index] = pixels;
       m_iconColors[index] = color;
+      m_iconGlyphs[index] = glyph;
     }
     wlr_scene_buffer_set_dest_size(icon, background->width, background->height);
     wlr_scene_buffer_set_opacity(icon, alpha);
@@ -239,33 +300,21 @@ namespace umbriel {
   }
 
   void SsdFrame::updateColors() {
-    const auto& colors = config().colors.titleBar;
-    const auto& style = config().appearance.titleBar;
+    const auto& colors = m_colors;
+    const auto& style = m_style;
     const bool backgrounds = style.buttonBackground;
     float color[4];
     const auto& background = m_focused ? colors.background : colors.backgroundUnfocused;
     premultiplied(color, background, m_alpha);
     wlr_scene_rect_set_color(m_background, color);
-    const float contrast =
-        background[0] * 0.2126F + background[1] * 0.7152F + background[2] * 0.0722F < 0.5F ? 1.0F : 0.0F;
     const auto button = [&](wlr_scene_rect* rect, const std::array<float, 4>& base,
                             const std::array<float, 4>& idleGlyph, const std::array<float, 4>& hoverGlyph,
                             SsdFramePart part, bool enabled, TitleBarButton which) {
-      auto value = base;
       const bool hovered = m_hovered == part;
       const bool pressed = m_pressed == part;
-      const float alpha = !enabled ? 0.35F : (hovered ? 1.0F : 0.85F);
-      if (enabled && hovered) {
-        for (size_t i = 0; i < 3; ++i) {
-          value[i] += (contrast - value[i]) * 0.2F;
-        }
-      }
-      if (enabled && pressed) {
-        for (size_t i = 0; i < 3; ++i) {
-          value[i] *= 0.8F;
-        }
-      }
-      premultiplied(color, value, backgrounds ? m_alpha * alpha : 0.0F);
+      premultiplied(
+          color, titleBarButtonFill(base, background, hovered, pressed, enabled), backgrounds ? m_alpha : 0.0F
+      );
       wlr_scene_rect_set_color(rect, color);
       const auto& glyphColor = enabled && (hovered || pressed) ? hoverGlyph : idleGlyph;
       const bool glyphVisible = style.buttonGlyph == TitleBarButtonGlyph::Always
@@ -290,18 +339,30 @@ namespace umbriel {
     updateBlur();
   }
 
+  void SsdFrame::setLabelBuffer(wlr_buffer* buffer) {
+    if (buffer == m_labelBuffer) {
+      return;
+    }
+    if (m_labelBuffer != nullptr) {
+      wlr_buffer_unlock(m_labelBuffer);
+    }
+    m_labelBuffer = buffer != nullptr ? wlr_buffer_lock(buffer) : nullptr;
+  }
+
   void SsdFrame::redraw() {
     const auto& g = m_geometry;
     const int h = g.titleBarHeight;
     const bool available = !g.suppressed && g.contentWidth > 0 && g.contentHeight > 0;
     const bool shown = available && h > 0;
     wlr_scene_node_set_enabled(&m_tree->node, shown);
+    wlr_scene_node_set_enabled(&m_backgroundTree->node, shown);
     wlr_scene_node_set_enabled(&m_gripTree->node, available && m_resizable && !m_preview);
     if (!available) {
       updateBlur();
       return;
     }
     wlr_scene_node_set_position(&m_tree->node, zoomed(g.contentX), zoomed(g.contentY));
+    wlr_scene_node_set_position(&m_backgroundTree->node, zoomed(g.contentX), zoomed(g.contentY));
     wlr_scene_node_set_position(&m_gripTree->node, zoomed(g.contentX), zoomed(g.contentY));
     const auto place = [&](wlr_scene_rect* rect, const wlr_box& box) {
       wlr_scene_node_set_position(&rect->node, zoomed(box.x), zoomed(box.y));
@@ -327,8 +388,10 @@ namespace umbriel {
       return;
     }
     place(m_background, {0, -h, g.contentWidth, h});
-    wlr_scene_rect_set_clipped_region(m_background, frameClip(m_background->node.x, m_background->node.y));
-    const auto& style = config().appearance.titleBar;
+    wlr_scene_rect_set_clipped_region(
+        m_background, frameClip(m_background->node.x, m_background->node.y, m_opaqueBorderInset)
+    );
+    const auto& style = m_style;
     const int radius = nestedRadius(g.cornerRadius, g.borderInset);
     TitleBarLayout parts =
         titleBarLayout(g.contentWidth, h, style.buttonPosition, visibleButtons(), style.buttonGeometry(), radius);
@@ -348,7 +411,7 @@ namespace umbriel {
     drawButton(m_close, parts.button(TitleBarButton::Close));
     drawButton(m_maximize, parts.button(TitleBarButton::Maximize));
     drawButton(m_minimize, parts.button(TitleBarButton::Minimize));
-    const auto& colors = config().colors.titleBar;
+    const auto& colors = m_colors;
     TabLabelRequest request{
         .text = m_title,
         .color = m_focused ? colors.text : colors.textUnfocused,
@@ -372,16 +435,20 @@ namespace umbriel {
         wlr_scene_node_destroy(&m_label->node);
         m_label = nullptr;
       }
+      setLabelBuffer(nullptr);
     } else {
       if (m_label == nullptr) {
         m_label = wlr_scene_buffer_create(m_tree, label->buffer);
         m_label->point_accepts_input = rejectInput;
-        wlr_scene_node_place_above(&m_label->node, &m_background->node);
-      } else {
+        wlr_scene_node_lower_to_bottom(&m_label->node);
+      } else if (label->buffer != m_labelBuffer) {
+        // Setting a buffer drops the uploaded texture, so only a different label is set.
         wlr_scene_buffer_set_buffer(m_label, label->buffer);
       }
+      setLabelBuffer(label->buffer);
       wlr_scene_buffer_set_dest_size(m_label, std::max(1, zoomed(label->width)), std::max(1, zoomed(label->height)));
-      wlr_scene_node_set_position(&m_label->node, zoomed(parts.title.x), zoomed(-h + (h - label->height) / 2));
+      const int x = titleBarLabelX(parts, g.contentWidth, label->width, style.titleAlign);
+      wlr_scene_node_set_position(&m_label->node, zoomed(x), zoomed(-h + (h - label->height) / 2));
       clipBuffer(m_label);
     }
     updateColors();
@@ -390,7 +457,7 @@ namespace umbriel {
   bool SsdFrame::contains(const wlr_scene_node* node) const {
     for (const wlr_scene_node* current = node; current != nullptr;
          current = current->parent != nullptr ? &current->parent->node : nullptr) {
-      if (current == &m_tree->node || current == &m_gripTree->node) {
+      if (current == &m_tree->node || current == &m_backgroundTree->node || current == &m_gripTree->node) {
         return true;
       }
     }
@@ -400,7 +467,7 @@ namespace umbriel {
     if (m_preview || m_geometry.suppressed || (!m_tree->node.enabled && !m_gripTree->node.enabled)) {
       return {};
     }
-    const auto& style = config().appearance.titleBar;
+    const auto& style = m_style;
     return ssdFramePointAt(
         m_geometry.contentWidth, m_geometry.contentHeight, m_geometry.titleBarHeight, m_geometry.borderInset,
         m_resizable, style.buttonPosition, visibleButtons(), style.buttonGeometry(), x, y,
@@ -413,8 +480,10 @@ namespace umbriel {
       return;
     }
     auto* tree = parent;
-    if (m_blur != nullptr && m_blur->node.enabled) {
-      auto* copy = wlr_scene_blur_create(tree, m_blur->width, m_blur->height);
+    auto* backgroundTree = wlr_scene_tree_create(parent);
+    wlr_scene_node_lower_to_bottom(&backgroundTree->node);
+    if (m_blur != nullptr && m_blur->node.enabled && m_backdrop == nullptr) {
+      auto* copy = wlr_scene_blur_create(backgroundTree, m_blur->width, m_blur->height);
       if (copy != nullptr) {
         wlr_scene_node_lower_to_bottom(&copy->node);
         wlr_scene_blur_set_corner_radii(copy, m_blur->corners);
@@ -428,7 +497,9 @@ namespace umbriel {
       if (!source->node.enabled) {
         continue;
       }
-      auto* copy = wlr_scene_rect_create(tree, source->width, source->height, source->color);
+      auto* copy = wlr_scene_rect_create(
+          source == m_background ? backgroundTree : tree, source->width, source->height, source->color
+      );
       copy->accepts_input = false;
       wlr_scene_rect_set_corner_radii(copy, source->corners);
       wlr_scene_rect_set_clipped_region(copy, source->clipped_region);
@@ -454,6 +525,7 @@ namespace umbriel {
   std::unique_ptr<ViewChromeAttachment> SsdFrame::makePreview(wlr_scene_tree* parent) const {
     auto preview = std::make_unique<SsdFrame>(parent, m_labels);
     preview->m_preview = true;
+    preview->m_configGeneration = configStore().generation();
     syncPreview(*preview);
     return preview;
   }
@@ -465,8 +537,14 @@ namespace umbriel {
       frame->setButtons(m_buttons);
       frame->setMaximized(m_maximized);
       frame->setFocused(m_focused);
+      frame->setOpaqueBorderInset(m_opaqueBorderInset);
       frame->setBlurOptions(m_blurOptions);
-      frame->reloadConfig();
+      frame->setStyle(m_style);
+      frame->setColors(m_colors);
+      if (const uint64_t generation = configStore().generation(); frame->m_configGeneration != generation) {
+        frame->m_configGeneration = generation;
+        frame->reloadConfig();
+      }
     }
   }
 } // namespace umbriel

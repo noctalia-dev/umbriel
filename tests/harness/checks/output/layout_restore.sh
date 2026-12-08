@@ -38,7 +38,9 @@ home_of() {
   local workspace=
   workspace=$(field_of "$1" workspace)
   [[ -z $workspace ]] && return 0
-  printf '%s/%s' "${workspace%%:*}" "$("$WORKSPACE" --all | awk -F'\t' -v id="$workspace" '$1 == id { print $2 }')"
+  local output
+  output=$("$UMBRIEL" windows --json | jq -r --arg title "$1" '.[] | select(.title == $title) | .output')
+  printf '%s/%s' "$output" "$("$WORKSPACE" --all | awk -F'\t' -v id="$workspace" '$1 == id { print $2 }')"
 }
 
 wait_for_home() {
@@ -59,7 +61,7 @@ focus_window() {
 move_to_workspace() {
   local title=$1 workspace=$2 output=$3
   focus_window "$title"
-  "$UMBRIEL" msg window-move-to-workspace "$workspace" --output "$output" > /dev/null
+  "$UMBRIEL" msg window-move-to-workspace --index "$workspace" --output "$output" > /dev/null
   wait_for_home "$title" "$output/$workspace"
 }
 
@@ -113,7 +115,7 @@ assert_evacuated_workspaces() {
     ($scroll | length) == 1 and ($dwindle | length) == 1 and ($master | length) == 1 and
     ([$scroll[0], $dwindle[0], $master[0]] | unique | length) == 3 and
     all([$scroll[0], $dwindle[0], $master[0]][]; . as $source | $native | index($source) == null) and
-    all(.[]; .workspace | startswith("HEADLESS-2:"))
+    all(.[]; .output == "HEADLESS-2")
   ' "$phase merged evacuated source workspaces or the populated refuge"
   scroll=$(field_of scroll-b workspace)
   dwindle=$(field_of dwindle-a workspace)
@@ -245,7 +247,7 @@ done
 
 # Scrolling: reorder columns, build a reversed stack, and keep a maximized
 # column with a nondefault restore width.
-"$UMBRIEL" msg workspace-switch 1 --output HEADLESS-1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 --output HEADLESS-1 > /dev/null
 focus_window scroll-c
 "$UMBRIEL" msg column-move-to-first > /dev/null
 focus_window scroll-b
@@ -281,7 +283,7 @@ wait_for_width_change scroll-c "$scroll_unmax_width"
 
 # Dwindle: change leaf assignment and a split ratio, so flat insertion order
 # cannot reproduce the same tree geometry.
-"$UMBRIEL" msg workspace-switch 2 --output HEADLESS-1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 --output HEADLESS-1 > /dev/null
 focus_window dwindle-c
 wait_for_windows_query '
   first(.[] | select(.title == "dwindle-a")) as $a |
@@ -310,7 +312,7 @@ wait_for_windows_query '
 # Master: put two windows in the master area, wait for that arrangement before
 # the target-based vertical action, then reverse their rows and retain a
 # nondefault width beneath maximized state.
-"$UMBRIEL" msg workspace-switch 3 --output HEADLESS-1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 3 --output HEADLESS-1 > /dev/null
 focus_window master-c
 wait_for_windows_query '
   first(.[] | select(.title == "master-a")) as $a |
@@ -344,8 +346,6 @@ wait_for_windows_query '
 ' "master width or topology did not reach the requested state"
 wait_for_stable_geometry > /dev/null
 master_unmax_width=$(field_of master-c w)
-"$UMBRIEL" msg window-toggle-maximize > /dev/null
-wait_for_width_change master-c "$master_unmax_width"
 
 # HEADLESS-2 is a populated dynamic refuge, not an empty fixed workspace. Its
 # first workspace owns a nontrivial scrolling layout, while workspaces 2 and 3
@@ -364,7 +364,7 @@ for workspace in 2 3; do
   move_to_workspace "$title" "$workspace" HEADLESS-2
 done
 
-"$UMBRIEL" msg workspace-switch 1 --output HEADLESS-2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 --output HEADLESS-2 > /dev/null
 focus_window refuge-scroll-c
 "$UMBRIEL" msg column-move-to-first > /dev/null
 focus_window refuge-scroll-b
@@ -396,9 +396,13 @@ wait_for_windows_query '
 
 # Make focus history disagree with the layout orders. Finish on HEADLESS-2
 # workspace 1 so evacuation must leave that populated active workspace intact.
-for title in scroll-c scroll-b scroll-a dwindle-c dwindle-b dwindle-a master-c master-b master-a; do
+for title in scroll-c scroll-b scroll-a dwindle-c dwindle-b dwindle-a master-b master-a master-c; do
   focus_window "$title"
 done
+# Focusing another tile ends a master maximize, so master-c maximizes once it has focus for good.
+"$UMBRIEL" msg workspace-switch --index 3 --output HEADLESS-1 > /dev/null
+"$UMBRIEL" msg window-toggle-maximize > /dev/null
+wait_for_width_change master-c "$master_unmax_width"
 for title in refuge-scroll-c refuge-scroll-b refuge-scroll-a; do
   focus_window "$title"
 done
@@ -457,11 +461,11 @@ wait_for_geometry_snapshot "$before"
 
 # The visible full width is not enough: the hidden restore width must survive
 # as part of the layout snapshot too.
-"$UMBRIEL" msg workspace-switch 1 --output HEADLESS-1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 --output HEADLESS-1 > /dev/null
 focus_window scroll-c
 "$UMBRIEL" msg window-toggle-maximize > /dev/null
 wait_for_width scroll-c "$scroll_unmax_width"
-"$UMBRIEL" msg workspace-switch 3 --output HEADLESS-1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 3 --output HEADLESS-1 > /dev/null
 focus_window master-c
 "$UMBRIEL" msg window-toggle-maximize > /dev/null
 wait_for_width master-c "$master_unmax_width"

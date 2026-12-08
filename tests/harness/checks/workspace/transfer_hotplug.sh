@@ -20,7 +20,7 @@ position = [2560, 0]
 workspaces = ["THIRD"]
 CONFIG
 msg config-reload
-msg workspace-switch 2 --output HEADLESS-1
+msg workspace-switch --index 2 --output HEADLESS-1
 foot --title=transfer-hotplug sleep 120 > /dev/null 2>&1 &
 for _ in $(seq 60); do
   window=$("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "transfer-hotplug") | .id')

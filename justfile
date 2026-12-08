@@ -80,6 +80,8 @@ _enable-tests m=mode harness="no":
     if ((${#args[@]} > 0)); then
         meson configure "build-{{m}}" "${args[@]}"
     fi
+    # meson configure only records options; regenerate now, since meson compile resolves target names before ninja would.
+    ninja -C "build-{{m}}" build.ninja > /dev/null
 
 build m=mode: (_ensure-configured m)
     meson compile -C build-{{m}} umbriel
@@ -119,24 +121,31 @@ test m=mode: (_ensure-configured m) (_enable-tests m)
     meson compile -C build-{{m}} unit-tests
     meson test -C build-{{m}} --print-errorlogs
 
-# The umbrielfx renderer ownership check needs a real DRM render node, which a
-# container or a headless runner does not have, so it is a tool rather than a
-# suite entry. This runs it against every render node this machine exposes.
+# GPU checks need a real DRM render node, which a container or headless runner
+# may not have. The renderer test runs against every node this machine exposes.
 [no-exit-message]
-gpu-test m=mode: (_ensure-configured m) (_enable-tests m)
+gpu-test m=mode: (_ensure-configured m) (_enable-tests m "yes")
     #!/usr/bin/env bash
     set -euo pipefail
+    if [[ "{{m}}" == "asan" ]]; then
+        export ASAN_OPTIONS="{{asan-options}}${ASAN_OPTIONS:+:${ASAN_OPTIONS}}"
+    fi
     nodes=(/dev/dri/renderD*)
     if [[ ! -e ${nodes[0]} ]]; then
         echo "no DRM render node under /dev/dri: nothing to check" >&2
         exit 1
     fi
-    ninja -C build-{{m}} umbrielfx/umbrielfx-renderer-test
+    meson compile -C build-{{m}} umbriel harness-clients umbrielfx-renderer-test
     ./build-{{m}}/umbrielfx/umbrielfx-renderer-test "${nodes[@]}"
+    CHECK_DIR="$PWD/tests/harness/gpu-checks" bash tests/harness/check.sh ./build-{{m}}/umbriel
 
 # Regressions for the GitHub workflow scripts. Pure Python, builds nothing.
 test-workflows:
     python3 -m unittest discover -s .github/workflows/scripts -p 'test_*.py'
+
+# Fail on a new dependency between src/ directories or a new server/server.h includer; `just check-deps --update` rewrites the baseline.
+check-deps *args:
+    python3 .github/workflows/scripts/check-dependencies.py {{args}}
 
 # Harness checks: the whole suite, or the ones whose names contain any given fragment, each against its own headless compositor instance. `just check overview/wheel`, `just check overview/wheel input_method`, `just check overview/`, `just check overview/wheel -v` to keep the output of passing checks. Checks run several at a time; `just check -j16` or `CHECK_JOBS=16` changes how many. Another build directory is `mode=`, as in `just mode=asan check overview/wheel`.
 [no-exit-message]
@@ -194,6 +203,10 @@ _docs_formatter:
         npm ci --prefix tools/remark --no-audit --no-fund --loglevel=error
     fi
 
+# Regenerate the user-guide screenshots in a nested compositor (needs noctalia, mpvpaper, grim, foot, magick, cwebp).
+screenshots: debug
+    tools/screenshots.sh build-debug/umbriel
+
 # Tracked Markdown and MDX files, parsed with the docs site's remark plugins.
 format-docs: _docs_formatter
     git ls-files -z '*.md' '*.mdx' | xargs -0 -r node tools/remark/format.mjs
@@ -208,12 +221,13 @@ format-docs-check: _docs_formatter
 lint *files: (_ensure-configured mode) (_enable-tests mode)
     #!/usr/bin/env bash
     set -euo pipefail
-    meson compile -C build-{{mode}} umbriel unit-tests harness-clients
-    opts=(-quiet -p "build-{{mode}}" -header-filter='\.\./(src|tests)/.*' -warnings-as-errors='*' -extra-arg=-Wno-error)
-    if (($# > 0)); then
-        exec clang-tidy --use-color "${opts[@]}" "$@"
-    fi
-    run-clang-tidy -use-color -j "$(nproc)" "${opts[@]}" "^($(realpath src)|$(realpath tests))/.*"
+    # clang-tidy needs the generated headers, not a build.
+    ninja -C build-{{mode}} $(ninja -C build-{{mode}} -t targets all | sed -n 's/^\([^:]*\.h\): CUSTOM_COMMAND.*/\1/p')
+    # Files go through run-clang-tidy, one process each: a single clang-tidy process over several files applies
+    # the last file's .clang-tidy to all of them.
+    pattern="$(realpath src)/.*|$(realpath tests)/.*"
+    if (($# > 0)); then pattern="$(realpath -e -- "$@" | sed 's/[.]/\\./g' | paste -sd'|')"; fi
+    run-clang-tidy -use-color -quiet -p "build-{{mode}}" -j "$(nproc)" -warnings-as-errors='*' -extra-arg=-Wno-error "^($pattern)$"
 
 clean m=mode:
     #!/usr/bin/env bash

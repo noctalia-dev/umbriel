@@ -66,6 +66,7 @@ namespace umbriel {
     // A window committed. A window off screen draws no frame when it commits its configure, so while a settle waits,
     // this asks every output for the frame that checks it again.
     void notifyWindowCommitted();
+    void forgetLiveProducer(const Output& output);
 
   private:
     enum class FrameWait : uint8_t { None, Drawn, Settled };
@@ -80,6 +81,7 @@ namespace umbriel {
       wl_event_source* deadline = nullptr;
       bool responding = false;
       bool screenCastActive = false;
+      Output* liveOutput = nullptr;
       uint16_t subscribedEvents = 0;
       // A frame wait holds its reply until these outputs have each drawn a frame, and for settle until the server is
       // settled as well.
@@ -110,6 +112,7 @@ namespace umbriel {
     void broadcastEvent(uint16_t event, const nlohmann::json& payload);
     void refreshScreenCastActive();
     void dropAudioOwner();
+    void dropLiveOwner(Connection& connection);
 
     Server* m_server;
     std::string m_socketPath;
