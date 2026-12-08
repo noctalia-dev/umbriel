@@ -65,7 +65,7 @@ namespace umbriel {
         ? 1.0F
         : static_cast<float>(m_ruleOpacity.current());
     const float fade = fadeComposited() ? 1.0F : m_fadeAlpha;
-    return std::clamp(fade * ruleOpacity * m_dragOpacity * m_overviewOpacity, 0.0F, 1.0F);
+    return std::clamp(fade * ruleOpacity * m_dragOpacity * m_overviewOpacity * coverAlpha(), 0.0F, 1.0F);
   }
 
   bool View::fullscreenOpaque() const {
@@ -1374,6 +1374,15 @@ namespace umbriel {
       }
       active = active || m_ruleOpacity.animating() || m_ruleBlur.animating();
     }
+    if (m_coverFade.tick(nowMsec)) {
+      m_coverFade.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
+      setFadeAlpha(m_fadeAlpha);
+      if (m_coverHidden && !m_coverFade.animating() && m_sceneTree != nullptr) {
+        // The fade out landed under the covering tile: stop drawing the tile.
+        setNodeEnabled(false);
+      }
+      active = active || m_coverFade.animating();
+    }
     if (m_modalShadeAlpha.tick(nowMsec)) {
       m_modalShadeAlpha.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
       syncModalShade();
@@ -1449,6 +1458,7 @@ namespace umbriel {
         || m_outerBorderColorAnim.animating()
         || m_ruleOpacity.animating()
         || m_ruleBlur.animating()
+        || m_coverFade.animating()
         || m_focusDim.animating()
         || m_modalShadeAlpha.animating()
         || m_dragPhysics.active();

@@ -463,8 +463,9 @@ namespace umbriel {
     // Ends the covering tile's maximize, both kinds.
     void endCovering();
     // Marks the tiles under the covering tile, keeps the covering tile on top, and clears the maximize flag of a window
-    // the layout no longer maximizes.
-    void syncCoveredTiles();
+    // the layout no longer maximizes. With covered_tiles = "hide" it also hides the covered tiles, fading them out
+    // while the covering tile grows and back in while it shrinks when `animate`.
+    void syncCoveredTiles(bool animate);
     // A scratchpad workspace reads its pad's visibility fade here, so every caller presents its snapshots the same way.
     void syncCloseSnapshots();
     void discardCloseSnapshots();

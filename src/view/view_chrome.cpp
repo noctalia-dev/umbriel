@@ -473,17 +473,18 @@ namespace umbriel {
         && effectRegistry().preset(m_effects.backdropName(), EffectKind::Backdrop) != nullptr;
     return m_fadeAlpha
         * m_overviewOpacity
+        * coverAlpha()
         * (backdrop ? 1.0F : static_cast<float>(std::clamp(m_ruleBlur.current(), 0.0, 1.0)));
   }
 
   float View::surfaceBlurAlpha() const {
     // A client request is its own opt-in, so the rule's blur fade must not gate it; a window with a rule keeps the
-    // rule's fade. Both paths still follow the lifecycle fade and the overview dim.
+    // rule's fade. Both paths still follow the lifecycle fade, the overview dim, and a covered tile's fade.
     const auto& blur = config().appearance.blur;
     const bool clientBlur = m_clientBlurRequested
         && blur.enabled
         && m_decoration.blurOptions().clientRequests.value_or(blur.clientRequests);
-    return clientBlur ? m_fadeAlpha * m_overviewOpacity : blurAlpha();
+    return clientBlur ? m_fadeAlpha * m_overviewOpacity * coverAlpha() : blurAlpha();
   }
 
   void View::syncClientBlur(wlr_surface* surface) {

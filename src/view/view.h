@@ -358,13 +358,24 @@ namespace umbriel {
     bool requestMinimize();
     // Orders minimized windows by when they were hidden; larger is more recent.
     uint64_t minimizeSerial() const { return m_minimizeSerial; }
-    // A tile under the workspace's covering tile in Dwindle or Master. It stays drawn underneath, but IPC reports it
-    // not visible and overview keyboard navigation skips it.
+    // A tile under the workspace's covering tile in Dwindle or Master. IPC reports it not visible and overview keyboard
+    // navigation skips it. It stays drawn underneath unless covered_tiles hides it.
     void setLayoutCovered(bool covered);
     bool layoutCovered() const { return m_layoutCovered; }
-    // True while nothing may show the frame: a tiled opener waiting for the arrange that places it, a hidden tab, or a
-    // minimized window.
-    bool presentationSuppressed() const { return m_tiledOpeningDeferred || m_tabHidden || m_minimized; }
+    // A covered tile hidden under the covering tile (covered_tiles = "hide"). Like a hidden tab, it keeps its layout
+    // slot and stays mapped and configured at that size, but its frame stays disabled. With `animate`, a tile on screen
+    // fades out, drawn until the fade lands, or fades back in, timed by animation.windows_resize; otherwise it snaps.
+    void setCoverHidden(bool hidden, bool animate = false);
+    bool coverHidden() const { return m_coverHidden; }
+    // A hidden covered tile still drawn while its fade out runs.
+    bool coverFadingOut() const { return m_coverHidden && m_coverFade.animating(); }
+    // Opacity multiplier of a covered tile fading under its cover; 1 when not hidden.
+    float coverAlpha() const { return static_cast<float>(std::clamp(m_coverFade.current(), 0.0, 1.0)); }
+    // True while nothing may show the frame: a tiled opener waiting for the arrange that places it, a hidden tab, a
+    // hidden covered tile, or a minimized window.
+    bool presentationSuppressed() const {
+      return m_tiledOpeningDeferred || m_tabHidden || m_coverHidden || m_minimized;
+    }
     // Chrome carried beside the borders, its scene nodes under chromeParent(). Replacing it destroys the previous one.
     void setChromeAttachment(std::unique_ptr<ViewChromeAttachment> attachment);
     ViewChromeAttachment* chromeAttachment() const { return m_chromeAttachment.get(); }
@@ -733,7 +744,9 @@ namespace umbriel {
     ClientSize chromeContentSize() const;
     // Lay the chrome attachment out around content of that size, which is remembered for later relayouts.
     void layoutChromeAttachment(int contentWidth, int contentHeight);
-    float chromeAlpha() const { return (fadeComposited() ? 1.0F : m_fadeAlpha) * m_dragOpacity * m_overviewOpacity; }
+    float chromeAlpha() const {
+      return (fadeComposited() ? 1.0F : m_fadeAlpha) * m_dragOpacity * m_overviewOpacity * coverAlpha();
+    }
     void applyCornerRadius();
     void reloadBackdropColor() { m_presentation.reloadBackdropColor(); }
     void refreshConfigChrome();
@@ -1171,6 +1184,7 @@ namespace umbriel {
     int m_surfaceOpaqueBorderInset = 0;
     bool m_tabHidden = false;
     bool m_layoutCovered = false;
+    bool m_coverHidden = false;
     bool m_minimized = false;
     uint64_t m_minimizeSerial = 0;
     ViewEffects m_effects;
@@ -1344,6 +1358,8 @@ namespace umbriel {
     float m_dragOpacity = 1.0F;
     bool m_dragBlurLive = false;
     float m_overviewOpacity = 1.0F;
+    // Drives coverAlpha(): 1 while drawn, 0 once hidden under the covering tile.
+    AnimatedValue m_coverFade{1.0};
     std::vector<std::unique_ptr<ViewSurfaceWatch>> m_viewSurfaceWatches;
     bool m_hasMaximizeRestoreBox = false;
     wlr_box m_maximizeRestoreBox{};

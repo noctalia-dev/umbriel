@@ -66,6 +66,14 @@ namespace umbriel {
     Edges,
   };
 
+  // What Dwindle and Master do with the tiles a maximized tile grows over (covered_tiles).
+  enum class CoveredTiles : uint8_t {
+    // They stay drawn underneath, so a translucent maximized tile shows them through.
+    Draw,
+    // They fade out while the maximized tile grows over them, and back in while it shrinks.
+    Hide,
+  };
+
   // What a drop zone does with the window it catches (layout.stacking.drop_zone_actions).
   enum class DropZoneAction : uint8_t {
     // The window takes the zone's region: a half on an edge, a quarter in a corner.
@@ -143,6 +151,7 @@ namespace umbriel {
     std::optional<std::vector<double>> extentPresets;
     std::optional<FullscreenExitScope> newExitsFullscreen;
     std::optional<ClientMaximize> clientMaximize;
+    std::optional<CoveredTiles> coveredTiles;
     struct Scrolling {
       std::optional<double> defaultExtentFraction;
       std::optional<bool> centerUnderfullStrip;
@@ -247,6 +256,7 @@ namespace umbriel {
     std::vector<double> extentPresets{1.0 / 3, 0.5, 2.0 / 3};
     FullscreenExitScope newExitsFullscreen = FullscreenExitScope::None;
     ClientMaximize clientMaximize = ClientMaximize::Column;
+    CoveredTiles coveredTiles = CoveredTiles::Draw;
     struct Scrolling {
       std::optional<double> defaultExtentFraction;
       bool centerUnderfullStrip = true;
@@ -1320,6 +1330,7 @@ namespace umbriel {
       std::vector<double> extentPresets{1.0 / 3, 0.5, 2.0 / 3};
       FullscreenExitScope newExitsFullscreen = FullscreenExitScope::None;
       ClientMaximize clientMaximize = ClientMaximize::Column;
+      CoveredTiles coveredTiles = CoveredTiles::Draw;
       struct Scrolling {
         std::optional<double> defaultExtentFraction;
         bool centerUnderfullStrip = true;

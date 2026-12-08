@@ -104,6 +104,7 @@ Later values replace earlier ones, so a named workspace that also matches an ind
 | `layout.extent_presets`                      | Set extent-cycle fractions.                                                                                                                                    |
 | `layout.new_exits_fullscreen`                | Choose which arriving windows exit fullscreen; see [Leaving fullscreen](layout.md#leaving-fullscreen).                                                         |
 | `layout.client_maximize`                     | Choose `"column"` or `"edges"` for a tiled or stacking window's own maximize request; see [Maximize and fullscreen](window-states.md#maximize-and-fullscreen). |
+| `layout.covered_tiles`                       | Choose `"draw"` or `"hide"` for the tiles a Dwindle or Master maximize covers; see [Maximize and fullscreen](window-states.md#maximize-and-fullscreen).        |
 | `layout.stacking.drop_zones`                 | Enable edge and corner drag previews and placement in stacking; defaults to `true`.                                                                            |
 | `layout.stacking.drop_zone_actions.*`        | Choose `"region"`, `"maximize"`, or `"none"` for what each drop zone does with a dropped window; defaults to `"region"`.                                       |
 | `layout.scrolling.default_extent_fraction`   | Set the initial scrolling-column extent.                                                                                                                       |
