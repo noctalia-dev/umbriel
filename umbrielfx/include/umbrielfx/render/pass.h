@@ -198,6 +198,9 @@ struct fx_render_rounded_rect_grad_options {
 };
 
 struct fx_render_box_shadow_options {
+  // Physical offset from the cutout to the shadow caster.
+  float offset_x, offset_y;
+  float clip_outset;
   struct wlr_box box;
   struct clipped_fregion clipped_region;
   /* Clip region, leave NULL to disable clipping */

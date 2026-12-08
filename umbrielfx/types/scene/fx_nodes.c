@@ -160,6 +160,14 @@ void wlr_scene_shadow_set_clipped_region(struct wlr_scene_shadow* shadow, struct
   scene_node_update(&shadow->node, NULL);
 }
 
+void wlr_scene_shadow_set_clip_outset(struct wlr_scene_shadow* shadow, int outset) {
+  if (shadow->clip_outset == outset) {
+    return;
+  }
+  shadow->clip_outset = outset;
+  scene_node_update(&shadow->node, NULL);
+}
+
 static void mark_all_optimized_blur_nodes_dirty(struct wlr_scene_node* node) {
   if (node->type == WLR_SCENE_NODE_OPTIMIZED_BLUR) {
     struct wlr_scene_optimized_blur* scene_blur = wlr_scene_optimized_blur_from_node(node);

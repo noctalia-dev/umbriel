@@ -3747,6 +3747,103 @@ out:
   return ok;
 }
 
+static bool test_shadow_clip_color(struct fixture* fixture) {
+  struct wlr_buffer* target = create_output_buffer(fixture, DRM_FORMAT_ABGR8888, 16, 16);
+  if (!check(target != NULL, "allocate shadow alpha target")) {
+    return false;
+  }
+  struct wlr_render_pass* pass = wlr_renderer_begin_buffer_pass(fixture->renderer, target, NULL);
+  if (pass == NULL) {
+    wlr_buffer_drop(target);
+    return false;
+  }
+  wlr_render_pass_add_rect(
+      pass,
+      &(struct wlr_render_rect_options){
+          .box = {0, 0, 16, 16},
+          .color = {0},
+          .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
+      }
+  );
+  fx_render_pass_add_box_shadow(
+      (struct fx_gles_render_pass*)pass,
+      &(struct fx_render_box_shadow_options){
+          .box = {0, 0, 16, 16},
+          .clipped_region = {.area = {4, 4, 8, 8}},
+          .clip_outset = 0.25F,
+          .color = {.g = 1, .a = 1},
+      }
+  );
+  bool ok = wlr_render_pass_submit(pass);
+  uint8_t pixel[4] = {0};
+  ok = ok && fixture_read_pixel(fixture, target, 3, 8, pixel);
+  ok = check(
+           ok && pixel[3] > 100 && pixel[3] < 250 && abs((int)pixel[1] - pixel[3]) <= 1,
+           "straight-alpha shadow applies clip coverage once to color"
+       )
+      && ok;
+  wlr_buffer_drop(target);
+  return ok;
+}
+
+// Integer logical translations at scale 5/4 preserve the border-relative shadow profile.
+static bool test_shadow_fractional_alignment(struct fixture* fixture) {
+  struct wlr_output_state state;
+  wlr_output_state_init(&state);
+  wlr_output_state_set_enabled(&state, true);
+  wlr_output_state_set_custom_mode(&state, 160, 160, 0);
+  wlr_output_state_set_scale(&state, 1.25F);
+  bool ok = wlr_output_commit_state(fixture->output, &state);
+  wlr_output_state_finish(&state);
+  if (!check(ok, "enable fractional offscreen output")) {
+    return false;
+  }
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+  wlr_scene_output_set_direct_scanout_enabled(output, false);
+  const float white[4] = {1, 1, 1, 1};
+  const float green[4] = {0, 1, 0, 1};
+  const float red[4] = {1, 0, 0, 1};
+  wlr_scene_rect_create(&scene->tree, 128, 128, white);
+  struct wlr_scene_shadow* shadow = wlr_scene_shadow_create(&scene->tree, 52, 52, 0, 5, green);
+  wlr_scene_shadow_set_clipped_region(shadow, (struct clipped_region){.area = {6, 6, 40, 40}});
+  wlr_scene_shadow_set_clip_outset(shadow, 1);
+  struct wlr_scene_border* border = wlr_scene_border_create(&scene->tree, red, red);
+  wlr_scene_border_set_geometry(
+      border, 44, 44, 1, 0, (struct clipped_region){.area = {2, 2, 40, 40}}, corner_radii_none(), corner_radii_none()
+  );
+  uint8_t reference[4][9][4] = {0};
+  for (int phase = 0; phase < 4 && ok; phase++) {
+    int logical = 20 + phase;
+    int edge = roundf(logical * 1.25F);
+    wlr_scene_node_set_position(&shadow->node, logical - 6, logical - 6);
+    wlr_scene_node_set_position(&border->node, logical - 2, logical - 2);
+    wlr_output_state_init(&state);
+    ok = wlr_scene_output_build_state(output, &state, NULL) && state.buffer != NULL;
+    for (int side = 0; side < 4 && ok; side++) {
+      for (int d = -5; d <= 3 && ok; d++) {
+        int across = side % 2 == 0 ? edge + d : edge + 49 - d;
+        int x = side < 2 ? across : edge + 25;
+        int y = side < 2 ? edge + 25 : across;
+        uint8_t pixel[4] = {0};
+        ok = fixture_read_display_pixel(fixture, state.buffer, x, y, pixel);
+        if (phase == 0) {
+          memcpy(reference[side][d + 5], pixel, 4);
+        } else if (ok && !codes_close(pixel, reference[side][d + 5], 1)) {
+          fprintf(
+              stderr, "shadow phase=%d side=%d d=%d: %u,%u,%u vs %u,%u,%u\n", phase, side, d, pixel[0], pixel[1],
+              pixel[2], reference[side][d + 5][0], reference[side][d + 5][1], reference[side][d + 5][2]
+          );
+          ok = false;
+        }
+      }
+    }
+    wlr_output_state_finish(&state);
+  }
+  wlr_scene_node_destroy(&scene->tree.node);
+  return check(ok, "fractional shadow and border profiles remain translation invariant");
+}
+
 int main(int argc, char* argv[]) {
   if (argc != 2) {
     fprintf(stderr, "usage: %s CASE\n", argv[0]);
@@ -3770,7 +3867,10 @@ int main(int argc, char* argv[]) {
   }
 
   bool ok;
-  if (strcmp(argv[1], "implicit-srgb-target") == 0) {
+  if (strcmp(argv[1], "shadow-fractional-alignment") == 0) {
+    ok = test_shadow_fractional_alignment(&fixture);
+    ok = test_shadow_clip_color(&fixture) && ok;
+  } else if (strcmp(argv[1], "implicit-srgb-target") == 0) {
     ok = test_implicit_srgb_target(&fixture);
   } else if (strcmp(argv[1], "scene-unset-primaries") == 0) {
     ok = test_scene_unset_primaries(&fixture);
