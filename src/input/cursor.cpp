@@ -1894,10 +1894,7 @@ namespace umbriel {
     if (!released) {
       return;
     }
-    const auto nowMsec = static_cast<uint32_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(DwellClicker::Clock::now().time_since_epoch()).count()
-    );
-    processButton(&m_dwell, nowMsec, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
+    processButton(&m_dwell, monotonicMsec(), BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
   }
 
   void Cursor::dwellToggleEnabled() {
@@ -1930,8 +1927,8 @@ namespace umbriel {
     if (indicatorVisible || m_dwellIndicatorVisible) {
       m_dwellIndicatorVisible = indicatorVisible;
       m_server->effects().applyOutputEffects();
-      for (const auto& output : m_server->outputs()) {
-        wlr_output_schedule_frame(output->wlr());
+      if (wlr_output* activeOutput = wlr_output_layout_output_at(m_server->outputLayout(), m_cursor->x, m_cursor->y)) {
+        wlr_output_schedule_frame(activeOutput);
       }
     }
     const std::optional<int> durationMs = m_dwell.timerDurationMs();
@@ -1957,30 +1954,23 @@ namespace umbriel {
   int Cursor::onDwellTimer(void* data) {
     auto* self = static_cast<Cursor*>(data);
     const auto now = DwellClicker::Clock::now();
-    const auto nowMsec =
-        static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count());
-    const std::optional<DwellClickAction> action = self->m_dwell.onTimer(now);
-    if (action.has_value()) {
-      std::visit(
-          [self, nowMsec](const auto& act) {
-            using T = std::decay_t<decltype(act)>;
-            if constexpr (std::is_same_v<T, DwellSingleClick>) {
-              self->processButton(&self->m_dwell, nowMsec, act.button, WL_POINTER_BUTTON_STATE_PRESSED);
-              self->processButton(&self->m_dwell, nowMsec, act.button, WL_POINTER_BUTTON_STATE_RELEASED);
-            } else if constexpr (std::is_same_v<T, DwellDoubleClick>) {
-              self->processButton(&self->m_dwell, nowMsec, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
-              self->processButton(&self->m_dwell, nowMsec, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
-              self->processButton(&self->m_dwell, nowMsec + 1, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
-              self->processButton(&self->m_dwell, nowMsec + 1, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
-            } else if constexpr (std::is_same_v<T, DwellDragClick>) {
-              self->processButton(
-                  &self->m_dwell, nowMsec, BTN_LEFT,
-                  act.pressed ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED
-              );
-            }
-          },
-          *action
-      );
+    const uint32_t nowMsec = monotonicMsec();
+    const auto click = [self](uint32_t button, uint32_t timeMsec) {
+      self->processButton(&self->m_dwell, timeMsec, button, WL_POINTER_BUTTON_STATE_PRESSED);
+      self->processButton(&self->m_dwell, timeMsec, button, WL_POINTER_BUTTON_STATE_RELEASED);
+    };
+    if (const std::optional<DwellClickAction> action = self->m_dwell.onTimer(now)) {
+      if (const auto* single = std::get_if<DwellSingleClick>(&*action)) {
+        click(single->button, nowMsec);
+      } else if (std::holds_alternative<DwellDoubleClick>(*action)) {
+        click(BTN_LEFT, nowMsec);
+        click(BTN_LEFT, nowMsec + 1);
+      } else if (const auto* drag = std::get_if<DwellDragClick>(&*action)) {
+        self->processButton(
+            &self->m_dwell, nowMsec, BTN_LEFT,
+            drag->pressed ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED
+        );
+      }
     }
     self->syncDwellTimer();
     return 0;

@@ -331,8 +331,10 @@ namespace umbriel {
     // Nothing configured: touch nothing (no addon, no scene calls). The registry's counts are zero too; a bound
     // screen or cursor slot keeps a ledger instance, so it is still detached below.
     const Cursor* pointer = m_server->cursor();
+    const bool pointerHere = pointer != nullptr
+        && wlr_output_layout_output_at(m_server->outputLayout(), pointer->wlr()->x, pointer->wlr()->y) == m_output;
     const bool dwellActive =
-        pointer != nullptr && pointer->dwell().areAnimationsOngoing() && registry.dwellIndicatorShader() != nullptr;
+        pointerHere && pointer->dwell().areAnimationsOngoing() && registry.dwellIndicatorShader() != nullptr;
     if (settings.presets.empty()
         && !registry.active()
         && !registry.persistentReferenced()
@@ -393,7 +395,7 @@ namespace umbriel {
       registry.removeInstance(this);
     }
     std::optional<DwellVisualState> dwellVisual;
-    if (pointer != nullptr) {
+    if (pointerHere) {
       dwellVisual = pointer->dwell().visualState(DwellClicker::Clock::now());
     }
     const bool showDwell = dwellVisual.has_value() && registry.dwellIndicatorShader() != nullptr;
@@ -413,19 +415,15 @@ namespace umbriel {
         colorUniform->floats[2] = indicator.color[2] * a;
         colorUniform->floats[3] = a;
       }
-      if (fx_uniform* dwellUniform = fx_parameters_add_uniform(&parameters, "dwell_progress", FX_UNIFORM_FLOAT, 1)) {
-        dwellUniform->floats[0] = dwellVisual->dwellProgress;
-      }
-      if (fx_uniform* clickedUniform =
-              fx_parameters_add_uniform(&parameters, "clicked_progress", FX_UNIFORM_FLOAT, 1)) {
-        clickedUniform->floats[0] = dwellVisual->clickedProgress;
-      }
-      if (fx_uniform* widthUniform = fx_parameters_add_uniform(&parameters, "stroke_width", FX_UNIFORM_FLOAT, 1)) {
-        widthUniform->floats[0] = static_cast<float>(width);
-      }
-      if (fx_uniform* radiusUniform = fx_parameters_add_uniform(&parameters, "outer_radius", FX_UNIFORM_FLOAT, 1)) {
-        radiusUniform->floats[0] = static_cast<float>(radius);
-      }
+      const auto setFloat = [&](const char* name, float value) {
+        if (fx_uniform* uniform = fx_parameters_add_uniform(&parameters, name, FX_UNIFORM_FLOAT, 1)) {
+          uniform->floats[0] = value;
+        }
+      };
+      setFloat("dwell_progress", dwellVisual->dwellProgress);
+      setFloat("clicked_progress", dwellVisual->clickedProgress);
+      setFloat("stroke_width", static_cast<float>(width));
+      setFloat("outer_radius", static_cast<float>(radius));
       wlr_scene_output_set_cursor_effect(m_sceneOutput, dwellShader, &parameters, boxRadius);
       m_dwellIndicatorActive = true;
       registry.removeInstance(&m_cursorEffectOwner);
@@ -445,8 +443,7 @@ namespace umbriel {
       wlr_scene_output_set_effect_time(m_sceneOutput, m_server->animationClockMsec());
       wlr_scene_output_set_effect_pointer(m_sceneOutput, lx, ly, pointer->visible());
       if (showCursorPreset) {
-        const bool here = wlr_output_layout_output_at(m_server->outputLayout(), lx, ly) == m_output;
-        bind(&m_cursorEffectOwner, cursor, m_output->enabled && here && pointer->visible());
+        bind(&m_cursorEffectOwner, cursor, m_output->enabled && pointerHere && pointer->visible());
       }
     }
   }
@@ -2262,7 +2259,10 @@ namespace umbriel {
     m_server->tickAnimations(latestVblankMsec());
     // Live inputs are sampled for the target output's frame, not on the
     // producer's clock. Also push a final unavailable state on disconnect.
-    const bool dwellOngoing = m_server->cursor() != nullptr && m_server->cursor()->dwell().areAnimationsOngoing();
+    const Cursor* pointer = m_server->cursor();
+    const bool dwellOngoing = pointer != nullptr
+        && pointer->dwell().areAnimationsOngoing()
+        && wlr_output_layout_output_at(m_server->outputLayout(), pointer->wlr()->x, pointer->wlr()->y) == m_output;
     if ((stampEffectTime && m_outputEffectsTimed)
         || (effectFrame && liveUniformsPending())
         || dwellOngoing
