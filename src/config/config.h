@@ -318,6 +318,14 @@ namespace umbriel {
     Always,
   };
 
+  enum class DwellClickMode : uint8_t {
+    Left,
+    Right,
+    Middle,
+    Double,
+    Drag,
+  };
+
   // How a touchpad device turns motion into scroll events: two fingers anywhere on the surface, or along
   // its edges. `none` disables scrolling. Device support varies; unset keeps the device's libinput default.
   enum class ScrollMethod : uint8_t {
@@ -1508,6 +1516,24 @@ namespace umbriel {
         double maxSpeed = 1500.0;
         bool operator==(const DragEdgeScroll&) const = default;
       } dragEdgeScroll;
+
+      struct DwellClick {
+        struct Indicator {
+          bool enabled = true;
+          std::array<float, 4> color{127.0F / 255.0F, 200.0F / 255.0F, 1.0F, 160.0F / 255.0F};
+          double width = 4.0;
+          std::optional<double> radius;
+          bool operator==(const Indicator&) const = default;
+        } indicator;
+
+        bool enabled = false;
+        int delayMs = 150;
+        int dwellMs = 500;
+        double motionThreshold = 5.0;
+        DwellClickMode defaultMode = DwellClickMode::Left;
+        bool modeLocked = false;
+        bool operator==(const DwellClick&) const = default;
+      } dwellClick;
 
       struct Focus {
         FollowsMouse followsMouse = FollowsMouse::Off;
