@@ -363,6 +363,7 @@ namespace umbriel {
     uint64_t m_effectFrames = 0;
     float m_effectSeconds = 0.0F;
     bool m_outputEffectsTimed = false; // a visible screen or cursor instance here reads umbriel_time
+    bool m_dwellIndicatorActive = false;
     std::optional<LiveEffectUniforms> m_effectLiveUniforms; // values latched for the selected screen program
     char m_cursorEffectOwner{};        // ledger identity of the cursor slot; the screen slot uses `this`
     bool m_effectCaptureBuilt = false; // the last built frame had an effect capture pending

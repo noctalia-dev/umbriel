@@ -330,7 +330,11 @@ namespace umbriel {
     const Effects& settings = config().effects;
     // Nothing configured: touch nothing (no addon, no scene calls). The registry's counts are zero too; a bound
     // screen or cursor slot keeps a ledger instance, so it is still detached below.
-    if (settings.presets.empty() && !registry.active() && !registry.persistentReferenced()) {
+    const Cursor* pointer = m_server->cursor();
+    const bool dwellActive = pointer != nullptr && pointer->dwell().areAnimationsOngoing()
+        && registry.dwellIndicatorShader() != nullptr;
+    if (settings.presets.empty() && !registry.active() && !registry.persistentReferenced() && !dwellActive
+        && !m_dwellIndicatorActive) {
       m_effectLiveUniforms.reset();
       return;
     }
@@ -385,8 +389,48 @@ namespace umbriel {
       wlr_scene_output_set_screen_effect(m_sceneOutput, nullptr, nullptr);
       registry.removeInstance(this);
     }
-    const Cursor* pointer = m_server->cursor();
-    if (cursorPreset != nullptr && pointer != nullptr) {
+    std::optional<DwellVisualState> dwellVisual;
+    if (pointer != nullptr) {
+      dwellVisual = pointer->dwell().visualState(DwellClicker::Clock::now());
+    }
+    if (dwellVisual.has_value() && registry.dwellIndicatorShader() != nullptr) {
+      fx_effect_shader* dwellShader = registry.dwellIndicatorShader();
+      const Config::Input::DwellClick::Indicator& indicator = config().input.dwellClick.indicator;
+      const double radius = std::max(
+          indicator.radius.value_or(static_cast<double>(config().input.cursor.size) * 0.75), 4.0
+      );
+      const double width = std::clamp(indicator.width, 1.0, radius);
+      const int boxRadius = static_cast<int>(std::ceil(radius)) + 2;
+      const double lx = pointer->wlr()->x;
+      const double ly = pointer->wlr()->y;
+      fx_animation_parameters parameters{};
+      if (fx_uniform* colorUniform = fx_parameters_add_uniform(&parameters, "color", FX_UNIFORM_VEC4, 1)) {
+        const float a = indicator.color[3];
+        colorUniform->floats[0] = indicator.color[0] * a;
+        colorUniform->floats[1] = indicator.color[1] * a;
+        colorUniform->floats[2] = indicator.color[2] * a;
+        colorUniform->floats[3] = a;
+      }
+      if (fx_uniform* dwellUniform = fx_parameters_add_uniform(&parameters, "dwell_progress", FX_UNIFORM_FLOAT, 1)) {
+        dwellUniform->floats[0] = dwellVisual->dwellProgress;
+      }
+      if (fx_uniform* clickedUniform =
+              fx_parameters_add_uniform(&parameters, "clicked_progress", FX_UNIFORM_FLOAT, 1)) {
+        clickedUniform->floats[0] = dwellVisual->clickedProgress;
+      }
+      if (fx_uniform* widthUniform = fx_parameters_add_uniform(&parameters, "stroke_width", FX_UNIFORM_FLOAT, 1)) {
+        widthUniform->floats[0] = static_cast<float>(width);
+      }
+      if (fx_uniform* radiusUniform = fx_parameters_add_uniform(&parameters, "outer_radius", FX_UNIFORM_FLOAT, 1)) {
+        radiusUniform->floats[0] = static_cast<float>(radius);
+      }
+      wlr_scene_output_set_cursor_effect(m_sceneOutput, dwellShader, &parameters, boxRadius);
+      wlr_scene_output_set_effect_time(m_sceneOutput, m_server->animationClockMsec());
+      wlr_scene_output_set_effect_pointer(m_sceneOutput, lx, ly, pointer->visible());
+      m_dwellIndicatorActive = true;
+      registry.removeInstance(&m_cursorEffectOwner);
+    } else if (cursorPreset != nullptr && pointer != nullptr) {
+      m_dwellIndicatorActive = false;
       const double lx = pointer->wlr()->x;
       const double ly = pointer->wlr()->y;
       const bool here = wlr_output_layout_output_at(m_server->outputLayout(), lx, ly) == m_output;
@@ -398,6 +442,7 @@ namespace umbriel {
       wlr_scene_output_set_effect_pointer(m_sceneOutput, lx, ly, pointer->visible());
       bind(&m_cursorEffectOwner, cursor, m_output->enabled && here && pointer->visible());
     } else {
+      m_dwellIndicatorActive = false;
       wlr_scene_output_set_cursor_effect(m_sceneOutput, nullptr, nullptr, 0);
       registry.removeInstance(&m_cursorEffectOwner);
     }
@@ -2214,8 +2259,13 @@ namespace umbriel {
     m_server->tickAnimations(latestVblankMsec());
     // Live inputs are sampled for the target output's frame, not on the
     // producer's clock. Also push a final unavailable state on disconnect.
-    if ((stampEffectTime && m_outputEffectsTimed) || (effectFrame && liveUniformsPending())) {
+    const bool dwellOngoing = m_server->cursor() != nullptr && m_server->cursor()->dwell().areAnimationsOngoing();
+    if ((stampEffectTime && m_outputEffectsTimed) || (effectFrame && liveUniformsPending()) || dwellOngoing
+        || m_dwellIndicatorActive) {
       applyOutputEffects();
+    }
+    if (dwellOngoing) {
+      wlr_output_schedule_frame(m_output);
     }
 
     if (m_workspaceGroup != nullptr) {

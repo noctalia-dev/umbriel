@@ -58,6 +58,7 @@ namespace umbriel {
     // The resize slot's built-in crossfade program, compiled by prepare() for the current renderer. Null while
     // animations or windows_resize are off, or when it failed to compile.
     fx_effect_shader* resizeCrossfadeShader() const;
+    fx_effect_shader* dwellIndicatorShader() const;
     // The preset bound to an animation event through `effect =`, or null (also null for the built-in fade).
     const EffectPreset* animationPreset(AnimationEvent event) const;
     // The animation clock in seconds, read only when a program needs it. Measured from an epoch
@@ -114,6 +115,7 @@ namespace umbriel {
     std::shared_ptr<fx_effect_shader> m_builtinFade;
     std::shared_ptr<fx_effect_shader> m_deformation; // null once compilation failed
     std::shared_ptr<fx_effect_shader> m_resizeCrossfade;
+    std::shared_ptr<fx_effect_shader> m_dwellIndicator;
     bool m_deformationCompiled = false;
     bool m_persistentReferenced = false;
     bool m_inPlaceReferenced = false;

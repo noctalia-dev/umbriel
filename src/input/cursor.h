@@ -573,6 +573,7 @@ namespace umbriel {
     wl_event_source* m_dwellTimer = nullptr;
     DwellClicker m_dwell;
     uint64_t m_dwellScheduledSeq = 0;
+    bool m_dwellIndicatorVisible = false;
     wl_event_source* m_dataDragEdgeScrollTimer = nullptr;
     // Both sinks share one delay/advance timeline (input.drag_edge_scroll's mechanic): a sink appearing or an
     // active sink flipping direction re-arms the configured delay for the set, and each tick advances whichever

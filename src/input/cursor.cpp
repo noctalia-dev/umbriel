@@ -1916,6 +1916,14 @@ namespace umbriel {
   }
 
   void Cursor::syncDwellTimer() {
+    const bool indicatorVisible = m_dwell.areAnimationsOngoing();
+    if (indicatorVisible || m_dwellIndicatorVisible) {
+      m_dwellIndicatorVisible = indicatorVisible;
+      m_server->effects().applyOutputEffects();
+      for (const auto& output : m_server->outputs()) {
+        wlr_output_schedule_frame(output->wlr());
+      }
+    }
     const std::optional<int> durationMs = m_dwell.timerDurationMs();
     if (!durationMs.has_value()) {
       if (m_dwellTimer != nullptr) {
