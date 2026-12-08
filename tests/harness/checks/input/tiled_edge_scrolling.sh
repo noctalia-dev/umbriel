@@ -6,7 +6,8 @@
 #   the keyboard and Mod+right-drag still leave the first column's left edge alone.
 # - Double-clicking the gap between two columns gives each half the screen, side by side, as a maximized tile spans
 #   it; beside a centered master, whose edges move together, the two end up the same width.
-# - Double-clicking an outer edge with empty space beyond it stretches the tile to the screen edge.
+# - Double-clicking an outer edge with empty space beyond it stretches the tile to the screen edge; filling the width
+#   maximizes it, so unmaximizing brings back its old width.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -156,8 +157,18 @@ open_foot stretch
 full=$(window_by_title stretch | jq -c --argjson screen "$screen" '$screen + [.y, .y + .h]')
 "$UMBRIEL" msg window-set-primary-extent 0.5 > /dev/null
 "$UMBRIEL" settle > /dev/null
+half=$(window_by_title stretch | jq -c '[.x, .w]')
 read -r x y < <(window_by_title stretch | jq -r '"\(.x + .w + 3) \(.y + 300)"')
 "$UMBRIEL_POINTER_CLIENT" 1280 720 move "$x" "$y" press 272 release 272 press 272 release 272
+"$UMBRIEL" settle > /dev/null
+# Filling the width maximizes the tile, so unmaximizing gives back its half width.
+"$UMBRIEL" msg window-toggle-maximize > /dev/null
+"$UMBRIEL" settle > /dev/null
+if [[ $(window_by_title stretch | jq -c '[.x, .w]') != "$half" ]]; then
+  echo "unmaximizing a stretched tile left [x, width] at $(window_by_title stretch | jq -c '[.x, .w]'), not $half"
+  exit 1
+fi
+"$UMBRIEL" msg window-toggle-maximize > /dev/null
 "$UMBRIEL" settle > /dev/null
 # Mod+right-drag from the top leaves empty space above the tile.
 read -r x y < <(window_by_title stretch | jq -r '"\(.x + 300) \(.y + 20)"')

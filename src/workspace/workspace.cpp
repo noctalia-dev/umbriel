@@ -2916,9 +2916,17 @@ namespace umbriel {
     const auto [areaStart, areaEnd] = span(tiledArea());
     const int pad = m_layoutConfig.edgePad;
     const int space = towardsEnd ? areaEnd - pad - end : start - areaStart - pad;
-    if (space > 0) {
-      moveTiledEdge(view, edge, towardsEnd ? space : -space);
+    const int column = m_layout->columnOf(&view);
+    const double width = m_layout->widthFraction(column);
+    if (space <= 0
+        || !moveTiledEdge(view, edge, towardsEnd ? space : -space)
+        || width >= 1.0
+        || m_layout->widthFraction(column) < 1.0) {
+      return;
     }
+    // A stretch that fills the width is a maximize, so unmaximizing gives the column its old width back.
+    m_layout->setWidthFraction(column, width);
+    setColumnFullWidth(view, true, true);
   }
 
   bool Workspace::toggleFocusedFullWidth() {
