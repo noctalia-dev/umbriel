@@ -20,6 +20,7 @@
 // clang-format off
 #include <algorithm>
 #include <cmath>
+#include <linux/input-event-codes.h>
 #include "wlr.h"
 // clang-format on
 #include "workspace/workspace.h"
@@ -138,6 +139,7 @@ namespace umbriel {
     m_cursor = wlr_cursor_create();
     wlr_cursor_attach_output_layout(m_cursor, m_server->outputLayout());
     const Config::Input::Cursor& configured = config().input.cursor;
+    m_dwell.updateConfig(config().input.dwellClick);
     m_xcursorTheme = configured.theme;
     m_xcursorSize = configured.size;
     m_xcursorManager =
@@ -189,6 +191,9 @@ namespace umbriel {
   Cursor::~Cursor() {
     if (m_dropZoneDwellTimer != nullptr) {
       wl_event_source_remove(m_dropZoneDwellTimer);
+    }
+    if (m_dwellTimer != nullptr) {
+      wl_event_source_remove(m_dwellTimer);
     }
     if (m_dataDragEdgeScrollTimer != nullptr) {
       wl_event_source_remove(m_dataDragEdgeScrollTimer);
@@ -249,6 +254,8 @@ namespace umbriel {
     updateHideTimer();
     cancelHotCorner();
     updateHotCorner();
+    m_dwell.updateConfig(config().input.dwellClick);
+    syncDwellTimer();
     if (configured.theme == m_xcursorTheme && configured.size == m_xcursorSize) {
       return;
     }
@@ -1072,6 +1079,8 @@ namespace umbriel {
       }
       return;
     }
+    m_dwell.onPhysicalButton(event->button, event->state == WL_POINTER_BUTTON_STATE_PRESSED);
+    syncDwellTimer();
     processButton(&event->pointer->base, event->time_msec, event->button, event->state);
   }
 
@@ -1271,6 +1280,7 @@ namespace umbriel {
   void Cursor::processMotion(uint32_t timeMsec, double oldX, double oldY, bool allowFocusChange) {
     updateHotCorner();
     forwardEffectPointer();
+    updateDwellOnMotion();
     if (const wlr_drag* drag = m_server->seat()->wlr()->drag; drag != nullptr && drag->dropped) {
       return;
     }
@@ -1878,6 +1888,85 @@ namespace umbriel {
     grab->session->applyDelta(m_cursor->x - grab->startX, m_cursor->y - grab->startY, usable);
     grab->view->setMaximizedState(false);
     grab->workspace->markArrange(false);
+  }
+
+  void Cursor::dwellToggleEnabled() {
+    m_dwell.toggleEnabled();
+    syncDwellTimer();
+  }
+
+  void Cursor::dwellSetMode(DwellClickMode mode) {
+    m_dwell.setMode(mode);
+    syncDwellTimer();
+  }
+
+  void Cursor::dwellToggleLock() { m_dwell.toggleLock(); }
+
+  void Cursor::dwellCancelDrag() {
+    m_dwell.cancelDrag();
+    syncDwellTimer();
+  }
+
+  void Cursor::updateDwellOnMotion() {
+    if (!m_dwell.isEnabled()) {
+      return;
+    }
+    m_dwell.onMotion({m_cursor->x, m_cursor->y}, DwellClicker::Clock::now());
+    syncDwellTimer();
+  }
+
+  void Cursor::syncDwellTimer() {
+    const std::optional<int> durationMs = m_dwell.timerDurationMs();
+    if (!durationMs.has_value()) {
+      if (m_dwellTimer != nullptr) {
+        wl_event_source_timer_update(m_dwellTimer, 0);
+      }
+      m_dwellScheduledSeq = m_dwell.timerSeq();
+      return;
+    }
+    if (m_dwellScheduledSeq == m_dwell.timerSeq() && m_dwellTimer != nullptr) {
+      return;
+    }
+    m_dwellScheduledSeq = m_dwell.timerSeq();
+    if (m_dwellTimer == nullptr) {
+      m_dwellTimer = wl_event_loop_add_timer(wl_display_get_event_loop(m_server->display()), onDwellTimer, this);
+    }
+    if (m_dwellTimer != nullptr) {
+      wl_event_source_timer_update(m_dwellTimer, *durationMs);
+    }
+  }
+
+  int Cursor::onDwellTimer(void* data) {
+    auto* self = static_cast<Cursor*>(data);
+    const auto now = DwellClicker::Clock::now();
+    const auto nowMsec = static_cast<uint32_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count()
+    );
+    const std::optional<DwellClickAction> action = self->m_dwell.onTimer(now);
+    if (action.has_value()) {
+      std::visit(
+          [self, nowMsec](const auto& act) {
+            using T = std::decay_t<decltype(act)>;
+            if constexpr (std::is_same_v<T, DwellSingleClick>) {
+              self->processButton(&self->m_dwell, nowMsec, act.button, WL_POINTER_BUTTON_STATE_PRESSED);
+              self->processButton(&self->m_dwell, nowMsec, act.button, WL_POINTER_BUTTON_STATE_RELEASED);
+            } else if constexpr (std::is_same_v<T, DwellDoubleClick>) {
+              self->processButton(&self->m_dwell, nowMsec, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
+              self->processButton(&self->m_dwell, nowMsec, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
+              self->processButton(&self->m_dwell, nowMsec + 1, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
+              self->processButton(&self->m_dwell, nowMsec + 1, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
+            } else if constexpr (std::is_same_v<T, DwellDragClick>) {
+              self->processButton(
+                  &self->m_dwell, nowMsec, BTN_LEFT,
+                  act.pressed ? WL_POINTER_BUTTON_STATE_PRESSED : WL_POINTER_BUTTON_STATE_RELEASED
+              );
+            }
+          },
+          *action
+      );
+    }
+    self->syncDwellTimer();
+    return 0;
   }
 
 } // namespace umbriel
