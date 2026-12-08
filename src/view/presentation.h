@@ -92,11 +92,12 @@ namespace umbriel {
     int offsetX() const { return m_offsetX; }
     int offsetY() const { return m_offsetY; }
     // Follows the client's *committed* fullscreen state, never the scheduled intent: a client mid mode-change (wine)
-    // would otherwise render as a stale buffer wearing fullscreen chrome. Outside fullscreen, a nonzero `centered`
-    // size is drawn content smaller than the tile to center in it.
+    // would otherwise render as a stale buffer wearing fullscreen chrome. Outside fullscreen, a nonzero `drawn` size
+    // is drawn content smaller than the tile to center in it, or to place against `endEdges`, cropped from its start
+    // when larger.
     void updateFullscreen(
         bool fullscreen, int tileWidth, int tileHeight, wlr_scene_node* surfaceNode, const wlr_box& geometry,
-        int centeredWidth = 0, int centeredHeight = 0
+        int drawnWidth = 0, int drawnHeight = 0, uint32_t endEdges = 0
     );
 
     // Present the buffer at the animated size. `content` and `surfaceClip` use surface coordinates. A scene clip

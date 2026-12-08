@@ -1042,6 +1042,11 @@ namespace umbriel {
     return edges & resizableEdges(view);
   }
 
+  double MasterStackLayout::sizeDifferencePerTravel(uint32_t edge) const {
+    // A centered master grows by twice the travel while the column beside it shrinks by the travel.
+    return masterIsCenter() && (edge & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0 ? 3.0 : 2.0;
+  }
+
   std::unique_ptr<ResizeGrab> MasterStackLayout::beginResize(View* view, uint32_t edges, const wlr_box& usable) {
     Area* area = areaOf(view);
     if (area == nullptr) {

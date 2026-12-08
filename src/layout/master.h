@@ -77,6 +77,7 @@ namespace umbriel {
 
     uint32_t resizeEdgesAt(const View* view, double cx, double cy) const override;
     uint32_t sanitizeResizeEdges(const View* view, uint32_t edges) const override;
+    double sizeDifferencePerTravel(uint32_t edge) const override;
     std::unique_ptr<ResizeGrab> beginResize(View* view, uint32_t edges, const wlr_box& usable) override;
 
     TabbedContainers* tabbedContainers() override { return this; }

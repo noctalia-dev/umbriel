@@ -350,13 +350,31 @@ namespace umbriel {
   // Fullscreen chrome follows committed state. Transitions may scale the old buffer, while settled mismatched buffers
   // remain centered and cropped without distortion.
 
-  void View::updateFullscreenPresentation(int width, int height, bool centerDrawn) {
+  void View::updateFullscreenPresentation(int width, int height, bool centerDrawn, uint32_t endEdges) {
     // Only xdg content: an X11 window's surface offset would disagree with the position its X clients are told.
-    const wlr_box drawn = centerDrawn && m_toplevel != nullptr ? committedContentBox() : wlr_box{};
+    const wlr_box drawn = (centerDrawn || endEdges != 0) && m_toplevel != nullptr ? committedContentBox() : wlr_box{};
     m_presentation.updateFullscreen(
         currentFullscreen(), width, height, toplevelSurfaceTreeNode(m_contentTree, rootSurface()), geometryBox(),
-        drawn.width, drawn.height
+        drawn.width, drawn.height, endEdges
     );
+  }
+
+  uint32_t View::edgeDragEndEdges(const wlr_box& target) {
+    const Cursor* cursor = m_server->cursor();
+    if (m_toplevel == nullptr || cursor == nullptr || !cursor->isEdgeResizingWorkspace(m_workspace)) {
+      m_edgeDragStart.reset();
+      return 0;
+    }
+    const wlr_box start = m_edgeDragStart.value_or(target);
+    m_edgeDragStart = start;
+    uint32_t edges = 0;
+    if (std::abs(target.x - start.x) > std::abs(target.x + target.width - start.x - start.width)) {
+      edges |= WLR_EDGE_RIGHT;
+    }
+    if (std::abs(target.y - start.y) > std::abs(target.y + target.height - start.y - start.height)) {
+      edges |= WLR_EDGE_BOTTOM;
+    }
+    return edges;
   }
 
   void View::applyPresentedCrop(const wlr_box& content, const wlr_box& surfaceClip) {
@@ -1667,19 +1685,20 @@ namespace umbriel {
     const bool stretch =
         !committedSize && (m_presentation.animating() || layoutResizing || openingInsetActive() || sizeGrabActive());
     const wlr_box& geometry = geometryBox();
+    const uint32_t endEdges = edgeDragEndEdges(target);
     // Stay inside the tile while geometry lags configure (Electron often stays wide).
     const wlr_box content{
         .x = target.x,
         .y = target.y,
-        .width = presentedWidth(target),
-        .height = presentedHeight(target),
+        .width = (endEdges & WLR_EDGE_RIGHT) != 0 ? target.width : presentedWidth(target),
+        .height = (endEdges & WLR_EDGE_BOTTOM) != 0 ? target.height : presentedHeight(target),
     };
     // Fullscreen centers in the output tile; a tile centers in the box it is presented at, which a held or moving
     // window keeps at its starting size.
     if (currentFullscreen()) {
       updateFullscreenPresentation(target.width, target.height);
     } else {
-      updateFullscreenPresentation(content.width, content.height, m_tiled && !stretch && !committedSize);
+      updateFullscreenPresentation(content.width, content.height, m_tiled && !stretch && !committedSize, endEdges);
     }
     if (currentFullscreen()) {
       // The backdrop is the window's own letterbox, so it follows the presented box rather than the tile: a window

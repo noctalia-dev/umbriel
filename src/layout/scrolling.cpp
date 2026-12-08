@@ -1727,6 +1727,20 @@ namespace umbriel {
 
       const Layout* ownerLayout() const override { return m_layout; }
 
+      void limitToViewport() override { m_maxFraction = 1.0; }
+
+      void closeStartGap() override {
+        const uint32_t crossStartEdge = m_vertical ? WLR_EDGE_LEFT : WLR_EDGE_TOP;
+        if ((m_edges & crossStartEdge) == 0
+            || m_upperRow >= 0
+            || m_column < 0
+            || m_column >= static_cast<int>(m_layout->columns().size())) {
+          return;
+        }
+        m_layout->setBottomGapWeight(m_column, m_layout->bottomGapWeight(m_column) + m_layout->topGapWeight(m_column));
+        m_layout->setTopGapWeight(m_column, 0.0);
+      }
+
       void applyDelta(double dx, double dy, const wlr_box& usable) override {
         ScrollingLayout& layout = *m_layout;
         if (m_column < 0 || m_column >= static_cast<int>(layout.columns().size())) {
@@ -1744,11 +1758,11 @@ namespace umbriel {
         const int edgePad = layout.layoutConfig()->edgePad;
         const int viewportPrimary = std::max(1, (m_vertical ? usable.height : usable.width) - 2 * edgePad);
         const int availableCross = std::max(1, (m_vertical ? usable.width : usable.height) - 2 * edgePad);
-        // The wide ceiling, not the viewport, bounds interactive growth (same slot arithmetic as columnWidth). A client
-        // minimum floors only within one viewport, as in columnWidth.
+        // The wide ceiling, not the viewport, bounds interactive growth unless limitToViewport lowered it (same slot
+        // arithmetic as columnWidth). A client minimum floors only within one viewport, as in columnWidth.
         const int gap = layout.layoutConfig()->totalGap;
         const int wideCeiling =
-            std::max(1, static_cast<int>(std::lround(kMaxWideFraction * (viewportPrimary + gap) - gap)));
+            std::max(1, static_cast<int>(std::lround(m_maxFraction * (viewportPrimary + gap) - gap)));
 
         auto columnMinPrimary = [&](int columnIndex) {
           int minimum = static_cast<int>(std::lround(0.15 * viewportPrimary));
@@ -1764,7 +1778,13 @@ namespace umbriel {
           return std::min(minimum, viewportPrimary);
         };
         auto columnMaxPrimary = [&](int columnIndex) {
+          // The ceiling stops growth; a column that started wider keeps its width.
           int maximum = wideCeiling;
+          if (columnIndex == m_column) {
+            maximum = std::max(maximum, m_startPrimaryPx);
+          } else if (columnIndex == m_column - 1) {
+            maximum = std::max(maximum, m_startPrevPrimaryPx);
+          }
           if (columnIndex < 0 || columnIndex >= static_cast<int>(layout.columns().size())) {
             return maximum;
           }
@@ -1954,6 +1974,7 @@ namespace umbriel {
       int m_lowerRow;
       double m_startUpperWeight;
       double m_startLowerWeight;
+      double m_maxFraction = kMaxWideFraction;
     };
 
   } // namespace

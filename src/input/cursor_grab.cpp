@@ -10,6 +10,7 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/hint_rect.h"
+#include "scene/node.h"
 #include "scene/ssd_frame.h"
 #include "server/server.h"
 #include "view/size_hints.h"
@@ -21,9 +22,12 @@
 #include "workspace/workspace.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <linux/input-event-codes.h>
+#include <optional>
+#include <vector>
 
 namespace umbriel {
 
@@ -36,6 +40,36 @@ namespace umbriel {
         return view.workspace();
       }
       return output != nullptr && output->workspaceGroup() != nullptr ? output->workspaceGroup()->active() : nullptr;
+    }
+
+    // How far into a tile its edge can be grabbed, so the edge is easy to hit even with small gaps and borders.
+    constexpr int kTiledEdgeInset = 4;
+
+    // Whether the tiled windows show at (lx, ly): the topmost node there is a tile's own or is drawn beneath the
+    // windows. A floating window, panel, or fullscreen window and its backdrop cover them.
+    bool tilesUncoveredAt(const Server& server, double lx, double ly) {
+      wlr_scene_tree* scene = &server.scene()->tree;
+      double sx = 0;
+      double sy = 0;
+      wlr_scene_node* node = wlr_scene_node_at(&scene->node, lx, ly, &sx, &sy);
+      if (node == nullptr) {
+        return true;
+      }
+      for (; node->parent != scene; node = &node->parent->node) {
+        if (const SceneNode* tag = sceneNodeFrom(node->parent->node.data);
+            tag != nullptr && tag->kind == SceneNodeKind::View) {
+          const auto* view = static_cast<const View*>(tag);
+          return view->tiled() && !view->layoutFullscreen();
+        }
+      }
+      const wlr_scene_node* windows = &server.sceneRoots().tree(SceneRoot::Windows)->node;
+      wlr_scene_node* child = nullptr;
+      wl_list_for_each(child, &scene->children, link) {
+        if (child == node || child == windows) {
+          return child == node;
+        }
+      }
+      return false;
     }
 
     // The pointer does not resize a maximized tile.
@@ -93,6 +127,11 @@ namespace umbriel {
   bool Cursor::isResizingWorkspace(const Workspace* workspace) const {
     const auto* grab = std::get_if<TiledResizeGrab>(&m_grab);
     return workspace != nullptr && grab != nullptr && grab->workspace == workspace;
+  }
+
+  bool Cursor::isEdgeResizingWorkspace(const Workspace* workspace) const {
+    const auto* grab = std::get_if<TiledResizeGrab>(&m_grab);
+    return isResizingWorkspace(workspace) && grab->edgeDrag;
   }
 
   bool Cursor::beginMove(View* view, uint32_t button, bool deferUntilThreshold) {
@@ -194,7 +233,7 @@ namespace umbriel {
     }
   }
 
-  bool Cursor::beginResize(View* view, uint32_t edges, uint32_t button) {
+  bool Cursor::beginResize(View* view, uint32_t edges, uint32_t button, bool edgeDrag) {
     if (view == nullptr || !view->mapped() || button == 0) {
       return false;
     }
@@ -211,7 +250,9 @@ namespace umbriel {
       }
       Layout& layout = workspace->layout();
       uint32_t resolvedEdges = 0;
-      if (edges != 0 && !maximizedTile(view)) {
+      if (edgeDrag) {
+        resolvedEdges = edges;
+      } else if (edges != 0 && !maximizedTile(view)) {
         resolvedEdges = layout.resolveResizeEdges(view, edges, m_cursor->x, m_cursor->y);
       } else {
         resolvedEdges = tiledResizeEdges(view, m_cursor->x, m_cursor->y);
@@ -234,6 +275,10 @@ namespace umbriel {
       if (session->unmaximizeOnBegin()) {
         view->setMaximizedState(false);
       }
+      if (edgeDrag) {
+        // An edge drag grows a tile no further than maximizing it would.
+        session->limitToViewport();
+      }
       m_grab = TiledResizeGrab{
           .view = view,
           .workspace = workspace,
@@ -241,6 +286,7 @@ namespace umbriel {
           .startY = m_cursor->y,
           .edges = resolvedEdges,
           .session = std::move(session),
+          .edgeDrag = edgeDrag,
       };
       m_grabButton = button;
       updateInteractiveCursor(view);
@@ -886,9 +932,71 @@ namespace umbriel {
     return workspace->layout().sanitizeResizeEdges(view, resizeEdgesForPoint(reachable, x, y));
   }
 
+  std::optional<Cursor::TiledEdgeHit> Cursor::tiledEdgeAtPointer() const {
+    if (!config().input.tiledEdgeResize
+        || m_server->exclusiveKeyboardLayer() != nullptr
+        || pointerFocusPinned()
+        || m_activeConstraint != nullptr
+        || !tilesUncoveredAt(*m_server, m_cursor->x, m_cursor->y)) {
+      return std::nullopt;
+    }
+    wlr_surface* surface = nullptr;
+    LayerSurface* layer = nullptr;
+    double sx = 0;
+    double sy = 0;
+    const View* under = m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+    if (cursor_detail::tabBarHitAt(*m_server, m_cursor->x, m_cursor->y, surface, under, layer)) {
+      return std::nullopt;
+    }
+    const Output* output =
+        m_server->outputFromWlr(wlr_output_layout_output_at(m_server->outputLayout(), m_cursor->x, m_cursor->y));
+    // A modal scratchpad takes every press on its output, even where its backdrop draws nothing.
+    if (const ScratchpadManager* pad = m_server->scratchpadManager(); pad != nullptr && pad->modalOn(output)) {
+      return std::nullopt;
+    }
+    Workspace* workspace =
+        output != nullptr && output->workspaceGroup() != nullptr ? output->workspaceGroup()->active() : nullptr;
+    if (workspace == nullptr) {
+      return std::nullopt;
+    }
+    const Layout& layout = workspace->layout();
+    std::vector<View*> tiles;
+    std::vector<wlr_box> boxes;
+    for (const Column& column : layout.columns()) {
+      for (View* view : column.views) {
+        if (!hiddenTab(column, view)) {
+          tiles.push_back(view);
+          boxes.push_back(layout.tileBox(view));
+        }
+      }
+    }
+    const int spacing = workspace->layoutConfig().totalGap;
+    const auto hit = tileEdgeAt(boxes, spacing, kTiledEdgeInset, m_cursor->x, m_cursor->y);
+    if (!hit) {
+      return std::nullopt;
+    }
+    View* view = tiles[hit->tile];
+    // A maximized tile does not resize. Inside a window its edge band is the window's own surface; a popup over it
+    // keeps its clicks.
+    if (view->scheduledMaximized()
+        || (under != nullptr && (under != view || cursor_detail::isXdgPopupSurface(surface)))) {
+      return std::nullopt;
+    }
+    const uint32_t edges = layout.sanitizeEdgeDragEdges(view, hit->edges);
+    if (edges == 0) {
+      return std::nullopt;
+    }
+    const bool oneEdge = std::has_single_bit(edges);
+    const auto across = oneEdge ? tileAcross(boxes, spacing, hit->tile, edges, m_cursor->x, m_cursor->y) : std::nullopt;
+    return TiledEdgeHit{.view = view, .edges = edges, .across = across ? tiles[*across] : nullptr};
+  }
+
   void Cursor::forgetView(const View* view) {
     if (m_lastTitleBarClick.view == view) {
       m_lastTitleBarClick = {};
+    }
+    if (m_lastTiledEdgeClick.view == view) {
+      m_lastTiledEdgeClick = {};
     }
     if (m_ssdButtonPress.view == view) {
       m_ssdButtonPress = {};

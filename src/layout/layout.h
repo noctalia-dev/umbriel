@@ -273,6 +273,10 @@ namespace umbriel {
     // True when the layout cleared a maximized/full-width state at grab start,
     // so Cursor should un-maximize the toplevel immediately.
     virtual bool unmaximizeOnBegin() const { return false; }
+    // Stop growth at one viewport, the size a maximized tile takes, where the layout would allow more.
+    virtual void limitToViewport() {}
+    // At release: slide the tile over the space the drag opened between it and the start of its column.
+    virtual void closeStartGap() {}
   };
 
   class Layout {
@@ -311,6 +315,8 @@ namespace umbriel {
     virtual void arrange(const wlr_box& usable) = 0;
 
     virtual wlr_box targetBox(const View* view) const = 0;
+    // The tile showing `view`: its target box with its tab group's bar.
+    wlr_box tileBox(const View* view) const;
 
     struct InitialSize {
       int width = 0;
@@ -361,6 +367,13 @@ namespace umbriel {
     virtual uint32_t resizeEdgesAt(const View* /*view*/, double /*cx*/, double /*cy*/) const { return 0; }
     // Drop edges this layout cannot resize. Base = unchanged.
     virtual uint32_t sanitizeResizeEdges(const View* /*view*/, uint32_t edges) const { return edges; }
+    // Drop edges a plain edge drag cannot resize. Base = sanitizeResizeEdges.
+    virtual uint32_t sanitizeEdgeDragEdges(const View* view, uint32_t edges) const {
+      return sanitizeResizeEdges(view, edges);
+    }
+    // How much the size difference between the tiles either side of an `edge` changes per pixel that edge moves.
+    // Base = 2: one tile grows by what the other loses.
+    virtual double sizeDifferencePerTravel(uint32_t /*edge*/) const { return 2.0; }
     // Resolve the final resize edges: an explicit request is sanitized; an empty
     // request (or one sanitized to nothing) falls back to the pointer proposal.
     uint32_t resolveResizeEdges(const View* view, uint32_t requested, double cx, double cy) const {
@@ -435,6 +448,19 @@ namespace umbriel {
   // the outer thirds of the box propose that side's edge per axis, the middle third proposes none, and a
   // corner ninth proposes both axes. Callers guard degenerate boxes; layouts mask via sanitizeResizeEdges.
   uint32_t resizeEdgesForPoint(const wlr_box& box, double cx, double cy);
+
+  struct TileEdgeHit {
+    size_t tile = 0;
+    uint32_t edges = 0;
+  };
+
+  // The tile whose edges lie within half the `spacing` the layout keeps between tiles of a point, or within `inset`
+  // inside the tile, with those edges. Between two tiles each owns the half of the spacing beside it. A point deeper
+  // inside a tile hits nothing.
+  std::optional<TileEdgeHit> tileEdgeAt(std::span<const wlr_box> tiles, int spacing, int inset, double cx, double cy);
+  // The tile within `spacing` across `edge` of tiles[tile], beside the point (cx, cy).
+  std::optional<size_t>
+  tileAcross(std::span<const wlr_box> tiles, int spacing, size_t tile, uint32_t edge, double cx, double cy);
 
   [[nodiscard]] std::unique_ptr<Layout> createLayout(LayoutMode mode);
 
