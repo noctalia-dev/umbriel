@@ -258,6 +258,10 @@ void wlr_scene_output_damage_whole_for_test(struct wlr_scene_output* scene_outpu
 void wlr_scene_output_acknowledge_damage_for_test(
     struct wlr_scene_output* scene_output, const struct wlr_output_state* state
 );
+// Exist for tests/effects.c: draw every live blur without levels kept from earlier frames, and count the live
+// blur draws that composited a kept level instead of blurring.
+void wlr_scene_set_live_blur_cache_for_test(struct wlr_scene* scene, bool enabled);
+size_t wlr_scene_output_live_blur_reuses_for_test(struct wlr_scene_output* scene_output);
 // Exists for tests/effects.c: makes fx_render_pass_read_to_buffer fail as if its source could not be sampled.
 void fx_renderer_fail_target_copies_for_test(struct wlr_renderer* renderer, bool fail);
 // Exists for tests/effects.c: makes saving an unfiltered effect capture fail.
