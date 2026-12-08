@@ -1,5 +1,6 @@
 #include "types/scene/update.h"
 
+#include "types/scene/effects.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/types/wlr_scene.h"
 #include "util/array.h"
@@ -59,6 +60,7 @@ void scene_node_note_update(struct wlr_scene_node* node) {
     }
   }
   struct wlr_scene_node* changed = node;
+  scene_effects_note_update(changed);
   for (; node != NULL; node = node->parent != NULL ? &node->parent->node : NULL) {
     struct scene_node_update_observer* observer = scene_node_update_observer_get(node);
     if (observer != NULL) {
