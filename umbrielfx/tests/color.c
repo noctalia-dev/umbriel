@@ -3799,16 +3799,31 @@ static bool test_shadow_fractional_alignment(struct fixture* fixture) {
     return false;
   }
   struct wlr_scene* scene = wlr_scene_create();
+  if (!check(scene != NULL, "create fractional shadow scene")) {
+    return false;
+  }
   struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+  if (!check(output != NULL, "create fractional shadow output")) {
+    wlr_scene_node_destroy(&scene->tree.node);
+    return false;
+  }
   wlr_scene_output_set_direct_scanout_enabled(output, false);
   const float white[4] = {1, 1, 1, 1};
   const float green[4] = {0, 1, 0, 1};
   const float red[4] = {1, 0, 0, 1};
-  wlr_scene_rect_create(&scene->tree, 128, 128, white);
+  struct wlr_scene_rect* background = wlr_scene_rect_create(&scene->tree, 128, 128, white);
   struct wlr_scene_shadow* shadow = wlr_scene_shadow_create(&scene->tree, 52, 52, 0, 5, green);
+  if (!check(background != NULL && shadow != NULL, "create shadow scene nodes")) {
+    wlr_scene_node_destroy(&scene->tree.node);
+    return false;
+  }
   wlr_scene_shadow_set_clipped_region(shadow, (struct clipped_region){.area = {6, 6, 40, 40}});
   wlr_scene_shadow_set_clip_outset(shadow, 1);
   struct wlr_scene_border* border = wlr_scene_border_create(&scene->tree, red, red);
+  if (!check(border != NULL, "create fractional border")) {
+    wlr_scene_node_destroy(&scene->tree.node);
+    return false;
+  }
   wlr_scene_border_set_geometry(
       border, 44, 44, 1, 0, (struct clipped_region){.area = {2, 2, 40, 40}}, corner_radii_none(), corner_radii_none()
   );
