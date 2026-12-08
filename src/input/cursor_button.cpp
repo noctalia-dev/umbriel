@@ -19,6 +19,7 @@
 #include "xwayland/xwayland.h"
 
 #include <algorithm>
+#include <bit>
 #include <linux/input-event-codes.h>
 
 namespace umbriel {
@@ -163,6 +164,8 @@ namespace umbriel {
       m_lastTiledEdgeClick = {};
       if (Workspace* workspace = hit->view->workspace(); workspace != nullptr && hit->across != nullptr) {
         workspace->evenOutTiledEdge(*hit->view, hit->edges, *hit->across);
+      } else if (workspace != nullptr && std::has_single_bit(hit->edges)) {
+        workspace->stretchTiledEdge(*hit->view, hit->edges);
       }
       m_swallowedButtons.push_back(button);
       return true;
@@ -306,7 +309,8 @@ namespace umbriel {
       return;
     }
     if (auto* grab = std::get_if<TiledResizeGrab>(&m_grab)) {
-      if (grab->edgeDrag) {
+      // A click that moved nothing leaves the layout as it was.
+      if (grab->edgeDrag && (m_cursor->x != grab->startX || m_cursor->y != grab->startY)) {
         grab->session->closeStartGap();
       }
       if (grab->workspace != nullptr) {

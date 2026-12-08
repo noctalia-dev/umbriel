@@ -2903,6 +2903,24 @@ namespace umbriel {
     }
   }
 
+  void Workspace::stretchTiledEdge(View& view, uint32_t edge) {
+    if (scrollingLayout() == nullptr) {
+      return;
+    }
+    const bool horizontal = (edge & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0;
+    const bool towardsEnd = (edge & (WLR_EDGE_RIGHT | WLR_EDGE_BOTTOM)) != 0;
+    const auto span = [horizontal](const wlr_box& box) {
+      return horizontal ? std::pair{box.x, box.x + box.width} : std::pair{box.y, box.y + box.height};
+    };
+    const auto [start, end] = span(m_layout->tileBox(&view));
+    const auto [areaStart, areaEnd] = span(tiledArea());
+    const int pad = m_layoutConfig.edgePad;
+    const int space = towardsEnd ? areaEnd - pad - end : start - areaStart - pad;
+    if (space > 0) {
+      moveTiledEdge(view, edge, towardsEnd ? space : -space);
+    }
+  }
+
   bool Workspace::toggleFocusedFullWidth() {
     if (m_focusedView != nullptr && m_focusedView->maximizedToEdges()) {
       m_focusedView->setMaximizedToEdges(false);

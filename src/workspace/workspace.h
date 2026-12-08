@@ -288,6 +288,8 @@ namespace umbriel {
     // Splits the space either side of the edge `view` shares with `across` evenly: two scrolling columns take half the
     // viewport each, side by side; other tiles get equal sizes, keeping their combined size.
     void evenOutTiledEdge(View& view, uint32_t edge, View& across);
+    // Moves an outer edge of a scrolling tile out to the screen edge, over the empty space beyond it.
+    void stretchTiledEdge(View& view, uint32_t edge);
     bool toggleFocusedFullWidth();
     bool toggleFocusedMaximizedToEdges();
     bool toggleFocusedFullscreen();

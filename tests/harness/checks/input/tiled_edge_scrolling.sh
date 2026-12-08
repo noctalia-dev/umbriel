@@ -6,6 +6,7 @@
 #   the keyboard and Mod+right-drag still leave the first column's left edge alone.
 # - Double-clicking the gap between two columns gives each half the screen, side by side, as a maximized tile spans
 #   it; beside a centered master, whose edges move together, the two end up the same width.
+# - Double-clicking an outer edge with empty space beyond it stretches the tile to the screen edge.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -146,5 +147,28 @@ read -r gap_x gap_y < <("$UMBRIEL" windows --json \
 widths=$("$UMBRIEL" windows --json | jq -c '[.[] | select(.title | startswith("even-"))] | sort_by(.x) | map(.w)')
 if [[ $(jq '.[0] - .[1] | fabs' <<< "$widths") -gt 1 ]]; then
   echo "double-clicking beside a centered master left the widths at $widths"
+  exit 1
+fi
+
+# Stretch.
+"$UMBRIEL" msg workspace-switch 4 > /dev/null
+open_foot stretch
+full=$(window_by_title stretch | jq -c --argjson screen "$screen" '$screen + [.y, .y + .h]')
+"$UMBRIEL" msg window-set-primary-extent 0.5 > /dev/null
+"$UMBRIEL" settle > /dev/null
+read -r x y < <(window_by_title stretch | jq -r '"\(.x + .w + 3) \(.y + 300)"')
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move "$x" "$y" press 272 release 272 press 272 release 272
+"$UMBRIEL" settle > /dev/null
+# Mod+right-drag from the top leaves empty space above the tile.
+read -r x y < <(window_by_title stretch | jq -r '"\(.x + 300) \(.y + 20)"')
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move "$x" "$y" mod logo press 273 move "$x" $((y + 75)) move "$x" $((y + 150)) \
+  release 273 mod none
+"$UMBRIEL" settle > /dev/null
+read -r x y < <(window_by_title stretch | jq -r '"\(.x + 300) \(.y - 3)"')
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move "$x" "$y" press 272 release 272 press 272 release 272
+"$UMBRIEL" settle > /dev/null
+stretched=$(window_by_title stretch | jq -c '[.x, .x + .w, .y, .y + .h]')
+if [[ $stretched != "$full" ]]; then
+  echo "double-clicking the right and top edges left the tile spanning $stretched, not the screen $full"
   exit 1
 fi
