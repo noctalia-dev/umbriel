@@ -159,6 +159,7 @@ namespace umbriel {
   class TouchDevices;
   class Ipc;
   class CaptureScaleProtocol;
+  class OutputRegionCaptureProtocol;
   class ToplevelIconProtocol;
 
   class Server {
@@ -637,6 +638,7 @@ namespace umbriel {
     wlr_security_context_manager_v1* m_securityContextManager = nullptr;
     std::unique_ptr<ColorManager> m_colorManager;
     std::unique_ptr<CaptureScaleProtocol> m_captureScaleProtocol;
+    std::unique_ptr<OutputRegionCaptureProtocol> m_outputRegionCaptureProtocol;
     std::unique_ptr<ToplevelIconProtocol> m_toplevelIconProtocol;
     std::unique_ptr<DmabufImplicitBarrier> m_dmabufImplicitBarrier;
     std::unique_ptr<BackgroundEffectManager> m_backgroundEffect;

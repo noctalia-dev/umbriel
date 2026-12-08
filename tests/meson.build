@@ -590,6 +590,8 @@ capture_client = executable(
     ext_image_copy_capture_client_c,
     capture_scale_client_h,
     capture_scale_protocol_c,
+    output_region_capture_client_h,
+    output_region_capture_protocol_c,
     linux_dmabuf_client_h,
     linux_dmabuf_client_c,
     ext_foreign_toplevel_list_client_h,
