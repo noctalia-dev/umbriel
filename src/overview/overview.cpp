@@ -927,6 +927,7 @@ namespace umbriel {
     wlr_scene_shadow_set_corner_radius(card.shadow, static_cast<int>(std::lround(source->corner_radius * zoom)));
     const float color[4] = {source->color[0], source->color[1], source->color[2], source->color[3] * alpha};
     wlr_scene_shadow_set_color(card.shadow, color);
+    wlr_scene_shadow_set_clip_outset(card.shadow, static_cast<int>(std::lround(source->clip_outset * zoom)));
     const clipped_region& hole = source->clipped_region;
     wlr_scene_shadow_set_clipped_region(
         card.shadow,

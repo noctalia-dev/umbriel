@@ -149,10 +149,24 @@ void render_shadow_entry(
   shadow_clipped_region_box.x += x;
   shadow_clipped_region_box.y += y;
 
+  // Preserve the caster offset before snapping the shared content anchor.
+  const struct scene_presentation presentation = scene_presentation_transform(node);
+  const struct wlr_fbox continuous_hole = node_sampling_box(&shadow_clipped_region_box, data, &presentation);
+  const struct wlr_box caster = {
+      .x = x,
+      .y = y,
+      .width = scene_shadow->width,
+      .height = scene_shadow->height,
+  };
+  const struct wlr_fbox continuous_caster = node_sampling_box(&caster, data, &presentation);
   transform_node_box(&shadow_clipped_region_box, data, node);
   fx_corner_radii_transform(node_transform, &shadow_clipped_corners);
 
   struct fx_render_box_shadow_options shadow_options = {
+      .clip_outset = scene_shadow->clip_outset * data->scale,
+      .offset_x = continuous_caster.x + continuous_caster.width * 0.5 - continuous_hole.x - continuous_hole.width * 0.5,
+      .offset_y =
+          continuous_caster.y + continuous_caster.height * 0.5 - continuous_hole.y - continuous_hole.height * 0.5,
       .box = dst_box,
       .clipped_region =
           {
