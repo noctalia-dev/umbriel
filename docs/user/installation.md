@@ -7,7 +7,13 @@ Umbriel is packaged for several Linux distributions. Prefer a distribution packa
 
 ## Arch Linux
 
-[`umbriel-git`](https://aur.archlinux.org/packages/umbriel-git) is available in the AUR:
+Umbriel is available in the [extra] repository.
+
+```sh
+sudo pacman -S umbriel
+```
+
+For the latest development version, [`umbriel-git`](https://aur.archlinux.org/packages/umbriel-git) is available in the AUR:
 
 ```sh
 yay -S umbriel-git
