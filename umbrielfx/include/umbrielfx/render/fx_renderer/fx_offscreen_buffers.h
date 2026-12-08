@@ -12,7 +12,16 @@ struct fx_framebuffer;
 
 #define FX_OFFSCREEN_IDLE_FRAME_LIMIT 2
 #define FX_SCRATCH_IDLE_FRAME_LIMIT 8
-// Per-output cap on scratch kept idle beyond FX_OFFSCREEN_IDLE_FRAME_LIMIT.
+// The buffers leased by the last frame that leased any scratch, and those of
+// the largest such frame since, stay this many idle frames, so an effect that
+// pauses (blur redrawn only on some frames while the pointer moves, or another
+// effect's smaller buffers in between) reuses them instead of reallocating its
+// whole chain. Only frames that end through fx_scratch_end_frame count: a still
+// output, or a frame presented again without composing, keeps them as long as
+// it stays still. The limit is hysteresis in rendered frames, not a duration.
+#define FX_SCRATCH_WORKING_SET_IDLE_FRAME_LIMIT 600
+// Per-output cap on scratch outside the working set kept idle beyond
+// FX_OFFSCREEN_IDLE_FRAME_LIMIT.
 #define FX_SCRATCH_IDLE_BUDGET_BYTES (32ull * 1024 * 1024)
 
 // A single leased or idle transient framebuffer in fx_scratch_pool.
@@ -23,6 +32,11 @@ struct fx_scratch_entry {
   uint32_t drm_format;
   bool in_use;
   uint32_t idle_frames;
+  // Leased by the last frame that leased any scratch.
+  bool working_set;
+  // Leased by the frame that leased the most scratch bytes among those since
+  // the previous such set retired.
+  bool peak_set;
 };
 
 // Per-output pool of transient offscreen framebuffers keyed by (width, height, drm_format).
@@ -30,6 +44,8 @@ struct fx_scratch_pool {
   struct fx_scratch_entry* entries;
   size_t count;
   size_t capacity;
+  // Bytes of the peak set, 0 once none of its buffers is left.
+  uint64_t peak_bytes;
 };
 
 /**
