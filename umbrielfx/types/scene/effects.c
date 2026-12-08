@@ -510,6 +510,41 @@ int scene_node_effect_expand(struct wlr_scene_node* node) {
   return expand;
 }
 
+static bool subtree_has_blur(struct wlr_scene_node* node) {
+  if (node->type == WLR_SCENE_NODE_BLUR) {
+    return true;
+  }
+  if (node->type != WLR_SCENE_NODE_TREE) {
+    return false;
+  }
+  struct wlr_scene_node* child;
+  wl_list_for_each(child, &wlr_scene_tree_from_node(node)->children, link) {
+    if (subtree_has_blur(child)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool scene_effects_tracked_by_damage(const struct scene_effects* effects) {
+  const struct scene_animation* animation;
+  wl_list_for_each(animation, &effects->animations, link) {
+    if (animation->light != NULL || animation->isolation_group != NULL || subtree_has_blur(animation->node)) {
+      return false;
+    }
+    for (unsigned slot = 0; slot < FX_ANIMATION_SLOTS; slot++) {
+      const struct fx_effect_shader* shader = animation->shaders[slot];
+      if (shader != NULL
+          && (slot != FX_SLOT_BORDER_EFFECT
+              || fx_effect_shader_kind(shader) != FX_EFFECT_BORDER
+              || !fx_effect_shader_cacheable(shader))) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 // The largest expand margin any slot in the scene draws past its node's bounds.
 int scene_effects_max_expand(struct scene_effects* effects) {
   int expand = 0;

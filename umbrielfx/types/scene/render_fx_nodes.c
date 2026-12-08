@@ -4,6 +4,7 @@
 #include "render/fx_renderer/effect.h"
 #include "render/fx_renderer/fx_renderer.h"
 #include "types/scene/effects.h"
+#include "types/scene/live_blur_cache.h"
 #include "types/scene/presentation.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/render/pass.h"
@@ -465,7 +466,10 @@ void render_blur_entry(
       .blur_strength = blur->has_shell_material && !live ? 0.0f : blur->strength,
       .clipped_region = blur_clipped_region,
   };
+  struct live_blur_cache_draw cache_draw;
+  scene_live_blur_cache_begin_draw(data, fx_pass, blur, render_region, &blur_options, &cache_draw);
   fx_render_pass_add_blur(fx_pass, &blur_options);
+  scene_live_blur_cache_end_draw(fx_pass, &cache_draw);
   pixman_region32_fini(&mask_pass);
   pixman_region32_fini(&mask_col.opaque_cover);
   free(mask_col.items);
