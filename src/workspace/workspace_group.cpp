@@ -1112,6 +1112,7 @@ namespace umbriel {
     if (workspace == nullptr || workspace->group() != this) {
       return;
     }
+    m_server->syncFocusedWorkspace();
     Workspace* selected = workspace;
     if (m_active == workspace && config().workspaces.backAndForth) {
       Workspace* last = m_server->lastFocusedWorkspace();

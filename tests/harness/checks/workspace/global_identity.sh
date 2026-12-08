@@ -82,6 +82,21 @@ if [[ $(focused_ws_name) != "1" ]]; then
   exit 1
 fi
 
+# 3b. back_and_forth returns to the focused output's previous workspace after focus reached that output without a
+#     workspace switch, not to the other output's last switch.
+printf '\n[workspaces]\nback_and_forth = true\n' >> "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+"$UMBRIEL" msg workspace-switch 4 > /dev/null
+"$UMBRIEL" msg output-focus-next > /dev/null
+"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch 2 > /dev/null
+if [[ $(focused_ws_name) != "1" ]]; then
+  echo "back_and_forth after an output focus change expected '1', got '$(focused_ws_name)'"
+  exit 1
+fi
+sed -i 's/back_and_forth = true/back_and_forth = false/' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+
 # 4. Switching to declared persistent=false workspace materializes it on its home_output in canonical order,
 #    and leaving it while empty prunes it.
 "$UMBRIEL" msg workspace-switch gaming > /dev/null

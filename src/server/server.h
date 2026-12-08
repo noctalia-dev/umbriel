@@ -429,6 +429,8 @@ namespace umbriel {
     size_t returnAllWorkspacesHome(std::string* error = nullptr);
     Workspace* lastFocusedWorkspace() const { return m_lastFocusedWorkspace; }
     void recordFocusedWorkspace(Workspace* workspace);
+    // Records the focused output's active workspace, which focus can reach without a workspace switch.
+    void syncFocusedWorkspace();
     void onWorkspaceDestroyed(Workspace* workspace);
     // Pure lookup of a live named workspace across enabled outputs (and unattached workspaces).
     [[nodiscard]] std::expected<Workspace*, std::string> resolveNamedWorkspace(

@@ -1608,6 +1608,7 @@ namespace umbriel {
         return true;
       }
       WorkspaceGroup* currentGroup = current->group();
+      server.syncFocusedWorkspace();
       Workspace* target = server.lastFocusedWorkspace();
       if (target == nullptr || target == current || !target->attached()) {
         target = currentGroup != nullptr ? currentGroup->previous() : nullptr;
@@ -1716,6 +1717,7 @@ namespace umbriel {
         // Pulling moves the workspace here and never sends this output's workspace away: both outputs keep their
         // own inventories, and the source shows its previous workspace.
         std::string transferError;
+        server.syncFocusedWorkspace();
         if (!targetGroup->transferTo(*destinationWs, *focusedGroup, &transferError, true)) {
           return reject(error, transferError);
         }

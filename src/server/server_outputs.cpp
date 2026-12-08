@@ -632,6 +632,12 @@ namespace umbriel {
     m_currentFocusedWorkspace = workspace;
   }
 
+  void Server::syncFocusedWorkspace() {
+    if (Output* output = outputFromWlr(preferredOutput()); output != nullptr && output->workspaceGroup() != nullptr) {
+      recordFocusedWorkspace(output->workspaceGroup()->active());
+    }
+  }
+
   void Server::onWorkspaceDestroyed(Workspace* workspace) {
     if (m_lastFocusedWorkspace == workspace) {
       m_lastFocusedWorkspace = nullptr;
