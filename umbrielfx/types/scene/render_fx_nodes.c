@@ -153,7 +153,6 @@ void render_shadow_entry(
   fx_corner_radii_transform(node_transform, &shadow_clipped_corners);
 
   struct fx_render_box_shadow_options shadow_options = {
-      .clip_outset = scene_shadow->clip_outset * data->scale,
       .box = dst_box,
       .clipped_region =
           {

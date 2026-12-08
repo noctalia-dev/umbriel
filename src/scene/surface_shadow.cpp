@@ -50,13 +50,13 @@ namespace umbriel {
     int nodeX = -borderTotal - sigma + cfg.offsetX;
     int nodeY = -borderTotal - sigma + cfg.offsetY - topExtension;
 
-    // The content box anchors pixel alignment; the border outset is applied
-    // in physical coordinates to match the border shader.
+    // Hole punched over the window+borders so the shadow never shows through
+    // transparent surfaces. Node-local coordinates.
     wlr_box hole{
-        .x = sigma - cfg.offsetX + borderTotal,
-        .y = sigma - cfg.offsetY + borderTotal,
-        .width = contentWidth,
-        .height = contentHeight + topExtension,
+        .x = sigma - cfg.offsetX,
+        .y = sigma - cfg.offsetY,
+        .width = decWidth,
+        .height = decHeight,
     };
 
     wlr_scene_node_set_position(&m_node->node, nodeX, nodeY);
@@ -77,7 +77,6 @@ namespace umbriel {
     }
 
     const fx_corner_radii corners = corner_radii_new(cornerRadius, cornerRadius, cornerRadius, cornerRadius);
-    wlr_scene_shadow_set_clip_outset(m_node, borderTotal);
     wlr_scene_shadow_set_clipped_region(m_node, clipped_region{.area = hole, .corners = corners, .inside = false});
 
     wlr_scene_node_set_enabled(&m_node->node, true);
@@ -136,7 +135,6 @@ namespace umbriel {
     }
     wlr_scene_node_set_position(&node->node, m_node->node.x, m_node->node.y);
     wlr_scene_shadow_set_clipped_region(node, m_node->clipped_region);
-    wlr_scene_shadow_set_clip_outset(node, m_node->clip_outset);
     wlr_scene_shadow_set_animation_source(node, source, config().colors.shadow.data());
     ShadowSnapshot result{
         .tree = tree,

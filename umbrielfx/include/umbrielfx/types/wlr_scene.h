@@ -229,8 +229,6 @@ struct wlr_scene_shadow {
   float blur_sigma;
 
   struct clipped_region clipped_region;
-  // Expand the rounded content box after output pixel alignment.
-  int clip_outset;
 };
 
 struct wlr_scene_blur {
@@ -893,8 +891,6 @@ void wlr_scene_shadow_set_color(struct wlr_scene_shadow* shadow, const float col
  * NOTE: The positioning is node-relative.
  */
 void wlr_scene_shadow_set_clipped_region(struct wlr_scene_shadow* shadow, struct clipped_region clipped_region);
-
-void wlr_scene_shadow_set_clip_outset(struct wlr_scene_shadow* shadow, int outset);
 
 /**
  * Add a node displaying a blur to the scene-graph.

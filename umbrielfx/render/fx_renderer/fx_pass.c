@@ -2880,26 +2880,7 @@ void fx_render_pass_add_box_shadow(
   }
   const struct wlr_box clipped_region_box = options->clipped_region.area;
   struct fx_corner_fradii clipped_region_corners = options->clipped_region.corners;
-  const float outset = options->clip_outset;
-  const struct wlr_fbox shader_clip = {
-      .x = clipped_region_box.x - outset,
-      .y = clipped_region_box.y - outset,
-      .width = clipped_region_box.width + 2 * outset,
-      .height = clipped_region_box.height + 2 * outset,
-  };
-  // Only discard pixels wholly inside the shader's antialiased cutout.
-  struct wlr_box cpu_clip = {
-      .x = ceilf(shader_clip.x + 0.5F),
-      .y = ceilf(shader_clip.y + 0.5F),
-  };
-  cpu_clip.width = floorf(shader_clip.x + shader_clip.width - 0.5F) - cpu_clip.x;
-  cpu_clip.height = floorf(shader_clip.y + shader_clip.height - 0.5F) - cpu_clip.y;
-  if (options->clipped_region.inside) {
-    cpu_clip = clipped_region_box;
-  }
-  if (!wlr_box_empty(&clipped_region_box)) {
-    apply_clip_region(&clip_region, &cpu_clip, &clipped_region_corners, options->clipped_region.inside);
-  }
+  apply_clip_region(&clip_region, &clipped_region_box, &clipped_region_corners, options->clipped_region.inside);
   render_pass_mark_updated(pass, &box, &clip_region);
 
   TRACY_BOTH_ZONES_START(renderer);
@@ -2941,8 +2922,8 @@ void fx_render_pass_add_box_shadow(
 
   uniform_corner_radii_set(&renderer->shaders.box_shadow.clip_radius, &clipped_region_corners);
 
-  glUniform2f(renderer->shaders.box_shadow.clip_position, shader_clip.x, shader_clip.y);
-  glUniform2f(renderer->shaders.box_shadow.clip_size, shader_clip.width, shader_clip.height);
+  glUniform2f(renderer->shaders.box_shadow.clip_position, clipped_region_box.x, clipped_region_box.y);
+  glUniform2f(renderer->shaders.box_shadow.clip_size, clipped_region_box.width, clipped_region_box.height);
   glUniform1i(renderer->shaders.box_shadow.clip_inside, options->clipped_region.inside);
 
   render(&box, &clip_region, renderer->shaders.box_shadow.pos_attrib);
