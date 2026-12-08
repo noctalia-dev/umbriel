@@ -548,13 +548,14 @@ UMBRIEL_TEST(resizeEdgesComeFromTileThirds) {
   CHECK_EQ(fixture.layout.resizeEdgesAt(stub(1), 700, 650), static_cast<uint32_t>(WLR_EDGE_LEFT | WLR_EDGE_BOTTOM));
 }
 
-UMBRIEL_TEST(firstColumnLeftEdgeFollowsTheDragThenReturnsToTheStart) {
+UMBRIEL_TEST(onlyAnEdgeDragMovesTheFirstColumnLeftEdgeWhichReturnsToTheStart) {
   Fixture fixture;
   fixture.config.scrolling.centerUnderfullStrip = false;
   fixture.addColumns(1);
   fixture.layout.arrange(kUsable);
   const wlr_box before = fixture.layout.targetBox(stub(0));
-  CHECK_EQ(fixture.layout.resizeEdgesAt(stub(0), 60, 360), static_cast<uint32_t>(WLR_EDGE_LEFT));
+  CHECK_EQ(fixture.layout.sanitizeResizeEdges(stub(0), WLR_EDGE_LEFT), 0U);
+  CHECK_EQ(fixture.layout.sanitizeEdgeDragEdges(stub(0), WLR_EDGE_LEFT), static_cast<uint32_t>(WLR_EDGE_LEFT));
 
   auto resize = fixture.layout.beginResize(stub(0), WLR_EDGE_LEFT, kUsable);
   CHECK(resize != nullptr);

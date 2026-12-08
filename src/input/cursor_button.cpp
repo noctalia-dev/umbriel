@@ -168,14 +168,7 @@ namespace umbriel {
       return true;
     }
     m_lastTiledEdgeClick = {timeMsec, m_cursor->x, m_cursor->y, hit->view};
-    if (!beginResize(hit->view, hit->edges, button)) {
-      return false;
-    }
-    auto& grab = std::get<TiledResizeGrab>(m_grab);
-    // An edge drag grows a tile no further than maximizing it would.
-    grab.session->limitToViewport();
-    grab.edgeDrag = true;
-    return true;
+    return beginResize(hit->view, hit->edges, button, true);
   }
 
   bool Cursor::pressMouseBind(const void* source, uint32_t button) {

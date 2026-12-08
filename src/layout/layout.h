@@ -367,6 +367,10 @@ namespace umbriel {
     virtual uint32_t resizeEdgesAt(const View* /*view*/, double /*cx*/, double /*cy*/) const { return 0; }
     // Drop edges this layout cannot resize. Base = unchanged.
     virtual uint32_t sanitizeResizeEdges(const View* /*view*/, uint32_t edges) const { return edges; }
+    // Drop edges a plain edge drag cannot resize. Base = sanitizeResizeEdges.
+    virtual uint32_t sanitizeEdgeDragEdges(const View* view, uint32_t edges) const {
+      return sanitizeResizeEdges(view, edges);
+    }
     // How much the size difference between the tiles either side of an `edge` changes per pixel that edge moves.
     // Base = 2: one tile grows by what the other loses.
     virtual double sizeDifferencePerTravel(uint32_t /*edge*/) const { return 2.0; }

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # An edge drag grows a column no wider than maximizing it, while Mod+right-drag still makes it wider than the output.
+# A column already wider than the output only shrinks by what an edge drag takes from it.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -44,4 +45,15 @@ if [[ $(width) -le $maximized ]]; then
   echo "Mod+right-drag stopped at $(width), no wider than the maximized $maximized"
   exit 1
 fi
-echo "an edge drag stopped at the maximized width $maximized; Mod+right-drag reached $(width)"
+
+"$UMBRIEL" msg window-set-primary-extent 1.5 > /dev/null
+"$UMBRIEL" settle > /dev/null
+window=$(window_by_title wide)
+wide=$(width)
+x=$(jq -r '.x + 2' <<< "$window")
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move "$x" "$y" press 272 move $((x + 5)) "$y" move $((x + 10)) "$y" release 272
+"$UMBRIEL" settle > /dev/null
+if [[ $(width) -ne $((wide - 10)) ]]; then
+  echo "a 10 px edge drag took a column wider than the output from $wide to $(width)"
+  exit 1
+fi

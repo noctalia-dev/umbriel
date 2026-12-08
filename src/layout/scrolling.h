@@ -99,6 +99,9 @@ namespace umbriel {
     bool setHeightFraction(View* view, double fraction) override;
 
     uint32_t resizeEdgesAt(const View* view, double cx, double cy) const override;
+    uint32_t sanitizeResizeEdges(const View* view, uint32_t edges) const override;
+    // An edge drag also moves the strip's start edge: the tile slides back on release.
+    uint32_t sanitizeEdgeDragEdges(const View* /*view*/, uint32_t edges) const override { return edges; }
     std::unique_ptr<ResizeGrab> beginResize(View* view, uint32_t edges, const wlr_box& usable) override;
 
     bool setRowBoundary(int columnIndex, int upperRow, double upperWeight, double lowerWeight);

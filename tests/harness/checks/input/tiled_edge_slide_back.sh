@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# A tile's left or top edge follows an edge drag, and on release the tile slides back to where that edge started.
+# A tile's left or top edge follows an edge drag, and on release the tile slides back to where that edge started. The
+# keyboard and Mod+right-drag still leave the first column's left edge alone.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -40,3 +41,15 @@ drag_start_edge() {
 
 drag_start_edge x "$(jq -r '.x - 3' <<< "$start")" "$(jq -r '.y + 300' <<< "$start")"
 drag_start_edge y "$(jq -r '.x + 100' <<< "$start")" "$(jq -r '.y - 3' <<< "$start")"
+
+before=$(window_by_title edge | jq -c '[.x, .y, .w, .h]')
+"$UMBRIEL" msg window-modify-width-left 0.1 > /dev/null
+"$UMBRIEL" settle > /dev/null
+read -r x y < <(window_by_title edge | jq -r '"\(.x + 30) \(.y + 300)"')
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move "$x" "$y" mod logo press 273 move $((x + 50)) "$y" move $((x + 100)) "$y" \
+  release 273 mod none
+"$UMBRIEL" settle > /dev/null
+if [[ $(window_by_title edge | jq -c '[.x, .y, .w, .h]') != "$before" ]]; then
+  echo "the keyboard or Mod+right-drag moved the first column's left edge: $(window_by_title edge | jq -c '[.x, .w]')"
+  exit 1
+fi

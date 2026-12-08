@@ -230,7 +230,7 @@ namespace umbriel {
     }
   }
 
-  bool Cursor::beginResize(View* view, uint32_t edges, uint32_t button) {
+  bool Cursor::beginResize(View* view, uint32_t edges, uint32_t button, bool edgeDrag) {
     if (view == nullptr || !view->mapped() || button == 0) {
       return false;
     }
@@ -247,7 +247,9 @@ namespace umbriel {
       }
       Layout& layout = workspace->layout();
       uint32_t resolvedEdges = 0;
-      if (edges != 0 && !maximizedTile(view)) {
+      if (edgeDrag) {
+        resolvedEdges = edges;
+      } else if (edges != 0 && !maximizedTile(view)) {
         resolvedEdges = layout.resolveResizeEdges(view, edges, m_cursor->x, m_cursor->y);
       } else {
         resolvedEdges = tiledResizeEdges(view, m_cursor->x, m_cursor->y);
@@ -270,6 +272,10 @@ namespace umbriel {
       if (session->unmaximizeOnBegin()) {
         view->setMaximizedState(false);
       }
+      if (edgeDrag) {
+        // An edge drag grows a tile no further than maximizing it would.
+        session->limitToViewport();
+      }
       m_grab = TiledResizeGrab{
           .view = view,
           .workspace = workspace,
@@ -277,6 +283,7 @@ namespace umbriel {
           .startY = m_cursor->y,
           .edges = resolvedEdges,
           .session = std::move(session),
+          .edgeDrag = edgeDrag,
       };
       m_grabButton = button;
       updateInteractiveCursor(view);
@@ -925,6 +932,7 @@ namespace umbriel {
     if (!config().input.tiledEdgeResize
         || m_server->exclusiveKeyboardLayer() != nullptr
         || pointerFocusPinned()
+        || m_activeConstraint != nullptr
         || !tilesUncoveredAt(*m_server, m_cursor->x, m_cursor->y)) {
       return std::nullopt;
     }
@@ -966,10 +974,11 @@ namespace umbriel {
     View* view = tiles[hit->tile];
     // A maximized tile does not resize. Inside a window its edge band is the window's own surface; a popup over it
     // keeps its clicks.
-    if (maximizedTile(view) || (under != nullptr && (under != view || cursor_detail::isXdgPopupSurface(surface)))) {
+    if (view->scheduledMaximized()
+        || (under != nullptr && (under != view || cursor_detail::isXdgPopupSurface(surface)))) {
       return std::nullopt;
     }
-    const uint32_t edges = layout.sanitizeResizeEdges(view, hit->edges);
+    const uint32_t edges = layout.sanitizeEdgeDragEdges(view, hit->edges);
     if (edges == 0) {
       return std::nullopt;
     }

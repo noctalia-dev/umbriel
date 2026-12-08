@@ -1753,7 +1753,13 @@ namespace umbriel {
           return std::min(minimum, viewportPrimary);
         };
         auto columnMaxPrimary = [&](int columnIndex) {
+          // The ceiling stops growth; a column that started wider keeps its width.
           int maximum = wideCeiling;
+          if (columnIndex == m_column) {
+            maximum = std::max(maximum, m_startPrimaryPx);
+          } else if (columnIndex == m_column - 1) {
+            maximum = std::max(maximum, m_startPrevPrimaryPx);
+          }
           if (columnIndex < 0 || columnIndex >= static_cast<int>(layout.columns().size())) {
             return maximum;
           }
@@ -1953,7 +1959,15 @@ namespace umbriel {
     if (box.width <= 0 || box.height <= 0) {
       return WLR_EDGE_RIGHT;
     }
-    return resizeEdgesForPoint(box, cx, cy);
+    return sanitizeResizeEdges(view, resizeEdgesForPoint(box, cx, cy));
+  }
+
+  uint32_t ScrollingLayout::sanitizeResizeEdges(const View* view, uint32_t edges) const {
+    const int columnIndex = columnOf(view);
+    if (columnIndex == 0 && !m_config->scrolling.centerUnderfullStrip) {
+      edges &= ~(vertical() ? WLR_EDGE_TOP : WLR_EDGE_LEFT);
+    }
+    return edges;
   }
 
   std::unique_ptr<ResizeGrab> ScrollingLayout::beginResize(View* view, uint32_t edges, const wlr_box& usable) {
