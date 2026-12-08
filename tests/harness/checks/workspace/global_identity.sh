@@ -37,6 +37,10 @@ ws_exists() {
   "$UMBRIEL" workspaces --json | jq -e --arg name "$1" 'any(.[]; .name == $name)' > /dev/null
 }
 
+active_ws_on() {
+  "$UMBRIEL" workspaces --json | jq -r --arg out "$1" '.[] | select(.output == $out and .active) | .name'
+}
+
 focused_ws_name() {
   "$UMBRIEL" workspaces --json | jq -r '.[] | select(.focused) | .name'
 }
@@ -92,6 +96,28 @@ printf '\n[workspaces]\nback_and_forth = true\n' >> "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg workspace-switch 2 > /dev/null
 if [[ $(focused_ws_name) != "1" ]]; then
   echo "back_and_forth after an output focus change expected '1', got '$(focused_ws_name)'"
+  exit 1
+fi
+
+# 3c. Selecting the active workspace right after an output focus change, with no switch on the new output yet, returns
+#     to that output's previous workspace. It must not bounce to the output focus came from and switch it instead.
+"$UMBRIEL" msg output-focus-next > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
+if [[ $(active_ws_on HEADLESS-2) != "3" || $(active_ws_on HEADLESS-1) != "1" ]]; then
+  echo "back_and_forth on a freshly focused output: want HEADLESS-1=1 HEADLESS-2=3," \
+    "got HEADLESS-1=$(active_ws_on HEADLESS-1) HEADLESS-2=$(active_ws_on HEADLESS-2)"
+  exit 1
+fi
+if [[ $(focused_ws_name) != "3" ]]; then
+  echo "back_and_forth on a freshly focused output moved focus: want '3', got '$(focused_ws_name)'"
+  exit 1
+fi
+
+# 3d. Selecting a workspace another output already shows only focuses it; back_and_forth does not switch that output.
+"$UMBRIEL" msg workspace-switch 1 > /dev/null
+if [[ $(active_ws_on HEADLESS-1) != "1" || $(active_ws_on HEADLESS-2) != "3" || $(focused_ws_name) != "1" ]]; then
+  echo "switch to a workspace shown on another output: want HEADLESS-1=1 HEADLESS-2=3 focused=1," \
+    "got HEADLESS-1=$(active_ws_on HEADLESS-1) HEADLESS-2=$(active_ws_on HEADLESS-2) focused=$(focused_ws_name)"
   exit 1
 fi
 sed -i 's/back_and_forth = true/back_and_forth = false/' "$UMBRIEL_CONFIG"

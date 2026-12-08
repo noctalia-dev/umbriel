@@ -1,0 +1,75 @@
+diff --git a/src/workspace/workspace_group.cpp b/src/workspace/workspace_group.cpp
+index 14b654ef..7137b15c 100644
+--- a/src/workspace/workspace_group.cpp
++++ b/src/workspace/workspace_group.cpp
+@@ -1114,18 +1114,20 @@ namespace umbriel {
+     }
+     m_server->syncFocusedWorkspace();
+     Workspace* selected = workspace;
+-    if (m_active == workspace && config().workspaces.backAndForth) {
++    // back_and_forth applies only to the workspace you are on: the active one on the pointer output. Selecting a
++    // workspace another output already shows just brings focus there. The way back stays on this output: the
++    // session-wide last workspace counts only when it is here, so it can never switch another output's workspace.
++    if (m_active == workspace
++        && config().workspaces.backAndForth
++        && m_output != nullptr
++        && m_output == m_server->outputFromWlr(m_server->preferredOutput())) {
+       Workspace* last = m_server->lastFocusedWorkspace();
+-      if (last != nullptr && last != workspace && last->group() != nullptr) {
++      if (last != nullptr && last != workspace && last->group() == this) {
+         selected = last;
+       } else if (m_previous != nullptr && m_previous != m_active) {
+         selected = m_previous;
+       }
+     }
+-    if (selected->group() != this) {
+-      selected->group()->select(selected);
+-      return;
+-    }
+     // A scratchpad covers the workspace it was shown over, so switching away from it closes it unless it is sticky.
+     if (ScratchpadManager* scratchpads = m_server->scratchpadManager();
+         scratchpads != nullptr && selected != m_active && !scratchpads->stickyOn(m_output)) {
+diff --git a/tests/harness/checks/workspace/global_identity.sh b/tests/harness/checks/workspace/global_identity.sh
+index 098077d1..4d751fd7 100755
+--- a/tests/harness/checks/workspace/global_identity.sh
++++ b/tests/harness/checks/workspace/global_identity.sh
+@@ -37,6 +37,10 @@ ws_exists() {
+   "$UMBRIEL" workspaces --json | jq -e --arg name "$1" 'any(.[]; .name == $name)' > /dev/null
+ }
+ 
++active_ws_on() {
++  "$UMBRIEL" workspaces --json | jq -r --arg out "$1" '.[] | select(.output == $out and .active) | .name'
++}
++
+ focused_ws_name() {
+   "$UMBRIEL" workspaces --json | jq -r '.[] | select(.focused) | .name'
+ }
+@@ -94,6 +98,28 @@ if [[ $(focused_ws_name) != "1" ]]; then
+   echo "back_and_forth after an output focus change expected '1', got '$(focused_ws_name)'"
+   exit 1
+ fi
++
++# 3c. Selecting the active workspace right after an output focus change, with no switch on the new output yet, returns
++#     to that output's previous workspace. It must not bounce to the output focus came from and switch it instead.
++"$UMBRIEL" msg output-focus-next > /dev/null
++"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
++if [[ $(active_ws_on HEADLESS-2) != "3" || $(active_ws_on HEADLESS-1) != "1" ]]; then
++  echo "back_and_forth on a freshly focused output: want HEADLESS-1=1 HEADLESS-2=3," \
++    "got HEADLESS-1=$(active_ws_on HEADLESS-1) HEADLESS-2=$(active_ws_on HEADLESS-2)"
++  exit 1
++fi
++if [[ $(focused_ws_name) != "3" ]]; then
++  echo "back_and_forth on a freshly focused output moved focus: want '3', got '$(focused_ws_name)'"
++  exit 1
++fi
++
++# 3d. Selecting a workspace another output already shows only focuses it; back_and_forth does not switch that output.
++"$UMBRIEL" msg workspace-switch 1 > /dev/null
++if [[ $(active_ws_on HEADLESS-1) != "1" || $(active_ws_on HEADLESS-2) != "3" || $(focused_ws_name) != "1" ]]; then
++  echo "switch to a workspace shown on another output: want HEADLESS-1=1 HEADLESS-2=3 focused=1," \
++    "got HEADLESS-1=$(active_ws_on HEADLESS-1) HEADLESS-2=$(active_ws_on HEADLESS-2) focused=$(focused_ws_name)"
++  exit 1
++fi
+ sed -i 's/back_and_forth = true/back_and_forth = false/' "$UMBRIEL_CONFIG"
+ "$UMBRIEL" msg config-reload > /dev/null
+ 

@@ -1114,17 +1114,19 @@ namespace umbriel {
     }
     m_server->syncFocusedWorkspace();
     Workspace* selected = workspace;
-    if (m_active == workspace && config().workspaces.backAndForth) {
+    // back_and_forth applies only to the workspace you are on: the active one on the pointer output. Selecting a
+    // workspace another output already shows just brings focus there. The way back stays on this output: the
+    // session-wide last workspace counts only when it is here, so it can never switch another output's workspace.
+    if (m_active == workspace
+        && config().workspaces.backAndForth
+        && m_output != nullptr
+        && m_output == m_server->outputFromWlr(m_server->preferredOutput())) {
       Workspace* last = m_server->lastFocusedWorkspace();
-      if (last != nullptr && last != workspace && last->group() != nullptr) {
+      if (last != nullptr && last != workspace && last->group() == this) {
         selected = last;
       } else if (m_previous != nullptr && m_previous != m_active) {
         selected = m_previous;
       }
-    }
-    if (selected->group() != this) {
-      selected->group()->select(selected);
-      return;
     }
     // A scratchpad covers the workspace it was shown over, so switching away from it closes it unless it is sticky.
     if (ScratchpadManager* scratchpads = m_server->scratchpadManager();
