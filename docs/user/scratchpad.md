@@ -111,6 +111,14 @@ The destination is recorded at launch. Hiding the pad before the application map
 
 Closing the last member leaves the empty pad open. Toggle it to dismiss it, or set [`hide_when_empty`](#hiding-an-emptied-scratchpad) to hide it automatically. Restoring the last member to its workspace hides the pad. A pad showing one window at a time also hides when that selected window closes.
 
+Set `open_when_empty = false` on a named scratchpad to keep it closed while it holds no windows. Showing it then does nothing unless it has a [`spawn_when_empty`](#launching-an-application-on-demand) command to run, and an emptied pad that is still open closes instead.
+
+```toml
+[[scratchpad]]
+name = "terminal"
+open_when_empty = false
+```
+
 Explicit output, workspace, scratchpad, or enabled pinning rules take priority over the captured scratchpad destination. Unrelated windows without a launch token keep their normal placement. Activating an existing application window does not move it into the scratchpad.
 
 ### Window rules

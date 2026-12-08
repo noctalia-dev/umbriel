@@ -211,6 +211,8 @@ namespace umbriel {
   struct ScratchpadConfig {
     std::string name;
     std::string spawnWhenEmpty;
+    // Showing an empty pad opens it; when false, only a pad with spawnWhenEmpty opens empty.
+    bool openWhenEmpty = true;
     bool hideWhenEmpty = false;
     bool proportionalSize = false;
     // A shown pad holds its output's pointer and keyboard, and leaves when a window behind it would get them.

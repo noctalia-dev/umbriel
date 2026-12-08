@@ -464,6 +464,8 @@ default_pinned = true
 # [[scratchpad]]
 # name = "music"
 # spawn_when_empty = "spotify"
+# An empty scratchpad opens so new launches join it. Turn this off to keep it closed until it holds a window.
+# open_when_empty = false
 # Hide the scratchpad when its last window closes, so the next toggle relaunches.
 # hide_when_empty = true
 # Preserve each window's current size proportions when moving between monitors.
