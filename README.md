@@ -33,7 +33,7 @@ To understand the values and philosophy guiding the project, read our [ethos](ht
 - **Visuals:** blur, shadows, rounded corners, double borders, animations, and [GLSL effect presets](docs/user/effects.md)
 - **Gaming and display:** opt-in [HDR](docs/user/display-features.md#hdr), [variable refresh rate](docs/user/display-features.md#variable-refresh-rate), [tearing](docs/user/display-features.md#tearing), [direct scanout](docs/user/display-features.md#direct-scanout), and explicit sync, where hardware and clients support them
 - **Input:** keyboard, touchpad gestures, touch, tablets, input methods, and pointer locking and confinement
-- **Integration:** on-demand Xwayland, [sandboxed connections](docs/user/security.md), layer shell, session lock, and screen sharing through [xdg-desktop-portal-umbriel](https://github.com/noctalia-dev/xdg-desktop-portal-umbriel)
+- **Integration:** on-demand [Xwayland](docs/user/xwayland.md), [sandboxed connections](docs/user/security.md), layer shell, session lock, and screen sharing through [xdg-desktop-portal-umbriel](https://github.com/noctalia-dev/xdg-desktop-portal-umbriel)
 - **Configuration:** live-reloaded TOML with includes and diagnostics, plus IPC and runtime inspection
 
 ## Install and run
