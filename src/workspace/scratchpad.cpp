@@ -1110,7 +1110,7 @@ namespace umbriel {
         !hasEntries(name) && definition != nullptr && !definition->openWhenEmpty && definition->spawnWhenEmpty.empty();
     if (scratchpad->visible && (scratchpad->output == invokingOutput || nothingToShow)) {
       setVisible(name, false);
-      m_server->refocus(scratchpad->output);
+      m_server->refocus(invokingOutput);
       return true;
     }
     if (nothingToShow) {
