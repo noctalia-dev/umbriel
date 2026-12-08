@@ -222,6 +222,75 @@ init_capture_render_data(struct render_data* capture, const struct render_data* 
   pixman_region32_intersect_rect(&capture->damage, &capture->damage, 0, 0, box->width, box->height);
 }
 
+// FNV-1a over `size` bytes.
+static uint64_t hash_bytes(uint64_t hash, const void* bytes, size_t size) {
+  const unsigned char* byte = bytes;
+  for (size_t i = 0; i < size; i++) {
+    hash = (hash ^ byte[i]) * UINT64_C(0x100000001b3);
+  }
+  return hash;
+}
+
+// Fills `key` when the shadow's caster may be kept between frames: it opens
+// straight in the output, and what the source draws into it changes only
+// through updates the shadow's serial follows. Effects in the source run
+// cacheable programs that do not read the backdrop, outside an isolation
+// group; a border light never emits into the caster. Windows above cull the
+// source without updating it, so the key also holds a hash of the visible
+// regions of the entries `low` to `high` the caster draws.
+static bool shadow_cache_key(
+    const struct animation_shadow* shadow, const struct render_data* data, int high, int low,
+    const struct wlr_box* caster_box, float softness, struct fx_effect_cache_key* key
+) {
+  const struct fx_gles_render_pass* pass = fx_get_render_pass(data->render_pass);
+  if (pass->animation_depth != 0
+      || &pass->buffer->renderer->wlr_renderer != data->output->output->renderer
+      || data->full_capture
+      || data->backdrop_group != NULL
+      || data->workspace_group != NULL
+      || data->capture_x != 0
+      || data->capture_y != 0
+      || workspace_repeated(shadow->source, data)) {
+    return false;
+  }
+  const struct scene_animation* effect;
+  wl_list_for_each(effect, &data->effects->animations, link) {
+    if (!node_belongs_to(effect->node, shadow->source)) {
+      continue;
+    }
+    if (effect->isolation_group != NULL) {
+      return false;
+    }
+    for (unsigned slot = 0; slot < FX_ANIMATION_SLOTS; slot++) {
+      const struct fx_effect_shader* shader = effect->shaders[slot];
+      if (shader != NULL
+          && (!fx_effect_shader_cacheable(shader) || fx_effect_shader_kind(shader) == FX_EFFECT_BACKDROP)) {
+        return false;
+      }
+    }
+  }
+  uint64_t visible = UINT64_C(0xcbf29ce484222325);
+  for (int i = low; i <= high; i++) {
+    const struct render_list_entry* entry = &data->entries[i];
+    const pixman_region32_t* region = entry->capture_visible != NULL ? entry->capture_visible : &entry->node->visible;
+    int count = 0;
+    const pixman_box32_t* rects = pixman_region32_rectangles(region, &count);
+    visible = hash_bytes(visible, &entry->node, sizeof(entry->node));
+    visible = hash_bytes(visible, &entry->x, sizeof(entry->x));
+    visible = hash_bytes(visible, &entry->y, sizeof(entry->y));
+    visible = hash_bytes(visible, rects, sizeof(*rects) * (size_t)count);
+  }
+  *key = (struct fx_effect_cache_key){
+      .serial = shadow->content_serial,
+      .box = *caster_box,
+      .scale = data->scale,
+      .transform = data->transform,
+      .visible = visible,
+      .softness = softness,
+  };
+  return true;
+}
+
 static bool render_animation_shadow(
     struct render_list_entry* entry, int shadow_index, struct wlr_scene_node* outer_stop,
     const struct render_data* data, struct shadow_cached_capture* cached
@@ -311,7 +380,33 @@ static bool render_animation_shadow(
     pixman_region32_fini(&clip);
     return true;
   }
-  if (!fx_render_pass_begin_animation_box(pass, &caster_box)) {
+  struct wlr_box origin = {.width = 1, .height = 1};
+  struct wlr_box offset = {
+      .x = node->blur_sigma - node->clipped_region.area.x + node->clip_outset,
+      .y = node->blur_sigma - node->clipped_region.area.y + node->clip_outset,
+      .width = 1,
+      .height = 1,
+  };
+  transform_output_box(&origin, data);
+  transform_output_box(&offset, data);
+  const float softness = node->blur_sigma * data->scale;
+  const float offset_x = (float)(offset.x - origin.x);
+  const float offset_y = (float)(offset.y - origin.y);
+  struct fx_effect_cache_key key;
+  const bool keepable = shadow_cache_key(shadow, data, high, low, &caster_box, softness, &key);
+  const struct fx_shadow_cache cache = {
+      .history = &shadow->history,
+      .output = data->output->output,
+      .role = data->effect_capture ? 1 : 0,
+      .key = &key,
+  };
+  // An unchanged caster reproduces the last shadow: draw it from the kept
+  // caster and blur where the damage reaches, without capturing the source.
+  if (keepable && fx_render_pass_draw_shadow_cache(pass, &cache, softness, offset_x, offset_y, shadow->color, &clip)) {
+    pixman_region32_fini(&clip);
+    return true;
+  }
+  if (!fx_render_pass_begin_animation_shadow(pass, &caster_box, keepable ? &cache : NULL)) {
     pixman_region32_fini(&clip);
     return false;
   }
@@ -327,19 +422,9 @@ static bool render_animation_shadow(
   capture.suppress_sample = !reusable;
   render_animated_range(data->entries, high, low, stop, &capture);
   pixman_region32_fini(&capture.damage);
-  struct wlr_box origin = {.width = 1, .height = 1};
-  struct wlr_box offset = {
-      .x = node->blur_sigma - node->clipped_region.area.x + node->clip_outset,
-      .y = node->blur_sigma - node->clipped_region.area.y + node->clip_outset,
-      .width = 1,
-      .height = 1,
-  };
-  transform_output_box(&origin, data);
-  transform_output_box(&offset, data);
   struct wlr_texture* reused = NULL;
   bool rendered = fx_render_pass_end_animation_shadow(
-      pass, node->blur_sigma * data->scale, offset.x - origin.x, offset.y - origin.y, shadow->color, &clip,
-      reusable ? &reused : NULL
+      pass, softness, offset_x, offset_y, shadow->color, &clip, reusable ? &reused : NULL
   );
   if (rendered && reused != NULL) {
     cached->node = source;

@@ -82,6 +82,10 @@ struct fx_effect_cache_key {
   int expand;
   bool has_geometry;
   struct fx_effect_geometry geometry;
+  // A shadow caster's key also holds a hash of what of its source is
+  // visible, and the blur softness in buffer px; both zero otherwise.
+  uint64_t visible;
+  float softness;
 };
 
 #define FX_LIGHT_LEVELS 6
@@ -156,6 +160,31 @@ bool fx_effect_cache_matches(
 // to `composite->output_clip`. False, drawing nothing, when no result matches
 // or drawing fails; a failed draw also drops the result.
 bool fx_render_pass_draw_effect_cache(struct fx_gles_render_pass* pass, const struct fx_effect_composite* composite);
+
+// A shadow caster kept between frames, with its horizontal blur, in the
+// history entry of `output` and `role`. `key->box` is the caster box.
+struct fx_shadow_cache {
+  struct fx_animation_history* history;
+  struct wlr_output* output;
+  unsigned role;
+  const struct fx_effect_cache_key* key;
+};
+// Opens the shadow caster capture over `box`, like
+// fx_render_pass_begin_animation_box. With `cache`, a caster whose key
+// repeats the last one renders into the history entry, which keeps it with
+// its blur once fx_render_pass_end_animation_shadow drew the shadow from
+// nothing that fell back and the pass submits.
+bool fx_render_pass_begin_animation_shadow(
+    struct fx_gles_render_pass* pass, const struct wlr_box* box, const struct fx_shadow_cache* cache
+);
+// Draws the shadow from the caster kept for `cache->key`: only the vertical
+// pass, clipped to `clip`. False, drawing nothing, when no caster matches
+// the key and the pass's format and color handling, or drawing fails; a
+// failed draw also drops the kept caster.
+bool fx_render_pass_draw_shadow_cache(
+    struct fx_gles_render_pass* pass, const struct fx_shadow_cache* cache, float softness, float offset_x,
+    float offset_y, const float color[4], const pixman_region32_t* clip
+);
 // The box a composite over `box` draws in: `box` grown by `expand` in buffer
 // pixels, rounded up.
 struct wlr_box fx_effect_composite_drawn_box(const struct wlr_box* box, const struct wlr_box* logical_box, int expand);

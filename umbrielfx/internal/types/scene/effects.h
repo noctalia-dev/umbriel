@@ -55,10 +55,16 @@ struct scene_effects {
 
 struct animation_shadow {
   struct wlr_addon addon;
+  struct wl_list link; // every animation shadow, across scenes
   struct wl_listener source_destroy;
   struct wlr_scene_shadow* shadow;
   struct wlr_scene_node* source;
   float color[4];
+  // Takes a new value with every update of the source, its subtree, its
+  // ancestors, or the shadow node; keys the caster the renderer keeps in
+  // `history`.
+  uint64_t content_serial;
+  struct fx_animation_history history;
 };
 
 // A border slot's light: an input-transparent rect in the scene's light layer
@@ -74,10 +80,11 @@ struct scene_light {
 struct scene_effects* scene_effects_get(struct wlr_scene* scene, bool create);
 
 // Gives every persistent animation whose node is `changed`, below it, or
-// above it a new content serial.
+// above it a new content serial. So does every animation shadow whose
+// source is `changed`, below it, or above it, or whose node is `changed`.
 void scene_effects_note_update(struct wlr_scene_node* changed);
 
-// Drops the border-effect results kept for `output`.
+// Drops the border-effect results and shadow casters kept for `output`.
 void scene_effects_drop_results(struct scene_effects* effects, struct wlr_output* output);
 
 int animation_expand_excluding(const struct scene_animation* animation, unsigned excluded_slot);

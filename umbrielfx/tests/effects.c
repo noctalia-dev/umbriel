@@ -1571,6 +1571,186 @@ static bool test_kept_border_effect(struct fixture* fixture) {
   return ok;
 }
 
+static struct wlr_buffer* capture_test_buffer(struct fixture* fixture, const float color[4]);
+
+// Renders a frame whose damage is only `dot`, recolored, and reads (4,8)
+// under it and the shadow. With `fail_capture` the frame may open no
+// capture, so a caster-cast shadow there can only come from a kept caster.
+static bool kept_shadow_frame(
+    struct fixture* fixture, struct wlr_scene_output* scene_output, struct wlr_swapchain* swapchain,
+    struct wlr_scene_rect* dot, bool fail_capture, uint8_t out[4]
+) {
+  static bool lit;
+  const float red[4] = {1, 0, 0, 1}, dark[4] = {0.5F, 0, 0, 1};
+  lit = !lit;
+  wlr_scene_rect_set_color(dot, lit ? red : dark);
+  fx_renderer_fail_animation_capture_for_test(fixture->renderer, fail_capture);
+  const bool ok = kept_frame_pixel(fixture, scene_output, swapchain, 4, 8, out);
+  fx_renderer_fail_animation_capture_for_test(fixture->renderer, false);
+  return ok;
+}
+
+// Repaints the whole output without a kept caster and reads (4,8). The
+// following frame keeps the caster again, the second with the same key.
+static bool kept_shadow_reference(
+    struct fixture* fixture, struct wlr_scene_output* scene_output, struct wlr_swapchain* swapchain,
+    struct wlr_scene_shadow* shadow, uint8_t out[4]
+) {
+  fx_animation_history_drop_results(&animation_shadow_get(&shadow->node)->history, fixture->output);
+  wlr_scene_output_damage_whole_for_test(scene_output);
+  return kept_frame_pixel(fixture, scene_output, swapchain, 4, 8, out);
+}
+
+static bool kept_shadow_same(const uint8_t a[4], const uint8_t b[4], const char* message) {
+  const bool same = memcmp(a, b, 4) == 0;
+  if (!same) {
+    fprintf(
+        stderr, "  (4,8) BGRA %u %u %u %u, full repaint %u %u %u %u\n", a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]
+    );
+  }
+  return check(same, message);
+}
+
+// A window shadow cast through a non-shape-preserving effect keeps its
+// caster and horizontal blur between frames: damage reaching the shadow
+// repaints it from them without capturing the window, and matches a full
+// repaint. A change to the window, the shadow node, or what of the window
+// is visible casts the shadow again; its color applies to the kept caster.
+static bool test_kept_shadow_caster(struct fixture* fixture) {
+  struct wlr_swapchain* swapchain = create_swapchain(fixture);
+  struct fx_effect_shader* program = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_BORDER,
+      "uniform float margin;\n"
+      "vec4 border(vec2 uv) {\n"
+      "  vec4 c = umbriel_sample(uv);\n"
+      "  return c.a > 0.5 ? c : vec4(0.0, 0.0, 1.0, 1.0) * margin;\n"
+      "}",
+      "kept-shadow-border"
+  );
+  if (!check(swapchain != NULL && program != NULL, "swapchain and border program")) {
+    wlr_swapchain_destroy(swapchain);
+    fx_effect_shader_unref(program);
+    return false;
+  }
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* scene_output = wlr_scene_output_create(scene, fixture->output);
+  const float black[4] = {0, 0, 0, 1}, white[4] = {1, 1, 1, 1}, blue[4] = {0, 0, 1, 1}, green[4] = {0, 1, 0, 1},
+              half[4] = {0.5F, 0.5F, 0.5F, 0.5F};
+  wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, black);
+  // A pixel under the shadow, one pixel left of the window.
+  struct wlr_scene_rect* dot = wlr_scene_rect_create(&scene->tree, 1, 1, black);
+  wlr_scene_node_set_position(&dot->node, 4, 8);
+  // A 6x6 window at (5,5): opaque content inside a 1 px border tree whose margin draws nothing.
+  struct wlr_scene_tree* window = wlr_scene_tree_create(&scene->tree);
+  wlr_scene_node_set_position(&window->node, 5, 5);
+  struct wlr_scene_rect* content = wlr_scene_rect_create(window, 6, 6, white);
+  // A client surface 1x2 px left of the content, clear until a commit fills it.
+  struct wlr_buffer* clear_buffer = capture_test_buffer(fixture, (const float[4]){0, 0, 0, 0});
+  struct wlr_scene_buffer* surface = clear_buffer != NULL ? wlr_scene_buffer_create(window, clear_buffer) : NULL;
+  if (clear_buffer != NULL) {
+    wlr_buffer_drop(clear_buffer);
+  }
+  if (surface != NULL) {
+    wlr_scene_buffer_set_dest_size(surface, 1, 2);
+    wlr_scene_node_set_position(&surface->node, -1, 0);
+  }
+  struct wlr_scene_tree* tree = wlr_scene_tree_create(window);
+  struct wlr_scene_border* border = wlr_scene_border_create(tree, white, white);
+  wlr_scene_border_set_geometry(
+      border, 6, 6, 1, 0, (struct clipped_region){.area = {1, 1, 4, 4}}, (struct fx_corner_radii){0},
+      (struct fx_corner_radii){0}
+  );
+  struct fx_animation_parameters parameters = {.progress = 1, .linear_progress = 1, .direction = 1, .expand = 2};
+  fx_parameters_add_uniform(&parameters, "margin", FX_UNIFORM_FLOAT, 1)->floats[0] = 0;
+  wlr_scene_node_set_animation(&tree->node, FX_SLOT_BORDER_EFFECT, program, &parameters);
+  // The window's shadow, 2 px around it, cast from what the window draws.
+  struct wlr_scene_shadow* shadow = wlr_scene_shadow_create(&scene->tree, 10, 10, 0, 2, blue);
+  wlr_scene_node_set_position(&shadow->node, 3, 3);
+  wlr_scene_shadow_set_clipped_region(shadow, (struct clipped_region){.area = {2, 2, 6, 6}});
+  wlr_scene_node_place_below(&shadow->node, &window->node);
+  wlr_scene_shadow_set_animation_source(shadow, &window->node, blue);
+  bool ok = check(surface != NULL, "client surface buffer");
+  ok &= warm_up(scene_output, swapchain);
+
+  // The kept caster alone draws the shadow: the frame may capture nothing.
+  uint8_t kept[4], full[4], before[4];
+  ok &= kept_shadow_frame(fixture, scene_output, swapchain, dot, false, kept);
+  ok &= kept_shadow_frame(fixture, scene_output, swapchain, dot, true, kept);
+  ok &= kept_shadow_reference(fixture, scene_output, swapchain, shadow, full);
+  ok &= kept_shadow_same(kept, full, "a shadow drawn from the kept caster matches a full repaint");
+  ok &= check(full[0] > 5, "the probe shows the cast shadow");
+
+  // The color applies to the kept caster.
+  wlr_scene_shadow_set_animation_source(shadow, &window->node, green);
+  ok &= kept_shadow_frame(fixture, scene_output, swapchain, dot, false, kept);
+  ok &= kept_shadow_frame(fixture, scene_output, swapchain, dot, true, kept);
+  memcpy(before, full, sizeof(before));
+  ok &= kept_shadow_reference(fixture, scene_output, swapchain, shadow, full);
+  ok &= kept_shadow_same(kept, full, "a new shadow color draws from the kept caster");
+  ok &= check(memcmp(before, full, 4) != 0, "the new color shows at the probe");
+
+  // Window content, a client commit, a window above, and the shadow's
+  // softness each cast the shadow again. Content and the commit keep what of
+  // the window is visible; the window above updates nothing of the source.
+  const char* steps[5] = {
+      "a content update casts the shadow again",  "a content update casts the shadow again",
+      "a buffer commit casts the shadow again",   "a window covering the source casts the shadow again",
+      "a softness change casts the shadow again",
+  };
+  for (int step = 0; step < 5 && surface != NULL; step++) {
+    ok &= kept_shadow_frame(fixture, scene_output, swapchain, dot, false, kept);
+    memcpy(before, full, sizeof(before));
+    switch (step) {
+    case 0:
+      wlr_scene_rect_set_color(content, half);
+      break;
+    case 1:
+      wlr_scene_rect_set_color(content, white);
+      break;
+    case 2: {
+      struct wlr_buffer* filled = capture_test_buffer(fixture, white);
+      ok &= check(filled != NULL, "committed buffer");
+      if (filled != NULL) {
+        wlr_scene_buffer_set_buffer(surface, filled);
+        wlr_buffer_drop(filled);
+      }
+      break;
+    }
+    case 3: {
+      // Opaque over the window's left half; it does not reach the probe.
+      struct wlr_scene_rect* cover = wlr_scene_rect_create(&scene->tree, 3, 6, black);
+      wlr_scene_node_set_position(&cover->node, 5, 5);
+      break;
+    }
+    default:
+      wlr_scene_shadow_set_blur_sigma(shadow, 3);
+      break;
+    }
+    ok &= kept_shadow_frame(fixture, scene_output, swapchain, dot, false, kept);
+    ok &= kept_shadow_reference(fixture, scene_output, swapchain, shadow, full);
+    ok &= kept_shadow_same(kept, full, steps[step]);
+    if (memcmp(before, full, 4) == 0) {
+      fprintf(stderr, "  step %d leaves (4,8) at BGRA %u %u %u %u\n", step, full[0], full[1], full[2], full[3]);
+    }
+    ok &= check(memcmp(before, full, 4) != 0, "the change shows at the probe");
+  }
+
+  // The border's light never emits into the caster, so a lit border keeps it too.
+  wlr_scene_set_effect_light_layer(scene, wlr_scene_tree_create(&scene->tree));
+  parameters.light = (struct fx_effect_light){.enabled = true, .spread = 3, .intensity = 4, .threshold = 0.1f};
+  wlr_scene_node_set_animation(&tree->node, FX_SLOT_BORDER_EFFECT, program, &parameters);
+  ok &= kept_shadow_frame(fixture, scene_output, swapchain, dot, false, kept);
+  ok &= kept_shadow_frame(fixture, scene_output, swapchain, dot, false, kept);
+  ok &= kept_shadow_frame(fixture, scene_output, swapchain, dot, true, kept);
+  ok &= kept_shadow_reference(fixture, scene_output, swapchain, shadow, full);
+  ok &= kept_shadow_same(kept, full, "a shadow cast through a lit border draws from the kept caster");
+
+  wlr_scene_node_destroy(&scene->tree.node);
+  wlr_swapchain_destroy(swapchain);
+  fx_effect_shader_unref(program);
+  return ok;
+}
+
 // A transient slot keeps whole-output damage every frame and never culls what its node covers.
 static bool test_transient_policy(struct fixture* fixture) {
   struct wlr_swapchain* swapchain = create_swapchain(fixture);
@@ -4091,6 +4271,8 @@ int main(int argc, char* argv[]) {
     ok = test_whole_box_invalidation(&fixture);
   } else if (strcmp(argv[1], "kept-border-effect") == 0) {
     ok = test_kept_border_effect(&fixture);
+  } else if (strcmp(argv[1], "kept-shadow-caster") == 0) {
+    ok = test_kept_shadow_caster(&fixture);
   } else if (strcmp(argv[1], "transient-policy") == 0) {
     ok = test_transient_policy(&fixture);
   } else if (strcmp(argv[1], "margin-damage") == 0) {
