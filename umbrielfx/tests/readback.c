@@ -1,0 +1,151 @@
+#include "render/egl.h"
+#include "render_fixture.h"
+
+#include <linux/dma-buf.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <wlr/render/drm_format_set.h>
+
+#define TARGET_WIDTH 64
+#define TARGET_HEIGHT 48
+
+static bool dmabuf_sync(int fd, uint64_t flags) {
+  struct dma_buf_sync sync = {.flags = flags | DMA_BUF_SYNC_READ};
+  return ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync) == 0;
+}
+
+// Reads one ARGB8888 pixel straight from the DMA-BUF memory, bypassing EGL.
+static bool read_mapped_pixel(struct wlr_buffer* buffer, int x, int y, uint32_t* out) {
+  struct wlr_dmabuf_attributes dmabuf = {0};
+  if (!check(wlr_buffer_get_dmabuf(buffer, &dmabuf), "target exports a DMA-BUF")) {
+    return false;
+  }
+  const size_t size = dmabuf.offset[0] + (size_t)dmabuf.stride[0] * buffer->height;
+  uint8_t* map = mmap(NULL, size, PROT_READ, MAP_SHARED, dmabuf.fd[0], 0);
+  if (!check(map != MAP_FAILED, "target DMA-BUF maps")) {
+    return false;
+  }
+  dmabuf_sync(dmabuf.fd[0], DMA_BUF_SYNC_START);
+  memcpy(out, map + dmabuf.offset[0] + (size_t)y * dmabuf.stride[0] + (size_t)x * 4, sizeof(*out));
+  dmabuf_sync(dmabuf.fd[0], DMA_BUF_SYNC_END);
+  munmap(map, size);
+  return true;
+}
+
+static bool expect_pixel(struct wlr_buffer* buffer, int x, int y, uint32_t expected) {
+  uint32_t pixel = 0;
+  if (!read_mapped_pixel(buffer, x, y, &pixel)) {
+    return false;
+  }
+  if (pixel != expected) {
+    fprintf(stderr, "FAIL: pixel (%d, %d) is 0x%08X, expected 0x%08X\n", x, y, pixel, expected);
+    return false;
+  }
+  return true;
+}
+
+// The cursor plane path: wlroots intersects the plane's LINEAR-only ARGB8888
+// with the render formats and renders the cursor into that buffer.
+static bool test_linear_target(struct fixture* fixture) {
+  struct fx_renderer* renderer = fx_get_renderer(fixture->renderer);
+  const struct wlr_drm_format_set* formats = fixture->renderer->impl->get_render_formats(fixture->renderer);
+  if (!check(
+          wlr_drm_format_set_has(formats, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR),
+          "ARGB8888 LINEAR is a render format"
+      )) {
+    return false;
+  }
+
+  struct wlr_drm_format_set linear = {0};
+  wlr_drm_format_set_add(&linear, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR);
+  struct wlr_buffer* buffer = wlr_allocator_create_buffer(
+      fixture->allocator, TARGET_WIDTH, TARGET_HEIGHT, wlr_drm_format_set_get(&linear, DRM_FORMAT_ARGB8888)
+  );
+  wlr_drm_format_set_finish(&linear);
+  if (!check(buffer != NULL, "allocate an ARGB8888 LINEAR buffer")) {
+    return false;
+  }
+
+  struct wlr_render_pass* pass = wlr_renderer_begin_buffer_pass(fixture->renderer, buffer, NULL);
+  bool ok = check(pass != NULL, "begin a pass on the LINEAR buffer");
+  if (ok) {
+    wlr_render_pass_add_rect(
+        pass,
+        &(struct wlr_render_rect_options){
+            .box = {.width = TARGET_WIDTH, .height = TARGET_HEIGHT},
+            .color = {.r = 1.0F, .a = 1.0F},
+            .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
+        }
+    );
+    wlr_render_pass_add_rect(
+        pass,
+        &(struct wlr_render_rect_options){
+            .box = {.width = TARGET_WIDTH / 2, .height = TARGET_HEIGHT / 4},
+            .color = {.b = 1.0F, .a = 1.0F},
+            .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
+        }
+    );
+    ok = check(wlr_render_pass_submit(pass), "submit the pass");
+  }
+
+  struct fx_framebuffer* framebuffer = fx_framebuffer_get_or_create(renderer, buffer);
+  const bool expect_readback = renderer->readback_formats.len > 0;
+  ok = ok
+      && check(
+           framebuffer != NULL && framebuffer->readback == expect_readback, "readback only where EGL cannot render"
+      );
+  // Rows in memory run top to bottom, as the cursor plane scans them out.
+  ok = ok && expect_pixel(buffer, 0, 0, 0xFF0000FF);
+  ok = ok && expect_pixel(buffer, TARGET_WIDTH / 2 - 1, TARGET_HEIGHT / 4 - 1, 0xFF0000FF);
+  ok = ok && expect_pixel(buffer, TARGET_WIDTH / 2, 0, 0xFFFF0000);
+  ok = ok && expect_pixel(buffer, TARGET_WIDTH - 1, TARGET_HEIGHT - 1, 0xFFFF0000);
+
+  wlr_buffer_drop(buffer);
+  return ok;
+}
+
+// Swapchains and capture buffers allocate from the whole modifier list. They
+// must keep a natively renderable layout and never fall onto the copy path.
+static bool test_full_format_avoids_readback(struct fixture* fixture) {
+  struct fx_renderer* renderer = fx_get_renderer(fixture->renderer);
+  if (renderer->readback_formats.len == 0) {
+    fprintf(stderr, "SKIP: EGL renders every ARGB8888 layout on this device\n");
+    return true;
+  }
+
+  struct wlr_buffer* buffer = create_output_buffer(fixture, DRM_FORMAT_ARGB8888, TARGET_WIDTH, TARGET_HEIGHT);
+  if (!check(buffer != NULL, "allocate from the full ARGB8888 render format")) {
+    return false;
+  }
+  struct fx_framebuffer* framebuffer = fx_framebuffer_get_or_create(renderer, buffer);
+  bool ok = check(framebuffer != NULL && !framebuffer->readback, "full-format buffer renders natively");
+  wlr_buffer_drop(buffer);
+  return ok;
+}
+
+int main(int argc, char* argv[]) {
+  if (argc != 2) {
+    fprintf(stderr, "usage: %s CASE\n", argv[0]);
+    return EXIT_FAILURE;
+  }
+
+  struct fixture fixture;
+  if (!fixture_init(&fixture)) {
+    fprintf(stderr, "SKIP: no FP16-capable DRM render node\n");
+    fixture_finish(&fixture);
+    return 77;
+  }
+
+  bool ok;
+  if (strcmp(argv[1], "linear-target") == 0) {
+    ok = test_linear_target(&fixture);
+  } else if (strcmp(argv[1], "full-format-avoids-readback") == 0) {
+    ok = test_full_format_avoids_readback(&fixture);
+  } else {
+    fprintf(stderr, "unknown case: %s\n", argv[1]);
+    ok = false;
+  }
+
+  fixture_finish(&fixture);
+  return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+}
