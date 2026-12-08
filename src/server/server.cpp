@@ -822,6 +822,7 @@ namespace umbriel {
     m_overview.reset();
     m_sessionLock.reset();
     m_layerSurfaces.clear();
+    m_focus.cancelHoverRaise();
     m_registry.clear();
     // After the views, which hold listeners on X11 surfaces, and before the seat, which unmanaged X11 windows release
     // keyboard focus through. The Xwayland client itself goes with the other Wayland clients below.

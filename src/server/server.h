@@ -356,6 +356,7 @@ namespace umbriel {
     // hold a Server do not need a second reference.
     void focusView(View* view, FocusReason reason = FocusReason::Startup) { m_focus.focusView(view, reason); }
     void xwaylandHintsChanged(View* view) { m_focus.xwaylandHintsChanged(view); }
+    void notePointerHover(View* view, bool entered = false) { m_focus.notePointerHover(view, entered); }
     void restoreActivatedViewKeyboardFocus() { m_focus.restoreActivatedViewKeyboardFocus(); }
     void noteSeatHandoffToLayer(View* from) { m_focus.noteSeatHandoffToLayer(from); }
     View* viewAt(double lx, double ly, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer = nullptr) {

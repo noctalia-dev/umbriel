@@ -1514,6 +1514,7 @@ namespace umbriel {
         // false narrows hover to focus alone: raising is left to clicks, keybinds, and activation, so sweeping the
         // pointer across a larger window underneath cannot bury the window above it.
         bool hoverRaises = true;
+        int hoverRaiseDelayMs = 0;
         // false narrows refocus to focus alone: anything considered a refocus (workspace/output switch, layer unfocus,
         // or higher up window close) does not raise the window.
         bool refocusRaises = true;

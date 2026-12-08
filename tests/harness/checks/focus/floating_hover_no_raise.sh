@@ -156,3 +156,50 @@ wait_for_active hover-third
 wait_for_active hover-over
 
 echo "hover_raises = false keeps hover on focus alone while clicks, navigation, and the default hover-raises keep raising"
+
+# A positive delay preserves focus-on-enter but waits before changing the overlap. Leaving for the background
+# cancels the raise even though keyboard focus stays on the same float.
+sed -i 's/^hover_raises = false$/hover_raises = true\nhover_raise_delay_ms = 1500/' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move 650 520 click 272
+wait_for_active hover-over
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move 200 250
+wait_for_active hover-under
+capture
+assert_pixel 500 400 "0 255 0" "delay did not separate hover focus from raise"
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move 1100 100
+sleep 1.6 # real time: outlast the abandoned hover raise
+capture
+wait_for_active hover-under
+assert_pixel 500 400 "0 255 0" "leaving the window failed to cancel its delayed raise"
+
+# Returning to the same already focused window starts a fresh dwell.
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move 200 250
+capture
+assert_pixel 500 400 "0 255 0" "re-entering the window raised it without a fresh delay"
+for _ in $(seq 100); do
+  capture
+  if [[ $("$UMBRIEL_PIXEL_PROBE" "$SHOT" pixel 500 400) == "255 0 0" ]]; then
+    break
+  fi
+  sleep 0.025
+done
+assert_pixel 500 400 "255 0 0" "continuous hover did not raise the focused window"
+wait_for_active hover-under
+
+# An explicit click bypasses the delay.
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move 650 520 click 272
+wait_for_active hover-over
+capture
+assert_pixel 500 400 "0 255 0" "click failed to bypass the hover delay"
+
+# Disabling hover raises cancels an armed timer and ignores its configured delay.
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move 200 250
+wait_for_active hover-under
+sed -i 's/^hover_raises = true$/hover_raises = false/' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+sleep 1.6 # real time: outlast the timer armed before the reload
+capture
+assert_pixel 500 400 "0 255 0" "disabled hover raising left a pending raise active"
+
+echo "hover raise delay separates focus from raising, cancels on leave and reload, and leaves clicks immediate"

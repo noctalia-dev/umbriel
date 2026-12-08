@@ -73,6 +73,7 @@ namespace umbriel {
       }
     }
     if (effects.input) {
+      m_focus.cancelHoverRaise();
       m_keyboards->applyConfig();
       m_pointers->applyConfig();
       m_tabletDevices->applyConfig();

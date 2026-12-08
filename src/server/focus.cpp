@@ -76,6 +76,8 @@ namespace umbriel {
       }
     }
 
+    cancelHoverRaise();
+
     // Focusing a window shows it.
     if (view->minimized()) {
       view->setMinimized(false);
@@ -122,12 +124,12 @@ namespace umbriel {
       workspace->endFullscreenOver(*view);
     }
 
-    // Raise is decided once: only follows_mouse may focus without lifting the window. Every other reason (clicks,
-    // keybinds, activation, workspace switches, mapping) raises. However, workspace switches (alongside any other
-    // refocus) can be configured to not raise.
+    // Hover can focus without raising, or defer the raise until the pointer dwells. Refocus has its own raise policy.
     const bool followsPointer = reason == FocusReason::PointerHover || reason == FocusReason::PointerScene;
-    const bool raise = followsPointer    ? config().input.focus.hoverRaises
-        : reason == FocusReason::Refocus ? config().input.focus.refocusRaises
+    const auto& focus = config().input.focus;
+    const bool delayedRaise = followsPointer && focus.hoverRaises && focus.hoverRaiseDelayMs > 0;
+    const bool raise = followsPointer    ? focus.hoverRaises && !delayedRaise
+        : reason == FocusReason::Refocus ? focus.refocusRaises
                                          : true;
     m_lastRaise = raise;
     // A focus choice made after a scene change outranks the pending refocus of the window under the pointer.
@@ -152,6 +154,10 @@ namespace umbriel {
     Workspace* workspace = view->workspace();
     if (workspace != nullptr && (!view->pinned() || workspace->active())) {
       workspace->setFocusedView(view, raise, !followsPointer);
+    }
+    if (delayedRaise && !overviewActive && m_deferredView == nullptr) {
+      m_hoverRaiseView = view;
+      armHoverRaise();
     }
     m_server.refreshOutputPolicies();
     if (overviewActive) {
@@ -200,6 +206,78 @@ namespace umbriel {
       // No reveal: scrolling the strip would put another window under the stationary pointer and focus that one next.
       break;
     }
+  }
+
+  void FocusManager::armHoverRaise() {
+    if (m_hoverRaiseTimer != nullptr) {
+      return;
+    }
+    m_hoverRaiseTimer = wl_event_loop_add_timer(wl_display_get_event_loop(m_server.display()), onHoverRaiseTimer, this);
+    if (m_hoverRaiseTimer != nullptr
+        && wl_event_source_timer_update(m_hoverRaiseTimer, config().input.focus.hoverRaiseDelayMs) < 0) {
+      disarmHoverRaise();
+    }
+  }
+
+  void FocusManager::disarmHoverRaise() {
+    if (m_hoverRaiseTimer != nullptr) {
+      wl_event_source_remove(m_hoverRaiseTimer);
+      m_hoverRaiseTimer = nullptr;
+    }
+  }
+
+  void FocusManager::cancelHoverRaise() {
+    disarmHoverRaise();
+    m_hoverRaiseView = nullptr;
+  }
+
+  void FocusManager::notePointerHover(View* view, bool entered) {
+    if (m_hoverRaiseView == nullptr) {
+      return;
+    }
+    if (view == nullptr || view->placementRoot() != m_hoverRaiseView) {
+      disarmHoverRaise();
+    } else if (entered) {
+      armHoverRaise();
+    }
+  }
+
+  int FocusManager::onHoverRaiseTimer(void* data) {
+    static_cast<FocusManager*>(data)->applyHoverRaise();
+    return 0;
+  }
+
+  void FocusManager::applyHoverRaise() {
+    disarmHoverRaise();
+    View* view = m_hoverRaiseView;
+    const auto& focus = config().input.focus;
+    if (view == nullptr
+        || !focus.followsMouseEnabled()
+        || !focus.hoverRaises
+        || focus.hoverRaiseDelayMs == 0
+        || !view->mapped()
+        || view->minimized()) {
+      cancelHoverRaise();
+      return;
+    }
+    View* hovered = m_server.cursor()->hoverRaiseTarget();
+    View* seatTarget = view->inputDelegate();
+    if (hovered == nullptr
+        || hovered->placementRoot() != view
+        || seatFocusedWindow(m_server) != seatTarget
+        || !seatTarget->activated()
+        || !seatTarget->acceptsKeyboardFocus()) {
+      return;
+    }
+
+    // Raise the already focused window without replaying keyboard focus, MRU promotion or layout reveal.
+    cancelHoverRaise();
+    m_lastRaise = true;
+    seatTarget->raiseToTop();
+    if (Workspace* workspace = view->workspace(); workspace != nullptr && (!view->pinned() || workspace->active())) {
+      workspace->setFocusedView(view, true, false);
+    }
+    m_server.refreshOutputPolicies();
   }
 
   void FocusManager::xwaylandHintsChanged(View* view) {
@@ -392,6 +470,9 @@ namespace umbriel {
   }
 
   void FocusManager::forgetView(View* view) {
+    if (m_hoverRaiseView == view) {
+      cancelHoverRaise();
+    }
     if (m_deferredView == view) {
       m_deferredView = nullptr;
     }
@@ -490,6 +571,9 @@ namespace umbriel {
   }
 
   void FocusManager::deactivateViews(View* except) {
+    if (m_hoverRaiseView != nullptr && m_hoverRaiseView->inputDelegate() != except) {
+      cancelHoverRaise();
+    }
     for (const auto& entry : m_server.registry().all()) {
       if (entry.get() == except || !entry->mapped()) {
         continue;
