@@ -87,6 +87,8 @@ namespace umbriel {
     bool hasFullscreenViewOnAnyWorkspace() const;
     // Fullscreen stacking and top-layer keyboard priority share the same presentation state.
     bool fullscreenAboveTopLayer() const { return m_fullscreenAboveTopLayer; }
+    bool topLayerAboveScratchpad() const { return m_topLayerAboveScratchpad; }
+    void setTopLayerAboveScratchpad(bool above);
 
     void arrangeLayers();
     // Record that something on this output became stale; flushed at the top of the next frame. Schedules that frame, so
@@ -327,6 +329,7 @@ namespace umbriel {
     bool m_softwareCursorLocked = false;
     bool m_animationRenderLocked = false;
     bool m_fullscreenAboveTopLayer = false;
+    bool m_topLayerAboveScratchpad = false;
     CursorPlaneState m_lastCursorPlane{};
 #ifdef UMBRIEL_HARNESS
     std::optional<CursorPlaneState> m_syntheticPlaneCursor;

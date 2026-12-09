@@ -17,6 +17,7 @@ namespace umbriel {
     ShellBottom,
     Windows,
     Scratchpads,
+    ScratchpadChrome,
     Overview, // overview cards, while the window roots are disabled
     Drag,     // dragged windows and the insert hint
     DragIcon, // wl_data_device drag icons
