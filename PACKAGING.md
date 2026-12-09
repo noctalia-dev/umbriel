@@ -49,8 +49,6 @@ meson test -C build
 
 `jemalloc` is optional and recommended on glibc. The `jemalloc` Meson feature defaults to `auto`. It is skipped on non-glibc systems.
 
-The `localed` Meson feature defaults to `auto` and links libsystemd when it is found. `-Dlocaled=disabled` builds without it; keyboards with no XKB configuration then use libxkbcommon's defaults instead of the systemd-localed keymap.
-
 ## umbrielfx
 
 Umbriel's scene graph and GLES2 renderer live in `umbrielfx/`, a hard fork of [SceneFX](https://github.com/wlrfx/scenefx). It builds in-tree as a static archive and is not installed, so there is no `scenefx` package to satisfy.
@@ -70,7 +68,6 @@ The archive is linked as a whole so its internal utility symbols survive distrib
 - libinput 1.29 or newer
 - libeis 1.3 or newer (provided by libei)
 - libudev, required for native `[drm]` GPU exclusion support
-- libsystemd 243 or newer, required to read the systemd-localed keymap for keyboards with no XKB configuration
 - pixman 0.43 or newer
 - libdrm 2.4.129 or newer
 - libdisplay-info 0.3 or newer
@@ -89,12 +86,13 @@ The canonical dependency declarations are in [`meson.build`](meson.build). Distr
 
 ### Runtime dependencies
 
-| Dependency                                 | Role                                                       |
-| ------------------------------------------ | ---------------------------------------------------------- |
-| `Xwayland`                                 | X11 application support when `general.xwayland` is enabled |
-| `xdg-desktop-portal-umbriel`               | ScreenCast, Screenshot, and InputCapture portal backend    |
-| A usable font stack                        | Internal overlays and configuration diagnostics            |
-| A Wayland-capable graphics and input stack | DRM or nested compositor operation through wlroots         |
+| Dependency                                 | Role                                                                                  |
+| ------------------------------------------ | ------------------------------------------------------------------------------------- |
+| `Xwayland`                                 | X11 application support when `general.xwayland` is enabled                            |
+| `xdg-desktop-portal-umbriel`               | ScreenCast, Screenshot, and InputCapture portal backend                               |
+| A usable font stack                        | Internal overlays and configuration diagnostics                                       |
+| A Wayland-capable graphics and input stack | DRM or nested compositor operation through wlroots                                    |
+| `libsystemd` 243 or newer, optional        | The systemd-localed keymap for keyboards with no XKB configuration, loaded at runtime |
 
 `Xwayland` must be discoverable on `PATH`. It may be omitted when a package or installation deliberately disables Xwayland in the configuration.
 

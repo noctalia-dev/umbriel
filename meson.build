@@ -134,8 +134,6 @@ add_project_arguments(
   '-DUMBRIEL_HAS_LCMS2=' + lcms2_dep.found().to_int().to_string(),
   language: ['c', 'cpp'],
 )
-# sd-bus reads the systemd-localed keymap a keyboard without XKB config uses.
-libsystemd_dep = dependency('libsystemd', version: '>=243', required: get_option('localed'))
 xcb_dep = dependency('xcb')
 xcb_icccm_dep = dependency('xcb-icccm')
 xcb_ewmh_dep = dependency('xcb-ewmh')
@@ -148,7 +146,6 @@ if native_drm_policy_supported
 endif
 add_project_arguments(
   '-DUMBRIEL_HAS_NATIVE_DRM_POLICY=' + native_drm_policy_supported.to_int().to_string(),
-  '-DUMBRIEL_HAS_SD_BUS=' + libsystemd_dep.found().to_int().to_string(),
   language: 'cpp',
 )
 
@@ -1031,7 +1028,6 @@ umbriel_core_deps = [
   libdrm_dep,
   libdisplay_info_dep,
   native_drm_policy_deps,
-  libsystemd_dep,
   nlohmann_json_dep,
   layer_shell_protocol_dep,
   xcb_dep,
