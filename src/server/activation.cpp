@@ -261,14 +261,14 @@ namespace umbriel {
       if (Output* output = m_server.outputFromWlr(m_server.preferredOutput());
           output != nullptr && output->workspaceGroup() != nullptr) {
         launchWorkspace = output->workspaceGroup()->active();
-        if (const ScratchpadManager* scratchpad = m_server.scratchpadManager()) {
-          watch->launchScratchpad = scratchpad->launchDestination(scratchpad->activeOn(output));
+        if (m_server.scratchpadManager() != nullptr) {
+          watch->launchScratchpad = m_server.scratchpadManager()->activeOn(output);
         }
       }
     } else if (watch->inputBacked) {
       if (View* source = viewForSurface(m_server, token->surface); source != nullptr) {
-        if (const ScratchpadManager* scratchpad = m_server.scratchpadManager()) {
-          watch->launchScratchpad = scratchpad->launchDestination(scratchpad->nameFor(source));
+        if (m_server.scratchpadManager() != nullptr) {
+          watch->launchScratchpad = m_server.scratchpadManager()->nameFor(source);
         }
         launchWorkspace = source->workspace();
         // A scratchpad window's launch returns to the workspace under the pad, as its own windows do.
@@ -282,8 +282,8 @@ namespace umbriel {
           source != nullptr && source->output() != nullptr && source->output()->workspaceGroup() != nullptr
       ) {
         launchWorkspace = source->output()->workspaceGroup()->active();
-        if (const ScratchpadManager* scratchpad = m_server.scratchpadManager()) {
-          watch->launchScratchpad = scratchpad->launchDestination(scratchpad->activeOn(source->output()));
+        if (m_server.scratchpadManager() != nullptr) {
+          watch->launchScratchpad = m_server.scratchpadManager()->activeOn(source->output());
         }
       }
     }
