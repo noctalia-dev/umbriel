@@ -12,6 +12,7 @@ extern "C" {
 #include "wlr.h"
 // clang-format on
 #include <pixman.h>
+#include <vector>
 
 namespace umbriel {
 
@@ -67,16 +68,22 @@ namespace umbriel {
     };
     int rectCount = 0;
     const pixman_box32_t* rects = pixman_region32_rectangles(const_cast<pixman_region32_t*>(&region), &rectCount);
+    std::vector<pixman_box32_t> boxes;
+    boxes.reserve(rectCount);
     for (int i = 0; i < rectCount; ++i) {
       const pixman_box32_t& box = rects[i];
       // Outward rounding keeps a fractional animation scale from shaving a
       // blurred edge; the node clip is a scissor, so the extra pixel is safe.
-      const int x1 = static_cast<int>(std::floor(mappedX(box.x1)));
-      const int y1 = static_cast<int>(std::floor(mappedY(box.y1)));
-      const int x2 = static_cast<int>(std::ceil(mappedX(box.x2)));
-      const int y2 = static_cast<int>(std::ceil(mappedY(box.y2)));
-      pixman_region32_union_rect(out, out, x1, y1, std::max(0, x2 - x1), std::max(0, y2 - y1));
+      boxes.push_back(
+          {static_cast<int>(std::floor(mappedX(box.x1))), static_cast<int>(std::floor(mappedY(box.y1))),
+           static_cast<int>(std::ceil(mappedX(box.x2))), static_cast<int>(std::ceil(mappedY(box.y2)))}
+      );
     }
+    // One validation pass: a union per rectangle is quadratic in the client's rectangle count.
+    pixman_region32_t mapped;
+    pixman_region32_init_rects(&mapped, boxes.data(), static_cast<int>(boxes.size()));
+    pixman_region32_union(out, out, &mapped);
+    pixman_region32_fini(&mapped);
   }
 
   void SurfaceBlur::update(

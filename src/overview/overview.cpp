@@ -42,6 +42,7 @@ extern "C" {
 #include <format>
 #include <ranges>
 #include <tuple>
+#include <vector>
 #include <xkbcommon/xkbcommon.h>
 #include "wlr.h"
 // clang-format on
@@ -169,23 +170,26 @@ namespace umbriel {
         wlr_scene_buffer* buffer, const pixman_region32_t& source, int sourceWidth, int sourceHeight, int destWidth,
         int destHeight
     ) {
-      pixman_region32_t scaled;
-      pixman_region32_init(&scaled);
+      std::vector<pixman_box32_t> boxes;
       if (sourceWidth > 0 && sourceHeight > 0) {
         const double sx = static_cast<double>(destWidth) / sourceWidth;
         const double sy = static_cast<double>(destHeight) / sourceHeight;
         int count = 0;
         const pixman_box32_t* rects = pixman_region32_rectangles(&source, &count);
+        boxes.reserve(count);
         for (int index = 0; index < count; ++index) {
           const auto x1 = static_cast<int>(std::ceil(rects[index].x1 * sx));
           const auto y1 = static_cast<int>(std::ceil(rects[index].y1 * sy));
           const auto x2 = static_cast<int>(std::floor(rects[index].x2 * sx));
           const auto y2 = static_cast<int>(std::floor(rects[index].y2 * sy));
           if (x2 > x1 && y2 > y1) {
-            pixman_region32_union_rect(&scaled, &scaled, x1, y1, x2 - x1, y2 - y1);
+            boxes.push_back({x1, y1, x2, y2});
           }
         }
       }
+      // One validation pass: a union per rectangle is quadratic in the client's rectangle count.
+      pixman_region32_t scaled;
+      pixman_region32_init_rects(&scaled, boxes.data(), static_cast<int>(boxes.size()));
       wlr_scene_buffer_set_opaque_region(buffer, &scaled);
       pixman_region32_fini(&scaled);
     }
