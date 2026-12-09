@@ -242,8 +242,10 @@ namespace umbriel {
     );
   }
 
-  void
-  Activation::track(wlr_xdg_activation_token_v1* token, bool compositorIssued, pid_t launchPid, bool launchFloating) {
+  void Activation::track(
+      wlr_xdg_activation_token_v1* token, bool compositorIssued, pid_t launchPid, bool launchFloating,
+      std::string_view launchScratchpad
+  ) {
     auto* watch = new TokenWatch();
     watch->server = &m_server;
     watch->createdAt = std::chrono::steady_clock::now();
@@ -261,14 +263,22 @@ namespace umbriel {
       if (Output* output = m_server.outputFromWlr(m_server.preferredOutput());
           output != nullptr && output->workspaceGroup() != nullptr) {
         launchWorkspace = output->workspaceGroup()->active();
-        if (m_server.scratchpadManager() != nullptr) {
-          watch->launchScratchpad = m_server.scratchpadManager()->activeOn(output);
+        if (!launchScratchpad.empty()) {
+          watch->launchScratchpad = launchScratchpad;
+        } else if (m_server.scratchpadManager() != nullptr) {
+          const std::string_view active = m_server.scratchpadManager()->activeOn(output);
+          if (m_server.scratchpadManager()->capturesLaunches(active)) {
+            watch->launchScratchpad = active;
+          }
         }
       }
     } else if (watch->inputBacked) {
       if (View* source = viewForSurface(m_server, token->surface); source != nullptr) {
         if (m_server.scratchpadManager() != nullptr) {
-          watch->launchScratchpad = m_server.scratchpadManager()->nameFor(source);
+          const std::string_view pad = m_server.scratchpadManager()->nameFor(source);
+          if (m_server.scratchpadManager()->capturesLaunches(pad)) {
+            watch->launchScratchpad = pad;
+          }
         }
         launchWorkspace = source->workspace();
         // A scratchpad window's launch returns to the workspace under the pad, as its own windows do.
@@ -283,7 +293,10 @@ namespace umbriel {
       ) {
         launchWorkspace = source->output()->workspaceGroup()->active();
         if (m_server.scratchpadManager() != nullptr) {
-          watch->launchScratchpad = m_server.scratchpadManager()->activeOn(source->output());
+          const std::string_view active = m_server.scratchpadManager()->activeOn(source->output());
+          if (m_server.scratchpadManager()->capturesLaunches(active)) {
+            watch->launchScratchpad = active;
+          }
         }
       }
     }

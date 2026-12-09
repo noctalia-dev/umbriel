@@ -33,6 +33,11 @@ name = "auto"
 spawn_when_empty = "exec '$CLIENT' pad-auto 200 150 > '$UMBRIEL_RUNTIME_DIR/pad-auto.log' 2>&1"
 
 [[scratchpad]]
+name = "nocapture"
+spawn_when_empty = "exec '$CLIENT' pad-nocapture-init 200 150 > '$UMBRIEL_RUNTIME_DIR/pad-nocapture-init.log' 2>&1"
+capture_launches = false
+
+[[scratchpad]]
 name = "manual"
 
 [[window_rule]]
@@ -122,6 +127,19 @@ spawn pad-rule-pinned
 wait_field pad-rule-pinned scratchpad ""
 wait_field pad-rule-pinned pinned true
 wait_field pad-auto active true
+
+# A pad with capture_launches = false still receives its own spawn_when_empty window,
+# while ordinary spawns launched while it is shown open on the workspace below.
+"$POINTER" 1920 720 move 400 300
+"$UMBRIEL" msg scratchpad-toggle nocapture > /dev/null
+wait_field pad-nocapture-init scratchpad nocapture
+wait_field pad-nocapture-init active true
+spawn pad-nocapture-below
+wait_field pad-nocapture-below scratchpad ""
+wait_field pad-nocapture-below workspace "$left_workspace"
+wait_field pad-nocapture-below active true
+wait_field pad-nocapture-init active false
+wait_field pad-nocapture-init visible false
 
 # A pad removed before an already-created toplevel maps cannot leave dangling placement state.
 "$UMBRIEL" msg scratchpad-toggle manual > /dev/null

@@ -217,6 +217,8 @@ namespace umbriel {
     bool modal = true;
     // A shown pad stays up when its output switches workspace.
     bool sticky = false;
+    // A shown pad captures new launches started while it is active or from its windows.
+    bool captureLaunches = true;
     // Layout overrides as in [[workspace]]. Without `mode` the pad uses stacking, not the global [layout] mode.
     WorkspaceLayoutOverrides layout{};
     bool operator==(const ScratchpadConfig&) const = default;
