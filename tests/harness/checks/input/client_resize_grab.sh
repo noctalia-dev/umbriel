@@ -160,12 +160,15 @@ grim -o HEADLESS-1 "$HELD"
 pointer_release
 "$UMBRIEL" settle
 grim -o HEADLESS-1 "$RELEASED"
+# A held step may still show the old boxes, so the held frame samples where the target sits in both layouts.
+held_target_x=$target_x
 read -r target_x target_y target_w target_h < <(window_box "$TARGET")
-for sample_x in "$((source_x + 40))" "$((target_x + 40))"; do
-  held_impure=$(impure_pixels "$HELD" "$sample_x")
-  released_impure=$(impure_pixels "$RELEASED" "$sample_x")
+for samples in "$((source_x + 40)) $((source_x + 40))" "$((held_target_x + 40)) $((target_x + 40))"; do
+  read -r held_x released_x <<< "$samples"
+  held_impure=$(impure_pixels "$HELD" "$held_x")
+  released_impure=$(impure_pixels "$RELEASED" "$released_x")
   if (( held_impure != 0 || released_impure != 0 )); then
-    echo "resize sampling was not 1:1 at x=$sample_x: held=$held_impure released=$released_impure"
+    echo "resize sampling was not 1:1 at x=$held_x/$released_x: held=$held_impure released=$released_impure"
     exit 1
   fi
 done
