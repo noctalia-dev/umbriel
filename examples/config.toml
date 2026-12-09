@@ -38,6 +38,8 @@ files = []
 # nvidia_sync_workaround = false
 # Modal dialogs hang on their parent window and follow it. Turn this off to keep them ordinary windows.
 # attach_modal_dialogs = false
+# Allow application activation requests to focus windows even without a trusted activation token.
+# focus_on_activate = true
 
 # ==============================================================================
 # Lid events
@@ -409,6 +411,9 @@ match.title = "^(Picture-in-Picture|Picture in picture)$"
 default_floating = true
 default_maximize = false
 default_position = { x = 20, y = 20, anchor = "bottom_right" }
+# Uncomment both to keep focus on your current window when Picture-in-Picture opens or requests activation.
+# default_focused = false
+# focus_on_activate = false
 
 [[window_rule]]
 match.title = "^notificationtoasts_.+_desktop"
