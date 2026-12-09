@@ -53,9 +53,16 @@ namespace umbriel {
   }
 
   bool View::acceptsKeyboardFocus() const {
-    return m_xsurface == nullptr
-        || (wlr_xwayland_surface_icccm_input_model(m_xsurface) != WLR_ICCCM_INPUT_MODEL_NONE
-            && !passiveXwaylandUtility());
+    if (m_xsurface == nullptr) {
+      return true;
+    }
+    // A plain NoInput top-level (xeyes, xclock) still takes focus so keybinds can manage it; a typed NoInput overlay,
+    // such as Steam's on-screen keyboard, must not take the seat from the window it types into.
+    const bool plainTopLevel = m_xsurface->parent == nullptr
+        && (m_xsurface->window_type_len == 0
+            || wlr_xwayland_surface_has_window_type(m_xsurface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_NORMAL));
+    return (wlr_xwayland_surface_icccm_input_model(m_xsurface) != WLR_ICCCM_INPUT_MODEL_NONE || plainTopLevel)
+        && !passiveXwaylandUtility();
   }
 
   bool View::passiveXwaylandUtility() const {
