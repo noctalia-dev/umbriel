@@ -67,6 +67,8 @@ namespace umbriel {
     [[nodiscard]] bool assignFromParent(View* view, const View* parent, const AutomaticAdmission& options);
     // Launch context survives an empty pad. Explicit workspace focus relinquishes it on that output.
     std::string_view activeOn(const Output* output) const;
+    // The pad a window launched from pad `name` joins, following its launch_destination; empty for the workspace.
+    std::string_view launchDestination(std::string_view name) const;
     void deactivateOn(const Output* output);
     // Whether the scratchpad shown on `output` is modal: it owns the output's input, so windows behind it get neither
     // pointer nor focus, and it draws the backdrop.

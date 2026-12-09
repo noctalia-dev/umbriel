@@ -206,6 +206,14 @@ namespace umbriel {
   // too.
   inline constexpr std::string_view kImplicitScratchpad = "default";
 
+  // Where an application launched while a scratchpad is shown opens.
+  enum class ScratchpadLaunchDestination : uint8_t {
+    Pad,
+    Workspace,
+    // The workspace while the pad shows one window, the pad while it shows every window.
+    Auto,
+  };
+
   // A user-defined scratchpad. An empty list means Umbriel provides the implicit scratchpad
   // `kImplicitScratchpad` instead.
   struct ScratchpadConfig {
@@ -217,6 +225,7 @@ namespace umbriel {
     bool modal = true;
     // A shown pad stays up when its output switches workspace.
     bool sticky = false;
+    ScratchpadLaunchDestination launchDestination = ScratchpadLaunchDestination::Pad;
     // Layout overrides as in [[workspace]]. Without `mode` the pad uses stacking, not the global [layout] mode.
     WorkspaceLayoutOverrides layout{};
     bool operator==(const ScratchpadConfig&) const = default;

@@ -107,6 +107,20 @@ While the scratchpad [shows one window at a time](#one-window-at-a-time), that w
 
 Opening a scratchpad makes it the launch destination on that output, even when it is empty. Its backdrop appears immediately; an empty pad has no window receiving keyboard input. Window-relative bindings leave the workspace windows behind it untouched. Applications opened through `spawn` join that pad without a window rule. Launchers that pass a trusted XDG activation token can also carry this destination to a new window.
 
+Set `launch_destination` on a named scratchpad to choose where these launches open, including ones started from its own windows:
+
+- `"pad"` (the default): the new window joins the pad.
+- `"workspace"`: the new window opens on the workspace under the pad, as it would with no pad shown.
+- `"auto"`: on the workspace while the pad [shows one window](#one-window-at-a-time), so a quick look-up stays out of the pad, and in the pad while it shows every window.
+
+```toml
+[[scratchpad]]
+name = "main"
+launch_destination = "auto"
+```
+
+A window opened on the workspace behind a modal pad takes focus, which hides the pad. Behind a pad with `modal = false`, the pad stays shown over it.
+
 The destination is recorded at launch. Hiding the pad before the application maps leaves its new window hidden in that pad. Replacing it with another pad does not redirect the pending launch or give its arriving window focus.
 
 Closing the last member leaves the empty pad open. Toggle it to dismiss it, or set [`hide_when_empty`](#hiding-an-emptied-scratchpad) to hide it automatically. Restoring the last member to its workspace hides the pad. A pad showing one window at a time also hides when that selected window closes.
