@@ -78,7 +78,7 @@ cat >> "$UMBRIEL_CONFIG" <<'CFG'
 center_underfull_strip = false
 CFG
 "$UMBRIEL" msg config-reload > /dev/null
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 open_foot edge
 start=$(window_by_title edge)
 
@@ -115,7 +115,7 @@ if [[ $(window_by_title edge | jq -c '[.x, .y, .w, .h]') != "$before" ]]; then
 fi
 
 # Double-click.
-"$UMBRIEL" msg workspace-switch 3 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 3 > /dev/null
 open_foot even-a
 open_foot even-b
 "$UMBRIEL" msg window-toggle-maximize > /dev/null
@@ -152,7 +152,7 @@ if [[ $(jq '.[0] - .[1] | fabs' <<< "$widths") -gt 1 ]]; then
 fi
 
 # Stretch.
-"$UMBRIEL" msg workspace-switch 4 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 4 > /dev/null
 open_foot stretch
 full=$(window_by_title stretch | jq -c --argjson screen "$screen" '$screen + [.y, .y + .h]')
 "$UMBRIEL" msg window-set-primary-extent 0.5 > /dev/null
