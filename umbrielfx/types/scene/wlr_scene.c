@@ -3822,6 +3822,9 @@ static bool scene_output_build_state(
       && repeat_swapchain != NULL
       && wlr_swapchain_has_buffer(repeat_swapchain, scene_output->repeat_buffer)
       && pixman_region32_empty(&scene_output->pending_commit_damage)
+      // Damage added to the ring alone, such as a requested full repaint,
+      // must still be composed.
+      && pixman_region32_empty(&scene_output->damage_ring.current)
       && (state->committed & ~WLR_OUTPUT_STATE_DAMAGE) == 0
       && !rebuild_optimized_blur
       // Screencopy and image capture wait for a freshly composed frame.

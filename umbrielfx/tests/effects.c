@@ -731,7 +731,8 @@ static struct wlr_buffer* commit_frame(
 }
 
 // A frame without damage commits the last composed buffer again instead of
-// composing; damage, captures and a foreign swapchain still compose.
+// composing; damage, also damage only in the ring, captures and a foreign
+// swapchain still compose.
 static bool test_repeat_frame(struct fixture* fixture) {
   struct wlr_output_state enable;
   wlr_output_state_init(&enable);
@@ -777,6 +778,14 @@ static bool test_repeat_frame(struct fixture* fixture) {
   } else {
     ok = false;
   }
+
+  // A full repaint requested through the damage ring alone, as
+  // Output::scheduleFullFrame does, leaves pending_commit_damage empty.
+  wlr_damage_ring_add_whole(&scene_output->damage_ring);
+  struct wlr_buffer* repainted = commit_frame(fixture, scene_output, other, false);
+  ok &= check(repainted != NULL && repainted != settled, "damage only in the ring composes a fresh frame");
+  struct wlr_buffer* after_repaint = commit_frame(fixture, scene_output, other, false);
+  ok &= check(after_repaint == repainted, "the frame after the repaint repeats it");
 
 out:
   hold_front(NULL);

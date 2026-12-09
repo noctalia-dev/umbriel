@@ -19,11 +19,13 @@ Umbriel holds `wlr_output_lock_attach_render` while an output animates ([`output
 
 ## Frames without damage
 
-A hardware-cursor move needs an output commit so KMS moves the plane, but it changes nothing in the scene. When `pending_commit_damage` is empty and the pending state carries nothing but damage, `scene_output_build_state` commits the last buffer it composed for the output again instead of composing ([`wlr_scene.c:3816`](../../umbrielfx/types/scene/wlr_scene.c)): no swapchain acquire, no render pass, no GPU synchronization. It composes as usual while a render lock is held (screencopy, or an output animation as above), an effect or SDR capture is pending, capture exclusion is active, a workspace reveal runs, the color transform or gamma LUT changes, the optimized blur needs a rebuild, or the remembered buffer belongs to another swapchain.
+A hardware-cursor move needs an output commit so KMS moves the plane, but it changes nothing in the scene. When `pending_commit_damage` and the damage ring's `current` region are both empty and the pending state carries nothing but damage, `scene_output_build_state` commits the last buffer it composed for the output again instead of composing ([`wlr_scene.c:3816`](../../umbrielfx/types/scene/wlr_scene.c)): no swapchain acquire, no render pass, no GPU synchronization. It composes as usual while a render lock is held (screencopy, or an output animation as above), an effect or SDR capture is pending, capture exclusion is active, a workspace reveal runs, the color transform or gamma LUT changes, the optimized blur needs a rebuild, or the remembered buffer belongs to another swapchain.
 
 `scene_output_handle_commit` (`:2571`) remembers a committed buffer only if the scene composed it, so a scanned-out client buffer is never committed again. The repeat always commits a buffer: the DRM backend makes a commit without one block until the page flip completes.
 
-`effects-repeat-frame` covers the repeat, the screencopy, capture and swapchain exclusions, and that the next undamaged frame after a move repeats the moved composition.
+Damage added to the ring alone, as `Output::scheduleFullFrame` and other full-repaint requests do, therefore still composes.
+
+`effects-repeat-frame` covers the repeat, the screencopy, capture and swapchain exclusions, a full repaint requested through the ring alone, and that the next undamaged frame after a move repeats the moved composition.
 
 ## Output background clearing
 
