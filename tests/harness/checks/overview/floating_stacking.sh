@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # window-toggle-floating on a tiled window while the overview is open raises its card into the floating layer, and the
 # overview it leaves matches one built fresh after the toggle, shortcut badges included. A tiled window mapped while
-# the overview is open stacks its card below the floating ones.
+# the overview is open stacks its card below the floating ones. Selecting a floating card that another one covers raises
+# it before the closing zoom starts, not only once the overview has gone.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -95,8 +96,16 @@ duration_ms = 1000
 curve = "linear"
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
-"$UMBRIEL" msg window-move-to top_left 700 100 --window "$toggled_id" > /dev/null
+"$UMBRIEL" msg window-move-to top_left 700 8 --window "$toggled_id" > /dev/null
 "$UMBRIEL" settle
+# The other window must lie wholly inside the base window, so a raised base card hides every pixel of it.
+if ! jq -se '
+  (.[0] | {x, y, r: (.x + .w), b: (.y + .h)}) as $o | (.[1] | {x, y, r: (.x + .w), b: (.y + .h)}) as $b
+  | $o.x >= $b.x and $o.y >= $b.y and $o.r <= $b.r and $o.b <= $b.b
+' <(window_of stacking-toggled) <(window_of stacking-base) > /dev/null; then
+  echo "the selection fixture needs the other window inside the base window: $(window_of stacking-toggled) $(window_of stacking-base)"
+  exit 1
+fi
 "$UMBRIEL" msg overview-open > /dev/null
 "$UMBRIEL" settle
 base_id=$(window_of stacking-base | jq -r .id)
@@ -107,6 +116,13 @@ await_lines "$events_file" '.' 1 0.025
 jq -se --arg id "$toggled_id" 'last.data | any(.[]; .id == $id and .focused and .active)' "$events_file" > /dev/null \
   || { echo 'the selection fixture did not start on the other floating card'; exit 1; }
 "$UMBRIEL" clock-freeze
+# The other card sits over the base card, so selecting the base card has a stacking change to show.
+grim "$IMAGE"
+before_click=$("$UMBRIEL_PIXEL_PROBE" "$IMAGE" count 'b > 0.5 && r < 0.2')
+if ((before_click == 0)); then
+  echo 'the selection fixture did not start with the other floating card drawn over the base card'
+  exit 1
+fi
 enters=$(events "$base_log" keyboard-enter)
 "$UMBRIEL_POINTER_CLIENT" 1280 720 move 370 480 click 272
 
@@ -122,11 +138,20 @@ for _ in $(seq 80); do
 done
 [[ $selected == true ]] || { echo "floating selection did not reach the IPC stream during closing: $(cat "$events_file")"; exit 1; }
 [[ $(events "$base_log" keyboard-enter) == "$enters" ]] || { echo 'the closing overview returned keyboard focus before its zoom finished'; exit 1; }
+# Halfway through the closing zoom the selected card is already raised: the other card lies wholly inside it, so none
+# of the other card shows.
+"$UMBRIEL" clock-advance 500
+grim "$IMAGE"
+mid_close=$("$UMBRIEL_PIXEL_PROBE" "$IMAGE" count 'b > 0.5 && r < 0.2')
+if ((mid_close != 0)); then
+  echo "the selected card stayed under the other card during the closing zoom: $mid_close of its pixels showed (#1020)"
+  exit 1
+fi
 "$UMBRIEL" clock-advance 2000
 "$UMBRIEL" settle
 await_lines "$base_log" keyboard-enter "$((enters + 1))" 0.025
 
-echo 'selecting a floating card published its focus before closing completed and returned the keyboard afterward'
+echo 'selecting a covered floating card raised it through the closing zoom, published its focus before closing completed, and returned the keyboard afterward'
 
 # A tiled window opened while the overview is up gets its card in the tiled layer, under the floating base window's
 # card that covers the whole preview, as a fresh overview would stack it.
