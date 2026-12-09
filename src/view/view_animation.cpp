@@ -487,6 +487,10 @@ namespace umbriel {
 
   bool View::presentsCommittedSize() const { return sizeGrabTracksPointer() || m_pointerResizeSettling; }
 
+  bool View::layoutHoldShown() const {
+    return m_layoutMotion && m_workspace != nullptr && m_workspace->layoutMotionWaiting();
+  }
+
   void View::enterDragPresentation(bool preservePendingSize) {
     if (!preservePendingSize) {
       clearFloatingSizeRequest();
@@ -1182,9 +1186,9 @@ namespace umbriel {
     auto sizeOriginsY = sizeOrigins(m_posY, originY, m_sceneTree->node.y + m_fractionalY, positionAlignmentY);
 
     // Disable sibling size animations during a tiled resize, so they do not
-    // trail the pointer while clients acknowledge successive configures.
+    // trail the pointer while clients acknowledge successive configures. A step held for its clients is not one.
     const Cursor* cursor = m_server->cursor();
-    if (cursor != nullptr && cursor->isResizingWorkspace(m_workspace) && sizeAnimating()) {
+    if (cursor != nullptr && cursor->isResizingWorkspace(m_workspace) && sizeAnimating() && !layoutHoldShown()) {
       cancelSizeAnimation();
     }
 
@@ -1679,19 +1683,28 @@ namespace umbriel {
     const bool committedSize = presentsCommittedSize();
     // Only a running size animation scales the buffer. At rest, and while a layout motion only moves the window, a
     // tile's buffer is drawn 1:1, centered in the tile when it is smaller.
-    const bool layoutWaiting = m_layoutMotion && m_workspace != nullptr && m_workspace->layoutMotionWaiting();
+    const bool layoutWaiting = layoutHoldShown();
     const bool layoutResizing =
         m_layoutMotion && m_workspace != nullptr && (layoutWaiting || m_workspace->layoutSizeAnimating());
     const bool stretch =
         !committedSize && (m_presentation.animating() || layoutResizing || openingInsetActive() || sizeGrabActive());
     const wlr_box& geometry = geometryBox();
-    const uint32_t endEdges = edgeDragEndEdges(target);
+    // A pointer resize step held for its clients keeps the box it showed before the step, not the slot it assigned.
+    const wlr_box shown = committedSize && m_tiled && layoutWaiting
+        ? wlr_box{
+              .x = target.x,
+              .y = target.y,
+              .width = static_cast<int>(std::lround(m_presentedTiledBox.width)),
+              .height = static_cast<int>(std::lround(m_presentedTiledBox.height)),
+          }
+        : target;
+    const uint32_t endEdges = edgeDragEndEdges(shown);
     // Stay inside the tile while geometry lags configure (Electron often stays wide).
     const wlr_box content{
-        .x = target.x,
-        .y = target.y,
-        .width = (endEdges & WLR_EDGE_RIGHT) != 0 ? target.width : presentedWidth(target),
-        .height = (endEdges & WLR_EDGE_BOTTOM) != 0 ? target.height : presentedHeight(target),
+        .x = shown.x,
+        .y = shown.y,
+        .width = (endEdges & WLR_EDGE_RIGHT) != 0 ? shown.width : presentedWidth(shown),
+        .height = (endEdges & WLR_EDGE_BOTTOM) != 0 ? shown.height : presentedHeight(shown),
     };
     // Fullscreen centers in the output tile; a tile centers in the box it is presented at, which a held or moving
     // window keeps at its starting size.
