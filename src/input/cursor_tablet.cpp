@@ -1,5 +1,6 @@
 #include "input/cursor.h"
 #include "input/cursor_internal.h"
+#include "input/event_time.h"
 #include "input/input_capture.h"
 #include "input/seat.h"
 #include "layer/layer_surface.h"
@@ -46,6 +47,16 @@ namespace umbriel {
     watch = wl_container_of(listener, watch, destroy);
     Cursor* cursor = watch->cursor;
     cursor->m_server->pendingReleases().forgetSource(watch->tool);
+    if (watch->emulating && watch->tipDown) {
+      cursor->processButton(watch->tool, monotonicMsec(), BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
+      wlr_seat_pointer_notify_frame(cursor->m_server->seat()->wlr());
+    }
+    // Removal ends proximity even if an implicit grab would defer a normal proximity-out.
+    wlr_tablet_tool_v2_end_grab(watch->v2);
+    wlr_send_tablet_v2_tablet_tool_proximity_out(watch->v2);
+    if (watch->inProximity) {
+      cursor->m_server->notePointerHover(nullptr);
+    }
     wl_list_remove(&watch->destroy.link);
     wl_list_remove(&watch->setCursor.link);
     std::erase_if(cursor->m_tools, [watch](const std::unique_ptr<TabletToolState>& entry) {
@@ -77,9 +88,10 @@ namespace umbriel {
     auto state = std::make_unique<TabletToolState>();
     state->cursor = this;
     state->tool = tool;
-    state->v2 = wlr_tablet_tool_create(m_server->tabletManager(), m_server->seat()->wlr(), tool);
+    // Finish the interaction before wlroots sends removed and destroys the protocol tool.
     state->destroy.notify = onToolDestroy;
     wl_signal_add(&tool->events.destroy, &state->destroy);
+    state->v2 = wlr_tablet_tool_create(m_server->tabletManager(), m_server->seat()->wlr(), tool);
     state->setCursor.notify = onToolSetCursor;
     wl_signal_add(&state->v2->events.set_cursor, &state->setCursor);
     m_tools.push_back(std::move(state));
