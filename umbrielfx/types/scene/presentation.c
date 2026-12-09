@@ -93,18 +93,22 @@ void scene_presentation_region(struct wlr_scene_node* node, pixman_region32_t* r
   if (!map.active) {
     return;
   }
-  pixman_region32_t result;
-  pixman_region32_init(&result);
   int count;
   const pixman_box32_t* rects = pixman_region32_rectangles(region, &count);
+  // One validation pass: a union per rectangle is quadratic, and an X11 shape can hold thousands of rows.
+  pixman_box32_t* boxes = malloc(count * sizeof(*boxes));
+  if (boxes == NULL) {
+    count = 0;
+  }
   for (int i = 0; i < count; ++i) {
     const struct wlr_box box = {rects[i].x1, rects[i].y1, rects[i].x2 - rects[i].x1, rects[i].y2 - rects[i].y1};
     const struct wlr_fbox presented = presentation_box(&box, &map);
     const struct wlr_box bounds = presentation_bounds(&presented, outward);
-    pixman_region32_union_rect(&result, &result, bounds.x, bounds.y, bounds.width, bounds.height);
+    boxes[i] = (pixman_box32_t){bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height};
   }
-  pixman_region32_copy(region, &result);
-  pixman_region32_fini(&result);
+  pixman_region32_fini(region);
+  pixman_region32_init_rects(region, boxes, count);
+  free(boxes);
 }
 
 void scene_presentation_bounds(struct wlr_scene_node* node, struct wlr_box* box) {
@@ -230,12 +234,15 @@ void scene_presentation_clip(struct wlr_scene_node* node, const struct render_da
   int lx, ly;
   wlr_scene_node_coords(node, &lx, &ly);
   for (; node != NULL; node = node->parent != NULL ? &node->parent->node : NULL) {
-    pixman_region32_t logical, physical;
+    pixman_region32_t logical;
     pixman_region32_init(&logical);
-    pixman_region32_init(&physical);
     if (scene_node_logical_clip(node, lx, ly, &logical)) {
       int count;
       const pixman_box32_t* rects = pixman_region32_rectangles(&logical, &count);
+      pixman_box32_t* boxes = malloc(count * sizeof(*boxes));
+      if (boxes == NULL) {
+        count = 0;
+      }
       for (int i = 0; i < count; ++i) {
         struct wlr_box box = {
             rects[i].x1 - data->logical.x,
@@ -244,11 +251,14 @@ void scene_presentation_clip(struct wlr_scene_node* node, const struct render_da
             rects[i].y2 - rects[i].y1,
         };
         transform_node_box(&box, data, node);
-        pixman_region32_union_rect(&physical, &physical, box.x, box.y, box.width, box.height);
+        boxes[i] = (pixman_box32_t){box.x, box.y, box.x + box.width, box.y + box.height};
       }
+      pixman_region32_t physical;
+      pixman_region32_init_rects(&physical, boxes, count);
+      free(boxes);
       pixman_region32_intersect(region, region, &physical);
+      pixman_region32_fini(&physical);
     }
-    pixman_region32_fini(&physical);
     pixman_region32_fini(&logical);
     lx -= node->x;
     ly -= node->y;
