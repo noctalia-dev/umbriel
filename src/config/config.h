@@ -433,6 +433,11 @@ namespace umbriel {
     bool directScanout = true;
     HdrMode hdr = HdrMode::Off;
     float sdrWhite = 203.0F;
+    // Replace the EDID's desired content luminances (cd/m²) in the HDR output
+    // description. Unset keeps the EDID value.
+    std::optional<double> hdrMaxLuminance;
+    std::optional<double> hdrMaxAverageLuminance;
+    std::optional<double> hdrMinLuminance;
     SdrTransfer sdrTransfer = SdrTransfer::Gamma22;
     // Panel characterization for SDR gamut limiting: "none", "edid", or a path
     // to an ICC matrix-shaper display profile. The bytes are parsed at apply

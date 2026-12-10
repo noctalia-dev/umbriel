@@ -139,6 +139,11 @@ namespace umbriel {
     const std::string& hdrFallbackReason() const { return m_hdrFallbackReason; }
     float configuredSdrWhite() const;
     float sdrWhite() const;
+    // HDR luminance metadata read from the EDID, and the configured
+    // replacements for its fields. hdrStaticMetadata() merges the two.
+    const std::optional<HdrStaticMetadata>& edidHdrMetadata() const { return m_edidHdrMetadata; }
+    HdrLuminanceOverride configuredHdrLuminanceOverride() const;
+    std::optional<HdrStaticMetadata> hdrStaticMetadata() const;
     SdrTransfer configuredSdrTransfer() const;
     SdrGamut configuredSdrGamut() const;
     // Configured characterization source: "none", "edid", or an ICC file path.
@@ -297,7 +302,7 @@ namespace umbriel {
     Server* m_server = nullptr;
     wlr_output* m_output = nullptr;
     float m_defaultScale = 1.0F;
-    std::optional<HdrStaticMetadata> m_hdrStaticMetadata;
+    std::optional<HdrStaticMetadata> m_edidHdrMetadata;
     std::optional<float> m_runtimeSdrWhite;
     // Cached SDR gamut transform, staged as the scene's supplied transform
     // while a characterization is active and sdr_gamut is "srgb".

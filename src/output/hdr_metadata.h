@@ -20,6 +20,14 @@ namespace umbriel {
     bool operator==(const HdrStaticMetadata&) const = default;
   };
 
+  // User-configured replacements for individual EDID luminance fields, in cd/m².
+  struct HdrLuminanceOverride {
+    std::optional<double> minLuminance = std::nullopt;
+    std::optional<double> maxLuminance = std::nullopt;
+    std::optional<double> maxFrameAverageLuminance = std::nullopt;
+    bool operator==(const HdrLuminanceOverride&) const = default;
+  };
+
   // True when the coordinates form a usable, non-degenerate gamut with a
   // positive white point.
   [[nodiscard]] bool validDisplayPrimaries(const wlr_color_primaries& primaries);
@@ -35,6 +43,13 @@ namespace umbriel {
   // Read and parse the EDID attached to a native DRM output. Nested and virtual
   // outputs, unreadable EDIDs, and sinks without PQ static metadata return no value.
   std::optional<HdrStaticMetadata> hdrStaticMetadataForOutput(wlr_output* output);
+
+  // Replace each overridden field of the EDID metadata. An override alone
+  // yields metadata whose remaining fields are undefined (zero). MaxFALL is
+  // capped at the resulting peak.
+  std::optional<HdrStaticMetadata> applyHdrLuminanceOverride(
+      const std::optional<HdrStaticMetadata>& edid, const HdrLuminanceOverride& luminanceOverride
+  );
 
   // Describe Umbriel's BT.2020 PQ composition together with the display target
   // volume. BT.2020/D65 is used when the display does not publish valid primaries.

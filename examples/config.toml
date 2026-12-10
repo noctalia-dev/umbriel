@@ -73,6 +73,7 @@ files = []
 # scale = 1.25
 # vrr = "fullscreen"
 # hdr = "auto"
+# hdr_max_luminance = 1000 # Replaces the EDID HDR peak in cd/m²; also hdr_max_average_luminance and hdr_min_luminance.
 # sdr_transfer = "gamma22" # Or "srgb" for piecewise SDR decoding in HDR.
 # color_profile = "edid" # Or an ICC path. sdr_gamut = "srgb" enables SDR LUT mapping and optional vcgt calibration.
 # sdr_gamut = "srgb" # Map untagged SDR into the panel gamut; "native" stages no mapping.

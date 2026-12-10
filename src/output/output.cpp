@@ -223,7 +223,7 @@ namespace umbriel {
 
   Output::Output(Server& server, wlr_output* output)
       : m_server(&server), m_output(output), m_defaultScale(output->scale),
-        m_hdrStaticMetadata(hdrStaticMetadataForOutput(output)) {
+        m_edidHdrMetadata(hdrStaticMetadataForOutput(output)) {
     m_output->data = this;
     wlr_output_init_render(m_output, m_server->allocator(), m_server->renderer());
     // Create the scene output before the initial configuration so startup and
@@ -523,7 +523,7 @@ namespace umbriel {
     wlr_output_state_init(&state);
     state.allow_reconfiguration = true;
     wlr_output_state_set_color_transform(&state, nullptr);
-    const auto description = makeHdrOutputDescription(m_output->default_primaries, m_hdrStaticMetadata);
+    const auto description = makeHdrOutputDescription(m_output->default_primaries, hdrStaticMetadata());
     if (wlr_output_state_set_image_description(&state, &description)) {
       m_hdrAvailable = selectHdrRenderFormat(m_output->render_format, [&](uint32_t format) {
                          if (formats != nullptr && wlr_drm_format_set_get(formats, format) == nullptr) {
@@ -561,6 +561,22 @@ namespace umbriel {
   }
 
   float Output::sdrWhite() const { return m_runtimeSdrWhite.value_or(configuredSdrWhite()); }
+
+  HdrLuminanceOverride Output::configuredHdrLuminanceOverride() const {
+    const OutputRule* rule = findOutputRule(config(), identity());
+    if (rule == nullptr) {
+      return {};
+    }
+    return {
+        .minLuminance = rule->hdrMinLuminance,
+        .maxLuminance = rule->hdrMaxLuminance,
+        .maxFrameAverageLuminance = rule->hdrMaxAverageLuminance,
+    };
+  }
+
+  std::optional<HdrStaticMetadata> Output::hdrStaticMetadata() const {
+    return applyHdrLuminanceOverride(m_edidHdrMetadata, configuredHdrLuminanceOverride());
+  }
 
   SdrTransfer Output::configuredSdrTransfer() const {
     const OutputRule* rule = findOutputRule(config(), identity());
@@ -995,7 +1011,7 @@ namespace umbriel {
       } else if (!m_server->renderer()->features.output_color_transform) {
         earlyHdrFail = "renderer lacks FP16 output transform";
       } else {
-        hdrDescription = makeHdrOutputDescription(m_output->default_primaries, m_hdrStaticMetadata);
+        hdrDescription = makeHdrOutputDescription(m_output->default_primaries, hdrStaticMetadata());
 
         if (!wlr_output_state_set_image_description(&state, &hdrDescription)) {
           earlyHdrFail = "failed to stage HDR image description";

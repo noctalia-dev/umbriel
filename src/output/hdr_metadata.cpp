@@ -151,6 +151,23 @@ namespace umbriel {
     return hdrStaticMetadataFromEdid(edidBlobForOutput(output));
   }
 
+  std::optional<HdrStaticMetadata> applyHdrLuminanceOverride(
+      const std::optional<HdrStaticMetadata>& edid, const HdrLuminanceOverride& luminanceOverride
+  ) {
+    if (!edid && luminanceOverride == HdrLuminanceOverride{}) {
+      return std::nullopt;
+    }
+    HdrStaticMetadata metadata = edid.value_or(HdrStaticMetadata{});
+    metadata.minLuminance = luminanceOverride.minLuminance.value_or(metadata.minLuminance);
+    metadata.maxLuminance = luminanceOverride.maxLuminance.value_or(metadata.maxLuminance);
+    metadata.maxFrameAverageLuminance =
+        luminanceOverride.maxFrameAverageLuminance.value_or(metadata.maxFrameAverageLuminance);
+    if (metadata.maxLuminance > 0.0) {
+      metadata.maxFrameAverageLuminance = std::min(metadata.maxFrameAverageLuminance, metadata.maxLuminance);
+    }
+    return metadata;
+  }
+
   wlr_output_image_description makeHdrOutputDescription(
       const wlr_color_primaries* displayPrimaries, const std::optional<HdrStaticMetadata>& metadata
   ) {

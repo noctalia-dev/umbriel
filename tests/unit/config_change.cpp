@@ -609,6 +609,12 @@ UMBRIEL_TEST(outputStateAndWorkspaceInventoryAreIndependent) {
   CHECK(sdrWhiteEffects.outputState);
   CHECK(!sdrWhiteEffects.workspaceInventory);
 
+  Config hdrLuminanceChanged = before;
+  hdrLuminanceChanged.outputs[0].hdrMaxLuminance = 1000.0;
+  const ConfigEffects hdrLuminanceEffects = ConfigEffects::between(before, hdrLuminanceChanged);
+  CHECK(hdrLuminanceEffects.outputState);
+  CHECK(!hdrLuminanceEffects.workspaceInventory);
+
   Config bitDepthChanged = before;
   bitDepthChanged.outputs[0].bitDepth = 10;
   const ConfigEffects bitDepthEffects = ConfigEffects::between(before, bitDepthChanged);

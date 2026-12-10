@@ -105,4 +105,65 @@ UMBRIEL_TEST(nonHdrEdidDoesNotProduceStaticMetadata) {
   CHECK(!umbriel::hdrStaticMetadataFromEdid(edid).has_value());
 }
 
+UMBRIEL_TEST(luminanceOverrideReplacesOnlyConfiguredEdidFields) {
+  const umbriel::HdrStaticMetadata edid{.minLuminance = 0.05, .maxLuminance = 400.0, .maxFrameAverageLuminance = 200.0};
+
+  const auto unchanged = umbriel::applyHdrLuminanceOverride(edid, {});
+  CHECK(unchanged.has_value() && *unchanged == edid);
+
+  const auto merged = umbriel::applyHdrLuminanceOverride(edid, {.maxLuminance = 1000.0});
+  CHECK(merged.has_value());
+  if (!merged) {
+    return;
+  }
+  CHECK_EQ(merged->maxLuminance, 1000.0);
+  CHECK_EQ(merged->minLuminance, 0.05);
+  CHECK_EQ(merged->maxFrameAverageLuminance, 200.0);
+
+  const auto all = umbriel::applyHdrLuminanceOverride(
+      edid, {.minLuminance = 0.0005, .maxLuminance = 1000.0, .maxFrameAverageLuminance = 250.0}
+  );
+  CHECK(all.has_value());
+  if (!all) {
+    return;
+  }
+  CHECK_EQ(all->minLuminance, 0.0005);
+  CHECK_EQ(all->maxLuminance, 1000.0);
+  CHECK_EQ(all->maxFrameAverageLuminance, 250.0);
+}
+
+UMBRIEL_TEST(luminanceOverrideWithoutEdidMetadataLeavesOtherFieldsUndefined) {
+  CHECK(!umbriel::applyHdrLuminanceOverride(std::nullopt, {}).has_value());
+
+  const auto metadata = umbriel::applyHdrLuminanceOverride(std::nullopt, {.maxLuminance = 1000.0});
+  CHECK(metadata.has_value());
+  if (!metadata) {
+    return;
+  }
+  CHECK_EQ(metadata->maxLuminance, 1000.0);
+  CHECK_EQ(metadata->minLuminance, 0.0);
+  CHECK_EQ(metadata->maxFrameAverageLuminance, 0.0);
+
+  const wlr_output_image_description description = umbriel::makeHdrOutputDescription(nullptr, metadata);
+  CHECK_EQ(description.mastering_luminance.max, 1000.0);
+  CHECK_EQ(description.max_cll, 1000.0);
+  CHECK_EQ(description.max_fall, 0.0);
+}
+
+UMBRIEL_TEST(luminanceOverrideCapsFrameAverageAtResultingPeak) {
+  const umbriel::HdrStaticMetadata edid{
+      .minLuminance = 0.05, .maxLuminance = 1000.0, .maxFrameAverageLuminance = 500.0
+  };
+
+  const auto lowerPeak = umbriel::applyHdrLuminanceOverride(edid, {.maxLuminance = 300.0});
+  CHECK(lowerPeak.has_value() && lowerPeak->maxFrameAverageLuminance == 300.0);
+
+  const auto higherAverage = umbriel::applyHdrLuminanceOverride(edid, {.maxFrameAverageLuminance = 2000.0});
+  CHECK(higherAverage.has_value() && higherAverage->maxFrameAverageLuminance == 1000.0);
+
+  // Without a known peak there is nothing to cap against.
+  const auto averageOnly = umbriel::applyHdrLuminanceOverride(std::nullopt, {.maxFrameAverageLuminance = 250.0});
+  CHECK(averageOnly.has_value() && averageOnly->maxFrameAverageLuminance == 250.0);
+}
+
 int main() { return RUN_TESTS(); }

@@ -65,6 +65,7 @@ if ! jq -e '
   and .outputs[0].sdr_gamut == "native"
   and .outputs[0].panel_primaries == null
   and .outputs[0].panel_transfer == null
+  and .outputs[0].hdr_luminance == null
   and (.outputs[0].supported_transfer_functions | type) == "array"
   and (.outputs[0].supported_primaries | type) == "array"
   and (.surfaces | length) == 1
@@ -103,10 +104,19 @@ if "$UMBRIEL" msg output-sdr-white 300 --output missing-output > /dev/null 2>&1 
   echo "named-output SDR white was not selected exactly once: $(sdr_white)"
   exit 1
 fi
-printf '%s\n\n[output.HEADLESS-1]\nhdr = "on"\nsdr_white = 250\n' "$BASELINE" > "$UMBRIEL_CONFIG"
+printf '%s\n\n[output.HEADLESS-1]\nhdr = "on"\nsdr_white = 250\nhdr_max_luminance = 1000\n' "$BASELINE" > "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
 if ! sdr_white_is 250; then
   echo "output-state reload did not restore the configured SDR white: $(sdr_white)"
+  exit 1
+fi
+# The headless output has no EDID, so a configured peak alone defines its HDR luminance.
+luminance=$("$UMBRIEL" color --json | jq -c '.outputs[0].hdr_luminance')
+if ! jq -e '
+  .max == 1000 and .min == 0 and .max_fall == 0
+  and .source == {"min": "none", "max": "config", "max_fall": "none"}
+' <<< "$luminance" > /dev/null; then
+  echo "configured HDR luminance was not reported: $luminance"
   exit 1
 fi
 

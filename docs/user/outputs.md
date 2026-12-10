@@ -50,6 +50,9 @@ Locking the session or switching away from its active VT revokes outstanding lea
 | `direct_scanout`                           | bool                                          | `true`       | Allow eligible fullscreen buffers to bypass composition.                                              |
 | `hdr`                                      | string                                        | `"off"`      | HDR activation policy.                                                                                |
 | `sdr_white`                                | float                                         | `203`        | SDR reference white in cd/m² while HDR is active, from 80 to 1000.                                    |
+| `hdr_max_luminance`                        | float                                         | EDID         | Peak luminance in cd/m² for the HDR output description, from 1 to 10000.                              |
+| `hdr_max_average_luminance`                | float                                         | EDID         | Maximum frame-average luminance (MaxFALL) in cd/m², from 1 to 10000.                                  |
+| `hdr_min_luminance`                        | float                                         | EDID         | Minimum (black) luminance in cd/m², from 0 to 6.5535.                                                 |
 | `sdr_transfer`                             | string                                        | `"gamma22"`  | Transfer curve for untagged SDR on HDR outputs: `"gamma22"` or `"srgb"`.                              |
 | `color_profile`                            | string                                        | `"none"`     | SDR panel characterization: `"none"`, `"edid"`, or a path to an ICC profile.                          |
 | `sdr_gamut`                                | string                                        | `"native"`   | SDR gamut policy while a characterization is active: `"native"` or `"srgb"`.                          |
@@ -158,7 +161,7 @@ Accepted values are `normal`, `90`, `180`, `270`, `flipped`, `flipped-90`, `flip
 
 ### HDR, VRR, and tearing
 
-The `direct_scanout`, `vrr`, `tearing`, `hdr`, `sdr_white`, `sdr_transfer`, `color_profile`, `sdr_gamut`, and `bit_depth` keys are described in [HDR, VRR, and tearing](display-features.md).
+The `direct_scanout`, `vrr`, `tearing`, `hdr`, `sdr_white`, `hdr_max_luminance`, `hdr_max_average_luminance`, `hdr_min_luminance`, `sdr_transfer`, `color_profile`, `sdr_gamut`, and `bit_depth` keys are described in [HDR, VRR, and tearing](display-features.md).
 
 ### Window capture resolution
 

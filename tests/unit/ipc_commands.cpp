@@ -73,6 +73,7 @@ namespace {
         {"bit_depth_fallback_reason", ""},
         {"supported_transfer_functions", nlohmann::json::array()},
         {"supported_primaries", nlohmann::json::array()},
+        {"hdr_luminance", nullptr},
         {"mastering_display_primaries", nullptr},
         {"mastering_luminance", nullptr},
         {"max_cll", 0.0},
@@ -222,6 +223,29 @@ UMBRIEL_TEST(colorHumanShowsCommittedHdrOutputMetadata) {
       })
   );
   CHECK(out.contains("output metadata: 0.005 to 400 cd/m2; MaxCLL: 400; MaxFALL: 200"));
+}
+
+UMBRIEL_TEST(colorHumanShowsHdrLuminanceAndItsSources) {
+  const umbriel::IpcCommandSpec* spec = umbriel::findIpcCommand("color");
+  CHECK(spec != nullptr && spec->printHuman != nullptr);
+  if (spec == nullptr || spec->printHuman == nullptr) {
+    return;
+  }
+
+  const std::string out = captureHumanOutput(
+      *spec,
+      colorPayload({
+          {"hdr_luminance",
+           {{"min", 0.005},
+            {"max", 1000.0},
+            {"max_fall", 250.0},
+            {"source", {{"min", "edid"}, {"max", "config"}, {"max_fall", "config"}}}}},
+      })
+  );
+  CHECK(out.contains("HDR luminance: 0.005 to 1000 cd/m2 (edid / config); MaxFALL: 250 (config)"));
+
+  const std::string inert = captureHumanOutput(*spec, colorPayload(nlohmann::json::object()));
+  CHECK(!inert.contains("HDR luminance"));
 }
 
 UMBRIEL_TEST(colorHumanReportsCharacterizationFields) {

@@ -1972,6 +1972,38 @@ UMBRIEL_TEST(outputHdrPolicyAndSdrWhiteLoad) {
   CHECK(containsDiagnostic(store, "ignoring output.DP-1.hdr"));
 }
 
+UMBRIEL_TEST(outputHdrLuminanceOverridesLoadClampAndReset) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+
+  file.write(
+      "[output.DP-1]\nhdr_max_luminance = 1000\nhdr_max_average_luminance = 250.5\nhdr_min_luminance = 0.0005\n"
+  );
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().outputs.size(), size_t{1});
+  CHECK(store.config().outputs[0].hdrMaxLuminance == 1000.0);
+  CHECK(store.config().outputs[0].hdrMaxAverageLuminance == 250.5);
+  CHECK(store.config().outputs[0].hdrMinLuminance == 0.0005);
+
+  file.write("[output.DP-1]\nhdr_max_luminance = 20000\nhdr_min_luminance = 10\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().outputs[0].hdrMaxLuminance == 10000.0);
+  CHECK(store.config().outputs[0].hdrMinLuminance == 6.5535);
+  CHECK(containsDiagnostic(store, "output.DP-1.hdr_max_luminance = 20000 out of range"));
+
+  file.write("[output.DP-1]\nhdr_max_luminance = \"bright\"\n");
+  CHECK(store.reload().success);
+  CHECK(!store.config().outputs[0].hdrMaxLuminance.has_value());
+  CHECK(containsDiagnostic(store, "ignoring output.DP-1.hdr_max_luminance"));
+
+  file.write("[output.DP-1]\n");
+  CHECK(store.reload().success);
+  CHECK(!store.config().outputs[0].hdrMaxLuminance.has_value());
+  CHECK(!store.config().outputs[0].hdrMaxAverageLuminance.has_value());
+  CHECK(!store.config().outputs[0].hdrMinLuminance.has_value());
+}
+
 UMBRIEL_TEST(outputSdrTransferLoadsAndResetsToGamma22) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
