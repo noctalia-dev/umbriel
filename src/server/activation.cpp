@@ -242,8 +242,10 @@ namespace umbriel {
     );
   }
 
-  void
-  Activation::track(wlr_xdg_activation_token_v1* token, bool compositorIssued, pid_t launchPid, bool launchFloating) {
+  void Activation::track(
+      wlr_xdg_activation_token_v1* token, bool compositorIssued, pid_t launchPid, bool launchFloating,
+      std::string_view launchScratchpad
+  ) {
     auto* watch = new TokenWatch();
     watch->server = &m_server;
     watch->createdAt = std::chrono::steady_clock::now();
@@ -261,14 +263,14 @@ namespace umbriel {
       if (Output* output = m_server.outputFromWlr(m_server.preferredOutput());
           output != nullptr && output->workspaceGroup() != nullptr) {
         launchWorkspace = output->workspaceGroup()->active();
-        if (m_server.scratchpadManager() != nullptr) {
-          watch->launchScratchpad = m_server.scratchpadManager()->activeOn(output);
+        if (const ScratchpadManager* scratchpad = m_server.scratchpadManager()) {
+          watch->launchScratchpad = scratchpad->launchDestination(scratchpad->activeOn(output));
         }
       }
     } else if (watch->inputBacked) {
       if (View* source = viewForSurface(m_server, token->surface); source != nullptr) {
-        if (m_server.scratchpadManager() != nullptr) {
-          watch->launchScratchpad = m_server.scratchpadManager()->nameFor(source);
+        if (const ScratchpadManager* scratchpad = m_server.scratchpadManager()) {
+          watch->launchScratchpad = scratchpad->launchDestination(scratchpad->nameFor(source));
         }
         launchWorkspace = source->workspace();
         // A scratchpad window's launch returns to the workspace under the pad, as its own windows do.
@@ -282,10 +284,14 @@ namespace umbriel {
           source != nullptr && source->output() != nullptr && source->output()->workspaceGroup() != nullptr
       ) {
         launchWorkspace = source->output()->workspaceGroup()->active();
-        if (m_server.scratchpadManager() != nullptr) {
-          watch->launchScratchpad = m_server.scratchpadManager()->activeOn(source->output());
+        if (const ScratchpadManager* scratchpad = m_server.scratchpadManager()) {
+          watch->launchScratchpad = scratchpad->launchDestination(scratchpad->activeOn(source->output()));
         }
       }
+    }
+    // A pad that starts its own application names itself, whether or not it captures launches.
+    if (!launchScratchpad.empty()) {
+      watch->launchScratchpad = launchScratchpad;
     }
     if (launchWorkspace != nullptr && launchWorkspace->group() != nullptr) {
       watch->launchWorkspace = launchWorkspace->reserveForLaunch();
