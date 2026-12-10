@@ -1118,8 +1118,11 @@ namespace umbriel {
         && !definition->captureLaunches
         && definition->spawnWhenEmpty.empty();
     if (scratchpad->visible && (scratchpad->output == invokingOutput || nothingToShow)) {
+      const bool onInvokingOutput = scratchpad->output == invokingOutput;
       setVisible(name, false);
-      m_server->refocus(invokingOutput);
+      if (onInvokingOutput) {
+        m_server->refocus(invokingOutput);
+      }
       return true;
     }
     if (nothingToShow) {

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # harness: outputs=2
-# Closing an emptied capture_launches = false pad from the other output keeps keyboard focus on that output's window.
+# Closing an emptied capture_launches = false pad from the other output leaves keyboard focus where it was.
 set -euo pipefail
 
 readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
@@ -16,6 +16,11 @@ follows_mouse = "off"
 
 [[scratchpad]]
 name = "closed"
+capture_launches = false
+
+[[scratchpad]]
+name = "nonmodal"
+modal = false
 capture_launches = false
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
@@ -62,4 +67,22 @@ focused=$("$UMBRIEL" focused-window -j | jq -r .title)
   exit 1
 }
 
-echo "closing an emptied pad from the other output kept focus on that output's window"
+open_at member-nonmodal 640
+"$UMBRIEL" msg window-move-to-scratchpad nonmodal > /dev/null
+"$UMBRIEL" msg scratchpad-toggle nonmodal > /dev/null
+wait_field member-nonmodal visible true
+kill "$(field member-nonmodal pid)"
+wait_field member-nonmodal title ""
+
+"$UMBRIEL" msg window-focus "$(field home-pad id)" > /dev/null
+wait_field home-pad active true
+"$POINTER" 2560 720 move 1920 360
+"$UMBRIEL" msg scratchpad-toggle nonmodal > /dev/null
+"$UMBRIEL" settle
+focused=$("$UMBRIEL" focused-window -j | jq -r .title)
+[[ $focused == home-pad ]] || {
+  echo "closing a non-modal empty pad from the other output moved focus to '$focused': $("$UMBRIEL" windows --json)"
+  exit 1
+}
+
+echo "closing an emptied pad from the other output left keyboard focus unchanged"
