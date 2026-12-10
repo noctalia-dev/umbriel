@@ -1301,6 +1301,29 @@ namespace umbriel {
     std::rotate(above, self, std::next(self));
   }
 
+  void Overview::raiseCard(Card& card) {
+    auto& cards = card.owner->cards;
+    const auto self =
+        std::ranges::find_if(cards, [&card](const std::unique_ptr<Card>& other) { return other.get() == &card; });
+    // The top of its layer is just below the first card of a higher layer, or the end of the stack.
+    const int layer = cardLayer(*card.view);
+    const auto above = std::ranges::find_if(std::next(self), cards.end(), [layer](const std::unique_ptr<Card>& other) {
+      return cardLayer(*other->view) > layer;
+    });
+    if (above == std::next(self)) {
+      return;
+    }
+    // Directly above the card it now follows, so nodes kept beside the cards, such as close snapshots and the
+    // controls, keep their place.
+    const Card& below = **std::prev(above);
+    // A dragged card is reparented to the overview root, and siblings are the only valid placement anchors.
+    if (below.tree->node.parent != card.tree->node.parent) {
+      return;
+    }
+    wlr_scene_node_place_above(&card.tree->node, &below.tree->node);
+    std::rotate(self, std::next(self), above);
+  }
+
   void Overview::snapshotCardForClose(Card& card) {
     if (card.tree == nullptr || card.owner == nullptr || card.owner->output == nullptr || card.view == nullptr) {
       return;
@@ -1788,9 +1811,10 @@ namespace umbriel {
       if (workspace == nullptr) {
         continue;
       }
-      // One pass per cardLayer, so cards are created already in stacking order.
+      // One pass per cardLayer, so cards are created already in stacking order. Floating windows stack in the
+      // workspace's floating stack order, as their real trees do.
       for (int pass = 0; pass < 3; ++pass) {
-        for (View* view : workspace->allViews()) {
+        for (View* view : pass == 1 ? workspace->floatingStack() : workspace->allViews()) {
           if (view == nullptr || !view->mapped() || (view->pinned() && !m_spread)) {
             continue;
           }
@@ -2012,6 +2036,14 @@ namespace umbriel {
       m_server->focusView(focus, FocusReason::PointerPress);
       if (focus->workspace() != nullptr && focus->workspace()->layoutConfig().scrolling.centerOnOverviewSelect) {
         focus->workspace()->centerFocusedColumn();
+      }
+      // The focus raised the real window, but its tree stays hidden until the zoom ends: raise the card too, so the
+      // closing zoom already shows the window on top instead of it jumping there afterwards.
+      View* root = focus->placementRoot();
+      if (root->workspace() != nullptr && root->workspace()->focusedView() == root) {
+        if (Card* card = findCard(root); card != nullptr) {
+          raiseCard(*card);
+        }
       }
     }
     beginClose(focus, 0, warpCursor);

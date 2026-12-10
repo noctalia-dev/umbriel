@@ -408,6 +408,8 @@ namespace umbriel {
     Card* createCard(OutputState& state, View* view, size_t workspaceIndex);
     // Restacks a card appended to `state.cards` into its layer: above tiled cards, below floating and fullscreen ones.
     void stackCard(OutputState& state, Card& card);
+    // Raises a card to the top of its layer, in both the scene and the hit-testing order, as focusing raises its view.
+    void raiseCard(Card& card);
     void snapshotCardForClose(Card& card);
     // Destroys an output state's tree, first moving its fading close snapshots to the overview root.
     void destroyStateTree(OutputState& state);
