@@ -811,10 +811,11 @@ UMBRIEL_TEST(aFillingColumnReservesTheStrutBandItBleedsInto) {
     return LayoutConstraints{.maximizedToEdges = view == stub(0)};
   });
   const int filling = kViewport + 2 * fixture.config.edgePad;
+  const int border = fixture.config.totalGap - fixture.config.edgePad;
   CHECK_EQ(fixture.layout.columnWidth(0, kViewport), filling);
-  // Leading strut for the filling column, trailing strut before its neighbor.
-  CHECK_EQ(fixture.layout.columnX(0, kViewport), 17);
-  CHECK_EQ(fixture.layout.columnX(1, kViewport), 17 + filling + fixture.config.totalGap + 23);
+  // Struts less the border the window does not draw.
+  CHECK_EQ(fixture.layout.columnX(0, kViewport), 17 - border);
+  CHECK_EQ(fixture.layout.columnX(1, kViewport), 17 - border + filling + fixture.config.totalGap + 23 - border);
 }
 
 UMBRIEL_TEST(aFillingColumnInAVerticalStripReservesTheTopAndBottomStruts) {
@@ -824,8 +825,36 @@ UMBRIEL_TEST(aFillingColumnInAVerticalStripReservesTheTopAndBottomStruts) {
   CHECK(fixture.layout.setWidthFraction(1, 0.5));
   fixture.layout.setConstraints([](const View* view) { return LayoutConstraints{.fullscreen = view == stub(0)}; });
   const int filling = kVerticalViewport + 2 * fixture.config.edgePad;
-  CHECK_EQ(fixture.layout.columnX(0, kVerticalViewport), 31);
-  CHECK_EQ(fixture.layout.columnX(1, kVerticalViewport), 31 + filling + fixture.config.totalGap + 41);
+  const int border = fixture.config.totalGap - fixture.config.edgePad;
+  CHECK_EQ(fixture.layout.columnX(0, kVerticalViewport), 31 - border);
+  CHECK_EQ(fixture.layout.columnX(1, kVerticalViewport), 31 - border + filling + fixture.config.totalGap + 41 - border);
+}
+
+// A filling window has no border, so a neighbor's content sits one gap plus the neighbor's own border from it.
+UMBRIEL_TEST(aFillingColumnSitsOneGapFromItsBorderedNeighbors) {
+  for (const bool withStruts : {false, true}) {
+    for (const int gap : {0, 8}) {
+      Fixture fixture;
+      fixture.config.gap = gap;
+      fixture.config.totalGap = gap + 4;
+      fixture.config.edgePad = gap + 2;
+      if (withStruts) {
+        fixture.config.struts = {.left = 17, .right = 23};
+      }
+      const int viewport = kUsable.width - 2 * fixture.config.edgePad;
+      const int border = 2;
+      fixture.addColumns(3);
+      fixture.layout.setConstraints([](const View* view) {
+        return LayoutConstraints{.maximizedToEdges = view == stub(1)};
+      });
+      const int windowStart = fixture.layout.columnX(1, viewport) - fixture.config.struts.left;
+      const int windowEnd =
+          fixture.layout.columnX(1, viewport) + fixture.layout.columnWidth(1, viewport) + fixture.config.struts.right;
+      const int previousEnd = fixture.layout.columnX(0, viewport) + fixture.layout.columnWidth(0, viewport);
+      CHECK_EQ(windowStart - previousEnd, gap + border);
+      CHECK_EQ(fixture.layout.columnX(2, viewport) - windowEnd, gap + border);
+    }
+  }
 }
 
 UMBRIEL_TEST(fullscreenReservesExclusiveZonesInAdditionToStruts) {
@@ -841,8 +870,9 @@ UMBRIEL_TEST(fullscreenReservesExclusiveZonesInAdditionToStruts) {
     });
     const bool vertical = direction == ScrollingDirection::Vertical;
     const int viewport = vertical ? kVerticalViewport : kViewport;
-    const int before = vertical ? 31 + 40 : 17 + 160;
-    const int after = vertical ? 41 + 50 : 23 + 120;
+    const int border = fixture.config.totalGap - fixture.config.edgePad;
+    const int before = (vertical ? 31 + 40 : 17 + 160) - border;
+    const int after = (vertical ? 41 + 50 : 23 + 120) - border;
     const int leading = fixture.layout.columnWidth(0, viewport) + fixture.config.totalGap;
     const int filling = viewport + 2 * fixture.config.edgePad;
     CHECK_EQ(fixture.layout.columnX(1, viewport), leading + before);
@@ -999,8 +1029,8 @@ UMBRIEL_TEST(closingAnOffScreenFillingColumnCompensatesItsBleedToo) {
   fixture.layout.setConstraints([](const View* view) {
     return LayoutConstraints{.maximizedToEdges = view == stub(0)};
   });
-  // 17 of leading strut, 1280 of column, 12 of gap and 23 of trailing strut: the whole span column 0 held.
-  const double span = 17 + (kViewport + 2 * fixture.config.edgePad) + fixture.config.totalGap + 23;
+  // The whole span column 0 held: struts less the border, column and gap.
+  const double span = (17 - 2) + (kViewport + 2 * fixture.config.edgePad) + fixture.config.totalGap + (23 - 2);
   fixture.layout.setScroll(span);
   const int before = screenX(fixture.layout, 1);
 
@@ -1375,7 +1405,7 @@ UMBRIEL_TEST(onOverflowJudgesNoPairForALoneColumn) {
   fixture.layout.setConstraints([](const View*) { return LayoutConstraints{.fullscreen = true}; });
 
   fixture.layout.reevaluateColumn(0, kViewport);
-  CHECK_EQ(fixture.layout.scroll(), static_cast<double>(fixture.config.edgePad));
+  CHECK_EQ(fixture.layout.scroll(), static_cast<double>(fixture.layout.columnX(0, kViewport) + fixture.config.edgePad));
   CHECK(!fixture.layout.centeredRest());
 }
 
