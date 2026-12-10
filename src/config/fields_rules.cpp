@@ -42,6 +42,7 @@ namespace umbriel {
           registry::boolean("proportional_size", &ScratchpadConfig::proportionalSize),
           registry::boolean("modal", &ScratchpadConfig::modal),
           registry::boolean("sticky", &ScratchpadConfig::sticky),
+          registry::boolean("capture_launches", &ScratchpadConfig::captureLaunches),
           registry::table("layout", &ScratchpadConfig::layout, workspaceLayoutFields()),
       };
       return fields;

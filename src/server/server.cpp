@@ -1355,7 +1355,9 @@ namespace umbriel {
     }
   }
 
-  void Server::spawn(const char* command, const char* description, bool withActivationToken, bool floating) {
+  void Server::spawn(
+      const char* command, const char* description, bool withActivationToken, bool floating, std::string_view scratchpad
+  ) {
     if (m_socketName.empty()) {
       kLog.error("cannot spawn before the Wayland socket exists");
       return;
@@ -1432,7 +1434,7 @@ namespace umbriel {
     }
 
     if (launchToken != nullptr) {
-      m_activation->track(launchToken, true, pid, floating);
+      m_activation->track(launchToken, true, pid, floating, scratchpad);
     }
     // Bound the label and the command so a long one cannot push the pid and unit past the log line cap; those two
     // are the only trace a program that starts nothing leaves. Bytes, not display width: a run of zero-width
