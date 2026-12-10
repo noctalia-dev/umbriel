@@ -364,6 +364,8 @@ namespace umbriel {
     const std::vector<View*>& allViews() const noexcept { return m_views; }
     // Floating frames from back to front, matching their workspace stacking order.
     const std::vector<View*>& floatingStack() const noexcept { return m_floatingStack; }
+    // Every view from back to front, in the order the scene draws their frames across the workspace's trees.
+    std::vector<View*> stackingOrder() const;
     bool hasViews() const { return !m_views.empty(); }
     // Whether the workspace holds a mapped window of its own. Pinned windows belong to the output and only ride along
     // with its active workspace, so they never make a workspace occupied.

@@ -37,6 +37,24 @@ namespace umbriel {
   namespace {
     constexpr Logger kLog("workspace");
 
+    // Sibling indices from the scene root down to `node`: comparing two paths compares where the scene draws them.
+    std::vector<size_t> scenePath(wlr_scene_node* node) {
+      std::vector<size_t> path;
+      for (; node->parent != nullptr; node = &node->parent->node) {
+        size_t index = 0;
+        wlr_scene_node* sibling = nullptr;
+        wl_list_for_each(sibling, &node->parent->children, link) {
+          if (sibling == node) {
+            break;
+          }
+          ++index;
+        }
+        path.push_back(index);
+      }
+      std::ranges::reverse(path);
+      return path;
+    }
+
     void refreshDropZonePreview(Server& server) {
       if (server.stopping()) {
         return;
@@ -545,6 +563,21 @@ namespace umbriel {
     }
     View::raiseInOrder(raised);
     raiseFloatingLayer();
+  }
+
+  std::vector<View*> Workspace::stackingOrder() const {
+    std::vector<std::pair<std::vector<size_t>, View*>> keyed;
+    keyed.reserve(m_views.size());
+    for (View* view : m_views) {
+      keyed.emplace_back(scenePath(&view->sceneTree()->node), view);
+    }
+    std::ranges::sort(keyed, {}, &std::pair<std::vector<size_t>, View*>::first);
+    std::vector<View*> order;
+    order.reserve(keyed.size());
+    for (const auto& entry : keyed) {
+      order.push_back(entry.second);
+    }
+    return order;
   }
 
   void Workspace::addView(View* view, bool attachToLayout, LayoutAttachOrigin origin, bool reconcile) {
