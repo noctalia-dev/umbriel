@@ -13,7 +13,7 @@ Run `overview-toggle spread`, or bind it like any [overview action](actions.md#o
 "Mod+Shift+O" = { action = "overview-toggle spread", repeat = false }
 ```
 
-A [touchpad gesture](input.md#touchpad-gestures) set to `"overview_spread"` opens it following the fingers. Escape, clicking the background, or `overview-toggle spread` again dismisses it. `overview-close` and `overview-toggle` close either overview; `overview-open` and `overview-open spread` switch to their mode when the other one is up.
+A [touchpad gesture](input.md#touchpad-gestures) set to `"overview_spread"` opens it following the fingers. Escape, clicking the background, or abandoning the opening swipe dismisses it and keeps the window that had focus. Closing it any other way, with `overview-toggle spread` again, `overview-close`, or the closing gesture, activates the highlighted window. `overview-close` and `overview-toggle` close either overview; `overview-open` and `overview-open spread` switch to their mode when the other one is up.
 
 ## Navigate
 

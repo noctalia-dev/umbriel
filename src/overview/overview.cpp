@@ -2019,9 +2019,25 @@ namespace umbriel {
     }
   }
 
-  void Overview::close() { beginClose(nullptr); }
+  void Overview::close() { dismiss(0); }
 
-  void Overview::closeToWorkspace(Workspace* workspace, View* focus, bool warpCursor) {
+  void Overview::dismiss(double releaseVelocity) {
+    // The spread works like a switcher: a close that is not a cancel activates the highlighted window. One that already
+    // has focus on its active workspace is restored plainly, without a column reveal or a cursor warp.
+    View* target = m_spread ? m_spreadSelected : nullptr;
+    if (target == nullptr || !target->mapped()) {
+      beginClose(nullptr, releaseVelocity);
+      return;
+    }
+    const Workspace* workspace = target->workspace();
+    if (workspace != nullptr && workspace->active() && workspace->focusedView() == target) {
+      beginClose(target, releaseVelocity);
+    } else {
+      closeToWorkspace(target->workspace(), target, true, releaseVelocity);
+    }
+  }
+
+  void Overview::closeToWorkspace(Workspace* workspace, View* focus, bool warpCursor, double releaseVelocity) {
     if (!m_active || m_closing) {
       return;
     }
@@ -2046,7 +2062,7 @@ namespace umbriel {
         }
       }
     }
-    beginClose(focus, 0, warpCursor);
+    beginClose(focus, releaseVelocity, warpCursor);
   }
 
   void Overview::beginClose(View* focus, double releaseVelocity, bool warpCursor) {
@@ -2358,12 +2374,15 @@ namespace umbriel {
     if (!m_active) {
       return;
     }
-    m_gestureOpenedHere = false;
+    // An opening swipe abandoned before it committed is a cancel, not a choice.
+    const bool abandonedOpen = std::exchange(m_gestureOpenedHere, false);
     if (commitOpen) {
       startAnimation(1.0, false, releaseVelocity);
-      return;
+    } else if (abandonedOpen) {
+      beginClose(nullptr, releaseVelocity);
+    } else {
+      dismiss(releaseVelocity);
     }
-    beginClose(nullptr, releaseVelocity);
   }
 
   // -: hooks
