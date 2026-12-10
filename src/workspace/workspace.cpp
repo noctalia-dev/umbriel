@@ -1873,11 +1873,9 @@ namespace umbriel {
     // own shows at once, centered in its slot. A member whose resize is still animating already shows a stretched
     // frame, so it bends from there instead of holding again, and steps that outpace its client's redraw (a held resize
     // key) keep it moving.
-    // A pointer resize holds every step, however small: its neighbors otherwise move before the client redraws and
-    // open a gap beside it.
-    const int resizeThresholdPx = pointerResize ? 0 : 10;
-    const auto significantResize = [resizeThresholdPx](const wlr_box& from, const wlr_box& to) {
-      return std::max(std::abs(to.width - from.width), std::abs(to.height - from.height)) > resizeThresholdPx;
+    constexpr int kResizeAnimationThresholdPx = 10;
+    const auto significantResize = [](const wlr_box& from, const wlr_box& to) {
+      return std::max(std::abs(to.width - from.width), std::abs(to.height - from.height)) > kResizeAnimationThresholdPx;
     };
     const auto resizing = [this](const View* view) {
       return m_motion.size.animating()
@@ -1886,7 +1884,7 @@ namespace umbriel {
                    && (entry.from.width != entry.to.width || entry.from.height != entry.to.height);
              });
     };
-    const bool wait = (animate || pointerResize)
+    const bool wait = animate
         && (std::ranges::any_of(
                 views,
                 [&](const LayoutMotion::ViewEntry& entry) {
@@ -2033,9 +2031,8 @@ namespace umbriel {
       const LayoutMotion::ViewEntry& entry = m_motion.views[i];
       const bool resized = significantResize(entry.from, entry.to);
       entry.view->beginLayoutMotion(entry.direction);
-      // Snapshot the view as it currently appears before presentTiledBox() updates presentation for the wait. A pointer
-      // resize needs none: its grab already draws each live frame 1:1, cropped to the held box.
-      if (wait && resized && !pointerResize && !std::ranges::contains(m_motion.frozen, entry.view)) {
+      // Snapshot the view as it currently appears before presentTiledBox() updates presentation for the wait.
+      if (wait && resized && !std::ranges::contains(m_motion.frozen, entry.view)) {
         if (const CloseSnapshotId id = entry.view->captureHeldSnapshot(); id != kInvalidCloseSnapshot) {
           trackCloseSnapshot(id, entry.view->presentedBox(), entry.view->sceneTree()->node.parent == m_tiledLayer);
           m_heldCloseSnapshots.push_back(id);
