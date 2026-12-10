@@ -860,6 +860,29 @@ UMBRIEL_TEST(aFillingColumnInAVerticalStripReservesTheTopAndBottomStruts) {
   CHECK_EQ(fixture.layout.columnX(1, kVerticalViewport), 31 + filling + fixture.config.gap + 2 + 41);
 }
 
+UMBRIEL_TEST(fullscreenReservesExclusiveZonesInAdditionToStruts) {
+  for (const auto direction : {ScrollingDirection::Horizontal, ScrollingDirection::Vertical}) {
+    Fixture fixture(direction);
+    fixture.config.struts = {.left = 17, .right = 23, .top = 31, .bottom = 41};
+    fixture.addColumns(3);
+    fixture.layout.setConstraints([](const View* view) {
+      return LayoutConstraints{
+          .fullscreen = view == stub(1),
+          .fullscreenInsets = {.left = 160, .right = 120, .top = 40, .bottom = 50},
+      };
+    });
+    const bool vertical = direction == ScrollingDirection::Vertical;
+    const int viewport = vertical ? kVerticalViewport : kViewport;
+    const int before = vertical ? 31 + 40 : 17 + 160;
+    const int after = vertical ? 41 + 50 : 23 + 120;
+    const int mixedGap = fixture.config.gap + 2;
+    const int leading = fixture.layout.columnWidth(0, viewport) + mixedGap;
+    const int filling = viewport + 2 * fixture.config.edgePad;
+    CHECK_EQ(fixture.layout.columnX(1, viewport), leading + before);
+    CHECK_EQ(fixture.layout.columnX(2, viewport), leading + before + filling + mixedGap + after);
+  }
+}
+
 UMBRIEL_TEST(preservedFullWidthSurvivesEdgeMaximizeToggle) {
   Fixture fixture;
   fixture.addColumns(1);

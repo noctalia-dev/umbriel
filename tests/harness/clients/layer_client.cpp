@@ -604,17 +604,17 @@ int main(int argc, char** argv) {
   setvbuf(stdout, nullptr, _IOLBF, 0);
   if (argc < 3) {
     std::println(
-        "usage: layer-client <output> <exclusive-height-or-zero-background> [bottom-layer|overlay-layer] "
+        "usage: layer-client <output> <exclusive-size-or-zero-background> [bottom-layer|overlay-layer] "
         "[log-configures] [commit-on-stdin] "
         "[keyboard=none|on-demand|exclusive] [release-on-escape] [popup-on-click|popup-on-release] "
-        "[popup-color=<ARGB>]"
+        "[popup-color=<ARGB>] [exclusive-edge=top|bottom|left|right]"
     );
     return EXIT_FAILURE;
   }
   const std::string outputName = argv[1];
-  const int exclusiveHeight = std::stoi(argv[2]);
-  if (exclusiveHeight < 0) {
-    std::println(stderr, "layer-client: exclusive height must not be negative");
+  const int exclusiveSize = std::stoi(argv[2]);
+  if (exclusiveSize < 0) {
+    std::println(stderr, "layer-client: exclusive size must not be negative");
     return EXIT_FAILURE;
   }
 
@@ -623,6 +623,7 @@ int main(int argc, char** argv) {
   bool bottom = false;
   bool overlay = false;
   bool commitOnStdin = false;
+  uint32_t exclusiveEdge = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP;
   for (int index = 3; index < argc; ++index) {
     const std::string option = argv[index];
     if (option == "bottom-layer") {
@@ -645,6 +646,14 @@ int main(int argc, char** argv) {
       state.popupOnClick = true;
     } else if (option == "popup-on-release") {
       state.popupOnRelease = true;
+    } else if (option == "exclusive-edge=top") {
+      exclusiveEdge = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP;
+    } else if (option == "exclusive-edge=bottom") {
+      exclusiveEdge = ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
+    } else if (option == "exclusive-edge=left") {
+      exclusiveEdge = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT;
+    } else if (option == "exclusive-edge=right") {
+      exclusiveEdge = ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
     } else if (option.starts_with("popup-color=")) {
       const char* color = option.c_str() + std::strlen("popup-color=");
       char* end = nullptr;
@@ -661,7 +670,7 @@ int main(int argc, char** argv) {
     }
   }
 
-  const bool background = !bottom && !overlay && exclusiveHeight == 0;
+  const bool background = !bottom && !overlay && exclusiveSize == 0;
   if (background) {
     state.fillColor = 0xFF5577AA;
   } else if (bottom) {
@@ -725,15 +734,19 @@ int main(int argc, char** argv) {
     if (overlay) {
       zwlr_layer_surface_v1_set_exclusive_zone(state.layerSurface, -1);
     }
+  } else if (background) {
+    zwlr_layer_surface_v1_set_size(state.layerSurface, 0, 0);
+    anchors |= ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
+    zwlr_layer_surface_v1_set_exclusive_zone(state.layerSurface, -1);
   } else {
-    zwlr_layer_surface_v1_set_size(state.layerSurface, 0, background ? 0U : static_cast<uint32_t>(exclusiveHeight));
-    anchors |= ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
-    if (background) {
-      anchors |= ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
-      zwlr_layer_surface_v1_set_exclusive_zone(state.layerSurface, -1);
-    } else {
-      zwlr_layer_surface_v1_set_exclusive_zone(state.layerSurface, exclusiveHeight);
-    }
+    const bool side =
+        exclusiveEdge == ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT || exclusiveEdge == ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
+    const auto size = static_cast<uint32_t>(exclusiveSize);
+    zwlr_layer_surface_v1_set_size(state.layerSurface, side ? size : 0U, side ? 0U : size);
+    anchors = exclusiveEdge
+        | (side ? ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
+                : ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+    zwlr_layer_surface_v1_set_exclusive_zone(state.layerSurface, exclusiveSize);
   }
   zwlr_layer_surface_v1_set_anchor(state.layerSurface, anchors);
   if (commitOnStdin) {

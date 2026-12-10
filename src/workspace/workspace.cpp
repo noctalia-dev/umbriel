@@ -69,13 +69,33 @@ namespace umbriel {
     LayoutConstraints viewLayoutConstraints(const View* view) {
       const SizeHints hints = view != nullptr ? view->sizeHints() : SizeHints{};
       const int titleBar = view != nullptr ? view->titleBarHeight() : 0;
+      const bool fullscreen = view != nullptr && view->layoutFullscreen();
+      LayoutStruts fullscreenInsets;
+      if (fullscreen) {
+        const Workspace* workspace = view->workspace();
+        const Output* output =
+            workspace != nullptr && workspace->group() != nullptr ? workspace->group()->output() : nullptr;
+        if (output != nullptr) {
+          const wlr_box full = output->layoutBox();
+          const wlr_box usable = output->usableArea();
+          if (!wlr_box_empty(&usable)) {
+            fullscreenInsets = {
+                .left = std::max(0, usable.x - full.x),
+                .right = std::max(0, full.x + full.width - usable.x - usable.width),
+                .top = std::max(0, usable.y - full.y),
+                .bottom = std::max(0, full.y + full.height - usable.y - usable.height),
+            };
+          }
+        }
+      }
       return {
           .minWidth = hints.minWidth,
           .minHeight = hints.minHeight + titleBar,
           .maxWidth = hints.maxWidth,
           .maxHeight = hints.maxHeight > 0 ? hints.maxHeight + titleBar : 0,
-          .fullscreen = view != nullptr && view->layoutFullscreen(),
+          .fullscreen = fullscreen,
           .maximizedToEdges = view != nullptr && view->maximizedToEdges(),
+          .fullscreenInsets = fullscreenInsets,
       };
     }
 
@@ -1508,6 +1528,12 @@ namespace umbriel {
       wlr_scene_tree_set_clip(m_tree, &clip);
     }
 
+    // A changed exclusive zone changes the fullscreen lane's bleed and snap position.
+    if (m_focusedView != nullptr
+        && m_focusedView->layoutFullscreen()
+        && !wlr_box_equal(&usable, &m_lastArrangeUsable)) {
+      ensureFocusedVisible();
+    }
     m_layout->arrange(applyLayoutStruts(usable, m_layoutConfig.struts));
     // Tab visibility follows the layout on hidden workspaces too, so a workspace always comes back showing the right
     // tabs.
@@ -1873,11 +1899,9 @@ namespace umbriel {
     // own shows at once, centered in its slot. A member whose resize is still animating already shows a stretched
     // frame, so it bends from there instead of holding again, and steps that outpace its client's redraw (a held resize
     // key) keep it moving.
-    // A pointer resize holds every step, however small: its neighbors otherwise move before the client redraws and
-    // open a gap beside it.
-    const int resizeThresholdPx = pointerResize ? 0 : 10;
-    const auto significantResize = [resizeThresholdPx](const wlr_box& from, const wlr_box& to) {
-      return std::max(std::abs(to.width - from.width), std::abs(to.height - from.height)) > resizeThresholdPx;
+    constexpr int kResizeAnimationThresholdPx = 10;
+    const auto significantResize = [](const wlr_box& from, const wlr_box& to) {
+      return std::max(std::abs(to.width - from.width), std::abs(to.height - from.height)) > kResizeAnimationThresholdPx;
     };
     const auto resizing = [this](const View* view) {
       return m_motion.size.animating()
@@ -1886,7 +1910,7 @@ namespace umbriel {
                    && (entry.from.width != entry.to.width || entry.from.height != entry.to.height);
              });
     };
-    const bool wait = (animate || pointerResize)
+    const bool wait = animate
         && (std::ranges::any_of(
                 views,
                 [&](const LayoutMotion::ViewEntry& entry) {
@@ -2033,9 +2057,8 @@ namespace umbriel {
       const LayoutMotion::ViewEntry& entry = m_motion.views[i];
       const bool resized = significantResize(entry.from, entry.to);
       entry.view->beginLayoutMotion(entry.direction);
-      // Snapshot the view as it currently appears before presentTiledBox() updates presentation for the wait. A pointer
-      // resize needs none: its grab already draws each live frame 1:1, cropped to the held box.
-      if (wait && resized && !pointerResize && !std::ranges::contains(m_motion.frozen, entry.view)) {
+      // Snapshot the view as it currently appears before presentTiledBox() updates presentation for the wait.
+      if (wait && resized && !std::ranges::contains(m_motion.frozen, entry.view)) {
         if (const CloseSnapshotId id = entry.view->captureHeldSnapshot(); id != kInvalidCloseSnapshot) {
           trackCloseSnapshot(id, entry.view->presentedBox(), entry.view->sceneTree()->node.parent == m_tiledLayer);
           m_heldCloseSnapshots.push_back(id);
