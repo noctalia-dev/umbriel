@@ -13,6 +13,13 @@ option(
 )
 option('jemalloc', type: 'feature', value: 'auto', description: 'Use jemalloc on glibc builds')
 option(
+  'init',
+  type: 'combo',
+  choices: ['systemd', 'dinit', 'both'],
+  value: 'both',
+  description: 'Install and use session services for the selected init system(s)',
+)
+option(
   'tracy',
   type: 'feature',
   value: 'disabled',
