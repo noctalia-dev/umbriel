@@ -764,6 +764,10 @@ namespace umbriel {
       wl_event_source_remove(m_rendererRecoveryIdle);
       m_rendererRecoveryIdle = nullptr;
     }
+    if (m_compositorRestartIdle != nullptr) {
+      wl_event_source_remove(m_compositorRestartIdle);
+      m_compositorRestartIdle = nullptr;
+    }
     if (m_suspensionSyncIdle != nullptr) {
       wl_event_source_remove(m_suspensionSyncIdle);
       m_suspensionSyncIdle = nullptr;
@@ -2008,6 +2012,7 @@ namespace umbriel {
   }
 
   void Server::emitRendererLostForTest() { wl_signal_emit_mutable(&m_renderer->events.lost, nullptr); }
+  void Server::emitCompositorRestartForTest() { requestCompositorRestart(); }
 
   bool Server::injectPlaneCursor(std::string_view spec, std::string* error) {
     std::istringstream stream{std::string(spec)};
