@@ -67,15 +67,6 @@ namespace umbriel {
     // A width no caption reaches, to measure one uncut. Pango widths are in 1/1024 pixel units in an int.
     constexpr int kUncutCaptionWidth = 1 << 16;
 
-    // Stacking layer of a window's card: tiled, then floating, then fullscreen, the per-workspace scene layer split, so
-    // overlapping cards stack the way the real windows do.
-    int cardLayer(const View& view) {
-      if (view.currentFullscreen()) {
-        return 2;
-      }
-      return view.tiled() ? 0 : 1;
-    }
-
     // Offset of an item of `itemExtent` along a card edge at `origin` with `extent`: just far enough to clear
     // `clipStart`, the start of the usable area, never past the card's opposite inset, where a card scrolled out of
     // view keeps it.
@@ -1273,7 +1264,6 @@ namespace umbriel {
     }
     Card* raw = card.get();
     state.cards.push_back(std::move(card));
-    stackCard(state, *raw);
     m_shortcutsDirty = true;
     m_spreadLayoutDirty = true;
 
@@ -1285,43 +1275,44 @@ namespace umbriel {
     return raw;
   }
 
-  void Overview::stackCard(OutputState& state, Card& card) {
-    // A card added while the overview is up starts on top. Move it below the first card of a higher layer, in both the
-    // scene and the hit-testing order, so a new tiled window does not cover the floating ones.
-    const int layer = cardLayer(*card.view);
-    const auto above = std::ranges::find_if(state.cards, [&card, layer](const std::unique_ptr<Card>& other) {
-      return other.get() != &card && cardLayer(*other->view) > layer;
-    });
-    if (above == state.cards.end()) {
+  void Overview::restackCards(OutputState& state) {
+    // Cards stack the way the real windows do, row by row, in both the scene and the hit-testing order.
+    const WorkspaceGroup* group = state.output->workspaceGroup();
+    if (group == nullptr) {
       return;
     }
-    wlr_scene_node_place_below(&card.tree->node, &(*above)->tree->node);
-    const auto self =
-        std::ranges::find_if(state.cards, [&card](const std::unique_ptr<Card>& other) { return other.get() == &card; });
-    std::rotate(above, self, std::next(self));
-  }
-
-  void Overview::raiseCard(Card& card) {
-    auto& cards = card.owner->cards;
-    const auto self =
-        std::ranges::find_if(cards, [&card](const std::unique_ptr<Card>& other) { return other.get() == &card; });
-    // The top of its layer is just below the first card of a higher layer, or the end of the stack.
-    const int layer = cardLayer(*card.view);
-    const auto above = std::ranges::find_if(std::next(self), cards.end(), [layer](const std::unique_ptr<Card>& other) {
-      return cardLayer(*other->view) > layer;
-    });
-    if (above == std::next(self)) {
+    std::vector<View*> order;
+    for (size_t row = 0; row < group->workspaceCount(); ++row) {
+      if (const Workspace* workspace = group->workspaceAt(row); workspace != nullptr) {
+        std::ranges::copy(workspace->stackingOrder(), std::back_inserter(order));
+      }
+    }
+    const auto rank = [&order](const std::unique_ptr<Card>& card) {
+      return std::ranges::find(order, card->view) - order.begin();
+    };
+    if (std::ranges::is_sorted(state.cards, {}, rank)) {
       return;
     }
-    // Directly above the card it now follows, so nodes kept beside the cards, such as close snapshots and the
-    // controls, keep their place.
-    const Card& below = **std::prev(above);
-    // A dragged card is reparented to the overview root, and siblings are the only valid placement anchors.
-    if (below.tree->node.parent != card.tree->node.parent) {
+    // A dragged card sits in the overview root. The others restack upward from the lowest one's slot, so nodes kept
+    // below the cards stay below them.
+    wlr_scene_tree* parent = cardParent(state);
+    const auto stacked = [parent](const std::unique_ptr<Card>& card) { return card->tree->node.parent == parent; };
+    const auto lowest = std::ranges::find_if(state.cards, stacked);
+    if (lowest == state.cards.end()) {
       return;
     }
-    wlr_scene_node_place_above(&card.tree->node, &below.tree->node);
-    std::rotate(self, std::next(self), above);
+    wlr_scene_node* anchor = &(*lowest)->tree->node;
+    std::ranges::stable_sort(state.cards, {}, rank);
+    wlr_scene_node* previous = nullptr;
+    for (const auto& card : state.cards | std::views::filter(stacked)) {
+      wlr_scene_node* node = &card->tree->node;
+      if (previous != nullptr) {
+        wlr_scene_node_place_above(node, previous);
+      } else if (node != anchor) {
+        wlr_scene_node_place_below(node, anchor);
+      }
+      previous = node;
+    }
   }
 
   void Overview::snapshotCardForClose(Card& card) {
@@ -1521,6 +1512,7 @@ namespace umbriel {
       return;
     }
     createCard(*state, view, workspace->index());
+    restackCards(*state);
     layoutOutput(*state);
     wlr_output_schedule_frame(state->output->wlr());
   }
@@ -1811,16 +1803,10 @@ namespace umbriel {
       if (workspace == nullptr) {
         continue;
       }
-      // One pass per cardLayer, so cards are created already in stacking order. Floating windows stack in the
-      // workspace's floating stack order, as their real trees do.
-      for (int pass = 0; pass < 3; ++pass) {
-        for (View* view : pass == 1 ? workspace->floatingStack() : workspace->allViews()) {
-          if (view == nullptr || !view->mapped() || (view->pinned() && !m_spread)) {
-            continue;
-          }
-          if (cardLayer(*view) == pass) {
-            createCard(state, view, row);
-          }
+      // Created bottom to top, each on top of the last, so the cards start in the windows' stacking order.
+      for (View* view : workspace->stackingOrder()) {
+        if (view != nullptr && view->mapped() && (!view->pinned() || m_spread)) {
+          createCard(state, view, row);
         }
       }
     }
@@ -2036,14 +2022,6 @@ namespace umbriel {
       m_server->focusView(focus, FocusReason::PointerPress);
       if (focus->workspace() != nullptr && focus->workspace()->layoutConfig().scrolling.centerOnOverviewSelect) {
         focus->workspace()->centerFocusedColumn();
-      }
-      // The focus raised the real window, but its tree stays hidden until the zoom ends: raise the card too, so the
-      // closing zoom already shows the window on top instead of it jumping there afterwards.
-      View* root = focus->placementRoot();
-      if (root->workspace() != nullptr && root->workspace()->focusedView() == root) {
-        if (Card* card = findCard(root); card != nullptr) {
-          raiseCard(*card);
-        }
       }
     }
     beginClose(focus, 0, warpCursor);
@@ -2384,6 +2362,7 @@ namespace umbriel {
     if (createCard(*state, view, workspace->index()) == nullptr) {
       return;
     }
+    restackCards(*state);
     assignShortcuts();
   }
 
@@ -2462,6 +2441,7 @@ namespace umbriel {
       dropCard(view);
     } else if (card == nullptr && state != nullptr && view->workspace() != nullptr) {
       createCard(*state, view, view->workspace()->index());
+      restackCards(*state);
     }
     if (state != nullptr) {
       layoutOutput(*state);
@@ -2474,8 +2454,7 @@ namespace umbriel {
     if (!m_active || view == nullptr || !view->mapped() || (view->pinned() && !m_spread)) {
       return;
     }
-    // Cards stack tiled, then floating (populateCards): rebuild so this one
-    // moves to its new layer instead of keeping its old spot.
+    // Rebuild, so the card takes the window's new place in the stack.
     rebuildCard(view);
     assignShortcuts();
   }
@@ -2566,6 +2545,7 @@ namespace umbriel {
     if (card == nullptr) {
       if (target != nullptr) {
         createCard(*target, view, workspace->index());
+        restackCards(*target);
         layoutOutput(*target);
         wlr_output_schedule_frame(target->output->wlr());
       }
@@ -2618,8 +2598,8 @@ namespace umbriel {
     destroyCardShadow(*moved);
     moved->owner = target;
     wlr_scene_node_reparent(&moved->tree->node, cardParent(*target));
-    Card& placed = *target->cards.emplace_back(std::move(moved));
-    stackCard(*target, placed);
+    target->cards.emplace_back(std::move(moved));
+    restackCards(*target);
     layoutOutput(*source);
     layoutOutput(*target);
     wlr_output_schedule_frame(source->output->wlr());
@@ -2698,6 +2678,10 @@ namespace umbriel {
     cancelNavigation();
     if (m_closing) {
       m_pendingFocus = nullptr;
+    }
+    // A focus restacks the real windows, hidden while the overview is up: the cards show the new order.
+    for (const auto& state : m_outputs) {
+      restackCards(*state);
     }
     applyProgress();
   }

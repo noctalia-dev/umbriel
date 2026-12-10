@@ -2,7 +2,8 @@
 # window-toggle-floating on a tiled window while the overview is open raises its card into the floating layer, and the
 # overview it leaves matches one built fresh after the toggle, shortcut badges included. A tiled window mapped while
 # the overview is open stacks its card below the floating ones. Selecting a floating card that another one covers raises
-# it before the closing zoom starts, not only once the overview has gone, and the next overview keeps that order.
+# it before the closing zoom starts, not only once the overview has gone, and the next overview keeps that order. Cards
+# of floating and fullscreen windows stack the way focus left the windows.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -156,6 +157,8 @@ echo 'selecting a covered floating card raised it through the closing zoom, publ
 # Reopened, the overview stacks the floating cards in the windows' stacking order: the base window the selection
 # raised covers the other card, though the other window was mapped later.
 "$UMBRIEL" clock-resume
+sed -i '/^\[animation\]$/,/^\[/{s/^enabled = true/enabled = false/;}' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
 "$UMBRIEL" msg overview-open > /dev/null
 "$UMBRIEL" settle
 grim "$IMAGE"
@@ -179,3 +182,29 @@ if ((covered != 0)); then
 fi
 
 echo 'a tiled window mapped while the overview is open stacks below the floating cards'
+
+# A fullscreen window covers the floating ones until a floating window takes focus and lifts them above it. The cards
+# follow the windows both ways, including for a focus taken while the overview stays open.
+"$UMBRIEL" msg overview-close > /dev/null
+"$UMBRIEL" settle
+"$UMBRIEL" msg window-focus "$(window_of stacking-tiled | jq -r .id)" > /dev/null
+"$UMBRIEL" msg window-toggle-fullscreen > /dev/null
+"$UMBRIEL" settle
+"$UMBRIEL" msg overview-open > /dev/null
+"$UMBRIEL" settle
+grim "$IMAGE"
+base_shown=$("$UMBRIEL_PIXEL_PROBE" "$IMAGE" count 'r > 0.5 && g < 0.2 && b < 0.2')
+if ((base_shown != 0)); then
+  echo "the focused fullscreen window's card left $base_shown pixels of the floating base card showing"
+  exit 1
+fi
+"$UMBRIEL" msg window-focus "$base_id" > /dev/null
+"$UMBRIEL" settle
+grim "$IMAGE"
+fullscreen_shown=$("$UMBRIEL_PIXEL_PROBE" "$IMAGE" count 'g > 0.5 && r < 0.2 && b < 0.2')
+if ((fullscreen_shown != 0)); then
+  echo "the fullscreen card drew $fullscreen_shown pixels over the floating base card that focus lifted above it"
+  exit 1
+fi
+
+echo 'overview cards stack floating and fullscreen windows in the order focus left their windows'
