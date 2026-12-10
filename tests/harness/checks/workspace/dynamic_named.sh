@@ -47,8 +47,15 @@ EOF
 [[workspace]]
 name = "RIGHT"
 home_output = "$right_output"
+order = 10
 EOF
   cat >> "$next_config" <<'EOF'
+
+[[workspace]]
+name = "GAMING"
+home_output = "HEADLESS-2"
+order = 20
+persistent = false
 
 [[workspace]]
 index = 2
@@ -69,6 +76,11 @@ default_focused = false
 [[window_rule]]
 match.app_id = "^dynamic-right$"
 default_workspace = "RIGHT"
+default_focused = false
+
+[[window_rule]]
+match.app_id = "^dynamic-gaming$"
+default_workspace = "GAMING"
 default_focused = false
 EOF
   mv "$next_config" "$UMBRIEL_CONFIG"
@@ -270,4 +282,46 @@ if ! "$UMBRIEL" workspaces --json | jq -e --arg id "$global_id" \
   exit 1
 fi
 
-echo "dynamic named workspaces preserve global identities through reload, placement, demotion, and pruning"
+# An ordered declaration that materializes on demand belongs after its named predecessor, not after occupied
+# anonymous workspaces. Keep the anonymous workspace active and its ID unchanged, with and without a leading sentinel.
+"$UMBRIEL" msg workspace-switch --index 2 --output HEADLESS-2 > /dev/null
+"$CLIENT" dynamic-occupied 800 600 > "$UMBRIEL_RUNTIME_DIR/dynamic-occupied.log" 2>&1 &
+wait_for_window_workspace dynamic-occupied "$right_sentinel_id"
+for empty_above in false true; do
+  if [[ $empty_above == true ]]; then
+    printf '\n[workspaces]\nempty_above = true\n' >> "$UMBRIEL_CONFIG"
+    "$UMBRIEL" msg config-reload > /dev/null
+  fi
+  "$UMBRIEL" settle
+  before=$("$UMBRIEL" workspaces --json | jq -c '[.[] | select(.output == "HEADLESS-2")]')
+  APP_ID=dynamic-gaming "$CLIENT" dynamic-gaming 800 600 > "$UMBRIEL_RUNTIME_DIR/dynamic-gaming.log" 2>&1 &
+  gaming_pid=$!
+  gaming_id=
+  for _ in $(seq 60); do
+    gaming_id=$(workspace_id HEADLESS-2 GAMING)
+    [[ -n $gaming_id ]] && break
+    sleep 0.05
+  done
+  [[ -n $gaming_id ]] || { echo "GAMING was not materialized"; exit 1; }
+  wait_for_window_workspace dynamic-gaming "$gaming_id"
+  "$UMBRIEL" settle
+  expected=$(jq -c --arg right "$right_id" --arg gaming "$gaming_id" '
+    [.[] | .id, (if .id == $right then $gaming else empty end)]
+  ' <<< "$before")
+  after=$("$UMBRIEL" workspaces --json | jq -c '[.[] | select(.output == "HEADLESS-2")]')
+  if ! jq -e --argjson expected "$expected" --arg gaming "$gaming_id" --arg occupied "$right_sentinel_id" '
+    map(.id) == $expected
+    and any(.[]; .id == $gaming and .named and .occupied)
+    and any(.[]; .id == $occupied and (.named | not) and .active and .occupied)
+  ' <<< "$after" > /dev/null; then
+    echo "ordered arrival did not insert before the occupied anonymous workspace (empty_above=$empty_above): $after"
+    exit 1
+  fi
+  if [[ $empty_above == false ]]; then
+    destroy_window dynamic-gaming "$gaming_pid"
+    "$UMBRIEL" settle
+    expect_missing_id "$gaming_id" "empty nonpersistent workspace"
+  fi
+done
+
+echo "dynamic named workspaces preserve global identities and order through reload, placement, demotion, and pruning"
