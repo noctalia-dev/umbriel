@@ -38,7 +38,6 @@ namespace umbriel {
               }
           ),
           registry::text("spawn_when_empty", &ScratchpadConfig::spawnWhenEmpty),
-          registry::boolean("open_when_empty", &ScratchpadConfig::openWhenEmpty),
           registry::boolean("hide_when_empty", &ScratchpadConfig::hideWhenEmpty),
           registry::boolean("proportional_size", &ScratchpadConfig::proportionalSize),
           registry::boolean("modal", &ScratchpadConfig::modal),

@@ -470,31 +470,6 @@ hide_when_empty = "true"
   CHECK(containsDiagnostic(store, "ignoring scratchpad[2].hide_when_empty (expected boolean)"));
 }
 
-UMBRIEL_TEST(scratchpadOpenWhenEmptyDefaultsToTrue) {
-  const TempConfig file;
-  file.write(R"(
-[[scratchpad]]
-name = "term"
-open_when_empty = false
-
-[[scratchpad]]
-name = "music"
-
-[[scratchpad]]
-name = "invalid"
-open_when_empty = "false"
-)");
-
-  ConfigStore& store = umbriel::configStore();
-  store.setRootPath(file.path(), true);
-  CHECK(store.reload().success);
-  CHECK_EQ(store.config().scratchpads.size(), size_t{3});
-  CHECK(!store.config().scratchpads[0].openWhenEmpty);
-  CHECK(store.config().scratchpads[1].openWhenEmpty);
-  CHECK(store.config().scratchpads[2].openWhenEmpty);
-  CHECK(containsDiagnostic(store, "ignoring scratchpad[2].open_when_empty (expected boolean)"));
-}
-
 UMBRIEL_TEST(scratchpadDefinitionsRequireValidUniqueNames) {
   const TempConfig file;
   file.write("[[scratchpad]]\nname = \"kept\"\n");

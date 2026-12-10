@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # harness: outputs=2
-# Closing an emptied open_when_empty = false pad from the other output keeps keyboard focus on that output's window.
+# Closing an emptied capture_launches = false pad from the other output keeps keyboard focus on that output's window.
 set -euo pipefail
 
 readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
@@ -16,7 +16,7 @@ follows_mouse = "off"
 
 [[scratchpad]]
 name = "closed"
-open_when_empty = false
+capture_launches = false
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 

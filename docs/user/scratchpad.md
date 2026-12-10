@@ -107,7 +107,7 @@ While the scratchpad [shows one window at a time](#one-window-at-a-time), that w
 
 Opening a scratchpad makes it the launch destination on that output, even when it is empty. Its backdrop appears immediately; an empty pad has no window receiving keyboard input. Window-relative bindings leave the workspace windows behind it untouched. Applications opened through `spawn` join that pad without a window rule. Launchers that pass a trusted XDG activation token can also carry this destination to a new window.
 
-Set `capture_launches = false` on a named scratchpad to keep launches out of it. A pad with `capture_launches = false` is never a launch destination: applications launched while it is shown, through `spawn`, a launcher, or one of its own windows, open on the workspace under it, whichever way the pad is shown. Windows still join it through `window-move-to-scratchpad`, a `default_scratchpad` rule, its own `spawn_when_empty`, or as a dialog of one of its windows. The implicit `default` scratchpad always captures launches.
+Set `capture_launches = false` on a named scratchpad to keep launches out of it. A pad with `capture_launches = false` is never a launch destination: applications launched while it is shown, through `spawn`, a launcher, or one of its own windows, open on the workspace under it, whichever way the pad is shown. Windows still join it through `window-move-to-scratchpad`, a `default_scratchpad` rule, its own `spawn_when_empty`, or as a dialog of one of its windows. The implicit `default` scratchpad always captures launches. Without a `spawn_when_empty` command, such a pad has nothing to show while empty: showing it does nothing, and an emptied pad that is still open closes instead.
 
 ```toml
 [[scratchpad]]
@@ -119,14 +119,6 @@ capture_launches = false
 The destination is recorded at launch. Hiding the pad before the application maps leaves its new window hidden in that pad. Replacing it with another pad does not redirect the pending launch or give its arriving window focus.
 
 Closing the last member leaves the empty pad open. Toggle it to dismiss it, or set [`hide_when_empty`](#hiding-an-emptied-scratchpad) to hide it automatically. Restoring the last member to its workspace hides the pad. A pad showing one window at a time also hides when that selected window closes.
-
-Set `open_when_empty = false` on a named scratchpad to keep it closed while it holds no windows. Showing it then does nothing unless it has a [`spawn_when_empty`](#launching-an-application-on-demand) command to run, and an emptied pad that is still open closes instead.
-
-```toml
-[[scratchpad]]
-name = "terminal"
-open_when_empty = false
-```
 
 Explicit output, workspace, scratchpad, or enabled pinning rules take priority over the captured scratchpad destination. Unrelated windows without a launch token keep their normal placement. Activating an existing application window does not move it into the scratchpad.
 

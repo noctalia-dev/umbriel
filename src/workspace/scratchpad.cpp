@@ -1112,9 +1112,11 @@ namespace umbriel {
       return false;
     }
     const ScratchpadConfig* definition = definitionFor(name);
-    // An empty pad that does not open empty and has nothing to launch only closes.
-    const bool nothingToShow =
-        !hasEntries(name) && definition != nullptr && !definition->openWhenEmpty && definition->spawnWhenEmpty.empty();
+    // An empty pad that keeps launches out and has nothing to launch has nothing to show, so it only closes.
+    const bool nothingToShow = !hasEntries(name)
+        && definition != nullptr
+        && !definition->captureLaunches
+        && definition->spawnWhenEmpty.empty();
     if (scratchpad->visible && (scratchpad->output == invokingOutput || nothingToShow)) {
       setVisible(name, false);
       m_server->refocus(invokingOutput);

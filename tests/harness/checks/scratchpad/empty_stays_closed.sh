@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Scratchpad show actions leave an empty pad with open_when_empty = false closed: focus stays on the workspace window
-# and the next launch tiles there.
+# Scratchpad show actions leave an empty pad with capture_launches = false closed, so focus stays on the workspace window.
 set -euo pipefail
 
 readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
@@ -12,7 +11,7 @@ enabled = false
 
 [[scratchpad]]
 name = "closed"
-open_when_empty = false
+capture_launches = false
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
@@ -36,13 +35,12 @@ wait_field empty-home active true
 
 for action in scratchpad-toggle scratchpad-window-cycle scratchpad-window-show-next; do
   "$UMBRIEL" msg "$action" closed > /dev/null 2>&1 || true
-  title="empty-${action#scratchpad-}"
-  "$UMBRIEL" msg spawn "exec '$CLIENT' '$title' 300 200 > '$UMBRIEL_RUNTIME_DIR/$title.log' 2>&1" > /dev/null
-  wait_field "$title" active true
-  [[ $(field "$title" scratchpad) == "" && $(field "$title" floating) == false ]] || {
-    echo "$action opened the empty scratchpad, so $title launched into it: $("$UMBRIEL" windows --json)"
+  "$UMBRIEL" settle
+  focused=$("$UMBRIEL" focused-window -j | jq -r .title)
+  [[ $focused == empty-home ]] || {
+    echo "$action opened the empty scratchpad and moved focus to '$focused': $("$UMBRIEL" windows --json)"
     exit 1
   }
 done
 
-echo "show actions left an empty scratchpad closed and launches tiled on the workspace"
+echo "show actions left an empty scratchpad closed and focus on the workspace window"
