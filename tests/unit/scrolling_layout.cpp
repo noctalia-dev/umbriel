@@ -799,6 +799,38 @@ UMBRIEL_TEST(maximizedToEdgesColumnFillsTheUsableAreaIgnoringFractions) {
   CHECK(!fixture.layout.isFullWidth(1));
 }
 
+UMBRIEL_TEST(viewportFillingColumnsReserveOnlyTheirNeighborsBorderSpace) {
+  for (const auto direction : {ScrollingDirection::Horizontal, ScrollingDirection::Vertical}) {
+    Fixture fixture(direction);
+    fixture.addColumns(4);
+    const bool vertical = direction == ScrollingDirection::Vertical;
+    const int viewport = vertical ? kVerticalViewport : kViewport;
+    const int firstWidth = fixture.layout.columnWidth(0, viewport);
+    const int lastWidth = fixture.layout.columnWidth(3, viewport);
+    fixture.layout.setConstraints([](const View* view) {
+      return LayoutConstraints{.fullscreen = view == stub(2), .maximizedToEdges = view == stub(1)};
+    });
+    const int filling = viewport + 2 * fixture.config.edgePad;
+    const int mixedGap = fixture.config.gap + 2;
+    CHECK_EQ(fixture.layout.columnWidth(0, viewport), firstWidth);
+    CHECK_EQ(fixture.layout.columnWidth(3, viewport), lastWidth);
+    CHECK_EQ(fixture.layout.columnX(1, viewport), firstWidth + mixedGap);
+    CHECK_EQ(fixture.layout.columnX(2, viewport), firstWidth + mixedGap + filling + fixture.config.gap);
+    const int lastX = firstWidth + 2 * mixedGap + 2 * filling + fixture.config.gap;
+    CHECK_EQ(fixture.layout.columnX(3, viewport), lastX);
+    CHECK_EQ(fixture.layout.maxScroll(viewport), lastX + lastWidth - viewport);
+
+    fixture.layout.arrange(kUsable);
+    for (int column = 0; column < 4; ++column) {
+      const wlr_box box = fixture.layout.targetBox(stub(column));
+      CHECK_EQ(vertical ? box.y : box.x, fixture.config.edgePad + fixture.layout.columnX(column, viewport));
+    }
+
+    fixture.layout.setConstraints([](const View*) { return LayoutConstraints{}; });
+    CHECK_EQ(fixture.layout.columnX(1, viewport), firstWidth + fixture.config.totalGap);
+  }
+}
+
 // A column that fills the viewport is presented against the usable area rather than the strut-inset strip, so the
 // strip has to reserve the strut band the window bleeds into. Without that reservation the next column keeps its old
 // offset and the window paints over it.
@@ -814,7 +846,7 @@ UMBRIEL_TEST(aFillingColumnReservesTheStrutBandItBleedsInto) {
   CHECK_EQ(fixture.layout.columnWidth(0, kViewport), filling);
   // Leading strut for the filling column, trailing strut before its neighbor.
   CHECK_EQ(fixture.layout.columnX(0, kViewport), 17);
-  CHECK_EQ(fixture.layout.columnX(1, kViewport), 17 + filling + fixture.config.totalGap + 23);
+  CHECK_EQ(fixture.layout.columnX(1, kViewport), 17 + filling + fixture.config.gap + 2 + 23);
 }
 
 UMBRIEL_TEST(aFillingColumnInAVerticalStripReservesTheTopAndBottomStruts) {
@@ -825,7 +857,7 @@ UMBRIEL_TEST(aFillingColumnInAVerticalStripReservesTheTopAndBottomStruts) {
   fixture.layout.setConstraints([](const View* view) { return LayoutConstraints{.fullscreen = view == stub(0)}; });
   const int filling = kVerticalViewport + 2 * fixture.config.edgePad;
   CHECK_EQ(fixture.layout.columnX(0, kVerticalViewport), 31);
-  CHECK_EQ(fixture.layout.columnX(1, kVerticalViewport), 31 + filling + fixture.config.totalGap + 41);
+  CHECK_EQ(fixture.layout.columnX(1, kVerticalViewport), 31 + filling + fixture.config.gap + 2 + 41);
 }
 
 UMBRIEL_TEST(preservedFullWidthSurvivesEdgeMaximizeToggle) {
@@ -977,8 +1009,8 @@ UMBRIEL_TEST(closingAnOffScreenFillingColumnCompensatesItsBleedToo) {
   fixture.layout.setConstraints([](const View* view) {
     return LayoutConstraints{.maximizedToEdges = view == stub(0)};
   });
-  // 17 of leading strut, 1280 of column, 12 of gap and 23 of trailing strut: the whole span column 0 held.
-  const double span = 17 + (kViewport + 2 * fixture.config.edgePad) + fixture.config.totalGap + 23;
+  // 17 of leading strut, 1280 of column, 10 of gap and 23 of trailing strut: the whole span column 0 held.
+  const double span = 17 + (kViewport + 2 * fixture.config.edgePad) + fixture.config.gap + 2 + 23;
   fixture.layout.setScroll(span);
   const int before = screenX(fixture.layout, 1);
 
@@ -988,6 +1020,22 @@ UMBRIEL_TEST(closingAnOffScreenFillingColumnCompensatesItsBleedToo) {
   fixture.layout.setScroll(fixture.layout.scroll() - shift);
 
   CHECK_EQ(screenX(fixture.layout, 0), before);
+}
+
+UMBRIEL_TEST(closingAnOffScreenMiddleFillingColumnRestoresTheGapBetweenItsNeighbors) {
+  Fixture fixture;
+  fixture.addColumns(4);
+  fixture.layout.setConstraints([](const View* view) {
+    return LayoutConstraints{.maximizedToEdges = view == stub(1)};
+  });
+  fixture.layout.setScroll(fixture.layout.columnX(2, kViewport));
+  const int before = screenX(fixture.layout, 2);
+
+  const double shift = fixture.layout.scrollShiftForColumnRemoval(1, kViewport);
+  CHECK_EQ(shift, kViewport + 2 * fixture.config.edgePad + fixture.config.gap);
+  fixture.layout.removeView(stub(1));
+  fixture.layout.setScroll(fixture.layout.scroll() - shift);
+  CHECK_EQ(screenX(fixture.layout, 1), before);
 }
 
 UMBRIEL_TEST(aColumnAtTheViewportEdgeIsNotCompensated) {

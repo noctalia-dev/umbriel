@@ -49,10 +49,10 @@ namespace umbriel {
     ) {
       const bool v = workspace.scrollingVertical();
       const int edgePad = workspace.layoutConfig().edgePad;
-      const int gap = workspace.layoutConfig().totalGap;
       const int viewportPrimary = workspace.scrollViewportExtent();
       const int columnCount = static_cast<int>(workspace.layout().columns().size());
       const int clampedGap = std::clamp(gapIndex, 0, columnCount);
+      const int gap = layout.columnGap(clampedGap);
 
       int hintPrimary = 0;
       if (columnCount == 0) {
@@ -277,8 +277,9 @@ namespace umbriel {
       int nearestGap = 0;
       double nearestDistance = std::abs(layoutPrimary);
       for (int gap = 1; gap <= columnCount; ++gap) {
-        const int boundary = gap == columnCount ? layout.columnX(gap, viewportPrimary) - totalGap
-                                                : layout.columnX(gap, viewportPrimary) - totalGap / 2;
+        const int spacing = layout.columnGap(gap);
+        const int boundary = gap == columnCount ? layout.columnX(gap, viewportPrimary) - spacing
+                                                : layout.columnX(gap, viewportPrimary) - spacing / 2;
         const double distance = std::abs(layoutPrimary - boundary);
         if (distance < nearestDistance) {
           nearestGap = gap;

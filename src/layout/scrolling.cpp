@@ -265,6 +265,15 @@ namespace umbriel {
       return false;
     }
 
+    int gapBetweenColumns(const Column& left, const Column& right, const Layout& layout) {
+      const auto& config = *layout.layoutConfig();
+      const int border = (config.totalGap - config.gap) / 2;
+      // Viewport-filling views are presented without borders, so reserve border space only for decorated neighbors.
+      return config.totalGap
+          - (columnFillsViewport(left, layout) ? border : 0)
+          - (columnFillsViewport(right, layout) ? border : 0);
+    }
+
     // Fullscreen and maximize-to-edges views are presented against the wider
     // usable area, so they bleed one strut past each end of the strut-inset
     // strip. The strip reserves that overhang, otherwise the neighboring column
@@ -547,13 +556,21 @@ namespace umbriel {
     return (viewportPrimary - total) / 2;
   }
 
+  int ScrollingLayout::columnGap(int rightColumn) const {
+    if (rightColumn <= 0 || rightColumn >= static_cast<int>(m_columns.size())) {
+      return m_config->totalGap;
+    }
+    return gapBetweenColumns(
+        m_columns[static_cast<size_t>(rightColumn - 1)], m_columns[static_cast<size_t>(rightColumn)], *this
+    );
+  }
+
   int ScrollingLayout::columnX(int columnIndex, int viewportPrimary) const {
     const int end = std::clamp(columnIndex, 0, static_cast<int>(m_columns.size()));
-    const int gap = m_config->totalGap;
     int x = centeringOffset(viewportPrimary);
     for (int i = 0; i < end; ++i) {
       const ColumnBleed bleed = columnBleed(m_columns[static_cast<size_t>(i)], *this);
-      x += bleed.before + columnWidth(i, viewportPrimary) + gap + bleed.after;
+      x += bleed.before + columnWidth(i, viewportPrimary) + columnGap(i + 1) + bleed.after;
     }
     if (columnIndex >= 0 && end < static_cast<int>(m_columns.size())) {
       // The column's own leading bleed. Presentation subtracts the same strut,
@@ -567,11 +584,13 @@ namespace umbriel {
     if (m_columns.empty()) {
       return 0;
     }
-    const int gap = m_config->totalGap;
-    int total = -gap;
+    int total = -m_config->totalGap;
     for (size_t i = 0; i < m_columns.size(); ++i) {
       const ColumnBleed bleed = columnBleed(m_columns[i], *this);
-      total += bleed.before + columnWidth(static_cast<int>(i), viewportPrimary) + gap + bleed.after;
+      total += bleed.before
+          + columnWidth(static_cast<int>(i), viewportPrimary)
+          + columnGap(static_cast<int>(i) + 1)
+          + bleed.after;
     }
     return std::max(0, total);
   }
@@ -1179,9 +1198,17 @@ namespace umbriel {
     // The lane frees its bleed on both sides too. columnX() already includes the
     // leading one, so measure the hidden extent from where that bleed starts.
     const ColumnBleed bleed = columnBleed(column, *this);
-    const auto span = static_cast<double>(
-        bleed.before + columnWidth(columnIndex, viewportPrimary) + m_config->totalGap + bleed.after
-    );
+    const bool hasPrevious = columnIndex > 0;
+    const bool hasNext = columnIndex + 1 < static_cast<int>(m_columns.size());
+    int removedGap = (hasPrevious ? columnGap(columnIndex) : 0) + (hasNext ? columnGap(columnIndex + 1) : 0);
+    if (hasPrevious && hasNext) {
+      // Removing a middle column replaces its two gaps with a single gap between the surviving neighbors.
+      removedGap -= gapBetweenColumns(
+          m_columns[static_cast<size_t>(columnIndex - 1)], m_columns[static_cast<size_t>(columnIndex + 1)], *this
+      );
+    }
+    const auto span =
+        static_cast<double>(bleed.before + columnWidth(columnIndex, viewportPrimary) + removedGap + bleed.after);
     const double hidden = m_scroll - static_cast<double>(columnX(columnIndex, viewportPrimary) - bleed.before);
     return std::clamp(hidden, 0.0, span);
   }
@@ -1272,7 +1299,14 @@ namespace umbriel {
     const int width = columnWidth(columnIndex, viewportPrimary);
     if (width >= viewportPrimary) {
       if (!column.restBeforeFill || !column.restBeforeFill->filling) {
-        column.restBeforeFill = Column::StripRest{.offset = m_scroll - lane, .centered = m_centeredRest};
+        // This snap runs after the state change. Recover the border space the column contributed to its leading
+        // gap before it became borderless, so restoring the saved rest does not shift the strip by that border.
+        const int previousBorder =
+            columnIndex > 0 && columnFillsViewport(column, *this) ? (m_config->totalGap - m_config->gap) / 2 : 0;
+        column.restBeforeFill = Column::StripRest{
+            .offset = m_scroll - lane - previousBorder,
+            .centered = m_centeredRest,
+        };
       }
       snapVisible(columnIndex, viewportPrimary);
       return;
@@ -1315,18 +1349,19 @@ namespace umbriel {
       const ColumnBleed bleed = columnBleed(column, *this);
       runningColumnX += bleed.before;
       const int primarySize = columnWidth(static_cast<int>(columnIndex), viewportPrimary);
+      const int primaryGap = columnGap(static_cast<int>(columnIndex) + 1);
       // Whatever narrowed the column, its next fill records the rest it then leaves.
       if (column.restBeforeFill && primarySize < viewportPrimary) {
         column.restBeforeFill->filling = false;
       }
       if (column.views.empty()) {
-        runningColumnX += primarySize + gap + bleed.after;
+        runningColumnX += primarySize + primaryGap + bleed.after;
         continue;
       }
       ensureWeightCount(column);
       const int primary =
           (v ? usable.y : usable.x) + edgePad + runningColumnX - static_cast<int>(std::lround(m_scroll));
-      runningColumnX += primarySize + gap + bleed.after;
+      runningColumnX += primarySize + primaryGap + bleed.after;
       // Rows stack as units: a window standing alone, or a tab group whose tabs all take the group's one share.
       const int rowCount = static_cast<int>(column.tabs.unitCount(column.views.size()));
       const int gapsTotal = std::max(0, rowCount - 1) * gap;

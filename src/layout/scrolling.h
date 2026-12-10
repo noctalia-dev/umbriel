@@ -33,6 +33,8 @@ namespace umbriel {
     double scroll() const { return m_scroll; }
     int columnX(int columnIndex, int viewportPrimary) const;
     int columnWidth(int columnIndex, int viewportPrimary) const;
+    // Content-to-content gap before rightColumn. Outside the strip, keep the nominal gap for drop hints.
+    int columnGap(int rightColumn) const;
     // The fraction a width step starts from: the stored one, or the width a client size hint holds the column at, so
     // steps past the hint do not pile up in the stored fraction and stall the steps back.
     double steppableWidthFraction(int columnIndex, int viewportPrimary) const;
