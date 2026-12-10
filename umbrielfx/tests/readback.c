@@ -1,9 +1,7 @@
 #include "render/egl.h"
 #include "render_fixture.h"
 
-#include <errno.h>
 #include <linux/dma-buf.h>
-#include <poll.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <wlr/interfaces/wlr_ext_image_capture_source_v1.h>
@@ -12,22 +10,12 @@
 
 #define TARGET_WIDTH 64
 #define TARGET_HEIGHT 48
-#define FENCE_TIMEOUT_MS 5000
 
+// DMA_BUF_SYNC_START also waits for the buffer's write fences, such as the
+// render fence a native pass attaches on submit.
 static bool dmabuf_sync(int fd, uint64_t flags) {
   struct dma_buf_sync sync = {.flags = flags | DMA_BUF_SYNC_READ};
   return ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync) == 0;
-}
-
-// Waits for the DMA-BUF's write fences. Where the pass renders natively, submit
-// only attaches its render fence to the buffer.
-static bool dmabuf_wait_written(int fd) {
-  struct pollfd poll_fd = {.fd = fd, .events = POLLIN};
-  int ret;
-  do {
-    ret = poll(&poll_fd, 1, FENCE_TIMEOUT_MS);
-  } while (ret < 0 && (errno == EINTR || errno == EAGAIN));
-  return ret > 0;
 }
 
 // Reads one ARGB8888 pixel straight from the DMA-BUF memory, bypassing EGL.
@@ -36,19 +24,18 @@ static bool read_mapped_pixel(struct wlr_buffer* buffer, int x, int y, uint32_t*
   if (!check(wlr_buffer_get_dmabuf(buffer, &dmabuf), "target exports a DMA-BUF")) {
     return false;
   }
-  if (!check(dmabuf_wait_written(dmabuf.fd[0]), "rendering into the DMA-BUF completes")) {
-    return false;
-  }
   const size_t size = dmabuf.offset[0] + (size_t)dmabuf.stride[0] * buffer->height;
   uint8_t* map = mmap(NULL, size, PROT_READ, MAP_SHARED, dmabuf.fd[0], 0);
   if (!check(map != MAP_FAILED, "target DMA-BUF maps")) {
     return false;
   }
-  dmabuf_sync(dmabuf.fd[0], DMA_BUF_SYNC_START);
-  memcpy(out, map + dmabuf.offset[0] + (size_t)y * dmabuf.stride[0] + (size_t)x * 4, sizeof(*out));
-  dmabuf_sync(dmabuf.fd[0], DMA_BUF_SYNC_END);
+  const bool synced = check(dmabuf_sync(dmabuf.fd[0], DMA_BUF_SYNC_START), "rendering into the DMA-BUF completes");
+  if (synced) {
+    memcpy(out, map + dmabuf.offset[0] + (size_t)y * dmabuf.stride[0] + (size_t)x * 4, sizeof(*out));
+    dmabuf_sync(dmabuf.fd[0], DMA_BUF_SYNC_END);
+  }
   munmap(map, size);
-  return true;
+  return synced;
 }
 
 static bool expect_pixel(struct wlr_buffer* buffer, int x, int y, uint32_t expected) {
