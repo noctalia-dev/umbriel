@@ -323,6 +323,11 @@ namespace umbriel {
     // grows the window from that edge until the size saturates. An edge the active
     // layout cannot resize leaves the window untouched.
     bool resizeFocusedEdge(uint32_t edges, double delta);
+    // Splits the space either side of the edge `view` shares with `across` evenly: two scrolling columns take half the
+    // viewport each, side by side; other tiles get equal sizes, keeping their combined size.
+    void evenOutTiledEdge(View& view, uint32_t edge, View& across);
+    // Moves an outer edge of a scrolling tile out to the screen edge, over the empty space beyond it.
+    void stretchTiledEdge(View& view, uint32_t edge);
     bool toggleFocusedFullWidth();
     bool toggleFocusedMaximizedToEdges();
     bool toggleFocusedFullscreen();
@@ -359,6 +364,8 @@ namespace umbriel {
     const std::vector<View*>& allViews() const noexcept { return m_views; }
     // Floating frames from back to front, matching their workspace stacking order.
     const std::vector<View*>& floatingStack() const noexcept { return m_floatingStack; }
+    // Every view from back to front, in the order the scene draws their frames across the workspace's trees.
+    std::vector<View*> stackingOrder() const;
     bool hasViews() const { return !m_views.empty(); }
     // Whether the workspace holds a mapped window of its own. Pinned windows belong to the output and only ride along
     // with its active workspace, so they never make a workspace occupied.
@@ -406,6 +413,11 @@ namespace umbriel {
     wlr_box tiledTargetBox(const View* view, const wlr_box& usable, const Layout* layout = nullptr) const;
     std::unique_ptr<Layout> previewLayout() const;
     int layoutAttachIndex(const View* view) const;
+    // Moves one edge of a tile `travel` layout pixels along its axis, as a pointer drag on it would.
+    bool moveTiledEdge(View& view, uint32_t edge, double travel);
+    // Gives the scrolling columns of `first` and the column right after it half the viewport each, shown side by side.
+    // False when the two are not neighbouring scrolling columns.
+    bool halveColumns(View& first, View& second);
     // Resize the focused floating window by usable-area fractions; an axis
     // without a fraction keeps its current basis size. False when no float is
     // focused or the usable area is degenerate.

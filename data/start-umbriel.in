@@ -84,14 +84,19 @@ dinit_environment_names() {
 }
 
 dinit_available() {
-  command -v dinitctl >/dev/null 2>&1 &&
+  { [ '@UMBRIEL_INIT@' = dinit ] || [ '@UMBRIEL_INIT@' = both ]; } &&
+    command -v dinitctl >/dev/null 2>&1 &&
     dinitctl --user --quiet list >/dev/null 2>&1
+}
+systemd_available() {
+  { [ '@UMBRIEL_INIT@' = systemd ] || [ '@UMBRIEL_INIT@' = both ]; } &&
+    command -v systemctl >/dev/null 2>&1 &&
+    systemctl --user show-environment >/dev/null 2>&1
 }
 session_manager=direct
 if [ -n "${DINIT_SOCKET_PATH:-}" ] && dinit_available; then
   session_manager=dinit
-elif command -v systemctl >/dev/null 2>&1 &&
-     systemctl --user show-environment >/dev/null 2>&1; then
+elif systemd_available; then
   session_manager=systemd
 elif dinit_available; then
   session_manager=dinit

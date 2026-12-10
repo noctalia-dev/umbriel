@@ -560,19 +560,22 @@ void logical_to_buffer_coords(pixman_region32_t* region, const struct render_dat
 void logical_to_buffer_pixel_centers(pixman_region32_t* region, const struct render_data* data) {
   int count = 0;
   const pixman_box32_t* rects = pixman_region32_rectangles(region, &count);
-  pixman_region32_t scaled;
-  pixman_region32_init(&scaled);
+  // One validation pass: a union per rectangle is quadratic, and an X11 shape can hold thousands of rows.
+  pixman_box32_t* boxes = malloc(count * sizeof(*boxes));
+  if (boxes == NULL) {
+    count = 0;
+  }
   for (int i = 0; i < count; i++) {
-    const int x1 = (int)round(rects[i].x1 * data->scale);
-    const int y1 = (int)round(rects[i].y1 * data->scale);
-    const int x2 = (int)round(rects[i].x2 * data->scale);
-    const int y2 = (int)round(rects[i].y2 * data->scale);
-    if (x2 > x1 && y2 > y1) {
-      pixman_region32_union_rect(&scaled, &scaled, x1, y1, x2 - x1, y2 - y1);
-    }
+    boxes[i] = (pixman_box32_t){
+        .x1 = (int)round(rects[i].x1 * data->scale),
+        .y1 = (int)round(rects[i].y1 * data->scale),
+        .x2 = (int)round(rects[i].x2 * data->scale),
+        .y2 = (int)round(rects[i].y2 * data->scale),
+    };
   }
   pixman_region32_fini(region);
-  *region = scaled;
+  pixman_region32_init_rects(region, boxes, count);
+  free(boxes);
   enum wl_output_transform transform = wlr_output_transform_invert(data->transform);
   wlr_region_transform(region, region, transform, data->trans_width, data->trans_height);
   pixman_region32_translate(region, data->capture_x, data->capture_y);

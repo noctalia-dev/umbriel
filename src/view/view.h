@@ -894,7 +894,9 @@ namespace umbriel {
     // Kick the owning output so an animation started outside a frame gets ticked.
     void scheduleFrame();
     void cancelSizeAnimation();
-    void updateFullscreenPresentation(int width, int height, bool centerDrawn = false);
+    void updateFullscreenPresentation(int width, int height, bool centerDrawn = false, uint32_t endEdges = 0);
+    // The tile edges an edge drag keeps the client's last frame against: those opposite a start edge that moved.
+    uint32_t edgeDragEndEdges(const wlr_box& target);
     // Apply subsurface clip to the toplevel surface only, not xdg popup children.
     void setSurfaceTreeClip(const wlr_box* clip);
     void unconstrainPopup(wlr_xdg_popup* popup);
@@ -1114,6 +1116,8 @@ namespace umbriel {
     bool m_deferXwaylandConfigure = false;
     bool m_xwaylandResizeConfigurePending = false;
     bool m_pointerResizeSettling = false;
+    // The tile box when the current edge drag first presented it.
+    std::optional<wlr_box> m_edgeDragStart;
     // applyPresentedCrop programmed the buffer; the surface clip alone no longer describes it.
     bool m_presentedCropActive = false;
     std::optional<std::string> m_xdgTag;

@@ -98,6 +98,7 @@ def main():
         launcher = root / "start-umbriel"
         launcher.write_text((repo / "data/start-umbriel.in").read_text()
                             .replace("@UMBRIEL_EXECUTABLE@", str(binary))
+                            .replace("@UMBRIEL_INIT@", "dinit")
                             .replace("/etc/shells", str(root / "shells")))
         launcher.chmod(0o700)
         login_shell = shutil.which("bash")

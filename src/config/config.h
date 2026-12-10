@@ -219,6 +219,8 @@ namespace umbriel {
     bool modal = true;
     // A shown pad stays up when its output switches workspace.
     bool sticky = false;
+    // Launches made while the pad is shown join it.
+    bool captureLaunches = true;
     // Layout overrides as in [[workspace]]. Without `mode` the pad uses stacking, not the global [layout] mode.
     WorkspaceLayoutOverrides layout{};
     bool operator==(const ScratchpadConfig&) const = default;
@@ -1405,6 +1407,8 @@ namespace umbriel {
       // double-click window does. "none" keeps Mod+right-click a pure resize
       // drag.
       ModRightDoubleClick modRightDoubleClick = ModRightDoubleClick::None;
+      // Resize tiled windows by dragging their edges, the border and the gap beside it, without the modifier.
+      bool tiledEdgeResize = false;
 
       struct Keyboard {
         // Comma-separated XKB layout list ("us,de"); the first entry is active at startup. `options` carries XKB option

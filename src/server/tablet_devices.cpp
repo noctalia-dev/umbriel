@@ -52,9 +52,10 @@ namespace umbriel {
     auto tablet = std::make_unique<Tablet>();
     tablet->owner = this;
     tablet->device = device;
-    tablet->v2 = wlr_tablet_create(m_server.tabletManager(), m_server.seat()->wlr(), device);
+    // Notify paired pads before wlroots removes the protocol tablet.
     tablet->destroy.notify = onTabletDestroy;
     wl_signal_add(&device->events.destroy, &tablet->destroy);
+    tablet->v2 = wlr_tablet_create(m_server.tabletManager(), m_server.seat()->wlr(), device);
     m_server.cursor()->attachInputDevice(device);
     applyTabletConfig(*tablet);
     m_tablets.push_back(std::move(tablet));
@@ -100,10 +101,11 @@ namespace umbriel {
     auto pad = std::make_unique<Pad>();
     pad->owner = this;
     pad->device = device;
-    pad->v2 = wlr_tablet_pad_create(m_server.tabletManager(), m_server.seat()->wlr(), device);
     wlr_tablet_pad* wlrPad = wlr_tablet_pad_from_input_device(device);
+    // Leave the focused surface while the protocol pad is still alive.
     pad->destroy.notify = onPadDestroy;
     wl_signal_add(&device->events.destroy, &pad->destroy);
+    pad->v2 = wlr_tablet_pad_create(m_server.tabletManager(), m_server.seat()->wlr(), device);
     pad->button.notify = onPadButton;
     wl_signal_add(&wlrPad->events.button, &pad->button);
     pad->ring.notify = onPadRing;

@@ -223,14 +223,34 @@ bound "$first" 0
 expect_count "grant session=$SESSION " 0
 send close "select $first" close
 
-# Reload invalidates the candidates, while output loss fails pending review.
+# Unrelated reloads preserve review, but changing a shortcut candidate invalidates it.
 request org.test.Reload
 "$UMBRIEL" msg config-reload > /dev/null
+sync_bridge unchanged-reload
+review_status
+[[ $VISIBLE == true ]]
+expect_count "bound session=$SESSION " 0
+printf '\n[colors]\nbackground = "#123456"\n' >> "$RUNTIME/config.toml"
+"$UMBRIEL" msg config-reload > /dev/null
+sync_bridge cosmetic-reload
+review_status
+[[ $VISIBLE == true ]]
+expect_count "bound session=$SESSION " 0
+cat >> "$RUNTIME/config.toml" <<'EOF'
+
+[global_shortcuts."org.test.Reload"]
+requested = "F18"
+EOF
+"$UMBRIEL" msg config-reload > /dev/null
 bound "$SESSION" 2
+review_status
+[[ $VISIBLE == false ]]
 physical 'tap 28'
 sync_bridge reload-enter
 expect_count "grant session=$SESSION " 0
 send close
+
+# Output loss fails pending review.
 request org.test.Small
 physical 'output-mode 240 180'
 sync_bridge too-small

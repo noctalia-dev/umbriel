@@ -37,6 +37,24 @@ namespace umbriel {
   namespace {
     constexpr Logger kLog("workspace");
 
+    // Sibling indices from the scene root down to `node`: comparing two paths compares where the scene draws them.
+    std::vector<size_t> scenePath(wlr_scene_node* node) {
+      std::vector<size_t> path;
+      for (; node->parent != nullptr; node = &node->parent->node) {
+        size_t index = 0;
+        wlr_scene_node* sibling = nullptr;
+        wl_list_for_each(sibling, &node->parent->children, link) {
+          if (sibling == node) {
+            break;
+          }
+          ++index;
+        }
+        path.push_back(index);
+      }
+      std::ranges::reverse(path);
+      return path;
+    }
+
     void refreshDropZonePreview(Server& server) {
       if (server.stopping()) {
         return;
@@ -51,13 +69,33 @@ namespace umbriel {
     LayoutConstraints viewLayoutConstraints(const View* view) {
       const SizeHints hints = view != nullptr ? view->sizeHints() : SizeHints{};
       const int titleBar = view != nullptr ? view->titleBarHeight() : 0;
+      const bool fullscreen = view != nullptr && view->layoutFullscreen();
+      LayoutStruts fullscreenInsets;
+      if (fullscreen) {
+        const Workspace* workspace = view->workspace();
+        const Output* output =
+            workspace != nullptr && workspace->group() != nullptr ? workspace->group()->output() : nullptr;
+        if (output != nullptr) {
+          const wlr_box full = output->layoutBox();
+          const wlr_box usable = output->usableArea();
+          if (!wlr_box_empty(&usable)) {
+            fullscreenInsets = {
+                .left = std::max(0, usable.x - full.x),
+                .right = std::max(0, full.x + full.width - usable.x - usable.width),
+                .top = std::max(0, usable.y - full.y),
+                .bottom = std::max(0, full.y + full.height - usable.y - usable.height),
+            };
+          }
+        }
+      }
       return {
           .minWidth = hints.minWidth,
           .minHeight = hints.minHeight + titleBar,
           .maxWidth = hints.maxWidth,
           .maxHeight = hints.maxHeight > 0 ? hints.maxHeight + titleBar : 0,
-          .fullscreen = view != nullptr && view->layoutFullscreen(),
+          .fullscreen = fullscreen,
           .maximizedToEdges = view != nullptr && view->maximizedToEdges(),
+          .fullscreenInsets = fullscreenInsets,
       };
     }
 
@@ -545,6 +583,21 @@ namespace umbriel {
     }
     View::raiseInOrder(raised);
     raiseFloatingLayer();
+  }
+
+  std::vector<View*> Workspace::stackingOrder() const {
+    std::vector<std::pair<std::vector<size_t>, View*>> keyed;
+    keyed.reserve(m_views.size());
+    for (View* view : m_views) {
+      keyed.emplace_back(scenePath(&view->sceneTree()->node), view);
+    }
+    std::ranges::sort(keyed, {}, &std::pair<std::vector<size_t>, View*>::first);
+    std::vector<View*> order;
+    order.reserve(keyed.size());
+    for (const auto& entry : keyed) {
+      order.push_back(entry.second);
+    }
+    return order;
   }
 
   void Workspace::addView(View* view, bool attachToLayout, LayoutAttachOrigin origin, bool reconcile) {
@@ -1475,6 +1528,12 @@ namespace umbriel {
       wlr_scene_tree_set_clip(m_tree, &clip);
     }
 
+    // A changed exclusive zone changes the fullscreen lane's bleed and snap position.
+    if (m_focusedView != nullptr
+        && m_focusedView->layoutFullscreen()
+        && !wlr_box_equal(&usable, &m_lastArrangeUsable)) {
+      ensureFocusedVisible();
+    }
     m_layout->arrange(applyLayoutStruts(usable, m_layoutConfig.struts));
     // Tab visibility follows the layout on hidden workspaces too, so a workspace always comes back showing the right
     // tabs.
@@ -2971,32 +3030,106 @@ namespace umbriel {
       view->resizeFloatingEdge(edges, delta);
       return true;
     }
+    // A left or top edge travels against the axis, so growing from there moves in
+    // the negative direction.
+    const bool outwardNegative = (edges & (WLR_EDGE_LEFT | WLR_EDGE_TOP)) != 0;
+    const wlr_box usable = tiledArea();
+    const double pixels = delta * (horizontal ? usable.width : usable.height);
+    return moveTiledEdge(*view, edges, outwardNegative ? -pixels : pixels);
+  }
+
+  bool Workspace::moveTiledEdge(View& view, uint32_t edge, double travel) {
     // Resolve the edges and open the session before anything is mutated: a layout
     // that offers no boundary here, or cannot start the resize, must leave the
     // window exactly as it was, including its maximize-to-edges state.
-    const uint32_t resolved = m_layout->sanitizeResizeEdges(view, edges);
+    const uint32_t resolved = m_layout->sanitizeResizeEdges(&view, edge);
     if (resolved == 0) {
       return false;
     }
     const wlr_box usable = tiledArea();
-    std::unique_ptr<ResizeGrab> session = m_layout->beginResize(view, resolved, usable);
+    std::unique_ptr<ResizeGrab> session = m_layout->beginResize(&view, resolved, usable);
     if (session == nullptr) {
       return false;
     }
-    if (view->maximizedToEdges()) {
-      view->setMaximizedToEdges(false);
+    if (view.maximizedToEdges()) {
+      view.setMaximizedToEdges(false);
     }
-    // A left or top edge travels against the axis, so growing from there moves in
-    // the negative direction. The session applies one total delta from the state
-    // it opened with, exactly like a single pointer move during a drag.
-    const bool outwardNegative = (resolved & (WLR_EDGE_LEFT | WLR_EDGE_TOP)) != 0;
-    const double pixels = delta * (horizontal ? usable.width : usable.height);
-    const double travel = outwardNegative ? -pixels : pixels;
+    // The session applies one total delta from the state it opened with, exactly like a single pointer move during a
+    // drag.
+    const bool horizontal = (resolved & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0;
     session->applyDelta(horizontal ? travel : 0.0, horizontal ? 0.0 : travel, usable);
-    view->setMaximizedState(false);
+    view.setMaximizedState(false);
     reevaluateFocusedColumn();
     markArrange();
     return true;
+  }
+
+  bool Workspace::halveColumns(View& first, View& second) {
+    ScrollingLayout* scrolling = scrollingLayout();
+    const int column = scrolling != nullptr ? scrolling->columnOf(&first) : -1;
+    if (column < 0 || scrolling->columnOf(&second) != column + 1) {
+      return false;
+    }
+    for (View* view : {&first, &second}) {
+      if (view->maximizedToEdges()) {
+        view->setMaximizedToEdges(false);
+      }
+      view->setMaximizedState(false);
+    }
+    for (const int index : {column, column + 1}) {
+      scrolling->clearFullWidthState(index);
+      scrolling->setWidthFraction(index, 0.5);
+    }
+    const int viewport = scrollViewportExtent();
+    scrolling->setScroll(scrolling->columnX(column, viewport));
+    clampScrollToRange();
+    markArrange();
+    return true;
+  }
+
+  void Workspace::evenOutTiledEdge(View& view, uint32_t edge, View& across) {
+    const bool horizontal = (edge & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0;
+    const bool towardsEnd = (edge & (WLR_EDGE_RIGHT | WLR_EDGE_BOTTOM)) != 0;
+    View& before = towardsEnd ? view : across;
+    View& after = towardsEnd ? across : view;
+    if (halveColumns(before, after)) {
+      return;
+    }
+    const wlr_box beforeBox = m_layout->tileBox(&before);
+    const wlr_box afterBox = m_layout->tileBox(&after);
+    const double difference = horizontal ? afterBox.width - beforeBox.width : afterBox.height - beforeBox.height;
+    const double travel = difference / m_layout->sizeDifferencePerTravel(horizontal ? WLR_EDGE_LEFT : WLR_EDGE_TOP);
+    // Moving the later tile's start edge trades size between the two; where the layout cannot move it, the earlier
+    // tile's end edge is the same boundary.
+    if (!moveTiledEdge(after, horizontal ? WLR_EDGE_LEFT : WLR_EDGE_TOP, travel)) {
+      moveTiledEdge(before, horizontal ? WLR_EDGE_RIGHT : WLR_EDGE_BOTTOM, travel);
+    }
+  }
+
+  void Workspace::stretchTiledEdge(View& view, uint32_t edge) {
+    if (scrollingLayout() == nullptr) {
+      return;
+    }
+    const bool horizontal = (edge & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0;
+    const bool towardsEnd = (edge & (WLR_EDGE_RIGHT | WLR_EDGE_BOTTOM)) != 0;
+    const auto span = [horizontal](const wlr_box& box) {
+      return horizontal ? std::pair{box.x, box.x + box.width} : std::pair{box.y, box.y + box.height};
+    };
+    const auto [start, end] = span(m_layout->tileBox(&view));
+    const auto [areaStart, areaEnd] = span(tiledArea());
+    const int pad = m_layoutConfig.edgePad;
+    const int space = towardsEnd ? areaEnd - pad - end : start - areaStart - pad;
+    const int column = m_layout->columnOf(&view);
+    const double width = m_layout->widthFraction(column);
+    if (space <= 0
+        || !moveTiledEdge(view, edge, towardsEnd ? space : -space)
+        || width >= 1.0
+        || m_layout->widthFraction(column) < 1.0) {
+      return;
+    }
+    // A stretch that fills the width is a maximize, so unmaximizing gives the column its old width back.
+    m_layout->setWidthFraction(column, width);
+    setColumnFullWidth(view, true, true);
   }
 
   bool Workspace::toggleFocusedFullWidth() {

@@ -319,8 +319,8 @@ static bool render_animation_shadow(
   pixman_region32_intersect(&clip, &clip, &data->damage);
   struct wlr_box origin = {.width = 1, .height = 1};
   struct wlr_box offset = {
-      .x = node->blur_sigma - node->clipped_region.area.x,
-      .y = node->blur_sigma - node->clipped_region.area.y,
+      .x = node->blur_sigma - node->clipped_region.area.x + node->clip_outset,
+      .y = node->blur_sigma - node->clipped_region.area.y + node->clip_outset,
       .width = 1,
       .height = 1,
   };

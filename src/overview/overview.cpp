@@ -42,6 +42,7 @@ extern "C" {
 #include <format>
 #include <ranges>
 #include <tuple>
+#include <vector>
 #include <xkbcommon/xkbcommon.h>
 #include "wlr.h"
 // clang-format on
@@ -65,15 +66,6 @@ namespace umbriel {
     constexpr int kBadgeMargin = 6;
     // A width no caption reaches, to measure one uncut. Pango widths are in 1/1024 pixel units in an int.
     constexpr int kUncutCaptionWidth = 1 << 16;
-
-    // Stacking layer of a window's card: tiled, then floating, then fullscreen, the per-workspace scene layer split, so
-    // overlapping cards stack the way the real windows do.
-    int cardLayer(const View& view) {
-      if (view.currentFullscreen()) {
-        return 2;
-      }
-      return view.tiled() ? 0 : 1;
-    }
 
     // Offset of an item of `itemExtent` along a card edge at `origin` with `extent`: just far enough to clear
     // `clipStart`, the start of the usable area, never past the card's opposite inset, where a card scrolled out of
@@ -169,23 +161,26 @@ namespace umbriel {
         wlr_scene_buffer* buffer, const pixman_region32_t& source, int sourceWidth, int sourceHeight, int destWidth,
         int destHeight
     ) {
-      pixman_region32_t scaled;
-      pixman_region32_init(&scaled);
+      std::vector<pixman_box32_t> boxes;
       if (sourceWidth > 0 && sourceHeight > 0) {
         const double sx = static_cast<double>(destWidth) / sourceWidth;
         const double sy = static_cast<double>(destHeight) / sourceHeight;
         int count = 0;
         const pixman_box32_t* rects = pixman_region32_rectangles(&source, &count);
+        boxes.reserve(count);
         for (int index = 0; index < count; ++index) {
           const auto x1 = static_cast<int>(std::ceil(rects[index].x1 * sx));
           const auto y1 = static_cast<int>(std::ceil(rects[index].y1 * sy));
           const auto x2 = static_cast<int>(std::floor(rects[index].x2 * sx));
           const auto y2 = static_cast<int>(std::floor(rects[index].y2 * sy));
           if (x2 > x1 && y2 > y1) {
-            pixman_region32_union_rect(&scaled, &scaled, x1, y1, x2 - x1, y2 - y1);
+            boxes.push_back({x1, y1, x2, y2});
           }
         }
       }
+      // One validation pass: a union per rectangle is quadratic in the client's rectangle count.
+      pixman_region32_t scaled;
+      pixman_region32_init_rects(&scaled, boxes.data(), static_cast<int>(boxes.size()));
       wlr_scene_buffer_set_opaque_region(buffer, &scaled);
       pixman_region32_fini(&scaled);
     }
@@ -927,6 +922,7 @@ namespace umbriel {
     wlr_scene_shadow_set_corner_radius(card.shadow, static_cast<int>(std::lround(source->corner_radius * zoom)));
     const float color[4] = {source->color[0], source->color[1], source->color[2], source->color[3] * alpha};
     wlr_scene_shadow_set_color(card.shadow, color);
+    wlr_scene_shadow_set_clip_outset(card.shadow, static_cast<int>(std::lround(source->clip_outset * zoom)));
     const clipped_region& hole = source->clipped_region;
     wlr_scene_shadow_set_clipped_region(
         card.shadow,
@@ -1268,7 +1264,6 @@ namespace umbriel {
     }
     Card* raw = card.get();
     state.cards.push_back(std::move(card));
-    stackCard(state, *raw);
     m_shortcutsDirty = true;
     m_spreadLayoutDirty = true;
 
@@ -1280,20 +1275,44 @@ namespace umbriel {
     return raw;
   }
 
-  void Overview::stackCard(OutputState& state, Card& card) {
-    // A card added while the overview is up starts on top. Move it below the first card of a higher layer, in both the
-    // scene and the hit-testing order, so a new tiled window does not cover the floating ones.
-    const int layer = cardLayer(*card.view);
-    const auto above = std::ranges::find_if(state.cards, [&card, layer](const std::unique_ptr<Card>& other) {
-      return other.get() != &card && cardLayer(*other->view) > layer;
-    });
-    if (above == state.cards.end()) {
+  void Overview::restackCards(OutputState& state) {
+    // Cards stack the way the real windows do, row by row, in both the scene and the hit-testing order.
+    const WorkspaceGroup* group = state.output->workspaceGroup();
+    if (group == nullptr) {
       return;
     }
-    wlr_scene_node_place_below(&card.tree->node, &(*above)->tree->node);
-    const auto self =
-        std::ranges::find_if(state.cards, [&card](const std::unique_ptr<Card>& other) { return other.get() == &card; });
-    std::rotate(above, self, std::next(self));
+    std::vector<View*> order;
+    for (size_t row = 0; row < group->workspaceCount(); ++row) {
+      if (const Workspace* workspace = group->workspaceAt(row); workspace != nullptr) {
+        std::ranges::copy(workspace->stackingOrder(), std::back_inserter(order));
+      }
+    }
+    const auto rank = [&order](const std::unique_ptr<Card>& card) {
+      return std::ranges::find(order, card->view) - order.begin();
+    };
+    if (std::ranges::is_sorted(state.cards, {}, rank)) {
+      return;
+    }
+    // A dragged card sits in the overview root. The others restack upward from the lowest one's slot, so nodes kept
+    // below the cards stay below them.
+    wlr_scene_tree* parent = cardParent(state);
+    const auto stacked = [parent](const std::unique_ptr<Card>& card) { return card->tree->node.parent == parent; };
+    const auto lowest = std::ranges::find_if(state.cards, stacked);
+    if (lowest == state.cards.end()) {
+      return;
+    }
+    wlr_scene_node* anchor = &(*lowest)->tree->node;
+    std::ranges::stable_sort(state.cards, {}, rank);
+    wlr_scene_node* previous = nullptr;
+    for (const auto& card : state.cards | std::views::filter(stacked)) {
+      wlr_scene_node* node = &card->tree->node;
+      if (previous != nullptr) {
+        wlr_scene_node_place_above(node, previous);
+      } else if (node != anchor) {
+        wlr_scene_node_place_below(node, anchor);
+      }
+      previous = node;
+    }
   }
 
   void Overview::snapshotCardForClose(Card& card) {
@@ -1493,6 +1512,7 @@ namespace umbriel {
       return;
     }
     createCard(*state, view, workspace->index());
+    restackCards(*state);
     layoutOutput(*state);
     wlr_output_schedule_frame(state->output->wlr());
   }
@@ -1783,15 +1803,10 @@ namespace umbriel {
       if (workspace == nullptr) {
         continue;
       }
-      // One pass per cardLayer, so cards are created already in stacking order.
-      for (int pass = 0; pass < 3; ++pass) {
-        for (View* view : workspace->allViews()) {
-          if (view == nullptr || !view->mapped() || (view->pinned() && !m_spread)) {
-            continue;
-          }
-          if (cardLayer(*view) == pass) {
-            createCard(state, view, row);
-          }
+      // Created bottom to top, each on top of the last, so the cards start in the windows' stacking order.
+      for (View* view : workspace->stackingOrder()) {
+        if (view != nullptr && view->mapped() && (!view->pinned() || m_spread)) {
+          createCard(state, view, row);
         }
       }
     }
@@ -1990,9 +2005,25 @@ namespace umbriel {
     }
   }
 
-  void Overview::close() { beginClose(nullptr); }
+  void Overview::close() { dismiss(0); }
 
-  void Overview::closeToWorkspace(Workspace* workspace, View* focus, bool warpCursor) {
+  void Overview::dismiss(double releaseVelocity) {
+    // The spread works like a switcher: a close that is not a cancel activates the highlighted window. One that already
+    // has focus on its active workspace is restored plainly, without a column reveal or a cursor warp.
+    View* target = m_spread ? m_spreadSelected : nullptr;
+    if (target == nullptr || !target->mapped()) {
+      beginClose(nullptr, releaseVelocity);
+      return;
+    }
+    const Workspace* workspace = target->workspace();
+    if (workspace != nullptr && workspace->active() && workspace->focusedView() == target) {
+      beginClose(target, releaseVelocity);
+    } else {
+      closeToWorkspace(target->workspace(), target, true, releaseVelocity);
+    }
+  }
+
+  void Overview::closeToWorkspace(Workspace* workspace, View* focus, bool warpCursor, double releaseVelocity) {
     if (!m_active || m_closing) {
       return;
     }
@@ -2009,7 +2040,7 @@ namespace umbriel {
         focus->workspace()->centerFocusedColumn();
       }
     }
-    beginClose(focus, 0, warpCursor);
+    beginClose(focus, releaseVelocity, warpCursor);
   }
 
   void Overview::beginClose(View* focus, double releaseVelocity, bool warpCursor) {
@@ -2321,12 +2352,15 @@ namespace umbriel {
     if (!m_active) {
       return;
     }
-    m_gestureOpenedHere = false;
+    // An opening swipe abandoned before it committed is a cancel, not a choice.
+    const bool abandonedOpen = std::exchange(m_gestureOpenedHere, false);
     if (commitOpen) {
       startAnimation(1.0, false, releaseVelocity);
-      return;
+    } else if (abandonedOpen) {
+      beginClose(nullptr, releaseVelocity);
+    } else {
+      dismiss(releaseVelocity);
     }
-    beginClose(nullptr, releaseVelocity);
   }
 
   // -: hooks
@@ -2347,6 +2381,7 @@ namespace umbriel {
     if (createCard(*state, view, workspace->index()) == nullptr) {
       return;
     }
+    restackCards(*state);
     assignShortcuts();
   }
 
@@ -2425,6 +2460,7 @@ namespace umbriel {
       dropCard(view);
     } else if (card == nullptr && state != nullptr && view->workspace() != nullptr) {
       createCard(*state, view, view->workspace()->index());
+      restackCards(*state);
     }
     if (state != nullptr) {
       layoutOutput(*state);
@@ -2437,8 +2473,7 @@ namespace umbriel {
     if (!m_active || view == nullptr || !view->mapped() || (view->pinned() && !m_spread)) {
       return;
     }
-    // Cards stack tiled, then floating (populateCards): rebuild so this one
-    // moves to its new layer instead of keeping its old spot.
+    // Rebuild, so the card takes the window's new place in the stack.
     rebuildCard(view);
     assignShortcuts();
   }
@@ -2529,6 +2564,7 @@ namespace umbriel {
     if (card == nullptr) {
       if (target != nullptr) {
         createCard(*target, view, workspace->index());
+        restackCards(*target);
         layoutOutput(*target);
         wlr_output_schedule_frame(target->output->wlr());
       }
@@ -2581,8 +2617,8 @@ namespace umbriel {
     destroyCardShadow(*moved);
     moved->owner = target;
     wlr_scene_node_reparent(&moved->tree->node, cardParent(*target));
-    Card& placed = *target->cards.emplace_back(std::move(moved));
-    stackCard(*target, placed);
+    target->cards.emplace_back(std::move(moved));
+    restackCards(*target);
     layoutOutput(*source);
     layoutOutput(*target);
     wlr_output_schedule_frame(source->output->wlr());
@@ -2661,6 +2697,10 @@ namespace umbriel {
     cancelNavigation();
     if (m_closing) {
       m_pendingFocus = nullptr;
+    }
+    // A focus restacks the real windows, hidden while the overview is up: the cards show the new order.
+    for (const auto& state : m_outputs) {
+      restackCards(*state);
     }
     applyProgress();
   }
@@ -3091,14 +3131,17 @@ namespace umbriel {
     return true;
   }
 
-  void Overview::handleMotion(double lx, double ly, uint32_t timeMsec) {
+  void Overview::handleMotion(double lx, double ly, uint32_t timeMsec, bool positionChanged) {
     if (!interactive()) {
       return;
     }
     updateCloseHover(lx, ly);
     if (m_spread) {
-      if (Card* card = cardAt(lx, ly)) {
-        selectSpreadCard(card);
+      // A stationary pointer refresh must not steal the selection from keyboard navigation.
+      if (positionChanged) {
+        if (Card* card = cardAt(lx, ly)) {
+          selectSpreadCard(card);
+        }
       }
       return;
     }

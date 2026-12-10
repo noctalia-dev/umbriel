@@ -1291,7 +1291,7 @@ namespace umbriel {
         && overview->active()
         && !m_server->sessionLocked()
         && m_server->seat()->wlr()->drag == nullptr) {
-      overview->handleMotion(m_cursor->x, m_cursor->y, timeMsec);
+      overview->handleMotion(m_cursor->x, m_cursor->y, timeMsec, m_cursor->x != oldX || m_cursor->y != oldY);
       if (overview->dragging()) {
         clearPointerFocus();
         if (overview->cardDragging()) {
@@ -1657,7 +1657,10 @@ namespace umbriel {
       clearPointerFocus();
       return;
     }
-    if (surface == nullptr) {
+    // A tile's edge band inside its window is the compositor's: the window neither sees the pointer there nor sets its
+    // cursor over the resize arrows.
+    const bool modHeld = (m_server->keyboardModifiers() & m_server->modKey()) != 0;
+    if (surface == nullptr || (!modHeld && tiledEdgeAtPointer())) {
       clearPointerFocus();
       return;
     }
@@ -1832,6 +1835,11 @@ namespace umbriel {
         ) {
           name = "pointer";
         }
+        setCompositorCursor(name != nullptr ? name : "default");
+        return;
+      }
+      if (const auto hit = tiledEdgeAtPointer()) {
+        const char* name = wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(hit->edges));
         setCompositorCursor(name != nullptr ? name : "default");
         return;
       }

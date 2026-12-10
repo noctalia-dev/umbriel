@@ -9,7 +9,7 @@ readonly FOREIGN_TOPLEVEL="${UMBRIEL_FOREIGN_TOPLEVEL_CLIENT:-./build-debug/test
 readonly BASELINE="$(< "$UMBRIEL_CONFIG")"
 
 spawn_client() {
-  foot --title="$1" sh -c 'sleep 120' > /dev/null 2>&1 &
+  "$UMBRIEL_UNMAP_CLIENT" "$1" 800 600 > "$UMBRIEL_RUNTIME_DIR/$1.log" 2>&1 &
 }
 
 wait_for_count() {
@@ -147,4 +147,33 @@ fi
 # without making the user visit the restored workspace first.
 "$FOREIGN_TOPLEVEL" hotplug-second HEADLESS-1
 
-echo "anonymous windows came home across output recreation without colliding with a configured numeric name"
+# Destroy the last output while its dynamic inventory contains both named and anonymous workspaces.
+spawn_client hotplug-named
+wait_for_count 4
+"$UMBRIEL" msg window-focus "$(field_of hotplug-named id)" > /dev/null
+"$UMBRIEL" msg window-move-to-workspace 1 > /dev/null
+wait_for_home hotplug-named HEADLESS-1/1
+readonly NAMED_ID="$(workspace_of hotplug-named)"
+"$UMBRIEL" msg workspace-switch --index 3 --output HEADLESS-1 > /dev/null
+"$UMBRIEL" settle
+"$UMBRIEL" output-destroy HEADLESS-2 > /dev/null
+"$UMBRIEL" output-destroy HEADLESS-1 > /dev/null
+
+# A detached named workspace must retain its identity and views while there are no outputs.
+workspaces=$("$UMBRIEL" workspaces --json)
+if ! jq -e --arg id "$NAMED_ID" '
+  any(.[]; .id == $id and .named and .name == "1" and .output == null and .window_count == 1)
+' <<< "$workspaces" > /dev/null || [[ $(workspace_of hotplug-named) != "$NAMED_ID" ]]; then
+  echo "named workspace lost its identity or window during complete output loss: $workspaces"
+  exit 1
+fi
+
+"$UMBRIEL" output-create HEADLESS-1 > /dev/null
+"$UMBRIEL" output-create HEADLESS-2 > /dev/null
+wait_for_home hotplug-named HEADLESS-1/1
+wait_for_home hotplug-first HEADLESS-1/2
+wait_for_home hotplug-second HEADLESS-1/3
+wait_for_home hotplug-other HEADLESS-2/1
+[[ $(workspace_of hotplug-named) == "$NAMED_ID" ]]
+
+echo "named and anonymous windows came home across complete output loss without losing their workspaces"

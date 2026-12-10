@@ -343,6 +343,13 @@ namespace umbriel {
     return scratchpad != nullptr ? scratchpad->workspace.get() : nullptr;
   }
 
+  Workspace* ScratchpadManager::visibleWorkspaceOn(const Output* output) const {
+    const auto shown = std::ranges::find_if(m_scratchpads, [output](const auto& entry) {
+      return output != nullptr && entry.second.visible && entry.second.output == output;
+    });
+    return shown != m_scratchpads.end() ? shown->second.workspace.get() : nullptr;
+  }
+
   std::vector<Workspace*> ScratchpadManager::workspaces() const {
     std::vector<Workspace*> workspaces;
     for (const auto& [name, scratchpad] : m_scratchpads) {
@@ -1125,7 +1132,7 @@ namespace umbriel {
     if (!hasEntries(name) && (!scratchpad->pendingSpawn || !scratchpad->pendingSpawn->live())) {
       if (definition != nullptr && !definition->spawnWhenEmpty.empty()) {
         scratchpad->pendingSpawn = PendingSpawn{.expiresAt = std::chrono::steady_clock::now() + kSpawnTimeout};
-        m_server->spawn(definition->spawnWhenEmpty.c_str(), "scratchpad.spawn_when_empty", true);
+        m_server->spawn(definition->spawnWhenEmpty.c_str(), "scratchpad.spawn_when_empty", true, false, name);
       }
     }
     return true;
@@ -1138,6 +1145,11 @@ namespace umbriel {
       }
     }
     return {};
+  }
+
+  std::string_view ScratchpadManager::launchDestination(std::string_view name) const {
+    const ScratchpadConfig* definition = name.empty() ? nullptr : definitionFor(name);
+    return definition == nullptr || definition->captureLaunches ? name : std::string_view{};
   }
 
   void ScratchpadManager::deactivateOn(const Output* output) {

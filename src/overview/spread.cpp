@@ -258,7 +258,7 @@ namespace umbriel {
         closeToWorkspace(card->view->workspace(), card->view, true);
       }
     } else if (backgroundPressed && hit == nullptr && button == BTN_LEFT) {
-      close();
+      beginClose(nullptr);
     }
     return true;
   }
@@ -268,7 +268,7 @@ namespace umbriel {
       refreshSpreadLayout();
     }
     if (keysym == XKB_KEY_Escape) {
-      close();
+      beginClose(nullptr);
       return true;
     }
     if (keysym == XKB_KEY_Return || keysym == XKB_KEY_KP_Enter) {

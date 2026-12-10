@@ -7,13 +7,17 @@ Umbriel is packaged for several Linux distributions. Prefer a distribution packa
 
 ## Arch Linux
 
-[`umbriel-git`](https://aur.archlinux.org/packages/umbriel-git) is available in the AUR:
+Umbriel is available in the \[extra] repository.
+
+```sh
+sudo pacman -S umbriel
+```
+
+For the latest development version, [`umbriel-git`](https://aur.archlinux.org/packages/umbriel-git) is available in the AUR:
 
 ```sh
 yay -S umbriel-git
 ```
-
-For **Artix Linux**, you will need to edit the `PKGBUILD` to pass the `systemd-libs` flag. To do this, you'll need to add `-Dlocaled=disabled` to the meson setup arguments. If using an AUR Helper, use git commit so it builds with your change and git merges it into future upgrades.
 
 ## Fedora
 

@@ -13,10 +13,11 @@ option(
 )
 option('jemalloc', type: 'feature', value: 'auto', description: 'Use jemalloc on glibc builds')
 option(
-  'localed',
-  type: 'feature',
-  value: 'auto',
-  description: 'Read the systemd-localed keymap through libsystemd\'s sd-bus for keyboards with no XKB configuration',
+  'init',
+  type: 'combo',
+  choices: ['systemd', 'dinit', 'both', 'none'],
+  value: 'both',
+  description: 'Install and use session services for the selected init system(s)',
 )
 option(
   'tracy',

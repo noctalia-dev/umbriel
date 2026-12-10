@@ -449,6 +449,9 @@ namespace umbriel {
                 .updateRestoreLocation = true,
             }
         );
+        if (assignedLaunchScratchpad && scratchpad->activeOn(restoreOutput) == m_launchScratchpad) {
+          scratchpad->summon(m_launchScratchpad, restoreOutput, this);
+        }
         assignedScratchpad = assignedLaunchScratchpad;
       }
     }

@@ -45,6 +45,7 @@
 #include "server/tablet_devices.h"
 #include "server/toplevel_icon_protocol.h"
 #include "server/touch_devices.h"
+#include "umbriel_session_services.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
@@ -233,7 +234,9 @@ namespace umbriel {
           configuredAssignments.empty() ? "" : " && systemctl --user set-environment" + configuredAssignments;
       const std::string variables = "WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE "
                                     "XCURSOR_THEME XCURSOR_SIZE UMBRIEL_SOCKET";
-      std::string command;
+      // A direct launch cannot start packaged systemd services when they were omitted at build time.
+      const bool publishSystemd = UMBRIEL_SYSTEMD_SESSION_SERVICES != 0 || managedReadiness;
+      std::string command = "variables='" + variables + "'; ";
       if (!dinitControl.empty()) {
         std::string assignments;
         std::istringstream names(variables);
@@ -242,21 +245,17 @@ namespace umbriel {
             assignments += ' ' + shellQuote(name + '=' + value);
           }
         }
-        command = "variables='"
-            + variables
-            + "'; "
-            + dinitControl
+        command += dinitControl
             + " unsetenv $variables && "
             + dinitControl
             + " setenv"
             + assignments
             + configuredAssignments
             + " || { echo 'umbriel: failed to publish the session environment' >&2; exit 1; }; ";
-      } else {
-        command = "variables='WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE "
-                  "XCURSOR_THEME XCURSOR_SIZE UMBRIEL_SOCKET'; systemd_ready=false; "
-                  "if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then "
-                  "if systemctl --user import-environment $variables";
+      } else if (publishSystemd) {
+        command += "systemd_ready=false; "
+                   "if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then "
+                   "if systemctl --user import-environment $variables";
         command += publishConfigured;
         command += "; then systemd_ready=true; else "
                    "echo 'umbriel: failed to publish the session environment' >&2; exit 1; fi; fi; ";
@@ -271,7 +270,7 @@ namespace umbriel {
           "&& command -v dbus-update-activation-environment >/dev/null 2>&1; then "
           "dbus-update-activation-environment $variables || { "
           "echo 'umbriel: failed to update the D-Bus activation environment' >&2; exit 1; }; fi; ";
-      if (!dinitControl.empty()) {
+      if (!dinitControl.empty() || !publishSystemd) {
         return command;
       }
       if (managedReadiness) {
@@ -1355,7 +1354,9 @@ namespace umbriel {
     }
   }
 
-  void Server::spawn(const char* command, const char* description, bool withActivationToken, bool floating) {
+  void Server::spawn(
+      const char* command, const char* description, bool withActivationToken, bool floating, std::string_view scratchpad
+  ) {
     if (m_socketName.empty()) {
       kLog.error("cannot spawn before the Wayland socket exists");
       return;
@@ -1432,7 +1433,7 @@ namespace umbriel {
     }
 
     if (launchToken != nullptr) {
-      m_activation->track(launchToken, true, pid, floating);
+      m_activation->track(launchToken, true, pid, floating, scratchpad);
     }
     // Bound the label and the command so a long one cannot push the pid and unit past the log line cap; those two
     // are the only trace a program that starts nothing leaves. Bytes, not display width: a run of zero-width

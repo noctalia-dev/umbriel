@@ -5,6 +5,7 @@
 #include "input/seat.h"
 #include "input/toplevel_drag.h"
 #include "layer/layer_surface.h"
+#include "layout/layout.h"
 #include "lock/session_lock.h"
 #include "output/output.h"
 #include "overview/overview.h"
@@ -18,6 +19,7 @@
 #include "xwayland/xwayland.h"
 
 #include <algorithm>
+#include <bit>
 #include <linux/input-event-codes.h>
 
 namespace umbriel {
@@ -139,7 +141,38 @@ namespace umbriel {
     if (modHeld && view != nullptr && pressModGrab(timeMsec, button, view)) {
       return;
     }
+    if (!modHeld && pressTiledEdge(timeMsec, button)) {
+      return;
+    }
     deliverPress(timeMsec, button, surface, sx, sy, view, layer);
+  }
+
+  bool Cursor::pressTiledEdge(uint32_t timeMsec, uint32_t button) {
+    if (button != BTN_LEFT) {
+      return false;
+    }
+    const auto hit = tiledEdgeAtPointer();
+    if (!hit) {
+      return false;
+    }
+    clearPointerFocus();
+    m_server->focusView(hit->view, FocusReason::Grab);
+    const double dx = m_cursor->x - m_lastTiledEdgeClick.x;
+    const double dy = m_cursor->y - m_lastTiledEdgeClick.y;
+    if (m_lastTiledEdgeClick.view == hit->view
+        && timeMsec - m_lastTiledEdgeClick.timeMsec <= kDoubleClickMsec
+        && dx * dx + dy * dy <= kDoubleClickSlop * kDoubleClickSlop) {
+      m_lastTiledEdgeClick = {};
+      if (Workspace* workspace = hit->view->workspace(); workspace != nullptr && hit->across != nullptr) {
+        workspace->evenOutTiledEdge(*hit->view, hit->edges, *hit->across);
+      } else if (workspace != nullptr && std::has_single_bit(hit->edges)) {
+        workspace->stretchTiledEdge(*hit->view, hit->edges);
+      }
+      m_swallowedButtons.push_back(button);
+      return true;
+    }
+    m_lastTiledEdgeClick = {timeMsec, m_cursor->x, m_cursor->y, hit->view};
+    return beginResize(hit->view, hit->edges, button, true);
   }
 
   bool Cursor::pressMouseBind(const void* source, uint32_t button) {
@@ -277,6 +310,10 @@ namespace umbriel {
       return;
     }
     if (auto* grab = std::get_if<TiledResizeGrab>(&m_grab)) {
+      // A click that moved nothing leaves the layout as it was.
+      if (grab->edgeDrag && (m_cursor->x != grab->startX || m_cursor->y != grab->startY)) {
+        grab->session->closeStartGap();
+      }
       if (grab->workspace != nullptr) {
         if (grab->workspace->focusedView() == grab->view) {
           grab->workspace->reevaluateFocusedColumn();

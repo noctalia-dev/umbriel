@@ -17,9 +17,6 @@ A Wayland compositor designed for daily use, with scrolling, dwindle, master, an
 
 It runs independently and pairs with [Noctalia](https://github.com/noctalia-dev/noctalia), which provides a first-class desktop shell on top. Under the hood: C++23, [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots), and `umbrielfx`, an in-tree hard fork of [SceneFX](https://github.com/wlrfx/scenefx).
 
-> [!IMPORTANT]
-> The project is young and actively evolving. It is usable today, but configuration keys, keybinds, and behavior may change between releases, and rough edges remain. Current defaults are opinions, not stability promises.
-
 ## Why Umbriel?
 
 There is no single killer feature: we were disappointed with the choices available, so we built the compositor we wanted to live in. That is how Noctalia came to life, and this is its compositor side.
@@ -36,7 +33,7 @@ To understand the values and philosophy guiding the project, read our [ethos](ht
 - **Visuals:** blur, shadows, rounded corners, double borders, animations, and [GLSL effect presets](docs/user/effects.md)
 - **Gaming and display:** opt-in [HDR](docs/user/display-features.md#hdr), [variable refresh rate](docs/user/display-features.md#variable-refresh-rate), [tearing](docs/user/display-features.md#tearing), [direct scanout](docs/user/display-features.md#direct-scanout), and explicit sync, where hardware and clients support them
 - **Input:** keyboard, touchpad gestures, touch, tablets, input methods, and pointer locking and confinement
-- **Integration:** on-demand Xwayland, [sandboxed connections](docs/user/security.md), layer shell, session lock, and screen sharing through [xdg-desktop-portal-umbriel](https://github.com/noctalia-dev/xdg-desktop-portal-umbriel)
+- **Integration:** on-demand [Xwayland](docs/user/xwayland.md), [sandboxed connections](docs/user/security.md), layer shell, session lock, and screen sharing through [xdg-desktop-portal-umbriel](https://github.com/noctalia-dev/xdg-desktop-portal-umbriel)
 - **Configuration:** live-reloaded TOML with includes and diagnostics, plus IPC and runtime inspection
 
 ## Install and run

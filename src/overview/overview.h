@@ -70,12 +70,13 @@ namespace umbriel {
     // Close whichever mode is open, otherwise open the requested one. Switching modes is `open`'s job: a toggle never
     // restarts the opening animation of an overview that is already up.
     void toggle(bool spread = false);
-    // Zoom back into each output's active workspace, restoring normal focus.
+    // Zoom back into each output's active workspace, restoring normal focus. The spread activates its highlighted
+    // window instead.
     void close();
     // Activate `workspace` (no slide, the real trees are hidden), focus `focus`
     // so its column reveal shares the closing zoom, then restore keyboard focus
     // once the zoom lands. Null lets normal refocus choose the target.
-    void closeToWorkspace(Workspace* workspace, View* focus, bool warpCursor = false);
+    void closeToWorkspace(Workspace* workspace, View* focus, bool warpCursor = false, double releaseVelocity = 0);
     // Instant teardown with no animation (session lock, config reload, output loss).
     void forceClose();
 
@@ -117,7 +118,7 @@ namespace umbriel {
 
     // Input entry points; called from Cursor/Keyboard while active.
     bool handleButton(uint32_t button, bool pressed, double lx, double ly, uint32_t timeMsec);
-    void handleMotion(double lx, double ly, uint32_t timeMsec);
+    void handleMotion(double lx, double ly, uint32_t timeMsec, bool positionChanged);
     bool handleAxisNotch(bool vertical, double direction, double lx, double ly);
     // Swipe and finger-scroll input both arrive as content-direction deltas and share one navigation lifetime; the
     // source only selects the travel distances and decides who may end the gesture. Scroll samples are combined at
@@ -406,8 +407,8 @@ namespace umbriel {
     void buildState();
     void populateCards(OutputState& state);
     Card* createCard(OutputState& state, View* view, size_t workspaceIndex);
-    // Restacks a card appended to `state.cards` into its layer: above tiled cards, below floating and fullscreen ones.
-    void stackCard(OutputState& state, Card& card);
+    // Orders an output's cards, in the scene and in `state.cards`, as its workspaces stack their windows.
+    void restackCards(OutputState& state);
     void snapshotCardForClose(Card& card);
     // Destroys an output state's tree, first moving its fading close snapshots to the overview root.
     void destroyStateTree(OutputState& state);
@@ -468,6 +469,8 @@ namespace umbriel {
     bool handleSpreadButton(uint32_t button, bool pressed, double lx, double ly);
     bool handleSpreadKey(uint32_t keysym);
     void selectSpreadCard(Card* card);
+    // Closes as close() does, carrying a released swipe's speed.
+    void dismiss(double releaseVelocity);
     // Refreshes a card's animation and persistent effect slots from its view.
     void syncCardEffects(Card& card);
     void syncCardEffects();

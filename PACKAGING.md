@@ -49,8 +49,6 @@ meson test -C build
 
 `jemalloc` is optional and recommended on glibc. The `jemalloc` Meson feature defaults to `auto`. It is skipped on non-glibc systems.
 
-The `localed` Meson feature defaults to `auto` and links libsystemd when it is found. `-Dlocaled=disabled` builds without it; keyboards with no XKB configuration then use libxkbcommon's defaults instead of the systemd-localed keymap.
-
 ## umbrielfx
 
 Umbriel's scene graph and GLES2 renderer live in `umbrielfx/`, a hard fork of [SceneFX](https://github.com/wlrfx/scenefx). It builds in-tree as a static archive and is not installed, so there is no `scenefx` package to satisfy.
@@ -70,7 +68,6 @@ The archive is linked as a whole so its internal utility symbols survive distrib
 - libinput 1.29 or newer
 - libeis 1.3 or newer (provided by libei)
 - libudev, required for native `[drm]` GPU exclusion support
-- libsystemd 243 or newer, required to read the systemd-localed keymap for keyboards with no XKB configuration
 - pixman 0.43 or newer
 - libdrm 2.4.129 or newer
 - libdisplay-info 0.3 or newer
@@ -89,16 +86,19 @@ The canonical dependency declarations are in [`meson.build`](meson.build). Distr
 
 ### Runtime dependencies
 
-| Dependency                                 | Role                                                       |
-| ------------------------------------------ | ---------------------------------------------------------- |
-| `Xwayland`                                 | X11 application support when `general.xwayland` is enabled |
-| `xdg-desktop-portal-umbriel`               | ScreenCast, Screenshot, and InputCapture portal backend    |
-| A usable font stack                        | Internal overlays and configuration diagnostics            |
-| A Wayland-capable graphics and input stack | DRM or nested compositor operation through wlroots         |
+| Dependency                                 | Role                                                                                  |
+| ------------------------------------------ | ------------------------------------------------------------------------------------- |
+| `Xwayland`                                 | X11 application support when `general.xwayland` is enabled                            |
+| `xdg-desktop-portal-umbriel`               | ScreenCast, Screenshot, and InputCapture portal backend                               |
+| A usable font stack                        | Internal overlays and configuration diagnostics                                       |
+| A Wayland-capable graphics and input stack | DRM or nested compositor operation through wlroots                                    |
+| `libsystemd` 243 or newer, optional        | The systemd-localed keymap for keyboards with no XKB configuration, loaded at runtime |
 
 `Xwayland` must be discoverable on `PATH`. It may be omitted when a package or installation deliberately disables Xwayland in the configuration.
 
 For a native launch with a working systemd user manager, `start-umbriel` runs the compositor as `umbriel.service`. Umbriel uses `systemd-run` from that existing systemd installation to place application commands in transient scopes under `app.slice`. Systemd-managed sessions require systemd 254 or newer so command arguments can be passed without systemd-side environment expansion. A running dinit user manager can supervise session services instead, while the compositor stays in the login session. dinit is an optional runtime integration; direct and nested launches need neither manager.
+
+Meson's `-Dinit=both` default installs both sets of session services. Use `-Dinit=systemd` or `-Dinit=dinit` to install only the selected manager's files, or `-Dinit=none` to omit both. The launcher only selects a manager enabled at build time, falling back to direct execution if none is available. With `none`, it always launches directly without starting packaged session services.
 
 The packaged config contains a `spawn kitty` keybind as an editable example. Kitty is not an Umbriel runtime dependency and does not need to be forced into the compositor package.
 
@@ -116,6 +116,8 @@ The packaged config contains a `spawn kitty` keybind as an editable example. Kit
 <prefix>/lib/dinit.d/user/umbriel-session
 <prefix>/share/umbriel/effects/<kind>/<name>/{shader.glsl,effect.toml}
 ```
+
+`lib/systemd/user/` and `lib/dinit.d/user/` service files are installed according to the `init` build option.
 
 `share/umbriel/config.toml` is required. It is installed directly from [`examples/config.toml`](examples/config.toml) and serves as the default when no user or system configuration exists.
 
@@ -171,7 +173,7 @@ Home Manager and hjem leave the user config absent when `programs.umbriel.settin
 
 ## Session integration
 
-Install `umbriel.desktop` under `share/wayland-sessions` so display managers can discover the session. It invokes `start-umbriel`. A reachable explicit `DINIT_SOCKET_PATH` selects dinit; otherwise the launcher prefers a reachable systemd user manager, then dinit, then direct execution.
+Install `umbriel.desktop` under `share/wayland-sessions` so display managers can discover the session. It invokes `start-umbriel`. Among enabled integrations, a reachable explicit `DINIT_SOCKET_PATH` selects dinit; otherwise the launcher prefers a reachable systemd user manager, then dinit, then direct execution.
 
 For native launches with a supported account shell listed in `/etc/shells`, `start-umbriel` first enters that shell as a noninteractive login shell. This loads exported values from shell-specific login files such as zsh's `~/.zprofile`, while interactive files such as `~/.zshrc` remain outside the session startup path. The direct fallback inherits that environment after discarding graphical variables owned by the new session.
 

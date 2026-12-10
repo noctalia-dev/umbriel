@@ -121,3 +121,14 @@ The factor multiplies [`input.touchpad.scroll_factor`](input.md#touchpad). Mouse
 ## Focus on activation
 
 `focus_on_activate` overrides [`general.focus_on_activate`](configuration.md#general) for matching windows: whether an application's activation request focuses and reveals the window.
+
+Trusted Wayland activation requests, backed by user input or a compositor launch token, can focus a window even when the global setting is `false`. An explicit window rule with `focus_on_activate = false` prevents those requests from taking focus too.
+
+Combine it with [`default_focused = false`](window-rules-placement.md#maximize-fullscreen-and-focus) to keep focus on the current window when Picture-in-Picture opens, including when the browser requests activation:
+
+```toml
+[[window_rule]]
+match.title = "^(Picture-in-Picture|Picture in picture)$"
+default_focused = false
+focus_on_activate = false
+```

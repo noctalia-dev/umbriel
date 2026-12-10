@@ -38,6 +38,8 @@ files = []
 # nvidia_sync_workaround = false
 # Modal dialogs hang on their parent window and follow it. Turn this off to keep them ordinary windows.
 # attach_modal_dialogs = false
+# Allow application activation requests to focus windows even without a trusted activation token.
+# focus_on_activate = true
 
 # ==============================================================================
 # Lid events
@@ -167,6 +169,7 @@ radius = 3
 #
 # [input]
 # x11_input_allow = false # true lets any X11 app control the desktop without a prompt
+# tiled_edge_resize = false # true resizes tiled windows by dragging their edges
 #
 [input.keyboard]
 numlock_toggle = true
@@ -408,6 +411,9 @@ match.title = "^(Picture-in-Picture|Picture in picture)$"
 default_floating = true
 default_maximize = false
 default_position = { x = 20, y = 20, anchor = "bottom_right" }
+# Uncomment both to keep focus on your current window when Picture-in-Picture opens or requests activation.
+# default_focused = false
+# focus_on_activate = false
 
 [[window_rule]]
 match.title = "^notificationtoasts_.+_desktop"
@@ -474,6 +480,8 @@ default_pinned = true
 # modal = false
 # A shown scratchpad hides when you switch workspace. Turn this on to keep it up across workspaces.
 # sticky = true
+# Applications launched while the scratchpad is shown join it. Turn this off to open them on the workspace under it.
+# capture_launches = false
 # Tile the scratchpad's windows instead of floating them; takes the [[workspace]] layout keys.
 # layout.mode = "dwindle"
 
