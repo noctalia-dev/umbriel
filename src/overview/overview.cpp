@@ -1302,15 +1302,9 @@ namespace umbriel {
   }
 
   void Overview::raiseCard(Card& card) {
-    if (card.owner == nullptr || card.tree == nullptr) {
-      return;
-    }
     auto& cards = card.owner->cards;
     const auto self =
         std::ranges::find_if(cards, [&card](const std::unique_ptr<Card>& other) { return other.get() == &card; });
-    if (self == cards.end()) {
-      return;
-    }
     // The top of its layer is just below the first card of a higher layer, or the end of the stack.
     const int layer = cardLayer(*card.view);
     const auto above = std::ranges::find_if(std::next(self), cards.end(), [layer](const std::unique_ptr<Card>& other) {
@@ -1322,7 +1316,8 @@ namespace umbriel {
     // Directly above the card it now follows, so nodes kept beside the cards, such as close snapshots and the
     // controls, keep their place.
     const Card& below = **std::prev(above);
-    if (below.tree == nullptr || below.tree->node.parent != card.tree->node.parent) {
+    // A dragged card is reparented to the overview root, and siblings are the only valid placement anchors.
+    if (below.tree->node.parent != card.tree->node.parent) {
       return;
     }
     wlr_scene_node_place_above(&card.tree->node, &below.tree->node);
