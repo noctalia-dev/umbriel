@@ -166,19 +166,19 @@ namespace umbriel {
     }
 
     const std::optional<int> incomingOrder = incoming.order();
-    size_t afterPredecessor = start;
+    std::optional<size_t> afterPredecessor;
     for (size_t i = start; i < end; ++i) {
       const Workspace* existing = m_workspaces[i].get();
       if (!existing->named()) {
         continue;
       }
       if (incomingOrder && (!existing->order() || *incomingOrder < *existing->order())) {
-        return m_dynamic ? afterPredecessor : i;
+        return m_dynamic ? afterPredecessor.value_or(i) : i;
       }
       afterPredecessor = i + 1;
     }
     // An occupied anonymous workspace must not push an ordered name beyond its named predecessor.
-    return m_dynamic && incomingOrder ? afterPredecessor : end;
+    return m_dynamic && incomingOrder && afterPredecessor ? *afterPredecessor : end;
   }
 
   Workspace* WorkspaceGroup::appendDynamicWorkspace() {
