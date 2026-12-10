@@ -3898,6 +3898,14 @@ static bool test_blur_region_alignment(struct fixture* fixture) {
           .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
       }
   );
+  wlr_render_pass_add_rect(
+      pass,
+      &(struct wlr_render_rect_options){
+          .box = {13, 13, 25, 25},
+          .color = {.r = 0.25F, .a = 0.25F},
+          .blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
+      }
+  );
   ok = wlr_render_pass_submit(pass);
   const float white[4] = {1, 1, 1, 1};
   struct wlr_scene_rect* background = wlr_scene_rect_create(&scene->tree, 128, 128, white);
@@ -3931,7 +3939,7 @@ static bool test_blur_region_alignment(struct fixture* fixture) {
         uint8_t pixel[4] = {0};
         ok = fixture_read_display_pixel(fixture, state.buffer, x, y, pixel);
         const bool inside = edge >= 13 && edge < 38;
-        if (ok && (inside ? pixel[0] >= 220 : pixel[0] < 250)) {
+        if (ok && abs((int)pixel[0] - (inside ? 96 : 255)) > 2) {
           fprintf(
               stderr, "blur region phase=%d side=%d local=%d: code=%u expected %s\n", phase, side, edge, pixel[0],
               inside ? "blurred" : "unblurred"
