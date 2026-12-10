@@ -11,6 +11,7 @@
 #include "layout/scrolling.h"
 #include "lock/session_lock.h"
 #include "output/identity.h"
+#include "output/mode_selection.h"
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/hint_rect.h"
@@ -1622,6 +1623,33 @@ namespace umbriel {
       const wlr_box box = output->layoutBox();
       head->state.x = box.x;
       head->state.y = box.y;
+      if (output.get() != &target || !enabled || target.desktopEnabled()) {
+        continue;
+      }
+      // The head copies the live backend state, but a connector that was never
+      // lit (hotplugged while disabled, or `enabled = false` at startup) has
+      // no mode. Bring it up with its configured geometry instead.
+      const bool neverLit = head->state.mode == nullptr && head->state.custom_mode.width <= 0;
+      const OutputRule* rule = findOutputRule(umbriel::config(), target.identity());
+      wlr_output_mode* mode = rule != nullptr && rule->mode ? selectOutputMode(target.wlr(), *rule->mode) : nullptr;
+      if (mode != nullptr || neverLit) {
+        head->state.mode = mode != nullptr ? mode : wlr_output_preferred_mode(target.wlr());
+      }
+      if (rule != nullptr && rule->scale) {
+        head->state.scale = static_cast<float>(*rule->scale);
+      }
+      if (rule != nullptr && rule->transform) {
+        head->state.transform = static_cast<wl_output_transform>(*rule->transform);
+      }
+      if (rule != nullptr && rule->position) {
+        head->state.x = (*rule->position)[0];
+        head->state.y = (*rule->position)[1];
+      } else if (neverLit) {
+        wlr_box extents{};
+        wlr_output_layout_get_box(m_outputLayout, nullptr, &extents);
+        head->state.x = extents.x + extents.width;
+        head->state.y = extents.y;
+      }
     }
     return applyOutputManagerConfig(config, false);
   }

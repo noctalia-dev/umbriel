@@ -131,7 +131,7 @@ wait_for_output_count 0
 wait_for_workspace ''
 {
   printf '%s\n' "$BASELINE"
-  printf '\n[output.HEADLESS-2]\nenabled = false\n'
+  printf '\n[output.HEADLESS-2]\nenabled = false\nscale = 2.0\nposition = [640, 360]\n'
 } > "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
 "$UMBRIEL" output-create HEADLESS-2 > /dev/null
@@ -140,6 +140,13 @@ wait_for_enabled HEADLESS-2 false
 wait_for_workspace ''
 "$UMBRIEL" msg output-enable HEADLESS-2 > /dev/null
 wait_for_enabled HEADLESS-2 true
+# A head that was never enabled has no live geometry to inherit, so the
+# action must bring it up with its configured scale and position.
+geometry=$("$UMBRIEL" outputs --json | jq -c '.[] | select(.name == "HEADLESS-2") | [.scale, .position.x, .position.y]')
+if [[ $geometry != '[2,640,360]' && $geometry != '[2.0,640,360]' ]]; then
+  echo "expected configured geometry [2,640,360] after output-enable, got $geometry"
+  exit 1
+fi
 wait_for_workspace "$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.output == "HEADLESS-2" and .index == 1) | .id')"
 "$UMBRIEL" output-destroy HEADLESS-2 > /dev/null
 wait_for_output_count 0
