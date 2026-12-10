@@ -65,7 +65,7 @@ FILL_COLOR=0xFF00FF00 "$UMBRIEL_UNMAP_CLIENT" ring-cut 400 300 > "$UMBRIEL_RUNTI
 await_window ring-cut
 "$UMBRIEL" settle > /dev/null
 
-home=$(window_by_title ring-cut | jq -r '.workspace' | cut -d: -f1)
+home=$(window_by_title ring-cut | jq -r '.output')
 if [[ $home == HEADLESS-1 ]]; then neighbour=HEADLESS-2; else neighbour=HEADLESS-1; fi
 read -r wx wy ww wh < <(window_by_title ring-cut | jq -r '"\(.x) \(.y) \(.w) \(.h)"')
 # Park the window straddling the shared edge: 200px on each side of x=1280.
