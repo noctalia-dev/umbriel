@@ -15,7 +15,7 @@ option('jemalloc', type: 'feature', value: 'auto', description: 'Use jemalloc on
 option(
   'init',
   type: 'combo',
-  choices: ['systemd', 'dinit', 'both'],
+  choices: ['systemd', 'dinit', 'both', 'none'],
   value: 'both',
   description: 'Install and use session services for the selected init system(s)',
 )

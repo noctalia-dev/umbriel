@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
-# Configured values reach a native systemd user manager before the session target. The same values stay local when
-# systemd is unavailable or the compositor is nested, while D-Bus receives only the graphical connection variables.
+# Configured values reach an enabled native systemd user manager before the session target. The same values stay local
+# when systemd is unavailable, omitted at build time or the compositor is nested, while D-Bus receives graphical variables.
 set -euo pipefail
 
 HARNESS_PATH=$PATH
+systemd_packaged=true
+build_options="$(dirname "$UMBRIEL")/meson-info/intro-buildoptions.json"
+if [[ -r $build_options ]]; then
+  case $(jq -r '.[] | select(.name == "init") | .value' "$build_options") in
+    dinit | none) systemd_packaged=false ;;
+  esac
+fi
 WORK_ROOT=$(mktemp -d /tmp/ume.XXXXXXXX)
 PRIVATE_PID=
 
@@ -80,6 +87,7 @@ fail() {
   exit 1
 }
 
+: > "$TRACE_DIR/systemctl-probed"
 control_environment_is_original || fail
 [ "${1:-}" = "--user" ] || fail
 shift
@@ -87,7 +95,6 @@ action=${1:-}
 [ "$#" -gt 0 ] && shift
 
 if [ "${SYSTEMCTL_UNAVAILABLE:-false}" = true ]; then
-  : > "$TRACE_DIR/systemctl-probed"
   [ "$action" = show-environment ] && exit 1
   fail
 fi
@@ -261,11 +268,18 @@ assert_autostart_environment() {
 NATIVE=$WORK_ROOT/native
 write_fixture "$NATIVE" true
 start_private "$NATIVE" false false true
-wait_for_file "$NATIVE" "$NATIVE/trace/target-inherited"
+expected_order=dbus-graphical
+if [[ $systemd_packaged == true ]]; then
+  wait_for_file "$NATIVE" "$NATIVE/trace/target-inherited"
+  expected_order=$'systemd-graphical\nsystemd-configured\ndbus-graphical\ntarget'
+fi
 wait_for_file "$NATIVE" "$NATIVE/trace/dbus-graphical"
 wait_for_file "$NATIVE" "$NATIVE/autostart-environment" true
 assert_autostart_environment "$NATIVE"
-[[ $(< "$NATIVE/trace/order") == $'systemd-graphical\nsystemd-configured\ndbus-graphical\ntarget' ]]
+if [[ $(< "$NATIVE/trace/order") != "$expected_order" ]]; then
+  echo "unexpected session environment publication order: $(paste -sd, "$NATIVE/trace/order")"
+  exit 1
+fi
 ! grep -Fq 'systemctl --user set-environment' "$NATIVE/compositor.log"
 
 sed -i 's/UMBRIEL_TEST_ONE = "alpha beta"/UMBRIEL_TEST_ONE = "reloaded"/' "$NATIVE/config.toml"
@@ -278,12 +292,15 @@ if [[ $reloaded_value != "alpha beta" ]]; then
   echo "an environment reload changed newly spawned processes before restart: $reloaded_value"
   exit 1
 fi
-[[ $(< "$NATIVE/manager/one") == "alpha beta" ]]
-[[ $(< "$NATIVE/trace/order") == $'systemd-graphical\nsystemd-configured\ndbus-graphical\ntarget' ]]
+[[ $(< "$NATIVE/trace/order") == "$expected_order" ]]
 stop_private "$NATIVE"
 [[ ! -e $NATIVE/trace/unexpected-systemctl ]]
 [[ ! -e $NATIVE/trace/unexpected-systemd-run ]]
-[[ $(< "$NATIVE/manager/one") == "alpha beta" ]]
+if [[ $systemd_packaged == true ]]; then
+  [[ $(< "$NATIVE/manager/one") == "alpha beta" ]]
+else
+  [[ ! -e $NATIVE/trace/systemctl-probed ]]
+fi
 
 NO_SYSTEMD=$WORK_ROOT/no-systemd
 write_fixture "$NO_SYSTEMD" false
@@ -291,7 +308,11 @@ start_private "$NO_SYSTEMD" false true false
 wait_for_file "$NO_SYSTEMD" "$NO_SYSTEMD/trace/dbus-graphical"
 wait_for_file "$NO_SYSTEMD" "$NO_SYSTEMD/autostart-environment" true
 assert_autostart_environment "$NO_SYSTEMD"
-[[ -e $NO_SYSTEMD/trace/systemctl-probed ]]
+if [[ $systemd_packaged == true ]]; then
+  [[ -e $NO_SYSTEMD/trace/systemctl-probed ]]
+else
+  [[ ! -e $NO_SYSTEMD/trace/systemctl-probed ]]
+fi
 [[ ! -e $NO_SYSTEMD/trace/unexpected-systemctl ]]
 [[ ! -e $NO_SYSTEMD/trace/unexpected-systemd-run ]]
 [[ ! -e $NO_SYSTEMD/trace/target-inherited ]]
@@ -307,4 +328,4 @@ assert_autostart_environment "$NESTED"
 stop_private "$NESTED"
 [[ ! -e $NESTED/trace/unexpected-systemd-run ]]
 
-echo "configured environment reached systemd before target startup and remained startup-only"
+echo "configured environment reached enabled managers before startup and remained startup-only"

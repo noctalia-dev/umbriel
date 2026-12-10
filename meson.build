@@ -44,6 +44,12 @@ configure_file(
   output: 'umbriel_data_dir.h',
   configuration: umbriel_data_dir_config,
 )
+init_system = get_option('init')
+systemd_session_services = init_system in ['both', 'systemd']
+dinit_session_services = init_system in ['both', 'dinit']
+session_services_config = configuration_data()
+session_services_config.set10('UMBRIEL_SYSTEMD_SESSION_SERVICES', systemd_session_services)
+configure_file(output: 'umbriel_session_services.h', configuration: session_services_config)
 add_project_arguments(
   '-DWLR_USE_UNSTABLE',
   language: 'c',
@@ -1101,7 +1107,6 @@ install_data(
 )
 
 umbriel_session_config = configuration_data()
-init_system = get_option('init')
 umbriel_session_config.set('UMBRIEL_INIT', init_system)
 umbriel_session_config.set(
   'UMBRIEL_EXECUTABLE',
@@ -1117,7 +1122,7 @@ start_umbriel = configure_file(
 )
 if build_tests
   test_launchers = {}
-  foreach init_mode : ['both', 'systemd', 'dinit']
+  foreach init_mode : ['both', 'systemd', 'dinit', 'none']
     test_session_config = configuration_data()
     test_session_config.set('UMBRIEL_EXECUTABLE', '/bin/sh')
     test_session_config.set('UMBRIEL_INIT', init_mode)
@@ -1144,10 +1149,11 @@ if build_tests
       test_launchers['both'],
       test_launchers['systemd'],
       test_launchers['dinit'],
+      test_launchers['none'],
     ],
   )
 endif
-if init_system != 'dinit'
+if systemd_session_services
   configure_file(
     input: 'data/umbriel.service.in',
     output: 'umbriel.service',
@@ -1160,7 +1166,7 @@ if init_system != 'dinit'
     install_dir: get_option('prefix') / 'lib' / 'systemd' / 'user',
   )
 endif
-if init_system != 'systemd'
+if dinit_session_services
   install_data(
     'data/dinit/umbriel',
     install_dir: get_option('prefix') / 'lib' / 'dinit.d' / 'user',

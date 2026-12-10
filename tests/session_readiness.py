@@ -78,6 +78,12 @@ def expect_no_readiness(notify, message):
 
 
 def check(binary, abstract=False, fail_import=False, managed=True):
+    systemd_expected = True
+    options_file = binary.parent / "meson-info/intro-buildoptions.json"
+    if not managed and options_file.is_file():
+        options = json.loads(options_file.read_text())
+        init_mode = next((entry["value"] for entry in options if entry["name"] == "init"), "both")
+        systemd_expected = init_mode in ("systemd", "both")
     with tempfile.TemporaryDirectory(prefix="um-ready.") as directory:
         root = Path(directory)
         (root / "bin").mkdir()
@@ -138,7 +144,8 @@ def check(binary, abstract=False, fail_import=False, managed=True):
                     with connection:
                         connection.settimeout(5)
                         assert connection.recv(16) == b"waiting"
-                        assert events(root) == ["systemd-imported", "configured-imported", "dbus-waiting"]
+                        expected = ["systemd-imported", "configured-imported"] if systemd_expected else []
+                        assert events(root) == expected + ["dbus-waiting"]
                         expect_no_readiness(notify, "readiness preceded environment import")
                         assert "startup" not in events(root) and "autostart" not in events(root)
                         connection.sendall(b"fail" if fail_import else b"release")
@@ -160,7 +167,7 @@ def check(binary, abstract=False, fail_import=False, managed=True):
                             assert process.poll() is None, "compositor exited before autostart"
                             assert time.monotonic() < deadline, "autostart did not run after readiness"
                             time.sleep(0.01)
-                        assert events(root)[-3] == "target"
+                        assert events(root)[-3] == ("target" if systemd_expected else "dbus-imported")
                         assert sorted(events(root)[-2:]) == ["autostart", "startup"]
                         expect_no_readiness(notify, "unmanaged compositor used an inherited notification socket")
                 except BaseException:
