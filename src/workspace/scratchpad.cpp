@@ -343,6 +343,13 @@ namespace umbriel {
     return scratchpad != nullptr ? scratchpad->workspace.get() : nullptr;
   }
 
+  Workspace* ScratchpadManager::visibleWorkspaceOn(const Output* output) const {
+    const auto shown = std::ranges::find_if(m_scratchpads, [output](const auto& entry) {
+      return output != nullptr && entry.second.visible && entry.second.output == output;
+    });
+    return shown != m_scratchpads.end() ? shown->second.workspace.get() : nullptr;
+  }
+
   std::vector<Workspace*> ScratchpadManager::workspaces() const {
     std::vector<Workspace*> workspaces;
     for (const auto& [name, scratchpad] : m_scratchpads) {

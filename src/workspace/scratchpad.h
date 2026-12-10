@@ -48,6 +48,8 @@ namespace umbriel {
     bool hasScratchpad(std::string_view name) const;
     // The workspace that arranges scratchpad `name`'s windows, or null while the pad has no output.
     Workspace* workspaceOf(std::string_view name) const;
+    // The workspace of the pad shown on an output, regardless of keyboard focus.
+    Workspace* visibleWorkspaceOn(const Output* output) const;
     // Every scratchpad workspace that exists. None is in an output's inventory, so passes over those add these.
     std::vector<Workspace*> workspaces() const;
     // Re-resolve each scratchpad workspace's layout from [layout] and its [[scratchpad]] `layout` keys.
