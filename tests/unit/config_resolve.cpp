@@ -1124,6 +1124,45 @@ UMBRIEL_TEST(windowRulesAcceptSeveralPatternsPerSelector) {
   CHECK(!otherTag.defaultMaximize);
 }
 
+UMBRIEL_TEST(windowRulesMatchSandboxEngineOnlyInsideASecurityContext) {
+  Config config;
+
+  WindowRule exampleSandbox;
+  exampleSandbox.sandboxEnginePatterns.add("^org\\.example\\.sandbox$");
+  exampleSandbox.blockCapture = true;
+  config.windowRules.push_back(std::move(exampleSandbox));
+
+  WindowRule anySandbox;
+  anySandbox.sandboxEnginePatterns.add("flatpak");
+  anySandbox.sandboxEnginePatterns.add("example");
+  anySandbox.opacity = 0.9;
+  config.windowRules.push_back(std::move(anySandbox));
+
+  const auto resolve = [&](std::optional<std::string_view> engine) {
+    return umbriel::resolveWindowRules(
+        config, "foot", std::nullopt, std::nullopt, ContentType::None, {}, 0, nullptr, engine
+    );
+  };
+
+  const auto inExampleSandbox = resolve("org.example.sandbox");
+  CHECK(inExampleSandbox.blockCapture && *inExampleSandbox.blockCapture);
+  CHECK(inExampleSandbox.opacity && *inExampleSandbox.opacity == 0.9);
+
+  // Like the other window-rule patterns, an unanchored one matches any part of the engine.
+  const auto inFlatpak = resolve("org.flatpak");
+  CHECK(!inFlatpak.blockCapture);
+  CHECK(inFlatpak.opacity && *inFlatpak.opacity == 0.9);
+
+  // A client outside any security context matches no sandbox_engine selector.
+  const auto unsandboxed = resolve(std::nullopt);
+  CHECK(!unsandboxed.blockCapture);
+  CHECK(!unsandboxed.opacity);
+
+  // The other selectors still apply alongside it.
+  config.windowRules[0].appIdPatterns.add("^firefox$");
+  CHECK(!resolve("org.example.sandbox").blockCapture);
+}
+
 UMBRIEL_TEST(windowRulesMatchEmptyIdentityOnlyWhenTheClientSetIt) {
   Config config;
 

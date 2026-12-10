@@ -2602,6 +2602,41 @@ UMBRIEL_TEST(maximizedToEdgesMatcherLoadsStrictBoolean) {
   CHECK(!containsDiagnostic(store, "unknown key window_rule.match.is_maximized_to_edges"));
 }
 
+UMBRIEL_TEST(windowSandboxEngineMatcherLoadsRegexAndRejectsInvalidValues) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+
+  file.write("[[window_rule]]\nmatch.sandbox_engine = '^org\\.flatpak$'\nblock_capture = true\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().windowRules.size(), size_t{1});
+  const umbriel::RegexPatterns& engine = store.config().windowRules[0].sandboxEnginePatterns;
+  CHECK(engine.patterns == std::vector<std::string>{"^org\\.flatpak$"});
+  CHECK(std::regex_search("org.flatpak", engine.regexes[0]));
+  CHECK(!std::regex_search("org-flatpak", engine.regexes[0]));
+  CHECK(!containsDiagnostic(store, "unknown key window_rule.match.sandbox_engine"));
+
+  file.write(
+      "[[window_rule]]\nmatch.sandbox_engine = [\"^org\\\\.flatpak$\", \"^org\\\\.example\\\\.sandbox$\"]\nopacity = "
+      "0.9\n"
+  );
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().windowRules.size(), size_t{1});
+  CHECK_EQ(
+      store.config().windowRules[0].sandboxEnginePatterns.patterns,
+      (std::vector<std::string>{"^org\\.flatpak$", "^org\\.example\\.sandbox$"})
+  );
+
+  // A selector that does not parse drops the rule instead of applying it to every window.
+  file.write("[[window_rule]]\nmatch.sandbox_engine = 42\nblock_capture = true\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().windowRules.empty());
+
+  file.write("[[window_rule]]\nmatch.sandbox_engine = \"[\"\nblock_capture = true\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().windowRules.empty());
+}
+
 UMBRIEL_TEST(windowXdgTagMatcherLoadsRegexAndRejectsInvalidValues) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();

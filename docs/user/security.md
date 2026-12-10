@@ -137,6 +137,19 @@ Rules are additive and cannot remove the base protocol set. `wp_security_context
 
 Invalid entries are ignored with a configuration warning.
 
+### Rules for sandboxed windows
+
+`[[window_rule]]` can select windows by the sandbox engine of their connection with `match.sandbox_engine`. Unlike the selectors of `[[security_context_rule]]`, it follows the other window-rule patterns: it matches any part of the value, so anchor it with `^` and `$`. A window whose application did not connect through a security context never matches.
+
+```toml
+# Keep sandboxed windows out of screenshots and screen sharing
+[[window_rule]]
+match.sandbox_engine = '^org\.flatpak$'
+block_capture = true
+```
+
+`umbriel windows --json` reports each window's `sandbox_engine`, empty outside a security context.
+
 ### Security boundary
 
 The protocol restricts one Wayland connection. It does not restrict files, processes, devices, networking, D-Bus, X11, or other host interfaces.
