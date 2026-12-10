@@ -15,8 +15,14 @@ namespace umbriel {
     RetryDelayed,
   };
 
+  inline constexpr unsigned kCompositorRestartFrameFailures = 60;
+
   inline bool outputFrameAllowed(bool stopping, const wlr_session* session) {
     return !stopping && (session == nullptr || session->active);
+  }
+
+  inline bool compositorRestartDue(bool commitFailed, unsigned failedFrameCommits, bool recoveryAttempted) {
+    return commitFailed && !recoveryAttempted && failedFrameCommits >= kCompositorRestartFrameFailures;
   }
 
   inline OutputFrameFollowup
