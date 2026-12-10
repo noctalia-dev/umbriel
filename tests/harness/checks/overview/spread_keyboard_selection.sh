@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Pointer events that leave the cursor stationary must not replace a keyboard-selected spread card.
+# Pointer events that leave the cursor stationary must not replace a keyboard-selected spread card. Closing the spread
+# other than by cancelling activates the highlighted card; Escape cancels it.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -70,4 +71,28 @@ pointer keyboard-only tap 28
 "$UMBRIEL" settle
 expect_focus spread-left "real pointer motion did not select the hovered card"
 
-echo "spread keyboard selection survives stationary pointer events and real motion still selects a card"
+# The toggle that dismisses the spread activates the highlighted card, as Enter would.
+"$UMBRIEL" msg overview-open spread > /dev/null
+"$UMBRIEL" settle
+pointer keyboard-only tap 106 # Right
+"$UMBRIEL" msg overview-toggle spread > /dev/null
+"$UMBRIEL" settle
+expect_focus spread-right "overview-toggle did not activate the selected window"
+
+# Escape cancels: the window focused before the spread keeps focus.
+"$UMBRIEL" msg overview-open spread > /dev/null
+"$UMBRIEL" settle
+pointer keyboard-only tap 105 # Left
+pointer keyboard-only tap 1 # Escape
+"$UMBRIEL" settle
+expect_focus spread-right "Escape activated the selected window instead of cancelling"
+
+# A focus moved over IPC while the spread is up does not replace its highlight: closing activates the highlighted card.
+"$UMBRIEL" msg overview-open spread > /dev/null
+"$UMBRIEL" settle
+"$UMBRIEL" msg window-focus "$left_id" > /dev/null
+"$UMBRIEL" msg overview-close > /dev/null
+"$UMBRIEL" settle
+expect_focus spread-right "overview-close restored the IPC focus instead of the highlighted card"
+
+echo "spread keyboard selection survives stationary pointer events, real motion still selects a card, closing activates the highlighted card, and Escape cancels it"

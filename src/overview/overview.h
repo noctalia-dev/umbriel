@@ -70,12 +70,13 @@ namespace umbriel {
     // Close whichever mode is open, otherwise open the requested one. Switching modes is `open`'s job: a toggle never
     // restarts the opening animation of an overview that is already up.
     void toggle(bool spread = false);
-    // Zoom back into each output's active workspace, restoring normal focus.
+    // Zoom back into each output's active workspace, restoring normal focus. The spread activates its highlighted
+    // window instead.
     void close();
     // Activate `workspace` (no slide, the real trees are hidden), focus `focus`
     // so its column reveal shares the closing zoom, then restore keyboard focus
     // once the zoom lands. Null lets normal refocus choose the target.
-    void closeToWorkspace(Workspace* workspace, View* focus, bool warpCursor = false);
+    void closeToWorkspace(Workspace* workspace, View* focus, bool warpCursor = false, double releaseVelocity = 0);
     // Instant teardown with no animation (session lock, config reload, output loss).
     void forceClose();
 
@@ -468,6 +469,8 @@ namespace umbriel {
     bool handleSpreadButton(uint32_t button, bool pressed, double lx, double ly);
     bool handleSpreadKey(uint32_t keysym);
     void selectSpreadCard(Card* card);
+    // Closes as close() does, carrying a released swipe's speed.
+    void dismiss(double releaseVelocity);
     // Refreshes a card's animation and persistent effect slots from its view.
     void syncCardEffects(Card& card);
     void syncCardEffects();
