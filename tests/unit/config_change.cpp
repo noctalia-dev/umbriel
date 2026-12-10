@@ -948,6 +948,9 @@ UMBRIEL_TEST(tearingPolicyDoesNotReapplyOutputStateOrInvalidateOverview) {
   CHECK(ConfigEffects::between(workspacePosition, workspaceMoved).tearingPolicy);
   CHECK(ConfigEffects::between(workspaceMoved, forcedByRule).tearingPolicy);
   CHECK(!ConfigEffects::between(workspaceMoved, workspaceMoved).tearingPolicy);
+  Config changedSandboxEngineMatcher = forcedByRule;
+  changedSandboxEngineMatcher.windowRules[0].sandboxEnginePatterns = RegexPatterns{}.add("^org\\.flatpak$");
+  CHECK(ConfigEffects::between(forcedByRule, changedSandboxEngineMatcher).tearingPolicy);
 
   Config unrelatedRule = before;
   WindowRule translucent;
