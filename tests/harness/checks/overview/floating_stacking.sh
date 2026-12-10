@@ -2,7 +2,7 @@
 # window-toggle-floating on a tiled window while the overview is open raises its card into the floating layer, and the
 # overview it leaves matches one built fresh after the toggle, shortcut badges included. A tiled window mapped while
 # the overview is open stacks its card below the floating ones. Selecting a floating card that another one covers raises
-# it before the closing zoom starts, not only once the overview has gone.
+# it before the closing zoom starts, not only once the overview has gone, and the next overview keeps that order.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -153,11 +153,22 @@ await_lines "$base_log" keyboard-enter "$((enters + 1))" 0.025
 
 echo 'selecting a covered floating card raised it through the closing zoom, published its focus before closing completed, and returned the keyboard afterward'
 
-# A tiled window opened while the overview is up gets its card in the tiled layer, under the floating base window's
-# card that covers the whole preview, as a fresh overview would stack it.
+# Reopened, the overview stacks the floating cards in the windows' stacking order: the base window the selection
+# raised covers the other card, though the other window was mapped later.
 "$UMBRIEL" clock-resume
 "$UMBRIEL" msg overview-open > /dev/null
 "$UMBRIEL" settle
+grim "$IMAGE"
+reopened=$("$UMBRIEL_PIXEL_PROBE" "$IMAGE" count 'b > 0.5 && r < 0.2')
+if ((reopened != 0)); then
+  echo "a reopened overview drew $reopened pixels of the other card over the base card the selection raised"
+  exit 1
+fi
+
+echo 'a reopened overview stacks the floating cards in the windows stacking order'
+
+# A tiled window opened while the overview is up gets its card in the tiled layer, under the floating base window's
+# card that covers the whole preview, as a fresh overview would stack it.
 spawn stacking-tiled 300 200 0xFF00FF00
 "$UMBRIEL" settle
 grim "$IMAGE"

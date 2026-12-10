@@ -1811,9 +1811,10 @@ namespace umbriel {
       if (workspace == nullptr) {
         continue;
       }
-      // One pass per cardLayer, so cards are created already in stacking order.
+      // One pass per cardLayer, so cards are created already in stacking order. Floating windows stack in the
+      // workspace's floating stack order, as their real trees do.
       for (int pass = 0; pass < 3; ++pass) {
-        for (View* view : workspace->allViews()) {
+        for (View* view : pass == 1 ? workspace->floatingStack() : workspace->allViews()) {
           if (view == nullptr || !view->mapped() || (view->pinned() && !m_spread)) {
             continue;
           }
