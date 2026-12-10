@@ -1101,6 +1101,8 @@ install_data(
 )
 
 umbriel_session_config = configuration_data()
+init_system = get_option('init')
+umbriel_session_config.set('UMBRIEL_INIT', init_system)
 umbriel_session_config.set(
   'UMBRIEL_EXECUTABLE',
   get_option('prefix') / get_option('bindir') / 'umbriel',
@@ -1114,41 +1116,61 @@ start_umbriel = configure_file(
   install_mode: 'rwxr-xr-x',
 )
 if build_tests
-  test_session_config = configuration_data()
-  test_session_config.set('UMBRIEL_EXECUTABLE', '/bin/sh')
-  test_start_umbriel = configure_file(
-    input: 'data/start-umbriel.in',
-    output: 'test-start-umbriel',
-    configuration: test_session_config,
-  )
+  test_launchers = {}
+  foreach init_mode : ['both', 'systemd', 'dinit']
+    test_session_config = configuration_data()
+    test_session_config.set('UMBRIEL_EXECUTABLE', '/bin/sh')
+    test_session_config.set('UMBRIEL_INIT', init_mode)
+    test_launchers += {
+      init_mode: configure_file(
+        input: 'data/start-umbriel.in',
+        output: 'test-start-umbriel-' + init_mode,
+        configuration: test_session_config,
+      ),
+    }
+  endforeach
   test(
     'session-launcher',
     find_program('bash'),
-    args: [files('tests/session_launcher.sh'), start_umbriel, test_start_umbriel],
+    args: [files('tests/session_launcher.sh'), test_launchers['both']],
+  )
+  test(
+    'session-packaging',
+    find_program('python3'),
+    args: [
+      files('tests/session_packaging.py'),
+      meson.current_build_dir(),
+      init_system,
+      test_launchers['both'],
+      test_launchers['systemd'],
+      test_launchers['dinit'],
+    ],
   )
 endif
-configure_file(
-  input: 'data/umbriel.service.in',
-  output: 'umbriel.service',
-  configuration: umbriel_session_config,
-  install_dir: get_option('prefix') / 'lib' / 'systemd' / 'user',
-)
-
-install_data(
-  'data/umbriel-session.target',
-  'data/umbriel-shutdown.target',
-  install_dir: get_option('prefix') / 'lib' / 'systemd' / 'user',
-)
-
-install_data(
-  'data/dinit/umbriel',
-  install_dir: get_option('prefix') / 'lib' / 'dinit.d' / 'user',
-  install_tag: 'runtime',
-)
-install_data(
-  'data/dinit/umbriel-session',
-  install_dir: get_option('prefix') / 'lib' / 'dinit.d' / 'user',
-)
+if init_system != 'dinit'
+  configure_file(
+    input: 'data/umbriel.service.in',
+    output: 'umbriel.service',
+    configuration: umbriel_session_config,
+    install_dir: get_option('prefix') / 'lib' / 'systemd' / 'user',
+  )
+  install_data(
+    'data/umbriel-session.target',
+    'data/umbriel-shutdown.target',
+    install_dir: get_option('prefix') / 'lib' / 'systemd' / 'user',
+  )
+endif
+if init_system != 'systemd'
+  install_data(
+    'data/dinit/umbriel',
+    install_dir: get_option('prefix') / 'lib' / 'dinit.d' / 'user',
+    install_tag: 'runtime',
+  )
+  install_data(
+    'data/dinit/umbriel-session',
+    install_dir: get_option('prefix') / 'lib' / 'dinit.d' / 'user',
+  )
+endif
 
 install_data(
   'examples/config.toml',

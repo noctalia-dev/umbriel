@@ -20,6 +20,8 @@ The release binary is written to `build-release/umbriel`. `just debug` builds th
 
 Release builds omit unit tests, harness clients, and harness-only IPC commands by default. Packagers can explicitly disable these with Meson's `-Dtests=disabled -Dharness=disabled` options.
 
+By default, both systemd and dinit session service files are installed. To select just one init system, run `meson configure build-release -Dinit=systemd` or `meson configure build-release -Dinit=dinit` after configuring the build.
+
 ## Library requirements
 
 libxkbcommon 1.10.0 or newer is required at build time and runtime. Its pkg-config name is `xkbcommon`; Umbriel uses its server-side modifier API to preserve keyboard locks and latches.
