@@ -697,10 +697,11 @@ namespace umbriel {
   }
 
   void MasterStackLayout::removeView(View* view) {
-    const bool wasMaster = rowInArea(m_master, view) >= 0;
-    if (!wasMaster && areaOf(view) == nullptr) {
+    Area* area = areaOf(view);
+    if (area == nullptr) {
       return;
     }
+    const bool wasMaster = area == &m_master;
     eraseFromAreas(view);
     if (view == m_maximized) {
       m_maximized = nullptr;
@@ -709,6 +710,15 @@ namespace umbriel {
       if (Area* stack = promotionStack(); stack != nullptr) {
         View* promoted = stack->views.front();
         insertRow(m_master, 0, promoted, eraseRow(*stack, 0));
+      }
+    } else if (!wasMaster && masterIsCenter() && !m_master.views.empty()) {
+      Area& other = area == &m_stack ? m_secondStack : m_stack;
+      // Keep balanced stacks balanced without undoing deliberate imbalances or splitting tab groups.
+      if (other.views.size() == area->views.size() + 2
+          && !other.tabs.tabbed()
+          && (!area->tabs.tabbed() || area->views.empty())) {
+        View* moved = other.views.back();
+        insertRow(*area, area->views.size(), moved, eraseRow(other, other.views.size() - 1));
       }
     }
     rebuildColumns();
