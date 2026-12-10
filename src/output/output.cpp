@@ -2626,6 +2626,8 @@ namespace umbriel {
   }
 
   void Output::handleDestroy() {
+    // The backend may still report the output as enabled during its destroy signal.
+    m_desktopEnabled = false;
     if (m_output->data == this) {
       m_output->data = nullptr;
     }
