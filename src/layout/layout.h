@@ -100,6 +100,8 @@ namespace umbriel {
     int maxHeight = 0; // 0 = unlimited
     bool fullscreen = false;
     bool maximizedToEdges = false;
+    // The layer-shell exclusive zones a fullscreen view covers beyond the usable area.
+    LayoutStruts fullscreenInsets{};
 
     int clampWidth(int width) const {
       width = width < minWidth ? minWidth : width;

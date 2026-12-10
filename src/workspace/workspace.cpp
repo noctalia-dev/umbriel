@@ -69,13 +69,33 @@ namespace umbriel {
     LayoutConstraints viewLayoutConstraints(const View* view) {
       const SizeHints hints = view != nullptr ? view->sizeHints() : SizeHints{};
       const int titleBar = view != nullptr ? view->titleBarHeight() : 0;
+      const bool fullscreen = view != nullptr && view->layoutFullscreen();
+      LayoutStruts fullscreenInsets;
+      if (fullscreen) {
+        const Workspace* workspace = view->workspace();
+        const Output* output =
+            workspace != nullptr && workspace->group() != nullptr ? workspace->group()->output() : nullptr;
+        if (output != nullptr) {
+          const wlr_box full = output->layoutBox();
+          const wlr_box usable = output->usableArea();
+          if (!wlr_box_empty(&usable)) {
+            fullscreenInsets = {
+                .left = std::max(0, usable.x - full.x),
+                .right = std::max(0, full.x + full.width - usable.x - usable.width),
+                .top = std::max(0, usable.y - full.y),
+                .bottom = std::max(0, full.y + full.height - usable.y - usable.height),
+            };
+          }
+        }
+      }
       return {
           .minWidth = hints.minWidth,
           .minHeight = hints.minHeight + titleBar,
           .maxWidth = hints.maxWidth,
           .maxHeight = hints.maxHeight > 0 ? hints.maxHeight + titleBar : 0,
-          .fullscreen = view != nullptr && view->layoutFullscreen(),
+          .fullscreen = fullscreen,
           .maximizedToEdges = view != nullptr && view->maximizedToEdges(),
+          .fullscreenInsets = fullscreenInsets,
       };
     }
 
@@ -1508,6 +1528,12 @@ namespace umbriel {
       wlr_scene_tree_set_clip(m_tree, &clip);
     }
 
+    // A changed exclusive zone changes the fullscreen lane's bleed and snap position.
+    if (m_focusedView != nullptr
+        && m_focusedView->layoutFullscreen()
+        && !wlr_box_equal(&usable, &m_lastArrangeUsable)) {
+      ensureFocusedVisible();
+    }
     m_layout->arrange(applyLayoutStruts(usable, m_layoutConfig.struts));
     // Tab visibility follows the layout on hidden workspaces too, so a workspace always comes back showing the right
     // tabs.
