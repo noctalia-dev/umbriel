@@ -9,9 +9,11 @@
 #include "umbrielfx/types/wlr_scene.h"
 #include "util/array.h"
 
+#include <math.h>
 #include <pixman.h>
 #include <stdlib.h>
 #include <wlr/types/wlr_compositor.h>
+#include <wlr/util/region.h>
 #include <wlr/util/transform.h>
 
 struct blur_mask_collector {
@@ -239,15 +241,35 @@ void render_blur_entry(
   if (backdrop == NULL && !scene_blur_node_effective(scene, blur, NULL)) {
     return;
   }
-  // Visibility grows by a physical pixel at fractional scales. Clip the blur to the pixels whose centers its
-  // region covers; fractional presentation already applied that clip in scene_entry_render.
+  struct wlr_scene_buffer* mask = wlr_scene_blur_get_transparency_mask_source(blur);
+  // Surface textures sample from a pixel-aligned origin. Rasterize their local blur region against that same
+  // origin; fractional presentation already applied its clip in scene_entry_render.
   const pixman_region32_t* blur_clip = wlr_scene_node_get_clip_region(node);
   if (blur_clip != NULL && !scene_presentation_transform(node).active) {
     pixman_region32_t exact;
     pixman_region32_init(&exact);
     pixman_region32_copy(&exact, blur_clip);
-    pixman_region32_translate(&exact, x, y);
-    logical_to_buffer_pixel_centers(&exact, data);
+    int anchor_x = x, anchor_y = y;
+    bool surface_aligned =
+        mask != NULL && !mask->continuous_sampling && !scene_presentation_transform(&mask->node).active;
+    if (surface_aligned) {
+      wlr_scene_node_coords(&mask->node, &anchor_x, &anchor_y);
+      anchor_x -= data->logical.x;
+      anchor_y -= data->logical.y;
+      pixman_region32_translate(&exact, x - anchor_x, y - anchor_y);
+      struct render_data local = *data;
+      local.transform = WL_OUTPUT_TRANSFORM_NORMAL;
+      local.capture_x = local.capture_y = 0;
+      logical_to_buffer_pixel_centers(&exact, &local);
+      pixman_region32_translate(&exact, round(anchor_x * data->scale), round(anchor_y * data->scale));
+      wlr_region_transform(
+          &exact, &exact, wlr_output_transform_invert(data->transform), data->trans_width, data->trans_height
+      );
+      pixman_region32_translate(&exact, data->capture_x, data->capture_y);
+    } else {
+      pixman_region32_translate(&exact, x, y);
+      logical_to_buffer_pixel_centers(&exact, data);
+    }
     pixman_region32_intersect(render_region, render_region, &exact);
     pixman_region32_fini(&exact);
     if (pixman_region32_empty(render_region)) {
@@ -256,7 +278,6 @@ void render_blur_entry(
   }
 
   struct wlr_texture* tex = NULL;
-  struct wlr_scene_buffer* mask = wlr_scene_blur_get_transparency_mask_source(blur);
 
   enum wl_output_transform mask_transform = WL_OUTPUT_TRANSFORM_NORMAL;
   struct wlr_fbox mask_src_box = {0};
