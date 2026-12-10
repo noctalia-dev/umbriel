@@ -9,11 +9,9 @@
 #include "umbrielfx/types/wlr_scene.h"
 #include "util/array.h"
 
-#include <math.h>
 #include <pixman.h>
 #include <stdlib.h>
 #include <wlr/types/wlr_compositor.h>
-#include <wlr/util/region.h>
 #include <wlr/util/transform.h>
 
 struct blur_mask_collector {
@@ -249,27 +247,18 @@ void render_blur_entry(
     pixman_region32_t exact;
     pixman_region32_init(&exact);
     pixman_region32_copy(&exact, blur_clip);
-    int anchor_x = x, anchor_y = y;
-    bool surface_aligned =
-        mask != NULL && !mask->continuous_sampling && !scene_presentation_transform(&mask->node).active;
+    pixman_region32_translate(&exact, x, y);
+    struct wlr_box surface;
+    const bool surface_aligned = mask != NULL
+        && !mask->continuous_sampling
+        && !scene_presentation_transform(&mask->node).active
+        && wlr_scene_node_coords(&mask->node, &surface.x, &surface.y);
     if (surface_aligned) {
-      wlr_scene_node_coords(&mask->node, &anchor_x, &anchor_y);
-      anchor_x -= data->logical.x;
-      anchor_y -= data->logical.y;
-      pixman_region32_translate(&exact, x - anchor_x, y - anchor_y);
-      struct render_data local = *data;
-      local.transform = WL_OUTPUT_TRANSFORM_NORMAL;
-      local.capture_x = local.capture_y = 0;
-      logical_to_buffer_pixel_centers(&exact, &local);
-      pixman_region32_translate(&exact, round(anchor_x * data->scale), round(anchor_y * data->scale));
-      wlr_region_transform(
-          &exact, &exact, wlr_output_transform_invert(data->transform), data->trans_width, data->trans_height
-      );
-      pixman_region32_translate(&exact, data->capture_x, data->capture_y);
-    } else {
-      pixman_region32_translate(&exact, x, y);
-      logical_to_buffer_pixel_centers(&exact, data);
+      surface.x -= data->logical.x;
+      surface.y -= data->logical.y;
+      scene_node_get_size(&mask->node, &surface.width, &surface.height);
     }
+    logical_to_buffer_pixel_centers(&exact, data, surface_aligned ? &surface : NULL);
     pixman_region32_intersect(render_region, render_region, &exact);
     pixman_region32_fini(&exact);
     if (pixman_region32_empty(render_region)) {
