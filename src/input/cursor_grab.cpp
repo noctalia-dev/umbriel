@@ -45,28 +45,28 @@ namespace umbriel {
     // How far into a tile its edge can be grabbed, so the edge is easy to hit even with small gaps and borders.
     constexpr int kTiledEdgeInset = 4;
 
-    // Whether the tiled windows show at (lx, ly): the topmost node there is a tile's own or is drawn beneath the
-    // windows. A floating window, panel, or fullscreen window and its backdrop cover them.
-    bool tilesUncoveredAt(const Server& server, double lx, double ly) {
+    // Whether the workspace's tiles own the point or the topmost node is drawn beneath their scene root.
+    bool tilesUncoveredBy(const Server& server, const Workspace& workspace, const wlr_scene_node* node) {
       wlr_scene_tree* scene = &server.scene()->tree;
-      double sx = 0;
-      double sy = 0;
-      wlr_scene_node* node = wlr_scene_node_at(&scene->node, lx, ly, &sx, &sy);
       if (node == nullptr) {
         return true;
       }
+      const View* cover = nullptr;
       for (; node->parent != scene; node = &node->parent->node) {
         if (const SceneNode* tag = sceneNodeFrom(node->parent->node.data);
-            tag != nullptr && tag->kind == SceneNodeKind::View) {
-          const auto* view = static_cast<const View*>(tag);
-          return view->tiled() && !view->layoutFullscreen();
+            cover == nullptr && tag != nullptr && tag->kind == SceneNodeKind::View) {
+          cover = static_cast<const View*>(tag);
         }
       }
-      const wlr_scene_node* windows = &server.sceneRoots().tree(SceneRoot::Windows)->node;
+      if (cover != nullptr && cover->workspace() == &workspace) {
+        return cover->tiled() && !cover->layoutFullscreen() && cover->onActiveWorkspace() && !cover->minimized();
+      }
+      const wlr_scene_node* root =
+          &server.sceneRoots().tree(workspace.scratchpad() ? SceneRoot::Scratchpads : SceneRoot::Windows)->node;
       wlr_scene_node* child = nullptr;
       wl_list_for_each(child, &scene->children, link) {
-        if (child == node || child == windows) {
-          return child == node;
+        if (child == node || child == root) {
+          return child == node && (child != root || cover == nullptr);
         }
       }
       return false;
@@ -936,8 +936,7 @@ namespace umbriel {
     if (!config().input.tiledEdgeResize
         || m_server->exclusiveKeyboardLayer() != nullptr
         || pointerFocusPinned()
-        || m_activeConstraint != nullptr
-        || !tilesUncoveredAt(*m_server, m_cursor->x, m_cursor->y)) {
+        || m_activeConstraint != nullptr) {
       return std::nullopt;
     }
     wlr_surface* surface = nullptr;
@@ -950,45 +949,62 @@ namespace umbriel {
     }
     const Output* output =
         m_server->outputFromWlr(wlr_output_layout_output_at(m_server->outputLayout(), m_cursor->x, m_cursor->y));
-    // A modal scratchpad takes every press on its output, even where its backdrop draws nothing.
-    if (const ScratchpadManager* pad = m_server->scratchpadManager(); pad != nullptr && pad->modalOn(output)) {
-      return std::nullopt;
-    }
-    Workspace* workspace =
-        output != nullptr && output->workspaceGroup() != nullptr ? output->workspaceGroup()->active() : nullptr;
-    if (workspace == nullptr) {
-      return std::nullopt;
-    }
-    const Layout& layout = workspace->layout();
-    std::vector<View*> tiles;
-    std::vector<wlr_box> boxes;
-    for (const Column& column : layout.columns()) {
-      for (View* view : column.views) {
-        if (!hiddenTab(column, view)) {
-          tiles.push_back(view);
-          boxes.push_back(layout.tileBox(view));
+    const wlr_scene_node* cover = wlr_scene_node_at(&m_server->scene()->tree.node, m_cursor->x, m_cursor->y, &sx, &sy);
+    const auto hitWorkspace = [this, under, surface, cover](Workspace* workspace) -> std::optional<TiledEdgeHit> {
+      if (workspace == nullptr || !tilesUncoveredBy(*m_server, *workspace, cover)) {
+        return std::nullopt;
+      }
+      const Layout& layout = workspace->layout();
+      std::vector<View*> tiles;
+      std::vector<wlr_box> boxes;
+      for (const Column& column : layout.columns()) {
+        for (View* view : column.views) {
+          if (view->onActiveWorkspace() && !view->minimized() && !hiddenTab(column, view)) {
+            tiles.push_back(view);
+            boxes.push_back(layout.tileBox(view));
+          }
         }
       }
+      const int spacing = workspace->layoutConfig().totalGap;
+      const auto hit = tileEdgeAt(boxes, spacing, kTiledEdgeInset, m_cursor->x, m_cursor->y);
+      if (!hit) {
+        return std::nullopt;
+      }
+      View* view = tiles[hit->tile];
+      // A popup or another window on this workspace keeps its clicks, but a scratchpad gap can draw over a window
+      // in the ordinary workspace below.
+      if (view->scheduledMaximized()
+          || (under != nullptr
+              && under->workspace() == workspace
+              && (under != view || cursor_detail::isXdgPopupSurface(surface)))) {
+        return std::nullopt;
+      }
+      const uint32_t edges = layout.sanitizeEdgeDragEdges(view, hit->edges);
+      if (edges == 0) {
+        return std::nullopt;
+      }
+      const bool oneEdge = std::has_single_bit(edges);
+      const auto across =
+          oneEdge ? tileAcross(boxes, spacing, hit->tile, edges, m_cursor->x, m_cursor->y) : std::nullopt;
+      return TiledEdgeHit{.view = view, .edges = edges, .across = across ? tiles[*across] : nullptr};
+    };
+    if (const ScratchpadManager* pad = m_server->scratchpadManager()) {
+      if (Workspace* workspace = pad->visibleWorkspaceOn(output)) {
+        if (workspace->tabs().tabAt(m_cursor->x, m_cursor->y)) {
+          return std::nullopt;
+        }
+        if (const auto hit = hitWorkspace(workspace)) {
+          return hit;
+        }
+      }
+      // A modal scratchpad takes every press on its output, even where its backdrop draws nothing.
+      if (pad->modalOn(output)) {
+        return std::nullopt;
+      }
     }
-    const int spacing = workspace->layoutConfig().totalGap;
-    const auto hit = tileEdgeAt(boxes, spacing, kTiledEdgeInset, m_cursor->x, m_cursor->y);
-    if (!hit) {
-      return std::nullopt;
-    }
-    View* view = tiles[hit->tile];
-    // A maximized tile does not resize. Inside a window its edge band is the window's own surface; a popup over it
-    // keeps its clicks.
-    if (view->scheduledMaximized()
-        || (under != nullptr && (under != view || cursor_detail::isXdgPopupSurface(surface)))) {
-      return std::nullopt;
-    }
-    const uint32_t edges = layout.sanitizeEdgeDragEdges(view, hit->edges);
-    if (edges == 0) {
-      return std::nullopt;
-    }
-    const bool oneEdge = std::has_single_bit(edges);
-    const auto across = oneEdge ? tileAcross(boxes, spacing, hit->tile, edges, m_cursor->x, m_cursor->y) : std::nullopt;
-    return TiledEdgeHit{.view = view, .edges = edges, .across = across ? tiles[*across] : nullptr};
+    return hitWorkspace(
+        output != nullptr && output->workspaceGroup() != nullptr ? output->workspaceGroup()->active() : nullptr
+    );
   }
 
   void Cursor::forgetView(const View* view) {
