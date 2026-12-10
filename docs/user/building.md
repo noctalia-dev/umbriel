@@ -20,7 +20,7 @@ The release binary is written to `build-release/umbriel`. `just debug` builds th
 
 Release builds omit unit tests, harness clients, and harness-only IPC commands by default. Packagers can explicitly disable these with Meson's `-Dtests=disabled -Dharness=disabled` options.
 
-By default, both systemd and dinit session service files are installed. To select just one init system, run `meson configure build-release -Dinit=systemd` or `meson configure build-release -Dinit=dinit` after configuring the build.
+By default, both systemd and dinit session service files are installed. After configuring the build, run `meson configure build-release -Dinit=systemd` or `meson configure build-release -Dinit=dinit` to select one, or `meson configure build-release -Dinit=none` to omit both and launch directly.
 
 ## Library requirements
 

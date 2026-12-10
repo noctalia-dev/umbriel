@@ -61,6 +61,8 @@ printf 'dinit %s\n' "$*" >> "$TRACE"
             ("systemd", False, True, True, "direct"),
             ("dinit", True, True, False, "dinit"),
             ("dinit", True, False, False, "direct"),
+            ("none", True, True, False, "direct"),
+            ("none", True, True, True, "direct"),
         )
         for mode, systemd, dinit, explicit, expected in cases:
             trace.write_text("")
@@ -91,12 +93,14 @@ printf 'dinit %s\n' "$*" >> "$TRACE"
                 assert "systemd " not in calls, calls
             if mode == "systemd":
                 assert "dinit " not in calls, calls
+            if mode == "none":
+                assert not calls, calls
             if expected == "dinit":
                 assert "dinit --user --quiet list\n" in calls, calls
                 assert dinit
 
 
 if __name__ == "__main__":
-    build_dir, mode, both, systemd, dinit = sys.argv[1:]
+    build_dir, mode, both, systemd, dinit, none = sys.argv[1:]
     check_installed(Path(build_dir), mode)
-    check_launchers({"both": both, "systemd": systemd, "dinit": dinit})
+    check_launchers({"both": both, "systemd": systemd, "dinit": dinit, "none": none})
