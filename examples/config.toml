@@ -472,9 +472,6 @@ default_pinned = true
 # modal = false
 # A shown scratchpad hides when you switch workspace. Turn this on to keep it up across workspaces.
 # sticky = true
-# Applications launched while the scratchpad is shown join it ("pad"). "workspace" opens them on the workspace
-# under it; "auto" does that only while the scratchpad shows one window.
-# launch_destination = "auto"
 # Tile the scratchpad's windows instead of floating them; takes the [[workspace]] layout keys.
 # layout.mode = "dwindle"
 
