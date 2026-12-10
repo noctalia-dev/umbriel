@@ -497,6 +497,14 @@ namespace umbriel {
     layoutCardShadow(card, z, pose.shadowAlpha);
     const float presentedOpacity = view->presentedOpacity() * cardOpacity;
 
+    ChromeFrame cardFrame = view->chromeFrame();
+    // The far edges scale from the content's origin, as the chrome's own do, so the two meet.
+    cardFrame.extension = {
+        .top = static_cast<int>(std::lround(cardFrame.extension.top * z)),
+        .bottom = static_cast<int>(std::lround((world.height + cardFrame.extension.bottom) * z)) - contentH,
+        .left = static_cast<int>(std::lround(cardFrame.extension.left * z)),
+        .right = static_cast<int>(std::lround((world.width + cardFrame.extension.right) * z)) - contentW,
+    };
     const int borderWidth = view->decorationBorderWidth();
     const int outerBorderWidth = view->decorationOuterBorderWidth();
     const int total = borderWidth + outerBorderWidth;
@@ -515,15 +523,8 @@ namespace umbriel {
       card.borderPadding = scaledWidth(view->borderEffectPadding());
       applyBorderGeometry(
           card.border,
-          makeBorderRing(
-              contentW, contentH + static_cast<int>(std::lround(view->titleBarHeight() * z)), outerRadius, innerWidth,
-              outerWidth, card.borderPadding
-          ),
+          makeFrameRing(contentW, contentH, cardFrame, outerRadius, innerWidth, outerWidth, card.borderPadding),
           innerWidth, outerWidth
-      );
-      wlr_scene_node_set_position(
-          &card.border->node, card.border->node.x,
-          card.border->node.y - static_cast<int>(std::lround(view->titleBarHeight() * z))
       );
       const std::array<float, 4> innerColor = tint(cardBorderColor(card, liveTarget), presentedOpacity);
       const std::array<float, 4> outerColor = tint(view->borderColors().outer, presentedOpacity);
@@ -564,14 +565,18 @@ namespace umbriel {
 
     // Every surface of the card rounds against the card's content box, the same rule the live window uses, so a
     // client that draws its corners from a subsurface keeps them rounded in the thumbnail.
-    const fx_corner_radii contentCorners = view->titleBarHeight() > 0
-        ? corner_radii_new(0, 0, surfaceRadius, surfaceRadius)
-        : corner_radii_all(surfaceRadius);
-    const auto roundToCardBox = [surfaceRadius, contentW, contentH, contentCorners](wlr_scene_buffer* buffer) {
-      const wlr_box cornerBox{-buffer->node.x, -buffer->node.y, contentW, contentH};
-      wlr_scene_buffer_set_corner_radii(buffer, contentCorners);
+    const FrameExtension wrapped = cardFrame.borderExtension();
+    const auto roundToCardBox = [&](wlr_scene_buffer* buffer) {
+      const wlr_box cornerBox{
+          -buffer->node.x - wrapped.left,
+          -buffer->node.y - wrapped.top,
+          contentW + wrapped.left + wrapped.right,
+          contentH + wrapped.top + wrapped.bottom,
+      };
+      wlr_scene_buffer_set_corner_radii(buffer, borderCorners(surfaceRadius, cardFrame));
       wlr_scene_buffer_set_corner_box(buffer, surfaceRadius > 0 ? &cornerBox : nullptr);
     };
+    const fx_corner_radii contentCorners = seamCorners(surfaceRadius, cardFrame.extension);
     const double fx = static_cast<double>(contentW) / geometry.width;
     const double fy = static_cast<double>(contentH) / geometry.height;
     bool blurUpdated = false;

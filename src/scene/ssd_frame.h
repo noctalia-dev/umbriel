@@ -33,7 +33,7 @@ namespace umbriel {
     void setAlpha(float alpha) override;
     // Like surface blur, backdrop blur follows lifecycle fades independently of the chrome's drag opacity.
     void setAlphas(float chromeAlpha, float blurAlpha);
-    void setOpaqueBorderInset(int inset);
+    void setOpaqueBorderInset(int inset) override;
     void reloadConfig() override;
     void setTitle(std::string_view title);
     void setResizable(bool resizable);

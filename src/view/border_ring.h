@@ -5,6 +5,8 @@
 #include <cmath> // IWYU pragma: keep
 #include "wlr.h"
 // clang-format on
+#include "scene/chrome_frame.h"
+#include "view/chrome_attachment.h"
 
 namespace umbriel {
 
@@ -30,5 +32,21 @@ namespace umbriel {
   // `padding` is transparent space around the ring that a border effect may paint into.
   BorderRing
   makeBorderRing(int contentWidth, int contentHeight, int outerRadius, int innerWidth, int outerWidth, int padding = 0);
+
+  // `radius` on every corner but those along an edge the chrome reaches past.
+  fx_corner_radii seamCorners(int radius, const FrameExtension& extension);
+
+  // `radius` on the corners a border rounds: all but those it joins chrome at.
+  fx_corner_radii borderCorners(int radius, const ChromeFrame& frame);
+
+  // The ring around content at the origin and the chrome it shares its border with.
+  BorderRing makeFrameRing(
+      int contentWidth, int contentHeight, const ChromeFrame& frame, int outerRadius, int innerWidth, int outerWidth,
+      int padding
+  );
+
+  // The rounded frame around a view's content and chrome, `outset` pixels into its border, for a node at `x`, `y`.
+  clipped_region
+  frameClip(const ViewChromeGeometry& geometry, const FrameExtension& extension, int outset, int x, int y);
 
 } // namespace umbriel

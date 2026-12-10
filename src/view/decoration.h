@@ -2,6 +2,7 @@
 
 #include "config/config.h"
 #include "scene/border_rect.h"
+#include "scene/chrome_frame.h"
 #include "scene/surface_blur.h"
 #include "scene/surface_shadow.h"
 
@@ -28,7 +29,7 @@ namespace umbriel {
     bool bordersVisible() const;
     wlr_scene_tree* borderTree() const { return m_borderTree; }
     void setBordersEnabled(bool enabled);
-    void updateBorderGeometry(int contentWidth, int contentHeight, int topExtension);
+    void updateBorderGeometry(int contentWidth, int contentHeight, const ChromeFrame& frame);
     // `alpha` premultiplies the border color so a fading view's ring fades with it.
     void setBorderRawColors(const std::array<float, 4>& inner, const std::array<float, 4>& outer, float alpha);
     // [colors.border] with the last applied rule's overrides.
@@ -43,7 +44,6 @@ namespace umbriel {
     int borderPadding() const { return m_borderPadding; }
     // True when the drawn ring no longer matches the given content size, i.e. a
     // client commit changed geometry behind the layout's back.
-    bool borderGeometryStale(int contentWidth, int contentHeight, int topExtension) const;
     // Copy the border into a close-animation snapshot tree, using its currently drawn straight colors and opacity.
     void snapshotBorders(
         wlr_scene_tree* snapshot, const std::array<float, 4>& innerColor, const std::array<float, 4>& outerColor,
@@ -75,7 +75,9 @@ namespace umbriel {
     void setShadowPosition(int x, int y);
     bool setShadowFractionalTransform(double x, double y, double scaleX, double scaleY);
     void setShadowEnabled(bool enabled);
-    void updateShadow(int contentWidth, int contentHeight, int borderInset, int cornerRadius, int topExtension);
+    void updateShadow(
+        int contentWidth, int contentHeight, int borderInset, int cornerRadius, const FrameExtension& extension
+    );
     void hideShadow();
     void setShadowAnimationSource(wlr_scene_node* source) { m_shadow.setAnimationSource(source); }
     // `inPool` places the copy under every window of `parent`, otherwise directly below `source`.

@@ -43,6 +43,16 @@ namespace umbriel {
     return m_titleBarStyle.height;
   }
 
+  ChromeFrame View::chromeFrame() const {
+    if (const int height = titleBarHeight(); height > 0) {
+      return {.extension = {.top = height}, .insideBorder = true};
+    }
+    if (m_chromeAttachment == nullptr || m_maximizedToEdges || scheduledFullscreen() || currentFullscreen()) {
+      return {};
+    }
+    return m_chromeAttachment->sharedFrame();
+  }
+
   bool View::wantsTitleBar(TitleBarMode mode) const {
     if (mode == TitleBarMode::Off) {
       return false;
@@ -300,17 +310,23 @@ namespace umbriel {
     const auto& outer = m_outerBorderColorAnim.current();
     const float opacity = effectiveOpacity();
     m_decoration.setBorderRawColors(inner, outer, opacity);
+    const int opaqueInset = opaqueBorderInset();
     if (m_ssdFrame != nullptr) {
-      int inset = 0;
-      // Only opaque rings adjacent to the content can hide the title fill's overlap.
-      if (m_decoration.borderWidth() == 0 || inner[3] * opacity >= 1.0F) {
-        inset = m_decoration.borderWidth();
-        if (outer[3] * opacity >= 1.0F) {
-          inset += m_decoration.outerBorderWidth();
-        }
-      }
-      m_ssdFrame->setOpaqueBorderInset(inset);
+      m_ssdFrame->setOpaqueBorderInset(opaqueInset);
     }
+    if (m_chromeAttachment != nullptr) {
+      m_chromeAttachment->setOpaqueBorderInset(opaqueInset);
+    }
+  }
+
+  int View::opaqueBorderInset() const {
+    const float opacity = effectiveOpacity();
+    // Only opaque rings adjacent to the content can hide the chrome's overlap.
+    if (m_decoration.borderWidth() > 0 && m_borderColorAnim.current()[3] * opacity < 1.0F) {
+      return 0;
+    }
+    const bool outerOpaque = m_outerBorderColorAnim.current()[3] * opacity >= 1.0F;
+    return m_decoration.borderWidth() + (outerOpaque ? m_decoration.outerBorderWidth() : 0);
   }
 
   void View::settleFocusChrome() {
@@ -360,16 +376,25 @@ namespace umbriel {
     // Layout targets, resize animations, and pending floating restores can lead committed geometry. Round the
     // presented frame while the client redraws.
     const ClientSize size = chromeContentSize();
+    const ChromeFrame frame = chromeFrame();
     struct Ctx {
       View* view;
       int radius;
+      fx_corner_radii corners;
       int contentWidth;
       int contentHeight;
-      int titleHeight;
+      FrameExtension extension;
       int treeX;
       int treeY;
     } ctx{
-        this, radius, size.width, size.height, titleBarHeight(), m_contentTree->node.x, m_contentTree->node.y,
+        this,
+        radius,
+        borderCorners(radius, frame),
+        size.width,
+        size.height,
+        frame.borderExtension(),
+        m_contentTree->node.x,
+        m_contentTree->node.y,
     };
     wlr_scene_node_for_each_buffer(
         &m_contentTree->node,
@@ -385,13 +410,13 @@ namespace umbriel {
           // yields tree-local coordinates. The xdg scene helper places the surface tree at (-geometry.x, -geometry.y),
           // which puts the content box at the tree origin, and the corner box is node-relative.
           const wlr_box cornerBox{
-              ctx->treeX - sx,
-              ctx->treeY - sy - ctx->titleHeight,
-              ctx->contentWidth,
-              ctx->contentHeight + ctx->titleHeight,
+              ctx->treeX - sx - ctx->extension.left,
+              ctx->treeY - sy - ctx->extension.top,
+              ctx->contentWidth + ctx->extension.left + ctx->extension.right,
+              ctx->contentHeight + ctx->extension.top + ctx->extension.bottom,
           };
           // Always set, zeros included: a window that lost its radius must lose the box with it.
-          wlr_scene_buffer_set_corner_radii(buffer, corner_radii_all(ctx->radius));
+          wlr_scene_buffer_set_corner_radii(buffer, ctx->corners);
           wlr_scene_buffer_set_corner_box(buffer, ctx->radius > 0 ? &cornerBox : nullptr);
         },
         &ctx
@@ -475,9 +500,8 @@ namespace umbriel {
     }
     const wlr_box nodeBox{0, 0, contentWidth, contentHeight};
     const int radius = surfaceRadius();
-    // Content and its backdrop share a square seam below the title bar.
-    const fx_corner_radii corners =
-        titleBarHeight() > 0 ? corner_radii_new(0, 0, radius, radius) : corner_radii_all(radius);
+    // Content and its backdrop share a square seam beside the chrome.
+    const fx_corner_radii corners = seamCorners(radius, chromeFrame().extension);
     // A client request (ext_background_effect_v1) opts the surface in and clips the blur to its region.
     const pixman_region32_t* clientRegion =
         m_server->backgroundEffect() != nullptr ? m_server->backgroundEffect()->region(rootSurface()) : nullptr;
@@ -516,7 +540,7 @@ namespace umbriel {
     UMBRIEL_ZONE("View::updateShadow");
     const int borderTotal = borderInset();
     m_decoration.updateShadow(
-        contentWidth, contentHeight, borderTotal, decorated() ? m_decoration.cornerRadius() : 0, titleBarHeight()
+        contentWidth, contentHeight, borderTotal, decorated() ? m_decoration.cornerRadius() : 0, chromeFrame().extension
     );
     m_decoration.setShadowAnimationSource(&m_contentTree->node);
   }
@@ -537,7 +561,7 @@ namespace umbriel {
 
   void View::updateBorderGeometry(int contentWidth, int contentHeight) {
     syncSsdFrame();
-    m_decoration.updateBorderGeometry(contentWidth, contentHeight, titleBarHeight());
+    m_decoration.updateBorderGeometry(contentWidth, contentHeight, chromeFrame());
     layoutChromeAttachment(contentWidth, contentHeight);
   }
 
@@ -548,6 +572,7 @@ namespace umbriel {
     }
     m_chromeAttachment->setFocused(m_borderFocusedState);
     m_chromeAttachment->setAlpha(chromeAlpha());
+    m_chromeAttachment->setOpaqueBorderInset(opaqueBorderInset());
     if (m_chromeContentWidth <= 0 || m_chromeContentHeight <= 0) {
       const wlr_box content = committedContentBox();
       layoutChromeAttachment(content.width, content.height);
