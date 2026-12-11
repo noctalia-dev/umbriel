@@ -78,7 +78,7 @@ for _ in $(seq 60); do
 done
 
 # The pad covers the output's second workspace.
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 "$UMBRIEL" settle > /dev/null
 "$UMBRIEL" msg scratchpad-toggle tiles > /dev/null
 "$UMBRIEL" settle > /dev/null
