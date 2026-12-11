@@ -36,7 +36,7 @@ void wlr_scene_notify_surface_scale(
     }
   }
   if (scale <= 0 && fallback_output != NULL) {
-    scale = scene->preferred_scale_provider(fallback_output, surface, scene->preferred_scale_provider_data);
+    scale = scene->preferred_scale_provider(fallback_output, surface, scene->preferred_scale_provider_data).hint;
   }
   scale = scale > 0 ? scale : 1;
   wlr_fractional_scale_v1_notify_scale(surface, scale);

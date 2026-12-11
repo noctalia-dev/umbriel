@@ -763,16 +763,16 @@ namespace umbriel {
     return rule == nullptr || rule->directScanout;
   }
 
-  double Output::surfaceRenderScale(wlr_surface* surface) const {
+  wlr_scene_surface_scale Output::surfaceRenderScale(wlr_surface* surface) const {
     const OutputRule* rule = findOutputRule(config(), identity());
     if (rule == nullptr || !rule->renderScale.has_value()) {
       // Keep the legacy hint floor for outputs without an explicit render scale.
-      return std::max<double>(m_output->scale, 1.0);
+      return {.hint = std::max<double>(m_output->scale, 1.0), .supersampled = false};
     }
 
     wlr_surface* root = wlr_surface_get_root_surface(surface);
     if (wlr_xwayland_surface_try_from_wlr_surface(root) != nullptr) {
-      return std::max<double>(m_output->scale, 1.0);
+      return {.hint = std::max<double>(m_output->scale, 1.0), .supersampled = false};
     }
 
     // Subsurfaces and popups follow their window or layer surface.
@@ -781,7 +781,7 @@ namespace umbriel {
     const bool exempt = (view != nullptr && !view->supersampled(rule->supersampleFullscreen))
         || (layer != nullptr && !layer->supersampled());
     const double scale = exempt ? m_output->scale : *rule->renderScale;
-    return scale;
+    return {.hint = scale, .supersampled = scale > m_output->scale};
   }
 
   double Output::clientRenderScale() const {

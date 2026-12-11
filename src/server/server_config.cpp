@@ -120,6 +120,12 @@ namespace umbriel {
       // clients keep mapping input with the stale scale.
       refreshSurfaceScales();
     }
+    if (effects.surfaceScalePolicy) {
+      // A client may keep its existing buffer when the sampling policy changes.
+      for (const auto& output : m_outputs) {
+        output->scheduleFullFrame();
+      }
+    }
     if (effects.tearingPolicy) {
       for (const auto& output : m_outputs) {
         output->resetTearingState();
