@@ -1623,7 +1623,7 @@ namespace umbriel {
       const wlr_box box = output->layoutBox();
       head->state.x = box.x;
       head->state.y = box.y;
-      if (output.get() != &target || !enabled || target.desktopEnabled()) {
+      if (output.get() != &target || !enabled) {
         continue;
       }
       // The head copies the live backend state, but a connector that was never
