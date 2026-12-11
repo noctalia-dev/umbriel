@@ -25,7 +25,7 @@ def check_installed(build_dir, mode):
     for manager, files in services.items():
         for name in files:
             present = any(path.endswith("/" + name) for path in paths)
-            assert present == (mode in ("both", manager)), (mode, name, present)
+            assert present == (mode in ("all", manager)), (mode, name, present)
 
 
 def check_launchers(launchers):
@@ -43,7 +43,12 @@ exit 0
 """,
             "dinitctl": """#!/bin/sh
 printf 'dinit %s\n' "$*" >> "$TRACE"
-[ "$*" = '--user --quiet list' ] && [ "$DINIT_AVAILABLE" = 1 ]
+case "$*" in
+  '--user --quiet list') [ "$DINIT_AVAILABLE" = 1 ]; exit $? ;;
+  '--user --quiet is-started umbriel') exit 1 ;;
+  '--user --quiet start dbus') exit 42 ;;
+esac
+exit 0
 """,
             "dbus-update-activation-environment": "#!/bin/sh\nexit 0\n",
         }.items():
@@ -51,12 +56,11 @@ printf 'dinit %s\n' "$*" >> "$TRACE"
             path.write_text(script)
             path.chmod(0o700)
 
-        # Explicit arguments keep the dinit and direct paths out of session supervision.
         cases = (
-            ("both", True, True, False, "systemd"),
-            ("both", True, True, True, "dinit"),
-            ("both", False, True, False, "dinit"),
-            ("both", False, False, False, "direct"),
+            ("all", True, True, False, "systemd"),
+            ("all", True, True, True, "dinit"),
+            ("all", False, True, False, "dinit"),
+            ("all", False, False, False, "direct"),
             ("systemd", True, True, True, "systemd"),
             ("systemd", False, True, True, "direct"),
             ("dinit", True, True, False, "dinit"),
@@ -64,8 +68,7 @@ printf 'dinit %s\n' "$*" >> "$TRACE"
             ("none", True, True, False, "direct"),
             ("none", True, True, True, "direct"),
         )
-        for mode, systemd, dinit, explicit, expected in cases:
-            trace.write_text("")
+        for mode, systemd, dinit, explicit_socket, expected in cases:
             env = {
                 "HOME": temp,
                 "PATH": temp + os.pathsep + os.environ["PATH"],
@@ -75,32 +78,40 @@ printf 'dinit %s\n' "$*" >> "$TRACE"
                 "SYSTEMD_AVAILABLE": str(int(systemd)),
                 "DINIT_AVAILABLE": str(int(dinit)),
             }
-            if explicit:
+            if explicit_socket:
                 env["DINIT_SOCKET_PATH"] = str(root / "dinit.sock")
-            result = subprocess.run(
-                ["sh", str(launchers[mode]), "-c", "printf direct"],
-                env=env,
-                text=True,
-                capture_output=True,
-                timeout=10,
-            )
-            calls = trace.read_text()
-            assert result.returncode == 0, (mode, result, calls)
-            systemd_started = "systemd --user --wait start umbriel.service\n" in calls
-            assert systemd_started == (expected == "systemd"), (mode, expected, calls)
-            assert result.stdout == ("" if systemd_started else "direct"), result
-            if mode == "dinit":
-                assert "systemd " not in calls, calls
-            if mode == "systemd":
-                assert "dinit " not in calls, calls
-            if mode == "none":
-                assert not calls, calls
-            if expected == "dinit":
-                assert "dinit --user --quiet list\n" in calls, calls
-                assert dinit
+            # Native dinit startup stops at the stubbed bus start failure.
+            # With explicit arguments it must launch directly instead.
+            for args in ([], ["-c", "printf direct"]):
+                trace.write_text("")
+                result = subprocess.run(
+                    ["sh", str(launchers[mode]), *args],
+                    env=env,
+                    input="printf direct\n",
+                    text=True,
+                    capture_output=True,
+                    timeout=10,
+                )
+                calls = trace.read_text()
+                route = "direct" if expected == "dinit" and args else expected
+                context = (mode, systemd, dinit, explicit_socket, args, route, calls)
+                systemd_started = "systemd --user --wait start umbriel.service\n" in calls
+                dinit_started = "dinit --user --quiet start dbus\n" in calls
+                assert systemd_started == (route == "systemd"), context
+                assert dinit_started == (route == "dinit"), context
+                assert result.returncode == (42 if route == "dinit" else 0), (context, result)
+                assert result.stdout == ("direct" if route == "direct" else ""), (context, result)
+                if mode == "dinit":
+                    assert "systemd " not in calls, context
+                if mode == "systemd":
+                    assert "dinit " not in calls, context
+                if mode == "none":
+                    assert not calls, context
+                if expected == "dinit":
+                    assert "dinit --user --quiet list\n" in calls, context
 
 
 if __name__ == "__main__":
-    build_dir, mode, both, systemd, dinit, none = sys.argv[1:]
+    build_dir, mode, all_managers, systemd, dinit, none = sys.argv[1:]
     check_installed(Path(build_dir), mode)
-    check_launchers({"both": both, "systemd": systemd, "dinit": dinit, "none": none})
+    check_launchers({"all": all_managers, "systemd": systemd, "dinit": dinit, "none": none})
