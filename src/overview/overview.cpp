@@ -500,7 +500,7 @@ namespace umbriel {
     const int borderWidth = view->decorationBorderWidth();
     const int outerBorderWidth = view->decorationOuterBorderWidth();
     const int total = borderWidth + outerBorderWidth;
-    const bool decorated = total > 0 && !view->currentFullscreen() && !view->maximizedToEdges();
+    const bool decorated = !view->currentFullscreen() && !view->maximizedToEdges();
     const int scaledRadius = static_cast<int>(std::lround(view->decorationCornerRadius() * z));
     const int outerRadius = decorated ? scaledRadius : 0;
     const auto scaledWidth = [z](int width) {
