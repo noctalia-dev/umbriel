@@ -36,4 +36,17 @@ namespace umbriel {
   );
   size_t spreadNeighbor(std::span<const SpreadBox> cells, size_t current, int dx, int dy);
 
+  struct SpreadStripTile {
+    SpreadBox thumb; // the workspace miniature, at the output's aspect
+    SpreadBox label; // the name line under it, as wide as the thumb
+  };
+  // The spread's workspace strip on one output: one tile per workspace in group order, and the usable box left for
+  // the grid. `aspect` is the output's width over height. `horizontal` is the output's workspace axis: a row along the
+  // top edge when true, otherwise a column along the left edge. No tiles and the whole box when the strip cannot fit.
+  struct SpreadStrip {
+    std::vector<SpreadStripTile> tiles;
+    SpreadBox remaining;
+  };
+  SpreadStrip spreadStrip(SpreadBox usable, double aspect, size_t count, bool horizontal);
+
 } // namespace umbriel

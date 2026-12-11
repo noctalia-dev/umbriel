@@ -549,6 +549,7 @@ blur_optimized = false
 # [overview.spread]
 # all_workspaces = true
 # all_outputs = true
+# workspace_strip = true # Live workspace miniatures: click to switch, drop a card to move it.
 #
 [hot_corners.top_left]
 enabled = true

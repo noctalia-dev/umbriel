@@ -23,6 +23,13 @@ A [touchpad gesture](input.md#touchpad-gestures) set to `"overview_spread"` open
 
 Shortcut badges, close buttons, and title pills work as in the [workspace overview](workspaces-overview.md#keyboard-shortcuts).
 
+## Workspace strip
+
+Each output shows a strip of live miniatures of its workspaces, with each workspace's name underneath: a column along the left edge when the output's [`workspace_axis`](workspaces-configuration.md#workspace-axis) is vertical, a row along the top when it is horizontal. The active workspace's name is bold, and with `all_workspaces = false` its miniature also has a ring in `colors.border.focused`. The miniature under the pointer or a dragged card is filled with `colors.insert_hint`.
+
+- Click a miniature to close the spread onto that workspace.
+- Drag a window's card onto a miniature to move the window to that workspace, possibly on another output. The spread stays open.
+
 ## What it shows
 
 Windows travel from their desktop positions. Inactive workspaces supply virtual origins above or below, or to the left or right, following each output's [`workspace_axis`](workspaces-configuration.md#workspace-axis). The grid assigns windows to nearby slots to reduce crossings, and never enlarges a window past its own size.
@@ -37,12 +44,14 @@ Pinned and minimized windows are included. Attached dialogs appear with their pa
 [overview.spread]
 all_workspaces = true
 all_outputs = true
+workspace_strip = true
 ```
 
-| Key              | Default | Description                                                                                                   |
-| ---------------- | ------- | ------------------------------------------------------------------------------------------------------------- |
-| `all_workspaces` | `true`  | Include every workspace. `false` includes only the active workspace on each output, with its pinned windows.  |
-| `all_outputs`    | `true`  | Gather windows from every output onto the invoking one. `false` spreads each output's windows on that output. |
+| Key               | Default | Description                                                                                                   |
+| ----------------- | ------- | ------------------------------------------------------------------------------------------------------------- |
+| `all_workspaces`  | `true`  | Include every workspace. `false` includes only the active workspace on each output, with its pinned windows.  |
+| `all_outputs`     | `true`  | Gather windows from every output onto the invoking one. `false` spreads each output's windows on that output. |
+| `workspace_strip` | `true`  | Show a live miniature of each of the output's workspaces along its edge.                                      |
 
 Windows left out fade into the wallpaper during entry and return during dismissal.
 

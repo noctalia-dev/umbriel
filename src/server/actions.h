@@ -7,6 +7,8 @@
 namespace umbriel {
 
   class Server;
+  class View;
+  class Workspace;
 
   // One action's behaviour. Returns whether the action was consumed; a message
   // written to `error` (when non-null) is surfaced by the IPC `msg` command.
@@ -19,5 +21,10 @@ namespace umbriel {
   // True when every advertised action has exactly one handler and every
   // non-sentinel action is advertised.
   bool actionRegistryComplete();
+
+  // Move `view` to `target` (possibly on another output), activate the target workspace, and focus the view. Floats
+  // land proportionally via their remembered usable-area fraction. With `follow` clear the window lands on `target`
+  // while the seat stays on the source workspace and the cursor stays where it was.
+  void moveViewToWorkspace(Server& server, View& view, Workspace& target, bool follow = true);
 
 } // namespace umbriel

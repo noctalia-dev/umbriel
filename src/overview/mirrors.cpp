@@ -84,9 +84,7 @@ namespace umbriel {
 
   void Overview::clearDesktop(OutputState& state) const {
     // Rows hold plain pointers to the copies; destroying each source's mirror destroys its copies.
-    for (WorkspaceBackground& background : state.workspaceBackgrounds) {
-      background.mirrors.clear();
-    }
+    forEachBackground(state, [](WorkspaceBackground& background) { background.mirrors.clear(); });
     state.desktop.clear();
   }
 
@@ -119,9 +117,7 @@ namespace umbriel {
       );
       state.desktop.push_back(std::move(source));
     }
-    for (WorkspaceBackground& background : state.workspaceBackgrounds) {
-      createRowMirrors(state, background);
-    }
+    forEachBackground(state, [this, &state](WorkspaceBackground& background) { createRowMirrors(state, background); });
     syncDesktopMirrors(state);
   }
 
@@ -175,11 +171,11 @@ namespace umbriel {
     OutputState* state = source->state;
     // Drop this surface's copies only. Re-resolving here would re-bind a surface that is already being destroyed;
     // the next layout notices the shorter stack and rebuilds from what is left.
-    for (WorkspaceBackground& background : state->workspaceBackgrounds) {
+    forEachBackground(*state, [source](WorkspaceBackground& background) {
       std::erase_if(background.mirrors, [source](const std::unique_ptr<DesktopMirror>& mirror) {
         return mirror->source == source;
       });
-    }
+    });
     // Deletes the source's mirror, and with it every copy.
     std::erase_if(state->desktop, [source](const std::unique_ptr<DesktopSurface>& candidate) {
       return candidate.get() == source;
@@ -266,6 +262,9 @@ namespace umbriel {
     entry->buffer = entry->mirror->addCopy(card->surfaceTree);
     if (entry->buffer == nullptr) {
       return;
+    }
+    if (card->miniTree != nullptr) {
+      entry->miniBuffer = entry->mirror->addCopy(card->miniTree);
     }
     syncCardBuffer(*entry);
     card->surfaces.push_back(std::move(entry));

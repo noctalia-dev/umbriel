@@ -145,7 +145,7 @@ namespace umbriel {
     // The scale previews rest at once open. Gesture travel maps onto the settled layout, so it must not depend on
     // how far the zoom has come.
     static double settledZoom();
-    bool dragging() const { return m_dragCard != nullptr || m_middlePressed; }
+    bool dragging() const { return m_dragCard != nullptr || m_middlePressed || m_spreadDragCard != nullptr; }
     bool cardDragging() const { return m_dragCard != nullptr; }
     // A middle-press pointer-scroll pan owns the motion while it runs (handleMotion routes it ahead of the card
     // drag), so the held card's drop row must not drive edge-scroll pairing in that window.
@@ -201,6 +201,8 @@ namespace umbriel {
       // The card's copy of `surface`, owned by `mirror`.
       wlr_scene_buffer* buffer = nullptr;
       std::unique_ptr<SurfaceMirror> mirror;
+      // The workspace-strip miniature's copy of `surface`, owned by `mirror`; null without a strip.
+      wlr_scene_buffer* miniBuffer = nullptr;
       int sx = 0;
       int sy = 0;
       bool isRoot = false;
@@ -213,6 +215,9 @@ namespace umbriel {
     struct SpreadCard {
       SpreadBox cell{};
       SpreadBox cellFrom{};
+      // Where a dropped card was let go, gliding into `cell` with the reflow. The card travels from here while the
+      // wallpaper inset keeps following its cell, so a drop never stretches the inset toward the strip.
+      std::optional<SpreadBox> landFrom;
       bool included = true;
       double scale = 1.0;
     };
@@ -282,6 +287,8 @@ namespace umbriel {
       size_t shortcutMatched = 0;
       SpreadCard spread;
       CardControls controls;
+      // The card's miniature copies, under the owner's `stripMinis` and clipped to its workspace's strip tile.
+      wlr_scene_tree* miniTree = nullptr;
     };
 
     struct ShortcutAssignment {
@@ -323,6 +330,21 @@ namespace umbriel {
       std::vector<std::unique_ptr<DesktopMirror>> mirrors;
     };
 
+    // One workspace in the spread's strip: a miniature (wallpaper copies plus every window's live copy) and its name.
+    struct StripTile {
+      Workspace* workspace = nullptr;    // refreshed every layout from the output's group
+      WorkspaceBackground background;    // fill and wallpaper copies, clipped to the thumb
+      wlr_scene_rect* frame = nullptr;   // active ring, under the thumb
+      wlr_scene_rect* hint = nullptr;    // drop-target fill over the miniature, under the output's `strip`
+      wlr_scene_buffer* label = nullptr; // name, under the output's `strip`
+      wlr_box thumb{};
+      wlr_box box{}; // thumb plus label line, layout coordinates, for hit testing
+      // What the label was rendered from.
+      std::string labelMarkup;
+      int labelMaxWidth = 0;
+      double labelScale = 0;
+    };
+
     struct OutputState {
       Output* output = nullptr;
       wlr_scene_tree* tree = nullptr;
@@ -339,6 +361,11 @@ namespace umbriel {
       size_t activeWorkspaceIndex = 0;
       // Close snapshots fading in `tree`, moved out before the tree goes so the server can reap them.
       std::vector<CloseSnapshotId> closeSnapshots;
+      // The spread's workspace strip with `[overview.spread] workspace_strip`: labels, with `stripMinis` (one tree per
+      // card for its miniature copies) as its first child. Null otherwise.
+      wlr_scene_tree* strip = nullptr;
+      wlr_scene_tree* stripMinis = nullptr;
+      std::vector<StripTile> stripTiles;
     };
 
     // Workspace preview placement for one output at the current progress. Previews
@@ -456,6 +483,23 @@ namespace umbriel {
     ) const;
     SpreadBox spreadCardOrigin(const Card& card) const;
     void refreshSpreadLayout();
+    // Every workspace background of an output: the filmstrip rows, then the strip tiles' miniatures.
+    template <typename State, typename Visit> static void forEachBackground(State& state, Visit&& visit) {
+      for (auto& background : state.workspaceBackgrounds) {
+        visit(background);
+      }
+      for (auto& tile : state.stripTiles) {
+        visit(tile.background);
+      }
+    }
+    // The strip's tiles and the usable box left for the spread grid; the whole usable box without a strip.
+    SpreadStrip spreadStripLayout(const OutputState& state, const PreviewMetrics& metrics) const;
+    void layoutSpreadStrip(OutputState& state, const PreviewMetrics& metrics);
+    // Places a card's miniature inside its workspace's tile, derived from where layoutCard put its surfaces.
+    void layoutCardMini(Card& card) const;
+    Workspace* stripTileAt(double lx, double ly) const;
+    // Ends a spread card drag, moving its window to `target` when that is another workspace.
+    void endSpreadDrag(Workspace* target);
     // Lays out the card's close button and title pill; `radius` is the card's zoomed corner radius.
     void layoutCardControls(Card& card, const PreviewMetrics& metrics, int radius);
     bool handleSpreadButton(uint32_t button, bool pressed, double lx, double ly);
@@ -541,6 +585,14 @@ namespace umbriel {
     std::vector<Card*> m_spreadOrder;
     size_t m_spreadColumns = 0;
     AnimatedValue m_spreadReflow;
+    // Card following the pointer in the spread toward a strip tile; m_pressX/Y hold where the press began.
+    Card* m_spreadDragCard = nullptr;
+    double m_spreadDragX = 0;
+    double m_spreadDragY = 0;
+    // Strip tile under the pointer (hover ring, drop target) and the one a left press began on. Compared by identity
+    // only: a pruned row may leave them dangling until the next motion.
+    Workspace* m_stripHover = nullptr;
+    Workspace* m_stripPressWorkspace = nullptr;
 
     bool m_active = false;
     bool m_closing = false;
