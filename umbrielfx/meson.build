@@ -344,6 +344,7 @@ if build_tests
     'capture-composition',
     'capture-exclusion',
     'in-place-shape',
+    'squircle-corners',
     'output-effects',
     'audio-spectrum',
   ]

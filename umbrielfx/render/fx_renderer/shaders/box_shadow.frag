@@ -33,7 +33,12 @@ vec2 erf(vec2 x) {
 // return the blurred mask along the x dimension
 float roundedBoxShadowX(float x, float y, float sigma, float corner, vec2 halfSize) {
   float delta = min(halfSize.y - corner - abs(y), 0.0);
-  float curved = halfSize.x - corner + sqrt(max(0.0, corner * corner - delta * delta));
+  float curved = halfSize.x;
+  if (corner > 0.0 && delta < 0.0) {
+    float t = min(-delta / corner, 1.0);
+    float t2 = t * t;
+    curved = halfSize.x - corner + corner * sqrt(sqrt(max(0.0, 1.0 - t2 * t2)));
+  }
   vec2 integral = 0.5 + 0.5 * erf((x + vec2(-curved, curved)) * (sqrt(0.5) / sigma));
   return integral.y - integral.x;
 }
