@@ -500,8 +500,9 @@ namespace umbriel {
     Workspace* stripTileAt(double lx, double ly) const;
     // Ends a spread card drag, moving its window to `target` when that is another workspace.
     void endSpreadDrag(Workspace* target);
-    // Lays out the card's close button and title pill; `radius` is the card's zoomed corner radius.
-    void layoutCardControls(Card& card, const PreviewMetrics& metrics, int radius);
+    // Lays out the card's close button and title pill; `radius` is the card's zoomed corner radius and
+    // `titleBarHeight` the zoomed title bar above the content box, which the close button moves up over.
+    void layoutCardControls(Card& card, const PreviewMetrics& metrics, int radius, int titleBarHeight);
     bool handleSpreadButton(uint32_t button, bool pressed, double lx, double ly);
     bool handleSpreadKey(uint32_t keysym);
     void selectSpreadCard(Card* card);

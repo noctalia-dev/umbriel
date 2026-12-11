@@ -539,12 +539,14 @@ namespace umbriel {
     layoutCardChrome(card, world, decorated ? total : 0, z, presentedOpacity);
     syncCardEffects(card);
 
+    // The badge and close button sit at the top of the whole frame, over the title bar whose buttons fade out.
+    const int titleBarH = static_cast<int>(std::lround(view->titleBarHeight() * z));
     if (card.badge != nullptr) {
       // Overshooting curves can push m_progress past [0, 1] and wlr_scene_buffer_set_opacity asserts.
       const auto badgeAlpha = static_cast<float>(std::clamp(m_progress, 0.0, 1.0));
       const bool matched = card.shortcutMatched != SIZE_MAX;
       const bool fits =
-          contentW >= card.badgeWidth + 2 * kBadgeMargin && contentH >= card.badgeHeight + 2 * kBadgeMargin;
+          contentW >= card.badgeWidth + 2 * kBadgeMargin && contentH + titleBarH >= card.badgeHeight + 2 * kBadgeMargin;
       const bool badgeOn = !card.shortcut.empty()
           && matched
           && fits
@@ -561,7 +563,10 @@ namespace umbriel {
         wlr_scene_node_set_position(
             &card.badge->node,
             m_spread ? kBadgeMargin : clampedInset(card.box.x, contentW, card.badgeWidth, metrics.usableBox.x),
-            m_spread ? kBadgeMargin : clampedInset(card.box.y, contentH, card.badgeHeight, metrics.usableBox.y)
+            (m_spread
+                 ? kBadgeMargin
+                 : clampedInset(card.box.y - titleBarH, contentH + titleBarH, card.badgeHeight, metrics.usableBox.y))
+                - titleBarH
         );
         wlr_scene_buffer_set_opacity(card.badgeText, badgeAlpha);
         const std::array<float, 4> background = tint(card.badgeBackground, badgeAlpha);
@@ -671,10 +676,10 @@ namespace umbriel {
     if (!blurUpdated) {
       card.blur.hide();
     }
-    layoutCardControls(card, metrics, scaledRadius);
+    layoutCardControls(card, metrics, scaledRadius, titleBarH);
   }
 
-  void Overview::layoutCardControls(Card& card, const PreviewMetrics& metrics, int radius) {
+  void Overview::layoutCardControls(Card& card, const PreviewMetrics& metrics, int radius, int titleBarHeight) {
     CardControls& controls = card.controls;
     // Overshooting curves can push m_progress past [0, 1] and wlr_scene_buffer_set_opacity asserts.
     const auto alpha = static_cast<float>(std::clamp(m_progress, 0.0, 1.0));
@@ -715,7 +720,7 @@ namespace umbriel {
     );
     const bool closeShown = config().overview.closeButtons
         && width >= 2 * closeSize + 3 * kBadgeMargin
-        && height >= closeSize + 2 * kBadgeMargin;
+        && height + titleBarHeight >= closeSize + 2 * kBadgeMargin;
     controls.closeShown = closeShown;
     const bool hovered = card.view == m_closeHoverView;
     const bool pressed = card.view == m_closePressView || (m_spreadClosePressed && m_pressCard == &card);
@@ -749,7 +754,10 @@ namespace umbriel {
     const int closeX = width - closeSize - kBadgeMargin;
     // `closeShown` keeps the clamp bounds ordered.
     const int closeY =
-        m_spread || !closeShown ? kBadgeMargin : clampedInset(card.box.y, height, closeSize, metrics.usableBox.y);
+        (m_spread || !closeShown
+             ? kBadgeMargin
+             : clampedInset(card.box.y - titleBarHeight, height + titleBarHeight, closeSize, metrics.usableBox.y))
+        - titleBarHeight;
     controls.closeBox = {card.box.x + closeX, card.box.y + closeY, closeSize, closeSize};
     if (controls.closeBackground != nullptr) {
       wlr_scene_node_set_enabled(&controls.closeBackground->node, closeShown && style.buttonBackground);
@@ -880,6 +888,10 @@ namespace umbriel {
       preview->layout(geometry);
     };
     update(card.view->ssdFrame(), card.frame);
+    if (auto* frame = dynamic_cast<SsdFrame*>(card.frame.get())) {
+      // The card's title-bar buttons take no input: they fade out as the overview opens and back in as it closes.
+      frame->setButtonAlpha(static_cast<float>(1.0 - std::clamp(m_progress, 0.0, 1.0)));
+    }
     geometry.suppressed = geometry.suppressed || card.view->maximizedToEdges();
     update(card.view->chromeAttachment(), card.chrome);
   }

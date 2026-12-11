@@ -33,6 +33,8 @@ namespace umbriel {
     void setAlpha(float alpha) override;
     // Like surface blur, backdrop blur follows lifecycle fades independently of the chrome's drag opacity.
     void setAlphas(float chromeAlpha, float blurAlpha);
+    // Multiplies the buttons' opacity on top of the chrome's: an overview card fades out buttons it cannot press.
+    void setButtonAlpha(float alpha);
     void setOpaqueBorderInset(int inset);
     void reloadConfig() override;
     void setTitle(std::string_view title);
@@ -104,6 +106,7 @@ namespace umbriel {
     int m_opaqueBorderInset = 0;
     float m_alpha = 1.0F;
     float m_blurAlpha = 1.0F;
+    float m_buttonAlpha = 1.0F;
     SsdFramePart m_hovered = SsdFramePart::None;
     SsdFramePart m_pressed = SsdFramePart::None;
   };
