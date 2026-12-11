@@ -9,11 +9,13 @@
 // CAPTURE_CONTROL enables stdin sync, scale, pause, release, resume, and protocol-test commands.
 // CAPTURE_DEFER_START discovers the target without requesting a source; CAPTURE_KEEP_CLOSED_SCALE retains a closed
 // controller for protocol-error testing.
-// --window selects a toplevel identifier; --dmabuf uses a client-owned linear GBM buffer instead of shared memory.
+// --window selects a toplevel identifier; --dmabuf uses a client-owned GBM buffer instead of shared memory, linear
+// whenever the compositor offers that layout.
 // CAPTURE_PROBES="x y ..." logs the RGB value at each point on every delivered frame.
 #include "ext-foreign-toplevel-list-v1-client-protocol.h"
 #include "ext-image-capture-source-v1-client-protocol.h"
 #include "ext-image-copy-capture-v1-client-protocol.h"
+#include "linear_bo.h"
 #include "linux-dmabuf-v1-client-protocol.h"
 #include "umbriel-capture-scale-v1-client-protocol.h"
 
@@ -25,6 +27,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <drm_fourcc.h>
 #include <fcntl.h>
 #include <gbm.h>
 #include <poll.h>
@@ -50,6 +53,8 @@ namespace {
     wl_buffer* buffer = nullptr;
     gbm_device* gbm = nullptr;
     gbm_bo* bo = nullptr;
+    // Whether `bo` has the linear layout, which GBM must be able to map for the probes.
+    bool boLinear = false;
     int drmFd = -1;
     dev_t dmabufDevice = 0;
     dev_t gbmDevice = 0;
@@ -164,6 +169,11 @@ namespace {
             target.bo, 0, 0, target.bufferWidth, target.bufferHeight, GBM_BO_TRANSFER_READ, &stride, &mapData
         );
       }
+      // A buffer in the renderer's own layout may not map for the client; a linear one that does not map is a failure.
+      if (target.bo != nullptr && !target.boLinear && pixels == nullptr) {
+        printTarget(target, "probe-unmappable");
+        continue;
+      }
       if (pixels == MAP_FAILED
           || pixels == nullptr
           || point[0] >= target.frameWidth
@@ -272,9 +282,23 @@ namespace {
         printTarget(target, "dmabuf-gbm-failed");
         std::exit(1);
       }
-      target.bo = gbm_bo_create(
-          target.gbm, target.width, target.height, GBM_FORMAT_XRGB8888, GBM_BO_USE_LINEAR | GBM_BO_USE_RENDERING
-      );
+      // A linear buffer keeps the probes mappable. A renderer that cannot draw into one, such as NVIDIA's EGL,
+      // advertises only its own layouts, and the buffer takes one of those the way a screencast client's does.
+      std::vector<uint64_t> modifiers;
+      for (const auto& [format, modifier] : target.dmabufFormats) {
+        if (format == GBM_FORMAT_XRGB8888 && modifier != DRM_FORMAT_MOD_INVALID) {
+          modifiers.push_back(modifier);
+        }
+      }
+      target.boLinear = modifiers.empty() || std::ranges::contains(modifiers, DRM_FORMAT_MOD_LINEAR);
+      if (target.boLinear) {
+        target.bo = harness::createLinearBo(target.gbm, target.width, target.height, GBM_FORMAT_XRGB8888);
+      } else {
+        target.bo = gbm_bo_create_with_modifiers2(
+            target.gbm, target.width, target.height, GBM_FORMAT_XRGB8888, modifiers.data(),
+            static_cast<unsigned int>(modifiers.size()), 0
+        );
+      }
       if (target.bo == nullptr) {
         printTarget(target, "dmabuf-allocation-failed");
         std::exit(1);
