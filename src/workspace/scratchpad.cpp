@@ -1111,10 +1111,22 @@ namespace umbriel {
     if (scratchpad == nullptr || invokingOutput == nullptr || overviewOpen(*m_server)) {
       return false;
     }
-    if (scratchpad->visible && scratchpad->output == invokingOutput) {
+    const ScratchpadConfig* definition = definitionFor(name);
+    // An empty pad that keeps launches out and has nothing to launch has nothing to show, so it only closes.
+    const bool nothingToShow = !hasEntries(name)
+        && definition != nullptr
+        && !definition->captureLaunches
+        && definition->spawnWhenEmpty.empty();
+    if (scratchpad->visible && (scratchpad->output == invokingOutput || nothingToShow)) {
+      const bool onInvokingOutput = scratchpad->output == invokingOutput;
       setVisible(name, false);
-      m_server->refocus(invokingOutput);
+      if (onInvokingOutput) {
+        m_server->refocus(invokingOutput);
+      }
       return true;
+    }
+    if (nothingToShow) {
+      return false;
     }
 
     if (!summon(name, invokingOutput)) {
@@ -1123,7 +1135,6 @@ namespace umbriel {
     scratchpad->active = true;
     refocusActive(invokingOutput);
     if (!hasEntries(name) && (!scratchpad->pendingSpawn || !scratchpad->pendingSpawn->live())) {
-      const ScratchpadConfig* definition = definitionFor(name);
       if (definition != nullptr && !definition->spawnWhenEmpty.empty()) {
         scratchpad->pendingSpawn = PendingSpawn{.expiresAt = std::chrono::steady_clock::now() + kSpawnTimeout};
         m_server->spawn(definition->spawnWhenEmpty.c_str(), "scratchpad.spawn_when_empty", true, false, name);
