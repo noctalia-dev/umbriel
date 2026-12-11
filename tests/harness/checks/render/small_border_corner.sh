@@ -88,3 +88,58 @@ if (( square_red < 250 || square_green > 1 || square_blue > 1 )); then
 fi
 
 echo "zero-radius border kept its square outer corner: corner=$square_corner"
+
+# A dark client surface with opaque borders over a light wallpaper must not
+# bleed wallpaper through the curved seam where the surface meets the border.
+readonly WALLPAPER_LOG="$UMBRIEL_RUNTIME_DIR/wallpaper.log"
+readonly SEAM_LOG="$UMBRIEL_RUNTIME_DIR/seam-client.log"
+"$UMBRIEL_LAYER_CLIENT" HEADLESS-1 0 > "$WALLPAPER_LOG" 2>&1 &
+for _ in $(seq 60); do
+  grep -q '^ready$' "$WALLPAPER_LOG" 2>/dev/null && break
+  sleep 0.02
+done
+grep -q '^ready$' "$WALLPAPER_LOG"
+first_id=$(jq -r '.id' <<< "$window")
+"$UMBRIEL" msg window-close "$first_id" > /dev/null
+sed -i 's/^corner_radius = 0$/corner_radius = 21/; s/^outer_border_width = 8$/outer_border_width = 6/; s/^focused = .*/focused = "#000000"/; s/^unfocused = .*/unfocused = "#000000"/; s/^outer = .*/outer = "#000000"/' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+
+FOLLOW_CONFIGURES=1 FILL_COLOR=0xFF010101 "$CLIENT" seam-check 640 480 > "$SEAM_LOG" 2>&1 &
+for _ in $(seq 60); do
+  grep -q '^mapped$' "$SEAM_LOG" 2>/dev/null && break
+  sleep 0.05
+done
+grep -q '^mapped$' "$SEAM_LOG"
+"$UMBRIEL" settle
+
+seam_win=$("$UMBRIEL" windows --json | jq -c '.[] | select(.title == "seam-check")')
+sx=$(jq -r '.x' <<< "$seam_win")
+sy=$(jq -r '.y' <<< "$seam_win")
+grim -o HEADLESS-1 "$SCREENSHOT"
+leaked=$("$UMBRIEL_PIXEL_PROBE" "$SCREENSHOT" count 'b > 0.06' "20x20+${sx}+${sy}")
+if (( leaked > 0 )); then
+  echo "wallpaper bled through the curved inner border seam: leaked=$leaked window=$seam_win"
+  exit 1
+fi
+
+echo "opaque border kept the curved inner seam free of wallpaper bleed-through"
+
+# Near-opaque window rules (e.g. opacity = 0.95) must also avoid a bright
+# wallpaper seam at the curved inner border: 5% translucency yields b <= 0.04,
+# while an untucked seam leaks > 0.15 blue from the #5577AA wallpaper.
+cat >> "$UMBRIEL_CONFIG" <<'EOF'
+
+[[window_rule]]
+match.title = "seam-check"
+opacity = 0.95
+EOF
+"$UMBRIEL" msg config-reload > /dev/null
+"$UMBRIEL" settle
+grim -o HEADLESS-1 "$SCREENSHOT"
+leaked_near_opaque=$("$UMBRIEL_PIXEL_PROBE" "$SCREENSHOT" count 'b > 0.08' "20x20+${sx}+${sy}")
+if (( leaked_near_opaque > 0 )); then
+  echo "wallpaper bled through the curved inner seam at opacity=0.95: leaked=$leaked_near_opaque window=$seam_win"
+  exit 1
+fi
+
+echo "near-opaque border kept the curved inner seam free of wallpaper bleed-through"

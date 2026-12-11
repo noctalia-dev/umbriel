@@ -164,3 +164,27 @@ scale=1
 expect_rounded_corners "$window"
 
 echo "transparent-border title bars retained rounded corners through focus, blur, scaling, and window overrides"
+
+# Near-opaque title bars must clip their background inside the inner border so
+# a contrasting title fill never shows a square corner through the outer border.
+sed -i 's/^corner_radius = 15$/corner_radius = 21\nouter_border_width = 6/; s/^border_width = 4$/border_width = 2/; s/^background = .*/background = "#00FF00FF"/; s/^unfocused = "#F0EFF7FF"$/unfocused = "#F0EFF7FF"\nfocused = "#000000FF"\nouter = "#000000FF"/' "$UMBRIEL_CONFIG"
+cat >>"$UMBRIEL_CONFIG" <<'EOF'
+[output.HEADLESS-1]
+scale = 1.25
+[[window_rule]]
+match.title = "^blur-refocus-two$"
+opacity = 0.95
+EOF
+"$UMBRIEL" msg config-reload >/dev/null
+settle_frame
+window=$("$UMBRIEL" windows --json | jq -c '.[] | select(.title == "blur-refocus-two")')
+read -r x y < <(jq -r '[.x, .y - 28] | @tsv' <<<"$window")
+grim -o HEADLESS-1 "$UMBRIEL_RUNTIME_DIR/title-bar.png"
+read -r cpx cpy epx epy < <(awk -v x="$x" -v y="$y" 'BEGIN { printf "%.0f %.0f %.0f %.0f\n", (x+1)*1.25, (y+1)*1.25, (x+40)*1.25, (y-5)*1.25 }')
+read -r _ corner_green _ < <("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/title-bar.png" pixel "$cpx" "$cpy")
+read -r _ edge_green _ < <("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/title-bar.png" pixel "$epx" "$epy")
+if ((corner_green > edge_green + 2)); then
+  echo "near-opaque title bar leaked a square corner through the outer border: corner_green=$corner_green edge_green=$edge_green at $cpx,$cpy"
+  exit 1
+fi
+echo "near-opaque title bar clipped inside the inner border without showing through the outer border"

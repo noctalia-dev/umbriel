@@ -843,6 +843,7 @@ namespace umbriel {
     // Radius to round the surface itself by: a fullscreen window is square even
     // though its borders are only hidden, not destroyed.
     int surfaceRadius() const;
+    int opaqueBorderInset() const;
     // True while an interactive grab owns this view's size, so the layout must
     // not animate it (the drag tracks the pointer 1:1).
     bool sizeGrabActive() const;
@@ -1159,6 +1160,7 @@ namespace umbriel {
     void syncTitleBarColors();
     int m_chromeContentWidth = 0;
     int m_chromeContentHeight = 0;
+    int m_surfaceOpaqueBorderInset = 0;
     bool m_tabHidden = false;
     bool m_layoutCovered = false;
     bool m_minimized = false;

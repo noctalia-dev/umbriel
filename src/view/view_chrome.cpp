@@ -177,6 +177,26 @@ namespace umbriel {
     return decorated() && !scheduledFullscreen() ? nestedRadius(m_decoration.cornerRadius(), borderInset()) : 0;
   }
 
+  int View::opaqueBorderInset() const {
+    if (!decorated() || scheduledFullscreen()) {
+      return 0;
+    }
+    const auto& inner = m_borderColorAnim.current();
+    const auto& outer = m_outerBorderColorAnim.current();
+    const float opacity = effectiveOpacity();
+    // Above 0.8 alpha, tucking the surface under the border produces less error than the two-layer AA seam; require
+    // 0.85 so near-opaque window rules (e.g. opacity = 0.95) stay seam-free without showing behind translucent borders.
+    constexpr float kOverlapAlpha = 0.85F;
+    if (m_decoration.borderWidth() > 0 && inner[3] * opacity < kOverlapAlpha) {
+      return 0;
+    }
+    int inset = m_decoration.borderWidth();
+    if (outer[3] * opacity >= kOverlapAlpha) {
+      inset += m_decoration.outerBorderWidth();
+    }
+    return inset;
+  }
+
   void View::setBorderFocused(bool focused) {
     if (m_workspace != nullptr && m_workspace->defersFocusChrome(this)) {
       m_deferredBorderFocus = focused;
@@ -300,16 +320,15 @@ namespace umbriel {
     const auto& outer = m_outerBorderColorAnim.current();
     const float opacity = effectiveOpacity();
     m_decoration.setBorderRawColors(inner, outer, opacity);
+    const int inset = opaqueBorderInset();
     if (m_ssdFrame != nullptr) {
-      int inset = 0;
-      // Only opaque rings adjacent to the content can hide the title fill's overlap.
-      if (m_decoration.borderWidth() == 0 || inner[3] * opacity >= 1.0F) {
-        inset = m_decoration.borderWidth();
-        if (outer[3] * opacity >= 1.0F) {
-          inset += m_decoration.outerBorderWidth();
-        }
-      }
       m_ssdFrame->setOpaqueBorderInset(inset);
+    }
+    if (m_surfaceOpaqueBorderInset != inset) {
+      m_surfaceOpaqueBorderInset = inset;
+      if (m_contentTree != nullptr) {
+        applyCornerRadius();
+      }
     }
   }
 
@@ -356,7 +375,10 @@ namespace umbriel {
     // Every buffer under the toplevel's surface tree is rounded against the complete frame, so the arc
     // lands on the window's corners whichever surface (main or subsurface) draws them. Popups are excluded: their
     // surface is its own root.
-    const int radius = surfaceRadius();
+    const int baseRadius = surfaceRadius();
+    // Tuck the surface arc slightly under an opaque border so their antialiased edges overlap instead of letting the
+    // backdrop bleed through the seam.
+    const int radius = baseRadius > 0 ? std::max(1, baseRadius - std::min(opaqueBorderInset(), 2)) : 0;
     // Layout targets, resize animations, and pending floating restores can lead committed geometry. Round the
     // presented frame while the client redraws.
     const ClientSize size = chromeContentSize();

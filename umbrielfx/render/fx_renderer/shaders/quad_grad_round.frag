@@ -32,9 +32,8 @@ float corner_alpha(
 
 // TODO:
 void main() {
-  float quad_corner_alpha = corner_alpha(
-      size - 1.0, position + 0.5, false, radius_top_left, radius_top_right, radius_bottom_left, radius_bottom_right
-  );
+  float quad_corner_alpha =
+      corner_alpha(size, position, false, radius_top_left, radius_top_right, radius_bottom_left, radius_bottom_right);
   float rect_alpha = v_color.a * quad_corner_alpha;
 
   gl_FragColor = mix(vec4(0.0), gradient(colors, count, size, grad_box, origin, degree, linear, blend), rect_alpha);
