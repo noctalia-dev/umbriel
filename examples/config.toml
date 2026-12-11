@@ -180,6 +180,11 @@ numlock_toggle = true
 # hover_raise_delay_ms = 500 # Focus immediately, raise after staying over a window for 500 ms.
 # refocus_raises = false # Refocused windows (workspace/output switches, unfocusing layers, etc) only focus and do not raise the window.
 
+# Show the "wait" cursor while a launched application is opening.
+#
+# [input.cursor]
+# feedback_on_launch = true
+
 # Confine touch input to one display.
 #
 # [input.touch]
