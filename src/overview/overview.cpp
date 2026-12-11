@@ -1218,9 +1218,8 @@ namespace umbriel {
 
   // -: cards
 
-  void Overview::onCardSurfaceCommit(wl_listener* listener, void* /*data*/) {
-    CardSurface* entry;
-    entry = wl_container_of(listener, entry, commit);
+  void Overview::onCardSurfaceCommit(void* data) {
+    auto* entry = static_cast<CardSurface*>(data);
     Card* card = entry->card;
     Overview* self = card->overview;
     if (!self->m_active || card->owner == nullptr) {
@@ -1477,12 +1476,7 @@ namespace umbriel {
         card->blur.node() != nullptr ? &card->blur.node()->node : nullptr,
         frame != nullptr && frame->blurNode() != nullptr ? &frame->blurNode()->node : nullptr
     );
-    for (const auto& entry : card->surfaces) {
-      wl_list_remove(&entry->commit.link);
-      wl_list_remove(&entry->destroy.link);
-      wl_list_remove(&entry->outputSample.link);
-      wl_list_remove(&entry->frameDone.link);
-    }
+    // Each entry's mirror destroys its copy with it.
     card->surfaces.clear();
     // The chrome copy's nodes hang under the card tree, so it goes before the tree does.
     card->chrome.reset();
@@ -2404,18 +2398,9 @@ namespace umbriel {
       return;
     }
     // The card's own surfaces stay; the dialogs' are mirrored again from the current attachments.
+    // Erasing an entry destroys its mirror and copy.
     std::erase_if(card->surfaces, [card](const std::unique_ptr<CardSurface>& entry) {
-      if (entry->view == card->view) {
-        return false;
-      }
-      wl_list_remove(&entry->commit.link);
-      wl_list_remove(&entry->destroy.link);
-      wl_list_remove(&entry->outputSample.link);
-      wl_list_remove(&entry->frameDone.link);
-      if (entry->buffer != nullptr) {
-        wlr_scene_node_destroy(&entry->buffer->node);
-      }
-      return true;
+      return entry->view != card->view;
     });
     syncCardSurfaces(card);
     layoutOutput(*card->owner);
@@ -4120,10 +4105,7 @@ namespace umbriel {
     while (state.workspaceBackgrounds.size() > group.workspaceCount()) {
       WorkspaceBackground background = std::move(state.workspaceBackgrounds.back());
       state.workspaceBackgrounds.pop_back();
-      for (const auto& mirror : background.mirrors) {
-        wl_list_remove(&mirror->outputSample.link);
-        wl_list_remove(&mirror->frameDone.link);
-      }
+      // The wallpaper copies go with the tree and drop out of their sources' mirrors.
       if (background.tree != nullptr) {
         wlr_scene_node_destroy(&background.tree->node);
       }

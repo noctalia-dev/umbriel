@@ -5,6 +5,7 @@
 #include "overview/navigation.h"
 #include "overview/preview_geometry.h"
 #include "overview/spread_geometry.h"
+#include "overview/surface_mirror.h"
 #include "scene/hint_rect.h"
 #include "scene/surface_blur.h"
 #include "scene/title_bar_icon.h"
@@ -197,17 +198,15 @@ namespace umbriel {
       View* view = nullptr;
       wlr_surface* surface = nullptr;
       wlr_scene_buffer* sourceBuffer = nullptr;
+      // The card's copy of `surface`, owned by `mirror`.
       wlr_scene_buffer* buffer = nullptr;
+      std::unique_ptr<SurfaceMirror> mirror;
       int sx = 0;
       int sy = 0;
       bool isRoot = false;
       // Whether the latest walk of the card's surfaces reached `surface`. A surface that left the tree keeps its entry
       // until destroyed, and `sourceBuffer` may already be freed with its subsurface role.
       bool inTree = true;
-      wl_listener commit{};
-      wl_listener destroy{};
-      wl_listener outputSample{};
-      wl_listener frameDone{};
     };
 
     // The spread's grid slot for a card; `cellFrom` is where a reflow started.
@@ -298,17 +297,14 @@ namespace umbriel {
       OutputState* state = nullptr;
       wlr_surface* surface = nullptr;
       wlr_scene_tree* tree = nullptr;
-      wl_listener commit{};
-      wl_listener destroy{};
+      std::unique_ptr<SurfaceMirror> mirror;
     };
 
-    // One mirrored surface inside one row. Every copy paces its client: the real bottom layer is hidden while the
-    // overview is open, so these buffers are the only place its surfaces are sampled.
+    // One mirrored surface inside one row, a copy owned by `source->mirror`. The real bottom layer is hidden while the
+    // overview is open, so these copies are the only place its surfaces are sampled.
     struct DesktopMirror {
       DesktopSurface* source = nullptr;
       wlr_scene_buffer* buffer = nullptr;
-      wl_listener outputSample{};
-      wl_listener frameDone{};
     };
 
     // Resolved stack entry, ordered bottom to top.
@@ -363,10 +359,8 @@ namespace umbriel {
       double gap = 0;
     };
 
-    static void onCardSurfaceCommit(wl_listener* listener, void* data);
-    static void onCardSurfaceDestroy(wl_listener* listener, void* data);
-    static void onCardBufferOutputSample(wl_listener* listener, void* data);
-    static void onCardBufferFrameDone(wl_listener* listener, void* data);
+    static void onCardSurfaceCommit(void* data);
+    static void onCardSurfaceDestroy(void* data);
     // One walk over a card's surfaces, for one window of it, offset from the card window's root surface.
     struct CardWalk {
       Card* card = nullptr;
@@ -379,10 +373,8 @@ namespace umbriel {
     static void addCardSurface(wlr_surface* surface, int sx, int sy, void* data);
     static void syncCardSurface(wlr_surface* surface, int sx, int sy, void* data);
     static void syncCardSurfaces(Card* card);
-    static void onDesktopSurfaceCommit(wl_listener* listener, void* data);
-    static void onDesktopSurfaceDestroy(wl_listener* listener, void* data);
-    static void onDesktopMirrorOutputSample(wl_listener* listener, void* data);
-    static void onDesktopMirrorFrameDone(wl_listener* listener, void* data);
+    static void onDesktopSurfaceCommit(void* data);
+    static void onDesktopSurfaceDestroy(void* data);
 
     // Preview scale for the current open or close progress.
     double zoom() const;
