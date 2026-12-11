@@ -7,6 +7,7 @@
 
 using umbriel::deriveTenBitSdrActive;
 using umbriel::selectSdr10RenderFormat;
+using umbriel::selectSdr8RenderFormat;
 
 UMBRIEL_TEST(sdr10XR30AcceptedShortCircuits) {
   std::vector<uint32_t> probed;
@@ -105,5 +106,23 @@ UMBRIEL_TEST(deriveDisabledHdrTenBitIsNotActive) { CHECK(!deriveTenBitSdrActive(
 
 // An invalid/uninitialized render format is not SDR10.
 UMBRIEL_TEST(deriveInvalidFormatIsNotActive) { CHECK(!deriveTenBitSdrActive(true, false, DRM_FORMAT_INVALID)); }
+
+UMBRIEL_TEST(sdr8KeepsXr24WhenItIsShared) {
+  const uint32_t selected = selectSdr8RenderFormat([](uint32_t) { return true; });
+
+  CHECK_EQ(selected, uint32_t{DRM_FORMAT_XRGB8888});
+}
+
+UMBRIEL_TEST(sdr8UsesAr24WhenOnlyItIsShared) {
+  const uint32_t selected = selectSdr8RenderFormat([](uint32_t format) { return format == DRM_FORMAT_ARGB8888; });
+
+  CHECK_EQ(selected, uint32_t{DRM_FORMAT_ARGB8888});
+}
+
+UMBRIEL_TEST(sdr8KeepsXr24WhenNeitherIsShared) {
+  const uint32_t selected = selectSdr8RenderFormat([](uint32_t) { return false; });
+
+  CHECK_EQ(selected, uint32_t{DRM_FORMAT_XRGB8888});
+}
 
 int main() { return RUN_TESTS(); }

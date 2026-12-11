@@ -116,10 +116,10 @@ namespace umbriel {
       // instead of becoming a retryable scene-build failure.
       const auto trySdr8Formats = [&] -> bool {
         for (const bool vrr : vrrPasses(params.tryVrrOn)) {
-          if (!ops.stageSdr(DRM_FORMAT_XRGB8888, vrr) || !ops.test()) {
+          if (!ops.stageSdr(params.sdr8Format, vrr) || !ops.test()) {
             continue;
           }
-          if (commitStaged(FormatTier::Sdr8, DRM_FORMAT_XRGB8888, vrr)) {
+          if (commitStaged(FormatTier::Sdr8, params.sdr8Format, vrr)) {
             return true;
           }
           if (result.retry) {

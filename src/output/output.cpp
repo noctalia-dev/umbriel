@@ -1014,6 +1014,26 @@ namespace umbriel {
     const auto isPrimaryFormat = [&](uint32_t fmt) {
       return primaryFormats == nullptr || wlr_drm_format_set_get(primaryFormats, fmt) != nullptr;
     };
+    const wlr_drm_format_set* renderFormats = fx_renderer_get_render_formats(m_server->renderer());
+    const auto sharesLayout = [&](uint32_t fmt) {
+      if (primaryFormats == nullptr || renderFormats == nullptr) {
+        return true;
+      }
+      const wlr_drm_format* display = wlr_drm_format_set_get(primaryFormats, fmt);
+      if (display == nullptr) {
+        return false;
+      }
+      for (size_t i = 0; i < display->len; ++i) {
+        if (wlr_drm_format_set_has(renderFormats, fmt, display->modifiers[i])) {
+          return true;
+        }
+      }
+      return false;
+    };
+    const uint32_t sdr8Format = selectSdr8RenderFormat(sharesLayout);
+    if (sdr8Format != DRM_FORMAT_XRGB8888 && m_output->render_format != sdr8Format) {
+      kLog.info("output '{}': no XRGB8888 layout shared with the renderer, rendering ARGB8888", m_output->name);
+    }
     const auto stageVrr = [&](bool vrr) {
       if (vrrSupported) {
         wlr_output_state_set_adaptive_sync_enabled(&state, vrr);
@@ -1088,6 +1108,7 @@ namespace umbriel {
           .modeFallbackAlreadyWarned = m_modeFallbackWarned,
           .vrrDroppedTier = m_vrrDroppedTier,
           .earlyHdrFail = earlyHdrFail,
+          .sdr8Format = sdr8Format,
       };
 
       const FormatSequenceOps seqOps{

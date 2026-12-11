@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <drm_fourcc.h>
 #include <functional>
 #include <optional>
 #include <string_view>
@@ -35,6 +36,7 @@ namespace umbriel {
     bool modeFallbackAlreadyWarned;
     std::optional<FormatTier> vrrDroppedTier;
     std::string_view earlyHdrFail;
+    uint32_t sdr8Format = DRM_FORMAT_XRGB8888;
   };
 
   struct FormatSequenceOps {

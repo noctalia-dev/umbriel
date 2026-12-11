@@ -72,10 +72,15 @@ static const struct wlr_drm_format_set* fx_get_render_formats(struct wlr_rendere
   return &renderer->render_formats;
 }
 
+const struct wlr_drm_format_set* fx_renderer_get_render_formats(struct wlr_renderer* wlr_renderer) {
+  return fx_get_render_formats(wlr_renderer);
+}
+
 // Cursor planes take ARGB8888 with the LINEAR modifier only on some drivers,
 // and NVIDIA's EGL can sample that layout but not render to it. Passes on such
 // buffers render into a renderbuffer and fx_framebuffer_write_back copies the
-// pixels into the mapped DMA-BUF. Primary swapchains never use ARGB8888.
+// pixels into the mapped DMA-BUF. Primary swapchains use ARGB8888 only on
+// outputs of a secondary GPU that share no XRGB8888 layout with this renderer.
 static void init_render_formats(struct fx_renderer* renderer) {
   const struct wlr_drm_format_set* egl_render = wlr_egl_get_dmabuf_render_formats(renderer->egl);
   const struct wlr_drm_format_set* egl_texture = wlr_egl_get_dmabuf_texture_formats(renderer->egl);
