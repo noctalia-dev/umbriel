@@ -1022,6 +1022,272 @@ static bool test_blur_mask_damage(struct fixture* fixture) {
   return ok;
 }
 
+// Renders the whole output twice on `swapchain` and reads the second frame.
+static bool render_whole_frame(
+    struct fixture* fixture, struct wlr_scene_output* scene_output, struct wlr_swapchain* swapchain, uint8_t* pixels
+) {
+  bool ok = true;
+  for (int frame = 0; frame < 2; ++frame) {
+    struct wlr_output_state state;
+    wlr_scene_output_damage_whole_for_test(scene_output);
+    struct wlr_buffer* rendered = render_frame(scene_output, swapchain, &state);
+    ok &= check(rendered != NULL, "opaque cover frame renders");
+    if (rendered != NULL && frame == 1) {
+      ok &= check(read_buffer(fixture, rendered, DRM_FORMAT_ARGB8888, TEST_WIDTH * 4, pixels), "opaque cover readback");
+    }
+    if (rendered != NULL) {
+      wlr_buffer_unlock(rendered);
+    }
+    wlr_output_state_finish(&state);
+  }
+  return ok;
+}
+
+enum opaque_cover_layout {
+  OPAQUE_COVER_SINGLE,
+  OPAQUE_COVER_SPLIT,
+  OPAQUE_COVER_HOLE,
+  OPAQUE_COVER_CROPPED,
+  OPAQUE_COVER_LOW_OPACITY,
+  OPAQUE_COVER_LAYOUT_COUNT,
+};
+
+static const char* const opaque_cover_layout_names[OPAQUE_COVER_LAYOUT_COUNT] = {
+    "single", "split", "hole", "cropped", "low-opacity",
+};
+
+// Renders a translucent window over a two-colored background with a transparency-masked blur behind it, and reads
+// the result into `pixels`. `declare_opaque` sets the opaque region each buffer's content supports; without it the
+// blur always draws the full mask, which is the reference the opaque-cover path must match.
+static bool render_opaque_cover_scene(
+    struct fixture* fixture, enum opaque_cover_layout layout, bool rounded_clip, bool optimized, bool declare_opaque,
+    uint8_t* pixels
+) {
+  const struct wlr_box window_box = {.x = 1, .y = 1, .width = 9, .height = 8};
+  const struct wlr_box hole = {.x = 1, .y = 1, .width = 3, .height = 2};
+  const float window_color[4] = {0.3f, 0.0f, 0.0f, 1.0f};
+  // The cropped window is nearly opaque, with a threshold its bilinear edge falls below. It stays translucent, since
+  // the scene draws a fully opaque buffer without blending at all, whatever the blur does.
+  const float ignore_alpha = layout == OPAQUE_COVER_CROPPED ? 0.9f : 0.4f;
+  float opacity = 0.6f;
+  if (layout == OPAQUE_COVER_LOW_OPACITY) {
+    opacity = 0.39f;
+  } else if (layout == OPAQUE_COVER_CROPPED) {
+    opacity = 0.99f;
+  }
+
+  struct wlr_swapchain* swapchain = create_swapchain(fixture);
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_buffer* buffers[2] = {NULL, NULL};
+  bool ok = check(swapchain != NULL && scene != NULL, "opaque cover scene and swapchain");
+  struct wlr_scene_tree* tree = NULL;
+  struct wlr_scene_blur* blur = NULL;
+  if (ok) {
+    struct wlr_scene_output* scene_output = wlr_scene_output_create(scene, fixture->output);
+    wlr_scene_output_set_direct_scanout_enabled(scene_output, false);
+    const float white[4] = {1, 1, 1, 1};
+    const float blue[4] = {0, 0, 1, 1};
+    wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, white);
+    // One-pixel stripes make the blur differ from the background everywhere, so any pixel the blur wrongly draws
+    // or drops shows.
+    for (int x = 0; x < TEST_WIDTH; x += 2) {
+      struct wlr_scene_rect* stripe = wlr_scene_rect_create(&scene->tree, 1, TEST_HEIGHT, blue);
+      wlr_scene_node_set_position(&stripe->node, x, 0);
+    }
+    if (optimized) {
+      wlr_scene_optimized_blur_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT);
+    }
+    wlr_scene_set_blur_data(scene, 1, 1, 0, 0.5f, 1, 1);
+    tree = wlr_scene_tree_create(&scene->tree);
+    wlr_scene_node_set_position(&tree->node, window_box.x, window_box.y);
+    blur = wlr_scene_blur_create(tree, window_box.width, window_box.height);
+    wlr_scene_blur_set_should_only_blur_bottom_layer(blur, optimized);
+    if (rounded_clip) {
+      // Windows round their blur through the clipped region, as surface_blur.cpp sets it up.
+      wlr_scene_blur_set_clipped_region(
+          blur,
+          (struct clipped_region){
+              .area = {0, 0, window_box.width, window_box.height}, .corners = corner_radii_all(3), .inside = true
+          }
+      );
+    } else {
+      wlr_scene_blur_set_corner_radius(blur, 3);
+    }
+
+    struct wlr_scene_buffer* first = NULL;
+    switch (layout) {
+    case OPAQUE_COVER_SINGLE:
+    case OPAQUE_COVER_LOW_OPACITY:
+    case OPAQUE_COVER_HOLE: {
+      const struct wlr_box no_hole = {0};
+      buffers[0] = create_mask_window_buffer(
+          fixture, window_box.width, window_box.height, window_color, layout == OPAQUE_COVER_HOLE ? hole : no_hole
+      );
+      ok &= check(buffers[0] != NULL, "opaque cover window buffer");
+      if (ok) {
+        first = wlr_scene_buffer_create(tree, buffers[0]);
+        wlr_scene_buffer_set_opacity(first, opacity);
+        if (declare_opaque) {
+          pixman_region32_t region;
+          pixman_region32_init_rect(&region, 0, 0, window_box.width, window_box.height);
+          if (layout == OPAQUE_COVER_HOLE) {
+            pixman_region32_t hole_region;
+            pixman_region32_init_rect(&hole_region, hole.x, hole.y, hole.width, hole.height);
+            pixman_region32_subtract(&region, &region, &hole_region);
+            pixman_region32_fini(&hole_region);
+          }
+          wlr_scene_buffer_set_opaque_region(first, &region);
+          pixman_region32_fini(&region);
+        }
+      }
+      break;
+    }
+    case OPAQUE_COVER_SPLIT: {
+      // A main surface and a subsurface below it, which only cover the blur together.
+      const int top_height = window_box.height / 2;
+      const int heights[2] = {top_height, window_box.height - top_height};
+      for (int i = 0; i < 2 && ok; ++i) {
+        buffers[i] =
+            create_mask_window_buffer(fixture, window_box.width, heights[i], window_color, (struct wlr_box){0});
+        ok &= check(buffers[i] != NULL, "opaque cover split buffer");
+        if (!ok) {
+          break;
+        }
+        struct wlr_scene_buffer* part = wlr_scene_buffer_create(tree, buffers[i]);
+        wlr_scene_node_set_position(&part->node, 0, i == 0 ? 0 : top_height);
+        wlr_scene_buffer_set_opacity(part, opacity);
+        if (declare_opaque) {
+          pixman_region32_t region;
+          pixman_region32_init_rect(&region, 0, 0, window_box.width, heights[i]);
+          wlr_scene_buffer_set_opaque_region(part, &region);
+          pixman_region32_fini(&region);
+        }
+        if (i == 0) {
+          first = part;
+        }
+      }
+      break;
+    }
+    case OPAQUE_COVER_CROPPED: {
+      // A viewport crops a transparent margin off the buffer: only the visible content is opaque.
+      const struct wlr_box visible = {.x = 1, .y = 1, .width = window_box.width, .height = window_box.height};
+      buffers[0] = create_mask_window_buffer(
+          fixture, window_box.width + 2, window_box.height + 2, window_color, (struct wlr_box){0}
+      );
+      ok &= check(buffers[0] != NULL, "opaque cover cropped buffer");
+      if (ok) {
+        struct wlr_render_pass* pass = wlr_renderer_begin_buffer_pass(fixture->renderer, buffers[0], NULL);
+        ok &= check(pass != NULL, "opaque cover cropped margin pass");
+        if (ok) {
+          pixman_region32_t margin;
+          pixman_region32_init_rect(&margin, 0, 0, window_box.width + 2, window_box.height + 2);
+          pixman_region32_t inner;
+          pixman_region32_init_rect(&inner, visible.x, visible.y, visible.width, visible.height);
+          pixman_region32_subtract(&margin, &margin, &inner);
+          pixman_region32_fini(&inner);
+          wlr_render_pass_add_rect(
+              pass,
+              &(struct wlr_render_rect_options){
+                  .box = {0, 0, window_box.width + 2, window_box.height + 2},
+                  .color = {0},
+                  .clip = &margin,
+                  .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
+              }
+          );
+          pixman_region32_fini(&margin);
+          ok &= check(wlr_render_pass_submit(pass), "opaque cover cropped margin submits");
+        }
+      }
+      if (ok) {
+        first = wlr_scene_buffer_create(tree, buffers[0]);
+        wlr_scene_buffer_set_source_box(first, &(struct wlr_fbox){visible.x, visible.y, visible.width, visible.height});
+        wlr_scene_buffer_set_dest_size(first, window_box.width, window_box.height);
+        wlr_scene_buffer_set_opacity(first, opacity);
+        if (declare_opaque) {
+          pixman_region32_t region;
+          pixman_region32_init_rect(&region, 0, 0, window_box.width, window_box.height);
+          wlr_scene_buffer_set_opaque_region(first, &region);
+          pixman_region32_fini(&region);
+        }
+      }
+      break;
+    }
+    case OPAQUE_COVER_LAYOUT_COUNT:
+      break;
+    }
+    if (ok) {
+      wlr_scene_blur_set_transparency_mask_source(blur, first);
+      wlr_scene_blur_set_ignore_alpha(blur, ignore_alpha);
+      ok &= render_whole_frame(fixture, scene_output, swapchain, pixels);
+    }
+  }
+
+  wlr_swapchain_destroy(swapchain);
+  if (scene != NULL) {
+    wlr_scene_node_destroy(&scene->tree.node);
+  }
+  for (int i = 0; i < 2; ++i) {
+    if (buffers[i] != NULL) {
+      wlr_buffer_drop(buffers[i]);
+    }
+  }
+  return ok;
+}
+
+static bool configure_output(struct fixture* fixture, float scale, enum wl_output_transform transform) {
+  struct wlr_output_state output_state;
+  wlr_output_state_init(&output_state);
+  wlr_output_state_set_scale(&output_state, scale);
+  wlr_output_state_set_transform(&output_state, transform);
+  const bool committed = wlr_output_commit_state(fixture->output, &output_state);
+  wlr_output_state_finish(&output_state);
+  return check(committed, "output configuration commits");
+}
+
+// A translucent window whose buffers fill the blurred area with opaque content passes every pixel there through
+// the transparency mask, so the blur composites those pixels without the stencil and masks only where coverage is
+// not certain: at rounded clip corners, in holes the opaque region leaves out, under buffers too faint for the
+// threshold, and under cropped buffers whose sampled edge may blend in transparent texels. The result must match
+// the fully masked blur pixel for pixel, at an integer and a fractional scale and under a rotated output.
+static bool test_blur_mask_opaque_cover(struct fixture* fixture) {
+  struct output_config {
+    float scale;
+    enum wl_output_transform transform;
+  };
+  const struct output_config configs[] = {
+      {1.0f, WL_OUTPUT_TRANSFORM_NORMAL},
+      {4.0f / 3.0f, WL_OUTPUT_TRANSFORM_90},
+      {1.5f, WL_OUTPUT_TRANSFORM_FLIPPED_180},
+  };
+  bool ok = true;
+  for (size_t c = 0; c < sizeof(configs) / sizeof(configs[0]) && ok; ++c) {
+    ok &= configure_output(fixture, configs[c].scale, configs[c].transform);
+    for (int layout = 0; layout < OPAQUE_COVER_LAYOUT_COUNT && ok; ++layout) {
+      for (int rounded_clip = 0; rounded_clip < 2 && ok; ++rounded_clip) {
+        for (int optimized = 0; optimized < 2 && ok; ++optimized) {
+          uint8_t masked[TEST_WIDTH * TEST_HEIGHT * 4] = {0};
+          uint8_t covered[TEST_WIDTH * TEST_HEIGHT * 4] = {0};
+          ok &= render_opaque_cover_scene(fixture, layout, rounded_clip, optimized, false, masked);
+          ok = ok && render_opaque_cover_scene(fixture, layout, rounded_clip, optimized, true, covered);
+          size_t mismatches = 0;
+          for (size_t i = 0; ok && i < sizeof(masked); i += 4) {
+            mismatches += memcmp(&masked[i], &covered[i], 4) != 0;
+          }
+          if (mismatches != 0) {
+            fprintf(
+                stderr, "opaque cover scale=%.3f transform=%d %s rounded_clip=%d optimized=%d: %zu pixels differ\n",
+                configs[c].scale, configs[c].transform, opaque_cover_layout_names[layout], rounded_clip, optimized,
+                mismatches
+            );
+          }
+          ok &= check(mismatches == 0, "an opaque-covered blur matches the masked blur");
+        }
+      }
+    }
+  }
+  return ok;
+}
+
 static bool configure_fractional_output(struct fixture* fixture) {
   struct wlr_output_state output_state;
   wlr_output_state_init(&output_state);
@@ -4039,6 +4305,8 @@ int main(int argc, char* argv[]) {
     ok = test_blur_bounds(&fixture);
   } else if (strcmp(argv[1], "blur-mask-damage") == 0) {
     ok = test_blur_mask_damage(&fixture);
+  } else if (strcmp(argv[1], "blur-mask-opaque-cover") == 0) {
+    ok = test_blur_mask_opaque_cover(&fixture);
   } else if (strcmp(argv[1], "border-geometry") == 0) {
     ok = test_border_geometry(&fixture);
   } else if (strcmp(argv[1], "border-geometry-tree") == 0) {

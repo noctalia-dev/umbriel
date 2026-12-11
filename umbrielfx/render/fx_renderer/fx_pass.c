@@ -694,29 +694,33 @@ static const struct wlr_render_pass_impl render_pass_impl = {
 // stencil buffer, in which case no mask is active and stencil_mask_close and
 // stencil_mask_fini must be skipped.
 //
-// Only the pixels inside `bounds` are cleared: the masked draw tests the
+// Only the rectangles of `area` are cleared: the masked draw tests the
 // stencil nowhere else, and every mask clears the pixels it tests before it
 // writes, so values another mask left outside them are never read. Clearing
 // the whole target instead costs a full-target stencil write for every blur
 // node in every frame, whatever the damage.
-static bool stencil_mask_init(struct fx_gles_render_pass* pass, const pixman_box32_t* bounds) {
+static bool stencil_mask_init(struct fx_gles_render_pass* pass, const pixman_region32_t* area) {
   if (!fx_framebuffer_ensure_stencil(pass->buffer)) {
     return false;
   }
   const int width = pass->buffer->buffer->width;
   const int height = pass->buffer->buffer->height;
-  const int x1 = bounds->x1 > 0 ? bounds->x1 : 0;
-  const int y1 = bounds->y1 > 0 ? bounds->y1 : 0;
-  const int x2 = bounds->x2 < width ? bounds->x2 : width;
-  const int y2 = bounds->y2 < height ? bounds->y2 : height;
-  if (x2 > x1 && y2 > y1) {
-    // The pass projects with FLIPPED_180, so GL row y is target row y.
-    glEnable(GL_SCISSOR_TEST);
-    glScissor(x1, y1, x2 - x1, y2 - y1);
-    glClearStencil(0);
-    glClear(GL_STENCIL_BUFFER_BIT);
-    glDisable(GL_SCISSOR_TEST);
+  int count = 0;
+  const pixman_box32_t* rects = pixman_region32_rectangles(area, &count);
+  glEnable(GL_SCISSOR_TEST);
+  glClearStencil(0);
+  for (int i = 0; i < count; i++) {
+    const int x1 = rects[i].x1 > 0 ? rects[i].x1 : 0;
+    const int y1 = rects[i].y1 > 0 ? rects[i].y1 : 0;
+    const int x2 = rects[i].x2 < width ? rects[i].x2 : width;
+    const int y2 = rects[i].y2 < height ? rects[i].y2 : height;
+    if (x2 > x1 && y2 > y1) {
+      // The pass projects with FLIPPED_180, so GL row y is target row y.
+      glScissor(x1, y1, x2 - x1, y2 - y1);
+      glClear(GL_STENCIL_BUFFER_BIT);
+    }
   }
+  glDisable(GL_SCISSOR_TEST);
   glEnable(GL_STENCIL_TEST);
 
   glStencilFunc(GL_ALWAYS, 1, 0xFF);
@@ -3590,10 +3594,32 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
 
   // Get a stencil of the window ignoring transparent regions. The composite
   // below draws only inside composite_clip, so only that part is cleared.
+  // Pixels the mask is known to pass are composited without the stencil, so
+  // the stencil is cleared and the mask drawn only over the rest.
   bool masked = false;
   const bool has_mask = fx_options->mask_texture_count > 0 || fx_options->tex_options.base.texture != NULL;
+  pixman_region32_t mask_draw;
+  pixman_region32_t plain_draw;
+  pixman_region32_init(&mask_draw);
+  pixman_region32_init(&plain_draw);
   if (fx_options->ignore_alpha > 0.0F && has_mask) {
-    masked = stencil_mask_init(pass, pixman_region32_extents(&composite_clip));
+    pixman_region32_t clear;
+    if (fx_options->mask_pass_region != NULL) {
+      pixman_region32_subtract(&mask_draw, &composite_clip, fx_options->mask_pass_region);
+      pixman_region32_intersect(&plain_draw, &composite_clip, fx_options->mask_pass_region);
+      pixman_region32_init(&clear);
+      pixman_region32_copy(&clear, &mask_draw);
+    } else {
+      // One clear over the bounding box is cheaper than one per damage rectangle.
+      pixman_region32_copy(&mask_draw, &composite_clip);
+      const pixman_box32_t* bounds = pixman_region32_extents(&composite_clip);
+      pixman_region32_init_rect(&clear, bounds->x1, bounds->y1, bounds->x2 - bounds->x1, bounds->y2 - bounds->y1);
+    }
+    // A mask that passes every pixel the composite draws changes nothing.
+    if (pixman_region32_not_empty(&mask_draw)) {
+      masked = stencil_mask_init(pass, &clear);
+    }
+    pixman_region32_fini(&clear);
   }
   if (masked) {
     const bool prev_suppress_capture = pass->suppress_capture_draws;
@@ -3601,12 +3627,14 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
     if (fx_options->mask_texture_count > 0) {
       for (size_t i = 0; i < fx_options->mask_texture_count; i++) {
         struct fx_render_texture_options mask_options = fx_options->mask_textures[i];
+        mask_options.base.clip = &mask_draw;
         mask_options.discard_transparent = fx_options->ignore_alpha;
         mask_options.clipped_region = fx_options->clipped_region;
         fx_render_pass_add_texture(pass, &mask_options);
       }
     } else {
       struct fx_render_texture_options mask_options = fx_options->tex_options;
+      mask_options.base.clip = &mask_draw;
       mask_options.discard_transparent = fx_options->ignore_alpha;
       mask_options.clipped_region = fx_options->clipped_region;
       fx_render_pass_add_texture(pass, &mask_options);
@@ -3616,47 +3644,58 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
     stencil_mask_close(true);
   }
 
-  tex_options->base.clip = &composite_clip;
-
   const bool sampled_optimized = use_optimized && !has_strength;
-  if (fuse) {
-    render_blur_composite(
-        pass, fx_options, buffer, blur_texture, &final_upsample,
-        sampled_optimized ? out_w : pass->buffer->buffer->width,
-        sampled_optimized ? out_h : pass->buffer->buffer->height, sampled_optimized ? opt_x : 0,
-        sampled_optimized ? opt_y : 0
-    );
-  } else {
-    const int src_x = sampled_optimized ? opt_x : 0;
-    const int src_y = sampled_optimized ? opt_y : 0;
-    const int draw_w =
-        pass->buffer->buffer->width < buffer->buffer->width ? pass->buffer->buffer->width : buffer->buffer->width;
-    const int draw_h =
-        pass->buffer->buffer->height < buffer->buffer->height ? pass->buffer->buffer->height : buffer->buffer->height;
-    // Draw the blurred texture
-    tex_options->base.dst_box = (struct wlr_box){
-        .x = 0,
-        .y = 0,
-        .width = draw_w,
-        .height = draw_h,
-    };
-    tex_options->base.src_box = (struct wlr_fbox){
-        .x = src_x,
-        .y = src_y,
-        .width = draw_w,
-        .height = draw_h,
-    };
-    tex_options->base.texture = &blur_texture->wlr_texture;
-    if (pass->has_color_transform) {
-      tex_options->base.transfer_function = WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR;
+  // A masked composite draws its masked pixels under the stencil test first,
+  // then the pixels known to pass the mask without it.
+  for (int part = 0; part < 2; part++) {
+    if (part == 1) {
+      if (!masked || !pixman_region32_not_empty(&plain_draw)) {
+        break;
+      }
+      glDisable(GL_STENCIL_TEST);
     }
-    // since we're capturing from the fbo, transform will always be normal
-    tex_options->base.transform = WL_OUTPUT_TRANSFORM_NORMAL;
-    tex_options->clipped_region = fx_options->clipped_region;
-    fx_render_pass_add_texture(pass, tex_options);
+    tex_options->base.clip = !masked ? &composite_clip : part == 0 ? &mask_draw : &plain_draw;
+    if (fuse) {
+      render_blur_composite(
+          pass, fx_options, buffer, blur_texture, &final_upsample,
+          sampled_optimized ? out_w : pass->buffer->buffer->width,
+          sampled_optimized ? out_h : pass->buffer->buffer->height, sampled_optimized ? opt_x : 0,
+          sampled_optimized ? opt_y : 0
+      );
+    } else {
+      const int src_x = sampled_optimized ? opt_x : 0;
+      const int src_y = sampled_optimized ? opt_y : 0;
+      const int draw_w =
+          pass->buffer->buffer->width < buffer->buffer->width ? pass->buffer->buffer->width : buffer->buffer->width;
+      const int draw_h =
+          pass->buffer->buffer->height < buffer->buffer->height ? pass->buffer->buffer->height : buffer->buffer->height;
+      // Draw the blurred texture
+      tex_options->base.dst_box = (struct wlr_box){
+          .x = 0,
+          .y = 0,
+          .width = draw_w,
+          .height = draw_h,
+      };
+      tex_options->base.src_box = (struct wlr_fbox){
+          .x = src_x,
+          .y = src_y,
+          .width = draw_w,
+          .height = draw_h,
+      };
+      tex_options->base.texture = &blur_texture->wlr_texture;
+      if (pass->has_color_transform) {
+        tex_options->base.transfer_function = WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR;
+      }
+      // since we're capturing from the fbo, transform will always be normal
+      tex_options->base.transform = WL_OUTPUT_TRANSFORM_NORMAL;
+      tex_options->clipped_region = fx_options->clipped_region;
+      fx_render_pass_add_texture(pass, tex_options);
+    }
   }
 
   tex_options->base.clip = original_clip;
+  pixman_region32_fini(&mask_draw);
+  pixman_region32_fini(&plain_draw);
   pixman_region32_fini(&composite_clip);
 
   wlr_texture_destroy(&blur_texture->wlr_texture);
