@@ -63,6 +63,12 @@ GLuint fx_framebuffer_get_fbo(struct fx_framebuffer* buffer);
 GLuint fx_framebuffer_get_texture(struct fx_framebuffer* buffer);
 
 /**
+ * Copies a readback framebuffer's renderbuffer into its DMA-BUF. Returns false
+ * when the DMA-BUF cannot be mapped or the read fails.
+ */
+bool fx_framebuffer_write_back(struct fx_framebuffer* buffer);
+
+/**
  * Attaches a stencil renderbuffer to the framebuffer on first use. Leaves the
  * framebuffer bound. Returns false when no stencil could be attached.
  */
@@ -77,6 +83,9 @@ struct fx_framebuffer {
   struct fx_renderer* renderer;
   struct wl_list link; // fx_renderer.buffers
   bool external_only;
+  // Rendered into GL renderbuffer storage and copied into the DMA-BUF on submit,
+  // for layouts EGL can sample but not render (see fx_renderer.readback_formats).
+  bool readback;
   bool owned;
   uint32_t drm_format;
   // Non-NULL when this is a swapchain target using output-local scratch buffers
@@ -228,6 +237,10 @@ struct fx_renderer {
   struct wlr_allocator* allocator;
 
   struct wlr_drm_format_set shm_texture_formats;
+  // EGL render formats plus readback_formats
+  struct wlr_drm_format_set render_formats;
+  // DMA-BUF layouts a pass renders through a readback framebuffer
+  struct wlr_drm_format_set readback_formats;
 
   bool is_gles3;
   bool nvidia_sync_workaround;
@@ -235,6 +248,7 @@ struct fx_renderer {
   const char* exts_str;
   struct {
     bool EXT_read_format_bgra;
+    bool OES_rgb8_rgba8;
     bool KHR_debug;
     bool OES_egl_image_external;
     bool OES_egl_image;

@@ -278,6 +278,19 @@ if build_tests
     )
   endforeach
 
+  umbrielfx_readback_test = executable(
+    'umbrielfx-readback-test',
+    'tests/readback.c',
+    c_args: umbrielfx_c_args,
+    dependencies: umbrielfx_deps,
+    include_directories: [umbrielfx_inc, umbrielfx_internal_inc],
+    link_with: umbrielfx_lib,
+    build_by_default: false,
+  )
+  foreach case_name : ['linear-target', 'linear-shm-capture', 'full-format-avoids-readback']
+    test('readback-' + case_name, umbrielfx_readback_test, args: case_name, suite: 'umbrielfx')
+  endforeach
+
   umbrielfx_capture_pacing_test = executable(
     'umbrielfx-capture-pacing-test',
     'tests/capture_pacing.c',

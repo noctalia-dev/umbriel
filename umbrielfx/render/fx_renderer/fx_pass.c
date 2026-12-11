@@ -572,6 +572,11 @@ static bool render_pass_submit(struct wlr_render_pass* wlr_pass) {
 
   TRACY_FN(tracy_gpu_zone_end(&gpu_ctx); tracy_gpu_zone_end(&pass->frame_gpu_zone); gpu_zones_open = false;)
 
+  // A synchronous CPU copy: the DMA-BUF holds the frame once it returns.
+  if (pass->output_buffer->readback && !fx_framebuffer_write_back(pass->output_buffer)) {
+    goto out;
+  }
+
   if (pass->signal_timeline != NULL) {
     EGLSyncKHR sync = wlr_egl_create_sync(renderer->egl, -1);
     if (sync == EGL_NO_SYNC_KHR) {
@@ -589,7 +594,7 @@ static bool render_pass_submit(struct wlr_render_pass* wlr_pass) {
     if (!ok) {
       goto out;
     }
-  } else if (pass->implicit_sync_target) {
+  } else if (pass->implicit_sync_target && !pass->output_buffer->readback) {
     if (!sync_implicit_target(renderer, pass->output_buffer->buffer)) {
       glFinish();
     }
