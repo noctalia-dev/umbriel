@@ -1294,10 +1294,12 @@ close_buttons = false
 [overview.spread]
 all_workspaces = false
 all_outputs = false
+workspace_strip = false
 )");
   CHECK(store.reload().success);
   const auto& spread = store.config().overview.spread;
   CHECK(!spread.allWorkspaces && !spread.allOutputs);
+  CHECK(!spread.workspaceStrip);
   CHECK(!store.config().overview.titles);
   CHECK(!store.config().overview.closeButtons);
 

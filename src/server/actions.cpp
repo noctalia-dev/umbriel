@@ -230,77 +230,78 @@ namespace umbriel {
       return focusedWindow(server);
     }
 
-    // Move `view` to `target` (possibly on another output), activate the target workspace, and focus the view. Floats
-    // land proportionally via their remembered usable-area fraction. With `follow` clear the window lands on `target`
-    // while the seat stays on the source workspace and the cursor stays where it was.
-    void moveViewToWorkspace(Server& server, View& view, Workspace& target, bool follow = true) {
-      Workspace* source = view.workspace();
-      const bool workspaceChanged = source != &target;
-      ScratchpadManager* scratchpad = server.scratchpadManager();
-      const bool fromScratchpad = scratchpad != nullptr && scratchpad->contains(&view);
-      Output* sourceOutput = fromScratchpad                 ? scratchpad->outputFor(&view)
-          : source != nullptr && source->group() != nullptr ? source->group()->output()
-                                                            : nullptr;
-      if (fromScratchpad && !scratchpad->restoreToWorkspace(&view, &target)) {
-        return;
-      }
-      const bool floating = view.floating();
-      std::optional<double> widthFrac;
-      bool fullWidth = false;
-      if (!floating && target.scrollingLayout() != nullptr) {
-        const ScrollingLayout* sourceLayout = source != nullptr ? source->scrollingLayout() : nullptr;
-        if (sourceLayout != nullptr) {
-          const int column = sourceLayout->columnOf(&view);
-          const auto& columns = sourceLayout->columns();
-          if (column >= 0 && column < static_cast<int>(columns.size())) {
-            const Column& sourceColumn = columns[static_cast<size_t>(column)];
-            widthFrac = sourceColumn.savedWidthFrac > 0.0 ? sourceColumn.savedWidthFrac : sourceColumn.widthFrac;
-            fullWidth = sourceLayout->isFullWidth(column);
-          }
+  } // namespace
+
+  void moveViewToWorkspace(Server& server, View& view, Workspace& target, bool follow) {
+    Workspace* source = view.workspace();
+    const bool workspaceChanged = source != &target;
+    ScratchpadManager* scratchpad = server.scratchpadManager();
+    const bool fromScratchpad = scratchpad != nullptr && scratchpad->contains(&view);
+    Output* sourceOutput = fromScratchpad                 ? scratchpad->outputFor(&view)
+        : source != nullptr && source->group() != nullptr ? source->group()->output()
+                                                          : nullptr;
+    if (fromScratchpad && !scratchpad->restoreToWorkspace(&view, &target)) {
+      return;
+    }
+    const bool floating = view.floating();
+    std::optional<double> widthFrac;
+    bool fullWidth = false;
+    if (!floating && target.scrollingLayout() != nullptr) {
+      const ScrollingLayout* sourceLayout = source != nullptr ? source->scrollingLayout() : nullptr;
+      if (sourceLayout != nullptr) {
+        const int column = sourceLayout->columnOf(&view);
+        const auto& columns = sourceLayout->columns();
+        if (column >= 0 && column < static_cast<int>(columns.size())) {
+          const Column& sourceColumn = columns[static_cast<size_t>(column)];
+          widthFrac = sourceColumn.savedWidthFrac > 0.0 ? sourceColumn.savedWidthFrac : sourceColumn.widthFrac;
+          fullWidth = sourceLayout->isFullWidth(column);
         }
       }
-      if (floating) {
-        view.rememberFloatingPosition();
-      }
-      if (!fromScratchpad) {
-        view.moveToWorkspace(&target, true, LayoutAttachOrigin::MovedView); // layoutAttach self-guards on tiled()
-      }
-      if (workspaceChanged && !view.tiled()) {
-        // layoutAttach only handles tiled arrivals.
-        target.exitFullscreenForIncomingView(&view);
-      }
-      if (widthFrac.has_value()) {
-        ScrollingLayout* targetLayout = target.scrollingLayout();
-        const int column = targetLayout != nullptr ? targetLayout->columnOf(&view) : -1;
-        if (column >= 0) {
-          targetLayout->setWidthFraction(column, *widthFrac);
-          if (fullWidth && !targetLayout->isFullWidth(column)) {
-            targetLayout->toggleFullWidth(column);
-          }
-          target.markArrange(true);
+    }
+    if (floating) {
+      view.rememberFloatingPosition();
+    }
+    if (!fromScratchpad) {
+      view.moveToWorkspace(&target, true, LayoutAttachOrigin::MovedView); // layoutAttach self-guards on tiled()
+    }
+    if (workspaceChanged && !view.tiled()) {
+      // layoutAttach only handles tiled arrivals.
+      target.exitFullscreenForIncomingView(&view);
+    }
+    if (widthFrac.has_value()) {
+      ScrollingLayout* targetLayout = target.scrollingLayout();
+      const int column = targetLayout != nullptr ? targetLayout->columnOf(&view) : -1;
+      if (column >= 0) {
+        targetLayout->setWidthFraction(column, *widthFrac);
+        if (fullWidth && !targetLayout->isFullWidth(column)) {
+          targetLayout->toggleFullWidth(column);
         }
+        target.markArrange(true);
       }
-      if (!follow) {
-        if (floating) {
-          view.restoreFloatingPosition();
-        }
-        // Detaching the view already handed the source workspace's focus to a replacement, so the seat only follows
-        // that replacement; a source left empty clears the keyboard focus, the way an empty workspace does elsewhere.
-        // The cursor deliberately stays put: nothing travelled with the window.
-        if (workspaceChanged) {
-          server.refocus(sourceOutput);
-        }
-        return;
-      }
-      target.group()->activate(&target);
+    }
+    if (!follow) {
       if (floating) {
         view.restoreFloatingPosition();
       }
-      server.focusView(&view, FocusReason::Directional);
+      // Detaching the view already handed the source workspace's focus to a replacement, so the seat only follows
+      // that replacement; a source left empty clears the keyboard focus, the way an empty workspace does elsewhere.
+      // The cursor deliberately stays put: nothing travelled with the window.
       if (workspaceChanged) {
-        finishWorkspaceTransfer(server, view);
+        server.refocus(sourceOutput);
       }
+      return;
     }
+    target.group()->activate(&target);
+    if (floating) {
+      view.restoreFloatingPosition();
+    }
+    server.focusView(&view, FocusReason::Directional);
+    if (workspaceChanged) {
+      finishWorkspaceTransfer(server, view);
+    }
+  }
+
+  namespace {
 
     void rebuildTransferredColumn(Workspace& target, const Column& column, int targetIndex) {
       if (column.views.empty()) {

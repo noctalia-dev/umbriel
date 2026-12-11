@@ -2,6 +2,7 @@
 #include "input/cursor.h"
 #include "output/output.h"
 #include "overview/overview.h"
+#include "server/actions.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -38,8 +39,15 @@ namespace umbriel {
 
   Overview::CardPose Overview::spreadCardPose(Card& card, const PreviewMetrics& metrics, const wlr_box& world) {
     const SpreadBox origin = spreadCardOrigin(card);
-    const SpreadBox cell = spreadInterpolate(card.spread.cellFrom, card.spread.cell, m_spreadReflow.current());
-    const SpreadBox at = card.spread.included ? spreadInterpolate(origin, spreadFit(origin, cell), m_progress) : origin;
+    const SpreadBox cell = spreadInterpolate(
+        card.spread.landFrom.value_or(card.spread.cellFrom), card.spread.cell, m_spreadReflow.current()
+    );
+    SpreadBox at = card.spread.included ? spreadInterpolate(origin, spreadFit(origin, cell), m_progress) : origin;
+    const bool dragged = &card == m_spreadDragCard && card.spread.included;
+    if (dragged) {
+      at.x += m_spreadDragX - m_pressX;
+      at.y += m_spreadDragY - m_pressY;
+    }
     const double z = at.width / origin.width;
     card.spread.scale = z;
     const FrameInsets insets = frameInsets(*card.view);
@@ -76,6 +84,11 @@ namespace umbriel {
       pose.opacity = hiddenOrigin ? 0.0F : static_cast<float>(std::clamp(1.0 - m_progress, 0.0, 1.0));
     }
     pose.clip = wlr_box{visible.x - pose.box.x, visible.y - pose.box.y, visible.width, visible.height};
+    if (dragged) {
+      // Held toward a strip tile, possibly on another output: unclipped, at the drag opacity.
+      pose.opacity = static_cast<float>(config().appearance.dragOpacity);
+      pose.clip = std::nullopt;
+    }
     pose.shadowAlpha = pose.opacity;
     return pose;
   }
@@ -86,11 +99,26 @@ namespace umbriel {
       if (cardOutput(*card) == state.output) {
         windowBounds.push_back(spreadFit(
             spreadCardOrigin(*card),
-            spreadInterpolate(card->spread.cellFrom, card->spread.cell, m_spreadReflow.current())
+            card->spread.landFrom
+                ? card->spread.cell
+                : spreadInterpolate(card->spread.cellFrom, card->spread.cell, m_spreadReflow.current())
         ));
       }
     }
-    return spreadWallpaperBox(spreadBox(metrics.outputBox), spreadBox(metrics.usableBox), windowBounds, progress);
+    return spreadWallpaperBox(
+        spreadBox(metrics.outputBox), spreadStripLayout(state, metrics).remaining, windowBounds, progress
+    );
+  }
+
+  SpreadStrip Overview::spreadStripLayout(const OutputState& state, const PreviewMetrics& metrics) const {
+    const WorkspaceGroup* group = state.output->workspaceGroup();
+    if (state.strip == nullptr || group == nullptr || metrics.outputBox.height <= 0) {
+      return {{}, spreadBox(metrics.usableBox)};
+    }
+    return spreadStrip(
+        spreadBox(metrics.usableBox), static_cast<double>(metrics.outputBox.width) / metrics.outputBox.height,
+        group->workspaceCount(), metrics.axis == WorkspaceAxis::Horizontal
+    );
   }
 
   void Overview::layoutSpreadBackground(OutputState& state, const PreviewMetrics& metrics) const {
@@ -172,7 +200,9 @@ namespace umbriel {
         invoking = outputs.size();
       }
       PreviewMetrics metrics;
-      outputs.push_back(previewMetrics(*state, *m_server, 1.0, metrics) ? spreadBox(metrics.usableBox) : SpreadBox{});
+      outputs.push_back(
+          previewMetrics(*state, *m_server, 1.0, metrics) ? spreadStripLayout(*state, metrics).remaining : SpreadBox{}
+      );
     }
     std::vector<Card*> cards;
     std::vector<SpreadBox> origins;
@@ -192,7 +222,14 @@ namespace umbriel {
       }
     }
     const SpreadLayout layout = spreadLayoutOnOutputs(outputs, origins, owners, invoking, settings.allOutputs);
+    const bool landed = m_spreadReflow.current() >= 1.0;
     for (size_t index = 0; index < cards.size() && index < layout.cells.size(); ++index) {
+      std::optional<SpreadBox>& landFrom = cards[index]->spread.landFrom;
+      if (landFrom) {
+        landFrom = landed
+            ? std::nullopt
+            : std::optional(spreadInterpolate(*landFrom, cards[index]->spread.cell, m_spreadReflow.current()));
+      }
       cards[index]->spread.cellFrom = cards[index]->spread.cell.width > 0
           ? spreadInterpolate(cards[index]->spread.cellFrom, cards[index]->spread.cell, m_spreadReflow.current())
           : layout.cells[index];
@@ -230,16 +267,32 @@ namespace umbriel {
     if (m_spreadLayoutDirty) {
       refreshSpreadLayout();
     }
+    if (!pressed && m_spreadDragCard != nullptr) {
+      // A drag release never reaches the click path below, which would activate the card.
+      if (button == BTN_LEFT) {
+        m_pressCard = nullptr;
+        m_spreadClosePressed = false;
+        m_spreadBackgroundPressed = false;
+        m_stripPressWorkspace = nullptr;
+        endSpreadDrag(stripTileAt(lx, ly));
+      }
+      return true;
+    }
     Card* closeTarget = closeButtonAt(lx, ly);
     const bool closeHit = closeTarget != nullptr;
     Card* hit = closeHit ? closeTarget : cardAt(lx, ly);
+    // Cards draw above the strip, so they win the hit.
+    Workspace* tile = hit == nullptr ? stripTileAt(lx, ly) : nullptr;
     if (button != BTN_LEFT && button != BTN_MIDDLE) {
       return true;
     }
     if (pressed) {
       m_pressCard = hit;
+      m_pressX = lx;
+      m_pressY = ly;
+      m_stripPressWorkspace = button == BTN_LEFT ? tile : nullptr;
       m_spreadClosePressed = closeHit || button == BTN_MIDDLE;
-      m_spreadBackgroundPressed = hit == nullptr && button == BTN_LEFT;
+      m_spreadBackgroundPressed = hit == nullptr && tile == nullptr && button == BTN_LEFT;
       selectSpreadCard(hit);
       applyProgress();
       return true;
@@ -247,6 +300,7 @@ namespace umbriel {
     Card* card = m_pressCard;
     const bool closePressed = m_spreadClosePressed;
     const bool backgroundPressed = m_spreadBackgroundPressed;
+    Workspace* pressedTile = std::exchange(m_stripPressWorkspace, nullptr);
     m_pressCard = nullptr;
     m_spreadClosePressed = false;
     m_spreadBackgroundPressed = false;
@@ -259,8 +313,38 @@ namespace umbriel {
       }
     } else if (backgroundPressed && hit == nullptr && button == BTN_LEFT) {
       beginClose(nullptr);
+    } else if (pressedTile != nullptr && pressedTile == tile && button == BTN_LEFT) {
+      // `tile` comes from the live group, so the match also proves the row is still there.
+      closeToWorkspace(pressedTile, pressedTile->focusedView());
     }
     return true;
+  }
+
+  void Overview::endSpreadDrag(Workspace* target) {
+    Card* card = std::exchange(m_spreadDragCard, nullptr);
+    m_server->cursor()->overrideCursor(nullptr);
+    // The drop target ring goes with the drag; the next pointer motion brings back a hover ring.
+    m_stripHover = nullptr;
+    if (card == nullptr) {
+      return;
+    }
+    const SpreadBox current = spreadInterpolate(
+        card->spread.landFrom.value_or(card->spread.cellFrom), card->spread.cell, m_spreadReflow.current()
+    );
+    const SpreadBox released{
+        current.x + m_spreadDragX - m_pressX, current.y + m_spreadDragY - m_pressY, current.width, current.height
+    };
+    View* view = card->view;
+    if (target != nullptr && view->mapped() && view->workspace() != nullptr && view->workspace() != target) {
+      moveViewToWorkspace(*m_server, *view, *target, /*follow=*/false);
+    }
+    // A fresh layout restarts the reflow; the card then glides from where it was let go into its cell.
+    refreshSpreadLayout();
+    // The move can rebuild the card (a window pinned mid-drag is re-carded), so look it up again.
+    if (Card* landed = findCard(view); landed != nullptr && landed->spread.included) {
+      landed->spread.landFrom = released;
+    }
+    applyProgress();
   }
 
   bool Overview::handleSpreadKey(uint32_t keysym) {
