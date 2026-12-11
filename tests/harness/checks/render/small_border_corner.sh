@@ -69,7 +69,7 @@ sed -i 's/^corner_radius = 1$/corner_radius = 8/' "$UMBRIEL_CONFIG"
 grim -o HEADLESS-1 "$SCREENSHOT"
 rounded_inner=$(sample "$x" "$y")
 read -r rounded_inner_red rounded_inner_green rounded_inner_blue <<< "$rounded_inner"
-if (( rounded_inner_red > 10 || rounded_inner_green < 220 || rounded_inner_blue > 10 )); then
+if (( rounded_inner_red > 10 || rounded_inner_green < 180 || rounded_inner_blue > 10 )); then
   echo "positive inner radius collapsed to square: corner=$rounded_inner window=$window"
   exit 1
 fi

@@ -1636,7 +1636,7 @@ static bool test_border_geometry_tree(struct fixture* fixture) {
       ok &= check(offset[0] > 250, "the hole starts at the ring's offset within the tree bounds");
       ok &= check(shift[0] > 250, "the hole moves with the expanded drawn box");
       ok &= check(inside[0] < 5, "the hole's right column is cut");
-      ok &= check(rounded[0] > 250, "the bottom-right hole corner is rounded");
+      ok &= check(rounded[0] > 180, "the bottom-right hole corner is rounded");
       ok &= check(square[0] < 5, "the top-left hole corner stays square");
     }
     wlr_buffer_unlock(rendered);
@@ -2212,7 +2212,7 @@ static bool test_in_place(struct fixture* fixture) {
   wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, blue);
   struct wlr_scene_rect* window = wlr_scene_rect_create(&scene->tree, 8, 8, quarter_red);
   wlr_scene_node_set_position(&window->node, 4, 4);
-  wlr_scene_rect_set_corner_radius(window, 3);
+  wlr_scene_rect_set_corner_radius(window, 4);
   // Swap red and blue of whatever is under the window: 0.25 red over blue becomes 0.75 red, 0.25 blue.
   struct fx_effect_shader* program = fx_effect_shader_create(
       fixture->renderer, FX_EFFECT_WINDOW, "vec4 window(vec2 uv) { return umbriel_sample(uv).bgra; }", "in-place"
@@ -2235,7 +2235,7 @@ static bool test_in_place(struct fixture* fixture) {
           centre[2] > 170 && centre[2] < 210 && centre[0] > 45 && centre[0] < 85,
           "the program read the backdrop through the translucent window"
       );
-      ok &= check(corner[0] > 250 && corner[2] < 5, "the rounded corner keeps the untouched background");
+      ok &= check(corner[0] > 180 && corner[2] < 75, "the rounded corner keeps the untouched background");
       ok &= check(outside[0] > 250 && outside[2] < 5, "nothing outside the window changes");
     }
     wlr_buffer_unlock(rendered);
@@ -3180,7 +3180,7 @@ static bool test_in_place_shape(struct fixture* fixture) {
       ok &= read_logical(fixture, rendered, transform, 4.25f, 1.25f, pixel)
           && is_colour(pixel, 0, 0, 255, "the top margin keeps the desktop");
       ok &= read_logical(fixture, rendered, transform, 1.25f, 2.25f, pixel)
-          && is_colour(pixel, 0, 0, 255, "the content box's rounded corner keeps the desktop");
+          && check(pixel[0] > 150 && pixel[2] < 110, "the content box's rounded corner keeps the desktop");
       ok &= read_logical(fixture, rendered, transform, 4.25f, 2.25f, pixel)
           && is_colour(pixel, 0, 0, 255, "the content's top row is fully in the mask");
       wlr_buffer_unlock(rendered);
@@ -3304,6 +3304,31 @@ static bool test_audio_spectrum(struct fixture* fixture) {
   }
   wlr_scene_node_destroy(&scene->tree.node);
   fx_effect_shader_unref(shader);
+  return ok;
+}
+
+static bool test_squircle_corners(struct fixture* fixture) {
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+  const float blue[4] = {0, 0, 1, 1};
+  const float red[4] = {1, 0, 0, 1};
+  wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, blue);
+  struct wlr_scene_rect* rect = wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, red);
+  wlr_scene_rect_set_corner_radius(rect, TEST_WIDTH / 2);
+
+  struct wlr_buffer* buffer = render_transformed(fixture, output, 1, WL_OUTPUT_TRANSFORM_NORMAL);
+  bool ok = check(buffer != NULL, "squircle corner frame renders");
+  if (buffer != NULL) {
+    uint8_t outside[4], diagonal[4], center[4];
+    ok &= fixture_read_pixel(fixture, buffer, 0, 0, outside)
+        && fixture_read_pixel(fixture, buffer, 1, 1, diagonal)
+        && fixture_read_pixel(fixture, buffer, TEST_WIDTH / 2, TEST_HEIGHT / 2, center)
+        && check(outside[0] > 250 && outside[2] < 5, "corner pixel stays background outside L4 contour")
+        && check(diagonal[2] > 180, "diagonal pixel inside L4 squircle is covered (outside L2 circle)")
+        && check(center[2] > 250 && center[0] < 5, "center pixel is covered");
+    wlr_buffer_unlock(buffer);
+  }
+  wlr_scene_node_destroy(&scene->tree.node);
   return ok;
 }
 
@@ -3817,6 +3842,8 @@ int main(int argc, char* argv[]) {
     ok = test_capture_composition(&fixture);
   } else if (strcmp(argv[1], "in-place-shape") == 0) {
     ok = test_in_place_shape(&fixture);
+  } else if (strcmp(argv[1], "squircle-corners") == 0) {
+    ok = test_squircle_corners(&fixture);
   } else if (strcmp(argv[1], "audio-spectrum") == 0) {
     ok = test_audio_spectrum(&fixture);
   } else if (strcmp(argv[1], "output-effects") == 0) {

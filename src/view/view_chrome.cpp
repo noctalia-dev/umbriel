@@ -378,7 +378,7 @@ namespace umbriel {
     const int baseRadius = surfaceRadius();
     // Tuck the surface arc slightly under an opaque border so their antialiased edges overlap instead of letting the
     // backdrop bleed through the seam.
-    const int radius = baseRadius > 0 ? std::max(1, baseRadius - std::min(opaqueBorderInset(), 2)) : 0;
+    const int radius = baseRadius > 0 ? std::max(1, baseRadius - std::min(opaqueBorderInset(), 4)) : 0;
     // Layout targets, resize animations, and pending floating restores can lead committed geometry. Round the
     // presented frame while the client redraws.
     const ClientSize size = chromeContentSize();
