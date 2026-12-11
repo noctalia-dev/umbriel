@@ -74,7 +74,9 @@ void render_background(
     const pixman_region32_t* clip, enum wlr_render_blend_mode blend_mode
 );
 
-void logical_to_buffer_pixel_centers(pixman_region32_t* region, const struct render_data* data);
+void logical_to_buffer_pixel_centers(
+    pixman_region32_t* region, const struct render_data* data, const struct wlr_box* surface
+);
 
 struct wlr_texture* scene_buffer_get_texture(struct wlr_scene_buffer* scene_buffer, struct wlr_renderer* renderer);
 

@@ -555,32 +555,6 @@ void logical_to_buffer_coords(pixman_region32_t* region, const struct render_dat
   pixman_region32_translate(region, data->capture_x, data->capture_y);
 }
 
-// Like logical_to_buffer_coords, but a physical pixel belongs to the result only when its center lies inside the
-// region: each edge rounds to the nearest pixel instead of outward.
-void logical_to_buffer_pixel_centers(pixman_region32_t* region, const struct render_data* data) {
-  int count = 0;
-  const pixman_box32_t* rects = pixman_region32_rectangles(region, &count);
-  // One validation pass: a union per rectangle is quadratic, and an X11 shape can hold thousands of rows.
-  pixman_box32_t* boxes = malloc(count * sizeof(*boxes));
-  if (boxes == NULL) {
-    count = 0;
-  }
-  for (int i = 0; i < count; i++) {
-    boxes[i] = (pixman_box32_t){
-        .x1 = (int)round(rects[i].x1 * data->scale),
-        .y1 = (int)round(rects[i].y1 * data->scale),
-        .x2 = (int)round(rects[i].x2 * data->scale),
-        .y2 = (int)round(rects[i].y2 * data->scale),
-    };
-  }
-  pixman_region32_fini(region);
-  pixman_region32_init_rects(region, boxes, count);
-  free(boxes);
-  enum wl_output_transform transform = wlr_output_transform_invert(data->transform);
-  wlr_region_transform(region, region, transform, data->trans_width, data->trans_height);
-  pixman_region32_translate(region, data->capture_x, data->capture_y);
-}
-
 void output_to_buffer_coords(pixman_region32_t* damage, struct wlr_output* output) {
   int width, height;
   wlr_output_transformed_resolution(output, &width, &height);
@@ -599,8 +573,7 @@ static void scale_box(struct wlr_box* box, float scale) {
   box->y = round(box->y * scale);
 }
 
-void transform_output_box(struct wlr_box* box, const struct render_data* data) {
-  enum wl_output_transform transform = wlr_output_transform_invert(data->transform);
+static void scale_output_box(struct wlr_box* box, const struct render_data* data) {
   bool touches_right = box->width > 0 && box->x + box->width == data->logical.width;
   bool touches_bottom = box->height > 0 && box->y + box->height == data->logical.height;
   scale_box(box, data->scale);
@@ -614,9 +587,52 @@ void transform_output_box(struct wlr_box* box, const struct render_data* data) {
   if (touches_bottom) {
     box->height = data->trans_height - box->y;
   }
+}
+
+void transform_output_box(struct wlr_box* box, const struct render_data* data) {
+  scale_output_box(box, data);
+  enum wl_output_transform transform = wlr_output_transform_invert(data->transform);
   wlr_box_transform(box, box, transform, data->trans_width, data->trans_height);
   box->x += data->capture_x;
   box->y += data->capture_y;
+}
+
+static int scale_region_edge(int edge, int length, int pixel_origin, int pixel_length, float scale) {
+  // The texture fills its destination box, including any extra texel at the far edge.
+  return pixel_origin + (edge == length ? pixel_length : (int)round(edge * scale));
+}
+
+// Like logical_to_buffer_coords, but a physical pixel belongs to the result only when its center lies inside the
+// region: each edge rounds to the nearest pixel instead of outward.
+void logical_to_buffer_pixel_centers(
+    pixman_region32_t* region, const struct render_data* data, const struct wlr_box* surface
+) {
+  struct wlr_box logical = {0}, pixels = {0};
+  if (surface != NULL) {
+    logical = pixels = *surface;
+    scale_output_box(&pixels, data);
+  }
+  int count = 0;
+  const pixman_box32_t* rects = pixman_region32_rectangles(region, &count);
+  // One validation pass: a union per rectangle is quadratic, and an X11 shape can hold thousands of rows.
+  pixman_box32_t* boxes = malloc(count * sizeof(*boxes));
+  if (boxes == NULL) {
+    count = 0;
+  }
+  for (int i = 0; i < count; i++) {
+    boxes[i] = (pixman_box32_t){
+        .x1 = scale_region_edge(rects[i].x1 - logical.x, logical.width, pixels.x, pixels.width, data->scale),
+        .y1 = scale_region_edge(rects[i].y1 - logical.y, logical.height, pixels.y, pixels.height, data->scale),
+        .x2 = scale_region_edge(rects[i].x2 - logical.x, logical.width, pixels.x, pixels.width, data->scale),
+        .y2 = scale_region_edge(rects[i].y2 - logical.y, logical.height, pixels.y, pixels.height, data->scale),
+    };
+  }
+  pixman_region32_fini(region);
+  pixman_region32_init_rects(region, boxes, count);
+  free(boxes);
+  enum wl_output_transform transform = wlr_output_transform_invert(data->transform);
+  wlr_region_transform(region, region, transform, data->trans_width, data->trans_height);
+  pixman_region32_translate(region, data->capture_x, data->capture_y);
 }
 
 void scene_output_damage(struct wlr_scene_output* scene_output, const pixman_region32_t* damage) {

@@ -3859,6 +3859,106 @@ static bool test_shadow_fractional_alignment(struct fixture* fixture) {
   return check(ok, "fractional shadow and border profiles remain translation invariant");
 }
 
+static bool test_blur_region_alignment(struct fixture* fixture, bool full_surface) {
+  const int panel_size = full_surface ? 41 : 40;
+  const int texture_size = full_surface ? 51 : 50;
+  struct wlr_output_state state;
+  wlr_output_state_init(&state);
+  wlr_output_state_set_enabled(&state, true);
+  wlr_output_state_set_custom_mode(&state, 160, 160, 0);
+  wlr_output_state_set_scale(&state, 1.25F);
+  bool ok = wlr_output_commit_state(fixture->output, &state);
+  wlr_output_state_finish(&state);
+  if (!check(ok, "enable blur region output")) {
+    return false;
+  }
+  struct wlr_scene* scene = wlr_scene_create();
+  if (!check(scene != NULL, "create blur region scene")) {
+    return false;
+  }
+  struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+  struct wlr_buffer* texture = create_output_buffer(fixture, DRM_FORMAT_ABGR8888, texture_size, texture_size);
+  if (!check(output != NULL && texture != NULL, "allocate panel texture and output")) {
+    if (texture != NULL) {
+      wlr_buffer_drop(texture);
+    }
+    wlr_scene_node_destroy(&scene->tree.node);
+    return false;
+  }
+  struct wlr_render_pass* pass = wlr_renderer_begin_buffer_pass(fixture->renderer, texture, NULL);
+  if (!check(pass != NULL, "begin panel texture pass")) {
+    wlr_buffer_drop(texture);
+    wlr_scene_node_destroy(&scene->tree.node);
+    return false;
+  }
+  wlr_render_pass_add_rect(
+      pass,
+      &(struct wlr_render_rect_options){
+          .box = {0, 0, texture_size, texture_size},
+          .color = {0},
+          .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
+      }
+  );
+  wlr_render_pass_add_rect(
+      pass,
+      &(struct wlr_render_rect_options){
+          .box = full_surface ? (struct wlr_box){0, 0, texture_size, texture_size} : (struct wlr_box){13, 13, 25, 25},
+          .color = {.r = 0.25F, .a = 0.25F},
+          .blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
+      }
+  );
+  ok = wlr_render_pass_submit(pass);
+  const float white[4] = {1, 1, 1, 1};
+  struct wlr_scene_rect* background = wlr_scene_rect_create(&scene->tree, 128, 128, white);
+  struct wlr_scene_blur* blur = wlr_scene_blur_create(&scene->tree, panel_size, panel_size);
+  struct wlr_scene_buffer* panel = wlr_scene_buffer_create(&scene->tree, texture);
+  wlr_buffer_drop(texture);
+  if (!check(background != NULL && blur != NULL && panel != NULL, "create panel blur nodes")) {
+    wlr_scene_node_destroy(&scene->tree.node);
+    return false;
+  }
+  wlr_scene_buffer_set_dest_size(panel, panel_size, panel_size);
+  wlr_scene_blur_set_transparency_mask_source(blur, panel);
+  wlr_scene_blur_set_ignore_alpha(blur, 0);
+  wlr_scene_set_blur_data(scene, 1, 1, 0, 0.5F, 1, 1);
+  pixman_region32_t region;
+  const int inset = full_surface ? 0 : 10;
+  pixman_region32_init_rect(&region, inset, inset, panel_size - 2 * inset, panel_size - 2 * inset);
+  wlr_scene_node_set_clip_region(&blur->node, &region);
+  pixman_region32_fini(&region);
+  for (int phase = 0; phase < 4 && ok; phase++) {
+    const int position = 20 + phase;
+    const int origin = roundf(position * 1.25F);
+    // The full-surface region must cover the destination's last texel, even when the destination grows by a pixel.
+    const int near = full_surface ? 0 : 13;
+    const int far = full_surface ? roundf((position + panel_size) * 1.25F) - origin : 38;
+    wlr_scene_node_set_position(&panel->node, position, position);
+    wlr_scene_node_set_position(&blur->node, position, position);
+    wlr_output_state_init(&state);
+    ok = wlr_scene_output_build_state(output, &state, NULL) && state.buffer != NULL;
+    for (int side = 0; side < 4 && ok; side++) {
+      for (int d = -1; d <= 1 && ok; d++) {
+        const int edge = (side % 2 == 0 ? near : far) + d;
+        const int x = origin + (side < 2 ? edge : 25);
+        const int y = origin + (side < 2 ? 25 : edge);
+        uint8_t pixel[4] = {0};
+        ok = fixture_read_display_pixel(fixture, state.buffer, x, y, pixel);
+        const bool inside = edge >= near && edge < far;
+        if (ok && abs((int)pixel[0] - (inside ? 96 : 255)) > 2) {
+          fprintf(
+              stderr, "blur region panel=%d phase=%d side=%d local=%d: code=%u expected %s\n", panel_size, phase, side,
+              edge, pixel[0], inside ? "blurred" : "unblurred"
+          );
+          ok = false;
+        }
+      }
+    }
+    wlr_output_state_finish(&state);
+  }
+  wlr_scene_node_destroy(&scene->tree.node);
+  return check(ok, "blur region follows panel-local pixel alignment");
+}
+
 int main(int argc, char* argv[]) {
   if (argc != 2) {
     fprintf(stderr, "usage: %s CASE\n", argv[0]);
@@ -3882,7 +3982,9 @@ int main(int argc, char* argv[]) {
   }
 
   bool ok;
-  if (strcmp(argv[1], "shadow-fractional-alignment") == 0) {
+  if (strcmp(argv[1], "blur-region-alignment") == 0) {
+    ok = test_blur_region_alignment(&fixture, false) && test_blur_region_alignment(&fixture, true);
+  } else if (strcmp(argv[1], "shadow-fractional-alignment") == 0) {
     ok = test_shadow_fractional_alignment(&fixture);
     ok = test_shadow_clip_color(&fixture) && ok;
   } else if (strcmp(argv[1], "implicit-srgb-target") == 0) {
