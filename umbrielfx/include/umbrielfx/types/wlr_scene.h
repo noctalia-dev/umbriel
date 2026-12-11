@@ -530,6 +530,14 @@ bool wlr_scene_node_coords(struct wlr_scene_node* node, int* lx, int* ly);
  * Returns false if the observer cannot be allocated.
  */
 bool wlr_scene_node_add_update_listener(struct wlr_scene_node* node, struct wl_listener* listener);
+/**
+ * Listen for changes to what this node or its descendants accept as input that
+ * come without a visual update, such as a surface commit that changes only its
+ * input region. They damage nothing. The event data points to the changed node.
+ * The same rules as for update listeners apply.
+ * Returns false if the observer cannot be allocated.
+ */
+bool wlr_scene_node_add_input_listener(struct wlr_scene_node* node, struct wl_listener* listener);
 
 /**
  * Update an input-transparent black backdrop below node, outside its transforms
