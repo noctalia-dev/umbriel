@@ -897,8 +897,24 @@ static bool scene_node_update_iterator(
 
   if (node->type == WLR_SCENE_NODE_BLUR && pixman_region32_not_empty(&node->visible)) {
     const struct wlr_scene_blur* blur = wlr_scene_blur_from_node(node);
-    if (blur->should_only_blur_bottom_layer && scene_blur_node_effective(data->scene, blur, NULL)) {
-      data->seen_optimized_blur_consumer = true;
+    struct blur_data effective;
+    if (blur->should_only_blur_bottom_layer) {
+      data->seen_optimized_blur_consumer |= scene_blur_node_effective(data->scene, blur, NULL);
+    } else if (
+        data->calculate_visibility
+        && !pixman_region32_equal(data->visible, data->update_region)
+        && scene_blur_node_effective(data->scene, blur, &effective)
+    ) {
+      // Live blur samples behind opaque edges. Restore only that footprint for nodes below the blur.
+      float scale = 1.0f;
+      struct wlr_scene_output* output;
+      wl_list_for_each(output, data->outputs, link) { scale = fminf(scale, output->output->scale); }
+      pixman_region32_t samples;
+      pixman_region32_init(&samples);
+      wlr_region_expand(&samples, &node->visible, (int)ceilf(blur_data_calc_size(&effective) / scale));
+      pixman_region32_intersect(&samples, &samples, data->update_region);
+      pixman_region32_union(data->visible, data->visible, &samples);
+      pixman_region32_fini(&samples);
     }
   }
 
@@ -3937,6 +3953,10 @@ static bool scene_output_build_state(
     for (int i = list_len - 1; i >= 0; i--) {
       struct render_list_entry* entry = &list_data[i];
 
+      // Opaque nodes above a live blur cannot replace the clear it samples underneath them.
+      if (entry->node->type == WLR_SCENE_NODE_BLUR && blur_usage.has_live_consumer) {
+        break;
+      }
       // We must only cull opaque regions that are visible by the node.
       // The node's visibility will have the knowledge of a black rect
       // that may have been omitted from the render list via the black

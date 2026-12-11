@@ -7,19 +7,24 @@ readonly LAYER="${UMBRIEL_LAYER_CLIENT:-./build-debug/tests/layer-client}"
 readonly LAYER_LOG="$UMBRIEL_RUNTIME_DIR/blur-background.log"
 readonly SCREENSHOT="$UMBRIEL_RUNTIME_DIR/overview-blur-edges.png"
 
-cat >> "$UMBRIEL_CONFIG" <<'EOF'
+readonly BASE="$UMBRIEL_RUNTIME_DIR/blur-base.toml"
+cp "$UMBRIEL_CONFIG" "$BASE"
+
+configure() {
+  local optimized=$1 fill=$2 brightness=$3 animate=$4
+  cat "$BASE" - > "$UMBRIEL_CONFIG" <<EOF
 
 [colors.overview]
 background_tint = "#00000000"
-workspace_background = "#00000000"
+workspace_background = "$fill"
 
 [appearance.blur]
 enabled = true
-optimized = true
+optimized = $optimized
 passes = 3
 radius = 12
 noise = 0.0
-brightness = 1.0
+brightness = $brightness
 contrast = 1.0
 saturation = 1.0
 
@@ -29,9 +34,14 @@ background_blur = true
 workspace_wallpaper = false
 
 [animation.overview]
-enabled = false
+enabled = $animate
+curve = "linear"
+duration_ms = 5000
 EOF
-"$UMBRIEL" msg config-reload > /dev/null
+  "$UMBRIEL" msg config-reload > /dev/null
+}
+
+configure true '#00000000' 1.0 false
 
 "$LAYER" HEADLESS-1 0 > "$LAYER_LOG" 2>&1 &
 for _ in $(seq 60); do
@@ -69,4 +79,25 @@ assert_close right 1264 352
 assert_close bottom 632 704
 assert_close corner 1264 704
 
-echo "overview blur preserves a uniform background through the right and bottom edges"
+# The preview becomes opaque on the last frame. Live blur outside it must still sample the blue wallpaper
+# underneath, not red pixels left by the previous frame. At half zoom the preview starts at (320,180).
+"$UMBRIEL" msg overview-close > /dev/null
+configure false '#FF0000FF' 0.5 true
+"$UMBRIEL" clock-freeze
+"$UMBRIEL" msg overview-open > /dev/null
+"$UMBRIEL" clock-advance 4999
+grim "$SCREENSHOT"
+read -r center_r center_g center_b <<< "$(sample_rgb 40 40)"
+if ((center_b >= 160)); then
+  echo "live blur did not darken the wallpaper: blue=$center_b"
+  exit 1
+fi
+assert_close opening 632 164
+"$UMBRIEL" clock-advance 1
+grim "$SCREENSHOT"
+assert_close top 632 164
+assert_close left 304 352
+assert_close right 960 352
+assert_close bottom 632 540
+
+echo "overview blur stays uniform at output edges and around the settled preview"
