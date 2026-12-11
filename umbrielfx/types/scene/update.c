@@ -13,11 +13,13 @@
 struct scene_node_update_observer {
   struct wlr_addon addon;
   struct wl_signal update;
+  struct wl_signal input;
 };
 
 static void scene_node_update_observer_destroy(struct wlr_addon* addon) {
   struct scene_node_update_observer* observer = wl_container_of(addon, observer, addon);
   assert(wl_list_empty(&observer->update.listener_list));
+  assert(wl_list_empty(&observer->input.listener_list));
   wlr_addon_finish(addon);
   free(observer);
 }
@@ -37,18 +39,46 @@ static struct scene_node_update_observer* scene_node_update_observer_get(struct 
   return observer;
 }
 
-bool wlr_scene_node_add_update_listener(struct wlr_scene_node* node, struct wl_listener* listener) {
+static struct scene_node_update_observer* scene_node_update_observer_ensure(struct wlr_scene_node* node) {
   struct scene_node_update_observer* observer = scene_node_update_observer_get(node);
   if (observer == NULL) {
     observer = calloc(1, sizeof(*observer));
     if (observer == NULL) {
-      return false;
+      return NULL;
     }
     wl_signal_init(&observer->update);
+    wl_signal_init(&observer->input);
     wlr_addon_init(&observer->addon, &node->addons, &scene_node_update_observer_impl, &scene_node_update_observer_impl);
+  }
+  return observer;
+}
+
+bool wlr_scene_node_add_update_listener(struct wlr_scene_node* node, struct wl_listener* listener) {
+  struct scene_node_update_observer* observer = scene_node_update_observer_ensure(node);
+  if (observer == NULL) {
+    return false;
   }
   wl_signal_add(&observer->update, listener);
   return true;
+}
+
+bool wlr_scene_node_add_input_listener(struct wlr_scene_node* node, struct wl_listener* listener) {
+  struct scene_node_update_observer* observer = scene_node_update_observer_ensure(node);
+  if (observer == NULL) {
+    return false;
+  }
+  wl_signal_add(&observer->input, listener);
+  return true;
+}
+
+void scene_node_note_input(struct wlr_scene_node* node) {
+  struct wlr_scene_node* changed = node;
+  for (; node != NULL; node = node->parent != NULL ? &node->parent->node : NULL) {
+    struct scene_node_update_observer* observer = scene_node_update_observer_get(node);
+    if (observer != NULL) {
+      wl_signal_emit_mutable(&observer->input, changed);
+    }
+  }
 }
 
 void scene_node_note_update(struct wlr_scene_node* node) {
