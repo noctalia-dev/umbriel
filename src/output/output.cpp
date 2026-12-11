@@ -2235,6 +2235,20 @@ namespace umbriel {
     }
   }
 
+  void Output::setTopLayerAboveScratchpad(bool above) {
+    if (above == m_topLayerAboveScratchpad || m_layerTrees[ZWLR_LAYER_SHELL_V1_LAYER_TOP] == nullptr) {
+      return;
+    }
+    m_topLayerAboveScratchpad = above;
+    wlr_scene_tree* parent = above ? m_server->sceneRoots().tree(SceneRoot::ScratchpadChrome)
+                                   : m_server->sceneRoots().shellLayer(ZWLR_LAYER_SHELL_V1_LAYER_TOP);
+    wlr_scene_node_reparent(&m_layerTrees[ZWLR_LAYER_SHELL_V1_LAYER_TOP]->node, parent);
+    wlr_scene_node_reparent(&m_layerPopupTrees[ZWLR_LAYER_SHELL_V1_LAYER_TOP]->node, parent);
+    if (!above) {
+      m_server->refreshLayerFocus(this);
+    }
+  }
+
   void Output::handleFrame() {
     UMBRIEL_ZONE("Output::handleFrame");
     // A failed DRM commit can immediately queue another frame after logind revokes device access. Stop before that

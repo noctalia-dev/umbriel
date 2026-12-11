@@ -333,6 +333,10 @@ namespace umbriel {
     if (focused == nullptr || focused->output() != output || focused->acceptsKeyboard()) {
       return;
     }
+    if (ScratchpadManager* pad = m_server.scratchpadManager();
+        pad != nullptr && pad->modalOn(output) && pad->focusOn(output)) {
+      return;
+    }
     Workspace* workspace = output->workspaceGroup() != nullptr ? output->workspaceGroup()->active() : nullptr;
     View* target = workspace != nullptr ? workspace->focusedView() : nullptr;
     if (target != nullptr

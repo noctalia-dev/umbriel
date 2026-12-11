@@ -49,6 +49,7 @@ namespace umbriel {
   void SceneRoots::placeScratchpads(bool overFullscreen) const {
     wlr_scene_tree* below = tree(overFullscreen ? SceneRoot::Fullscreen : SceneRoot::Windows);
     wlr_scene_node_place_above(&tree(SceneRoot::Scratchpads)->node, &below->node);
+    wlr_scene_node_place_above(&tree(SceneRoot::ScratchpadChrome)->node, &tree(SceneRoot::Scratchpads)->node);
   }
 
   void SceneRoots::raiseLock() const { wlr_scene_node_raise_to_top(&tree(SceneRoot::Lock)->node); }
