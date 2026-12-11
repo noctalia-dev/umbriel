@@ -9,6 +9,9 @@
 // child-move LABEL X Y, and margins LABEL TOP RIGHT BOTTOM LEFT. Each prints done after its frame callbacks arrive.
 // unmap LABEL and map LABEL unmap the surface and map it again; they print nothing.
 // popup-resize LABEL WIDTH HEIGHT overlaps two reposition requests and waits for its own token before redrawing.
+// `log-scale` prints "scale N/120" for every preferred fractional scale the surface receives. `hold-map` creates the
+// surface without committing it and prints "held"; the control command `map` commits it, so a check can change the
+// rules the surface maps under.
 // `commit-on-stdin` prints waiting and holds the initial commit until a line arrives on stdin, so a check can map the
 // surface right after another request, as a shell OSD does.
 
@@ -62,7 +65,6 @@ namespace {
     wp_fractional_scale_v1* fractionalScale = nullptr;
     bool logScale = false;
     bool holdMap = false;
-    bool mapped = false;
     wl_seat* seat = nullptr;
     wl_keyboard* keyboard = nullptr;
     wl_pointer* pointer = nullptr;
@@ -200,16 +202,6 @@ namespace {
   }
 
   void handleCommand(State& state, const std::string& line) {
-    if (line == "map") {
-      if (state.mapped) {
-        state.failed = state.closed = true;
-        std::println(stderr, "layer-client: already mapped");
-        return;
-      }
-      state.mapped = true;
-      wl_surface_commit(state.surface);
-      return;
-    }
     std::istringstream command(line);
     std::string action;
     command >> action >> state.commandLabel;
@@ -633,7 +625,7 @@ int main(int argc, char** argv) {
         "usage: layer-client <output> <exclusive-size-or-zero-background> [bottom-layer|overlay-layer] "
         "[log-configures] [commit-on-stdin] "
         "[keyboard=none|on-demand|exclusive] [release-on-escape] [popup-on-click|popup-on-release] "
-        "[popup-color=<ARGB>] [exclusive-edge=top|bottom|left|right]"
+        "[popup-color=<ARGB>] [exclusive-edge=top|bottom|left|right] [log-scale] [hold-map]"
     );
     return EXIT_FAILURE;
   }
@@ -664,6 +656,10 @@ int main(int argc, char** argv) {
       state.keyboardInteractivity = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE;
     } else if (option == "release-on-escape") {
       state.releaseOnEscape = true;
+    } else if (option == "log-scale") {
+      state.logScale = true;
+    } else if (option == "hold-map") {
+      state.holdMap = true;
     } else if (option == "commit-on-stdin") {
       commitOnStdin = true;
     } else if (option == "log-configures") {
@@ -781,13 +777,17 @@ int main(int argc, char** argv) {
     zwlr_layer_surface_v1_set_exclusive_zone(state.layerSurface, exclusiveSize);
   }
   zwlr_layer_surface_v1_set_anchor(state.layerSurface, anchors);
-  if (commitOnStdin) {
-    std::println("waiting");
-    char byte = 0;
-    while (read(STDIN_FILENO, &byte, 1) == 1 && byte != '\n') {
+  if (state.holdMap) {
+    std::println("held");
+  } else {
+    if (commitOnStdin) {
+      std::println("waiting");
+      char byte = 0;
+      while (read(STDIN_FILENO, &byte, 1) == 1 && byte != '\n') {
+      }
     }
+    wl_surface_commit(state.surface);
   }
-  wl_surface_commit(state.surface);
 
   const bool control = std::getenv("LAYER_CONTROL") != nullptr;
   while (!state.closed && wl_display_dispatch_pending(state.display) >= 0) {

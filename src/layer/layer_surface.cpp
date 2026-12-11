@@ -111,7 +111,7 @@ namespace umbriel {
     m_sceneDestroy.notify = onSceneDestroy;
     wl_signal_add(&m_scene->tree->node.events.destroy, &m_sceneDestroy);
 
-    m_rule = resolveLayerRules(config(), ruleText(m_layerSurface->namespace_), layerOf(layer), m_server->uptimeMs());
+    m_rule = resolveRule(layer);
     updateCaptureProtection();
     // Popups stack in the shell layer's popup tree, outside the surface's own subtree.
     (void)umbrielfx_scene_node_share_capture_policy(&m_popupTree->node, &m_scene->tree->node);
@@ -446,7 +446,6 @@ namespace umbriel {
   void LayerSurface::applyConfig() {
     resolveRules();
     updateDimBehind();
-    updateCaptureProtection();
     updateBlur();
   }
 
@@ -463,12 +462,10 @@ namespace umbriel {
 
   void LayerSurface::resolveRules() {
     const bool wasSupersampled = supersampled();
-    m_rule = resolveLayerRules(
-        config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer), m_server->uptimeMs()
-    );
+    m_rule = resolveRule(m_layerSurface->current.layer);
     updateCaptureProtection();
-    if (m_mapped) {
-      updateBlur();
+    if (supersampled() != wasSupersampled) {
+      notifyOutputScale();
     }
   }
 
@@ -503,11 +500,9 @@ namespace umbriel {
   }
 
   void LayerSurface::handleMap() {
-    // Reloads skip unmapped surfaces, and the layer can change before the first commit.
-    m_rule = resolveLayerRules(
-        config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer), m_server->uptimeMs()
-    );
-    updateCaptureProtection();
+    // A reload only reaches mapped surfaces, so this is where a rule that arrived while the surface was uncommitted
+    // lands, and where a remapped one picks the current rules up again.
+    resolveRules();
     m_mapped = true;
     syncPopupTree();
     m_server->scheduleIpcLayersEvent();
@@ -597,12 +592,7 @@ namespace umbriel {
       return;
     }
 
-    if ((m_layerSurface->current.committed & WLR_LAYER_SURFACE_V1_STATE_LAYER) != 0) {
-      m_rule = resolveLayerRules(
-          config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer), m_server->uptimeMs()
-      );
-      updateCaptureProtection();
-      updateBlur();
+    if ((committed & WLR_LAYER_SURFACE_V1_STATE_LAYER) != 0) {
       reparentToLayer(m_layerSurface->current.layer);
       notifyDesktopStack();
     }

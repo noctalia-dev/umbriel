@@ -1342,6 +1342,24 @@ namespace umbriel {
     layoutChromeAttachment(m_chromeContentWidth, m_chromeContentHeight);
   }
 
+  void View::refreshScaleHints() {
+    Output* output = currentOutput();
+    if (output == nullptr || rootSurface() == nullptr) {
+      return;
+    }
+    forEachSurface(&Output::notifySurfaceScaleIter, output);
+    forEachPopupSurface(&Output::notifySurfaceScaleIter, output);
+  }
+
+  bool View::supersampled(bool supersampleFullscreen) {
+    if (const std::optional<bool> rule = resolvedRules().supersample) {
+      return *rule;
+    }
+    return (!scheduledFullscreen() || supersampleFullscreen)
+        && m_contentType != ContentType::Game
+        && m_contentType != ContentType::Video;
+  }
+
   View::CaptureScaleClient& View::captureScaleClient(wl_client* client) {
     auto existing =
         std::ranges::find_if(m_captureScaleClients, [client](const auto& entry) { return entry->client == client; });

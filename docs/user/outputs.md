@@ -44,6 +44,8 @@ Locking the session or switching away from its active VT revokes outstanding lea
 | `mode`                                     | string                                        | preferred    | Resolution and optional refresh rate, such as `"2560x1440@165"`, or a [mode keyword](#mode-keywords). |
 | `position`                                 | `[x, y]`                                      | automatic    | Top-left position in logical coordinates.                                                             |
 | `scale`                                    | float                                         | `1.0`        | Output scale from 0.25 to 4.0.                                                                        |
+| `render_scale`                             | float                                         | unset        | Scale clients render at (0.25 to 4.0); unset follows `scale`. The compositor samples down to `scale`. |
+| `supersample_fullscreen`                   | bool                                          | `false`      | Apply `render_scale` to fullscreen windows, subject to content type and window rules.                 |
 | `transform`                                | string                                        | `"normal"`   | Rotation or reflection.                                                                               |
 | `vrr`                                      | string                                        | `"disabled"` | Variable refresh rate policy.                                                                         |
 | `tearing`                                  | bool                                          | `false`      | Allow eligible fullscreen windows to use asynchronous page flips.                                     |
@@ -154,16 +156,17 @@ Omit `position` to place outputs automatically from left to right. Explicitly po
 
 ### Supersampling with `render_scale`
 
-`render_scale` separates what things look like from what clients render at, the way macOS handles HiDPI. With `scale = 1.35` and `render_scale = 2.0`, clients are asked to render at 2.0 and the compositor samples their buffers down to the output's `scale` raster, which smooths text and fine detail on low-ppi and non-RGB-subpixel panels. Logical geometry is unchanged: windows keep their `scale` sizes, and the output still advertises `scale` so client interfaces size as before.
+`render_scale` separates what things look like from what Wayland clients render at, the way macOS handles HiDPI. With `scale = 1.35` and `render_scale = 2.0`, clients are asked to render at 2.0 and the compositor samples their buffers down to the output's `scale` raster, which smooths text and fine detail on low-ppi and non-RGB-subpixel panels. Logical geometry is unchanged: windows keep their `scale` sizes, and the output still advertises `scale` so client interfaces size as before.
 
-| Window                                                                    | Renders at                                                                 |
-| ------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Wayland window                                                            | `render_scale`                                                             |
-| Fullscreen Wayland window                                                 | `scale` by default, or `render_scale` when `supersample_fullscreen = true` |
-| Wayland window whose [content type](window-rules.md) is `game` or `video` | `scale`                                                                    |
-| X11 window, default                                                       | unchanged: X11 applications ignore the scale hints                         |
-| X11 window with [`force_x11_supersample`](configuration.md#general)       | `render_scale`, fullscreen included; no window rule exempts it             |
-| Wayland window with a `supersample` [window rule](window-rules.md)        | `render_scale` with `true`, `scale` with `false`                           |
+Which windows render at `render_scale`:
+
+| Window                                                                                       | Renders at                                                                 |
+| -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Wayland window                                                                               | `render_scale`                                                             |
+| Fullscreen Wayland window                                                                    | `scale` by default, or `render_scale` when `supersample_fullscreen = true` |
+| Wayland window whose [content type](window-rules.md#identity-selectors) is `game` or `video` | `scale`                                                                    |
+| X11 window                                                                                   | unchanged: Xwayland keeps its existing output sizing                       |
+| Wayland window with a `supersample` [window rule](window-rules-behavior.md#supersampling)    | `render_scale` with `true`, `scale` with `false`                           |
 
 Supersampling a game or a video only costs GPU time, since both draw at a resolution of their own. Games therefore need attention only as Wayland windows that are neither fullscreen nor tagged `game`, such as a game in windowed mode. Exempt those by app ID; a list covers several at once:
 

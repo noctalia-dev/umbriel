@@ -856,6 +856,9 @@ namespace umbriel {
     std::optional<double> dimBehind;
     std::optional<double> ignoreAlpha;
     std::optional<bool> optimized;
+    // Render at the output's render_scale (true) or at its scale (false).
+    // Omitted supersamples every layer surface.
+    std::optional<bool> supersample;
     std::optional<bool> blockCapture;
 
     // See WindowRule: the regexes are derived from the patterns.
@@ -868,6 +871,7 @@ namespace umbriel {
           && dimBehind == other.dimBehind
           && ignoreAlpha == other.ignoreAlpha
           && optimized == other.optimized
+          && supersample == other.supersample
           && blockCapture == other.blockCapture;
     }
   };
@@ -878,6 +882,7 @@ namespace umbriel {
     std::optional<double> dimBehind;
     std::optional<double> ignoreAlpha;
     std::optional<bool> optimized;
+    std::optional<bool> supersample;
     std::optional<bool> blockCapture;
     bool operator==(const ResolvedLayerRule&) const = default;
   };

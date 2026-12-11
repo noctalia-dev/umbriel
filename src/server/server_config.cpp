@@ -114,6 +114,8 @@ namespace umbriel {
       updateOutputManagerConfig();
       // A disabled output must not keep keyboard focus: pull it onto a live one.
       refocus();
+    }
+    if (effects.surfaceScalePolicy || effects.outputState) {
       // Scale may have changed; every surface must hear about it or scale-aware
       // clients keep mapping input with the stale scale.
       refreshSurfaceScales();

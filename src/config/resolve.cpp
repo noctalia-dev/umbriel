@@ -660,6 +660,9 @@ namespace umbriel {
       if (rule.optimized) {
         resolved.optimized = rule.optimized;
       }
+      if (rule.supersample) {
+        resolved.supersample = rule.supersample;
+      }
       if (rule.blockCapture) {
         resolved.blockCapture = rule.blockCapture;
       }
