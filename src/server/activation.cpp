@@ -180,15 +180,18 @@ namespace umbriel {
       if (entry->toplevel() == toplevel) {
         const std::optional<bool> rulePolicy = entry->resolvedRules().focusOnActivate;
         const bool focusOnActivate = rulePolicy.value_or(trusted || config().general.focusOnActivate);
-        Output* preferredOutput = self->outputFromWlr(self->preferredOutput());
-        Workspace* preferredWorkspace = preferredOutput != nullptr && preferredOutput->workspaceGroup() != nullptr
-            ? preferredOutput->workspaceGroup()->active()
+        Output* focusOutput = self->focusedOutput();
+        if (focusOutput == nullptr) {
+          focusOutput = self->outputFromWlr(self->preferredOutput());
+        }
+        Workspace* focusWorkspace = focusOutput != nullptr && focusOutput->workspaceGroup() != nullptr
+            ? focusOutput->workspaceGroup()->active()
             : nullptr;
         const bool launchAway = launchStartup
             && (self->scratchpadManager() != nullptr && self->scratchpadManager()->contains(entry.get())
-                    ? self->scratchpadManager()->activeOn(preferredOutput)
+                    ? self->scratchpadManager()->activeOn(focusOutput)
                         != self->scratchpadManager()->nameFor(entry.get())
-                    : entry->workspace() != preferredWorkspace);
+                    : entry->workspace() != focusWorkspace);
         const bool alreadyFocused = entry->activated();
         kLog.debug(
             "xdg-activation policy target_app_id='{}' trusted={} compositor_issued={} input_backed={} mapped={} "
