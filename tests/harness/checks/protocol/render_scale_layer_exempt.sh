@@ -74,7 +74,7 @@ hint=$(nth_hint "$HELD_LOG" 'scale ' 1)
 expect_hint "$hint" "scale 240/120" "an uncommitted layer surface was not supersampled"
 sed -i 's/^supersample = true$/supersample = false/' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
-printf 'map\n' >&5
+printf 'map first-configure\n' >&5
 hint=$(nth_hint "$HELD_LOG" 'scale ' 2)
 echo "overlay layer mapped after the rule arrived: $hint"
 expect_hint "$hint" "scale 150/120" "a rule that arrived before the first commit did not reach the surface"
