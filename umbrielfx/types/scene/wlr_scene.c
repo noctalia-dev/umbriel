@@ -3836,9 +3836,10 @@ static bool scene_output_build_state(
       && options->workspace_to == NULL
       && options->color_transform == scene_output->prev_supplied_color_transform
       && gamma_lut == scene_output->prev_gamma_lut_color_transform) {
-    if (fbos != NULL) {
-      fx_scratch_end_frame(fbos, FX_SCRATCH_IDLE_FRAME_LIMIT);
-    }
+    // A repeat renders nothing, as if no frame had come, so it leaves the
+    // scratch pool alone: aging it here would evict the effect working set
+    // while only the pointer moves, and the next composition would allocate
+    // and import every buffer again.
     wlr_output_state_set_buffer(state, scene_output->repeat_buffer);
     scene_output_state_attempt_gamma(scene_output, state);
 

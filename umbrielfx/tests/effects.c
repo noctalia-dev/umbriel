@@ -797,6 +797,101 @@ out:
   return ok;
 }
 
+#define REPEAT_SCRATCH_MAX 16
+
+static size_t scratch_snapshot(struct fixture* fixture, struct fx_framebuffer* out[REPEAT_SCRATCH_MAX]) {
+  const struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_try_get(fixture->output);
+  if (fbos == NULL || fbos->scratch.count > REPEAT_SCRATCH_MAX) {
+    return 0;
+  }
+  for (size_t i = 0; i < fbos->scratch.count; i++) {
+    out[i] = fbos->scratch.entries[i].fb;
+  }
+  return fbos->scratch.count;
+}
+
+static bool
+scratch_subset(struct fx_framebuffer* const* buffers, size_t count, struct fx_framebuffer* const* of, size_t of_count) {
+  for (size_t i = 0; i < count; i++) {
+    bool found = false;
+    for (size_t j = 0; j < of_count && !found; j++) {
+      found = buffers[i] == of[j];
+    }
+    if (!found) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// A repeated frame renders nothing, like a frame that never came: it must not
+// age the scratch pool. Otherwise a pointer moving over a still scene, which
+// repeats every refresh, evicts the blur working set between two client
+// commits, and every composition allocates and imports it again.
+static bool test_repeat_frame_keeps_scratch(struct fixture* fixture) {
+  struct wlr_output_state enable;
+  wlr_output_state_init(&enable);
+  wlr_output_state_set_enabled(&enable, true);
+  wlr_output_state_set_custom_mode(&enable, TEST_WIDTH, TEST_HEIGHT, 0);
+  const bool enabled = wlr_output_commit_state(fixture->output, &enable);
+  wlr_output_state_finish(&enable);
+  struct wlr_swapchain* swapchain = create_swapchain(fixture);
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* scene_output = scene != NULL ? wlr_scene_output_create(scene, fixture->output) : NULL;
+  const float white[4] = {1, 1, 1, 1}, red[4] = {1, 0, 0, 1};
+  struct wlr_scene_rect* background =
+      scene != NULL ? wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, white) : NULL;
+  struct wlr_scene_rect* beneath = scene != NULL ? wlr_scene_rect_create(&scene->tree, 4, 4, red) : NULL;
+  struct wlr_scene_blur* blur = scene != NULL ? wlr_scene_blur_create(&scene->tree, 12, 12) : NULL;
+  bool ok = check(
+      enabled && swapchain != NULL && scene_output != NULL && background != NULL && beneath != NULL && blur != NULL,
+      "repeat scratch setup"
+  );
+  if (!ok) {
+    goto out;
+  }
+  wlr_scene_set_blur_data(scene, 2, 2, 0, 1, 1, 1);
+  wlr_scene_node_set_position(&blur->node, 2, 2);
+
+  // Compositions with damage beneath the blur settle the working set: once
+  // buffer age allows partial damage, the blur also saves the pixels around it.
+  for (int i = 0; i < 6; i++) {
+    wlr_scene_node_set_position(&beneath->node, 4 + i, 4);
+    ok &= check(commit_frame(fixture, scene_output, swapchain, false) != NULL, "blur frame composes");
+  }
+  struct fx_framebuffer* composed[REPEAT_SCRATCH_MAX];
+  const size_t composed_count = scratch_snapshot(fixture, composed);
+  ok &= check(composed_count > 0, "the blur leases scratch buffers");
+
+  const struct wlr_buffer* last = repeat_front;
+  for (int i = 0; i < FX_SCRATCH_IDLE_FRAME_LIMIT + 4; i++) {
+    ok &= check(commit_frame(fixture, scene_output, swapchain, false) == last, "undamaged frame repeats");
+  }
+  struct fx_framebuffer* repeated[REPEAT_SCRATCH_MAX];
+  const size_t repeated_count = scratch_snapshot(fixture, repeated);
+  ok &= check(
+      repeated_count == composed_count && scratch_subset(repeated, repeated_count, composed, composed_count),
+      "repeated frames keep the scratch working set"
+  );
+
+  wlr_scene_node_set_position(&beneath->node, 6, 4);
+  ok &= check(commit_frame(fixture, scene_output, swapchain, false) != last, "damage beneath the blur composes");
+  struct fx_framebuffer* recomposed[REPEAT_SCRATCH_MAX];
+  const size_t recomposed_count = scratch_snapshot(fixture, recomposed);
+  ok &= check(
+      recomposed_count > 0 && scratch_subset(recomposed, recomposed_count, composed, composed_count),
+      "the next composition reuses the kept scratch buffers"
+  );
+
+out:
+  hold_front(NULL);
+  if (scene != NULL) {
+    wlr_scene_node_destroy(&scene->tree.node);
+  }
+  wlr_swapchain_destroy(swapchain);
+  return ok;
+}
+
 // Moving a node must replace its old pixels even when the scene background
 // has alpha. Keep the swapchain alive and verify that the target is reused.
 static bool test_background_clear(struct fixture* fixture) {
@@ -3920,6 +4015,8 @@ int main(int argc, char* argv[]) {
     ok = test_in_place_shape(&fixture);
   } else if (strcmp(argv[1], "repeat-frame") == 0) {
     ok = test_repeat_frame(&fixture);
+  } else if (strcmp(argv[1], "repeat-frame-scratch") == 0) {
+    ok = test_repeat_frame_keeps_scratch(&fixture);
   } else if (strcmp(argv[1], "audio-spectrum") == 0) {
     ok = test_audio_spectrum(&fixture);
   } else if (strcmp(argv[1], "output-effects") == 0) {
