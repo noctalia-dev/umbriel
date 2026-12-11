@@ -101,13 +101,14 @@ echo "dynamic content window: $presented"
 expect_hint "$presented" "scale 240/120" "a plain window was not supersampled"
 
 set_content_type() { # type, expected hint, message
-  local before
-  before=$(grep -c '^mapped ' "$DYNAMIC_LOG")
+  local pattern="mapped .* $2$" before
+  before=$(events "$DYNAMIC_LOG" "$pattern")
   printf 'content-type %s\n' "$1" >&"$dynamic"
-  local presented
-  presented=$(next_presentation "$DYNAMIC_LOG" "$before")
-  echo "content-type $1 on a mapped window: $presented"
-  expect_hint "$presented" "$2" "$3"
+  if ! await_lines "$DYNAMIC_LOG" "$pattern" $((before + 1)) 0.05; then
+    echo "$3"
+    return 1
+  fi
+  echo "content-type $1 on a mapped window: $(grep "^$pattern" "$DYNAMIC_LOG" | tail -1)"
 }
 # Alternate exempt and normal so every toggle changes the hint; a same-value
 # re-notify is deduped below the wire and would assert nothing.
