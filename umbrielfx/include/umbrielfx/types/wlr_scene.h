@@ -175,6 +175,10 @@ struct wlr_scene {
     int update_batch_depth;
     pixman_region32_t batch_update_region;
     pixman_region32_t batch_damage;
+    // May be NULL: the scale clients should render at for a surface presented
+    // on a given output (its render scale, which may depend on the surface).
+    double (*preferred_scale_provider)(struct wlr_output* output, struct wlr_surface* surface, void* data);
+    void* preferred_scale_provider_data;
   } WLR_PRIVATE;
 };
 
