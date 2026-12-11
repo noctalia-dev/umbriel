@@ -1627,7 +1627,7 @@ namespace umbriel {
       wlr_scene_node_destroy(&card->tree->node);
       return nullptr;
     }
-    if (state.stripMinis != nullptr) {
+    if (!transient && state.stripMinis != nullptr) {
       card->miniTree = wlr_scene_tree_create(state.stripMinis);
       if (card->miniTree != nullptr) {
         (void)umbrielfx_scene_node_share_capture_policy(&card->miniTree->node, &view->sceneTree()->node);
