@@ -15,8 +15,6 @@
 namespace umbriel {
 
   namespace {
-    bool rejectInput(wlr_scene_buffer* /*buffer*/, double* /*sx*/, double* /*sy*/) { return false; }
-
     wlr_scene_buffer* sourceBufferForSurface(wlr_scene_node* node, wlr_surface* surface) {
       if (node->type == WLR_SCENE_NODE_BUFFER) {
         wlr_scene_buffer* buffer = wlr_scene_buffer_from_node(node);
@@ -85,21 +83,11 @@ namespace umbriel {
   }
 
   void Overview::clearDesktop(OutputState& state) const {
-    for (const auto& source : state.desktop) {
-      wl_list_remove(&source->commit.link);
-      wl_list_remove(&source->destroy.link);
-    }
-    state.desktop.clear();
+    // Rows hold plain pointers to the copies; destroying each source's mirror destroys its copies.
     for (WorkspaceBackground& background : state.workspaceBackgrounds) {
-      for (const auto& mirror : background.mirrors) {
-        wl_list_remove(&mirror->outputSample.link);
-        wl_list_remove(&mirror->frameDone.link);
-        if (mirror->buffer != nullptr) {
-          wlr_scene_node_destroy(&mirror->buffer->node);
-        }
-      }
       background.mirrors.clear();
     }
+    state.desktop.clear();
   }
 
   void Overview::refreshDesktop(OutputState& state) {
@@ -126,10 +114,9 @@ namespace umbriel {
       source->state = &state;
       source->surface = entry.surface;
       source->tree = entry.tree;
-      source->commit.notify = onDesktopSurfaceCommit;
-      wl_signal_add(&entry.surface->events.commit, &source->commit);
-      source->destroy.notify = onDesktopSurfaceDestroy;
-      wl_signal_add(&entry.surface->events.destroy, &source->destroy);
+      source->mirror = std::make_unique<SurfaceMirror>(
+          entry.surface, SurfaceMirrorOwner{onDesktopSurfaceCommit, onDesktopSurfaceDestroy, source.get()}
+      );
       state.desktop.push_back(std::move(source));
     }
     for (WorkspaceBackground& background : state.workspaceBackgrounds) {
@@ -145,57 +132,19 @@ namespace umbriel {
     background.mirrors.reserve(state.desktop.size());
     // Created in stack order, above the fill: scene child order is what keeps a bottom-layer copy over the wallpaper.
     for (const auto& source : state.desktop) {
-      wlr_scene_buffer* buffer = wlr_scene_buffer_create(background.content, nullptr);
+      wlr_scene_buffer* buffer = source->mirror->addCopy(background.content);
       if (buffer == nullptr) {
         continue;
       }
       (void)umbrielfx_scene_node_share_capture_policy(&buffer->node, &source->tree->node);
-      wlr_scene_buffer_set_filter_mode(buffer, WLR_SCALE_FILTER_BILINEAR);
-      wlr_scene_buffer_set_continuous_sampling(buffer, true);
-      buffer->point_accepts_input = rejectInput;
-      auto mirror = std::make_unique<DesktopMirror>();
-      mirror->source = source.get();
-      mirror->buffer = buffer;
-      mirror->outputSample.notify = onDesktopMirrorOutputSample;
-      wl_signal_add(&buffer->events.output_sample, &mirror->outputSample);
-      mirror->frameDone.notify = onDesktopMirrorFrameDone;
-      wl_signal_add(&buffer->events.frame_done, &mirror->frameDone);
-      background.mirrors.push_back(std::move(mirror));
+      background.mirrors.push_back(std::make_unique<DesktopMirror>(DesktopMirror{source.get(), buffer}));
     }
   }
 
   void Overview::syncDesktopMirrors(const OutputState& state) const {
-    for (const WorkspaceBackground& background : state.workspaceBackgrounds) {
-      for (const auto& mirror : background.mirrors) {
-        wlr_surface* surface = mirror->source->surface;
-        // The surface holds the authoritative committed buffer; a scene buffer may already have released the client
-        // one after importing its texture.
-        wlr_buffer* committed = surface->buffer != nullptr ? &surface->buffer->base : nullptr;
-        wlr_scene_buffer_set_buffer_options options{
-            .damage = committed != nullptr ? &surface->buffer_damage : nullptr,
-            .wait_timeline = nullptr,
-            .wait_point = 0,
-        };
-        if (wlr_linux_drm_syncobj_surface_v1_state* sync = wlr_linux_drm_syncobj_v1_get_surface_state(surface)) {
-          options.wait_timeline = sync->acquire_timeline;
-          options.wait_point = sync->acquire_point;
-        }
-        wlr_scene_buffer_set_buffer_with_options(mirror->buffer, committed, &options);
-        if (committed == nullptr) {
-          continue;
-        }
-        wlr_fbox src{};
-        wlr_surface_get_buffer_source_box(surface, &src);
-        wlr_scene_buffer_set_source_box(mirror->buffer, &src);
-        wlr_scene_buffer_set_transform(mirror->buffer, surface->current.transform);
-        // layoutOutput owns the destination geometry; only the color description follows the live node.
-        if (wlr_scene_buffer* live = sourceBufferForSurface(&mirror->source->tree->node, surface)) {
-          wlr_scene_buffer_copy_color(mirror->buffer, live);
-        }
-        if (ColorManager* colorManager = m_server->colorManager()) {
-          colorManager->applySurfaceDescriptionToBuffer(surface, mirror->buffer);
-        }
-      }
+    // layoutOutput owns the destination geometry; only the color description follows the live node.
+    for (const auto& source : state.desktop) {
+      source->mirror->sync(desktopSourceBuffer(*source), m_server->colorManager());
     }
   }
 
@@ -214,119 +163,48 @@ namespace umbriel {
     return sourceBufferForSurface(&source.tree->node, source.surface);
   }
 
-  void Overview::onDesktopSurfaceCommit(wl_listener* listener, void* /*data*/) {
-    DesktopSurface* source = nullptr;
-    source = wl_container_of(listener, source, commit);
-    source->overview->syncDesktopMirrors(*source->state);
+  void Overview::onDesktopSurfaceCommit(void* data) {
+    auto* source = static_cast<DesktopSurface*>(data);
+    source->mirror->sync(desktopSourceBuffer(*source), source->overview->m_server->colorManager());
     source->overview->layoutOutput(*source->state);
     wlr_output_schedule_frame(source->state->output->wlr());
   }
 
-  void Overview::onDesktopSurfaceDestroy(wl_listener* listener, void* /*data*/) {
-    DesktopSurface* source = nullptr;
-    source = wl_container_of(listener, source, destroy);
+  void Overview::onDesktopSurfaceDestroy(void* data) {
+    auto* source = static_cast<DesktopSurface*>(data);
     OutputState* state = source->state;
-    wl_list_remove(&source->commit.link);
-    wl_list_remove(&source->destroy.link);
     // Drop this surface's copies only. Re-resolving here would re-bind a surface that is already being destroyed;
     // the next layout notices the shorter stack and rebuilds from what is left.
     for (WorkspaceBackground& background : state->workspaceBackgrounds) {
       std::erase_if(background.mirrors, [source](const std::unique_ptr<DesktopMirror>& mirror) {
-        if (mirror->source != source) {
-          return false;
-        }
-        wl_list_remove(&mirror->outputSample.link);
-        wl_list_remove(&mirror->frameDone.link);
-        if (mirror->buffer != nullptr) {
-          wlr_scene_node_destroy(&mirror->buffer->node);
-        }
-        return true;
+        return mirror->source == source;
       });
     }
+    // Deletes the source's mirror, and with it every copy.
     std::erase_if(state->desktop, [source](const std::unique_ptr<DesktopSurface>& candidate) {
       return candidate.get() == source;
     });
     wlr_output_schedule_frame(state->output->wlr());
   }
 
-  void Overview::onDesktopMirrorOutputSample(wl_listener* listener, void* data) {
-    DesktopMirror* mirror = nullptr;
-    mirror = wl_container_of(listener, mirror, outputSample);
-    auto* event = static_cast<wlr_scene_output_sample_event*>(data);
-    wlr_surface* surface = mirror->source->surface;
-    // No wl_surface.enter here: a mirrored surface leaves its outputs exactly as a window behind a card does.
-    if (event->direct_scanout) {
-      wlr_presentation_surface_scanned_out_on_output(surface, event->output->output);
-    } else {
-      wlr_presentation_surface_textured_on_output(surface, event->output->output);
-    }
-    if (wlr_linux_drm_syncobj_surface_v1_state* sync = wlr_linux_drm_syncobj_v1_get_surface_state(surface);
-        sync != nullptr && event->release_timeline != nullptr) {
-      wlr_linux_drm_syncobj_v1_state_add_release_point(
-          sync, event->release_timeline, event->release_point, event->output->output->event_loop
-      );
-    }
-  }
-
-  void Overview::onDesktopMirrorFrameDone(wl_listener* listener, void* data) {
-    DesktopMirror* mirror = nullptr;
-    mirror = wl_container_of(listener, mirror, frameDone);
-    auto* event = static_cast<wlr_scene_frame_done_event*>(data);
-    // The real bottom layer is hidden, so these copies are what keeps its clients drawing. A second row's copy finds
-    // the callback list already empty.
-    wlr_surface_send_frame_done(mirror->source->surface, &event->when);
-  }
-
   // -: card surfaces
 
   void Overview::syncCardBuffer(CardSurface& entry) {
     wlr_surface* surface = entry.surface;
-    if (surface == nullptr || entry.buffer == nullptr) {
+    if (surface == nullptr || entry.mirror == nullptr || entry.buffer == nullptr) {
       return;
     }
-
-    wlr_scene_buffer_set_buffer_options options{
-        .damage = &surface->buffer_damage,
-        .wait_timeline = nullptr,
-        .wait_point = 0,
-    };
-    if (wlr_linux_drm_syncobj_surface_v1_state* sync = wlr_linux_drm_syncobj_v1_get_surface_state(surface)) {
-      options.wait_timeline = sync->acquire_timeline;
-      options.wait_point = sync->acquire_point;
-    }
-    // A scene buffer may clear its `buffer` pointer after importing a texture and releasing the client buffer. The
-    // surface retains the authoritative committed buffer, including for hidden workspaces.
-    wlr_buffer* committed = surface->buffer != nullptr ? &surface->buffer->base : nullptr;
-    if (committed == nullptr) {
-      options.damage = nullptr;
-    }
-    wlr_scene_buffer_set_buffer_with_options(entry.buffer, committed, &options);
-
-    // Presentation state comes from the surface's committed state, NEVER from the view's scene buffers: workspace
-    // slides clip those (applyPresentation → applyPresentedCrop), and a window parked on a hidden workspace keeps the
-    // sliver crop. Copying it smears subsurface-presented content (games) into a single stretched line. layoutCard then
-    // re-crops the root surface and re-scales every entry for the thumbnail.
-    wlr_fbox src{};
-    wlr_surface_get_buffer_source_box(surface, &src);
-    wlr_scene_buffer_set_source_box(entry.buffer, &src);
+    // Protocol-derived display properties (alpha-modifier, color management) are clip-independent, so the view's
+    // scene buffer is a safe color source. layoutCard then re-crops the root surface and re-scales every entry for
+    // the thumbnail.
+    entry.mirror->sync(entry.sourceBuffer, entry.card->overview->m_server->colorManager());
     int width = 0;
     int height = 0;
     viewSurfaceSize(entry.sourceBuffer, surface, &width, &height);
     wlr_scene_buffer_set_dest_size(entry.buffer, width, height);
-    wlr_scene_buffer_set_transform(entry.buffer, surface->current.transform);
     wlr_scene_buffer_set_opaque_region(entry.buffer, &surface->opaque_region);
-
-    // Protocol-derived display properties (alpha-modifier, color management)
-    // are clip-independent, so the view's scene buffer is a safe source.
-    if (wlr_scene_buffer* source = entry.sourceBuffer) {
+    if (const wlr_scene_buffer* source = entry.sourceBuffer) {
       wlr_scene_buffer_set_opacity(entry.buffer, source->opacity);
-      wlr_scene_buffer_copy_color(entry.buffer, source);
-    }
-    // Scene surfaces reset their color state on every commit. This passive
-    // mirror may copy that state before the render boundary repairs it, so
-    // apply the authoritative committed description directly to the mirror.
-    if (ColorManager* colorManager = entry.card->overview->m_server->colorManager()) {
-      colorManager->applySurfaceDescriptionToBuffer(surface, entry.buffer);
     }
   }
 
@@ -374,30 +252,21 @@ namespace umbriel {
     if (source == nullptr) {
       return;
     }
-    wlr_scene_buffer* buffer = wlr_scene_buffer_create(card->surfaceTree, nullptr);
-    if (buffer == nullptr) {
-      return;
-    }
     auto entry = std::make_unique<CardSurface>();
     entry->card = card;
     entry->view = walk->view;
     entry->surface = surface;
     entry->sourceBuffer = source;
-    entry->buffer = buffer;
     entry->sx = sx + walk->dx;
     entry->sy = sy + walk->dy;
     entry->isRoot = surface == card->view->rootSurface();
-    wlr_scene_buffer_set_filter_mode(buffer, WLR_SCALE_FILTER_BILINEAR);
-    wlr_scene_buffer_set_continuous_sampling(buffer, true);
-    buffer->point_accepts_input = rejectInput;
-    entry->commit.notify = onCardSurfaceCommit;
-    wl_signal_add(&surface->events.commit, &entry->commit);
-    entry->destroy.notify = onCardSurfaceDestroy;
-    wl_signal_add(&surface->events.destroy, &entry->destroy);
-    entry->outputSample.notify = onCardBufferOutputSample;
-    wl_signal_add(&buffer->events.output_sample, &entry->outputSample);
-    entry->frameDone.notify = onCardBufferFrameDone;
-    wl_signal_add(&buffer->events.frame_done, &entry->frameDone);
+    entry->mirror = std::make_unique<SurfaceMirror>(
+        surface, SurfaceMirrorOwner{onCardSurfaceCommit, onCardSurfaceDestroy, entry.get()}
+    );
+    entry->buffer = entry->mirror->addCopy(card->surfaceTree);
+    if (entry->buffer == nullptr) {
+      return;
+    }
     syncCardBuffer(*entry);
     card->surfaces.push_back(std::move(entry));
   }
@@ -428,46 +297,12 @@ namespace umbriel {
     forEachCardSurface(card, syncCardSurface);
   }
 
-  void Overview::onCardSurfaceDestroy(wl_listener* listener, void* /*data*/) {
-    CardSurface* entry;
-    entry = wl_container_of(listener, entry, destroy);
-    Card* card = entry->card;
-    wl_list_remove(&entry->commit.link);
-    wl_list_remove(&entry->destroy.link);
-    wl_list_remove(&entry->outputSample.link);
-    wl_list_remove(&entry->frameDone.link);
-    if (entry->buffer != nullptr) {
-      wlr_scene_node_destroy(&entry->buffer->node);
-      entry->buffer = nullptr;
-    }
-    std::erase_if(card->surfaces, [entry](const std::unique_ptr<CardSurface>& candidate) {
+  void Overview::onCardSurfaceDestroy(void* data) {
+    auto* entry = static_cast<CardSurface*>(data);
+    // Deletes the entry's mirror, and with it the card's copy.
+    std::erase_if(entry->card->surfaces, [entry](const std::unique_ptr<CardSurface>& candidate) {
       return candidate.get() == entry;
     });
-  }
-
-  void Overview::onCardBufferOutputSample(wl_listener* listener, void* data) {
-    CardSurface* entry;
-    entry = wl_container_of(listener, entry, outputSample);
-    auto* event = static_cast<wlr_scene_output_sample_event*>(data);
-    wlr_output* output = event->output->output;
-    if (event->direct_scanout) {
-      wlr_presentation_surface_scanned_out_on_output(entry->surface, output);
-    } else {
-      wlr_presentation_surface_textured_on_output(entry->surface, output);
-    }
-    if (wlr_linux_drm_syncobj_surface_v1_state* sync = wlr_linux_drm_syncobj_v1_get_surface_state(entry->surface);
-        sync != nullptr && event->release_timeline != nullptr) {
-      wlr_linux_drm_syncobj_v1_state_add_release_point(
-          sync, event->release_timeline, event->release_point, output->event_loop
-      );
-    }
-  }
-
-  void Overview::onCardBufferFrameDone(wl_listener* listener, void* data) {
-    CardSurface* entry;
-    entry = wl_container_of(listener, entry, frameDone);
-    auto* event = static_cast<wlr_scene_frame_done_event*>(data);
-    wlr_surface_send_frame_done(entry->surface, &event->when);
   }
 
 } // namespace umbriel

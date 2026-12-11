@@ -994,6 +994,7 @@ core_sources = files(
   'src/lock/session_lock.cpp',
   'src/overview/overview.cpp',
   'src/overview/mirrors.cpp',
+  'src/overview/surface_mirror.cpp',
   'src/overview/spread.cpp',
   'src/workspace/workspace.cpp',
   'src/workspace/workspace_group.cpp',
