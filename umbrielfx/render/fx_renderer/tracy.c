@@ -123,8 +123,8 @@ void tracy_gpu_context_collect(struct tracy_data* tracy_data) {
 #endif
 
   while (tracy_data->queue.tail != tracy_data->queue.head) {
-    GLint available;
-    tracy_data->renderer->procs.glGetQueryObjectivEXT(
+    GLuint available = GL_FALSE;
+    tracy_data->renderer->procs.glGetQueryObjectuivEXT(
         tracy_data->queue.queries[tracy_data->queue.tail], GL_QUERY_RESULT_AVAILABLE_EXT, &available
     );
     if (!available) {
