@@ -98,7 +98,7 @@ The canonical dependency declarations are in [`meson.build`](meson.build). Distr
 
 For a native launch with a working systemd user manager, `start-umbriel` runs the compositor as `umbriel.service`. Umbriel uses `systemd-run` from that existing systemd installation to place application commands in transient scopes under `app.slice`. Systemd-managed sessions require systemd 254 or newer so command arguments can be passed without systemd-side environment expansion. A running dinit user manager can supervise session services instead, while the compositor stays in the login session. dinit is an optional runtime integration; direct and nested launches need neither manager.
 
-Meson's `-Dinit=both` default installs both sets of session services. Use `-Dinit=systemd` or `-Dinit=dinit` to install only the selected manager's files, or `-Dinit=none` to omit both. The launcher only selects a manager enabled at build time, falling back to direct execution if none is available. With `none`, it always launches directly without starting packaged session services.
+Meson's `-Dinit=all` default installs both sets of session services. Use `-Dinit=systemd` or `-Dinit=dinit` to install only the selected manager's files, or `-Dinit=none` to omit both. The launcher only selects a manager enabled at build time, falling back to direct execution if none is available. With `none`, it always launches directly without starting packaged session services.
 
 The packaged config contains a `spawn kitty` keybind as an editable example. Kitty is not an Umbriel runtime dependency and does not need to be forced into the compositor package.
 

@@ -82,8 +82,8 @@ def check(binary, abstract=False, fail_import=False, managed=True):
     options_file = binary.parent / "meson-info/intro-buildoptions.json"
     if not managed and options_file.is_file():
         options = json.loads(options_file.read_text())
-        init_mode = next((entry["value"] for entry in options if entry["name"] == "init"), "both")
-        systemd_expected = init_mode in ("systemd", "both")
+        init_mode = next((entry["value"] for entry in options if entry["name"] == "init"), "all")
+        systemd_expected = init_mode in ("systemd", "all")
     with tempfile.TemporaryDirectory(prefix="um-ready.") as directory:
         root = Path(directory)
         (root / "bin").mkdir()
