@@ -2355,10 +2355,14 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
   const int decode_tf = source_power ? FX_TRANSFER_FUNCTION_POWER : source_lut != NULL ? lut_tf : 0;
   glUniform1i(shader->source_tf, color_passthrough ? 0 : decode_tf != 0 ? decode_tf : (int)source_tf);
   glUniform1f(shader->source_tf_power, source_power ? fx_options->transfer_function_power : 1.0F);
+  // source_lut must name its own unit even when unused: left at the default
+  // unit 0 it shares that unit with tex, and when tex is a samplerExternalOES
+  // (external-only dmabufs, such as YUV video) GLES rejects the draw with
+  // GL_INVALID_OPERATION.
+  glUniform1i(shader->source_lut, 2);
   if (source_lut != NULL) {
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, source_lut->texture);
-    glUniform1i(shader->source_lut, 2);
     glUniform1f(shader->source_lut_dim, source_lut->dim);
     glActiveTexture(GL_TEXTURE0);
   }
@@ -2412,6 +2416,11 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
   pixman_region32_fini(&clip_region);
 
   glBindTexture(texture->target, 0);
+  if (source_lut != NULL) {
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
+  }
 
   pop_fx_debug(renderer);
   TRACY_BOTH_ZONES_END;
