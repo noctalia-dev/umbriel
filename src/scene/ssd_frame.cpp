@@ -83,7 +83,7 @@ namespace umbriel {
     }
     m_opaqueBorderInset = inset;
     wlr_scene_rect_set_clipped_region(
-        m_background, frameClip(m_background->node.x, m_background->node.y, m_opaqueBorderInset)
+        m_background, frameClip(m_background->node.x, m_background->node.y, std::min(m_opaqueBorderInset, 1))
     );
     updateBlur();
   }
@@ -389,7 +389,7 @@ namespace umbriel {
     }
     place(m_background, {0, -h, g.contentWidth, h});
     wlr_scene_rect_set_clipped_region(
-        m_background, frameClip(m_background->node.x, m_background->node.y, m_opaqueBorderInset)
+        m_background, frameClip(m_background->node.x, m_background->node.y, std::min(m_opaqueBorderInset, 1))
     );
     const auto& style = m_style;
     const int radius = nestedRadius(g.cornerRadius, g.borderInset);

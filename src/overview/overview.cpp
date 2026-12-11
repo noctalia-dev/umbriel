@@ -511,6 +511,7 @@ namespace umbriel {
     const int surfaceRadius = nestedRadius(outerRadius, innerWidth + outerWidth);
     const bool borderVisible = decorated && innerWidth + outerWidth > 0;
     wlr_scene_node_set_enabled(&card.border->node, borderVisible);
+    int opaqueBorderWidth = 0;
     if (borderVisible) {
       card.borderPadding = scaledWidth(view->borderEffectPadding());
       applyBorderGeometry(
@@ -528,6 +529,10 @@ namespace umbriel {
       const std::array<float, 4> innerColor = tint(cardBorderColor(card, liveTarget), presentedOpacity);
       const std::array<float, 4> outerColor = tint(view->borderColors().outer, presentedOpacity);
       wlr_scene_border_set_colors(card.border, innerColor.data(), outerColor.data());
+      constexpr float kOverlapAlpha = 0.85F;
+      if (innerWidth == 0 || innerColor[3] >= kOverlapAlpha) {
+        opaqueBorderWidth = innerWidth + (outerColor[3] >= kOverlapAlpha ? outerWidth : 0);
+      }
     }
     layoutCardChrome(card, world, decorated ? total : 0, z, presentedOpacity);
     syncCardEffects(card);
@@ -567,10 +572,15 @@ namespace umbriel {
     const fx_corner_radii contentCorners = view->titleBarHeight() > 0
         ? corner_radii_new(0, 0, surfaceRadius, surfaceRadius)
         : corner_radii_all(surfaceRadius);
-    const auto roundToCardBox = [surfaceRadius, contentW, contentH, contentCorners](wlr_scene_buffer* buffer) {
+    // Tuck the surface arc slightly under an opaque border, matching live windows.
+    const int cardSurfaceRadius = surfaceRadius > 0 ? std::max(1, surfaceRadius - std::min(opaqueBorderWidth, 2)) : 0;
+    const fx_corner_radii surfaceCorners = view->titleBarHeight() > 0
+        ? corner_radii_new(0, 0, cardSurfaceRadius, cardSurfaceRadius)
+        : corner_radii_all(cardSurfaceRadius);
+    const auto roundToCardBox = [cardSurfaceRadius, contentW, contentH, surfaceCorners](wlr_scene_buffer* buffer) {
       const wlr_box cornerBox{-buffer->node.x, -buffer->node.y, contentW, contentH};
-      wlr_scene_buffer_set_corner_radii(buffer, contentCorners);
-      wlr_scene_buffer_set_corner_box(buffer, surfaceRadius > 0 ? &cornerBox : nullptr);
+      wlr_scene_buffer_set_corner_radii(buffer, surfaceCorners);
+      wlr_scene_buffer_set_corner_box(buffer, cardSurfaceRadius > 0 ? &cornerBox : nullptr);
     };
     const double fx = static_cast<double>(contentW) / geometry.width;
     const double fy = static_cast<double>(contentH) / geometry.height;
