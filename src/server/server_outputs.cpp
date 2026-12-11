@@ -1622,6 +1622,9 @@ namespace umbriel {
       const wlr_box box = output->layoutBox();
       head->state.x = box.x;
       head->state.y = box.y;
+      if (output.get() == &target && enabled) {
+        target.stageConfiguredHead(head->state);
+      }
     }
     return applyOutputManagerConfig(config, false);
   }

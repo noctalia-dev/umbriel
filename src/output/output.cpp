@@ -41,6 +41,7 @@ extern "C" {
 #include <algorithm>
 #include <cassert>
 #include <cerrno>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -144,6 +145,30 @@ namespace umbriel {
         height = static_cast<int>(std::ceil(static_cast<double>(height) / scale));
       }
       return {.x = sceneOutput.x, .y = sceneOutput.y, .width = width, .height = height};
+    }
+
+    // The mode an output's config asks for: a configured advertised mode, a
+    // configured mode staged as custom, or the preferred mode. Nested outputs
+    // take their size from the host and stage none.
+    struct ConfiguredModeChoice {
+      const OutputMode* spec = nullptr;
+      wlr_output_mode* mode = nullptr;
+      bool custom = false;
+    };
+
+    ConfiguredModeChoice chooseConfiguredMode(wlr_output* output, const OutputRule* rule) {
+      ConfiguredModeChoice choice;
+      if (wlr_output_is_wl(output)) {
+        return choice;
+      }
+      if (rule != nullptr && rule->mode) {
+        choice.spec = &*rule->mode;
+        choice.mode = selectOutputMode(output, *rule->mode);
+        choice.custom = choice.mode == nullptr && rule->mode->target == OutputModeTarget::None;
+      } else {
+        choice.mode = wlr_output_preferred_mode(output);
+      }
+      return choice;
     }
 
     // Staging any mode, even the live one, makes wlroots request ALLOW_MODESET, which makes the display resync.
@@ -913,22 +938,16 @@ namespace umbriel {
     wlr_output_mode* stagedMode = nullptr;
     wlr_output_mode* keptLiveMode = nullptr;
     if (enabled && stageGeometry) {
-      if (rule != nullptr && rule->mode) {
-        if (wlr_output_is_wl(m_output)) {
-          kLog.info("output '{}': mode is ignored in nested sessions", m_output->name);
-        } else {
-          configuredModeSpec = &*rule->mode;
-          stagedMode = selectOutputMode(m_output, *rule->mode);
-          if (stagedMode != nullptr) {
-            keptLiveMode = keepLiveModeOrStage(state, *m_output, stagedMode);
-          } else if (rule->mode->target == OutputModeTarget::None) {
-            wlr_output_state_set_custom_mode(&state, rule->mode->width, rule->mode->height, rule->mode->refreshMHz);
-          }
-        }
-      } else if (!wlr_output_is_wl(m_output)) {
-        if (wlr_output_mode* mode = wlr_output_preferred_mode(m_output)) {
-          keptLiveMode = keepLiveModeOrStage(state, *m_output, mode);
-        }
+      if (rule != nullptr && rule->mode && wlr_output_is_wl(m_output)) {
+        kLog.info("output '{}': mode is ignored in nested sessions", m_output->name);
+      }
+      const ConfiguredModeChoice choice = chooseConfiguredMode(m_output, rule);
+      configuredModeSpec = choice.spec;
+      stagedMode = choice.spec != nullptr ? choice.mode : nullptr;
+      if (choice.mode != nullptr) {
+        keptLiveMode = keepLiveModeOrStage(state, *m_output, choice.mode);
+      } else if (choice.custom) {
+        wlr_output_state_set_custom_mode(&state, choice.spec->width, choice.spec->height, choice.spec->refreshMHz);
       }
 
       if (configuredScale) {
@@ -1453,6 +1472,63 @@ namespace umbriel {
       return wlr_output_layout_add(m_server->outputLayout(), m_output, (*rule->position)[0], (*rule->position)[1]);
     }
     return wlr_output_layout_add_auto(m_server->outputLayout(), m_output);
+  }
+
+  std::array<int, 2> Output::configuredPosition() const {
+    const OutputRule* rule = findOutputRule(config(), identity());
+    if (rule != nullptr && rule->position) {
+      return *rule->position;
+    }
+    // Where wlr_output_layout_add_auto would place it: right of the rightmost
+    // manually placed output, after any outputs already placed automatically.
+    int x = INT_MIN;
+    int y = 0;
+    wlr_output_layout_output* placed = nullptr;
+    wl_list_for_each(placed, &m_server->outputLayout()->outputs, link) {
+      int width = 0;
+      int height = 0;
+      wlr_output_effective_resolution(placed->output, &width, &height);
+      if (placed->output != m_output && !placed->auto_configured && placed->x + width > x) {
+        x = placed->x + width;
+        y = placed->y;
+      }
+    }
+    if (x == INT_MIN) {
+      x = 0;
+    }
+    wl_list_for_each(placed, &m_server->outputLayout()->outputs, link) {
+      if (placed->output != m_output && placed->auto_configured) {
+        int width = 0;
+        int height = 0;
+        wlr_output_effective_resolution(placed->output, &width, &height);
+        x += width;
+      }
+    }
+    return {x, y};
+  }
+
+  void Output::stageConfiguredHead(wlr_output_head_v1_state& head) const {
+    const OutputRule* rule = findOutputRule(config(), identity());
+    const ConfiguredModeChoice choice = chooseConfiguredMode(m_output, rule);
+    if (choice.mode != nullptr) {
+      head.mode = choice.mode;
+    } else if (choice.custom) {
+      head.mode = nullptr;
+      head.custom_mode.width = choice.spec->width;
+      head.custom_mode.height = choice.spec->height;
+      head.custom_mode.refresh = choice.spec->refreshMHz;
+    }
+    if (rule != nullptr && rule->scale) {
+      head.scale = static_cast<float>(*rule->scale);
+    } else if (m_appliedConfiguredScale) {
+      head.scale = m_defaultScale;
+    }
+    if (rule != nullptr && rule->transform) {
+      head.transform = static_cast<wl_output_transform>(*rule->transform);
+    }
+    const std::array<int, 2> position = configuredPosition();
+    head.x = position[0];
+    head.y = position[1];
   }
 
   bool Output::applyOutputState() {
