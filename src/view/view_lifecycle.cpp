@@ -489,14 +489,22 @@ namespace umbriel {
         && !launchRuleOverride
         && (assignedLaunchScratchpad
             || (!assignedScratchpad && m_workspace != nullptr && m_workspace->id() == m_launchWorkspaceId));
-    Output* preferredOutput = m_server->outputFromWlr(m_server->preferredOutput());
-    Workspace* preferredWorkspace = preferredOutput != nullptr && preferredOutput->workspaceGroup() != nullptr
-        ? preferredOutput->workspaceGroup()->active()
+    // A launch stays silent only when its window is not on the workspace the
+    // user is actually focused on. The pointer-preferred workspace is not a
+    // reliable proxy: the pointer may sit on another output/workspace while the
+    // user works elsewhere. Late launches onto a workspace the user left stay
+    // silent; windows on the focused workspace still come forward.
+    Output* focusOutput = m_server->focusedOutput();
+    if (focusOutput == nullptr) {
+      focusOutput = m_server->outputFromWlr(m_server->preferredOutput());
+    }
+    Workspace* focusWorkspace = focusOutput != nullptr && focusOutput->workspaceGroup() != nullptr
+        ? focusOutput->workspaceGroup()->active()
         : nullptr;
     const bool launchPlacementSilent = launchPlacementUsed
-        && (assignedLaunchScratchpad ? m_server->scratchpadManager()->activeOn(preferredOutput)
+        && (assignedLaunchScratchpad ? m_server->scratchpadManager()->activeOn(focusOutput)
                     != m_server->scratchpadManager()->nameFor(this)
-                                     : m_workspace != preferredWorkspace);
+                                     : m_workspace != focusWorkspace);
     if (m_launchPlacementPending) {
       clearLaunchPlacement(!launchPlacementUsed, !launchPlacementUsed);
     }
