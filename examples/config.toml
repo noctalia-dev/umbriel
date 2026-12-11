@@ -84,6 +84,9 @@ files = []
 #
 [appearance.blur]
 radius = 3
+# Share live native blur across a translucent title bar and client background.
+# Requires optimized = false; client-requested blur retains its own region.
+# include_title_bar = true
 
 # Applications using ext_background_effect_v1 ask for blur on their own surface.
 # Set to false to ignore their requests by default; window rules can override it.
@@ -161,6 +164,15 @@ radius = 3
 # For a screen effect only while an output is shared (a portal screen share or a
 # screenshot), include /usr/share/umbriel/effects/screen/vignette/effect.toml and
 # set screen_cast = "vignette" in [effects]; add in_capture = true for viewers to see it.
+
+# Optional glass: add effects/backdrop/glass/effect.toml from the installed
+# Umbriel data directory to [include].files, then select it in a window rule:
+# [[window_rule]]
+# match.app_id = "^foot$"
+# backdrop_effect = "glass"
+# blur_ignore_alpha = 0.01
+# corner_radius = 10
+# The bundled preset joins eligible translucent title bars to the client glass.
 
 # ==============================================================================
 # Input

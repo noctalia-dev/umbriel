@@ -1,0 +1,16 @@
+  PASS effect/backdrop                            3.56s
+     │ raw backdrop input, foreground preservation, native fallback, shader recovery, and disabled frame gating verified
+     │ titlebar and popup inheritance, capture, live reloads, overview, clocks, and teardown verified
+  PASS effect/glass_inputs                        3.50s
+     │ raw backdrop input, foreground preservation, native fallback, shader recovery, and disabled frame gating verified
+     │ titlebar and popup inheritance, capture, live reloads, overview, clocks, and teardown verified
+  PASS effect/reload                              1.66s
+     │ inert preset recovery, palette updates without recompilation, light layer reloads, and screen palette updates verified
+  PASS effect/window_capture                      1.99s
+     │ capture policy on grim and a toplevel capture, its reload flip, close-snapshot policy, unmap/remap slot reuse, and frame gating verified
+  PASS render/blur_composite                      1.87s
+Ok:                186
+Fail:              1
+  PASS effect/glass_foot                          0.53s
+     │ demonstration material, 0.05 client alpha, 0.01 threshold, and idle scheduling verified
+Final comparison script completed successfully; 24 scale/transform verification cases.

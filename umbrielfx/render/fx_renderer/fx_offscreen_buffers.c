@@ -426,7 +426,7 @@ void fx_renderer_reset_stats_for_test(struct wlr_renderer* wlr_renderer) {
   memset(&renderer->stats, 0, sizeof(renderer->stats));
 }
 
-struct fx_renderer_stats fx_renderer_get_stats_for_test(struct wlr_renderer* wlr_renderer) {
+struct fx_renderer_stats fx_renderer_get_stats(struct wlr_renderer* wlr_renderer) {
   struct fx_renderer_stats out = {0};
   struct fx_renderer* renderer = fx_get_renderer(wlr_renderer);
   if (renderer == NULL) {

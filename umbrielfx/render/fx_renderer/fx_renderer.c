@@ -327,6 +327,82 @@ GLuint fx_renderer_get_buffer_fbo(struct wlr_renderer* wlr_renderer, struct wlr_
   return fbo;
 }
 
+void fx_renderer_set_stage_profiling(struct wlr_renderer* renderer, bool enabled) {
+  fx_get_renderer(renderer)->stage_profiling = enabled;
+}
+
+int fx_render_stage_begin(struct fx_render_timer* timer, enum fx_render_stage stage) {
+  if (timer == NULL || timer->stages == NULL) {
+    return -1;
+  }
+  struct fx_stage_queries* queries = timer->stages;
+  if (queries->count == FX_STAGE_QUERY_CAPACITY) {
+    queries->invalid = true;
+    return -1;
+  }
+  const unsigned index = queries->count++;
+  queries->stages[index] = stage;
+  timer->renderer->procs.glGenQueriesEXT(2, queries->ids[index]);
+  timer->renderer->procs.glQueryCounterEXT(queries->ids[index][0], GL_TIMESTAMP_EXT);
+  return (int)index;
+}
+
+void fx_render_stage_end(struct fx_render_timer* timer, int index) {
+  if (index < 0) {
+    return;
+  }
+  timer->renderer->procs.glQueryCounterEXT(timer->stages->ids[index][1], GL_TIMESTAMP_EXT);
+  timer->stages->ended[index] = true;
+}
+
+bool fx_render_timer_get_stage_times(struct wlr_render_timer* wlr_timer, struct fx_render_stage_times* times) {
+  if (wlr_timer == NULL || !wlr_render_timer_is_fx(wlr_timer)) {
+    return false;
+  }
+  struct fx_render_timer* timer = fx_get_render_timer(wlr_timer);
+  const struct fx_stage_queries* queries = timer->stages;
+  if (queries == NULL || queries->invalid || timer->disjoint) {
+    return false;
+  }
+  struct fx_renderer* renderer = timer->renderer;
+  struct wlr_egl_context prev_ctx;
+  wlr_egl_make_current(renderer->egl, &prev_ctx);
+  GLint disjoint = GL_FALSE;
+  glGetIntegerv(GL_GPU_DISJOINT_EXT, &disjoint);
+  timer->disjoint |= disjoint != GL_FALSE;
+  bool valid = !timer->disjoint;
+  struct fx_render_stage_times result = {0};
+  for (unsigned i = 0; valid && i < queries->count; i++) {
+    if (!queries->ended[i]) {
+      valid = false;
+      break;
+    }
+    GLuint64 stamps[2];
+    for (int end = 0; end < 2; end++) {
+      GLuint available = GL_FALSE;
+      renderer->procs.glGetQueryObjectuivEXT(queries->ids[i][end], GL_QUERY_RESULT_AVAILABLE_EXT, &available);
+      if (available != GL_TRUE) {
+        valid = false;
+        break;
+      }
+      renderer->procs.glGetQueryObjectui64vEXT(queries->ids[i][end], GL_QUERY_RESULT_EXT, &stamps[end]);
+    }
+    if (valid) {
+      if (stamps[1] < stamps[0]) {
+        valid = false;
+        break;
+      }
+      result.nanoseconds[queries->stages[i]] += stamps[1] - stamps[0];
+      result.calls[queries->stages[i]]++;
+    }
+  }
+  wlr_egl_restore_context(&prev_ctx);
+  if (valid) {
+    *times = result;
+  }
+  return valid;
+}
+
 static struct wlr_render_timer* fx_render_timer_create(struct wlr_renderer* wlr_renderer) {
   struct fx_renderer* renderer = fx_get_renderer(wlr_renderer);
   if (!renderer->exts.EXT_disjoint_timer_query) {
@@ -340,6 +416,13 @@ static struct wlr_render_timer* fx_render_timer_create(struct wlr_renderer* wlr_
   }
   timer->base.impl = &render_timer_impl;
   timer->renderer = renderer;
+  if (renderer->stage_profiling) {
+    timer->stages = calloc(1, sizeof(*timer->stages));
+    if (timer->stages == NULL) {
+      free(timer);
+      return NULL;
+    }
+  }
 
   struct wlr_egl_context prev_ctx;
   wlr_egl_make_current(renderer->egl, &prev_ctx);
@@ -356,9 +439,10 @@ static int fx_get_render_time(struct wlr_render_timer* wlr_timer) {
   struct wlr_egl_context prev_ctx;
   wlr_egl_make_current(renderer->egl, &prev_ctx);
 
-  GLint64 disjoint;
-  renderer->procs.glGetInteger64vEXT(GL_GPU_DISJOINT_EXT, &disjoint);
-  if (disjoint) {
+  GLint disjoint = GL_FALSE;
+  glGetIntegerv(GL_GPU_DISJOINT_EXT, &disjoint);
+  timer->disjoint |= disjoint != GL_FALSE;
+  if (timer->disjoint) {
     wlr_log(WLR_ERROR, "a disjoint operation occurred and the render timer is invalid");
     wlr_egl_restore_context(&prev_ctx);
     return -1;
@@ -388,6 +472,12 @@ static void fx_render_timer_destroy(struct wlr_render_timer* wlr_timer) {
   struct wlr_egl_context prev_ctx;
   wlr_egl_make_current(renderer->egl, &prev_ctx);
   renderer->procs.glDeleteQueriesEXT(1, &timer->id);
+  if (timer->stages != NULL) {
+    for (unsigned i = 0; i < timer->stages->count; i++) {
+      renderer->procs.glDeleteQueriesEXT(2, timer->stages->ids[i]);
+    }
+    free(timer->stages);
+  }
   wlr_egl_restore_context(&prev_ctx);
   free(timer);
 }

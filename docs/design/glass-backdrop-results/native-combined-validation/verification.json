@@ -1,0 +1,34 @@
+{
+  "headless_run": "20261210-214905-337640",
+  "phases": 48,
+  "timed_frames": 596,
+  "missing_timers": 0,
+  "idle_frames": 0,
+  "headless_output_pixels": [
+    1280,
+    720
+  ],
+  "native_live_scratch_cache_bytes": 4838400,
+  "native_combined_scratch_cache_bytes": 4838400,
+  "frosting_glass_scratch_cache_bytes": 8524800,
+  "moving_native_live_backdrop_blur_calls": [
+    2,
+    2
+  ],
+  "moving_native_combined_backdrop_blur_material_calls": [
+    1,
+    1,
+    0
+  ],
+  "interior_body_exact_match_regions": {
+    "scale_1": "440x240+80+120",
+    "scale_1.25": "560x310+95+145"
+  },
+  "whole_capture_max_channel_difference": {
+    "wallpaper_1": 31,
+    "scroll_1": 41,
+    "wallpaper_1.25": 57,
+    "scroll_1.25": 36
+  },
+  "scope": "Headless functional validation only, not a physical performance result. Differences above one RGB code are confined to title bar and corner edges in these captures."
+}

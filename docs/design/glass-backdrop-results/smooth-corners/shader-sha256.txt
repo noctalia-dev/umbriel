@@ -1,0 +1,2 @@
+4759f5006df9f5039d83085852bf305f536b9d3615243101bdc12f8c9df2cb07  tests/fixtures/glass/rounded-prototype.glsl
+ba198081b3c9284459ad13c1fe59334e7622771a17a75767055abb8ba48691e3  examples/effects/backdrop/glass/shader.glsl

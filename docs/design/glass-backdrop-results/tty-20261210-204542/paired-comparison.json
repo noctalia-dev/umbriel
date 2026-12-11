@@ -1,0 +1,158 @@
+[
+  {
+    "scale": 1.0,
+    "count": 1,
+    "workload": "move",
+    "off": {
+      "frames": 298,
+      "median_ms": 0.798311,
+      "p95_ms": 1.046389
+    },
+    "native_live": {
+      "frames": 298,
+      "median_ms": 2.196727,
+      "p95_ms": 2.279833
+    },
+    "native_cached": {
+      "frames": 298,
+      "median_ms": 1.1125375,
+      "p95_ms": 1.420535
+    },
+    "glass": {
+      "frames": 298,
+      "median_ms": 2.0599105,
+      "p95_ms": 2.148732
+    },
+    "glass_vs_live_percent": -6.22819767772691
+  },
+  {
+    "scale": 1.0,
+    "count": 1,
+    "workload": "resize",
+    "off": {
+      "frames": 754,
+      "median_ms": 0.9314035,
+      "p95_ms": 1.022816
+    },
+    "native_live": {
+      "frames": 720,
+      "median_ms": 1.898596,
+      "p95_ms": 2.10529
+    },
+    "native_cached": {
+      "frames": 735,
+      "median_ms": 1.351756,
+      "p95_ms": 1.465303
+    },
+    "glass": {
+      "frames": 727,
+      "median_ms": 1.781877,
+      "p95_ms": 1.960606
+    },
+    "glass_vs_live_percent": -6.147648051507537
+  },
+  {
+    "scale": 1.0,
+    "count": 1,
+    "workload": "scroll",
+    "off": {
+      "frames": 720,
+      "median_ms": 0.8858735,
+      "p95_ms": 1.095898
+    },
+    "native_live": {
+      "frames": 720,
+      "median_ms": 1.8394875,
+      "p95_ms": 2.178862
+    },
+    "native_cached": {
+      "frames": 720,
+      "median_ms": 1.26488,
+      "p95_ms": 1.477691
+    },
+    "glass": {
+      "frames": 720,
+      "median_ms": 1.8510084999999998,
+      "p95_ms": 2.074727
+    },
+    "glass_vs_live_percent": 0.6263157537085728
+  },
+  {
+    "scale": 1.25,
+    "count": 1,
+    "workload": "move",
+    "off": {
+      "frames": 298,
+      "median_ms": 0.8671915,
+      "p95_ms": 1.053016
+    },
+    "native_live": {
+      "frames": 298,
+      "median_ms": 2.592024,
+      "p95_ms": 2.668448
+    },
+    "native_cached": {
+      "frames": 298,
+      "median_ms": 1.5871055,
+      "p95_ms": 1.690634
+    },
+    "glass": {
+      "frames": 298,
+      "median_ms": 2.519335,
+      "p95_ms": 2.620004
+    },
+    "glass_vs_live_percent": -2.8043336018493625
+  },
+  {
+    "scale": 1.25,
+    "count": 1,
+    "workload": "resize",
+    "off": {
+      "frames": 721,
+      "median_ms": 1.094818,
+      "p95_ms": 1.150292
+    },
+    "native_live": {
+      "frames": 719,
+      "median_ms": 2.258996,
+      "p95_ms": 2.408117
+    },
+    "native_cached": {
+      "frames": 725,
+      "median_ms": 1.514175,
+      "p95_ms": 1.639716
+    },
+    "glass": {
+      "frames": 720,
+      "median_ms": 2.2214675,
+      "p95_ms": 2.398215
+    },
+    "glass_vs_live_percent": -1.661291122250752
+  },
+  {
+    "scale": 1.25,
+    "count": 1,
+    "workload": "scroll",
+    "off": {
+      "frames": 720,
+      "median_ms": 1.0157669999999999,
+      "p95_ms": 1.216219
+    },
+    "native_live": {
+      "frames": 720,
+      "median_ms": 2.341348,
+      "p95_ms": 2.587204
+    },
+    "native_cached": {
+      "frames": 720,
+      "median_ms": 1.5573365,
+      "p95_ms": 1.735682
+    },
+    "glass": {
+      "frames": 720,
+      "median_ms": 2.2039045,
+      "p95_ms": 2.549646
+    },
+    "glass_vs_live_percent": -5.870272167998936
+  }
+]

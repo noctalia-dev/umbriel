@@ -1,0 +1,29 @@
+warning: Git tree '/home/barrulus/dev/bumbriel' is dirty
+ Umbriel dev-shell | 'just --list' to see available tasks
+check · /home/barrulus/dev/bumbriel/build-benchmark/umbriel
+       · 9 of 581 checks (filter: render/native_combined render/title_bar_blur effect/glass_frame render/blur_composite), one compositor instance each, 2 at a time
+
+  PASS effect/glass_frame                         0.90s
+     │ shared frame coordinates, hairline, clipping, independent alpha, reload, fractional scale and idle scheduling verified
+  PASS render/blur_composite                      1.72s
+     │ direct blur composite matches the stored composite through fades, blur controls, and the overview
+  PASS render/native_combined_composite           1.61s
+     │ direct blur composite matches the stored composite through fades, blur controls, and the overview
+  PASS render/native_combined_damage              5.86s
+     │ combined native damage matches full repaint across scales/transforms; client requests retain existing behavior
+  PASS render/native_combined_damage_flipped      6.05s
+     │ combined native damage matches full repaint across scales/transforms; client requests retain existing behavior
+  PASS render/native_combined_refocus             4.52s
+     │ opaque title bars retain their background across overview and IPC refocus with blur
+     │ light unfocused title bars meet their borders without curved backdrop gaps
+     │ transparent-border title bars retained rounded corners through focus, blur, scaling, and window overrides
+  PASS render/native_combined_title_bar           6.56s
+     │ title bar blur follows window rules, scaling, dragging, overview, close animations, and transparent content corners
+  PASS render/title_bar_blur                      6.42s
+     │ title bar blur follows window rules, scaling, dragging, overview, close animations, and transparent content corners
+  PASS render/title_bar_blur_refocus              4.51s
+     │ opaque title bars retain their background across overview and IPC refocus with blur
+     │ light unfocused title bars meet their borders without curved backdrop gaps
+     │ transparent-border title bars retained rounded corners through focus, blur, scaling, and window overrides
+
+  9 passed · 20.60s

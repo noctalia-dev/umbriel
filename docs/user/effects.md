@@ -32,6 +32,7 @@ Bundled presets:
 | `squash`     | animation | `[animation.windows_move] effect = "squash"`                                                                                               |
 | `pulse`      | border    | `[effects] border = "pulse"`                                                                                                               |
 | `audio`      | border    | `[effects] border = "audio"`; brightness follows the lowest external spectrum band.                                                        |
+| `glass`      | backdrop  | `[[window_rule]] backdrop_effect = "glass"`; smooth native frosting with a rounded refractive bevel.                                       |
 | `scanlines`  | window    | `[effects] window = "scanlines"`                                                                                                           |
 | `vignette`   | screen    | `[effects] screen = "vignette"`                                                                                                            |
 | `glow`       | cursor    | `[effects] cursor = "glow"`                                                                                                                |
@@ -263,7 +264,42 @@ vec4 backdrop(vec2 uv) {
 
 The last matching rule that sets `backdrop_effect` wins. Set it to `"off"` or `""`, or remove the selection, to disable the custom shader. Native blur then follows the usual blur settings. Missing or invalid shaders also fall back to those settings. An unselected preset adds no backdrop rendering or animation work.
 
-Backdrop selection is preset-only, with no global selector or runtime selection action. Each client area, title bar, and popup uses its own normalized coordinates, size, and previous-result history. Sampling is limited to that surface's rectangle; padding and desktop-coordinate uniforms are not exposed.
+Backdrop selection is preset-only, with no global selector or runtime selection action. Each client area, title bar, and popup uses its own normalized coordinates, size, and previous-result history. Existing `umbriel_sample` sampling is limited to that surface's rectangle. The proposed native-blur inputs below can also sample a declared surrounding margin; desktop-coordinate uniforms are not exposed.
+
+### Glass backdrop inputs (proposed API)
+
+The bundled `backdrop/glass/effect.toml` prototype uses native downsampled blur for smooth frosting, then refracts the blurred scene through a rounded bevel before the client is composited. Raw scene sampling is also available to custom materials. It adds no time input and requests no continuous frames. Include the preset, then select `backdrop_effect = "glass"` in a window rule. `examples/effects/backdrop/glass/foot.toml` demonstrates Foot with app ID `footclient`, `corner_radius = 10`, no native borders, and `blur_ignore_alpha = 0.01` for a client background alpha of 0.05.
+
+These settings and helpers are **proposed API**, not a stable multipass framework:
+
+```toml
+[effects.preset.glass]
+kind = "backdrop"
+shader = "shader.glsl"
+
+[effects.preset.glass.backdrop_input]
+blur_radius = 5
+blur_passes = 3
+padding = 32
+include_title_bar = true
+```
+
+| Key                                | Default | Meaning                                                                                                                                                                 |
+| ---------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `backdrop_input.blur_radius`       | `0`     | Native blur radius in logical pixels, 0–16. Zero disables the additional blur input. This is a dual-Kawase kernel parameter, not Gaussian sigma.                        |
+| `backdrop_input.blur_passes`       | `3`     | Native downsample levels, 1–5. The result stays at half resolution, sampled bilinearly by the material.                                                                 |
+| `backdrop_input.padding`           | `0`     | Maximum displacement outside the surface, 0–256 logical pixels. Kernel support is added internally. This is sampling space, not space the shader may paint.             |
+| `backdrop_input.include_title_bar` | `false` | Shade a translucent compositor title bar and its client as one frame, with a faint separator. The client alpha mask and title-bar alpha eligibility remain independent. |
+
+`umbriel_sample_backdrop(uv)` and `umbriel_sample_blurred(uv)` use the same surface-normalized coordinates as `umbriel_sample(uv)`, including after output rotation and fractional scaling. The new helpers accept coordinates outside `[0,1]` within the declared padding. They clamp at the available scene boundary, not at the window edge. For example, offset both inputs by `normal * displacement / umbriel_size`, then mix and tint their premultiplied RGBA results. Without enabled blur, the blurred helper reads the same raw scene as the new raw helper.
+
+The native blur uses the live scene rather than the bottom-layer cache. Its radius and levels are independent of `[appearance.blur]`; native brightness, contrast, saturation and noise are not applied to this input. Windows can therefore select glass with native blur disabled. A preset that neither enables nor reads the blurred input allocates no blur buffers. Existing shaders and the original `umbriel_sample` behaviour are unchanged.
+
+With `include_title_bar = true`, `uv` and `umbriel_size` describe the combined title-bar/client rectangle. Its outer perimeter has one bevel; the internal join has none. A one-logical-pixel separator uses 10% white when focused and 6% when unfocused. The title bar must be enabled and translucent, with its background alpha at least `blur_ignore_alpha`. Opaque bars, hidden bars and presets that leave this proposed setting disabled retain the existing behavior. This compositor change requires restarting an older prototype binary; subsequent preset changes reload normally.
+
+Blur support participates in visibility, damage and animation captures. Finished material still uses the existing window corners, alpha threshold, clipping and capture policy. Preset reloads, shader errors and render failures follow the existing effect handling. The demonstration material preserves premultiplied alpha; client text is drawn afterwards. It currently assumes radius-10 corners, so adjust its radius constant if your window rule differs.
+
+See [the prototype evaluation](../design/glass-backdrop.md) for timings, memory, limitations and reproducible captures.
 
 ### What a window effect sees
 

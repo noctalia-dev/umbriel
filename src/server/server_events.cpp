@@ -379,6 +379,7 @@ namespace umbriel {
     for (const auto& output : m_outputs) {
       wlr_output* wlrOutput = output->wlr();
       wlr_output_init_render(wlrOutput, newAllocator, newRenderer);
+      output->resetFrameBenchmark();
       wlr_output_schedule_frame(wlrOutput);
     }
 

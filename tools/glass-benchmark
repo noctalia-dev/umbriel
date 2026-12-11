@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Controlled TTY benchmark; the normal prototype launcher remains interactive.
+set -euo pipefail
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+driver="$repo/tests/glass/benchmark.py"
+die() { printf '%s\n' "$*" >&2; exit 1; }
+case "${1:-}" in
+  --compositor) exec python3 "$driver" compositor "${2:?missing results directory}" ;;
+  --report) exec python3 "$driver" report "${2:?missing results directory}" ;;
+  --help|-h)
+    cat <<EOF
+Usage: $0 [--prepare | --headless-smoke] [benchmark options]
+Log out, log into a local TTY, then run without a mode flag for physical testing.
+Options: --size 640x400 --counts 1 --scales 1,1.25 --seconds 3
+         --warmup 1 --repeats 2 --hz 60 --output NAME --captures
+         --wallpaper PATH --profile realistic|synthetic --build-dir build-benchmark
+         --modes off,native_live,native_combined,native_cached,frosting,glass --stage-timings
+--prepare validates an isolated config without starting a session.
+--headless-smoke exercises all paths quickly; not a physical performance result.
+--report DIRECTORY regenerates the CSV/JSON summary from raw measurements.
+Default: current Papers wallpaper, one glass window, optimized build.
+Scrolling adds one opaque document behind the glass. Stacking requires --counts.
+Frosting uses the glass path without refraction, tint or highlights.
+Native combined shares title/client blur and retains the native final composite.
+Stage timing is opt-in; timestamp queries add measurement overhead.
+The interactive production-matching prototype is still: tools/glass-session
+EOF
+    exit 0 ;;
+esac
+mode='tty'
+case "${1:-}" in
+  --prepare) mode=prepare; shift ;;
+  --headless-smoke) mode=smoke; shift ;;
+esac
+results="$repo/build-debug/glass-benchmark/$(date +%Y%m%d-%H%M%S)-$$"
+if [[ $mode == smoke ]]; then
+  exec python3 "$driver" smoke "$results" --size 480x280 --seconds .3 --warmup .2 --counts 1 --repeats 1 "$@"
+fi
+python3 "$driver" prepare "$results" "$@"
+[[ $mode == prepare ]] && exit 0
+# shellcheck source=tools/lib/tty-session.sh
+source "$repo/tools/lib/tty-session.sh"
+umbriel_require_tty
+# Share the interactive launcher's lock, but never start its desktop services.
+exec 9>"$XDG_RUNTIME_DIR/umbriel-glass-launch.lock"
+flock -n 9 || die 'Another prototype launcher is running.'
+python3 "$driver" tty "$results"
+python3 "$driver" report "$results" | tee "$results/report.txt"

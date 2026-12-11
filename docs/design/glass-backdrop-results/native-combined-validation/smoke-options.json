@@ -1,0 +1,36 @@
+{
+  "command": "smoke",
+  "profile": "realistic",
+  "build_dir": "/home/barrulus/dev/bumbriel/build-benchmark",
+  "wallpaper": {
+    "source": "/home/barrulus/Pictures/Wallpapers/Wallhaven/wallhaven-9oe8yd.jpg",
+    "source_sha256": "3c5fc5cbe17af37939f0c92a4688d6af02bd0461f3d18205248b8310f212274e",
+    "png_sha256": "975403d40c0db7f9a901c1c5b6a177b46db99bd1d88490533773bb29778fa5a3",
+    "fit": "cover"
+  },
+  "size": "480x280",
+  "counts": [
+    1
+  ],
+  "scales": [
+    1.0,
+    1.25
+  ],
+  "seconds": 0.3,
+  "warmup": 0.2,
+  "repeats": 1,
+  "hz": 60,
+  "output": null,
+  "captures": true,
+  "stage_timings": true,
+  "modes": [
+    "off",
+    "native_live",
+    "native_combined",
+    "native_cached",
+    "frosting",
+    "glass"
+  ],
+  "width": 480,
+  "height": 280
+}

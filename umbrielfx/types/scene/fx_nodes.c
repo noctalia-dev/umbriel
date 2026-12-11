@@ -273,6 +273,15 @@ void wlr_scene_blur_set_alpha(struct wlr_scene_blur* blur, float alpha) {
   scene_node_update(&blur->node, NULL);
 }
 
+void wlr_scene_blur_set_unmasked_box(struct wlr_scene_blur* blur, const struct wlr_box* box) {
+  const struct wlr_box next = box != NULL ? *box : (struct wlr_box){0};
+  if (wlr_box_equal(&blur->unmasked_box, &next)) {
+    return;
+  }
+  blur->unmasked_box = next;
+  scene_node_update(&blur->node, NULL);
+}
+
 void wlr_scene_blur_set_ignore_alpha(struct wlr_scene_blur* blur, float ignore_alpha) {
   if (blur->ignore_alpha == ignore_alpha) {
     return;

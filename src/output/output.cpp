@@ -11,6 +11,7 @@
 #include "output/colorimetry.h"
 #include "output/cursor_plane_pace.h"
 #include "output/format_sequence.h"
+#include "output/frame_benchmark.h"
 #include "output/frame_schedule.h"
 #include "output/gamma_transition.h"
 #include "output/hdr_format.h"
@@ -226,6 +227,7 @@ namespace umbriel {
         m_hdrStaticMetadata(hdrStaticMetadataForOutput(output)), m_scanoutSurface(output) {
     m_output->data = this;
     wlr_output_init_render(m_output, m_server->allocator(), m_server->renderer());
+    resetFrameBenchmark();
     // Create the scene output before the initial configuration so startup and
     // resume modesets carry rendered content instead of wlroots' empty buffer.
     m_sceneOutput = wlr_scene_output_create(m_server->scene(), m_output);
@@ -1754,7 +1756,13 @@ namespace umbriel {
     wlr_surface_set_preferred_buffer_scale(surface, static_cast<int32_t>(std::ceil(self->m_output->scale)));
   }
 
+  void Output::resetFrameBenchmark() {
+    m_benchmark.reset();
+    m_benchmark = FrameBenchmark::create(m_server->renderer(), m_output->name);
+  }
+
   Output::~Output() {
+    m_benchmark.reset();
     m_server->unregisterAnimatable(m_zoom.get());
     if (m_backgroundPopupUpdate.link.next != nullptr) {
       wl_list_remove(&m_backgroundPopupUpdate.link);
@@ -2494,9 +2502,15 @@ namespace umbriel {
         sceneOptions.workspace_to = m_workspaceGroup->revealRoot(true);
       }
       bool built = false;
+      if (m_benchmark != nullptr) {
+        sceneOptions.timer = m_benchmark->begin();
+      }
       {
         UMBRIEL_ZONE("Output::buildState");
         built = wlr_scene_output_build_state(m_sceneOutput, &state, &sceneOptions);
+      }
+      if (m_benchmark != nullptr) {
+        m_benchmark->built();
       }
       if (!built && sceneOptions.require_animation_success) {
         // Reject the incomplete frame and resume native slide at the same progress.
@@ -2602,6 +2616,9 @@ namespace umbriel {
         }
       }
 
+      if (m_benchmark != nullptr) {
+        m_benchmark->submitted(m_output->commit_seq, commitOk);
+      }
       wlr_output_state_finish(&state);
       m_inFrame = false;
       commitFailed = !commitOk;
@@ -2700,6 +2717,9 @@ namespace umbriel {
 
   void Output::handlePresent(void* data) {
     const auto* event = static_cast<const wlr_output_event_present*>(data);
+    if (m_benchmark != nullptr) {
+      m_benchmark->presented(*event);
+    }
 #ifdef TRACY_ENABLE
     if (event->presented) {
       if (m_tracyIntervalPlot == nullptr) {

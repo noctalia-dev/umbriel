@@ -245,12 +245,14 @@ layer_client = executable(
   'layer-client',
   [
     'harness/clients/layer_client.cpp',
+    viewporter_client_h,
+    viewporter_client_c,
     layer_shell_client_h,
     layer_shell_client_c,
     xdg_shell_client_h,
     xdg_shell_client_c,
   ],
-  dependencies: [wayland_client_dep],
+  dependencies: [wayland_client_dep, cairo_dep],
 )
 
 # Harness helper that checks whether a Wayland global is visible to a newly
@@ -339,7 +341,7 @@ unmap_client = executable(
     tearing_control_client_h,
     tearing_control_client_c,
   ],
-  dependencies: [wayland_client_dep],
+  dependencies: [wayland_client_dep, cairo_dep],
 )
 
 # Harness helper that creates a grabbed XDG popup and reports its dismissal.

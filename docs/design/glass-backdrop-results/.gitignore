@@ -1,0 +1,4 @@
+# Retain raw runs and personal-wallpaper captures locally; reproduce with tools/glass-benchmark.
+*.tar.gz
+tty-*/*.png
+native-combined-validation/*.png

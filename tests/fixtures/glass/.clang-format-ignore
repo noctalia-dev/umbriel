@@ -1,0 +1,5 @@
+# Preserve the supplied reference shaders byte-for-byte.
+lysec-original.glsl
+fragment-main.glsl
+fragment-bg-hblur.glsl
+fragment-bg-vblur.glsl

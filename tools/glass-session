@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Run the local glass prototype through the production systemd session setup.
+set -euo pipefail
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+binary="$repo/build-debug/umbriel"
+config="$repo/build-debug/glass-session/config.toml"
+
+die() { printf '%s\n' "$*" >&2; exit 1; }
+
+case "${1:-}" in
+  --help|-h)
+    cat <<EOF
+Usage: $0 [--check | --foot]
+  No arguments: start the prototype from a Linux TTY after logging out.
+  --check: create the local config if missing and validate it without launching.
+  --foot: open a 960x600 test terminal with production styling and alpha 0.05.
+Config: $config
+EOF
+    exit 0 ;;
+  --foot)
+    shift
+    exec foot --app-id=foot-glass-test --title='Glass prototype test' \
+      --working-directory="$repo" --window-size-pixels=960x600 \
+      --override=colors-dark.alpha=0.05 --override=colors-light.alpha=0.05 "$@" ;;
+  --compositor)
+    # Internal service entry point: inherited by autostart and IPC clients.
+    export PATH="$repo/build-debug:$PATH"
+    export UMBRIEL_PROTOTYPE_REPO="$repo" UMBRIEL_PROTOTYPE_CONFIG="$config"
+    exec "$binary" -c "$config" ;;
+  ''|--check) ;;
+  *) die "Unknown option: $1 (see --help)" ;;
+esac
+
+[[ -x "$binary" ]] || die "Build the prototype first: nix develop --command meson compile -C build-debug"
+mkdir -p "$(dirname -- "$config")"
+if [[ ! -e "$config" ]]; then
+  production="${XDG_CONFIG_HOME:-$HOME/.config}/umbriel/config.toml"
+  [[ -r "$production" ]] || die "Missing production config: $production"
+  python3 - "$production" "$repo" "$config" <<'PY'
+import json
+import pathlib
+import sys
+production, repo, config = sys.argv[1:]
+with open(config, "x") as out:
+    out.write("# Local prototype session; production files are inherited, not copied.\n"
+              "# This file is kept across launches and may be edited.\n"
+              "[include]\nfiles = [\n")
+    for path in (production, str(pathlib.Path(repo) / "examples/effects/backdrop/glass/foot.toml")):
+        out.write(f"  {json.dumps(path)},\n")
+    out.write("]\n\n# Capture the glass visible on screen.\n[effects]\nin_capture = true\n")
+PY
+fi
+"$binary" config validate -c "$config"
+if [[ "${1:-}" = --check ]]; then
+  printf 'Binary: %s\nConfig: %s\n' "$binary" "$config"
+  exit 0
+fi
+
+# shellcheck source=tools/lib/tty-session.sh
+source "$repo/tools/lib/tty-session.sh"
+umbriel_tty_session "$repo/tools/glass-session" --compositor

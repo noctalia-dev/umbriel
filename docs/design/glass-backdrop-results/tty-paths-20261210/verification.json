@@ -1,0 +1,17 @@
+{
+  "runs": {
+    "total": "20261210-211955-321780",
+    "stages": "20261210-212641-322050"
+  },
+  "matching_binary_shader_driver_client_hashes": true,
+  "decoded_wallpaper_sha256": "303b3aced4975a64989b3ca63590242eafeba38ce1c8a680a1d169f8a702a0cf",
+  "exposed_document_pixels_match_at_scales": [
+    1,
+    1.25
+  ],
+  "total_frames": 17472,
+  "stage_frames": 17476,
+  "idle_frames": 0,
+  "missing_completion_or_stage_samples": 0,
+  "failed_measured_commits": 0
+}

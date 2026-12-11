@@ -1,0 +1,32 @@
+warning: Git tree '/home/barrulus/dev/bumbriel' is dirty
+ Umbriel dev-shell | 'just --list' to see available tasks
+check · /home/barrulus/dev/bumbriel/build-debug/umbriel
+       · 10 of 576 checks (filter: effect/glass_inputs effect/glass_frame effect/glass_foot effect/backdrop effect/window_capture render/title_bar_blur render/title_bar_button_radius input/title_bar_pointer input/title_bar_buttons), one compositor instance each, 3 at a time
+
+  PASS effect/backdrop                            2.89s
+     │ raw backdrop input, foreground preservation, native fallback, shader recovery, and disabled frame gating verified
+     │ titlebar and popup inheritance, capture, live reloads, overview, clocks, and teardown verified
+  PASS effect/glass_foot                          0.34s
+     │ demonstration material, 0.05 client alpha, 0.01 threshold, and idle scheduling verified
+  PASS effect/glass_frame                         0.87s
+     │ shared frame coordinates, hairline, clipping, independent alpha, reload, fractional scale and idle scheduling verified
+  PASS effect/glass_inputs                        2.93s
+     │ raw backdrop input, foreground preservation, native fallback, shader recovery, and disabled frame gating verified
+     │ titlebar and popup inheritance, capture, live reloads, overview, clocks, and teardown verified
+  PASS effect/window_capture                      1.62s
+     │ capture policy on grim and a toplevel capture, its reload flip, close-snapshot policy, unmap/remap slot reuse, and frame gating verified
+  PASS input/title_bar_buttons                    1.23s
+     │ the minimize button minimizes a floating window, tiled bars omit it, and title bar rules apply live
+  PASS input/title_bar_pointer                    0.55s
+     │ modifier-free title bar controls passed without client input leakage
+  PASS render/title_bar_blur                      6.85s
+     │ title bar blur follows window rules, scaling, dragging, overview, close animations, and transparent content corners
+  PASS render/title_bar_blur_refocus              4.64s
+     │ opaque title bars retain their background across overview and IPC refocus with blur
+     │ light unfocused title bars meet their borders without curved backdrop gaps
+     │ transparent-border title bars retained rounded corners through focus, blur, scaling, and window overrides
+  PASS render/title_bar_button_radius             7.35s
+     │ button radii inherit window corners, reload live, scale, and survive overview and close snapshots
+
+  slowest: render/title_bar_button_radius 7.35s · render/title_bar_blur 6.85s · render/title_bar_blur_refocus 4.64s · effect/glass_inputs 2.93s · effect/backdrop 2.89s
+  10 passed · 9.81s

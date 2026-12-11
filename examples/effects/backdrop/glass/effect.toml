@@ -1,0 +1,10 @@
+# Prototype API; including this file does not activate glass.
+[effects.preset.glass]
+kind = "backdrop"
+shader = "shader.glsl"
+
+[effects.preset.glass.backdrop_input]
+blur_radius = 5
+blur_passes = 3
+padding = 32
+include_title_bar = true

@@ -1,0 +1,2 @@
+5b599ff6acd0bc6f75b6fb51783c97ee25454b91dd244d16996103db978614cd  tests/fixtures/glass/initial-prototype.glsl
+34b262db4d20428242a15100fcc3718a2d641ec5924b4bf9e8c91c8f8679c4a8  tests/fixtures/glass/lysec-original.glsl

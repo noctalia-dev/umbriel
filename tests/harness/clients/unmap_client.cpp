@@ -33,6 +33,7 @@
 // REQUEST_FULLSCREEN_BEFORE_INITIAL_COMMIT includes the request in the first configure. FULLSCREEN_OUTPUT names
 // the output supplied to fullscreen requests, including the `f` command.
 // REQUEST_FULLSCREEN_AFTER_CONFIGURE requests fullscreen after the initial configure but before mapping a buffer.
+// SCROLL_DOCUMENT paints an opaque document; S scrolls four pixels and 0 resets, acknowledging with "scrolled N".
 // REPAINT_ON_STDIN makes R/G/B request a frame callback, then commit a fresh red/green/blue buffer.
 // FILL_COLOR=<ARGB> paints the buffer that colour (default 0xFF5577AA), so screenshots can tell windows apart.
 // OPAQUE_BUFFER uses XRGB so the compositor can cull completely covered clients.
@@ -49,6 +50,7 @@
 // QUEUE_CONFIGURES_ON_STDIN makes `h` hold every later configure in order, `r` commit the oldest held configure,
 // and `b` commit the current buffer without acknowledging a configure.
 
+#include "benchmark_document.h"
 #include "color-management-v1-client-protocol.h"
 #include "content-type-v1-client-protocol.h"
 #include "parse_ints.h"
@@ -137,6 +139,9 @@ namespace {
     bool mapped = false;
     wl_callback* repaintFrame = nullptr;
     uint32_t repaintColor = 0;
+    bool scrollDocument = false;
+    unsigned scrollOffset = 0;
+    BenchmarkDocument document;
     bool closed = false;
     bool redrawOnClose = false;
     bool redrawOnceOnClose = false;
@@ -340,7 +345,11 @@ namespace {
       close(fd);
       return buffer;
     }
-    std::fill_n(static_cast<uint32_t*>(buffer.pixels), buffer.size / sizeof(uint32_t), state.fillColor);
+    if (state.scrollDocument) {
+      state.document.paint(buffer.pixels, width, height, state.scrollOffset);
+    } else {
+      std::fill_n(static_cast<uint32_t*>(buffer.pixels), buffer.size / sizeof(uint32_t), state.fillColor);
+    }
 
     wl_shm_pool* pool = wl_shm_create_pool(state.shm, fd, static_cast<int>(buffer.size));
     const uint32_t format = std::getenv("OPAQUE_BUFFER") != nullptr ? WL_SHM_FORMAT_XRGB8888 : WL_SHM_FORMAT_ARGB8888;
@@ -367,7 +376,11 @@ namespace {
     destroyBuffer(state.buffer);
     state.buffer = next;
     wl_display_flush(state.display);
-    std::println("repainted {}", state.fillColor);
+    if (state.scrollDocument) {
+      std::println("scrolled {}", state.scrollOffset);
+    } else {
+      std::println("repainted {}", state.fillColor);
+    }
     std::fflush(stdout);
   }
 
@@ -942,7 +955,9 @@ int main(int argc, char** argv) {
   const bool fullscreenOnStdin = std::getenv("FULLSCREEN_ON_STDIN") != nullptr;
   const bool queueConfiguresOnStdin = std::getenv("QUEUE_CONFIGURES_ON_STDIN") != nullptr;
   const bool repaintOnStdin = std::getenv("REPAINT_ON_STDIN") != nullptr;
-  const bool updateOnStdin = repaintOnStdin
+  state.scrollDocument = std::getenv("SCROLL_DOCUMENT") != nullptr;
+  const bool updateOnStdin = state.scrollDocument
+      || repaintOnStdin
       || updatedContentType != nullptr
       || updatedXdgTag != nullptr
       || updatedTitle != nullptr
@@ -1372,6 +1387,15 @@ int main(int argc, char** argv) {
             wl_display_roundtrip(state.display);
             std::println("configure-committed {}", configure.serial);
             std::fflush(stdout);
+          } else if (state.scrollDocument && state.mapped && (command == 'S' || command == '0')) {
+            if (state.repaintFrame != nullptr) {
+              std::println(stderr, "unmap-client: overlapping scroll commands");
+              return EXIT_FAILURE;
+            }
+            state.scrollOffset = command == '0' ? 0 : (state.scrollOffset + 4) % 4096;
+            state.repaintFrame = wl_surface_frame(state.surface);
+            wl_callback_add_listener(state.repaintFrame, &kRepaintListener, &state);
+            wl_surface_commit(state.surface);
           } else if (repaintOnStdin && state.mapped && (command == 'R' || command == 'G' || command == 'B')) {
             state.repaintColor = command == 'R' ? 0xFFFF0000 : command == 'G' ? 0xFF00FF00 : 0xFF0000FF;
             if (state.repaintFrame == nullptr) {

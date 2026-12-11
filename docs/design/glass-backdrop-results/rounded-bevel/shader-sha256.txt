@@ -1,0 +1,2 @@
+5b599ff6acd0bc6f75b6fb51783c97ee25454b91dd244d16996103db978614cd  tests/fixtures/glass/initial-prototype.glsl
+4759f5006df9f5039d83085852bf305f536b9d3615243101bdc12f8c9df2cb07  tests/fixtures/glass/rounded-prototype.glsl

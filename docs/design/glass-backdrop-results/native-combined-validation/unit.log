@@ -1,0 +1,15 @@
+warning: Git tree '/home/barrulus/dev/bumbriel' is dirty
+error (ignored): SQLite database '/home/barrulus/.cache/nix/eval-cache-v6/416ce8378d7501378b6fd3e11be3dd04ec487aa0ba890d52c33bec826d9326bd.sqlite' is busy
+ Umbriel dev-shell | 'just --list' to see available tasks
+21:45:02.065 [[33mWRN[0m] [[34mconfig[0m] config reload failed; keeping previous configuration
+21:45:02.104 [[33mWRN[0m] [[34mconfig[0m] last message repeated 22 times
+21:45:02.104 [[32mINF[0m] [[34mconfig[0m] no config file found: /tmp/nix-shell.A6YRCu/umbriel-config-tree-328841/user/umbriel/config.toml, using defaults
+21:45:02.105 [[32mINF[0m] [[34mconfig[0m] last message repeated 1 times
+21:45:02.105 [[33mWRN[0m] [[34mconfig[0m] config reload failed; keeping previous configuration
+ok: 227 case(s)
+ok: 50 case(s)
+.............
+----------------------------------------------------------------------
+Ran 13 tests in 0.077s
+
+OK

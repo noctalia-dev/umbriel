@@ -1,0 +1,6 @@
+warning: Git tree '/home/barrulus/dev/bumbriel' is dirty
+ Umbriel dev-shell | 'just --list' to see available tasks
+00:00:00.133 [ERROR] [render/allocator/gbm.c:89] gbm_bo_create failed: Invalid argument
+00:00:00.133 [ERROR] [render/allocator/gbm.c:89] gbm_bo_create failed: Invalid argument
+FAIL: allocate HDR capture targets
+FAIL: HDR capture format 0x30335258

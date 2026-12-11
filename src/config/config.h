@@ -93,7 +93,7 @@ namespace umbriel {
           &DropZoneActions::left,       &DropZoneActions::right,       &DropZoneActions::top,
           &DropZoneActions::bottom,     &DropZoneActions::topLeft,     &DropZoneActions::topRight,
           &DropZoneActions::bottomLeft, &DropZoneActions::bottomRight,
-  };
+      };
 
   // What a tab bar draws in each slot.
   enum class TabBarLook : uint8_t {
@@ -993,6 +993,8 @@ namespace umbriel {
         // Default for honoring client-requested backdrop blur; window rules may override it.
         bool clientRequests = true;
         bool optimized = true;
+        // Experimental live-blur path: share one operation across SSD and client.
+        bool includeTitleBar = false;
         int passes = 2;
         int radius = 5;
         double noise = 0.02;

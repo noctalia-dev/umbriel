@@ -6341,3 +6341,53 @@ UMBRIEL_TEST(deepIncludeChainStopsAtDepthLimit) {
 }
 
 int main() { return RUN_TESTS(); }
+
+UMBRIEL_TEST(backdropInputIsOptInAndParticipatesInReloadEquality) {
+  const TempConfigTree tree;
+  tree.write("glass.glsl", "vec4 backdrop(vec2 uv) { return umbriel_sample_blurred(uv); }");
+  const std::string base = "[effects.preset.glass]\nkind = 'backdrop'\nshader = 'glass.glsl'\n";
+  tree.write("config.toml", base);
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(tree.path("config.toml"), true);
+  CHECK(store.reload().success);
+  const auto before = store.config().effects;
+  CHECK_EQ(before.presets[0].backdropInput.blurRadius, 0);
+  CHECK(!before.presets[0].backdropInput.includeTitleBar);
+  tree.write(
+      "config.toml",
+      base
+          + "[effects.preset.glass.backdrop_input]\nblur_radius = 5\nblur_passes = 3\npadding = 16\ninclude_title_bar "
+            "= true\n"
+  );
+  CHECK(store.reload().success);
+  const auto& after = store.config().effects;
+  CHECK(before != after);
+  CHECK_EQ(after.presets[0].backdropInput.blurRadius, 5);
+  CHECK_EQ(after.presets[0].backdropInput.blurPasses, 3);
+  CHECK_EQ(after.presets[0].backdropInput.padding, 16);
+  CHECK(after.presets[0].backdropInput.includeTitleBar);
+  tree.write(
+      "config.toml", base + "[effects.preset.glass.backdrop_input]\nblur_radius = 999\nblur_passes = 0\npadding = -1\n"
+  );
+  CHECK(store.reload().success);
+  CHECK(containsDiagnostic(store, "blur_radius"));
+  CHECK(containsDiagnostic(store, "blur_passes"));
+  CHECK(containsDiagnostic(store, "padding"));
+}
+
+UMBRIEL_TEST(nativeCombinedBlurIsOptInAndReloadable) {
+  const TempConfigTree tree;
+  tree.write("config.toml", "[appearance.blur]\noptimized = false\n");
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(tree.path("config.toml"), true);
+  CHECK(store.reload().success);
+  const auto before = store.config().appearance.blur;
+  CHECK(!before.includeTitleBar);
+  tree.write("config.toml", "[appearance.blur]\noptimized = false\ninclude_title_bar = true\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().appearance.blur.includeTitleBar);
+  CHECK(before != store.config().appearance.blur);
+  tree.write("config.toml", "[appearance.blur]\ninclude_title_bar = false\n");
+  CHECK(store.reload().success);
+  CHECK(!store.config().appearance.blur.includeTitleBar);
+}

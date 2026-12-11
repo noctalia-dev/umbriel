@@ -11,6 +11,34 @@
 struct fx_renderer;
 struct wlr_output;
 
+// Tracked renderer-owned payloads, excluding swapchains, allocator alignment
+// and driver overhead. Read-only diagnostics shared by tests and profiling.
+struct fx_renderer_stats {
+  uint64_t alloc_count;
+  uint64_t live_scratch_bytes;
+  uint64_t live_cache_bytes;
+};
+struct fx_renderer_stats fx_renderer_get_stats(struct wlr_renderer* renderer);
+
+// Opt-in diagnostic timestamps on existing render timers. These are GPU timeline
+// intervals, including submission gaps, not exclusive shader-busy counters.
+enum fx_render_stage {
+  FX_RENDER_STAGE_BACKDROP,
+  FX_RENDER_STAGE_BLUR,
+  FX_RENDER_STAGE_MATERIAL,
+  FX_RENDER_STAGE_COMPOSITE,
+  FX_RENDER_STAGE_COUNT,
+};
+struct fx_render_stage_times {
+  uint64_t nanoseconds[FX_RENDER_STAGE_COUNT];
+  uint32_t calls[FX_RENDER_STAGE_COUNT];
+};
+void fx_renderer_set_stage_profiling(struct wlr_renderer* renderer, bool enabled);
+// Nonblocking: false means disabled, unavailable, disjoint or truncated. The
+// output is only valid on success. BACKDROP contains the other stages; do not
+// add it to them. BLUR also includes background-cache builds outside BACKDROP.
+bool fx_render_timer_get_stage_times(struct wlr_render_timer* timer, struct fx_render_stage_times* times);
+
 struct wlr_renderer* fx_renderer_create_with_drm_fd(int drm_fd);
 /* Creates through GBM without enumerating EGL devices. */
 struct wlr_renderer* fx_renderer_create_with_drm_fd_gbm(int drm_fd);

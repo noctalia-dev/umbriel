@@ -32,14 +32,7 @@ bool fx_renderer_sdr_direct_matches_composition(struct wlr_buffer* buffer);
 // output buffer's size and effect format.
 bool fx_renderer_optimized_blur_ready(struct wlr_output* output, struct wlr_buffer* buffer, bool needs_no_blur);
 
-struct fx_renderer_stats {
-  uint64_t alloc_count;
-  uint64_t live_scratch_bytes;
-  uint64_t live_cache_bytes;
-};
-
 void fx_renderer_reset_stats_for_test(struct wlr_renderer* renderer);
-struct fx_renderer_stats fx_renderer_get_stats_for_test(struct wlr_renderer* renderer);
 uint64_t fx_framebuffer_bytes(const struct fx_framebuffer* fb);
 
 struct fx_pixel_format {
@@ -201,6 +194,15 @@ void pop_fx_debug(struct fx_renderer* renderer);
 /// Render Timer
 ///
 
+#define FX_STAGE_QUERY_CAPACITY 128
+struct fx_stage_queries {
+  GLuint ids[FX_STAGE_QUERY_CAPACITY][2];
+  enum fx_render_stage stages[FX_STAGE_QUERY_CAPACITY];
+  bool ended[FX_STAGE_QUERY_CAPACITY];
+  unsigned count;
+  bool invalid;
+};
+
 struct fx_render_timer {
   struct wlr_render_timer base;
   struct fx_renderer* renderer;
@@ -208,9 +210,14 @@ struct fx_render_timer {
   struct timespec cpu_end;
   GLuint id;
   GLint64 gl_cpu_end;
+  struct fx_stage_queries* stages;
+  bool disjoint;
 };
 
 bool wlr_render_timer_is_fx(struct wlr_render_timer* timer);
+// Called only while the render pass's EGL context is current. -1 is a no-op.
+int fx_render_stage_begin(struct fx_render_timer* timer, enum fx_render_stage stage);
+void fx_render_stage_end(struct fx_render_timer* timer, int index);
 
 ///
 /// fx_renderer
@@ -244,6 +251,7 @@ struct fx_renderer {
 
   bool is_gles3;
   bool nvidia_sync_workaround;
+  bool stage_profiling;
 
   const char* exts_str;
   struct {

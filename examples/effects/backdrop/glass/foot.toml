@@ -1,0 +1,33 @@
+[include]
+files = ["effect.toml"]
+
+[[window_rule]]
+match.app_id = "^(foot|footclient|foot-glass-test|kitty|rummage)$"
+backdrop_effect = "glass"
+blur_ignore_alpha = 0.01
+corner_radius = 10
+border_width = 0
+outer_border_width = 0
+border_effect = "off"
+
+[[window_rule]]
+match.app_id = "^(foot|footclient|foot-glass-test|kitty)$"
+title_bar = "forced"
+
+# Match each terminal's configured background overlay on the shared glass.
+# Update these with the terminal theme if its background or opacity changes.
+[[window_rule]]
+match.app_id = "^(foot|footclient)$"
+title_bar_background = "#2A115040"
+title_bar_background_unfocused = "#2A115040"
+
+[[window_rule]]
+match.app_id = "^kitty$"
+title_bar_background = "#08080A05"
+title_bar_background_unfocused = "#08080A05"
+
+# The controlled test launcher overrides Foot's normal alpha to 0.05.
+[[window_rule]]
+match.app_id = "^foot-glass-test$"
+title_bar_background = "#2A11500D"
+title_bar_background_unfocused = "#2A11500D"

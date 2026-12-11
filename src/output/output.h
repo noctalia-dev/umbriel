@@ -46,6 +46,7 @@ namespace umbriel {
   enum class SdrGamut;
   enum class SdrTransfer;
   class OutputZoom;
+  class FrameBenchmark;
   class Server;
   class View;
   class WorkspaceGroup;
@@ -63,6 +64,7 @@ namespace umbriel {
     Output& operator=(const Output&) = delete;
 
     wlr_output* wlr() const { return m_output; }
+    void resetFrameBenchmark();
     OutputIdentity identity() const;
     wlr_scene_output* sceneOutput() const { return m_sceneOutput; }
     // Create an opaque scene mask matching a pending configured state. The
@@ -376,6 +378,7 @@ namespace umbriel {
     std::unique_ptr<OutputZoom> m_zoom;
     EffectAudio m_effectAudio{}; // bands and availability latched at the last effect frame
     uint64_t m_effectFrames = 0;
+    std::unique_ptr<FrameBenchmark> m_benchmark;
     float m_effectSeconds = 0.0F;
     bool m_outputEffectsTimed = false; // a visible screen or cursor instance here reads umbriel_time
     std::optional<LiveEffectUniforms> m_effectLiveUniforms; // values latched for the selected screen program

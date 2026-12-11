@@ -1,0 +1,17 @@
+[
+  {
+    "pattern": 0,
+    "half_vs_full_gaussian_mean_absolute_rgb_codes": 0.056490885416666664,
+    "maximum_rgb_code_difference": 2
+  },
+  {
+    "pattern": 1,
+    "half_vs_full_gaussian_mean_absolute_rgb_codes": 0.034895833333333334,
+    "maximum_rgb_code_difference": 1
+  },
+  {
+    "pattern": 2,
+    "half_vs_full_gaussian_mean_absolute_rgb_codes": 0.19229166666666667,
+    "maximum_rgb_code_difference": 2
+  }
+]

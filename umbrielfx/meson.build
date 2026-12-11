@@ -319,6 +319,16 @@ if build_tests
     suite: 'umbrielfx',
   )
 
+  executable(
+    'umbrielfx-glass-test',
+    'tests/glass.c',
+    c_args: umbrielfx_c_args,
+    dependencies: umbrielfx_deps,
+    include_directories: [umbrielfx_inc, umbrielfx_internal_inc],
+    link_with: umbrielfx_lib,
+    build_by_default: false,
+  )
+
   umbrielfx_effects_test = executable(
     'umbrielfx-effects-test',
     'tests/effects.c',

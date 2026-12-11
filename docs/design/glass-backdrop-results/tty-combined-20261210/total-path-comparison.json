@@ -1,0 +1,392 @@
+[
+  {
+    "scale": 1.0,
+    "workload": "move",
+    "native_live": {
+      "frames": 298,
+      "render_complete": {
+        "median_ms": 2.1915945,
+        "p95_ms": 2.307724
+      },
+      "cpu_build": {
+        "median_ms": 0.7595925,
+        "p95_ms": 0.884871
+      },
+      "cpu_submit": {
+        "median_ms": 0.0640075,
+        "p95_ms": 0.080313
+      }
+    },
+    "native_combined": {
+      "frames": 298,
+      "render_complete": {
+        "median_ms": 2.0020685,
+        "p95_ms": 2.066354
+      },
+      "cpu_build": {
+        "median_ms": 0.7125895,
+        "p95_ms": 0.767949
+      },
+      "cpu_submit": {
+        "median_ms": 0.06522549999999999,
+        "p95_ms": 0.083628
+      }
+    },
+    "frosting": {
+      "frames": 298,
+      "render_complete": {
+        "median_ms": 1.98749,
+        "p95_ms": 2.05583
+      },
+      "cpu_build": {
+        "median_ms": 0.733746,
+        "p95_ms": 0.789207
+      },
+      "cpu_submit": {
+        "median_ms": 0.0667725,
+        "p95_ms": 0.073692
+      }
+    },
+    "glass": {
+      "frames": 298,
+      "render_complete": {
+        "median_ms": 2.078242,
+        "p95_ms": 2.156315
+      },
+      "cpu_build": {
+        "median_ms": 0.749549,
+        "p95_ms": 0.829512
+      },
+      "cpu_submit": {
+        "median_ms": 0.07113649999999999,
+        "p95_ms": 0.086466
+      }
+    },
+    "combined_vs_native_percent": -8.647858899080097
+  },
+  {
+    "scale": 1.0,
+    "workload": "resize",
+    "native_live": {
+      "frames": 716,
+      "render_complete": {
+        "median_ms": 2.015982,
+        "p95_ms": 2.151207
+      },
+      "cpu_build": {
+        "median_ms": 0.501098,
+        "p95_ms": 0.755678
+      },
+      "cpu_submit": {
+        "median_ms": 0.0618255,
+        "p95_ms": 0.078173
+      }
+    },
+    "native_combined": {
+      "frames": 733,
+      "render_complete": {
+        "median_ms": 1.753262,
+        "p95_ms": 1.899023
+      },
+      "cpu_build": {
+        "median_ms": 0.424374,
+        "p95_ms": 0.637571
+      },
+      "cpu_submit": {
+        "median_ms": 0.050291,
+        "p95_ms": 0.068935
+      }
+    },
+    "frosting": {
+      "frames": 729,
+      "render_complete": {
+        "median_ms": 1.70979,
+        "p95_ms": 1.893541
+      },
+      "cpu_build": {
+        "median_ms": 0.373809,
+        "p95_ms": 0.66262
+      },
+      "cpu_submit": {
+        "median_ms": 0.046962,
+        "p95_ms": 0.068896
+      }
+    },
+    "glass": {
+      "frames": 738,
+      "render_complete": {
+        "median_ms": 1.8240880000000002,
+        "p95_ms": 1.998861
+      },
+      "cpu_build": {
+        "median_ms": 0.4098155,
+        "p95_ms": 0.693048
+      },
+      "cpu_submit": {
+        "median_ms": 0.0596385,
+        "p95_ms": 0.07804
+      }
+    },
+    "combined_vs_native_percent": -13.031862387660208
+  },
+  {
+    "scale": 1.0,
+    "workload": "scroll",
+    "native_live": {
+      "frames": 720,
+      "render_complete": {
+        "median_ms": 1.953934,
+        "p95_ms": 2.223644
+      },
+      "cpu_build": {
+        "median_ms": 0.5392435,
+        "p95_ms": 0.854471
+      },
+      "cpu_submit": {
+        "median_ms": 0.06512899999999999,
+        "p95_ms": 0.083101
+      }
+    },
+    "native_combined": {
+      "frames": 720,
+      "render_complete": {
+        "median_ms": 1.7707765,
+        "p95_ms": 2.015426
+      },
+      "cpu_build": {
+        "median_ms": 0.496247,
+        "p95_ms": 0.783384
+      },
+      "cpu_submit": {
+        "median_ms": 0.06680849999999999,
+        "p95_ms": 0.08399
+      }
+    },
+    "frosting": {
+      "frames": 720,
+      "render_complete": {
+        "median_ms": 1.7350965,
+        "p95_ms": 2.00588
+      },
+      "cpu_build": {
+        "median_ms": 0.45405,
+        "p95_ms": 0.774388
+      },
+      "cpu_submit": {
+        "median_ms": 0.0634785,
+        "p95_ms": 0.08218
+      }
+    },
+    "glass": {
+      "frames": 715,
+      "render_complete": {
+        "median_ms": 1.833674,
+        "p95_ms": 2.088272
+      },
+      "cpu_build": {
+        "median_ms": 0.472711,
+        "p95_ms": 0.780964
+      },
+      "cpu_submit": {
+        "median_ms": 0.068695,
+        "p95_ms": 0.084254
+      }
+    },
+    "combined_vs_native_percent": -9.373781304793305
+  },
+  {
+    "scale": 1.25,
+    "workload": "move",
+    "native_live": {
+      "frames": 298,
+      "render_complete": {
+        "median_ms": 2.614249,
+        "p95_ms": 2.708529
+      },
+      "cpu_build": {
+        "median_ms": 0.7984180000000001,
+        "p95_ms": 0.884596
+      },
+      "cpu_submit": {
+        "median_ms": 0.06917999999999999,
+        "p95_ms": 0.106623
+      }
+    },
+    "native_combined": {
+      "frames": 298,
+      "render_complete": {
+        "median_ms": 2.3916155000000003,
+        "p95_ms": 2.451517
+      },
+      "cpu_build": {
+        "median_ms": 0.7308840000000001,
+        "p95_ms": 0.781723
+      },
+      "cpu_submit": {
+        "median_ms": 0.06621650000000001,
+        "p95_ms": 0.075473
+      }
+    },
+    "frosting": {
+      "frames": 298,
+      "render_complete": {
+        "median_ms": 2.4295929999999997,
+        "p95_ms": 2.516161
+      },
+      "cpu_build": {
+        "median_ms": 0.7536255000000001,
+        "p95_ms": 0.835512
+      },
+      "cpu_submit": {
+        "median_ms": 0.07083300000000001,
+        "p95_ms": 0.086053
+      }
+    },
+    "glass": {
+      "frames": 298,
+      "render_complete": {
+        "median_ms": 2.5425649999999997,
+        "p95_ms": 2.657909
+      },
+      "cpu_build": {
+        "median_ms": 0.754991,
+        "p95_ms": 0.847085
+      },
+      "cpu_submit": {
+        "median_ms": 0.07084950000000001,
+        "p95_ms": 0.091409
+      }
+    },
+    "combined_vs_native_percent": -8.516155117588253
+  },
+  {
+    "scale": 1.25,
+    "workload": "resize",
+    "native_live": {
+      "frames": 720,
+      "render_complete": {
+        "median_ms": 2.2743655,
+        "p95_ms": 2.422165
+      },
+      "cpu_build": {
+        "median_ms": 0.372563,
+        "p95_ms": 0.614764
+      },
+      "cpu_submit": {
+        "median_ms": 0.0404015,
+        "p95_ms": 0.055915
+      }
+    },
+    "native_combined": {
+      "frames": 720,
+      "render_complete": {
+        "median_ms": 2.0566120000000003,
+        "p95_ms": 2.228128
+      },
+      "cpu_build": {
+        "median_ms": 0.3514575,
+        "p95_ms": 0.568824
+      },
+      "cpu_submit": {
+        "median_ms": 0.038042,
+        "p95_ms": 0.055025
+      }
+    },
+    "frosting": {
+      "frames": 720,
+      "render_complete": {
+        "median_ms": 2.0860335,
+        "p95_ms": 2.273019
+      },
+      "cpu_build": {
+        "median_ms": 0.347103,
+        "p95_ms": 0.587299
+      },
+      "cpu_submit": {
+        "median_ms": 0.036091,
+        "p95_ms": 0.054443
+      }
+    },
+    "glass": {
+      "frames": 719,
+      "render_complete": {
+        "median_ms": 2.265814,
+        "p95_ms": 2.438817
+      },
+      "cpu_build": {
+        "median_ms": 0.383644,
+        "p95_ms": 0.629657
+      },
+      "cpu_submit": {
+        "median_ms": 0.04462,
+        "p95_ms": 0.061049
+      }
+    },
+    "combined_vs_native_percent": -9.57425268717802
+  },
+  {
+    "scale": 1.25,
+    "workload": "scroll",
+    "native_live": {
+      "frames": 720,
+      "render_complete": {
+        "median_ms": 2.3671405,
+        "p95_ms": 2.629687
+      },
+      "cpu_build": {
+        "median_ms": 0.5436855,
+        "p95_ms": 0.855415
+      },
+      "cpu_submit": {
+        "median_ms": 0.06751399999999999,
+        "p95_ms": 0.083802
+      }
+    },
+    "native_combined": {
+      "frames": 720,
+      "render_complete": {
+        "median_ms": 2.1401515,
+        "p95_ms": 2.388821
+      },
+      "cpu_build": {
+        "median_ms": 0.4788635,
+        "p95_ms": 0.782004
+      },
+      "cpu_submit": {
+        "median_ms": 0.0671555,
+        "p95_ms": 0.084795
+      }
+    },
+    "frosting": {
+      "frames": 720,
+      "render_complete": {
+        "median_ms": 2.130694,
+        "p95_ms": 2.422754
+      },
+      "cpu_build": {
+        "median_ms": 0.45393399999999995,
+        "p95_ms": 0.790207
+      },
+      "cpu_submit": {
+        "median_ms": 0.06286800000000001,
+        "p95_ms": 0.078415
+      }
+    },
+    "glass": {
+      "frames": 720,
+      "render_complete": {
+        "median_ms": 2.2546935,
+        "p95_ms": 2.537371
+      },
+      "cpu_build": {
+        "median_ms": 0.4631405,
+        "p95_ms": 0.785507
+      },
+      "cpu_submit": {
+        "median_ms": 0.062833,
+        "p95_ms": 0.080792
+      }
+    },
+    "combined_vs_native_percent": -9.589164648232751
+  }
+]

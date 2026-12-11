@@ -1,0 +1,60 @@
+// Adapted from Liquid Glass Studio by Charles Yin (36e8ef2).
+// https://github.com/iyinchao/liquid-glass-studio
+/*
+MIT License
+
+Copyright (c) 2024 Charles Yin
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+// Proposed native-blur input; all optical distances are logical pixels.
+// Match corner_radius = 10 in the window rule. No time input: static glass sleeps.
+vec4 backdrop(vec2 uv) {
+  vec2 size = max(umbriel_size, vec2(1.0));
+  vec2 p = (uv - 0.5) * size;
+  vec2 halfSize = size * 0.5;
+  float radius = min(10.0, min(halfSize.x, halfSize.y));
+  vec2 q = abs(p) - halfSize + radius;
+  vec2 outside = max(q, 0.0);
+  float lengthOutside = length(outside);
+  float distance = max(0.0, radius - lengthOutside - min(max(q.x, q.y), 0.0));
+  // Smooth the medial-axis tie inside the bevel. Choosing an exact nearest
+  // edge there flips the refraction direction with tiny interpolation changes
+  // during resizing or an otherwise identical animation capture.
+  float axis = smoothstep(-3.0, 3.0, q.x - q.y);
+  vec2 innerNormal = normalize(vec2(axis, 1.0 - axis));
+  vec2 normal = normalize(mix(innerNormal, outside / max(lengthOutside, 0.0001), smoothstep(0.0, 3.0, lengthOutside)));
+  normal *= sign(p);
+  float bevel = min(28.0, min(halfSize.x, halfSize.y) * 0.55);
+  float lens = 1.0 - smoothstep(0.0, max(1.0, bevel), distance);
+  // Both inputs are refracted before the compositor draws the client.
+  vec2 refracted = uv + normal * (distance * 0.68 * lens) / size;
+  vec4 frost = umbriel_sample_blurred(refracted);
+  vec4 raw = umbriel_sample_backdrop(refracted);
+  vec4 material = mix(frost, raw, 0.18 * lens * lens);
+  vec3 rgb = material.rgb / max(material.a, 0.0001);
+  float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+  rgb = mix(mix(rgb, vec3(luma), 0.12), vec3(0.18, 0.19, 0.22), 0.18);
+  float facing = dot(normalize(vec2(-0.62, -0.78)), normal);
+  float fresnel = pow(clamp(1.0 - distance / 7.0, 0.0, 1.0), 5.0);
+  float glare = pow(abs(facing), 2.8) * mix(0.62, 1.0, step(0.0, facing));
+  rgb = mix(rgb, vec3(0.94, 0.97, 1.0), fresnel * (0.12 + 0.32 * glare));
+  return vec4(clamp(rgb, 0.0, 1.0) * material.a, material.a);
+}

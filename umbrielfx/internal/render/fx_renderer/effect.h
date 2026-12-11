@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <umbrielfx/render/effect.h>
+#include <umbrielfx/types/fx/blur_data.h>
 #include <wayland-server-core.h>
 #include <wayland-server-protocol.h>
 #include <wlr/util/box.h>
@@ -14,6 +15,8 @@ struct fx_animation_history;
 struct fx_gles_render_pass;
 struct fx_renderer;
 struct wlr_output;
+
+struct blur_data fx_effect_shader_backdrop_blur(const struct fx_effect_shader* shader, float scale);
 
 #define FX_EFFECT_UNIFORM_CACHE 48
 
@@ -35,6 +38,8 @@ struct fx_effect_shader {
   GLint proj, tex_proj, position, tex, sample_matrix;
   GLint previous_tex, previous_sample_matrix;
   GLint incoming_tex, audio_tex;
+  GLint blurred_tex, blurred_sample_matrix, backdrop_bounds, blurred_bounds;
+  int backdrop_radius, backdrop_passes, backdrop_padding;
   GLint progress, linear_progress, direction, random_seed;
   GLint size, scale, expand;
   bool shape_preserving;
@@ -59,6 +64,7 @@ void fx_effect_shader_bind_parameters(
     struct fx_effect_shader* shader, const struct fx_animation_parameters* parameters
 );
 bool fx_effect_shader_uses_history(const struct fx_effect_shader* shader);
+int fx_effect_shader_backdrop_support(const struct fx_effect_shader* shader, float scale);
 
 // Border geometry in buffer pixels relative to the composite box, in unrotated texture axes.
 struct fx_effect_geometry {
@@ -96,6 +102,7 @@ struct fx_cursor_path {
 
 struct fx_effect_composite {
   struct fx_effect_shader* shader;
+  struct wlr_texture* blurred_texture; // optional native half-resolution backdrop
   const struct fx_animation_parameters* parameters;
   struct wlr_box box;         // node box, buffer px
   struct wlr_box logical_box; // node box, logical
