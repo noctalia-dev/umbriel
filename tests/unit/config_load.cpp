@@ -3609,6 +3609,7 @@ UMBRIEL_TEST(hardwareCursorCanBeDisabled) {
 hardware_cursor = false
 follows_focus = true
 hide_when_typing = true
+feedback_on_launch = true
 )");
 
   ConfigStore& store = umbriel::configStore();
@@ -3619,9 +3620,11 @@ hide_when_typing = true
   CHECK(!store.config().input.cursor.hardwareCursor);
   CHECK(store.config().input.cursor.followsFocus);
   CHECK(store.config().input.cursor.hideWhenTyping);
+  CHECK(store.config().input.cursor.feedbackOnLaunch);
   CHECK(!containsDiagnostic(store, "unknown key input.cursor.hardware_cursor"));
   CHECK(!containsDiagnostic(store, "unknown key input.cursor.follows_focus"));
   CHECK(!containsDiagnostic(store, "unknown key input.cursor.hide_when_typing"));
+  CHECK(!containsDiagnostic(store, "unknown key input.cursor.feedback_on_launch"));
 }
 
 UMBRIEL_TEST(cursorHideTimeoutLoads) {
