@@ -24,6 +24,7 @@
 struct wlr_gamma_control_v1;
 struct wlr_output;
 struct wlr_output_state;
+struct wlr_output_head_v1_state;
 struct wlr_buffer;
 struct wlr_output_layout_output;
 struct wlr_scene_rect;
@@ -120,6 +121,10 @@ namespace umbriel {
     // been closed safely.
     void adoptOutputManagerEnabled(bool enabled);
     void applyOutputManagerLayout(int x, int y);
+    // Stage the configured mode, scale, transform and position on an
+    // output-management head that enables this output. The head otherwise
+    // copies the live backend state, which a never-lit connector lacks.
+    void stageConfiguredHead(wlr_output_head_v1_state& head) const;
     // DPMS power is independent of logical enablement. A powered-off output
     // stays in the logical layout with its workspace and windows intact.
     [[nodiscard]] bool setPowered(bool powered);
@@ -276,6 +281,8 @@ namespace umbriel {
     bool captureExclusionPending(int captureLocks) const;
     void disarmEffectFrame();
     wlr_output_layout_output* addToLayout();
+    // The configured position, or where addToLayout would place the output automatically.
+    std::array<int, 2> configuredPosition() const;
     void arrangeLayer(wlr_scene_tree* tree, const wlr_box* fullArea, wlr_box* usableArea, bool exclusive);
     void updateOptimizedBlur(const wlr_box& fullArea);
     void updateHdrAvailability(bool activationRejected = false);
