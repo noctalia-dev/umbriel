@@ -1,6 +1,9 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <span>
 
 namespace umbriel {
 
@@ -19,5 +22,9 @@ namespace umbriel {
   // which is only selected on the software rendering path when neither the backend nor the
   // renderer has a DRM device file descriptor.
   bool wantsAlignedSoftwareAllocator(int backendDrmFd, int rendererDrmFd);
+
+  // A buffer belongs on the display GPU when the renderer can reach none of the
+  // requested layouts without reading pixels back.
+  bool allocatesOnDisplayGpu(std::span<const uint64_t> modifiers, const std::function<bool(uint64_t)>& needsReadback);
 
 } // namespace umbriel

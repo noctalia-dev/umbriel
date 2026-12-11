@@ -62,6 +62,8 @@ namespace umbriel {
     Output& operator=(const Output&) = delete;
 
     wlr_output* wlr() const { return m_output; }
+    // Binds the output to the server's renderer and the allocator its GPU needs.
+    void initRender();
     OutputIdentity identity() const;
     wlr_scene_output* sceneOutput() const { return m_sceneOutput; }
     // Create an opaque scene mask matching a pending configured state. The

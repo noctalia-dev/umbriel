@@ -26,6 +26,11 @@ bool fx_renderer_check_ext(struct wlr_renderer* renderer, const char* ext);
 const struct wlr_drm_format_set* fx_renderer_get_render_formats(struct wlr_renderer* renderer);
 
 /**
+ * Whether passes reach this DMA-BUF layout only by reading pixels back into it.
+ */
+bool fx_renderer_layout_needs_readback(struct wlr_renderer* renderer, uint32_t format, uint64_t modifier);
+
+/**
  * Enables the NVIDIA GPU completion wait for output passes without an explicit
  * synchronization timeline. Enabled by default; capture synchronization is independent.
  */

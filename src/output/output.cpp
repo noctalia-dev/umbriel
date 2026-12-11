@@ -63,6 +63,26 @@ namespace umbriel {
   namespace {
     constexpr Logger kLog("output");
 
+    // The SDR8 render format for an output with these primary formats: see selectSdr8RenderFormat.
+    uint32_t sdr8RenderFormat(const wlr_drm_format_set* primaryFormats, wlr_renderer* renderer) {
+      const wlr_drm_format_set* renderFormats = fx_renderer_get_render_formats(renderer);
+      return selectSdr8RenderFormat([&](uint32_t fmt) {
+        if (primaryFormats == nullptr || renderFormats == nullptr) {
+          return true;
+        }
+        const wlr_drm_format* display = wlr_drm_format_set_get(primaryFormats, fmt);
+        if (display == nullptr) {
+          return false;
+        }
+        for (size_t i = 0; i < display->len; ++i) {
+          if (wlr_drm_format_set_has(renderFormats, fmt, display->modifiers[i])) {
+            return true;
+          }
+        }
+        return false;
+      });
+    }
+
     // Only inputs read by this screen program can cause damage. An empty but
     // present snapshot still matters to a shader reading feed availability.
     std::optional<LiveEffectUniforms>
@@ -225,7 +245,7 @@ namespace umbriel {
       : m_server(&server), m_output(output), m_defaultScale(output->scale),
         m_hdrStaticMetadata(hdrStaticMetadataForOutput(output)) {
     m_output->data = this;
-    wlr_output_init_render(m_output, m_server->allocator(), m_server->renderer());
+    initRender();
     // Create the scene output before the initial configuration so startup and
     // resume modesets carry rendered content instead of wlroots' empty buffer.
     m_sceneOutput = wlr_scene_output_create(m_server->scene(), m_output);
@@ -1014,23 +1034,7 @@ namespace umbriel {
     const auto isPrimaryFormat = [&](uint32_t fmt) {
       return primaryFormats == nullptr || wlr_drm_format_set_get(primaryFormats, fmt) != nullptr;
     };
-    const wlr_drm_format_set* renderFormats = fx_renderer_get_render_formats(m_server->renderer());
-    const auto sharesLayout = [&](uint32_t fmt) {
-      if (primaryFormats == nullptr || renderFormats == nullptr) {
-        return true;
-      }
-      const wlr_drm_format* display = wlr_drm_format_set_get(primaryFormats, fmt);
-      if (display == nullptr) {
-        return false;
-      }
-      for (size_t i = 0; i < display->len; ++i) {
-        if (wlr_drm_format_set_has(renderFormats, fmt, display->modifiers[i])) {
-          return true;
-        }
-      }
-      return false;
-    };
-    const uint32_t sdr8Format = selectSdr8RenderFormat(sharesLayout);
+    const uint32_t sdr8Format = sdr8RenderFormat(primaryFormats, m_server->renderer());
     if (sdr8Format != DRM_FORMAT_XRGB8888 && m_output->render_format != sdr8Format) {
       kLog.info("output '{}': no XRGB8888 layout shared with the renderer, rendering ARGB8888", m_output->name);
     }
@@ -1764,6 +1768,26 @@ namespace umbriel {
     }
     wlr_fractional_scale_v1_notify_scale(surface, self->m_output->scale);
     wlr_surface_set_preferred_buffer_scale(surface, static_cast<int32_t>(std::ceil(self->m_output->scale)));
+  }
+
+  void Output::initRender() {
+    wlr_allocator* allocator = m_server->allocator();
+    wlr_renderer* renderer = m_server->renderer();
+    // A secondary GPU that shares no XRGB8888 layout with the renderer is drawn through
+    // readback, and its GPU must be able to read the target: allocate it there.
+    if (wlr_output_is_drm(m_output)
+        && wlr_drm_backend_get_parent(m_output->backend) != nullptr
+        && sdr8RenderFormat(wlr_output_get_primary_formats(m_output, allocator->buffer_caps), renderer)
+            != DRM_FORMAT_XRGB8888) {
+      if (wlr_allocator* display = m_server->displayGpuAllocator(m_output->backend)) {
+        allocator = display;
+      } else {
+        kLog.warn("output '{}': no allocator on its GPU, keeping the renderer's", m_output->name);
+      }
+    }
+    if (!wlr_output_init_render(m_output, allocator, renderer)) {
+      kLog.error("output '{}': failed to initialize rendering", m_output->name);
+    }
   }
 
   Output::~Output() {

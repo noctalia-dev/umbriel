@@ -76,6 +76,11 @@ const struct wlr_drm_format_set* fx_renderer_get_render_formats(struct wlr_rende
   return fx_get_render_formats(wlr_renderer);
 }
 
+bool fx_renderer_layout_needs_readback(struct wlr_renderer* wlr_renderer, uint32_t format, uint64_t modifier) {
+  struct fx_renderer* renderer = fx_get_renderer(wlr_renderer);
+  return wlr_drm_format_set_has(&renderer->readback_formats, format, modifier);
+}
+
 // Cursor planes take ARGB8888 with the LINEAR modifier only on some drivers,
 // and NVIDIA's EGL can sample that layout but not render to it. Passes on such
 // buffers render into a renderbuffer and fx_framebuffer_write_back copies the
