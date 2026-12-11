@@ -3747,6 +3747,140 @@ out:
   return ok;
 }
 
+// The sRGB EOTF at half the light: unlike a plain decode, a draw that skipped
+// the LUT would not reproduce its output.
+static double curve_decode_srgb_half(double x) {
+  return 0.5 * (x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4));
+}
+
+// Clears the target black, then draws texture with options. A draw GLES rejects
+// leaves the black clear in place.
+static bool draw_external_texture(
+    struct fixture* fixture, struct wlr_texture* texture, struct wlr_buffer* target,
+    struct fx_render_texture_options options, const uint8_t expected[static 4], const char* label
+) {
+  struct wlr_render_pass* pass = wlr_renderer_begin_buffer_pass(fixture->renderer, target, NULL);
+  if (!check(pass != NULL, label)) {
+    return false;
+  }
+  wlr_render_pass_add_rect(
+      pass,
+      &(struct wlr_render_rect_options){
+          .box = {.width = TEST_WIDTH, .height = TEST_HEIGHT},
+          .color = {.a = 1.0f},
+          .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
+      }
+  );
+  options.base.texture = texture;
+  options.base.dst_box = (struct wlr_box){.width = TEST_WIDTH, .height = TEST_HEIGHT};
+  options.base.filter_mode = WLR_SCALE_FILTER_NEAREST;
+  options.base.blend_mode = WLR_RENDER_BLEND_MODE_NONE;
+  fx_render_pass_add_texture(fx_get_render_pass(pass), &options);
+  bool ok = check(wlr_render_pass_submit(pass), label);
+  uint8_t pixel[4] = {0};
+  ok = fixture_read_display_pixel(fixture, target, TEST_WIDTH / 2, TEST_HEIGHT / 2, pixel) && ok;
+  if (!codes_close(pixel, expected, 2)) {
+    fprintf(stderr, "%s: got %u %u %u %u\n", label, pixel[0], pixel[1], pixel[2], pixel[3]);
+  }
+  return check(codes_close(pixel, expected, 2), label) && ok;
+}
+
+// External-only dmabufs (YUV video) sample through samplerExternalOES, and
+// GLES rejects a draw whose samplers of different types share a unit, so
+// source_lut must stay off unit 0 whether or not a decode LUT is bound. An RGB
+// EGLImage may back GL_TEXTURE_EXTERNAL_OES, so marking an imported view
+// external-only reaches these programs without an external-only allocation.
+// Each case runs on a fresh renderer, so the no-LUT draws come first and meet
+// every program variant with its sampler uniforms at their link-time defaults.
+static bool test_external_texture_sampler_units(struct fixture* fixture) {
+  const float red = 0.75f;
+  const uint8_t expected[4] = {to_u8(0.5f), to_u8(0.25f), to_u8(red), 255};
+  struct wlr_texture* texture = NULL;
+  struct wlr_color_transform* decode = NULL;
+  struct wlr_buffer* target = create_output_buffer(fixture, DRM_FORMAT_ARGB8888, TEST_WIDTH, TEST_HEIGHT);
+  struct wlr_buffer* source = create_output_buffer(fixture, DRM_FORMAT_ABGR8888, TEST_WIDTH, TEST_HEIGHT);
+  struct fx_framebuffer* imported =
+      source != NULL ? fx_framebuffer_get_or_create(fx_get_renderer(fixture->renderer), source) : NULL;
+  bool ok = check(target != NULL && imported != NULL && !imported->owned, "create external texture source");
+  if (!ok) {
+    goto out;
+  }
+  // A client view renders through a renderbuffer, so painting it leaves the
+  // sampling texture uncreated until the import below.
+  struct wlr_render_pass* paint = wlr_renderer_begin_buffer_pass(fixture->renderer, source, NULL);
+  ok = check(paint != NULL && submit_solid_frame(paint, TEST_WIDTH, TEST_HEIGHT, red), "paint external source");
+  ok = check(ok && imported->tex == 0, "painting leaves the sampling texture uncreated") && ok;
+  if (!ok) {
+    goto out;
+  }
+  imported->external_only = true;
+  texture = fx_texture_from_buffer(fixture->renderer, source);
+  if (!check(
+          texture != NULL && fx_get_texture(texture)->target == GL_TEXTURE_EXTERNAL_OES, "import external texture"
+      )) {
+    ok = false;
+    goto out;
+  }
+
+  const struct fx_corner_fradii corners = {4, 4, 4, 4};
+  const struct wlr_fbox sample_box = {.width = TEST_WIDTH, .height = TEST_HEIGHT};
+  ok = draw_external_texture(fixture, texture, target, (struct fx_render_texture_options){0}, expected, "tex_ext draws")
+      && ok;
+  ok = draw_external_texture(
+           fixture, texture, target, (struct fx_render_texture_options){.corners = corners}, expected,
+           "tex_effects_ext draws"
+       )
+      && ok;
+  ok = draw_external_texture(
+           fixture, texture, target, (struct fx_render_texture_options){.sample_box = sample_box}, expected,
+           "tex_clamp_ext draws"
+       )
+      && ok;
+  ok = draw_external_texture(
+           fixture, texture, target, (struct fx_render_texture_options){.corners = corners, .sample_box = sample_box},
+           expected, "tex_clamp_effects_ext draws"
+       )
+      && ok;
+
+  // The pass re-encodes the decoded light as sRGB.
+  enum { kDim = 256 };
+  uint16_t rows[3][kDim];
+  for (size_t channel = 0; channel < 3; channel++) {
+    bake_curve_row(rows[channel], kDim, curve_decode_srgb_half);
+  }
+  const uint8_t halved[4] = {
+      to_u8(linear_to_srgb(0.5f * srgb_to_linear(0.5f))),
+      to_u8(linear_to_srgb(0.5f * srgb_to_linear(0.25f))),
+      to_u8(linear_to_srgb(0.5f * srgb_to_linear(red))),
+      255,
+  };
+  decode = wlr_color_transform_init_lut_3x1d(kDim, rows[0], rows[1], rows[2]);
+  if (!check(decode != NULL, "build decode LUT")) {
+    ok = false;
+    goto out;
+  }
+  ok = draw_external_texture(
+           fixture, texture, target, (struct fx_render_texture_options){.decode_transform = decode}, halved,
+           "tex_ext draws with a decode LUT"
+       )
+      && ok;
+  ok = draw_external_texture(
+           fixture, texture, target, (struct fx_render_texture_options){0}, expected, "tex_ext draws after a decode LUT"
+       )
+      && ok;
+
+out:
+  wlr_color_transform_unref(decode);
+  wlr_texture_destroy(texture);
+  if (source != NULL) {
+    wlr_buffer_drop(source);
+  }
+  if (target != NULL) {
+    wlr_buffer_drop(target);
+  }
+  return ok;
+}
+
 static bool test_shadow_clip_color(struct fixture* fixture) {
   struct wlr_buffer* target = create_output_buffer(fixture, DRM_FORMAT_ABGR8888, 16, 16);
   if (!check(target != NULL, "allocate shadow alpha target")) {
@@ -3953,6 +4087,8 @@ int main(int argc, char* argv[]) {
     ok = test_capture_read_format(&fixture);
   } else if (strcmp(argv[1], "framebuffer-texture-binding") == 0) {
     ok = test_framebuffer_texture_binding(&fixture);
+  } else if (strcmp(argv[1], "external-texture-sampler-units") == 0) {
+    ok = test_external_texture_sampler_units(&fixture);
   } else if (strcmp(argv[1], "sdr-composition-selection") == 0) {
     ok = test_sdr_composition_selection(&fixture);
   } else if (strcmp(argv[1], "sdr-composition-alpha-copy") == 0) {
