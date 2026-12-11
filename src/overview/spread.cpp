@@ -137,30 +137,6 @@ namespace umbriel {
         wlr_scene_node_set_enabled(&background.tree->node, false);
         continue;
       }
-      if (background.shadow != nullptr) {
-        // Laid out like a window's own shadow (SurfaceShadow::update), around the inset instead of a window.
-        const auto& style = config().appearance.shadow;
-        const auto& shadow = config().colors.shadow;
-        const int sigma = style.softness;
-        wlr_scene_node_set_position(
-            &background.shadow->node, full.x - sigma + style.offsetX, full.y - sigma + style.offsetY
-        );
-        wlr_scene_shadow_set_size(background.shadow, full.width + sigma * 2, full.height + sigma * 2);
-        wlr_scene_shadow_set_blur_sigma(background.shadow, static_cast<float>(sigma));
-        wlr_scene_shadow_set_corner_radius(background.shadow, radius);
-        const float color[4] = {
-            shadow[0], shadow[1], shadow[2], shadow[3] * static_cast<float>(std::clamp(m_progress, 0.0, 1.0))
-        };
-        wlr_scene_shadow_set_color(background.shadow, color);
-        wlr_scene_shadow_set_clipped_region(
-            background.shadow,
-            clipped_region{
-                .area = {sigma - style.offsetX, sigma - style.offsetY, full.width, full.height},
-                .corners = corner_radii_all(radius),
-                .inside = false
-            }
-        );
-      }
       layoutBackgroundRow(
           background, metrics, full, z, (full.width - metrics.outputBox.width * z) / 2,
           (full.height - metrics.outputBox.height * z) / 2, radius, true

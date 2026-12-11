@@ -479,7 +479,8 @@ namespace umbriel {
     // output-spanning mirrors against `full` instead of their own box.
     void layoutBackgroundRow(
         const WorkspaceBackground& background, const PreviewMetrics& metrics, const wlr_box& full, double z,
-        double offsetX, double offsetY, int radius, bool roundToFull, const wlr_fbox* presented = nullptr
+        double offsetX, double offsetY, int radius, bool roundToFull, const wlr_fbox* presented = nullptr,
+        double shadowScale = 1.0
     ) const;
     SpreadBox spreadCardOrigin(const Card& card) const;
     void refreshSpreadLayout();

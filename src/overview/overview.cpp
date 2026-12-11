@@ -1080,7 +1080,7 @@ namespace umbriel {
           const float clear[4] = {};
           tile.frame = wlr_scene_rect_create(tile.background.tree, 1, 1, clear);
           if (tile.frame != nullptr) {
-            wlr_scene_node_lower_to_bottom(&tile.frame->node);
+            wlr_scene_node_place_below(&tile.frame->node, &tile.background.content->node);
           }
           // Created after the output's miniature tree, so the fill tints the windows too.
           tile.hint = wlr_scene_rect_create(state.strip, 1, 1, clear);
@@ -1120,7 +1120,7 @@ namespace umbriel {
       }
       const double z = static_cast<double>(tile.thumb.width) / metrics.outputBox.width;
       const int radius = static_cast<int>(std::lround(workspaceBackgroundRadius() * z));
-      layoutBackgroundRow(tile.background, metrics, tile.thumb, z, 0, 0, radius, true);
+      layoutBackgroundRow(tile.background, metrics, tile.thumb, z, 0, 0, radius, true, nullptr, z);
       for (const auto& mirror : tile.background.mirrors) {
         wlr_scene_buffer_set_opacity(mirror->buffer, static_cast<float>(alpha));
       }
@@ -1289,9 +1289,29 @@ namespace umbriel {
 
   void Overview::layoutBackgroundRow(
       const WorkspaceBackground& background, const PreviewMetrics& metrics, const wlr_box& full, double z,
-      double offsetX, double offsetY, int radius, bool roundToFull, const wlr_fbox* presented
+      double offsetX, double offsetY, int radius, bool roundToFull, const wlr_fbox* presented, double shadowScale
   ) const {
     wlr_scene_node_set_enabled(&background.tree->node, true);
+    if (background.shadow != nullptr) {
+      const auto& style = config().appearance.shadow;
+      const auto& shadow = config().colors.shadow;
+      const auto scaled = [shadowScale](int value) { return static_cast<int>(std::lround(value * shadowScale)); };
+      const int sigma = static_cast<int>(std::ceil(style.softness * shadowScale));
+      const int x = sigma - scaled(style.offsetX);
+      const int y = sigma - scaled(style.offsetY);
+      wlr_scene_node_set_position(&background.shadow->node, full.x - x, full.y - y);
+      wlr_scene_shadow_set_size(background.shadow, full.width + sigma * 2, full.height + sigma * 2);
+      wlr_scene_shadow_set_blur_sigma(background.shadow, static_cast<float>(sigma));
+      wlr_scene_shadow_set_corner_radius(background.shadow, radius);
+      const float color[4] = {
+          shadow[0], shadow[1], shadow[2], shadow[3] * static_cast<float>(std::clamp(m_progress, 0.0, 1.0))
+      };
+      wlr_scene_shadow_set_color(background.shadow, color);
+      wlr_scene_shadow_set_clipped_region(
+          background.shadow,
+          clipped_region{.area = {x, y, full.width, full.height}, .corners = corner_radii_all(radius), .inside = false}
+      );
+    }
     // A fractional row lays out in content-local coordinates; the content tree maps them onto `presented`.
     const wlr_box local = presented != nullptr ? wlr_box{0, 0, full.width, full.height} : full;
     wlr_scene_node_set_position(&background.content->node, full.x - local.x, full.y - local.y);
@@ -1465,8 +1485,7 @@ namespace umbriel {
     }
     // Rows stay below every card even when created after the overview scene was populated.
     wlr_scene_node_place_above(&background.tree->node, &state.backgroundTint->node);
-    if (m_spread && config().appearance.shadow.enabled) {
-      // The spread's inset casts a window-style shadow; layoutSpreadBackground sizes and colors it.
+    if (config().appearance.shadow.enabled) {
       const float clear[4] = {};
       background.shadow = wlr_scene_shadow_create(background.tree, 0, 0, 0, 0.0F, clear);
     }

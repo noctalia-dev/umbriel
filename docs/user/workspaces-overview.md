@@ -31,7 +31,7 @@ shortcut_keys = "1234567890"
 | `close_buttons`            | `true`         | Show a close button on each card.                            |
 | `shortcut_keys`            | `"1234567890"` | Preferred keys for shortcut badges.                          |
 
-Background blur uses `[appearance.blur]`. Preview backgrounds use `colors.overview.workspace_background` when wallpaper mirroring is disabled or no background surface is available.
+Background blur uses `[appearance.blur]`. Workspace previews cast a shadow according to `[appearance.shadow]`. Preview backgrounds use `colors.overview.workspace_background` when wallpaper mirroring is disabled or no background surface is available.
 
 Every key except `zoom` and the two scroll factors also applies to the [spread overview](spread-overview.md#settings), which has its own `[overview.spread]` table.
 

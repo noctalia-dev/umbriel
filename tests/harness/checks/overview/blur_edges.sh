@@ -18,6 +18,9 @@ configure() {
 background_tint = "#00000000"
 workspace_background = "$fill"
 
+[appearance.shadow]
+enabled = false
+
 [appearance.blur]
 enabled = true
 optimized = $optimized
