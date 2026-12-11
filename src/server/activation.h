@@ -33,7 +33,7 @@ namespace umbriel {
     void assignLaunchOriginFromEnvironment(View& view);
     // A launch the IPC client started for itself ends its placement claim.
     void completeIpcLaunch(std::string_view tokenName, pid_t pid);
-    [[nodiscard]] bool hasPendingLaunch() const;
+    bool hasPendingLaunch() const;
 
   private:
     struct TokenWatch;

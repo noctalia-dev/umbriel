@@ -323,11 +323,7 @@ namespace umbriel {
     watch->compositorIssued = compositorIssued;
     watch->launchPid = launchPid;
     watch->launchFloating = launchFloating;
-    if (config().input.cursor.feedbackOnLaunch
-        && (compositorIssued
-            || token->surface == nullptr
-            || token->app_id != nullptr
-            || LayerSurface::fromSurface(token->surface) != nullptr)) {
+    if (config().input.cursor.feedbackOnLaunch && compositorIssued) {
       m_pendingFeedback.push_back(watch);
       if (m_feedbackTimer == nullptr) {
         m_feedbackTimer = wl_event_loop_add_timer(wl_display_get_event_loop(m_server.display()), onFeedbackTimer, this);
