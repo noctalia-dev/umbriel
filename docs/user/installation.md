@@ -21,10 +21,10 @@ yay -S umbriel-git
 
 ## Fedora
 
-[Terra](https://wiki.fyralabs.com/Terra) provides nightly builds:
+[Terra](https://wiki.fyralabs.com/Terra) provides `umbriel`:
 
 ```sh
-sudo dnf install umbriel-nightly
+sudo dnf install umbriel
 ```
 
 ## openSUSE
