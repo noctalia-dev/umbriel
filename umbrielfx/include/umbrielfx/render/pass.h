@@ -218,6 +218,9 @@ struct fx_render_blur_pass_options {
   struct fx_render_texture_options tex_options;
   const struct fx_render_texture_options* mask_textures;
   size_t mask_texture_count;
+  // Pixels the mask is known to pass, in output buffer coordinates. The composite draws them without the stencil
+  // test; the stencil is cleared and the mask drawn only over the rest of the blur. NULL when no pixel is known.
+  const pixman_region32_t* mask_pass_region;
   struct fx_framebuffer* current_buffer;
   struct blur_data* blur_data;
   bool use_optimized_blur;
