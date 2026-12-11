@@ -361,6 +361,8 @@ if build_tests
   )
   foreach case_name : [
     'scratch-pool-eviction',
+    'scratch-large-working-set',
+    'scratch-alternating-users',
     'persistent-cache-eviction',
     'update-batch',
   ]

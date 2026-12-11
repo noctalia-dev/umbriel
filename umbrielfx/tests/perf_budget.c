@@ -69,10 +69,16 @@ static bool test_scratch_pool_eviction(struct fixture* fixture) {
     struct wlr_egl_context previous;
     ok &= check(wlr_egl_make_current(fx_get_renderer(fixture->renderer)->egl, &previous), "scratch budget context");
     struct fx_offscreen_buffers* pool = fx_offscreen_buffers_lookup(fixture->output);
-    for (int i = 0; i < 10; i++) {
-      struct fx_framebuffer* scratch = fx_scratch_acquire(pool, 1024 + i, 1024, DRM_FORMAT_XBGR8888);
-      ok &= check(scratch != NULL, "size churn scratch allocated");
-      fx_scratch_release(pool, scratch);
+    // Three churn frames, each leasing more than the one before: each becomes
+    // the working and peak set and moves the earlier ones out of both, so
+    // those count toward the budget.
+    for (int frame = 0; frame < 3; frame++) {
+      for (int i = 0; i < 5; i++) {
+        struct fx_framebuffer* scratch = fx_scratch_acquire(pool, 1024 + frame * 5 + i, 1024, DRM_FORMAT_XBGR8888);
+        ok &= check(scratch != NULL, "size churn scratch allocated");
+        fx_scratch_release(pool, scratch);
+      }
+      fx_scratch_end_frame(pool, FX_SCRATCH_IDLE_FRAME_LIMIT);
     }
     // Hold one lease across retirement: budget enforcement must never evict it.
     struct fx_framebuffer* leased = fx_scratch_acquire(pool, 1100, 1024, DRM_FORMAT_XBGR8888);
@@ -82,13 +88,16 @@ static bool test_scratch_pool_eviction(struct fixture* fixture) {
     }
     uint64_t idle_bytes = 0;
     bool lease_present = false;
+    int churn_left = 0;
     for (size_t i = 0; i < pool->scratch.count; i++) {
       const struct fx_scratch_entry* entry = &pool->scratch.entries[i];
+      churn_left += entry->width >= 1024 && entry->width < 1024 + 15;
       lease_present |= entry->fb == leased && entry->in_use;
-      if (!entry->in_use) {
+      if (!entry->in_use && !entry->working_set && !entry->peak_set) {
         idle_bytes += fx_framebuffer_bytes(entry->fb);
       }
     }
+    ok &= check(churn_left < 15, "idle scratch outside the kept sets was evicted for the budget");
     ok &= check(idle_bytes <= FX_SCRATCH_IDLE_BUDGET_BYTES, "extended idle scratch stays within budget");
     ok &= check(lease_present, "budget preserves active scratch leases");
     fx_scratch_release(pool, leased);
@@ -121,11 +130,123 @@ static bool test_scratch_pool_eviction(struct fixture* fixture) {
     }
   }
 
+  ok &= check(
+      fx_renderer_get_stats_for_test(fixture->renderer).live_scratch_bytes > 0,
+      "the last working set outlives the scratch idle limit"
+  );
+  {
+    struct wlr_egl_context previous;
+    ok &= check(wlr_egl_make_current(fx_get_renderer(fixture->renderer)->egl, &previous), "working set context");
+    struct fx_offscreen_buffers* pool = fx_offscreen_buffers_lookup(fixture->output);
+    for (int i = FX_SCRATCH_IDLE_FRAME_LIMIT; i <= FX_SCRATCH_WORKING_SET_IDLE_FRAME_LIMIT; i++) {
+      fx_scratch_end_frame(pool, FX_SCRATCH_IDLE_FRAME_LIMIT);
+    }
+    wlr_egl_restore_context(&previous);
+  }
   struct fx_renderer_stats s_idle = fx_renderer_get_stats_for_test(fixture->renderer);
-  ok &= check(s_idle.live_scratch_bytes == 0, "scratch pool evicted after configured idle frames");
+  ok &= check(s_idle.live_scratch_bytes == 0, "scratch pool evicted after the working set idle limit");
 
   wlr_scene_output_destroy(scene_output);
   wlr_scene_node_destroy(&scene->tree.node);
+  return ok;
+}
+
+// A blur chain on a large output (here 4096x2048 FP16: full, half and quarter
+// size, 84 MiB) exceeds FX_SCRATCH_IDLE_BUDGET_BYTES on its own. An effect
+// that pauses for longer than FX_SCRATCH_IDLE_FRAME_LIMIT frames, as blur does
+// while the pointer moves over other parts of the output, must still reuse it.
+static bool test_scratch_large_working_set(struct fixture* fixture) {
+  struct wlr_egl_context previous;
+  if (!check(wlr_egl_make_current(fx_get_renderer(fixture->renderer)->egl, &previous), "scratch context")) {
+    return false;
+  }
+  struct fx_offscreen_buffers* pool = fx_offscreen_buffers_try_get(fixture->output);
+  bool ok = check(pool != NULL, "offscreen buffers created");
+  if (!ok) {
+    wlr_egl_restore_context(&previous);
+    return false;
+  }
+  pool->allocator = fixture->allocator;
+  fx_renderer_reset_stats_for_test(fixture->renderer);
+
+  static const int sizes[][2] = {{4096, 2048}, {2048, 1024}, {1024, 512}};
+  const size_t chain_len = sizeof(sizes) / sizeof(sizes[0]);
+  for (int cycle = 0; cycle < 4; cycle++) {
+    struct fx_framebuffer* leased[3] = {0};
+    for (size_t i = 0; i < chain_len; i++) {
+      leased[i] = fx_scratch_acquire(pool, sizes[i][0], sizes[i][1], DRM_FORMAT_ABGR16161616F);
+      ok &= check(leased[i] != NULL, "chain buffer leased");
+    }
+    for (size_t i = 0; i < chain_len; i++) {
+      fx_scratch_release(pool, leased[i]);
+    }
+    fx_scratch_end_frame(pool, FX_SCRATCH_IDLE_FRAME_LIMIT);
+    // Frames without the effect, longer than the scratch idle limit.
+    for (int frame = 0; frame < 2 * FX_SCRATCH_IDLE_FRAME_LIMIT; frame++) {
+      fx_scratch_end_frame(pool, FX_SCRATCH_IDLE_FRAME_LIMIT);
+    }
+  }
+  struct fx_renderer_stats stats = fx_renderer_get_stats_for_test(fixture->renderer);
+  ok &= check(stats.alloc_count == chain_len, "intermittent large chain reused its buffers");
+
+  // The frame that leased the chain was its first idle frame.
+  for (int idle = 2 * FX_SCRATCH_IDLE_FRAME_LIMIT + 1; idle < FX_SCRATCH_WORKING_SET_IDLE_FRAME_LIMIT; idle++) {
+    fx_scratch_end_frame(pool, FX_SCRATCH_IDLE_FRAME_LIMIT);
+  }
+  ok &= check(pool->scratch.count == chain_len, "large chain kept up to the working set idle limit");
+  fx_scratch_end_frame(pool, FX_SCRATCH_IDLE_FRAME_LIMIT);
+  ok &= check(pool->scratch.count == 0, "large chain evicted after the working set idle limit");
+
+  wlr_egl_restore_context(&previous);
+  return ok;
+}
+
+// Scratch users alternate: the blur chain on some frames, another effect's
+// smaller buffer on the frames between. A run of frames that lease only the
+// other buffer, longer than FX_SCRATCH_IDLE_FRAME_LIMIT, must not cost the
+// chain: the largest recent lease set stays alongside the latest one.
+static bool test_scratch_alternating_users(struct fixture* fixture) {
+  struct wlr_egl_context previous;
+  if (!check(wlr_egl_make_current(fx_get_renderer(fixture->renderer)->egl, &previous), "scratch context")) {
+    return false;
+  }
+  struct fx_offscreen_buffers* pool = fx_offscreen_buffers_try_get(fixture->output);
+  bool ok = check(pool != NULL, "offscreen buffers created");
+  if (!ok) {
+    wlr_egl_restore_context(&previous);
+    return false;
+  }
+  pool->allocator = fixture->allocator;
+  fx_renderer_reset_stats_for_test(fixture->renderer);
+
+  static const int sizes[][2] = {{4096, 2048}, {2048, 1024}, {1024, 512}};
+  const size_t chain_len = sizeof(sizes) / sizeof(sizes[0]);
+  for (int cycle = 0; cycle < 3; cycle++) {
+    struct fx_framebuffer* leased[3] = {0};
+    for (size_t i = 0; i < chain_len; i++) {
+      leased[i] = fx_scratch_acquire(pool, sizes[i][0], sizes[i][1], DRM_FORMAT_ABGR16161616F);
+      ok &= check(leased[i] != NULL, "chain buffer leased");
+    }
+    for (size_t i = 0; i < chain_len; i++) {
+      fx_scratch_release(pool, leased[i]);
+    }
+    fx_scratch_end_frame(pool, FX_SCRATCH_IDLE_FRAME_LIMIT);
+    for (int frame = 0; frame < 2 * FX_SCRATCH_IDLE_FRAME_LIMIT; frame++) {
+      struct fx_framebuffer* other = fx_scratch_acquire(pool, 256, 256, DRM_FORMAT_ABGR8888);
+      ok &= check(other != NULL, "other effect buffer leased");
+      fx_scratch_release(pool, other);
+      fx_scratch_end_frame(pool, FX_SCRATCH_IDLE_FRAME_LIMIT);
+    }
+  }
+  struct fx_renderer_stats stats = fx_renderer_get_stats_for_test(fixture->renderer);
+  ok &= check(stats.alloc_count == chain_len + 1, "chain and other buffer allocated once each");
+
+  for (int frame = 0; frame <= FX_SCRATCH_WORKING_SET_IDLE_FRAME_LIMIT; frame++) {
+    fx_scratch_end_frame(pool, FX_SCRATCH_IDLE_FRAME_LIMIT);
+  }
+  ok &= check(pool->scratch.count == 0, "both sets evicted after the working set idle limit");
+
+  wlr_egl_restore_context(&previous);
   return ok;
 }
 
@@ -275,6 +396,10 @@ int main(int argc, char** argv) {
   bool ok = false;
   if (strcmp(argv[1], "scratch-pool-eviction") == 0) {
     ok = test_scratch_pool_eviction(&fixture);
+  } else if (strcmp(argv[1], "scratch-large-working-set") == 0) {
+    ok = test_scratch_large_working_set(&fixture);
+  } else if (strcmp(argv[1], "scratch-alternating-users") == 0) {
+    ok = test_scratch_alternating_users(&fixture);
   } else if (strcmp(argv[1], "persistent-cache-eviction") == 0) {
     ok = test_persistent_cache_eviction(&fixture);
   } else if (strcmp(argv[1], "update-batch") == 0) {
