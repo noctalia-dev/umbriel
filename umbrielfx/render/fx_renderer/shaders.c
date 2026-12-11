@@ -276,10 +276,13 @@ bool link_quad_grad_round_program(struct quad_grad_round_shader* shader, int max
   return true;
 }
 
-bool link_tex_program(struct tex_shader* shader, enum fx_tex_shader_source source, bool effects, bool sample_clamp) {
+bool link_tex_program(
+    struct tex_shader* shader, enum fx_tex_shader_source source, bool effects, bool sample_clamp, bool downsample
+) {
+  // Each format field becomes a single digit with a leading space.
   GLchar frag_src_part[sizeof(tex_frag_src)];
   GLchar frag_src[sizeof(tex_frag_src) + sizeof(corner_alpha_frag_src) + sizeof(icc_lut_frag_src) + 3];
-  snprintf(frag_src_part, sizeof(frag_src_part), tex_frag_src, source, effects, sample_clamp);
+  snprintf(frag_src_part, sizeof(frag_src_part), tex_frag_src, source, effects, sample_clamp, downsample);
   snprintf(
       frag_src, sizeof(frag_src), "%s\n%s\n%s\n", frag_src_part, effects ? corner_alpha_frag_src : "", icc_lut_frag_src
   );
@@ -307,6 +310,9 @@ bool link_tex_program(struct tex_shader* shader, enum fx_tex_shader_source sourc
 
   shader->discard_transparent = glGetUniformLocation(prog, "discard_transparent");
   shader->sample_bounds = sample_clamp ? glGetUniformLocation(prog, "sample_bounds") : -1;
+  shader->box_ratio = downsample ? glGetUniformLocation(prog, "box_ratio") : -1;
+  shader->box_texture_size = downsample ? glGetUniformLocation(prog, "box_texture_size") : -1;
+  shader->box_tf = downsample ? glGetUniformLocation(prog, "box_tf") : -1;
 
   if (!effects) {
     return true;

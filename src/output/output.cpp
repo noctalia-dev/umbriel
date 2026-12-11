@@ -763,6 +763,32 @@ namespace umbriel {
     return rule == nullptr || rule->directScanout;
   }
 
+  wlr_scene_surface_scale Output::surfaceRenderScale(wlr_surface* surface) const {
+    const OutputRule* rule = findOutputRule(config(), identity());
+    if (rule == nullptr || !rule->renderScale.has_value()) {
+      // Keep the legacy hint floor for outputs without an explicit render scale.
+      return {.hint = std::max<double>(m_output->scale, 1.0), .supersampled = false};
+    }
+
+    wlr_surface* root = wlr_surface_get_root_surface(surface);
+    if (wlr_xwayland_surface_try_from_wlr_surface(root) != nullptr) {
+      return {.hint = std::max<double>(m_output->scale, 1.0), .supersampled = false};
+    }
+
+    // Subsurfaces and popups follow their window or layer surface.
+    View* view = View::fromSurface(root);
+    const LayerSurface* layer = view == nullptr ? LayerSurface::fromSurface(surface) : nullptr;
+    const bool exempt = (view != nullptr && !view->supersampled(rule->supersampleFullscreen))
+        || (layer != nullptr && !layer->supersampled());
+    const double scale = exempt ? m_output->scale : *rule->renderScale;
+    return {.hint = scale, .supersampled = scale > m_output->scale};
+  }
+
+  double Output::clientRenderScale() const {
+    const OutputRule* rule = findOutputRule(config(), identity());
+    return rule != nullptr && rule->renderScale.has_value() ? *rule->renderScale : static_cast<double>(m_output->scale);
+  }
+
   bool Output::configuredTearingAllowed() const {
     const OutputRule* rule = findOutputRule(config(), identity());
     return rule != nullptr && rule->allowTearing;
@@ -1208,8 +1234,9 @@ namespace umbriel {
     m_server->updateIdleInhibit();
     if (enabled) {
       kLog.info(
-          "output '{}': applied mode={}x{}@{}mHz scale={} transform={}", m_output->name, m_output->width,
-          m_output->height, m_output->refresh, m_output->scale, static_cast<int>(m_output->transform)
+          "output '{}': applied mode={}x{}@{}mHz scale={} render_scale={} transform={}", m_output->name,
+          m_output->width, m_output->height, m_output->refresh, m_output->scale, clientRenderScale(),
+          static_cast<int>(m_output->transform)
       );
     } else if (!desktopEnabled()) {
       const OutputRule* rule = findOutputRule(config(), identity());
@@ -1665,8 +1692,7 @@ namespace umbriel {
     if (surface == nullptr || self == nullptr || self->m_output == nullptr) {
       return;
     }
-    wlr_fractional_scale_v1_notify_scale(surface, self->m_output->scale);
-    wlr_surface_set_preferred_buffer_scale(surface, static_cast<int32_t>(std::ceil(self->m_output->scale)));
+    wlr_scene_notify_surface_scale(self->m_server->scene(), surface, self->m_output);
   }
 
   Output::~Output() {
