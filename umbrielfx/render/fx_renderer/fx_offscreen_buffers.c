@@ -134,11 +134,46 @@ void fx_scratch_release(struct fx_offscreen_buffers* fbos, struct fx_framebuffer
   }
 }
 
+static void drop_live_blur_level(struct fx_offscreen_buffers* fbos) {
+  drop_framebuffer(&fbos->live_blur_level);
+  fbos->live_blur_generation++;
+  fbos->live_blur_idle_frames = 0;
+  fbos->live_blur_used = false;
+}
+
 void fx_scratch_end_frame(struct fx_offscreen_buffers* fbos, uint32_t max_idle_frames) {
   if (fbos == NULL) {
     return;
   }
   struct fx_scratch_pool* pool = &fbos->scratch;
+  // Leases are released before end_frame runs, so a buffer used this frame
+  // still has idle_frames == 0 here.
+  bool leased = false;
+  uint64_t leased_bytes = 0;
+  for (size_t i = 0; i < pool->count; i++) {
+    if (pool->entries[i].in_use || pool->entries[i].idle_frames == 0) {
+      leased = true;
+      leased_bytes += fx_framebuffer_bytes(pool->entries[i].fb);
+    }
+  }
+  if (leased) {
+    // A frame leasing at least as much as the peak set becomes the new peak set.
+    const bool peak = leased_bytes >= pool->peak_bytes;
+    for (size_t i = 0; i < pool->count; i++) {
+      const bool used = pool->entries[i].in_use || pool->entries[i].idle_frames == 0;
+      pool->entries[i].working_set = used;
+      if (peak) {
+        pool->entries[i].peak_set = used;
+      }
+    }
+    if (peak) {
+      pool->peak_bytes = leased_bytes;
+    }
+  }
+
+  const uint32_t working_set_limit = max_idle_frames > FX_SCRATCH_WORKING_SET_IDLE_FRAME_LIMIT
+      ? max_idle_frames
+      : FX_SCRATCH_WORKING_SET_IDLE_FRAME_LIMIT;
   size_t out = 0;
   for (size_t i = 0; i < pool->count; i++) {
     struct fx_scratch_entry entry = pool->entries[i];
@@ -147,23 +182,46 @@ void fx_scratch_end_frame(struct fx_offscreen_buffers* fbos, uint32_t max_idle_f
       pool->entries[out++] = entry;
       continue;
     }
-    // Leases are released before end_frame runs, so a buffer used this frame
-    // reaches idle_frames == 1 here and is evicted after max_idle_frames idle frames.
+    // A buffer used this frame reaches idle_frames == 1 here.
     entry.idle_frames++;
-    if (entry.idle_frames > max_idle_frames) {
+    const bool kept_set = entry.working_set || entry.peak_set;
+    if (entry.idle_frames > (kept_set ? working_set_limit : max_idle_frames)) {
       drop_framebuffer(&entry.fb);
       continue;
     }
     pool->entries[out++] = entry;
   }
   pool->count = out;
+  bool peak_left = false;
+  for (size_t i = 0; i < pool->count; i++) {
+    peak_left |= pool->entries[i].peak_set;
+  }
+  if (!peak_left) {
+    pool->peak_bytes = 0;
+  }
 
-  // Only buffers beyond the original two-frame grace period count toward this
-  // budget. Never evict a live lease or constrain the current frame's working set.
+  // The kept live blur level ages like the working set: a frame that used it
+  // holds it like a lease, and a pause in the live blur does not drop it.
+  if (fbos->live_blur_level != NULL) {
+    if (fbos->live_blur_used) {
+      fbos->live_blur_idle_frames = 0;
+      fbos->live_blur_used = false;
+    } else if (++fbos->live_blur_idle_frames > working_set_limit) {
+      drop_live_blur_level(fbos);
+    }
+  }
+
+  // Only buffers outside the working and peak sets and beyond the original
+  // two-frame grace period count toward this budget; the oldest go first. Never
+  // evict a live lease or those sets: a blur chain on a large output exceeds
+  // the budget on its own (at 5120x2160 in FP16 the full-size buffer is 84 MiB).
   uint64_t idle_bytes = 0;
   for (size_t i = 0; i < pool->count; i++) {
     const struct fx_scratch_entry* entry = &pool->entries[i];
-    if (!entry->in_use && entry->idle_frames > FX_OFFSCREEN_IDLE_FRAME_LIMIT) {
+    if (!entry->in_use
+        && !entry->working_set
+        && !entry->peak_set
+        && entry->idle_frames > FX_OFFSCREEN_IDLE_FRAME_LIMIT) {
       idle_bytes += fx_framebuffer_bytes(entry->fb);
     }
   }
@@ -172,6 +230,8 @@ void fx_scratch_end_frame(struct fx_offscreen_buffers* fbos, uint32_t max_idle_f
     for (size_t i = 0; i < pool->count; i++) {
       const struct fx_scratch_entry* entry = &pool->entries[i];
       if (!entry->in_use
+          && !entry->working_set
+          && !entry->peak_set
           && entry->idle_frames > FX_OFFSCREEN_IDLE_FRAME_LIMIT
           && (oldest == SIZE_MAX || entry->idle_frames > pool->entries[oldest].idle_frames)) {
         oldest = i;
@@ -239,6 +299,12 @@ bool fx_offscreen_buffers_age_optimized_blur(
   return false;
 }
 
+void fx_offscreen_buffers_use_live_blur(struct fx_offscreen_buffers* fbos) {
+  if (fbos != NULL && fbos->live_blur_level != NULL) {
+    fbos->live_blur_used = true;
+  }
+}
+
 static void clear_effect_buffers(struct fx_offscreen_buffers* fbos) {
   fbos->sdr_composition_valid = false;
   drop_framebuffer(&fbos->sdr_composition_buffer);
@@ -250,6 +316,7 @@ static void clear_effect_buffers(struct fx_offscreen_buffers* fbos) {
   fbos->optimized_blur_source_height = 0;
   fbos->optimized_blur_idle_frames = 0;
   fbos->optimized_no_blur_idle_frames = 0;
+  drop_live_blur_level(fbos);
 }
 
 static void addon_handle_destroy(struct wlr_addon* addon) {

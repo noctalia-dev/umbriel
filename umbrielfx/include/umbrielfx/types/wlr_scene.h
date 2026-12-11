@@ -175,6 +175,11 @@ struct wlr_scene {
     int update_batch_depth;
     pixman_region32_t batch_update_region;
     pixman_region32_t batch_damage;
+
+    // The node whose own change the damage being emitted shows, NULL when unknown. Live blur kept beneath it
+    // stays current (see live_blur_cache.h).
+    struct wlr_scene_node* damage_source;
+    bool live_blur_cache_disabled;
   } WLR_PRIVATE;
 };
 
@@ -437,6 +442,8 @@ struct wlr_scene_output {
     bool hdr_white_point_cursor_locked;
     struct wl_listener output_destroy;
     bool capture_exclusion_active;
+    // Live blur nodes drawn on this output and their kept blur, NULL until one is drawn.
+    struct scene_live_blur_cache* live_blur_cache;
   } WLR_PRIVATE;
 };
 

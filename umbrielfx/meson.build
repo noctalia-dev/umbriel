@@ -43,6 +43,7 @@ umbrielfx_sources = files(
   'types/linux_drm_syncobj.c',
   'types/output/output.c',
   'types/scene/blur_damage.c',
+  'types/scene/live_blur_cache.c',
   'types/scene/capture.c',
   'types/scene/capture_policy.c',
   'types/scene/clip.c',
@@ -326,6 +327,8 @@ if build_tests
     'effect-bounds',
     'border-geometry',
     'blur-bounds',
+    'blur-mask-damage',
+    'live-blur-cache',
     'border-geometry-tree',
     'border-light',
     'border-light-capture',
@@ -361,6 +364,9 @@ if build_tests
   )
   foreach case_name : [
     'scratch-pool-eviction',
+    'scratch-large-working-set',
+    'scratch-alternating-users',
+    'live-blur-level-budget',
     'persistent-cache-eviction',
     'update-batch',
   ]

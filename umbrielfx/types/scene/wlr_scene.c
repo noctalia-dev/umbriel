@@ -11,6 +11,7 @@
 #include "types/scene/clip.h"
 #include "types/scene/dim.h"
 #include "types/scene/effects.h"
+#include "types/scene/live_blur_cache.h"
 #include "types/scene/output_color.h"
 #include "types/scene/output_effects.h"
 #include "types/scene/presentation.h"
@@ -214,6 +215,7 @@ void wlr_scene_node_destroy(struct wlr_scene_node* node) {
   } else if (node->type == WLR_SCENE_NODE_BLUR) {
     struct wlr_scene_blur* blur = wlr_scene_blur_from_node(node);
     linked_node_destroy(&blur->transparency_mask_source);
+    scene_live_blur_cache_forget(scene, blur);
   }
 
   assert(wl_list_empty(&node->events.destroy.listener_list));
@@ -627,6 +629,7 @@ void scene_output_damage(struct wlr_scene_output* scene_output, const pixman_reg
   pixman_region32_intersect_rect(&clipped, damage, 0, 0, output->width, output->height);
 
   if (!pixman_region32_empty(&clipped)) {
+    scene_live_blur_cache_damage(scene_output, &clipped);
     wlr_output_schedule_frame(scene_output->output);
     wlr_damage_ring_add(&scene_output->damage_ring, &clipped);
 
@@ -661,6 +664,15 @@ void scene_damage_outputs(struct wlr_scene* scene, const pixman_region32_t* dama
     scene_output_damage(scene_output, &output_damage);
     pixman_region32_fini(&output_damage);
   }
+}
+
+// Damages the outputs for a change of `source` alone; see wlr_scene.damage_source.
+static void
+scene_damage_outputs_from(struct wlr_scene* scene, const pixman_region32_t* damage, struct wlr_scene_node* source) {
+  struct wlr_scene_node* previous = scene->damage_source;
+  scene->damage_source = source;
+  scene_damage_outputs(scene, damage);
+  scene->damage_source = previous;
 }
 
 static void update_node_update_outputs(
@@ -1069,7 +1081,7 @@ void scene_node_update(struct wlr_scene_node* node, pixman_region32_t* damage) {
         scene_batch_update(scene, damage, damage);
       } else {
         scene_update_region(scene, damage);
-        scene_damage_outputs(scene, damage);
+        scene_damage_outputs_from(scene, damage, node);
       }
       pixman_region32_fini(damage);
     }
@@ -1113,7 +1125,7 @@ void scene_node_update(struct wlr_scene_node* node, pixman_region32_t* damage) {
   pixman_region32_fini(&update_region);
 
   scene_node_visibility(node, damage);
-  scene_damage_outputs(scene, damage);
+  scene_damage_outputs_from(scene, damage, node);
   pixman_region32_fini(damage);
 }
 
@@ -1328,7 +1340,9 @@ void wlr_scene_buffer_set_buffer_with_options(
     // Resampling can spread a buffer-local update across fractional edges.
     if (options->damage == NULL || pixman_region32_not_empty(options->damage)) {
       scene_node_note_update(&scene_buffer->node);
-      scene_damage_outputs(scene_node_get_root(&scene_buffer->node), &scene_buffer->node.visible);
+      scene_damage_outputs_from(
+          scene_node_get_root(&scene_buffer->node), &scene_buffer->node.visible, &scene_buffer->node
+      );
     }
     return;
   }
@@ -1372,6 +1386,8 @@ void wlr_scene_buffer_set_buffer_with_options(
   }
 
   struct wlr_scene* scene = scene_node_get_root(&scene_buffer->node);
+  struct wlr_scene_node* previous_source = scene->damage_source;
+  scene->damage_source = &scene_buffer->node;
   struct wlr_scene_output* scene_output;
   wl_list_for_each(scene_output, &scene->outputs, link) {
     float output_scale = scene_output->output->scale;
@@ -1413,6 +1429,7 @@ void wlr_scene_buffer_set_buffer_with_options(
     scene_output_damage(scene_output, &output_damage);
     pixman_region32_fini(&output_damage);
   }
+  scene->damage_source = previous_source;
 
   pixman_region32_fini(&trans_damage);
   pixman_region32_fini(&fallback_damage);
@@ -2415,6 +2432,50 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
   pixman_region32_fini(&render_region);
 }
 
+bool scene_entries_opaque_above(const struct render_data* data, int index, const pixman_region32_t* area) {
+  bool covered = false;
+  pixman_region32_t opaque;
+  pixman_region32_init(&opaque);
+  for (int i = 0; i < index && !covered; i++) {
+    const struct render_list_entry* entry = &data->entries[i];
+    pixman_region32_clear(&opaque);
+    scene_node_opaque_region(data->effects, entry->node, entry->x, entry->y, &opaque);
+    pixman_region32_intersect(&opaque, &opaque, &entry->node->visible);
+    pixman_region32_translate(&opaque, -data->output->x, -data->output->y);
+    logical_to_buffer_coords(&opaque, data, false);
+    pixman_region32_intersect(&opaque, &opaque, area);
+    covered = pixman_region32_not_empty(&opaque);
+  }
+  pixman_region32_fini(&opaque);
+  return covered;
+}
+
+uint64_t scene_entries_beneath_key(const struct render_data* data, int index, int reach) {
+  pixman_region32_t area;
+  pixman_region32_init(&area);
+  pixman_region32_copy(&area, &data->entries[index].node->visible);
+  pixman_region32_translate(&area, -data->output->x, -data->output->y);
+  logical_to_buffer_coords(&area, data, false);
+  wlr_region_expand(&area, &area, reach);
+  pixman_region32_t visible;
+  pixman_region32_init(&visible);
+  // FNV-1a over the beneath nodes in drawing order.
+  uint64_t key = 0xcbf29ce484222325ull;
+  for (int i = index + 1; i < data->entry_count; i++) {
+    const struct render_list_entry* entry = &data->entries[i];
+    pixman_region32_copy(&visible, &entry->node->visible);
+    pixman_region32_translate(&visible, -data->output->x, -data->output->y);
+    logical_to_buffer_coords(&visible, data, false);
+    pixman_region32_intersect(&visible, &visible, &area);
+    if (pixman_region32_not_empty(&visible)) {
+      key = (key ^ (uint64_t)(uintptr_t)entry->node) * 0x100000001b3ull;
+    }
+  }
+  pixman_region32_fini(&visible);
+  pixman_region32_fini(&area);
+  return key;
+}
+
 bool node_belongs_to(struct wlr_scene_node* node, struct wlr_scene_node* ancestor) {
   for (; node != NULL; node = node->parent != NULL ? &node->parent->node : NULL) {
     if (node == ancestor) {
@@ -2546,6 +2607,14 @@ scene_output_acknowledge_damage(struct wlr_scene_output* scene_output, const str
     pixman_region32_fini(&scene_output->pending_commit_damage);
     pixman_region32_init(&scene_output->pending_commit_damage);
   }
+}
+
+void wlr_scene_set_live_blur_cache_for_test(struct wlr_scene* scene, bool enabled) {
+  scene->live_blur_cache_disabled = !enabled;
+}
+
+size_t wlr_scene_output_live_blur_reuses_for_test(struct wlr_scene_output* scene_output) {
+  return scene_output->live_blur_cache != NULL ? scene_output->live_blur_cache->reuses : 0;
 }
 
 void wlr_scene_output_damage_whole_for_test(struct wlr_scene_output* scene_output) {
@@ -2748,6 +2817,7 @@ void wlr_scene_output_destroy(struct wlr_scene_output* scene_output) {
     highlight_region_destroy(damage);
   }
 
+  scene_live_blur_cache_destroy(scene_output);
   wlr_addon_finish(&scene_output->addon);
   wlr_damage_ring_finish(&scene_output->damage_ring);
   pixman_region32_fini(&scene_output->pending_commit_damage);
@@ -3876,6 +3946,20 @@ static bool scene_output_build_state(
   expand_damage_to_effects(scene_output, effects, output_effects, &render_data, &render_data.damage, false);
 
   struct fx_gles_render_pass* fx_pass = fx_get_render_pass(render_pass);
+  // Kept live blur is tracked only through damage. A frame that may change what blur nodes sample without
+  // damage, or that draws the scene more than once, drops it.
+  render_data.live_blur_cache = blur_composition
+      && (effects == NULL || wl_list_empty(&effects->animations))
+      && output_effects == NULL
+      && !render_data.transient_effects
+      && !render_data.persistent_visible
+      && !unfiltered_pass
+      && !capture_pending
+      && options->workspace_from == NULL
+      && !options->capture_sdr
+      && debug_damage == WLR_SCENE_DEBUG_DAMAGE_NONE
+      && !scene_output->scene->live_blur_cache_disabled;
+  scene_live_blur_cache_begin_frame(scene_output, render_data.live_blur_cache);
   fx_pass->require_animation_success = options->require_animation_success || options->workspace_from != NULL;
   if (fx_pass->require_animation_success) {
     // Discard errors predating this composition; only this frame may reject it.
