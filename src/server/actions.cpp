@@ -151,7 +151,9 @@ namespace umbriel {
       View* focused = seatFocusedWindow(server);
       Workspace* workspace = focused != nullptr ? focused->workspace() : windowActionWorkspace(server);
       // Pinned windows can retain membership in an inactive workspace on their output.
-      return workspace != nullptr && !workspace->scratchpad() ? workspace->group()->active() : workspace;
+      return workspace != nullptr && !workspace->scratchpad() && workspace->group() != nullptr
+          ? workspace->group()->active()
+          : workspace;
     }
 
     // Window IDs are ext-foreign-toplevel identifiers, the same strings
@@ -504,7 +506,9 @@ namespace umbriel {
     }
 
     bool focusAdjacentOutput(Server& server, Workspace* workspace, wlr_direction direction, std::string* error) {
-      Output* reference = workspace != nullptr && !workspace->scratchpad() ? workspace->group()->output() : nullptr;
+      Output* reference = workspace != nullptr && !workspace->scratchpad() && workspace->group() != nullptr
+          ? workspace->group()->output()
+          : nullptr;
       std::string message;
       Output* target = adjacentOutput(server, direction, &message, reference);
       return target != nullptr ? focusOutput(server, *target) : reject(error, std::move(message));
@@ -952,7 +956,7 @@ namespace umbriel {
     template <int Sign> void scrollActiveLayout(Server& server, int multiplier = 1) {
       Workspace* workspace = windowActionWorkspace(server);
       ScrollingLayout* scrolling = workspace != nullptr ? workspace->scrollingLayout() : nullptr;
-      if (scrolling == nullptr || workspace->group()->output() == nullptr) {
+      if (scrolling == nullptr || workspace->group() == nullptr || workspace->group()->output() == nullptr) {
         return;
       }
       const auto step = static_cast<double>(config().layout.scrolling.scrollStep * multiplier);
@@ -1957,7 +1961,7 @@ namespace umbriel {
 
     bool moveWorkspaceToOutput(Server& server, Workspace* workspace, Output& target, std::string* error) {
       WorkspaceGroup* destination = target.workspaceGroup();
-      if (workspace == nullptr || destination == nullptr) {
+      if (workspace == nullptr || workspace->group() == nullptr || destination == nullptr) {
         return reject(error, "output has no workspace");
       }
       if (workspace->group() == destination) {

@@ -1432,8 +1432,9 @@ namespace umbriel {
     std::erase(m_hidingViews, view);
 
     view->setInScratchpad(false);
-    Output* restoreOutput =
-        target != nullptr ? target->group()->output() : m_server->outputFromName(entry.returnOutput);
+    Output* restoreOutput = target != nullptr && target->group() != nullptr
+        ? target->group()->output()
+        : m_server->outputFromName(entry.returnOutput);
     if (restoreOutput == nullptr) {
       restoreOutput = scratchpadOutput;
     }
@@ -1476,16 +1477,21 @@ namespace umbriel {
       } else {
         if (const auto anchor = entry.returnWorkspaceAnchor.lock(); anchor != nullptr && anchor->workspace != nullptr) {
           Workspace* saved = anchor->workspace;
-          Output* output = saved->group()->output();
-          if (saved->displacedWorkspace() && output->desktopEnabled() && output->wlr()->enabled) {
-            workspace = saved;
+          if (saved->group() != nullptr) {
+            Output* output = saved->group()->output();
+            if (output != nullptr
+                && saved->displacedWorkspace()
+                && output->desktopEnabled()
+                && output->wlr()->enabled) {
+              workspace = saved;
+            }
           }
         }
         if (workspace == nullptr) {
           workspace = m_server->displacedWorkspaceDestination(origin, restoreOutput);
         }
       }
-      if (workspace != nullptr) {
+      if (workspace != nullptr && workspace->group() != nullptr) {
         restoreOutput = workspace->group()->output();
       }
     }

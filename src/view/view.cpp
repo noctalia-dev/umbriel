@@ -644,7 +644,9 @@ namespace umbriel {
     m_launchWorkspaceId = target->id();
     m_launchPlacementPending = true;
     m_launchPlacementTimer = timer;
-    target->group()->restoreLaunchWorkspace(*target);
+    if (target->group() != nullptr) {
+      target->group()->restoreLaunchWorkspace(*target);
+    }
     return true;
   }
 

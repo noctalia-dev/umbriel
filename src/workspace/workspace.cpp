@@ -471,7 +471,7 @@ namespace umbriel {
       if (m_focusedView != view) {
         View* previous = m_focusedView;
         m_focusedView = view;
-        m_group->server()->scheduleIpcWorkspacesEvent();
+        m_server->scheduleIpcWorkspacesEvent();
         if (previous != nullptr && previous->workspace() == this) {
           previous->syncTransientSceneParent();
         }
@@ -633,7 +633,7 @@ namespace umbriel {
     }
     // A float joins no layout, so nothing below would mark the workspace for a pass; occupancy questions need one.
     markArrange();
-    if (reconcile) {
+    if (reconcile && m_group != nullptr) {
       m_group->reconcileDynamic();
     }
     view->refreshStateRuleEffects();
@@ -653,7 +653,7 @@ namespace umbriel {
       addView(view, false, LayoutAttachOrigin::ExistingView, false);
     }
     if (!pinned.empty()) {
-      m_group->server()->scheduleIpcWindowsEvent();
+      m_server->scheduleIpcWindowsEvent();
     }
   }
 
@@ -664,8 +664,7 @@ namespace umbriel {
     if (!view->pinned()) {
       const bool fs = view->currentFullscreen() || view->scheduledFullscreen();
       view->setSceneParent(
-          fs ? m_group->server()->sceneRoots().tree(SceneRoot::Fullscreen)
-             : m_group->server()->sceneRoots().tree(SceneRoot::Windows)
+          fs ? m_server->sceneRoots().tree(SceneRoot::Fullscreen) : m_server->sceneRoots().tree(SceneRoot::Windows)
       );
     }
     const bool focusedHere = m_focusedView == view;
@@ -674,11 +673,11 @@ namespace umbriel {
       // detachFromLayout() judges the survivor once the column is gone, so the note and the new focus land first.
       noteRemovalOfFocusedColumn(m_layout->columnOf(view));
       m_focusedView = replacement;
-      m_group->server()->scheduleIpcWorkspacesEvent();
+      m_server->scheduleIpcWorkspacesEvent();
     }
     detachFromLayout(view);
     if (std::erase(m_views, view) > 0) {
-      m_group->server()->scheduleIpcWorkspacesEvent();
+      m_server->scheduleIpcWorkspacesEvent();
     }
     view->setLayoutCovered(false);
     // Drop the cached holders, so a replacement window is still noticed as new.
@@ -709,8 +708,8 @@ namespace umbriel {
 
   int Workspace::layoutAttachIndex(const View* view) const {
     int focusedColumn = m_layout->columnOf(m_focusedView);
-    if (focusedColumn < 0 && m_group != nullptr) {
-      for (const auto& entry : m_group->server()->registry().placementRoots()) {
+    if (focusedColumn < 0) {
+      for (const auto& entry : m_server->registry().placementRoots()) {
         View* candidate = entry.get();
         if (candidate != view && candidate->mapped() && candidate->tiled() && candidate->workspace() == this) {
           focusedColumn = m_layout->columnOf(candidate);
@@ -1294,11 +1293,11 @@ namespace umbriel {
   }
 
   void Workspace::releaseHeldCloseSnapshots() {
-    if (m_heldCloseSnapshots.empty() || m_group == nullptr) {
+    if (m_heldCloseSnapshots.empty()) {
       return;
     }
     for (const CloseSnapshotId id : std::exchange(m_heldCloseSnapshots, {})) {
-      m_group->server()->releaseCloseSnapshot(id);
+      m_server->releaseCloseSnapshot(id);
     }
   }
 
@@ -1470,7 +1469,7 @@ namespace umbriel {
     }
 
     if (changed) {
-      m_group->server()->scheduleIpcWindowsEvent();
+      m_server->scheduleIpcWindowsEvent();
     }
     return changed;
   }
@@ -2330,22 +2329,21 @@ namespace umbriel {
   }
 
   void Workspace::discardCloseSnapshots() {
-    if (m_group != nullptr) {
-      Server* server = m_group->server();
-      // A snapshot in this workspace's tree moves out before the tree is destroyed, so the server can still reap it
-      // without destroying its node twice.
-      for (const TrackedCloseSnapshot& snapshot : m_trackedCloseSnapshots) {
-        if (m_scratchpad) {
-          server->reparentCloseSnapshot(snapshot.id, server->sceneRoots().tree(SceneRoot::Scratchpads));
-        } else if (snapshot.inTree) {
-          server->reparentCloseSnapshot(snapshot.id, m_group->output()->viewRoot());
-        }
+    // A snapshot in this workspace's tree moves out before the tree is destroyed, so the server can still reap it
+    // without destroying its node twice.
+    for (const TrackedCloseSnapshot& snapshot : m_trackedCloseSnapshots) {
+      if (m_scratchpad) {
+        m_server->reparentCloseSnapshot(snapshot.id, m_server->sceneRoots().tree(SceneRoot::Scratchpads));
+      } else if (snapshot.inTree && m_group != nullptr && m_group->output() != nullptr) {
+        m_server->reparentCloseSnapshot(snapshot.id, m_group->output()->viewRoot());
+      } else if (snapshot.inTree) {
+        m_server->reparentCloseSnapshot(snapshot.id, m_server->sceneRoots().tree(SceneRoot::Windows));
       }
-      for (const TrackedCloseSnapshot& snapshot : m_trackedCloseSnapshots) {
-        // Keep the server-owned animation object alive until the normal post-tick reap. Destroying it while a
-        // WorkspaceGroup animation tick is iterating the server's owner snapshot would invalidate that iteration.
-        server->presentCloseSnapshot(snapshot.id, snapshot.canvas.x, snapshot.canvas.y, false);
-      }
+    }
+    for (const TrackedCloseSnapshot& snapshot : m_trackedCloseSnapshots) {
+      // Keep the server-owned animation object alive until the normal post-tick reap. Destroying it while a
+      // WorkspaceGroup animation tick is iterating the server's owner snapshot would invalidate that iteration.
+      m_server->presentCloseSnapshot(snapshot.id, snapshot.canvas.x, snapshot.canvas.y, false);
     }
     m_trackedCloseSnapshots.clear();
   }
@@ -2527,7 +2525,7 @@ namespace umbriel {
     // Floating views have no layout successor: hand focus back to the most recently focused mapped view on this
     // workspace, since nothing else refocuses until a destroy-time fallback that unmap-only clients never reach.
     if (columnIndex < 0 || columnIndex >= static_cast<int>(columns.size())) {
-      for (const auto& entry : m_group->server()->registry().placementRoots()) {
+      for (const auto& entry : m_server->registry().placementRoots()) {
         if (View* candidate = shownTab(entry.get()); mappedCandidate(candidate) && candidate->workspace() == this) {
           return candidate;
         }
@@ -2557,7 +2555,7 @@ namespace umbriel {
     }
     const auto recentInColumn = [&](int targetColumn) -> View* {
       const auto& members = columns[static_cast<size_t>(targetColumn)].views;
-      for (const auto& entry : m_group->server()->registry().placementRoots()) {
+      for (const auto& entry : m_server->registry().placementRoots()) {
         View* candidate = shownTab(entry.get());
         if (mappedCandidate(candidate) && std::ranges::find(members, candidate) != members.end()) {
           return candidate;
@@ -2608,7 +2606,7 @@ namespace umbriel {
       return view->mapped() && view->floating() && !view->minimized();
     });
     if (stacking) {
-      const Cursor* cursor = m_group != nullptr ? m_group->server()->cursor() : nullptr;
+      const Cursor* cursor = m_server->cursor();
       // Match the position and identity order exposed to foreign-toplevel clients, including live floating drags.
       std::ranges::stable_sort(ring, {}, [cursor](const View* view) {
         const bool dragging = cursor != nullptr && (cursor->isDraggingView(view) || cursor->toplevelDragView() == view);
@@ -2665,7 +2663,7 @@ namespace umbriel {
       focus = m_focusedView != nullptr ? nullptr : latest;
     }
     if (focus != nullptr) {
-      m_group->server()->focusView(focus, FocusReason::Directional);
+      m_server->focusView(focus, FocusReason::Directional);
     }
   }
 
@@ -3375,7 +3373,7 @@ namespace umbriel {
       wlr_scene_tree_set_clip(m_fullscreenTree, usedClip);
     }
     m_switchViews.clear();
-    const Cursor* cursor = m_group->server()->cursor();
+    const Cursor* cursor = m_server->cursor();
     for (View* view : m_views) {
       if (!view->pinned()
           && view->mapped()
@@ -3467,7 +3465,7 @@ namespace umbriel {
       changed = true;
     }
     if (changed) {
-      m_group->server()->scheduleIpcWorkspacesEvent();
+      m_server->scheduleIpcWorkspacesEvent();
     }
   }
 
@@ -3484,7 +3482,7 @@ namespace umbriel {
     m_layoutConfig = std::move(layoutConfig);
     // The event payload is built when the idle runs, so scheduling here reports the mode this call installs, whether
     // it reconfigures the existing layout or replaces it below.
-    m_group->server()->scheduleIpcWorkspacesEvent();
+    m_server->scheduleIpcWorkspacesEvent();
     if (m_layout != nullptr && m_layout->mode() == m_layoutConfig.mode) {
       m_layout->setConfig(&m_layoutConfig);
       m_layout->setConstraints(&viewLayoutConstraints);
@@ -3498,7 +3496,7 @@ namespace umbriel {
         }
       }
       markArrange(true);
-      refreshDropZonePreview(*m_group->server());
+      refreshDropZonePreview(*m_server);
       return;
     }
     // The members leave one layout and join another; the next arrange carries them there from their current boxes.
@@ -3577,7 +3575,7 @@ namespace umbriel {
       view->refreshStateRuleEffects();
     }
     markArrange();
-    refreshDropZonePreview(*m_group->server());
+    refreshDropZonePreview(*m_server);
   }
 
 } // namespace umbriel
