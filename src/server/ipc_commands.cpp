@@ -937,9 +937,10 @@ namespace umbriel {
       entry["maximized"] = view.scheduledMaximized();
       entry["maximized_to_edges"] = view.maximizedToEdges();
       entry["pinned"] = view.pinned();
-      // Pinned windows show on every workspace of their output.
-      entry["visible"] = view.pinned()
-          || (view.onActiveWorkspace() && !view.tabHidden() && !view.layoutCovered() && !view.minimized());
+      // Attachments share their parent's visibility, including minimized and hidden tabs.
+      const View* root = view.placementRoot();
+      entry["visible"] = root->pinned()
+          || (root->onActiveWorkspace() && !root->tabHidden() && !root->layoutCovered() && !root->minimized());
       const Output* output = view.currentOutput();
       entry["output"] = output != nullptr ? output->wlr()->name : "";
       const View* parent = view.shellParent();

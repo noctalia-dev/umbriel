@@ -32,8 +32,8 @@ namespace umbriel {
   }
 
   View* View::inputDelegate() {
-    View* delegate = this;
-    while (!delegate->m_attachments.empty()) {
+    View* delegate = attachedUtility() ? this : placementRoot();
+    while (delegate->blocked()) {
       delegate = delegate->m_attachments.back();
     }
     return delegate;
@@ -71,35 +71,38 @@ namespace umbriel {
   }
 
   bool View::wantsAttach() {
-    if (!m_mapped || m_toplevel == nullptr || !config().general.attachModalDialogs) {
-      return false;
-    }
     View* parent = shellParent();
-    if (parent == nullptr || parent->m_toplevel == nullptr) {
-      return false;
+    if (xwayland()) {
+      // A tool can map before its owner. Keep its client geometry until the owner maps.
+      if (!positionedXwaylandUtility()) {
+        return false;
+      }
+    } else {
+      if (!config().general.attachModalDialogs || parent == nullptr || parent->m_toplevel == nullptr) {
+        return false;
+      }
+      const bool modal = m_dialog != nullptr && m_dialog->modal;
+      // A cross-client xdg-foreign parent is how a portal parents its dialogs.
+      if (!modal
+          && wl_resource_get_client(m_toplevel->resource) == wl_resource_get_client(parent->m_toplevel->resource)) {
+        return false;
+      }
     }
     for (const View* ancestor = parent; ancestor != nullptr; ancestor = ancestor->m_attachedTo) {
       if (ancestor == this) {
         return false;
       }
     }
-    // The dialog's own rule decides first. Otherwise its parent's does, so a rule written for an application also
-    // covers the portal dialogs it opens, which carry the portal's app id instead of the application's.
+    // The child's rule wins over a rule written for the application that owns it.
     std::optional<bool> rule = resolvedRules().attachToParent;
-    if (!rule) {
+    if (!rule && parent != nullptr) {
       rule = parent->resolvedRules().attachToParent;
     }
-    if (!rule.value_or(true)) {
-      return false;
-    }
-    if (m_dialog != nullptr && m_dialog->modal) {
-      return true;
-    }
-    return wl_resource_get_client(m_toplevel->resource) != wl_resource_get_client(parent->m_toplevel->resource);
+    return rule.value_or(true);
   }
 
   void View::reconcileAttachment() {
-    View* parent = wantsAttach() ? shellParent() : nullptr;
+    View* parent = m_mapped && wantsAttach() ? shellParent() : nullptr;
     if (parent == m_attachedTo) {
       return;
     }
@@ -125,7 +128,8 @@ namespace umbriel {
 
   void View::attach(View* parent) {
     const View* focused = fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface);
-    const bool takesInput = focused != nullptr
+    const bool takesInput = !xwayland()
+        && focused != nullptr
         && (focused->placementRoot() == parent->placementRoot() || focused->placementRoot() == placementRoot());
     if (m_attachedTo != nullptr) {
       unlinkAttachment();
@@ -135,6 +139,12 @@ namespace umbriel {
       }
       if (scheduledFullscreen() || currentFullscreen()) {
         setFullscreen(false);
+      }
+      if (xwayland()) {
+        // A previously independent tool returns to its fixed client size, even mid-resize.
+        cancelSizeAnimation();
+        clearFloatingSizeRequest();
+        m_xScheduled = {};
       }
       m_pinned = false;
       m_restoreTiledAfterUnpin = false;
@@ -152,6 +162,9 @@ namespace umbriel {
         setTiledState(
             config().appearance.preferNoCsd ? WLR_EDGE_TOP | WLR_EDGE_RIGHT | WLR_EDGE_BOTTOM | WLR_EDGE_LEFT : 0
         );
+      }
+      if (xwayland()) {
+        dropMaximizedForResize();
       }
       if (scheduledMaximized()) {
         setMaximizedState(false);
@@ -181,7 +194,7 @@ namespace umbriel {
     m_server->scheduleIpcWindowsEvent();
     syncMinimizeEligibility();
     // The application waits on a modal dialog, so the window it attaches to shows.
-    if (View* root = placementRoot(); root->minimized()) {
+    if (View* root = placementRoot(); !attachedUtility() && root->minimized()) {
       root->setMinimized(false);
     }
     if (Output* output = currentOutput()) {
@@ -193,6 +206,9 @@ namespace umbriel {
     }
     if (takesInput) {
       m_server->focusView(placementRoot(), FocusReason::Directional);
+    } else if (attachedUtility() && focused == this) {
+      // Keep the keyboard only if the tool is still visible in its new home.
+      m_server->refocus();
     }
   }
 
@@ -237,6 +253,9 @@ namespace umbriel {
     ) {
       setOnActiveWorkspace(true);
     }
+    if (xwayland()) {
+      clampFloatingPosition();
+    }
     rememberFloatingPosition();
     syncOwnedPresentation();
     raiseToTop();
@@ -250,7 +269,7 @@ namespace umbriel {
     // Attaching or detaching edits the list, so walk a copy.
     const std::vector<View*> attachments = m_attachments;
     for (View* attachment : attachments) {
-      if (m_attachedTo != nullptr) {
+      if (m_attachedTo != nullptr && !attachment->attachedUtility()) {
         attachment->attach(m_attachedTo);
       } else {
         attachment->detach();
@@ -262,25 +281,42 @@ namespace umbriel {
     if (m_attachments.empty()) {
       return;
     }
-    // Kept on screen as Mutter keeps a modal dialog, against the box this window rests in rather than wherever a
-    // scroll or move animation has it now: the dialog moves with the frame it hangs in, and a fullscreen window shows
-    // over the panels.
+    // Clamp against the resting position so attachments move with the frame throughout a scroll.
     wlr_box area{};
     if (const Output* output = currentOutput(); output != nullptr) {
       area = scheduledFullscreen() ? fullscreenArea() : output->usableArea();
+      if (xwayland()) {
+        // A side tool can still intersect the output after its owning column has scrolled completely away.
+        const wlr_box box = output->layoutBox();
+        wlr_box overlap{};
+        wlr_scene_node_set_enabled(
+            &m_attachmentTree->node,
+            dragPresentationOwnsVisibility() || wlr_box_intersection(&overlap, &m_presentedBox, &box)
+        );
+      }
     }
     const int restX = layoutTargetX();
     const int restY = layoutTargetY();
     for (View* attachment : m_attachments) {
+      const bool utility = attachment->attachedUtility();
+      if (utility) {
+        attachment->applyXwaylandScale(m_xScale);
+      }
       const auto [width, height] = attachment->floatingSize();
       const wlr_box sized{.x = 0, .y = 0, .width = width, .height = height};
       const int inset = attachment->borderInset();
-      const int x =
-          attachmentOffset(restX, m_presentedBox.width, attachment->presentedWidth(sized), area.x, area.width, inset);
+      const int x = attachmentOffset(
+          restX, m_presentedBox.width, utility ? width : attachment->presentedWidth(sized), area.x, area.width, inset,
+          utility ? std::optional(attachment->m_xUtilityOffset.x) : std::nullopt
+      );
       const int y = attachmentOffset(
-          restY, m_presentedBox.height, attachment->presentedHeight(sized), area.y, area.height, inset
+          restY, m_presentedBox.height, utility ? height : attachment->presentedHeight(sized), area.y, area.height,
+          inset, utility ? std::optional(attachment->m_xUtilityOffset.y) : std::nullopt
       );
       wlr_scene_node_set_position(&attachment->m_sceneTree->node, x, y);
+      if (utility) {
+        attachment->syncXwaylandConfigure();
+      }
       attachment->applyPresentation({
           .x = m_presentedBox.x + x,
           .y = m_presentedBox.y + y,

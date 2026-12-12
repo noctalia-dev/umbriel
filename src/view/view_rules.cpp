@@ -349,8 +349,8 @@ namespace umbriel {
         config(), m_initialRulesAppId, m_initialRulesTitle, m_initialRulesXdgTag, m_initialRulesContentType,
         m_initialRuleState, m_server->uptimeMs(), openingOutput ? &*openingOutput : nullptr
     );
-    // An attached dialog's placement is its parent's, so the placement rules have nothing to act on.
-    if (attached()) {
+    // A late title must not apply placement rules to a tool still waiting for its owner.
+    if (attached() || (xwayland() && wantsAttach())) {
       m_initialRules = rule;
       m_initialRuleHistory.push_back(rule);
       applyDynamicRules();

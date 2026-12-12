@@ -41,6 +41,12 @@ While it is attached, the dialog holds its parent's input: focusing or clicking 
 
 The dialog leaves when it stops being modal or closes, and becomes an ordinary floating window if its parent closes first. Set `[general] attach_modal_dialogs = false` to keep every dialog an ordinary window, or use `attach_to_parent = false` in a [window rule](window-rules-placement.md#dialogs) for single applications. Either takes effect on reload.
 
+## Xwayland tools
+
+A focusable, non-modal X11 utility or toolbar follows its parent when the client specifies a fixed size and position. Umbriel keeps the requested offset where it fits and moves the tool inward at the output edge. Scrolling the parent out of view hides its tools. Opening a tool leaves focus alone, and you can click either window to use it.
+
+Use [`attach_to_parent = false`](window-rules-placement.md#dialogs) to manage the tool independently. The `attach_modal_dialogs` setting only affects dialogs.
+
 ## Minimize
 
 Only floating windows minimize: `window-minimize`, the minimize button of Umbriel's [title bar](title-bars.md) or of the application, or the desktop shell can hide one. Tiled, pinned, fullscreen, and scratchpad windows do not minimize, and applications and the title bar offer minimize only while the window floats. Tiling a minimized window, for example by switching its workspace to a tiling layout, shows it again.

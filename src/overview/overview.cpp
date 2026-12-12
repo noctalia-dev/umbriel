@@ -617,12 +617,15 @@ namespace umbriel {
       );
       wlr_scene_buffer_set_opacity(entry->buffer, surfaceOpacity);
       const pixman_region32_t* shape = entry->view->xwayland() ? m_server->xwayland()->surfaceShape(surface) : nullptr;
+      int width = 0;
+      int height = 0;
+      viewSurfaceSize(entry->sourceBuffer, surface, &width, &height);
       if (!entry->isRoot) {
         wlr_box sub{
             card.box.x + static_cast<int>(std::lround((entry->sx - geometry.x) * fx)),
             card.box.y + static_cast<int>(std::lround((entry->sy - geometry.y) * fy)),
-            std::max(1, static_cast<int>(std::lround(surface->current.width * fx))),
-            std::max(1, static_cast<int>(std::lround(surface->current.height * fy))),
+            std::max(1, static_cast<int>(std::lround(width * fx))),
+            std::max(1, static_cast<int>(std::lround(height * fy))),
         };
         wlr_scene_node_set_enabled(&entry->buffer->node, true);
         wlr_scene_node_set_position(&entry->buffer->node, sub.x - card.box.x, sub.y - card.box.y);
@@ -635,9 +638,6 @@ namespace umbriel {
       // scale the visible part of that region onto the card.
       wlr_fbox base{};
       wlr_surface_get_buffer_source_box(surface, &base);
-      int width = 0;
-      int height = 0;
-      viewSurfaceSize(entry->sourceBuffer, surface, &width, &height);
       const double bx = base.width / width;
       const double by = base.height / height;
       wlr_fbox src{base.x + geometry.x * bx, base.y + geometry.y * by, geometry.width * bx, geometry.height * by};
@@ -1392,7 +1392,7 @@ namespace umbriel {
 
   void Overview::activateLiveTarget() {
     if (View* target = liveTargetView()) {
-      target->placementRoot()->inputDelegate()->applySeatFocus(false, false);
+      target->inputDelegate()->applySeatFocus(false, false);
     } else {
       m_server->deactivateViews();
     }
@@ -2551,10 +2551,7 @@ namespace umbriel {
       }
     }
     restoreFocus(focus);
-    if (warpCursor
-        && focus != nullptr
-        && focus->mapped()
-        && seatFocusedWindow(*m_server) == focus->placementRoot()->inputDelegate()) {
+    if (warpCursor && focus != nullptr && focus->mapped() && seatFocusedWindow(*m_server) == focus->inputDelegate()) {
       m_server->cursor()->warpToView(*focus);
     }
   }
