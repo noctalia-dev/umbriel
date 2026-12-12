@@ -455,6 +455,9 @@ namespace umbriel {
         assignedScratchpad = assignedLaunchScratchpad;
       }
     }
+    const bool inheritedFromApp =
+        placed && !assignedScratchpad && xwayland() && inheritScratchpadFromFocusedApp(restoreTiled);
+    assignedScratchpad |= inheritedFromApp;
     if (placed && !assignedScratchpad && rule.defaultPinned && *rule.defaultPinned) {
       setPinned(true, false);
     }
@@ -523,6 +526,16 @@ namespace umbriel {
         && ((previousFocus != nullptr && previousFocus->scheduledFullscreen()) || m_workspace->floatingLayerRaised());
     const bool focusOnMap =
         activateOnMap || (!deferredActivation.value_or(false) && rule.defaultFocused.value_or(!protectsFullscreen));
+    // A parentless peer has no transient chain to make it visible alongside a single selected member.
+    // Select it only when it would normally take focus, leaving background windows available for cycling.
+    if (inheritedFromApp
+        && !m_onActiveWorkspace
+        && focusOnMap
+        && !m_server->sessionLocked()
+        && acceptsKeyboardFocus()) {
+      ScratchpadManager* scratchpad = m_server->scratchpadManager();
+      scratchpad->summon(scratchpad->nameFor(this), scratchpad->outputFor(this), this);
+    }
     const bool hiddenScratchpad = assignedScratchpad && !m_onActiveWorkspace;
     bool warpOnMap = false;
     if (!m_server->sessionLocked() && focusOnMap && !hiddenScratchpad && !launchPlacementSilent) {

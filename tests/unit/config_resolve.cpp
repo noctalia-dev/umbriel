@@ -770,18 +770,22 @@ UMBRIEL_TEST(windowRulesMergeDefaultScratchpadLastWriterWins) {
 
   WindowRule app;
   app.appIdPatterns.add("^foot$");
+  app.inheritScratchpad = true;
   app.defaultScratchpad = "terminal";
   config.windowRules.push_back(std::move(app));
 
   WindowRule title;
   title.titlePatterns.add("music");
+  title.inheritScratchpad = false;
   title.defaultScratchpad = "media";
   config.windowRules.push_back(std::move(title));
 
   const auto appOnly = umbriel::resolveWindowRules(config, "foot", "shell", std::nullopt, ContentType::None, {}, 0);
+  CHECK(appOnly.inheritScratchpad == true);
   CHECK(appOnly.defaultScratchpad == "terminal");
 
   const auto merged = umbriel::resolveWindowRules(config, "foot", "music", std::nullopt, ContentType::None, {}, 0);
+  CHECK(merged.inheritScratchpad == false);
   CHECK(merged.defaultScratchpad == "media");
 }
 

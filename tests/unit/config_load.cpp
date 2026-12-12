@@ -2346,6 +2346,17 @@ UMBRIEL_TEST(windowRuleWorkspaceTargetPreservesIntegerAndStringSelectors) {
   CHECK(!store.config().windowRules[0].defaultWorkspace.has_value());
 }
 
+UMBRIEL_TEST(windowRuleInheritScratchpadIsOptIn) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write("[[window_rule]]\ndefault_floating = true\n[[window_rule]]\ninherit_scratchpad = true\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().windowRules.size(), size_t{2});
+  CHECK(!store.config().windowRules[0].inheritScratchpad.has_value());
+  CHECK(store.config().windowRules[1].inheritScratchpad == true);
+}
+
 UMBRIEL_TEST(windowRuleDefaultScratchpadTargetsConfiguredInventory) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();

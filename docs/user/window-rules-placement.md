@@ -17,6 +17,7 @@ default_floating_size = { width = 0.5, height = 0.6 }
 | `default_output`                 | connector or monitor name          | Open on this output.                                              |
 | `default_workspace`              | position or name                   | Open on this workspace.                                           |
 | `default_scratchpad`             | scratchpad name                    | Store in a scratchpad.                                            |
+| `inherit_scratchpad`             | bool                               | Follow the focused Xwayland application into its scratchpad.      |
 | `default_floating`               | bool                               | Force floating or tiling.                                         |
 | `default_floating_size`          | `{ width, height }` fractions      | Floating size as a fraction of the usable area.                   |
 | `default_floating_size_px`       | `{ width, height }` logical pixels | Floating size in pixels.                                          |
@@ -123,6 +124,24 @@ default_floating_size = { width = 0.7, height = 0.7 }
 - A hidden scratchpad keeps the new window hidden unless `default_focused = true` is also set.
 - The window opens with its `default_floating_size*` and `default_position`, centered without a position, or fullscreen or maximized to the edges with those keys. A window moved into a scratchpad later keeps its size.
 - Output, workspace, and floating rules decide where and how it returns when restored.
+
+### Follow the focused Xwayland application
+
+Some X11 applications open independent windows for settings and friends lists. To let those windows follow the focused window into its scratchpad, opt in on the new window:
+
+```toml
+[[window_rule]]
+match.app_id = "^steam$"
+match.title = "^(Steam Settings|Friends List)$"
+inherit_scratchpad = true
+default_floating = true
+```
+
+This rule checks keyboard focus once when the window maps. Both windows must use Xwayland on the same output and share a positive PID and a nonempty WM_CLASS class. Independent windows can share both, so narrow the rule to the titles you want. Use the titles your client supplies at map time.
+
+The default is off. A hidden or inactive scratchpad and one with `capture_launches = false` cannot receive windows this way. An existing parent, pending launch placement, explicit output, workspace, scratchpad or enabled pinning takes priority. Ordinary parent inheritance still works with this option off.
+
+When the scratchpad [shows one window at a time](scratchpad.md#one-window-at-a-time), an inherited window that takes focus becomes the visible member. You can cycle back to the previous window. A background window joins the scratchpad without replacing the visible member.
 
 ## Rules for a lone window
 

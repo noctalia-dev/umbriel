@@ -236,6 +236,7 @@ namespace umbriel {
           boolean("default_maximize_to_edges", &W::defaultMaximizeToEdges),
           boolean("default_maximize", &W::defaultMaximize),
           boolean("default_focused", &W::defaultFocused),
+          boolean("inherit_scratchpad", &W::inheritScratchpad),
           boolean("default_pinned", &W::defaultPinned),
           boolean("focus_on_activate", &W::focusOnActivate),
           boolean("windowed_fullscreen", &W::windowedFullscreen),

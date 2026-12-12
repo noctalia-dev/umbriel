@@ -21,6 +21,7 @@ extern "C" {
 }
 #include "view/popup.h"
 #include "view/popup_constraint.h"
+#include "view/scratchpad_inheritance.h"
 #include "view/size_hints.h"
 #include "view/view_internal.h"
 // clang-format off
@@ -925,16 +926,40 @@ namespace umbriel {
     if (parent == nullptr) {
       return false;
     }
+    return inheritScratchpadFrom(parent, restoreTiled);
+  }
+
+  bool View::inheritScratchpadFromFocusedApp(bool restoreTiled) {
+    // Only consult focus at map time. Late identity changes must never move an existing window.
+    if (m_launchPlacementPending || !allowsScratchpadInheritance(m_initialRules) || shellParent() != nullptr) {
+      return false;
+    }
+    const View* source = focusedScratchpadWindow(*m_server);
+    if (source == nullptr
+        || !source->xwayland()
+        || !sameXwaylandApplication(pid(), appId(), source->pid(), source->appId())) {
+      return false;
+    }
+    const ScratchpadManager* scratchpad = m_server->scratchpadManager();
+    const Output* output = scratchpad->outputFor(source);
+    if (output != currentOutput() || scratchpad->launchDestination(scratchpad->activeOn(output)).empty()) {
+      return false;
+    }
+    return inheritScratchpadFrom(source, restoreTiled);
+  }
+
+  bool View::inheritScratchpadFrom(const View* source, bool restoreTiled) {
+    ScratchpadManager* scratchpad = m_server->scratchpadManager();
     Workspace* restoreWorkspace = m_workspace;
     Output* restoreOutput = restoreWorkspace != nullptr && restoreWorkspace->group() != nullptr
         ? restoreWorkspace->group()->output()
         : currentOutput();
     return scratchpad->assignFromParent(
-        this, parent,
+        this, source,
         ScratchpadManager::AutomaticAdmission{
             .restoreOutput = restoreOutput,
             .restoreWorkspace = restoreWorkspace,
-            .focusOrigin = scratchpad->outputFor(parent),
+            .focusOrigin = scratchpad->outputFor(source),
             .restoreTiled = restoreTiled,
             .updateRestoreLocation = true,
         }
