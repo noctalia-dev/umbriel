@@ -6,6 +6,7 @@
 #include <optional>
 
 struct wl_event_source;
+struct wlr_scene_node;
 struct wlr_surface;
 
 namespace umbriel {
@@ -20,6 +21,16 @@ namespace umbriel {
     View* view = nullptr;
     SsdFramePart part = SsdFramePart::None;
     uint32_t edges = 0;
+  };
+
+  // One scene walk at a layout point. viewAt and ssdFrameAt both resolve from it, so a caller that needs both for the
+  // same point walks the scene once. It is only valid until the scene changes.
+  struct SceneHit {
+    double lx = 0;
+    double ly = 0;
+    wlr_scene_node* node = nullptr;
+    double sx = 0;
+    double sy = 0;
   };
 
   // Why focus is moving. The reason decides whether the layout scrolls to reveal the newly focused window, which is not
@@ -95,8 +106,13 @@ namespace umbriel {
 
     // Hit-test the scene. Returns the view under the point, or nullptr with `layer` set when a layer surface is there
     // instead. `surface` receives the wlr_surface under the point in either case, with `sx`/`sy` surface-local.
-    std::optional<SsdFrameHit> ssdFrameAt(double lx, double ly) const;
-    View* viewAt(double lx, double ly, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer = nullptr);
+    [[nodiscard]] SceneHit sceneHitAt(double lx, double ly) const;
+    std::optional<SsdFrameHit> ssdFrameAt(double lx, double ly) const { return ssdFrameAt(sceneHitAt(lx, ly)); }
+    std::optional<SsdFrameHit> ssdFrameAt(const SceneHit& hit) const;
+    View* viewAt(double lx, double ly, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer = nullptr) {
+      return viewAt(sceneHitAt(lx, ly), surface, sx, sy, layer);
+    }
+    View* viewAt(const SceneHit& hit, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer = nullptr);
 
   private:
     [[nodiscard]] bool retainCurrentKeyboardFocus();
