@@ -264,6 +264,7 @@ namespace umbriel {
       // Parent of every `surfaces` buffer, at the card origin: the card's window and overlay slots live here, as they
       // live on the view's surface tree.
       wlr_scene_tree* surfaceTree = nullptr;
+      wlr_scene_rect* shade = nullptr;
       wlr_scene_border* border = nullptr;
       int borderPadding = 0; // effect padding the ring was last laid out with, scaled
       SurfaceBlur blur;
@@ -289,6 +290,7 @@ namespace umbriel {
       CardControls controls;
       // The card's miniature copies, under the owner's `stripMinis` and clipped to its workspace's strip tile.
       wlr_scene_tree* miniTree = nullptr;
+      wlr_scene_rect* miniShade = nullptr;
     };
 
     struct ShortcutAssignment {
@@ -497,7 +499,7 @@ namespace umbriel {
     SpreadStrip spreadStripLayout(const OutputState& state, const PreviewMetrics& metrics) const;
     void layoutSpreadStrip(OutputState& state, const PreviewMetrics& metrics);
     // Places a card's miniature inside its workspace's tile, derived from where layoutCard put its surfaces.
-    void layoutCardMini(Card& card) const;
+    void layoutCardMini(Card& card, const View* liveTarget) const;
     Workspace* stripTileAt(double lx, double ly) const;
     // Ends a spread card drag, moving its window to `target` when that is another workspace.
     void endSpreadDrag(Workspace* target);
@@ -517,6 +519,7 @@ namespace umbriel {
     View* liveTargetView() const;
     // The overview holds the keyboard, but the live target keeps its focus chrome and active state.
     void activateLiveTarget();
+    bool cardIsFocused(const Card& card, const View* liveTarget) const;
     std::array<float, 4> cardBorderColor(const Card& card, const View* liveTarget) const;
     void assignShortcuts();
     void renderCardShortcut(Card& card);

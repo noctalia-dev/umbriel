@@ -129,7 +129,7 @@ curve = "easeinoutcubic"
 dim = 0.3
 ```
 
-`[animation.dim_unfocused]` `dim`, 0.0 to 1.0 (`0.0` by default), is the opacity of a black shade over each unfocused window, like the shade dialogs `dim` draws. The window gets darker without turning transparent, so nothing behind it shows through and backdrop blur does not turn on. Borders, the title bar, popups, and an attached dialog stay undimmed, and overview cards show windows without the shade. The shade fades when focus changes, and stays without a fade when the table or animation is disabled. For translucent unfocused windows, set window-rule `opacity` with `match.is_focused = false` instead (see [Fade unfocused windows](window-rules-appearance.md#fade-unfocused-windows)).
+`[animation.dim_unfocused]` `dim`, 0.0 to 1.0 (`0.0` by default), is the opacity of a black shade over each unfocused window, like the shade dialogs `dim` draws. The window gets darker without turning transparent, so nothing behind it shows through and backdrop blur does not turn on. On the desktop, borders, the title bar, popups, and an attached dialog stay undimmed. In Overview and Spread, the same amount darkens every window card and workspace thumbnail copy except those of the current navigation target. Overview updates the shade immediately as selection moves. The shade fades when focus changes, and stays without a fade when the table or animation is disabled. For translucent unfocused windows, set window-rule `opacity` with `match.is_focused = false` instead (see [Fade unfocused windows](window-rules-appearance.md#fade-unfocused-windows)).
 
 ## Curves
 

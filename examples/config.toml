@@ -582,8 +582,8 @@ action = "overview-open"
 # [animation.dialogs]
 # dim = 0.3
 
-# Darken unfocused windows. For translucent unfocused windows, use a window rule
-# with match.is_focused = false and opacity instead.
+# Darken unfocused windows and unselected window previews in Overview and Spread.
+# For translucent unfocused windows, use a window rule with match.is_focused = false and opacity instead.
 # [animation.dim_unfocused]
 # dim = 0.2
 
