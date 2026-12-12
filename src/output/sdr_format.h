@@ -21,6 +21,16 @@ namespace umbriel {
     return std::nullopt;
   }
 
+  // XRGB8888 unless the output shares no XRGB8888 layout with the renderer but
+  // shares an ARGB8888 one (a secondary-GPU output the renderer reaches through
+  // readback).
+  template <typename Shares> uint32_t selectSdr8RenderFormat(Shares&& sharesLayout) {
+    if (sharesLayout(DRM_FORMAT_XRGB8888) || !sharesLayout(DRM_FORMAT_ARGB8888)) {
+      return DRM_FORMAT_XRGB8888;
+    }
+    return DRM_FORMAT_ARGB8888;
+  }
+
   inline bool deriveTenBitSdrActive(bool enabled, bool hdrActive, uint32_t renderFormat) {
     return enabled && !hdrActive && (renderFormat == DRM_FORMAT_XRGB2101010 || renderFormat == DRM_FORMAT_XBGR2101010);
   }

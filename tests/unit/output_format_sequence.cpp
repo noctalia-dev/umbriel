@@ -943,4 +943,20 @@ UMBRIEL_TEST(noPreferredModeYieldsUncommitted) {
   CHECK(!r.usedModeFallback);
 }
 
+// The SDR8 tier stages the format the output selected.
+UMBRIEL_TEST(sdr8StagesTheSelectedFormat) {
+  MockOps m;
+  m.testResults = {true};
+
+  FormatSequenceParams p = sdr8Params();
+  p.sdr8Format = DRM_FORMAT_ARGB8888;
+
+  const FormatSequenceResult r = runFormatSequence(p, m.ops());
+
+  CHECK(r.committed);
+  CHECK(r.committedTier == FormatTier::Sdr8);
+  CHECK_EQ(r.committedFormat, uint32_t{DRM_FORMAT_ARGB8888});
+  CHECK(std::ranges::none_of(m.calls, [](const MockOps::Call& c) { return c.format == DRM_FORMAT_XRGB8888; }));
+}
+
 int main() { return RUN_TESTS(); }
