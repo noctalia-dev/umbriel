@@ -570,6 +570,10 @@ action = "overview-open"
 # curve = "spring:1,1200"
 # scale = 0.5 # 1.0 fades without shrinking.
 
+# Deform a floating window like an elastic sheet during pointer resizes.
+# [animation.windows_resize]
+# physics = false
+
 # Optional live workspace reveal (see docs/user/animation.md).
 # Add the bundled effects/animation/workspace_wipe/effect.toml to your includes.
 # [animation.workspaces]

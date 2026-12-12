@@ -317,6 +317,7 @@ namespace umbriel {
     };
     m_grabButton = button;
     view->beginFloatingResize(edges);
+    view->beginResizePhysics(edges);
     updateInteractiveCursor(view);
     return true;
   }
