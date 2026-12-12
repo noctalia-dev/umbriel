@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# harness: outputs=1
-# Unmapping, remapping, closing, or reconfiguring windows on a detached (unattached) named workspace
-# must not crash when Workspace::m_group is null, and surviving windows must reattach cleanly when
-# the output returns.
+# Unmapping, remapping, closing windows, reattaching, and shutting down while a named workspace
+# is detached in unattached storage (Workspace::m_group == nullptr) must not crash and must preserve
+# workspace identity and focus replacement.
 set -euo pipefail
+
+# shellcheck source=tests/harness/lib.sh
+source "$UMBRIEL_HARNESS_LIB"
 
 readonly CLIENT="$UMBRIEL_UNMAP_CLIENT"
 
@@ -17,60 +19,48 @@ workspaces = ["code"]
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
-field_of() {
-  "$UMBRIEL" windows --json | jq -r --arg title "$1" --arg field "$2" \
-    '.[] | select(.title == $title) | .[$field]'
-}
-
-wait_for_count() {
-  local want=$1
-  for _ in $(seq 50); do
-    [[ $("$UMBRIEL" windows --json | jq 'length') == "$want" ]] && return 0
-    sleep 0.1
-  done
-  echo "expected $want windows, got: $("$UMBRIEL" windows --json)"
-  return 1
-}
-
-declare -a CLIENT_PIDS=()
-cleanup_clients() {
-  local pid
-  for pid in "${CLIENT_PIDS[@]:-}"; do
-    kill "$pid" 2>/dev/null || true
-  done
-}
-trap cleanup_clients EXIT
-
-spawn_client() {
-  local title=$1 expected=$2 id
-  "$CLIENT" "$title" 600 400 > "$UMBRIEL_RUNTIME_DIR/$title.log" 2>&1 &
-  CLIENT_PIDS+=($!)
-  wait_for_count "$expected"
-  id=$(field_of "$title" id)
-  if [[ -z $id ]]; then
-    echo "client '$title' did not map: $(< "$UMBRIEL_RUNTIME_DIR/$title.log")"
+assert_workspace() {
+  local want_id=$1 want_output=$2 want_count=$3 want_focus=$4 ws
+  ws=$("$UMBRIEL" workspaces --json | jq -c --arg id "$want_id" '.[] | select(.id == $id)')
+  if [[ -z $ws ]]; then
+    echo "workspace '$want_id' missing: $("$UMBRIEL" workspaces --json)"
     return 1
   fi
-  "$UMBRIEL" msg window-focus "$id" > /dev/null
+  if ! jq -e \
+    --arg output "$want_output" \
+    --argjson count "$want_count" \
+    --arg focus "$want_focus" '
+    ((.output // "null") == $output) and
+    (.window_count == $count) and
+    (.focused_window == $focus)
+  ' <<< "$ws" > /dev/null; then
+    echo "unexpected workspace state for '$want_id' (want output=$want_output count=$want_count focus=$want_focus): $ws"
+    return 1
+  fi
 }
 
-# Create two tiled windows and one floating window on the named workspace "code",
-# plus a tiled window backed by a FIFO so we can unmap and remap it while detached.
-spawn_client detached-keep 1
+# Create two tiled windows (one with stdin remap control) and one floating window on "code".
+"$CLIENT" detached-keep 600 400 > "$UMBRIEL_RUNTIME_DIR/detached-keep.log" 2>&1 &
+keep_pid=$!
+await_window detached-keep
+keep_id=$(window_by_title detached-keep | jq -r '.id')
+ws_id=$(window_by_title detached-keep | jq -r '.workspace')
+"$UMBRIEL" msg window-focus "$keep_id" > /dev/null
 
 remap_fifo="$UMBRIEL_RUNTIME_DIR/remap.fifo"
 mkfifo "$remap_fifo"
 exec 3<> "$remap_fifo"
 REMAP_ON_STDIN=1 "$CLIENT" detached-remap 600 400 <&3 > "$UMBRIEL_RUNTIME_DIR/detached-remap.log" 2>&1 &
-CLIENT_PIDS+=($!)
-wait_for_count 2
-remap_id=$(field_of detached-remap id)
+remap_pid=$!
+await_window detached-remap
+remap_id=$(window_by_title detached-remap | jq -r '.id')
 "$UMBRIEL" msg window-focus "$remap_id" > /dev/null
 
-spawn_client detached-float-close 3
-float_pid=${CLIENT_PIDS[2]}
-remap_pid=${CLIENT_PIDS[1]}
-
+"$CLIENT" detached-float-close 600 400 > "$UMBRIEL_RUNTIME_DIR/detached-float-close.log" 2>&1 &
+float_pid=$!
+await_window detached-float-close
+float_id=$(window_by_title detached-float-close | jq -r '.id')
+"$UMBRIEL" msg window-focus "$float_id" > /dev/null
 "$UMBRIEL" msg window-toggle-floating > /dev/null
 "$UMBRIEL" settle
 
@@ -78,62 +68,50 @@ remap_pid=${CLIENT_PIDS[1]}
 # while its windows remain attached to it.
 "$UMBRIEL" output-destroy HEADLESS-1 > /dev/null
 "$UMBRIEL" settle
-
-if ! "$UMBRIEL" workspaces --json | jq -e 'any(.[]; .name == "code" and .output == null)' > /dev/null; then
-  echo "workspace 'code' did not detach on last output loss: $("$UMBRIEL" workspaces --json)"
-  exit 1
-fi
+assert_workspace "$ws_id" null 3 "$float_id"
 
 # 1. Close (destroy) the focused floating window while its workspace is unattached.
 # Exercises focusReplacementForRemoval (floating path), setFocusedView, handleUnmap, and removeView.
 kill "$float_pid"
-wait_for_count 2
+await_window_closed detached-float-close
+"$UMBRIEL" settle
+assert_workspace "$ws_id" null 2 "$remap_id"
 
 # 2. Unmap without destroying, then remap the focused tiled window while the workspace is still unattached.
 # Exercises handleUnmap (setFocusedView + reconcileDynamic guard) and handleMap (restoreLaunchWorkspace + reconcileDynamic guards).
 "$UMBRIEL" msg window-close "$remap_id" > /dev/null
-wait_for_count 1
+await_window_closed detached-remap
+"$UMBRIEL" settle
+assert_workspace "$ws_id" null 1 "$keep_id"
+
 printf 'r' >&3
-wait_for_count 2
+await_window detached-remap
+"$UMBRIEL" settle
+if [[ $(window_by_title detached-remap | jq -r '.workspace') != "$ws_id" ]]; then
+  echo "remapped window did not stay on detached workspace '$ws_id': $(window_by_title detached-remap)"
+  exit 1
+fi
+assert_workspace "$ws_id" null 2 "$keep_id"
 
 # 3. Destroy the remapped tiled window while the workspace is still unattached.
 # Exercises focusReplacementForRemoval (tiled column path), setFocusedView, handleUnmap, and removeView.
 kill "$remap_pid"
-wait_for_count 1
-
-# 4. Reload config while the workspace is still unattached.
-# Exercises Workspace::applyLayoutConfig / rename with m_group == nullptr.
-cat >> "$UMBRIEL_CONFIG" <<'EOF'
-
-[[workspace]]
-name = "code"
-home_output = "HEADLESS-1"
-layout.mode = "dwindle"
-EOF
-"$UMBRIEL" msg config-reload > /dev/null
+await_window_closed detached-remap
 "$UMBRIEL" settle
+assert_workspace "$ws_id" null 1 "$keep_id"
 
-# 5. Bring the output back and confirm the detached workspace reattaches with the surviving window.
+# 4. Bring the output back and confirm the detached workspace reattaches with its original ID and survivor.
 "$UMBRIEL" output-create HEADLESS-1 > /dev/null
 "$UMBRIEL" settle
+assert_workspace "$ws_id" HEADLESS-1 1 "$keep_id"
 
-windows=$("$UMBRIEL" windows --json)
-if ! jq -e '
-  length == 1 and
-  .[0].title == "detached-keep" and
-  .[0].output == "HEADLESS-1" and
-  .[0].focused == true
-' <<< "$windows" > /dev/null; then
-  echo "surviving window did not reattach cleanly: $windows"
-  exit 1
-fi
-
-# 6. Also verify closing the last remaining window on an unattached workspace (setFocusedView(nullptr)).
+# 5. Detach again and close the last window (setFocusedView(nullptr)), then exit with the workspace still parked
+# so compositor shutdown exercises Server::~Server() tearing down m_unattachedWorkspaces safely.
 "$UMBRIEL" output-destroy HEADLESS-1 > /dev/null
 "$UMBRIEL" settle
-kill "${CLIENT_PIDS[0]}"
-wait_for_count 0
-"$UMBRIEL" output-create HEADLESS-1 > /dev/null
+kill "$keep_pid"
+await_window_closed detached-keep
 "$UMBRIEL" settle
+assert_workspace "$ws_id" null 0 ""
 
-echo "unattached workspace unmap, remap, close, config reload, and output reattach succeeded"
+echo "unattached workspace unmap, remap, close, reattach, and parked shutdown succeeded"

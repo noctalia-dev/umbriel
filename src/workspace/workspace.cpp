@@ -255,10 +255,10 @@ namespace umbriel {
         ) {
     m_scratchpad = true;
     m_active = true;
-    wlr_scene_node_reparent(&m_tree->node, m_group->server()->sceneRoots().tree(SceneRoot::Scratchpads));
+    wlr_scene_node_reparent(&m_tree->node, m_server->sceneRoots().tree(SceneRoot::Scratchpads));
     // Fullscreen windows stay with their pad, above its backdrop; ScratchpadManager::updateStacking() lifts the pad
     // over fullscreen windows for them.
-    wlr_scene_node_reparent(&m_fullscreenTree->node, m_group->server()->sceneRoots().tree(SceneRoot::Scratchpads));
+    wlr_scene_node_reparent(&m_fullscreenTree->node, m_server->sceneRoots().tree(SceneRoot::Scratchpads));
   }
 
   Workspace::~Workspace() {
@@ -819,16 +819,15 @@ namespace umbriel {
       joinNamedScrollingColumn(*scrolling, view, *placement);
     } else if (DwindleLayout* dwindle = dwindleLayout(); dwindle != nullptr && m_layoutConfig.dwindle.newTowardCursor) {
       // The pointer only means something here while it is over this workspace as shown on its output.
-      Server* server = m_group != nullptr ? m_group->server() : nullptr;
       Output* output = m_group != nullptr ? m_group->output() : nullptr;
-      const Overview* overview = server != nullptr ? server->overview() : nullptr;
-      const Cursor* cursor = server != nullptr ? server->cursor() : nullptr;
+      const Overview* overview = m_server->overview();
+      const Cursor* cursor = m_server->cursor();
       const wlr_cursor* pointer = cursor != nullptr ? cursor->wlr() : nullptr;
       if (m_active
           && output != nullptr
           && pointer != nullptr
           && (overview == nullptr || !overview->active())
-          && wlr_output_layout_output_at(server->outputLayout(), pointer->x, pointer->y) == output->wlr()) {
+          && wlr_output_layout_output_at(m_server->outputLayout(), pointer->x, pointer->y) == output->wlr()) {
         dwindle->insertViewToward(view, layoutAttachIndex(view), pointer->x, pointer->y);
       } else {
         dwindle->insertView(view, layoutAttachIndex(view));
@@ -1381,7 +1380,7 @@ namespace umbriel {
     // Only windows that could take a region participate, the same eligibility as window-set-region. Keep the existing
     // floating stack order so non-focused windows have a stable ordering. A window the pointer is moving or resizing
     // stays with the grab, as refitFloatingMaximized and refitFloatingRegion already do.
-    const Cursor* cursor = m_group->server()->cursor();
+    const Cursor* cursor = m_server->cursor();
     std::vector<View*> views;
     for (View* view : m_floatingStack) {
       if (view == nullptr
@@ -1515,7 +1514,7 @@ namespace umbriel {
     Output* output = m_group->output();
     wlr_box usable = output->usableArea();
     if (usable.width <= 0 || usable.height <= 0) {
-      wlr_output_layout_get_box(m_group->server()->outputLayout(), output->wlr(), &usable);
+      wlr_output_layout_get_box(m_server->outputLayout(), output->wlr(), &usable);
     }
     if (usable.width <= 0 || usable.height <= 0) {
       return;
@@ -1547,7 +1546,7 @@ namespace umbriel {
     }
     // The map-time IPC event can fire before this arrange runs, leaving the previous window positions in the listing.
     // Re-emit now that the layout boxes are settled; the event pacer caps this at one per interval.
-    m_group->server()->scheduleIpcWindowsEvent();
+    m_server->scheduleIpcWindowsEvent();
     struct ResizeRequest {
       View* view;
       int width;
@@ -1566,7 +1565,7 @@ namespace umbriel {
       }
       if (view->scheduledFullscreen()) {
         wlr_box fullArea{};
-        wlr_output_layout_get_box(m_group->server()->outputLayout(), output->wlr(), &fullArea);
+        wlr_output_layout_get_box(m_server->outputLayout(), output->wlr(), &fullArea);
         if (fullArea.width > 0
             && fullArea.height > 0
             && (view->scheduledSize().width != fullArea.width || view->scheduledSize().height != fullArea.height)) {
@@ -1587,7 +1586,7 @@ namespace umbriel {
       }
     }
     // Visual state below (scroll, positions) only applies while visible.
-    Overview* overview = m_group->server()->overview();
+    Overview* overview = m_server->overview();
     const bool overviewActive = overview != nullptr && overview->active();
     if (!m_active && !m_inSwitchTransition && !overviewActive) {
       for (const ResizeRequest& request : resizeRequests) {
@@ -1616,12 +1615,12 @@ namespace umbriel {
     }
     // A window under an interactive move spans outputs unclipped; leave it as presentGrabbedViewSpanning set it
     // (re-deriving presentation mid-drag flickers A<->B).
-    if (Cursor* cursor = m_group->server()->cursor(); cursor != nullptr && cursor->isDraggingView(view)) {
+    if (Cursor* cursor = m_server->cursor(); cursor != nullptr && cursor->isDraggingView(view)) {
       return;
     }
     Output* output = m_group->output();
     wlr_box outputBox{};
-    wlr_output_layout_get_box(m_group->server()->outputLayout(), output->wlr(), &outputBox);
+    wlr_output_layout_get_box(m_server->outputLayout(), output->wlr(), &outputBox);
     wlr_box usable = output->usableArea();
     if (usable.width <= 0 || usable.height <= 0) {
       usable = outputBox;
@@ -1636,7 +1635,7 @@ namespace umbriel {
     // Each case only decides the region the view occupies; everything after is common. Keeping that region off the
     // neighbouring output is the job of the output's clipped scene roots, not of this function.
     wlr_box target{};
-    const Overview* overview = m_group->server()->overview();
+    const Overview* overview = m_server->overview();
     const bool overviewActive = overview != nullptr && overview->active();
     // A scratchpad shows and hides its windows one by one, so its own visibility flag never applies.
     const bool normallyVisible =
@@ -1682,14 +1681,14 @@ namespace umbriel {
   }
 
   void Workspace::applyPositions(bool animate) {
-    const Overview* overview = m_group != nullptr ? m_group->server()->overview() : nullptr;
+    const Overview* overview = m_server->overview();
     const bool overviewActive = overview != nullptr && overview->active();
     if ((!m_active && !m_inSwitchTransition && !overviewActive) || m_group == nullptr || m_group->output() == nullptr) {
       return;
     }
     Output* output = m_group->output();
     wlr_box outputBox{};
-    wlr_output_layout_get_box(m_group->server()->outputLayout(), output->wlr(), &outputBox);
+    wlr_output_layout_get_box(m_server->outputLayout(), output->wlr(), &outputBox);
     wlr_box usable = output->usableArea();
     if (usable.width <= 0 || usable.height <= 0) {
       usable = outputBox;
@@ -1810,7 +1809,7 @@ namespace umbriel {
   } // namespace
 
   void Workspace::applyTiledMotion(const wlr_box& usable, bool animate) {
-    const Overview* overview = m_group->server()->overview();
+    const Overview* overview = m_server->overview();
     const bool overviewActive = overview != nullptr && overview->active();
 
     struct Member {
@@ -1864,7 +1863,7 @@ namespace umbriel {
     const auto& animation = config().animation;
     const auto& move = animation.windowsMove;
     // An interactive resize steps with the pointer: it may hold a step for its clients, but never slides into one.
-    const Cursor* cursor = m_group->server()->cursor();
+    const Cursor* cursor = m_server->cursor();
     const bool pointerResize = cursor != nullptr && cursor->isResizingWorkspace(this);
     const bool animateMove = animate && !pointerResize && animation.enabled && move.enabled && move.durationMs > 0;
     std::vector<LayoutMotion::ViewEntry> views;
@@ -2150,7 +2149,7 @@ namespace umbriel {
     }
     if (!m_motion.progress.animating()) {
       // A switch without windows_move lands with the commit that answered, not on a later tick.
-      (void)tickLayoutMotion(static_cast<double>(m_group->server()->animationClockMsec()));
+      (void)tickLayoutMotion(static_cast<double>(m_server->animationClockMsec()));
     }
     wlr_output_schedule_frame(m_group->output()->wlr());
   }
@@ -2282,7 +2281,7 @@ namespace umbriel {
     // A pad snapshot already lives in the pad's tree (View::captureSnapshot).
     const bool inTree = tiled && !m_scratchpad && m_tiledSnapshotLayer != nullptr && m_group != nullptr;
     if (inTree) {
-      m_group->server()->reparentCloseSnapshot(id, m_tiledSnapshotLayer);
+      m_server->reparentCloseSnapshot(id, m_tiledSnapshotLayer);
     }
     // The snapshot already froze this fraction with the view's own correction.
     // Later presentations replace only the workspace's contribution.
@@ -2300,7 +2299,7 @@ namespace umbriel {
     if (m_group == nullptr) {
       return;
     }
-    Server* server = m_group->server();
+    Server* server = m_server;
     std::erase_if(m_trackedCloseSnapshots, [server](const TrackedCloseSnapshot& snapshot) {
       return !server->closeSnapshotAlive(snapshot.id);
     });
@@ -2329,21 +2328,21 @@ namespace umbriel {
   }
 
   void Workspace::discardCloseSnapshots() {
-    // A snapshot in this workspace's tree moves out before the tree is destroyed, so the server can still reap it
-    // without destroying its node twice.
-    for (const TrackedCloseSnapshot& snapshot : m_trackedCloseSnapshots) {
-      if (m_scratchpad) {
-        m_server->reparentCloseSnapshot(snapshot.id, m_server->sceneRoots().tree(SceneRoot::Scratchpads));
-      } else if (snapshot.inTree && m_group != nullptr && m_group->output() != nullptr) {
-        m_server->reparentCloseSnapshot(snapshot.id, m_group->output()->viewRoot());
-      } else if (snapshot.inTree) {
-        m_server->reparentCloseSnapshot(snapshot.id, m_server->sceneRoots().tree(SceneRoot::Windows));
+    if (m_group != nullptr) {
+      // A snapshot in this workspace's tree moves out before the tree is destroyed, so the server can still reap it
+      // without destroying its node twice.
+      for (const TrackedCloseSnapshot& snapshot : m_trackedCloseSnapshots) {
+        if (m_scratchpad) {
+          m_server->reparentCloseSnapshot(snapshot.id, m_server->sceneRoots().tree(SceneRoot::Scratchpads));
+        } else if (snapshot.inTree) {
+          m_server->reparentCloseSnapshot(snapshot.id, m_group->output()->viewRoot());
+        }
       }
-    }
-    for (const TrackedCloseSnapshot& snapshot : m_trackedCloseSnapshots) {
-      // Keep the server-owned animation object alive until the normal post-tick reap. Destroying it while a
-      // WorkspaceGroup animation tick is iterating the server's owner snapshot would invalidate that iteration.
-      m_server->presentCloseSnapshot(snapshot.id, snapshot.canvas.x, snapshot.canvas.y, false);
+      for (const TrackedCloseSnapshot& snapshot : m_trackedCloseSnapshots) {
+        // Keep the server-owned animation object alive until the normal post-tick reap. Destroying it while a
+        // WorkspaceGroup animation tick is iterating the server's owner snapshot would invalidate that iteration.
+        m_server->presentCloseSnapshot(snapshot.id, snapshot.canvas.x, snapshot.canvas.y, false);
+      }
     }
     m_trackedCloseSnapshots.clear();
   }
@@ -2389,7 +2388,7 @@ namespace umbriel {
     if (m_group == nullptr || m_group->output() == nullptr) {
       return outputBox;
     }
-    wlr_output_layout_get_box(m_group->server()->outputLayout(), m_group->output()->wlr(), &outputBox);
+    wlr_output_layout_get_box(m_server->outputLayout(), m_group->output()->wlr(), &outputBox);
     const Layout& source = layout != nullptr ? *layout : *m_layout;
     const auto* scrolling =
         source.mode() == LayoutMode::Scrolling ? static_cast<const ScrollingLayout*>(&source) : nullptr;
@@ -2456,7 +2455,7 @@ namespace umbriel {
     if (peers.empty()) {
       return target;
     }
-    for (const auto& entry : m_group->server()->registry().placementRoots()) {
+    for (const auto& entry : m_server->registry().placementRoots()) {
       View* candidate = entry.get();
       if (candidate->mapped() && candidate->workspace() == this && std::ranges::find(peers, candidate) != peers.end()) {
         return candidate;
@@ -3363,7 +3362,7 @@ namespace umbriel {
     m_inSwitchTransition = true;
     wlr_box clip{};
     if (m_group != nullptr && m_group->output() != nullptr) {
-      wlr_output_layout_get_box(m_group->server()->outputLayout(), m_group->output()->wlr(), &clip);
+      wlr_output_layout_get_box(m_server->outputLayout(), m_group->output()->wlr(), &clip);
     }
     const wlr_box* usedClip = clip.width > 0 && clip.height > 0 ? &clip : nullptr;
     if (m_tree != nullptr) {
