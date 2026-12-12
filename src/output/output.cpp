@@ -355,7 +355,16 @@ namespace umbriel {
     const Effects& settings = config().effects;
     // Nothing configured: touch nothing (no addon, no scene calls). The registry's counts are zero too; a bound
     // screen or cursor slot keeps a ledger instance, so it is still detached below.
-    if (settings.presets.empty() && !registry.active() && !registry.persistentReferenced()) {
+    const Cursor* pointer = m_server->cursor();
+    const bool pointerHere = pointer != nullptr
+        && wlr_output_layout_output_at(m_server->outputLayout(), pointer->wlr()->x, pointer->wlr()->y) == m_output;
+    const bool dwellActive =
+        pointerHere && pointer->dwell().areAnimationsOngoing() && registry.dwellIndicatorShader() != nullptr;
+    if (settings.presets.empty()
+        && !registry.active()
+        && !registry.persistentReferenced()
+        && !dwellActive
+        && !m_dwellIndicatorActive) {
       m_effectLiveUniforms.reset();
       return;
     }
@@ -410,21 +419,57 @@ namespace umbriel {
       wlr_scene_output_set_screen_effect(m_sceneOutput, nullptr, nullptr);
       registry.removeInstance(this);
     }
-    const Cursor* pointer = m_server->cursor();
-    if (cursorPreset != nullptr && pointer != nullptr) {
-      const double lx = pointer->wlr()->x;
-      const double ly = pointer->wlr()->y;
-      const bool here = wlr_output_layout_output_at(m_server->outputLayout(), lx, ly) == m_output;
+    std::optional<DwellVisualState> dwellVisual;
+    if (pointerHere) {
+      dwellVisual = pointer->dwell().visualState(DwellClicker::Clock::now());
+    }
+    const bool showDwell = dwellVisual.has_value() && registry.dwellIndicatorShader() != nullptr;
+    const bool showCursorPreset = !showDwell && cursorPreset != nullptr && pointer != nullptr;
+    if (showDwell) {
+      fx_effect_shader* dwellShader = registry.dwellIndicatorShader();
+      const Config::Input::DwellClick::Indicator& indicator = config().input.dwellClick.indicator;
+      const double radius =
+          std::max(indicator.radius.value_or(static_cast<double>(config().input.cursor.size) * 0.75), 4.0);
+      const double width = std::clamp(indicator.width, 1.0, radius);
+      const int boxRadius = static_cast<int>(std::ceil(radius)) + 2;
+      fx_animation_parameters parameters{};
+      if (fx_uniform* colorUniform = fx_parameters_add_uniform(&parameters, "color", FX_UNIFORM_VEC4, 1)) {
+        const float a = indicator.color[3];
+        colorUniform->floats[0] = indicator.color[0] * a;
+        colorUniform->floats[1] = indicator.color[1] * a;
+        colorUniform->floats[2] = indicator.color[2] * a;
+        colorUniform->floats[3] = a;
+      }
+      const auto setFloat = [&](const char* name, float value) {
+        if (fx_uniform* uniform = fx_parameters_add_uniform(&parameters, name, FX_UNIFORM_FLOAT, 1)) {
+          uniform->floats[0] = value;
+        }
+      };
+      setFloat("dwell_progress", dwellVisual->dwellProgress);
+      setFloat("clicked_progress", dwellVisual->clickedProgress);
+      setFloat("stroke_width", static_cast<float>(width));
+      setFloat("outer_radius", static_cast<float>(radius));
+      wlr_scene_output_set_cursor_effect(m_sceneOutput, dwellShader, &parameters, boxRadius);
+      m_dwellIndicatorActive = true;
+      registry.removeInstance(&m_cursorEffectOwner);
+    } else if (showCursorPreset) {
+      m_dwellIndicatorActive = false;
       fx_animation_parameters parameters{};
       registry.fillTimeUniforms(parameters, m_effectSeconds, *cursorPreset, cursor);
       wlr_scene_output_set_cursor_effect(m_sceneOutput, cursor, &parameters, cursorPreset->radius);
-      // A newly set cursor program draws nothing until the pointer is pushed after it.
-      wlr_scene_output_set_effect_time(m_sceneOutput, m_server->animationClockMsec());
-      wlr_scene_output_set_effect_pointer(m_sceneOutput, lx, ly, pointer->visible());
-      bind(&m_cursorEffectOwner, cursor, m_output->enabled && here && pointer->visible());
     } else {
+      m_dwellIndicatorActive = false;
       wlr_scene_output_set_cursor_effect(m_sceneOutput, nullptr, nullptr, 0);
       registry.removeInstance(&m_cursorEffectOwner);
+    }
+    if (showDwell || showCursorPreset) {
+      const double lx = pointer->wlr()->x;
+      const double ly = pointer->wlr()->y;
+      wlr_scene_output_set_effect_time(m_sceneOutput, m_server->animationClockMsec());
+      wlr_scene_output_set_effect_pointer(m_sceneOutput, lx, ly, pointer->visible());
+      if (showCursorPreset) {
+        bind(&m_cursorEffectOwner, cursor, m_output->enabled && pointerHere && pointer->visible());
+      }
     }
   }
 
@@ -2290,8 +2335,18 @@ namespace umbriel {
     m_server->tickAnimations(latestVblankMsec());
     // Live inputs are sampled for the target output's frame, not on the
     // producer's clock. Also push a final unavailable state on disconnect.
-    if ((stampEffectTime && m_outputEffectsTimed) || (effectFrame && liveUniformsPending())) {
+    const Cursor* pointer = m_server->cursor();
+    const bool dwellOngoing = pointer != nullptr
+        && pointer->dwell().areAnimationsOngoing()
+        && wlr_output_layout_output_at(m_server->outputLayout(), pointer->wlr()->x, pointer->wlr()->y) == m_output;
+    if ((stampEffectTime && m_outputEffectsTimed)
+        || (effectFrame && liveUniformsPending())
+        || dwellOngoing
+        || m_dwellIndicatorActive) {
       applyOutputEffects();
+    }
+    if (dwellOngoing) {
+      wlr_output_schedule_frame(m_output);
     }
 
     if (m_workspaceGroup != nullptr) {

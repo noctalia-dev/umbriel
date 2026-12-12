@@ -411,6 +411,12 @@ namespace umbriel {
          ActionArgKind::OptionalOutput},
         {"dpms-on", "[<output>]", "Power on one output, or every output when bare", KeybindAction::DpmsOn,
          ActionArgKind::OptionalOutput},
+        {"dwell-click-cancel-drag", "", "Cancel an active dwell drag", KeybindAction::DwellClickCancelDrag},
+        {"dwell-click-set-mode", "<left|right|middle|double|drag>", "Select the next dwell click mode",
+         KeybindAction::DwellClickSetMode, ActionArgKind::DwellClickMode},
+        {"dwell-click-toggle", "", "Enable or disable dwell clicking", KeybindAction::DwellClickToggle},
+        {"dwell-click-toggle-lock", "", "Lock or unlock the current dwell click mode",
+         KeybindAction::DwellClickToggleLock},
         {"effect-border-cycle", "[<pool>] [--window <window-id>]", "Cycle the current or named border pool",
          KeybindAction::EffectBorderCycle, ActionArgKind::WindowEffectCycle},
         {"effect-border-reset", "[<window-id>]", "Clear runtime state and resolve configuration",
@@ -1079,6 +1085,14 @@ namespace umbriel {
           return std::nullopt;
         }
         return WindowRegionArg{.region = *region};
+      }
+      case ActionArgKind::DwellClickMode: {
+        const auto word = singleWord(words);
+        const auto mode = word ? dwellClickModeNamed(*word) : std::nullopt;
+        if (!mode) {
+          return std::nullopt;
+        }
+        return DwellClickModeArg{.mode = *mode};
       }
       case ActionArgKind::ColumnDisplay: {
         const auto word = singleWord(words);

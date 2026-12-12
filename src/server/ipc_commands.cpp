@@ -880,6 +880,15 @@ namespace umbriel {
       }
     }
 
+    void printDwellClickState(const nlohmann::json& ok) {
+      std::println(
+          "dwell click: {} (mode: {}, default: {}, locked: {}, dragging: {})",
+          ok.value("enabled", false) ? "enabled" : "disabled", ok.value("mode", "left"),
+          ok.value("default_mode", "left"), ok.value("mode_locked", false) ? "yes" : "no",
+          ok.value("dragging", false) ? "yes" : "no"
+      );
+    }
+
     void printTearing(const nlohmann::json& ok) {
       std::println("tearing control: {}", ok.value("protocol", false) ? "yes" : "no");
       for (const auto& output : ok.at("outputs")) {
@@ -1511,6 +1520,20 @@ namespace umbriel {
     };
   }
 
+  nlohmann::json IpcCommands::dwellClickState(Server& server, IpcArgs /*args*/) {
+    const DwellClickState st = server.cursor() != nullptr ? server.cursor()->dwellState() : DwellClickState{};
+    return nlohmann::json{
+        {"ok",
+         {
+             {"enabled", st.enabled},
+             {"mode", dwellClickModeName(st.mode)},
+             {"default_mode", dwellClickModeName(st.defaultMode)},
+             {"mode_locked", st.modeLocked},
+             {"dragging", st.dragging},
+         }},
+    };
+  }
+
   nlohmann::json IpcCommands::keyboardLayouts(Server& server, IpcArgs /*args*/) {
     const auto state = server.keyboards().layoutState();
     if (!state.has_value()) {
@@ -1887,6 +1910,8 @@ namespace umbriel {
       {"color", "", "show color-management state", IpcCommandGroup::Inspect, false, &IpcCommands::color, &printColor},
       {"tearing", "", "show tearing-control state", IpcCommandGroup::Inspect, false, &IpcCommands::tearing,
        &printTearing},
+      {"dwell-click-state", "", "inspect dwell clicker state", IpcCommandGroup::Inspect, false,
+       &IpcCommands::dwellClickState, &printDwellClickState},
       {"keyboard-layouts", "", "list keyboard layouts", IpcCommandGroup::Inspect, false, &IpcCommands::keyboardLayouts,
        &printKeyboardLayouts},
 #ifdef UMBRIEL_HARNESS

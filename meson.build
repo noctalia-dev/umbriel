@@ -806,6 +806,7 @@ pure_sources = files(
   'src/config/section.cpp',
   'src/config/effects.cpp',
   'src/input/lid_state.cpp',
+  'src/input/dwell.cpp',
   'src/input/modifier_tap.cpp',
   'src/input/swipe_tracker.cpp',
   'src/input/keyboard_layout.cpp',

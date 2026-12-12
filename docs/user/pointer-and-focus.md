@@ -131,3 +131,38 @@ Speed rises toward the edge of the layout. `delay_ms = 0` starts at once.
 ## Detached tabs and panels
 
 Applications that support `xdg-toplevel-drag-v1`, such as Chromium-based browsers, can tear off a tab and drop it back onto another window to merge or dock it. No configuration is needed.
+
+## Dwell click
+
+```toml
+[input.dwell_click]
+enabled = false
+delay_ms = 150
+dwell_ms = 500
+motion_threshold = 5.0
+default_mode = "left"
+mode_locked = false
+
+[input.dwell_click.indicator]
+enabled = true
+color = "#7fc8ffa0"
+width = 4.0
+# radius = 18.0
+```
+
+Click automatically after keeping the pointer still within `motion_threshold` logical pixels.
+
+| Key                         | Default       | Description                                                                   |
+| --------------------------- | ------------- | ----------------------------------------------------------------------------- |
+| `enabled`                   | `false`       | Turn dwell clicking on or off.                                                |
+| `delay_ms`                  | `150`         | Grace delay after pointer movement before the dwell timer starts, 0 to 10000. |
+| `dwell_ms`                  | `500`         | Time the pointer must stay still to trigger a click, 1 to 10000.              |
+| `motion_threshold`          | `5.0`         | Movement radius in logical pixels allowed without restarting, 0.0 to 1000.0.  |
+| `default_mode`              | `"left"`      | Mode after unlocked clicks: `"left"`, `"right"`, `"middle"`, `"double"`, `"drag"`. |
+| `mode_locked`               | `false`       | Keep the selected mode instead of returning to `default_mode` after a click.  |
+| `indicator.enabled`         | `true`        | Draw the progress ring around the pointer while dwelling.                     |
+| `indicator.color`           | `"#7fc8ffa0"` | Ring color.                                                                   |
+| `indicator.width`           | `4.0`         | Ring stroke width in logical pixels, 1.0 to 64.0.                             |
+| `indicator.radius`          | unset         | Outer ring radius in logical pixels, 4.0 to 256.0 (defaults to 75% of cursor size). |
+
+Use `dwell-click-toggle`, `dwell-click-set-mode`, `dwell-click-toggle-lock`, and `dwell-click-cancel-drag` in keybinds or `umbriel msg action`, and `umbriel msg dwell-click-state` to inspect the live state.

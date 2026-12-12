@@ -195,6 +195,21 @@ numlock_toggle = true
 # up = "overview"
 # down = "overview_spread"
 
+# Click automatically after holding the pointer still.
+#
+# [input.dwell_click]
+# enabled = false
+# delay_ms = 150
+# dwell_ms = 500
+# motion_threshold = 5.0
+# default_mode = "left" # "left", "right", "middle", "double", or "drag"
+# mode_locked = false
+#
+# [input.dwell_click.indicator]
+# enabled = true
+# color = "#7fc8ffa0"
+# width = 4.0
+
 # ==============================================================================
 # Global shortcut overrides use exact application and shortcut IDs.
 # An empty value disables a shortcut; new IDs still require physical approval.

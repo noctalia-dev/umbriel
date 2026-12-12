@@ -1451,6 +1451,38 @@ namespace umbriel {
       return true;
     }
 
+    bool actionDwellClickToggle(Server& server, const Keybind&, std::string*) {
+      if (Cursor* cursor = server.cursor()) {
+        cursor->dwellToggleEnabled();
+      }
+      return true;
+    }
+
+    bool actionDwellClickSetMode(Server& server, const Keybind& bind, std::string* error) {
+      const auto* arg = payloadIf<DwellClickModeArg>(bind);
+      if (arg == nullptr) {
+        return reject(error, "dwell-click-set-mode requires a mode");
+      }
+      if (Cursor* cursor = server.cursor()) {
+        cursor->dwellSetMode(arg->mode);
+      }
+      return true;
+    }
+
+    bool actionDwellClickToggleLock(Server& server, const Keybind&, std::string*) {
+      if (Cursor* cursor = server.cursor()) {
+        cursor->dwellToggleLock();
+      }
+      return true;
+    }
+
+    bool actionDwellClickCancelDrag(Server& server, const Keybind&, std::string*) {
+      if (Cursor* cursor = server.cursor()) {
+        cursor->dwellCancelDrag();
+      }
+      return true;
+    }
+
     bool actionWindowCenter(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       const FocusedMove move = beginFocusedMove(server);
       if (View* view = placementTarget(server, {}, FocusSource::Layout).value_or(nullptr)) {
@@ -2653,6 +2685,10 @@ namespace umbriel {
         &actionWorkspaceArrange,
         &actionWorkspaceReturnHome,
         &actionSpawn,
+        &actionDwellClickToggle,
+        &actionDwellClickSetMode,
+        &actionDwellClickToggleLock,
+        &actionDwellClickCancelDrag,
     };
 
     consteval bool everyActionHasHandler() {

@@ -1514,6 +1514,24 @@ namespace umbriel {
         bool operator==(const DragEdgeScroll&) const = default;
       } dragEdgeScroll;
 
+      struct DwellClick {
+        struct Indicator {
+          bool enabled = true;
+          std::array<float, 4> color{127.0F / 255.0F, 200.0F / 255.0F, 1.0F, 160.0F / 255.0F};
+          double width = 4.0;
+          std::optional<double> radius;
+          bool operator==(const Indicator&) const = default;
+        } indicator;
+
+        bool enabled = false;
+        int delayMs = 150;
+        int dwellMs = 500;
+        double motionThreshold = 5.0;
+        DwellClickMode defaultMode = DwellClickMode::Left;
+        bool modeLocked = false;
+        bool operator==(const DwellClick&) const = default;
+      } dwellClick;
+
       struct Focus {
         FollowsMouse followsMouse = FollowsMouse::Off;
         bool followsMouseEnabled() const { return followsMouse != FollowsMouse::Off; }

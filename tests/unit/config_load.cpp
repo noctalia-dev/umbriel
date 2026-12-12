@@ -3680,6 +3680,51 @@ max_speed = 900.0
   CHECK(containsDiagnostic(store, "unknown key input.drag_edge_scroll.trigger"));
 }
 
+UMBRIEL_TEST(dwellClickLoads) {
+  const umbriel::Config defaults;
+  CHECK(!defaults.input.dwellClick.enabled);
+  CHECK_EQ(defaults.input.dwellClick.delayMs, 150);
+  CHECK_EQ(defaults.input.dwellClick.dwellMs, 500);
+  CHECK_EQ(defaults.input.dwellClick.motionThreshold, 5.0);
+  CHECK(defaults.input.dwellClick.defaultMode == umbriel::DwellClickMode::Left);
+  CHECK(!defaults.input.dwellClick.modeLocked);
+  CHECK(defaults.input.dwellClick.indicator.enabled);
+  CHECK_EQ(defaults.input.dwellClick.indicator.width, 4.0);
+  CHECK(!defaults.input.dwellClick.indicator.radius.has_value());
+
+  const TempConfig file;
+  file.write(R"(
+[input.dwell_click]
+enabled = true
+delay_ms = 200
+dwell_ms = 800
+motion_threshold = 12.5
+default_mode = "drag"
+mode_locked = true
+
+[input.dwell_click.indicator]
+enabled = false
+color = "#ff000080"
+width = 6.0
+radius = 24.0
+)");
+
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  const umbriel::ConfigReloadResult result = store.reload();
+
+  CHECK(result.success);
+  CHECK(store.config().input.dwellClick.enabled);
+  CHECK_EQ(store.config().input.dwellClick.delayMs, 200);
+  CHECK_EQ(store.config().input.dwellClick.dwellMs, 800);
+  CHECK_EQ(store.config().input.dwellClick.motionThreshold, 12.5);
+  CHECK(store.config().input.dwellClick.defaultMode == umbriel::DwellClickMode::Drag);
+  CHECK(store.config().input.dwellClick.modeLocked);
+  CHECK(!store.config().input.dwellClick.indicator.enabled);
+  CHECK_EQ(store.config().input.dwellClick.indicator.width, 6.0);
+  CHECK(store.config().input.dwellClick.indicator.radius == std::optional<double>{24.0});
+}
+
 UMBRIEL_TEST(invalidCustomAccelerationCurveIsRejected) {
   const TempConfig file;
   file.write(R"(
