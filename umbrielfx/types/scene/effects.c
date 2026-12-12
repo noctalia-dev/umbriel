@@ -104,6 +104,37 @@ static void scene_effects_recount(struct scene_effects* effects) {
   }
 }
 
+static bool node_within(struct wlr_scene_node* node, const struct wlr_scene_node* ancestor) {
+  for (; node != NULL; node = node->parent != NULL ? &node->parent->node : NULL) {
+    if (node == ancestor) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void scene_effects_note_update(struct wlr_scene_node* changed) {
+  struct scene_effects* effects = scene_effects_get(scene_node_get_root(changed), false);
+  if (effects == NULL || effects->persistent == 0) {
+    return;
+  }
+  // A subtree update changes what the program captures; an ancestor update
+  // can move, clip, or transform it.
+  struct scene_animation* animation;
+  wl_list_for_each(animation, &effects->animations, link) {
+    if (animation->persistent && (node_within(changed, animation->node) || node_within(animation->node, changed))) {
+      animation->content_serial = ++effects->content_clock;
+    }
+  }
+}
+
+void scene_effects_drop_results(struct scene_effects* effects, struct wlr_output* output) {
+  struct scene_animation* animation;
+  wl_list_for_each(animation, &effects->animations, link) {
+    fx_animation_history_drop_results(&animation->histories[FX_SLOT_BORDER_EFFECT], output);
+  }
+}
+
 int animation_expand_excluding(const struct scene_animation* animation, unsigned excluded_slot) {
   int expand = 0;
   for (unsigned slot = 0; slot < FX_ANIMATION_SLOTS; slot++) {
@@ -626,6 +657,7 @@ void wlr_scene_node_set_animation(
       free(animation);
       return;
     }
+    animation->content_serial = ++effects->content_clock;
     wlr_addon_init(&animation->addon, &node->addons, &scene_animation_impl, &scene_animation_impl);
     wl_list_insert(&effects->animations, &animation->link);
   }

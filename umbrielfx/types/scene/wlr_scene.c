@@ -3690,6 +3690,11 @@ static bool scene_output_build_state(
   const bool in_place_visible = scene_entries_classify_effects(
       &render_data, output_effects, persistent_effects, bounded_effects, capture_pending
   );
+  // Kept border-effect results are buffers the size of their drawn box; an
+  // output that shows no persistent effect has no use for them.
+  if (persistent_effects && !render_data.persistent_visible) {
+    scene_effects_drop_results(effects, output);
+  }
 
   bool capture_unavailable = capture_exclusion && scene_output->scene->capture_policy_failed;
   render_data.capture_exclusion = capture_exclusion;

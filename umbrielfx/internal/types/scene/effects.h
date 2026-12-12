@@ -32,6 +32,12 @@ struct scene_animation {
   bool in_place;
   bool full_damage_box;
   struct scene_light* light;
+  // Takes a new value of the scene's content clock with every update of the
+  // node, its subtree, or its ancestors, and with every change to its slots;
+  // keys persistent results the renderer keeps. No two animations of a scene
+  // ever hold the same value, so a result moved to a snapshot copy never
+  // matches the copy.
+  uint64_t content_serial;
 };
 
 struct scene_effects {
@@ -42,6 +48,7 @@ struct scene_effects {
   unsigned persistent;
   unsigned backdrop;
   unsigned bounded;
+  uint64_t content_clock; // last scene_animation.content_serial handed out
   struct wlr_scene_tree* light_layer;
   struct wl_listener light_layer_destroy;
 };
@@ -65,6 +72,13 @@ struct scene_light {
 };
 
 struct scene_effects* scene_effects_get(struct wlr_scene* scene, bool create);
+
+// Gives every persistent animation whose node is `changed`, below it, or
+// above it a new content serial.
+void scene_effects_note_update(struct wlr_scene_node* changed);
+
+// Drops the border-effect results kept for `output`.
+void scene_effects_drop_results(struct scene_effects* effects, struct wlr_output* output);
 
 int animation_expand_excluding(const struct scene_animation* animation, unsigned excluded_slot);
 
