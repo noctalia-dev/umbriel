@@ -674,6 +674,29 @@ namespace umbriel {
     return true;
   }
 
+  bool MasterStackLayout::replaceViewInPlace(View* oldView, View* newView) {
+    if (oldView == nullptr || newView == nullptr || oldView == newView) {
+      return false;
+    }
+    Area* area = areaOf(oldView);
+    if (area == nullptr || areaOf(newView) != nullptr) {
+      return false;
+    }
+    const int row = rowInArea(*area, oldView);
+    if (row < 0) {
+      return false;
+    }
+    // The row keeps its weight and tab membership. Only the occupant changes.
+    area->views[static_cast<size_t>(row)] = newView;
+    for (LayoutTarget& target : m_targets) {
+      if (target.view == oldView) {
+        target.view = newView;
+      }
+    }
+    rebuildColumns();
+    return true;
+  }
+
   bool MasterStackLayout::promoteFromStack() {
     Area* stack = promotionStack();
     if (stack == nullptr) {

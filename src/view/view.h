@@ -522,6 +522,8 @@ namespace umbriel {
     // compositor treats the window as windowed throughout; a client unfullscreen request leaves this state.
     void toggleWindowedFullscreen();
     bool windowedFullscreen() const { return m_windowedFullscreen; }
+    // Compositor-driven fullscreen transfer for a layout swap. A deferred exit leaves the arrange to the swap caller.
+    void setFullscreenForSwap(bool fullscreen);
     void applyDeferredUnfullscreen();
     void setMaximizedToEdges(bool maximized, bool animate = true, bool reveal = true);
     void toggleMaximizedToEdges();
@@ -858,6 +860,9 @@ namespace umbriel {
     // for the temporary global presentation and its resting presentation.
     void enterDragPresentation(bool preservePendingSize = false);
     void setDragHintVisible(bool visible);
+    // Dim a parked tiled window without leaving its slot or touching its resting presentation. A live drag reparents
+    // and un-crops the window; a parked one must keep the tile's crop, or a client wider than its tile spills out.
+    void enterParkedDragPresentation();
     void restoreHomePresentation();
     // Drag physics follows the pointer grab: the grabbed point in frame-local coordinates, then pointer deltas. The
     // sheet keeps settling after the release. False when the sheet did not take the grab (physics off, or nothing

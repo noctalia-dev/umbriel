@@ -81,6 +81,9 @@ namespace umbriel {
       bool physics = false;
       // A Mod-drag on a tab carries its whole group.
       bool carryTabGroup = false;
+      // Keep a tiled window in its slot while the pointer chooses a drop target.
+      // The layout and the window both stay put until the release performs the move.
+      bool stationary = false;
       LiftedTabGroup tabGroup;
     };
     struct FloatingResizeGrab {
@@ -180,6 +183,8 @@ namespace umbriel {
     // True while `view` is under an interactive move and spans outputs
     // unclipped. Layout code must not re-clip it during the drag.
     bool isDraggingView(const View* view) const;
+    // The view is held in its slot by an opt-in Mod+drag; it is dragging, but its presentation must stay the layout's.
+    bool isParkedView(const View* view) const;
     // True while an interactive move will drop its window back into the tiled
     // layout, so layout-directed input (wheel scrolling, insert hints) applies
     // to the drag.
@@ -211,7 +216,8 @@ namespace umbriel {
     void setXcursor(const char* name);
     void noteActivity();
     void hideCursor();
-    bool beginMove(View* view, uint32_t button, bool deferUntilThreshold = false);
+    // `stationary` starts the opt-in parked Mod+drag; every other move follows the pointer.
+    bool beginMove(View* view, uint32_t button, bool deferUntilThreshold = false, bool stationary = false);
     // An edge drag takes `edges` as tiledEdgeAtPointer resolved them.
     bool beginResize(View* view, uint32_t edges, uint32_t button, bool edgeDrag = false);
     // A null seat client is an X11 move/resize request, which carries no serial.

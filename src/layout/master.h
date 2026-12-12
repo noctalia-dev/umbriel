@@ -52,6 +52,7 @@ namespace umbriel {
     bool consumeFrom(View* view, int direction) override;
     bool moveViewVertical(View* view, int direction) override;
     bool swapViews(View* a, View* b) override;
+    bool replaceViewInPlace(View* oldView, View* newView) override;
     bool promoteFromStack();
     bool demoteToStack();
     void removeView(View* view) override;

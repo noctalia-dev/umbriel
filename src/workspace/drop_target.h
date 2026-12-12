@@ -26,6 +26,8 @@ namespace umbriel {
     bool clipHintToUsable = true;
     bool reserveScrollingViewportEdges = true;
     bool endpointGapsOutsideColumns = false;
+    // Enable the opt-in parked move and centre swap (`layout.drag_move_swap`).
+    bool dragMoveSwap = false;
   };
   // Captures the width owned by a single-view scrolling column before a drag
   // detaches it. Stacked views do not own their destination column width.
@@ -33,8 +35,10 @@ namespace umbriel {
 
   // Where a dragged tile would land, plus the world-space hint rectangle. Scrolling: row >= 0 inserts into column
   // `column` at that row; row < 0 opens a new column at gap index `column`. Master: as scrolling, except row < 0 starts
-  // the empty stack at gap index `column`. Dwindle: `view`/`edge` name a directional split; when there is no splittable
-  // leaf they are null/0 and `column` falls back to the append index. A zero-sized hintBox means "draw nothing".
+  // the empty stack at gap index `column`. Dwindle: `view`/`edge` name a directional split. In a tiled layout,
+  // `view`/`swap` name a direct exchange with the hovered view; when there is no splittable leaf they are null/0 and
+  // `column` falls back to the append index. A zero-sized hintBox means "draw nothing". `unchanged` means the pointer
+  // never left the dragged tile, so release must not reorder anything.
   struct DropTarget {
     Workspace* workspace = nullptr;
     int column = -1;
@@ -43,6 +47,13 @@ namespace umbriel {
     const View* tab = nullptr;
     View* view = nullptr;
     uint32_t edge = 0;
+    // Scrolling/master side insertion: the visible view on the far side of the hint and the side to insert on.
+    // Release resolves it after removing the source so the raw index shift cannot move the drop to another gap.
+    View* anchor = nullptr;
+    uint32_t anchorEdge = 0;
+    // The centre hint means exchange the dragged tile with `view` instead of splitting around it.
+    bool swap = false;
+    bool unchanged = false;
     wlr_box hintBox{};
   };
 

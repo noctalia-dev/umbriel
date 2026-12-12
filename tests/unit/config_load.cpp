@@ -1775,6 +1775,26 @@ UMBRIEL_TEST(windowDragToggleReadsItsVocabularyAndDefaultsOff) {
   CHECK(containsDiagnostic(store, "ignoring input.window_drag_toggle"));
 }
 
+UMBRIEL_TEST(dragMoveSwapLoadsAndDefaultsOff) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+
+  file.write("[layout]\ndrag_move_swap = true\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().layout.dragMoveSwap);
+  CHECK(!containsDiagnostic(store, "unknown key layout.drag_move_swap"));
+
+  file.write("[layout]\n");
+  CHECK(store.reload().success);
+  CHECK(!store.config().layout.dragMoveSwap);
+
+  file.write("[layout]\ndrag_move_swap = \"yes\"\n");
+  CHECK(store.reload().success);
+  CHECK(!store.config().layout.dragMoveSwap);
+  CHECK(containsDiagnostic(store, "ignoring layout.drag_move_swap"));
+}
+
 UMBRIEL_TEST(modRightDoubleClickReadsItsVocabularyAndDefaultsOff) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();

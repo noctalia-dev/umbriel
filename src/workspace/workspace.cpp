@@ -1615,9 +1615,10 @@ namespace umbriel {
     if (view == nullptr || !view->mapped() || m_group == nullptr || m_group->output() == nullptr) {
       return;
     }
-    // A window under an interactive move spans outputs unclipped; leave it as presentGrabbedViewSpanning set it
-    // (re-deriving presentation mid-drag flickers A<->B).
-    if (Cursor* cursor = m_group->server()->cursor(); cursor != nullptr && cursor->isDraggingView(view)) {
+    // A live-dragged window spans outputs unclipped; leave it as presentGrabbedViewSpanning set it (re-deriving
+    // presentation mid-drag flickers A<->B). A parked window stays in its slot and presents from the layout instead.
+    if (Cursor* cursor = m_group->server()->cursor();
+        cursor != nullptr && cursor->isDraggingView(view) && !cursor->isParkedView(view)) {
       return;
     }
     Output* output = m_group->output();
