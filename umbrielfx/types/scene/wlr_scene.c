@@ -2590,6 +2590,19 @@ void wlr_scene_output_acknowledge_damage_for_test(
   scene_output_acknowledge_damage(scene_output, state);
 }
 
+static void scene_output_set_repeat_buffer(struct wlr_scene_output* scene_output, struct wlr_buffer* buffer) {
+  if (buffer == scene_output->repeat_buffer) {
+    return;
+  }
+  if (buffer != NULL) {
+    wlr_buffer_lock(buffer);
+  }
+  if (scene_output->repeat_buffer != NULL) {
+    wlr_buffer_unlock(scene_output->repeat_buffer);
+  }
+  scene_output->repeat_buffer = buffer;
+}
+
 static void scene_output_handle_commit(struct wl_listener* listener, void* data) {
   struct wlr_scene_output* scene_output = wl_container_of(listener, scene_output, output_commit);
   struct wlr_output_event_commit* event = data;
@@ -2604,6 +2617,11 @@ static void scene_output_handle_commit(struct wl_listener* listener, void* data)
   // anymore
   if (state->committed & WLR_OUTPUT_STATE_BUFFER) {
     scene_output_acknowledge_damage(scene_output, state);
+    // Only a frame this scene composed may be presented again; a scanned-out
+    // client buffer may already belong to its client.
+    const bool composed =
+        state->buffer == scene_output->composed_buffer || state->buffer == scene_output->repeat_buffer;
+    scene_output_set_repeat_buffer(scene_output, composed ? state->buffer : NULL);
   }
 
   bool force_update =
@@ -2800,6 +2818,7 @@ void wlr_scene_output_destroy(struct wlr_scene_output* scene_output) {
   wlr_color_transform_unref(scene_output->prev_gamma_lut_color_transform);
   wlr_color_transform_unref(scene_output->prev_supplied_color_transform);
   wlr_color_transform_unref(scene_output->combined_color_transform);
+  scene_output_set_repeat_buffer(scene_output, NULL);
   wl_array_release(&scene_output->render_list);
   free(scene_output);
 }
@@ -3829,6 +3848,47 @@ static bool scene_output_build_state(
     return true;
   }
 
+  // Nothing changed since the last committed composition, for example only
+  // the cursor plane moved: present that buffer again. KMS still needs a
+  // commit to move the plane, but composing an identical frame costs a render
+  // pass and, on NVIDIA, a driver wait for it.
+  struct wlr_swapchain* repeat_swapchain = options->swapchain != NULL ? options->swapchain : output->swapchain;
+  if (scene_output->repeat_buffer != NULL
+      && repeat_swapchain != NULL
+      && wlr_swapchain_has_buffer(repeat_swapchain, scene_output->repeat_buffer)
+      && pixman_region32_empty(&scene_output->pending_commit_damage)
+      // Damage added to the ring alone, such as a requested full repaint,
+      // must still be composed.
+      && pixman_region32_empty(&scene_output->damage_ring.current)
+      && (state->committed & ~WLR_OUTPUT_STATE_DAMAGE) == 0
+      && !rebuild_optimized_blur
+      // Screencopy and image capture wait for a freshly composed frame.
+      && output->attach_render_locks == 0
+      && !options->capture_sdr
+      && !options->effect_capture_pending
+      && !capture_exclusion
+      && options->workspace_from == NULL
+      && options->workspace_to == NULL
+      && options->color_transform == scene_output->prev_supplied_color_transform
+      && gamma_lut == scene_output->prev_gamma_lut_color_transform) {
+    // A repeat renders nothing, as if no frame had come, so it leaves the
+    // scratch pool alone: aging it here would evict the effect working set
+    // while only the pointer moves, and the next composition would allocate
+    // and import every buffer again.
+    wlr_output_state_set_buffer(state, scene_output->repeat_buffer);
+    scene_output_state_attempt_gamma(scene_output, state);
+
+    if (timer) {
+      struct timespec end_time, duration;
+      clock_gettime(CLOCK_MONOTONIC, &end_time);
+      timespec_sub(&duration, &end_time, &start_time);
+      timer->pre_render_duration = timespec_to_nsec(&duration);
+    }
+
+    TRACY_MARK_FRAME;
+    return true;
+  }
+
   struct wlr_swapchain* swapchain = options->swapchain;
   if (!swapchain) {
     if (!wlr_output_configure_primary_swapchain(output, state, &output->swapchain)) {
@@ -4075,6 +4135,7 @@ static bool scene_output_build_state(
   }
 
   wlr_output_state_set_buffer(state, buffer);
+  scene_output->composed_buffer = buffer;
   wlr_buffer_unlock(buffer);
 
   if (scene_output->in_timeline != NULL) {

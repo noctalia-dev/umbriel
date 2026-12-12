@@ -1,6 +1,6 @@
 # Render performance
 
-Every output frame resolves to one of two costs: a page flip of the client's own buffer, or a GLES composite into Umbriel's output buffer. Which one happens decides how much GPU time a fullscreen client is left with, so it is the first thing to establish when a frame rate is lower than expected.
+Every output frame resolves to one of three costs: a page flip of the client's own buffer, a GLES composite into Umbriel's output buffer, or, when nothing changed, a commit of the last composite again. Which one happens decides how much GPU time a fullscreen client is left with, so it is the first thing to establish when a frame rate is lower than expected.
 
 ## Scanout eligibility
 
@@ -16,6 +16,16 @@ The fork adds four conditions upstream does not have:
 Umbriel holds `wlr_output_lock_attach_render` while an output animates ([`output.cpp:1343-1346`](../../src/output/output.cpp)) and vetoes tearing for the same frames (`:1385-1387`). Persistent effects trigger neither.
 
 `direct_scanout = false` on an output, or `WLR_SCENE_DISABLE_DIRECT_SCANOUT=1` process-wide, forces composition. Both are documented in the [output guide](../user/outputs.md#direct-scanout) and exist for drivers that mispresent scanned-out buffers.
+
+## Frames without damage
+
+A hardware-cursor move needs an output commit so KMS moves the plane, but it changes nothing in the scene. When `pending_commit_damage` and the damage ring's `current` region are both empty and the pending state carries nothing but damage, `scene_output_build_state` commits the last buffer it composed for the output again instead of composing ([`wlr_scene.c:3816`](../../umbrielfx/types/scene/wlr_scene.c)): no swapchain acquire, no render pass, no GPU synchronization. It composes as usual while a render lock is held (screencopy, or an output animation as above), an effect or SDR capture is pending, capture exclusion is active, a workspace reveal runs, the color transform or gamma LUT changes, the optimized blur needs a rebuild, or the remembered buffer belongs to another swapchain.
+
+`scene_output_handle_commit` (`:2571`) remembers a committed buffer only if the scene composed it, so a scanned-out client buffer is never committed again. The repeat always commits a buffer: the DRM backend makes a commit without one block until the page flip completes.
+
+Damage added to the ring alone, as `Output::scheduleFullFrame` and other full-repaint requests do, therefore still composes.
+
+`effects-repeat-frame` covers the repeat, the screencopy, capture and swapchain exclusions, a full repaint requested through the ring alone, and that the next undamaged frame after a move repeats the moved composition.
 
 ## Output background clearing
 
