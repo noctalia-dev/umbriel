@@ -1035,6 +1035,20 @@ namespace umbriel {
     // result.
     const ResolvedWindowRule& resolvedRules();
 
+    // [animation] event settings for this window's own transitions, with matching rule overrides merged over the
+    // global values. Reflow and other multi-window timelines keep global timing, so these never affect another window.
+    Config::Animation::WindowsIn windowsInAnimation();
+    Config::Animation::WindowsOut windowsOutAnimation();
+    Config::Animation::WindowsMove windowsMoveAnimation();
+    Config::Animation::WindowsResize windowsResizeAnimation();
+    Config::Animation::WindowsOpacity windowsOpacityAnimation();
+    Config::Animation::Border borderAnimation();
+    Config::Animation::DimUnfocused dimUnfocusedAnimation();
+    // The animation preset name a rule selects for `event`'s window-scoped slot, or null when the rule leaves it to
+    // [animation]. An empty string clears the global selection. Resolved on demand: a rule that matches on focus state
+    // changes its selection as the focus moves, which is the instant a transition asks for it.
+    const std::string* animationEffectOverride(AnimationEvent event);
+
     // Cache for resolvedRules(); m_rulesGeneration 0 means never resolved.
     ResolvedWindowRule m_rules;
     uint64_t m_rulesGeneration = 0;
@@ -1317,6 +1331,10 @@ namespace umbriel {
     AnimatedValue m_posY;
     AnimatedValue m_fade;
     bool m_customFade = false;
+    // The resolved windows_in style is "slide": per-buffer alpha instead of the whole-window fade shader.
+    bool m_windowsInSlide = false;
+    // The built-in windows_in fade shader composites this window's open (resolved style != "slide", no custom effect).
+    bool m_windowsInBuiltinFade = false;
     AnimatedColor m_borderColorAnim;
     AnimatedColor m_outerBorderColorAnim;
     // The brightness m_focusShade leaves: 1 when focused, 1 - animation.dim_unfocused.dim when unfocused.

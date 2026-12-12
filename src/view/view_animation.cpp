@@ -55,7 +55,7 @@ namespace umbriel {
     if (!m_fade.animating() || m_minimizeFade) {
       return false;
     }
-    return m_customFade || (!m_inScratchpad && effectRegistry().lifecycleEffect(AnimationEvent::WindowsIn) != nullptr);
+    return m_customFade || (!m_inScratchpad && m_windowsInBuiltinFade);
   }
 
   float View::effectiveOpacity() const {
@@ -673,7 +673,7 @@ namespace umbriel {
       return;
     }
     const auto& animation = config().animation;
-    const auto& resize = animation.windowsResize;
+    const auto& resize = windowsResizeAnimation();
     if (!animation.enabled || !resize.enabled) {
       m_presentation.setSize(width, height);
       m_presentation.setRegion(width, height);
@@ -755,14 +755,15 @@ namespace umbriel {
     }
 
     const auto& animation = config().animation;
-    const auto& open = animation.windowsIn;
-    m_customFade =
-        animation.enabled && open.enabled && effectRegistry().animationEffect(AnimationEvent::WindowsIn) != nullptr;
+    const auto& open = windowsInAnimation();
+    const std::string* inEffect = animationEffectOverride(AnimationEvent::WindowsIn);
+    const bool customShader = effectRegistry().animationEffect(AnimationEvent::WindowsIn, inEffect) != nullptr;
+    m_customFade = animation.enabled && open.enabled && customShader;
+    m_windowsInBuiltinFade = animation.enabled && open.enabled && !customShader && !open.isSlide();
+    m_windowsInSlide = open.isSlide();
     m_openingScale = 1.0;
     m_openingSlide = 0;
-    if (!animation.enabled
-        || !open.enabled
-        || (open.style == "none" && effectRegistry().animationEffect(AnimationEvent::WindowsIn) == nullptr)) {
+    if (!animation.enabled || !open.enabled || (open.style == "none" && !customShader)) {
       m_fade.snap(1.0);
       setFadeAlpha(1.0F);
     } else {
@@ -926,7 +927,7 @@ namespace umbriel {
       return;
     }
     const auto& animation = config().animation;
-    const auto& move = animation.windowsMove;
+    const auto& move = windowsMoveAnimation();
     if (!animation.enabled || !move.enabled) {
       setPosition(x, y);
       return;
@@ -979,17 +980,22 @@ namespace umbriel {
       m_effects.detach();
       return;
     }
+    const std::string* moveEffect = animationEffectOverride(AnimationEvent::WindowsMove);
+    const std::string* dimEffect = animationEffectOverride(AnimationEvent::DimUnfocused);
+    const std::string* inEffect = m_inScratchpad ? nullptr : animationEffectOverride(AnimationEvent::WindowsIn);
+    const std::string* borderEffectOverride = animationEffectOverride(AnimationEvent::Border);
+    const bool inBuiltinFade = !m_inScratchpad && m_windowsInBuiltinFade;
     if (m_posX.animating() || m_posY.animating() || m_presentation.animating()) {
       const auto& movement = m_posX.animating() ? m_posX : (m_posY.animating() ? m_posY : m_presentation.animation());
-      bindAnimationEffect(&target->node, AnimationEvent::WindowsMove, movement);
+      bindAnimationEffect(&target->node, AnimationEvent::WindowsMove, movement, 0.0F, moveEffect);
     } else if (
         const AnimatedValue* motion =
             m_layoutMotion && m_workspace != nullptr ? m_workspace->layoutMotionValue() : nullptr;
         motion != nullptr
     ) {
-      bindAnimationEffect(&target->node, AnimationEvent::WindowsMove, *motion, m_layoutMotionDirection);
+      bindAnimationEffect(&target->node, AnimationEvent::WindowsMove, *motion, m_layoutMotionDirection, moveEffect);
     } else {
-      bindAnimationEffect(&target->node, AnimationEvent::WindowsMove, m_presentation.animation());
+      bindAnimationEffect(&target->node, AnimationEvent::WindowsMove, m_presentation.animation(), 0.0F, moveEffect);
     }
     // Crossfade the frozen pre-resize client surface into the resized live surface over a fixed short duration,
     // independent of the resize curve or duration so slow animations never ghost. Attaching to the surface tree
@@ -1067,19 +1073,21 @@ namespace umbriel {
       wlr_scene_node_set_animation(&target->node, FX_SLOT_DRAG, nullptr, nullptr);
       m_dragSlotBound = false;
     }
-    bindAnimationEffect(&target->node, AnimationEvent::DimUnfocused, m_focusDim);
+    bindAnimationEffect(&target->node, AnimationEvent::DimUnfocused, m_focusDim, 0.0F, dimEffect);
     const AnimationEvent fadeEvent = m_inScratchpad ? AnimationEvent::Scratchpad : AnimationEvent::WindowsIn;
     if (m_minimizeFade) {
       // Minimize has no effect slot; drop whatever an earlier open bound.
       wlr_scene_node_set_animation(&target->node, static_cast<unsigned>(fadeEvent), nullptr, nullptr);
     } else {
-      bindAnimationEffect(&target->node, fadeEvent, m_fade);
+      bindAnimationEffect(&target->node, fadeEvent, m_fade, 0.0F, inEffect, inBuiltinFade);
     }
     wlr_scene_node_set_animation(
         &target->node, static_cast<unsigned>(m_inScratchpad ? AnimationEvent::WindowsIn : AnimationEvent::Scratchpad),
         nullptr, nullptr
     );
-    bindAnimationEffect(border, AnimationEvent::Border, m_borderColorAnim, m_borderFocusedState ? 1.0F : -1.0F);
+    bindAnimationEffect(
+        border, AnimationEvent::Border, m_borderColorAnim, m_borderFocusedState ? 1.0F : -1.0F, borderEffectOverride
+    );
     // Persistent effects. With none configured this costs one string check per slot and never reads the clock.
     if (m_effects.configured() || effectRegistry().active()) {
       wlr_scene_node* captureSurface = nullptr;
@@ -1263,14 +1271,12 @@ namespace umbriel {
     if (m_fade.tick(nowMsec)) {
       m_customFade = m_customFade
           && m_fade.animating()
-          && effectRegistry().animationEffect(m_inScratchpad ? AnimationEvent::Scratchpad : AnimationEvent::WindowsIn)
-              != nullptr;
+          && effectRegistry().animationEffect(
+                 m_inScratchpad ? AnimationEvent::Scratchpad : AnimationEvent::WindowsIn,
+                 m_inScratchpad ? nullptr : animationEffectOverride(AnimationEvent::WindowsIn)
+             ) != nullptr;
       const float rawAlpha = std::clamp(static_cast<float>(m_fade.current()), 0.0F, 1.0F);
-      const bool builtInSlide = !m_inScratchpad
-          && !m_minimizeFade
-          && !m_customFade
-          && config().animation.windowsIn.style == "slide"
-          && effectRegistry().animationEffect(AnimationEvent::WindowsIn) == nullptr;
+      const bool builtInSlide = !m_inScratchpad && !m_minimizeFade && !m_customFade && m_windowsInSlide;
       // Keep the window visible through more of its travel so slide is clearly distinct from fade.
       setFadeAlpha(builtInSlide ? std::sqrt(rawAlpha) : rawAlpha);
       if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
@@ -1445,11 +1451,15 @@ namespace umbriel {
 
   CloseSnapshotId View::beginCloseAnimation(Workspace* resolvedWorkspace) {
     const auto& animation = config().animation;
-    const bool held = m_tiled && m_workspace != nullptr && animation.holdsClosedTile();
+    const auto& close = windowsOutAnimation();
+    // A rule can enable closing for one window while the event is off globally, so the held decision follows the
+    // resolved close state rather than the global event.
+    const bool animates = animation.enabled && close.enabled;
+    const bool held = m_tiled && m_workspace != nullptr && !animates;
     if (!m_mapped
         || presentationSuppressed()
         || !m_onActiveWorkspace
-        || (!held && (!animation.enabled || !animation.windowsOut.enabled))
+        || (!animates && !held)
         || m_server->sessionLocked()
         || (m_server->overview() != nullptr && m_server->overview()->active())) {
       return kInvalidCloseSnapshot;
@@ -1583,9 +1593,19 @@ namespace umbriel {
     const auto shadow = withShadow
         ? m_decoration.snapshotShadow(output->viewRoot(), &snap->node, m_decoration.shadowPooled())
         : ShadowSnapshot{};
+    Server::CloseSnapshotOverrides overrides{.held = held};
+    if (!held) {
+      const auto& close = windowsOutAnimation();
+      overrides.durationMs = close.durationMs;
+      overrides.curve = close.curve;
+      overrides.style = close.style;
+      overrides.scale = close.scale;
+      if (const std::string* effect = animationEffectOverride(AnimationEvent::WindowsOut)) {
+        overrides.effect = *effect;
+      }
+    }
     const CloseSnapshotId id = m_server->animateCloseSnapshot(
-        output, snap, content, std::move(snapBorders), m_presentedBox,
-        held ? std::optional{Server::CloseSnapshotOverrides{.held = true}} : std::nullopt, shadow, titleBarHeight()
+        output, snap, content, std::move(snapBorders), m_presentedBox, std::move(overrides), shadow, titleBarHeight()
     );
     // A pad draws its members above its dim rect and blur, so a fading member joins the pad's own tree. The pad
     // workspace then hides and fades it with the pad.

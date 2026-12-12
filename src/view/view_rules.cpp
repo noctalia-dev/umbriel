@@ -677,6 +677,146 @@ namespace umbriel {
     return m_rules;
   }
 
+  Config::Animation::WindowsIn View::windowsInAnimation() {
+    auto open = config().animation.windowsIn;
+    const ResolvedWindowRule& rules = resolvedRules();
+    if (rules.animationWindowsInEnabled) {
+      open.enabled = *rules.animationWindowsInEnabled;
+    }
+    if (rules.animationWindowsInDurationMs) {
+      open.durationMs = *rules.animationWindowsInDurationMs;
+    }
+    if (rules.animationWindowsInCurve) {
+      open.curve = *rules.animationWindowsInCurve;
+    }
+    if (rules.animationWindowsInStyle) {
+      open.style = *rules.animationWindowsInStyle;
+    }
+    if (rules.animationWindowsInScale) {
+      open.scale = *rules.animationWindowsInScale;
+    }
+    return open;
+  }
+
+  Config::Animation::WindowsOut View::windowsOutAnimation() {
+    auto close = config().animation.windowsOut;
+    const ResolvedWindowRule& rules = resolvedRules();
+    if (rules.animationWindowsOutEnabled) {
+      close.enabled = *rules.animationWindowsOutEnabled;
+    }
+    if (rules.animationWindowsOutDurationMs) {
+      close.durationMs = *rules.animationWindowsOutDurationMs;
+    }
+    if (rules.animationWindowsOutCurve) {
+      close.curve = *rules.animationWindowsOutCurve;
+    }
+    if (rules.animationWindowsOutStyle) {
+      close.style = *rules.animationWindowsOutStyle;
+    }
+    if (rules.animationWindowsOutScale) {
+      close.scale = *rules.animationWindowsOutScale;
+    }
+    return close;
+  }
+
+  Config::Animation::WindowsMove View::windowsMoveAnimation() {
+    auto move = config().animation.windowsMove;
+    const ResolvedWindowRule& rules = resolvedRules();
+    if (rules.animationWindowsMoveEnabled) {
+      move.enabled = *rules.animationWindowsMoveEnabled;
+    }
+    if (rules.animationWindowsMoveDurationMs) {
+      move.durationMs = *rules.animationWindowsMoveDurationMs;
+    }
+    if (rules.animationWindowsMoveCurve) {
+      move.curve = *rules.animationWindowsMoveCurve;
+    }
+    return move;
+  }
+
+  Config::Animation::WindowsResize View::windowsResizeAnimation() {
+    auto resize = config().animation.windowsResize;
+    const ResolvedWindowRule& rules = resolvedRules();
+    if (rules.animationWindowsResizeEnabled) {
+      resize.enabled = *rules.animationWindowsResizeEnabled;
+    }
+    if (rules.animationWindowsResizeDurationMs) {
+      resize.durationMs = *rules.animationWindowsResizeDurationMs;
+    }
+    if (rules.animationWindowsResizeCurve) {
+      resize.curve = *rules.animationWindowsResizeCurve;
+    }
+    return resize;
+  }
+
+  Config::Animation::WindowsOpacity View::windowsOpacityAnimation() {
+    auto opacity = config().animation.windowsOpacity;
+    const ResolvedWindowRule& rules = resolvedRules();
+    if (rules.animationWindowsOpacityEnabled) {
+      opacity.enabled = *rules.animationWindowsOpacityEnabled;
+    }
+    if (rules.animationWindowsOpacityDurationMs) {
+      opacity.durationMs = *rules.animationWindowsOpacityDurationMs;
+    }
+    if (rules.animationWindowsOpacityCurve) {
+      opacity.curve = *rules.animationWindowsOpacityCurve;
+    }
+    return opacity;
+  }
+
+  Config::Animation::Border View::borderAnimation() {
+    auto border = config().animation.border;
+    const ResolvedWindowRule& rules = resolvedRules();
+    if (rules.animationBorderEnabled) {
+      border.enabled = *rules.animationBorderEnabled;
+    }
+    if (rules.animationBorderDurationMs) {
+      border.durationMs = *rules.animationBorderDurationMs;
+    }
+    if (rules.animationBorderCurve) {
+      border.curve = *rules.animationBorderCurve;
+    }
+    return border;
+  }
+
+  Config::Animation::DimUnfocused View::dimUnfocusedAnimation() {
+    auto dim = config().animation.dimUnfocused;
+    const ResolvedWindowRule& rules = resolvedRules();
+    if (rules.animationDimUnfocusedEnabled) {
+      dim.enabled = *rules.animationDimUnfocusedEnabled;
+    }
+    if (rules.animationDimUnfocusedDurationMs) {
+      dim.durationMs = *rules.animationDimUnfocusedDurationMs;
+    }
+    if (rules.animationDimUnfocusedCurve) {
+      dim.curve = *rules.animationDimUnfocusedCurve;
+    }
+    if (rules.animationDimUnfocusedDim) {
+      dim.dim = *rules.animationDimUnfocusedDim;
+    }
+    return dim;
+  }
+
+  const std::string* View::animationEffectOverride(AnimationEvent event) {
+    // Read the resolution itself rather than a copy applyDynamicRules took earlier, so the selection a focus-dependent
+    // rule makes is the one this transition sees.
+    const ResolvedWindowRule& rules = resolvedRules();
+    switch (event) {
+    case AnimationEvent::WindowsIn:
+      return rules.animationWindowsInEffect ? &*rules.animationWindowsInEffect : nullptr;
+    case AnimationEvent::WindowsOut:
+      return rules.animationWindowsOutEffect ? &*rules.animationWindowsOutEffect : nullptr;
+    case AnimationEvent::WindowsMove:
+      return rules.animationWindowsMoveEffect ? &*rules.animationWindowsMoveEffect : nullptr;
+    case AnimationEvent::Border:
+      return rules.animationBorderEffect ? &*rules.animationBorderEffect : nullptr;
+    case AnimationEvent::DimUnfocused:
+      return rules.animationDimUnfocusedEffect ? &*rules.animationDimUnfocusedEffect : nullptr;
+    default:
+      return nullptr;
+    }
+  }
+
   void View::refreshEffectSelection() {
     applyDynamicRules();
     scheduleFrame();
@@ -778,7 +918,7 @@ namespace umbriel {
         scheduleFrame();
       }
     }
-    const auto& opacityAnimation = config().animation.windowsOpacity;
+    const auto& opacityAnimation = windowsOpacityAnimation();
     const bool animateFocus = m_mapped && config().animation.enabled && opacityAnimation.enabled;
     const auto now = static_cast<double>(m_server->animationClockMsec());
     const auto update = [&](AnimatedValue& value, double target) {

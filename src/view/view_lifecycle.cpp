@@ -578,9 +578,12 @@ namespace umbriel {
       m_fade.snap(1.0);
     } else if (m_onActiveWorkspace) {
       const auto& animation = config().animation;
-      const auto& open = animation.windowsIn;
-      const bool customShader = effectRegistry().animationEffect(AnimationEvent::WindowsIn) != nullptr;
+      const auto& open = windowsInAnimation();
+      const std::string* inEffect = animationEffectOverride(AnimationEvent::WindowsIn);
+      const bool customShader = effectRegistry().animationEffect(AnimationEvent::WindowsIn, inEffect) != nullptr;
       m_customFade = animation.enabled && open.enabled && customShader;
+      m_windowsInBuiltinFade = animation.enabled && open.enabled && !customShader && !open.isSlide();
+      m_windowsInSlide = open.isSlide();
       const bool animates = animation.enabled && open.enabled && (open.style != "none" || customShader);
       const bool tiledMember =
           m_tiled && !layoutFullscreen() && m_workspace != nullptr && m_workspace->layout().columnOf(this) >= 0;

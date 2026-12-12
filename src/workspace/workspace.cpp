@@ -1273,7 +1273,12 @@ namespace umbriel {
   }
 
   void Workspace::holdCloseSnapshot(CloseSnapshotId snapshot) {
-    if (snapshot != kInvalidCloseSnapshot && config().animation.holdsClosedTile()) {
+    if (snapshot == kInvalidCloseSnapshot || m_group == nullptr) {
+      return;
+    }
+    // The capture decided whether this close animates or is held, so asking it here keeps a close that a rule enabled
+    // out of the held list, whose release would cut that animation short.
+    if (m_group->server()->closeSnapshotHeld(snapshot)) {
       m_heldCloseSnapshots.push_back(snapshot);
     }
   }

@@ -223,16 +223,18 @@ namespace umbriel {
 
   void View::retargetFocusShade(bool focusChanged) {
     const auto& animation = config().animation;
-    const auto& dim = animation.dimUnfocused;
+    const auto& dim = dimUnfocusedAnimation();
     const double target = m_borderFocusedState || !m_mapped ? 1.0 : 1.0 - dim.dim;
     const bool fades = m_mapped && animation.enabled && dim.enabled;
     // A running fade lands at once when a reload turns fading off.
     if (!focusChanged && target == m_focusDim.target() && (fades || !m_focusDim.animating())) {
       return;
     }
-    // A preset on the event plays on every focus change, even one that leaves the shade where it is.
-    const bool moves =
-        target != m_focusDim.current() || effectRegistry().animationEffect(AnimationEvent::DimUnfocused) != nullptr;
+    // A preset on the event plays on every focus change, even one that leaves the shade where it is. The rule's own
+    // selection counts, so a zero dim amount with a rule-selected shader still runs the transition.
+    const std::string* dimEffect = animationEffectOverride(AnimationEvent::DimUnfocused);
+    const bool resolvedPreset = effectRegistry().animationEffect(AnimationEvent::DimUnfocused, dimEffect) != nullptr;
+    const bool moves = target != m_focusDim.current() || resolvedPreset;
     if (focusChanged && fades && moves) {
       m_focusDim.retarget(target, dim.durationMs, dim.curve);
       if (const Output* out = currentOutput()) {
@@ -298,7 +300,7 @@ namespace umbriel {
     const auto& animation = config().animation;
     const Config::Colors::Border& colors = m_decoration.borderColors();
     const auto& targetBase = m_borderFocusedState ? colors.focused : colors.unfocused;
-    const auto& border = animation.border;
+    const auto& border = borderAnimation();
     const bool borderAnimates = m_mapped && animation.enabled && border.enabled && borderInset() > 0;
     const auto update = [&](AnimatedColor& value, const auto& target, bool focusEvent) {
       if (borderAnimates && (focusChanged || value.animating())) {

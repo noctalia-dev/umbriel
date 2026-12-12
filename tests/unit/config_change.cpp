@@ -1286,4 +1286,34 @@ UMBRIEL_TEST(titleBarGeometryReloadRearrangesWorkspaces) {
   CHECK(ConfigEffects::between(before, after).viewChrome);
 }
 
+// Changing only a rule's dim_unfocused curve is a configuration change: operator== compares every animation override
+// field.
+UMBRIEL_TEST(windowRuleEqualityComparesAnimationDimUnfocusedCurve) {
+  Config before;
+  WindowRule rule;
+  rule.appIdPatterns.add("^foot$");
+  before.windowRules.push_back(rule);
+
+  Config after = before;
+  after.windowRules[0].animationDimUnfocusedCurve = umbriel::AnimationCurve{.easing = umbriel::Easing::Linear};
+  CHECK(before.windowRules != after.windowRules);
+}
+
+// A rule that enables or restyles an animation changes which shared animation programs are needed, so a reload must
+// flag the effect registry for re-preparation.
+UMBRIEL_TEST(ruleAnimationStyleOrEnablementChangeRepreparesAnimations) {
+  Config before;
+  WindowRule rule;
+  rule.appIdPatterns.add("^foot$");
+  before.windowRules.push_back(rule);
+
+  Config styled = before;
+  styled.windowRules[0].animationWindowsInStyle = "fade";
+  CHECK(ConfigEffects::between(before, styled).effects);
+
+  Config enabled = before;
+  enabled.windowRules[0].animationWindowsInEnabled = true;
+  CHECK(ConfigEffects::between(before, enabled).effects);
+}
+
 int main() { return RUN_TESTS(); }

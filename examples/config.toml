@@ -466,6 +466,22 @@ default_pinned = true
 # match.output = "AU Optronics"
 # default_scrolling_extent = 1
 
+# Give lone windows a slide and floating windows a quick fade. A rule changes only the matched window's own events;
+# crowded tiles and workspace reflow keep the global [animation] timing.
+# [[window_rule]]
+# match.is_alone = true
+# animation.windows_in.style = "slide"
+#
+# [[window_rule]]
+# match.is_floating = true
+# animation.windows_in.style = "fade"
+# animation.windows_in.duration_ms = 150
+
+# Run a custom open shader on one application. Clear a global effect with animation.windows_in.effect = "".
+# [[window_rule]]
+# match.app_id = "^mpv$"
+# animation.windows_in.effect = "wipe"
+
 # Named scratchpads can launch an application when toggled while empty.
 # [[scratchpad]]
 # name = "music"

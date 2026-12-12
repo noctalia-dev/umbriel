@@ -16,6 +16,42 @@
 
 namespace umbriel {
 
+  std::optional<AnimationCurve> parseAnimationCurve(
+      std::string_view str, const std::map<std::string, BezierCurve>& beziers,
+      const std::map<std::string, SpringConfig>& springs
+  ) {
+    std::string s = lowercase(str);
+
+    for (const auto& [name, curve] : beziers) {
+      if (lowercase(name) == s) {
+        return AnimationCurve{.easing = Easing::CustomBezier, .bezier = curve};
+      }
+    }
+    for (const auto& [name, spring] : springs) {
+      if (lowercase(name) == s) {
+        return AnimationCurve{.easing = Easing::Spring, .spring = spring};
+      }
+    }
+
+    return CurveRegistry::parse(str);
+  }
+
+  std::optional<AnimationCurve> parseCurve(
+      const toml::node& node, const std::string& path, const std::map<std::string, BezierCurve>& beziers,
+      const std::map<std::string, SpringConfig>& springs
+  ) {
+    const auto* value = node.as_string();
+    if (value == nullptr) {
+      warnAt(node.source(), "{} must be a string", path);
+      return std::nullopt;
+    }
+    if (auto curve = parseAnimationCurve(value->get(), beziers, springs)) {
+      return curve;
+    }
+    warnAt(node.source(), R"(invalid curve "{}" in {})", value->get(), path);
+    return std::nullopt;
+  }
+
   namespace {
 
     std::optional<BezierCurve> parseBezier(const toml::node& node) {
@@ -67,42 +103,6 @@ namespace umbriel {
         return std::nullopt;
       }
       return SpringConfig{.damping = *damping, .stiffness = *stiffness};
-    }
-
-    std::optional<AnimationCurve> parseAnimationCurve(
-        std::string_view str, const std::map<std::string, BezierCurve>& beziers = {},
-        const std::map<std::string, SpringConfig>& springs = {}
-    ) {
-      std::string s = lowercase(str);
-
-      for (const auto& [name, curve] : beziers) {
-        if (lowercase(name) == s) {
-          return AnimationCurve{.easing = Easing::CustomBezier, .bezier = curve};
-        }
-      }
-      for (const auto& [name, spring] : springs) {
-        if (lowercase(name) == s) {
-          return AnimationCurve{.easing = Easing::Spring, .spring = spring};
-        }
-      }
-
-      return CurveRegistry::parse(str);
-    }
-
-    std::optional<AnimationCurve> parseCurve(
-        const toml::node& node, const std::string& path, const std::map<std::string, BezierCurve>& beziers,
-        const std::map<std::string, SpringConfig>& springs
-    ) {
-      const auto* value = node.as_string();
-      if (value == nullptr) {
-        warnAt(node.source(), "{} must be a string", path);
-        return std::nullopt;
-      }
-      if (auto curve = parseAnimationCurve(value->get(), beziers, springs)) {
-        return curve;
-      }
-      warnAt(node.source(), R"(invalid curve "{}" in {})", value->get(), path);
-      return std::nullopt;
     }
 
     // Every timeline under [animation], each fed by the shared duration and curve.

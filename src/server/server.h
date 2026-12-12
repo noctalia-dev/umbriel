@@ -485,6 +485,8 @@ namespace umbriel {
       std::string style = "fade";
       double scale = 0.8;
       AnimationEvent event = AnimationEvent::WindowsOut;
+      // windows_out animation preset override; nullopt keeps [animation.windows_out] effect, "" clears it.
+      std::optional<std::string> effect = std::nullopt;
       // Show the captured frame unchanged, without any lifecycle, until releaseCloseSnapshot or kMaxCloseHoldMs.
       bool held = false;
     };
@@ -513,6 +515,9 @@ namespace umbriel {
     void reparentCloseSnapshot(CloseSnapshotId id, wlr_scene_tree* parent);
     // False once the snapshot has been reaped.
     bool closeSnapshotAlive(CloseSnapshotId id) const;
+    // True while the snapshot shows its captured frame with no lifecycle of its own, so its owner must release it
+    // instead of letting it finish. False once the snapshot has been reaped.
+    bool closeSnapshotHeld(CloseSnapshotId id) const;
     // End a held snapshot; it is reaped at the end of the current animation tick.
     void releaseCloseSnapshot(CloseSnapshotId id);
 
@@ -705,11 +710,14 @@ namespace umbriel {
       CloseSnapshot(
           Server& server, CloseSnapshotId id, Output* output, wlr_scene_tree* tree, wlr_scene_tree* content,
           std::vector<BorderSnapshot> borders, const wlr_box& box, int durationMs, const AnimationCurve& curve,
-          std::string_view style, double scale, AnimationEvent event, ShadowSnapshot shadow, int topExtension, bool held
+          std::string_view style, double scale, AnimationEvent event, std::optional<std::string> effect,
+          ShadowSnapshot shadow, int topExtension, bool held
       );
       ~CloseSnapshot() override;
 
       CloseSnapshotId id() const { return m_id; }
+      // True while the captured frame is shown unchanged until release() or kMaxCloseHoldMs.
+      bool held() const { return m_held; }
       void release() { m_held = false; }
       // Place the captured box at a canvas origin in output-root coordinates, or hide it while its workspace is not
       // showing.
@@ -741,6 +749,9 @@ namespace umbriel {
       Output* m_output = nullptr;
       AnimatedValue m_alpha;
       AnimationEvent m_event = AnimationEvent::WindowsOut;
+      std::optional<std::string> m_effect;
+      // The built-in fade composites this snapshot's lifecycle; slide and a master-off animation fade per-buffer.
+      bool m_builtinFade = false;
       // Slide style: vertical offset of the whole snapshot, 0 to 80.
       AnimatedValue m_slide;
       wlr_box m_captured{};
