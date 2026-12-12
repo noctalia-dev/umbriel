@@ -133,6 +133,7 @@ namespace umbriel {
         const WindowRule& rhs = after.windowRules[afterIndex++];
         if (lhs.appIdPatterns != rhs.appIdPatterns
             || lhs.titlePatterns != rhs.titlePatterns
+            || lhs.initialTitlePatterns != rhs.initialTitlePatterns
             || lhs.xdgTagPatterns != rhs.xdgTagPatterns
             || lhs.outputPatterns != rhs.outputPatterns
             || lhs.matchContentType != rhs.matchContentType

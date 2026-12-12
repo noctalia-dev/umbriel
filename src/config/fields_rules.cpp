@@ -176,6 +176,7 @@ namespace umbriel {
       static const registry::Fields<W> match{
           strict(regexField("app_id", &W::appIdPatterns)),
           strict(regexField("title", &W::titlePatterns)),
+          strict(regexField("initial_title", &W::initialTitlePatterns)),
           strict(regexField("xdg_tag", &W::xdgTagPatterns)),
           strict(regexField("output", &W::outputPatterns)),
           strict(registry::choice("content_type", &W::matchContentType, contentTypes())),

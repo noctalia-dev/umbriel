@@ -145,6 +145,8 @@ namespace umbriel {
       uint32_t format = 0;
     };
     const std::optional<std::string>& xdgTag() const { return m_xdgTag; }
+    // The title the window mapped with, or the current one before it maps.
+    std::optional<std::string_view> initialTitle() const;
     const std::string& iconName() const { return m_iconName; }
     std::optional<IconBufferInfo> iconBufferInfo() const;
     std::optional<ExportedIconShm> exportIconShm() const;
@@ -1028,7 +1030,7 @@ namespace umbriel {
     void refreshStateRuleEffects();
     // The live window state the `match.is_*` selectors test.
     WindowRuleState ruleState() const;
-    // Window rules, resolved at most once per (config, app-id, title, XDG tag, content type, window state).
+    // Window rules, resolved at most once per (config, app-id, titles, XDG tag, content type, window state).
     // Resolution runs every rule's regexes, and it is reached on focus changes and on every identity change; a
     // terminal that retitles per command would otherwise pay the whole rule set on each one. Window state is part of
     // the key because `match.is_focused` and its siblings make it a matching criterion, not just a consumer of the
@@ -1040,6 +1042,7 @@ namespace umbriel {
     uint64_t m_rulesGeneration = 0;
     std::optional<std::string> m_rulesAppId;
     std::optional<std::string> m_rulesTitle;
+    std::optional<std::string> m_rulesInitialTitle;
     std::optional<std::string> m_rulesXdgTag;
     ContentType m_rulesContentType = ContentType::None;
     WindowRuleState m_rulesState;
@@ -1122,6 +1125,7 @@ namespace umbriel {
     // applyPresentedCrop programmed the buffer; the surface clip alone no longer describes it.
     bool m_presentedCropActive = false;
     std::optional<std::string> m_xdgTag;
+    std::optional<std::string> m_initialTitle;
     wlr_xdg_toplevel_icon_v1* m_xdgIcon = nullptr;
     wlr_xdg_toplevel_icon_v1* m_pendingXdgIcon = nullptr;
     bool m_hasPendingXdgIcon = false;
