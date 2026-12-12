@@ -33,10 +33,9 @@ if $mappable; then
 fi
 expected_width=$(((half_width + 1) / 2))
 expected_height=$(((half_height + 1) / 2))
-awk -v w="$expected_width" -v h="$expected_height" \
-  '$1 == "frame" && $7 == w && $8 == h { found = 1 } END { exit !found }' "$log" || {
+# The pixel probes above wait for a frame only when the buffer maps, so wait for the resized frame itself.
+await_lines "$log" "frame window:$id [0-9]* damage [0-9]* size $expected_width $expected_height\$" 1 || {
   echo "dmabuf capture did not resize to ${expected_width}x${expected_height}"
-  cat "$log"
   exit 1
 }
 if $mappable; then
