@@ -9,6 +9,7 @@
 #include "overview/overview.h"
 #include "scene/effect_registry.h"
 #include "scene/update_batch.h"
+#include "server/activation.h"
 #include "server/server.h"
 #include "view/size_hints.h"
 #include "view/view.h"
@@ -1741,6 +1742,7 @@ namespace umbriel {
         refocusNeeded = restoreView(view, fallback, false) || refocusNeeded;
       }
       m_scratchpads.erase(name);
+      m_server->activation().forgetScratchpad(name);
     }
     for (const std::string& name : desired) {
       m_scratchpads.try_emplace(name);
