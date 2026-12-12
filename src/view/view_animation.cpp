@@ -299,7 +299,22 @@ namespace umbriel {
 
   wlr_box View::committedContentBox() const {
     wlr_box box = geometryBox();
-    if (m_xsurface != nullptr || !m_tiled || currentFullscreen()) {
+    if (m_xsurface != nullptr) {
+      return box;
+    }
+    if (currentFullscreen()) {
+      // A game can shrink its window geometry on focus loss while a subsurface still fills the output.
+      const ClientSize size = scheduledSize();
+      if (box.width < size.width || box.height < size.height) {
+        wlr_box extents{};
+        wlr_surface_get_extents(rootSurface(), &extents);
+        if (extents.x == box.x && extents.y == box.y && extents.width == size.width && extents.height == size.height) {
+          return extents;
+        }
+      }
+      return box;
+    }
+    if (!m_tiled) {
       return box;
     }
     // A client may ack a configure, render the new size into its buffer, and leave set_window_geometry at the old size
@@ -353,9 +368,10 @@ namespace umbriel {
   void View::updateFullscreenPresentation(int width, int height, bool centerDrawn, uint32_t endEdges) {
     // Only xdg content: an X11 window's surface offset would disagree with the position its X clients are told.
     const wlr_box drawn = (centerDrawn || endEdges != 0) && m_toplevel != nullptr ? committedContentBox() : wlr_box{};
+    const bool fullscreen = currentFullscreen();
     m_presentation.updateFullscreen(
-        currentFullscreen(), width, height, toplevelSurfaceTreeNode(m_contentTree, rootSurface()), geometryBox(),
-        drawn.width, drawn.height, endEdges
+        fullscreen, width, height, toplevelSurfaceTreeNode(m_contentTree, rootSurface()),
+        fullscreen ? committedContentBox() : geometryBox(), drawn.width, drawn.height, endEdges
     );
   }
 
