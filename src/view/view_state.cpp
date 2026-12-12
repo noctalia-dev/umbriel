@@ -330,7 +330,7 @@ namespace umbriel {
     if (workspace->focusedView() == this) {
       if (View* replacement = workspace->focusReplacementForRemoval(this)) {
         if (workspace->active() && !m_server->sessionLocked()) {
-          m_server->focusView(replacement, FocusReason::Directional);
+          workspace->focusAfterMinimize(*this, *replacement, m_minimizeFade);
         } else {
           workspace->setFocusedView(replacement);
         }

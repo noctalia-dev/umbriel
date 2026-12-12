@@ -1886,6 +1886,30 @@ void wlr_scene_node_for_each_buffer(
   scene_node_for_each_scene_buffer(node, 0, 0, user_iterator, user_data);
 }
 
+static void destroy_input_transparency(struct wlr_addon* addon) {
+  wlr_addon_finish(addon);
+  free(addon);
+}
+
+static const struct wlr_addon_interface input_transparency_impl = {
+    .name = "wlr_scene.input_transparency",
+    .destroy = destroy_input_transparency,
+};
+
+bool wlr_scene_node_set_input_transparent(struct wlr_scene_node* node, bool transparent) {
+  struct wlr_addon* addon = wlr_addon_find(&node->addons, NULL, &input_transparency_impl);
+  if (transparent && addon == NULL) {
+    addon = calloc(1, sizeof(*addon));
+    if (addon == NULL) {
+      return false;
+    }
+    wlr_addon_init(addon, &node->addons, NULL, &input_transparency_impl);
+  } else if (!transparent && addon != NULL) {
+    destroy_input_transparency(addon);
+  }
+  return true;
+}
+
 struct node_at_data {
   const struct wlr_scene_node* excluded;
   double lx, ly;
@@ -1900,12 +1924,10 @@ scene_node_at_iterator(struct wlr_scene_node* node, int lx, int ly, const pixman
     return false;
   }
 
-  if (at_data->excluded != NULL) {
-    for (const struct wlr_scene_node* parent = node; parent != NULL;
-         parent = parent->parent ? &parent->parent->node : NULL) {
-      if (parent == at_data->excluded) {
-        return false;
-      }
+  for (struct wlr_scene_node* ancestor = node; ancestor != NULL;
+       ancestor = ancestor->parent ? &ancestor->parent->node : NULL) {
+    if (ancestor == at_data->excluded || wlr_addon_find(&ancestor->addons, NULL, &input_transparency_impl) != NULL) {
+      return false;
     }
   }
 

@@ -554,6 +554,9 @@ void wlr_scene_node_for_each_buffer(
  * returned node, or NULL if no node is found at that location.
  */
 struct wlr_scene_node* wlr_scene_node_at(struct wlr_scene_node* node, double lx, double ly, double* nx, double* ny);
+/** Let hit tests pass through this subtree while leaving it visible. */
+bool wlr_scene_node_set_input_transparent(struct wlr_scene_node* node, bool transparent);
+
 /** Hit-test while ignoring a subtree, without changing scene visibility or damage. */
 struct wlr_scene_node* wlr_scene_node_at_excluding(
     struct wlr_scene_node* node, double lx, double ly, double* nx, double* ny, const struct wlr_scene_node* excluded

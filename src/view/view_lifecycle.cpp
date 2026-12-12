@@ -750,6 +750,7 @@ namespace umbriel {
     // After the close capture, so a minimized window closes unseen. The live node is not re-enabled: a remap shows the
     // window normally.
     if (m_minimized) {
+      endMinimizeFade();
       m_minimized = false;
       if (m_foreign != nullptr) {
         wlr_foreign_toplevel_handle_v1_set_minimized(m_foreign, false);

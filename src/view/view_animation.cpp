@@ -263,6 +263,9 @@ namespace umbriel {
   }
 
   void View::beginMinimizeFade() {
+    if (!wlr_scene_node_set_input_transparent(&m_sceneTree->node, m_minimized)) {
+      wl_resource_post_no_memory(rootSurface()->resource);
+    }
     if (!m_minimizeFade) {
       // From rest a minimize starts fully drawn and a restore fully hidden; a reversal continues from where it is.
       dropOpeningInset();
@@ -285,8 +288,12 @@ namespace umbriel {
     }
     const bool inset = minimizeInsetActive();
     m_minimizeFade = false;
+    wlr_scene_node_set_input_transparent(&m_sceneTree->node, false);
     if (m_minimized) {
       setNodeEnabled(false);
+    }
+    if (m_workspace != nullptr) {
+      m_workspace->finishMinimizeHandoff(*this);
     }
     m_fade.snap(1.0);
     setFadeAlpha(1.0F);
