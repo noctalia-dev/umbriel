@@ -1620,6 +1620,7 @@ namespace umbriel {
     m_dpmsOff = dpmsOff;
     if (!applyConfiguredState()) {
       m_dpmsOff = previous;
+      m_server->requestCompositorRestart();
       return false;
     }
     applyOutputEffects();
@@ -2575,6 +2576,7 @@ namespace umbriel {
 
     if (!commitFailed) {
       m_failedFrameCommits = 0;
+      m_compositorRestartAttempted = false;
     }
 
     // A failed commit has no vblank to pace an immediate retry. Defer it so event-loop signal and session sources get
@@ -2589,6 +2591,15 @@ namespace umbriel {
       break;
     case OutputFrameFollowup::None:
       break;
+    }
+
+    if (compositorRestartDue(commitFailed, m_failedFrameCommits, m_compositorRestartAttempted)) {
+      m_compositorRestartAttempted = true;
+      kLog.warn(
+          "output '{}': {} consecutive frame commit failures, restarting compositor", m_output->name,
+          m_failedFrameCommits
+      );
+      m_server->requestCompositorRestart();
     }
 
     if ((effectsEligible || audioPending() || liveUniformsPending()) && !commitFailed) {

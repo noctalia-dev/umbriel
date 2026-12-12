@@ -1775,6 +1775,11 @@ namespace umbriel {
     return nlohmann::json{{"ok", nullptr}};
   }
 
+  nlohmann::json IpcCommands::compositorRestart(Server& server, IpcArgs /*args*/) {
+    server.emitCompositorRestartForTest();
+    return nlohmann::json{{"ok", nullptr}};
+  }
+
   nlohmann::json IpcCommands::planeCursor(Server& server, IpcArgs args) {
     std::string error;
     if (!server.injectPlaneCursor(joinArgs(args), &error)) {
@@ -1912,6 +1917,8 @@ namespace umbriel {
        IpcArgCompletion(IpcArgCompletion::Kind::Choice, kOnOffChoices, "state")},
       {"renderer-recover", "", "emit renderer loss and exercise recovery", IpcCommandGroup::Harness, false,
        &IpcCommands::rendererRecover, nullptr},
+      {"compositor-restart", "", "restart the compositor through output-recovery (harness only)",
+       IpcCommandGroup::Harness, false, &IpcCommands::compositorRestart, nullptr},
       {"plane-cursor", "<output> <x> <y> <visible> <image> [width height hotspot_x hotspot_y]",
        "synthesize a hardware cursor plane sample (harness only)", IpcCommandGroup::Harness, true,
        &IpcCommands::planeCursor, nullptr},
