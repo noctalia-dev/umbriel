@@ -34,6 +34,7 @@ The keys are grouped by what they change: [Placement rules](window-rules-placeme
 | Keep shortcuts in a virtual machine   | `allow_shortcuts_inhibit`                   | [Behavior](window-rules-behavior.md#keep-compositor-shortcuts)                   |
 | Keep app fullscreen inside its window | `windowed_fullscreen`                       | [Behavior](window-rules-behavior.md#fullscreen-inside-a-window)                  |
 | Hide a window from screen sharing     | `block_capture`                             | [Behavior](window-rules-behavior.md#hide-a-window-from-screenshots)              |
+| Keep a window where it is             | `block_move`                                | [Behavior](window-rules-behavior.md#keep-a-window-in-place)                      |
 
 ## Match windows
 

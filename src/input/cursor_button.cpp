@@ -437,8 +437,9 @@ namespace umbriel {
       m_server->focusView(view, FocusReason::Grab);
       if (beginMove(view, button)) {
         std::get<MoveGrab>(m_grab).carryTabGroup = true;
+        return true;
       }
-      return true;
+      return false;
     }
     if (button != BTN_RIGHT) {
       return false;
