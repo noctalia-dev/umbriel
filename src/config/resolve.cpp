@@ -271,7 +271,7 @@ namespace umbriel {
   ResolvedWindowRule resolveWindowRules(
       const Config& config, std::optional<std::string_view> appId, std::optional<std::string_view> title,
       std::optional<std::string_view> xdgTag, ContentType contentType, const WindowRuleState& state, uint64_t uptimeMs,
-      const OutputIdentity* output
+      const OutputIdentity* output, std::optional<std::string_view> sandboxEngine
   ) {
     ResolvedWindowRule resolved;
 
@@ -279,6 +279,7 @@ namespace umbriel {
       if (!patternMatches(rule.appIdPatterns, appId)
           || !patternMatches(rule.titlePatterns, title)
           || !patternMatches(rule.xdgTagPatterns, xdgTag)
+          || !patternMatches(rule.sandboxEnginePatterns, sandboxEngine)
           || !outputPatternMatches(rule.outputPatterns, output)) {
         continue;
       }

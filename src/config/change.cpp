@@ -135,6 +135,7 @@ namespace umbriel {
             || lhs.titlePatterns != rhs.titlePatterns
             || lhs.xdgTagPatterns != rhs.xdgTagPatterns
             || lhs.outputPatterns != rhs.outputPatterns
+            || lhs.sandboxEnginePatterns != rhs.sandboxEnginePatterns
             || lhs.matchContentType != rhs.matchContentType
             || lhs.matchFocused != rhs.matchFocused
             || lhs.matchFloating != rhs.matchFloating

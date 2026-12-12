@@ -145,6 +145,9 @@ namespace umbriel {
       uint32_t format = 0;
     };
     const std::optional<std::string>& xdgTag() const { return m_xdgTag; }
+    // The sandbox engine of the wp_security_context_v1 this window's client connected through; unset outside one and
+    // for X11 windows. Fixed for the client's lifetime, so rule caches need not key on it.
+    std::optional<std::string_view> sandboxEngine() const;
     const std::string& iconName() const { return m_iconName; }
     std::optional<IconBufferInfo> iconBufferInfo() const;
     std::optional<ExportedIconShm> exportIconShm() const;
