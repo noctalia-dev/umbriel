@@ -38,6 +38,7 @@ namespace umbriel {
     Refocus,      // workspace/output switch, layer unfocus, floating refocus after closing
     XdgActivation,
     ForeignActivation,
+    MinimizeHandoff, // transfer focus while deferring the successor's raise
   };
 
   // Who holds keyboard focus, and everything that has to change when that moves. Focus is not one piece of state. It is
