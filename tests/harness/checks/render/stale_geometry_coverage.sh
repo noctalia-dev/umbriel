@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# harness: outputs=2
 # Electron acks a configure, redraws at the configured size, and leaves set_window_geometry at its previous size, for
 # good. Presenting that stale box crops away the content the client just drew and leaves the window occupying a
 # fraction of its tile, with no way to resize it back. Such a window must be presented, and reported, at the size it
@@ -84,7 +85,7 @@ x=$(field_of x)
 y=$(field_of y)
 pinned_w=${pinned%x*}
 drawn_w=${drawn%x*}
-grim -o HEADLESS-1 "$SCREENSHOT"
+grim "$SCREENSHOT"
 
 # Inside the pinned box the content has always been drawn; past it is the region the stale box would crop.
 control=$(pixel_color "$SCREENSHOT" "$((x + pinned_w / 2))" "$((y + 100))")
@@ -120,5 +121,20 @@ for column in $((pinned_w + 10)) $((drawn_w - 1)); do
     exit 1
   fi
 done
+
+# Moving focus off a fullscreen client must not center its stale geometry and push the pixels off the output.
+"$UMBRIEL" msg window-toggle-fullscreen > /dev/null
+"$UMBRIEL" settle
+"$UMBRIEL" msg output-focus-next > /dev/null
+"$UMBRIEL" settle
+grim -o "$(field_of output)" "$SCREENSHOT"
+if [[ $(field_of active) != false || $(field_of fullscreen) != true || $(drawn_size) != 1280x720 ]]; then
+  echo "expected an inactive fullscreen client drawing at the output size: $(drawn_size)"
+  exit 1
+fi
+if [[ $(pixel_color "$SCREENSHOT" 1 1) != "$CONTENT_COLOR" || "$(field_of w)x$(field_of h)" != 1280x720 ]]; then
+  echo "fullscreen content did not cover the output after focus moved, pinned geometry: $pinned"
+  exit 1
+fi
 
 echo "a window whose geometry lags its configure is presented, captured, and reported at ${drawn}, not cropped to ${pinned}"
