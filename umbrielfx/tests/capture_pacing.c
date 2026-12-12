@@ -49,6 +49,23 @@ static void request_frame(struct wlr_surface* surface, struct wl_client* client)
   wl_list_insert(&surface->current.frame_callback_list, wl_resource_get_link(callback));
 }
 
+static int scene_updates, scene_inputs;
+static void count_scene_update(struct wl_listener* listener, void* data) {
+  (void)listener;
+  (void)data;
+  scene_updates++;
+}
+static void count_scene_input(struct wl_listener* listener, void* data) {
+  (void)listener;
+  (void)data;
+  scene_inputs++;
+}
+
+static void commit(struct wlr_surface* surface, uint32_t committed) {
+  surface->current.committed = committed;
+  wl_signal_emit_mutable(&surface->events.commit, NULL);
+}
+
 static void frame(struct wlr_scene_surface* surface, struct wlr_scene_output* output) {
   struct wlr_scene_frame_done_event event = {.output = output, .when = {1, 0}};
   wl_signal_emit_mutable(&surface->buffer->events.frame_done, &event);
@@ -137,6 +154,26 @@ int main(void) {
   extents = pixman_region32_extents(&capture_output->pending_commit_damage);
   CHECK((extents->x2 - extents->x1) * (extents->y2 - extents->y1) == 24 * 24);
   capture->transform = WL_OUTPUT_TRANSFORM_NORMAL;
+
+  // The input region decides what the pointer hits without changing a pixel:
+  // a commit that changes only it reaches input listeners, but no update
+  // listener and no damage, not even where capture exclusion repaints the
+  // whole output on every visual update.
+  struct wl_listener scene_update = {.notify = count_scene_update};
+  struct wl_listener scene_input = {.notify = count_scene_input};
+  CHECK(wlr_scene_node_add_update_listener(&desktop->tree.node, &scene_update));
+  CHECK(wlr_scene_node_add_input_listener(&desktop->tree.node, &scene_input));
+  desktop_output->capture_exclusion_active = true;
+  pixman_region32_clear(&desktop_output->pending_commit_damage);
+  commit(&surface, 0);
+  CHECK(scene_updates == 0 && scene_inputs == 0);
+  commit(&surface, WLR_SURFACE_STATE_INPUT_REGION);
+  CHECK(scene_inputs == 1);
+  CHECK(scene_updates == 0);
+  CHECK(pixman_region32_empty(&desktop_output->pending_commit_damage));
+  desktop_output->capture_exclusion_active = false;
+  wl_list_remove(&scene_input.link);
+  wl_list_remove(&scene_update.link);
 
   wl_signal_emit_mutable(&surface.events.destroy, &surface);
   wlr_scene_node_destroy(&desktop->tree.node);
