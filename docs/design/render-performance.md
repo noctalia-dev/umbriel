@@ -47,9 +47,17 @@ Frame callback requests with no visual changes leave the cache valid. Multiple c
 
 ## Retained scratch
 
-Transient scratch buffers are reused for eight idle rendered frames, avoiding allocation churn when a 30 Hz background update arrives between 144 Hz animation frames. Buffers kept beyond the original two-frame grace period share a 32 MiB budget per output; the oldest idle entries are evicted first. Active leases and the current working set are excluded from that cap. Persistent blur-cache eviction is unchanged.
+Each output keeps scratch buffers for eight idle frames so a 30 Hz background update can reuse them during a 144 Hz animation. After a two-frame grace period, idle buffers count toward a 32 MiB budget per output. The renderer evicts the oldest idle buffers first. Buffers still in use never count toward the budget.
 
-`perf-budget-scratch-pool-eviction` covers reuse, idle-memory limits, live-lease protection and eventual retirement.
+### Window close animations
+
+The scratch pool reuses buffers by exact size and format. As a window shrinks, its capture can cross several 128-pixel size boundaries, each requiring a different buffer. For shape-preserving close effects, the renderer tracks the largest width and height seen during the transition, separately for the window and its shadow. It stores these dimensions in logical coordinates so each output can apply its own scale and rotation before rounding up to 128-pixel blocks and clamping to the render target. The capture stays large enough for reuse while the window shrinks inside it.
+
+With scene blur enabled, freeing several expired buffers in one frame can stall a close animation. The owning output defers age-based eviction through the frame that removes the snapshot, even when another output advances the animation to completion. Composition and direct scanout still advance idle counters and enforce the memory budget. Persistent blur caches age independently.
+
+After that frame, an idle callback frees expired buffers without advancing their counters. If another close is active on the same output, cleanup waits for that close to finish. Disabling the output queues cleanup without waiting for a frame that may never arrive.
+
+`perf-budget-scratch-pool-eviction` checks reuse, budget enforcement during deferral, and normal expiry. It also verifies that idle cleanup preserves both an active lease and a buffer exactly at the age limit.
 
 ## Surface opacity
 

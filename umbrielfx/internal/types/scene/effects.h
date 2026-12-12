@@ -5,6 +5,10 @@
 #include "umbrielfx/render/effect.h"
 #include "umbrielfx/types/wlr_scene.h"
 
+struct close_capture_size {
+  double width, height;
+};
+
 // Addons preserve the wlroots node/tree ABI. Each scene keeps its own list so
 // one scene's effects never change another scene's policy (a view's capture
 // scene must not inherit the desktop's animation state).
@@ -16,6 +20,7 @@ struct scene_animation {
   struct fx_effect_shader* shaders[FX_ANIMATION_SLOTS];
   struct fx_animation_parameters parameters[FX_ANIMATION_SLOTS];
   struct fx_animation_history histories[FX_ANIMATION_SLOTS];
+  struct close_capture_size close_content, close_shadow;
   // Opaque identity shared by roots whose native backdrop belongs together.
   const void* isolation_group;
   unsigned isolation_slot;

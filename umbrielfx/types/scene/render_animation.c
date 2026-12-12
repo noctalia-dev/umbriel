@@ -9,6 +9,7 @@
 #include "umbrielfx/render/pass.h"
 #include "umbrielfx/types/wlr_scene.h"
 
+#include <math.h>
 #include <pixman.h>
 #include <sys/param.h>
 #include <wlr/util/region.h>
@@ -53,16 +54,34 @@ region_to_buffer_box(const pixman_region32_t* bounds, int expand, const struct r
   return box;
 }
 
-// Capture allocations round to 128 px blocks, so a moving margin keeps reusing them.
 static int round_capture_extent(int extent) { return (extent + 127) / 128 * 128; }
 
-// Clamps `box` to the target buffer and rounds its extent up to 128 px
-// within the target before edge clamping so sliding across an edge keeps size constant.
-static struct wlr_box quantize_capture_box(struct wlr_box box, int target_w, int target_h) {
+// Size the capture before clipping it to the target so crossing an output edge doesn't resize the buffer.
+static struct wlr_box animation_capture_box(
+    const struct render_data* data, struct scene_animation* animation, struct wlr_box box, bool shadow
+) {
+  const struct fx_gles_render_pass* pass = fx_get_render_pass(data->render_pass);
+  const int target_w = pass->buffer->buffer->width, target_h = pass->buffer->buffer->height;
   const struct wlr_box target = {.width = target_w, .height = target_h};
   struct wlr_box clipped;
   if (!wlr_box_intersection(&clipped, &box, &target)) {
     return (struct wlr_box){0};
+  }
+  const struct fx_effect_shader* close = animation != NULL ? animation->shaders[FX_SLOT_WINDOWS_OUT] : NULL;
+  if (close != NULL && close->shape_preserving && close->renderer == pass->buffer->renderer) {
+    // Keep the largest extent on each axis so shrinking doesn't require new scratch buffers.
+    // The transition spans outputs, so compare sizes before output rotation and scaling.
+    struct close_capture_size* size = shadow ? &animation->close_shadow : &animation->close_content;
+    const bool rotated = data->transform & WL_OUTPUT_TRANSFORM_90;
+    const double scale = data->scale;
+    size->width = fmax(size->width, (rotated ? box.height : box.width) / scale);
+    size->height = fmax(size->height, (rotated ? box.width : box.height) / scale);
+    const int width = (int)lround((rotated ? size->height : size->width) * scale);
+    const int height = (int)lround((rotated ? size->width : size->height) * scale);
+    box.x -= (width - box.width) / 2;
+    box.y -= (height - box.height) / 2;
+    box.width = width;
+    box.height = height;
   }
   const int w = MIN(round_capture_extent(box.width), target_w);
   const int h = MIN(round_capture_extent(box.height), target_h);
@@ -290,9 +309,8 @@ static bool render_animation_shadow(
       .height = node->height,
   };
   transform_node_box(&shadow_box, data, entry->node);
-  const struct wlr_box caster_box = quantize_capture_box(
-      box_union(source_box, shadow_box), pass->buffer->buffer->width, pass->buffer->buffer->height
-  );
+  const struct wlr_box caster_box =
+      animation_capture_box(data, scene_animation_get(source), box_union(source_box, shadow_box), true);
   if (wlr_box_empty(&caster_box)) {
     return true;
   }
@@ -668,7 +686,7 @@ void render_animated_range(
     struct wlr_box anim_box = {0};
     if (!pixman_region32_empty(&bounds)) {
       const struct wlr_box drawn_box = region_to_buffer_box(&bounds, expand, data);
-      anim_box = quantize_capture_box(drawn_box, pass->buffer->buffer->width, pass->buffer->buffer->height);
+      anim_box = animation_capture_box(data, animation, drawn_box, false);
     }
     bool captured[FX_ANIMATION_SLOTS] = {0};
     bool captured_any = false;
