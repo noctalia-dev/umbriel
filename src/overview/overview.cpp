@@ -62,6 +62,32 @@ namespace umbriel {
     constexpr double kDragThreshold = 10.0;
     // How much of the focused border color mixes into the unfocused one for a landing target that is not the live one.
     constexpr float kLandingTargetBlend = 0.4F;
+
+    void updateCardShade(
+        wlr_scene_tree* tree, wlr_scene_rect*& shade, int width, int height, fx_corner_radii corners, float alpha
+    ) {
+      if (alpha <= 0.0F) {
+        if (shade != nullptr) {
+          wlr_scene_node_set_enabled(&shade->node, false);
+        }
+        return;
+      }
+      // Keep the surface visible to the scene even at maximum dimming.
+      const std::array<float, 4> color{0.0F, 0.0F, 0.0F, std::min(alpha, 1.0F - 0x1p-24F)};
+      if (shade == nullptr) {
+        shade = wlr_scene_rect_create(tree, width, height, color.data());
+        if (shade == nullptr) {
+          return;
+        }
+        shade->accepts_input = false;
+      }
+      wlr_scene_rect_set_size(shade, width, height);
+      wlr_scene_rect_set_color(shade, color.data());
+      wlr_scene_rect_set_corner_radii(shade, corners);
+      wlr_scene_node_raise_to_top(&shade->node);
+      wlr_scene_node_set_enabled(&shade->node, true);
+    }
+
     // Inset of a shortcut badge, close button, or title pill from the card edge it hugs.
     constexpr int kBadgeMargin = 6;
     // Width of the ring around the active or hovered workspace-strip miniature.
@@ -596,7 +622,7 @@ namespace umbriel {
     };
     const double fx = static_cast<double>(contentW) / geometry.width;
     const double fy = static_cast<double>(contentH) / geometry.height;
-    bool blurUpdated = false;
+    bool hasRootBuffer = false;
     for (const auto& entry : card.surfaces) {
       wlr_surface* surface = entry->surface;
       if (entry->buffer == nullptr) {
@@ -671,11 +697,15 @@ namespace umbriel {
           card.tree, surface, blurBox, geometry, contentCorners, nullptr, view->blurOptions(), entry->buffer->opacity,
           entry->buffer, ClientBlurRegion{.region = clientRegion, .source = geometry}
       );
-      blurUpdated = true;
+      hasRootBuffer = true;
     }
-    if (!blurUpdated) {
+    if (!hasRootBuffer) {
       card.blur.hide();
     }
+    const float dim = cardIsFocused(card, liveTarget) ? 0.0F : static_cast<float>(config().animation.dimUnfocused.dim);
+    updateCardShade(
+        card.surfaceTree, card.shade, contentW, contentH, surfaceCorners, hasRootBuffer ? dim * presentedOpacity : 0.0F
+    );
     layoutCardControls(card, metrics, scaledRadius, titleBarH);
   }
 
@@ -1031,7 +1061,7 @@ namespace umbriel {
       // After the cards: each miniature derives from where layoutCard put its card's surfaces.
       layoutSpreadStrip(state, metrics);
       for (const auto& card : state.cards) {
-        layoutCardMini(*card);
+        layoutCardMini(*card, liveTarget);
       }
     }
   }
@@ -1208,7 +1238,7 @@ namespace umbriel {
     }
   }
 
-  void Overview::layoutCardMini(Card& card) const {
+  void Overview::layoutCardMini(Card& card, const View* liveTarget) const {
     if (card.miniTree == nullptr) {
       return;
     }
@@ -1248,6 +1278,7 @@ namespace umbriel {
     const wlr_box clip{tile.thumb.x - x, tile.thumb.y - y, tile.thumb.width, tile.thumb.height};
     wlr_scene_tree_set_clip(card.miniTree, &clip);
     const auto alpha = static_cast<float>(std::clamp(m_progress, 0.0, 1.0));
+    bool hasRootBuffer = false;
     for (const auto& entry : card.surfaces) {
       wlr_scene_buffer* mini = entry->miniBuffer;
       if (mini == nullptr) {
@@ -1259,6 +1290,7 @@ namespace umbriel {
       if (!enabled) {
         continue;
       }
+      hasRootBuffer = hasRootBuffer || entry->isRoot;
       wlr_scene_node_set_position(
           &mini->node, static_cast<int>(std::lround(source->node.x * k)),
           static_cast<int>(std::lround(source->node.y * k))
@@ -1271,6 +1303,12 @@ namespace umbriel {
       const float opacity = entry->sourceBuffer != nullptr ? entry->sourceBuffer->opacity : 1.0F;
       wlr_scene_buffer_set_opacity(mini, alpha * opacity);
     }
+    const float dim = cardIsFocused(card, liveTarget) ? 0.0F : static_cast<float>(config().animation.dimUnfocused.dim);
+    updateCardShade(
+        card.miniTree, card.miniShade, std::max(1, static_cast<int>(std::lround(card.box.width * k))),
+        std::max(1, static_cast<int>(std::lround(card.box.height * k))), corner_radii_all(0),
+        hasRootBuffer ? dim * alpha * view->presentedOpacity() : 0.0F
+    );
   }
 
   Workspace* Overview::stripTileAt(double lx, double ly) const {
@@ -1431,20 +1469,20 @@ namespace umbriel {
     }
   }
 
+  bool Overview::cardIsFocused(const Card& card, const View* liveTarget) const {
+    return liveTarget != nullptr && card.view == liveTarget && (m_spread || &card != m_dragCard);
+  }
+
   std::array<float, 4> Overview::cardBorderColor(const Card& card, const View* liveTarget) const {
     const auto& border = card.view != nullptr ? card.view->borderColors() : config().colors.border;
-    if (m_spread) {
-      return card.view == liveTarget ? border.focused : border.unfocused;
-    }
-    const Workspace* workspace = card.view != nullptr ? card.view->workspace() : nullptr;
-    if (workspace == nullptr || workspace->focusedView() != card.view || &card == m_dragCard) {
-      return border.unfocused;
-    }
-    // No window holds the seat while the overview is up, so exactly one card wears the focused color: the one a focus
-    // or close action would act on. Every other row still marks the card it would land on, with a weaker mix.
-    if (card.view == liveTarget) {
+    if (cardIsFocused(card, liveTarget)) {
       return border.focused;
     }
+    const Workspace* workspace = card.view != nullptr ? card.view->workspace() : nullptr;
+    if (m_spread || workspace == nullptr || workspace->focusedView() != card.view || &card == m_dragCard) {
+      return border.unfocused;
+    }
+    // Other rows mark where focus would land with a weaker mix.
     return mixColor(border.unfocused, border.focused, kLandingTargetBlend);
   }
 
@@ -1515,9 +1553,10 @@ namespace umbriel {
     syncCardSurfaces(card);
     PreviewMetrics metrics{};
     if (previewMetrics(*card->owner, *self->m_server, self->zoom(), metrics)) {
-      self->layoutCard(*card, metrics, card->owner->rowScroll.current(), self->liveTargetView());
+      const View* liveTarget = self->liveTargetView();
+      self->layoutCard(*card, metrics, card->owner->rowScroll.current(), liveTarget);
       if (self->m_spread) {
-        self->layoutCardMini(*card);
+        self->layoutCardMini(*card, liveTarget);
         self->scheduleFrames();
       } else {
         wlr_output_schedule_frame(card->owner->output->wlr());
@@ -1697,8 +1736,16 @@ namespace umbriel {
     }
     if (buffersCopied == 0) {
       wlr_scene_node_destroy(&surfaces->node);
-    } else if (card.view->effects().needsSurface()) {
-      wlr_scene_node_copy_animations_for_snapshot(&surfaces->node, &card.surfaceTree->node);
+    } else {
+      if (card.shade != nullptr && card.shade->node.enabled) {
+        wlr_scene_rect* shade = nullptr;
+        updateCardShade(
+            surfaces, shade, card.shade->width, card.shade->height, card.shade->corners, card.shade->color[3]
+        );
+      }
+      if (card.view->effects().needsSurface()) {
+        wlr_scene_node_copy_animations_for_snapshot(&surfaces->node, &card.surfaceTree->node);
+      }
     }
 
     if (const auto* frame = dynamic_cast<const SsdFrame*>(card.frame.get())) {

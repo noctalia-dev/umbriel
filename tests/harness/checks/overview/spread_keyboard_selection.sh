@@ -15,6 +15,12 @@ follows_mouse = "off"
 [input.cursor]
 follows_focus = false
 
+[appearance]
+border_width = 0
+
+[animation.dim_unfocused]
+dim = 0.25
+
 [animation.overview]
 duration_ms = 100
 
@@ -43,9 +49,24 @@ expect_focus() {
   fi
 }
 
-"$UMBRIEL_UNMAP_CLIENT" spread-left 1200 700 > "$LEFT_LOG" 2>&1 &
+assert_spread_shade() {
+  local bright=$1 dim=$2 region live inactive
+  local image="$UMBRIEL_RUNTIME_DIR/spread-shade.png"
+  grim "$image"
+  # The workspace strip occupies the left edge and the full-size cards occupy the grid to its right.
+  for region in 176x720+0+0 1088x720+192+0; do
+    live=$("$UMBRIEL_PIXEL_PROBE" "$image" count "${bright} > 0.97 && g < 0.02 && ${dim} < 0.02" "$region")
+    inactive=$("$UMBRIEL_PIXEL_PROBE" "$image" count "${dim} > 0.65 && ${dim} < 0.95 && g < 0.02 && ${bright} < 0.02" "$region")
+    if ((live < 100 || inactive < 100)); then
+      echo "Spread shade did not follow selection in $region: bright=$live dim=$inactive"
+      return 1
+    fi
+  done
+}
+
+FILL_COLOR=0xFFFF0000 "$UMBRIEL_UNMAP_CLIENT" spread-left 1200 700 > "$LEFT_LOG" 2>&1 &
 wait_for_windows 1
-"$UMBRIEL_UNMAP_CLIENT" spread-right 1200 700 > "$RIGHT_LOG" 2>&1 &
+FILL_COLOR=0xFF0000FF "$UMBRIEL_UNMAP_CLIENT" spread-right 1200 700 > "$RIGHT_LOG" 2>&1 &
 wait_for_windows 2
 left_id=$("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "spread-left") | .id')
 "$UMBRIEL" msg window-focus "$left_id" > /dev/null
@@ -55,11 +76,21 @@ left_id=$("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "spread-left
 "$UMBRIEL" settle
 # Two side-by-side cards: keep the pointer over the left card while the arrow selects the right one.
 pointer move 350 360
+"$UMBRIEL" settle
+assert_spread_shade r b
 pointer keyboard-only tap 106 # Right
 pointer relative 0 0
+"$UMBRIEL" settle
+assert_spread_shade b r
 pointer keyboard-only tap 28 # Enter
 "$UMBRIEL" settle
 expect_focus spread-right "stationary pointer event replaced keyboard selection"
+grim "$UMBRIEL_RUNTIME_DIR/desktop-shade.png"
+desktop_dim=$("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/desktop-shade.png" count   'r > 0.65 && r < 0.95 && g < 0.02 && b < 0.02')
+if ((desktop_dim < 1000)); then
+  echo "closing Spread did not restore desktop dimming: dim=$desktop_dim"
+  exit 1
+fi
 pointer keyboard-only tap 30 # A
 await_events "$RIGHT_LOG" 'key 30 1' 1
 
