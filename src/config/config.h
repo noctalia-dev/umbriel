@@ -1119,6 +1119,8 @@ namespace umbriel {
         AnimationCurve curve{.easing = Easing::Spring, .spring = {.damping = 1.0, .stiffness = 800.0}};
         double dim = 0.8;
         bool blur = false;
+        // Backdrop blur strength, 0.0-1.0.
+        double blurStrength = 1.0;
         bool operator==(const Scratchpad&) const = default;
       } scratchpad;
 
