@@ -13,6 +13,7 @@
 #include "scene/effect_registry.h"
 #include "scene/ssd_frame.h"
 #include "scene/surface_blur.h"
+#include "server/activation.h"
 #include "server/ipc.h"
 #include "server/server.h"
 #include "view/view.h"
@@ -297,6 +298,7 @@ namespace umbriel {
   }
 
   void View::handleMap() {
+    m_server->activation().claimInheritedLauncherOrigin(*this);
     m_hasEverMapped = true;
     // The XDG map signal is emitted before the root surface commit signal.
     // Refresh only the root cache here, then let each descendant's own commit
@@ -501,6 +503,7 @@ namespace umbriel {
                     != m_server->scratchpadManager()->nameFor(this)
                                      : m_workspace != preferredWorkspace);
     if (m_launchPlacementPending) {
+      m_server->activation().noteLaunchViewMap(*this, assignedLaunchScratchpad);
       clearLaunchPlacement(!launchPlacementUsed, !launchPlacementUsed);
     }
 
@@ -655,6 +658,9 @@ namespace umbriel {
   }
 
   void View::handleUnmap(bool animateClose) {
+    if (!m_server->stopping()) {
+      m_server->activation().noteLaunchViewUnmap(*this);
+    }
     // Resolve the pad before the attachment links below are released: an attached dialog reaches its pad through its
     // placement root, and `unlinkAttachment()` drops that link.
     Workspace* snapshotWorkspace = m_workspace;
@@ -1319,6 +1325,9 @@ namespace umbriel {
   }
 
   void View::roleDestroyed() {
+    if (!m_server->stopping()) {
+      m_server->activation().noteLaunchViewDestroy(*this);
+    }
     cancelFadeAnimation();
     cancelPositionAnimation();
     leaveForeignOutput();

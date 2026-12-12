@@ -1323,6 +1323,46 @@ int main(int argc, char** argv) {
   }
   wl_surface_commit(state.surface);
 
+  if (const char* transition = std::getenv("STARTUP_TRANSITION")) {
+    while (!state.mapped) {
+      if (wl_display_dispatch(state.display) < 0) {
+        return EXIT_FAILURE;
+      }
+    }
+    wl_display_flush(state.display);
+    char command = 0;
+    if (read(STDIN_FILENO, &command, 1) != 1) {
+      return EXIT_FAILURE;
+    }
+    const bool replace = std::string_view(transition) == "replace";
+    if (replace) {
+      xdg_toplevel_destroy(state.toplevel);
+      xdg_surface_destroy(state.xdgSurface);
+      wl_surface_destroy(state.surface);
+      if (command == 's') {
+        if (wl_display_roundtrip(state.display) < 0) {
+          return EXIT_FAILURE;
+        }
+        std::println("startup-destroyed");
+        std::fflush(stdout);
+        if (read(STDIN_FILENO, &command, 1) != 1) {
+          return EXIT_FAILURE;
+        }
+      }
+    }
+    AuxiliaryToplevel successor;
+    if (!createAuxiliaryToplevel(state, successor, "startup-main", state.width, state.height)) {
+      return EXIT_FAILURE;
+    }
+    if (!replace) {
+      xdg_activation_v1_activate(state.activation, std::getenv("XDG_ACTIVATION_TOKEN"), successor.surface);
+    }
+    wl_surface_commit(successor.surface);
+    while (wl_display_dispatch(state.display) >= 0) {
+    }
+    return EXIT_SUCCESS;
+  }
+
   if (!remapOnStdin && !updateOnStdin && !dialogOnStdin && !nestedOnStdin && !foreignParentOnStdin) {
     while (wl_display_dispatch(state.display) >= 0) {
     }
