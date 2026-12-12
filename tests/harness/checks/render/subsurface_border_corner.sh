@@ -54,7 +54,7 @@ sample() {
 outer_top=$(sample "$((x + 2))" "$((y - 9))")
 outer_diagonal=$(sample "$((x - 6))" "$((y - 5))")
 seam=$(sample "$((x + 4))" "$((y - 1))")
-content_arc=$(sample "$((x + 3))" "$y")
+content_arc=$(sample "$x" "$y")
 inside=$(sample "$((x + 6))" "$y")
 read -r outer_top_red outer_top_green outer_top_blue <<< "$outer_top"
 read -r outer_diagonal_red outer_diagonal_green outer_diagonal_blue <<< "$outer_diagonal"

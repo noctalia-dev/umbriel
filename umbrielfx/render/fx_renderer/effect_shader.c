@@ -83,9 +83,27 @@ static const char kAnimationSection[] = "uniform float umbriel_progress;\n"
                                         "#define umbriel_clamped_progress clamp(umbriel_progress, 0.0, 1.0)\n";
 static const char kAnimationSuffix[] = "\nvoid main() { gl_FragColor = animation(v_texcoord); }\n";
 
+#define UMBRIEL_ROUNDED_RECT_DISTANCE_GLSL                                                                             \
+  "float umbriel_rounded_rect_distance(vec2 p, vec2 half_size, float r) {\n"                                           \
+  "  vec2 q = abs(p) - half_size + r;\n"                                                                               \
+  "  vec2 m = max(q, 0.0);\n"                                                                                          \
+  "  float scale = max(m.x, m.y);\n"                                                                                   \
+  "  if (scale <= 0.0) {\n"                                                                                            \
+  "    return min(max(q.x, q.y), 0.0) - r;\n"                                                                          \
+  "  }\n"                                                                                                              \
+  "  vec2 u = m / scale;\n"                                                                                            \
+  "  vec2 u2 = u * u;\n"                                                                                               \
+  "  vec2 u4 = u2 * u2;\n"                                                                                             \
+  "  float sum4 = u4.x + u4.y;\n"                                                                                      \
+  "  float s2 = sqrt(sum4);\n"                                                                                         \
+  "  float s4 = sqrt(s2);\n"                                                                                           \
+  "  float grad = sqrt(u4.x * u2.x + u4.y * u2.y);\n"                                                                  \
+  "  return (scale * s4 - r) * (s2 * s4) / grad;\n"                                                                    \
+  "}\n"
+
 // Hole and radii describe the client rectangle inside the drawn rectangle. The
 // distance is signed logical pixels, negative inside the window.
-static const char kBorderSection[] =
+static const char kBorderSection[] = UMBRIEL_ROUNDED_RECT_DISTANCE_GLSL
     "uniform vec4 umbriel_border_hole;\n"
     "uniform vec4 umbriel_border_radius;\n"
     "float umbriel_border_distance(vec2 uv) {\n"
@@ -94,8 +112,7 @@ static const char kBorderSection[] =
     "  float r = p.y < 0.0 ? (p.x < 0.0 ? umbriel_border_radius.x : umbriel_border_radius.y)\n"
     "                      : (p.x < 0.0 ? umbriel_border_radius.w : umbriel_border_radius.z);\n"
     "  r = min(r, min(half_size.x, half_size.y));\n"
-    "  vec2 q = abs(p) - half_size + r;\n"
-    "  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n"
+    "  return umbriel_rounded_rect_distance(p, half_size, r);\n"
     "}\n";
 // The client hole is always cut out of the result with one buffer pixel of antialiasing.
 static const char kBorderSuffix[] =
@@ -107,7 +124,7 @@ static const char kBorderSuffix[] =
 // In-place kinds write back through the rounded mask of the drawn rectangle:
 // outside the corner arcs the original pixel is restored. The edge is one
 // buffer pixel soft, so straight edges keep every buffer pixel whole.
-static const char kMaskSection[] =
+static const char kMaskSection[] = UMBRIEL_ROUNDED_RECT_DISTANCE_GLSL
     "uniform vec4 umbriel_corner_radius;\n"
     "float umbriel_mask(vec2 uv) {\n"
     "  vec2 half_size = umbriel_size * 0.5;\n"
@@ -115,8 +132,7 @@ static const char kMaskSection[] =
     "  float r = p.y < 0.0 ? (p.x < 0.0 ? umbriel_corner_radius.x : umbriel_corner_radius.y)\n"
     "                      : (p.x < 0.0 ? umbriel_corner_radius.w : umbriel_corner_radius.z);\n"
     "  r = min(r, min(half_size.x, half_size.y));\n"
-    "  vec2 q = abs(p) - half_size + r;\n"
-    "  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n"
+    "  float d = umbriel_rounded_rect_distance(p, half_size, r);\n"
     "  return 1.0 - smoothstep(-0.5, 0.5, d * umbriel_scale);\n"
     "}\n";
 static const char kWindowSuffix[] =
