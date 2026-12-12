@@ -333,6 +333,8 @@ if build_tests
     'continuous-sampling',
     'damage-confinement',
     'whole-box-invalidation',
+    'kept-border-effect',
+    'kept-shadow-caster',
     'transient-policy',
     'margin-damage',
     'move-margin-damage',

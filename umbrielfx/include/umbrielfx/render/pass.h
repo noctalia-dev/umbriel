@@ -78,6 +78,8 @@ struct fx_gles_render_pass {
   bool animation_has_draws[FX_ANIMATION_DEPTH];
   struct wlr_box animation_boxes[FX_ANIMATION_DEPTH];
   struct fx_framebuffer* shadow_caster_fb;
+  // The history entry the open shadow caster renders into, kept once the pass submits.
+  struct fx_animation_output_history* shadow_store;
   // One past the capture index of the open group capture, or 0.
   unsigned group_depth;
   struct wl_list animation_history_updates;

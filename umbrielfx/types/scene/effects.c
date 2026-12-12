@@ -104,6 +104,55 @@ static void scene_effects_recount(struct scene_effects* effects) {
   }
 }
 
+static bool node_within(struct wlr_scene_node* node, const struct wlr_scene_node* ancestor) {
+  for (; node != NULL; node = node->parent != NULL ? &node->parent->node : NULL) {
+    if (node == ancestor) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Animation shadows are few; one list across scenes follows a source that
+// moves to another scene.
+static struct wl_list animation_shadows = {&animation_shadows, &animation_shadows};
+static uint64_t animation_shadow_clock;
+
+void scene_effects_note_update(struct wlr_scene_node* changed) {
+  struct animation_shadow* shadow;
+  wl_list_for_each(shadow, &animation_shadows, link) {
+    if (changed == &shadow->shadow->node
+        || (shadow->source != NULL && (node_within(changed, shadow->source) || node_within(shadow->source, changed)))) {
+      shadow->content_serial = ++animation_shadow_clock;
+    }
+  }
+  struct scene_effects* effects = scene_effects_get(scene_node_get_root(changed), false);
+  if (effects == NULL || effects->persistent == 0) {
+    return;
+  }
+  // A subtree update changes what the program captures; an ancestor update
+  // can move, clip, or transform it.
+  struct scene_animation* animation;
+  wl_list_for_each(animation, &effects->animations, link) {
+    if (animation->persistent && (node_within(changed, animation->node) || node_within(animation->node, changed))) {
+      animation->content_serial = ++effects->content_clock;
+    }
+  }
+}
+
+void scene_effects_drop_results(struct scene_effects* effects, struct wlr_output* output) {
+  struct scene_animation* animation;
+  wl_list_for_each(animation, &effects->animations, link) {
+    fx_animation_history_drop_results(&animation->histories[FX_SLOT_BORDER_EFFECT], output);
+  }
+  struct animation_shadow* shadow;
+  wl_list_for_each(shadow, &animation_shadows, link) {
+    if (scene_node_get_root(&shadow->shadow->node) == effects->scene) {
+      fx_animation_history_drop_results(&shadow->history, output);
+    }
+  }
+}
+
 int animation_expand_excluding(const struct scene_animation* animation, unsigned excluded_slot) {
   int expand = 0;
   for (unsigned slot = 0; slot < FX_ANIMATION_SLOTS; slot++) {
@@ -126,6 +175,8 @@ static void animation_shadow_destroy(struct wlr_addon* addon) {
   if (shadow->source != NULL) {
     wl_list_remove(&shadow->source_destroy.link);
   }
+  wl_list_remove(&shadow->link);
+  fx_animation_history_finish(&shadow->history);
   wlr_addon_finish(addon);
   free(shadow);
 }
@@ -148,6 +199,7 @@ static void animation_shadow_source_destroy(struct wl_listener* listener, void* 
   struct animation_shadow* shadow = wl_container_of(listener, shadow, source_destroy);
   wl_list_remove(&shadow->source_destroy.link);
   shadow->source = NULL;
+  fx_animation_history_finish(&shadow->history);
   wlr_scene_node_set_enabled(&shadow->shadow->node, false);
 }
 
@@ -175,6 +227,9 @@ void wlr_scene_shadow_set_animation_source(
   shadow->source = source;
   shadow->shadow = node;
   memcpy(shadow->color, color, sizeof(shadow->color));
+  shadow->content_serial = ++animation_shadow_clock;
+  fx_animation_history_init(&shadow->history);
+  wl_list_insert(&animation_shadows, &shadow->link);
   shadow->source_destroy.notify = animation_shadow_source_destroy;
   wl_signal_add(&source->events.destroy, &shadow->source_destroy);
   wlr_addon_init(&shadow->addon, &node->node.addons, &animation_shadow_impl, &animation_shadow_impl);
@@ -626,6 +681,7 @@ void wlr_scene_node_set_animation(
       free(animation);
       return;
     }
+    animation->content_serial = ++effects->content_clock;
     wlr_addon_init(&animation->addon, &node->addons, &scene_animation_impl, &scene_animation_impl);
     wl_list_insert(&effects->animations, &animation->link);
   }
