@@ -14,6 +14,7 @@
 #include <string_view>
 #include <unistd.h>
 #include <xcb/xcb.h>
+#include <xcb/xcb_icccm.h>
 
 namespace {
   struct State {
@@ -216,6 +217,17 @@ namespace {
     } else if (line == "parent-map") {
       xcb_map_window(state.connection, state.parent);
       xcb_flush(state.connection);
+    } else if (line == "parent-unmap") {
+      check(state, xcb_unmap_window_checked(state.connection, state.parent));
+    } else if (line == "fixed-position") {
+      xcb_size_hints_t hints{};
+      xcb_icccm_size_hints_set_position(&hints, true, 200, 150);
+      xcb_icccm_size_hints_set_min_size(&hints, state.width, state.height);
+      xcb_icccm_size_hints_set_max_size(&hints, state.width, state.height);
+      check(state, xcb_icccm_set_wm_normal_hints_checked(state.connection, state.window, &hints));
+    } else if (line == "move-y") {
+      const uint32_t y = 220;
+      check(state, xcb_configure_window_checked(state.connection, state.window, XCB_CONFIG_WINDOW_Y, &y));
     } else if (line == "transient") {
       check(
           state,
@@ -333,15 +345,13 @@ namespace {
               static_cast<uint32_t>(wmClass.size()), wmClass.data()
           )
       );
-    } else if (line == "input true" || line == "input false") {
-      const std::array<uint32_t, 9> hints{1, line == "input true" ? 1U : 0U};
-      check(
-          state,
-          xcb_change_property_checked(
-              state.connection, XCB_PROP_MODE_REPLACE, state.window, XCB_ATOM_WM_HINTS, XCB_ATOM_WM_HINTS, 32,
-              hints.size(), hints.data()
-          )
-      );
+    } else if (line == "input true" || line == "input false" || line == "input true grouped") {
+      xcb_icccm_wm_hints_t hints{};
+      xcb_icccm_wm_hints_set_input(&hints, line != "input false");
+      if (line == "input true grouped") {
+        xcb_icccm_wm_hints_set_window_group(&hints, state.parent);
+      }
+      check(state, xcb_icccm_set_wm_hints_checked(state.connection, state.window, &hints));
     } else if (line.starts_with("sync ")) {
       auto* reply = xcb_get_input_focus_reply(state.connection, xcb_get_input_focus(state.connection), nullptr);
       if (reply == nullptr) {

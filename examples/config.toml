@@ -453,7 +453,7 @@ default_pinned = true
 # match.app_id = "^private-app$"
 # block_capture = true
 
-# Keep one application's modal dialogs as ordinary windows.
+# Manage one application's modal dialogs and fixed-size Xwayland tools independently.
 # [[window_rule]]
 # match.app_id = "^gimp"
 # match.is_dialog = true

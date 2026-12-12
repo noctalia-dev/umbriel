@@ -86,7 +86,7 @@ namespace umbriel {
     bool overviewPresentation = false;
     bool internalUi = false;
     bool effects = false;
-    // Whether a modal dialog attaches to its parent: the global switch or a rule that may opt one out.
+    // Recheck attachments when the modal dialog setting or a parent attachment rule changes.
     bool dialogAttachment = false;
 
     bool any() const {

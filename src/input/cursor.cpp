@@ -1501,7 +1501,7 @@ namespace umbriel {
     // Workspace focus is remembered independently from the seat. A pinned window that kept focus across a workspace
     // switch can own the seat while this view remains its workspace's remembered focus, so only seat-global activation
     // of the window that would take the keyboard (a dialog attached to this one) makes this handoff redundant.
-    const bool alreadyFocused = view->placementRoot()->inputDelegate()->activated();
+    const bool alreadyFocused = view->inputDelegate()->activated();
     if (entered && alreadyFocused) {
       m_server->notePointerHover(view, true);
     } else if (entered) {
@@ -1600,7 +1600,7 @@ namespace umbriel {
       return;
     }
     m_hoverView = view;
-    if (!view->placementRoot()->inputDelegate()->activated() && !hoverKeepsFocus(*view, false)) {
+    if (!view->inputDelegate()->activated() && !hoverKeepsFocus(*view, false)) {
       m_server->focusView(view, FocusReason::PointerScene);
     }
   }

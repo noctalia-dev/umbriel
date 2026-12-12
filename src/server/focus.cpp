@@ -57,10 +57,9 @@ namespace umbriel {
     if (view == nullptr || m_server.sessionLocked()) {
       return;
     }
-    // Focus policy (workspace, MRU, reveal) belongs to the window that holds the placement; the keyboard goes to the
-    // dialog attached on top of it, if any.
-    view = view->placementRoot();
+    // Workspace, MRU and reveal follow the placement root. The actual target decides who takes the keyboard.
     View* seatTarget = view->inputDelegate();
+    view = view->placementRoot();
 
     if (!seatTarget->acceptsKeyboardFocus()) {
       return;
@@ -261,12 +260,11 @@ namespace umbriel {
       return;
     }
     View* hovered = m_server.cursor()->hoverRaiseTarget();
-    View* seatTarget = view->inputDelegate();
-    if (hovered == nullptr
-        || hovered->placementRoot() != view
-        || seatFocusedWindow(m_server) != seatTarget
-        || !seatTarget->activated()
-        || !seatTarget->acceptsKeyboardFocus()) {
+    if (hovered == nullptr || hovered->placementRoot() != view) {
+      return;
+    }
+    View* seatTarget = hovered->inputDelegate();
+    if (seatFocusedWindow(m_server) != seatTarget || !seatTarget->activated() || !seatTarget->acceptsKeyboardFocus()) {
       return;
     }
 
@@ -367,6 +365,7 @@ namespace umbriel {
       if (!view->mapped()
           || !view->acceptsKeyboardFocus()
           || view->blocked()
+          || (view->attachedUtility() && (!view->presented() || view->placementRoot()->layoutCovered()))
           || view->placementRoot()->minimized()
           || (!view->onActiveWorkspace() && !view->pinned())) {
         return false;
