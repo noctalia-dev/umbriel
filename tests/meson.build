@@ -261,6 +261,8 @@ layer_client = executable(
   [
     'harness/clients/layer_client.cpp',
     ext_background_effect_client_h, ext_background_effect_client_c,
+    xdg_activation_client_h,
+    xdg_activation_client_c,
     layer_shell_client_h,
     layer_shell_client_c,
     xdg_shell_client_h,

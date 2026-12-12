@@ -29,8 +29,10 @@ namespace umbriel {
         wlr_xdg_activation_token_v1* token, bool compositorIssued, pid_t launchPid = 0, bool launchFloating = false,
         std::string_view launchScratchpad = {}
     );
-    // Places a window from the launch token its process inherited through the environment.
+    // Claims a private launch token and remembers a standard token carried by the process.
     void assignLaunchOriginFromEnvironment(View& view);
+    // Gives explicit pre-map activation requests priority over inherited scratchpad placement.
+    void claimInheritedLauncherOrigin(View& view);
     // A launch the IPC client started for itself ends its placement claim.
     void completeIpcLaunch(std::string_view tokenName, pid_t pid);
 
