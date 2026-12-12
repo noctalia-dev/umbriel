@@ -664,6 +664,10 @@ void wlr_scene_node_set_animation(
   scene_node_note_update(node);
   if (previous != shader || restarted) {
     fx_animation_history_reset(&animation->histories[slot]);
+    if (slot == FX_SLOT_WINDOWS_OUT) {
+      animation->close_content = (struct close_capture_size){0};
+      animation->close_shadow = (struct close_capture_size){0};
+    }
   }
   const int previous_expand = animation_expand(animation);
   animation->shaders[slot] = fx_effect_shader_ref(shader);

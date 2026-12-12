@@ -26,6 +26,8 @@ bool fx_renderer_check_ext(struct wlr_renderer* renderer, const char* ext);
 void fx_renderer_set_nvidia_sync_workaround(struct wlr_renderer* renderer, bool enabled);
 GLuint fx_renderer_get_buffer_fbo(struct wlr_renderer* renderer, struct wlr_buffer* buffer);
 void fx_renderer_clear_output_effect_buffers(struct wlr_output* output);
+// Drop expired scratch buffers between frames without advancing their idle counters.
+void fx_renderer_retire_output_scratch(struct wlr_output* output);
 
 /**
  * Begins a pass for an output swapchain buffer. HDR passes use output-local

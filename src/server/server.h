@@ -248,6 +248,7 @@ namespace umbriel {
     bool tickAnimations(double nowMsec);
     bool animationsActive() const;
     bool animationsActiveFor(const Output* output) const;
+    bool windowCloseAnimationActiveFor(const Output* output) const;
     // No animation is running, no workspace has an arrange waiting for the next frame, and every mapped window has
     // committed its latest configure.
     bool settled() const;
@@ -725,6 +726,9 @@ namespace umbriel {
       bool tickAnimations(double nowMsec) override;
       bool hasActiveAnimations() const override { return m_held || m_alpha.animating() || m_slide.animating(); }
       bool animatesOn(const Output* output) const override { return m_output == output; }
+      Output* windowCloseOutput() const {
+        return m_event == AnimationEvent::WindowsOut && !m_held ? m_output : nullptr;
+      }
 
     private:
       void applyPresentation();

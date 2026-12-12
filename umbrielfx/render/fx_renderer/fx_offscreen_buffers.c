@@ -134,32 +134,39 @@ void fx_scratch_release(struct fx_offscreen_buffers* fbos, struct fx_framebuffer
   }
 }
 
-void fx_scratch_end_frame(struct fx_offscreen_buffers* fbos, uint32_t max_idle_frames) {
-  if (fbos == NULL) {
-    return;
-  }
-  struct fx_scratch_pool* pool = &fbos->scratch;
+static void scratch_retire(struct fx_scratch_pool* pool, uint32_t max_idle_frames, bool age) {
   size_t out = 0;
   for (size_t i = 0; i < pool->count; i++) {
     struct fx_scratch_entry entry = pool->entries[i];
-    if (entry.in_use) {
-      entry.idle_frames = 0;
-      pool->entries[out++] = entry;
-      continue;
+    // Frame end counts the release frame as age one. Idle cleanup must not count it twice.
+    if (age && !entry.in_use && entry.idle_frames < UINT32_MAX) {
+      entry.idle_frames++;
     }
-    // Leases are released before end_frame runs, so a buffer used this frame
-    // reaches idle_frames == 1 here and is evicted after max_idle_frames idle frames.
-    entry.idle_frames++;
-    if (entry.idle_frames > max_idle_frames) {
+    if (!entry.in_use && entry.idle_frames > max_idle_frames) {
       drop_framebuffer(&entry.fb);
       continue;
     }
     pool->entries[out++] = entry;
   }
   pool->count = out;
+}
 
-  // Only buffers beyond the original two-frame grace period count toward this
-  // budget. Never evict a live lease or constrain the current frame's working set.
+void fx_renderer_retire_output_scratch(struct wlr_output* output) {
+  struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_lookup(output);
+  if (fbos != NULL) {
+    scratch_retire(&fbos->scratch, FX_SCRATCH_IDLE_FRAME_LIMIT, false);
+  }
+}
+
+void fx_scratch_end_frame(struct fx_offscreen_buffers* fbos, uint32_t max_idle_frames) {
+  if (fbos == NULL) {
+    return;
+  }
+
+  struct fx_scratch_pool* pool = &fbos->scratch;
+  scratch_retire(pool, max_idle_frames, true);
+
+  // The budget applies after the two-frame grace period, even when age-based eviction is deferred.
   uint64_t idle_bytes = 0;
   for (size_t i = 0; i < pool->count; i++) {
     const struct fx_scratch_entry* entry = &pool->entries[i];

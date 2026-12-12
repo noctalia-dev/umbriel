@@ -168,11 +168,13 @@ read_buffer(struct fixture* fixture, struct wlr_buffer* buffer, uint32_t format,
   return ok;
 }
 
-// Renders `scene` onto the fixture output through wlr_scene_output_build_state,
-// the same path the compositor uses, and returns the locked rendered buffer.
-// The caller unlocks it and finishes `state`.
-static inline struct wlr_buffer*
-fixture_render_scene(struct fixture* fixture, struct wlr_scene_output* scene_output, struct wlr_output_state* state) {
+// Render through wlr_scene_output_build_state with a fixture-owned swapchain.
+// Unlock the returned buffer if non-NULL and finish `state` even on failure.
+static inline struct wlr_buffer* fixture_render_scene_with_options(
+    struct fixture* fixture, struct wlr_scene_output* scene_output, struct wlr_output_state* state,
+    struct wlr_scene_output_state_options options
+) {
+  wlr_output_state_init(state);
   const struct wlr_drm_format* format = get_render_format(fixture, DRM_FORMAT_ARGB8888);
   if (format == NULL) {
     return NULL;
@@ -181,14 +183,18 @@ fixture_render_scene(struct fixture* fixture, struct wlr_scene_output* scene_out
   if (swapchain == NULL) {
     return NULL;
   }
-  wlr_output_state_init(state);
-  struct wlr_scene_output_state_options options = {.swapchain = swapchain};
+  options.swapchain = swapchain;
   struct wlr_buffer* rendered = NULL;
   if (wlr_scene_output_build_state(scene_output, state, &options) && state->buffer != NULL) {
     rendered = wlr_buffer_lock(state->buffer);
   }
   wlr_swapchain_destroy(swapchain);
   return rendered;
+}
+
+static inline struct wlr_buffer*
+fixture_render_scene(struct fixture* fixture, struct wlr_scene_output* scene_output, struct wlr_output_state* state) {
+  return fixture_render_scene_with_options(fixture, scene_output, state, (struct wlr_scene_output_state_options){0});
 }
 
 // 8-bit ARGB pixel readback of a rendered buffer at (x, y); reports and returns false when unreadable.
