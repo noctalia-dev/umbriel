@@ -34,7 +34,7 @@ default_floating_size = { width = 0.5, height = 0.6 }
 | `attach_to_parent`               | bool, default `true`               | Let a modal dialog attach to its parent. See [Dialogs](#dialogs). |
 
 > [!NOTE]
-> Some applications, such as Wine and Proton games, publish their title or content type only after they open. Opening rules are checked again once when that arrives; each value still applies at most once.
+> Some applications, such as Wine and Proton games, publish their title or content type only after they open. Opening rules are checked again once when that arrives; each value still applies at most once. Use [`match.initial_title`](window-rules.md#identity-selectors) to ignore a later title.
 
 ## Open on a workspace or output
 

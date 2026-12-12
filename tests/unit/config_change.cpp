@@ -930,6 +930,11 @@ UMBRIEL_TEST(tearingPolicyDoesNotReapplyOutputStateOrInvalidateOverview) {
   changedTagMatcher.windowRules[0].xdgTagPatterns = RegexPatterns{}.add("^game-launcher$");
   CHECK(ConfigEffects::between(forcedByRule, changedTagMatcher).tearingPolicy);
 
+  Config changedInitialTitleMatcher = forcedByRule;
+  changedInitialTitleMatcher.windowRules[0].initialTitlePatterns = RegexPatterns{}.add("^Untitled$");
+  CHECK(ConfigChange::between(forcedByRule, changedInitialTitleMatcher).windowRules);
+  CHECK(ConfigEffects::between(forcedByRule, changedInitialTitleMatcher).tearingPolicy);
+
   Config changedOutputMatcher = forcedByRule;
   changedOutputMatcher.windowRules[0].outputPatterns = RegexPatterns{}.add("^HDMI-A-1$");
   CHECK(ConfigEffects::between(forcedByRule, changedOutputMatcher).tearingPolicy);

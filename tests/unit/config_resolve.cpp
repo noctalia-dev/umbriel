@@ -1163,6 +1163,39 @@ UMBRIEL_TEST(windowRulesMatchEmptyIdentityOnlyWhenTheClientSetIt) {
   CHECK(!emptyTitleOnly.defaultMaximize);
 }
 
+UMBRIEL_TEST(windowRuleInitialTitleIsIndependentOfTheCurrentTitle) {
+  Config config;
+
+  WindowRule popup;
+  popup.initialTitlePatterns.add("^Untitled$");
+  popup.defaultFloating = true;
+  config.windowRules.push_back(std::move(popup));
+
+  WindowRule both;
+  both.initialTitlePatterns.add("^Untitled$");
+  both.titlePatterns.add("^Sign in$");
+  both.opacity = 0.5;
+  config.windowRules.push_back(std::move(both));
+
+  const auto resolve = [&](const char* title, const char* initialTitle) {
+    return umbriel::resolveWindowRules(
+        config, "browser", umbriel::ruleText(title), std::nullopt, ContentType::None, {}, 0, nullptr,
+        umbriel::ruleText(initialTitle)
+    );
+  };
+  const auto opening = resolve("Untitled", "Untitled");
+  CHECK(opening.defaultFloating == true);
+  CHECK(!opening.opacity);
+  const auto retitled = resolve("Sign in", "Untitled");
+  CHECK(retitled.defaultFloating == true);
+  CHECK(retitled.opacity == 0.5);
+  CHECK(!resolve("Untitled", "Sign in").defaultFloating);
+  CHECK(!resolve("Untitled", nullptr).defaultFloating);
+  // Only rules on the current title wait for a late one.
+  config.windowRules.pop_back();
+  CHECK(!umbriel::anyWindowRuleHasTitlePattern(config));
+}
+
 UMBRIEL_TEST(windowRulesMatchLayout) {
   Config config;
   WindowRule all;
