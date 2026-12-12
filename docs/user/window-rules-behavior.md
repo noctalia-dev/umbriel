@@ -17,6 +17,7 @@ vrr = "always"
 | `allow_shortcuts_inhibit` | `true`  | Let the app take over compositor shortcuts. See [Keep compositor shortcuts](#keep-compositor-shortcuts).                    |
 | `background_render`       | `false` | Keep drawing while hidden. See [Keep drawing while hidden](#keep-drawing-while-hidden).                                     |
 | `block_capture`           | `false` | Leave the window out of screenshots and recordings. See [Hide a window from screenshots](#hide-a-window-from-screenshots).  |
+| `block_move`              | `false` | Ignore pointer drags that would move the window. See [Keep a window in place](#keep-a-window-in-place).                     |
 | `focus_on_activate`       | global  | Override `general.focus_on_activate`. See [Focus on activation](#focus-on-activation).                                      |
 | `windowed_fullscreen`     | `false` | Keep client-requested fullscreen inside the window. See [Fullscreen inside a window](#fullscreen-inside-a-window).          |
 | `touchpad_scroll_factor`  | unset   | Touchpad scroll speed multiplier, 0.1 to 10.0. See [Touchpad scroll speed](#touchpad-scroll-speed).                         |
@@ -106,6 +107,19 @@ block_capture = true
 
 > [!WARNING]
 > While any X11 window is protected, X11 popups without a known parent are also left out of captures, which can hide unrelated X11 menus and notifications.
+
+## Keep a window in place
+
+```toml
+# Keep an accidental Super+drag from pulling a client out of its layout
+[[window_rule]]
+match.app_id = "^private-app$"
+block_move = true
+```
+
+- Mod+left-drag, title-bar drags, and tab drags leave the window where it is; the press goes to the client instead.
+- Floating windows keep resizing from their edges and corners.
+- Keyboard window moves and layout actions still work.
 
 ## Touchpad scroll speed
 

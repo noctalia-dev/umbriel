@@ -453,6 +453,12 @@ default_pinned = true
 # match.app_id = "^private-app$"
 # block_capture = true
 
+# Keep matching windows where they are: pointer drags that would move them are ignored.
+# https://docs.noctalia.dev/umbriel/window-rules-behavior/#keep-a-window-in-place
+# [[window_rule]]
+# match.app_id = "^private-app$"
+# block_move = true
+
 # Keep one application's modal dialogs as ordinary windows.
 # [[window_rule]]
 # match.app_id = "^gimp"
