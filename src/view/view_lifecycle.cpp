@@ -13,6 +13,7 @@
 #include "scene/effect_registry.h"
 #include "scene/ssd_frame.h"
 #include "scene/surface_blur.h"
+#include "server/activation.h"
 #include "server/ipc.h"
 #include "server/server.h"
 #include "view/view.h"
@@ -297,6 +298,7 @@ namespace umbriel {
   }
 
   void View::handleMap() {
+    m_server->activation().claimInheritedLauncherOrigin(*this);
     m_hasEverMapped = true;
     // The XDG map signal is emitted before the root surface commit signal.
     // Refresh only the root cache here, then let each descendant's own commit

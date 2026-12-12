@@ -1233,6 +1233,7 @@ namespace umbriel {
     std::string m_launchScratchpad;
     bool m_launchFloating = false;
     std::optional<std::string> m_launchToken;
+    std::string m_inheritedActivationToken;
     std::string m_launchWorkspaceId;
     wl_event_source* m_launchPlacementTimer = nullptr;
     // The raw pre-map set_parent request. wlroots discards an unmapped target,

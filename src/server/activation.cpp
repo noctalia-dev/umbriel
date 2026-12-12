@@ -30,6 +30,7 @@ namespace umbriel {
       bool compositorIssued = false;
       bool inputBacked = false;
       bool pointerBacked = false;
+      bool layerShellLaunch = false;
       bool launchClaimed = false;
       bool launchFloating = false;
       pid_t launchPid = 0;
@@ -59,37 +60,48 @@ namespace umbriel {
       return wl_resource_get_client(first->resource) == wl_resource_get_client(second->resource);
     }
 
-    std::optional<std::string> processEnvironmentValue(pid_t pid, std::string_view name) {
-      if (pid <= 0 || name.empty()) {
-        return std::nullopt;
-      }
+    std::string readProcessEnvironment(pid_t pid) {
       constexpr size_t kMaximumEnvironmentSize = 1024 * 1024;
       std::ifstream stream("/proc/" + std::to_string(pid) + "/environ", std::ios::binary);
       if (!stream) {
-        return std::nullopt;
+        return {};
       }
       std::string environment(kMaximumEnvironmentSize, '\0');
       stream.read(environment.data(), static_cast<std::streamsize>(environment.size()));
       const auto size = static_cast<size_t>(stream.gcount());
       if (size == environment.size()) {
-        return std::nullopt;
+        return {};
       }
       environment.resize(size);
-      const std::string prefix = std::string(name) + "=";
+      return environment;
+    }
+
+    std::string environmentValue(std::string_view environment, std::string_view name) {
       size_t offset = 0;
       while (offset < environment.size()) {
         const size_t end = environment.find('\0', offset);
         const size_t length = (end == std::string::npos ? environment.size() : end) - offset;
         const std::string_view entry(environment.data() + offset, length);
-        if (entry.starts_with(prefix)) {
-          return std::string(entry.substr(prefix.size()));
+        if (entry.size() > name.size() && entry.starts_with(name) && entry[name.size()] == '=') {
+          return std::string(entry.substr(name.size() + 1));
         }
         if (end == std::string::npos) {
           break;
         }
         offset = end + 1;
       }
-      return std::nullopt;
+      return {};
+    }
+
+    wlr_xdg_activation_token_v1* launcherScratchpadToken(wlr_xdg_activation_v1* activation, const std::string& name) {
+      if (name.empty()) {
+        return nullptr;
+      }
+      auto* token = wlr_xdg_activation_v1_find_token(activation, name.c_str());
+      const auto* watch = token != nullptr ? static_cast<TokenWatch*>(token->data) : nullptr;
+      return watch != nullptr && watch->layerShellLaunch && !watch->launchClaimed && !watch->launchScratchpad.empty()
+          ? token
+          : nullptr;
     }
 
   } // namespace
@@ -283,6 +295,8 @@ namespace umbriel {
           LayerSurface* source = LayerSurface::fromSurface(token->surface);
           source != nullptr && source->output() != nullptr && source->output()->workspaceGroup() != nullptr
       ) {
+        // Keep the origin even if the launcher destroys its surface before the application maps.
+        watch->layerShellLaunch = true;
         launchWorkspace = source->output()->workspaceGroup()->active();
         if (const ScratchpadManager* scratchpad = m_server.scratchpadManager()) {
           watch->launchScratchpad = scratchpad->launchDestination(scratchpad->activeOn(source->output()));
@@ -366,19 +380,34 @@ namespace umbriel {
   }
 
   void Activation::assignLaunchOriginFromEnvironment(View& view) {
-    if (m_activation == nullptr || view.pid() <= 0) {
+    const pid_t pid = view.pid();
+    if (m_activation == nullptr || pid <= 0) {
       return;
     }
-    const std::optional<std::string> tokenName = processEnvironmentValue(view.pid(), kLaunchTokenEnvironment);
-    if (!tokenName || tokenName->empty()) {
+    const std::string environment = readProcessEnvironment(pid);
+    const std::string privateToken = environmentValue(environment, kLaunchTokenEnvironment);
+    if (!privateToken.empty()) {
+      auto* token = wlr_xdg_activation_v1_find_token(m_activation, privateToken.c_str());
+      const auto* watch = token != nullptr ? static_cast<TokenWatch*>(token->data) : nullptr;
+      if (watch != nullptr && watch->compositorIssued && claimLaunchOrigin(view, token)) {
+        return;
+      }
+    }
+
+    std::string tokenName = environmentValue(environment, "XDG_ACTIVATION_TOKEN");
+    if (launcherScratchpadToken(m_activation, tokenName) != nullptr) {
+      view.m_inheritedActivationToken = std::move(tokenName);
+    }
+  }
+
+  void Activation::claimInheritedLauncherOrigin(View& view) {
+    const std::string tokenName = std::exchange(view.m_inheritedActivationToken, {});
+    if (tokenName.empty() || view.m_launchPlacementPending || view.m_hasEverMapped) {
       return;
     }
-    wlr_xdg_activation_token_v1* token = wlr_xdg_activation_v1_find_token(m_activation, tokenName->c_str());
-    const auto* watch = token != nullptr ? static_cast<TokenWatch*>(token->data) : nullptr;
-    if (watch == nullptr || !watch->compositorIssued) {
-      return;
+    if (auto* token = launcherScratchpadToken(m_activation, tokenName)) {
+      claimLaunchOrigin(view, token);
     }
-    claimLaunchOrigin(view, token);
   }
 
   void Activation::completeIpcLaunch(std::string_view tokenName, pid_t pid) {
