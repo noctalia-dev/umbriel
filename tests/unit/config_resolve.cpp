@@ -1566,6 +1566,25 @@ UMBRIEL_TEST(blockCaptureLastMatchingRuleWins) {
   CHECK(!*resolve("secret").blockCapture);
 }
 
+UMBRIEL_TEST(blockMoveLastMatchingRuleWins) {
+  Config config;
+  const auto resolve = [&](std::string_view appId) {
+    return umbriel::resolveWindowRules(config, appId, "private", std::nullopt, ContentType::None, {}, 0);
+  };
+  CHECK(!resolve("secret").blockMove.has_value());
+  WindowRule enabled;
+  enabled.appIdPatterns.add("^secret$");
+  enabled.blockMove = true;
+  config.windowRules.push_back(enabled);
+  CHECK(resolve("secret").blockMove.value_or(false));
+  CHECK(!resolve("editor").blockMove.has_value());
+  WindowRule disabled;
+  disabled.blockMove = false;
+  config.windowRules.push_back(disabled);
+  CHECK(resolve("secret").blockMove.has_value());
+  CHECK(!*resolve("secret").blockMove);
+}
+
 UMBRIEL_TEST(titleBarAutoResetsAnEarlierOverride) {
   Config config;
   const auto resolve = [&] {

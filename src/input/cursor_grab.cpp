@@ -140,6 +140,9 @@ namespace umbriel {
     }
     // An attached dialog's place is its parent's, so dragging it drags the window it lives in.
     view = view->placementRoot();
+    if (view->resolvedRules().blockMove.value_or(false)) {
+      return false;
+    }
     if (!isPassthrough()) {
       resetMode();
     }
