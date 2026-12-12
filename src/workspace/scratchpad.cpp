@@ -217,7 +217,7 @@ namespace umbriel {
     return owner;
   }
 
-  float ScratchpadManager::backdropFade(Output* output) const {
+  float ScratchpadManager::backdropFade(const Output* output) const {
     const Scratchpad* owner = backdropOwner(output);
     return owner != nullptr ? static_cast<float>(std::clamp(owner->fade.current(), 0.0, 1.0)) : 0.0F;
   }
@@ -1217,6 +1217,99 @@ namespace umbriel {
     for (const std::string& name : visible) {
       setVisible(name, false, false);
     }
+  }
+
+  void ScratchpadManager::beginOverviewDismissal() {
+    m_overviewHidden.clear();
+    for (const auto& [name, scratchpad] : m_scratchpads) {
+      if (scratchpad.visible) {
+        m_overviewHidden.push_back(
+            {.name = name, .solo = scratchpad.solo, .active = scratchpad.active, .lastFocused = scratchpad.lastFocused}
+        );
+      }
+    }
+  }
+
+  void ScratchpadManager::commitOverviewDismissal() { m_overviewHidden.clear(); }
+
+  void ScratchpadManager::restoreOverviewDismissal() {
+    const auto hidden = std::exchange(m_overviewHidden, {});
+    for (const OverviewHidden& snapshot : hidden) {
+      Scratchpad* scratchpad = findScratchpad(snapshot.name);
+      // A pad hidden by something else in the meantime stays hidden, and so does one that lost every member while the
+      // overview was up: bringing it back would show its dim over the output with nothing in it.
+      const bool spawning = scratchpad != nullptr && scratchpad->pendingSpawn && scratchpad->pendingSpawn->live();
+      if (scratchpad == nullptr
+          || scratchpad->visible
+          || scratchpad->output == nullptr
+          || (!spawning && !hasEntries(snapshot.name))) {
+        continue;
+      }
+      // Hiding a pad clears the window it showed alone, its active mark and the window it had focused, so a member
+      // that has since left the pad must not come back as a dangling owner.
+      const auto stillMember = [this, &snapshot](const View* view) {
+        return view != nullptr && std::ranges::any_of(m_entries, [view, &snapshot](const Entry& entry) {
+                 return entry.view == view && entry.scratchpad == snapshot.name;
+               });
+      };
+      scratchpad->solo = stillMember(snapshot.solo) ? snapshot.solo : nullptr;
+      scratchpad->lastFocused = stillMember(snapshot.lastFocused) ? snapshot.lastFocused : nullptr;
+      scratchpad->active = snapshot.active;
+      setVisible(snapshot.name, true, false);
+      if (scratchpad->active) {
+        refocusActive(scratchpad->output);
+      }
+    }
+  }
+
+  bool ScratchpadManager::hasVisiblePad(const Output* output) const {
+    return output != nullptr && std::ranges::any_of(m_scratchpads, [output](const auto& entry) {
+             return entry.second.visible && entry.second.output == output;
+           });
+  }
+
+  std::vector<View*> ScratchpadManager::visibleMembersOn(const Output* output) const {
+    std::vector<View*> members;
+    if (output == nullptr) {
+      return members;
+    }
+    // Order members by their position in the pad's workspace scene tree rather than admission order.
+    struct Member {
+      View* view = nullptr;
+      size_t order = SIZE_MAX;
+    };
+    std::vector<Member> ordered;
+    for (const auto& [name, scratchpad] : m_scratchpads) {
+      if (!scratchpad.visible || scratchpad.output != output) {
+        continue;
+      }
+      std::unordered_map<const wlr_scene_node*, size_t> nodeOrder;
+      if (scratchpad.workspace != nullptr && scratchpad.workspace->m_tree != nullptr) {
+        size_t index = 0;
+        const auto walk = [&](auto&& self, const wlr_scene_node* node) -> void {
+          nodeOrder.emplace(node, index++);
+          if (node->type != WLR_SCENE_NODE_TREE) {
+            return;
+          }
+          const auto* tree = reinterpret_cast<const wlr_scene_tree*>(node);
+          const wlr_scene_node* child = nullptr;
+          wl_list_for_each(child, &tree->children, link) { self(self, child); }
+        };
+        walk(walk, &scratchpad.workspace->m_tree->node);
+      }
+      for (const Entry& entry : m_entries) {
+        if (entry.scratchpad == name && entry.view != nullptr && presents(scratchpad, entry.view)) {
+          const auto it = nodeOrder.find(&entry.view->sceneTree()->node);
+          ordered.push_back({.view = entry.view, .order = it != nodeOrder.end() ? it->second : SIZE_MAX});
+        }
+      }
+    }
+    std::ranges::stable_sort(ordered, {}, &Member::order);
+    members.reserve(ordered.size());
+    for (const Member& member : ordered) {
+      members.push_back(member.view);
+    }
+    return members;
   }
 
   View* ScratchpadManager::focused(std::string_view name) const {

@@ -91,6 +91,18 @@ namespace umbriel {
     bool summon(std::string_view name, Output* invokingOutput, View* member = nullptr);
     bool toggle(std::string_view name, Output* invokingOutput);
     void hideAll();
+    // Remember the pads the overview is about to hide, so a gesture that never opens it can bring them back.
+    void beginOverviewDismissal();
+    // The overview settled open: the pads stay hidden and the record is dropped.
+    void commitOverviewDismissal();
+    // The overview never opened: show the pads it hid again, without their show fade.
+    void restoreOverviewDismissal();
+    // Whether a pad is on screen on `output`.
+    bool hasVisiblePad(const Output* output) const;
+    // The fade of `backdropOwner(output)`, which is the dim and blur alpha there; 0 when no modal pad draws a backdrop.
+    float backdropFade(const Output* output) const;
+    // Members of a visible pad on `output` that are on screen, in pad order.
+    std::vector<View*> visibleMembersOn(const Output* output) const;
     bool restoreFocused(std::string_view name);
     bool restoreToWorkspace(View* view, Workspace* workspace);
     bool focusNext(std::string_view name);
@@ -219,8 +231,6 @@ namespace umbriel {
     // The modal pad with the greatest fade on `output`: it owns the output's dim and blur, whose shader binds to its
     // fade. Null when no modal pad is there.
     const Scratchpad* backdropOwner(const Output* output) const;
-    // The fade of `backdropOwner(output)`, which is the dim and blur alpha there; 0 when no modal pad draws a backdrop.
-    [[nodiscard]] float backdropFade(Output* output) const;
     // Retarget the pad's own fade, animating the transition when configured, and refresh its output's dim/blur.
     void retargetFade(std::string_view name, bool visible, bool animateTransition = true);
     wlr_scene_rect* dimRectFor(Output* output);
@@ -233,6 +243,15 @@ namespace umbriel {
     std::vector<Entry> m_entries;
     // Views mid fade-out on hide, still enabled until tickAnimations disables the node once the fade completes.
     std::vector<View*> m_hidingViews;
+    // A pad the overview hid for the opening in flight, with the state that hiding clears.
+    struct OverviewHidden {
+      std::string name;
+      View* solo = nullptr;
+      bool active = false;
+      View* lastFocused = nullptr;
+    };
+    // Empty once the opening settles or is cancelled.
+    std::vector<OverviewHidden> m_overviewHidden;
     std::unordered_map<Output*, wlr_scene_rect*> m_dimRects;
     std::unordered_map<Output*, wlr_scene_blur*> m_blurNodes;
     View* m_focusedView = nullptr;
