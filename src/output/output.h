@@ -358,6 +358,7 @@ namespace umbriel {
     bool m_appliedConfiguredScale = false;
     wl_event_source* m_frameRetryTimer = nullptr;
     unsigned m_failedFrameCommits = 0; // frame commits failed in a row; paces armFrameRetry()
+    bool m_compositorRestartAttempted = false;
     wl_event_source* m_effectFrameTimer = nullptr;
     wl_event_source* m_directScanoutTimer = nullptr;
     DirectScanoutTracker m_directScanout;

@@ -26,6 +26,7 @@
 #include <print>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -684,48 +685,104 @@ int main(int argc, char** argv) {
     }
   }
 
-  try {
-    kLog.info("starting umbriel version={} commit={}", umbriel::build_info::version(), umbriel::build_info::revision());
-    umbriel::loadConfig(configPath);
-    umbriel::Server server;
+  // SIGINT and SIGTERM are handled on the event loop by the server itself.
+  // Exited children are reaped by a SIGCHLD handler. Every fork in Server
+  // restores the default before exec.
+  umbriel::installChildReaper();
 
-    // SIGINT and SIGTERM are handled on the event loop by the server itself.
-    // Exited children are reaped by a SIGCHLD handler. Every fork in Server
-    // restores the default before exec.
-    umbriel::installChildReaper();
-
-    if (!server.start(startupCmd)) {
-      kLog.error("failed to start server");
-      return EXIT_FAILURE;
+  const auto captureEnvironment = [](const char* name) -> std::optional<std::string> {
+    if (const char* value = std::getenv(name); value != nullptr) {
+      return value;
     }
+    return std::nullopt;
+  };
+  const auto initialWaylandDisplay = captureEnvironment("WAYLAND_DISPLAY");
+  const auto initialWaylandSocket = captureEnvironment("WAYLAND_SOCKET");
+  const auto initialDisplay = captureEnvironment("DISPLAY");
+  const auto initialUmbrielSocket = captureEnvironment("UMBRIEL_SOCKET");
+  const auto initialCurrentDesktop = captureEnvironment("XDG_CURRENT_DESKTOP");
+  const auto initialSessionDesktop = captureEnvironment("XDG_SESSION_DESKTOP");
+  const auto initialSessionType = captureEnvironment("XDG_SESSION_TYPE");
+  const auto initialCursorTheme = captureEnvironment("XCURSOR_THEME");
+  const auto initialCursorSize = captureEnvironment("XCURSOR_SIZE");
 
-    // Startup allocates heavily (config, scene tree, xwayland, banners) and none of that peak is needed once the
-    // session is up. Purge the excess pages so steady-state RSS tracks what the session actually uses.
+  const auto restoreInitialEnvironment = [&] {
+    const auto restore = [](const char* name, const std::optional<std::string>& value) {
+      if (value) {
+        setenv(name, value->c_str(), 1);
+      } else {
+        unsetenv(name);
+      }
+    };
+    restore("WAYLAND_DISPLAY", initialWaylandDisplay);
+    restore("WAYLAND_SOCKET", initialWaylandSocket);
+    restore("DISPLAY", initialDisplay);
+    restore("UMBRIEL_SOCKET", initialUmbrielSocket);
+    restore("XDG_CURRENT_DESKTOP", initialCurrentDesktop);
+    restore("XDG_SESSION_DESKTOP", initialSessionDesktop);
+    restore("XDG_SESSION_TYPE", initialSessionType);
+    restore("XCURSOR_THEME", initialCursorTheme);
+    restore("XCURSOR_SIZE", initialCursorSize);
+  };
+
+  unsigned restartAttempts = 0;
+  while (true) {
+    try {
+      kLog.info(
+          "starting umbriel version={} commit={}", umbriel::build_info::version(), umbriel::build_info::revision()
+      );
+      umbriel::loadConfig(configPath);
+      umbriel::Server server;
+
+      if (!server.start(startupCmd)) {
+        kLog.error("failed to start server");
+        return EXIT_FAILURE;
+      }
+
+      // Startup allocates heavily (config, scene tree, xwayland, banners) and none of that peak is needed once the
+      // session is up. Purge the excess pages so steady-state RSS tracks what the session actually uses.
 #ifdef UMBRIEL_USE_JEMALLOC
-    // Log the effective configuration once so a wrong malloc_conf shows up in
-    // the startup log instead of silently degrading allocator behavior.
-    unsigned narenas = 0;
-    size_t size = sizeof(narenas);
-    mallctl("opt.narenas", &narenas, &size, nullptr, 0);
-    size_t dirtyDecayMs = 0;
-    size = sizeof(dirtyDecayMs);
-    mallctl("opt.dirty_decay_ms", &dirtyDecayMs, &size, nullptr, 0);
-    kLog.info("jemalloc: narenas={} dirty_decay_ms={}ms", narenas, dirtyDecayMs);
+      // Log the effective configuration once so a wrong malloc_conf shows up in
+      // the startup log instead of silently degrading allocator behavior.
+      unsigned narenas = 0;
+      size_t size = sizeof(narenas);
+      mallctl("opt.narenas", &narenas, &size, nullptr, 0);
+      size_t dirtyDecayMs = 0;
+      size = sizeof(dirtyDecayMs);
+      mallctl("opt.dirty_decay_ms", &dirtyDecayMs, &size, nullptr, 0);
+      kLog.info("jemalloc: narenas={} dirty_decay_ms={}ms", narenas, dirtyDecayMs);
 
-    const int purgeResult =
-        mallctl("arena." UMBRIEL_STRINGIFY(MALLCTL_ARENAS_ALL) ".purge", nullptr, nullptr, nullptr, 0);
-    if (purgeResult != 0) {
-      kLog.warn("failed to purge jemalloc arenas: {}", std::strerror(purgeResult));
-    }
+      const int purgeResult =
+          mallctl("arena." UMBRIEL_STRINGIFY(MALLCTL_ARENAS_ALL) ".purge", nullptr, nullptr, nullptr, 0);
+      if (purgeResult != 0) {
+        kLog.warn("failed to purge jemalloc arenas: {}", std::strerror(purgeResult));
+      }
 #elifdef __GLIBC__
-    malloc_trim(0);
+      malloc_trim(0);
 #endif
 
-    server.run();
-    kLog.info("shutting down");
-    return EXIT_SUCCESS;
-  } catch (const std::exception& ex) {
-    kLog.error("{}", ex.what());
-    return EXIT_FAILURE;
+      const auto iterationStarted = std::chrono::steady_clock::now();
+      server.run();
+      const auto now = std::chrono::steady_clock::now();
+      if (!server.restartRequested()) {
+        kLog.info("shutting down");
+        return EXIT_SUCCESS;
+      }
+
+      if (now - iterationStarted > std::chrono::seconds(30)) {
+        restartAttempts = 0;
+      }
+      ++restartAttempts;
+      if (restartAttempts > 3) {
+        kLog.error("compositor failed to recover after three restarts");
+        return EXIT_FAILURE;
+      }
+      kLog.warn("restarting compositor after output-recovery failure ({}/3)", restartAttempts);
+      std::this_thread::sleep_for(std::chrono::seconds(1));
+      restoreInitialEnvironment();
+    } catch (const std::exception& ex) {
+      kLog.error("{}", ex.what());
+      return EXIT_FAILURE;
+    }
   }
 }
