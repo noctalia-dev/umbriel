@@ -543,6 +543,7 @@ blur_optimized = false
 # [overview]
 # titles = true # Window title along the bottom of each card.
 # close_buttons = true # Close button on each card.
+# right_button_pan = true # Drag with the right button to navigate, like the middle button.
 #
 # Optional window overview preferences. all_outputs = true gathers windows on
 # the invoking screen; false keeps each monitor's windows on their own screen.
