@@ -541,6 +541,7 @@ blur_optimized = false
 # Animation: https://docs.noctalia.dev/umbriel/animation/
 #
 # [overview]
+# drag_threshold = 10.0 # Logical pixels from a left press to start dragging a card in either overview (1 to 100).
 # titles = true # Window title along the bottom of each card.
 # close_buttons = true # Close button on each card.
 # right_button_pan = true # Drag with the right button to navigate, like the middle button.
