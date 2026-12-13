@@ -447,16 +447,13 @@ namespace umbriel {
       view = view->placementRoot();
     }
     m_server->focusView(view, FocusReason::Grab);
-    if (config().input.modRightDoubleClick == ModRightDoubleClick::None) {
-      beginResize(view, view->tiled() ? 0 : floatResizeEdges(view), button);
-      return true;
-    }
+    const bool doubleClick = config().input.modRightDoubleClick != ModRightDoubleClick::None;
     // A second Mod+right-click on the same window within the double-click
     // window applies the opposite maximize state with a titlebar
     // double-click's semantics. The direction is read at this press: the
     // first press only holds a deferred grab (below), so no grab has
     // perturbed the maximize state in between.
-    if (isModRightDoubleClick(timeMsec, view)) {
+    if (doubleClick && isModRightDoubleClick(timeMsec, view)) {
       // Completing a pair clears the record so a third rapid click starts a
       // fresh window. No grab owns this press, so its release would reach the
       // client unmatched; swallow both like the tab-bar path does.
@@ -466,26 +463,36 @@ namespace umbriel {
       view->setMaximizedLikeClientRequest(!wasMaximized);
       return true;
     }
-    recordModRightClick(timeMsec, view);
-    // Defer the grab until the pointer leaves the slop: a grab would drop the
-    // maximize state the second click reads. Edges are snapshotted at the
-    // press point; a press proposing none is a plain click.
-    const uint32_t edges = view->tiled() ? tiledResizeEdges(view, m_cursor->x, m_cursor->y) : floatResizeEdges(view);
-    if (edges != 0) {
-      m_grab = PendingResizeGrab{
-          .view = view,
-          .button = button,
-          .startX = m_cursor->x,
-          .startY = m_cursor->y,
-          .edges = edges,
-          .workspace = view->tiled() ? view->workspace() : nullptr,
-          .layout = view->tiled() && view->workspace() != nullptr ? &view->workspace()->layout() : nullptr,
-      };
-      m_grabButton = button;
-      updateInteractiveCursor(view);
-    } else if (view->tiled()) {
-      revealClickedTile(view);
+    if (doubleClick) {
+      recordModRightClick(timeMsec, view);
     }
+    const uint32_t edges = view->tiled() ? tiledResizeEdges(view, m_cursor->x, m_cursor->y) : floatResizeEdges(view);
+    if (!doubleClick && edges != 0) {
+      beginResize(view, view->tiled() ? 0 : edges, button);
+      return true;
+    }
+    // Only the middle third of a valid float can turn a zero-edge press into a resize.
+    // Even without double-clicks, wait for motion before discarding a region placement.
+    if (edges == 0
+        && (!view->canResizeFromCenter() || view->geometryBox().width <= 0 || view->geometryBox().height <= 0)) {
+      revealClickedTile(view);
+      m_swallowedButtons.push_back(button);
+      return true;
+    }
+
+    m_grab = PendingResizeGrab{
+        .view = view,
+        .button = button,
+        .startX = m_cursor->x,
+        .startY = m_cursor->y,
+        .edges = edges,
+        .mode = edges == 0 ? FloatingResizeMode::Center : FloatingResizeMode::Edges,
+        .slop = doubleClick ? kDoubleClickSlop : 0,
+        .workspace = view->tiled() ? view->workspace() : nullptr,
+        .layout = view->tiled() && view->workspace() != nullptr ? &view->workspace()->layout() : nullptr,
+    };
+    m_grabButton = button;
+    updateInteractiveCursor(view);
     return true;
   }
 

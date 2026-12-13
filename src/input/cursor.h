@@ -1,5 +1,6 @@
 #pragma once
 #include "scene/ssd_frame_geometry.h"
+#include "view/floating.h"
 #include "view/window_region.h"
 #include "workspace/drop_target.h"
 
@@ -93,6 +94,7 @@ namespace umbriel {
       int geometryY = 0;
       int geometryWidth = 0;
       int geometryHeight = 0;
+      FloatingResizeMode mode = FloatingResizeMode::Edges;
       uint32_t edges = 0;
     };
     struct TiledResizeGrab {
@@ -123,6 +125,8 @@ namespace umbriel {
       double startX = 0;
       double startY = 0;
       uint32_t edges = 0;
+      FloatingResizeMode mode = FloatingResizeMode::Edges;
+      double slop = 0;
       // Where the edges were resolved; a layout or axis change invalidates them
       // (a floating press keeps nullptr: its edges are plain flags).
       Workspace* workspace = nullptr;
@@ -234,6 +238,7 @@ namespace umbriel {
     wlr_box viewTargetBox(View& view);
     // A layout-mode reload can replace the layout that owns a tiled resize.
     void cancelStaleTiledResize();
+    void cancelCenterResize(const View* view);
     // End the pointer grabs whose meaning depends on the workspace axis before a
     // layout change: pointer strip scrolling and a tiled resize session. Move and
     // floating resize keep running.

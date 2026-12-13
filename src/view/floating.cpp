@@ -40,7 +40,8 @@ namespace umbriel {
     return true;
   }
 
-  void FloatingGeometry::beginResize(const wlr_box& anchor, uint32_t edges) {
+  void FloatingGeometry::beginResize(const wlr_box& anchor, uint32_t edges, FloatingResizeMode mode) {
+    m_resizeMode = mode;
     m_anchor = anchor;
     m_edges = edges;
     m_resizeActive = true;
@@ -58,6 +59,7 @@ namespace umbriel {
   void FloatingGeometry::clearAnchor() {
     m_anchor.reset();
     m_edges = 0;
+    m_resizeMode = FloatingResizeMode::Edges;
   }
 
 } // namespace umbriel

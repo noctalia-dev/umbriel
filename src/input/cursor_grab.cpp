@@ -386,6 +386,17 @@ namespace umbriel {
     m_lastModRightClick = ModRightClick{timeMsec, m_cursor->x, m_cursor->y, view};
   }
 
+  void Cursor::cancelCenterResize(const View* view) {
+    const auto* pending = std::get_if<PendingResizeGrab>(&m_grab);
+    const auto* active = std::get_if<FloatingResizeGrab>(&m_grab);
+    if ((pending && pending->view == view && pending->mode == FloatingResizeMode::Center)
+        || (active && active->view == view && active->mode == FloatingResizeMode::Center)) {
+      m_lastModRightClick = ModRightClick{};
+      m_swallowedButtons.push_back(m_grabButton);
+      resetMode();
+    }
+  }
+
   void Cursor::promotePendingModRightResize(double nextX, double nextY) {
     const auto* pending = std::get_if<PendingResizeGrab>(&m_grab);
     if (pending == nullptr) {
@@ -395,14 +406,33 @@ namespace umbriel {
       resetMode();
       return;
     }
-    if (std::abs(nextX - pending->startX) <= kDoubleClickSlop
-        && std::abs(nextY - pending->startY) <= kDoubleClickSlop) {
+    if (std::abs(nextX - pending->startX) <= pending->slop && std::abs(nextY - pending->startY) <= pending->slop) {
       return;
     }
     const PendingResizeGrab grab = *pending;
     // A drag is not a double-click's first press.
     m_lastModRightClick = ModRightClick{};
-    beginResize(grab.view, grab.edges, grab.button);
+    if (grab.mode == FloatingResizeMode::Edges) {
+      beginResize(grab.view, grab.edges, grab.button);
+      return;
+    }
+    if (!grab.view->canResizeFromCenter()) {
+      cancelCenterResize(grab.view);
+      return;
+    }
+    setActiveConstraint(nullptr);
+    // Install the active grab before the first configure so the view tracks the pointer.
+    m_grab = FloatingResizeGrab{
+        .view = grab.view,
+        .offsetX = grab.startX,
+        .offsetY = grab.startY,
+        .mode = grab.mode,
+    };
+    const wlr_box box = grab.view->beginFloatingResize(0, grab.mode);
+    auto& active = std::get<FloatingResizeGrab>(m_grab);
+    active.geometryWidth = box.width;
+    active.geometryHeight = box.height;
+    updateInteractiveCursor(grab.view);
   }
 
   void Cursor::processMove() {
@@ -858,6 +888,17 @@ namespace umbriel {
     auto* grab = std::get_if<FloatingResizeGrab>(&m_grab);
     if (grab == nullptr || grab->view == nullptr) {
       resetMode();
+      return;
+    }
+    if (grab->mode == FloatingResizeMode::Center) {
+      if (!grab->view->canResizeFromCenter()) {
+        cancelCenterResize(grab->view);
+        return;
+      }
+      const SizeHints hints = grab->view->sizeHints();
+      const int width = centeredResizeExtent(grab->geometryWidth, m_cursor->x - grab->offsetX);
+      const int height = centeredResizeExtent(grab->geometryHeight, m_cursor->y - grab->offsetY);
+      grab->view->resizeFloating(clampWidth(width, hints), clampHeight(height, hints));
       return;
     }
     const double borderX = m_cursor->x - grab->offsetX;

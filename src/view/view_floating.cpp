@@ -607,7 +607,18 @@ namespace umbriel {
     return {width, height};
   }
 
-  void View::beginFloatingResize(uint32_t edges) {
+  bool View::canResizeFromCenter() const {
+    return mapped()
+        && floating()
+        && !scheduledFullscreen()
+        && !currentFullscreen()
+        && !scheduledMaximized()
+        && !currentMaximized()
+        && !floatingMaximized()
+        && !maximizedToEdges();
+  }
+
+  wlr_box View::beginFloatingResize(uint32_t edges, FloatingResizeMode mode) {
     releaseOpeningPresentation(false, true);
     clearRegionState();
     cancelPositionAnimation();
@@ -615,9 +626,10 @@ namespace umbriel {
     const wlr_box content = committedContentBox();
     m_presentation.setRegion(content.width, content.height);
     const wlr_box box{layoutX(), layoutY(), content.width, content.height};
-    m_floating.beginResize(box, edges);
+    m_floating.beginResize(box, edges, mode);
     resizeFloating(box.width, box.height);
     syncOwnedPresentation();
+    return box;
   }
 
   void View::resizeFloating(int width, int height) {
@@ -720,11 +732,11 @@ namespace umbriel {
       // Client commits cannot reposition a move grab or retarget an animated trajectory.
       return;
     }
-    // A pointer resize holds the opposite edges against the size the client drew.
+    // Anchor the size the client drew, even when it differs from the request.
     const wlr_box drawn = committedContentBox();
     const auto [width, height] = committed ? std::array{drawn.width, drawn.height} : floatingSize();
     const FloatingPoint content =
-        anchoredContentOrigin(*m_floating.anchor(), m_floating.edges(), {0, 0, width, height});
+        anchoredContentOrigin(*m_floating.anchor(), m_floating.edges(), {0, 0, width, height}, m_floating.resizeMode());
     setPosition(content.x, content.y);
   }
 
@@ -735,6 +747,7 @@ namespace umbriel {
     const auto requested = m_floating.pendingSize();
     const auto anchor = m_floating.anchor();
     const uint32_t edges = m_floating.edges();
+    const auto mode = m_floating.resizeMode();
     if (!retireFloatingSizeRequest()) {
       return;
     }
@@ -746,7 +759,7 @@ namespace umbriel {
     if (!openingAnimationActive() && requested && (geo.width != (*requested)[0] || geo.height != (*requested)[1])) {
       beginResizeAnimation(geo.width, geo.height);
       if (anchor && !attached()) {
-        const FloatingPoint origin = anchoredContentOrigin(*anchor, edges, geo);
+        const FloatingPoint origin = anchoredContentOrigin(*anchor, edges, geo, mode);
         animateTo(origin.x, origin.y);
       }
     }
