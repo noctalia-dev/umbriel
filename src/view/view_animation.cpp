@@ -658,7 +658,8 @@ namespace umbriel {
 
   void View::fitMoveSheet() {
     wlr_box bounds{};
-    if (m_contentTree == nullptr || !wlr_scene_node_effect_bounds(&m_contentTree->node, &bounds)
+    if (m_contentTree == nullptr
+        || !wlr_scene_node_effect_bounds(&m_contentTree->node, &bounds)
         || wlr_box_equal(&bounds, &m_dragBounds)) {
       return;
     }
@@ -673,7 +674,7 @@ namespace umbriel {
       return;
     }
     if (m_server->overview() != nullptr && m_server->overview()->active()) {
-      return;                       // the overview draws its cards through trees that carry no drag slot
+      return; // the overview draws its cards through trees that carry no drag slot
     }
     const double dx = x - m_moveSheetX;
     const double dy = y - m_moveSheetY;
@@ -686,7 +687,7 @@ namespace umbriel {
       return;
     }
     if (m_dragPhysics.grabbed() && !m_moveSheet) {
-      return;                       // the pointer owns the sheet
+      return; // the pointer owns the sheet
     }
     if (!m_moveSheet) {
       // A sheet a drag just released keeps the stage while it settles, and a single step is a placement rather than
@@ -708,6 +709,51 @@ namespace umbriel {
     fitMoveSheet();
     const bool woke = !m_dragPhysics.active();
     m_dragPhysics.move(static_cast<float>(dx), static_cast<float>(dy));
+    if (woke && m_dragPhysics.active()) {
+      m_dragPhysicsMsec = static_cast<double>(m_server->animationClockMsec());
+    }
+    scheduleFrame();
+  }
+
+  // The same sheet, loaded by a change of size: half of each axis's growth on every side, so the edges trail outward
+  // (or inward) as the window grows or shrinks. A single step is a placement, not travel.
+  void View::driveResizeSheet(double width, double height) {
+    const auto& drag = config().animation.windowsDrag;
+    if (!config().animation.enabled || !drag.physics || !drag.onResize || !m_mapped) {
+      return;
+    }
+    if (m_server->overview() != nullptr && m_server->overview()->active()) {
+      return;
+    }
+    const double dw = width - m_sheetW;
+    const double dh = height - m_sheetH;
+    m_sheetW = width;
+    m_sheetH = height;
+    const double step = std::max(std::abs(dw), std::abs(dh));
+    if (step < 0.5) {
+      m_resizePending = false;
+      return;
+    }
+    if (m_dragPhysics.grabbed() && !m_moveSheet) {
+      return; // the pointer owns the sheet
+    }
+    if (!m_moveSheet) {
+      if (m_dragPhysics.active()) {
+        return;
+      }
+      if (!m_resizePending) {
+        m_resizePending = true;
+        return;
+      }
+      if (!beginMoveSheet()) {
+        return;
+      }
+    }
+    m_resizePending = false;
+    m_moveSheetMsec = static_cast<double>(m_server->animationClockMsec());
+    fitMoveSheet();
+    const bool woke = !m_dragPhysics.active();
+    m_dragPhysics.move(static_cast<float>(dw / 2.0), static_cast<float>(dh / 2.0));
     if (woke && m_dragPhysics.active()) {
       m_dragPhysicsMsec = static_cast<double>(m_server->animationClockMsec());
     }
@@ -1335,7 +1381,7 @@ namespace umbriel {
       active = active || m_dragPhysics.active();
     }
     if (m_moveSheetGeo && !m_dragPhysics.active() && !m_dragPhysics.grabbed()) {
-      m_moveSheetGeo = false;       // the sheet is done: the next one is whatever starts it
+      m_moveSheetGeo = false; // the sheet is done: the next one is whatever starts it
     }
 
     // A position can settle on this tick. Keep the resize's starting origins,
@@ -1385,6 +1431,8 @@ namespace umbriel {
         finishSizeAnimation();
       }
     }
+
+    driveResizeSheet(shownWidth, shownHeight);
 
     if (m_fade.tick(nowMsec)) {
       m_customFade = m_customFade
