@@ -2299,16 +2299,15 @@ namespace umbriel {
     if (m_group == nullptr) {
       return;
     }
-    Server* server = m_server;
-    std::erase_if(m_trackedCloseSnapshots, [server](const TrackedCloseSnapshot& snapshot) {
-      return !server->closeSnapshotAlive(snapshot.id);
+    std::erase_if(m_trackedCloseSnapshots, [this](const TrackedCloseSnapshot& snapshot) {
+      return !m_server->closeSnapshotAlive(snapshot.id);
     });
 
     bool visible = m_active || m_inSwitchTransition;
     float fade = 1.0F;
     if (m_scratchpad) {
       // A pad workspace stays active; its snapshots follow the owning pad's own visibility fade instead.
-      const ScratchpadManager* scratchpads = server->scratchpadManager();
+      const ScratchpadManager* scratchpads = m_server->scratchpadManager();
       fade = scratchpads != nullptr ? scratchpads->fadeFor(this) : 0.0F;
       visible = fade > 0.001F;
     }
@@ -2317,12 +2316,12 @@ namespace umbriel {
       const int slideY = snapshot.inTree ? 0 : m_slideOffsetY;
       const double fractionX = snapshot.inTree ? 0.0 : m_slideFractionX;
       const double fractionY = snapshot.inTree ? 0.0 : m_slideFractionY;
-      server->presentCloseSnapshot(
+      m_server->presentCloseSnapshot(
           snapshot.id, snapshot.canvas.x + slideX, snapshot.canvas.y + slideY, visible,
           fractionX - snapshot.capturedSlideFractionX, fractionY - snapshot.capturedSlideFractionY
       );
       if (m_scratchpad) {
-        server->setCloseSnapshotFade(snapshot.id, fade);
+        m_server->setCloseSnapshotFade(snapshot.id, fade);
       }
     }
   }
