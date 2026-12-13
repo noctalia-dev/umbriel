@@ -1738,13 +1738,11 @@ namespace umbriel {
       resetPresentedSurface();
     }
     setSurfaceTreeClip(&surfaceClip);
-    applyCornerRadius();
     if (stretch) {
-      // The clip crops 1:1 in surface coordinates and caps the destination at the committed surface size, so it cannot
-      // express an animated or interactive presented size. Program the buffer directly; the clip above keeps the buffer
-      // node positioned at the visible box origin.
+      // The scene clip crops 1:1. Position and scale the buffers before deriving their node-relative corner boxes.
       applyPresentedCrop(content, surfaceClip);
     }
+    applyCornerRadius();
     updateBorderGeometry(content.width, content.height);
     updateShadow();
     updateBlur(content.width, content.height);
