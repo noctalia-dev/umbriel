@@ -94,6 +94,9 @@ namespace umbriel {
   }
 
   void View::handleRequestResize(void* data) {
+    if (attachedUtility()) {
+      return;
+    }
     if (m_toplevel == nullptr) {
       m_server->cursor()->beginClientResize(this, nullptr, 0, static_cast<wlr_xwayland_resize_event*>(data)->edges);
       return;
@@ -330,7 +333,7 @@ namespace umbriel {
     if (workspace->focusedView() == this) {
       if (View* replacement = workspace->focusReplacementForRemoval(this)) {
         if (workspace->active() && !m_server->sessionLocked()) {
-          m_server->focusView(replacement, FocusReason::Directional);
+          workspace->focusAfterMinimize(*replacement);
         } else {
           workspace->setFocusedView(replacement);
         }
@@ -565,6 +568,7 @@ namespace umbriel {
   void View::handleSetParent() {
     refreshCaptureProtection();
     if (m_xsurface != nullptr) {
+      updateUtilityOffset();
       m_server->xwaylandHintsChanged(this);
     }
     if (m_mapped) {

@@ -645,7 +645,9 @@ namespace umbriel {
     m_launchWorkspaceId = target->id();
     m_launchPlacementPending = true;
     m_launchPlacementTimer = timer;
-    target->group()->restoreLaunchWorkspace(*target);
+    if (target->group() != nullptr) {
+      target->group()->restoreLaunchWorkspace(*target);
+    }
     return true;
   }
 
@@ -1123,7 +1125,7 @@ namespace umbriel {
     wlr_scene_node_reparent(&m_sceneTree->node, parent);
     syncShadowPool();
     // Another parent can put the window elsewhere in layout coordinates.
-    if (m_xsurface != nullptr && m_mapped) {
+    if (m_xsurface != nullptr && m_mapped && !attached()) {
       syncXwaylandConfigure();
     }
     const wlr_scene_tree* newParent = m_sceneTree->node.parent;

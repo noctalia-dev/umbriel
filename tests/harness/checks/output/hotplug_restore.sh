@@ -159,6 +159,11 @@ readonly NAMED_ID="$(workspace_of hotplug-named)"
 "$UMBRIEL" output-destroy HEADLESS-2 > /dev/null
 "$UMBRIEL" output-destroy HEADLESS-1 > /dev/null
 
+if "$UMBRIEL" msg window-focus-left 2> /dev/null; then
+  echo "directional focus succeeded after complete output loss"
+  exit 1
+fi
+
 # A detached named workspace must retain its identity and views while there are no outputs.
 workspaces=$("$UMBRIEL" workspaces --json)
 if ! jq -e --arg id "$NAMED_ID" '
