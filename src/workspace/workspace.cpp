@@ -2482,28 +2482,18 @@ namespace umbriel {
   }
 
   View* Workspace::directionalFocusTarget(bool horizontal, int direction) {
-    if (m_layoutMode == LayoutMode::Stacking) {
-      return cycleFocusTarget(direction);
-    }
-    const bool fromFloat = m_focusedView != nullptr && m_focusedView->floating();
-    View* tile = fromFloat ? nullptr : (horizontal ? focusAdjacent(direction) : focusVertical(direction));
-    if (m_focusedView == nullptr || (!fromFloat && m_floatingStack.empty())) {
-      return tile;
-    }
-    if (fromFloat) {
-      flushArrange();
+    flushArrange();
+    if (m_focusedView == nullptr) {
+      return nullptr;
     }
     const auto target = [](View* view) {
       const wlr_box box = view->targetBox();
       return LayoutTarget{.view = view, .x = box.x, .y = box.y, .width = box.width, .height = box.height};
     };
     std::vector<LayoutTarget> candidates;
-    if (tile != nullptr) {
-      candidates.push_back(target(tile));
-    }
+    candidates.reserve(m_views.size());
     for (View* view : m_views) {
       if (view == m_focusedView
-          || (!fromFloat && !view->floating())
           || !view->mapped()
           || view->minimized()
           || view->attached()
@@ -2513,8 +2503,7 @@ namespace umbriel {
       }
       candidates.push_back(target(view));
     }
-    View* neighbor = spatialFocusNeighbor(target(m_focusedView), candidates, horizontal, direction);
-    return neighbor != nullptr ? neighbor : tile;
+    return spatialFocusNeighbor(target(m_focusedView), candidates, horizontal, direction);
   }
 
   View* Workspace::focusFirstColumn() const {

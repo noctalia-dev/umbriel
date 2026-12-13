@@ -12,7 +12,6 @@
 #include <limits>
 #include <memory>
 #include <ranges>
-#include <tuple>
 #include <utility>
 
 extern "C" {
@@ -238,25 +237,24 @@ namespace umbriel {
     if (source.width <= 0 || source.height <= 0 || direction == 0) {
       return nullptr;
     }
+    const double centerX = source.x + source.width / 2.0;
+    const double centerY = source.y + source.height / 2.0;
     View* best = nullptr;
-    std::optional<std::tuple<bool, int64_t, int64_t>> bestScore;
+    double bestDistanceSquared = std::numeric_limits<double>::infinity();
     for (const auto& box : candidates) {
       if (box.view == nullptr || box.view == source.view || box.width <= 0 || box.height <= 0) {
         continue;
       }
-      // Doubled centers keep half-pixel distances exact for odd-sized windows.
-      const int64_t dx = 2LL * (int64_t{box.x} - source.x) + box.width - source.width;
-      const int64_t dy = 2LL * (int64_t{box.y} - source.y) + box.height - source.height;
-      const int64_t forward = (horizontal ? dx : dy) * (direction < 0 ? -1 : 1);
-      if (forward <= 0) {
+      const double dx = box.x + box.width / 2.0 - centerX;
+      const double dy = box.y + box.height / 2.0 - centerY;
+      // Assign exact diagonals to the horizontal sectors so each center has only one direction.
+      if (horizontal != (std::abs(dx) >= std::abs(dy)) || (horizontal ? dx : dy) * direction <= 0) {
         continue;
       }
-      const int64_t across = std::abs(horizontal ? dy : dx);
-      const int64_t combined = horizontal ? int64_t{box.height} + source.height : int64_t{box.width} + source.width;
-      const auto score = std::tuple{across >= combined, forward, across};
-      if (!bestScore || score < *bestScore) {
+      const double distanceSquared = dx * dx + dy * dy;
+      if (distanceSquared < bestDistanceSquared) {
         best = box.view;
-        bestScore = score;
+        bestDistanceSquared = distanceSquared;
       }
     }
     return best;

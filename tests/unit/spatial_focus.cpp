@@ -13,18 +13,33 @@ namespace {
   }
 } // namespace
 
-UMBRIEL_TEST(alignedWindowsBeatDiagonalsAndTiesKeepCandidateOrder) {
+UMBRIEL_TEST(floatAcrossTwoColumnsReachesTheRowsAboveAndBelow) {
+  const auto source = box(1, 417, 133, 534, 360);
+  const std::array tiles{box(2, 4, 4, 532, 664), box(3, 540, 4, 532, 326), box(4, 540, 340, 532, 326)};
+  CHECK_EQ(umbriel::spatialFocusNeighbor(source, tiles, false, 1), tiles[2].view);
+  CHECK_EQ(umbriel::spatialFocusNeighbor(source, tiles, false, -1), tiles[1].view);
+  CHECK_EQ(umbriel::spatialFocusNeighbor(source, tiles, true, -1), tiles[0].view);
+  CHECK_EQ(umbriel::spatialFocusNeighbor(source, tiles, true, 1), nullptr);
+}
+
+UMBRIEL_TEST(nearestCenterWinsWithinTheSectorAndTiesKeepCandidateOrder) {
   const auto source = box(1, 0, 0);
-  // Edge contact has zero perpendicular overlap, even if its center is closer along the direction of travel.
-  const std::array candidates{box(2, 1, 100), box(3, 80, 0), box(4, 40, 30), box(5, 40, 10), box(6, 40, -10)};
-  CHECK_EQ(umbriel::spatialFocusNeighbor(source, candidates, true, 1), candidates[3].view);
-  CHECK_EQ(umbriel::spatialFocusNeighbor(source, candidates, false, 1), candidates[3].view);
-  CHECK_EQ(umbriel::spatialFocusNeighbor(source, candidates, false, -1), candidates[4].view);
+  const std::array candidates{box(2, 90, -100), box(3, 0, -110), box(4, 0, -110)};
+  CHECK_EQ(umbriel::spatialFocusNeighbor(source, candidates, false, -1), candidates[1].view);
+}
+
+UMBRIEL_TEST(diagonalsBelongToHorizontalSectors) {
+  const auto source = box(1, 0, 0);
+  const std::array candidates{box(2, -40, 40), box(3, 40, -40)};
+  CHECK_EQ(umbriel::spatialFocusNeighbor(source, candidates, true, -1), candidates[0].view);
+  CHECK_EQ(umbriel::spatialFocusNeighbor(source, candidates, true, 1), candidates[1].view);
+  CHECK_EQ(umbriel::spatialFocusNeighbor(source, candidates, false, -1), nullptr);
+  CHECK_EQ(umbriel::spatialFocusNeighbor(source, candidates, false, 1), nullptr);
 }
 
 UMBRIEL_TEST(requireStrictlyForwardCentersAndNonemptyBoxes) {
   const auto source = box(1, 0, 0);
-  const std::array candidates{box(2, -1, 0, 102), box(3, 80, 0, 0), box(4, 30, 0, 100, 0), box(5, -30, 300)};
+  const std::array candidates{box(2, -1, 0, 102), box(3, 80, 0, 0), box(4, 30, 0, 100, 0), box(5, -30, 10)};
   CHECK_EQ(umbriel::spatialFocusNeighbor(source, candidates, true, 1), nullptr);
   CHECK_EQ(umbriel::spatialFocusNeighbor(source, candidates, true, -1), candidates[3].view);
   CHECK_EQ(umbriel::spatialFocusNeighbor(source, candidates, true, 0), nullptr);

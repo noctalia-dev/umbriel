@@ -185,7 +185,7 @@ namespace umbriel {
     int height = 0;
   };
 
-  // Rank windows ahead of the source by perpendicular overlap, then axial and perpendicular center distances.
+  // Nearest center in the requested 90-degree sector, keeping candidate order on ties.
   View* spatialFocusNeighbor(
       const LayoutTarget& source, std::span<const LayoutTarget> candidates, bool horizontal, int direction
   );
