@@ -62,3 +62,28 @@ wait 2> /dev/null || true
 "$UMBRIEL" settle > /dev/null
 frame=$(outline_pixels)
 [[ $frame == 0 ]] || { echo "outline left after the sessions ended: $frame pixels"; exit 1; }
+
+# On a rotated output at a fractional scale, the crop meets the outline on the same pixel edge, so no edge of the
+# frame carries outline pixels. Each case gives the region, its frame size, and a probe at the middle of each edge.
+region_edges_clean() {
+  local transform=$1 scale=$2 region=$3 size=$4 probes=$5
+  sed -i -e '/^\[output.HEADLESS-1\]$/,/^\[\[/{' -e '/^transform = /d' -e 's/^mode = .*/mode = "640x360"/' \
+    -e "s/^scale = .*/scale = $scale\ntransform = \"$transform\"/" -e '}' "$UMBRIEL_CONFIG"
+  "$UMBRIEL" msg config-reload > /dev/null
+  "$UMBRIEL" settle > /dev/null
+  local log="$UMBRIEL_RUNTIME_DIR/region-$transform.log"
+  CAPTURE_PROBES="$probes" "$UMBRIEL_CAPTURE_CLIENT" --output HEADLESS-1 --region "$region" > "$log" 2>&1 &
+  local client=$!
+  await_lines "$log" 'probe HEADLESS-1 ' 4
+  kill "$client" 2> /dev/null || true
+  wait "$client" 2> /dev/null || true
+  grep -q "^constraints HEADLESS-1 $size\$" "$log" || { echo "$transform: wrong region size: $(tr '\n' '|' < "$log")"; exit 1; }
+  if grep -q '^probe HEADLESS-1 .*rgb=40c057$' "$log"; then
+    echo "$transform at scale $scale: outline inside the region: $(grep '^probe' "$log" | tr '\n' '|')"
+    exit 1
+  fi
+}
+# Logical (50,50) 160x176 at 1.25 is 200x220 with every edge on a half pixel.
+region_edges_clean 180 1.25 50,50,160,176 "200 220" "0 110 199 110 100 0 100 219"
+# Logical (50,50) 101x151 at 1.5 is 152x227 in the output's orientation, 227x152 in its buffer.
+region_edges_clean 90 1.5 50,50,101,151 "227 152" "0 76 226 76 113 0 113 151"

@@ -245,29 +245,32 @@ namespace umbriel {
         .get_pointer_cursor = sourceGetPointerCursor,
     };
 
-    // Maps the logical rectangle to buffer pixels the way wlr-screencopy maps capture_output_region.
+    // Maps the logical rectangle to buffer pixels as the scene renders boxes, scaling before transforming, so the
+    // crop meets the outline on the same pixel edge at any scale and transform.
     void updateBufferBox(RegionSource* source) {
       wlr_output* output = source->output;
       source->buffer = {};
       if (!output->enabled) {
         return;
       }
-      wlr_box clipped = clippedLogical(source);
+      const wlr_box clipped = clippedLogical(source);
       if (wlr_box_empty(&clipped)) {
         return;
       }
       int width = 0;
       int height = 0;
-      wlr_output_effective_resolution(output, &width, &height);
-      wlr_box_transform(&clipped, &clipped, wlr_output_transform_invert(output->transform), width, height);
+      wlr_output_transformed_resolution(output, &width, &height);
       const double scale = output->scale;
-      const int x0 = std::clamp(static_cast<int>(std::lround(clipped.x * scale)), 0, output->width);
-      const int y0 = std::clamp(static_cast<int>(std::lround(clipped.y * scale)), 0, output->height);
-      const int x1 = std::clamp(static_cast<int>(std::lround((clipped.x + clipped.width) * scale)), 0, output->width);
-      const int y1 = std::clamp(static_cast<int>(std::lround((clipped.y + clipped.height) * scale)), 0, output->height);
-      if (x1 > x0 && y1 > y0) {
-        source->buffer = {.x = x0, .y = y0, .width = x1 - x0, .height = y1 - y0};
+      const int x0 = std::clamp(static_cast<int>(std::lround(clipped.x * scale)), 0, width);
+      const int y0 = std::clamp(static_cast<int>(std::lround(clipped.y * scale)), 0, height);
+      const int x1 = std::clamp(static_cast<int>(std::lround((clipped.x + clipped.width) * scale)), 0, width);
+      const int y1 = std::clamp(static_cast<int>(std::lround((clipped.y + clipped.height) * scale)), 0, height);
+      if (x1 <= x0 || y1 <= y0) {
+        return;
       }
+      wlr_box pixels{.x = x0, .y = y0, .width = x1 - x0, .height = y1 - y0};
+      wlr_box_transform(&pixels, &pixels, wlr_output_transform_invert(output->transform), width, height);
+      source->buffer = pixels;
     }
 
     // Takes the output's formats from its swapchain, as the plain output source does, with the rectangle's size.
