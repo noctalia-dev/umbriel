@@ -3,17 +3,19 @@
 #include "check.h"
 
 using umbriel::allowsScratchpadInheritance;
-using umbriel::sameXwaylandApplication;
+using umbriel::sameScratchpadApplication;
 
-UMBRIEL_TEST(requireKnownMatchingProcessAndClass) {
-  CHECK(sameXwaylandApplication(123, "app", 123, "app"));
-  CHECK(!sameXwaylandApplication(123, "app", 456, "app"));
-  CHECK(!sameXwaylandApplication(123, "app", 123, "other"));
-  CHECK(!sameXwaylandApplication(-1, "app", -1, "app"));
-  CHECK(!sameXwaylandApplication(0, "app", 0, "app"));
-  CHECK(!sameXwaylandApplication(123, nullptr, 123, "app"));
-  CHECK(!sameXwaylandApplication(123, "app", 123, nullptr));
-  CHECK(!sameXwaylandApplication(123, "", 123, ""));
+UMBRIEL_TEST(requireMatchingProtocolProcessAndAppId) {
+  CHECK(sameScratchpadApplication({123, "app", false}, {123, "app", false}));
+  CHECK(sameScratchpadApplication({123, "app", true}, {123, "app", true}));
+  CHECK(!sameScratchpadApplication({123, "app", true}, {123, "app", false}));
+  CHECK(!sameScratchpadApplication({123, "app", false}, {456, "app", false}));
+  CHECK(!sameScratchpadApplication({123, "app", false}, {123, "other", false}));
+  CHECK(!sameScratchpadApplication({-1, "app", false}, {-1, "app", false}));
+  CHECK(!sameScratchpadApplication({0, "app", false}, {0, "app", false}));
+  CHECK(!sameScratchpadApplication({123, nullptr, false}, {123, "app", false}));
+  CHECK(!sameScratchpadApplication({123, "app", false}, {123, nullptr, false}));
+  CHECK(!sameScratchpadApplication({123, "", false}, {123, "", false}));
 }
 
 UMBRIEL_TEST(inheritanceYieldsToExplicitDestinations) {

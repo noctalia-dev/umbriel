@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Native peers can share a scratchpad without a parent or an activation token.
+set -euo pipefail
+source "$UMBRIEL_HARNESS_LIB"
+
+cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
+
+[animation]
+enabled = false
+[input.focus]
+follows_mouse = "off"
+[[scratchpad]]
+name = "tool"
+layout.mode = "dwindle"
+[[window_rule]]
+match.title = "^independent-(peer|other)$"
+inherit_scratchpad = true
+default_floating = true
+[[window_rule]]
+match.title = "^independent-other$"
+default_focused = false
+CONFIG
+"$UMBRIEL" msg config-reload > /dev/null
+"$UMBRIEL" settle > /dev/null
+
+expect_window() {
+  local title=$1 condition=$2
+  window_by_title "$title" | jq -e --argjson source "$source_pid" \
+    '(.xwayland == false and .parent == "" and .app_id == "native-probe") and ('"$condition"')' > /dev/null || {
+    echo "expected $title to satisfy $condition: $("$UMBRIEL" windows --json)"
+    exit 1
+  }
+}
+
+mkfifo "$UMBRIEL_RUNTIME_DIR/control"
+exec 8<> "$UMBRIEL_RUNTIME_DIR/control"
+APP_ID=native-probe PEER_APP_ID=native-probe "$UMBRIEL_UNMAP_CLIENT" native-source 480 300 \
+  <&8 > "$UMBRIEL_RUNTIME_DIR/source.log" 2>&1 &
+await_window native-source
+source_pid=$(window_by_title native-source | jq -er '.pid | select(. > 0)')
+"$UMBRIEL" msg window-move-to-scratchpad tool > /dev/null
+"$UMBRIEL" msg scratchpad-toggle tool > /dev/null
+"$UMBRIEL" settle > /dev/null
+expect_window native-source '.active and .visible and .scratchpad == "tool"'
+
+# Keep focus on the source while a second process maps with the same app ID.
+APP_ID=native-probe "$UMBRIEL_UNMAP_CLIENT" independent-other 320 200 > "$UMBRIEL_RUNTIME_DIR/other.log" 2>&1 &
+await_window independent-other
+"$UMBRIEL" settle > /dev/null
+expect_window independent-other '.pid > 0 and .pid != $source and .scratchpad == "" and .workspace != ""'
+expect_window native-source '.active and .visible and .scratchpad == "tool"'
+
+printf P >&8
+await_window independent-peer
+"$UMBRIEL" settle > /dev/null
+expect_window independent-peer '.pid == $source and .floating and .active and .visible and .scratchpad == "tool"'
+expect_window native-source '.visible and .scratchpad == "tool"'
+echo "native Wayland peer inherited the scratchpad and a separate process stayed on the workspace"

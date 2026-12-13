@@ -931,16 +931,17 @@ namespace umbriel {
 
   bool View::inheritScratchpadFromFocusedApp(bool restoreTiled) {
     // Only consult focus at map time. Late identity changes must never move an existing window.
-    if (!xwayland()
+    if (!allowsScratchpadInheritance(m_initialRules)
         || m_launchPlacementPending
-        || !allowsScratchpadInheritance(m_initialRules)
+        || requestedFullscreenOutput() != nullptr
         || shellParent() != nullptr) {
       return false;
     }
     const View* source = focusedScratchpadWindow(*m_server);
     if (source == nullptr
-        || !source->xwayland()
-        || !sameXwaylandApplication(pid(), appId(), source->pid(), source->appId())) {
+        || !sameScratchpadApplication(
+            {pid(), appId(), xwayland()}, {source->pid(), source->appId(), source->xwayland()}
+        )) {
       return false;
     }
     const ScratchpadManager* scratchpad = m_server->scratchpadManager();
