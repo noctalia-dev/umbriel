@@ -333,7 +333,7 @@ namespace umbriel {
     // One workspace in the spread's strip: a miniature (wallpaper copies plus every window's live copy) and its name.
     struct StripTile {
       Workspace* workspace = nullptr;    // refreshed every layout from the output's group
-      WorkspaceBackground background;    // fill and wallpaper copies, clipped to the thumb
+      WorkspaceBackground background;    // fill and wallpaper copies, clipped to the thumb, under `stripMinis`
       wlr_scene_rect* frame = nullptr;   // active ring, under the thumb
       wlr_scene_rect* hint = nullptr;    // drop-target fill over the miniature, under the output's `strip`
       wlr_scene_buffer* label = nullptr; // name, under the output's `strip`
@@ -361,8 +361,9 @@ namespace umbriel {
       size_t activeWorkspaceIndex = 0;
       // Close snapshots fading in `tree`, moved out before the tree goes so the server can reap them.
       std::vector<CloseSnapshotId> closeSnapshots;
-      // The spread's workspace strip with `[overview.spread] workspace_strip`: labels, with `stripMinis` (one tree per
-      // card for its miniature copies) as its first child. Null otherwise.
+      // The spread's workspace strip with `[overview.spread] workspace_strip`, right above the tint and below every
+      // workspace background: tile backgrounds, then `stripMinis` (one tree per card for its miniature copies), then
+      // hints and labels. Null otherwise.
       wlr_scene_tree* strip = nullptr;
       wlr_scene_tree* stripMinis = nullptr;
       std::vector<StripTile> stripTiles;
