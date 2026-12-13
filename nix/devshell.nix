@@ -13,6 +13,8 @@ pkgs.mkShell {
   ];
 
   nativeBuildInputs = with pkgs; [
+    # The completion test drives `complete` and `compgen`, which stdenv's bash leaves out.
+    bashInteractive
     just
     lefthook
     meson
@@ -35,6 +37,7 @@ pkgs.mkShell {
     imagemagick
     procps
     xwayland
+    wl-clipboard
   ];
 
   shellHook = ''
