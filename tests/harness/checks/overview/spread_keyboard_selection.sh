@@ -86,7 +86,7 @@ pointer keyboard-only tap 28 # Enter
 "$UMBRIEL" settle
 expect_focus spread-right "stationary pointer event replaced keyboard selection"
 grim "$UMBRIEL_RUNTIME_DIR/desktop-shade.png"
-desktop_dim=$("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/desktop-shade.png" count   'r > 0.65 && r < 0.95 && g < 0.02 && b < 0.02')
+desktop_dim=$("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/desktop-shade.png" count 'r > 0.65 && r < 0.95 && g < 0.02 && b < 0.02')
 if ((desktop_dim < 1000)); then
   echo "closing Spread did not restore desktop dimming: dim=$desktop_dim"
   exit 1

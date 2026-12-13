@@ -62,7 +62,31 @@ namespace umbriel {
     constexpr double kDragThreshold = 10.0;
     // How much of the focused border color mixes into the unfocused one for a landing target that is not the live one.
     constexpr float kLandingTargetBlend = 0.4F;
+    // Inset of a shortcut badge, close button, or title pill from the card edge it hugs.
+    constexpr int kBadgeMargin = 6;
+    // Width of the ring around the active or hovered workspace-strip miniature.
+    constexpr int kStripFrame = 3;
+    // A width no caption reaches, to measure one uncut. Pango widths are in 1/1024 pixel units in an int.
+    constexpr int kUncutCaptionWidth = 1 << 16;
 
+    // Offset of an item of `itemExtent` along a card edge at `origin` with `extent`: just far enough to clear
+    // `clipStart`, the start of the usable area, never past the card's opposite inset, where a card scrolled out of
+    // view keeps it.
+    int clampedInset(int origin, int extent, int itemExtent, int clipStart) {
+      return std::clamp(
+          std::max(clipStart, origin) + kBadgeMargin - origin, kBadgeMargin, extent - itemExtent - kBadgeMargin
+      );
+    }
+
+    std::array<float, 4> mixColor(const std::array<float, 4>& from, const std::array<float, 4>& to, float amount) {
+      std::array<float, 4> out{};
+      for (size_t index = 0; index < out.size(); ++index) {
+        out[index] = std::lerp(from[index], to[index], amount);
+      }
+      return out;
+    }
+
+    // Shows `shade` as a black rect of `alpha` on top of `tree`, creating it on first use; hides it at zero alpha.
     void updateCardShade(
         wlr_scene_tree* tree, wlr_scene_rect*& shade, int width, int height, fx_corner_radii corners, float alpha
     ) {
@@ -86,30 +110,6 @@ namespace umbriel {
       wlr_scene_rect_set_corner_radii(shade, corners);
       wlr_scene_node_raise_to_top(&shade->node);
       wlr_scene_node_set_enabled(&shade->node, true);
-    }
-
-    // Inset of a shortcut badge, close button, or title pill from the card edge it hugs.
-    constexpr int kBadgeMargin = 6;
-    // Width of the ring around the active or hovered workspace-strip miniature.
-    constexpr int kStripFrame = 3;
-    // A width no caption reaches, to measure one uncut. Pango widths are in 1/1024 pixel units in an int.
-    constexpr int kUncutCaptionWidth = 1 << 16;
-
-    // Offset of an item of `itemExtent` along a card edge at `origin` with `extent`: just far enough to clear
-    // `clipStart`, the start of the usable area, never past the card's opposite inset, where a card scrolled out of
-    // view keeps it.
-    int clampedInset(int origin, int extent, int itemExtent, int clipStart) {
-      return std::clamp(
-          std::max(clipStart, origin) + kBadgeMargin - origin, kBadgeMargin, extent - itemExtent - kBadgeMargin
-      );
-    }
-
-    std::array<float, 4> mixColor(const std::array<float, 4>& from, const std::array<float, 4>& to, float amount) {
-      std::array<float, 4> out{};
-      for (size_t index = 0; index < out.size(); ++index) {
-        out[index] = std::lerp(from[index], to[index], amount);
-      }
-      return out;
     }
 
     bool boxContains(const wlr_box& box, double x, double y) {
