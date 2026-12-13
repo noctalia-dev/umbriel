@@ -137,7 +137,7 @@ inherit_scratchpad = true
 default_floating = true
 ```
 
-This rule checks keyboard focus once when the window maps. Both windows must use Xwayland on the same output and share a positive PID and a nonempty WM_CLASS class. Independent windows can share both, so narrow the rule to the titles you want. Use the titles your client supplies at map time.
+This rule checks keyboard focus once when the window maps. The new window joins the focused window’s scratchpad even when the pointer is on another monitor. Both windows must use Xwayland and share a positive PID and a nonempty `WM_CLASS` class. Independent windows can share both, so narrow the rule to the titles you want. Use the titles your client supplies at map time.
 
 The default is off. A hidden or inactive scratchpad and one with `capture_launches = false` cannot receive windows this way. An existing parent, pending launch placement, explicit output, workspace, scratchpad or enabled pinning takes priority. Ordinary parent inheritance still works with this option off.
 

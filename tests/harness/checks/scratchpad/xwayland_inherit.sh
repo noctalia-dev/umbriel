@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # harness: xwayland=true
+# harness: outputs=2
 # An independent X11 top-level follows its focused peer only when the opening rule opts in.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
@@ -19,7 +20,10 @@ enabled = false
 [input.focus]
 follows_mouse = "off"
 [output.HEADLESS-1]
+position = [0, 0]
 workspaces = 2
+[output.HEADLESS-2]
+position = [1280, 0]
 [[scratchpad]]
 name = "tool"
 layout.mode = "dwindle"
@@ -72,12 +76,13 @@ readonly enabled='inherit_scratchpad = true'
 readonly background='default_focused = false'
 
 configure true
+"$UMBRIEL_POINTER_CLIENT" 2560 720 move 400 300
 mkfifo "$UMBRIEL_RUNTIME_DIR/dialog"
 exec 8<> "$UMBRIEL_RUNTIME_DIR/dialog"
 "$UMBRIEL_XWAYLAND_DIALOG_CLIENT" --independent <&8 > "$UMBRIEL_RUNTIME_DIR/dialog.log" 2>&1 &
 await_window "$parent"
 home=$(window_by_title "$parent" | jq -er '.workspace | select(length > 0)')
-second=$("$UMBRIEL" workspaces --json | jq -er '.[] | select(.index == 2) | .id')
+second=$("$UMBRIEL" workspaces --json | jq -er '.[] | select(.output == "HEADLESS-1" and .index == 2) | .id')
 source_pid=$(window_by_title "$parent" | jq -er '.pid | select(. > 0)')
 "$UMBRIEL" msg window-move-to-scratchpad tool > /dev/null
 
@@ -156,4 +161,41 @@ phase="source restored to workspace"
 "$UMBRIEL" settle > /dev/null
 map_independent "$workspace and .active"
 expect_window "$child" "$workspace"
-echo "Xwayland scratchpad inheritance, single-window focus, placement overrides and exclusions verified"
+unmap_independent
+
+# With follows_mouse off, keyboard focus stays in the left pad while the pointer moves right.
+phase="keyboard focus and pointer on different outputs"
+"$UMBRIEL" msg window-move-to-scratchpad tool > /dev/null
+show_tool
+readonly left_pad='.active and .visible and .scratchpad == "tool" and .output == "HEADLESS-1"'
+point_right() {
+  "$UMBRIEL_POINTER_CLIENT" 2560 720 move 1920 360
+  "$UMBRIEL" settle > /dev/null
+  "$UMBRIEL" workspaces --json | jq -e 'any(.[]; .output == "HEADLESS-2" and .focused)' > /dev/null || {
+    echo "$phase: expected the pointer on HEADLESS-2"
+    exit 1
+  }
+}
+
+# Without inheritance the window opens on the pointer output. An explicit output must still win.
+for mode in ordinary explicit; do
+  phase="cross-output $mode placement"
+  if [[ $mode == ordinary ]]; then
+    configure true "$background"
+  else
+    configure true "$enabled" "$background" 'default_output = "HEADLESS-2"'
+  fi
+  point_right
+  map_independent "$left_pad"
+  expect_window "$child" '.output == "HEADLESS-2" and .scratchpad == "" and .visible'
+  unmap_independent
+done
+
+phase="cross-output inheritance"
+configure true "$enabled"
+point_right
+map_independent "$left_pad"
+expect_window "$child" "$left_pad"
+expect_window "$child" '.x >= 0 and .x + .w <= 1280'
+expect_window "$parent" '.scratchpad == "tool" and .output == "HEADLESS-1" and .visible'
+echo "Xwayland inheritance, single-window focus, overrides, exclusions and cross-output placement verified"

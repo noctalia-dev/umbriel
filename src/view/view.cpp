@@ -931,7 +931,10 @@ namespace umbriel {
 
   bool View::inheritScratchpadFromFocusedApp(bool restoreTiled) {
     // Only consult focus at map time. Late identity changes must never move an existing window.
-    if (m_launchPlacementPending || !allowsScratchpadInheritance(m_initialRules) || shellParent() != nullptr) {
+    if (!xwayland()
+        || m_launchPlacementPending
+        || !allowsScratchpadInheritance(m_initialRules)
+        || shellParent() != nullptr) {
       return false;
     }
     const View* source = focusedScratchpadWindow(*m_server);
@@ -942,7 +945,9 @@ namespace umbriel {
     }
     const ScratchpadManager* scratchpad = m_server->scratchpadManager();
     const Output* output = scratchpad->outputFor(source);
-    if (output != currentOutput() || scratchpad->launchDestination(scratchpad->activeOn(output)).empty()) {
+    // Keyboard focus can remain on this pad after the pointer moves to another output.
+    const std::string_view active = scratchpad->activeOn(output);
+    if (active.empty() || active != scratchpad->nameFor(source) || scratchpad->launchDestination(active).empty()) {
       return false;
     }
     return inheritScratchpadFrom(source, restoreTiled);
@@ -950,6 +955,9 @@ namespace umbriel {
 
   bool View::inheritScratchpadFrom(const View* source, bool restoreTiled) {
     ScratchpadManager* scratchpad = m_server->scratchpadManager();
+    if (scratchpad == nullptr) {
+      return false;
+    }
     Workspace* restoreWorkspace = m_workspace;
     Output* restoreOutput = restoreWorkspace != nullptr && restoreWorkspace->group() != nullptr
         ? restoreWorkspace->group()->output()
