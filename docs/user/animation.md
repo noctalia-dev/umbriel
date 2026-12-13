@@ -207,6 +207,7 @@ Adjust `/usr` for the package prefix. Defining your own preset, the shader inter
 ```toml
 [animation.windows_drag]
 physics = true
+on_moves = false
 stiffness = 36.0
 damping = 6.5
 coupling = 100.0
@@ -215,7 +216,7 @@ max_displacement_px = 200.0
 settle_after_pause_s = 0.25
 ```
 
-With drag physics on, a window dragged with the pointer bends like an elastic sheet pinned under the pointer, trails its motion, and settles when released or held still. It needs the animation master switch. Border, window, and overlay effects keep rendering on the deformed window. A window closed mid-drag keeps its shape while it fades.
+With drag physics on, a window dragged with the pointer bends like an elastic sheet pinned under the pointer, trails its motion, and settles when released or held still. It needs the animation master switch. With `on_moves = true` the same sheet follows the layout's own moves — a reflow, a change of gap or outer margin, a workspace change — pinned at the window's centre and dragged by the move, so the window trails behind its slot and settles where it lands. A move with no travel to follow, such as a window placed somewhere in one frame because `windows_move` is disabled, leaves the window rigid. Border, window, and overlay effects keep rendering on the deformed window. A window closed mid-drag keeps its shape while it fades.
 
 The tuning keys shape the sheet; out-of-range values are clamped to their range with a logged diagnostic, and they apply from the next drag on.
 
@@ -227,6 +228,7 @@ The tuning keys shape the sheet; out-of-range values are clamped to their range 
 | `pointer_response`     | 2.0     | 0.0 to 10.0    | How far a pointer motion loads the sheet; 0 keeps the window rigid.                                             |
 | `max_displacement_px`  | 200.0   | 1.0 to 4000.0  | Excursion cap in logical pixels.                                                                                |
 | `settle_after_pause_s` | 0.25    | 0.1 to 5.0     | Rendering pause after which the sheet snaps back to rest. Ordinary frames never trigger it at any refresh rate. |
+| `on_moves`             | `false` | bool           | Deform the window on the layout's own moves too, not only while the pointer drags it. |
 
 Only the window's own content deforms; its drop shadow follows that deformation within the window's shadow bounds. Re-grabbing a window while it settles continues its motion. Under the default `popin` style, or under `zoom`, the closing snapshot's clip grows by the deformation margin, so a client-side decoration extending past the window's geometry can remain visible within that margin while the snapshot fades.
 

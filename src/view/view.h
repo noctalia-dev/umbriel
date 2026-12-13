@@ -877,6 +877,11 @@ namespace umbriel {
     // True while the physics sheet is displaced from its resting box: grabbed,
     // or still settling after the release.
     bool dragSheetDisplaced() const;
+    // The elastic sheet of a layout move (`[animation.windows_drag] on_moves`): pinned at the window's centre and
+    // dragged by the move, so the window trails behind a reflow the way it trails the pointer.
+    bool beginMoveSheet();
+    void fitMoveSheet();
+    void driveMoveSheet(double x, double y);
     // True while the drag tree actively presents this view: held by the cursor,
     // or still displaced after the release. Resting under the drag tree once the
     // spring settles is not presentation.
@@ -1192,6 +1197,10 @@ namespace umbriel {
     double m_dragGrabY = 0;
     wlr_box m_dragBounds{};
     bool m_dragSlotBound = false;            // the content tree carries the drag slot
+    bool m_moveSheet = false;                // the sheet belongs to a layout move, not to a pointer grab
+    double m_moveSheetX = 0.0;               // the move's last drawn position, logical pixels
+    double m_moveSheetY = 0.0;
+    double m_moveSheetMsec = 0.0;            // when the move last fed the sheet, animation clock
     bool m_resizeCrossfadeSlotBound = false; // the surface tree carries FX_SLOT_WINDOWS_RESIZE
     bool m_heldSnapshotMasked = false;       // live content/chrome hidden while a held snapshot covers this view
     std::optional<double> m_resizeCrossfadeStartMsec;

@@ -1156,6 +1156,7 @@ namespace umbriel {
     m_fractionalX = x - ix;
     m_fractionalY = y - iy;
     wlr_scene_node_set_position(&m_sceneTree->node, ix, iy);
+    driveMoveSheet(x, y);
     m_decoration.setShadowPosition(ix, iy);
     syncFractionalPresentation();
     if (m_xsurface != nullptr) {

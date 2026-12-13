@@ -552,6 +552,7 @@ namespace umbriel {
     if (effectRegistry().deformationShader() == nullptr) {
       return false;
     }
+    m_moveSheet = false;
     m_dragGrabX = localX;
     m_dragGrabY = localY;
     const std::optional<DragFit> fit = dragPhysicsFit();
@@ -627,6 +628,72 @@ namespace umbriel {
 
   int View::dragPhysicsExpand() const { return static_cast<int>(std::ceil(m_dragPhysics.displacementBound())) + 2; }
 
+  bool View::beginMoveSheet() {
+    if (effectRegistry().deformationShader() == nullptr || m_contentTree == nullptr) {
+      return false;
+    }
+    wlr_box bounds{};
+    if (!wlr_scene_node_effect_bounds(&m_contentTree->node, &bounds) || bounds.width <= 0 || bounds.height <= 0) {
+      return false;
+    }
+    m_dragBounds = bounds;
+    const auto& drag = config().animation.windowsDrag;
+    m_dragPhysics.begin(
+        static_cast<float>(bounds.width), static_cast<float>(bounds.height), 0.5F, 0.5F, nextAnimationTransitionId(),
+        DragPhysics::Tuning{
+            .stiffness = static_cast<float>(drag.stiffness),
+            .damping = static_cast<float>(drag.damping),
+            .coupling = static_cast<float>(drag.coupling),
+            .pointerResponse = static_cast<float>(drag.pointerResponse),
+            .maxDisplacementPx = static_cast<float>(drag.maxDisplacementPx),
+            .settleAfterPauseS = drag.settleAfterPauseS,
+        }
+    );
+    m_moveSheet = true;
+    return true;
+  }
+
+  void View::fitMoveSheet() {
+    wlr_box bounds{};
+    if (m_contentTree == nullptr || !wlr_scene_node_effect_bounds(&m_contentTree->node, &bounds)
+        || wlr_box_equal(&bounds, &m_dragBounds)) {
+      return;
+    }
+    m_dragBounds = bounds;
+    m_dragPhysics.resize(static_cast<float>(bounds.width), static_cast<float>(bounds.height), 0.5F, 0.5F);
+  }
+
+  // Feeds the sheet with the window's own travel while the layout moves it. A pointer drag keeps the sheet for itself.
+  void View::driveMoveSheet(double x, double y) {
+    const auto& drag = config().animation.windowsDrag;
+    if (!config().animation.enabled || !drag.physics || !drag.onMoves) {
+      return;
+    }
+    if (m_dragPhysics.grabbed() && !m_moveSheet) {
+      return;
+    }
+    const double dx = x - m_moveSheetX;
+    const double dy = y - m_moveSheetY;
+    m_moveSheetX = x;
+    m_moveSheetY = y;
+    // Still, or a jump with no travel behind it (a window placed somewhere at once): nothing to follow.
+    const double step = std::max(std::abs(dx), std::abs(dy));
+    if (step < 0.5 || step > 64.0) {
+      return;
+    }
+    if (!m_moveSheet && !beginMoveSheet()) {
+      return;
+    }
+    m_moveSheetMsec = static_cast<double>(m_server->animationClockMsec());
+    fitMoveSheet();
+    const bool woke = !m_dragPhysics.active();
+    m_dragPhysics.move(static_cast<float>(dx), static_cast<float>(dy));
+    if (woke && m_dragPhysics.active()) {
+      m_dragPhysicsMsec = static_cast<double>(m_server->animationClockMsec());
+    }
+    scheduleFrame();
+  }
+
   void View::moveDragPhysics(double dx, double dy) {
     if (!m_dragPhysics.grabbed()) {
       return;
@@ -643,6 +710,7 @@ namespace umbriel {
   }
 
   void View::endDragPhysics() {
+    m_moveSheet = false;
     m_dragPhysics.release();
     // The resting re-home's wait covers the reparents the release issues.
     m_releaseRehomeArmed = true;
@@ -1237,6 +1305,14 @@ namespace umbriel {
       active = m_posX.animating() || m_posY.animating();
     }
 
+    // The move is over: the sheet lets go and springs back on its own. It counts as over when the layout has not
+    // moved the window for a moment, door whichever path did the moving.
+    if (m_moveSheet && nowMsec - m_moveSheetMsec > 120.0) {
+      m_moveSheet = false;
+      m_dragPhysics.release();
+      active = active || m_dragPhysics.active();
+    }
+
     // A position can settle on this tick. Keep the resize's starting origins,
     // but use the logical endpoint now actually shown by the scene node.
     if (!m_posX.animating()) {
@@ -1391,7 +1467,11 @@ namespace umbriel {
         // Without the program (physics turned off), the window stays rigid for the rest of the drag.
         m_dragPhysics = DragPhysics{};
       } else if (m_dragPhysics.active()) {
-        fitDragPhysics(false);
+        if (m_moveSheet) {
+          fitMoveSheet();
+        } else {
+          fitDragPhysics(false);
+        }
         // The vblank a frame ticks from can precede the instant the sheet woke, so a step never runs backwards.
         const double elapsed = std::max(0.0, nowMsec - m_dragPhysicsMsec);
         m_dragPhysicsMsec = std::max(m_dragPhysicsMsec, nowMsec);
