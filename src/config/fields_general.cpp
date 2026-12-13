@@ -194,6 +194,13 @@ namespace umbriel {
           integer("border_width", 0, 100, &A::borderWidth),
           integer("outer_border_width", 0, 100, &A::outerBorderWidth),
           integer("corner_radius", 0, 100, &A::cornerRadius),
+          registry::choice(
+              "corner_shape", &A::cornerShape,
+              {
+                  {.name = "round", .value = CornerShape::Round},
+                  {.name = "smooth", .value = CornerShape::Smooth},
+              }
+          ),
           real("drag_opacity", 0.0, 1.0, &A::dragOpacity),
           boolean("prefer_no_csd", &A::preferNoCsd),
           boolean("opaque_fullscreen", &A::opaqueFullscreen),

@@ -377,8 +377,10 @@ namespace umbriel {
     // surface is its own root.
     const int baseRadius = surfaceRadius();
     // Tuck the surface arc slightly under an opaque border so their antialiased edges overlap instead of letting the
-    // backdrop bleed through the seam.
-    const int radius = baseRadius > 0 ? std::max(1, baseRadius - std::min(opaqueBorderInset(), 4)) : 0;
+    // backdrop bleed through the seam. Under smooth (L4) corners, each pixel of radius tuck shifts the 45° diagonal by
+    // 1 - 2^(-1/4) (~0.16 px), so the cap is 4 px vs 2 px for circular (L2) corners.
+    const int tuckCap = config().appearance.cornerShape == CornerShape::Smooth ? 4 : 2;
+    const int radius = baseRadius > 0 ? std::max(1, baseRadius - std::min(opaqueBorderInset(), tuckCap)) : 0;
     // Layout targets, resize animations, and pending floating restores can lead committed geometry. Round the
     // presented frame while the client redraws.
     const ClientSize size = chromeContentSize();

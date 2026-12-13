@@ -1006,6 +1006,15 @@ static void draw_animation_texture(
     }
     fx_effect_shader_bind_uniform(shader, &corners);
   }
+  if (shader->kind == FX_EFFECT_BORDER || shader->kind == FX_EFFECT_WINDOW || shader->kind == FX_EFFECT_CURSOR) {
+    struct fx_uniform shape = {
+        .name = "umbriel_corner_shape",
+        .type = FX_UNIFORM_INT,
+        .count = 1,
+        .ints = {(int)pass->buffer->renderer->corner_shape}
+    };
+    fx_effect_shader_bind_uniform(shader, &shape);
+  }
   if (shader->kind == FX_EFFECT_CURSOR) {
     struct fx_uniform at = {.name = "umbriel_pointer", .type = FX_UNIFORM_VEC2, .count = 1};
     if (pointer != NULL) {
@@ -2396,6 +2405,7 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
     glUniform1i(shader->effects.clip_inside, fx_options->clipped_region.inside);
     glUniform2f(shader->effects.clip_position, clipped_region_box.x, clipped_region_box.y);
     uniform_corner_radii_set(&shader->effects.clip_radius, &clipped_region_corners);
+    glUniform1i(shader->effects.corner_shape, renderer->corner_shape);
   }
 
   set_proj_matrix(shader->proj, pass->projection_matrix, &dst_box);
@@ -2605,6 +2615,7 @@ void fx_render_pass_add_rect(struct fx_gles_render_pass* pass, const struct fx_r
       glUniform1i(shader->effects.clip_inside, fx_options->clipped_region.inside);
       glUniform2f(shader->effects.clip_position, clipped_region_box->x, clipped_region_box->y);
       uniform_corner_radii_set(&shader->effects.clip_radius, clipped_region_corners);
+      glUniform1i(shader->effects.corner_shape, renderer->corner_shape);
     }
     render(&box, &clip_region, shader->pos_attrib);
 
@@ -2748,6 +2759,7 @@ void fx_render_pass_add_rounded_rect(
 
   struct fx_corner_fradii corners = fx_options->corners;
   uniform_corner_radii_set(&shader.radius, &corners);
+  glUniform1i(shader.corner_shape, renderer->corner_shape);
 
   render(&box, &clip_region, renderer->shaders.quad_round.pos_attrib);
   pixman_region32_fini(&clip_region);
@@ -2785,6 +2797,7 @@ void fx_render_pass_add_border(struct fx_gles_render_pass* pass, const struct fx
   uniform_corner_radii_set(&shader.inner_radius, &options->clipped_region.corners);
   uniform_corner_radii_set(&shader.seam_radius, &options->seam_corners);
   uniform_corner_radii_set(&shader.outer_radius, &options->outer_corners);
+  glUniform1i(shader.corner_shape, renderer->corner_shape);
   glUniform1f(shader.inner_width, options->inner_width);
   glUniform1f(shader.outer_width, options->outer_width);
 
@@ -2866,6 +2879,7 @@ void fx_render_pass_add_rounded_rect_grad(
 
   struct fx_corner_fradii corners = fx_options->corners;
   uniform_corner_radii_set(&shader.radius, &corners);
+  glUniform1i(shader.corner_shape, renderer->corner_shape);
 
   render(&box, options->clip, shader.pos_attrib);
   if (gradient_colors != fx_options->gradient.colors) {
@@ -2961,6 +2975,7 @@ void fx_render_pass_add_box_shadow(
   glUniform1f(renderer->shaders.box_shadow.corner_radius, options->corner_radius);
 
   uniform_corner_radii_set(&renderer->shaders.box_shadow.clip_radius, &clipped_region_corners);
+  glUniform1i(renderer->shaders.box_shadow.corner_shape, renderer->corner_shape);
 
   glUniform2f(renderer->shaders.box_shadow.clip_position, shader_clip.x, shader_clip.y);
   glUniform2f(renderer->shaders.box_shadow.clip_size, shader_clip.width, shader_clip.height);
@@ -3407,6 +3422,7 @@ static void render_blur_composite(
     glUniform1i(shader->corners.clip_inside, fx_options->clipped_region.inside);
     glUniform2f(shader->corners.clip_position, clipped_region_box.x, clipped_region_box.y);
     uniform_corner_radii_set(&shader->corners.clip_radius, &clipped_region_corners);
+    glUniform1i(shader->corners.corner_shape, renderer->corner_shape);
   }
 
   set_proj_matrix(blur->proj, pass->projection_matrix, &dst_box);

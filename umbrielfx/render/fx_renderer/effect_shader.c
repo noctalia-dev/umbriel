@@ -84,8 +84,12 @@ static const char kAnimationSection[] = "uniform float umbriel_progress;\n"
 static const char kAnimationSuffix[] = "\nvoid main() { gl_FragColor = animation(v_texcoord); }\n";
 
 #define UMBRIEL_ROUNDED_RECT_DISTANCE_GLSL                                                                             \
+  "uniform int umbriel_corner_shape;\n"                                                                                \
   "float umbriel_rounded_rect_distance(vec2 p, vec2 half_size, float r) {\n"                                           \
   "  vec2 q = abs(p) - half_size + r;\n"                                                                               \
+  "  if (umbriel_corner_shape != 1) {\n"                                                                               \
+  "    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n"                                                    \
+  "  }\n"                                                                                                              \
   "  vec2 m = max(q, 0.0);\n"                                                                                          \
   "  float scale = max(m.x, m.y);\n"                                                                                   \
   "  if (scale <= 0.0) {\n"                                                                                            \
