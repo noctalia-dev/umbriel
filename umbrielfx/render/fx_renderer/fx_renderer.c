@@ -67,13 +67,9 @@ fx_get_texture_formats(struct wlr_renderer* wlr_renderer, uint32_t buffer_caps) 
   }
 }
 
-static const struct wlr_drm_format_set* fx_get_render_formats(struct wlr_renderer* wlr_renderer) {
+const struct wlr_drm_format_set* fx_renderer_get_render_formats(struct wlr_renderer* wlr_renderer) {
   struct fx_renderer* renderer = fx_get_renderer(wlr_renderer);
   return &renderer->render_formats;
-}
-
-const struct wlr_drm_format_set* fx_renderer_get_render_formats(struct wlr_renderer* wlr_renderer) {
-  return fx_get_render_formats(wlr_renderer);
 }
 
 bool fx_renderer_layout_needs_readback(struct wlr_renderer* wlr_renderer, uint32_t format, uint64_t modifier) {
@@ -84,8 +80,8 @@ bool fx_renderer_layout_needs_readback(struct wlr_renderer* wlr_renderer, uint32
 // Cursor planes take ARGB8888 with the LINEAR modifier only on some drivers,
 // and NVIDIA's EGL can sample that layout but not render to it. Passes on such
 // buffers render into a renderbuffer and fx_framebuffer_write_back copies the
-// pixels into the mapped DMA-BUF. Primary swapchains use ARGB8888 only on
-// outputs of a secondary GPU that share no XRGB8888 layout with this renderer.
+// pixels into the mapped DMA-BUF. Secondary outputs can use the same path
+// when they share no XRGB8888 layout with this renderer.
 static void init_render_formats(struct fx_renderer* renderer) {
   const struct wlr_drm_format_set* egl_render = wlr_egl_get_dmabuf_render_formats(renderer->egl);
   const struct wlr_drm_format_set* egl_texture = wlr_egl_get_dmabuf_texture_formats(renderer->egl);
@@ -401,7 +397,7 @@ static void fx_render_timer_destroy(struct wlr_render_timer* wlr_timer) {
 static const struct wlr_renderer_impl renderer_impl = {
     .destroy = fx_renderer_destroy,
     .get_texture_formats = fx_get_texture_formats,
-    .get_render_formats = fx_get_render_formats,
+    .get_render_formats = fx_renderer_get_render_formats,
     .get_drm_fd = fx_get_drm_fd,
     .texture_from_buffer = fx_texture_from_buffer,
     .begin_buffer_pass = begin_buffer_pass,

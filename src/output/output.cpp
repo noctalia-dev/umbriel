@@ -66,13 +66,12 @@ namespace umbriel {
   namespace {
     constexpr Logger kLog("output");
 
-    // The SDR8 render format for an output with these primary formats: see selectSdr8RenderFormat.
     uint32_t sdr8RenderFormat(const wlr_drm_format_set* primaryFormats, wlr_renderer* renderer) {
+      if (primaryFormats == nullptr) {
+        return DRM_FORMAT_XRGB8888;
+      }
       const wlr_drm_format_set* renderFormats = fx_renderer_get_render_formats(renderer);
       return selectSdr8RenderFormat([&](uint32_t fmt) {
-        if (primaryFormats == nullptr || renderFormats == nullptr) {
-          return true;
-        }
         const wlr_drm_format* display = wlr_drm_format_set_get(primaryFormats, fmt);
         if (display == nullptr) {
           return false;
