@@ -368,7 +368,7 @@ namespace umbriel {
     }
     std::optional<SsdFrameHit> ssdFrameAt(double lx, double ly) const { return m_focus.ssdFrameAt(lx, ly); }
     std::optional<SsdFrameHit> ssdFrameAt(const SceneHit& hit) const { return m_focus.ssdFrameAt(hit); }
-    [[nodiscard]] SceneHit sceneHitAt(double lx, double ly) const { return m_focus.sceneHitAt(lx, ly); }
+    SceneHit sceneHitAt(double lx, double ly) const { return m_focus.sceneHitAt(lx, ly); }
     std::optional<Keybind> handleKeybind(uint32_t keysym, uint32_t rawKeysym, uint32_t modifiers);
     // Match the selected trigger phase without dispatching, respecting lock and keyboard inhibition permissions.
     const Keybind* matchKeybind(uint32_t keysym, uint32_t rawKeysym, uint32_t modifiers, bool onRelease = false) const;
