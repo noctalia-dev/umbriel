@@ -26,11 +26,39 @@ workspaces = "dynamic"
 What you see:
 
 - Opening a window on the empty workspace at the end adds a new empty one after it.
-- An empty workspace you leave disappears, and the ones after it move up a number.
+- Empty anonymous workspaces you leave can disappear while the inventory stays at or above its minimum, and the ones after them move up a number.
 - `Mod+1` goes to the first workspace of the monitor under the pointer. Each monitor counts on its own, so both can show a `1`.
 - `min_workspaces` keeps at least that many workspaces, empty or not.
 
-`workspaces = "dynamic"` is the default, so these output lines can be left out. These are also Umbriel's built-in keybinds.
+The `workspaces = "dynamic"` lines can be left out because that mode is the default. Keep `[output.DP-1]` and `min_workspaces = 2` to retain its minimum of two; `DP-2` uses the default minimum of one. These are also Umbriel's built-in keybinds.
+
+### Apply a minimum to connected monitors
+
+`min_workspaces` is per-output. There is no global minimum or wildcard output selector, so a monitor with no matching configuration starts with the default minimum of one. A script can apply [runtime overrides](configuration.md#runtime-overrides) after a monitor connects.
+
+For dynamic outputs configured by connector name, save this as `~/.config/umbriel/workspace-minimum.sh`. It requires Bash, `jq`, and `umbriel` in the session's `PATH`:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+umbriel outputs --json |
+  jq -r '.[] | select(.enabled) | .name | @json' |
+  while IFS= read -r output; do
+    umbriel config set "output.${output}.min_workspaces" 10
+  done
+```
+
+Add this binding to your existing `[keybinds]` section:
+
+```toml
+[keybinds]
+"Mod+Shift+W" = "spawn bash ~/.config/umbriel/workspace-minimum.sh"
+```
+
+Press it after connecting a monitor or starting a new session. Each enabled output gets a minimum of ten workspaces and can still grow dynamically. Overrides apply immediately, survive configuration reloads, and expire when Umbriel exits. The binding runs only when pressed and sets workspace counts; named workspaces remain globally unique.
+
+Monitor-identity sections take precedence over connector sections; adapt the script to target those existing sections if you use them. Outputs with fixed-count, named-list, or global inventories reject an explicit `min_workspaces` setting. To remove a connector's override, run `umbriel config unset 'output."DP-1".min_workspaces'`, substituting its name.
 
 ## Fixed count
 

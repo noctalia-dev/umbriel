@@ -4,16 +4,16 @@ This note records the workspace state transitions behind the shorter user guide 
 
 ## Dynamic inventory
 
-A dynamic output contains anonymous positional workspaces and may also contain persistent named workspaces declared by `[[workspace]]`. Both use the same runtime workspace object and stable identity. Its `named` flag controls whether its label is explicit or generated from its current position.
+A dynamic output contains anonymous positional workspaces and may also contain globally unique named workspaces. Both use the same runtime workspace object and stable identity. Its `named` flag controls whether its label is explicit or generated from its current position; its `persistent` flag controls whether an empty named workspace is retained.
 
 The inventory maintains these invariants:
 
 - Below the 64-workspace limit, it has a trailing empty anonymous workspace. A named empty workspace cannot serve as this sentinel.
 - With `workspaces.empty_above` enabled, it also has a distinct leading empty anonymous workspace while capacity permits, including before the first view maps.
 - Outside a workspace slide, an occupied sentinel causes Umbriel to add a new empty workspace at that edge when capacity remains. At the limit, the occupied edge persists until another slot becomes available.
-- Other empty inactive anonymous workspaces are removed, except that the count never drops below the output's `min_workspaces`. Pruning runs from the end, so the surviving anonymous empties are the lowest-positioned ones.
+- Other empty inactive anonymous workspaces are removed, except that the count never drops below the output's `min_workspaces` (default `1`). This setting is per-output; there is no global minimum or wildcard output selector. Pruning runs from the end, so the surviving anonymous empties are the lowest-positioned ones.
 - An empty inactive anonymous workspace recorded by a pending launch token is retained outside the visible inventory. Its protocol handle is hidden and leaves the output group. A toplevel claiming the token restores the same workspace and handle before its initial configure. Unclaimed reservations expire privately. Retained destinations count toward the output's workspace limit.
-- Named workspaces remain even when empty.
+- Persistent named workspaces remain even when empty. Ephemeral named workspaces are pruned when empty and inactive unless protected by a launch reservation or displacement.
 - Anonymous workspaces are relabelled and all workspaces are reindexed from `1` in their current order. An anonymous label is its position, moved to the next free number only past a named workspace with that label in the same group; names on other outputs never relabel it. Named workspaces keep their explicit names.
 - Workspace layout rules are resolved again after renumbering.
 
@@ -39,13 +39,13 @@ The scratchpad launch checks retain restored and pinned windows through composit
 
 ### Reconciling configured names
 
-For each dynamic output, the desired named members are the unscoped `[[workspace]]` name entries plus entries whose `output` matches it. Workspace names are case-sensitive and output-local. Output selectors retain their ordinary case-insensitive identity matching. An unscoped name therefore produces an independent workspace on every dynamic output.
+`resolveDeclaredWorkspaces()` collects output string-list entries and `[[workspace]]` name declarations into one session-wide inventory. Names are case-sensitive and globally unique. An output list supplies the names' home output; a name rule can refine `home_output`, `persistent`, `order`, and layout. `output` is only a selector for index rules. An entry without `home_output` still declares one workspace, not an independent copy on every dynamic output.
 
-On initial construction, named members follow declaration order near the top, after the optional leading sentinel. On reload, Umbriel first preserves every existing desired member by exact name. Below the output limit, newly added names enter in declaration order at the same top insertion point. At the limit, a name can instead claim an eligible empty anonymous workspace in place. Reordering declarations alone does not move existing workspaces.
+`Server::reconcileDeclaredWorkspaces()` updates existing named workspaces by name, including unattached ones, while preserving their IDs. Persistent declarations materialize on an available home output or a live fallback with capacity. A declaration without a home prefers the focused output, then another enabled output with capacity. Non-persistent declarations materialize when selected or targeted by a window rule. The declaration's `order` determines insertion among named members; changing a declaration does not recreate the workspace.
 
-When a name is no longer desired on an output, Umbriel clears its `named` flag and assigns the anonymous label for its current position. The workspace keeps its identity and windows, then participates in normal dynamic reconciliation. It survives while populated or active and may be pruned once empty and inactive.
+Removing a declaration converts its existing workspace to a non-persistent runtime named workspace. It retains its name, identity, and windows, loses its declared home, and becomes eligible for normal ephemeral cleanup when empty and inactive.
 
-At the 64-workspace runtime limit, a missing configured name reuses an empty anonymous workspace only when that workspace is not a leading or trailing sentinel. Otherwise the declaration remains pending and reconciliation retries after later workspace activity frees an ordinary anonymous entry.
+Creating or reattaching a named workspace can reclaim an eligible empty anonymous workspace for capacity. If no enabled output can hold a persistent declaration, Umbriel keeps it in unattached storage until an output becomes available. Global identity is preserved across attachment and hotplug recovery.
 
 ## Switching interaction
 
@@ -95,18 +95,17 @@ An accepted drop focuses the window that received it, even with `follows_mouse` 
 
 ## Static inventory
 
-A number defines exact anonymous positions. An ordered string list defines an exact named inventory. During a configuration reload, Umbriel preserves workspace identity in two passes:
+A numeric `workspaces = N` sets a fixed anonymous workspace count. On reload, `WorkspaceGroup::reconcileInventory()` retains anonymous workspaces in their existing order up to that count and creates any missing entries. Live named workspaces and displaced refuges are retained separately.
 
-1. Match named entries in the new inventory by name.
-2. Match any remaining entries by position.
+When excess anonymous workspaces are removed, their windows move to the surviving workspace at the same position, or to the last workspace when that position no longer exists. If the active workspace is removed, that destination becomes active. Empty fixed-count anonymous workspaces remain in the inventory.
 
-Umbriel creates entries that have no match. When an old workspace is removed, its windows move to the surviving workspace at the same position, or to the last workspace when that position no longer exists. If the active workspace is removed, that destination becomes active.
-
-Empty static workspaces remain in the inventory. Members from a count are anonymous and use their one-based position as a generated label. Members from a string list are named. A `[[workspace]]` name entry changes a static member only where its name and optional output scope match; it does not extend the configured inventory. An unscoped rule may therefore affect matching named static outputs while also materializing its name on dynamic outputs.
+A string list selects global inventory mode and declares persistent named workspaces homed on that output. These names follow the session-wide declaration lifecycle above; a `[[workspace]]` name entry can refine one or declare an additional workspace.
 
 ## Switching inventory type
 
-Switching from a static inventory to dynamic workspaces keeps every populated workspace and the active workspace. Entries whose explicit names remain declared for the dynamic output keep those names; other members are anonymous. Other empty anonymous workspaces are removed. The survivors are renumbered, matching named entries are materialized, and Umbriel appends empty anonymous workspaces until the count reaches `min_workspaces` and, while capacity permits, the inventory ends in an empty sentinel. The optional leading empty workspace is restored when another slot remains. At 64 occupied survivors, missing edge sentinels wait until a slot becomes available. Switching to a static name list uses name-first, position-second matching; switching to a count uses positions.
+Switching to dynamic workspaces clears persistence on anonymous entries and reconciles the output's minimum and empty sentinels, preserving populated and active workspaces. Named entries keep their global identities and follow declaration reconciliation separately. At the 64-workspace limit, missing sentinels wait until a slot becomes available.
+
+Switching to global mode, including a string list, assigns globally available names to anonymous entries and provides a fallback if needed. Switching to a fixed count adjusts anonymous entries while preserving named workspaces and displaced refuges. It does not duplicate named workspaces or match them to anonymous positions.
 
 ## Workspace layout rules
 
@@ -114,8 +113,8 @@ Layout settings resolve in this order:
 
 1. Base `[layout]` settings.
 2. The matching output's `layout.mode` and `layout.scrolling.default_extent_fraction`. For a named workspace with a `home_output`, this is the home output (matched by name while absent), not the output currently holding it. Otherwise a declared workspace materialized on a fallback before its home connects would keep the fallback's layout after returning home.
-3. A matching global `[[workspace]]` rule.
-4. A matching output-specific `[[workspace]]` rule.
+3. A matching `[[workspace]]` name rule.
+4. Matching `[[workspace]]` index rules, first without `output`, then with a matching `output`.
 
 A declared `[[workspace]]` with `name` defines a globally unique workspace with an optional `home_output`, `persistent` flag (default `true`), and `order`. Persistent named workspaces materialize on their `home_output` (or a live fallback) and follow that immutable identity (`ws-<N>`) across moves and reconnects. An `index` rule never creates a workspace and is resolved against the current 1-based position on its output after every inventory change.
 
