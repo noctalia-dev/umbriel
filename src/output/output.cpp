@@ -35,6 +35,9 @@
 
 extern "C" {
 #include <umbrielfx/render/effect.h>
+#if UMBRIEL_HAS_DRM_BACKEND
+#include <wlr/backend/drm.h>
+#endif
 #include <wlr/util/transform.h>
 }
 
@@ -1773,8 +1776,8 @@ namespace umbriel {
   void Output::initRender() {
     wlr_allocator* allocator = m_server->allocator();
     wlr_renderer* renderer = m_server->renderer();
-    // A secondary GPU that shares no XRGB8888 layout with the renderer is drawn through
-    // readback, and its GPU must be able to read the target: allocate it there.
+#if UMBRIEL_HAS_DRM_BACKEND
+    // The display GPU may not be able to import a readback target allocated on the renderer's GPU.
     if (wlr_output_is_drm(m_output)
         && wlr_drm_backend_get_parent(m_output->backend) != nullptr
         && sdr8RenderFormat(wlr_output_get_primary_formats(m_output, allocator->buffer_caps), renderer)
@@ -1785,6 +1788,7 @@ namespace umbriel {
         kLog.warn("output '{}': no allocator on its GPU, keeping the renderer's", m_output->name);
       }
     }
+#endif
     if (!wlr_output_init_render(m_output, allocator, renderer)) {
       kLog.error("output '{}': failed to initialize rendering", m_output->name);
     }
