@@ -835,6 +835,7 @@ namespace umbriel {
     m_tabletDevices.reset();
     m_switches.reset();
     m_outputs.clear();
+    m_unattachedWorkspaces.clear();
     m_inputMethodRelay.reset();
     m_seat.reset();
     // Holds listeners on the wlr_cursor's gesture signals. wlr_cursor_destroy

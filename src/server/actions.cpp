@@ -151,7 +151,10 @@ namespace umbriel {
       View* focused = seatFocusedWindow(server);
       Workspace* workspace = focused != nullptr ? focused->workspace() : windowActionWorkspace(server);
       // Pinned windows can retain membership in an inactive workspace on their output.
-      return workspace != nullptr && !workspace->scratchpad() ? workspace->group()->active() : workspace;
+      if (workspace != nullptr && !workspace->scratchpad()) {
+        return workspace->attached() ? workspace->group()->active() : windowActionWorkspace(server);
+      }
+      return workspace;
     }
 
     // Window IDs are ext-foreign-toplevel identifiers, the same strings
@@ -504,7 +507,9 @@ namespace umbriel {
     }
 
     bool focusAdjacentOutput(Server& server, Workspace* workspace, wlr_direction direction, std::string* error) {
-      Output* reference = workspace != nullptr && !workspace->scratchpad() ? workspace->group()->output() : nullptr;
+      Output* reference = workspace != nullptr && !workspace->scratchpad() && workspace->attached()
+          ? workspace->group()->output()
+          : nullptr;
       std::string message;
       Output* target = adjacentOutput(server, direction, &message, reference);
       return target != nullptr ? focusOutput(server, *target) : reject(error, std::move(message));
@@ -952,7 +957,7 @@ namespace umbriel {
     template <int Sign> void scrollActiveLayout(Server& server, int multiplier = 1) {
       Workspace* workspace = windowActionWorkspace(server);
       ScrollingLayout* scrolling = workspace != nullptr ? workspace->scrollingLayout() : nullptr;
-      if (scrolling == nullptr || workspace->group()->output() == nullptr) {
+      if (scrolling == nullptr || !workspace->attached() || workspace->group()->output() == nullptr) {
         return;
       }
       const auto step = static_cast<double>(config().layout.scrolling.scrollStep * multiplier);
@@ -1964,6 +1969,9 @@ namespace umbriel {
       if (workspace == nullptr || destination == nullptr) {
         return reject(error, "output has no workspace");
       }
+      if (!workspace->attached()) {
+        return reject(error, "workspace is not attached to any output");
+      }
       if (workspace->group() == destination) {
         return true;
       }
@@ -1997,9 +2005,6 @@ namespace umbriel {
                                             : std::expected<Workspace*, std::string>(activeWorkspace(server));
       if (!workspace) {
         return reject(error, workspace.error());
-      }
-      if (*workspace != nullptr && !(*workspace)->attached()) {
-        return reject(error, "workspace is not attached to any output");
       }
       return moveWorkspaceToOutput(server, *workspace, **target, error);
     }

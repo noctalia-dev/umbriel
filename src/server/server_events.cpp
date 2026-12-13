@@ -741,14 +741,16 @@ namespace umbriel {
         break;
       }
       case WLR_EXT_WORKSPACE_V1_REQUEST_ACTIVATE: {
-        if (Workspace* workspace = workspaceFromHandle(request->activate.workspace)) {
+        if (Workspace* workspace = workspaceFromHandle(request->activate.workspace);
+            workspace != nullptr && workspace->group() != nullptr) {
           workspace->group()->activate(workspace);
           refocus(workspace->group()->output());
         }
         break;
       }
       case WLR_EXT_WORKSPACE_V1_REQUEST_DEACTIVATE: {
-        if (Workspace* workspace = workspaceFromHandle(request->deactivate.workspace)) {
+        if (Workspace* workspace = workspaceFromHandle(request->deactivate.workspace);
+            workspace != nullptr && workspace->group() != nullptr) {
           workspace->group()->deactivate(workspace);
         }
         break;
