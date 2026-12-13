@@ -3,17 +3,22 @@
 // updates.
 #include "render_fixture.h"
 
-static void render_frame(struct fixture* fixture, struct wlr_scene_output* scene_output, bool* rendered_out) {
+static bool render_frame_with_options(
+    struct fixture* fixture, struct wlr_scene_output* scene_output, struct wlr_scene_output_state_options options
+) {
   struct wlr_output_state state;
-  struct wlr_buffer* rendered = fixture_render_scene(fixture, scene_output, &state);
-  if (rendered_out != NULL) {
-    *rendered_out = rendered != NULL;
-  }
+  struct wlr_buffer* rendered = fixture_render_scene_with_options(fixture, scene_output, &state, options);
+  const bool success = rendered != NULL;
   if (rendered != NULL) {
     wlr_buffer_unlock(rendered);
   }
   pixman_region32_clear(&scene_output->pending_commit_damage);
   wlr_output_state_finish(&state);
+  return success;
+}
+
+static void render_frame(struct fixture* fixture, struct wlr_scene_output* scene_output, bool* rendered_out) {
+  *rendered_out = render_frame_with_options(fixture, scene_output, (struct wlr_scene_output_state_options){0});
 }
 
 static bool test_scratch_pool_eviction(struct fixture* fixture) {
@@ -80,33 +85,61 @@ static bool test_scratch_pool_eviction(struct fixture* fixture) {
       }
       fx_scratch_end_frame(pool, FX_SCRATCH_IDLE_FRAME_LIMIT);
     }
-    // Hold one lease across retirement: budget enforcement must never evict it.
+    // At cleanup, `recent` should be exactly at the age limit and `leased` should still be in use.
+    struct fx_framebuffer* recent = fx_scratch_acquire(pool, 64, 64, DRM_FORMAT_XBGR8888);
     struct fx_framebuffer* leased = fx_scratch_acquire(pool, 1100, 1024, DRM_FORMAT_XBGR8888);
-    ok &= check(leased != NULL, "active lease allocated");
-    for (int i = 0; i < 3; i++) {
-      fx_scratch_end_frame(pool, FX_SCRATCH_IDLE_FRAME_LIMIT);
+    ok &= check(recent != NULL && leased != NULL, "scratch leases allocated");
+    wlr_egl_restore_context(&previous);
+
+    // Deferral requires scene blur. Disable only the blur node so it won't reuse the buffers we're aging.
+    wlr_scene_node_set_enabled(&blur->node, false);
+    const struct wlr_scene_output_state_options options = {.defer_scratch_retirement = true};
+    for (int i = 0; i <= FX_SCRATCH_IDLE_FRAME_LIMIT; i++) {
+      float color[4] = {0.5f + i * 0.01f, 0.3f, 0.4f, 1.0f};
+      wlr_scene_rect_set_color(bg, color);
+      ok &= check(render_frame_with_options(fixture, scene_output, options), "deferred frame rendered");
+      if (i == 0) {
+        fx_scratch_release(pool, recent);
+      }
     }
     uint64_t idle_bytes = 0;
-    bool lease_present = false;
+    bool expired = false;
     int churn_left = 0;
     for (size_t i = 0; i < pool->scratch.count; i++) {
       const struct fx_scratch_entry* entry = &pool->scratch.entries[i];
       churn_left += entry->width >= 1024 && entry->width < 1024 + 15;
-      lease_present |= entry->fb == leased && entry->in_use;
-      if (!entry->in_use && !entry->working_set && !entry->peak_set) {
-        idle_bytes += fx_framebuffer_bytes(entry->fb);
+      if (!entry->in_use) {
+        expired |= entry->idle_frames > FX_SCRATCH_IDLE_FRAME_LIMIT;
+        if (!entry->working_set && !entry->peak_set) {
+          idle_bytes += fx_framebuffer_bytes(entry->fb);
+        }
       }
     }
+    ok &= check(expired, "deferred frames age scratch without retiring all expired entries");
     ok &= check(churn_left < 15, "idle scratch outside the kept sets was evicted for the budget");
-    ok &= check(idle_bytes <= FX_SCRATCH_IDLE_BUDGET_BYTES, "extended idle scratch stays within budget");
-    ok &= check(lease_present, "budget preserves active scratch leases");
+    ok &= check(idle_bytes <= FX_SCRATCH_IDLE_BUDGET_BYTES, "deferred scratch stays within budget");
+
+    // The last churn frame is still the peak set, which idle retirement keeps.
+    fx_renderer_retire_output_scratch(fixture->output);
+    bool lease_present = false, recent_present = false, expired_left = false;
+    churn_left = 0;
+    for (size_t i = 0; i < pool->scratch.count; i++) {
+      const struct fx_scratch_entry* entry = &pool->scratch.entries[i];
+      churn_left += entry->width >= 1024 && entry->width < 1024 + 15;
+      lease_present |= entry->fb == leased && entry->in_use;
+      recent_present |= entry->fb == recent && !entry->in_use && entry->idle_frames == FX_SCRATCH_IDLE_FRAME_LIMIT;
+      expired_left |=
+          !entry->in_use && !entry->working_set && !entry->peak_set && entry->idle_frames > FX_SCRATCH_IDLE_FRAME_LIMIT;
+    }
+    ok &= check(!expired_left, "idle retirement drops all expired scratch outside the kept sets");
+    ok &= check(churn_left == 5, "idle retirement keeps the peak set");
+    ok &= check(recent_present, "idle retirement does not count another frame");
+    ok &= check(lease_present, "budget and idle retirement preserve active leases");
     fx_scratch_release(pool, leased);
     fx_scratch_end_frame(pool, FX_SCRATCH_IDLE_FRAME_LIMIT);
-    wlr_egl_restore_context(&previous);
   }
 
-  // Disable blur and render 2 idle frames (with a tiny bg color change so passes execute).
-  wlr_scene_node_set_enabled(&blur->node, false);
+  // Change the background to force ordinary frames after deferral ends.
   const float bg_color3[4] = {0.3f, 0.3f, 0.4f, 1.0f};
   wlr_scene_rect_set_color(bg, bg_color3);
   render_frame(fixture, scene_output, &rendered);

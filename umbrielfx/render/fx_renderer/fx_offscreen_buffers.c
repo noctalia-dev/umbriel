@@ -134,10 +134,44 @@ void fx_scratch_release(struct fx_offscreen_buffers* fbos, struct fx_framebuffer
   }
 }
 
+static void scratch_retire(struct fx_scratch_pool* pool, uint32_t max_idle_frames, bool age) {
+  const uint32_t kept_set_limit = max_idle_frames > FX_SCRATCH_WORKING_SET_IDLE_FRAME_LIMIT
+      ? max_idle_frames
+      : FX_SCRATCH_WORKING_SET_IDLE_FRAME_LIMIT;
+  bool peak_left = false;
+  size_t out = 0;
+  for (size_t i = 0; i < pool->count; i++) {
+    struct fx_scratch_entry entry = pool->entries[i];
+    // Frame end counts the release frame as age one. Idle cleanup must not count it twice.
+    if (age && !entry.in_use && entry.idle_frames < UINT32_MAX) {
+      entry.idle_frames++;
+    }
+    const bool kept_set = entry.working_set || entry.peak_set;
+    if (!entry.in_use && entry.idle_frames > (kept_set ? kept_set_limit : max_idle_frames)) {
+      drop_framebuffer(&entry.fb);
+      continue;
+    }
+    peak_left |= entry.peak_set;
+    pool->entries[out++] = entry;
+  }
+  pool->count = out;
+  if (!peak_left) {
+    pool->peak_bytes = 0;
+  }
+}
+
+void fx_renderer_retire_output_scratch(struct wlr_output* output) {
+  struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_lookup(output);
+  if (fbos != NULL) {
+    scratch_retire(&fbos->scratch, FX_SCRATCH_IDLE_FRAME_LIMIT, false);
+  }
+}
+
 void fx_scratch_end_frame(struct fx_offscreen_buffers* fbos, uint32_t max_idle_frames) {
   if (fbos == NULL) {
     return;
   }
+
   struct fx_scratch_pool* pool = &fbos->scratch;
   // Leases are released before end_frame runs, so a buffer used this frame
   // still has idle_frames == 0 here.
@@ -163,40 +197,13 @@ void fx_scratch_end_frame(struct fx_offscreen_buffers* fbos, uint32_t max_idle_f
       pool->peak_bytes = leased_bytes;
     }
   }
-
-  const uint32_t working_set_limit = max_idle_frames > FX_SCRATCH_WORKING_SET_IDLE_FRAME_LIMIT
-      ? max_idle_frames
-      : FX_SCRATCH_WORKING_SET_IDLE_FRAME_LIMIT;
-  size_t out = 0;
-  for (size_t i = 0; i < pool->count; i++) {
-    struct fx_scratch_entry entry = pool->entries[i];
-    if (entry.in_use) {
-      entry.idle_frames = 0;
-      pool->entries[out++] = entry;
-      continue;
-    }
-    // A buffer used this frame reaches idle_frames == 1 here.
-    entry.idle_frames++;
-    const bool kept_set = entry.working_set || entry.peak_set;
-    if (entry.idle_frames > (kept_set ? working_set_limit : max_idle_frames)) {
-      drop_framebuffer(&entry.fb);
-      continue;
-    }
-    pool->entries[out++] = entry;
-  }
-  pool->count = out;
-  bool peak_left = false;
-  for (size_t i = 0; i < pool->count; i++) {
-    peak_left |= pool->entries[i].peak_set;
-  }
-  if (!peak_left) {
-    pool->peak_bytes = 0;
-  }
+  scratch_retire(pool, max_idle_frames, true);
 
   // Only buffers outside the working and peak sets and beyond the original
-  // two-frame grace period count toward this budget; the oldest go first. Never
-  // evict a live lease or those sets: a blur chain on a large output exceeds
-  // the budget on its own (at 5120x2160 in FP16 the full-size buffer is 84 MiB).
+  // two-frame grace period count toward this budget, even when age-based
+  // eviction is deferred; the oldest go first. Never evict a live lease or
+  // those sets: a blur chain on a large output exceeds the budget on its own
+  // (at 5120x2160 in FP16 the full-size buffer is 84 MiB).
   uint64_t idle_bytes = 0;
   for (size_t i = 0; i < pool->count; i++) {
     const struct fx_scratch_entry* entry = &pool->entries[i];

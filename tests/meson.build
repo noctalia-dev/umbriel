@@ -504,7 +504,7 @@ xwayland_dialog_client = executable(
 xwayland_popup_client = executable(
   'xwayland-popup-client',
   ['harness/clients/xwayland_popup_client.cpp'],
-  dependencies: [xcb_dep],
+  dependencies: [xcb_dep, xcb_icccm_dep],
 )
 
 xwayland_input_client = executable(

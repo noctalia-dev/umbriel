@@ -83,7 +83,8 @@ shot_settled "$neighbour" "$UMBRIEL_RUNTIME_DIR/neighbour-ov-base.png"
 for i in 2 3 4 5; do spawn "bleed-$i"; done
 wait_windows 5
 "$UMBRIEL" clock-advance 2000
-for _ in $(seq 6); do "$UMBRIEL" msg window-focus-left > /dev/null; "$UMBRIEL" clock-advance 2000; done
+"$UMBRIEL" msg column-focus-first > /dev/null
+"$UMBRIEL" clock-advance 2000
 
 edge=$((home_x + 1280))
 "$UMBRIEL" windows --json | jq -c '[.[] | {title, x, w}] | sort_by(.x)'

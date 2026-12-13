@@ -54,6 +54,8 @@ namespace umbriel {
     // Scratchpads sit above windows, or above fullscreen while a shown pad would otherwise be hidden behind it.
     // Anchoring to the root below keeps a drag root lifted above the pads there.
     void placeScratchpads(bool overFullscreen) const;
+    // While the overview opens, hidden pads fade out above it rather than under its previews.
+    void liftScratchpadsAboveOverview() const;
     void raiseLock() const;
     // Creates the border light root above drag icons, or destroys it and unregisters it from the scene.
     void setEffectLight(bool present);

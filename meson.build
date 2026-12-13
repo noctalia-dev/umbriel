@@ -45,8 +45,8 @@ configure_file(
   configuration: umbriel_data_dir_config,
 )
 init_system = get_option('init')
-systemd_session_services = init_system in ['both', 'systemd']
-dinit_session_services = init_system in ['both', 'dinit']
+systemd_session_services = init_system in ['all', 'systemd']
+dinit_session_services = init_system in ['all', 'dinit']
 session_services_config = configuration_data()
 session_services_config.set10('UMBRIEL_SYSTEMD_SESSION_SERVICES', systemd_session_services)
 configure_file(output: 'umbriel_session_services.h', configuration: session_services_config)
@@ -1123,7 +1123,7 @@ start_umbriel = configure_file(
 )
 if build_tests
   test_launchers = {}
-  foreach init_mode : ['both', 'systemd', 'dinit', 'none']
+  foreach init_mode : ['all', 'systemd', 'dinit', 'none']
     test_session_config = configuration_data()
     test_session_config.set('UMBRIEL_EXECUTABLE', '/bin/sh')
     test_session_config.set('UMBRIEL_INIT', init_mode)
@@ -1138,7 +1138,7 @@ if build_tests
   test(
     'session-launcher',
     find_program('bash'),
-    args: [files('tests/session_launcher.sh'), test_launchers['both']],
+    args: [files('tests/session_launcher.sh'), test_launchers['all']],
   )
   test(
     'session-packaging',
@@ -1147,7 +1147,7 @@ if build_tests
       files('tests/session_packaging.py'),
       meson.current_build_dir(),
       init_system,
-      test_launchers['both'],
+      test_launchers['all'],
       test_launchers['systemd'],
       test_launchers['dinit'],
       test_launchers['none'],

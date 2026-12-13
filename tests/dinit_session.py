@@ -147,9 +147,12 @@ def main():
             "MESA_LOADER_DRIVER_OVERRIDE", "WLR_RENDERER", "EGL_PLATFORM", "ASAN_OPTIONS", "LSAN_OPTIONS",
         )
         environment = {name: os.environ[name] for name in runtime_variables if name in os.environ}
+        # The launcher gives the compositor its own process group only when setsid is on its PATH, which on Nix
+        # need not share a directory with the other tools.
+        new_group = shutil.which("setsid") is not None
         command_directories = list(dict.fromkeys(
             str(Path(shutil.which(name)).parent)
-            for name in ("awk", "xargs", "sleep", "bash", "dbus-daemon")))
+            for name in ("awk", "xargs", "sleep", "bash", "dbus-daemon", *(("setsid",) if new_group else ()))))
         environment.update(
             HOME=str(root / "home"), SHELL=login_shell,
             XDG_RUNTIME_DIR=str(root), XDG_CONFIG_HOME=str(root / "config"),
@@ -240,7 +243,8 @@ def main():
             pid = compositor_pid()
             fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
             assert int(fields[1]) == launcher_process.pid, "compositor is not a child of the launcher"
-            assert int(fields[2]) == pid, "compositor does not lead its own process group"
+            if new_group:
+                assert int(fields[2]) == pid, "compositor does not lead its own process group"
         def ipc(*args):
             return subprocess.run([str(binary), *args], env=dict(environment,
                                   UMBRIEL_SOCKET=str(root / "umbriel-wayland-0.sock")),

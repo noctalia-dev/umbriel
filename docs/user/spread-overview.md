@@ -34,7 +34,7 @@ Each output shows a strip of live miniatures of its workspaces, with each worksp
 
 Windows travel from their desktop positions. Inactive workspaces supply virtual origins above or below, or to the left or right, following each output's [`workspace_axis`](workspaces-configuration.md#workspace-axis). The grid assigns windows to nearby slots to reduce crossings, and never enlarges a window past its own size.
 
-Each output shows its active workspace's background as a rounded inset behind the grid: the mirrored wallpaper with `workspace_wallpaper = true`, otherwise the `workspace_background` fill. Its corners follow `appearance.corner_radius` and its shadow follows `[appearance.shadow]`.
+Each output shows its active workspace's background as a rounded inset behind the grid: the mirrored wallpaper with `workspace_wallpaper = true`, otherwise the `workspace_background` fill. Its corners follow `appearance.corner_radius` and its shadow follows `[appearance.shadow]`. Workspace thumbnails scale the shadow's softness and offset to their size.
 
 Pinned and minimized windows are included. Attached dialogs appear with their parent, and scratchpads are hidden as in the workspace overview.
 
