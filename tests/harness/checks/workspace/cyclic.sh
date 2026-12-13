@@ -21,7 +21,10 @@ expect_workspace() {
 }
 
 window_workspace() {
-  "$UMBRIEL" windows --json | jq -r --arg t "$1" '.[] | select(.title == $t) | .workspace'
+  local ws_id
+  ws_id=$("$UMBRIEL" windows --json | jq -r --arg t "$1" '.[] | select(.title == $t) | .workspace')
+  [[ -n $ws_id ]] || return 0
+  "$UMBRIEL" workspaces --json | jq -r --arg id "$ws_id" '.[] | select(.id == $id) | "\(.output):\(.index)"'
 }
 
 # Moves reach the workspace through layout reconciliation, so poll rather than
@@ -91,7 +94,7 @@ expect_window_at cyclic-a "HEADLESS-1:3" "window-move-or-workspace-up on the fir
 # Without the key the step stops at the ends.
 sed -i 's/^cyclic_workspaces = true$/cyclic_workspaces = false/' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 expect_workspace 1 "workspace-switch back to the first workspace"
 "$UMBRIEL" msg workspace-previous > /dev/null
 expect_workspace 1 "workspace-previous without the key"

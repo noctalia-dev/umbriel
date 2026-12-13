@@ -82,6 +82,8 @@ An X11 window with `WM_HINTS.input = False` and no `WM_TAKE_FOCUS` protocol uses
 
 `View::acceptsKeyboardFocus()` reads wlroots' ICCCM input-model classification. The focus manager rejects NoInput targets before changing activation, window recency, or workspace focus. The seat-focus mechanism checks the same eligibility, and replacement focus skips NoInput windows. If a focused client changes its hints to NoInput, Umbriel clears its keyboard focus and selects an eligible replacement. Pointer hit testing and delivery remain available.
 
+A plain top-level is exempt: a NoInput window with no transient parent and a normal or undeclared window type, such as xeyes or xclock, takes focus like any other window so keybinds can still move or close it. wlroots then sends it `WM_TAKE_FOCUS` without setting X input focus.
+
 This follows window hints rather than Steam titles or application identities. An `Input=False` client that implements `WM_TAKE_FOCUS` has a different input model and is not classified as NoInput.
 
 One `Input=False` window is refused focus whatever its input model: a utility window transient for another X11 window, such as a completion list under a search field. It remains a managed View, so workspaces, the overview, and stacking treat it as usual, but it never takes the keyboard from its parent. It also floats at the position its client requested, even when a window rule tiles the application, because centering it over the parent would detach it from the field it belongs to. A change to its hints or transient parent refreshes keyboard eligibility. [`protocol/xwayland_popup_classification`](../../tests/harness/checks/protocol/xwayland_popup_classification.sh) covers placement and typing across remaps.

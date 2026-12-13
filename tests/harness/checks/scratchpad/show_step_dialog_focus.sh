@@ -120,9 +120,10 @@ TRANSIENT_FOREIGN_HANDLE="$handle" "$CLIENT" focus-dialog 200 150 > "$UMBRIEL_RU
 wait_for_window focus-dialog
 focus_dialog
 "$UMBRIEL" msg window-restore-from-scratchpad > /dev/null
+home_ws=$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.output == "HEADLESS-1" and .index == 1) | .id')
 restored_dialog=$(window_of focus-dialog | jq -r '"\(.scratchpad)|\(.workspace)"')
 restored_parent=$(window_of focus-parent | jq -r '"\(.scratchpad)|\(.workspace)"')
-if [[ $restored_parent != "|HEADLESS-1:1" || $restored_dialog != "$restored_parent" ]]; then
+if [[ $restored_parent != "|$home_ws" || $restored_dialog != "$restored_parent" ]]; then
   echo "restore took out [parent: '$restored_parent', dialog: '$restored_dialog'] instead of the parent: $(windows)"
   exit 1
 fi

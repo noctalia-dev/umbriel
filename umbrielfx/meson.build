@@ -42,14 +42,27 @@ umbrielfx_sources = files(
   'types/fx/clipped_region.c',
   'types/linux_drm_syncobj.c',
   'types/output/output.c',
+  'types/scene/blur_damage.c',
   'types/scene/capture.c',
+  'types/scene/capture_policy.c',
+  'types/scene/clip.c',
+  'types/scene/dim.c',
   'types/scene/drag_icon.c',
+  'types/scene/effects.c',
+  'types/scene/fx_nodes.c',
   'types/scene/layer_shell_v1.c',
   'types/scene/linked_node.c',
+  'types/scene/output_color.c',
+  'types/scene/output_effects.c',
   'types/scene/output_layout.c',
+  'types/scene/presentation.c',
+  'types/scene/render_animation.c',
+  'types/scene/render_capture.c',
+  'types/scene/render_fx_nodes.c',
   'types/scene/scene_guard.c',
   'types/scene/subsurface_tree.c',
   'types/scene/surface.c',
+  'types/scene/update.c',
   'types/scene/wlr_scene.c',
   'types/scene/xdg_shell.c',
   'util/array.c',
@@ -148,6 +161,7 @@ foreach shader : [
   'corner_alpha.frag',
   'effect_light.frag',
   'gradient.frag',
+  'icc_lut.frag',
   'output.frag',
   'quad.frag',
   'quad_grad.frag',
@@ -214,6 +228,8 @@ if build_tests
     build_by_default: false,
   )
   foreach case_name : [
+    'blur-region-alignment',
+    'shadow-fractional-alignment',
     'implicit-srgb-target',
     'scene-unset-primaries',
     'scene-custom-color',
@@ -250,6 +266,10 @@ if build_tests
     'shared-sdr-capture-storage-change',
     'capture-read-format',
     'framebuffer-texture-binding',
+    'external-texture-sampler-units',
+    'sdr-composition-selection',
+    'sdr-composition-10bit-selection',
+    'sdr-composition-alpha-copy',
   ]
     test(
       'color-' + case_name,
@@ -258,6 +278,30 @@ if build_tests
       suite: 'umbrielfx',
     )
   endforeach
+
+  umbrielfx_readback_test = executable(
+    'umbrielfx-readback-test',
+    'tests/readback.c',
+    c_args: umbrielfx_c_args,
+    dependencies: umbrielfx_deps,
+    include_directories: [umbrielfx_inc, umbrielfx_internal_inc],
+    link_with: umbrielfx_lib,
+    build_by_default: false,
+  )
+  foreach case_name : ['linear-target', 'linear-shm-capture', 'full-format-avoids-readback']
+    test('readback-' + case_name, umbrielfx_readback_test, args: case_name, suite: 'umbrielfx')
+  endforeach
+
+  umbrielfx_render_timer_test = executable(
+    'umbrielfx-render-timer-test',
+    'tests/render_timer.c',
+    c_args: umbrielfx_c_args,
+    dependencies: umbrielfx_deps,
+    include_directories: [umbrielfx_inc, umbrielfx_internal_inc],
+    link_with: umbrielfx_lib,
+    build_by_default: false,
+  )
+  test('render-timer-duration-after-finish', umbrielfx_render_timer_test, suite: 'umbrielfx')
 
   umbrielfx_capture_pacing_test = executable(
     'umbrielfx-capture-pacing-test',
@@ -285,6 +329,7 @@ if build_tests
     build_by_default: false,
   )
   foreach case_name : [
+    'capture-scheduling',
     'kinds',
     'reads',
     'uniforms',
@@ -294,6 +339,10 @@ if build_tests
     'persistent-scene',
     'occlusion',
     'background-clear',
+    'fractional-geometry',
+    'fractional-snapshot',
+    'fractional-occlusion',
+    'continuous-sampling',
     'damage-confinement',
     'whole-box-invalidation',
     'transient-policy',
@@ -302,6 +351,7 @@ if build_tests
     'offscreen-margin',
     'effect-bounds',
     'border-geometry',
+    'blur-bounds',
     'border-geometry-tree',
     'border-light',
     'border-light-capture',
@@ -314,6 +364,7 @@ if build_tests
     'capture-policy',
     'capture-policy-encoding',
     'capture-feedback',
+    'freeze-history',
     'workspace-reveal',
     'in-place-feedback',
     'capture-composition',
@@ -323,6 +374,23 @@ if build_tests
     'audio-spectrum',
   ]
     test('effects-' + case_name, umbrielfx_effects_test, args: case_name, suite: 'umbrielfx')
+  endforeach
+
+  umbrielfx_perf_budget_test = executable(
+    'umbrielfx-perf-budget-test',
+    'tests/perf_budget.c',
+    c_args: umbrielfx_c_args,
+    dependencies: umbrielfx_deps,
+    include_directories: [umbrielfx_inc, umbrielfx_internal_inc],
+    link_with: umbrielfx_lib,
+    build_by_default: false,
+  )
+  foreach case_name : [
+    'scratch-pool-eviction',
+    'persistent-cache-eviction',
+    'update-batch',
+  ]
+    test('perf-budget-' + case_name, umbrielfx_perf_budget_test, args: case_name, suite: 'umbrielfx')
   endforeach
 
   # Renderer ownership and descriptor stability against a real GPU. It takes

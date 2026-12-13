@@ -4,11 +4,13 @@
 #include "core/animation.h"
 #include "scene/effect_audio.h"
 #include "scene/effect_ledger.h"
+#include "scene/live_effect_uniforms.h"
 
 #include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -53,6 +55,9 @@ namespace umbriel {
     // The drag slot's built-in deformation program, compiled by prepare() for the current renderer. Null while
     // animations or windows_drag.physics are off, or when it failed to compile.
     fx_effect_shader* deformationShader() const;
+    // The resize slot's built-in crossfade program, compiled by prepare() for the current renderer. Null while
+    // animations or windows_resize are off, or when it failed to compile.
+    fx_effect_shader* resizeCrossfadeShader() const;
     // The preset bound to an animation event through `effect =`, or null (also null for the built-in fade).
     const EffectPreset* animationPreset(AnimationEvent event) const;
     // The animation clock in seconds, read only when a program needs it. Measured from an epoch
@@ -74,6 +79,8 @@ namespace umbriel {
     void setSuspended(bool suspended);
     void setAudio(const EffectAudio& audio);
     const EffectAudio& audio() const { return m_audio; }
+    void setLiveUniforms(Output& output, const std::optional<LiveEffectUniforms>& snapshot);
+    const LiveEffectUniforms* liveUniforms(const Output& output) const;
     // Records an instance; schedules its output's effect frame when that output gains its first eligible instance.
     void updateInstance(const void* owner, const EffectInstanceState& state);
     void removeInstance(const void* owner);
@@ -106,6 +113,7 @@ namespace umbriel {
     std::map<std::string, Entry, std::less<>> m_programs;
     std::shared_ptr<fx_effect_shader> m_builtinFade;
     std::shared_ptr<fx_effect_shader> m_deformation; // null once compilation failed
+    std::shared_ptr<fx_effect_shader> m_resizeCrossfade;
     bool m_deformationCompiled = false;
     bool m_persistentReferenced = false;
     bool m_inPlaceReferenced = false;
@@ -116,6 +124,7 @@ namespace umbriel {
     const wlr_output* m_pointerWlrOutput = nullptr; // under the pointer at the last forward
     bool m_pointerVisible = false;
     EffectLedger m_ledger;
+    std::map<const Output*, LiveEffectUniforms> m_liveUniforms;
     EffectAudio m_audio{}; // bands and availability
     mutable uint64_t m_clockEpochMsec = 0;
     mutable bool m_clockEpochSet = false;

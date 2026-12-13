@@ -34,7 +34,7 @@ namespace umbriel {
       return it != loaded.outputs.end() ? &*it : nullptr;
     }
 
-    // A count, a list of names, or "dynamic".
+    // A count, a list of names, "global", or "dynamic".
     void parseOutputWorkspaces(const toml::node& node, const std::string& path, OutputRule& rule) {
       if (const auto count = node.value<std::int64_t>()) {
         if (*count < 1 || *count > static_cast<std::int64_t>(kMaxWorkspaces)) {
@@ -71,9 +71,16 @@ namespace umbriel {
         }
         return;
       }
-      if (node.value<std::string>() != "dynamic") {
-        errorAt(node.source(), R"({} must be a count, a name array, or "dynamic")", path);
+      if (const auto value = node.value<std::string>()) {
+        if (*value == "dynamic") {
+          return;
+        }
+        if (*value == "global") {
+          rule.workspaces = OutputRule::GlobalWorkspaces{};
+          return;
+        }
       }
+      errorAt(node.source(), R"({} must be a count, a name array, "global", or "dynamic")", path);
     }
 
     // Same "~" semantics as include paths; other placeholders are not
@@ -173,7 +180,8 @@ namespace umbriel {
                {.name = "horizontal", .value = WorkspaceAxis::Horizontal}}
           ),
           custom<O>(
-              "workspaces", KeyDescription("int_or_string_array").withValues({"dynamic"}).withRange(1, kMaxWorkspaces),
+              "workspaces",
+              KeyDescription("int_or_string_array").withValues({"dynamic", "global"}).withRange(1, kMaxWorkspaces),
               [](const toml::node& node, const std::string& path, O& target, registry::ReadContext&) {
                 parseOutputWorkspaces(node, path, target);
               },
@@ -185,7 +193,11 @@ namespace umbriel {
                 const auto value = node.value<std::string>();
                 OutputMode mode;
                 if (!value || !parseOutputMode(*value, mode)) {
-                  warnAt(node.source(), R"(ignoring {} (expected "WIDTHxHEIGHT" or "WIDTHxHEIGHT@HZ"))", path);
+                  warnAt(
+                      node.source(),
+                      R"(ignoring {} (expected "WIDTHxHEIGHT", "WIDTHxHEIGHT@HZ", "highest_refresh" or "highest_resolution"))",
+                      path
+                  );
                 } else {
                   target.mode = mode;
                 }
@@ -196,19 +208,29 @@ namespace umbriel {
               [](const toml::node& node, const std::string& path, O& target, registry::ReadContext&) {
                 const auto* position = node.as_array();
                 bool valid = position != nullptr && position->size() == 2;
-                std::array<int, 2> parsed{};
-                for (size_t index = 0; valid && index < parsed.size(); ++index) {
+                std::array<std::int64_t, 2> raw{};
+                for (size_t index = 0; valid && index < raw.size(); ++index) {
                   const auto value = (*position)[index].value<std::int64_t>();
                   valid = value.has_value();
                   if (valid) {
-                    parsed[index] = static_cast<int>(
-                        std::clamp(*value, static_cast<std::int64_t>(-100000), static_cast<std::int64_t>(100000))
-                    );
+                    raw[index] = *value;
                   }
                 }
                 if (!valid) {
                   warnAt(node.source(), "ignoring {} (expected [x, y] integers)", path);
                 } else {
+                  std::array<int, 2> parsed{};
+                  for (size_t index = 0; index < parsed.size(); ++index) {
+                    const auto clamped =
+                        std::clamp(raw[index], static_cast<std::int64_t>(-100000), static_cast<std::int64_t>(100000));
+                    if (clamped != raw[index]) {
+                      warnAt(
+                          (*position)[index].source(), "{}[{}] = {} out of range, clamped to {}", path, index,
+                          raw[index], clamped
+                      );
+                    }
+                    parsed[index] = static_cast<int>(clamped);
+                  }
                   target.position = parsed;
                 }
               }
@@ -284,6 +306,27 @@ namespace umbriel {
       }
       if (const toml::node* minNode = keys.node("min_workspaces"); minNode != nullptr && rule.workspaces) {
         errorAt(minNode->source(), "{} requires dynamic workspaces", keys.qualified("min_workspaces"));
+      }
+      if (rule.workspaces) {
+        if (const auto* names = std::get_if<std::vector<std::string>>(&*rule.workspaces)) {
+          const toml::source_region source =
+              keys.node("workspaces") != nullptr ? keys.node("workspaces")->source() : key.source();
+          for (const std::string& wsName : *names) {
+            for (const OutputRule& existing : loaded.outputs) {
+              if (!existing.workspaces) {
+                continue;
+              }
+              const auto* otherNames = std::get_if<std::vector<std::string>>(&*existing.workspaces);
+              if (otherNames != nullptr && std::ranges::contains(*otherNames, wsName)) {
+                errorAt(
+                    source, "output.{}.workspaces duplicates global workspace name '{}' already assigned to '{}'", name,
+                    wsName, existing.name
+                );
+                break;
+              }
+            }
+          }
+        }
       }
       loaded.outputs.push_back(std::move(rule));
       recordRuleEffect(context, keys, "screen_effect", EffectKind::Screen, [&loaded, name] {

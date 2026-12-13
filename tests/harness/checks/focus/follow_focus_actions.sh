@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # harness: outputs=2
 # follows_focus keeps the pointer on the focused window after an ID-targeted focus, an in-workspace move, an output
-# focus action, a foreign-toplevel activation such as a taskbar or dock request, and an overview shortcut selection.
+# focus action, a foreign-toplevel activation, and an overview shortcut selection.
 set -euo pipefail
 
 readonly BTN_LEFT=272
@@ -47,9 +47,7 @@ window_x() { windows | jq -r --arg id "$1" '.[] | select(.id == $id) | .x'; }
 window_center_x() { windows | jq -r --arg id "$1" '.[] | select(.id == $id) | (.x + .w / 2 | floor)'; }
 window_center_y() { windows | jq -r --arg id "$1" '.[] | select(.id == $id) | (.y + .h / 2 | floor)'; }
 window_output() {
-  local workspace
-  workspace=$(windows | jq -r --arg id "$1" '.[] | select(.id == $id) | .workspace')
-  echo "${workspace%%:*}"
+  windows | jq -r --arg id "$1" '.[] | select(.id == $id) | .output'
 }
 output_x() {
   "$UMBRIEL" outputs | awk -v name="$1" '$1 == name {found = 1; next} found && /Position:/ {split($2, p, ","); print p[1]; exit}'
@@ -97,7 +95,7 @@ wait_for_windows 5
 
 first_id=$(window_id follow-first)
 second_id=$(window_id follow-second)
-other_id=$(windows | jq -r '[.[] | select(.workspace | startswith("HEADLESS-2:"))] | sort_by(.x) | .[0].id')
+other_id=$(windows | jq -r '[.[] | select(.output == "HEADLESS-2")] | sort_by(.x) | .[0].id')
 first_output=$(window_output "$first_id")
 other_output=$(window_output "$other_id")
 if [[ $first_output == "$other_output" ]]; then
@@ -151,7 +149,7 @@ wait_for_active "$first_id"
 
 # Overview badges number the pointer's output first, left to right, so badge 3 selects the leftmost window on the
 # other output. The selection must move the pointer there once the overview closes.
-shortcut_id=$(windows | jq -r --arg prefix "$other_output:" '[.[] | select(.workspace | startswith($prefix))] | sort_by(.x) | .[0].id')
+shortcut_id=$(windows | jq -r --arg out "$other_output" '[.[] | select(.output == $out)] | sort_by(.x) | .[0].id')
 "$UMBRIEL" msg overview-open > /dev/null
 "$UMBRIEL" settle
 "$POINTER" 2560 720 tap 4

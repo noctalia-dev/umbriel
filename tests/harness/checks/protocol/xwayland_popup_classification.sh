@@ -434,4 +434,108 @@ expect_passive_utility passive-remapped
 type_key_to 45 "$parent_window"
 stop_client
 
+# An interactive, fixed-size tool can map before its owner. It follows the tile without taking focus or blocking it.
+sed -i '/^\[general\]$/a attach_modal_dialogs = false' "$UMBRIEL_CONFIG"
+cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
+[[window_rule]]
+match.title = "^xwayland-popup-toolbar$"
+default_fullscreen = true
+default_maximize_to_edges = true
+CONFIG
+"$UMBRIEL" msg config-reload > /dev/null
+"$UMBRIEL" msg window-toggle-maximize > /dev/null
+start_client toolbar
+send transient 'type utility' 'input true' fixed-position map
+expect_view_count 1
+expect_state waiting 'map=2 override=false type=utility x=200 y=150 w=300 h=160 .* max_horz=false max_vert=false fullscreen=false'
+expect_native_active
+send parent-map
+expect_view_count 2
+"$UMBRIEL" settle > /dev/null
+parent_id=$(views | jq -r '.[] | select(.title == "xwayland-popup-parent") | .id')
+parent_window=$(grep -o 'parent=0x[0-9a-f]*' "$client_log" | head -1 | cut -d= -f2)
+printf -v toolbar_window '0x%x' "$(sed -n 's/^ready window=//p' "$client_log")"
+# The parent moved from (40,40) to (8,8). Its tool started at (200,150).
+expect_state attached 'map=2 override=false type=utility x=168 y=118 w=300 h=160 input=false active=false .*'
+send 'geometry 1250 140 300 160'
+expect_state clamped 'map=2 override=false type=utility x=980 y=140 w=300 h=160 .*'
+send 'geometry 220 140 300 160' move-y
+expect_state toolbar 'map=2 override=false type=utility x=220 y=220 w=300 h=160 input=false active=false .*'
+expect_output_pixel toolbar 225 225 '48 96 144'
+type_key_to 46 "$parent_window"
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move 240 240 click 272 > /dev/null
+type_key_to 47 "$toolbar_window"
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move 620 300 click 272 > /dev/null
+type_key_to 48 "$parent_window"
+
+# Scroll the maximized parent away, then bring it back. Check actual X geometry as well as the rendered frame.
+native_id=$("$UMBRIEL" windows --json | jq -r --arg title "$NATIVE_TITLE" '.[] | select(.title == $title) | .id')
+"$UMBRIEL" msg window-focus "$native_id" > /dev/null
+"$UMBRIEL" settle > /dev/null
+views | jq -e 'all(.[]; .x >= 1280)' > /dev/null || { echo "did not scroll away: $(views)"; exit 1; }
+send unmap
+expect_view_count 1
+send map
+expect_view_count 2
+expect_native_active
+"$UMBRIEL" msg window-focus "$parent_id" > /dev/null
+expect_output_pixel toolbar-return 225 225 '48 96 144'
+expect_state returned 'map=2 override=false type=utility x=220 y=220 w=300 h=160 input=false active=false .*'
+
+# A rule on the owner detaches an existing tool. Re-enabling it restores the same offset.
+cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
+[[window_rule]]
+match.title = "^xwayland-popup-parent$"
+attach_to_parent = false
+CONFIG
+"$UMBRIEL" msg config-reload > /dev/null
+"$UMBRIEL" msg window-focus "$native_id" > /dev/null
+"$UMBRIEL" settle > /dev/null
+expect_state independent 'map=2 override=false type=utility x=220 y=220 w=300 h=160 .*'
+sed -i '/^attach_to_parent = false$/d' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+expect_native_active
+views | jq -e 'all(.[]; .x >= 1280)' > /dev/null || { echo "did not reattach: $(views)"; exit 1; }
+send parent-unmap
+expect_view_count 1
+views | jq -e '.[0] | .floating and .parent == "" and .visible and .x < 1280' > /dev/null ||
+  { echo "tool did not return as a visible float: $(views)"; exit 1; }
+stop_client
+
+cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
+[[window_rule]]
+match.title = "^xwayland-popup-(standalone|late)$"
+default_floating = true
+default_focused = true
+default_position = { x = 450, y = 330, anchor = "top_left" }
+CONFIG
+"$UMBRIEL" msg config-reload > /dev/null
+
+# Qt uses an unmapped group leader as the transient parent of a standalone tool.
+start_client standalone
+send transient 'type utility' 'input true grouped' fixed-position map
+expect_state standalone 'map=2 override=false type=utility x=450 y=330 w=300 h=160 input=true active=true .*'
+# A mapped group leader can be a real owner.
+send parent-map
+expect_view_count 2
+expect_state owned 'map=2 override=false type=utility x=168 y=118 w=300 h=160 input=false active=false .*'
+stop_client
+
+# Late hints attach a focused tool to a minimized owner. Typing must return to the visible window.
+start_client late
+send parent-map
+expect_managed
+"$UMBRIEL" msg window-toggle-floating > /dev/null
+"$UMBRIEL" msg window-minimize > /dev/null
+expect_native_active
+send transient 'type utility' 'input true' map
+expect_state before-hints 'map=2 override=false type=utility .* input=true active=true .*'
+send fixed-position
+expect_native_active
+expect_raw_focus_clear hidden-tool
+send unmap
+expect_view_count 1
+views | jq -e '.[0].minimized' > /dev/null || { echo "tool restored its owner: $(views)"; exit 1; }
+stop_client
+
 echo 'mapped X11 windows reclassify by popup type and override-redirect state while preserving client geometry and input'

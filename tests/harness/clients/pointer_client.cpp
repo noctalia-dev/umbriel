@@ -12,7 +12,8 @@
 // mark <label> prints the label on its own stdout line once every earlier command has been processed, so a check polls
 // for it instead of sleeping. hold keeps the current input state until a line or end of input arrives on stdin, so a
 // check can hold a drag across its screenshots and release it by writing to the client's stdin. A leading
-// keyboard-only creates no pointer, for a client that only supplies a keyboard.
+// keyboard-only creates no pointer, for a client that only supplies a keyboard. A leading output <name> maps the
+// pointer's absolute coordinates to that output instead of the whole layout.
 
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
@@ -36,6 +37,30 @@ namespace {
     wl_seat* seat = nullptr;
     zwlr_virtual_pointer_manager_v1* pointerManager = nullptr;
     zwp_virtual_keyboard_manager_v1* keyboardManager = nullptr;
+    std::string outputName;
+    wl_output* output = nullptr;
+  };
+
+  void
+  outputGeometry(void*, wl_output*, int32_t, int32_t, int32_t, int32_t, int32_t, const char*, const char*, int32_t) {}
+  void outputMode(void*, wl_output*, uint32_t, int32_t, int32_t, int32_t) {}
+  void outputDone(void*, wl_output*) {}
+  void outputScale(void*, wl_output*, int32_t) {}
+  void outputName(void* data, wl_output* output, const char* name) {
+    auto& state = *static_cast<State*>(data);
+    if (state.outputName == name) {
+      state.output = output;
+    }
+  }
+  void outputDescription(void*, wl_output*, const char*) {}
+
+  constexpr wl_output_listener kOutputListener = {
+      .geometry = outputGeometry,
+      .mode = outputMode,
+      .done = outputDone,
+      .scale = outputScale,
+      .name = outputName,
+      .description = outputDescription,
   };
 
   void handleGlobal(void* data, wl_registry* registry, uint32_t name, const char* interface, uint32_t version) {
@@ -50,6 +75,9 @@ namespace {
       state->keyboardManager = static_cast<zwp_virtual_keyboard_manager_v1*>(
           wl_registry_bind(registry, name, &zwp_virtual_keyboard_manager_v1_interface, 1)
       );
+    } else if (std::strcmp(interface, wl_output_interface.name) == 0 && !state->outputName.empty() && version >= 4) {
+      auto* output = static_cast<wl_output*>(wl_registry_bind(registry, name, &wl_output_interface, 4));
+      wl_output_add_listener(output, &kOutputListener, state);
     }
   }
 
@@ -173,13 +201,23 @@ int main(int argc, char** argv) {
   const auto extentWidth = static_cast<uint32_t>(std::stoi(argv[1]));
   const auto extentHeight = static_cast<uint32_t>(std::stoi(argv[2]));
 
+  std::vector<std::string> args(argv + 3, argv + argc);
+  State state;
+  if (args.front() == "output") {
+    if (args.size() < 3) {
+      std::println(stderr, "pointer-client: output needs a name and at least one command");
+      return EXIT_FAILURE;
+    }
+    state.outputName = args[1];
+    args.erase(args.begin(), args.begin() + 2);
+  }
+
   wl_display* display = wl_display_connect(nullptr);
   if (display == nullptr) {
     std::println(stderr, "pointer-client: cannot connect to WAYLAND_DISPLAY");
     return EXIT_FAILURE;
   }
 
-  State state;
   wl_registry* registry = wl_display_get_registry(display);
   wl_registry_add_listener(registry, &kRegistryListener, &state);
   wl_display_roundtrip(display);
@@ -189,14 +227,24 @@ int main(int argc, char** argv) {
     return EXIT_FAILURE;
   }
 
-  std::vector<std::string> args(argv + 3, argv + argc);
+  if (!state.outputName.empty()) {
+    wl_display_roundtrip(display);
+    if (state.output == nullptr || zwlr_virtual_pointer_manager_v1_get_version(state.pointerManager) < 2) {
+      std::println(stderr, "pointer-client: cannot create a virtual pointer on output '{}'", state.outputName);
+      return EXIT_FAILURE;
+    }
+  }
   const bool keyboardOnly = args.front() == "keyboard-only";
   if (keyboardOnly) {
     args.erase(args.begin());
   }
   zwlr_virtual_pointer_v1* pointer = nullptr;
   if (!keyboardOnly) {
-    pointer = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(state.pointerManager, state.seat);
+    pointer = state.output != nullptr
+        ? zwlr_virtual_pointer_manager_v1_create_virtual_pointer_with_output(
+              state.pointerManager, state.seat, state.output
+          )
+        : zwlr_virtual_pointer_manager_v1_create_virtual_pointer(state.pointerManager, state.seat);
     if (pointer == nullptr) {
       std::println(stderr, "pointer-client: failed to create a virtual pointer");
       return EXIT_FAILURE;

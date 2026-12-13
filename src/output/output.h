@@ -7,8 +7,11 @@
 #include "output/frame_schedule.h"
 #include "output/hdr_metadata.h"
 #include "output/hdr_transition.h"
+#include "output/page_flip_retry.h"
+#include "output/vrr_transition.h"
 #include "scene/effect_audio.h"
 #include "scene/effect_selection.h"
+#include "scene/live_effect_uniforms.h"
 
 #include <array>
 #include <cstdint>
@@ -21,6 +24,7 @@
 struct wlr_gamma_control_v1;
 struct wlr_output;
 struct wlr_output_state;
+struct wlr_output_head_v1_state;
 struct wlr_buffer;
 struct wlr_output_layout_output;
 struct wlr_scene_rect;
@@ -35,10 +39,12 @@ extern "C" {
 
 namespace umbriel {
 
+  enum class FormatCommitResult : uint8_t;
   enum class FormatTier : uint8_t;
   enum class HdrMode;
   enum class SdrGamut;
   enum class SdrTransfer;
+  class OutputZoom;
   class Server;
   class View;
   class WorkspaceGroup;
@@ -90,11 +96,13 @@ namespace umbriel {
     // Asks for a frame on behalf of persistent effects.
     void scheduleEffectFrame();
     void scheduleAudioFrame();
+    void scheduleLiveUniformsFrame();
     // Pushes the effect capture policy and the screen and cursor presets to this output's scene. Detached while
     // effects are suspended; the instances are visible only while the output is enabled.
     void applyOutputEffects();
     EffectSlot& screenEffectSlot() { return m_screenEffectSlot; }
     const EffectSlot& screenEffectSlot() const { return m_screenEffectSlot; }
+    OutputZoom& zoom() { return *m_zoom; }
     // Captures are released only by a built frame: asks for one when the last frame kept effects out of a capture.
     void scheduleEffectCaptureRelease();
     // Drawn frames that advanced persistent effects' time.
@@ -102,6 +110,7 @@ namespace umbriel {
     // Seconds persistent effects on this output draw at. Advances on effect frames, follows the clock while nothing
     // here needs them, and holds the frozen instant while the clock is frozen.
     float effectSeconds() const { return m_effectSeconds; }
+    double latestVblankMsec() const;
     // Effect instances on this output that need frames of their own.
     unsigned effectEligible() const;
     void onGammaChanged(wlr_gamma_control_v1* control);
@@ -112,6 +121,10 @@ namespace umbriel {
     // been closed safely.
     void adoptOutputManagerEnabled(bool enabled);
     void applyOutputManagerLayout(int x, int y);
+    // Stage the configured mode, scale, transform and position on an
+    // output-management head that enables this output. The head otherwise
+    // copies the live backend state, which a never-lit connector lacks.
+    void stageConfiguredHead(wlr_output_head_v1_state& head) const;
     // DPMS power is independent of logical enablement. A powered-off output
     // stays in the logical layout with its workspace and windows intact.
     [[nodiscard]] bool setPowered(bool powered);
@@ -147,6 +160,7 @@ namespace umbriel {
     // staged: the frame paths' sdrGamutStaged decision, exposed for frame
     // builders outside Output (the output-management test-frame path).
     wlr_color_transform* stagedSdrGamutTransform() const;
+    bool sdrCalibrationStaged() const { return m_sdrCalibration && stagedSdrGamutTransform() != nullptr; }
     // Content decode for a sampled panel curve, shared with the descriptions
     // that advertise it. Null when the curve is named or an exact power.
     const SharedColorTransform& panelDecodeTransform() const { return m_panelDecodeTransform; }
@@ -182,7 +196,6 @@ namespace umbriel {
       DirectScanoutState m_state;
       wl_listener m_commit{};
     };
-    bool clientTearingHintAsync(const View* view) const;
     bool tearingEligible(View* view) const;
     View* tearingCandidate() const;
     void resetTearingState();
@@ -210,6 +223,8 @@ namespace umbriel {
     void updateHdr();
     void forgetHdrView(const View* view);
     void markBlurBackgroundDirty();
+    bool shouldDeferScratchRetirement() const;
+    void scheduleScratchRetirement();
     void scheduleFullFrame();
     // Commit this custom mode and arrange around it. `refreshMHz` paces frames; 0 keeps the backend's default.
     void applyMode(int width, int height, int refreshMHz = 0);
@@ -246,6 +261,9 @@ namespace umbriel {
     // Full configuration stages geometry. Frame-bound HDR transitions reuse
     // the live geometry and carry a freshly rendered scene buffer.
     [[nodiscard]] bool applyConfiguredState(bool stageGeometry = true);
+    // Render and commit a staged configured state; sets `deferredForPageFlip` when the commit waits for a page flip.
+    FormatCommitResult
+    commitConfiguredFrame(const wlr_output_state& state, bool stageGeometry, bool* deferredForPageFlip);
     bool autoHdrEligible(const View* view) const;
     View* findAutoHdrCandidate() const;
     bool configuredVrrEnabled() const;
@@ -254,9 +272,11 @@ namespace umbriel {
     void updateSceneSdrWhite();
     void updateSceneHdrWhitePoint(wlr_gamma_control_v1* control);
     void armFrameRetry();
+    void armScratchRetirementIdle();
     DirectScanoutState builtDirectScanout() const;
     void recordDirectScanout(const DirectScanoutState& state, uint32_t commitSeq);
     void armEffectFrame(uint64_t nowMsec);
+    bool liveUniformsPending() const;
     // Render locks other than this output's animation lock.
     int externalRenderLocks() const;
     // A capture holding `captureLocks` must see frames without in-place effects.
@@ -264,6 +284,8 @@ namespace umbriel {
     bool captureExclusionPending(int captureLocks) const;
     void disarmEffectFrame();
     wlr_output_layout_output* addToLayout();
+    // The configured position, or where addToLayout would place the output automatically.
+    std::array<int, 2> configuredPosition() const;
     void arrangeLayer(wlr_scene_tree* tree, const wlr_box* fullArea, wlr_box* usableArea, bool exclusive);
     void updateOptimizedBlur(const wlr_box& fullArea);
     void updateHdrAvailability(bool activationRejected = false);
@@ -280,6 +302,7 @@ namespace umbriel {
     // Cached SDR gamut transform, staged as the scene's supplied transform
     // while a characterization is active and sdr_gamut is "srgb".
     ColorTransformPtr m_sdrGamutTransform;
+    bool m_sdrCalibration = false;
     // Cached panel characterization feeding protocol descriptions and
     // diagnostics. Populated for both sdr_gamut policies ("native" stages no
     // transform at all but the panel is still characterized).
@@ -302,7 +325,7 @@ namespace umbriel {
     wlr_scene_optimized_blur* m_optimizedBlur = nullptr;
     std::unique_ptr<WorkspaceGroup> m_workspaceGroup;
     wlr_box m_localUsableArea{};
-    wlr_box m_loggedUsableArea{};
+    wlr_box m_arrangedUsableArea{};
     int m_arrangedLayoutX = 0;
     int m_arrangedLayoutY = 0;
 
@@ -324,6 +347,8 @@ namespace umbriel {
     std::optional<FormatTier> m_vrrDroppedTier;
     bool m_fullscreenHdrRequested = false;
     HdrTransition m_hdrTransition;
+    VrrTransition m_vrrTransition;
+    PageFlipRetry m_pageFlipRetry; // deferred apply while a page-flip is pending
     // Retain an activation rejection until an explicit output reconfiguration
     // probes support again. Ordinary SDR frames must not re-advertise it.
     bool m_hdrAvailable = false;
@@ -338,15 +363,19 @@ namespace umbriel {
     unsigned m_failedFrameCommits = 0; // frame commits failed in a row; paces armFrameRetry()
     wl_event_source* m_effectFrameTimer = nullptr;
     wl_event_source* m_directScanoutTimer = nullptr;
+    bool m_scratchRetirementPending = false;
+    wl_event_source* m_scratchRetirementIdle = nullptr;
     DirectScanoutTracker m_directScanout;
     uint64_t m_lastEffectFrameMsec = 0;
     bool m_effectFrameDue = false;
     bool m_effectFrameArmed = false;
     EffectSlot m_screenEffectSlot;
+    std::unique_ptr<OutputZoom> m_zoom;
     EffectAudio m_effectAudio{}; // bands and availability latched at the last effect frame
     uint64_t m_effectFrames = 0;
     float m_effectSeconds = 0.0F;
     bool m_outputEffectsTimed = false; // a visible screen or cursor instance here reads umbriel_time
+    std::optional<LiveEffectUniforms> m_effectLiveUniforms; // values latched for the selected screen program
     char m_cursorEffectOwner{};        // ledger identity of the cursor slot; the screen slot uses `this`
     bool m_effectCaptureBuilt = false; // the last built frame had an effect capture pending
     View* m_autoHdrOwner = nullptr;

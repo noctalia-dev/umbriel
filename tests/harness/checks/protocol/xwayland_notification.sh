@@ -55,6 +55,8 @@ start_client() {
   client_pid=$!
   await_lines "$client_log" ready 1 0.025
   send 'class steam' 'geometry 930 550 300 160'
+  # The WM applies the geometry request; overriding redirect before then would report the creation geometry.
+  await_lines "$client_log" 'configure x=930 y=550 w=300 h=160 override=false' 1 0.01
 }
 
 stop_client() {

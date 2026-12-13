@@ -39,7 +39,7 @@ for title in policy explicit; do
 done
 title_bar_wait_box policy 480x300+272+152
 snapshot() {
-  "$UMBRIEL" windows --json | jq -cS 'sort_by(.title) | map({title, workspace, x, y, w, h, floating, title_bar})'
+  "$UMBRIEL" windows --json | jq -cS 'sort_by(.title) | map({title, output, x, y, w, h, floating, title_bar})'
 }
 "$UMBRIEL" settle >/dev/null
 before=$(snapshot)
@@ -47,14 +47,14 @@ before=$(snapshot)
 for title in policy explicit; do
   for _ in $(seq 120); do
     workspace=$(title_bar_window "$title" | jq -r .workspace)
-    [[ $workspace == HEADLESS-2:* ]] && break
+    [[ $("$UMBRIEL" windows --json | jq -r --arg t "$title" '.[] | select(.title == $t) | .output') == HEADLESS-2 ]] && break
     sleep 0.025
   done
-  [[ $workspace == HEADLESS-2:* ]]
+  [[ $("$UMBRIEL" windows --json | jq -r --arg t "$title" '.[] | select(.title == $t) | .output') == HEADLESS-2 ]]
 done
 [[ $("$UMBRIEL" output-create HEADLESS-1) == HEADLESS-1 ]]
 for title in policy explicit; do
-  title_bar_wait_field "$title" workspace HEADLESS-1:1
+  title_bar_wait_field "$title" output HEADLESS-1
 done
 "$UMBRIEL" settle >/dev/null
 [[ $(snapshot) == "$before" ]] || {

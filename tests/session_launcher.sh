@@ -2,7 +2,6 @@
 set -euo pipefail
 
 readonly SOURCE_LAUNCHER=${1:?usage: session_launcher.sh <start-umbriel>}
-readonly SOURCE_DIRECT_LAUNCHER=${2:?usage: session_launcher.sh <start-umbriel> <direct-start-umbriel>}
 readonly TEST_DIR=$(mktemp -d)
 lifecycle_launcher_pid=
 lifecycle_state=
@@ -41,7 +40,6 @@ readonly EXTERNAL_ENV="$TEST_DIR/external-environment"
 readonly EXTERNAL_ARGUMENTS="$TEST_DIR/external-arguments"
 readonly EXTERNAL_SESSION_ENV="$TEST_DIR/external-session-environment"
 readonly LAUNCHER="$TEST_DIR/start-umbriel"
-readonly DIRECT_LAUNCHER="$TEST_DIR/direct-start-umbriel"
 readonly DIRECT_TARGET="$TEST_DIR/direct-target"
 readonly INJECTION_MARKER="$TEST_DIR/injected"
 readonly DRS_INJECTION_MARKER="$TEST_DIR/drs-injected"
@@ -49,8 +47,7 @@ readonly DANGEROUS_ARGUMENT="\$(touch '$INJECTION_MARKER')"
 
 mkdir -p "$TEST_HOME" "$TEST_BIN" "$PROFILE_BIN"
 sed 's|/etc/shells|"$HOME/shells"|g' "$SOURCE_LAUNCHER" > "$LAUNCHER"
-sed 's|/etc/shells|"$HOME/shells"|g' "$SOURCE_DIRECT_LAUNCHER" > "$DIRECT_LAUNCHER"
-chmod 700 "$LAUNCHER" "$DIRECT_LAUNCHER"
+chmod 700 "$LAUNCHER"
 
 login_shell=$BASH
 printf '%s\n' "$login_shell" > "$TEST_HOME/shells"
@@ -121,6 +118,11 @@ printf '%s\n' "$@" > "$UMBRIEL_TEST_DBUS_IMPORT_TRACE"
 printf '%s\n' "${UMBRIEL_LOGIN_PROFILE_MARKER:-missing}" > "$UMBRIEL_TEST_DBUS_ENV"
 EOF
 
+cat > "$TEST_BIN/dinitctl" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+
 cat > "$DIRECT_TARGET" <<'EOF'
 #!/bin/sh
 printf '%s\n' "${UMBRIEL_LOGIN_PROFILE_MARKER:-missing}" > "$UMBRIEL_TEST_DIRECT_ENV"
@@ -136,7 +138,7 @@ printf '%s\n' "$@" > "$UMBRIEL_TEST_DIRECT_ARGUMENTS"
 } > "$UMBRIEL_TEST_SESSION_ENV"
 EOF
 
-chmod 700 "$TEST_BIN/systemctl" "$TEST_BIN/dbus-update-activation-environment" \
+chmod 700 "$TEST_BIN/systemctl" "$TEST_BIN/dinitctl" "$TEST_BIN/dbus-update-activation-environment" \
   "$PROFILE_BIN/umbriel-session-profile-path-probe"
 
 env -i \
@@ -232,7 +234,7 @@ env -i \
   UMBRIEL_TEST_HOST_PATH="$PATH" \
   UMBRIEL_TEST_SYSTEMD_AVAILABLE=false \
   drs="touch $DRS_INJECTION_MARKER" \
-  "$DIRECT_LAUNCHER" "$DIRECT_TARGET" plain "two words" 'semi;colon' "quote'and\"double" "$DANGEROUS_ARGUMENT"
+  "$LAUNCHER" "$DIRECT_TARGET" plain "two words" 'semi;colon' "quote'and\"double" "$DANGEROUS_ARGUMENT"
 
 if [[ $(wc -l < "$PROFILE_TRACE") -ne 2 ]]; then
   echo "login profile did not run exactly once for each native launch"
@@ -272,7 +274,7 @@ env -i \
   UMBRIEL_TEST_HOST_PATH="$PATH" \
   UMBRIEL_TEST_SYSTEMD_AVAILABLE=false \
   drs="touch $DRS_INJECTION_MARKER" \
-  "$DIRECT_LAUNCHER" "$DIRECT_TARGET" nested
+  "$LAUNCHER" "$DIRECT_TARGET" nested
 
 if [[ $(wc -l < "$PROFILE_TRACE") -ne 2 ]]; then
   echo "nested launch unexpectedly loaded the login profile"
@@ -308,7 +310,7 @@ env -i \
   UMBRIEL_TEST_SYSTEMD_AVAILABLE=false \
   drs="touch $DRS_INJECTION_MARKER" \
   /bin/sh -c 'SYSTEMD_EXEC_PID=$$; export SYSTEMD_EXEC_PID; exec "$@"' \
-    sh "$DIRECT_LAUNCHER" "$DIRECT_TARGET" external
+    sh "$LAUNCHER" "$DIRECT_TARGET" external
 
 if [[ $(wc -l < "$PROFILE_TRACE") -ne 2 ]]; then
   echo "externally managed launch unexpectedly loaded the login profile"

@@ -18,6 +18,7 @@
 //                               points and B are released, C is not
 // Prints "mapped" once the toplevel buffer has been shown. The NULL modes then print "released" once the release point
 // signals; the superseded modes print "ok" once every expectation holds. Exits 1 on the first one that does not.
+#include "linear_bo.h"
 #include "linux-dmabuf-v1-client-protocol.h"
 #include "linux-drm-syncobj-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
@@ -165,7 +166,7 @@ namespace {
   }
 
   wl_buffer* createBuffer(State& state, gbm_device* gbm) {
-    gbm_bo* bo = gbm_bo_create(gbm, kSize, kSize, GBM_FORMAT_XRGB8888, GBM_BO_USE_LINEAR | GBM_BO_USE_RENDERING);
+    gbm_bo* bo = harness::createLinearBo(gbm, kSize, kSize, GBM_FORMAT_XRGB8888);
     if (bo == nullptr) {
       return nullptr;
     }

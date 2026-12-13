@@ -14,12 +14,16 @@ The inventory maintains these invariants:
 - Other empty inactive anonymous workspaces are removed, except that the count never drops below the output's `min_workspaces`. Pruning runs from the end, so the surviving anonymous empties are the lowest-positioned ones.
 - An empty inactive anonymous workspace recorded by a pending launch token is retained outside the visible inventory. Its protocol handle is hidden and leaves the output group. A toplevel claiming the token restores the same workspace and handle before its initial configure. Unclaimed reservations expire privately. Retained destinations count toward the output's workspace limit.
 - Named workspaces remain even when empty.
-- Anonymous workspaces are renamed and all workspaces are reindexed from `1` in their current order. Named workspaces keep their explicit names.
+- Anonymous workspaces are relabelled and all workspaces are reindexed from `1` in their current order. An anonymous label is its position, moved to the next free number only past a named workspace with that label in the same group; names on other outputs never relabel it. Named workspaces keep their explicit names.
 - Workspace layout rules are resolved again after renumbering.
 
 Dynamic reconciliation waits while a workspace slide is active. During the overview it proceeds immediately and notifies the overview so its inventory can be rebuilt.
 
 Occupancy counts mapped, unpinned windows. A client can unmap without destroying its toplevel, so map and unmap events reconcile the inventory even when workspace membership is retained. An eligible empty inactive anonymous workspace is pruned despite retaining unmapped views; those views detach and use normal placement if they remap later. A remap before pruning keeps its workspace and restores the required empty sentinels.
+
+## Global inventory
+
+A `"global"` output, including one with a string-array inventory, never holds an anonymous workspace. Its fallback is a named, non-persistent workspace (`WorkspaceOrigin::Fallback`) taking the lowest number that no live or declared workspace uses. An arriving declared, runtime, adopted, or transferred workspace replaces an empty active fallback, which is then pruned like any ephemeral named workspace. When the last workspace leaves, the fallback is created before the leaving workspace detaches, so it cannot take that workspace's number. Metadata refresh names any anonymous workspace on a global output (one transferred from a positional output, or left over when a reload switches modes) with the lowest free number: a `Fallback` when empty, a runtime workspace when it holds windows.
 
 ### Launch placement
 
@@ -71,6 +75,8 @@ The hover decision compares against seat-global activation, not a workspace's re
 
 This distinction matters when returning to a workspace whose remembered focused window is elsewhere. It also covers explicit strip scrolling, column resizing or reordering, and leaving fullscreen when it reveals a different window. Fullscreen exits behave the same whether Umbriel runs a configured action or a client such as a browser or media player leaves video fullscreen through XDG shell. In each case, a small motion inside the window under the pointer is sufficient; the pointer does not need to leave and re-enter its border. A window that maps away from the cursor does not change the view under it, so sloppy hover leaves the new window focused.
 
+The scrolling reveal follows focus, not geometry changes. The opening path passes `focusOnMap` as the `reveal` argument of `setMaximizedToEdges()` and `setFullscreen()`, so an opener with `default_focused = false` keeps the strip on the window that still holds focus even when its rule makes it fullscreen or maximized to edges. Focus-driven reveals still go through `activateFocusedColumn()`. A tiled fullscreen view that is not revealed stays anchored to its own column instead of being scrolled over the output, so when that column does not span the output, `Output::fullscreenCoversOutput()` keeps the output's fullscreen root below the shell's top layers; the opener stays beside the focused column instead of covering it or its panels.
+
 Normal tiled close replacement preserves geometric proximity between columns. When it must cross into a surviving column with several rows, it resolves those rows through the global focus history. Visual row order describes placement, not which member the user focused before opening the window that just closed.
 
 Closing a focused tiled window is a bounded exception. Umbriel records the pointer position only when the closing view owns keyboard focus, is visibly beneath the pointer, and the position lies inside its current presented box. It chooses the normal layout replacement before detaching the view, then flushes the new layout and checks its final tiled target boxes once. A survivor that inherits the recorded position receives pointer-hover focus; otherwise the normal replacement remains focused. Scene hit-testing instead of cached seat pointer focus keeps consecutive closes correct without pointer motion. Reading final layout geometry avoids treating every view that moves through the pointer during an animation as another hover transition, including a moving scrolling strip.
@@ -83,7 +89,9 @@ An active data-device drag or compositor window move held near a scrolling works
 
 Layout movement can place a new drop target beneath a pointer that has not moved. The output's post-arrange scene refresh therefore sends pointer enter, motion, or clear through wlroots' notify APIs while the data-device grab is active. This updates the grab's drop focus instead of only changing base pointer focus. During a compositor window move it recomputes the drop target and insert hint instead; client pointer focus stays suspended. Drag-icon buffers are excluded from scene hit testing, including buffers created later for nested subsurfaces, so the icon cannot hide the client below it from this refresh.
 
-With `follows_mouse` enabled, that refresh selects the window under the pointer when it is not already focused. Activation, border state, and keyboard focus then follow the drag target without requiring another border crossing. With `follows_mouse` disabled, the refresh restores normal pointer delivery and the client cursor while retaining the existing window focus.
+With `follows_mouse` enabled, that refresh selects the window under the pointer when it is not already focused. Activation, border state, and keyboard focus then follow the drag target without requiring another border crossing. With `follows_mouse` disabled, the refresh restores normal pointer delivery and the client cursor while retaining the existing window focus during the drag.
+
+An accepted drop focuses the window that received it, even with `follows_mouse` disabled. Umbriel resolves the view from wlroots' drop focus, so hover policy never decides which window gets the payload and the keyboard. An unaccepted drop or a drop outside a window keeps the existing replay of the previously activated view.
 
 ## Static inventory
 
@@ -105,13 +113,13 @@ Switching from a static inventory to dynamic workspaces keeps every populated wo
 Layout settings resolve in this order:
 
 1. Base `[layout]` settings.
-2. The matching output's `layout.mode` and `layout.scrolling.default_extent_fraction`.
+2. The matching output's `layout.mode` and `layout.scrolling.default_extent_fraction`. For a named workspace with a `home_output`, this is the home output (matched by name while absent), not the output currently holding it. Otherwise a declared workspace materialized on a fallback before its home connects would keep the fallback's layout after returning home.
 3. A matching global `[[workspace]]` rule.
 4. A matching output-specific `[[workspace]]` rule.
 
-A name rule materializes its persistent member on a matching dynamic output and then follows that identity. An index rule never creates a workspace and is resolved against the current position after every inventory change. In TOML, `name = "2"` is an explicit numeric-looking name and remains distinct from `index = 2`.
+A declared `[[workspace]]` with `name` defines a globally unique workspace with an optional `home_output`, `persistent` flag (default `true`), and `order`. Persistent named workspaces materialize on their `home_output` (or a live fallback) and follow that immutable identity (`ws-<N>`) across moves and reconnects. An `index` rule never creates a workspace and is resolved against the current 1-based position on its output after every inventory change.
 
-Workspace action parsing preserves the same distinction as a typed reference. Bare digits produce a position, ordinary text produces a name, and `--name <name>` forces a name for numeric-looking values. Resolution never retries one type as the other.
+Workspace action parsing separates explicit positional selectors (`--index <1-64> [--output <output>]`) from global name selectors (`<name> [--create] [--pull]`). A bare token always resolves as a name, including all-digit tokens; it never falls back to a position, because the numeric label of an anonymous workspace is not a name and the same binding must not change meaning when a named workspace appears elsewhere.
 
 ## Output evacuation
 

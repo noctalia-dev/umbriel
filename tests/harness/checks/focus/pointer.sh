@@ -143,7 +143,7 @@ sed -i 's/follows_focus = false/follows_focus = true/' "$UMBRIEL_CONFIG"
 # the old pointer position, then click without motion after the transition.
 "$UMBRIEL" msg window-focus-left > /dev/null
 wait_for_focus_at 10
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 spawn_client
 wait_for_count 3
 pointer move "$RIGHT_X" "$MID_Y"
@@ -161,7 +161,7 @@ printf '\n[input.focus]\nfollows_mouse = "sloppy"\n' >> "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
 destination_id=$("$UMBRIEL" windows --json | jq -r \
   --arg left "$left_id" --arg right "$right_id" '.[] | select(.id != $left and .id != $right) | .id')
-"$UMBRIEL" msg window-move-to-workspace "2" > /dev/null
+"$UMBRIEL" msg window-move-to-workspace --index "2" > /dev/null
 wait_for_window_x "$left_id" 646
 "$UMBRIEL" settle
 wait_for_focus_at 646

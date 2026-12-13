@@ -1,7 +1,9 @@
 #include "render/color.h"
+#include "umbrielfx/render/icc.h"
 
 #include <assert.h>
 #include <lcms2.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <wlr/render/color.h>
 #include <wlr/util/log.h>
@@ -25,7 +27,10 @@ static void handle_lcms_error(cmsContext ctx, cmsUInt32Number code, const char* 
   wlr_log(WLR_ERROR, "[lcms] %s", text);
 }
 
-struct wlr_color_transform* wlr_color_transform_init_linear_to_icc(const void* data, size_t size) {
+static struct wlr_color_transform* init_icc_transform(const void* data, size_t size, bool decode) {
+  if (size > UINT32_MAX) {
+    return NULL;
+  }
   struct wlr_color_transform_lcms2* tx = NULL;
 
   cmsContext ctx = cmsCreateContext(NULL, NULL);
@@ -66,7 +71,8 @@ struct wlr_color_transform* wlr_color_transform_init_linear_to_icc(const void* d
   }
 
   cmsHTRANSFORM lcms_tr = cmsCreateTransformTHR(
-      ctx, srgb_profile, TYPE_RGB_FLT, icc_profile, TYPE_RGB_FLT, INTENT_RELATIVE_COLORIMETRIC, 0
+      ctx, decode ? icc_profile : srgb_profile, TYPE_RGB_FLT, decode ? srgb_profile : icc_profile, TYPE_RGB_FLT,
+      INTENT_RELATIVE_COLORIMETRIC, cmsFLAGS_BLACKPOINTCOMPENSATION
   );
   cmsCloseProfile(srgb_profile);
   cmsCloseProfile(icc_profile);
@@ -92,6 +98,14 @@ error_icc_profile:
 error_ctx:
   cmsDeleteContext(ctx);
   return NULL;
+}
+
+struct wlr_color_transform* wlr_color_transform_init_linear_to_icc(const void* data, size_t size) {
+  return init_icc_transform(data, size, false);
+}
+
+struct wlr_color_transform* fx_color_transform_init_icc_to_linear(const void* data, size_t size) {
+  return init_icc_transform(data, size, true);
 }
 
 void color_transform_lcms2_finish(struct wlr_color_transform_lcms2* tr) {

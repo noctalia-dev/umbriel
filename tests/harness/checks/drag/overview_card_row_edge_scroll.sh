@@ -38,7 +38,7 @@ EOF
 
 count=0
 for ws in 1 2; do
-  "$UMBRIEL" msg workspace-switch "$ws" > /dev/null
+  "$UMBRIEL" msg workspace-switch --index "$ws" > /dev/null
   for id in $(seq 1 4); do
     spawn_client "$ws-$id"
     count=$((count + 1))
@@ -50,7 +50,7 @@ for ws in 1 2; do
 done
 "$UMBRIEL" msg column-focus-first > /dev/null
 "$UMBRIEL" settle
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 "$UMBRIEL" msg column-focus-first > /dev/null
 "$UMBRIEL" settle
 
@@ -111,7 +111,8 @@ fi
 
 windows=$("$UMBRIEL" windows --json)
 dropped=$(jq -r '.[] | select(.title == "card-row-1-1") | .workspace' <<< "$windows")
-if [[ $dropped != *":2" ]]; then
+ws2=$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.index == 2) | .id')
+if [[ $dropped != "$ws2" ]]; then
   echo "the drop did not land on the hovered row: $dropped ($windows)"
   exit 1
 fi

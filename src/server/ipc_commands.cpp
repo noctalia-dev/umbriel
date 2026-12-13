@@ -4,6 +4,7 @@
 #include "config/config.h"
 #include "config/overrides.h"
 #include "config/store.h"
+#include "core/process.h"
 #include "input/cursor.h"
 #include "input/global_shortcuts_controller.h"
 #include "input/input_capture.h"
@@ -16,6 +17,8 @@
 #include "server/color_description.h"
 #include "server/focus.h"
 #include "server/ipc.h"
+#include "server/keyboards.h"
+#include "server/permissions.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -23,13 +26,16 @@
 #include "workspace/workspace.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <drm_fourcc.h>
 #include <format>
+#include <limits>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <print>
+#include <ranges>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -142,6 +148,44 @@ namespace umbriel {
     return nlohmann::json{{"ok", true}};
   }
 
+  nlohmann::json IpcCommands::globalShortcutsConfigure(Server& server, IpcArgs args) {
+    if (!args.empty()) {
+      return {{"err", "usage: global-shortcuts-configure"}};
+    }
+    constexpr const char* editor = "umbriel-global-shortcuts-editor";
+    if (resolveExecutable(editor).empty()) {
+      return {{"err", "global shortcut editor is not installed; install xdg-desktop-portal-umbriel with the picker"}};
+    }
+    server.spawn(editor, "global shortcut editor", true, true);
+    return {{"ok", true}};
+  }
+
+  nlohmann::json IpcCommands::globalShortcutsEdit(Server& server, IpcArgs args) {
+    if (args.size() < 3 || args.size() % 2 == 0 || (args.size() - 1) / 2 > kMaxGlobalShortcuts) {
+      return {{"err", "usage: global-shortcuts-edit <application> <id> <chord> [<id> <chord> ...]"}};
+    }
+    std::vector<GlobalShortcut> assignments;
+    for (size_t i = 1; i < args.size(); i += 2) {
+      std::optional<GlobalShortcutTrigger> trigger;
+      if (!args[i + 1].empty()) {
+        trigger = parseGlobalShortcutOverride(args[i + 1], server.modKey());
+        if (!trigger) {
+          return {{"err", "invalid shortcut chord"}};
+        }
+      }
+      assignments.push_back({args[i], {}, trigger});
+    }
+    auto* shortcuts = server.globalShortcuts();
+    auto edit = shortcuts != nullptr ? shortcuts->prepareEdit(args.front(), assignments) : std::nullopt;
+    if (!edit) {
+      return {{"err", "no editable approved shortcuts match the proposed changes"}};
+    }
+    if (!server.permissions().requestGlobalShortcutEdit(std::move(*edit))) {
+      return {{"err", "unable to show shortcut review"}};
+    }
+    return {{"ok", true}};
+  }
+
   nlohmann::json IpcCommands::inputCapturePermissions(Server& server, IpcArgs /*args*/) {
     auto result = nlohmann::json::array();
     if (auto* capture = server.inputCapture()) {
@@ -195,6 +239,97 @@ namespace umbriel {
     }
     audio[FX_AUDIO_BANDS] = 1.0F;
     return audio;
+  }
+
+  std::optional<LiveEffectUniforms> IpcCommands::parseLiveEffectUniforms(const nlohmann::json& request) {
+    if (!request.is_object()
+        || request.size() != 5
+        || !request.contains("cmd")
+        || !request["cmd"].is_string()
+        || request["cmd"] != "effect-uniforms"
+        || !request.contains("version")
+        || !request["version"].is_number_integer()
+        || request["version"] != 1
+        || !request.contains("kind")
+        || !request["kind"].is_string()
+        || request["kind"] != "screen"
+        || !request.contains("output")
+        || !request["output"].is_string()
+        || !request.contains("uniforms")
+        || !request["uniforms"].is_array()) {
+      return std::nullopt;
+    }
+    LiveEffectUniforms snapshot;
+    snapshot.output = request["output"].get<std::string>();
+    if (snapshot.output.empty()
+        || snapshot.output.size() > 128
+        || request["uniforms"].empty()
+        || request["uniforms"].size() > kMaxLiveEffectUniforms) {
+      return std::nullopt;
+    }
+
+    for (const auto& item : request["uniforms"]) {
+      if (!item.is_object()
+          || item.size() != 3
+          || !item.contains("name")
+          || !item["name"].is_string()
+          || !item.contains("type")
+          || !item["type"].is_string()
+          || !item.contains("value")) {
+        return std::nullopt;
+      }
+      const auto& name = item["name"].get_ref<const std::string&>();
+      const auto& type = item["type"].get_ref<const std::string&>();
+      if (name.empty()
+          || name.size() >= FX_UNIFORM_NAME_MAX
+          || name.starts_with("umbriel_")
+          || (!std::isalpha(static_cast<unsigned char>(name[0])) && name[0] != '_')
+          || !std::ranges::all_of(name.substr(1), [](unsigned char c) { return std::isalnum(c) || c == '_'; })) {
+        return std::nullopt;
+      }
+      for (size_t i = 0; i < snapshot.count; ++i) {
+        if (name == snapshot.uniforms[i].name) {
+          return std::nullopt;
+        }
+      }
+      enum fx_uniform_type kind = FX_UNIFORM_FLOAT;
+      unsigned components = 1;
+      if (type == "vec2") {
+        kind = FX_UNIFORM_VEC2;
+        components = 2;
+      } else if (type == "vec3") {
+        kind = FX_UNIFORM_VEC3;
+        components = 3;
+      } else if (type == "vec4") {
+        kind = FX_UNIFORM_VEC4;
+        components = 4;
+      } else if (type != "float") {
+        return std::nullopt;
+      }
+      const auto& value = item["value"];
+      if (components == 1 ? !value.is_number() : (!value.is_array() || value.size() != components)) {
+        return std::nullopt;
+      }
+      fx_uniform& uniform = snapshot.uniforms[snapshot.count];
+      std::ranges::copy(name, uniform.name);
+      uniform.type = kind;
+      uniform.count = 1;
+      for (unsigned i = 0; i < components; ++i) {
+        const auto& component = components == 1 ? value : value[i];
+        if (!component.is_number()) {
+          return std::nullopt;
+        }
+        const double number = component.get<double>();
+        if (!std::isfinite(number)
+            || number < -std::numeric_limits<float>::max()
+            || number > std::numeric_limits<float>::max()) {
+          return std::nullopt;
+        }
+        uniform.floats[i] = static_cast<float>(number);
+      }
+      ++snapshot.count;
+    }
+    return snapshot;
   }
 
   namespace {
@@ -662,8 +797,9 @@ namespace umbriel {
         const std::string configuredProfile = output.value("color_profile", "none");
         const std::string resolvedProfile = output.value("color_profile_resolved", configuredProfile);
         std::println(
-            "  color profile: {} (resolved {}), SDR gamut: {}, mapping staged: {}", configuredProfile, resolvedProfile,
-            output.value("sdr_gamut", "native"), output.value("sdr_gamut_staged", false) ? "yes" : "no"
+            "  color profile: {} (resolved {}), SDR gamut: {}, mapping staged: {}, vcgt staged: {}", configuredProfile,
+            resolvedProfile, output.value("sdr_gamut", "native"),
+            output.value("sdr_gamut_staged", false) ? "yes" : "no", output.value("vcgt_staged", false) ? "yes" : "no"
         );
         // A daemon that predates the characterization fields omits these keys,
         // so the printer degrades to the inert wording instead of throwing.
@@ -797,11 +933,14 @@ namespace umbriel {
       entry["floating"] = view.floating();
       entry["title_bar"] = view.titleBarHeight() > 0;
       entry["fullscreen"] = view.scheduledFullscreen();
+      entry["windowed_fullscreen"] = view.windowedFullscreen();
       entry["maximized"] = view.scheduledMaximized();
       entry["maximized_to_edges"] = view.maximizedToEdges();
       entry["pinned"] = view.pinned();
-      // Pinned windows show on every workspace of their output.
-      entry["visible"] = view.pinned() || (view.onActiveWorkspace() && !view.tabHidden() && !view.minimized());
+      // Attachments share their parent's visibility, including minimized and hidden tabs.
+      const View* root = view.placementRoot();
+      entry["visible"] = root->pinned()
+          || (root->onActiveWorkspace() && !root->tabHidden() && !root->layoutCovered() && !root->minimized());
       const Output* output = view.currentOutput();
       entry["output"] = output != nullptr ? output->wlr()->name : "";
       const View* parent = view.shellParent();
@@ -1003,6 +1142,9 @@ namespace umbriel {
             {"id", workspace->id()},
             {"name", workspace->name()},
             {"named", workspace->named()},
+            {"persistent", workspace->persistent()},
+            {"home_output",
+             workspace->homeOutput().empty() ? nlohmann::json(nullptr) : nlohmann::json(workspace->homeOutput())},
             {"index", workspace->index() + 1},
             {"output", output->wlr()->name},
             {"active", workspace->active()},
@@ -1017,6 +1159,32 @@ namespace umbriel {
             {"layout_override", workspace->layoutModeOverride().has_value()},
         });
       }
+    }
+    for (const auto& workspace : server.unattachedWorkspaces()) {
+      const auto& views = workspace->allViews();
+      const View* focusedView = workspace->focusedView();
+      const char* focusedId =
+          focusedView != nullptr && focusedView->mapped() ? focusedView->extForeignIdentifier() : nullptr;
+      workspaces.push_back({
+          {"id", workspace->id()},
+          {"name", workspace->name()},
+          {"named", workspace->named()},
+          {"persistent", workspace->persistent()},
+          {"home_output",
+           workspace->homeOutput().empty() ? nlohmann::json(nullptr) : nlohmann::json(workspace->homeOutput())},
+          {"index", nullptr},
+          {"output", nullptr},
+          {"active", false},
+          {"previous", false},
+          {"focused", false},
+          {"occupied", workspace->occupied()},
+          {"window_count",
+           std::ranges::count_if(views, [](const View* view) { return view->mapped() && !view->pinned(); })},
+          {"focused_window", focusedId != nullptr ? focusedId : ""},
+          {"urgent", std::ranges::any_of(views, [](const View* view) { return view->urgent(); })},
+          {"layout", std::string(layoutModeName(workspace->layoutMode()))},
+          {"layout_override", workspace->layoutModeOverride().has_value()},
+      });
     }
     return nlohmann::json{{"ok", workspaces}};
   }
@@ -1183,6 +1351,7 @@ namespace umbriel {
           // True while the characterized SDR gamut transform is staged on the
           // frame path ("native" stages nothing, pixels stay pass-through).
           {"sdr_gamut_staged", output->stagedSdrGamutTransform() != nullptr},
+          {"vcgt_staged", output->sdrCalibrationStaged()},
           {"bit_depth", output->configuredBitDepth()},
           {"bit_depth_active", output->bitDepthActive()},
           {"bit_depth_fallback_reason", output->bitDepthFallbackReason()},
@@ -1316,11 +1485,7 @@ namespace umbriel {
         continue;
       }
       Output* output = view->currentOutput();
-      const bool asyncHint = output != nullptr
-          ? output->clientTearingHintAsync(view.get())
-          : wlr_tearing_control_manager_v1_surface_hint_from_surface(
-                server.tearingControlManager(), view->rootSurface()
-            ) == WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC;
+      const bool asyncHint = server.surfaceTreeTearingAsync(view->rootSurface());
       nlohmann::json entry = {
           {"id", view->extForeignIdentifier() != nullptr ? view->extForeignIdentifier() : ""},
           {"app_id", view->appId() != nullptr ? view->appId() : ""},
@@ -1348,7 +1513,7 @@ namespace umbriel {
   }
 
   nlohmann::json IpcCommands::keyboardLayouts(Server& server, IpcArgs /*args*/) {
-    const auto state = server.keyboardLayoutState();
+    const auto state = server.keyboards().layoutState();
     if (!state.has_value()) {
       return nlohmann::json{{"err", "no keyboard"}};
     }
@@ -1474,7 +1639,7 @@ namespace umbriel {
     }
     std::string error;
     toml::table overrides;
-    if (args.front() == "--all") {
+    if (args.front() == kUnsetAllWord) {
       if (configStore().overrides().empty()) {
         return nlohmann::json{{"ok", nullptr}};
       }
@@ -1536,8 +1701,11 @@ namespace umbriel {
     uint32_t time = 0;
     double dx = 0, dy = 0;
     int cancelled = 0;
+    uint32_t fingers = 3;
     input >> phase >> time;
-    if (phase == "update") {
+    if (phase == "begin" && !input.eof()) {
+      input >> fingers;
+    } else if (phase == "update") {
       input >> dx >> dy;
     } else if (phase == "end") {
       input >> cancelled;
@@ -1548,12 +1716,16 @@ namespace umbriel {
         || !std::isfinite(dx)
         || !std::isfinite(dy)
         || (phase != "begin" && phase != "update" && phase != "end")
-        || (cancelled != 0 && cancelled != 1)) {
-      return nlohmann::json{{"err", "expected begin <ms>, update <ms> <dx> <dy>, or end <ms> <cancelled:0|1>"}};
+        || (cancelled != 0 && cancelled != 1)
+        || fingers < 3
+        || fingers > 5) {
+      return nlohmann::json{
+          {"err", "expected begin <ms> [fingers], update <ms> <dx> <dy>, or end <ms> <cancelled:0|1>"}
+      };
     }
     wlr_cursor* cursor = server.cursor()->wlr();
     if (phase == "begin") {
-      wlr_pointer_swipe_begin_event event{.pointer = nullptr, .time_msec = time, .fingers = 3};
+      wlr_pointer_swipe_begin_event event{.pointer = nullptr, .time_msec = time, .fingers = fingers};
       wl_signal_emit_mutable(&cursor->events.swipe_begin, &event);
     } else if (phase == "update") {
       wlr_pointer_swipe_update_event event{.pointer = nullptr, .time_msec = time, .fingers = 3, .dx = dx, .dy = dy};
@@ -1657,7 +1829,7 @@ namespace umbriel {
       return true;
     }
     OutputMode parsed;
-    if (!parseOutputMode(args[1], parsed)) {
+    if (!parseOutputMode(args[1], parsed, false)) {
       error = "invalid mode: " + args[1] + " (use WIDTHxHEIGHT[@HZ])";
       return false;
     }
@@ -1665,27 +1837,42 @@ namespace umbriel {
     return true;
   }
 
+  namespace {
+    constexpr std::array kRevokeChoices{std::string_view{kRevokeAllWord}};
+    constexpr std::array kUnsetChoices{std::string_view{kUnsetAllWord}};
+    constexpr std::array kOnOffChoices{std::string_view{"on"}, std::string_view{"off"}};
+    constexpr std::array kSwipePhaseChoices{
+        std::string_view{"begin"}, std::string_view{"update"}, std::string_view{"end"}
+    };
+  } // namespace
+
   static constexpr IpcCommandSpec kIpcCommands[] = {
       {"global-shortcuts", "", "inspect live and remembered application shortcuts", IpcCommandGroup::Inspect, false,
        &IpcCommands::globalShortcuts, &printGlobalShortcuts},
+      {"global-shortcuts-configure", "", "open the application global shortcut editor", IpcCommandGroup::Control, false,
+       &IpcCommands::globalShortcutsConfigure, nullptr},
       {"global-shortcuts-revoke", "<application|all>", "forget shortcut approval and close matching live sessions",
        IpcCommandGroup::Control, true, &IpcCommands::globalShortcutsRevoke, nullptr},
+      {"global-shortcuts-edit", "<application> <id> <chord> [<id> <chord> ...]", "review changes to approved shortcuts",
+       IpcCommandGroup::Control, true, &IpcCommands::globalShortcutsEdit, nullptr},
       {"input-capture-permissions", "", "list remembered input capture grants", IpcCommandGroup::Inspect, false,
        &IpcCommands::inputCapturePermissions, nullptr},
       {"input-capture-revoke", "<id|all>", "forget capture permission and stop sessions using it",
-       IpcCommandGroup::Control, true, &IpcCommands::inputCaptureRevoke, nullptr},
+       IpcCommandGroup::Control, true, &IpcCommands::inputCaptureRevoke, nullptr, 2,
+       IpcArgCompletion(IpcArgCompletion::Kind::Choice, kRevokeChoices, "every remembered grant")},
       {"output-create", "<name> [mode]", "create a virtual output (optional mode, as 1920x1080@60)",
        IpcCommandGroup::Control, true, &IpcCommands::outputCreate, &printOutputName},
       {"output-destroy", "<name>", "destroy a virtual output", IpcCommandGroup::Control, true,
-       &IpcCommands::outputDestroy, nullptr},
+       &IpcCommands::outputDestroy, nullptr, 2, IpcArgCompletion(IpcArgCompletion::Kind::Output)},
       {"config-replace", "<path>", "load and watch a different config file", IpcCommandGroup::Control, true,
-       &IpcCommands::configReplace, nullptr},
+       &IpcCommands::configReplace, nullptr, 2, IpcArgCompletion(IpcArgCompletion::Kind::Path)},
       {"config-set", "<key> <value>", "override a config value until the compositor exits", IpcCommandGroup::Config,
        true, &IpcCommands::configSet, nullptr},
       {"config-get", "<key>", "print the active value of a config key", IpcCommandGroup::Config, true,
        &IpcCommands::configGet, &printConfigValue},
       {"config-unset", "<key|--all>", "drop runtime overrides so the file or default applies again",
-       IpcCommandGroup::Config, true, &IpcCommands::configUnset, nullptr},
+       IpcCommandGroup::Config, true, &IpcCommands::configUnset, nullptr, 2,
+       IpcArgCompletion(IpcArgCompletion::Kind::Choice, kUnsetChoices, "drop every override")},
       {"effects", "", "inspect effect presets, pools, and owner selections", IpcCommandGroup::Inspect, false,
        &IpcCommands::effects, &printEffects},
       {"windows", "", "list windows (app id and title)", IpcCommandGroup::Inspect, false, &IpcCommands::windows,
@@ -1711,15 +1898,19 @@ namespace umbriel {
        IpcCommandGroup::Harness, true, &IpcCommands::clockAdvance, nullptr, 35},
       {"clock-resume", "", "let animation time follow the monotonic clock again, from where it stopped",
        IpcCommandGroup::Harness, false, &IpcCommands::clockResume, nullptr},
-      {"swipe-test", "<begin|update|end> <ms> [dx dy|cancelled]", "inject three-finger swipe events (harness only)",
-       IpcCommandGroup::Harness, true, &IpcCommands::swipeForTest, nullptr},
+      {"swipe-test", "<begin|update|end> <ms> [fingers|dx dy|cancelled]", "inject touchpad swipe events (harness only)",
+       IpcCommandGroup::Harness, true, &IpcCommands::swipeForTest, nullptr, 2,
+       IpcArgCompletion(IpcArgCompletion::Kind::Choice, kSwipePhaseChoices, "swipe phase")},
       {"animation-capture-fail", "<on|off>", "inject animation capture failure (harness only)",
-       IpcCommandGroup::Harness, true, &IpcCommands::animationCaptureFail, nullptr},
+       IpcCommandGroup::Harness, true, &IpcCommands::animationCaptureFail, nullptr, 2,
+       IpcArgCompletion(IpcArgCompletion::Kind::Choice, kOnOffChoices, "state")},
       {"blur-composite-split", "<on|off>",
        "composite backdrop blur through an effect buffer and wait until every output has drawn it (harness only)",
-       IpcCommandGroup::Harness, true, &IpcCommands::blurCompositeSplit, nullptr, 35},
+       IpcCommandGroup::Harness, true, &IpcCommands::blurCompositeSplit, nullptr, 35,
+       IpcArgCompletion(IpcArgCompletion::Kind::Choice, kOnOffChoices, "state")},
       {"event-pacing-hold", "<on|off>", "hold paced IPC events back until off (harness only)", IpcCommandGroup::Harness,
-       true, &IpcCommands::eventPacingHold, nullptr},
+       true, &IpcCommands::eventPacingHold, nullptr, 2,
+       IpcArgCompletion(IpcArgCompletion::Kind::Choice, kOnOffChoices, "state")},
       {"renderer-recover", "", "emit renderer loss and exercise recovery", IpcCommandGroup::Harness, false,
        &IpcCommands::rendererRecover, nullptr},
       {"plane-cursor", "<output> <x> <y> <visible> <image> [width height hotspot_x hotspot_y]",
@@ -1734,6 +1925,11 @@ namespace umbriel {
 
   std::span<const IpcCommandSpec> ipcCommands() { return kIpcCommands; }
 
+  const IpcCommandSpec* findConfigCommand(std::string_view sub) {
+    const IpcCommandSpec* spec = findIpcCommand(std::format("{}{}", kConfigCommandPrefix, sub));
+    return spec != nullptr && spec->group == IpcCommandGroup::Config ? spec : nullptr;
+  }
+
   const IpcCommandSpec* findIpcCommand(std::string_view name) {
     for (const auto& spec : kIpcCommands) {
       if (name == spec.name) {
@@ -1744,9 +1940,8 @@ namespace umbriel {
   }
 
   std::string cliName(const IpcCommandSpec& spec) {
-    constexpr std::string_view kConfigPrefix = "config-";
-    if (spec.group == IpcCommandGroup::Config && spec.name.starts_with(kConfigPrefix)) {
-      return std::format("config {}", spec.name.substr(kConfigPrefix.size()));
+    if (spec.group == IpcCommandGroup::Config && spec.name.starts_with(kConfigCommandPrefix)) {
+      return std::format("config {}", spec.name.substr(kConfigCommandPrefix.size()));
     }
     return std::string(spec.name);
   }

@@ -47,7 +47,7 @@ if [[ -z $source_window ]] || ! grep -q '^ready$' "$CLIENT_LOG"; then
 fi
 
 source_workspace=$(jq -r '.workspace' <<< "$source_window")
-if [[ $source_workspace != HEADLESS-1:* ]]; then
+if [[ $(jq -r '.output' <<< "$source_window") != HEADLESS-1 ]]; then
   echo "tear-off source mapped on the wrong output: $source_window"
   exit 1
 fi
@@ -83,7 +83,7 @@ if [[ -z $detached ]] || ! grep -q '^tear-off-mapped$' "$CLIENT_LOG"; then
 fi
 
 workspace=$(jq -r '.workspace' <<< "$detached")
-if [[ $workspace != HEADLESS-2:* ]]; then
+if [[ $("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "tear-off-window") | .output') != HEADLESS-2 ]]; then
   echo "detached window returned to its source instead of the drop output: $detached"
   exit 1
 fi

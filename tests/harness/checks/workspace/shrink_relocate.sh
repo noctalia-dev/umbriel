@@ -23,27 +23,27 @@ window_workspace_ids() { "$UMBRIEL" windows --json | jq -r '[.[].workspace] | un
 
 workspace_id_named() { "$WORKSPACE" --all | awk -F'\t' -v name="$1" '$2 == name { print $1 }'; }
 
-printf '\n[output.HEADLESS-1]\nworkspaces = ["one", "two", "three"]\n' >> "$UMBRIEL_CONFIG"
+printf '\n[output.HEADLESS-1]\nworkspaces = 3\n' >> "$UMBRIEL_CONFIG"
 cp "$UMBRIEL_CONFIG" "$UMBRIEL_CONFIG.three"
 "$UMBRIEL" msg config-reload > /dev/null
 
-"$UMBRIEL" msg workspace-switch three > /dev/null
+"$UMBRIEL" msg workspace-switch --index 3 > /dev/null
 for index in a b c; do
   foot --title="shrink-$index" sh -c 'sleep 120' > /dev/null 2>&1 &
 done
 wait_for_count 3 || exit 1
 
-doomed=$(workspace_id_named three)
+doomed=$(workspace_id_named 3)
 if [[ $(window_workspace_ids) != "$doomed" ]]; then
   echo "windows did not start together on the workspace about to be removed: $(window_workspace_ids), want $doomed"
   exit 1
 fi
 
 mark=$(wc -l < "$UMBRIEL_LOG")
-sed 's/^workspaces = .*/workspaces = ["one", "two"]/' "$UMBRIEL_CONFIG.three" > "$UMBRIEL_CONFIG"
+sed 's/^workspaces = .*/workspaces = 2/' "$UMBRIEL_CONFIG.three" > "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
 
-survivor=$(workspace_id_named two)
+survivor=$(workspace_id_named 2)
 if [[ -z $survivor ]]; then
   echo "workspace 'two' did not survive the shrink: $("$WORKSPACE" --all)"
   exit 1

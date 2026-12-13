@@ -19,7 +19,7 @@ struct fx_effect_shader;
 // Composition slots. Descendants compose before ancestors; on one node the
 // slots compose in ascending order. Slots 0..2 are persistent effects and
 // never count as running animations.
-#define FX_ANIMATION_SLOTS 13
+#define FX_ANIMATION_SLOTS 14
 #define FX_ANIMATION_DEPTH 24
 #define FX_SLOT_WINDOW 0
 #define FX_SLOT_OVERLAY 1
@@ -27,13 +27,14 @@ struct fx_effect_shader;
 #define FX_SLOT_BORDER 3
 #define FX_SLOT_DIM_UNFOCUSED 4
 #define FX_SLOT_WINDOWS_MOVE 5
-#define FX_SLOT_DRAG 6
-#define FX_SLOT_WINDOWS_IN 7
-#define FX_SLOT_WINDOWS_OUT 8
-#define FX_SLOT_SCRATCHPAD 9
-#define FX_SLOT_LAYERS 10
-#define FX_SLOT_WORKSPACES 11
-#define FX_SLOT_OVERVIEW 12
+#define FX_SLOT_WINDOWS_RESIZE 6
+#define FX_SLOT_DRAG 7
+#define FX_SLOT_WINDOWS_IN 8
+#define FX_SLOT_WINDOWS_OUT 9
+#define FX_SLOT_SCRATCHPAD 10
+#define FX_SLOT_LAYERS 11
+#define FX_SLOT_WORKSPACES 12
+#define FX_SLOT_OVERVIEW 13
 
 static inline bool fx_slot_persistent(unsigned slot) { return slot <= FX_SLOT_BORDER_EFFECT; }
 static inline bool fx_slot_in_place(unsigned slot) { return slot <= FX_SLOT_OVERLAY; }
@@ -44,6 +45,7 @@ enum fx_effect_kind {
   FX_EFFECT_ANIMATION,
   FX_EFFECT_BORDER,
   FX_EFFECT_WINDOW,
+  FX_EFFECT_BACKDROP,
   FX_EFFECT_SCREEN,
   FX_EFFECT_CURSOR,
 };
@@ -110,6 +112,9 @@ struct fx_animation_parameters {
   struct fx_uniform uniforms[FX_UNIFORMS_MAX];
   // Emission settings for FX_SLOT_BORDER_EFFECT.
   struct fx_effect_light light;
+  // Capture the first frame of transition_id into feedback history and keep it
+  // frozen for subsequent frames instead of overwriting it each frame.
+  bool freeze_history;
 };
 
 // Appends a zeroed uniform entry; NULL when the table is full or the name is
@@ -133,7 +138,7 @@ static inline struct fx_uniform* fx_parameters_add_uniform(
 }
 
 // Compilation happens with the renderer's context current. Sources provide the
-// kind's entry point (vec4 animation(vec2 uv), border, window, screen, cursor),
+// kind's entry point (vec4 animation(vec2 uv), border, window, backdrop, screen, cursor),
 // not a main function, version, or precision declaration.
 struct fx_effect_shader*
 fx_effect_shader_create(struct wlr_renderer* renderer, enum fx_effect_kind kind, const char* source, const char* label);
@@ -142,6 +147,10 @@ void fx_effect_shader_unref(struct fx_effect_shader* shader);
 // A shape-preserving shader only scales its input's alpha uniformly. Shadows
 // keep their analytic fast path under it instead of capturing a silhouette.
 void fx_effect_shader_set_shape_preserving(struct fx_effect_shader* shader, bool shape_preserving);
+// A bounded shader writes only inside its drawn box (node bounds plus expand),
+// which must also cover the margin it samples, confining damage and occlusion
+// exemptions.
+void fx_effect_shader_set_bounded(struct fx_effect_shader* shader, bool bounded);
 // True when the linked program has an active uniform of that name.
 bool fx_effect_shader_reads(const struct fx_effect_shader* shader, const char* uniform);
 enum fx_effect_kind fx_effect_shader_kind(const struct fx_effect_shader* shader);
@@ -236,6 +245,12 @@ bool wlr_scene_output_cursor_motion_active(struct wlr_scene_output* output);
 // Layout coordinates. A hidden pointer, or one outside the output, draws no
 // cursor effect and resets its history.
 void wlr_scene_output_set_effect_pointer(struct wlr_scene_output* output, double lx, double ly, bool visible);
+// Magnifies the finished frame, software cursors included, by `factor` about
+// (u, v), a point normalized over the output with (0, 0) at its top left, so
+// the content under that point stays put. Being output-relative, the focus
+// survives layout moves and mode changes. Captures follow the in-capture
+// policy. A factor <= 1 removes the zoom.
+void wlr_scene_output_set_zoom(struct wlr_scene_output* output, double factor, double u, double v);
 
 // Exist for tests/effects.c: damage the whole output, and acknowledge a built
 // state's damage the way a commit of its buffer does.

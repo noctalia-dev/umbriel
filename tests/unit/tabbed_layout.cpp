@@ -378,6 +378,23 @@ UMBRIEL_TEST(sideBarsReserveBesideTheTabs) {
   CHECK_EQ(rightBox.width, column.width - kReserve);
 }
 
+UMBRIEL_TEST(aTabsTileIsItsGroupWithTheBar) {
+  ScrollingFixture untabbed;
+  untabbed.stack(1);
+  untabbed.layout.arrange(kUsable);
+  const wlr_box column = untabbed.layout.targetBox(stub(0));
+
+  for (const TabBarPosition position :
+       {TabBarPosition::Top, TabBarPosition::Bottom, TabBarPosition::Left, TabBarPosition::Right}) {
+    ScrollingFixture fixture;
+    fixture.config.tabs.barPosition = position;
+    fixture.stack(2);
+    fixture.layout.setTabbed(stub(0), true);
+    fixture.layout.arrange(kUsable);
+    CHECK(sameBox(fixture.layout.tileBox(stub(1)), column));
+  }
+}
+
 UMBRIEL_TEST(resizingATabbedColumnStartsFromTheColumnNotItsTabs) {
   // A side bar makes the tabs narrower than their column; a resize that started from a tab would shrink the column
   // by the bar the moment the pointer moved.
@@ -1057,6 +1074,20 @@ UMBRIEL_TEST(aMasterAreaHidesItsBarOnRequest) {
   CHECK(fixture.layout.setTabBar(tab, false));
   fixture.layout.arrange(kUsable);
   CHECK_EQ(fixture.layout.targetBox(tab).height, 700);
+}
+
+UMBRIEL_TEST(aLastTabGroupKeepsItsBarInAnOverfullColumn) {
+  ScrollingFixture fixture;
+  fixture.stack(3);
+  CHECK(fixture.layout.setTabbed(stub(0), true));
+  CHECK(fixture.layout.moveViewVertical(stub(0), -1));
+  fixture.layout.setConstraints([](const View* view) {
+    return umbriel::LayoutConstraints{.minHeight = view == stub(0) ? 700 : 100};
+  });
+  fixture.layout.arrange(kUsable);
+
+  const wlr_box above = fixture.layout.targetBox(stub(0));
+  CHECK_EQ(fixture.layout.targetBox(stub(1)).y, above.y + above.height + fixture.config.totalGap + kReserve);
 }
 
 int main() { return RUN_TESTS(); }

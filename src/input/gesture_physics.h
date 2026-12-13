@@ -7,8 +7,8 @@
 
 namespace umbriel {
 
-  // Physics shared by the touchpad gestures that settle on a step: the three-finger workspace switch, the four-finger
-  // overview open and close, and the filmstrip inside the overview. On release, the accumulated finger travel is
+  // Physics shared by the touchpad gestures that settle on a step: the three-finger workspace switch, the overview
+  // open and close, and the filmstrip inside the overview. On release, the accumulated finger travel is
   // projected to where it would coast to a stop under SwipeTracker's deceleration, then rounded to the nearest step.
   class GesturePhysics {
   public:

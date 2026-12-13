@@ -170,6 +170,11 @@ struct wlr_scene {
     float background_color[4];
     size_t capture_protected_nodes;
     bool capture_policy_failed;
+
+    // Node updates deferred by umbrielfx_scene_begin_update_batch().
+    int update_batch_depth;
+    pixman_region32_t batch_update_region;
+    pixman_region32_t batch_damage;
   } WLR_PRIVATE;
 };
 
@@ -224,6 +229,8 @@ struct wlr_scene_shadow {
   float blur_sigma;
 
   struct clipped_region clipped_region;
+  // Expand the rounded content box after output pixel alignment.
+  int clip_outset;
 };
 
 struct wlr_scene_blur {
@@ -355,6 +362,10 @@ struct wlr_scene_buffer {
   struct wlr_color_transform* decode_transform;
   // Outputs whose capture composition sampled this buffer in their latest frame.
   uint64_t capture_outputs;
+  // Sample against fractional presentation geometry instead of its rounded raster bounds.
+  bool continuous_sampling;
+  // Fixed desktop destination extent in source-buffer axes, for continuous mirrors.
+  int sampling_reference_width, sampling_reference_height;
 };
 
 /** A viewport for an output in the scene-graph */
@@ -460,6 +471,28 @@ void wlr_scene_node_set_enabled(struct wlr_scene_node* node, bool enabled);
  * Set the position of the node relative to its parent.
  */
 void wlr_scene_node_set_position(struct wlr_scene_node* node, int x, int y);
+
+/**
+ * Apply a fractional presentation correction to this node and its descendants.
+ * Translation is in node-local logical coordinates, before ancestor transforms.
+ * Logical positions and sizes are unchanged. Identity (0, 0, 1, 1) clears it.
+ * Returns false on allocation failure.
+ */
+bool wlr_scene_node_set_fractional_transform(
+    struct wlr_scene_node* node, double x, double y, double scale_x, double scale_y
+);
+
+/** Map a layout-coordinate box through this node's effective presentation without rounding. */
+void wlr_scene_node_get_presentation_box(
+    struct wlr_scene_node* node, const struct wlr_box* box, struct wlr_fbox* presented
+);
+
+/**
+ * Freeze the source's effective presentation, including ancestor corrections,
+ * onto a snapshot. Their local origins present at the same layout point.
+ * Compensates for the snapshot parent's transform. Returns false on allocation failure.
+ */
+bool wlr_scene_node_copy_fractional_transform_for_snapshot(struct wlr_scene_node* node, struct wlr_scene_node* source);
 /**
  * Move the node right above the specified sibling.
  * Asserts that node and sibling are distinct and share the same parent.
@@ -521,6 +554,9 @@ void wlr_scene_node_for_each_buffer(
  * returned node, or NULL if no node is found at that location.
  */
 struct wlr_scene_node* wlr_scene_node_at(struct wlr_scene_node* node, double lx, double ly, double* nx, double* ny);
+/** Let hit tests pass through this subtree while leaving it visible. */
+bool wlr_scene_node_set_input_transparent(struct wlr_scene_node* node, bool transparent);
+
 /** Hit-test while ignoring a subtree, without changing scene visibility or damage. */
 struct wlr_scene_node* wlr_scene_node_at_excluding(
     struct wlr_scene_node* node, double lx, double ly, double* nx, double* ny, const struct wlr_scene_node* excluded
@@ -548,6 +584,15 @@ struct wlr_scene* wlr_scene_create(void);
 // Sets the color painted where no node covers an output. Defaults to opaque
 // black. Fully damages every output.
 void wlr_scene_set_background_color(struct wlr_scene* scene, const float color[4]);
+
+// Defers the visibility, output membership, and damage work of every node
+// update until the matching umbrielfx_scene_end_update_batch(), which does it
+// once over the union of what changed. A layout pass that moves many nodes
+// then walks the scene once instead of once per change. Batches nest, and
+// only the outermost end flushes. Visibility, output membership, and damage
+// are stale until then, so nothing may render the scene in between.
+void umbrielfx_scene_begin_update_batch(struct wlr_scene* scene);
+void umbrielfx_scene_end_update_batch(struct wlr_scene* scene);
 
 // Sets the global blur parameters
 void wlr_scene_set_blur_data(
@@ -852,6 +897,8 @@ void wlr_scene_shadow_set_color(struct wlr_scene_shadow* shadow, const float col
  */
 void wlr_scene_shadow_set_clipped_region(struct wlr_scene_shadow* shadow, struct clipped_region clipped_region);
 
+void wlr_scene_shadow_set_clip_outset(struct wlr_scene_shadow* shadow, int outset);
+
 /**
  * Add a node displaying a blur to the scene-graph.
  */
@@ -1040,6 +1087,16 @@ void wlr_scene_buffer_set_opacity(struct wlr_scene_buffer* scene_buffer, float o
  */
 void wlr_scene_buffer_set_filter_mode(struct wlr_scene_buffer* scene_buffer, enum wlr_scale_filter_mode filter_mode);
 
+/** Preserve continuous texture coordinates while fractional presentation bounds animate. */
+void wlr_scene_buffer_set_continuous_sampling(struct wlr_scene_buffer* scene_buffer, bool enabled);
+
+/**
+ * Match the desktop's near-1:1 source adjustment without following animated raster
+ * sizes. Reference dimensions are physical pixels in source-buffer axes. Zero
+ * clears the reference and keeps the original source extent.
+ */
+void wlr_scene_buffer_set_sampling_reference_size(struct wlr_scene_buffer* scene_buffer, int width, int height);
+
 /**
  * Sets the corner radius of all corners to round of this buffer
  */
@@ -1198,6 +1255,9 @@ struct wlr_scene_output_state_options {
 
   // Compose captures from an independent draw list that omits capture-excluded nodes.
   bool capture_exclusion;
+
+  // With scene blur enabled, keep aging scratch buffers but evict only to meet the idle memory budget.
+  bool defer_scratch_retirement;
 
   // Failed animation capture/composition must reject the whole output state.
   bool require_animation_success;

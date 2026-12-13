@@ -33,7 +33,7 @@ focus() {
 
 spawn() {
   local title=$1 count=$2 id
-  "$UMBRIEL" msg workspace-switch origin --output HEADLESS-1 > /dev/null
+  "$UMBRIEL" msg workspace-switch origin > /dev/null
   RESIZE_FILL_COLOR=0xFF5577AA "$CLIENT" "$title" 800 600 > "$UMBRIEL_RUNTIME_DIR/$title.log" 2>&1 &
   for _ in $(seq 60); do
     [[ $("$UMBRIEL" windows --json | jq 'length') == "$count" ]] && break
@@ -45,7 +45,7 @@ spawn() {
     return 1
   fi
   "$UMBRIEL" msg window-focus "$id" > /dev/null
-  "$UMBRIEL" msg window-move-to-workspace origin --output HEADLESS-1 > /dev/null
+  "$UMBRIEL" msg window-move-to-workspace origin > /dev/null
 }
 
 snapshot() {
@@ -58,25 +58,25 @@ select_refuge() {
   local workspace index
   workspace=$(field edit-c workspace)
   index=$("$UMBRIEL" workspaces --json | jq -r --arg id "$workspace" '.[] | select(.id == $id) | .index')
-  if [[ $workspace != HEADLESS-2:* || -z $index ]]; then
+  if [[ $(field edit-c output) != HEADLESS-2 || -z $index ]]; then
     echo "source windows did not enter a temporary workspace: $("$UMBRIEL" windows --json)"
     return 1
   fi
-  "$UMBRIEL" msg workspace-switch "$index" --output HEADLESS-2 > /dev/null
+  "$UMBRIEL" msg workspace-switch --index "$index" --output HEADLESS-2 > /dev/null
   focus edit-c
   "$UMBRIEL" settle
 }
 
 assert_returned_layout() {
   local label=$1 expected=$2 mode=$3 windows workspace state actual
-  "$UMBRIEL" msg workspace-switch origin --output HEADLESS-1 > /dev/null
+  "$UMBRIEL" msg workspace-switch origin > /dev/null
   focus edit-c
   "$UMBRIEL" settle
   windows=$("$UMBRIEL" windows --json)
   workspace=$(field edit-c workspace)
   state=$("$UMBRIEL" workspaces --json)
   if ! jq -e --arg workspace "$workspace" '
-    length == 3 and all(.[]; .workspace == $workspace and (.workspace | startswith("HEADLESS-1:")))
+    length == 3 and all(.[]; .workspace == $workspace and .output == "HEADLESS-1")
   ' <<< "$windows" > /dev/null || \
       ! jq -e --arg workspace "$workspace" --arg mode "$mode" '
         any(.[]; .id == $workspace and .layout == $mode)

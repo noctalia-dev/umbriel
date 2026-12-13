@@ -26,6 +26,7 @@ background_tint = "#000000FF"
 workspace_background = "#000000FF"
 [overview]
 zoom = 0.5
+titles = false
 [animation]
 duration_ms = 1
 curve = "linear"

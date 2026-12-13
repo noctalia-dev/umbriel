@@ -257,7 +257,9 @@ namespace umbriel {
   bool GlobalShortcutsStore::recordBindings(
       std::string_view grantId, std::string_view application, std::span<const GlobalShortcut> shortcuts
   ) {
-    if (!hexString(grantId, 32) || !validGlobalShortcutId(application) || !validGlobalShortcutList(shortcuts, true)) {
+    if (!hexString(grantId, 32)
+        || !validGlobalShortcutId(application)
+        || !validGlobalShortcutList(shortcuts, true, kMaxGlobalShortcutGrantEntries)) {
       return false;
     }
     PrivateStateFileLock lock(m_path, kStoreLockName);
@@ -301,6 +303,34 @@ namespace umbriel {
       result.push_back(record.grant);
     }
     return result;
+  }
+
+  bool GlobalShortcutsStore::editApproved(const GlobalShortcutEdit& edit) {
+    PrivateStateFileLock lock(m_path, kStoreLockName);
+    if (!lock) {
+      return false;
+    }
+    auto records = load();
+    if (!records) {
+      return false;
+    }
+    std::vector<GlobalShortcutGrant> before;
+    for (const auto& record : *records) {
+      if (record.grant.application == edit.application) {
+        before.push_back(record.grant);
+      }
+    }
+    const auto after = editGlobalShortcutGrants(before, edit.application, edit.assignments);
+    if (before != edit.before || !after || *after != edit.after) {
+      return false;
+    }
+    for (auto& record : *records) {
+      const auto grant = std::ranges::find(*after, record.grant.id, &GlobalShortcutGrant::id);
+      if (grant != after->end()) {
+        record.grant = *grant;
+      }
+    }
+    return save(*records);
   }
 
   bool GlobalShortcutsStore::revoke(std::optional<std::string_view> application) {

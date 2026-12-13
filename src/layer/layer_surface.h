@@ -76,6 +76,7 @@ namespace umbriel {
     // Tell an open overview to re-resolve this output's mirrored background stack.
     void notifyDesktopStack();
     void updateBlur();
+    void updateCaptureProtection();
     void applyConfig();
     void refreshStartupRuleEffects();
     void applyFadeAlpha();

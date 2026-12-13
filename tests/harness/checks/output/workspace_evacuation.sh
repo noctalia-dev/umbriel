@@ -18,10 +18,10 @@ workspaces = ["code", "web"]
 
 [output.HEADLESS-2]
 position = [1280, 0]
-workspaces = ["code", "local"]
+workspaces = ["refuge_code", "local"]
 
 [[workspace]]
-output = "HEADLESS-1"
+home_output = "HEADLESS-1"
 name = "web"
 layout.mode = "dwindle"
 EOF
@@ -77,10 +77,10 @@ assert_same() {
 }
 
 visit_window_workspace() {
-  local workspace index
+  local workspace name
   workspace=$(field_of "$1" workspace)
-  index=$("$UMBRIEL" workspaces --json | jq -r --arg id "$workspace" '.[] | select(.id == $id) | .index')
-  "$UMBRIEL" msg workspace-switch "$index" --output "${workspace%%:*}" > /dev/null
+  name=$("$UMBRIEL" workspaces --json | jq -r --arg id "$workspace" '.[] | select(.id == $id) | .name')
+  "$UMBRIEL" msg workspace-switch "$name" > /dev/null
   "$UMBRIEL" settle
 }
 
@@ -94,7 +94,7 @@ assert_evacuated() {
     ([.[] | select(.title == "refuge-code") | .workspace][0]) as $refuge |
     ($code | length) == 1 and ($web | length) == 1 and
     $code[0] != $web[0] and $code[0] != $refuge and $web[0] != $refuge and
-    all(.[]; .workspace | startswith("HEADLESS-2:"))
+    all(.[]; .output == "HEADLESS-2")
   ' <<< "$windows" > /dev/null; then
     echo "$phase merged evacuated workspaces with one another or the occupied refuge: $windows"
     return 1
@@ -104,15 +104,15 @@ assert_evacuated() {
   workspaces=$("$UMBRIEL" workspaces --json)
   if ! jq -e --arg code "$code" --arg web "$web" '
     ([.[] | select(.output == "HEADLESS-2")] | length) == 4 and
-    any(.[]; .id == $code and .named and .name == "code" and .index > 2 and .layout == "scrolling") and
-    any(.[]; .id == $web and .named and .name == "web" and .index > 2 and .layout == "dwindle")
+    any(.[]; .id == $code and .named and .name == "code" and .layout == "scrolling") and
+    any(.[]; .id == $web and .named and .name == "web" and .layout == "dwindle")
   ' <<< "$workspaces" > /dev/null; then
     echo "$phase did not keep the source layouts in separate temporary members: $workspaces"
     return 1
   fi
-  assert_same "$phase changed native workspace configuration" "$REFUGE_CONFIGURATION" "$(refuge_configuration)"
+  assert_same "$phase changed native workspace configuration" "$(jq -c 'map(del(.index))' <<< "$REFUGE_CONFIGURATION")" "$(refuge_configuration | jq -c 'map(del(.index))')"
   if [[ $preserve_ids == true ]]; then
-    assert_same "$phase replaced native workspace identities" "$REFUGE_INVENTORY" "$(refuge_inventory)"
+    assert_same "$phase replaced native workspace identities" "$(jq -c 'map(del(.index))' <<< "$REFUGE_INVENTORY")" "$(refuge_inventory | jq -c 'map(del(.index))')"
   fi
   assert_same "$phase changed the occupied refuge layout" "$REFUGE_BOX" "$(snapshot refuge-code 0)"
   visit_window_workspace evac-code-top
@@ -133,7 +133,7 @@ assert_restored() {
         any($workspaces[];
           .id == $view.workspace and .output == "HEADLESS-1" and .named and
           .name == (if ($view.title | startswith("evac-code-")) then "code" else "web" end))
-      else .workspace | startswith("HEADLESS-2:") end)
+      else .output == "HEADLESS-2" end)
   ' <<< "$windows" > /dev/null; then
     echo "$phase did not restore each source workspace: $windows $workspaces"
     return 1
@@ -145,9 +145,9 @@ assert_restored() {
     echo "$phase left temporary workspaces after their windows returned home: $workspaces"
     return 1
   fi
-  assert_same "$phase changed native workspace configuration" "$REFUGE_CONFIGURATION" "$(refuge_configuration)"
+  assert_same "$phase changed native workspace configuration" "$(jq -c 'map(del(.index))' <<< "$REFUGE_CONFIGURATION")" "$(refuge_configuration | jq -c 'map(del(.index))')"
   if [[ $preserve_ids == true ]]; then
-    assert_same "$phase replaced native workspace identities" "$REFUGE_INVENTORY" "$(refuge_inventory)"
+    assert_same "$phase replaced native workspace identities" "$(jq -c 'map(del(.index))' <<< "$REFUGE_INVENTORY")" "$(refuge_inventory | jq -c 'map(del(.index))')"
   fi
   assert_same "$phase changed the occupied refuge layout" "$REFUGE_BOX" "$(snapshot refuge-code 0)"
   visit_window_workspace evac-code-top
@@ -156,15 +156,15 @@ assert_restored() {
   assert_same "$phase did not restore the dwindle layout" "$WEB_BOXES" "$(snapshot evac-web- 0)"
 }
 
-spawn refuge-code 'code --output HEADLESS-2' 1
-spawn evac-code-top 'code --output HEADLESS-1' 2
-spawn evac-code-bottom 'code --output HEADLESS-1' 3
+spawn refuge-code 'refuge_code' 1
+spawn evac-code-top 'code' 2
+spawn evac-code-bottom 'code' 3
 "$UMBRIEL" msg window-consume-or-expel-left > /dev/null
 "$UMBRIEL" msg window-modify-secondary-extent -0.2 > /dev/null
-spawn evac-code-wide 'code --output HEADLESS-1' 4
+spawn evac-code-wide 'code' 4
 "$UMBRIEL" msg window-modify-primary-extent 0.15 > /dev/null
-spawn evac-web-first 'web --output HEADLESS-1' 5
-spawn evac-web-second 'web --output HEADLESS-1' 6
+spawn evac-web-first 'web' 5
+spawn evac-web-second 'web' 6
 "$UMBRIEL" msg window-modify-primary-extent 0.15 > /dev/null
 "$UMBRIEL" settle
 
@@ -198,7 +198,7 @@ assert_restored reenable true
 "$UMBRIEL" output-destroy HEADLESS-1 > /dev/null
 "$UMBRIEL" output-destroy HEADLESS-2 > /dev/null
 "$UMBRIEL" output-create HEADLESS-2 > /dev/null
-REFUGE_IDS="$("$UMBRIEL" workspaces --json | jq -c '[.[] | select(.output == "HEADLESS-2" and .index <= 2) | .id]')"
+REFUGE_IDS="$("$UMBRIEL" workspaces --json | jq -c '[.[] | select(.output == "HEADLESS-2" and (.name == "refuge_code" or .name == "local")) | .id]')"
 assert_evacuated refuge-first false
 "$UMBRIEL" output-create HEADLESS-1 > /dev/null
 assert_restored all-output-recreation false

@@ -69,7 +69,27 @@ fx_get_texture_formats(struct wlr_renderer* wlr_renderer, uint32_t buffer_caps) 
 
 static const struct wlr_drm_format_set* fx_get_render_formats(struct wlr_renderer* wlr_renderer) {
   struct fx_renderer* renderer = fx_get_renderer(wlr_renderer);
-  return wlr_egl_get_dmabuf_render_formats(renderer->egl);
+  return &renderer->render_formats;
+}
+
+// Cursor planes take ARGB8888 with the LINEAR modifier only on some drivers,
+// and NVIDIA's EGL can sample that layout but not render to it. Passes on such
+// buffers render into a renderbuffer and fx_framebuffer_write_back copies the
+// pixels into the mapped DMA-BUF. Primary swapchains never use ARGB8888.
+static void init_render_formats(struct fx_renderer* renderer) {
+  const struct wlr_drm_format_set* egl_render = wlr_egl_get_dmabuf_render_formats(renderer->egl);
+  const struct wlr_drm_format_set* egl_texture = wlr_egl_get_dmabuf_texture_formats(renderer->egl);
+
+  const bool can_read_back =
+      renderer->exts.EXT_read_format_bgra && (renderer->is_gles3 || renderer->exts.OES_rgb8_rgba8);
+  if (can_read_back
+      && wlr_drm_format_set_has(egl_texture, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR)
+      && !wlr_drm_format_set_has(egl_render, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR)) {
+    wlr_drm_format_set_add(&renderer->readback_formats, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR);
+    wlr_log(WLR_INFO, "Rendering ARGB8888 LINEAR buffers through readback");
+  }
+
+  wlr_drm_format_set_union(&renderer->render_formats, egl_render, &renderer->readback_formats);
 }
 
 static int fx_get_drm_fd(struct wlr_renderer* wlr_renderer) {
@@ -153,6 +173,8 @@ static void fx_renderer_destroy(struct wlr_renderer* wlr_renderer) {
   wlr_egl_destroy(renderer->egl);
 
   wlr_drm_format_set_finish(&renderer->shm_texture_formats);
+  wlr_drm_format_set_finish(&renderer->render_formats);
+  wlr_drm_format_set_finish(&renderer->readback_formats);
 
   if (renderer->drm_fd >= 0) {
     close(renderer->drm_fd);
@@ -163,7 +185,8 @@ static void fx_renderer_destroy(struct wlr_renderer* wlr_renderer) {
 
 static struct wlr_render_pass* begin_buffer_pass_with_output(
     struct wlr_renderer* wlr_renderer, struct wlr_buffer* wlr_buffer, const struct wlr_buffer_pass_options* options,
-    struct fx_offscreen_buffers* output_buffers, enum wlr_color_transfer_function pq_sdr_transfer
+    struct fx_offscreen_buffers* output_buffers, enum wlr_color_transfer_function pq_sdr_transfer,
+    bool offscreen_composition
 ) {
   struct fx_renderer* renderer = fx_get_renderer(wlr_renderer);
 
@@ -189,7 +212,7 @@ static struct wlr_render_pass* begin_buffer_pass_with_output(
 
   struct fx_gles_render_pass* pass = fx_begin_buffer_pass(
       buffer, &prev_ctx, timer, options->signal_timeline, options->signal_point, options->color_transform,
-      output_buffers, pq_sdr_transfer
+      output_buffers, pq_sdr_transfer, offscreen_composition
   );
   if (!pass) {
     wlr_egl_restore_context(&prev_ctx);
@@ -210,8 +233,9 @@ static struct wlr_render_pass* begin_buffer_pass_with_output(
 static struct wlr_render_pass* begin_buffer_pass(
     struct wlr_renderer* wlr_renderer, struct wlr_buffer* wlr_buffer, const struct wlr_buffer_pass_options* options
 ) {
-  struct wlr_render_pass* pass =
-      begin_buffer_pass_with_output(wlr_renderer, wlr_buffer, options, NULL, WLR_COLOR_TRANSFER_FUNCTION_GAMMA22);
+  struct wlr_render_pass* pass = begin_buffer_pass_with_output(
+      wlr_renderer, wlr_buffer, options, NULL, WLR_COLOR_TRANSFER_FUNCTION_GAMMA22, false
+  );
   // Outputs use fx_renderer_begin_output_buffer_pass. Other callers here render into buffers a client reads
   // (capture destinations); fx_framebuffer_copy clears the flag for its internal targets.
   if (pass != NULL && options->signal_timeline == NULL) {
@@ -220,8 +244,9 @@ static struct wlr_render_pass* begin_buffer_pass(
   return pass;
 }
 
-struct wlr_render_pass* fx_renderer_begin_output_buffer_pass(
-    struct wlr_output* output, struct wlr_buffer* buffer, const struct wlr_buffer_pass_options* options
+static struct wlr_render_pass* begin_output_buffer_pass(
+    struct wlr_output* output, struct wlr_buffer* buffer, const struct wlr_buffer_pass_options* options,
+    bool offscreen_composition
 ) {
   if (output == NULL || buffer == NULL || output->renderer == NULL || !wlr_renderer_is_fx(output->renderer)) {
     return NULL;
@@ -233,24 +258,47 @@ struct wlr_render_pass* fx_renderer_begin_output_buffer_pass(
   }
 
   struct fx_offscreen_buffers* output_buffers = NULL;
-  if (options->color_transform != NULL) {
+  if (options->color_transform != NULL || offscreen_composition) {
     output_buffers = fx_offscreen_buffers_try_get(output);
     if (output_buffers != NULL) {
       output_buffers->allocator = output->allocator;
+      // Encoded SDR and linear HDR targets cannot seed one another.
+      if (options->color_transform != NULL) {
+        output_buffers->sdr_composition_valid = false;
+      } else {
+        output_buffers->blend_valid = false;
+        output_buffers->sdr_capture_generation = 0;
+      }
+    } else if (offscreen_composition) {
+      // Do not silently resume the output-image sampling path on failure.
+      return NULL;
     }
   } else {
-    // Direct rendering bypasses the linear blend target. Its previous
-    // contents cannot seed a later incremental transformed pass.
+    // Direct rendering bypasses both shared targets. Their previous contents
+    // cannot seed a later incremental offscreen pass.
     fx_offscreen_buffers_invalidate_blend(output);
   }
 
   struct wlr_render_pass* pass = begin_buffer_pass_with_output(
-      output->renderer, buffer, options, output_buffers, fx_output_get_sdr_transfer_function(output)
+      output->renderer, buffer, options, output_buffers, fx_output_get_sdr_transfer_function(output),
+      offscreen_composition
   );
   if (pass != NULL) {
     fx_get_render_pass(pass)->output_target = true;
   }
   return pass;
+}
+
+struct wlr_render_pass* fx_renderer_begin_output_buffer_pass(
+    struct wlr_output* output, struct wlr_buffer* buffer, const struct wlr_buffer_pass_options* options
+) {
+  return begin_output_buffer_pass(output, buffer, options, false);
+}
+
+struct wlr_render_pass* fx_renderer_begin_offscreen_output_buffer_pass(
+    struct wlr_output* output, struct wlr_buffer* buffer, const struct wlr_buffer_pass_options* options
+) {
+  return begin_output_buffer_pass(output, buffer, options, true);
 }
 
 void fx_renderer_set_nvidia_sync_workaround(struct wlr_renderer* renderer, bool enabled) {
@@ -312,8 +360,8 @@ static int fx_get_render_time(struct wlr_render_timer* wlr_timer) {
     return -1;
   }
 
-  GLint available;
-  renderer->procs.glGetQueryObjectivEXT(timer->id, GL_QUERY_RESULT_AVAILABLE_EXT, &available);
+  GLuint available = GL_FALSE;
+  renderer->procs.glGetQueryObjectuivEXT(timer->id, GL_QUERY_RESULT_AVAILABLE_EXT, &available);
   if (!available) {
     wlr_log(WLR_ERROR, "timer was read too early, gpu isn't done!");
     wlr_egl_restore_context(&prev_ctx);
@@ -634,6 +682,7 @@ struct wlr_renderer* fx_renderer_create_egl(struct wlr_egl* egl) {
   }
 
   renderer->exts.EXT_read_format_bgra = check_gl_ext(exts_str, "GL_EXT_read_format_bgra");
+  renderer->exts.OES_rgb8_rgba8 = check_gl_ext(exts_str, "GL_OES_rgb8_rgba8");
 
   renderer->exts.EXT_texture_type_2_10_10_10_REV =
       is_gles3 || check_gl_ext(exts_str, "GL_EXT_texture_type_2_10_10_10_REV");
@@ -679,13 +728,12 @@ struct wlr_renderer* fx_renderer_create_egl(struct wlr_egl* egl) {
     load_gl_proc(&renderer->procs.glGenQueriesEXT, "glGenQueriesEXT");
     load_gl_proc(&renderer->procs.glDeleteQueriesEXT, "glDeleteQueriesEXT");
     load_gl_proc(&renderer->procs.glQueryCounterEXT, "glQueryCounterEXT");
-    load_gl_proc(&renderer->procs.glGetQueryObjectivEXT, "glGetQueryObjectivEXT");
+    // NVIDIA's GLES driver lacks glGetQueryObjectivEXT, and from GLES 3.0 on the extension leaves
+    // glGetInteger64vEXT optional. eglGetProcAddress still returns a no-op stub for either, so pick
+    // entry points the driver must provide instead of testing for NULL.
+    load_gl_proc(&renderer->procs.glGetQueryObjectuivEXT, "glGetQueryObjectuivEXT");
     load_gl_proc(&renderer->procs.glGetQueryObjectui64vEXT, "glGetQueryObjectui64vEXT");
-    if (eglGetProcAddress("glGetInteger64vEXT")) {
-      load_gl_proc(&renderer->procs.glGetInteger64vEXT, "glGetInteger64vEXT");
-    } else {
-      load_gl_proc(&renderer->procs.glGetInteger64vEXT, "glGetInteger64v");
-    }
+    load_gl_proc(&renderer->procs.glGetInteger64vEXT, is_gles3 ? "glGetInteger64v" : "glGetInteger64vEXT");
     TRACY_FN(load_gl_proc(&renderer->procs.glGetQueryivEXT, "glGetQueryivEXT");)
   }
 
@@ -719,6 +767,7 @@ struct wlr_renderer* fx_renderer_create_egl(struct wlr_egl* egl) {
   wlr_egl_unset_current(renderer->egl);
 
   get_fx_shm_formats(renderer, &renderer->shm_texture_formats);
+  init_render_formats(renderer);
   const struct wlr_drm_format_set* render_formats = wlr_egl_get_dmabuf_render_formats(renderer->egl);
   renderer->wlr_renderer.features.output_color_transform =
       wlr_drm_format_set_get(render_formats, DRM_FORMAT_ABGR16161616F) != NULL;

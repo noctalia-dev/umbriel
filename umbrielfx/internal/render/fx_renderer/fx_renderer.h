@@ -22,6 +22,26 @@ void fx_renderer_set_allocator(struct wlr_renderer* renderer, struct wlr_allocat
 bool fx_output_set_sdr_transfer_function(struct wlr_output* output, enum wlr_color_transfer_function transfer_function);
 enum wlr_color_transfer_function fx_output_get_sdr_transfer_function(struct wlr_output* output);
 
+// Whether rendering this output buffer directly matches the precision and
+// clamping of the shared SDR target, which is 8-bit or FP16. Other formats,
+// such as 10-bit with or without FP16 support, would differ between direct and
+// offscreen frames, so they keep composing offscreen.
+bool fx_renderer_sdr_direct_matches_composition(struct wlr_buffer* buffer);
+
+// Whether the saved optimized blur is valid, encoded SDR and matches this
+// output buffer's size and effect format.
+bool fx_renderer_optimized_blur_ready(struct wlr_output* output, struct wlr_buffer* buffer, bool needs_no_blur);
+
+struct fx_renderer_stats {
+  uint64_t alloc_count;
+  uint64_t live_scratch_bytes;
+  uint64_t live_cache_bytes;
+};
+
+void fx_renderer_reset_stats_for_test(struct wlr_renderer* renderer);
+struct fx_renderer_stats fx_renderer_get_stats_for_test(struct wlr_renderer* renderer);
+uint64_t fx_framebuffer_bytes(const struct fx_framebuffer* fb);
+
 struct fx_pixel_format {
   uint32_t drm_format;
   // optional field, if empty then internalformat = format
@@ -43,6 +63,12 @@ GLuint fx_framebuffer_get_fbo(struct fx_framebuffer* buffer);
 GLuint fx_framebuffer_get_texture(struct fx_framebuffer* buffer);
 
 /**
+ * Copies a readback framebuffer's renderbuffer into its DMA-BUF. Returns false
+ * when the DMA-BUF cannot be mapped or the read fails.
+ */
+bool fx_framebuffer_write_back(struct fx_framebuffer* buffer);
+
+/**
  * Attaches a stencil renderbuffer to the framebuffer on first use. Leaves the
  * framebuffer bound. Returns false when no stencil could be attached.
  */
@@ -57,6 +83,9 @@ struct fx_framebuffer {
   struct fx_renderer* renderer;
   struct wl_list link; // fx_renderer.buffers
   bool external_only;
+  // Rendered into GL renderbuffer storage and copied into the DMA-BUF on submit,
+  // for layouts EGL can sample but not render (see fx_renderer.readback_formats).
+  bool readback;
   bool owned;
   uint32_t drm_format;
   // Non-NULL when this is a swapchain target using output-local scratch buffers
@@ -208,6 +237,10 @@ struct fx_renderer {
   struct wlr_allocator* allocator;
 
   struct wlr_drm_format_set shm_texture_formats;
+  // EGL render formats plus readback_formats
+  struct wlr_drm_format_set render_formats;
+  // DMA-BUF layouts a pass renders through a readback framebuffer
+  struct wlr_drm_format_set readback_formats;
 
   bool is_gles3;
   bool nvidia_sync_workaround;
@@ -215,6 +248,7 @@ struct fx_renderer {
   const char* exts_str;
   struct {
     bool EXT_read_format_bgra;
+    bool OES_rgb8_rgba8;
     bool KHR_debug;
     bool OES_egl_image_external;
     bool OES_egl_image;
@@ -236,7 +270,7 @@ struct fx_renderer {
     PFNGLGENQUERIESEXTPROC glGenQueriesEXT;
     PFNGLDELETEQUERIESEXTPROC glDeleteQueriesEXT;
     PFNGLQUERYCOUNTEREXTPROC glQueryCounterEXT;
-    PFNGLGETQUERYOBJECTIVEXTPROC glGetQueryObjectivEXT;
+    PFNGLGETQUERYOBJECTUIVEXTPROC glGetQueryObjectuivEXT;
     PFNGLGETQUERYOBJECTUI64VEXTPROC glGetQueryObjectui64vEXT;
     PFNGLGETINTEGER64VEXTPROC glGetInteger64vEXT;
     TRACY_FN(PFNGLGETQUERYIVEXTPROC glGetQueryivEXT;)
@@ -286,6 +320,7 @@ struct fx_renderer {
   bool fail_animation_capture_for_test;
   // Set only through fx_renderer_split_blur_composite_for_test.
   bool split_blur_composite_for_test;
+  struct fx_renderer_stats stats;
   struct fx_effect_shader* animation_shadow_horizontal;
   struct fx_effect_shader* animation_shadow_vertical;
 

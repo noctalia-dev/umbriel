@@ -44,6 +44,12 @@ configure_file(
   output: 'umbriel_data_dir.h',
   configuration: umbriel_data_dir_config,
 )
+init_system = get_option('init')
+systemd_session_services = init_system in ['all', 'systemd']
+dinit_session_services = init_system in ['all', 'dinit']
+session_services_config = configuration_data()
+session_services_config.set10('UMBRIEL_SYSTEMD_SESSION_SERVICES', systemd_session_services)
+configure_file(output: 'umbriel_session_services.h', configuration: session_services_config)
 add_project_arguments(
   '-DWLR_USE_UNSTABLE',
   language: 'c',
@@ -134,8 +140,6 @@ add_project_arguments(
   '-DUMBRIEL_HAS_LCMS2=' + lcms2_dep.found().to_int().to_string(),
   language: ['c', 'cpp'],
 )
-# sd-bus reads the systemd-localed keymap a keyboard without XKB config uses.
-libsystemd_dep = dependency('libsystemd', version: '>=243', required: get_option('localed'))
 xcb_dep = dependency('xcb')
 xcb_icccm_dep = dependency('xcb-icccm')
 xcb_ewmh_dep = dependency('xcb-ewmh')
@@ -148,7 +152,6 @@ if native_drm_policy_supported
 endif
 add_project_arguments(
   '-DUMBRIEL_HAS_NATIVE_DRM_POLICY=' + native_drm_policy_supported.to_int().to_string(),
-  '-DUMBRIEL_HAS_SD_BUS=' + libsystemd_dep.found().to_int().to_string(),
   language: 'cpp',
 )
 
@@ -189,6 +192,44 @@ global_shortcuts_protocol_c = custom_target(
   'umbriel-global-shortcuts-v1-protocol.c',
   input: 'protocols/umbriel-global-shortcuts-v1.xml',
   output: 'umbriel-global-shortcuts-v1-protocol.c',
+  command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+)
+
+capture_scale_server_h = custom_target(
+  'umbriel-capture-scale-v1-server-protocol.h',
+  input: 'protocols/umbriel-capture-scale-v1.xml',
+  output: 'umbriel-capture-scale-v1-server-protocol.h',
+  command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+)
+capture_scale_client_h = custom_target(
+  'umbriel-capture-scale-v1-client-protocol.h',
+  input: 'protocols/umbriel-capture-scale-v1.xml',
+  output: 'umbriel-capture-scale-v1-client-protocol.h',
+  command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
+)
+capture_scale_protocol_c = custom_target(
+  'umbriel-capture-scale-v1-protocol.c',
+  input: 'protocols/umbriel-capture-scale-v1.xml',
+  output: 'umbriel-capture-scale-v1-protocol.c',
+  command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+)
+
+toplevel_icon_server_h = custom_target(
+  'umbriel-toplevel-icon-v1-server-protocol.h',
+  input: 'protocols/umbriel-toplevel-icon-v1.xml',
+  output: 'umbriel-toplevel-icon-v1-server-protocol.h',
+  command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+)
+toplevel_icon_client_h = custom_target(
+  'umbriel-toplevel-icon-v1-client-protocol.h',
+  input: 'protocols/umbriel-toplevel-icon-v1.xml',
+  output: 'umbriel-toplevel-icon-v1-client-protocol.h',
+  command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
+)
+toplevel_icon_protocol_c = custom_target(
+  'umbriel-toplevel-icon-v1-protocol.c',
+  input: 'protocols/umbriel-toplevel-icon-v1.xml',
+  output: 'umbriel-toplevel-icon-v1-protocol.c',
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
 
@@ -387,6 +428,19 @@ xdg_toplevel_tag_client_c = custom_target(
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
 
+xdg_toplevel_icon_client_h = custom_target(
+  'xdg-toplevel-icon-v1-client-protocol.h',
+  input: wayland_protocols_dep.get_variable(pkgconfig: 'pkgdatadir') / 'staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml',
+  output: 'xdg-toplevel-icon-v1-client-protocol.h',
+  command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
+)
+xdg_toplevel_icon_client_c = custom_target(
+  'xdg-toplevel-icon-v1-client-protocol.c',
+  input: wayland_protocols_dep.get_variable(pkgconfig: 'pkgdatadir') / 'staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml',
+  output: 'xdg-toplevel-icon-v1-client-protocol.c',
+  command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+)
+
 xdg_dialog_client_h = custom_target(
   'xdg-dialog-v1-client-protocol.h',
   input: wayland_protocols_dep.get_variable(pkgconfig: 'pkgdatadir') / 'staging/xdg-dialog/xdg-dialog-v1.xml',
@@ -464,6 +518,32 @@ color_management_server_c = custom_target(
   output: 'color-management-v1-server-protocol.c',
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
+ext_background_effect_xml = wayland_protocols_dep.get_variable(pkgconfig: 'pkgdatadir') / 'staging/ext-background-effect/ext-background-effect-v1.xml'
+ext_background_effect_server_h = custom_target(
+  'ext-background-effect-v1-server-protocol.h',
+  input: ext_background_effect_xml,
+  output: 'ext-background-effect-v1-server-protocol.h',
+  command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+)
+ext_background_effect_server_c = custom_target(
+  'ext-background-effect-v1-server-protocol.c',
+  input: ext_background_effect_xml,
+  output: 'ext-background-effect-v1-server-protocol.c',
+  command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+)
+ext_background_effect_client_h = custom_target(
+  'ext-background-effect-v1-client-protocol.h',
+  input: ext_background_effect_xml,
+  output: 'ext-background-effect-v1-client-protocol.h',
+  command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
+)
+ext_background_effect_client_c = custom_target(
+  'ext-background-effect-v1-client-protocol.c',
+  input: ext_background_effect_xml,
+  output: 'ext-background-effect-v1-client-protocol.c',
+  command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+)
+
 xdg_output_server_h = custom_target(
   'xdg-output-unstable-v1-protocol.h',
   input: wayland_protocols_dep.get_variable(pkgconfig: 'pkgdatadir') / 'unstable/xdg-output/xdg-output-unstable-v1.xml',
@@ -563,7 +643,7 @@ ext_foreign_toplevel_list_client_h = custom_target(
   output: 'ext-foreign-toplevel-list-v1-client-protocol.h',
   command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
 )
-ext_foreign_toplevel_list_client_c = custom_target(
+ext_foreign_toplevel_list_protocol_c = custom_target(
   'ext-foreign-toplevel-list-v1-protocol.c',
   input: wayland_protocols_dep.get_variable(pkgconfig: 'pkgdatadir') / 'staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml',
   output: 'ext-foreign-toplevel-list-v1-protocol.c',
@@ -756,11 +836,14 @@ pure_sources = files(
   'src/scene/cheatsheet_rows.cpp',
   'src/scene/effect_selection.cpp',
   'src/overview/shortcut_labels.cpp',
+  'src/overview/spread_geometry.cpp',
   'src/view/border_ring.cpp',
   'src/view/effects_rules.cpp',
   'src/view/floating.cpp',
   'src/view/window_region.cpp',
   'src/view/drag_physics.cpp',
+  'src/view/popup_constraint.cpp',
+  'src/xwayland/wm_icon.cpp',
   'src/xwayland/xsettings.cpp',
 )
 
@@ -812,22 +895,36 @@ core_sources = files(
   'src/config/overrides.cpp',
   'src/config/config_watcher.cpp',
   'src/config/schema.cpp',
-  'src/layout/drop_target.cpp',
   'src/server/color_manager.cpp',
   'src/server/color_description.cpp',
+  'src/server/background_effect.cpp',
   'src/server/backend_manager.cpp',
   'src/server/drm_lease.cpp',
+  'src/server/activation.cpp',
   'src/server/allocator.cpp',
   'src/server/server.cpp',
+  'src/server/overlays.cpp',
+  'src/server/permissions.cpp',
+  'src/server/pointer_devices.cpp',
+  'src/server/scene_roots.cpp',
+  'src/server/server_config.cpp',
   'src/server/server_events.cpp',
+  'src/server/capture_scale_protocol.cpp',
+  'src/server/toplevel_icon_protocol.cpp',
   'src/server/server_keybinds.cpp',
+  'src/server/server_lock.cpp',
   'src/server/server_outputs.cpp',
+  'src/server/switches.cpp',
+  'src/server/tablet_devices.cpp',
+  'src/server/touch_devices.cpp',
+  'src/server/dmabuf_implicit_barrier.cpp',
   'src/server/syncobj_acquire_barrier.cpp',
   'src/server/syncobj_superseded_release.cpp',
   'src/server/syncobj_unmap_release.cpp',
   'src/server/actions.cpp',
   'src/server/effects.cpp',
   'src/output/output.cpp',
+  'src/output/output_zoom.cpp',
   'src/output/hdr_metadata.cpp',
   'src/output/colorimetry.cpp',
   'src/input/seat.cpp',
@@ -838,6 +935,11 @@ core_sources = files(
   'src/input/cursor.cpp',
   'src/input/gestures.cpp',
   'src/input/cursor_constraint.cpp',
+  'src/input/cursor_button.cpp',
+  'src/input/cursor_grab.cpp',
+  'src/input/cursor_image.cpp',
+  'src/input/cursor_tablet.cpp',
+  'src/input/cursor_touch.cpp',
   'src/view/view.cpp',
   'src/view/decoration.cpp',
   'src/view/effects.cpp',
@@ -891,14 +993,22 @@ core_sources = files(
   'src/scene/tab_label_cache.cpp',
   'src/lock/session_lock.cpp',
   'src/overview/overview.cpp',
+  'src/overview/mirrors.cpp',
+  'src/overview/surface_mirror.cpp',
+  'src/overview/spread.cpp',
   'src/workspace/workspace.cpp',
+  'src/workspace/workspace_group.cpp',
   'src/workspace/tab_presenter.cpp',
   'src/workspace/scratchpad.cpp',
+  'src/workspace/drop_target.cpp',
   'src/cli/ipc_client.cpp',
+  'src/cli/complete.cpp',
+  'src/cli/completion_script.cpp',
   'src/server/action_request.cpp',
   'src/server/event_pacer.cpp',
   'src/server/ipc.cpp',
   'src/server/ipc_commands.cpp',
+  'src/server/keyboards.cpp',
 )
 
 # The ICC characterization unit has two shapes: lcms2 parsing, or an inert
@@ -925,7 +1035,6 @@ umbriel_core_deps = [
   libdrm_dep,
   libdisplay_info_dep,
   native_drm_policy_deps,
-  libsystemd_dep,
   nlohmann_json_dep,
   layer_shell_protocol_dep,
   xcb_dep,
@@ -945,11 +1054,18 @@ umbriel_core = static_library(
     input_capture_protocol_c,
     global_shortcuts_server_h,
     global_shortcuts_protocol_c,
+    capture_scale_server_h,
+    capture_scale_protocol_c,
+    toplevel_icon_server_h,
+    toplevel_icon_protocol_c,
+    ext_foreign_toplevel_list_protocol_c,
     toplevel_drag_server_h,
     toplevel_drag_c,
     xdg_shell_client_c,
     color_management_server_h,
     color_management_server_c,
+    ext_background_effect_server_h,
+    ext_background_effect_server_c,
     xdg_output_server_h,
     xdg_output_server_c,
   ],
@@ -992,6 +1108,7 @@ install_data(
 )
 
 umbriel_session_config = configuration_data()
+umbriel_session_config.set('UMBRIEL_INIT', init_system)
 umbriel_session_config.set(
   'UMBRIEL_EXECUTABLE',
   get_option('prefix') / get_option('bindir') / 'umbriel',
@@ -1005,31 +1122,62 @@ start_umbriel = configure_file(
   install_mode: 'rwxr-xr-x',
 )
 if build_tests
-  test_session_config = configuration_data()
-  test_session_config.set('UMBRIEL_EXECUTABLE', '/bin/sh')
-  test_start_umbriel = configure_file(
-    input: 'data/start-umbriel.in',
-    output: 'test-start-umbriel',
-    configuration: test_session_config,
-  )
+  test_launchers = {}
+  foreach init_mode : ['all', 'systemd', 'dinit', 'none']
+    test_session_config = configuration_data()
+    test_session_config.set('UMBRIEL_EXECUTABLE', '/bin/sh')
+    test_session_config.set('UMBRIEL_INIT', init_mode)
+    test_launchers += {
+      init_mode: configure_file(
+        input: 'data/start-umbriel.in',
+        output: 'test-start-umbriel-' + init_mode,
+        configuration: test_session_config,
+      ),
+    }
+  endforeach
   test(
     'session-launcher',
     find_program('bash'),
-    args: [files('tests/session_launcher.sh'), start_umbriel, test_start_umbriel],
+    args: [files('tests/session_launcher.sh'), test_launchers['all']],
+  )
+  test(
+    'session-packaging',
+    find_program('python3'),
+    args: [
+      files('tests/session_packaging.py'),
+      meson.current_build_dir(),
+      init_system,
+      test_launchers['all'],
+      test_launchers['systemd'],
+      test_launchers['dinit'],
+      test_launchers['none'],
+    ],
   )
 endif
-configure_file(
-  input: 'data/umbriel.service.in',
-  output: 'umbriel.service',
-  configuration: umbriel_session_config,
-  install_dir: get_option('prefix') / 'lib' / 'systemd' / 'user',
-)
-
-install_data(
-  'data/umbriel-session.target',
-  'data/umbriel-shutdown.target',
-  install_dir: get_option('prefix') / 'lib' / 'systemd' / 'user',
-)
+if systemd_session_services
+  configure_file(
+    input: 'data/umbriel.service.in',
+    output: 'umbriel.service',
+    configuration: umbriel_session_config,
+    install_dir: get_option('prefix') / 'lib' / 'systemd' / 'user',
+  )
+  install_data(
+    'data/umbriel-session.target',
+    'data/umbriel-shutdown.target',
+    install_dir: get_option('prefix') / 'lib' / 'systemd' / 'user',
+  )
+endif
+if dinit_session_services
+  install_data(
+    'data/dinit/umbriel',
+    install_dir: get_option('prefix') / 'lib' / 'dinit.d' / 'user',
+    install_tag: 'runtime',
+  )
+  install_data(
+    'data/dinit/umbriel-session',
+    install_dir: get_option('prefix') / 'lib' / 'dinit.d' / 'user',
+  )
+endif
 
 install_data(
   'examples/config.toml',

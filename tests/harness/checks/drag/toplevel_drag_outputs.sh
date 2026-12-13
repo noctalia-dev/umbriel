@@ -70,7 +70,7 @@ await_lines "$target_log" drop-received 1
 await_lines "$source_log" drag-finished 1
 wait "$target_pid"
 "$UMBRIEL" settle > /dev/null
-"$UMBRIEL" windows --json | jq -e 'any(.[]; .title == "toplevel-drag-window" and .column >= 0 and (.workspace | startswith("HEADLESS-2:")))' > /dev/null
+"$UMBRIEL" windows --json | jq -e 'any(.[]; .title == "toplevel-drag-window" and .column >= 0 and .output == "HEADLESS-2")' > /dev/null
 printf 'dq\n' >&"$control_fd"
 wait "$source_pid"
 exec {control_fd}>&-

@@ -102,9 +102,9 @@ assert_transition dim_unfocused
 
 configure workspaces
 assert_no_red workspaces
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 assert_transition workspaces
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 "$UMBRIEL" clock-advance 1000
 
 configure overview

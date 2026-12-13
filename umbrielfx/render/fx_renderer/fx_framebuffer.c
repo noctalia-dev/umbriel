@@ -1,8 +1,15 @@
 #include "render/egl.h"
 #include "render/fx_renderer/fx_renderer.h"
 
+#include <GLES2/gl2ext.h>
+#include <assert.h>
 #include <drm_fourcc.h>
+#include <errno.h>
+#include <linux/dma-buf.h>
 #include <stdlib.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #include <wlr/interfaces/wlr_buffer.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/interface.h>
@@ -21,7 +28,10 @@ static const struct wlr_addon_interface buffer_addon_impl = {
 static bool framebuffer_uses_texture(const struct fx_framebuffer* buffer) {
   // Opaque 10-bit EGLImages expose RGB10 textures, which GLES cannot attach
   // as color targets. Their renderbuffer views remain renderable.
-  return buffer->owned && buffer->drm_format != DRM_FORMAT_XRGB2101010 && buffer->drm_format != DRM_FORMAT_XBGR2101010;
+  return buffer->owned
+      && !buffer->readback
+      && buffer->drm_format != DRM_FORMAT_XRGB2101010
+      && buffer->drm_format != DRM_FORMAT_XBGR2101010;
 }
 
 GLuint fx_framebuffer_get_texture(struct fx_framebuffer* buffer) {
@@ -55,7 +65,7 @@ GLuint fx_framebuffer_get_texture(struct fx_framebuffer* buffer) {
 }
 
 GLuint fx_framebuffer_get_fbo(struct fx_framebuffer* buffer) {
-  if (buffer->external_only) {
+  if (buffer->external_only && !buffer->readback) {
     wlr_log(WLR_ERROR, "DMA-BUF format is external-only");
     return 0;
   }
@@ -81,7 +91,11 @@ GLuint fx_framebuffer_get_fbo(struct fx_framebuffer* buffer) {
   } else if (!buffer->rbo) {
     glGenRenderbuffers(1, &buffer->rbo);
     glBindRenderbuffer(GL_RENDERBUFFER, buffer->rbo);
-    buffer->renderer->procs.glEGLImageTargetRenderbufferStorageOES(GL_RENDERBUFFER, buffer->image);
+    if (buffer->readback) {
+      glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8_OES, buffer->buffer->width, buffer->buffer->height);
+    } else {
+      buffer->renderer->procs.glEGLImageTargetRenderbufferStorageOES(GL_RENDERBUFFER, buffer->image);
+    }
     glBindRenderbuffer(GL_RENDERBUFFER, 0);
   }
 
@@ -136,6 +150,14 @@ bool fx_framebuffer_ensure_stencil(struct fx_framebuffer* buffer) {
   pop_fx_debug(buffer->renderer);
 
   return buffer->sb != 0;
+}
+
+uint64_t fx_framebuffer_bytes(const struct fx_framebuffer* fb) {
+  if (fb == NULL || fb->buffer == NULL) {
+    return 0;
+  }
+  uint64_t bpp = fb->drm_format == DRM_FORMAT_ABGR16161616F ? 8 : 4;
+  return (uint64_t)fb->buffer->width * (uint64_t)fb->buffer->height * bpp;
 }
 
 void fx_framebuffer_get_or_create_custom(
@@ -196,6 +218,8 @@ void fx_framebuffer_get_or_create_custom(
     return;
   }
 
+  renderer->stats.alloc_count++;
+
   // Allocated DMA-BUF contents are undefined. This is especially visible
   // with FP16 effect buffers, where a blur kernel can spread extreme values
   // far beyond the region that has been rendered so far.
@@ -233,10 +257,14 @@ struct fx_framebuffer* fx_framebuffer_get_or_create(struct fx_renderer* renderer
   }
   buffer->drm_format = dmabuf.format;
 
+  // The image stays for sampling the buffer as a texture, also on readback targets.
   buffer->image = wlr_egl_create_image_from_dmabuf(renderer->egl, &dmabuf, &buffer->external_only);
   if (buffer->image == EGL_NO_IMAGE_KHR) {
     goto error_buffer;
   }
+  buffer->readback = buffer->external_only
+      && dmabuf.n_planes == 1
+      && wlr_drm_format_set_has(&renderer->readback_formats, dmabuf.format, dmabuf.modifier);
 
   wlr_addon_init(&buffer->addon, &wlr_buffer->addons, renderer, &buffer_addon_impl);
 
@@ -249,6 +277,64 @@ struct fx_framebuffer* fx_framebuffer_get_or_create(struct fx_renderer* renderer
 error_buffer:
   free(buffer);
   return NULL;
+}
+
+static bool dmabuf_sync(int fd, uint64_t flags) {
+  struct dma_buf_sync sync = {.flags = flags | DMA_BUF_SYNC_WRITE};
+  int ret;
+  do {
+    ret = ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync);
+  } while (ret != 0 && (errno == EINTR || errno == EAGAIN));
+  return ret == 0;
+}
+
+bool fx_framebuffer_write_back(struct fx_framebuffer* buffer) {
+  assert(buffer->readback);
+  struct wlr_dmabuf_attributes dmabuf = {0};
+  if (!buffer->fbo || !wlr_buffer_get_dmabuf(buffer->buffer, &dmabuf)) {
+    return false;
+  }
+
+  // readback_formats holds 32-bit single-plane formats only, read as BGRA bytes.
+  const int width = buffer->buffer->width;
+  const int height = buffer->buffer->height;
+  const size_t row_size = (size_t)width * 4;
+  const size_t stride = dmabuf.stride[0];
+  const size_t map_size = dmabuf.offset[0] + stride * (size_t)(height - 1) + row_size;
+  const off_t dmabuf_size = lseek(dmabuf.fd[0], 0, SEEK_END);
+  if (stride < row_size || dmabuf_size < 0 || (size_t)dmabuf_size < map_size) {
+    wlr_log(WLR_ERROR, "Readback target has an unexpected DMA-BUF layout");
+    return false;
+  }
+
+  void* map = mmap(NULL, map_size, PROT_READ | PROT_WRITE, MAP_SHARED, dmabuf.fd[0], 0);
+  if (map == MAP_FAILED) {
+    wlr_log_errno(WLR_ERROR, "Failed to map readback target");
+    return false;
+  }
+
+  bool ok = false;
+  if (dmabuf_sync(dmabuf.fd[0], DMA_BUF_SYNC_START)) {
+    unsigned char* dst = (unsigned char*)map + dmabuf.offset[0];
+    glBindFramebuffer(GL_FRAMEBUFFER, buffer->fbo);
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glGetError(); // Clear the error flag
+    if (stride == row_size) {
+      glReadPixels(0, 0, width, height, GL_BGRA_EXT, GL_UNSIGNED_BYTE, dst);
+    } else {
+      for (int y = 0; y < height; y++) {
+        glReadPixels(0, y, width, 1, GL_BGRA_EXT, GL_UNSIGNED_BYTE, dst + (size_t)y * stride);
+      }
+    }
+    ok = glGetError() == GL_NO_ERROR;
+    ok = dmabuf_sync(dmabuf.fd[0], DMA_BUF_SYNC_END) && ok;
+  }
+  munmap(map, map_size);
+
+  if (!ok) {
+    wlr_log(WLR_ERROR, "Failed to copy readback target into its DMA-BUF");
+  }
+  return ok;
 }
 
 void fx_framebuffer_bind(struct fx_framebuffer* fx_buffer) {
@@ -306,20 +392,14 @@ void fx_framebuffer_destroy(struct fx_framebuffer* fx_buffer) {
   wlr_addon_finish(&fx_buffer->addon);
 
   struct wlr_egl_context prev_ctx;
-  wlr_egl_make_current(fx_buffer->renderer->egl, &prev_ctx);
-
-  glDeleteFramebuffers(1, &fx_buffer->fbo);
-  fx_buffer->fbo = -1;
-  glDeleteRenderbuffers(1, &fx_buffer->rbo);
-  fx_buffer->rbo = -1;
-  glDeleteTextures(1, &fx_buffer->tex);
-  fx_buffer->tex = -1;
-  glDeleteRenderbuffers(1, &fx_buffer->sb);
-  fx_buffer->sb = -1;
+  if (wlr_egl_make_current(fx_buffer->renderer->egl, &prev_ctx)) {
+    glDeleteFramebuffers(1, &fx_buffer->fbo);
+    glDeleteRenderbuffers(1, &fx_buffer->rbo);
+    glDeleteTextures(1, &fx_buffer->tex);
+    glDeleteRenderbuffers(1, &fx_buffer->sb);
+    wlr_egl_restore_context(&prev_ctx);
+  }
 
   wlr_egl_destroy_image(fx_buffer->renderer->egl, fx_buffer->image);
-
-  wlr_egl_restore_context(&prev_ctx);
-
   free(fx_buffer);
 }

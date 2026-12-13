@@ -10,9 +10,9 @@
 #include "layer/layer_surface.h"
 #include "output/output.h"
 #include "overview/overview.h"
-#include "scene/cheatsheet.h"
-#include "scene/quit_confirm.h"
 #include "server/actions.h"
+#include "server/keyboards.h"
+#include "server/overlays.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -226,24 +226,9 @@ namespace umbriel {
     if (!pending || !releaseBindAllowed(*pending)) {
       return;
     }
-    if (!confirmsVisibleDialog(pending->action)) {
+    if (!m_permissions->confirmsVisibleDialog(pending->action)) {
       executeAction(*pending);
     }
-  }
-
-  bool Server::confirmsVisibleDialog(KeybindAction action) const {
-    const QuitConfirm* confirm = quitConfirm();
-    if (confirm == nullptr || !confirm->visible()) {
-      return false;
-    }
-    if (confirm->kind() == QuitConfirm::Kind::SessionQuit) {
-      return action == KeybindAction::SessionQuit;
-    }
-    return confirm->kind() == QuitConfirm::Kind::ScreenCastDynamic
-        && (action == KeybindAction::ScreenCastSetOutput
-            || action == KeybindAction::ScreenCastSetWindow
-            || action == KeybindAction::ScreenCastFollowWindow
-            || action == KeybindAction::ScreenCastFollowOutput);
   }
 
   bool Server::keyboardShortcutsInhibited() const {
@@ -355,7 +340,7 @@ namespace umbriel {
       return 0;
     }
     uint32_t modifiers = 0;
-    for (const auto& keyboard : m_keyboards) {
+    for (const auto& keyboard : m_keyboards->all()) {
       if (keyboard == nullptr
           || keyboard->wlr() == nullptr
           || (m_inputMethodRelay != nullptr && m_inputMethodRelay->ownsKeyboard(keyboard->wlr()))) {

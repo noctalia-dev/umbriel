@@ -104,6 +104,7 @@ CONFIG
 mkfifo "$UMBRIEL_RUNTIME_DIR/late-control"
 exec 9<>"$UMBRIEL_RUNTIME_DIR/late-control"
 CONTENT_TYPE_AFTER_MAP=game "$UMBRIEL_UNMAP_CLIENT" late 480 300 <&9 >"$UMBRIEL_RUNTIME_DIR/late.log" 2>&1 &
+late_pid=$!
 title_bar_wait_field late floating true
 printf u >&9
 await_lines "$UMBRIEL_RUNTIME_DIR/late.log" 'content-type-updated' 1
@@ -119,4 +120,33 @@ title_bar_wait_field a floating true
 layout toggle
 title_bar_wait_field a floating false
 [[ $("$UMBRIEL" workspaces --json | jq -r '.[] | select(.active) | .layout') == scrolling ]]
+
+# An unmapped window can keep its surface alive, but every focus command must skip it in the cycle.
+layout stacking
+"$UMBRIEL" settle
+"$UMBRIEL" msg window-close "$(title_bar_window late | jq -r .id)" >/dev/null
+await_lines "$UMBRIEL_RUNTIME_DIR/late.log" unmapped 1
+kill -0 "$late_pid"
+"$UMBRIEL" settle
+count=$("$UMBRIEL" windows --json | jq length)
+start=$(title_bar_window a | jq -r .id)
+for action in window-focus-next window-focus-previous window-focus-left window-focus-right window-focus-up window-focus-down; do
+  focus a
+  seen=()
+  for ((step = 1; step <= count; step++)); do
+    "$UMBRIEL" msg "$action" >/dev/null
+    current=$("$UMBRIEL" windows --json | jq -er '.[] | select(.active) | .id')
+    for previous in "${seen[@]}"; do
+      if [[ $current == "$previous" ]]; then
+        echo "$action revisited a window before cycling through all $count mapped windows"
+        exit 1
+      fi
+    done
+    seen+=("$current")
+  done
+  if [[ $current != "$start" ]]; then
+    echo "$action did not wrap to the starting window after $count mapped windows"
+    exit 1
+  fi
+done
 echo "stacking layout placement, transitions, focus, and rules verified"

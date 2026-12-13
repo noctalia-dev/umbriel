@@ -235,11 +235,13 @@ namespace umbriel {
       }
       const bool failed = std::exchange(state.stagingFailed, false);
       const auto pending = registry.beginBind(state.id, std::exchange(state.staged, {}));
+      input.reconcile(timeMsec());
       if (!pending || failed) {
         if (pending) {
           (void)registry.cancelBind(state.id);
         }
         umbriel_global_shortcuts_session_v1_send_bound(state.resource, request, kFailure);
+        dispatchChanges();
         return;
       }
       state.pending = request;
@@ -252,6 +254,7 @@ namespace umbriel {
       } else {
         finishPending(state, kFailure);
       }
+      dispatchChanges();
     }
 
     void completeBind(Session& state) {

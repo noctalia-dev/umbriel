@@ -7,6 +7,7 @@ cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
 [[window_rule]]
 match.title = "^ssd-force-on$"
 title_bar = "forced"
+title_bar_height = 40
 [[window_rule]]
 match.title = "^ssd-force-off$"
 title_bar = "off"
@@ -75,7 +76,7 @@ title_bar_wait_field ssd-on-both title_bar true
 start_controlled ssd-force-on XDG_DECORATION=client
 title_bar_wait_field ssd-force-on title_bar true
 first=$(rg -m 1 '^configure ' "$UMBRIEL_RUNTIME_DIR/ssd-force-on.log")
-[[ ${first##*x} == 676 ]]
+[[ ${first##*x} == 664 ]]
 start_controlled ssd-force-off XDG_DECORATION=server
 title_bar_wait_field ssd-force-off title_bar false
 first=$(rg -m 1 '^configure ' "$UMBRIEL_RUNTIME_DIR/ssd-force-off.log")
@@ -127,4 +128,12 @@ title_bar_wait_box ssd-float-on 1264x704+8+8
 command_to ssd-float-on 'xdg server'
 title_bar_wait_field ssd-float-on title_bar true
 title_bar_wait_box ssd-float-on 1264x676+8+36
+# A live title_bar_height rule refits the maximized content below the taller bar.
+cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
+[[window_rule]]
+match.title = "^ssd-float-on$"
+title_bar_height = 40
+CONFIG
+"$UMBRIEL" msg config-reload > /dev/null
+title_bar_wait_box ssd-float-on 1264x664+8+48
 echo 'automatic title bars follow both protocols, preserve content geometry, and honor live rule overrides'

@@ -217,3 +217,21 @@ if (( r < 240 || g > 15 || b > 15 )); then
   echo "recovery-active-window: active cached window effect did not rebind with frozen time: $r $g $b"
   exit 1
 fi
+
+# A toplevel capture source is cached on the window and outlives the renderer that created it: after recovery it must
+# render through the replacement instead of the destroyed renderer.
+w=$(jq -r .w <<< "$recovery_window")
+h=$(jq -r .h <<< "$recovery_window")
+grim -T "$id" "$IMAGE"
+"$UMBRIEL" renderer-recover > /dev/null
+for _ in $(seq 100); do
+  [[ $(tail -n +"$LOG_MARK" "$UMBRIEL_LOG" | grep -c "renderer recreated") -ge 6 ]] && break
+  sleep 0.02
+done
+"$UMBRIEL" settle > /dev/null
+grim -T "$id" "$IMAGE"
+read -r r g b < <("$UMBRIEL_PIXEL_PROBE" "$IMAGE" pixel "$((w / 2))" "$((h / 2))")
+if (( r < 240 || g > 15 || b > 15 )); then
+  echo "recovery-toplevel-capture: cached toplevel capture source did not render after recovery: $r $g $b"
+  exit 1
+fi

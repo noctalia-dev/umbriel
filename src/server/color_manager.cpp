@@ -35,8 +35,8 @@ namespace umbriel {
     constexpr uint32_t kProtocolVersion = 2;
 #endif
     constexpr uint32_t kDefaultSdrWhite = 203;
-    // A client's outstanding ICC payload — bytes staged for set_icc_file plus
-    // bytes retained on descriptions it created — is capped at one
+    // A client's outstanding ICC payload (bytes staged for set_icc_file plus
+    // bytes retained on descriptions it created) is capped at one
     // protocol-maximum profile, with four concurrent creators. Both are needed:
     // neither bound alone stops create_icc_creator plus a sparse memfd from
     // growing the compositor by gigabytes. One 32 MB profile is the most any
@@ -885,7 +885,7 @@ namespace umbriel {
       }
       if (creator->readFailed) {
         // "If reading the data fails due to an error independent of the
-        // client" (set_icc_file) — a failed event, not a protocol error.
+        // client" (set_icc_file): a failed event, not a protocol error.
         creator->manager->createFailedImageDescription(
             resource, id, WP_IMAGE_DESCRIPTION_V1_CAUSE_OPERATING_SYSTEM, "the ICC profile could not be read"
         );
@@ -893,8 +893,8 @@ namespace umbriel {
         return;
       }
       // The payload store inherits the staged charge: the budget is released
-      // when the last copy of the bytes dies — surface states and cached
-      // commits copy the store — not when this resource does. If the profile is
+      // when the last copy of the bytes dies (surface states and cached
+      // commits copy the store), not when this resource does. If the profile is
       // rejected, the release closure dies with the call and the charge drops
       // here.
       ClientIccDescription result =
@@ -1304,6 +1304,12 @@ namespace umbriel {
       }
 
       const ColorDescription& description = imageDescription->description;
+      if (description.iccOnly) {
+        sendIccFile(information, *description.iccProfile);
+        wp_image_description_info_v1_send_done(information);
+        wl_resource_destroy(information);
+        return;
+      }
       wlr_color_primaries primaryCoordinates = description.customPrimaries;
       if (description.data.primaries_named != 0) {
         wlr_color_primaries_from_named(
@@ -1365,7 +1371,7 @@ namespace umbriel {
     // always 0, compositor must not expose unnecessary data"). A sealed memfd
     // is that fd. libwayland dups descriptors while marshalling an fd argument
     // and closes only that dup after the send, so the caller keeps ownership
-    // of `fd` and must close it — one memfd and one profile copy leak per
+    // of `fd` and must close it; one memfd and one profile copy leak per
     // get_information otherwise.
     //
     // The XML says an info object for a description with a profile "must send
@@ -1402,7 +1408,7 @@ namespace umbriel {
         return;
       }
       // The protocol's fd is read-only: sealing out writes and growth keeps
-      // the client's view of the profile immutable. Best-effort — a failed
+      // the client's view of the profile immutable. Best-effort: a failed
       // seal leaves only the client able to scribble on its own private copy.
       if (fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE) < 0) {
         kLog.warn("the advertised ICC memfd could not be sealed read-only");
@@ -1439,12 +1445,22 @@ namespace umbriel {
       // The description must name the encoding the frame is actually written
       // in. Only a staged gamut mapping makes the panel that encoding:
       // without one the renderer composes into sRGB and stages nothing, so the
-      // panel characterization stays out of the description — advertising it
+      // panel characterization stays out of the description: advertising it
       // would make a client convert into an encoding we never produce.
       const bool panelDestination = managedOutput != nullptr && managedOutput->stagedSdrGamutTransform() != nullptr;
+      ColorDescription description = outputColorDescription(output->image_description, sdrWhite, automaticHdr);
+      if (panelDestination
+          && managedOutput->panelColorimetry() == nullptr
+          && managedOutput->iccProfileStore()
+          && description.data.tf_named != WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ) {
+        description.data.tf_named = 0;
+        description.iccOnly = true;
+        description.iccProfile = managedOutput->iccProfileStore();
+        description.decodeTransform = managedOutput->panelDecodeTransform();
+        return description;
+      }
       return characterizedOutputDescription(
-          outputColorDescription(output->image_description, sdrWhite, automaticHdr),
-          panelDestination ? managedOutput->panelColorimetry() : nullptr,
+          std::move(description), panelDestination ? managedOutput->panelColorimetry() : nullptr,
           panelDestination ? managedOutput->iccProfileStore() : IccProfileStore{},
           panelDestination ? managedOutput->panelDecodeTransform() : SharedColorTransform{}
       );
@@ -1477,7 +1493,10 @@ namespace umbriel {
       if (selected == nullptr) {
         selected = preferred != nullptr ? preferred : server.preferredOutput();
       }
-      return selected != nullptr ? descriptionForOutput(selected) : outputColorDescription(nullptr, kDefaultSdrWhite);
+      ColorDescription description = selected != nullptr ? descriptionForOutput(selected) : workingDescription();
+      // Composing directly in a display LUT's encoded space is unnecessary:
+      // clients can provide sRGB and let the compositor apply the same LUT.
+      return description.iccOnly ? workingDescription() : description;
     }
 
     void updateOutputDescription(ManagedOutput* output) {

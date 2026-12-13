@@ -6,6 +6,7 @@
 #include "output/hdr_metadata.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <lcms2.h>
@@ -30,6 +31,82 @@ namespace umbriel {
       }
     };
     using ProfilePtr = std::unique_ptr<void, ProfileCloser>;
+
+    bool calibrationFitsTag(cmsHPROFILE profile) {
+      // LittleCMS can read beyond the declared tag when the rest of the
+      // profile still contains enough bytes to decode the ramp.
+      const size_t size = cmsReadRawTag(profile, cmsSigVcgtTag, nullptr, 0);
+      std::array<uint8_t, 18> header;
+      if (size < header.size()
+          || cmsReadRawTag(profile, cmsSigVcgtTag, header.data(), header.size()) != header.size()) {
+        return false;
+      }
+      const auto readU16 = [&header](size_t offset) -> size_t {
+        return (size_t{header[offset]} << 8) | header[offset + 1];
+      };
+      if (readU16(8) != 0) {
+        return false;
+      }
+      switch (readU16(10)) {
+      case 0: {
+        const size_t channels = readU16(12);
+        const size_t entries = readU16(14);
+        size_t bytesPerEntry = readU16(16);
+        // Match LittleCMS's interpretation of Adobe tables mislabeled as 8-bit.
+        if (entries == 256 && bytesPerEntry == 1 && size == 1584) {
+          bytesPerEntry = 2;
+        }
+        return channels == 3
+            && entries >= 2
+            && (bytesPerEntry == 1 || bytesPerEntry == 2)
+            && size - header.size() >= channels * entries * bytesPerEntry;
+      }
+      case 1:
+        return size >= 12 + 3 * 3 * 4; // Gamma, minimum and maximum for each channel.
+      default:
+        return false;
+      }
+    }
+
+    ColorTransformPtr readCalibration(cmsHPROFILE profile) {
+      if (!calibrationFitsTag(profile)) {
+        return {};
+      }
+      const auto* curves = static_cast<const cmsToneCurve* const*>(cmsReadTag(profile, cmsSigVcgtTag));
+      if (curves == nullptr || curves[0] == nullptr || curves[1] == nullptr || curves[2] == nullptr) {
+        return {};
+      }
+      constexpr size_t kMaxSamples = 1024;
+      const size_t entries = cmsGetToneCurveEstimatedTableEntries(curves[0]);
+      // Use the original knots for small tables. Sample formula tags and
+      // large tables on the same bounded grid as the panel's encode LUT.
+      if (entries >= 2
+          && entries <= kMaxSamples
+          && std::all_of(curves, curves + 3, [entries](const cmsToneCurve* curve) {
+               return cmsGetToneCurveParametricType(curve) == 0
+                   && cmsGetToneCurveEstimatedTableEntries(curve) == entries
+                   && cmsGetToneCurveEstimatedTable(curve) != nullptr;
+             })) {
+        return ColorTransformPtr(wlr_color_transform_init_lut_3x1d(
+            entries, cmsGetToneCurveEstimatedTable(curves[0]), cmsGetToneCurveEstimatedTable(curves[1]),
+            cmsGetToneCurveEstimatedTable(curves[2])
+        ));
+      }
+      std::array<std::array<uint16_t, kMaxSamples>, 3> ramp;
+      for (size_t channel = 0; channel < ramp.size(); ++channel) {
+        for (size_t i = 0; i < kMaxSamples; ++i) {
+          const float x = static_cast<float>(i) / static_cast<float>(kMaxSamples - 1);
+          const float y = cmsEvalToneCurveFloat(curves[channel], x);
+          if (!std::isfinite(y)) {
+            return {};
+          }
+          ramp[channel][i] = static_cast<uint16_t>(std::lround(std::clamp(y, 0.0F, 1.0F) * 65535.0F));
+        }
+      }
+      return ColorTransformPtr(
+          wlr_color_transform_init_lut_3x1d(kMaxSamples, ramp[0].data(), ramp[1].data(), ramp[2].data())
+      );
+    }
 
     float srgbDecodeSample(float encoded) {
       return encoded <= 0.04045F ? encoded / 12.92F : std::pow((encoded + 0.055F) / 1.055F, 2.4F);
@@ -260,6 +337,14 @@ namespace umbriel {
       result.error = "not a 3-channel RGB profile";
       return result;
     }
+    const auto readOutputCalibration = [&] {
+      if (scope == IccClassScope::DisplayOnly && cmsIsTag(profile.get(), cmsSigVcgtTag)) {
+        result.calibration = readCalibration(profile.get());
+        if (!result.calibration) {
+          result.warnings.emplace_back("ignoring an unusable vcgt calibration tag");
+        }
+      }
+    };
     if (cmsIsTag(profile.get(), cmsSigAToB0Tag)
         || cmsIsTag(profile.get(), cmsSigAToB1Tag)
         || cmsIsTag(profile.get(), cmsSigAToB2Tag)
@@ -277,11 +362,17 @@ namespace umbriel {
         || cmsIsTag(profile.get(), cmsSigBToD1Tag)
         || cmsIsTag(profile.get(), cmsSigBToD2Tag)
         || cmsIsTag(profile.get(), cmsSigBToD3Tag)) {
-      result.error = "LUT-based profiles (A2B0/B2A0, D2B0/B2D0) are unsupported; only matrix-shaper profiles are";
+      if (scope == IccClassScope::DisplayOnly
+          && (cmsGetProfileVersion(profile.get()) >= 2 && cmsGetProfileVersion(profile.get()) < 5)
+          && cmsIsCLUT(profile.get(), INTENT_RELATIVE_COLORIMETRIC, LCMS_USED_AS_INPUT)
+          && cmsIsCLUT(profile.get(), INTENT_RELATIVE_COLORIMETRIC, LCMS_USED_AS_OUTPUT)) {
+        result.hasDisplayLuts = true;
+        readOutputCalibration();
+      } else {
+        result.error =
+            "LUT-based profile needs supported display LUTs in both directions; client profiles require matrix-shaper";
+      }
       return result;
-    }
-    if (cmsIsTag(profile.get(), cmsSigVcgtTag)) {
-      result.warnings.emplace_back("ignoring vcgt tag (a pre-dispatch gamma ramp, not content colorimetry)");
     }
 
     const auto* red = static_cast<const cmsCIEXYZ*>(cmsReadTag(profile.get(), cmsSigRedColorantTag));
@@ -300,8 +391,8 @@ namespace umbriel {
     // Colorants and white must end up in one frame. The colorant tags are D50
     // PCS-relative; chad records the adaptation applied on the way there, so
     // chad^-1 recovers the measured colorimetry. The white is derived as the
-    // image of (1,1,1) under the colorant matrix in that same frame — the
-    // colorant sum — which stays correct whatever wtpt claims (a measured wtpt
+    // image of (1,1,1) under the colorant matrix in that same frame (the
+    // colorant sum), which stays correct whatever wtpt claims (a measured wtpt
     // beside chad would otherwise be un-adapted twice).
     double frame[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
     bool frameFromChad = false;
@@ -387,7 +478,7 @@ namespace umbriel {
         || !sameCurve(redDecode, evaluateCurve(blueTrc, result.warnings))) {
       // One curve is applied to all three channels, so accepting a profile
       // whose channels differ would render (and advertise back through
-      // icc_file) a calibration it does not have — a gray-axis cast. Refuse it
+      // icc_file) a calibration it does not have: a gray-axis cast. Refuse it
       // instead of silently substituting the red curve.
       result.error = "per-channel TRCs differ (one curve cannot render all three channels)";
       return result;
@@ -411,6 +502,7 @@ namespace umbriel {
     }
 
     result.colorimetry = std::move(panel);
+    readOutputCalibration();
     return result;
   }
 

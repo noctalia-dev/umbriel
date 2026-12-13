@@ -86,7 +86,7 @@ Removing a scratchpad on reload restores its windows to their saved destinations
 
 ## Layout
 
-A scratchpad arranges its windows like a workspace of its own, outside every monitor's workspace list. Its windows float by default, as in the `stacking` layout. A named scratchpad accepts the `layout` keys of a [`[[workspace]]` rule](workspaces.md#available-fields), so it can tile its windows instead:
+A scratchpad arranges its windows like a workspace of its own, outside every monitor's workspace list. Its windows float by default, as in the `stacking` layout. A named scratchpad accepts the `layout` keys of a [`[[workspace]]` rule](workspaces-configuration.md#available-fields), so it can tile its windows instead:
 
 ```toml
 [[scratchpad]]
@@ -106,6 +106,15 @@ While the scratchpad [shows one window at a time](#one-window-at-a-time), that w
 ### Launching into the open scratchpad
 
 Opening a scratchpad makes it the launch destination on that output, even when it is empty. Its backdrop appears immediately; an empty pad has no window receiving keyboard input. Window-relative bindings leave the workspace windows behind it untouched. Applications opened through `spawn` join that pad without a window rule. Launchers that pass a trusted XDG activation token can also carry this destination to a new window.
+
+Set `capture_launches = false` on a named scratchpad to keep launches out of it. A pad with `capture_launches = false` is never a launch destination: applications launched while it is shown, through `spawn`, a launcher, or one of its own windows, open on the workspace under it, whichever way the pad is shown. Windows still join it through `window-move-to-scratchpad`, a `default_scratchpad` rule, its own `spawn_when_empty`, or as a dialog of one of its windows. The implicit `default` scratchpad always captures launches. Without a `spawn_when_empty` command, such a pad has nothing to show while empty: showing it does nothing, and an emptied pad that is still open closes instead.
+
+```toml
+[[scratchpad]]
+name = "files"
+spawn_when_empty = "thunar"
+capture_launches = false
+```
 
 The destination is recorded at launch. Hiding the pad before the application maps leaves its new window hidden in that pad. Replacing it with another pad does not redirect the pending launch or give its arriving window focus.
 
@@ -220,7 +229,7 @@ The implicit `default` scratchpad is always modal and never sticky.
 
 A dialog parented to a visible scratchpad window joins that scratchpad unless a window rule explicitly chooses another destination.
 
-Backdrop dim and blur affect only the output showing the scratchpad.
+Backdrop dim and blur affect only the output showing a modal scratchpad. A member that closes while its scratchpad is shown fades like any other window, over the pad's backdrop rather than under it, and a scratchpad hidden mid-close takes the closing window with it; a non-modal pad has no backdrop, but its closing member still follows the pad's fade. Hiding a pad fades the dim and blur out with it rather than cutting them at the first frame, and each pad owns its own fade, so showing another pad while one is hiding leaves the hiding pad's closing window hidden.
 
 A shown scratchpad sits above workspace windows and below panels. When a fullscreen window is on its output, or one of its own windows is fullscreen, the scratchpad and its backdrop draw above fullscreen windows instead, until it has faded out. This applies to every shown scratchpad at once, so a scratchpad shown on another output at the same time also draws above that output's panels. Pinned windows, overlay-layer surfaces such as notifications, and the lock screen stay above it.
 
@@ -230,7 +239,7 @@ Showing a scratchpad never moves a floating window it holds: the window stays wh
 
 Each member remembers its source output, workspace, and tiled or floating state. If that output or workspace no longer exists, Umbriel restores the window to the scratchpad's current output and active workspace.
 
-Fullscreen, pinned, and maximize-to-edges state are cleared when a window enters a scratchpad. In a floating scratchpad the window floats at its current size. A window that opens into a scratchpad through `default_scratchpad` takes its size, position, fullscreen, and maximize-to-edges state from its [window rules](window-rules.md#scratchpad-placement).
+Fullscreen, pinned, and maximize-to-edges state are cleared when a window enters a scratchpad. In a floating scratchpad the window floats at its current size. A window that opens into a scratchpad through `default_scratchpad` takes its size, position, fullscreen, and maximize-to-edges state from its [window rules](window-rules-placement.md#open-in-a-scratchpad).
 
 ## Moving scratchpad windows
 
@@ -242,7 +251,7 @@ If its output disconnects, the scratchpad temporarily moves to another enabled o
 
 ## Appearance and window actions
 
-Scratchpad windows use the regular border colors unless a [window rule](window-rules.md#border-colors) matches them:
+Scratchpad windows use the regular border colors unless a [window rule](window-rules-appearance.md#borders-that-show-window-state) matches them:
 
 ```toml
 [[window_rule]]

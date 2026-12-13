@@ -54,10 +54,10 @@ wait_for_field() {
 
 "$CLIENT" "$WS1" > "$UMBRIEL_RUNTIME_DIR/$WS1.log" 2>&1 &
 wait_for_count 1
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 "$CLIENT" "$WS2" > "$UMBRIEL_RUNTIME_DIR/$WS2.log" 2>&1 &
 wait_for_count 2
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 wait_for_field "$WS1" active true
 
 "$CLIENT" "$SCRATCH" 420 260 > "$UMBRIEL_RUNTIME_DIR/$SCRATCH.log" 2>&1 &
@@ -72,7 +72,7 @@ wait_for_field "$SCRATCH" active true
 wait_for_field "$SCRATCH" active true
 
 # The workspace switch under test: workspace 3 is empty, so no focus change closes the pad for it.
-"$UMBRIEL" msg workspace-switch 3 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 3 > /dev/null
 wait_for_field "$SCRATCH" visible false
 wait_for_field "$SCRATCH" scratchpad "$SCRATCHPAD"
 

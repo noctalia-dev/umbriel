@@ -19,7 +19,7 @@ CONFIG
 BASELINE=$(cat "$UMBRIEL_CONFIG")
 msg config-reload
 for index in $(seq 1 7); do
-  msg workspace-switch "$index"
+  msg workspace-switch --index "$index"
   "$UMBRIEL" settle
   "$UMBRIEL_UNMAP_CLIENT" "source-$index" > "$UMBRIEL_RUNTIME_DIR/source-$index.log" 2>&1 &
   await_window "source-$index"
@@ -52,7 +52,7 @@ if [[ $("$UMBRIEL_WORKSPACE_CLIENT" --all | wc -l) != 3 ]]; then
   exit 1
 fi
 tail_id=$(jq -r 'max_by(.index).id' <<< "$state")
-msg workspace-switch 3
+msg workspace-switch --index 3
 "$UMBRIEL" settle
 [[ $(active_id) == "$tail_id" ]] \
   || { echo "selecting the trailing workspace changed its identity"; exit 1; }

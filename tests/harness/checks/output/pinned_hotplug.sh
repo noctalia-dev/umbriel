@@ -37,7 +37,7 @@ if [[ -z $window_id ]]; then
   exit 1
 fi
 "$UMBRIEL" msg window-focus "$window_id" > /dev/null
-"$UMBRIEL" msg window-move-to-workspace 1 --output HEADLESS-1 > /dev/null
+"$UMBRIEL" msg window-move-to-workspace --index 1 --output HEADLESS-1 > /dev/null
 "$UMBRIEL" msg window-toggle-pinned > /dev/null
 before=$(
   "$UMBRIEL" windows --json \
@@ -66,10 +66,10 @@ fi
 workspace=
 for _ in $(seq 60); do
   workspace=$("$UMBRIEL" windows --json | jq -r --arg id "$window_id" '.[] | select(.id == $id) | .workspace')
-  [[ $workspace == HEADLESS-1:* ]] && break
+  [[ $("$UMBRIEL" windows --json | jq -r --arg id "$window_id" '.[] | select(.id == $id) | .output') == HEADLESS-1 ]] && break
   sleep 0.1
 done
-if [[ $workspace != HEADLESS-1:* ]]; then
+if [[ $("$UMBRIEL" windows --json | jq -r --arg id "$window_id" '.[] | select(.id == $id) | .output') != HEADLESS-1 ]]; then
   echo "pinned window did not return to the recreated output: $("$UMBRIEL" windows --json)"
   exit 1
 fi

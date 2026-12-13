@@ -111,7 +111,7 @@ namespace umbriel {
 
   std::optional<ShortcutApprovalLayout> layoutShortcutApproval(
       std::string_view application, std::span<const GlobalShortcutRegistration> shortcuts, int maxWidth, int maxHeight,
-      double scale
+      double scale, bool editing
   ) {
     if (!validGlobalShortcutId(application)
         || shortcuts.empty()
@@ -138,8 +138,8 @@ namespace umbriel {
       return std::nullopt;
     }
     layout.header = std::format(
-        "Allow global shortcuts?\nApplication label: {}\nThis label is supplied by the requester.\n\n",
-        displayText(application)
+        "{}\nApplication label: {}\nThis label is supplied by the requester.\n\n",
+        editing ? "Change global shortcut assignments?" : "Allow global shortcuts?", displayText(application)
     );
     for (const auto& shortcut : shortcuts) {
       layout.content += std::format(

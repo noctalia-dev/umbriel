@@ -4,6 +4,7 @@
 #include "input/cursor.h"
 #include "input/input_capture_geometry.h"
 #include "output/output.h"
+#include "server/keyboards.h"
 #include "server/server.h"
 #include "wlr.h"
 
@@ -170,7 +171,7 @@ namespace umbriel {
         eis_device_start_emulating(keyboard.handle, activation);
         for (size_t index = 0; index < keyboard.source->num_keycodes; ++index) {
           const uint32_t code = keyboard.source->keycodes[index];
-          if (!owner.server.keyboardKeyConsumed(keyboard.source, code) && keyboard.keys.insert(code).second) {
+          if (!owner.server.keyboards().keyConsumed(keyboard.source, code) && keyboard.keys.insert(code).second) {
             eis_device_keyboard_key(keyboard.handle, code, true);
           }
         }
@@ -841,7 +842,7 @@ namespace umbriel {
   bool InputCapture::revokePermission(std::string_view id) {
     const bool forgotten = m_impl->permissionStore.revoke(id);
     for (const auto& state : m_impl->sessions) {
-      if (!state->grantId.empty() && (id == "all" || state->grantId == id)) {
+      if (!state->grantId.empty() && (id == kRevokeAllWord || state->grantId == id)) {
         state->close();
       }
     }

@@ -20,10 +20,18 @@ namespace umbriel {
 
   inline constexpr uint64_t kStartupRuleDurationMs = 60'000;
 
+  // `output` is the identity of the output the window is on or about to open
+  // on; null when unknown, which matches no `match.output` selector.
   ResolvedWindowRule resolveWindowRules(
       const Config& config, std::optional<std::string_view> appId, std::optional<std::string_view> title,
-      std::optional<std::string_view> xdgTag, ContentType contentType, const WindowRuleState& state, uint64_t uptimeMs
+      std::optional<std::string_view> xdgTag, ContentType contentType, const WindowRuleState& state, uint64_t uptimeMs,
+      const OutputIdentity* output = nullptr
   );
+  inline constexpr double kMinTitleBarGlyphStroke = 0.5;
+  void clampTitleBarStyle(Config::Appearance::TitleBar& style);
+  Config::Appearance::TitleBar
+  resolveTitleBarStyle(const Config::Appearance::TitleBar& base, const ResolvedWindowRule& rule);
+  Config::Colors::TitleBar resolveTitleBarColors(const Config::Colors::TitleBar& base, const ResolvedWindowRule& rule);
   ResolvedLayerRule resolveLayerRules(
       const Config& config, std::optional<std::string_view> layerNamespace, LayerShellLayer layer, uint64_t uptimeMs
   );
@@ -48,10 +56,15 @@ namespace umbriel {
   ResolvedLayoutConfig resolveScratchpadLayout(const Config& config, std::string_view name);
   ResolvedLayoutConfig
   resolveWorkspaceLayout(const Config& config, const OutputIdentity& identity, std::string_view name, size_t index);
+  // Resolve layout for an unattached named workspace (no current output).
+  ResolvedLayoutConfig resolveDetachedWorkspaceLayout(const Config& config, std::string_view name);
   // Resolve an unnamed dynamic workspace. Its numeric protocol label is not an
   // explicit name selector, so only index rules match it.
   ResolvedLayoutConfig
   resolveUnnamedWorkspaceLayout(const Config& config, const OutputIdentity& identity, size_t index);
+  // Merged, globally unique named workspace declarations in canonical order.
+  std::vector<DeclaredWorkspace> resolveDeclaredWorkspaces(const Config& config);
+  std::optional<DeclaredWorkspace> findDeclaredWorkspace(const Config& config, std::string_view name);
   ResolvedWorkspaceSet resolveWorkspacesForOutput(const Config& config, const OutputIdentity& identity);
   // Workspace count a dynamic output never shrinks below.
   size_t resolveDynamicWorkspaceMinimum(const Config& config, const OutputIdentity& identity);

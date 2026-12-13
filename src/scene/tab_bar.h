@@ -84,6 +84,8 @@ namespace umbriel {
     struct Slot {
       wlr_scene_rect* fill = nullptr;
       wlr_scene_buffer* label = nullptr;
+      // The label buffer `label` shows, locked so an unchanged label is recognized and keeps its uploaded texture.
+      wlr_buffer* labelBuffer = nullptr;
     };
 
     bool drawn() const;
@@ -116,6 +118,7 @@ namespace umbriel {
     const std::array<float, 4>& fillColor(size_t index) const;
     const std::array<float, 4>& textColor(size_t index) const;
     void dropLabel(Slot& slot);
+    static void releaseLabelBuffer(Slot& slot);
     void destroySlot(Slot& slot);
 
     wlr_scene_tree* m_tree = nullptr;

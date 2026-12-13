@@ -94,6 +94,9 @@ namespace umbriel {
   }
 
   void View::handleRequestResize(void* data) {
+    if (attachedUtility()) {
+      return;
+    }
     if (m_toplevel == nullptr) {
       m_server->cursor()->beginClientResize(this, nullptr, 0, static_cast<wlr_xwayland_resize_event*>(data)->edges);
       return;
@@ -108,13 +111,7 @@ namespace umbriel {
       if (m_maximizedToEdges) {
         setMaximizedToEdges(false);
       }
-      const int column = m_workspace->layout().columnOf(this);
-      if (column >= 0 && m_workspace->layout().isFullWidth(column) != maximized) {
-        m_workspace->layout().toggleFullWidth(column);
-      }
-      setMaximizedState(maximized);
-      m_workspace->reevaluateFocusedColumn();
-      m_workspace->markArrange(animate);
+      m_workspace->setColumnFullWidth(*this, maximized, animate);
       updateForeignState();
       return;
     }
@@ -176,6 +173,25 @@ namespace umbriel {
     } else {
       setPosition(box.x, box.y);
     }
+  }
+
+  bool View::setMaximizedForDrop(std::optional<FloatingPoint> restoreOrigin) {
+    if (!canUseRegionGeometry()) {
+      return false;
+    }
+    // A region placement and a maximization are different placements; the drop picks one.
+    clearRegionState();
+    if (scheduledMaximized()) {
+      // Already maximized: the drop leaves it that way.
+      return true;
+    }
+    setMaximized(true, true);
+    if (restoreOrigin && m_hasMaximizeRestoreBox) {
+      // The normal box is the one the window had before the drag, not where the pointer released it.
+      m_maximizeRestoreBox.x = restoreOrigin->x;
+      m_maximizeRestoreBox.y = restoreOrigin->y;
+    }
+    return true;
   }
 
   void View::refitFloatingMaximized() {
@@ -290,8 +306,14 @@ namespace umbriel {
     if (minimized) {
       m_minimizeSerial = ++gNextMinimizeSerial;
     }
+    const auto& animation = config().animation;
+    if (animation.enabled && animation.windowsMinimize.enabled && minimizable() && m_onActiveWorkspace) {
+      beginMinimizeFade();
+    } else {
+      endMinimizeFade();
+    }
     if (m_sceneTree != nullptr) {
-      setNodeEnabled(!minimized && m_mapped && m_onActiveWorkspace);
+      setNodeEnabled(m_mapped && m_onActiveWorkspace);
     }
     if (m_foreign != nullptr) {
       wlr_foreign_toplevel_handle_v1_set_minimized(m_foreign, minimized);
@@ -311,7 +333,7 @@ namespace umbriel {
     if (workspace->focusedView() == this) {
       if (View* replacement = workspace->focusReplacementForRemoval(this)) {
         if (workspace->active() && !m_server->sessionLocked()) {
-          m_server->focusView(replacement, FocusReason::Directional);
+          workspace->focusAfterMinimize(*replacement);
         } else {
           workspace->setFocusedView(replacement);
         }
@@ -351,11 +373,16 @@ namespace umbriel {
     }
   }
 
-  void View::setMaximizedToEdges(bool maximized, bool animate) {
+  void View::setMaximizedToEdges(bool maximized, bool animate, bool reveal) {
     if (!maximized) {
       m_restoreMaximizedToEdges = false;
     }
     if (!roleInitialized() || maximized == m_maximizedToEdges) {
+      return;
+    }
+    if (maximized && m_tiled && m_workspace != nullptr && !m_workspace->mayCover(*this)) {
+      // In Dwindle and Master it would cover the other tiles, and a tile never covers the focused one.
+      setMaximizedState(false);
       return;
     }
     const bool leavingFullscreen = maximized && scheduledFullscreen();
@@ -367,6 +394,12 @@ namespace umbriel {
     }
 
     m_maximizedToEdges = maximized;
+    if (animate && m_tiled && m_workspace != nullptr && !leavingFullscreen) {
+      // The state changes below re-present the window at its new tile size. Arrange first, so the motion starts from
+      // the box on screen and owns the presentation from here on. Unanimated callers (entering fullscreen, floating, a
+      // drag) arrange the result themselves and must not snap to the intermediate tile first.
+      m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::Now, true, reveal);
+    }
     bool columnFullWidth = false;
     if (!maximized && m_tiled && m_workspace != nullptr && !scheduledFullscreen()) {
       const int column = m_workspace->layout().columnOf(this);
@@ -379,14 +412,12 @@ namespace umbriel {
     }
     showDecorations(!maximized && !scheduledFullscreen());
     if (m_workspace != nullptr) {
-      m_workspace->snapVisible(this);
-      if (leavingFullscreen) {
-        // setFullscreen deferred its layout so this final maximize state and edge size replace the pending fullscreen
-        // configure together.
-        m_workspace->arrange(animate);
-      } else {
-        m_workspace->markArrange(animate);
-      }
+      // Leaving fullscreen deferred its layout so this final maximize state and edge size replace the pending
+      // fullscreen configure together.
+      m_workspace->presentTileChange(
+          *this, leavingFullscreen ? Workspace::ArrangeTiming::Now : Workspace::ArrangeTiming::NextFrame, animate,
+          reveal
+      );
     }
     updateForeignState();
     refreshStateRuleEffects();
@@ -455,6 +486,17 @@ namespace umbriel {
     refreshStateRuleEffects();
   }
 
+  Output* View::requestedFullscreenOutput() const {
+    if (m_toplevel == nullptr || !m_toplevel->requested.fullscreen) {
+      return nullptr;
+    }
+    Output* output = m_server->outputFromWlr(m_toplevel->requested.fullscreen_output);
+    if (output == nullptr || wlr_output_layout_get(m_server->outputLayout(), output->wlr()) == nullptr) {
+      return nullptr;
+    }
+    return output;
+  }
+
   void View::handleRequestFullscreen() {
     if (!roleInitialized()) {
       return;
@@ -469,15 +511,41 @@ namespace umbriel {
       reassertRoleState();
       return;
     }
+    if (m_windowedFullscreen) {
+      // A video player's own fullscreen button stays in the tile; its exit leaves windowed fullscreen.
+      setWindowedFullscreen(requested);
+      return;
+    }
+    if (!m_mapped) {
+      handleCommit(true);
+      return;
+    }
+    if (requested && !scheduledFullscreen() && resolvedRules().windowedFullscreen.value_or(false)) {
+      setWindowedFullscreen(true);
+      return;
+    }
     if (!requested && scheduledFullscreen() && m_xCompositorFullscreen) {
       kLog.debug("request_fullscreen denied for compositor-owned X11 '{}'", appId() != nullptr ? appId() : "?");
       reassertRoleState();
       return;
     }
+    bool movedOutput = false;
+    if (Output* output = requestedFullscreenOutput(); output != nullptr && !m_inScratchpad) {
+      WorkspaceGroup* group = output->workspaceGroup();
+      Workspace* destination = group != nullptr ? group->active() : nullptr;
+      if (destination != nullptr && destination != m_workspace) {
+        const bool activated = scheduledActivated();
+        moveToWorkspace(destination);
+        movedOutput = m_workspace == destination;
+        if (movedOutput && activated) {
+          m_server->focusView(this, FocusReason::Directional);
+        }
+      }
+    }
     const FullscreenRequestDisposition disposition =
         m_deferredUnfullscreen.observeClientRequest(requested, scheduledActivated(), scheduledFullscreen());
 
-    if (disposition == FullscreenRequestDisposition::Acknowledge) {
+    if (disposition == FullscreenRequestDisposition::Acknowledge && !movedOutput) {
       // Wine spams set_fullscreen while already fullscreen. Acknowledge without the visible reparent, scroll snap, and
       // arrange churn that a full setFullscreen() would run. Observing this newer request also clears any parked
       // unfullscreen, so activation cannot apply stale client intent.
@@ -500,6 +568,7 @@ namespace umbriel {
   void View::handleSetParent() {
     refreshCaptureProtection();
     if (m_xsurface != nullptr) {
+      updateUtilityOffset();
       m_server->xwaylandHintsChanged(this);
     }
     if (m_mapped) {
@@ -533,6 +602,34 @@ namespace umbriel {
     const bool fullscreen = !scheduledFullscreen();
     m_xCompositorFullscreen = m_xsurface != nullptr && fullscreen;
     setFullscreen(fullscreen);
+  }
+
+  void View::toggleWindowedFullscreen() {
+    if (!roleInitialized() || attached()) {
+      return;
+    }
+    if (!m_windowedFullscreen && scheduledFullscreen()) {
+      setFullscreen(false);
+    }
+    setWindowedFullscreen(!m_windowedFullscreen);
+  }
+
+  void View::setWindowedFullscreen(bool windowed) {
+    if (windowed == m_windowedFullscreen) {
+      reassertRoleState();
+      return;
+    }
+    kLog.debug(
+        "set_windowed_fullscreen '{}' [{}] -> {}", appId() != nullptr ? appId() : "?", static_cast<const void*>(this),
+        windowed
+    );
+    m_deferredUnfullscreen.clear();
+    m_windowedFullscreen = windowed;
+    sendClientFullscreen(windowed);
+    m_windowedFullscreenExitSerial.reset();
+    if (!windowed && m_toplevel != nullptr) {
+      m_windowedFullscreenExitSerial = m_toplevel->base->scheduled_serial;
+    }
   }
 
   void View::applyDeferredUnfullscreen() {
@@ -614,9 +711,8 @@ namespace umbriel {
       return;
     }
     Output* output = currentOutput();
-    // Ordering stays on the server-level trees; only the content hangs under the output's clipped roots.
-    wlr_scene_node_place_above(&m_server->pinnedTree()->node, &m_server->fullscreenTree()->node);
-    setSceneParent(output != nullptr ? output->pinnedRoot() : m_server->pinnedTree());
+    m_server->sceneRoots().liftPinnedAboveFullscreen();
+    setSceneParent(output != nullptr ? output->pinnedRoot() : m_server->sceneRoots().tree(SceneRoot::Pinned));
     setNodeEnabled(true);
     raiseToTop();
   }
@@ -663,9 +759,7 @@ namespace umbriel {
       }
       refreshStateRuleEffects();
       // A float pins without touching the layout, so the occupancy questions need a pass of their own.
-      if (m_workspace != nullptr) {
-        m_workspace->markArrange();
-      }
+      placementFactsChanged();
       return;
     }
 
@@ -691,9 +785,7 @@ namespace umbriel {
       overview->onViewPinnedChanged(this);
     }
     refreshStateRuleEffects();
-    if (m_workspace != nullptr) {
-      m_workspace->markArrange();
-    }
+    placementFactsChanged();
   }
 
   void View::floatForStackingLayout() {
@@ -787,25 +879,17 @@ namespace umbriel {
       auto [keepWidth, keepHeight] = floatingRestoreSize();
       // Where the layout puts the tile, read before it leaves the layout. The drawn node lags behind a pending arrange
       // (after a move to another output it is still on the old one), so placing from it would depend on frame timing.
-      const bool inLayout = m_workspace != nullptr && m_workspace->layout().columnOf(this) >= 0;
-      if (inLayout) {
-        m_workspace->flushArrange();
-      }
-      const wlr_box slot = inLayout ? m_workspace->layout().targetBox(this)
-                                    : wlr_box{.x = layoutTargetX(), .y = layoutTargetY(), .width = 0, .height = 0};
+      wlr_box slot{.x = layoutTargetX(), .y = layoutTargetY(), .width = 0, .height = 0};
       if (m_workspace != nullptr) {
-        const int column = m_workspace->layout().columnOf(this);
-        if (m_workspace->scrollingLayout() != nullptr && column >= 0) {
-          const Column& tile = m_workspace->scrollingLayout()->columns()[static_cast<size_t>(column)];
+        const Workspace::ReleasedTile released = m_workspace->releaseTile(*this);
+        if (released.slot) {
+          slot = *released.slot;
+        }
+        if (released.extent) {
           m_savedScrollingExtentPx.reset();
-          m_savedScrollingExtent = tile.savedWidthFrac > 0 ? tile.savedWidthFrac : tile.widthFrac;
-          m_remaximizeOnTile = tile.savedWidthFrac > 0;
+          m_savedScrollingExtent = released.extent;
+          m_remaximizeOnTile = released.remaximize;
         }
-        if (column >= 0 && m_workspace->layout().isFullWidth(column)) {
-          m_workspace->layout().clearFullWidthState(column);
-          setMaximizedState(false);
-        }
-        m_workspace->layoutDetach(this);
       }
       const int keepX = slot.x;
       const int keepY = slot.y;
@@ -832,7 +916,7 @@ namespace umbriel {
         m_pendingFloatingWidthPx.reset();
         m_pendingFloatingWidth.reset();
       } else if (m_pendingFloatingWidth && usable.width > 0) {
-        keepWidth = clampWidth(floatingFractionSize(*m_pendingFloatingWidth, usable.width), hints);
+        keepWidth = clampWidth(floatingFractionSize(*m_pendingFloatingWidth, usable.width, 2 * border), hints);
         m_pendingFloatingWidth.reset();
       }
       if (m_pendingFloatingHeightPx) {
@@ -840,7 +924,9 @@ namespace umbriel {
         m_pendingFloatingHeightPx.reset();
         m_pendingFloatingHeight.reset();
       } else if (m_pendingFloatingHeight && usable.height > 0) {
-        keepHeight = clampHeight(floatingFractionSize(*m_pendingFloatingHeight, usable.height), hints);
+        keepHeight = clampHeight(
+            floatingFractionSize(*m_pendingFloatingHeight, usable.height, 2 * border + titleBarHeight()), hints
+        );
         m_pendingFloatingHeight.reset();
       }
       // Do not clear xdg tiled edges: GTK/Qt often resize (CSD / preferred size) when
@@ -933,24 +1019,18 @@ namespace umbriel {
     // setFullscreen(true) is not re-run on this path, so its scroll snap does not happen; without it the strip can rest
     // showing the neighbor column beside a viewport-wide fullscreen column.
     if (wantFullscreen && m_workspace != nullptr && placement == TilePlacement::Layout) {
-      m_workspace->snapVisible(this);
-      m_workspace->markArrange(false);
+      m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::NextFrame, false);
     }
     // Restore a saved extent only when this view owns the column it created. Joining a named column preserves that
     // column's established extent.
-    if (!wantFullscreen && m_workspace != nullptr && m_workspace->scrollingLayout() != nullptr) {
-      ScrollingLayout* scrolling = m_workspace->scrollingLayout();
-      const int column = scrolling->columnOf(this);
-      if (column >= 0) {
-        const bool ownsExtent = !m_namedScrollingColumnName || m_ownsNamedScrollingColumnExtent;
-        if (ownsExtent && m_savedScrollingExtentPx) {
-          scrolling->setWidthFromPixels(column, m_workspace->scrollViewportExtent(), *m_savedScrollingExtentPx);
-        } else if (ownsExtent && m_savedScrollingExtent) {
-          scrolling->setWidthFraction(column, *m_savedScrollingExtent);
-        }
-        m_savedScrollingExtentPx.reset();
-        m_savedScrollingExtent.reset();
-      }
+    if (!wantFullscreen
+        && m_workspace != nullptr
+        && m_workspace->restoreTileExtent(
+            *this, m_savedScrollingExtentPx, m_savedScrollingExtent,
+            !m_namedScrollingColumnName || m_ownsNamedScrollingColumnExtent
+        )) {
+      m_savedScrollingExtentPx.reset();
+      m_savedScrollingExtent.reset();
     }
     if (remaximize && !wantFullscreen && placement == TilePlacement::Layout) {
       setMaximized(true);
@@ -966,7 +1046,7 @@ namespace umbriel {
     refreshStateRuleEffects();
   }
 
-  void View::setFullscreen(bool fullscreen, FullscreenExitLayout exitLayout) {
+  void View::setFullscreen(bool fullscreen, FullscreenExitLayout exitLayout, bool reveal) {
     assert(!attached());
     m_deferredUnfullscreen.clear();
     const bool refreshHoverFocus = !fullscreen
@@ -979,7 +1059,7 @@ namespace umbriel {
         static_cast<const void*>(this), fullscreen, m_tiled, m_workspace != nullptr && m_workspace->active()
     );
     if (fullscreen && m_maximizedToEdges) {
-      setMaximizedToEdges(false, false);
+      setMaximizedToEdges(false, false, reveal);
       m_restoreMaximizedToEdges = true;
     }
     if (fullscreen && !m_tiled && !scheduledFullscreen() && !currentFullscreen()) {
@@ -1033,11 +1113,10 @@ namespace umbriel {
       raiseToTop();
       // Snap scroll to the now viewport-wide column and reflow neighbors.
       if (m_workspace != nullptr) {
-        m_workspace->snapVisible(this);
         // Arrange now, not at the next frame: the fullscreen configure must carry the output size, and the resize
         // animation must own the presentation before a fast client commits, or that commit shows its old buffer
         // centered on the backdrop. arrange() sends the full-output size even when this workspace is hidden.
-        m_workspace->arrange(true);
+        m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::Now, true, reveal);
       }
       if (!m_tiled || m_workspace == nullptr) {
         // Floating fullscreen is not part of the layout; size it directly.
@@ -1077,8 +1156,7 @@ namespace umbriel {
           // wlroots has already scheduled the fullscreen-state configure. Arrange synchronously so its size is
           // replaced with the restored tile before that configure is sent, keeping state and geometry in one client
           // transition.
-          m_workspace->snapVisible(this);
-          m_workspace->arrange(true);
+          m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::Now, true);
         } else {
           // A compound transition, such as floating or maximize-to-edges, sets its final geometry after this returns.
           m_workspace->markArrange(true);

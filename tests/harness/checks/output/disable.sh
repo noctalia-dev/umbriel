@@ -48,7 +48,8 @@ wait_for_temporary_workspace() {
   local native=$1 workspace=
   for _ in $(seq 40); do
     workspace=$("$UMBRIEL" windows --json | jq -r '.[0].workspace // ""')
-    if [[ $workspace == HEADLESS-1:* && $workspace != "$native" ]] \
+    ws_out=$("$UMBRIEL" windows --json | jq -r '.[0].output // ""')
+    if [[ $ws_out == "HEADLESS-1" && $workspace != "$native" ]] \
       && "$UMBRIEL" workspaces --json | jq -e --arg id "$workspace" \
         'any(.[]; .id == $id and .named == false)' > /dev/null; then
       return 0
@@ -60,7 +61,7 @@ wait_for_temporary_workspace() {
 }
 
 spawn_client
-wait_for_workspace 'HEADLESS-2:1'
+wait_for_workspace "$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.output == "HEADLESS-2" and .index == 1) | .id')"
 native_refuge=$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.output == "HEADLESS-1" and .index == 1) | .id')
 
 # Disable the output through a live reload.
@@ -87,6 +88,6 @@ if ! wait_for_log_since "$mark" "output 'HEADLESS-2': applied mode="; then
   exit 1
 fi
 
-wait_for_workspace 'HEADLESS-2:1'
+wait_for_workspace "$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.output == "HEADLESS-2" and .index == 1) | .id')"
 
 echo "output disabled and re-enabled through live reload, and its window came back"

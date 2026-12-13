@@ -28,6 +28,8 @@ namespace umbriel {
     // History can record user overrides, but cannot add IDs to the approved scope.
     [[nodiscard]] bool
     recordBindings(std::string_view grantId, std::string_view application, std::span<const GlobalShortcut> shortcuts);
+    // Only after user review. Keep credentials and scope intact, and reject a stale review snapshot.
+    [[nodiscard]] bool editApproved(const GlobalShortcutEdit& edit);
     std::optional<std::vector<GlobalShortcutGrant>> list() const;
     [[nodiscard]] bool revokeApplication(std::string_view application);
     [[nodiscard]] bool revokeAll();

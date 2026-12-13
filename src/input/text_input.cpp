@@ -3,6 +3,7 @@
 #include "input/input_capture.h"
 #include "input/seat.h"
 #include "layer/layer_surface.h"
+#include "server/keyboards.h"
 #include "server/server.h"
 #include "wlr.h"
 
@@ -218,7 +219,7 @@ namespace umbriel {
     }
 
     m_inputMethod = inputMethod;
-    m_server->refreshKeyboardLeds();
+    m_server->keyboards().refreshLeds();
     m_inputMethodCommit.notify = onInputMethodCommit;
     wl_signal_add(&inputMethod->events.commit, &m_inputMethodCommit);
     m_inputMethodGrabKeyboard.notify = onInputMethodGrabKeyboard;
@@ -274,7 +275,7 @@ namespace umbriel {
       wlr_seat_set_keyboard(seat, grab->keyboard);
       wlr_seat_keyboard_notify_modifiers(seat, &grab->keyboard->modifiers);
     }
-    m_server->refreshKeyboardLeds();
+    m_server->keyboards().refreshLeds();
   }
 
   void InputMethodRelay::handleInputMethodDestroy() {
@@ -284,7 +285,7 @@ namespace umbriel {
     removeListener(m_inputMethodNewPopup);
     removeListener(m_grabDestroy);
     m_inputMethod = nullptr;
-    m_server->refreshKeyboardLeds();
+    m_server->keyboards().refreshLeds();
     updateTextInputFocus();
     updateActiveTextInput();
   }
@@ -292,7 +293,7 @@ namespace umbriel {
     auto entry = std::make_unique<Popup>();
     entry->relay = this;
     entry->popup = popup;
-    entry->tree = wlr_scene_tree_create(m_server->imPopupTree());
+    entry->tree = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::InputMethodPopups));
     wlr_scene_subsurface_tree_create(entry->tree, popup->surface);
     entry->destroy.notify = onPopupDestroy;
     wl_signal_add(&popup->events.destroy, &entry->destroy);

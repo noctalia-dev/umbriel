@@ -21,6 +21,6 @@ float corner_alpha(
     vec2 size, vec2 position, bool is_cutout, float radius_tl, float radius_tr, float radius_bl, float radius_br
 ) {
   float dist = rounded_rect_distance(size, position, radius_tl, radius_tr, radius_bl, radius_br);
-  float result = smoothstep(0.0, 1.0, dist);
+  float result = smoothstep(-0.5, 0.5, dist);
   return is_cutout ? result : 1.0 - result;
 }

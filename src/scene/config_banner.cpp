@@ -118,6 +118,10 @@ namespace umbriel {
     render(m_lastDiagnostics);
   }
 
+  bool ConfigBanner::contains(double lx, double ly) const {
+    return m_tree != nullptr && lx >= m_x && lx < m_x + m_width && ly >= m_y && ly < m_y + m_height;
+  }
+
   void ConfigBanner::render(const std::vector<ConfigDiagnostic>& diagnostics) {
     // Destroy previous subtree.
     if (m_tree != nullptr) {
@@ -243,13 +247,15 @@ namespace umbriel {
     }
 
     // Position: top-center of preferred output.
+    m_x = kTopMargin;
+    m_y = kTopMargin;
     if (haveOutput) {
-      const int x = outputBox.x + std::max(0, (outputBox.width - rendered.logicalWidth) / 2);
-      const int y = outputBox.y + kTopMargin;
-      wlr_scene_node_set_position(&m_tree->node, x, y);
-    } else {
-      wlr_scene_node_set_position(&m_tree->node, kTopMargin, kTopMargin);
+      m_x = outputBox.x + std::max(0, (outputBox.width - rendered.logicalWidth) / 2);
+      m_y = outputBox.y + kTopMargin;
     }
+    m_width = rendered.logicalWidth;
+    m_height = rendered.logicalHeight;
+    wlr_scene_node_set_position(&m_tree->node, m_x, m_y);
   }
 
 } // namespace umbriel

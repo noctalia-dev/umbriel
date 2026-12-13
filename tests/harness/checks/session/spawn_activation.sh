@@ -53,7 +53,7 @@ if ! grep -q '^unmapped$' "$CLIENT_LOG" 2>/dev/null; then
   exit 1
 fi
 
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 if [[ $("$UMBRIEL" workspaces --json | jq -r '.[] | select(.active) | .name') != 2 ]]; then
   echo "workspace 2 did not become active before activation: $("$UMBRIEL" workspaces --json)"
   exit 1

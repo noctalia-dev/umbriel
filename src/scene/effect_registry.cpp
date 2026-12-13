@@ -19,6 +19,7 @@ namespace umbriel {
     static_assert(static_cast<unsigned>(AnimationEvent::Overview) + 1 == FX_ANIMATION_SLOTS);
     static_assert(static_cast<unsigned>(AnimationEvent::Window) == FX_SLOT_WINDOW);
     static_assert(static_cast<unsigned>(AnimationEvent::BorderEffect) == FX_SLOT_BORDER_EFFECT);
+    static_assert(static_cast<unsigned>(AnimationEvent::WindowsResize) == FX_SLOT_WINDOWS_RESIZE);
     static_assert(static_cast<unsigned>(AnimationEvent::Drag) == FX_SLOT_DRAG);
     static_assert(static_cast<unsigned>(AnimationEvent::WindowsIn) == FX_SLOT_WINDOWS_IN);
     static_assert(static_cast<unsigned>(AnimationEvent::WindowsOut) == FX_SLOT_WINDOWS_OUT);
@@ -30,6 +31,12 @@ namespace umbriel {
     constexpr const char* kBuiltinFade = R"(vec4 animation(vec2 uv) {
     float alpha = umbriel_direction < 0.0 ? 1.0 - umbriel_clamped_progress : umbriel_clamped_progress;
     return umbriel_sample(uv) * alpha;
+})";
+
+    // Crossfades the frozen pre-resize frame into the resized live frame. Alpha is blended in one pass so
+    // translucent windows and analytic shadows stay artifact-free.
+    constexpr const char* kResizeCrossfade = R"(vec4 animation(vec2 uv) {
+    return mix(umbriel_sample_previous(uv), umbriel_sample(uv), umbriel_clamped_progress);
 })";
 
     // The drag slot's built-in program. uv spans the drawn rectangle (node plus
@@ -77,6 +84,8 @@ vec4 animation(vec2 uv) {
         return FX_EFFECT_ANIMATION;
       case EffectKind::Border:
         return FX_EFFECT_BORDER;
+      case EffectKind::Backdrop:
+        return FX_EFFECT_BACKDROP;
       case EffectKind::Window:
         return FX_EFFECT_WINDOW;
       case EffectKind::Screen:
@@ -125,6 +134,7 @@ vec4 animation(vec2 uv) {
   void EffectRegistry::clear() {
     m_programs.clear();
     m_builtinFade.reset();
+    m_resizeCrossfade.reset();
     dropDeformation();
     m_persistentReferenced = false;
     m_inPlaceReferenced = false;
@@ -147,12 +157,30 @@ vec4 animation(vec2 uv) {
     }
   }
 
+  const LiveEffectUniforms* EffectRegistry::liveUniforms(const Output& output) const {
+    const auto it = m_liveUniforms.find(&output);
+    return it != m_liveUniforms.end() ? &it->second : nullptr;
+  }
+
+  void EffectRegistry::setLiveUniforms(Output& output, const std::optional<LiveEffectUniforms>& snapshot) {
+    if (snapshot) {
+      if (const auto* current = liveUniforms(output); current != nullptr && *current == *snapshot) {
+        return;
+      }
+      m_liveUniforms.insert_or_assign(&output, *snapshot);
+    } else if (m_liveUniforms.erase(&output) == 0) {
+      return;
+    }
+    output.scheduleLiveUniformsFrame();
+  }
+
   void EffectRegistry::setSuspended(bool suspended) {
     m_ledger.setSuspended(suspended);
     updateCursorActive();
   }
 
   void EffectRegistry::removeOutput(const Output* output) {
+    m_liveUniforms.erase(output);
     m_ledger.removeOutput(output);
     if (m_pointerWlrOutput == output->wlr()) {
       m_pointerWlrOutput = nullptr;
@@ -174,6 +202,7 @@ vec4 animation(vec2 uv) {
     for (const WindowRule& rule : settings.windowRules) {
       add(rule.borderEffect.value_or(""));
       add(rule.windowEffect.value_or(""));
+      add(rule.backdropEffect.value_or(""));
     }
     for (const OutputRule& rule : settings.outputs) {
       add(rule.screenEffect.value_or(""));
@@ -236,6 +265,7 @@ vec4 animation(vec2 uv) {
       // Programs belong to one GL context. A new renderer starts from nothing.
       m_programs.clear();
       m_builtinFade.reset();
+      m_resizeCrossfade.reset();
       dropDeformation();
       m_renderer = renderer;
     }
@@ -253,7 +283,10 @@ vec4 animation(vec2 uv) {
     });
     m_inPlaceReferenced = std::ranges::any_of(m_programs, [](const auto& item) {
       const EffectKind kind = item.second.kind;
-      return (kind == EffectKind::Window || kind == EffectKind::Screen || kind == EffectKind::Cursor)
+      return (kind == EffectKind::Window
+              || kind == EffectKind::Backdrop
+              || kind == EffectKind::Screen
+              || kind == EffectKind::Cursor)
           && item.second.shader != nullptr;
     });
     updateCursorActive();
@@ -268,6 +301,18 @@ vec4 animation(vec2 uv) {
     } else if (!fadeNeeded) {
       m_builtinFade.reset();
     }
+    const bool resizeNeeded = settings.animation.enabled && settings.animation.windowsResize.enabled;
+    if (resizeNeeded && m_resizeCrossfade == nullptr) {
+      m_resizeCrossfade = {
+          fx_effect_shader_create(m_renderer, FX_EFFECT_ANIMATION, kResizeCrossfade, "animation.windows_resize"),
+          fx_effect_shader_unref
+      };
+      if (m_resizeCrossfade != nullptr) {
+        fx_effect_shader_set_shape_preserving(m_resizeCrossfade.get(), true);
+      }
+    } else if (!resizeNeeded) {
+      m_resizeCrossfade.reset();
+    }
     if (!settings.animation.enabled || !settings.animation.windowsDrag.physics) {
       dropDeformation();
     } else if (!m_deformationCompiled) {
@@ -278,6 +323,8 @@ vec4 animation(vec2 uv) {
       };
       if (m_deformation == nullptr) {
         kLog.error("the drag physics program failed to compile; dragged windows stay rigid");
+      } else {
+        fx_effect_shader_set_bounded(m_deformation.get(), true);
       }
     }
     syncLightLayer();
@@ -399,6 +446,11 @@ vec4 animation(vec2 uv) {
   fx_effect_shader* EffectRegistry::deformationShader() const {
     const Config::Animation& settings = config().animation;
     return settings.enabled && settings.windowsDrag.physics ? m_deformation.get() : nullptr;
+  }
+
+  fx_effect_shader* EffectRegistry::resizeCrossfadeShader() const {
+    const Config::Animation& settings = config().animation;
+    return settings.enabled && settings.windowsResize.enabled ? m_resizeCrossfade.get() : nullptr;
   }
 
   const EffectPreset* EffectRegistry::animationPreset(AnimationEvent event) const {

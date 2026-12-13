@@ -1,0 +1,6 @@
+# Readiness marker for Umbriel session services. start-umbriel runs the
+# compositor itself, inside the login session, and triggers this service once
+# the compositor's sockets are listening and its environment is published.
+# Stopping it stops the session services, then the compositor.
+type = triggered
+depends-on: dbus

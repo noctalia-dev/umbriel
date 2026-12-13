@@ -192,18 +192,18 @@ namespace umbriel {
     return origin;
   }
 
-  // One axis of an attached dialog's place, as an offset from the start of the window it is attached to: centred on
-  // that window's `length`, then moved inside the area [`areaStart`, `areaStart + areaLength`) with `inset` left for
-  // the dialog's border. A dialog longer than the area keeps its start inside it. A window resting wholly outside the
-  // area, as a scrolled-away column does, takes its dialog along centred.
-  constexpr int attachmentOffset(int start, int length, int size, int areaStart, int areaLength, int inset) {
-    const int centred = (length - size) / 2;
+  // Keep an attachment on the output while the parent rests there. A scrolled-away column takes it along.
+  constexpr int attachmentOffset(
+      int start, int length, int size, int areaStart, int areaLength, int inset,
+      std::optional<int> preferred = std::nullopt
+  ) {
+    const int offset = preferred.value_or((length - size) / 2);
     if (areaLength <= 0 || start + length <= areaStart || start >= areaStart + areaLength) {
-      return centred;
+      return offset;
     }
     const int low = areaStart + inset;
     const int high = areaStart + areaLength - inset - size;
-    const int placed = start + centred;
+    const int placed = start + offset;
     return (placed > high ? (high > low ? high : low) : (placed < low ? low : placed)) - start;
   }
 
@@ -212,12 +212,13 @@ namespace umbriel {
   // not disagree by a pixel on an odd axis. A degenerate axis yields 0, which
   // callers pass through unclamped so xdg-shell keeps the client's own
   // preference for that axis.
-  constexpr int floatingFractionSize(double fraction, int usable) {
+  // Reserved frame chrome caps content at the usable limit without changing smaller fractions.
+  constexpr int floatingFractionSize(double fraction, int usable, int reserved = 0) {
     if (usable <= 0) {
       return 0;
     }
     const int pixels = static_cast<int>(std::lround(fraction * static_cast<double>(usable)));
-    return pixels < 1 ? 1 : (pixels > usable ? usable : pixels);
+    return std::clamp(pixels, 1, std::max(1, usable - reserved));
   }
 
   // `size` as a fraction of a usable-axis length. The caller guarantees usable > 0.
@@ -266,6 +267,9 @@ namespace umbriel {
     void clearSizeRequest() {
       m_sizeRequestSerial.reset();
       m_pendingSize.reset();
+      if (!m_resizeActive) {
+        clearAnchor();
+      }
     }
     // True once the client has committed the requested configure (or there was none outstanding). Retires the request
     // and, unless a resize is still in progress, the anchor with it.

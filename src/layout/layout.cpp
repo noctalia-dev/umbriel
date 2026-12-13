@@ -66,6 +66,59 @@ namespace umbriel {
     };
   }
 
+  bool Layout::isMaximizedColumn(int columnIndex) const {
+    const std::vector<Column>& all = columns();
+    return m_maximized != nullptr
+        && columnIndex >= 0
+        && columnIndex < static_cast<int>(all.size())
+        && std::ranges::contains(all[static_cast<size_t>(columnIndex)].views, m_maximized);
+  }
+
+  bool Layout::toggleMaximizedColumn(int columnIndex) {
+    const std::vector<Column>& all = columns();
+    if (columnIndex < 0 || columnIndex >= static_cast<int>(all.size())) {
+      return false;
+    }
+    const std::vector<View*>& views = all[static_cast<size_t>(columnIndex)].views;
+    m_maximized = isMaximizedColumn(columnIndex) || views.empty() ? nullptr : views.front();
+    return m_maximized != nullptr;
+  }
+
+  void Layout::clearMaximizedColumn(int columnIndex) {
+    if (isMaximizedColumn(columnIndex)) {
+      m_maximized = nullptr;
+    }
+  }
+
+  void Layout::setMaximizedArea(const wlr_box& usable) {
+    const wlr_box area = contentArea(usable);
+    m_maximizedArea = {.x = area.x, .y = area.y, .width = area.width, .height = area.height};
+  }
+
+  bool Layout::maximizedBox(const View* view, wlr_box& box) const {
+    if (view == nullptr || view != m_maximized) {
+      return false;
+    }
+    box = {
+        .x = m_maximizedArea.x,
+        .y = m_maximizedArea.y,
+        .width = m_maximizedArea.width,
+        .height = m_maximizedArea.height,
+    };
+    return true;
+  }
+
+  void Layout::saveMaximized(LayoutSnapshot& snapshot, std::span<const LayoutMember> members) const {
+    const auto it = std::ranges::find(members, m_maximized, &LayoutMember::view);
+    snapshot.maximized = m_maximized != nullptr && it != members.end() ? std::optional{it->id} : std::nullopt;
+  }
+
+  void Layout::restoreMaximized(const LayoutSnapshot& snapshot, std::span<const LayoutMember> members) {
+    const auto it =
+        snapshot.maximized ? std::ranges::find(members, *snapshot.maximized, &LayoutMember::id) : members.end();
+    m_maximized = it != members.end() ? it->view : nullptr;
+  }
+
   int Layout::fractionalWidth(int viewportPrimary, double fraction) const {
     const int gap = m_config != nullptr ? m_config->totalGap : 0;
     return std::max(1, static_cast<int>(std::lround(fraction * (viewportPrimary + gap) - gap)));
@@ -98,6 +151,24 @@ namespace umbriel {
       shared.x += reserve;
     }
     return shared;
+  }
+
+  wlr_box Layout::tileBox(const View* view) const {
+    wlr_box box = targetBox(view);
+    const int column = columnOf(view);
+    const TabGroup* group = column >= 0 ? tabGroupOf(columns()[static_cast<size_t>(column)], view) : nullptr;
+    if (group == nullptr) {
+      return box;
+    }
+    const TabBarPosition position = m_config != nullptr ? m_config->tabs.barPosition : TabBarPosition::Top;
+    const int reserve = tabBarReserve(group->count, group->bar);
+    (tabBarAcross(position) ? box.height : box.width) += reserve;
+    if (position == TabBarPosition::Top) {
+      box.y -= reserve;
+    } else if (position == TabBarPosition::Left) {
+      box.x -= reserve;
+    }
+    return box;
   }
 
   bool Layout::opensTabbed() const {
@@ -239,6 +310,63 @@ namespace umbriel {
       edges |= WLR_EDGE_BOTTOM;
     }
     return edges;
+  }
+
+  std::optional<TileEdgeHit> tileEdgeAt(std::span<const wlr_box> tiles, int spacing, int inset, double cx, double cy) {
+    const int reach = (spacing + 1) / 2;
+    for (size_t index = 0; index < tiles.size(); ++index) {
+      const wlr_box& tile = tiles[index];
+      const int right = tile.x + tile.width;
+      const int bottom = tile.y + tile.height;
+      if (cx < tile.x - reach || cx >= right + reach || cy < tile.y - reach || cy >= bottom + reach) {
+        continue;
+      }
+      uint32_t edges = 0;
+      if (cx < tile.x + inset) {
+        edges |= WLR_EDGE_LEFT;
+      } else if (cx >= right - inset) {
+        edges |= WLR_EDGE_RIGHT;
+      }
+      if (cy < tile.y + inset) {
+        edges |= WLR_EDGE_TOP;
+      } else if (cy >= bottom - inset) {
+        edges |= WLR_EDGE_BOTTOM;
+      }
+      if (edges == 0) {
+        return std::nullopt;
+      }
+      return TileEdgeHit{.tile = index, .edges = edges};
+    }
+    return std::nullopt;
+  }
+
+  std::optional<size_t>
+  tileAcross(std::span<const wlr_box> tiles, int spacing, size_t tile, uint32_t edge, double cx, double cy) {
+    const wlr_box& own = tiles[tile];
+    // The near side of a tile across, measured towards `own`; it sits within the spacing outside that edge.
+    const auto gapTo = [&](const wlr_box& other) {
+      switch (edge) {
+      case WLR_EDGE_LEFT:
+        return own.x - (other.x + other.width);
+      case WLR_EDGE_RIGHT:
+        return other.x - (own.x + own.width);
+      case WLR_EDGE_TOP:
+        return own.y - (other.y + other.height);
+      default:
+        return other.y - (own.y + own.height);
+      }
+    };
+    const bool horizontal = (edge & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0;
+    for (size_t index = 0; index < tiles.size(); ++index) {
+      const wlr_box& other = tiles[index];
+      const int gap = gapTo(other);
+      const bool beside = horizontal ? cy >= other.y - spacing && cy < other.y + other.height + spacing
+                                     : cx >= other.x - spacing && cx < other.x + other.width + spacing;
+      if (index != tile && gap >= 0 && gap <= spacing + 1 && beside) {
+        return index;
+      }
+    }
+    return std::nullopt;
   }
 
 } // namespace umbriel

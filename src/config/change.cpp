@@ -86,12 +86,12 @@ namespace umbriel {
           return false;
         }
       }
-      return before.windowsDrag == after.windowsDrag;
+      return before.windowsDrag == after.windowsDrag && before.windowsResize.enabled == after.windowsResize.enabled;
     }
 
     bool selectsEffect(const std::vector<WindowRule>& rules) {
       return std::ranges::any_of(rules, [](const WindowRule& rule) {
-        return rule.borderEffect.has_value() || rule.windowEffect.has_value();
+        return rule.borderEffect.has_value() || rule.windowEffect.has_value() || rule.backdropEffect.has_value();
       });
     }
 
@@ -134,9 +134,12 @@ namespace umbriel {
         if (lhs.appIdPatterns != rhs.appIdPatterns
             || lhs.titlePatterns != rhs.titlePatterns
             || lhs.xdgTagPatterns != rhs.xdgTagPatterns
+            || lhs.outputPatterns != rhs.outputPatterns
             || lhs.matchContentType != rhs.matchContentType
             || lhs.matchFocused != rhs.matchFocused
             || lhs.matchFloating != rhs.matchFloating
+            || lhs.matchFullscreen != rhs.matchFullscreen
+            || lhs.matchMaximized != rhs.matchMaximized
             || lhs.matchMaximizedToEdges != rhs.matchMaximizedToEdges
             || lhs.matchPinned != rhs.matchPinned
             || lhs.matchScratchpad != rhs.matchScratchpad
@@ -159,7 +162,7 @@ namespace umbriel {
       return lhs.workspaces == rhs.workspaces && lhs.minWorkspaces == rhs.minWorkspaces;
     }
 
-    bool sameDynamicWorkspaceDeclarations(const Config& before, const Config& after) {
+    bool sameWorkspaceDeclarations(const Config& before, const Config& after) {
       size_t beforeIndex = 0;
       size_t afterIndex = 0;
       while (true) {
@@ -177,7 +180,10 @@ namespace umbriel {
 
         const WorkspaceConfig& lhs = before.workspaceRules[beforeIndex++];
         const WorkspaceConfig& rhs = after.workspaceRules[afterIndex++];
-        if (lhs.name != rhs.name || !outputNamesEqual(lhs.output, rhs.output)) {
+        if (lhs.name != rhs.name
+            || !outputNamesEqual(lhs.homeOutput, rhs.homeOutput)
+            || lhs.persistent != rhs.persistent
+            || lhs.order != rhs.order) {
           return false;
         }
       }
@@ -219,10 +225,11 @@ namespace umbriel {
     const bool workspaceInventory = outputNamesChanged
         || outputProjectionChanged(before, after, sameWorkspaceInventory)
         || before.workspaces.emptyAbove != after.workspaces.emptyAbove
-        || !sameDynamicWorkspaceDeclarations(before, after);
+        || !sameWorkspaceDeclarations(before, after);
     const bool outputLayout = outputNamesChanged || outputProjectionChanged(before, after, sameOutputLayout);
-    const bool sceneBlur =
-        before.appearance.blur != after.appearance.blur || before.optimizedBlurNeeded() != after.optimizedBlurNeeded();
+    const bool sceneBlur = before.appearance.blur != after.appearance.blur
+        || before.optimizedBlurNeeded() != after.optimizedBlurNeeded()
+        || before.clientBlurAvailable() != after.clientBlurAvailable();
     const bool focusAppearance = before.animation.enabled != after.animation.enabled
         || before.animation.dimUnfocused != after.animation.dimUnfocused
         || before.animation.windowsOpacity != after.animation.windowsOpacity;

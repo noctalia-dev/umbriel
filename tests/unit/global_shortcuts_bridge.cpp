@@ -342,6 +342,11 @@ UMBRIEL_TEST(approvalAndRestorePublishCredentialsBeforeSuccessAndRememberOnlyBou
   CHECK(next.token != token);
   CHECK_EQ(next.events.at(2).description, "Action");
   next.events.clear();
+  CHECK(fixture.press(123));
+  CHECK(fixture.bridge->input().observeKey(&fixture, 50, 124, false));
+  peer.sync();
+  CHECK(next.kinds() == std::vector<std::string>({"activated", "deactivated"}));
+  next.events.clear();
   next.add("talk", "CTRL+n", "Renamed");
   next.add("typing", "F16");
   next.bind();
@@ -398,11 +403,16 @@ UMBRIEL_TEST(newShortcutApprovalExtendsOnlyTheRestoredGrantAndReplacesItsCredent
   peer.sync();
   CHECK(session.result("restored", 3, 0));
   const auto previousToken = session.token;
+  CHECK(fixture.press(123));
+  peer.sync();
   session.events.clear();
   session.add("talk", "CTRL+n");
   session.add("new", "F16");
   session.bind();
   peer.sync();
+  CHECK(session.kinds() == std::vector<std::string>{"deactivated"});
+  CHECK(fixture.bridge->input().observeKey(&fixture, 50, 124, false));
+  session.events.clear();
   CHECK_EQ(fixture.approvals.size(), size_t{1});
   CHECK_EQ(fixture.approvals.back().bind.approval.size(), size_t{1});
   CHECK_EQ(fixture.approvals.back().bind.approval.front().id, "new");

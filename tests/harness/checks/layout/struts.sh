@@ -78,16 +78,11 @@ bottom = 29
 
 [[workspace]]
 name = "override"
+home_output = "HEADLESS-1"
 
 [workspace.layout.struts]
 left = 50
 top = 5
-
-[[workspace]]
-name = "override"
-output = "HEADLESS-1"
-
-[workspace.layout.struts]
 right = 60
 EOF
   fi
@@ -318,6 +313,8 @@ grim -o HEADLESS-1 "$SCREENSHOT"
 assert_image_size "$SCREENSHOT" 1282 700
 assert_not_backdrop_pixel "$SCREENSHOT" 1281 0
 assert_not_backdrop_pixel "$SCREENSHOT" 1281 699
+# Close the fullscreen window so the background layer below is visible and receives its frame callback.
+"$UMBRIEL" msg window-close > /dev/null
 
 # Fully anchored layer surfaces round outward on both axes, allowing a
 # fractional-scale buffer to cover every physical output pixel.

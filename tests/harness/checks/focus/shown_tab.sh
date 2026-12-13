@@ -58,7 +58,7 @@ spawn_group float
 close_focused
 expect_focus "closing a floated tab" float-1
 
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 spawn_group below
 spawn_client below-window
 "$UMBRIEL" msg window-consume-left > /dev/null
@@ -69,7 +69,7 @@ spawn_client below-window
 close_focused
 expect_focus "closing the window below a group" below-1
 
-"$UMBRIEL" msg workspace-switch 7 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 7 > /dev/null
 spawn_group above
 spawn_client above-window
 "$UMBRIEL" msg window-consume-left > /dev/null
@@ -80,7 +80,7 @@ spawn_client above-window
 close_focused
 expect_focus "closing the window above a group" above-2
 
-"$UMBRIEL" msg workspace-switch 3 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 3 > /dev/null
 spawn_group first
 spawn_client first-window
 "$UMBRIEL" msg window-consume-left > /dev/null
@@ -90,7 +90,7 @@ spawn_client first-window
 close_focused
 expect_focus "closing a group's first tab" first-2
 
-"$UMBRIEL" msg workspace-switch 6 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 6 > /dev/null
 spawn_group beside
 "$UMBRIEL" msg column-focus-tab 2 > /dev/null
 spawn_client beside-window
@@ -98,14 +98,14 @@ close_window '.[] | select(.title == "beside-2")'
 close_focused
 expect_focus "closing the window beside a group" beside-1
 
-"$UMBRIEL" msg workspace-switch 4 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 4 > /dev/null
 spawn_group cycle
 "$UMBRIEL" msg column-focus-tab 2 > /dev/null
 spawn_client cycle-window
 "$UMBRIEL" msg window-focus-previous > /dev/null
 expect_focus "focusing the previous window" cycle-2
 
-"$UMBRIEL" msg workspace-switch 5 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 5 > /dev/null
 spawn_group pad
 "$UMBRIEL" msg column-focus-tab 2 > /dev/null
 "$UMBRIEL" msg window-toggle-scratchpad > /dev/null

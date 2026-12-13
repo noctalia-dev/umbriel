@@ -3,6 +3,8 @@
 #include "overview/preview_geometry.h"
 extern "C" {
 #include <umbrielfx/render/effect.h>
+#include <wlr/types/wlr_buffer.h>
+#include <wlr/util/transform.h>
 }
 
 #include "config/config.h"
@@ -14,7 +16,6 @@ extern "C" {
 #include "input/gestures.h"
 #include "input/seat.h"
 #include "layer/layer_surface.h"
-#include "layout/drop_target.h"
 #include "layout/layout.h"
 #include "layout/scrolling.h"
 #include "output/output.h"
@@ -26,10 +27,13 @@ extern "C" {
 #include "scene/ssd_frame.h"
 #include "scene/surface_shape.h"
 #include "scene/text_buffer.h"
+#include "scene/title_bar_icon.h"
+#include "server/background_effect.h"
 #include "server/color_manager.h"
 #include "server/focus.h"
 #include "server/server.h"
 #include "view/view.h"
+#include "workspace/drop_target.h"
 // clang-format off
 #include <algorithm>
 #include <cmath>
@@ -38,6 +42,7 @@ extern "C" {
 #include <format>
 #include <ranges>
 #include <tuple>
+#include <vector>
 #include <xkbcommon/xkbcommon.h>
 #include "wlr.h"
 // clang-format on
@@ -57,8 +62,21 @@ namespace umbriel {
     constexpr double kDragThreshold = 10.0;
     // How much of the focused border color mixes into the unfocused one for a landing target that is not the live one.
     constexpr float kLandingTargetBlend = 0.4F;
-    // Inset of a shortcut badge from the card edge it hugs.
+    // Inset of a shortcut badge, close button, or title pill from the card edge it hugs.
     constexpr int kBadgeMargin = 6;
+    // Width of the ring around the active or hovered workspace-strip miniature.
+    constexpr int kStripFrame = 3;
+    // A width no caption reaches, to measure one uncut. Pango widths are in 1/1024 pixel units in an int.
+    constexpr int kUncutCaptionWidth = 1 << 16;
+
+    // Offset of an item of `itemExtent` along a card edge at `origin` with `extent`: just far enough to clear
+    // `clipStart`, the start of the usable area, never past the card's opposite inset, where a card scrolled out of
+    // view keeps it.
+    int clampedInset(int origin, int extent, int itemExtent, int clipStart) {
+      return std::clamp(
+          std::max(clipStart, origin) + kBadgeMargin - origin, kBadgeMargin, extent - itemExtent - kBadgeMargin
+      );
+    }
 
     std::array<float, 4> mixColor(const std::array<float, 4>& from, const std::array<float, 4>& to, float amount) {
       std::array<float, 4> out{};
@@ -68,8 +86,92 @@ namespace umbriel {
       return out;
     }
 
+    // Shows `shade` as a black rect of `alpha` on top of `tree`, creating it on first use; hides it at zero alpha.
+    void updateCardShade(
+        wlr_scene_tree* tree, wlr_scene_rect*& shade, int width, int height, fx_corner_radii corners, float alpha
+    ) {
+      if (alpha <= 0.0F) {
+        if (shade != nullptr) {
+          wlr_scene_node_set_enabled(&shade->node, false);
+        }
+        return;
+      }
+      // Keep the surface visible to the scene even at maximum dimming.
+      const std::array<float, 4> color{0.0F, 0.0F, 0.0F, std::min(alpha, 1.0F - 0x1p-24F)};
+      if (shade == nullptr) {
+        shade = wlr_scene_rect_create(tree, width, height, color.data());
+        if (shade == nullptr) {
+          return;
+        }
+        shade->accepts_input = false;
+      }
+      wlr_scene_rect_set_size(shade, width, height);
+      wlr_scene_rect_set_color(shade, color.data());
+      wlr_scene_rect_set_corner_radii(shade, corners);
+      wlr_scene_node_raise_to_top(&shade->node);
+      wlr_scene_node_set_enabled(&shade->node, true);
+    }
+
     bool boxContains(const wlr_box& box, double x, double y) {
       return x >= box.x && y >= box.y && x < box.x + box.width && y < box.y + box.height;
+    }
+
+    bool boxContains(const wlr_fbox& box, double x, double y) {
+      return x >= box.x && y >= box.y && x < box.x + box.width && y < box.y + box.height;
+    }
+
+    wlr_box roundedPreviewBox(const wlr_fbox& box) {
+      return {
+          static_cast<int>(std::lround(box.x)),
+          static_cast<int>(std::lround(box.y)),
+          std::max(1, static_cast<int>(std::lround(box.width))),
+          std::max(1, static_cast<int>(std::lround(box.height))),
+      };
+    }
+
+    void presentPreviewNode(wlr_scene_node* node, const wlr_box& box, const wlr_fbox& presented) {
+      if (!wlr_scene_node_set_fractional_transform(
+              node, presented.x - box.x, presented.y - box.y, presented.width / box.width, presented.height / box.height
+          )) {
+        kLog.error("failed to store fractional overview presentation");
+      }
+    }
+
+    void setDesktopSamplingReference(
+        wlr_scene_buffer* mirror, wlr_scene_buffer* source, const wlr_box& outputBox, double scale,
+        int outputPixelWidth, int outputPixelHeight
+    ) {
+      if (source == nullptr) {
+        wlr_scene_buffer_set_sampling_reference_size(mirror, 0, 0);
+        return;
+      }
+      wlr_box logical{};
+      wlr_scene_node_coords(&source->node, &logical.x, &logical.y);
+      if (source->dst_width > 0 && source->dst_height > 0) {
+        logical.width = source->dst_width;
+        logical.height = source->dst_height;
+      } else {
+        if (source->buffer == nullptr) {
+          wlr_scene_buffer_set_sampling_reference_size(mirror, 0, 0);
+          return;
+        }
+        logical.width = source->buffer->width;
+        logical.height = source->buffer->height;
+        wlr_output_transform_coords(source->transform, &logical.width, &logical.height);
+      }
+      wlr_fbox presented{};
+      wlr_scene_node_get_presentation_box(&source->node, &logical, &presented);
+      const auto edge = [scale](double value, int origin, int extent, int pixels) {
+        return value == origin + extent ? static_cast<double>(pixels) : std::round((value - origin) * scale);
+      };
+      const double left = std::round((presented.x - outputBox.x) * scale);
+      const double top = std::round((presented.y - outputBox.y) * scale);
+      const double right = edge(presented.x + presented.width, outputBox.x, outputBox.width, outputPixelWidth);
+      const double bottom = edge(presented.y + presented.height, outputBox.y, outputBox.height, outputPixelHeight);
+      int width = std::max(0, static_cast<int>(right - left));
+      int height = std::max(0, static_cast<int>(bottom - top));
+      wlr_output_transform_coords(source->transform, &width, &height);
+      wlr_scene_buffer_set_sampling_reference_size(mirror, width, height);
     }
 
     // wlr_scene_rect colors are premultiplied; straight alpha renders as an
@@ -87,23 +189,26 @@ namespace umbriel {
         wlr_scene_buffer* buffer, const pixman_region32_t& source, int sourceWidth, int sourceHeight, int destWidth,
         int destHeight
     ) {
-      pixman_region32_t scaled;
-      pixman_region32_init(&scaled);
+      std::vector<pixman_box32_t> boxes;
       if (sourceWidth > 0 && sourceHeight > 0) {
         const double sx = static_cast<double>(destWidth) / sourceWidth;
         const double sy = static_cast<double>(destHeight) / sourceHeight;
         int count = 0;
         const pixman_box32_t* rects = pixman_region32_rectangles(&source, &count);
+        boxes.reserve(count);
         for (int index = 0; index < count; ++index) {
           const auto x1 = static_cast<int>(std::ceil(rects[index].x1 * sx));
           const auto y1 = static_cast<int>(std::ceil(rects[index].y1 * sy));
           const auto x2 = static_cast<int>(std::floor(rects[index].x2 * sx));
           const auto y2 = static_cast<int>(std::floor(rects[index].y2 * sy));
           if (x2 > x1 && y2 > y1) {
-            pixman_region32_union_rect(&scaled, &scaled, x1, y1, x2 - x1, y2 - y1);
+            boxes.push_back({x1, y1, x2, y2});
           }
         }
       }
+      // One validation pass: a union per rectangle is quadratic in the client's rectangle count.
+      pixman_region32_t scaled;
+      pixman_region32_init_rects(&scaled, boxes.data(), static_cast<int>(boxes.size()));
       wlr_scene_buffer_set_opaque_region(buffer, &scaled);
       pixman_region32_fini(&scaled);
     }
@@ -155,35 +260,17 @@ namespace umbriel {
       return true;
     }
 
-    wlr_scene_buffer* sourceBufferForSurface(wlr_scene_node* node, wlr_surface* surface) {
-      if (node->type == WLR_SCENE_NODE_BUFFER) {
-        wlr_scene_buffer* buffer = wlr_scene_buffer_from_node(node);
-        wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(buffer);
-        return sceneSurface != nullptr && sceneSurface->surface == surface ? buffer : nullptr;
-      }
-      if (node->type != WLR_SCENE_NODE_TREE) {
-        return nullptr;
-      }
-      wlr_scene_tree* tree = wlr_scene_tree_from_node(node);
-      wlr_scene_node* child = nullptr;
-      wl_list_for_each(child, &tree->children, link) {
-        if (wlr_scene_buffer* buffer = sourceBufferForSurface(child, surface)) {
-          return buffer;
-        }
-      }
-      return nullptr;
-    }
+    // Defers the scene's visibility and damage walk for every node a layout pass changes to one walk when it ends.
+    class SceneUpdateBatch {
+    public:
+      explicit SceneUpdateBatch(wlr_scene* scene) : m_scene(scene) { umbrielfx_scene_begin_update_batch(scene); }
+      ~SceneUpdateBatch() { umbrielfx_scene_end_update_batch(m_scene); }
+      SceneUpdateBatch(const SceneUpdateBatch&) = delete;
+      SceneUpdateBatch& operator=(const SceneUpdateBatch&) = delete;
 
-    // The size `surface` is shown at in its view, through the view's scene buffer `source`. It differs from the surface
-    // size when the view draws the surface scaled.
-    void viewSurfaceSize(wlr_scene_buffer* source, const wlr_surface* surface, int* width, int* height) {
-      if (wlr_scene_surface* sceneSurface = source != nullptr ? wlr_scene_surface_try_from_buffer(source) : nullptr) {
-        wlr_scene_surface_get_size(sceneSurface, width, height);
-        return;
-      }
-      *width = surface->current.width;
-      *height = surface->current.height;
-    }
+    private:
+      wlr_scene* m_scene;
+    };
   } // namespace
 
   Overview::Overview(Server& server) : m_server(&server) { m_server->registerAnimatable(this); }
@@ -203,6 +290,36 @@ namespace umbriel {
   }
 
   double Overview::zoomPixelsPerUnit() const {
+    if (m_spread) {
+      // Every card travels from its desktop box to its grid cell, and every output's wallpaper inset shrinks from the
+      // full output; the longest of those paths bounds the motion per unit. With no windows the inset is all that
+      // moves, so leaving it out would end the spring after its first frame.
+      const auto travel = [](const SpreadBox& from, const SpreadBox& to) {
+        return std::hypot(to.x - from.x, to.y - from.y)
+            + std::abs(to.width - from.width)
+            + std::abs(to.height - from.height);
+      };
+      double extent = 1;
+      for (const auto& state : m_outputs) {
+        if (PreviewMetrics metrics{}; previewMetrics(*state, *m_server, 1.0, metrics)) {
+          const wlr_box& output = metrics.outputBox;
+          extent = std::max(
+              extent,
+              travel(
+                  {static_cast<double>(output.x), static_cast<double>(output.y), static_cast<double>(output.width),
+                   static_cast<double>(output.height)},
+                  spreadInsetBox(*state, metrics, 1.0)
+              )
+          );
+        }
+        for (const auto& card : state->cards) {
+          const SpreadBox origin = spreadCardOrigin(*card);
+          extent =
+              std::max(extent, travel(origin, card->spread.included ? spreadFit(origin, card->spread.cell) : origin));
+        }
+      }
+      return std::ceil(extent * std::abs(m_targetProgress - m_progressFrom));
+    }
     // A point `d` along an output extent `E` sits at `base + d * z`, with `base` centering the preview, so it moves
     // at most E / 2 per unit of zoom. Neighbouring rows add a whole step, E * (1 + gap), but they only show near the
     // open end; a close ends with them off the output.
@@ -211,11 +328,12 @@ namespace umbriel {
     for (const auto& state : m_outputs) {
       wlr_box box{};
       wlr_output_layout_get_box(m_server->outputLayout(), state->output->wlr(), &box);
-      extent = std::max(extent, static_cast<double>(std::max(box.width, box.height)));
+      extent = std::max(extent, std::max(box.width, box.height) * static_cast<double>(state->output->wlr()->scale));
     }
     const double zoomSpan = std::abs(m_targetProgress - m_progressFrom) * (1.0 - settledZoom());
-    // Whole pixels per unit keep the target (1.0) on the pixel grid finishSpringTail rounds against.
-    return std::ceil(zoomSpan * extent * rowFactor);
+    // Endpoint alignment can add one physical pixel of travel. Whole pixels per
+    // unit keep the spring target (1.0) on the grid finishSpringTail rounds against.
+    return std::ceil(zoomSpan * extent * rowFactor) + 1.0;
   }
 
   // -: geometry
@@ -233,93 +351,184 @@ namespace umbriel {
       out.usableBox = outputBox;
     }
     out.zoom = zoom;
+    out.outputScale = state.output->wlr()->scale;
+    wlr_output_transformed_resolution(state.output->wlr(), &out.outputPixelWidth, &out.outputPixelHeight);
     out.axis = group != nullptr ? group->workspaceAxis() : WorkspaceAxis::Vertical;
-    const PreviewGrid grid = previewGrid(
-        outputBox.x, outputBox.y, outputBox.width, outputBox.height, zoom, out.axis == WorkspaceAxis::Horizontal
-    );
+    const PreviewGrid grid =
+        previewGrid(outputBox.width, outputBox.height, zoom, out.axis == WorkspaceAxis::Horizontal);
     out.previewW = grid.width;
     out.previewH = grid.height;
-    out.baseX = grid.baseX;
-    out.baseY = grid.baseY;
     out.gap = grid.gap;
     return true;
   }
 
   wlr_box Overview::previewBox(const PreviewMetrics& metrics, double workspaceScroll, size_t workspaceIndex) {
-    const bool horizontal = metrics.axis == WorkspaceAxis::Horizontal;
-    const PreviewGrid grid{
-        .width = metrics.previewW,
-        .height = metrics.previewH,
-        .baseX = metrics.baseX,
-        .baseY = metrics.baseY,
-        .gap = metrics.gap,
-    };
-    const int origin = previewAxisOrigin(grid, horizontal, workspaceIndex, workspaceScroll);
+    return roundedPreviewBox(previewPresentationBox(metrics, workspaceScroll, workspaceIndex));
+  }
+
+  wlr_fbox
+  Overview::previewPresentationBox(const PreviewMetrics& metrics, double workspaceScroll, size_t workspaceIndex) {
+    const wlr_box& output = metrics.outputBox;
+    return projectPreviewBox(
+        metrics,
+        {static_cast<double>(output.x), static_cast<double>(output.y), static_cast<double>(output.width),
+         static_cast<double>(output.height)},
+        workspaceScroll, workspaceIndex
+    );
+  }
+
+  wlr_fbox Overview::projectPreviewBox(
+      const PreviewMetrics& metrics, const wlr_fbox& world, double workspaceScroll, size_t workspaceIndex
+  ) {
+    return projectPreviewPresentationBox(previewProjection(metrics), world, workspaceScroll, workspaceIndex);
+  }
+
+  PreviewProjection Overview::previewProjection(const PreviewMetrics& metrics) {
     return {
-        .x = horizontal ? origin : metrics.baseX,
-        .y = horizontal ? metrics.baseY : origin,
-        .width = metrics.previewW,
-        .height = metrics.previewH,
+        .outputBox = metrics.outputBox,
+        .zoom = metrics.zoom,
+        .overviewZoom = settledZoom(),
+        .outputScale = metrics.outputScale,
+        .outputPixelWidth = metrics.outputPixelWidth,
+        .outputPixelHeight = metrics.outputPixelHeight,
+        .horizontal = metrics.axis == WorkspaceAxis::Horizontal,
     };
   }
 
+  void Overview::finishRowScrollSpringTail(OutputState& state, const PreviewMetrics& metrics) const {
+    const PreviewProjection projection = previewProjection(metrics);
+    const wlr_box& output = metrics.outputBox;
+    const wlr_fbox background{
+        static_cast<double>(output.x),
+        static_cast<double>(output.y),
+        static_cast<double>(output.width),
+        static_cast<double>(output.height),
+    };
+
+    // Row spacing has a different rounding phase from the centered previews and
+    // cards. Check their edges across the spring's entire remaining excursion.
+    const auto edgesSettled = [&](double target, double remaining) {
+      for (size_t index = 0; index < state.workspaceBackgrounds.size(); ++index) {
+        if (!previewRowEdgesSettled(projection, background, index, target, remaining)) {
+          return false;
+        }
+      }
+      for (const auto& card : state.cards) {
+        if (card.get() == m_dragCard || card->tree == nullptr || !card->tree->node.enabled) {
+          continue;
+        }
+        if (!previewRowEdgesSettled(
+                projection, card->view->fractionalPresentedBox(), card->workspaceIndex, target, remaining
+            )) {
+          return false;
+        }
+      }
+      return true;
+    };
+    static_cast<void>(
+        finishPreviewRowScrollSpringTail(state.rowScroll, projection, m_zoomAnim.animating(), edgesSettled)
+    );
+  }
+
+  Overview::CardPose Overview::workspaceCardPose(
+      const Card& card, const PreviewMetrics& metrics, double workspaceScroll, const wlr_box& world
+  ) const {
+    const double z = metrics.zoom;
+    const int contentW = std::max(1, static_cast<int>(std::lround(world.width * z)));
+    const int contentH = std::max(1, static_cast<int>(std::lround(world.height * z)));
+    CardPose pose;
+    pose.zoom = z;
+    pose.opacity = &card == m_dragCard ? static_cast<float>(config().appearance.dragOpacity) : 1.0F;
+    pose.shadowAlpha = desktopChromeAlpha();
+    const wlr_fbox fractionalWorld = card.view->fractionalPresentedBox();
+    wlr_fbox presented{};
+    if (&card == m_dragCard) {
+      // The drag owns the card origin; only the scale still tracks progress.
+      presented = {
+          m_dragPointerX - m_dragOffsetX,
+          m_dragPointerY - m_dragOffsetY,
+          std::max(1.0, fractionalWorld.width * z),
+          std::max(1.0, fractionalWorld.height * z),
+      };
+    } else {
+      presented = projectPreviewBox(metrics, fractionalWorld, workspaceScroll, card.workspaceIndex);
+    }
+    // Chrome and surfaces share the same rounded local size; the tree maps that
+    // common geometry onto the pixel-aligned presentation endpoints.
+    pose.box = {
+        static_cast<int>(std::lround(presented.x)),
+        static_cast<int>(std::lround(presented.y)),
+        contentW,
+        contentH,
+    };
+    pose.presented = presented;
+    // No clip: cards overhang their preview by design, and the output's overview tree clip is what keeps them off the
+    // neighbouring monitor.
+    return pose;
+  }
+
+  Output* Overview::cardOutput(const Card& card) const {
+    return m_spread && config().overview.spread.allOutputs && m_spreadOutput != nullptr ? m_spreadOutput
+                                                                                        : card.owner->output;
+  }
+
+  wlr_scene_tree* Overview::cardParent(OutputState& state) const { return m_spread ? m_spreadTree : state.tree; }
+
   void Overview::layoutCard(Card& card, const PreviewMetrics& metrics, double workspaceScroll, const View* liveTarget) {
     View* view = card.view;
-    if (card.shadowTree != nullptr) {
-      wlr_scene_node_set_enabled(&card.shadowTree->node, false);
-    }
-    const wlr_box& geometry = view->geometryBox();
-    if (geometry.width <= 0 || geometry.height <= 0) {
+    const auto hide = [&card] {
       card.blur.hide();
+      if (card.shadowTree != nullptr) {
+        wlr_scene_node_set_enabled(&card.shadowTree->node, false);
+      }
       wlr_scene_node_set_enabled(&card.tree->node, false);
+    };
+    const wlr_box geometry = view->committedContentBox();
+    if (geometry.width <= 0 || geometry.height <= 0) {
+      hide();
       syncCardEffects(card);
       return;
     }
     wlr_scene_node_set_enabled(&card.tree->node, true);
     // A tiled opener waiting for the arrange that places it is not showing yet, and a hidden tab shares its box with
     // the tab on show. Their cards follow.
-    if (view->presentationSuppressed()) {
-      card.blur.hide();
-      wlr_scene_node_set_enabled(&card.tree->node, false);
+    if (view->presentationSuppressed() && !m_spread) {
+      hide();
       syncCardEffects(card);
       return;
     }
 
-    const double z = metrics.zoom;
     const wlr_box& world = view->presentedBox();
     if (world.width <= 0 || world.height <= 0) {
-      card.blur.hide();
-      wlr_scene_node_set_enabled(&card.tree->node, false);
+      hide();
       syncCardEffects(card);
       return;
     }
-    const int contentW = std::max(1, static_cast<int>(std::lround(world.width * z)));
-    const int contentH = std::max(1, static_cast<int>(std::lround(world.height * z)));
-    if (&card == m_dragCard) {
-      // The drag owns the card origin; only the scale still tracks progress.
-      card.box.width = contentW;
-      card.box.height = contentH;
-    } else {
-      const wlr_box preview = previewBox(metrics, workspaceScroll, card.workspaceIndex);
-      card.box = {
-          .x = preview.x + static_cast<int>(std::lround((world.x - metrics.outputBox.x) * z)),
-          .y = preview.y + static_cast<int>(std::lround((world.y - metrics.outputBox.y) * z)),
-          .width = contentW,
-          .height = contentH,
-      };
-    }
+    const CardPose pose =
+        m_spread ? spreadCardPose(card, metrics, world) : workspaceCardPose(card, metrics, workspaceScroll, world);
+    const double z = pose.zoom;
+    card.box = pose.box;
+    card.presentedBox = pose.presented.value_or(
+        wlr_fbox{
+            static_cast<double>(card.box.x),
+            static_cast<double>(card.box.y),
+            static_cast<double>(card.box.width),
+            static_cast<double>(card.box.height),
+        }
+    );
+    const int contentW = card.box.width;
+    const int contentH = card.box.height;
     wlr_scene_node_set_position(&card.tree->node, card.box.x, card.box.y);
-    // Cards overhang their preview by design; the output's overview tree clip is
-    // what keeps them off the neighbouring monitor.
-    wlr_scene_tree_set_clip(card.tree, nullptr);
-    layoutCardShadow(card, z, desktopChromeAlpha());
-    const float cardOpacity = &card == m_dragCard ? config().appearance.dragOpacity : 1.0F;
+    presentPreviewNode(&card.tree->node, card.box, card.presentedBox);
+    wlr_scene_tree_set_clip(card.tree, pose.clip ? &*pose.clip : nullptr);
+    const float cardOpacity = pose.opacity;
+    layoutCardShadow(card, z, pose.shadowAlpha);
     const float presentedOpacity = view->presentedOpacity() * cardOpacity;
 
     const int borderWidth = view->decorationBorderWidth();
     const int outerBorderWidth = view->decorationOuterBorderWidth();
     const int total = borderWidth + outerBorderWidth;
-    const bool decorated = total > 0 && !view->currentFullscreen() && !view->maximizedToEdges();
+    const bool decorated = !view->currentFullscreen() && !view->maximizedToEdges();
     const int scaledRadius = static_cast<int>(std::lround(view->decorationCornerRadius() * z));
     const int outerRadius = decorated ? scaledRadius : 0;
     const auto scaledWidth = [z](int width) {
@@ -330,6 +539,7 @@ namespace umbriel {
     const int surfaceRadius = nestedRadius(outerRadius, innerWidth + outerWidth);
     const bool borderVisible = decorated && innerWidth + outerWidth > 0;
     wlr_scene_node_set_enabled(&card.border->node, borderVisible);
+    int opaqueBorderWidth = 0;
     if (borderVisible) {
       card.borderPadding = scaledWidth(view->borderEffectPadding());
       applyBorderGeometry(
@@ -347,32 +557,42 @@ namespace umbriel {
       const std::array<float, 4> innerColor = tint(cardBorderColor(card, liveTarget), presentedOpacity);
       const std::array<float, 4> outerColor = tint(view->borderColors().outer, presentedOpacity);
       wlr_scene_border_set_colors(card.border, innerColor.data(), outerColor.data());
+      constexpr float kOverlapAlpha = 0.85F;
+      if (innerWidth == 0 || innerColor[3] >= kOverlapAlpha) {
+        opaqueBorderWidth = innerWidth + (outerColor[3] >= kOverlapAlpha ? outerWidth : 0);
+      }
     }
     layoutCardChrome(card, world, decorated ? total : 0, z, presentedOpacity);
     syncCardEffects(card);
 
+    // The badge and close button sit at the top of the whole frame, over the title bar whose buttons fade out.
+    const int titleBarH = static_cast<int>(std::lround(view->titleBarHeight() * z));
     if (card.badge != nullptr) {
       // Overshooting curves can push m_progress past [0, 1] and wlr_scene_buffer_set_opacity asserts.
       const auto badgeAlpha = static_cast<float>(std::clamp(m_progress, 0.0, 1.0));
       const bool matched = card.shortcutMatched != SIZE_MAX;
       const bool fits =
-          contentW >= card.badgeWidth + 2 * kBadgeMargin && contentH >= card.badgeHeight + 2 * kBadgeMargin;
-      const bool badgeOn =
-          !card.shortcut.empty() && matched && fits && !m_closing && &card != m_dragCard && badgeAlpha > 0.01F;
+          contentW >= card.badgeWidth + 2 * kBadgeMargin && contentH + titleBarH >= card.badgeHeight + 2 * kBadgeMargin;
+      const bool badgeOn = !card.shortcut.empty()
+          && matched
+          && fits
+          && !m_closing
+          && &card != m_dragCard
+          && &card != m_spreadDragCard
+          && badgeAlpha > 0.01F;
       wlr_scene_node_set_enabled(&card.badge->node, badgeOn);
       if (badgeOn) {
         // The badge hugs the card's top-left corner, the only corner the output clip or the top/overlay exclusive
         // zones can hide. On each axis it slides just far enough to clear the start of the usable area, never past
         // the card's opposite inset, where a card scrolled out of view keeps it. `fits` keeps the card-local bounds
         // ordered.
-        const auto inset = [](int origin, int extent, int badgeExtent, int clipStart) {
-          return std::clamp(
-              std::max(clipStart, origin) + kBadgeMargin - origin, kBadgeMargin, extent - badgeExtent - kBadgeMargin
-          );
-        };
         wlr_scene_node_set_position(
-            &card.badge->node, inset(card.box.x, contentW, card.badgeWidth, metrics.usableBox.x),
-            inset(card.box.y, contentH, card.badgeHeight, metrics.usableBox.y)
+            &card.badge->node,
+            m_spread ? kBadgeMargin : clampedInset(card.box.x, contentW, card.badgeWidth, metrics.usableBox.x),
+            (m_spread
+                 ? kBadgeMargin
+                 : clampedInset(card.box.y - titleBarH, contentH + titleBarH, card.badgeHeight, metrics.usableBox.y))
+                - titleBarH
         );
         wlr_scene_buffer_set_opacity(card.badgeText, badgeAlpha);
         const std::array<float, 4> background = tint(card.badgeBackground, badgeAlpha);
@@ -390,14 +610,19 @@ namespace umbriel {
     const fx_corner_radii contentCorners = view->titleBarHeight() > 0
         ? corner_radii_new(0, 0, surfaceRadius, surfaceRadius)
         : corner_radii_all(surfaceRadius);
-    const auto roundToCardBox = [surfaceRadius, contentW, contentH, contentCorners](wlr_scene_buffer* buffer) {
+    // Tuck the surface arc slightly under an opaque border, matching live windows.
+    const int cardSurfaceRadius = surfaceRadius > 0 ? std::max(1, surfaceRadius - std::min(opaqueBorderWidth, 2)) : 0;
+    const fx_corner_radii surfaceCorners = view->titleBarHeight() > 0
+        ? corner_radii_new(0, 0, cardSurfaceRadius, cardSurfaceRadius)
+        : corner_radii_all(cardSurfaceRadius);
+    const auto roundToCardBox = [cardSurfaceRadius, contentW, contentH, surfaceCorners](wlr_scene_buffer* buffer) {
       const wlr_box cornerBox{-buffer->node.x, -buffer->node.y, contentW, contentH};
-      wlr_scene_buffer_set_corner_radii(buffer, contentCorners);
-      wlr_scene_buffer_set_corner_box(buffer, surfaceRadius > 0 ? &cornerBox : nullptr);
+      wlr_scene_buffer_set_corner_radii(buffer, surfaceCorners);
+      wlr_scene_buffer_set_corner_box(buffer, cardSurfaceRadius > 0 ? &cornerBox : nullptr);
     };
     const double fx = static_cast<double>(contentW) / geometry.width;
     const double fy = static_cast<double>(contentH) / geometry.height;
-    bool blurUpdated = false;
+    bool hasRootBuffer = false;
     for (const auto& entry : card.surfaces) {
       wlr_surface* surface = entry->surface;
       if (entry->buffer == nullptr) {
@@ -412,14 +637,21 @@ namespace umbriel {
       }
       const float surfaceOpacity =
           entry->sourceBuffer != nullptr ? entry->sourceBuffer->opacity * cardOpacity : cardOpacity;
+      setDesktopSamplingReference(
+          entry->buffer, entry->sourceBuffer, metrics.outputBox, metrics.outputScale, metrics.outputPixelWidth,
+          metrics.outputPixelHeight
+      );
       wlr_scene_buffer_set_opacity(entry->buffer, surfaceOpacity);
       const pixman_region32_t* shape = entry->view->xwayland() ? m_server->xwayland()->surfaceShape(surface) : nullptr;
+      int width = 0;
+      int height = 0;
+      viewSurfaceSize(entry->sourceBuffer, surface, &width, &height);
       if (!entry->isRoot) {
         wlr_box sub{
             card.box.x + static_cast<int>(std::lround((entry->sx - geometry.x) * fx)),
             card.box.y + static_cast<int>(std::lround((entry->sy - geometry.y) * fy)),
-            std::max(1, static_cast<int>(std::lround(surface->current.width * fx))),
-            std::max(1, static_cast<int>(std::lround(surface->current.height * fy))),
+            std::max(1, static_cast<int>(std::lround(width * fx))),
+            std::max(1, static_cast<int>(std::lround(height * fy))),
         };
         wlr_scene_node_set_enabled(&entry->buffer->node, true);
         wlr_scene_node_set_position(&entry->buffer->node, sub.x - card.box.x, sub.y - card.box.y);
@@ -428,13 +660,10 @@ namespace umbriel {
         roundToCardBox(entry->buffer);
         continue;
       }
-      // Root surface: crop to the committed window geometry so CSD shadow padding never leaks into the thumbnail, then
+      // Root surface: crop to the committed content box so CSD shadow padding never leaks into the thumbnail, then
       // scale the visible part of that region onto the card.
       wlr_fbox base{};
       wlr_surface_get_buffer_source_box(surface, &base);
-      int width = 0;
-      int height = 0;
-      viewSurfaceSize(entry->sourceBuffer, surface, &width, &height);
       const double bx = base.width / width;
       const double by = base.height / height;
       wlr_fbox src{base.x + geometry.x * bx, base.y + geometry.y * by, geometry.width * bx, geometry.height * by};
@@ -459,20 +688,204 @@ namespace umbriel {
       applySurfaceShape(entry->buffer, surface, shape);
       roundToCardBox(entry->buffer);
       const wlr_box blurBox{0, 0, contentW, contentH};
+      // The card draws the committed geometry over the card box, so a client-requested region maps with that source.
+      const pixman_region32_t* clientRegion = m_server->backgroundEffect() != nullptr && entry->isRoot
+          ? m_server->backgroundEffect()->region(surface)
+          : nullptr;
       card.blur.setAlpha(1.0F);
       card.blur.update(
           card.tree, surface, blurBox, geometry, contentCorners, nullptr, view->blurOptions(), entry->buffer->opacity,
-          entry->buffer
+          entry->buffer, ClientBlurRegion{.region = clientRegion, .source = geometry}
       );
-      blurUpdated = true;
+      hasRootBuffer = true;
     }
-    if (!blurUpdated) {
+    if (!hasRootBuffer) {
       card.blur.hide();
     }
+    const float dim = cardIsFocused(card, liveTarget) ? 0.0F : static_cast<float>(config().animation.dimUnfocused.dim);
+    updateCardShade(
+        card.surfaceTree, card.shade, contentW, contentH, surfaceCorners, hasRootBuffer ? dim * presentedOpacity : 0.0F
+    );
+    layoutCardControls(card, metrics, scaledRadius, titleBarH);
+  }
+
+  void Overview::layoutCardControls(Card& card, const PreviewMetrics& metrics, int radius, int titleBarHeight) {
+    CardControls& controls = card.controls;
+    // Overshooting curves can push m_progress past [0, 1] and wlr_scene_buffer_set_opacity asserts.
+    const auto alpha = static_cast<float>(std::clamp(m_progress, 0.0, 1.0));
+    const bool shown = !m_closing
+        && &card != m_dragCard
+        && &card != m_spreadDragCard
+        && alpha > 0.01F
+        && (!m_spread || card.spread.included);
+    if (!shown) {
+      if (controls.tree != nullptr) {
+        wlr_scene_node_set_enabled(&controls.tree->node, false);
+      }
+      return;
+    }
+    if (controls.tree == nullptr) {
+      controls.tree = wlr_scene_tree_create(card.tree);
+      if (controls.tree == nullptr) {
+        return;
+      }
+      // Both backgrounds first, so the glyph and title buffers created later draw above them.
+      const float clear[4] = {};
+      controls.closeBackground = wlr_scene_rect_create(controls.tree, 1, 1, clear);
+      controls.captionBackground = wlr_scene_rect_create(controls.tree, 1, 1, clear);
+    }
+    wlr_scene_node_set_enabled(&controls.tree->node, true);
+    wlr_scene_node_raise_to_top(&controls.tree->node);
+    const int width = card.box.width;
+    const int height = card.box.height;
+    const double scale = std::max(1.0, std::ceil(static_cast<double>(cardOutput(card)->wlr()->scale)));
+    const auto& colors = config().colors;
+
+    // Close button, in the top corner opposite the shortcut badge, sized, rounded, and colored like the title-bar
+    // close button. Like the badge it draws unzoomed.
+    const auto& style = config().appearance.titleBar;
+    const int closeSize = titleBarButtonDiameter(style.height, style.buttonSize);
+    const int closeRadius = std::min(
+        closeSize / 2, style.buttonCornerRadius >= 0 ? style.buttonCornerRadius : card.view->decorationCornerRadius()
+    );
+    const bool closeShown = config().overview.closeButtons
+        && width >= 2 * closeSize + 3 * kBadgeMargin
+        && height + titleBarHeight >= closeSize + 2 * kBadgeMargin;
+    controls.closeShown = closeShown;
+    const bool hovered = card.view == m_closeHoverView;
+    const bool pressed = card.view == m_closePressView || (m_spreadClosePressed && m_pressCard == &card);
+    const bool glyphShown = closeShown
+        && (style.buttonGlyph == TitleBarButtonGlyph::Always
+            || (style.buttonGlyph == TitleBarButtonGlyph::Hover && (hovered || pressed)));
+    const auto& glyphColor = hovered || pressed ? colors.titleBar.closeGlyphHover : colors.titleBar.closeGlyph;
+    const int pixels = static_cast<int>(std::lround(closeSize * scale));
+    const TitleBarGlyph glyph = titleBarGlyph(closeSize, style.buttonGlyphSize, style.buttonGlyphStroke);
+    if (glyphShown
+        && (controls.closeIcon == nullptr
+            || controls.closeIconPixels != pixels
+            || controls.closeGlyph != glyph
+            || controls.closeGlyphColor != glyphColor)) {
+      wlr_buffer* buffer = renderTitleBarIcon(TitleBarButton::Close, pixels, glyphColor, glyph);
+      if (buffer != nullptr) {
+        if (controls.closeIcon == nullptr) {
+          controls.closeIcon = wlr_scene_buffer_create(controls.tree, buffer);
+          if (controls.closeIcon != nullptr) {
+            controls.closeIcon->point_accepts_input = rejectInput;
+          }
+        } else {
+          wlr_scene_buffer_set_buffer(controls.closeIcon, buffer);
+        }
+        wlr_buffer_drop(buffer);
+        controls.closeIconPixels = pixels;
+        controls.closeGlyph = glyph;
+        controls.closeGlyphColor = glyphColor;
+      }
+    }
+    const int closeX = width - closeSize - kBadgeMargin;
+    // `closeShown` keeps the clamp bounds ordered.
+    const int closeY =
+        (m_spread || !closeShown
+             ? kBadgeMargin
+             : clampedInset(card.box.y - titleBarHeight, height + titleBarHeight, closeSize, metrics.usableBox.y))
+        - titleBarHeight;
+    controls.closeBox = {card.box.x + closeX, card.box.y + closeY, closeSize, closeSize};
+    if (controls.closeBackground != nullptr) {
+      wlr_scene_node_set_enabled(&controls.closeBackground->node, closeShown && style.buttonBackground);
+      wlr_scene_rect_set_size(controls.closeBackground, closeSize, closeSize);
+      wlr_scene_rect_set_corner_radius(controls.closeBackground, closeRadius);
+      // Hover and press tint the button the way a title bar tints its own.
+      const std::array<float, 4> background =
+          tint(titleBarButtonFill(colors.titleBar.close, colors.titleBar.background, hovered, pressed), alpha);
+      wlr_scene_rect_set_color(controls.closeBackground, background.data());
+      wlr_scene_node_set_position(&controls.closeBackground->node, closeX, closeY);
+    }
+    if (controls.closeIcon != nullptr) {
+      wlr_scene_node_set_enabled(&controls.closeIcon->node, glyphShown);
+      wlr_scene_buffer_set_dest_size(controls.closeIcon, closeSize, closeSize);
+      wlr_scene_node_set_position(&controls.closeIcon->node, closeX, closeY);
+      wlr_scene_buffer_set_opacity(controls.closeIcon, alpha);
+    }
+
+    // Title pill along the bottom edge.
+    const int maxWidth = width - 4 * kBadgeMargin;
+    bool captionOn = config().overview.titles && maxWidth > 0;
+    const char* title = card.view->title();
+    const std::string text = title != nullptr ? title : "Window";
+    if (captionOn) {
+      std::string markup =
+          std::format("<span foreground='{}'>{}</span>", rgbaHex(colors.textPrimary), escapeMarkup(text));
+      const std::string& font = config().appearance.titleBar.font;
+      const bool sameText = controls.caption != nullptr
+          && markup == controls.captionMarkup
+          && font == controls.captionFont
+          && scale == controls.captionScale;
+      const bool sameCut = maxWidth == controls.captionMaxWidth
+          || (controls.captionUncutWidth <= maxWidth && controls.captionUncutWidth <= controls.captionMaxWidth);
+      if (!sameText || !sameCut) {
+        TextBufferParams params{
+            .markup = std::move(markup),
+            .font = font,
+            .maxWidth = maxWidth,
+            .padding = 0,
+            .scale = scale,
+            .ellipsize = true,
+            .bgA = 0.0,
+        };
+        TextBufferResult rendered = renderTextBuffer(params);
+        if (rendered.buffer != nullptr) {
+          if (controls.caption == nullptr) {
+            controls.caption = wlr_scene_buffer_create(controls.tree, rendered.buffer);
+            if (controls.caption != nullptr) {
+              controls.caption->point_accepts_input = rejectInput;
+            }
+          } else {
+            wlr_scene_buffer_set_buffer(controls.caption, rendered.buffer);
+          }
+          wlr_buffer_drop(rendered.buffer);
+          if (controls.caption != nullptr) {
+            wlr_scene_buffer_set_dest_size(controls.caption, rendered.logicalWidth, rendered.logicalHeight);
+          }
+          if (!sameText) {
+            params.maxWidth = kUncutCaptionWidth;
+            controls.captionUncutWidth = measureTextBuffer(params).logicalWidth;
+          }
+          controls.captionMarkup = std::move(params.markup);
+          controls.captionFont = font;
+          controls.captionMaxWidth = maxWidth;
+          controls.captionScale = scale;
+        }
+      }
+    }
+    captionOn = captionOn && controls.caption != nullptr;
+    const int pillW = captionOn ? controls.caption->dst_width + 2 * kBadgeMargin : 0;
+    const int pillH = captionOn ? controls.caption->dst_height + kBadgeMargin : 0;
+    // Leave the top row to the badge and close button.
+    captionOn = captionOn && height >= pillH + (closeShown ? closeSize : 0) + 3 * kBadgeMargin;
+    if (controls.caption != nullptr) {
+      wlr_scene_node_set_enabled(&controls.caption->node, captionOn);
+    }
+    if (controls.captionBackground != nullptr) {
+      wlr_scene_node_set_enabled(&controls.captionBackground->node, captionOn);
+    }
+    if (!captionOn) {
+      return;
+    }
+    const int pillX = (width - pillW) / 2;
+    const int pillY = height - pillH - kBadgeMargin;
+    if (controls.captionBackground != nullptr) {
+      wlr_scene_rect_set_size(controls.captionBackground, pillW, pillH);
+      wlr_scene_node_set_position(&controls.captionBackground->node, pillX, pillY);
+      const std::array<float, 4> background = tint(colors.background, alpha);
+      wlr_scene_rect_set_color(controls.captionBackground, background.data());
+      wlr_scene_rect_set_corner_radius(controls.captionBackground, std::min(radius, pillH / 2));
+    }
+    wlr_scene_node_set_position(&controls.caption->node, pillX + kBadgeMargin, pillY + kBadgeMargin / 2);
+    wlr_scene_buffer_set_opacity(controls.caption, alpha);
   }
 
   void Overview::layoutCardChrome(Card& card, const wlr_box& world, int borderInset, double zoom, float alpha) const {
-    const Output* output = card.owner != nullptr ? card.owner->output : nullptr;
+    // Chrome snaps to the pixels of the output the card is drawn on, which a gathered spread card has left.
+    const Output* output = card.owner != nullptr ? cardOutput(card) : nullptr;
     ViewChromeGeometry geometry{
         .contentX = 0,
         .contentY = 0,
@@ -487,6 +900,10 @@ namespace umbriel {
     };
     const auto update = [&](const ViewChromeAttachment* live, std::unique_ptr<ViewChromeAttachment>& preview) {
       if (live == nullptr) {
+        if (const auto* frame = dynamic_cast<const SsdFrame*>(preview.get());
+            frame != nullptr && frame->blurNode() != nullptr) {
+          card.view->effects().detachNodes(nullptr, nullptr, &frame->blurNode()->node);
+        }
         preview.reset();
         return;
       }
@@ -501,6 +918,10 @@ namespace umbriel {
       preview->layout(geometry);
     };
     update(card.view->ssdFrame(), card.frame);
+    if (auto* frame = dynamic_cast<SsdFrame*>(card.frame.get())) {
+      // The card's title-bar buttons take no input: they fade out as the overview opens and back in as it closes.
+      frame->setButtonAlpha(static_cast<float>(1.0 - std::clamp(m_progress, 0.0, 1.0)));
+    }
     geometry.suppressed = geometry.suppressed || card.view->maximizedToEdges();
     update(card.view->chromeAttachment(), card.chrome);
   }
@@ -508,10 +929,16 @@ namespace umbriel {
   void Overview::layoutCardShadow(Card& card, double zoom, float alpha) const {
     const wlr_scene_shadow* source = card.view->shadowNode();
     if (alpha <= 0.0F || source == nullptr || !source->node.enabled || &card == m_dragCard) {
+      if (card.shadowTree != nullptr) {
+        wlr_scene_node_set_enabled(&card.shadowTree->node, false);
+      }
       return;
     }
-    wlr_scene_tree* parent = card.view->shadowPooled() ? card.owner->tileShadows : card.tree;
+    wlr_scene_tree* parent = !m_spread && card.view->shadowPooled() ? card.owner->tileShadows : card.tree;
     if (parent == nullptr) {
+      if (card.shadowTree != nullptr) {
+        wlr_scene_node_set_enabled(&card.shadowTree->node, false);
+      }
       return;
     }
     if (card.shadowTree == nullptr) {
@@ -533,32 +960,37 @@ namespace umbriel {
     if (parent == card.tree) {
       wlr_scene_node_lower_to_bottom(&card.shadowTree->node);
       wlr_scene_node_set_position(&card.shadowTree->node, 0, 0);
+      wlr_scene_node_set_fractional_transform(&card.shadowTree->node, 0, 0, 1, 1);
     } else {
       wlr_scene_node_set_position(&card.shadowTree->node, card.box.x, card.box.y);
+      presentPreviewNode(&card.shadowTree->node, card.box, card.presentedBox);
     }
     wlr_scene_node_set_enabled(&card.shadowTree->node, true);
 
-    const auto scaled = [zoom](int value) { return static_cast<int>(std::lround(value * zoom)); };
     const auto scaledCorner = [zoom](uint16_t value) {
       return static_cast<uint16_t>(std::lround(static_cast<double>(value) * zoom));
     };
-    wlr_scene_node_set_position(&card.shadow->node, scaled(source->node.x), scaled(source->node.y));
-    wlr_scene_shadow_set_size(card.shadow, std::max(0, scaled(source->width)), std::max(0, scaled(source->height)));
+    // The source hole is sized from the live view's integer content box. Map it
+    // into the card's local box so the tree's fractional correction keeps the
+    // hole and content edges together, including during a live resize.
+    const wlr_box& world = card.view->presentedBox();
+    const double sx = static_cast<double>(card.box.width) / world.width;
+    const double sy = static_cast<double>(card.box.height) / world.height;
+    wlr_scene_node_set_position(&card.shadow->node, source->node.x, source->node.y);
+    wlr_scene_shadow_set_size(card.shadow, source->width, source->height);
+    wlr_scene_node_set_fractional_transform(
+        &card.shadow->node, source->node.x * (sx - 1.0), source->node.y * (sy - 1.0), sx, sy
+    );
     wlr_scene_shadow_set_blur_sigma(card.shadow, static_cast<float>(source->blur_sigma * zoom));
-    wlr_scene_shadow_set_corner_radius(card.shadow, scaled(source->corner_radius));
+    wlr_scene_shadow_set_corner_radius(card.shadow, static_cast<int>(std::lround(source->corner_radius * zoom)));
     const float color[4] = {source->color[0], source->color[1], source->color[2], source->color[3] * alpha};
     wlr_scene_shadow_set_color(card.shadow, color);
+    wlr_scene_shadow_set_clip_outset(card.shadow, static_cast<int>(std::lround(source->clip_outset * zoom)));
     const clipped_region& hole = source->clipped_region;
     wlr_scene_shadow_set_clipped_region(
         card.shadow,
         clipped_region{
-            .area =
-                {
-                    .x = scaled(hole.area.x),
-                    .y = scaled(hole.area.y),
-                    .width = scaled(hole.area.width),
-                    .height = scaled(hole.area.height),
-                },
+            .area = hole.area,
             .corners =
                 {
                     .top_left = scaledCorner(hole.corners.top_left),
@@ -615,49 +1047,372 @@ namespace umbriel {
     wlr_scene_rect_set_color(state.backgroundTint, backgroundTint.data());
 
     refreshDesktop(state);
-    const int backgroundRadius = static_cast<int>(std::lround(config().appearance.cornerRadius * metrics.zoom));
-    const std::array<float, 4> backgroundColor = tint(config().colors.overview.workspaceBackground, m_progress);
-    const double z = metrics.zoom;
-    for (size_t index = 0; index < state.workspaceBackgrounds.size(); ++index) {
-      const WorkspaceBackground& background = state.workspaceBackgrounds[index];
-      const wlr_box full = previewBox(metrics, state.rowScroll.current(), index);
-      layoutWorkspaceBackground(background.fill, full, backgroundRadius, backgroundColor);
-      if (background.mirrors.empty()) {
-        continue;
-      }
-      // The preview is the viewport onto the mirrored stack: a partially anchored surface must not reach into the
-      // gap between previews.
-      wlr_scene_tree_set_clip(background.tree, &full);
-      for (const auto& mirror : background.mirrors) {
-        wlr_box box{};
-        const bool visible = desktopSourceBox(*mirror->source, box);
-        wlr_scene_node_set_enabled(&mirror->buffer->node, visible);
-        if (!visible) {
-          continue;
-        }
-        wlr_scene_node_set_position(
-            &mirror->buffer->node, full.x + static_cast<int>(std::lround(box.x * z)),
-            full.y + static_cast<int>(std::lround(box.y * z))
-        );
-        const int destWidth = std::max(1, static_cast<int>(std::lround(box.width * z)));
-        const int destHeight = std::max(1, static_cast<int>(std::lround(box.height * z)));
-        wlr_scene_buffer_set_dest_size(mirror->buffer, destWidth, destHeight);
-        // Lets the scene skip the background beneath a wallpaper that declares itself opaque.
-        setScaledOpaqueRegion(
-            mirror->buffer, mirror->source->surface->opaque_region, box.width, box.height, destWidth, destHeight
-        );
-        // Only a surface spanning the whole output takes the preview's rounding; a smaller one keeps its own edges.
-        const bool spansOutput = box.x <= 0
-            && box.y <= 0
-            && box.x + box.width >= metrics.outputBox.width
-            && box.y + box.height >= metrics.outputBox.height;
-        wlr_scene_buffer_set_corner_radii(mirror->buffer, corner_radii_all(spansOutput ? backgroundRadius : 0));
-      }
+    if (m_spread) {
+      layoutSpreadBackground(state, metrics);
+    } else {
+      layoutWorkspaceBackgrounds(state, metrics);
     }
 
     const View* liveTarget = liveTargetView();
     for (const auto& card : state.cards) {
       layoutCard(*card, metrics, state.rowScroll.current(), liveTarget);
+    }
+    if (m_spread) {
+      // After the cards: each miniature derives from where layoutCard put its card's surfaces.
+      layoutSpreadStrip(state, metrics);
+      for (const auto& card : state.cards) {
+        layoutCardMini(*card, liveTarget);
+      }
+    }
+  }
+
+  int Overview::workspaceBackgroundRadius() const {
+    // Workspace backgrounds round like windows at full size in both modes, growing in from the square desktop.
+    return static_cast<int>(std::lround(config().appearance.cornerRadius * std::clamp(m_progress, 0.0, 1.0)));
+  }
+
+  void Overview::layoutWorkspaceBackgrounds(OutputState& state, const PreviewMetrics& metrics) const {
+    const int radius = workspaceBackgroundRadius();
+    for (size_t index = 0; index < state.workspaceBackgrounds.size(); ++index) {
+      const wlr_fbox presented = previewPresentationBox(metrics, state.rowScroll.current(), index);
+      layoutBackgroundRow(
+          state.workspaceBackgrounds[index], metrics, roundedPreviewBox(presented), metrics.zoom, 0, 0, radius, false,
+          &presented
+      );
+    }
+  }
+
+  void Overview::layoutSpreadStrip(OutputState& state, const PreviewMetrics& metrics) {
+    WorkspaceGroup* group = state.output->workspaceGroup();
+    if (state.strip == nullptr || state.stripMinis == nullptr || group == nullptr) {
+      return;
+    }
+    const SpreadStrip strip = spreadStripLayout(state, metrics);
+    while (state.stripTiles.size() > strip.tiles.size()) {
+      StripTile& tile = state.stripTiles.back();
+      // The wallpaper copies go with the tree and drop out of their sources' mirrors.
+      if (tile.background.tree != nullptr) {
+        wlr_scene_node_destroy(&tile.background.tree->node);
+      }
+      if (tile.label != nullptr) {
+        wlr_scene_node_destroy(&tile.label->node);
+      }
+      if (tile.hint != nullptr) {
+        wlr_scene_node_destroy(&tile.hint->node);
+      }
+      state.stripTiles.pop_back();
+    }
+    if (state.stripTiles.size() < strip.tiles.size()) {
+      while (state.stripTiles.size() < strip.tiles.size()) {
+        StripTile tile;
+        tile.background = createWorkspaceBackground(state);
+        if (tile.background.tree != nullptr) {
+          // Tiles live in the strip under the miniatures, so the whole strip stays below the wallpaper and cards.
+          wlr_scene_node_reparent(&tile.background.tree->node, state.strip);
+          wlr_scene_node_place_below(&tile.background.tree->node, &state.stripMinis->node);
+          const float clear[4] = {};
+          tile.frame = wlr_scene_rect_create(tile.background.tree, 1, 1, clear);
+          if (tile.frame != nullptr) {
+            wlr_scene_node_place_below(&tile.frame->node, &tile.background.content->node);
+          }
+          // Created after the output's miniature tree, so the fill tints the windows too.
+          tile.hint = wlr_scene_rect_create(state.strip, 1, 1, clear);
+        }
+        state.stripTiles.push_back(std::move(tile));
+      }
+      syncDesktopMirrors(state);
+    }
+
+    const double alpha = std::clamp(m_progress, 0.0, 1.0);
+    const double scale = std::max(1.0, std::ceil(static_cast<double>(state.output->wlr()->scale)));
+    const auto& colors = config().colors;
+    const auto rounded = [](const SpreadBox& box) {
+      return wlr_box{
+          static_cast<int>(std::lround(box.x)), static_cast<int>(std::lround(box.y)),
+          std::max(1, static_cast<int>(std::lround(box.width))), std::max(1, static_cast<int>(std::lround(box.height)))
+      };
+    };
+    for (size_t index = 0; index < state.stripTiles.size(); ++index) {
+      StripTile& tile = state.stripTiles[index];
+      tile.workspace = group->workspaceAt(index);
+      tile.thumb = rounded(strip.tiles[index].thumb);
+      const wlr_box label = rounded(strip.tiles[index].label);
+      tile.box = {tile.thumb.x, tile.thumb.y, tile.thumb.width, label.y + label.height - tile.thumb.y};
+      const bool shown = alpha > 0.01 && tile.workspace != nullptr && tile.background.tree != nullptr;
+      if (!shown) {
+        if (tile.background.tree != nullptr) {
+          wlr_scene_node_set_enabled(&tile.background.tree->node, false);
+        }
+        if (tile.label != nullptr) {
+          wlr_scene_node_set_enabled(&tile.label->node, false);
+        }
+        if (tile.hint != nullptr) {
+          wlr_scene_node_set_enabled(&tile.hint->node, false);
+        }
+        continue;
+      }
+      const double z = static_cast<double>(tile.thumb.width) / metrics.outputBox.width;
+      const int radius = static_cast<int>(std::lround(workspaceBackgroundRadius() * z));
+      layoutBackgroundRow(tile.background, metrics, tile.thumb, z, 0, 0, radius, true, nullptr, z);
+      for (const auto& mirror : tile.background.mirrors) {
+        wlr_scene_buffer_set_opacity(mirror->buffer, static_cast<float>(alpha));
+      }
+
+      const bool active = group->active() == tile.workspace;
+      if (tile.frame != nullptr) {
+        // The active workspace takes the focused border only when the grid shows that workspace alone; otherwise
+        // its bold name is enough.
+        const bool marked = active && !config().overview.spread.allWorkspaces;
+        wlr_scene_node_set_enabled(&tile.frame->node, marked);
+        if (marked) {
+          const std::array<float, 4> color = tint(colors.border.focused, alpha);
+          wlr_scene_rect_set_color(tile.frame, color.data());
+          // A ring: the rect skips the thumb itself, so a translucent fill does not take on its color.
+          wlr_scene_node_set_position(&tile.frame->node, tile.thumb.x - kStripFrame, tile.thumb.y - kStripFrame);
+          wlr_scene_rect_set_size(tile.frame, tile.thumb.width + 2 * kStripFrame, tile.thumb.height + 2 * kStripFrame);
+          wlr_scene_rect_set_corner_radius(tile.frame, radius + kStripFrame);
+          wlr_scene_rect_set_clipped_region(
+              tile.frame,
+              clipped_region{
+                  .area = {kStripFrame, kStripFrame, tile.thumb.width, tile.thumb.height},
+                  .corners = corner_radii_all(radius),
+                  .inside = false
+              }
+          );
+        }
+      }
+
+      if (tile.hint != nullptr) {
+        // Where a click or a dragged card lands, filled like the workspace overview's insert hint.
+        const bool hovered = tile.workspace == m_stripHover;
+        wlr_scene_node_set_enabled(&tile.hint->node, hovered);
+        if (hovered) {
+          const std::array<float, 4> color = tint(colors.insertHint, alpha);
+          wlr_scene_node_set_position(&tile.hint->node, tile.thumb.x, tile.thumb.y);
+          wlr_scene_rect_set_size(tile.hint, tile.thumb.width, tile.thumb.height);
+          wlr_scene_rect_set_color(tile.hint, color.data());
+          wlr_scene_rect_set_corner_radius(tile.hint, radius);
+        }
+      }
+
+      const std::string& name = tile.workspace->name();
+      const std::string markup = std::format(
+          "<span foreground='{}'{}>{}</span>", rgbaHex(colors.textPrimary), active ? " weight='bold'" : "",
+          escapeMarkup(name.empty() ? std::to_string(tile.workspace->index() + 1) : name)
+      );
+      const int maxWidth = label.width;
+      if (markup != tile.labelMarkup || maxWidth != tile.labelMaxWidth || scale != tile.labelScale) {
+        TextBufferResult rendered = renderTextBuffer({
+            .markup = markup,
+            .font = config().appearance.titleBar.font,
+            .maxWidth = maxWidth,
+            .padding = 0,
+            .scale = scale,
+            .ellipsize = true,
+            .bgA = 0.0,
+        });
+        if (rendered.buffer != nullptr) {
+          if (tile.label == nullptr) {
+            tile.label = wlr_scene_buffer_create(state.strip, rendered.buffer);
+            if (tile.label != nullptr) {
+              tile.label->point_accepts_input = rejectInput;
+            }
+          } else {
+            wlr_scene_buffer_set_buffer(tile.label, rendered.buffer);
+          }
+          wlr_buffer_drop(rendered.buffer);
+          if (tile.label != nullptr) {
+            wlr_scene_buffer_set_dest_size(tile.label, rendered.logicalWidth, rendered.logicalHeight);
+          }
+          tile.labelMarkup = markup;
+          tile.labelMaxWidth = maxWidth;
+          tile.labelScale = scale;
+        }
+      }
+      if (tile.label != nullptr) {
+        const bool fits = tile.label->dst_height <= label.height;
+        wlr_scene_node_set_enabled(&tile.label->node, fits);
+        wlr_scene_node_set_position(
+            &tile.label->node, label.x + (label.width - tile.label->dst_width) / 2,
+            label.y + (label.height - tile.label->dst_height) / 2
+        );
+        wlr_scene_buffer_set_opacity(tile.label, static_cast<float>(alpha));
+      }
+    }
+  }
+
+  void Overview::layoutCardMini(Card& card, const View* liveTarget) const {
+    if (card.miniTree == nullptr) {
+      return;
+    }
+    const auto hide = [&card] { wlr_scene_node_set_enabled(&card.miniTree->node, false); };
+    const OutputState& owner = *card.owner;
+    const View* view = card.view;
+    // A pinned window belongs to no single workspace; a minimized one or a hidden tab is not on show in it.
+    if (card.workspaceIndex >= owner.stripTiles.size()
+        || view->pinned()
+        || view->presentationSuppressed()
+        || card.tree == nullptr
+        || !card.tree->node.enabled
+        || card.spread.scale <= 0) {
+      hide();
+      return;
+    }
+    const StripTile& tile = owner.stripTiles[card.workspaceIndex];
+    if (tile.background.tree == nullptr || !tile.background.tree->node.enabled) {
+      hide();
+      return;
+    }
+    wlr_box output{};
+    wlr_output_layout_get_box(m_server->outputLayout(), owner.output->wlr(), &output);
+    if (output.width <= 0) {
+      hide();
+      return;
+    }
+    const double s = static_cast<double>(tile.thumb.width) / output.width;
+    // The card's surfaces are laid out at the card's own scale; k rescales them onto the miniature.
+    const double k = s / card.spread.scale;
+    const wlr_box& world = view->presentedBox();
+    const int x = tile.thumb.x + static_cast<int>(std::lround((world.x - output.x) * s));
+    const int y = tile.thumb.y + static_cast<int>(std::lround((world.y - output.y) * s));
+    wlr_scene_node_set_enabled(&card.miniTree->node, true);
+    wlr_scene_node_set_position(&card.miniTree->node, x, y);
+    // Hidden workspaces keep their windows' output positions; a strip overhanging the output stays in the thumb.
+    const wlr_box clip{tile.thumb.x - x, tile.thumb.y - y, tile.thumb.width, tile.thumb.height};
+    wlr_scene_tree_set_clip(card.miniTree, &clip);
+    const auto alpha = static_cast<float>(std::clamp(m_progress, 0.0, 1.0));
+    bool hasRootBuffer = false;
+    for (const auto& entry : card.surfaces) {
+      wlr_scene_buffer* mini = entry->miniBuffer;
+      if (mini == nullptr) {
+        continue;
+      }
+      const wlr_scene_buffer* source = entry->buffer;
+      const bool enabled = source != nullptr && source->node.enabled;
+      wlr_scene_node_set_enabled(&mini->node, enabled);
+      if (!enabled) {
+        continue;
+      }
+      hasRootBuffer = hasRootBuffer || entry->isRoot;
+      wlr_scene_node_set_position(
+          &mini->node, static_cast<int>(std::lround(source->node.x * k)),
+          static_cast<int>(std::lround(source->node.y * k))
+      );
+      wlr_scene_buffer_set_dest_size(
+          mini, std::max(1, static_cast<int>(std::lround(source->dst_width * k))),
+          std::max(1, static_cast<int>(std::lround(source->dst_height * k)))
+      );
+      wlr_scene_buffer_set_source_box(mini, &source->src_box);
+      const float opacity = entry->sourceBuffer != nullptr ? entry->sourceBuffer->opacity : 1.0F;
+      wlr_scene_buffer_set_opacity(mini, alpha * opacity);
+    }
+    const float dim = cardIsFocused(card, liveTarget) ? 0.0F : static_cast<float>(config().animation.dimUnfocused.dim);
+    updateCardShade(
+        card.miniTree, card.miniShade, std::max(1, static_cast<int>(std::lround(card.box.width * k))),
+        std::max(1, static_cast<int>(std::lround(card.box.height * k))), corner_radii_all(0),
+        hasRootBuffer ? dim * alpha * view->presentedOpacity() : 0.0F
+    );
+  }
+
+  Workspace* Overview::stripTileAt(double lx, double ly) const {
+    for (const auto& state : m_outputs) {
+      for (const StripTile& tile : state->stripTiles) {
+        if (tile.workspace != nullptr
+            && tile.background.tree != nullptr
+            && tile.background.tree->node.enabled
+            && boxContains(tile.box, lx, ly)) {
+          return tile.workspace;
+        }
+      }
+    }
+    return nullptr;
+  }
+
+  void Overview::layoutBackgroundRow(
+      const WorkspaceBackground& background, const PreviewMetrics& metrics, const wlr_box& full, double z,
+      double offsetX, double offsetY, int radius, bool roundToFull, const wlr_fbox* presented, double shadowScale
+  ) const {
+    wlr_scene_node_set_enabled(&background.tree->node, true);
+    if (background.shadow != nullptr) {
+      const auto& style = config().appearance.shadow;
+      const auto& shadow = config().colors.shadow;
+      const auto scaled = [shadowScale](int value) { return static_cast<int>(std::lround(value * shadowScale)); };
+      const int sigma = static_cast<int>(std::ceil(style.softness * shadowScale));
+      const int x = sigma - scaled(style.offsetX);
+      const int y = sigma - scaled(style.offsetY);
+      wlr_scene_node_set_position(&background.shadow->node, full.x - x, full.y - y);
+      wlr_scene_shadow_set_size(background.shadow, full.width + sigma * 2, full.height + sigma * 2);
+      wlr_scene_shadow_set_blur_sigma(background.shadow, static_cast<float>(sigma));
+      wlr_scene_shadow_set_corner_radius(background.shadow, radius);
+      const float color[4] = {
+          shadow[0], shadow[1], shadow[2], shadow[3] * static_cast<float>(std::clamp(m_progress, 0.0, 1.0))
+      };
+      wlr_scene_shadow_set_color(background.shadow, color);
+      wlr_scene_shadow_set_clipped_region(
+          background.shadow,
+          clipped_region{.area = {x, y, full.width, full.height}, .corners = corner_radii_all(radius), .inside = false}
+      );
+    }
+    // A fractional row lays out in content-local coordinates; the content tree maps them onto `presented`.
+    const wlr_box local = presented != nullptr ? wlr_box{0, 0, full.width, full.height} : full;
+    wlr_scene_node_set_position(&background.content->node, full.x - local.x, full.y - local.y);
+    presentPreviewNode(
+        &background.content->node, full,
+        presented != nullptr ? *presented
+                             : wlr_fbox{
+                                   static_cast<double>(full.x), static_cast<double>(full.y),
+                                   static_cast<double>(full.width), static_cast<double>(full.height)
+                               }
+    );
+    layoutWorkspaceBackground(
+        background.fill, local, radius, tint(config().colors.overview.workspaceBackground, m_progress)
+    );
+    if (background.mirrors.empty()) {
+      return;
+    }
+    // The preview is the viewport onto the mirrored stack: a partially anchored surface must not reach into the
+    // gap between previews.
+    wlr_scene_tree_set_clip(background.content, &local);
+    const double fx = static_cast<double>(full.width) / metrics.outputBox.width;
+    const double fy = static_cast<double>(full.height) / metrics.outputBox.height;
+    for (const auto& mirror : background.mirrors) {
+      wlr_box box{};
+      const bool visible = desktopSourceBox(*mirror->source, box);
+      wlr_scene_node_set_enabled(&mirror->buffer->node, visible);
+      if (!visible) {
+        continue;
+      }
+      setDesktopSamplingReference(
+          mirror->buffer, desktopSourceBuffer(*mirror->source), metrics.outputBox, metrics.outputScale,
+          metrics.outputPixelWidth, metrics.outputPixelHeight
+      );
+      const wlr_fbox mirrorBox = presented != nullptr
+          ? wlr_fbox{box.x * fx, box.y * fy, std::max(1.0, box.width * fx), std::max(1.0, box.height * fy)}
+          : wlr_fbox{
+                static_cast<double>(full.x + static_cast<int>(std::lround(box.x * z + offsetX))),
+                static_cast<double>(full.y + static_cast<int>(std::lround(box.y * z + offsetY))),
+                static_cast<double>(std::max(1, static_cast<int>(std::lround(box.width * z)))),
+                static_cast<double>(std::max(1, static_cast<int>(std::lround(box.height * z)))),
+            };
+      const wlr_box destination = roundedPreviewBox(mirrorBox);
+      wlr_scene_node_set_position(&mirror->buffer->node, destination.x, destination.y);
+      wlr_scene_buffer_set_dest_size(mirror->buffer, destination.width, destination.height);
+      presentPreviewNode(&mirror->buffer->node, destination, mirrorBox);
+      // Lets the scene skip the background beneath a wallpaper that declares itself opaque.
+      setScaledOpaqueRegion(
+          mirror->buffer, mirror->source->surface->opaque_region, box.width, box.height, destination.width,
+          destination.height
+      );
+      // Only a surface spanning the whole output takes the preview's rounding; a smaller one keeps its own edges.
+      const bool spansOutput = box.x <= 0
+          && box.y <= 0
+          && box.x + box.width >= metrics.outputBox.width
+          && box.y + box.height >= metrics.outputBox.height;
+      wlr_scene_buffer_set_corner_radii(mirror->buffer, corner_radii_all(spansOutput ? radius : 0));
+      const wlr_box corners{
+          local.x - mirror->buffer->node.x, local.y - mirror->buffer->node.y, local.width, local.height
+      };
+      wlr_scene_buffer_set_corner_box(mirror->buffer, roundToFull && spansOutput ? &corners : nullptr);
     }
   }
 
@@ -669,13 +1424,16 @@ namespace umbriel {
   }
 
   View* Overview::liveTargetView() const {
+    if (m_spread) {
+      return m_spreadSelected;
+    }
     const Workspace* workspace = preferredWorkspace();
     return workspace != nullptr ? workspace->focusedView() : nullptr;
   }
 
   void Overview::activateLiveTarget() {
     if (View* target = liveTargetView()) {
-      target->placementRoot()->inputDelegate()->applySeatFocus(false, false);
+      target->inputDelegate()->applySeatFocus(false, false);
     } else {
       m_server->deactivateViews();
     }
@@ -685,15 +1443,18 @@ namespace umbriel {
     View* view = card.view;
     Workspace* workspace = view->workspace();
     const BorderEffectGate cardGate{
-        .focused = workspace != nullptr && workspace->focusedView() == view && &card != m_dragCard,
+        .focused = m_spread ? view == m_spreadSelected
+                            : workspace != nullptr && workspace->focusedView() == view && &card != m_dragCard,
         .allowUnfocused = view->borderUnfocused(),
         .decorated = card.border != nullptr && card.border->node.enabled && card.tree->node.enabled,
         .urgent = view->urgent(),
         .fullscreen = view->scheduledFullscreen(),
     };
+    const auto* frame = dynamic_cast<const SsdFrame*>(card.frame.get());
     view->syncAnimationEffects(
         card.tree, card.border != nullptr ? &card.border->node : nullptr, &card.surfaceTree->node, &cardGate,
-        card.owner->output, static_cast<float>(zoom())
+        cardOutput(card), static_cast<float>(m_spread ? card.spread.scale : zoom()), card.blur.node(),
+        frame != nullptr ? frame->blurNode() : nullptr
     );
   }
 
@@ -711,32 +1472,41 @@ namespace umbriel {
     }
   }
 
+  bool Overview::cardIsFocused(const Card& card, const View* liveTarget) const {
+    return liveTarget != nullptr && card.view == liveTarget && (m_spread || &card != m_dragCard);
+  }
+
   std::array<float, 4> Overview::cardBorderColor(const Card& card, const View* liveTarget) const {
     const auto& border = card.view != nullptr ? card.view->borderColors() : config().colors.border;
-    const Workspace* workspace = card.view != nullptr ? card.view->workspace() : nullptr;
-    if (workspace == nullptr || workspace->focusedView() != card.view || &card == m_dragCard) {
-      return border.unfocused;
-    }
-    // No window holds the seat while the overview is up, so exactly one card wears the focused color: the one a focus
-    // or close action would act on. Every other row still marks the card it would land on, with a weaker mix.
-    if (card.view == liveTarget) {
+    if (cardIsFocused(card, liveTarget)) {
       return border.focused;
     }
+    const Workspace* workspace = card.view != nullptr ? card.view->workspace() : nullptr;
+    if (m_spread || workspace == nullptr || workspace->focusedView() != card.view || &card == m_dragCard) {
+      return border.unfocused;
+    }
+    // Other rows mark where focus would land with a weaker mix.
     return mixColor(border.unfocused, border.focused, kLandingTargetBlend);
   }
 
   void Overview::applyProgress() {
+    if (m_spread && m_spreadLayoutDirty) {
+      refreshSpreadLayout();
+    }
     if (m_shortcutsDirty) {
       m_shortcutsDirty = false;
       updateShortcutAssignments();
     }
-    for (const auto& state : m_outputs) {
-      layoutOutput(*state);
+    {
+      const SceneUpdateBatch batch(m_server->scene());
+      for (const auto& state : m_outputs) {
+        layoutOutput(*state);
+      }
+      // Pinned windows get no card: the real ones fade over the filmstrip instead of blinking at either end.
+      const float chrome = desktopChromeAlpha();
+      applyPinnedOpacity(m_spread ? 1.0F : chrome);
+      m_server->sceneRoots().setEnabled(SceneRoot::Pinned, !m_spread && chrome > 0.0F);
     }
-    // Pinned windows get no card: the real ones fade over the filmstrip instead of blinking at either end.
-    const float chrome = desktopChromeAlpha();
-    applyPinnedOpacity(chrome);
-    wlr_scene_node_set_enabled(&m_server->pinnedTree()->node, chrome > 0.0F);
     scheduleFrames();
   }
 
@@ -746,228 +1516,7 @@ namespace umbriel {
     }
   }
 
-  // -: background mirrors
-
-  void Overview::collectDesktopSurfaces(const Output& output, std::vector<DesktopEntry>& out) const {
-    out.clear();
-    if (!config().overview.workspaceWallpaper) {
-      return;
-    }
-    // Scene child order is bottom to top, so walking the two layer trees in place reproduces what renders below the
-    // windows. Children that are not a mapped layer surface (an unmap snapshot, for instance) have no surface to
-    // mirror and drop out here.
-    for (const uint32_t layer : {ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND, ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM}) {
-      wlr_scene_tree* layerTree = output.layerTree(layer);
-      if (layerTree == nullptr) {
-        continue;
-      }
-      wlr_scene_node* child = nullptr;
-      wl_list_for_each(child, &layerTree->children, link) {
-        if (child->type != WLR_SCENE_NODE_TREE || !child->enabled) {
-          continue;
-        }
-        wlr_scene_tree* tree = wlr_scene_tree_from_node(child);
-        for (const auto& candidate : m_server->layerSurfaces()) {
-          if (!candidate->mapped() || candidate->scene() == nullptr || candidate->scene()->tree != tree) {
-            continue;
-          }
-          wlr_surface* surface = candidate->layerSurface()->surface;
-          if (surface->buffer == nullptr || surface->current.width <= 0 || surface->current.height <= 0) {
-            break;
-          }
-          out.push_back({.surface = surface, .tree = tree});
-          break;
-        }
-      }
-    }
-  }
-
-  void Overview::clearDesktop(OutputState& state) const {
-    for (const auto& source : state.desktop) {
-      wl_list_remove(&source->commit.link);
-      wl_list_remove(&source->destroy.link);
-    }
-    state.desktop.clear();
-    for (WorkspaceBackground& background : state.workspaceBackgrounds) {
-      for (const auto& mirror : background.mirrors) {
-        wl_list_remove(&mirror->outputSample.link);
-        wl_list_remove(&mirror->frameDone.link);
-        if (mirror->buffer != nullptr) {
-          wlr_scene_node_destroy(&mirror->buffer->node);
-        }
-      }
-      background.mirrors.clear();
-    }
-  }
-
-  void Overview::refreshDesktop(OutputState& state) {
-    std::vector<DesktopEntry> resolved;
-    collectDesktopSurfaces(*state.output, resolved);
-    bool same = resolved.size() == state.desktop.size();
-    for (size_t index = 0; same && index < resolved.size(); ++index) {
-      same = state.desktop[index]->surface == resolved[index].surface;
-    }
-    if (same) {
-      // A surface keeps its scene tree, but the tree can be reparented between layers, so refresh the pointer the
-      // mirror geometry reads.
-      for (size_t index = 0; index < resolved.size(); ++index) {
-        state.desktop[index]->tree = resolved[index].tree;
-      }
-      return;
-    }
-
-    clearDesktop(state);
-    state.desktop.reserve(resolved.size());
-    for (const DesktopEntry& entry : resolved) {
-      auto source = std::make_unique<DesktopSurface>();
-      source->overview = this;
-      source->state = &state;
-      source->surface = entry.surface;
-      source->tree = entry.tree;
-      source->commit.notify = onDesktopSurfaceCommit;
-      wl_signal_add(&entry.surface->events.commit, &source->commit);
-      source->destroy.notify = onDesktopSurfaceDestroy;
-      wl_signal_add(&entry.surface->events.destroy, &source->destroy);
-      state.desktop.push_back(std::move(source));
-    }
-    for (WorkspaceBackground& background : state.workspaceBackgrounds) {
-      createRowMirrors(state, background);
-    }
-    syncDesktopMirrors(state);
-  }
-
-  void Overview::createRowMirrors(OutputState& state, WorkspaceBackground& background) const {
-    if (background.tree == nullptr) {
-      return;
-    }
-    background.mirrors.reserve(state.desktop.size());
-    // Created in stack order, above the fill: scene child order is what keeps a bottom-layer copy over the wallpaper.
-    for (const auto& source : state.desktop) {
-      wlr_scene_buffer* buffer = wlr_scene_buffer_create(background.tree, nullptr);
-      if (buffer == nullptr) {
-        continue;
-      }
-      wlr_scene_buffer_set_filter_mode(buffer, WLR_SCALE_FILTER_BILINEAR);
-      buffer->point_accepts_input = rejectInput;
-      auto mirror = std::make_unique<DesktopMirror>();
-      mirror->source = source.get();
-      mirror->buffer = buffer;
-      mirror->outputSample.notify = onDesktopMirrorOutputSample;
-      wl_signal_add(&buffer->events.output_sample, &mirror->outputSample);
-      mirror->frameDone.notify = onDesktopMirrorFrameDone;
-      wl_signal_add(&buffer->events.frame_done, &mirror->frameDone);
-      background.mirrors.push_back(std::move(mirror));
-    }
-  }
-
-  void Overview::syncDesktopMirrors(const OutputState& state) const {
-    for (const WorkspaceBackground& background : state.workspaceBackgrounds) {
-      for (const auto& mirror : background.mirrors) {
-        wlr_surface* surface = mirror->source->surface;
-        // The surface holds the authoritative committed buffer; a scene buffer may already have released the client
-        // one after importing its texture.
-        wlr_buffer* committed = surface->buffer != nullptr ? &surface->buffer->base : nullptr;
-        wlr_scene_buffer_set_buffer_options options{
-            .damage = committed != nullptr ? &surface->buffer_damage : nullptr,
-            .wait_timeline = nullptr,
-            .wait_point = 0,
-        };
-        if (wlr_linux_drm_syncobj_surface_v1_state* sync = wlr_linux_drm_syncobj_v1_get_surface_state(surface)) {
-          options.wait_timeline = sync->acquire_timeline;
-          options.wait_point = sync->acquire_point;
-        }
-        wlr_scene_buffer_set_buffer_with_options(mirror->buffer, committed, &options);
-        if (committed == nullptr) {
-          continue;
-        }
-        wlr_fbox src{};
-        wlr_surface_get_buffer_source_box(surface, &src);
-        wlr_scene_buffer_set_source_box(mirror->buffer, &src);
-        wlr_scene_buffer_set_transform(mirror->buffer, surface->current.transform);
-        // layoutOutput owns the destination geometry; only the color description follows the live node.
-        if (wlr_scene_buffer* live = sourceBufferForSurface(&mirror->source->tree->node, surface)) {
-          wlr_scene_buffer_copy_color(mirror->buffer, live);
-        }
-        if (ColorManager* colorManager = m_server->colorManager()) {
-          colorManager->applySurfaceDescriptionToBuffer(surface, mirror->buffer);
-        }
-      }
-    }
-  }
-
-  bool Overview::desktopSourceBox(const DesktopSurface& source, wlr_box& out) {
-    // The output's layer trees sit at its origin and hold every layer surface as a direct child, so the child's own
-    // offset is already output-local. Layout coordinates are unavailable here: the bottom layer is disabled while its
-    // copies stand in, and wlr_scene_node_coords reports nothing through a disabled ancestor.
-    if (!source.tree->node.enabled) {
-      return false;
-    }
-    out = {source.tree->node.x, source.tree->node.y, source.surface->current.width, source.surface->current.height};
-    return out.width > 0 && out.height > 0;
-  }
-
-  void Overview::onDesktopSurfaceCommit(wl_listener* listener, void* /*data*/) {
-    DesktopSurface* source = nullptr;
-    source = wl_container_of(listener, source, commit);
-    source->overview->syncDesktopMirrors(*source->state);
-    source->overview->layoutOutput(*source->state);
-    wlr_output_schedule_frame(source->state->output->wlr());
-  }
-
-  void Overview::onDesktopSurfaceDestroy(wl_listener* listener, void* /*data*/) {
-    DesktopSurface* source = nullptr;
-    source = wl_container_of(listener, source, destroy);
-    OutputState* state = source->state;
-    wl_list_remove(&source->commit.link);
-    wl_list_remove(&source->destroy.link);
-    // Drop this surface's copies only. Re-resolving here would re-bind a surface that is already being destroyed;
-    // the next layout notices the shorter stack and rebuilds from what is left.
-    for (WorkspaceBackground& background : state->workspaceBackgrounds) {
-      std::erase_if(background.mirrors, [source](const std::unique_ptr<DesktopMirror>& mirror) {
-        if (mirror->source != source) {
-          return false;
-        }
-        wl_list_remove(&mirror->outputSample.link);
-        wl_list_remove(&mirror->frameDone.link);
-        if (mirror->buffer != nullptr) {
-          wlr_scene_node_destroy(&mirror->buffer->node);
-        }
-        return true;
-      });
-    }
-    std::erase_if(state->desktop, [source](const std::unique_ptr<DesktopSurface>& candidate) {
-      return candidate.get() == source;
-    });
-    wlr_output_schedule_frame(state->output->wlr());
-  }
-
-  void Overview::onDesktopMirrorOutputSample(wl_listener* listener, void* data) {
-    DesktopMirror* mirror = nullptr;
-    mirror = wl_container_of(listener, mirror, outputSample);
-    auto* event = static_cast<wlr_scene_output_sample_event*>(data);
-    wlr_surface* surface = mirror->source->surface;
-    // No wl_surface.enter here: a mirrored surface leaves its outputs exactly as a window behind a card does.
-    if (event->direct_scanout) {
-      wlr_presentation_surface_scanned_out_on_output(surface, event->output->output);
-    } else {
-      wlr_presentation_surface_textured_on_output(surface, event->output->output);
-    }
-    if (wlr_linux_drm_syncobj_surface_v1_state* sync = wlr_linux_drm_syncobj_v1_get_surface_state(surface);
-        sync != nullptr && event->release_timeline != nullptr) {
-      wlr_linux_drm_syncobj_v1_state_add_release_point(
-          sync, event->release_timeline, event->release_point, event->output->output->event_loop
-      );
-    }
-  }
-
-  void Overview::onDesktopMirrorFrameDone(wl_listener* listener, void* data) {
-    DesktopMirror* mirror = nullptr;
-    mirror = wl_container_of(listener, mirror, frameDone);
-    auto* event = static_cast<wlr_scene_frame_done_event*>(data);
-    // The real bottom layer is hidden, so these copies are what keeps its clients drawing. A second row's copy finds
-    // the callback list already empty.
-    wlr_surface_send_frame_done(mirror->source->surface, &event->when);
-  }
+  // -: workspace backgrounds
 
   Overview::WorkspaceBackground Overview::createWorkspaceBackground(OutputState& state) const {
     WorkspaceBackground background{};
@@ -975,167 +1524,30 @@ namespace umbriel {
     if (background.tree == nullptr) {
       return background;
     }
-    // Rows stay below every card even when created after the overview scene was populated.
-    wlr_scene_node_place_above(&background.tree->node, &state.backgroundTint->node);
+    // Rows stay below every card even when created after the overview scene was populated, and above the spread's
+    // strip, which they cover as the wallpaper grows back to the desktop.
+    wlr_scene_node_place_above(
+        &background.tree->node, state.strip != nullptr ? &state.strip->node : &state.backgroundTint->node
+    );
+    if (config().appearance.shadow.enabled) {
+      const float clear[4] = {};
+      background.shadow = wlr_scene_shadow_create(background.tree, 0, 0, 0, 0.0F, clear);
+    }
+    background.content = wlr_scene_tree_create(background.tree);
+    if (background.content == nullptr) {
+      wlr_scene_node_destroy(&background.tree->node);
+      return {};
+    }
     const std::array<float, 4> color = tint(config().colors.overview.workspaceBackground, m_progress);
-    background.fill = wlr_scene_rect_create(background.tree, 1, 1, color.data());
+    background.fill = wlr_scene_rect_create(background.content, 1, 1, color.data());
     createRowMirrors(state, background);
     return background;
   }
 
   // -: cards
 
-  void Overview::syncCardBuffer(CardSurface& entry) {
-    wlr_surface* surface = entry.surface;
-    if (surface == nullptr || entry.buffer == nullptr) {
-      return;
-    }
-
-    wlr_scene_buffer_set_buffer_options options{
-        .damage = &surface->buffer_damage,
-        .wait_timeline = nullptr,
-        .wait_point = 0,
-    };
-    if (wlr_linux_drm_syncobj_surface_v1_state* sync = wlr_linux_drm_syncobj_v1_get_surface_state(surface)) {
-      options.wait_timeline = sync->acquire_timeline;
-      options.wait_point = sync->acquire_point;
-    }
-    // A scene buffer may clear its `buffer` pointer after importing a texture and releasing the client buffer. The
-    // surface retains the authoritative committed buffer, including for hidden workspaces.
-    wlr_buffer* committed = surface->buffer != nullptr ? &surface->buffer->base : nullptr;
-    if (committed == nullptr) {
-      options.damage = nullptr;
-    }
-    wlr_scene_buffer_set_buffer_with_options(entry.buffer, committed, &options);
-
-    // Presentation state comes from the surface's committed state, NEVER from the view's scene buffers: workspace
-    // slides clip those (applyPresentation → applyPresentedCrop), and a window parked on a hidden workspace keeps the
-    // sliver crop. Copying it smears subsurface-presented content (games) into a single stretched line. layoutCard then
-    // re-crops the root surface and re-scales every entry for the thumbnail.
-    wlr_fbox src{};
-    wlr_surface_get_buffer_source_box(surface, &src);
-    wlr_scene_buffer_set_source_box(entry.buffer, &src);
-    int width = 0;
-    int height = 0;
-    viewSurfaceSize(entry.sourceBuffer, surface, &width, &height);
-    wlr_scene_buffer_set_dest_size(entry.buffer, width, height);
-    wlr_scene_buffer_set_transform(entry.buffer, surface->current.transform);
-    wlr_scene_buffer_set_opaque_region(entry.buffer, &surface->opaque_region);
-
-    // Protocol-derived display properties (alpha-modifier, color management)
-    // are clip-independent, so the view's scene buffer is a safe source.
-    if (wlr_scene_buffer* source = entry.sourceBuffer) {
-      wlr_scene_buffer_set_opacity(entry.buffer, source->opacity);
-      wlr_scene_buffer_copy_color(entry.buffer, source);
-    }
-    // Scene surfaces reset their color state on every commit. This passive
-    // mirror may copy that state before the render boundary repairs it, so
-    // apply the authoritative committed description directly to the mirror.
-    if (ColorManager* colorManager = entry.card->overview->m_server->colorManager()) {
-      colorManager->applySurfaceDescriptionToBuffer(surface, entry.buffer);
-    }
-  }
-
-  void Overview::forEachCardSurface(Card* card, void (*visit)(wlr_surface*, int, int, void*)) {
-    View* view = card->view;
-    wlr_surface* root = view->rootSurface();
-    if (root == nullptr) {
-      return;
-    }
-    CardWalk own{.card = card, .view = view};
-    wlr_surface_for_each_surface(root, visit, &own);
-    if (view->attachments().empty()) {
-      return;
-    }
-    // A dialog hangs in the window's frame, so the scene holds both at their real offset.
-    wlr_scene_buffer* rootBuffer = sourceBufferForSurface(&view->sceneTree()->node, root);
-    if (rootBuffer == nullptr) {
-      return;
-    }
-    int rootX = 0;
-    int rootY = 0;
-    wlr_scene_node_coords(&rootBuffer->node, &rootX, &rootY);
-    const auto walk = [&](const auto& self, const View* parent) -> void {
-      for (View* dialog : parent->attachments()) {
-        wlr_surface* surface = dialog->rootSurface();
-        wlr_scene_buffer* buffer =
-            surface != nullptr ? sourceBufferForSurface(&dialog->sceneTree()->node, surface) : nullptr;
-        if (buffer != nullptr) {
-          int x = 0;
-          int y = 0;
-          wlr_scene_node_coords(&buffer->node, &x, &y);
-          CardWalk offset{.card = card, .view = dialog, .dx = x - rootX, .dy = y - rootY};
-          wlr_surface_for_each_surface(surface, visit, &offset);
-        }
-        self(self, dialog);
-      }
-    };
-    walk(walk, view);
-  }
-
-  void Overview::addCardSurface(wlr_surface* surface, int sx, int sy, void* data) {
-    const auto* walk = static_cast<const CardWalk*>(data);
-    Card* card = walk->card;
-    wlr_scene_buffer* source = sourceBufferForSurface(&walk->view->sceneTree()->node, surface);
-    if (source == nullptr) {
-      return;
-    }
-    wlr_scene_buffer* buffer = wlr_scene_buffer_create(card->surfaceTree, nullptr);
-    if (buffer == nullptr) {
-      return;
-    }
-    auto entry = std::make_unique<CardSurface>();
-    entry->card = card;
-    entry->view = walk->view;
-    entry->surface = surface;
-    entry->sourceBuffer = source;
-    entry->buffer = buffer;
-    entry->sx = sx + walk->dx;
-    entry->sy = sy + walk->dy;
-    entry->isRoot = surface == card->view->rootSurface();
-    wlr_scene_buffer_set_filter_mode(buffer, WLR_SCALE_FILTER_BILINEAR);
-    buffer->point_accepts_input = rejectInput;
-    entry->commit.notify = onCardSurfaceCommit;
-    wl_signal_add(&surface->events.commit, &entry->commit);
-    entry->destroy.notify = onCardSurfaceDestroy;
-    wl_signal_add(&surface->events.destroy, &entry->destroy);
-    entry->outputSample.notify = onCardBufferOutputSample;
-    wl_signal_add(&buffer->events.output_sample, &entry->outputSample);
-    entry->frameDone.notify = onCardBufferFrameDone;
-    wl_signal_add(&buffer->events.frame_done, &entry->frameDone);
-    syncCardBuffer(*entry);
-    card->surfaces.push_back(std::move(entry));
-  }
-
-  void Overview::syncCardSurface(wlr_surface* surface, int sx, int sy, void* data) {
-    const auto* walk = static_cast<const CardWalk*>(data);
-    for (const auto& entry : walk->card->surfaces) {
-      if (entry->surface == surface) {
-        // A surface given a new subsurface role has a new scene node; the old one went with the old role.
-        entry->sourceBuffer = sourceBufferForSurface(&walk->view->sceneTree()->node, surface);
-        if (entry->sourceBuffer == nullptr) {
-          return;
-        }
-        entry->inTree = true;
-        entry->sx = sx + walk->dx;
-        entry->sy = sy + walk->dy;
-        syncCardBuffer(*entry);
-        return;
-      }
-    }
-    addCardSurface(surface, sx, sy, data);
-  }
-
-  void Overview::syncCardSurfaces(Card* card) {
-    for (const auto& entry : card->surfaces) {
-      entry->inTree = false;
-    }
-    forEachCardSurface(card, syncCardSurface);
-  }
-
-  void Overview::onCardSurfaceCommit(wl_listener* listener, void* /*data*/) {
-    CardSurface* entry;
-    entry = wl_container_of(listener, entry, commit);
+  void Overview::onCardSurfaceCommit(void* data) {
+    auto* entry = static_cast<CardSurface*>(data);
     Card* card = entry->card;
     Overview* self = card->overview;
     if (!self->m_active || card->owner == nullptr) {
@@ -1143,59 +1555,24 @@ namespace umbriel {
     }
     // The source scene surface reconfigures on every commit. Refresh the
     // passive buffer mirrors, then re-derive their overview crop and scale.
+    const SceneUpdateBatch batch(self->m_server->scene());
     syncCardSurfaces(card);
     PreviewMetrics metrics{};
     if (previewMetrics(*card->owner, *self->m_server, self->zoom(), metrics)) {
-      self->layoutCard(*card, metrics, card->owner->rowScroll.current(), self->liveTargetView());
-      wlr_output_schedule_frame(card->owner->output->wlr());
+      const View* liveTarget = self->liveTargetView();
+      self->layoutCard(*card, metrics, card->owner->rowScroll.current(), liveTarget);
+      if (self->m_spread) {
+        self->layoutCardMini(*card, liveTarget);
+        self->scheduleFrames();
+      } else {
+        wlr_output_schedule_frame(card->owner->output->wlr());
+      }
     }
-  }
-
-  void Overview::onCardSurfaceDestroy(wl_listener* listener, void* /*data*/) {
-    CardSurface* entry;
-    entry = wl_container_of(listener, entry, destroy);
-    Card* card = entry->card;
-    wl_list_remove(&entry->commit.link);
-    wl_list_remove(&entry->destroy.link);
-    wl_list_remove(&entry->outputSample.link);
-    wl_list_remove(&entry->frameDone.link);
-    if (entry->buffer != nullptr) {
-      wlr_scene_node_destroy(&entry->buffer->node);
-      entry->buffer = nullptr;
-    }
-    std::erase_if(card->surfaces, [entry](const std::unique_ptr<CardSurface>& candidate) {
-      return candidate.get() == entry;
-    });
-  }
-
-  void Overview::onCardBufferOutputSample(wl_listener* listener, void* data) {
-    CardSurface* entry;
-    entry = wl_container_of(listener, entry, outputSample);
-    auto* event = static_cast<wlr_scene_output_sample_event*>(data);
-    wlr_output* output = event->output->output;
-    if (event->direct_scanout) {
-      wlr_presentation_surface_scanned_out_on_output(entry->surface, output);
-    } else {
-      wlr_presentation_surface_textured_on_output(entry->surface, output);
-    }
-    if (wlr_linux_drm_syncobj_surface_v1_state* sync = wlr_linux_drm_syncobj_v1_get_surface_state(entry->surface);
-        sync != nullptr && event->release_timeline != nullptr) {
-      wlr_linux_drm_syncobj_v1_state_add_release_point(
-          sync, event->release_timeline, event->release_point, output->event_loop
-      );
-    }
-  }
-
-  void Overview::onCardBufferFrameDone(wl_listener* listener, void* data) {
-    CardSurface* entry;
-    entry = wl_container_of(listener, entry, frameDone);
-    auto* event = static_cast<wlr_scene_frame_done_event*>(data);
-    wlr_surface_send_frame_done(entry->surface, &event->when);
   }
 
   Overview::Card* Overview::createCard(OutputState& state, View* view, size_t workspaceIndex) {
     // An attached dialog shows over its parent's card instead of on one of its own.
-    if (view == nullptr || !view->mapped() || view->pinned() || view->attached()) {
+    if (view == nullptr || !view->mapped() || (view->pinned() && !m_spread) || view->attached()) {
       return nullptr;
     }
     wlr_surface* surface = view->rootSurface();
@@ -1207,7 +1584,7 @@ namespace umbriel {
     card->owner = &state;
     card->view = view;
     card->workspaceIndex = workspaceIndex;
-    card->tree = wlr_scene_tree_create(state.tree);
+    card->tree = wlr_scene_tree_create(cardParent(state));
     if (card->tree == nullptr) {
       return nullptr;
     }
@@ -1216,6 +1593,13 @@ namespace umbriel {
     if (card->surfaceTree == nullptr) {
       wlr_scene_node_destroy(&card->tree->node);
       return nullptr;
+    }
+    if (state.stripMinis != nullptr) {
+      card->miniTree = wlr_scene_tree_create(state.stripMinis);
+      if (card->miniTree != nullptr) {
+        (void)umbrielfx_scene_node_share_capture_policy(&card->miniTree->node, &view->sceneTree()->node);
+        wlr_scene_node_set_enabled(&card->miniTree->node, false);
+      }
     }
     const std::array<float, 4> innerColor = tint(view->borderColors().unfocused, 1.0);
     const std::array<float, 4> outerColor = tint(view->borderColors().outer, 1.0);
@@ -1227,6 +1611,7 @@ namespace umbriel {
     Card* raw = card.get();
     state.cards.push_back(std::move(card));
     m_shortcutsDirty = true;
+    m_spreadLayoutDirty = true;
 
     forEachCardSurface(raw, addCardSurface);
 
@@ -1236,15 +1621,63 @@ namespace umbriel {
     return raw;
   }
 
+  void Overview::restackCards(OutputState& state) {
+    // Cards stack the way the real windows do, row by row, in both the scene and the hit-testing order.
+    const WorkspaceGroup* group = state.output->workspaceGroup();
+    if (group == nullptr) {
+      return;
+    }
+    std::vector<View*> order;
+    for (size_t row = 0; row < group->workspaceCount(); ++row) {
+      if (const Workspace* workspace = group->workspaceAt(row); workspace != nullptr) {
+        std::ranges::copy(workspace->stackingOrder(), std::back_inserter(order));
+      }
+    }
+    const auto rank = [&order](const std::unique_ptr<Card>& card) {
+      return std::ranges::find(order, card->view) - order.begin();
+    };
+    if (std::ranges::is_sorted(state.cards, {}, rank)) {
+      return;
+    }
+    // A dragged card sits in the overview root. The others restack upward from the lowest one's slot, so nodes kept
+    // below the cards stay below them.
+    wlr_scene_tree* parent = cardParent(state);
+    const auto stacked = [parent](const std::unique_ptr<Card>& card) { return card->tree->node.parent == parent; };
+    const auto lowest = std::ranges::find_if(state.cards, stacked);
+    if (lowest == state.cards.end()) {
+      return;
+    }
+    wlr_scene_node* anchor = &(*lowest)->tree->node;
+    std::ranges::stable_sort(state.cards, {}, rank);
+    wlr_scene_node* previous = nullptr;
+    for (const auto& card : state.cards | std::views::filter(stacked)) {
+      wlr_scene_node* node = &card->tree->node;
+      if (previous != nullptr) {
+        wlr_scene_node_place_above(node, previous);
+      } else if (node != anchor) {
+        wlr_scene_node_place_below(node, anchor);
+      }
+      previous = node;
+    }
+    // Miniatures stack the same way; their tree holds nothing else.
+    for (const auto& card : state.cards) {
+      if (card->miniTree != nullptr) {
+        wlr_scene_node_raise_to_top(&card->miniTree->node);
+      }
+    }
+  }
+
   void Overview::snapshotCardForClose(Card& card) {
     if (card.tree == nullptr || card.owner == nullptr || card.owner->output == nullptr || card.view == nullptr) {
       return;
     }
 
-    wlr_scene_tree* snapshot = wlr_scene_tree_create(m_tree);
+    // Takes the card's place in the stack, so a closing tile fades under the floating cards as the live one sat.
+    wlr_scene_tree* snapshot = wlr_scene_tree_create(card.tree->node.parent);
     if (snapshot == nullptr) {
       return;
     }
+    wlr_scene_node_place_above(&snapshot->node, &card.tree->node);
     if (!umbrielfx_scene_node_share_capture_policy(&snapshot->node, &card.tree->node)) {
       wlr_scene_node_destroy(&snapshot->node);
       return;
@@ -1255,15 +1688,25 @@ namespace umbriel {
       wlr_scene_tree_set_clip(snapshot, &outputBox);
     }
 
+    // Keep the output clip fixed while the copied local geometry inherits the card's presentation.
+    wlr_scene_tree* presentation = wlr_scene_tree_create(snapshot);
+    if (presentation == nullptr) {
+      wlr_scene_node_destroy(&snapshot->node);
+      return;
+    }
+    wlr_scene_node_set_position(&presentation->node, card.tree->node.x, card.tree->node.y);
+    if (!wlr_scene_node_copy_fractional_transform_for_snapshot(&presentation->node, &card.tree->node)) {
+      wlr_scene_node_destroy(&snapshot->node);
+      return;
+    }
+
     // The copied surfaces keep the card's window and overlay slots, with time frozen, on a tree of their own.
-    wlr_scene_tree* surfaces = wlr_scene_tree_create(snapshot);
+    wlr_scene_tree* surfaces = wlr_scene_tree_create(presentation);
     if (surfaces == nullptr) {
       wlr_scene_node_destroy(&snapshot->node);
       return;
     }
-    wlr_scene_node_set_position(
-        &surfaces->node, card.tree->node.x + card.surfaceTree->node.x, card.tree->node.y + card.surfaceTree->node.y
-    );
+    wlr_scene_node_set_position(&surfaces->node, card.surfaceTree->node.x, card.surfaceTree->node.y);
     int buffersCopied = 0;
     for (const auto& entry : card.surfaces) {
       wlr_scene_buffer* source = entry->buffer;
@@ -1291,24 +1734,35 @@ namespace umbriel {
         colorManager->applySurfaceDescriptionToBuffer(entry->surface, copy);
       }
       wlr_scene_buffer_set_filter_mode(copy, WLR_SCALE_FILTER_BILINEAR);
+      wlr_scene_buffer_set_continuous_sampling(copy, true);
+      wlr_scene_buffer_set_sampling_reference_size(
+          copy, source->sampling_reference_width, source->sampling_reference_height
+      );
       ++buffersCopied;
     }
     if (buffersCopied == 0) {
       wlr_scene_node_destroy(&surfaces->node);
-    } else if (card.view->effects().needsSurface()) {
-      wlr_scene_node_copy_animations_for_snapshot(&surfaces->node, &card.surfaceTree->node);
+    } else {
+      if (card.shade != nullptr && card.shade->node.enabled) {
+        wlr_scene_rect* shade = nullptr;
+        updateCardShade(
+            surfaces, shade, card.shade->width, card.shade->height, card.shade->corners, card.shade->color[3]
+        );
+      }
+      if (card.view->effects().needsSurface()) {
+        wlr_scene_node_copy_animations_for_snapshot(&surfaces->node, &card.surfaceTree->node);
+      }
     }
 
     if (const auto* frame = dynamic_cast<const SsdFrame*>(card.frame.get())) {
-      auto* chrome = wlr_scene_tree_create(snapshot);
-      wlr_scene_node_set_position(&chrome->node, card.tree->node.x, card.tree->node.y);
-      frame->snapshot(chrome);
+      if (auto* chrome = wlr_scene_tree_create(presentation)) {
+        frame->snapshot(chrome);
+      }
     }
     std::vector<BorderSnapshot> borders;
     if (card.border != nullptr && card.border->node.enabled) {
       snapshotBorder(
-          snapshot, *card.border, card.tree->node.x + card.border->node.x, card.tree->node.y + card.border->node.y,
-          &card.border->node,
+          presentation, *card.border, card.border->node.x, card.border->node.y, &card.border->node,
           {
               .innerColor = cardBorderColor(card, liveTargetView()),
               .outerColor = card.view->borderColors().outer,
@@ -1329,22 +1783,64 @@ namespace umbriel {
     // The frozen card owns its captured geometry and windows_out lifecycle. Retain an interrupted windows_in effect,
     // but do not carry the live card's windows_move effect into the close snapshot.
     wlr_scene_node_set_animation(&snapshot->node, static_cast<unsigned>(AnimationEvent::WindowsMove), nullptr, nullptr);
-    (void)m_server->animateCloseSnapshot(card.owner->output, snapshot, snapshot, std::move(borders), {});
+    if (const CloseSnapshotId id =
+            m_server->animateCloseSnapshot(card.owner->output, snapshot, snapshot, std::move(borders), {});
+        id != kInvalidCloseSnapshot && snapshot->node.parent == card.owner->tree) {
+      std::erase_if(card.owner->closeSnapshots, [this](CloseSnapshotId held) {
+        return !m_server->closeSnapshotAlive(held);
+      });
+      card.owner->closeSnapshots.push_back(id);
+    }
     wlr_output_schedule_frame(card.owner->output->wlr());
   }
 
+  void Overview::destroyStateTree(OutputState& state) {
+    if (state.tree == nullptr) {
+      return;
+    }
+    // A snapshot the server already reaped is skipped by id.
+    for (const CloseSnapshotId id : state.closeSnapshots) {
+      m_server->reparentCloseSnapshot(id, m_tree);
+    }
+    state.closeSnapshots.clear();
+    wlr_scene_node_destroy(&state.tree->node);
+    state.tree = nullptr;
+  }
+
   void Overview::destroyCard(Card* card) {
+    std::erase(m_spreadOrder, card);
+    if (m_spreadSelected == card->view) {
+      m_spreadSelected = nullptr;
+    }
+    m_spreadLayoutDirty = true;
+    if (m_closePressView == card->view) {
+      m_closePressView = nullptr;
+    }
+    if (m_closeHoverView == card->view) {
+      m_closeHoverView = nullptr;
+      m_server->cursor()->overrideCursor(nullptr);
+    }
+    // A card rebuilt under a held press (the window pinned mid-press) must not leave the press or drag behind.
+    if (m_pressCard == card) {
+      m_pressCard = nullptr;
+    }
+    if (m_spreadDragCard == card) {
+      m_spreadDragCard = nullptr;
+      m_server->cursor()->overrideCursor(nullptr);
+    }
+    const auto* frame = dynamic_cast<const SsdFrame*>(card->frame.get());
     card->view->effects().detachNodes(
         card->surfaceTree != nullptr ? &card->surfaceTree->node : nullptr,
-        card->border != nullptr ? &card->border->node : nullptr
+        card->border != nullptr ? &card->border->node : nullptr,
+        card->blur.node() != nullptr ? &card->blur.node()->node : nullptr,
+        frame != nullptr && frame->blurNode() != nullptr ? &frame->blurNode()->node : nullptr
     );
-    for (const auto& entry : card->surfaces) {
-      wl_list_remove(&entry->commit.link);
-      wl_list_remove(&entry->destroy.link);
-      wl_list_remove(&entry->outputSample.link);
-      wl_list_remove(&entry->frameDone.link);
-    }
+    // Each entry's mirror destroys its copy with it.
     card->surfaces.clear();
+    if (card->miniTree != nullptr) {
+      wlr_scene_node_destroy(&card->miniTree->node);
+      card->miniTree = nullptr;
+    }
     // The chrome copy's nodes hang under the card tree, so it goes before the tree does.
     card->chrome.reset();
     card->frame.reset();
@@ -1383,6 +1879,7 @@ namespace umbriel {
       return;
     }
     createCard(*state, view, workspace->index());
+    restackCards(*state);
     layoutOutput(*state);
     wlr_output_schedule_frame(state->output->wlr());
   }
@@ -1413,7 +1910,7 @@ namespace umbriel {
   }
 
   bool Overview::presentsLive(const View* view) const {
-    if (!m_active || view->presentationSuppressed()) {
+    if (!m_active || (view->presentationSuppressed() && !m_spread)) {
       return false;
     }
     return std::ranges::any_of(m_outputs, [view](const auto& state) {
@@ -1435,7 +1932,8 @@ namespace umbriel {
       return;
     }
 
-    const double scale = std::max(1.0, std::ceil(static_cast<double>(card.owner->output->wlr()->scale)));
+    const Output* output = cardOutput(card);
+    const double scale = std::max(1.0, std::ceil(static_cast<double>(output->wlr()->scale)));
     const size_t matched = card.shortcutMatched == SIZE_MAX ? 0 : std::min(card.shortcutMatched, card.shortcut.size());
     const std::string_view shortcut(card.shortcut);
     const auto& colors = config().colors;
@@ -1494,6 +1992,9 @@ namespace umbriel {
   void Overview::assignShortcuts() {
     m_shortcutInput.clear();
     m_shortcutsDirty = true;
+    if (m_spread && !m_closing) {
+      m_spreadLayoutDirty = true;
+    }
     applyProgress();
   }
 
@@ -1572,7 +2073,8 @@ namespace umbriel {
           if (card->workspaceIndex != index
               || card->view == nullptr
               || !card->view->mapped()
-              || card->view->tabHidden()) {
+              || card->view->tabHidden()
+              || card->view->layoutCovered()) {
             continue;
           }
           const int x =
@@ -1595,6 +2097,9 @@ namespace umbriel {
       }
     }
 
+    if (m_spread) {
+      eligible = m_spreadOrder;
+    }
     const auto assignmentFor = [this](const View* view) -> ShortcutAssignment* {
       const auto assignment = std::ranges::find_if(m_shortcutAssignments, [view](const ShortcutAssignment& item) {
         return item.view == view;
@@ -1665,18 +2170,10 @@ namespace umbriel {
       if (workspace == nullptr) {
         continue;
       }
-      // Tiled, then floating, then fullscreen: mirrors the per-workspace scene
-      // layer split so overlapping cards stack the way the real windows do.
-      for (int pass = 0; pass < 3; ++pass) {
-        for (View* view : workspace->allViews()) {
-          if (view == nullptr || !view->mapped() || view->pinned()) {
-            continue;
-          }
-          const bool fullscreen = view->currentFullscreen();
-          const int layer = fullscreen ? 2 : (view->tiled() ? 0 : 1);
-          if (layer == pass) {
-            createCard(state, view, row);
-          }
+      // Created bottom to top, each on top of the last, so the cards start in the windows' stacking order.
+      for (View* view : workspace->stackingOrder()) {
+        if (view != nullptr && view->mapped() && (!view->pinned() || m_spread)) {
+          createCard(state, view, row);
         }
       }
     }
@@ -1684,7 +2181,13 @@ namespace umbriel {
 
   void Overview::buildState() {
     UMBRIEL_ZONE("Overview::buildState");
-    m_tree = m_server->overviewTree();
+    m_tree = m_server->sceneRoots().tree(SceneRoot::Overview);
+    if (m_spread) {
+      m_spreadTree = wlr_scene_tree_create(m_tree);
+      if (m_spreadTree == nullptr) {
+        return;
+      }
+    }
     for (const auto& output : m_server->outputs()) {
       WorkspaceGroup* group = output->workspaceGroup();
       if (group == nullptr || group->workspaceCount() == 0 || !output->wlr()->enabled) {
@@ -1697,7 +2200,7 @@ namespace umbriel {
         continue;
       }
       if (config().overview.backgroundBlur && config().appearance.blur.enabled) {
-        state->backgroundBlur = wlr_scene_blur_create(m_server->overviewBlurTree(), 1, 1);
+        state->backgroundBlur = wlr_scene_blur_create(m_server->sceneRoots().tree(SceneRoot::OverviewBlur), 1, 1);
         if (state->backgroundBlur != nullptr) {
           wlr_scene_blur_set_should_only_blur_bottom_layer(state->backgroundBlur, config().appearance.blur.optimized);
         }
@@ -1705,6 +2208,10 @@ namespace umbriel {
       const std::array<float, 4> backgroundTint = tint(config().colors.overview.backgroundTint, 0.0);
       state->backgroundTint = wlr_scene_rect_create(state->tree, 1, 1, backgroundTint.data());
       wlr_scene_rect_set_corner_radius(state->backgroundTint, 0);
+      if (m_spread && config().overview.spread.workspaceStrip) {
+        state->strip = wlr_scene_tree_create(state->tree);
+        state->stripMinis = state->strip != nullptr ? wlr_scene_tree_create(state->strip) : nullptr;
+      }
       state->workspaceBackgrounds.reserve(group->workspaceCount());
       for (size_t row = 0; row < group->workspaceCount(); ++row) {
         state->workspaceBackgrounds.push_back(createWorkspaceBackground(*state));
@@ -1715,6 +2222,10 @@ namespace umbriel {
       OutputState* raw = state.get();
       m_outputs.push_back(std::move(state));
       populateCards(*raw);
+    }
+    if (m_spreadTree != nullptr) {
+      // One unclipped tree for cards from every monitor; backgrounds stay clipped to their own outputs.
+      wlr_scene_node_raise_to_top(&m_spreadTree->node);
     }
   }
 
@@ -1756,20 +2267,37 @@ namespace umbriel {
 
     buildState();
     if (m_outputs.empty()) {
+      teardown();
       return false;
     }
     m_server->cursor()->resetWheelAccumulation();
 
     if (ScratchpadManager* scratchpad = m_server->scratchpadManager()) {
+      // The pads fade out over the opening overview instead of vanishing under it.
       scratchpad->hideAll();
+      m_server->sceneRoots().liftScratchpadsAboveOverview();
     }
 
     m_active = true;
+    // Cards need their home trees now, so land deferred release re-homes here
+    // instead of waiting for the tick.
+    const auto overviewViews = m_server->registry().all();
+    for (const auto& entry : overviewViews) {
+      if (View* v = entry.get(); v != nullptr) {
+        v->flushReleaseRehome();
+      }
+    }
     m_closing = false;
     m_progress = 0.0;
     m_targetProgress = 0.0;
     m_pendingFocus = nullptr;
     m_pointerOutput = m_server->outputFromWlr(m_server->preferredOutput());
+    if (m_spread) {
+      m_spreadOutput = m_pointerOutput != nullptr ? m_pointerOutput : m_outputs.front()->output;
+      if (Workspace* workspace = preferredWorkspace()) {
+        m_spreadSelected = workspace->focusedView();
+      }
+    }
     m_server->notifyOverviewChanged();
 
     // Initialize every View's canonical presentation box before cards consume it. Hidden workspaces normally skip
@@ -1794,13 +2322,13 @@ namespace umbriel {
     }
     assignShortcuts();
 
-    wlr_scene_node_set_enabled(&m_server->xdgTree()->node, false);
-    wlr_scene_node_set_enabled(&m_server->fullscreenTree()->node, false);
+    m_server->sceneRoots().setEnabled(SceneRoot::Windows, false);
+    m_server->sceneRoots().setEnabled(SceneRoot::Fullscreen, false);
     wlr_scene_node_set_enabled(&m_tree->node, true);
     // Bottom-layer surfaces are mirrored into every row, so the real ones step aside the way windows do. The
     // background layer stays: it is the blur source and what shows around the filmstrip.
-    if (config().overview.workspaceWallpaper) {
-      wlr_scene_node_set_enabled(&m_server->shellLayerTree(ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM)->node, false);
+    if (config().overview.workspaceWallpaper && !m_spread) {
+      m_server->sceneRoots().setEnabled(SceneRoot::ShellBottom, false);
     }
 
     m_server->clearKeyboardFocus();
@@ -1809,7 +2337,7 @@ namespace umbriel {
     m_server->cursor()->clearConstraint();
 
     applyProgress();
-    wlr_scene_node_set_enabled(&m_server->overviewBlurTree()->node, true);
+    m_server->sceneRoots().setEnabled(SceneRoot::OverviewBlur, true);
     for (const auto& state : m_outputs) {
       state->output->markBlurBackgroundDirty();
     }
@@ -1817,11 +2345,15 @@ namespace umbriel {
     return true;
   }
 
-  void Overview::open() {
+  void Overview::open(bool spread) {
     UMBRIEL_ZONE("Overview::open");
+    if (m_active && m_spread != spread) {
+      forceClose();
+    }
     if (m_active) {
       if (ScratchpadManager* scratchpad = m_server->scratchpadManager()) {
         scratchpad->hideAll();
+        m_server->sceneRoots().liftScratchpadsAboveOverview();
       }
       m_closing = false;
       m_server->notifyOverviewChanged();
@@ -1831,23 +2363,41 @@ namespace umbriel {
       }
       return;
     }
+    m_spread = spread;
     if (!beginPresentation()) {
+      m_spread = false;
       return;
     }
     startAnimation(1.0, false);
   }
 
-  void Overview::toggle() {
+  void Overview::toggle(bool spread) {
     if (m_active && !m_closing) {
       close();
     } else {
-      open();
+      open(spread);
     }
   }
 
-  void Overview::close() { beginClose(nullptr); }
+  void Overview::close() { dismiss(0); }
 
-  void Overview::closeToWorkspace(Workspace* workspace, View* focus, bool warpCursor) {
+  void Overview::dismiss(double releaseVelocity) {
+    // The spread works like a switcher: a close that is not a cancel activates the highlighted window. One that already
+    // has focus on its active workspace is restored plainly, without a column reveal or a cursor warp.
+    View* target = m_spread ? m_spreadSelected : nullptr;
+    if (target == nullptr || !target->mapped()) {
+      beginClose(nullptr, releaseVelocity);
+      return;
+    }
+    const Workspace* workspace = target->workspace();
+    if (workspace != nullptr && workspace->active() && workspace->focusedView() == target) {
+      beginClose(target, releaseVelocity);
+    } else {
+      closeToWorkspace(target->workspace(), target, true, releaseVelocity);
+    }
+  }
+
+  void Overview::closeToWorkspace(Workspace* workspace, View* focus, bool warpCursor, double releaseVelocity) {
     if (!m_active || m_closing) {
       return;
     }
@@ -1864,7 +2414,7 @@ namespace umbriel {
         focus->workspace()->centerFocusedColumn();
       }
     }
-    beginClose(focus, 0, warpCursor);
+    beginClose(focus, releaseVelocity, warpCursor);
   }
 
   void Overview::beginClose(View* focus, double releaseVelocity, bool warpCursor) {
@@ -1878,10 +2428,14 @@ namespace umbriel {
     if (m_dragCard != nullptr) {
       endDrag(false);
     }
+    if (m_spreadDragCard != nullptr) {
+      endSpreadDrag(nullptr);
+    }
     hideDropHint();
     m_pressCard = nullptr;
     m_pressWorkspace = nullptr;
     m_pressTab = nullptr;
+    m_stripPressWorkspace = nullptr;
     clearMiddlePress();
     m_pendingFocus = focus;
     m_pendingCursorWarp = warpCursor && config().input.cursor.followsFocus && focus != nullptr;
@@ -1935,11 +2489,18 @@ namespace umbriel {
     } else {
       m_zoomAnim.retarget(1.0, overview.durationMs, overview.curve);
     }
+    // A gesture release hands over mid-motion. Starting the clock at the release, not at the next tick, keeps that tick
+    // from repeating the last gesture frame.
+    m_zoomAnim.seedStartMsec(static_cast<double>(m_server->animationClockMsec()));
     // Animations only tick from an output frame; kick one so an idle desktop starts the zoom.
     scheduleFrames();
   }
 
   void Overview::animateRow(OutputState& state, double target, double releaseVelocity) {
+    if (m_spread) {
+      state.rowScroll.snap(target);
+      return;
+    }
     const auto& animation = config().animation;
     const auto& overview = animation.overview;
     if (!animation.enabled || !overview.enabled) {
@@ -1952,6 +2513,7 @@ namespace umbriel {
     } else {
       state.rowScroll.retarget(target, overview.durationMs, overview.workspaceCurve);
     }
+    state.rowScroll.seedStartMsec(static_cast<double>(m_server->animationClockMsec()));
     // Animations only tick from an output frame; kick one so an idle desktop
     // starts both timelines from the same frame.
     scheduleFrames();
@@ -1959,6 +2521,7 @@ namespace umbriel {
 
   bool Overview::tickAnimations(double nowMsec) {
     bool active = m_dropHint != nullptr && m_dropHint->tickAnimations(nowMsec);
+    const bool spreadTicked = m_spreadReflow.tick(nowMsec);
     const bool zoomTicked = m_zoomAnim.tick(nowMsec);
     if (zoomTicked && m_zoomAnim.animating() && m_zoomAnim.curve().easing == Easing::Spring) {
       static_cast<void>(m_zoomAnim.finishSpringTail(zoomPixelsPerUnit()));
@@ -1973,15 +2536,13 @@ namespace umbriel {
       if (ticked && state->rowScroll.animating() && state->rowScroll.curve().easing == Easing::Spring) {
         PreviewMetrics metrics;
         if (previewMetrics(*state, *m_server, zoom(), metrics)) {
-          const double step =
-              (metrics.axis == WorkspaceAxis::Horizontal ? metrics.previewW : metrics.previewH) + metrics.gap;
-          static_cast<void>(state->rowScroll.finishSpringTail(step));
+          finishRowScrollSpringTail(*state, metrics);
         }
       }
       rowTicked = ticked || rowTicked;
       active = active || state->rowScroll.animating();
     }
-    if (zoomTicked || rowTicked || m_cardPresentationDirty) {
+    if (zoomTicked || rowTicked || spreadTicked || m_cardPresentationDirty) {
       applyProgress();
     }
     m_cardPresentationDirty = false;
@@ -1999,11 +2560,12 @@ namespace umbriel {
     if (zoomTicked && !m_zoomAnim.animating()) {
       finishAnimation();
     }
-    return m_zoomAnim.animating() || active;
+    return m_zoomAnim.animating() || m_spreadReflow.animating() || active;
   }
 
   bool Overview::hasActiveAnimations() const {
     return m_zoomAnim.animating()
+        || m_spreadReflow.animating()
         || std::ranges::any_of(m_outputs, [](const auto& state) { return state->rowScroll.animating(); })
         || (m_dropHint != nullptr && m_dropHint->hasActiveAnimations());
   }
@@ -2045,10 +2607,7 @@ namespace umbriel {
       }
     }
     restoreFocus(focus);
-    if (warpCursor
-        && focus != nullptr
-        && focus->mapped()
-        && seatFocusedWindow(*m_server) == focus->placementRoot()->inputDelegate()) {
+    if (warpCursor && focus != nullptr && focus->mapped() && seatFocusedWindow(*m_server) == focus->inputDelegate()) {
       m_server->cursor()->warpToView(*focus);
     }
   }
@@ -2081,26 +2640,47 @@ namespace umbriel {
         wlr_scene_node_destroy(&state->backgroundBlur->node);
         state->backgroundBlur = nullptr;
       }
-      if (state->tree != nullptr) {
-        wlr_scene_node_destroy(&state->tree->node);
-        state->tree = nullptr;
-      }
+      destroyStateTree(*state);
       state->output->markBlurBackgroundDirty();
       wlr_output_schedule_frame(state->output->wlr());
     }
     m_outputs.clear();
-    wlr_scene_node_set_enabled(&m_server->overviewBlurTree()->node, false);
+    if (m_spreadTree != nullptr) {
+      wlr_scene_node_destroy(&m_spreadTree->node);
+      m_spreadTree = nullptr;
+    }
+    m_spread = false;
+    m_spreadOutput = nullptr;
+    m_spreadSelected = nullptr;
+    m_spreadOrder.clear();
+    m_spreadLayoutDirty = true;
+    m_spreadClosePressed = false;
+    m_spreadBackgroundPressed = false;
+    m_closePressView = nullptr;
+    if (std::exchange(m_closeHoverView, nullptr) != nullptr) {
+      m_server->cursor()->overrideCursor(nullptr);
+    }
+    if (std::exchange(m_spreadDragCard, nullptr) != nullptr) {
+      m_server->cursor()->overrideCursor(nullptr);
+    }
+    m_stripHover = nullptr;
+    m_stripPressWorkspace = nullptr;
+    m_spreadReflow.snap(1.0);
+    m_server->sceneRoots().setEnabled(SceneRoot::OverviewBlur, false);
 
     if (m_tree != nullptr) {
       wlr_scene_node_set_enabled(&m_tree->node, false);
     }
-    wlr_scene_node_set_enabled(&m_server->xdgTree()->node, true);
-    wlr_scene_node_set_enabled(&m_server->fullscreenTree()->node, true);
-    wlr_scene_node_set_enabled(&m_server->pinnedTree()->node, true);
+    m_server->sceneRoots().setEnabled(SceneRoot::Windows, true);
+    m_server->sceneRoots().setEnabled(SceneRoot::Fullscreen, true);
+    m_server->sceneRoots().setEnabled(SceneRoot::Pinned, true);
     if (m_active) {
       applyPinnedOpacity(1.0F);
     }
-    wlr_scene_node_set_enabled(&m_server->shellLayerTree(ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM)->node, true);
+    m_server->sceneRoots().setEnabled(SceneRoot::ShellBottom, true);
+    if (ScratchpadManager* scratchpad = m_server->scratchpadManager()) {
+      scratchpad->updateStacking();
+    }
 
     m_active = false;
     m_closing = false;
@@ -2114,10 +2694,16 @@ namespace umbriel {
     m_dragCard = nullptr;
     m_dragSourceWorkspace = nullptr;
     m_dragSourceWidth.reset();
+    m_dragSourceHeights = {};
     m_drop = {};
     m_dropWorkspaceGroup = nullptr;
     m_cardPresentationDirty = false;
     m_gestureOpenedHere = false;
+    // The focus restore that follows lands on a restored active pad.
+    if (ScratchpadManager* scratchpad = m_server->scratchpadManager();
+        std::exchange(m_restorePads, false) && scratchpad != nullptr) {
+      scratchpad->restoreHidden();
+    }
     m_shortcutInput.clear();
     m_shortcutAssignments.clear();
     m_shortcutLabelCapacity = 0;
@@ -2127,13 +2713,20 @@ namespace umbriel {
 
   // -: gesture
 
-  void Overview::gestureUpdate(double progress) {
+  void Overview::gestureUpdate(double progress, bool spread) {
     if (!m_active) {
-      if (progress <= 0.0 || !beginPresentation()) {
+      if (progress <= 0.0) {
+        return;
+      }
+      m_spread = spread;
+      if (!beginPresentation()) {
+        m_spread = false;
         return;
       }
       m_gestureOpenedHere = true;
     }
+    // Catching the closing overview again keeps it, so the pads stay hidden.
+    m_restorePads = false;
     m_zoomAnim.snap(0.0);
     for (const auto& state : m_outputs) {
       state->rowScroll.snap(state->rowScroll.current());
@@ -2149,18 +2742,22 @@ namespace umbriel {
     if (!m_active) {
       return;
     }
-    m_gestureOpenedHere = false;
+    // An opening swipe abandoned before it committed is a cancel, not a choice.
+    const bool abandonedOpen = std::exchange(m_gestureOpenedHere, false);
     if (commitOpen) {
       startAnimation(1.0, false, releaseVelocity);
-      return;
+    } else if (abandonedOpen) {
+      m_restorePads = true;
+      beginClose(nullptr, releaseVelocity);
+    } else {
+      dismiss(releaseVelocity);
     }
-    beginClose(nullptr, releaseVelocity);
   }
 
   // -: hooks
 
   void Overview::onViewMapped(View* view) {
-    if (!m_active || view == nullptr || !view->mapped() || view->pinned()) {
+    if (!m_active || view == nullptr || !view->mapped() || (view->pinned() && !m_spread)) {
       return;
     }
     if (view->attached()) {
@@ -2175,6 +2772,7 @@ namespace umbriel {
     if (createCard(*state, view, workspace->index()) == nullptr) {
       return;
     }
+    restackCards(*state);
     assignShortcuts();
   }
 
@@ -2187,18 +2785,9 @@ namespace umbriel {
       return;
     }
     // The card's own surfaces stay; the dialogs' are mirrored again from the current attachments.
+    // Erasing an entry destroys its mirror and copy.
     std::erase_if(card->surfaces, [card](const std::unique_ptr<CardSurface>& entry) {
-      if (entry->view == card->view) {
-        return false;
-      }
-      wl_list_remove(&entry->commit.link);
-      wl_list_remove(&entry->destroy.link);
-      wl_list_remove(&entry->outputSample.link);
-      wl_list_remove(&entry->frameDone.link);
-      if (entry->buffer != nullptr) {
-        wlr_scene_node_destroy(&entry->buffer->node);
-      }
-      return true;
+      return entry->view != card->view;
     });
     syncCardSurfaces(card);
     layoutOutput(*card->owner);
@@ -2207,6 +2796,12 @@ namespace umbriel {
 
   void Overview::onViewPinnedChanged(View* view) {
     if (!m_active || view == nullptr || !view->mapped()) {
+      return;
+    }
+    if (m_spread) {
+      view->setOverviewOpacity(1.0F);
+      rebuildCard(view);
+      assignShortcuts();
       return;
     }
     // A pinned window shows through the overview only at the desktop chrome's alpha; a card mirrors full opacity.
@@ -2236,6 +2831,7 @@ namespace umbriel {
         m_dragCard = nullptr;
         m_dragSourceWorkspace = nullptr;
         m_dragSourceWidth.reset();
+        m_dragSourceHeights = {};
         m_drop = {};
         m_dropWorkspaceGroup = nullptr;
         m_server->cursor()->overrideCursor(nullptr);
@@ -2246,6 +2842,7 @@ namespace umbriel {
       dropCard(view);
     } else if (card == nullptr && state != nullptr && view->workspace() != nullptr) {
       createCard(*state, view, view->workspace()->index());
+      restackCards(*state);
     }
     if (state != nullptr) {
       layoutOutput(*state);
@@ -2255,11 +2852,10 @@ namespace umbriel {
   }
 
   void Overview::onViewFloatingChanged(View* view) {
-    if (!m_active || view == nullptr || !view->mapped() || view->pinned()) {
+    if (!m_active || view == nullptr || !view->mapped() || (view->pinned() && !m_spread)) {
       return;
     }
-    // Cards stack tiled, then floating (populateCards): rebuild so this one
-    // moves to its new layer instead of keeping its old spot.
+    // Rebuild, so the card takes the window's new place in the stack.
     rebuildCard(view);
     assignShortcuts();
   }
@@ -2288,9 +2884,11 @@ namespace umbriel {
       m_drop.edge = 0;
       hideDropHint();
     }
-    // A hidden tab leaves the lifted group; the dragged window closing sends the rest back where the group was.
+    // A hidden window leaves the lifted group and the rows the tile goes back beside; the dragged window closing sends
+    // the rest back where the group was.
     if (m_dragCard != nullptr && m_dragCard->view != view) {
       std::erase(m_dragTabGroup.tabs, view);
+      std::ranges::replace(m_dragSourceHeights.views, view, nullptr);
     }
     if (m_dragCard != nullptr && m_dragCard->view == view) {
       if (!m_dragTabGroup.tabs.empty()) {
@@ -2305,7 +2903,7 @@ namespace umbriel {
     }
     Workspace* workspace = view->workspace();
     OutputState* state = stateForWorkspace(workspace);
-    if (Card* card = findCard(view); card != nullptr && animateClose) {
+    if (Card* card = findCard(view); card != nullptr && animateClose && !m_spread) {
       snapshotCardForClose(*card);
     }
     dropCard(view);
@@ -2348,6 +2946,7 @@ namespace umbriel {
     if (card == nullptr) {
       if (target != nullptr) {
         createCard(*target, view, workspace->index());
+        restackCards(*target);
         layoutOutput(*target);
         wlr_output_schedule_frame(target->output->wlr());
       }
@@ -2399,8 +2998,12 @@ namespace umbriel {
     // A hidden card may skip shadow layout; release its source-output shadow before changing owners.
     destroyCardShadow(*moved);
     moved->owner = target;
-    wlr_scene_node_reparent(&moved->tree->node, target->tree);
-    target->cards.push_back(std::move(moved));
+    wlr_scene_node_reparent(&moved->tree->node, cardParent(*target));
+    if (moved->miniTree != nullptr && target->stripMinis != nullptr) {
+      wlr_scene_node_reparent(&moved->miniTree->node, target->stripMinis);
+    }
+    target->cards.emplace_back(std::move(moved));
+    restackCards(*target);
     layoutOutput(*source);
     layoutOutput(*target);
     wlr_output_schedule_frame(source->output->wlr());
@@ -2445,6 +3048,7 @@ namespace umbriel {
     if (!m_active || group == nullptr) {
       return;
     }
+    m_spreadLayoutDirty = true;
     if (m_navigationOutput == group->output()) {
       cancelNavigation();
     }
@@ -2479,6 +3083,10 @@ namespace umbriel {
     if (m_closing) {
       m_pendingFocus = nullptr;
     }
+    // A focus restacks the real windows, hidden while the overview is up: the cards show the new order.
+    for (const auto& state : m_outputs) {
+      restackCards(*state);
+    }
     applyProgress();
   }
 
@@ -2501,6 +3109,11 @@ namespace umbriel {
   }
 
   void Overview::onOutputRemoved(Output* output) {
+    if (m_spread && m_active) {
+      // Close before an output or its workspace group can invalidate origins and card owners.
+      forceClose();
+      return;
+    }
     if (m_navigationOutput == output) {
       // The output may already be tearing down its workspace group.
       m_navigationOutput = nullptr;
@@ -2545,9 +3158,7 @@ namespace umbriel {
       destroyCard(card.get());
     }
     (*it)->cards.clear();
-    if ((*it)->tree != nullptr) {
-      wlr_scene_node_destroy(&(*it)->tree->node);
-    }
+    destroyStateTree(**it);
     m_outputs.erase(it);
     if (m_outputs.empty()) {
       forceClose();
@@ -2568,11 +3179,38 @@ namespace umbriel {
         continue;
       }
       for (const auto& card : std::views::reverse(state->cards)) {
-        if (card->tree == nullptr || !card->tree->node.enabled) {
+        if (card->tree == nullptr || !card->tree->node.enabled || (m_spread && !card->spread.included)) {
           continue;
         }
-        wlr_box hit = card->box;
-        if (card.get() != m_dragCard && !wlr_box_intersection(&hit, &card->box, &metrics.outputBox)) {
+        if (!m_spread && card.get() != m_dragCard && !boxContains(metrics.outputBox, lx, ly)) {
+          continue;
+        }
+        if (boxContains(card->presentedBox, lx, ly)) {
+          return card.get();
+        }
+      }
+    }
+    return nullptr;
+  }
+
+  Overview::Card* Overview::closeButtonAt(double lx, double ly) {
+    for (const auto& state : std::views::reverse(m_outputs)) {
+      PreviewMetrics metrics{};
+      if (!previewMetrics(*state, *m_server, zoom(), metrics)) {
+        continue;
+      }
+      for (const auto& card : std::views::reverse(state->cards)) {
+        const CardControls& controls = card->controls;
+        if (card->tree == nullptr
+            || !card->tree->node.enabled
+            || controls.tree == nullptr
+            || !controls.tree->node.enabled
+            || !controls.closeShown) {
+          continue;
+        }
+        // Workspace cards render through their output's clip; a button clipped away must not take the press.
+        wlr_box hit = controls.closeBox;
+        if (!m_spread && !wlr_box_intersection(&hit, &controls.closeBox, &metrics.outputBox)) {
           continue;
         }
         if (boxContains(hit, lx, ly)) {
@@ -2583,6 +3221,22 @@ namespace umbriel {
     return nullptr;
   }
 
+  void Overview::updateCloseHover(double lx, double ly) {
+    const Card* target = interactive() && m_dragCard == nullptr ? closeButtonAt(lx, ly) : nullptr;
+    View* view = target != nullptr ? target->view : nullptr;
+    if (view == m_closeHoverView) {
+      return;
+    }
+    // The cursor is ours only while we set it here, so leaving a button hands it back without clobbering a drag's.
+    if (view != nullptr) {
+      m_server->cursor()->overrideCursor("pointer");
+    } else if (m_closeHoverView != nullptr) {
+      m_server->cursor()->overrideCursor(nullptr);
+    }
+    m_closeHoverView = view;
+    applyProgress();
+  }
+
   View* Overview::tabAt(double lx, double ly) {
     OutputState* state = nullptr;
     size_t workspacePosition = 0;
@@ -2591,7 +3245,7 @@ namespace umbriel {
     if (workspace == nullptr || !previewMetrics(*state, *m_server, zoom(), metrics)) {
       return nullptr;
     }
-    const wlr_box preview = previewBox(metrics, state->rowScroll.current(), workspacePosition);
+    const wlr_fbox preview = previewPresentationBox(metrics, state->rowScroll.current(), workspacePosition);
     const std::optional<TabHit> hit = workspace->tabs().tabAt(
         metrics.outputBox.x + (lx - preview.x) / metrics.zoom, metrics.outputBox.y + (ly - preview.y) / metrics.zoom
     );
@@ -2601,6 +3255,7 @@ namespace umbriel {
   Workspace* Overview::workspaceAtPoint(
       double lx, double ly, OutputState** outState, size_t* outIndex, bool extendScrollingAxis, bool extendFilmstripEnds
   ) {
+    const bool floatingDrag = m_dragCard != nullptr && m_dragCard->view != nullptr && m_dragCard->view->floating();
     for (const auto& state : m_outputs) {
       PreviewMetrics metrics{};
       if (!previewMetrics(*state, *m_server, zoom(), metrics)) {
@@ -2621,12 +3276,10 @@ namespace umbriel {
         if (workspace == nullptr) {
           continue;
         }
-        // Cards intentionally form one output-wide strip even when they overhang
-        // the centered preview. Drag targeting must cover that same visible area
-        // along the scrolling axis or the extreme gaps become dead zones.
-        // Background clicks retain the narrower preview hitbox.
-        const bool extend = extendScrollingAxis && workspace->scrollingLayout() != nullptr;
-        wlr_box box = previewBox(metrics, state->rowScroll.current(), index);
+        // Scrolling strips and floating drags can overhang the centered preview.
+        // Their drop targets cover those margins; background clicks keep the preview hitbox.
+        const bool extend = extendScrollingAxis && (workspace->scrollingLayout() != nullptr || floatingDrag);
+        wlr_fbox box = previewPresentationBox(metrics, state->rowScroll.current(), index);
         if (extend) {
           if (horizontalWorkspaces) {
             box.y = metrics.outputBox.y;
@@ -2645,11 +3298,11 @@ namespace umbriel {
           const size_t count = state->workspaceBackgrounds.size();
           if (index == 0) {
             if (horizontalWorkspaces) {
-              const int end = box.x + box.width;
+              const double end = box.x + box.width;
               box.x = metrics.outputBox.x;
               box.width = end - box.x;
             } else {
-              const int end = box.y + box.height;
+              const double end = box.y + box.height;
               box.y = metrics.outputBox.y;
               box.height = end - box.y;
             }
@@ -2770,6 +3423,9 @@ namespace umbriel {
   // -: input
 
   bool Overview::handleButton(uint32_t button, bool pressed, double lx, double ly, uint32_t timeMsec) {
+    if (m_spread) {
+      return handleSpreadButton(button, pressed, lx, ly);
+    }
     if (pressed) {
       cancelNavigation();
     }
@@ -2793,6 +3449,14 @@ namespace umbriel {
         return true;
       }
       if (button != BTN_LEFT) {
+        return true;
+      }
+      if (View* pressed = std::exchange(m_closePressView, nullptr)) {
+        if (const Card* target = closeButtonAt(lx, ly);
+            target != nullptr && target->view == pressed && pressed->mapped()) {
+          pressed->requestClose();
+        }
+        applyProgress();
         return true;
       }
       if (m_dragCard != nullptr) {
@@ -2837,6 +3501,12 @@ namespace umbriel {
     if (button != BTN_LEFT) {
       return true;
     }
+    if (const Card* target = closeButtonAt(lx, ly)) {
+      // A press on a close button closes on release over the same button; it never selects or drags the card.
+      m_closePressView = target->view;
+      applyProgress();
+      return true;
+    }
 
     m_pressCard = card;
     m_pressWorkspace = nullptr;
@@ -2850,8 +3520,46 @@ namespace umbriel {
     return true;
   }
 
-  void Overview::handleMotion(double lx, double ly, uint32_t timeMsec) {
+  void Overview::handleMotion(double lx, double ly, uint32_t timeMsec, bool positionChanged) {
     if (!interactive()) {
+      return;
+    }
+    updateCloseHover(lx, ly);
+    if (m_spread) {
+      if (m_spreadDragCard != nullptr) {
+        m_spreadDragX = lx;
+        m_spreadDragY = ly;
+        m_stripHover = stripTileAt(lx, ly);
+        applyProgress();
+        return;
+      }
+      if (m_pressCard != nullptr
+          && !m_spreadClosePressed
+          && config().overview.spread.workspaceStrip
+          && !m_pressCard->view->pinned()) {
+        const double dx = lx - m_pressX;
+        const double dy = ly - m_pressY;
+        if (dx * dx + dy * dy >= kDragThreshold * kDragThreshold) {
+          m_spreadDragCard = m_pressCard;
+          m_spreadDragX = lx;
+          m_spreadDragY = ly;
+          m_stripHover = stripTileAt(lx, ly);
+          m_server->cursor()->overrideCursor("grabbing");
+          wlr_scene_node_raise_to_top(&m_spreadDragCard->tree->node);
+          applyProgress();
+          return;
+        }
+      }
+      // A stationary pointer refresh must not steal the selection from keyboard navigation.
+      if (positionChanged) {
+        if (Workspace* tile = stripTileAt(lx, ly); tile != m_stripHover) {
+          m_stripHover = tile;
+          applyProgress();
+        }
+        if (Card* card = cardAt(lx, ly)) {
+          selectSpreadCard(card);
+        }
+      }
       return;
     }
     // The live target resolves through preferredOutput(), and the overview owns motion while it is up: repaint when
@@ -2923,6 +3631,9 @@ namespace umbriel {
   }
 
   bool Overview::selectRelativeWorkspace(int delta, Output* output) {
+    if (m_spread) {
+      return false;
+    }
     if (!interactive()) {
       return false;
     }
@@ -2947,6 +3658,9 @@ namespace umbriel {
   }
 
   bool Overview::handleAxisNotch(bool vertical, double direction, double lx, double ly) {
+    if (m_spread) {
+      return true;
+    }
     if (m_dragCard != nullptr) {
       // Pan-only while a card drag is live: a wheel notch commits a workspace/focus move, which the contract
       // forbids under the held card (and it would leave the drop stale). Ignore the notch entirely.
@@ -2987,6 +3701,9 @@ namespace umbriel {
   }
 
   Workspace* Overview::pointerScrollWorkspace(double lx, double ly) {
+    if (m_spread) {
+      return nullptr;
+    }
     if (!interactive()) {
       return nullptr;
     }
@@ -3036,6 +3753,9 @@ namespace umbriel {
   void Overview::cancelNavigation() { endNavigation(true, 0, m_navigationSource); }
 
   void Overview::beginNavigation(wlr_pointer* pointer, NavigationSource source, double lx, double ly) {
+    if (m_spread) {
+      return;
+    }
     cancelNavigation();
     // A held card drag may still scroll: the touchpad finger stream must not be swallowed by the hold.
     // Pointer-button drags have their own path in handleMotion.
@@ -3118,7 +3838,7 @@ namespace umbriel {
     const auto maximum = static_cast<double>(scrolling->maxScroll(workspace->scrollViewportExtent()));
     // Centering an edge column parks the strip past the last column, so the band opens onto the scroll the gesture
     // started from: the fingers bring the strip back in, not the pan's first frame.
-    scrolling->setScroll(
+    scrolling->setInteractiveScroll(
         GesturePhysics::rubberBand(
             m_navigationStart + m_navigation.position() * m_navigationScale, std::min(0.0, m_navigationStart),
             std::max(maximum, m_navigationStart), viewport * GesturePhysics::kOverscrollLimit
@@ -3148,14 +3868,27 @@ namespace umbriel {
     m_scrollStopX = m_scrollStopY = false;
     const bool started = m_navigationStarted;
     m_navigationStarted = false;
-    if (!started || output == nullptr || !interactive()) {
+    if (!started || output == nullptr) {
       return;
     }
+
+    const bool alongWorkspaceAxis =
+        (m_navigation.axis() == OverviewNavigation::Axis::Horizontal) == m_navigationHorizontalWorkspaces;
+    if (!interactive()) {
+      if (!alongWorkspaceAxis && workspace != nullptr) {
+        if (ScrollingLayout* scrolling = workspace->scrollingLayout();
+            scrolling != nullptr && scrolling->settleScroll()) {
+          workspace->markArrange(false);
+        }
+      }
+      return;
+    }
+
     if (!cancelled) {
       m_navigation.update(0, 0, timeMsec);
     }
     const double projected = m_navigationStart + m_navigation.projectedPosition() * m_navigationScale;
-    if ((m_navigation.axis() == OverviewNavigation::Axis::Horizontal) == m_navigationHorizontalWorkspaces) {
+    if (alongWorkspaceAxis) {
       OutputState* state = stateFor(output);
       WorkspaceGroup* group = output->workspaceGroup();
       if (state == nullptr || group == nullptr || group->active() == nullptr) {
@@ -3395,6 +4128,30 @@ namespace umbriel {
   }
 
   bool Overview::handleKeybindAction(KeybindAction action) {
+    if (m_spread && interactive()) {
+      switch (action) {
+      case KeybindAction::WindowFocusLeft:
+      case KeybindAction::WindowFocusOrOutputLeft:
+        return handleSpreadKey(XKB_KEY_Left);
+      case KeybindAction::WindowFocusRight:
+      case KeybindAction::WindowFocusOrOutputRight:
+        return handleSpreadKey(XKB_KEY_Right);
+      case KeybindAction::WindowFocusUp:
+      case KeybindAction::WindowFocusOrOutputUp:
+      case KeybindAction::WindowFocusOrWorkspaceUp:
+        return handleSpreadKey(XKB_KEY_Up);
+      case KeybindAction::WindowFocusDown:
+      case KeybindAction::WindowFocusOrOutputDown:
+      case KeybindAction::WindowFocusOrWorkspaceDown:
+        return handleSpreadKey(XKB_KEY_Down);
+      case KeybindAction::WindowFocusNext:
+        return handleSpreadKey(XKB_KEY_Tab);
+      case KeybindAction::WindowClose:
+        return handleSpreadKey(XKB_KEY_Delete);
+      default:
+        break;
+      }
+    }
     const bool directional = action == KeybindAction::WindowFocusLeft
         || action == KeybindAction::WindowFocusRight
         || action == KeybindAction::WindowFocusOrOutputLeft
@@ -3426,6 +4183,9 @@ namespace umbriel {
     }
     if (handleShortcutKey(keysym)) {
       return true;
+    }
+    if (m_spread) {
+      return handleSpreadKey(keysym);
     }
     auto dispatch = [this](KeybindAction action) {
       Keybind bind;
@@ -3487,16 +4247,18 @@ namespace umbriel {
     m_dragCard = card;
     m_dragPointerX = m_pressX;
     m_dragPointerY = m_pressY;
-    m_dragOffsetX = m_pressX - card->box.x;
-    m_dragOffsetY = m_pressY - card->box.y;
+    m_dragOffsetX = m_pressX - card->presentedBox.x;
+    m_dragOffsetY = m_pressY - card->presentedBox.y;
     m_dragSourceWorkspace = view->workspace();
     m_dragSourceColumn = -1;
     m_dragSourceRow = -1;
     m_dragSourceWidth.reset();
+    m_dragSourceHeights = {};
     m_drop = {};
     m_dropWorkspaceGroup = nullptr;
 
     if (m_dragSourceWorkspace != nullptr && view->tiled()) {
+      m_dragSourceHeights = captureColumnHeights(*m_dragSourceWorkspace, *view);
       // Lifted first, so the source position and width below are those of the group.
       m_dragTabGroup = liftTabGroup(*m_dragSourceWorkspace, *view);
       m_dragSourceColumn = m_dragSourceWorkspace->layout().columnOf(view);
@@ -3552,11 +4314,11 @@ namespace umbriel {
     }
     // Neighbouring previews step one preview plus the gap along the workspace axis. The strip slides at
     // speedPxPerSec world px/s (visible at zoom in the overview); convert so the filmstrip's visible slide matches.
-    const int step = (metrics.axis == WorkspaceAxis::Horizontal ? metrics.previewW : metrics.previewH) + metrics.gap;
+    const double step = (metrics.axis == WorkspaceAxis::Horizontal ? metrics.previewW : metrics.previewH) + metrics.gap;
     if (step <= 0) {
       return false;
     }
-    const double rowsPerSec = speedPxPerSec * metrics.zoom / static_cast<double>(step);
+    const double rowsPerSec = speedPxPerSec * metrics.zoom / step;
     const double current = state->rowScroll.current();
     const auto last = static_cast<double>(group->workspaceCount() - 1);
     const double next = std::clamp(current + rowsPerSec * static_cast<double>(elapsedMsec) / 1000.0, 0.0, last);
@@ -3574,9 +4336,12 @@ namespace umbriel {
     Card* card = m_dragCard;
     m_dragPointerX = lx;
     m_dragPointerY = ly;
-    card->box.x = static_cast<int>(std::lround(lx - m_dragOffsetX));
-    card->box.y = static_cast<int>(std::lround(ly - m_dragOffsetY));
+    card->presentedBox.x = lx - m_dragOffsetX;
+    card->presentedBox.y = ly - m_dragOffsetY;
+    card->box.x = static_cast<int>(std::lround(card->presentedBox.x));
+    card->box.y = static_cast<int>(std::lround(card->presentedBox.y));
     wlr_scene_node_set_position(&card->tree->node, card->box.x, card->box.y);
+    presentPreviewNode(&card->tree->node, card->box, card->presentedBox);
 
     OutputState* state = nullptr;
     size_t workspaceIndex = 0;
@@ -3606,7 +4371,7 @@ namespace umbriel {
       return;
     }
     // Map the pointer out of the thumbnail and back into workspace world space.
-    const wlr_box preview = previewBox(metrics, state->rowScroll.current(), workspacePosition);
+    const wlr_fbox preview = previewPresentationBox(metrics, state->rowScroll.current(), workspacePosition);
     const double worldX = metrics.outputBox.x + (lx - preview.x) / metrics.zoom;
     const double worldY = metrics.outputBox.y + (ly - preview.y) / metrics.zoom;
 
@@ -3711,7 +4476,8 @@ namespace umbriel {
           target->exitFullscreenForIncomingView(view);
         }
         if (view->floating()) {
-          view->setPosition(x, y);
+          const FloatingPoint origin = view->grabbableOrigin({x, y}, view->floatingUsableArea());
+          view->setPosition(origin.x, origin.y);
           view->rememberFloatingPosition();
         }
         // Cards are laid out from the presented box, which setPosition does not refresh.
@@ -3719,34 +4485,23 @@ namespace umbriel {
       }
     } else if (m_dragSourceWorkspace != nullptr && view->tiled() && m_dragSourceColumn >= 0) {
       // Cancelled or dropped on nothing: put the tile back where it came from.
-      if (m_dragSourceWorkspace->layoutMode() == LayoutMode::Stacking) {
-        m_dragSourceWorkspace->layoutAttach(view);
-      } else if (m_dragSourceWidth.has_value()) {
-        m_dragSourceWorkspace->layout().insertView(view, m_dragSourceColumn);
-        const int column = m_dragSourceWorkspace->layout().columnOf(view);
-        m_dragSourceWorkspace->layout().setWidthFraction(column, m_dragSourceWidth->fraction);
-        if (m_dragSourceWidth->fullWidth) {
-          m_dragSourceWorkspace->layout().toggleFullWidth(column);
-        }
-        view->setMaximizedState(m_dragSourceWidth->fullWidth);
-      } else if (m_dragSourceWorkspace->dwindleLayout() != nullptr) {
-        // Gap-index insert restores the exact flat position the drag removed.
-        m_dragSourceWorkspace->layout().insertView(view, m_dragSourceColumn);
-      } else if (m_dragSourceRow >= 0) {
-        m_dragSourceWorkspace->layout().insertViewIntoColumn(view, m_dragSourceColumn, m_dragSourceRow);
-      } else {
-        m_dragSourceWorkspace->layout().insertView(view, m_dragSourceColumn);
-      }
+      returnTile(
+          *m_dragSourceWorkspace, *view, m_dragSourceColumn, m_dragSourceRow, m_dragSourceWidth, m_dragSourceHeights
+      );
       m_dragSourceWorkspace->arrange(false);
     }
     if (!m_dragTabGroup.tabs.empty()) {
       landTabGroup(*view, std::exchange(m_dragTabGroup, {}), /*closing=*/false);
+    }
+    if (Workspace* landed = view->workspace(); landed != nullptr) {
+      restoreColumnHeights(*landed, *view, m_dragSourceHeights, /*animate=*/false);
     }
 
     m_dragSourceWorkspace = nullptr;
     m_dragSourceColumn = -1;
     m_dragSourceRow = -1;
     m_dragSourceWidth.reset();
+    m_dragSourceHeights = {};
     // The card moved rows and scene parents; rebuilding is cheaper to reason
     // about than rebinding its surface listeners in place.
     rebuildCard(view);
@@ -3772,10 +4527,7 @@ namespace umbriel {
     while (state.workspaceBackgrounds.size() > group.workspaceCount()) {
       WorkspaceBackground background = std::move(state.workspaceBackgrounds.back());
       state.workspaceBackgrounds.pop_back();
-      for (const auto& mirror : background.mirrors) {
-        wl_list_remove(&mirror->outputSample.link);
-        wl_list_remove(&mirror->frameDone.link);
-      }
+      // The wallpaper copies go with the tree and drop out of their sources' mirrors.
       if (background.tree != nullptr) {
         wlr_scene_node_destroy(&background.tree->node);
       }

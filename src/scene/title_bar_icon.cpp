@@ -52,4 +52,22 @@ namespace umbriel {
     cairo_destroy(cr);
     return createCairoBuffer(surface);
   }
+
+  std::array<float, 4> titleBarButtonFill(
+      std::array<float, 4> base, const std::array<float, 4>& bar, bool hovered, bool pressed, bool enabled
+  ) {
+    const float contrast = bar[0] * 0.2126F + bar[1] * 0.7152F + bar[2] * 0.0722F < 0.5F ? 1.0F : 0.0F;
+    if (enabled && hovered) {
+      for (size_t i = 0; i < 3; ++i) {
+        base[i] += (contrast - base[i]) * 0.2F;
+      }
+    }
+    if (enabled && pressed) {
+      for (size_t i = 0; i < 3; ++i) {
+        base[i] *= 0.8F;
+      }
+    }
+    base[3] *= !enabled ? 0.35F : (hovered ? 1.0F : 0.85F);
+    return base;
+  }
 } // namespace umbriel

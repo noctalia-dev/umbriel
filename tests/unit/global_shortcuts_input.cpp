@@ -211,15 +211,18 @@ UMBRIEL_TEST(matchingChoosesTheEarliestSuccessfulBindingAcrossEffectiveAndRawAli
   CHECK_EQ(fixture.events.back().binding.session, later);
 }
 
-UMBRIEL_TEST(restoredHistoryAndPendingOrUnassignedEntriesCannotActivate) {
+UMBRIEL_TEST(restoredBindingsActivateButPendingOrUnassignedEntriesCannot) {
   Fixture fixture;
   const auto id = fixture.registry.createSession("org.test.App").value();
   const GlobalShortcut shortcut{"talk", "Action", parseGlobalShortcutTrigger("CTRL+m")};
   CHECK(
       fixture.registry.restore(id, GlobalShortcutGrant{std::string(32, 'a'), "org.test.App", {shortcut}, {shortcut}})
   );
-  CHECK(!fixture.press(&fixture.first, 50, 1));
-  CHECK(!fixture.input.observeKey(&fixture.first, 50, 2, false));
+  CHECK(fixture.press(&fixture.first, 50, 1));
+  CHECK(fixture.input.observeKey(&fixture.first, 50, 2, false));
+  CHECK_EQ(fixture.events.size(), size_t{2});
+  CHECK_EQ(fixture.events.front().binding.session, id);
+  fixture.events.clear();
   CHECK(fixture.registry.beginBind(id, {{"talk", "Action", "CTRL+m"}}).has_value());
   CHECK(!fixture.press(&fixture.first, 50, 3));
   CHECK(!fixture.input.observeKey(&fixture.first, 50, 4, false));

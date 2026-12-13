@@ -121,6 +121,7 @@ static const char kMaskSection[] =
     "}\n";
 static const char kWindowSuffix[] =
     "\nvoid main() { gl_FragColor = mix(umbriel_sample(v_texcoord), window(v_texcoord), umbriel_mask(v_texcoord)); }\n";
+static const char kBackdropSuffix[] = "\nvoid main() { gl_FragColor = backdrop(v_texcoord); }\n";
 static const char kScreenSuffix[] = "\nvoid main() { gl_FragColor = screen(v_texcoord); }\n";
 // The cursor kind is in place too, so it needs the mask helper before its own uniform.
 static const char kCursorSection[] = "uniform vec2 umbriel_pointer;\n"
@@ -138,6 +139,8 @@ static const char* kind_name(enum fx_effect_kind kind) {
     return "border";
   case FX_EFFECT_WINDOW:
     return "window";
+  case FX_EFFECT_BACKDROP:
+    return "backdrop";
   case FX_EFFECT_SCREEN:
     return "screen";
   case FX_EFFECT_CURSOR:
@@ -161,6 +164,10 @@ static void kind_sections(enum fx_effect_kind kind, const char** section, const 
   case FX_EFFECT_WINDOW:
     *section = kMaskSection;
     *suffix = kWindowSuffix;
+    return;
+  case FX_EFFECT_BACKDROP:
+    *section = "";
+    *suffix = kBackdropSuffix;
     return;
   case FX_EFFECT_SCREEN:
     *section = "";
@@ -195,6 +202,12 @@ struct fx_effect_shader* fx_effect_shader_ref(struct fx_effect_shader* shader) {
 void fx_effect_shader_set_shape_preserving(struct fx_effect_shader* shader, bool shape_preserving) {
   if (shader != NULL) {
     shader->shape_preserving = shape_preserving;
+  }
+}
+
+void fx_effect_shader_set_bounded(struct fx_effect_shader* shader, bool bounded) {
+  if (shader != NULL) {
+    shader->bounded = bounded;
   }
 }
 
@@ -269,6 +282,10 @@ const struct fx_effect_uniform* fx_effect_shader_uniform(const struct fx_effect_
 
 bool fx_effect_shader_reads(const struct fx_effect_shader* shader, const char* uniform) {
   return shader != NULL && fx_effect_shader_uniform(shader, uniform) != NULL;
+}
+
+bool fx_effect_shader_uses_history(const struct fx_effect_shader* shader) {
+  return shader != NULL && shader->previous_tex >= 0;
 }
 
 static GLenum gl_type(enum fx_uniform_type type) {
@@ -364,10 +381,59 @@ static void reset_optional_uniforms(struct fx_effect_shader* shader) {
   }
 }
 
+// Screen programs may be shared by outputs. Custom numeric uniforms not
+// supplied by this draw must not inherit another output's or snapshot's values.
+static void reset_screen_uniforms(struct fx_effect_shader* shader, const struct fx_animation_parameters* parameters) {
+  if (shader->kind != FX_EFFECT_SCREEN) {
+    return;
+  }
+  static const float zeros[FX_UNIFORM_FLOATS_MAX] = {0};
+  for (unsigned i = 0; i < shader->uniform_count; i++) {
+    const struct fx_effect_uniform* cached = &shader->uniforms[i];
+    if (strncmp(cached->name, "umbriel_", 8) == 0 && strcmp(cached->name, "umbriel_live_available") != 0) {
+      continue;
+    }
+    enum fx_uniform_type type;
+    switch (cached->type) {
+    case GL_FLOAT:
+      type = FX_UNIFORM_FLOAT;
+      break;
+    case GL_FLOAT_VEC2:
+      type = FX_UNIFORM_VEC2;
+      break;
+    case GL_FLOAT_VEC3:
+      type = FX_UNIFORM_VEC3;
+      break;
+    case GL_FLOAT_VEC4:
+      type = FX_UNIFORM_VEC4;
+      break;
+    default:
+      continue;
+    }
+    const unsigned capacity = FX_UNIFORM_FLOATS_MAX / fx_uniform_components(type);
+    const unsigned count = (unsigned)cached->size < capacity ? (unsigned)cached->size : capacity;
+    bool supplied = false;
+    for (unsigned j = 0; j < parameters->uniform_count && j < FX_UNIFORMS_MAX; j++) {
+      const struct fx_uniform* uniform = &parameters->uniforms[j];
+      if (strcmp(uniform->name, cached->name) == 0
+          && uniform->type == type
+          && uniform->count >= count
+          && uniform->count <= capacity) {
+        supplied = true;
+        break;
+      }
+    }
+    if (!supplied) {
+      fx_effect_shader_bind_uniform_data(shader, cached->name, type, count, zeros, sizeof(zeros));
+    }
+  }
+}
+
 void fx_effect_shader_bind_parameters(
     struct fx_effect_shader* shader, const struct fx_animation_parameters* parameters
 ) {
   reset_optional_uniforms(shader);
+  reset_screen_uniforms(shader, parameters);
   for (unsigned i = 0; i < parameters->uniform_count && i < FX_UNIFORMS_MAX; i++) {
     fx_effect_shader_bind_uniform(shader, &parameters->uniforms[i]);
   }

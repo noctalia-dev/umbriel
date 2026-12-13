@@ -197,7 +197,7 @@ static float transfer_function_eval_inverse_eotf(enum wlr_color_transfer_functio
   case WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR:
     return x;
   case WLR_COLOR_TRANSFER_FUNCTION_GAMMA22:
-    return powf(x, 1.0 / 2.2);
+    return powf(fmaxf(x, 0.0f), 1.0 / 2.2);
   case WLR_COLOR_TRANSFER_FUNCTION_BT1886:
     return bt1886_eval_inverse_eotf(x);
   }
@@ -277,7 +277,13 @@ static size_t color_transform_compose_collect(
 
     if (transform->type == COLOR_TRANSFORM_PIPELINE) {
       struct wlr_color_transform_pipeline* pipeline = wl_container_of(transform, pipeline, base);
-      count += color_transform_compose_collect(out, out_capacity, pipeline->transforms, pipeline->len);
+      const size_t collected = color_transform_compose_collect(out, out_capacity, pipeline->transforms, pipeline->len);
+      const size_t written = collected < out_capacity ? collected : out_capacity;
+      if (written > 0) {
+        out += written;
+        out_capacity -= written;
+      }
+      count += collected;
     } else {
       if (out_capacity > 0) {
         *out = wlr_color_transform_ref(transform);

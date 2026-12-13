@@ -33,6 +33,9 @@ namespace umbriel {
     double scroll() const { return m_scroll; }
     int columnX(int columnIndex, int viewportPrimary) const;
     int columnWidth(int columnIndex, int viewportPrimary) const;
+    // The fraction a width step starts from: the stored one, or the width a client size hint holds the column at, so
+    // steps past the hint do not pile up in the stored fraction and stall the steps back.
+    double steppableWidthFraction(int columnIndex, int viewportPrimary) const;
     bool setWidthFromPixels(int columnIndex, int viewportPrimary, int width);
     bool isFullWidth(int columnIndex) const override;
     int maxScroll(int viewportPrimary) const { return std::max(0, totalWidth(viewportPrimary) - viewportPrimary); }
@@ -50,8 +53,13 @@ namespace umbriel {
     bool swapViews(View* a, View* b) override;
     void removeView(View* view) override;
     void moveColumn(int from, int to) override;
-    // Raw scroll mutation. `centeredRest` is true only when restoring a saved column-center resting position.
+    // Set a whole-pixel rest without clamping to the scroll bounds. `centeredRest` preserves an intentional overscroll.
     void setScroll(double scroll, bool centeredRest = false);
+    // Direct manipulation keeps subpixel travel until the input settles on a rest.
+    void setInteractiveScroll(double scroll);
+    // Returns true if the presentation needs updating to remove a remainder.
+    bool settleScroll();
+    double scrollPresentationOffset() const;
     bool centerColumn(int columnIndex, int viewportPrimary);
     // Clamps the offset into [0, maxScroll]. A centered rest may lie outside that range, but only as far as centering
     // the first or last column does.
@@ -76,6 +84,8 @@ namespace umbriel {
     // Re-applies it to the survivor of a removed focused column, against the column that took the removed one's place.
     void reevaluateAfterRemoval(int columnIndex, int viewportPrimary);
     void snapVisible(int columnIndex, int viewportPrimary);
+    // Snaps a column entering or leaving a viewport-filling state, putting the strip back where it rested before.
+    void snapAcrossViewportFill(int columnIndex, int viewportPrimary);
     double scrollAmountToEnsureVisible(int columnIndex, int viewportPrimary) const;
     void arrange(const wlr_box& usable) override;
     wlr_box targetBox(const View* view) const override;
@@ -95,6 +105,8 @@ namespace umbriel {
 
     uint32_t resizeEdgesAt(const View* view, double cx, double cy) const override;
     uint32_t sanitizeResizeEdges(const View* view, uint32_t edges) const override;
+    // An edge drag also moves the strip's start edge: the tile slides back on release.
+    uint32_t sanitizeEdgeDragEdges(const View* /*view*/, uint32_t edges) const override { return edges; }
     std::unique_ptr<ResizeGrab> beginResize(View* view, uint32_t edges, const wlr_box& usable) override;
 
     bool setRowBoundary(int columnIndex, int upperRow, double upperWeight, double lowerWeight);
@@ -127,6 +139,7 @@ namespace umbriel {
     int totalWidth(int viewportPrimary) const;
     int rawTotalWidth(int viewportPrimary) const;
     int centeringOffset(int viewportPrimary) const;
+    bool setRestOffset(double scroll);
     double centeredScroll(int columnIndex, int viewportPrimary) const;
     double targetScrollForEnsureVisible(int columnIndex, int viewportPrimary, bool center, bool force = false) const;
     // Which neighbor stands in for the side focus came from. A direction rather than an index: a width change is judged

@@ -5,10 +5,10 @@
 #include "input/cursor.h"
 #include "input/eis_socket.h"
 #include "input/event_time.h"
-#include "input/keyboard.h"
 #include "input/keyboard_layout.h"
 #include "input/seat.h"
-#include "scene/quit_confirm.h"
+#include "server/keyboards.h"
+#include "server/overlays.h"
 #include "server/server.h"
 #include "wlr.h"
 #include "xwayland/xwayland.h"
@@ -300,7 +300,7 @@ namespace umbriel {
         const auto& mods = source->modifiers;
         wlr_keyboard_notify_modifiers(&device.keyboard, 0, 0, mods.locked, mods.group);
       } else {
-        const XkbNames names = resolveXkbNames(config().input.keyboard, nullptr, server.systemKeymap());
+        const XkbNames names = resolveXkbNames(config().input.keyboard, nullptr, server.keyboards().systemKeymap());
         const xkb_rule_names rules{
             .rules = nullptr,
             .model = names.model.empty() ? nullptr : names.model.c_str(),
@@ -495,7 +495,7 @@ namespace umbriel {
       if (locked || server.sessionLocked()) {
         return;
       }
-      if (server.quitConfirm() != nullptr && server.quitConfirm()->visible()) {
+      if (server.overlays().confirmationVisible()) {
         const bool emulating = device->emulating;
         device->release();
         device->emulating = emulating;
@@ -671,14 +671,8 @@ namespace umbriel {
       }
     }
   }
-  void EisInput::addKeyboard(wlr_input_device* device) {
-    m_impl->server.addKeyboard(device);
-    m_impl->server.updateSeatCapabilities();
-  }
-  void EisInput::addPointer(wlr_input_device* device) { m_impl->server.addPointer(device); }
-  wlr_keyboard* EisInput::sourceKeyboard() const {
-    Keyboard* source = m_impl->server.m_keyboardLayoutSource;
-    return source != nullptr ? source->wlr() : nullptr;
-  }
+  void EisInput::addKeyboard(wlr_input_device* device) { m_impl->server.addEmulatedKeyboard(device); }
+  void EisInput::addPointer(wlr_input_device* device) { m_impl->server.addEmulatedPointer(device); }
+  wlr_keyboard* EisInput::sourceKeyboard() const { return m_impl->server.keyboards().layoutSource(); }
 
 } // namespace umbriel

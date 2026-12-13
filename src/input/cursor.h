@@ -1,7 +1,7 @@
 #pragma once
-#include "layout/drop_target.h"
 #include "scene/ssd_frame_geometry.h"
 #include "view/window_region.h"
+#include "workspace/drop_target.h"
 
 #include <cstdint>
 #include <memory>
@@ -35,6 +35,8 @@ namespace umbriel {
   class Workspace;
   struct Keybind;
   struct ResizeGrab;
+  struct SceneHit;
+  struct SsdFrameHit;
 
   class Cursor {
     struct PassthroughGrab {};
@@ -58,7 +60,9 @@ namespace umbriel {
       // retarget, so toggling out and back restores the source column width.
       Workspace* sourceWorkspace = nullptr;
       int sourceColumn = -1;
+      int sourceRow = -1;
       std::optional<DropColumnWidth> sourceWidth;
+      ColumnHeights sourceHeights;
       DropTarget drop;
       std::optional<WindowRegion> region;
       Output* regionOutput = nullptr;
@@ -98,6 +102,9 @@ namespace umbriel {
       double startY = 0;
       uint32_t edges = 0;
       std::unique_ptr<ResizeGrab> session;
+      // Started on a tile's edge without the modifier: grows the tile no further than one viewport, keeps its last
+      // frame against the fixed edge, and slides it back over the space it opened at its start on release.
+      bool edgeDrag = false;
     };
     struct ScrollDragGrab {
       uint32_t button = 0;
@@ -184,6 +191,8 @@ namespace umbriel {
     // A tiled resize updates every view in its workspace without size
     // animations trailing the pointer.
     bool isResizingWorkspace(const Workspace* workspace) const;
+    // A tiled resize started by dragging an edge without the modifier.
+    bool isEdgeResizingWorkspace(const Workspace* workspace) const;
 
     void attachInputDevice(wlr_input_device* device);
     void applyConfig();
@@ -199,12 +208,14 @@ namespace umbriel {
     View* toplevelDragView() const { return m_toplevelDrag ? grabbedView() : nullptr; }
     void handleDataDragStarted();
     void handleDataDragEnded();
+    void forgetDataDragEdgeScrollWorkspace(const Workspace* workspace);
     void setCursorSurface(wlr_surface* surface, int32_t hotspotX, int32_t hotspotY, wl_client* owner);
     void setXcursor(const char* name);
     void noteActivity();
     void hideCursor();
     bool beginMove(View* view, uint32_t button, bool deferUntilThreshold = false);
-    bool beginResize(View* view, uint32_t edges, uint32_t button);
+    // An edge drag takes `edges` as tiledEdgeAtPointer resolved them.
+    bool beginResize(View* view, uint32_t edges, uint32_t button, bool edgeDrag = false);
     // A null seat client is an X11 move/resize request, which carries no serial.
     void beginClientMove(View* view, wlr_seat_client* seatClient, uint32_t serial);
     void beginClientResize(View* view, wlr_seat_client* seatClient, uint32_t serial, uint32_t edges);
@@ -243,6 +254,8 @@ namespace umbriel {
     // nobody aimed at a window: a workspace switch, a close, a layout command. Any later focus choice cancels it.
     void refocusAfterSceneChange();
     void cancelSceneRefocus() { m_sceneRefocusPending = false; }
+    // Recheck the live scene and interaction state before a timed hover raise.
+    View* hoverRaiseTarget() const;
     // A keyboard escape from confinement must wait for an actual pointer re-entry before hover can refocus it.
     void releaseRuleConfinement(View& view);
     // Compositor-owned cursor override for grabs the Cursor does not track
@@ -323,9 +336,24 @@ namespace umbriel {
     void processMotion(uint32_t timeMsec, double oldX, double oldY, bool allowFocusChange = true);
     void processButton(const void* source, uint32_t timeMsec, uint32_t button, wl_pointer_button_state state);
     void dispatchButton(const void* source, uint32_t timeMsec, uint32_t button, wl_pointer_button_state state);
+    // Button stages of dispatchButton, in order. A bool stage returns true when it handled the event and dispatch
+    // stops.
+    bool pressMouseBind(const void* source, uint32_t button);
+    void releaseSsdButton();
+    bool buttonDuringDataDrag(uint32_t timeMsec, uint32_t button, wl_pointer_button_state state);
+    bool buttonInOverview(uint32_t timeMsec, uint32_t button, wl_pointer_button_state state);
+    void releaseButton(uint32_t timeMsec, uint32_t button);
+    bool pressSsdFrame(uint32_t timeMsec, uint32_t button, bool modHeld, View** view);
+    bool pressTabBar(uint32_t button, wlr_surface* surface, View* view, LayerSurface* layer);
+    bool pressModGrab(uint32_t timeMsec, uint32_t button, View* view);
+    void deliverPress(
+        uint32_t timeMsec, uint32_t button, wlr_surface* surface, double sx, double sy, View* view, LayerSurface* layer
+    );
     void updatePointerOutput(bool allowFocusChange = true);
+    // Refreshes `hit`, when given, if focusing changed the scene under the pointer.
     View* hoverFocus(
-        View* view, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer, double oldX, double oldY
+        View* view, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer, double oldX, double oldY,
+        SceneHit* hit = nullptr
     );
     // Whether focus stays put while the pointer rests over `view`: a confinement the keyboard escaped, or a parent of
     // the focused transient (except after an explicit strip scroll revealed the parent).
@@ -338,6 +366,8 @@ namespace umbriel {
     // Take the window out of the layout and into the drag presentation, once
     // the pointer has committed to the drag.
     void beginDrag(MoveGrab& grab);
+    void showMoveHint(Output* output, const wlr_box& box);
+    void hideMoveHint();
     void updateDropTarget();
     void updateDropZonePreview();
     void clearDropZonePreview();
@@ -376,10 +406,21 @@ namespace umbriel {
     // layout cannot resize. Shared with beginResize so a deferred grab and a
     // live one cannot drift apart.
     uint32_t tiledResizeEdges(View* view, double x, double y) const;
+    struct TiledEdgeHit {
+      View* view = nullptr;
+      uint32_t edges = 0;
+      // The tile on the other side of a single edge, if any.
+      View* across = nullptr;
+    };
+    // The tile and edges a plain drag at the pointer resizes, when tiled_edge_resize is on and the pointer is on a
+    // tile's border or the gap beside it, uncovered, at an edge its layout can resize.
+    std::optional<TiledEdgeHit> tiledEdgeAtPointer() const;
+    bool pressTiledEdge(uint32_t timeMsec, uint32_t button);
     // A Mod+right click that resized nothing still reveals the focused tile,
     // since a grab focus skips the reveal.
     void revealClickedTile(View* view);
-    void updateInteractiveCursor(View* under);
+    // `frameHit`, when given, is the title bar or border under the pointer, already resolved against the current scene.
+    void updateInteractiveCursor(View* under, const std::optional<SsdFrameHit>* frameHit = nullptr);
     void setCompositorCursor(const char* name);
     void restoreClientCursor();
     // True while a client owns an implicit pointer grab, which pins focus.
@@ -422,6 +463,7 @@ namespace umbriel {
     EdgeScrollTargets edgeScrollTargets() const;
     void updateDataDragEdgeScroll();
     void cancelDataDragEdgeScroll();
+    void settleDataDragEdgeScrollStrip();
     static int onDataDragEdgeScrollTimer(void* data);
     int handleDataDragEdgeScrollTimer();
     void setActiveConstraint(wlr_pointer_constraint_v1* constraint);
@@ -483,6 +525,12 @@ namespace umbriel {
       double y = 0;
       View* view = nullptr;
     } m_lastTitleBarClick;
+    struct TiledEdgeClick {
+      uint32_t timeMsec = 0;
+      double x = 0;
+      double y = 0;
+      View* view = nullptr;
+    } m_lastTiledEdgeClick;
     struct SsdButtonPress {
       View* view = nullptr;
       SsdFramePart part = SsdFramePart::None;

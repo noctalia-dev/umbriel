@@ -77,6 +77,25 @@ inspect
 jq -e 'any(.[]; .application == "org.test.App" and .live and
   any(.shortcuts[]; .pending and .source == "config" and .candidate == "Ctrl+M" and .trigger == null))' \
   "$REPORT" > /dev/null
+
+# A theme reload must not cancel the pending review or register its shortcut.
+cat >> "$UMBRIEL_CONFIG" <<'EOF'
+
+[colors]
+background = "#123456"
+
+[[window_rule]]
+match.app_id = "^org.test.App$"
+opacity = 0.9
+EOF
+"$UMBRIEL" msg config-reload > /dev/null
+sync_bridge theme-reload
+expect_count "$LOG" 'bound session=0 ' 0
+inspect
+jq -e 'any(.[]; .application == "org.test.App" and .live and
+  any(.shortcuts[]; .pending and .source == "config" and .candidate == "Ctrl+M" and .trigger == null))' \
+  "$REPORT" > /dev/null
+
 # A rejected config edit keeps the pending review alive.
 cat > "$BINDS" <<'EOF'
 [global_shortcuts."org.test.App"]

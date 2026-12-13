@@ -38,6 +38,11 @@ wait_for_windows() {
   return 1
 }
 
+# Moving the only window off workspace 1 leaves it empty, and the dynamic inventory prunes it once the slide settles;
+# a floor keeps the workspaces the adjacent moves below travel between, whether an action lands mid-slide or after it.
+printf '\n[output.HEADLESS-1]\nmin_workspaces = 3\n' >> "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+
 # Single-output rejection: this check's instance boots exactly one headless output, so every directional output action must fail with a "no output" message, and
 # the cycling ones with "no other output". This also proves parse + dispatch reach the handler.
 for action in \

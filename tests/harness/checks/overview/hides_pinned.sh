@@ -112,7 +112,7 @@ sleep 0.1
 grim "$CLOSED"
 assert_blue_visible after-overview "$CLOSED"
 
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 sleep 0.1
 grim "$SWITCHED"
 assert_blue_visible after-workspace-switch "$SWITCHED"

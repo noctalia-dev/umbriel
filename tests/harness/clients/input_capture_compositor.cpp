@@ -5,6 +5,7 @@
 #include "input/input_capture.h"
 #include "output/output.h"
 #include "scene/quit_confirm.h"
+#include "server/overlays.h"
 #include "server/server.h"
 #include "wlr.h"
 
@@ -129,7 +130,7 @@ namespace {
         words >> marker;
         std::println("mark {}", marker);
       } else if (action == "status") {
-        const auto* confirmation = m_server.quitConfirm();
+        const auto* confirmation = m_server.overlays().confirmation();
         std::println(
             "status confirmation={:d} active={:d} x={:.3f} y={:.3f}",
             confirmation != nullptr && confirmation->visible(),
@@ -147,7 +148,7 @@ namespace {
       } else if (action == "shortcut-status") {
         std::string tag;
         words >> tag;
-        const auto* confirm = m_server.quitConfirm();
+        const auto* confirm = m_server.overlays().confirmation();
         const bool visible =
             confirm != nullptr && confirm->visible() && confirm->kind() == umbriel::QuitConfirm::Kind::GlobalShortcuts;
         std::println(

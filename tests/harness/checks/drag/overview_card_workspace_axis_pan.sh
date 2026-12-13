@@ -80,7 +80,8 @@ dropped=$(jq -r '.[] | select(.title == "card-wsaxis-1") | .workspace' <<< "$win
 focused=$(jq -r '.[] | select(.title == "card-wsaxis-1") | .focused // false' <<< "$windows")
 echo "probe: dropped workspace $dropped (pointer at $((press_x + 30)),$press_y -> world $(((press_x + 30 - 320) * 2)),$(((press_y - 180) * 2)))"
 
-if [[ $dropped != *":2" ]]; then
+ws2=$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.index == 2) | .id')
+if [[ $dropped != "$ws2" ]]; then
   echo "RED: finger travel during a held card drag did not pan the workspace filmstrip: drop stayed on $dropped"
   exit 1
 fi

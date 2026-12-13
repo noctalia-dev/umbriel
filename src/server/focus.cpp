@@ -9,6 +9,7 @@
 #include "overview/overview.h"
 #include "scene/node.h"
 #include "scene/ssd_frame.h"
+#include "server/keyboards.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -16,6 +17,7 @@
 #include "workspace/workspace.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace umbriel {
 
@@ -26,6 +28,8 @@ namespace umbriel {
       switch (reason) {
       case FocusReason::Directional:
         return "directional";
+      case FocusReason::MinimizeHandoff:
+        return "minimize-handoff";
       case FocusReason::PointerPress:
         return "pointer-press";
       case FocusReason::PointerHover:
@@ -40,6 +44,8 @@ namespace umbriel {
         return "gesture";
       case FocusReason::Startup:
         return "startup";
+      case FocusReason::Refocus:
+        return "refocus";
       case FocusReason::XdgActivation:
         return "xdg-activation";
       case FocusReason::ForeignActivation:
@@ -53,10 +59,9 @@ namespace umbriel {
     if (view == nullptr || m_server.sessionLocked()) {
       return;
     }
-    // Focus policy (workspace, MRU, reveal) belongs to the window that holds the placement; the keyboard goes to the
-    // dialog attached on top of it, if any.
-    view = view->placementRoot();
+    // Workspace, MRU and reveal follow the placement root. The actual target decides who takes the keyboard.
     View* seatTarget = view->inputDelegate();
+    view = view->placementRoot();
 
     if (!seatTarget->acceptsKeyboardFocus()) {
       return;
@@ -71,6 +76,8 @@ namespace umbriel {
         }
       }
     }
+
+    cancelHoverRaise();
 
     // Focusing a window shows it.
     if (view->minimized()) {
@@ -112,11 +119,19 @@ namespace umbriel {
     if (reason == FocusReason::XdgActivation || reason == FocusReason::ForeignActivation) {
       view->applyDeferredUnfullscreen();
     }
+    // IPC or a taskbar picking a tile under a fullscreen tile shows it. Mapping, refocus, and application activation
+    // leave the fullscreen alone.
+    if (Workspace* workspace = view->workspace(); workspace != nullptr && reason == FocusReason::ForeignActivation) {
+      workspace->endFullscreenOver(*view);
+    }
 
-    // Raise is decided once: only follows_mouse may focus without lifting the window. Every other reason (clicks,
-    // keybinds, activation, workspace switches, mapping) raises.
+    // Hover can focus without raising, or defer the raise until the pointer dwells. Refocus has its own raise policy.
     const bool followsPointer = reason == FocusReason::PointerHover || reason == FocusReason::PointerScene;
-    const bool raise = !followsPointer || config().input.focus.hoverRaises;
+    const auto& focus = config().input.focus;
+    const bool delayedRaise = followsPointer && focus.hoverRaises && focus.hoverRaiseDelayMs > 0;
+    const bool raise = followsPointer    ? focus.hoverRaises && !delayedRaise
+        : reason == FocusReason::Refocus ? focus.refocusRaises
+                                         : reason != FocusReason::MinimizeHandoff;
     m_lastRaise = raise;
     // A focus choice made after a scene change outranks the pending refocus of the window under the pointer.
     if (reason != FocusReason::PointerScene) {
@@ -129,12 +144,21 @@ namespace umbriel {
     const bool overviewActive = m_server.overview() != nullptr && m_server.overview()->active();
     if (LayerSurface* layer = exclusiveKeyboardLayer()) {
       layer->focus();
+      // The workspace focus set below reaches the keyboard only through the pointer output's workspace, so remember
+      // the choice for refocus() when the layer releases the seat.
+      m_deferredView = view;
+      m_deferredReason = reason;
     } else {
+      m_deferredView = nullptr;
       seatTarget->applySeatFocus(!overviewActive, raise);
     }
     Workspace* workspace = view->workspace();
     if (workspace != nullptr && (!view->pinned() || workspace->active())) {
       workspace->setFocusedView(view, raise, !followsPointer);
+    }
+    if (delayedRaise && !overviewActive && m_deferredView == nullptr) {
+      m_hoverRaiseView = view;
+      armHoverRaise();
     }
     m_server.refreshOutputPolicies();
     if (overviewActive) {
@@ -161,10 +185,12 @@ namespace umbriel {
     }
     switch (reason) {
     case FocusReason::Directional:
+    case FocusReason::MinimizeHandoff:
     case FocusReason::PointerPress:
     case FocusReason::PointerHover:
     case FocusReason::DragDrop:
     case FocusReason::Startup:
+    case FocusReason::Refocus:
     case FocusReason::XdgActivation:
     case FocusReason::ForeignActivation:
       workspace->activateFocusedColumn();
@@ -182,6 +208,77 @@ namespace umbriel {
       // No reveal: scrolling the strip would put another window under the stationary pointer and focus that one next.
       break;
     }
+  }
+
+  void FocusManager::armHoverRaise() {
+    if (m_hoverRaiseTimer != nullptr) {
+      return;
+    }
+    m_hoverRaiseTimer = wl_event_loop_add_timer(wl_display_get_event_loop(m_server.display()), onHoverRaiseTimer, this);
+    if (m_hoverRaiseTimer != nullptr
+        && wl_event_source_timer_update(m_hoverRaiseTimer, config().input.focus.hoverRaiseDelayMs) < 0) {
+      disarmHoverRaise();
+    }
+  }
+
+  void FocusManager::disarmHoverRaise() {
+    if (m_hoverRaiseTimer != nullptr) {
+      wl_event_source_remove(m_hoverRaiseTimer);
+      m_hoverRaiseTimer = nullptr;
+    }
+  }
+
+  void FocusManager::cancelHoverRaise() {
+    disarmHoverRaise();
+    m_hoverRaiseView = nullptr;
+  }
+
+  void FocusManager::notePointerHover(View* view, bool entered) {
+    if (m_hoverRaiseView == nullptr) {
+      return;
+    }
+    if (view == nullptr || view->placementRoot() != m_hoverRaiseView) {
+      disarmHoverRaise();
+    } else if (entered) {
+      armHoverRaise();
+    }
+  }
+
+  int FocusManager::onHoverRaiseTimer(void* data) {
+    static_cast<FocusManager*>(data)->applyHoverRaise();
+    return 0;
+  }
+
+  void FocusManager::applyHoverRaise() {
+    disarmHoverRaise();
+    View* view = m_hoverRaiseView;
+    const auto& focus = config().input.focus;
+    if (view == nullptr
+        || !focus.followsMouseEnabled()
+        || !focus.hoverRaises
+        || focus.hoverRaiseDelayMs == 0
+        || !view->mapped()
+        || view->minimized()) {
+      cancelHoverRaise();
+      return;
+    }
+    View* hovered = m_server.cursor()->hoverRaiseTarget();
+    if (hovered == nullptr || hovered->placementRoot() != view) {
+      return;
+    }
+    View* seatTarget = hovered->inputDelegate();
+    if (seatFocusedWindow(m_server) != seatTarget || !seatTarget->activated() || !seatTarget->acceptsKeyboardFocus()) {
+      return;
+    }
+
+    // Raise the already focused window without replaying keyboard focus, MRU promotion or layout reveal.
+    cancelHoverRaise();
+    m_lastRaise = true;
+    seatTarget->raiseToTop();
+    if (Workspace* workspace = view->workspace(); workspace != nullptr && (!view->pinned() || workspace->active())) {
+      workspace->setFocusedView(view, true, false);
+    }
+    m_server.refreshOutputPolicies();
   }
 
   void FocusManager::xwaylandHintsChanged(View* view) {
@@ -271,6 +368,7 @@ namespace umbriel {
       if (!view->mapped()
           || !view->acceptsKeyboardFocus()
           || view->blocked()
+          || (view->attachedUtility() && (!view->presented() || view->placementRoot()->layoutCovered()))
           || view->placementRoot()->minimized()
           || (!view->onActiveWorkspace() && !view->pinned())) {
         return false;
@@ -325,6 +423,14 @@ namespace umbriel {
       layer->focus();
       return;
     }
+    // A window chosen under a released exclusive layer wins over the pointer output's workspace focus, unless a
+    // window took the keyboard meanwhile.
+    if (View::fromSurface(m_server.seat()->wlr()->keyboard_state.focused_surface) == nullptr) {
+      if (View* deferred = takeDeferredView()) {
+        focusView(deferred, m_deferredReason);
+        return;
+      }
+    }
     if (retainCurrentKeyboardFocus()) {
       return;
     }
@@ -341,6 +447,37 @@ namespace umbriel {
       }
     }
     refocusFallback(nullptr);
+  }
+
+  void FocusManager::noteSeatHandoffToLayer(View* from) {
+    if (from == nullptr) {
+      return;
+    }
+    m_deferredView = from->placementRoot();
+    m_deferredReason = FocusReason::Refocus;
+  }
+
+  View* FocusManager::takeDeferredView() {
+    View* candidate = std::exchange(m_deferredView, nullptr);
+    // Keybinds still run under the layer: a window minimized or left on an inactive workspace meanwhile must not be
+    // brought back, exactly as retainCurrentKeyboardFocus() would not keep it.
+    if (candidate == nullptr
+        || !candidate->mapped()
+        || !candidate->acceptsKeyboardFocus()
+        || candidate->placementRoot()->minimized()
+        || (!candidate->onActiveWorkspace() && !candidate->pinned())) {
+      return nullptr;
+    }
+    return candidate;
+  }
+
+  void FocusManager::forgetView(View* view) {
+    if (m_hoverRaiseView == view) {
+      cancelHoverRaise();
+    }
+    if (m_deferredView == view) {
+      m_deferredView = nullptr;
+    }
   }
 
   void FocusManager::refocus(Output* preferred) {
@@ -400,7 +537,7 @@ namespace umbriel {
           && focused->onActiveWorkspace()
           && !focused->minimized()
           && focused->inputDelegate()->acceptsKeyboardFocus()) {
-        focusView(focused);
+        focusView(focused, FocusReason::Refocus);
         return true;
       }
       for (const auto& entry : m_server.registry().placementRoots()) {
@@ -408,7 +545,7 @@ namespace umbriel {
             && !entry->minimized()
             && entry->workspace() == workspace
             && entry->inputDelegate()->acceptsKeyboardFocus()) {
-          focusView(entry.get());
+          focusView(entry.get(), FocusReason::Refocus);
           return true;
         }
       }
@@ -436,6 +573,9 @@ namespace umbriel {
   }
 
   void FocusManager::deactivateViews(View* except) {
+    if (m_hoverRaiseView != nullptr && m_hoverRaiseView->inputDelegate() != except) {
+      cancelHoverRaise();
+    }
     for (const auto& entry : m_server.registry().all()) {
       if (entry.get() == except || !entry->mapped()) {
         continue;
@@ -458,7 +598,7 @@ namespace umbriel {
     if (seat->drag == nullptr && wlr_seat_keyboard_has_grab(seat)) {
       wlr_seat_keyboard_end_grab(seat);
     }
-    m_server.notifyKeyboardClearFocus();
+    m_server.keyboards().notifyClearFocus();
     m_server.refreshOutputPolicies();
   }
 
@@ -469,16 +609,21 @@ namespace umbriel {
     clearKeyboardFocus();
   }
 
-  std::optional<SsdFrameHit> FocusManager::ssdFrameAt(double lx, double ly) const {
+  SceneHit FocusManager::sceneHitAt(double lx, double ly) const {
+    SceneHit hit{.lx = lx, .ly = ly};
+    const View* carried = m_server.cursor()->toplevelDragView();
+    hit.node = wlr_scene_node_at_excluding(
+        &m_server.scene()->tree.node, lx, ly, &hit.sx, &hit.sy,
+        carried != nullptr ? &carried->sceneTree()->node : nullptr
+    );
+    return hit;
+  }
+
+  std::optional<SsdFrameHit> FocusManager::ssdFrameAt(const SceneHit& hit) const {
     if (m_server.sessionLocked()) {
       return std::nullopt;
     }
-    const View* carried = m_server.cursor()->toplevelDragView();
-    double sx = 0;
-    double sy = 0;
-    wlr_scene_node* node = wlr_scene_node_at_excluding(
-        &m_server.scene()->tree.node, lx, ly, &sx, &sy, carried != nullptr ? &carried->sceneTree()->node : nullptr
-    );
+    wlr_scene_node* node = hit.node;
     if (node == nullptr) {
       return std::nullopt;
     }
@@ -492,12 +637,13 @@ namespace umbriel {
       }
       auto* view = static_cast<View*>(tag);
       if (!view->mapped()
+          || view->minimized()
           || (!view->pinned() && !view->onActiveWorkspace())
           || view->ssdFrame() == nullptr
           || !view->ssdFrame()->contains(node)) {
         return std::nullopt;
       }
-      const auto point = view->ssdFramePointAt(lx, ly);
+      const auto point = view->ssdFramePointAt(hit.lx, hit.ly);
       if (point.part == SsdFramePart::None) {
         return std::nullopt;
       }
@@ -506,17 +652,18 @@ namespace umbriel {
     return std::nullopt;
   }
 
-  View*
-  FocusManager::viewAt(double lx, double ly, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer) {
+  View* FocusManager::viewAt(const SceneHit& hit, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer) {
     if (layer != nullptr) {
       *layer = nullptr;
     }
 
-    const View* carried = m_server.cursor()->toplevelDragView();
-    wlr_scene_node* node = wlr_scene_node_at_excluding(
-        &m_server.scene()->tree.node, lx, ly, sx, sy, carried != nullptr ? &carried->sceneTree()->node : nullptr
-    );
-    if (node == nullptr || node->type != WLR_SCENE_NODE_BUFFER) {
+    wlr_scene_node* node = hit.node;
+    if (node == nullptr) {
+      return nullptr;
+    }
+    *sx = hit.sx;
+    *sy = hit.sy;
+    if (node->type != WLR_SCENE_NODE_BUFFER) {
       return nullptr;
     }
 
@@ -550,9 +697,9 @@ namespace umbriel {
       return nullptr;
     }
     auto* view = static_cast<View*>(sceneNode);
-    // Workspace transitions and scratchpad fade-outs keep an inactive view's scene enabled until the animation
-    // finishes. They are visual snapshots, not interactive windows.
-    if (!view->pinned() && !view->onActiveWorkspace()) {
+    // Workspace transitions, scratchpad fade-outs, and minimize fades keep a hidden view's scene enabled until the
+    // animation finishes. They are visual snapshots, not interactive windows.
+    if (view->minimized() || (!view->pinned() && !view->onActiveWorkspace())) {
       *surface = nullptr;
       return nullptr;
     }
@@ -560,7 +707,7 @@ namespace umbriel {
     if (ScratchpadManager* pad = m_server.scratchpadManager(); pad != nullptr
         && !view->pinned()
         && !pad->contains(view)
-        && pad->modalOn(m_server.outputFromWlr(wlr_output_layout_output_at(m_server.outputLayout(), lx, ly)))) {
+        && pad->modalOn(m_server.outputFromWlr(wlr_output_layout_output_at(m_server.outputLayout(), hit.lx, hit.ly)))) {
       *surface = nullptr;
       return nullptr;
     }

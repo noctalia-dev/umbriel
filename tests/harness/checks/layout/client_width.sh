@@ -74,7 +74,7 @@ if [[ $(window_width target-client-width) != 800 ]]; then
   echo "client-selected width changed after first arrange: $("$UMBRIEL" windows --json)"
   exit 1
 fi
-if [[ $(window_workspace target-client-width) != HEADLESS-2:* ]]; then
+if [[ $("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "target-client-width") | .output') != HEADLESS-2 ]]; then
   echo "client did not land on the rule-selected output: $("$UMBRIEL" windows --json)"
   exit 1
 fi

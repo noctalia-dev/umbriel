@@ -17,9 +17,6 @@ A Wayland compositor designed for daily use, with scrolling, dwindle, master, an
 
 It runs independently and pairs with [Noctalia](https://github.com/noctalia-dev/noctalia), which provides a first-class desktop shell on top. Under the hood: C++23, [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots), and `umbrielfx`, an in-tree hard fork of [SceneFX](https://github.com/wlrfx/scenefx).
 
-> [!IMPORTANT]
-> The project is young and actively evolving. It is usable today, but configuration keys, keybinds, and behavior may change between releases, and rough edges remain. Current defaults are opinions, not stability promises.
-
 ## Why Umbriel?
 
 There is no single killer feature: we were disappointed with the choices available, so we built the compositor we wanted to live in. That is how Noctalia came to life, and this is its compositor side.
@@ -30,13 +27,13 @@ To understand the values and philosophy guiding the project, read our [ethos](ht
 
 ## Features
 
-- **Layouts:** scrolling, dwindle, master, and [stacking](docs/user/layout.md#stacking-layout) per workspace, with [tab groups](docs/user/layout.md#tab-groups), [scratchpads](docs/user/scratchpad.md), and mouse-driven resizing and reordering
+- **Layouts:** [scrolling](docs/user/layout-scrolling.md), [dwindle](docs/user/layout-dwindle.md), [master](docs/user/layout-master.md), and [stacking](docs/user/layout-stacking.md) per workspace, with [tab groups](docs/user/tab-groups.md), [scratchpads](docs/user/scratchpad.md), and mouse-driven resizing and reordering
 - **Workspaces and outputs:** independent workspaces per output, hotplug restoration, fractional scaling, and [virtual outputs](docs/user/outputs.md#virtual-outputs) for [game streaming](docs/user/streaming.md)
-- **Windows:** [window rules](docs/user/window-rules.md), [layer rules](docs/user/layer-rules.md), optional [title bars](docs/user/appearance.md#title-bar), [stacking drop zones](docs/user/layout.md#drop-zones-and-region-placement), and an animated overview
+- **Windows:** [window rules](docs/user/window-rules.md), [layer rules](docs/user/layer-rules.md), optional [title bars](docs/user/title-bars.md), [stacking drop zones](docs/user/layout-stacking.md#drop-zones-and-region-placement), and an animated overview
 - **Visuals:** blur, shadows, rounded corners, double borders, animations, and [GLSL effect presets](docs/user/effects.md)
-- **Gaming and display:** opt-in [HDR](docs/user/outputs.md#hdr), [variable refresh rate](docs/user/outputs.md#variable-refresh-rate), [tearing](docs/user/outputs.md#tearing), [direct scanout](docs/user/outputs.md#direct-scanout), and explicit sync, where hardware and clients support them
+- **Gaming and display:** opt-in [HDR](docs/user/display-features.md#hdr), [variable refresh rate](docs/user/display-features.md#variable-refresh-rate), [tearing](docs/user/display-features.md#tearing), [direct scanout](docs/user/display-features.md#direct-scanout), and explicit sync, where hardware and clients support them
 - **Input:** keyboard, touchpad gestures, touch, tablets, input methods, and pointer locking and confinement
-- **Integration:** on-demand Xwayland, [sandboxed connections](docs/user/security.md), layer shell, session lock, and screen sharing through [xdg-desktop-portal-umbriel](https://github.com/noctalia-dev/xdg-desktop-portal-umbriel)
+- **Integration:** on-demand [Xwayland](docs/user/xwayland.md), [sandboxed connections](docs/user/security.md), layer shell, session lock, and screen sharing through [xdg-desktop-portal-umbriel](https://github.com/noctalia-dev/xdg-desktop-portal-umbriel)
 - **Configuration:** live-reloaded TOML with includes and diagnostics, plus IPC and runtime inspection
 
 ## Install and run
@@ -50,6 +47,8 @@ Copy [`examples/config.toml`](examples/config.toml) to `~/.config/umbriel/config
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development builds, code style, and checks, and [SCOPE.md](SCOPE.md) for what the project takes on and declines; please skim it before opening a feature request. Bug reports are always welcome, and help and design discussion happen on [Discord](https://discord.noctalia.dev).
+
+See [MAINTAINERS.md](MAINTAINERS.md) for trusted release signers and the signature policy.
 
 ## Acknowledgements
 

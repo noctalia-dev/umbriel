@@ -30,7 +30,7 @@ APP_ID=spawn-workspace-home "$CLIENT" spawn-workspace-home > "$HOME_LOG" 2>&1 &
 wait_for_app spawn-workspace-home
 home_workspace=$("$UMBRIEL" windows --json | jq -r '.[] | select(.app_id == "spawn-workspace-home") | .workspace')
 
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 "$UMBRIEL" settle > /dev/null
 launch_workspace=$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.active) | .id')
 if [[ -z $launch_workspace || $launch_workspace == "$home_workspace" ]]; then
@@ -71,7 +71,7 @@ temp_id=$("$UMBRIEL" windows --json | jq -r '.[] | select(.app_id == "spawn-work
 trailing_index=$("$UMBRIEL" workspaces --json | jq -r --arg id "$trailing_workspace" '.[] | select(.id == $id) | .index')
 "$UMBRIEL" msg window-focus "$temp_id" > /dev/null
 "$UMBRIEL" msg window-toggle-fullscreen > /dev/null
-"$UMBRIEL" msg window-move-to-workspace-silent "$trailing_index" > /dev/null
+"$UMBRIEL" msg window-move-to-workspace-silent --index "$trailing_index" > /dev/null
 for _ in $(seq 80); do
   windows=$("$UMBRIEL" windows --json)
   [[ $(jq -r '.[] | select(.app_id == "spawn-workspace-temp") | .workspace' <<< "$windows") == "$trailing_workspace" ]] \
@@ -83,7 +83,7 @@ if [[ $(jq -r '.[] | select(.app_id == "spawn-workspace-temp") | .workspace' <<<
   exit 1
 fi
 
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 "$UMBRIEL" settle > /dev/null
 workspaces=$("$UMBRIEL" workspaces --json)
 if ! jq -e --arg pending "$launch_workspace" --arg occupied "$trailing_workspace" '
@@ -136,8 +136,8 @@ fi
 
 trailing_index=$("$UMBRIEL" workspaces --json | jq -r --arg id "$trailing_workspace" '.[] | select(.id == $id) | .index')
 "$UMBRIEL" msg window-focus "$target_id" > /dev/null
-"$UMBRIEL" msg window-move-to-workspace-silent "$trailing_index" > /dev/null
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg window-move-to-workspace-silent --index "$trailing_index" > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 "$UMBRIEL" settle > /dev/null
 
 windows=$("$UMBRIEL" windows --json)

@@ -74,9 +74,11 @@ directions() {
 }
 
 mover_workspace() {
-  "$UMBRIEL" msg window-move-to-workspace 2 > /dev/null
-  expect "move to workspace" "\$p.workspace == \"$START:2\""
-  "$UMBRIEL" msg window-move-to-workspace 1 > /dev/null
+  "$UMBRIEL" msg window-move-to-workspace --index 2 > /dev/null
+  local ws2
+  ws2=$("$UMBRIEL" workspaces --json | jq -r --arg out "$START" '.[] | select(.output == $out and .index == 2) | .id')
+  expect "move to workspace" "\$p.workspace == \"$ws2\""
+  "$UMBRIEL" msg window-move-to-workspace --index 1 > /dev/null
   expect "move back to workspace" "\$p.workspace == \"$START_WS\""
 }
 

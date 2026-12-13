@@ -13,23 +13,6 @@ readonly SHOT="$RUNTIME/color-profile.png"
 BASELINE=$(< "$UMBRIEL_CONFIG")
 readonly BASELINE
 
-# The pixel client runs in the background behind a FIFO, so any exit between starting it and its own teardown must
-# still reap it and close the writer.
-client_pid=
-CLIENT_FD=
-color_cleanup() {
-  if [[ -n ${CLIENT_FD:-} ]]; then
-    { exec {CLIENT_FD}>&-; } 2>/dev/null || true
-    CLIENT_FD=
-  fi
-  if [[ -n ${client_pid:-} ]] && kill -0 "$client_pid" 2>/dev/null; then
-    kill -TERM "$client_pid" 2>/dev/null || true
-    wait "$client_pid" 2>/dev/null || true
-  fi
-  client_pid=
-}
-trap color_cleanup EXIT
-
 # The standard fixture: Display-P3-like colorants with a gamma 1.8 TRC (wide enough to desaturate pure red under
 # "srgb", far from any named curve). FIXTURE_XY holds the colorants the generator wrote, so checks can assert the
 # round trip against its own values.
@@ -58,22 +41,16 @@ color_fields_are() {
     ' > /dev/null
 }
 
-# One client per pixel phase: `output-desc` snapshots the output description when the client starts, so a client
-# that must follow the characterization has to be started after it is live.
+# `output-desc` snapshots the output description at startup, so start the
+# client after the profile is active. The harness tears down the client.
 color_start_client() {
   local name=$1
   shift
   CLIENT_LOG="$RUNTIME/color-$name.log"
   mkfifo "$RUNTIME/color-$name.fifo"
   "$CLIENT" "$@" < "$RUNTIME/color-$name.fifo" > "$CLIENT_LOG" 2>&1 &
-  client_pid=$!
   exec {CLIENT_FD}> "$RUNTIME/color-$name.fifo"
   await_lines "$CLIENT_LOG" '{"event":"mapped"}' 1
-}
-
-color_stop_client() {
-  color_cleanup
-  "$UMBRIEL" settle > /dev/null
 }
 
 # Solid fill plus its snapshot event, so the next capture is fully painted.

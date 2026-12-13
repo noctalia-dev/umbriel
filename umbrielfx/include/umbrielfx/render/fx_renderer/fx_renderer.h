@@ -26,12 +26,22 @@ bool fx_renderer_check_ext(struct wlr_renderer* renderer, const char* ext);
 void fx_renderer_set_nvidia_sync_workaround(struct wlr_renderer* renderer, bool enabled);
 GLuint fx_renderer_get_buffer_fbo(struct wlr_renderer* renderer, struct wlr_buffer* buffer);
 void fx_renderer_clear_output_effect_buffers(struct wlr_output* output);
+// Drop expired scratch buffers between frames without advancing their idle counters.
+void fx_renderer_retire_output_scratch(struct wlr_output* output);
 
 /**
  * Begins a pass for an output swapchain buffer. HDR passes use output-local
  * scratch storage instead of attaching one copy to every swapchain buffer.
  */
 struct wlr_render_pass* fx_renderer_begin_output_buffer_pass(
+    struct wlr_output* output, struct wlr_buffer* buffer, const struct wlr_buffer_pass_options* options
+);
+
+/**
+ * Like the output pass above, but SDR also composes into owned scratch storage
+ * so blur can sample current pixels without reimporting the output image.
+ */
+struct wlr_render_pass* fx_renderer_begin_offscreen_output_buffer_pass(
     struct wlr_output* output, struct wlr_buffer* buffer, const struct wlr_buffer_pass_options* options
 );
 

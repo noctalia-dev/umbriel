@@ -142,14 +142,18 @@ EOF
   reload
   expect_sharp "window optimized blur override"
   if [[ $scale == 1 ]]; then
-    # A drag must temporarily use the live scene, then return to the window's optimized setting on release.
+    # Free dragging retains optimized blur at full opacity; translucent drags temporarily sample the live scene.
     for background in translucent opaque; do
       if [[ $background == opaque ]]; then
         sed -i 's/#00000040/#000000FF/g; s/^drag_opacity = 1.0$/drag_opacity = 0.5/' "$UMBRIEL_CONFIG"
         reload
       fi
       pointer_hold 1280 720 move 400 114 press 272 move 420 114 -- release 272
-      expect_blur "dragging an optimized window with $background background"
+      if [[ $background == translucent ]]; then
+        expect_sharp "full-opacity drag retains optimized blur"
+      else
+        expect_blur "reduced-opacity drag uses live blur"
+      fi
       pointer_release
       expect_sharp "optimized blur restored after drag"
       pointer_hold 1280 720 move 420 114 press 272 move 400 114 -- release 272

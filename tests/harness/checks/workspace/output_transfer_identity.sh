@@ -51,7 +51,7 @@ workspaces = ["THIRD"]
 follows_focus = true
 CONFIG
 msg config-reload
-msg workspace-switch WORK --output HEADLESS-1
+msg workspace-switch WORK
 work=$(state | jq -r '.[] | select(.name == "WORK") | .id')
 spawn transfer-tile
 spawn transfer-float
@@ -67,9 +67,9 @@ msg window-focus "$(window_id transfer-tile)"
 msg workspace-move-to-output-next
 "$UMBRIEL" settle
 check --arg id "$work" '
-  any(.[]; .id == $id and .name == "WORK" and .output == "HEADLESS-2" and .index == 2 and .focused)
+  any(.[]; .id == $id and .name == "WORK" and .output == "HEADLESS-2" and .focused)
   and ([.[] | select(.output == "HEADLESS-1") | .name] == ["BEFORE", "AFTER"])
-  and ([.[] | select(.output == "HEADLESS-2") | .name] == ["TARGET", "WORK", "TAIL"])
+  and ([.[] | select(.output == "HEADLESS-2") | .name] == ["WORK", "TARGET", "TAIL"])
   and any(.[]; .name == "BEFORE" and .active)'
 before=$(state | jq -r '.[] | select(.name == "BEFORE") | .id')
 "$UMBRIEL" windows --json | jq -e --arg id "$work" --arg before "$before" '
@@ -116,7 +116,7 @@ grim -o HEADLESS-2 "$UMBRIEL_RUNTIME_DIR/transfer-destination.png"
 [[ $("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/transfer-source.png" count 'r > 0.7 && g < 0.2 && b < 0.2') == 0 ]]
 (( $("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/transfer-destination.png" count 'r > 0.7 && g < 0.2 && b < 0.2') > 1000 ))
 msg workspace-move-to-output-previous
-msg workspace-switch THIRD --output HEADLESS-3
+msg workspace-switch THIRD
 empty=$(state | jq -r '.[] | select(.name == "THIRD") | .id')
 msg workspace-move-to-output-next
 check --arg id "$empty" '
@@ -124,7 +124,7 @@ check --arg id "$empty" '
   and ([.[] | select(.output == "HEADLESS-3")] | length == 1)'
 
 # The layout travels even when the destination has another configured layout.
-msg workspace-switch WORK --output HEADLESS-1
+msg workspace-switch WORK
 for layout in dwindle master scrolling stacking; do
   msg workspace-set-layout "$layout"
   msg workspace-move-to-output-right
@@ -150,7 +150,7 @@ msg overview-toggle
 # A changed configured inventory is reapplied on reload after session-only transfers.
 sed -i 's/"BEFORE", "WORK", "AFTER"/"BEFORE", "WORK", "AFTER", "NEW"/' "$UMBRIEL_CONFIG"
 msg config-reload
-check '([.[] | select(.output == "HEADLESS-1") | .name] == ["BEFORE", "WORK", "AFTER", "NEW"])
+check '([.[] | select(.output == "HEADLESS-1") | .name] == ["BEFORE", "WORK", "AFTER", "NEW", "THIRD"])
   and ([.[] | select(.output == "HEADLESS-2") | .name] == ["TARGET", "TAIL"])'
 
 # Transfer an incoming workspace while its source is still showing a workspace slide.
@@ -161,10 +161,10 @@ duration_ms = 1000
 curve = "linear"
 CONFIG
 msg config-reload
-msg workspace-switch BEFORE --output HEADLESS-1
+msg workspace-switch BEFORE
 "$UMBRIEL" settle
 "$UMBRIEL" clock-freeze
-msg workspace-switch WORK --output HEADLESS-1
+msg workspace-switch WORK
 "$UMBRIEL" clock-advance 250
 msg workspace-move-to-output-right
 "$UMBRIEL" clock-advance 1200
@@ -185,13 +185,11 @@ position = [1280, 0]
 position = [2560, 0]
 [[workspace]]
 name = "DYNAMIC"
-output = "HEADLESS-1"
+home_output = "HEADLESS-1"
 layout.mode = "dwindle"
-[[workspace]]
-name = "DUPLICATE"
 CONFIG
 msg config-reload
-msg workspace-switch DYNAMIC --output HEADLESS-1
+msg workspace-switch DYNAMIC
 dynamic=$(state | jq -r '.[] | select(.name == "DYNAMIC") | .id')
 spawn dynamic-member
 msg workspace-move-to-output-next
@@ -201,11 +199,8 @@ msg window-close
 check --arg id "$dynamic" '
   ([.[] | select(.name == "DYNAMIC")] | length == 1)
   and any(.[]; .id == $id and .output == "HEADLESS-2" and .layout == "dwindle" and .named)'
-msg workspace-switch DUPLICATE --output HEADLESS-1
-reject workspace-move-to-output-next
-
 # Repeated moves of an anonymous workspace cannot invalidate it during dynamic pruning.
-msg workspace-switch DYNAMIC --output HEADLESS-2
+msg workspace-switch DYNAMIC
 msg workspace-next
 anonymous=$(state | jq -r '.[] | select(.focused) | .id')
 msg workspace-move-to-output-previous

@@ -81,11 +81,31 @@ UMBRIEL_TEST(aClientPreferenceRequestLeavesNoPendingSize) {
   CHECK(floating.retireSizeRequestIfSettled(5));
 }
 
-UMBRIEL_TEST(clearSizeRequestDropsThePendingSize) {
+UMBRIEL_TEST(clearSizeRequestDropsThePendingSizeAndReleasedAnchor) {
   FloatingGeometry floating;
+  floating.beginResize({10, 20, 300, 200}, WLR_EDGE_LEFT);
+  floating.recordSizeRequest(300, 200, 5);
+  floating.endResize();
+  floating.clearSizeRequest();
+  CHECK(!floating.pendingSize().has_value());
+  CHECK(!floating.anchor().has_value());
+  CHECK_EQ(static_cast<int>(floating.edges()), 0);
+  CHECK(floating.retireSizeRequestIfSettled(0));
+}
+
+UMBRIEL_TEST(clearSizeRequestPreservesAnActiveResizeAnchor) {
+  FloatingGeometry floating;
+  floating.beginResize({10, 20, 300, 200}, WLR_EDGE_LEFT);
   floating.recordSizeRequest(300, 200, 5);
   floating.clearSizeRequest();
   CHECK(!floating.pendingSize().has_value());
+  CHECK(floating.anchor().has_value());
+  CHECK_EQ(static_cast<int>(floating.edges()), static_cast<int>(WLR_EDGE_LEFT));
+  floating.recordSizeRequest(400, 200, 6);
+  CHECK(floating.retireSizeRequestIfSettled(6));
+  CHECK(floating.anchor().has_value());
+  floating.endResize();
+  CHECK(!floating.anchor().has_value());
 }
 
 UMBRIEL_TEST(settlingARequestDropsTheAnchorWhenNotResizing) {
@@ -434,6 +454,21 @@ UMBRIEL_TEST(fractionPixelsStayWithinTheAxis) {
   // never leaves the usable axis and never collapses to 0.
   CHECK_EQ(floatingFractionSize(0.0001, 100), 1);
   CHECK_EQ(floatingFractionSize(1.5, 800), 800);
+}
+
+UMBRIEL_TEST(fractionSizesLeaveRoomForFrameChromeAtTheUsableLimit) {
+  CHECK_EQ(floatingFractionSize(1.0, 1280, 10), 1270);
+  CHECK_EQ(floatingFractionSize(1.0, 720, 38), 682);
+  CHECK_EQ(floatingFractionSize(0.99, 720, 38), 682);
+  CHECK_EQ(floatingFractionSize(0.5, 1280, 10), 640);
+  CHECK_EQ(floatingFractionSize(0.5, 720, 38), 360);
+  CHECK_EQ(floatingFractionSize(1.0, 624, 38), 586);
+}
+
+UMBRIEL_TEST(reservedChromeKeepsDegenerateFractionChoicesValid) {
+  CHECK_EQ(floatingFractionSize(1.0, 0, 38), 0);
+  CHECK_EQ(floatingFractionSize(1.0, -1, 38), 0);
+  CHECK_EQ(floatingFractionSize(1.0, 20, 38), 1);
 }
 
 UMBRIEL_TEST(aSizeReadsBackAsTheFractionItCameFrom) {
