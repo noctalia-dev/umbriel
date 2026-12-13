@@ -140,7 +140,8 @@ default_floating = true
 - Umbriel checks keyboard focus once when the window maps, even if the pointer is on another monitor. Use the initial title to narrow the match.
 - Both windows must share a protocol (native Wayland or Xwayland), a positive PID and a nonempty app ID (the `WM_CLASS` class on X11).
 - The scratchpad must be visible, active and accept launches (`capture_launches = true`).
-- Explicit output, workspace or scratchpad rules take priority, as do pinning, pending launch placement and fullscreen output requests.
+- Explicit output, workspace or scratchpad rules take priority, as do pinning, pending launch placement and fullscreen output requests. Windows already attached to a native Wayland drag stay under pointer control.
+- Restoring the new window returns it to the workspace that was active under the scratchpad when it opened.
 - In [single-window mode](scratchpad.md#one-window-at-a-time), the new window replaces the visible one only if it takes focus.
 
 ## Rules for a lone window
