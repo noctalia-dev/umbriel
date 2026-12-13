@@ -455,6 +455,9 @@ namespace umbriel {
         assignedScratchpad = assignedLaunchScratchpad;
       }
     }
+    if (assignedScratchpad) {
+      applyOpeningColumnExtent(rule);
+    }
     if (placed && !assignedScratchpad && rule.defaultPinned && *rule.defaultPinned) {
       setPinned(true, false);
     }
