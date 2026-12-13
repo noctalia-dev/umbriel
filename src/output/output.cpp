@@ -41,6 +41,7 @@ extern "C" {
 #include <algorithm>
 #include <cassert>
 #include <cerrno>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -144,6 +145,30 @@ namespace umbriel {
         height = static_cast<int>(std::ceil(static_cast<double>(height) / scale));
       }
       return {.x = sceneOutput.x, .y = sceneOutput.y, .width = width, .height = height};
+    }
+
+    // The mode an output's config asks for: a configured advertised mode, a
+    // configured mode staged as custom, or the preferred mode. Nested outputs
+    // take their size from the host and stage none.
+    struct ConfiguredModeChoice {
+      const OutputMode* spec = nullptr;
+      wlr_output_mode* mode = nullptr;
+      bool custom = false;
+    };
+
+    ConfiguredModeChoice chooseConfiguredMode(wlr_output* output, const OutputRule* rule) {
+      ConfiguredModeChoice choice;
+      if (wlr_output_is_wl(output)) {
+        return choice;
+      }
+      if (rule != nullptr && rule->mode) {
+        choice.spec = &*rule->mode;
+        choice.mode = selectOutputMode(output, *rule->mode);
+        choice.custom = choice.mode == nullptr && rule->mode->target == OutputModeTarget::None;
+      } else {
+        choice.mode = wlr_output_preferred_mode(output);
+      }
+      return choice;
     }
 
     // Staging any mode, even the live one, makes wlroots request ALLOW_MODESET, which makes the display resync.
@@ -913,22 +938,16 @@ namespace umbriel {
     wlr_output_mode* stagedMode = nullptr;
     wlr_output_mode* keptLiveMode = nullptr;
     if (enabled && stageGeometry) {
-      if (rule != nullptr && rule->mode) {
-        if (wlr_output_is_wl(m_output)) {
-          kLog.info("output '{}': mode is ignored in nested sessions", m_output->name);
-        } else {
-          configuredModeSpec = &*rule->mode;
-          stagedMode = selectOutputMode(m_output, *rule->mode);
-          if (stagedMode != nullptr) {
-            keptLiveMode = keepLiveModeOrStage(state, *m_output, stagedMode);
-          } else if (rule->mode->target == OutputModeTarget::None) {
-            wlr_output_state_set_custom_mode(&state, rule->mode->width, rule->mode->height, rule->mode->refreshMHz);
-          }
-        }
-      } else if (!wlr_output_is_wl(m_output)) {
-        if (wlr_output_mode* mode = wlr_output_preferred_mode(m_output)) {
-          keptLiveMode = keepLiveModeOrStage(state, *m_output, mode);
-        }
+      if (rule != nullptr && rule->mode && wlr_output_is_wl(m_output)) {
+        kLog.info("output '{}': mode is ignored in nested sessions", m_output->name);
+      }
+      const ConfiguredModeChoice choice = chooseConfiguredMode(m_output, rule);
+      configuredModeSpec = choice.spec;
+      stagedMode = choice.spec != nullptr ? choice.mode : nullptr;
+      if (choice.mode != nullptr) {
+        keptLiveMode = keepLiveModeOrStage(state, *m_output, choice.mode);
+      } else if (choice.custom) {
+        wlr_output_state_set_custom_mode(&state, choice.spec->width, choice.spec->height, choice.spec->refreshMHz);
       }
 
       if (configuredScale) {
@@ -1206,6 +1225,9 @@ namespace umbriel {
     }
     updateSceneSdrWhite();
     m_server->updateIdleInhibit();
+    if (!enabled && shouldDeferScratchRetirement()) {
+      armScratchRetirementIdle();
+    }
     if (enabled) {
       kLog.info(
           "output '{}': applied mode={}x{}@{}mHz scale={} transform={}", m_output->name, m_output->width,
@@ -1265,6 +1287,7 @@ namespace umbriel {
 
     const int captureLocks = externalRenderLocks();
     wlr_scene_output_state_options sceneOptions{};
+    sceneOptions.defer_scratch_retirement = shouldDeferScratchRetirement();
     sceneOptions.capture_sdr = targetHdr && captureLocks > 0;
     sceneOptions.effect_capture_pending = effectCapturePending(captureLocks);
     sceneOptions.capture_exclusion = captureExclusionPending(captureLocks);
@@ -1455,6 +1478,63 @@ namespace umbriel {
     return wlr_output_layout_add_auto(m_server->outputLayout(), m_output);
   }
 
+  std::array<int, 2> Output::configuredPosition() const {
+    const OutputRule* rule = findOutputRule(config(), identity());
+    if (rule != nullptr && rule->position) {
+      return *rule->position;
+    }
+    // Where wlr_output_layout_add_auto would place it: right of the rightmost
+    // manually placed output, after any outputs already placed automatically.
+    int x = INT_MIN;
+    int y = 0;
+    wlr_output_layout_output* placed = nullptr;
+    wl_list_for_each(placed, &m_server->outputLayout()->outputs, link) {
+      int width = 0;
+      int height = 0;
+      wlr_output_effective_resolution(placed->output, &width, &height);
+      if (placed->output != m_output && !placed->auto_configured && placed->x + width > x) {
+        x = placed->x + width;
+        y = placed->y;
+      }
+    }
+    if (x == INT_MIN) {
+      x = 0;
+    }
+    wl_list_for_each(placed, &m_server->outputLayout()->outputs, link) {
+      if (placed->output != m_output && placed->auto_configured) {
+        int width = 0;
+        int height = 0;
+        wlr_output_effective_resolution(placed->output, &width, &height);
+        x += width;
+      }
+    }
+    return {x, y};
+  }
+
+  void Output::stageConfiguredHead(wlr_output_head_v1_state& head) const {
+    const OutputRule* rule = findOutputRule(config(), identity());
+    const ConfiguredModeChoice choice = chooseConfiguredMode(m_output, rule);
+    if (choice.mode != nullptr) {
+      head.mode = choice.mode;
+    } else if (choice.custom) {
+      head.mode = nullptr;
+      head.custom_mode.width = choice.spec->width;
+      head.custom_mode.height = choice.spec->height;
+      head.custom_mode.refresh = choice.spec->refreshMHz;
+    }
+    if (rule != nullptr && rule->scale) {
+      head.scale = static_cast<float>(*rule->scale);
+    } else if (m_appliedConfiguredScale) {
+      head.scale = m_defaultScale;
+    }
+    if (rule != nullptr && rule->transform) {
+      head.transform = static_cast<wl_output_transform>(*rule->transform);
+    }
+    const std::array<int, 2> position = configuredPosition();
+    head.x = position[0];
+    head.y = position[1];
+  }
+
   bool Output::applyOutputState() {
     m_runtimeSdrWhite.reset();
     const bool previousDesktopEnabled = m_desktopEnabled;
@@ -1506,6 +1586,9 @@ namespace umbriel {
   void Output::adoptOutputManagerEnabled(bool enabled) {
     const bool wasDesktopEnabled = m_desktopEnabled;
     m_desktopEnabled = enabled;
+    if (!enabled && shouldDeferScratchRetirement()) {
+      armScratchRetirementIdle();
+    }
     if (!enabled || !wasDesktopEnabled) {
       // A logical disable is not a pending DPMS request. Re-enabling through
       // output management must therefore bring the connector up.
@@ -1690,6 +1773,10 @@ namespace umbriel {
     if (m_directScanoutTimer != nullptr) {
       wl_event_source_remove(m_directScanoutTimer);
       m_directScanoutTimer = nullptr;
+    }
+    if (m_scratchRetirementIdle != nullptr) {
+      wl_event_source_remove(m_scratchRetirementIdle);
+      m_scratchRetirementIdle = nullptr;
     }
     if (m_animationRenderLocked) {
       wlr_output_lock_attach_render(m_output, false);
@@ -2108,6 +2195,42 @@ namespace umbriel {
     wlr_output_schedule_frame(m_output);
   }
 
+  bool Output::shouldDeferScratchRetirement() const {
+    return m_scratchRetirementPending
+        || m_scratchRetirementIdle != nullptr
+        || m_server->windowCloseAnimationActiveFor(this);
+  }
+
+  void Output::scheduleScratchRetirement() {
+    // Any output can finish the animation. Defer eviction until this output draws without the snapshot.
+    m_scratchRetirementPending = true;
+    if (!m_output->enabled) {
+      armScratchRetirementIdle();
+    } else if (!m_handlingFrame) {
+      wlr_output_schedule_frame(m_output);
+    }
+  }
+
+  void Output::armScratchRetirementIdle() {
+    m_scratchRetirementPending = false;
+    if (m_scratchRetirementIdle != nullptr) {
+      return;
+    }
+
+    // A disabled output may never draw again. If enabled at dispatch, let any newer close finish first.
+    m_scratchRetirementIdle = wl_event_loop_add_idle(
+        wl_display_get_event_loop(m_server->display()),
+        [](void* data) {
+          auto* self = static_cast<Output*>(data);
+          self->m_scratchRetirementIdle = nullptr;
+          if (!self->m_output->enabled || !self->shouldDeferScratchRetirement()) {
+            fx_renderer_retire_output_scratch(self->m_output);
+          }
+        },
+        this
+    );
+  }
+
   void Output::scheduleFullFrame() {
     wlr_damage_ring_add_whole(&m_sceneOutput->damage_ring);
     wlr_output_schedule_frame(m_output);
@@ -2351,6 +2474,7 @@ namespace umbriel {
       bool commitOk = false;
       const int captureLocks = externalLocks;
       wlr_scene_output_state_options sceneOptions{};
+      sceneOptions.defer_scratch_retirement = shouldDeferScratchRetirement();
       sceneOptions.capture_sdr = hdrActive() && captureLocks > 0;
       sceneOptions.effect_capture_pending = effectCapturePending(captureLocks);
       sceneOptions.capture_exclusion = captureExclusionPending(captureLocks);
@@ -2499,6 +2623,9 @@ namespace umbriel {
 
     if (!commitFailed) {
       m_failedFrameCommits = 0;
+      if (m_scratchRetirementPending) {
+        armScratchRetirementIdle();
+      }
     }
 
     // A failed commit has no vblank to pace an immediate retry. Defer it so event-loop signal and session sources get

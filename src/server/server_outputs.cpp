@@ -1622,6 +1622,9 @@ namespace umbriel {
       const wlr_box box = output->layoutBox();
       head->state.x = box.x;
       head->state.y = box.y;
+      if (output.get() == &target && enabled) {
+        target.stageConfiguredHead(head->state);
+      }
     }
     return applyOutputManagerConfig(config, false);
   }
@@ -1707,6 +1710,7 @@ namespace umbriel {
         // The pending mode, scale or transform may resize the optimized blur cache.
         output->markBlurBackgroundDirty();
         wlr_scene_output_state_options options{};
+        options.defer_scratch_retirement = output->shouldDeferScratchRetirement();
         options.swapchain = wlr_output_swapchain_manager_get_swapchain(&manager, pending[i].output);
         // Test frames must carry the same supplied transform as regular frames
         // or the built state silently drops SDR gamut mapping.

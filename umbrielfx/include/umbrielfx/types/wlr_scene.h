@@ -1253,6 +1253,9 @@ struct wlr_scene_output_state_options {
   // Compose captures from an independent draw list that omits capture-excluded nodes.
   bool capture_exclusion;
 
+  // With scene blur enabled, keep aging scratch buffers but evict only to meet the idle memory budget.
+  bool defer_scratch_retirement;
+
   // Failed animation capture/composition must reject the whole output state.
   bool require_animation_success;
   // Participating roots supply the workspace isolation identities and transition slot.
