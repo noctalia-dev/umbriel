@@ -225,3 +225,50 @@ if [[ "$(sample 1000 240)" != "$SUCCESSOR_RGB" ]]; then
   echo "the successor stayed below the third window after the outgoing window closed"
   exit 1
 fi
+
+# A above B above C. Unmap B with both minimize fades in flight.
+cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
+
+[[window_rule]]
+match.title = "^chain-[abc]$"
+default_position = { x = 340, y = 160, anchor = "top_left" }
+CONFIG
+"$UMBRIEL" msg config-reload > /dev/null
+spawn_chain() {
+  OPAQUE_BUFFER=1 FILL_COLOR="$2" "$CLIENT" "chain-$1" 600 400 > "$UMBRIEL_RUNTIME_DIR/chain-$1.log" 2>&1 &
+  await_window "chain-$1"
+  "$UMBRIEL" msg window-focus "$(window_by_title "chain-$1" | jq -r .id)" > /dev/null
+  "$UMBRIEL" clock-advance 2000
+}
+spawn_chain c 0xFF0000FF
+spawn_chain b 0xFF00FF00
+readonly CHAIN_B_ID="$(window_by_title chain-b | jq -r .id)"
+spawn_chain a 0xFFFF0000
+
+"$UMBRIEL" msg window-minimize > /dev/null
+[[ "$(window_by_title chain-b | jq -r .focused)" == true ]]
+"$UMBRIEL" clock-advance 500
+"$UMBRIEL" msg window-minimize > /dev/null
+[[ "$(window_by_title chain-c | jq -r .focused)" == true ]]
+"$UMBRIEL" clock-advance 500
+before="$(sample 640 360)"
+read -r red _ _ <<< "$before"
+if (( red < 25 )); then
+  echo "chain: outgoing A was already hidden before B unmapped: $before"
+  exit 1
+fi
+"$UMBRIEL" msg window-close "$CHAIN_B_ID" > /dev/null
+await_lines "$UMBRIEL_RUNTIME_DIR/chain-b.log" "unmapped" 1
+await_window_closed chain-b
+after="$(sample 640 360)"
+echo "chain: before B unmaps RGB=[$before]; after B unmaps at the same frozen time RGB=[$after]"
+read -r red _ blue <<< "$after"
+if (( red < 25 || blue < 25 )); then
+  echo "chain: the early unmap of B hid A's still-running fade over C"
+  exit 1
+fi
+"$UMBRIEL" clock-advance 1000
+if [[ "$(sample 640 360)" != "0 0 255" ]]; then
+  echo "chain: the last outgoing fade did not settle over the focused successor"
+  exit 1
+fi

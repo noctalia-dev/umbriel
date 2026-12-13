@@ -469,7 +469,7 @@ namespace umbriel {
   void Workspace::setFocusedView(View* view, bool raise, bool settleLayers) {
     if (view == nullptr || view->workspace() == this) {
       if (raise || view != m_focusedView) {
-        m_minimizeOutgoing = nullptr;
+        m_minimizeRaisePending = false;
       }
       if (m_focusedView != view) {
         View* previous = m_focusedView;
@@ -509,30 +509,39 @@ namespace umbriel {
     }
   }
 
-  void Workspace::focusAfterMinimize(View& outgoing, View& replacement, bool fading) {
-    const auto& from = outgoing.sceneTree()->node;
-    const auto& to = replacement.sceneTree()->node;
-    bool deferRaise = false;
-    if (fading && replacement.floating() && from.parent == to.parent) {
-      for (const wl_list* link = from.link.prev; link != &from.parent->children; link = link->prev) {
-        if (link == &to.link) {
-          deferRaise = true;
-          break;
+  bool Workspace::hasMinimizeFadeAbove(const View& view) const {
+    if (!view.floating()) {
+      return false;
+    }
+    const auto& frame = view.sceneTree()->node;
+    wlr_scene_node* sibling = nullptr;
+    wl_list_for_each_reverse(sibling, &frame.parent->children, link) {
+      if (sibling == &frame) {
+        break;
+      }
+      const SceneNode* tag = sceneNodeFrom(sibling->data);
+      if (sibling->enabled && tag != nullptr && tag->kind == SceneNodeKind::View) {
+        const auto* above = static_cast<const View*>(tag);
+        if (above->minimized() && above->m_minimizeFade) {
+          return true;
         }
       }
     }
-    m_server->focusView(&replacement, deferRaise ? FocusReason::MinimizeHandoff : FocusReason::Directional);
-    if (deferRaise && m_focusedView == &replacement) {
-      m_minimizeOutgoing = &outgoing;
-    }
+    return false;
   }
 
-  void Workspace::finishMinimizeHandoff(const View& outgoing) {
-    if (m_minimizeOutgoing != &outgoing) {
+  void Workspace::focusAfterMinimize(View& replacement) {
+    const bool deferRaise = hasMinimizeFadeAbove(replacement);
+    m_server->focusView(&replacement, deferRaise ? FocusReason::MinimizeHandoff : FocusReason::Directional);
+    m_minimizeRaisePending = deferRaise && m_focusedView == &replacement;
+  }
+
+  void Workspace::finishMinimizeHandoff() {
+    if (!m_minimizeRaisePending || m_focusedView == nullptr || hasMinimizeFadeAbove(*m_focusedView)) {
       return;
     }
-    m_minimizeOutgoing = nullptr;
-    if (active() && outgoing.minimized() && m_focusedView != nullptr) {
+    m_minimizeRaisePending = false;
+    if (active()) {
       setFocusedView(m_focusedView);
     }
   }
@@ -692,9 +701,6 @@ namespace umbriel {
     if (view == nullptr) {
       return nullptr;
     }
-    if (m_minimizeOutgoing == view) {
-      m_minimizeOutgoing = nullptr;
-    }
     if (!view->pinned()) {
       const bool fs = view->currentFullscreen() || view->scheduledFullscreen();
       view->setSceneParent(
@@ -728,6 +734,7 @@ namespace umbriel {
       setFocusedView(replacement);
     } else {
       restackFloatingViews();
+      finishMinimizeHandoff();
     }
 
     // Re-anchor the strip on whatever is focused now, the way every other focus-moving operation does. Fitting the

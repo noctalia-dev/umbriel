@@ -293,7 +293,7 @@ namespace umbriel {
       setNodeEnabled(false);
     }
     if (m_workspace != nullptr) {
-      m_workspace->finishMinimizeHandoff(*this);
+      m_workspace->finishMinimizeHandoff();
     }
     m_fade.snap(1.0);
     setFadeAlpha(1.0F);
