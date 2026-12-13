@@ -455,7 +455,8 @@ namespace umbriel {
         assignedScratchpad = assignedLaunchScratchpad;
       }
     }
-    const bool inheritedFromApp = placed && !assignedScratchpad && inheritScratchpadFromFocusedApp(restoreTiled);
+    const bool inheritedFromApp =
+        placed && !assignedScratchpad && !draggedToplevel && inheritScratchpadFromFocusedApp(restoreTiled);
     assignedScratchpad |= inheritedFromApp;
     if (placed && !assignedScratchpad && rule.defaultPinned && *rule.defaultPinned) {
       setPinned(true, false);
