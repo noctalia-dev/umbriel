@@ -471,7 +471,19 @@ namespace umbriel {
       }
     }
     if (!m_tiled) {
-      placeInUsableArea(rule.defaultPosition, mapFloatingSize);
+      const bool ordinary = m_workspace != nullptr
+          && !assignedScratchpad
+          && !draggedToplevel
+          && !pinned()
+          && !rule.defaultFullscreen.value_or(false)
+          && !rule.defaultMaximize.value_or(false)
+          && !rule.defaultMaximizeToEdges.value_or(false)
+          && !requestedFullscreen()
+          && !(config().general.honorRestoredMaximize && requestedMaximized());
+      placeInUsableArea(
+          rule.defaultPosition, mapFloatingSize,
+          ordinary ? m_workspace->layoutConfig().newFloatingPlacement : NewFloatingPlacement::Center
+      );
       // Enable + clip the float against its home output now that per-output
       // visibility is resolved data-side (no per-render-pass pass to do it).
       if (m_workspace != nullptr) {

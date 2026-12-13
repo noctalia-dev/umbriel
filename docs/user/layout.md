@@ -53,6 +53,7 @@ gap = 8
 extent_presets = [0.333, 0.5, 0.667]
 new_exits_fullscreen = []  # "tiled", "floating", "pinned", "all", or an array such as ["tiled", "floating"]
 client_maximize = "column"  # or "edges"
+new_floating_placement = "center"
 ```
 
 | Key                    | Default               | Description                                                                                                                                                                                                                                                                                                         |
@@ -61,6 +62,23 @@ client_maximize = "column"  # or "edges"
 | `extent_presets`       | `[0.333, 0.5, 0.667]` | Fractions used by primary and secondary extent cycle actions, in any order; cycling steps by size. Values run `0.1` to `4.0`; above `1.0` they apply only to scrolling columns (see [Wide columns](window-states.md#wide-columns)).                                                                                 |
 | `new_exits_fullscreen` | `[]`                  | Kinds of arriving window that make a fullscreen window on the workspace leave fullscreen. See [Leaving fullscreen](#leaving-fullscreen).                                                                                                                                                                            |
 | `client_maximize`      | `"column"`            | What a tiled or stacking window's own maximize button does: `"column"` uses normal layout maximize like `window-toggle-maximize`, `"edges"` fills the usable area without struts, gaps, or borders like `window-toggle-maximize-to-edges`. See [Maximize and fullscreen](window-states.md#maximize-and-fullscreen). |
+
+### Opening floating windows
+
+`new_floating_placement` controls where ordinary floating windows open in all four layouts. Set it under `[layout]` or override `layout.new_floating_placement` in a `[[workspace]]` rule.
+
+| Value                | Placement                                                                                                                              |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `"center"` (default) | Center the window. In [stacking](layout-stacking.md), shift it diagonally to avoid covering another window.                            |
+| `"cursor"`           | Center the window under the pointer and move it inward near edges.                                                                     |
+| `"random"`           | Choose a random position within the available area. Windows can overlap.                                                               |
+| `"remaining"`        | Try the center first, then sample a grid and minimize total overlap with other floating windows. Tiled windows underneath are ignored. |
+
+The grid scales with logical output size, from 9 × 9 at 1920 × 1080 to 18 × 18 at 3840 × 2160. Equally good positions favor the center. A narrow gap between samples can be missed.
+
+Cursor placement keeps the window on its destination workspace. It falls back to the default when that workspace is inactive, the pointer is unavailable, on another output or over a layer surface, the overview is open, or the output has a fullscreen window.
+
+The three alternative modes keep the frame inside the available area, including gaps and struts, when its size permits. Explicit positions, parented dialogs and scratchpads keep their own placement. Changing this setting leaves existing windows in place.
 
 ### Leaving fullscreen
 
@@ -85,7 +103,7 @@ top = 0
 bottom = 0
 ```
 
-Positive struts reserve extra space inside layer-shell exclusive zones. Negative values let tiled windows extend beneath panels or beyond an output edge. Floating windows and popups ignore struts.
+Positive struts reserve extra space inside layer-shell exclusive zones. Negative values let tiled windows extend beneath panels or beyond an output edge. The cursor, random and remaining placement modes respect positive struts and keep floating windows inside the usable output. Popups ignore struts.
 
 All layouts support `Mod+Right-drag` resizing. Drag from an edge to resize one axis or from a corner to resize both.
 

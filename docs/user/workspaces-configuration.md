@@ -97,6 +97,7 @@ Later values replace earlier ones. Strut edges are resolved independently, so a 
 | `layout.gap`                                 | Set the window gap.                                                                                                                                            |
 | `layout.struts.{left,right,top,bottom}`      | Reserve signed logical pixels at each edge.                                                                                                                    |
 | `layout.extent_presets`                      | Set extent-cycle fractions.                                                                                                                                    |
+| `layout.new_floating_placement`              | Choose where floating windows open. See [Opening floating windows](layout.md#opening-floating-windows).                                                        |
 | `layout.new_exits_fullscreen`                | Choose which arriving windows exit fullscreen; see [Leaving fullscreen](layout.md#leaving-fullscreen).                                                         |
 | `layout.client_maximize`                     | Choose `"column"` or `"edges"` for a tiled or stacking window's own maximize request; see [Maximize and fullscreen](window-states.md#maximize-and-fullscreen). |
 | `layout.stacking.drop_zones`                 | Enable edge and corner drag previews and placement in stacking; defaults to `true`.                                                                            |

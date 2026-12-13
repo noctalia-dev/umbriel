@@ -56,6 +56,16 @@ namespace umbriel {
       return choices;
     }
 
+    const registry::Choices<NewFloatingPlacement>& newFloatingPlacementModes() {
+      static const registry::Choices<NewFloatingPlacement> choices{
+          {.name = "center", .value = NewFloatingPlacement::Center},
+          {.name = "cursor", .value = NewFloatingPlacement::Cursor},
+          {.name = "random", .value = NewFloatingPlacement::Random},
+          {.name = "remaining", .value = NewFloatingPlacement::Remaining},
+      };
+      return choices;
+    }
+
     const registry::Choices<DropZoneAction>& dropZoneActions() {
       static const registry::Choices<DropZoneAction> choices{
           {.name = "region", .value = DropZoneAction::Region},
@@ -257,6 +267,7 @@ namespace umbriel {
               }
           ),
           choice("client_maximize", &L::clientMaximize, clientMaximizeModes()),
+          choice("new_floating_placement", &L::newFloatingPlacement, newFloatingPlacementModes()),
           table("scrolling", &L::scrolling, scrolling),
           table("dwindle", &L::dwindle, dwindle),
           table("master", &L::master, master),
