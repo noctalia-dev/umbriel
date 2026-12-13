@@ -129,14 +129,15 @@ namespace umbriel {
     }
     auto* group = output->workspaceGroup();
     if (vertical == (group->workspaceAxis() == WorkspaceAxis::Vertical)) {
-      const double current = state->rowScroll.current();
-      const double next = sign > 0 ? std::floor(current + 1e-6) + 1 : std::ceil(current - 1e-6) - 1;
+      // Count rapid notches from the pending destination, even before the next frame.
+      const double from = state->rowScroll.target();
+      const double next = sign > 0 ? std::floor(from + 1e-6) + 1 : std::ceil(from - 1e-6) - 1;
       if (group->workspaceCount() == 0) {
         return;
       }
       const double target = std::clamp(next, 0.0, static_cast<double>(group->workspaceCount() - 1));
-      if (target != current) {
-        panDragRows(*output, target);
+      if (target != from) {
+        animateRow(*state, target);
       }
       return;
     }
