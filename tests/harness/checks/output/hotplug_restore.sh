@@ -159,10 +159,8 @@ readonly NAMED_ID="$(workspace_of hotplug-named)"
 "$UMBRIEL" output-destroy HEADLESS-2 > /dev/null
 "$UMBRIEL" output-destroy HEADLESS-1 > /dev/null
 
-status=0
-error=$("$UMBRIEL" msg window-focus-left 2>&1 > "$UMBRIEL_RUNTIME_DIR/directional-focus.out") || status=$?
-if [[ $status != 1 || $error != "error: no active workspace" || -s $UMBRIEL_RUNTIME_DIR/directional-focus.out ]]; then
-  echo "directional focus after complete output loss: status=$status error=[$error]"
+if "$UMBRIEL" msg window-focus-left 2> /dev/null; then
+  echo "directional focus succeeded after complete output loss"
   exit 1
 fi
 

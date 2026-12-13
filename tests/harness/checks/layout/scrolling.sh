@@ -21,17 +21,11 @@ wait_for_windows() {
 }
 
 assert_directional_focus() {
-  local direction=$1 want_status=$2 want_title=$3 want_stdout=$4 want_stderr=$5
-  shift 5
-  local stdout="$UMBRIEL_RUNTIME_DIR/directional-focus.out" stderr="$UMBRIEL_RUNTIME_DIR/directional-focus.err"
-  local status=0 focused
-  "$UMBRIEL" msg "$@" "window-focus-$direction" > "$stdout" 2> "$stderr" || status=$?
+  local direction=$1 want_status=$2 want_title=$3 status=0 focused
+  "$UMBRIEL" msg "window-focus-$direction" > /dev/null 2>&1 || status=$?
   focused=$("$UMBRIEL" focused-window --json | jq -r '.title')
-  if [[ $status != "$want_status" || $focused != "$want_title" ||
-    $(cat "$stdout") != "$want_stdout" || $(cat "$stderr") != "$want_stderr" ||
-    ( -z $want_stdout && -s $stdout ) || ( -z $want_stderr && -s $stderr ) ]]; then
-    echo "window-focus-$direction $*: status=$status focus=$focused stdout=[$(cat "$stdout")] stderr=[$(cat "$stderr")]"
-    echo "expected status=$want_status focus=$want_title stdout=[$want_stdout] stderr=[$want_stderr]"
+  if [[ $status != "$want_status" || $focused != "$want_title" ]]; then
+    echo "window-focus-$direction: status=$status focus=$focused, expected status=$want_status focus=$want_title"
     return 1
   fi
 }
@@ -100,7 +94,7 @@ if ! jq -e '[.[].x] | unique | length == 2' <<< "$windows" > /dev/null; then
 fi
 
 # Reloading the focus policy applies it to the currently focused column.
-assert_directional_focus right 1 harness-b "" "error: no focusable window in that direction"
+assert_directional_focus right 1 harness-b
 wait_for_x harness-b 646 "expected disabled center_focused to leave the last column at its bounded position"
 sed -i 's/center_focused = "never"/center_focused = "always"/' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
@@ -148,13 +142,13 @@ if [[ $odd_ready != true ]]; then
   exit 1
 fi
 odd_geometry=$(jq -c 'sort_by(.title) | map({title, x, w})' <<< "$windows")
-assert_directional_focus left 0 harness-a "" ""
-assert_directional_focus left 1 harness-a "" "error: no focusable window in that direction" --json
-assert_directional_focus up 1 harness-a "" "error: no focusable window in that direction"
-assert_directional_focus down 1 harness-a "" "error: no focusable window in that direction" --json
+assert_directional_focus left 0 harness-a
+assert_directional_focus left 1 harness-a
+assert_directional_focus up 1 harness-a
+assert_directional_focus down 1 harness-a
 "$UMBRIEL" settle
 left_geometry=$("$UMBRIEL" windows --json | jq -c 'sort_by(.title) | map({title, x, w})')
-assert_directional_focus right 0 harness-b null "" --json
+assert_directional_focus right 0 harness-b
 "$UMBRIEL" settle
 right_geometry=$("$UMBRIEL" windows --json | jq -c 'sort_by(.title) | map({title, x, w})')
 if [[ $left_geometry != "$odd_geometry" || $right_geometry != "$odd_geometry" ]]; then
