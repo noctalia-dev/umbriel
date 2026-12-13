@@ -607,16 +607,21 @@ namespace umbriel {
     clearKeyboardFocus();
   }
 
-  std::optional<SsdFrameHit> FocusManager::ssdFrameAt(double lx, double ly) const {
+  SceneHit FocusManager::sceneHitAt(double lx, double ly) const {
+    SceneHit hit{.lx = lx, .ly = ly};
+    const View* carried = m_server.cursor()->toplevelDragView();
+    hit.node = wlr_scene_node_at_excluding(
+        &m_server.scene()->tree.node, lx, ly, &hit.sx, &hit.sy,
+        carried != nullptr ? &carried->sceneTree()->node : nullptr
+    );
+    return hit;
+  }
+
+  std::optional<SsdFrameHit> FocusManager::ssdFrameAt(const SceneHit& hit) const {
     if (m_server.sessionLocked()) {
       return std::nullopt;
     }
-    const View* carried = m_server.cursor()->toplevelDragView();
-    double sx = 0;
-    double sy = 0;
-    wlr_scene_node* node = wlr_scene_node_at_excluding(
-        &m_server.scene()->tree.node, lx, ly, &sx, &sy, carried != nullptr ? &carried->sceneTree()->node : nullptr
-    );
+    wlr_scene_node* node = hit.node;
     if (node == nullptr) {
       return std::nullopt;
     }
@@ -636,7 +641,7 @@ namespace umbriel {
           || !view->ssdFrame()->contains(node)) {
         return std::nullopt;
       }
-      const auto point = view->ssdFramePointAt(lx, ly);
+      const auto point = view->ssdFramePointAt(hit.lx, hit.ly);
       if (point.part == SsdFramePart::None) {
         return std::nullopt;
       }
@@ -645,17 +650,18 @@ namespace umbriel {
     return std::nullopt;
   }
 
-  View*
-  FocusManager::viewAt(double lx, double ly, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer) {
+  View* FocusManager::viewAt(const SceneHit& hit, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer) {
     if (layer != nullptr) {
       *layer = nullptr;
     }
 
-    const View* carried = m_server.cursor()->toplevelDragView();
-    wlr_scene_node* node = wlr_scene_node_at_excluding(
-        &m_server.scene()->tree.node, lx, ly, sx, sy, carried != nullptr ? &carried->sceneTree()->node : nullptr
-    );
-    if (node == nullptr || node->type != WLR_SCENE_NODE_BUFFER) {
+    wlr_scene_node* node = hit.node;
+    if (node == nullptr) {
+      return nullptr;
+    }
+    *sx = hit.sx;
+    *sy = hit.sy;
+    if (node->type != WLR_SCENE_NODE_BUFFER) {
       return nullptr;
     }
 
@@ -699,7 +705,7 @@ namespace umbriel {
     if (ScratchpadManager* pad = m_server.scratchpadManager(); pad != nullptr
         && !view->pinned()
         && !pad->contains(view)
-        && pad->modalOn(m_server.outputFromWlr(wlr_output_layout_output_at(m_server.outputLayout(), lx, ly)))) {
+        && pad->modalOn(m_server.outputFromWlr(wlr_output_layout_output_at(m_server.outputLayout(), hit.lx, hit.ly)))) {
       *surface = nullptr;
       return nullptr;
     }

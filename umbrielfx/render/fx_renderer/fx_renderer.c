@@ -360,8 +360,8 @@ static int fx_get_render_time(struct wlr_render_timer* wlr_timer) {
     return -1;
   }
 
-  GLint available;
-  renderer->procs.glGetQueryObjectivEXT(timer->id, GL_QUERY_RESULT_AVAILABLE_EXT, &available);
+  GLuint available = GL_FALSE;
+  renderer->procs.glGetQueryObjectuivEXT(timer->id, GL_QUERY_RESULT_AVAILABLE_EXT, &available);
   if (!available) {
     wlr_log(WLR_ERROR, "timer was read too early, gpu isn't done!");
     wlr_egl_restore_context(&prev_ctx);
@@ -728,13 +728,12 @@ struct wlr_renderer* fx_renderer_create_egl(struct wlr_egl* egl) {
     load_gl_proc(&renderer->procs.glGenQueriesEXT, "glGenQueriesEXT");
     load_gl_proc(&renderer->procs.glDeleteQueriesEXT, "glDeleteQueriesEXT");
     load_gl_proc(&renderer->procs.glQueryCounterEXT, "glQueryCounterEXT");
-    load_gl_proc(&renderer->procs.glGetQueryObjectivEXT, "glGetQueryObjectivEXT");
+    // NVIDIA's GLES driver lacks glGetQueryObjectivEXT, and from GLES 3.0 on the extension leaves
+    // glGetInteger64vEXT optional. eglGetProcAddress still returns a no-op stub for either, so pick
+    // entry points the driver must provide instead of testing for NULL.
+    load_gl_proc(&renderer->procs.glGetQueryObjectuivEXT, "glGetQueryObjectuivEXT");
     load_gl_proc(&renderer->procs.glGetQueryObjectui64vEXT, "glGetQueryObjectui64vEXT");
-    if (eglGetProcAddress("glGetInteger64vEXT")) {
-      load_gl_proc(&renderer->procs.glGetInteger64vEXT, "glGetInteger64vEXT");
-    } else {
-      load_gl_proc(&renderer->procs.glGetInteger64vEXT, "glGetInteger64v");
-    }
+    load_gl_proc(&renderer->procs.glGetInteger64vEXT, is_gles3 ? "glGetInteger64v" : "glGetInteger64vEXT");
     TRACY_FN(load_gl_proc(&renderer->procs.glGetQueryivEXT, "glGetQueryivEXT");)
   }
 

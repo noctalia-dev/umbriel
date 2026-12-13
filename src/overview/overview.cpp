@@ -1054,7 +1054,7 @@ namespace umbriel {
 
   void Overview::layoutSpreadStrip(OutputState& state, const PreviewMetrics& metrics) {
     WorkspaceGroup* group = state.output->workspaceGroup();
-    if (state.strip == nullptr || group == nullptr) {
+    if (state.strip == nullptr || state.stripMinis == nullptr || group == nullptr) {
       return;
     }
     const SpreadStrip strip = spreadStripLayout(state, metrics);
@@ -1077,6 +1077,9 @@ namespace umbriel {
         StripTile tile;
         tile.background = createWorkspaceBackground(state);
         if (tile.background.tree != nullptr) {
+          // Tiles live in the strip under the miniatures, so the whole strip stays below the wallpaper and cards.
+          wlr_scene_node_reparent(&tile.background.tree->node, state.strip);
+          wlr_scene_node_place_below(&tile.background.tree->node, &state.stripMinis->node);
           const float clear[4] = {};
           tile.frame = wlr_scene_rect_create(tile.background.tree, 1, 1, clear);
           if (tile.frame != nullptr) {
@@ -1483,8 +1486,11 @@ namespace umbriel {
     if (background.tree == nullptr) {
       return background;
     }
-    // Rows stay below every card even when created after the overview scene was populated.
-    wlr_scene_node_place_above(&background.tree->node, &state.backgroundTint->node);
+    // Rows stay below every card even when created after the overview scene was populated, and above the spread's
+    // strip, which they cover as the wallpaper grows back to the desktop.
+    wlr_scene_node_place_above(
+        &background.tree->node, state.strip != nullptr ? &state.strip->node : &state.backgroundTint->node
+    );
     if (config().appearance.shadow.enabled) {
       const float clear[4] = {};
       background.shadow = wlr_scene_shadow_create(background.tree, 0, 0, 0, 0.0F, clear);
@@ -2155,15 +2161,15 @@ namespace umbriel {
       const std::array<float, 4> backgroundTint = tint(config().colors.overview.backgroundTint, 0.0);
       state->backgroundTint = wlr_scene_rect_create(state->tree, 1, 1, backgroundTint.data());
       wlr_scene_rect_set_corner_radius(state->backgroundTint, 0);
+      if (m_spread && config().overview.spread.workspaceStrip) {
+        state->strip = wlr_scene_tree_create(state->tree);
+        state->stripMinis = state->strip != nullptr ? wlr_scene_tree_create(state->strip) : nullptr;
+      }
       state->workspaceBackgrounds.reserve(group->workspaceCount());
       for (size_t row = 0; row < group->workspaceCount(); ++row) {
         state->workspaceBackgrounds.push_back(createWorkspaceBackground(*state));
       }
       state->tileShadows = wlr_scene_tree_create(state->tree);
-      if (m_spread && config().overview.spread.workspaceStrip) {
-        state->strip = wlr_scene_tree_create(state->tree);
-        state->stripMinis = state->strip != nullptr ? wlr_scene_tree_create(state->strip) : nullptr;
-      }
       state->activeWorkspaceIndex = group->active() != nullptr ? group->active()->index() : 0;
       state->rowScroll.snap(static_cast<double>(state->activeWorkspaceIndex));
       OutputState* raw = state.get();
