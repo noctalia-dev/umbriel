@@ -156,4 +156,21 @@ read -r r g b < <(padding)
 }
 "$UMBRIEL" clock-resume
 
+# An effect that stays on unfocused windows is not leaving: border_fade must never fade it out, and a zero fade must
+# never clear it.
+sed -i 's/^border_fade = false$/border_fade = true\nborder_unfocused = true/' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+"$UMBRIEL" msg window-focus "$a_id" > /dev/null
+"$UMBRIEL" settle > /dev/null
+"$UMBRIEL" clock-freeze
+"$UMBRIEL" msg window-focus "$b_id" > /dev/null
+"$UMBRIEL" clock-advance 1200
+grim "$IMAGE"
+read -r r g b < <(padding)
+(( g > 220 )) || {
+  echo "border_unfocused lost its effect to the fade: $r $g $b"
+  exit 1
+}
+"$UMBRIEL" clock-resume
+
 echo "a border effect fades out with the border color transition, and only when border_fade asks for it"

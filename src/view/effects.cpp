@@ -74,12 +74,14 @@ namespace umbriel {
     // color, covering the ring it is about to reveal. Urgency, fullscreen, and an undecorated window still close it.
     BorderEffectGate fadingGate = input.gate;
     fadingGate.focused = true;
-    // A finished fade leaves nothing to draw: the engine reads a zero fade as "no fade", so a zero alpha must clear
-    // the slots instead of reaching a draw.
-    const bool faded = input.fadeFocus && input.borderFade <= 0.0F;
+    // The gate as it stands keeps the effect whole: focused, or unfocused where border_unfocused allows it. Only a
+    // gate that focus alone closed draws at the fade's alpha, and a finished fade clears the slots instead of
+    // drawing at zero, which the engine reads as "no fade".
+    const bool applies = borderEffectApplies(input.gate);
     const bool fading = input.fadeFocus && input.borderFade > 0.0F;
-    const bool gateOpen = input.border != nullptr && !m_border.empty() && !faded
-        && (borderEffectApplies(input.gate) || (fading && borderEffectApplies(fadingGate)));
+    const bool gateOpen = input.border != nullptr && !m_border.empty()
+        && (applies || (fading && borderEffectApplies(fadingGate)));
+    const float alpha = applies || !input.fadeFocus ? 1.0F : input.borderFade;
     fx_effect_shader* shader = gateOpen ? registry.preset(m_border, EffectKind::Border) : nullptr;
     const EffectPreset* preset = shader != nullptr ? registry.presetConfig(m_border) : nullptr;
     const bool advancing = preset != nullptr && preset->animated && preset->speed > 0.0F;
@@ -92,7 +94,7 @@ namespace umbriel {
     } else {
       fx_animation_parameters parameters{};
       parameters.scale = input.scale;
-      parameters.fade = input.fadeFocus ? input.borderFade : 1.0F;
+      parameters.fade = alpha;
       registry.fillTimeUniforms(parameters, seconds, *preset, shader);
       if (preset->light) {
         parameters.light = {
@@ -151,7 +153,8 @@ namespace umbriel {
       return;
     }
     EffectRegistry& registry = effectRegistry();
-    const float borderFade = input.fadeFocus ? input.borderFade : 1.0F;
+    // The overlay leaves with the border effect at the same alpha; a gate that still applies keeps it whole.
+    const float borderFade = !input.fadeFocus || borderEffectApplies(input.gate) ? 1.0F : input.borderFade;
     // Window slot: the default or window_effect preset, regardless of focus. Overlay: the border preset's window
     // preset, only while the border effect applies.
     const EffectPreset* windowPreset = m_window.empty() ? nullptr : registry.presetConfig(m_window);
