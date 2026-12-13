@@ -93,7 +93,7 @@ namespace umbriel {
           &DropZoneActions::left,       &DropZoneActions::right,       &DropZoneActions::top,
           &DropZoneActions::bottom,     &DropZoneActions::topLeft,     &DropZoneActions::topRight,
           &DropZoneActions::bottomLeft, &DropZoneActions::bottomRight,
-  };
+      };
 
   // What a tab bar draws in each slot.
   enum class TabBarLook : uint8_t {
@@ -546,6 +546,9 @@ namespace umbriel {
     RegexPatterns xdgTagPatterns;
     // The output the window is on or about to open on: connector name or "<make> <model> <serial>" descriptor.
     RegexPatterns outputPatterns;
+    // The `sandbox_engine` of the wp_security_context_v1 the window's client connected through. Set by whoever created
+    // the restricted socket, so the client cannot change it; a client outside any security context never matches.
+    RegexPatterns sandboxEnginePatterns;
     std::optional<ContentType> matchContentType;
     std::vector<LayoutMode> matchLayouts;
     std::optional<bool> matchFocused;

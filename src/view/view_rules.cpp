@@ -62,6 +62,15 @@ namespace umbriel {
   // True when nothing else occupies the workspace, a float counting as much as a tile.
   bool View::isOnlyWindowOnWorkspace() const { return m_workspace != nullptr && m_workspace->isOnlyVisibleView(this); }
 
+  std::optional<std::string_view> View::sandboxEngine() const {
+    if (m_toplevel == nullptr || m_toplevel->resource == nullptr) {
+      return std::nullopt;
+    }
+    const wlr_security_context_v1_state* context =
+        m_server->clientSecurityContext(wl_resource_get_client(m_toplevel->resource));
+    return context != nullptr ? ruleText(context->sandbox_engine) : std::nullopt;
+  }
+
   std::optional<OutputIdentity> View::ruleOutputIdentity(const Output* output) const {
     const Output* target = output != nullptr ? output : currentOutput();
     if (target == nullptr) {
@@ -78,7 +87,7 @@ namespace umbriel {
     const std::optional<OutputIdentity> identity = ruleOutputIdentity(output);
     return resolveWindowRules(
         config(), ruleText(appId()), ruleText(title()), m_xdgTag, m_contentType, state, m_server->uptimeMs(),
-        identity ? &*identity : nullptr
+        identity ? &*identity : nullptr, sandboxEngine()
     );
   }
 
@@ -347,7 +356,7 @@ namespace umbriel {
     const std::optional<OutputIdentity> openingOutput = ruleOutputIdentity();
     const ResolvedWindowRule rule = resolveWindowRules(
         config(), m_initialRulesAppId, m_initialRulesTitle, m_initialRulesXdgTag, m_initialRulesContentType,
-        m_initialRuleState, m_server->uptimeMs(), openingOutput ? &*openingOutput : nullptr
+        m_initialRuleState, m_server->uptimeMs(), openingOutput ? &*openingOutput : nullptr, sandboxEngine()
     );
     // An attached dialog's placement is its parent's, so the placement rules have nothing to act on.
     if (attached()) {
@@ -665,7 +674,7 @@ namespace umbriel {
     const std::optional<OutputIdentity> outputIdentity = ruleOutputIdentity(ruleOutput);
     m_rules = resolveWindowRules(
         config(), ruleAppId, ruleTitle, m_xdgTag, m_contentType, state, m_server->uptimeMs(),
-        outputIdentity ? &*outputIdentity : nullptr
+        outputIdentity ? &*outputIdentity : nullptr, sandboxEngine()
     );
     m_rulesGeneration = generation;
     m_rulesState = state;

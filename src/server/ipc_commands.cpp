@@ -929,6 +929,7 @@ namespace umbriel {
       entry["app_id"] = view.appId() != nullptr ? view.appId() : "";
       entry["title"] = view.title() != nullptr ? view.title() : "";
       entry["xdg_tag"] = view.xdgTag().value_or("");
+      entry["sandbox_engine"] = std::string(view.sandboxEngine().value_or(""));
       entry["content_type"] = contentTypeName(view.contentType());
       entry["floating"] = view.floating();
       entry["title_bar"] = view.titleBarHeight() > 0;

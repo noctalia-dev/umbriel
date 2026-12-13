@@ -453,6 +453,13 @@ default_pinned = true
 # match.app_id = "^private-app$"
 # block_capture = true
 
+# Style windows of sandboxed applications by the sandbox engine that labeled
+# their Wayland connection; the application cannot change it.
+# https://docs.noctalia.dev/umbriel/security/#rules-for-sandboxed-windows
+# [[window_rule]]
+# match.sandbox_engine = "^org[.]flatpak$"
+# block_capture = true
+
 # Keep one application's modal dialogs as ordinary windows.
 # [[window_rule]]
 # match.app_id = "^gimp"
