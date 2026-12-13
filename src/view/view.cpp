@@ -951,7 +951,8 @@ namespace umbriel {
     if (active.empty() || active != scratchpad->nameFor(source) || scratchpad->launchDestination(active).empty()) {
       return false;
     }
-    return inheritScratchpadFrom(source, restoreTiled);
+    // Match the focused dialog itself, but use the entry of the window it is attached to.
+    return inheritScratchpadFrom(source->placementRoot(), restoreTiled);
   }
 
   bool View::inheritScratchpadFrom(const View* source, bool restoreTiled) {
