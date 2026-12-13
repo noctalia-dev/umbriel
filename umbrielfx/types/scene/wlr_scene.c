@@ -3633,6 +3633,8 @@ static bool scene_output_build_state(
 
   struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_lookup(output);
   const bool capture_exclusion = options->capture_exclusion;
+  const bool defer_scratch_retirement =
+      options->defer_scratch_retirement && is_scene_blur_enabled(&scene_output->scene->blur_data);
   struct scene_blur_usage blur_usage = scene_entries_classify_blur(scene_output->scene, effects, list_data, list_len);
   const bool has_optimized_blur = fbos != NULL && fbos->optimized_blur_buffer != NULL && fbos->optimized_blur_valid;
   const bool has_optimized_no_blur = fbos != NULL && fbos->optimized_no_blur_buffer != NULL;
@@ -3812,7 +3814,7 @@ static bool scene_output_build_state(
       fx_offscreen_buffers_invalidate_blend(output);
       struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_lookup(output);
       if (fbos != NULL) {
-        fx_scratch_end_frame(fbos, FX_SCRATCH_IDLE_FRAME_LIMIT);
+        fx_scratch_end_frame(fbos, defer_scratch_retirement ? UINT32_MAX : FX_SCRATCH_IDLE_FRAME_LIMIT);
         fx_offscreen_buffers_age_optimized_blur(fbos, false, false, FX_OFFSCREEN_IDLE_FRAME_LIMIT);
       }
     }
@@ -3915,6 +3917,7 @@ static bool scene_output_build_state(
     }
   }
   fx_pass->skip_optimized_no_blur = !blur_usage.has_partial_optimized;
+  fx_pass->defer_scratch_retirement = defer_scratch_retirement;
   fx_pass->output_buffer->capture_sdr = options->capture_sdr && fx_pass->has_color_transform;
   bool should_compensate_blur = scene_output_prepare_blur_damage(
       scene_output, state, buffer, fx_pass, &render_data, &blur_usage, fbos, rebuild_optimized_blur, &rebuild_box,
