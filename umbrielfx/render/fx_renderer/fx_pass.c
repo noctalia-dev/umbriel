@@ -2355,10 +2355,8 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
   const int decode_tf = source_power ? FX_TRANSFER_FUNCTION_POWER : source_lut != NULL ? lut_tf : 0;
   glUniform1i(shader->source_tf, color_passthrough ? 0 : decode_tf != 0 ? decode_tf : (int)source_tf);
   glUniform1f(shader->source_tf_power, source_power ? fx_options->transfer_function_power : 1.0F);
-  // source_lut must name its own unit even when unused: left at the default
-  // unit 0 it shares that unit with tex, and when tex is a samplerExternalOES
-  // (external-only dmabufs, such as YUV video) GLES rejects the draw with
-  // GL_INVALID_OPERATION.
+  // Set even without a LUT: GLES rejects a draw whose samplerExternalOES tex
+  // and sampler2D source_lut share a unit.
   glUniform1i(shader->source_lut, 2);
   if (source_lut != NULL) {
     glActiveTexture(GL_TEXTURE2);

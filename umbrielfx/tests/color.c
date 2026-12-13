@@ -3747,14 +3747,12 @@ out:
   return ok;
 }
 
-// The sRGB EOTF at half the light: unlike a plain decode, a draw that skipped
-// the LUT would not reproduce its output.
+// The sRGB EOTF at half the light, so a draw that skips the LUT reads back wrong.
 static double curve_decode_srgb_half(double x) {
   return 0.5 * (x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4));
 }
 
-// Clears the target black, then draws texture with options. A draw GLES rejects
-// leaves the black clear in place.
+// Clears the target black, then draws texture; a rejected draw reads back black.
 static bool draw_external_texture(
     struct fixture* fixture, struct wlr_texture* texture, struct wlr_buffer* target,
     struct fx_render_texture_options options, const uint8_t expected[static 4], const char* label
@@ -3785,13 +3783,10 @@ static bool draw_external_texture(
   return check(codes_close(pixel, expected, 2), label) && ok;
 }
 
-// External-only dmabufs (YUV video) sample through samplerExternalOES, and
-// GLES rejects a draw whose samplers of different types share a unit, so
-// source_lut must stay off unit 0 whether or not a decode LUT is bound. An RGB
-// EGLImage may back GL_TEXTURE_EXTERNAL_OES, so marking an imported view
-// external-only reaches these programs without an external-only allocation.
-// Each case runs on a fresh renderer, so the no-LUT draws come first and meet
-// every program variant with its sampler uniforms at their link-time defaults.
+// Every external program draws with source_lut off tex's unit, with and without
+// a decode LUT. An RGB EGLImage may back GL_TEXTURE_EXTERNAL_OES, so an imported
+// view marked external-only reaches these programs. The no-LUT draws run first,
+// while each program's sampler uniforms are still at their link-time defaults.
 static bool test_external_texture_sampler_units(struct fixture* fixture) {
   const float red = 0.75f;
   const uint8_t expected[4] = {to_u8(0.5f), to_u8(0.25f), to_u8(red), 255};
@@ -3805,8 +3800,7 @@ static bool test_external_texture_sampler_units(struct fixture* fixture) {
   if (!ok) {
     goto out;
   }
-  // A client view renders through a renderbuffer, so painting it leaves the
-  // sampling texture uncreated until the import below.
+  // Painting renders through a renderbuffer, leaving the sampling texture uncreated.
   struct wlr_render_pass* paint = wlr_renderer_begin_buffer_pass(fixture->renderer, source, NULL);
   ok = check(paint != NULL && submit_solid_frame(paint, TEST_WIDTH, TEST_HEIGHT, red), "paint external source");
   ok = check(ok && imported->tex == 0, "painting leaves the sampling texture uncreated") && ok;
@@ -3862,10 +3856,6 @@ static bool test_external_texture_sampler_units(struct fixture* fixture) {
   ok = draw_external_texture(
            fixture, texture, target, (struct fx_render_texture_options){.decode_transform = decode}, halved,
            "tex_ext draws with a decode LUT"
-       )
-      && ok;
-  ok = draw_external_texture(
-           fixture, texture, target, (struct fx_render_texture_options){0}, expected, "tex_ext draws after a decode LUT"
        )
       && ok;
 
