@@ -320,15 +320,14 @@ namespace umbriel {
     };
     update(m_borderColorAnim, targetBase, true);
     update(m_outerBorderColorAnim, colors.outer, false);
-    // The border effect leaves with the ring: while focus changes, it keeps drawing at the transition's own pace, so
-    // it covers the ring until the new color has arrived. Without the option it lands at once.
+    // The effect leaves with the ring it covered, at the transition's own pace. It arrives whole instead: fading it
+    // in would dim every window the pointer enters for as long as the transition lasts.
     const double fadeTarget = m_borderFocusedState ? 1.0 : 0.0;
-    if (borderAnimates && config().effects.borderFade && (focusChanged || m_borderEffectFade.animating())) {
-      if (m_borderEffectFade.target() != fadeTarget || focusChanged) {
-        m_borderEffectFade.retarget(fadeTarget, border.durationMs, border.curve);
-        scheduleFrame();
-      }
-    } else {
+    const bool fades = !m_borderFocusedState && borderAnimates && config().effects.borderFade;
+    if (fades && (focusChanged || m_borderEffectFade.target() != fadeTarget)) {
+      m_borderEffectFade.retarget(fadeTarget, border.durationMs, border.curve);
+      scheduleFrame();
+    } else if (!fades) {
       m_borderEffectFade.snap(fadeTarget);
     }
     applyBorderColors();
