@@ -74,8 +74,12 @@ namespace umbriel {
     // color, covering the ring it is about to reveal. Urgency, fullscreen, and an undecorated window still close it.
     BorderEffectGate fadingGate = input.gate;
     fadingGate.focused = true;
-    const bool gateOpen = input.border != nullptr && !m_border.empty()
-        && (borderEffectApplies(input.gate) || (input.borderFade > 0.0F && borderEffectApplies(fadingGate)));
+    // A finished fade leaves nothing to draw: the engine reads a zero fade as "no fade", so a zero alpha must clear
+    // the slots instead of reaching a draw.
+    const bool faded = input.fadeFocus && input.borderFade <= 0.0F;
+    const bool fading = input.fadeFocus && input.borderFade > 0.0F;
+    const bool gateOpen = input.border != nullptr && !m_border.empty() && !faded
+        && (borderEffectApplies(input.gate) || (fading && borderEffectApplies(fadingGate)));
     fx_effect_shader* shader = gateOpen ? registry.preset(m_border, EffectKind::Border) : nullptr;
     const EffectPreset* preset = shader != nullptr ? registry.presetConfig(m_border) : nullptr;
     const bool advancing = preset != nullptr && preset->animated && preset->speed > 0.0F;
@@ -88,7 +92,7 @@ namespace umbriel {
     } else {
       fx_animation_parameters parameters{};
       parameters.scale = input.scale;
-      parameters.fade = input.borderFade;
+      parameters.fade = input.fadeFocus ? input.borderFade : 1.0F;
       registry.fillTimeUniforms(parameters, seconds, *preset, shader);
       if (preset->light) {
         parameters.light = {
@@ -147,14 +151,17 @@ namespace umbriel {
       return;
     }
     EffectRegistry& registry = effectRegistry();
+    const float borderFade = input.fadeFocus ? input.borderFade : 1.0F;
     // Window slot: the default or window_effect preset, regardless of focus. Overlay: the border preset's window
     // preset, only while the border effect applies.
     const EffectPreset* windowPreset = m_window.empty() ? nullptr : registry.presetConfig(m_window);
     fx_effect_shader* windowShader = windowPreset != nullptr ? registry.preset(m_window, EffectKind::Window) : nullptr;
     const EffectPreset* overlayPreset =
         border != nullptr && !border->overlay.empty() ? registry.presetConfig(border->overlay) : nullptr;
-    fx_effect_shader* overlayShader =
-        overlayPreset != nullptr ? registry.preset(border->overlay, EffectKind::Window) : nullptr;
+    // The overlay leaves with the border effect, and a finished fade clears it instead of binding a zero fade.
+    fx_effect_shader* overlayShader = overlayPreset != nullptr && borderFade > 0.0F
+        ? registry.preset(border->overlay, EffectKind::Window)
+        : nullptr;
     const auto bindSlot = [&](wlr_scene_node* node, unsigned slot, const EffectPreset* preset, fx_effect_shader* shader,
                               float seconds, float fade) {
       if (shader == nullptr) {
@@ -170,7 +177,7 @@ namespace umbriel {
     const auto bind = [&](wlr_scene_node* node) {
       bindSlot(node, FX_SLOT_WINDOW, windowPreset, windowShader, input.seconds, 1.0F);
       // The overlay is the border preset's inner fill: it leaves with the border effect instead of popping off.
-      bindSlot(node, FX_SLOT_OVERLAY, overlayPreset, overlayShader, borderSeconds, input.borderFade);
+      bindSlot(node, FX_SLOT_OVERLAY, overlayPreset, overlayShader, borderSeconds, borderFade);
     };
     bind(input.surface);
     // The isolated toplevel capture shows window effects only when effects are included in captures.

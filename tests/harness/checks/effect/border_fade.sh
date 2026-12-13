@@ -116,6 +116,37 @@ read -r r g b < <(padding)
   exit 1
 }
 
+# Regaining focus starts from nothing: the first frame after it must not draw the effect whole, which would flash
+# before the fade-in begins.
+"$UMBRIEL" clock-advance 1000
+grim "$IMAGE"
+read -r r g b < <(padding)
+(( g < 20 && r < 20 && b < 20 )) || {
+  echo "the effect did not finish leaving before the fade-in: $r $g $b"
+  exit 1
+}
+"$UMBRIEL" msg window-focus "$a_id" > /dev/null
+grim "$IMAGE"
+read -r r g b < <(padding)
+(( g < 20 && r < 20 && b < 20 )) || {
+  echo "regaining focus flashed the effect whole before fading it in: $r $g $b"
+  exit 1
+}
+"$UMBRIEL" clock-advance 400
+grim "$IMAGE"
+read -r r g b < <(padding)
+(( g > 90 && g < 170 )) || {
+  echo "the fade-in is not halfway at half the transition: $r $g $b"
+  exit 1
+}
+"$UMBRIEL" clock-advance 600
+grim "$IMAGE"
+read -r r g b < <(padding)
+(( g > 220 )) || {
+  echo "the effect did not arrive whole by the end of the transition: $r $g $b"
+  exit 1
+}
+
 # The key is opt-in: without it the gate closes at once, as it always has.
 sed -i 's/^border_fade = true$/border_fade = false/' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null

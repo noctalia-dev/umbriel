@@ -1146,7 +1146,10 @@ namespace umbriel {
                                               : std::span<wlr_scene_node* const>(popupBackdrops),
           .captureSurface = captureSurface,
           .gate = gate != nullptr ? *gate : ownGate,
-          .borderFade = ownTrees ? static_cast<float>(std::clamp(m_borderEffectFade.current(), 0.0, 1.0)) : 0.0F,
+          .borderFade = ownTrees && config().effects.borderFade
+              ? static_cast<float>(std::clamp(m_borderEffectFade.current(), 0.0, 1.0))
+              : 1.0F,
+          .fadeFocus = ownTrees && config().effects.borderFade,
           .scale = scale,
           .seconds = m_effects.configured() && output != nullptr ? output->effectSeconds() : 0.0F,
 #ifdef UMBRIEL_HARNESS
