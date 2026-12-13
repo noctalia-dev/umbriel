@@ -176,6 +176,31 @@ read -r r g b < <(padding)
 }
 "$UMBRIEL" clock-resume
 
+# An overshooting curve must not blink: the alpha stops at zero the first time it reaches it instead of dipping
+# below and coming back up.
+sed -i 's/^curve = "linear"$/curve = "ease_out_back"/' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+"$UMBRIEL" msg window-focus "$a_id" > /dev/null
+"$UMBRIEL" settle > /dev/null
+"$UMBRIEL" clock-freeze
+"$UMBRIEL" msg window-focus "$b_id" > /dev/null
+previous=999
+for _ in $(seq 1 12); do
+  "$UMBRIEL" clock-advance 100
+  grim "$IMAGE"
+  read -r r g b < <(padding)
+  (( g <= previous + 4 )) || {
+    echo "an overshooting curve brought the effect back: $g after $previous"
+    exit 1
+  }
+  previous=$g
+done
+(( previous < 20 )) || {
+  echo "the effect did not finish leaving: $previous"
+  exit 1
+}
+"$UMBRIEL" clock-resume
+
 # An effect that stays on unfocused windows is not leaving: border_fade must never fade it out, and a zero fade must
 # never clear it.
 sed -i 's/^border_fade = false$/border_fade = true\nborder_unfocused = true/' "$UMBRIEL_CONFIG"

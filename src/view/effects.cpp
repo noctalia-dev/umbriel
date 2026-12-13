@@ -79,8 +79,8 @@ namespace umbriel {
     // drawing at zero, which the engine reads as "no fade".
     const bool applies = borderEffectApplies(input.gate);
     const bool fading = input.fadeFocus && input.borderFade > 0.0F;
-    const bool gateOpen = input.border != nullptr && !m_border.empty()
-        && (applies || (fading && borderEffectApplies(fadingGate)));
+    const bool gateOpen =
+        input.border != nullptr && !m_border.empty() && (applies || (fading && borderEffectApplies(fadingGate)));
     const float alpha = applies || !input.fadeFocus ? 1.0F : input.borderFade;
     fx_effect_shader* shader = gateOpen ? registry.preset(m_border, EffectKind::Border) : nullptr;
     const EffectPreset* preset = shader != nullptr ? registry.presetConfig(m_border) : nullptr;
@@ -162,9 +162,8 @@ namespace umbriel {
     const EffectPreset* overlayPreset =
         border != nullptr && !border->overlay.empty() ? registry.presetConfig(border->overlay) : nullptr;
     // The overlay leaves with the border effect, and a finished fade clears it instead of binding a zero fade.
-    fx_effect_shader* overlayShader = overlayPreset != nullptr && borderFade > 0.0F
-        ? registry.preset(border->overlay, EffectKind::Window)
-        : nullptr;
+    fx_effect_shader* overlayShader =
+        overlayPreset != nullptr && borderFade > 0.0F ? registry.preset(border->overlay, EffectKind::Window) : nullptr;
     const auto bindSlot = [&](wlr_scene_node* node, unsigned slot, const EffectPreset* preset, fx_effect_shader* shader,
                               float seconds, float fade) {
       if (shader == nullptr) {

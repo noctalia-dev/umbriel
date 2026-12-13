@@ -79,17 +79,17 @@ With `border_fade = true`, a border effect that loses its focus stays for the le
 
 `[effects]`:
 
-| Key                | Default | Description                                                                                                                                                                                               |
-| ------------------ | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `border`           | `""`    | Border preset or pool for the focused window, and for eligible unfocused windows allowed by `border_unfocused` or a window rule's `border_effect_unfocused`.                                              |
-| `window`           | `""`    | Window preset or pool applied to every window.                                                                                                                                                            |
-| `screen`           | `""`    | Screen preset or pool applied to every output.                                                                                                                                                            |
-| `screen_cast`      | `""`    | Screen preset or pool that replaces `screen` on an output while a client captures that output whole, as a portal screen share does. Other outputs keep theirs. It reaches viewers only with `in_capture`. |
-| `cursor`           | `""`    | Cursor preset or pool, shared across outputs.                                                                                                                                                             |
-| `max_fps`          | `0`     | Cap, 0 to 240, for frames drawn only because an effect animates. `0` follows each output's refresh rate.                                                                                                  |
-| `in_capture`       | `false` | Include backdrop, window, screen, and cursor effects in screencopy and image-copy captures. Border effects always appear. Raw export-DMA-BUF is not advertised; use screencopy or image-copy clients.     |
-| `border_unfocused` | `false` | Draw the border effect on decorated, non-urgent, non-fullscreen windows without focus. Window rules can override this with the boolean `border_effect_unfocused`.                                         |
-| `border_fade`      | `false` | Fade a border effect out with the border color transition's duration and curve when focus leaves, so it covers the ring while the color changes instead of dropping at once. Needs `[animation.border] enabled`.|
+| Key                | Default | Description                                                                                                                                                                                                      |
+| ------------------ | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `border`           | `""`    | Border preset or pool for the focused window, and for eligible unfocused windows allowed by `border_unfocused` or a window rule's `border_effect_unfocused`.                                                     |
+| `window`           | `""`    | Window preset or pool applied to every window.                                                                                                                                                                   |
+| `screen`           | `""`    | Screen preset or pool applied to every output.                                                                                                                                                                   |
+| `screen_cast`      | `""`    | Screen preset or pool that replaces `screen` on an output while a client captures that output whole, as a portal screen share does. Other outputs keep theirs. It reaches viewers only with `in_capture`.        |
+| `cursor`           | `""`    | Cursor preset or pool, shared across outputs.                                                                                                                                                                    |
+| `max_fps`          | `0`     | Cap, 0 to 240, for frames drawn only because an effect animates. `0` follows each output's refresh rate.                                                                                                         |
+| `in_capture`       | `false` | Include backdrop, window, screen, and cursor effects in screencopy and image-copy captures. Border effects always appear. Raw export-DMA-BUF is not advertised; use screencopy or image-copy clients.            |
+| `border_unfocused` | `false` | Draw the border effect on decorated, non-urgent, non-fullscreen windows without focus. Window rules can override this with the boolean `border_effect_unfocused`.                                                |
+| `border_fade`      | `false` | Fade a border effect out with the border color transition's duration and curve when focus leaves, so it covers the ring while the color changes instead of dropping at once. Needs `[animation.border] enabled`. |
 
 Where each kind draws:
 

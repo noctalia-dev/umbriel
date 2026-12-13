@@ -1385,11 +1385,18 @@ namespace umbriel {
     const bool innerChanged = m_borderColorAnim.tick(nowMsec);
     const bool outerChanged = m_outerBorderColorAnim.tick(nowMsec);
     const bool borderFadeChanged = m_borderEffectFade.tick(nowMsec);
+    // An overshooting curve can take the alpha past zero; stop there, or the clamped value would come back up and
+    // the effect would blink out and in again.
+    if (m_borderEffectFade.animating() && m_borderEffectFade.current() <= 0.0 && m_borderEffectFade.target() <= 0.0) {
+      m_borderEffectFade.snap(0.0);
+    }
     if (innerChanged || outerChanged) {
       applyBorderColors();
     }
     if (innerChanged || outerChanged || borderFadeChanged) {
-      active = active || m_borderColorAnim.animating() || m_outerBorderColorAnim.animating()
+      active = active
+          || m_borderColorAnim.animating()
+          || m_outerBorderColorAnim.animating()
           || m_borderEffectFade.animating();
     }
     if (dragSheetDisplaced()) {
