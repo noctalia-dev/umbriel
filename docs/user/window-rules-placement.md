@@ -127,7 +127,7 @@ default_floating_size = { width = 0.7, height = 0.7 }
 
 ### Follow the focused application
 
-Some applications open independent windows for settings, friends lists or developer tools. To let those windows follow the focused window into its scratchpad, opt in on the new window:
+Set `inherit_scratchpad = true` on independent windows that should follow the focused application into its scratchpad. The default is off. Windows with a parent use the usual parent placement rules.
 
 ```toml
 [[window_rule]]
@@ -137,11 +137,11 @@ inherit_scratchpad = true
 default_floating = true
 ```
 
-This rule checks keyboard focus once when the window maps. The new window joins the focused window’s scratchpad even when the pointer is on another monitor. Both windows must use the same protocol (native Wayland or Xwayland) and share a positive PID and a nonempty app ID (the `WM_CLASS` class on X11). Independent windows can share both, so narrow the rule to the titles you want. Use the titles your client supplies at map time.
-
-The default is off. A hidden or inactive scratchpad and one with `capture_launches = false` cannot receive windows this way. An existing parent, pending launch placement, a requested fullscreen output, explicit output, workspace, scratchpad or enabled pinning takes priority. Ordinary parent inheritance still works with this option off.
-
-When the scratchpad [shows one window at a time](scratchpad.md#one-window-at-a-time), an inherited window that takes focus becomes the visible member. You can cycle back to the previous window. A background window joins the scratchpad without replacing the visible member.
+- Umbriel checks keyboard focus once when the window maps, even if the pointer is on another monitor. Use the initial title to narrow the match.
+- Both windows must share a protocol (native Wayland or Xwayland), a positive PID and a nonempty app ID (the `WM_CLASS` class on X11).
+- The scratchpad must be visible, active and accept launches (`capture_launches = true`).
+- Explicit output, workspace or scratchpad rules take priority, as do pinning, pending launch placement and fullscreen output requests.
+- In [single-window mode](scratchpad.md#one-window-at-a-time), the new window replaces the visible one only if it takes focus.
 
 ## Rules for a lone window
 
