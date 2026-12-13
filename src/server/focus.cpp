@@ -28,6 +28,8 @@ namespace umbriel {
       switch (reason) {
       case FocusReason::Directional:
         return "directional";
+      case FocusReason::MinimizeHandoff:
+        return "minimize-handoff";
       case FocusReason::PointerPress:
         return "pointer-press";
       case FocusReason::PointerHover:
@@ -130,7 +132,7 @@ namespace umbriel {
     const bool delayedRaise = followsPointer && focus.hoverRaises && focus.hoverRaiseDelayMs > 0;
     const bool raise = followsPointer    ? focus.hoverRaises && !delayedRaise
         : reason == FocusReason::Refocus ? focus.refocusRaises
-                                         : true;
+                                         : reason != FocusReason::MinimizeHandoff;
     m_lastRaise = raise;
     // A focus choice made after a scene change outranks the pending refocus of the window under the pointer.
     if (reason != FocusReason::PointerScene) {
@@ -184,6 +186,7 @@ namespace umbriel {
     }
     switch (reason) {
     case FocusReason::Directional:
+    case FocusReason::MinimizeHandoff:
     case FocusReason::PointerPress:
     case FocusReason::PointerHover:
     case FocusReason::DragDrop:
