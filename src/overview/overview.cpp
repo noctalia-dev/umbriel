@@ -2273,7 +2273,9 @@ namespace umbriel {
     m_server->cursor()->resetWheelAccumulation();
 
     if (ScratchpadManager* scratchpad = m_server->scratchpadManager()) {
+      // The pads fade out over the opening overview instead of vanishing under it.
       scratchpad->hideAll();
+      m_server->sceneRoots().liftScratchpadsAboveOverview();
     }
 
     m_active = true;
@@ -2351,6 +2353,7 @@ namespace umbriel {
     if (m_active) {
       if (ScratchpadManager* scratchpad = m_server->scratchpadManager()) {
         scratchpad->hideAll();
+        m_server->sceneRoots().liftScratchpadsAboveOverview();
       }
       m_closing = false;
       m_server->notifyOverviewChanged();
@@ -2678,6 +2681,9 @@ namespace umbriel {
       applyPinnedOpacity(1.0F);
     }
     m_server->sceneRoots().setEnabled(SceneRoot::ShellBottom, true);
+    if (ScratchpadManager* scratchpad = m_server->scratchpadManager()) {
+      scratchpad->updateStacking();
+    }
 
     m_active = false;
     m_closing = false;
@@ -2696,6 +2702,11 @@ namespace umbriel {
     m_dropWorkspaceGroup = nullptr;
     m_cardPresentationDirty = false;
     m_gestureOpenedHere = false;
+    // The focus restore that follows lands on a restored active pad.
+    if (ScratchpadManager* scratchpad = m_server->scratchpadManager();
+        std::exchange(m_restorePads, false) && scratchpad != nullptr) {
+      scratchpad->restoreHidden();
+    }
     m_shortcutInput.clear();
     m_shortcutAssignments.clear();
     m_shortcutLabelCapacity = 0;
@@ -2717,6 +2728,8 @@ namespace umbriel {
       }
       m_gestureOpenedHere = true;
     }
+    // Catching the closing overview again keeps it, so the pads stay hidden.
+    m_restorePads = false;
     m_zoomAnim.snap(0.0);
     for (const auto& state : m_outputs) {
       state->rowScroll.snap(state->rowScroll.current());
@@ -2737,6 +2750,7 @@ namespace umbriel {
     if (commitOpen) {
       startAnimation(1.0, false, releaseVelocity);
     } else if (abandonedOpen) {
+      m_restorePads = true;
       beginClose(nullptr, releaseVelocity);
     } else {
       dismiss(releaseVelocity);

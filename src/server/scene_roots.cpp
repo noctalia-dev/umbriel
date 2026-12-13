@@ -51,6 +51,10 @@ namespace umbriel {
     wlr_scene_node_place_above(&tree(SceneRoot::Scratchpads)->node, &below->node);
   }
 
+  void SceneRoots::liftScratchpadsAboveOverview() const {
+    wlr_scene_node_place_above(&tree(SceneRoot::Scratchpads)->node, &tree(SceneRoot::Overview)->node);
+  }
+
   void SceneRoots::raiseLock() const { wlr_scene_node_raise_to_top(&tree(SceneRoot::Lock)->node); }
 
   void SceneRoots::setEffectLight(bool present) {

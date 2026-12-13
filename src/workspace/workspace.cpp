@@ -1689,7 +1689,8 @@ namespace umbriel {
       const auto [width, height] = view->floatingSize();
       target = {nodeX, nodeY, width, height};
     } else {
-      if (!normallyVisible && !overviewActive) {
+      // The overview presents hidden workspaces for its cards, but never a pad's; a hiding pad member keeps its fade.
+      if (!normallyVisible && (m_scratchpad || !overviewActive)) {
         return;
       }
 

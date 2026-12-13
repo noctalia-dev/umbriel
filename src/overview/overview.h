@@ -610,6 +610,8 @@ namespace umbriel {
     bool m_pendingCursorWarp = false;
     bool m_cardPresentationDirty = false;
     bool m_gestureOpenedHere = false;
+    // Set by an abandoned opening swipe: teardown shows the pads the opening hid again.
+    bool m_restorePads = false;
     bool m_shortcutsDirty = true;
     std::string m_shortcutInput;
     std::vector<ShortcutAssignment> m_shortcutAssignments;
