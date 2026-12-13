@@ -1037,10 +1037,6 @@ namespace umbriel {
     const auto isPrimaryFormat = [&](uint32_t fmt) {
       return primaryFormats == nullptr || wlr_drm_format_set_get(primaryFormats, fmt) != nullptr;
     };
-    const uint32_t sdr8Format = sdr8RenderFormat(primaryFormats, m_server->renderer());
-    if (sdr8Format != DRM_FORMAT_XRGB8888 && m_output->render_format != sdr8Format) {
-      kLog.info("output '{}': no XRGB8888 layout shared with the renderer, rendering ARGB8888", m_output->name);
-    }
     const auto stageVrr = [&](bool vrr) {
       if (vrrSupported) {
         wlr_output_state_set_adaptive_sync_enabled(&state, vrr);
@@ -1115,7 +1111,7 @@ namespace umbriel {
           .modeFallbackAlreadyWarned = m_modeFallbackWarned,
           .vrrDroppedTier = m_vrrDroppedTier,
           .earlyHdrFail = earlyHdrFail,
-          .sdr8Format = sdr8Format,
+          .sdr8Format = sdr8RenderFormat(primaryFormats, m_server->renderer()),
       };
 
       const FormatSequenceOps seqOps{
@@ -1182,6 +1178,8 @@ namespace umbriel {
           kLog.info(
               "output '{}': selected 10-bit SDR render format {}", m_output->name, tenBitFormatName(seq.committedFormat)
           );
+        } else if (seq.committedFormat == DRM_FORMAT_ARGB8888 && seqParams.currentRenderFormat != seq.committedFormat) {
+          kLog.info("output '{}': no XRGB8888 layout shared with the renderer, rendering ARGB8888", m_output->name);
         }
       }
       pendingHdrFail = seq.hdrFail;
