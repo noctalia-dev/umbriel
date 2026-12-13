@@ -690,6 +690,13 @@ namespace umbriel {
     void beginReveal();
     // The workspace a reveal at `progress` shows coming in; the previous one when progress is held at the base.
     Workspace* revealIncoming(double progress) const;
+    void beginSlideWallpaper();
+    void updateSlideWallpaper(double progress);
+    void endSlideWallpaper();
+
+    struct SlideWallpaperMirror;
+    static void onSlideWallpaperCommit(void* owner);
+    static void onSlideWallpaperDestroy(void* owner);
 
     struct Slide {
       Workspace* base = nullptr;
@@ -700,6 +707,12 @@ namespace umbriel {
       fx_effect_shader* reveal = nullptr;
       std::optional<EffectPreset> revealPreset;
       AnimationTransition transition{};
+      wlr_scene_tree* wallpaperRoot = nullptr;
+      wlr_scene_tree* wallpaperBase = nullptr;
+      wlr_scene_tree* wallpaperPrevious = nullptr;
+      wlr_scene_tree* wallpaperNext = nullptr;
+      std::vector<std::unique_ptr<SlideWallpaperMirror>> wallpaperMirrors;
+      bool wallpaperHidLayer = false;
     };
 
     Server* m_server = nullptr;
