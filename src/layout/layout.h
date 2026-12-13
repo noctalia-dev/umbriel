@@ -185,6 +185,11 @@ namespace umbriel {
     int height = 0;
   };
 
+  // Rank windows ahead of the source by perpendicular overlap, then axial and perpendicular center distances.
+  View* spatialFocusNeighbor(
+      const LayoutTarget& source, std::span<const LayoutTarget> candidates, bool horizontal, int direction
+  );
+
   // Directional focus prefers the smallest nonnegative gap, then the greatest
   // overlap, then the closest perpendicular center.
   View* directionalNeighbor(std::span<const LayoutTarget> targets, const View* view, bool horizontal, int direction);

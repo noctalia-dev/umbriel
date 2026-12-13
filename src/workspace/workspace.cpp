@@ -2481,6 +2481,42 @@ namespace umbriel {
     return preferRecentPeer(scrollingVertical() ? focusAlongStrip(direction) : focusWithinLane(direction));
   }
 
+  View* Workspace::directionalFocusTarget(bool horizontal, int direction) {
+    if (m_layoutMode == LayoutMode::Stacking) {
+      return cycleFocusTarget(direction);
+    }
+    const bool fromFloat = m_focusedView != nullptr && m_focusedView->floating();
+    View* tile = fromFloat ? nullptr : (horizontal ? focusAdjacent(direction) : focusVertical(direction));
+    if (m_focusedView == nullptr || (!fromFloat && m_floatingStack.empty())) {
+      return tile;
+    }
+    if (fromFloat) {
+      flushArrange();
+    }
+    const auto target = [](View* view) {
+      const wlr_box box = view->targetBox();
+      return LayoutTarget{.view = view, .x = box.x, .y = box.y, .width = box.width, .height = box.height};
+    };
+    std::vector<LayoutTarget> candidates;
+    if (tile != nullptr) {
+      candidates.push_back(target(tile));
+    }
+    for (View* view : m_views) {
+      if (view == m_focusedView
+          || (!fromFloat && !view->floating())
+          || !view->mapped()
+          || view->minimized()
+          || view->attached()
+          || view->tabHidden()
+          || !view->inputDelegate()->acceptsKeyboardFocus()) {
+        continue;
+      }
+      candidates.push_back(target(view));
+    }
+    View* neighbor = spatialFocusNeighbor(target(m_focusedView), candidates, horizontal, direction);
+    return neighbor != nullptr ? neighbor : tile;
+  }
+
   View* Workspace::focusFirstColumn() const {
     const auto& columns = m_layout->columns();
     if (columns.empty()) {

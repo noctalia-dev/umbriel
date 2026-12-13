@@ -72,7 +72,7 @@ Changing a window stream to an output, or an output stream to a window, is suppo
 | `output-focus-right`             | Focus the output to the right                         |
 | `output-focus-up`                | Focus the output above                                |
 | `window-focus <window-id>`       | Focus a window, revealing it from a hidden scratchpad |
-| `window-focus-down`              | Focus the next window down in the column              |
+| `window-focus-down`              | Focus the window below                                |
 | `window-focus-last`              | Focus the previously focused window                   |
 | `window-focus-left`              | Focus the window to the left                          |
 | `window-focus-next`              | Focus the next window in layout order                 |
@@ -85,9 +85,11 @@ Changing a window stream to an output, or an output stream to a window, is suppo
 | `window-focus-previous`          | Focus the previous window in layout order             |
 | `window-focus-right`             | Focus the window to the right                         |
 | `window-focus-switch-floating`   | Focus the last window of the opposite floating state  |
-| `window-focus-up`                | Focus the next window up in the column                |
+| `window-focus-up`                | Focus the window above                                |
 | `window-focus-warp <window-id>`  | Focus or reveal a window and warp the cursor to it    |
 | `workspace-focus-last`           | Focus the previously active workspace                 |
+
+In tiling layouts, the four plain directional focus actions can also reach floating windows. A tile keeps its usual layout neighbor unless a floating window ranks ahead of it. From a floating window, navigation considers both tiles and floats. Only centers ahead of the focused window qualify. Windows overlapping on the perpendicular axis take priority, then the nearest center along the requested axis, then the smallest perpendicular distance. Stacking keeps its reading-order cycle.
 
 ## Move & size
 

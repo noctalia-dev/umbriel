@@ -285,6 +285,7 @@ namespace umbriel {
     // Directional queries and moves read the layout's arranged targets, so they
     // apply a pending arrange first.
     View* focusAdjacent(int direction);
+    View* directionalFocusTarget(bool horizontal, int direction);
     View* focusVertical(int direction);
     View* focusFirstColumn() const;
     View* focusLastColumn() const;

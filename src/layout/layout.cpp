@@ -12,6 +12,7 @@
 #include <limits>
 #include <memory>
 #include <ranges>
+#include <tuple>
 #include <utility>
 
 extern "C" {
@@ -229,6 +230,36 @@ namespace umbriel {
       }
     }
     return shown;
+  }
+
+  View* spatialFocusNeighbor(
+      const LayoutTarget& source, std::span<const LayoutTarget> candidates, bool horizontal, int direction
+  ) {
+    if (source.width <= 0 || source.height <= 0 || direction == 0) {
+      return nullptr;
+    }
+    View* best = nullptr;
+    std::optional<std::tuple<bool, int64_t, int64_t>> bestScore;
+    for (const auto& box : candidates) {
+      if (box.view == nullptr || box.view == source.view || box.width <= 0 || box.height <= 0) {
+        continue;
+      }
+      // Doubled centers keep half-pixel distances exact for odd-sized windows.
+      const int64_t dx = 2LL * (int64_t{box.x} - source.x) + box.width - source.width;
+      const int64_t dy = 2LL * (int64_t{box.y} - source.y) + box.height - source.height;
+      const int64_t forward = (horizontal ? dx : dy) * (direction < 0 ? -1 : 1);
+      if (forward <= 0) {
+        continue;
+      }
+      const int64_t across = std::abs(horizontal ? dy : dx);
+      const int64_t combined = horizontal ? int64_t{box.height} + source.height : int64_t{box.width} + source.width;
+      const auto score = std::tuple{across >= combined, forward, across};
+      if (!bestScore || score < *bestScore) {
+        best = box.view;
+        bestScore = score;
+      }
+    }
+    return best;
   }
 
   View* directionalNeighbor(std::span<const LayoutTarget> targets, const View* view, bool horizontal, int direction) {

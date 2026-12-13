@@ -39,6 +39,11 @@ mode = "master"
 [animation]
 duration_ms = 1
 curve = "linear"
+
+[[window_rule]]
+match.title = "^harness-master-float"
+default_floating = true
+default_position = { x = 500, y = 450, anchor = "top_left" }
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
@@ -134,5 +139,34 @@ wait_for_query \
 wait_for_query \
   'any(.[]; .title == "harness-master-c" and .x == 10 and .y == 10 and .w == 686 and .h == 344) and any(.[]; .title == "harness-master-a" and .x == 10 and .y == 366 and .w == 686 and .h == 344 and .focused == true) and any(.[]; .title == "harness-master-b" and .x == 708 and .y == 10 and .w == 562 and .h == 700)' \
   "window-swap-next did not exchange master rows while retaining focus"
+
+# A float between the master and stack wins the rightward step. Past the stack, it loses to the usual tile.
+"$UMBRIEL_UNMAP_CLIENT" harness-master-float 120 100 > /dev/null 2>&1 &
+wait_for_windows 4
+"$UMBRIEL" settle
+master_id=$("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "harness-master-a") | .id')
+"$UMBRIEL" msg window-focus "$master_id" > /dev/null
+"$UMBRIEL" msg window-focus-right > /dev/null
+wait_for_query 'any(.[]; .title == "harness-master-float" and .focused)' "nearer float lost to the stack"
+"$UMBRIEL" msg window-move-to top_right 0 450 > /dev/null
+"$UMBRIEL" settle
+"$UMBRIEL" msg window-focus "$master_id" > /dev/null
+"$UMBRIEL" msg window-focus-right > /dev/null
+wait_for_query 'any(.[]; .title == "harness-master-b" and .focused)' "nearer stack lost to the float"
+
+# Two floats close together on the vertical axis take priority over the stack. Minimizing one removes it from navigation.
+"$UMBRIEL_UNMAP_CLIENT" harness-master-float-lower 120 100 > /dev/null 2>&1 &
+wait_for_windows 5
+"$UMBRIEL" msg window-move-to top_right 0 480 > /dev/null
+"$UMBRIEL" settle
+"$UMBRIEL" msg window-focus-up > /dev/null
+wait_for_query 'any(.[]; .title == "harness-master-float" and .focused)' "focus-up skipped the nearer float"
+"$UMBRIEL" msg window-focus-down > /dev/null
+wait_for_query 'any(.[]; .title == "harness-master-float-lower" and .focused)' "focus-down skipped the nearer float"
+"$UMBRIEL" msg window-minimize > /dev/null
+float_id=$("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "harness-master-float") | .id')
+"$UMBRIEL" msg window-focus "$float_id" > /dev/null
+"$UMBRIEL" msg window-focus-down > /dev/null
+wait_for_query 'any(.[]; .title == "harness-master-a" and .focused)' "minimized float blocked the diagonal tile"
 
 echo "master count, focus memory, focus order, and swap ordering hold with real clients"
