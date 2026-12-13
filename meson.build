@@ -214,6 +214,25 @@ capture_scale_protocol_c = custom_target(
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
 
+output_region_capture_server_h = custom_target(
+  'umbriel-output-region-capture-v1-server-protocol.h',
+  input: 'protocols/umbriel-output-region-capture-v1.xml',
+  output: 'umbriel-output-region-capture-v1-server-protocol.h',
+  command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+)
+output_region_capture_client_h = custom_target(
+  'umbriel-output-region-capture-v1-client-protocol.h',
+  input: 'protocols/umbriel-output-region-capture-v1.xml',
+  output: 'umbriel-output-region-capture-v1-client-protocol.h',
+  command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
+)
+output_region_capture_protocol_c = custom_target(
+  'umbriel-output-region-capture-v1-protocol.c',
+  input: 'protocols/umbriel-output-region-capture-v1.xml',
+  output: 'umbriel-output-region-capture-v1-protocol.c',
+  command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+)
+
 toplevel_icon_server_h = custom_target(
   'umbriel-toplevel-icon-v1-server-protocol.h',
   input: 'protocols/umbriel-toplevel-icon-v1.xml',
@@ -910,6 +929,7 @@ core_sources = files(
   'src/server/server_config.cpp',
   'src/server/server_events.cpp',
   'src/server/capture_scale_protocol.cpp',
+  'src/server/output_region_capture_protocol.cpp',
   'src/server/toplevel_icon_protocol.cpp',
   'src/server/server_keybinds.cpp',
   'src/server/server_lock.cpp',
@@ -1056,6 +1076,9 @@ umbriel_core = static_library(
     global_shortcuts_protocol_c,
     capture_scale_server_h,
     capture_scale_protocol_c,
+    output_region_capture_server_h,
+    output_region_capture_protocol_c,
+    ext_image_capture_source_client_c,
     toplevel_icon_server_h,
     toplevel_icon_protocol_c,
     ext_foreign_toplevel_list_protocol_c,
