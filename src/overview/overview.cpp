@@ -457,7 +457,7 @@ namespace umbriel {
       }
       wlr_scene_node_set_enabled(&card.tree->node, false);
     };
-    const wlr_box& geometry = view->geometryBox();
+    const wlr_box geometry = view->committedContentBox();
     if (geometry.width <= 0 || geometry.height <= 0) {
       hide();
       syncCardEffects(card);
@@ -631,7 +631,7 @@ namespace umbriel {
         roundToCardBox(entry->buffer);
         continue;
       }
-      // Root surface: crop to the committed window geometry so CSD shadow padding never leaks into the thumbnail, then
+      // Root surface: crop to the committed content box so CSD shadow padding never leaks into the thumbnail, then
       // scale the visible part of that region onto the card.
       wlr_fbox base{};
       wlr_surface_get_buffer_source_box(surface, &base);
