@@ -928,7 +928,7 @@ namespace umbriel {
     void placeInUsableArea(
         const std::optional<WindowPosition>& position = std::nullopt,
         std::optional<std::array<int, 2>> placementSize = std::nullopt,
-        NewFloatingPlacement placement = NewFloatingPlacement::Center
+        std::optional<NewFloatingPlacement> policy = std::nullopt
     );
     // The output box a fullscreen window covers: its workspace's output, else the one under it.
     wlr_box fullscreenArea() const;

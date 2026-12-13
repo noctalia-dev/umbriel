@@ -482,7 +482,7 @@ namespace umbriel {
           && !(config().general.honorRestoredMaximize && requestedMaximized());
       placeInUsableArea(
           rule.defaultPosition, mapFloatingSize,
-          ordinary ? m_workspace->layoutConfig().newFloatingPlacement : NewFloatingPlacement::Center
+          ordinary ? std::optional{m_workspace->layoutConfig().newFloatingPlacement} : std::nullopt
       );
       // Enable + clip the float against its home output now that per-output
       // visibility is resolved data-side (no per-render-pass pass to do it).

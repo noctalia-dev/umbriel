@@ -392,7 +392,7 @@ namespace umbriel {
 
   void View::placeInUsableArea(
       const std::optional<WindowPosition>& position, std::optional<std::array<int, 2>> placementSize,
-      NewFloatingPlacement placement
+      std::optional<NewFloatingPlacement> policy
   ) {
     if (attached()) {
       return;
@@ -408,11 +408,15 @@ namespace umbriel {
         || passiveXwaylandUtility()
         || scheduledFullscreen()
         || scheduledMaximized()) {
-      placement = NewFloatingPlacement::Center;
+      policy.reset();
     }
-    const auto restored = placement != NewFloatingPlacement::Center ? m_floating.restoredOrigin(usable) : std::nullopt;
+    NewFloatingPlacement placement = policy.value_or(NewFloatingPlacement::Center);
+    const bool useFramePlacement = stacking || policy.has_value();
+    const auto restored = placement == NewFloatingPlacement::Random || placement == NewFloatingPlacement::Remaining
+        ? m_floating.restoredOrigin(usable)
+        : std::nullopt;
     std::optional<FloatingPoint> pointer;
-    if (!restored && placement == NewFloatingPlacement::Cursor) {
+    if (placement == NewFloatingPlacement::Cursor) {
       pointer = placementPointer(*m_server, *m_workspace, *output);
       if (!pointer) {
         placement = NewFloatingPlacement::Center;
@@ -478,7 +482,7 @@ namespace umbriel {
           std::array{geo.width > 0 ? geo.width : usable.width, geo.height > 0 ? geo.height : usable.height}
       );
       origin = centeredOverShown(parent->targetBox(), shownIn, size[0], size[1]);
-    } else if (stacking || placement != NewFloatingPlacement::Center) {
+    } else if (useFramePlacement) {
       const auto [width, height] = placementSize.value_or(floatingSize());
       const int frameWidth = width + 2 * border;
       const int frameHeight = height + bar + 2 * border;
@@ -498,7 +502,7 @@ namespace umbriel {
             std::uniform_int_distribution<int>(bounds.x, maxX)(random),
             std::uniform_int_distribution<int>(bounds.y, maxY)(random)
         };
-      } else if (stacking || placement == NewFloatingPlacement::Remaining) {
+      } else {
         int step = floatingCascadeStep(bar, border);
         std::vector<wlr_box> taken;
         const auto& stack = m_workspace->floatingStack();

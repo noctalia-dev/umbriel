@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# First-map floating placement uses the destination workspace policy and avoids floating peers in remaining mode.
+# On-map floating placement uses the destination workspace policy and avoids floating peers in remaining mode.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -86,7 +86,7 @@ await_window_closed float-cursor
 printf r >&"$control_fd"
 await_window float-cursor
 "$UMBRIEL" settle > /dev/null
-assert_window float-cursor '.x == 80 and .y == 100'
+assert_window float-cursor '.x == 780 and .y == 370'
 
 "$UMBRIEL_POINTER_CLIENT" 1280 720 move 5 5 > /dev/null
 spawn float-edge
@@ -95,7 +95,8 @@ assert_window float-edge '.x == 0 and .y == 40'
 workspace 3
 spawn float-center
 spawn float-center-next
-assert_window float-center-next '.floating and .x == 520 and .y == 280 and .w == 240 and .h == 160'
+assert_window float-center '.floating and .x == 520 and .y == 280'
+assert_window float-center-next '.floating and .x > 520 and .y > 280 and .x + .w <= 1280 and .y + .h <= 720 and .w == 240 and .h == 160'
 
 workspace 4
 # Stacking floats an unruled client. Bound every random origin without assuming a particular sample.
@@ -106,4 +107,4 @@ for i in 1 2 3; do
       and (.x >= 600 and .y >= 0 and .x + .w <= 1280 and .y + .h <= 720)
   '
 done
-echo "first-map placement follows the workspace policy across scrolling, dwindle, master and stacking"
+echo "floating placement follows the workspace policy across scrolling, dwindle, master and stacking"

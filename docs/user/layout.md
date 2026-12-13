@@ -69,8 +69,8 @@ new_floating_placement = "center"
 
 | Value                | Placement                                                                                                                              |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `"center"` (default) | Center the window. In [stacking](layout-stacking.md), shift it diagonally to avoid covering another window.                            |
-| `"cursor"`           | Center the window under the pointer and move it inward near edges.                                                                     |
+| `"center"` (default) | Center the window and shift it diagonally to avoid covering another floating window.                                                   |
+| `"cursor"`           | Center the window under the current pointer on each map, moving it inward near edges.                                                  |
 | `"random"`           | Choose a random position within the available area. Windows can overlap.                                                               |
 | `"remaining"`        | Try the center first, then sample a grid and minimize total overlap with other floating windows. Tiled windows underneath are ignored. |
 
