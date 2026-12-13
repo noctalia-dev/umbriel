@@ -50,6 +50,12 @@ border_effect = "fade-ring"
 default_floating = true
 default_position = { x = 200, y = 150, anchor = "top_left" }
 [[window_rule]]
+match.title = "^border-fade-c$"
+border_effect = "fade-ring"
+default_floating = true
+default_focused = false
+default_position = { x = 200, y = 500, anchor = "top_left" }
+[[window_rule]]
 match.title = "^border-fade-b$"
 border_effect = "fade-ring"
 default_floating = true
@@ -68,6 +74,20 @@ spawn border-fade-b
 read -r a_id < <("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "border-fade-a") | .id')
 read -r b_id < <("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "border-fade-b") | .id')
 read -r ax ay aw _ < <(window_by_title border-fade-a | jq -r '"\(.x) \(.y) \(.w)"')
+
+# A window that opens without focus never had the effect: it must not fade one out from a full first frame.
+"$UMBRIEL" clock-freeze
+FILL_COLOR=0xFF202020 "$UMBRIEL_UNMAP_CLIENT" border-fade-c 300 200 > "$UMBRIEL_RUNTIME_DIR/border-fade-c.log" 2>&1 &
+await_window border-fade-c
+"$UMBRIEL" clock-advance 1
+grim "$IMAGE"
+read -r cx cy cw _ < <(window_by_title border-fade-c | jq -r '"\(.x) \(.y) \(.w)"')
+read -r r g b < <("$UMBRIEL_PIXEL_PROBE" "$IMAGE" mean "4x4+$((cx + cw / 2))+$((cy - 14))")
+(( g < 20 && r < 20 && b < 20 )) || {
+  echo "a window that mapped unfocused painted its effect: $r $g $b"
+  exit 1
+}
+"$UMBRIEL" clock-resume
 
 # The ring sits at the window's outer edge; the preset's padding band is 20 further out.
 readonly PAD="4x4+$((ax + aw / 2))+$((ay - 14))"
