@@ -320,6 +320,17 @@ namespace umbriel {
     };
     update(m_borderColorAnim, targetBase, true);
     update(m_outerBorderColorAnim, colors.outer, false);
+    // The border effect leaves with the ring: while focus changes, it keeps drawing at the transition's own pace, so
+    // it covers the ring until the new color has arrived. Without the option it lands at once.
+    const double fadeTarget = m_borderFocusedState ? 1.0 : 0.0;
+    if (borderAnimates && config().effects.borderFade && (focusChanged || m_borderEffectFade.animating())) {
+      if (m_borderEffectFade.target() != fadeTarget || focusChanged) {
+        m_borderEffectFade.retarget(fadeTarget, border.durationMs, border.curve);
+        scheduleFrame();
+      }
+    } else {
+      m_borderEffectFade.snap(fadeTarget);
+    }
     applyBorderColors();
   }
 
@@ -346,6 +357,7 @@ namespace umbriel {
   void View::settleFocusChrome() {
     if (!m_borderColorAnim.animating()
         && !m_outerBorderColorAnim.animating()
+        && !m_borderEffectFade.animating()
         && !m_focusDim.animating()
         && !m_ruleOpacity.animating()
         && !m_ruleBlur.animating()) {
@@ -353,6 +365,7 @@ namespace umbriel {
     }
     m_borderColorAnim.snap(m_borderColorAnim.target());
     m_outerBorderColorAnim.snap(m_outerBorderColorAnim.target());
+    m_borderEffectFade.snap(m_borderEffectFade.target());
     m_focusDim.snap(m_focusDim.target());
     m_ruleOpacity.snap(m_ruleOpacity.target());
     m_ruleBlur.snap(m_ruleBlur.target());

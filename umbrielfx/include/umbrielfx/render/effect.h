@@ -108,6 +108,10 @@ struct fx_animation_parameters {
   // Scene logical pixels per effect logical pixel; zero means 1.
   // Scales shader coordinates, leaving raster and sampling bounds unchanged.
   float scale;
+  // Multiplies the result's premultiplied color, fading the effect out of the
+  // scene below it. Honoured by FX_SLOT_BORDER_EFFECT and FX_SLOT_OVERLAY.
+  // Zero means 1, so a zeroed parameters struct draws the effect whole.
+  float fade;
   unsigned uniform_count;
   struct fx_uniform uniforms[FX_UNIFORMS_MAX];
   // Emission settings for FX_SLOT_BORDER_EFFECT.

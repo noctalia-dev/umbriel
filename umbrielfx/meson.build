@@ -356,6 +356,7 @@ if build_tests
     'border-geometry',
     'blur-bounds',
     'border-geometry-tree',
+    'border-fade',
     'border-light',
     'border-light-capture',
     'border-light-hdr-low-alpha',

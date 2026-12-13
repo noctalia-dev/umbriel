@@ -223,6 +223,7 @@ namespace umbriel {
           registry::integer("max_fps", 0, 240, &Effects::maxFps),
           registry::boolean("in_capture", &Effects::inCapture),
           registry::boolean("border_unfocused", &Effects::borderUnfocused),
+          registry::boolean("border_fade", &Effects::borderFade),
           effectField("border", &Effects::border, EffectKind::Border),
           effectField("window", &Effects::window, EffectKind::Window),
           effectField("screen", &Effects::screen, EffectKind::Screen),

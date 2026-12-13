@@ -1146,6 +1146,7 @@ namespace umbriel {
                                               : std::span<wlr_scene_node* const>(popupBackdrops),
           .captureSurface = captureSurface,
           .gate = gate != nullptr ? *gate : ownGate,
+          .borderFade = ownTrees ? static_cast<float>(std::clamp(m_borderEffectFade.current(), 0.0, 1.0)) : 0.0F,
           .scale = scale,
           .seconds = m_effects.configured() && output != nullptr ? output->effectSeconds() : 0.0F,
 #ifdef UMBRIEL_HARNESS
@@ -1380,9 +1381,13 @@ namespace umbriel {
 
     const bool innerChanged = m_borderColorAnim.tick(nowMsec);
     const bool outerChanged = m_outerBorderColorAnim.tick(nowMsec);
+    const bool borderFadeChanged = m_borderEffectFade.tick(nowMsec);
     if (innerChanged || outerChanged) {
       applyBorderColors();
-      active = active || m_borderColorAnim.animating() || m_outerBorderColorAnim.animating();
+    }
+    if (innerChanged || outerChanged || borderFadeChanged) {
+      active = active || m_borderColorAnim.animating() || m_outerBorderColorAnim.animating()
+          || m_borderEffectFade.animating();
     }
     if (dragSheetDisplaced()) {
       if (effectRegistry().deformationShader() == nullptr) {
@@ -1445,6 +1450,7 @@ namespace umbriel {
         || m_fade.animating()
         || m_borderColorAnim.animating()
         || m_outerBorderColorAnim.animating()
+        || m_borderEffectFade.animating()
         || m_ruleOpacity.animating()
         || m_ruleBlur.animating()
         || m_focusDim.animating()

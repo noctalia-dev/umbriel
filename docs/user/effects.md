@@ -73,6 +73,8 @@ border_effect_unfocused = true
 
 A window rule's `border_effect_unfocused` accepts `true` or `false` and overrides `[effects].border_unfocused`. Omission inherits the global setting; the last matching rule that sets it wins. It controls whether the selected effect can draw without focus, including on overview cards. Use `border_effect` to select a different preset and `match.is_focused` to select it by focus state. Decoration, urgency, and fullscreen restrictions still apply.
 
+With `border_fade = true`, a border effect that loses its focus stays for the length of the border color's transition instead of dropping the moment the gate closes. It draws at full strength as the ring starts changing and crossfades out at the transition's own pace, so the ring arrives underneath it rather than replacing it. The effect follows `[animation.border]`: its `duration_ms` and `curve` set the fade, and with the event disabled there is no transition to follow, so the effect leaves at once as before. Overlay and light fade with it.
+
 ## Settings
 
 `[effects]`:
@@ -87,6 +89,7 @@ A window rule's `border_effect_unfocused` accepts `true` or `false` and override
 | `max_fps`          | `0`     | Cap, 0 to 240, for frames drawn only because an effect animates. `0` follows each output's refresh rate.                                                                                                  |
 | `in_capture`       | `false` | Include backdrop, window, screen, and cursor effects in screencopy and image-copy captures. Border effects always appear. Raw export-DMA-BUF is not advertised; use screencopy or image-copy clients.     |
 | `border_unfocused` | `false` | Draw the border effect on decorated, non-urgent, non-fullscreen windows without focus. Window rules can override this with the boolean `border_effect_unfocused`.                                         |
+| `border_fade`      | `false` | Fade a border effect out with the border color transition's duration and curve when focus leaves, so it covers the ring while the color changes instead of dropping at once. Needs `[animation.border] enabled`.|
 
 Where each kind draws:
 

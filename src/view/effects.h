@@ -47,6 +47,9 @@ namespace umbriel {
       std::span<wlr_scene_node* const> backdrops;
       wlr_scene_node* captureSurface = nullptr; // the isolated capture scene's surface tree node
       BorderEffectGate gate;
+      // Alpha the border effect keeps as focus leaves, driven by the border color's transition. Zero keeps the gate
+      // exactly as it is: the effect is dropped the moment it stops applying. Overview cards pass zero.
+      float borderFade = 0.0F;
       float scale = 1.0F;
       float seconds = 0.0F; // the output's effect time; only read when an effect is configured
       bool clockAdvancing = true;
