@@ -20,6 +20,22 @@ wait_for_windows() {
   return 1
 }
 
+assert_directional_focus() {
+  local direction=$1 want_status=$2 want_title=$3 want_stdout=$4 want_stderr=$5
+  shift 5
+  local stdout="$UMBRIEL_RUNTIME_DIR/directional-focus.out" stderr="$UMBRIEL_RUNTIME_DIR/directional-focus.err"
+  local status=0 focused
+  "$UMBRIEL" msg "$@" "window-focus-$direction" > "$stdout" 2> "$stderr" || status=$?
+  focused=$("$UMBRIEL" focused-window --json | jq -r '.title')
+  if [[ $status != "$want_status" || $focused != "$want_title" ||
+    $(cat "$stdout") != "$want_stdout" || $(cat "$stderr") != "$want_stderr" ||
+    ( -z $want_stdout && -s $stdout ) || ( -z $want_stderr && -s $stderr ) ]]; then
+    echo "window-focus-$direction $*: status=$status focus=$focused stdout=[$(cat "$stdout")] stderr=[$(cat "$stderr")]"
+    echo "expected status=$want_status focus=$want_title stdout=[$want_stdout] stderr=[$want_stderr]"
+    return 1
+  fi
+}
+
 wait_for_x() {
   local title=$1
   local want=$2
@@ -84,7 +100,7 @@ if ! jq -e '[.[].x] | unique | length == 2' <<< "$windows" > /dev/null; then
 fi
 
 # Reloading the focus policy applies it to the currently focused column.
-"$UMBRIEL" msg window-focus-right > /dev/null
+assert_directional_focus right 1 harness-b "" "error: no focusable window in that direction"
 wait_for_x harness-b 646 "expected disabled center_focused to leave the last column at its bounded position"
 sed -i 's/center_focused = "never"/center_focused = "always"/' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
@@ -132,15 +148,18 @@ if [[ $odd_ready != true ]]; then
   exit 1
 fi
 odd_geometry=$(jq -c 'sort_by(.title) | map({title, x, w})' <<< "$windows")
-"$UMBRIEL" msg window-focus-left > /dev/null
-sleep 0.1
+assert_directional_focus left 0 harness-a "" ""
+assert_directional_focus left 1 harness-a "" "error: no focusable window in that direction" --json
+assert_directional_focus up 1 harness-a "" "error: no focusable window in that direction"
+assert_directional_focus down 1 harness-a "" "error: no focusable window in that direction" --json
+"$UMBRIEL" settle
 left_geometry=$("$UMBRIEL" windows --json | jq -c 'sort_by(.title) | map({title, x, w})')
-"$UMBRIEL" msg window-focus-right > /dev/null
-sleep 0.1
+assert_directional_focus right 0 harness-b null "" --json
+"$UMBRIEL" settle
 right_geometry=$("$UMBRIEL" windows --json | jq -c 'sort_by(.title) | map({title, x, w})')
 if [[ $left_geometry != "$odd_geometry" || $right_geometry != "$odd_geometry" ]]; then
   echo "odd-gap focus shifted window geometry: initial=$odd_geometry left=$left_geometry right=$right_geometry"
   exit 1
 fi
 
-echo "2 clients tiled, center_focused reload applies, float round trip and odd-gap focus geometry are stable"
+echo "2 clients tiled, center_focused reload applies, float round trip, directional IPC status, and odd-gap focus geometry are stable"
