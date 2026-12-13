@@ -982,7 +982,7 @@ namespace umbriel {
       return true;
     }
 
-    template <int Direction> bool actionFocusAdjacent(Server& server, const Keybind& bind, std::string* /*error*/) {
+    template <int Direction> bool actionFocusAdjacent(Server& server, const Keybind& bind, std::string* error) {
       if (bind.wheel != WheelDirection::None && tiledDragActive(server)) {
         scrollActiveLayout<Direction>(server, 2);
         return true;
@@ -990,9 +990,11 @@ namespace umbriel {
       if (Workspace* workspace = focusActionWorkspace(server, bind)) {
         if (View* target = workspace->focusAdjacent(Direction)) {
           focusWindowFromNavigation(server, target);
+          return true;
         }
+        return reject(error, "no focusable window in that direction");
       }
-      return true;
+      return reject(error, "no active workspace");
     }
 
     template <int Direction, wlr_direction WlrDir>
@@ -1076,13 +1078,15 @@ namespace umbriel {
       return true;
     }
 
-    template <int Direction> bool actionFocusVertical(Server& server, const Keybind& bind, std::string* /*error*/) {
+    template <int Direction> bool actionFocusVertical(Server& server, const Keybind& bind, std::string* error) {
       if (Workspace* workspace = focusActionWorkspace(server, bind)) {
         if (View* target = workspace->focusVertical(Direction)) {
           focusWindowFromNavigation(server, target);
+          return true;
         }
+        return reject(error, "no focusable window in that direction");
       }
-      return true;
+      return reject(error, "no active workspace");
     }
 
     template <int Direction>
