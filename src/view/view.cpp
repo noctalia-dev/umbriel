@@ -926,7 +926,7 @@ namespace umbriel {
     if (parent == nullptr) {
       return false;
     }
-    return inheritScratchpadFrom(parent, restoreTiled);
+    return inheritScratchpadFrom(parent, m_workspace, restoreTiled);
   }
 
   bool View::inheritScratchpadFromFocusedApp(bool restoreTiled) {
@@ -951,16 +951,20 @@ namespace umbriel {
     if (active.empty() || active != scratchpad->nameFor(source) || scratchpad->launchDestination(active).empty()) {
       return false;
     }
+    // Like a scratchpad launch, restore under the pad even if the pointer selected a different output.
+    WorkspaceGroup* group = output->workspaceGroup();
+    Workspace* restoreWorkspace = group != nullptr ? group->active() : nullptr;
     // Match the focused dialog itself, but use the entry of the window it is attached to.
-    return inheritScratchpadFrom(source->placementRoot(), restoreTiled);
+    return inheritScratchpadFrom(
+        source->placementRoot(), restoreWorkspace != nullptr ? restoreWorkspace : m_workspace, restoreTiled
+    );
   }
 
-  bool View::inheritScratchpadFrom(const View* source, bool restoreTiled) {
+  bool View::inheritScratchpadFrom(const View* source, Workspace* restoreWorkspace, bool restoreTiled) {
     ScratchpadManager* scratchpad = m_server->scratchpadManager();
     if (scratchpad == nullptr) {
       return false;
     }
-    Workspace* restoreWorkspace = m_workspace;
     Output* restoreOutput = restoreWorkspace != nullptr && restoreWorkspace->group() != nullptr
         ? restoreWorkspace->group()->output()
         : currentOutput();

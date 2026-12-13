@@ -961,7 +961,7 @@ namespace umbriel {
     void releaseDialog();
     [[nodiscard]] bool inheritScratchpadFromParent(bool restoreTiled);
     [[nodiscard]] bool inheritScratchpadFromFocusedApp(bool restoreTiled);
-    [[nodiscard]] bool inheritScratchpadFrom(const View* source, bool restoreTiled);
+    [[nodiscard]] bool inheritScratchpadFrom(const View* source, Workspace* restoreWorkspace, bool restoreTiled);
     // Re-homes this node under the tree its transient parent now lives in. Returns true when the move changed the
     // view's presentation tree, so the caller re-homes the subtree and collapses the drag elevation.
     bool syncTransientSceneParent();
