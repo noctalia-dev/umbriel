@@ -62,12 +62,7 @@ static bool test_duration_after_finish(struct fixture* fixture) {
   return ok;
 }
 
-int main(int argc, char* argv[]) {
-  if (argc != 2) {
-    fprintf(stderr, "usage: %s CASE\n", argv[0]);
-    return EXIT_FAILURE;
-  }
-
+int main(void) {
   struct fixture fixture;
   if (!fixture_init(&fixture)) {
     fprintf(stderr, "SKIP: no FP16-capable DRM render node\n");
@@ -81,14 +76,7 @@ int main(int argc, char* argv[]) {
     return 77;
   }
 
-  bool ok;
-  if (strcmp(argv[1], "duration-after-finish") == 0) {
-    ok = test_duration_after_finish(&fixture);
-  } else {
-    fprintf(stderr, "unknown case: %s\n", argv[1]);
-    ok = false;
-  }
-
+  const bool ok = test_duration_after_finish(&fixture);
   fixture_finish(&fixture);
   return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

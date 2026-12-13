@@ -300,7 +300,7 @@ if build_tests
     link_with: umbrielfx_lib,
     build_by_default: false,
   )
-  test('render-timer-duration-after-finish', umbrielfx_render_timer_test, args: 'duration-after-finish', suite: 'umbrielfx')
+  test('render-timer-duration-after-finish', umbrielfx_render_timer_test, suite: 'umbrielfx')
 
   umbrielfx_capture_pacing_test = executable(
     'umbrielfx-capture-pacing-test',
