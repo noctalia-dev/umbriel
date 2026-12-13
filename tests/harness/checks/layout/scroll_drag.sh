@@ -26,8 +26,10 @@ default_extent_fraction = 0.5
 [output.HEADLESS-1]
 workspace_axis = "vertical"
 
+# Middle-button panning keeps its own 10 px threshold; card drags must not follow this value.
 [overview]
 right_button_pan = true
+drag_threshold = 40
 
 [keybinds]
 "Mod+MouseMiddle" = "layout-scroll-drag"

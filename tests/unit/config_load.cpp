@@ -1379,6 +1379,25 @@ UMBRIEL_TEST(overviewScrollFactorLoadsIndependently) {
   CHECK_EQ(store.config().overview.scrollFactorVertical, 1.0);
 }
 
+UMBRIEL_TEST(overviewDragThresholdLoadsAndClamps) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  CHECK_EQ(store.config().overview.dragThreshold, 10.0);
+  file.write("[overview]\ndrag_threshold = 24.5\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().overview.dragThreshold, 24.5);
+  CHECK(!containsDiagnostic(store, "overview.drag_threshold"));
+  file.write("[overview]\ndrag_threshold = 500\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().overview.dragThreshold, 100.0);
+  CHECK(containsDiagnostic(store, "overview.drag_threshold = 500 out of range, clamped to 100"));
+  file.write("[overview]\ndrag_threshold = \"wide\"\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().overview.dragThreshold, 10.0);
+  CHECK(containsDiagnostic(store, "overview.drag_threshold"));
+}
+
 UMBRIEL_TEST(touchpadScrollFactorLoadsAsScalarOrTable) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();

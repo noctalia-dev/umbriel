@@ -55,6 +55,6 @@ workspace_strip = true
 
 Windows left out fade into the wallpaper during entry and return during dismissal.
 
-The spread shares the workspace overview's live windows, decorations, and effects, and these [`[overview]` settings](workspaces-overview.md#settings-and-behavior): `background_blur`, `workspace_wallpaper`, `shortcuts`, `titles`, `close_buttons`, and `shortcut_keys`. It also uses `colors.overview.background_tint` and `[animation.overview]`, and the same [appearance](workspaces-overview.md#appearance).
+The spread shares the workspace overview's live windows, decorations, and effects, and these [`[overview]` settings](workspaces-overview.md#settings-and-behavior): `drag_threshold`, `background_blur`, `workspace_wallpaper`, `shortcuts`, `titles`, `close_buttons`, and `shortcut_keys`. It also uses `colors.overview.background_tint` and `[animation.overview]`, and the same [appearance](workspaces-overview.md#appearance).
 
 Shells can tell the two overviews apart through the [`overview` event's](ipc.md#event-stream) `mode` field.
