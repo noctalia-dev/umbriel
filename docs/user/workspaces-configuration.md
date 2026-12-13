@@ -22,7 +22,7 @@ A dynamic monitor keeps an empty workspace at the end and adds another when that
 min_workspaces = 3
 ```
 
-This minimum applies only to `DP-1`. Other dynamic outputs default to `1` unless their own output section sets a minimum. There is no global minimum setting or wildcard output selector. For monitors whose names are not known beforehand, see [Apply a minimum to connected monitors](workspaces-setups.md#apply-a-minimum-to-connected-monitors).
+This minimum applies only to `DP-1`. Other dynamic outputs default to `1` unless their own output section sets a minimum. There is no global minimum setting or wildcard output selector.
 
 Closing the last window keeps the current workspace active; it is removed after you leave it and the switch animation finishes. A workspace reserved for an application that is still starting is hidden from the list after you leave it, and comes back when the application's window opens there. Set `empty_above = true` under [`[workspaces]`](workspaces.md#global-workspace-settings) to also keep an empty workspace at the beginning.
 
@@ -72,7 +72,7 @@ min_workspaces = 10
 
 Use `workspace-switch --index N` for these positions. The minimum preserves a count, not ten persistent named identities; positions can change as dynamic workspaces are removed. `workspaces = 10` instead gives a fixed inventory without dynamic growth.
 
-Named workspaces require globally unique names, and each output minimum requires a matching output section. The [runtime workaround](workspaces-setups.md#apply-a-minimum-to-connected-monitors) can set a minimum after a monitor connects. For named workspaces, optionally set `home_output` to choose a home monitor.
+Named workspaces require globally unique names, and each output minimum requires a matching output section. A newly connected monitor without one uses the default minimum of one. For named workspaces, optionally set `home_output` to choose a home monitor.
 
 ## Per-workspace layout
 

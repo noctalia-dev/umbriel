@@ -96,7 +96,7 @@ min_workspaces = 3
 
 Do not combine `min_workspaces` with a fixed workspace inventory. See [Workspace setups](workspaces-setups.md) for complete examples and [Workspace configuration](workspaces-configuration.md) for naming, lifecycle, and workspace rules.
 
-`min_workspaces` applies only to the matching output. There is no global `workspaces.min_workspaces` setting or wildcard output default. Repeat the setting for known monitors, or use the [runtime workaround for newly connected monitors](workspaces-setups.md#apply-a-minimum-to-connected-monitors).
+`min_workspaces` applies only to the matching output. There is no global `workspaces.min_workspaces` setting or wildcard output default. Set the minimum separately for each monitor. A newly connected monitor without a matching output section uses the default minimum of one.
 
 ### Cyclic workspaces
 
