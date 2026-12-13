@@ -2558,6 +2558,7 @@ namespace umbriel {
     if (!animation.enabled || !overview.enabled) {
       state.rowScroll.snap(target);
       applyProgress();
+      refreshDragTarget();
       return;
     }
     if (overview.workspaceCurve.easing == Easing::Spring) {
@@ -2605,6 +2606,9 @@ namespace umbriel {
     }
     if (zoomTicked || rowTicked || spreadTicked || m_cardPresentationDirty) {
       applyProgress();
+    }
+    if (rowTicked || zoomTicked) {
+      refreshDragTarget();
     }
     m_cardPresentationDirty = false;
     // Cards mirror their views' animation slots, whose timelines keep running after card layout settles. Persistent
@@ -4094,12 +4098,8 @@ namespace umbriel {
         return;
       }
       const auto last = static_cast<double>(group->workspaceCount() - 1);
-      if (m_dragCard != nullptr) {
-        panDragRows(
-            *output,
-            cancelled ? m_navigationStart
-                      : static_cast<double>(GesturePhysics::stepTarget(projected, 0, static_cast<int>(last)))
-        );
+      if (cardDragging() && cancelled) {
+        panDragRows(*output, m_navigationStart);
         return;
       }
       const int index = cancelled ? static_cast<int>(group->active()->index())
@@ -4110,7 +4110,8 @@ namespace umbriel {
                                         : m_navigation.velocity()
               * m_navigationScale
               * GesturePhysics::rubberBandDerivative(position, 0.0, last, GesturePhysics::kOverscrollLimit);
-      if (index != static_cast<int>(group->active()->index())) {
+      // A held card shares the release animation. Only the drop can activate its destination.
+      if (!cardDragging() && index != static_cast<int>(group->active()->index())) {
         group->select(group->workspaceAt(static_cast<size_t>(index)));
         state = stateFor(output);
       }
