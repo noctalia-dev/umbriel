@@ -113,8 +113,10 @@ Layout settings resolve in this order:
 
 1. Base `[layout]` settings.
 2. The matching output's `layout.mode` and `layout.scrolling.default_extent_fraction`. For a named workspace with a `home_output`, this is the home output (matched by name while absent), not the output currently holding it. Otherwise a declared workspace materialized on a fallback before its home connects would keep the fallback's layout after returning home.
-3. A matching `[[workspace]]` name rule.
-4. Matching `[[workspace]]` index rules, first without `output`, then with a matching `output`.
+3. Matching `[[workspace]]` name rules and index rules without `output`, together in declaration order.
+4. Matching `[[workspace]]` index rules with `output`, in declaration order.
+
+Within each pass, later declarations override earlier values. A named workspace can also match its current index, so neither a name rule nor an unscoped index rule inherently takes precedence over the other.
 
 A declared `[[workspace]]` with `name` defines a globally unique workspace with an optional `home_output`, `persistent` flag (default `true`), and `order`. Persistent named workspaces materialize on their `home_output` (or a live fallback) and follow that immutable identity (`ws-<N>`) across moves and reconnects. An `index` rule never creates a workspace and is resolved against the current 1-based position on its output after every inventory change.
 

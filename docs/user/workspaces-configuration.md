@@ -98,10 +98,10 @@ Settings apply from least to most specific:
 
 1. Global `[layout]`.
 2. The output's `layout.mode` and `layout.scrolling.default_extent_fraction`. A named workspace with a home monitor takes these from its home monitor wherever it is, so moving it never changes its layout.
-3. A `[[workspace]]` rule by `name`.
-4. A `[[workspace]]` rule by `index`, first without `output`, then with it.
+3. Matching `[[workspace]]` rules by `name` and by `index` without `output`, together in declaration order.
+4. Matching `[[workspace]]` rules by `index` with `output`, in declaration order.
 
-Later values replace earlier ones. Strut edges are resolved independently, so a rule can override only `layout.struts.top`. `workspace-set-layout` changes the current workspace's layout at runtime.
+Later values replace earlier ones within each step. If a named workspace also matches an index rule without `output`, whichever rule is declared later wins for fields both set. Matching output-scoped index rules apply afterward. Strut edges are resolved independently, so a rule can override only `layout.struts.top`. `workspace-set-layout` changes the current workspace's layout at runtime.
 
 ### Available fields
 
