@@ -138,7 +138,7 @@ static void scratch_retire(struct fx_scratch_pool* pool, uint32_t max_idle_frame
   const uint32_t kept_set_limit = max_idle_frames > FX_SCRATCH_WORKING_SET_IDLE_FRAME_LIMIT
       ? max_idle_frames
       : FX_SCRATCH_WORKING_SET_IDLE_FRAME_LIMIT;
-  bool peak_left = false;
+  uint64_t peak_left = 0;
   size_t out = 0;
   for (size_t i = 0; i < pool->count; i++) {
     struct fx_scratch_entry entry = pool->entries[i];
@@ -151,13 +151,12 @@ static void scratch_retire(struct fx_scratch_pool* pool, uint32_t max_idle_frame
       drop_framebuffer(&entry.fb);
       continue;
     }
-    peak_left |= entry.peak_set;
+    peak_left += entry.peak_set ? fx_framebuffer_bytes(entry.fb) : 0;
     pool->entries[out++] = entry;
   }
   pool->count = out;
-  if (!peak_left) {
-    pool->peak_bytes = 0;
-  }
+  // A partly retired peak set only holds back frames as large as what is left of it.
+  pool->peak_bytes = peak_left;
 }
 
 void fx_renderer_retire_output_scratch(struct wlr_output* output) {

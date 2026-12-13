@@ -44,7 +44,7 @@ struct fx_scratch_pool {
   struct fx_scratch_entry* entries;
   size_t count;
   size_t capacity;
-  // Bytes of the peak set, 0 once none of its buffers is left.
+  // Bytes of the peak set's remaining buffers.
   uint64_t peak_bytes;
 };
 
