@@ -553,6 +553,8 @@ namespace umbriel {
       return false;
     }
     m_moveSheet = false;
+    m_movePending = false;
+    m_moveSheetGeo = false;
     m_dragGrabX = localX;
     m_dragGrabY = localY;
     const std::optional<DragFit> fit = dragPhysicsFit();
@@ -650,6 +652,7 @@ namespace umbriel {
         }
     );
     m_moveSheet = true;
+    m_moveSheetGeo = true;
     return true;
   }
 
@@ -666,24 +669,41 @@ namespace umbriel {
   // Feeds the sheet with the window's own travel while the layout moves it. A pointer drag keeps the sheet for itself.
   void View::driveMoveSheet(double x, double y) {
     const auto& drag = config().animation.windowsDrag;
-    if (!config().animation.enabled || !drag.physics || !drag.onMoves) {
+    if (!config().animation.enabled || !drag.physics || !drag.onMoves || !m_mapped) {
       return;
     }
-    if (m_dragPhysics.grabbed() && !m_moveSheet) {
-      return;
+    if (m_server->overview() != nullptr && m_server->overview()->active()) {
+      return;                       // the overview draws its cards through trees that carry no drag slot
     }
     const double dx = x - m_moveSheetX;
     const double dy = y - m_moveSheetY;
+    // Anchored on every call, ours or not: a drop after a pointer drag must not be measured from before it.
     m_moveSheetX = x;
     m_moveSheetY = y;
-    // Still, or a jump with no travel behind it (a window placed somewhere at once): nothing to follow.
     const double step = std::max(std::abs(dx), std::abs(dy));
-    if (step < 0.5 || step > 64.0) {
+    if (step < 0.5) {
+      m_movePending = false;
       return;
     }
-    if (!m_moveSheet && !beginMoveSheet()) {
-      return;
+    if (m_dragPhysics.grabbed() && !m_moveSheet) {
+      return;                       // the pointer owns the sheet
     }
+    if (!m_moveSheet) {
+      // A sheet a drag just released keeps the stage while it settles, and a single step is a placement rather than
+      // travel: the sheet starts on the second step in a row, so a window put somewhere at once stays rigid. No cap
+      // on the step: a workspace slide moves a window over a hundred pixels a frame, and DragPhysics clamps its load.
+      if (m_dragPhysics.active()) {
+        return;
+      }
+      if (!m_movePending) {
+        m_movePending = true;
+        return;
+      }
+      if (!beginMoveSheet()) {
+        return;
+      }
+    }
+    m_movePending = false;
     m_moveSheetMsec = static_cast<double>(m_server->animationClockMsec());
     fitMoveSheet();
     const bool woke = !m_dragPhysics.active();
@@ -711,6 +731,8 @@ namespace umbriel {
 
   void View::endDragPhysics() {
     m_moveSheet = false;
+    m_movePending = false;
+    m_moveSheetGeo = false;
     m_dragPhysics.release();
     // The resting re-home's wait covers the reparents the release issues.
     m_releaseRehomeArmed = true;
@@ -1312,6 +1334,9 @@ namespace umbriel {
       m_dragPhysics.release();
       active = active || m_dragPhysics.active();
     }
+    if (m_moveSheetGeo && !m_dragPhysics.active() && !m_dragPhysics.grabbed()) {
+      m_moveSheetGeo = false;       // the sheet is done: the next one is whatever starts it
+    }
 
     // A position can settle on this tick. Keep the resize's starting origins,
     // but use the logical endpoint now actually shown by the scene node.
@@ -1467,7 +1492,7 @@ namespace umbriel {
         // Without the program (physics turned off), the window stays rigid for the rest of the drag.
         m_dragPhysics = DragPhysics{};
       } else if (m_dragPhysics.active()) {
-        if (m_moveSheet) {
+        if (m_moveSheetGeo) {
           fitMoveSheet();
         } else {
           fitDragPhysics(false);

@@ -818,6 +818,9 @@ namespace umbriel {
     m_dragSlotBound = false;
     // The snapshot holds the frozen deformation; the live sheet ends here.
     m_dragPhysics = DragPhysics{};
+    m_moveSheet = false;
+    m_movePending = false;
+    m_moveSheetGeo = false;
     // Land the resting tree so a later remap cannot reappear unclipped under the
     // drag tree. homeTree() is authoritative: the states above are already stripped.
     const bool needsRehome =

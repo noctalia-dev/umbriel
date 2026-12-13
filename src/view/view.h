@@ -1197,7 +1197,9 @@ namespace umbriel {
     double m_dragGrabY = 0;
     wlr_box m_dragBounds{};
     bool m_dragSlotBound = false;            // the content tree carries the drag slot
-    bool m_moveSheet = false;                // the sheet belongs to a layout move, not to a pointer grab
+    bool m_moveSheet = false;                // the sheet is being fed by a layout move, not by a pointer grab
+    bool m_moveSheetGeo = false;             // its geometry is pinned at the window's centre (it outlives the feed)
+    bool m_movePending = false;              // one move step seen, no sheet yet: the next step starts it
     double m_moveSheetX = 0.0;               // the move's last drawn position, logical pixels
     double m_moveSheetY = 0.0;
     double m_moveSheetMsec = 0.0;            // when the move last fed the sheet, animation clock
