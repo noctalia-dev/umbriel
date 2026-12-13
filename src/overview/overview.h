@@ -286,15 +286,6 @@ namespace umbriel {
       std::array<float, 4> badgeBackground{};
       std::string shortcut;
       size_t shortcutMatched = 0;
-      // State for a transient pad card fading out during overview open; empty for normal cards.
-      struct TransientState {
-        float fadeFrom = 1.0F;
-        float opacity = 1.0F;
-        std::array<float, 4> shadowColor{};
-        wlr_box frameBox{};
-        bool focused = false;
-      };
-      std::optional<TransientState> transient;
       SpreadCard spread;
       CardControls controls;
       // The card's miniature copies, under the owner's `stripMinis` and clipped to its workspace's strip tile.
@@ -370,22 +361,6 @@ namespace umbriel {
       // touchpad releases all animate this one value; a gesture in flight snaps it to follow the fingers.
       AnimatedValue rowScroll;
       size_t activeWorkspaceIndex = 0;
-      // The pad layer folded into a workspace preview while the overview opens: clipped to the covered preview and
-      // ordered above workspace cards as blur, dim, then transient pad cards.
-      struct PadBackdrop {
-        bool active = false;
-        Workspace* workspace = nullptr;
-        size_t row = 0;
-        float dim = 0.0F;
-        float fade = 0.0F;
-        wlr_scene_tree* tree = nullptr;
-        wlr_scene_blur* blur = nullptr;
-        wlr_scene_rect* dimRect = nullptr;
-
-        // Creates `tree` in `parent` along with the optional blur and dim rect, both initially disabled.
-        void create(wlr_scene_tree* parent, bool blurEnabled);
-        void destroy();
-      } pad;
       // Close snapshots fading in `tree`, moved out before the tree goes so the server can reap them.
       std::vector<CloseSnapshotId> closeSnapshots;
       // The spread's workspace strip with `[overview.spread] workspace_strip`, right above the tint and below every
@@ -453,12 +428,7 @@ namespace umbriel {
     bool beginPresentation();
     void buildState();
     void populateCards(OutputState& state);
-    // Add the fading cards of a visible pad's members, in the row of the workspace that pad covered.
-    void populatePadCards(OutputState& state);
-    // Drops one output's pad cards and backdrop.
-    void dropPadCards(OutputState& state);
-    void dropTransientCards();
-    Card* createCard(OutputState& state, View* view, size_t workspaceIndex, bool transient = false);
+    Card* createCard(OutputState& state, View* view, size_t workspaceIndex);
     // Orders an output's cards, in the scene and in `state.cards`, as its workspaces stack their windows.
     void restackCards(OutputState& state);
     void snapshotCardForClose(Card& card);
@@ -573,9 +543,6 @@ namespace umbriel {
     void scheduleFrames() const;
 
     Card* cardAt(double lx, double ly);
-    // Whether a still-visible pad card covers the point. It owns that area for input even though it is not a card
-    // the overview can act on.
-    bool transientAt(double lx, double ly) const;
     // The card whose visible close button is under a point.
     Card* closeButtonAt(double lx, double ly);
     // Tracks the close button under the pointer: its hover tint and the pointer cursor.
@@ -643,6 +610,8 @@ namespace umbriel {
     bool m_pendingCursorWarp = false;
     bool m_cardPresentationDirty = false;
     bool m_gestureOpenedHere = false;
+    // Set by an abandoned opening swipe: teardown shows the pads the opening hid again.
+    bool m_restorePads = false;
     bool m_shortcutsDirty = true;
     std::string m_shortcutInput;
     std::vector<ShortcutAssignment> m_shortcutAssignments;
