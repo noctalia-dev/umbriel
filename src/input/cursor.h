@@ -589,6 +589,8 @@ namespace umbriel {
     wl_listener m_touchMotion{};
     wl_listener m_touchCancel{};
     wl_listener m_touchFrame{};
+    // Touch point being delivered as wl_pointer to a surface without wl_touch.
+    std::optional<int32_t> m_touchEmulatedId;
     wl_listener m_tabletToolAxis{};
     wl_listener m_tabletToolProximity{};
     wl_listener m_tabletToolTip{};
