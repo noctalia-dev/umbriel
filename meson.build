@@ -992,6 +992,7 @@ core_sources = files(
   'src/scene/tab_bar_style.cpp',
   'src/scene/tab_label_cache.cpp',
   'src/lock/session_lock.cpp',
+  'src/overview/drag_navigation.cpp',
   'src/overview/overview.cpp',
   'src/overview/mirrors.cpp',
   'src/overview/surface_mirror.cpp',

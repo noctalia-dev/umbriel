@@ -126,7 +126,9 @@ Holding a drag near either end of a scrolling layout scrolls it, so offscreen co
 | `delay_ms`     | `100`    | Time in the zone before scrolling starts, 0 to 10000.       |
 | `max_speed`    | `1500.0` | Peak speed in logical pixels per second, 1.0 to 100000.0.   |
 
-Speed rises toward the edge of the layout. `delay_ms = 0` starts at once.
+Set `delay_ms = 0` to start immediately. For file drags and tiled moves, speed increases linearly toward the edge of the usable area.
+
+When dragging a card in overview, the zone starts at the screen edge, even with a panel there. Speed increases quadratically as the pointer approaches the edge. Halfway through the zone you get a quarter of `max_speed`, reaching full speed at the edge. Overview zoom scales the visible movement. Moving out of the zone stops scrolling immediately. Wheel or two-finger input pauses automatic scrolling on that axis, which waits for the delay again after the input ends.
 
 ## Detached tabs and panels
 

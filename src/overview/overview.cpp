@@ -2374,9 +2374,10 @@ namespace umbriel {
     m_server->cursor()->resetWheelAccumulation();
     // A close releases any navigation mid-gesture. Input events carry monotonic milliseconds, so the release sample
     // shares their clock and bleeds the speed of fingers that came to rest before the close.
-    endNavigation(false, monotonicMsec(), m_navigationSource);
-    if (m_dragCard != nullptr) {
+    if (cardDragging()) {
       endDrag(false);
+    } else {
+      endNavigation(false, monotonicMsec(), m_navigationSource);
     }
     if (m_spreadDragCard != nullptr) {
       endSpreadDrag(nullptr);
@@ -2579,6 +2580,9 @@ namespace umbriel {
   }
 
   void Overview::teardown() {
+    if (cardDragging()) {
+      finishDragNavigation(false);
+    }
     m_server->cursor()->resetWheelAccumulation();
     cancelNavigation();
     clearMiddlePress();
@@ -2770,7 +2774,9 @@ namespace umbriel {
           landTabGroup(*view, std::exchange(m_dragTabGroup, {}), /*closing=*/false);
         }
         hideDropHint();
+        finishDragNavigation(false);
         m_dragCard = nullptr;
+        settleRowsOnActiveWorkspace();
         m_dragSourceWorkspace = nullptr;
         m_dragSourceWidth.reset();
         m_dragSourceHeights = {};
@@ -2837,8 +2843,12 @@ namespace umbriel {
         landTabGroup(*view, std::exchange(m_dragTabGroup, {}), /*closing=*/true);
       }
       hideDropHint();
+      finishDragNavigation(false);
       m_dragCard = nullptr;
+      settleRowsOnActiveWorkspace();
       m_dragSourceWorkspace = nullptr;
+      m_dragSourceWidth.reset();
+      m_dragSourceHeights = {};
       m_drop = {};
       m_dropWorkspaceGroup = nullptr;
       m_server->cursor()->overrideCursor(nullptr);
@@ -2982,6 +2992,7 @@ namespace umbriel {
     }
     if (OutputState* state = stateForWorkspace(workspace)) {
       layoutOutput(*state);
+      refreshDragTarget();
       wlr_output_schedule_frame(state->output->wlr());
     }
   }
@@ -3083,8 +3094,12 @@ namespace umbriel {
         landTabGroup(*m_dragCard->view, std::exchange(m_dragTabGroup, {}), /*closing=*/false);
       }
       hideDropHint();
+      finishDragNavigation(false);
       m_dragCard = nullptr;
+      settleRowsOnActiveWorkspace();
       m_dragSourceWorkspace = nullptr;
+      m_dragSourceWidth.reset();
+      m_dragSourceHeights = {};
       m_drop = {};
       m_dropWorkspaceGroup = nullptr;
       m_server->cursor()->overrideCursor(nullptr);
@@ -3196,7 +3211,7 @@ namespace umbriel {
 
   Workspace* Overview::workspaceAtPoint(
       double lx, double ly, OutputState** outState, size_t* outIndex, bool extendScrollingAxis, bool extendFilmstripEnds
-  ) {
+  ) const {
     const bool floatingDrag = m_dragCard != nullptr && m_dragCard->view != nullptr && m_dragCard->view->floating();
     for (const auto& state : m_outputs) {
       PreviewMetrics metrics{};
@@ -3600,8 +3615,11 @@ namespace umbriel {
       return true;
     }
     if (m_dragCard != nullptr) {
-      // Pan-only while a card drag is live: a wheel notch commits a workspace/focus move, which the contract
-      // forbids under the held card (and it would leave the drop stale). Ignore the notch entirely.
+      if (interactive() && !m_middlePressed) {
+        claimDragAxis(vertical, DragScrollOwner::Wheel);
+        panDragNotch(vertical, direction < 0 ? -1 : 1);
+        claimDragAxis(vertical, DragScrollOwner::Idle);
+      }
       return true;
     }
     cancelNavigation();
@@ -3678,8 +3696,46 @@ namespace umbriel {
     return false;
   }
 
-  Workspace* Overview::dragTargetWorkspace() const {
-    return m_dragCard != nullptr && workspaceRowAlive(m_drop.workspace) ? m_drop.workspace : nullptr;
+  Output* Overview::dragOutput() const {
+    auto* output =
+        m_server->outputFromWlr(wlr_output_layout_output_at(m_server->outputLayout(), m_dragPointerX, m_dragPointerY));
+    return output != nullptr && output->workspaceGroup() != nullptr ? output : nullptr;
+  }
+
+  void Overview::claimDragAxis(bool vertical, DragScrollOwner owner) {
+    auto& current = m_dragOwners[vertical ? 1 : 0];
+    if (owner == DragScrollOwner::Wheel) {
+      // Keep the device until its stop, but start any further travel from the wheel's destination.
+      (vertical ? m_scrollDy : m_scrollDx) = 0;
+      if (current == DragScrollOwner::Finger || m_navigation.axis() == OverviewNavigation::Axis::Pending) {
+        m_navigationStarted = false;
+        m_navigation.reset();
+      }
+    }
+    if (current != owner) {
+      current = owner;
+      if (!m_finishingDrag) {
+        m_server->cursor()->updateDataDragEdgeScroll();
+      }
+    }
+  }
+
+  void Overview::finishDragNavigation(bool drop) {
+    m_finishingDrag = true;
+    m_server->cursor()->handleDataDragEnded();
+    m_server->cursor()->resetWheelAccumulation();
+    if (drop) {
+      handleTouchpadFrame();
+    }
+    endNavigation(!drop, m_scrollTime, NavigationSource::Scroll);
+    for (auto& stream : m_dragStreams) {
+      stream.draining = true;
+    }
+    m_dragOwners = {};
+    if (drop) {
+      updateDrag(m_dragPointerX, m_dragPointerY);
+    }
+    m_finishingDrag = false;
   }
 
   void Overview::onNavigationDeviceDestroyed(wl_listener* listener, void* /*data*/) {
@@ -3691,12 +3747,10 @@ namespace umbriel {
   void Overview::cancelNavigation() { endNavigation(true, 0, m_navigationSource); }
 
   void Overview::beginNavigation(wlr_pointer* pointer, NavigationSource source, double lx, double ly) {
-    if (m_spread) {
+    if (m_spread || m_middlePressed || (cardDragging() && source != NavigationSource::Scroll)) {
       return;
     }
     cancelNavigation();
-    // A held card drag may still scroll: the touchpad finger stream must not be swallowed by the hold.
-    // Middle-press keeps refusing; handleMotion gives it its own pointer-scroll path.
     const bool dragScroll = m_dragCard != nullptr && source == NavigationSource::Scroll;
     if (!interactive() || (dragging() && !dragScroll) || pointer == nullptr) {
       return;
@@ -3707,8 +3761,10 @@ namespace umbriel {
     }
     m_navigationOutput = output;
     m_navigationHorizontalWorkspaces = output->workspaceGroup()->workspaceAxis() == WorkspaceAxis::Horizontal;
-    m_navigationWorkspace = workspaceAtPoint(lx, ly, nullptr, nullptr, true, false);
-    if (m_navigationWorkspace == nullptr || m_navigationWorkspace->group() != output->workspaceGroup()) {
+    m_navigationWorkspace =
+        dragScroll ? dragScrollWorkspace(*output) : workspaceAtPoint(lx, ly, nullptr, nullptr, true, false);
+    if (!dragScroll
+        && (m_navigationWorkspace == nullptr || m_navigationWorkspace->group() != output->workspaceGroup())) {
       m_navigationWorkspace = output->workspaceGroup()->active();
     }
     m_navigationPointer = pointer;
@@ -3728,6 +3784,9 @@ namespace umbriel {
     if (axis == OverviewNavigation::Axis::Pending) {
       return;
     }
+    if (cardDragging()) {
+      claimDragAxis(axis == OverviewNavigation::Axis::Vertical, DragScrollOwner::Finger);
+    }
     OutputState* state = stateFor(m_navigationOutput);
     WorkspaceGroup* group = m_navigationOutput->workspaceGroup();
     if (state == nullptr || group == nullptr || group->active() == nullptr) {
@@ -3739,9 +3798,6 @@ namespace umbriel {
         axis == OverviewNavigation::Axis::Horizontal ? overview.scrollFactorHorizontal : overview.scrollFactorVertical;
     const auto travel = OverviewNavigation::travelFor(m_navigationSource);
     if ((axis == OverviewNavigation::Axis::Horizontal) == m_navigationHorizontalWorkspaces) {
-      // The rows follow the fingers in both cases; panning is not a workspace step. While a card drag is live
-      // the release settles without selecting anything (see endNavigation) and the drop re-resolves under the
-      // stationary pointer instead; that is the pan-only contract the held card needs.
       if (!m_navigationStarted) {
         m_navigationStart = state->rowScroll.current();
         m_navigationScale = OverviewNavigation::travelScale(1.0, settledZoom(), factor, travel.workspace);
@@ -3749,15 +3805,14 @@ namespace umbriel {
       }
       const auto last = static_cast<double>(group->workspaceCount() - 1);
       // snap() also stops any settle still running on this output; row animations elsewhere and the zoom continue.
-      state->rowScroll.snap(
-          GesturePhysics::rubberBand(
-              m_navigationStart + m_navigation.position() * m_navigationScale, 0.0, last,
-              GesturePhysics::kOverscrollLimit
-          )
+      const double rows = GesturePhysics::rubberBand(
+          m_navigationStart + m_navigation.position() * m_navigationScale, 0.0, last, GesturePhysics::kOverscrollLimit
       );
-      applyProgress();
-      if (m_dragCard != nullptr) {
-        refreshDragTarget();
+      if (cardDragging()) {
+        panDragRows(*m_navigationOutput, rows);
+      } else {
+        state->rowScroll.snap(rows);
+        applyProgress();
       }
       return;
     }
@@ -3776,15 +3831,15 @@ namespace umbriel {
     const auto maximum = static_cast<double>(scrolling->maxScroll(workspace->scrollViewportExtent()));
     // Centering an edge column parks the strip past the last column, so the band opens onto the scroll the gesture
     // started from: the fingers bring the strip back in, not the pan's first frame.
-    scrolling->setInteractiveScroll(
-        GesturePhysics::rubberBand(
-            m_navigationStart + m_navigation.position() * m_navigationScale, std::min(0.0, m_navigationStart),
-            std::max(maximum, m_navigationStart), viewport * GesturePhysics::kOverscrollLimit
-        )
+    const double position = GesturePhysics::rubberBand(
+        m_navigationStart + m_navigation.position() * m_navigationScale, std::min(0.0, m_navigationStart),
+        std::max(maximum, m_navigationStart), viewport * GesturePhysics::kOverscrollLimit
     );
-    workspace->markArrange(false);
-    if (m_dragCard != nullptr) {
-      refreshDragTarget();
+    if (cardDragging()) {
+      panDragStrip(*workspace, position, true);
+    } else {
+      scrolling->setInteractiveScroll(position);
+      workspace->markArrange(false);
     }
   }
 
@@ -3804,6 +3859,9 @@ namespace umbriel {
     }
     m_scrollDx = m_scrollDy = 0;
     m_scrollStopX = m_scrollStopY = false;
+    if (cardDragging() && m_navigation.axis() != OverviewNavigation::Axis::Pending) {
+      claimDragAxis(m_navigation.axis() == OverviewNavigation::Axis::Vertical, DragScrollOwner::Idle);
+    }
     const bool started = m_navigationStarted;
     m_navigationStarted = false;
     if (!started || output == nullptr) {
@@ -3834,15 +3892,11 @@ namespace umbriel {
       }
       const auto last = static_cast<double>(group->workspaceCount() - 1);
       if (m_dragCard != nullptr) {
-        // Settle-only while a card drag is live: snap the rows (back to where the pan started on a cancel) and
-        // select nothing: the active workspace must not change under the held card. The drop then resolves under
-        // the pointer at the settled position; applyDrop activates its destination when it lands.
-        state->rowScroll.snap(
+        panDragRows(
+            *output,
             cancelled ? m_navigationStart
                       : static_cast<double>(GesturePhysics::stepTarget(projected, 0, static_cast<int>(last)))
         );
-        applyProgress();
-        refreshDragTarget();
         return;
       }
       const int index = cancelled ? static_cast<int>(group->active()->index())
@@ -3869,8 +3923,7 @@ namespace umbriel {
     const int viewport = workspace->scrollViewportExtent();
     const auto maximum = static_cast<double>(scrolling->maxScroll(viewport));
     if (cancelled) {
-      // A cancel (an unrelated press, a device switch mid-pan) restores the scroll the gesture started from,
-      // drag or not, matching non-drag semantics; the refresh keeps the drop honest at the reverted position.
+      // Cancellation restores the original rest, including a centered end column.
       scrolling->setScroll(
           m_navigationCentered ? m_navigationStart : std::clamp(m_navigationStart, 0.0, maximum), m_navigationCentered
       );
@@ -3897,6 +3950,10 @@ namespace umbriel {
         }
       }
     }
+    if (cardDragging()) {
+      panDragStrip(*workspace, bestPosition, false);
+      return;
+    }
     // Match normal strip navigation: focus the outermost fully visible column
     // in the travel direction, retaining the selected card within that column.
     const int direction = projected >= scrolling->scroll() ? 1 : -1;
@@ -3908,14 +3965,6 @@ namespace umbriel {
         break;
       }
       bestColumn = index;
-    }
-    if (m_dragCard != nullptr) {
-      // Settle the pan only while a card drag is live: snap the scroll to the chosen column but move no focus and
-      // commit no selection under the held card, then re-resolve the drop where the pointer sits.
-      scrolling->setScroll(bestPosition);
-      workspace->markArrange(true);
-      refreshDragTarget();
-      return;
     }
     View* target = workspace->focusedView();
     const bool focusMoved = bestColumn >= 0 && (target == nullptr || scrolling->columnOf(target) != bestColumn);
@@ -3958,6 +4007,9 @@ namespace umbriel {
     }
     if (m_navigationPointer == nullptr) {
       return;
+    }
+    if (cardDragging() && delta != 0) {
+      trackDragAxis(pointer, vertical);
     }
     if (vertical) {
       m_scrollDy += delta;
@@ -4181,7 +4233,9 @@ namespace umbriel {
     if (card == nullptr || card->view == nullptr || !card->view->mapped()) {
       return;
     }
+    cancelNavigation();
     View* view = card->view;
+    m_server->cursor()->resetWheelAccumulation();
     m_dragCard = card;
     m_dragPointerX = m_pressX;
     m_dragPointerY = m_pressY;
@@ -4217,12 +4271,11 @@ namespace umbriel {
     m_server->cursor()->overrideCursor("grabbing");
   }
 
-  // The strip can move under a stationary drag pointer (edge auto-scroll, finger-scroll pan): re-running updateDrag
-  // at the stored position keeps the drop resolving where the card visibly sits. Valid before arrange() because
-  // computeDropTarget reads layout.scroll() directly (drop_target.cpp), so the refresh sees the new scroll at once.
   void Overview::refreshDragTarget() {
-    if (m_dragCard != nullptr) {
+    if (cardDragging() && !m_finishingDrag) {
       updateDrag(m_dragPointerX, m_dragPointerY);
+      // A preview can slide under a stationary pointer even within the same workspace's drop band.
+      m_server->cursor()->updateDataDragEdgeScroll();
     }
   }
 
@@ -4263,10 +4316,7 @@ namespace umbriel {
     if (next == current) {
       return false;
     }
-    state->rowScroll.snap(next);
-    applyProgress();
-    // The rows moved under a stationary pointer: a live card drag must drop where it visibly sits now.
-    refreshDragTarget();
+    panDragRows(output, next);
     return true;
   }
 
@@ -4281,6 +4331,12 @@ namespace umbriel {
     wlr_scene_node_set_position(&card->tree->node, card->box.x, card->box.y);
     presentPreviewNode(&card->tree->node, card->box, card->presentedBox);
 
+    resolveDragTarget(lx, ly);
+    retargetDragScroll();
+  }
+
+  void Overview::resolveDragTarget(double lx, double ly) {
+    Card* card = m_dragCard;
     OutputState* state = nullptr;
     size_t workspaceIndex = 0;
     wlr_box workspaceHint{};
@@ -4346,12 +4402,7 @@ namespace umbriel {
     if (card == nullptr) {
       return;
     }
-    // A finger-scroll still in flight settles pan-only before the drop resolves: left armed, its next frames
-    // take the normal navigation path (filmstrip step, focus-moving settle) after the drop and strand keyboard
-    // focus off the dropped window.
-    if (m_navigationPointer != nullptr && m_navigationSource == NavigationSource::Scroll) {
-      endNavigation(false, m_scrollTime, NavigationSource::Scroll);
-    }
+    finishDragNavigation(drop);
     View* view = card->view;
     WorkspaceGroup* insertionGroup = drop ? m_dropWorkspaceGroup : nullptr;
     Workspace* target = drop ? m_drop.workspace : nullptr;
@@ -4364,9 +4415,6 @@ namespace umbriel {
     m_dropWorkspaceGroup = nullptr;
     hideDropHint();
     m_server->cursor()->overrideCursor(nullptr);
-    // A card drag is a drag this timer may be serving: edge auto-scroll dies with it (mirror handleDataDragEnded).
-    m_server->cursor()->handleDataDragEnded();
-
     if (view == nullptr || !view->mapped()) {
       settleRowsOnActiveWorkspace();
       return;
