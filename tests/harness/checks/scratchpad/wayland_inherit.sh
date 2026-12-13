@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# harness: outputs=2
 # Native peers can share a scratchpad without a parent or an activation token.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
@@ -9,11 +10,15 @@ cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
 enabled = false
 [input.focus]
 follows_mouse = "off"
+[output.HEADLESS-1]
+position = [0, 0]
+[output.HEADLESS-2]
+position = [1280, 0]
 [[scratchpad]]
 name = "tool"
 layout.mode = "dwindle"
 [[window_rule]]
-match.title = "^independent-(peer|other)$"
+match.title = "^independent-(peer|other|fullscreen)$"
 inherit_scratchpad = true
 default_floating = true
 [[window_rule]]
@@ -32,9 +37,11 @@ expect_window() {
   }
 }
 
+"$UMBRIEL_POINTER_CLIENT" 2560 720 move 400 300
+"$UMBRIEL" settle > /dev/null
 mkfifo "$UMBRIEL_RUNTIME_DIR/control"
 exec 8<> "$UMBRIEL_RUNTIME_DIR/control"
-APP_ID=native-probe PEER_APP_ID=native-probe "$UMBRIEL_UNMAP_CLIENT" native-source 480 300 \
+APP_ID=native-probe PEER_APP_ID=native-probe FULLSCREEN_OUTPUT=HEADLESS-2 "$UMBRIEL_UNMAP_CLIENT" native-source 480 300 \
   <&8 > "$UMBRIEL_RUNTIME_DIR/source.log" 2>&1 &
 await_window native-source
 source_pid=$(window_by_title native-source | jq -er '.pid | select(. > 0)')
@@ -53,6 +60,12 @@ expect_window native-source '.active and .visible and .scratchpad == "tool"'
 printf P >&8
 await_window independent-peer
 "$UMBRIEL" settle > /dev/null
-expect_window independent-peer '.pid == $source and .floating and .active and .visible and .scratchpad == "tool"'
+expect_window independent-peer '.pid == $source and .floating and .active and .visible and .scratchpad == "tool" and .output == "HEADLESS-1"'
 expect_window native-source '.visible and .scratchpad == "tool"'
-echo "native Wayland peer inherited the scratchpad and a separate process stayed on the workspace"
+
+# A fullscreen output request takes precedence even with the same focused client and rule.
+printf F >&8
+await_window independent-fullscreen
+"$UMBRIEL" settle > /dev/null
+expect_window independent-fullscreen '.pid == $source and .fullscreen and .output == "HEADLESS-2" and .scratchpad == ""'
+echo "native peers inherited the scratchpad while separate processes and explicit fullscreen outputs stayed outside"

@@ -7,7 +7,8 @@
 // With ACTIVATION_TOKEN_FILE set, an `a` command reads and uses that token. A `c` command requests an ordinary client
 // token instead. An `i` command requests a token from the latest focused key press and writes it to that file. When the
 // surface is hidden, `a` or `c` queues activation before the remap commit.
-// PEER_APP_ID enables the P command to map an independent toplevel without a parent or activation token.
+// PEER_APP_ID enables P to map an independent toplevel without a parent or activation token. F maps another
+// such peer requesting fullscreen on FULLSCREEN_OUTPUT.
 // ACTIVATE_ON_START uses the inherited XDG_ACTIVATION_TOKEN before the initial surface commit.
 // MAP_ON_STDIN creates the toplevel role, prints "map-pending", then waits for one byte before its initial commit.
 // CONTENT_TYPE sets a surface hint before its initial commit. CONTENT_TYPE_ON_SUBSURFACE places it on a rendering
@@ -1110,6 +1111,7 @@ int main(int argc, char** argv) {
     parentHeight = (*parsed)[1];
   }
   AuxiliaryToplevel peer;
+  AuxiliaryToplevel fullscreenPeer;
   AuxiliaryToplevel transientParent;
   AuxiliaryToplevel transientUnrelated;
   AuxiliaryToplevel transientNested;
@@ -1392,12 +1394,18 @@ int main(int argc, char** argv) {
             wl_display_flush(state.display);
             std::println("resized {}x{}", state.width, state.height);
             std::fflush(stdout);
-          } else if (command == 'P' && peerAppId != nullptr && peer.toplevel == nullptr) {
-            if (!createAuxiliaryToplevel(state, peer, "independent-peer", 320, 200)) {
+          } else if (peerAppId != nullptr && (command == 'P' || command == 'F')) {
+            const bool fullscreen = command == 'F';
+            auto& window = fullscreen ? fullscreenPeer : peer;
+            const char* title = fullscreen ? "independent-fullscreen" : "independent-peer";
+            if (window.toplevel != nullptr || !createAuxiliaryToplevel(state, window, title, 320, 200)) {
               return EXIT_FAILURE;
             }
-            xdg_toplevel_set_app_id(peer.toplevel, peerAppId);
-            wl_surface_commit(peer.surface);
+            xdg_toplevel_set_app_id(window.toplevel, peerAppId);
+            if (fullscreen) {
+              xdg_toplevel_set_fullscreen(window.toplevel, state.fullscreenOutput);
+            }
+            wl_surface_commit(window.surface);
             wl_display_flush(state.display);
           } else if (command == 'a') {
             if (!activateFromFile(state, state.activationTokenFile)) {
@@ -1558,6 +1566,7 @@ int main(int argc, char** argv) {
   if (state.surface != nullptr) {
     wl_surface_destroy(state.surface);
   }
+  destroyAuxiliaryToplevel(fullscreenPeer);
   destroyAuxiliaryToplevel(peer);
   destroyAuxiliaryToplevel(transientNested);
   destroyAuxiliaryToplevel(transientUnrelated);
