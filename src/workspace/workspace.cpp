@@ -18,6 +18,7 @@
 #include "view/registry.h"
 #include "view/size_hints.h"
 #include "view/view.h"
+#include "workspace/displaced_workspace.h"
 #include "workspace/scratchpad.h"
 // clang-format off
 #include <algorithm>
@@ -309,6 +310,9 @@ namespace umbriel {
   }
 
   void Workspace::rememberCaptureContext() {
+    if (m_displacedFrom && m_captureOutput) {
+      return;
+    }
     if (m_group != nullptr) {
       const OutputIdentity identity = m_group->output()->identity();
       m_captureOutput = OwnedOutputIdentity{
@@ -360,6 +364,9 @@ namespace umbriel {
       wlr_ext_workspace_handle_v1_set_group(m_handle, group.handle());
       wlr_ext_workspace_handle_v1_set_hidden(m_handle, false);
     }
+    if (!m_displacedFrom) {
+      m_captureOutput.reset();
+    }
     if (!m_scratchpad) {
       // An attached workspace's trees stay enabled; per-view visibility follows the active workspace.
       wlr_scene_node_reparent(&m_tree->node, group.output()->viewRoot());
@@ -390,17 +397,27 @@ namespace umbriel {
     if (m_scratchpad) {
       return false;
     }
+    if (m_displacedWorkspace) {
+      // A temporary refuge keeps the original workspace policy, just as it keeps the original layout.
+      const DisplacedWorkspace& origin = *m_displacedWorkspace;
+      const OutputIdentity identity = origin.identity();
+      return resolveWorkspaceCaptureBlocked(
+          config(), origin.workspaceNamed ? std::optional<std::string_view>{origin.workspaceName} : std::nullopt,
+          origin.workspaceIndex, &identity
+      );
+    }
+    const bool useSavedContext = m_captureOutput && (m_group == nullptr || m_displacedFrom);
     std::optional<OutputIdentity> identity;
-    if (m_group != nullptr) {
-      identity = m_group->output()->identity();
-    } else if (m_captureOutput) {
+    if (useSavedContext) {
       identity = OutputIdentity{
           m_captureOutput->connector, m_captureOutput->make, m_captureOutput->model, m_captureOutput->serial
       };
+    } else if (m_group != nullptr) {
+      identity = m_group->output()->identity();
     }
     return resolveWorkspaceCaptureBlocked(
         config(), m_named ? std::optional<std::string_view>{m_name} : std::nullopt,
-        m_group == nullptr && m_captureOutput ? m_captureIndex : m_index, identity ? &*identity : nullptr
+        useSavedContext ? m_captureIndex : m_index, identity ? &*identity : nullptr
     );
   }
 
@@ -429,6 +446,9 @@ namespace umbriel {
     rename(m_name, index, m_named);
     if (m_handle != nullptr) {
       wlr_ext_workspace_handle_v1_set_group(m_handle, group.handle());
+    }
+    if (!m_displacedFrom) {
+      m_captureOutput.reset();
     }
     if (!m_scratchpad) {
       wlr_scene_node_reparent(&m_tree->node, group.output()->viewRoot());
