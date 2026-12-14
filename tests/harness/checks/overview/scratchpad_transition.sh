@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Opening overview dismisses a visible scratchpad immediately instead of showing its ordinary hide fade underneath.
+# Opening overview hides a visible scratchpad with its ordinary fade, drawn above the overview instead of under it. An
+# opening swipe that is abandoned hands the pad back, focused.
 set -euo pipefail
 
 readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
@@ -18,6 +19,15 @@ assert_blue() {
   read -r red green blue <<< "$(sample_rgb "$image" 640 360)"
   if ((blue < 100 || blue < red + 40)); then
     echo "$label scratchpad window is not visible: red=$red green=$green blue=$blue"
+    return 1
+  fi
+}
+
+assert_dimmed() {
+  local label=$1 image=$2 x=$3 y=$4 red green blue
+  read -r red green blue <<< "$(sample_rgb "$image" "$x" "$y")"
+  if ((red > 200)); then
+    echo "$label lost the scratchpad backdrop: red=$red green=$green blue=$blue"
     return 1
   fi
 }
@@ -79,6 +89,9 @@ enabled = false
 background_blur = false
 shortcuts = false
 
+[input.touchpad.gestures.four_finger]
+up = "overview"
+
 [[window_rule]]
 match.title = "^overview-scratchpad-transition$"
 default_floating = true
@@ -115,7 +128,20 @@ sed -i '0,/^enabled = true$/s//enabled = false/' "$UMBRIEL_CONFIG"
 grim "$SETTLED"
 assert_white settled-window "$SETTLED" 640 360
 assert_white settled-backdrop "$SETTLED" 40 40
-assert_white overview-window "$EARLY" 640 360
-assert_white overview-backdrop "$EARLY" 40 40
+assert_blue overview-fading "$EARLY"
+assert_dimmed overview-fading-backdrop "$EARLY" 40 40
 
-echo "overview entry dismissed the scratchpad window and backdrop without exposing their hide fade"
+"$UMBRIEL" msg overview-close > /dev/null
+"$UMBRIEL" msg scratchpad-toggle > /dev/null
+"$UMBRIEL" swipe-test begin 1000 4 > /dev/null
+"$UMBRIEL" swipe-test update 1010 0 -40 > /dev/null
+"$UMBRIEL" swipe-test update 1020 0 -120 > /dev/null
+"$UMBRIEL" swipe-test end 1030 1 > /dev/null
+"$UMBRIEL" settle > /dev/null
+if ! "$UMBRIEL" windows --json | jq -e '.[] | select(.title == "overview-scratchpad-transition") | .visible and .active' \
+  > /dev/null; then
+  echo "an abandoned opening swipe did not hand the pad back focused: $("$UMBRIEL" windows --json)"
+  exit 1
+fi
+
+echo "overview entry faded the scratchpad out above the overview, and an abandoned swipe handed it back"

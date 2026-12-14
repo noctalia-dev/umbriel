@@ -263,6 +263,9 @@ namespace umbriel {
   }
 
   void View::beginMinimizeFade() {
+    if (!wlr_scene_node_set_input_transparent(&m_sceneTree->node, m_minimized)) {
+      wl_resource_post_no_memory(rootSurface()->resource);
+    }
     if (!m_minimizeFade) {
       // From rest a minimize starts fully drawn and a restore fully hidden; a reversal continues from where it is.
       dropOpeningInset();
@@ -285,8 +288,12 @@ namespace umbriel {
     }
     const bool inset = minimizeInsetActive();
     m_minimizeFade = false;
+    wlr_scene_node_set_input_transparent(&m_sceneTree->node, false);
     if (m_minimized) {
       setNodeEnabled(false);
+    }
+    if (m_workspace != nullptr) {
+      m_workspace->finishMinimizeHandoff();
     }
     m_fade.snap(1.0);
     setFadeAlpha(1.0F);
@@ -1738,13 +1745,11 @@ namespace umbriel {
       resetPresentedSurface();
     }
     setSurfaceTreeClip(&surfaceClip);
-    applyCornerRadius();
     if (stretch) {
-      // The clip crops 1:1 in surface coordinates and caps the destination at the committed surface size, so it cannot
-      // express an animated or interactive presented size. Program the buffer directly; the clip above keeps the buffer
-      // node positioned at the visible box origin.
+      // The scene clip crops 1:1. Position and scale the buffers before deriving their node-relative corner boxes.
       applyPresentedCrop(content, surfaceClip);
     }
+    applyCornerRadius();
     updateBorderGeometry(content.width, content.height);
     updateShadow();
     updateBlur(content.width, content.height);

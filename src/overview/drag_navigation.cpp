@@ -16,7 +16,7 @@ namespace umbriel {
     Workspace* row = m_drop.workspace;
     const auto* group = output.workspaceGroup();
     if (!cardDragging()
-        || m_middlePressed
+        || pointerScrollPressed()
         || !workspaceRowAlive(row)
         || group == nullptr
         || row->group() != group

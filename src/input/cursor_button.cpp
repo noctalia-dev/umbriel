@@ -443,6 +443,9 @@ namespace umbriel {
     if (button != BTN_RIGHT) {
       return false;
     }
+    if (view->attachedUtility()) {
+      view = view->placementRoot();
+    }
     m_server->focusView(view, FocusReason::Grab);
     if (config().input.modRightDoubleClick == ModRightDoubleClick::None) {
       beginResize(view, view->tiled() ? 0 : floatResizeEdges(view), button);

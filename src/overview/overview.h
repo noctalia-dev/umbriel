@@ -140,7 +140,7 @@ namespace umbriel {
     // actions retain their regular handlers throughout the closing animation.
     bool handleKeybindAction(KeybindAction action);
     // Step the active workspace `delta` rows down the filmstrip on `output` (null: wherever the pointer is). Returns
-    // false at either end. The wheel and middle-button drag use discrete steps;
+    // false at either end. The wheel and pointer drag use discrete steps;
     // touchpad navigation moves the rows continuously and selects on release.
     bool selectRelativeWorkspace(int delta, Output* output);
     // The workspace row a pointer drag at this point pans. The row extends along its scrolling axis across the
@@ -149,11 +149,10 @@ namespace umbriel {
     // The scale previews rest at once open. Gesture travel maps onto the settled layout, so it must not depend on
     // how far the zoom has come.
     static double settledZoom();
-    bool dragging() const { return m_dragCard != nullptr || m_middlePressed || m_spreadDragCard != nullptr; }
+    bool dragging() const { return m_dragCard != nullptr || pointerScrollPressed() || m_spreadDragCard != nullptr; }
     bool cardDragging() const { return m_dragCard != nullptr; }
-    // A middle-press pointer-scroll pan owns the motion while it runs (handleMotion routes it ahead of the card
-    // drag), so the held card's drop row must not drive edge-scroll pairing in that window.
-    bool middlePressed() const { return m_middlePressed; }
+    // Pointer scroll owns motion ahead of a card drag and suspends that card's edge scrolling.
+    bool pointerScrollPressed() const { return m_pointerScrollButton != 0; }
     Workspace* dragScrollWorkspace(Output& output) const;
     void panDragStrip(Workspace& workspace, double position, bool interactiveScroll);
     // Convert layout pixels to preview rows at the current zoom.
@@ -281,6 +280,7 @@ namespace umbriel {
       // Parent of every `surfaces` buffer, at the card origin: the card's window and overlay slots live here, as they
       // live on the view's surface tree.
       wlr_scene_tree* surfaceTree = nullptr;
+      wlr_scene_rect* shade = nullptr;
       wlr_scene_border* border = nullptr;
       int borderPadding = 0; // effect padding the ring was last laid out with, scaled
       SurfaceBlur blur;
@@ -306,6 +306,7 @@ namespace umbriel {
       CardControls controls;
       // The card's miniature copies, under the owner's `stripMinis` and clipped to its workspace's strip tile.
       wlr_scene_tree* miniTree = nullptr;
+      wlr_scene_rect* miniShade = nullptr;
     };
 
     struct ShortcutAssignment {
@@ -515,7 +516,7 @@ namespace umbriel {
     SpreadStrip spreadStripLayout(const OutputState& state, const PreviewMetrics& metrics) const;
     void layoutSpreadStrip(OutputState& state, const PreviewMetrics& metrics);
     // Places a card's miniature inside its workspace's tile, derived from where layoutCard put its surfaces.
-    void layoutCardMini(Card& card) const;
+    void layoutCardMini(Card& card, const View* liveTarget) const;
     Workspace* stripTileAt(double lx, double ly) const;
     // Ends a spread card drag, moving its window to `target` when that is another workspace.
     void endSpreadDrag(Workspace* target);
@@ -535,6 +536,7 @@ namespace umbriel {
     View* liveTargetView() const;
     // The overview holds the keyboard, but the live target keeps its focus chrome and active state.
     void activateLiveTarget();
+    bool cardIsFocused(const Card& card, const View* liveTarget) const;
     std::array<float, 4> cardBorderColor(const Card& card, const View* liveTarget) const;
     void assignShortcuts();
     void renderCardShortcut(Card& card);
@@ -624,6 +626,8 @@ namespace umbriel {
     bool m_pendingCursorWarp = false;
     bool m_cardPresentationDirty = false;
     bool m_gestureOpenedHere = false;
+    // Set by an abandoned opening swipe: teardown shows the pads the opening hid again.
+    bool m_restorePads = false;
     bool m_shortcutsDirty = true;
     std::string m_shortcutInput;
     std::vector<ShortcutAssignment> m_shortcutAssignments;
@@ -646,7 +650,7 @@ namespace umbriel {
     double m_middlePressY = 0;
     // Travel along the pressed output's workspace axis since the last step.
     double m_middleAccum = 0;
-    bool m_middlePressed = false;
+    uint32_t m_pointerScrollButton = 0;
     bool m_middleDragging = false;
     // Set once a drag locks across the workspace axis, whether or not a strip was there to pan.
     bool m_middlePanning = false;
