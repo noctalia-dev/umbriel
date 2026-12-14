@@ -513,9 +513,9 @@ namespace umbriel {
         ? focusOutput->workspaceGroup()->active()
         : nullptr;
     const bool launchPlacementSilent = launchPlacementUsed
-        && (assignedLaunchScratchpad ? m_server->scratchpadManager()->activeOn(focusOutput)
-                    != m_server->scratchpadManager()->nameFor(this)
-                                     : m_workspace != focusWorkspace);
+        && (assignedLaunchScratchpad
+                ? m_server->scratchpadManager()->activeOn(focusOutput) != m_server->scratchpadManager()->nameFor(this)
+                : m_workspace != focusWorkspace);
     if (m_launchPlacementPending) {
       clearLaunchPlacement(!launchPlacementUsed, !launchPlacementUsed);
     }
