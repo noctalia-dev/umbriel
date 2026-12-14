@@ -180,7 +180,10 @@ namespace umbriel {
       if (entry->toplevel() == toplevel) {
         const std::optional<bool> rulePolicy = entry->resolvedRules().focusOnActivate;
         const bool focusOnActivate = rulePolicy.value_or(trusted || config().general.focusOnActivate);
-        Output* focusOutput = self->focusedOutput();
+        Output* focusOutput = self->launchTargetOutput();
+        if (focusOutput == nullptr) {
+          focusOutput = self->focusedOutput();
+        }
         if (focusOutput == nullptr) {
           focusOutput = self->outputFromWlr(self->preferredOutput());
         }
@@ -264,9 +267,13 @@ namespace umbriel {
     Workspace* launchWorkspace = nullptr;
     if (compositorIssued) {
       // Compositor-issued launches (keybind spawn, launcher IPC) must follow the
-      // focused output/workspace, not the pointer-preferred one. With follows_mouse
-      // the preferred output tracks the pointer, so the window would open behind.
-      Output* focusOutput = m_server.focusedOutput();
+      // launch target output (updated on explicit focus actions), not the
+      // pointer-preferred one. With follows_mouse=sloppy the preferred output and
+      // focused output track the pointer, so the window would open behind.
+      Output* focusOutput = m_server.launchTargetOutput();
+      if (focusOutput == nullptr) {
+        focusOutput = m_server.focusedOutput();
+      }
       if (focusOutput == nullptr) {
         focusOutput = m_server.outputFromWlr(m_server.preferredOutput());
       }

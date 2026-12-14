@@ -205,7 +205,18 @@ namespace umbriel {
         return requested;
       }
     }
-    return m_server->outputFromWlr(m_server->preferredOutput());
+    // Use the launch target output (updated on explicit focus actions) for window
+    // placement so windows open where the user is working, not where the pointer
+    // happens to be (which differs with follows_mouse=sloppy). Fall back to
+    // focusedOutput, then preferredOutput.
+    Output* focusOutput = m_server->launchTargetOutput();
+    if (focusOutput == nullptr) {
+      focusOutput = m_server->focusedOutput();
+    }
+    if (focusOutput == nullptr) {
+      focusOutput = m_server->outputFromWlr(m_server->preferredOutput());
+    }
+    return focusOutput;
   }
 
   Output* View::predictedRuleOutput(const ResolvedWindowRule& rule) const {

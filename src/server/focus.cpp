@@ -106,6 +106,20 @@ namespace umbriel {
     if (!view->onActiveWorkspace() && !view->pinned()) {
       return;
     }
+
+    // Update the launch target output for explicit focus actions (not follows_mouse).
+    // This ensures compositor-issued launches open where the user is working, not where
+    // the pointer happens to be when follows_mouse=sloppy moves keyboard focus.
+    const bool explicitFocus = reason != FocusReason::PointerHover
+        && reason != FocusReason::PointerScene
+        && reason != FocusReason::Grab
+        && reason != FocusReason::DragDrop
+        && reason != FocusReason::Gesture
+        && reason != FocusReason::MinimizeHandoff;
+    if (explicitFocus && view->workspace() != nullptr && view->workspace()->group() != nullptr) {
+      m_server.setLaunchTargetOutput(view->workspace()->group()->output());
+    }
+
     if (m_server.scratchpadManager() != nullptr) {
       m_server.scratchpadManager()->noteFocus(view);
     }

@@ -413,6 +413,14 @@ namespace umbriel {
     // The output holding keyboard focus, or nullptr when focus is not on any
     // output (no surface, or an unmapped workspace).
     Output* focusedOutput() const;
+
+    // The output to use for compositor-issued launches (keybind spawn, launcher IPC).
+    // Updated on explicit focus actions (not follows_mouse), so windows open where
+    // the user is working even when follows_mouse=sloppy moves keyboard focus to
+    // the pointer output.
+    Output* launchTargetOutput() const { return m_launchTargetOutput; }
+    void setLaunchTargetOutput(Output* output) { m_launchTargetOutput = output; }
+
     // Immutable session-wide workspace identifier ("ws-1", "ws-2", ...).
     std::string nextWorkspaceId();
     const std::vector<std::unique_ptr<Workspace>>& unattachedWorkspaces() const { return m_unattachedWorkspaces; }
@@ -915,6 +923,7 @@ namespace umbriel {
     wl_listener m_layerKeyboardFocusChange{};
 
     std::vector<std::unique_ptr<Output>> m_outputs;
+    Output* m_launchTargetOutput = nullptr; // for compositor-issued launches
     std::unique_ptr<Keyboards> m_keyboards;
     std::vector<std::unique_ptr<ShortcutsInhibitorWatch>> m_shortcutsInhibitors;
     ManualShortcutsInhibit m_manualShortcutsInhibit;
