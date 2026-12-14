@@ -31,9 +31,14 @@ namespace umbriel {
       bool warned = false;
     };
 
+    struct CommittedPoint {
+      uint64_t point = 0;
+      uint64_t serial = 0;
+    };
+
     struct PendingPoints {
       wl_client* client = nullptr;
-      std::vector<uint64_t> points;
+      std::vector<CommittedPoint> points;
     };
 
     struct BufferAcquire {
@@ -82,7 +87,9 @@ namespace umbriel {
 
     PendingMap::iterator prune(PendingMap& map, PendingMap::iterator it) {
       wlr_drm_syncobj_timeline* timeline = it->first;
-      std::erase_if(it->second.points, [timeline](uint64_t point) { return pointSignalled(timeline, point); });
+      std::erase_if(it->second.points, [timeline](const CommittedPoint& committed) {
+        return pointSignalled(timeline, committed.point);
+      });
       if (!it->second.points.empty()) {
         return std::next(it);
       }
@@ -107,8 +114,9 @@ namespace umbriel {
       pruneAcquires(registry);
     }
 
-    // The lowest of the client's committed points on the timeline that is still pending, if any.
-    std::optional<uint64_t> lowestPending(SyncobjBufferlessRegistry& registry, wlr_drm_syncobj_timeline* timeline) {
+    // The lowest point the client committed on the timeline before the given serial that is still pending, if any.
+    std::optional<uint64_t>
+    lowestPending(SyncobjBufferlessRegistry& registry, wlr_drm_syncobj_timeline* timeline, uint64_t before) {
       auto it = registry.pendingPoints.find(timeline);
       if (it == registry.pendingPoints.end()) {
         return std::nullopt;
@@ -118,7 +126,13 @@ namespace umbriel {
       if (it == registry.pendingPoints.end()) {
         return std::nullopt;
       }
-      return *std::ranges::min_element(it->second.points);
+      std::optional<uint64_t> lowest;
+      for (const CommittedPoint& committed : it->second.points) {
+        if (committed.serial < before && (!lowest || committed.point < *lowest)) {
+          lowest = committed.point;
+        }
+      }
+      return lowest;
     }
 
     // A pending acquire point of a buffer the client committed before the release, if any.
@@ -160,9 +174,10 @@ namespace umbriel {
       tryRelease(release);
     }
 
-    // Signalling a point also completes every lower one, so the release waits until none of the client's committed
-    // points at or below it on its timeline is pending. Another import of the same syncobj cannot be matched, so it
-    // also waits for the acquire points of the buffers the client committed before it.
+    // Signalling a point also completes every lower one, so the release waits until none of the points the client
+    // committed before it at or below it on its timeline is pending. Another import of the same syncobj cannot be
+    // matched, so it also waits for the acquire points of the buffers the client committed before it. Later commits
+    // never hold it, since they may depend on it.
     void tryRelease(DeferredRelease* release) {
       wlr_drm_syncobj_timeline* timeline = release->timeline;
       uint64_t point = 0;
@@ -170,7 +185,7 @@ namespace umbriel {
         timeline = acquire->timeline;
         point = acquire->point;
       } else if (
-          const std::optional<uint64_t> lower = lowestPending(*release->registry, release->timeline);
+          const std::optional<uint64_t> lower = lowestPending(*release->registry, release->timeline, release->serial);
           lower && *lower <= release->point
       ) {
         point = *lower;
@@ -244,7 +259,7 @@ namespace umbriel {
       if (it == registry.pendingPoints.end()) {
         it = registry.pendingPoints.emplace(wlr_drm_syncobj_timeline_ref(timeline), PendingPoints{client, {}}).first;
       }
-      it->second.points.push_back(point);
+      it->second.points.push_back({point, registry.nextSerial++});
     }
 
     void recordBufferPoints(SurfaceWatch& watch, wl_client* client) {
