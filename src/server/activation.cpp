@@ -263,11 +263,17 @@ namespace umbriel {
 
     Workspace* launchWorkspace = nullptr;
     if (compositorIssued) {
-      if (Output* output = m_server.outputFromWlr(m_server.preferredOutput());
-          output != nullptr && output->workspaceGroup() != nullptr) {
-        launchWorkspace = output->workspaceGroup()->active();
+      // Compositor-issued launches (keybind spawn, launcher IPC) must follow the
+      // focused output/workspace, not the pointer-preferred one. With follows_mouse
+      // the preferred output tracks the pointer, so the window would open behind.
+      Output* focusOutput = m_server.focusedOutput();
+      if (focusOutput == nullptr) {
+        focusOutput = m_server.outputFromWlr(m_server.preferredOutput());
+      }
+      if (focusOutput != nullptr && focusOutput->workspaceGroup() != nullptr) {
+        launchWorkspace = focusOutput->workspaceGroup()->active();
         if (const ScratchpadManager* scratchpad = m_server.scratchpadManager()) {
-          watch->launchScratchpad = scratchpad->launchDestination(scratchpad->activeOn(output));
+          watch->launchScratchpad = scratchpad->launchDestination(scratchpad->activeOn(focusOutput));
         }
       }
     } else if (watch->inputBacked) {
