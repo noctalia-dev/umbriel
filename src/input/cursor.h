@@ -173,7 +173,7 @@ namespace umbriel {
     bool visible() const { return !m_cursorHidden; }
     // Re-sends the pointer to the cursor effect after outputs were added, moved or removed. wlr_cursor must have
     // clamped the pointer onto the new layout first.
-    void handleOutputLayoutChange() const;
+    void handleOutputLayoutChange();
     wlr_xcursor_manager* xcursorManager() const { return m_xcursorManager; }
     bool isPassthrough() const;
     bool canCaptureInput() const;
@@ -545,6 +545,7 @@ namespace umbriel {
     wl_event_source* m_sceneRefocusIdle = nullptr;
     bool m_compositorOwnsCursor = false;
     bool m_cursorHidden = false;
+    bool m_placedOnOutput = false;
     std::string m_compositorCursorName;
     // What the focused client last asked the cursor to be, replayed when a
     // compositor override ends. Wayland scopes a cursor to the pointer focus,

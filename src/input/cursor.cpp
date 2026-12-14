@@ -374,7 +374,16 @@ namespace umbriel {
     }
   }
 
-  void Cursor::handleOutputLayoutChange() const {
+  void Cursor::handleOutputLayoutChange() {
+    if (!m_placedOnOutput && !wl_list_empty(&m_server->outputLayout()->outputs)) {
+      // Start on the first output's center rather than the layout origin corner.
+      m_placedOnOutput = true;
+      const wlr_output_layout_output* first = nullptr;
+      first = wl_container_of(m_server->outputLayout()->outputs.next, first, link);
+      wlr_box box{};
+      wlr_output_layout_get_box(m_server->outputLayout(), first->output, &box);
+      wlr_cursor_warp(m_cursor, nullptr, box.x + box.width / 2.0, box.y + box.height / 2.0);
+    }
     m_server->effects().forgetPointerOutput();
     forwardEffectPointer();
   }
