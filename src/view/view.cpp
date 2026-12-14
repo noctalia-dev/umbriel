@@ -1065,14 +1065,14 @@ namespace umbriel {
   }
 
   bool View::applySceneParent(wlr_scene_tree* parent) {
-    // A released sheet stays displaced past its home tree's clip while the spring settles, so the release's re-homes
-    // wait for it; a later state change (fullscreen, pin, scratchpad) applies immediately and drops the wait.
-    // closeReleaseRehomeWindow() ends the release's say over where the view rests.
+    // A tile must settle below floating windows from release. Other drops can stay in the unclipped drag tree
+    // while the spring settles so their deformed edges still draw across outputs.
+    const bool returningToTiles = m_workspace != nullptr && parent == m_workspace->viewLayer(true);
     const bool waitingForThisTree = m_pendingHomeParent != nullptr && m_pendingHomeParent == parent;
     const bool displacedInDragTree = parent != m_server->sceneRoots().tree(SceneRoot::Drag)
         && m_sceneTree->node.parent == m_server->sceneRoots().tree(SceneRoot::Drag)
         && dragSheetDisplaced();
-    if (displacedInDragTree && (m_releaseRehomeArmed || waitingForThisTree)) {
+    if (!returningToTiles && displacedInDragTree && (m_releaseRehomeArmed || waitingForThisTree)) {
       if (m_releaseRehomeArmed) {
         m_pendingHomeParent = parent;
       }
