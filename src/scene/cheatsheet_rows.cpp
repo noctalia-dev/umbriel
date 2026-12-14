@@ -244,6 +244,11 @@ namespace {
           return std::format("{} {}", name, arg->index);
         }
         return name;
+      case umbriel::ActionArgKind::KeyboardLayoutIndex:
+        if (const auto* arg = umbriel::payloadIf<umbriel::KeyboardLayoutIndexArg>(bind)) {
+          return std::format("{} {}", name, arg->index);
+        }
+        return name;
       case umbriel::ActionArgKind::WorkspaceMoveToOutput:
         if (const auto* arg = umbriel::payloadIf<umbriel::WorkspaceMoveToOutputArg>(bind)) {
           std::string label = name + " " + arg->destination;
@@ -581,6 +586,7 @@ namespace {
     case A::CheatsheetOpen:
     case A::CheatsheetClose:
     case A::KeyboardLayoutNext:
+    case A::KeyboardLayoutSet:
     case A::ShortcutsInhibitToggle:
       return Group::System;
     default:

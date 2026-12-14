@@ -40,6 +40,10 @@ namespace umbriel {
     void applyConfig();
 
     bool cycleLayout();
+    bool setLayout(std::string_view layout);
+    // Select a layout by its position in the keyboard's keymap: 1-based, or from the end when
+    // negative. False when no physical keyboard has that group.
+    bool setLayoutByIndex(int index);
     // A physical keyboard changed groups through real input. It becomes the
     // canonical source for IPC state and compatible keyboard synchronization.
     void layoutChanged(Keyboard* origin);
@@ -79,8 +83,8 @@ namespace umbriel {
 
   private:
     void syncLayout(Keyboard* source);
-    // Restore a remembered named layout through a compatible physical keyboard.
-    bool setLayout(std::string_view layout);
+    // Adopt the first keyboard `select` accepts as the session's layout source and follow it.
+    template <typename Select> bool selectLayout(Select select);
     void notifyLayoutIpc();
 
     Server& m_server;

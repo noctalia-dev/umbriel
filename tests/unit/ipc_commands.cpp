@@ -493,6 +493,8 @@ namespace {
       return {" tabbed"};
     case ActionArgKind::TabIndex:
       return {" -1"};
+    case ActionArgKind::KeyboardLayoutIndex:
+      return {" 1"};
     case ActionArgKind::SkipConfirmation:
       return {"", " skip-confirmation"};
     case ActionArgKind::OverviewMode:

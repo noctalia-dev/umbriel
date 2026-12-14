@@ -445,6 +445,8 @@ namespace umbriel {
          ActionArgKind::OptionalWindowId},
         {"keyboard-layout-next", "", "Switch one keyboard to its next configured layout",
          KeybindAction::KeyboardLayoutNext},
+        {"keyboard-layout-set", "<index>", "Select a keyboard layout by its position", KeybindAction::KeyboardLayoutSet,
+         ActionArgKind::KeyboardLayoutIndex},
         {"layout-master-count-decrease", "", "Demote the last master window to the stack",
          KeybindAction::LayoutMasterCountDecrease},
         {"layout-master-count-increase", "", "Promote the first stack window to master",
@@ -1098,6 +1100,18 @@ namespace umbriel {
           return std::nullopt;
         }
         return TabIndexArg{.index = index};
+      }
+      case ActionArgKind::KeyboardLayoutIndex: {
+        const auto word = singleWord(words);
+        if (!word) {
+          return std::nullopt;
+        }
+        int index = 0;
+        const auto [end, error] = std::from_chars(word->data(), word->data() + word->size(), index);
+        if (error != std::errc{} || end != word->data() + word->size() || index == 0) {
+          return std::nullopt;
+        }
+        return KeyboardLayoutIndexArg{.index = index};
       }
       case ActionArgKind::SkipConfirmation: {
         const auto word = optionalWord(words);

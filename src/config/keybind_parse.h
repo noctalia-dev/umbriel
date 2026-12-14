@@ -103,6 +103,7 @@ namespace umbriel {
     ScreenCastFollowOutput,
     ScreenCastFollowStop,
     KeyboardLayoutNext,
+    KeyboardLayoutSet,
     ShortcutsInhibitToggle,
     LayoutScrollDrag,
     LayoutScrollLeft,
@@ -328,6 +329,10 @@ namespace umbriel {
     int index = 1; // counted from 1, or from the end when negative
     bool operator==(const TabIndexArg&) const = default;
   };
+  struct KeyboardLayoutIndexArg {
+    int index = 1; // counted from 1, or from the end when negative
+    bool operator==(const KeyboardLayoutIndexArg&) const = default;
+  };
   struct QuitArg {
     bool skipConfirmation = false;
     bool operator==(const QuitArg&) const = default;
@@ -371,8 +376,8 @@ namespace umbriel {
 
   using KeybindPayload = std::variant<
       std::monostate, SpawnArg, SubmapArg, FractionArg, WorkspaceArg, OutputArg, ScratchpadArg, WindowIdArg,
-      LayoutModeArg, ArrangeLayoutArg, ColumnDisplayArg, TabIndexArg, QuitArg, OverviewModeArg, EffectWindowArg,
-      EffectScreenArg, EffectCursorArg, SdrWhiteArg, WindowMoveToArg, WindowMoveByArg, WindowRegionArg,
+      LayoutModeArg, ArrangeLayoutArg, ColumnDisplayArg, TabIndexArg, KeyboardLayoutIndexArg, QuitArg, OverviewModeArg,
+      EffectWindowArg, EffectScreenArg, EffectCursorArg, SdrWhiteArg, WindowMoveToArg, WindowMoveByArg, WindowRegionArg,
       WorkspaceMoveToOutputArg, WorkspaceReturnHomeArg>;
 
   struct Keybind {
@@ -441,6 +446,7 @@ namespace umbriel {
     WindowRegion,
     ColumnDisplay,
     TabIndex,
+    KeyboardLayoutIndex,
     SkipConfirmation,
     OverviewMode,
     WindowEffectSet,

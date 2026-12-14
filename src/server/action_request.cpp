@@ -382,6 +382,17 @@ namespace umbriel {
         }
         return arg;
       }
+      case ActionArgKind::KeyboardLayoutIndex: {
+        KeyboardLayoutIndexArg arg;
+        if (!fields.only({"index"}) || !fields.integer("index", arg.index)) {
+          return std::nullopt;
+        }
+        if (arg.index == 0) {
+          fields.fail("\"index\" must not be 0");
+          return std::nullopt;
+        }
+        return arg;
+      }
       case ActionArgKind::SkipConfirmation: {
         QuitArg arg;
         if (!fields.only({"skip_confirmation"}) || !fields.boolean("skip_confirmation", arg.skipConfirmation)) {
@@ -564,6 +575,8 @@ namespace umbriel {
           } else if constexpr (std::is_same_v<Arg, ColumnDisplayArg>) {
             request["display"] = arg.display == ColumnDisplay::Tabbed ? "tabbed" : "normal";
           } else if constexpr (std::is_same_v<Arg, TabIndexArg>) {
+            request["index"] = arg.index;
+          } else if constexpr (std::is_same_v<Arg, KeyboardLayoutIndexArg>) {
             request["index"] = arg.index;
           } else if constexpr (std::is_same_v<Arg, QuitArg>) {
             if (arg.skipConfirmation) {
