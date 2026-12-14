@@ -45,6 +45,7 @@ The README covers routine builds and running Umbriel. Contributor checks and spe
 | `just check-stress <name> [n]`   | Run `n` copies (default 32) of one harness check at once, to expose races that load reveals                                                                |
 | `just check-names`               | List every harness check name. Builds nothing                                                                                                              |
 | `just lint [file ...]`           | Build the compositor, unit tests, and harness clients, then run clang-tidy on everything or only the given files                                           |
+| `just warnings`                  | Optimized build of everything, tests included, with warnings as errors; catches GCC warnings that `-O0` debug builds never report                          |
 | `just check-deps [--update]`     | Check dependencies between source directories against the recorded baseline; `--update` rewrites the baseline                                              |
 | `just format`                    | Format code (`just format-code`: the C++ and umbrielfx C sources, tests, and GLSL shaders, including `examples/effects`) and Markdown (`just format-docs`) |
 | `just format-docs-check`         | Report tracked Markdown and MDX files that `just format-docs` would change                                                                                 |
