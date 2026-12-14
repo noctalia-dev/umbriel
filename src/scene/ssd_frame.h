@@ -37,6 +37,7 @@ namespace umbriel {
     void setButtonAlpha(float alpha);
     void setOpaqueBorderInset(int inset);
     void reloadConfig() override;
+    void setAppIcon(std::shared_ptr<wlr_buffer> icon);
     void setTitle(std::string_view title);
     void setResizable(bool resizable);
     void setMaximizeEnabled(bool enabled);
@@ -77,6 +78,8 @@ namespace umbriel {
     fx_effect_shader* m_backdrop = nullptr;
     SurfaceBlurOptions m_blurOptions;
     bool m_blurLive = false;
+    std::shared_ptr<wlr_buffer> m_appIconBuffer;
+    wlr_scene_buffer* m_appIcon = nullptr;
     wlr_scene_buffer* m_label = nullptr;
     // The label buffer m_label shows, locked so an unchanged label is recognized and keeps its uploaded texture.
     wlr_buffer* m_labelBuffer = nullptr;

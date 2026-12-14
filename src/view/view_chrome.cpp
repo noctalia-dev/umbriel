@@ -112,6 +112,7 @@ namespace umbriel {
       m_server->scheduleIpcWindowsEvent();
     }
     if ((titleBarHeight() > 0 || !m_tiled) && m_ssdFrame == nullptr) {
+      m_titleBarIconPixels = 0;
       m_ssdFrame = std::make_unique<SsdFrame>(chromeParent(), TabLabelCache::shared(), m_sceneTree);
     }
     if (m_ssdFrame == nullptr) {
@@ -160,6 +161,7 @@ namespace umbriel {
   void View::syncTitleBarStyle() {
     if (m_ssdFrame != nullptr) {
       m_ssdFrame->setStyle(m_titleBarStyle);
+      syncTitleBarIcon();
     }
   }
 
@@ -599,6 +601,7 @@ namespace umbriel {
         .suppressed = !m_mapped || scheduledFullscreen() || currentFullscreen(),
     };
     if (m_ssdFrame != nullptr) {
+      syncTitleBarIcon();
       m_ssdFrame->layout(geometry);
     }
     geometry.suppressed = geometry.suppressed || m_maximizedToEdges;

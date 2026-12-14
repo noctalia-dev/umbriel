@@ -148,7 +148,8 @@ namespace umbriel {
     const std::string& iconName() const { return m_iconName; }
     std::optional<IconBufferInfo> iconBufferInfo() const;
     std::optional<ExportedIconShm> exportIconShm() const;
-    static const wlr_xdg_toplevel_icon_v1_buffer* selectBestIconBuffer(const wlr_xdg_toplevel_icon_v1* icon);
+    static const wlr_xdg_toplevel_icon_v1_buffer*
+    selectBestIconBuffer(const wlr_xdg_toplevel_icon_v1* icon, int target = 0);
     ContentType contentType() const { return m_contentType; }
     // The view's frame: it carries the position, parent, stacking order, and visibility of the whole window. Its
     // content tree (surfaces, borders, backdrop, blur, and animation effects) sits at (0, 0) inside it, above the
@@ -630,6 +631,7 @@ namespace umbriel {
     void syncXwaylandShape();
     // Re-read the size of the X11 window's _NET_WM_ICON and announce a set or cleared icon to observers.
     void syncXwaylandIcon();
+    void syncTitleBarIcon(std::span<const WmIconImage> images = {});
     // An X11 length in layout units, rounded as the scene rounds the drawn surface.
     int xToLayoutLength(int length) const;
     void handleXwaylandRequestConfigure(const wlr_xwayland_surface_configure_event* event);
@@ -1128,6 +1130,7 @@ namespace umbriel {
     bool m_hasPendingXdgIcon = false;
     std::string m_iconName;
     std::optional<WmIconSize> m_xwaylandIconSize;
+    int m_titleBarIconPixels = 0;
     ContentType m_contentType = ContentType::None;
     wlr_scene_tree* m_sceneTree = nullptr;
     wlr_scene_tree* m_contentTree = nullptr;

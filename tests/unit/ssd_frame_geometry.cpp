@@ -2,6 +2,7 @@
 
 #include "check.h"
 
+#include <algorithm>
 #include <array>
 #include <span>
 
@@ -307,6 +308,64 @@ UMBRIEL_TEST(contentBoxInTileRemovesTitleBar) {
   CHECK_EQ(content.height, 676);
   CHECK_EQ(contentBoxInTile({-200, 40, 400, 12}, 28).height, 1);
   CHECK_EQ(contentBoxInTile({8, 8, 1264, 704}, 0).height, 704);
+}
+
+UMBRIEL_TEST(appIconAndLabelStayClearOfEachOtherAndTheButtons) {
+  constexpr std::array alignments{TitleAlign::Left, TitleAlign::Center, TitleAlign::Right};
+  for (const auto side : {TitleBarButtonSide::Left, TitleBarButtonSide::Right}) {
+    for (int width = 1; width <= 480; ++width) {
+      const auto base = titleBarLayout(width, 40, side, kAll, kDerived, 28, 20);
+      for (const auto icon : alignments) {
+        for (const auto title : alignments) {
+          auto measured = base;
+          layoutAppIcon(measured, width, icon, title, -1);
+          const int label = std::min(100, measured.title.width);
+          auto parts = base;
+          layoutAppIcon(parts, width, icon, title, label);
+          CHECK_EQ(parts.appIcon.has_value(), base.title.width >= 20);
+          CHECK(parts.title.width >= 0);
+          if (!parts.appIcon) {
+            CHECK_EQ(parts.title.width, base.title.width);
+            continue;
+          }
+          const auto& box = *parts.appIcon;
+          CHECK(box.x >= base.title.x);
+          CHECK(box.x + box.width <= base.title.x + base.title.width);
+          if (label > 0) {
+            const int x = titleBarLabelX(parts, width, label, title);
+            CHECK(x >= base.title.x);
+            CHECK(x + label <= base.title.x + base.title.width);
+            CHECK(x + label + 6 <= box.x || box.x + box.width + 6 <= x);
+          }
+        }
+      }
+    }
+  }
+}
+
+UMBRIEL_TEST(appIconStaysOutsideExpandedButtonHitTargets) {
+  constexpr TitleBarButtonGeometry wide{.size = 16, .gap = 61, .padding = 10};
+  for (const auto side : {TitleBarButtonSide::Left, TitleBarButtonSide::Right}) {
+    const auto align = side == TitleBarButtonSide::Left ? TitleAlign::Left : TitleAlign::Right;
+    auto parts = titleBarLayout(480, 40, side, kAll, wide);
+    layoutAppIcon(parts, 480, align, align, 100);
+    CHECK(parts.appIcon.has_value());
+    if (parts.appIcon) {
+      for (const int x : {parts.appIcon->x, parts.appIcon->x + parts.appIcon->width - 1}) {
+        CHECK_EQ(ssdFramePointAt(480, 300, 40, 0, true, side, kAll, wide, x, -20).part, SsdFramePart::TitleBar);
+      }
+    }
+  }
+}
+
+UMBRIEL_TEST(appIconAndTitleShareTheSelectedAlignment) {
+  for (const auto align : {TitleAlign::Left, TitleAlign::Center, TitleAlign::Right}) {
+    auto parts = titleBarLayout(480, 40, TitleBarButtonSide::Right, kNone, kDerived);
+    layoutAppIcon(parts, 480, align, align, 100);
+    const int x = titleBarLabelX(parts, 480, 100, align);
+    CHECK_EQ(parts.appIcon->x, align == TitleAlign::Left ? 8 : (align == TitleAlign::Center ? 177 : 452));
+    CHECK_EQ(x, align == TitleAlign::Left ? 34 : (align == TitleAlign::Center ? 203 : 346));
+  }
 }
 
 int main() { return RUN_TESTS(); }

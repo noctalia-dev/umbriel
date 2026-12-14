@@ -4,8 +4,45 @@
 
 #include <algorithm>
 #include <cairo.h>
+#include <drm_fourcc.h>
+#include <limits>
 
 namespace umbriel {
+  wlr_buffer* renderAppIcon(void* data, int width, int height, size_t stride, uint32_t format, int pixels) {
+    if (data == nullptr
+        || width <= 0
+        || height <= 0
+        || pixels <= 0
+        || pixels > 1024
+        || stride < static_cast<size_t>(width) * sizeof(uint32_t)
+        || stride > std::numeric_limits<int>::max()
+        || (format != DRM_FORMAT_ARGB8888 && format != DRM_FORMAT_XRGB8888)) {
+      return nullptr;
+    }
+    auto* source = cairo_image_surface_create_for_data(
+        static_cast<unsigned char*>(data), format == DRM_FORMAT_ARGB8888 ? CAIRO_FORMAT_ARGB32 : CAIRO_FORMAT_RGB24,
+        width, height, static_cast<int>(stride)
+    );
+    auto* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pixels, pixels);
+    auto* cr = cairo_create(surface);
+    const double scale = static_cast<double>(pixels) / std::max(width, height);
+    cairo_translate(cr, (pixels - width * scale) / 2, (pixels - height * scale) / 2);
+    cairo_scale(cr, scale, scale);
+    cairo_set_source_surface(cr, source, 0, 0);
+    cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
+    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+    cairo_rectangle(cr, 0, 0, width, height);
+    cairo_fill(cr);
+    const bool ok = cairo_status(cr) == CAIRO_STATUS_SUCCESS;
+    cairo_destroy(cr);
+    cairo_surface_destroy(source);
+    if (!ok) {
+      cairo_surface_destroy(surface);
+      return nullptr;
+    }
+    return createCairoBuffer(surface);
+  }
+
   TitleBarGlyph titleBarGlyph(int button, int size, double stroke) {
     const double side = std::max(1, button);
     TitleBarGlyph glyph;

@@ -1638,6 +1638,8 @@ UMBRIEL_TEST(windowRuleAppearanceOverridesLoad) {
       "[[window_rule]]\nmatch.app_id = \"^foot$\"\n"
       "title_bar_height = 40\n"
       "title_bar_font = \"monospace 11\"\n"
+      "title_bar_show_app_icon = false\n"
+      "title_bar_icon_align = \"right\"\n"
       "title_bar_title_align = \"center\"\n"
       "title_bar_button_position = \"left\"\n"
       "title_bar_button_corner_radius = 4\n"
@@ -1654,6 +1656,8 @@ UMBRIEL_TEST(windowRuleAppearanceOverridesLoad) {
   const auto& rule = store.config().windowRules[0];
   CHECK(rule.titleBarHeight && *rule.titleBarHeight == 40);
   CHECK(rule.titleBarFont && *rule.titleBarFont == "monospace 11");
+  CHECK(rule.titleBarShowAppIcon && !*rule.titleBarShowAppIcon);
+  CHECK(rule.titleBarIconAlign && *rule.titleBarIconAlign == umbriel::TitleAlign::Right);
   CHECK(rule.titleBarTitleAlign && *rule.titleBarTitleAlign == umbriel::TitleAlign::Center);
   CHECK(rule.titleBarButtonPosition && *rule.titleBarButtonPosition == umbriel::TitleBarButtonSide::Left);
   CHECK(rule.titleBarButtonCornerRadius && *rule.titleBarButtonCornerRadius == 4);
@@ -5395,6 +5399,8 @@ UMBRIEL_TEST(titleBarConfigurationUsesTheDocumentedKeys) {
 mode = "forced"
 height = 42
 font = "sans 12"
+show_app_icon = false
+icon_align = "right"
 title_align = "center"
 button_position = "left"
 button_corner_radius = 4
@@ -5422,6 +5428,8 @@ minimize_glyph_hover = "#00FFFFFF"
   CHECK_EQ(bar.mode, umbriel::TitleBarMode::Forced);
   CHECK_EQ(bar.height, 42);
   CHECK_EQ(bar.font, std::string("sans 12"));
+  CHECK(!bar.showAppIcon);
+  CHECK_EQ(bar.iconAlign, umbriel::TitleAlign::Right);
   CHECK_EQ(bar.titleAlign, umbriel::TitleAlign::Center);
   CHECK_EQ(bar.buttonPosition, umbriel::TitleBarButtonSide::Left);
   CHECK_EQ(bar.buttonCornerRadius, 4);
@@ -5450,6 +5458,7 @@ UMBRIEL_TEST(titleBarInvalidValuesAreClaimedAndDiagnosed) {
 mode = "always"
 height = 500
 font = 123
+icon_align = "middle"
 title_align = "middle"
 button_position = "middle"
 button_corner_radius = 500
@@ -5474,6 +5483,7 @@ minimize_glyph_hover = {}
   CHECK_EQ(store.config().appearance.titleBar.buttonGlyph, umbriel::TitleBarButtonGlyph::Hover);
   CHECK_EQ(store.config().appearance.titleBar.buttonBackground, true);
   CHECK(containsDiagnostic(store, "appearance.title_bar.height = 500 out of range, clamped to 128"));
+  CHECK(containsDiagnostic(store, "appearance.title_bar.icon_align"));
   CHECK(containsDiagnostic(store, "appearance.title_bar.title_align"));
   CHECK(containsDiagnostic(store, "appearance.title_bar.button_position"));
   CHECK(containsDiagnostic(store, "appearance.title_bar.button_corner_radius"));

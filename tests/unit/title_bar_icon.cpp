@@ -134,4 +134,23 @@ UMBRIEL_TEST(glyphSizeAndWidthShapeTheSymbol) {
   CHECK_EQ(small.alpha(14, 14), 0U);
 }
 
+UMBRIEL_TEST(appIconPreservesAspectAndAlphaAndRejectsInvalidPixels) {
+  std::array<uint32_t, 2> row{0x80800000U, 0x80800000U};
+  CHECK(umbriel::renderAppIcon(row.data(), 2, 1, 4, DRM_FORMAT_ARGB8888, 16) == nullptr);
+  CHECK(umbriel::renderAppIcon(row.data(), 2, 1, 8, DRM_FORMAT_INVALID, 16) == nullptr);
+  for (const auto format : {DRM_FORMAT_ARGB8888, DRM_FORMAT_XRGB8888}) {
+    auto* icon = umbriel::renderAppIcon(row.data(), 2, 1, 8, format, 16);
+    CHECK(icon != nullptr);
+    void* pixels = nullptr;
+    size_t stride = 0;
+    uint32_t outputFormat = 0;
+    CHECK(wlr_buffer_begin_data_ptr_access(icon, WLR_BUFFER_DATA_PTR_ACCESS_READ, &pixels, &outputFormat, &stride));
+    const auto* data = static_cast<const uint32_t*>(pixels);
+    CHECK_EQ(data[0], 0U);
+    CHECK_EQ(data[8 * stride / sizeof(uint32_t) + 8], format == DRM_FORMAT_ARGB8888 ? 0x80800000U : 0xFF800000U);
+    wlr_buffer_end_data_ptr_access(icon);
+    wlr_buffer_drop(icon);
+  }
+}
+
 int main() { return RUN_TESTS(); }

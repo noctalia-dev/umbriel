@@ -286,10 +286,9 @@ namespace umbriel {
           ),
           integer("title_bar_height", 16, 128, &W::titleBarHeight),
           registry::text("title_bar_font", &W::titleBarFont),
-          registry::choice(
-              "title_bar_title_align", &W::titleBarTitleAlign,
-              {{"left", TitleAlign::Left}, {"center", TitleAlign::Center}, {"right", TitleAlign::Right}}
-          ),
+          registry::choice("title_bar_icon_align", &W::titleBarIconAlign, titleAligns()),
+          boolean("title_bar_show_app_icon", &W::titleBarShowAppIcon),
+          registry::choice("title_bar_title_align", &W::titleBarTitleAlign, titleAligns()),
           registry::choice(
               "title_bar_button_position", &W::titleBarButtonPosition,
               {{"left", TitleBarButtonSide::Left}, {"right", TitleBarButtonSide::Right}}

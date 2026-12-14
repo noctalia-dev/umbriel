@@ -75,6 +75,7 @@ namespace umbriel {
   // Shared by [appearance.title_bar] buttons and the title_bar_buttons window rule: an array of distinct buttons, read
   // from the title outward. Unknown or repeated entries are reported and skipped; nullopt when the value is no array.
   std::optional<std::vector<TitleBarButton>> parseTitleBarButtons(const toml::node& node, const std::string& path);
+  const registry::Choices<TitleAlign>& titleAligns();
   std::vector<std::string_view> titleBarButtonNames();
   nlohmann::ordered_json titleBarButtonsJson(const std::vector<TitleBarButton>& buttons);
 

@@ -45,6 +45,10 @@ UMBRIEL_TEST(selectBestIconBufferPrefersHigherPixelResolutionOverScale) {
 
   const wlr_xdg_toplevel_icon_v1_buffer* bestA = umbriel::View::selectBestIconBuffer(&iconA);
   CHECK(bestA == &entry48);
+  CHECK(umbriel::View::selectBestIconBuffer(&iconA, 16) == &entry32);
+  CHECK(umbriel::View::selectBestIconBuffer(&iconA, 32) == &entry32);
+  CHECK(umbriel::View::selectBestIconBuffer(&iconA, 33) == &entry48);
+  CHECK(umbriel::View::selectBestIconBuffer(&iconA, 64) == &entry48);
 
   // Reverse insertion order: 32x32 @2 before 48x48 @1.
   wlr_xdg_toplevel_icon_v1 iconB{};

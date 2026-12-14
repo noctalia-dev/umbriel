@@ -106,6 +106,20 @@ namespace umbriel {
     updateColors();
   }
   void SsdFrame::reloadConfig() { redraw(); }
+  void SsdFrame::setAppIcon(std::shared_ptr<wlr_buffer> icon) {
+    if (m_appIconBuffer == icon) {
+      return;
+    }
+    if (m_appIcon != nullptr && icon != nullptr) {
+      wlr_scene_buffer_set_buffer(m_appIcon, icon.get());
+    } else if (m_appIcon != nullptr) {
+      wlr_scene_node_destroy(&m_appIcon->node);
+      m_appIcon = nullptr;
+    }
+    m_appIconBuffer = std::move(icon);
+    redraw();
+  }
+
   void SsdFrame::setTitle(std::string_view title) {
     if (m_title == title) {
       return;
@@ -345,6 +359,9 @@ namespace umbriel {
     if (m_label != nullptr) {
       wlr_scene_buffer_set_opacity(m_label, m_alpha);
     }
+    if (m_appIcon != nullptr) {
+      wlr_scene_buffer_set_opacity(m_appIcon, m_alpha);
+    }
     updateBlur();
   }
 
@@ -402,8 +419,19 @@ namespace umbriel {
     );
     const auto& style = m_style;
     const int radius = nestedRadius(g.cornerRadius, g.borderInset);
-    TitleBarLayout parts =
-        titleBarLayout(g.contentWidth, h, style.buttonPosition, visibleButtons(), style.buttonGeometry(), radius);
+    const bool hasIcon = style.showAppIcon && m_appIconBuffer != nullptr;
+    const auto layoutContent = [&](int labelHeight, int labelWidth) {
+      const int iconSize = hasIcon ? titleBarButtonDiameter(h, -1) : 0;
+      auto layout = titleBarLayout(
+          g.contentWidth, h, style.buttonPosition, visibleButtons(), style.buttonGeometry(), radius,
+          std::max(labelHeight, iconSize)
+      );
+      if (hasIcon) {
+        layoutAppIcon(layout, g.contentWidth, style.iconAlign, style.titleAlign, labelWidth);
+      }
+      return layout;
+    };
+    TitleBarLayout parts = layoutContent(0, -1);
     const auto drawButton = [&](wlr_scene_rect* button, const std::optional<wlr_box>& slot) {
       if (!slot) {
         wlr_scene_node_set_enabled(&button->node, false);
@@ -431,13 +459,34 @@ namespace umbriel {
     const TabLabel* label = m_labels->label(request);
     if (label != nullptr) {
       // The line's measured height determines how far the arc reaches into its horizontal space.
-      parts = titleBarLayout(
-          g.contentWidth, h, style.buttonPosition, visibleButtons(), style.buttonGeometry(), radius, label->height
-      );
+      parts = layoutContent(label->height, -1);
       if (label->width > parts.title.width) {
         request.maxWidth = parts.title.width;
         label = m_labels->label(request);
       }
+    }
+    // Pango can return the ellipsis width even when the available space is smaller.
+    if (label != nullptr && label->width > parts.title.width) {
+      label = nullptr;
+    }
+    if (parts.appIcon && style.iconAlign == TitleAlign::Center && style.titleAlign == TitleAlign::Center) {
+      parts = layoutContent(label != nullptr ? label->height : 0, label != nullptr ? label->width : 0);
+    }
+    if (parts.appIcon && m_appIcon == nullptr) {
+      m_appIcon = wlr_scene_buffer_create(m_tree, m_appIconBuffer.get());
+      if (m_appIcon != nullptr) {
+        m_appIcon->point_accepts_input = rejectInput;
+      }
+    }
+    if (parts.appIcon && m_appIcon != nullptr) {
+      const auto& box = *parts.appIcon;
+      const int size = std::max(1, zoomed(box.width));
+      wlr_scene_buffer_set_dest_size(m_appIcon, size, size);
+      wlr_scene_node_set_position(&m_appIcon->node, zoomed(box.x), zoomed(box.y - h));
+      clipBuffer(m_appIcon);
+    }
+    if (m_appIcon != nullptr) {
+      wlr_scene_node_set_enabled(&m_appIcon->node, parts.appIcon.has_value());
     }
     if (label == nullptr) {
       if (m_label != nullptr) {
@@ -527,6 +576,7 @@ namespace umbriel {
       wlr_scene_node_set_position(&copy->node, m_tree->node.x + source->node.x, m_tree->node.y + source->node.y);
     };
     copyBuffer(m_label);
+    copyBuffer(m_appIcon);
     for (const auto* icon : m_icons) {
       copyBuffer(icon);
     }
@@ -541,6 +591,7 @@ namespace umbriel {
   void SsdFrame::syncPreview(ViewChromeAttachment& preview) const {
     if (auto* frame = dynamic_cast<SsdFrame*>(&preview)) {
       frame->setTitle(m_title);
+      frame->setAppIcon(m_appIconBuffer);
       frame->setResizable(false);
       frame->setMaximizeEnabled(m_maximizeEnabled);
       frame->setButtons(m_buttons);

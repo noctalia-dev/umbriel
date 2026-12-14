@@ -12,6 +12,7 @@
 #include "scene/effect_registry.h"
 #include "scene/ssd_frame.h"
 #include "scene/surface_blur.h"
+#include "scene/title_bar_icon.h"
 #include "server/color_manager.h"
 #include "server/keyboards.h"
 #include "server/server.h"
@@ -69,6 +70,29 @@ namespace umbriel {
       default:
         return false;
       }
+    }
+
+    // Prefer the smallest image large enough for the destination. Exporters request the largest (target zero).
+    bool betterIcon(uint64_t area, uint64_t best, uint64_t target) {
+      if (target == 0 || best < target) {
+        return area > best;
+      }
+      return area >= target && area < best;
+    }
+
+    void readIconPixels(wlr_buffer* buffer, const auto& consume) {
+      void* pixels = nullptr;
+      uint32_t format = DRM_FORMAT_INVALID;
+      size_t stride = 0;
+      if (!wlr_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ, &pixels, &format, &stride)) {
+        return;
+      }
+      if ((format == DRM_FORMAT_ARGB8888 || format == DRM_FORMAT_XRGB8888)
+          && pixels != nullptr
+          && stride >= static_cast<size_t>(buffer->width) * sizeof(uint32_t)) {
+        consume(pixels, format, stride);
+      }
+      wlr_buffer_end_data_ptr_access(buffer);
     }
 
     // Allocates a memfd of `height` rows of `width` 32-bit pixels for an icon observer and lets `fill` write them,
@@ -1511,7 +1535,7 @@ namespace umbriel {
     }
   }
 
-  const wlr_xdg_toplevel_icon_v1_buffer* View::selectBestIconBuffer(const wlr_xdg_toplevel_icon_v1* icon) {
+  const wlr_xdg_toplevel_icon_v1_buffer* View::selectBestIconBuffer(const wlr_xdg_toplevel_icon_v1* icon, int target) {
     if (icon == nullptr || wl_list_empty(&icon->buffers) != 0) {
       return nullptr;
     }
@@ -1524,7 +1548,7 @@ namespace umbriel {
       }
       const uint64_t pixels =
           static_cast<uint64_t>(entry->buffer->width) * static_cast<uint64_t>(entry->buffer->height);
-      if (bestEntry == nullptr || pixels > bestPixels) {
+      if (betterIcon(pixels, bestPixels, static_cast<uint64_t>(target) * target)) {
         bestEntry = entry;
         bestPixels = pixels;
       }
@@ -1569,13 +1593,15 @@ namespace umbriel {
       }
     }
 
+    m_titleBarIconPixels = 0;
+    syncTitleBarIcon();
     if (ToplevelIconProtocol* protocol = m_server->toplevelIconProtocol(); protocol != nullptr) {
       protocol->notifyViewIconChanged(*this);
     }
   }
 
   void View::syncXwaylandIcon() {
-    // Only the size is kept. The pixels stay with the X server until an observer requests them.
+    // Keep the export size and let the frame cache only its scaled image.
     const Xwayland::WmIconProperty property = m_server->xwayland()->readWmIcon(m_xsurface);
     const std::vector<WmIconImage> images = parseWmIcon(property.values);
     std::optional<WmIconSize> size;
@@ -1587,9 +1613,68 @@ namespace umbriel {
       return;
     }
     m_xwaylandIconSize = size;
+    m_titleBarIconPixels = 0;
+    syncTitleBarIcon(images);
     if (ToplevelIconProtocol* protocol = m_server->toplevelIconProtocol(); protocol != nullptr) {
       protocol->notifyViewIconChanged(*this);
     }
+  }
+
+  void View::syncTitleBarIcon(std::span<const WmIconImage> images) {
+    if (m_ssdFrame == nullptr) {
+      return;
+    }
+    if (!m_titleBarStyle.showAppIcon || (m_xdgIcon == nullptr && !m_xwaylandIconSize) || titleBarHeight() <= 0) {
+      m_titleBarIconPixels = 0;
+      m_ssdFrame->setAppIcon(nullptr);
+      return;
+    }
+    const Output* output = currentOutput();
+    const double scale = output != nullptr ? output->wlr()->scale : 1.0;
+    const int pixels =
+        std::clamp(static_cast<int>(std::ceil(titleBarButtonDiameter(titleBarHeight(), -1) * scale)), 1, 1024);
+    if (pixels == m_titleBarIconPixels) {
+      return;
+    }
+    m_titleBarIconPixels = pixels;
+    wlr_buffer* icon = nullptr;
+    if (m_xwaylandIconSize) {
+      // An icon change already read the property. Only re-read on first display or a change of resolution.
+      Xwayland::WmIconProperty property;
+      std::vector<WmIconImage> fetched;
+      if (images.empty()) {
+        property = m_server->xwayland()->readWmIcon(m_xsurface);
+        fetched = parseWmIcon(property.values);
+        images = fetched;
+      }
+      const WmIconImage* best = nullptr;
+      for (const auto& image : images) {
+        if (best == nullptr
+            || betterIcon(image.argb.size(), best->argb.size(), static_cast<uint64_t>(pixels) * pixels)) {
+          best = &image;
+        }
+      }
+      if (best != nullptr) {
+        std::vector<uint32_t> data(best->argb.size());
+        premultiplyWmIcon(best->argb, data);
+        icon = renderAppIcon(
+            data.data(), static_cast<int>(best->width), static_cast<int>(best->height), best->width * sizeof(uint32_t),
+            DRM_FORMAT_ARGB8888, pixels
+        );
+      }
+    } else if (const auto* entry = selectBestIconBuffer(m_xdgIcon, pixels)) {
+      readIconPixels(entry->buffer, [&](void* data, uint32_t format, size_t stride) {
+        icon = renderAppIcon(data, entry->buffer->width, entry->buffer->height, stride, format, pixels);
+      });
+    }
+    if (icon == nullptr) {
+      m_ssdFrame->setAppIcon(nullptr);
+      return;
+    }
+    // The scene releases its consumer lock after upload. Keep one for snapshots and renderer recovery.
+    std::shared_ptr<wlr_buffer> retained(wlr_buffer_lock(icon), wlr_buffer_unlock);
+    wlr_buffer_drop(icon);
+    m_ssdFrame->setAppIcon(std::move(retained));
   }
 
   std::optional<View::IconBufferInfo> View::iconBufferInfo() const {
@@ -1605,19 +1690,9 @@ namespace umbriel {
     if (bestEntry == nullptr) {
       return std::nullopt;
     }
-    void* pixels = nullptr;
     uint32_t format = DRM_FORMAT_INVALID;
-    size_t stride = 0;
-    if (!wlr_buffer_begin_data_ptr_access(
-            bestEntry->buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ, &pixels, &format, &stride
-        )) {
-      return std::nullopt;
-    }
-    const bool supported = (format == DRM_FORMAT_ARGB8888 || format == DRM_FORMAT_XRGB8888)
-        && pixels != nullptr
-        && stride >= static_cast<size_t>(bestEntry->buffer->width) * sizeof(uint32_t);
-    wlr_buffer_end_data_ptr_access(bestEntry->buffer);
-    if (!supported) {
+    readIconPixels(bestEntry->buffer, [&](void*, uint32_t sourceFormat, size_t) { format = sourceFormat; });
+    if (format == DRM_FORMAT_INVALID) {
       return std::nullopt;
     }
     return IconBufferInfo{
@@ -1646,19 +1721,11 @@ namespace umbriel {
       return std::nullopt;
     }
     wlr_buffer* buffer = bestEntry->buffer;
-    void* pixels = nullptr;
-    uint32_t format = DRM_FORMAT_INVALID;
-    size_t srcStride = 0;
-    if (!wlr_buffer_begin_data_ptr_access(buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ, &pixels, &format, &srcStride)) {
-      return std::nullopt;
-    }
     std::optional<ExportedIconShm> result;
-    const auto width = static_cast<uint32_t>(buffer->width);
-    const auto height = static_cast<uint32_t>(buffer->height);
-    const size_t rowBytes = static_cast<size_t>(width) * sizeof(uint32_t);
-    if ((format == DRM_FORMAT_ARGB8888 || format == DRM_FORMAT_XRGB8888)
-        && pixels != nullptr
-        && srcStride >= rowBytes) {
+    readIconPixels(buffer, [&](void* pixels, uint32_t format, size_t srcStride) {
+      const auto width = static_cast<uint32_t>(buffer->width);
+      const auto height = static_cast<uint32_t>(buffer->height);
+      const size_t rowBytes = static_cast<size_t>(width) * sizeof(uint32_t);
       const auto* src = static_cast<const uint8_t*>(pixels);
       result = exportIconPixels(width, height, format, [&](std::span<uint32_t> out) {
         for (uint32_t y = 0; y < height; ++y) {
@@ -1667,8 +1734,7 @@ namespace umbriel {
           );
         }
       });
-    }
-    wlr_buffer_end_data_ptr_access(buffer);
+    });
     return result;
   }
 

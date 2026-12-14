@@ -28,6 +28,8 @@ To choose per application or per layout, use the `title_bar` key in [Appearance 
 mode = "off"
 height = 28
 font = "sans 10"
+show_app_icon = true
+icon_align = "left"
 title_align = "left"
 button_position = "right"
 buttons = ["minimize", "maximize", "close"]
@@ -41,24 +43,34 @@ button_glyph_stroke = -1
 button_background = true
 ```
 
-| Key                    | Default                             | Description                                                                                                |
-| ---------------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `mode`                 | `"off"`                             | See [Modes](#modes).                                                                                       |
-| `height`               | `28`                                | Bar height in logical pixels, 16 to 128.                                                                   |
-| `font`                 | `"sans 10"`                         | Pango font description.                                                                                    |
-| `title_align`          | `"left"`                            | `"left"`, `"center"`, or `"right"`. Centered titles move aside only as far as needed to clear the buttons. |
-| `button_position`      | `"right"`                           | `"left"` or `"right"`.                                                                                     |
-| `buttons`              | `["minimize", "maximize", "close"]` | Buttons from the title outward; the last sits at the edge. Each may appear once; `[]` for none.            |
-| `button_size`          | `-1`                                | Button size in logical pixels, 1 to `height`; `-1` derives it from `height`.                               |
-| `button_gap`           | `8`                                 | Space between buttons, 0 to 100.                                                                           |
-| `button_padding`       | `-1`                                | Space between the buttons and the bar's edge, 0 to 100; `-1` matches the space above the buttons.          |
-| `button_corner_radius` | `-1`                                | Button corner radius, 0 to 100; `-1` follows the window's `corner_radius`. Large values make circles.      |
-| `button_glyph`         | `"hover"`                           | When to draw the button symbols: `"always"`, `"hover"` (while hovered or pressed), or `"never"`.           |
-| `button_glyph_size`    | `-1`                                | Symbol size in logical pixels, 1 to 128; `-1` is half the button.                                          |
-| `button_glyph_stroke`  | `-1`                                | Symbol line width, 0.5 to 16; `-1` is a twelfth of the button.                                             |
-| `button_background`    | `true`                              | Draw colored button backgrounds; `false` leaves only the symbols.                                          |
+| Key                    | Default                             | Description                                                                                                         |
+| ---------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `mode`                 | `"off"`                             | See [Modes](#modes).                                                                                                |
+| `height`               | `28`                                | Bar height in logical pixels, 16 to 128.                                                                            |
+| `font`                 | `"sans 10"`                         | Pango font description.                                                                                             |
+| `show_app_icon`        | `true`                              | Show the [application icon](#application-icons) when available.                                                     |
+| `icon_align`           | `"left"`                            | `"left"`, `"center"`, or `"right"`.                                                                                 |
+| `title_align`          | `"left"`                            | `"left"`, `"center"`, or `"right"`. Centered titles move aside only as far as needed to clear the icon and buttons. |
+| `button_position`      | `"right"`                           | `"left"` or `"right"`.                                                                                              |
+| `buttons`              | `["minimize", "maximize", "close"]` | Buttons from the title outward; the last sits at the edge. Each may appear once; `[]` for none.                     |
+| `button_size`          | `-1`                                | Button size in logical pixels, 1 to `height`; `-1` derives it from `height`.                                        |
+| `button_gap`           | `8`                                 | Space between buttons, 0 to 100.                                                                                    |
+| `button_padding`       | `-1`                                | Space between the buttons and the bar's edge, 0 to 100; `-1` matches the space above the buttons.                   |
+| `button_corner_radius` | `-1`                                | Button corner radius, 0 to 100; `-1` follows the window's `corner_radius`. Large values make circles.               |
+| `button_glyph`         | `"hover"`                           | When to draw the button symbols: `"always"`, `"hover"` (while hovered or pressed), or `"never"`.                    |
+| `button_glyph_size`    | `-1`                                | Symbol size in logical pixels, 1 to 128; `-1` is half the button.                                                   |
+| `button_glyph_stroke`  | `-1`                                | Symbol line width, 0.5 to 16; `-1` is a twelfth of the button.                                                      |
+| `button_background`    | `true`                              | Draw colored button backgrounds; `false` leaves only the symbols.                                                   |
 
 Changes apply to open windows on reload.
+
+## Application icons
+
+Umbriel displays icon pixels supplied through `xdg-toplevel-icon-v1` on Wayland or `_NET_WM_ICON` on X11. If the application supplies only an icon name or an app ID, the title keeps the full available space.
+
+Set `title_align = "center"` to center the title while keeping the icon on the left. When both alignments match, the icon comes before the title on the left or in the center, and after the title on the right. The buttons stay at the outer edge.
+
+The icon scales with the bar height. As the window narrows, the title shortens first. The icon disappears when it no longer fits. Dragging the icon works like dragging the title.
 
 ## Colors
 
