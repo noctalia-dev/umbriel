@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# harness: outputs=2
 # Electron acks a configure, redraws at the configured size, and leaves set_window_geometry at its previous size, for
 # good. Presenting that stale box crops away the content the client just drew and leaves the window occupying a
 # fraction of its tile, with no way to resize it back. Such a window must be presented, and reported, at the size it
@@ -9,8 +10,9 @@ readonly CLIENT="${UMBRIEL_SUBSURFACE_CLIENT:-./build-debug/tests/subsurface-cli
 readonly CLIENT_LOG="$UMBRIEL_RUNTIME_DIR/stale-geometry-client.log"
 readonly SCREENSHOT="$UMBRIEL_RUNTIME_DIR/stale-geometry.png"
 readonly WINDOW_SCREENSHOT="$UMBRIEL_RUNTIME_DIR/stale-geometry-window.png"
-# The child surface covers the whole window box with opaque blue.
+# The child is opaque blue except for a green square near its right edge.
 readonly CONTENT_COLOR=0000FF
+readonly MARKER='g > 0.9 && r < 0.1 && b < 0.1'
 
 if [[ ! -x $CLIENT ]]; then
   echo "subsurface client is not built"
@@ -21,6 +23,9 @@ cat >> "$UMBRIEL_CONFIG" <<'EOF'
 
 [animation]
 enabled = false
+
+[overview]
+zoom = 0.5
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
@@ -84,7 +89,7 @@ x=$(field_of x)
 y=$(field_of y)
 pinned_w=${pinned%x*}
 drawn_w=${drawn%x*}
-grim -o HEADLESS-1 "$SCREENSHOT"
+grim "$SCREENSHOT"
 
 # Inside the pinned box the content has always been drawn; past it is the region the stale box would crop.
 control=$(pixel_color "$SCREENSHOT" "$((x + pinned_w / 2))" "$((y + 100))")
@@ -120,5 +125,33 @@ for column in $((pinned_w + 10)) $((drawn_w - 1)); do
     exit 1
   fi
 done
+
+# Scaling from the pinned width stretches the child and pushes its right edge out of the card.
+read -r _ _ desktop_w desktop_h < <("$UMBRIEL_PIXEL_PROBE" "$SCREENSHOT" bbox "$MARKER")
+"$UMBRIEL" msg overview-open > /dev/null
+"$UMBRIEL" settle
+grim -o "$(field_of output)" "$SCREENSHOT"
+read -r _ _ card_w card_h < <("$UMBRIEL_PIXEL_PROBE" "$SCREENSHOT" bbox "$MARKER")
+if (( desktop_w == 0 || card_w * 2 != desktop_w || card_h * 2 != desktop_h )); then
+  echo "marker is ${desktop_w}x${desktop_h} on the desktop and ${card_w}x${card_h} at half zoom, pinned at $pinned"
+  exit 1
+fi
+"$UMBRIEL" msg overview-close > /dev/null
+"$UMBRIEL" settle
+
+# Moving focus off a fullscreen client must not center its stale geometry and push the pixels off the output.
+"$UMBRIEL" msg window-toggle-fullscreen > /dev/null
+"$UMBRIEL" settle
+"$UMBRIEL" msg output-focus-next > /dev/null
+"$UMBRIEL" settle
+grim -o "$(field_of output)" "$SCREENSHOT"
+if [[ $(field_of active) != false || $(field_of fullscreen) != true || $(drawn_size) != 1280x720 ]]; then
+  echo "expected an inactive fullscreen client drawing at the output size: $(drawn_size)"
+  exit 1
+fi
+if [[ $(pixel_color "$SCREENSHOT" 1 1) != "$CONTENT_COLOR" || "$(field_of w)x$(field_of h)" != 1280x720 ]]; then
+  echo "fullscreen content did not cover the output after focus moved, pinned geometry: $pinned"
+  exit 1
+fi
 
 echo "a window whose geometry lags its configure is presented, captured, and reported at ${drawn}, not cropped to ${pinned}"

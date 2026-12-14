@@ -228,6 +228,7 @@ if build_tests
     build_by_default: false,
   )
   foreach case_name : [
+    'blur-region-alignment',
     'shadow-fractional-alignment',
     'implicit-srgb-target',
     'scene-unset-primaries',
@@ -265,6 +266,7 @@ if build_tests
     'shared-sdr-capture-storage-change',
     'capture-read-format',
     'framebuffer-texture-binding',
+    'external-texture-sampler-units',
     'sdr-composition-selection',
     'sdr-composition-10bit-selection',
     'sdr-composition-alpha-copy',
@@ -276,6 +278,30 @@ if build_tests
       suite: 'umbrielfx',
     )
   endforeach
+
+  umbrielfx_readback_test = executable(
+    'umbrielfx-readback-test',
+    'tests/readback.c',
+    c_args: umbrielfx_c_args,
+    dependencies: umbrielfx_deps,
+    include_directories: [umbrielfx_inc, umbrielfx_internal_inc],
+    link_with: umbrielfx_lib,
+    build_by_default: false,
+  )
+  foreach case_name : ['linear-target', 'linear-shm-capture', 'full-format-avoids-readback']
+    test('readback-' + case_name, umbrielfx_readback_test, args: case_name, suite: 'umbrielfx')
+  endforeach
+
+  umbrielfx_render_timer_test = executable(
+    'umbrielfx-render-timer-test',
+    'tests/render_timer.c',
+    c_args: umbrielfx_c_args,
+    dependencies: umbrielfx_deps,
+    include_directories: [umbrielfx_inc, umbrielfx_internal_inc],
+    link_with: umbrielfx_lib,
+    build_by_default: false,
+  )
+  test('render-timer-duration-after-finish', umbrielfx_render_timer_test, suite: 'umbrielfx')
 
   umbrielfx_capture_pacing_test = executable(
     'umbrielfx-capture-pacing-test',
@@ -361,6 +387,8 @@ if build_tests
   )
   foreach case_name : [
     'scratch-pool-eviction',
+    'scratch-large-working-set',
+    'scratch-alternating-users',
     'persistent-cache-eviction',
     'update-batch',
   ]

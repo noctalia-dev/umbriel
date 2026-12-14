@@ -239,15 +239,26 @@ void render_blur_entry(
   if (backdrop == NULL && !scene_blur_node_effective(scene, blur, NULL)) {
     return;
   }
-  // Visibility grows by a physical pixel at fractional scales. Clip the blur to the pixels whose centers its
-  // region covers; fractional presentation already applied that clip in scene_entry_render.
+  struct wlr_scene_buffer* mask = wlr_scene_blur_get_transparency_mask_source(blur);
+  // Surface textures sample from a pixel-aligned origin. Rasterize their local blur region against that same
+  // origin; fractional presentation already applied its clip in scene_entry_render.
   const pixman_region32_t* blur_clip = wlr_scene_node_get_clip_region(node);
   if (blur_clip != NULL && !scene_presentation_transform(node).active) {
     pixman_region32_t exact;
     pixman_region32_init(&exact);
     pixman_region32_copy(&exact, blur_clip);
     pixman_region32_translate(&exact, x, y);
-    logical_to_buffer_pixel_centers(&exact, data);
+    struct wlr_box surface;
+    const bool surface_aligned = mask != NULL
+        && !mask->continuous_sampling
+        && !scene_presentation_transform(&mask->node).active
+        && wlr_scene_node_coords(&mask->node, &surface.x, &surface.y);
+    if (surface_aligned) {
+      surface.x -= data->logical.x;
+      surface.y -= data->logical.y;
+      scene_node_get_size(&mask->node, &surface.width, &surface.height);
+    }
+    logical_to_buffer_pixel_centers(&exact, data, surface_aligned ? &surface : NULL);
     pixman_region32_intersect(render_region, render_region, &exact);
     pixman_region32_fini(&exact);
     if (pixman_region32_empty(render_region)) {
@@ -256,7 +267,6 @@ void render_blur_entry(
   }
 
   struct wlr_texture* tex = NULL;
-  struct wlr_scene_buffer* mask = wlr_scene_blur_get_transparency_mask_source(blur);
 
   enum wl_output_transform mask_transform = WL_OUTPUT_TRANSFORM_NORMAL;
   struct wlr_fbox mask_src_box = {0};

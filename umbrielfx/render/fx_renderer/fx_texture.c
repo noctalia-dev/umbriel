@@ -125,7 +125,9 @@ static bool fx_texture_bind(struct fx_texture* texture) {
   if (texture->fbo) {
     glBindFramebuffer(GL_FRAMEBUFFER, texture->fbo);
   } else if (texture->buffer) {
-    if (texture->buffer->external_only) {
+    // A readback target's renderbuffer holds what its last pass rendered and
+    // copied into the DMA-BUF. Before its first pass there is nothing to read.
+    if (texture->buffer->external_only && !(texture->buffer->readback && texture->buffer->fbo)) {
       return false;
     }
 
@@ -238,6 +240,13 @@ out:
 
 static uint32_t fx_texture_preferred_read_format(struct wlr_texture* wlr_texture) {
   struct fx_texture* texture = fx_get_texture(wlr_texture);
+
+  // Readback targets are read as the BGRA bytes fx_framebuffer_write_back
+  // stores. Capture sources ask for the format of a swapchain buffer that may
+  // not have been rendered yet, so the answer cannot depend on binding it.
+  if (texture->buffer != NULL && texture->buffer->readback) {
+    return texture->buffer->drm_format;
+  }
 
   uint32_t fmt = DRM_FORMAT_INVALID;
 
