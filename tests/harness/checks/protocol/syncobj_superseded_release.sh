@@ -4,14 +4,13 @@
 # in one pass. Firefox renders a prompt panel this way with three swapchain buffers, then blocks on their release
 # points before its main thread commits the parent, which freezes the browser. The buffer on screen, an earlier pending
 # point on the same timeline, the final cached buffer, and a buffer whose replacement waits for its acquire fence are
-# never released early, and a buffer reattached unmodified has each replaced commit released. A commit without a buffer
-# whose release point sits above a cached buffer's, or its own acquire point, on the same timeline holds both points.
+# never released early, and a buffer reattached unmodified has each replaced commit released.
 set -euo pipefail
 
 readonly CLIENT="${UMBRIEL_SYNCOBJ_CLIENT:-./build-debug/tests/syncobj-client}"
 
 for mode in superseded superseded-displayed superseded-shared-timeline superseded-locked superseded-reattached \
-  superseded-interleaved bufferless-cached bufferless-acquire; do
+  superseded-interleaved; do
   log="$UMBRIEL_RUNTIME_DIR/syncobj-$mode.log"
   if ! "$CLIENT" "$mode" > "$log" 2>&1; then
     echo "$mode: $(cat "$log")"

@@ -25,6 +25,10 @@
 //                               timeline: neither is released
 //   bufferless-acquire          commits acquire point 1 and release point 2 of one timeline without a buffer: point 2
 //                               is released only once the client signals point 1
+//   bufferless-buffer-acquire   queues A at acquire point 2 of a timeline, then another surface commits release point
+//                               3 of it without a buffer: point 3 is released only once the client signals point 2
+//   bufferless-stacked          commits acquire point 1 and release point 2 of one timeline without a buffer, then
+//                               another surface commits release point 3 of it: point 3 waits for point 1 too
 // Prints "mapped" once the toplevel buffer has been shown. The NULL modes then print "released" once the release point
 // signals; the superseded modes print "ok" once every expectation holds. Exits 1 on the first one that does not.
 #include "linear_bo.h"
@@ -318,6 +322,13 @@ namespace {
       wl_surface_commit(child);
       return true;
     };
+    // Commits a release point without a buffer from a second surface.
+    auto commitStrayRelease = [&](const Timeline& release, uint64_t releasePoint) {
+      wl_surface* other = wl_compositor_create_surface(state.compositor);
+      wp_linux_drm_syncobj_surface_v1* otherSync = wp_linux_drm_syncobj_manager_v1_get_surface(state.syncobj, other);
+      wp_linux_drm_syncobj_surface_v1_set_release_point(otherSync, release.object, 0, releasePoint);
+      wl_surface_commit(other);
+    };
 
     if (mode == "superseded-displayed" || mode == "superseded-shared-timeline") {
       // Show A first: one toplevel commit applies the child's cached state.
@@ -385,6 +396,28 @@ namespace {
       ok = expectHeld(display, drmFd, first, 2, "a release point above its own pending acquire point")
           && drmSyncobjTimelineSignal(drmFd, &first.handle, &signalled, 1) == 0
           && expectReleased(display, drmFd, first, 2, "a release point once its acquire point signals");
+    } else if (mode == "bufferless-buffer-acquire") {
+      wp_linux_drm_syncobj_surface_v1_set_acquire_point(childSync, first.object, 0, 2);
+      wp_linux_drm_syncobj_surface_v1_set_release_point(childSync, last.object, 0, 1);
+      wl_surface_attach(child, a, 0, 0);
+      wl_surface_damage_buffer(child, 0, 0, kSize, kSize);
+      wl_surface_commit(child);
+      commitStrayRelease(first, 3);
+      uint64_t signalled = 2;
+      ok = expectHeld(display, drmFd, first, 2, "the pending acquire point of a cached buffer")
+          && expectHeld(display, drmFd, first, 3, "a release point above a buffer's pending acquire point")
+          && drmSyncobjTimelineSignal(drmFd, &first.handle, &signalled, 1) == 0
+          && expectReleased(display, drmFd, first, 3, "a release point once the acquire point below it signals");
+    } else if (mode == "bufferless-stacked") {
+      wp_linux_drm_syncobj_surface_v1_set_acquire_point(childSync, first.object, 0, 1);
+      wp_linux_drm_syncobj_surface_v1_set_release_point(childSync, first.object, 0, 2);
+      wl_surface_commit(child);
+      commitStrayRelease(first, 3);
+      uint64_t signalled = 1;
+      ok = expectHeld(display, drmFd, first, 1, "the pending acquire point of a commit without a buffer")
+          && expectHeld(display, drmFd, first, 3, "a release point above another commit's pending acquire point")
+          && drmSyncobjTimelineSignal(drmFd, &first.handle, &signalled, 1) == 0
+          && expectReleased(display, drmFd, first, 3, "a release point once the acquire point below it signals");
     } else {
       // B's acquire fence does not exist yet, so wlroots locks B and A could still be shown on its own.
       ok = commit(a, first, 1, true)
@@ -414,12 +447,15 @@ int main(int argc, char** argv) {
       || mode == "superseded-reattached"
       || mode == "superseded-interleaved"
       || mode == "bufferless-cached"
-      || mode == "bufferless-acquire";
+      || mode == "bufferless-acquire"
+      || mode == "bufferless-buffer-acquire"
+      || mode == "bufferless-stacked";
   if (mode != "role-destroy" && mode != "unmap" && mode != "bufferless" && mode != "bufferless-shared" && !superseded) {
     std::println(
         stderr,
         "usage: syncobj-client "
         "role-destroy|unmap|bufferless|bufferless-shared|bufferless-cached|bufferless-acquire|"
+        "bufferless-buffer-acquire|bufferless-stacked|"
         "superseded[-displayed|-shared-timeline|-locked|-reattached|-interleaved]"
     );
     return 2;

@@ -3,8 +3,10 @@
 #include "core/log.h"
 #include "wlr.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <sys/types.h>
 #include <unordered_map>
@@ -19,19 +21,36 @@ namespace umbriel {
 
     struct DeferredRelease {
       SyncobjBufferlessRegistry* registry = nullptr;
+      wl_client* client = nullptr;
       wl_event_loop* loop = nullptr;
       wlr_drm_syncobj_timeline* timeline = nullptr;
       uint64_t point = 0;
-      std::optional<uint64_t> acquirePoint;
       wlr_drm_syncobj_timeline_waiter waiter{};
+      bool waiting = false;
+      bool warned = false;
     };
+
+    struct PendingPoints {
+      wl_client* client = nullptr;
+      std::vector<uint64_t> points;
+    };
+
+    struct ClientWatch {
+      SyncobjBufferlessRegistry* registry = nullptr;
+      wl_client* client = nullptr;
+      wl_listener destroy{};
+    };
+
+    using PendingMap = std::unordered_map<wlr_drm_syncobj_timeline*, PendingPoints>;
 
   } // namespace
 
   // Shared by every surface, since clients can use one timeline for several surfaces.
   struct SyncobjBufferlessRegistry {
-    std::unordered_map<wlr_drm_syncobj_timeline*, std::vector<uint64_t>> committedPoints;
+    // Acquire and release points the client committed that may still be pending.
+    PendingMap pendingPoints;
     std::vector<DeferredRelease*> deferred;
+    std::unordered_map<wl_client*, ClientWatch*> clients;
   };
 
   namespace {
@@ -51,96 +70,161 @@ namespace umbriel {
           && signalled;
     }
 
-    using CommittedPoints = std::unordered_map<wlr_drm_syncobj_timeline*, std::vector<uint64_t>>;
-
-    CommittedPoints::iterator prune(CommittedPoints& points, CommittedPoints::iterator it) {
+    PendingMap::iterator prune(PendingMap& map, PendingMap::iterator it) {
       wlr_drm_syncobj_timeline* timeline = it->first;
-      std::erase_if(it->second, [timeline](uint64_t point) { return pointSignalled(timeline, point); });
-      if (!it->second.empty()) {
+      std::erase_if(it->second.points, [timeline](uint64_t point) { return pointSignalled(timeline, point); });
+      if (!it->second.points.empty()) {
         return std::next(it);
       }
       wlr_drm_syncobj_timeline_unref(timeline);
-      return points.erase(it);
-    }
-
-    void pruneTimeline(SyncobjBufferlessRegistry& registry, wlr_drm_syncobj_timeline* timeline) {
-      const auto it = registry.committedPoints.find(timeline);
-      if (it != registry.committedPoints.end()) {
-        prune(registry.committedPoints, it);
-      }
+      return map.erase(it);
     }
 
     void pruneAll(SyncobjBufferlessRegistry& registry) {
-      for (auto it = registry.committedPoints.begin(); it != registry.committedPoints.end();) {
-        it = prune(registry.committedPoints, it);
+      for (auto it = registry.pendingPoints.begin(); it != registry.pendingPoints.end();) {
+        it = prune(registry.pendingPoints, it);
       }
     }
 
-    void finishRelease(DeferredRelease* release) {
-      wlr_drm_syncobj_timeline_signal(release->timeline, release->point);
+    // The lowest of the client's committed points on the timeline that is still pending, if any.
+    std::optional<uint64_t> lowestPending(SyncobjBufferlessRegistry& registry, wlr_drm_syncobj_timeline* timeline) {
+      auto it = registry.pendingPoints.find(timeline);
+      if (it == registry.pendingPoints.end()) {
+        return std::nullopt;
+      }
+      prune(registry.pendingPoints, it);
+      it = registry.pendingPoints.find(timeline);
+      if (it == registry.pendingPoints.end()) {
+        return std::nullopt;
+      }
+      return *std::ranges::min_element(it->second.points);
+    }
+
+    void disarm(DeferredRelease& release) {
+      if (release.waiting) {
+        wlr_drm_syncobj_timeline_waiter_finish(&release.waiter);
+        release.waiting = false;
+      }
+    }
+
+    void dropRelease(DeferredRelease* release) {
+      disarm(*release);
       wlr_drm_syncobj_timeline_unref(release->timeline);
-      std::erase(release->registry->deferred, release);
       delete release;
     }
 
-    void onLowerPointSignalled(wlr_drm_syncobj_timeline_waiter* waiter);
-
-    // Signalling a point also completes every lower one, so the highest pending lower point is waited out first.
-    void tryRelease(DeferredRelease* release) {
-      SyncobjBufferlessRegistry& registry = *release->registry;
-      std::optional<uint64_t> lower;
-      if (release->acquirePoint && !pointSignalled(release->timeline, *release->acquirePoint)) {
-        lower = release->acquirePoint;
+    void finishRelease(DeferredRelease* release) {
+      if (!pointSignalled(release->timeline, release->point)) {
+        wlr_drm_syncobj_timeline_signal(release->timeline, release->point);
       }
-      pruneTimeline(registry, release->timeline);
-      const auto it = registry.committedPoints.find(release->timeline);
-      if (it != registry.committedPoints.end()) {
-        for (uint64_t point : it->second) {
-          if (point < release->point && (!lower || point > *lower)) {
-            lower = point;
-          }
-        }
-      }
-      if (!lower
-          || !wlr_drm_syncobj_timeline_waiter_init(
-              &release->waiter, release->timeline, *lower, 0, release->loop, onLowerPointSignalled
-          )) {
-        finishRelease(release);
-      }
+      std::erase(release->registry->deferred, release);
+      dropRelease(release);
     }
+
+    void tryRelease(DeferredRelease* release);
 
     void onLowerPointSignalled(wlr_drm_syncobj_timeline_waiter* waiter) {
       DeferredRelease* release;
       release = wl_container_of(waiter, release, waiter);
-      wlr_drm_syncobj_timeline_waiter_finish(&release->waiter);
+      disarm(*release);
       tryRelease(release);
     }
 
-    void recordCommittedPoint(SurfaceWatch& watch) {
-      wlr_surface* surface = watch.surface;
-      uint64_t point = 0;
-      wlr_drm_syncobj_timeline* timeline =
-          umbrielfx_linux_drm_syncobj_state_release_point(surface, &surface->pending, &point);
-      if (timeline == nullptr) {
+    // Signalling a point also completes every lower one, so the release waits until none of the client's committed
+    // points at or below it on its timeline is pending.
+    void tryRelease(DeferredRelease* release) {
+      const std::optional<uint64_t> lower = lowestPending(*release->registry, release->timeline);
+      if (!lower || *lower > release->point) {
+        finishRelease(release);
         return;
       }
-      SyncobjBufferlessRegistry& registry = *watch.registry;
-      pruneTimeline(registry, timeline);
-      auto it = registry.committedPoints.find(timeline);
-      if (it == registry.committedPoints.end()) {
-        it = registry.committedPoints.emplace(wlr_drm_syncobj_timeline_ref(timeline), std::vector<uint64_t>{}).first;
+      release->waiting = wlr_drm_syncobj_timeline_waiter_init(
+          &release->waiter, release->timeline, *lower, 0, release->loop, onLowerPointSignalled
+      );
+      // Retried on the client's next commit; signalling now could complete a point still in use.
+      if (!release->waiting && !release->warned) {
+        release->warned = true;
+        kLog.warn("cannot wait for a lower explicit-sync point; holding a dropped release point");
       }
-      it->second.push_back(point);
     }
 
-    void onClientCommit(wl_listener* listener, void* /*data*/) {
-      SurfaceWatch* watch;
-      watch = wl_container_of(listener, watch, clientCommit);
-      wlr_surface* surface = watch->surface;
-      if ((surface->pending.committed & WLR_SURFACE_STATE_BUFFER) != 0 && surface->pending.buffer != nullptr) {
-        recordCommittedPoint(*watch);
+    void onClientDestroy(wl_listener* listener, void* /*data*/) {
+      ClientWatch* watch;
+      watch = wl_container_of(listener, watch, destroy);
+      SyncobjBufferlessRegistry& registry = *watch->registry;
+      wl_client* client = watch->client;
+      std::erase_if(registry.deferred, [client](DeferredRelease* release) {
+        if (release->client != client) {
+          return false;
+        }
+        dropRelease(release);
+        return true;
+      });
+      std::erase_if(registry.pendingPoints, [client](const auto& entry) {
+        if (entry.second.client != client) {
+          return false;
+        }
+        wlr_drm_syncobj_timeline_unref(entry.first);
+        return true;
+      });
+      registry.clients.erase(client);
+      wl_list_remove(&watch->destroy.link);
+      delete watch;
+    }
+
+    // A client that is gone no longer uses its buffers, and its pending points may never signal.
+    void watchClient(SyncobjBufferlessRegistry& registry, wl_client* client) {
+      if (registry.clients.contains(client)) {
         return;
       }
+      auto* watch = new ClientWatch();
+      watch->registry = &registry;
+      watch->client = client;
+      watch->destroy.notify = onClientDestroy;
+      wl_client_add_destroy_listener(client, &watch->destroy);
+      registry.clients.emplace(client, watch);
+    }
+
+    void recordPoint(
+        SyncobjBufferlessRegistry& registry, wl_client* client, wlr_drm_syncobj_timeline* timeline, uint64_t point
+    ) {
+      watchClient(registry, client);
+      auto it = registry.pendingPoints.find(timeline);
+      if (it != registry.pendingPoints.end()) {
+        prune(registry.pendingPoints, it);
+        it = registry.pendingPoints.find(timeline);
+      }
+      if (it == registry.pendingPoints.end()) {
+        it = registry.pendingPoints.emplace(wlr_drm_syncobj_timeline_ref(timeline), PendingPoints{client, {}}).first;
+      }
+      it->second.points.push_back(point);
+    }
+
+    void recordBufferPoints(SurfaceWatch& watch, wl_client* client) {
+      wlr_surface* surface = watch.surface;
+      uint64_t point = 0;
+      if (wlr_drm_syncobj_timeline* acquire =
+              umbrielfx_linux_drm_syncobj_state_acquire_point(surface, &surface->pending, &point)) {
+        recordPoint(*watch.registry, client, acquire, point);
+      }
+      if (wlr_drm_syncobj_timeline* release =
+              umbrielfx_linux_drm_syncobj_state_release_point(surface, &surface->pending, &point)) {
+        recordPoint(*watch.registry, client, release, point);
+      }
+    }
+
+    void retryHeldReleases(SyncobjBufferlessRegistry& registry, const wl_client* client) {
+      std::vector<DeferredRelease*> held;
+      std::ranges::copy_if(registry.deferred, std::back_inserter(held), [client](const DeferredRelease* release) {
+        return release->client == client && !release->waiting;
+      });
+      for (DeferredRelease* release : held) {
+        tryRelease(release);
+      }
+    }
+
+    void dropBufferlessPoints(SurfaceWatch& watch, wl_client* client) {
+      wlr_surface* surface = watch.surface;
       wlr_drm_syncobj_timeline* acquireTimeline = nullptr;
       uint64_t acquirePoint = 0;
       wlr_drm_syncobj_timeline* timeline = nullptr;
@@ -150,32 +234,44 @@ namespace umbriel {
           )) {
         return;
       }
-      if (!watch->logged) {
-        watch->logged = true;
+      if (!watch.logged) {
+        watch.logged = true;
         pid_t pid = 0;
-        wl_client_get_credentials(wl_resource_get_client(surface->resource), &pid, nullptr, nullptr);
+        wl_client_get_credentials(client, &pid, nullptr, nullptr);
         kLog.info(
             "ignored explicit-sync points on a commit without a buffer (pid {}); further ones on this surface are "
             "ignored silently",
             pid
         );
       }
-      std::optional<uint64_t> sharedAcquire;
-      if (timeline != nullptr && acquireTimeline == timeline && acquirePoint < point) {
-        sharedAcquire = acquirePoint;
+      if (acquireTimeline != nullptr) {
+        recordPoint(*watch.registry, client, acquireTimeline, acquirePoint);
+        wlr_drm_syncobj_timeline_unref(acquireTimeline);
       }
-      wlr_drm_syncobj_timeline_unref(acquireTimeline);
       if (timeline == nullptr) {
         return;
       }
       auto* release = new DeferredRelease();
-      release->registry = watch->registry;
-      release->loop = watch->loop;
+      release->registry = watch.registry;
+      release->client = client;
+      release->loop = watch.loop;
       release->timeline = timeline;
       release->point = point;
-      release->acquirePoint = sharedAcquire;
-      watch->registry->deferred.push_back(release);
+      watch.registry->deferred.push_back(release);
       tryRelease(release);
+    }
+
+    void onClientCommit(wl_listener* listener, void* /*data*/) {
+      SurfaceWatch* watch;
+      watch = wl_container_of(listener, watch, clientCommit);
+      wlr_surface* surface = watch->surface;
+      wl_client* client = wl_resource_get_client(surface->resource);
+      retryHeldReleases(*watch->registry, client);
+      if ((surface->pending.committed & WLR_SURFACE_STATE_BUFFER) != 0 && surface->pending.buffer != nullptr) {
+        recordBufferPoints(*watch, client);
+      } else {
+        dropBufferlessPoints(*watch, client);
+      }
     }
 
     void onSurfaceDestroy(wl_listener* listener, void* /*data*/) {
@@ -198,13 +294,15 @@ namespace umbriel {
   SyncobjBufferlessCommit::~SyncobjBufferlessCommit() {
     wl_list_remove(&m_newSurface.link);
     for (DeferredRelease* release : m_registry->deferred) {
-      wlr_drm_syncobj_timeline_waiter_finish(&release->waiter);
       wlr_drm_syncobj_timeline_signal(release->timeline, release->point);
-      wlr_drm_syncobj_timeline_unref(release->timeline);
-      delete release;
+      dropRelease(release);
     }
-    for (const auto& [timeline, points] : m_registry->committedPoints) {
+    for (const auto& [timeline, pending] : m_registry->pendingPoints) {
       wlr_drm_syncobj_timeline_unref(timeline);
+    }
+    for (const auto& [client, watch] : m_registry->clients) {
+      wl_list_remove(&watch->destroy.link);
+      delete watch;
     }
   }
 
