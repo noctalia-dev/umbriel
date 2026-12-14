@@ -29,6 +29,8 @@
 //                               3 of it without a buffer: point 3 is released only once the client signals point 2
 //   bufferless-stacked          commits acquire point 1 and release point 2 of one timeline without a buffer, then
 //                               another surface commits release point 3 of it: point 3 waits for point 1 too
+//   bufferless-reimported       queues A at acquire point 2 of a timeline, then commits release point 3 of a second
+//                               import of it without a buffer: point 3 is released only once the client signals point 2
 // Prints "mapped" once the toplevel buffer has been shown. The NULL modes then print "released" once the release point
 // signals; the superseded modes print "ok" once every expectation holds. Exits 1 on the first one that does not.
 #include "linear_bo.h"
@@ -418,6 +420,24 @@ namespace {
           && expectHeld(display, drmFd, first, 3, "a release point above another commit's pending acquire point")
           && drmSyncobjTimelineSignal(drmFd, &first.handle, &signalled, 1) == 0
           && expectReleased(display, drmFd, first, 3, "a release point once the acquire point below it signals");
+    } else if (mode == "bufferless-reimported") {
+      wp_linux_drm_syncobj_timeline_v1* reimported = importTimeline(state, drmFd, first.handle);
+      if (reimported == nullptr) {
+        std::println(stderr, "syncobj-client: cannot import a timeline twice");
+        return 1;
+      }
+      wp_linux_drm_syncobj_surface_v1_set_acquire_point(childSync, first.object, 0, 2);
+      wp_linux_drm_syncobj_surface_v1_set_release_point(childSync, last.object, 0, 1);
+      wl_surface_attach(child, a, 0, 0);
+      wl_surface_damage_buffer(child, 0, 0, kSize, kSize);
+      wl_surface_commit(child);
+      wp_linux_drm_syncobj_surface_v1_set_release_point(childSync, reimported, 0, 3);
+      wl_surface_commit(child);
+      uint64_t signalled = 2;
+      ok = expectHeld(display, drmFd, first, 2, "the pending acquire point of a cached buffer")
+          && expectHeld(display, drmFd, first, 3, "a release point on another import of a pending acquire timeline")
+          && drmSyncobjTimelineSignal(drmFd, &first.handle, &signalled, 1) == 0
+          && expectReleased(display, drmFd, first, 3, "a release point once the earlier acquire point signals");
     } else {
       // B's acquire fence does not exist yet, so wlroots locks B and A could still be shown on its own.
       ok = commit(a, first, 1, true)
@@ -449,13 +469,14 @@ int main(int argc, char** argv) {
       || mode == "bufferless-cached"
       || mode == "bufferless-acquire"
       || mode == "bufferless-buffer-acquire"
-      || mode == "bufferless-stacked";
+      || mode == "bufferless-stacked"
+      || mode == "bufferless-reimported";
   if (mode != "role-destroy" && mode != "unmap" && mode != "bufferless" && mode != "bufferless-shared" && !superseded) {
     std::println(
         stderr,
         "usage: syncobj-client "
         "role-destroy|unmap|bufferless|bufferless-shared|bufferless-cached|bufferless-acquire|"
-        "bufferless-buffer-acquire|bufferless-stacked|"
+        "bufferless-buffer-acquire|bufferless-stacked|bufferless-reimported|"
         "superseded[-displayed|-shared-timeline|-locked|-reattached|-interleaved]"
     );
     return 2;

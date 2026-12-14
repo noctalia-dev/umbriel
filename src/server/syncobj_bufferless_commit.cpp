@@ -25,6 +25,7 @@ namespace umbriel {
       wl_event_loop* loop = nullptr;
       wlr_drm_syncobj_timeline* timeline = nullptr;
       uint64_t point = 0;
+      uint64_t serial = 0;
       wlr_drm_syncobj_timeline_waiter waiter{};
       bool waiting = false;
       bool warned = false;
@@ -33,6 +34,13 @@ namespace umbriel {
     struct PendingPoints {
       wl_client* client = nullptr;
       std::vector<uint64_t> points;
+    };
+
+    struct BufferAcquire {
+      wl_client* client = nullptr;
+      wlr_drm_syncobj_timeline* timeline = nullptr;
+      uint64_t point = 0;
+      uint64_t serial = 0;
     };
 
     struct ClientWatch {
@@ -49,6 +57,8 @@ namespace umbriel {
   struct SyncobjBufferlessRegistry {
     // Acquire and release points the client committed that may still be pending.
     PendingMap pendingPoints;
+    std::vector<BufferAcquire> bufferAcquires;
+    uint64_t nextSerial = 0;
     std::vector<DeferredRelease*> deferred;
     std::unordered_map<wl_client*, ClientWatch*> clients;
   };
@@ -80,10 +90,21 @@ namespace umbriel {
       return map.erase(it);
     }
 
+    void pruneAcquires(SyncobjBufferlessRegistry& registry) {
+      std::erase_if(registry.bufferAcquires, [](const BufferAcquire& acquire) {
+        if (!pointSignalled(acquire.timeline, acquire.point)) {
+          return false;
+        }
+        wlr_drm_syncobj_timeline_unref(acquire.timeline);
+        return true;
+      });
+    }
+
     void pruneAll(SyncobjBufferlessRegistry& registry) {
       for (auto it = registry.pendingPoints.begin(); it != registry.pendingPoints.end();) {
         it = prune(registry.pendingPoints, it);
       }
+      pruneAcquires(registry);
     }
 
     // The lowest of the client's committed points on the timeline that is still pending, if any.
@@ -98,6 +119,15 @@ namespace umbriel {
         return std::nullopt;
       }
       return *std::ranges::min_element(it->second.points);
+    }
+
+    // A pending acquire point of a buffer the client committed before the release, if any.
+    const BufferAcquire* earlierAcquire(SyncobjBufferlessRegistry& registry, const DeferredRelease& release) {
+      pruneAcquires(registry);
+      const auto it = std::ranges::find_if(registry.bufferAcquires, [&release](const BufferAcquire& acquire) {
+        return acquire.client == release.client && acquire.serial < release.serial;
+      });
+      return it == registry.bufferAcquires.end() ? nullptr : &*it;
     }
 
     void disarm(DeferredRelease& release) {
@@ -123,7 +153,7 @@ namespace umbriel {
 
     void tryRelease(DeferredRelease* release);
 
-    void onLowerPointSignalled(wlr_drm_syncobj_timeline_waiter* waiter) {
+    void onBlockingPointSignalled(wlr_drm_syncobj_timeline_waiter* waiter) {
       DeferredRelease* release;
       release = wl_container_of(waiter, release, waiter);
       disarm(*release);
@@ -131,20 +161,30 @@ namespace umbriel {
     }
 
     // Signalling a point also completes every lower one, so the release waits until none of the client's committed
-    // points at or below it on its timeline is pending.
+    // points at or below it on its timeline is pending. Another import of the same syncobj cannot be matched, so it
+    // also waits for the acquire points of the buffers the client committed before it.
     void tryRelease(DeferredRelease* release) {
-      const std::optional<uint64_t> lower = lowestPending(*release->registry, release->timeline);
-      if (!lower || *lower > release->point) {
+      wlr_drm_syncobj_timeline* timeline = release->timeline;
+      uint64_t point = 0;
+      if (const BufferAcquire* acquire = earlierAcquire(*release->registry, *release)) {
+        timeline = acquire->timeline;
+        point = acquire->point;
+      } else if (
+          const std::optional<uint64_t> lower = lowestPending(*release->registry, release->timeline);
+          lower && *lower <= release->point
+      ) {
+        point = *lower;
+      } else {
         finishRelease(release);
         return;
       }
       release->waiting = wlr_drm_syncobj_timeline_waiter_init(
-          &release->waiter, release->timeline, *lower, 0, release->loop, onLowerPointSignalled
+          &release->waiter, timeline, point, 0, release->loop, onBlockingPointSignalled
       );
       // Retried on the client's next commit; signalling now could complete a point still in use.
       if (!release->waiting && !release->warned) {
         release->warned = true;
-        kLog.warn("cannot wait for a lower explicit-sync point; holding a dropped release point");
+        kLog.warn("cannot wait for a pending explicit-sync point; holding a dropped release point");
       }
     }
 
@@ -165,6 +205,13 @@ namespace umbriel {
           return false;
         }
         wlr_drm_syncobj_timeline_unref(entry.first);
+        return true;
+      });
+      std::erase_if(registry.bufferAcquires, [client](const BufferAcquire& acquire) {
+        if (acquire.client != client) {
+          return false;
+        }
+        wlr_drm_syncobj_timeline_unref(acquire.timeline);
         return true;
       });
       registry.clients.erase(client);
@@ -205,7 +252,12 @@ namespace umbriel {
       uint64_t point = 0;
       if (wlr_drm_syncobj_timeline* acquire =
               umbrielfx_linux_drm_syncobj_state_acquire_point(surface, &surface->pending, &point)) {
-        recordPoint(*watch.registry, client, acquire, point);
+        SyncobjBufferlessRegistry& registry = *watch.registry;
+        recordPoint(registry, client, acquire, point);
+        pruneAcquires(registry);
+        registry.bufferAcquires.push_back(
+            {client, wlr_drm_syncobj_timeline_ref(acquire), point, registry.nextSerial++}
+        );
       }
       if (wlr_drm_syncobj_timeline* release =
               umbrielfx_linux_drm_syncobj_state_release_point(surface, &surface->pending, &point)) {
@@ -257,6 +309,7 @@ namespace umbriel {
       release->loop = watch.loop;
       release->timeline = timeline;
       release->point = point;
+      release->serial = watch.registry->nextSerial;
       watch.registry->deferred.push_back(release);
       tryRelease(release);
     }
@@ -299,6 +352,9 @@ namespace umbriel {
     }
     for (const auto& [timeline, pending] : m_registry->pendingPoints) {
       wlr_drm_syncobj_timeline_unref(timeline);
+    }
+    for (const BufferAcquire& acquire : m_registry->bufferAcquires) {
+      wlr_drm_syncobj_timeline_unref(acquire.timeline);
     }
     for (const auto& [client, watch] : m_registry->clients) {
       wl_list_remove(&watch->destroy.link);

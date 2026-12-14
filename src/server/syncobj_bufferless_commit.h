@@ -10,7 +10,8 @@ namespace umbriel {
   struct SyncobjBufferlessRegistry;
 
   // Drops linux-drm-syncobj points from a commit without a buffer, which wlroots rejects by disconnecting the client,
-  // and signals the dropped release point once no committed point at or below it on that timeline is pending.
+  // and signals the dropped release point once no committed point at or below it on that timeline, and no acquire point
+  // of a buffer the client committed before it, is pending.
   class SyncobjBufferlessCommit {
   public:
     explicit SyncobjBufferlessCommit(wlr_compositor* compositor);
