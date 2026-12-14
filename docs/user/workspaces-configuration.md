@@ -59,6 +59,26 @@ layout.mode = "dwindle"
 
 Names are case-sensitive. A name listed by two outputs, or declared twice, is a configuration error. `output` is only for `index` rules. A name in an output's `workspaces` list can also have a `[[workspace]]` entry, to add a layout or change `persistent` or `order`.
 
+## Hide a workspace from screenshots
+
+```toml
+[[workspace]]
+name = "private"
+block_capture = true
+
+# Or protect position 3 on one output:
+[[workspace]]
+index = 3
+output = "DP-1"
+block_capture = true
+```
+
+`block_capture` excludes every window belonging to the workspace from screenshots and recordings, including its dialogs and overview previews. Windows stay visible locally; output captures show what is underneath. Existing direct window shares stop when their window becomes protected.
+
+Protection follows windows entering and leaving, workspace position changes, output transfers, and configuration reloads. Names identify a workspace across outputs; positions identify its current place on an output and can change as dynamic workspaces disappear. Detached workspaces retain their last output and position for privacy matching until attached again.
+
+Any matching workspace rule with `block_capture = true` protects the workspace. Neither another workspace rule nor a window rule setting `block_capture = false` overrides that protection. Window-level protection still applies after a window leaves. Scratchpads have their own window rules; output-wide layers such as notifications use [layer rules](layer-rules.md#hide-a-layer-from-screenshots).
+
 ## Per-workspace layout
 
 `[[workspace]]` entries set layout options for a named workspace (`name`) or for a position (`index`):
@@ -98,6 +118,7 @@ Later values replace earlier ones, so a named workspace that also matches an ind
 | `order`                                      | Place of a named workspace in a monitor's list.                                                                                                                |
 | `index`                                      | Select a current one-based position from 1 to 64.                                                                                                              |
 | `output`                                     | Restrict an `index` rule to a connector or monitor name.                                                                                                       |
+| `block_capture`                              | Exclude all windows on matching workspaces from capture; defaults to `false`.                                                                                  |
 | `layout.mode`                                | Use `"scrolling"`, `"dwindle"`, `"master"`, or `"stacking"`.                                                                                                   |
 | `layout.gap`                                 | Set the window gap.                                                                                                                                            |
 | `layout.struts.{left,right,top,bottom}`      | Reserve signed logical pixels at each edge.                                                                                                                    |

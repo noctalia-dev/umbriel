@@ -413,6 +413,18 @@ default_extent_fraction = 0.5
 # skip_empty = true # Next/previous actions and swipes skip empty workspaces; direct selection still reaches them.
 
 # ==============================================================================
+# Workspace privacy
+# Keep every window on this workspace out of screenshots and recordings.
+# [[workspace]]
+# name = "private"
+# block_capture = true
+# Or protect a one-based position on one monitor.
+# [[workspace]]
+# index = 3
+# output = "DP-1"
+# block_capture = true
+
+# ==============================================================================
 # Window rules
 # Rules combine in order, with later values overriding earlier ones.
 # https://docs.noctalia.dev/umbriel/window-rules/

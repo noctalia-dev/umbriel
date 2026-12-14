@@ -1,6 +1,7 @@
 #include "workspace/workspace.h"
 
 #include "config/config.h"
+#include "config/resolve.h"
 #include "config/store.h"
 #include "core/log.h"
 #include "input/cursor.h"
@@ -307,7 +308,21 @@ namespace umbriel {
     m_launchAnchor->workspace = this;
   }
 
+  void Workspace::rememberCaptureContext() {
+    if (m_group != nullptr) {
+      const OutputIdentity identity = m_group->output()->identity();
+      m_captureOutput = OwnedOutputIdentity{
+          std::string(identity.connector), std::string(identity.make), std::string(identity.model),
+          std::string(identity.serial)
+      };
+      m_captureIndex = m_index;
+    }
+  }
+
   void Workspace::detachFromGroup() {
+    if (!m_captureOutput) {
+      rememberCaptureContext();
+    }
     endSwitchTransition();
     endLayoutMotion();
     discardCloseSnapshots();
@@ -369,6 +384,24 @@ namespace umbriel {
     group.server()->scheduleIpcWindowsEvent();
     group.server()->scheduleIpcWorkspacesEvent();
     markArrange(false);
+  }
+
+  bool Workspace::captureBlocked() const {
+    if (m_scratchpad) {
+      return false;
+    }
+    std::optional<OutputIdentity> identity;
+    if (m_group != nullptr) {
+      identity = m_group->output()->identity();
+    } else if (m_captureOutput) {
+      identity = OutputIdentity{
+          m_captureOutput->connector, m_captureOutput->make, m_captureOutput->model, m_captureOutput->serial
+      };
+    }
+    return resolveWorkspaceCaptureBlocked(
+        config(), m_named ? std::optional<std::string_view>{m_name} : std::nullopt,
+        m_group == nullptr && m_captureOutput ? m_captureIndex : m_index, identity ? &*identity : nullptr
+    );
   }
 
   bool Workspace::onPoweredOutput() const {
