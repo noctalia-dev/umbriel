@@ -172,6 +172,21 @@ namespace umbriel {
       return true;
     }
     m_lastTiledEdgeClick = {timeMsec, m_cursor->x, m_cursor->y, hit->view};
+    if (hit->view->scheduledMaximized()) {
+      // Resizing ends the maximize, so a plain click must not start it.
+      m_grab = PendingResizeGrab{
+          .view = hit->view,
+          .button = button,
+          .startX = m_cursor->x,
+          .startY = m_cursor->y,
+          .edges = hit->edges,
+          .workspace = hit->view->workspace(),
+          .layout = &hit->view->workspace()->layout(),
+          .edgeDrag = true,
+      };
+      m_grabButton = button;
+      return true;
+    }
     return beginResize(hit->view, hit->edges, button, true);
   }
 

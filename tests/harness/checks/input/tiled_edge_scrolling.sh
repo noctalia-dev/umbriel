@@ -8,6 +8,7 @@
 #   it; beside a centered master, whose edges move together, the two end up the same width.
 # - Double-clicking an outer edge with empty space beyond it stretches the tile to the screen edge; filling the width
 #   maximizes it, so unmaximizing brings back its old width.
+# - Dragging the gap outside a maximized tile unmaximizes and resizes it, while a click there leaves it maximized.
 # - The whole gap beside a fullscreen or maximized tile, up to that tile's edge, resizes the tile across it.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
@@ -211,3 +212,24 @@ for state in fullscreen maximize; do
   "$UMBRIEL" msg window-focus "$(window_by_title filling | jq -r .id)" > /dev/null
   "$UMBRIEL" msg "window-toggle-$state" > /dev/null
 done
+
+# From a maximized tile's own edge, at the screen edge, with another column scrolled off beyond it.
+"$UMBRIEL" msg workspace-switch --index 6 > /dev/null
+open_foot scrolled-off
+open_foot filled
+"$UMBRIEL" msg window-toggle-maximize > /dev/null
+"$UMBRIEL" settle > /dev/null
+state() { window_by_title filled | jq -c '[.active, .maximized, .w]'; }
+width=$(window_by_title filled | jq -r .w)
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move 0 300 press 272 release 272
+"$UMBRIEL" settle > /dev/null
+if [[ $(state) != "[true,true,$width]" ]]; then
+  echo "a click beside a maximized tile left [active, maximized, width] at $(state), from width $width"
+  exit 1
+fi
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move 0 400 press 272 move 100 400 move 200 400 release 272
+"$UMBRIEL" settle > /dev/null
+if [[ $(state) != "[true,false,$((width - 200))]" ]]; then
+  echo "a 200 px drag beside a maximized tile left [active, maximized, width] at $(state), from width $width"
+  exit 1
+fi
