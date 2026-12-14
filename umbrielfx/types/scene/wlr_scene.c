@@ -335,8 +335,7 @@ bool scene_nodes_in_box(
   return found;
 }
 
-// The opaque region always excludes the smooth corner's larger box: in circular mode it only costs a little occlusion
-// culling.
+// The opaque region excludes the smooth corner's larger box.
 static int corner_extent(int radius, int width, int height) {
   const int half_min = (MIN(width, height) + 1) / 2;
   return MAX(radius, MIN((int)ceil(radius * FX_SMOOTH_CORNER_EXTENT), half_min));
@@ -2282,7 +2281,10 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
             },
         .clipped_region = {
             .area = rect_clipped_region_box,
-            .corners = fx_corner_radii_scale(rect_clipped_corners, data->scale),
+            .corners = fx_corner_radii_scale_for_box(
+                rect_clipped_corners, scene_rect->clipped_region.area.width, scene_rect->clipped_region.area.height,
+                data->scale, rect_clipped_region_box
+            ),
             .inside = scene_rect->clipped_region.inside,
         },
     };
@@ -2291,7 +2293,8 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
     if (!fx_corner_radii_is_empty(&rect_corners)) {
       struct fx_render_rounded_rect_options rounded_rect_options = {
           .base = rect_options.base,
-          .corners = fx_corner_radii_scale(rect_corners, data->scale),
+          .corners =
+              fx_corner_radii_scale_for_box(rect_corners, scene_rect->width, scene_rect->height, data->scale, dst_box),
           .clipped_region = rect_options.clipped_region,
       };
       fx_render_pass_add_rounded_rect(fx_pass, &rounded_rect_options);
@@ -2427,7 +2430,11 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
                 .wait_point = scene_buffer->wait_point,
             },
         .clip_box = has_corner_box ? &corner_box : &dst_box,
-        .corners = fx_corner_radii_scale(buffer_corners, data->scale),
+        .corners = fx_corner_radii_scale_for_box(
+            buffer_corners, has_corner_box ? scene_buffer->corner_box.width : logical_dst_box.width,
+            has_corner_box ? scene_buffer->corner_box.height : logical_dst_box.height, data->scale,
+            has_corner_box ? corner_box : dst_box
+        ),
         .clipped_region = {0},
         .sample_box = sample_box,
         .sampling_box = scene_buffer->continuous_sampling ? node_sampling_box(&logical_dst_box, data, &presentation)

@@ -113,10 +113,15 @@ void render_border_entry(
           .clipped_region =
               {
                   .area = border_clipped_region_box,
-                  .corners = fx_corner_radii_scale(border_clipped_corners, data->scale),
+                  .corners = fx_corner_radii_scale_for_box(
+                      border_clipped_corners, scene_border->clipped_region.area.width,
+                      scene_border->clipped_region.area.height, data->scale, border_clipped_region_box
+                  ),
               },
           .seam_corners = fx_corner_radii_scale(border_seam_corners, data->scale),
-          .outer_corners = fx_corner_radii_scale(border_outer_corners, data->scale),
+          .outer_corners = fx_corner_radii_scale_for_box(
+              border_outer_corners, scene_border->width, scene_border->height, data->scale, dst_box
+          ),
           .inner_width = scene_border->inner_width * data->scale,
           .outer_width = scene_border->outer_width * data->scale,
           .inner_color =
@@ -171,7 +176,10 @@ void render_shadow_entry(
       .clipped_region =
           {
               .area = shadow_clipped_region_box,
-              .corners = fx_corner_radii_scale(shadow_clipped_corners, data->scale),
+              .corners = fx_corner_radii_scale_for_box(
+                  shadow_clipped_corners, scene_shadow->clipped_region.area.width,
+                  scene_shadow->clipped_region.area.height, data->scale, shadow_clipped_region_box
+              ),
               .inside = scene_shadow->clipped_region.inside,
           },
       .blur_sigma = scene_shadow->blur_sigma * data->scale,
@@ -350,7 +358,7 @@ void render_blur_entry(
                       .blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
                   },
               .clip_box = &dst_box,
-              .corners = fx_corner_radii_scale(blur_corners, data->scale),
+              .corners = fx_corner_radii_scale_for_box(blur_corners, blur->width, blur->height, data->scale, dst_box),
               .discard_transparent = false,
           },
       .mask_textures = mask_col.items,
@@ -361,7 +369,10 @@ void render_blur_entry(
       .blur_strength = blur->strength,
       .clipped_region = {
           .area = blur_clip_box,
-          .corners = fx_corner_radii_scale(blur_clip_corners, data->scale),
+          .corners = fx_corner_radii_scale_for_box(
+              blur_clip_corners, blur->clipped_region.area.width, blur->clipped_region.area.height, data->scale,
+              blur_clip_box
+          ),
           .inside = blur->clipped_region.inside,
       },
   };

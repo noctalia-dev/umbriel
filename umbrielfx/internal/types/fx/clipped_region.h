@@ -13,6 +13,9 @@ struct fx_corner_fradii {
 bool fx_corner_fradii_is_empty(const struct fx_corner_fradii* corners);
 
 struct fx_corner_fradii fx_corner_radii_scale(struct fx_corner_radii, float scale);
+struct fx_corner_fradii fx_corner_radii_scale_for_box(
+    struct fx_corner_radii corners, int logical_w, int logical_h, float scale, struct wlr_box dst_box
+);
 
 struct clipped_fregion {
   struct wlr_box area;
