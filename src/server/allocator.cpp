@@ -1,5 +1,6 @@
 #include "server/allocator.h"
 
+#include "core/log.h"
 #include "server/allocator_policy.h"
 #include "wlr.h"
 
@@ -23,6 +24,7 @@ extern "C" {
 
 namespace umbriel {
   namespace {
+    constexpr Logger kLog("allocator");
 
     struct AlignedUdmabufAllocator {
       wlr_allocator base;
@@ -200,12 +202,21 @@ namespace umbriel {
           allocatesOnDisplayGpu(std::span<const uint64_t>(format->modifiers, format->len), [&](uint64_t modifier) {
             return fx_renderer_layout_needs_readback(allocator->renderer, format->format, modifier);
           });
-      return wlr_allocator_create_buffer(onDisplay ? allocator->display : allocator->primary, width, height, format);
+      if (!onDisplay) {
+        return wlr_allocator_create_buffer(allocator->primary, width, height, format);
+      }
+      // The renderer's GPU would allocate a buffer the display GPU cannot import.
+      if (allocator->display == nullptr) {
+        return nullptr;
+      }
+      return wlr_allocator_create_buffer(allocator->display, width, height, format);
     }
 
     void displayGpuDestroy(wlr_allocator* wlr_allocator) {
       DisplayGpuAllocator* allocator = fromDisplayGpuAllocator(wlr_allocator);
-      wlr_allocator_destroy(allocator->display);
+      if (allocator->display != nullptr) {
+        wlr_allocator_destroy(allocator->display);
+      }
       free(allocator);
     }
 
@@ -217,21 +228,17 @@ namespace umbriel {
   } // namespace
 
   wlr_allocator* createDisplayGpuAllocator(wlr_backend* outputBackend, wlr_allocator* primary, wlr_renderer* renderer) {
-    if (!(primary->buffer_caps & WLR_BUFFER_CAP_DMABUF)) {
+    auto* allocator = static_cast<DisplayGpuAllocator*>(calloc(1, sizeof(DisplayGpuAllocator)));
+    if (allocator == nullptr) {
       return nullptr;
     }
     wlr_allocator* display = wlr_allocator_autocreate(outputBackend, renderer);
+    if (display != nullptr && !(display->buffer_caps & WLR_BUFFER_CAP_DMABUF)) {
+      wlr_allocator_destroy(display);
+      display = nullptr;
+    }
     if (display == nullptr) {
-      return nullptr;
-    }
-    if (!(display->buffer_caps & WLR_BUFFER_CAP_DMABUF)) {
-      wlr_allocator_destroy(display);
-      return nullptr;
-    }
-    auto* allocator = static_cast<DisplayGpuAllocator*>(calloc(1, sizeof(DisplayGpuAllocator)));
-    if (allocator == nullptr) {
-      wlr_allocator_destroy(display);
-      return nullptr;
+      kLog.warn("no DMA-BUF allocator on an output's GPU, its readback targets cannot be allocated");
     }
     wlr_allocator_init(&allocator->base, &display_gpu_allocator_impl, WLR_BUFFER_CAP_DMABUF);
     allocator->primary = primary;

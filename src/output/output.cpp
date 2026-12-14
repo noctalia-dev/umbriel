@@ -1775,14 +1775,13 @@ namespace umbriel {
     wlr_renderer* renderer = m_server->renderer();
 #if UMBRIEL_HAS_DRM_BACKEND
     // The display GPU may not be able to import a readback target allocated on the renderer's GPU.
-    if (wlr_output_is_drm(m_output)
-        && wlr_drm_backend_get_parent(m_output->backend) != nullptr
-        && sdr8RenderFormat(wlr_output_get_primary_formats(m_output, allocator->buffer_caps), renderer)
-            != DRM_FORMAT_XRGB8888) {
-      if (wlr_allocator* display = m_server->displayGpuAllocator(m_output->backend)) {
-        allocator = display;
-      } else {
-        kLog.warn("output '{}': no allocator on its GPU, keeping the renderer's", m_output->name);
+    // Decided per GPU, not per output: a disabled output may have no CRTC to report its formats yet,
+    // and the routing allocator sends only readback targets to the display GPU.
+    if (wlr_output_is_drm(m_output) && wlr_drm_backend_get_parent(m_output->backend) != nullptr) {
+      allocator = m_server->displayGpuAllocator(m_output->backend);
+      if (allocator == nullptr) {
+        kLog.error("output '{}': failed to create its readback allocator", m_output->name);
+        return;
       }
     }
 #endif

@@ -10,7 +10,8 @@ namespace umbriel {
 
   // For an output on a secondary GPU: buffers the renderer reaches only through
   // readback come from the output's GPU, everything else from `primary`, which
-  // the returned allocator does not own.
+  // the returned allocator does not own. Without a DMA-BUF allocator on the
+  // output's GPU, readback allocations fail rather than fall back to `primary`.
   wlr_allocator* createDisplayGpuAllocator(wlr_backend* outputBackend, wlr_allocator* primary, wlr_renderer* renderer);
 
 } // namespace umbriel
