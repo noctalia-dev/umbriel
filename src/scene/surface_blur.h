@@ -22,9 +22,6 @@ namespace umbriel {
     std::optional<bool> enabled;
     std::optional<bool> optimized;
     std::optional<bool> clientRequests = std::nullopt;
-    // Threshold for a client-requested blur; unset means ignoreAlpha. Owners with an implicit default set the
-    // explicit rule value here.
-    std::optional<float> requestIgnoreAlpha = std::nullopt;
     std::string backdropEffect;
   };
 
@@ -38,17 +35,6 @@ namespace umbriel {
     const pixman_region32_t* region = nullptr;
     wlr_box source{};
   };
-
-  // Maps `region`, in surface-local coordinates, into the blur node's space.
-  // The node's transparency mask stretches the whole surface over the node box,
-  // so the region follows the same ratio and origin shift: surfaceBox is the
-  // surface-local content box (whose origin the scene helper places at the node's
-  // origin) and nodeWidth/Height the blur node's size. Edges are clamped to the
-  // node and rounded outward, so a fractional animation scale never clips a
-  // blurred pixel and an oversized request cannot overflow.
-  void mapBlurRegionToNode(
-      const pixman_region32_t& region, const wlr_box& surfaceBox, int nodeWidth, int nodeHeight, pixman_region32_t* out
-  );
 
   // Owns the desired-state logic for one SceneFX backdrop-blur node. The node itself is a child of the owner's scene
   // tree and is freed by scene-tree teardown, never by this class (no destructor).
@@ -79,7 +65,6 @@ namespace umbriel {
   private:
     wlr_scene_blur* m_node = nullptr;
     fx_effect_shader* m_backdrop = nullptr;
-    bool m_masked = false;
     bool m_optimized = false;
     bool m_live = false;
     float m_alpha = 1.0F;

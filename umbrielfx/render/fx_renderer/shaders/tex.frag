@@ -24,6 +24,9 @@ uniform samplerExternalOES tex;
 uniform sampler2D tex;
 #endif
 
+uniform bool has_region_mask;
+uniform sampler2D region_mask;
+uniform mat3 region_mask_matrix;
 uniform float alpha;
 uniform int source_tf;
 uniform float source_tf_power;
@@ -220,6 +223,11 @@ void main() {
   gl_FragColor = color * alpha;
 #endif
 
+  if (has_region_mask) {
+    vec2 pixel = gl_FragCoord.xy;
+    vec2 uv = (region_mask_matrix * vec3(pixel, 1.0)).xy;
+    gl_FragColor *= texture2D(region_mask, uv).a;
+  }
   if (gl_FragColor.a < discard_transparent) {
     discard;
   }

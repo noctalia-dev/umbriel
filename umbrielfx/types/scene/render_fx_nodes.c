@@ -2,6 +2,7 @@
 
 #include "render/fx_renderer/effect.h"
 #include "render/fx_renderer/fx_renderer.h"
+#include "types/scene/clip.h"
 #include "types/scene/effects.h"
 #include "types/scene/presentation.h"
 #include "types/wlr_scene.h"
@@ -9,8 +10,10 @@
 #include "umbrielfx/types/wlr_scene.h"
 #include "util/array.h"
 
+#include <math.h>
 #include <pixman.h>
 #include <stdlib.h>
+#include <wlr/render/wlr_texture.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/util/transform.h>
 
@@ -26,6 +29,100 @@ struct blur_mask_collector {
   struct wlr_box* clip_boxes;
   float* opacities;
 };
+
+struct blur_region_sample {
+  struct wlr_texture* texture;
+  // The region texture's bounds in render-buffer pixel coordinates.
+  struct wlr_fbox output_box;
+  enum wl_output_transform output_transform;
+};
+
+static bool prepare_blur_region_sample(
+    struct wlr_scene_blur* blur, const struct render_data* data, struct wlr_scene_node* blur_node,
+    struct wlr_scene_buffer* mask, pixman_region32_t* render_region, int x, int y, struct blur_region_sample* sample
+) {
+  struct wlr_box logical = {x, y, blur->width, blur->height};
+  struct wlr_box node_box = {0, 0, blur->width, blur->height};
+  struct wlr_scene_node* sample_node = blur_node;
+  if (mask != NULL) {
+    sample_node = &mask->node;
+    wlr_scene_node_coords(sample_node, &logical.x, &logical.y);
+    logical.x -= data->logical.x;
+    logical.y -= data->logical.y;
+    scene_node_get_size(sample_node, &logical.width, &logical.height);
+    node_box = (struct wlr_box){logical.x - x, logical.y - y, logical.width, logical.height};
+  }
+
+  struct wlr_fbox destination =
+      node_region_sampling_box(&logical, data, sample_node, mask != NULL && mask->continuous_sampling);
+  struct wlr_fbox source = {.width = blur->width, .height = blur->height};
+  struct wlr_fbox snapped_source = source;
+  struct wlr_fbox clamp = {0};
+  if (mask != NULL) {
+    struct wlr_texture* texture = scene_buffer_get_texture(mask, data->output->output->renderer);
+    if (texture == NULL) {
+      return false;
+    }
+    source = mask->src_box;
+    if (wlr_fbox_empty(&source)) {
+      source = (struct wlr_fbox){.width = texture->width, .height = texture->height};
+    }
+    enum wl_output_transform transform = wlr_output_transform_invert(mask->transform);
+    transform = wlr_output_transform_compose(transform, data->transform);
+    struct wlr_box mask_destination = logical;
+    transform_node_box(&mask_destination, data, sample_node);
+    // Keep the blur request within the source surface's raster bounds.
+    pixman_region32_intersect_rect(
+        render_region, render_region, mask_destination.x, mask_destination.y, mask_destination.width,
+        mask_destination.height
+    );
+    scene_buffer_sampling_source(mask, texture, mask_destination, transform, &snapped_source, &clamp);
+    wlr_fbox_transform(&source, &source, mask->transform, texture->width, texture->height);
+    wlr_fbox_transform(&snapped_source, &snapped_source, mask->transform, texture->width, texture->height);
+    if (!wlr_fbox_empty(&clamp)) {
+      wlr_fbox_transform(&clamp, &clamp, mask->transform, texture->width, texture->height);
+    }
+  }
+
+  if (snapped_source.width <= 0 || snapped_source.height <= 0) {
+    return false;
+  }
+  const int raster_width = round(source.x + source.width) - round(source.x);
+  const int raster_height = round(source.y + source.height) - round(source.y);
+  struct wlr_fbox texture_box;
+  sample->texture =
+      scene_blur_region_texture(blur, data->output->output->renderer, &source, &clamp, &node_box, &texture_box);
+  if (sample->texture == NULL || raster_width <= 0 || raster_height <= 0) {
+    return false;
+  }
+
+  // Map the rasterized mask through the same snapped source extent used by the surface draw.
+  destination.x -= data->capture_x;
+  destination.y -= data->capture_y;
+  int width = data->trans_width, height = data->trans_height;
+  wlr_output_transform_coords(data->transform, &width, &height);
+  wlr_fbox_transform(&destination, &destination, data->transform, width, height);
+  const double scale_x = destination.width / snapped_source.width;
+  const double scale_y = destination.height / snapped_source.height;
+  destination.x += (round(source.x) - snapped_source.x) * scale_x;
+  destination.y += (round(source.y) - snapped_source.y) * scale_y;
+  destination.width = raster_width * scale_x;
+  destination.height = raster_height * scale_y;
+  const struct wlr_fbox raster_box = {
+      destination.x + texture_box.x * destination.width,
+      destination.y + texture_box.y * destination.height,
+      texture_box.width * destination.width,
+      texture_box.height * destination.height,
+  };
+  wlr_fbox_transform(
+      &sample->output_box, &raster_box, wlr_output_transform_invert(data->transform), data->trans_width,
+      data->trans_height
+  );
+  sample->output_box.x += data->capture_x;
+  sample->output_box.y += data->capture_y;
+  sample->output_transform = data->transform;
+  return true;
+}
 
 static void collect_blur_mask_buffer(struct wlr_scene_buffer* buffer, int sx, int sy, void* user_data) {
   struct blur_mask_collector* col = user_data;
@@ -274,7 +371,7 @@ void render_blur_entry(
       .data = data,
       .render_region = render_region,
   };
-  if (mask != NULL && blur->ignore_alpha > 0.0f) {
+  if (!scene_blur_has_region(blur) && mask != NULL && blur->ignore_alpha > 0.0F) {
     struct wlr_scene_surface* mask_surface = wlr_scene_surface_try_from_buffer(mask);
     mask_col.root_surface = mask_surface != NULL ? mask_surface->surface : NULL;
     // Surface-backed masks collect every buffer in the parent tree belonging to the same root surface (so subsurfaces
@@ -299,7 +396,7 @@ void render_blur_entry(
       mask_transform = wlr_output_transform_compose(mask_transform, data->transform);
       mask_src_box = mask->src_box;
     }
-  } else if (mask != NULL) {
+  } else if (!scene_blur_has_region(blur) && mask != NULL) {
     tex = scene_buffer_get_texture(mask, data->output->output->renderer);
     mask_transform = wlr_output_transform_invert(mask->transform);
     mask_transform = wlr_output_transform_compose(mask_transform, data->transform);
@@ -334,6 +431,16 @@ void render_blur_entry(
     };
   }
 
+  struct blur_region_sample region_sample = {0};
+  if (scene_blur_has_region(blur)) {
+    if (!prepare_blur_region_sample(blur, data, node, mask, render_region, x, y, &region_sample)) {
+      free(mask_col.items);
+      free(mask_col.clip_boxes);
+      free(mask_col.opacities);
+      return;
+    }
+  }
+
   struct fx_render_blur_pass_options blur_options = {
       .backdrop = backdrop != NULL ? &backdrop_effect : NULL,
       .tex_options =
@@ -349,6 +456,9 @@ void render_blur_entry(
                       .filter_mode = WLR_SCALE_FILTER_BILINEAR,
                       .blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
                   },
+              .region_mask = region_sample.texture,
+              .region_mask_box = region_sample.output_box,
+              .region_mask_transform = region_sample.output_transform,
               .clip_box = &dst_box,
               .corners = fx_corner_radii_scale(blur_corners, data->scale),
               .discard_transparent = false,
@@ -357,7 +467,7 @@ void render_blur_entry(
       .mask_texture_count = mask_col.count,
       .use_optimized_blur = blur->should_only_blur_bottom_layer && !(data->capture_exclusion && data->effect_capture),
       .blur_data = &scene->blur_data,
-      .ignore_alpha = mask != NULL ? blur->ignore_alpha : 0.0f,
+      .ignore_alpha = region_sample.texture == NULL && mask != NULL ? blur->ignore_alpha : 0.0F,
       .blur_strength = blur->strength,
       .clipped_region = {
           .area = blur_clip_box,
