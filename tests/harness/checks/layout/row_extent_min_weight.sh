@@ -38,7 +38,7 @@ bottom=$(("$(field_of lower y)" + "$(field_of lower h)" - 2))
 "$UMBRIEL" settle
 upper_h=$(field_of upper h)
 
-"$UMBRIEL" msg window-focus-down > /dev/null
+"$UMBRIEL" msg window-focus "$(field_of lower id)" > /dev/null
 "$UMBRIEL" msg window-set-secondary-extent 0.1 > /dev/null
 "$UMBRIEL" settle
 

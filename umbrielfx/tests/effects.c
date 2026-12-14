@@ -571,8 +571,8 @@ static bool test_persistent_scene(struct fixture* fixture) {
   );
 
   // With the slot removed nothing keeps the scene's effect list: the next
-  // render must not re-add offscreen buffers. Existing scratch is released
-  // after the configured idle grace period.
+  // render must not re-add offscreen buffers. Existing scratch, the last
+  // working set, is released after its idle limit.
   wlr_scene_node_set_animation(&effect->node, FX_SLOT_WINDOW, NULL, NULL);
   requirements = wlr_scene_node_effect_requirements(&scene->tree.node);
   ok &= check(
@@ -593,7 +593,7 @@ static bool test_persistent_scene(struct fixture* fixture) {
     wlr_buffer_unlock(plain2);
   }
   wlr_output_state_finish(&again2);
-  for (int i = 2; i < FX_SCRATCH_IDLE_FRAME_LIMIT; i++) {
+  for (int i = 2; i <= FX_SCRATCH_WORKING_SET_IDLE_FRAME_LIMIT; i++) {
     struct wlr_output_state idle;
     struct wlr_buffer* buffer = fixture_render_scene(fixture, scene_output, &idle);
     ok &= check(buffer != NULL, "retained scratch retirement frame renders");

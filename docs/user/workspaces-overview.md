@@ -17,6 +17,7 @@ shortcuts = true
 titles = true
 close_buttons = true
 shortcut_keys = "1234567890"
+right_button_pan = false
 ```
 
 | Key                        | Default        | Description                                                  |
@@ -30,10 +31,11 @@ shortcut_keys = "1234567890"
 | `titles`                   | `true`         | Show each window's title along the bottom of its card.       |
 | `close_buttons`            | `true`         | Show a close button on each card.                            |
 | `shortcut_keys`            | `"1234567890"` | Preferred keys for shortcut badges.                          |
+| `right_button_pan`         | `false`        | Also navigate the overview with a right-button drag.         |
 
 Background blur uses `[appearance.blur]`. Workspace previews cast a shadow according to `[appearance.shadow]`. Preview backgrounds use `colors.overview.workspace_background` when wallpaper mirroring is disabled or no background surface is available.
 
-Every key except `zoom` and the two scroll factors also applies to the [spread overview](spread-overview.md#settings), which has its own `[overview.spread]` table.
+Every key except `zoom`, the two scroll factors, and `right_button_pan` also applies to the [spread overview](spread-overview.md#settings), which has its own `[overview.spread]` table.
 
 ### Open and navigate
 
@@ -43,6 +45,8 @@ Press `Mod+O` by default, or use an [overview action](actions.md#overview). Open
 - Click a card's close button, or middle-click the card, to close the window.
 - Drag a window to move it to another workspace.
 - Use the wheel to navigate vertically and Shift+wheel horizontally.
+- Hold the middle button to pan the filmstrip across the workspace axis and step workspace rows along it.
+- With `right_button_pan = true`, hold the right button and drag to navigate the same way.
 - Use a four-finger swipe up to open the overview and down to close it, or bind other directions in [touchpad gestures](input.md#touchpad-gestures).
 
 Two-finger scrolling and three-finger swipes navigate continuously. Movement along the output's [workspace axis](workspaces-configuration.md#workspace-axis) moves between workspaces. Movement across it pans a scrolling workspace preview. Dwindle and Master layouts have no strip to pan.
