@@ -159,6 +159,7 @@ foreach shader : [
   'box_shadow.frag',
   'common.vert',
   'corner_alpha.frag',
+  'corner_shape.glsl',
   'effect_light.frag',
   'gradient.frag',
   'icc_lut.frag',
@@ -370,7 +371,7 @@ if build_tests
     'capture-composition',
     'capture-exclusion',
     'in-place-shape',
-    'squircle-corners',
+    'corner-shape',
     'output-effects',
     'audio-spectrum',
   ]

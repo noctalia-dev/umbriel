@@ -30,14 +30,22 @@ vec2 erf(vec2 x) {
   return s - s / (x * x);
 }
 
-float corner_shadow_x_extent(float corner, float delta);
+float umbriel_corner_circle_weight(float r, float half_min);
+float umbriel_smooth_corner_extent(float r, float half_min);
 
-// return the blurred mask along the x dimension
+// return the blurred mask along the x dimension, following the corner contour of corner_alpha.frag
 float roundedBoxShadowX(float x, float y, float sigma, float corner, vec2 halfSize) {
-  float delta = min(halfSize.y - corner - abs(y), 0.0);
   float curved = halfSize.x;
-  if (corner > 0.0 && delta < 0.0) {
-    curved = halfSize.x - corner + corner_shadow_x_extent(corner, delta);
+  if (corner > 0.0) {
+    float delta = min(halfSize.y - corner - abs(y), 0.0);
+    float circular = halfSize.x - corner + sqrt(max(0.0, corner * corner - delta * delta));
+    float half_min = min(halfSize.x, halfSize.y);
+    float circle = umbriel_corner_circle_weight(corner, half_min);
+    float extent = umbriel_smooth_corner_extent(corner, half_min);
+    float t = min(-min(halfSize.y - extent - abs(y), 0.0) / extent, 1.0);
+    float t2 = t * t;
+    float smooth_curved = halfSize.x - extent + extent * sqrt(sqrt(max(0.0, 1.0 - t2 * t2)));
+    curved = mix(smooth_curved, circular, circle);
   }
   vec2 integral = 0.5 + 0.5 * erf((x + vec2(-curved, curved)) * (sqrt(0.5) / sigma));
   return integral.y - integral.x;

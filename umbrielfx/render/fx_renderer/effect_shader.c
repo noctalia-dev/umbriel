@@ -1,4 +1,6 @@
+#include "corner_shape_glsl_src.h"
 #include "render/egl.h"
+#include "render/fx_renderer/corner_shape.h"
 #include "render/fx_renderer/effect.h"
 #include "render/fx_renderer/fx_renderer.h"
 #include "render/fx_renderer/shaders.h"
@@ -83,31 +85,9 @@ static const char kAnimationSection[] = "uniform float umbriel_progress;\n"
                                         "#define umbriel_clamped_progress clamp(umbriel_progress, 0.0, 1.0)\n";
 static const char kAnimationSuffix[] = "\nvoid main() { gl_FragColor = animation(v_texcoord); }\n";
 
-#define UMBRIEL_ROUNDED_RECT_DISTANCE_GLSL                                                                             \
-  "uniform int umbriel_corner_shape;\n"                                                                                \
-  "float umbriel_rounded_rect_distance(vec2 p, vec2 half_size, float r) {\n"                                           \
-  "  vec2 q = abs(p) - half_size + r;\n"                                                                               \
-  "  if (umbriel_corner_shape != 1) {\n"                                                                               \
-  "    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n"                                                    \
-  "  }\n"                                                                                                              \
-  "  vec2 m = max(q, 0.0);\n"                                                                                          \
-  "  float scale = max(m.x, m.y);\n"                                                                                   \
-  "  if (scale <= 0.0) {\n"                                                                                            \
-  "    return min(max(q.x, q.y), 0.0) - r;\n"                                                                          \
-  "  }\n"                                                                                                              \
-  "  vec2 u = m / scale;\n"                                                                                            \
-  "  vec2 u2 = u * u;\n"                                                                                               \
-  "  vec2 u4 = u2 * u2;\n"                                                                                             \
-  "  float sum4 = u4.x + u4.y;\n"                                                                                      \
-  "  float s2 = sqrt(sum4);\n"                                                                                         \
-  "  float s4 = sqrt(s2);\n"                                                                                           \
-  "  float grad = sqrt(u4.x * u2.x + u4.y * u2.y);\n"                                                                  \
-  "  return (scale * s4 - r) * (s2 * s4) / grad;\n"                                                                    \
-  "}\n"
-
 // Hole and radii describe the client rectangle inside the drawn rectangle. The
 // distance is signed logical pixels, negative inside the window.
-static const char kBorderSection[] = UMBRIEL_ROUNDED_RECT_DISTANCE_GLSL
+static const char kBorderSection[] =
     "uniform vec4 umbriel_border_hole;\n"
     "uniform vec4 umbriel_border_radius;\n"
     "float umbriel_border_distance(vec2 uv) {\n"
@@ -128,7 +108,7 @@ static const char kBorderSuffix[] =
 // In-place kinds write back through the rounded mask of the drawn rectangle:
 // outside the corner arcs the original pixel is restored. The edge is one
 // buffer pixel soft, so straight edges keep every buffer pixel whole.
-static const char kMaskSection[] = UMBRIEL_ROUNDED_RECT_DISTANCE_GLSL
+static const char kMaskSection[] =
     "uniform vec4 umbriel_corner_radius;\n"
     "float umbriel_mask(vec2 uv) {\n"
     "  vec2 half_size = umbriel_size * 0.5;\n"
@@ -469,6 +449,10 @@ struct fx_effect_shader* fx_effect_shader_create(
   const char* extra = NULL;
   const char* suffix = NULL;
   kind_sections(kind, &section, &extra, &suffix);
+  // The border and mask sections call umbriel_rounded_rect_distance.
+  const bool corners = section == kBorderSection || section == kMaskSection;
+  const char* corner_define = corners ? FX_CORNER_SHAPE_GLSL_DEFINE : "";
+  const char* corner_shape = corners ? corner_shape_glsl_src : "";
   struct fx_renderer* fx = fx_get_renderer(renderer);
   struct wlr_egl_context previous;
   if (!wlr_egl_make_current(fx->egl, &previous)) {
@@ -476,8 +460,15 @@ struct fx_effect_shader* fx_effect_shader_create(
   }
   struct fx_effect_shader* shader = calloc(1, sizeof(*shader));
   static const char line[] = "#line 1\n";
-  const size_t length =
-      sizeof(kPreamble) + strlen(section) + strlen(extra) + sizeof(line) + strlen(source) + strlen(suffix) + 1;
+  const size_t length = sizeof(kPreamble)
+      + strlen(corner_define)
+      + strlen(corner_shape)
+      + strlen(section)
+      + strlen(extra)
+      + sizeof(line)
+      + strlen(source)
+      + strlen(suffix)
+      + 1;
   char* fragment = malloc(length);
   if (shader == NULL || fragment == NULL) {
     free(shader);
@@ -485,7 +476,9 @@ struct fx_effect_shader* fx_effect_shader_create(
     wlr_egl_restore_context(&previous);
     return NULL;
   }
-  snprintf(fragment, length, "%s%s%s%s%s%s", kPreamble, section, extra, line, source, suffix);
+  snprintf(
+      fragment, length, "%s%s%s%s%s%s%s%s", kPreamble, corner_define, corner_shape, section, extra, line, source, suffix
+  );
   wlr_log(WLR_INFO, "Compiling %s shader: %s", kind_name(kind), label);
   shader->program = link_program(fragment);
   free(fragment);

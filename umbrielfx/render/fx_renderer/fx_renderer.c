@@ -669,7 +669,7 @@ struct wlr_renderer* fx_renderer_create_egl(struct wlr_egl* egl) {
   const bool is_gles3 = gl_version != NULL && sscanf(gl_version, "OpenGL ES %d", &gles_major) == 1 && gles_major >= 3;
   renderer->is_gles3 = is_gles3;
   renderer->nvidia_sync_workaround = true;
-  renderer->corner_shape = FX_CORNER_SHAPE_ROUND;
+  renderer->corner_shape = FX_CORNER_SHAPE_SMOOTH;
   wlr_log(WLR_INFO, "GL vendor: %s", glGetString(GL_VENDOR));
   wlr_log(WLR_INFO, "GL renderer: %s", glGetString(GL_RENDERER));
   wlr_log(WLR_INFO, "Supported FX extensions: %s", exts_str);

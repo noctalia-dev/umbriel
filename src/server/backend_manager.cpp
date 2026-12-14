@@ -916,7 +916,7 @@ namespace umbriel {
       fx_renderer_set_nvidia_sync_workaround(renderer, config().general.nvidiaSyncWorkaround);
       fx_renderer_set_corner_shape(
           renderer,
-          config().appearance.cornerShape == CornerShape::Smooth ? FX_CORNER_SHAPE_SMOOTH : FX_CORNER_SHAPE_ROUND
+          config().appearance.cornerShape == CornerShape::Circular ? FX_CORNER_SHAPE_CIRCULAR : FX_CORNER_SHAPE_SMOOTH
       );
     }
     return renderer;

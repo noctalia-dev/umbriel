@@ -228,7 +228,7 @@ namespace umbriel {
       if (result.change.appearance) {
         fx_renderer_set_corner_shape(
             m_renderer,
-            config().appearance.cornerShape == CornerShape::Smooth ? FX_CORNER_SHAPE_SMOOTH : FX_CORNER_SHAPE_ROUND
+            config().appearance.cornerShape == CornerShape::Circular ? FX_CORNER_SHAPE_CIRCULAR : FX_CORNER_SHAPE_SMOOTH
         );
       }
       if (systemKeymapChanged && !result.effects.input) {

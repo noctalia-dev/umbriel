@@ -22,8 +22,8 @@ bool fx_renderer_check_ext(struct wlr_renderer* renderer, const char* ext);
 bool fx_renderer_ignores_implicit_fences(struct wlr_renderer* renderer);
 
 enum fx_corner_shape {
-  FX_CORNER_SHAPE_ROUND = 0,
-  FX_CORNER_SHAPE_SMOOTH = 1,
+  FX_CORNER_SHAPE_SMOOTH = 0,
+  FX_CORNER_SHAPE_CIRCULAR = 1,
 };
 /**
  * Enables the NVIDIA GPU completion wait for output passes without an explicit
@@ -32,7 +32,7 @@ enum fx_corner_shape {
 void fx_renderer_set_nvidia_sync_workaround(struct wlr_renderer* renderer, bool enabled);
 /**
  * Selects the corner curve used for rounded surfaces, borders, shadows, and effects.
- * Defaults to FX_CORNER_SHAPE_ROUND.
+ * Defaults to FX_CORNER_SHAPE_SMOOTH.
  */
 void fx_renderer_set_corner_shape(struct wlr_renderer* renderer, enum fx_corner_shape shape);
 GLuint fx_renderer_get_buffer_fbo(struct wlr_renderer* renderer, struct wlr_buffer* buffer);

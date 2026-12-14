@@ -197,8 +197,8 @@ namespace umbriel {
           registry::choice(
               "corner_shape", &A::cornerShape,
               {
-                  {.name = "round", .value = CornerShape::Round},
                   {.name = "smooth", .value = CornerShape::Smooth},
+                  {.name = "circular", .value = CornerShape::Circular},
               }
           ),
           real("drag_opacity", 0.0, 1.0, &A::dragOpacity),

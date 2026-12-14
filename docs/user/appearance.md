@@ -76,20 +76,20 @@ prefer_no_csd = true
 border_width = 2
 outer_border_width = 0
 corner_radius = 10
-corner_shape = "round"
+corner_shape = "smooth"
 drag_opacity = 0.75
 opaque_fullscreen = true
 ```
 
-| Key                  | Default   | Description                                                                                         |
-| -------------------- | --------- | --------------------------------------------------------------------------------------------------- |
-| `prefer_no_csd`      | `true`    | Ask applications to leave decorations to Umbriel. The [title bar](title-bars.md) is set separately. |
-| `border_width`       | `2`       | Inner border width in logical pixels.                                                               |
-| `outer_border_width` | `0`       | Outer ring width in logical pixels.                                                                 |
-| `corner_radius`      | `10`      | Radius of the whole decorated window; `0` keeps it square.                                          |
-| `corner_shape`       | `"round"` | Curve used for rounded corners: `"round"` (circular arc) or `"smooth"` (G2 superellipse).           |
-| `drag_opacity`       | `0.75`    | Opacity while dragging a window.                                                                    |
-| `opaque_fullscreen`  | `true`    | Draw fullscreen windows over the backdrop and ignore window rule `opacity`.                         |
+| Key                  | Default    | Description                                                                                                                            |
+| -------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `prefer_no_csd`      | `true`     | Ask applications to leave decorations to Umbriel. The [title bar](title-bars.md) is set separately.                                    |
+| `border_width`       | `2`        | Inner border width in logical pixels.                                                                                                  |
+| `outer_border_width` | `0`        | Outer ring width in logical pixels.                                                                                                    |
+| `corner_radius`      | `10`       | Radius of the whole decorated window; `0` keeps it square.                                                                             |
+| `corner_shape`       | `"smooth"` | `"smooth"` corners ease out of the straight edges; `"circular"` uses plain circular arcs. Full-radius corners stay circles either way. |
+| `drag_opacity`       | `0.75`     | Opacity while dragging a window.                                                                                                       |
+| `opaque_fullscreen`  | `true`     | Draw fullscreen windows over the backdrop and ignore window rule `opacity`.                                                            |
 
 - Borders draw outside the window content and count in layout spacing.
 - A [window rule](window-rules-appearance.md#borders-corners-and-shadow) can override the border widths and corner radius for matching windows.

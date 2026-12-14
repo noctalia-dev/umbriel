@@ -79,12 +79,12 @@ files = []
 
 # ==============================================================================
 # Appearance
-# Blur uses a smaller radius than the built-in default.
 # https://docs.noctalia.dev/umbriel/appearance/
 #
 # [appearance]
-# corner_shape = "round" # "round" (circular arc) or "smooth" (G2 superellipse).
+# corner_shape = "smooth" # Or "circular" for plain circular arcs.
 
+# Blur uses a smaller radius than the built-in default.
 [appearance.blur]
 radius = 3
 
