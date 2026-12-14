@@ -178,6 +178,22 @@ namespace umbriel {
           strict(regexField("title", &W::titlePatterns)),
           strict(regexField("xdg_tag", &W::xdgTagPatterns)),
           strict(regexField("output", &W::outputPatterns)),
+          registry::checked<W>(
+              "workspace", KeyDescription("int_or_string").withRange(1, kMaxWorkspaces),
+              [](const toml::node& node, const std::string& path, W& target, registry::ReadContext&) {
+                if (const auto value = node.value_exact<std::int64_t>()) {
+                  if (*value >= 1 && *value <= static_cast<std::int64_t>(kMaxWorkspaces)) {
+                    target.matchWorkspace = WorkspaceReference{WorkspaceIndex{static_cast<size_t>(*value)}};
+                    return true;
+                  }
+                } else if (const auto name = node.value<std::string>(); name && !name->empty()) {
+                  target.matchWorkspace = WorkspaceReference{WorkspaceName{*name}};
+                  return true;
+                }
+                warnAt(node.source(), "ignoring {} (expected integer 1-{} or non-empty string)", path, kMaxWorkspaces);
+                return false;
+              }
+          ),
           strict(registry::choice("content_type", &W::matchContentType, contentTypes())),
           registry::checked<W>(
               "layout", KeyDescription("enum_or_array").withValues(registry::choiceNames(layoutModes())),

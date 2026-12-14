@@ -517,6 +517,9 @@ namespace umbriel {
     // A live image-copy session reads this window's capture source: a window screencast or screenshot.
     bool castTarget = false;
     std::optional<LayoutMode> layout = std::nullopt;
+    // Owned because cached rule states must survive workspace renames. Anonymous labels are not names.
+    std::optional<std::string> workspaceName = std::nullopt;
+    std::optional<size_t> workspaceIndex = std::nullopt; // one-based position on the current output
 
     bool operator==(const WindowRuleState& other) const = default;
   };
@@ -546,6 +549,7 @@ namespace umbriel {
     RegexPatterns xdgTagPatterns;
     // The output the window is on or about to open on: connector name or "<make> <model> <serial>" descriptor.
     RegexPatterns outputPatterns;
+    std::optional<WorkspaceReference> matchWorkspace;
     std::optional<ContentType> matchContentType;
     std::vector<LayoutMode> matchLayouts;
     std::optional<bool> matchFocused;
@@ -657,6 +661,7 @@ namespace umbriel {
           && titlePatterns == other.titlePatterns
           && xdgTagPatterns == other.xdgTagPatterns
           && outputPatterns == other.outputPatterns
+          && matchWorkspace == other.matchWorkspace
           && matchContentType == other.matchContentType
           && matchLayouts == other.matchLayouts
           && matchFocused == other.matchFocused

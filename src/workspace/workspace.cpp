@@ -330,6 +330,11 @@ namespace umbriel {
       wlr_scene_node_reparent(&m_tree->node, m_server->sceneRoots().tree(SceneRoot::Windows));
       wlr_scene_node_reparent(&m_fullscreenTree->node, m_server->sceneRoots().tree(SceneRoot::Fullscreen));
     }
+    for (const auto& view : m_server->views()) {
+      if (view != nullptr && view->workspace() == this) {
+        view->refreshStateRuleEffects();
+      }
+    }
     m_server->scheduleIpcWindowsEvent();
     m_server->scheduleIpcWorkspacesEvent();
   }
@@ -3505,6 +3510,12 @@ namespace umbriel {
       changed = true;
     }
     if (changed) {
+      // Position changes can alter rules without moving a window. Include dialogs outside the layout membership.
+      for (const auto& view : m_server->views()) {
+        if (view != nullptr && view->workspace() == this) {
+          view->refreshStateRuleEffects();
+        }
+      }
       m_server->scheduleIpcWorkspacesEvent();
     }
   }

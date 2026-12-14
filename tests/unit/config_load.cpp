@@ -2284,6 +2284,31 @@ UMBRIEL_TEST(windowOutputPoliciesLoadAndRejectInvalidValues) {
   CHECK(!store.config().windowRules[0].hdr);
 }
 
+UMBRIEL_TEST(windowWorkspaceSelectorsPreserveTypesAndRejectInvalidRules) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write("[[window_rule]]\nmatch.workspace = 2\nblock_capture = true\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().windowRules.size(), size_t{1});
+  const auto position = store.config().windowRules.front().matchWorkspace;
+  CHECK(position && std::get_if<umbriel::WorkspaceIndex>(&*position) != nullptr);
+  CHECK(position && std::get<umbriel::WorkspaceIndex>(*position).value == 2);
+  file.write("[[window_rule]]\nmatch.workspace = \"2\"\nblock_capture = true\n");
+  const auto changed = store.reload();
+  CHECK(changed.success);
+  CHECK(changed.effects.viewChrome);
+  const auto name = store.config().windowRules.front().matchWorkspace;
+  CHECK(name && std::get_if<umbriel::WorkspaceName>(&*name) != nullptr);
+  CHECK(name && std::get<umbriel::WorkspaceName>(*name).value == "2");
+  for (const std::string invalid : {"0", "65", "-1", "1.5", "true", "\"\"", "[2]", "{}"}) {
+    file.write("[[window_rule]]\nmatch.workspace = " + invalid + "\nblock_capture = true\n");
+    CHECK(store.reload().success);
+    CHECK(store.config().windowRules.empty());
+    CHECK(containsDiagnostic(store, "match.workspace"));
+  }
+}
+
 UMBRIEL_TEST(windowRuleWorkspaceTargetPreservesIntegerAndStringSelectors) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
