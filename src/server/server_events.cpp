@@ -378,7 +378,7 @@ namespace umbriel {
     // a fresh frame so damage tracking rebuilds from scratch.
     for (const auto& output : m_outputs) {
       wlr_output* wlrOutput = output->wlr();
-      wlr_output_init_render(wlrOutput, newAllocator, newRenderer);
+      output->resetRenderer();
       wlr_output_schedule_frame(wlrOutput);
     }
 

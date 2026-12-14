@@ -56,6 +56,9 @@
 
 extern "C" {
 #include <umbrielfx/render/effect.h>
+#if UMBRIEL_HAS_DRM_BACKEND
+#include <wlr/backend/drm.h>
+#endif
 }
 
 #include <algorithm>
@@ -745,6 +748,23 @@ namespace umbriel {
     return false;
   }
 
+  wlr_allocator* Server::allocatorForOutput(wlr_output* output) {
+#if UMBRIEL_HAS_DRM_BACKEND
+    if (output != nullptr
+        && output->backend != nullptr
+        && wlr_backend_is_drm(output->backend)
+        && wlr_drm_backend_get_parent(output->backend) != nullptr) {
+      if (wlr_allocator* local = createAllocator(output->backend, m_renderer)) {
+        m_outputAllocators.push_back(local);
+        kLog.info("output '{}': using GPU-local allocator for secondary output", output->name);
+        return local;
+      }
+      kLog.warn("output '{}': failed to create GPU-local allocator, using primary allocator", output->name);
+    }
+#endif
+    return m_allocator;
+  }
+
   Server::~Server() {
     m_stopping = true;
     updateDrmLeaseState();
@@ -890,6 +910,12 @@ namespace umbriel {
     effectRegistry().clear();
     wlr_renderer_destroy(m_renderer);
     m_backendManager.reset();
+    for (wlr_allocator* allocator : m_outputAllocators) {
+      if (allocator != nullptr) {
+        wlr_allocator_destroy(allocator);
+      }
+    }
+    m_outputAllocators.clear();
     m_backend = nullptr;
     m_session = nullptr;
     wl_display_destroy(m_display);

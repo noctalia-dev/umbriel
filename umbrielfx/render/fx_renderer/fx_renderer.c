@@ -73,20 +73,33 @@ static const struct wlr_drm_format_set* fx_get_render_formats(struct wlr_rendere
 }
 
 // Cursor planes take ARGB8888 with the LINEAR modifier only on some drivers,
-// and NVIDIA's EGL can sample that layout but not render to it. Passes on such
+// and NVIDIA's EGL can sample 8-bit LINEAR layouts but not render to them.
+// Secondary-GPU outputs also need LINEAR XRGB8888 so the primary renderer's
+// formats intersect the secondary GPU's texture formats. Passes on such
 // buffers render into a renderbuffer and fx_framebuffer_write_back copies the
-// pixels into the mapped DMA-BUF. Primary swapchains never use ARGB8888.
+// pixels into the mapped DMA-BUF.
 static void init_render_formats(struct fx_renderer* renderer) {
   const struct wlr_drm_format_set* egl_render = wlr_egl_get_dmabuf_render_formats(renderer->egl);
   const struct wlr_drm_format_set* egl_texture = wlr_egl_get_dmabuf_texture_formats(renderer->egl);
 
   const bool can_read_back =
       renderer->exts.EXT_read_format_bgra && (renderer->is_gles3 || renderer->exts.OES_rgb8_rgba8);
-  if (can_read_back
-      && wlr_drm_format_set_has(egl_texture, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR)
-      && !wlr_drm_format_set_has(egl_render, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR)) {
-    wlr_drm_format_set_add(&renderer->readback_formats, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR);
-    wlr_log(WLR_INFO, "Rendering ARGB8888 LINEAR buffers through readback");
+  if (can_read_back) {
+    const struct {
+      uint32_t format;
+      const char* name;
+    } candidates[] = {
+        {DRM_FORMAT_ARGB8888, "ARGB8888"},
+        {DRM_FORMAT_XRGB8888, "XRGB8888"},
+    };
+    for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {
+      const uint32_t format = candidates[i].format;
+      if (wlr_drm_format_set_has(egl_texture, format, DRM_FORMAT_MOD_LINEAR)
+          && !wlr_drm_format_set_has(egl_render, format, DRM_FORMAT_MOD_LINEAR)) {
+        wlr_drm_format_set_add(&renderer->readback_formats, format, DRM_FORMAT_MOD_LINEAR);
+        wlr_log(WLR_INFO, "Rendering %s LINEAR buffers through readback", candidates[i].name);
+      }
+    }
   }
 
   wlr_drm_format_set_union(&renderer->render_formats, egl_render, &renderer->readback_formats);

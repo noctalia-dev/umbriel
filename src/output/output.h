@@ -21,6 +21,7 @@
 #include <string_view>
 #include <wayland-server-core.h>
 
+struct wlr_allocator;
 struct wlr_gamma_control_v1;
 struct wlr_output;
 struct wlr_output_state;
@@ -62,6 +63,8 @@ namespace umbriel {
     Output& operator=(const Output&) = delete;
 
     wlr_output* wlr() const { return m_output; }
+    // Rebinds the output to the current renderer and its GPU-local allocator.
+    void resetRenderer();
     OutputIdentity identity() const;
     wlr_scene_output* sceneOutput() const { return m_sceneOutput; }
     // Create an opaque scene mask matching a pending configured state. The
@@ -296,6 +299,7 @@ namespace umbriel {
 
     Server* m_server = nullptr;
     wlr_output* m_output = nullptr;
+    wlr_allocator* m_renderAllocator = nullptr;
     float m_defaultScale = 1.0F;
     std::optional<HdrStaticMetadata> m_hdrStaticMetadata;
     std::optional<float> m_runtimeSdrWhite;
