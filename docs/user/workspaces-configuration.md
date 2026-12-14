@@ -70,7 +70,7 @@ block_capture = true
 
 `block_capture` excludes every window belonging to the workspace from screenshots and recordings, including its dialogs and overview previews. Windows stay visible locally; output captures show what is underneath. Existing direct window shares stop when their window becomes protected.
 
-Protection follows windows entering and leaving, workspace position changes, output transfers, and configuration reloads. Names identify a workspace across outputs; positions identify its current place on an output and can change as dynamic workspaces disappear. Detached workspaces retain their last output and position for privacy matching until attached again.
+Protection follows windows entering and leaving, workspace position changes, output transfers, and configuration reloads. Names identify a workspace across outputs; positions identify its current place on an output and can change as dynamic workspaces disappear. After output loss, workspaces retain their original output and position for privacy matching while parked on another output or waiting for one. Returning home or explicitly moving a workspace re-evaluates its current position.
 
 Any matching workspace rule with `block_capture = true` protects the workspace. Neither another workspace rule nor a window rule setting `block_capture = false` overrides that protection. Window-level protection still applies after a window leaves. Scratchpads have their own window rules; output-wide layers such as notifications use [layer rules](layer-rules.md#hide-a-layer-from-screenshots).
 
