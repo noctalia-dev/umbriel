@@ -8,7 +8,8 @@
 #   it; beside a centered master, whose edges move together, the two end up the same width.
 # - Double-clicking an outer edge with empty space beyond it stretches the tile to the screen edge; filling the width
 #   maximizes it, so unmaximizing brings back its old width.
-# - Dragging the gap outside a maximized tile unmaximizes and resizes it, while a click there leaves it maximized.
+# - Dragging the gap outside a maximized tile unmaximizes and resizes it, while a click or double-click there leaves it
+#   maximized.
 # - The whole gap beside a fullscreen or maximized tile, up to that tile's edge, resizes the tile across it.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
@@ -221,10 +222,10 @@ open_foot filled
 "$UMBRIEL" settle > /dev/null
 state() { window_by_title filled | jq -c '[.active, .maximized, .w]'; }
 width=$(window_by_title filled | jq -r .w)
-"$UMBRIEL_POINTER_CLIENT" 1280 720 move 0 300 press 272 release 272
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move 0 300 press 272 release 272 press 272 release 272
 "$UMBRIEL" settle > /dev/null
 if [[ $(state) != "[true,true,$width]" ]]; then
-  echo "a click beside a maximized tile left [active, maximized, width] at $(state), from width $width"
+  echo "a double-click beside a maximized tile left [active, maximized, width] at $(state), from width $width"
   exit 1
 fi
 "$UMBRIEL_POINTER_CLIENT" 1280 720 move 0 400 press 272 move 100 400 move 200 400 release 272
