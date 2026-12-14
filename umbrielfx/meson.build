@@ -350,6 +350,7 @@ if build_tests
     'move-margin-damage',
     'offscreen-margin',
     'effect-bounds',
+    'border-color-damage',
     'border-geometry',
     'blur-bounds',
     'border-geometry-tree',

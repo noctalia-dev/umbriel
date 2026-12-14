@@ -1543,6 +1543,101 @@ static bool test_blur_bounds(struct fixture* fixture) {
   return ok;
 }
 
+// Compare the incremental recolor with a full repaint, including every
+// fractional edge. Probe the client interior, or the ring for an empty hole.
+static bool test_border_color_damage(struct fixture* fixture) {
+  const struct {
+    float scale;
+    enum wl_output_transform transform;
+    double dx, dy, zoom;
+    int height;
+    struct fx_corner_radii corners;
+    int cx, cy;
+    bool expect_damage;
+  } cases[] = {
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, 0, 1, 10, {.top_right = 4, .bottom_left = 4}, 8, 8, false},
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, 0.75, -0.75, 1, 10, {.top_left = 4, .bottom_right = 4}, 8, 7, false},
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, 0, 1, 4, {2, 2, 2, 2}, 8, 5, false},
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, 0.25, 0.25, 1, 10, {6, 6, 6, 6}, 8, 8, true},
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, 0.25, 0.25, 1, 0, {0}, 8, 2, true},
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, 0, 0.75, 10, {2, 2, 2, 2}, 6, 6, true},
+      {1.25f, WL_OUTPUT_TRANSFORM_90, -0.25, 0.5, 1, 10, {.bottom_right = 3}, 10, 10, false},
+      {1.25f, WL_OUTPUT_TRANSFORM_270, 0.5, -0.25, 1, 10, {.top_left = 3}, 10, 10, false},
+  };
+  const float red[4] = {1, 0, 0, 1}, blue[4] = {0, 0, 1, 1}, green[4] = {0, 1, 0, 1};
+  bool ok = true;
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    wlr_output_state_set_scale(&state, cases[i].scale);
+    wlr_output_state_set_transform(&state, cases[i].transform);
+    ok &= check(wlr_output_commit_state(fixture->output, &state), "border output configuration commits");
+    wlr_output_state_finish(&state);
+    struct wlr_swapchain* swapchain = create_swapchain(fixture);
+    if (!check(swapchain != NULL, "border swapchain")) {
+      return false;
+    }
+    struct wlr_scene* scene = wlr_scene_create();
+    struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+    wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, green);
+    struct wlr_scene_border* border = wlr_scene_border_create(&scene->tree, red, red);
+    wlr_scene_node_set_position(&border->node, 1, 1);
+    const struct clipped_region hole = {.area = {2, 2, 10, cases[i].height}, .corners = cases[i].corners};
+    wlr_scene_border_set_geometry(
+        border, 14, cases[i].height + 4, 2, 0, hole, corner_radii_none(), corner_radii_none()
+    );
+    ok &=
+        wlr_scene_node_set_fractional_transform(&border->node, cases[i].dx, cases[i].dy, cases[i].zoom, cases[i].zoom);
+    ok &= warm_up(output, swapchain);
+    wlr_scene_border_set_colors(border, blue, red);
+
+    uint8_t pixels[TEST_HEIGHT][TEST_WIDTH][4], full[TEST_HEIGHT][TEST_WIDTH][4];
+    struct wlr_buffer* buffer = render_frame(output, swapchain, &state);
+    const bool read = buffer != NULL && read_buffer(fixture, buffer, DRM_FORMAT_ARGB8888, TEST_WIDTH * 4, pixels);
+    ok &= check(read, "incremental border frame");
+    if (read) {
+      struct wlr_box probe = {cases[i].cx, cases[i].cy, 1, 1};
+      wlr_box_transform(&probe, &probe, wlr_output_transform_invert(cases[i].transform), TEST_WIDTH, TEST_HEIGHT);
+      const bool damaged = pixman_region32_contains_point(&state.damage, probe.x, probe.y, NULL);
+      ok &= check(damaged == cases[i].expect_damage, "recolor skips only a safe interior strip");
+      if (cases[i].height > 0) {
+        ok &= check(pixels[probe.y][probe.x][1] > 250, "recolor preserves the green client");
+      } else {
+        ok &= check(pixels[probe.y][probe.x][0] > 250, "a border without a hole turns blue");
+      }
+      if (i == 0) {
+        const int ring[][2] = {{2, 8}, {12, 3}, {3, 12}};
+        for (size_t j = 0; j < sizeof(ring) / sizeof(ring[0]); ++j) {
+          const int x = ring[j][0], y = ring[j][1];
+          ok &= check(pixman_region32_contains_point(&state.damage, x, y, NULL), "edge and corners are damaged");
+          ok &= check(pixels[y][x][0] > 250 && pixels[y][x][2] < 5, "edge and corners turn from red to blue");
+        }
+      }
+    }
+    wlr_buffer_unlock(buffer);
+    wlr_output_state_finish(&state);
+
+    wlr_scene_output_damage_whole_for_test(output);
+    buffer = render_frame(output, swapchain, &state);
+    ok &= check(
+        read
+            && buffer != NULL
+            && read_buffer(fixture, buffer, DRM_FORMAT_ARGB8888, TEST_WIDTH * 4, full)
+            && memcmp(pixels, full, sizeof(full)) == 0,
+        "incremental border pixels match a full repaint"
+    );
+    wlr_buffer_unlock(buffer);
+    wlr_output_state_finish(&state);
+    wlr_scene_node_destroy(&scene->tree.node);
+    wlr_swapchain_destroy(swapchain);
+    if (!ok) {
+      fprintf(stderr, "border recolor case %zu failed\n", i);
+      return false;
+    }
+  }
+  return true;
+}
+
 // A border program sees the client hole through umbriel_border_hole and
 // umbriel_border_distance, and its result is cut out of the hole.
 static bool test_border_geometry(struct fixture* fixture) {
@@ -1609,18 +1704,36 @@ static bool test_border_geometry_tree(struct fixture* fixture) {
   wlr_scene_node_set_position(&sibling->node, -3, -3);
   struct wlr_scene_border* border = wlr_scene_border_create(tree, white, white);
   wlr_scene_border_set_geometry(
+      border, 8, 8, 2, 0, (struct clipped_region){.area = {2, 2, 4, 4}}, corner_radii_none(), corner_radii_none()
+  );
+  pixman_region32_clear(&scene_output->pending_commit_damage);
+  umbrielfx_scene_begin_update_batch(scene);
+  wlr_scene_node_set_position(&border->node, -2, -2);
+  wlr_scene_border_set_geometry(
       border, 12, 13, 2, 0, (struct clipped_region){.area = {2, 3, 8, 8}, .corners = {.bottom_right = 4}},
       (struct fx_corner_radii){0}, (struct fx_corner_radii){0}
   );
-  wlr_scene_node_set_position(&border->node, -2, -2);
+  wlr_scene_border_set_colors(border, black, white);
+  bool ok = check(pixman_region32_empty(&scene_output->pending_commit_damage), "a batched recolor defers damage");
+  umbrielfx_scene_end_update_batch(scene);
+  ok &= check(
+      pixman_region32_contains_point(&scene_output->pending_commit_damage, 2, 9, NULL),
+      "the batch damages the border at its new position"
+  );
   struct fx_effect_shader* program = fx_effect_shader_create(
       fixture->renderer, FX_EFFECT_BORDER,
       "vec4 border(vec2 uv) { return vec4(0.0, 0.0, 1.0, 1.0) * step(0.0, umbriel_border_distance(uv)); }",
       "border-geometry-tree"
   );
-  bool ok = check(program != NULL, "border program compiles");
+  ok &= check(program != NULL, "border program compiles");
   struct fx_animation_parameters parameters = {.progress = 1, .linear_progress = 1, .direction = 1, .expand = 2};
   wlr_scene_node_set_animation(&tree->node, FX_SLOT_BORDER_EFFECT, program, &parameters);
+  pixman_region32_clear(&scene_output->pending_commit_damage);
+  wlr_scene_border_set_colors(border, white, white);
+  ok &= check(
+      pixman_region32_contains_point(&scene_output->pending_commit_damage, 0, 9, NULL),
+      "recolor damages the ancestor border effect's expanded margin"
+  );
   struct wlr_output_state state;
   struct wlr_buffer* rendered = fixture_render_scene(fixture, scene_output, &state);
   ok &= check(rendered != NULL, "renders");
@@ -3781,6 +3894,8 @@ int main(int argc, char* argv[]) {
     ok = test_offscreen_margin(&fixture);
   } else if (strcmp(argv[1], "blur-bounds") == 0) {
     ok = test_blur_bounds(&fixture);
+  } else if (strcmp(argv[1], "border-color-damage") == 0) {
+    ok = test_border_color_damage(&fixture);
   } else if (strcmp(argv[1], "border-geometry") == 0) {
     ok = test_border_geometry(&fixture);
   } else if (strcmp(argv[1], "border-geometry-tree") == 0) {

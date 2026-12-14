@@ -2767,6 +2767,7 @@ void fx_render_pass_add_border(struct fx_gles_render_pass* pass, const struct fx
   } else {
     pixman_region32_init_rect(&clip_region, options->box.x, options->box.y, options->box.width, options->box.height);
   }
+  // border_color_interior relies on both bars of this cross staying unpainted.
   apply_clip_region(&clip_region, &options->clipped_region.area, &options->clipped_region.corners, false);
   render_pass_mark_updated(pass, &options->box, &clip_region);
 
