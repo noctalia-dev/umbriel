@@ -89,25 +89,21 @@ void umbrielfx_scene_end_update_batch(struct wlr_scene* scene) {
   }
   // Flush from copies: output enter and leave listeners run inside the walk
   // and may update nodes, which apply at once or open a new batch.
-  pixman_region32_t update, damage, visible;
+  pixman_region32_t update, damage;
   pixman_region32_init(&update);
   pixman_region32_init(&damage);
-  pixman_region32_init(&visible);
   pixman_region32_copy(&update, &scene->batch_update_region);
   pixman_region32_copy(&damage, &scene->batch_damage);
   pixman_region32_fini(&scene->batch_update_region);
   pixman_region32_fini(&scene->batch_damage);
 
   if (pixman_region32_not_empty(&update)) {
-    // Every changed node's new visible region lies inside the update region,
-    // so what is visible there now covers it.
-    scene_update_region_collect(scene, &update, &visible);
-    pixman_region32_intersect(&visible, &visible, &update);
-    pixman_region32_union(&damage, &damage, &visible);
+    // The setters recorded each changed node's old visibility. Anything
+    // newly visible lies inside update, which damage may already cover.
+    scene_update_region_collect(scene, &update, pixman_region32_equal(&update, &damage) ? NULL : &damage);
   }
   scene_damage_outputs(scene, &damage);
 
-  pixman_region32_fini(&visible);
   pixman_region32_fini(&damage);
   pixman_region32_fini(&update);
 }
