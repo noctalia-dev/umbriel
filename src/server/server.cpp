@@ -41,6 +41,7 @@
 #include "server/pointer_devices.h"
 #include "server/switches.h"
 #include "server/syncobj_acquire_barrier.h"
+#include "server/syncobj_bufferless_commit.h"
 #include "server/syncobj_superseded_release.h"
 #include "server/syncobj_unmap_release.h"
 #include "server/tablet_devices.h"
@@ -451,6 +452,10 @@ namespace umbriel {
     resolveEffectSlot(m_cursorEffectSlot, EffectKind::Cursor);
     effectRegistry().prepare(m_renderer);
     m_compositor = wlr_compositor_create(m_display, 6, m_renderer);
+    if (explicitSync) {
+      // First, so later surface hooks see the commit without its sync points.
+      m_syncobjBufferlessCommit = std::make_unique<SyncobjBufferlessCommit>(m_compositor);
+    }
     m_dmabufImplicitBarrier = std::make_unique<DmabufImplicitBarrier>(m_compositor);
     if (explicitSync) {
       m_syncobjAcquireBarrier = std::make_unique<SyncobjAcquireBarrier>(m_compositor);
@@ -873,6 +878,7 @@ namespace umbriel {
     m_syncobjAcquireBarrier.reset();
     m_syncobjUnmapRelease.reset();
     m_syncobjSupersededRelease.reset();
+    m_syncobjBufferlessCommit.reset();
     // Ipc and portal teardown above can still report screen cast and approval changes.
     m_permissions.reset();
     // Chrome components destroy scene nodes in their destructors, so they must go before the scene tree does; otherwise

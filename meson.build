@@ -939,6 +939,7 @@ core_sources = files(
   'src/server/touch_devices.cpp',
   'src/server/dmabuf_implicit_barrier.cpp',
   'src/server/syncobj_acquire_barrier.cpp',
+  'src/server/syncobj_bufferless_commit.cpp',
   'src/server/syncobj_superseded_release.cpp',
   'src/server/syncobj_unmap_release.cpp',
   'src/server/actions.cpp',
