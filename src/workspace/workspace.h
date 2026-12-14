@@ -113,7 +113,7 @@ namespace umbriel {
     // automatic placement must not send windows or focus to a blank screen.
     bool onPoweredOutput() const;
     void detachFromGroup();
-    void attachToGroup(WorkspaceGroup& group);
+    void attachToGroup(WorkspaceGroup& group, size_t index);
     bool transferred() const { return m_transferred; }
     size_t index() const { return m_index; }
     bool active() const { return m_active; }
@@ -406,7 +406,7 @@ namespace umbriel {
     void resumeScrollHoverFocus() { m_scrollHoverFocusDeferred = false; }
 
   private:
-    void transferTo(WorkspaceGroup& group);
+    void transferTo(WorkspaceGroup& group, size_t index);
     void syncFloatingLayer();
     bool hasMinimizeFadeAbove(const View& view) const;
     friend class WorkspaceGroup;

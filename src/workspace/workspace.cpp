@@ -339,8 +339,10 @@ namespace umbriel {
     m_server->scheduleIpcWorkspacesEvent();
   }
 
-  void Workspace::attachToGroup(WorkspaceGroup& group) {
+  void Workspace::attachToGroup(WorkspaceGroup& group, size_t index) {
     m_group = &group;
+    // Output and position must change together before any view can re-resolve its rules.
+    rename(m_name, index, m_named);
     if (m_handle != nullptr) {
       wlr_ext_workspace_handle_v1_set_group(m_handle, group.handle());
       wlr_ext_workspace_handle_v1_set_hidden(m_handle, false);
@@ -375,7 +377,7 @@ namespace umbriel {
     return m_group != nullptr && m_group->output() != nullptr && m_group->output()->wlr()->enabled;
   }
 
-  void Workspace::transferTo(WorkspaceGroup& group) {
+  void Workspace::transferTo(WorkspaceGroup& group, size_t index) {
     // The waits are already landed: transferTo()'s caller deactivates this
     // workspace before it gets here, and deactivation flushes every member.
     endSwitchTransition();
@@ -392,6 +394,8 @@ namespace umbriel {
     m_displacedWorkspace.reset();
     m_transferred = true;
     m_group = &group;
+    // Resolve destination rules against the insertion position, never the old output's index.
+    rename(m_name, index, m_named);
     if (m_handle != nullptr) {
       wlr_ext_workspace_handle_v1_set_group(m_handle, group.handle());
     }
