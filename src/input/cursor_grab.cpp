@@ -27,6 +27,7 @@
 #include <limits>
 #include <linux/input-event-codes.h>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace umbriel {
@@ -956,27 +957,38 @@ namespace umbriel {
       }
       const Layout& layout = workspace->layout();
       std::vector<View*> tiles;
-      std::vector<wlr_box> boxes;
       for (const Column& column : layout.columns()) {
         for (View* view : column.views) {
-          if (view->onActiveWorkspace() && !view->minimized() && !hiddenTab(column, view)) {
+          if (view->onActiveWorkspace() && !view->minimized() && !hiddenTab(column, view) && !view->layoutCovered()) {
             tiles.push_back(view);
-            boxes.push_back(layout.tileBox(view));
           }
         }
       }
+      const auto fixedTiles = std::ranges::stable_partition(tiles, [](const View* view) {
+        return !view->scheduledMaximized() && !view->layoutFullscreen();
+      });
+      const size_t resizableCount = tiles.size() - fixedTiles.size();
+      std::vector<wlr_box> boxes;
+      boxes.reserve(tiles.size());
+      for (const View* view : tiles) {
+        boxes.push_back(layout.tileBox(view));
+      }
       const int spacing = workspace->layoutConfig().totalGap;
-      const auto hit = tileEdgeAt(boxes, spacing, kTiledEdgeInset, m_cursor->x, m_cursor->y);
+      auto hit = tileEdgeAt(boxes, spacing, kTiledEdgeInset, m_cursor->x, m_cursor->y);
+      if (hit && hit->tile >= resizableCount) {
+        // A maximized or fullscreen tile's edges stay put, so the tile across the gap owns all of it.
+        hit =
+            tileEdgeAt(std::span(boxes).first(resizableCount), 2 * spacing, kTiledEdgeInset, m_cursor->x, m_cursor->y);
+      }
       if (!hit) {
         return std::nullopt;
       }
       View* view = tiles[hit->tile];
       // A popup or another window on this workspace keeps its clicks, but a scratchpad gap can draw over a window
       // in the ordinary workspace below.
-      if (view->scheduledMaximized()
-          || (under != nullptr
-              && under->workspace() == workspace
-              && (under != view || cursor_detail::isXdgPopupSurface(surface)))) {
+      if (under != nullptr
+          && under->workspace() == workspace
+          && (under != view || cursor_detail::isXdgPopupSurface(surface))) {
         return std::nullopt;
       }
       const uint32_t edges = layout.sanitizeEdgeDragEdges(view, hit->edges);
