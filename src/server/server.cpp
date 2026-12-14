@@ -316,14 +316,7 @@ namespace umbriel {
   }
 
   wlr_allocator* Server::displayGpuAllocator(wlr_backend* outputBackend) {
-    if (const auto it = m_displayGpuAllocators.find(outputBackend); it != m_displayGpuAllocators.end()) {
-      return it->second;
-    }
-    wlr_allocator* allocator = createDisplayGpuAllocator(outputBackend, m_allocator, m_renderer);
-    if (allocator != nullptr) {
-      m_displayGpuAllocators.emplace(outputBackend, allocator);
-    }
-    return allocator;
+    return m_displayGpuAllocators.get(outputBackend, m_allocator, m_renderer);
   }
 
   bool Server::physicalInputDevice(const wlr_input_device* device) const {
@@ -887,10 +880,7 @@ namespace umbriel {
     m_overlays.reset();
     m_scratchpadManager.reset();
     wlr_scene_node_destroy(&m_scene->tree.node);
-    for (const auto& [backend, allocator] : m_displayGpuAllocators) {
-      wlr_allocator_destroy(allocator);
-    }
-    m_displayGpuAllocators.clear();
+    m_displayGpuAllocators.destroyAll();
     wlr_allocator_destroy(m_allocator);
     effectRegistry().clear();
     wlr_renderer_destroy(m_renderer);

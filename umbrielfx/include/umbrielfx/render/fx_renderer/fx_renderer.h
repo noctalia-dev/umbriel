@@ -31,6 +31,14 @@ const struct wlr_drm_format_set* fx_renderer_get_render_formats(struct wlr_rende
 bool fx_renderer_layout_needs_readback(struct wlr_renderer* renderer, uint32_t format, uint64_t modifier);
 
 /**
+ * Call before destroying an output's allocator: if the renderer still uses it
+ * for buffers of its own, it switches to `replacement`. Other renderers are ignored.
+ */
+void fx_renderer_replace_allocator(
+    struct wlr_renderer* renderer, struct wlr_allocator* allocator, struct wlr_allocator* replacement
+);
+
+/**
  * Enables the NVIDIA GPU completion wait for output passes without an explicit
  * synchronization timeline. Enabled by default; capture synchronization is independent.
  */

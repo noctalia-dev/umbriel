@@ -375,7 +375,7 @@ namespace umbriel {
 
     // Re-init every output's render pipeline with the new renderer/allocator, and force
     // a fresh frame so damage tracking rebuilds from scratch.
-    auto oldDisplayGpuAllocators = std::exchange(m_displayGpuAllocators, {});
+    const std::vector<wlr_allocator*> oldDisplayGpuAllocators = m_displayGpuAllocators.release();
     for (const auto& output : m_outputs) {
       output->initRender();
       wlr_output_schedule_frame(output->wlr());
@@ -388,7 +388,7 @@ namespace umbriel {
       }
     }
 
-    for (const auto& [backend, allocator] : oldDisplayGpuAllocators) {
+    for (wlr_allocator* allocator : oldDisplayGpuAllocators) {
       wlr_allocator_destroy(allocator);
     }
     wlr_allocator_destroy(oldAllocator);

@@ -214,6 +214,8 @@ namespace umbriel {
 
     void displayGpuDestroy(wlr_allocator* wlr_allocator) {
       DisplayGpuAllocator* allocator = fromDisplayGpuAllocator(wlr_allocator);
+      // wlr_scene points the renderer at the allocator of the output it last drew.
+      fx_renderer_replace_allocator(allocator->renderer, wlr_allocator, allocator->primary);
       if (allocator->display != nullptr) {
         wlr_allocator_destroy(allocator->display);
       }

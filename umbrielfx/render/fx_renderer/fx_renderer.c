@@ -47,6 +47,18 @@ void fx_renderer_set_allocator(struct wlr_renderer* wlr_renderer, struct wlr_all
   renderer->allocator = allocator;
 }
 
+void fx_renderer_replace_allocator(
+    struct wlr_renderer* wlr_renderer, struct wlr_allocator* allocator, struct wlr_allocator* replacement
+) {
+  if (!wlr_renderer_is_fx(wlr_renderer)) {
+    return;
+  }
+  struct fx_renderer* renderer = fx_get_renderer(wlr_renderer);
+  if (renderer->allocator == allocator) {
+    renderer->allocator = replacement;
+  }
+}
+
 bool wlr_render_timer_is_fx(struct wlr_render_timer* timer) { return timer->impl == &render_timer_impl; }
 
 struct fx_render_timer* fx_get_render_timer(struct wlr_render_timer* wlr_timer) {
