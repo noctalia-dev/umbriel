@@ -1791,6 +1791,21 @@ namespace umbriel {
     }
   }
 
+  void Output::stageEnableRenderFormat(wlr_output_state& state) const {
+    const bool enables = (state.committed & WLR_OUTPUT_STATE_ENABLED) != 0 && state.enabled;
+    if (!enables
+        || (state.committed & WLR_OUTPUT_STATE_RENDER_FORMAT) != 0
+        || m_output->render_format != DRM_FORMAT_XRGB8888) {
+      return;
+    }
+    const uint32_t format = sdr8RenderFormat(
+        wlr_output_get_primary_formats(m_output, m_server->allocator()->buffer_caps), m_server->renderer()
+    );
+    if (format != DRM_FORMAT_XRGB8888) {
+      wlr_output_state_set_render_format(&state, format);
+    }
+  }
+
   Output::~Output() {
     m_server->unregisterAnimatable(m_zoom.get());
     if (m_backgroundPopupUpdate.link.next != nullptr) {
