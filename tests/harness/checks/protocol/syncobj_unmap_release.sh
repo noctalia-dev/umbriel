@@ -2,7 +2,7 @@
 # A client that unmaps an explicitly synchronized surface with a NULL buffer gets the release point of its last buffer
 # signalled, whether it keeps the xdg role or destroys it first the way Chromium hides a window for a tab drag.
 # Chromium waits for that release before it draws again, so a pending point leaves its re-shown window unmapped.
-# The bufferless modes set sync points on commits without a buffer: the client stays connected and its last release
+# The bufferless modes set sync points on commits without a buffer: the client stays connected and its buffer's release
 # point still signals, and one from another surface on the same timeline does not release the shown buffer early.
 set -euo pipefail
 
