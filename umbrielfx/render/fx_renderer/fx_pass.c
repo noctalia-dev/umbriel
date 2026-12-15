@@ -2,7 +2,6 @@
 #include "render/color.h"
 #include "render/egl.h"
 #include "render/fx_renderer/animation_history.h"
-#include "render/fx_renderer/corner_shape.h"
 #include "render/fx_renderer/effect.h"
 #include "render/fx_renderer/fx_renderer.h"
 #include "render/fx_renderer/shaders.h"
@@ -1895,16 +1894,12 @@ static bool apply_clip_region(
 
   // The shader owns the rounded boundary. Remove only the central cross that
   // is certainly inside the hole, leaving every corner pixel for exact GPU
-  // coverage. Smooth G2 corners extend up to FX_SMOOTH_CORNER_EXTENT * r
-  // (clamped to half_min) from each edge.
-  const float half_min = (float)fmin(clipped_region_box->width, clipped_region_box->height) * 0.5f;
-  const int top = ceilf(fminf(fmaxf(corners->top_left, corners->top_right) * (float)FX_SMOOTH_CORNER_EXTENT, half_min));
-  const int bottom =
-      ceilf(fminf(fmaxf(corners->bottom_left, corners->bottom_right) * (float)FX_SMOOTH_CORNER_EXTENT, half_min));
-  const int left =
-      ceilf(fminf(fmaxf(corners->top_left, corners->bottom_left) * (float)FX_SMOOTH_CORNER_EXTENT, half_min));
-  const int right =
-      ceilf(fminf(fmaxf(corners->top_right, corners->bottom_right) * (float)FX_SMOOTH_CORNER_EXTENT, half_min));
+  // coverage. Truncating a diagonal approximation can otherwise cull a pixel
+  // that the rounded shader needs to paint.
+  const int top = ceilf(fmax(corners->top_left, corners->top_right));
+  const int bottom = ceilf(fmax(corners->bottom_left, corners->bottom_right));
+  const int left = ceilf(fmax(corners->top_left, corners->bottom_left));
+  const int right = ceilf(fmax(corners->top_right, corners->bottom_right));
 
   const int horizontal_height = clipped_region_box->height - top - bottom;
   if (horizontal_height > 0) {

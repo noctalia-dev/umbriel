@@ -38,30 +38,6 @@ struct fx_corner_fradii fx_corner_radii_scale(struct fx_corner_radii corners, fl
   };
 }
 
-// Promote integer floor(min(w, h) / 2) radii on odd logical sizes to full half-min after scaling so circles and pills
-// stay circular at any output scale.
-struct fx_corner_fradii fx_corner_radii_scale_for_box(
-    struct fx_corner_radii corners, int logical_w, int logical_h, float scale, struct wlr_box dst_box
-) {
-  struct fx_corner_fradii scaled = fx_corner_radii_scale(corners, scale);
-  const int logical_half_min = (logical_w < logical_h ? logical_w : logical_h) / 2;
-  const int dst_min = dst_box.width < dst_box.height ? dst_box.width : dst_box.height;
-  const float dst_half_min = dst_min * 0.5f;
-  if (corners.top_left > 0 && corners.top_left >= logical_half_min && scaled.top_left < dst_half_min) {
-    scaled.top_left = dst_half_min;
-  }
-  if (corners.top_right > 0 && corners.top_right >= logical_half_min && scaled.top_right < dst_half_min) {
-    scaled.top_right = dst_half_min;
-  }
-  if (corners.bottom_right > 0 && corners.bottom_right >= logical_half_min && scaled.bottom_right < dst_half_min) {
-    scaled.bottom_right = dst_half_min;
-  }
-  if (corners.bottom_left > 0 && corners.bottom_left >= logical_half_min && scaled.bottom_left < dst_half_min) {
-    scaled.bottom_left = dst_half_min;
-  }
-  return scaled;
-}
-
 bool fx_corner_radii_eq(const struct fx_corner_radii lhs, const struct fx_corner_radii rhs) {
   return lhs.top_left == rhs.top_left
       && lhs.top_right == rhs.top_right
