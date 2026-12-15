@@ -9,8 +9,10 @@ namespace umbriel {
       : m_registry(registry), m_event(std::move(event)) {}
 
   void GlobalShortcutsInput::retire(Press& press, uint32_t timeMsec) {
-    if (const auto active = std::exchange(press.active, std::nullopt); active && m_event) {
-      m_event(*active, false, timeMsec);
+    for (const auto& binding : std::exchange(press.active, {})) {
+      if (m_event) {
+        m_event(binding, false, timeMsec);
+      }
     }
   }
 
@@ -20,7 +22,7 @@ namespace umbriel {
     });
     if (pressed) {
       if (found == m_presses.end()) {
-        m_presses.push_back({.source = source, .keycode = keycode, .active = std::nullopt});
+        m_presses.push_back({.source = source, .keycode = keycode, .active = {}});
         return false;
       }
       found->fresh = false;
@@ -48,14 +50,15 @@ namespace umbriel {
     if (!std::exchange(found->fresh, false)) {
       return found->consumed;
     }
-    const auto binding = m_registry.match(keysyms, rawKeysym, modifiers);
-    if (!binding) {
+    found->active = m_registry.match(keysyms, rawKeysym, modifiers);
+    if (found->active.empty()) {
       return false;
     }
     found->consumed = true;
-    found->active = binding;
     if (m_event) {
-      m_event(*binding, true, timeMsec);
+      for (const auto& binding : found->active) {
+        m_event(binding, true, timeMsec);
+      }
     }
     return true;
   }
@@ -78,9 +81,15 @@ namespace umbriel {
 
   void GlobalShortcutsInput::reconcile(uint32_t timeMsec) {
     for (auto& press : m_presses) {
-      if (press.active && !m_registry.owns(*press.active)) {
-        retire(press, timeMsec);
-      }
+      std::erase_if(press.active, [&](const auto& binding) {
+        if (m_registry.owns(binding)) {
+          return false;
+        }
+        if (m_event) {
+          m_event(binding, false, timeMsec);
+        }
+        return true;
+      });
     }
   }
 
