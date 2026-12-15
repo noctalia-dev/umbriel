@@ -564,15 +564,12 @@ namespace umbriel {
     m_server->updateIdleInhibit();
     m_blur.hide();
     m_fade.snap(1.0);
-    // Avoid sending configures while unmapping (wrong serial / client abort).
-    m_arrangingOut = true;
     if (Output* out = output()) {
       out->markDirty(Dirty::LayerArrange);
       if (m_layerSurface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND) {
         out->markBlurBackgroundDirty();
       }
     }
-    m_arrangingOut = false;
     notifyDesktopStack();
     if (hadFocus) {
       m_server->refocus();
@@ -595,9 +592,8 @@ namespace umbriel {
     if (m_layerSurface->initial_commit) {
       if (Output* out = output()) {
         // Arrange now: a client that requests 0x0 learns its size from this first configure, and would otherwise
-        // allocate a zero-sized buffer. The dirty flag retries while the output has no effective resolution.
+        // allocate a zero-sized buffer. Output-resolution changes already mark LayerArrange if the output is not ready.
         out->arrangeLayers();
-        out->markDirty(Dirty::LayerArrange);
       }
       return;
     }
@@ -622,10 +618,18 @@ namespace umbriel {
       }
     }
 
-    if (m_layerSurface->current.committed != 0) {
+    constexpr uint32_t kGeometryChanges = WLR_LAYER_SURFACE_V1_STATE_DESIRED_SIZE
+        | WLR_LAYER_SURFACE_V1_STATE_ANCHOR
+        | WLR_LAYER_SURFACE_V1_STATE_EXCLUSIVE_ZONE
+        | WLR_LAYER_SURFACE_V1_STATE_EXCLUSIVE_EDGE
+        | WLR_LAYER_SURFACE_V1_STATE_MARGIN
+        | WLR_LAYER_SURFACE_V1_STATE_LAYER;
+    if ((m_layerSurface->current.committed & kGeometryChanges) != 0) {
       if (Output* out = output()) {
         out->markDirty(Dirty::LayerArrange);
       }
+    } else if ((m_layerSurface->current.committed & WLR_LAYER_SURFACE_V1_STATE_KEYBOARD_INTERACTIVITY) != 0) {
+      m_server->scheduleIpcLayersEvent();
     }
   }
 
