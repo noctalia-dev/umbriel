@@ -611,6 +611,7 @@ namespace umbriel {
 
   SceneHit FocusManager::sceneHitAt(double lx, double ly) const {
     SceneHit hit{.lx = lx, .ly = ly};
+    // A carried toplevel is skipped, so data-device hit testing and motion reach the surface beneath it.
     const View* carried = m_server.cursor()->toplevelDragView();
     hit.node = wlr_scene_node_at_excluding(
         &m_server.scene()->tree.node, lx, ly, &hit.sx, &hit.sy,

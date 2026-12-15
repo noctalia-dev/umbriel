@@ -96,7 +96,8 @@ namespace umbriel {
     if (m_toplevelDrags->active()) {
       return;
     }
-    // wlroots emits drop only for an accepted offer; the focus may be a subsurface of the target window.
+    // wlroots emits drop only for an accepted offer; the focus may be a subsurface of the target window. The drop
+    // focus, not hover policy, decides which window gets the keyboard.
     if (View* target = View::fromSurface(wlr_surface_get_root_surface(m_seat->drag->focus))) {
       m_server->focusView(target, FocusReason::DragDrop);
     }

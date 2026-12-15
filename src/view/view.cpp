@@ -1006,6 +1006,7 @@ namespace umbriel {
     const auto views = m_server->registry().all();
     for (const auto& view : std::views::reverse(views)) {
       View* child = view.get();
+      // Shutdown can restack while views are destroyed, leaving cleared registry entries behind.
       if (child != nullptr && child != this && child->rehomeParent() == this) {
         child->walkTransientTree(frames, depth + 1);
       }

@@ -1237,7 +1237,8 @@ namespace umbriel {
 
     // The workspace one step from `index`, wrapping around the ends of the
     // inventory when the output enables cyclic workspaces. Null means the step
-    // leaves the inventory, or that the output owns no workspace at all.
+    // leaves the inventory, or that the output owns no workspace at all. Every adjacent switch and move resolves its
+    // target here so they cannot disagree at the ends; the rule is read per call, so a reload applies at once.
     Workspace* stepWorkspace(WorkspaceGroup& group, size_t index, int step) {
       const size_t count = group.workspaceCount();
       if (count == 0) {

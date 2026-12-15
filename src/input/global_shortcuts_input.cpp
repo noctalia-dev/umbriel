@@ -8,6 +8,7 @@ namespace umbriel {
   GlobalShortcutsInput::GlobalShortcutsInput(const GlobalShortcutsRegistry& registry, Event event)
       : m_registry(registry), m_event(std::move(event)) {}
 
+  // Leaves the press consumed until release, so a changed binding or promoted waiter cannot take an already-held key.
   void GlobalShortcutsInput::retire(Press& press, uint32_t timeMsec) {
     for (const auto& binding : std::exchange(press.active, {})) {
       if (m_event) {

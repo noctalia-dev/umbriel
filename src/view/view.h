@@ -467,6 +467,8 @@ namespace umbriel {
     std::optional<WindowRegion> region() const { return m_region; }
     std::optional<wlr_box>
     floatingRegionBox(WindowRegion region, const wlr_box& usable, const ResolvedLayoutConfig* layout = nullptr) const;
+    // Only creating a placement requires stacking. Restore and cleanup check canUseRegionGeometry() instead, so a
+    // layout change cannot strand region state.
     bool canSetRegion(const Workspace* destination = nullptr) const;
     // A pointer drop can preserve its normal restore origin without moving the frame away from the release point.
     bool setRegion(WindowRegion region, std::optional<FloatingPoint> restoreOrigin = std::nullopt);
