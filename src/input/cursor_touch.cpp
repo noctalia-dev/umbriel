@@ -115,11 +115,9 @@ namespace umbriel {
       wlr_cursor_warp_absolute(m_cursor, &event->touch->base, event->x, event->y);
       processMotion(event->time_msec, oldX, oldY);
       wlr_seat_pointer_notify_frame(m_server->seat()->wlr());
+      // The press shows the cursor: a hidden cursor holds no pointer focus, and the drag needs it. Release hides it.
       processButton(&m_touchEmulatedId, event->time_msec, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
       wlr_seat_pointer_notify_frame(m_server->seat()->wlr());
-      if (config().input.cursor.hideOnTouch) {
-        hideCursor();
-      }
       return;
     }
 
@@ -145,6 +143,9 @@ namespace umbriel {
       m_touchEmulatedId.reset();
       processButton(&m_touchEmulatedId, event->time_msec, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
       wlr_seat_pointer_notify_frame(m_server->seat()->wlr());
+      if (config().input.cursor.hideOnTouch) {
+        hideCursor();
+      }
       return;
     }
     wlr_seat_touch_notify_up(m_server->seat()->wlr(), event->time_msec, event->touch_id);
@@ -196,6 +197,9 @@ namespace umbriel {
       m_touchEmulatedId.reset();
       processButton(&m_touchEmulatedId, event->time_msec, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
       wlr_seat_pointer_notify_frame(m_server->seat()->wlr());
+      if (config().input.cursor.hideOnTouch) {
+        hideCursor();
+      }
       return;
     }
 
