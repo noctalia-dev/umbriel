@@ -3,7 +3,9 @@
 # Existing .mdx files keep their hand-written frontmatter (title, description);
 # only the body is refreshed. New files get a title from their first H1, and a
 # leading H1 is dropped from the body. Stale .mdx files without a source are
-# removed after a successful sync. GitHub callouts (> [!NOTE], > [!TIP], > [!WARNING]) become Starlight asides, and
+# removed after a successful sync. GitHub callouts become Starlight asides.
+# Between <!-- tabs: key --> and <!-- /tabs -->, each H4 starts a tab. Groups
+# with the same key share the selected tab. GitHub keeps the plain headings.
 # docs/user/assets/ is copied to src/assets/umbriel/.
 # Source docs use relative .md links so they render on GitHub; the site serves pages at /umbriel/<route>/, so sibling
 # links are rewritten here, and the packaged configuration links to its repository version. A small explicit map
@@ -77,6 +79,9 @@ title: $title
     {
         printf '%s\n' "$frontmatter"
         printf '\n'
+        if grep -q '^<!-- tabs: ' "$md"; then
+            printf "import { Tabs, TabItem } from '@astrojs/starlight/components';\n\n"
+        fi
         awk -v title="$title" '
             NR == 1 && $0 == "---" { fm = 1; next }
             fm == 1 && $0 == "---" { fm = 0; next }
@@ -90,6 +95,23 @@ title: $title
             /^> \[!WARNING\]$/ { print ":::caution"; box = 1; next }
             box && /^>/ { sub(/^> ?/, ""); print; next }
             box { print ":::"; box = 0 }
+            /^<!-- tabs: [a-z0-9-]+ -->$/ {
+                printf "<Tabs syncKey=\"%s\">\n", $3
+                tabs = 1
+                next
+            }
+            tabs && /^#### / {
+                if (tab) print "</TabItem>"
+                sub(/^#### /, "")
+                printf "<TabItem label=\"%s\">\n", $0
+                tab = 1
+                next
+            }
+            tabs && /^<!-- \/tabs -->$/ {
+                print "</TabItem>\n</Tabs>"
+                tabs = tab = 0
+                next
+            }
             { print }
             END { if (box) print ":::" }
         ' | sed "${link_exprs[@]}"
