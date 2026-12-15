@@ -110,6 +110,13 @@ radius = 3
 # button_glyph_size = -1 # Symbol side in logical pixels, 1 to 128; -1 spans half the button.
 # button_glyph_stroke = -1 # Symbol stroke in logical pixels, 0.5 to 16; -1 is one twelfth of the button.
 # button_background = true # Show colored backgrounds behind the symbols.
+#
+# [appearance.title_bar.actions]
+# double_click = "window-toggle-maximize" # Action on left double-click; "" disables it.
+# middle_click = "window-close" # Action on middle-click (unset by default).
+# right_click = "window-toggle-floating" # Action on right-click (unset by default).
+# scroll_up = "workspace-previous" # Action on vertical wheel up over the bar (unset by default).
+# scroll_down = "workspace-next" # Action on vertical wheel down over the bar (unset by default).
 
 # Optional button palette. Glyph colors also apply when button backgrounds are off.
 # [colors.title_bar]
