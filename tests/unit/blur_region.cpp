@@ -14,6 +14,18 @@ namespace {
     return region;
   }
 
+  bool hasFullNodeClip(const wlr_scene_node& node, int width, int height) {
+    const pixman_region32_t* clip = wlr_scene_node_get_clip_region(&node);
+    if (clip == nullptr) {
+      return false;
+    }
+    pixman_region32_t expected;
+    pixman_region32_init_rect(&expected, 0, 0, width, height);
+    const bool equal = pixman_region32_equal(clip, &expected);
+    pixman_region32_fini(&expected);
+    return equal;
+  }
+
   wlr_scene_blur* onlyBlurChild(wlr_scene_tree& tree) {
     CHECK(!wl_list_empty(&tree.children));
     if (wl_list_empty(&tree.children)) {
@@ -51,7 +63,7 @@ UMBRIEL_TEST(clientBlurRegionKeepsTheWholeSurfaceNode) {
     CHECK(node->node.enabled);
     CHECK_EQ(node->width, 200);
     CHECK_EQ(node->height, 100);
-    CHECK(wlr_scene_node_get_clip_region(&node->node) == nullptr);
+    CHECK(hasFullNodeClip(node->node, 200, 100));
     CHECK_EQ(node->ignore_alpha, 0.0F);
   }
 
@@ -81,7 +93,7 @@ UMBRIEL_TEST(clientBlurRegionRestrictsRuleBlur) {
   wlr_scene_blur* node = onlyBlurChild(scene->tree);
   CHECK(node != nullptr);
   if (node != nullptr) {
-    CHECK(wlr_scene_node_get_clip_region(&node->node) == nullptr);
+    CHECK(hasFullNodeClip(node->node, 200, 100));
     CHECK_EQ(node->ignore_alpha, 0.0F);
   }
 
