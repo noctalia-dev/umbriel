@@ -113,7 +113,7 @@ fi
 # The headless output has no EDID, so a configured peak alone defines its HDR luminance.
 luminance=$("$UMBRIEL" color --json | jq -c '.outputs[0].hdr_luminance')
 if ! jq -e '
-  .max == 1000 and .min == 0 and .max_fall == 0
+  .max == 1000 and .min == 0 and .max_fall == 0 and .max_fall_capped == false
   and .source == {"min": "none", "max": "config", "max_fall": "none"}
 ' <<< "$luminance" > /dev/null; then
   echo "configured HDR luminance was not reported: $luminance"

@@ -51,6 +51,10 @@ namespace umbriel {
       const std::optional<HdrStaticMetadata>& edid, const HdrLuminanceOverride& luminanceOverride
   );
 
+  // True when the minimum is at or above a known peak. Clients then get no
+  // mastering luminance, because the output description's range is empty.
+  [[nodiscard]] bool hdrLuminanceRangeInverted(const HdrStaticMetadata& metadata);
+
   // Describe Umbriel's BT.2020 PQ composition together with the display target
   // volume. BT.2020/D65 is used when the display does not publish valid primaries.
   wlr_output_image_description makeHdrOutputDescription(

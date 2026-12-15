@@ -1011,7 +1011,20 @@ namespace umbriel {
       } else if (!m_server->renderer()->features.output_color_transform) {
         earlyHdrFail = "renderer lacks FP16 output transform";
       } else {
-        hdrDescription = makeHdrOutputDescription(m_output->default_primaries, hdrStaticMetadata());
+        const std::optional<HdrStaticMetadata> metadata = hdrStaticMetadata();
+        if (metadata && hdrLuminanceRangeInverted(*metadata)) {
+          if (m_invertedHdrLuminanceWarned != metadata) {
+            kLog.warn(
+                "output '{}': HDR minimum luminance {} cd/m2 is not below the peak {} cd/m2; clients get no "
+                "mastering luminance (check hdr_min_luminance and hdr_max_luminance)",
+                m_output->name, metadata->minLuminance, metadata->maxLuminance
+            );
+            m_invertedHdrLuminanceWarned = metadata;
+          }
+        } else {
+          m_invertedHdrLuminanceWarned.reset();
+        }
+        hdrDescription = makeHdrOutputDescription(m_output->default_primaries, metadata);
 
         if (!wlr_output_state_set_image_description(&state, &hdrDescription)) {
           earlyHdrFail = "failed to stage HDR image description";

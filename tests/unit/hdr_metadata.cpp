@@ -166,4 +166,12 @@ UMBRIEL_TEST(luminanceOverrideCapsFrameAverageAtResultingPeak) {
   CHECK(averageOnly.has_value() && averageOnly->maxFrameAverageLuminance == 250.0);
 }
 
+UMBRIEL_TEST(luminanceRangeIsInvertedOnlyAgainstAKnownPeak) {
+  CHECK(!umbriel::hdrLuminanceRangeInverted({.minLuminance = 0.05, .maxLuminance = 400.0}));
+  CHECK(umbriel::hdrLuminanceRangeInverted({.minLuminance = 400.0, .maxLuminance = 400.0}));
+  CHECK(umbriel::hdrLuminanceRangeInverted({.minLuminance = 5.0, .maxLuminance = 1.0}));
+  // An undefined (zero) peak is not a range to compare against.
+  CHECK(!umbriel::hdrLuminanceRangeInverted({.minLuminance = 0.05, .maxLuminance = 0.0}));
+}
+
 int main() { return RUN_TESTS(); }

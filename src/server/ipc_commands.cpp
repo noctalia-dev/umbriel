@@ -848,9 +848,10 @@ namespace umbriel {
           const auto& luminance = output.at("hdr_luminance");
           const auto& source = luminance.at("source");
           std::println(
-              "  HDR luminance: {} to {} cd/m2 ({} / {}); MaxFALL: {} ({})", luminance.value("min", 0.0),
+              "  HDR luminance: {} to {} cd/m2 ({} / {}); MaxFALL: {} ({}{})", luminance.value("min", 0.0),
               luminance.value("max", 0.0), source.value("min", "none"), source.value("max", "none"),
-              luminance.value("max_fall", 0.0), source.value("max_fall", "none")
+              luminance.value("max_fall", 0.0), source.value("max_fall", "none"),
+              luminance.value("max_fall_capped", false) ? ", capped at the peak" : ""
           );
         }
         if (output.at("mastering_luminance").is_object()) {
@@ -1390,10 +1391,15 @@ namespace umbriel {
         const auto source = [&](const std::optional<double>& field) {
           return field ? "config" : fromEdid ? "edid" : "none";
         };
+        // MaxFALL is capped at the peak, so it can be lower than its source's value.
+        const double maxFallBeforeCap = luminanceOverride.maxFrameAverageLuminance.value_or(
+            fromEdid ? output->edidHdrMetadata()->maxFrameAverageLuminance : 0.0
+        );
         entry["hdr_luminance"] = {
             {"min", metadata->minLuminance},
             {"max", metadata->maxLuminance},
             {"max_fall", metadata->maxFrameAverageLuminance},
+            {"max_fall_capped", metadata->maxFrameAverageLuminance < maxFallBeforeCap},
             {"source",
              {
                  {"min", source(luminanceOverride.minLuminance)},

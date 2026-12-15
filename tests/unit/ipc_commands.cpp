@@ -244,6 +244,19 @@ UMBRIEL_TEST(colorHumanShowsHdrLuminanceAndItsSources) {
   );
   CHECK(out.contains("HDR luminance: 0.005 to 1000 cd/m2 (edid / config); MaxFALL: 250 (config)"));
 
+  const std::string capped = captureHumanOutput(
+      *spec,
+      colorPayload({
+          {"hdr_luminance",
+           {{"min", 0.005},
+            {"max", 300.0},
+            {"max_fall", 300.0},
+            {"max_fall_capped", true},
+            {"source", {{"min", "edid"}, {"max", "config"}, {"max_fall", "edid"}}}}},
+      })
+  );
+  CHECK(capped.contains("MaxFALL: 300 (edid, capped at the peak)"));
+
   const std::string inert = captureHumanOutput(*spec, colorPayload(nlohmann::json::object()));
   CHECK(!inert.contains("HDR luminance"));
 }

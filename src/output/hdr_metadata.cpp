@@ -168,6 +168,10 @@ namespace umbriel {
     return metadata;
   }
 
+  bool hdrLuminanceRangeInverted(const HdrStaticMetadata& metadata) {
+    return metadata.maxLuminance > 0.0 && metadata.minLuminance >= metadata.maxLuminance;
+  }
+
   wlr_output_image_description makeHdrOutputDescription(
       const wlr_color_primaries* displayPrimaries, const std::optional<HdrStaticMetadata>& metadata
   ) {

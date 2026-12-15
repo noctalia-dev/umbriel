@@ -349,6 +349,8 @@ namespace umbriel {
     bool m_desktopEnabled = true;
     bool m_dpmsOff = false;
     bool m_modeFallbackWarned = false;
+    // The HDR luminance last warned about as inverted, so each configure does not repeat it.
+    std::optional<HdrStaticMetadata> m_invertedHdrLuminanceWarned;
     std::optional<FormatTier> m_vrrDroppedTier;
     bool m_fullscreenHdrRequested = false;
     HdrTransition m_hdrTransition;
