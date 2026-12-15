@@ -9,8 +9,7 @@
 # docs/user/assets/ is copied to src/assets/umbriel/.
 # Source docs use relative .md links so they render on GitHub; the site serves pages at /umbriel/<route>/, so sibling
 # links are rewritten here, and the packaged configuration links to its repository version. A small explicit map
-# handles filenames whose site route differs. docs/design/ is maintainer-only, never synced, and must not be linked
-# from user docs; any .md link that survives the rewrite is reported, since it would 404.
+# handles filenames whose site route differs. Any .md link that survives the rewrite is reported, since it would 404.
 # After syncing, rebuild the site (npm run build) before previewing: astro preview serves the prebuilt dist/.
 # Usage: tools/sync-docs.sh [docs-site-root]
 set -euo pipefail

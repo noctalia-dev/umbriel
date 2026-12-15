@@ -986,6 +986,8 @@ namespace umbriel {
     noteActivity();
     m_server->notifyInputActivity();
 
+    // Ahead of relative-pointer broadcasts, pointer constraints, and output clamping, so a barrier crossing sees the
+    // unclipped motion and its overshoot.
     if (InputCapture* capture = m_server->inputCapture(); capture != nullptr) {
       if (m_server->physicalInputDevice(&event->pointer->base)) {
         if (capture->captureMotion(
@@ -1755,6 +1757,8 @@ namespace umbriel {
       double sx = 0;
       double sy = 0;
       wlr_surface* surface = nullptr;
+      // The notify APIs route through the data-device grab, so layout movement under a still pointer updates the
+      // drop focus instead of only base pointer focus.
       m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy);
       if (surface != nullptr) {
         const uint32_t timeMsec = monotonicMsec();
@@ -1772,6 +1776,7 @@ namespace umbriel {
       updateDropTarget();
       return;
     }
+    // A held button keeps an implicit grab in the coordinate space of its press.
     if (!isPassthrough() || seat->pointer_state.button_count != 0) {
       return;
     }

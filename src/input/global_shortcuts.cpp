@@ -77,6 +77,8 @@ namespace umbriel {
 
     using Claims = std::map<std::pair<uint32_t, xkb_keysym_t>, ShortcutOwner>;
 
+    // A claimed chord is shared only with sessions of the same application, grant and shortcut ID; a session without a
+    // grant never shares one.
     bool claim(
         Claims& claims, const GlobalShortcutSession& session, std::string_view id, const GlobalShortcutTrigger& trigger
     ) {

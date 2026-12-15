@@ -2185,7 +2185,8 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
       !fx_corner_fradii_is_empty(&fx_options->corners) || clipped_fregion_is_valid(&fx_options->clipped_region);
   // A non-empty sample box selects the clamp variant. Everything else runs
   // the same fetch as before the clamp existed, so a driver only ever sees
-  // the extra uniform on fractionally cropped surfaces.
+  // the extra uniform on fractionally cropped surfaces. Clamping in every
+  // fetch caused constant flicker and tearing on NVIDIA.
   bool use_clamp = !wlr_fbox_empty(&fx_options->sample_box);
   switch (texture->target) {
   case GL_TEXTURE_2D:
@@ -4022,6 +4023,9 @@ struct fx_gles_render_pass* fx_begin_buffer_pass(
 
     struct fx_framebuffer** blend_buffer =
         output_buffers != NULL ? &output_buffers->blend_buffer : &buffer->blend_buffer;
+    // The shared blend buffer must hold the latest complete frame. A new or
+    // resized one has no valid pixels outside partial damage (including what
+    // blur samples), so the frame that creates it redraws everything.
     const bool needs_full_damage = output_buffers != NULL
         && (*blend_buffer == NULL
             || (*blend_buffer)->buffer == NULL

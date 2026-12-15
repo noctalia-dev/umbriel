@@ -456,6 +456,7 @@ namespace umbriel {
       return true;
     }
     if (confirm->kind() == QuitConfirm::Kind::GlobalShortcuts) {
+      // Each page needs a fresh physical press; repeats and virtual keyboards cannot advance or approve.
       if (!fromVirtualKeyboard && freshPress) {
         if (enterPressed) {
           confirmGlobalShortcuts();
