@@ -39,6 +39,13 @@ button_glyph = "hover"
 button_glyph_size = -1
 button_glyph_stroke = -1
 button_background = true
+
+[appearance.title_bar.actions]
+double_click = "window-toggle-maximize"
+# middle_click = "window-close"
+# right_click = "window-toggle-floating"
+# scroll_up = "workspace-previous"
+# scroll_down = "workspace-next"
 ```
 
 | Key                    | Default                             | Description                                                                                                |
@@ -57,6 +64,16 @@ button_background = true
 | `button_glyph_size`    | `-1`                                | Symbol size in logical pixels, 1 to 128; `-1` is half the button.                                          |
 | `button_glyph_stroke`  | `-1`                                | Symbol line width, 0.5 to 16; `-1` is a twelfth of the button.                                             |
 | `button_background`    | `true`                              | Draw colored button backgrounds; `false` leaves only the symbols.                                          |
+
+Under `[appearance.title_bar.actions]`:
+
+| Key            | Default                    | Description                                                                                                |
+| -------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `double_click` | `"window-toggle-maximize"` | Action run on left double-click (`""` disables it). Uses the same [action](actions.md) syntax as keybinds. |
+| `middle_click` | unset                      | Action run on middle-click (`""` disables it).                                                             |
+| `right_click`  | unset                      | Action run on right-click (`""` disables it).                                                              |
+| `scroll_up`    | unset                      | Action run on vertical wheel up over the bar (`""` disables it).                                           |
+| `scroll_down`  | unset                      | Action run on vertical wheel down over the bar (`""` disables it).                                         |
 
 Changes apply to open windows on reload.
 
@@ -105,7 +122,7 @@ title_bar_buttons = ["close"]
 
 ## Using the title bar
 
-- Drag empty bar space to move the window; double-click it to maximize or restore.
+- Drag empty bar space to move the window; double-click, middle-click, right-click, and vertical wheel over empty bar space focus the window and run the configured action (`double_click` defaults to `window-toggle-maximize`).
 - Buttons act when released over the same button.
 - Floating windows also resize from their borders and corners, with or without a bar.
 - Windows in a [tab group](tab-groups.md) show the tab bar instead.
