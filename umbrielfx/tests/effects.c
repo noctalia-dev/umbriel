@@ -3354,6 +3354,38 @@ static bool test_corner_shape(struct fixture* fixture) {
     wlr_buffer_unlock(circle_buf);
   }
 
+  // Oversized radius (r > half_min) must clamp to half_min so the circular arc never exits the box.
+  wlr_scene_rect_set_size(rect, TEST_WIDTH, 8);
+  wlr_scene_rect_set_corner_radius(rect, 12);
+  struct wlr_buffer* clamped_pill_buf = render_transformed(fixture, output, 1, WL_OUTPUT_TRANSFORM_NORMAL);
+  ok &= check(clamped_pill_buf != NULL, "clamped pill frame renders");
+  if (clamped_pill_buf != NULL) {
+    uint8_t top_edge[4];
+    // At x = 6 (past half_min = 4, before unclamped r = 12), the top edge (y = 0) must be covered.
+    ok &= fixture_read_pixel(fixture, clamped_pill_buf, 6, 0, top_edge)
+        && check(top_edge[2] > 250 && top_edge[0] < 5, "oversized radius clamps to half_min on straight edge");
+    wlr_buffer_unlock(clamped_pill_buf);
+  }
+
+  // Smooth G2 border must not be clipped between r and FX_SMOOTH_CORNER_EXTENT * r by CPU hole subtraction.
+  wlr_scene_node_set_enabled(&rect->node, false);
+  struct wlr_scene_border* border = wlr_scene_border_create(&scene->tree, red, red);
+  const struct fx_corner_radii inner_r = corner_radii_all(4);
+  const struct fx_corner_radii outer_r = corner_radii_all(5);
+  wlr_scene_border_set_geometry(
+      border, TEST_WIDTH, TEST_HEIGHT, 0, 1,
+      (struct clipped_region){.area = {1, 1, TEST_WIDTH - 2, TEST_HEIGHT - 2}, .corners = inner_r}, inner_r, outer_r
+  );
+  struct wlr_buffer* border_buf = render_transformed(fixture, output, 4, WL_OUTPUT_TRANSFORM_NORMAL);
+  ok &= check(border_buf != NULL, "smooth border frame renders");
+  if (border_buf != NULL) {
+    uint8_t arc_px[4];
+    // At 4x scale, clipped_region.area starts at (4, 4) with r = 16; x = 20 is past r but inside the G2 curve.
+    ok &= fixture_read_pixel(fixture, border_buf, 20, 4, arc_px)
+        && check(arc_px[2] > 15, "smooth border curve past r is not CPU-clipped");
+    wlr_buffer_unlock(border_buf);
+  }
+
   wlr_scene_node_destroy(&scene->tree.node);
   return ok;
 }

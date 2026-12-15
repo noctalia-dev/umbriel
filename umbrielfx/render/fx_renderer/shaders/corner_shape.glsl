@@ -14,9 +14,10 @@ float umbriel_smooth_corner_extent(float r, float half_min) { return min(r * UMB
 
 // Signed distance to a rounded rectangle centered on the origin, negative inside.
 float umbriel_rounded_rect_distance(vec2 p, vec2 half_size, float r) {
-  vec2 q = abs(p) - half_size + r;
-  float circular = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
   float half_min = min(half_size.x, half_size.y);
+  float cr = min(r, half_min);
+  vec2 q = abs(p) - half_size + cr;
+  float circular = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - cr;
   float circle = umbriel_corner_circle_weight(r, half_min);
   if (circle >= 1.0) {
     return circular;
