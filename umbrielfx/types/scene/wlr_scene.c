@@ -336,7 +336,7 @@ bool scene_nodes_in_box(
 }
 
 // The opaque region always excludes the smooth corner's larger box: in circular mode it only costs a little occlusion
-// culling.
+// culling. Pinned by umbrielfx/tests/effects.c (corner-shape).
 static int corner_extent(int radius, int width, int height) {
   const int half_min = (MIN(width, height) + 1) / 2;
   return MAX(radius, MIN((int)ceil(radius * FX_SMOOTH_CORNER_EXTENT), half_min));

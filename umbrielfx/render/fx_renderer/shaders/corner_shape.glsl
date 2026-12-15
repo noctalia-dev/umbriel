@@ -4,8 +4,8 @@
 // 0 draws smooth corners, 1 plain circular arcs.
 uniform int umbriel_corner_shape;
 
-// Smooth corners blend into a circular arc as the radius nears half the shorter side, so circles and pills stay
-// circles.
+// Smooth corners blend into a circular arc as r grows from a quarter to half of the shorter side, so circles and pills
+// stay circles. Pinned by umbrielfx/tests/effects.c (corner-shape).
 float umbriel_corner_circle_weight(float r, float half_min) {
   return umbriel_corner_shape == 1 || half_min <= 0.0 ? 1.0 : smoothstep(0.5, 1.0, r / half_min);
 }
