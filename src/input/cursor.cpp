@@ -1324,6 +1324,9 @@ namespace umbriel {
     if (!armed && effective == 0 && scrollTabBar(event, orientation)) {
       return;
     }
+    if (!armed && effective == 0 && isVertical && scrollTitleBar(event, eventDir == WheelDirection::Up)) {
+      return;
+    }
     if (!armed) {
       m_wheelAccum[orientation] = 0;
       wlr_surface* focused = m_server->seat()->wlr()->pointer_state.focused_surface;
@@ -1378,6 +1381,42 @@ namespace umbriel {
       accumulated -= direction;
       if (View* target = workspace->tabs().stepFrom(hit->tab, direction)) {
         m_server->focusView(target, FocusReason::PointerPress);
+      }
+    }
+    return true;
+  }
+
+  bool Cursor::scrollTitleBar(const wlr_pointer_axis_event* event, bool up) {
+    if ((event->delta == 0 && event->delta_discrete == 0)
+        || !isPassthrough()
+        || m_server->sessionLocked()
+        || m_server->exclusiveKeyboardLayer() != nullptr
+        || wlr_seat_pointer_has_grab(m_server->seat()->wlr())) {
+      return false;
+    }
+    const auto& titleBar = config().appearance.titleBar;
+    const auto& action = up ? titleBar.actions.scrollUp : titleBar.actions.scrollDown;
+    if (!action) {
+      return false;
+    }
+    const auto hit = m_server->ssdFrameAt(m_cursor->x, m_cursor->y);
+    if (!hit || hit->part != SsdFramePart::TitleBar || hit->view->blocked()) {
+      return false;
+    }
+    const Keybind bind = *action;
+    const double step =
+        event->delta_discrete != 0 ? static_cast<double>(event->delta_discrete) / 120.0 : event->delta / 15.0;
+    double& accumulated = m_wheelAccum[0];
+    if (accumulated != 0.0 && std::signbit(accumulated) != std::signbit(step)) {
+      accumulated = 0.0;
+    }
+    accumulated += step;
+    const int notches = static_cast<int>(std::abs(accumulated));
+    if (notches > 0) {
+      accumulated -= std::copysign(static_cast<double>(notches), accumulated);
+      m_server->focusView(hit->view, FocusReason::PointerPress);
+      for (int i = 0; i < notches; ++i) {
+        m_server->executeAction(bind);
       }
     }
     return true;

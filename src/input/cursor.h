@@ -328,6 +328,7 @@ namespace umbriel {
     // Step through the tabs of the bar under the pointer by the wheel's notches. False when no bar that takes the
     // wheel is there.
     bool scrollTabBar(const wlr_pointer_axis_event* event, int orientation);
+    bool scrollTitleBar(const wlr_pointer_axis_event* event, bool up);
     void handleFrame();
     void handleConstraintDestroy();
     void handleTouchDown(void* data);
