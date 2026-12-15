@@ -24,7 +24,8 @@ namespace umbriel {
         || row->scrollingVertical() != (group->workspaceAxis() == WorkspaceAxis::Horizontal)) {
       return nullptr;
     }
-    // End bands extend drops only. Gaps already have priority in the drop lookup.
+    // End bands extend drops only; gaps already take priority in the drop lookup
+    // (tests/harness/checks/drag/overview_card_wheel.sh).
     return workspaceAtPoint(m_dragPointerX, m_dragPointerY, nullptr, nullptr, true, false) == row ? row : nullptr;
   }
 
@@ -57,8 +58,9 @@ namespace umbriel {
     overview->m_dragStreams.remove_if([this](const DragStream& item) { return &item == this; });
   }
 
-  // A button release can precede the last finger delta. Follow the physical stream
-  // separately from navigation, including when the overview closes and reopens.
+  // A button release or cancel can precede the last finger delta; follow the physical stream
+  // through its axis stops even across overview close/reopen
+  // (tests/harness/checks/drag/overview_card_release_mid_axis.sh, overview_card_scroll_cancel.sh).
   void Overview::trackDragAxis(wlr_pointer* pointer, bool vertical) {
     auto it = std::ranges::find(m_dragStreams, pointer, &DragStream::pointer);
     if (it == m_dragStreams.end()) {
@@ -129,7 +131,8 @@ namespace umbriel {
     }
     auto* group = output->workspaceGroup();
     if (vertical == (group->workspaceAxis() == WorkspaceAxis::Vertical)) {
-      // Count rapid notches from the pending destination, even before the next frame.
+      // Count rapid notches from the pending destination, even before the next frame
+      // (tests/harness/checks/drag/overview_card_wheel.sh).
       const double from = state->rowScroll.target();
       const double next = sign > 0 ? std::floor(from + 1e-6) + 1 : std::ceil(from - 1e-6) - 1;
       if (group->workspaceCount() == 0) {
