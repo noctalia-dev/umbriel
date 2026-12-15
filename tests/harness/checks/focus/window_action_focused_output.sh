@@ -65,4 +65,27 @@ window_by_title action-right | jq -e '.fullscreen | not' > /dev/null \
 window_by_title action-left | jq -e '.output == "HEADLESS-2"' > /dev/null \
   || { echo "window-move-to-output-right did not step from the focused window: $("$UMBRIEL" windows --json)"; exit 1; }
 
+# Move it back with the cycle variant: next from the window's HEADLESS-2 wraps to HEADLESS-1. With the pointer parked
+# on HEADLESS-1, stepping from the pointer would pick HEADLESS-2 instead.
+"$POINTER" 2560 720 move 640 360
+"$UMBRIEL" msg window-move-to-output-next > /dev/null
+"$UMBRIEL" settle
+window_by_title action-left | jq -e '.output == "HEADLESS-1"' > /dev/null \
+  || { echo "window-move-to-output-next did not step from the focused window: $("$UMBRIEL" windows --json)"; exit 1; }
+
+# Focus action-right on HEADLESS-2 with the pointer still on HEADLESS-1: left of HEADLESS-2 is HEADLESS-1, left of
+# the pointer's output is nothing.
+"$UMBRIEL" msg window-focus "$(window_by_title action-right | jq -r .id)" > /dev/null
+"$UMBRIEL" msg output-focus-left > /dev/null
+"$UMBRIEL" settle
+window_by_title action-left | jq -e '.active' > /dev/null \
+  || { echo "output-focus-left did not step from the focused window: $("$UMBRIEL" windows --json)"; exit 1; }
+
+# Pointer now on HEADLESS-1 (output focus warps it). Park it on HEADLESS-2, focus is on HEADLESS-1: next is HEADLESS-2.
+"$POINTER" 2560 720 move 1920 360
+"$UMBRIEL" msg output-focus-next > /dev/null
+"$UMBRIEL" settle
+window_by_title action-right | jq -e '.active' > /dev/null \
+  || { echo "output-focus-next did not step from the focused window: $("$UMBRIEL" windows --json)"; exit 1; }
+
 echo "window actions followed keyboard focus across outputs"

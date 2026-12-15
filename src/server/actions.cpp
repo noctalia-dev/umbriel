@@ -528,10 +528,12 @@ namespace umbriel {
       return target != nullptr ? focusOutput(server, *target) : reject(error, std::move(message));
     }
 
-    // The output `step` places away from the focused (cursor) output in layout order, wrapping at both ends. Null with
-    // a message when this session has only one output.
-    Output* cycledOutput(Server& server, int step, std::string* error) {
-      Output* reference = server.outputFromWlr(server.preferredOutput());
+    // The output `step` places away from `reference` (the pointer output when unspecified) in layout order, wrapping at
+    // both ends. Null with a message when this session has only one output.
+    Output* cycledOutput(Server& server, int step, std::string* error, Output* reference = nullptr) {
+      if (reference == nullptr) {
+        reference = server.outputFromWlr(server.preferredOutput());
+      }
       if (reference == nullptr) {
         if (error != nullptr) {
           *error = "no outputs";
@@ -1903,7 +1905,7 @@ namespace umbriel {
 
     template <wlr_direction D> bool actionOutputFocus(Server& server, const Keybind& /*bind*/, std::string* error) {
       std::string message;
-      Output* target = adjacentOutput(server, D, &message);
+      Output* target = adjacentOutput(server, D, &message, windowActionOutput(server));
       if (target == nullptr) {
         return reject(error, std::move(message));
       }
@@ -1912,7 +1914,7 @@ namespace umbriel {
 
     template <int Step> bool actionOutputFocusCycle(Server& server, const Keybind& /*bind*/, std::string* error) {
       std::string message;
-      Output* target = cycledOutput(server, Step, &message);
+      Output* target = cycledOutput(server, Step, &message, windowActionOutput(server));
       if (target == nullptr) {
         return reject(error, std::move(message));
       }
@@ -1952,7 +1954,7 @@ namespace umbriel {
         return true;
       }
       std::string message;
-      Output* target = cycledOutput(server, Step, &message);
+      Output* target = cycledOutput(server, Step, &message, windowActionOutput(server));
       if (target == nullptr) {
         return reject(error, std::move(message));
       }
