@@ -230,37 +230,46 @@ namespace umbriel {
   } // namespace
 
   int Server::onBackgroundRenderTimer(void* data) {
-    auto* self = static_cast<Server*>(data);
-    timespec now{};
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    for (const auto& view : self->m_registry.all()) {
-      if (!needsBackgroundRender(*view)) {
-        continue;
-      }
-      view->forEachSurface(
-          [](wlr_surface* surface, int /*sx*/, int /*sy*/, void* userData) {
-            wlr_surface_send_frame_done(surface, static_cast<timespec*>(userData));
-          },
-          &now
-      );
-    }
-    self->armBackgroundRenderTimer();
+    static_cast<Server*>(data)->dispatchBackgroundFrames();
     return 0;
   }
 
-  void Server::armBackgroundRenderTimer() {
+  void Server::dispatchBackgroundFrames() {
     if (m_backgroundRenderTimer == nullptr) {
       return;
     }
-    int interval = 0;
+    timespec now{};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    const int64_t nowMsec = now.tv_sec * 1000 + now.tv_nsec / 1'000'000;
+    int delay = 0;
     for (const auto& view : m_registry.all()) {
-      if (needsBackgroundRender(*view)) {
-        const int candidate = backgroundRenderIntervalMs(*view);
-        interval = interval == 0 ? candidate : std::min(interval, candidate);
+      std::optional<int64_t>& lastTick = view->m_lastBackgroundTickMsec;
+      if (!needsBackgroundRender(*view)) {
+        lastTick.reset();
+        continue;
       }
+
+      // Recompute the deadline at the current output rate without restarting the clock on every suspension sync.
+      const int interval = backgroundRenderIntervalMs(*view);
+      if (!lastTick) {
+        lastTick = nowMsec;
+      } else if (nowMsec >= *lastTick + interval) {
+        view->forEachSurface(
+            [](wlr_surface* surface, int /*sx*/, int /*sy*/, void* userData) {
+              wlr_surface_send_frame_done(surface, static_cast<timespec*>(userData));
+            },
+            &now
+        );
+        *lastTick += interval;
+        if (nowMsec >= *lastTick + interval) {
+          *lastTick = nowMsec;
+        }
+      }
+      const int remaining = static_cast<int>(*lastTick + interval - nowMsec);
+      delay = delay == 0 ? remaining : std::min(delay, remaining);
     }
     // Zero disarms the timer.
-    wl_event_source_timer_update(m_backgroundRenderTimer, interval);
+    wl_event_source_timer_update(m_backgroundRenderTimer, delay);
   }
 
   void Server::scheduleSuspensionSync() {
@@ -279,7 +288,7 @@ namespace umbriel {
     for (const auto& view : server->m_registry.all()) {
       view->syncSuspendedState();
     }
-    server->armBackgroundRenderTimer();
+    server->dispatchBackgroundFrames();
   }
 
   bool Server::viewRenderedOffscreen(const View& view) const {

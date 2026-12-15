@@ -1057,7 +1057,7 @@ namespace umbriel {
     if (m_backgroundFrameTimer != nullptr) {
       wl_event_source_timer_update(m_backgroundFrameTimer, kBackgroundFrameIntervalMs);
     }
-    // Armed only while a hidden window has a background_render rule (see Server::armBackgroundRenderTimer).
+    // Armed only while a hidden window has a background_render rule.
     m_backgroundRenderTimer =
         wl_event_loop_add_timer(wl_display_get_event_loop(m_display), onBackgroundRenderTimer, this);
     setenv(

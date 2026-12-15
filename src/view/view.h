@@ -1334,6 +1334,7 @@ namespace umbriel {
     AnimatedValue m_ruleOpacity{1.0};
     AnimatedValue m_ruleBlur{0.0};
     bool m_backgroundRender = false;
+    std::optional<int64_t> m_lastBackgroundTickMsec;
     bool m_clientBlurRequested = false;
     pixman_region32_t m_clientBlurRegion{};
     bool m_allowShortcutsInhibit = true;
