@@ -197,6 +197,8 @@ namespace umbriel {
     return nullptr;
   }
 
+  // A homed workspace resolves layout against its home output, matched by name while absent, so one materialized on a
+  // fallback does not keep the fallback's layout after returning home.
   OutputIdentity Server::workspaceLayoutIdentity(const std::string& homeOutput, const Output* current) const {
     if (homeOutput.empty()) {
       return current != nullptr ? current->identity() : OutputIdentity{};

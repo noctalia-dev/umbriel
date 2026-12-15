@@ -6,6 +6,8 @@
 #error "Missing shader preamble"
 #endif
 
+// Unconditional highp: some drivers (NVIDIA) pick mediump through
+// GL_FRAGMENT_PRECISION_HIGH even when highp exists, which breaks the noise hash.
 precision highp float;
 
 varying highp vec2 v_texcoord;

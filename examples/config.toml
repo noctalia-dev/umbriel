@@ -198,6 +198,8 @@ numlock_toggle = true
 
 # ==============================================================================
 # Global shortcut overrides use exact application and shortcut IDs.
+# Sessions of the same app share a key combination when they use the same
+# remembered approval and shortcut ID.
 # An empty value disables a shortcut; new IDs still require physical approval.
 #
 # [global_shortcuts."org.example.App"]

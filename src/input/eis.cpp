@@ -495,6 +495,7 @@ namespace umbriel {
       if (locked || server.sessionLocked()) {
         return;
       }
+      // An authorized client must not answer another request's confirmation.
       if (server.overlays().confirmationVisible()) {
         const bool emulating = device->emulating;
         device->release();
@@ -661,6 +662,8 @@ namespace umbriel {
         }
       }
     }
+    // Release held input but leave devices resumed: pausing makes Xwayland queue XTest events and replay them after
+    // unlock. handleEvent discards them while locked instead.
     for (const auto& client : m_impl->clients) {
       for (const auto& device : client->devices) {
         if (locked) {

@@ -2261,6 +2261,8 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
     }
 
     struct wlr_color_luminances src_lum, srgb_lum;
+    // Unspecified SDR resolves to sRGB only for this luminance lookup. The
+    // renderer still receives zero so it can pick the pass's SDR curve.
     enum wlr_color_transfer_function source_tf = scene_buffer->transfer_function;
     if (source_tf == 0) {
       source_tf = WLR_COLOR_TRANSFER_FUNCTION_SRGB;
@@ -2281,6 +2283,8 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
         ? (src_lum.max - src_lum.min) / (src_lum.reference - src_lum.min)
         : get_luminance_multiplier(&src_lum, &srgb_lum);
     luminance_multiplier *= scene_buffer->luminance_multiplier;
+    // Absolute content (Windows-scRGB) keeps 1.0 at 80 cd/m² whatever
+    // sdr_white is, so undo the output's reference white.
     if (scene_buffer->absolute_luminance && data->hdr && data->output->sdr_white_level > 0.0f) {
       struct wlr_color_luminances pq_lum;
       wlr_color_transfer_function_get_default_luminance(WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ, &pq_lum);

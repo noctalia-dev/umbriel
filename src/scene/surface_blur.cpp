@@ -149,19 +149,25 @@ namespace umbriel {
     wlr_scene_blur_set_clipped_region(m_node, frame);
     const pixman_region32_t* shape =
         shapeSource != nullptr ? wlr_scene_node_get_clip_region(&shapeSource->node) : nullptr;
-    if (shape == nullptr || clientArea) {
+    // A client request is a node clip, never a smaller node: the transparency
+    // mask stretches over the whole node, so shrinking it would shift the mask.
+    if (shape == nullptr && !clientArea) {
       wlr_scene_node_set_clip_region(&m_node->node, nullptr);
     } else {
       pixman_region32_t clip;
       pixman_region32_init(&clip);
-      pixman_region32_copy(&clip, shape);
-      int sourceX = 0;
-      int sourceY = 0;
-      int blurX = 0;
-      int blurY = 0;
-      wlr_scene_node_coords(&shapeSource->node, &sourceX, &sourceY);
-      wlr_scene_node_coords(&m_node->node, &blurX, &blurY);
-      pixman_region32_translate(&clip, sourceX - blurX, sourceY - blurY);
+      if (shape != nullptr) {
+        pixman_region32_copy(&clip, shape);
+        int sourceX = 0;
+        int sourceY = 0;
+        int blurX = 0;
+        int blurY = 0;
+        wlr_scene_node_coords(&shapeSource->node, &sourceX, &sourceY);
+        wlr_scene_node_coords(&m_node->node, &blurX, &blurY);
+        pixman_region32_translate(&clip, sourceX - blurX, sourceY - blurY);
+      } else {
+        pixman_region32_init_rect(&clip, 0, 0, drawBox.width, drawBox.height);
+      }
       wlr_scene_node_set_clip_region(&m_node->node, &clip);
       pixman_region32_fini(&clip);
     }

@@ -374,7 +374,16 @@ namespace umbriel {
     }
   }
 
-  void Cursor::handleOutputLayoutChange() const {
+  void Cursor::handleOutputLayoutChange() {
+    if (!m_placedOnOutput && !wl_list_empty(&m_server->outputLayout()->outputs)) {
+      // Start on the first output's center rather than the layout origin corner.
+      m_placedOnOutput = true;
+      const wlr_output_layout_output* first = nullptr;
+      first = wl_container_of(m_server->outputLayout()->outputs.next, first, link);
+      wlr_box box{};
+      wlr_output_layout_get_box(m_server->outputLayout(), first->output, &box);
+      wlr_cursor_warp(m_cursor, nullptr, box.x + box.width / 2.0, box.y + box.height / 2.0);
+    }
     m_server->effects().forgetPointerOutput();
     forwardEffectPointer();
   }
@@ -977,6 +986,8 @@ namespace umbriel {
     noteActivity();
     m_server->notifyInputActivity();
 
+    // Ahead of relative-pointer broadcasts, pointer constraints, and output clamping, so a barrier crossing sees the
+    // unclipped motion and its overshoot.
     if (InputCapture* capture = m_server->inputCapture(); capture != nullptr) {
       if (m_server->physicalInputDevice(&event->pointer->base)) {
         if (capture->captureMotion(
@@ -1746,6 +1757,8 @@ namespace umbriel {
       double sx = 0;
       double sy = 0;
       wlr_surface* surface = nullptr;
+      // The notify APIs route through the data-device grab, so layout movement under a still pointer updates the
+      // drop focus instead of only base pointer focus.
       m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy);
       if (surface != nullptr) {
         const uint32_t timeMsec = monotonicMsec();
@@ -1763,6 +1776,7 @@ namespace umbriel {
       updateDropTarget();
       return;
     }
+    // A held button keeps an implicit grab in the coordinate space of its press.
     if (!isPassthrough() || seat->pointer_state.button_count != 0) {
       return;
     }

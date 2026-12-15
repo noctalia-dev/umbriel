@@ -1386,6 +1386,8 @@ namespace umbriel {
     return false;
   }
 
+  // Only a fullscreen box spanning the output lifts the fullscreen root above the shell's top layers. An unrevealed
+  // tiled fullscreen view stays in its column, so it must not cover the panels.
   bool Output::fullscreenCoversOutput() const {
     const Workspace* workspace = m_workspaceGroup != nullptr ? m_workspaceGroup->active() : nullptr;
     const wlr_box box = layoutBox();
