@@ -392,6 +392,8 @@ namespace umbriel {
       return false;
     }
     wl_client* client = nativeClient(view);
+    // A fallback scratchpad claim still lets an explicit redemption select one other unmapped toplevel on the same
+    // Wayland connection (pinned by tests/harness/checks/scratchpad/launcher_environment.sh).
     if (watch->launchClaimed) {
       const auto entry = m_startupWindows.find(client);
       if (fallback || entry == m_startupWindows.end()) {
@@ -527,6 +529,8 @@ namespace umbriel {
       }
     }
 
+    // Defer inherited XDG_ACTIVATION_TOKEN claims until first map so an explicit activation request can claim the
+    // destination earlier (pinned by tests/harness/checks/scratchpad/launcher_environment.sh).
     std::string tokenName = environmentValue(environment, "XDG_ACTIVATION_TOKEN");
     if (launcherScratchpadToken(m_activation, tokenName) != nullptr) {
       view.m_inheritedActivationToken = std::move(tokenName);
@@ -538,6 +542,8 @@ namespace umbriel {
     if (view.m_launchPlacementPending || view.m_hasEverMapped) {
       return;
     }
+    // Match a live compositor-spawned process to its native Wayland peer at first map when the environment path has
+    // no claim (pinned by tests/harness/checks/scratchpad/launcher_environment.sh).
     if (wl_client* client = nativeClient(view); client != nullptr) {
       pid_t pid = 0;
       wl_client_get_credentials(client, &pid, nullptr, nullptr);
@@ -559,6 +565,9 @@ namespace umbriel {
       return;
     }
 
+    // If the initial scratchpad toplevel was destroyed while still in the pad, hand off to one independent successor
+    // on the same connection within 2s of destruction and 10s of launch
+    // (pinned by tests/harness/checks/scratchpad/launcher_environment.sh).
     wl_client* client = nativeClient(view);
     const auto entry = m_startupWindows.find(client);
     if (entry == m_startupWindows.end()
