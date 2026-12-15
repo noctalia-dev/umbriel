@@ -667,9 +667,8 @@ namespace umbriel {
     std::optional<bool> borderUnfocused;
     std::optional<std::string> windowEffect;
     std::optional<std::string> backdropEffect;
-    // Override [animation] events for windows this rule matches. Each knob is optional; the matching event's global
-    // value supplies what a rule leaves unset. Only the window's own transitions resolve these, so reflow and other
-    // multi-window timelines keep global timing.
+    // Override [animation] events for windows this rule matches; an unset knob keeps the event's global value. These
+    // resolve for this window's own transitions, never for reflow or other multi-window timelines.
     std::optional<bool> animationWindowsInEnabled;
     std::optional<int> animationWindowsInDurationMs;
     std::optional<AnimationCurve> animationWindowsInCurve;

@@ -53,7 +53,7 @@ namespace umbriel {
   }
 
   // A curve name resolved against [animation.beziers] and [animation.springs], then the built-in easings. Null when the
-  // name is not a curve at all.
+  // name is not a curve.
   std::optional<AnimationCurve> parseAnimationCurve(
       std::string_view str, const std::map<std::string, BezierCurve>& beziers,
       const std::map<std::string, SpringConfig>& springs

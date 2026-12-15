@@ -1047,9 +1047,8 @@ namespace umbriel {
     Config::Animation::WindowsOpacity windowsOpacityAnimation();
     Config::Animation::Border borderAnimation();
     Config::Animation::DimUnfocused dimUnfocusedAnimation();
-    // The animation preset name a rule selects for `event`'s window-scoped slot, or null when the rule leaves it to
-    // [animation]. An empty string clears the global selection. Resolved on demand: a rule that matches on focus state
-    // changes its selection as the focus moves, which is the instant a transition asks for it.
+    // The animation preset a rule selects for `event`'s slot, or null when the rule leaves it to [animation]; "" clears
+    // the global selection. Resolved per call, never cached.
     const std::string* animationEffectOverride(AnimationEvent event);
 
     // Cache for resolvedRules(); m_rulesGeneration 0 means never resolved.

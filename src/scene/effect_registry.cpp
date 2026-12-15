@@ -252,8 +252,8 @@ vec4 animation(vec2 uv) {
     for (unsigned slot = 0; slot < FX_ANIMATION_SLOTS; ++slot) {
       const auto event = static_cast<AnimationEvent>(slot);
       const auto binding = settings.animation.eventEffect(event);
-      // A rule can enable a window whose global event is off; that window then keeps the event's global effect, so
-      // compile the preset it would use.
+      // A rule can enable a window whose global event is off, so that window keeps the event's global effect and
+      // prepare() compiles the preset it would use.
       if (binding.effect != nullptr && settings.animation.enabled && (binding.enabled || ruleEnables(event))) {
         add(*binding.effect);
       }
@@ -337,8 +337,8 @@ vec4 animation(vec2 uv) {
     const bool fadeNeeded = builtinFadeApplies(settings.animation, AnimationEvent::WindowsIn)
         || builtinFadeApplies(settings.animation, AnimationEvent::WindowsOut)
         || std::ranges::any_of(settings.windowRules, [](const WindowRule& rule) {
-                              // A rule that enables an animation needs the fade program even without naming a style, or
-                              // the window appears at full opacity before the built-in fade can run.
+                              // A rule-enabled animation needs the fade program even without a style, so prepare()
+                              // compiles it; without it the window appears at full opacity.
                               return rule.animationWindowsInEnabled.value_or(false)
                                   || rule.animationWindowsOutEnabled.value_or(false)
                                   || rule.animationWindowsInStyle.has_value()

@@ -813,8 +813,8 @@ namespace umbriel {
   }
 
   const std::string* View::animationEffectOverride(AnimationEvent event) {
-    // Read the resolution itself rather than a copy applyDynamicRules took earlier, so the selection a focus-dependent
-    // rule makes is the one this transition sees.
+    // A rule that matches on focus state resolves again as the focus moves, so read the resolution itself.
+    // Pinned by rule_enabled_dim_effect.
     const ResolvedWindowRule& rules = resolvedRules();
     switch (event) {
     case AnimationEvent::WindowsIn:

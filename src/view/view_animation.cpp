@@ -1476,7 +1476,7 @@ namespace umbriel {
     const auto& animation = config().animation;
     const auto& close = windowsOutAnimation();
     // A rule can enable closing for one window while the event is off globally, so the held decision follows the
-    // resolved close state rather than the global event.
+    // resolved close state. Pinned by rule_enabled_tiled_close.
     const bool animates = animation.enabled && close.enabled;
     const bool held = m_tiled && m_workspace != nullptr && !animates;
     if (!m_mapped

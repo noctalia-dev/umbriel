@@ -240,8 +240,8 @@ namespace umbriel {
     if (!focusChanged && target == m_focusDim.target() && (fades || !m_focusDim.animating())) {
       return;
     }
-    // A preset on the event plays on every focus change, even one that leaves the shade where it is. The rule's own
-    // selection counts, so a zero dim amount with a rule-selected shader still runs the transition.
+    // A preset on the event plays on every focus change, even one that leaves the shade where it is. A rule's own
+    // selection counts too, so `dim = 0` with a rule-selected shader still runs.
     const std::string* dimEffect = animationEffectOverride(AnimationEvent::DimUnfocused);
     const bool resolvedPreset = effectRegistry().animationEffect(AnimationEvent::DimUnfocused, dimEffect) != nullptr;
     const bool moves = target != m_focusDim.current() || resolvedPreset;

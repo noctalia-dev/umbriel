@@ -102,8 +102,8 @@ namespace umbriel {
       });
     }
 
-    // A rule that enables or restyles an animation changes which shared animation programs are needed (the built-in
-    // fade) even without naming an effect, so the registry must re-prepare.
+    // A rule that enables or restyles an animation changes which shared programs are needed, so the registry
+    // re-prepares. Pinned by ruleAnimationStyleOrEnablementChangeRepreparesAnimations.
     bool affectsAnimationPrograms(const std::vector<WindowRule>& rules) {
       return std::ranges::any_of(rules, [](const WindowRule& rule) {
         return rule.animationWindowsInEnabled.has_value()

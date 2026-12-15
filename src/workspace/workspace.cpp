@@ -1322,8 +1322,8 @@ namespace umbriel {
     if (snapshot == kInvalidCloseSnapshot || m_group == nullptr) {
       return;
     }
-    // The capture decided whether this close animates or is held, so asking it here keeps a close that a rule enabled
-    // out of the held list, whose release would cut that animation short.
+    // The capture decided held versus animated, so only a held snapshot joins the list: releasing a rule-enabled
+    // close here would cut its animation short.
     if (m_group->server()->closeSnapshotHeld(snapshot)) {
       m_heldCloseSnapshots.push_back(snapshot);
     }

@@ -48,9 +48,8 @@ namespace umbriel {
     std::string_view programState(std::string_view name) const;
     // The preset bound to an animation event through `effect =`, or null.
     fx_effect_shader* animationEffect(AnimationEvent event, const std::string* effectOverride = nullptr) const;
-    // The program a lifecycle fade composes through: the event's preset, or, when `builtinFade`, a built-in fade that
-    // applies the lifecycle alpha to the whole window at once. Null when buffers fade individually; prepare() compiles
-    // every program, never this lookup.
+    // The program a lifecycle fade composes through: the event's preset, or with `builtinFade` a built-in fade applying
+    // the lifecycle alpha to the whole window. Null when buffers fade individually; prepare() compiles every program.
     fx_effect_shader*
     lifecycleEffect(AnimationEvent event, const std::string* effectOverride = nullptr, bool builtinFade = false) const;
     // The drag slot's built-in deformation program, compiled by prepare() for the current renderer. Null while
