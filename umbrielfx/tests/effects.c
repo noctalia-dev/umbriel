@@ -3380,8 +3380,8 @@ static bool test_corner_shape(struct fixture* fixture) {
   ok &= check(border_buf != NULL, "smooth border frame renders");
   if (border_buf != NULL) {
     uint8_t arc_px[4];
-    // At 4x scale, clipped_region.area starts at (4, 4) with r = 16; x = 20 is past r but inside the G2 curve.
-    ok &= fixture_read_pixel(fixture, border_buf, 20, 4, arc_px)
+    // At 4x scale, clipped_region.area starts at (4, 4) with r = 16; x = 21 is past r but inside the G2 curve.
+    ok &= fixture_read_pixel(fixture, border_buf, 21, 4, arc_px)
         && check(arc_px[2] > 15, "smooth border curve past r is not CPU-clipped");
     wlr_buffer_unlock(border_buf);
   }
