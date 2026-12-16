@@ -3,6 +3,7 @@
 #include "config/config.h"
 #include "config/keybind_parse.h"
 #include "config/resolve.h"
+#include "config/store.h"
 #include "input/cursor.h"
 #include "input/seat.h"
 #include "output/output.h"
@@ -1458,7 +1459,7 @@ namespace umbriel {
     const auto origin = target == nullptr ? entry.returnDisplacedWorkspace : nullptr;
     bool homeAvailable = false;
     if (origin) {
-      Output* homeOutput = m_server->outputFromName(origin->outputName);
+      Output* homeOutput = m_server->outputFromIdentity(origin->reconnectIdentity());
       WorkspaceGroup* homeGroup = homeOutput != nullptr ? homeOutput->workspaceGroup() : nullptr;
       homeAvailable = homeGroup != nullptr;
       if (homeAvailable) {

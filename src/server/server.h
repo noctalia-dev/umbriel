@@ -8,6 +8,7 @@
 #include "input/shortcuts_inhibit.h"
 #include "output/connector_hdr_state.h"
 #include "output/enable_overrides.h"
+#include "output/identity.h"
 #include "scene/border_rect.h"
 #include "scene/effect_registry.h"
 #include "scene/effect_selection.h"
@@ -410,6 +411,7 @@ namespace umbriel {
     // The output whose layout defaults a workspace inherits: its home output (live, or by configured name while
     // absent), else the output holding it. A homed workspace keeps one layout wherever it moves or is evacuated.
     OutputIdentity workspaceLayoutIdentity(const std::string& homeOutput, const Output* current) const;
+    Output* outputFromIdentity(const OutputIdentity& identity) const;
     // The output holding keyboard focus, or nullptr when focus is not on any
     // output (no surface, or an unmapped workspace).
     Output* focusedOutput() const;
@@ -435,6 +437,7 @@ namespace umbriel {
     [[nodiscard]] std::expected<Workspace*, std::string> materializeNamedWorkspace(const CreateWorkspacePlan& plan);
     void reconcileDeclaredWorkspaces();
     void reattachUnattachedWorkspaces();
+    Output* displacedWorkspaceOutput(const Workspace& workspace) const;
     bool returnWorkspaceHome(Workspace& workspace, std::string* error = nullptr);
     size_t returnAllWorkspacesHome(std::string* error = nullptr);
     Workspace* lastFocusedWorkspace() const { return m_lastFocusedWorkspace; }
@@ -868,15 +871,9 @@ namespace umbriel {
     // Coalesces renderer-loss notifications until their signal dispatch and
     // active render calls have unwound.
     wl_event_source* m_rendererRecoveryIdle = nullptr;
-    struct DisplacedWorkspaceSelection {
-      std::string outputName;
-      std::string workspaceName;
-      size_t workspaceIndex = 0;
-      bool workspaceNamed = false;
-    };
     // Output objects do not survive physical hotplug, so selected workspaces
-    // wait here until the output with the same stable name returns.
-    std::vector<DisplacedWorkspaceSelection> m_displacedWorkspaceSelections;
+    // wait here until their monitor returns.
+    std::vector<DisplacedWorkspace> m_displacedWorkspaceSelections;
     // Name to give the next output the backend hands over, set while createHeadlessOutput is adding one.
     std::string m_pendingOutputName;
     // SIGINT / SIGTERM, delivered on the event loop rather than in a signal
