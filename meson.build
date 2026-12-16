@@ -921,6 +921,7 @@ core_sources = files(
   'src/server/drm_lease.cpp',
   'src/server/activation.cpp',
   'src/server/allocator.cpp',
+  'src/server/display_gpu_allocators.cpp',
   'src/server/server.cpp',
   'src/server/overlays.cpp',
   'src/server/permissions.cpp',

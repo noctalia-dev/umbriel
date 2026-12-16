@@ -106,6 +106,7 @@ unit_tests = [
     ],
   ],
   ['allocator-policy', ['unit/allocator_policy.cpp'], []],
+  ['display-gpu-allocators', ['unit/display_gpu_allocators.cpp'], [umbriel_core_dep]],
   ['drm-policy', ['unit/drm_policy.cpp'], []],
   ['config-watcher', ['unit/config_watcher.cpp'], [umbriel_core_dep]],
   ['action-registry', ['unit/action_registry.cpp'], [umbriel_core_dep]],

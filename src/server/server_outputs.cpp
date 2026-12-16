@@ -1766,6 +1766,13 @@ namespace umbriel {
       }
     };
 
+    // An output disabled since startup has not run its format sequence yet.
+    for (size_t i = 0; i < statesLen; ++i) {
+      if (const Output* output = outputFromWlr(states[i].output)) {
+        output->stageEnableRenderFormat(states[i].base);
+      }
+    }
+
     wlr_output_swapchain_manager swapchainManager{};
     wlr_output_swapchain_manager_init(&swapchainManager, m_backend);
     bool swapchainManagerFinished = false;

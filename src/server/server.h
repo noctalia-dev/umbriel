@@ -12,6 +12,7 @@
 #include "scene/effect_registry.h"
 #include "scene/effect_selection.h"
 #include "scene/surface_shadow.h"
+#include "server/display_gpu_allocators.h"
 #include "server/focus.h"
 #include "server/permissions.h"
 #include "server/scene_roots.h"
@@ -27,6 +28,7 @@
 #include <string>
 #include <string_view>
 #include <sys/types.h>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -189,6 +191,9 @@ namespace umbriel {
     wlr_session* session() const { return m_session; }
     wlr_renderer* renderer() const { return m_renderer; }
     wlr_allocator* allocator() const { return m_allocator; }
+    // Allocator for outputs of a secondary GPU the renderer reaches only through readback;
+    // it fails readback allocations when that GPU has no DMA-BUF allocator. One per backend, freed with it.
+    wlr_allocator* displayGpuAllocator(wlr_backend* outputBackend);
     wlr_scene* scene() const { return m_scene; }
     ContentType surfaceContentType(wlr_surface* surface) const;
     // The security-context metadata for a restricted client, or null for a
@@ -632,6 +637,7 @@ namespace umbriel {
     wl_listener m_sessionActive{};
     wlr_renderer* m_renderer = nullptr;
     wlr_allocator* m_allocator = nullptr;
+    DisplayGpuAllocators m_displayGpuAllocators;
     wlr_compositor* m_compositor = nullptr;
     wlr_output_layout* m_outputLayout = nullptr;
     wlr_scene* m_scene = nullptr;

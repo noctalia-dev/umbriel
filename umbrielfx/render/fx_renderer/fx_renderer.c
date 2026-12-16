@@ -47,6 +47,18 @@ void fx_renderer_set_allocator(struct wlr_renderer* wlr_renderer, struct wlr_all
   renderer->allocator = allocator;
 }
 
+void fx_renderer_replace_allocator(
+    struct wlr_renderer* wlr_renderer, struct wlr_allocator* allocator, struct wlr_allocator* replacement
+) {
+  if (!wlr_renderer_is_fx(wlr_renderer)) {
+    return;
+  }
+  struct fx_renderer* renderer = fx_get_renderer(wlr_renderer);
+  if (renderer->allocator == allocator) {
+    renderer->allocator = replacement;
+  }
+}
+
 bool wlr_render_timer_is_fx(struct wlr_render_timer* timer) { return timer->impl == &render_timer_impl; }
 
 struct fx_render_timer* fx_get_render_timer(struct wlr_render_timer* wlr_timer) {
@@ -67,15 +79,21 @@ fx_get_texture_formats(struct wlr_renderer* wlr_renderer, uint32_t buffer_caps) 
   }
 }
 
-static const struct wlr_drm_format_set* fx_get_render_formats(struct wlr_renderer* wlr_renderer) {
+const struct wlr_drm_format_set* fx_renderer_get_render_formats(struct wlr_renderer* wlr_renderer) {
   struct fx_renderer* renderer = fx_get_renderer(wlr_renderer);
   return &renderer->render_formats;
+}
+
+bool fx_renderer_layout_needs_readback(struct wlr_renderer* wlr_renderer, uint32_t format, uint64_t modifier) {
+  struct fx_renderer* renderer = fx_get_renderer(wlr_renderer);
+  return wlr_drm_format_set_has(&renderer->readback_formats, format, modifier);
 }
 
 // Cursor planes take ARGB8888 with the LINEAR modifier only on some drivers,
 // and NVIDIA's EGL can sample that layout but not render to it. Passes on such
 // buffers render into a renderbuffer and fx_framebuffer_write_back copies the
-// pixels into the mapped DMA-BUF. Primary swapchains never use ARGB8888.
+// pixels into the mapped DMA-BUF. Secondary outputs can use the same path
+// when they share no XRGB8888 layout with this renderer.
 static void init_render_formats(struct fx_renderer* renderer) {
   const struct wlr_drm_format_set* egl_render = wlr_egl_get_dmabuf_render_formats(renderer->egl);
   const struct wlr_drm_format_set* egl_texture = wlr_egl_get_dmabuf_texture_formats(renderer->egl);
@@ -391,7 +409,7 @@ static void fx_render_timer_destroy(struct wlr_render_timer* wlr_timer) {
 static const struct wlr_renderer_impl renderer_impl = {
     .destroy = fx_renderer_destroy,
     .get_texture_formats = fx_get_texture_formats,
-    .get_render_formats = fx_get_render_formats,
+    .get_render_formats = fx_renderer_get_render_formats,
     .get_drm_fd = fx_get_drm_fd,
     .texture_from_buffer = fx_texture_from_buffer,
     .begin_buffer_pass = begin_buffer_pass,
