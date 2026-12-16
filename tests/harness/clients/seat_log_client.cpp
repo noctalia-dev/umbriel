@@ -6,7 +6,7 @@
 // HOLD_RESIZE set it leaves any configure that resizes the mapped window
 // unanswered until a byte arrives on stdin, so the window keeps its size while
 // the resize stays pending. POINTER_CONSTRAINT_CONTROL accepts l/c/u to lock/confine/unconstrain
-// and p to report pointer position; it also logs relative motion during client locks.
+// and p to report pointer position. Use h to lock with a centered hint and m to move that hint under the same lock.
 // SHORTCUTS_INHIBIT_CONTROL accepts i/u to create/destroy a shortcut inhibitor.
 // REDRAW_CONTROL accepts a byte on stdin to commit another frame at the current size.
 // TEXT_INPUT_LATE_STATE (with ENABLE_TEXT_INPUT) sets surrounding text and content type in a
@@ -225,6 +225,15 @@ namespace {
     if (command == 'p') {
       wl_display_roundtrip(state.display);
       std::println("pointer-position x={:.0f} y={:.0f}", state.pointerX, state.pointerY);
+      return;
+    }
+    if (command == 'm' && state.locked != nullptr) {
+      zwp_locked_pointer_v1_set_cursor_position_hint(
+          state.locked, wl_fixed_from_int(state.width / 2 + 16), wl_fixed_from_int(state.height / 2 + 4)
+      );
+      wl_surface_commit(state.surface);
+      wl_display_roundtrip(state.display);
+      std::println("constraint-command {}", command);
       return;
     }
     if (command != 'l' && command != 'h' && command != 'c' && command != 'u') {

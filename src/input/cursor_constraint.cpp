@@ -9,8 +9,6 @@
 #include "wlr.h"
 #include "xwayland/xwayland.h"
 
-#include <utility>
-
 namespace umbriel {
 
   void Cursor::handleNewConstraint(wlr_pointer_constraint_v1* constraint) {
@@ -80,6 +78,13 @@ namespace umbriel {
         && view->mapped()
         && view->onActiveWorkspace()
         && (!ruleConstraintApplies(*view) || ruleConstraintEligible(*view));
+  }
+
+  bool Cursor::refreshPointerLock() {
+    if (m_activeConstraint != nullptr && !constraintSurfaceActive()) {
+      clearConstraint();
+    }
+    return m_activeConstraint != nullptr && m_activeConstraint->type == WLR_POINTER_CONSTRAINT_V1_LOCKED;
   }
 
   void Cursor::updateConstraintForSurface(wlr_surface* surface) {
@@ -209,31 +214,36 @@ namespace umbriel {
     }
   }
 
+  void Cursor::rememberHintBeforeRelativeMotion() {
+    if (!m_lockedMotion.positions.empty() && !m_lockedMotion.hintBeforeRelative) {
+      m_lockedMotion.hintBeforeRelative =
+          constraintHintPosition(m_activeConstraint).value_or(PointerPosition{m_cursor->x, m_cursor->y});
+    }
+  }
+
   void Cursor::sendLockedAbsoluteMotion(const wlr_input_device* device, uint32_t timeMsec, double lx, double ly) {
-    const auto hintBeforeRelative = std::exchange(m_lockedMotion.hintBeforeRelative, std::nullopt);
     const auto [it, first] = m_lockedMotion.positions.try_emplace(device, PointerPosition{lx, ly});
     auto& previous = it->second;
     if (first) {
-      // Start the first device at the client's cursor. Other devices need their own initial sample.
+      // Only the first device starts at the client's cursor. Later devices establish a baseline
+      // without consuming the pending hint for the next delta (rule/confine_pointer).
       if (m_lockedMotion.positions.size() > 1) {
         return;
       }
       previous = constraintHintPosition(m_activeConstraint).value_or(PointerPosition{m_cursor->x, m_cursor->y});
-    } else if (hintBeforeRelative) {
+    } else if (m_lockedMotion.hintBeforeRelative) {
       // Only a changed hint tells us the client moved its cursor in response to relative input.
       const auto hint = constraintHintPosition(m_activeConstraint);
-      if (hint && hint != hintBeforeRelative) {
+      if (hint && hint != m_lockedMotion.hintBeforeRelative) {
         previous = *hint;
       }
+      m_lockedMotion.hintBeforeRelative.reset();
     }
     const double scale = surfaceScale(m_activeConstraint->surface);
     const double dx = (lx - previous.x) * scale;
     const double dy = (ly - previous.y) * scale;
     previous = {lx, ly};
-    const uint64_t timeUsec = static_cast<uint64_t>(timeMsec) * 1000;
-    wlr_relative_pointer_manager_v1_send_relative_motion(
-        m_server->relativePointerManager(), m_server->seat()->wlr(), timeUsec, dx, dy, dx, dy
-    );
+    sendRelativeMotion(timeMsec, dx, dy, dx, dy);
   }
 
   bool Cursor::confineDelta(double* dx, double* dy) const {

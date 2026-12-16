@@ -124,7 +124,8 @@ pointer_hold 2560 720 move "$cx" "$cy" -- \
   move "$((cx + 101))" "$cy" mark resumed hold \
   move "$((cx + 94))" "$((cy + 20))" mark returned hold \
   move "$((cx - 9))" "$((cy + 6))" mark hinted hold \
-  move "$((cx - 7))" "$((cy + 3))" mark continued hold
+  move "$((cx - 7))" "$((cy + 3))" mark continued hold \
+  move "$((cx + 12))" "$((cy - 2))" mark rebased hold
 control l
 await_events "$LOG" pointer-locked 1
 relative_events=$(events "$LOG" 'relative-motion x=2000 y=0')
@@ -162,7 +163,17 @@ await_events "$LOG" 'relative-motion x=-9 y=6$' 1
 move relative 4 0
 pointer_step continued
 await_events "$LOG" 'relative-motion x=2 y=-3$' 1
+# The mouse moved the client cursor to (+16, +4). A second device's first sample must leave that hint pending.
+move relative 23 1
+control m
+start=$(wc -l < "$LOG")
+move move "$((cx - 40))" "$cy"
+pointer_step rebased
 assert_position "$((gw / 4 - 1))" "$((gw / 4 + 1))" "$((gh / 2 - 1))" "$((gh / 2 + 1))"
+deltas=$(tail -n "+$((start + 1))" "$LOG" | grep '^relative-motion' || true)
+if [[ $deltas != 'relative-motion x=-4 y=-6' ]]; then
+  echo "unexpected locked motion after a cursor hint update: $deltas"; exit 1
+fi
 # Keyboard escape also releases a gameplay lock, even on the same workspace.
 "$UMBRIEL" msg window-focus "$other" > /dev/null
 move relative 1 0
