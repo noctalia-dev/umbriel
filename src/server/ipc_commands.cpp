@@ -844,6 +844,16 @@ namespace umbriel {
             "  supported transfer functions: {}; primaries: {}", joinNames(output.at("supported_transfer_functions")),
             joinNames(output.at("supported_primaries"))
         );
+        if (output.at("hdr_luminance").is_object()) {
+          const auto& luminance = output.at("hdr_luminance");
+          const auto& source = luminance.at("source");
+          std::println(
+              "  HDR luminance: {} to {} cd/m2 ({} / {}); MaxFALL: {} ({}{})", luminance.value("min", 0.0),
+              luminance.value("max", 0.0), source.value("min", "none"), source.value("max", "none"),
+              luminance.value("max_fall", 0.0), source.value("max_fall", "none"),
+              luminance.value("max_fall_capped", false) ? ", capped at the peak" : ""
+          );
+        }
         if (output.at("mastering_luminance").is_object()) {
           const auto& luminance = output.at("mastering_luminance");
           std::println(
@@ -1371,6 +1381,32 @@ namespace umbriel {
             {"white", xy(panel->primaries.white)},
         };
         entry["panel_transfer"] = panelTransferName(panel->transfer);
+      }
+      // The luminance an HDR output description uses on this output, active or
+      // not, with each field's origin: the EDID or an hdr_* config key.
+      entry["hdr_luminance"] = nullptr;
+      if (const auto metadata = output->hdrStaticMetadata()) {
+        const HdrLuminanceOverride luminanceOverride = output->configuredHdrLuminanceOverride();
+        const bool fromEdid = output->edidHdrMetadata().has_value();
+        const auto source = [&](const std::optional<double>& field) {
+          return field ? "config" : fromEdid ? "edid" : "none";
+        };
+        // MaxFALL is capped at the peak, so it can be lower than its source's value.
+        const double maxFallBeforeCap = luminanceOverride.maxFrameAverageLuminance.value_or(
+            fromEdid ? output->edidHdrMetadata()->maxFrameAverageLuminance : 0.0
+        );
+        entry["hdr_luminance"] = {
+            {"min", metadata->minLuminance},
+            {"max", metadata->maxLuminance},
+            {"max_fall", metadata->maxFrameAverageLuminance},
+            {"max_fall_capped", metadata->maxFrameAverageLuminance < maxFallBeforeCap},
+            {"source",
+             {
+                 {"min", source(luminanceOverride.minLuminance)},
+                 {"max", source(luminanceOverride.maxLuminance)},
+                 {"max_fall", source(luminanceOverride.maxFrameAverageLuminance)},
+             }},
+        };
       }
       entry["mastering_display_primaries"] = nullptr;
       entry["mastering_luminance"] = nullptr;

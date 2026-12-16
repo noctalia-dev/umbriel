@@ -50,6 +50,9 @@ namespace umbriel {
           && lhs.vrr == rhs.vrr
           && lhs.hdr == rhs.hdr
           && lhs.sdrWhite == rhs.sdrWhite
+          && lhs.hdrMaxLuminance == rhs.hdrMaxLuminance
+          && lhs.hdrMaxAverageLuminance == rhs.hdrMaxAverageLuminance
+          && lhs.hdrMinLuminance == rhs.hdrMinLuminance
           && lhs.sdrTransfer == rhs.sdrTransfer
           && lhs.colorProfile == rhs.colorProfile
           && lhs.colorProfileMtime == rhs.colorProfileMtime

@@ -239,6 +239,9 @@ namespace umbriel {
           registry::choice("vrr", &O::vrr, outputVrrModes()),
           registry::choice("hdr", &O::hdr, hdrModes()),
           registry::real("sdr_white", 80.0, 1000.0, &O::sdrWhite),
+          registry::real("hdr_max_luminance", 1.0, 10000.0, &O::hdrMaxLuminance),
+          registry::real("hdr_max_average_luminance", 1.0, 10000.0, &O::hdrMaxAverageLuminance),
+          registry::real("hdr_min_luminance", 0.0, 6.5535, &O::hdrMinLuminance),
           registry::choice(
               "sdr_transfer", &O::sdrTransfer,
               {{.name = "gamma22", .value = SdrTransfer::Gamma22}, {.name = "srgb", .value = SdrTransfer::Srgb}}

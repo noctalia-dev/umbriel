@@ -153,9 +153,23 @@ Some native Wayland Proton builds require `PROTON_ENABLE_WAYLAND=1` and `DXVK_HD
 
 On a native DRM output, Umbriel reads the display's CTA HDR static metadata from its EDID. The display primaries, desired minimum and maximum content luminance, and desired maximum frame-average luminance are included in the BT.2020 PQ output description. This gives the display a valid mastering range, MaxCLL, and MaxFALL for its own tone mapping. Umbriel leaves any value omitted by the EDID undefined instead of guessing a brightness that may be wrong for the panel. Nested and virtual outputs have no display EDID, so their luminance metadata remains undefined.
 
+When the EDID values are missing or do not match the panel, override them per output. Each key replaces one EDID value and an unset key keeps it. The peak is used for both the mastering maximum and MaxCLL, and MaxFALL is capped at the peak:
+
+```toml
+[output.DP-1]
+hdr = "on"
+hdr_max_luminance = 1000          # cd/m², from 1 to 10000
+hdr_max_average_luminance = 250   # cd/m², from 1 to 10000
+hdr_min_luminance = 0.0005        # cd/m², from 0 to 6.5535
+```
+
+Applications that read the output's preferred image description, such as mpv's `target-peak=auto`, see the overridden values. With `hdr = "auto"` they see them only once HDR is active, because the target color volume describes the SDR destination until then. Set them to what the panel can display: a peak above the panel's capability leaves highlights to the display's own tone mapping, and one below it dims them.
+
+Some displays report different EDID values in each of their HDR picture modes, such as a peak-brightness mode and a dimmer, more accurate one. An override applies whichever mode the display is in, so set it again after switching modes, or remove it to follow the EDID.
+
 These display limits describe the target color volume independently of `sdr_white`, which describes SDR reference white within the HDR encoding.
 
-Run `umbriel color` to inspect the metadata in the active output description. The JSON form reports `mastering_display_primaries`, `mastering_luminance`, `max_cll`, and `max_fall` for each output. Its `transfer_function` and `primaries` fields describe the same HDR image description, so both read `"none"` while no HDR encoding is active. For surfaces with explicit primary coordinates, `primaries` reports `"custom"`.
+Run `umbriel color` to inspect the metadata in the active output description. The JSON form reports `mastering_display_primaries`, `mastering_luminance`, `max_cll`, and `max_fall` for each output. Its `hdr_luminance` object holds the luminance an HDR description uses on that output, whether or not HDR is active, and its `source` reports whether each value comes from the `edid` or the `config`. `max_fall_capped` is `true` when MaxFALL was lowered to the peak. A minimum at or above the peak empties the mastering range, so clients get no mastering luminance; Umbriel logs a warning when HDR is configured that way. Its `transfer_function` and `primaries` fields describe the same HDR image description, so both read `"none"` while no HDR encoding is active. For surfaces with explicit primary coordinates, `primaries` reports `"custom"`.
 
 Shared-memory screenshots from normal screencopy and image-copy clients receive an 8-bit SDR view while HDR is active. DMA-BUF capture may retain 10-bit storage while still containing SDR values. Raw export-DMA-BUF is not advertised. Use screencopy or image-copy clients, including image-copy clients with DMA-BUF destinations.
 
