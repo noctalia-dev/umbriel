@@ -3,6 +3,7 @@
 #include "wlr.h"
 
 #include <cstdint>
+#include <string_view>
 #include <vector>
 #include <xf86drm.h>
 
@@ -21,10 +22,24 @@ namespace umbriel {
     struct SurfaceWatch {
       wlr_surface* surface = nullptr;
       wl_event_loop* loop = nullptr;
+      wlr_renderer* renderer = nullptr;
+      bool waitForCompletion = true;
       std::vector<AcquireLock*> locks;
       wl_listener clientCommit{};
       wl_listener destroy{};
     };
+
+    bool rendererNeedsCompletionWait(wlr_renderer* renderer) {
+      const int fd = renderer != nullptr ? wlr_renderer_get_drm_fd(renderer) : -1;
+      drmVersion* version = fd >= 0 ? drmGetVersion(fd) : nullptr;
+      if (version == nullptr) {
+        return true;
+      }
+      const std::string_view driver(version->name, version->name_len);
+      const bool intel = driver == "i915" || driver == "xe";
+      drmFreeVersion(version);
+      return !intel;
+    }
 
     void onAcquireSignalled(wlr_drm_syncobj_timeline_waiter* waiter) {
       AcquireLock* lock;
@@ -49,6 +64,17 @@ namespace umbriel {
       wlr_drm_syncobj_timeline* timeline =
           umbrielfx_linux_drm_syncobj_state_acquire_point(surface, &surface->pending, &point);
       if (timeline == nullptr) {
+        return;
+      }
+      if (watch->renderer != surface->compositor->renderer) {
+        watch->renderer = surface->compositor->renderer;
+        watch->waitForCompletion = rendererNeedsCompletionWait(watch->renderer);
+      }
+      // On Intel, waiting for completion here serializes client submission and
+      // inhibits GPU boosting during scanout. Keep wlroots' fence-availability
+      // gate and let the renderer/KMS wait on the acquire point instead. Other
+      // drivers retain the completion gate used for NVIDIA frame pacing.
+      if (!watch->waitForCompletion) {
         return;
       }
       // WAIT_FOR_SUBMIT reports a point that has not materialized yet as unsignalled instead of failing.

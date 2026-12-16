@@ -35,9 +35,9 @@ namespace umbriel {
       // Release points this surface committed that may still be pending. Signalling a point also completes every lower
       // point on its timeline, so a buffer is only released early while none of these sit below its point.
       std::unordered_map<wlr_drm_syncobj_timeline*, std::vector<uint64_t>> committedPoints;
-      // wlroots locks a cached state until its acquire fence materializes, and SyncobjAcquireBarrier until it
-      // signals; neither reports when it unlocks, so a state that blocks a release is waited on here, by seq, to
-      // inspect the queue again.
+      // wlroots locks a cached state until its acquire fence materializes; on non-Intel renderers,
+      // SyncobjAcquireBarrier also waits until it signals. Neither reports when it unlocks, so a state that blocks a
+      // release is waited on here, by seq, to inspect the queue again.
       std::vector<AcquireWait*> waits;
       std::vector<std::pair<uint32_t, int>> waitCounts;
       wl_listener clientCommit{};

@@ -1,6 +1,19 @@
 # Unit tests. Each entry is [name, test sources, extra dependencies]. Every test gets umbriel_pure_dep; add umbriel_core_dep to the third field for a test that
 # needs compositor code. Either way a test never lists or recompiles a source.
 unit_tests = [
+  [
+    'syncobj-acquire-barrier',
+    ['unit/syncobj_acquire_barrier.cpp'],
+    [umbriel_core_dep, wayland_server_dep],
+    [],
+    [
+      '-Wl,--wrap=wlr_renderer_get_drm_fd',
+      '-Wl,--wrap=drmGetVersion',
+      '-Wl,--wrap=drmFreeVersion',
+      '-Wl,--wrap=umbrielfx_linux_drm_syncobj_state_acquire_point',
+      '-Wl,--wrap=wlr_drm_syncobj_timeline_check',
+    ],
+  ],
   ['overview-navigation', ['unit/overview_navigation.cpp'], []],
   ['overview-spread-geometry', ['unit/overview_spread_geometry.cpp'], []],
   ['gesture-physics', ['unit/gesture_physics.cpp'], []],
