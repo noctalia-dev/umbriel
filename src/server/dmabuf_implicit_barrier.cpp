@@ -20,7 +20,8 @@ namespace umbriel {
     struct SurfaceWatch;
     struct FenceLock;
 
-    // A distinct plane fd whose write fence is pending. wl_event_loop_add_fd keeps its own duplicate of the fd.
+    // A distinct plane whose write fence is pending, watched through its dmabuf fd or a sync file exported from it.
+    // wl_event_loop_add_fd keeps its own duplicate of the fd.
     struct PlaneWait {
       FenceLock* lock = nullptr;
       wl_event_source* source = nullptr;
@@ -60,6 +61,7 @@ namespace umbriel {
       return drmIoctl(fd, DMA_BUF_IOCTL_EXPORT_SYNC_FILE, &request) == 0 ? request.fd : -1;
     }
 
+    // POLLIN on a dmabuf waits for its write fences only. An fd that cannot be polled counts as ready.
     bool fenceSignalled(int fd) {
       pollfd pfd{.fd = fd, .events = POLLIN, .revents = 0};
       int result;
