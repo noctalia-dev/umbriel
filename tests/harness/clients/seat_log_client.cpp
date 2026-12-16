@@ -227,7 +227,7 @@ namespace {
       std::println("pointer-position x={:.0f} y={:.0f}", state.pointerX, state.pointerY);
       return;
     }
-    if (command != 'l' && command != 'c' && command != 'u') {
+    if (command != 'l' && command != 'h' && command != 'c' && command != 'u') {
       return;
     }
     if (state.locked != nullptr) {
@@ -238,11 +238,16 @@ namespace {
       zwp_confined_pointer_v1_destroy(state.confined);
       state.confined = nullptr;
     }
-    if (command == 'l') {
+    if (command == 'l' || command == 'h') {
       state.locked = zwp_pointer_constraints_v1_lock_pointer(
           state.constraints, state.surface, state.pointer, nullptr, ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT
       );
       zwp_locked_pointer_v1_add_listener(state.locked, &kLockedListener, nullptr);
+      if (command == 'h') {
+        zwp_locked_pointer_v1_set_cursor_position_hint(
+            state.locked, wl_fixed_from_int(state.width / 2), wl_fixed_from_int(state.height / 2)
+        );
+      }
     } else if (command == 'c') {
       wl_region* region = wl_compositor_create_region(state.compositor);
       wl_region_add(region, 0, 0, state.width / 2, state.height);

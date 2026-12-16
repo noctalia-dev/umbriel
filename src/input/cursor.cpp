@@ -375,6 +375,7 @@ namespace umbriel {
   }
 
   void Cursor::handleOutputLayoutChange() {
+    m_lockedMotion = {};
     if (!m_placedOnOutput && !wl_list_empty(&m_server->outputLayout()->outputs)) {
       // Start on the first output's center rather than the layout origin corner.
       m_placedOnOutput = true;
@@ -1009,6 +1010,10 @@ namespace umbriel {
       clearConstraint();
     }
     if (m_activeConstraint != nullptr && m_activeConstraint->type == WLR_POINTER_CONSTRAINT_V1_LOCKED) {
+      if (!m_lockedMotion.positions.empty() && !m_lockedMotion.hintBeforeRelative) {
+        m_lockedMotion.hintBeforeRelative =
+            constraintHintPosition(m_activeConstraint).value_or(PointerPosition{m_cursor->x, m_cursor->y});
+      }
       return;
     }
 
@@ -1035,10 +1040,6 @@ namespace umbriel {
     if (m_activeConstraint != nullptr && !constraintSurfaceActive()) {
       clearConstraint();
     }
-    if (m_activeConstraint != nullptr && m_activeConstraint->type == WLR_POINTER_CONSTRAINT_V1_LOCKED) {
-      return;
-    }
-
     double lx = 0;
     double ly = 0;
     wlr_cursor_absolute_to_layout_coords(m_cursor, &event->pointer->base, event->x, event->y, &lx, &ly);
@@ -1053,6 +1054,11 @@ namespace umbriel {
       } else if ((capture->capabilities() & 2U) != 0) {
         return;
       }
+    }
+
+    if (m_activeConstraint != nullptr && m_activeConstraint->type == WLR_POINTER_CONSTRAINT_V1_LOCKED) {
+      sendLockedAbsoluteMotion(&event->pointer->base, event->time_msec, lx, ly);
+      return;
     }
 
     const double oldX = m_cursor->x;
