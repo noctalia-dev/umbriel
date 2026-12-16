@@ -302,7 +302,7 @@ namespace umbriel {
       }
     }
 
-    void rebuildTransferredColumn(Workspace& target, const Column& column, int targetIndex) {
+    void rebuildTransferredColumn(Workspace& target, const Column& column, int targetIndex, bool sourceDwindle) {
       if (column.views.empty()) {
         return;
       }
@@ -315,6 +315,16 @@ namespace umbriel {
       View* first = column.views.front();
       first->moveToWorkspace(&target, /*attachToLayout=*/false);
       target.layout().insertView(first, targetIndex);
+      // A dwindle tab group is one column. Tab the new leaf before its other windows join, or each one splits off
+      // into its own tile. A scrolling column moved into dwindle still arrives as separate tiles.
+      const auto& groups = column.tabs.groups();
+      const bool wholeGroup =
+          groups.size() == 1 && groups.front().first == 0 && groups.front().count == column.views.size();
+      if (sourceDwindle && target.dwindleLayout() != nullptr && wholeGroup && column.views.size() > 1) {
+        if (TabbedContainers* tabs = target.layout().tabbedContainers()) {
+          tabs->setTabbed(first, true);
+        }
+      }
       View* insertionAnchor = first;
       for (size_t row = 1; row < column.views.size(); ++row) {
         View* view = column.views[row];
@@ -351,9 +361,6 @@ namespace umbriel {
         }
         // A master area can show one group spanning all its rows, not separate
         // groups and standalone rows. Its new-area default cannot change the source display.
-        const auto& groups = column.tabs.groups();
-        const bool wholeGroup =
-            groups.size() == 1 && groups.front().first == 0 && groups.front().count == column.views.size();
         tabs->setTabbed(first, wholeGroup);
         if (wholeGroup) {
           const TabGroup& group = groups.front();
@@ -407,7 +414,7 @@ namespace umbriel {
           targetIndex = static_cast<int>(target.layout().columns().size());
         }
       }
-      rebuildTransferredColumn(target, column, targetIndex);
+      rebuildTransferredColumn(target, column, targetIndex, source->dwindleLayout() != nullptr);
 
       target.markArrange();
       target.group()->activate(&target);

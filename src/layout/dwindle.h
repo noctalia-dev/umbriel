@@ -65,10 +65,11 @@ namespace umbriel {
     // Untabbed, there is no group to pull from, so this leaves the tree alone. A tabbed leaf absorbs the neighbor.
     bool consumeFrom(View* view, int direction) override;
     bool moveViewVertical(View* view, int direction) override;
-    // Moves the view out of its tile and into the tile across the edge it leaves through. That tile splits along its
-    // longer edge and the view takes the half nearer where it came from; the split it left collapses, so tiles it
-    // passes through get their area back when it moves on. Toward a lone sibling across the parent's own split, the
-    // two trade sides. False when no tile lies in that direction.
+    // Moves the view's tile out of its split and into the tile across the edge it leaves through. That tile splits
+    // along its longer edge and the moved tile takes the half nearer where it came from; the split it left collapses,
+    // so tiles it passes through get their area back when it moves on. Toward a lone sibling across the parent's own
+    // split, the two trade sides. A tab group is the tile: every tab moves with it and the bar stays. False when no
+    // tile lies in that direction.
     bool moveView(View* view, bool horizontal, int direction);
     // Flips the split holding the view's tile between side by side and stacked, keeping its ratio. False for a lone
     // tile. The split is locked, so arrange keeps the flipped direction whatever preserve_split is set to.
@@ -130,9 +131,11 @@ namespace umbriel {
     static void setSplitShare(const Split& split, double share);
     bool applyFraction(const std::vector<Split>& splits, double fraction);
     void splitLeaf(Node* node, View* newView, Node::Type split, bool newFirst);
-    // Pull the neighbor in `direction` into a tabbed leaf, and drop the neighbor's tile.
-    bool absorbNeighbor(Node* node, bool horizontal, int direction);
-    // Take one window out of a tabbed leaf and place it beside the group, on the side of `direction`.
+    // Pull the neighbor in `direction` into a tabbed leaf. `shownOnly` takes the tab that neighbor is showing and
+    // leaves its other tabs. Otherwise the neighbor's tile is dropped.
+    bool absorbNeighbor(Node* node, bool horizontal, int direction, bool shownOnly);
+    // Take one window out of a tabbed leaf by splitting that leaf. The new tile is cut from the group's own space,
+    // on the side of `direction`, and neighboring tiles stay where they are.
     bool extractTab(Node* node, View* view, bool horizontal, int direction);
     // Targets for the window each leaf is showing. Hidden tabs share that box and are left out.
     std::vector<LayoutTarget> shownTargets() const;

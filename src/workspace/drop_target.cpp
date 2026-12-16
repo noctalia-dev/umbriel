@@ -508,7 +508,7 @@ namespace umbriel {
 
   void returnTile(
       Workspace& workspace, View& view, int column, int row, const std::optional<DropColumnWidth>& width,
-      const ColumnHeights& heights
+      const ColumnHeights& heights, View* dwindleTabAnchor
   ) {
     Layout& layout = workspace.layout();
     if (workspace.layoutMode() == LayoutMode::Stacking) {
@@ -522,8 +522,13 @@ namespace umbriel {
       }
       view.setMaximizedState(width->fullWidth);
     } else if (workspace.dwindleLayout() != nullptr) {
-      // Gap-index insert restores the exact flat position the drag removed.
-      layout.insertView(&view, column);
+      // A tab pulled off its bar comes back into that group. An ordinary tile returns to its flat gap.
+      TabbedContainers* containers = layout.tabbedContainers();
+      if (dwindleTabAnchor == nullptr
+          || containers == nullptr
+          || !containers->insertTab(&view, column, std::max(row, 0), dwindleTabAnchor)) {
+        layout.insertView(&view, column);
+      }
     } else if (!heights.views.empty()) {
       // With none of its rows left, its column has gone, so it opens a column of its own there.
       if (!returnBesideRows(layout, view, heights)) {

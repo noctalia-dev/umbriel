@@ -77,7 +77,7 @@ namespace umbriel {
   // of its own, beside the rows `heights` captured from its scrolling column, else at `row` of `column`.
   void returnTile(
       Workspace& workspace, View& view, int column, int row, const std::optional<DropColumnWidth>& width,
-      const ColumnHeights& heights
+      const ColumnHeights& heights, View* dwindleTabAnchor = nullptr
   );
 
   // Inserts `view` at `drop` and focuses it. `columnWidth` restores a detached scrolling column when the drop opens a

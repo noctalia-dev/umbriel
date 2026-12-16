@@ -81,6 +81,8 @@ namespace umbriel {
       bool physics = false;
       // A Mod-drag on a tab carries its whole group.
       bool carryTabGroup = false;
+      // The other tab a single-tab drag left behind, so cancelling the drag can put this window back beside it.
+      View* dwindleTabAnchor = nullptr;
       LiftedTabGroup tabGroup;
     };
     struct FloatingResizeGrab {

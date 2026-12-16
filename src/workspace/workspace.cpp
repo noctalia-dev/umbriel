@@ -2768,6 +2768,7 @@ namespace umbriel {
   }
 
   bool Workspace::consumeFocused(int direction) {
+    endCovering();
     flushArrange();
     if (!m_layout->consume(m_focusedView, direction)) {
       return false;
@@ -2778,6 +2779,8 @@ namespace umbriel {
   }
 
   bool Workspace::consumeFromFocused(int direction) {
+    endCovering();
+    flushArrange();
     if (!m_layout->consumeFrom(m_focusedView, direction)) {
       return false;
     }
@@ -2788,6 +2791,7 @@ namespace umbriel {
 
   bool Workspace::consumeOrExpelFocused(bool horizontal, int direction) {
     if (DwindleLayout* dwindle = dwindleLayout()) {
+      endCovering();
       if (m_focusedView != nullptr) {
         m_focusedView->releaseColumnWideAloneEffect();
       }
@@ -2809,9 +2813,12 @@ namespace umbriel {
 
   bool Workspace::expelFocused(int direction) {
     // Expel splits the window out inside the layout, without a detach, so release the column-wide effect here.
+    // Tile maximize reports the whole area as the tile, so leave it before the split is measured.
+    endCovering();
     if (m_focusedView != nullptr) {
       m_focusedView->releaseColumnWideAloneEffect();
     }
+    flushArrange();
     if (!m_layout->expel(m_focusedView, direction)) {
       return false;
     }

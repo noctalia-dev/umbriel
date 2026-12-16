@@ -366,7 +366,8 @@ namespace umbriel {
         || second->type != Node::Leaf) {
       return false;
     }
-    const bool simple = first->views.size() <= 1 && second->views.size() <= 1;
+    const bool simple =
+        first->views.size() <= 1 && second->views.size() <= 1 && !first->tabs.tabbed() && !second->tabs.tabbed();
     View* firstView = first->views.empty() ? nullptr : first->views.front();
     View* secondView = second->views.empty() ? nullptr : second->views.front();
     std::swap(first->views, second->views);
@@ -589,7 +590,7 @@ namespace umbriel {
     if (!wasTabbed && !setTabbed(view, true)) {
       return false;
     }
-    if (absorbNeighbor(node, horizontal, direction)) {
+    if (absorbNeighbor(node, horizontal, direction, /*shownOnly=*/false)) {
       return true;
     }
     if (!wasTabbed) {
@@ -615,7 +616,8 @@ namespace umbriel {
     if (node == nullptr || !node->tabs.tabbed()) {
       return false;
     }
-    return absorbNeighbor(node, true, direction);
+    // The neighbor may itself be a group. Pull the tab it is showing, and leave the rest of that tile.
+    return absorbNeighbor(node, true, direction, /*shownOnly=*/true);
   }
 
   bool DwindleLayout::moveViewVertical(View* view, int direction) { return moveView(view, false, direction); }
@@ -642,12 +644,22 @@ namespace umbriel {
     if (content.width <= 0 || content.height <= 0 || node->areaW <= 0 || node->areaH <= 0) {
       return false;
     }
-    // One tab leaves the group and the rest of the leaf stays. A lone window still moves its whole tile.
-    if (node->views.size() > 1) {
-      return extractTab(node, view, horizontal, direction);
+
+    // Toward a lone sibling across the parent's own split, the two tiles trade sides. A tab group is that tile.
+    Node* parent = node->parent;
+    const bool first = parent->left.get() == node;
+    const Node* sibling = first ? parent->right.get() : parent->left.get();
+    if (parent->type == (horizontal ? Node::HSplit : Node::VSplit)
+        && first == (direction > 0)
+        && sibling != nullptr
+        && sibling->type == Node::Leaf) {
+      std::swap(parent->left, parent->right);
+      parent->ratio = 0.5;
+      arrangeArea(content);
+      return true;
     }
 
-    // The first pixel across the gap from the middle of the edge the view leaves through. Outside the content area
+    // The first pixel across the gap from the middle of the edge the tile leaves through. Outside the content area
     // there is no tile to enter, and the caller falls back to its output or workspace action.
     const int gap = m_config->totalGap;
     double focalX = node->areaX + (node->areaW / 2.0);
@@ -664,42 +676,66 @@ namespace umbriel {
       return false;
     }
 
-    // Toward a lone sibling across the parent's own split, that sibling joins this tile as a tab.
-    Node* parent = node->parent;
-    const bool first = parent->left.get() == node;
-    const Node* sibling = first ? parent->right.get() : parent->left.get();
-    if (parent->type == (horizontal ? Node::HSplit : Node::VSplit)
-        && first == (direction > 0)
-        && sibling != nullptr
-        && sibling->type == Node::Leaf) {
-      const bool wasTabbed = node->tabs.tabbed();
-      if ((wasTabbed || setTabbed(view, true)) && absorbNeighbor(node, horizontal, direction)) {
-        return true;
-      }
-      if (!wasTabbed) {
-        setTabbed(view, false);
-      }
-    }
-
-    // Otherwise the view leaves its split, which hands its area back to its sibling, and splits the tile it enters.
+    // The leaf leaves its split, which hands its area back to its sibling, and splits the tile it enters. detachNode
+    // frees the leaf, so the windows and their tab state are copied first and put back on the new leaf.
+    std::vector<View*> members = node->views;
+    const TabState tabs = node->tabs;
     detachNode(node);
     arrangeArea(content);
-    const LayoutTarget* entered = nullptr;
+    View* entered = nullptr;
     double nearest = std::numeric_limits<double>::infinity();
     for (const LayoutTarget& target : m_targets) {
       const double dx = std::max({target.x - focalX, 0.0, focalX - (target.x + target.width - 1)});
       const double dy = std::max({target.y - focalY, 0.0, focalY - (target.y + target.height - 1)});
       if (const double distance = (dx * dx) + (dy * dy); distance < nearest) {
         nearest = distance;
-        entered = &target;
+        entered = target.view;
       }
     }
-    splitLeafToward(findNode(entered->view), view, focalX, focalY);
+    Node* home = findNode(entered);
+    if (home == nullptr || home->type != Node::Leaf) {
+      home = nodeAtFlatIndex(0);
+    }
+    if (home == nullptr) {
+      auto restored = std::make_unique<Node>();
+      restored->type = Node::Leaf;
+      restored->views = std::move(members);
+      restored->tabs = tabs;
+      m_root = std::move(restored);
+      rebuildFlatColumns();
+      return true;
+    }
+    splitLeafToward(home, view, focalX, focalY);
+    if (Node* placed = findNode(view)) {
+      placed->views = std::move(members);
+      placed->tabs = tabs;
+    }
     arrangeArea(content);
     return true;
   }
 
-  bool DwindleLayout::swapViews(View* a, View* b) { return swapLeafViews(findNode(a), findNode(b)); }
+  bool DwindleLayout::swapViews(View* a, View* b) {
+    Node* first = findNode(a);
+    Node* second = findNode(b);
+    // The next and previous windows in layout order are the adjacent tabs when both sit in one group. Swapping the
+    // leaves would be a no-op, so the tabs trade places instead. Directional swaps never ask this: a hidden tab is
+    // not a neighbor on screen.
+    if (first != nullptr && first == second) {
+      if (!first->tabs.tabbed() || a == nullptr || a == b) {
+        return false;
+      }
+      const size_t rowA = viewIndex(first, a);
+      const size_t rowB = viewIndex(first, b);
+      if (rowA >= first->views.size() || rowB >= first->views.size()) {
+        return false;
+      }
+      std::swap(first->views[rowA], first->views[rowB]);
+      first->tabs.rowsSwapped(rowA, rowB);
+      rebuildFlatColumns();
+      return true;
+    }
+    return swapLeafViews(first, second);
+  }
 
   void DwindleLayout::removeView(View* view) {
     Node* node = findNode(view);
@@ -854,10 +890,9 @@ namespace umbriel {
       const Node* node = stack.back();
       stack.pop_back();
       if (node->type == Node::Leaf) {
-        for (View* member : node->views) {
-          if (member != nullptr) {
-            peers.push_back(member);
-          }
+        // The window the leaf is showing. A hidden tab shares its box and is not a place focus can land.
+        if (View* shown = leafShown(node)) {
+          peers.push_back(shown);
         }
         continue;
       }
@@ -1113,7 +1148,7 @@ namespace umbriel {
     return shown;
   }
 
-  bool DwindleLayout::absorbNeighbor(Node* node, bool horizontal, int direction) {
+  bool DwindleLayout::absorbNeighbor(Node* node, bool horizontal, int direction, bool shownOnly) {
     if (node == nullptr || !node->tabs.tabbed() || (direction != -1 && direction != 1)) {
       return false;
     }
@@ -1125,15 +1160,44 @@ namespace umbriel {
         || destination->views.empty()) {
       return false;
     }
-    const size_t active = std::min(node->tabs.active(), node->views.size() - 1);
-    for (View* member : destination->views) {
-      if (member != nullptr) {
-        node->views.push_back(member);
+    std::vector<View*> taken;
+    if (shownOnly) {
+      View* shown = leafShown(destination);
+      if (shown == nullptr) {
+        return false;
       }
+      taken.push_back(shown);
+      const size_t index = viewIndex(destination, shown);
+      destination->views.erase(destination->views.begin() + static_cast<std::ptrdiff_t>(index));
+      if (destination->tabs.tabbed()) {
+        destination->tabs.rowErased(index, destination->views.size());
+      }
+      if (destination->views.empty()) {
+        destination->tabs = {};
+        detachNode(destination);
+      }
+    } else {
+      for (View* member : destination->views) {
+        if (member != nullptr) {
+          taken.push_back(member);
+        }
+      }
+      destination->views.clear();
+      destination->tabs = {};
+      detachNode(destination);
     }
-    destination->views.clear();
-    destination->tabs = {};
-    detachNode(destination);
+    if (taken.empty()) {
+      return false;
+    }
+    const size_t active = node->views.empty() ? 0 : std::min(node->tabs.active(), node->views.size() - 1);
+    size_t at = node->views.size();
+    if (m_config != nullptr && m_config->tabs.newTabPosition == NewTabPosition::AfterActive) {
+      at = std::min(active + 1, node->views.size());
+    }
+    node->views.insert(node->views.begin() + static_cast<std::ptrdiff_t>(at), taken.begin(), taken.end());
+    for (size_t i = 0; i < taken.size(); ++i) {
+      node->tabs.rowInserted(at + i, node->views.size());
+    }
     node->tabs.select(active, node->views.size());
     if (m_root != nullptr && m_root->areaW > 0 && m_root->areaH > 0 && m_config != nullptr) {
       arrangeArea({.x = m_root->areaX, .y = m_root->areaY, .width = m_root->areaW, .height = m_root->areaH});
@@ -1151,60 +1215,18 @@ namespace umbriel {
     if (index >= node->views.size()) {
       return false;
     }
+    const wlr_box content{.x = m_root->areaX, .y = m_root->areaY, .width = m_root->areaW, .height = m_root->areaH};
+    if (content.width <= 0 || content.height <= 0 || node->areaW <= 0 || node->areaH <= 0) {
+      return false;
+    }
     node->views.erase(node->views.begin() + static_cast<std::ptrdiff_t>(index));
     if (node->tabs.tabbed()) {
       node->tabs.rowErased(index, node->views.size());
     }
-    const auto putBack = [&] {
-      const size_t at = std::min(index, node->views.size());
-      node->views.insert(node->views.begin() + static_cast<std::ptrdiff_t>(at), view);
-      if (node->tabs.tabbed()) {
-        node->tabs.rowInserted(at, node->views.size());
-      }
-      rebuildFlatColumns();
-    };
-    const wlr_box content{.x = m_root->areaX, .y = m_root->areaY, .width = m_root->areaW, .height = m_root->areaH};
-    if (content.width <= 0 || content.height <= 0 || node->areaW <= 0 || node->areaH <= 0) {
-      putBack();
-      return false;
-    }
-    const int gap = m_config->totalGap;
-    double focalX = node->areaX + (node->areaW / 2.0);
-    double focalY = node->areaY + (node->areaH / 2.0);
-    if (horizontal) {
-      focalX = direction < 0 ? node->areaX - gap - 1 : node->areaX + node->areaW + gap;
-    } else {
-      focalY = direction < 0 ? node->areaY - gap - 1 : node->areaY + node->areaH + gap;
-    }
-    const bool outside = focalX < content.x
-        || focalX >= content.x + content.width
-        || focalY < content.y
-        || focalY >= content.y + content.height;
-    Node* home = nullptr;
-    if (!outside) {
-      arrangeArea(content);
-      const LayoutTarget* entered = nullptr;
-      double nearest = std::numeric_limits<double>::infinity();
-      for (const LayoutTarget& target : shownTargets()) {
-        const double dx = std::max({target.x - focalX, 0.0, focalX - (target.x + target.width - 1)});
-        const double dy = std::max({target.y - focalY, 0.0, focalY - (target.y + target.height - 1)});
-        if (const double distance = (dx * dx) + (dy * dy); distance < nearest) {
-          nearest = distance;
-          entered = &target;
-        }
-      }
-      home = entered != nullptr ? findNode(entered->view) : nullptr;
-    }
-    // At the workspace edge there is no tile past the group. Split the group itself so the window still comes out
-    // on the side the chord pointed at.
-    if (home == nullptr || home == node || home->type != Node::Leaf) {
-      splitLeaf(node, view, horizontal ? Node::HSplit : Node::VSplit, direction < 0);
-      // The chord names the axis, so a portrait tile still splits left and right.
-      node->locked = true;
-      arrangeArea(content);
-      return true;
-    }
-    splitLeafToward(home, view, focalX, focalY);
+    // The window comes out of the group's own tile. The tiles around the group keep their boxes.
+    splitLeaf(node, view, horizontal ? Node::HSplit : Node::VSplit, direction < 0);
+    // The chord names the axis, so a portrait tile still splits left and right.
+    node->locked = true;
     arrangeArea(content);
     return true;
   }
@@ -1229,8 +1251,12 @@ namespace umbriel {
         }
       }
       setSoleView(node, keep);
+      // The first extra takes the other half of this tile. Further extras split that half, so the shown window is
+      // halved once however many tabs the group had.
+      Node* side = nullptr;
       for (View* extra : extras) {
-        splitLeaf(findNode(keep), extra, Node::AutoSplit, /*newFirst=*/false);
+        splitLeaf(side != nullptr ? side : findNode(keep), extra, Node::AutoSplit, /*newFirst=*/false);
+        side = findNode(extra);
       }
       rebuildFlatColumns();
       return true;
