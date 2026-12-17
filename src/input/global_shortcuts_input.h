@@ -3,7 +3,6 @@
 #include "input/global_shortcuts.h"
 
 #include <functional>
-#include <optional>
 #include <span>
 #include <vector>
 
@@ -37,7 +36,7 @@ namespace umbriel {
       uint32_t keycode;
       bool fresh = true;
       bool consumed = false;
-      std::optional<GlobalShortcutBinding> active;
+      std::vector<GlobalShortcutBinding> active;
     };
 
     void retire(Press& press, uint32_t timeMsec);

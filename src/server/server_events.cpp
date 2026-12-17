@@ -12,6 +12,7 @@
 #include "server/drm_lease.h"
 #include "server/ipc.h"
 #include "server/keyboards.h"
+#include "server/output_region_capture_protocol.h"
 #include "server/pointer_devices.h"
 #include "server/server.h"
 #include "server/server_internal.h"
@@ -636,6 +637,10 @@ namespace umbriel {
     watch->server = self;
     watch->session = session;
     watch->output = wlr_output_try_from_ext_image_capture_source_v1(session->source);
+    if (watch->output == nullptr) {
+      // A region source shares its output's frames, so it counts as capturing that output.
+      watch->output = OutputRegionCaptureProtocol::outputFromSource(session->source);
+    }
     watch->destroy.notify = onImageCopySessionDestroy;
     wl_signal_add(&session->events.destroy, &watch->destroy);
     self->m_imageCopySessions.push_back(std::move(watch));
@@ -741,14 +746,16 @@ namespace umbriel {
         break;
       }
       case WLR_EXT_WORKSPACE_V1_REQUEST_ACTIVATE: {
-        if (Workspace* workspace = workspaceFromHandle(request->activate.workspace)) {
+        if (Workspace* workspace = workspaceFromHandle(request->activate.workspace);
+            workspace != nullptr && workspace->group() != nullptr) {
           workspace->group()->activate(workspace);
           refocus(workspace->group()->output());
         }
         break;
       }
       case WLR_EXT_WORKSPACE_V1_REQUEST_DEACTIVATE: {
-        if (Workspace* workspace = workspaceFromHandle(request->deactivate.workspace)) {
+        if (Workspace* workspace = workspaceFromHandle(request->deactivate.workspace);
+            workspace != nullptr && workspace->group() != nullptr) {
           workspace->group()->deactivate(workspace);
         }
         break;

@@ -197,6 +197,8 @@ namespace umbriel {
     return nullptr;
   }
 
+  // A homed workspace resolves layout against its home output, matched by name while absent, so one materialized on a
+  // fallback does not keep the fallback's layout after returning home.
   OutputIdentity Server::workspaceLayoutIdentity(const std::string& homeOutput, const Output* current) const {
     if (homeOutput.empty()) {
       return current != nullptr ? current->identity() : OutputIdentity{};
@@ -1710,6 +1712,7 @@ namespace umbriel {
         // The pending mode, scale or transform may resize the optimized blur cache.
         output->markBlurBackgroundDirty();
         wlr_scene_output_state_options options{};
+        options.defer_scratch_retirement = output->shouldDeferScratchRetirement();
         options.swapchain = wlr_output_swapchain_manager_get_swapchain(&manager, pending[i].output);
         // Test frames must carry the same supplied transform as regular frames
         // or the built state silently drops SDR gamut mapping.

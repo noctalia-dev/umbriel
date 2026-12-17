@@ -35,11 +35,13 @@
 #include "server/drm_lease.h"
 #include "server/ipc.h"
 #include "server/keyboards.h"
+#include "server/output_region_capture_protocol.h"
 #include "server/overlays.h"
 #include "server/permissions.h"
 #include "server/pointer_devices.h"
 #include "server/switches.h"
 #include "server/syncobj_acquire_barrier.h"
+#include "server/syncobj_bufferless_commit.h"
 #include "server/syncobj_superseded_release.h"
 #include "server/syncobj_unmap_release.h"
 #include "server/tablet_devices.h"
@@ -450,6 +452,10 @@ namespace umbriel {
     resolveEffectSlot(m_cursorEffectSlot, EffectKind::Cursor);
     effectRegistry().prepare(m_renderer);
     m_compositor = wlr_compositor_create(m_display, 6, m_renderer);
+    if (explicitSync) {
+      // First, so later surface hooks see the commit without its sync points.
+      m_syncobjBufferlessCommit = std::make_unique<SyncobjBufferlessCommit>(m_compositor);
+    }
     m_dmabufImplicitBarrier = std::make_unique<DmabufImplicitBarrier>(m_compositor);
     if (explicitSync) {
       m_syncobjAcquireBarrier = std::make_unique<SyncobjAcquireBarrier>(m_compositor);
@@ -642,6 +648,7 @@ namespace umbriel {
     m_newImageCopySession.notify = onNewImageCopySession;
     wl_signal_add(&imageCopyManager->events.new_session, &m_newImageCopySession);
     m_captureScaleProtocol = std::make_unique<CaptureScaleProtocol>(*this);
+    m_outputRegionCaptureProtocol = std::make_unique<OutputRegionCaptureProtocol>(*this);
     m_toplevelIconProtocol = std::make_unique<ToplevelIconProtocol>(m_display);
 
     // Create the manager so apply/test listeners stay wired, but leave heads empty (see updateOutputManagerConfig).
@@ -747,6 +754,7 @@ namespace umbriel {
     }
     m_inputCapture.reset();
     m_captureScaleProtocol.reset();
+    m_outputRegionCaptureProtocol.reset();
     if (m_sessionActive.link.next != nullptr) {
       wl_list_remove(&m_sessionActive.link);
     }
@@ -835,6 +843,7 @@ namespace umbriel {
     m_tabletDevices.reset();
     m_switches.reset();
     m_outputs.clear();
+    m_unattachedWorkspaces.clear();
     m_inputMethodRelay.reset();
     m_seat.reset();
     // Holds listeners on the wlr_cursor's gesture signals. wlr_cursor_destroy
@@ -869,6 +878,7 @@ namespace umbriel {
     m_syncobjAcquireBarrier.reset();
     m_syncobjUnmapRelease.reset();
     m_syncobjSupersededRelease.reset();
+    m_syncobjBufferlessCommit.reset();
     // Ipc and portal teardown above can still report screen cast and approval changes.
     m_permissions.reset();
     // Chrome components destroy scene nodes in their destructors, so they must go before the scene tree does; otherwise
@@ -1405,6 +1415,7 @@ namespace umbriel {
       }
       setenv("WAYLAND_DISPLAY", m_socketName.c_str(), 1);
       unsetenv("WAYLAND_SOCKET");
+      // The input emulation endpoint is for Xwayland only.
       unsetenv("LIBEI_SOCKET");
       if (m_xwayland != nullptr) {
         setenv("DISPLAY", m_xwayland->displayName(), 1);
@@ -1515,6 +1526,8 @@ namespace umbriel {
     m_event = event;
     m_blurBackground =
         output != nullptr && tree->node.parent == output->layerTree(ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND);
+    // Retained until destruction so pruning the last runtime root on reload
+    // cannot drop the capture exclusion this closing copy still needs.
     const fx_effect_requirements requirements = wlr_scene_node_effect_requirements(&tree->node);
     m_retainedPersistent = requirements.persistent;
     m_retainedInPlace = requirements.in_place;
@@ -1913,11 +1926,13 @@ namespace umbriel {
       active = owner->tickAnimations(nowMsec) || active;
     }
 
-    // A snapshot only exists while fading out, so a settled one is finished.
-    // Erasing destroys its scene tree and unregisters it.
+    // Reap finished fades and released holds after every animation owner has ticked.
     std::erase_if(m_closeSnapshots, [this](const std::unique_ptr<CloseSnapshot>& snap) {
       if (snap->hasActiveAnimations()) {
         return false;
+      }
+      if (Output* output = snap->windowCloseOutput()) {
+        output->scheduleScratchRetirement();
       }
       unregisterAnimatable(snap.get());
       return true;
@@ -1935,6 +1950,15 @@ namespace umbriel {
     }
     return std::ranges::any_of(m_animatables, [output](const Animatable* owner) {
       return owner->hasActiveAnimations() && owner->animatesOn(output);
+    });
+  }
+
+  bool Server::windowCloseAnimationActiveFor(const Output* output) const {
+    if (output == nullptr) {
+      return false;
+    }
+    return std::ranges::any_of(m_closeSnapshots, [output](const auto& snapshot) {
+      return snapshot->windowCloseOutput() == output && snapshot->hasActiveAnimations();
     });
   }
 

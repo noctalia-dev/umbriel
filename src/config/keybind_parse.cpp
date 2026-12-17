@@ -202,7 +202,8 @@ namespace umbriel {
     }
 
     // Disjoint workspace selector: bare word is always a global name; `--index <1..64>` is always an output-local
-    // position (with optional `--output`). `--create` and `--pull` apply only to global names.
+    // position (with optional `--output`). `--create` and `--pull` apply only to global names. A bare all-digit word
+    // never falls back to a position, so a binding keeps its meaning when a workspace with that name appears.
     std::optional<WorkspaceArg> parseWorkspaceSelector(const ActionWords& split) {
       if (split.positional.size() + (split.index ? 1U : 0U) != 1) {
         return std::nullopt;

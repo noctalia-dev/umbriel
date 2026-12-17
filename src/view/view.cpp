@@ -644,7 +644,9 @@ namespace umbriel {
     m_launchWorkspaceId = target->id();
     m_launchPlacementPending = true;
     m_launchPlacementTimer = timer;
-    target->group()->restoreLaunchWorkspace(*target);
+    if (target->group() != nullptr) {
+      target->group()->restoreLaunchWorkspace(*target);
+    }
     return true;
   }
 
@@ -1004,6 +1006,7 @@ namespace umbriel {
     const auto views = m_server->registry().all();
     for (const auto& view : std::views::reverse(views)) {
       View* child = view.get();
+      // Shutdown can restack while views are destroyed, leaving cleared registry entries behind.
       if (child != nullptr && child != this && child->rehomeParent() == this) {
         child->walkTransientTree(frames, depth + 1);
       }
@@ -1084,7 +1087,7 @@ namespace umbriel {
     wlr_scene_node_reparent(&m_sceneTree->node, parent);
     syncShadowPool();
     // Another parent can put the window elsewhere in layout coordinates.
-    if (m_xsurface != nullptr && m_mapped) {
+    if (m_xsurface != nullptr && m_mapped && !attached()) {
       syncXwaylandConfigure();
     }
     const wlr_scene_tree* newParent = m_sceneTree->node.parent;

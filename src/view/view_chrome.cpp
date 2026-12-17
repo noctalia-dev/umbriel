@@ -123,7 +123,7 @@ namespace umbriel {
         && hints.maxHeight > 0
         && hints.maxHeight == hints.minHeight;
     m_ssdFrame->setTitle(title() != nullptr ? title() : "");
-    m_ssdFrame->setResizable(!m_tiled);
+    m_ssdFrame->setResizable(!m_tiled && !attachedUtility());
     m_ssdFrame->setMaximizeEnabled(!fixed);
     syncTitleBarButtons();
     m_ssdFrame->setMaximized(scheduledMaximized() || floatingMaximized());
