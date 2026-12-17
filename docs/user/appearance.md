@@ -113,22 +113,24 @@ contrast = 0.9
 saturation = 1.1
 ```
 
-| Key               | Default | Description                                                              |
-| ----------------- | ------- | ------------------------------------------------------------------------ |
-| `enabled`         | `true`  | Enable blur rendering.                                                   |
-| `client_requests` | `true`  | Default for honoring client blur requests; window rules can override it. |
-| `optimized`       | `true`  | Share one cached background blur across surfaces on an output.           |
-| `passes`          | `2`     | Blur passes from 0 to 8.                                                 |
-| `radius`          | `5`     | Blur radius from 0 to 100.                                               |
-| `noise`           | `0.02`  | Noise overlay from 0.0 to 1.0.                                           |
-| `brightness`      | `0.9`   | Brightness multiplier from 0.0 to 2.0.                                   |
-| `contrast`        | `0.9`   | Contrast multiplier from 0.0 to 2.0.                                     |
-| `saturation`      | `1.1`   | Saturation multiplier from 0.0 to 2.0.                                   |
+| Key                 | Default | Description                                                              |
+| ------------------- | ------- | ------------------------------------------------------------------------ |
+| `enabled`           | `true`  | Enable blur rendering.                                                   |
+| `client_requests`   | `true`  | Default for honoring client blur requests; window rules can override it. |
+| `optimized`         | `true`  | Share one cached background blur across surfaces on an output.           |
+| `include_title_bar` | `false` | Combine eligible live native title-bar/client blur.                      |
+| `passes`            | `2`     | Blur passes from 0 to 8.                                                 |
+| `radius`            | `5`     | Blur radius from 0 to 100.                                               |
+| `noise`             | `0.02`  | Noise overlay from 0.0 to 1.0.                                           |
+| `brightness`        | `0.9`   | Brightness multiplier from 0.0 to 2.0.                                   |
+| `contrast`          | `0.9`   | Contrast multiplier from 0.0 to 2.0.                                     |
+| `saturation`        | `1.1`   | Saturation multiplier from 0.0 to 2.0.                                   |
 
 - `enabled` is the master switch. Use a [window rule](window-rules-appearance.md) or [layer rule](layer-rules.md) to enable blur for surfaces that do not request it.
 - Applications can also ask for blur themselves through `ext_background_effect_v1`: the application decides which part of its surface is blurred, even without a rule, and can turn blur off even under a rule. Set `client_requests = false` to ignore these requests by default, or use a window rule's [`blur_client_requests`](window-rules-appearance.md#client-blur-requests) for individual windows and their popups. `enabled = false` disables all blur, including requests allowed by a rule.
 - Shell surfaces can request blur behind their visible pixels without a layer rule. Transparent gaps between items stay clear. Both `enabled` and `client_requests` must be on.
 - Optimized blur samples the wallpaper. Set `optimized = false` to blur the live windows behind a surface, at a higher rendering cost.
+- `include_title_bar = true` shares one native blur operation across a translucent server title bar and its client. It retains native blur controls and the fused final composite, and does not allocate a glass material buffer or add a separator. It requires live blur (global `optimized = false` or a window's `blur_optimized = false`) and a window blur rule. Cached blur, active client-requested blur regions, opaque/below-threshold title bars and windows without server title bars retain their existing behavior. It is opt-in. Closing snapshots preserve the existing title-bar blur behavior.
 - Apps that clear their content before closing can leave a blurred rectangle; see [Transparent content and blur](window-rules-appearance.md#transparent-content-and-blur).
 
 ### GTK 4 applications

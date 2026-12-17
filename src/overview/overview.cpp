@@ -599,8 +599,9 @@ namespace umbriel {
 
     // Tuck the surface arc slightly under an opaque border, matching live windows.
     const int cardSurfaceRadius = surfaceRadius > 0 ? std::max(1, surfaceRadius - std::min(opaqueBorderWidth, 2)) : 0;
-    const bool hasRootBuffer =
-        layoutCardSurfaces(card, metrics, geometry, cardFrame, surfaceRadius, cardSurfaceRadius, cardOpacity);
+    const bool hasRootBuffer = layoutCardSurfaces(
+        card, metrics, geometry, cardFrame, surfaceRadius, cardSurfaceRadius, titleBarH, cardOpacity
+    );
     const float dim = cardIsFocused(card, liveTarget) ? 0.0F : static_cast<float>(config().animation.dimUnfocused.dim);
     updateCardShade(
         card.surfaceTree, card.shade, contentW, contentH, seamCorners(cardSurfaceRadius, cardFrame.extension),
@@ -611,7 +612,7 @@ namespace umbriel {
 
   bool Overview::layoutCardSurfaces(
       Card& card, const PreviewMetrics& metrics, const wlr_box& geometry, const ChromeFrame& cardFrame,
-      int surfaceRadius, int cardSurfaceRadius, float cardOpacity
+      int surfaceRadius, int cardSurfaceRadius, int titleBarHeight, float cardOpacity
   ) {
     View* view = card.view;
     const int contentW = card.box.width;
@@ -706,8 +707,11 @@ namespace umbriel {
           ? m_server->backgroundEffect()->region(surface)
           : nullptr;
       card.blur.setAlpha(1.0F);
+      auto blurOptions = view->blurOptions();
+      blurOptions.frameTop = blurOptions.frameTop > 0 ? titleBarHeight : 0;
+      const auto blurCorners = blurOptions.frameTop > 0 ? corner_radii_all(surfaceRadius) : contentCorners;
       card.blur.update(
-          card.tree, surface, blurBox, geometry, contentCorners, nullptr, view->blurOptions(), entry->buffer->opacity,
+          card.tree, surface, blurBox, geometry, blurCorners, nullptr, blurOptions, entry->buffer->opacity,
           entry->buffer, ClientBlurRegion{.region = clientRegion, .source = geometry}
       );
       hasRootBuffer = true;

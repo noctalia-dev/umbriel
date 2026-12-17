@@ -539,7 +539,7 @@ namespace umbriel {
     void layoutCard(Card& card, const PreviewMetrics& metrics, double workspaceScroll, const View* liveTarget);
     bool layoutCardSurfaces(
         Card& card, const PreviewMetrics& metrics, const wlr_box& geometry, const ChromeFrame& cardFrame,
-        int surfaceRadius, int cardSurfaceRadius, float cardOpacity
+        int surfaceRadius, int cardSurfaceRadius, int titleBarHeight, float cardOpacity
     );
     // The output a card is drawn on: the invoking output for a gathered spread, otherwise its owner.
     Output* cardOutput(const Card& card) const;

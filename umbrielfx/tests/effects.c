@@ -5,6 +5,8 @@
 
 #include "render/fx_renderer/effect.h"
 #include "render_fixture.h"
+#include "types/scene/render.h"
+#include "types/scene/render_animation.h"
 #include "umbrielfx/render/effect.h"
 #include "umbrielfx/render/pass.h"
 #include "umbrielfx/types/scene_capture.h"
@@ -1982,6 +1984,129 @@ static bool test_border_color_damage(struct fixture* fixture) {
     }
   }
   return true;
+}
+
+// Shader inputs cover their destination even when a capture draws only part of it.
+static bool test_clipped_backdrop(struct fixture* fixture, enum fx_effect_kind kind, unsigned slot) {
+  const float green[4] = {0, 1, 0, 1}, red[4] = {1, 0, 0, 1};
+  struct wlr_scene* scene = wlr_scene_create();
+  wlr_scene_set_blur_data(scene, 1, kind == FX_EFFECT_WINDOW ? 1 : 0, 0, 1, 1, 1);
+  struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+  wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, green);
+  struct wlr_scene_tree* frame = wlr_scene_tree_create(&scene->tree);
+  wlr_scene_node_set_position(&frame->node, 2, 2);
+  struct wlr_scene_rect* sibling = wlr_scene_rect_create(frame, 1, 1, red);
+  wlr_scene_node_set_position(&sibling->node, 10, 10);
+  struct wlr_scene_blur* blur = wlr_scene_blur_create(frame, 12, 12);
+  wlr_scene_blur_set_should_only_blur_bottom_layer(blur, false);
+  pixman_region32_t clip;
+  pixman_region32_init_rect(&clip, 0, 0, 4, 12);
+  wlr_scene_node_set_clip_region(&blur->node, &clip);
+  pixman_region32_fini(&clip);
+  const char* source = kind == FX_EFFECT_BACKDROP
+      ? "vec4 backdrop(vec2 uv) { vec2 p = vec2(0.8, 0.5); return vec4(umbriel_sample_backdrop(p).g, "
+        "umbriel_sample_blurred(p).g, umbriel_sample(p).g, 1); }"
+      : "vec4 window(vec2 uv) { vec2 p = vec2(0.8, 0.5); return vec4(umbriel_sample_backdrop(p).g, "
+        "umbriel_sample_blurred(p).g, umbriel_sample(p).g, 1); }";
+  struct fx_effect_shader* material = fx_effect_shader_create(fixture->renderer, kind, source, "clipped-material");
+  struct fx_effect_shader* identity = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_ANIMATION, "vec4 animation(vec2 uv) { return umbriel_sample(uv); }",
+      "native-clipped-capture"
+  );
+  bool ok = check(material != NULL && identity != NULL, "clipped material compiles");
+  wlr_scene_node_set_animation(&blur->node, slot, material, NULL);
+  wlr_scene_node_set_animation(&frame->node, FX_SLOT_WINDOWS_IN, identity, NULL);
+  struct wlr_output_state state;
+  struct wlr_buffer* rendered = fixture_render_scene(fixture, output, &state);
+  ok &= check(rendered != NULL, "clipped material renders");
+  if (rendered != NULL) {
+    uint8_t pixel[4];
+    ok &= fixture_read_pixel(fixture, rendered, 3, 8, pixel);
+    ok &= check(
+        pixel[1] > 250 && pixel[0] > 250 && pixel[2] > 250, "all material inputs are populated beyond the visible clip"
+    );
+    wlr_buffer_unlock(rendered);
+  }
+  wlr_output_state_finish(&state);
+  wlr_scene_node_destroy(&scene->tree.node);
+  fx_effect_shader_unref(identity);
+  fx_effect_shader_unref(material);
+  return ok;
+}
+
+// Raw and native preblurred inputs stay independent, including in captures.
+static bool test_glass_inputs(struct fixture* fixture) {
+  bool ok = true;
+  const float black[4] = {0, 0, 0, 1}, white[4] = {1, 1, 1, 1};
+  for (int mode = 0; mode < 4; ++mode) {
+    const bool blurred = mode & 1;
+    struct wlr_scene* scene = wlr_scene_create();
+    struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+    scene->blur_data.brightness = 0; // Native appearance controls must not darken this input.
+    wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, black);
+    struct wlr_scene_rect* right = wlr_scene_rect_create(&scene->tree, 8, TEST_HEIGHT, white);
+    wlr_scene_node_set_position(&right->node, 8, 0);
+    struct wlr_scene_tree* frame = wlr_scene_tree_create(&scene->tree);
+    struct wlr_scene_blur* blur = wlr_scene_blur_create(frame, 8, 8);
+    wlr_scene_node_set_position(&blur->node, 4, 4);
+    struct fx_effect_shader* shader = fx_effect_shader_create(
+        fixture->renderer, FX_EFFECT_BACKDROP,
+        "vec4 backdrop(vec2 uv) { vec2 p = vec2(0.3125, 0.5); "
+        "return vec4(umbriel_sample_backdrop(p).r, umbriel_sample_blurred(p).r, 1, 1); }",
+        "glass-inputs"
+    );
+    ok &= check(shader != NULL, "glass input shader compiles");
+    fx_effect_shader_set_backdrop_input(shader, blurred ? 2 : 0, 2, 4);
+    wlr_scene_node_set_animation(&blur->node, FX_SLOT_WINDOW, shader, NULL);
+    for (int transform = 0; transform < 8; ++transform) {
+      const struct render_data data = {
+          .transform = transform,
+          .scale = 1.25F,
+          .logical = {0, 0, 16, 8},
+          .trans_width = 20,
+          .trans_height = 10,
+      };
+      const bool rotated = transform & WL_OUTPUT_TRANSFORM_90;
+      const int width = rotated ? 10 : 20, height = rotated ? 20 : 10;
+      pixman_region32_t damage;
+      pixman_region32_init_rect(&damage, width / 2, height / 2, 1, 1);
+      ok &= check(
+          expand_damage_to_effects(output, scene_effects_get(scene, false), NULL, &data, &damage, false),
+          "glass sampling support expands partial damage"
+      );
+      const pixman_box32_t* bounds = pixman_region32_extents(&damage);
+      ok &= check(
+          bounds->x1 >= 0 && bounds->y1 >= 0 && bounds->x2 <= width && bounds->y2 <= height,
+          "glass sampling support stays within the transformed output"
+      );
+      pixman_region32_fini(&damage);
+    }
+    if (mode >= 2) {
+      struct fx_effect_shader* identity = fx_effect_shader_create(
+          fixture->renderer, FX_EFFECT_ANIMATION, "vec4 animation(vec2 uv) { return umbriel_sample(uv); }",
+          "glass-input-capture"
+      );
+      wlr_scene_node_set_animation(&frame->node, FX_SLOT_WINDOWS_IN, identity, NULL);
+      fx_effect_shader_unref(identity);
+    }
+    struct wlr_output_state state;
+    struct wlr_buffer* rendered = fixture_render_scene(fixture, output, &state);
+    ok &= check(rendered != NULL, "glass inputs render");
+    if (rendered != NULL) {
+      uint8_t pixel[4];
+      ok &= fixture_read_pixel(fixture, rendered, 8, 8, pixel);
+      ok &= check(pixel[2] < 5 && pixel[0] > 250, "raw input retains the black side of the edge");
+      ok &= check(
+          blurred ? pixel[1] > 10 && pixel[1] < 245 : pixel[1] < 5,
+          "enabled blur crosses the edge; disabled blur returns raw input"
+      );
+      wlr_buffer_unlock(rendered);
+    }
+    wlr_output_state_finish(&state);
+    wlr_scene_node_destroy(&scene->tree.node);
+    fx_effect_shader_unref(shader);
+  }
+  return ok;
 }
 
 // A border program sees the client hole through umbriel_border_hole and
@@ -4402,6 +4527,8 @@ int main(int argc, char* argv[]) {
     ok = test_offscreen_margin(&fixture);
   } else if (strcmp(argv[1], "blur-bounds") == 0) {
     ok = test_blur_bounds(&fixture);
+    ok &= test_glass_inputs(&fixture);
+    ok &= test_clipped_backdrop(&fixture, FX_EFFECT_BACKDROP, FX_SLOT_WINDOW);
   } else if (strcmp(argv[1], "border-color-damage") == 0) {
     ok = test_border_color_damage(&fixture);
   } else if (strcmp(argv[1], "border-geometry") == 0) {
