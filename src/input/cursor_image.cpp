@@ -80,7 +80,7 @@ namespace umbriel {
   }
 
   void Cursor::applyClientCursor() {
-    if (!m_clientCursorKnown) {
+    if (!m_clientCursorKnown || m_server->seat()->wlr()->pointer_state.focused_surface == nullptr) {
       setXcursor("default");
       return;
     }

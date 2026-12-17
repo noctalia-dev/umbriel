@@ -1815,6 +1815,10 @@ namespace umbriel {
       setCompositorCursor(nullptr);
       return;
     }
+    if (const Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
+      setCompositorCursor(overview->desiredCursor());
+      return;
+    }
 
     uint32_t resizeEdges = 0;
     if (const auto* grab = std::get_if<FloatingResizeGrab>(&m_grab)) {
