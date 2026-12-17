@@ -283,6 +283,8 @@ namespace umbriel {
                     KeyDescription("enum").withValues({"animation", "border", "window", "backdrop", "screen", "cursor"})
                 );
                 add("shader", KeyDescription("string").withFormat("path"));
+                add("passes", KeyDescription("array_of_tables"));
+                add("passes[].shader", KeyDescription("string").withFormat("path"));
                 add("palette", KeyDescription("bool"));
                 add("backdrop_input", KeyDescription("table"));
                 add("backdrop_input.blur_radius", KeyDescription("int").withRange(0, 16));

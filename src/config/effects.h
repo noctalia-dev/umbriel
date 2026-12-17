@@ -2,6 +2,7 @@
 
 #include "config/config_diag.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -100,12 +101,7 @@ namespace umbriel {
       if (shader.code.empty()) {
         return true;
       }
-      for (const auto& pass : passes) {
-        if (pass.code.empty()) {
-          return true;
-        }
-      }
-      return false;
+      return std::ranges::any_of(passes, [](const auto& pass) { return pass.code.empty(); });
     }
     bool operator==(const EffectPreset&) const = default;
   };

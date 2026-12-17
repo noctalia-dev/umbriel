@@ -87,3 +87,17 @@ read -r cr cg cb < <(sample "$((x+w/2))" "$((y+3))")
   echo "native material inputs/frame: title=$tr,$tg,$tb client=$cr,$cg,$cb"; exit 1;
 }
 echo 'tail-only scheduling, atomic failure/repair and native blur material inputs verified'
+# Disabling the native kernel must not disable the independent window material.
+cat > "$UMBRIEL_RUNTIME_DIR/finish.glsl" <<'GLSL'
+vec4 window(vec2 uv) { return vec4(1, 0, 0, 1); }
+GLSL
+cp "$UMBRIEL_CONFIG" "$UMBRIEL_RUNTIME_DIR/native-material.toml"
+for setting in 'radius = 0' 'passes = 0'; do
+  cp "$UMBRIEL_RUNTIME_DIR/native-material.toml" "$UMBRIEL_CONFIG"
+  sed -i "/^\\[appearance.blur\\]/a $setting" "$UMBRIEL_CONFIG"
+  "$UMBRIEL" msg config-reload > /dev/null
+  capture
+  read -r r g b < <(sample "$((x+w/2))" "$((y+10))")
+  ((r > 235 && g < 5 && b < 5)) || { echo "window material lost with $setting: $r,$g,$b"; exit 1; }
+done
+echo 'window materials survive a disabled native blur kernel'

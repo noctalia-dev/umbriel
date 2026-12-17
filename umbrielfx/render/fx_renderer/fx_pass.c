@@ -1774,6 +1774,11 @@ void fx_render_pass_effect_in_place(struct fx_gles_render_pass* pass, const stru
   fx_render_pass_material_in_place(pass, composite, 1);
 }
 
+static struct fx_framebuffer* animation_backdrop(
+    struct fx_gles_render_pass* pass, const struct fx_render_blur_pass_options* fx_options, int padding,
+    bool* out_leased
+);
+
 void fx_render_pass_material_in_place(
     struct fx_gles_render_pass* pass, const struct fx_effect_composite* composites, size_t count
 ) {
@@ -1802,7 +1807,17 @@ void fx_render_pass_material_in_place(
   }
   pixman_region32_t region;
   pixman_region32_init_rect(&region, visible.x, visible.y, visible.width, visible.height);
-  const bool copied = fx_render_pass_read_to_buffer(pass, &region, source, pass->buffer);
+  // A lifecycle capture starts transparent. Include the scene beneath all
+  // enclosing captures, just as glass does, before sampling the underlay.
+  const struct fx_render_blur_pass_options backdrop_options = {
+      .tex_options.base = {.dst_box = in_place.box, .clip = &region},
+  };
+  bool backdrop_leased = false;
+  struct fx_framebuffer* backdrop = animation_backdrop(pass, &backdrop_options, 0, &backdrop_leased);
+  const bool copied = fx_render_pass_read_to_buffer(pass, &region, source, backdrop);
+  if (backdrop_leased) {
+    fx_scratch_release(pass->fx_offscreen_buffers, backdrop);
+  }
   pixman_region32_fini(&region);
   struct wlr_texture* texture =
       copied ? fx_texture_from_buffer(&pass->buffer->renderer->wlr_renderer, source->buffer) : NULL;
@@ -3718,6 +3733,7 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
     }
     buffer = acquire_scratch_buffer(pass, true, pass->buffer->buffer->width, pass->buffer->buffer->height);
     buffer_leased = buffer != NULL;
+    bool material_ok = false;
     if (texture != NULL && buffer != NULL) {
       struct fx_framebuffer* saved = pass->buffer;
       const bool suppress_updated = pass->suppress_updated;
@@ -3730,7 +3746,7 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
         stages[i + 1] = fx_options->materials[i];
         stages[i + 1].blurred_texture = glass.blurred_texture;
       }
-      material_composite(pass, stages, 1 + fx_options->material_count, texture, &glass.box);
+      material_ok = material_composite(pass, stages, 1 + fx_options->material_count, texture, &glass.box);
       fx_render_stage_end(pass->timer, material_stage);
       pass->buffer = saved;
       pass->suppress_updated = suppress_updated;
@@ -3746,7 +3762,7 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
     if (source_leased) {
       fx_scratch_release(fbos, source);
     }
-    if (texture == NULL || buffer == NULL) {
+    if (!material_ok) {
       pass->animation_failed = true;
       goto finish;
     }
@@ -3845,9 +3861,9 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
       stages[i].blurred_texture = wlr_texture;
       stages[i].blurred_divisor = 1;
     }
-    if (raw_texture != NULL) {
-      material_composite(pass, stages, fx_options->material_count, wlr_texture, &tex_options->base.dst_box);
-    } else {
+    const bool material_ok = raw_texture != NULL
+        && material_composite(pass, stages, fx_options->material_count, wlr_texture, &tex_options->base.dst_box);
+    if (!material_ok) {
       pass->animation_failed = true;
     }
     if (raw_texture != NULL) {
@@ -3859,6 +3875,12 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
     pass->buffer = target;
     pass->suppress_updated = suppress;
     fx_framebuffer_bind(target);
+    if (!material_ok) {
+      // Never composite an unwritten scratch target after allocation/import failure.
+      fx_scratch_release(fbos, material);
+      wlr_texture_destroy(wlr_texture);
+      goto finish;
+    }
     wlr_texture_destroy(wlr_texture);
     if (buffer_leased) {
       fx_scratch_release(fbos, buffer);

@@ -166,7 +166,20 @@ namespace umbriel {
     };
     // The enabled glass/blur node owns the complete material rectangle. Its
     // continuations run before the single final mask, including an attached SSD.
-    const bool shared = !input.backdrops.empty() && input.backdrops[0] != nullptr && input.backdrops[0]->enabled;
+    const auto materialTarget = [&](wlr_scene_node* node) {
+      if (node == nullptr || !node->enabled) {
+        return false;
+      }
+      if (registry.preset(m_backdrop, EffectKind::Backdrop) != nullptr) {
+        return true;
+      }
+      const auto& blur = config().appearance.blur;
+      const auto* target = wlr_scene_blur_from_node(node);
+      // An enabled node can still have a disabled native kernel. In that case
+      // keep the independent window effect on its surface fallback.
+      return blur.enabled && blur.radius > 0 && blur.passes > 0 && target->strength > 0 && target->alpha > 0;
+    };
+    const bool shared = !input.backdrops.empty() && materialTarget(input.backdrops[0]);
     if (shared) {
       clearWindowEffectSlots(input.surface);
     } else {
@@ -177,7 +190,7 @@ namespace umbriel {
       if (node == nullptr) {
         continue;
       }
-      const bool enabled = shared && node->enabled;
+      const bool enabled = shared && materialTarget(node);
       bindSlot(node, FX_SLOT_MATERIAL_WINDOW, windowPreset, enabled ? windowShader : nullptr, input.seconds);
       bindSlot(node, FX_SLOT_MATERIAL_OVERLAY, overlayPreset, enabled ? overlayShader : nullptr, borderSeconds);
     }

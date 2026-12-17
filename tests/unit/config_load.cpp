@@ -6422,7 +6422,7 @@ UMBRIEL_TEST(materialPassesLoadReloadAndRejectAmbiguity) {
   std::string entries;
   for (int i = 0; i < 9; ++i) {
     entries += "{shader='head.glsl'},";
-    tree.write("config.toml", base + "passes = [" + entries + "]\n");
+    tree.write("config.toml", std::format("{}passes = [{}]\n", base, entries));
     CHECK(store.reload().success);
     CHECK_EQ(store.config().effects.presets[0].inert(), i == 8);
   }

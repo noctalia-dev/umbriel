@@ -2345,7 +2345,8 @@ static bool test_window_underlay(struct fixture* fixture) {
 static bool test_material_passes(struct fixture* fixture) {
   bool ok = true;
   const float clear[4] = {0, 0, 0, 0.0001f}, blue[4] = {0, 0, 1, 1};
-  for (int backdrop = 0; backdrop < 2; ++backdrop) {
+  for (int mode = 0; mode < 4; ++mode) {
+    const bool backdrop = mode % 2;
     const enum fx_effect_kind kind = backdrop ? FX_EFFECT_BACKDROP : FX_EFFECT_WINDOW;
     struct fx_effect_shader* head = fx_effect_shader_create(
         fixture->renderer, kind,
@@ -2365,8 +2366,17 @@ static bool test_material_passes(struct fixture* fixture) {
     struct wlr_scene* scene = wlr_scene_create();
     struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
     wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, blue);
-    struct wlr_scene_node* node = backdrop ? &wlr_scene_blur_create(&scene->tree, 8, 8)->node
-                                           : &wlr_scene_rect_create(&scene->tree, 8, 8, clear)->node;
+    struct wlr_scene_tree* frame = wlr_scene_tree_create(&scene->tree);
+    struct wlr_scene_node* node =
+        backdrop ? &wlr_scene_blur_create(frame, 8, 8)->node : &wlr_scene_rect_create(frame, 8, 8, clear)->node;
+    if (mode >= 2) {
+      struct fx_effect_shader* identity = fx_effect_shader_create(
+          fixture->renderer, FX_EFFECT_ANIMATION, "vec4 animation(vec2 uv) { return umbriel_sample(uv); }",
+          "material-capture"
+      );
+      wlr_scene_node_set_animation(&frame->node, FX_SLOT_WINDOWS_IN, identity, NULL);
+      fx_effect_shader_unref(identity);
+    }
     wlr_scene_node_set_position(node, 4, 4);
     wlr_scene_node_set_animation(node, FX_SLOT_WINDOW, head, NULL);
     struct wlr_output_state state;

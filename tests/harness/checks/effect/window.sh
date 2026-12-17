@@ -84,12 +84,12 @@ EOF
 
 "$UMBRIEL" clock-freeze
 spawn window-rest 0x40400000
-# Without glass, the opening capture is empty when the shader runs. The
-# quarter-red client draws unchanged and then composites over the blue desktop.
+# An opening capture must expose the same backdrop as the resting window.
+# Blue swaps to red beneath the unchanged quarter-red client, so the result is red.
 "$UMBRIEL" clock-advance 500
 read -r r g b < <(centre)
-if (( r < 45 || r > 85 || b < 170 || b > 210 )); then
-  echo "inside the opening capture the effect altered the client: $r $g $b"
+if (( r < 240 || g > 15 || b > 15 )); then
+  echo "inside the opening capture the effect lost its backdrop: $r $g $b"
   exit 1
 fi
 # At rest the blue desktop is swapped to red before the unchanged red client draws.
@@ -102,13 +102,13 @@ if (( r < 240 || b > 15 )); then
 fi
 rest_x=$x rest_y=$y rest_w=$w rest_h=$h rest_id=$id
 
-# Closing snapshots preserve the same client-before-final-composition contract.
+# The closing snapshot retains its red underlay as the whole window fades over blue.
 "$UMBRIEL" msg window-close "$rest_id" > /dev/null
 "$UMBRIEL" clock-advance 200
 x=$rest_x y=$rest_y w=$rest_w h=$rest_h
 read -r r g b < <(centre)
-if (( r < 40 || r > 85 || b < 170 || b > 220 )); then
-  echo "the close snapshot altered the client: $r $g $b"
+if (( r < 215 || r > 245 || g > 15 || b < 10 || b > 45 )); then
+  echo "the close snapshot lost its underlay or fade: $r $g $b"
   exit 1
 fi
 "$UMBRIEL" clock-advance 3000
