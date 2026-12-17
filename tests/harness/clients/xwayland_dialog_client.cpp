@@ -14,6 +14,7 @@
 #include <unistd.h>
 #include <utility>
 #include <xcb/xcb.h>
+#include <xcb/xfixes.h>
 
 namespace {
   struct Window {
@@ -38,6 +39,8 @@ namespace {
         {.width = 480, .height = 320, .name = "xwayland-dialog-child"},
     }};
     std::string commands;
+    bool xfixesChecked = false;
+    bool xfixesAvailable = false;
     bool running = true;
   };
 
@@ -155,6 +158,77 @@ namespace {
     std::println("state label={} input={} active={}", label, windowName(state, input), windowName(state, activeWindow));
   }
 
+  bool ensureXfixes(State& state) {
+    if (state.xfixesChecked) {
+      return state.xfixesAvailable;
+    }
+    state.xfixesChecked = true;
+    const xcb_query_extension_reply_t* extension = xcb_get_extension_data(state.connection, &xcb_xfixes_id);
+    if (extension == nullptr || extension->present == 0) {
+      return false;
+    }
+    const auto cookie = xcb_xfixes_query_version(state.connection, 5, 0);
+    xcb_xfixes_query_version_reply_t* reply = xcb_xfixes_query_version_reply(state.connection, cookie, nullptr);
+    state.xfixesAvailable = reply != nullptr && reply->major_version >= 4;
+    std::free(reply);
+    return state.xfixesAvailable;
+  }
+
+  void reportPointer(const State& state, std::string_view label) {
+    const auto cookie = xcb_query_pointer(state.connection, state.screen->root);
+    xcb_query_pointer_reply_t* reply = xcb_query_pointer_reply(state.connection, cookie, nullptr);
+    if (reply == nullptr) {
+      std::println(stderr, "xwayland-dialog-client: could not query the pointer");
+      return;
+    }
+    std::println("pointer label={} x={} y={}", label, reply->root_x, reply->root_y);
+    std::free(reply);
+  }
+
+  void lockPointer(State& state) {
+    if (!ensureXfixes(state)) {
+      std::println(stderr, "xwayland-dialog-client: XFixes extension is unavailable");
+      state.running = false;
+      return;
+    }
+    const xcb_window_t parent = state.windows[0].id;
+    if (xcb_generic_error_t* error =
+            xcb_request_check(state.connection, xcb_xfixes_hide_cursor_checked(state.connection, parent));
+        error != nullptr) {
+      std::println(
+          stderr,
+          "xwayland-dialog-client: hiding the cursor failed with X11 error {} (major={} minor={} sequence={} "
+          "resource=0x{:x})",
+          error->error_code, error->major_code, error->minor_code, error->sequence, error->resource_id
+      );
+      std::free(error);
+      state.running = false;
+      return;
+    }
+    const auto cookie = xcb_grab_pointer(
+        state.connection, 0, parent, XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE, XCB_GRAB_MODE_ASYNC,
+        XCB_GRAB_MODE_ASYNC, parent, XCB_CURSOR_NONE, XCB_CURRENT_TIME
+    );
+    xcb_grab_pointer_reply_t* reply = xcb_grab_pointer_reply(state.connection, cookie, nullptr);
+    if (reply == nullptr || reply->status != XCB_GRAB_STATUS_SUCCESS) {
+      const auto status = reply != nullptr ? reply->status : static_cast<uint8_t>(0xff);
+      std::free(reply);
+      std::println(stderr, "xwayland-dialog-client: pointer grab failed with status {}", status);
+      state.running = false;
+      return;
+    }
+    std::free(reply);
+    xcb_flush(state.connection);
+    std::println("lock-requested");
+  }
+
+  void unlockPointer(State& state) {
+    xcb_ungrab_pointer(state.connection, XCB_CURRENT_TIME);
+    xcb_xfixes_show_cursor(state.connection, state.windows[0].id);
+    xcb_flush(state.connection);
+    std::println("unlock-requested");
+  }
+
   void readCommands(State& state) {
     std::array<char, 1024> buffer{};
     const ssize_t size = read(STDIN_FILENO, buffer.data(), buffer.size());
@@ -183,6 +257,12 @@ namespace {
         std::println("unmap-dialog-requested");
       } else if (command.starts_with("state ")) {
         reportState(state, std::string_view(command).substr(6));
+      } else if (command.starts_with("pointer ")) {
+        reportPointer(state, std::string_view(command).substr(8));
+      } else if (command == "lock") {
+        lockPointer(state);
+      } else if (command == "unlock") {
+        unlockPointer(state);
       } else if (command == "quit") {
         state.running = false;
       } else if (!command.empty()) {

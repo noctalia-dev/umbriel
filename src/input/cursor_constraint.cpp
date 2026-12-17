@@ -24,8 +24,14 @@ namespace {
         walk = popup->parent != nullptr ? wlr_surface_get_root_surface(popup->parent) : nullptr;
         continue;
       }
-      if (wlr_xwayland_surface* xsurface = wlr_xwayland_surface_try_from_wlr_surface(walk);
-          xsurface != nullptr && xsurface->parent != nullptr && xsurface->parent->surface != nullptr) {
+      if (wlr_xwayland_surface* xsurface = wlr_xwayland_surface_try_from_wlr_surface(walk)) {
+        // A managed X11 window is its own window boundary even when it is a
+        // transient child; only unmanaged X11 popups share their owner's window.
+        if (umbriel::View::fromSurface(walk) != nullptr
+            || xsurface->parent == nullptr
+            || xsurface->parent->surface == nullptr) {
+          return walk;
+        }
         walk = wlr_surface_get_root_surface(xsurface->parent->surface);
         continue;
       }

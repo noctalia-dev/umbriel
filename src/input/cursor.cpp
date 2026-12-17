@@ -1009,8 +1009,6 @@ namespace umbriel {
       clearConstraint();
     }
     if (m_activeConstraint != nullptr && m_activeConstraint->type == WLR_POINTER_CONSTRAINT_V1_LOCKED) {
-      // Self-heal if a focus change did not cross a surface and left the pointer locked.
-      syncConstraintWithKeyboardFocus(m_server->seat()->wlr()->keyboard_state.focused_surface);
       return;
     }
 
@@ -1038,8 +1036,6 @@ namespace umbriel {
       clearConstraint();
     }
     if (m_activeConstraint != nullptr && m_activeConstraint->type == WLR_POINTER_CONSTRAINT_V1_LOCKED) {
-      // Same self-heal as the relative path; absolute devices can alter focus without relative motion.
-      syncConstraintWithKeyboardFocus(m_server->seat()->wlr()->keyboard_state.focused_surface);
       return;
     }
 
