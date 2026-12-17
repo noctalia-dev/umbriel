@@ -1,8 +1,13 @@
 #include "server/syncobj_acquire_barrier.h"
 
+#include "output/scanout_surface.h"
+#include "server/syncobj_superseded_release.h"
 #include "wlr.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <memory>
+#include <utility>
 #include <vector>
 #include <xf86drm.h>
 
@@ -11,6 +16,10 @@ namespace umbriel {
   namespace {
 
     struct SurfaceWatch;
+
+    struct TimelineDeleter {
+      void operator()(wlr_drm_syncobj_timeline* timeline) const { wlr_drm_syncobj_timeline_unref(timeline); }
+    };
 
     struct AcquireLock {
       wlr_drm_syncobj_timeline_waiter waiter{};
@@ -22,6 +31,8 @@ namespace umbriel {
       wlr_surface* surface = nullptr;
       wl_event_loop* loop = nullptr;
       std::vector<AcquireLock*> locks;
+      std::unique_ptr<wlr_drm_syncobj_timeline, TimelineDeleter> previous;
+      uint64_t previousPoint = 0;
       wl_listener clientCommit{};
       wl_listener destroy{};
     };
@@ -34,6 +45,7 @@ namespace umbriel {
       std::erase(watch->locks, lock);
       const uint32_t seq = lock->seq;
       delete lock;
+      SyncobjSupersededRelease::scheduleAfterUnlock(watch->surface);
       // May apply the cached state, and with it every later one no other lock holds back.
       wlr_surface_unlock_cached(watch->surface, seq);
     }
@@ -42,14 +54,31 @@ namespace umbriel {
       SurfaceWatch* watch;
       watch = wl_container_of(listener, watch, clientCommit);
       wlr_surface* surface = watch->surface;
-      if ((surface->pending.committed & WLR_SURFACE_STATE_BUFFER) == 0 || surface->pending.buffer == nullptr) {
+      if ((surface->pending.committed & WLR_SURFACE_STATE_BUFFER) == 0) {
         return;
       }
       uint64_t point = 0;
-      wlr_drm_syncobj_timeline* timeline =
-          umbrielfx_linux_drm_syncobj_state_acquire_point(surface, &surface->pending, &point);
+      auto* timeline = surface->pending.buffer != nullptr
+          ? umbrielfx_linux_drm_syncobj_state_acquire_point(surface, &surface->pending, &point)
+          : nullptr;
       if (timeline == nullptr) {
+        watch->previous.reset();
         return;
+      }
+
+      // Use submission order, not surface->current: several commits can already be cached. Keep the
+      // incoming point even when waiting on it, so switching into scanout never skips a dependency.
+      auto previous = std::move(watch->previous);
+      watch->previous.reset(wlr_drm_syncobj_timeline_ref(timeline));
+      const uint64_t previousPoint = std::exchange(watch->previousPoint, point);
+      if (wl_list_empty(&surface->pending.frame_callback_list) && ScanoutSurface::active(surface)) {
+        // KMS still waits on the incoming fence. Don't let a third unfinished frame replace the
+        // second while the first is flipping. wlroots handles materialization of the incoming point.
+        timeline = previous.get();
+        point = previousPoint;
+        if (timeline == nullptr) {
+          return;
+        }
       }
       // WAIT_FOR_SUBMIT reports a point that has not materialized yet as unsignalled instead of failing.
       bool signalled = false;
@@ -83,6 +112,16 @@ namespace umbriel {
     }
 
   } // namespace
+
+  bool SyncobjAcquireBarrier::holds(wlr_surface* surface, uint32_t seq) {
+    wl_listener* listener = wl_signal_get(&surface->events.client_commit, onClientCommit);
+    if (listener == nullptr) {
+      return false;
+    }
+    SurfaceWatch* watch;
+    watch = wl_container_of(listener, watch, clientCommit);
+    return std::ranges::any_of(watch->locks, [seq](const AcquireLock* lock) { return lock->seq == seq; });
+  }
 
   SyncobjAcquireBarrier::SyncobjAcquireBarrier(wlr_compositor* compositor) {
     m_newSurface.notify = onNewSurface;

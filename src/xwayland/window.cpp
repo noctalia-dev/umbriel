@@ -46,6 +46,8 @@ namespace umbriel {
     wl_signal_add(&xsurface->events.set_override_redirect, &m_setOverrideRedirect);
     m_setWindowType.notify = onSetWindowType;
     wl_signal_add(&xsurface->events.set_window_type, &m_setWindowType);
+    m_setSizeHints.notify = onSetSizeHints;
+    wl_signal_add(&xsurface->events.set_size_hints, &m_setSizeHints);
     m_requestConfigure.notify = onRequestConfigure;
     wl_signal_add(&xsurface->events.request_configure, &m_requestConfigure);
   }
@@ -57,7 +59,8 @@ namespace umbriel {
 
   void XwaylandWindow::removeListeners() {
     for (wl_listener* listener :
-         {&m_associate, &m_dissociate, &m_destroy, &m_setOverrideRedirect, &m_setWindowType, &m_requestConfigure}) {
+         {&m_associate, &m_dissociate, &m_destroy, &m_setOverrideRedirect, &m_setWindowType, &m_setSizeHints,
+          &m_requestConfigure}) {
       if (listener->link.next != nullptr) {
         wl_list_remove(&listener->link);
         listener->link = {};
@@ -88,6 +91,16 @@ namespace umbriel {
   void XwaylandWindow::onSetWindowType(wl_listener* listener, void* /*data*/) {
     XwaylandWindow* self = wl_container_of(listener, self, m_setWindowType); // NOLINT(modernize-use-auto)
     self->updateClassification();
+    if (self->m_view != nullptr) {
+      self->m_view->reconcileAttachment();
+    }
+  }
+
+  void XwaylandWindow::onSetSizeHints(wl_listener* listener, void* /*data*/) {
+    XwaylandWindow* self = wl_container_of(listener, self, m_setSizeHints); // NOLINT(modernize-use-auto)
+    if (self->m_view != nullptr) {
+      self->m_view->reconcileAttachment();
+    }
   }
 
   void XwaylandWindow::onRequestConfigure(wl_listener* listener, void* data) {
@@ -191,6 +204,7 @@ namespace umbriel {
       m_unmanaged = std::make_unique<XwaylandUnmanaged>(m_server, m_xsurface, m_captureBlockedBeforePopup);
     } else {
       m_view = &m_server.adoptView(std::make_unique<View>(m_server, m_xsurface));
+      // A reclassified window keeps its mapped surface; the replacement view catches up once it is registered.
       if (m_xsurface->surface->mapped && !m_view->mapped()) {
         m_view->handleMap();
       }
@@ -230,6 +244,7 @@ namespace umbriel {
     if (View* view = m_view) {
       m_view = nullptr;
       if (view->mapped()) {
+        // Full unmap cleanup without a close snapshot: the window may live on in a replacement wrapper.
         view->handleUnmap(false);
       }
       view->roleDestroyed();

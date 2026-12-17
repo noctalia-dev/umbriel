@@ -1211,14 +1211,31 @@ namespace umbriel {
   }
 
   void ScratchpadManager::hideAll() {
-    std::vector<std::string> visible;
+    m_hiddenByHideAll.clear();
     for (const auto& [name, scratchpad] : m_scratchpads) {
       if (scratchpad.visible) {
-        visible.push_back(name);
+        m_hiddenByHideAll.push_back({.name = name, .solo = scratchpad.solo, .active = scratchpad.active});
       }
     }
-    for (const std::string& name : visible) {
-      setVisible(name, false, false);
+    for (const HiddenPad& pad : m_hiddenByHideAll) {
+      setVisible(pad.name, false, true);
+    }
+  }
+
+  void ScratchpadManager::restoreHidden() {
+    for (const HiddenPad& pad : std::exchange(m_hiddenByHideAll, {})) {
+      Scratchpad* scratchpad = findScratchpad(pad.name);
+      // A pad shown meanwhile, moved off every output, or emptied stays as it is.
+      if (scratchpad == nullptr || scratchpad->visible || scratchpad->output == nullptr || !hasEntries(pad.name)) {
+        continue;
+      }
+      // The window the pad showed alone may have left it meanwhile; the pointer is only compared, never followed.
+      const bool soloStayed = std::ranges::any_of(m_entries, [&pad](const Entry& entry) {
+        return entry.view == pad.solo && entry.scratchpad == pad.name;
+      });
+      scratchpad->solo = soloStayed ? pad.solo : nullptr;
+      scratchpad->active = pad.active;
+      setVisible(pad.name, true, true);
     }
   }
 
@@ -1435,8 +1452,8 @@ namespace umbriel {
     std::erase(m_hidingViews, view);
 
     view->setInScratchpad(false);
-    Output* restoreOutput =
-        target != nullptr ? target->group()->output() : m_server->outputFromName(entry.returnOutput);
+    Output* restoreOutput = target != nullptr && target->attached() ? target->group()->output()
+                                                                    : m_server->outputFromName(entry.returnOutput);
     if (restoreOutput == nullptr) {
       restoreOutput = scratchpadOutput;
     }
@@ -1479,16 +1496,18 @@ namespace umbriel {
       } else {
         if (const auto anchor = entry.returnWorkspaceAnchor.lock(); anchor != nullptr && anchor->workspace != nullptr) {
           Workspace* saved = anchor->workspace;
-          Output* output = saved->group()->output();
-          if (saved->displacedWorkspace() && output->desktopEnabled() && output->wlr()->enabled) {
-            workspace = saved;
+          if (saved->attached() && saved->displacedWorkspace()) {
+            Output* output = saved->group()->output();
+            if (output->desktopEnabled() && output->wlr()->enabled) {
+              workspace = saved;
+            }
           }
         }
         if (workspace == nullptr) {
           workspace = m_server->displacedWorkspaceDestination(origin, restoreOutput);
         }
       }
-      if (workspace != nullptr) {
+      if (workspace != nullptr && workspace->attached()) {
         restoreOutput = workspace->group()->output();
       }
     }

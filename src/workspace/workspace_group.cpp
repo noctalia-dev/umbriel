@@ -709,6 +709,7 @@ namespace umbriel {
       return false;
     }
     const bool emptyAbove = config().workspaces.emptyAbove;
+    // The leading and trailing sentinels are never reclaimed.
     const size_t start = emptyAbove ? 1 : 0;
     const size_t end = m_workspaces.size() > 1 ? m_workspaces.size() - 1 : 0;
     for (size_t i = start; i < end; ++i) {

@@ -89,11 +89,23 @@ int main(void) {
     fixture_finish(&fixture);
     return 77;
   }
-  const uint32_t formats[] = {DRM_FORMAT_ABGR8888, DRM_FORMAT_XRGB2101010, DRM_FORMAT_XBGR2101010};
-  bool ok = true;
-  for (size_t i = 0; i < sizeof(formats) / sizeof(formats[0]); i++) {
-    ok = test_hdr_capture(&fixture, formats[i]) && ok;
+  bool ok = test_hdr_capture(&fixture, DRM_FORMAT_ABGR8888);
+  // HDR outputs commit whichever of these the backend accepts. Some GBM drivers
+  // (NVIDIA) advertise XR30 as a render format but cannot allocate it, so only
+  // formats the allocator can create are exercised, and at least one must be.
+  const uint32_t ten_bit_formats[] = {DRM_FORMAT_XRGB2101010, DRM_FORMAT_XBGR2101010};
+  size_t ten_bit_tested = 0;
+  for (size_t i = 0; i < sizeof(ten_bit_formats) / sizeof(ten_bit_formats[0]); i++) {
+    struct wlr_buffer* probe = create_output_buffer(&fixture, ten_bit_formats[i], TEST_WIDTH, TEST_HEIGHT);
+    if (probe == NULL) {
+      fprintf(stderr, "SKIP: HDR capture format 0x%08X cannot be allocated here\n", ten_bit_formats[i]);
+      continue;
+    }
+    wlr_buffer_drop(probe);
+    ten_bit_tested++;
+    ok = test_hdr_capture(&fixture, ten_bit_formats[i]) && ok;
   }
+  ok = check(ten_bit_tested > 0, "allocate a 10-bit HDR capture format") && ok;
   fixture_finish(&fixture);
   return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }
