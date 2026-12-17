@@ -164,7 +164,23 @@ namespace umbriel {
       bindSlot(node, FX_SLOT_WINDOW, windowPreset, windowShader, input.seconds);
       bindSlot(node, FX_SLOT_OVERLAY, overlayPreset, overlayShader, borderSeconds);
     };
-    bind(input.surface);
+    // The enabled glass/blur node owns the complete material rectangle. Its
+    // continuations run before the single final mask, including an attached SSD.
+    const bool shared = !input.backdrops.empty() && input.backdrops[0] != nullptr && input.backdrops[0]->enabled;
+    if (shared) {
+      clearWindowEffectSlots(input.surface);
+    } else {
+      bind(input.surface);
+    }
+    for (size_t i = 0; i < std::min(input.backdrops.size(), size_t{2}); ++i) {
+      auto* node = input.backdrops[i];
+      if (node == nullptr) {
+        continue;
+      }
+      const bool enabled = shared && node->enabled;
+      bindSlot(node, FX_SLOT_MATERIAL_WINDOW, windowPreset, enabled ? windowShader : nullptr, input.seconds);
+      bindSlot(node, FX_SLOT_MATERIAL_OVERLAY, overlayPreset, enabled ? overlayShader : nullptr, borderSeconds);
+    }
     // The isolated toplevel capture shows window effects only when effects are included in captures.
     if (config().effects.inCapture) {
       if (input.captureSurface != nullptr) {

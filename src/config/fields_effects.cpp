@@ -87,8 +87,43 @@ namespace umbriel {
         }
         if (shader.source) {
           preset.shader = std::move(*shader.source);
-        } else if (keys.node("shader") == nullptr) {
+        } else if (keys.node("shader") == nullptr && keys.node("passes") == nullptr) {
           warnAt(declaration.source, "{} has no shader; the preset is inert", path);
+        }
+        if (*kind == EffectKind::Window || *kind == EffectKind::Backdrop) {
+          if (const toml::node* passes = keys.take("passes")) {
+            const auto* list = passes->as_array();
+            if (keys.node("shader") != nullptr || list == nullptr || list->empty() || list->size() > 8) {
+              warnAt(
+                  passes->source(), "{}: passes requires 1-8 shader tables and cannot be combined with shader", path
+              );
+              preset.shader = {};
+            } else {
+              for (size_t i = 0; i < list->size(); ++i) {
+                ShaderSource source;
+                if (const auto* table = (*list)[i].as_table()) {
+                  Section pass(*table, std::format("{}.passes[{}]", path, i), configStore().mutableDiagnostics());
+                  auto read = readShaderSource(pass, "shader", configStore().mutableDiagnostics());
+                  for (auto& watched : read.watchPaths) {
+                    configStore().addWatchPath(std::move(watched));
+                  }
+                  if (read.source) {
+                    source = std::move(*read.source);
+                  }
+                  if (pass.node("shader") == nullptr) {
+                    warnAt((*list)[i].source(), "{}.passes[{}] requires shader", path, i);
+                  }
+                } else {
+                  warnAt((*list)[i].source(), "{}.passes[{}] must be a shader table", path, i);
+                }
+                if (i == 0) {
+                  preset.shader = std::move(source);
+                } else {
+                  preset.passes.push_back(std::move(source));
+                }
+              }
+            }
+          }
         }
         keys.boolean("palette", preset.palette);
         // The preset moves into the vector; register the overlay reference by index after the push.

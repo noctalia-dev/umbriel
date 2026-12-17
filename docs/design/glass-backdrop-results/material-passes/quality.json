@@ -1,0 +1,22 @@
+{
+  "maximum_8bit_channel_delta_vs_single": {
+    "640": {
+      "before": 0,
+      "split": 1,
+      "identity4": 0,
+      "identity8": 0
+    },
+    "960": {
+      "before": 0,
+      "split": 1,
+      "identity4": 0,
+      "identity8": 0
+    },
+    "1440": {
+      "before": 0,
+      "split": 1,
+      "identity4": 0,
+      "identity8": 0
+    }
+  }
+}

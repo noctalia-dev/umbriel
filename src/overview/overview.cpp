@@ -1756,6 +1756,9 @@ namespace umbriel {
       }
       if (card.view->effects().needsSurface()) {
         wlr_scene_node_copy_animations_for_snapshot(&surfaces->node, &card.surfaceTree->node);
+        if (auto* blur = card.blur.node(); blur != nullptr && blur->node.enabled) {
+          wlr_scene_node_copy_animations_for_snapshot(&surfaces->node, &blur->node);
+        }
       }
     }
 

@@ -1219,3 +1219,10 @@ foreach effect : ['animation/reveal', 'animation/squash', 'animation/workspace_w
     install_dir: get_option('datadir') / 'umbriel' / 'effects' / effect,
   )
 endforeach
+
+install_data(
+  'examples/effects/backdrop/glass-multipass/effect.toml',
+  'examples/effects/backdrop/glass-multipass/refract.glsl',
+  'examples/effects/backdrop/glass-multipass/finish.glsl',
+  install_dir: get_option('datadir') / 'umbriel/effects/backdrop/glass-multipass',
+)

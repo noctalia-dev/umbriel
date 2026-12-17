@@ -6391,3 +6391,43 @@ UMBRIEL_TEST(nativeCombinedBlurIsOptInAndReloadable) {
   CHECK(store.reload().success);
   CHECK(!store.config().appearance.blur.includeTitleBar);
 }
+
+UMBRIEL_TEST(materialPassesLoadReloadAndRejectAmbiguity) {
+  const TempConfigTree tree;
+  tree.write("head.glsl", "vec4 window(vec2 uv) { return umbriel_sample(uv); }");
+  tree.write("tail.glsl", "vec4 window(vec2 uv) { return vec4(1); }");
+  const std::string base = "[effects.preset.material]\nkind = 'window'\n";
+  const std::string chain = "passes = [{shader='head.glsl'}, {shader='tail.glsl'}]\n";
+  tree.write("config.toml", base + chain);
+  auto& store = umbriel::configStore();
+  store.setRootPath(tree.path("config.toml"), true);
+  CHECK(store.reload().success);
+  const auto before = store.config().effects;
+  CHECK_EQ(before.presets[0].passes.size(), 1U);
+  CHECK(!before.presets[0].inert());
+  tree.write("tail.glsl", "vec4 window(vec2 uv) { return vec4(0); }");
+  CHECK(store.reload().success);
+  CHECK(before != store.config().effects);
+  tree.write("config.toml", base + "shader = 'head.glsl'\n" + chain);
+  CHECK(store.reload().success);
+  CHECK(store.config().effects.presets[0].inert());
+  CHECK(containsDiagnostic(store, "cannot be combined"));
+  tree.write("config.toml", base + "passes = [{shader='head.glsl'}, {shader='missing.glsl'}]\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().effects.presets[0].inert());
+  tree.write("config.toml", base + "passes = []\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().effects.presets[0].inert());
+  CHECK(containsDiagnostic(store, "1-8"));
+  std::string entries;
+  for (int i = 0; i < 9; ++i) {
+    entries += "{shader='head.glsl'},";
+    tree.write("config.toml", base + "passes = [" + entries + "]\n");
+    CHECK(store.reload().success);
+    CHECK_EQ(store.config().effects.presets[0].inert(), i == 8);
+  }
+  tree.write("config.toml", base + "passes = [{shader='head.glsl'}, {}]\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().effects.presets[0].inert());
+  CHECK(containsDiagnostic(store, "requires shader"));
+}

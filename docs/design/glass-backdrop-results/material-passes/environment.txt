@@ -1,0 +1,2 @@
+2026-12-15; debug build; 1920x1080 output; scale1; transform0; thin-line pattern2; 200 measured frames after10 warmup per process; two rounds, second reverses case order.
+GPU: NVIDIA GeForce RTX 5060 Laptop GPU/PCIe/SSE2; GL: OpenGL ES 3.2 NVIDIA 620.85.02

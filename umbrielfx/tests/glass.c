@@ -191,6 +191,33 @@ int main(int argc, char** argv) {
     if (!shader) {
       return 1;
     }
+    const char* tail_path = getenv("UMBRIEL_MATERIAL_TAIL");
+    const char* pass_count = getenv("UMBRIEL_MATERIAL_PASSES");
+    int count = pass_count != NULL ? atoi(pass_count) : (tail_path != NULL ? 2 : 1);
+    if (count < 1 || count > FX_MATERIAL_MAX_PASSES) {
+      return 2;
+    }
+    struct fx_effect_shader* tails[FX_MATERIAL_MAX_PASSES - 1] = {0};
+    for (int i = 0; i < count - 1; ++i) {
+      char* source = tail_path != NULL ? read_shader(tail_path) : NULL;
+      if (tail_path != NULL && source == NULL) {
+        return 1;
+      }
+      tails[i] = fx_effect_shader_create(
+          f.renderer, FX_EFFECT_BACKDROP,
+          source != NULL ? source : "vec4 backdrop(vec2 uv) { return umbriel_sample(uv); }", "benchmark-tail"
+      );
+      free(source);
+      if (tails[i] == NULL) {
+        return 1;
+      }
+    }
+    if (!fx_effect_shader_set_passes(shader, tails, count - 1)) {
+      return 1;
+    }
+    for (int i = 0; i < count - 1; ++i) {
+      fx_effect_shader_unref(tails[i]);
+    }
     if (getenv("UMBRIEL_GLASS_INPUT")) {
       const char* padding = getenv("UMBRIEL_GLASS_PADDING");
       fx_effect_shader_set_backdrop_input(shader, 5, 3, padding ? atoi(padding) : 32);

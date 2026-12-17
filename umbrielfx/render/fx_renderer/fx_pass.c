@@ -274,9 +274,18 @@ static void animation_history_handle_renderer_destroy(struct wl_listener* listen
   wl_list_remove(&output_history->renderer_destroy.link);
 }
 
-void fx_animation_history_init(struct fx_animation_history* history) { wl_list_init(&history->outputs); }
+void fx_animation_history_init(struct fx_animation_history* history) {
+  *history = (struct fx_animation_history){0};
+  wl_list_init(&history->outputs);
+}
 
 void fx_animation_history_finish(struct fx_animation_history* history) {
+  for (unsigned i = 0; i < history->pass_count; ++i) {
+    fx_animation_history_finish(&history->passes[i]);
+  }
+  free(history->passes);
+  history->passes = NULL;
+  history->pass_count = 0;
   struct fx_animation_output_history *output_history, *tmp;
   wl_list_for_each_safe(output_history, tmp, &history->outputs, link) {
     animation_output_history_destroy(output_history);
@@ -287,6 +296,9 @@ void fx_animation_history_finish(struct fx_animation_history* history) {
 void fx_animation_history_reset(struct fx_animation_history* history) { fx_animation_history_finish(history); }
 
 void fx_animation_history_reset_role(struct fx_animation_history* history, struct wlr_output* output, unsigned role) {
+  for (unsigned i = 0; i < history->pass_count; ++i) {
+    fx_animation_history_reset_role(&history->passes[i], output, role);
+  }
   struct fx_animation_output_history *output_history, *tmp;
   wl_list_for_each_safe(output_history, tmp, &history->outputs, link) {
     if (output_history->role == role && (output == NULL || output_history->output == output)) {
@@ -297,6 +309,10 @@ void fx_animation_history_reset_role(struct fx_animation_history* history, struc
 
 void fx_animation_history_move(struct fx_animation_history* destination, struct fx_animation_history* source) {
   fx_animation_history_finish(destination);
+  destination->passes = source->passes;
+  destination->pass_count = source->pass_count;
+  source->passes = NULL;
+  source->pass_count = 0;
   while (!wl_list_empty(&source->outputs)) {
     struct fx_animation_output_history* output_history = wl_container_of(source->outputs.next, output_history, link);
     wl_list_remove(&output_history->link);
@@ -915,7 +931,7 @@ static void draw_animation_texture(
     const float* corner_radius, const float* pointer, const struct fx_cursor_path* pointer_path, const float* audio,
     enum wl_output_transform transform, const pixman_region32_t* clip, struct wlr_texture* previous_texture,
     const struct wlr_box* previous_source_box, const float projection[9], bool blend, bool mark_updated,
-    struct wlr_texture* blurred_texture
+    struct wlr_texture* blurred_texture, const struct fx_effect_composite* material
 ) {
   TRACY_BOTH_ZONES_START(pass->buffer->renderer);
   struct fx_texture* texture = fx_get_texture(wlr_texture);
@@ -1036,20 +1052,34 @@ static void draw_animation_texture(
   wlr_matrix_multiply(sample_matrix, sample_matrix, inverse);
   glUniformMatrix3fv(shader->tex_proj, 1, GL_FALSE, uv_matrix);
   glUniformMatrix3fv(shader->sample_matrix, 1, GL_FALSE, sample_matrix);
-  if (shader->kind == FX_EFFECT_BACKDROP && (shader->backdrop_bounds >= 0 || shader->blurred_tex >= 0)) {
+  if (shader->kind == FX_EFFECT_WINDOW || shader->kind == FX_EFFECT_BACKDROP) {
+    struct wlr_texture* raw = material != NULL && material->raw_texture != NULL ? material->raw_texture : wlr_texture;
+    const struct wlr_box* raw_box = material != NULL && material->raw_texture != NULL ? &material->raw_box : source_box;
+    glUniform1i(shader->apply_mask, material == NULL || !material->mask_disabled);
+    glActiveTexture(GL_TEXTURE5);
+    glBindTexture(GL_TEXTURE_2D, fx_get_texture(raw)->tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+    glUniform1i(shader->raw_tex, 5);
+    wlr_matrix_identity(sample_matrix);
+    wlr_matrix_translate(sample_matrix, (float)raw_box->x / raw->width, (float)raw_box->y / raw->height);
+    wlr_matrix_scale(sample_matrix, (float)raw_box->width / raw->width, (float)raw_box->height / raw->height);
+    wlr_matrix_multiply(sample_matrix, sample_matrix, inverse);
+    glUniformMatrix3fv(shader->raw_sample_matrix, 1, GL_FALSE, sample_matrix);
     // Restrict new helpers to the declared sampling halo, clipped at the actual
     // scene boundary. Existing umbriel_sample retains its surface-local contract.
     const float padding = shader->backdrop_padding * animation_box_scale(box, logical_box);
-    float left = fmaxf(0.5F, source_box->x - padding + 0.5F);
-    float top = fmaxf(0.5F, source_box->y - padding + 0.5F);
-    float right = fminf(wlr_texture->width - 0.5F, source_box->x + source_box->width + padding - 0.5F);
-    float bottom = fminf(wlr_texture->height - 0.5F, source_box->y + source_box->height + padding - 0.5F);
+    float left = fmaxf(0.5F, raw_box->x - padding + 0.5F);
+    float top = fmaxf(0.5F, raw_box->y - padding + 0.5F);
+    float right = fminf(raw->width - 0.5F, raw_box->x + raw_box->width + padding - 0.5F);
+    float bottom = fminf(raw->height - 0.5F, raw_box->y + raw_box->height + padding - 0.5F);
     glUniform4f(
-        shader->backdrop_bounds, left / wlr_texture->width, top / wlr_texture->height, right / wlr_texture->width,
-        bottom / wlr_texture->height
+        shader->backdrop_bounds, left / raw->width, top / raw->height, right / raw->width, bottom / raw->height
     );
-    struct wlr_texture* blurred = blurred_texture != NULL ? blurred_texture : wlr_texture;
-    const float divisor = blurred_texture != NULL ? 2.0F : 1.0F;
+    struct wlr_texture* blurred = blurred_texture != NULL ? blurred_texture : raw;
+    const float divisor = blurred_texture != NULL
+        ? (material != NULL && material->blurred_divisor > 0 ? material->blurred_divisor : 2.0F)
+        : 1.0F;
     glActiveTexture(GL_TEXTURE4);
     glBindTexture(GL_TEXTURE_2D, fx_get_texture(blurred)->tex);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
@@ -1057,10 +1087,10 @@ static void draw_animation_texture(
     glUniform1i(shader->blurred_tex, 4);
     wlr_matrix_identity(sample_matrix);
     wlr_matrix_translate(
-        sample_matrix, source_box->x / (divisor * blurred->width), source_box->y / (divisor * blurred->height)
+        sample_matrix, raw_box->x / (divisor * blurred->width), raw_box->y / (divisor * blurred->height)
     );
     wlr_matrix_scale(
-        sample_matrix, source_box->width / (divisor * blurred->width), source_box->height / (divisor * blurred->height)
+        sample_matrix, raw_box->width / (divisor * blurred->width), raw_box->height / (divisor * blurred->height)
     );
     wlr_matrix_multiply(sample_matrix, sample_matrix, inverse);
     glUniformMatrix3fv(shader->blurred_sample_matrix, 1, GL_FALSE, sample_matrix);
@@ -1390,7 +1420,7 @@ static void emit_light(
   draw_animation_texture(
       pass, texture, composite->shader, composite->parameters, &local, source_box, logical_box, composite->expand,
       geometry, composite->corner_radius, composite->pointer, composite->pointer_path, composite->audio,
-      composite->transform, NULL, previous_texture, previous_box, projection, false, false, NULL
+      composite->transform, NULL, previous_texture, previous_box, projection, false, false, NULL, NULL
   );
   // 2. Threshold into level 0 (half resolution, margin around).
   glBindFramebuffer(GL_FRAMEBUFFER, cache->framebuffers[0]);
@@ -1551,7 +1581,8 @@ static void effect_composite(
       draw_animation_texture(
           pass, texture, shader, parameters, &history_box, source_box, logical_box, expand, geometry, corner_radius,
           composite->pointer, composite->pointer_path, composite->audio, transform, history_clip_ptr, previous_texture,
-          previous_texture != NULL ? &previous_box : NULL, history_projection, false, false, composite->blurred_texture
+          previous_texture != NULL ? &previous_box : NULL, history_projection, false, false, composite->blurred_texture,
+          composite
       );
       if (history_clip_ptr != NULL) {
         pixman_region32_fini(&history_clip);
@@ -1594,7 +1625,7 @@ fallback:
       pass, texture, shader, parameters, box, source_box, logical_box, expand, geometry, corner_radius,
       composite->pointer, composite->pointer_path, composite->audio, transform, output_clip, previous_texture,
       previous_texture != NULL ? &previous_box : NULL, pass->projection_matrix, !composite->replace, true,
-      composite->blurred_texture
+      composite->blurred_texture, composite
   );
   if (composite->light != NULL) {
     emit_light(
@@ -1615,6 +1646,103 @@ void fx_render_pass_end_workspace(struct fx_gles_render_pass* pass, const struct
   pass->workspace_incoming = NULL;
   wlr_texture_destroy(outgoing);
   wlr_texture_destroy(incoming);
+}
+
+// A material shares its original scene input and native blur across every pass.
+// Two leased targets alternate; only the final pass touches the destination.
+static bool material_composite(
+    struct fx_gles_render_pass* pass, const struct fx_effect_composite* composites, size_t count,
+    struct wlr_texture* source, const struct wlr_box* source_box
+) {
+  size_t total = 0;
+  for (size_t i = 0; i < count; ++i) {
+    total += 1 + composites[i].shader->pass_count;
+  }
+  if (total == 0) {
+    return true;
+  }
+  struct fx_framebuffer* target = pass->buffer;
+  const bool suppress = pass->suppress_updated;
+  struct fx_framebuffer* buffers[2] = {0};
+  struct wlr_texture* textures[2] = {0};
+  bool ok = true;
+  for (unsigned i = 0; i < 2 && i + 1 < total; ++i) {
+    buffers[i] = acquire_scratch_buffer(pass, true, target->buffer->width, target->buffer->height);
+    if (buffers[i] != NULL) {
+      textures[i] = fx_texture_from_buffer(&target->renderer->wlr_renderer, buffers[i]->buffer);
+    }
+    if (textures[i] == NULL || fx_get_texture(textures[i])->target != GL_TEXTURE_2D) {
+      ok = false;
+      break;
+    }
+  }
+  // Allocate history bookkeeping before emitting any passes. Actual history
+  // textures remain lazy, independently keyed by pass, output and capture role.
+  for (size_t i = 0; ok && i < count; ++i) {
+    struct fx_animation_history* history = composites[i].history;
+    unsigned tails = composites[i].shader->pass_count;
+    if (history == NULL || tails == 0 || !fx_effect_shader_uses_history(composites[i].shader)) {
+      continue;
+    }
+    if (history->pass_count != tails) {
+      fx_animation_history_reset(history);
+      history->passes = calloc(tails, sizeof(*history->passes));
+      if (history->passes == NULL) {
+        ok = false;
+        break;
+      }
+      history->pass_count = tails;
+      for (unsigned j = 0; j < tails; ++j) {
+        fx_animation_history_init(&history->passes[j]);
+      }
+    }
+  }
+  size_t index = 0;
+  struct wlr_texture* input = source;
+  struct wlr_box input_box = *source_box;
+  for (size_t i = 0; ok && i < count; ++i) {
+    const struct fx_effect_shader* head = composites[i].shader;
+    for (unsigned j = 0; j <= head->pass_count; ++j, ++index) {
+      const bool last = index + 1 == total;
+      struct fx_effect_composite draw = composites[i];
+      draw.shader = j == 0 ? composites[i].shader : head->passes[j - 1];
+      draw.raw_texture = composites[i].raw_texture != NULL ? composites[i].raw_texture : source;
+      draw.raw_box = composites[i].raw_texture != NULL ? composites[i].raw_box : *source_box;
+      if (j > 0) {
+        draw.history = draw.history != NULL && draw.history->passes != NULL ? &draw.history->passes[j - 1] : NULL;
+      }
+      draw.mask_disabled |= !last;
+      pixman_region32_t complete;
+      pixman_region32_init_rect(&complete, draw.box.x, draw.box.y, draw.box.width, draw.box.height);
+      if (!last) {
+        draw.capture_clip = &complete;
+        draw.output_clip = &complete;
+        draw.replace = true;
+      }
+      pass->buffer = last ? target : buffers[index % 2];
+      pass->suppress_updated = last ? suppress : true;
+      fx_framebuffer_bind(pass->buffer);
+      effect_composite(pass, &draw, input, &input_box);
+      pixman_region32_fini(&complete);
+      if (!last) {
+        input = textures[index % 2];
+        input_box = draw.box;
+      }
+    }
+  }
+  pass->buffer = target;
+  pass->suppress_updated = suppress;
+  fx_framebuffer_bind(target);
+  for (unsigned i = 0; i < 2; ++i) {
+    if (textures[i] != NULL) {
+      wlr_texture_destroy(textures[i]);
+    }
+    fx_scratch_release(pass->fx_offscreen_buffers, buffers[i]);
+  }
+  if (!ok) {
+    pass->animation_failed = true;
+  }
+  return ok;
 }
 
 void fx_render_pass_end_effect(struct fx_gles_render_pass* pass, const struct fx_effect_composite* composite) {
@@ -1643,6 +1771,16 @@ void fx_render_pass_end_effect(struct fx_gles_render_pass* pass, const struct fx
 }
 
 void fx_render_pass_effect_in_place(struct fx_gles_render_pass* pass, const struct fx_effect_composite* composite) {
+  fx_render_pass_material_in_place(pass, composite, 1);
+}
+
+void fx_render_pass_material_in_place(
+    struct fx_gles_render_pass* pass, const struct fx_effect_composite* composites, size_t count
+) {
+  if (count == 0 || count > 2) {
+    return;
+  }
+  const struct fx_effect_composite* composite = &composites[0];
   if (pass->fx_offscreen_buffers == NULL) {
     return;
   }
@@ -1668,7 +1806,7 @@ void fx_render_pass_effect_in_place(struct fx_gles_render_pass* pass, const stru
   pixman_region32_fini(&region);
   struct wlr_texture* texture =
       copied ? fx_texture_from_buffer(&pass->buffer->renderer->wlr_renderer, source->buffer) : NULL;
-  // Without a copy of this frame's pixels the subtree stays as drawn.
+  // Without a copy of this frame's pixels, leave the target unchanged; the client still draws.
   if (texture == NULL || fx_get_texture(texture)->target != GL_TEXTURE_2D) {
     if (texture != NULL) {
       wlr_texture_destroy(texture);
@@ -1683,7 +1821,13 @@ void fx_render_pass_effect_in_place(struct fx_gles_render_pass* pass, const stru
     }
     return;
   }
-  effect_composite(pass, &in_place, texture, &in_place.box);
+  struct fx_effect_composite stages[2];
+  for (size_t i = 0; i < count; ++i) {
+    stages[i] = composites[i];
+    stages[i].expand = 0;
+    stages[i].replace = true;
+  }
+  material_composite(pass, stages, count, texture, &in_place.box);
   wlr_texture_destroy(texture);
   fx_scratch_release(pass->fx_offscreen_buffers, source);
 }
@@ -1808,7 +1952,7 @@ bool fx_render_pass_end_animation_shadow(
   glUniform2f(glGetUniformLocation(horizontal->program, "shadow_step"), softness / (8.0F * full.width), 0);
   draw_animation_texture(
       pass, caster, horizontal, &params, &reduced, &full, &full, 0, NULL, NULL, NULL, NULL, NULL,
-      WL_OUTPUT_TRANSFORM_NORMAL, NULL, NULL, NULL, pass->projection_matrix, true, true, NULL
+      WL_OUTPUT_TRANSFORM_NORMAL, NULL, NULL, NULL, pass->projection_matrix, true, true, NULL, NULL
   );
   struct wlr_texture* blurred = pop_animation_capture(pass);
   struct fx_framebuffer* caster_fb = NULL;
@@ -1830,7 +1974,7 @@ bool fx_render_pass_end_animation_shadow(
   glUniform1i(glGetUniformLocation(vertical->program, "shadow_mask"), 1);
   draw_animation_texture(
       pass, blurred, vertical, &params, &caster_box, &reduced, &reduced, 0, NULL, NULL, NULL, NULL, NULL,
-      WL_OUTPUT_TRANSFORM_NORMAL, clip, NULL, NULL, pass->projection_matrix, true, true, NULL
+      WL_OUTPUT_TRANSFORM_NORMAL, clip, NULL, NULL, pass->projection_matrix, true, true, NULL, NULL
   );
   glActiveTexture(GL_TEXTURE1);
   glBindTexture(GL_TEXTURE_2D, 0);
@@ -3470,6 +3614,10 @@ static void render_blur_composite(
 }
 
 void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_blur_pass_options* fx_options) {
+  if (fx_options->material_count > 2 || (fx_options->material_count > 0 && fx_options->materials == NULL)) {
+    pass->animation_failed = true;
+    return;
+  }
   const bool backdrop = fx_options->backdrop != NULL;
   if (!backdrop && (fx_options->blur_data == NULL || fx_options->blur_strength <= 0.0F)) {
     return;
@@ -3509,6 +3657,7 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
   const bool use_optimized = !backdrop
       && fx_options->use_optimized_blur
       && can_sample_optimized
+      && (fx_options->material_count == 0 || (opt_x == 0 && opt_y == 0))
       && fbos->optimized_blur_valid
       && fbos->optimized_blur_sdr_tf == linear_sdr_tf(pass)
       && optimized_buffers_fit(pass, fbos)
@@ -3516,7 +3665,8 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
   struct fx_framebuffer* buffer = NULL;
   bool buffer_leased = false;
   // A backdrop program replaces the blur, so the composite always draws its buffer.
-  const bool fuse = fx_options->backdrop == NULL && blur_composite_is_copy(pass, tex_options);
+  const bool fuse =
+      fx_options->backdrop == NULL && fx_options->material_count == 0 && blur_composite_is_copy(pass, tex_options);
   struct blur_data final_upsample = {0};
   TRACY_ZONE_TEXT_f("Use Optimized Blur: %d", fx_options->use_optimized_blur);
   TRACY_ZONE_TEXT_f("Fused Composite: %d", fuse);
@@ -3530,9 +3680,17 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
     struct fx_framebuffer* source = animation_backdrop(
         pass, fx_options, support > 0 ? support : blur_data_calc_size(&effective_blur), &source_leased
     );
+    if (source == NULL) {
+      pass->animation_failed = true;
+      goto finish;
+    }
     struct fx_framebuffer* blurred = NULL;
     struct wlr_texture* texture = fx_texture_from_buffer(&renderer->wlr_renderer, source->buffer);
-    if (shader->backdrop_radius > 0 && shader->blurred_tex >= 0) {
+    bool wants_blurred = fx_effect_shader_reads(shader, "umbriel_blurred_texture");
+    for (size_t i = 0; i < fx_options->material_count; ++i) {
+      wants_blurred |= fx_effect_shader_reads(fx_options->materials[i].shader, "umbriel_blurred_texture");
+    }
+    if (shader->backdrop_radius > 0 && wants_blurred) {
       struct fx_render_blur_pass_options input = *fx_options;
       input.current_buffer = source;
       input.blur_data = &input_blur;
@@ -3567,7 +3725,12 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
       pass->suppress_updated = true;
       fx_framebuffer_bind(buffer);
       const int material_stage = fx_render_stage_begin(pass->timer, FX_RENDER_STAGE_MATERIAL);
-      effect_composite(pass, &glass, texture, &glass.box);
+      struct fx_effect_composite stages[3] = {glass};
+      for (size_t i = 0; i < fx_options->material_count; ++i) {
+        stages[i + 1] = fx_options->materials[i];
+        stages[i + 1].blurred_texture = glass.blurred_texture;
+      }
+      material_composite(pass, stages, 1 + fx_options->material_count, texture, &glass.box);
       fx_render_stage_end(pass->timer, material_stage);
       pass->buffer = saved;
       pass->suppress_updated = suppress_updated;
@@ -3655,6 +3818,59 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
     pass->animation_failed = true;
     goto finish;
   }
+  // Native blur can feed the same material runner without becoming a shader pass.
+  if (!backdrop && fx_options->material_count > 0) {
+    struct fx_framebuffer* material =
+        acquire_scratch_buffer(pass, true, pass->buffer->buffer->width, pass->buffer->buffer->height);
+    if (material == NULL) {
+      pass->animation_failed = true;
+      wlr_texture_destroy(wlr_texture);
+      goto finish;
+    }
+    struct fx_framebuffer* target = pass->buffer;
+    const bool suppress = pass->suppress_updated;
+    // Keep the unblurred scene as an independent input even when the material
+    // starts from native blur. The full-size blurred source uses divisor one.
+    bool raw_leased = false;
+    struct fx_framebuffer* raw = animation_backdrop(pass, fx_options, 0, &raw_leased);
+    struct wlr_texture* raw_texture = raw != NULL ? fx_texture_from_buffer(&renderer->wlr_renderer, raw->buffer) : NULL;
+    pass->buffer = material;
+    pass->suppress_updated = true;
+    fx_framebuffer_bind(material);
+    struct fx_effect_composite stages[2];
+    for (size_t i = 0; i < fx_options->material_count; ++i) {
+      stages[i] = fx_options->materials[i];
+      stages[i].raw_texture = raw_texture;
+      stages[i].raw_box = tex_options->base.dst_box;
+      stages[i].blurred_texture = wlr_texture;
+      stages[i].blurred_divisor = 1;
+    }
+    if (raw_texture != NULL) {
+      material_composite(pass, stages, fx_options->material_count, wlr_texture, &tex_options->base.dst_box);
+    } else {
+      pass->animation_failed = true;
+    }
+    if (raw_texture != NULL) {
+      wlr_texture_destroy(raw_texture);
+    }
+    if (raw_leased) {
+      fx_scratch_release(fbos, raw);
+    }
+    pass->buffer = target;
+    pass->suppress_updated = suppress;
+    fx_framebuffer_bind(target);
+    wlr_texture_destroy(wlr_texture);
+    if (buffer_leased) {
+      fx_scratch_release(fbos, buffer);
+    }
+    buffer = material;
+    buffer_leased = true;
+    wlr_texture = fx_texture_from_buffer(&renderer->wlr_renderer, buffer->buffer);
+    if (wlr_texture == NULL) {
+      pass->animation_failed = true;
+      goto finish;
+    }
+  }
   struct fx_texture* blur_texture = fx_get_texture(wlr_texture);
   const int composite_stage = fx_render_stage_begin(pass->timer, FX_RENDER_STAGE_COMPOSITE);
 
@@ -3711,7 +3927,7 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
   }
   tex_options->base.clip = &composite_clip;
 
-  const bool sampled_optimized = use_optimized && !has_strength;
+  const bool sampled_optimized = use_optimized && !has_strength && fx_options->material_count == 0;
   if (fuse) {
     render_blur_composite(
         pass, fx_options, buffer, blur_texture, &final_upsample,

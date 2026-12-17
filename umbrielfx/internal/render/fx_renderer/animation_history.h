@@ -7,6 +7,8 @@ struct wlr_output;
 
 struct fx_animation_history {
   struct wl_list outputs;
+  struct fx_animation_history* passes;
+  unsigned pass_count;
 };
 
 void fx_animation_history_init(struct fx_animation_history* history);
