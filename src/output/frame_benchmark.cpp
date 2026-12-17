@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <format>
+#include <print>
 #include <string>
 
 namespace umbriel {
@@ -97,9 +98,9 @@ namespace umbriel {
 
   void FrameBenchmark::presented(const wlr_output_event_present& event) {
     const int64_t when = static_cast<int64_t>(event.when.tv_sec) * 1'000'000'000 + event.when.tv_nsec;
-    std::fprintf(
-        m_presents, "%lld,%lld,%u,%llu,%d,%d\n", static_cast<long long>(nowNs()), static_cast<long long>(when),
-        event.commit_seq, static_cast<unsigned long long>(event.seq), event.refresh, event.presented
+    std::println(
+        m_presents, "{},{},{},{},{},{}", nowNs(), when, event.commit_seq, event.seq, event.refresh,
+        static_cast<int>(event.presented)
     );
   }
 
@@ -114,19 +115,16 @@ namespace umbriel {
           sample->timer.render_timer != nullptr ? wlr_scene_timer_get_duration_ns(&sample->timer) : -1;
       fx_render_stage_times stages{};
       const bool stageValid = complete >= 0 && fx_render_timer_get_stage_times(sample->timer.render_timer, &stages);
-      std::fprintf(
-          m_frames, "%lld,%u,%lld,%lld,%lld,%d,%llu,%llu,%llu,%d", static_cast<long long>(sample->start),
-          sample->sequence, static_cast<long long>(sample->build), static_cast<long long>(sample->submit),
-          static_cast<long long>(complete), sample->success,
-          static_cast<unsigned long long>(sample->memory.live_scratch_bytes),
-          static_cast<unsigned long long>(sample->memory.live_cache_bytes),
-          static_cast<unsigned long long>(sample->memory.alloc_count), stageValid
+      std::print(
+          m_frames, "{},{},{},{},{},{},{},{},{},{}", sample->start, sample->sequence, sample->build, sample->submit,
+          complete, static_cast<int>(sample->success), sample->memory.live_scratch_bytes,
+          sample->memory.live_cache_bytes, sample->memory.alloc_count, static_cast<int>(stageValid)
       );
       for (const auto ns : stages.nanoseconds) {
-        std::fprintf(m_frames, ",%lld", stageValid ? static_cast<long long>(ns) : -1LL);
+        std::print(m_frames, ",{}", stageValid ? static_cast<long long>(ns) : -1LL);
       }
       for (const auto calls : stages.calls) {
-        std::fprintf(m_frames, ",%lld", stageValid ? static_cast<long long>(calls) : -1LL);
+        std::print(m_frames, ",{}", stageValid ? static_cast<long long>(calls) : -1LL);
       }
       std::fputc('\n', m_frames);
     }

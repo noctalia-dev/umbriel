@@ -160,7 +160,7 @@ namespace {
       cairo_t* cr = cairo_create(target);
       const int iw = cairo_image_surface_get_width(state.wallpaper);
       const int ih = cairo_image_surface_get_height(state.wallpaper);
-      const double scale = std::max(double(width) / iw, double(height) / ih);
+      const double scale = std::max(static_cast<double>(width) / iw, static_cast<double>(height) / ih);
       cairo_translate(cr, (width - iw * scale) / 2, (height - ih * scale) / 2);
       cairo_scale(cr, scale, scale);
       cairo_set_source_surface(cr, state.wallpaper, 0, 0);

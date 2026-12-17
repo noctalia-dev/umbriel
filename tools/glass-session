@@ -39,15 +39,24 @@ if [[ ! -e "$config" ]]; then
   python3 - "$production" "$repo" "$config" <<'PY'
 import json
 import pathlib
+import re
 import sys
 production, repo, config = sys.argv[1:]
 with open(config, "x") as out:
     out.write("# Local prototype session; production files are inherited, not copied.\n"
               "# This file is kept across launches and may be edited.\n"
               "[include]\nfiles = [\n")
-    for path in (production, str(pathlib.Path(repo) / "examples/effects/backdrop/glass/foot.toml")):
-        out.write(f"  {json.dumps(path)},\n")
+    out.write(f"  {json.dumps(production)},\n")
     out.write("]\n\n# Capture the glass visible on screen.\n[effects]\nin_capture = true\n")
+    # Keep a private preset name: production may already include installed glass.
+    example = pathlib.Path(repo) / "examples/effects/backdrop/glass"
+    preset = (example / "effect.toml").read_text()
+    preset = preset.replace("[effects.preset.glass", "[effects.preset.glass-session")
+    preset = preset.replace('"shader.glsl"', json.dumps(str(example / "shader.glsl")))
+    rules = (example / "foot.toml").read_text()
+    rules = re.sub(r"\A\[include\]\nfiles = \[.*?\]\n", "", rules, count=1)
+    rules = rules.replace('backdrop_effect = "glass"', 'backdrop_effect = "glass-session"')
+    out.write("\n" + preset + "\n" + rules)
 PY
 fi
 "$binary" config validate -c "$config"
