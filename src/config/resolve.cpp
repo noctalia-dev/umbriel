@@ -10,6 +10,18 @@ namespace umbriel {
 
   namespace {
 
+    UnderfullStripAlign resolveUnderfullStrip(
+        std::optional<UnderfullStripAlign> alignment, std::optional<bool> center, UnderfullStripAlign inherited
+    ) {
+      if (alignment) {
+        return *alignment;
+      }
+      if (center) {
+        return *center ? UnderfullStripAlign::Center : UnderfullStripAlign::Start;
+      }
+      return inherited;
+    }
+
     const OutputRule* matchingOutputRule(const Config& config, const OutputIdentity& identity) {
       const OutputRule* connectorRule = nullptr;
       for (const OutputRule& rule : config.outputs) {
@@ -94,9 +106,10 @@ namespace umbriel {
       if (overrides.scrolling.defaultExtentFraction) {
         resolved.scrolling.defaultExtentFraction = overrides.scrolling.defaultExtentFraction;
       }
-      if (overrides.scrolling.centerUnderfullStrip) {
-        resolved.scrolling.centerUnderfullStrip = *overrides.scrolling.centerUnderfullStrip;
-      }
+      resolved.scrolling.underfullStrip = resolveUnderfullStrip(
+          overrides.scrolling.underfullStripAlign, overrides.scrolling.centerUnderfullStrip,
+          resolved.scrolling.underfullStrip
+      );
       if (overrides.scrolling.centerFocused) {
         resolved.scrolling.centerFocused = *overrides.scrolling.centerFocused;
       }
@@ -700,7 +713,10 @@ namespace umbriel {
     resolved.newExitsFullscreen = config.layout.newExitsFullscreen;
     resolved.clientMaximize = config.layout.clientMaximize;
     resolved.scrolling.defaultExtentFraction = config.layout.scrolling.defaultExtentFraction;
-    resolved.scrolling.centerUnderfullStrip = config.layout.scrolling.centerUnderfullStrip;
+    resolved.scrolling.underfullStrip = resolveUnderfullStrip(
+        config.layout.scrolling.underfullStripAlign, config.layout.scrolling.centerUnderfullStrip,
+        resolved.scrolling.underfullStrip
+    );
     resolved.scrolling.centerFocused = config.layout.scrolling.centerFocused;
     resolved.scrolling.centerOnOverviewSelect = config.layout.scrolling.centerOnOverviewSelect;
     resolved.dwindle.preserveSplit = config.layout.dwindle.preserveSplit;

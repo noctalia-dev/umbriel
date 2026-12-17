@@ -131,6 +131,7 @@ namespace umbriel {
     struct Scrolling {
       std::optional<double> defaultExtentFraction;
       std::optional<bool> centerUnderfullStrip;
+      std::optional<UnderfullStripAlign> underfullStripAlign;
       std::optional<CenterFocusedColumn> centerFocused;
       std::optional<bool> centerOnOverviewSelect;
       bool operator==(const Scrolling&) const = default;
@@ -234,7 +235,7 @@ namespace umbriel {
     ClientMaximize clientMaximize = ClientMaximize::Column;
     struct Scrolling {
       std::optional<double> defaultExtentFraction;
-      bool centerUnderfullStrip = true;
+      UnderfullStripAlign underfullStrip = UnderfullStripAlign::Center;
       CenterFocusedColumn centerFocused = CenterFocusedColumn::Never;
       bool centerOnOverviewSelect = false;
       // Axis-agnostic layout state is preserved when config reload changes direction.
@@ -1287,6 +1288,7 @@ namespace umbriel {
       struct Scrolling {
         std::optional<double> defaultExtentFraction;
         bool centerUnderfullStrip = true;
+        std::optional<UnderfullStripAlign> underfullStripAlign;
         CenterFocusedColumn centerFocused = CenterFocusedColumn::Never;
         // Center the column picked in the overview on close, like column-center, whatever centerFocused says.
         bool centerOnOverviewSelect = false;
