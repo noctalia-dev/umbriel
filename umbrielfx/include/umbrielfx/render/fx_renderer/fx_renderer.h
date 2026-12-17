@@ -19,6 +19,7 @@ struct wlr_renderer* fx_renderer_create(struct wlr_backend* backend);
 struct fx_renderer* fx_get_renderer(struct wlr_renderer* wlr_renderer);
 
 bool fx_renderer_check_ext(struct wlr_renderer* renderer, const char* ext);
+bool fx_renderer_ignores_implicit_fences(struct wlr_renderer* renderer);
 /**
  * Enables the NVIDIA GPU completion wait for output passes without an explicit
  * synchronization timeline. Enabled by default; capture synchronization is independent.

@@ -2411,7 +2411,7 @@ static bool test_capture_exclusion(struct fixture* fixture) {
     bool built = wlr_scene_output_build_state(output, &state, &options) && state.buffer != NULL;
     ok &= check(built, "build excluded frame");
     if (built) {
-      uint8_t display[4], capture[4];
+      uint8_t display[4] = {0}, capture[4] = {0};
       ok &= fixture_read_display_pixel(fixture, state.buffer, 8, 8, display);
       ok &= fixture_read_pixel(fixture, state.buffer, 8, 8, capture);
       if (frame < 2) {

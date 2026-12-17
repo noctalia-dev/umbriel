@@ -125,6 +125,8 @@ namespace umbriel {
       return;
     }
     if (m_workspace == nullptr || m_workspace->layoutMode() != LayoutMode::Stacking) {
+      // Forget without restoring: clearRegion() would exit a visible maximize, and returning to stacking must not
+      // resurrect the stale region.
       clearRegionState();
       return;
     }

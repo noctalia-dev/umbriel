@@ -133,6 +133,7 @@ namespace umbriel {
   class DmabufImplicitBarrier;
   class BackgroundEffectManager;
   class SyncobjAcquireBarrier;
+  class SyncobjBufferlessCommit;
   class SyncobjSupersededRelease;
   class SyncobjUnmapRelease;
   class HintRect;
@@ -642,6 +643,7 @@ namespace umbriel {
     std::unique_ptr<ToplevelIconProtocol> m_toplevelIconProtocol;
     std::unique_ptr<DmabufImplicitBarrier> m_dmabufImplicitBarrier;
     std::unique_ptr<BackgroundEffectManager> m_backgroundEffect;
+    std::unique_ptr<SyncobjBufferlessCommit> m_syncobjBufferlessCommit;
     std::unique_ptr<SyncobjAcquireBarrier> m_syncobjAcquireBarrier;
     std::unique_ptr<SyncobjUnmapRelease> m_syncobjUnmapRelease;
     std::unique_ptr<SyncobjSupersededRelease> m_syncobjSupersededRelease;

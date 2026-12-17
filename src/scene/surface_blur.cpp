@@ -199,6 +199,8 @@ namespace umbriel {
     wlr_scene_blur_set_clipped_region(m_node, frame);
     const pixman_region32_t* shape =
         shapeSource != nullptr ? wlr_scene_node_get_clip_region(&shapeSource->node) : nullptr;
+    // A client request is a node clip, never a smaller node: the transparency
+    // mask stretches over the whole node, so shrinking it would shift the mask.
     if (shape == nullptr && !clientArea) {
       wlr_scene_node_set_clip_region(&m_node->node, nullptr);
     } else {

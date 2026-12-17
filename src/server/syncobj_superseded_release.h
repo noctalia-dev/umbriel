@@ -3,6 +3,7 @@
 #include <wayland-server-core.h>
 
 struct wlr_compositor;
+struct wlr_surface;
 
 namespace umbriel {
 
@@ -21,6 +22,9 @@ namespace umbriel {
 
     SyncobjSupersededRelease(const SyncobjSupersededRelease&) = delete;
     SyncobjSupersededRelease& operator=(const SyncobjSupersededRelease&) = delete;
+
+    // Schedule before unlocking: applying cached states can destroy the surface synchronously.
+    static void scheduleAfterUnlock(wlr_surface* surface);
 
   private:
     static void onNewSurface(wl_listener* listener, void* data);

@@ -558,6 +558,8 @@ namespace umbriel {
     if (placed && !assignedScratchpad && (ruleMaximized || (restoredMaximized && !restoreToEdges))) {
       setMaximized(true);
     }
+    // `focusOnMap` is the reveal argument here and below: the strip follows focus, so an opener that does not take
+    // focus must not scroll it away from the window that still holds focus.
     if (placed && !assignedScratchpad && restoreToEdges) {
       setMaximizedToEdges(true, true, focusOnMap);
     }

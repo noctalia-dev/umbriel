@@ -1,9 +1,14 @@
 // Harness helper that maps a toplevel with one explicitly synchronized dmabuf, then waits for the compositor to signal
 // a linux-drm-syncobj release point.
-// Usage: syncobj-client role-destroy|unmap|superseded[-displayed|-shared-timeline|-locked|-reattached|-interleaved]
+// Usage: syncobj-client
+// role-destroy|unmap|bufferless|superseded[-displayed|-shared-timeline|-locked|-reattached|-interleaved]
 //   role-destroy  destroys the xdg role before attaching NULL, the way Chromium hides a window for a tab drag, then
 //                 waits for the toplevel buffer's release
 //   unmap         attaches NULL and keeps the role, and waits for the toplevel buffer's release
+//   bufferless    sets acquire and release points on a commit without an attach, then on a NULL attach, and waits
+//                 for the toplevel buffer's release
+//   bufferless-shared  commits points without a buffer from a second surface at point 2 of the toplevel's release
+//                 timeline: the toplevel buffer's point 1 is held until the NULL attach
 // The superseded modes commit to a synchronized subsurface whose parent does not commit again, the way Firefox renders
 // a prompt panel before its main thread commits the parent, so wlroots keeps those commits cached:
 //   superseded                  queues A then B: A is released, B is not
@@ -16,6 +21,12 @@
 //                               not
 //   superseded-interleaved      queues A at point 1, B, A again at point 2, then C, one timeline per buffer: both A
 //                               points and B are released, C is not
+//   bufferless-cached           queues A at point 1, then commits points without a buffer at point 2 of a second
+//                               import of A's timeline: neither is released
+//   bufferless-acquire          commits acquire point 1 and release point 2 of one timeline without a buffer: point 2
+//                               is never released, even once the client signals point 1
+//   bufferless-reimported       queues A at acquire point 2 of a timeline, then commits release point 3 of a second
+//                               import of it without a buffer: neither is released
 // Prints "mapped" once the toplevel buffer has been shown. The NULL modes then print "released" once the release point
 // signals; the superseded modes print "ok" once every expectation holds. Exits 1 on the first one that does not.
 #include "linear_bo.h"
@@ -358,6 +369,40 @@ namespace {
           && expectReleased(display, drmFd, middle, 1, "the replaced commit of B")
           && expectReleased(display, drmFd, first, 2, "the second commit of A")
           && expectHeld(display, drmFd, last, 1, "the final cached buffer");
+    } else if (mode == "bufferless-cached") {
+      wp_linux_drm_syncobj_timeline_v1* reimported = importTimeline(state, drmFd, last.handle);
+      ok = reimported != nullptr && commit(a, last, 1, true);
+      if (ok) {
+        wp_linux_drm_syncobj_surface_v1_set_acquire_point(childSync, acquire.object, 0, ++acquirePoint);
+        wp_linux_drm_syncobj_surface_v1_set_release_point(childSync, reimported, 0, 2);
+        wl_surface_commit(child);
+      }
+      ok = ok
+          && expectHeld(display, drmFd, last, 1, "the cached buffer below a commit without a buffer")
+          && expectHeld(display, drmFd, last, 2, "the release point of a commit without a buffer");
+    } else if (mode == "bufferless-acquire") {
+      wp_linux_drm_syncobj_surface_v1_set_acquire_point(childSync, first.object, 0, 1);
+      wp_linux_drm_syncobj_surface_v1_set_release_point(childSync, first.object, 0, 2);
+      wl_surface_commit(child);
+      uint64_t signalled = 1;
+      ok = wl_display_roundtrip(display) >= 0
+          && drmSyncobjTimelineSignal(drmFd, &first.handle, &signalled, 1) == 0
+          && expectHeld(display, drmFd, first, 2, "the release point of a commit without a buffer");
+    } else if (mode == "bufferless-reimported") {
+      wp_linux_drm_syncobj_timeline_v1* reimported = importTimeline(state, drmFd, first.handle);
+      if (reimported == nullptr) {
+        std::println(stderr, "syncobj-client: cannot import a timeline twice");
+        return 1;
+      }
+      wp_linux_drm_syncobj_surface_v1_set_acquire_point(childSync, first.object, 0, 2);
+      wp_linux_drm_syncobj_surface_v1_set_release_point(childSync, last.object, 0, 1);
+      wl_surface_attach(child, a, 0, 0);
+      wl_surface_damage_buffer(child, 0, 0, kSize, kSize);
+      wl_surface_commit(child);
+      wp_linux_drm_syncobj_surface_v1_set_release_point(childSync, reimported, 0, 3);
+      wl_surface_commit(child);
+      ok = expectHeld(display, drmFd, first, 2, "the pending acquire point of a cached buffer")
+          && expectHeld(display, drmFd, first, 3, "the release point of a commit without a buffer");
     } else {
       // B's acquire fence does not exist yet, so wlroots locks B and A could still be shown on its own.
       ok = commit(a, first, 1, true)
@@ -385,12 +430,17 @@ int main(int argc, char** argv) {
       || mode == "superseded-shared-timeline"
       || mode == "superseded-locked"
       || mode == "superseded-reattached"
-      || mode == "superseded-interleaved";
-  if (mode != "role-destroy" && mode != "unmap" && !superseded) {
+      || mode == "superseded-interleaved"
+      || mode == "bufferless-cached"
+      || mode == "bufferless-acquire"
+      || mode == "bufferless-reimported";
+  if (mode != "role-destroy" && mode != "unmap" && mode != "bufferless" && mode != "bufferless-shared" && !superseded) {
     std::println(
         stderr,
         "usage: syncobj-client "
-        "role-destroy|unmap|superseded[-displayed|-shared-timeline|-locked|-reattached|-interleaved]"
+        "role-destroy|unmap|bufferless|bufferless-shared|bufferless-cached|bufferless-acquire|"
+        "bufferless-reimported|"
+        "superseded[-displayed|-shared-timeline|-locked|-reattached|-interleaved]"
     );
     return 2;
   }
@@ -480,6 +530,28 @@ int main(int argc, char** argv) {
     xdg_toplevel_destroy(toplevel);
     xdg_surface_destroy(xdgSurface);
   }
+  if (mode == "bufferless") {
+    wp_linux_drm_syncobj_surface_v1_set_acquire_point(syncSurface, acquireTimeline, 0, 2);
+    wp_linux_drm_syncobj_surface_v1_set_release_point(syncSurface, releaseTimeline, 0, 2);
+    wl_surface_commit(surface);
+    if (wl_display_roundtrip(display) < 0) {
+      std::println(stderr, "syncobj-client: disconnected after sync points on a commit without an attach");
+      return 1;
+    }
+    wp_linux_drm_syncobj_surface_v1_set_acquire_point(syncSurface, acquireTimeline, 0, 3);
+    wp_linux_drm_syncobj_surface_v1_set_release_point(syncSurface, releaseTimeline, 0, 3);
+  }
+  if (mode == "bufferless-shared") {
+    wl_surface* other = wl_compositor_create_surface(state.compositor);
+    wp_linux_drm_syncobj_surface_v1* otherSync = wp_linux_drm_syncobj_manager_v1_get_surface(state.syncobj, other);
+    wp_linux_drm_syncobj_surface_v1_set_acquire_point(otherSync, acquireTimeline, 0, 2);
+    wp_linux_drm_syncobj_surface_v1_set_release_point(otherSync, releaseTimeline, 0, 2);
+    wl_surface_commit(other);
+    if (waitForPoint(display, drmFd, release, 1, kHoldTime) != Wait::TimedOut) {
+      std::println(stderr, "syncobj-client: the toplevel buffer was released by another surface's commit");
+      return 1;
+    }
+  }
   const int releaseFd = eventfd(0, EFD_CLOEXEC);
   if (releaseFd < 0 || drmSyncobjEventfd(drmFd, release, 1, releaseFd, 0) != 0) {
     std::println(stderr, "syncobj-client: cannot watch the release point: {}", std::strerror(errno));
@@ -513,6 +585,10 @@ int main(int argc, char** argv) {
     if ((fds[1].revents & POLLIN) != 0 && wl_display_dispatch(display) < 0) {
       return 1;
     }
+  }
+  if (wl_display_roundtrip(display) < 0) {
+    std::println(stderr, "syncobj-client: disconnected after the NULL commit");
+    return 1;
   }
   std::println("released");
   return 0;
