@@ -75,4 +75,4 @@ If the bundled SDL3 lacks a Wayland backend, update the game's bundled SDL3 runt
 
 ## Reporting a problem
 
-Report problems on the [issue tracker](https://github.com/noctalia-dev/umbriel/issues) or ask on [Discord](https://discord.noctalia.dev). Include the Umbriel version (`umbriel --version`), your distribution and GPU, the relevant part of `umbriel.log`, and a small reproduction.
+Report problems on the [issue tracker](https://github.com/noctalia-dev/umbriel/issues). Include the Umbriel version (`umbriel --version`), your distribution and GPU, the relevant part of `umbriel.log`, and a small reproduction.
