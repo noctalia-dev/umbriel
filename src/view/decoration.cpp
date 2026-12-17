@@ -4,17 +4,30 @@
 #include "scene/border_rect.h"
 #include "scene/color.h"
 
+extern "C" {
+#include <umbrielfx/types/fx/clipped_region.h>
+}
+
 // clang-format off
 #include "wlr.h"
 // clang-format on
 
 namespace umbriel {
+  namespace {
+    constexpr float kCornerMaskAlpha = 0.5F;
+  } // namespace
 
   // Borders
   void ViewDecoration::ensureBorders(wlr_scene_tree* parent) {
     if (m_borderTree != nullptr) {
       return;
     }
+    float maskColor[4];
+    premultiplied(maskColor, m_borderColors.unfocused, kCornerMaskAlpha);
+    m_cornerMask = wlr_scene_rect_create(parent, 0, 0, maskColor);
+    wlr_scene_node_lower_to_bottom(&m_cornerMask->node);
+    wlr_scene_node_set_enabled(&m_cornerMask->node, false);
+
     m_borderTree = wlr_scene_tree_create(parent);
     float innerColor[4];
     float outerColor[4];
@@ -32,6 +45,16 @@ namespace umbriel {
     if (m_borderTree != nullptr) {
       wlr_scene_node_set_enabled(&m_borderTree->node, enabled);
     }
+    if (m_cornerMask != nullptr) {
+      wlr_scene_node_set_enabled(
+          &m_cornerMask->node,
+          enabled
+              && m_attachedEdges != WLR_EDGE_NONE
+              && m_cornerRadius > 0
+              && m_cornerMask->width > 0
+              && m_cornerMask->height > 0
+      );
+    }
   }
 
   void ViewDecoration::updateBorderGeometry(int contentWidth, int contentHeight, const ChromeFrame& frame) {
@@ -46,6 +69,37 @@ namespace umbriel {
         ),
         m_borderWidth, m_outerBorderWidth
     );
+
+    if (m_cornerMask != nullptr) {
+      const bool showMask = bordersVisible()
+          && m_attachedEdges != WLR_EDGE_NONE
+          && m_cornerRadius > 0
+          && contentWidth > 0
+          && contentHeight + topExtension > 0;
+      wlr_scene_node_set_enabled(&m_cornerMask->node, showMask);
+      if (showMask) {
+        const int totalBorder = totalBorderWidth();
+        const int width = contentWidth + 2 * totalBorder;
+        const int height = contentHeight + topExtension + 2 * totalBorder;
+        wlr_scene_node_set_position(&m_cornerMask->node, -totalBorder, -topExtension - totalBorder);
+        wlr_scene_rect_set_size(m_cornerMask, width, height);
+        const int topLeft = (m_attachedEdges & (WLR_EDGE_TOP | WLR_EDGE_LEFT)) != 0 ? 0 : m_cornerRadius;
+        const int topRight = (m_attachedEdges & (WLR_EDGE_TOP | WLR_EDGE_RIGHT)) != 0 ? 0 : m_cornerRadius;
+        const int bottomRight = (m_attachedEdges & (WLR_EDGE_BOTTOM | WLR_EDGE_RIGHT)) != 0 ? 0 : m_cornerRadius;
+        const int bottomLeft = (m_attachedEdges & (WLR_EDGE_BOTTOM | WLR_EDGE_LEFT)) != 0 ? 0 : m_cornerRadius;
+        wlr_scene_rect_set_corner_radii(m_cornerMask, corner_radii_new(topLeft, topRight, bottomRight, bottomLeft));
+        // Punch out the rounded outer contour so the mask only fills the concave corner wedges and never tints
+        // translucent or blurred window interiors.
+        wlr_scene_rect_set_clipped_region(
+            m_cornerMask,
+            clipped_region{
+                .area = {0, 0, width, height},
+                .corners = corner_radii_new(m_cornerRadius, m_cornerRadius, m_cornerRadius, m_cornerRadius),
+                .inside = false,
+            }
+        );
+      }
+    }
   }
 
   void ViewDecoration::setBorderRawColors(
@@ -59,6 +113,11 @@ namespace umbriel {
     premultiplied(innerColor, inner, alpha);
     premultiplied(outerColor, outer, alpha);
     wlr_scene_border_set_colors(m_border, innerColor, outerColor);
+    if (m_cornerMask != nullptr) {
+      float maskColor[4];
+      premultiplied(maskColor, m_borderColors.unfocused, kCornerMaskAlpha * alpha);
+      wlr_scene_rect_set_color(m_cornerMask, maskColor);
+    }
   }
 
   void ViewDecoration::snapshotBorders(
@@ -90,6 +149,14 @@ namespace umbriel {
       return false;
     }
     m_borderPadding = padding;
+    return true;
+  }
+
+  bool ViewDecoration::setAttachedEdges(std::uint32_t edges) {
+    if (edges == m_attachedEdges) {
+      return false;
+    }
+    m_attachedEdges = edges;
     return true;
   }
 

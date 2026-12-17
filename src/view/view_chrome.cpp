@@ -582,6 +582,12 @@ namespace umbriel {
     layoutChromeAttachment(contentWidth, contentHeight);
   }
 
+  void View::setAttachedEdges(std::uint32_t edges) {
+    if (m_decoration.setAttachedEdges(edges) && m_mapped) {
+      updateBorderGeometry();
+    }
+  }
+
   void View::setChromeAttachment(std::unique_ptr<ViewChromeAttachment> attachment) {
     m_chromeAttachment = std::move(attachment);
     if (m_chromeAttachment == nullptr) {
