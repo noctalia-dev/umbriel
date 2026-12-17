@@ -120,9 +120,16 @@ namespace umbriel {
         case EffectKind::Cursor:
           keys.integer("radius", 0, 4096, preset.radius);
           break;
+        case EffectKind::Backdrop:
+          keys.sub("backdrop_input", [&](Section& input) {
+            input.integer("blur_radius", 0, 16, preset.backdropInput.blurRadius)
+                .integer("blur_passes", 1, 5, preset.backdropInput.blurPasses)
+                .integer("padding", 0, 256, preset.backdropInput.padding)
+                .boolean("include_title_bar", preset.backdropInput.includeTitleBar);
+          });
+          break;
         case EffectKind::Animation:
         case EffectKind::Window:
-        case EffectKind::Backdrop:
         case EffectKind::Screen:
           break;
         }
@@ -242,6 +249,11 @@ namespace umbriel {
                 );
                 add("shader", KeyDescription("string").withFormat("path"));
                 add("palette", KeyDescription("bool"));
+                add("backdrop_input", KeyDescription("table"));
+                add("backdrop_input.blur_radius", KeyDescription("int").withRange(0, 16));
+                add("backdrop_input.blur_passes", KeyDescription("int").withRange(1, 5));
+                add("backdrop_input.padding", KeyDescription("int").withRange(0, 256));
+                add("backdrop_input.include_title_bar", KeyDescription("bool"));
                 add("padding", KeyDescription("int").withRange(0, 1024));
                 add("speed", KeyDescription("float").withRange(0.0, 10.0));
                 add("animated", KeyDescription("bool"));

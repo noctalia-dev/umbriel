@@ -334,6 +334,12 @@ void render_blur_entry(
     };
   }
 
+  struct wlr_box unmasked_box = blur->unmasked_box;
+  if (!wlr_box_empty(&unmasked_box)) {
+    unmasked_box.x += x;
+    unmasked_box.y += y;
+    transform_node_box(&unmasked_box, data, node);
+  }
   struct fx_render_blur_pass_options blur_options = {
       .backdrop = backdrop != NULL ? &backdrop_effect : NULL,
       .tex_options =
@@ -355,6 +361,7 @@ void render_blur_entry(
           },
       .mask_textures = mask_col.items,
       .mask_texture_count = mask_col.count,
+      .unmasked_box = unmasked_box,
       .use_optimized_blur = blur->should_only_blur_bottom_layer && !(data->capture_exclusion && data->effect_capture),
       .blur_data = &scene->blur_data,
       .ignore_alpha = mask != NULL ? blur->ignore_alpha : 0.0f,

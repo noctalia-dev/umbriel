@@ -247,6 +247,9 @@ struct wlr_scene_blur {
   bool should_only_blur_bottom_layer;
 
   struct linked_node transparency_mask_source;
+  // Node-local region that contributes independently of the client alpha mask.
+  // Used for a compositor-owned title bar in a shared window backdrop.
+  struct wlr_box unmasked_box;
 };
 
 /** A scene-graph node telling SceneFX to render the optimized blur */
@@ -970,6 +973,7 @@ void wlr_scene_blur_set_strength(struct wlr_scene_blur* blur, float strength);
  * transparency mask source is set. Default 0.0.
  */
 void wlr_scene_blur_set_ignore_alpha(struct wlr_scene_blur* blur, float ignore_alpha);
+void wlr_scene_blur_set_unmasked_box(struct wlr_scene_blur* blur, const struct wlr_box* box);
 
 /**
  * Sets the region where to clip the blur.

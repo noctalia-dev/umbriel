@@ -1,5 +1,6 @@
 #include "types/scene/blur_damage.h"
 
+#include "render/fx_renderer/effect.h"
 #include "render/fx_renderer/fx_renderer.h"
 #include "types/scene/effects.h"
 #include "types/scene/render_animation.h"
@@ -57,11 +58,10 @@ struct scene_blur_usage scene_entries_classify_blur(
   return usage;
 }
 static bool apply_blur_region(
-    struct wlr_scene_node* node, struct blur_data* blur_data, struct render_data* render_data,
+    struct wlr_scene_node* node, int sample_size, struct render_data* render_data,
     struct wlr_output_state* output_state, const pixman_region32_t* original_damage,
     pixman_region32_t* blur_padding_region
 ) {
-  const int sample_size = blur_data_calc_size(blur_data);
 
   pixman_region32_t node_visible_region;
   pixman_region32_init(&node_visible_region);
@@ -238,7 +238,7 @@ bool scene_output_prepare_blur_damage(
         }
         bool opt_touched = full_damage;
         if (!opt_touched) {
-          opt_touched = apply_blur_region(node, &blur_data, data, state, &original_damage, NULL);
+          opt_touched = apply_blur_region(node, blur_data_calc_size(&blur_data), data, state, &original_damage, NULL);
           opt_touched |= rebuild_optimized_blur;
         }
         if (opt_touched) {
@@ -248,9 +248,14 @@ bool scene_output_prepare_blur_damage(
         }
         continue;
       }
-      // A backdrop program samples no kernel around its node, so it needs no padding.
-      if (scene_backdrop_animation(data->effects, node) != NULL) {
+      struct scene_animation* backdrop = scene_backdrop_animation(data->effects, node);
+      if (backdrop != NULL) {
         fx_pass->has_blur = true;
+        const int support = fx_effect_shader_backdrop_support(backdrop->shaders[FX_SLOT_WINDOW], data->scale);
+        if (!full_damage && support > 0 && blur_composition) {
+          should_compensate_blur |=
+              apply_blur_region(node, support, data, state, &original_damage, &blur_padding_region);
+        }
         continue;
       }
       bool used_optimized = false;
@@ -276,7 +281,9 @@ bool scene_output_prepare_blur_damage(
         break;
       }
 
-      if (apply_blur_region(node, &blur_data, data, state, &original_damage, &blur_padding_region)) {
+      if (apply_blur_region(
+              node, blur_data_calc_size(&blur_data), data, state, &original_damage, &blur_padding_region
+          )) {
         should_compensate_blur = true;
         fx_pass->has_blur = true;
       }
