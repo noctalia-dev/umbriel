@@ -178,6 +178,11 @@ radius = 3
 # blur_ignore_alpha = 0.01
 # corner_radius = 10
 # The bundled preset joins eligible translucent title bars to the client glass.
+# Window effects now draw below client content, after glass/native blur.
+# Window/backdrop presets may use an ordered chain instead of `shader`:
+# [effects.preset.material]
+# kind = "window"
+# passes = [{ shader = "first.glsl" }, { shader = "second.glsl" }]
 
 # ==============================================================================
 # Input
