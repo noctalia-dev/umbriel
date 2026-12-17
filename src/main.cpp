@@ -44,10 +44,13 @@ namespace {
 
   int validateConfig(int argc, char** argv) {
     const char* configPath = nullptr;
+    const char* overridesPath = nullptr;
     bool json = false;
     for (int i = 3; i < argc; ++i) {
       if (std::strcmp(argv[i], "-c") == 0 && i + 1 < argc) {
         configPath = argv[++i];
+      } else if (std::strcmp(argv[i], "--overrides") == 0 && i + 1 < argc) {
+        overridesPath = argv[++i];
       } else if (isJsonFlag(argv[i])) {
         json = true;
       } else {
@@ -56,7 +59,7 @@ namespace {
       }
     }
 
-    umbriel::loadConfig(configPath);
+    umbriel::loadConfig(configPath, overridesPath);
     const auto& diags = umbriel::configDiagnostics();
     if (json) {
       nlohmann::json diagnostics = nlohmann::json::array();
@@ -131,12 +134,13 @@ namespace {
     };
 
     std::println(stream, "umbriel {}: a wayland compositor\n", umbriel::build_info::version());
-    std::println(stream, "Usage: umbriel [-s <command>] [-c <config>]   run the compositor");
-    std::println(stream, "       umbriel <command> [args...]            run a command");
+    std::println(stream, "Usage: umbriel [-s <command>] [-c <config>] [--overrides <file>]   run the compositor");
+    std::println(stream, "       umbriel <command> [args...]                                 run a command");
 
     heading("Compositor options");
     row("-s <command>", "spawn <command> once the compositor starts");
     row("-c <config>", "use <config> instead of the default config path");
+    row("--overrides <file>", "layer a sparse override TOML file after the config and its includes");
 
     heading("Control the running compositor");
     row("msg <action> [args...]", "send an action to the compositor");
@@ -673,11 +677,14 @@ int main(int argc, char** argv) {
 
   const char* startupCmd = nullptr;
   const char* configPath = nullptr;
+  const char* overridesPath = nullptr;
   for (int i = 1; i < argc; ++i) {
     if (std::strcmp(argv[i], "-s") == 0 && i + 1 < argc) {
       startupCmd = argv[++i];
     } else if (std::strcmp(argv[i], "-c") == 0 && i + 1 < argc) {
       configPath = argv[++i];
+    } else if (std::strcmp(argv[i], "--overrides") == 0 && i + 1 < argc) {
+      overridesPath = argv[++i];
     } else {
       printHelp(stderr);
       return EXIT_FAILURE;
@@ -686,7 +693,7 @@ int main(int argc, char** argv) {
 
   try {
     kLog.info("starting umbriel version={} commit={}", umbriel::build_info::version(), umbriel::build_info::revision());
-    umbriel::loadConfig(configPath);
+    umbriel::loadConfig(configPath, overridesPath);
     umbriel::Server server;
 
     // SIGINT and SIGTERM are handled on the event loop by the server itself.

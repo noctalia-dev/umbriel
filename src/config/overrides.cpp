@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <sstream>
 #include <type_traits>
 #include <utility>
@@ -102,6 +103,135 @@ namespace umbriel::configoverrides {
       using T = std::decay_t<decltype(parsedValue)>;
       parent->insert_or_assign(key.back(), T(std::move(parsedValue)));
     });
+    return root;
+  }
+
+  namespace {
+    bool insertJsonValue(toml::table& table, std::string_view key, const nlohmann::json& value, std::string& error);
+
+    bool pushJsonValue(toml::array& array, const nlohmann::json& value, std::string& error) {
+      if (value.is_null()) {
+        error = "null values are not valid in TOML";
+        return false;
+      }
+      if (value.is_boolean()) {
+        array.push_back(value.get<bool>());
+        return true;
+      }
+      if (value.is_number_unsigned()) {
+        const auto unsignedVal = value.get<uint64_t>();
+        if (unsignedVal > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+          error = "integer out of TOML range";
+          return false;
+        }
+        array.push_back(static_cast<int64_t>(unsignedVal));
+        return true;
+      }
+      if (value.is_number_integer()) {
+        array.push_back(value.get<int64_t>());
+        return true;
+      }
+      if (value.is_number_float()) {
+        array.push_back(value.get<double>());
+        return true;
+      }
+      if (value.is_string()) {
+        array.push_back(value.get<std::string>());
+        return true;
+      }
+      if (value.is_array()) {
+        toml::array child;
+        for (const auto& item : value) {
+          if (!pushJsonValue(child, item, error)) {
+            return false;
+          }
+        }
+        array.push_back(std::move(child));
+        return true;
+      }
+      if (value.is_object()) {
+        toml::table child;
+        for (const auto& [k, v] : value.items()) {
+          if (!insertJsonValue(child, k, v, error)) {
+            return false;
+          }
+        }
+        array.push_back(std::move(child));
+        return true;
+      }
+      error = "unsupported JSON value";
+      return false;
+    }
+
+    bool insertJsonValue(toml::table& table, std::string_view key, const nlohmann::json& value, std::string& error) {
+      if (value.is_null()) {
+        error = "null values are not valid in TOML";
+        return false;
+      }
+      if (value.is_boolean()) {
+        table.insert_or_assign(key, value.get<bool>());
+        return true;
+      }
+      if (value.is_number_unsigned()) {
+        const auto unsignedVal = value.get<uint64_t>();
+        if (unsignedVal > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+          error = "integer out of TOML range";
+          return false;
+        }
+        table.insert_or_assign(key, static_cast<int64_t>(unsignedVal));
+        return true;
+      }
+      if (value.is_number_integer()) {
+        table.insert_or_assign(key, value.get<int64_t>());
+        return true;
+      }
+      if (value.is_number_float()) {
+        table.insert_or_assign(key, value.get<double>());
+        return true;
+      }
+      if (value.is_string()) {
+        table.insert_or_assign(key, value.get<std::string>());
+        return true;
+      }
+      if (value.is_array()) {
+        toml::array child;
+        for (const auto& item : value) {
+          if (!pushJsonValue(child, item, error)) {
+            return false;
+          }
+        }
+        table.insert_or_assign(key, std::move(child));
+        return true;
+      }
+      if (value.is_object()) {
+        toml::table child;
+        for (const auto& [k, v] : value.items()) {
+          if (!insertJsonValue(child, k, v, error)) {
+            return false;
+          }
+        }
+        table.insert_or_assign(key, std::move(child));
+        return true;
+      }
+      error = "unsupported JSON value";
+      return false;
+    }
+  } // namespace
+
+  std::optional<toml::table>
+  jsonAssignment(std::span<const std::string> key, const nlohmann::json& value, std::string& error) {
+    if (key.empty()) {
+      error = "empty config key";
+      return std::nullopt;
+    }
+    toml::table root;
+    toml::table* parent = &root;
+    for (const std::string& segment : key.first(key.size() - 1)) {
+      parent = parent->insert_or_assign(segment, toml::table{}).first->second.as_table();
+    }
+    if (!insertJsonValue(*parent, key.back(), value, error)) {
+      return std::nullopt;
+    }
     return root;
   }
 
@@ -214,6 +344,45 @@ namespace umbriel::configoverrides {
       // keeps what the file holds.
       nlohmann::json& leaf = (*parent)[std::string(rest)];
       if (!leaf.is_object() && !entry.defaultValue.is_null()) {
+        leaf = nlohmann::json(entry.defaultValue);
+      }
+    }
+    return document;
+  }
+
+  nlohmann::json documentWithDefaults(const toml::table& base) {
+    nlohmann::json document = toJson(base);
+    const Config defaults;
+    for (const registry::KeyDescription& entry : registry::describeConfig(defaults)) {
+      if (entry.type == "table" || entry.type == "map" || entry.type == "array_of_tables") {
+        continue;
+      }
+      if (entry.path.contains("<name>")
+          || entry.path.contains("[]")
+          || entry.path == "include"
+          || entry.path.starts_with("include.")) {
+        continue;
+      }
+      nlohmann::json* parent = &document;
+      std::string_view rest = entry.path;
+      bool reachable = true;
+      for (size_t dot = rest.find('.'); dot != std::string_view::npos; dot = rest.find('.')) {
+        nlohmann::json& child = (*parent)[std::string(rest.substr(0, dot))];
+        if (child.is_null()) {
+          child = nlohmann::json::object();
+        }
+        if (!child.is_object()) {
+          reachable = false;
+          break;
+        }
+        parent = &child;
+        rest.remove_prefix(dot + 1);
+      }
+      if (!reachable) {
+        continue;
+      }
+      nlohmann::json& leaf = (*parent)[std::string(rest)];
+      if (leaf.is_null() && !entry.defaultValue.is_null()) {
         leaf = nlohmann::json(entry.defaultValue);
       }
     }

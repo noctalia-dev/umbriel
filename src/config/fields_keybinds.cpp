@@ -72,8 +72,37 @@ namespace umbriel {
             && left.wheel == right.wheel
             && left.mouseButton == right.mouseButton;
       };
-      for (const auto& [key, entry] : section.table()) {
+      auto hasKeybindKey = [](const toml::table& tbl, std::string_view key) {
+        const auto* kb = tbl.get_as<toml::table>("keybinds");
+        return kb != nullptr && kb->contains(key);
+      };
+      // Process base entries before persisted overrides, and persisted overrides before runtime overrides, so a later
+      // layer always wins even when two keys spell the same chord differently (e.g. "Mod+Space" vs "Super+Space").
+      auto layerOf = [&](std::string_view key) -> int {
+        if (hasKeybindKey(configStore().overrides(), key)) {
+          return 2;
+        }
+        if (hasKeybindKey(configStore().persistedOverrides(), key)) {
+          return 1;
+        }
+        return 0;
+      };
+      auto processEntry = [&](const toml::key& key, const toml::node& entry, bool isOverride) {
         const std::string chord(key.str());
+        if (!entry.is_table()) {
+          if (const auto text = entry.value<std::string>(); text && *text == "unbind") {
+            Keybind binding;
+            if (!parseChord(chord, binding)) {
+              warnAt(key.source(), "ignoring keybind '{}' (bad chord)", chord);
+              return;
+            }
+            // Config-time tombstone: remove both press and release phases in this submap without inserting a live bind.
+            std::erase_if(configured, [&](const Keybind& existing) { return sameChord(existing, binding); });
+            std::erase_if(loaded.keybinds, [&](const Keybind& existing) { return sameChord(existing, binding); });
+            return;
+          }
+        }
+
         KeybindOptions options;
         bool hasSubmapAfter = false;
 
@@ -90,17 +119,17 @@ namespace umbriel {
             }
           }
           if (invalidAction) {
-            continue;
+            return;
           }
           if (!options.action && !options.release) {
             warnAt(entry.source(), "ignoring keybind '{}' (table needs an 'action' or 'release' string)", chord);
-            continue;
+            return;
           }
         } else {
           options.action = entry.value<std::string>();
           if (!options.action) {
             warnAt(entry.source(), "ignoring keybind '{}' (expected string or table)", chord);
-            continue;
+            return;
           }
         }
 
@@ -109,17 +138,17 @@ namespace umbriel {
               entry.source(),
               "ignoring keybind '{}' (submap must be a non-empty name without ']' and may not be 'disable')", chord
           );
-          continue;
+          return;
         }
 
         Keybind binding;
         if (!parseChord(chord, binding)) {
           warnAt(key.source(), "ignoring keybind '{}' (bad chord)", chord);
-          continue;
+          return;
         }
         if (options.release && (binding.wheel != WheelDirection::None || binding.modifierOnly)) {
           warnAt(key.source(), "ignoring keybind '{}' (release requires a keyboard key or mouse button)", chord);
-          continue;
+          return;
         }
         if (hasSubmapAfter) {
           binding.submapAfter = SubmapArg{.name = std::move(options.submap)};
@@ -152,10 +181,11 @@ namespace umbriel {
         };
         if ((options.action && !addPhase(*options.action, false))
             || (options.release && !addPhase(*options.release, true))) {
-          continue;
+          return;
         }
 
-        if (std::ranges::any_of(configured, [&](const Keybind& existing) { return sameChord(existing, binding); })) {
+        if (!isOverride
+            && std::ranges::any_of(configured, [&](const Keybind& existing) { return sameChord(existing, binding); })) {
           warnAt(key.source(), "duplicate keybind {}", chord);
         }
         std::erase_if(configured, [&](const Keybind& existing) { return sameChord(existing, binding); });
@@ -163,6 +193,14 @@ namespace umbriel {
         std::erase_if(loaded.keybinds, [&](const Keybind& existing) { return sameChord(existing, binding); });
         for (auto& phase : phases) {
           loaded.keybinds.push_back(std::move(phase));
+        }
+      };
+
+      for (int pass = 0; pass <= 2; ++pass) {
+        for (const auto& [key, entry] : section.table()) {
+          if (layerOf(key.str()) == pass) {
+            processEntry(key, entry, pass > 0);
+          }
         }
       }
     }
