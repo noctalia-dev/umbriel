@@ -165,6 +165,7 @@ namespace umbriel {
   }
 
   void XwaylandUnmanaged::handleUnmap() {
+    // A marker still in flight must not reveal a later map.
     m_pendingXwmSync = 0;
     wlr_scene_node_set_enabled(&m_tree->node, false);
     releaseKeyboard();

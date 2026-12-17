@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="umbriel_output_region_capture_v1">
+  <copyright>
+    Copyright 2026 Umbriel Authors
+    SPDX-License-Identifier: MIT
+  </copyright>
+  <description summary="capture a rectangle of an output">
+    Private protocol for capture clients to create an image capture source
+    for a fixed rectangle of an output. Sessions on the source copy only
+    that rectangle of each output frame, so captured buffers have the
+    rectangle's size in buffer pixels.
+  </description>
+  <interface name="umbriel_output_region_capture_manager_v1" version="1">
+    <request name="destroy" type="destructor"/>
+    <request name="create_source">
+      <description summary="create a capture source for an output rectangle">
+        The rectangle is in the output's logical coordinates, with its
+        origin at the output's top-left corner. Parts outside the output are
+        dropped. The source stops when the output goes away or the
+        rectangle no longer overlaps it.
+      </description>
+      <arg name="source" type="new_id" interface="ext_image_capture_source_v1"/>
+      <arg name="output" type="object" interface="wl_output"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </request>
+    <enum name="error">
+      <entry name="invalid_size" value="0" summary="width or height is not positive"/>
+    </enum>
+  </interface>
+</protocol>

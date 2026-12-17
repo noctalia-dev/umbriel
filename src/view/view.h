@@ -172,7 +172,7 @@ namespace umbriel {
     bool mapped() const { return m_mapped; }
     // The pid of the application process, or -1 when it is unknown (an X11 client that sets no _NET_WM_PID).
     pid_t pid() const;
-    // An attached dialog reports its placement root's workspace, output, visibility, and pinned state.
+    // Attachments share their placement root's workspace, output, visibility and pinned state.
     Workspace* workspace() const { return m_attachedTo != nullptr ? m_attachedTo->workspace() : m_workspace; }
     // The output currently presenting this view. Unassigned views follow the
     // preferred output until they are attached to a workspace.
@@ -207,19 +207,18 @@ namespace umbriel {
     bool urgent() const { return m_urgent; }
     // The mapped window the client named as this one's parent (xdg parent or X11 WM_TRANSIENT_FOR), or null.
     View* shellParent() const;
-    // Modal dialog attachment. An attached dialog has no placement of its own: it lives inside the window it is
-    // attached to, which holds its workspace, output, and visibility.
+    // Attachments share their parent's placement. X11 attaches tools, xdg-shell attaches modal dialogs.
     bool attached() const { return m_attachedTo != nullptr; }
-    // The dialogs attached to this window, oldest first.
+    bool attachedUtility() const { return attached() && xwayland(); }
+    // The views attached to this window, oldest first.
     std::span<View* const> attachments() const { return m_attachments; }
     // The window at the bottom of this one's attachment chain, which is where its placement lives; itself when it is
     // not attached.
     View* placementRoot();
     const View* placementRoot() const;
-    // The window that takes this one's input: its topmost attached dialog, recursively; itself when none is attached.
+    // Modal groups send input to the topmost dialog. Tools and their parent take input independently.
     View* inputDelegate();
-    // A window with a dialog attached is shaded and gets no input of its own.
-    bool blocked() const { return !m_attachments.empty(); }
+    bool blocked() const { return !xwayland() && !m_attachments.empty(); }
     // The toplevel's xdg-dialog-v1 object. Its modality can change or go away while the window is mapped.
     void setDialog(wlr_xdg_dialog_v1* dialog);
     // The window id the ext-foreign-toplevel protocol hands to clients, which the IPC surface reuses verbatim for its
@@ -468,6 +467,8 @@ namespace umbriel {
     std::optional<WindowRegion> region() const { return m_region; }
     std::optional<wlr_box>
     floatingRegionBox(WindowRegion region, const wlr_box& usable, const ResolvedLayoutConfig* layout = nullptr) const;
+    // Only creating a placement requires stacking. Restore and cleanup check canUseRegionGeometry() instead, so a
+    // layout change cannot strand region state.
     bool canSetRegion(const Workspace* destination = nullptr) const;
     // A pointer drop can preserve its normal restore origin without moving the frame away from the release point.
     bool setRegion(WindowRegion region, std::optional<FloatingPoint> restoreOrigin = std::nullopt);
@@ -614,6 +615,8 @@ namespace umbriel {
     void reassertRoleState();
     void setTiledState(uint32_t edges);
     bool shellParentRequested() const;
+    bool positionedXwaylandUtility() const;
+    void updateUtilityOffset(const wlr_xwayland_surface_configure_event* request = nullptr);
     // A window without a parent or dialog-like X11 window type opens tiled unless it has a fixed size and does not
     // request fullscreen.
     bool looksTiled() const;
@@ -945,11 +948,8 @@ namespace umbriel {
     wlr_box fullscreenArea() const;
     void setPinned(bool pinned, bool focus);
     View* transientParent() const;
-    // A modal dialog attaches to its shell parent: one marked modal through xdg-dialog-v1, or one another client
-    // parented through xdg-foreign, which is how a portal parents its dialogs. `general.attach_modal_dialogs` and the
-    // `attach_to_parent` rule action opt out.
+    // Resolve the declared parent, role and attachment rules together.
     bool wantsAttach();
-    // Attach or detach to match wantsAttach(). The only caller of attach() and detach().
     void reconcileAttachment();
     // Re-check the dialogs this window parents, whose `attach_to_parent` can come from this window's rules.
     void reconcileDialogAttachments();
@@ -961,7 +961,7 @@ namespace umbriel {
     View* unlinkAttachment();
     // This view is going away: hand its attachments to its own parent, or let them go as floats.
     void releaseAttachments();
-    // Centre every attachment on this view's presented box, kept on its output, and present it there.
+    // Centre dialogs and preserve client offsets for tools.
     void layoutAttachments();
     // Fade the shade in while a dialog is attached and out once none is; animation.dialogs times it.
     void retargetModalShade();
@@ -1004,6 +1004,7 @@ namespace umbriel {
     bool cancelLaunchOrigin(std::string_view token);
     void clearLaunchPlacement(bool reconcile, bool clearToken);
     void applyWindowRules();
+    void applyOpeningColumnExtent(const ResolvedWindowRule& rule);
     bool attachToAvailableWorkspace(const ResolvedWindowRule& rule, LayoutAttachOrigin origin);
     // `resolved` lets a caller that already resolved the rules pass them in, avoiding a second regex pass.
     void applyDynamicRules(const ResolvedWindowRule* resolved = nullptr);
@@ -1119,6 +1120,8 @@ namespace umbriel {
       int height = 0;
     } m_xConfigured;
     double m_xScale = 1.0;
+    // Keep the requested offset even when an output edge constrains the tool.
+    FloatingPoint m_xUtilityOffset;
     // The size the compositor wants an X11 window at (0 = the client's own), the counterpart of xdg's scheduled size.
     ClientSize m_xScheduled;
     // The size of the emulated RandR mode a fullscreen X11 window switched to, in X pixels, while it fills the output
@@ -1237,8 +1240,6 @@ namespace umbriel {
     bool m_ruleCaptureBlocked = false;
     wlr_xdg_dialog_v1* m_dialog = nullptr;
     Workspace* m_workspace = nullptr;
-    // The window whose attachment tree holds this one, and the dialogs attached to this one, oldest first: the last is
-    // topmost and takes the input.
     View* m_attachedTo = nullptr;
     std::vector<View*> m_attachments;
     std::optional<DisplacedHome> m_displacedHome;

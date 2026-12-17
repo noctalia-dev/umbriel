@@ -197,6 +197,8 @@ numlock_toggle = true
 
 # ==============================================================================
 # Global shortcut overrides use exact application and shortcut IDs.
+# Sessions of the same app share a key combination when they use the same
+# remembered approval and shortcut ID.
 # An empty value disables a shortcut; new IDs still require physical approval.
 #
 # [global_shortcuts."org.example.App"]
@@ -453,7 +455,7 @@ default_pinned = true
 # match.app_id = "^private-app$"
 # block_capture = true
 
-# Keep one application's modal dialogs as ordinary windows.
+# Manage one application's modal dialogs and fixed-size Xwayland tools independently.
 # [[window_rule]]
 # match.app_id = "^gimp"
 # match.is_dialog = true
@@ -543,6 +545,7 @@ blur_optimized = false
 # [overview]
 # titles = true # Window title along the bottom of each card.
 # close_buttons = true # Close button on each card.
+# right_button_pan = true # Drag with the right button to navigate, like the middle button.
 #
 # Optional window overview preferences. all_outputs = true gathers windows on
 # the invoking screen; false keeps each monitor's windows on their own screen.
@@ -586,8 +589,8 @@ action = "overview-open"
 # [animation.dialogs]
 # dim = 0.3
 
-# Darken unfocused windows. For translucent unfocused windows, use a window rule
-# with match.is_focused = false and opacity instead.
+# Darken unfocused windows, and unselected cards in the workspace and spread overviews.
+# For translucent unfocused windows, use a window rule with match.is_focused = false and opacity instead.
 # [animation.dim_unfocused]
 # dim = 0.2
 
