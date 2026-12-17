@@ -67,6 +67,25 @@ namespace umbriel {
         ids.push_back(id);
       }
     }
+
+    struct ShortcutOwner {
+      std::string_view application;
+      std::string_view grantId;
+      std::string_view shortcutId;
+      bool operator==(const ShortcutOwner&) const = default;
+    };
+
+    using Claims = std::map<std::pair<uint32_t, xkb_keysym_t>, ShortcutOwner>;
+
+    // A claimed chord is shared only with sessions of the same application, grant and shortcut ID; a session without a
+    // grant never shares one.
+    bool claim(
+        Claims& claims, const GlobalShortcutSession& session, std::string_view id, const GlobalShortcutTrigger& trigger
+    ) {
+      const ShortcutOwner owner{session.application, session.grantId, id};
+      const auto [it, inserted] = claims.try_emplace(std::pair{trigger.modifiers, trigger.keysym}, owner);
+      return inserted || (!session.grantId.empty() && it->second == owner);
+    }
   } // namespace
 
   bool validGlobalShortcutId(std::string_view value) { return !value.empty() && validText(value, 256); }
@@ -254,14 +273,14 @@ namespace umbriel {
         return std::nullopt;
       }
     }
-    std::set<std::pair<uint32_t, xkb_keysym_t>> claimed;
+    Claims claimed;
     for (const auto& [otherId, other] : m_sessions) {
       if (otherId == id) {
         continue;
       }
       for (const auto& shortcut : other.state.shortcuts) {
         if (shortcut.trigger) {
-          claimed.emplace(shortcut.trigger->modifiers, shortcut.trigger->keysym);
+          claim(claimed, other.state, shortcut.id, *shortcut.trigger);
         }
       }
     }
@@ -276,7 +295,7 @@ namespace umbriel {
       if (shortcut.candidate) {
         if (reserved(*shortcut.candidate)) {
           shortcut.conflict = GlobalShortcutConflict::Reserved;
-        } else if (!claimed.emplace(shortcut.candidate->modifiers, shortcut.candidate->keysym).second) {
+        } else if (!claim(claimed, session.state, request.id, *shortcut.candidate)) {
           shortcut.conflict = GlobalShortcutConflict::InUse;
         }
       }
@@ -433,7 +452,7 @@ namespace umbriel {
       }
     }
     std::ranges::sort(sessions, {}, &Session::order);
-    std::set<std::pair<uint32_t, xkb_keysym_t>> claimed;
+    Claims claimed;
     for (auto* session : sessions) {
       const auto previous = bindings(session->state);
       session->state.shortcuts.clear();
@@ -442,7 +461,7 @@ namespace umbriel {
         if (shortcut.candidate) {
           if (reserved(*shortcut.candidate)) {
             shortcut.conflict = GlobalShortcutConflict::Reserved;
-          } else if (!claimed.emplace(shortcut.candidate->modifiers, shortcut.candidate->keysym).second) {
+          } else if (!claim(claimed, session->state, request.id, *shortcut.candidate)) {
             shortcut.conflict = GlobalShortcutConflict::InUse;
           } else {
             shortcut.trigger = shortcut.candidate;
@@ -507,7 +526,9 @@ namespace umbriel {
           if (reserved(*shortcut.candidate)) {
             shortcut.conflict = GlobalShortcutConflict::Reserved;
           } else if (
-              match(std::array{shortcut.candidate->keysym}, shortcut.candidate->keysym, shortcut.candidate->modifiers)
+              matchTrigger(
+                  std::array{shortcut.candidate->keysym}, shortcut.candidate->keysym, shortcut.candidate->modifiers
+              )
           ) {
             shortcut.conflict = GlobalShortcutConflict::InUse;
           }
@@ -524,11 +545,11 @@ namespace umbriel {
     return result;
   }
 
-  std::optional<GlobalShortcutBinding> GlobalShortcutsRegistry::match(
+  std::optional<GlobalShortcutTrigger> GlobalShortcutsRegistry::matchTrigger(
       std::span<const xkb_keysym_t> keysyms, xkb_keysym_t rawKeysym, uint32_t modifiers
   ) const {
     const Session* first = nullptr;
-    const GlobalShortcutRegistration* matched = nullptr;
+    std::optional<GlobalShortcutTrigger> matched;
     for (const auto& [id, session] : m_sessions) {
       (void)id;
       if (!session.state.bound || (first != nullptr && session.order >= first->order)) {
@@ -541,15 +562,34 @@ namespace umbriel {
               );
             })) {
           first = &session;
-          matched = &shortcut;
+          matched = shortcut.trigger;
           break;
         }
       }
     }
-    if (matched == nullptr) {
-      return std::nullopt;
+    return matched;
+  }
+
+  std::vector<GlobalShortcutBinding> GlobalShortcutsRegistry::match(
+      std::span<const xkb_keysym_t> keysyms, xkb_keysym_t rawKeysym, uint32_t modifiers
+  ) const {
+    std::vector<GlobalShortcutBinding> result;
+    // Choose one chord across layout aliases before collecting its approved sessions.
+    const auto trigger = matchTrigger(keysyms, rawKeysym, modifiers);
+    if (!trigger) {
+      return result;
     }
-    return GlobalShortcutBinding{first->state.id, matched->id, *matched->trigger};
+    for (const auto& [id, session] : m_sessions) {
+      if (!session.state.bound) {
+        continue;
+      }
+      const auto& shortcuts = session.state.shortcuts;
+      const auto found = std::ranges::find(shortcuts, trigger, &GlobalShortcutRegistration::trigger);
+      if (found != shortcuts.end()) {
+        result.push_back({id, found->id, *trigger});
+      }
+    }
+    return result;
   }
 
   bool GlobalShortcutsRegistry::owns(const GlobalShortcutBinding& binding) const {

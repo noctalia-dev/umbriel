@@ -333,6 +333,8 @@ namespace umbriel {
         }
       }
 
+      // Compositor-initiated suspension signals Deactivated before Disabled. Client-requested Disable and Release
+      // emit no unsolicited lifecycle signal.
       void disable(bool signal) {
         deactivate(signal);
         const bool wasEnabled = std::exchange(enabled, false);
