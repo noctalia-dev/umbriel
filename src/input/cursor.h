@@ -240,6 +240,9 @@ namespace umbriel {
     void cancelLayoutInteraction();
     void handleNewConstraint(wlr_pointer_constraint_v1* constraint);
     void clearConstraint();
+    // A pointer constraint belongs to the keyboard-focused window; re-evaluate it
+    // when that focus changes so a background game cannot trap the pointer.
+    void syncConstraintWithKeyboardFocus(wlr_surface* focused);
     // Recompute compositor cursor (mod-held resize/move affordance, or active grab).
     void refreshInteractiveCursor();
     // Re-resolve what lies under a stationary cursor on `output` once its content has settled, so the client under it
@@ -467,7 +470,7 @@ namespace umbriel {
     static int onDataDragEdgeScrollTimer(void* data);
     int handleDataDragEdgeScrollTimer();
     void setActiveConstraint(wlr_pointer_constraint_v1* constraint);
-    void updateConstraintForSurface(wlr_surface* surface);
+    void updateConstraintForSurface(wlr_surface* surface, wlr_surface* keyboardFocus);
     bool constraintSurfaceActive() const;
     void warpToConstraintHint(wlr_pointer_constraint_v1* constraint);
     bool confineDelta(double* dx, double* dy) const;

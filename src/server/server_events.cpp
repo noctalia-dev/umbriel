@@ -930,9 +930,11 @@ namespace umbriel {
     }
   }
 
-  void Server::onLayerKeyboardFocusChange(wl_listener* listener, void* /*data*/) {
+  void Server::onKeyboardFocusChange(wl_listener* listener, void* data) {
     Server* self;
-    self = wl_container_of(listener, self, m_layerKeyboardFocusChange);
+    self = wl_container_of(listener, self, m_keyboardFocusChange);
+    auto* event = static_cast<wlr_seat_keyboard_focus_change_event*>(data);
+    self->cursor()->syncConstraintWithKeyboardFocus(event->new_surface);
     self->scheduleIpcLayersEvent();
   }
 

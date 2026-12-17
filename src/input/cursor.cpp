@@ -1009,6 +1009,8 @@ namespace umbriel {
       clearConstraint();
     }
     if (m_activeConstraint != nullptr && m_activeConstraint->type == WLR_POINTER_CONSTRAINT_V1_LOCKED) {
+      // Self-heal if a focus change did not cross a surface and left the pointer locked.
+      syncConstraintWithKeyboardFocus(m_server->seat()->wlr()->keyboard_state.focused_surface);
       return;
     }
 
@@ -1036,6 +1038,8 @@ namespace umbriel {
       clearConstraint();
     }
     if (m_activeConstraint != nullptr && m_activeConstraint->type == WLR_POINTER_CONSTRAINT_V1_LOCKED) {
+      // Same self-heal as the relative path; absolute devices can alter focus without relative motion.
+      syncConstraintWithKeyboardFocus(m_server->seat()->wlr()->keyboard_state.focused_surface);
       return;
     }
 
@@ -1388,7 +1392,7 @@ namespace umbriel {
       const double sx = seat->pointer_state.sx + ((m_cursor->x - oldX) * scale);
       const double sy = seat->pointer_state.sy + ((m_cursor->y - oldY) * scale);
       wlr_seat_pointer_notify_motion(seat, timeMsec, sx, sy);
-      updateConstraintForSurface(seat->pointer_state.focused_surface);
+      updateConstraintForSurface(seat->pointer_state.focused_surface, seat->keyboard_state.focused_surface);
       return;
     }
     updatePointerOutput(allowFocusChange);
@@ -1445,7 +1449,7 @@ namespace umbriel {
               : SsdFramePart::None
       );
     }
-    updateConstraintForSurface(surface);
+    updateConstraintForSurface(surface, seat->keyboard_state.focused_surface);
     updateInteractiveCursor(view, &frameHit);
   }
 
@@ -1806,7 +1810,7 @@ namespace umbriel {
       clearPointerFocus();
     }
     wlr_seat_pointer_notify_frame(m_server->seat()->wlr());
-    updateConstraintForSurface(surface);
+    updateConstraintForSurface(surface, seat->keyboard_state.focused_surface);
     updateInteractiveCursor(view);
   }
 

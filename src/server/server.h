@@ -573,7 +573,7 @@ namespace umbriel {
     void armBackgroundRenderTimer();
     static int onStartupRulesTimer(void* data);
     static int onTerminateSignal(int signal, void* data);
-    static void onLayerKeyboardFocusChange(wl_listener* listener, void* data);
+    static void onKeyboardFocusChange(wl_listener* listener, void* data);
     static void onDisplacedRestoreIdle(void* data);
     static void onSuspensionSyncIdle(void* data);
 
@@ -912,7 +912,7 @@ namespace umbriel {
     wl_listener m_toplevelCaptureRequest{};
     wl_listener m_rendererLost{};
     // The IPC layer listing reports which layer surface holds the keyboard.
-    wl_listener m_layerKeyboardFocusChange{};
+    wl_listener m_keyboardFocusChange{};
 
     std::vector<std::unique_ptr<Output>> m_outputs;
     std::unique_ptr<Keyboards> m_keyboards;
