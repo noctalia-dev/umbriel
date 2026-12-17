@@ -77,7 +77,7 @@ An `index` rule applies to whichever workspace is at that position, optionally o
 Settings apply from least to most specific:
 
 1. Global `[layout]`.
-2. The output's `layout.mode` and `layout.scrolling.default_extent_fraction`. A named workspace with a home monitor takes these from its home monitor wherever it is, so moving it never changes its layout.
+2. The output's `layout.mode`, `layout.scrolling.default_extent_fraction`, and `layout.scrolling.underfull_strip_align`. A named workspace with a home monitor takes these from its home monitor wherever it is, so moving it never changes its layout.
 3. A `[[workspace]]` rule by `name`.
 4. A `[[workspace]]` rule by `index`, first without `output`, then with it.
 

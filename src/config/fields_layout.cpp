@@ -28,6 +28,15 @@ namespace umbriel {
     return choices;
   }
 
+  const registry::Choices<UnderfullStripAlign>& underfullStripAligns() {
+    static const registry::Choices<UnderfullStripAlign> choices{
+        {.name = "start", .value = UnderfullStripAlign::Start},
+        {.name = "center", .value = UnderfullStripAlign::Center},
+        {.name = "end", .value = UnderfullStripAlign::End},
+    };
+    return choices;
+  }
+
   namespace {
 
     const registry::Choices<MasterPosition>& masterPositions() {
@@ -44,15 +53,6 @@ namespace umbriel {
           {.name = "never", .value = CenterFocusedColumn::Never},
           {.name = "always", .value = CenterFocusedColumn::Always},
           {.name = "on_overflow", .value = CenterFocusedColumn::OnOverflow},
-      };
-      return choices;
-    }
-
-    const registry::Choices<UnderfullStripAlign>& underfullStripAligns() {
-      static const registry::Choices<UnderfullStripAlign> choices{
-          {.name = "start", .value = UnderfullStripAlign::Start},
-          {.name = "center", .value = UnderfullStripAlign::Center},
-          {.name = "end", .value = UnderfullStripAlign::End},
       };
       return choices;
     }

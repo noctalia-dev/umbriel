@@ -768,6 +768,9 @@ namespace umbriel {
         if (output->layout.scrolling.defaultExtentFraction) {
           resolved.scrolling.defaultExtentFraction = output->layout.scrolling.defaultExtentFraction;
         }
+        if (output->layout.scrolling.underfullStripAlign) {
+          resolved.scrolling.underfullStrip = *output->layout.scrolling.underfullStripAlign;
+        }
         resolved.scrolling.direction = output->workspaceAxis == WorkspaceAxis::Horizontal
             ? ScrollingDirection::Vertical
             : ScrollingDirection::Horizontal;

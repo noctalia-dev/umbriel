@@ -26,9 +26,19 @@ scroll_step = 60
 | `center_on_overview_select` | `false`   | Center the column picked in the overview on close, like `column-center`, whatever `center_focused` says.                                                      |
 | `scroll_step`               | `60`      | Logical pixels the strip moves per `layout-scroll-*` action, 1 to 1000. Global only. Scrolling inside applications is unaffected.                             |
 
-`underfull_strip_align` takes precedence over `center_underfull_strip` in the same table. A workspace can override the global setting with either key. With neither set, the strip rests in the center.
+`underfull_strip_align` takes precedence over `center_underfull_strip` in the same table. An output can override the global alignment with `underfull_strip_align`. A workspace can override either default with either key. With neither set, the strip rests in the center.
 
 `"start"` and `"end"` mean left and right on a horizontal strip, top and bottom on a vertical strip. With `"end"`, the last column stays against the far edge as the strip grows. Once the strip fills the viewport, normal scrolling takes over.
+
+To keep windows near the shared edge of two monitors, set the left monitor to `"end"` and the right monitor to `"start"`. Reloading moves existing underfull strips.
+
+```toml
+[output.DP-1.layout.scrolling]
+underfull_strip_align = "end"
+
+[output.DP-2.layout.scrolling]
+underfull_strip_align = "start"
+```
 
 ## Horizontal and vertical scrolling
 
@@ -52,7 +62,7 @@ Set an output-specific default with:
 default_extent_fraction = 0.4
 ```
 
-A workspace rule can override both global and output defaults. Reloading these settings affects new columns only.
+A workspace rule can override both global and output defaults. Reloading the default extent affects new columns only.
 
 When focus moves to a hidden column, Umbriel scrolls just far enough to reveal it. A window that opens without taking focus does not scroll the strip to itself, even when a rule opens it fullscreen or maximized to edges. Dragged windows show an insertion preview and can be dropped into a new or existing column.
 
