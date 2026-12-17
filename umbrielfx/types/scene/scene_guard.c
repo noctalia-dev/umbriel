@@ -11,7 +11,10 @@
 // fields past the end of it. Whether a borrowed helper resolves here or into
 // libwlroots depends on how the distribution built libwlroots, and the failure
 // is silent, so check the resolution once at startup rather than trusting the
-// link. docs/design/scene-helper-ownership.md has the full account.
+// link. Debian and Ubuntu build libwlroots with -Bsymbolic-functions, which
+// binds its internal wlr_scene_buffer_create calls to its own short nodes:
+// surfaces then render black (luminance_multiplier reads zero) and blur lists
+// keep freed nodes. Every node-creating helper must therefore be built here.
 
 static const char* module_of(const void* fn, const void** base) {
   Dl_info info;

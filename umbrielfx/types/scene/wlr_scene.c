@@ -555,32 +555,6 @@ void logical_to_buffer_coords(pixman_region32_t* region, const struct render_dat
   pixman_region32_translate(region, data->capture_x, data->capture_y);
 }
 
-// Like logical_to_buffer_coords, but a physical pixel belongs to the result only when its center lies inside the
-// region: each edge rounds to the nearest pixel instead of outward.
-void logical_to_buffer_pixel_centers(pixman_region32_t* region, const struct render_data* data) {
-  int count = 0;
-  const pixman_box32_t* rects = pixman_region32_rectangles(region, &count);
-  // One validation pass: a union per rectangle is quadratic, and an X11 shape can hold thousands of rows.
-  pixman_box32_t* boxes = malloc(count * sizeof(*boxes));
-  if (boxes == NULL) {
-    count = 0;
-  }
-  for (int i = 0; i < count; i++) {
-    boxes[i] = (pixman_box32_t){
-        .x1 = (int)round(rects[i].x1 * data->scale),
-        .y1 = (int)round(rects[i].y1 * data->scale),
-        .x2 = (int)round(rects[i].x2 * data->scale),
-        .y2 = (int)round(rects[i].y2 * data->scale),
-    };
-  }
-  pixman_region32_fini(region);
-  pixman_region32_init_rects(region, boxes, count);
-  free(boxes);
-  enum wl_output_transform transform = wlr_output_transform_invert(data->transform);
-  wlr_region_transform(region, region, transform, data->trans_width, data->trans_height);
-  pixman_region32_translate(region, data->capture_x, data->capture_y);
-}
-
 void output_to_buffer_coords(pixman_region32_t* damage, struct wlr_output* output) {
   int width, height;
   wlr_output_transformed_resolution(output, &width, &height);
@@ -599,8 +573,7 @@ static void scale_box(struct wlr_box* box, float scale) {
   box->y = round(box->y * scale);
 }
 
-void transform_output_box(struct wlr_box* box, const struct render_data* data) {
-  enum wl_output_transform transform = wlr_output_transform_invert(data->transform);
+static void scale_output_box(struct wlr_box* box, const struct render_data* data) {
   bool touches_right = box->width > 0 && box->x + box->width == data->logical.width;
   bool touches_bottom = box->height > 0 && box->y + box->height == data->logical.height;
   scale_box(box, data->scale);
@@ -614,9 +587,52 @@ void transform_output_box(struct wlr_box* box, const struct render_data* data) {
   if (touches_bottom) {
     box->height = data->trans_height - box->y;
   }
+}
+
+void transform_output_box(struct wlr_box* box, const struct render_data* data) {
+  scale_output_box(box, data);
+  enum wl_output_transform transform = wlr_output_transform_invert(data->transform);
   wlr_box_transform(box, box, transform, data->trans_width, data->trans_height);
   box->x += data->capture_x;
   box->y += data->capture_y;
+}
+
+static int scale_region_edge(int edge, int length, int pixel_origin, int pixel_length, float scale) {
+  // The texture fills its destination box, including any extra texel at the far edge.
+  return pixel_origin + (edge == length ? pixel_length : (int)round(edge * scale));
+}
+
+// Like logical_to_buffer_coords, but a physical pixel belongs to the result only when its center lies inside the
+// region: each edge rounds to the nearest pixel instead of outward.
+void logical_to_buffer_pixel_centers(
+    pixman_region32_t* region, const struct render_data* data, const struct wlr_box* surface
+) {
+  struct wlr_box logical = {0}, pixels = {0};
+  if (surface != NULL) {
+    logical = pixels = *surface;
+    scale_output_box(&pixels, data);
+  }
+  int count = 0;
+  const pixman_box32_t* rects = pixman_region32_rectangles(region, &count);
+  // One validation pass: a union per rectangle is quadratic, and an X11 shape can hold thousands of rows.
+  pixman_box32_t* boxes = malloc(count * sizeof(*boxes));
+  if (boxes == NULL) {
+    count = 0;
+  }
+  for (int i = 0; i < count; i++) {
+    boxes[i] = (pixman_box32_t){
+        .x1 = scale_region_edge(rects[i].x1 - logical.x, logical.width, pixels.x, pixels.width, data->scale),
+        .y1 = scale_region_edge(rects[i].y1 - logical.y, logical.height, pixels.y, pixels.height, data->scale),
+        .x2 = scale_region_edge(rects[i].x2 - logical.x, logical.width, pixels.x, pixels.width, data->scale),
+        .y2 = scale_region_edge(rects[i].y2 - logical.y, logical.height, pixels.y, pixels.height, data->scale),
+    };
+  }
+  pixman_region32_fini(region);
+  pixman_region32_init_rects(region, boxes, count);
+  free(boxes);
+  enum wl_output_transform transform = wlr_output_transform_invert(data->transform);
+  wlr_region_transform(region, region, transform, data->trans_width, data->trans_height);
+  pixman_region32_translate(region, data->capture_x, data->capture_y);
 }
 
 void scene_output_damage(struct wlr_scene_output* scene_output, const pixman_region32_t* damage) {
@@ -881,8 +897,24 @@ static bool scene_node_update_iterator(
 
   if (node->type == WLR_SCENE_NODE_BLUR && pixman_region32_not_empty(&node->visible)) {
     const struct wlr_scene_blur* blur = wlr_scene_blur_from_node(node);
-    if (blur->should_only_blur_bottom_layer && scene_blur_node_effective(data->scene, blur, NULL)) {
-      data->seen_optimized_blur_consumer = true;
+    struct blur_data effective;
+    if (blur->should_only_blur_bottom_layer) {
+      data->seen_optimized_blur_consumer |= scene_blur_node_effective(data->scene, blur, NULL);
+    } else if (
+        data->calculate_visibility
+        && !pixman_region32_equal(data->visible, data->update_region)
+        && scene_blur_node_effective(data->scene, blur, &effective)
+    ) {
+      // Live blur samples behind opaque edges. Restore only that footprint for nodes below the blur.
+      float scale = 1.0f;
+      struct wlr_scene_output* output;
+      wl_list_for_each(output, data->outputs, link) { scale = fminf(scale, output->output->scale); }
+      pixman_region32_t samples;
+      pixman_region32_init(&samples);
+      wlr_region_expand(&samples, &node->visible, (int)ceilf(blur_data_calc_size(&effective) / scale));
+      pixman_region32_intersect(&samples, &samples, data->update_region);
+      pixman_region32_union(data->visible, data->visible, &samples);
+      pixman_region32_fini(&samples);
     }
   }
 
@@ -1886,6 +1918,30 @@ void wlr_scene_node_for_each_buffer(
   scene_node_for_each_scene_buffer(node, 0, 0, user_iterator, user_data);
 }
 
+static void destroy_input_transparency(struct wlr_addon* addon) {
+  wlr_addon_finish(addon);
+  free(addon);
+}
+
+static const struct wlr_addon_interface input_transparency_impl = {
+    .name = "wlr_scene.input_transparency",
+    .destroy = destroy_input_transparency,
+};
+
+bool wlr_scene_node_set_input_transparent(struct wlr_scene_node* node, bool transparent) {
+  struct wlr_addon* addon = wlr_addon_find(&node->addons, NULL, &input_transparency_impl);
+  if (transparent && addon == NULL) {
+    addon = calloc(1, sizeof(*addon));
+    if (addon == NULL) {
+      return false;
+    }
+    wlr_addon_init(addon, &node->addons, NULL, &input_transparency_impl);
+  } else if (!transparent && addon != NULL) {
+    destroy_input_transparency(addon);
+  }
+  return true;
+}
+
 struct node_at_data {
   const struct wlr_scene_node* excluded;
   double lx, ly;
@@ -1900,12 +1956,10 @@ scene_node_at_iterator(struct wlr_scene_node* node, int lx, int ly, const pixman
     return false;
   }
 
-  if (at_data->excluded != NULL) {
-    for (const struct wlr_scene_node* parent = node; parent != NULL;
-         parent = parent->parent ? &parent->parent->node : NULL) {
-      if (parent == at_data->excluded) {
-        return false;
-      }
+  for (struct wlr_scene_node* ancestor = node; ancestor != NULL;
+       ancestor = ancestor->parent ? &ancestor->parent->node : NULL) {
+    if (ancestor == at_data->excluded || wlr_addon_find(&ancestor->addons, NULL, &input_transparency_impl) != NULL) {
+      return false;
     }
   }
 
@@ -2304,6 +2358,8 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
     }
 
     struct wlr_color_luminances src_lum, srgb_lum;
+    // Unspecified SDR resolves to sRGB only for this luminance lookup. The
+    // renderer still receives zero so it can pick the pass's SDR curve.
     enum wlr_color_transfer_function source_tf = scene_buffer->transfer_function;
     if (source_tf == 0) {
       source_tf = WLR_COLOR_TRANSFER_FUNCTION_SRGB;
@@ -2324,6 +2380,8 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
         ? (src_lum.max - src_lum.min) / (src_lum.reference - src_lum.min)
         : get_luminance_multiplier(&src_lum, &srgb_lum);
     luminance_multiplier *= scene_buffer->luminance_multiplier;
+    // Absolute content (Windows-scRGB) keeps 1.0 at 80 cd/m² whatever
+    // sdr_white is, so undo the output's reference white.
     if (scene_buffer->absolute_luminance && data->hdr && data->output->sdr_white_level > 0.0f) {
       struct wlr_color_luminances pq_lum;
       wlr_color_transfer_function_get_default_luminance(WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ, &pq_lum);
@@ -3609,6 +3667,8 @@ static bool scene_output_build_state(
 
   struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_lookup(output);
   const bool capture_exclusion = options->capture_exclusion;
+  const bool defer_scratch_retirement =
+      options->defer_scratch_retirement && is_scene_blur_enabled(&scene_output->scene->blur_data);
   struct scene_blur_usage blur_usage = scene_entries_classify_blur(scene_output->scene, effects, list_data, list_len);
   const bool has_optimized_blur = fbos != NULL && fbos->optimized_blur_buffer != NULL && fbos->optimized_blur_valid;
   const bool has_optimized_no_blur = fbos != NULL && fbos->optimized_no_blur_buffer != NULL;
@@ -3788,7 +3848,7 @@ static bool scene_output_build_state(
       fx_offscreen_buffers_invalidate_blend(output);
       struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_lookup(output);
       if (fbos != NULL) {
-        fx_scratch_end_frame(fbos, FX_SCRATCH_IDLE_FRAME_LIMIT);
+        fx_scratch_end_frame(fbos, defer_scratch_retirement ? UINT32_MAX : FX_SCRATCH_IDLE_FRAME_LIMIT);
         fx_offscreen_buffers_age_optimized_blur(fbos, false, false, FX_OFFSCREEN_IDLE_FRAME_LIMIT);
       }
     }
@@ -3891,6 +3951,7 @@ static bool scene_output_build_state(
     }
   }
   fx_pass->skip_optimized_no_blur = !blur_usage.has_partial_optimized;
+  fx_pass->defer_scratch_retirement = defer_scratch_retirement;
   fx_pass->output_buffer->capture_sdr = options->capture_sdr && fx_pass->has_color_transform;
   bool should_compensate_blur = scene_output_prepare_blur_damage(
       scene_output, state, buffer, fx_pass, &render_data, &blur_usage, fbos, rebuild_optimized_blur, &rebuild_box,
@@ -3929,6 +3990,10 @@ static bool scene_output_build_state(
     for (int i = list_len - 1; i >= 0; i--) {
       struct render_list_entry* entry = &list_data[i];
 
+      // Opaque nodes above a live blur cannot replace the clear it samples underneath them.
+      if (entry->node->type == WLR_SCENE_NODE_BLUR && blur_usage.has_live_consumer) {
+        break;
+      }
       // We must only cull opaque regions that are visible by the node.
       // The node's visibility will have the knowledge of a black rect
       // that may have been omitted from the render list via the black

@@ -572,6 +572,11 @@ static bool render_pass_submit(struct wlr_render_pass* wlr_pass) {
 
   TRACY_FN(tracy_gpu_zone_end(&gpu_ctx); tracy_gpu_zone_end(&pass->frame_gpu_zone); gpu_zones_open = false;)
 
+  // A synchronous CPU copy: the DMA-BUF holds the frame once it returns.
+  if (pass->output_buffer->readback && !fx_framebuffer_write_back(pass->output_buffer)) {
+    goto out;
+  }
+
   if (pass->signal_timeline != NULL) {
     EGLSyncKHR sync = wlr_egl_create_sync(renderer->egl, -1);
     if (sync == EGL_NO_SYNC_KHR) {
@@ -589,7 +594,7 @@ static bool render_pass_submit(struct wlr_render_pass* wlr_pass) {
     if (!ok) {
       goto out;
     }
-  } else if (pass->implicit_sync_target) {
+  } else if (pass->implicit_sync_target && !pass->output_buffer->readback) {
     if (!sync_implicit_target(renderer, pass->output_buffer->buffer)) {
       glFinish();
     }
@@ -636,7 +641,7 @@ out:
       fx_scratch_release(fbos, pass->shadow_caster_fb);
       pass->shadow_caster_fb = NULL;
     }
-    fx_scratch_end_frame(fbos, FX_SCRATCH_IDLE_FRAME_LIMIT);
+    fx_scratch_end_frame(fbos, pass->defer_scratch_retirement ? UINT32_MAX : FX_SCRATCH_IDLE_FRAME_LIMIT);
   }
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
@@ -2180,7 +2185,8 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
       !fx_corner_fradii_is_empty(&fx_options->corners) || clipped_fregion_is_valid(&fx_options->clipped_region);
   // A non-empty sample box selects the clamp variant. Everything else runs
   // the same fetch as before the clamp existed, so a driver only ever sees
-  // the extra uniform on fractionally cropped surfaces.
+  // the extra uniform on fractionally cropped surfaces. Clamping in every
+  // fetch caused constant flicker and tearing on NVIDIA.
   bool use_clamp = !wlr_fbox_empty(&fx_options->sample_box);
   switch (texture->target) {
   case GL_TEXTURE_2D:
@@ -2355,10 +2361,12 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
   const int decode_tf = source_power ? FX_TRANSFER_FUNCTION_POWER : source_lut != NULL ? lut_tf : 0;
   glUniform1i(shader->source_tf, color_passthrough ? 0 : decode_tf != 0 ? decode_tf : (int)source_tf);
   glUniform1f(shader->source_tf_power, source_power ? fx_options->transfer_function_power : 1.0F);
+  // Set even without a LUT: GLES rejects a draw whose samplerExternalOES tex
+  // and sampler2D source_lut share a unit.
+  glUniform1i(shader->source_lut, 2);
   if (source_lut != NULL) {
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, source_lut->texture);
-    glUniform1i(shader->source_lut, 2);
     glUniform1f(shader->source_lut_dim, source_lut->dim);
     glActiveTexture(GL_TEXTURE0);
   }
@@ -2412,6 +2420,11 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
   pixman_region32_fini(&clip_region);
 
   glBindTexture(texture->target, 0);
+  if (source_lut != NULL) {
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
+  }
 
   pop_fx_debug(renderer);
   TRACY_BOTH_ZONES_END;
@@ -4010,6 +4023,9 @@ struct fx_gles_render_pass* fx_begin_buffer_pass(
 
     struct fx_framebuffer** blend_buffer =
         output_buffers != NULL ? &output_buffers->blend_buffer : &buffer->blend_buffer;
+    // The shared blend buffer must hold the latest complete frame. A new or
+    // resized one has no valid pixels outside partial damage (including what
+    // blur samples), so the frame that creates it redraws everything.
     const bool needs_full_damage = output_buffers != NULL
         && (*blend_buffer == NULL
             || (*blend_buffer)->buffer == NULL

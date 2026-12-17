@@ -8,6 +8,7 @@
 #include "output/hdr_metadata.h"
 #include "output/hdr_transition.h"
 #include "output/page_flip_retry.h"
+#include "output/scanout_surface.h"
 #include "output/vrr_transition.h"
 #include "scene/effect_audio.h"
 #include "scene/effect_selection.h"
@@ -24,6 +25,7 @@
 struct wlr_gamma_control_v1;
 struct wlr_output;
 struct wlr_output_state;
+struct wlr_output_head_v1_state;
 struct wlr_buffer;
 struct wlr_output_layout_output;
 struct wlr_scene_rect;
@@ -120,6 +122,10 @@ namespace umbriel {
     // been closed safely.
     void adoptOutputManagerEnabled(bool enabled);
     void applyOutputManagerLayout(int x, int y);
+    // Stage the configured mode, scale, transform and position on an
+    // output-management head that enables this output. The head otherwise
+    // copies the live backend state, which a never-lit connector lacks.
+    void stageConfiguredHead(wlr_output_head_v1_state& head) const;
     // DPMS power is independent of logical enablement. A powered-off output
     // stays in the logical layout with its workspace and windows intact.
     [[nodiscard]] bool setPowered(bool powered);
@@ -199,6 +205,7 @@ namespace umbriel {
       Output& m_output;
       wlr_buffer* m_buffer = nullptr;
       DirectScanoutState m_state;
+      ScanoutSurface m_surface;
       wl_listener m_commit{};
     };
     bool tearingEligible(View* view) const;
@@ -228,6 +235,8 @@ namespace umbriel {
     void updateHdr();
     void forgetHdrView(const View* view);
     void markBlurBackgroundDirty();
+    bool shouldDeferScratchRetirement() const;
+    void scheduleScratchRetirement();
     void scheduleFullFrame();
     // Commit this custom mode and arrange around it. `refreshMHz` paces frames; 0 keeps the backend's default.
     void applyMode(int width, int height, int refreshMHz = 0);
@@ -275,7 +284,8 @@ namespace umbriel {
     void updateSceneSdrWhite();
     void updateSceneHdrWhitePoint(wlr_gamma_control_v1* control);
     void armFrameRetry();
-    DirectScanoutState builtDirectScanout() const;
+    void armScratchRetirementIdle();
+    DirectScanoutState builtDirectScanout(ScanoutSurface& candidate) const;
     void recordDirectScanout(const DirectScanoutState& state, uint32_t commitSeq);
     void armEffectFrame(uint64_t nowMsec);
     bool liveUniformsPending() const;
@@ -286,6 +296,8 @@ namespace umbriel {
     bool captureExclusionPending(int captureLocks) const;
     void disarmEffectFrame();
     wlr_output_layout_output* addToLayout();
+    // The configured position, or where addToLayout would place the output automatically.
+    std::array<int, 2> configuredPosition() const;
     void arrangeLayer(wlr_scene_tree* tree, const wlr_box* fullArea, wlr_box* usableArea, bool exclusive);
     void updateOptimizedBlur(const wlr_box& fullArea);
     void updateHdrAvailability(bool activationRejected = false);
@@ -363,7 +375,10 @@ namespace umbriel {
     unsigned m_failedFrameCommits = 0; // frame commits failed in a row; paces armFrameRetry()
     wl_event_source* m_effectFrameTimer = nullptr;
     wl_event_source* m_directScanoutTimer = nullptr;
+    bool m_scratchRetirementPending = false;
+    wl_event_source* m_scratchRetirementIdle = nullptr;
     DirectScanoutTracker m_directScanout;
+    ScanoutSurface m_scanoutSurface;
     uint64_t m_lastEffectFrameMsec = 0;
     bool m_effectFrameDue = false;
     bool m_effectFrameArmed = false;

@@ -443,6 +443,9 @@ namespace umbriel {
     if (button != BTN_RIGHT) {
       return false;
     }
+    if (view->attachedUtility()) {
+      view = view->placementRoot();
+    }
     m_server->focusView(view, FocusReason::Grab);
     if (config().input.modRightDoubleClick == ModRightDoubleClick::None) {
       beginResize(view, view->tiled() ? 0 : floatResizeEdges(view), button);
@@ -490,7 +493,8 @@ namespace umbriel {
       uint32_t timeMsec, uint32_t button, wlr_surface* surface, double sx, double sy, View* view, LayerSurface* layer
   ) {
     // Pointer focus must match the surface under the cursor before the button
-    // event so wl_data_device drag serial validation succeeds.
+    // event so wl_data_device drag serial validation succeeds. A button carries no coordinates, so this also sends the
+    // motion a client needs when the scene moved under a still cursor.
     wlr_seat* seat = m_server->seat()->wlr();
     if (surface != nullptr) {
       setPointerFocus(surface, sx, sy, timeMsec);
