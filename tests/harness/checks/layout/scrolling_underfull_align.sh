@@ -37,3 +37,19 @@ sed -i '/^underfull_strip_align = /d' "$UMBRIEL_CONFIG"
 read -r restored extent < <(geometry)
 echo "centered=$centered restored=$restored"
 (( restored == start ))
+
+# Changing underfull alignment must preserve an explicit center on an overflowing strip.
+for title in middle last; do
+  "$UMBRIEL_SUBSURFACE_CLIENT" "$title" 640 480 > "$UMBRIEL_RUNTIME_DIR/$title.log" 2>&1 &
+  await_window "$title"
+done
+"$UMBRIEL" settle > /dev/null
+"$UMBRIEL" msg column-center > /dev/null
+"$UMBRIEL" settle > /dev/null
+before=$(window_by_title last | jq -r '.x')
+echo 'underfull_strip_align = "end"' >> "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+"$UMBRIEL" settle > /dev/null
+after=$(window_by_title last | jq -r '.x')
+echo "overflow centered=$before after reload=$after"
+(( before == after ))

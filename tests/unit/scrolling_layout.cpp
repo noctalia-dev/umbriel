@@ -649,6 +649,25 @@ UMBRIEL_TEST(closingTheStartGapSlidesTheRowUp) {
   CHECK_EQ(after.height, dragged.height);
 }
 
+UMBRIEL_TEST(plainEdgeDragsRespectThePinnedEndOnBothAxes) {
+  for (const auto direction : {ScrollingDirection::Horizontal, ScrollingDirection::Vertical}) {
+    Fixture fixture(direction);
+    fixture.config.scrolling.underfullStrip = UnderfullStripAlign::End;
+    fixture.addColumns(2);
+    CHECK(fixture.layout.setWidthFraction(0, 0.25));
+    CHECK(fixture.layout.setWidthFraction(1, 0.25));
+    fixture.layout.arrange(kUsable);
+    const uint32_t end = direction == ScrollingDirection::Horizontal ? WLR_EDGE_RIGHT : WLR_EDGE_BOTTOM;
+    const uint32_t cross = direction == ScrollingDirection::Horizontal ? WLR_EDGE_BOTTOM : WLR_EDGE_RIGHT;
+    CHECK_EQ(fixture.layout.sanitizeEdgeDragEdges(stub(0), end), end);
+    CHECK_EQ(fixture.layout.sanitizeEdgeDragEdges(stub(1), end), 0U);
+    CHECK_EQ(fixture.layout.sanitizeEdgeDragEdges(stub(1), end | cross), cross);
+    CHECK(fixture.layout.setWidthFraction(1, 1.0));
+    fixture.layout.arrange(kUsable);
+    CHECK_EQ(fixture.layout.sanitizeEdgeDragEdges(stub(1), end), end);
+  }
+}
+
 UMBRIEL_TEST(lastColumnRightEdgeStaysFixedOnAFittingEndAlignedStrip) {
   Fixture fixture;
   fixture.config.scrolling.underfullStrip = UnderfullStripAlign::End;
@@ -785,6 +804,24 @@ UMBRIEL_TEST(interiorTrailingBoundaryKeepsTrackingPastTheLaneMinimum) {
   CHECK_EQ(secondAfter.x + secondAfter.width, secondBefore.x + secondBefore.width);
 }
 
+UMBRIEL_TEST(narrowEndAlignedPairKeepsItsStartingWidths) {
+  Fixture fixture;
+  fixture.config.scrolling.underfullStrip = UnderfullStripAlign::End;
+  fixture.addColumns(2);
+  CHECK(fixture.layout.setWidthFraction(0, 0.1));
+  CHECK(fixture.layout.setWidthFromPixels(1, kViewport, 50));
+  fixture.layout.arrange(kUsable);
+  const int first = fixture.layout.columnWidth(0, kViewport);
+  const int second = fixture.layout.columnWidth(1, kViewport);
+  auto resize = fixture.layout.beginResize(stub(0), WLR_EDGE_RIGHT, kUsable);
+  CHECK(resize != nullptr);
+  for (double delta : {0.0, -40.0, 0.0}) {
+    resize->applyDelta(delta, 0.0, kUsable);
+    CHECK_EQ(fixture.layout.columnWidth(0, kViewport), first);
+    CHECK_EQ(fixture.layout.columnWidth(1, kViewport), second - static_cast<int>(delta));
+  }
+}
+
 UMBRIEL_TEST(reversingAnEndAlignedPairDragRestoresTheCenteredRest) {
   Fixture fixture;
   fixture.config.scrolling.underfullStrip = UnderfullStripAlign::End;
@@ -796,8 +833,12 @@ UMBRIEL_TEST(reversingAnEndAlignedPairDragRestoresTheCenteredRest) {
   const double start = fixture.layout.scroll();
   auto resize = fixture.layout.beginResize(stub(0), WLR_EDGE_RIGHT, kUsable);
   CHECK(resize != nullptr);
-  resize->applyDelta(-400.0, 0.0, kUsable);
-  resize->applyDelta(0.0, 0.0, kUsable);
+  const auto divider = [&] { return fixture.layout.columnX(1, kViewport) - fixture.layout.scroll(); };
+  const double initial = divider();
+  for (int delta : {-117, -118, -400, -118, -117, 0}) {
+    resize->applyDelta(delta, 0.0, kUsable);
+    CHECK_EQ(divider(), initial + delta);
+  }
   CHECK_EQ(fixture.layout.scroll(), start);
   CHECK(fixture.layout.centeredRest());
 }
@@ -842,8 +883,7 @@ UMBRIEL_TEST(centeredInteriorTrailingBoundaryStillGrowsTheStrip) {
   const wlr_box secondBefore = fixture.layout.targetBox(stub(1));
   const int boundary = secondBefore.x;
 
-  // The default alignment keeps its pre-existing symmetric growth: the strip widens instead of trading with the
-  // next lane, so nothing the docs promise about earlier releases changes.
+  // A centered strip grows symmetrically and keeps the next column at its original width.
   auto resize = fixture.layout.beginResize(stub(0), WLR_EDGE_RIGHT, kUsable);
   CHECK(resize != nullptr);
   resize->applyDelta(40.0, 0.0, kUsable);
@@ -858,6 +898,23 @@ UMBRIEL_TEST(centeredInteriorTrailingBoundaryStillGrowsTheStrip) {
       firstAfter.x - fixture.config.edgePad, kUsable.width - fixture.config.edgePad - secondAfter.x - secondAfter.width,
       1
   );
+}
+
+UMBRIEL_TEST(centeredEndAlignedResizeTracksTheLeadingEdgeThroughOverflow) {
+  Fixture fixture;
+  fixture.config.scrolling.underfullStrip = UnderfullStripAlign::End;
+  fixture.addColumns(1);
+  fixture.layout.arrange(kUsable);
+  CHECK(fixture.layout.centerColumn(0, kViewport));
+  const auto left = [&] { return fixture.layout.columnX(0, kViewport) - fixture.layout.scroll(); };
+  const double initial = left();
+  auto resize = fixture.layout.beginResize(stub(0), WLR_EDGE_LEFT, kUsable);
+  CHECK(resize != nullptr);
+  for (int delta : {0, -1, -700, -1, 0}) {
+    resize->applyDelta(delta, 0.0, kUsable);
+    CHECK_EQ(left(), initial + delta);
+  }
+  CHECK(fixture.layout.centeredRest());
 }
 
 UMBRIEL_TEST(endAlignedUnderfullLeftwardResizeKeepsTheRightEdgeFixed) {
@@ -1618,7 +1675,7 @@ UMBRIEL_TEST(onOverflowJudgesTheSurvivorOfAClosedColumnAgainstItsReplacement) {
 }
 
 // Removing the focused column can leave a lone survivor, which has no pair left to overflow against. Focus centering
-// leaves it at the strip start, so underfull_strip alone decides where it comes to rest.
+// leaves it at the strip start, so the resolved strip alignment decides where it comes to rest.
 UMBRIEL_TEST(onOverflowRestsTheLoneSurvivorOfARemovedColumnWhereTheAlignmentPutsIt) {
   for (const auto& [align, rest] :
        {std::pair{UnderfullStripAlign::Start, 0}, std::pair{UnderfullStripAlign::Center, 280},

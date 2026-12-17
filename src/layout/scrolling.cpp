@@ -547,7 +547,7 @@ namespace umbriel {
   int ScrollingLayout::stripAlignOffset(int viewportPrimary) const {
     // A strip wider than the viewport starts at 0 and is read through scrolling; only the leftover space of a
     // narrower one is distributed by the alignment.
-    const int total = rawTotalWidth(viewportPrimary);
+    const int total = totalWidth(viewportPrimary);
     if (total >= viewportPrimary) {
       return 0;
     }
@@ -561,12 +561,6 @@ namespace umbriel {
       return slack;
     }
     return 0;
-  }
-
-  bool ScrollingLayout::stripFitsViewport() const {
-    // Cached by arrange: between an output or workspace move and the next arrange this can lag the live viewport,
-    // which at worst masks a resize edge for one frame. Drags re-arrange every step, so it is current while it matters.
-    return m_lastViewportPrimary > 0 && rawTotalWidth(m_lastViewportPrimary) < m_lastViewportPrimary;
   }
 
   int ScrollingLayout::columnX(int columnIndex, int viewportPrimary) const {
@@ -585,7 +579,7 @@ namespace umbriel {
     return x;
   }
 
-  int ScrollingLayout::rawTotalWidth(int viewportPrimary) const {
+  int ScrollingLayout::totalWidth(int viewportPrimary) const {
     if (m_columns.empty()) {
       return 0;
     }
@@ -597,8 +591,6 @@ namespace umbriel {
     }
     return std::max(0, total);
   }
-
-  int ScrollingLayout::totalWidth(int viewportPrimary) const { return rawTotalWidth(viewportPrimary); }
 
   bool ScrollingLayout::isFullWidth(int columnIndex) const {
     if (columnIndex < 0 || columnIndex >= static_cast<int>(m_columns.size())) {
@@ -1913,10 +1905,6 @@ namespace umbriel {
           }
           return std::max(maximum, columnMinPrimary(columnIndex));
         };
-        auto setColumnPrimaryPx = [&](int columnIndex, int extent) {
-          const double fraction = static_cast<double>(extent + gap) / static_cast<double>(viewportPrimary + gap);
-          layout.setWidthFraction(columnIndex, fraction);
-        };
         const UnderfullStripAlign align = layout.layoutConfig()->scrolling.underfullStrip;
         const bool underfullStrip = m_startStripPrimaryPx < viewportPrimary;
         // Centering travels both outer edges around a fixed midpoint. The start and end alignments pin one edge
@@ -1930,19 +1918,23 @@ namespace umbriel {
           const int leadStart = trailing ? m_startPrimaryPx : m_startPrevPrimaryPx;
           const int trailStart = trailing ? m_startNextPrimaryPx : m_startPrimaryPx;
           const int span = leadStart + trailStart;
-          const int minLead = columnMinPrimary(lead);
-          const int maxTrail = columnMaxPrimary(lead + 1);
+          // A configured 10% column can start below the 15% drag floor (narrowEndAlignedPairKeepsItsStartingWidths).
+          const int minLead = std::min(leadStart, columnMinPrimary(lead));
+          const int minTrail = std::min(trailStart, columnMinPrimary(lead + 1));
+          const int maxTrail = std::max(trailStart, columnMaxPrimary(lead + 1));
           const int lower = std::max(minLead, span - maxTrail);
-          const int upper = std::min(columnMaxPrimary(lead), span - columnMinPrimary(lead + 1));
+          const int upper = std::min(std::max(leadStart, columnMaxPrimary(lead)), span - minTrail);
           const int delta = static_cast<int>(std::lround(dPrimary));
           const int requested = leadStart + delta;
           const int width = std::clamp(requested, lower, upper);
           // Past the leading column's minimum the trailing column absorbs the remaining travel.
           const bool grows = requested < lower && lower == minLead;
-          setColumnPrimaryPx(lead, width);
-          setColumnPrimaryPx(lead + 1, grows ? std::min(trailStart - delta, maxTrail) : span - width);
+          layout.setWidthFromPixels(lead, viewportPrimary, width);
+          layout.setWidthFromPixels(
+              lead + 1, viewportPrimary, grows ? std::min(trailStart - delta, maxTrail) : span - width
+          );
 
-          // Recompute from the grab snapshot so reversing the drag restores a centered rest.
+          // Restore the grab snapshot on reversal (reversingAnEndAlignedPairDragRestoresTheCenteredRest).
           double scroll = m_startScroll;
           bool centered = m_startCenteredRest;
           if (!trailing) {
@@ -1950,8 +1942,7 @@ namespace umbriel {
             scroll += layout.columnWidth(m_column, viewportPrimary) - m_startPrimaryPx;
             centered = centered || grows;
           } else if (grows) {
-            scroll = 0.0;
-            centered = false;
+            scroll += layout.maxScroll(viewportPrimary);
           }
           if (layout.scroll() != scroll || layout.centeredRest() != centered) {
             layout.setScroll(scroll, centered);
@@ -1971,8 +1962,10 @@ namespace umbriel {
             m_startPrimaryPx + static_cast<int>(std::lround(extentDelta)), columnMinPrimary(m_column),
             columnMaxPrimary(m_column)
         );
-        setColumnPrimaryPx(m_column, newExtent);
-        if (symmetricGrowth || endAlignedRest) {
+        layout.setWidthFromPixels(m_column, viewportPrimary, newExtent);
+        if (endAlignedRest) {
+          layout.setScroll(m_startScroll + layout.maxScroll(viewportPrimary), m_startCenteredRest);
+        } else if (symmetricGrowth) {
           layout.setScroll(0.0);
         } else {
           const int offset = layout.columnX(m_column, viewportPrimary) - m_startColumnX;
@@ -2012,6 +2005,13 @@ namespace umbriel {
     return sanitizeResizeEdges(view, resizeEdgesForPoint(box, cx, cy));
   }
 
+  uint32_t ScrollingLayout::sanitizeEdgeDragEdges(const View* view, uint32_t edges) const {
+    if (m_config->scrolling.underfullStrip == UnderfullStripAlign::Start) {
+      return edges;
+    }
+    return sanitizeResizeEdges(view, edges);
+  }
+
   uint32_t ScrollingLayout::sanitizeResizeEdges(const View* view, uint32_t edges) const {
     const int columnIndex = columnOf(view);
     const uint32_t startEdge = vertical() ? WLR_EDGE_TOP : WLR_EDGE_LEFT;
@@ -2021,9 +2021,11 @@ namespace umbriel {
       edges &= ~startEdge;
     }
     // Only the outer trailing edge is pinned. Interior boundaries trade width with the next column.
-    if (columnIndex == static_cast<int>(m_columns.size()) - 1
+    if ((edges & endEdge) != 0
+        && columnIndex >= 0
+        && columnIndex == static_cast<int>(m_columns.size()) - 1
         && m_config->scrolling.underfullStrip == UnderfullStripAlign::End
-        && stripFitsViewport()) {
+        && isUnderfull(m_lastViewportPrimary)) {
       edges &= ~endEdge;
     }
     return edges;
@@ -2091,7 +2093,7 @@ namespace umbriel {
 
     return std::make_unique<ScrollingResizeGrab>(
         this, column, row, edges, v, soloPrimary, clearedFullWidth, startScroll, startColumnX, startPrimaryPx,
-        startPrevPrimaryPx, startNextPrimaryPx, rawTotalWidth(viewportPrimary), upperRow, lowerRow, startUpperWeight,
+        startPrevPrimaryPx, startNextPrimaryPx, totalWidth(viewportPrimary), upperRow, lowerRow, startUpperWeight,
         startLowerWeight
     );
   }

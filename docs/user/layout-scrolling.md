@@ -30,7 +30,7 @@ scroll_step = 60
 
 `"start"` and `"end"` mean left and right on a horizontal strip, top and bottom on a vertical strip. With `"end"`, the last column stays against the far edge as the strip grows. Once the strip fills the viewport, normal scrolling takes over.
 
-To keep windows near the shared edge of two monitors, set the left monitor to `"end"` and the right monitor to `"start"`. Reloading moves existing underfull strips.
+To keep windows near the shared edge of two monitors, set the left monitor to `"end"` and the right monitor to `"start"`. With the default `center_focused = "never"`, reloading moves existing underfull strips to the selected edge. With `center_focused = "always"`, centering the focused column takes precedence.
 
 ```toml
 [output.DP-1.layout.scrolling]
