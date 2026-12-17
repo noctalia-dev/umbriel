@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Touching tiled windows with rounded corners leave concave corner wedges where
-# wallpaper leaks through. A 0.5-opacity mask tinted with colors.border.unfocused
-# should fill the attached-edge corner wedges while leaving free outer corners
-# untouched.
+# wallpaper leaks through. An opaque darkened mask derived from
+# colors.border.unfocused should fill the attached-edge corner wedges while
+# leaving free outer corners untouched.
 set -euo pipefail
 
 readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
@@ -102,9 +102,9 @@ check_layout() {
 
   echo "[$mode] seam($seam_x,$seam_y)=$seam_px free($free_x,$free_y)=$free_px"
 
-  # Expect 0.5-opacity #FF0000 over #5577AA => approx (170, 59, 85).
-  if (( sr < 140 || sr > 200 || sg < 35 || sg > 85 || sb < 60 || sb > 110 )); then
-    echo "[$mode] attached corner wedge did not blend 0.5 unfocused border over wallpaper: seam=$seam_px"
+  # Expect opaque 0.5-darkened #FF0000 => approx (128, 0, 0) with no wallpaper leak.
+  if (( sr < 115 || sr > 140 || sg > 5 || sb > 5 )); then
+    echo "[$mode] attached corner wedge did not fill with opaque darkened unfocused border: seam=$seam_px"
     exit 1
   fi
 

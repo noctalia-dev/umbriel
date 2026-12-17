@@ -14,7 +14,17 @@ extern "C" {
 
 namespace umbriel {
   namespace {
-    constexpr float kCornerMaskAlpha = 0.5F;
+    constexpr float kCornerMaskShade = 0.5F;
+
+    void cornerMaskColor(const std::array<float, 4>& unfocused, float alpha, float out[4]) {
+      const std::array<float, 4> shaded{
+          unfocused[0] * kCornerMaskShade,
+          unfocused[1] * kCornerMaskShade,
+          unfocused[2] * kCornerMaskShade,
+          unfocused[3],
+      };
+      premultiplied(out, shaded, alpha);
+    }
   } // namespace
 
   // Borders
@@ -23,7 +33,7 @@ namespace umbriel {
       return;
     }
     float maskColor[4];
-    premultiplied(maskColor, m_borderColors.unfocused, kCornerMaskAlpha);
+    cornerMaskColor(m_borderColors.unfocused, 1.0F, maskColor);
     m_cornerMask = wlr_scene_rect_create(parent, 0, 0, maskColor);
     wlr_scene_node_lower_to_bottom(&m_cornerMask->node);
     wlr_scene_node_set_enabled(&m_cornerMask->node, false);
@@ -71,17 +81,20 @@ namespace umbriel {
     );
 
     if (m_cornerMask != nullptr) {
+      const FrameExtension ext = frame.borderExtension();
+      const int framedWidth = contentWidth + ext.left + ext.right;
+      const int framedHeight = contentHeight + ext.top + ext.bottom;
       const bool showMask = bordersVisible()
           && m_attachedEdges != WLR_EDGE_NONE
           && m_cornerRadius > 0
-          && contentWidth > 0
-          && contentHeight + topExtension > 0;
+          && framedWidth > 0
+          && framedHeight > 0;
       wlr_scene_node_set_enabled(&m_cornerMask->node, showMask);
       if (showMask) {
         const int totalBorder = totalBorderWidth();
-        const int width = contentWidth + 2 * totalBorder;
-        const int height = contentHeight + topExtension + 2 * totalBorder;
-        wlr_scene_node_set_position(&m_cornerMask->node, -totalBorder, -topExtension - totalBorder);
+        const int width = framedWidth + 2 * totalBorder;
+        const int height = framedHeight + 2 * totalBorder;
+        wlr_scene_node_set_position(&m_cornerMask->node, -ext.left - totalBorder, -ext.top - totalBorder);
         wlr_scene_rect_set_size(m_cornerMask, width, height);
         const int topLeft = (m_attachedEdges & (WLR_EDGE_TOP | WLR_EDGE_LEFT)) != 0 ? 0 : m_cornerRadius;
         const int topRight = (m_attachedEdges & (WLR_EDGE_TOP | WLR_EDGE_RIGHT)) != 0 ? 0 : m_cornerRadius;
@@ -115,7 +128,7 @@ namespace umbriel {
     wlr_scene_border_set_colors(m_border, innerColor, outerColor);
     if (m_cornerMask != nullptr) {
       float maskColor[4];
-      premultiplied(maskColor, m_borderColors.unfocused, kCornerMaskAlpha * alpha);
+      cornerMaskColor(m_borderColors.unfocused, alpha, maskColor);
       wlr_scene_rect_set_color(m_cornerMask, maskColor);
     }
   }
