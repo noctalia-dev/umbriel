@@ -258,6 +258,7 @@ namespace umbriel {
           boolean("shortcuts", &O::shortcuts),
           boolean("titles", &O::titles),
           boolean("close_buttons", &O::closeButtons),
+          boolean("right_button_pan", &O::rightButtonPan),
           registry::custom<O>(
               "shortcut_keys", registry::KeyDescription("string"),
               [](const toml::node& node, const std::string& path, O& target, registry::ReadContext&) {

@@ -74,6 +74,58 @@ namespace umbriel {
         && m_xsurface->hints->input == 0;
   }
 
+  bool View::positionedXwaylandUtility() const {
+    if (m_xsurface == nullptr
+        || m_xsurface->parent == nullptr
+        || m_xsurface->modal
+        || !acceptsKeyboardFocus()
+        || wlr_xwayland_surface_has_window_type(m_xsurface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DIALOG)
+        || !(
+            wlr_xwayland_surface_has_window_type(m_xsurface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_UTILITY)
+            || wlr_xwayland_surface_has_window_type(m_xsurface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_TOOLBAR)
+        )) {
+      return false;
+    }
+    // Qt uses its unmapped group leader as the transient parent of standalone tools.
+    const auto* wmHints = m_xsurface->hints;
+    if (wmHints != nullptr
+        && (wmHints->flags & XCB_ICCCM_WM_HINT_WINDOW_GROUP) != 0
+        && wmHints->window_group == m_xsurface->parent->window_id
+        && shellParent() == nullptr) {
+      return false;
+    }
+    // Movable palettes also use UTILITY. Only the client-positioned, fixed-size tools follow their owner.
+    const auto* hints = m_xsurface->size_hints;
+    constexpr auto fixed = XCB_ICCCM_SIZE_HINT_P_MIN_SIZE | XCB_ICCCM_SIZE_HINT_P_MAX_SIZE;
+    return hints != nullptr
+        && (hints->flags & (XCB_ICCCM_SIZE_HINT_US_POSITION | XCB_ICCCM_SIZE_HINT_P_POSITION)) != 0
+        && (hints->flags & fixed) == fixed
+        && hints->min_width > 0
+        && hints->min_width == hints->max_width
+        && hints->min_height > 0
+        && hints->min_height == hints->max_height;
+  }
+
+  void View::updateUtilityOffset(const wlr_xwayland_surface_configure_event* request) {
+    const auto* owner = m_xsurface->parent;
+    if (owner == nullptr) {
+      return;
+    }
+    // Both coordinates are in the X screen the client sees, even when the owner is mid-scroll or not yet mapped.
+    const View* parent = shellParent();
+    const XwaylandRegion region =
+        parent != nullptr ? parent->xwaylandRegion() : m_server->xwayland()->outputs().regionAtX(owner->x, owner->y);
+    // A coordinate saturated at the X11 limit no longer gives us a reliable delta.
+    if (request == nullptr
+        || ((request->mask & XCB_CONFIG_WINDOW_X) != 0 && owner->x != INT16_MIN && owner->x != INT16_MAX)) {
+      m_xUtilityOffset.x = region.toLayoutWidth((request != nullptr ? request->x : m_xsurface->x) - owner->x);
+    }
+    if (request == nullptr
+        || ((request->mask & XCB_CONFIG_WINDOW_Y) != 0 && owner->y != INT16_MIN && owner->y != INT16_MAX)) {
+      m_xUtilityOffset.y = region.toLayoutHeight((request != nullptr ? request->y : m_xsurface->y) - owner->y);
+    }
+  }
+
   void View::setActivatedState(bool activated) {
     if (m_toplevel != nullptr) {
       wlr_xdg_toplevel_set_activated(m_toplevel, activated);
@@ -405,6 +457,14 @@ namespace umbriel {
     // in particular, react to every move; the last tick of the animation publishes where the window came to rest.
     int lx = region.toX(layoutX());
     int ly = region.toY(layoutY());
+    if (attachedUtility()) {
+      // Publish the tool at the parent's last X position. Only the scene follows intermediate animation frames.
+      const auto& parent = m_attachedTo->m_xConfigured;
+      if (parent.x != INT_MIN) {
+        lx = parent.x + region.toXWidth(m_sceneTree->node.x);
+        ly = parent.y + region.toXHeight(m_sceneTree->node.y);
+      }
+    }
     // X11 geometry is 16-bit: coordinates are signed, sizes unsigned and nonzero.
     constexpr int kMinCoordinate = std::numeric_limits<int16_t>::min();
     constexpr int kMaxCoordinate = std::numeric_limits<int16_t>::max();
@@ -425,7 +485,10 @@ namespace umbriel {
     // An axis the compositor leaves to the client keeps the size the X window has. A fullscreen window that switched
     // to an emulated mode keeps that mode's size.
     ClientSize size{.width = m_xsurface->width, .height = m_xsurface->height};
-    if (scheduledFullscreen() && m_xFullscreenSize) {
+    if (attachedUtility() && m_xsurface->size_hints != nullptr) {
+      // The tool's fixed dimensions are in X pixels, even when its parent changes output scale.
+      size = {.width = m_xsurface->size_hints->min_width, .height = m_xsurface->size_hints->min_height};
+    } else if (scheduledFullscreen() && m_xFullscreenSize) {
       size = *m_xFullscreenSize;
     } else {
       if (m_xScheduled.width > 0) {
@@ -448,6 +511,10 @@ namespace umbriel {
         m_xsurface, static_cast<int16_t>(lx), static_cast<int16_t>(ly), static_cast<uint16_t>(width),
         static_cast<uint16_t>(height)
     );
+    // A tool has no motion of its own to trigger a final configure when its parent settles.
+    for (View* tool : m_attachments) {
+      tool->syncXwaylandConfigure();
+    }
   }
 
   XwaylandRegion View::xwaylandRegion() const {
@@ -530,6 +597,15 @@ namespace umbriel {
       grantConfigureRequest(m_xsurface, event);
       return;
     }
+    if ((event->mask & (XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y)) != 0) {
+      updateUtilityOffset(event);
+    }
+    if (attachedUtility()) {
+      // The parent lays out the tool and answers the request, including one clamped to the same position.
+      m_xConfigured.x = INT_MIN;
+      m_attachedTo->layoutAttachments();
+      return;
+    }
     // A request may name one axis only; the other keeps the configured size.
     const bool widthRequested = (event->mask & XCB_CONFIG_WINDOW_WIDTH) != 0;
     const bool heightRequested = (event->mask & XCB_CONFIG_WINDOW_HEIGHT) != 0;
@@ -591,6 +667,7 @@ namespace umbriel {
   }
 
   void View::handleXwaylandSetHints() {
+    reconcileAttachment();
     m_server->xwaylandHintsChanged(this);
     if (m_activated) {
       return;

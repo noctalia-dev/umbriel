@@ -1,6 +1,7 @@
 #include "input/eis_socket.h"
 
 #include "check.h"
+#include "core/control_message.h"
 
 #include <array>
 #include <cerrno>
@@ -221,7 +222,8 @@ namespace {
       return false;
     }
     std::vector<Fd> descriptors;
-    for (cmsghdr* header = CMSG_FIRSTHDR(&message); header != nullptr; header = CMSG_NXTHDR(&message, header)) {
+    for (cmsghdr* header = CMSG_FIRSTHDR(&message); header != nullptr;
+         header = umbriel::nextControlMessage(message, header)) {
       if (header->cmsg_level == SOL_SOCKET && header->cmsg_type == SCM_RIGHTS && header->cmsg_len >= CMSG_LEN(0)) {
         const size_t count = (header->cmsg_len - CMSG_LEN(0)) / sizeof(int);
         for (size_t i = 0; i < count; ++i) {

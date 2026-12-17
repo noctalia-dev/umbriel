@@ -62,6 +62,21 @@ unit_tests = [
   ['output-frame-schedule', ['unit/output_frame_schedule.cpp'], []],
   ['output-vrr-transition', ['unit/output_vrr_transition.cpp'], []],
   ['output-direct-scanout', ['unit/output_direct_scanout.cpp'], []],
+  ['scanout-surface', ['unit/scanout_surface.cpp'], [umbriel_core_dep]],
+  [
+    'acquire-barriers',
+    ['unit/acquire_barriers.cpp'],
+    [umbriel_core_dep],
+    [],
+    [
+      '-Wl,--wrap=wl_event_loop_add_fd',
+      '-Wl,--wrap=wlr_buffer_get_dmabuf',
+      '-Wl,--wrap=fx_renderer_ignores_implicit_fences',
+      '-Wl,--wrap=ioctl',
+      '-Wl,--wrap=umbrielfx_linux_drm_syncobj_state_acquire_point',
+      '-Wl,--wrap=umbrielfx_linux_drm_syncobj_state_release_point',
+    ],
+  ],
   ['output-hdr-transition', ['unit/output_hdr_transition.cpp'], []],
   ['output-connector-hdr-state', ['unit/output_connector_hdr_state.cpp'], []],
   ['output-format-sequence', ['unit/output_format_sequence.cpp'], []],
@@ -504,7 +519,7 @@ xwayland_dialog_client = executable(
 xwayland_popup_client = executable(
   'xwayland-popup-client',
   ['harness/clients/xwayland_popup_client.cpp'],
-  dependencies: [xcb_dep],
+  dependencies: [xcb_dep, xcb_icccm_dep],
 )
 
 xwayland_input_client = executable(
@@ -590,6 +605,8 @@ capture_client = executable(
     ext_image_copy_capture_client_c,
     capture_scale_client_h,
     capture_scale_protocol_c,
+    output_region_capture_client_h,
+    output_region_capture_protocol_c,
     linux_dmabuf_client_h,
     linux_dmabuf_client_c,
     ext_foreign_toplevel_list_client_h,

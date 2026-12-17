@@ -481,7 +481,25 @@ finish_client
 start_frontend owner-recovery
 restore_after_restart owner-recovery
 
-# Approved sessions of one application compete in successful-bind order.
+# Both sessions restore the shortcut, then only the first explicitly binds it.
+start_client shared
+client_ready
+send '{"op":"create","tag":"shared-create"}'
+response shared-create 0
+send '{"op":"create","session":"peer","tag":"peer-create"}'
+response peer-create 0
+send '{"op":"bind","tag":"shared-bind","shortcuts":[{"id":"talk","description":"Talk \"quoted\"\nnext line","preferred_trigger":"CTRL+m"}]}'
+response shared-bind 0
+expect_restored_snapshot shared-bind shared
+roundtrip peer-list peer
+expect_restored_snapshot peer-list shared
+physical 'press 29' 'tap 50' 'release 29'
+roundtrip shared-activated
+expect_json '([.[] | select(.event == "activated" and .id == "talk") | .session] | sort) == ["main", "peer"] and
+  ([.[] | select(.event == "deactivated" and .id == "talk") | .session] | sort) == ["main", "peer"]'
+finish_client
+
+# Distinct shortcut IDs still compete in successful-bind order.
 start_client concurrent
 client_ready
 send '{"op":"create","tag":"leader-create"}'
@@ -492,7 +510,9 @@ expect_restored_snapshot leader-bind concurrent
 for waiter in first second; do
   send "{\"op\":\"create\",\"session\":\"$waiter\",\"tag\":\"$waiter-create\"}"
   response "$waiter-create" 0
-  send "{\"op\":\"bind\",\"session\":\"$waiter\",\"tag\":\"$waiter-bind\",\"shortcuts\":[{\"id\":\"talk\",\"description\":\"Waiting\",\"preferred_trigger\":\"CTRL+m\"}]}"
+  send "{\"op\":\"bind\",\"session\":\"$waiter\",\"tag\":\"$waiter-bind\",\"shortcuts\":[{\"id\":\"$waiter\",\"description\":\"Waiting\",\"preferred_trigger\":\"CTRL+m\"}]}"
+  review true
+  physical 'tap 28'
   response "$waiter-bind" 0
   expect_json "any(.[]; .event == \"response\" and .tag == \"$waiter-bind\" and .shortcuts == [])"
   roundtrip "$waiter-list" "$waiter"
@@ -503,20 +523,20 @@ physical 'press 29' 'press 50'
 await_json 'any(.[]; .event == "activated" and .session == "main" and .id == "talk")' "original owner activation"
 send '{"op":"close"}'
 await_json 'any(.[]; .event == "changed" and .session == "first" and .shortcuts ==
-  [{"id":"talk","description":"Waiting","trigger_description":"Ctrl+M"}])' "first waiter promotion"
+  [{"id":"first","description":"Waiting","trigger_description":"Ctrl+M"}])' "first waiter promotion"
 physical 'release 50' 'release 29'
 roundtrip first-promoted first
 expect_json '([.[] | select(.event == "activated")] | length) == 1 and
   all(.[]; .event != "changed" or .session == "first") and
   any(.[]; .event == "response" and .tag == "first-promoted" and .shortcuts ==
-    [{"id":"talk","description":"Waiting","trigger_description":"Ctrl+M"}])'
+    [{"id":"first","description":"Waiting","trigger_description":"Ctrl+M"}])'
 physical 'press 29' 'tap 50' 'release 29'
 roundtrip first-activated first
 expect_json '([.[] | select(.event == "activated" and .session == "first")] | length) == 1 and
   ([.[] | select(.event == "deactivated" and .session == "first")] | length) == 1'
 send '{"op":"close","session":"first"}'
 await_json 'any(.[]; .event == "changed" and .session == "second" and .shortcuts ==
-  [{"id":"talk","description":"Waiting","trigger_description":"Ctrl+M"}])' "second waiter promotion"
+  [{"id":"second","description":"Waiting","trigger_description":"Ctrl+M"}])' "second waiter promotion"
 physical 'press 29' 'tap 50' 'release 29'
 roundtrip second-activated second
 expect_json '([.[] | select(.event == "activated")] | length) == 3 and
@@ -524,7 +544,7 @@ expect_json '([.[] | select(.event == "activated")] | length) == 3 and
   ([.[] | select(.event == "deactivated" and .session == "second")] | length) == 1 and
   all(.[]; .event != "error") and
   any(.[]; .event == "response" and .tag == "second-activated" and .shortcuts ==
-    [{"id":"talk","description":"Waiting","trigger_description":"Ctrl+M"}])'
+    [{"id":"second","description":"Waiting","trigger_description":"Ctrl+M"}])'
 finish_client
 
 # Revocation retires held input and rejects a cached credential from before it.

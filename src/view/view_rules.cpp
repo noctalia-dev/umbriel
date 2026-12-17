@@ -337,6 +337,22 @@ namespace umbriel {
 
   bool View::borderUnfocused() { return resolvedRules().borderUnfocused.value_or(config().effects.borderUnfocused); }
 
+  void View::applyOpeningColumnExtent(const ResolvedWindowRule& rule) {
+    if (!m_tiled || (!rule.defaultScrollingExtentPx && !rule.defaultScrollingExtent)) {
+      return;
+    }
+    if (m_namedScrollingColumnName && m_displacedHome) {
+      if (!m_displacedHome->ownsNamedScrollingColumnExtent) {
+        return;
+      }
+      m_displacedHome->pendingNamedScrollingColumnExtentPx = rule.defaultScrollingExtentPx;
+      m_displacedHome->pendingNamedScrollingColumnExtent = rule.defaultScrollingExtent;
+    }
+    if (m_workspace != nullptr && (!m_namedScrollingColumnName || m_ownsNamedScrollingColumnExtent)) {
+      m_workspace->setColumnExtent(*this, rule.defaultScrollingExtentPx, rule.defaultScrollingExtent);
+    }
+  }
+
   void View::applyWindowRules() {
     if (!m_mapped) {
       return;
@@ -349,8 +365,8 @@ namespace umbriel {
         config(), m_initialRulesAppId, m_initialRulesTitle, m_initialRulesXdgTag, m_initialRulesContentType,
         m_initialRuleState, m_server->uptimeMs(), openingOutput ? &*openingOutput : nullptr
     );
-    // An attached dialog's placement is its parent's, so the placement rules have nothing to act on.
-    if (attached()) {
+    // A late title must not apply placement rules to a tool still waiting for its owner.
+    if (attached() || (xwayland() && wantsAttach())) {
       m_initialRules = rule;
       m_initialRuleHistory.push_back(rule);
       applyDynamicRules();
@@ -468,6 +484,7 @@ namespace umbriel {
     const bool updateScratchpad =
         scratchpadTarget && (scratchpadChanged || (wasInScratchpad && (placementChanged || defaultFloatingChanged)));
 
+    const bool enteringScratchpad = scratchpadTarget && scratchpadManager->nameFor(this) != *scratchpadTarget;
     bool assignedScratchpad = false;
     if (updateScratchpad) {
       Output* savedOutput = wasInScratchpad ? scratchpadManager->restoreOutputFor(this) : nullptr;
@@ -522,23 +539,9 @@ namespace umbriel {
         rule.defaultScrollingExtentPx, rule.defaultScrollingExtent, m_initialRuleHistory,
         &ResolvedWindowRule::defaultScrollingExtentPx, &ResolvedWindowRule::defaultScrollingExtent
     );
-    const bool ownsNamedScrollingColumnExtent =
-        m_displacedHome ? m_displacedHome->ownsNamedScrollingColumnExtent : m_ownsNamedScrollingColumnExtent;
-    if (defaultExtentChanged
-        && m_tiled
-        && m_namedScrollingColumnName
-        && m_displacedHome
-        && ownsNamedScrollingColumnExtent) {
-      m_displacedHome->pendingNamedScrollingColumnExtentPx = rule.defaultScrollingExtentPx;
-      m_displacedHome->pendingNamedScrollingColumnExtent = rule.defaultScrollingExtent;
-    }
-    const bool canResizeCurrentNamedScrollingColumn =
-        ownsNamedScrollingColumnExtent && (!m_displacedHome || m_ownsNamedScrollingColumnExtent);
-    if (defaultExtentChanged
-        && m_tiled
-        && m_workspace != nullptr
-        && (!m_namedScrollingColumnName || canResizeCurrentNamedScrollingColumn)) {
-      m_workspace->setColumnExtent(*this, rule.defaultScrollingExtentPx, rule.defaultScrollingExtent);
+    // A late scratchpad rule can create a new column even when the extent was already applied on the workspace.
+    if (defaultExtentChanged || (assignedScratchpad && enteringScratchpad)) {
+      applyOpeningColumnExtent(rule);
     }
     if (defaultExtentChanged && !m_tiled) {
       m_savedScrollingExtentPx = rule.defaultScrollingExtentPx;

@@ -8,6 +8,7 @@
 #include "output/hdr_metadata.h"
 #include "output/hdr_transition.h"
 #include "output/page_flip_retry.h"
+#include "output/scanout_surface.h"
 #include "output/vrr_transition.h"
 #include "scene/effect_audio.h"
 #include "scene/effect_selection.h"
@@ -194,6 +195,7 @@ namespace umbriel {
       Output& m_output;
       wlr_buffer* m_buffer = nullptr;
       DirectScanoutState m_state;
+      ScanoutSurface m_surface;
       wl_listener m_commit{};
     };
     bool tearingEligible(View* view) const;
@@ -223,6 +225,8 @@ namespace umbriel {
     void updateHdr();
     void forgetHdrView(const View* view);
     void markBlurBackgroundDirty();
+    bool shouldDeferScratchRetirement() const;
+    void scheduleScratchRetirement();
     void scheduleFullFrame();
     // Commit this custom mode and arrange around it. `refreshMHz` paces frames; 0 keeps the backend's default.
     void applyMode(int width, int height, int refreshMHz = 0);
@@ -270,7 +274,8 @@ namespace umbriel {
     void updateSceneSdrWhite();
     void updateSceneHdrWhitePoint(wlr_gamma_control_v1* control);
     void armFrameRetry();
-    DirectScanoutState builtDirectScanout() const;
+    void armScratchRetirementIdle();
+    DirectScanoutState builtDirectScanout(ScanoutSurface& candidate) const;
     void recordDirectScanout(const DirectScanoutState& state, uint32_t commitSeq);
     void armEffectFrame(uint64_t nowMsec);
     bool liveUniformsPending() const;
@@ -360,7 +365,10 @@ namespace umbriel {
     unsigned m_failedFrameCommits = 0; // frame commits failed in a row; paces armFrameRetry()
     wl_event_source* m_effectFrameTimer = nullptr;
     wl_event_source* m_directScanoutTimer = nullptr;
+    bool m_scratchRetirementPending = false;
+    wl_event_source* m_scratchRetirementIdle = nullptr;
     DirectScanoutTracker m_directScanout;
+    ScanoutSurface m_scanoutSurface;
     uint64_t m_lastEffectFrameMsec = 0;
     bool m_effectFrameDue = false;
     bool m_effectFrameArmed = false;
