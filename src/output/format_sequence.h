@@ -18,7 +18,10 @@ namespace umbriel {
 
   enum class FormatCommitResult : uint8_t {
     Committed,
+    // The backend refused the commit: try the next format, VRR, or mode fallback.
     Rejected,
+    // Preparation failed after an accepted pretest. That proves nothing about the format, so stop the sequence
+    // without fallbacks and keep the request pending. Pinned by output-format-sequence.
     Retry,
   };
 

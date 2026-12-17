@@ -509,6 +509,8 @@ namespace umbriel {
       return;
     }
     constexpr xcb_window_t kNoWindow = XCB_WINDOW_NONE;
+    // Clearing _NET_ACTIVE_WINDOW alone is not enough: an X11 launcher keeps claiming controller input while X core
+    // focus stays at PointerRoot.
     xcb_set_input_focus(connection, XCB_INPUT_FOCUS_NONE, kNoWindow, XCB_CURRENT_TIME);
     if (m_netActiveWindow != XCB_ATOM_NONE) {
       xcb_screen_iterator_t screens = xcb_setup_roots_iterator(xcb_get_setup(connection));

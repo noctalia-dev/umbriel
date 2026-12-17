@@ -18,7 +18,7 @@ namespace umbriel {
     Windows,
     Scratchpads,
     Overview, // overview cards, while the window roots are disabled
-    Drag,     // dragged windows and the insert hint
+    Drag,     // dragged windows and the insert hint; outside the per-output clips so a drag can span outputs
     DragIcon, // wl_data_device drag icons
     ShellTop,
     Fullscreen,

@@ -239,7 +239,7 @@ Values use the keyboard chord syntax from [Keybinds](keybinds.md); an empty stri
 
 An override takes priority over the approved stored trigger and the application's preferred trigger. It does not change the stored preference; removing it restores that preference. New shortcut IDs still require [physical approval](security.md#global-shortcut-approval). Explicit overrides can assign printable keys, so choose them carefully.
 
-Configured keybinds in the default submap, Ctrl+Alt+Escape, and VT-switch chords remain reserved. Live shortcut conflicts follow registration order. Reloading rebinds affected sessions and stops any held activation whose binding changed. `Mod` follows `general.mod_key`, including its native or nested default.
+Configured keybinds in the default submap, Ctrl+Alt+Escape, and VT-switch chords remain reserved. When multiple sessions of an application use the same remembered approval, shortcut ID and key combination, each receives the shortcut. Other live shortcut conflicts follow registration order. Reloading rebinds affected sessions and stops any held activation whose binding changed. `Mod` follows `general.mod_key`, including its native or nested default.
 
 ## Scratchpads
 
