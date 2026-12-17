@@ -1415,6 +1415,7 @@ namespace umbriel {
       }
       setenv("WAYLAND_DISPLAY", m_socketName.c_str(), 1);
       unsetenv("WAYLAND_SOCKET");
+      // The input emulation endpoint is for Xwayland only.
       unsetenv("LIBEI_SOCKET");
       if (m_xwayland != nullptr) {
         setenv("DISPLAY", m_xwayland->displayName(), 1);
@@ -1525,6 +1526,8 @@ namespace umbriel {
     m_event = event;
     m_blurBackground =
         output != nullptr && tree->node.parent == output->layerTree(ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND);
+    // Retained until destruction so pruning the last runtime root on reload
+    // cannot drop the capture exclusion this closing copy still needs.
     const fx_effect_requirements requirements = wlr_scene_node_effect_requirements(&tree->node);
     m_retainedPersistent = requirements.persistent;
     m_retainedInPlace = requirements.in_place;

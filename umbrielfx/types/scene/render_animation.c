@@ -972,6 +972,8 @@ const void* workspace_group(struct wlr_scene_node* node) {
   return NULL;
 }
 
+// Shared content renders into both workspace captures, but only the first may emit sampling events and advance
+// feedback, so each happens once per output composition.
 bool workspace_repeated(struct wlr_scene_node* node, const struct render_data* data) {
   return data->workspace_second && (data->workspace_same || workspace_group(node) == NULL);
 }
@@ -984,6 +986,8 @@ bool excluded_from_backdrop(struct wlr_scene_node* node, const void* group) {
   return owner != NULL && owner != group;
 }
 
+// Each capture renders the complete scene with the other workspace filtered out, so shared strata keep their native
+// stacking. Capture never moves or enables scene nodes.
 void render_workspace_scene(const struct wlr_scene_output_state_options* options, const struct render_data* data) {
   if (options->workspace_from == NULL) {
     render_animated_range(data->entries, data->entry_count - 1, 0, NULL, data);

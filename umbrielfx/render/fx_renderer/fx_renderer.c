@@ -301,6 +301,10 @@ struct wlr_render_pass* fx_renderer_begin_offscreen_output_buffer_pass(
   return begin_output_buffer_pass(output, buffer, options, true);
 }
 
+bool fx_renderer_ignores_implicit_fences(struct wlr_renderer* renderer) {
+  return renderer == NULL || !wlr_renderer_is_fx(renderer) || fx_get_renderer(renderer)->egl->ignores_implicit_fences;
+}
+
 void fx_renderer_set_nvidia_sync_workaround(struct wlr_renderer* renderer, bool enabled) {
   fx_get_renderer(renderer)->nvidia_sync_workaround = enabled;
 }
