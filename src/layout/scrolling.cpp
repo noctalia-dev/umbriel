@@ -1758,8 +1758,6 @@ namespace umbriel {
         }
         const double dPrimary = m_vertical ? dy : dx;
         const double dCross = m_vertical ? dx : dy;
-        const uint32_t primaryStartEdge = m_vertical ? WLR_EDGE_TOP : WLR_EDGE_LEFT;
-        const uint32_t primaryEndEdge = m_vertical ? WLR_EDGE_BOTTOM : WLR_EDGE_RIGHT;
         const uint32_t crossStartEdge = m_vertical ? WLR_EDGE_LEFT : WLR_EDGE_TOP;
         const uint32_t crossEndEdge = m_vertical ? WLR_EDGE_RIGHT : WLR_EDGE_BOTTOM;
 
@@ -1771,6 +1769,91 @@ namespace umbriel {
         // The wide ceiling, not the viewport, bounds interactive growth unless limitToViewport lowered it (same slot
         // arithmetic as columnWidth). A client minimum floors only within one viewport, as in columnWidth.
         const int gap = layout.layoutConfig()->totalGap;
+        resizePrimary(dPrimary, viewportPrimary, gap);
+
+        if ((m_edges & (crossStartEdge | crossEndEdge)) != 0 && m_row >= 0) {
+          const Column& column = layout.columns()[static_cast<size_t>(m_column)];
+          // A tab group is one unit of the stack, so the stack counts units and the boundary sits between units.
+          const int rowCount = static_cast<int>(column.tabs.unitCount(column.views.size()));
+          const int gapsTotal = std::max(0, rowCount - 1) * gap;
+          const int stackCross = std::max(rowCount, availableCross - gapsTotal);
+          if (stackCross > 0) {
+            constexpr double kMinWindow = 0.05;
+            double totalWeight = std::max(0.0, column.topGapWeight) + std::max(0.0, column.bottomGapWeight);
+            for (size_t row = 0; row < column.heightWeights.size(); row = column.tabs.unitEnd(row)) {
+              totalWeight += std::max(kMinWindow, column.heightWeights[row]);
+            }
+            totalWeight = std::max(kMinWindow, totalWeight);
+
+            auto minWindowWeight = [&](int row) {
+              const int minimum = unitMinCross(column, static_cast<size_t>(row), layout, m_vertical);
+              return std::max(kMinWindow, static_cast<double>(minimum) / stackCross * totalWeight);
+            };
+
+            const double pair = std::max(kMinWindow, m_startUpperWeight + m_startLowerWeight);
+            const double deltaWeight = dCross / static_cast<double>(stackCross) * totalWeight;
+
+            auto splitWindows = [&](double startUpper, double delta, double minUpper, double minLower) {
+              double upper = startUpper + delta;
+              double lower = pair - upper;
+              if (upper < minUpper) {
+                upper = minUpper;
+                lower = pair - upper;
+              }
+              if (lower < minLower) {
+                lower = minLower;
+                upper = pair - lower;
+              }
+              return std::pair{upper, lower};
+            };
+            auto splitGapAndWindow = [&](double startGap, double deltaGap, double minWindow) {
+              double gapWeight = startGap + deltaGap;
+              double windowWeight = pair - gapWeight;
+              if (gapWeight < 0.0) {
+                gapWeight = 0.0;
+                windowWeight = pair;
+              }
+              if (windowWeight < minWindow) {
+                windowWeight = minWindow;
+                gapWeight = pair - windowWeight;
+                if (gapWeight < 0.0) {
+                  gapWeight = 0.0;
+                  windowWeight = pair;
+                }
+              }
+              return std::pair{gapWeight, windowWeight};
+            };
+
+            // "Upper" denotes the cross-start side, which is left when vertical. A missing upper unit is the column's
+            // start gap, a missing lower one its end gap.
+            if (m_upperRow < 0 && m_lowerRow >= 0) {
+              const auto [gapWeight, windowWeight] =
+                  splitGapAndWindow(m_startUpperWeight, deltaWeight, minWindowWeight(m_lowerRow));
+              layout.setTopGapWeight(m_column, gapWeight);
+              layout.setHeightWeight(m_column, m_lowerRow, windowWeight);
+            } else if (m_lowerRow < 0 && m_upperRow >= 0) {
+              const auto [gapWeight, windowWeight] =
+                  splitGapAndWindow(m_startLowerWeight, -deltaWeight, minWindowWeight(m_upperRow));
+              layout.setHeightWeight(m_column, m_upperRow, windowWeight);
+              layout.setBottomGapWeight(m_column, gapWeight);
+            } else if (m_upperRow >= 0 && m_lowerRow >= 0) {
+              const auto [upper, lower] = splitWindows(
+                  m_startUpperWeight, deltaWeight, minWindowWeight(m_upperRow), minWindowWeight(m_lowerRow)
+              );
+              layout.setRowBoundary(m_column, m_upperRow, upper, lower);
+            }
+          }
+        }
+      }
+
+    private:
+      void resizePrimary(double dPrimary, int viewportPrimary, int gap) {
+        ScrollingLayout& layout = *m_layout;
+        const uint32_t primaryStartEdge = m_vertical ? WLR_EDGE_TOP : WLR_EDGE_LEFT;
+        const uint32_t primaryEndEdge = m_vertical ? WLR_EDGE_BOTTOM : WLR_EDGE_RIGHT;
+        if ((m_edges & (primaryStartEdge | primaryEndEdge)) == 0) {
+          return;
+        }
         const int wideCeiling =
             std::max(1, static_cast<int>(std::lround(m_maxFraction * (viewportPrimary + gap) - gap)));
 
@@ -1889,83 +1972,8 @@ namespace umbriel {
             }
           }
         }
-
-        if ((m_edges & (crossStartEdge | crossEndEdge)) != 0 && m_row >= 0) {
-          const Column& column = layout.columns()[static_cast<size_t>(m_column)];
-          // A tab group is one unit of the stack, so the stack counts units and the boundary sits between units.
-          const int rowCount = static_cast<int>(column.tabs.unitCount(column.views.size()));
-          const int gapsTotal = std::max(0, rowCount - 1) * gap;
-          const int stackCross = std::max(rowCount, availableCross - gapsTotal);
-          if (stackCross > 0) {
-            constexpr double kMinWindow = 0.05;
-            double totalWeight = std::max(0.0, column.topGapWeight) + std::max(0.0, column.bottomGapWeight);
-            for (size_t row = 0; row < column.heightWeights.size(); row = column.tabs.unitEnd(row)) {
-              totalWeight += std::max(kMinWindow, column.heightWeights[row]);
-            }
-            totalWeight = std::max(kMinWindow, totalWeight);
-
-            auto minWindowWeight = [&](int row) {
-              const int minimum = unitMinCross(column, static_cast<size_t>(row), layout, m_vertical);
-              return std::max(kMinWindow, static_cast<double>(minimum) / stackCross * totalWeight);
-            };
-
-            const double pair = std::max(kMinWindow, m_startUpperWeight + m_startLowerWeight);
-            const double deltaWeight = dCross / static_cast<double>(stackCross) * totalWeight;
-
-            auto splitWindows = [&](double startUpper, double delta, double minUpper, double minLower) {
-              double upper = startUpper + delta;
-              double lower = pair - upper;
-              if (upper < minUpper) {
-                upper = minUpper;
-                lower = pair - upper;
-              }
-              if (lower < minLower) {
-                lower = minLower;
-                upper = pair - lower;
-              }
-              return std::pair{upper, lower};
-            };
-            auto splitGapAndWindow = [&](double startGap, double deltaGap, double minWindow) {
-              double gapWeight = startGap + deltaGap;
-              double windowWeight = pair - gapWeight;
-              if (gapWeight < 0.0) {
-                gapWeight = 0.0;
-                windowWeight = pair;
-              }
-              if (windowWeight < minWindow) {
-                windowWeight = minWindow;
-                gapWeight = pair - windowWeight;
-                if (gapWeight < 0.0) {
-                  gapWeight = 0.0;
-                  windowWeight = pair;
-                }
-              }
-              return std::pair{gapWeight, windowWeight};
-            };
-
-            // "Upper" denotes the cross-start side, which is left when vertical. A missing upper unit is the column's
-            // start gap, a missing lower one its end gap.
-            if (m_upperRow < 0 && m_lowerRow >= 0) {
-              const auto [gapWeight, windowWeight] =
-                  splitGapAndWindow(m_startUpperWeight, deltaWeight, minWindowWeight(m_lowerRow));
-              layout.setTopGapWeight(m_column, gapWeight);
-              layout.setHeightWeight(m_column, m_lowerRow, windowWeight);
-            } else if (m_lowerRow < 0 && m_upperRow >= 0) {
-              const auto [gapWeight, windowWeight] =
-                  splitGapAndWindow(m_startLowerWeight, -deltaWeight, minWindowWeight(m_upperRow));
-              layout.setHeightWeight(m_column, m_upperRow, windowWeight);
-              layout.setBottomGapWeight(m_column, gapWeight);
-            } else if (m_upperRow >= 0 && m_lowerRow >= 0) {
-              const auto [upper, lower] = splitWindows(
-                  m_startUpperWeight, deltaWeight, minWindowWeight(m_upperRow), minWindowWeight(m_lowerRow)
-              );
-              layout.setRowBoundary(m_column, m_upperRow, upper, lower);
-            }
-          }
-        }
       }
 
-    private:
       ScrollingLayout* m_layout;
       int m_column;
       int m_row;
