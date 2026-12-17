@@ -86,6 +86,8 @@ namespace umbriel {
       // A Mod-drag on a tab carries its whole group.
       bool carryTabGroup = false;
       LiftedTabGroup tabGroup;
+      // Started on a title bar (Umbriel's or the client's): a tile dragged along the scrolling axis pans the strip.
+      bool titleBar = false;
     };
     struct FloatingResizeGrab {
       View* view = nullptr;
@@ -370,6 +372,10 @@ namespace umbriel {
     // Take the window out of the layout and into the drag presentation, once
     // the pointer has committed to the drag.
     void beginDrag(MoveGrab& grab);
+    // Pan the active scrolling strip while `button` stays held.
+    bool beginScrollDrag(uint32_t button);
+    // Turn a pending title bar move that crossed the drag threshold along the scrolling axis into a strip pan.
+    bool beginTitleBarScroll(const MoveGrab& grab, uint32_t timeMsec);
     void showMoveHint(Output* output, const wlr_box& box);
     void hideMoveHint();
     void updateDropTarget();
