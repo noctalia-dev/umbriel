@@ -819,8 +819,16 @@ void wlr_scene_node_copy_animations_for_snapshot(struct wlr_scene_node* destinat
   }
   for (unsigned slot = 0; slot < FX_ANIMATION_SLOTS; slot++) {
     if (animation->shaders[slot] != NULL) {
+      // Close snapshots contain client buffers, not the live backdrop node.
+      // Carry its window continuations onto their ordinary underlay slots.
+      const bool material_to_surface = source->type == WLR_SCENE_NODE_BLUR && destination->type != WLR_SCENE_NODE_BLUR;
+      if (material_to_surface && slot < FX_SLOT_MATERIAL_WINDOW) {
+        continue;
+      }
       // Outer lifecycle slots (closing and above) become the opening slot; every other slot keeps its index.
-      const unsigned destination_slot = slot >= FX_SLOT_WINDOWS_OUT ? FX_SLOT_WINDOWS_IN : slot;
+      const unsigned destination_slot = material_to_surface
+          ? slot - FX_SLOT_MATERIAL_WINDOW
+          : (slot >= FX_SLOT_WINDOWS_OUT && !fx_slot_persistent(slot) ? FX_SLOT_WINDOWS_IN : slot);
       struct fx_animation_parameters frozen = animation->parameters[slot];
       frozen.light.enabled = false;
       wlr_scene_node_set_animation(destination, destination_slot, animation->shaders[slot], &frozen);

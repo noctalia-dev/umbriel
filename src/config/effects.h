@@ -2,6 +2,7 @@
 
 #include "config/config_diag.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -86,6 +87,8 @@ namespace umbriel {
     // Empty code means the file was missing or unreadable: the preset exists so
     // references resolve, but it renders plainly.
     ShaderSource shader = {};
+    // Additional ordered material passes; shader remains the first pass.
+    std::vector<ShaderSource> passes = {}; // NOLINT(readability-redundant-member-init) supports designated initializers
     BackdropInput backdropInput = {};
     bool palette = false;
     int padding = 0;          // border: 0-1024 logical px
@@ -94,7 +97,12 @@ namespace umbriel {
     std::string overlay = {}; // NOLINT(readability-redundant-member-init) border: names a window preset
     std::optional<BorderLight> light = std::nullopt; // border
     int radius = 0;                                  // cursor: 0-4096, 0 = whole output
-    bool inert() const { return shader.code.empty(); }
+    bool inert() const {
+      if (shader.code.empty()) {
+        return true;
+      }
+      return std::ranges::any_of(passes, [](const auto& pass) { return pass.code.empty(); });
+    }
     bool operator==(const EffectPreset&) const = default;
   };
 

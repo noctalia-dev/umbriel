@@ -13,6 +13,8 @@ vec4 border(vec2 uv) { return vec4(1.0, 0.0, 0.0, 1.0); }
 GLSL
 cat >> "$UMBRIEL_CONFIG" <<'TOML'
 
+[colors]
+backdrop = "#0000FFFF"
 [animation]
 enabled = false
 [appearance]
@@ -154,7 +156,7 @@ def event_window(title):
 
 def spawn(title, expected):
     # Following its tile keeps the window's pixels where the listing reports its box.
-    env = dict(os.environ, FILL_COLOR="0xFF0000FF", REMAP_ON_STDIN="1", FOLLOW_CONFIGURES="1")
+    env = dict(os.environ, FILL_COLOR="0x0D00000D", REMAP_ON_STDIN="1", FOLLOW_CONFIGURES="1")
     if title == "pool-history":
         env["TITLE_AFTER_MAP"] = "pool-changed"
     log = open(os.path.join(os.environ["UMBRIEL_RUNTIME_DIR"], title + ".log"), "w")
@@ -369,7 +371,7 @@ action("overview-open")
 run("clock-advance", "1000")
 log = open(os.path.join(os.environ["UMBRIEL_RUNTIME_DIR"], "inspect-focus.log"), "w")
 focus_client = subprocess.Popen([os.environ["UMBRIEL_UNMAP_CLIENT"], "inspect-focus", "260", "180"],
-                                env=dict(os.environ, FILL_COLOR="0xFF0000FF"), stdout=log, stderr=log)
+                                env=dict(os.environ, FILL_COLOR="0x0D00000D"), stdout=log, stderr=log)
 clients.append(focus_client)
 first = event_window("inspect-focus")
 expect("overview-unfocused-initial-slot", first["window_effect"]["name"], "")

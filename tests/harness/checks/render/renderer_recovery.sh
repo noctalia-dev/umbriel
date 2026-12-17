@@ -73,7 +73,9 @@ fi
 "$UMBRIEL" settle > /dev/null
 readonly IMAGE="$UMBRIEL_RUNTIME_DIR/recovery.png"
 "$UMBRIEL" clock-freeze
-"$UMBRIEL_UNMAP_CLIENT" recovery-fade 600 400 > "$UMBRIEL_RUNTIME_DIR/recovery-fade.log" 2>&1 &
+mkfifo "$UMBRIEL_RUNTIME_DIR/recovery-fade-control"
+exec {recovery_fd}<>"$UMBRIEL_RUNTIME_DIR/recovery-fade-control"
+REPAINT_ON_STDIN=1 "$UMBRIEL_UNMAP_CLIENT" recovery-fade 600 400 <&"${recovery_fd}" > "$UMBRIEL_RUNTIME_DIR/recovery-fade.log" 2>&1 &
 for _ in $(seq 80); do
   window=$("$UMBRIEL" windows --json | jq -c '.[] | select(.title == "recovery-fade")')
   [[ -n $window ]] && break
@@ -144,6 +146,9 @@ shader = "recovery-screen.glsl"
 kind = "border"
 choose = ["recovery_border_z", "recovery_border_a"]
 selection = "round_robin"
+[[window_rule]]
+match.title = "^recovery-fade$"
+opacity = 0.05
 EOF_CONFIG
 "$UMBRIEL" msg config-reload > /dev/null
 "$UMBRIEL" msg effect-border-set recovery_pool --window "$id" > /dev/null
@@ -229,9 +234,19 @@ for _ in $(seq 100); do
   sleep 0.02
 done
 "$UMBRIEL" settle > /dev/null
+# Recovery imports client textures on their next attach. Refresh the test client
+# before checking its opaque pixels; a background shader must not conceal them.
+printf G >&"${recovery_fd}"
+for _ in $(seq 80); do
+  grep -q '^repainted ' "$UMBRIEL_RUNTIME_DIR/recovery-fade.log" && break
+  sleep 0.025
+done
+grep -q '^repainted ' "$UMBRIEL_RUNTIME_DIR/recovery-fade.log"
+"$UMBRIEL" settle > /dev/null
 grim -T "$id" "$IMAGE"
 read -r r g b < <("$UMBRIEL_PIXEL_PROBE" "$IMAGE" pixel "$((w / 2))" "$((h / 2))")
-if (( r < 240 || g > 15 || b > 15 )); then
+# Isolated toplevel captures retain opaque client pixels, without compositor opacity.
+if (( r > 15 || g < 240 || b > 15 )); then
   echo "recovery-toplevel-capture: cached toplevel capture source did not render after recovery: $r $g $b"
   exit 1
 fi
