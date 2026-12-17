@@ -93,7 +93,7 @@ namespace umbriel {
           &DropZoneActions::left,       &DropZoneActions::right,       &DropZoneActions::top,
           &DropZoneActions::bottom,     &DropZoneActions::topLeft,     &DropZoneActions::topRight,
           &DropZoneActions::bottomLeft, &DropZoneActions::bottomRight,
-      };
+  };
 
   // What a tab bar draws in each slot.
   enum class TabBarLook : uint8_t {
