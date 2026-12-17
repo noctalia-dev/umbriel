@@ -6,15 +6,20 @@ namespace umbriel {
 
   SurfaceLayoutMemory::~SurfaceLayoutMemory() { clear(); }
 
+  const wlr_addon_interface SurfaceLayoutMemory::addonImpl = {
+      .name = "umbriel_surface_layout",
+      .destroy = onSurfaceDestroy,
+  };
+
   void SurfaceLayoutMemory::destroyEntry(Entry* entry) {
-    wl_list_remove(&entry->destroy.link);
+    wlr_addon_finish(&entry->addon);
     entry->owner->m_entries.erase(entry->surface);
     delete entry;
   }
 
-  void SurfaceLayoutMemory::onSurfaceDestroy(wl_listener* listener, void* /*data*/) {
+  void SurfaceLayoutMemory::onSurfaceDestroy(wlr_addon* addon) {
     Entry* entry = nullptr;
-    entry = wl_container_of(listener, entry, destroy);
+    entry = wl_container_of(addon, entry, addon);
     destroyEntry(entry);
   }
 
@@ -27,9 +32,8 @@ namespace umbriel {
       existing->second->layout = layout;
       return;
     }
-    auto* entry = new Entry{.owner = this, .surface = surface, .layout = std::string(layout), .destroy = {}};
-    entry->destroy.notify = onSurfaceDestroy;
-    wl_signal_add(&surface->events.destroy, &entry->destroy);
+    auto* entry = new Entry{.owner = this, .surface = surface, .layout = std::string(layout), .addon = {}};
+    wlr_addon_init(&entry->addon, &surface->addons, this, &addonImpl);
     m_entries.emplace(surface, entry);
   }
 

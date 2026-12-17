@@ -28,6 +28,8 @@ namespace umbriel {
       switch (reason) {
       case FocusReason::Directional:
         return "directional";
+      case FocusReason::MinimizeHandoff:
+        return "minimize-handoff";
       case FocusReason::PointerPress:
         return "pointer-press";
       case FocusReason::PointerHover:
@@ -57,10 +59,9 @@ namespace umbriel {
     if (view == nullptr || m_server.sessionLocked()) {
       return;
     }
-    // Focus policy (workspace, MRU, reveal) belongs to the window that holds the placement; the keyboard goes to the
-    // dialog attached on top of it, if any.
-    view = view->placementRoot();
+    // Workspace, MRU and reveal follow the placement root. The actual target decides who takes the keyboard.
     View* seatTarget = view->inputDelegate();
+    view = view->placementRoot();
 
     if (!seatTarget->acceptsKeyboardFocus()) {
       return;
@@ -130,7 +131,7 @@ namespace umbriel {
     const bool delayedRaise = followsPointer && focus.hoverRaises && focus.hoverRaiseDelayMs > 0;
     const bool raise = followsPointer    ? focus.hoverRaises && !delayedRaise
         : reason == FocusReason::Refocus ? focus.refocusRaises
-                                         : true;
+                                         : reason != FocusReason::MinimizeHandoff;
     m_lastRaise = raise;
     // A focus choice made after a scene change outranks the pending refocus of the window under the pointer.
     if (reason != FocusReason::PointerScene) {
@@ -184,6 +185,7 @@ namespace umbriel {
     }
     switch (reason) {
     case FocusReason::Directional:
+    case FocusReason::MinimizeHandoff:
     case FocusReason::PointerPress:
     case FocusReason::PointerHover:
     case FocusReason::DragDrop:
@@ -261,12 +263,11 @@ namespace umbriel {
       return;
     }
     View* hovered = m_server.cursor()->hoverRaiseTarget();
-    View* seatTarget = view->inputDelegate();
-    if (hovered == nullptr
-        || hovered->placementRoot() != view
-        || seatFocusedWindow(m_server) != seatTarget
-        || !seatTarget->activated()
-        || !seatTarget->acceptsKeyboardFocus()) {
+    if (hovered == nullptr || hovered->placementRoot() != view) {
+      return;
+    }
+    View* seatTarget = hovered->inputDelegate();
+    if (seatFocusedWindow(m_server) != seatTarget || !seatTarget->activated() || !seatTarget->acceptsKeyboardFocus()) {
       return;
     }
 
@@ -367,6 +368,7 @@ namespace umbriel {
       if (!view->mapped()
           || !view->acceptsKeyboardFocus()
           || view->blocked()
+          || (view->attachedUtility() && (!view->presented() || view->placementRoot()->layoutCovered()))
           || view->placementRoot()->minimized()
           || (!view->onActiveWorkspace() && !view->pinned())) {
         return false;
@@ -607,16 +609,22 @@ namespace umbriel {
     clearKeyboardFocus();
   }
 
-  std::optional<SsdFrameHit> FocusManager::ssdFrameAt(double lx, double ly) const {
+  SceneHit FocusManager::sceneHitAt(double lx, double ly) const {
+    SceneHit hit{.lx = lx, .ly = ly};
+    // A carried toplevel is skipped, so data-device hit testing and motion reach the surface beneath it.
+    const View* carried = m_server.cursor()->toplevelDragView();
+    hit.node = wlr_scene_node_at_excluding(
+        &m_server.scene()->tree.node, lx, ly, &hit.sx, &hit.sy,
+        carried != nullptr ? &carried->sceneTree()->node : nullptr
+    );
+    return hit;
+  }
+
+  std::optional<SsdFrameHit> FocusManager::ssdFrameAt(const SceneHit& hit) const {
     if (m_server.sessionLocked()) {
       return std::nullopt;
     }
-    const View* carried = m_server.cursor()->toplevelDragView();
-    double sx = 0;
-    double sy = 0;
-    wlr_scene_node* node = wlr_scene_node_at_excluding(
-        &m_server.scene()->tree.node, lx, ly, &sx, &sy, carried != nullptr ? &carried->sceneTree()->node : nullptr
-    );
+    wlr_scene_node* node = hit.node;
     if (node == nullptr) {
       return std::nullopt;
     }
@@ -636,7 +644,7 @@ namespace umbriel {
           || !view->ssdFrame()->contains(node)) {
         return std::nullopt;
       }
-      const auto point = view->ssdFramePointAt(lx, ly);
+      const auto point = view->ssdFramePointAt(hit.lx, hit.ly);
       if (point.part == SsdFramePart::None) {
         return std::nullopt;
       }
@@ -645,17 +653,18 @@ namespace umbriel {
     return std::nullopt;
   }
 
-  View*
-  FocusManager::viewAt(double lx, double ly, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer) {
+  View* FocusManager::viewAt(const SceneHit& hit, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer) {
     if (layer != nullptr) {
       *layer = nullptr;
     }
 
-    const View* carried = m_server.cursor()->toplevelDragView();
-    wlr_scene_node* node = wlr_scene_node_at_excluding(
-        &m_server.scene()->tree.node, lx, ly, sx, sy, carried != nullptr ? &carried->sceneTree()->node : nullptr
-    );
-    if (node == nullptr || node->type != WLR_SCENE_NODE_BUFFER) {
+    wlr_scene_node* node = hit.node;
+    if (node == nullptr) {
+      return nullptr;
+    }
+    *sx = hit.sx;
+    *sy = hit.sy;
+    if (node->type != WLR_SCENE_NODE_BUFFER) {
       return nullptr;
     }
 
@@ -699,7 +708,7 @@ namespace umbriel {
     if (ScratchpadManager* pad = m_server.scratchpadManager(); pad != nullptr
         && !view->pinned()
         && !pad->contains(view)
-        && pad->modalOn(m_server.outputFromWlr(wlr_output_layout_output_at(m_server.outputLayout(), lx, ly)))) {
+        && pad->modalOn(m_server.outputFromWlr(wlr_output_layout_output_at(m_server.outputLayout(), hit.lx, hit.ly)))) {
       *surface = nullptr;
       return nullptr;
     }

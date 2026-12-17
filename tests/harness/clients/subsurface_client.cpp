@@ -7,7 +7,8 @@
 // OFFSET_GEOMETRY=<px> places the child above and left of the parent and puts the window geometry origin there, so the
 // main surface is inset and its corners are interior to the window; the child then sits below the parent.
 // STALE_GEOMETRY declares the window geometry once, at the first size, while still redrawing both buffers at every
-// configured size. FIXED_SIZE pins the toplevel's minimum and maximum size to the fallback dimensions, like the size
+// configured size. A green square near the child's right edge reveals cropping or uneven scaling.
+// FIXED_SIZE pins the toplevel's minimum and maximum size to the fallback dimensions, like the size
 // hints Wine gives an X11 game window. HOLD_SIZE acknowledges configures while keeping the fallback dimensions.
 // CHILD_ON_STDIN reads commands: `h` attaches a null buffer to the child, `d` also destroys its subsurface role while
 // the surface lives on, and `s` maps it again, as a subsurface of the parent once more after `d`. `p` maps an empty
@@ -166,6 +167,16 @@ namespace {
       destroyBuffer(parent);
       destroyBuffer(child);
       return false;
+    }
+
+    if (state.staleGeometry) {
+      auto* pixels = static_cast<uint32_t*>(child.pixels);
+      const int side = std::min({100, state.width / 2, state.height / 2});
+      const int left = state.width - 2 * side;
+      const int top = (state.height - side) / 2;
+      for (int y = top; y < top + side; ++y) {
+        std::fill_n(pixels + y * state.width + left, side, 0xFF00FF00U);
+      }
     }
 
     if (!state.childHidden) {

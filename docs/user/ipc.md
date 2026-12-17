@@ -40,6 +40,8 @@ Programs run an [action](actions.md) with a typed request instead of the words p
 
 `umbriel msg <action> [args...]` parses its words and sends this same request. The reply is `{"ok": null}` or `{"err": "..."}`. A field that the action does not take, a missing required field, a wrong JSON type, or an empty string is rejected with the field named in the error. Optional fields are left out rather than sent empty.
 
+`umbriel msg` prints an `err` reply to stderr and exits with status 1. `window-focus-left`, `window-focus-right`, `window-focus-up`, and `window-focus-down` reply with `{"err": "no focusable window in that direction"}` when there is no window to move to, so a script can stop at the edge of the layout.
+
 | Argument form (see [Actions](actions.md#argument-forms)) | Fields                                                                                                                                                                                                                                                                                    |
 | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `<cmd...>`                                               | `command`: string, run through the shell                                                                                                                                                                                                                                                  |

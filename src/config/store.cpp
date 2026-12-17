@@ -91,6 +91,8 @@ namespace umbriel {
       bool found = false;
     };
 
+    // The first existing candidate wins even if it later fails to parse: lower-priority candidates are never a
+    // fallback for a broken file, so the last committed configuration stays active instead.
     ConfigSelection selectDefaultConfig(const std::vector<std::filesystem::path>& candidates) {
       ConfigSelection selection{};
       selection.watchPaths = candidates;
@@ -344,6 +346,7 @@ namespace umbriel {
       }
       logDiagnostics(m_diagnostics);
       m_missingIncludes = missingIncludes;
+      // Watch paths stay those of the failed attempt, so fixing a broken include recovers without touching the root.
       kLog.warn("config reload failed; keeping previous configuration");
       return {};
     }

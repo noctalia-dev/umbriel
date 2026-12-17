@@ -209,12 +209,11 @@ namespace umbriel {
   }
 
   Output* View::predictedRuleOutput(const ResolvedWindowRule& rule) const {
-    // An attached dialog takes its parent's placement, so its output is wherever the parent lives. Before map
-    // wantsAttach() cannot run yet, so a requested parent stands in for it.
+    // Before map a requested parent stands in for the attachment.
     if (attached()) {
       return currentOutput();
     }
-    if (openingParented() && config().general.attachModalDialogs) {
+    if (openingParented() && (config().general.attachModalDialogs || positionedXwaylandUtility())) {
       if (const View* parent = shellParent(); parent != nullptr) {
         return parent->currentOutput();
       }
@@ -303,14 +302,20 @@ namespace umbriel {
     // keep its cached double-buffered state authoritative.
     syncContentType(rootSurface());
     applyPendingXdgToplevelIcon();
+    const bool utility = xwayland() && wantsAttach();
     if (m_xsurface != nullptr) {
+      updateUtilityOffset();
+      if (utility && shellParent() == nullptr) {
+        const XwaylandRegion region = m_server->xwayland()->outputs().regionAtX(m_xsurface->x, m_xsurface->y);
+        setPosition(region.toLayoutX(m_xsurface->x), region.toLayoutY(m_xsurface->y));
+      }
       // X11 has no initial-commit handshake: send the opening configure now. The first buffer is presented through
-      // committedContentBox() until the client redraws at the configured size.
-      handleCommit(true);
+      // committedContentBox() until the client redraws at the configured size. A tool already has its client size.
+      handleCommit(!utility);
     }
     const auto openingFloatingRuleSize = std::exchange(m_openingFloatingRuleSize, std::array<int, 2>{});
     m_mapped = true;
-    if (m_workspace != nullptr) {
+    if (m_workspace != nullptr && m_workspace->group() != nullptr) {
       m_workspace->group()->restoreLaunchWorkspace(*m_workspace);
     }
     m_effects.resetSlots();
@@ -366,8 +371,8 @@ namespace umbriel {
     }
     const bool restoreTiled = m_tiled;
     const bool draggedToplevel = m_server->seat()->toplevelDrags().attached(m_toplevel);
-    // A passive utility belongs at its client's position over its parent, whatever app-wide rule tiles the client.
-    if (draggedToplevel || passiveXwaylandUtility()) {
+    // App-wide tiling rules must not turn a tool into an independent column while its owner maps.
+    if (draggedToplevel || passiveXwaylandUtility() || utility) {
       m_tiled = false;
     }
     // Unsettled when any rule uses a title pattern: the first handleSetTitle after map re-applies disruptive effects
@@ -379,11 +384,9 @@ namespace umbriel {
 
     showDecorations(!scheduledFullscreen());
 
-    // A modal dialog attaches before it is placed anywhere: its parent's placement is its own, so none of the
-    // placement rules below apply to it.
+    // A tool that maps first still needs a temporary workspace while it waits for its owner.
     reconcileAttachment();
-    const bool placed = !attached();
-    if (placed) {
+    if (!attached()) {
       Workspace* launchWorkspace = m_launchWorkspace != nullptr ? m_launchWorkspace->workspace : nullptr;
       if (!launchRuleOverride && m_workspace == nullptr && launchWorkspace != nullptr) {
         setWorkspace(launchWorkspace, false, LayoutAttachOrigin::OpeningView);
@@ -401,6 +404,8 @@ namespace umbriel {
         setOnActiveWorkspace(true);
       }
     }
+    // Only independent windows apply opening placement rules, including maximize and fullscreen.
+    const bool placed = !attached() && !utility;
     bool assignedScratchpad = false;
     if (placed && rule.defaultScratchpad) {
       if (ScratchpadManager* scratchpad = m_server->scratchpadManager();
@@ -455,6 +460,9 @@ namespace umbriel {
         assignedScratchpad = assignedLaunchScratchpad;
       }
     }
+    if (assignedScratchpad) {
+      applyOpeningColumnExtent(rule);
+    }
     if (placed && !assignedScratchpad && rule.defaultPinned && *rule.defaultPinned) {
       setPinned(true, false);
     }
@@ -470,7 +478,7 @@ namespace umbriel {
         requestFloatingSize((*mapFloatingSize)[0], (*mapFloatingSize)[1]);
       }
     }
-    if (!m_tiled) {
+    if (!m_tiled && !utility) {
       placeInUsableArea(rule.defaultPosition, mapFloatingSize);
       // Enable + clip the float against its home output now that per-output
       // visibility is resolved data-side (no per-render-pass pass to do it).
@@ -521,8 +529,9 @@ namespace umbriel {
         && !rule.defaultFullscreen.value_or(false)
         && m_workspace != nullptr
         && ((previousFocus != nullptr && previousFocus->scheduledFullscreen()) || m_workspace->floatingLayerRaised());
-    const bool focusOnMap =
-        activateOnMap || (!deferredActivation.value_or(false) && rule.defaultFocused.value_or(!protectsFullscreen));
+    const bool focusOnMap = !utility
+        && (activateOnMap
+            || (!deferredActivation.value_or(false) && rule.defaultFocused.value_or(!protectsFullscreen)));
     const bool hiddenScratchpad = assignedScratchpad && !m_onActiveWorkspace;
     bool warpOnMap = false;
     if (!m_server->sessionLocked() && focusOnMap && !hiddenScratchpad && !launchPlacementSilent) {
@@ -549,6 +558,8 @@ namespace umbriel {
     if (placed && !assignedScratchpad && (ruleMaximized || (restoredMaximized && !restoreToEdges))) {
       setMaximized(true);
     }
+    // `focusOnMap` is the reveal argument here and below: the strip follows focus, so an opener that does not take
+    // focus must not scroll it away from the window that still holds focus.
     if (placed && !assignedScratchpad && restoreToEdges) {
       setMaximizedToEdges(true, true, focusOnMap);
     }
@@ -569,7 +580,7 @@ namespace umbriel {
       settleOpeningAloneState();
     }
 
-    if (transientParent() != nullptr) {
+    if (!utility && transientParent() != nullptr) {
       raiseToTop();
     }
 
@@ -637,9 +648,18 @@ namespace umbriel {
     if (draggedToplevel) {
       m_server->seat()->toplevelDrags().mapped(this, restoreTiled && !assignedScratchpad);
     }
-    if (m_workspace != nullptr) {
+    if (m_workspace != nullptr && m_workspace->group() != nullptr) {
       // A remap can retain membership in an empty workspace without going through addView().
       m_workspace->group()->reconcileDynamic();
+    }
+    // Qt can map its tools before the window that owns them.
+    if (m_xsurface != nullptr) {
+      wlr_xwayland_surface* child = nullptr;
+      wl_list_for_each(child, &m_xsurface->children, parent_link) {
+        if (View* view = fromSurface(child->surface); view != nullptr && view->mapped()) {
+          view->reconcileAttachment();
+        }
+      }
     }
     // Warp once the map has placed the view: warping flushes the pending arrange. An attached dialog hands focus to its
     // placement root and does not warp, and a held button or drag keeps the pointer where the user has it.
@@ -750,6 +770,7 @@ namespace umbriel {
     // After the close capture, so a minimized window closes unseen. The live node is not re-enabled: a remap shows the
     // window normally.
     if (m_minimized) {
+      endMinimizeFade();
       m_minimized = false;
       if (m_foreign != nullptr) {
         wlr_foreign_toplevel_handle_v1_set_minimized(m_foreign, false);
@@ -935,7 +956,7 @@ namespace umbriel {
     if (m_displacedHome) {
       m_server->scheduleDisplacedViewRestore();
     }
-    if (m_workspace != nullptr) {
+    if (m_workspace != nullptr && m_workspace->group() != nullptr) {
       // A client can keep its unmapped toplevel alive. Reconcile after its workspace and scene cleanup is complete.
       m_workspace->group()->reconcileDynamic();
     }
