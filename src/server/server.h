@@ -133,6 +133,7 @@ namespace umbriel {
   class DmabufImplicitBarrier;
   class BackgroundEffectManager;
   class SyncobjAcquireBarrier;
+  class SyncobjBufferlessCommit;
   class SyncobjSupersededRelease;
   class SyncobjUnmapRelease;
   class HintRect;
@@ -159,6 +160,7 @@ namespace umbriel {
   class TouchDevices;
   class Ipc;
   class CaptureScaleProtocol;
+  class OutputRegionCaptureProtocol;
   class ToplevelIconProtocol;
 
   class Server {
@@ -248,6 +250,7 @@ namespace umbriel {
     bool tickAnimations(double nowMsec);
     bool animationsActive() const;
     bool animationsActiveFor(const Output* output) const;
+    bool windowCloseAnimationActiveFor(const Output* output) const;
     // No animation is running, no workspace has an arrange waiting for the next frame, and every mapped window has
     // committed its latest configure.
     bool settled() const;
@@ -363,7 +366,12 @@ namespace umbriel {
     View* viewAt(double lx, double ly, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer = nullptr) {
       return m_focus.viewAt(lx, ly, surface, sx, sy, layer);
     }
+    View* viewAt(const SceneHit& hit, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer = nullptr) {
+      return m_focus.viewAt(hit, surface, sx, sy, layer);
+    }
     std::optional<SsdFrameHit> ssdFrameAt(double lx, double ly) const { return m_focus.ssdFrameAt(lx, ly); }
+    std::optional<SsdFrameHit> ssdFrameAt(const SceneHit& hit) const { return m_focus.ssdFrameAt(hit); }
+    SceneHit sceneHitAt(double lx, double ly) const { return m_focus.sceneHitAt(lx, ly); }
     std::optional<Keybind> handleKeybind(uint32_t keysym, uint32_t rawKeysym, uint32_t modifiers);
     // Match the selected trigger phase without dispatching, respecting lock and keyboard inhibition permissions.
     const Keybind* matchKeybind(uint32_t keysym, uint32_t rawKeysym, uint32_t modifiers, bool onRelease = false) const;
@@ -631,9 +639,11 @@ namespace umbriel {
     wlr_security_context_manager_v1* m_securityContextManager = nullptr;
     std::unique_ptr<ColorManager> m_colorManager;
     std::unique_ptr<CaptureScaleProtocol> m_captureScaleProtocol;
+    std::unique_ptr<OutputRegionCaptureProtocol> m_outputRegionCaptureProtocol;
     std::unique_ptr<ToplevelIconProtocol> m_toplevelIconProtocol;
     std::unique_ptr<DmabufImplicitBarrier> m_dmabufImplicitBarrier;
     std::unique_ptr<BackgroundEffectManager> m_backgroundEffect;
+    std::unique_ptr<SyncobjBufferlessCommit> m_syncobjBufferlessCommit;
     std::unique_ptr<SyncobjAcquireBarrier> m_syncobjAcquireBarrier;
     std::unique_ptr<SyncobjUnmapRelease> m_syncobjUnmapRelease;
     std::unique_ptr<SyncobjSupersededRelease> m_syncobjSupersededRelease;
@@ -725,6 +735,9 @@ namespace umbriel {
       bool tickAnimations(double nowMsec) override;
       bool hasActiveAnimations() const override { return m_held || m_alpha.animating() || m_slide.animating(); }
       bool animatesOn(const Output* output) const override { return m_output == output; }
+      Output* windowCloseOutput() const {
+        return m_event == AnimationEvent::WindowsOut && !m_held ? m_output : nullptr;
+      }
 
     private:
       void applyPresentation();

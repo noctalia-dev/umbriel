@@ -304,8 +304,26 @@ namespace umbriel {
             if (src.width <= 0 || src.height <= 0) {
               return;
             }
+            // A subsurface can supply part of the window, such as a title bar above the main surface. Scale both
+            // edges of the main surface about the window origin and draw only its share of the presented clip.
+            const auto project = [](int edge, int origin, double scale) {
+              return origin + static_cast<int>(std::lround((edge - origin) * scale));
+            };
+            const int x = project(0, ctx.geometry->x, ctx.scaleX);
+            const int y = project(0, ctx.geometry->y, ctx.scaleY);
+            const wlr_box projected{
+                x,
+                y,
+                project(width, ctx.geometry->x, ctx.scaleX) - x,
+                project(height, ctx.geometry->y, ctx.scaleY) - y,
+            };
+            wlr_box dst{};
+            if (!wlr_box_intersection(&dst, &projected, ctx.clip)) {
+              return;
+            }
+            wlr_scene_node_set_position(&buffer->node, dst.x, dst.y);
             wlr_scene_buffer_set_source_box(buffer, &src);
-            wlr_scene_buffer_set_dest_size(buffer, ctx.clip->width, ctx.clip->height);
+            wlr_scene_buffer_set_dest_size(buffer, dst.width, dst.height);
             return;
           }
           // Subsurfaces (e.g. browser compositor quads/overlays) must scale and reposition proportionally with the
