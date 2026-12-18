@@ -45,11 +45,12 @@ bottom_left = "region"
 bottom_right = "region"
 ```
 
-| Value        | Behavior                                                                        |
-| ------------ | ------------------------------------------------------------------------------- |
-| `"region"`   | The default: the window takes the region, a half or a quarter.                  |
-| `"maximize"` | The window maximizes instead, filling the usable area inside the layout margin. |
-| `"none"`     | The zone catches nothing; a drop there stays a free drop.                       |
+| Value        | Behavior                                                                                                   |
+| ------------ | ---------------------------------------------------------------------------------------------------------- |
+| `"region"`   | The default: the window takes the region, a half or a quarter.                                             |
+| `"maximize"` | The window maximizes instead, filling the usable area inside the layout margin.                            |
+| `"edges"`    | The window maximizes to the edges instead, filling the usable area without struts, gaps, or borders.       |
+| `"none"`     | The zone catches nothing; a drop there stays a free drop.                                                  |
 
 A zone nobody names keeps the default. A maximizing zone previews the box the window will take, and the window restores to the box it had before the drag, the way a region placement restores its own normal box. A zone set to `"none"` takes the pointer with it: a closed corner does not hand the drop to the edge it shares. Override the zones per workspace with `layout.stacking.drop_zone_actions` in a `[[workspace]]` rule.
 
