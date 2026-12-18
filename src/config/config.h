@@ -109,6 +109,12 @@ namespace umbriel {
     Shrink,
   };
 
+  // Curve used for rounded corners across surfaces, borders, shadows, and effects.
+  enum class CornerShape : uint8_t {
+    Smooth,
+    Circular,
+  };
+
   struct AccelProfile {
     enum class Kind {
       Flat,
@@ -984,6 +990,7 @@ namespace umbriel {
       int borderWidth = 2;
       int outerBorderWidth = 0;
       int cornerRadius = 10;
+      CornerShape cornerShape = CornerShape::Smooth;
       double dragOpacity = 0.75;
       // Fullscreen windows ignore window rule opacity and draw over the backdrop. When false, a fullscreen window with
       // rule or client transparency shows the desktop instead.

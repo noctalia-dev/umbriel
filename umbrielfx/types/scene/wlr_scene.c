@@ -2,6 +2,7 @@
 
 #include "render/color.h"
 #include "render/fx_renderer/animation_history.h"
+#include "render/fx_renderer/corner_shape.h"
 #include "render/fx_renderer/effect.h"
 #include "render/fx_renderer/fx_renderer.h"
 #include "render/tracy.h"
@@ -334,8 +335,21 @@ bool scene_nodes_in_box(
   return found;
 }
 
+// The opaque region always excludes the smooth corner's larger box: in circular mode it only costs a little occlusion
+// culling. Pinned by umbrielfx/tests/effects.c (corner-shape).
+static int corner_extent(int radius, int width, int height) {
+  const int half_min = (MIN(width, height) + 1) / 2;
+  return MAX(radius, MIN((int)ceil(radius * FX_SMOOTH_CORNER_EXTENT), half_min));
+}
+
 static pixman_region32_t
-create_corner_location_region(struct fx_corner_radii corners, int x, int y, int width, int height) {
+create_corner_location_region(struct fx_corner_radii radii, int x, int y, int width, int height) {
+  const struct fx_corner_radii corners = {
+      .top_left = corner_extent(radii.top_left, width, height),
+      .top_right = corner_extent(radii.top_right, width, height),
+      .bottom_right = corner_extent(radii.bottom_right, width, height),
+      .bottom_left = corner_extent(radii.bottom_left, width, height),
+  };
   pixman_region32_t corner_region;
   pixman_region32_init(&corner_region);
   if (corners.top_left) {

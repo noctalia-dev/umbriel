@@ -2235,7 +2235,7 @@ static bool test_in_place(struct fixture* fixture) {
           centre[2] > 170 && centre[2] < 210 && centre[0] > 45 && centre[0] < 85,
           "the program read the backdrop through the translucent window"
       );
-      ok &= check(corner[0] > 250 && corner[2] < 5, "the rounded corner keeps the untouched background");
+      ok &= check(corner[0] > 235 && corner[2] < 20, "the rounded corner keeps the untouched background");
       ok &= check(outside[0] > 250 && outside[2] < 5, "nothing outside the window changes");
     }
     wlr_buffer_unlock(rendered);
@@ -3307,6 +3307,89 @@ static bool test_audio_spectrum(struct fixture* fixture) {
   return ok;
 }
 
+static bool test_corner_shape(struct fixture* fixture) {
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+  const float blue[4] = {0, 0, 1, 1};
+  const float red[4] = {1, 0, 0, 1};
+  wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, blue);
+  struct wlr_scene_rect* rect = wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, red);
+
+  // r = 4 is a quarter of the side, fully smooth. The smooth curve meets the circle on the diagonal but leaves the
+  // straight edge earlier, so (0, 2) and (0, 3) are less covered than under the circle.
+  wlr_scene_rect_set_corner_radius(rect, TEST_WIDTH / 4);
+  uint8_t smooth[3][4] = {0}, circular[3][4] = {0};
+  struct wlr_buffer* smooth_buf = render_transformed(fixture, output, 1, WL_OUTPUT_TRANSFORM_NORMAL);
+  bool ok = check(smooth_buf != NULL, "smooth corner frame renders");
+  if (smooth_buf != NULL) {
+    ok &= fixture_read_pixel(fixture, smooth_buf, 1, 1, smooth[0])
+        && fixture_read_pixel(fixture, smooth_buf, 0, 2, smooth[1])
+        && fixture_read_pixel(fixture, smooth_buf, 0, 3, smooth[2]);
+    wlr_buffer_unlock(smooth_buf);
+  }
+  fx_renderer_set_corner_shape(fixture->renderer, FX_CORNER_SHAPE_CIRCULAR);
+  struct wlr_buffer* circular_buf = render_transformed(fixture, output, 1, WL_OUTPUT_TRANSFORM_NORMAL);
+  fx_renderer_set_corner_shape(fixture->renderer, FX_CORNER_SHAPE_SMOOTH);
+  ok &= check(circular_buf != NULL, "circular corner frame renders");
+  if (circular_buf != NULL) {
+    ok &= fixture_read_pixel(fixture, circular_buf, 1, 1, circular[0])
+        && fixture_read_pixel(fixture, circular_buf, 0, 2, circular[1])
+        && fixture_read_pixel(fixture, circular_buf, 0, 3, circular[2]);
+    wlr_buffer_unlock(circular_buf);
+  }
+  ok &= check(smooth[0][2] > 250 && circular[0][2] > 250, "both shapes cover the diagonal pixel alike");
+  ok &= check(smooth[1][2] + 15 < circular[1][2], "the smooth curve leaves the edge earlier than the circle");
+  ok &= check(smooth[2][2] < 250 && circular[2][2] > 250, "only the smooth curve still bends three pixels in");
+
+  // r = half the side asks for a circle: (1, 1) lies outside it but inside a superellipse.
+  wlr_scene_rect_set_corner_radius(rect, TEST_WIDTH / 2);
+  struct wlr_buffer* circle_buf = render_transformed(fixture, output, 1, WL_OUTPUT_TRANSFORM_NORMAL);
+  ok &= check(circle_buf != NULL, "circle frame renders");
+  if (circle_buf != NULL) {
+    uint8_t diagonal[4], center[4];
+    ok &= fixture_read_pixel(fixture, circle_buf, 1, 1, diagonal)
+        && fixture_read_pixel(fixture, circle_buf, TEST_WIDTH / 2, TEST_HEIGHT / 2, center)
+        && check(diagonal[0] > 180 && diagonal[2] < 75, "full radius stays a circle")
+        && check(center[2] > 250 && center[0] < 5, "circle center is covered");
+    wlr_buffer_unlock(circle_buf);
+  }
+
+  // Oversized radius (r > half_min) must clamp to half_min so the circular arc never exits the box.
+  wlr_scene_rect_set_size(rect, TEST_WIDTH, 8);
+  wlr_scene_rect_set_corner_radius(rect, 12);
+  struct wlr_buffer* clamped_pill_buf = render_transformed(fixture, output, 1, WL_OUTPUT_TRANSFORM_NORMAL);
+  ok &= check(clamped_pill_buf != NULL, "clamped pill frame renders");
+  if (clamped_pill_buf != NULL) {
+    uint8_t top_edge[4];
+    // At x = 6 (past half_min = 4, before unclamped r = 12), the top edge (y = 0) must be covered.
+    ok &= fixture_read_pixel(fixture, clamped_pill_buf, 6, 0, top_edge)
+        && check(top_edge[2] > 250 && top_edge[0] < 5, "oversized radius clamps to half_min on straight edge");
+    wlr_buffer_unlock(clamped_pill_buf);
+  }
+
+  // Smooth G2 border must not be clipped between r and FX_SMOOTH_CORNER_EXTENT * r by CPU hole subtraction.
+  wlr_scene_node_set_enabled(&rect->node, false);
+  struct wlr_scene_border* border = wlr_scene_border_create(&scene->tree, red, red);
+  const struct fx_corner_radii inner_r = corner_radii_all(4);
+  const struct fx_corner_radii outer_r = corner_radii_all(5);
+  wlr_scene_border_set_geometry(
+      border, TEST_WIDTH, TEST_HEIGHT, 0, 1,
+      (struct clipped_region){.area = {1, 1, TEST_WIDTH - 2, TEST_HEIGHT - 2}, .corners = inner_r}, inner_r, outer_r
+  );
+  struct wlr_buffer* border_buf = render_transformed(fixture, output, 4, WL_OUTPUT_TRANSFORM_NORMAL);
+  ok &= check(border_buf != NULL, "smooth border frame renders");
+  if (border_buf != NULL) {
+    uint8_t arc_px[4];
+    // At 4x scale, clipped_region.area starts at (4, 4) with r = 16; x = 21 is past r but inside the G2 curve.
+    ok &= fixture_read_pixel(fixture, border_buf, 21, 4, arc_px)
+        && check(arc_px[2] > 15, "smooth border curve past r is not CPU-clipped");
+    wlr_buffer_unlock(border_buf);
+  }
+
+  wlr_scene_node_destroy(&scene->tree.node);
+  return ok;
+}
+
 static bool test_audio_inputs(struct fixture* fixture) {
   struct wlr_output* second = wlr_headless_add_output(fixture->backend, TEST_WIDTH, TEST_HEIGHT);
   if (!check(second != NULL, "second audio output")) {
@@ -3817,6 +3900,8 @@ int main(int argc, char* argv[]) {
     ok = test_capture_composition(&fixture);
   } else if (strcmp(argv[1], "in-place-shape") == 0) {
     ok = test_in_place_shape(&fixture);
+  } else if (strcmp(argv[1], "corner-shape") == 0) {
+    ok = test_corner_shape(&fixture);
   } else if (strcmp(argv[1], "audio-spectrum") == 0) {
     ok = test_audio_spectrum(&fixture);
   } else if (strcmp(argv[1], "output-effects") == 0) {
