@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -26,7 +27,7 @@ namespace umbriel {
 
   private:
     static int onReady(int fd, uint32_t mask, void* data);
-    static int onTimeout(void* data);
+    static int onTimer(void* data);
     static int onSession(sd_bus_message* message, void* data, sd_bus_error* error);
     static int onUpdated(sd_bus_message* message, void* data, sd_bus_error* error);
     void start();
@@ -40,6 +41,7 @@ namespace umbriel {
     sd_bus* m_bus = nullptr;
     wl_event_source* m_source = nullptr;
     wl_event_source* m_timer = nullptr;
+    std::size_t m_retries = 0;
     std::optional<bool> m_reported;
     bool m_requested = false;
     bool m_sending = false;

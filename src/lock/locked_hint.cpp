@@ -3,6 +3,7 @@
 #include "core/log.h"
 #include "core/sd_bus.h"
 
+#include <array>
 #include <cstdlib>
 #include <poll.h>
 #include <utility>
@@ -13,6 +14,7 @@ namespace umbriel {
   namespace {
     constexpr Logger kLog("lock");
     constexpr int kTimeoutMs = 2000;
+    constexpr std::array kRetryDelaysMs{250, 1000, 4000};
     constexpr auto kLogin = "org.freedesktop.login1";
   } // namespace
 
@@ -20,15 +22,22 @@ namespace umbriel {
     const char* id = std::getenv("XDG_SESSION_ID");
     if (m_api != nullptr && id != nullptr && *id != '\0') {
       m_sessionId = id;
+      m_timer = wl_event_loop_add_timer(m_loop, onTimer, this);
       setLocked(false);
     }
   }
 
-  LockedHint::~LockedHint() { disconnect(); }
+  LockedHint::~LockedHint() {
+    disconnect();
+    if (m_timer != nullptr) {
+      wl_event_source_remove(m_timer);
+    }
+  }
 
   void LockedHint::setLocked(bool locked) {
     m_requested = locked;
-    if (!m_sessionId.empty() && m_bus == nullptr && m_reported != locked) {
+    m_retries = 0;
+    if (m_timer != nullptr && m_bus == nullptr && m_reported != locked) {
       start();
     }
   }
@@ -46,9 +55,7 @@ namespace umbriel {
       return;
     }
     m_source = wl_event_loop_add_fd(m_loop, fd, WL_EVENT_READABLE | WL_EVENT_WRITABLE, onReady, this);
-    m_timer = wl_event_loop_add_timer(m_loop, onTimeout, this);
     if (m_source == nullptr
-        || m_timer == nullptr
         || wl_event_source_timer_update(m_timer, kTimeoutMs) < 0
         || m_api->callMethodAsync(
                m_bus, nullptr, kLogin, "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "GetSession",
@@ -97,8 +104,13 @@ namespace umbriel {
     return 0;
   }
 
-  int LockedHint::onTimeout(void* data) {
-    static_cast<LockedHint*>(data)->finish(false);
+  int LockedHint::onTimer(void* data) {
+    auto& self = *static_cast<LockedHint*>(data);
+    if (self.m_bus != nullptr) {
+      self.finish(false);
+    } else {
+      self.start();
+    }
     return 0;
   }
 
@@ -126,6 +138,7 @@ namespace umbriel {
   }
 
   void LockedHint::finish(bool success) {
+    wl_event_source_timer_update(m_timer, 0);
     disconnect();
     if (success) {
       m_reported = m_sending;
@@ -136,15 +149,15 @@ namespace umbriel {
     // Serialize writes so a slow lock reply cannot overtake the following unlock.
     if (m_requested != m_sending) {
       start();
+    } else if (!success && m_retries < kRetryDelaysMs.size()) {
+      // The startup clear may be the only update for the lifetime of the session.
+      wl_event_source_timer_update(m_timer, kRetryDelaysMs.at(m_retries++));
     }
   }
 
   void LockedHint::disconnect() {
     if (m_source != nullptr) {
       wl_event_source_remove(std::exchange(m_source, nullptr));
-    }
-    if (m_timer != nullptr) {
-      wl_event_source_remove(std::exchange(m_timer, nullptr));
     }
     if (m_bus != nullptr) {
       m_bus = m_api->closeUnref(m_bus);

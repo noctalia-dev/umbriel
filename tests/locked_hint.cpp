@@ -72,7 +72,13 @@ UMBRIEL_TEST(lockedHintTracksTheLatestStateAcrossDelayedReplies) {
   auto startup = getSession(loop.get(), bus.get());
   CHECK(sd_bus_reply_method_return(startup.get(), "o", kPath) >= 0);
   auto initial = expectHint(loop.get(), bus.get(), false);
-  CHECK(sd_bus_reply_method_return(initial.get(), "") >= 0);
+  CHECK(sd_bus_reply_method_errorf(initial.get(), SD_BUS_ERROR_FAILED, "logind starting") >= 0);
+
+  // Recover the startup clear even if the user never locks the session.
+  auto recovery = getSession(loop.get(), bus.get());
+  CHECK(sd_bus_reply_method_return(recovery.get(), "o", kPath) >= 0);
+  auto cleared = expectHint(loop.get(), bus.get(), false);
+  CHECK(sd_bus_reply_method_return(cleared.get(), "") >= 0);
 
   hint.setLocked(true);
   auto lock = getSession(loop.get(), bus.get());
