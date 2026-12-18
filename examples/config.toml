@@ -77,11 +77,6 @@ files = []
 # color_profile = "edid" # Or an ICC path. sdr_gamut = "srgb" enables SDR LUT mapping and optional vcgt calibration.
 # sdr_gamut = "srgb" # Map untagged SDR into the panel gamut; "native" stages no mapping.
 
-# Skip empty workspaces for touchpad swipes and next/previous actions.
-# Direct workspace selection and window moves still reach empty workspaces.
-# [workspaces]
-# skip_empty = true
-
 # ==============================================================================
 # Appearance
 # Blur uses a smaller radius than the built-in default.
@@ -370,6 +365,14 @@ default_extent_fraction = 0.5
 # hide_when_single = false
 # max_tabs = 6            # show at most 6 slots; more tabs scroll
 # overflow = "scroll"      # or "shrink" to fit every tab
+
+# ==============================================================================
+# Workspaces
+# https://docs.noctalia.dev/umbriel/workspaces/#global-workspace-settings
+#
+# [workspaces]
+# back_and_forth = true # Selecting the active workspace returns to the previous one.
+# skip_empty = true # Next/previous actions and swipes skip empty workspaces; direct selection still reaches them.
 
 # ==============================================================================
 # Window rules
