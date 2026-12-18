@@ -891,6 +891,9 @@ namespace umbriel {
       // Before the Output exists: adding it to the layout advertises the name to clients, and it cannot change after.
       wlr_output_set_name(output, m_pendingOutputName.c_str());
     }
+    if (m_ipc) {
+      m_ipc->cancelOutputPreview();
+    }
     m_outputs.push_back(std::make_unique<Output>(*this, output));
     reconcileDeclaredWorkspaces();
     scheduleDisplacedViewRestore();

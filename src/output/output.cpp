@@ -221,6 +221,68 @@ namespace umbriel {
         : OutputIdentity{};
   }
 
+  struct Output::Preview {
+    OutputRule proposed;
+    OutputRule previous;
+    std::optional<int> automaticX;
+    std::optional<float> sdrWhite;
+    bool configuredScale = false;
+    bool dpmsOff = false;
+    bool restoring = false;
+  };
+
+  const OutputRule* Output::outputRule() const {
+    if (m_preview) {
+      return m_preview->restoring ? &m_preview->previous : &m_preview->proposed;
+    }
+    return findOutputRule(config(), identity());
+  }
+
+  void Output::stagePreview(const Config& candidate) {
+    auto preview = std::make_unique<Preview>();
+    auto& previous = preview->previous;
+    if (const auto* rule = outputRule()) {
+      previous = *rule;
+    }
+    if (const auto* rule = findOutputRule(candidate, identity())) {
+      preview->proposed = *rule;
+    } else {
+      preview->proposed.enabled = outputCanAutoEnable(m_output);
+    }
+    if (previous.transform && !preview->proposed.transform) {
+      preview->proposed.transform = WL_OUTPUT_TRANSFORM_NORMAL;
+    }
+
+    // Output management may have changed the live desktop since the last reload (output/preview).
+    previous.enabled = desktopEnabled();
+    previous.scale = m_output->scale;
+    previous.transform = m_output->transform;
+    if (m_output->width > 0 && m_output->height > 0) {
+      previous.mode = OutputMode{m_output->width, m_output->height, m_output->refresh};
+    }
+    previous.position.reset();
+    if (const auto* lo = wlr_output_layout_get(m_server->outputLayout(), m_output)) {
+      if (lo->auto_configured) {
+        preview->automaticX = lo->x;
+      } else {
+        previous.position = {lo->x, lo->y};
+      }
+    }
+    preview->configuredScale = m_appliedConfiguredScale;
+    preview->sdrWhite = m_runtimeSdrWhite;
+    preview->dpmsOff = m_dpmsOff;
+    m_preview = std::move(preview);
+  }
+
+  void Output::stageRollback() { m_preview->restoring = true; }
+
+  void Output::finishPreview() {
+    if (m_preview->restoring) {
+      m_appliedConfiguredScale = m_preview->configuredScale;
+    }
+    m_preview.reset();
+  }
+
   Output::Output(Server& server, wlr_output* output)
       : m_server(&server), m_output(output), m_defaultScale(output->scale),
         m_hdrStaticMetadata(hdrStaticMetadataForOutput(output)), m_scanoutSurface(output) {
@@ -296,7 +358,7 @@ namespace umbriel {
   }
 
   bool Output::configuredEnabled() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     return rule != nullptr ? rule->enabled : outputCanAutoEnable(m_output);
   }
 
@@ -468,7 +530,7 @@ namespace umbriel {
   }
 
   HdrMode Output::hdrMode() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     return rule != nullptr ? rule->hdr : HdrMode::Off;
   }
 
@@ -556,24 +618,24 @@ namespace umbriel {
   }
 
   float Output::configuredSdrWhite() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     return rule != nullptr ? rule->sdrWhite : 203.0F;
   }
 
   float Output::sdrWhite() const { return m_runtimeSdrWhite.value_or(configuredSdrWhite()); }
 
   SdrTransfer Output::configuredSdrTransfer() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     return rule != nullptr ? rule->sdrTransfer : SdrTransfer::Gamma22;
   }
 
   SdrGamut Output::configuredSdrGamut() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     return rule != nullptr ? rule->sdrGamut : SdrGamut::Native;
   }
 
   std::string Output::configuredColorProfile() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     return rule != nullptr ? rule->colorProfile : "none";
   }
 
@@ -779,22 +841,22 @@ namespace umbriel {
   }
 
   int Output::configuredBitDepth() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     return rule != nullptr ? rule->bitDepth : 8;
   }
 
   bool Output::configuredDirectScanoutEnabled() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     return rule == nullptr || rule->directScanout;
   }
 
   bool Output::configuredTearingAllowed() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     return rule != nullptr && rule->allowTearing;
   }
 
   bool Output::configuredCyclicWorkspaces() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     return rule != nullptr && rule->cyclicWorkspaces;
   }
 
@@ -909,7 +971,7 @@ namespace umbriel {
     if (m_workspaceGroup != nullptr) {
       m_workspaceGroup->abandonReveal();
     }
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     // Never force from the routine re-apply path: the key below carries the
     // profile's mtime and the EDID fingerprint, so only real changes may
     // re-read and rebuild. Force stays reserved for the mode-change path.
@@ -962,6 +1024,10 @@ namespace umbriel {
       }
     }
 
+    // A preview or rollback must finish before the IPC reply releases the snapshot.
+    if (m_preview && stageGeometry) {
+      state.allow_reconfiguration = true;
+    }
     if (enabled && !stageGeometry) {
       // Image-description and max-bpc changes may require a modeset even
       // though the live mode and geometry stay unchanged.
@@ -1193,6 +1259,9 @@ namespace umbriel {
       kLog.error("output '{}': failed to commit configured state", m_output->name);
       return false;
     }
+    if (stageGeometry && m_preview && !m_preview->restoring && usedModeFallback) {
+      return false;
+    }
     if (stageGeometry && !usedModeFallback) {
       m_modeFallbackWarned = false;
     }
@@ -1234,7 +1303,7 @@ namespace umbriel {
           m_output->height, m_output->refresh, m_output->scale, static_cast<int>(m_output->transform)
       );
     } else if (!desktopEnabled()) {
-      const OutputRule* rule = findOutputRule(config(), identity());
+      const OutputRule* rule = outputRule();
       if (rule == nullptr && !outputCanAutoEnable(m_output)) {
         kLog.info(
             "output '{}': not enabled automatically because it has no preferred mode or display identity",
@@ -1354,7 +1423,7 @@ namespace umbriel {
   }
 
   bool Output::configuredVrrEnabled() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     const VrrMode outputMode = rule != nullptr ? rule->vrr : VrrMode::Disabled;
     const bool fullscreen =
         outputMode == VrrMode::FullscreenAny ? hasFullscreenViewOnAnyWorkspace() : hasFullscreenView();
@@ -1473,15 +1542,30 @@ namespace umbriel {
   }
 
   wlr_output_layout_output* Output::addToLayout() {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     if (rule != nullptr && rule->position) {
       return wlr_output_layout_add(m_server->outputLayout(), m_output, (*rule->position)[0], (*rule->position)[1]);
     }
-    return wlr_output_layout_add_auto(m_server->outputLayout(), m_output);
+    auto* layout = m_server->outputLayout();
+    // wlroots places automatic heads in list order. Reinsert a disabled head before its original
+    // right neighbour so a rollback preserves both the order and future automatic reflow (output/preview).
+    if (m_preview && m_preview->restoring && m_preview->automaticX && !wlr_output_layout_get(layout, m_output)) {
+      wlr_output_layout_output* next = nullptr;
+      wl_list_for_each(next, &layout->outputs, link) {
+        const auto* other = m_server->outputFromWlr(next->output);
+        if (other && other->m_preview && other->m_preview->automaticX > m_preview->automaticX) {
+          auto* restored = wlr_output_layout_add(layout, m_output, *m_preview->automaticX, next->y);
+          wl_list_remove(&restored->link);
+          wl_list_insert(next->link.prev, &restored->link);
+          break;
+        }
+      }
+    }
+    return wlr_output_layout_add_auto(layout, m_output);
   }
 
   std::array<int, 2> Output::configuredPosition() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     if (rule != nullptr && rule->position) {
       return *rule->position;
     }
@@ -1514,7 +1598,7 @@ namespace umbriel {
   }
 
   void Output::stageConfiguredHead(wlr_output_head_v1_state& head) const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     const ConfiguredModeChoice choice = chooseConfiguredMode(m_output, rule);
     if (choice.mode != nullptr) {
       head.mode = choice.mode;
@@ -1538,11 +1622,14 @@ namespace umbriel {
   }
 
   bool Output::applyOutputState() {
-    m_runtimeSdrWhite.reset();
+    const bool restoring = m_preview && m_preview->restoring;
+    m_runtimeSdrWhite = restoring ? m_preview->sdrWhite : std::nullopt;
     const bool previousDesktopEnabled = m_desktopEnabled;
     const bool previousDpmsOff = m_dpmsOff;
     m_desktopEnabled = configuredEnabled();
-    if (m_desktopEnabled != previousDesktopEnabled) {
+    if (restoring) {
+      m_dpmsOff = m_preview->dpmsOff;
+    } else if (m_desktopEnabled != previousDesktopEnabled) {
       // Logical disablement subsumes DPMS. A later logical enable must power
       // the connector on instead of reviving it in a stale DPMS-off state.
       m_dpmsOff = false;
@@ -2186,7 +2273,7 @@ namespace umbriel {
       m_vrrTransition.reset();
       // A mode change also rebuilds the SDR gamut transform so the supplied
       // scene transform is re-established from the current characterization.
-      updateSdrGamutTransform(findOutputRule(config(), identity()), true);
+      updateSdrGamutTransform(outputRule(), true);
       updateHdrAvailability();
       m_server->updateColorPreferences();
     }

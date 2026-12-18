@@ -37,6 +37,10 @@ namespace umbriel {
     // the reloaded configuration. Requires `--overrides <path>` to be configured.
     ConfigReloadResult commitPersistedOverrides(toml::table overrides, bool rejectNewDiagnostics, std::string& errors);
 
+    // Resolve an output edit without publishing it, changing the watched files or writing the overrides file.
+    bool previewOutputs(const toml::table& overrides, Config& candidate, std::string& errors);
+    ConfigReloadResult confirmOutputs(toml::table overrides, std::string& errors);
+
     const Config& config() const { return m_config; }
     // Values set by `umbriel config set`. Every load lays them over the file, includes, and persisted overrides;
     // `load` starts without.
@@ -85,6 +89,11 @@ namespace umbriel {
     void setRootPath(std::filesystem::path path, bool explicitPath);
 
   private:
+    enum class WriteMode : uint8_t { Save, Preview, Confirm };
+    ConfigReloadResult updatePersistedOverrides(
+        toml::table overrides, bool rejectNewDiagnostics, std::string& errors, WriteMode mode,
+        Config* candidate = nullptr
+    );
     Config m_config;
     toml::table m_overrides;
     toml::table m_persistedOverrides;

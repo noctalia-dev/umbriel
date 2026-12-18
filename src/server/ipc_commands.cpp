@@ -1681,59 +1681,13 @@ namespace umbriel {
   }
 
   nlohmann::json IpcCommands::configOverrides(Server& server, const nlohmann::json& request) {
-    if (!request.is_object()) {
-      return nlohmann::json{{"err", "malformed request"}};
+    auto next = configoverrides::batch(configStore().persistedOverrides(), request);
+    if (!next) {
+      return nlohmann::json{{"err", next.error()}};
     }
-    bool unsetAll = false;
-    if (const auto it = request.find("unset_all"); it != request.end()) {
-      if (!it->is_boolean()) {
-        return nlohmann::json{{"err", "unset_all must be a boolean"}};
-      }
-      unsetAll = it->get<bool>();
-    }
-
-    toml::table next = unsetAll ? toml::table{} : configStore().persistedOverrides();
+    const bool hasSets = request.contains("set") && !request.at("set").empty();
     std::string error;
-
-    if (const auto it = request.find("unset"); it != request.end()) {
-      if (!it->is_array()) {
-        return nlohmann::json{{"err", "unset must be an array of key paths"}};
-      }
-      for (const auto& entry : *it) {
-        if (!entry.is_string()) {
-          return nlohmann::json{{"err", "unset entries must be strings"}};
-        }
-        const auto key = configoverrides::parseKey(entry.get_ref<const std::string&>(), error);
-        if (!key) {
-          return nlohmann::json{{"err", error}};
-        }
-        configoverrides::remove(next, *key);
-      }
-    }
-
-    bool hasSets = false;
-    if (const auto it = request.find("set"); it != request.end()) {
-      if (!it->is_object()) {
-        return nlohmann::json{{"err", "set must be an object mapping key paths to values"}};
-      }
-      for (const auto& [rawKey, value] : it->items()) {
-        const auto key = configoverrides::parseKey(rawKey, error);
-        if (!key) {
-          return nlohmann::json{{"err", error}};
-        }
-        if (key->front() == "include") {
-          return nlohmann::json{{"err", "include cannot be set in overrides"}};
-        }
-        const auto delta = configoverrides::jsonAssignment(*key, value, error);
-        if (!delta) {
-          return nlohmann::json{{"err", error}};
-        }
-        configoverrides::overlay(next, *delta);
-        hasSets = true;
-      }
-    }
-
-    const ConfigReloadResult result = configStore().commitPersistedOverrides(std::move(next), hasSets, error);
+    const auto result = configStore().commitPersistedOverrides(std::move(*next), hasSets, error);
     if (!result.success) {
       return nlohmann::json{{"err", error}};
     }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "server/event_pacer.h"
+#include "server/output_preview.h"
 
 #include <array>
 #include <cstddef>
@@ -48,6 +49,8 @@ namespace umbriel {
     Ipc(const Ipc&) = delete;
     Ipc& operator=(const Ipc&) = delete;
 
+    void cancelOutputPreview() { m_outputPreview.cancel(); }
+    bool outputPreviewActive() const { return m_outputPreview.active(); }
     void notifyThemeChanged();
     void notifyOverviewChanged();
     void notifyKeyboardLayoutChanged();
@@ -115,6 +118,7 @@ namespace umbriel {
     void dropLiveOwner(Connection& connection);
 
     Server* m_server;
+    OutputPreview m_outputPreview;
     std::string m_socketPath;
     Connection* m_audio = nullptr;
     int m_listenFd = -1;

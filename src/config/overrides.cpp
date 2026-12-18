@@ -235,6 +235,70 @@ namespace umbriel::configoverrides {
     return root;
   }
 
+  std::expected<toml::table, std::string>
+  batch(toml::table next, const nlohmann::json& request, const KeyFilter& accept) {
+    if (!request.is_object()) {
+      return std::unexpected("malformed request");
+    }
+    if (const auto it = request.find("unset_all"); it != request.end()) {
+      if (!it->is_boolean()) {
+        return std::unexpected("unset_all must be a boolean");
+      }
+      if (it->get<bool>()) {
+        if (accept) {
+          return std::unexpected("unset_all is unavailable for output previews");
+        }
+        next.clear();
+      }
+    }
+
+    std::string error;
+
+    if (const auto it = request.find("unset"); it != request.end()) {
+      if (!it->is_array()) {
+        return std::unexpected("unset must be an array of key paths");
+      }
+      for (const auto& entry : *it) {
+        if (!entry.is_string()) {
+          return std::unexpected("unset entries must be strings");
+        }
+        const auto key = configoverrides::parseKey(entry.get_ref<const std::string&>(), error);
+        if (!key) {
+          return std::unexpected(error);
+        }
+        if (accept && !accept(*key)) {
+          return std::unexpected("expected an output setting for a connected display");
+        }
+        configoverrides::remove(next, *key);
+      }
+    }
+
+    if (const auto it = request.find("set"); it != request.end()) {
+      if (!it->is_object()) {
+        return std::unexpected("set must be an object mapping key paths to values");
+      }
+      for (const auto& [rawKey, value] : it->items()) {
+        const auto key = configoverrides::parseKey(rawKey, error);
+        if (!key) {
+          return std::unexpected(error);
+        }
+        if (accept && !accept(*key)) {
+          return std::unexpected("expected an output setting for a connected display");
+        }
+        if (key->front() == "include") {
+          return std::unexpected("include cannot be set in overrides");
+        }
+        const auto delta = configoverrides::jsonAssignment(*key, value, error);
+        if (!delta) {
+          return std::unexpected(error);
+        }
+        configoverrides::overlay(next, *delta);
+      }
+    }
+
+    return next;
+  }
+
   void overlay(toml::table& base, const toml::table& overlay) {
     for (const auto& [key, value] : overlay) {
       if (const auto* table = value.as_table()) {

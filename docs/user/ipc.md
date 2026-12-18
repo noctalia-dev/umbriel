@@ -341,6 +341,23 @@ Declare matching uniforms in the screen shader. The compositor supplies only uni
 
 `{"cmd":"config-overrides","set":{...},"unset":[...],"unset_all":false}` applies a batch of dotted-key JSON assignments and removals to the `--overrides` file in one transaction: Umbriel validates the candidate without runtime overrides before atomically writing (or removing when empty) the overrides file, then reloads the live configuration. Setting `include` or aliasing the base config or an include is rejected.
 
+### Output previews
+
+With `--overrides <file>`, a client can try a [display configuration](outputs.md#preview-display-changes) before saving. Send one request per line on the control socket. Use the ID from the preview reply in either follow-up request.
+
+```json
+{"cmd":"output-preview","set":{"output.DP-1.scale":1.25,"output.DP-2.position":[2048,0]},"unset":["output.DP-1.mode"]}
+```
+
+Umbriel replies with `{"ok":{"id":1,"timeout_ms":15000}}` after applying the layout. Inspect the live geometry with `outputs`. The saved file and runtime overrides stay unchanged.
+
+- `{"cmd":"output-confirm","id":1}` saves the previewed changes and ends the countdown.
+- `{"cmd":"output-revert","id":1}` restores the previous layout immediately.
+
+Both return `{"ok":null}` on success. A stale ID returns an error. Each request can use a fresh connection. Umbriel reverts after 15 seconds even if the client disconnects. A failed save, a successful configuration reload or a change to the set of connected displays also cancels the preview.
+
+Use the same dotted `set` and `unset` keys as `config-overrides`. An unset previews the underlying value, including automatic placement. Only display settings on connected outputs are accepted. Screen effect selections take effect on confirmation and startup focus applies at the next login. Workspace and layout rules, whole tables and `unset_all` are excluded. At least one display must stay on. Only one preview can run at a time. Clear any temporary `output` overrides first. Output management changes are refused while the preview is active.
+
 ## Shell completions
 
 `umbriel completions <bash|zsh|fish>` prints a completion script. Packages install it for bash, zsh, and fish under `share/bash-completion/completions`, `share/zsh/site-functions`, and `share/fish/vendor_completions.d` with no further setup; an uninstalled build can eval it instead:
