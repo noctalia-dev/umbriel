@@ -148,9 +148,6 @@ namespace umbriel {
     bool dragging() const { return m_dragCard != nullptr || pointerScrollPressed() || m_spreadDragCard != nullptr; }
     bool cardDragging() const { return m_dragCard != nullptr; }
     const char* desiredCursor() const {
-      if (!m_active) {
-        return nullptr;
-      }
       if (m_dragCard != nullptr || m_spreadDragCard != nullptr || m_middleDragging) {
         return "grabbing";
       }
