@@ -4038,6 +4038,7 @@ curve = "custom"
 [animation.scratchpad]
 dim = 0.4
 blur = true
+blur_strength = 0.35
 )");
 
   ConfigStore& store = umbriel::configStore();
@@ -4066,6 +4067,7 @@ blur = true
   CHECK_EQ(animation.windowsMove.durationMs, 320);
   CHECK_EQ(animation.scratchpad.dim, 0.4);
   CHECK(animation.scratchpad.blur);
+  CHECK_EQ(animation.scratchpad.blurStrength, 0.35);
 
   file.write(R"(
 [appearance.animations]
