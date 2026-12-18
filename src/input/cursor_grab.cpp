@@ -1052,66 +1052,10 @@ namespace umbriel {
     if (view == nullptr) {
       return 0;
     }
-    // Only advertise resize when the pointer is near the edge that would be grabbed.
-    constexpr double kHoverSlop = 28.0;
-
     if (view->floating()) {
-      if (view->sceneTree() == nullptr) {
-        return 0;
-      }
-      const wlr_box& geo = view->geometryBox();
-      const double left = view->layoutX() + geo.x;
-      const double top = view->layoutY() + geo.y;
-      const double right = left + geo.width;
-      const double bottom = top + geo.height;
-      const double distLeft = std::abs(m_cursor->x - left);
-      const double distRight = std::abs(m_cursor->x - right);
-      const double distTop = std::abs(m_cursor->y - top);
-      const double distBottom = std::abs(m_cursor->y - bottom);
-      const double nearestH = std::min(distLeft, distRight);
-      const double nearestV = std::min(distTop, distBottom);
-      if (std::min(nearestH, nearestV) > kHoverSlop) {
-        return 0;
-      }
-      return floatResizeEdges(view);
+      return view->sceneTree() != nullptr ? floatResizeEdges(view) : 0;
     }
-
-    if (view->workspace() == nullptr) {
-      return 0;
-    }
-    Workspace* workspace = view->workspace();
-    const wlr_box box = workspace->presentedTiledBox(view);
-    if (box.width <= 0 || box.height <= 0) {
-      return 0;
-    }
-    wlr_box reachable = box;
-    if (workspace->group() != nullptr && workspace->group()->output() != nullptr) {
-      const wlr_box usable = workspace->usableArea();
-      if (!wlr_box_intersection(&reachable, &box, &usable)) {
-        return 0;
-      }
-    }
-    uint32_t edges =
-        workspace->layout().sanitizeResizeEdges(view, resizeEdgesForPoint(reachable, m_cursor->x, m_cursor->y));
-    // Advertise an edge that extends past the output from the reachable
-    // output boundary, since the pointer cannot approach the real edge.
-    const double left = reachable.x;
-    const double right = reachable.x + reachable.width;
-    const double top = reachable.y;
-    const double bottom = reachable.y + reachable.height;
-    if ((edges & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0) {
-      const double dist = (edges & WLR_EDGE_LEFT) != 0 ? std::abs(m_cursor->x - left) : std::abs(m_cursor->x - right);
-      if (dist > kHoverSlop) {
-        edges &= ~(WLR_EDGE_LEFT | WLR_EDGE_RIGHT);
-      }
-    }
-    if ((edges & (WLR_EDGE_TOP | WLR_EDGE_BOTTOM)) != 0) {
-      const double dist = (edges & WLR_EDGE_TOP) != 0 ? std::abs(m_cursor->y - top) : std::abs(m_cursor->y - bottom);
-      if (dist > kHoverSlop) {
-        edges &= ~(WLR_EDGE_TOP | WLR_EDGE_BOTTOM);
-      }
-    }
-    return edges;
+    return tiledResizeEdges(view, m_cursor->x, m_cursor->y);
   }
 
 } // namespace umbriel
