@@ -216,6 +216,9 @@ numlock_toggle = true
 # Actions: https://docs.noctalia.dev/umbriel/actions/
 [keybinds]
 
+# Remove an inherited binding (from defaults or an included file) without intercepting the key:
+# "Mod+Space" = "unbind"
+
 # Applications and session
 "Mod+Return" = { action = "spawn kitty", repeat = false }
 "Mod" = "spawn noctalia msg panel-toggle launcher"
