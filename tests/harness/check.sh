@@ -403,6 +403,15 @@ check_config_watch() {
   fi
 }
 
+# The persisted overrides file is off unless the header declares `# harness: overrides=true`.
+check_overrides() {
+  if sed -n '2,12p' "$CHECKS_DIR/$1.sh" | grep -q '^# harness: overrides=true'; then
+    echo 1
+  else
+    echo 0
+  fi
+}
+
 check_xcursor_theme() {
   if sed -n '2,12p' "$CHECKS_DIR/$1.sh" | grep -q '^# harness: xcursor-theme=true'; then
     echo umbriel-harness
@@ -513,6 +522,7 @@ start_instance() {
   local cursor_theme=$3
   local xwayland_proxy=$4
   local config_watch=$5
+  local overrides=$6
   local override_args=()
   # sockaddr_un caps paths at 108 bytes and the compositor appends
   # "/umbriel-wayland-0.sock" (23) to XDG_RUNTIME_DIR, so keep the root short. A
@@ -521,8 +531,7 @@ start_instance() {
   local log=$RUNTIME_DIR/compositor.log
   local config=$RUNTIME_DIR/config.toml
   local socket=$RUNTIME_DIR/umbriel-wayland-0.sock
-  # The overrides file is opt-in, just like a standalone session.
-  if sed -n '2,12p' "$CHECKS_DIR/$6.sh" | grep -q '^# harness: overrides=true'; then
+  if ((overrides)); then
     override_args=(--overrides "$RUNTIME_DIR/overrides.toml")
   fi
   if [[ -n $cursor_theme ]]; then
@@ -733,7 +742,7 @@ run_one() {
 
   BOOT_ERROR=
   if ! start_instance "$(check_outputs "$name")" "$(check_xwayland "$name")" "$cursor_theme" \
-    "$(check_xwayland_proxy "$name")" "$(check_config_watch "$name")" "$name"; then
+    "$(check_xwayland_proxy "$name")" "$(check_config_watch "$name")" "$(check_overrides "$name")"; then
     publish "$prefix" 1 "$check_start" "$BOOT_ERROR"
     return 0
   fi
