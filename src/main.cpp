@@ -7,6 +7,7 @@
 #include "core/fdlimit.h"
 #include "core/log.h"
 #include "core/process.h"
+#include "core/scheduling.h"
 #include "scene/cheatsheet_rows.h"
 #include "server/ipc.h"
 #include "server/ipc_commands.h"
@@ -670,6 +671,7 @@ int main(int argc, char** argv) {
   wlr_log_init(wlrDebugEnabled ? WLR_DEBUG : WLR_INFO, wlrLogHandler);
 
   raiseFileDescriptorLimit();
+  requestRealtimeScheduling();
 
   const char* startupCmd = nullptr;
   const char* configPath = nullptr;

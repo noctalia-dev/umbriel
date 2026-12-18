@@ -21,6 +21,29 @@ journalctl --user -b \
 
 A portal that was already running before the session startup transaction can retain an earlier environment. Umbriel does not automatically restart portal services. Nested and unmanaged launches do not provide the packaged service's readiness ordering.
 
+## Cursor stutters under heavy CPU load
+
+Umbriel requests `SCHED_RR` real-time scheduling at priority 1 when it starts, so it does not wait behind CPU-heavy work such as a large build. Programs it launches keep normal scheduling. The request needs `CAP_SYS_NICE` or an `RLIMIT_RTPRIO` of at least 1; without either, Umbriel runs with normal scheduling.
+
+Check the policy of the running compositor with `chrt -p "$(pidof -s umbriel)"`.
+
+With systemd, the compositor service inherits its limits from the user manager, so set the limit there. This also allows every other process of your user to request real-time priority 1:
+
+```ini
+# /etc/systemd/system/user@.service.d/rtprio.conf
+[Service]
+LimitRTPRIO=1
+```
+
+Run `sudo systemctl daemon-reload`, then reboot.
+
+Without the systemd user service (dinit or a direct launch), the compositor inherits the limits of the login session, which `pam_limits` sets. Replace `youruser` with your user name, then log in again:
+
+```text
+# /etc/security/limits.d/rtprio.conf
+youruser - rtprio 1
+```
+
 ## Logs
 
 Umbriel writes its main log to `$XDG_CACHE_HOME/umbriel/umbriel.log`. If `XDG_CACHE_HOME` is unset, the fallback path is `~/.cache/umbriel/umbriel.log`. The previous file is retained as `umbriel.log.1` when the current log reaches 1 MiB.
