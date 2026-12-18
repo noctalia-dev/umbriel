@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 import socket
 import subprocess
-import time
 
 
 def request(cmd, reject=False, **kwargs):
@@ -100,17 +99,13 @@ request("output-confirm", id=current["id"])
 assert layout() == before
 assert request("config-dump")["overrides"] == {"layout": {"gap": 16}}
 
-# The timeout uses the Wayland event loop's real clock, independent of animations and the client.
+# Rolling back a disabled automatic head restores its place in the automatic order.
 original = saved.read_bytes()
 left, right = sorted(before, key=lambda name: before[name]["position"]["x"])
-abandoned = request("output-preview", set={f"output.{left}.enabled": False})
+disabled = request("output-preview", set={f"output.{left}.enabled": False})
 assert not layout()[left]["enabled"]
-deadline = time.monotonic() + abandoned["timeout_ms"] / 1000 + 5
-while layout() != before:
-    assert time.monotonic() < deadline, layout()
-    time.sleep(0.1)
-request("output-confirm", reject=True, id=abandoned["id"])
-assert saved.read_bytes() == original
+request("output-revert", id=disabled["id"])
+assert layout() == before and saved.read_bytes() == original, layout()
 current = request("output-preview", set={f"output.{left}.scale": 2})
 reflow = layout()
 assert reflow[right]["position"]["x"] == reflow[left]["logical_size"]["width"]
