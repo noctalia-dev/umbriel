@@ -383,9 +383,7 @@ namespace umbriel {
   }
 
   Server::Server() : m_effects(*this) {
-    m_nested = std::getenv("WAYLAND_DISPLAY") != nullptr
-        || std::getenv("WAYLAND_SOCKET") != nullptr
-        || std::getenv("DISPLAY") != nullptr;
+    m_nested = nestedSession();
 
     m_display = wl_display_create();
     if (m_display == nullptr) {
@@ -1310,22 +1308,7 @@ namespace umbriel {
     close(resultPipe[1]);
   }
 
-  uint32_t Server::modKey() const {
-    if (!config().general.modKey) {
-      return m_nested ? WLR_MODIFIER_ALT : WLR_MODIFIER_LOGO;
-    }
-    switch (*config().general.modKey) {
-    case ModifierKey::Super:
-      return WLR_MODIFIER_LOGO;
-    case ModifierKey::Alt:
-      return WLR_MODIFIER_ALT;
-    case ModifierKey::Control:
-      return WLR_MODIFIER_CTRL;
-    case ModifierKey::Shift:
-      return WLR_MODIFIER_SHIFT;
-    }
-    return WLR_MODIFIER_LOGO;
-  }
+  uint32_t Server::modKey() const { return config().general.modMask(); }
 
   std::string_view Server::modKeyName() const {
     if (!config().general.modKey) {

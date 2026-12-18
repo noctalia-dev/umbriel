@@ -6393,6 +6393,20 @@ UMBRIEL_TEST(persistedOverridesLayerWatchAndAtomicCommit) {
   CHECK(!std::filesystem::exists(overridesPath));
 }
 
+UMBRIEL_TEST(keybindAliasesRespectIncludeOrder) {
+  const TempConfig file;
+  file.writeInclude("[keybinds]\n'Shift+Ctrl+Return' = 'close'\n'Shift+Ctrl+Space' = 'unbind'\n");
+  file.write(
+      "[include]\nfiles = ['"
+      + file.includeName()
+      + "']\n[keybinds]\n'Ctrl+Shift+Return' = 'unbind'\n'Ctrl+Shift+Space' = 'spawn restored'\n"
+  );
+  auto& store = umbriel::configStore();
+  store.load(file.path().c_str());
+  CHECK_EQ(store.config().keybinds.size(), 1U);
+  CHECK(std::ranges::any_of(store.config().keybinds, [](const auto& bind) { return bind.keysym == XKB_KEY_space; }));
+}
+
 UMBRIEL_TEST(keybindUnbindTombstoneRemovesBothPhasesAndIsolatesSubmaps) {
   const TempConfig file;
   const auto overridesPath =
@@ -6403,7 +6417,7 @@ UMBRIEL_TEST(keybindUnbindTombstoneRemovesBothPhasesAndIsolatesSubmaps) {
       "[keybinds]\n"
       "\"Mod+Space\" = { action = \"spawn launcher\", release = \"spawn released\" }\n"
       "\"submap[resize],Mod+Space\" = \"spawn resize-launcher\"\n"
-      "\"Shift+Ctrl+Return\" = \"spawn base-term\"\n"
+      "\"Super+Return\" = \"spawn base-term\"\n"
   );
 
   ConfigStore& store = umbriel::configStore();
@@ -6416,11 +6430,11 @@ UMBRIEL_TEST(keybindUnbindTombstoneRemovesBothPhasesAndIsolatesSubmaps) {
   CHECK_EQ(countSpaceIn(""), 2);
   CHECK_EQ(countSpaceIn("resize"), 1);
 
-  // Unbind Mod+Space in default submap and override Shift+Ctrl+Return via Ctrl+Shift+Return (alphabetically earlier).
+  // Exercise both directions of the symbolic modifier alias.
   toml::table next;
   toml::table keybinds;
-  keybinds.insert("Mod+Space", "unbind");
-  keybinds.insert("Ctrl+Shift+Return", "spawn override-term");
+  keybinds.insert("Super+Space", "unbind");
+  keybinds.insert("Mod+Return", "spawn override-term");
   next.insert("keybinds", std::move(keybinds));
   std::string errors;
   CHECK(store.commitPersistedOverrides(std::move(next), true, errors).success);

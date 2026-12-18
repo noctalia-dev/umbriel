@@ -39,6 +39,7 @@ namespace umbriel {
     // The config being loaded. Tables read earlier are already in it, such as the scratchpads an action may name.
     Config& loaded;
     std::vector<EffectReference>& effectReferences;
+    const decltype(configmerge::MergeResult::keybindLayers)& keybindLayers;
     const std::vector<configmerge::EffectDeclaration>& presetDeclarations;
     const std::vector<configmerge::EffectDeclaration>& poolDeclarations;
   };

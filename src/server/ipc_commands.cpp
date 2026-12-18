@@ -1960,7 +1960,7 @@ namespace umbriel {
        IpcCommandGroup::Config, true, &IpcCommands::configUnset, nullptr, 2,
        IpcArgCompletion(IpcArgCompletion::Kind::Choice, kUnsetChoices, "drop every override")},
       {"config-dump", "", "print resolved base, overrides and effective config", IpcCommandGroup::Config, false,
-       &IpcCommands::configDump, nullptr},
+       &IpcCommands::configDump, [](const nlohmann::json& ok) { std::println("{}", ok.dump(2)); }},
       {"effects", "", "inspect effect presets, pools, and owner selections", IpcCommandGroup::Inspect, false,
        &IpcCommands::effects, &printEffects},
       {"windows", "", "list windows (app id and title)", IpcCommandGroup::Inspect, false, &IpcCommands::windows,

@@ -158,6 +158,7 @@ namespace umbriel {
         registry::ReadContext context{
             .loaded = loaded,
             .effectReferences = effectReferences,
+            .keybindLayers = result.keybindLayers,
             .presetDeclarations = result.presets,
             .poolDeclarations = result.pools
         };

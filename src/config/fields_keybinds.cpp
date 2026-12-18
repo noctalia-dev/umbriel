@@ -14,6 +14,7 @@ extern "C" {
 // clang-format on
 
 #include <algorithm>
+#include <cstdlib>
 #include <format>
 #include <optional>
 #include <string>
@@ -22,6 +23,28 @@ extern "C" {
 #include <vector>
 
 namespace umbriel {
+
+  bool nestedSession() {
+    // Reload runs after the server exports its own WAYLAND_DISPLAY.
+    static const bool nested = std::getenv("WAYLAND_DISPLAY") != nullptr
+        || std::getenv("WAYLAND_SOCKET") != nullptr
+        || std::getenv("DISPLAY") != nullptr;
+    return nested;
+  }
+
+  uint32_t Config::General::modMask() const {
+    switch (modKey.value_or(nestedSession() ? ModifierKey::Alt : ModifierKey::Super)) {
+    case ModifierKey::Super:
+      return WLR_MODIFIER_LOGO;
+    case ModifierKey::Alt:
+      return WLR_MODIFIER_ALT;
+    case ModifierKey::Control:
+      return WLR_MODIFIER_CTRL;
+    case ModifierKey::Shift:
+      return WLR_MODIFIER_SHIFT;
+    }
+    return WLR_MODIFIER_LOGO;
+  }
 
   namespace {
 
@@ -63,10 +86,12 @@ namespace umbriel {
 
     void readKeybinds(Section& section, Config& loaded, registry::ReadContext& context) {
       std::vector<Keybind> configured;
-      auto sameChord = [](const Keybind& left, const Keybind& right) {
+      const auto modifiers = [mod = loaded.general.modMask()](const Keybind& bind) {
+        return bind.modifiers | (bind.useMod ? mod : 0);
+      };
+      auto sameChord = [&](const Keybind& left, const Keybind& right) {
         return left.submap == right.submap
-            && left.modifiers == right.modifiers
-            && left.useMod == right.useMod
+            && modifiers(left) == modifiers(right)
             && left.modifierOnly == right.modifierOnly
             && left.keysym == right.keysym
             && left.wheel == right.wheel
@@ -196,12 +221,22 @@ namespace umbriel {
         }
       };
 
-      for (int pass = 0; pass <= 2; ++pass) {
-        for (const auto& [key, entry] : section.table()) {
-          if (layerOf(key.str()) == pass) {
-            processEntry(key, entry, pass > 0);
-          }
-        }
+      struct Entry {
+        const toml::key* key;
+        const toml::node* value;
+        std::pair<int, size_t> rank;
+      };
+      std::vector<Entry> entries;
+      entries.reserve(section.table().size());
+      for (const auto& [key, entry] : section.table()) {
+        const int layer = layerOf(key.str());
+        const auto it = context.keybindLayers.find(key.str());
+        const size_t file = layer == 0 && it != context.keybindLayers.end() ? it->second : 0;
+        entries.push_back({&key, &entry, {layer, file}});
+      }
+      std::ranges::stable_sort(entries, {}, &Entry::rank);
+      for (const auto& entry : entries) {
+        processEntry(*entry.key, *entry.value, entry.rank.first > 0);
       }
     }
 
