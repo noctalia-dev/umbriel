@@ -50,6 +50,7 @@ namespace umbriel {
   class View;
   class WorkspaceGroup;
   struct OutputIdentity;
+  struct Config;
   struct OutputRule;
 
   class Output {
@@ -118,6 +119,9 @@ namespace umbriel {
     unsigned effectEligible() const;
     void onGammaChanged(wlr_gamma_control_v1* control);
     [[nodiscard]] bool applyOutputState();
+    void stagePreview(const Config& candidate);
+    void stageRollback();
+    void finishPreview();
     // Adopt a successfully committed wlr-output-management state in two
     // phases. Logical state changes first so callbacks cannot revive a
     // disabled output, then layout membership changes after transient UI has
@@ -300,6 +304,9 @@ namespace umbriel {
 
     Server* m_server = nullptr;
     wlr_output* m_output = nullptr;
+    struct Preview;
+    std::unique_ptr<Preview> m_preview;
+    const OutputRule* outputRule() const;
     float m_defaultScale = 1.0F;
     std::optional<HdrStaticMetadata> m_hdrStaticMetadata;
     std::optional<float> m_runtimeSdrWhite;

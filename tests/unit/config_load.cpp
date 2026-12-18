@@ -6441,6 +6441,34 @@ UMBRIEL_TEST(persistedOverridesLayerWatchAndAtomicCommit) {
   CHECK(!std::filesystem::exists(overridesPath));
 }
 
+UMBRIEL_TEST(previewValidatesWithoutPublishingOutputChanges) {
+  const TempConfig file;
+  const auto saved = file.path().parent_path() / file.includeName();
+  file.write("[output.DP-1]\nscale = 1.25\n");
+  auto& store = umbriel::configStore();
+  std::string errors;
+  umbriel::Config candidate;
+  const auto edit = overrideOf("output.DP-1.scale", "2.0");
+  store.load(file.path().c_str());
+  CHECK(!store.previewOutputs(edit, candidate, errors));
+  store.load(file.path().c_str(), saved.c_str());
+  const auto generation = store.generation();
+  const auto watchPaths = store.watchPaths();
+  CHECK(store.previewOutputs(edit, candidate, errors));
+  CHECK_EQ(candidate.outputs.at(0).scale, std::optional(2.0));
+  CHECK(!store.previewOutputs(overrideOf("output.DP-1.scale", "\"bad\""), candidate, errors));
+  CHECK_EQ(store.generation(), generation);
+  CHECK_EQ(store.watchPaths(), watchPaths);
+  CHECK_EQ(store.config().outputs.at(0).scale, std::optional(1.25));
+  CHECK(store.diagnostics().empty());
+  CHECK(store.persistedOverrides().empty());
+  CHECK(!std::filesystem::exists(saved));
+  file.write("[output.DP-1]\nscale = 1.5\n");
+  CHECK(!store.confirmOutputs(edit, errors).success);
+  CHECK(!std::filesystem::exists(saved));
+  CHECK_EQ(store.generation(), generation);
+}
+
 UMBRIEL_TEST(keybindAliasesRespectIncludeOrder) {
   const TempConfig file;
   file.writeInclude("[keybinds]\n'Shift+Ctrl+Return' = 'close'\n'Shift+Ctrl+Space' = 'unbind'\n");

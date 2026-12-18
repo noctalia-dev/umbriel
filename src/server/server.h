@@ -331,6 +331,8 @@ namespace umbriel {
         std::string_view scratchpad = {}
     );
     void handleConfigReload(const ConfigReloadResult& result);
+    [[nodiscard]] bool applyOutputPreview();
+    void acceptOutputPreview(ConfigReloadResult result);
     // Re-evaluate application idle inhibitors after a surface's presentation
     // visibility changes.
     void updateIdleInhibit();
@@ -588,7 +590,7 @@ namespace umbriel {
     static void destroyPendingVirtualKeyboard(PendingVirtualKeyboard* pending);
     void beginSessionLock(wlr_session_lock_v1* lock);
     void recreateRenderer();
-    void applyConfig(const ConfigEffects& effects);
+    bool applyConfig(const ConfigEffects& effects, bool preview = false);
     void showConfigDiagnostics();
     void clearNormalFocus() { m_focus.clearNormalFocus(); }
     void setLockBlankEnabled(bool enabled);

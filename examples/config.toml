@@ -67,6 +67,7 @@ files = []
 # ==============================================================================
 # Outputs
 # Outputs are machine-specific. Run `umbriel outputs` to find names and modes.
+# With `--overrides`, a settings client can preview display changes for 15 seconds before saving.
 # https://docs.noctalia.dev/umbriel/outputs/
 #
 # [output.DP-1]

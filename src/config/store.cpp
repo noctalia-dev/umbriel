@@ -591,6 +591,20 @@ namespace umbriel {
 
   ConfigReloadResult
   ConfigStore::commitPersistedOverrides(toml::table overrides, bool rejectNewDiagnostics, std::string& errors) {
+    return updatePersistedOverrides(std::move(overrides), rejectNewDiagnostics, errors, WriteMode::Save);
+  }
+
+  bool ConfigStore::previewOutputs(const toml::table& overrides, Config& candidate, std::string& errors) {
+    return updatePersistedOverrides(overrides, true, errors, WriteMode::Preview, &candidate).success;
+  }
+
+  ConfigReloadResult ConfigStore::confirmOutputs(toml::table overrides, std::string& errors) {
+    return updatePersistedOverrides(std::move(overrides), true, errors, WriteMode::Confirm);
+  }
+
+  ConfigReloadResult ConfigStore::updatePersistedOverrides(
+      toml::table overrides, bool rejectNewDiagnostics, std::string& errors, WriteMode mode, Config* candidate
+  ) {
     if (!m_overridesFilePath) {
       errors = "no overrides file configured (start umbriel with --overrides <path>)";
       return {};
@@ -598,6 +612,15 @@ namespace umbriel {
     const bool missingIncludes = m_missingIncludes;
     std::vector<ConfigDiagnostic> diagnostics = m_diagnostics;
     std::vector<std::filesystem::path> watchPaths = m_watchPaths;
+    if (mode != WriteMode::Save) {
+      auto disk = readOverridesFile(*m_overridesFilePath, errors);
+      if (!disk || *disk != m_persistedOverrides) {
+        if (disk) {
+          errors = "overrides changed on disk, reload before previewing";
+        }
+        return {};
+      }
+    }
     toml::table previous = std::exchange(m_persistedOverrides, std::move(overrides));
 
     ConfigSelection selection;
@@ -695,17 +718,27 @@ namespace umbriel {
         refused = true;
       }
     }
-    if (!refused && !writeOverridesFileAtomic(*m_overridesFilePath, m_persistedOverrides, errors)) {
+    if (!refused && mode != WriteMode::Save && base != m_base) {
+      errors = "configuration changed on disk, reload before previewing";
       refused = true;
     }
-    if (refused) {
-      if (errors.empty()) {
+    if (!refused
+        && mode != WriteMode::Preview
+        && !writeOverridesFileAtomic(*m_overridesFilePath, m_persistedOverrides, errors)) {
+      refused = true;
+    }
+    if (refused || mode == WriteMode::Preview) {
+      if (refused && errors.empty()) {
         errors = "config load failed";
       }
       m_persistedOverrides = std::move(previous);
       m_diagnostics = std::move(diagnostics);
       m_missingIncludes = missingIncludes;
       m_watchPaths = std::move(watchPaths);
+      if (!refused) {
+        *candidate = std::move(loaded);
+        return {.success = true, .change = {}, .effects = {}};
+      }
       return {};
     }
     logDiagnostics(m_diagnostics);
