@@ -92,7 +92,7 @@ The canonical dependency declarations are in [`meson.build`](meson.build). Distr
 | `xdg-desktop-portal-umbriel`               | ScreenCast, Screenshot, and InputCapture portal backend                               |
 | A usable font stack                        | Internal overlays and configuration diagnostics                                       |
 | A Wayland-capable graphics and input stack | DRM or nested compositor operation through wlroots                                    |
-| `libsystemd` 243 or newer, optional        | Loaded at runtime for the systemd-localed keymap and the logind `LockedHint` property |
+| `libsystemd`/`libelogind` 243+, optional   | Loaded at runtime for the systemd-localed keymap and the logind `LockedHint` property |
 
 `Xwayland` must be discoverable on `PATH`. It may be omitted when a package or installation deliberately disables Xwayland in the configuration.
 

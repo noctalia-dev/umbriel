@@ -17,12 +17,15 @@ namespace umbriel {
 
   } // namespace
 
-  // Null without libsystemd; the library then stays unloaded for the process lifetime.
+  // Resolve the optional sd-bus API once for the lifetime of the process.
   const SdBus* sdBus() {
     static const std::unique_ptr<SdBus> api = [] -> std::unique_ptr<SdBus> {
       void* library = dlopen("libsystemd.so.0", RTLD_NOW | RTLD_LOCAL);
       if (library == nullptr) {
-        kLog.debug("libsystemd unavailable: {}", dlerror());
+        library = dlopen("libelogind.so.0", RTLD_NOW | RTLD_LOCAL);
+      }
+      if (library == nullptr) {
+        kLog.debug("sd-bus unavailable: {}", dlerror());
         return nullptr;
       }
       auto loaded = std::make_unique<SdBus>();
@@ -38,7 +41,7 @@ namespace umbriel {
           || !resolve(library, "sd_bus_get_fd", loaded->getFd)
           || !resolve(library, "sd_bus_get_events", loaded->getEvents)
           || !resolve(library, "sd_bus_process", loaded->process)) {
-        kLog.debug("libsystemd lacks sd-bus 243 symbols");
+        kLog.debug("missing required sd-bus symbols: {}", dlerror());
         dlclose(library);
         return nullptr;
       }

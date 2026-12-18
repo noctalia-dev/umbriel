@@ -4,7 +4,7 @@
 
 namespace umbriel {
 
-  // libsystemd is loaded at runtime so one build runs with or without systemd. These mirror sd-bus's stable ABI.
+  // Mirror the stable sd-bus ABI so libsystemd and libelogind can stay optional at runtime.
   struct sd_bus;
   struct sd_bus_slot;
   struct sd_bus_message;

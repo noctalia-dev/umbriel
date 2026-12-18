@@ -62,7 +62,7 @@ Umbriel applies most changes when you save the file. Errors and warnings appear 
 
 ## Session lock status
 
-In a native session with logind, `libsystemd` and `XDG_SESSION_ID`, Umbriel reports the lock state for any `ext-session-lock-v1` locker. Read it with `loginctl show-session "$XDG_SESSION_ID" -p LockedHint`.
+In a native session with logind and `XDG_SESSION_ID`, Umbriel reports the lock state for any `ext-session-lock-v1` locker through `libsystemd` or `libelogind`. Read it with `loginctl show-session "$XDG_SESSION_ID" -p LockedHint`.
 
 Umbriel clears the hint at startup and on unlock. It sets the hint once every active output has presented a lock surface or the opaque fallback. If the locker crashes after confirmation, the hint stays set until a replacement locker unlocks the session. Nested and headless instances leave the host session alone.
 
