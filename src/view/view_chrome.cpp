@@ -291,10 +291,8 @@ namespace umbriel {
     const std::array<float, 4> color{0.0F, 0.0F, 0.0F, alpha};
     wlr_scene_rect_set_color(m_focusShade, color.data());
     wlr_scene_rect_set_size(m_focusShade, std::max(size.width, 0), std::max(size.height, 0));
-    // Content meets the title bar along a square seam.
-    wlr_scene_rect_set_corner_radii(
-        m_focusShade, titleBarHeight() > 0 ? corner_radii_new(0, 0, radius, radius) : corner_radii_all(radius)
-    );
+    // Content meets the chrome along a square seam.
+    wlr_scene_rect_set_corner_radii(m_focusShade, seamCorners(radius, chromeFrame().extension));
     wlr_scene_node_set_enabled(&m_focusShade->node, true);
   }
 
