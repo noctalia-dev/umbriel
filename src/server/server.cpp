@@ -667,12 +667,14 @@ namespace umbriel {
     wl_signal_add(&m_outputLayout->events.change, &m_outputLayoutChange);
     m_seat = std::make_unique<Seat>(*this);
     m_tabletDevices = std::make_unique<TabletDevices>(*this);
-    m_layerKeyboardFocusChange.notify = onLayerKeyboardFocusChange;
-    wl_signal_add(&m_seat->wlr()->keyboard_state.events.focus_change, &m_layerKeyboardFocusChange);
     m_inputMethodRelay = std::make_unique<InputMethodRelay>(*this);
     m_keyboards = std::make_unique<Keyboards>(*this);
     m_gestures = std::make_unique<Gestures>(*this);
     m_overview = std::make_unique<Overview>(*this);
+    // Focus drives both the advertised layer list and pointer constraints. Register after the components those
+    // handlers touch so an early focus event cannot observe a half-built server.
+    m_keyboardFocusChange.notify = onKeyboardFocusChange;
+    wl_signal_add(&m_seat->wlr()->keyboard_state.events.focus_change, &m_keyboardFocusChange);
     updateSeatCapabilities();
 
     m_newOutput.notify = onNewOutput;
@@ -814,7 +816,7 @@ namespace umbriel {
     wl_list_remove(&m_outputLayoutChange.link);
     wl_list_remove(&m_rendererLost.link);
     wl_list_remove(&m_toplevelCaptureRequest.link);
-    wl_list_remove(&m_layerKeyboardFocusChange.link);
+    wl_list_remove(&m_keyboardFocusChange.link);
     // Scratchpad workspaces reference their output's group and their windows; park them while both still exist.
     if (m_scratchpadManager != nullptr) {
       for (const auto& output : m_outputs) {

@@ -243,6 +243,9 @@ namespace umbriel {
     void cancelLayoutInteraction();
     void handleNewConstraint(wlr_pointer_constraint_v1* constraint);
     void clearConstraint();
+    // A pointer constraint belongs to the keyboard-focused window; re-evaluate it
+    // when that focus changes so a background game cannot trap the pointer.
+    void syncConstraintWithKeyboardFocus();
     // Recompute compositor cursor (mod-held resize/move affordance, or active grab).
     void refreshInteractiveCursor();
     // Re-resolve what lies under a stationary cursor on `output` once its content has settled, so the client under it

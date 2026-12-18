@@ -9,6 +9,43 @@
 #include "wlr.h"
 #include "xwayland/xwayland.h"
 
+namespace {
+
+  // A constraint belongs to the window, not to one of its surfaces. Walk popup
+  // and unmanaged X11 ancestry so keyboard focus on a menu does not release a
+  // lock held by the toplevel that owns it.
+  wlr_surface* constraintWindowRoot(wlr_surface* surface) {
+    if (surface == nullptr) {
+      return nullptr;
+    }
+    wlr_surface* walk = wlr_surface_get_root_surface(surface);
+    for (int depth = 0; walk != nullptr && depth < 64; ++depth) {
+      if (wlr_xdg_popup* popup = wlr_xdg_popup_try_from_wlr_surface(walk)) {
+        walk = popup->parent != nullptr ? wlr_surface_get_root_surface(popup->parent) : nullptr;
+        continue;
+      }
+      if (wlr_xwayland_surface* xsurface = wlr_xwayland_surface_try_from_wlr_surface(walk)) {
+        // A managed X11 window is its own window boundary even when it is a
+        // transient child; only unmanaged X11 popups share their owner's window.
+        if (umbriel::View::fromSurface(walk) != nullptr
+            || xsurface->parent == nullptr
+            || xsurface->parent->surface == nullptr) {
+          return walk;
+        }
+        walk = wlr_surface_get_root_surface(xsurface->parent->surface);
+        continue;
+      }
+      return walk;
+    }
+    return walk;
+  }
+
+  bool sameConstraintWindow(wlr_surface* a, wlr_surface* b) {
+    return a != nullptr && b != nullptr && constraintWindowRoot(a) == constraintWindowRoot(b);
+  }
+
+} // namespace
+
 namespace umbriel {
 
   void Cursor::handleNewConstraint(wlr_pointer_constraint_v1* constraint) {
@@ -19,6 +56,13 @@ namespace umbriel {
   }
 
   void Cursor::clearConstraint() { setActiveConstraint(nullptr); }
+
+  void Cursor::syncConstraintWithKeyboardFocus() {
+    // Re-evaluate instead of only clearing: a lock request that arrived while
+    // another window was focused must activate when its own window takes focus,
+    // and a lock held by the old window must release at the same moment.
+    updateConstraintForSurface(m_server->seat()->wlr()->pointer_state.focused_surface);
+  }
 
   void Cursor::onConstraintDestroy(wl_listener* listener, void* /*data*/) {
     Cursor* self;
@@ -94,7 +138,9 @@ namespace umbriel {
     }
 
     wlr_pointer_constraint_v1* constraint = nullptr;
-    if (surface != nullptr) {
+    if (surface != nullptr && sameConstraintWindow(m_server->seat()->wlr()->keyboard_state.focused_surface, surface)) {
+      // A pointer lock belongs to the keyboard-focused window; otherwise
+      // hovering a game while a browser is focused traps the pointer in the game.
       constraint = wlr_pointer_constraints_v1_constraint_for_surface(
           m_server->pointerConstraints(), surface, m_server->seat()->wlr()
       );
