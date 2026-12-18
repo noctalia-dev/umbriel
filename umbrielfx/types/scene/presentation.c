@@ -81,7 +81,7 @@ void wlr_scene_node_get_presentation_box(
   *presented = presentation_box(box, &map);
 }
 
-static struct wlr_box presentation_bounds(const struct wlr_fbox* box, bool outward) {
+struct wlr_box presentation_bounds(const struct wlr_fbox* box, bool outward) {
   const int x = outward ? floor(box->x) : ceil(box->x);
   const int y = outward ? floor(box->y) : ceil(box->y);
   const int right = outward ? ceil(box->x + box->width) : floor(box->x + box->width);
