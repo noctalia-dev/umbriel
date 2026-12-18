@@ -154,15 +154,14 @@ namespace umbriel {
   }
 
   bool Keyboard::setLayoutByIndex(int index) {
-    if (m_virtual || m_keyboard->keymap == nullptr || m_keyboard->xkb_state == nullptr || index == 0) {
+    if (m_virtual || m_keyboard->keymap == nullptr || m_keyboard->xkb_state == nullptr) {
       return false;
     }
-    const auto count = static_cast<int>(xkb_keymap_num_layouts(m_keyboard->keymap));
-    const int position = index > 0 ? index - 1 : count + index;
-    if (position < 0 || position >= count) {
+    const std::optional<xkb_layout_index_t> group = layoutGroupAt(m_keyboard->keymap, index);
+    if (!group.has_value()) {
       return false;
     }
-    setLayout(static_cast<xkb_layout_index_t>(position));
+    setLayout(*group);
     return true;
   }
 

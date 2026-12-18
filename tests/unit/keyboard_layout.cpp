@@ -71,6 +71,18 @@ UMBRIEL_TEST(rejectsAnInvalidSourceGroup) {
   CHECK(!matchingLayoutGroup(target.get(), source.get(), 2).has_value());
 }
 
+UMBRIEL_TEST(selectsLayoutByPositionFromEitherEnd) {
+  Keymap keymap("us,de,fr");
+  CHECK(keymap.get() != nullptr);
+  CHECK(umbriel::layoutGroupAt(keymap.get(), 1) == xkb_layout_index_t{0});
+  CHECK(umbriel::layoutGroupAt(keymap.get(), 3) == xkb_layout_index_t{2});
+  CHECK(umbriel::layoutGroupAt(keymap.get(), -1) == xkb_layout_index_t{2});
+  CHECK(umbriel::layoutGroupAt(keymap.get(), -3) == xkb_layout_index_t{0});
+  CHECK(!umbriel::layoutGroupAt(keymap.get(), 0).has_value());
+  CHECK(!umbriel::layoutGroupAt(keymap.get(), 4).has_value());
+  CHECK(!umbriel::layoutGroupAt(keymap.get(), -4).has_value());
+}
+
 namespace {
   const umbriel::XkbNames kSystem{
       .layout = "us", .variant = "intl", .options = "terminate:ctrl_alt_bksp", .model = "pc105"
