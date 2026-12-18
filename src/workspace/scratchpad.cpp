@@ -1001,20 +1001,37 @@ namespace umbriel {
   }
 
   void ScratchpadManager::updateStacking() {
-    const auto overFullscreen = [this](const auto& item) {
-      const auto& [name, scratchpad] = item;
-      if (scratchpad.output == nullptr) {
-        return false;
+    bool anyOverFullscreen = false;
+    for (const auto& output : m_server->outputs()) {
+      const bool fading = animatesOn(output.get());
+      bool topLayerOverScratchpad = false;
+      for (const auto& [name, scratchpad] : m_scratchpads) {
+        if (scratchpad.output != output.get()) {
+          continue;
+        }
+        // A pad fading out stays lifted until it is gone, so it does not drop under the fullscreen window.
+        if (!scratchpad.visible && !fading) {
+          continue;
+        }
+        const auto fullscreenMember = [&](bool presentedOnly) {
+          return std::ranges::any_of(m_entries, [&](const Entry& entry) {
+            return entry.scratchpad == name
+                && entry.view != nullptr
+                && (entry.view->scheduledFullscreen() || entry.view->currentFullscreen())
+                && (!presentedOnly || presents(scratchpad, entry.view));
+          });
+        };
+        const bool holdsFullscreen = fullscreenMember(false);
+        if (output->fullscreenAboveTopLayer() || holdsFullscreen) {
+          anyOverFullscreen = true;
+        }
+        if (scratchpad.visible && output->fullscreenAboveTopLayer() && !fullscreenMember(true)) {
+          topLayerOverScratchpad = true;
+        }
       }
-      // A pad fading out stays lifted until it is gone, so it does not drop under the fullscreen window.
-      return (scratchpad.visible || animatesOn(scratchpad.output))
-          && (scratchpad.output->fullscreenAboveTopLayer() || std::ranges::any_of(m_entries, [&](const Entry& entry) {
-                return entry.scratchpad == name
-                    && entry.view != nullptr
-                    && (entry.view->scheduledFullscreen() || entry.view->currentFullscreen());
-              }));
-    };
-    m_server->sceneRoots().placeScratchpads(std::ranges::any_of(m_scratchpads, overFullscreen));
+      output->setTopLayerAboveScratchpad(topLayerOverScratchpad);
+    }
+    m_server->sceneRoots().placeScratchpads(anyOverFullscreen);
   }
 
   void ScratchpadManager::releaseOutput(Output* output) {
