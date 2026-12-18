@@ -35,6 +35,7 @@ Each setup on that page has a configuration and keybinds to copy.
 [workspaces]
 back_and_forth = true
 empty_above = false
+skip_empty = false
 cross_output_switch = "focus"
 ```
 
@@ -42,6 +43,7 @@ cross_output_switch = "focus"
 | --------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `back_and_forth`      | `false`   | Selecting the active workspace returns to the previous one.                                                                        |
 | `empty_above`         | `false`   | Keep a leading empty workspace on dynamic outputs.                                                                                 |
+| `skip_empty`          | `false`   | Skip empty workspaces with next/previous actions and touchpad swipes. Direct selection and moves can still reach them.             |
 | `cross_output_switch` | `"focus"` | Switching to a named workspace on another monitor: `"focus"` moves focus there; `"pull"` moves the workspace onto the current one. |
 
 `min_workspaces` is a [per-output setting](workspaces-configuration.md#dynamic), not a global workspace setting. Newly connected monitors without a matching output section use its default of `1`.

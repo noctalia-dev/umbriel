@@ -376,6 +376,14 @@ default_extent_fraction = 0.5
 # overflow = "scroll"      # or "shrink" to fit every tab
 
 # ==============================================================================
+# Workspaces
+# https://docs.noctalia.dev/umbriel/workspaces/#global-workspace-settings
+#
+# [workspaces]
+# back_and_forth = true # Selecting the active workspace returns to the previous one.
+# skip_empty = true # Next/previous actions and swipes skip empty workspaces; direct selection still reaches them.
+
+# ==============================================================================
 # Window rules
 # Rules combine in order, with later values overriding earlier ones.
 # https://docs.noctalia.dev/umbriel/window-rules/
