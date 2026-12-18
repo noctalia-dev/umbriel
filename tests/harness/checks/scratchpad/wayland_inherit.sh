@@ -24,6 +24,16 @@ default_floating = true
 [[window_rule]]
 match.title = "^independent-other$"
 default_focused = false
+[[window_rule]]
+match.title = "^independent-peer$"
+match.output = "HEADLESS-2"
+default_focused = false
+default_maximize = true
+[[window_rule]]
+match.title = "^independent-peer$"
+match.output = "HEADLESS-1"
+default_floating_size_px = { width = 520, height = 340 }
+default_position = { x = 40, y = 40, anchor = "top_left" }
 CONFIG
 "$UMBRIEL" msg config-reload > /dev/null
 "$UMBRIEL" settle > /dev/null
@@ -41,7 +51,7 @@ expect_window() {
 "$UMBRIEL" settle > /dev/null
 mkfifo "$UMBRIEL_RUNTIME_DIR/control"
 exec 8<> "$UMBRIEL_RUNTIME_DIR/control"
-APP_ID=native-probe PEER_APP_ID=native-probe FULLSCREEN_OUTPUT=HEADLESS-2 "$UMBRIEL_UNMAP_CLIENT" native-source 480 300 \
+LOG_CONFIGURES=1 APP_ID=native-probe PEER_APP_ID=native-probe FULLSCREEN_OUTPUT=HEADLESS-2 "$UMBRIEL_UNMAP_CLIENT" native-source 480 300 \
   <&8 > "$UMBRIEL_RUNTIME_DIR/source.log" 2>&1 &
 await_window native-source
 source_pid=$(window_by_title native-source | jq -er '.pid | select(. > 0)')
@@ -57,13 +67,26 @@ await_window independent-other
 expect_window independent-other '.pid > 0 and .pid != $source and .scratchpad == "" and .workspace != ""'
 expect_window native-source '.active and .visible and .scratchpad == "tool"'
 
+# The first configure and map must both use the scratchpad's output, even with the pointer elsewhere.
+"$UMBRIEL_POINTER_CLIENT" 2560 720 move 1920 360
+"$UMBRIEL" settle > /dev/null
+"$UMBRIEL" workspaces --json | jq -e 'any(.[]; .output == "HEADLESS-2" and .focused)' > /dev/null
+expect_window native-source '.active and .visible and .output == "HEADLESS-1"'
 printf P >&8
 await_window independent-peer
 "$UMBRIEL" settle > /dev/null
+grep -Fxq 'peer-configured-size=520x340' "$UMBRIEL_RUNTIME_DIR/source.log" || {
+  echo "expected the pad's initial floating size"
+  cat "$UMBRIEL_RUNTIME_DIR/source.log"
+  exit 1
+}
 expect_window independent-peer '.pid == $source and .floating and .active and .visible and .scratchpad == "tool" and .output == "HEADLESS-1"'
+expect_window independent-peer '(.maximized | not) and .x == 40 and .y == 40'
 expect_window native-source '.visible and .scratchpad == "tool"'
 
 # A fullscreen output request takes precedence even with the same focused client and rule.
+"$UMBRIEL_POINTER_CLIENT" 2560 720 move 400 300
+"$UMBRIEL" settle > /dev/null
 printf F >&8
 await_window independent-fullscreen
 "$UMBRIEL" settle > /dev/null

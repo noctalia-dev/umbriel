@@ -137,7 +137,7 @@ inherit_scratchpad = true
 default_floating = true
 ```
 
-- Umbriel checks keyboard focus once when the window maps, even if the pointer is on another monitor. Use the initial title to narrow the match.
+- Umbriel predicts the scratchpad for the initial size and checks keyboard focus again when the window maps. `match.output` uses the scratchpad's monitor even if the pointer is elsewhere. Use the initial title to narrow the match.
 - Both windows must share a protocol (native Wayland or Xwayland), a positive PID and a nonempty app ID (the `WM_CLASS` class on X11).
 - The scratchpad must be visible, active and accept launches (`capture_launches = true`).
 - Explicit output, workspace or scratchpad rules take priority, as do pinning, pending launch placement and fullscreen output requests. Windows already attached to a native Wayland drag stay under pointer control.
