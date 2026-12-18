@@ -1,7 +1,5 @@
-# Shared by the checks that pin what a released, still-deforming sheet does while
-# its workspace moves. A released sheet rests under the shared drag tree, outside
-# every workspace layer, until its spring settles; the drag that carries a window
-# also carries its transient children. Each check adds one scenario to this desktop.
+# Shared setup for checks that drag a sheet and observe its spring after release.
+# Floating drops can stay in the shared drag tree while tiles settle in their workspace.
 source "$UMBRIEL_HARNESS_LIB"
 
 readonly SETTLE_BTN_LEFT=272
@@ -16,17 +14,17 @@ readonly SETTLE_DIALOG_FLOOR=5000
 # Every drag below travels this far: enough to engage the spring's displacement.
 readonly SETTLE_TRAVEL=120
 
-# Floating-only desktop, instant animations, a slow drag spring so the sheet stays
+# Instant animations, a slow drag spring so the sheet stays
 # displaced far past whatever the check orders next, and a linear 300 ms slide
 # (the default workspace curve is a spring and ignores duration_ms).
-settle_config() {
-  cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
+settle_config() { # [$1 layout mode]
+  cat >> "$UMBRIEL_CONFIG" <<CONFIG
 
 [layout]
-mode = "floating"
+mode = "${1:-floating}"
 
 [input.focus]
-follows_mouse = false
+follows_mouse = "off"
 
 [colors]
 backdrop = "#000000FF"
@@ -131,8 +129,7 @@ settle_red() { settle_shot "${1:-}"; "$UMBRIEL_PIXEL_PROBE" "$SETTLE_IMAGE" coun
 settle_green_bbox() { settle_shot "${1:-}"; "$UMBRIEL_PIXEL_PROBE" "$SETTLE_IMAGE" bbox 'g > 0.8 && r < 0.2 && b < 0.2'; }
 
 # Every other animation in this config is 1 ms, so a sheet that does not change
-# across an ordered tick means the deform never engaged and the deferral under
-# test was never taken.
+# across an ordered tick means the deform never engaged.
 settle_require_deforming() { # $1 label, [$2 output]
   local before="$UMBRIEL_RUNTIME_DIR/deform-before.png" _ changed
   settle_shot "${2:-HEADLESS-1}"
@@ -141,7 +138,7 @@ settle_require_deforming() { # $1 label, [$2 output]
   settle_shot "${2:-HEADLESS-1}"
   read -r _ changed < <("$UMBRIEL_PIXEL_PROBE" "$before" diff "$SETTLE_IMAGE" "$SETTLE_REGION")
   if ((changed == 0)); then
-    echo "$1: the released sheet is not deforming (no pixel moved in 200 ms), the wait was never taken"
+    echo "$1: the released sheet is not deforming (no pixel moved in 200 ms)"
     exit 1
   fi
 }

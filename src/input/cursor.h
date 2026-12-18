@@ -244,6 +244,9 @@ namespace umbriel {
     void cancelLayoutInteraction();
     void handleNewConstraint(wlr_pointer_constraint_v1* constraint);
     void clearConstraint();
+    // A pointer constraint belongs to the keyboard-focused window; re-evaluate it
+    // when that focus changes so a background game cannot trap the pointer.
+    void syncConstraintWithKeyboardFocus();
     // Recompute compositor cursor (mod-held resize/move affordance, or active grab).
     void refreshInteractiveCursor();
     // Re-resolve what lies under a stationary cursor on `output` once its content has settled, so the client under it
@@ -262,9 +265,6 @@ namespace umbriel {
     View* hoverRaiseTarget() const;
     // A keyboard escape from confinement must wait for an actual pointer re-entry before hover can refocus it.
     void releaseRuleConfinement(View& view);
-    // Compositor-owned cursor override for grabs the Cursor does not track
-    // (overview drag). nullptr restores the client cursor.
-    void overrideCursor(const char* name) { setCompositorCursor(name); }
     bool compositorOwnsCursor() const { return m_compositorOwnsCursor; }
 #ifdef UMBRIEL_HARNESS
     struct RenderedCursorStateForTest {
@@ -330,6 +330,7 @@ namespace umbriel {
     void handleTouchUp(void* data);
     void handleTouchMotion(void* data);
     void handleTouchCancel(void* data);
+    void releaseEmulatedTouch(uint32_t timeMsec);
     void handleTouchFrame();
     void handleTabletToolAxis(void* data);
     void handleTabletToolProximity(void* data);
@@ -355,10 +356,30 @@ namespace umbriel {
         uint32_t timeMsec, uint32_t button, wlr_surface* surface, double sx, double sy, View* view, LayerSurface* layer
     );
     void updatePointerOutput(bool allowFocusChange = true);
-    // Refreshes `hit`, when given, if focusing changed the scene under the pointer.
+    // What viewAt found at a layout point, and the scene it was found in. A hit stays current while no scene update or
+    // input change arrives, so anything that changes what viewAt finds must report one of them. A session lock, which
+    // hides every window before it touches the scene, is checked on its own.
+    // Pinned by the harness checks focus/hover_motion_burst and focus/column_move_hover.
+    struct PointerHit {
+      double x = 0;
+      double y = 0;
+      uint64_t sceneUpdates = 0;
+      View* view = nullptr;
+      wlr_surface* surface = nullptr;
+      double sx = 0;
+      double sy = 0;
+      LayerSurface* layer = nullptr;
+      bool valid = false;
+    };
+    // Stamps `hit` with the current scene and keeps it as the last hit test.
+    void rememberPointerHit(PointerHit hit);
+    // The remembered hit at (x, y), if no scene update could have changed it since.
+    [[nodiscard]] const PointerHit* currentPointerHit(const PointerHit& hit, double x, double y) const;
+    // Refreshes `hit`, when given, if focusing changed the scene under the pointer. `origin`, when given, is what the
+    // scene held before this motion, and spares the walk at the old position while it is still current.
     View* hoverFocus(
         View* view, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer, double oldX, double oldY,
-        SceneHit* hit = nullptr
+        SceneHit* hit = nullptr, const PointerHit* origin = nullptr
     );
     // Whether focus stays put while the pointer rests over `view`: a confinement the keyboard escaped, or a parent of
     // the focused transient (except after an explicit strip scroll revealed the parent).
@@ -444,6 +465,8 @@ namespace umbriel {
     static void onClientCursorDestroy(wl_listener* listener, void* data);
     static void onClientCursorClientCommit(wl_listener* listener, void* data);
     static void onClientCursorCommit(wl_listener* listener, void* data);
+    static void onSceneUpdate(wl_listener* listener, void* data);
+    static void onSceneInput(wl_listener* listener, void* data);
     void updateHideTimer();
     // Sends the pointer and its visibility to the cursor effect, only while one is active.
     void forwardEffectPointer() const;
@@ -609,6 +632,8 @@ namespace umbriel {
     wl_listener m_touchMotion{};
     wl_listener m_touchCancel{};
     wl_listener m_touchFrame{};
+    // Touch point being delivered as wl_pointer to a surface without wl_touch; its address is the button source.
+    std::optional<int32_t> m_touchEmulatedId;
     wl_listener m_tabletToolAxis{};
     wl_listener m_tabletToolProximity{};
     wl_listener m_tabletToolTip{};
@@ -617,6 +642,13 @@ namespace umbriel {
     wl_listener m_clientCursorDestroy{};
     wl_listener m_clientCursorClientCommit{};
     wl_listener m_clientCursorCommit{};
+    // Counts visual updates and input-only changes anywhere in the scene. A hit test result stays valid while this does
+    // not move.
+    uint64_t m_sceneUpdates = 0;
+    wl_listener m_sceneUpdate{};
+    wl_listener m_sceneInput{};
+    // The last pointer hit test, reused for the next motion's old position and for frames where only the cursor moved.
+    PointerHit m_pointerHit;
   };
 
 } // namespace umbriel

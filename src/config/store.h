@@ -19,8 +19,9 @@ namespace umbriel {
   public:
     // Resolve the user, system, or packaged config and load it. Any error,
     // including a missing explicit path, starts with defaults and leaves the
-    // diagnostics for the error banner.
-    void load(const char* explicitPath);
+    // diagnostics for the error banner. When `overridesPath` is non-null, that
+    // sparse TOML file is layered after the config and its includes.
+    void load(const char* explicitPath, const char* overridesPath = nullptr);
     // Replace the root config file. On failure the previous configuration is kept
     // and the generation does not move: a config with a syntax error must not take
     // the session down.
@@ -32,10 +33,19 @@ namespace umbriel {
     // result. A load that fails, or, when `rejectNewDiagnostics`, reports a diagnostic the active configuration did
     // not, changes nothing and lists why in `errors`, one diagnostic per line.
     ConfigReloadResult applyOverrides(toml::table overrides, bool rejectNewDiagnostics, std::string& errors);
+    // Validates `overrides` against the current base config, atomically persists it to `overridesPath()`, and commits
+    // the reloaded configuration. Requires `--overrides <path>` to be configured.
+    ConfigReloadResult commitPersistedOverrides(toml::table overrides, bool rejectNewDiagnostics, std::string& errors);
 
     const Config& config() const { return m_config; }
-    // Values set by `umbriel config set`. Every load lays them over the file and its includes; `load` starts without.
+    // Values set by `umbriel config set`. Every load lays them over the file, includes, and persisted overrides;
+    // `load` starts without.
     const toml::table& overrides() const { return m_overrides; }
+    // Values loaded from or written to the `--overrides` file.
+    const toml::table& persistedOverrides() const { return m_persistedOverrides; }
+    const std::optional<std::filesystem::path>& overridesPath() const { return m_overridesFilePath; }
+    // The merged base document (root config and includes) before persisted or runtime overrides.
+    const toml::table& base() const { return m_base; }
     // The document the active configuration was read from: file, includes, and overrides merged.
     const toml::table& effective() const { return m_effective; }
     const std::vector<ConfigDiagnostic>& diagnostics() const { return m_diagnostics; }
@@ -67,15 +77,19 @@ namespace umbriel {
     // Put diagnostics back into source order. Readers emit in whatever order they run, and unknown-key reports come
     // last (after a section has finished), so without this the list jumps around the file.
     void sortDiagnostics();
-    // Adopt a successfully parsed config and the document it was read from, and bump the generation.
-    ConfigReloadResult
-    commit(Config&& config, toml::table&& effective, std::filesystem::path rootPath, bool fileMissing);
+    // Adopt a successfully parsed config and the documents it was read from, and bump the generation.
+    ConfigReloadResult commit(
+        Config&& config, toml::table&& base, toml::table&& effective, std::filesystem::path rootPath, bool fileMissing
+    );
     void setMissingIncludes(bool missing) { m_missingIncludes = missing; }
     void setRootPath(std::filesystem::path path, bool explicitPath);
 
   private:
     Config m_config;
     toml::table m_overrides;
+    toml::table m_persistedOverrides;
+    std::optional<std::filesystem::path> m_overridesFilePath;
+    toml::table m_base;
     toml::table m_effective;
     std::vector<ConfigDiagnostic> m_diagnostics;
     std::vector<std::filesystem::path> m_watchPaths;

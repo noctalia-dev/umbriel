@@ -69,6 +69,7 @@ namespace umbriel {
           color("active_unfocused_text", &C::TabBar::activeUnfocusedText),
           color("urgent", &C::TabBar::urgent),
           color("urgent_text", &C::TabBar::urgentText),
+          color("tab_gap", &C::TabBar::tabGap),
       };
       static const registry::Fields<C> fields{
           color("background", &C::background),
@@ -156,19 +157,20 @@ namespace umbriel {
       };
       static const registry::Fields<A::TabBar> tabBar{
           registry::choice(
-              "style", &A::TabBar::style,
-              {
-                  {.name = "titles", .value = TabBarLook::Titles},
-                  {.name = "indicator", .value = TabBarLook::Indicator},
-              }
-          ),
-          registry::choice(
               "position", &A::TabBar::position,
               {
                   {.name = "top", .value = TabBarPosition::Top},
                   {.name = "bottom", .value = TabBarPosition::Bottom},
                   {.name = "left", .value = TabBarPosition::Left},
                   {.name = "right", .value = TabBarPosition::Right},
+              }
+          ),
+          registry::choice(
+              "attach", &A::TabBar::attach,
+              {
+                  {.name = "none", .value = TabBarAttach::None},
+                  {.name = "joined", .value = TabBarAttach::Joined},
+                  {.name = "framed", .value = TabBarAttach::Framed},
               }
           ),
           integer("height", 2, 400, &A::TabBar::height),
@@ -194,6 +196,13 @@ namespace umbriel {
           integer("border_width", 0, 100, &A::borderWidth),
           integer("outer_border_width", 0, 100, &A::outerBorderWidth),
           integer("corner_radius", 0, 100, &A::cornerRadius),
+          registry::choice(
+              "corner_shape", &A::cornerShape,
+              {
+                  {.name = "smooth", .value = CornerShape::Smooth},
+                  {.name = "circular", .value = CornerShape::Circular},
+              }
+          ),
           real("drag_opacity", 0.0, 1.0, &A::dragOpacity),
           boolean("prefer_no_csd", &A::preferNoCsd),
           boolean("opaque_fullscreen", &A::opaqueFullscreen),
@@ -332,6 +341,7 @@ namespace umbriel {
               "cross_output_switch", &W::crossOutputSwitch,
               {{.name = "focus", .value = CrossOutputSwitch::Focus}, {.name = "pull", .value = CrossOutputSwitch::Pull}}
           ),
+          registry::boolean("skip_empty", &W::skipEmpty),
       };
       return fields;
     }

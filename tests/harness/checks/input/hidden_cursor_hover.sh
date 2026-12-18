@@ -50,10 +50,13 @@ pointer tap "$KEY_A"
 "$UMBRIEL" settle
 [[ $(events hidden-hover-a pointer-leave) -ge 1 ]] || { echo "hiding the cursor kept pointer focus on window A"; exit 1; }
 
-# A compositor warp while hidden must not hand pointer focus to the window it lands on.
+# A compositor warp while hidden must not hand pointer focus to the window it lands on. The pointer starts on the
+# output's center, so B may already have seen it before A was hovered; only events after the warp count.
+b_enters=$(events hidden-hover-b pointer-enter)
+b_motions=$(events hidden-hover-b pointer-motion)
 "$UMBRIEL" msg window-focus-warp "$(field hidden-hover-b id)" > /dev/null
 "$UMBRIEL" settle
-if [[ $(events hidden-hover-b pointer-enter) -ne 0 || $(events hidden-hover-b pointer-motion) -ne 0 ]]; then
+if [[ $(events hidden-hover-b pointer-enter) -ne $b_enters || $(events hidden-hover-b pointer-motion) -ne $b_motions ]]; then
   echo "the hidden cursor interacted with window B after the warp: $(cat "$UMBRIEL_RUNTIME_DIR/hidden-hover-b.log")"
   exit 1
 fi
@@ -61,6 +64,6 @@ fi
 # Real motion shows the cursor again and restores hover at its new position.
 pointer relative 3 2
 "$UMBRIEL" settle
-[[ $(events hidden-hover-b pointer-enter) -ge 1 ]] || { echo "motion did not restore pointer focus on window B"; exit 1; }
+[[ $(events hidden-hover-b pointer-enter) -gt $b_enters ]] || { echo "motion did not restore pointer focus on window B"; exit 1; }
 
 echo "a hidden cursor releases pointer focus and ignores warps until pointer activity restores it"

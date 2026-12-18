@@ -934,6 +934,21 @@ UMBRIEL_TEST(tearingPolicyDoesNotReapplyOutputStateOrInvalidateOverview) {
   changedOutputMatcher.windowRules[0].outputPatterns = RegexPatterns{}.add("^HDMI-A-1$");
   CHECK(ConfigEffects::between(forcedByRule, changedOutputMatcher).tearingPolicy);
 
+  Config workspaceNamed = forcedByRule;
+  workspaceNamed.windowRules[0].matchWorkspace = umbriel::WorkspaceName{"work"};
+  CHECK(ConfigEffects::between(forcedByRule, workspaceNamed).tearingPolicy);
+  Config workspaceRenamed = workspaceNamed;
+  workspaceRenamed.windowRules[0].matchWorkspace = umbriel::WorkspaceName{"home"};
+  CHECK(ConfigEffects::between(workspaceNamed, workspaceRenamed).tearingPolicy);
+  Config workspacePosition = workspaceNamed;
+  workspacePosition.windowRules[0].matchWorkspace = umbriel::WorkspaceIndex{2};
+  CHECK(ConfigEffects::between(workspaceNamed, workspacePosition).tearingPolicy);
+  Config workspaceMoved = workspacePosition;
+  workspaceMoved.windowRules[0].matchWorkspace = umbriel::WorkspaceIndex{3};
+  CHECK(ConfigEffects::between(workspacePosition, workspaceMoved).tearingPolicy);
+  CHECK(ConfigEffects::between(workspaceMoved, forcedByRule).tearingPolicy);
+  CHECK(!ConfigEffects::between(workspaceMoved, workspaceMoved).tearingPolicy);
+
   Config unrelatedRule = before;
   WindowRule translucent;
   translucent.appIdPatterns.add("^terminal$");
