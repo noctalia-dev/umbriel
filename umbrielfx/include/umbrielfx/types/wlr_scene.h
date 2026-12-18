@@ -533,7 +533,8 @@ bool wlr_scene_node_add_update_listener(struct wlr_scene_node* node, struct wl_l
 /**
  * Listen for changes to what this node or its descendants accept as input that
  * come without a visual update, such as a surface commit that changes only its
- * input region. They damage nothing. The event data points to the changed node.
+ * input region or a change of input transparency. They damage nothing. The
+ * event data points to the changed node.
  * The same rules as for update listeners apply.
  * Returns false if the observer cannot be allocated.
  */

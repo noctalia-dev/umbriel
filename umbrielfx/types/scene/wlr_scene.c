@@ -1936,8 +1936,10 @@ bool wlr_scene_node_set_input_transparent(struct wlr_scene_node* node, bool tran
       return false;
     }
     wlr_addon_init(addon, &node->addons, NULL, &input_transparency_impl);
+    scene_node_note_input(node);
   } else if (!transparent && addon != NULL) {
     destroy_input_transparency(addon);
+    scene_node_note_input(node);
   }
   return true;
 }
