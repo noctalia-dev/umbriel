@@ -2,6 +2,7 @@
 
 #include "render/fx_renderer/fx_renderer.h"
 #include "types/scene/effects.h"
+#include "types/scene/live_blur_cache.h"
 #include "types/scene/render_animation.h"
 #include "umbrielfx/render/pass.h"
 #include "umbrielfx/types/wlr_scene.h"
@@ -56,13 +57,11 @@ struct scene_blur_usage scene_entries_classify_blur(
   }
   return usage;
 }
-static bool apply_blur_region(
-    struct wlr_scene_node* node, struct blur_data* blur_data, struct render_data* render_data,
-    struct wlr_output_state* output_state, const pixman_region32_t* original_damage,
-    pixman_region32_t* blur_padding_region
+// The visible pixels of a blur node (buffer coordinates) whose samples reach the damage.
+static void blur_region_reaching_damage(
+    pixman_region32_t* intersection, struct wlr_scene_node* node, int sample_size, struct render_data* render_data,
+    const pixman_region32_t* original_damage
 ) {
-  const int sample_size = blur_data_calc_size(blur_data);
-
   pixman_region32_t node_visible_region;
   pixman_region32_init(&node_visible_region);
   pixman_region32_copy(&node_visible_region, &node->visible);
@@ -73,12 +72,24 @@ static bool apply_blur_region(
   pixman_region32_init(&expanded_damage);
   wlr_region_expand(&expanded_damage, original_damage, sample_size);
 
+  struct wlr_output* output = render_data->output->output;
+  if (pixman_region32_intersect(intersection, &expanded_damage, &node_visible_region)) {
+    pixman_region32_intersect_rect(intersection, intersection, 0, 0, output->width, output->height);
+  }
+  pixman_region32_fini(&expanded_damage);
+  pixman_region32_fini(&node_visible_region);
+}
+
+static bool apply_blur_region(
+    struct wlr_scene_node* node, struct blur_data* blur_data, struct render_data* render_data,
+    struct wlr_output_state* output_state, const pixman_region32_t* original_damage,
+    pixman_region32_t* blur_padding_region
+) {
+  const int sample_size = blur_data_calc_size(blur_data);
   pixman_region32_t intersection;
   pixman_region32_init(&intersection);
+  blur_region_reaching_damage(&intersection, node, sample_size, render_data, original_damage);
   struct wlr_output* output = render_data->output->output;
-  if (pixman_region32_intersect(&intersection, &expanded_damage, &node_visible_region)) {
-    pixman_region32_intersect_rect(&intersection, &intersection, 0, 0, output->width, output->height);
-  }
 
   const bool touched = !pixman_region32_empty(&intersection);
   if (touched) {
@@ -103,10 +114,53 @@ static bool apply_blur_region(
   }
 
   pixman_region32_fini(&intersection);
-  pixman_region32_fini(&expanded_damage);
-  pixman_region32_fini(&node_visible_region);
   return touched;
 }
+
+// A live blur node whose kept blur still covers every pixel the damage reaches needs no new blur: the frame
+// redraws those pixels, but grows no padding around them, since nothing is blurred from a partial backdrop.
+static bool reuse_live_blur(
+    struct wlr_scene_node* node, int index, const struct blur_data* blur_data, struct render_data* data,
+    struct wlr_output_state* output_state, const struct fx_gles_render_pass* fx_pass,
+    const struct fx_offscreen_buffers* fbos, const pixman_region32_t* original_damage
+) {
+  struct live_blur_cache_entry* entry = scene_live_blur_cache_entry(data, wlr_scene_blur_from_node(node), blur_data);
+  if (entry == NULL || pixman_region32_empty(&entry->valid)) {
+    return false;
+  }
+  const int sample_size = blur_data_calc_size((struct blur_data*)blur_data);
+  bool reuse = fx_render_pass_live_blur_level_ready(fx_pass, fbos, entry->generation);
+  if (reuse) {
+    // Opaque content above culls what is drawn beneath it, so the blur would sample stale pixels there.
+    pixman_region32_t reach;
+    pixman_region32_init(&reach);
+    wlr_region_expand(&reach, &entry->valid, sample_size);
+    reuse = !scene_entries_opaque_above(data, index, &reach);
+    pixman_region32_fini(&reach);
+  }
+  if (!reuse) {
+    pixman_region32_clear(&entry->valid);
+    return false;
+  }
+
+  pixman_region32_t intersection;
+  pixman_region32_init(&intersection);
+  blur_region_reaching_damage(&intersection, node, sample_size, data, original_damage);
+  pixman_region32_t missing;
+  pixman_region32_init(&missing);
+  pixman_region32_subtract(&missing, &intersection, &entry->valid);
+  reuse = pixman_region32_not_empty(&intersection) && pixman_region32_empty(&missing);
+  pixman_region32_fini(&missing);
+  if (reuse) {
+    pixman_region32_union(&data->damage, &data->damage, &intersection);
+    output_state->committed |= WLR_OUTPUT_STATE_DAMAGE;
+    pixman_region32_union(&output_state->damage, &output_state->damage, &intersection);
+    entry->reuse = true;
+  }
+  pixman_region32_fini(&intersection);
+  return reuse;
+}
+
 bool blur_samples_composition(
     struct wlr_scene_output* scene_output, struct wlr_buffer* buffer, const struct scene_blur_usage* usage, bool linear,
     bool reads_composition
@@ -210,6 +264,10 @@ bool scene_output_prepare_blur_damage(
         .y2 = buffer->height,
     };
     const bool full_damage = pixman_region32_contains_rectangle(&original_damage, &output_box) == PIXMAN_REGION_IN;
+    if (full_damage) {
+      // Whole-output damage may come from changes nothing attributes to a node.
+      scene_live_blur_cache_reset(scene_output);
+    }
 
     // The extra region we copy and paste onto the framebuffer after render
     // for artifact removal
@@ -276,6 +334,10 @@ bool scene_output_prepare_blur_damage(
         break;
       }
 
+      if (reuse_live_blur(node, i, &blur_data, data, state, fx_pass, fbos, &original_damage)) {
+        fx_pass->has_blur = true;
+        continue;
+      }
       if (apply_blur_region(node, &blur_data, data, state, &original_damage, &blur_padding_region)) {
         should_compensate_blur = true;
         fx_pass->has_blur = true;
