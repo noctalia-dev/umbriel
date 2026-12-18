@@ -2,7 +2,7 @@
 # harness: outputs=3
 # A dock can return the same physical monitors on different connector names.
 set -euo pipefail
-
+source "$UMBRIEL_HARNESS_LIB"
 msg() { "$UMBRIEL" msg "$@" > /dev/null; }
 state() { "$UMBRIEL" workspaces --json; }
 cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
@@ -30,21 +30,12 @@ msg workspace-switch --index 2 --output HEADLESS-2
 msg workspace-set-layout master
 foot --title=identity-a1 sleep 120 > /dev/null 2>&1 &
 foot --title=identity-a2 sleep 120 > /dev/null 2>&1 &
-for _ in $(seq 60); do
-  count=$("$UMBRIEL" windows --json | jq '[.[] | select(.title | startswith("identity-a"))] | length')
-  [[ $count == 2 ]] && break
-  sleep 0.05
-done
-[[ $count == 2 ]]
+await_window identity-a1
+await_window identity-a2
 msg workspace-switch --index 3 --output HEADLESS-3
 msg workspace-set-layout dwindle
 foot --title=identity-b sleep 120 > /dev/null 2>&1 &
-for _ in $(seq 60); do
-  count=$("$UMBRIEL" windows --json | jq '[.[] | select(.title == "identity-b")] | length')
-  [[ $count == 1 ]] && break
-  sleep 0.05
-done
-[[ $count == 1 ]]
+await_window identity-b
 "$UMBRIEL" settle
 before=$("$UMBRIEL" windows --json | jq -c '[.[] | select(.title | startswith("identity-a")) | {title, x: (.x - 1280), y, w, h}] | sort_by(.title)')
 "$UMBRIEL" output-destroy HEADLESS-2 > /dev/null
