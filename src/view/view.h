@@ -253,6 +253,8 @@ namespace umbriel {
     void setXdgDecorationPreference(std::optional<bool> serverSide);
     void setLegacyDecorationPreference(std::optional<bool> serverSide);
     int titleBarHeight() const;
+    // The title bar, or the attached chrome, that shares this window's frame.
+    ChromeFrame chromeFrame() const;
     void syncSsdFrame();
     SsdFramePoint ssdFramePointAt(double lx, double ly) const;
     SsdFrame* ssdFrame() const { return m_ssdFrame.get(); }
