@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A center-region Mod+Right click proposes no resize edge. It must not begin an empty resize grab or clear maximize state.
+# A Mod+Right center click preserves maximize state. A center drag grows a float around its midpoint.
 set -euo pipefail
 
 readonly BTN_RIGHT=273 # evdev BTN_RIGHT
@@ -73,6 +73,43 @@ check_maximized_size_unchanged() {
   fi
 }
 
+floating_box() {
+  "$UMBRIEL" windows --json | jq -er '.[0] |
+    select(.visible and .floating and ((.maximized or .maximized_to_edges or .fullscreen) | not)) |
+    [.id, .x, .y, .w, .h] | @tsv'
+}
+
+check_floating_center_drag() {
+  local before after id x y w h cx cy new_id nx ny nw nh dx dy
+  "$UMBRIEL" settle
+  before=$(floating_box) || { echo "expected a restored floating window"; return 1; }
+  read -r id x y w h <<< "$before"
+  cx=$((x + w / 2))
+  cy=$((y + h / 2))
+  # Send motion and release together so the anchor must survive until the client commits.
+  pointer move "$cx" "$cy" mod logo press "$BTN_RIGHT" move-release "$((cx + 40))" "$cy" "$BTN_RIGHT" mod none
+  "$UMBRIEL" settle
+
+  for _ in $(seq 40); do
+    after=$(floating_box) || { echo "lost the floating window after the center drag"; return 1; }
+    read -r new_id nx ny nw nh <<< "$after"
+    [[ $new_id == "$id" ]] || { echo "window changed during the center drag"; return 1; }
+    if (( nw > w )); then
+      # Compare doubled midpoints to allow half a pixel of rounding for odd client sizes.
+      dx=$((2 * (nx - x) + nw - w))
+      dy=$((2 * (ny - y) + nh - h))
+      if (( dx < -1 || dx > 1 || dy < -1 || dy > 1 )); then
+        echo "floating center drag moved the midpoint: $before -> $after"
+        return 1
+      fi
+      return 0
+    fi
+    sleep 0.1
+  done
+  echo "timed out waiting for the floating center drag to grow the window: $before -> $after"
+  return 1
+}
+
 spawn_client
 wait_for_window
 
@@ -87,8 +124,11 @@ wait_for_floating true
 wait_for_maximized_size
 check_maximized_size_unchanged floating || failed=1
 
+"$UMBRIEL" msg window-toggle-maximize-to-edges > /dev/null
+check_floating_center_drag
+
 if (( failed != 0 )); then
   exit 1
 fi
 
-echo "center resize clicks preserve tiled and floating maximize state"
+echo "center clicks preserve maximize state and a floating center drag grows the window around its midpoint"
