@@ -1036,6 +1036,8 @@ UMBRIEL_TEST(invalidReleaseTablesDoNotInstallEitherPhase) {
            R"("Mod" = { release = "spawn launcher" })",
            R"("Mod" = { action = "spawn launcher", release = "spawn launcher" })",
            R"("Mod+MouseMiddle" = { action = "layout-scroll-drag", release = "layout-scroll-drag" })",
+           R"("Alt+MouseLeft" = { release = "window-move-drag" })",
+           R"("Alt+MouseRight" = { release = "window-resize-drag" })",
        }) {
     file.write("[keybinds]\n" + std::string(entry) + "\n");
     CHECK(store.reload().success);

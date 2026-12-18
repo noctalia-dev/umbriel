@@ -193,8 +193,8 @@ namespace umbriel {
             warnAt(key.source(), "ignoring keybind '{}' (unknown action '{}')", chord, action);
             return false;
           }
-          if (onRelease && phase.action == KeybindAction::LayoutScrollDrag) {
-            warnAt(key.source(), "ignoring keybind '{}' (layout-scroll-drag requires a press binding)", chord);
+          if (onRelease && isPointerDragAction(phase.action)) {
+            warnAt(key.source(), "ignoring keybind '{}' ({} requires a press binding)", chord, action);
             return false;
           }
           if (const auto invalid =

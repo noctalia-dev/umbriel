@@ -47,6 +47,7 @@ namespace umbriel {
     // only changed at the drop, so a transition the window refuses (a
     // fullscreen window cannot be pinned) cannot strand it outside the layout.
     enum class DragTarget : uint8_t { Tiled, Floating, Pinned };
+    enum class WindowDrag : uint8_t { Move, Resize };
     struct MoveGrab {
       View* view = nullptr;
       double offsetX = 0;
@@ -348,9 +349,10 @@ namespace umbriel {
     bool buttonDuringDataDrag(uint32_t timeMsec, uint32_t button, wl_pointer_button_state state);
     bool buttonInOverview(uint32_t timeMsec, uint32_t button, wl_pointer_button_state state);
     void releaseButton(uint32_t timeMsec, uint32_t button);
-    bool pressSsdFrame(uint32_t timeMsec, uint32_t button, bool modHeld, View** view);
-    bool pressTabBar(uint32_t button, wlr_surface* surface, View* view, LayerSurface* layer);
-    bool pressModGrab(uint32_t timeMsec, uint32_t button, View* view);
+    bool pressSsdFrame(uint32_t timeMsec, uint32_t button, std::optional<WindowDrag> drag, View** view);
+    bool
+    pressTabBar(uint32_t button, std::optional<WindowDrag> drag, wlr_surface* surface, View* view, LayerSurface* layer);
+    void pressWindowDrag(uint32_t timeMsec, uint32_t button, WindowDrag drag, View* view);
     void deliverPress(
         uint32_t timeMsec, uint32_t button, wlr_surface* surface, double sx, double sy, View* view, LayerSurface* layer
     );
@@ -415,6 +417,10 @@ namespace umbriel {
     clientPointerGrabButton(const View* view, wlr_seat_client* seatClient, uint32_t serial) const;
     uint32_t floatResizeEdges(View* view) const;
     uint32_t hoverResizeEdges(View* view) const;
+    // The window drag a press of `button` would start with the modifiers held now: a bound one, or the built-in
+    // Mod+left and Mod+right.
+    [[nodiscard]] std::optional<WindowDrag> windowDragFor(uint32_t button) const;
+    [[nodiscard]] bool resizeDragReady() const;
     // True when this press completes a Mod+double-right-click with the
     // recorded one (same window, within the time window and pointer slop).
     bool isModRightDoubleClick(uint32_t timeMsec, const View* view) const;
