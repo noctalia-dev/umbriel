@@ -202,6 +202,10 @@ control l
 "$UMBRIEL" msg window-focus "$game" > /dev/null
 await_events "$LOG" pointer-locked "$((locked + 1))"
 assert_focus "$game"
+# Moving the keyboard away releases it while the pointer stays on the game.
+unlocked=$(events "$LOG" pointer-unlocked)
+"$UMBRIEL" msg window-focus "$other" > /dev/null
+await_events "$LOG" pointer-unlocked "$((unlocked + 1))"
 control u
 # Without the rule, keyboard focus is an ordinary sloppy choice: motion within the game keeps it elsewhere.
 "$UMBRIEL" msg window-focus "$game" > /dev/null
