@@ -574,6 +574,8 @@ namespace umbriel {
     updateBlur();
     if (m_layerSurface->initial_commit) {
       if (Output* out = output()) {
+        // Arrange now: a client that requests 0x0 learns its size from this first configure, and would otherwise
+        // allocate a zero-sized buffer. The dirty flag retries while the output has no effective resolution.
         out->arrangeLayers();
         out->markDirty(Dirty::LayerArrange);
       }

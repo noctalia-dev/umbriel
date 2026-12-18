@@ -563,7 +563,7 @@ namespace umbriel {
 
     void beginDrag();
     void updateDrag(double lx, double ly);
-    void endDrag(bool drop);
+    void endDrag(bool drop, bool animate = true);
     // Edge scroll can leave a filmstrip between rows under a held card. Once the drag ends, every output's rows not
     // already headed to its active workspace animate there.
     void settleRowsOnActiveWorkspace();

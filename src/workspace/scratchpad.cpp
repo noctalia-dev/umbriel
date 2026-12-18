@@ -387,7 +387,7 @@ namespace umbriel {
         }
       }
     } else if (group != nullptr && scratchpad.workspace->group() != group) {
-      scratchpad.workspace->transferTo(*group);
+      scratchpad.workspace->transferTo(*group, scratchpad.workspace->index());
     } else if (group == nullptr && scratchpad.workspace != nullptr) {
       // shortcut: parking drops a tiled pad's arrangement; members rejoin in entry order. Upgrade with
       // Layout::captureState if users lose layouts on monitor loss.

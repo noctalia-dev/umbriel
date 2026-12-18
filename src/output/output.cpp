@@ -223,7 +223,7 @@ namespace umbriel {
 
   Output::Output(Server& server, wlr_output* output)
       : m_server(&server), m_output(output), m_defaultScale(output->scale),
-        m_hdrStaticMetadata(hdrStaticMetadataForOutput(output)) {
+        m_hdrStaticMetadata(hdrStaticMetadataForOutput(output)), m_scanoutSurface(output) {
     m_output->data = this;
     wlr_output_init_render(m_output, m_server->allocator(), m_server->renderer());
     // Create the scene output before the initial configuration so startup and
@@ -1386,6 +1386,8 @@ namespace umbriel {
     return false;
   }
 
+  // Only a fullscreen box spanning the output lifts the fullscreen root above the shell's top layers. An unrevealed
+  // tiled fullscreen view stays in its column, so it must not cover the panels.
   bool Output::fullscreenCoversOutput() const {
     const Workspace* workspace = m_workspaceGroup != nullptr ? m_workspaceGroup->active() : nullptr;
     const wlr_box box = layoutBox();
@@ -2056,7 +2058,7 @@ namespace umbriel {
     // The submitted state owns the buffer for this scope. Snapshot the decision before commit callbacks can change
     // the scene, and avoid attributing a later cursor or metadata commit to an earlier failed scene build.
     m_buffer = state.buffer;
-    m_state = output.builtDirectScanout();
+    m_state = output.builtDirectScanout(m_surface);
     m_commit.notify = onCommit;
     wl_signal_add(&output.m_output->events.commit, &m_commit);
   }
@@ -2070,19 +2072,23 @@ namespace umbriel {
     if ((event->state->committed & WLR_OUTPUT_STATE_BUFFER) == 0 || event->state->buffer != self->m_buffer) {
       return;
     }
+    self->m_output.m_scanoutSurface.set(event->output->enabled ? self->m_surface.surface() : nullptr);
     self->m_output.recordDirectScanout(self->m_state, event->output->commit_seq);
     // A synchronous backend attempt can account for this built buffer only once.
     wl_list_remove(&self->m_commit.link);
     wl_list_init(&self->m_commit.link);
   }
 
-  DirectScanoutState Output::builtDirectScanout() const {
+  DirectScanoutState Output::builtDirectScanout(ScanoutSurface& candidate) const {
     const wlr_scene_direct_scanout_status status = wlr_scene_output_direct_scanout_status(m_sceneOutput);
     DirectScanoutState state;
     state.active = status == WLR_SCENE_DIRECT_SCANOUT_ACTIVE;
     state.reason = directScanoutReason(status);
     if (wlr_scene_buffer* buffer = wlr_scene_output_direct_scanout_buffer(m_sceneOutput)) {
       wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(buffer);
+      if (sceneSurface != nullptr) {
+        candidate.set(sceneSurface->surface);
+      }
       const View* view =
           sceneSurface != nullptr ? View::fromSurface(wlr_surface_get_root_surface(sceneSurface->surface)) : nullptr;
       if (view != nullptr) {

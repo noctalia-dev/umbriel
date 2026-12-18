@@ -62,6 +62,7 @@ struct wlr_scene_tree* wlr_scene_drag_icon_create(struct wlr_scene_tree* parent,
     free(icon);
     return NULL;
   }
+  // The icon never takes hit tests, so it cannot hide the drop target beneath the pointer.
   scene_subsurface_tree_set_point_accepts_input(icon->surface_tree, drag_icon_reject_input);
 
   icon->tree_destroy.notify = drag_icon_handle_tree_destroy;

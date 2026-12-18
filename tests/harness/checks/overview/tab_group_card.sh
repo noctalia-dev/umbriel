@@ -24,7 +24,7 @@ default_extent_fraction = 0.3
 center_focused = "never"
 
 [appearance.tab_bar]
-style = "indicator"
+title_format = ""
 height = 24
 
 [colors.tab_bar]

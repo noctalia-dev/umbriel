@@ -45,7 +45,7 @@ namespace umbriel {
       m_permissions->dismissConfirmation();
     }
 
-    m_sessionLock = std::make_unique<SessionLock>(*this, lock);
+    m_sessionLock = std::make_unique<SessionLock>(*this, lock, m_lockedHint.get());
     updateDrmLeaseState();
     m_sessionLock->start();
   }
