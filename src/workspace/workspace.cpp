@@ -2933,7 +2933,7 @@ namespace umbriel {
       if (!axis) {
         return false;
       }
-      const auto presets = boundedPresets(m_layoutConfig.extentPresets, 1.0);
+      const auto presets = floatingPresets(m_layoutConfig.extentPresets, m_focusedView->fullFloatingFraction(true));
       const double current = presetSnappedFraction(presets, (*axis)[0], (*axis)[1]);
       return resizeFocusedFloating(nextFractionPreset(presets, current, direction), std::nullopt);
     }
@@ -2956,7 +2956,7 @@ namespace umbriel {
       if (!axis) {
         return false;
       }
-      const auto presets = boundedPresets(m_layoutConfig.extentPresets, 1.0);
+      const auto presets = floatingPresets(m_layoutConfig.extentPresets, m_focusedView->fullFloatingFraction(false));
       const double current = presetSnappedFraction(presets, (*axis)[0], (*axis)[1]);
       return resizeFocusedFloating(std::nullopt, nextFractionPreset(presets, current, direction));
     }
@@ -3025,7 +3025,8 @@ namespace umbriel {
   bool Workspace::modifyFocusedWidth(double delta) {
     if (m_focusedView != nullptr && m_focusedView->floating()) {
       const auto current = focusedFloatingFraction(true);
-      const auto stepped = current ? stepFraction(*current, delta, 1.0) : std::nullopt;
+      const auto stepped =
+          current ? stepFraction(*current, delta, m_focusedView->fullFloatingFraction(true)) : std::nullopt;
       return stepped && resizeFocusedFloating(stepped, std::nullopt, false);
     }
     const int column = m_layout->columnOf(m_focusedView);
@@ -3043,7 +3044,8 @@ namespace umbriel {
   bool Workspace::modifyFocusedHeight(double delta) {
     if (m_focusedView != nullptr && m_focusedView->floating()) {
       const auto current = focusedFloatingFraction(false);
-      const auto stepped = current ? stepFraction(*current, delta, 1.0) : std::nullopt;
+      const auto stepped =
+          current ? stepFraction(*current, delta, m_focusedView->fullFloatingFraction(false)) : std::nullopt;
       return stepped && resizeFocusedFloating(std::nullopt, stepped, false);
     }
     // Clamp here, not in the layouts: DwindleLayout does not clamp the overall fraction.

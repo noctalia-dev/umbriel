@@ -284,15 +284,15 @@ if (( shrunk_x + shrunk_w != floor_x + floor_w )); then
 fi
 
 # The ceiling end of the same clamp, from the floor state: one more 0.9 lands on
-# the whole usable extent (the pixel cap in floatingFractionSize would hide a
-# missing 1.0 clamp here, so this asserts the outcome and the opposite edge, not
-# the arithmetic behind it).
+# the full width a maximized float has, inside the gap and border (the pixel cap
+# in floatingFractionSize would hide a missing clamp here, so this asserts the
+# outcome and the opposite edge, not the arithmetic behind it).
 "$UMBRIEL" msg window-modify-width-left 0.9 > /dev/null
 "$UMBRIEL" settle
 grown=$(box float-a)
 read -r grown_x _ grown_w _ <<< "$grown"
-if (( grown_w != OUTPUT_W )); then
-  echo "width-left:0.9 grew the float to $grown_w, expected the clamped $OUTPUT_W"
+if (( grown_w != OUTPUT_W - 20 )); then
+  echo "width-left:0.9 grew the float to $grown_w, expected the clamped $((OUTPUT_W - 20))"
   exit 1
 fi
 if (( grown_x + grown_w != shrunk_x + shrunk_w )); then
@@ -348,11 +348,11 @@ wait_count 1
 "$UMBRIEL" settle
 read -r _ v_y _ v_h < <(box vert-a)
 
-"$UMBRIEL" msg window-modify-height-down -0.2 > /dev/null
+"$UMBRIEL" msg window-modify-height-down -0.4 > /dev/null
 "$UMBRIEL" settle
 read -r _ d_y _ d_h < <(box vert-a)
 if (( d_y != v_y || d_h >= v_h )); then
-  echo "height-down:-0.2 did not hold the top edge: y=$v_y h=$v_h -> y=$d_y h=$d_h"
+  echo "height-down:-0.4 did not hold the top edge: y=$v_y h=$v_h -> y=$d_y h=$d_h"
   exit 1
 fi
 
@@ -364,11 +364,11 @@ if (( e_y != d_y || e_h <= d_h )); then
   exit 1
 fi
 
-"$UMBRIEL" msg window-modify-height-up 0.2 > /dev/null
+"$UMBRIEL" msg window-modify-height-up 0.1 > /dev/null
 "$UMBRIEL" settle
 read -r _ u_y _ u_h < <(box vert-a)
 if (( u_y >= e_y || u_h <= e_h || u_y + u_h != e_y + e_h )); then
-  echo "height-up:0.2 did not grow upward from the held bottom edge: y=$e_y h=$e_h -> y=$u_y h=$u_h"
+  echo "height-up:0.1 did not grow upward from the held bottom edge: y=$e_y h=$e_h -> y=$u_y h=$u_h"
   exit 1
 fi
 

@@ -55,14 +55,14 @@ wait_for_field float-resize h 480
 wait_for_field float-resize w 320
 wait_for_field float-resize h 480
 
-# A float grown to the whole usable axis has no room left to keep its offset, so
-# it moves to the usable edge instead of hanging off screen.
+# A float at full size on both axes fills the box window-toggle-maximize gives it,
+# inside the gap and border, instead of hiding them off screen.
 "$UMBRIEL" msg window-set-primary-extent 1 > /dev/null
-wait_for_field float-resize w 1280
-wait_for_field float-resize x 0
+wait_for_field float-resize w 1260
+wait_for_field float-resize x 10
 "$UMBRIEL" msg window-set-secondary-extent 1 > /dev/null
-wait_for_field float-resize h 720
-wait_for_field float-resize y 0
+wait_for_field float-resize h 700
+wait_for_field float-resize y 10
 
 # A resized float must leave maximized state behind, not carry it silently. The
 # transition proves it: toggling after the resize has to maximize. If the resize
@@ -72,6 +72,10 @@ wait_for_field float-resize w 1280
 wait_for_field float-resize h 720
 "$UMBRIEL" msg window-modify-primary-extent -0.2 > /dev/null
 wait_for_field float-resize w 1024
+# The border comes back with the resize, so the window moves inside the gap on the other axis too.
+wait_for_field float-resize h 700
+wait_for_field float-resize x 10
+wait_for_field float-resize y 10
 "$UMBRIEL" msg window-toggle-maximize-to-edges > /dev/null
 wait_for_field float-resize w 1280
 wait_for_field float-resize h 720
