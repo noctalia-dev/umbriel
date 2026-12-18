@@ -2,6 +2,7 @@
 
 #include "render/color.h"
 #include "render/fx_renderer/animation_history.h"
+#include "render/fx_renderer/corner_shape.h"
 #include "render/fx_renderer/effect.h"
 #include "render/fx_renderer/fx_renderer.h"
 #include "render/tracy.h"
@@ -334,8 +335,21 @@ bool scene_nodes_in_box(
   return found;
 }
 
+// The opaque region always excludes the smooth corner's larger box: in circular mode it only costs a little occlusion
+// culling. Pinned by umbrielfx/tests/effects.c (corner-shape).
+static int corner_extent(int radius, int width, int height) {
+  const int half_min = (MIN(width, height) + 1) / 2;
+  return MAX(radius, MIN((int)ceil(radius * FX_SMOOTH_CORNER_EXTENT), half_min));
+}
+
 static pixman_region32_t
-create_corner_location_region(struct fx_corner_radii corners, int x, int y, int width, int height) {
+create_corner_location_region(struct fx_corner_radii radii, int x, int y, int width, int height) {
+  const struct fx_corner_radii corners = {
+      .top_left = corner_extent(radii.top_left, width, height),
+      .top_right = corner_extent(radii.top_right, width, height),
+      .bottom_right = corner_extent(radii.bottom_right, width, height),
+      .bottom_left = corner_extent(radii.bottom_left, width, height),
+  };
   pixman_region32_t corner_region;
   pixman_region32_init(&corner_region);
   if (corners.top_left) {
@@ -2369,6 +2383,8 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
     }
 
     struct wlr_color_luminances src_lum, srgb_lum;
+    // Unspecified SDR resolves to sRGB only for this luminance lookup. The
+    // renderer still receives zero so it can pick the pass's SDR curve.
     enum wlr_color_transfer_function source_tf = scene_buffer->transfer_function;
     if (source_tf == 0) {
       source_tf = WLR_COLOR_TRANSFER_FUNCTION_SRGB;
@@ -2389,6 +2405,8 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
         ? (src_lum.max - src_lum.min) / (src_lum.reference - src_lum.min)
         : get_luminance_multiplier(&src_lum, &srgb_lum);
     luminance_multiplier *= scene_buffer->luminance_multiplier;
+    // Absolute content (Windows-scRGB) keeps 1.0 at 80 cd/m² whatever
+    // sdr_white is, so undo the output's reference white.
     if (scene_buffer->absolute_luminance && data->hdr && data->output->sdr_white_level > 0.0f) {
       struct wlr_color_luminances pq_lum;
       wlr_color_transfer_function_get_default_luminance(WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ, &pq_lum);

@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <variant>
 #include <vector>
 #include <wayland-server-core.h>
@@ -22,6 +23,7 @@ struct wlr_seat_client;
 struct wlr_surface;
 struct wlr_tablet;
 struct wlr_tablet_tool;
+struct wlr_tablet_tool_axis_event;
 struct wlr_tablet_v2_tablet_tool;
 struct wlr_xcursor_manager;
 
@@ -173,7 +175,7 @@ namespace umbriel {
     bool visible() const { return !m_cursorHidden; }
     // Re-sends the pointer to the cursor effect after outputs were added, moved or removed. wlr_cursor must have
     // clamped the pointer onto the new layout first.
-    void handleOutputLayoutChange() const;
+    void handleOutputLayoutChange();
     wlr_xcursor_manager* xcursorManager() const { return m_xcursorManager; }
     bool isPassthrough() const;
     bool canCaptureInput() const;
@@ -195,6 +197,7 @@ namespace umbriel {
     bool isEdgeResizingWorkspace(const Workspace* workspace) const;
 
     void attachInputDevice(wlr_input_device* device);
+    void forgetAbsoluteDevice(const wlr_input_device* device);
     void applyConfig();
     // Recheck a stationary drag when its workspace layout or drop-zone policy changes.
     void refreshDropZonePreview();
@@ -326,6 +329,7 @@ namespace umbriel {
     void handleTouchUp(void* data);
     void handleTouchMotion(void* data);
     void handleTouchCancel(void* data);
+    void releaseEmulatedTouch(uint32_t timeMsec);
     void handleTouchFrame();
     void handleTabletToolAxis(void* data);
     void handleTabletToolProximity(void* data);
@@ -333,6 +337,7 @@ namespace umbriel {
     void handleTabletToolButton(void* data);
 
     void warpTo(double lx, double ly, bool allowFocusChange);
+    void sendRelativeMotion(uint32_t timeMsec, double dx, double dy, double unaccelDx, double unaccelDy);
     void processMotion(uint32_t timeMsec, double oldX, double oldY, bool allowFocusChange = true);
     void processButton(const void* source, uint32_t timeMsec, uint32_t button, wl_pointer_button_state state);
     void dispatchButton(const void* source, uint32_t timeMsec, uint32_t button, wl_pointer_button_state state);
@@ -466,10 +471,23 @@ namespace umbriel {
     void settleDataDragEdgeScrollStrip();
     static int onDataDragEdgeScrollTimer(void* data);
     int handleDataDragEdgeScrollTimer();
+    struct PointerPosition {
+      double x;
+      double y;
+      bool operator==(const PointerPosition&) const = default;
+    };
+    struct LockedMotion {
+      std::unordered_map<const wlr_input_device*, PointerPosition> positions;
+      std::optional<PointerPosition> hintBeforeRelative;
+    };
     void setActiveConstraint(wlr_pointer_constraint_v1* constraint);
     void updateConstraintForSurface(wlr_surface* surface);
     bool constraintSurfaceActive() const;
+    bool refreshPointerLock();
+    std::optional<PointerPosition> constraintHintPosition(const wlr_pointer_constraint_v1* constraint) const;
     void warpToConstraintHint(wlr_pointer_constraint_v1* constraint);
+    void rememberHintBeforeRelativeMotion();
+    void sendLockedAbsoluteMotion(const wlr_input_device* device, uint32_t timeMsec, double lx, double ly);
     bool confineDelta(double* dx, double* dy) const;
     // Surface-local units per layout unit in `surface`: above 1 for an X11 window drawn at native resolution.
     double surfaceScale(wlr_surface* surface) const;
@@ -478,7 +496,9 @@ namespace umbriel {
     void confineRuleDelta(double* dx, double* dy);
     TabletToolState* toolState(wlr_tablet_tool* tool);
     void setToolEmulating(TabletToolState* state, bool emulating);
-    void processTabletMotion(uint32_t timeMsec, double oldX, double oldY, TabletToolState* state, wlr_tablet* tablet);
+    void processTabletMotion(
+        uint32_t timeMsec, TabletToolState* state, wlr_tablet* tablet, const wlr_tablet_tool_axis_event* axis
+    );
 
     Server* m_server = nullptr;
     wlr_cursor* m_cursor = nullptr;
@@ -488,6 +508,7 @@ namespace umbriel {
     std::string m_activeXcursorName;
     int m_xcursorSize = 0;
     wlr_pointer_constraint_v1* m_activeConstraint = nullptr;
+    LockedMotion m_lockedMotion;
     // A stable map ID preserves keyboard escape when a focus-sensitive rule stops matching, without retaining a
     // View pointer across unmap. Reloading config retires the escape so disabled rules cannot affect native input.
     std::string m_ruleConfinementView;
@@ -545,6 +566,7 @@ namespace umbriel {
     wl_event_source* m_sceneRefocusIdle = nullptr;
     bool m_compositorOwnsCursor = false;
     bool m_cursorHidden = false;
+    bool m_placedOnOutput = false;
     std::string m_compositorCursorName;
     // What the focused client last asked the cursor to be, replayed when a
     // compositor override ends. Wayland scopes a cursor to the pointer focus,
@@ -589,6 +611,8 @@ namespace umbriel {
     wl_listener m_touchMotion{};
     wl_listener m_touchCancel{};
     wl_listener m_touchFrame{};
+    // Touch point being delivered as wl_pointer to a surface without wl_touch; its address is the button source.
+    std::optional<int32_t> m_touchEmulatedId;
     wl_listener m_tabletToolAxis{};
     wl_listener m_tabletToolProximity{};
     wl_listener m_tabletToolTip{};

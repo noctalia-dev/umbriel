@@ -708,6 +708,7 @@ namespace umbriel {
         kLog.error("the primary DRM backend did not expose a renderer device");
         return nullptr;
       }
+      // The explicit GBM constructor skips automatic renderer discovery, which could open excluded GPUs.
       wlr_renderer* renderer = fx_renderer_create_with_drm_fd_gbm(fd);
       if (renderer == nullptr) {
         return nullptr;
@@ -726,6 +727,8 @@ namespace umbriel {
       return renderer;
     }
 
+    // Drivers may open excluded DRM or NVIDIA devices on their own. Any such descriptor, or one whose
+    // GPU cannot be identified, fails the check; descriptors closed during the scan are skipped.
     bool verifyNoExcludedDeviceIsOpen(std::string_view context) const {
       if (m_session == nullptr) {
         kLog.error("native session is unavailable {}", context);
@@ -911,6 +914,10 @@ namespace umbriel {
     wlr_renderer* renderer = m_impl->createRenderer();
     if (renderer != nullptr) {
       fx_renderer_set_nvidia_sync_workaround(renderer, config().general.nvidiaSyncWorkaround);
+      fx_renderer_set_corner_shape(
+          renderer,
+          config().appearance.cornerShape == CornerShape::Circular ? FX_CORNER_SHAPE_CIRCULAR : FX_CORNER_SHAPE_SMOOTH
+      );
     }
     return renderer;
   }

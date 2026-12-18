@@ -25,6 +25,8 @@
 
 namespace umbriel {
 
+  bool nestedSession();
+
   struct ConfigReloadResult;
 
   // Direction along which an output's workspaces are arranged. Scrolling layouts
@@ -107,6 +109,12 @@ namespace umbriel {
     Scroll,
     // Narrow the slots until every tab fits.
     Shrink,
+  };
+
+  // Curve used for rounded corners across surfaces, borders, shadows, and effects.
+  enum class CornerShape : uint8_t {
+    Smooth,
+    Circular,
   };
 
   struct AccelProfile {
@@ -984,6 +992,7 @@ namespace umbriel {
       int borderWidth = 2;
       int outerBorderWidth = 0;
       int cornerRadius = 10;
+      CornerShape cornerShape = CornerShape::Smooth;
       double dragOpacity = 0.75;
       // Fullscreen windows ignore window rule opacity and draw over the backdrop. When false, a fullscreen window with
       // rule or client transparency shows the desktop instead.
@@ -1348,6 +1357,7 @@ namespace umbriel {
       // Symbolic `Mod` in keybinds. Unset preserves the runtime default:
       // Super on DRM, Alt when running nested.
       std::optional<ModifierKey> modKey;
+      uint32_t modMask() const;
       // Start wlroots' Xwayland server (lazily) for X11 app support. Requires restart.
       bool xwayland = true;
       // Present outputs to X11 clients at their physical resolution, so they render at native size instead of being
@@ -1622,7 +1632,7 @@ namespace umbriel {
   // Write each load's diagnostics to the log. The compositor switches this on before loading; the CLI leaves it off
   // and prints from `configDiagnostics()`, and a refused override logs nothing because its load is rolled back.
   void setConfigDiagnosticLogging(bool enabled);
-  void loadConfig(const char* explicitPath);
+  void loadConfig(const char* explicitPath, const char* overridesPath = nullptr);
   ConfigReloadResult replaceConfig(const std::filesystem::path& explicitPath, std::string& errors);
   ConfigReloadResult reloadConfig();
   const std::vector<std::filesystem::path>& configWatchPaths();

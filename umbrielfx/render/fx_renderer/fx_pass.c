@@ -2,6 +2,7 @@
 #include "render/color.h"
 #include "render/egl.h"
 #include "render/fx_renderer/animation_history.h"
+#include "render/fx_renderer/corner_shape.h"
 #include "render/fx_renderer/effect.h"
 #include "render/fx_renderer/fx_renderer.h"
 #include "render/fx_renderer/shaders.h"
@@ -1006,6 +1007,15 @@ static void draw_animation_texture(
     }
     fx_effect_shader_bind_uniform(shader, &corners);
   }
+  if (shader->kind == FX_EFFECT_BORDER || shader->kind == FX_EFFECT_WINDOW || shader->kind == FX_EFFECT_CURSOR) {
+    struct fx_uniform shape = {
+        .name = "umbriel_corner_shape",
+        .type = FX_UNIFORM_INT,
+        .count = 1,
+        .ints = {(int)pass->buffer->renderer->corner_shape}
+    };
+    fx_effect_shader_bind_uniform(shader, &shape);
+  }
   if (shader->kind == FX_EFFECT_CURSOR) {
     struct fx_uniform at = {.name = "umbriel_pointer", .type = FX_UNIFORM_VEC2, .count = 1};
     if (pointer != NULL) {
@@ -1885,12 +1895,16 @@ static bool apply_clip_region(
 
   // The shader owns the rounded boundary. Remove only the central cross that
   // is certainly inside the hole, leaving every corner pixel for exact GPU
-  // coverage. Truncating a diagonal approximation can otherwise cull a pixel
-  // that the rounded shader needs to paint.
-  const int top = ceilf(fmax(corners->top_left, corners->top_right));
-  const int bottom = ceilf(fmax(corners->bottom_left, corners->bottom_right));
-  const int left = ceilf(fmax(corners->top_left, corners->bottom_left));
-  const int right = ceilf(fmax(corners->top_right, corners->bottom_right));
+  // coverage. Smooth G2 corners extend up to FX_SMOOTH_CORNER_EXTENT * r
+  // (clamped to half_min) from each edge.
+  const float half_min = (float)fmin(clipped_region_box->width, clipped_region_box->height) * 0.5f;
+  const int top = ceilf(fminf(fmaxf(corners->top_left, corners->top_right) * (float)FX_SMOOTH_CORNER_EXTENT, half_min));
+  const int bottom =
+      ceilf(fminf(fmaxf(corners->bottom_left, corners->bottom_right) * (float)FX_SMOOTH_CORNER_EXTENT, half_min));
+  const int left =
+      ceilf(fminf(fmaxf(corners->top_left, corners->bottom_left) * (float)FX_SMOOTH_CORNER_EXTENT, half_min));
+  const int right =
+      ceilf(fminf(fmaxf(corners->top_right, corners->bottom_right) * (float)FX_SMOOTH_CORNER_EXTENT, half_min));
 
   const int horizontal_height = clipped_region_box->height - top - bottom;
   if (horizontal_height > 0) {
@@ -2185,7 +2199,8 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
       !fx_corner_fradii_is_empty(&fx_options->corners) || clipped_fregion_is_valid(&fx_options->clipped_region);
   // A non-empty sample box selects the clamp variant. Everything else runs
   // the same fetch as before the clamp existed, so a driver only ever sees
-  // the extra uniform on fractionally cropped surfaces.
+  // the extra uniform on fractionally cropped surfaces. Clamping in every
+  // fetch caused constant flicker and tearing on NVIDIA.
   bool use_clamp = !wlr_fbox_empty(&fx_options->sample_box);
   switch (texture->target) {
   case GL_TEXTURE_2D:
@@ -2395,6 +2410,7 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
     glUniform1i(shader->effects.clip_inside, fx_options->clipped_region.inside);
     glUniform2f(shader->effects.clip_position, clipped_region_box.x, clipped_region_box.y);
     uniform_corner_radii_set(&shader->effects.clip_radius, &clipped_region_corners);
+    glUniform1i(shader->effects.corner_shape, renderer->corner_shape);
   }
 
   set_proj_matrix(shader->proj, pass->projection_matrix, &dst_box);
@@ -2604,6 +2620,7 @@ void fx_render_pass_add_rect(struct fx_gles_render_pass* pass, const struct fx_r
       glUniform1i(shader->effects.clip_inside, fx_options->clipped_region.inside);
       glUniform2f(shader->effects.clip_position, clipped_region_box->x, clipped_region_box->y);
       uniform_corner_radii_set(&shader->effects.clip_radius, clipped_region_corners);
+      glUniform1i(shader->effects.corner_shape, renderer->corner_shape);
     }
     render(&box, &clip_region, shader->pos_attrib);
 
@@ -2747,6 +2764,7 @@ void fx_render_pass_add_rounded_rect(
 
   struct fx_corner_fradii corners = fx_options->corners;
   uniform_corner_radii_set(&shader.radius, &corners);
+  glUniform1i(shader.corner_shape, renderer->corner_shape);
 
   render(&box, &clip_region, renderer->shaders.quad_round.pos_attrib);
   pixman_region32_fini(&clip_region);
@@ -2784,6 +2802,7 @@ void fx_render_pass_add_border(struct fx_gles_render_pass* pass, const struct fx
   uniform_corner_radii_set(&shader.inner_radius, &options->clipped_region.corners);
   uniform_corner_radii_set(&shader.seam_radius, &options->seam_corners);
   uniform_corner_radii_set(&shader.outer_radius, &options->outer_corners);
+  glUniform1i(shader.corner_shape, renderer->corner_shape);
   glUniform1f(shader.inner_width, options->inner_width);
   glUniform1f(shader.outer_width, options->outer_width);
 
@@ -2865,6 +2884,7 @@ void fx_render_pass_add_rounded_rect_grad(
 
   struct fx_corner_fradii corners = fx_options->corners;
   uniform_corner_radii_set(&shader.radius, &corners);
+  glUniform1i(shader.corner_shape, renderer->corner_shape);
 
   render(&box, options->clip, shader.pos_attrib);
   if (gradient_colors != fx_options->gradient.colors) {
@@ -2960,6 +2980,7 @@ void fx_render_pass_add_box_shadow(
   glUniform1f(renderer->shaders.box_shadow.corner_radius, options->corner_radius);
 
   uniform_corner_radii_set(&renderer->shaders.box_shadow.clip_radius, &clipped_region_corners);
+  glUniform1i(renderer->shaders.box_shadow.corner_shape, renderer->corner_shape);
 
   glUniform2f(renderer->shaders.box_shadow.clip_position, shader_clip.x, shader_clip.y);
   glUniform2f(renderer->shaders.box_shadow.clip_size, shader_clip.width, shader_clip.height);
@@ -3406,6 +3427,7 @@ static void render_blur_composite(
     glUniform1i(shader->corners.clip_inside, fx_options->clipped_region.inside);
     glUniform2f(shader->corners.clip_position, clipped_region_box.x, clipped_region_box.y);
     uniform_corner_radii_set(&shader->corners.clip_radius, &clipped_region_corners);
+    glUniform1i(shader->corners.corner_shape, renderer->corner_shape);
   }
 
   set_proj_matrix(blur->proj, pass->projection_matrix, &dst_box);
@@ -4022,6 +4044,9 @@ struct fx_gles_render_pass* fx_begin_buffer_pass(
 
     struct fx_framebuffer** blend_buffer =
         output_buffers != NULL ? &output_buffers->blend_buffer : &buffer->blend_buffer;
+    // The shared blend buffer must hold the latest complete frame. A new or
+    // resized one has no valid pixels outside partial damage (including what
+    // blur samples), so the frame that creates it redraws everything.
     const bool needs_full_damage = output_buffers != NULL
         && (*blend_buffer == NULL
             || (*blend_buffer)->buffer == NULL
