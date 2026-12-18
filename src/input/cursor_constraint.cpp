@@ -138,17 +138,15 @@ namespace umbriel {
     }
 
     wlr_pointer_constraint_v1* constraint = nullptr;
-    if (surface != nullptr) {
+    if (surface != nullptr && sameConstraintWindow(keyboardFocus, surface)) {
       // A pointer lock belongs to the keyboard-focused window; otherwise
       // hovering a game while a browser is focused traps the pointer in the game.
-      if (sameConstraintWindow(keyboardFocus, surface)) {
-        constraint = wlr_pointer_constraints_v1_constraint_for_surface(
-            m_server->pointerConstraints(), surface, m_server->seat()->wlr()
-        );
-        if (View* view = View::fromSurface(wlr_surface_get_root_surface(surface));
-            view != nullptr && ruleConstraintApplies(*view) && !ruleConstraintEligible(*view)) {
-          constraint = nullptr;
-        }
+      constraint = wlr_pointer_constraints_v1_constraint_for_surface(
+          m_server->pointerConstraints(), surface, m_server->seat()->wlr()
+      );
+      if (View* view = View::fromSurface(wlr_surface_get_root_surface(surface));
+          view != nullptr && ruleConstraintApplies(*view) && !ruleConstraintEligible(*view)) {
+        constraint = nullptr;
       }
     }
     setActiveConstraint(constraint);
