@@ -1805,7 +1805,7 @@ namespace umbriel {
     uint32_t resizeEdges = 0;
     if (const auto* grab = std::get_if<FloatingResizeGrab>(&m_grab)) {
       if (grab->mode == FloatingResizeMode::Center) {
-        setCompositorCursor(wlr_xcursor_manager_get_xcursor(m_xcursorManager, "all-scroll", 1) ? "all-scroll" : "move");
+        setCompositorCursor("all-scroll");
         return;
       }
       resizeEdges = grab->edges;
