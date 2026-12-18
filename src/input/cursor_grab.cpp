@@ -626,13 +626,14 @@ namespace umbriel {
       return;
     }
     std::optional<wlr_box> content;
-    if (action == DropZoneAction::Maximize) {
+    if (action == DropZoneAction::Region) {
+      content = grab->view->floatingRegionBox(*hit, output->usableArea(), &workspace->layoutConfig());
+    } else {
       // The zone maximizes: the preview shows the box the window will take, not the region.
       content = grab->view->floatingMaximizedBox(
-          output->usableArea(), false, grab->view->titleBarHeight(), &workspace->layoutConfig()
+          output->usableArea(), action == DropZoneAction::Edges, grab->view->titleBarHeight(),
+          &workspace->layoutConfig()
       );
-    } else {
-      content = grab->view->floatingRegionBox(*hit, output->usableArea(), &workspace->layoutConfig());
     }
     if (!content || content->width <= 0 || content->height <= 0) {
       grab->region.reset();
@@ -775,19 +776,21 @@ namespace umbriel {
         && workspace != nullptr
         && workspace->layoutConfig().stacking.dropZones
         && view->canSetRegion(workspace)) {
-      // A maximizing zone maximizes instead of taking a region.
-      const bool maximize =
-          workspace->layoutConfig().stacking.dropZoneActions.forRegion(*region) == DropZoneAction::Maximize;
-      FloatingGeometry normalPosition;
-      normalPosition.rememberPositionFraction({preDragX, preDragY}, preDragArea);
-      // The restore is a placement too: the remembered fraction can resolve outside the margin on a smaller output.
-      const FloatingPoint restore = view->grabbableOrigin(
-          normalPosition.restoredOrigin(usable).value_or(FloatingPoint{preDragX, preDragY}), usable
-      );
-      const bool placed = maximize ? view->setMaximizedForDrop(restore) : view->setRegion(*region, restore);
-      if (!placed) {
-        // Client constraints can change after the preview was drawn. Keep the free drop when it no longer fits.
-        view->setPosition(settled.x, settled.y);
+      const DropZoneAction action = workspace->layoutConfig().stacking.dropZoneActions.forRegion(*region);
+      if (action != DropZoneAction::None) {
+        FloatingGeometry normalPosition;
+        normalPosition.rememberPositionFraction({preDragX, preDragY}, preDragArea);
+        // The restore is a placement too: the remembered fraction can resolve outside the margin on a smaller output.
+        const FloatingPoint restore = view->grabbableOrigin(
+            normalPosition.restoredOrigin(usable).value_or(FloatingPoint{preDragX, preDragY}), usable
+        );
+        const bool placed = action == DropZoneAction::Region
+            ? view->setRegion(*region, restore)
+            : view->setMaximizedForDrop(restore, action == DropZoneAction::Edges);
+        if (!placed) {
+          // Client constraints can change after the preview was drawn. Keep the free drop when it no longer fits.
+          view->setPosition(settled.x, settled.y);
+        }
       }
     }
     m_server->focusView(view, FocusReason::DragDrop);
