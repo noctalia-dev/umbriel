@@ -26,6 +26,7 @@
 namespace umbriel {
 
   bool nestedSession();
+  void setNestedSession(bool nested);
 
   struct ConfigReloadResult;
 

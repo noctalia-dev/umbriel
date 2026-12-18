@@ -71,3 +71,20 @@ gap = 7
 EOF
 "$umbriel" config validate -c "$fixture/config.toml" >"$fixture/stdout" 2>"$fixture/stderr"
 grep -F "config: ok ($fixture/config.toml)" "$fixture/stdout" >/dev/null
+
+# Validating from inside a graphical session must still treat unset mod_key as Super, not Alt.
+cat >"$fixture/config.toml" <<'EOF'
+[keybinds]
+"Mod+Tab" = "window-focus-next"
+"Alt+Tab" = "window-focus-left"
+EOF
+WAYLAND_DISPLAY=wayland-1 DISPLAY=:0 "$umbriel" config validate -c "$fixture/config.toml" >"$fixture/stdout" 2>"$fixture/stderr"
+grep -F "config: ok ($fixture/config.toml)" "$fixture/stdout" >/dev/null
+test ! -s "$fixture/stderr"
+
+cat >"$fixture/config.toml" <<'EOF'
+[keybinds]
+"Mod+Tab" = "window-focus-next"
+"Super+Tab" = "window-focus-left"
+EOF
+WAYLAND_DISPLAY=wayland-1 DISPLAY=:0 expect_invalid "$fixture/config.toml" "duplicate keybind Super+Tab"

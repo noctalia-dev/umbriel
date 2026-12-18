@@ -693,8 +693,30 @@ int main(int argc, char** argv) {
     }
   }
 
+  auto detectNestedSession = [] {
+    if (const char* backends = std::getenv("WLR_BACKENDS"); backends != nullptr && backends[0] != '\0') {
+      std::string_view rest(backends);
+      while (!rest.empty()) {
+        const size_t comma = rest.find(',');
+        const std::string_view token = rest.substr(0, comma);
+        if (token == "wayland" || token == "x11") {
+          return true;
+        }
+        if (comma == std::string_view::npos) {
+          break;
+        }
+        rest.remove_prefix(comma + 1);
+      }
+      return false;
+    }
+    return std::getenv("WAYLAND_DISPLAY") != nullptr
+        || std::getenv("WAYLAND_SOCKET") != nullptr
+        || std::getenv("DISPLAY") != nullptr;
+  };
+
   try {
     kLog.info("starting umbriel version={} commit={}", umbriel::build_info::version(), umbriel::build_info::revision());
+    umbriel::setNestedSession(detectNestedSession());
     umbriel::loadConfig(configPath, overridesPath);
     umbriel::Server server;
 
