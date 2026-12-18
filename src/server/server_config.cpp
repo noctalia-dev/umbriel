@@ -231,10 +231,7 @@ namespace umbriel {
             config().appearance.cornerShape == CornerShape::Circular ? FX_CORNER_SHAPE_CIRCULAR : FX_CORNER_SHAPE_SMOOTH
         );
         for (const auto& output : m_outputs) {
-          if (wlr_scene_output* sceneOutput = output->sceneOutput(); sceneOutput != nullptr) {
-            wlr_damage_ring_add_whole(&sceneOutput->damage_ring);
-            wlr_output_schedule_frame(sceneOutput->output);
-          }
+          output->scheduleFullFrame();
         }
       }
       if (systemKeymapChanged && !result.effects.input) {
