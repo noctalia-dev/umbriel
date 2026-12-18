@@ -413,12 +413,13 @@ namespace umbriel {
   bool Cursor::pressTabBar(
       uint32_t button, std::optional<WindowDrag> drag, wlr_surface* surface, View* view, LayerSurface* layer
   ) {
-    // A press on a tab bar is the compositor's: no client sees it or its release. The left button selects the tab and
-    // holds it, so dragging it past the threshold pulls it out of its column like any tiled window.
+    // A press on a tab bar is the compositor's: no client sees it or its release. The left button or a move drag
+    // selects the tab and holds it, so dragging it past the threshold pulls it out of its column like any tiled window.
     const std::optional<TabHit> hit = tabBarHitAt(*m_server, m_cursor->x, m_cursor->y, surface, view, layer);
     if (!hit) {
       return false;
     }
+    const bool holdsTab = drag ? *drag == WindowDrag::Move : button == BTN_LEFT;
     const bool keyboardFree = m_server->exclusiveKeyboardLayer() == nullptr;
     Workspace* home = hit->tab->workspace();
     if (hit->part != TabBarPart::Tab) {
@@ -428,7 +429,7 @@ namespace umbriel {
           m_server->focusView(target, FocusReason::PointerPress);
         }
       }
-    } else if (button == BTN_LEFT && keyboardFree) {
+    } else if (holdsTab && keyboardFree) {
       m_server->focusView(hit->tab, FocusReason::PointerPress);
       if (beginMove(hit->tab, button)) {
         return true;
