@@ -17,10 +17,10 @@ namespace umbriel {
     ShellBottom,
     Windows,
     Scratchpads,
-    ScratchpadChrome,
-    Overview, // overview cards, while the window roots are disabled
-    Drag,     // dragged windows and the insert hint
-    DragIcon, // wl_data_device drag icons
+    ScratchpadChrome, // an output's top layer, lifted above a scratchpad shown over fullscreen
+    Overview,         // overview cards, while the window roots are disabled
+    Drag,             // dragged windows and the insert hint
+    DragIcon,         // wl_data_device drag icons
     ShellTop,
     Fullscreen,
     Pinned,

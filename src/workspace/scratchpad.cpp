@@ -1002,16 +1002,11 @@ namespace umbriel {
 
   void ScratchpadManager::updateStacking() {
     bool anyOverFullscreen = false;
-    for (const auto& outputPtr : m_server->outputs()) {
-      Output* output = outputPtr.get();
-      if (output == nullptr) {
-        continue;
-      }
-      const bool fading = animatesOn(output);
-      bool padOverFullscreen = false;
+    for (const auto& output : m_server->outputs()) {
+      const bool fading = animatesOn(output.get());
       bool topLayerOverScratchpad = false;
       for (const auto& [name, scratchpad] : m_scratchpads) {
-        if (scratchpad.output != output) {
+        if (scratchpad.output != output.get()) {
           continue;
         }
         // A pad fading out stays lifted until it is gone, so it does not drop under the fullscreen window.
@@ -1028,14 +1023,13 @@ namespace umbriel {
         };
         const bool holdsFullscreen = fullscreenMember(false);
         if (output->fullscreenAboveTopLayer() || holdsFullscreen) {
-          padOverFullscreen = true;
+          anyOverFullscreen = true;
         }
         if (scratchpad.visible && output->fullscreenAboveTopLayer() && !fullscreenMember(true)) {
           topLayerOverScratchpad = true;
         }
       }
       output->setTopLayerAboveScratchpad(topLayerOverScratchpad);
-      anyOverFullscreen = anyOverFullscreen || padOverFullscreen;
     }
     m_server->sceneRoots().placeScratchpads(anyOverFullscreen);
   }
