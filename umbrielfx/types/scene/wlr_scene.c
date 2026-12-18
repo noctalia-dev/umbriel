@@ -1160,7 +1160,8 @@ void scene_node_update(struct wlr_scene_node* node, pixman_region32_t* damage) {
 
   if (scene->update_batch_depth > 0) {
     // The flush adds newly visible pixels. An effect can also draw beyond
-    // visibility, so keep its expanded bounds even when the node is offscreen.
+    // visibility, so keep its expanded bounds even when the node is offscreen
+    // (effects-move-margin-damage).
     scene_batch_update(scene, &update_region, expand > 0 ? &update_region : damage);
     pixman_region32_fini(&update_region);
     pixman_region32_fini(damage);

@@ -98,8 +98,9 @@ void umbrielfx_scene_end_update_batch(struct wlr_scene* scene) {
   pixman_region32_fini(&scene->batch_damage);
 
   if (pixman_region32_not_empty(&update)) {
-    // The setters recorded each changed node's old visibility. Anything
-    // newly visible lies inside update, which damage may already cover.
+    // The setters recorded each changed node's old visibility, so only newly
+    // visible pixels still need damage. They lie inside update, which damage
+    // may already cover. perf-budget-update-batch pins this.
     scene_update_region_collect(scene, &update, pixman_region32_equal(&update, &damage) ? NULL : &damage);
   }
   scene_damage_outputs(scene, &damage);
