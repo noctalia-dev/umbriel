@@ -82,24 +82,17 @@ static bool apply_blur_region(
 
   const bool touched = !pixman_region32_empty(&intersection);
   if (touched) {
-    if (blur_padding_region == NULL) {
-      // Dirty optimized blur only needs the backdrop redrawn under its damaged region.
-      wlr_region_expand(&intersection, &intersection, sample_size);
-      pixman_region32_intersect_rect(&intersection, &intersection, 0, 0, output->width, output->height);
-    }
     // Expand the render damage to re-render surrounding blur nodes, and make
     // sure the backend knows about the new damage.
     pixman_region32_union(&render_data->damage, &render_data->damage, &intersection);
     output_state->committed |= WLR_OUTPUT_STATE_DAMAGE;
     pixman_region32_union(&output_state->damage, &output_state->damage, &intersection);
-    if (blur_padding_region != NULL) {
-      // Expand it once more to get the blur padding region
-      // which is key for artifact removal :)
-      wlr_region_expand(&intersection, &intersection, sample_size);
-      // Don't re-add already added rectangles
-      pixman_region32_subtract(&intersection, &intersection, blur_padding_region);
-      pixman_region32_union(blur_padding_region, blur_padding_region, &intersection);
-    }
+    // Expand it once more to get the blur padding region
+    // which is key for artifact removal :)
+    wlr_region_expand(&intersection, &intersection, sample_size);
+    // Don't re-add already added rectangles
+    pixman_region32_subtract(&intersection, &intersection, blur_padding_region);
+    pixman_region32_union(blur_padding_region, blur_padding_region, &intersection);
   }
 
   pixman_region32_fini(&intersection);
@@ -236,16 +229,10 @@ bool scene_output_prepare_blur_damage(
         if (!blur_usage->has_optimized_consumer || !optimized_node->dirty || !is_scene_blur_enabled(&blur_data)) {
           continue;
         }
-        bool opt_touched = full_damage;
-        if (!opt_touched) {
-          opt_touched = apply_blur_region(node, &blur_data, data, state, &original_damage, NULL);
-          opt_touched |= rebuild_optimized_blur;
-        }
-        if (opt_touched) {
-          fx_pass->has_blur = true;
-          optimized_ready = true;
-          optimized_no_blur_ready |= blur_usage->has_partial_optimized;
-        }
+        // A dirty cache with a consumer always rebuilds over the full damage added above.
+        fx_pass->has_blur = true;
+        optimized_ready = true;
+        optimized_no_blur_ready |= blur_usage->has_partial_optimized;
         continue;
       }
       // A backdrop program samples no kernel around its node, so it needs no padding.
