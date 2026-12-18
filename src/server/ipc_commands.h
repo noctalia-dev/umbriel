@@ -43,6 +43,7 @@ namespace umbriel {
     static nlohmann::json outputs(Server& server, IpcArgs args);
     static nlohmann::json color(Server& server, IpcArgs args);
     static nlohmann::json tearing(Server& server, IpcArgs args);
+    static nlohmann::json dwellClickState(Server& server, IpcArgs args);
     // Runs a structured action request ({"cmd":"action", ...}); see server/action_request.h.
     static nlohmann::json action(Server& server, const nlohmann::json& request);
     static nlohmann::json outputCreate(Server& server, IpcArgs args);
