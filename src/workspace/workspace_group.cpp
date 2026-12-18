@@ -916,24 +916,14 @@ namespace umbriel {
         scratchpads != nullptr && !scratchpads->stickyOn(m_output)) {
       scratchpads->dismissOn(m_output);
     }
-    // A settle still running between neighbours is heading for a whole step, so where it is on screen minus that step
-    // is where it sits relative to the workspace that is now active. A gesture that starts now carries on from there
-    // rather than snapping the slide to the end of the animation first. A jump across several workspaces has a
-    // non-neighbour on screen that the gesture cannot show, so that one snaps.
-    const bool carry = m_slide.base != nullptr
-        && std::max(m_slide.base->index(), m_active->index()) - std::min(m_slide.base->index(), m_active->index()) <= 1;
-    const double start = carry ? m_slideAnim.current() - m_slideAnim.target() : 0.0;
-    slideFinish();
-    m_slide.base = m_active;
-    beginReveal();
-    m_slide.extent = extent;
-    m_slide.progress = start;
     const size_t idx = m_active->index();
+    Workspace* previous = nullptr;
+    Workspace* next = nullptr;
     if (includePrev) {
       for (size_t index = idx; index > 0;) {
         Workspace* candidate = workspaceAt(--index);
         if (!skipEmpty || candidate->hasViews()) {
-          m_slide.previous = candidate;
+          previous = candidate;
           break;
         }
       }
@@ -942,11 +932,25 @@ namespace umbriel {
       for (size_t index = idx + 1; index < workspaceCount(); ++index) {
         Workspace* candidate = workspaceAt(index);
         if (!skipEmpty || candidate->hasViews()) {
-          m_slide.next = candidate;
+          next = candidate;
           break;
         }
       }
     }
+    // A settle still running between neighbours is heading for a whole step, so where it is on screen minus that step
+    // is where it sits relative to the workspace that is now active. A gesture that starts now carries on from there
+    // rather than snapping the slide to the end of the animation first. A settle from a workspace that is not one of
+    // the new slide's neighbours has something on screen the gesture cannot show, so that one snaps.
+    const bool carry =
+        m_slide.base != nullptr && (m_slide.base == m_active || m_slide.base == previous || m_slide.base == next);
+    const double start = carry ? m_slideAnim.current() - m_slideAnim.target() : 0.0;
+    slideFinish();
+    m_slide.base = m_active;
+    beginReveal();
+    m_slide.extent = extent;
+    m_slide.progress = start;
+    m_slide.previous = previous;
+    m_slide.next = next;
     m_slide.base->beginSwitchTransition();
     if (m_slide.previous != nullptr) {
       m_slide.previous->beginSwitchTransition();
