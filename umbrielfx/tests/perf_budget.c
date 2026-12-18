@@ -357,12 +357,10 @@ static bool batch_scene_init(struct fixture* fixture, struct batch_scene* s) {
   return true;
 }
 
-// Moves one rect twice, resizes it between the moves, and hides the other.
 static void batch_scene_change(struct batch_scene* s) {
-  wlr_scene_node_set_position(&s->rects[1]->node, 5, 3);
+  wlr_scene_node_set_position(&s->rects[1]->node, 2, 4);
   wlr_scene_rect_set_size(s->rects[1], 7, 9);
   wlr_scene_node_set_enabled(&s->rects[2]->node, false);
-  wlr_scene_node_set_position(&s->rects[1]->node, 2, 4);
 }
 
 static void batch_scene_finish(struct batch_scene* s) {
@@ -388,6 +386,8 @@ static bool test_update_batch(struct fixture* fixture) {
 
   umbrielfx_scene_begin_update_batch(batched.scene);
   umbrielfx_scene_begin_update_batch(batched.scene);
+  // This intermediate position never reaches a frame.
+  wlr_scene_node_set_position(&batched.rects[1]->node, 10, 0);
   batch_scene_change(&batched);
   umbrielfx_scene_end_update_batch(batched.scene);
   ok &= check(pixman_region32_empty(&batched.output->pending_commit_damage), "a nested batch end defers the damage");
@@ -407,6 +407,48 @@ static bool test_update_batch(struct fixture* fixture) {
       "a batch damages everything separate updates do"
   );
   pixman_region32_fini(&missed);
+  ok &= check(
+      !pixman_region32_contains_point(&batched.output->pending_commit_damage, 14, 2, NULL),
+      "a batch skips pixels covered only by an intermediate position"
+  );
+
+  struct wlr_scene_rect* rect = batched.rects[1];
+  pixman_region32_t* damage = &batched.output->pending_commit_damage;
+  const float black[4] = {0, 0, 0, 1};
+  struct wlr_scene_rect* cover = wlr_scene_rect_create(&batched.scene->tree, TEST_WIDTH, TEST_HEIGHT, black);
+  pixman_region32_clear(damage);
+  umbrielfx_scene_begin_update_batch(batched.scene);
+  wlr_scene_node_set_position(&rect->node, 3, 5);
+  wlr_scene_rect_set_size(rect, 5, 6);
+  umbrielfx_scene_end_update_batch(batched.scene);
+  ok &= check(pixman_region32_empty(damage), "a covered resize does not repaint its occluder");
+
+  // The cover ends at x=8, flush with the right edge of the hidden rect.
+  wlr_scene_rect_set_size(cover, 8, TEST_HEIGHT);
+  pixman_region32_clear(damage);
+  umbrielfx_scene_begin_update_batch(batched.scene);
+  wlr_scene_rect_set_size(rect, 9, 6);
+  umbrielfx_scene_end_update_batch(batched.scene);
+  pixman_region32_t strip;
+  pixman_region32_init_rect(&strip, 8, 5, 4, 6);
+  ok &= check(pixman_region32_equal(damage, &strip), "only the strip that extends past the cover is damaged");
+
+  pixman_region32_clear(damage);
+  umbrielfx_scene_begin_update_batch(batched.scene);
+  wlr_scene_rect_set_color(rect, (const float[4]){1, 0, 0, 1});
+  umbrielfx_scene_end_update_batch(batched.scene);
+  ok &= check(pixman_region32_equal(damage, &strip), "a recolor damages the strip even though visibility is unchanged");
+  pixman_region32_fini(&strip);
+
+  wlr_scene_rect_set_size(rect, 5, 6);
+  pixman_region32_clear(damage);
+  umbrielfx_scene_begin_update_batch(batched.scene);
+  wlr_scene_node_place_above(&rect->node, &cover->node);
+  umbrielfx_scene_end_update_batch(batched.scene);
+  pixman_region32_t raised;
+  pixman_region32_init_rect(&raised, 3, 5, 5, 6);
+  ok &= check(pixman_region32_equal(damage, &raised), "raising a hidden rect damages its entire newly visible area");
+  pixman_region32_fini(&raised);
 
   batch_scene_finish(&separate);
   batch_scene_finish(&batched);

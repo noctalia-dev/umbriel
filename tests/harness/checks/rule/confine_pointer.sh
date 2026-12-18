@@ -118,13 +118,32 @@ assert_focus "$other"
 assert_focus "$game"
 
 # Preserve client locks and relative motion, then resume confinement in menus.
-move move "$cx" "$cy"
+pointer_release
+pointer_hold 2560 720 move "$cx" "$cy" -- \
+  move "$((cx + 100))" "$cy" mark first hold \
+  move "$((cx + 101))" "$cy" mark resumed hold \
+  move "$((cx + 94))" "$((cy + 20))" mark returned hold \
+  move "$((cx - 9))" "$((cy + 6))" mark hinted hold \
+  move "$((cx - 7))" "$((cy + 3))" mark continued hold \
+  move "$((cx + 12))" "$((cy - 2))" mark rebased hold
 control l
 await_events "$LOG" pointer-locked 1
 relative_events=$(events "$LOG" 'relative-motion x=2000 y=0')
 move relative 2000 0
 await_events "$LOG" 'relative-motion x=2000 y=0' "$((relative_events + 1))"
 assert_position "$((gw / 2 - 1))" "$((gw / 2 + 1))" "$((gh / 2 - 1))" "$((gh / 2 + 1))"
+# Neither a mouse nor another absolute device should change the first device's last sample.
+start=$(wc -l < "$LOG")
+pointer_step first
+move relative 1 0
+pointer_step resumed
+move move "$((cx - 30))" "$cy" move "$((cx - 27))" "$((cy - 5))"
+pointer_step returned
+assert_position "$((gw / 2 - 1))" "$((gw / 2 + 1))" "$((gh / 2 - 1))" "$((gh / 2 + 1))"
+deltas=$(tail -n "+$((start + 1))" "$LOG" | sed -n 's/^relative-motion x=\([-0-9]*\) y=\([-0-9]*\)/\1,\2/p')
+if [[ $deltas != $'100,0\n1,0\n1,0\n3,-5\n-7,20' ]]; then
+  echo "unexpected locked motion across devices: ${deltas//$'\n'/ }"; exit 1
+fi
 control u
 move relative 2000 0
 assert_position "$((gw - 1))" "$gw" 0 "$gh"
@@ -135,9 +154,27 @@ await_events "$LOG" pointer-confined 1
 move relative 2000 0
 assert_position "$((gw / 2 - 1))" "$((gw / 2))" 0 "$gh"
 control u
+# A new lock can place the game's cursor at the center while the seat stays off-center.
+move move "$((gx + gw / 4))" "$cy"
+control h
+pointer_step hinted
+await_events "$LOG" 'relative-motion x=-9 y=6$' 1
+# An unchanged client hint must not replay the movement since the lock began.
+move relative 4 0
+pointer_step continued
+await_events "$LOG" 'relative-motion x=2 y=-3$' 1
+# The mouse moved the client cursor to (+16, +4). A second device's first sample must leave that hint pending.
+move relative 23 1
+control m
+start=$(wc -l < "$LOG")
+move move "$((cx - 40))" "$cy"
+pointer_step rebased
+assert_position "$((gw / 4 - 1))" "$((gw / 4 + 1))" "$((gh / 2 - 1))" "$((gh / 2 + 1))"
+deltas=$(tail -n "+$((start + 1))" "$LOG" | grep '^relative-motion' || true)
+if [[ $deltas != 'relative-motion x=-4 y=-6' ]]; then
+  echo "unexpected locked motion after a cursor hint update: $deltas"; exit 1
+fi
 # Keyboard escape also releases a gameplay lock, even on the same workspace.
-move move "$cx" "$cy"
-control l
 "$UMBRIEL" msg window-focus "$other" > /dev/null
 move relative 1 0
 assert_focus "$other"

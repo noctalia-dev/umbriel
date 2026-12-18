@@ -28,6 +28,7 @@ extern "C" {
 #include "scene/surface_shape.h"
 #include "scene/text_buffer.h"
 #include "scene/title_bar_icon.h"
+#include "scene/update_batch.h"
 #include "server/background_effect.h"
 #include "server/color_manager.h"
 #include "server/focus.h"
@@ -259,18 +260,6 @@ namespace umbriel {
       }
       return true;
     }
-
-    // Defers the scene's visibility and damage walk for every node a layout pass changes to one walk when it ends.
-    class SceneUpdateBatch {
-    public:
-      explicit SceneUpdateBatch(wlr_scene* scene) : m_scene(scene) { umbrielfx_scene_begin_update_batch(scene); }
-      ~SceneUpdateBatch() { umbrielfx_scene_end_update_batch(m_scene); }
-      SceneUpdateBatch(const SceneUpdateBatch&) = delete;
-      SceneUpdateBatch& operator=(const SceneUpdateBatch&) = delete;
-
-    private:
-      wlr_scene* m_scene;
-    };
   } // namespace
 
   Overview::Overview(Server& server) : m_server(&server) { m_server->registerAnimatable(this); }

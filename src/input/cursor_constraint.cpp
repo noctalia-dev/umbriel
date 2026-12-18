@@ -77,6 +77,7 @@ namespace umbriel {
     wl_list_remove(&m_constraintDestroy.link);
     m_constraintDestroy.link.next = nullptr;
     m_activeConstraint = nullptr;
+    m_lockedMotion = {};
     // Cursor visibility belongs to the focused client and remains valid across
     // pointer-constraint transitions. Focus loss restores the theme cursor.
   }
@@ -98,6 +99,7 @@ namespace umbriel {
     }
 
     m_activeConstraint = constraint;
+    m_lockedMotion = {};
     if (constraint == nullptr) {
       return;
     }
@@ -120,6 +122,13 @@ namespace umbriel {
         && view->mapped()
         && view->onActiveWorkspace()
         && (!ruleConstraintApplies(*view) || ruleConstraintEligible(*view));
+  }
+
+  bool Cursor::refreshPointerLock() {
+    if (m_activeConstraint != nullptr && !constraintSurfaceActive()) {
+      clearConstraint();
+    }
+    return m_activeConstraint != nullptr && m_activeConstraint->type == WLR_POINTER_CONSTRAINT_V1_LOCKED;
   }
 
   void Cursor::updateConstraintForSurface(wlr_surface* surface, wlr_surface* keyboardFocus) {
@@ -210,30 +219,79 @@ namespace umbriel {
     pixman_region32_fini(&region);
   }
 
-  void Cursor::warpToConstraintHint(wlr_pointer_constraint_v1* constraint) {
+  std::optional<Cursor::PointerPosition>
+  Cursor::constraintHintPosition(const wlr_pointer_constraint_v1* constraint) const {
     if (constraint == nullptr || constraint->type != WLR_POINTER_CONSTRAINT_V1_LOCKED) {
-      return;
+      return std::nullopt;
     }
     if (!constraint->current.cursor_hint.enabled) {
-      return;
+      return std::nullopt;
     }
 
-    wlr_seat* seat = m_server->seat()->wlr();
+    const wlr_seat* seat = m_server->seat()->wlr();
     if (seat->pointer_state.focused_surface != constraint->surface) {
-      return;
+      return std::nullopt;
     }
 
     // The hint and the seat position are surface-local; the cursor moves in layout units.
     const double scale = surfaceScale(constraint->surface);
-    double sx = seat->pointer_state.sx;
-    double sy = seat->pointer_state.sy;
-    double lx = m_cursor->x + ((constraint->current.cursor_hint.x - sx) / scale);
-    double ly = m_cursor->y + ((constraint->current.cursor_hint.y - sy) / scale);
-    wlr_cursor_warp(m_cursor, nullptr, lx, ly);
+    return PointerPosition{
+        m_cursor->x + (constraint->current.cursor_hint.x - seat->pointer_state.sx) / scale,
+        m_cursor->y + (constraint->current.cursor_hint.y - seat->pointer_state.sy) / scale,
+    };
+  }
+
+  void Cursor::warpToConstraintHint(wlr_pointer_constraint_v1* constraint) {
+    const auto hint = constraintHintPosition(constraint);
+    if (!hint) {
+      return;
+    }
+    wlr_cursor_warp(m_cursor, nullptr, hint->x, hint->y);
     forwardEffectPointer();
     // Keep wlroots' surface-local pointer state in sync with the layout
     // cursor, avoiding a synthetic jump on the next pointer rebase.
-    wlr_seat_pointer_warp(seat, constraint->current.cursor_hint.x, constraint->current.cursor_hint.y);
+    wlr_seat_pointer_warp(
+        m_server->seat()->wlr(), constraint->current.cursor_hint.x, constraint->current.cursor_hint.y
+    );
+  }
+
+  void Cursor::forgetAbsoluteDevice(const wlr_input_device* device) {
+    m_lockedMotion.positions.erase(device);
+    if (m_lockedMotion.positions.empty()) {
+      m_lockedMotion.hintBeforeRelative.reset();
+    }
+  }
+
+  void Cursor::rememberHintBeforeRelativeMotion() {
+    if (!m_lockedMotion.positions.empty() && !m_lockedMotion.hintBeforeRelative) {
+      m_lockedMotion.hintBeforeRelative =
+          constraintHintPosition(m_activeConstraint).value_or(PointerPosition{m_cursor->x, m_cursor->y});
+    }
+  }
+
+  void Cursor::sendLockedAbsoluteMotion(const wlr_input_device* device, uint32_t timeMsec, double lx, double ly) {
+    const auto [it, first] = m_lockedMotion.positions.try_emplace(device, PointerPosition{lx, ly});
+    auto& previous = it->second;
+    if (first) {
+      // Only the first device starts at the client's cursor. Later devices establish a baseline
+      // without consuming the pending hint for the next delta (rule/confine_pointer).
+      if (m_lockedMotion.positions.size() > 1) {
+        return;
+      }
+      previous = constraintHintPosition(m_activeConstraint).value_or(PointerPosition{m_cursor->x, m_cursor->y});
+    } else if (m_lockedMotion.hintBeforeRelative) {
+      // Only a changed hint tells us the client moved its cursor in response to relative input.
+      const auto hint = constraintHintPosition(m_activeConstraint);
+      if (hint && hint != m_lockedMotion.hintBeforeRelative) {
+        previous = *hint;
+      }
+      m_lockedMotion.hintBeforeRelative.reset();
+    }
+    const double scale = surfaceScale(m_activeConstraint->surface);
+    const double dx = (lx - previous.x) * scale;
+    const double dy = (ly - previous.y) * scale;
+    previous = {lx, ly};
+    sendRelativeMotion(timeMsec, dx, dy, dx, dy);
   }
 
   bool Cursor::confineDelta(double* dx, double* dy) const {

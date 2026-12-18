@@ -19,6 +19,7 @@
 #include <utility>
 #include <variant>
 #include <vector>
+#include <xkbcommon/xkbcommon-keysyms.h>
 
 using umbriel::ConfigDiagnostic;
 using umbriel::ConfigStore;
@@ -6338,6 +6339,174 @@ UMBRIEL_TEST(deepIncludeChainStopsAtDepthLimit) {
   CHECK(!reloaded.success);
   CHECK(containsDiagnostic(store, "include depth limit"));
   std::filesystem::remove_all(dir);
+}
+
+UMBRIEL_TEST(persistedOverridesLayerWatchAndAtomicCommit) {
+  namespace overrides = umbriel::configoverrides;
+  const TempConfig file;
+  const auto overridesPath =
+      std::filesystem::temp_directory_path() / ("umbriel-persisted-overrides-" + std::to_string(getpid()) + ".toml");
+  std::filesystem::remove(overridesPath);
+  file.write("[layout]\ngap = 10\n");
+
+  ConfigStore& store = umbriel::configStore();
+  // Without --overrides, persistent commit is refused.
+  store.load(file.path().c_str());
+  std::string errors;
+  CHECK(!store.commitPersistedOverrides(overrideOf("layout.gap", "20"), true, errors).success);
+  CHECK(!std::filesystem::exists(overridesPath));
+
+  // Missing overrides file is valid at startup and added to watch paths.
+  store.load(file.path().c_str(), overridesPath.c_str());
+  CHECK_EQ(store.config().layout.gap, 10);
+  CHECK(store.persistedOverrides().empty());
+  CHECK(std::ranges::find(store.watchPaths(), overridesPath) != store.watchPaths().end());
+
+  // Valid commit persists atomically, updates effective, and preserves base.
+  CHECK(store.commitPersistedOverrides(overrideOf("layout.gap", "24"), true, errors).success);
+  CHECK_EQ(store.config().layout.gap, 24);
+  CHECK(std::filesystem::exists(overridesPath));
+  const auto baseDoc = overrides::documentWithDefaults(store.base());
+  const auto activeDoc = overrides::activeDocument(store.effective(), store.config());
+  CHECK_EQ(baseDoc["layout"]["gap"], 10);
+  CHECK_EQ(activeDoc["layout"]["gap"], 24);
+
+  // Invalid commit is rejected without touching active config or disk.
+  CHECK(!store.commitPersistedOverrides(overrideOf("layout.gaps", "99"), true, errors).success);
+  CHECK_EQ(store.config().layout.gap, 24);
+
+  // Ephemeral runtime overrides sit above persisted overrides and cannot mask an invalid persisted value.
+  CHECK(store.applyOverrides(overrideOf("layout.gap", "36"), true, errors).success);
+  CHECK_EQ(store.config().layout.gap, 36);
+  CHECK(!store.commitPersistedOverrides(overrideOf("layout.gap", "\"bad\""), true, errors).success);
+  CHECK_EQ(store.config().layout.gap, 36);
+  CHECK(store.applyOverrides({}, false, errors).success);
+  CHECK_EQ(store.config().layout.gap, 24);
+
+  // Reload picks up persisted overrides from disk.
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().layout.gap, 24);
+
+  // Empty persisted commit removes the overrides file and restores base.
+  CHECK(store.commitPersistedOverrides({}, false, errors).success);
+  CHECK_EQ(store.config().layout.gap, 10);
+  CHECK(!std::filesystem::exists(overridesPath));
+}
+
+UMBRIEL_TEST(keybindAliasesRespectIncludeOrder) {
+  const TempConfig file;
+  file.writeInclude("[keybinds]\n'Shift+Ctrl+Return' = 'close'\n'Shift+Ctrl+Space' = 'unbind'\n");
+  file.write(
+      "[include]\nfiles = ['"
+      + file.includeName()
+      + "']\n[keybinds]\n'Ctrl+Shift+Return' = 'unbind'\n'Ctrl+Shift+Space' = 'spawn restored'\n"
+  );
+  auto& store = umbriel::configStore();
+  store.load(file.path().c_str());
+  CHECK_EQ(store.config().keybinds.size(), 1U);
+  CHECK(std::ranges::any_of(store.config().keybinds, [](const auto& bind) { return bind.keysym == XKB_KEY_space; }));
+}
+
+UMBRIEL_TEST(keybindUnbindTombstoneRemovesBothPhasesAndIsolatesSubmaps) {
+  const TempConfig file;
+  const auto overridesPath =
+      std::filesystem::temp_directory_path() / ("umbriel-unbind-overrides-" + std::to_string(getpid()) + ".toml");
+  std::filesystem::remove(overridesPath);
+  file.write(
+      "[general]\nmod_key = \"Super\"\n"
+      "[keybinds]\n"
+      "\"Mod+Space\" = { action = \"spawn launcher\", release = \"spawn released\" }\n"
+      "\"submap[resize],Mod+Space\" = \"spawn resize-launcher\"\n"
+      "\"Super+Return\" = \"spawn base-term\"\n"
+  );
+
+  ConfigStore& store = umbriel::configStore();
+  store.load(file.path().c_str(), overridesPath.c_str());
+  const auto countSpaceIn = [&](std::string_view submap) {
+    return std::ranges::count_if(store.config().keybinds, [&](const umbriel::Keybind& kb) {
+      return kb.submap == submap && kb.keysym == XKB_KEY_space;
+    });
+  };
+  CHECK_EQ(countSpaceIn(""), 2);
+  CHECK_EQ(countSpaceIn("resize"), 1);
+
+  // Exercise both directions of the symbolic modifier alias.
+  toml::table next;
+  toml::table keybinds;
+  keybinds.insert("Super+Space", "unbind");
+  keybinds.insert("Mod+Return", "spawn override-term");
+  next.insert("keybinds", std::move(keybinds));
+  std::string errors;
+  CHECK(store.commitPersistedOverrides(std::move(next), true, errors).success);
+  CHECK(store.diagnostics().empty());
+  // Both press and release phases in default submap are gone; resize submap is untouched.
+  CHECK_EQ(countSpaceIn(""), 0);
+  CHECK_EQ(countSpaceIn("resize"), 1);
+  // Override won over base's "Super+Return" regardless of alphabetical key order.
+  const auto retBind = std::ranges::find_if(store.config().keybinds, [](const umbriel::Keybind& kb) {
+    return kb.submap.empty() && kb.keysym == XKB_KEY_Return;
+  });
+  CHECK(retBind != store.config().keybinds.end());
+  CHECK_EQ(std::get<umbriel::SpawnArg>(retBind->payload).command, "override-term");
+
+  CHECK(store.commitPersistedOverrides({}, false, errors).success);
+  CHECK_EQ(countSpaceIn(""), 2);
+  std::filesystem::remove(overridesPath);
+}
+
+UMBRIEL_TEST(jsonAssignmentConvertsTypesAndRejectsNull) {
+  namespace overrides = umbriel::configoverrides;
+  std::string error;
+  const auto key = overrides::parseKey("layout.gap", error);
+  CHECK(key.has_value());
+  const auto intAssign = overrides::jsonAssignment(*key, nlohmann::json(16), error);
+  CHECK(intAssign.has_value());
+  CHECK_EQ((*intAssign)["layout"]["gap"].value<int64_t>(), 16);
+
+  CHECK(!overrides::jsonAssignment(*key, nlohmann::json(nullptr), error).has_value());
+  const uint64_t tooLarge = static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) + 1;
+  CHECK(!overrides::jsonAssignment(*key, nlohmann::json(tooLarge), error).has_value());
+  CHECK(!overrides::jsonAssignment(*key, nlohmann::json::array({tooLarge}), error).has_value());
+
+  const auto rulesKey = overrides::parseKey("window_rule", error);
+  CHECK(rulesKey.has_value());
+  const nlohmann::json rules =
+      nlohmann::json::array({{{"match", {{"app_id", "firefox"}}}, {"default_floating", true}}});
+  const auto rulesAssign = overrides::jsonAssignment(*rulesKey, rules, error);
+  CHECK(rulesAssign.has_value());
+  const auto rulesJson = overrides::toJson(*rulesAssign);
+  CHECK_EQ(rulesJson["window_rule"], rules);
+}
+
+UMBRIEL_TEST(persistedOverridesRejectRootIncludeAndSymlinkAliases) {
+  const TempConfig file;
+  const std::string includeBytes = "[layout]\ngap = 12\n";
+  const std::string baseBytes = std::format("[include]\nfiles = [\"{}\"]\n", file.includeName());
+  file.writeInclude(includeBytes);
+  file.write(baseBytes);
+
+  const auto symlinkAlias =
+      std::filesystem::temp_directory_path() / ("umbriel-base-symlink-" + std::to_string(getpid()) + ".toml");
+  std::filesystem::remove(symlinkAlias);
+  std::filesystem::create_symlink(file.path(), symlinkAlias);
+
+  const auto readAll = [](const std::filesystem::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  };
+
+  ConfigStore& store = umbriel::configStore();
+  std::string errors;
+  const std::filesystem::path includePath = file.path().parent_path() / file.includeName();
+  for (const auto& alias : {file.path(), symlinkAlias, includePath}) {
+    store.load(file.path().c_str(), alias.c_str());
+    CHECK(!store.commitPersistedOverrides(overrideOf("layout.gap", "24"), true, errors).success);
+    CHECK(!store.commitPersistedOverrides({}, false, errors).success);
+    CHECK_EQ(readAll(file.path()), baseBytes);
+    CHECK_EQ(readAll(includePath), includeBytes);
+  }
+
+  std::filesystem::remove(symlinkAlias);
 }
 
 int main() { return RUN_TESTS(); }
