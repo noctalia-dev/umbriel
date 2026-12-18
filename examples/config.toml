@@ -514,6 +514,12 @@ default_pinned = true
 # match.app_id = "^spotify$"
 # default_scratchpad = "music"
 
+# Let independent windows follow the focused app into its scratchpad.
+# [[window_rule]]
+# match.app_id = "^steam$"
+# match.title = "^(Steam Settings|Friends List)$"
+# inherit_scratchpad = true
+
 # Keep Firefox's fullscreen video inside its tile or floating window.
 # [[window_rule]]
 # match.app_id = "^firefox$"

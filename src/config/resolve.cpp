@@ -392,6 +392,9 @@ namespace umbriel {
       if (rule.defaultFocused) {
         resolved.defaultFocused = rule.defaultFocused;
       }
+      if (rule.inheritScratchpad) {
+        resolved.inheritScratchpad = rule.inheritScratchpad;
+      }
       if (rule.defaultPinned) {
         resolved.defaultPinned = rule.defaultPinned;
       }

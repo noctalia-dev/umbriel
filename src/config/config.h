@@ -595,6 +595,7 @@ namespace umbriel {
     std::optional<bool> defaultMaximizeToEdges;
     std::optional<bool> defaultMaximize;
     std::optional<bool> defaultFocused;
+    std::optional<bool> inheritScratchpad;
     std::optional<bool> defaultPinned;
     std::optional<bool> focusOnActivate;
     // Client fullscreen requests keep the normal window geometry; compositor fullscreen actions remain unchanged.
@@ -707,6 +708,7 @@ namespace umbriel {
           && defaultMaximizeToEdges == other.defaultMaximizeToEdges
           && defaultMaximize == other.defaultMaximize
           && defaultFocused == other.defaultFocused
+          && inheritScratchpad == other.inheritScratchpad
           && defaultPinned == other.defaultPinned
           && focusOnActivate == other.focusOnActivate
           && windowedFullscreen == other.windowedFullscreen
@@ -787,6 +789,7 @@ namespace umbriel {
     std::optional<bool> defaultMaximizeToEdges;
     std::optional<bool> defaultMaximize;
     std::optional<bool> defaultFocused;
+    std::optional<bool> inheritScratchpad;
     std::optional<bool> defaultPinned;
     std::optional<bool> focusOnActivate;
     std::optional<bool> windowedFullscreen;
