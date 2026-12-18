@@ -25,6 +25,7 @@
 #include "scene/color.h"
 #include "scene/effect_registry.h"
 #include "scene/hint_rect.h"
+#include "scene/update_batch.h"
 #include "server/activation.h"
 #include "server/allocator.h"
 #include "server/backend_manager.h"
@@ -1766,6 +1767,7 @@ namespace umbriel {
     m_visible = visible;
     m_fractionalOffsetX = fractionalOffsetX;
     m_fractionalOffsetY = fractionalOffsetY;
+    const SceneUpdateBatch batch(m_server->scene());
     applyPresentation();
   }
 
@@ -1798,6 +1800,7 @@ namespace umbriel {
     m_fadeMultiplier = multiplier;
     // A held snapshot shows its captured frame unchanged.
     if (!m_held) {
+      const SceneUpdateBatch batch(m_server->scene());
       applyOpacity();
     }
   }
@@ -1867,6 +1870,8 @@ namespace umbriel {
     if (!movedAlpha && !movedSlide) {
       return false;
     }
+    // The snapshot and its background blur need only one visibility walk.
+    const SceneUpdateBatch batch(m_server->scene());
     applyOpacity();
     applyPresentation();
     if (m_blurBackground && m_output != nullptr) {

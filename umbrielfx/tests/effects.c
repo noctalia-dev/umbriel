@@ -1384,6 +1384,15 @@ static bool test_move_margin_damage(struct fixture* fixture) {
   // Drawn box (1,2)-(13,14) before the move and (3,2)-(15,14) after it.
   wlr_scene_node_set_position(&frame->node, 6, 5);
   ok &= frame_damage_is(scene_output, swapchain, 1, 2, 15, 14, "moving the parent damages the old and new margins");
+  // Only the new effect margin reaches columns 0-2. It must schedule
+  // damage even though the node itself gains no visible output pixels.
+  umbrielfx_scene_begin_update_batch(scene);
+  wlr_scene_node_set_position(&frame->node, -6, 5);
+  umbrielfx_scene_end_update_batch(scene);
+  ok &= check(
+      pixman_region32_contains_point(&scene_output->pending_commit_damage, 1, 8, NULL),
+      "a batched move damages the new offscreen effect margin"
+  );
   wlr_scene_node_destroy(&scene->tree.node);
   fx_effect_shader_unref(shader);
   wlr_swapchain_destroy(swapchain);

@@ -533,8 +533,7 @@ struct scene_update_data {
   bool calculate_visibility;
   bool restack_xwayland_surfaces;
   bool seen_optimized_blur_consumer;
-  // When set, collects every recomputed visible region, so a batched update
-  // can damage what the nodes show now.
+  // A batch already damaged changed nodes' old pixels. Collect visibility gains only.
   pixman_region32_t* visible_out;
 
 #if WLR_HAS_XWAYLAND
@@ -891,7 +890,15 @@ static bool scene_node_update_iterator(
     }
   }
   const bool keep_input = animation != NULL && (animation->full_damage_box || freeze_history);
-  pixman_region32_subtract(&node->visible, &node->visible, data->update_region);
+  pixman_region32_t previous;
+  if (data->visible_out != NULL) {
+    // Transfer ownership rather than copying a potentially fragmented region.
+    previous = node->visible;
+    pixman_region32_init(&node->visible);
+    pixman_region32_subtract(&node->visible, &previous, data->update_region);
+  } else {
+    pixman_region32_subtract(&node->visible, &node->visible, data->update_region);
+  }
   pixman_region32_union(&node->visible, &node->visible, keep_input ? data->update_region : data->visible);
   struct wlr_box presented = box;
   scene_presentation_bounds(node, &presented);
@@ -906,7 +913,10 @@ static bool scene_node_update_iterator(
     pixman_region32_intersect(&node->visible, &node->visible, acc_clip);
   }
   if (data->visible_out != NULL) {
-    pixman_region32_union(data->visible_out, data->visible_out, &node->visible);
+    // An unchanged occluder is visible over the update but needs no repaint.
+    pixman_region32_subtract(&previous, &node->visible, &previous);
+    pixman_region32_union(data->visible_out, data->visible_out, &previous);
+    pixman_region32_fini(&previous);
   }
 
   if (node->type == WLR_SCENE_NODE_BLUR && pixman_region32_not_empty(&node->visible)) {
@@ -1140,17 +1150,19 @@ void scene_node_update(struct wlr_scene_node* node, pixman_region32_t* damage) {
   TRACY_ZONE_START_N("scene_node_bounds");
   scene_node_bounds(node, x, y, &update_region);
   TRACY_ZONE_END;
-  if (effects != NULL) {
-    const int expand = scene_node_drawn_expand(node);
-    if (expand > 0) {
-      wlr_region_expand(&update_region, &update_region, expand);
+  const int expand = effects != NULL ? scene_node_drawn_expand(node) : 0;
+  if (expand > 0) {
+    wlr_region_expand(&update_region, &update_region, expand);
+    if (scene->update_batch_depth == 0) {
       wlr_region_expand(damage, damage, expand);
     }
   }
 
   if (scene->update_batch_depth > 0) {
-    // The new visible region is only known after the flush, which damages it.
-    scene_batch_update(scene, &update_region, damage);
+    // The flush adds newly visible pixels. An effect can also draw beyond
+    // visibility, so keep its expanded bounds even when the node is offscreen
+    // (effects-move-margin-damage).
+    scene_batch_update(scene, &update_region, expand > 0 ? &update_region : damage);
     pixman_region32_fini(&update_region);
     pixman_region32_fini(damage);
     return;
