@@ -1189,8 +1189,7 @@ static bool damage_reaches_box(pixman_region32_t* damage, const struct wlr_box* 
 static bool damage_grow_to_box(
     struct wlr_scene_output* scene_output, pixman_region32_t* damage, const struct wlr_box* box, bool commit
 ) {
-  pixman_box32_t rect = {.x1 = box->x, .y1 = box->y, .x2 = box->x + box->width, .y2 = box->y + box->height};
-  if (pixman_region32_contains_rectangle(damage, &rect) != PIXMAN_REGION_PART) {
+  if (!damage_reaches_box(damage, box)) {
     return false; // untouched, or already covered
   }
   pixman_region32_union_rect(damage, damage, box->x, box->y, box->width, box->height);
