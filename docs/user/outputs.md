@@ -17,9 +17,7 @@ Run `umbriel outputs` inside a session to list names and available modes. The `C
 mode = "1920x1080@180"
 ```
 
-Use a monitor identity when settings should follow one display between ports. Use a connector when settings belong to a physical port. If both match, the monitor section wins. Matching is case-insensitive.
-
-Output selectors match exact connector names or monitor identities. Wildcards such as `[output."*"]` are not supported.
+Use a monitor identity when settings should follow one display between ports. Use a connector when settings belong to a physical port. If both match, the monitor section wins. Matching is case-insensitive but otherwise exact: wildcards such as `[output."*"]` are not supported.
 
 Without a matching output section, Umbriel enables outputs that advertise a preferred mode, a display identity, or no fixed mode list. A connector that advertises modes but provides neither a preferred mode nor an identity stays disabled. This avoids activating stale connector state reported by some DRM drivers. Add a matching output section with `enabled = true` to enable such a display explicitly.
 

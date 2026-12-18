@@ -7,8 +7,6 @@ Each monitor shows one workspace at a time and can hold up to 64. Umbriel has tw
 
 The `workspaces` key of each [output](outputs.md) picks which kind that monitor holds.
 
-For a minimum number of workspaces on each monitor with dynamic growth, see [Per-monitor workspace counts](workspaces-configuration.md#per-monitor-workspace-counts).
-
 ## Pick a setup
 
 | Setup                                                                                 | Each monitor has                                                     | Keybinds use          | Good for                                                     |
@@ -46,7 +44,7 @@ cross_output_switch = "focus"
 | `empty_above`         | `false`   | Keep a leading empty workspace on dynamic outputs.                                                                                 |
 | `cross_output_switch` | `"focus"` | Switching to a named workspace on another monitor: `"focus"` moves focus there; `"pull"` moves the workspace onto the current one. |
 
-`min_workspaces` is a [per-output setting](outputs.md#workspaces), not a global workspace setting. Newly connected monitors without a matching output section use its default of `1`.
+`min_workspaces` is a [per-output setting](workspaces-configuration.md#dynamic), not a global workspace setting. Newly connected monitors without a matching output section use its default of `1`.
 
 ## Inspect workspace state
 

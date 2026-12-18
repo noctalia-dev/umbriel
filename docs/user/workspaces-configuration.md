@@ -15,14 +15,17 @@ See [Workspace setups](workspaces-setups.md) for complete examples.
 
 ### Dynamic
 
-A dynamic monitor keeps an empty workspace at the end and adds another when that one gains a window. Empty workspaces you leave are removed again. `min_workspaces` sets a floor, not a maximum:
+A dynamic monitor keeps an empty workspace at the end and adds another when that one gains a window. Empty workspaces you leave are removed again. `min_workspaces` sets a floor, not a maximum, for each monitor separately:
 
 ```toml
+[output.eDP-1]
+min_workspaces = 10
+
 [output.DP-1]
-min_workspaces = 3
+min_workspaces = 10
 ```
 
-This minimum applies only to `DP-1`. Other dynamic outputs, including newly connected monitors, default to `1` unless their own output section sets a minimum. There is no global minimum setting or wildcard output selector.
+Other dynamic outputs, including newly connected monitors, default to `1` unless their own output section sets a minimum. There is no global minimum setting or wildcard output selector. The minimum keeps a count, not fixed workspaces: positions shift as empty workspaces are removed. `workspaces = 10` instead gives a fixed inventory without dynamic growth.
 
 Closing the last window keeps the current workspace active; it is removed after you leave it and the switch animation finishes. A workspace reserved for an application that is still starting is hidden from the list after you leave it, and comes back when the application's window opens there. Set `empty_above = true` under [`[workspaces]`](workspaces.md#global-workspace-settings) to also keep an empty workspace at the beginning.
 
@@ -50,25 +53,11 @@ order = 10
 layout.mode = "dwindle"
 ```
 
-- `home_output` sets the [home monitor](workspaces-moving.md#home-monitors), by connector or monitor identity. Leave it out for a single workspace without a home, not a copy on every monitor.
+- `home_output` sets the [home monitor](workspaces-moving.md#home-monitors), by connector or monitor identity. Without it, the workspace has no home monitor; it is still one workspace, not a copy on every monitor.
 - `persistent = true` (the default) keeps the workspace when it is empty. With `persistent = false`, it is created when you switch to it or a window rule sends a window there, and removed once it is empty and you leave it.
 - `order` sets its place in a monitor's list. Without it, workspaces follow the order they are declared in.
 
 Names are case-sensitive. A name listed by two outputs, or declared twice, is a configuration error. `output` is only for `index` rules. A name in an output's `workspaces` list can also have a `[[workspace]]` entry, to add a layout or change `persistent` or `order`.
-
-### Per-monitor workspace counts
-
-To keep at least ten positional workspaces on each known monitor, with additional dynamic workspaces as needed, configure each output:
-
-```toml
-[output.eDP-1]
-min_workspaces = 10
-
-[output.DP-1]
-min_workspaces = 10
-```
-
-Use `workspace-switch --index N` for these positions. The minimum preserves a count, not ten persistent named identities; positions can change as dynamic workspaces are removed. `workspaces = 10` instead gives a fixed inventory without dynamic growth.
 
 ## Per-workspace layout
 
@@ -97,7 +86,7 @@ Settings apply from least to most specific:
 3. Matching `[[workspace]]` rules by `name` and by `index` without `output`, together in declaration order.
 4. Matching `[[workspace]]` rules by `index` with `output`, in declaration order.
 
-Later values replace earlier ones within each step. If a named workspace also matches an index rule without `output`, whichever rule is declared later wins for fields both set. Matching output-scoped index rules apply afterward. Strut edges are resolved independently, so a rule can override only `layout.struts.top`. `workspace-set-layout` changes the current workspace's layout at runtime.
+Later values replace earlier ones, so a named workspace that also matches an index rule without `output` takes fields both set from whichever rule is declared later. Strut edges are resolved independently, so a rule can override only `layout.struts.top`. `workspace-set-layout` changes the current workspace's layout at runtime.
 
 ### Available fields
 
