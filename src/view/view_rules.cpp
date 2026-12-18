@@ -623,6 +623,8 @@ namespace umbriel {
   }
 
   void View::refreshStateRuleEffects() {
+    // Workspace privacy can change even when every window-rule selector stays the same.
+    refreshCaptureProtection();
     syncMinimizeEligibility();
     if (m_mapped && (m_appliedRuleState != ruleState() || m_appliedRuleOutput != currentOutput())) {
       applyDynamicRules();

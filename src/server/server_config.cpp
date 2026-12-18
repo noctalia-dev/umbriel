@@ -143,6 +143,12 @@ namespace umbriel {
         }
       }
       m_cursor->cancelStaleTiledResize();
+      // Privacy also applies to detached workspaces and to dialogs outside their layout membership.
+      for (const auto& view : views()) {
+        if (view != nullptr) {
+          view->refreshCaptureProtection();
+        }
+      }
     }
     if (effects.viewChrome) {
       for (View* view : sortedEffectViews()) {

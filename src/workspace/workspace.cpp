@@ -1,6 +1,7 @@
 #include "workspace/workspace.h"
 
 #include "config/config.h"
+#include "config/resolve.h"
 #include "config/store.h"
 #include "core/log.h"
 #include "input/cursor.h"
@@ -17,6 +18,7 @@
 #include "view/registry.h"
 #include "view/size_hints.h"
 #include "view/view.h"
+#include "workspace/displaced_workspace.h"
 #include "workspace/scratchpad.h"
 // clang-format off
 #include <algorithm>
@@ -307,7 +309,24 @@ namespace umbriel {
     m_launchAnchor->workspace = this;
   }
 
+  void Workspace::rememberCaptureContext() {
+    if (m_displacedFrom && m_captureOutput) {
+      return;
+    }
+    if (m_group != nullptr) {
+      const OutputIdentity identity = m_group->output()->identity();
+      m_captureOutput = OwnedOutputIdentity{
+          std::string(identity.connector), std::string(identity.make), std::string(identity.model),
+          std::string(identity.serial)
+      };
+      m_captureIndex = m_index;
+    }
+  }
+
   void Workspace::detachFromGroup() {
+    if (!m_captureOutput) {
+      rememberCaptureContext();
+    }
     endSwitchTransition();
     endLayoutMotion();
     discardCloseSnapshots();
@@ -330,15 +349,25 @@ namespace umbriel {
       wlr_scene_node_reparent(&m_tree->node, m_server->sceneRoots().tree(SceneRoot::Windows));
       wlr_scene_node_reparent(&m_fullscreenTree->node, m_server->sceneRoots().tree(SceneRoot::Fullscreen));
     }
+    for (const auto& view : m_server->views()) {
+      if (view != nullptr && view->workspace() == this) {
+        view->refreshStateRuleEffects();
+      }
+    }
     m_server->scheduleIpcWindowsEvent();
     m_server->scheduleIpcWorkspacesEvent();
   }
 
-  void Workspace::attachToGroup(WorkspaceGroup& group) {
+  void Workspace::attachToGroup(WorkspaceGroup& group, size_t index) {
     m_group = &group;
+    // Output and position must change together before any view can re-resolve its rules.
+    rename(m_name, index, m_named);
     if (m_handle != nullptr) {
       wlr_ext_workspace_handle_v1_set_group(m_handle, group.handle());
       wlr_ext_workspace_handle_v1_set_hidden(m_handle, false);
+    }
+    if (!m_displacedFrom) {
+      m_captureOutput.reset();
     }
     if (!m_scratchpad) {
       // An attached workspace's trees stay enabled; per-view visibility follows the active workspace.
@@ -366,11 +395,39 @@ namespace umbriel {
     markArrange(false);
   }
 
+  bool Workspace::captureBlocked() const {
+    if (m_scratchpad) {
+      return false;
+    }
+    if (m_displacedWorkspace) {
+      // A temporary refuge keeps the original workspace policy, just as it keeps the original layout.
+      const DisplacedWorkspace& origin = *m_displacedWorkspace;
+      const OutputIdentity identity = origin.identity();
+      return resolveWorkspaceCaptureBlocked(
+          config(), origin.workspaceNamed ? std::optional<std::string_view>{origin.workspaceName} : std::nullopt,
+          origin.workspaceIndex, &identity
+      );
+    }
+    const bool useSavedContext = m_captureOutput && (m_group == nullptr || m_displacedFrom);
+    std::optional<OutputIdentity> identity;
+    if (useSavedContext) {
+      identity = OutputIdentity{
+          m_captureOutput->connector, m_captureOutput->make, m_captureOutput->model, m_captureOutput->serial
+      };
+    } else if (m_group != nullptr) {
+      identity = m_group->output()->identity();
+    }
+    return resolveWorkspaceCaptureBlocked(
+        config(), m_named ? std::optional<std::string_view>{m_name} : std::nullopt,
+        useSavedContext ? m_captureIndex : m_index, identity ? &*identity : nullptr
+    );
+  }
+
   bool Workspace::onPoweredOutput() const {
     return m_group != nullptr && m_group->output() != nullptr && m_group->output()->wlr()->enabled;
   }
 
-  void Workspace::transferTo(WorkspaceGroup& group) {
+  void Workspace::transferTo(WorkspaceGroup& group, size_t index) {
     // The waits are already landed: transferTo()'s caller deactivates this
     // workspace before it gets here, and deactivation flushes every member.
     endSwitchTransition();
@@ -387,8 +444,13 @@ namespace umbriel {
     m_displacedWorkspace.reset();
     m_transferred = true;
     m_group = &group;
+    // Resolve destination rules against the insertion position, never the old output's index.
+    rename(m_name, index, m_named);
     if (m_handle != nullptr) {
       wlr_ext_workspace_handle_v1_set_group(m_handle, group.handle());
+    }
+    if (!m_displacedFrom) {
+      m_captureOutput.reset();
     }
     if (!m_scratchpad) {
       wlr_scene_node_reparent(&m_tree->node, group.output()->viewRoot());
@@ -3505,6 +3567,12 @@ namespace umbriel {
       changed = true;
     }
     if (changed) {
+      // Position changes can alter rules without moving a window. Include dialogs outside the layout membership.
+      for (const auto& view : m_server->views()) {
+        if (view != nullptr && view->workspace() == this) {
+          view->refreshStateRuleEffects();
+        }
+      }
       m_server->scheduleIpcWorkspacesEvent();
     }
   }

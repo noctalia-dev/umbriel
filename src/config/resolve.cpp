@@ -253,6 +253,22 @@ namespace umbriel {
     return rule != nullptr ? rule->workspaceAxis : WorkspaceAxis::Vertical;
   }
 
+  bool resolveWorkspaceCaptureBlocked(
+      const Config& config, std::optional<std::string_view> name, size_t index, const OutputIdentity* output
+  ) {
+    return std::ranges::any_of(config.workspaceRules, [&](const WorkspaceConfig& rule) {
+      if (!rule.blockCapture.value_or(false)) {
+        return false;
+      }
+      if (!rule.index) {
+        return name && rule.name == *name;
+      }
+      return static_cast<size_t>(*rule.index - 1) == index
+          && (rule.output.empty()
+              || (output != nullptr && outputNameMatch(*output, rule.output) != OutputNameMatch::None));
+    });
+  }
+
   bool workspaceRuleTargetExists(const Config& config, const WorkspaceConfig& rule) {
     if (!rule.output.empty()) {
       const auto* inventory = workspaceInventoryForOutput(config, rule.output);

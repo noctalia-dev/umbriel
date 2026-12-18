@@ -2918,6 +2918,20 @@ UMBRIEL_TEST(outputFocusAtStartupLoadsAndDefaultsOff) {
   CHECK(containsDiagnostic(store, "ignoring output.DP-1.focus_at_startup (expected boolean)"));
 }
 
+UMBRIEL_TEST(workspaceCaptureProtectionLoadsAndRefreshesOnReload) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write("[[workspace]]\nname = \"private\"\nblock_capture = true\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().workspaceRules.front().blockCapture.value_or(false));
+  file.write("[[workspace]]\nname = \"private\"\nblock_capture = false\n");
+  const auto changed = store.reload();
+  CHECK(changed.success);
+  CHECK(changed.effects.workspaceLayout);
+  CHECK(!store.config().workspaceRules.front().blockCapture.value_or(true));
+}
+
 UMBRIEL_TEST(globalWorkspaceDeclarationsValidateUniquenessAndFields) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();

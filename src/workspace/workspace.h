@@ -113,11 +113,13 @@ namespace umbriel {
     // automatic placement must not send windows or focus to a blank screen.
     bool onPoweredOutput() const;
     void detachFromGroup();
-    void attachToGroup(WorkspaceGroup& group);
+    void attachToGroup(WorkspaceGroup& group, size_t index);
     bool transferred() const { return m_transferred; }
     size_t index() const { return m_index; }
     bool active() const { return m_active; }
     bool scratchpad() const { return m_scratchpad; }
+    bool captureBlocked() const;
+    void rememberCaptureContext();
     const std::shared_ptr<const DisplacedWorkspace>& displacedWorkspace() const { return m_displacedWorkspace; }
     std::shared_ptr<WorkspaceLaunchAnchor> reserveForLaunch() const { return m_launchAnchor; }
     bool launchReserved() const { return m_launchAnchor.use_count() > 1; }
@@ -407,7 +409,7 @@ namespace umbriel {
     void resumeScrollHoverFocus() { m_scrollHoverFocusDeferred = false; }
 
   private:
-    void transferTo(WorkspaceGroup& group);
+    void transferTo(WorkspaceGroup& group, size_t index);
     void syncFloatingLayer();
     bool hasMinimizeFadeAbove(const View& view) const;
     friend class WorkspaceGroup;
@@ -474,6 +476,9 @@ namespace umbriel {
     std::string m_id;
     std::string m_name;
     size_t m_index = 0;
+    // Keep positional privacy tied to the last output while this workspace is detached.
+    std::optional<OwnedOutputIdentity> m_captureOutput;
+    size_t m_captureIndex = 0;
     bool m_named = false;
     WorkspaceOrigin m_origin = WorkspaceOrigin::Anonymous;
     bool m_persistent = false;

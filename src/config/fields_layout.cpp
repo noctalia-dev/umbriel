@@ -301,6 +301,7 @@ namespace umbriel {
               }
           ),
           registry::boolean("persistent", &WorkspaceConfig::persistent),
+          registry::boolean("block_capture", &WorkspaceConfig::blockCapture),
           registry::integer("order", -100000, 100000, &WorkspaceConfig::order),
           registry::table("layout", &WorkspaceConfig::layout, layoutFields<WorkspaceLayoutOverrides>()),
       };
