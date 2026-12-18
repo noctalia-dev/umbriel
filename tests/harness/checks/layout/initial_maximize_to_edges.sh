@@ -161,7 +161,7 @@ assert_tiled_pair() {
 workspace=1
 for mode in master dwindle; do
   workspace=$((workspace + 1))
-  "$UMBRIEL" msg workspace-switch "$workspace" > /dev/null
+  "$UMBRIEL" msg workspace-switch --index "$workspace" > /dev/null
   "$UMBRIEL" msg workspace-set-layout "$mode" > /dev/null
   first="$mode-edges-first"
   second="$mode-edges-second"
@@ -185,11 +185,11 @@ for mode in master dwindle; do
   assert_tiled_pair
 
   # A tile moving between workspaces takes the same path; the scrolling source keeps its own edge maximize.
-  "$UMBRIEL" msg window-move-to-workspace 1 > /dev/null
+  "$UMBRIEL" msg window-move-to-workspace --index 1 > /dev/null
   maximize_first
   "$UMBRIEL" msg window-focus "$second_id" > /dev/null
-  "$UMBRIEL" msg window-move-to-workspace "$workspace" > /dev/null
-  "$UMBRIEL" msg workspace-switch "$workspace" > /dev/null
+  "$UMBRIEL" msg window-move-to-workspace --index "$workspace" > /dev/null
+  "$UMBRIEL" msg workspace-switch --index "$workspace" > /dev/null
   arrival=moving
   assert_tiled_pair
   if ! "$UMBRIEL" windows --json | jq -e 'any(.[]; .title == "edges-ruled" and .maximized_to_edges)' > /dev/null; then

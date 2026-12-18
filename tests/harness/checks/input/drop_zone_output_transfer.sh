@@ -36,7 +36,7 @@ done
 "$UMBRIEL_FRACTIONAL_CLIENT" output-region 480 300 >"$UMBRIEL_RUNTIME_DIR/output-region.log" 2>&1 &
 title_bar_wait_box output-region 480x300+173+109
 "$UMBRIEL_POINTER_CLIENT" 2304 720 move 400 95 press 272 move 1800 200 move 2303 250 release 272
-title_bar_wait_field output-region workspace HEADLESS-2:1
+title_bar_wait_field output-region output HEADLESS-2
 title_bar_wait_field output-region region right
 title_bar_wait_box output-region 500x532+1796+36
 "$UMBRIEL" msg window-clear-region >/dev/null

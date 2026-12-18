@@ -52,6 +52,10 @@ namespace umbriel {
           state.rejected = true;
           return state;
         }
+        if (!actionFlagTakesValue(mask)) {
+          state.seenFlags |= mask;
+          continue;
+        }
         if (index + 1 >= words.size()) {
           state.pendingFlag = word;
           return state;
@@ -258,6 +262,9 @@ namespace umbriel {
       case ActionArgKind::FractionDelta:
       case ActionArgKind::ArrangeLayout:
       case ActionArgKind::Workspace:
+      case ActionArgKind::WorkspaceSwitch:
+      case ActionArgKind::WorkspaceDestination:
+      case ActionArgKind::WorkspaceReturnHome:
       case ActionArgKind::Output:
       case ActionArgKind::OptionalOutput:
       case ActionArgKind::OptionalScratchpad:
@@ -284,6 +291,9 @@ namespace umbriel {
     constexpr std::optional<size_t> workspacePositionalIndex(ActionArgKind kind) {
       switch (kind) {
       case ActionArgKind::Workspace:
+      case ActionArgKind::WorkspaceSwitch:
+      case ActionArgKind::WorkspaceDestination:
+      case ActionArgKind::WorkspaceReturnHome:
         return 0;
       case ActionArgKind::WorkspaceMoveToOutput:
         return 1;
@@ -312,59 +322,64 @@ namespace umbriel {
           }
         }
       };
-      // A positional workspace word is an index when it is all digits, so a digit-only name is reachable through
-      // `--name` alone.
       auto emitWorkspace = [&](const std::vector<std::string>& list) {
         for (const std::string& value : list) {
-          if (!value.starts_with("--") && !allDigits(value)) {
+          if (!value.starts_with("--")) {
             emit(value, "workspace");
           }
         }
       };
 
-      // `parseWorkspaceSelector` takes exactly one of a positional workspace or `--name`, so each suppresses the
-      // other's candidates.
+      // Disjoint workspace selector: bare positional is always a global name; `--index` is always a local position.
       const std::optional<size_t> workspaceIndex = workspacePositionalIndex(spec.argKind);
-      const bool workspaceByName = (args.seenFlags & kActionFlagName) != 0;
-      const bool workspaceByPosition = workspaceIndex.has_value() && args.positional.size() > *workspaceIndex;
-      // One word past what the kind reads leaves the grammar with nothing, so a surplus positional rejects the line
-      // and no flag is offered behind it. `spawn` reads an unbounded tail and is exempt.
+      const bool workspaceByIndex = (args.seenFlags & kActionFlagIndex) != 0;
+      const bool workspaceByName = workspaceIndex.has_value() && args.positional.size() > *workspaceIndex;
+      const bool returnAll = (args.seenFlags & kActionFlagAll) != 0;
       const std::optional<size_t> arity = actionPositionalArity(spec.argKind);
       const bool tooManyPositionals = arity.has_value() && args.positional.size() > *arity;
-      // Two workspace selectors are a line the parser refuses, so nothing after them completes.
-      const bool bothSelectors = workspaceByPosition && workspaceByName;
+      const bool bothSelectors =
+          (workspaceByName && workspaceByIndex) || (returnAll && (workspaceByName || workspaceByIndex));
 
       // `spawn` hands its whole tail to the shell, so a word of it that starts with "--" is the shell's, not a flag.
       if (spec.argKind != ActionArgKind::Command) {
         if (args.rejected || tooManyPositionals || bothSelectors) {
           return CompletionOutcome::Candidates;
         }
-        // `scanArgs` only records a flag the action accepts, so a pending flag always names the family to read.
         if (!args.pendingFlag.empty()) {
           const unsigned pending = actionFlagMask(args.pendingFlag);
           if (pending == kActionFlagOutput) {
             emitAll(values.outputs.items(), "output");
           } else if (pending == kActionFlagWindow) {
             emitAll(values.windows.items(), "window");
-          } else if (!workspaceByPosition) {
-            emitAll(values.workspaces.items(), "workspace");
           }
           return CompletionOutcome::Candidates;
         }
         if (isFlagWord(partial)) {
           const unsigned flags = actionAllowedFlags(spec.argKind);
-          // `parseActionPayload` only reaches a workspace selector through `--output` when one is already there, so the
-          // transfer target completes after the destination and the selector rather than before them.
-          const bool outputReachable =
-              spec.argKind != ActionArgKind::WorkspaceMoveToOutput || workspaceByPosition || workspaceByName;
+          const bool outputReachable = !workspaceIndex.has_value() || workspaceByIndex;
           if ((flags & kActionFlagOutput) != 0 && (args.seenFlags & kActionFlagOutput) == 0 && outputReachable) {
             emit(kActionFlagOutputWord, "target output");
           }
           if ((flags & kActionFlagWindow) != 0 && (args.seenFlags & kActionFlagWindow) == 0) {
             emit(kActionFlagWindowWord, "target window");
           }
-          if ((flags & kActionFlagName) != 0 && (args.seenFlags & kActionFlagName) == 0 && !workspaceByPosition) {
-            emit(kActionFlagNameWord, "workspace name");
+          if ((flags & kActionFlagIndex) != 0
+              && (args.seenFlags & kActionFlagIndex) == 0
+              && !workspaceByName
+              && !returnAll) {
+            emit(kActionFlagIndexWord, "output-local 1-based position");
+          }
+          if ((flags & kActionFlagCreate) != 0 && (args.seenFlags & kActionFlagCreate) == 0 && !workspaceByIndex) {
+            emit(kActionFlagCreateWord, "create named workspace if absent");
+          }
+          if ((flags & kActionFlagPull) != 0 && (args.seenFlags & kActionFlagPull) == 0 && !workspaceByIndex) {
+            emit(kActionFlagPullWord, "pull workspace to focused output");
+          }
+          if ((flags & kActionFlagAll) != 0
+              && (args.seenFlags & kActionFlagAll) == 0
+              && !workspaceByName
+              && !workspaceByIndex) {
+            emit(kActionFlagAllWord, "return all away workspaces");
           }
           return CompletionOutcome::Candidates;
         }
@@ -478,7 +493,10 @@ namespace umbriel {
       case ActionArgKind::WindowMoveBy:
         return CompletionOutcome::Candidates;
       case ActionArgKind::Workspace:
-        if (index == *workspaceIndex && !workspaceByName) {
+      case ActionArgKind::WorkspaceSwitch:
+      case ActionArgKind::WorkspaceDestination:
+      case ActionArgKind::WorkspaceReturnHome:
+        if (index == *workspaceIndex && !workspaceByIndex && !returnAll) {
           emitWorkspace(values.workspaces.items());
         }
         return CompletionOutcome::Candidates;
@@ -486,7 +504,7 @@ namespace umbriel {
         if (index == 0) {
           emitPositional(values.outputs.items(), "output");
           emit(kCurrentOutputWord, "the output under the pointer");
-        } else if (index == *workspaceIndex && !workspaceByName) {
+        } else if (index == *workspaceIndex && !workspaceByIndex) {
           emitWorkspace(values.workspaces.items());
         }
         return CompletionOutcome::Candidates;

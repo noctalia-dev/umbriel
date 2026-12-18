@@ -219,7 +219,7 @@ verify_layout() {
 }
 
 verify_layout dwindle
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 finish_animations
 "$UMBRIEL" msg workspace-set-layout master > /dev/null
 finish_animations
@@ -227,7 +227,7 @@ verify_layout master
 
 # A client may acknowledge the configure but keep rendering its old size. Once the hold times out and windows_move
 # completes, the survivor is drawn 1:1 at the size it drew instead of stretched to its tile.
-"$UMBRIEL" msg workspace-switch 3 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 3 > /dev/null
 finish_animations
 readonly STALE_LOG="$UMBRIEL_RUNTIME_DIR/close-configure-stale-survivor.log"
 HOLD_SIZE=1 "$UMBRIEL_FRACTIONAL_CLIENT" close-configure-stale-survivor 640 720 \

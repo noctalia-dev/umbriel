@@ -40,38 +40,43 @@ Programs run an [action](actions.md) with a typed request instead of the words p
 
 `umbriel msg <action> [args...]` parses its words and sends this same request. The reply is `{"ok": null}` or `{"err": "..."}`. A field that the action does not take, a missing required field, a wrong JSON type, or an empty string is rejected with the field named in the error. Optional fields are left out rather than sent empty.
 
-| Argument form (see [Actions](actions.md#argument-forms)) | Fields                                                                                                           |
-| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `<cmd...>`                                               | `command`: string, run through the shell                                                                         |
-| submap `<name>`                                          | `submap`: string                                                                                                 |
-| `<fraction>`                                             | `fraction`: number                                                                                               |
-| `<delta>`                                                | `delta`: number                                                                                                  |
-| `<workspace> [--output <output>]`                        | `workspace`: a position number, or a name string even when it has only digits; optional `output`: string         |
-| `<output>`, `[<output>]`                                 | `output`: string, required or optional as in the argument form                                                   |
-| `<window-id>`, `[<window-id>]`                           | `window`: string, required or optional as in the argument form                                                   |
-| `[<scratchpad>]`                                         | optional `scratchpad`: string                                                                                    |
-| effect `set`                                             | `effect`: string; optional `window` (window and border effects) or `output` (screen effects)                     |
-| effect `cycle`                                           | optional `pool`: string; optional `window` or `output` as for `set`                                              |
-| `<nits> [--output <output>]`                             | `nits`: number; optional `output`: string                                                                        |
-| layout mode                                              | `layout`: `"scrolling"`, `"dwindle"`, `"master"`, `"stacking"`, or `"toggle"`; with `"toggle"`, optional `cycle` |
-| arrangement layout                                       | `layout`: `"scrolling"`, `"dwindle"`, or `"master"` for `workspace-arrange`                                      |
-| `<normal\|tabbed>`                                       | `display`: `"normal"` or `"tabbed"`                                                                              |
-| `<index>`                                                | `index`: integer                                                                                                 |
-| `[skip-confirmation]`                                    | optional `skip_confirmation`: boolean                                                                            |
-| region                                                   | `region`: string                                                                                                 |
-| `<anchor> <x> <y> [--window <window-id>]`                | `anchor`: string; `x`, `y`: integers; optional `window`: string                                                  |
-| `<delta-x> <delta-y> [--window <window-id>]`             | `dx`, `dy`: integers; optional `window`: string                                                                  |
+`umbriel msg` prints an `err` reply to stderr and exits with status 1. `window-focus-left`, `window-focus-right`, `window-focus-up`, and `window-focus-down` reply with `{"err": "no focusable window in that direction"}` when there is no window to move to, so a script can stop at the edge of the layout.
 
-`workspace-move-to-output` requires a `destination` string (connector, monitor identity, or `current`). Optional `workspace` and `output` fields select the source using the same types as `workspace-switch`; `output` requires `workspace`.
+| Argument form (see [Actions](actions.md#argument-forms)) | Fields                                                                                                                                                                                                                                                                                    |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<cmd...>`                                               | `command`: string, run through the shell                                                                                                                                                                                                                                                  |
+| submap `<name>`                                          | `submap`: string                                                                                                                                                                                                                                                                          |
+| `<fraction>`                                             | `fraction`: number                                                                                                                                                                                                                                                                        |
+| `<delta>`                                                | `delta`: number                                                                                                                                                                                                                                                                           |
+| workspace selector                                       | `workspace`: a position number (1 to 64) or a name string, even an all-digit one; optional `output`: string, with a position only. `workspace-switch` also takes optional `create` and `pull` booleans, and the window and column moves to a workspace take `create`; both require a name |
+| `<output>`, `[<output>]`                                 | `output`: string, required or optional as in the argument form                                                                                                                                                                                                                            |
+| `<window-id>`, `[<window-id>]`                           | `window`: string, required or optional as in the argument form                                                                                                                                                                                                                            |
+| `[<scratchpad>]`                                         | optional `scratchpad`: string                                                                                                                                                                                                                                                             |
+| effect `set`                                             | `effect`: string; optional `window` (window and border effects) or `output` (screen effects)                                                                                                                                                                                              |
+| effect `cycle`                                           | optional `pool`: string; optional `window` or `output` as for `set`                                                                                                                                                                                                                       |
+| `<nits> [--output <output>]`                             | `nits`: number; optional `output`: string                                                                                                                                                                                                                                                 |
+| layout mode                                              | `layout`: `"scrolling"`, `"dwindle"`, `"master"`, `"stacking"`, or `"toggle"`; with `"toggle"`, optional `cycle`                                                                                                                                                                          |
+| arrangement layout                                       | `layout`: `"scrolling"`, `"dwindle"`, or `"master"` for `workspace-arrange`                                                                                                                                                                                                               |
+| `<normal\|tabbed>`                                       | `display`: `"normal"` or `"tabbed"`                                                                                                                                                                                                                                                       |
+| `<index>`                                                | `index`: integer                                                                                                                                                                                                                                                                          |
+| `[skip-confirmation]`                                    | optional `skip_confirmation`: boolean                                                                                                                                                                                                                                                     |
+| region                                                   | `region`: string                                                                                                                                                                                                                                                                          |
+| `<anchor> <x> <y> [--window <window-id>]`                | `anchor`: string; `x`, `y`: integers; optional `window`: string                                                                                                                                                                                                                           |
+| `<delta-x> <delta-y> [--window <window-id>]`             | `dx`, `dy`: integers; optional `window`: string                                                                                                                                                                                                                                           |
+
+`workspace-move-to-output` requires a `destination` string (connector, monitor identity, or `current`). Optional `workspace` and `output` fields select the source as in `workspace-switch`, without `create` or `pull`; `output` requires a position `workspace`.
 
 ```json
-{"cmd":"action","action":"workspace-move-to-output","destination":"current","workspace":"WEB","output":"DP-1"}
+{"cmd":"action","action":"workspace-move-to-output","destination":"current","workspace":"chat"}
+{"cmd":"action","action":"workspace-move-to-output","destination":"current","workspace":2,"output":"DP-1"}
 ```
 
 `cycle` is an array of two or more distinct layout names. Value ranges match the argument forms. For example:
 
 ```json
 {"cmd":"action","action":"workspace-switch","workspace":2,"output":"DP-1"}
+{"cmd":"action","action":"workspace-switch","workspace":"music","create":true,"pull":true}
+{"cmd":"action","action":"window-move-to-workspace","workspace":"3","create":true}
 {"cmd":"action","action":"workspace-set-layout","layout":"toggle","cycle":["scrolling","master"]}
 {"cmd":"action","action":"workspace-arrange","layout":"master"}
 {"cmd":"action","action":"session-quit","skip_confirmation":true}
@@ -295,6 +300,31 @@ Availability reports feed freshness. Gain, smoothing, and source selection belon
 
 Disconnect, malformed or oversized input, or 250 ms without a snapshot closes the feed and clears all bands and availability. Lock and inactive sessions also disconnect the producer and reject audio until active and unlocked. Reconnect with a fresh snapshot to resume. Use a dedicated socket client; `umbriel msg` does not provide this streaming interface.
 
+## Live screen-effect uniforms
+
+External applications can supply numeric uniforms to the selected screen effect on a specific output. Use a dedicated Unix socket connection to `$UMBRIEL_SOCKET` and send complete newline-delimited JSON snapshots:
+
+```json
+{
+  "cmd": "effect-uniforms",
+  "version": 1,
+  "kind": "screen",
+  "output": "DP-1",
+  "uniforms": [
+    { "name": "strength", "type": "float", "value": 0.5 },
+    { "name": "offset", "type": "vec2", "value": [0.1, 0.2] }
+  ]
+}
+```
+
+Only version 1 is accepted, with exactly the five fields shown. The output must be an enabled connector name, not a monitor identity. Each snapshot contains one to four uniforms with distinct GLSL identifier names of at most 31 characters; the `umbriel_` prefix is reserved. Types are `float`, `vec2`, `vec3`, and `vec4`. Values are finite numbers representable as floats: a scalar for `float`, or an array of the corresponding length for a vector.
+
+Each request, including its newline, is limited to 4,096 bytes. The first accepted snapshot claims exclusive ownership of the output for that connection. Different outputs can have separate producers. Wait for `{"ok":true}` before sending the next snapshot; the reply acknowledges acceptance, not presentation. The latest complete snapshot replaces the previous one and is sampled at effect-frame time, subject to `effects.max_fps`. Unchanged values and values not read by the selected shader do not request extra frames.
+
+Keep sending snapshots while the feed is active, including when values are unchanged. Disconnect or 250 ms without a snapshot clears the feed. Removing the output also clears its feed. Requests are rejected while the session is locked or inactive.
+
+Declare matching uniforms in the screen shader. The compositor supplies only uniforms used by that shader. Missing custom numeric values are zero, including after disconnect and on outputs without a feed. A value with a mismatched GLSL type is ignored. The optional `uniform float umbriel_live_available;` is 1 while a snapshot is available and 0 otherwise; use it to select a fallback when the producer is absent. The feed does not select a screen effect or change input coordinates. Select the effect separately using configuration or an [effect action](effects.md#runtime-selection).
+
 ## Inspection commands
 
 `umbriel outputs`, `umbriel color`, `umbriel tearing`, `umbriel layers`, and `umbriel keyboard-layouts` print human-readable state. Each accepts `--json`.
@@ -307,6 +337,10 @@ Disconnect, malformed or oversized input, or 250 ms without a snapshot closes th
 
 `umbriel config set`, `config get`, and `config unset` manage [runtime overrides](configuration.md#runtime-overrides). Their requests are `{"cmd":"config-set","args":["<key>","<value>"]}`, `{"cmd":"config-get","args":["<key>"]}`, and `{"cmd":"config-unset","args":["<key>"]}` (or `["--all"]`).
 
+`umbriel config dump` (`{"cmd":"config-dump"}`) returns `{"base": ..., "overrides": ..., "runtime_overrides": ..., "effective": ..., "overrides_path": ...}` so a client can inspect the resolved base configuration separately from persisted and runtime overrides.
+
+`{"cmd":"config-overrides","set":{...},"unset":[...],"unset_all":false}` applies a batch of dotted-key JSON assignments and removals to the `--overrides` file in one transaction: Umbriel validates the candidate without runtime overrides before atomically writing (or removing when empty) the overrides file, then reloads the live configuration. Setting `include` or aliasing the base config or an include is rejected.
+
 ## Shell completions
 
 `umbriel completions <bash|zsh|fish>` prints a completion script. Packages install it for bash, zsh, and fish under `share/bash-completion/completions`, `share/zsh/site-functions`, and `share/fish/vendor_completions.d` with no further setup; an uninstalled build can eval it instead:
@@ -317,7 +351,7 @@ eval "$(umbriel completions zsh)"        # zsh
 umbriel completions fish | source        # fish
 ```
 
-Completion covers every action and its arguments, every IPC subcommand and its flags, the `config` subcommands (`validate`, `schema`, `set`, `get`, `unset`), `subscribe` event names, and `completions` shells. Action arguments complete the vocabulary their parser accepts: layout modes and `toggle` sequences, window regions, stacking anchors, `normal`/`tabbed`, scratchpad and submap names, effect preset and pool names, and `--output`/`--window`/`--name` flags that the action takes.
+Completion covers every action and its arguments, every IPC subcommand and its flags, the `config` subcommands (`validate`, `schema`, `set`, `get`, `unset`, `dump`), `subscribe` event names, and `completions` shells. Action arguments complete the vocabulary their parser accepts: layout modes and `toggle` sequences, window regions, stacking anchors, `normal`/`tabbed`, scratchpad and submap names, effect preset and pool names, and `--output`/`--window`/`--index`/`--create`/`--pull`/`--all` flags that the action takes.
 
 Configured names (outputs, workspaces, scratchpads, submaps, effect presets and pools) come from the configuration file and need no session. Output names, window ids, workspace names, and effect pool names also come from the running compositor when it answers within a 120 ms budget that covers the whole request (connect, send, and reply); a stopped or absent compositor simply leaves those arguments out. Set `UMBRIEL_COMPLETE_LIVE=0` to skip that query entirely. `umbriel complete -- <word>...` is the callback the scripts use: it prints `candidate<TAB>description` lines, or exits 2 for a path (`-c`) and 3 for a command line (`spawn`, the startup `-s` flag), which the shell completes itself.
 

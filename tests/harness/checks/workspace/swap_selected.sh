@@ -108,7 +108,7 @@ fi
 
 # Workspace ONE: three windows with a moved split, so only a replayed split tree
 # lands on the same boxes. Workspace THREE holds a single window.
-accepts workspace-switch ONE --output HEADLESS-1
+accepts workspace-switch ONE
 spawn_client left
 wait_for_windows 1
 spawn_client top
@@ -117,10 +117,10 @@ spawn_client bottom
 wait_for_windows 3
 accepts window-focus "$(field_of left id)"
 accepts window-modify-primary-extent -0.15
-accepts workspace-switch THREE --output HEADLESS-1
+accepts workspace-switch THREE
 spawn_client lone
 wait_for_windows 4
-accepts workspace-switch ONE --output HEADLESS-1
+accepts workspace-switch ONE
 "$UMBRIEL" settle
 
 left_before=$(box_of left)
@@ -151,7 +151,7 @@ accepts workspace-swap THREE
 assert_box left "$three" 0 "$left_before"
 
 # Another output: THREE <-> TWO.
-accepts workspace-swap TWO --output HEADLESS-2
+accepts workspace-swap TWO
 wait_for_workspace left "$two"
 "$UMBRIEL" settle
 assert_box left "$two" "$OFFSET" "$left_before"

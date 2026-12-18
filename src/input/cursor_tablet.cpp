@@ -1,5 +1,6 @@
 #include "input/cursor.h"
 #include "input/cursor_internal.h"
+#include "input/event_time.h"
 #include "input/input_capture.h"
 #include "input/seat.h"
 #include "layer/layer_surface.h"
@@ -46,6 +47,16 @@ namespace umbriel {
     watch = wl_container_of(listener, watch, destroy);
     Cursor* cursor = watch->cursor;
     cursor->m_server->pendingReleases().forgetSource(watch->tool);
+    if (watch->emulating && watch->tipDown) {
+      cursor->processButton(watch->tool, monotonicMsec(), BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
+      wlr_seat_pointer_notify_frame(cursor->m_server->seat()->wlr());
+    }
+    // Removal ends proximity even if an implicit grab would defer a normal proximity-out.
+    wlr_tablet_tool_v2_end_grab(watch->v2);
+    wlr_send_tablet_v2_tablet_tool_proximity_out(watch->v2);
+    if (watch->inProximity) {
+      cursor->m_server->notePointerHover(nullptr);
+    }
     wl_list_remove(&watch->destroy.link);
     wl_list_remove(&watch->setCursor.link);
     std::erase_if(cursor->m_tools, [watch](const std::unique_ptr<TabletToolState>& entry) {
@@ -77,9 +88,10 @@ namespace umbriel {
     auto state = std::make_unique<TabletToolState>();
     state->cursor = this;
     state->tool = tool;
-    state->v2 = wlr_tablet_tool_create(m_server->tabletManager(), m_server->seat()->wlr(), tool);
+    // Finish the interaction before wlroots sends removed and destroys the protocol tool.
     state->destroy.notify = onToolDestroy;
     wl_signal_add(&tool->events.destroy, &state->destroy);
+    state->v2 = wlr_tablet_tool_create(m_server->tabletManager(), m_server->seat()->wlr(), tool);
     state->setCursor.notify = onToolSetCursor;
     wl_signal_add(&state->v2->events.set_cursor, &state->setCursor);
     m_tools.push_back(std::move(state));
@@ -103,8 +115,30 @@ namespace umbriel {
     state->emulating = emulating;
   }
 
-  void
-  Cursor::processTabletMotion(uint32_t timeMsec, double oldX, double oldY, TabletToolState* state, wlr_tablet* tablet) {
+  void Cursor::processTabletMotion(
+      uint32_t timeMsec, TabletToolState* state, wlr_tablet* tablet, const wlr_tablet_tool_axis_event* axis
+  ) {
+    const bool locked = refreshPointerLock();
+    const double oldX = m_cursor->x;
+    const double oldY = m_cursor->y;
+    m_server->tabletDevices().remap();
+    const bool relative =
+        state->tool->type == WLR_TABLET_TOOL_TYPE_MOUSE || state->tool->type == WLR_TABLET_TOOL_TYPE_LENS;
+    double lx = 0;
+    double ly = 0;
+    if (locked) {
+      // Map the tool without moving the locked pointer, including on proximity-in.
+      wlr_cursor_absolute_to_layout_coords(m_cursor, &tablet->base, state->x, state->y, &lx, &ly);
+    } else {
+      if (relative && axis != nullptr) {
+        wlr_cursor_move(m_cursor, &tablet->base, axis->dx, axis->dy);
+      } else {
+        wlr_cursor_warp_absolute(m_cursor, &tablet->base, state->x, state->y);
+      }
+      lx = m_cursor->x;
+      ly = m_cursor->y;
+    }
+
     wlr_tablet_v2_tablet* v2tablet = m_server->tabletDevices().v2From(tablet);
     wlr_seat* seat = m_server->seat()->wlr();
     // Emulation wholesale: no tablet-v2 handle for this device, or a compositor state (overview, grab, lock, drag) that
@@ -116,6 +150,32 @@ namespace umbriel {
         || m_server->sessionLocked()
         || seat->drag != nullptr
         || (state->emulating && state->tipDown);
+
+    // A native stroke stays with its grab even if a pointer lock starts mid-stroke.
+    if (!emulate
+        && state->v2->focused_surface != nullptr
+        && (state->tipDown || wlr_tablet_tool_v2_has_implicit_grab(state->v2))) {
+      double sx = 0;
+      double sy = 0;
+      wlr_surface* focused = state->v2->focused_surface;
+      surfaceLocalCoordinates(m_server->scene(), focused, surfaceScale(focused), lx, ly, &sx, &sy);
+      wlr_tablet_v2_tablet_tool_notify_motion(state->v2, sx, sy);
+      forwardEffectPointer();
+      return;
+    }
+
+    if (locked) {
+      setToolEmulating(state, true);
+      if (relative) {
+        if (axis != nullptr && (axis->dx != 0 || axis->dy != 0)) {
+          rememberHintBeforeRelativeMotion();
+          sendRelativeMotion(timeMsec, axis->dx, axis->dy, axis->dx, axis->dy);
+        }
+      } else if (axis == nullptr || (axis->updated_axes & (WLR_TABLET_TOOL_AXIS_X | WLR_TABLET_TOOL_AXIS_Y)) != 0) {
+        sendLockedAbsoluteMotion(&tablet->base, timeMsec, lx, ly);
+      }
+      return;
+    }
     if (emulate) {
       setToolEmulating(state, true);
       processMotion(timeMsec, oldX, oldY);
@@ -123,23 +183,11 @@ namespace umbriel {
       return;
     }
 
-    // Native implicit grab: tip or a button is held on the focused surface, so motion belongs to that surface's
-    // coordinate space even when the cursor leaves it.
-    if (state->v2->focused_surface != nullptr && (state->tipDown || wlr_tablet_tool_v2_has_implicit_grab(state->v2))) {
-      double sx = 0;
-      double sy = 0;
-      wlr_surface* focused = state->v2->focused_surface;
-      surfaceLocalCoordinates(m_server->scene(), focused, surfaceScale(focused), m_cursor->x, m_cursor->y, &sx, &sy);
-      wlr_tablet_v2_tablet_tool_notify_motion(state->v2, sx, sy);
-      forwardEffectPointer();
-      return;
-    }
-
     double sx = 0;
     double sy = 0;
     wlr_surface* surface = nullptr;
     LayerSurface* layer = nullptr;
-    View* view = m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+    View* view = m_server->viewAt(lx, ly, &surface, &sx, &sy, &layer);
     if (surface == nullptr || !wlr_surface_accepts_tablet_v2(surface, v2tablet)) {
       setToolEmulating(state, true);
       processMotion(timeMsec, oldX, oldY);
@@ -148,6 +196,7 @@ namespace umbriel {
     }
 
     // Native hover.
+    m_server->notePointerHover(view);
     setToolEmulating(state, false);
     updatePointerOutput();
     if (config().input.focus.followsMouseEnabled() && layer == nullptr && view != nullptr && view->mapped()) {
@@ -172,21 +221,13 @@ namespace umbriel {
     noteActivity();
     m_server->notifyInputActivity();
     TabletToolState* state = toolState(event->tool);
-    const double oldX = m_cursor->x;
-    const double oldY = m_cursor->y;
-    m_server->tabletDevices().remap();
-    if (event->tool->type == WLR_TABLET_TOOL_TYPE_MOUSE || event->tool->type == WLR_TABLET_TOOL_TYPE_LENS) {
-      wlr_cursor_move(m_cursor, &event->tablet->base, event->dx, event->dy);
-    } else {
-      if ((event->updated_axes & WLR_TABLET_TOOL_AXIS_X) != 0) {
-        state->x = event->x;
-      }
-      if ((event->updated_axes & WLR_TABLET_TOOL_AXIS_Y) != 0) {
-        state->y = event->y;
-      }
-      wlr_cursor_warp_absolute(m_cursor, &event->tablet->base, state->x, state->y);
+    if ((event->updated_axes & WLR_TABLET_TOOL_AXIS_X) != 0) {
+      state->x = event->x;
     }
-    processTabletMotion(event->time_msec, oldX, oldY, state, event->tablet);
+    if ((event->updated_axes & WLR_TABLET_TOOL_AXIS_Y) != 0) {
+      state->y = event->y;
+    }
+    processTabletMotion(event->time_msec, state, event->tablet, event);
     if (state->emulating) {
       return;
     }
@@ -223,11 +264,7 @@ namespace umbriel {
       state->inProximity = true;
       state->x = event->x;
       state->y = event->y;
-      const double oldX = m_cursor->x;
-      const double oldY = m_cursor->y;
-      m_server->tabletDevices().remap();
-      wlr_cursor_warp_absolute(m_cursor, &event->tablet->base, event->x, event->y);
-      processTabletMotion(event->time_msec, oldX, oldY, state, event->tablet);
+      processTabletMotion(event->time_msec, state, event->tablet, nullptr);
       return;
     }
     // Proximity out: look up without creating; an unknown tool never produced events.
@@ -251,6 +288,7 @@ namespace umbriel {
     }
     state->tipDown = false;
     state->inProximity = false;
+    m_server->notePointerHover(nullptr);
   }
 
   void Cursor::handleTabletToolTip(void* data) {

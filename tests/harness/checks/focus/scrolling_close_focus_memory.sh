@@ -185,7 +185,7 @@ for follows in off sloppy; do
 done
 
 # Closing the last window on the other output's active workspace also preserves input delivery.
-"$UMBRIEL" msg workspace-switch 2 --output HEADLESS-1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 --output HEADLESS-1 > /dev/null
 title=scroll-close-last
 "$CLIENT" "$title" 1200 700 > "$UMBRIEL_RUNTIME_DIR/$title.log" 2>&1 &
 closing_pid=$!

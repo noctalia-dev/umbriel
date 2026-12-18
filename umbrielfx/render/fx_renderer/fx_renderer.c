@@ -69,7 +69,27 @@ fx_get_texture_formats(struct wlr_renderer* wlr_renderer, uint32_t buffer_caps) 
 
 static const struct wlr_drm_format_set* fx_get_render_formats(struct wlr_renderer* wlr_renderer) {
   struct fx_renderer* renderer = fx_get_renderer(wlr_renderer);
-  return wlr_egl_get_dmabuf_render_formats(renderer->egl);
+  return &renderer->render_formats;
+}
+
+// Cursor planes take ARGB8888 with the LINEAR modifier only on some drivers,
+// and NVIDIA's EGL can sample that layout but not render to it. Passes on such
+// buffers render into a renderbuffer and fx_framebuffer_write_back copies the
+// pixels into the mapped DMA-BUF. Primary swapchains never use ARGB8888.
+static void init_render_formats(struct fx_renderer* renderer) {
+  const struct wlr_drm_format_set* egl_render = wlr_egl_get_dmabuf_render_formats(renderer->egl);
+  const struct wlr_drm_format_set* egl_texture = wlr_egl_get_dmabuf_texture_formats(renderer->egl);
+
+  const bool can_read_back =
+      renderer->exts.EXT_read_format_bgra && (renderer->is_gles3 || renderer->exts.OES_rgb8_rgba8);
+  if (can_read_back
+      && wlr_drm_format_set_has(egl_texture, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR)
+      && !wlr_drm_format_set_has(egl_render, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR)) {
+    wlr_drm_format_set_add(&renderer->readback_formats, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR);
+    wlr_log(WLR_INFO, "Rendering ARGB8888 LINEAR buffers through readback");
+  }
+
+  wlr_drm_format_set_union(&renderer->render_formats, egl_render, &renderer->readback_formats);
 }
 
 static int fx_get_drm_fd(struct wlr_renderer* wlr_renderer) {
@@ -153,6 +173,8 @@ static void fx_renderer_destroy(struct wlr_renderer* wlr_renderer) {
   wlr_egl_destroy(renderer->egl);
 
   wlr_drm_format_set_finish(&renderer->shm_texture_formats);
+  wlr_drm_format_set_finish(&renderer->render_formats);
+  wlr_drm_format_set_finish(&renderer->readback_formats);
 
   if (renderer->drm_fd >= 0) {
     close(renderer->drm_fd);
@@ -279,8 +301,16 @@ struct wlr_render_pass* fx_renderer_begin_offscreen_output_buffer_pass(
   return begin_output_buffer_pass(output, buffer, options, true);
 }
 
+bool fx_renderer_ignores_implicit_fences(struct wlr_renderer* renderer) {
+  return renderer == NULL || !wlr_renderer_is_fx(renderer) || fx_get_renderer(renderer)->egl->ignores_implicit_fences;
+}
+
 void fx_renderer_set_nvidia_sync_workaround(struct wlr_renderer* renderer, bool enabled) {
   fx_get_renderer(renderer)->nvidia_sync_workaround = enabled;
+}
+
+void fx_renderer_set_corner_shape(struct wlr_renderer* renderer, enum fx_corner_shape shape) {
+  fx_get_renderer(renderer)->corner_shape = shape;
 }
 
 GLuint fx_renderer_get_buffer_fbo(struct wlr_renderer* wlr_renderer, struct wlr_buffer* wlr_buffer) {
@@ -338,8 +368,8 @@ static int fx_get_render_time(struct wlr_render_timer* wlr_timer) {
     return -1;
   }
 
-  GLint available;
-  renderer->procs.glGetQueryObjectivEXT(timer->id, GL_QUERY_RESULT_AVAILABLE_EXT, &available);
+  GLuint available = GL_FALSE;
+  renderer->procs.glGetQueryObjectuivEXT(timer->id, GL_QUERY_RESULT_AVAILABLE_EXT, &available);
   if (!available) {
     wlr_log(WLR_ERROR, "timer was read too early, gpu isn't done!");
     wlr_egl_restore_context(&prev_ctx);
@@ -639,6 +669,7 @@ struct wlr_renderer* fx_renderer_create_egl(struct wlr_egl* egl) {
   const bool is_gles3 = gl_version != NULL && sscanf(gl_version, "OpenGL ES %d", &gles_major) == 1 && gles_major >= 3;
   renderer->is_gles3 = is_gles3;
   renderer->nvidia_sync_workaround = true;
+  renderer->corner_shape = FX_CORNER_SHAPE_SMOOTH;
   wlr_log(WLR_INFO, "GL vendor: %s", glGetString(GL_VENDOR));
   wlr_log(WLR_INFO, "GL renderer: %s", glGetString(GL_RENDERER));
   wlr_log(WLR_INFO, "Supported FX extensions: %s", exts_str);
@@ -660,6 +691,7 @@ struct wlr_renderer* fx_renderer_create_egl(struct wlr_egl* egl) {
   }
 
   renderer->exts.EXT_read_format_bgra = check_gl_ext(exts_str, "GL_EXT_read_format_bgra");
+  renderer->exts.OES_rgb8_rgba8 = check_gl_ext(exts_str, "GL_OES_rgb8_rgba8");
 
   renderer->exts.EXT_texture_type_2_10_10_10_REV =
       is_gles3 || check_gl_ext(exts_str, "GL_EXT_texture_type_2_10_10_10_REV");
@@ -705,13 +737,12 @@ struct wlr_renderer* fx_renderer_create_egl(struct wlr_egl* egl) {
     load_gl_proc(&renderer->procs.glGenQueriesEXT, "glGenQueriesEXT");
     load_gl_proc(&renderer->procs.glDeleteQueriesEXT, "glDeleteQueriesEXT");
     load_gl_proc(&renderer->procs.glQueryCounterEXT, "glQueryCounterEXT");
-    load_gl_proc(&renderer->procs.glGetQueryObjectivEXT, "glGetQueryObjectivEXT");
+    // NVIDIA's GLES driver lacks glGetQueryObjectivEXT, and from GLES 3.0 on the extension leaves
+    // glGetInteger64vEXT optional. eglGetProcAddress still returns a no-op stub for either, so pick
+    // entry points the driver must provide instead of testing for NULL.
+    load_gl_proc(&renderer->procs.glGetQueryObjectuivEXT, "glGetQueryObjectuivEXT");
     load_gl_proc(&renderer->procs.glGetQueryObjectui64vEXT, "glGetQueryObjectui64vEXT");
-    if (eglGetProcAddress("glGetInteger64vEXT")) {
-      load_gl_proc(&renderer->procs.glGetInteger64vEXT, "glGetInteger64vEXT");
-    } else {
-      load_gl_proc(&renderer->procs.glGetInteger64vEXT, "glGetInteger64v");
-    }
+    load_gl_proc(&renderer->procs.glGetInteger64vEXT, is_gles3 ? "glGetInteger64v" : "glGetInteger64vEXT");
     TRACY_FN(load_gl_proc(&renderer->procs.glGetQueryivEXT, "glGetQueryivEXT");)
   }
 
@@ -745,6 +776,7 @@ struct wlr_renderer* fx_renderer_create_egl(struct wlr_egl* egl) {
   wlr_egl_unset_current(renderer->egl);
 
   get_fx_shm_formats(renderer, &renderer->shm_texture_formats);
+  init_render_formats(renderer);
   const struct wlr_drm_format_set* render_formats = wlr_egl_get_dmabuf_render_formats(renderer->egl);
   renderer->wlr_renderer.features.output_color_transform =
       wlr_drm_format_set_get(render_formats, DRM_FORMAT_ABGR16161616F) != NULL;

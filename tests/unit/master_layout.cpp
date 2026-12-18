@@ -694,6 +694,61 @@ UMBRIEL_TEST(centerRemovingTheMasterPromotesFromTheFullerSide) {
   CHECK_EQ(fixture.layout.columnOf(stub(2)), 2);
 }
 
+UMBRIEL_TEST(centerRemovingTheLastViewOnEitherSideRebalancesTheStacks) {
+  for (const bool removeLeft : {false, true}) {
+    CenterFixture fixture;
+    fixture.addViews(removeLeft ? 5 : 4);
+    if (removeLeft) {
+      fixture.layout.removeView(stub(3));
+    }
+    fixture.layout.removeView(stub(removeLeft ? 1 : 2));
+    fixture.layout.arrange(kUsable);
+
+    const auto& columns = fixture.layout.columns();
+    CHECK_EQ(columns.size(), size_t{3});
+    if (columns.size() != 3) {
+      continue;
+    }
+    CHECK_EQ(columns[0].views.size(), size_t{1});
+    CHECK_EQ(columns[1].views.size(), size_t{1});
+    CHECK_EQ(columns[1].views.front(), stub(0));
+    CHECK_EQ(columns[2].views.size(), size_t{1});
+    CHECK_EQ(fixture.layout.targetBox(columns[0].views.front()).x, 10);
+    CHECK_EQ(fixture.layout.targetBox(columns[2].views.front()).x, 992);
+  }
+}
+
+UMBRIEL_TEST(centerRemovingFromTheShorterStackRebalancesOccupiedSides) {
+  CenterFixture fixture;
+  fixture.addViews(6);
+  fixture.layout.removeView(stub(4));
+
+  CHECK_EQ(fixture.layout.columns()[0].views.size(), size_t{2});
+  CHECK_EQ(fixture.layout.columns()[2].views.size(), size_t{2});
+}
+
+UMBRIEL_TEST(centerRemovingASideDoesNotSplitTabs) {
+  CenterFixture fixture;
+  fixture.addViews(4);
+  CHECK(fixture.layout.setTabbed(stub(1), true));
+  fixture.layout.removeView(stub(2));
+
+  CHECK_EQ(fixture.layout.columns().size(), size_t{2});
+  CHECK_EQ(fixture.layout.columnOf(stub(1)), fixture.layout.columnOf(stub(3)));
+}
+
+UMBRIEL_TEST(centerRemovingASideRespectsDeliberatelyUnbalancedStacks) {
+  CenterFixture fixture;
+  fixture.addViews(7);
+  CHECK(fixture.layout.consume(stub(2), -1));
+  CHECK(fixture.layout.consume(stub(4), -1));
+  fixture.layout.removeView(stub(6));
+
+  CHECK_EQ(fixture.layout.columns().size(), size_t{2});
+  CHECK_EQ(fixture.layout.columns()[0].views.size(), size_t{3});
+  CHECK_EQ(fixture.layout.columns()[1].views.size(), size_t{3});
+}
+
 UMBRIEL_TEST(centerSnapshotRoundTripsTheSecondStack) {
   CenterFixture source;
   source.addViews(3);

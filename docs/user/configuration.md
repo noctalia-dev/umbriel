@@ -87,6 +87,17 @@ Overrides live in memory only. They are never written to a file and last until t
 
 `config unset <key>` drops one override so the file or default applies again, and `config unset --all` drops every override.
 
+## Persisted overrides file
+
+Start Umbriel with `--overrides <file>` to layer a sparse TOML override file after `config.toml` and its includes, and below runtime overrides:
+
+```sh
+umbriel --overrides ~/.local/state/example/umbriel.toml
+umbriel config validate -c ~/.config/umbriel/config.toml --overrides ~/.local/state/example/umbriel.toml
+```
+
+A missing override file is valid at startup and watched for creation or edits. Without `--overrides`, Umbriel ignores external override files. Programs such as a settings application can read the resolved base and override layers with `config-dump` and persist validated batch changes with `config-overrides` over [IPC](ipc.md#config-commands) without modifying `config.toml`. The overrides path may not alias `config.toml` or any included file.
+
 ## General
 
 ```toml
@@ -118,7 +129,7 @@ honor_restored_maximize = false
 | `attach_modal_dialogs`       | bool         | `true`                    | Attach a modal dialog to its parent, so it follows the parent and holds its input. See [Dialogs](window-states.md#dialogs).                                                          |
 | `honor_restored_maximize`    | bool         | `false`                   | Honor maximize requests an application makes while its window opens, until it acknowledges its opening layout.                                                                       |
 
-`Xwayland` must be installed and available on `PATH` when X11 support is enabled. It starts when the first X11 application connects.
+`Xwayland` must be installed and available on `PATH` when X11 support is enabled. It starts when the first X11 application connects. See [X11 applications](xwayland.md) for an overview and for running xwayland-satellite instead.
 
 X11 bounding shapes clip windows to their visible regions, including holes and separate rectangles. Shape changes apply while the window is open and are preserved in overview previews, window captures, and close animations. Input shapes remain independent, so a click-through overlay can keep drawing its visible widgets.
 
@@ -239,7 +250,7 @@ Values use the keyboard chord syntax from [Keybinds](keybinds.md); an empty stri
 
 An override takes priority over the approved stored trigger and the application's preferred trigger. It does not change the stored preference; removing it restores that preference. New shortcut IDs still require [physical approval](security.md#global-shortcut-approval). Explicit overrides can assign printable keys, so choose them carefully.
 
-Configured keybinds in the default submap, Ctrl+Alt+Escape, and VT-switch chords remain reserved. Live shortcut conflicts follow registration order. Reloading rebinds affected sessions and stops any held activation whose binding changed. `Mod` follows `general.mod_key`, including its native or nested default.
+Configured keybinds in the default submap, Ctrl+Alt+Escape, and VT-switch chords remain reserved. When multiple sessions of an application use the same remembered approval, shortcut ID and key combination, each receives the shortcut. Other live shortcut conflicts follow registration order. Reloading rebinds affected sessions and stops any held activation whose binding changed. `Mod` follows `general.mod_key`, including its native or nested default.
 
 ## Scratchpads
 

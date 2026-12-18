@@ -19,6 +19,7 @@
 #include <utility>
 #include <variant>
 #include <vector>
+#include <xkbcommon/xkbcommon-keysyms.h>
 
 using umbriel::ConfigDiagnostic;
 using umbriel::ConfigStore;
@@ -1121,12 +1122,11 @@ UMBRIEL_TEST(keybindTablePreservesWorkspaceReferenceKinds) {
 
   file.write(
       "[keybinds]\n"
-      "\"Mod+2\" = \"workspace-switch 2\"\n"
-      "\"Mod+Ctrl+2\" = 'workspace-switch --name 2'\n"
+      "\"Mod+2\" = \"workspace-switch --index 2\"\n"
+      "\"Mod+Ctrl+2\" = \"workspace-switch 2\"\n"
   );
   CHECK(store.reload().success);
   CHECK_EQ(store.config().keybinds.size(), size_t{2});
-
   bool foundPosition = false;
   bool foundNumericName = false;
   for (const auto& bind : store.config().keybinds) {
@@ -1316,10 +1316,12 @@ close_buttons = false
 [overview.spread]
 all_workspaces = false
 all_outputs = false
+workspace_strip = false
 )");
   CHECK(store.reload().success);
   const auto& spread = store.config().overview.spread;
   CHECK(!spread.allWorkspaces && !spread.allOutputs);
+  CHECK(!spread.workspaceStrip);
   CHECK(!store.config().overview.titles);
   CHECK(!store.config().overview.closeButtons);
 
@@ -1836,6 +1838,31 @@ UMBRIEL_TEST(hoverRaisesLoadsAndDefaultsEnabled) {
   file.write("[input.focus]\n");
   CHECK(store.reload().success);
   CHECK(store.config().input.focus.hoverRaises);
+}
+
+UMBRIEL_TEST(hoverRaiseDelayLoadsAndDefaultsImmediate) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+
+  file.write("[input.focus]\nhover_raise_delay_ms = 500\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().input.focus.hoverRaiseDelayMs, 500);
+  CHECK(!containsDiagnostic(store, "unknown key input.focus.hover_raise_delay_ms"));
+
+  file.write("[input.focus]\nhover_raise_delay_ms = -1\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().input.focus.hoverRaiseDelayMs, 0);
+  CHECK(containsDiagnostic(store, "input.focus.hover_raise_delay_ms = -1 out of range"));
+
+  file.write("[input.focus]\nhover_raise_delay_ms = 10001\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().input.focus.hoverRaiseDelayMs, 10000);
+  CHECK(containsDiagnostic(store, "input.focus.hover_raise_delay_ms = 10001 out of range"));
+
+  file.write("[input.focus]\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().input.focus.hoverRaiseDelayMs, 0);
 }
 
 UMBRIEL_TEST(outputNamesDifferingOnlyByCaseAreRejectedAsDuplicates) {
@@ -2913,39 +2940,37 @@ UMBRIEL_TEST(outputFocusAtStartupLoadsAndDefaultsOff) {
   CHECK(containsDiagnostic(store, "ignoring output.DP-1.focus_at_startup (expected boolean)"));
 }
 
-UMBRIEL_TEST(dynamicNamedWorkspaceDeclarationsReserveEmptySentinelCapacity) {
+UMBRIEL_TEST(globalWorkspaceDeclarationsValidateUniquenessAndFields) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
   store.setRootPath(file.path(), true);
 
-  const auto declarations = [](size_t count, std::string_view prefix, std::string_view output = {}) {
-    std::string text;
-    for (size_t index = 0; index < count; ++index) {
-      text += "[[workspace]]\nname = \"" + std::string(prefix) + std::to_string(index) + "\"\n";
-      if (!output.empty()) {
-        text += "output = \"" + std::string(output) + "\"\n";
-      }
-    }
-    return text;
-  };
-
-  file.write("[output.DP-1]\nworkspaces = \"dynamic\"\n\n[[workspace]]\nname = \"chat\"\n");
+  file.write(
+      "[output.DP-1]\nworkspaces = [\"1\", \"2\"]\n"
+      "[output.DP-2]\nworkspaces = [\"3\", \"4\"]\n"
+      "[[workspace]]\nname = \"gaming\"\nhome_output = \"DP-2\"\npersistent = false\norder = 10\n"
+  );
   CHECK(store.reload().success);
-  CHECK_EQ(store.config().workspaceRules.size(), size_t{1});
+  const auto declared = umbriel::resolveDeclaredWorkspaces(store.config());
+  CHECK_EQ(declared.size(), size_t{5});
+  CHECK(!declared[4].persistent);
+  CHECK_EQ(declared[4].homeOutput, std::string{"DP-2"});
+  CHECK_EQ(declared[4].order, 10);
 
-  file.write(declarations(63, "global-"));
-  CHECK(store.reload().success);
-
-  file.write(declarations(64, "global-"));
+  // Duplicate workspace name across outputs is a load error.
+  file.write("[output.DP-1]\nworkspaces = [\"1\", \"2\"]\n[output.DP-2]\nworkspaces = [\"2\", \"3\"]\n");
   CHECK(!store.reload().success);
-  CHECK(containsDiagnostic(store, "exceeds the limit of 63 named workspaces for unscoped dynamic outputs"));
+  CHECK(containsDiagnostic(store, "duplicates global workspace name"));
 
-  file.write("[workspaces]\nempty_above = true\n\n" + declarations(63, "global-"));
+  // `output` on a `name` rule is rejected in favor of `home_output`.
+  file.write("[[workspace]]\nname = \"chat\"\noutput = \"DP-1\"\n");
   CHECK(!store.reload().success);
-  CHECK(containsDiagnostic(store, "exceeds the limit of 62 named workspaces for unscoped dynamic outputs"));
+  CHECK(containsDiagnostic(store, "home_output"));
 
-  file.write(declarations(63, "left-", "DP-1") + declarations(63, "right-", "DP-2"));
-  CHECK(store.reload().success);
+  // `persistent` / `order` on an `index` rule is rejected.
+  file.write("[[workspace]]\nindex = 1\npersistent = false\n");
+  CHECK(!store.reload().success);
+  CHECK(containsDiagnostic(store, "apply only to named workspaces"));
 }
 
 UMBRIEL_TEST(semanticColorsLoadFromTheirOwnSection) {
@@ -6335,6 +6360,174 @@ UMBRIEL_TEST(deepIncludeChainStopsAtDepthLimit) {
   CHECK(!reloaded.success);
   CHECK(containsDiagnostic(store, "include depth limit"));
   std::filesystem::remove_all(dir);
+}
+
+UMBRIEL_TEST(persistedOverridesLayerWatchAndAtomicCommit) {
+  namespace overrides = umbriel::configoverrides;
+  const TempConfig file;
+  const auto overridesPath =
+      std::filesystem::temp_directory_path() / ("umbriel-persisted-overrides-" + std::to_string(getpid()) + ".toml");
+  std::filesystem::remove(overridesPath);
+  file.write("[layout]\ngap = 10\n");
+
+  ConfigStore& store = umbriel::configStore();
+  // Without --overrides, persistent commit is refused.
+  store.load(file.path().c_str());
+  std::string errors;
+  CHECK(!store.commitPersistedOverrides(overrideOf("layout.gap", "20"), true, errors).success);
+  CHECK(!std::filesystem::exists(overridesPath));
+
+  // Missing overrides file is valid at startup and added to watch paths.
+  store.load(file.path().c_str(), overridesPath.c_str());
+  CHECK_EQ(store.config().layout.gap, 10);
+  CHECK(store.persistedOverrides().empty());
+  CHECK(std::ranges::find(store.watchPaths(), overridesPath) != store.watchPaths().end());
+
+  // Valid commit persists atomically, updates effective, and preserves base.
+  CHECK(store.commitPersistedOverrides(overrideOf("layout.gap", "24"), true, errors).success);
+  CHECK_EQ(store.config().layout.gap, 24);
+  CHECK(std::filesystem::exists(overridesPath));
+  const auto baseDoc = overrides::documentWithDefaults(store.base());
+  const auto activeDoc = overrides::activeDocument(store.effective(), store.config());
+  CHECK_EQ(baseDoc["layout"]["gap"], 10);
+  CHECK_EQ(activeDoc["layout"]["gap"], 24);
+
+  // Invalid commit is rejected without touching active config or disk.
+  CHECK(!store.commitPersistedOverrides(overrideOf("layout.gaps", "99"), true, errors).success);
+  CHECK_EQ(store.config().layout.gap, 24);
+
+  // Ephemeral runtime overrides sit above persisted overrides and cannot mask an invalid persisted value.
+  CHECK(store.applyOverrides(overrideOf("layout.gap", "36"), true, errors).success);
+  CHECK_EQ(store.config().layout.gap, 36);
+  CHECK(!store.commitPersistedOverrides(overrideOf("layout.gap", "\"bad\""), true, errors).success);
+  CHECK_EQ(store.config().layout.gap, 36);
+  CHECK(store.applyOverrides({}, false, errors).success);
+  CHECK_EQ(store.config().layout.gap, 24);
+
+  // Reload picks up persisted overrides from disk.
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().layout.gap, 24);
+
+  // Empty persisted commit removes the overrides file and restores base.
+  CHECK(store.commitPersistedOverrides({}, false, errors).success);
+  CHECK_EQ(store.config().layout.gap, 10);
+  CHECK(!std::filesystem::exists(overridesPath));
+}
+
+UMBRIEL_TEST(keybindAliasesRespectIncludeOrder) {
+  const TempConfig file;
+  file.writeInclude("[keybinds]\n'Shift+Ctrl+Return' = 'close'\n'Shift+Ctrl+Space' = 'unbind'\n");
+  file.write(
+      "[include]\nfiles = ['"
+      + file.includeName()
+      + "']\n[keybinds]\n'Ctrl+Shift+Return' = 'unbind'\n'Ctrl+Shift+Space' = 'spawn restored'\n"
+  );
+  auto& store = umbriel::configStore();
+  store.load(file.path().c_str());
+  CHECK_EQ(store.config().keybinds.size(), 1U);
+  CHECK(std::ranges::any_of(store.config().keybinds, [](const auto& bind) { return bind.keysym == XKB_KEY_space; }));
+}
+
+UMBRIEL_TEST(keybindUnbindTombstoneRemovesBothPhasesAndIsolatesSubmaps) {
+  const TempConfig file;
+  const auto overridesPath =
+      std::filesystem::temp_directory_path() / ("umbriel-unbind-overrides-" + std::to_string(getpid()) + ".toml");
+  std::filesystem::remove(overridesPath);
+  file.write(
+      "[general]\nmod_key = \"Super\"\n"
+      "[keybinds]\n"
+      "\"Mod+Space\" = { action = \"spawn launcher\", release = \"spawn released\" }\n"
+      "\"submap[resize],Mod+Space\" = \"spawn resize-launcher\"\n"
+      "\"Super+Return\" = \"spawn base-term\"\n"
+  );
+
+  ConfigStore& store = umbriel::configStore();
+  store.load(file.path().c_str(), overridesPath.c_str());
+  const auto countSpaceIn = [&](std::string_view submap) {
+    return std::ranges::count_if(store.config().keybinds, [&](const umbriel::Keybind& kb) {
+      return kb.submap == submap && kb.keysym == XKB_KEY_space;
+    });
+  };
+  CHECK_EQ(countSpaceIn(""), 2);
+  CHECK_EQ(countSpaceIn("resize"), 1);
+
+  // Exercise both directions of the symbolic modifier alias.
+  toml::table next;
+  toml::table keybinds;
+  keybinds.insert("Super+Space", "unbind");
+  keybinds.insert("Mod+Return", "spawn override-term");
+  next.insert("keybinds", std::move(keybinds));
+  std::string errors;
+  CHECK(store.commitPersistedOverrides(std::move(next), true, errors).success);
+  CHECK(store.diagnostics().empty());
+  // Both press and release phases in default submap are gone; resize submap is untouched.
+  CHECK_EQ(countSpaceIn(""), 0);
+  CHECK_EQ(countSpaceIn("resize"), 1);
+  // Override won over base's "Super+Return" regardless of alphabetical key order.
+  const auto retBind = std::ranges::find_if(store.config().keybinds, [](const umbriel::Keybind& kb) {
+    return kb.submap.empty() && kb.keysym == XKB_KEY_Return;
+  });
+  CHECK(retBind != store.config().keybinds.end());
+  CHECK_EQ(std::get<umbriel::SpawnArg>(retBind->payload).command, "override-term");
+
+  CHECK(store.commitPersistedOverrides({}, false, errors).success);
+  CHECK_EQ(countSpaceIn(""), 2);
+  std::filesystem::remove(overridesPath);
+}
+
+UMBRIEL_TEST(jsonAssignmentConvertsTypesAndRejectsNull) {
+  namespace overrides = umbriel::configoverrides;
+  std::string error;
+  const auto key = overrides::parseKey("layout.gap", error);
+  CHECK(key.has_value());
+  const auto intAssign = overrides::jsonAssignment(*key, nlohmann::json(16), error);
+  CHECK(intAssign.has_value());
+  CHECK_EQ((*intAssign)["layout"]["gap"].value<int64_t>(), 16);
+
+  CHECK(!overrides::jsonAssignment(*key, nlohmann::json(nullptr), error).has_value());
+  const uint64_t tooLarge = static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) + 1;
+  CHECK(!overrides::jsonAssignment(*key, nlohmann::json(tooLarge), error).has_value());
+  CHECK(!overrides::jsonAssignment(*key, nlohmann::json::array({tooLarge}), error).has_value());
+
+  const auto rulesKey = overrides::parseKey("window_rule", error);
+  CHECK(rulesKey.has_value());
+  const nlohmann::json rules =
+      nlohmann::json::array({{{"match", {{"app_id", "firefox"}}}, {"default_floating", true}}});
+  const auto rulesAssign = overrides::jsonAssignment(*rulesKey, rules, error);
+  CHECK(rulesAssign.has_value());
+  const auto rulesJson = overrides::toJson(*rulesAssign);
+  CHECK_EQ(rulesJson["window_rule"], rules);
+}
+
+UMBRIEL_TEST(persistedOverridesRejectRootIncludeAndSymlinkAliases) {
+  const TempConfig file;
+  const std::string includeBytes = "[layout]\ngap = 12\n";
+  const std::string baseBytes = std::format("[include]\nfiles = [\"{}\"]\n", file.includeName());
+  file.writeInclude(includeBytes);
+  file.write(baseBytes);
+
+  const auto symlinkAlias =
+      std::filesystem::temp_directory_path() / ("umbriel-base-symlink-" + std::to_string(getpid()) + ".toml");
+  std::filesystem::remove(symlinkAlias);
+  std::filesystem::create_symlink(file.path(), symlinkAlias);
+
+  const auto readAll = [](const std::filesystem::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  };
+
+  ConfigStore& store = umbriel::configStore();
+  std::string errors;
+  const std::filesystem::path includePath = file.path().parent_path() / file.includeName();
+  for (const auto& alias : {file.path(), symlinkAlias, includePath}) {
+    store.load(file.path().c_str(), alias.c_str());
+    CHECK(!store.commitPersistedOverrides(overrideOf("layout.gap", "24"), true, errors).success);
+    CHECK(!store.commitPersistedOverrides({}, false, errors).success);
+    CHECK_EQ(readAll(file.path()), baseBytes);
+    CHECK_EQ(readAll(includePath), includeBytes);
+  }
+
+  std::filesystem::remove(symlinkAlias);
 }
 
 int main() { return RUN_TESTS(); }

@@ -76,7 +76,7 @@ fi
 "$UMBRIEL" settle
 
 ws=$(workspace_of)
-if [[ $ws != HEADLESS-2:* ]]; then
+if [[ $("$UMBRIEL" windows --json | jq -r '.[0].output') != HEADLESS-2 ]]; then
   echo "the window did not move to HEADLESS-2: workspace $ws"
   exit 1
 fi

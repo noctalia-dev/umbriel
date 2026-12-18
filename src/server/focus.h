@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <optional>
 
+struct wl_event_source;
+struct wlr_scene_node;
 struct wlr_surface;
 
 namespace umbriel {
@@ -19,6 +21,16 @@ namespace umbriel {
     View* view = nullptr;
     SsdFramePart part = SsdFramePart::None;
     uint32_t edges = 0;
+  };
+
+  // One scene walk at a layout point. viewAt and ssdFrameAt both resolve from it, so a caller that needs both for the
+  // same point walks the scene once. It is only valid until the scene changes.
+  struct SceneHit {
+    double lx = 0;
+    double ly = 0;
+    wlr_scene_node* node = nullptr;
+    double sx = 0;
+    double sy = 0;
   };
 
   // Why focus is moving. The reason decides whether the layout scrolls to reveal the newly focused window, which is not
@@ -37,6 +49,7 @@ namespace umbriel {
     Refocus,      // workspace/output switch, layer unfocus, floating refocus after closing
     XdgActivation,
     ForeignActivation,
+    MinimizeHandoff, // transfer focus while deferring the successor's raise
   };
 
   // Who holds keyboard focus, and everything that has to change when that moves. Focus is not one piece of state. It is
@@ -51,6 +64,9 @@ namespace umbriel {
 
     void focusView(View* view, FocusReason reason = FocusReason::Startup);
     void xwaylandHintsChanged(View* view);
+    // A hit test reports continuous hover; a real re-entry can restart a cancelled dwell.
+    void notePointerHover(View* view, bool entered = false);
+    void cancelHoverRaise();
 
     // A data-device drag suppresses seat keyboard enters while its grab is
     // active. Replay the view whose activation chrome already won once that
@@ -91,8 +107,13 @@ namespace umbriel {
 
     // Hit-test the scene. Returns the view under the point, or nullptr with `layer` set when a layer surface is there
     // instead. `surface` receives the wlr_surface under the point in either case, with `sx`/`sy` surface-local.
-    std::optional<SsdFrameHit> ssdFrameAt(double lx, double ly) const;
-    View* viewAt(double lx, double ly, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer = nullptr);
+    SceneHit sceneHitAt(double lx, double ly) const;
+    std::optional<SsdFrameHit> ssdFrameAt(double lx, double ly) const { return ssdFrameAt(sceneHitAt(lx, ly)); }
+    std::optional<SsdFrameHit> ssdFrameAt(const SceneHit& hit) const;
+    View* viewAt(double lx, double ly, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer = nullptr) {
+      return viewAt(sceneHitAt(lx, ly), surface, sx, sy, layer);
+    }
+    View* viewAt(const SceneHit& hit, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer = nullptr);
 
   private:
     [[nodiscard]] bool retainCurrentKeyboardFocus();
@@ -100,7 +121,14 @@ namespace umbriel {
     // The window chosen while an exclusive layer held the seat, or null when it can no longer take focus.
     [[nodiscard]] View* takeDeferredView();
 
+    void armHoverRaise();
+    void disarmHoverRaise();
+    static int onHoverRaiseTimer(void* data);
+    void applyHoverRaise();
+
     Server& m_server;
+    View* m_hoverRaiseView = nullptr;
+    wl_event_source* m_hoverRaiseTimer = nullptr;
     View* m_deferredView = nullptr;
     FocusReason m_deferredReason = FocusReason::Startup;
     // The last raise decision focusView made. retainCurrentKeyboardFocus replays it, so a focus kept through a

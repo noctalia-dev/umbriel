@@ -44,6 +44,12 @@ configure_file(
   output: 'umbriel_data_dir.h',
   configuration: umbriel_data_dir_config,
 )
+init_system = get_option('init')
+systemd_session_services = init_system in ['all', 'systemd']
+dinit_session_services = init_system in ['all', 'dinit']
+session_services_config = configuration_data()
+session_services_config.set10('UMBRIEL_SYSTEMD_SESSION_SERVICES', systemd_session_services)
+configure_file(output: 'umbriel_session_services.h', configuration: session_services_config)
 add_project_arguments(
   '-DWLR_USE_UNSTABLE',
   language: 'c',
@@ -134,8 +140,6 @@ add_project_arguments(
   '-DUMBRIEL_HAS_LCMS2=' + lcms2_dep.found().to_int().to_string(),
   language: ['c', 'cpp'],
 )
-# sd-bus reads the systemd-localed keymap a keyboard without XKB config uses.
-libsystemd_dep = dependency('libsystemd', version: '>=243', required: get_option('localed'))
 xcb_dep = dependency('xcb')
 xcb_icccm_dep = dependency('xcb-icccm')
 xcb_ewmh_dep = dependency('xcb-ewmh')
@@ -148,7 +152,6 @@ if native_drm_policy_supported
 endif
 add_project_arguments(
   '-DUMBRIEL_HAS_NATIVE_DRM_POLICY=' + native_drm_policy_supported.to_int().to_string(),
-  '-DUMBRIEL_HAS_SD_BUS=' + libsystemd_dep.found().to_int().to_string(),
   language: 'cpp',
 )
 
@@ -208,6 +211,25 @@ capture_scale_protocol_c = custom_target(
   'umbriel-capture-scale-v1-protocol.c',
   input: 'protocols/umbriel-capture-scale-v1.xml',
   output: 'umbriel-capture-scale-v1-protocol.c',
+  command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+)
+
+output_region_capture_server_h = custom_target(
+  'umbriel-output-region-capture-v1-server-protocol.h',
+  input: 'protocols/umbriel-output-region-capture-v1.xml',
+  output: 'umbriel-output-region-capture-v1-server-protocol.h',
+  command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+)
+output_region_capture_client_h = custom_target(
+  'umbriel-output-region-capture-v1-client-protocol.h',
+  input: 'protocols/umbriel-output-region-capture-v1.xml',
+  output: 'umbriel-output-region-capture-v1-client-protocol.h',
+  command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
+)
+output_region_capture_protocol_c = custom_target(
+  'umbriel-output-region-capture-v1-protocol.c',
+  input: 'protocols/umbriel-output-region-capture-v1.xml',
+  output: 'umbriel-output-region-capture-v1-protocol.c',
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
 
@@ -876,6 +898,7 @@ core_sources = files(
   'src/core/fdlimit.cpp',
   'src/core/log.cpp',
   'src/core/private_state_file.cpp',
+  'src/core/scheduling.cpp',
   'src/config/config.cpp',
   'src/config/fields.cpp',
   'src/config/fields_animation.cpp',
@@ -907,6 +930,7 @@ core_sources = files(
   'src/server/server_config.cpp',
   'src/server/server_events.cpp',
   'src/server/capture_scale_protocol.cpp',
+  'src/server/output_region_capture_protocol.cpp',
   'src/server/toplevel_icon_protocol.cpp',
   'src/server/server_keybinds.cpp',
   'src/server/server_lock.cpp',
@@ -916,11 +940,13 @@ core_sources = files(
   'src/server/touch_devices.cpp',
   'src/server/dmabuf_implicit_barrier.cpp',
   'src/server/syncobj_acquire_barrier.cpp',
+  'src/server/syncobj_bufferless_commit.cpp',
   'src/server/syncobj_superseded_release.cpp',
   'src/server/syncobj_unmap_release.cpp',
   'src/server/actions.cpp',
   'src/server/effects.cpp',
   'src/output/output.cpp',
+  'src/output/scanout_surface.cpp',
   'src/output/output_zoom.cpp',
   'src/output/hdr_metadata.cpp',
   'src/output/colorimetry.cpp',
@@ -974,6 +1000,7 @@ core_sources = files(
   'src/layer/layer_surface.cpp',
   'src/scene/surface_blur.cpp',
   'src/scene/surface_shape.cpp',
+  'src/scene/update_batch.cpp',
   'src/scene/hint_rect.cpp',
   'src/scene/border_rect.cpp',
   'src/scene/surface_shadow.cpp',
@@ -991,6 +1018,7 @@ core_sources = files(
   'src/lock/session_lock.cpp',
   'src/overview/overview.cpp',
   'src/overview/mirrors.cpp',
+  'src/overview/surface_mirror.cpp',
   'src/overview/spread.cpp',
   'src/workspace/workspace.cpp',
   'src/workspace/workspace_group.cpp',
@@ -1031,7 +1059,6 @@ umbriel_core_deps = [
   libdrm_dep,
   libdisplay_info_dep,
   native_drm_policy_deps,
-  libsystemd_dep,
   nlohmann_json_dep,
   layer_shell_protocol_dep,
   xcb_dep,
@@ -1053,6 +1080,9 @@ umbriel_core = static_library(
     global_shortcuts_protocol_c,
     capture_scale_server_h,
     capture_scale_protocol_c,
+    output_region_capture_server_h,
+    output_region_capture_protocol_c,
+    ext_image_capture_source_client_c,
     toplevel_icon_server_h,
     toplevel_icon_protocol_c,
     ext_foreign_toplevel_list_protocol_c,
@@ -1105,6 +1135,7 @@ install_data(
 )
 
 umbriel_session_config = configuration_data()
+umbriel_session_config.set('UMBRIEL_INIT', init_system)
 umbriel_session_config.set(
   'UMBRIEL_EXECUTABLE',
   get_option('prefix') / get_option('bindir') / 'umbriel',
@@ -1118,41 +1149,62 @@ start_umbriel = configure_file(
   install_mode: 'rwxr-xr-x',
 )
 if build_tests
-  test_session_config = configuration_data()
-  test_session_config.set('UMBRIEL_EXECUTABLE', '/bin/sh')
-  test_start_umbriel = configure_file(
-    input: 'data/start-umbriel.in',
-    output: 'test-start-umbriel',
-    configuration: test_session_config,
-  )
+  test_launchers = {}
+  foreach init_mode : ['all', 'systemd', 'dinit', 'none']
+    test_session_config = configuration_data()
+    test_session_config.set('UMBRIEL_EXECUTABLE', '/bin/sh')
+    test_session_config.set('UMBRIEL_INIT', init_mode)
+    test_launchers += {
+      init_mode: configure_file(
+        input: 'data/start-umbriel.in',
+        output: 'test-start-umbriel-' + init_mode,
+        configuration: test_session_config,
+      ),
+    }
+  endforeach
   test(
     'session-launcher',
     find_program('bash'),
-    args: [files('tests/session_launcher.sh'), start_umbriel, test_start_umbriel],
+    args: [files('tests/session_launcher.sh'), test_launchers['all']],
+  )
+  test(
+    'session-packaging',
+    find_program('python3'),
+    args: [
+      files('tests/session_packaging.py'),
+      meson.current_build_dir(),
+      init_system,
+      test_launchers['all'],
+      test_launchers['systemd'],
+      test_launchers['dinit'],
+      test_launchers['none'],
+    ],
   )
 endif
-configure_file(
-  input: 'data/umbriel.service.in',
-  output: 'umbriel.service',
-  configuration: umbriel_session_config,
-  install_dir: get_option('prefix') / 'lib' / 'systemd' / 'user',
-)
-
-install_data(
-  'data/umbriel-session.target',
-  'data/umbriel-shutdown.target',
-  install_dir: get_option('prefix') / 'lib' / 'systemd' / 'user',
-)
-
-install_data(
-  'data/dinit/umbriel',
-  install_dir: get_option('prefix') / 'lib' / 'dinit.d' / 'user',
-  install_tag: 'runtime',
-)
-install_data(
-  'data/dinit/umbriel-session',
-  install_dir: get_option('prefix') / 'lib' / 'dinit.d' / 'user',
-)
+if systemd_session_services
+  configure_file(
+    input: 'data/umbriel.service.in',
+    output: 'umbriel.service',
+    configuration: umbriel_session_config,
+    install_dir: get_option('prefix') / 'lib' / 'systemd' / 'user',
+  )
+  install_data(
+    'data/umbriel-session.target',
+    'data/umbriel-shutdown.target',
+    install_dir: get_option('prefix') / 'lib' / 'systemd' / 'user',
+  )
+endif
+if dinit_session_services
+  install_data(
+    'data/dinit/umbriel',
+    install_dir: get_option('prefix') / 'lib' / 'dinit.d' / 'user',
+    install_tag: 'runtime',
+  )
+  install_data(
+    'data/dinit/umbriel-session',
+    install_dir: get_option('prefix') / 'lib' / 'dinit.d' / 'user',
+  )
+endif
 
 install_data(
   'examples/config.toml',

@@ -226,6 +226,7 @@ namespace umbriel {
     WindowSetRegion,
     WindowClearRegion,
     WorkspaceArrange,
+    WorkspaceReturnHome,
     SpawnFloating,
     Count,
   };
@@ -244,13 +245,11 @@ namespace umbriel {
     return !name.empty() && name != "disable" && !name.contains(']');
   }
 
-  // A positional workspace word is a 1-based index when it is all digits, so a name made only of digits has to go
-  // through `--name`.
   inline bool allDigits(std::string_view word) {
-    return std::ranges::all_of(word, [](char value) { return value >= '0' && value <= '9'; });
+    return !word.empty() && std::ranges::all_of(word, [](char value) { return value >= '0' && value <= '9'; });
   }
 
-  // The workspace index a positional word denotes, or nullopt when the word is not a usable one.
+  // Parses a 1-based workspace position from `--index <N>`.
   inline std::optional<size_t> workspaceSelectorIndex(std::string_view word) {
     if (!allDigits(word)) {
       return std::nullopt;
@@ -278,7 +277,9 @@ namespace umbriel {
   using WorkspaceReference = std::variant<WorkspaceIndex, WorkspaceName>;
   struct WorkspaceArg {
     WorkspaceReference reference;
-    std::string output; // empty = positions use the cursor-preferred output, names resolve globally
+    std::string output; // only valid with WorkspaceIndex; empty = cursor-preferred output
+    bool create = false;
+    bool pull = false;
     bool operator==(const WorkspaceArg&) const = default;
   };
   struct OutputArg {
@@ -289,6 +290,11 @@ namespace umbriel {
     std::string destination;
     std::optional<WorkspaceArg> workspace; // absent = the active workspace
     bool operator==(const WorkspaceMoveToOutputArg&) const = default;
+  };
+  struct WorkspaceReturnHomeArg {
+    std::optional<WorkspaceArg> workspace; // absent = active workspace unless `all` is set
+    bool all = false;
+    bool operator==(const WorkspaceReturnHomeArg&) const = default;
   };
   struct ScratchpadArg {
     std::string name; // empty = the implicit default scratchpad
@@ -367,7 +373,7 @@ namespace umbriel {
       std::monostate, SpawnArg, SubmapArg, FractionArg, WorkspaceArg, OutputArg, ScratchpadArg, WindowIdArg,
       LayoutModeArg, ArrangeLayoutArg, ColumnDisplayArg, TabIndexArg, QuitArg, OverviewModeArg, EffectWindowArg,
       EffectScreenArg, EffectCursorArg, SdrWhiteArg, WindowMoveToArg, WindowMoveByArg, WindowRegionArg,
-      WorkspaceMoveToOutputArg>;
+      WorkspaceMoveToOutputArg, WorkspaceReturnHomeArg>;
 
   struct Keybind {
     // What triggers the bind.
@@ -420,7 +426,10 @@ namespace umbriel {
     Submap,
     Fraction,
     Workspace,
+    WorkspaceSwitch,
+    WorkspaceDestination,
     WorkspaceMoveToOutput,
+    WorkspaceReturnHome,
     Output,
     OptionalOutput,
     OptionalScratchpad,
@@ -500,14 +509,20 @@ namespace umbriel {
   // The one table mapping an argument kind to the flags it accepts, so the parser and completion agree.
   inline constexpr std::string_view kActionFlagOutputWord = "--output";
   inline constexpr std::string_view kActionFlagWindowWord = "--window";
-  inline constexpr std::string_view kActionFlagNameWord = "--name";
+  inline constexpr std::string_view kActionFlagIndexWord = "--index";
+  inline constexpr std::string_view kActionFlagCreateWord = "--create";
+  inline constexpr std::string_view kActionFlagPullWord = "--pull";
+  inline constexpr std::string_view kActionFlagAllWord = "--all";
   inline constexpr unsigned kActionFlagOutput = 1U << 0;
   inline constexpr unsigned kActionFlagWindow = 1U << 1;
-  inline constexpr unsigned kActionFlagName = 1U << 2;
+  inline constexpr unsigned kActionFlagIndex = 1U << 2;
+  inline constexpr unsigned kActionFlagCreate = 1U << 3;
+  inline constexpr unsigned kActionFlagPull = 1U << 4;
+  inline constexpr unsigned kActionFlagAll = 1U << 5;
   unsigned actionAllowedFlags(ActionArgKind kind);
   // The mask a flag word selects, or 0 when the word is no argument flag. The inverse of the words above.
   unsigned actionFlagMask(std::string_view word);
-  // A primary or secondary extent: 0.1 up to the widest scrolling column.
+  bool actionFlagTakesValue(unsigned flagMask);
   bool validActionFraction(double fraction);
   // A signed, non-zero extent change of at most 0.9.
   bool validActionFractionDelta(double delta);

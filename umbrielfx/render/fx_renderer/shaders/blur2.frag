@@ -6,6 +6,8 @@
 #error "Missing shader preamble"
 #endif
 
+// Unconditional highp: some drivers (NVIDIA) pick mediump through
+// GL_FRAGMENT_PRECISION_HIGH even when highp exists, which breaks the noise hash.
 precision highp float;
 
 varying highp vec2 v_texcoord;
@@ -153,12 +155,11 @@ void main() {
     color = clamp(color, 0.0, 1.0);
   }
 #if CORNERS
-  float quad_corner_alpha = corner_alpha(
-      size - 0.5, position + 0.25, false, radius_top_left, radius_top_right, radius_bottom_left, radius_bottom_right
-  );
+  float quad_corner_alpha =
+      corner_alpha(size, position, false, radius_top_left, radius_top_right, radius_bottom_left, radius_bottom_right);
   float clip_corner_alpha = corner_alpha(
-      clip_size - 1.0, clip_position + 0.5, !clip_inside, clip_radius_top_left, clip_radius_top_right,
-      clip_radius_bottom_left, clip_radius_bottom_right
+      clip_size, clip_position, !clip_inside, clip_radius_top_left, clip_radius_top_right, clip_radius_bottom_left,
+      clip_radius_bottom_right
   );
   gl_FragColor = color * alpha * quad_corner_alpha * clip_corner_alpha;
 #else

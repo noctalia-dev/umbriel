@@ -32,7 +32,8 @@ wait_for_workspace() {
 }
 
 foot --app-id=destroy-hidden sh -c 'sleep 120' > /dev/null 2>&1 &
-wait_for_workspace HEADLESS-1:2
+ws2=$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.output == "HEADLESS-1" and .index == 2) | .id')
+wait_for_workspace "$ws2"
 "$UMBRIEL" settle > /dev/null
 
 "$UMBRIEL" output-destroy HEADLESS-1 > /dev/null

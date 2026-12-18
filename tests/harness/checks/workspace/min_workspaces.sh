@@ -50,7 +50,7 @@ expect_names HEADLESS-1 "1 2 3" "floor applied on reload"
 expect_names HEADLESS-2 "1" "floor scoped to its output"
 
 # The floor is not a ceiling: occupying the last workspace still appends a trailing empty one.
-"$UMBRIEL" msg workspace-switch 3 --output HEADLESS-1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 3 --output HEADLESS-1 > /dev/null
 foot --title=min-workspaces-view sh -c 'sleep 120' > /dev/null 2>&1 &
 wait_for_windows 1
 expect_names HEADLESS-1 "1 2 3 4" "trailing empty above the floor"
@@ -93,21 +93,22 @@ position = [1280, 0]
 [[window_rule]]
 match.title = "^workspace-limit-source$"
 default_output = "HEADLESS-2"'
-"$UMBRIEL" msg workspace-switch 64 --output HEADLESS-1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 64 --output HEADLESS-1 > /dev/null
 foot --title=workspace-limit-view sleep 120 > /dev/null 2>&1 &
 wait_for_windows 1
 expect_names HEADLESS-1 "$(seq -s ' ' 64)" "trailing empty respects the limit"
 [[ $(workspace_index_of_window) == 64 ]]
-"$UMBRIEL" msg window-move-to-workspace 1 --output HEADLESS-1 > /dev/null
+"$UMBRIEL" msg window-move-to-workspace --index 1 --output HEADLESS-1 > /dev/null
 expect_names HEADLESS-1 "$(seq -s ' ' 64)" "leading empty respects the limit"
 [[ $(workspace_index_of_window) == 1 ]]
-"$UMBRIEL" msg window-move-to-workspace 64 --output HEADLESS-1 > /dev/null
+"$UMBRIEL" msg window-move-to-workspace --index 64 --output HEADLESS-1 > /dev/null
 foot --title=workspace-limit-source sleep 120 > /dev/null 2>&1 &
 wait_for_windows 2
 before_transfer=$("$UMBRIEL" windows --json)
 source_id=$(jq -r '.[] | select(.title == "workspace-limit-source") | .id' <<< "$before_transfer")
 source_workspace=$(jq -r '.[] | select(.title == "workspace-limit-source") | .workspace' <<< "$before_transfer")
-if [[ $source_workspace != HEADLESS-2:* ]]; then
+source_output=$("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "workspace-limit-source") | .output')
+if [[ $source_output != "HEADLESS-2" ]]; then
   echo "workspace transfer source did not map on HEADLESS-2: $before_transfer"
   exit 1
 fi

@@ -61,6 +61,7 @@ struct fx_gles_render_pass {
   pixman_region32_t blur_padding_region;
   bool has_blur;
   bool skip_optimized_no_blur;
+  bool defer_scratch_retirement;
   // Contains output-specific framebuffers.
   // NULL when no advanced effects like blur is being used in the current pass.
   // Call `fx_render_pass_init_offscreen_buffers` to use advanced effects.
@@ -198,6 +199,9 @@ struct fx_render_rounded_rect_grad_options {
 };
 
 struct fx_render_box_shadow_options {
+  // Physical offset from the cutout to the shadow caster.
+  float offset_x, offset_y;
+  float clip_outset;
   struct wlr_box box;
   struct clipped_fregion clipped_region;
   /* Clip region, leave NULL to disable clipping */

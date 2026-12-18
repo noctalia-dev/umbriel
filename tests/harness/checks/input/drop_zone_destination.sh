@@ -46,7 +46,7 @@ hint=$("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/destination.png" bbox 'r < 0
   exit 1
 }
 pointer_release
-title_bar_wait_field destination-independent workspace HEADLESS-2:1
+title_bar_wait_field destination-independent output HEADLESS-2
 title_bar_wait_field destination-independent region null
 title_bar_wait_field destination-independent w 480
 title_bar_wait_field destination-independent h 300
@@ -58,11 +58,11 @@ title_bar_wait_field destination-independent region null
 
 "$UMBRIEL" msg workspace-set-layout scrolling >/dev/null
 "$UMBRIEL_FRACTIONAL_CLIENT" destination-policy 480 300 >"$UMBRIEL_RUNTIME_DIR/policy.log" 2>&1 &
-title_bar_wait_field destination-policy workspace HEADLESS-1:1
+title_bar_wait_field destination-policy output HEADLESS-1
 title_bar_wait_field destination-policy floating true
 read -r x y < <(title_bar_window destination-policy | jq -r '"\(.x + .w / 2 | floor) \(.y + .h / 2 | floor)"')
 "$UMBRIEL_POINTER_CLIENT" 2560 720 move "$x" "$y" mod logo press 272 move 1920 360 release 272 mod none
-title_bar_wait_field destination-policy workspace HEADLESS-2:1
+title_bar_wait_field destination-policy output HEADLESS-2
 title_bar_wait_field destination-policy floating false
 title_bar_wait_field destination-policy region null
 # Scrolling retains the requested 480 px strip width and centers the underfull strip, then tiles its height.

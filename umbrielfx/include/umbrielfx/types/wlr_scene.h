@@ -229,6 +229,8 @@ struct wlr_scene_shadow {
   float blur_sigma;
 
   struct clipped_region clipped_region;
+  // Expand the rounded content box after output pixel alignment.
+  int clip_outset;
 };
 
 struct wlr_scene_blur {
@@ -528,6 +530,15 @@ bool wlr_scene_node_coords(struct wlr_scene_node* node, int* lx, int* ly);
  * Returns false if the observer cannot be allocated.
  */
 bool wlr_scene_node_add_update_listener(struct wlr_scene_node* node, struct wl_listener* listener);
+/**
+ * Listen for changes to what this node or its descendants accept as input that
+ * come without a visual update, such as a surface commit that changes only its
+ * input region or a change of input transparency. They damage nothing. The
+ * event data points to the changed node.
+ * The same rules as for update listeners apply.
+ * Returns false if the observer cannot be allocated.
+ */
+bool wlr_scene_node_add_input_listener(struct wlr_scene_node* node, struct wl_listener* listener);
 
 /**
  * Update an input-transparent black backdrop below node, outside its transforms
@@ -552,6 +563,9 @@ void wlr_scene_node_for_each_buffer(
  * returned node, or NULL if no node is found at that location.
  */
 struct wlr_scene_node* wlr_scene_node_at(struct wlr_scene_node* node, double lx, double ly, double* nx, double* ny);
+/** Let hit tests pass through this subtree while leaving it visible. */
+bool wlr_scene_node_set_input_transparent(struct wlr_scene_node* node, bool transparent);
+
 /** Hit-test while ignoring a subtree, without changing scene visibility or damage. */
 struct wlr_scene_node* wlr_scene_node_at_excluding(
     struct wlr_scene_node* node, double lx, double ly, double* nx, double* ny, const struct wlr_scene_node* excluded
@@ -891,6 +905,8 @@ void wlr_scene_shadow_set_color(struct wlr_scene_shadow* shadow, const float col
  * NOTE: The positioning is node-relative.
  */
 void wlr_scene_shadow_set_clipped_region(struct wlr_scene_shadow* shadow, struct clipped_region clipped_region);
+
+void wlr_scene_shadow_set_clip_outset(struct wlr_scene_shadow* shadow, int outset);
 
 /**
  * Add a node displaying a blur to the scene-graph.
@@ -1248,6 +1264,9 @@ struct wlr_scene_output_state_options {
 
   // Compose captures from an independent draw list that omits capture-excluded nodes.
   bool capture_exclusion;
+
+  // With scene blur enabled, keep aging scratch buffers but evict only to meet the idle memory budget.
+  bool defer_scratch_retirement;
 
   // Failed animation capture/composition must reject the whole output state.
   bool require_animation_success;

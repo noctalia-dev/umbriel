@@ -92,7 +92,7 @@ if ! grep -q "^key $KEY_A " "$LEFT_LOG"; then
 fi
 
 # An output with nothing to act on leaves no window active until the pointer comes back.
-"$UMBRIEL" msg workspace-switch 2 --output HEADLESS-1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 --output HEADLESS-1 > /dev/null
 move_pointer_to 1920
 "$UMBRIEL" msg overview-open > /dev/null
 "$UMBRIEL" settle

@@ -15,6 +15,7 @@ follows_mouse = "sloppy"
 follows_mouse = "off"
 follows_mouse_max_scroll = 0.5
 hover_raises = true
+hover_raise_delay_ms = 0
 ```
 
 | Value      | Behavior                                                                                                             |
@@ -28,9 +29,12 @@ hover_raises = true
 | `follows_mouse`            | `"off"` | One of the values above.                                                                                                                                              |
 | `follows_mouse_max_scroll` | unset   | How far, in viewport widths, the layout may scroll to reveal a hovered window. `0.0` allows only fully visible windows. Unset means no limit.                         |
 | `hover_raises`             | `true`  | Raise the hovered window above its neighbors. `false` keeps hover to focus only; clicks and keybinds still raise.                                                     |
+| `hover_raise_delay_ms`     | `0`     | Milliseconds to stay over a window before raising it, 0 to 10000. Focus still changes immediately. Ignored when hover raising is disabled.                            |
 | `refocus_raises`           | `true`  | Raise the refocused window above its neighbors. Applies on workspace/output switch, layer unfocus, or closing a floating window. `false` keeps refocus to focus only. |
 
+- For overlapping floating windows, try `hover_raise_delay_ms = 500` to avoid raising windows as the pointer sweeps across them. Leaving a window cancels its pending raise; clicks and keybinds still raise immediately.
 - Scrolling or rearranging the layout under a still pointer never changes focus by itself. With `"always"`, focus moves to the window under a still pointer once the layout settles.
+- With `"off"`, the pointer can rest on another monitor than the focused window. Window keybinds (focus, move, resize, fullscreen, move to output) act on the focused window; workspace keybinds act on the monitor under the pointer.
 - Dropping files or another payload onto a window focuses it, even with `"off"`. A cancelled or unaccepted drop leaves focus where it was.
 - While a dialog has focus, moving over its parent keeps the dialog focused, so the pointer can reach it.
 - Open menus, such as a tray menu, stay open while you hover other windows.
@@ -73,11 +77,13 @@ hide_on_touch = true
 client_window_drag = true
 window_drag_toggle = "none"
 mod_right_double_click = "none"
+tiled_edge_resize = false
 ```
 
 - Mod+drag moves any window. With an Umbriel [title bar](title-bars.md), dragging the bar moves it and a double-click maximizes it.
 - Floating windows resize from their edges and corners without a modifier, with or without a title bar.
 - Mod+right-drag resizes tiled windows from the nearest edge or corner.
+- With `tiled_edge_resize = true`, dragging a tiled window's border, the gap beside it, or the outermost few pixels of the window, resizes it from that edge without a modifier, and the cursor shows the resize arrows there. Double-clicking the gap between two scrolling columns gives each half the screen, side by side; between other windows it gives them equal sizes. In the scrolling layout, double-clicking an outer edge with empty space beyond it stretches the window to the screen edge; a window stretched to the full width counts as maximized, so unmaximizing it brings back its old width. Between two windows each owns its half of the gap; where two gaps cross, the drag resizes both ways. Edges the layout cannot move, such as a dwindle tile's edge at the screen, and a maximized window's edges do nothing. In the scrolling layout, shrinking a window from its left or top edge leaves no space there: on release the window slides back to where that edge started. An edge drag grows a window no larger than maximizing it; use the extent actions for a [wide column](window-states.md#wide-columns).
 - A floating window dropped mostly off-screen slides back until at least a quarter of it is visible.
 - Stacking workspaces snap windows dropped on an edge or corner; see [Drop zones](layout-stacking.md#drop-zones-and-region-placement).
 

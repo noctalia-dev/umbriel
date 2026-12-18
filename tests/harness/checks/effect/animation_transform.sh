@@ -49,7 +49,7 @@ for _ in $(seq 80); do
   sleep 0.025
 done
 [[ -n $window ]]
-home=$(jq -r '.workspace | split(":")[0]' <<< "$window")
+home=$(jq -r '.output' <<< "$window")
 if [[ $home == HEADLESS-1 ]]; then neighbour=HEADLESS-2; else neighbour=HEADLESS-1; fi
 "$UMBRIEL" clock-advance 120
 grim -s 1 -o "$home" "$IMAGE"

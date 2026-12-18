@@ -131,7 +131,7 @@ expect_field minimize-b active true
 # Activation from another workspace switches back to it.
 msg window-minimize "$A"
 wait_for_field minimize-a minimized true
-msg workspace-switch 2
+msg workspace-switch --index 2
 wait_for_field minimize-b visible false
 foreign activate
 wait_for_field minimize-a minimized false

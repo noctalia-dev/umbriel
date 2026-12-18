@@ -31,7 +31,7 @@ default_floating_size = { width = 0.5, height = 0.6 }
 | `default_maximize_to_edges`      | bool                               | Open maximized without gaps, struts, or borders.                  |
 | `default_focused`                | bool                               | Override whether the new window takes focus.                      |
 | `default_pinned`                 | bool                               | Open pinned above normal windows.                                 |
-| `attach_to_parent`               | bool, default `true`               | Let a modal dialog attach to its parent. See [Dialogs](#dialogs). |
+| `attach_to_parent`               | bool, default `true`               | Attach [dialogs and Xwayland tools](#dialogs) to a parent window. |
 
 > [!NOTE]
 > Some applications, such as Wine and Proton games, publish their title or content type only after they open. Opening rules are checked again once when that arrives; each value still applies at most once.
@@ -103,6 +103,7 @@ The name is local to a workspace. The first matching window creates the column a
 - The application's own maximize request follows [`client_maximize`](window-states.md#maximize-and-fullscreen) instead.
 - `default_focused = true` focuses and reveals a floating window that opens above a fullscreen one.
 - `default_focused = false` leaves focus where it was. In scrolling, a `default_fullscreen` or `default_maximize_to_edges` window then does not scroll the strip to itself or cover the focused column.
+- To also prevent application activation requests from taking focus, set [`focus_on_activate = false`](window-rules-behavior.md#focus-on-activation).
 - `default_pinned = true` opens the window floating and pinned.
 
 ## Open in a scratchpad
@@ -153,8 +154,8 @@ Floating windows do not count here. To ask whether no other window is on the wor
 ## Dialogs
 
 - Dialogs float by default. `default_floating = false` puts one into the layout.
-- A modal dialog [attaches to its parent](window-states.md#dialogs) and ignores placement rules. `attach_to_parent = false` keeps it an ordinary window; this is re-checked on reload.
-- A rule matching the parent also covers its dialogs. A rule matching the dialog itself wins.
+- [Modal dialogs](window-states.md#dialogs) and [fixed-size Xwayland tools](window-states.md#xwayland-tools) attach to their parent and ignore placement rules. Set `attach_to_parent = false` to manage them independently. Changes take effect on reload.
+- A rule matching the parent also covers its dialogs and tools. A rule matching the child itself wins.
 
 File pickers from the desktop portal carry the portal's app ID, such as `xdg-desktop-portal-gtk`, so match the parent application to change them:
 

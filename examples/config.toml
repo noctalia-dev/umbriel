@@ -38,6 +38,8 @@ files = []
 # nvidia_sync_workaround = false
 # Modal dialogs hang on their parent window and follow it. Turn this off to keep them ordinary windows.
 # attach_modal_dialogs = false
+# Allow application activation requests to focus windows even without a trusted activation token.
+# focus_on_activate = true
 
 # ==============================================================================
 # Lid events
@@ -77,9 +79,12 @@ files = []
 
 # ==============================================================================
 # Appearance
-# Blur uses a smaller radius than the built-in default.
 # https://docs.noctalia.dev/umbriel/appearance/
 #
+# [appearance]
+# corner_shape = "smooth" # Or "circular" for plain circular arcs.
+
+# Blur uses a smaller radius than the built-in default.
 [appearance.blur]
 radius = 3
 
@@ -167,6 +172,7 @@ radius = 3
 #
 # [input]
 # x11_input_allow = false # true lets any X11 app control the desktop without a prompt
+# tiled_edge_resize = false # true resizes tiled windows by dragging their edges
 #
 [input.keyboard]
 numlock_toggle = true
@@ -176,6 +182,7 @@ numlock_toggle = true
 # [input.focus]
 # follows_mouse = "sloppy" # "off", "sloppy", or "always"; always also refocuses after layout and workspace changes.
 # hover_raises = false # Hover focuses only; clicks and keybinds raise.
+# hover_raise_delay_ms = 500 # Focus immediately, raise after staying over a window for 500 ms.
 # refocus_raises = false # Refocused windows (workspace/output switches, unfocusing layers, etc) only focus and do not raise the window.
 
 # Confine touch input to one display.
@@ -193,6 +200,8 @@ numlock_toggle = true
 
 # ==============================================================================
 # Global shortcut overrides use exact application and shortcut IDs.
+# Sessions of the same app share a key combination when they use the same
+# remembered approval and shortcut ID.
 # An empty value disables a shortcut; new IDs still require physical approval.
 #
 # [global_shortcuts."org.example.App"]
@@ -206,6 +215,9 @@ numlock_toggle = true
 # Syntax: https://docs.noctalia.dev/umbriel/keybinds/
 # Actions: https://docs.noctalia.dev/umbriel/actions/
 [keybinds]
+
+# Remove an inherited binding (from defaults or an included file) without intercepting the key:
+# "Mod+Space" = "unbind"
 
 # Applications and session
 "Mod+Return" = { action = "spawn kitty", repeat = false }
@@ -274,31 +286,38 @@ numlock_toggle = true
 # "Mod+Shift+O" = { action = "overview-toggle spread", repeat = false }
 
 # Workspaces
+# Default binds use positional `--index` slots on the current output (for dynamic workspaces).
+# For global named workspaces (e.g. `workspaces = ["1", "2"]` or `[[workspace]]`), drop `--index`:
+#   "Mod+1" = "workspace-switch 1"            # jump to named workspace "1" on whichever output holds it
+#   "Mod+1" = "workspace-switch 1 --create"   # or create "1" on demand if not declared
+#   "Mod+Ctrl+1" = "workspace-switch 1 --pull" # move "1" onto this output, wherever it is
 # Move the whole workspace, retaining its name, layout, and windows.
 # "Mod+Ctrl+Page_Down" = "workspace-move-to-output-next"
 # "Mod+Ctrl+Page_Up" = "workspace-move-to-output-previous"
-# "Mod+Ctrl+W" = "workspace-move-to-output current WEB --output DP-1"
-# Swap the active workspace's windows with workspace 3, keeping their layout. Names stay in place.
-# "Mod+Ctrl+3" = "workspace-swap 3"
-"Mod+1" = "workspace-switch 1"
-"Mod+2" = "workspace-switch 2"
-"Mod+3" = "workspace-switch 3"
-"Mod+4" = "workspace-switch 4"
-"Mod+5" = "workspace-switch 5"
-"Mod+6" = "workspace-switch 6"
-"Mod+7" = "workspace-switch 7"
-"Mod+8" = "workspace-switch 8"
-"Mod+9" = "workspace-switch 9"
-"Mod+Shift+1" = "window-move-to-workspace 1"
-"Mod+Shift+2" = "window-move-to-workspace 2"
-"Mod+Shift+3" = "window-move-to-workspace 3"
-"Mod+Shift+4" = "window-move-to-workspace 4"
-"Mod+Shift+5" = "window-move-to-workspace 5"
-"Mod+Shift+6" = "window-move-to-workspace 6"
-"Mod+Shift+7" = "window-move-to-workspace 7"
-"Mod+Shift+8" = "window-move-to-workspace 8"
-"Mod+Shift+9" = "window-move-to-workspace 9"
-
+# "Mod+Ctrl+W" = "workspace-move-to-output current WEB"
+# Return a moved workspace (or all moved workspaces) to its home output.
+# "Mod+Ctrl+H" = "workspace-return-home"
+# "Mod+Ctrl+Shift+H" = "workspace-return-home --all"
+# Swap the active workspace's windows with position 3, keeping their layout. Names stay in place.
+# "Mod+Ctrl+3" = "workspace-swap --index 3"
+"Mod+1" = "workspace-switch --index 1"
+"Mod+2" = "workspace-switch --index 2"
+"Mod+3" = "workspace-switch --index 3"
+"Mod+4" = "workspace-switch --index 4"
+"Mod+5" = "workspace-switch --index 5"
+"Mod+6" = "workspace-switch --index 6"
+"Mod+7" = "workspace-switch --index 7"
+"Mod+8" = "workspace-switch --index 8"
+"Mod+9" = "workspace-switch --index 9"
+"Mod+Shift+1" = "window-move-to-workspace --index 1"
+"Mod+Shift+2" = "window-move-to-workspace --index 2"
+"Mod+Shift+3" = "window-move-to-workspace --index 3"
+"Mod+Shift+4" = "window-move-to-workspace --index 4"
+"Mod+Shift+5" = "window-move-to-workspace --index 5"
+"Mod+Shift+6" = "window-move-to-workspace --index 6"
+"Mod+Shift+7" = "window-move-to-workspace --index 7"
+"Mod+Shift+8" = "window-move-to-workspace --index 8"
+"Mod+Shift+9" = "window-move-to-workspace --index 9"
 # Scratchpad
 "Mod+Shift+Space" = { action = "window-move-to-scratchpad", repeat = false }
 "Mod+Space" = "scratchpad-toggle"
@@ -401,6 +420,9 @@ match.title = "^(Picture-in-Picture|Picture in picture)$"
 default_floating = true
 default_maximize = false
 default_position = { x = 20, y = 20, anchor = "bottom_right" }
+# Uncomment both to keep focus on your current window when Picture-in-Picture opens or requests activation.
+# default_focused = false
+# focus_on_activate = false
 
 [[window_rule]]
 match.title = "^notificationtoasts_.+_desktop"
@@ -440,7 +462,7 @@ default_pinned = true
 # match.app_id = "^private-app$"
 # block_capture = true
 
-# Keep one application's modal dialogs as ordinary windows.
+# Manage one application's modal dialogs and fixed-size Xwayland tools independently.
 # [[window_rule]]
 # match.app_id = "^gimp"
 # match.is_dialog = true
@@ -465,6 +487,8 @@ default_pinned = true
 # modal = false
 # A shown scratchpad hides when you switch workspace. Turn this on to keep it up across workspaces.
 # sticky = true
+# Applications launched while the scratchpad is shown join it. Turn this off to open them on the workspace under it.
+# capture_launches = false
 # Tile the scratchpad's windows instead of floating them; takes the [[workspace]] layout keys.
 # layout.mode = "dwindle"
 
@@ -522,17 +546,20 @@ blur_optimized = false
 # Built-in overview and animation values are used. The top-left hot corner opens
 # the overview after a short delay.
 # Overview: https://docs.noctalia.dev/umbriel/workspaces-overview/
+# Spread: https://docs.noctalia.dev/umbriel/spread-overview/
 # Animation: https://docs.noctalia.dev/umbriel/animation/
 #
 # [overview]
 # titles = true # Window title along the bottom of each card.
 # close_buttons = true # Close button on each card.
+# right_button_pan = true # Drag with the right button to navigate, like the middle button.
 #
 # Optional window overview preferences. all_outputs = true gathers windows on
 # the invoking screen; false keeps each monitor's windows on their own screen.
 # [overview.spread]
 # all_workspaces = true
 # all_outputs = true
+# workspace_strip = true # Live workspace miniatures: click to switch, drop a card to move it.
 #
 [hot_corners.top_left]
 enabled = true
@@ -565,8 +592,8 @@ action = "overview-open"
 # [animation.dialogs]
 # dim = 0.3
 
-# Darken unfocused windows. For translucent unfocused windows, use a window rule
-# with match.is_focused = false and opacity instead.
+# Darken unfocused windows, and unselected cards in the workspace and spread overviews.
+# For translucent unfocused windows, use a window rule with match.is_focused = false and opacity instead.
 # [animation.dim_unfocused]
 # dim = 0.2
 

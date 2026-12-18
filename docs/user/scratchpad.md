@@ -86,7 +86,7 @@ Removing a scratchpad on reload restores its windows to their saved destinations
 
 ## Layout
 
-A scratchpad arranges its windows like a workspace of its own, outside every monitor's workspace list. Its windows float by default, as in the `stacking` layout. A named scratchpad accepts the `layout` keys of a [`[[workspace]]` rule](workspaces.md#available-fields), so it can tile its windows instead:
+A scratchpad arranges its windows like a workspace of its own, outside every monitor's workspace list. Its windows float by default, as in the `stacking` layout. A named scratchpad accepts the `layout` keys of a [`[[workspace]]` rule](workspaces-configuration.md#available-fields), so it can tile its windows instead:
 
 ```toml
 [[scratchpad]]
@@ -106,6 +106,15 @@ While the scratchpad [shows one window at a time](#one-window-at-a-time), that w
 ### Launching into the open scratchpad
 
 Opening a scratchpad makes it the launch destination on that output, even when it is empty. Its backdrop appears immediately; an empty pad has no window receiving keyboard input. Window-relative bindings leave the workspace windows behind it untouched. Applications opened through `spawn` join that pad without a window rule. Launchers that pass a trusted XDG activation token can also carry this destination to a new window.
+
+Set `capture_launches = false` on a named scratchpad to keep launches out of it. A pad with `capture_launches = false` is never a launch destination: applications launched while it is shown, through `spawn`, a launcher, or one of its own windows, open on the workspace under it, whichever way the pad is shown. Windows still join it through `window-move-to-scratchpad`, a `default_scratchpad` rule, its own `spawn_when_empty`, or as a dialog of one of its windows. The implicit `default` scratchpad always captures launches. Without a `spawn_when_empty` command, such a pad has nothing to show while empty: showing it does nothing, and an emptied pad that is still open closes instead.
+
+```toml
+[[scratchpad]]
+name = "files"
+spawn_when_empty = "thunar"
+capture_launches = false
+```
 
 The destination is recorded at launch. Hiding the pad before the application maps leaves its new window hidden in that pad. Replacing it with another pad does not redirect the pending launch or give its arriving window focus.
 

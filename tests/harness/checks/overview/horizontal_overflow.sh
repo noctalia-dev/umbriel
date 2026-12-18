@@ -99,11 +99,11 @@ EOF
 
 # A client on the neighbouring workspace makes its preview identifiable by colour: the shared black workspace
 # background cannot be told apart from the backdrop.
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 spawn_client horizontal-overflow-neighbour
 wait_for_count 4
 "$UMBRIEL" settle
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 "$UMBRIEL" msg column-focus-first > /dev/null
 "$UMBRIEL" settle
 

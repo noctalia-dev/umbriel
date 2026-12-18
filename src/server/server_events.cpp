@@ -12,6 +12,7 @@
 #include "server/drm_lease.h"
 #include "server/ipc.h"
 #include "server/keyboards.h"
+#include "server/output_region_capture_protocol.h"
 #include "server/pointer_devices.h"
 #include "server/server.h"
 #include "server/server_internal.h"
@@ -167,7 +168,7 @@ namespace umbriel {
   }
 
   // Sends frame callbacks to toplevels off the rendered scene that could not be suspended (see
-  // kBackgroundFrameIntervalMs).
+  // kBackgroundFrameIntervalMs), and to presented ones no output draws while they owe a configure.
   int Server::onBackgroundFrameTimer(void* data) {
     auto* self = static_cast<Server*>(data);
     timespec now{};
@@ -177,10 +178,24 @@ namespace umbriel {
       // A presented view gets its callbacks from the outputs that draw it, including the outgoing workspace mid-slide,
       // and a background_render view from its own faster tick. A suspended one gets them only to commit a configure it
       // still owes, such as a resize while hidden.
-      if (!view->mapped()
-          || view->presented()
-          || view->backgroundRender()
-          || (view->suspended() && !view->configureOutstanding())) {
+      if (!view->mapped() || view->backgroundRender() || (view->suspended() && !view->configureOutstanding())) {
+        continue;
+      }
+      if (view->presented()) {
+        // No output draws a surface clipped off every output, so wlroots sends it no callbacks; tick it only while it
+        // owes a configure, or a client that renders on the callback never commits it.
+        if (view->configureOutstanding()) {
+          wlr_scene_node_for_each_buffer(
+              &view->sceneTree()->node,
+              [](wlr_scene_buffer* buffer, int /*sx*/, int /*sy*/, void* userData) {
+                wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(buffer);
+                if (sceneSurface != nullptr && buffer->primary_output == nullptr) {
+                  wlr_surface_send_frame_done(sceneSurface->surface, static_cast<timespec*>(userData));
+                }
+              },
+              &now
+          );
+        }
         continue;
       }
       view->forEachSurface(
@@ -636,6 +651,10 @@ namespace umbriel {
     watch->server = self;
     watch->session = session;
     watch->output = wlr_output_try_from_ext_image_capture_source_v1(session->source);
+    if (watch->output == nullptr) {
+      // A region source shares its output's frames, so it counts as capturing that output.
+      watch->output = OutputRegionCaptureProtocol::outputFromSource(session->source);
+    }
     watch->destroy.notify = onImageCopySessionDestroy;
     wl_signal_add(&session->events.destroy, &watch->destroy);
     self->m_imageCopySessions.push_back(std::move(watch));
@@ -741,14 +760,16 @@ namespace umbriel {
         break;
       }
       case WLR_EXT_WORKSPACE_V1_REQUEST_ACTIVATE: {
-        if (Workspace* workspace = workspaceFromHandle(request->activate.workspace)) {
+        if (Workspace* workspace = workspaceFromHandle(request->activate.workspace);
+            workspace != nullptr && workspace->group() != nullptr) {
           workspace->group()->activate(workspace);
           refocus(workspace->group()->output());
         }
         break;
       }
       case WLR_EXT_WORKSPACE_V1_REQUEST_DEACTIVATE: {
-        if (Workspace* workspace = workspaceFromHandle(request->deactivate.workspace)) {
+        if (Workspace* workspace = workspaceFromHandle(request->deactivate.workspace);
+            workspace != nullptr && workspace->group() != nullptr) {
           workspace->group()->deactivate(workspace);
         }
         break;
@@ -767,6 +788,12 @@ namespace umbriel {
       return nullptr;
     }
     auto* workspace = static_cast<Workspace*>(handle->data);
+    if (workspace->group() == nullptr) {
+      const auto it = std::ranges::find_if(m_unattachedWorkspaces, [workspace](const auto& entry) {
+        return entry.get() == workspace;
+      });
+      return it != m_unattachedWorkspaces.end() ? workspace : nullptr;
+    }
     return workspace->group()->workspaceFromHandle(handle);
   }
 
@@ -865,6 +892,7 @@ namespace umbriel {
       wlr_output_set_name(output, m_pendingOutputName.c_str());
     }
     m_outputs.push_back(std::make_unique<Output>(*this, output));
+    reconcileDeclaredWorkspaces();
     scheduleDisplacedViewRestore();
     markDirty(Dirty::Backdrop | Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
     if (m_sessionLocked) {

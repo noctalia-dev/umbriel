@@ -122,7 +122,7 @@ accepts window-consume-or-expel-right
 wait_for_separate_columns
 b_workspace=$(field_of harness-b workspace)
 
-accepts workspace-switch 2
+accepts workspace-switch --index 2
 spawn_client harness-c
 wait_for_windows 3
 c_workspace=$(field_of harness-c workspace)

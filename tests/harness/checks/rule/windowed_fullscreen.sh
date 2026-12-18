@@ -133,7 +133,7 @@ expect '.windowed_fullscreen and (.fullscreen | not)'
 workspace=1
 for title in rule-real rule-unmatched rule-default-real; do
   workspace=$((workspace + 1))
-  "$UMBRIEL" msg workspace-switch "$workspace" > /dev/null
+  "$UMBRIEL" msg workspace-switch --index "$workspace" > /dev/null
   app=windowed-rule-player
   [[ $title == rule-unmatched ]] && app=other-player
   spawn "$title" "$app"
@@ -141,7 +141,7 @@ for title in rule-real rule-unmatched rule-default-real; do
   configured '1280x720 fullscreen'
 done
 
-"$UMBRIEL" msg workspace-switch 5 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 5 > /dev/null
 spawn rule-after-configure windowed-rule-player REQUEST_FULLSCREEN_AFTER_CONFIGURE
 expect '.windowed_fullscreen and (.fullscreen | not) and .h == 700 and .w < 1280'
 configured "$(window | jq -r '"\(.w)x\(.h)"') fullscreen"

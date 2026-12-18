@@ -25,6 +25,8 @@
 
 namespace umbriel {
 
+  bool nestedSession();
+
   struct ConfigReloadResult;
 
   // Direction along which an output's workspaces are arranged. Scrolling layouts
@@ -113,6 +115,12 @@ namespace umbriel {
     Shrink,
   };
 
+  // Curve used for rounded corners across surfaces, borders, shadows, and effects.
+  enum class CornerShape : uint8_t {
+    Smooth,
+    Circular,
+  };
+
   struct AccelProfile {
     enum class Kind {
       Flat,
@@ -168,14 +176,42 @@ namespace umbriel {
     bool operator==(const WorkspaceLayoutOverrides&) const = default;
   };
 
-  // Rule parsed from a [[workspace]] entry. Exactly one selector is set. A
-  // name also declares a persistent member of matching dynamic inventories.
+  enum class CrossOutputSwitch : std::uint8_t {
+    Focus,
+    Pull,
+  };
+
+  enum class WorkspaceOrigin : std::uint8_t {
+    Anonymous,
+    Declared,
+    RuntimeNamed,
+    // The lowest free global number a "global" output takes when it has no workspace of its own; replaced by the
+    // next workspace to arrive while still empty.
+    Fallback,
+  };
+
+  // Rule parsed from a [[workspace]] entry. Exactly one of `name` or `index`
+  // is set. A `name` entry declares or customizes a globally unique named
+  // workspace; an `index` entry applies layout overrides to a 1-based position.
   struct WorkspaceConfig {
     std::string name;
-    std::string output;       // optional output selector
+    std::string output;       // output scope for `index` rules
+    std::string homeOutput;   // optional home output for `name` rules
     std::optional<int> index; // optional 1-based position selector
+    std::optional<bool> persistent;
+    std::optional<int> order;
     WorkspaceLayoutOverrides layout;
     bool operator==(const WorkspaceConfig&) const = default;
+  };
+
+  // Canonical session-wide declaration for a named workspace, merged from
+  // `[output.*] workspaces = [...]` and `[[workspace]]` name entries.
+  struct DeclaredWorkspace {
+    std::string name;
+    std::string homeOutput; // empty = unhomed
+    bool persistent = true;
+    int order = 0;
+    bool operator==(const DeclaredWorkspace&) const = default;
   };
 
   // The scratchpad Umbriel provides when the configuration defines none; a wordless scratchpad action addresses it
@@ -193,6 +229,8 @@ namespace umbriel {
     bool modal = true;
     // A shown pad stays up when its output switches workspace.
     bool sticky = false;
+    // Launches made while the pad is shown join it.
+    bool captureLaunches = true;
     // Layout overrides as in [[workspace]]. Without `mode` the pad uses stacking, not the global [layout] mode.
     WorkspaceLayoutOverrides layout{};
     bool operator==(const ScratchpadConfig&) const = default;
@@ -265,6 +303,7 @@ namespace umbriel {
   };
   struct ResolvedWorkspaceSet {
     bool dynamic = false;
+    bool global = false;
     size_t omittedNamed = 0;
     std::vector<ResolvedWorkspace> workspaces;
     bool operator==(const ResolvedWorkspaceSet&) const = default;
@@ -419,9 +458,14 @@ namespace umbriel {
     std::optional<std::string> screenCastEffect; // "off" disables effects.screen_cast here
     // Render bit depth for SDR output: 8 (default) or 10 for 10-bit SDR.
     int bitDepth = 8;
+    struct GlobalWorkspaces {
+      bool operator==(const GlobalWorkspaces&) const = default;
+    };
     // Explicit workspace inventory. A count creates anonymous positional
-    // members, while a string list creates named members. Omitted is dynamic.
-    using WorkspaceInventory = std::variant<size_t, std::vector<std::string>>;
+    // members, a string list declares globally unique named workspaces homed on
+    // this output (with global mode), and "global" gives every workspace on the
+    // output a global name. Omitted is dynamic.
+    using WorkspaceInventory = std::variant<size_t, std::vector<std::string>, GlobalWorkspaces>;
     std::optional<WorkspaceInventory> workspaces;
     // Smallest workspace count a dynamic output keeps. Rejected alongside an
     // explicit inventory, which already states an exact count.
@@ -954,6 +998,7 @@ namespace umbriel {
       int borderWidth = 2;
       int outerBorderWidth = 0;
       int cornerRadius = 10;
+      CornerShape cornerShape = CornerShape::Smooth;
       double dragOpacity = 0.75;
       // Fullscreen windows ignore window rule opacity and draw over the backdrop. When false, a fullscreen window with
       // rule or client transparency shows the desktop instead.
@@ -1221,9 +1266,14 @@ namespace umbriel {
       bool closeButtons = true;
       // Favorite badge keys in preference order, one ASCII character each.
       std::string shortcutKeys = "1234567890";
+      // Enable right-button drag navigation in the overview.
+      bool rightButtonPan = false;
       struct Spread {
         bool allWorkspaces = true;
         bool allOutputs = true;
+        // Live miniatures of the output's workspaces along its workspace-axis edge: click to switch, drop a card to
+        // move its window.
+        bool workspaceStrip = true;
         bool operator==(const Spread&) const = default;
       } spread;
       bool operator==(const Overview&) const = default;
@@ -1297,6 +1347,7 @@ namespace umbriel {
       // Re-selecting the active workspace jumps back to the previous one.
       bool backAndForth = false;
       bool emptyAbove = false;
+      CrossOutputSwitch crossOutputSwitch = CrossOutputSwitch::Focus;
       bool operator==(const Workspaces&) const = default;
     } workspaces;
 
@@ -1312,6 +1363,7 @@ namespace umbriel {
       // Symbolic `Mod` in keybinds. Unset preserves the runtime default:
       // Super on DRM, Alt when running nested.
       std::optional<ModifierKey> modKey;
+      uint32_t modMask() const;
       // Start wlroots' Xwayland server (lazily) for X11 app support. Requires restart.
       bool xwayland = true;
       // Present outputs to X11 clients at their physical resolution, so they render at native size instead of being
@@ -1374,6 +1426,8 @@ namespace umbriel {
       // double-click window does. "none" keeps Mod+right-click a pure resize
       // drag.
       ModRightDoubleClick modRightDoubleClick = ModRightDoubleClick::None;
+      // Resize tiled windows by dragging their edges, the border and the gap beside it, without the modifier.
+      bool tiledEdgeResize = false;
 
       struct Keyboard {
         // Comma-separated XKB layout list ("us,de"); the first entry is active at startup. `options` carries XKB option
@@ -1485,6 +1539,7 @@ namespace umbriel {
         // false narrows hover to focus alone: raising is left to clicks, keybinds, and activation, so sweeping the
         // pointer across a larger window underneath cannot bury the window above it.
         bool hoverRaises = true;
+        int hoverRaiseDelayMs = 0;
         // false narrows refocus to focus alone: anything considered a refocus (workspace/output switch, layer unfocus,
         // or higher up window close) does not raise the window.
         bool refocusRaises = true;
@@ -1583,7 +1638,7 @@ namespace umbriel {
   // Write each load's diagnostics to the log. The compositor switches this on before loading; the CLI leaves it off
   // and prints from `configDiagnostics()`, and a refused override logs nothing because its load is rolled back.
   void setConfigDiagnosticLogging(bool enabled);
-  void loadConfig(const char* explicitPath);
+  void loadConfig(const char* explicitPath, const char* overridesPath = nullptr);
   ConfigReloadResult replaceConfig(const std::filesystem::path& explicitPath, std::string& errors);
   ConfigReloadResult reloadConfig();
   const std::vector<std::filesystem::path>& configWatchPaths();

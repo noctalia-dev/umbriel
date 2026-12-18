@@ -151,9 +151,9 @@ await_new_event "$X_LOG" "^key window=$X_TITLE_A .* state=pressed$" "$x_keys_bef
 # Focus can also leave X11 with no native successor. Showing an empty workspace
 # clears seat focus while the X11 window stays mapped, and X11 must be released
 # the same way. Coming back restores it.
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 await_x_state x-left-for-empty-workspace none none
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 focus_window "$X_ID_A" "$X_TITLE_A"
 await_x_state x-back-from-empty-workspace "$X_TITLE_A" "$X_TITLE_A"
 

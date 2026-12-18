@@ -42,13 +42,13 @@ msg config-reload
 "$CLIENT" home > "$UMBRIEL_RUNTIME_DIR/home.log" 2>&1 &
 await_window home
 home_id=$(active_id)
-msg workspace-switch 2
+msg workspace-switch --index 2
 "$UMBRIEL" settle
 "$CLIENT" file-manager > "$UMBRIEL_RUNTIME_DIR/file-manager.log" 2>&1 &
 manager_pid=$!
 await_window file-manager
 source_id=$(active_id)
-msg workspace-switch 3
+msg workspace-switch --index 3
 "$UMBRIEL" settle
 REQUEST_FULLSCREEN=1 FOLLOW_CONFIGURES=1 LOG_CONFIGURES=1 "$CLIENT" game \
   > "$UMBRIEL_RUNTIME_DIR/game.log" 2>&1 &
@@ -57,7 +57,7 @@ await_lines "$UMBRIEL_RUNTIME_DIR/game.log" 'configured-state=.* fullscreen$' 1
 game_id=$(window_by_title game | jq -r .id)
 neighbor_id=$(active_id)
 "$UMBRIEL" settle
-msg workspace-switch 2
+msg workspace-switch --index 2
 "$UMBRIEL" settle
 kill "$manager_pid"
 wait "$manager_pid" 2>/dev/null || true
@@ -73,7 +73,7 @@ assert_source false 'spawned navigation retained its empty workspace'
 for mode in helper nested; do
   # Moving the neighbor forward leaves an active empty workspace with occupied content after it.
   msg window-focus "$game_id"
-  msg window-move-to-workspace-silent 3
+  msg window-move-to-workspace-silent --index 3
   "$UMBRIEL" settle
   source_id=$(active_id)
   gate="$UMBRIEL_RUNTIME_DIR/$mode.gate"
@@ -91,7 +91,7 @@ for mode in helper nested; do
     msg spawn "$nested_command"
     await_lines "$ready" 'ready$' 1
   fi
-  msg workspace-switch 1
+  msg workspace-switch --index 1
   "$UMBRIEL" settle
   assert_source false "$mode launch left its pending workspace visible"
   printf 'start\n' >&"$gate_fd"

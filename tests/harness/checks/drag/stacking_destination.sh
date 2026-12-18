@@ -31,7 +31,7 @@ hint=$("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/held.png" bbox 'r > 0.8 && g
 }
 pointer_release
 title_bar_wait_field dragged floating true
-[[ $(title_bar_window dragged | jq -r .workspace) == "$destination:"* ]]
+[[ $(title_bar_window dragged | jq -r .output) == "$destination" ]]
 "$UMBRIEL" msg workspace-set-layout scrolling >/dev/null
 title_bar_wait_field dragged floating false
 # Title bars move policy floats without a modifier.

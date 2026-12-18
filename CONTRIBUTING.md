@@ -22,7 +22,7 @@ Direct project dependencies. Transitive dependencies are owned by their providin
 | Compositor framework    | `wlroots-0.20`                                                                                                                                                              |
 | Scene graph and effects | `umbrielfx` (blur, shadows, rounded corners; maintained in-tree)                                                                                                            |
 | Wayland core            | `wayland-server`, `wayland-client`, `wayland-protocols`, `wayland-scanner`                                                                                                  |
-| Input                   | `libinput`, `xkbcommon >= 1.10.0`, `libeis >= 1.3`, `libsystemd` (sd-bus, optional: the systemd-localed keymap)                                                             |
+| Input                   | `libinput`, `xkbcommon >= 1.10.0`, `libeis >= 1.3`, `libsystemd` (optional at runtime: the systemd-localed keymap)                                                          |
 | Graphics                | `pixman`, `libdrm`, OpenGL via wlroots                                                                                                                                      |
 | Text                    | `cairo`, `pangocairo`                                                                                                                                                       |
 | Memory allocation       | `jemalloc` (optional, glibc)                                                                                                                                                |
@@ -45,6 +45,7 @@ The README covers routine builds and running Umbriel. Contributor checks and spe
 | `just check-stress <name> [n]`   | Run `n` copies (default 32) of one harness check at once, to expose races that load reveals                                                                |
 | `just check-names`               | List every harness check name. Builds nothing                                                                                                              |
 | `just lint [file ...]`           | Build the compositor, unit tests, and harness clients, then run clang-tidy on everything or only the given files                                           |
+| `just warnings`                  | Optimized build of everything, tests included, with warnings as errors; catches GCC warnings that `-O0` debug builds never report                          |
 | `just check-deps [--update]`     | Check dependencies between source directories against the recorded baseline; `--update` rewrites the baseline                                              |
 | `just format`                    | Format code (`just format-code`: the C++ and umbrielfx C sources, tests, and GLSL shaders, including `examples/effects`) and Markdown (`just format-docs`) |
 | `just format-docs-check`         | Report tracked Markdown and MDX files that `just format-docs` would change                                                                                 |
@@ -148,11 +149,13 @@ Keep each pull request to a single feature, fix, or refactor. Unrelated changes,
 
 ### Architecture and ownership
 
-[Architecture and ownership](docs/design/architecture.md) defines the source layers and who owns what. These rules are binding:
+Each `src/` directory owns one domain, and each piece of state has exactly one owning class. Dependencies point upward through these layers; a directory includes its own layer and the ones before it: `core`, then `config`, `scene` (overlays never decide input policy), `layout`, then `layer`, `lock` and `xwayland`, then `view`, `workspace` and `overview`, then `output` and `input`, then `server` (composition and wiring), and finally `src/main.cpp` and `cli`. These rules are binding:
 
 - Put a behavior in the class that owns the state it changes. Input handlers, frame code, and IPC report what happened; the owner decides what it means.
+- `Server` composes and wires components and holds none of their policy. A feature that needs state from several components gets a component of its own.
 - Do not add a `Server` accessor that exposes a component so callers can apply policy to it. Add a method to the owning component, or create the owner when none exists.
-- Do not copy a nearby pattern without checking it against the design note.
+- A view reads its workspace's state, but placement changes (layout membership, column extent, when to arrange) go through `Workspace`. Changes to the view's own facts that the arrangement reads are reported through `View::placementFactsChanged`.
+- A pattern that exists nearby is not evidence that it is right. Check it against these rules before copying it.
 - `just check-deps` fails on a new dependency between `src/` directories or a new file outside `src/server/` that includes `server/server.h`. Remove dependencies freely and run `just check-deps --update`. Adding one requires updating `.github/workflows/scripts/dependency-baseline.txt` in the same pull request and explaining in its description why the dependency belongs there.
 
 ### Configuration changes are clean cutovers
@@ -161,11 +164,13 @@ Never add deprecated keys, migration readers, compatibility aliases, shims, or s
 
 ### User documentation
 
-User documentation ([`docs/user/`](docs/user/) and [`examples/config.toml`](examples/config.toml)) covers what a user configures or invokes: config keys, actions, IPC, and the behavior a user must know to use them. Update it in the same change when one of those is added, removed, renamed, or changes meaning. Bug fixes that make behavior match what users already expect, edge cases, and internal mechanics need no user documentation. Maintainer design notes live in [`docs/design/`](docs/design/).
+User documentation ([`docs/user/`](docs/user/) and [`examples/config.toml`](examples/config.toml)) covers what a user configures or invokes: config keys, actions, IPC, and the behavior a user must know to use them. Update it in the same change when one of those is added, removed, renamed, or changes meaning. Bug fixes that make behavior match what users already expect, edge cases, and internal mechanics need no user documentation.
 
 ### Comments and documentation
 
 Comments and documentation explain what the code currently does and any non-obvious constraint a reader needs. Do not narrate history, migrations, rejected alternatives, or "why we don't do X"; git holds that. This applies to Markdown, `meson.build`, and code comments alike. If a comment is longer than the code it describes, cut it down.
+
+A subtle constraint (an ordering, a workaround, a bug that must not come back) is a short comment at the code that enforces it, naming the test that pins it. There is no design-notes directory.
 
 ## Code Style
 
@@ -271,7 +276,7 @@ Conventions:
 
 It is C compiled against wlroots' private struct layouts (`-DWLR_PRIVATE=`), so its compiler flags stay on its own target and never reach the compositor's C++23 units. Public headers are `umbrielfx/include/umbrielfx/`; private ones live in `umbrielfx/internal/` and stay off the compositor's include path. See [`umbrielfx/README.md`](umbrielfx/README.md).
 
-It extends wlroots' scene structs, so a scene node is only valid if umbrielfx allocated it. Every scene helper that creates or destroys nodes therefore lives in `umbrielfx/types/scene/`, including the thin wrappers taken from wlroots (`surface.c`, `subsurface_tree.c`, `xdg_shell.c`, `layer_shell_v1.c`, `drag_icon.c`, `output_layout.c`). Never call a scene helper from `libwlroots`; `umbrielfx_scene_check_helpers()` aborts startup if one resolves there. See [`docs/design/scene-helper-ownership.md`](docs/design/scene-helper-ownership.md).
+It extends wlroots' scene structs, so a scene node is only valid if umbrielfx allocated it. Every scene helper that creates or destroys nodes therefore lives in `umbrielfx/types/scene/`, including the thin wrappers taken from wlroots (`surface.c`, `subsurface_tree.c`, `xdg_shell.c`, `layer_shell_v1.c`, `drag_icon.c`, `output_layout.c`). Never call a scene helper from `libwlroots`: it allocates a wlroots-sized node that umbrielfx then reads past the end of. Distributions that link wlroots with `-Bsymbolic-functions` (Debian, Ubuntu) bind those calls inside `libwlroots`, so nothing but `umbrielfx_scene_check_helpers()` catches it; it aborts startup if a helper resolves there.
 
 - Every struct in `umbrielfx/include/umbrielfx/types/wlr_scene.h` that wlroots also declares stays a strict prefix extension: fields Umbriel adds go after every wlroots field, never interleaved. `umbrielfx/tests/abi.c` enforces this.
 - The `wlr_scene_*`, `wlr_egl_*`, `wlr_color_transform_*`, and `wlr_matrix_*` symbols umbrielfx exports intentionally shadow `libwlroots`. Never rename them to an `umbrielfx_` prefix: calls under the wlroots names would then resolve to `libwlroots` and allocate wlroots-sized nodes that umbrielfx reads as larger ones.
@@ -345,7 +350,15 @@ cmake --build tracy/b && cmake --install tracy/b
 
 That installs `libTracyClient.a`, which links statically, so the instrumented binary needs no library path at runtime. `tracy` mode adds `$HOME/.local/lib/pkgconfig` to the pkg-config path; put a `tracy.pc` there whose `Libs` is `-L${libdir} -lTracyClient` and whose `Cflags` points at `${prefix}/include/tracy`.
 
-Which zones exist, what a capture can and cannot answer, and which workloads to measure with are in [Render performance](docs/design/render-performance.md).
+The zones cover `Output::handleFrame`, `flushDirty`, `render` (split into `buildState` and `commitState`), `Server::tickAnimations`, the overview's setup, and umbrielfx's render pass, with the GPU zone `fx_render_pass` spanning a whole pass. Every `wlr_scene_output_build_state` exit emits a frame mark, so a scanned-out frame shows a frame mark and no render-pass zones. `Output::handlePresent` plots `<output> present interval ms` and `<output> vblanks per present`; a step above 1 is a missed vblank. GPU zones need `EXT_disjoint_timer_query`.
+
+Pick the workload for the question. An uncapped client's frame rate measures how fast Umbriel releases superseded buffers, not presentation, so:
+
+- `vkmark --fullscreen --present-mode immediate`: the commit and buffer-release path. The absolute number is per-commit compositor CPU cost.
+- `vkmark --fullscreen --present-mode fifo`: smoothness. Read frametime spread and missed frames; FPS pins to the refresh rate.
+- A game: read Umbriel's cost from its zones, the game's from an external overlay. X11 clients' frame counters measure their swaps to Xwayland and do not compare with native ones. `vkcube` counts submissions, not presentations.
+
+Run each with the panel hidden and visible; the pair shows whether the render list still holds one entry. A connected profiler makes the compositor render continuously, so take frame rates with it disconnected. A `fifo` run that does not pin to the refresh rate means the surface is culled and its buffers released immediately.
 
 ### Runtime inspection
 

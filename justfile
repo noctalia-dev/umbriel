@@ -16,13 +16,14 @@ default:
 configure m=mode install_prefix=prefix:
     #!/usr/bin/env bash
     set -euo pipefail
-    args=(-Dcpp_std={{cpp-std}} -Dtests=auto --prefix "{{install_prefix}}")
+    # Warnings fail every developer build; meson.build keeps werror off for packagers.
+    args=(-Dcpp_std={{cpp-std}} -Dtests=auto -Dwerror=true --prefix "{{install_prefix}}")
     case "{{m}}" in
       release)
         args+=(--buildtype=release -Db_lto=true)
         ;;
       asan)
-        args+=(--buildtype=debug -Db_sanitize=address -Dwerror=true)
+        args+=(--buildtype=debug -Db_sanitize=address)
         ;;
       tracy)
         # Packaged Tracy clients are the no-op stub; build one under ~/.local.
@@ -32,7 +33,7 @@ configure m=mode install_prefix=prefix:
         args+=(-Dpkg_config_path="$HOME/.local/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}")
         ;;
       debug)
-        args+=(--buildtype=debug -Dwerror=true)
+        args+=(--buildtype=debug)
         ;;
       *)
         # Recipes that build take the mode as their first argument, so a stray
@@ -223,11 +224,21 @@ lint *files: (_ensure-configured mode) (_enable-tests mode)
     set -euo pipefail
     # clang-tidy needs the generated headers, not a build.
     ninja -C build-{{mode}} $(ninja -C build-{{mode}} -t targets all | sed -n 's/^\([^:]*\.h\): CUSTOM_COMMAND.*/\1/p')
-    opts=(-quiet -p "build-{{mode}}" -warnings-as-errors='*' -extra-arg=-Wno-error)
-    if (($# > 0)); then
-        exec clang-tidy --use-color "${opts[@]}" "$@"
-    fi
-    run-clang-tidy -use-color -j "$(nproc)" "${opts[@]}" "^($(realpath src)|$(realpath tests))/.*"
+    # Files go through run-clang-tidy, one process each: a single clang-tidy process over several files applies
+    # the last file's .clang-tidy to all of them.
+    pattern="$(realpath src)/.*|$(realpath tests)/.*"
+    if (($# > 0)); then pattern="$(realpath -e -- "$@" | sed 's/[.]/\\./g' | paste -sd'|')"; fi
+    run-clang-tidy -use-color -quiet -p "build-{{mode}}" -j "$(nproc)" -warnings-as-errors='*' -extra-arg=-Wno-error "^($pattern)$"
+
+# Optimized build of everything, tests included, with warnings as errors: GCC's flow-based warnings
+# (-Wmaybe-uninitialized, -Wstringop-*, -Warray-bounds) only fire when optimizing, so -O0 debug builds miss them.
+# Uses its own build-warnings directory and leaves compile_commands.json alone.
+warnings:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    args=(-Dcpp_std={{cpp-std}} --buildtype=release -Dtests=enabled -Dwerror=true)
+    if [[ -f build-warnings/build.ninja ]]; then meson setup build-warnings "${args[@]}" --reconfigure; else meson setup build-warnings "${args[@]}"; fi
+    ninja -C build-warnings
 
 clean m=mode:
     #!/usr/bin/env bash

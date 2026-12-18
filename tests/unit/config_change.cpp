@@ -533,7 +533,7 @@ UMBRIEL_TEST(namedWorkspaceDeclarationChangesRefreshDynamicInventory) {
   CHECK(!renameEffects.outputState);
 
   Config retargeted = configured;
-  retargeted.workspaceRules[0].output = "DP-1";
+  retargeted.workspaceRules[0].homeOutput = "DP-1";
   const ConfigEffects retargetEffects = ConfigEffects::between(configured, retargeted);
   CHECK(retargetEffects.workspaceInventory);
   CHECK(retargetEffects.workspaceLayout);

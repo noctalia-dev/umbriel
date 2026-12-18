@@ -5,6 +5,7 @@
 # The client paints its parent surface red and the subsurface underneath it blue over a green backdrop, so one sample
 # reports which surface drew a pixel and whether an arc was cut where no window corner is.
 set -euo pipefail
+source "$UMBRIEL_HARNESS_LIB"
 
 readonly CLIENT="${UMBRIEL_SUBSURFACE_CLIENT:-./build-debug/tests/subsurface-client}"
 readonly CLIENT_LOG="$UMBRIEL_RUNTIME_DIR/offset-subsurface-client.log"
@@ -30,9 +31,14 @@ backdrop = "#00FF00FF"
 border_width = 0
 outer_border_width = 0
 corner_radius = $RADIUS
+drag_opacity = 1.0
 
 [appearance.shadow]
 enabled = false
+
+[[window_rule]]
+match.title = "^offset-radius$"
+default_floating = true
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
@@ -97,4 +103,20 @@ if (( mid_r < 200 )); then
   exit 1
 fi
 
-echo "inset main surface kept its interior corners square while the window rounded: interior red=$inner_r blue=$inner_b, corners green=$tl_g/$br_g"
+# Square corners expose any overdraw that the rounded frame would mask. Dragging must keep the red surface inset
+# from the top left and flush with the bottom right.
+"$UMBRIEL" config set appearance.corner_radius 0 > /dev/null
+"$UMBRIEL" settle
+cx=$((win_x + win_w / 2))
+cy=$((win_y + win_h / 2))
+pointer_hold 1280 720 move "$cx" "$cy" mod super press 272 move "$((cx + 100))" "$((cy + 50))" -- release 272 mod none
+"$UMBRIEL" settle
+grim "$SCREENSHOT"
+pointer_release
+read -r x y w h < <("$UMBRIEL_PIXEL_PROBE" "$SCREENSHOT" bbox 'r > 0.9 && g < 0.1 && b < 0.1')
+if (( x != win_x + 100 + OFFSET || y != win_y + 50 + OFFSET || w != win_w - OFFSET || h != win_h - OFFSET )); then
+  echo "dragged main surface escaped its inset: ${w}x${h}+${x}+${y} in ${win_w}x${win_h}+$((win_x + 100))+$((win_y + 50))"
+  exit 1
+fi
+
+echo "inset main surface kept its interior corners square and its bounds during a drag"

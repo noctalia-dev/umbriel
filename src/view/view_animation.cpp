@@ -263,6 +263,9 @@ namespace umbriel {
   }
 
   void View::beginMinimizeFade() {
+    if (!wlr_scene_node_set_input_transparent(&m_sceneTree->node, m_minimized)) {
+      wl_resource_post_no_memory(rootSurface()->resource);
+    }
     if (!m_minimizeFade) {
       // From rest a minimize starts fully drawn and a restore fully hidden; a reversal continues from where it is.
       dropOpeningInset();
@@ -285,8 +288,12 @@ namespace umbriel {
     }
     const bool inset = minimizeInsetActive();
     m_minimizeFade = false;
+    wlr_scene_node_set_input_transparent(&m_sceneTree->node, false);
     if (m_minimized) {
       setNodeEnabled(false);
+    }
+    if (m_workspace != nullptr) {
+      m_workspace->finishMinimizeHandoff();
     }
     m_fade.snap(1.0);
     setFadeAlpha(1.0F);
@@ -299,7 +306,22 @@ namespace umbriel {
 
   wlr_box View::committedContentBox() const {
     wlr_box box = geometryBox();
-    if (m_xsurface != nullptr || !m_tiled || currentFullscreen()) {
+    if (m_xsurface != nullptr) {
+      return box;
+    }
+    if (currentFullscreen()) {
+      // A game can shrink its window geometry on focus loss while a subsurface still fills the output.
+      const ClientSize size = scheduledSize();
+      if (box.width < size.width || box.height < size.height) {
+        wlr_box extents{};
+        wlr_surface_get_extents(rootSurface(), &extents);
+        if (extents.x == box.x && extents.y == box.y && extents.width == size.width && extents.height == size.height) {
+          return extents;
+        }
+      }
+      return box;
+    }
+    if (!m_tiled) {
       return box;
     }
     // A client may ack a configure, render the new size into its buffer, and leave set_window_geometry at the old size
@@ -350,13 +372,32 @@ namespace umbriel {
   // Fullscreen chrome follows committed state. Transitions may scale the old buffer, while settled mismatched buffers
   // remain centered and cropped without distortion.
 
-  void View::updateFullscreenPresentation(int width, int height, bool centerDrawn) {
+  void View::updateFullscreenPresentation(int width, int height, bool centerDrawn, uint32_t endEdges) {
     // Only xdg content: an X11 window's surface offset would disagree with the position its X clients are told.
-    const wlr_box drawn = centerDrawn && m_toplevel != nullptr ? committedContentBox() : wlr_box{};
+    const wlr_box drawn = (centerDrawn || endEdges != 0) && m_toplevel != nullptr ? committedContentBox() : wlr_box{};
+    const bool fullscreen = currentFullscreen();
     m_presentation.updateFullscreen(
-        currentFullscreen(), width, height, toplevelSurfaceTreeNode(m_contentTree, rootSurface()), geometryBox(),
-        drawn.width, drawn.height
+        fullscreen, width, height, toplevelSurfaceTreeNode(m_contentTree, rootSurface()),
+        fullscreen ? committedContentBox() : geometryBox(), drawn.width, drawn.height, endEdges
     );
+  }
+
+  uint32_t View::edgeDragEndEdges(const wlr_box& target) {
+    const Cursor* cursor = m_server->cursor();
+    if (m_toplevel == nullptr || cursor == nullptr || !cursor->isEdgeResizingWorkspace(m_workspace)) {
+      m_edgeDragStart.reset();
+      return 0;
+    }
+    const wlr_box start = m_edgeDragStart.value_or(target);
+    m_edgeDragStart = start;
+    uint32_t edges = 0;
+    if (std::abs(target.x - start.x) > std::abs(target.x + target.width - start.x - start.width)) {
+      edges |= WLR_EDGE_RIGHT;
+    }
+    if (std::abs(target.y - start.y) > std::abs(target.y + target.height - start.y - start.height)) {
+      edges |= WLR_EDGE_BOTTOM;
+    }
+    return edges;
   }
 
   void View::applyPresentedCrop(const wlr_box& content, const wlr_box& surfaceClip) {
@@ -599,7 +640,11 @@ namespace umbriel {
     }
   }
 
-  void View::endDragPhysics() { m_dragPhysics.release(); }
+  void View::endDragPhysics() {
+    m_dragPhysics.release();
+    // The resting re-home's wait covers the reparents the release issues.
+    m_releaseRehomeArmed = true;
+  }
 
   void View::restoreHomePresentation() {
     // The drag derived its own presented size and crop; drop them so the
@@ -608,7 +653,6 @@ namespace umbriel {
     m_dragOpacity = 1.0F;
     setDragHintVisible(false);
     setFadeAlpha(m_fadeAlpha);
-    m_server->sceneRoots().settleDrag();
     if (m_pinned) {
       restorePinnedSceneParent();
       if (m_workspace != nullptr) {
@@ -1340,7 +1384,7 @@ namespace umbriel {
       applyBorderColors();
       active = active || m_borderColorAnim.animating() || m_outerBorderColorAnim.animating();
     }
-    if (m_dragPhysics.active() || m_dragPhysics.grabbed()) {
+    if (dragSheetDisplaced()) {
       if (effectRegistry().deformationShader() == nullptr) {
         // Without the program (physics turned off), the window stays rigid for the rest of the drag.
         m_dragPhysics = DragPhysics{};
@@ -1359,6 +1403,20 @@ namespace umbriel {
     if (openingFinished) {
       releaseOpeningPresentation(true);
       active = hasActiveAnimations() || active;
+    }
+    // The wait lands in the tick the spring settles (a later tick may never come),
+    // or earlier while the overview needs the home tree. A displaced view always
+    // animates on some output, so this backstop cannot starve.
+    m_releaseRehomeArmed = false;
+    if (m_pendingHomeParent != nullptr
+        && (!dragSheetDisplaced() || (m_server->overview() != nullptr && m_server->overview()->active()))) {
+      flushReleaseRehome();
+      if (m_workspace != nullptr && !m_pinned) {
+        m_workspace->restackFloatingViews();
+        if (m_mapped) {
+          m_workspace->syncViewPresentation(this);
+        }
+      }
     }
     syncAnimationEffects();
     if (!active && m_mapped && m_xsurface != nullptr) {
@@ -1650,19 +1708,20 @@ namespace umbriel {
     const bool stretch =
         !committedSize && (m_presentation.animating() || layoutResizing || openingInsetActive() || sizeGrabActive());
     const wlr_box& geometry = geometryBox();
+    const uint32_t endEdges = edgeDragEndEdges(target);
     // Stay inside the tile while geometry lags configure (Electron often stays wide).
     const wlr_box content{
         .x = target.x,
         .y = target.y,
-        .width = presentedWidth(target),
-        .height = presentedHeight(target),
+        .width = (endEdges & WLR_EDGE_RIGHT) != 0 ? target.width : presentedWidth(target),
+        .height = (endEdges & WLR_EDGE_BOTTOM) != 0 ? target.height : presentedHeight(target),
     };
     // Fullscreen centers in the output tile; a tile centers in the box it is presented at, which a held or moving
     // window keeps at its starting size.
     if (currentFullscreen()) {
       updateFullscreenPresentation(target.width, target.height);
     } else {
-      updateFullscreenPresentation(content.width, content.height, m_tiled && !stretch && !committedSize);
+      updateFullscreenPresentation(content.width, content.height, m_tiled && !stretch && !committedSize, endEdges);
     }
     if (currentFullscreen()) {
       // The backdrop is the window's own letterbox, so it follows the presented box rather than the tile: a window
@@ -1686,13 +1745,11 @@ namespace umbriel {
       resetPresentedSurface();
     }
     setSurfaceTreeClip(&surfaceClip);
-    applyCornerRadius();
     if (stretch) {
-      // The clip crops 1:1 in surface coordinates and caps the destination at the committed surface size, so it cannot
-      // express an animated or interactive presented size. Program the buffer directly; the clip above keeps the buffer
-      // node positioned at the visible box origin.
+      // The scene clip crops 1:1. Position and scale the buffers before deriving their node-relative corner boxes.
       applyPresentedCrop(content, surfaceClip);
     }
+    applyCornerRadius();
     updateBorderGeometry(content.width, content.height);
     updateShadow();
     updateBlur(content.width, content.height);

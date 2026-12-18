@@ -279,9 +279,10 @@ UMBRIEL_TEST(flagsFollowTheGrammar) {
   const CompletionValues values = sampleValues();
 
   const std::vector<std::string> workspaceFlags = complete({"msg", "workspace-switch", "--"}, values);
-  CHECK(contains(workspaceFlags, "--output"));
-  CHECK(contains(workspaceFlags, "--name"));
-
+  CHECK(contains(workspaceFlags, "--index"));
+  CHECK(contains(workspaceFlags, "--create"));
+  CHECK(contains(workspaceFlags, "--pull"));
+  CHECK(!contains(workspaceFlags, "--output"));
   const std::vector<std::string> screenFlags = complete({"msg", "effect-screen-set", "--"}, values);
   CHECK_EQ(screenFlags, std::vector<std::string>{"--output"});
 
@@ -290,13 +291,13 @@ UMBRIEL_TEST(flagsFollowTheGrammar) {
 
 UMBRIEL_TEST(aWorkspaceIsSelectedOnce) {
   const CompletionValues values = sampleValues();
-  // `parseWorkspaceSelector` takes exactly one of a positional workspace or `--name`, so neither may follow the other.
-  CHECK(complete({"msg", "workspace-switch", "--name", "web", ""}, values).empty());
-  CHECK(!contains(complete({"msg", "workspace-switch", "web", "--"}, values), umbriel::kActionFlagNameWord));
-  CHECK(contains(complete({"msg", "workspace-switch", "--"}, values), umbriel::kActionFlagNameWord));
+  // `parseWorkspaceSelector` takes exactly one of a positional name or `--index`, so neither may follow the other.
+  CHECK(complete({"msg", "workspace-switch", "--index", "2", ""}, values).empty());
+  CHECK(!contains(complete({"msg", "workspace-switch", "web", "--"}, values), umbriel::kActionFlagIndexWord));
+  CHECK(contains(complete({"msg", "workspace-switch", "--"}, values), umbriel::kActionFlagIndexWord));
   CHECK(contains(complete({"msg", "workspace-switch", ""}, values), "web"));
-  CHECK(complete({"msg", "workspace-move-to-output", "DP-1", "--name", "web", ""}, values).empty());
-  CHECK(complete({"msg", "workspace-switch", "web", "--name", ""}, values).empty());
+  CHECK(complete({"msg", "workspace-move-to-output", "DP-1", "--index", "2", ""}, values).empty());
+  CHECK(complete({"msg", "workspace-switch", "web", "--index", ""}, values).empty());
   // A surplus positional is a line the parser refuses, so its trailing flag has no vocabulary either.
   CHECK(complete({"msg", "workspace-switch", "web", "extra", "--output", ""}, values).empty());
   // The arity is the parser's for every kind, not only the workspace ones.
@@ -304,42 +305,43 @@ UMBRIEL_TEST(aWorkspaceIsSelectedOnce) {
   CHECK(complete({"msg", "effect-screen-set", "vignette", "extra", "--"}, values).empty());
   CHECK(!complete({"msg", "window-move-to", "top_left", "10", "20", "--"}, values).empty());
   CHECK(complete({"msg", "window-move-to", "top_left", "10", "20", "extra", "--"}, values).empty());
-  // `--output` is only reachable once a workspace selector is on the line.
+  // `--output` is only reachable with `--index`.
   CHECK(!contains(complete({"msg", "workspace-move-to-output", "--"}, values), umbriel::kActionFlagOutputWord));
   CHECK(!contains(complete({"msg", "workspace-move-to-output", "DP-1", "--"}, values), umbriel::kActionFlagOutputWord));
+  CHECK(!contains(
+      complete({"msg", "workspace-move-to-output", "DP-1", "web", "--"}, values), umbriel::kActionFlagOutputWord
+  ));
   CHECK(contains(
-      complete({"msg", "workspace-move-to-output", "DP-1", "--name", "web", "--"}, values),
+      complete({"msg", "workspace-move-to-output", "DP-1", "--index", "2", "--"}, values),
       umbriel::kActionFlagOutputWord
   ));
   CHECK_EQ(
-      complete({"msg", "workspace-move-to-output", "DP-1", "web", "--output", ""}, values),
+      complete({"msg", "workspace-move-to-output", "DP-1", "--index", "2", "--output", ""}, values),
       (std::vector<std::string>{"DP-1", "HDMI-A-1"})
   );
   CHECK(!complete({"msg", "workspace-move-to-output", "DP-1", ""}, values).empty());
   CHECK(complete({"msg", "workspace-move-to-output", "DP-1", "web", ""}, values).empty());
-  CHECK(complete({"msg", "workspace-switch", "web", "--name", "web", "--output", ""}, values).empty());
+  CHECK(complete({"msg", "workspace-switch", "web", "--index", "2", "--output", ""}, values).empty());
 }
 
 UMBRIEL_TEST(usedFlagsAreNotOfferedAgain) {
   const CompletionValues values = sampleValues();
-  const std::vector<std::string> candidates = complete({"msg", "workspace-switch", "--output", "DP-1", "--"}, values);
-  CHECK_EQ(candidates, std::vector<std::string>{"--name"});
+  const std::vector<std::string> candidates = complete({"msg", "workspace-switch", "--index", "2", "--"}, values);
+  CHECK_EQ(candidates, std::vector<std::string>{"--output"});
   // A flag twice is a line the parser refuses, so neither the flag nor its value is offered again.
-  CHECK(complete({"msg", "workspace-switch", "--output", "DP-1", "--output", ""}, values).empty());
+  CHECK(complete({"msg", "workspace-switch", "--index", "2", "--output", "DP-1", "--output", ""}, values).empty());
 }
 
 UMBRIEL_TEST(flagValuesCompleteFromTheMatchingFamily) {
   const CompletionValues values = sampleValues();
   CHECK_EQ(
-      complete({"msg", "workspace-switch", "--output", ""}, values), (std::vector<std::string>{"DP-1", "HDMI-A-1"})
+      complete({"msg", "workspace-switch", "--index", "2", "--output", ""}, values),
+      (std::vector<std::string>{"DP-1", "HDMI-A-1"})
   );
   CHECK_EQ(
       complete({"msg", "window-move-to", "--window", ""}, values),
       (std::vector<std::string>{"foot:shell", "kitty:htop"})
   );
-  CHECK_EQ(complete({"msg", "workspace-switch", "--name", ""}, values), (std::vector<std::string>{"2", "web"}));
-
-  // A flag the action's grammar refuses gets no values, so accepting a line can never produce a rejected command.
   for (const auto& [action, flag] : std::vector<std::pair<std::string, std::string>>{
            {"window-close", "--output"},
            {"window-focus", "--output"},
@@ -408,16 +410,11 @@ UMBRIEL_TEST(valuesTheWordGrammarRefusesAreNotOffered) {
   );
 }
 
-UMBRIEL_TEST(digitOnlyWorkspaceNamesCompleteOnlyByName) {
+UMBRIEL_TEST(digitOnlyWorkspaceNamesCompleteByName) {
   CompletionValues values;
   values.workspaces = listed({"0", "2", "web", "--flag"});
-  // A positional word of digits is an index, never the name of the workspace at that index, and `--flag` is a flag
-  // word, so neither can stand where the grammar expects a selector.
-  CHECK_EQ(complete({"msg", "workspace-switch", ""}, values), std::vector<std::string>{"web"});
-  // Ones given after `--name` are taken verbatim, so every name there is a candidate.
-  CHECK_EQ(
-      complete({"msg", "workspace-switch", "--name", ""}, values), (std::vector<std::string>{"--flag", "0", "2", "web"})
-  );
+  // Bare positional is always a global name, so digit-only names complete directly while `--flag` does not.
+  CHECK_EQ(complete({"msg", "workspace-switch", ""}, values), (std::vector<std::string>{"0", "2", "web"}));
 }
 
 UMBRIEL_TEST(flagValuesKeepTheWordsAPositionalRefuses) {

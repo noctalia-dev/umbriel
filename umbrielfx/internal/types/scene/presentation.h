@@ -17,6 +17,8 @@ struct scene_presentation scene_presentation_transform(struct wlr_scene_node* no
 
 struct wlr_fbox presentation_box(const struct wlr_box* box, const struct scene_presentation* map);
 
+struct wlr_box presentation_bounds(const struct wlr_fbox* box, bool outward);
+
 void scene_presentation_region(struct wlr_scene_node* node, pixman_region32_t* region, bool outward);
 
 void scene_presentation_bounds(struct wlr_scene_node* node, struct wlr_box* box);

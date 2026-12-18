@@ -2,6 +2,7 @@
 
 #include "config/value_parse.h"
 #include "scene/effect_audio.h"
+#include "scene/live_effect_uniforms.h"
 
 #include <cstdint>
 #include <nlohmann/json_fwd.hpp>
@@ -32,6 +33,7 @@ namespace umbriel {
     static nlohmann::json globalShortcutsRevoke(Server& server, IpcArgs args);
     static nlohmann::json globalShortcutsEdit(Server& server, IpcArgs args);
     static std::optional<EffectAudio> parseAudioSpectrum(const nlohmann::json& request);
+    static std::optional<LiveEffectUniforms> parseLiveEffectUniforms(const nlohmann::json& request);
     static nlohmann::json effects(Server& server, IpcArgs args);
     static nlohmann::json windows(Server& server, IpcArgs args);
     static nlohmann::json focusedWindow(Server& server, IpcArgs args);
@@ -49,6 +51,9 @@ namespace umbriel {
     static nlohmann::json configSet(Server& server, IpcArgs args);
     static nlohmann::json configGet(Server& server, IpcArgs args);
     static nlohmann::json configUnset(Server& server, IpcArgs args);
+    static nlohmann::json configDump(Server& server, IpcArgs args);
+    // Applies persistent batch set/unset mutations to the `--overrides` file ({"cmd":"config-overrides", ...}).
+    static nlohmann::json configOverrides(Server& server, const nlohmann::json& request);
 #ifdef UMBRIEL_HARNESS
     // The reply to a settle request. The IPC server holds the request until the compositor is settled.
     static nlohmann::json settle(Server& server, IpcArgs args);

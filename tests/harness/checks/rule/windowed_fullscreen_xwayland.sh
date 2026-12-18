@@ -159,7 +159,7 @@ expect '.windowed_fullscreen and (.fullscreen | not)'
 workspace=1
 for title in x11-rule-real x11-rule-unmatched x11-rule-default-real; do
   workspace=$((workspace + 1))
-  "$UMBRIEL" msg workspace-switch "$workspace" > /dev/null
+  "$UMBRIEL" msg workspace-switch --index "$workspace" > /dev/null
   app=windowed-rule-player
   [[ $title == x11-rule-unmatched ]] && app=other-player
   spawn "$title" "$app" REQUEST_FULLSCREEN=1

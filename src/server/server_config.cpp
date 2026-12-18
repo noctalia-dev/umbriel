@@ -73,6 +73,7 @@ namespace umbriel {
       }
     }
     if (effects.input) {
+      m_focus.cancelHoverRaise();
       m_keyboards->applyConfig();
       m_pointers->applyConfig();
       m_tabletDevices->applyConfig();
@@ -133,6 +134,7 @@ namespace umbriel {
           group->reconcileInventory();
         }
       }
+      reconcileDeclaredWorkspaces();
     }
     if (effects.workspaceLayout) {
       for (const auto& output : m_outputs) {
@@ -190,10 +192,17 @@ namespace umbriel {
   }
   void Server::handleConfigReload(const ConfigReloadResult& result) {
     if (result.success) {
-      if (m_globalShortcuts != nullptr) {
+      const bool systemKeymapChanged = m_keyboards->refreshSystemKeymap();
+      // Reconfiguring the registry cancels pending shortcut reviews. Keep them alive through cosmetic reloads.
+      if (m_globalShortcuts != nullptr
+          && (result.change.globalShortcuts
+              || result.change.keybinds
+              || result.change.general
+              || result.change.input
+              || result.change.securityContextRules
+              || systemKeymapChanged)) {
         m_globalShortcuts->refreshConfig();
       }
-      const bool systemKeymapChanged = m_keyboards->refreshSystemKeymap();
       if (result.change.drm) {
         kLog.warn("DRM configuration changed; restart Umbriel to apply it");
       }
@@ -214,6 +223,15 @@ namespace umbriel {
         fx_renderer_set_nvidia_sync_workaround(m_renderer, config().general.nvidiaSyncWorkaround);
         if (m_xwayland != nullptr) {
           m_xwayland->updatePrimaryOutput();
+        }
+      }
+      if (result.change.appearance) {
+        fx_renderer_set_corner_shape(
+            m_renderer,
+            config().appearance.cornerShape == CornerShape::Circular ? FX_CORNER_SHAPE_CIRCULAR : FX_CORNER_SHAPE_SMOOTH
+        );
+        for (const auto& output : m_outputs) {
+          output->scheduleFullFrame();
         }
       }
       if (systemKeymapChanged && !result.effects.input) {

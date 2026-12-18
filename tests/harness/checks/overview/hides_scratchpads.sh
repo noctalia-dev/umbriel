@@ -32,8 +32,8 @@ wait_for_count() {
 wait_for_workspace() {
   local title=$1 output=$2 workspace=
   for _ in $(seq 60); do
-    workspace=$("$UMBRIEL" windows --json | jq -r --arg title "$title" '.[] | select(.title == $title) | .workspace')
-    [[ $workspace == "$output":* ]] && return 0
+    workspace=$("$UMBRIEL" windows --json | jq -r --arg title "$title" '.[] | select(.title == $title) | .output')
+    [[ $workspace == "$output" ]] && return 0
     sleep 0.1
   done
   echo "window '$title' did not map on $output: $("$UMBRIEL" windows --json)"

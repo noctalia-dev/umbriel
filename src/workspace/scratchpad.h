@@ -48,6 +48,8 @@ namespace umbriel {
     bool hasScratchpad(std::string_view name) const;
     // The workspace that arranges scratchpad `name`'s windows, or null while the pad has no output.
     Workspace* workspaceOf(std::string_view name) const;
+    // The workspace of the pad shown on an output, regardless of keyboard focus.
+    Workspace* visibleWorkspaceOn(const Output* output) const;
     // Every scratchpad workspace that exists. None is in an output's inventory, so passes over those add these.
     std::vector<Workspace*> workspaces() const;
     // Re-resolve each scratchpad workspace's layout from [layout] and its [[scratchpad]] `layout` keys.
@@ -67,6 +69,8 @@ namespace umbriel {
     [[nodiscard]] bool assignFromParent(View* view, const View* parent, const AutomaticAdmission& options);
     // Launch context survives an empty pad. Explicit workspace focus relinquishes it on that output.
     std::string_view activeOn(const Output* output) const;
+    // The pad a launch made while `name` is shown joins: `name`, or empty when that pad does not capture launches.
+    std::string_view launchDestination(std::string_view name) const;
     void deactivateOn(const Output* output);
     // Whether the scratchpad shown on `output` is modal: it owns the output's input, so windows behind it get neither
     // pointer nor focus, and it draws the backdrop.
@@ -86,7 +90,10 @@ namespace umbriel {
     // single window shows that member instead.
     bool summon(std::string_view name, Output* invokingOutput, View* member = nullptr);
     bool toggle(std::string_view name, Output* invokingOutput);
+    // Hides every visible pad, remembering each so restoreHidden() can show it again as it was.
     void hideAll();
+    // Shows again the pads the last hideAll() hid, with the window each showed alone and its focus claim.
+    void restoreHidden();
     bool restoreFocused(std::string_view name);
     bool restoreToWorkspace(View* view, Workspace* workspace);
     bool focusNext(std::string_view name);
@@ -229,6 +236,12 @@ namespace umbriel {
     std::vector<Entry> m_entries;
     // Views mid fade-out on hide, still enabled until tickAnimations disables the node once the fade completes.
     std::vector<View*> m_hidingViews;
+    struct HiddenPad {
+      std::string name;
+      View* solo = nullptr;
+      bool active = false;
+    };
+    std::vector<HiddenPad> m_hiddenByHideAll;
     std::unordered_map<Output*, wlr_scene_rect*> m_dimRects;
     std::unordered_map<Output*, wlr_scene_blur*> m_blurNodes;
     View* m_focusedView = nullptr;

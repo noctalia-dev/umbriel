@@ -133,6 +133,7 @@ namespace umbriel {
   class DmabufImplicitBarrier;
   class BackgroundEffectManager;
   class SyncobjAcquireBarrier;
+  class SyncobjBufferlessCommit;
   class SyncobjSupersededRelease;
   class SyncobjUnmapRelease;
   class HintRect;
@@ -147,6 +148,7 @@ namespace umbriel {
   class Workspace;
   class WorkspaceGroup;
   struct DisplacedWorkspace;
+  struct OutputIdentity;
   struct WorkspaceLaunchAnchor;
   class ScratchpadManager;
   class Overlays;
@@ -158,6 +160,7 @@ namespace umbriel {
   class TouchDevices;
   class Ipc;
   class CaptureScaleProtocol;
+  class OutputRegionCaptureProtocol;
   class ToplevelIconProtocol;
 
   class Server {
@@ -247,6 +250,7 @@ namespace umbriel {
     bool tickAnimations(double nowMsec);
     bool animationsActive() const;
     bool animationsActiveFor(const Output* output) const;
+    bool windowCloseAnimationActiveFor(const Output* output) const;
     // No animation is running, no workspace has an arrange waiting for the next frame, and every mapped window has
     // committed its latest configure.
     bool settled() const;
@@ -322,7 +326,8 @@ namespace umbriel {
     // Runs after the output's own layer and layout work, since the chrome sits over the result.
     void flushChrome(Dirty fromOutput);
     void spawn(
-        const char* command, const char* description = nullptr, bool withActivationToken = false, bool floating = false
+        const char* command, const char* description = nullptr, bool withActivationToken = false, bool floating = false,
+        std::string_view scratchpad = {}
     );
     void handleConfigReload(const ConfigReloadResult& result);
     // Re-evaluate application idle inhibitors after a surface's presentation
@@ -355,12 +360,18 @@ namespace umbriel {
     // hold a Server do not need a second reference.
     void focusView(View* view, FocusReason reason = FocusReason::Startup) { m_focus.focusView(view, reason); }
     void xwaylandHintsChanged(View* view) { m_focus.xwaylandHintsChanged(view); }
+    void notePointerHover(View* view, bool entered = false) { m_focus.notePointerHover(view, entered); }
     void restoreActivatedViewKeyboardFocus() { m_focus.restoreActivatedViewKeyboardFocus(); }
     void noteSeatHandoffToLayer(View* from) { m_focus.noteSeatHandoffToLayer(from); }
     View* viewAt(double lx, double ly, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer = nullptr) {
       return m_focus.viewAt(lx, ly, surface, sx, sy, layer);
     }
+    View* viewAt(const SceneHit& hit, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer = nullptr) {
+      return m_focus.viewAt(hit, surface, sx, sy, layer);
+    }
     std::optional<SsdFrameHit> ssdFrameAt(double lx, double ly) const { return m_focus.ssdFrameAt(lx, ly); }
+    std::optional<SsdFrameHit> ssdFrameAt(const SceneHit& hit) const { return m_focus.ssdFrameAt(hit); }
+    SceneHit sceneHitAt(double lx, double ly) const { return m_focus.sceneHitAt(lx, ly); }
     std::optional<Keybind> handleKeybind(uint32_t keysym, uint32_t rawKeysym, uint32_t modifiers);
     // Match the selected trigger phase without dispatching, respecting lock and keyboard inhibition permissions.
     const Keybind* matchKeybind(uint32_t keysym, uint32_t rawKeysym, uint32_t modifiers, bool onRelease = false) const;
@@ -396,11 +407,42 @@ namespace umbriel {
     wlr_output* preferredOutput() const;
     Output* outputFromWlr(wlr_output* output) const;
     Output* outputFromName(const std::string& name) const;
+    // The output whose layout defaults a workspace inherits: its home output (live, or by configured name while
+    // absent), else the output holding it. A homed workspace keeps one layout wherever it moves or is evacuated.
+    OutputIdentity workspaceLayoutIdentity(const std::string& homeOutput, const Output* current) const;
     // The output holding keyboard focus, or nullptr when focus is not on any
     // output (no surface, or an unmapped workspace).
     Output* focusedOutput() const;
-    // Named workspaces on enabled outputs, with native local names taking precedence over displaced ones. A qualifier
-    // for an unavailable output identifies a displaced workspace's original output; positions remain output-local.
+    // Immutable session-wide workspace identifier ("ws-1", "ws-2", ...).
+    std::string nextWorkspaceId();
+    const std::vector<std::unique_ptr<Workspace>>& unattachedWorkspaces() const { return m_unattachedWorkspaces; }
+    // Pure session-wide lookup of a live named workspace (attached or unattached). Never mutates or creates.
+    Workspace* findWorkspaceByName(std::string_view name) const;
+    bool isWorkspaceNameClaimed(std::string_view name) const;
+    // The lowest positive number no live or declared workspace uses as its name.
+    int lowestFreeWorkspaceNumber() const;
+    // Pure planner for materializing a declared or `--create` named workspace.
+    struct CreateWorkspacePlan {
+      std::string name;
+      WorkspaceOrigin origin = WorkspaceOrigin::RuntimeNamed;
+      bool persistent = false;
+      std::string homeOutput;
+      std::optional<int> order;
+      Output* targetOutput = nullptr;
+    };
+    [[nodiscard]] std::expected<CreateWorkspacePlan, std::string>
+    planNamedWorkspaceCreation(std::string_view name, bool allowUndeclaredCreate, Output* fallbackOutput) const;
+    [[nodiscard]] std::expected<Workspace*, std::string> materializeNamedWorkspace(const CreateWorkspacePlan& plan);
+    void reconcileDeclaredWorkspaces();
+    void reattachUnattachedWorkspaces();
+    bool returnWorkspaceHome(Workspace& workspace, std::string* error = nullptr);
+    size_t returnAllWorkspacesHome(std::string* error = nullptr);
+    Workspace* lastFocusedWorkspace() const { return m_lastFocusedWorkspace; }
+    void recordFocusedWorkspace(Workspace* workspace);
+    // Records the focused output's active workspace, which focus can reach without a workspace switch.
+    void syncFocusedWorkspace();
+    void onWorkspaceDestroyed(Workspace* workspace);
+    // Pure lookup of a live named workspace across enabled outputs (and unattached workspaces).
     [[nodiscard]] std::expected<Workspace*, std::string> resolveNamedWorkspace(
         std::string_view name, WorkspaceGroup* preferred = nullptr, std::string_view output = {}
     ) const;
@@ -597,9 +639,11 @@ namespace umbriel {
     wlr_security_context_manager_v1* m_securityContextManager = nullptr;
     std::unique_ptr<ColorManager> m_colorManager;
     std::unique_ptr<CaptureScaleProtocol> m_captureScaleProtocol;
+    std::unique_ptr<OutputRegionCaptureProtocol> m_outputRegionCaptureProtocol;
     std::unique_ptr<ToplevelIconProtocol> m_toplevelIconProtocol;
     std::unique_ptr<DmabufImplicitBarrier> m_dmabufImplicitBarrier;
     std::unique_ptr<BackgroundEffectManager> m_backgroundEffect;
+    std::unique_ptr<SyncobjBufferlessCommit> m_syncobjBufferlessCommit;
     std::unique_ptr<SyncobjAcquireBarrier> m_syncobjAcquireBarrier;
     std::unique_ptr<SyncobjUnmapRelease> m_syncobjUnmapRelease;
     std::unique_ptr<SyncobjSupersededRelease> m_syncobjSupersededRelease;
@@ -620,6 +664,10 @@ namespace umbriel {
     wlr_tearing_control_manager_v1* m_tearingControlManager = nullptr;
     wlr_ext_workspace_manager_v1* m_workspaceManager = nullptr;
     wlr_session_lock_manager_v1* m_sessionLockManager = nullptr;
+    uint64_t m_nextWorkspaceId = 1;
+    std::vector<std::unique_ptr<Workspace>> m_unattachedWorkspaces;
+    Workspace* m_currentFocusedWorkspace = nullptr;
+    Workspace* m_lastFocusedWorkspace = nullptr;
     wlr_pointer_constraints_v1* m_pointerConstraints = nullptr;
     wlr_relative_pointer_manager_v1* m_relativePointerManager = nullptr;
     wlr_pointer_gestures_v1* m_pointerGestures = nullptr;
@@ -688,6 +736,9 @@ namespace umbriel {
       bool tickAnimations(double nowMsec) override;
       bool hasActiveAnimations() const override { return m_held || m_alpha.animating() || m_slide.animating(); }
       bool animatesOn(const Output* output) const override { return m_output == output; }
+      Output* windowCloseOutput() const {
+        return m_event == AnimationEvent::WindowsOut && !m_held ? m_output : nullptr;
+      }
 
     private:
       void applyPresentation();

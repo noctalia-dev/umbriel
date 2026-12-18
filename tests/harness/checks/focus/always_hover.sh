@@ -76,17 +76,17 @@ wait_for_active always-right 'a swap that moves another window under a still poi
 
 # The second window maps beside the first and keeps focus, then a return to this workspace restores that remembered
 # focus and hands it to the window under the pointer.
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 spawn always-ws-a
 spawn always-ws-b
 "$UMBRIEL" settle
 wait_for_active always-ws-b 'a window opening beside the still pointer'
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 "$UMBRIEL" settle
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 "$UMBRIEL" settle
 wait_for_active always-ws-a 'a workspace switch that leaves another window under a still pointer'
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 "$UMBRIEL" settle
 
 "$UMBRIEL" config set input.cursor.follows_focus true > /dev/null

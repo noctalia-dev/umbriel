@@ -25,6 +25,7 @@
 #include "scene/color.h"
 #include "scene/effect_registry.h"
 #include "scene/hint_rect.h"
+#include "scene/update_batch.h"
 #include "server/activation.h"
 #include "server/allocator.h"
 #include "server/backend_manager.h"
@@ -35,16 +36,19 @@
 #include "server/drm_lease.h"
 #include "server/ipc.h"
 #include "server/keyboards.h"
+#include "server/output_region_capture_protocol.h"
 #include "server/overlays.h"
 #include "server/permissions.h"
 #include "server/pointer_devices.h"
 #include "server/switches.h"
 #include "server/syncobj_acquire_barrier.h"
+#include "server/syncobj_bufferless_commit.h"
 #include "server/syncobj_superseded_release.h"
 #include "server/syncobj_unmap_release.h"
 #include "server/tablet_devices.h"
 #include "server/toplevel_icon_protocol.h"
 #include "server/touch_devices.h"
+#include "umbriel_session_services.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
@@ -233,7 +237,9 @@ namespace umbriel {
           configuredAssignments.empty() ? "" : " && systemctl --user set-environment" + configuredAssignments;
       const std::string variables = "WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE "
                                     "XCURSOR_THEME XCURSOR_SIZE UMBRIEL_SOCKET";
-      std::string command;
+      // A direct launch cannot start packaged systemd services when they were omitted at build time.
+      const bool publishSystemd = UMBRIEL_SYSTEMD_SESSION_SERVICES != 0 || managedReadiness;
+      std::string command = "variables='" + variables + "'; ";
       if (!dinitControl.empty()) {
         std::string assignments;
         std::istringstream names(variables);
@@ -242,21 +248,17 @@ namespace umbriel {
             assignments += ' ' + shellQuote(name + '=' + value);
           }
         }
-        command = "variables='"
-            + variables
-            + "'; "
-            + dinitControl
+        command += dinitControl
             + " unsetenv $variables && "
             + dinitControl
             + " setenv"
             + assignments
             + configuredAssignments
             + " || { echo 'umbriel: failed to publish the session environment' >&2; exit 1; }; ";
-      } else {
-        command = "variables='WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE "
-                  "XCURSOR_THEME XCURSOR_SIZE UMBRIEL_SOCKET'; systemd_ready=false; "
-                  "if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then "
-                  "if systemctl --user import-environment $variables";
+      } else if (publishSystemd) {
+        command += "systemd_ready=false; "
+                   "if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then "
+                   "if systemctl --user import-environment $variables";
         command += publishConfigured;
         command += "; then systemd_ready=true; else "
                    "echo 'umbriel: failed to publish the session environment' >&2; exit 1; fi; fi; ";
@@ -271,7 +273,7 @@ namespace umbriel {
           "&& command -v dbus-update-activation-environment >/dev/null 2>&1; then "
           "dbus-update-activation-environment $variables || { "
           "echo 'umbriel: failed to update the D-Bus activation environment' >&2; exit 1; }; fi; ";
-      if (!dinitControl.empty()) {
+      if (!dinitControl.empty() || !publishSystemd) {
         return command;
       }
       if (managedReadiness) {
@@ -382,9 +384,7 @@ namespace umbriel {
   }
 
   Server::Server() : m_effects(*this) {
-    m_nested = std::getenv("WAYLAND_DISPLAY") != nullptr
-        || std::getenv("WAYLAND_SOCKET") != nullptr
-        || std::getenv("DISPLAY") != nullptr;
+    m_nested = nestedSession();
 
     m_display = wl_display_create();
     if (m_display == nullptr) {
@@ -451,6 +451,10 @@ namespace umbriel {
     resolveEffectSlot(m_cursorEffectSlot, EffectKind::Cursor);
     effectRegistry().prepare(m_renderer);
     m_compositor = wlr_compositor_create(m_display, 6, m_renderer);
+    if (explicitSync) {
+      // First, so later surface hooks see the commit without its sync points.
+      m_syncobjBufferlessCommit = std::make_unique<SyncobjBufferlessCommit>(m_compositor);
+    }
     m_dmabufImplicitBarrier = std::make_unique<DmabufImplicitBarrier>(m_compositor);
     if (explicitSync) {
       m_syncobjAcquireBarrier = std::make_unique<SyncobjAcquireBarrier>(m_compositor);
@@ -643,6 +647,7 @@ namespace umbriel {
     m_newImageCopySession.notify = onNewImageCopySession;
     wl_signal_add(&imageCopyManager->events.new_session, &m_newImageCopySession);
     m_captureScaleProtocol = std::make_unique<CaptureScaleProtocol>(*this);
+    m_outputRegionCaptureProtocol = std::make_unique<OutputRegionCaptureProtocol>(*this);
     m_toplevelIconProtocol = std::make_unique<ToplevelIconProtocol>(m_display);
 
     // Create the manager so apply/test listeners stay wired, but leave heads empty (see updateOutputManagerConfig).
@@ -748,6 +753,7 @@ namespace umbriel {
     }
     m_inputCapture.reset();
     m_captureScaleProtocol.reset();
+    m_outputRegionCaptureProtocol.reset();
     if (m_sessionActive.link.next != nullptr) {
       wl_list_remove(&m_sessionActive.link);
     }
@@ -822,6 +828,7 @@ namespace umbriel {
     m_overview.reset();
     m_sessionLock.reset();
     m_layerSurfaces.clear();
+    m_focus.cancelHoverRaise();
     m_registry.clear();
     // After the views, which hold listeners on X11 surfaces, and before the seat, which unmanaged X11 windows release
     // keyboard focus through. The Xwayland client itself goes with the other Wayland clients below.
@@ -835,6 +842,7 @@ namespace umbriel {
     m_tabletDevices.reset();
     m_switches.reset();
     m_outputs.clear();
+    m_unattachedWorkspaces.clear();
     m_inputMethodRelay.reset();
     m_seat.reset();
     // Holds listeners on the wlr_cursor's gesture signals. wlr_cursor_destroy
@@ -869,6 +877,7 @@ namespace umbriel {
     m_syncobjAcquireBarrier.reset();
     m_syncobjUnmapRelease.reset();
     m_syncobjSupersededRelease.reset();
+    m_syncobjBufferlessCommit.reset();
     // Ipc and portal teardown above can still report screen cast and approval changes.
     m_permissions.reset();
     // Chrome components destroy scene nodes in their destructors, so they must go before the scene tree does; otherwise
@@ -1300,22 +1309,7 @@ namespace umbriel {
     close(resultPipe[1]);
   }
 
-  uint32_t Server::modKey() const {
-    if (!config().general.modKey) {
-      return m_nested ? WLR_MODIFIER_ALT : WLR_MODIFIER_LOGO;
-    }
-    switch (*config().general.modKey) {
-    case ModifierKey::Super:
-      return WLR_MODIFIER_LOGO;
-    case ModifierKey::Alt:
-      return WLR_MODIFIER_ALT;
-    case ModifierKey::Control:
-      return WLR_MODIFIER_CTRL;
-    case ModifierKey::Shift:
-      return WLR_MODIFIER_SHIFT;
-    }
-    return WLR_MODIFIER_LOGO;
-  }
+  uint32_t Server::modKey() const { return config().general.modMask(); }
 
   std::string_view Server::modKeyName() const {
     if (!config().general.modKey) {
@@ -1354,7 +1348,9 @@ namespace umbriel {
     }
   }
 
-  void Server::spawn(const char* command, const char* description, bool withActivationToken, bool floating) {
+  void Server::spawn(
+      const char* command, const char* description, bool withActivationToken, bool floating, std::string_view scratchpad
+  ) {
     if (m_socketName.empty()) {
       kLog.error("cannot spawn before the Wayland socket exists");
       return;
@@ -1403,6 +1399,7 @@ namespace umbriel {
       }
       setenv("WAYLAND_DISPLAY", m_socketName.c_str(), 1);
       unsetenv("WAYLAND_SOCKET");
+      // The input emulation endpoint is for Xwayland only.
       unsetenv("LIBEI_SOCKET");
       if (m_xwayland != nullptr) {
         setenv("DISPLAY", m_xwayland->displayName(), 1);
@@ -1431,7 +1428,7 @@ namespace umbriel {
     }
 
     if (launchToken != nullptr) {
-      m_activation->track(launchToken, true, pid, floating);
+      m_activation->track(launchToken, true, pid, floating, scratchpad);
     }
     // Bound the label and the command so a long one cannot push the pid and unit past the log line cap; those two
     // are the only trace a program that starts nothing leaves. Bytes, not display width: a run of zero-width
@@ -1514,6 +1511,8 @@ namespace umbriel {
     m_event = event;
     m_blurBackground =
         output != nullptr && tree->node.parent == output->layerTree(ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND);
+    // Retained until destruction so pruning the last runtime root on reload
+    // cannot drop the capture exclusion this closing copy still needs.
     const fx_effect_requirements requirements = wlr_scene_node_effect_requirements(&tree->node);
     m_retainedPersistent = requirements.persistent;
     m_retainedInPlace = requirements.in_place;
@@ -1778,6 +1777,7 @@ namespace umbriel {
     m_visible = visible;
     m_fractionalOffsetX = fractionalOffsetX;
     m_fractionalOffsetY = fractionalOffsetY;
+    const SceneUpdateBatch batch(m_server->scene());
     applyPresentation();
   }
 
@@ -1810,6 +1810,7 @@ namespace umbriel {
     m_fadeMultiplier = multiplier;
     // A held snapshot shows its captured frame unchanged.
     if (!m_held) {
+      const SceneUpdateBatch batch(m_server->scene());
       applyOpacity();
     }
   }
@@ -1879,6 +1880,8 @@ namespace umbriel {
     if (!movedAlpha && !movedSlide) {
       return false;
     }
+    // The snapshot and its background blur need only one visibility walk.
+    const SceneUpdateBatch batch(m_server->scene());
     applyOpacity();
     applyPresentation();
     if (m_blurBackground && m_output != nullptr) {
@@ -1921,11 +1924,13 @@ namespace umbriel {
       active = owner->tickAnimations(nowMsec) || active;
     }
 
-    // A snapshot only exists while fading out, so a settled one is finished.
-    // Erasing destroys its scene tree and unregisters it.
+    // Reap finished fades and released holds after every animation owner has ticked.
     std::erase_if(m_closeSnapshots, [this](const std::unique_ptr<CloseSnapshot>& snap) {
       if (snap->hasActiveAnimations()) {
         return false;
+      }
+      if (Output* output = snap->windowCloseOutput()) {
+        output->scheduleScratchRetirement();
       }
       unregisterAnimatable(snap.get());
       return true;
@@ -1943,6 +1948,15 @@ namespace umbriel {
     }
     return std::ranges::any_of(m_animatables, [output](const Animatable* owner) {
       return owner->hasActiveAnimations() && owner->animatesOn(output);
+    });
+  }
+
+  bool Server::windowCloseAnimationActiveFor(const Output* output) const {
+    if (output == nullptr) {
+      return false;
+    }
+    return std::ranges::any_of(m_closeSnapshots, [output](const auto& snapshot) {
+      return snapshot->windowCloseOutput() == output && snapshot->hasActiveAnimations();
     });
   }
 

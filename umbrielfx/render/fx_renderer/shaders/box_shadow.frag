@@ -30,10 +30,34 @@ vec2 erf(vec2 x) {
   return s - s / (x * x);
 }
 
-// return the blurred mask along the x dimension
+float umbriel_corner_circle_weight(float r, float half_min);
+float umbriel_corner_exponent(float circle);
+float umbriel_smooth_corner_extent(float r, float half_min, float circle);
+
+// return the blurred mask along the x dimension, following the corner contour of corner_alpha.frag
 float roundedBoxShadowX(float x, float y, float sigma, float corner, vec2 halfSize) {
-  float delta = min(halfSize.y - corner - abs(y), 0.0);
-  float curved = halfSize.x - corner + sqrt(max(0.0, corner * corner - delta * delta));
+  float curved = halfSize.x;
+  if (corner > 0.0) {
+    float half_min = min(halfSize.x, halfSize.y);
+    float circle = umbriel_corner_circle_weight(corner, half_min);
+    if (circle >= 1.0) {
+      float cr = min(corner, half_min);
+      float delta = min(halfSize.y - cr - abs(y), 0.0);
+      curved = halfSize.x - cr + sqrt(max(0.0, cr * cr - delta * delta));
+    } else {
+      float extent = umbriel_smooth_corner_extent(corner, half_min, circle);
+      float t = min(-min(halfSize.y - extent - abs(y), 0.0) / extent, 1.0);
+      if (circle <= 0.0) {
+        float t2 = t * t;
+        curved = halfSize.x - extent + extent * sqrt(sqrt(max(0.0, 1.0 - t2 * t2)));
+      } else {
+        float exp_p = umbriel_corner_exponent(circle);
+        float tp = t > 0.0 ? pow(t, exp_p) : 0.0;
+        float base = max(0.0, 1.0 - tp);
+        curved = halfSize.x - extent + extent * (base > 0.0 ? pow(base, 1.0 / exp_p) : 0.0);
+      }
+    }
+  }
   vec2 integral = 0.5 + 0.5 * erf((x + vec2(-curved, curved)) * (sqrt(0.5) / sigma));
   return integral.y - integral.x;
 }
@@ -63,8 +87,8 @@ float roundedBoxShadow(vec2 lower, vec2 upper, vec2 point, float sigma, float co
   return value;
 }
 
-float corner_alpha(
-    vec2 size, vec2 position, bool is_cutout, float radius_tl, float radius_tr, float radius_bl, float radius_br
+float rounded_rect_distance(
+    vec2 size, vec2 position, float radius_tl, float radius_tr, float radius_bl, float radius_br
 );
 
 void main() {
@@ -73,17 +97,18 @@ void main() {
     shadow_alpha = v_color.a;
   } else {
     shadow_alpha =
-        v_color.a
-        * roundedBoxShadow(
-            position + blur_sigma, position + size - blur_sigma, gl_FragCoord.xy, blur_sigma * 0.5, corner_radius
-        );
+        v_color.a * roundedBoxShadow(position, position + size, gl_FragCoord.xy, blur_sigma * 0.5, corner_radius);
   }
 
   // Clipping
-  float clip_corner_alpha = corner_alpha(
-      clip_size - 1.5, clip_position + 0.75, !clip_inside, clip_radius_top_left, clip_radius_top_right,
-      clip_radius_bottom_left, clip_radius_bottom_right
+  float distance = rounded_rect_distance(
+      clip_size, clip_position, clip_radius_top_left, clip_radius_top_right, clip_radius_bottom_left,
+      clip_radius_bottom_right
   );
+  float clip_corner_alpha = smoothstep(-0.5, 0.5, distance);
+  if (clip_inside) {
+    clip_corner_alpha = 1.0 - clip_corner_alpha;
+  }
 
-  gl_FragColor = vec4(v_color.rgb, shadow_alpha) * clip_corner_alpha;
+  gl_FragColor = vec4(v_color.rgb, shadow_alpha * clip_corner_alpha);
 }

@@ -94,21 +94,21 @@ exec {other_fd}<>"$UMBRIEL_RUNTIME_DIR/primary-other-control"
 other_pid=$!
 for _ in $(seq 100); do
   if "$UMBRIEL" windows --json | jq -e 'any(.[]; .title == "primary-other" and .active
-    and (.workspace | startswith("HEADLESS-2:")))' > /dev/null; then
+    and .output == "HEADLESS-2")' > /dev/null; then
     break
   fi
   sleep 0.02
 done
 "$UMBRIEL" windows --json | jq -e 'any(.[]; .title == "primary-other" and .active
-  and (.workspace | startswith("HEADLESS-2:")))' > /dev/null
+  and .output == "HEADLESS-2")' > /dev/null
 "$UMBRIEL" settle > /dev/null
 await_primary HEADLESS-1
 printf 'quit\n' >&"$other_fd"
 wait "$other_pid"
-"$UMBRIEL" msg workspace-switch 1 --output HEADLESS-3 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 --output HEADLESS-3 > /dev/null
 "$UMBRIEL" settle > /dev/null
 await_primary HEADLESS-1
-"$UMBRIEL" msg workspace-switch 1 --output HEADLESS-2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 --output HEADLESS-2 > /dev/null
 "$UMBRIEL" settle > /dev/null
 await_primary HEADLESS-1
 configure_primary HEADLESS-2

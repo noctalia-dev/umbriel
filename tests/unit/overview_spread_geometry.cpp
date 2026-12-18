@@ -12,6 +12,7 @@ using umbriel::spreadFit;
 using umbriel::spreadInterpolate;
 using umbriel::spreadLayout;
 using umbriel::spreadOrigin;
+using umbriel::spreadStrip;
 
 UMBRIEL_TEST(originsUseLogicalWorkspaceAxesAndPreserveMonitorOffsets) {
   const SpreadBox output{1080, 420, 2560, 1080};
@@ -189,6 +190,56 @@ UMBRIEL_TEST(insetWallpaperUsesPanelWorkAreaWithoutMovingWindows) {
   CHECK_NEAR(halfway.height, (output.height + filled.height) / 2, 0.00001);
   CHECK_EQ(umbriel::spreadWallpaperBox(output, usable, windows, 2).width, filled.width);
   CHECK_EQ(umbriel::spreadWallpaperBox(output, usable, windows, -1).width, output.width);
+}
+
+namespace {
+  constexpr SpreadBox kStripOutput{0, 0, 1280, 720};
+  constexpr double kStripAspect = 1280.0 / 720.0;
+
+  void checkBox(const SpreadBox& actual, const SpreadBox& expected) {
+    CHECK_NEAR(actual.x, expected.x, 1e-9);
+    CHECK_NEAR(actual.y, expected.y, 1e-9);
+    CHECK_NEAR(actual.width, expected.width, 1e-9);
+    CHECK_NEAR(actual.height, expected.height, 1e-9);
+  }
+} // namespace
+
+UMBRIEL_TEST(stripColumnCentersTilesAndReservesLeftBand) {
+  const auto strip = spreadStrip(kStripOutput, kStripAspect, 3, false);
+  CHECK_EQ(strip.tiles.size(), size_t{3});
+  checkBox(strip.tiles[0].thumb, {16, 180, 160, 90});
+  checkBox(strip.tiles[0].label, {16, 270, 160, 22});
+  CHECK_NEAR(strip.tiles[1].thumb.y, 304, 1e-9);
+  CHECK_NEAR(strip.tiles[2].thumb.y, 428, 1e-9);
+  checkBox(strip.remaining, {192, 0, 1088, 720});
+}
+
+UMBRIEL_TEST(stripRowCentersTilesAndReservesTopBand) {
+  const auto strip = spreadStrip(kStripOutput, kStripAspect, 3, true);
+  CHECK_EQ(strip.tiles.size(), size_t{3});
+  checkBox(strip.tiles[0].thumb, {388, 16, 160, 90});
+  CHECK_NEAR(strip.tiles[0].label.y, 106, 1e-9);
+  CHECK_NEAR(strip.tiles[2].thumb.x, 732, 1e-9);
+  checkBox(strip.remaining, {0, 144, 1280, 576});
+}
+
+UMBRIEL_TEST(stripShrinksAndSkipsDegenerateCases) {
+  const auto crowded = spreadStrip(kStripOutput, kStripAspect, 10, false);
+  CHECK_EQ(crowded.tiles.size(), size_t{10});
+  for (const auto& tile : crowded.tiles) {
+    CHECK_NEAR(tile.thumb.height, 36, 1e-9);
+    CHECK_NEAR(tile.thumb.width, 64, 1e-9);
+  }
+  CHECK_NEAR(crowded.tiles[0].thumb.x, 64, 1e-9);
+  CHECK_NEAR(crowded.tiles.back().label.y + crowded.tiles.back().label.height, 720 - 16, 1e-9);
+
+  const auto empty = spreadStrip(kStripOutput, kStripAspect, 0, false);
+  CHECK(empty.tiles.empty());
+  checkBox(empty.remaining, kStripOutput);
+  const auto narrow = spreadStrip({0, 0, 300, 720}, kStripAspect, 3, false);
+  CHECK(narrow.tiles.empty());
+  checkBox(narrow.remaining, {0, 0, 300, 720});
+  CHECK(spreadStrip(kStripOutput, kStripAspect, 200, false).tiles.empty());
 }
 
 int main() { return RUN_TESTS(); }

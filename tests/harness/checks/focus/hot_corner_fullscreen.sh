@@ -69,7 +69,7 @@ follows_mouse = "off"
 [hot_corners.top_left]
 enabled = true
 delay_ms = 100
-action = "workspace-switch 2 --output HEADLESS-1"
+action = "workspace-switch --index 2 --output HEADLESS-1"
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 

@@ -56,10 +56,10 @@ expect_shown() {
 
 "$CLIENT" "$PLAIN" 300 200 > "$UMBRIEL_RUNTIME_DIR/$PLAIN.log" 2>&1 &
 wait_for_field "$PLAIN" active true
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 "$CLIENT" "$OTHER" 300 200 > "$UMBRIEL_RUNTIME_DIR/$OTHER.log" 2>&1 &
 wait_for_field "$OTHER" active true
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 wait_for_field "$PLAIN" active true
 for pad in roam anchored; do
   title=sticky-$pad
@@ -73,7 +73,7 @@ done
 wait_for_field "$ROAM" visible true
 wait_for_field "$ROAM" active true
 
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 expect_shown "a workspace switch" false
 
 "$UMBRIEL" swipe-test begin 1000 > /dev/null
@@ -90,14 +90,14 @@ wait_for_field "$OTHER" active true
   echo "focusing a window on another workspace did not switch there or closed a sticky scratchpad: $(windows)"
   exit 1
 }
-"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 
 # A pad without sticky still closes on a switch.
 "$UMBRIEL" msg scratchpad-toggle roam > /dev/null
 wait_for_field "$ROAM" visible false
 "$UMBRIEL" msg scratchpad-toggle anchored > /dev/null
 wait_for_field "$ANCHORED" visible true
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 wait_for_field "$PLAIN" visible false
 wait_for_field "$ANCHORED" visible false
 

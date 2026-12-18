@@ -78,7 +78,9 @@ home_of() {
   local workspace=
   workspace=$(workspace_of "$1")
   [[ -z $workspace ]] && return 0
-  printf '%s/%s' "${workspace%%:*}" "$("$WORKSPACE" --all | awk -F'\t' -v id="$workspace" '$1 == id { print $2 }')"
+  local output
+  output=$("$UMBRIEL" windows --json | jq -r --arg title "$1" '.[] | select(.title == $title) | .output')
+  printf '%s/%s' "$output" "$("$WORKSPACE" --all | awk -F'\t' -v id="$workspace" '$1 == id { print $2 }')"
 }
 
 wait_for_home() {
@@ -95,8 +97,8 @@ wait_for_home() {
 wait_for_output() {
   local title=$1 output=$2 workspace=
   for _ in $(seq 40); do
-    workspace=$(workspace_of "$title")
-    [[ $workspace == "$output":* ]] && return 0
+    workspace=$(field_of "$title" output)
+    [[ $workspace == "$output" ]] && return 0
     sleep 0.1
   done
   echo "expected '$title' on an output '$output' workspace, got '$workspace'"
@@ -104,7 +106,7 @@ wait_for_output() {
 }
 
 active_workspace_on() {
-  "$WORKSPACE" --active | awk -F'\t' -v prefix="$1:" 'index($1, prefix) == 1 { print $2 }'
+  "$UMBRIEL" workspaces --json | jq -r --arg out "$1" '.[] | select(.output == $out and .active) | .name'
 }
 
 wait_for_active_workspace() {
@@ -121,7 +123,7 @@ wait_for_active_workspace() {
 move_to_workspace() {
   local title=$1 selector=$2
   "$UMBRIEL" msg window-focus "$(field_of "$title" id)" > /dev/null
-  "$UMBRIEL" msg window-move-to-workspace "${selector%%/*}" --output "${selector#*/}" > /dev/null
+  "$UMBRIEL" msg window-move-to-workspace --index "${selector%%/*}" --output "${selector#*/}" > /dev/null
   wait_for_output "$title" "${selector#*/}"
 }
 
@@ -159,7 +161,7 @@ for window in second-ws1 second-ws2 first-ws2 first-ws1; do
   "$UMBRIEL" msg window-focus "$(field_of "$window" id)" > /dev/null
 done
 # Off first-ws1's workspace: the active workspace is never reaped, and this one has to be.
-"$UMBRIEL" msg workspace-switch 3 --output HEADLESS-1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 3 --output HEADLESS-1 > /dev/null
 
 # Every monitor goes away at once, the way a suspend takes them; the windows have nowhere to go.
 mark=$(log_mark)

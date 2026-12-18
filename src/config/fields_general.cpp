@@ -196,6 +196,13 @@ namespace umbriel {
           integer("border_width", 0, 100, &A::borderWidth),
           integer("outer_border_width", 0, 100, &A::outerBorderWidth),
           integer("corner_radius", 0, 100, &A::cornerRadius),
+          registry::choice(
+              "corner_shape", &A::cornerShape,
+              {
+                  {.name = "smooth", .value = CornerShape::Smooth},
+                  {.name = "circular", .value = CornerShape::Circular},
+              }
+          ),
           real("drag_opacity", 0.0, 1.0, &A::dragOpacity),
           boolean("prefer_no_csd", &A::preferNoCsd),
           boolean("opaque_fullscreen", &A::opaqueFullscreen),
@@ -248,6 +255,7 @@ namespace umbriel {
       static const registry::Fields<S> spread{
           boolean("all_workspaces", &S::allWorkspaces),
           boolean("all_outputs", &S::allOutputs),
+          boolean("workspace_strip", &S::workspaceStrip),
       };
       static const registry::Fields<O> fields{
           registry::table("spread", &O::spread, spread),
@@ -259,6 +267,7 @@ namespace umbriel {
           boolean("shortcuts", &O::shortcuts),
           boolean("titles", &O::titles),
           boolean("close_buttons", &O::closeButtons),
+          boolean("right_button_pan", &O::rightButtonPan),
           registry::custom<O>(
               "shortcut_keys", registry::KeyDescription("string"),
               [](const toml::node& node, const std::string& path, O& target, registry::ReadContext&) {
@@ -328,6 +337,10 @@ namespace umbriel {
       static const registry::Fields<W> fields{
           registry::boolean("back_and_forth", &W::backAndForth),
           registry::boolean("empty_above", &W::emptyAbove),
+          registry::choice(
+              "cross_output_switch", &W::crossOutputSwitch,
+              {{.name = "focus", .value = CrossOutputSwitch::Focus}, {.name = "pull", .value = CrossOutputSwitch::Pull}}
+          ),
       };
       return fields;
     }

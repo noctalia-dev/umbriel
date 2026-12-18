@@ -112,7 +112,10 @@ namespace umbriel {
     return (*this.*kDropZoneActionMembers[static_cast<size_t>(region)]).value_or(DropZoneAction::Region);
   }
 
-  ConfigParseOutcome parseConfig(Config& out, toml::table& effective, const std::filesystem::path* rootPath) {
+  ConfigParseOutcome parseConfig(
+      Config& out, toml::table& base, toml::table& effective, const std::filesystem::path* rootPath,
+      std::vector<std::filesystem::path>* baseFiles
+  ) {
     ConfigStore& store = configStore();
     try {
       configmerge::MergeResult result;
@@ -125,7 +128,13 @@ namespace umbriel {
       }
       for (const auto& path : result.loadedFiles) {
         store.addWatchPath(path);
+        if (baseFiles != nullptr) {
+          baseFiles->push_back(path);
+        }
       }
+      toml::table baseCopy = result.merged;
+      configoverrides::overlay(result.merged, store.persistedOverrides());
+      declareOverrideEffects(result, store.persistedOverrides());
       configoverrides::overlay(result.merged, store.overrides());
       declareOverrideEffects(result, store.overrides());
       if ((result.missingIncludes || result.missingOptionalIncludes) && result.merged.contains("drm")) {
@@ -149,6 +158,7 @@ namespace umbriel {
         registry::ReadContext context{
             .loaded = loaded,
             .effectReferences = effectReferences,
+            .keybindLayers = result.keybindLayers,
             .presetDeclarations = result.presets,
             .poolDeclarations = result.pools
         };
@@ -201,6 +211,7 @@ namespace umbriel {
       }
 
       out = std::move(loaded);
+      base = std::move(baseCopy);
       effective = std::move(result.merged);
       return ConfigParseOutcome::Loaded;
     } catch (const std::exception& exception) {

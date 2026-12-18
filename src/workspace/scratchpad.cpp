@@ -343,6 +343,13 @@ namespace umbriel {
     return scratchpad != nullptr ? scratchpad->workspace.get() : nullptr;
   }
 
+  Workspace* ScratchpadManager::visibleWorkspaceOn(const Output* output) const {
+    const auto shown = std::ranges::find_if(m_scratchpads, [output](const auto& entry) {
+      return output != nullptr && entry.second.visible && entry.second.output == output;
+    });
+    return shown != m_scratchpads.end() ? shown->second.workspace.get() : nullptr;
+  }
+
   std::vector<Workspace*> ScratchpadManager::workspaces() const {
     std::vector<Workspace*> workspaces;
     for (const auto& [name, scratchpad] : m_scratchpads) {
@@ -1104,10 +1111,22 @@ namespace umbriel {
     if (scratchpad == nullptr || invokingOutput == nullptr || overviewOpen(*m_server)) {
       return false;
     }
-    if (scratchpad->visible && scratchpad->output == invokingOutput) {
+    const ScratchpadConfig* definition = definitionFor(name);
+    // An empty pad that keeps launches out and has nothing to launch has nothing to show, so it only closes.
+    const bool nothingToShow = !hasEntries(name)
+        && definition != nullptr
+        && !definition->captureLaunches
+        && definition->spawnWhenEmpty.empty();
+    if (scratchpad->visible && (scratchpad->output == invokingOutput || nothingToShow)) {
+      const bool onInvokingOutput = scratchpad->output == invokingOutput;
       setVisible(name, false);
-      m_server->refocus(invokingOutput);
+      if (onInvokingOutput) {
+        m_server->refocus(invokingOutput);
+      }
       return true;
+    }
+    if (nothingToShow) {
+      return false;
     }
 
     if (!summon(name, invokingOutput)) {
@@ -1116,10 +1135,9 @@ namespace umbriel {
     scratchpad->active = true;
     refocusActive(invokingOutput);
     if (!hasEntries(name) && (!scratchpad->pendingSpawn || !scratchpad->pendingSpawn->live())) {
-      const ScratchpadConfig* definition = definitionFor(name);
       if (definition != nullptr && !definition->spawnWhenEmpty.empty()) {
         scratchpad->pendingSpawn = PendingSpawn{.expiresAt = std::chrono::steady_clock::now() + kSpawnTimeout};
-        m_server->spawn(definition->spawnWhenEmpty.c_str(), "scratchpad.spawn_when_empty", true);
+        m_server->spawn(definition->spawnWhenEmpty.c_str(), "scratchpad.spawn_when_empty", true, false, name);
       }
     }
     return true;
@@ -1132,6 +1150,11 @@ namespace umbriel {
       }
     }
     return {};
+  }
+
+  std::string_view ScratchpadManager::launchDestination(std::string_view name) const {
+    const ScratchpadConfig* definition = name.empty() ? nullptr : definitionFor(name);
+    return definition == nullptr || definition->captureLaunches ? name : std::string_view{};
   }
 
   void ScratchpadManager::deactivateOn(const Output* output) {
@@ -1185,14 +1208,31 @@ namespace umbriel {
   }
 
   void ScratchpadManager::hideAll() {
-    std::vector<std::string> visible;
+    m_hiddenByHideAll.clear();
     for (const auto& [name, scratchpad] : m_scratchpads) {
       if (scratchpad.visible) {
-        visible.push_back(name);
+        m_hiddenByHideAll.push_back({.name = name, .solo = scratchpad.solo, .active = scratchpad.active});
       }
     }
-    for (const std::string& name : visible) {
-      setVisible(name, false, false);
+    for (const HiddenPad& pad : m_hiddenByHideAll) {
+      setVisible(pad.name, false, true);
+    }
+  }
+
+  void ScratchpadManager::restoreHidden() {
+    for (const HiddenPad& pad : std::exchange(m_hiddenByHideAll, {})) {
+      Scratchpad* scratchpad = findScratchpad(pad.name);
+      // A pad shown meanwhile, moved off every output, or emptied stays as it is.
+      if (scratchpad == nullptr || scratchpad->visible || scratchpad->output == nullptr || !hasEntries(pad.name)) {
+        continue;
+      }
+      // The window the pad showed alone may have left it meanwhile; the pointer is only compared, never followed.
+      const bool soloStayed = std::ranges::any_of(m_entries, [&pad](const Entry& entry) {
+        return entry.view == pad.solo && entry.scratchpad == pad.name;
+      });
+      scratchpad->solo = soloStayed ? pad.solo : nullptr;
+      scratchpad->active = pad.active;
+      setVisible(pad.name, true, true);
     }
   }
 
@@ -1409,8 +1449,8 @@ namespace umbriel {
     std::erase(m_hidingViews, view);
 
     view->setInScratchpad(false);
-    Output* restoreOutput =
-        target != nullptr ? target->group()->output() : m_server->outputFromName(entry.returnOutput);
+    Output* restoreOutput = target != nullptr && target->attached() ? target->group()->output()
+                                                                    : m_server->outputFromName(entry.returnOutput);
     if (restoreOutput == nullptr) {
       restoreOutput = scratchpadOutput;
     }
@@ -1453,26 +1493,45 @@ namespace umbriel {
       } else {
         if (const auto anchor = entry.returnWorkspaceAnchor.lock(); anchor != nullptr && anchor->workspace != nullptr) {
           Workspace* saved = anchor->workspace;
-          Output* output = saved->group()->output();
-          if (saved->displacedWorkspace() && output->desktopEnabled() && output->wlr()->enabled) {
-            workspace = saved;
+          if (saved->attached() && saved->displacedWorkspace()) {
+            Output* output = saved->group()->output();
+            if (output->desktopEnabled() && output->wlr()->enabled) {
+              workspace = saved;
+            }
           }
         }
         if (workspace == nullptr) {
           workspace = m_server->displacedWorkspaceDestination(origin, restoreOutput);
         }
       }
-      if (workspace != nullptr) {
+      if (workspace != nullptr && workspace->attached()) {
         restoreOutput = workspace->group()->output();
       }
     }
     if (target == nullptr && restoreOutput != nullptr && restoreOutput->workspaceGroup() != nullptr) {
       WorkspaceGroup* group = restoreOutput->workspaceGroup();
       if (!origin && !entry.returnWorkspace.empty()) {
-        workspace = entry.returnWorkspaceNamed ? group->workspaceNamed(entry.returnWorkspace)
-                                               : group->workspaceAtClamped(entry.returnWorkspaceIndex);
-        if (!entry.returnWorkspaceNamed && group->dynamic() && workspace != nullptr && workspace->named()) {
-          workspace = group->insertDynamicWorkspace(entry.returnWorkspaceIndex);
+        if (entry.returnWorkspaceNamed) {
+          Workspace* found = m_server->findWorkspaceByName(entry.returnWorkspace);
+          if (found != nullptr && found->attached() && found->onPoweredOutput()) {
+            workspace = found;
+            restoreOutput = found->group()->output();
+            group = found->group();
+          } else if (found != nullptr && !found->attached()) {
+            if (const auto plan = m_server->planNamedWorkspaceCreation(entry.returnWorkspace, false, restoreOutput)) {
+              if (const auto materialized = m_server->materializeNamedWorkspace(*plan);
+                  materialized && *materialized != nullptr && (*materialized)->group() != nullptr) {
+                workspace = *materialized;
+                restoreOutput = workspace->group()->output();
+                group = workspace->group();
+              }
+            }
+          }
+        } else {
+          workspace = group->workspaceAtClamped(entry.returnWorkspaceIndex);
+          if (group->dynamic() && workspace != nullptr && workspace->named()) {
+            workspace = group->insertDynamicWorkspace(entry.returnWorkspaceIndex);
+          }
         }
       }
       if (workspace == nullptr) {

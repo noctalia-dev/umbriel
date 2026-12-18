@@ -4,7 +4,7 @@
 
 Scrolling keeps columns at their configured extents and moves the strip through the output. A column can contain several stacked windows.
 
-The strip is perpendicular to the output's [workspace axis](workspaces.md#workspace-axis). Vertical workspaces use a horizontal strip; horizontal workspaces use a vertical strip.
+The strip is perpendicular to the output's [workspace axis](workspaces-configuration.md#workspace-axis). Vertical workspaces use a horizontal strip; horizontal workspaces use a vertical strip.
 
 ## Settings
 

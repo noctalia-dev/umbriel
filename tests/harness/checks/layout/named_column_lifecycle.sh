@@ -130,7 +130,7 @@ APP_ID=named-move-owner TITLE_AFTER_MAP=named-move-late \
 wait_for_windows 1
 printf 'u' >&"$move_fd"
 wait_for_query \
-  'any(.[]; .title == "named-move-late" and (.workspace | endswith(":2")) and .active and .focused)' \
+  "any(.[]; .title == \"named-move-late\" and .workspace == \"$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.index == 2) | .id')\" and .active and .focused)" \
   "late named member did not retain focus on workspace 2"
 spawn_client named-move-after
 wait_for_windows 2
@@ -145,7 +145,7 @@ APP_ID=named-max-move-owner TITLE_AFTER_MAP=named-max-move-late \
   > "$UMBRIEL_RUNTIME_DIR/named-max-move-owner.log" 2>&1 &
 wait_for_windows 3
 printf 'u' >&"$max_move_fd"
-wait_for_query 'any(.[]; .title == "named-max-move-late" and (.workspace | endswith(":3")))' \
+wait_for_query "any(.[]; .title == \"named-max-move-late\" and .workspace == \"$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.index == 3) | .id')\")" \
   "late maximized member did not move to workspace 3"
 spawn_client named-max-move-after
 wait_for_windows 4
@@ -163,7 +163,7 @@ APP_ID=named-max-reclass-joiner TITLE_AFTER_MAP=named-max-reclass-late \
   > "$UMBRIEL_RUNTIME_DIR/named-max-reclassify-joiner.log" 2>&1 &
 wait_for_windows 6
 printf 'u' >&"$max_reclassify_fd"
-wait_for_query 'any(.[]; .title == "named-max-reclass-late" and (.workspace | endswith(":4")))' \
+wait_for_query "any(.[]; .title == \"named-max-reclass-late\" and .workspace == \"$("$UMBRIEL" workspaces --json | jq -r '.[] | select(.index == 4) | .id')\")" \
   "maximized reclassified member did not remain on workspace 4"
 spawn_client named-max-reclass-after
 wait_for_windows 7

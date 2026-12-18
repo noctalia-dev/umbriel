@@ -103,7 +103,7 @@ if [[ $(shown "$RED") != 0x0 ]]; then
   exit 1
 fi
 
-msg workspace-switch 2
+msg workspace-switch --index 2
 spawn neighbour 0xFF0000FF
 spawn tile 0xFFFF0000
 spawn tile-float 0xFFFF00FF

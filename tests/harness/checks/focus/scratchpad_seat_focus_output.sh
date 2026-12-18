@@ -59,9 +59,7 @@ wait_for_field() {
 }
 
 window_output() {
-  local workspace
-  workspace=$(field_of "$1" workspace)
-  echo "${workspace%%:*}"
+  field_of "$1" output
 }
 
 # Workspace `focused` follows the pointer output, while window `active` follows

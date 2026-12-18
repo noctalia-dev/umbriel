@@ -52,36 +52,36 @@ spawn() {
   fi
 }
 
-spawn retained 'origin --output HEADLESS-1'
-spawn moved-out 'origin --output HEADLESS-1'
-spawn local 'local --output HEADLESS-2'
+spawn retained 'origin'
+spawn moved-out 'origin'
+spawn local 'local'
 readonly LOCAL_HOME="$(field local workspace)"
 "$UMBRIEL" output-destroy HEADLESS-1 > /dev/null
 "$UMBRIEL" settle
 readonly REFUGE="$(field retained workspace)"
 readonly INDEX="$("$UMBRIEL" workspaces --json | jq -r --arg id "$REFUGE" '.[] | select(.id == $id) | .index')"
-if [[ $REFUGE != HEADLESS-2:* || $REFUGE == "$LOCAL_HOME" || $(field moved-out workspace) != "$REFUGE" ]]; then
+if [[ $(field retained output) != HEADLESS-2 || $REFUGE == "$LOCAL_HOME" || $(field moved-out workspace) != "$REFUGE" ]]; then
   echo "source windows did not enter a shared temporary workspace: $("$UMBRIEL" windows --json)"
   exit 1
 fi
 
-spawn newcomer "$INDEX --output HEADLESS-2" false
+spawn newcomer "origin" false
 if [[ $(field newcomer workspace) != "$REFUGE" ]]; then
   echo "new window did not map in the selected temporary workspace: $("$UMBRIEL" windows --json)"
   exit 1
 fi
 "$UMBRIEL" msg window-focus "$(field moved-out id)" > /dev/null
-"$UMBRIEL" msg window-move-to-workspace stay --output HEADLESS-2 > /dev/null
+"$UMBRIEL" msg window-move-to-workspace stay > /dev/null
 "$UMBRIEL" settle
 readonly MOVED_HOME="$(field moved-out workspace)"
-if [[ $MOVED_HOME != HEADLESS-2:* || $MOVED_HOME == "$REFUGE" ]]; then
+if [[ $(field moved-out output) != HEADLESS-2 || $MOVED_HOME == "$REFUGE" ]]; then
   echo "explicit move did not leave the temporary workspace: $("$UMBRIEL" windows --json)"
   exit 1
 fi
 
 # Capture a launch while the temporary workspace still exists, but keep its
 # client from connecting until the original output has reclaimed every window.
-"$UMBRIEL" msg workspace-switch "$INDEX" --output HEADLESS-2 > /dev/null
+"$UMBRIEL" msg workspace-switch origin > /dev/null
 mkfifo "$START_FIFO"
 exec {start_fd}<>"$START_FIFO"
 "$UMBRIEL" msg spawn \
@@ -102,7 +102,7 @@ windows=$("$UMBRIEL" windows --json)
 workspaces=$("$UMBRIEL" workspaces --json)
 if ! jq -e --arg moved "$MOVED_HOME" --arg local "$LOCAL_HOME" '
   ([.[] | select(.title == "retained" or .title == "newcomer") | .workspace] | unique) as $returned |
-  ($returned | length) == 1 and ($returned[0] | startswith("HEADLESS-1:")) and
+  ($returned | length) == 1 and all(.[] | select(.title == "retained" or .title == "newcomer"); .output == "HEADLESS-1") and
   any(.[]; .title == "moved-out" and .workspace == $moved) and
   any(.[]; .title == "local" and .workspace == $local)
 ' <<< "$windows" > /dev/null; then
@@ -110,9 +110,9 @@ if ! jq -e --arg moved "$MOVED_HOME" --arg local "$LOCAL_HOME" '
   exit 1
 fi
 if ! jq -e --arg refuge "$REFUGE" '
-  any(.[]; .id == $refuge and .named and .name == "origin" and .occupied == false and .window_count == 0)
+  any(.[]; .id == $refuge and .output == "HEADLESS-1" and .named and .name == "origin")
 ' <<< "$workspaces" > /dev/null; then
-  echo "pending launch did not preserve the emptied temporary workspace: $workspaces"
+  echo "origin did not return home with its immutable id: $workspaces"
   exit 1
 fi
 
@@ -122,7 +122,7 @@ for _ in $(seq 60); do
   "$UMBRIEL" settle
   windows=$("$UMBRIEL" windows --json)
   workspaces=$("$UMBRIEL" workspaces --json)
-  if jq -e 'any(.[]; .title == "pending-arrival" and (.workspace | startswith("HEADLESS-1:")))' \
+  if jq -e 'any(.[]; .title == "pending-arrival" and .output == "HEADLESS-1")' \
       <<< "$windows" > /dev/null && \
       jq -e 'length == 3 and all(.[]; .named)' <<< "$workspaces" > /dev/null; then
     echo "new arrivals returned home, explicit moves stayed local, and pending launches released their temporary workspace"

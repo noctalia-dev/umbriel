@@ -151,7 +151,7 @@ if ! jq -e '
   echo "windows entries lack id/workspace/active: $windows"
   exit 1
 fi
-if ! jq -e '.[0].id != "" and (.[0].workspace | test("^HEADLESS-1:[0-9]+$"))' <<< "$windows" > /dev/null; then
+if ! jq -e '.[0].id != "" and (.[0].workspace | test("^ws-[0-9]+$")) and .[0].output == "HEADLESS-1"' <<< "$windows" > /dev/null; then
   echo "windows id/workspace have an unexpected shape: $windows"
   exit 1
 fi
@@ -194,7 +194,7 @@ if ! jq -e '
   and .[0].name == "1"
   and .[0].named == false
   and .[0].output == "HEADLESS-1"
-  and (.[0].id | test("^HEADLESS-1:[0-9]+$"))
+  and (.[0].id | test("^ws-[0-9]+$"))
   and .[0].occupied == true
   and ([.[] | select(.occupied)] | length == 1)
   and ([.[] | select(.occupied | not)] | length >= 1)
@@ -580,7 +580,7 @@ if line is None:
 if occupancy(json.loads(line)) != {1: True, 2: False}:
     raise SystemExit(f"static inventory does not report the mapped window's workspace as occupied: {line!r}")
 
-action("workspace-switch", "2")
+action("workspace-switch", "--index", "2")
 client = subprocess.Popen(
     ["foot", "--title=ipc-occupancy", "sh", "-c", "sleep 120"],
     stdout=subprocess.DEVNULL,
@@ -593,7 +593,7 @@ finally:
     client.wait(timeout=10)
 buf = await_occupancy(sub, buf, {1: True, 2: False}, "closing the workspace's only window")
 sub.close()
-action("workspace-switch", "1")
+action("workspace-switch", "--index", "1")
 PY
 wait_for_windows 1
 

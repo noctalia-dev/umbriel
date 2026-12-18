@@ -4,11 +4,13 @@
 #include "core/animation.h"
 #include "scene/effect_audio.h"
 #include "scene/effect_ledger.h"
+#include "scene/live_effect_uniforms.h"
 
 #include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -77,6 +79,8 @@ namespace umbriel {
     void setSuspended(bool suspended);
     void setAudio(const EffectAudio& audio);
     const EffectAudio& audio() const { return m_audio; }
+    void setLiveUniforms(Output& output, const std::optional<LiveEffectUniforms>& snapshot);
+    const LiveEffectUniforms* liveUniforms(const Output& output) const;
     // Records an instance; schedules its output's effect frame when that output gains its first eligible instance.
     void updateInstance(const void* owner, const EffectInstanceState& state);
     void removeInstance(const void* owner);
@@ -120,6 +124,7 @@ namespace umbriel {
     const wlr_output* m_pointerWlrOutput = nullptr; // under the pointer at the last forward
     bool m_pointerVisible = false;
     EffectLedger m_ledger;
+    std::map<const Output*, LiveEffectUniforms> m_liveUniforms;
     EffectAudio m_audio{}; // bands and availability
     mutable uint64_t m_clockEpochMsec = 0;
     mutable bool m_clockEpochSet = false;

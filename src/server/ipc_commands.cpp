@@ -31,9 +31,11 @@
 #include <cmath>
 #include <drm_fourcc.h>
 #include <format>
+#include <limits>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <print>
+#include <ranges>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -237,6 +239,97 @@ namespace umbriel {
     }
     audio[FX_AUDIO_BANDS] = 1.0F;
     return audio;
+  }
+
+  std::optional<LiveEffectUniforms> IpcCommands::parseLiveEffectUniforms(const nlohmann::json& request) {
+    if (!request.is_object()
+        || request.size() != 5
+        || !request.contains("cmd")
+        || !request["cmd"].is_string()
+        || request["cmd"] != "effect-uniforms"
+        || !request.contains("version")
+        || !request["version"].is_number_integer()
+        || request["version"] != 1
+        || !request.contains("kind")
+        || !request["kind"].is_string()
+        || request["kind"] != "screen"
+        || !request.contains("output")
+        || !request["output"].is_string()
+        || !request.contains("uniforms")
+        || !request["uniforms"].is_array()) {
+      return std::nullopt;
+    }
+    LiveEffectUniforms snapshot;
+    snapshot.output = request["output"].get<std::string>();
+    if (snapshot.output.empty()
+        || snapshot.output.size() > 128
+        || request["uniforms"].empty()
+        || request["uniforms"].size() > kMaxLiveEffectUniforms) {
+      return std::nullopt;
+    }
+
+    for (const auto& item : request["uniforms"]) {
+      if (!item.is_object()
+          || item.size() != 3
+          || !item.contains("name")
+          || !item["name"].is_string()
+          || !item.contains("type")
+          || !item["type"].is_string()
+          || !item.contains("value")) {
+        return std::nullopt;
+      }
+      const auto& name = item["name"].get_ref<const std::string&>();
+      const auto& type = item["type"].get_ref<const std::string&>();
+      if (name.empty()
+          || name.size() >= FX_UNIFORM_NAME_MAX
+          || name.starts_with("umbriel_")
+          || (!std::isalpha(static_cast<unsigned char>(name[0])) && name[0] != '_')
+          || !std::ranges::all_of(name.substr(1), [](unsigned char c) { return std::isalnum(c) || c == '_'; })) {
+        return std::nullopt;
+      }
+      for (size_t i = 0; i < snapshot.count; ++i) {
+        if (name == snapshot.uniforms[i].name) {
+          return std::nullopt;
+        }
+      }
+      enum fx_uniform_type kind = FX_UNIFORM_FLOAT;
+      unsigned components = 1;
+      if (type == "vec2") {
+        kind = FX_UNIFORM_VEC2;
+        components = 2;
+      } else if (type == "vec3") {
+        kind = FX_UNIFORM_VEC3;
+        components = 3;
+      } else if (type == "vec4") {
+        kind = FX_UNIFORM_VEC4;
+        components = 4;
+      } else if (type != "float") {
+        return std::nullopt;
+      }
+      const auto& value = item["value"];
+      if (components == 1 ? !value.is_number() : (!value.is_array() || value.size() != components)) {
+        return std::nullopt;
+      }
+      fx_uniform& uniform = snapshot.uniforms[snapshot.count];
+      std::ranges::copy(name, uniform.name);
+      uniform.type = kind;
+      uniform.count = 1;
+      for (unsigned i = 0; i < components; ++i) {
+        const auto& component = components == 1 ? value : value[i];
+        if (!component.is_number()) {
+          return std::nullopt;
+        }
+        const double number = component.get<double>();
+        if (!std::isfinite(number)
+            || number < -std::numeric_limits<float>::max()
+            || number > std::numeric_limits<float>::max()) {
+          return std::nullopt;
+        }
+        uniform.floats[i] = static_cast<float>(number);
+      }
+      ++snapshot.count;
+    }
+    return snapshot;
   }
 
   namespace {
@@ -844,9 +937,10 @@ namespace umbriel {
       entry["maximized"] = view.scheduledMaximized();
       entry["maximized_to_edges"] = view.maximizedToEdges();
       entry["pinned"] = view.pinned();
-      // Pinned windows show on every workspace of their output.
-      entry["visible"] = view.pinned()
-          || (view.onActiveWorkspace() && !view.tabHidden() && !view.layoutCovered() && !view.minimized());
+      // Attachments share their parent's visibility, including minimized and hidden tabs.
+      const View* root = view.placementRoot();
+      entry["visible"] = root->pinned()
+          || (root->onActiveWorkspace() && !root->tabHidden() && !root->layoutCovered() && !root->minimized());
       const Output* output = view.currentOutput();
       entry["output"] = output != nullptr ? output->wlr()->name : "";
       const View* parent = view.shellParent();
@@ -1048,6 +1142,9 @@ namespace umbriel {
             {"id", workspace->id()},
             {"name", workspace->name()},
             {"named", workspace->named()},
+            {"persistent", workspace->persistent()},
+            {"home_output",
+             workspace->homeOutput().empty() ? nlohmann::json(nullptr) : nlohmann::json(workspace->homeOutput())},
             {"index", workspace->index() + 1},
             {"output", output->wlr()->name},
             {"active", workspace->active()},
@@ -1062,6 +1159,32 @@ namespace umbriel {
             {"layout_override", workspace->layoutModeOverride().has_value()},
         });
       }
+    }
+    for (const auto& workspace : server.unattachedWorkspaces()) {
+      const auto& views = workspace->allViews();
+      const View* focusedView = workspace->focusedView();
+      const char* focusedId =
+          focusedView != nullptr && focusedView->mapped() ? focusedView->extForeignIdentifier() : nullptr;
+      workspaces.push_back({
+          {"id", workspace->id()},
+          {"name", workspace->name()},
+          {"named", workspace->named()},
+          {"persistent", workspace->persistent()},
+          {"home_output",
+           workspace->homeOutput().empty() ? nlohmann::json(nullptr) : nlohmann::json(workspace->homeOutput())},
+          {"index", nullptr},
+          {"output", nullptr},
+          {"active", false},
+          {"previous", false},
+          {"focused", false},
+          {"occupied", workspace->occupied()},
+          {"window_count",
+           std::ranges::count_if(views, [](const View* view) { return view->mapped() && !view->pinned(); })},
+          {"focused_window", focusedId != nullptr ? focusedId : ""},
+          {"urgent", std::ranges::any_of(views, [](const View* view) { return view->urgent(); })},
+          {"layout", std::string(layoutModeName(workspace->layoutMode()))},
+          {"layout_override", workspace->layoutModeOverride().has_value()},
+      });
     }
     return nlohmann::json{{"ok", workspaces}};
   }
@@ -1505,9 +1628,9 @@ namespace umbriel {
     if (value == nullptr) {
       return nlohmann::json{{"err", std::format("unknown config key: {}", args.front())}};
     }
-    return nlohmann::json{
-        {"ok", {{"value", *value}, {"override", configoverrides::contains(store.overrides(), *key)}}}
-    };
+    const bool isOverride = configoverrides::contains(store.overrides(), *key)
+        || configoverrides::contains(store.persistedOverrides(), *key);
+    return nlohmann::json{{"ok", {{"value", *value}, {"override", isOverride}}}};
   }
 
   nlohmann::json IpcCommands::configUnset(Server& server, IpcArgs args) {
@@ -1537,6 +1660,92 @@ namespace umbriel {
     }
     server.handleConfigReload(result);
     return nlohmann::json{{"ok", nullptr}};
+  }
+
+  nlohmann::json IpcCommands::configDump(Server& /*server*/, IpcArgs args) {
+    if (!args.empty()) {
+      return nlohmann::json{{"err", "usage: config dump"}};
+    }
+    const ConfigStore& store = configStore();
+    return nlohmann::json{
+        {"ok",
+         {
+             {"base", configoverrides::documentWithDefaults(store.base())},
+             {"overrides", configoverrides::toJson(store.persistedOverrides())},
+             {"runtime_overrides", configoverrides::toJson(store.overrides())},
+             {"effective", configoverrides::activeDocument(store.effective(), store.config())},
+             {"overrides_path",
+              store.overridesPath() ? nlohmann::json(store.overridesPath()->string()) : nlohmann::json(nullptr)},
+         }}
+    };
+  }
+
+  nlohmann::json IpcCommands::configOverrides(Server& server, const nlohmann::json& request) {
+    if (!request.is_object()) {
+      return nlohmann::json{{"err", "malformed request"}};
+    }
+    bool unsetAll = false;
+    if (const auto it = request.find("unset_all"); it != request.end()) {
+      if (!it->is_boolean()) {
+        return nlohmann::json{{"err", "unset_all must be a boolean"}};
+      }
+      unsetAll = it->get<bool>();
+    }
+
+    toml::table next = unsetAll ? toml::table{} : configStore().persistedOverrides();
+    std::string error;
+
+    if (const auto it = request.find("unset"); it != request.end()) {
+      if (!it->is_array()) {
+        return nlohmann::json{{"err", "unset must be an array of key paths"}};
+      }
+      for (const auto& entry : *it) {
+        if (!entry.is_string()) {
+          return nlohmann::json{{"err", "unset entries must be strings"}};
+        }
+        const auto key = configoverrides::parseKey(entry.get_ref<const std::string&>(), error);
+        if (!key) {
+          return nlohmann::json{{"err", error}};
+        }
+        configoverrides::remove(next, *key);
+      }
+    }
+
+    bool hasSets = false;
+    if (const auto it = request.find("set"); it != request.end()) {
+      if (!it->is_object()) {
+        return nlohmann::json{{"err", "set must be an object mapping key paths to values"}};
+      }
+      for (const auto& [rawKey, value] : it->items()) {
+        const auto key = configoverrides::parseKey(rawKey, error);
+        if (!key) {
+          return nlohmann::json{{"err", error}};
+        }
+        if (key->front() == "include") {
+          return nlohmann::json{{"err", "include cannot be set in overrides"}};
+        }
+        const auto delta = configoverrides::jsonAssignment(*key, value, error);
+        if (!delta) {
+          return nlohmann::json{{"err", error}};
+        }
+        configoverrides::overlay(next, *delta);
+        hasSets = true;
+      }
+    }
+
+    const ConfigReloadResult result = configStore().commitPersistedOverrides(std::move(next), hasSets, error);
+    if (!result.success) {
+      return nlohmann::json{{"err", error}};
+    }
+    server.handleConfigReload(result);
+    const ConfigStore& store = configStore();
+    return nlohmann::json{
+        {"ok",
+         {
+             {"overrides", configoverrides::toJson(store.persistedOverrides())},
+             {"effective", configoverrides::activeDocument(store.effective(), store.config())},
+         }}
+    };
   }
 
 #ifdef UMBRIEL_HARNESS
@@ -1750,6 +1959,8 @@ namespace umbriel {
       {"config-unset", "<key|--all>", "drop runtime overrides so the file or default applies again",
        IpcCommandGroup::Config, true, &IpcCommands::configUnset, nullptr, 2,
        IpcArgCompletion(IpcArgCompletion::Kind::Choice, kUnsetChoices, "drop every override")},
+      {"config-dump", "", "print resolved base, overrides and effective config", IpcCommandGroup::Config, false,
+       &IpcCommands::configDump, [](const nlohmann::json& ok) { std::println("{}", ok.dump(2)); }},
       {"effects", "", "inspect effect presets, pools, and owner selections", IpcCommandGroup::Inspect, false,
        &IpcCommands::effects, &printEffects},
       {"windows", "", "list windows (app id and title)", IpcCommandGroup::Inspect, false, &IpcCommands::windows,

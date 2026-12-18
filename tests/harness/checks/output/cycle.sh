@@ -27,7 +27,7 @@ focused_output() {
 }
 
 window_output() {
-  "$UMBRIEL" windows --json | jq -r --arg title "$1" '.[] | select(.title == $title) | .workspace | split(":")[0]'
+  "$UMBRIEL" windows --json | jq -r --arg title "$1" '.[] | select(.title == $title) | .output'
 }
 
 # The last pushed event, which only reports the new monitor once the stream has

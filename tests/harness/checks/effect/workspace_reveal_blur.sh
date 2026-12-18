@@ -37,7 +37,7 @@ await_lines "$UMBRIEL_RUNTIME_DIR/panel.log" ready 1
 FILL_COLOR=0xFFFF0000 "$UMBRIEL_UNMAP_CLIENT" blur-a 1000 600 > "$UMBRIEL_RUNTIME_DIR/a.log" 2>&1 &
 await_lines "$UMBRIEL_RUNTIME_DIR/a.log" mapped 1
 "$UMBRIEL" settle
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 "$UMBRIEL" settle
 FILL_COLOR=0x00000000 "$UMBRIEL_UNMAP_CLIENT" blur-b 1000 600 > "$UMBRIEL_RUNTIME_DIR/b.log" 2>&1 &
 await_lines "$UMBRIEL_RUNTIME_DIR/b.log" mapped 1
@@ -50,12 +50,12 @@ check_pixel() {
 }
 start_reveal() {
   "$UMBRIEL" clock-freeze
-  "$UMBRIEL" msg workspace-switch 1 > /dev/null
+  "$UMBRIEL" msg workspace-switch --index 1 > /dev/null
   "$UMBRIEL" clock-advance 1000
   "$UMBRIEL" clock-resume
   "$UMBRIEL" settle
   "$UMBRIEL" clock-freeze
-  "$UMBRIEL" msg workspace-switch 2 > /dev/null
+  "$UMBRIEL" msg workspace-switch --index 2 > /dev/null
   "$UMBRIEL" clock-advance 500
 }
 for optimized in false true; do

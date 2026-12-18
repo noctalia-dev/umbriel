@@ -28,9 +28,7 @@ wait_for_windows() {
 active_title() { windows | jq -r '[.[] | select(.active) | .title] | join(",")'; }
 
 window_output() {
-  local workspace
-  workspace=$(windows | jq -r --arg title "$1" '.[] | select(.title == $title) | .workspace')
-  echo "${workspace%%:*}"
+  windows | jq -r --arg title "$1" '.[] | select(.title == $title) | .output'
 }
 
 # The workspace the compositor reports as focused is the active one on the

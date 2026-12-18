@@ -58,7 +58,7 @@ focused_width() {
 "$UMBRIEL" clock-freeze
 spawn probe
 wait_windows 1
-home=$("$UMBRIEL" windows --json | jq -r '.[0].workspace' | cut -d: -f1)
+home=$("$UMBRIEL" windows --json | jq -r '.[0].output')
 if [[ $home == HEADLESS-1 ]]; then neighbour=HEADLESS-2; else neighbour=HEADLESS-1; fi
 home_x=$(output_x "$home")
 echo "windows land on $home (x=$home_x), watching $neighbour (x=$(output_x "$neighbour"))"
@@ -83,7 +83,8 @@ shot_settled "$neighbour" "$UMBRIEL_RUNTIME_DIR/neighbour-ov-base.png"
 for i in 2 3 4 5; do spawn "bleed-$i"; done
 wait_windows 5
 "$UMBRIEL" clock-advance 2000
-for _ in $(seq 6); do "$UMBRIEL" msg window-focus-left > /dev/null; "$UMBRIEL" clock-advance 2000; done
+"$UMBRIEL" msg column-focus-first > /dev/null
+"$UMBRIEL" clock-advance 2000
 
 edge=$((home_x + 1280))
 "$UMBRIEL" windows --json | jq -c '[.[] | {title, x, w}] | sort_by(.x)'

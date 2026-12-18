@@ -113,7 +113,7 @@ wait_for_count 2
 wait_for_focus "$predecessor_id"
 
 # Use another workspace for the close-under-pointer scenario so its Dwindle tree is independent of the first one.
-"$UMBRIEL" msg workspace-switch 2 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
 
 # Repeated insertion builds a nested Dwindle branch. Closing the fourth leaf exposes the fifth, then closing the fifth
 # exposes the sixth. The ordinary layout predecessor remains the third leaf, so both focus policies stay observably

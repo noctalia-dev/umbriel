@@ -162,7 +162,7 @@ namespace umbriel {
       return lhs.workspaces == rhs.workspaces && lhs.minWorkspaces == rhs.minWorkspaces;
     }
 
-    bool sameDynamicWorkspaceDeclarations(const Config& before, const Config& after) {
+    bool sameWorkspaceDeclarations(const Config& before, const Config& after) {
       size_t beforeIndex = 0;
       size_t afterIndex = 0;
       while (true) {
@@ -180,7 +180,10 @@ namespace umbriel {
 
         const WorkspaceConfig& lhs = before.workspaceRules[beforeIndex++];
         const WorkspaceConfig& rhs = after.workspaceRules[afterIndex++];
-        if (lhs.name != rhs.name || !outputNamesEqual(lhs.output, rhs.output)) {
+        if (lhs.name != rhs.name
+            || !outputNamesEqual(lhs.homeOutput, rhs.homeOutput)
+            || lhs.persistent != rhs.persistent
+            || lhs.order != rhs.order) {
           return false;
         }
       }
@@ -222,7 +225,7 @@ namespace umbriel {
     const bool workspaceInventory = outputNamesChanged
         || outputProjectionChanged(before, after, sameWorkspaceInventory)
         || before.workspaces.emptyAbove != after.workspaces.emptyAbove
-        || !sameDynamicWorkspaceDeclarations(before, after);
+        || !sameWorkspaceDeclarations(before, after);
     const bool outputLayout = outputNamesChanged || outputProjectionChanged(before, after, sameOutputLayout);
     const bool sceneBlur = before.appearance.blur != after.appearance.blur
         || before.optimizedBlurNeeded() != after.optimizedBlurNeeded()
