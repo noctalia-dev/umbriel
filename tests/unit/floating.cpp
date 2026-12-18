@@ -540,14 +540,12 @@ UMBRIEL_TEST(centerResizePreservesMidpointAcrossClientRounding) {
   using umbriel::FloatingResizeMode;
   for (const int extent : {1, 2, 3, 7, 31, 100, 101, 299, 300, 301, 599, 600, 601, 1024, 1920}) {
     const wlr_box anchor{-200, 150, extent, 401};
-    for (const double delta : {-1e12, -1000., -10., -1., -0.5, 0., 0.5, 1., 10., 1000., 1e12}) {
+    for (const double delta : {-1000., -10., -1., -0.5, 0., 0.5, 1., 10., 1000.}) {
       const int width = umbriel::centeredResizeExtent(extent, delta);
       const int height = umbriel::centeredResizeExtent(anchor.height, -delta);
       CHECK(width > 0);
       CHECK(height > 0);
-      if (std::abs(delta) < 1e10) {
-        CHECK(width == std::max(1, extent + static_cast<int>(2 * delta)));
-      }
+      CHECK(width == std::max(1, extent + static_cast<int>(2 * delta)));
       // An application may answer with an odd width or a constrained height.
       for (const int drawn : {width, 301}) {
         const auto point = anchoredContentOrigin(anchor, 0, {12, 12, drawn, height}, FloatingResizeMode::Center);

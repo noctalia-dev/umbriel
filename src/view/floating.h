@@ -9,7 +9,6 @@ extern "C" {
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <limits>
 #include <optional>
 #include <span>
 #include <vector>
@@ -126,9 +125,7 @@ namespace umbriel {
 
   // Opposing edges travel the same distance. Round once, relative to the initial size.
   inline int centeredResizeExtent(int initial, double travel) {
-    return static_cast<int>(
-        std::clamp(initial + std::round(2 * travel), 1.0, static_cast<double>(std::numeric_limits<int>::max()))
-    );
+    return std::max(1, initial + static_cast<int>(std::lround(2 * travel)));
   }
 
   // Where the window's content sits mid-resize. The edge being dragged moves and the opposite one stays put, which
