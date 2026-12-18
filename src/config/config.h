@@ -965,7 +965,7 @@ namespace umbriel {
         std::array<float, 4> urgent{1.0F, 0.4196078F, 0.4196078F, 1.0F};
         std::array<float, 4> urgentText{0.0784314F, 0.0784314F, 0.0980392F, 1.0F};
         // Between the slots of a joined or framed bar.
-        std::array<float, 4> gap{0.0509804F, 0.0509804F, 0.0627451F, 1.0F};
+        std::array<float, 4> tabGap{0.0509804F, 0.0509804F, 0.0627451F, 1.0F};
         bool operator==(const TabBar&) const = default;
       } tabBar;
 

@@ -237,7 +237,7 @@ namespace umbriel {
     const TabBarParts parts = tabBarParts(barLength, thickness(), m_style.tabGap, strip.count < tabs);
     // An attached bar is part of its window's frame, so the space between its slots is filled too.
     if (attached()) {
-      drawFill(m_strip, span(0, barLength), m_style.colors.gap, m_alpha);
+      drawFill(m_strip, span(0, barLength), m_style.colors.tabGap, m_alpha);
       wlr_scene_node_lower_to_bottom(&m_strip.fill->node);
     } else {
       destroySlot(m_strip);

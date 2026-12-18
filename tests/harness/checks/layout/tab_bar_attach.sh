@@ -57,7 +57,7 @@ unfocused = "#0000FFFF"
 [colors.tab_bar]
 active = "#FF0000FF"
 background = "#FF0000FF"
-  gap = "#FF00FFFF"
+  tab_gap = "#FF00FFFF"
 EOC
 
 # Set `key = value` in the configuration.
@@ -119,7 +119,7 @@ plain=$(box "$BORDER_PX")
 "$UMBRIEL" msg column-show-tab-bar > /dev/null
 
 # What shows between two slots, tab_gap wide: the backdrop beside a bar that is not attached, even against its window,
-# and the gap colour in one that is.
+# and the tab_gap colour in one that is.
 while read -r attach gap behind filled; do
   position=top
   configure attach "\"$attach\""
@@ -128,7 +128,7 @@ while read -r attach gap behind filled; do
   capture
   measure
   read -r shown between <<< "$(count "$BEHIND_PX" "$GAP_PX" "${bw}x1+$bx+$((by + 12))" | xargs)"
-  ((shown == behind && between == filled)) || fail "with gap $gap, $shown pixels show the backdrop and $between the gap colour"
+  ((shown == behind && between == filled)) || fail "with gap $gap, $shown pixels show the backdrop and $between the tab_gap colour"
 done << 'EOC'
 none 0 60 0
 joined 5 0 60
