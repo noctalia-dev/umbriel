@@ -913,7 +913,7 @@ namespace umbriel {
     wl_listener m_outputLayoutChange{};
     wl_listener m_toplevelCaptureRequest{};
     wl_listener m_rendererLost{};
-    // The IPC layer listing reports which layer surface holds the keyboard.
+    // Keyboard focus drives the IPC layer listing and which window may hold a pointer constraint.
     wl_listener m_keyboardFocusChange{};
 
     std::vector<std::unique_ptr<Output>> m_outputs;

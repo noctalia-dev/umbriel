@@ -245,7 +245,7 @@ namespace umbriel {
     void clearConstraint();
     // A pointer constraint belongs to the keyboard-focused window; re-evaluate it
     // when that focus changes so a background game cannot trap the pointer.
-    void syncConstraintWithKeyboardFocus(wlr_surface* focused);
+    void syncConstraintWithKeyboardFocus();
     // Recompute compositor cursor (mod-held resize/move affordance, or active grab).
     void refreshInteractiveCursor();
     // Re-resolve what lies under a stationary cursor on `output` once its content has settled, so the client under it
@@ -506,7 +506,7 @@ namespace umbriel {
       std::optional<PointerPosition> hintBeforeRelative;
     };
     void setActiveConstraint(wlr_pointer_constraint_v1* constraint);
-    void updateConstraintForSurface(wlr_surface* surface, wlr_surface* keyboardFocus);
+    void updateConstraintForSurface(wlr_surface* surface);
     bool constraintSurfaceActive() const;
     bool refreshPointerLock();
     std::optional<PointerPosition> constraintHintPosition(const wlr_pointer_constraint_v1* constraint) const;
