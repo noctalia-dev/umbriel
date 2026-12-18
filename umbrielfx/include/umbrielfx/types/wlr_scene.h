@@ -437,6 +437,11 @@ struct wlr_scene_output {
     bool hdr_white_point_cursor_locked;
     struct wl_listener output_destroy;
     bool capture_exclusion_active;
+    // The last composed buffer the output committed, locked. A frame without
+    // damage commits it again instead of composing an identical one.
+    struct wlr_buffer* repeat_buffer;
+    // The buffer the last build_state composed; compared, never dereferenced.
+    struct wlr_buffer* composed_buffer;
   } WLR_PRIVATE;
 };
 
