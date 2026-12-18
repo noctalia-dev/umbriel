@@ -87,6 +87,17 @@ Overrides live in memory only. They are never written to a file and last until t
 
 `config unset <key>` drops one override so the file or default applies again, and `config unset --all` drops every override.
 
+## Persisted overrides file
+
+Start Umbriel with `--overrides <file>` to layer a sparse TOML override file after `config.toml` and its includes, and below runtime overrides:
+
+```sh
+umbriel --overrides ~/.local/state/example/umbriel.toml
+umbriel config validate -c ~/.config/umbriel/config.toml --overrides ~/.local/state/example/umbriel.toml
+```
+
+A missing override file is valid at startup and watched for creation or edits. Without `--overrides`, Umbriel ignores external override files. Programs such as a settings application can read the resolved base and override layers with `config-dump` and persist validated batch changes with `config-overrides` over [IPC](ipc.md#config-commands) without modifying `config.toml`. The overrides path may not alias `config.toml` or any included file.
+
 ## General
 
 ```toml
