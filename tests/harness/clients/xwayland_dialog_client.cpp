@@ -40,8 +40,6 @@ namespace {
         {.width = 480, .height = 320, .name = "xwayland-dialog-child"},
     }};
     std::string commands;
-    bool xfixesChecked = false;
-    bool xfixesAvailable = false;
     bool running = true;
     uint8_t xinputOpcode = 0;
     double rawX = 0;
@@ -164,20 +162,16 @@ namespace {
     std::println("state label={} input={} active={}", label, windowName(state, input), windowName(state, activeWindow));
   }
 
-  bool ensureXfixes(State& state) {
-    if (state.xfixesChecked) {
-      return state.xfixesAvailable;
-    }
-    state.xfixesChecked = true;
+  bool ensureXfixes(const State& state) {
     const xcb_query_extension_reply_t* extension = xcb_get_extension_data(state.connection, &xcb_xfixes_id);
     if (extension == nullptr || extension->present == 0) {
       return false;
     }
     const auto cookie = xcb_xfixes_query_version(state.connection, 5, 0);
     xcb_xfixes_query_version_reply_t* reply = xcb_xfixes_query_version_reply(state.connection, cookie, nullptr);
-    state.xfixesAvailable = reply != nullptr && reply->major_version >= 4;
+    const bool available = reply != nullptr && reply->major_version >= 4;
     std::free(reply);
-    return state.xfixesAvailable;
+    return available;
   }
 
   void reportPointer(const State& state, std::string_view label) {
