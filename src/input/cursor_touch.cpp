@@ -105,9 +105,8 @@ namespace umbriel {
       }
     }
 
-    // Clients that never bound wl_touch (kitty, many toolkits) would drop the
-    // touch on the floor: deliver it as a left-button drag instead, as the
-    // stylus does for clients without tablet-v2. One emulated finger at a time.
+    // Clients that never bound wl_touch (kitty, many toolkits) would drop the touch on the floor: deliver it as a
+    // left-button drag instead, as the stylus does for clients without tablet-v2. One emulated finger at a time.
     if (surface != nullptr && !m_touchEmulatedId && !wlr_surface_accepts_touch(surface, m_server->seat()->wlr())) {
       m_touchEmulatedId = event->touch_id;
       const double oldX = m_cursor->x;
@@ -140,15 +139,19 @@ namespace umbriel {
     auto* event = static_cast<wlr_touch_up_event*>(data);
     m_server->notifyIdleActivity();
     if (m_touchEmulatedId && *m_touchEmulatedId == event->touch_id) {
-      m_touchEmulatedId.reset();
-      processButton(&m_touchEmulatedId, event->time_msec, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
-      wlr_seat_pointer_notify_frame(m_server->seat()->wlr());
-      if (config().input.cursor.hideOnTouch) {
-        hideCursor();
-      }
+      releaseEmulatedTouch(event->time_msec);
       return;
     }
     wlr_seat_touch_notify_up(m_server->seat()->wlr(), event->time_msec, event->touch_id);
+  }
+
+  void Cursor::releaseEmulatedTouch(uint32_t timeMsec) {
+    m_touchEmulatedId.reset();
+    processButton(&m_touchEmulatedId, timeMsec, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
+    wlr_seat_pointer_notify_frame(m_server->seat()->wlr());
+    if (config().input.cursor.hideOnTouch) {
+      hideCursor();
+    }
   }
 
   void Cursor::handleTouchMotion(void* data) {
@@ -194,12 +197,7 @@ namespace umbriel {
     auto* event = static_cast<wlr_touch_cancel_event*>(data);
     m_server->notifyIdleActivity();
     if (m_touchEmulatedId && *m_touchEmulatedId == event->touch_id) {
-      m_touchEmulatedId.reset();
-      processButton(&m_touchEmulatedId, event->time_msec, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
-      wlr_seat_pointer_notify_frame(m_server->seat()->wlr());
-      if (config().input.cursor.hideOnTouch) {
-        hideCursor();
-      }
+      releaseEmulatedTouch(event->time_msec);
       return;
     }
 
