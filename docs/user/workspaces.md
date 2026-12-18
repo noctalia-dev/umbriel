@@ -7,7 +7,7 @@ Each monitor shows one workspace at a time and can hold up to 64. Umbriel has tw
 
 The `workspaces` key of each [output](outputs.md) picks which kind that monitor holds.
 
-For a minimum number of workspaces on each monitor with dynamic growth, see [Per-monitor workspace counts](workspaces-configuration.md#per-monitor-workspace-counts). Named workspace declarations create one workspace per name across the session.
+For a minimum number of workspaces on each monitor with dynamic growth, see [Per-monitor workspace counts](workspaces-configuration.md#per-monitor-workspace-counts).
 
 ## Pick a setup
 

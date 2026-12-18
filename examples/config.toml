@@ -22,6 +22,8 @@ files = []
 # General
 # Optional session examples. XWayland support is enabled by default.
 # https://docs.noctalia.dev/umbriel/configuration/#general
+# Native sessions report the lock state to logind automatically when available.
+# https://docs.noctalia.dev/umbriel/getting-started/#session-lock-status
 #
 [general]
 # autostart = ["noctalia", "kitty"]
@@ -79,9 +81,12 @@ files = []
 
 # ==============================================================================
 # Appearance
-# Blur uses a smaller radius than the built-in default.
 # https://docs.noctalia.dev/umbriel/appearance/
 #
+# [appearance]
+# corner_shape = "smooth" # Or "circular" for plain circular arcs.
+
+# Blur uses a smaller radius than the built-in default.
 [appearance.blur]
 radius = 3
 
@@ -197,6 +202,8 @@ numlock_toggle = true
 
 # ==============================================================================
 # Global shortcut overrides use exact application and shortcut IDs.
+# Sessions of the same app share a key combination when they use the same
+# remembered approval and shortcut ID.
 # An empty value disables a shortcut; new IDs still require physical approval.
 #
 # [global_shortcuts."org.example.App"]
@@ -210,6 +217,9 @@ numlock_toggle = true
 # Syntax: https://docs.noctalia.dev/umbriel/keybinds/
 # Actions: https://docs.noctalia.dev/umbriel/actions/
 [keybinds]
+
+# Remove an inherited binding (from defaults or an included file) without intercepting the key:
+# "Mod+Space" = "unbind"
 
 # Applications and session
 "Mod+Return" = { action = "spawn kitty", repeat = false }
@@ -355,10 +365,11 @@ default_extent_fraction = 0.5
 # middle_click_closes = true
 #
 # [appearance.tab_bar]
-# style = "titles"         # "indicator" draws thin slots without titles
+# attach = "none"          # "joined" meets the window, "framed" shares its border
 # height = 24
 # gap = -1                 # space between bar and window; -1 follows layout.gap
 # font = "sans 10"
+# title_format = "{title}" # "" draws the slots without titles
 # visible = true           # false hides every bar; tabs keep working
 # hide_when_single = false
 # max_tabs = 6            # show at most 6 slots; more tabs scroll
@@ -453,6 +464,13 @@ default_pinned = true
 # match.app_id = "^private-app$"
 # block_capture = true
 
+# Hide an app only while it belongs to the exact named workspace "work".
+# [[window_rule]]
+# match.app_id = "^org.signal.Signal$"
+# match.workspace = "work" # An integer matches the one-based position instead.
+# block_capture = true
+# match.output = "^DP-1$" # Optionally limit the rule to one monitor.
+
 # Manage one application's modal dialogs and fixed-size Xwayland tools independently.
 # [[window_rule]]
 # match.app_id = "^gimp"
@@ -543,6 +561,7 @@ blur_optimized = false
 # [overview]
 # titles = true # Window title along the bottom of each card.
 # close_buttons = true # Close button on each card.
+# right_button_pan = true # Drag with the right button to navigate, like the middle button.
 #
 # Optional window overview preferences. all_outputs = true gathers windows on
 # the invoking screen; false keeps each monitor's windows on their own screen.

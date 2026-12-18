@@ -191,6 +191,7 @@ namespace umbriel {
     parent->retargetModalShade();
     notifyOutputScale();
     enterForeignOutput();
+    refreshStateRuleEffects();
     m_server->scheduleIpcWindowsEvent();
     syncMinimizeEligibility();
     // The application waits on a modal dialog, so the window it attaches to shows.

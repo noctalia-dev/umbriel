@@ -22,7 +22,7 @@ A dynamic monitor keeps an empty workspace at the end and adds another when that
 min_workspaces = 3
 ```
 
-This minimum applies only to `DP-1`. Other dynamic outputs default to `1` unless their own output section sets a minimum. There is no global minimum setting or wildcard output selector.
+This minimum applies only to `DP-1`. Other dynamic outputs, including newly connected monitors, default to `1` unless their own output section sets a minimum. There is no global minimum setting or wildcard output selector.
 
 Closing the last window keeps the current workspace active; it is removed after you leave it and the switch animation finishes. A workspace reserved for an application that is still starting is hidden from the list after you leave it, and comes back when the application's window opens there. Set `empty_above = true` under [`[workspaces]`](workspaces.md#global-workspace-settings) to also keep an empty workspace at the beginning.
 
@@ -50,15 +50,13 @@ order = 10
 layout.mode = "dwindle"
 ```
 
-- `home_output` sets the [home monitor](workspaces-moving.md#home-monitors), by connector or monitor identity. Leave it out for a workspace without one.
+- `home_output` sets the [home monitor](workspaces-moving.md#home-monitors), by connector or monitor identity. Leave it out for a single workspace without a home, not a copy on every monitor.
 - `persistent = true` (the default) keeps the workspace when it is empty. With `persistent = false`, it is created when you switch to it or a window rule sends a window there, and removed once it is empty and you leave it.
 - `order` sets its place in a monitor's list. Without it, workspaces follow the order they are declared in.
 
 Names are case-sensitive. A name listed by two outputs, or declared twice, is a configuration error. `output` is only for `index` rules. A name in an output's `workspaces` list can also have a `[[workspace]]` entry, to add a layout or change `persistent` or `order`.
 
 ### Per-monitor workspace counts
-
-A `[[workspace]]` entry with `name` declares one workspace for the whole session. Omitting `home_output` leaves that single workspace without a home; it does not copy it to every monitor. This also applies to configurations expressed through Nix's `settings.workspace` entries.
 
 To keep at least ten positional workspaces on each known monitor, with additional dynamic workspaces as needed, configure each output:
 
@@ -71,8 +69,6 @@ min_workspaces = 10
 ```
 
 Use `workspace-switch --index N` for these positions. The minimum preserves a count, not ten persistent named identities; positions can change as dynamic workspaces are removed. `workspaces = 10` instead gives a fixed inventory without dynamic growth.
-
-Named workspaces require globally unique names, and each output minimum requires a matching output section. A newly connected monitor without one uses the default minimum of one. For named workspaces, optionally set `home_output` to choose a home monitor.
 
 ## Per-workspace layout
 

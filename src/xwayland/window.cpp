@@ -204,6 +204,7 @@ namespace umbriel {
       m_unmanaged = std::make_unique<XwaylandUnmanaged>(m_server, m_xsurface, m_captureBlockedBeforePopup);
     } else {
       m_view = &m_server.adoptView(std::make_unique<View>(m_server, m_xsurface));
+      // A reclassified window keeps its mapped surface; the replacement view catches up once it is registered.
       if (m_xsurface->surface->mapped && !m_view->mapped()) {
         m_view->handleMap();
       }
@@ -243,6 +244,7 @@ namespace umbriel {
     if (View* view = m_view) {
       m_view = nullptr;
       if (view->mapped()) {
+        // Full unmap cleanup without a close snapshot: the window may live on in a replacement wrapper.
         view->handleUnmap(false);
       }
       view->roleDestroyed();

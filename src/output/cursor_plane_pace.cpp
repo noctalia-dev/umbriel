@@ -25,6 +25,8 @@ namespace umbriel {
   CursorPlaneDamage cursorPlaneDamageFor(const CursorPlaneState* previous, const CursorPlaneState* now) {
     CursorPlaneDamage result{};
 
+    // The leave box must come from the previous sample: wlroots has already
+    // marked the cursor invisible by the time the move is observed.
     if (previous->enabled && previous->visible && previous->width > 0 && previous->height > 0) {
       result.has_leave = true;
       result.leave_box = wlr_box{

@@ -62,6 +62,21 @@ unit_tests = [
   ['output-frame-schedule', ['unit/output_frame_schedule.cpp'], []],
   ['output-vrr-transition', ['unit/output_vrr_transition.cpp'], []],
   ['output-direct-scanout', ['unit/output_direct_scanout.cpp'], []],
+  ['scanout-surface', ['unit/scanout_surface.cpp'], [umbriel_core_dep]],
+  [
+    'acquire-barriers',
+    ['unit/acquire_barriers.cpp'],
+    [umbriel_core_dep],
+    [],
+    [
+      '-Wl,--wrap=wl_event_loop_add_fd',
+      '-Wl,--wrap=wlr_buffer_get_dmabuf',
+      '-Wl,--wrap=fx_renderer_ignores_implicit_fences',
+      '-Wl,--wrap=ioctl',
+      '-Wl,--wrap=umbrielfx_linux_drm_syncobj_state_acquire_point',
+      '-Wl,--wrap=umbrielfx_linux_drm_syncobj_state_release_point',
+    ],
+  ],
   ['output-hdr-transition', ['unit/output_hdr_transition.cpp'], []],
   ['output-connector-hdr-state', ['unit/output_connector_hdr_state.cpp'], []],
   ['output-format-sequence', ['unit/output_format_sequence.cpp'], []],
@@ -159,6 +174,19 @@ test(
   find_program('validate_config.sh'),
   args: [umbriel],
 )
+
+# Only the stand-in login service needs the sd-bus development files.
+test_systemd = dependency('libsystemd', version: '>=243', required: false)
+dbus_run_session = find_program('dbus-run-session', required: false)
+if test_systemd.found() and dbus_run_session.found()
+  locked_hint_test = executable(
+    'locked-hint-test',
+    'locked_hint.cpp',
+    dependencies: [umbriel_core_dep, test_systemd],
+  )
+  unit_test_targets += locked_hint_test
+  test('locked-hint', dbus_run_session, args: ['--', locked_hint_test])
+endif
 
 # Harness helper, not a unit test: drives virtual pointer and modifier input against a running compositor. The headless backend has no input devices, so protocol
 # input is the only way to exercise pointer hit-testing and grabs.
@@ -498,7 +526,7 @@ xwayland_association_client = executable(
 xwayland_dialog_client = executable(
   'xwayland-dialog-client',
   ['harness/clients/xwayland_dialog_client.cpp'],
-  dependencies: [xcb_dep],
+  dependencies: [xcb_dep, dependency('xcb-xfixes'), dependency('xcb-xinput')],
 )
 
 xwayland_popup_client = executable(
@@ -590,6 +618,8 @@ capture_client = executable(
     ext_image_copy_capture_client_c,
     capture_scale_client_h,
     capture_scale_protocol_c,
+    output_region_capture_client_h,
+    output_region_capture_protocol_c,
     linux_dmabuf_client_h,
     linux_dmabuf_client_c,
     ext_foreign_toplevel_list_client_h,

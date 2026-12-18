@@ -60,6 +60,12 @@ A manual installation under `/usr/local` places it at `/usr/local/share/umbriel/
 
 Umbriel applies most changes when you save the file. Errors and warnings appear on screen, and `umbriel config validate` checks a configuration without a running session. See [Configuration](configuration.md) for file locations, includes, and the general settings.
 
+## Session lock status
+
+In a native session with logind and `XDG_SESSION_ID`, Umbriel reports the lock state for any `ext-session-lock-v1` locker through `libsystemd` or `libelogind`. Read it with `loginctl show-session "$XDG_SESSION_ID" -p LockedHint`.
+
+Umbriel clears the hint at startup and on unlock. It sets the hint once every active output has presented a lock surface or the opaque fallback. If the locker crashes after confirmation, the hint stays set until a replacement locker unlocks the session. Nested and headless instances leave the host session alone.
+
 ## Screen sharing
 
 Screen sharing in Discord, browsers, and other portal-aware applications needs [`xdg-desktop-portal-umbriel`](https://github.com/noctalia-dev/xdg-desktop-portal-umbriel). If the picker does not appear, see [Troubleshooting](troubleshooting.md#screen-sharing-picker-missing-after-login).

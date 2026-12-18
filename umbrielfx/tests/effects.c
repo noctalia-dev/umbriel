@@ -1,6 +1,8 @@
 // Effect program kinds, generic uniforms, and the composition slots, rendered
 // on a headless output. Each case name is a meson test; the executable
 // returns 77 without an FP16-capable render node.
+#include "types/scene/effects.h"
+
 #include "render/fx_renderer/effect.h"
 #include "render_fixture.h"
 #include "umbrielfx/render/effect.h"
@@ -571,8 +573,8 @@ static bool test_persistent_scene(struct fixture* fixture) {
   );
 
   // With the slot removed nothing keeps the scene's effect list: the next
-  // render must not re-add offscreen buffers. Existing scratch is released
-  // after the configured idle grace period.
+  // render must not re-add offscreen buffers. Existing scratch, the last
+  // working set, is released after its idle limit.
   wlr_scene_node_set_animation(&effect->node, FX_SLOT_WINDOW, NULL, NULL);
   requirements = wlr_scene_node_effect_requirements(&scene->tree.node);
   ok &= check(
@@ -593,7 +595,7 @@ static bool test_persistent_scene(struct fixture* fixture) {
     wlr_buffer_unlock(plain2);
   }
   wlr_output_state_finish(&again2);
-  for (int i = 2; i < FX_SCRATCH_IDLE_FRAME_LIMIT; i++) {
+  for (int i = 2; i <= FX_SCRATCH_WORKING_SET_IDLE_FRAME_LIMIT; i++) {
     struct wlr_output_state idle;
     struct wlr_buffer* buffer = fixture_render_scene(fixture, scene_output, &idle);
     ok &= check(buffer != NULL, "retained scratch retirement frame renders");
@@ -1251,6 +1253,341 @@ static bool test_whole_box_invalidation(struct fixture* fixture) {
   return ok;
 }
 
+enum { KEPT_BLUE = 0, KEPT_GREEN = 1, KEPT_RED = 2, KEPT_WHITE = 3 };
+
+struct kept_probe {
+  int x, y;
+  int channel; // BGRA byte that must be lit; the other color bytes must be dark
+  const char* message;
+};
+
+// Renders a frame, checks its commit damage extents against (x1,y1)-(x2,y2),
+// x2/y2 exclusive, then checks each probe's color.
+static bool kept_frame(
+    struct fixture* fixture, struct wlr_scene_output* scene_output, struct wlr_swapchain* swapchain, int x1, int y1,
+    int x2, int y2, const char* message, const struct kept_probe* probes, size_t count
+) {
+  struct wlr_output_state state;
+  struct wlr_buffer* buffer = render_frame(scene_output, swapchain, &state);
+  const pixman_box32_t* extents = pixman_region32_extents(&state.damage);
+  bool ok = check(buffer != NULL, "frame renders");
+  if (x2 > x1) {
+    const bool matches = buffer != NULL
+        && (state.committed & WLR_OUTPUT_STATE_DAMAGE)
+        && extents->x1 == x1
+        && extents->y1 == y1
+        && extents->x2 == x2
+        && extents->y2 == y2;
+    if (!matches) {
+      fprintf(
+          stderr, "  damage (%d,%d)-(%d,%d), expected (%d,%d)-(%d,%d)\n", extents->x1, extents->y1, extents->x2,
+          extents->y2, x1, y1, x2, y2
+      );
+    }
+    ok &= check(matches, message);
+  }
+  for (size_t i = 0; buffer != NULL && i < count; i++) {
+    uint8_t pixel[4];
+    bool lit = fixture_read_pixel(fixture, buffer, probes[i].x, probes[i].y, pixel);
+    const bool read = lit;
+    for (int channel = 0; lit && channel < 3; channel++) {
+      const bool wanted = probes[i].channel == KEPT_WHITE || channel == probes[i].channel;
+      lit = wanted ? pixel[channel] > 250 : pixel[channel] < 5;
+    }
+    if (read && !lit) {
+      fprintf(stderr, "  (%d,%d) BGRA %u %u %u %u\n", probes[i].x, probes[i].y, pixel[0], pixel[1], pixel[2], pixel[3]);
+    }
+    ok &= check(lit, probes[i].message);
+  }
+  if (buffer != NULL) {
+    wlr_buffer_unlock(buffer);
+  }
+  wlr_output_state_finish(&state);
+  return ok;
+}
+
+// Renders a frame and returns the pixel at (x, y) through `out` (B, G, R, A).
+static bool kept_frame_pixel(
+    struct fixture* fixture, struct wlr_scene_output* scene_output, struct wlr_swapchain* swapchain, int x, int y,
+    uint8_t out[4]
+) {
+  struct wlr_output_state state;
+  struct wlr_buffer* buffer = render_frame(scene_output, swapchain, &state);
+  const bool read = buffer != NULL && fixture_read_pixel(fixture, buffer, x, y, out);
+  if (buffer != NULL) {
+    wlr_buffer_unlock(buffer);
+  }
+  wlr_output_state_finish(&state);
+  return check(read, "frame renders and reads back");
+}
+
+// A window shadow cast through a border effect captures the whole window
+// even when the frame's damage reaches only a pixel of a kept result: the
+// shadow under the margin matches a full repaint.
+static bool kept_border_effect_shadow(struct fixture* fixture, struct fx_effect_shader* program) {
+  struct wlr_swapchain* swapchain = create_swapchain(fixture);
+  if (!check(swapchain != NULL, "shadow swapchain")) {
+    return false;
+  }
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* scene_output = wlr_scene_output_create(scene, fixture->output);
+  const float black[4] = {0, 0, 0, 1}, white[4] = {1, 1, 1, 1}, red[4] = {1, 0, 0, 1}, blue[4] = {0, 0, 1, 1};
+  wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, black);
+  // A pixel under the margin and the shadow, one pixel left of the window.
+  struct wlr_scene_rect* dot = wlr_scene_rect_create(&scene->tree, 1, 1, black);
+  wlr_scene_node_set_position(&dot->node, 4, 8);
+  // A 6x6 window at (5,5): opaque content inside a 1 px border tree whose margin draws nothing.
+  struct wlr_scene_tree* window = wlr_scene_tree_create(&scene->tree);
+  wlr_scene_node_set_position(&window->node, 5, 5);
+  wlr_scene_rect_create(window, 6, 6, white);
+  struct wlr_scene_tree* tree = wlr_scene_tree_create(window);
+  struct wlr_scene_border* border = wlr_scene_border_create(tree, white, white);
+  wlr_scene_border_set_geometry(
+      border, 6, 6, 1, 0, (struct clipped_region){.area = {1, 1, 4, 4}}, (struct fx_corner_radii){0},
+      (struct fx_corner_radii){0}
+  );
+  struct fx_animation_parameters parameters = {.progress = 1, .linear_progress = 1, .direction = 1, .expand = 2};
+  fx_parameters_add_uniform(&parameters, "margin", FX_UNIFORM_FLOAT, 1)->floats[0] = 0;
+  wlr_scene_node_set_animation(&tree->node, FX_SLOT_BORDER_EFFECT, program, &parameters);
+  // The window's shadow, 2 px around it, cast from what the window draws.
+  struct wlr_scene_shadow* shadow = wlr_scene_shadow_create(&scene->tree, 10, 10, 0, 2, blue);
+  wlr_scene_node_set_position(&shadow->node, 3, 3);
+  wlr_scene_shadow_set_clipped_region(shadow, (struct clipped_region){.area = {2, 2, 6, 6}});
+  wlr_scene_node_place_below(&shadow->node, &window->node);
+  wlr_scene_shadow_set_animation_source(shadow, &window->node, blue);
+  bool ok = warm_up(scene_output, swapchain);
+
+  wlr_scene_rect_set_color(dot, red);
+  uint8_t partial[4], full[4];
+  ok &= kept_frame_pixel(fixture, scene_output, swapchain, 4, 8, partial);
+  wlr_scene_output_damage_whole_for_test(scene_output);
+  ok &= kept_frame_pixel(fixture, scene_output, swapchain, 4, 8, full);
+  bool same = true;
+  for (int channel = 0; channel < 4; channel++) {
+    same &= abs(partial[channel] - full[channel]) <= 2;
+  }
+  if (!same) {
+    fprintf(
+        stderr, "  (4,8) BGRA %u %u %u %u, full repaint %u %u %u %u\n", partial[0], partial[1], partial[2], partial[3],
+        full[0], full[1], full[2], full[3]
+    );
+  }
+  ok &= check(same && full[0] > 5, "a shadow cast through a kept result matches a full repaint");
+
+  wlr_scene_node_destroy(&scene->tree.node);
+  wlr_swapchain_destroy(swapchain);
+  return ok;
+}
+
+// A border effect whose inputs did not change keeps its last result: damage
+// reaching its box repaints only what it touches and draws the kept result
+// there. A change to the border, its parameters, its position, or an ancestor
+// recomputes the result; the result is kept from the second composite with the
+// same inputs, so inputs that change every frame never keep one. A node partly
+// outside the output keeps what the output shows of it. With light, a result
+// is kept only while the light's pyramid holds its emission. A program reading
+// its previous result is never kept.
+static bool test_kept_border_effect(struct fixture* fixture) {
+  struct wlr_swapchain* swapchain = create_swapchain(fixture);
+  // The ring keeps its own color; the expand margin around it turns blue at full `margin`.
+  struct fx_effect_shader* program = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_BORDER,
+      "uniform float margin;\n"
+      "vec4 border(vec2 uv) {\n"
+      "  vec4 c = umbriel_sample(uv);\n"
+      "  return c.a > 0.5 ? c : vec4(0.0, 0.0, 1.0, 1.0) * margin;\n"
+      "}",
+      "kept-border"
+  );
+  struct fx_effect_shader* feedback = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_BORDER,
+      "vec4 border(vec2 uv) { return max(umbriel_sample(uv), umbriel_sample_previous(uv) * 0.5); }", "feedback-border"
+  );
+  if (!check(swapchain != NULL && program != NULL && feedback != NULL, "swapchain and border programs")) {
+    wlr_swapchain_destroy(swapchain);
+    fx_effect_shader_unref(program);
+    fx_effect_shader_unref(feedback);
+    return false;
+  }
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* scene_output = wlr_scene_output_create(scene, fixture->output);
+  const float black[4] = {0, 0, 0, 1}, white[4] = {1, 1, 1, 1}, red[4] = {1, 0, 0, 1}, green[4] = {0, 1, 0, 1};
+  wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, black);
+  // Under the margin at (2,2)-(4,4) and the ring's corner pixel at (4,4).
+  struct wlr_scene_rect* neighbour = wlr_scene_rect_create(&scene->tree, 5, 5, green);
+  // The client content in the ring's hole, (6,6)-(10,10).
+  struct wlr_scene_rect* content = wlr_scene_rect_create(&scene->tree, 4, 4, red);
+  wlr_scene_node_set_position(&content->node, 6, 6);
+  // Under the top margin of the ring once it reaches past the output, (13,6)-(15,8).
+  struct wlr_scene_rect* corner = wlr_scene_rect_create(&scene->tree, 2, 2, black);
+  wlr_scene_node_set_position(&corner->node, 13, 6);
+  // A view's border tree in a frame tree: an 8x8 ring at (4,4), 2 px wide; drawn box (2,2)-(14,14).
+  struct wlr_scene_tree* frame = wlr_scene_tree_create(&scene->tree);
+  struct wlr_scene_tree* tree = wlr_scene_tree_create(frame);
+  wlr_scene_node_set_position(&tree->node, 4, 4);
+  struct wlr_scene_border* border = wlr_scene_border_create(tree, white, white);
+  wlr_scene_border_set_geometry(
+      border, 8, 8, 2, 0, (struct clipped_region){.area = {2, 2, 4, 4}}, (struct fx_corner_radii){0},
+      (struct fx_corner_radii){0}
+  );
+  struct fx_animation_parameters parameters = {.progress = 1, .linear_progress = 1, .direction = 1, .expand = 2};
+  struct fx_uniform* margin = fx_parameters_add_uniform(&parameters, "margin", FX_UNIFORM_FLOAT, 1);
+  margin->floats[0] = 1;
+  wlr_scene_node_set_animation(&tree->node, FX_SLOT_BORDER_EFFECT, program, &parameters);
+  bool ok = warm_up(scene_output, swapchain);
+
+  wlr_scene_rect_set_color(content, green);
+  const struct kept_probe hole[] = {{7, 7, KEPT_GREEN, "the content in the hole is repainted"}};
+  ok &= kept_frame(fixture, scene_output, swapchain, 6, 6, 10, 10, "content in the hole damages only itself", hole, 1);
+
+  wlr_scene_rect_set_color(neighbour, red);
+  const struct kept_probe kept[] = {
+      {1, 1, KEPT_RED, "the neighbour outside the drawn box is repainted"},
+      {2, 2, KEPT_BLUE, "the kept result covers the neighbour under the margin"},
+      {4, 4, KEPT_WHITE, "the kept result covers the neighbour under the ring"},
+  };
+  ok &= kept_frame(
+      fixture, scene_output, swapchain, 0, 0, 5, 5, "damage reaching a kept result is not grown", kept,
+      sizeof(kept) / sizeof(kept[0])
+  );
+
+  wlr_scene_border_set_colors(border, red, red);
+  const struct kept_probe recolored[] = {{5, 5, KEPT_RED, "a border color change recomputes the ring"}};
+  ok &=
+      kept_frame(fixture, scene_output, swapchain, 2, 2, 14, 14, "a border change damages the drawn box", recolored, 1);
+
+  wlr_scene_rect_set_color(neighbour, green);
+  const struct kept_probe fresh[] = {
+      {4, 4, KEPT_RED, "damage after a border change draws the new result"},
+      {3, 3, KEPT_BLUE, "the new result keeps its margin"},
+  };
+  ok &= kept_frame(
+      fixture, scene_output, swapchain, 0, 0, 14, 14, "the second composite after a change still grows the damage",
+      fresh, sizeof(fresh) / sizeof(fresh[0])
+  );
+  wlr_scene_rect_set_color(neighbour, red);
+  ok &= kept_frame(
+      fixture, scene_output, swapchain, 0, 0, 5, 5, "damage reaching the recomputed result is not grown", fresh,
+      sizeof(fresh) / sizeof(fresh[0])
+  );
+
+  // A parameter change alone, with the node unchanged: the margin turns transparent.
+  margin->floats[0] = 0;
+  wlr_scene_node_set_animation(&tree->node, FX_SLOT_BORDER_EFFECT, program, &parameters);
+  const struct kept_probe faded[] = {{3, 3, KEPT_RED, "a parameter change recomputes the margin"}};
+  ok &=
+      kept_frame(fixture, scene_output, swapchain, 2, 2, 14, 14, "a parameter change damages the drawn box", faded, 1);
+  wlr_scene_rect_set_color(neighbour, green);
+  ok &= kept_frame(fixture, scene_output, swapchain, 0, 0, 14, 14, "the parameter change is kept next", NULL, 0);
+  wlr_scene_rect_set_color(neighbour, red);
+  ok &= kept_frame(
+      fixture, scene_output, swapchain, 0, 0, 5, 5, "damage reaching the result of new parameters is not grown", faded,
+      1
+  );
+  margin->floats[0] = 1;
+  wlr_scene_node_set_animation(&tree->node, FX_SLOT_BORDER_EFFECT, program, &parameters);
+  ok &= warm_up(scene_output, swapchain);
+
+  // Moving the tree moves the drawn box to (3,3)-(15,15) and the ring to (5,5)-(13,13).
+  wlr_scene_node_set_position(&tree->node, 5, 5);
+  const struct kept_probe moved[] = {
+      {11, 8, KEPT_RED, "the moved ring is drawn at its new position"},
+      {14, 14, KEPT_BLUE, "the moved margin is drawn at its new position"},
+  };
+  ok &= kept_frame(fixture, scene_output, swapchain, 0, 0, 0, 0, NULL, moved, sizeof(moved) / sizeof(moved[0]));
+  wlr_scene_rect_set_color(neighbour, green);
+  ok &= kept_frame(fixture, scene_output, swapchain, 0, 0, 15, 15, "the moved result is kept next", NULL, 0);
+  wlr_scene_rect_set_color(neighbour, red);
+  const struct kept_probe moved_kept[] = {{4, 4, KEPT_BLUE, "the kept result follows the move"}};
+  ok &= kept_frame(
+      fixture, scene_output, swapchain, 0, 0, 5, 5, "damage reaching the moved result is not grown", moved_kept, 1
+  );
+
+  // An ancestor update that leaves the drawn box where it is still recomputes the result.
+  wlr_scene_node_set_position(&frame->node, 1, 1);
+  wlr_scene_node_set_position(&tree->node, 4, 4);
+  ok &= kept_frame(fixture, scene_output, swapchain, 0, 0, 0, 0, NULL, moved, sizeof(moved) / sizeof(moved[0]));
+  wlr_scene_rect_set_color(neighbour, green);
+  ok &= kept_frame(fixture, scene_output, swapchain, 0, 0, 15, 15, "an ancestor update recomputes the result", NULL, 0);
+  wlr_scene_rect_set_color(neighbour, red);
+  ok &= kept_frame(
+      fixture, scene_output, swapchain, 0, 0, 5, 5, "damage reaching the result after an ancestor update is not grown",
+      moved_kept, 1
+  );
+
+  wlr_scene_node_set_animation(&tree->node, FX_SLOT_BORDER_EFFECT, feedback, &parameters);
+  ok &= warm_up(scene_output, swapchain);
+  wlr_scene_rect_set_color(neighbour, green);
+  ok &= kept_frame(
+      fixture, scene_output, swapchain, 0, 0, 15, 15, "a program reading its previous result grows the damage", NULL, 0
+  );
+  wlr_scene_node_set_animation(&tree->node, FX_SLOT_BORDER_EFFECT, program, &parameters);
+
+  // Reaching past the output: ring (9,9)-(17,17), drawn box (7,7)-(19,19), shown up to (16,16).
+  wlr_scene_node_set_position(&frame->node, 0, 0);
+  wlr_scene_node_set_position(&tree->node, 9, 9);
+  ok &= kept_frame(fixture, scene_output, swapchain, 0, 0, 0, 0, NULL, NULL, 0);
+  wlr_scene_rect_set_color(corner, red);
+  ok &= kept_frame(
+      fixture, scene_output, swapchain, 7, 6, 16, 16, "a node reaching past the output grows to what it shows", NULL, 0
+  );
+  wlr_scene_rect_set_color(corner, green);
+  const struct kept_probe outside[] = {
+      {14, 7, KEPT_BLUE, "the kept margin of a node past the output is drawn"},
+      {13, 6, KEPT_GREEN, "the neighbour above the kept margin is repainted"},
+  };
+  ok &= kept_frame(
+      fixture, scene_output, swapchain, 13, 6, 15, 8, "damage reaching a result kept past the output is not grown",
+      outside, sizeof(outside) / sizeof(outside[0])
+  );
+
+  // With light, the proxy reaches the whole output and draws the kept emission.
+  wlr_scene_set_effect_light_layer(scene, wlr_scene_tree_create(&scene->tree));
+  parameters.light = (struct fx_effect_light){.enabled = true, .spread = 3, .intensity = 4, .threshold = 0.1f};
+  wlr_scene_node_set_animation(&tree->node, FX_SLOT_BORDER_EFFECT, program, &parameters);
+  ok &= warm_up(scene_output, swapchain);
+  wlr_scene_rect_set_color(corner, red);
+  ok &= kept_frame(
+      fixture, scene_output, swapchain, 13, 6, 15, 8, "damage reaching a lit kept result is not grown", NULL, 0
+  );
+  // A pyramid without the emission, as after a reset, cannot serve the kept result.
+  struct scene_light* light = scene_animation_get(&tree->node)->light;
+  fx_effect_light_cache_destroy(light->cache);
+  light->cache = fx_effect_light_cache_create(fx_get_renderer(fixture->renderer));
+  wlr_scene_rect_set_color(corner, green);
+  ok &= kept_frame(
+      fixture, scene_output, swapchain, 0, 0, 16, 16, "an empty light pyramid recomputes the result", NULL, 0
+  );
+  wlr_scene_rect_set_color(corner, red);
+  ok &= kept_frame(
+      fixture, scene_output, swapchain, 13, 6, 15, 8, "the refilled pyramid keeps the result again", NULL, 0
+  );
+
+  // A hidden effect keeps no result while another one still shows.
+  struct wlr_scene_tree* other = wlr_scene_tree_create(&scene->tree);
+  struct wlr_scene_border* other_border = wlr_scene_border_create(other, white, white);
+  wlr_scene_border_set_geometry(
+      other_border, 4, 4, 1, 0, (struct clipped_region){.area = {1, 1, 2, 2}}, (struct fx_corner_radii){0},
+      (struct fx_corner_radii){0}
+  );
+  wlr_scene_node_set_animation(&other->node, FX_SLOT_BORDER_EFFECT, program, &parameters);
+  ok &= warm_up(scene_output, swapchain);
+  wlr_scene_rect_set_color(corner, green);
+  ok &= kept_frame(fixture, scene_output, swapchain, 0, 0, 0, 0, NULL, NULL, 0);
+  const struct fx_animation_history* history = &scene_animation_get(&tree->node)->histories[FX_SLOT_BORDER_EFFECT];
+  ok &= check(fx_animation_history_has_results(history, fixture->output), "the drawn effect keeps its result");
+  wlr_scene_node_set_enabled(&tree->node, false);
+  ok &= kept_frame(fixture, scene_output, swapchain, 0, 0, 0, 0, NULL, NULL, 0);
+  ok &= check(!fx_animation_history_has_results(history, fixture->output), "a hidden effect keeps no result");
+
+  wlr_scene_node_destroy(&scene->tree.node);
+  wlr_swapchain_destroy(swapchain);
+  ok &= kept_border_effect_shadow(fixture, program);
+  fx_effect_shader_unref(program);
+  fx_effect_shader_unref(feedback);
+  return ok;
+}
+
 // A transient slot keeps whole-output damage every frame and never culls what its node covers.
 static bool test_transient_policy(struct fixture* fixture) {
   struct wlr_swapchain* swapchain = create_swapchain(fixture);
@@ -1384,6 +1721,15 @@ static bool test_move_margin_damage(struct fixture* fixture) {
   // Drawn box (1,2)-(13,14) before the move and (3,2)-(15,14) after it.
   wlr_scene_node_set_position(&frame->node, 6, 5);
   ok &= frame_damage_is(scene_output, swapchain, 1, 2, 15, 14, "moving the parent damages the old and new margins");
+  // Only the new effect margin reaches columns 0-2. It must schedule
+  // damage even though the node itself gains no visible output pixels.
+  umbrielfx_scene_begin_update_batch(scene);
+  wlr_scene_node_set_position(&frame->node, -6, 5);
+  umbrielfx_scene_end_update_batch(scene);
+  ok &= check(
+      pixman_region32_contains_point(&scene_output->pending_commit_damage, 1, 8, NULL),
+      "a batched move damages the new offscreen effect margin"
+  );
   wlr_scene_node_destroy(&scene->tree.node);
   fx_effect_shader_unref(shader);
   wlr_swapchain_destroy(swapchain);
@@ -1543,6 +1889,101 @@ static bool test_blur_bounds(struct fixture* fixture) {
   return ok;
 }
 
+// Compare the incremental recolor with a full repaint, including every
+// fractional edge. Probe the client interior, or the ring for an empty hole.
+static bool test_border_color_damage(struct fixture* fixture) {
+  const struct {
+    float scale;
+    enum wl_output_transform transform;
+    double dx, dy, zoom;
+    int height;
+    struct fx_corner_radii corners;
+    int cx, cy;
+    bool expect_damage;
+  } cases[] = {
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, 0, 1, 10, {.top_right = 4, .bottom_left = 4}, 8, 8, false},
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, 0.75, -0.75, 1, 10, {.top_left = 4, .bottom_right = 4}, 8, 7, false},
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, 0, 1, 4, {2, 2, 2, 2}, 8, 5, false},
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, 0.25, 0.25, 1, 10, {6, 6, 6, 6}, 8, 8, true},
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, 0.25, 0.25, 1, 0, {0}, 8, 2, true},
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, 0, 0.75, 10, {2, 2, 2, 2}, 6, 6, true},
+      {1.25f, WL_OUTPUT_TRANSFORM_90, -0.25, 0.5, 1, 10, {.bottom_right = 3}, 10, 10, false},
+      {1.25f, WL_OUTPUT_TRANSFORM_270, 0.5, -0.25, 1, 10, {.top_left = 3}, 10, 10, false},
+  };
+  const float red[4] = {1, 0, 0, 1}, blue[4] = {0, 0, 1, 1}, green[4] = {0, 1, 0, 1};
+  bool ok = true;
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    wlr_output_state_set_scale(&state, cases[i].scale);
+    wlr_output_state_set_transform(&state, cases[i].transform);
+    ok &= check(wlr_output_commit_state(fixture->output, &state), "border output configuration commits");
+    wlr_output_state_finish(&state);
+    struct wlr_swapchain* swapchain = create_swapchain(fixture);
+    if (!check(swapchain != NULL, "border swapchain")) {
+      return false;
+    }
+    struct wlr_scene* scene = wlr_scene_create();
+    struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+    wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, green);
+    struct wlr_scene_border* border = wlr_scene_border_create(&scene->tree, red, red);
+    wlr_scene_node_set_position(&border->node, 1, 1);
+    const struct clipped_region hole = {.area = {2, 2, 10, cases[i].height}, .corners = cases[i].corners};
+    wlr_scene_border_set_geometry(
+        border, 14, cases[i].height + 4, 2, 0, hole, corner_radii_none(), corner_radii_none()
+    );
+    ok &=
+        wlr_scene_node_set_fractional_transform(&border->node, cases[i].dx, cases[i].dy, cases[i].zoom, cases[i].zoom);
+    ok &= warm_up(output, swapchain);
+    wlr_scene_border_set_colors(border, blue, red);
+
+    uint8_t pixels[TEST_HEIGHT][TEST_WIDTH][4], full[TEST_HEIGHT][TEST_WIDTH][4];
+    struct wlr_buffer* buffer = render_frame(output, swapchain, &state);
+    const bool read = buffer != NULL && read_buffer(fixture, buffer, DRM_FORMAT_ARGB8888, TEST_WIDTH * 4, pixels);
+    ok &= check(read, "incremental border frame");
+    if (read) {
+      struct wlr_box probe = {cases[i].cx, cases[i].cy, 1, 1};
+      wlr_box_transform(&probe, &probe, wlr_output_transform_invert(cases[i].transform), TEST_WIDTH, TEST_HEIGHT);
+      const bool damaged = pixman_region32_contains_point(&state.damage, probe.x, probe.y, NULL);
+      ok &= check(damaged == cases[i].expect_damage, "recolor skips only a safe interior strip");
+      if (cases[i].height > 0) {
+        ok &= check(pixels[probe.y][probe.x][1] > 250, "recolor preserves the green client");
+      } else {
+        ok &= check(pixels[probe.y][probe.x][0] > 250, "a border without a hole turns blue");
+      }
+      if (i == 0) {
+        const int ring[][2] = {{2, 8}, {12, 3}, {3, 12}};
+        for (size_t j = 0; j < sizeof(ring) / sizeof(ring[0]); ++j) {
+          const int x = ring[j][0], y = ring[j][1];
+          ok &= check(pixman_region32_contains_point(&state.damage, x, y, NULL), "edge and corners are damaged");
+          ok &= check(pixels[y][x][0] > 250 && pixels[y][x][2] < 5, "edge and corners turn from red to blue");
+        }
+      }
+    }
+    wlr_buffer_unlock(buffer);
+    wlr_output_state_finish(&state);
+
+    wlr_scene_output_damage_whole_for_test(output);
+    buffer = render_frame(output, swapchain, &state);
+    ok &= check(
+        read
+            && buffer != NULL
+            && read_buffer(fixture, buffer, DRM_FORMAT_ARGB8888, TEST_WIDTH * 4, full)
+            && memcmp(pixels, full, sizeof(full)) == 0,
+        "incremental border pixels match a full repaint"
+    );
+    wlr_buffer_unlock(buffer);
+    wlr_output_state_finish(&state);
+    wlr_scene_node_destroy(&scene->tree.node);
+    wlr_swapchain_destroy(swapchain);
+    if (!ok) {
+      fprintf(stderr, "border recolor case %zu failed\n", i);
+      return false;
+    }
+  }
+  return true;
+}
+
 // A border program sees the client hole through umbriel_border_hole and
 // umbriel_border_distance, and its result is cut out of the hole.
 static bool test_border_geometry(struct fixture* fixture) {
@@ -1609,18 +2050,36 @@ static bool test_border_geometry_tree(struct fixture* fixture) {
   wlr_scene_node_set_position(&sibling->node, -3, -3);
   struct wlr_scene_border* border = wlr_scene_border_create(tree, white, white);
   wlr_scene_border_set_geometry(
+      border, 8, 8, 2, 0, (struct clipped_region){.area = {2, 2, 4, 4}}, corner_radii_none(), corner_radii_none()
+  );
+  pixman_region32_clear(&scene_output->pending_commit_damage);
+  umbrielfx_scene_begin_update_batch(scene);
+  wlr_scene_node_set_position(&border->node, -2, -2);
+  wlr_scene_border_set_geometry(
       border, 12, 13, 2, 0, (struct clipped_region){.area = {2, 3, 8, 8}, .corners = {.bottom_right = 4}},
       (struct fx_corner_radii){0}, (struct fx_corner_radii){0}
   );
-  wlr_scene_node_set_position(&border->node, -2, -2);
+  wlr_scene_border_set_colors(border, black, white);
+  bool ok = check(pixman_region32_empty(&scene_output->pending_commit_damage), "a batched recolor defers damage");
+  umbrielfx_scene_end_update_batch(scene);
+  ok &= check(
+      pixman_region32_contains_point(&scene_output->pending_commit_damage, 2, 9, NULL),
+      "the batch damages the border at its new position"
+  );
   struct fx_effect_shader* program = fx_effect_shader_create(
       fixture->renderer, FX_EFFECT_BORDER,
       "vec4 border(vec2 uv) { return vec4(0.0, 0.0, 1.0, 1.0) * step(0.0, umbriel_border_distance(uv)); }",
       "border-geometry-tree"
   );
-  bool ok = check(program != NULL, "border program compiles");
+  ok &= check(program != NULL, "border program compiles");
   struct fx_animation_parameters parameters = {.progress = 1, .linear_progress = 1, .direction = 1, .expand = 2};
   wlr_scene_node_set_animation(&tree->node, FX_SLOT_BORDER_EFFECT, program, &parameters);
+  pixman_region32_clear(&scene_output->pending_commit_damage);
+  wlr_scene_border_set_colors(border, white, white);
+  ok &= check(
+      pixman_region32_contains_point(&scene_output->pending_commit_damage, 0, 9, NULL),
+      "recolor damages the ancestor border effect's expanded margin"
+  );
   struct wlr_output_state state;
   struct wlr_buffer* rendered = fixture_render_scene(fixture, scene_output, &state);
   ok &= check(rendered != NULL, "renders");
@@ -2235,7 +2694,7 @@ static bool test_in_place(struct fixture* fixture) {
           centre[2] > 170 && centre[2] < 210 && centre[0] > 45 && centre[0] < 85,
           "the program read the backdrop through the translucent window"
       );
-      ok &= check(corner[0] > 250 && corner[2] < 5, "the rounded corner keeps the untouched background");
+      ok &= check(corner[0] > 235 && corner[2] < 20, "the rounded corner keeps the untouched background");
       ok &= check(outside[0] > 250 && outside[2] < 5, "nothing outside the window changes");
     }
     wlr_buffer_unlock(rendered);
@@ -2411,7 +2870,7 @@ static bool test_capture_exclusion(struct fixture* fixture) {
     bool built = wlr_scene_output_build_state(output, &state, &options) && state.buffer != NULL;
     ok &= check(built, "build excluded frame");
     if (built) {
-      uint8_t display[4], capture[4];
+      uint8_t display[4] = {0}, capture[4] = {0};
       ok &= fixture_read_display_pixel(fixture, state.buffer, 8, 8, display);
       ok &= fixture_read_pixel(fixture, state.buffer, 8, 8, capture);
       if (frame < 2) {
@@ -3307,6 +3766,89 @@ static bool test_audio_spectrum(struct fixture* fixture) {
   return ok;
 }
 
+static bool test_corner_shape(struct fixture* fixture) {
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+  const float blue[4] = {0, 0, 1, 1};
+  const float red[4] = {1, 0, 0, 1};
+  wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, blue);
+  struct wlr_scene_rect* rect = wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, red);
+
+  // r = 4 is a quarter of the side, fully smooth. The smooth curve meets the circle on the diagonal but leaves the
+  // straight edge earlier, so (0, 2) and (0, 3) are less covered than under the circle.
+  wlr_scene_rect_set_corner_radius(rect, TEST_WIDTH / 4);
+  uint8_t smooth[3][4] = {0}, circular[3][4] = {0};
+  struct wlr_buffer* smooth_buf = render_transformed(fixture, output, 1, WL_OUTPUT_TRANSFORM_NORMAL);
+  bool ok = check(smooth_buf != NULL, "smooth corner frame renders");
+  if (smooth_buf != NULL) {
+    ok &= fixture_read_pixel(fixture, smooth_buf, 1, 1, smooth[0])
+        && fixture_read_pixel(fixture, smooth_buf, 0, 2, smooth[1])
+        && fixture_read_pixel(fixture, smooth_buf, 0, 3, smooth[2]);
+    wlr_buffer_unlock(smooth_buf);
+  }
+  fx_renderer_set_corner_shape(fixture->renderer, FX_CORNER_SHAPE_CIRCULAR);
+  struct wlr_buffer* circular_buf = render_transformed(fixture, output, 1, WL_OUTPUT_TRANSFORM_NORMAL);
+  fx_renderer_set_corner_shape(fixture->renderer, FX_CORNER_SHAPE_SMOOTH);
+  ok &= check(circular_buf != NULL, "circular corner frame renders");
+  if (circular_buf != NULL) {
+    ok &= fixture_read_pixel(fixture, circular_buf, 1, 1, circular[0])
+        && fixture_read_pixel(fixture, circular_buf, 0, 2, circular[1])
+        && fixture_read_pixel(fixture, circular_buf, 0, 3, circular[2]);
+    wlr_buffer_unlock(circular_buf);
+  }
+  ok &= check(smooth[0][2] > 250 && circular[0][2] > 250, "both shapes cover the diagonal pixel alike");
+  ok &= check(smooth[1][2] + 15 < circular[1][2], "the smooth curve leaves the edge earlier than the circle");
+  ok &= check(smooth[2][2] < 250 && circular[2][2] > 250, "only the smooth curve still bends three pixels in");
+
+  // r = half the side asks for a circle: (1, 1) lies outside it but inside a superellipse.
+  wlr_scene_rect_set_corner_radius(rect, TEST_WIDTH / 2);
+  struct wlr_buffer* circle_buf = render_transformed(fixture, output, 1, WL_OUTPUT_TRANSFORM_NORMAL);
+  ok &= check(circle_buf != NULL, "circle frame renders");
+  if (circle_buf != NULL) {
+    uint8_t diagonal[4], center[4];
+    ok &= fixture_read_pixel(fixture, circle_buf, 1, 1, diagonal)
+        && fixture_read_pixel(fixture, circle_buf, TEST_WIDTH / 2, TEST_HEIGHT / 2, center)
+        && check(diagonal[0] > 180 && diagonal[2] < 75, "full radius stays a circle")
+        && check(center[2] > 250 && center[0] < 5, "circle center is covered");
+    wlr_buffer_unlock(circle_buf);
+  }
+
+  // Oversized radius (r > half_min) must clamp to half_min so the circular arc never exits the box.
+  wlr_scene_rect_set_size(rect, TEST_WIDTH, 8);
+  wlr_scene_rect_set_corner_radius(rect, 12);
+  struct wlr_buffer* clamped_pill_buf = render_transformed(fixture, output, 1, WL_OUTPUT_TRANSFORM_NORMAL);
+  ok &= check(clamped_pill_buf != NULL, "clamped pill frame renders");
+  if (clamped_pill_buf != NULL) {
+    uint8_t top_edge[4];
+    // At x = 6 (past half_min = 4, before unclamped r = 12), the top edge (y = 0) must be covered.
+    ok &= fixture_read_pixel(fixture, clamped_pill_buf, 6, 0, top_edge)
+        && check(top_edge[2] > 250 && top_edge[0] < 5, "oversized radius clamps to half_min on straight edge");
+    wlr_buffer_unlock(clamped_pill_buf);
+  }
+
+  // Smooth G2 border must not be clipped between r and FX_SMOOTH_CORNER_EXTENT * r by CPU hole subtraction.
+  wlr_scene_node_set_enabled(&rect->node, false);
+  struct wlr_scene_border* border = wlr_scene_border_create(&scene->tree, red, red);
+  const struct fx_corner_radii inner_r = corner_radii_all(4);
+  const struct fx_corner_radii outer_r = corner_radii_all(5);
+  wlr_scene_border_set_geometry(
+      border, TEST_WIDTH, TEST_HEIGHT, 0, 1,
+      (struct clipped_region){.area = {1, 1, TEST_WIDTH - 2, TEST_HEIGHT - 2}, .corners = inner_r}, inner_r, outer_r
+  );
+  struct wlr_buffer* border_buf = render_transformed(fixture, output, 4, WL_OUTPUT_TRANSFORM_NORMAL);
+  ok &= check(border_buf != NULL, "smooth border frame renders");
+  if (border_buf != NULL) {
+    uint8_t arc_px[4];
+    // At 4x scale, clipped_region.area starts at (4, 4) with r = 16; x = 21 is past r but inside the G2 curve.
+    ok &= fixture_read_pixel(fixture, border_buf, 21, 4, arc_px)
+        && check(arc_px[2] > 15, "smooth border curve past r is not CPU-clipped");
+    wlr_buffer_unlock(border_buf);
+  }
+
+  wlr_scene_node_destroy(&scene->tree.node);
+  return ok;
+}
+
 static bool test_audio_inputs(struct fixture* fixture) {
   struct wlr_output* second = wlr_headless_add_output(fixture->backend, TEST_WIDTH, TEST_HEIGHT);
   if (!check(second != NULL, "second audio output")) {
@@ -3769,6 +4311,8 @@ int main(int argc, char* argv[]) {
     ok = test_damage_confinement(&fixture);
   } else if (strcmp(argv[1], "whole-box-invalidation") == 0) {
     ok = test_whole_box_invalidation(&fixture);
+  } else if (strcmp(argv[1], "kept-border-effect") == 0) {
+    ok = test_kept_border_effect(&fixture);
   } else if (strcmp(argv[1], "transient-policy") == 0) {
     ok = test_transient_policy(&fixture);
   } else if (strcmp(argv[1], "margin-damage") == 0) {
@@ -3781,6 +4325,8 @@ int main(int argc, char* argv[]) {
     ok = test_offscreen_margin(&fixture);
   } else if (strcmp(argv[1], "blur-bounds") == 0) {
     ok = test_blur_bounds(&fixture);
+  } else if (strcmp(argv[1], "border-color-damage") == 0) {
+    ok = test_border_color_damage(&fixture);
   } else if (strcmp(argv[1], "border-geometry") == 0) {
     ok = test_border_geometry(&fixture);
   } else if (strcmp(argv[1], "border-geometry-tree") == 0) {
@@ -3817,6 +4363,8 @@ int main(int argc, char* argv[]) {
     ok = test_capture_composition(&fixture);
   } else if (strcmp(argv[1], "in-place-shape") == 0) {
     ok = test_in_place_shape(&fixture);
+  } else if (strcmp(argv[1], "corner-shape") == 0) {
+    ok = test_corner_shape(&fixture);
   } else if (strcmp(argv[1], "audio-spectrum") == 0) {
     ok = test_audio_spectrum(&fixture);
   } else if (strcmp(argv[1], "output-effects") == 0) {

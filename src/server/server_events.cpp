@@ -12,6 +12,7 @@
 #include "server/drm_lease.h"
 #include "server/ipc.h"
 #include "server/keyboards.h"
+#include "server/output_region_capture_protocol.h"
 #include "server/pointer_devices.h"
 #include "server/server.h"
 #include "server/server_internal.h"
@@ -167,7 +168,7 @@ namespace umbriel {
   }
 
   // Sends frame callbacks to toplevels off the rendered scene that could not be suspended (see
-  // kBackgroundFrameIntervalMs).
+  // kBackgroundFrameIntervalMs), and to presented ones no output draws while they owe a configure.
   int Server::onBackgroundFrameTimer(void* data) {
     auto* self = static_cast<Server*>(data);
     timespec now{};
@@ -177,10 +178,24 @@ namespace umbriel {
       // A presented view gets its callbacks from the outputs that draw it, including the outgoing workspace mid-slide,
       // and a background_render view from its own faster tick. A suspended one gets them only to commit a configure it
       // still owes, such as a resize while hidden.
-      if (!view->mapped()
-          || view->presented()
-          || view->backgroundRender()
-          || (view->suspended() && !view->configureOutstanding())) {
+      if (!view->mapped() || view->backgroundRender() || (view->suspended() && !view->configureOutstanding())) {
+        continue;
+      }
+      if (view->presented()) {
+        // No output draws a surface clipped off every output, so wlroots sends it no callbacks; tick it only while it
+        // owes a configure, or a client that renders on the callback never commits it.
+        if (view->configureOutstanding()) {
+          wlr_scene_node_for_each_buffer(
+              &view->sceneTree()->node,
+              [](wlr_scene_buffer* buffer, int /*sx*/, int /*sy*/, void* userData) {
+                wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(buffer);
+                if (sceneSurface != nullptr && buffer->primary_output == nullptr) {
+                  wlr_surface_send_frame_done(sceneSurface->surface, static_cast<timespec*>(userData));
+                }
+              },
+              &now
+          );
+        }
         continue;
       }
       view->forEachSurface(
@@ -636,6 +651,10 @@ namespace umbriel {
     watch->server = self;
     watch->session = session;
     watch->output = wlr_output_try_from_ext_image_capture_source_v1(session->source);
+    if (watch->output == nullptr) {
+      // A region source shares its output's frames, so it counts as capturing that output.
+      watch->output = OutputRegionCaptureProtocol::outputFromSource(session->source);
+    }
     watch->destroy.notify = onImageCopySessionDestroy;
     wl_signal_add(&session->events.destroy, &watch->destroy);
     self->m_imageCopySessions.push_back(std::move(watch));
@@ -925,9 +944,11 @@ namespace umbriel {
     }
   }
 
-  void Server::onLayerKeyboardFocusChange(wl_listener* listener, void* /*data*/) {
+  void Server::onKeyboardFocusChange(wl_listener* listener, void* /*data*/) {
     Server* self;
-    self = wl_container_of(listener, self, m_layerKeyboardFocusChange);
+    self = wl_container_of(listener, self, m_keyboardFocusChange);
+    // wlroots updates keyboard_state.focused_surface before emitting focus_change.
+    self->cursor()->syncConstraintWithKeyboardFocus();
     self->scheduleIpcLayersEvent();
   }
 
