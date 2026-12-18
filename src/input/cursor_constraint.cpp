@@ -12,7 +12,7 @@
 namespace {
 
   // A constraint belongs to the window, not to one of its surfaces. Walk popup
-  // and transient X11 ancestry so keyboard focus on a menu does not release a
+  // and unmanaged X11 ancestry so keyboard focus on a menu does not release a
   // lock held by the toplevel that owns it.
   wlr_surface* constraintWindowRoot(wlr_surface* surface) {
     if (surface == nullptr) {
