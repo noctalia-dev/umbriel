@@ -25,6 +25,7 @@
 #include "scene/color.h"
 #include "scene/effect_registry.h"
 #include "scene/hint_rect.h"
+#include "scene/update_batch.h"
 #include "server/activation.h"
 #include "server/allocator.h"
 #include "server/backend_manager.h"
@@ -383,9 +384,7 @@ namespace umbriel {
   }
 
   Server::Server() : m_effects(*this) {
-    m_nested = std::getenv("WAYLAND_DISPLAY") != nullptr
-        || std::getenv("WAYLAND_SOCKET") != nullptr
-        || std::getenv("DISPLAY") != nullptr;
+    m_nested = nestedSession();
 
     m_display = wl_display_create();
     if (m_display == nullptr) {
@@ -1323,22 +1322,7 @@ namespace umbriel {
     close(resultPipe[1]);
   }
 
-  uint32_t Server::modKey() const {
-    if (!config().general.modKey) {
-      return m_nested ? WLR_MODIFIER_ALT : WLR_MODIFIER_LOGO;
-    }
-    switch (*config().general.modKey) {
-    case ModifierKey::Super:
-      return WLR_MODIFIER_LOGO;
-    case ModifierKey::Alt:
-      return WLR_MODIFIER_ALT;
-    case ModifierKey::Control:
-      return WLR_MODIFIER_CTRL;
-    case ModifierKey::Shift:
-      return WLR_MODIFIER_SHIFT;
-    }
-    return WLR_MODIFIER_LOGO;
-  }
+  uint32_t Server::modKey() const { return config().general.modMask(); }
 
   std::string_view Server::modKeyName() const {
     if (!config().general.modKey) {
@@ -1796,6 +1780,7 @@ namespace umbriel {
     m_visible = visible;
     m_fractionalOffsetX = fractionalOffsetX;
     m_fractionalOffsetY = fractionalOffsetY;
+    const SceneUpdateBatch batch(m_server->scene());
     applyPresentation();
   }
 
@@ -1828,6 +1813,7 @@ namespace umbriel {
     m_fadeMultiplier = multiplier;
     // A held snapshot shows its captured frame unchanged.
     if (!m_held) {
+      const SceneUpdateBatch batch(m_server->scene());
       applyOpacity();
     }
   }
@@ -1897,6 +1883,8 @@ namespace umbriel {
     if (!movedAlpha && !movedSlide) {
       return false;
     }
+    // The snapshot and its background blur need only one visibility walk.
+    const SceneUpdateBatch batch(m_server->scene());
     applyOpacity();
     applyPresentation();
     if (m_blurBackground && m_output != nullptr) {

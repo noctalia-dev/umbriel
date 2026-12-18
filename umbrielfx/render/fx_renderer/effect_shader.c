@@ -1,4 +1,6 @@
+#include "corner_shape_glsl_src.h"
 #include "render/egl.h"
+#include "render/fx_renderer/corner_shape.h"
 #include "render/fx_renderer/effect.h"
 #include "render/fx_renderer/fx_renderer.h"
 #include "render/fx_renderer/shaders.h"
@@ -94,8 +96,7 @@ static const char kBorderSection[] =
     "  float r = p.y < 0.0 ? (p.x < 0.0 ? umbriel_border_radius.x : umbriel_border_radius.y)\n"
     "                      : (p.x < 0.0 ? umbriel_border_radius.w : umbriel_border_radius.z);\n"
     "  r = min(r, min(half_size.x, half_size.y));\n"
-    "  vec2 q = abs(p) - half_size + r;\n"
-    "  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n"
+    "  return umbriel_rounded_rect_distance(p, half_size, r);\n"
     "}\n";
 // The client hole is always cut out of the result with one buffer pixel of antialiasing.
 static const char kBorderSuffix[] =
@@ -115,8 +116,7 @@ static const char kMaskSection[] =
     "  float r = p.y < 0.0 ? (p.x < 0.0 ? umbriel_corner_radius.x : umbriel_corner_radius.y)\n"
     "                      : (p.x < 0.0 ? umbriel_corner_radius.w : umbriel_corner_radius.z);\n"
     "  r = min(r, min(half_size.x, half_size.y));\n"
-    "  vec2 q = abs(p) - half_size + r;\n"
-    "  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n"
+    "  float d = umbriel_rounded_rect_distance(p, half_size, r);\n"
     "  return 1.0 - smoothstep(-0.5, 0.5, d * umbriel_scale);\n"
     "}\n";
 static const char kWindowSuffix[] =
@@ -288,6 +288,13 @@ bool fx_effect_shader_uses_history(const struct fx_effect_shader* shader) {
   return shader != NULL && shader->previous_tex >= 0;
 }
 
+bool fx_effect_shader_cacheable(const struct fx_effect_shader* shader) {
+  return shader != NULL
+      && !fx_effect_shader_uses_history(shader)
+      && !fx_effect_shader_reads(shader, "umbriel_audio_bands")
+      && !fx_effect_shader_reads(shader, "umbriel_audio_ready");
+}
+
 static GLenum gl_type(enum fx_uniform_type type) {
   switch (type) {
   case FX_UNIFORM_FLOAT:
@@ -449,6 +456,10 @@ struct fx_effect_shader* fx_effect_shader_create(
   const char* extra = NULL;
   const char* suffix = NULL;
   kind_sections(kind, &section, &extra, &suffix);
+  // The border and mask sections call umbriel_rounded_rect_distance.
+  const bool corners = section == kBorderSection || section == kMaskSection;
+  const char* corner_define = corners ? FX_CORNER_SHAPE_GLSL_DEFINE : "";
+  const char* corner_shape = corners ? corner_shape_glsl_src : "";
   struct fx_renderer* fx = fx_get_renderer(renderer);
   struct wlr_egl_context previous;
   if (!wlr_egl_make_current(fx->egl, &previous)) {
@@ -456,8 +467,15 @@ struct fx_effect_shader* fx_effect_shader_create(
   }
   struct fx_effect_shader* shader = calloc(1, sizeof(*shader));
   static const char line[] = "#line 1\n";
-  const size_t length =
-      sizeof(kPreamble) + strlen(section) + strlen(extra) + sizeof(line) + strlen(source) + strlen(suffix) + 1;
+  const size_t length = sizeof(kPreamble)
+      + strlen(corner_define)
+      + strlen(corner_shape)
+      + strlen(section)
+      + strlen(extra)
+      + sizeof(line)
+      + strlen(source)
+      + strlen(suffix)
+      + 1;
   char* fragment = malloc(length);
   if (shader == NULL || fragment == NULL) {
     free(shader);
@@ -465,7 +483,9 @@ struct fx_effect_shader* fx_effect_shader_create(
     wlr_egl_restore_context(&previous);
     return NULL;
   }
-  snprintf(fragment, length, "%s%s%s%s%s%s", kPreamble, section, extra, line, source, suffix);
+  snprintf(
+      fragment, length, "%s%s%s%s%s%s%s%s", kPreamble, corner_define, corner_shape, section, extra, line, source, suffix
+  );
   wlr_log(WLR_INFO, "Compiling %s shader: %s", kind_name(kind), label);
   shader->program = link_program(fragment);
   free(fragment);

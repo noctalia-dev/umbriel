@@ -244,6 +244,7 @@ struct fx_renderer {
 
   bool is_gles3;
   bool nvidia_sync_workaround;
+  enum fx_corner_shape corner_shape;
 
   const char* exts_str;
   struct {
