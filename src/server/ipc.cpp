@@ -680,6 +680,9 @@ namespace umbriel {
     if (cmd == "action") {
       return IpcCommands::action(*m_server, req).dump();
     }
+    if (cmd == "config-overrides") {
+      return IpcCommands::configOverrides(*m_server, req).dump();
+    }
     if (cmd == "subscribe") {
       if (!req.contains("events") || !req["events"].is_array() || req["events"].empty()) {
         return R"({"err":"malformed request"})";

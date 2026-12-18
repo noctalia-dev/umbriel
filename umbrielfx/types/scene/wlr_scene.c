@@ -2,6 +2,7 @@
 
 #include "render/color.h"
 #include "render/fx_renderer/animation_history.h"
+#include "render/fx_renderer/corner_shape.h"
 #include "render/fx_renderer/effect.h"
 #include "render/fx_renderer/fx_renderer.h"
 #include "render/tracy.h"
@@ -334,8 +335,21 @@ bool scene_nodes_in_box(
   return found;
 }
 
+// The opaque region always excludes the smooth corner's larger box: in circular mode it only costs a little occlusion
+// culling. Pinned by umbrielfx/tests/effects.c (corner-shape).
+static int corner_extent(int radius, int width, int height) {
+  const int half_min = (MIN(width, height) + 1) / 2;
+  return MAX(radius, MIN((int)ceil(radius * FX_SMOOTH_CORNER_EXTENT), half_min));
+}
+
 static pixman_region32_t
-create_corner_location_region(struct fx_corner_radii corners, int x, int y, int width, int height) {
+create_corner_location_region(struct fx_corner_radii radii, int x, int y, int width, int height) {
+  const struct fx_corner_radii corners = {
+      .top_left = corner_extent(radii.top_left, width, height),
+      .top_right = corner_extent(radii.top_right, width, height),
+      .bottom_right = corner_extent(radii.bottom_right, width, height),
+      .bottom_left = corner_extent(radii.bottom_left, width, height),
+  };
   pixman_region32_t corner_region;
   pixman_region32_init(&corner_region);
   if (corners.top_left) {
@@ -519,8 +533,7 @@ struct scene_update_data {
   bool calculate_visibility;
   bool restack_xwayland_surfaces;
   bool seen_optimized_blur_consumer;
-  // When set, collects every recomputed visible region, so a batched update
-  // can damage what the nodes show now.
+  // A batch already damaged changed nodes' old pixels. Collect visibility gains only.
   pixman_region32_t* visible_out;
 
 #if WLR_HAS_XWAYLAND
@@ -877,7 +890,15 @@ static bool scene_node_update_iterator(
     }
   }
   const bool keep_input = animation != NULL && (animation->full_damage_box || freeze_history);
-  pixman_region32_subtract(&node->visible, &node->visible, data->update_region);
+  pixman_region32_t previous;
+  if (data->visible_out != NULL) {
+    // Transfer ownership rather than copying a potentially fragmented region.
+    previous = node->visible;
+    pixman_region32_init(&node->visible);
+    pixman_region32_subtract(&node->visible, &previous, data->update_region);
+  } else {
+    pixman_region32_subtract(&node->visible, &node->visible, data->update_region);
+  }
   pixman_region32_union(&node->visible, &node->visible, keep_input ? data->update_region : data->visible);
   struct wlr_box presented = box;
   scene_presentation_bounds(node, &presented);
@@ -892,7 +913,10 @@ static bool scene_node_update_iterator(
     pixman_region32_intersect(&node->visible, &node->visible, acc_clip);
   }
   if (data->visible_out != NULL) {
-    pixman_region32_union(data->visible_out, data->visible_out, &node->visible);
+    // An unchanged occluder is visible over the update but needs no repaint.
+    pixman_region32_subtract(&previous, &node->visible, &previous);
+    pixman_region32_union(data->visible_out, data->visible_out, &previous);
+    pixman_region32_fini(&previous);
   }
 
   if (node->type == WLR_SCENE_NODE_BLUR && pixman_region32_not_empty(&node->visible)) {
@@ -1126,17 +1150,19 @@ void scene_node_update(struct wlr_scene_node* node, pixman_region32_t* damage) {
   TRACY_ZONE_START_N("scene_node_bounds");
   scene_node_bounds(node, x, y, &update_region);
   TRACY_ZONE_END;
-  if (effects != NULL) {
-    const int expand = scene_node_drawn_expand(node);
-    if (expand > 0) {
-      wlr_region_expand(&update_region, &update_region, expand);
+  const int expand = effects != NULL ? scene_node_drawn_expand(node) : 0;
+  if (expand > 0) {
+    wlr_region_expand(&update_region, &update_region, expand);
+    if (scene->update_batch_depth == 0) {
       wlr_region_expand(damage, damage, expand);
     }
   }
 
   if (scene->update_batch_depth > 0) {
-    // The new visible region is only known after the flush, which damages it.
-    scene_batch_update(scene, &update_region, damage);
+    // The flush adds newly visible pixels. An effect can also draw beyond
+    // visibility, so keep its expanded bounds even when the node is offscreen
+    // (effects-move-margin-damage).
+    scene_batch_update(scene, &update_region, expand > 0 ? &update_region : damage);
     pixman_region32_fini(&update_region);
     pixman_region32_fini(damage);
     return;
@@ -1936,8 +1962,10 @@ bool wlr_scene_node_set_input_transparent(struct wlr_scene_node* node, bool tran
       return false;
     }
     wlr_addon_init(addon, &node->addons, NULL, &input_transparency_impl);
+    scene_node_note_input(node);
   } else if (!transparent && addon != NULL) {
     destroy_input_transparency(addon);
+    scene_node_note_input(node);
   }
   return true;
 }
@@ -2358,6 +2386,8 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
     }
 
     struct wlr_color_luminances src_lum, srgb_lum;
+    // Unspecified SDR resolves to sRGB only for this luminance lookup. The
+    // renderer still receives zero so it can pick the pass's SDR curve.
     enum wlr_color_transfer_function source_tf = scene_buffer->transfer_function;
     if (source_tf == 0) {
       source_tf = WLR_COLOR_TRANSFER_FUNCTION_SRGB;
@@ -2378,6 +2408,8 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
         ? (src_lum.max - src_lum.min) / (src_lum.reference - src_lum.min)
         : get_luminance_multiplier(&src_lum, &srgb_lum);
     luminance_multiplier *= scene_buffer->luminance_multiplier;
+    // Absolute content (Windows-scRGB) keeps 1.0 at 80 cd/m² whatever
+    // sdr_white is, so undo the output's reference white.
     if (scene_buffer->absolute_luminance && data->hdr && data->output->sdr_white_level > 0.0f) {
       struct wlr_color_luminances pq_lum;
       wlr_color_transfer_function_get_default_luminance(WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ, &pq_lum);
@@ -3714,6 +3746,14 @@ static bool scene_output_build_state(
   const bool in_place_visible = scene_entries_classify_effects(
       &render_data, output_effects, persistent_effects, bounded_effects, capture_pending
   );
+  // Kept border-effect results are buffers the size of their drawn box; an
+  // output that shows no persistent effect has no use for them.
+  if (persistent_effects && !render_data.persistent_visible) {
+    scene_effects_drop_results(effects, output);
+  }
+  if (effects != NULL) {
+    scene_effects_drop_unlisted_results(effects, output, render_data.entries, render_data.entry_count);
+  }
 
   bool capture_unavailable = capture_exclusion && scene_output->scene->capture_policy_failed;
   render_data.capture_exclusion = capture_exclusion;

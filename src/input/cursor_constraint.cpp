@@ -9,6 +9,43 @@
 #include "wlr.h"
 #include "xwayland/xwayland.h"
 
+namespace {
+
+  // A constraint belongs to the window, not to one of its surfaces. Walk popup
+  // and unmanaged X11 ancestry so keyboard focus on a menu does not release a
+  // lock held by the toplevel that owns it.
+  wlr_surface* constraintWindowRoot(wlr_surface* surface) {
+    if (surface == nullptr) {
+      return nullptr;
+    }
+    wlr_surface* walk = wlr_surface_get_root_surface(surface);
+    for (int depth = 0; walk != nullptr && depth < 64; ++depth) {
+      if (wlr_xdg_popup* popup = wlr_xdg_popup_try_from_wlr_surface(walk)) {
+        walk = popup->parent != nullptr ? wlr_surface_get_root_surface(popup->parent) : nullptr;
+        continue;
+      }
+      if (wlr_xwayland_surface* xsurface = wlr_xwayland_surface_try_from_wlr_surface(walk)) {
+        // A managed X11 window is its own window boundary even when it is a
+        // transient child; only unmanaged X11 popups share their owner's window.
+        if (umbriel::View::fromSurface(walk) != nullptr
+            || xsurface->parent == nullptr
+            || xsurface->parent->surface == nullptr) {
+          return walk;
+        }
+        walk = wlr_surface_get_root_surface(xsurface->parent->surface);
+        continue;
+      }
+      return walk;
+    }
+    return walk;
+  }
+
+  bool sameConstraintWindow(wlr_surface* a, wlr_surface* b) {
+    return a != nullptr && b != nullptr && constraintWindowRoot(a) == constraintWindowRoot(b);
+  }
+
+} // namespace
+
 namespace umbriel {
 
   void Cursor::handleNewConstraint(wlr_pointer_constraint_v1* constraint) {
@@ -19,6 +56,13 @@ namespace umbriel {
   }
 
   void Cursor::clearConstraint() { setActiveConstraint(nullptr); }
+
+  void Cursor::syncConstraintWithKeyboardFocus() {
+    // Re-evaluate instead of only clearing: a lock request that arrived while
+    // another window was focused must activate when its own window takes focus,
+    // and a lock held by the old window must release at the same moment.
+    updateConstraintForSurface(m_server->seat()->wlr()->pointer_state.focused_surface);
+  }
 
   void Cursor::onConstraintDestroy(wl_listener* listener, void* /*data*/) {
     Cursor* self;
@@ -33,6 +77,7 @@ namespace umbriel {
     wl_list_remove(&m_constraintDestroy.link);
     m_constraintDestroy.link.next = nullptr;
     m_activeConstraint = nullptr;
+    m_lockedMotion = {};
     // Cursor visibility belongs to the focused client and remains valid across
     // pointer-constraint transitions. Focus loss restores the theme cursor.
   }
@@ -54,6 +99,7 @@ namespace umbriel {
     }
 
     m_activeConstraint = constraint;
+    m_lockedMotion = {};
     if (constraint == nullptr) {
       return;
     }
@@ -78,6 +124,13 @@ namespace umbriel {
         && (!ruleConstraintApplies(*view) || ruleConstraintEligible(*view));
   }
 
+  bool Cursor::refreshPointerLock() {
+    if (m_activeConstraint != nullptr && !constraintSurfaceActive()) {
+      clearConstraint();
+    }
+    return m_activeConstraint != nullptr && m_activeConstraint->type == WLR_POINTER_CONSTRAINT_V1_LOCKED;
+  }
+
   void Cursor::updateConstraintForSurface(wlr_surface* surface) {
     if (m_server->sessionLocked() || !isPassthrough()) {
       setActiveConstraint(nullptr);
@@ -85,7 +138,9 @@ namespace umbriel {
     }
 
     wlr_pointer_constraint_v1* constraint = nullptr;
-    if (surface != nullptr) {
+    if (surface != nullptr && sameConstraintWindow(m_server->seat()->wlr()->keyboard_state.focused_surface, surface)) {
+      // A pointer lock belongs to the keyboard-focused window; otherwise
+      // hovering a game while a browser is focused traps the pointer in the game.
       constraint = wlr_pointer_constraints_v1_constraint_for_surface(
           m_server->pointerConstraints(), surface, m_server->seat()->wlr()
       );
@@ -162,30 +217,79 @@ namespace umbriel {
     pixman_region32_fini(&region);
   }
 
-  void Cursor::warpToConstraintHint(wlr_pointer_constraint_v1* constraint) {
+  std::optional<Cursor::PointerPosition>
+  Cursor::constraintHintPosition(const wlr_pointer_constraint_v1* constraint) const {
     if (constraint == nullptr || constraint->type != WLR_POINTER_CONSTRAINT_V1_LOCKED) {
-      return;
+      return std::nullopt;
     }
     if (!constraint->current.cursor_hint.enabled) {
-      return;
+      return std::nullopt;
     }
 
-    wlr_seat* seat = m_server->seat()->wlr();
+    const wlr_seat* seat = m_server->seat()->wlr();
     if (seat->pointer_state.focused_surface != constraint->surface) {
-      return;
+      return std::nullopt;
     }
 
     // The hint and the seat position are surface-local; the cursor moves in layout units.
     const double scale = surfaceScale(constraint->surface);
-    double sx = seat->pointer_state.sx;
-    double sy = seat->pointer_state.sy;
-    double lx = m_cursor->x + ((constraint->current.cursor_hint.x - sx) / scale);
-    double ly = m_cursor->y + ((constraint->current.cursor_hint.y - sy) / scale);
-    wlr_cursor_warp(m_cursor, nullptr, lx, ly);
+    return PointerPosition{
+        m_cursor->x + (constraint->current.cursor_hint.x - seat->pointer_state.sx) / scale,
+        m_cursor->y + (constraint->current.cursor_hint.y - seat->pointer_state.sy) / scale,
+    };
+  }
+
+  void Cursor::warpToConstraintHint(wlr_pointer_constraint_v1* constraint) {
+    const auto hint = constraintHintPosition(constraint);
+    if (!hint) {
+      return;
+    }
+    wlr_cursor_warp(m_cursor, nullptr, hint->x, hint->y);
     forwardEffectPointer();
     // Keep wlroots' surface-local pointer state in sync with the layout
     // cursor, avoiding a synthetic jump on the next pointer rebase.
-    wlr_seat_pointer_warp(seat, constraint->current.cursor_hint.x, constraint->current.cursor_hint.y);
+    wlr_seat_pointer_warp(
+        m_server->seat()->wlr(), constraint->current.cursor_hint.x, constraint->current.cursor_hint.y
+    );
+  }
+
+  void Cursor::forgetAbsoluteDevice(const wlr_input_device* device) {
+    m_lockedMotion.positions.erase(device);
+    if (m_lockedMotion.positions.empty()) {
+      m_lockedMotion.hintBeforeRelative.reset();
+    }
+  }
+
+  void Cursor::rememberHintBeforeRelativeMotion() {
+    if (!m_lockedMotion.positions.empty() && !m_lockedMotion.hintBeforeRelative) {
+      m_lockedMotion.hintBeforeRelative =
+          constraintHintPosition(m_activeConstraint).value_or(PointerPosition{m_cursor->x, m_cursor->y});
+    }
+  }
+
+  void Cursor::sendLockedAbsoluteMotion(const wlr_input_device* device, uint32_t timeMsec, double lx, double ly) {
+    const auto [it, first] = m_lockedMotion.positions.try_emplace(device, PointerPosition{lx, ly});
+    auto& previous = it->second;
+    if (first) {
+      // Only the first device starts at the client's cursor. Later devices establish a baseline
+      // without consuming the pending hint for the next delta (rule/confine_pointer).
+      if (m_lockedMotion.positions.size() > 1) {
+        return;
+      }
+      previous = constraintHintPosition(m_activeConstraint).value_or(PointerPosition{m_cursor->x, m_cursor->y});
+    } else if (m_lockedMotion.hintBeforeRelative) {
+      // Only a changed hint tells us the client moved its cursor in response to relative input.
+      const auto hint = constraintHintPosition(m_activeConstraint);
+      if (hint && hint != m_lockedMotion.hintBeforeRelative) {
+        previous = *hint;
+      }
+      m_lockedMotion.hintBeforeRelative.reset();
+    }
+    const double scale = surfaceScale(m_activeConstraint->surface);
+    const double dx = (lx - previous.x) * scale;
+    const double dy = (ly - previous.y) * scale;
+    previous = {lx, ly};
+    sendRelativeMotion(timeMsec, dx, dy, dx, dy);
   }
 
   bool Cursor::confineDelta(double* dx, double* dy) const {

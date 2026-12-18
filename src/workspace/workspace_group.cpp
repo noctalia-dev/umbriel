@@ -709,6 +709,7 @@ namespace umbriel {
       return false;
     }
     const bool emptyAbove = config().workspaces.emptyAbove;
+    // The leading and trailing sentinels are never reclaimed.
     const size_t start = emptyAbove ? 1 : 0;
     const size_t end = m_workspaces.size() > 1 ? m_workspaces.size() - 1 : 0;
     for (size_t i = start; i < end; ++i) {
@@ -1247,10 +1248,10 @@ namespace umbriel {
     }
     slideFinish();
     Workspace* result = workspace.get();
-    result->attachToGroup(*this);
     claimGlobalName(*result);
     const size_t insertIndex = canonicalInsertIndex(*result);
     m_workspaces.insert(m_workspaces.begin() + static_cast<std::ptrdiff_t>(insertIndex), std::move(workspace));
+    result->attachToGroup(*this, insertIndex);
     const bool replacingFallback = replacesFallback() && m_workspaces.size() > 1;
     if (activateAdopted || replacingFallback || m_active == nullptr) {
       if (m_active != nullptr) {
@@ -1357,10 +1358,10 @@ namespace umbriel {
     if (clearDisplaced) {
       workspace->clearDisplacedFrom();
     }
-    workspace->transferTo(destination);
     destination.m_workspaces.insert(
         destination.m_workspaces.begin() + static_cast<std::ptrdiff_t>(destinationIndex), std::move(moving)
     );
+    workspace->transferTo(destination, destinationIndex);
     const bool replaceFallback = destination.replacesFallback();
     if (activateDestination || destination.m_active == nullptr || replaceFallback) {
       if (destination.m_active != nullptr) {

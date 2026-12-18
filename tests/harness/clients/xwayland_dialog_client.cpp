@@ -14,6 +14,8 @@
 #include <unistd.h>
 #include <utility>
 #include <xcb/xcb.h>
+#include <xcb/xfixes.h>
+#include <xcb/xinput.h>
 
 namespace {
   struct Window {
@@ -39,6 +41,9 @@ namespace {
     }};
     std::string commands;
     bool running = true;
+    uint8_t xinputOpcode = 0;
+    double rawX = 0;
+    double rawY = 0;
   };
 
   xcb_atom_t internAtom(const State& state, std::string_view name) {
@@ -75,6 +80,8 @@ namespace {
     xcb_poly_fill_rectangle(state.connection, window.id, window.gc, 1, &rectangle);
     xcb_flush(state.connection);
   }
+
+  void handleEvent(State& state, const xcb_generic_event_t& event);
 
   bool createWindow(State& state, size_t index, bool transient = false) {
     Window& window = state.windows[index];
@@ -155,6 +162,119 @@ namespace {
     std::println("state label={} input={} active={}", label, windowName(state, input), windowName(state, activeWindow));
   }
 
+  bool ensureXfixes(const State& state) {
+    const xcb_query_extension_reply_t* extension = xcb_get_extension_data(state.connection, &xcb_xfixes_id);
+    if (extension == nullptr || extension->present == 0) {
+      return false;
+    }
+    const auto cookie = xcb_xfixes_query_version(state.connection, 5, 0);
+    xcb_xfixes_query_version_reply_t* reply = xcb_xfixes_query_version_reply(state.connection, cookie, nullptr);
+    const bool available = reply != nullptr && reply->major_version >= 4;
+    std::free(reply);
+    return available;
+  }
+
+  void reportPointer(const State& state, std::string_view label) {
+    const auto cookie = xcb_query_pointer(state.connection, state.screen->root);
+    xcb_query_pointer_reply_t* reply = xcb_query_pointer_reply(state.connection, cookie, nullptr);
+    if (reply == nullptr) {
+      std::println(stderr, "xwayland-dialog-client: could not query the pointer");
+      return;
+    }
+    std::println("pointer label={} x={} y={}", label, reply->root_x, reply->root_y);
+    std::free(reply);
+  }
+
+  bool enableRawMotion(State& state) {
+    const xcb_query_extension_reply_t* extension = xcb_get_extension_data(state.connection, &xcb_input_id);
+    if (extension == nullptr || extension->present == 0) {
+      std::println(stderr, "xwayland-dialog-client: XInput extension is unavailable");
+      return false;
+    }
+    state.xinputOpcode = extension->major_opcode;
+    const auto cookie = xcb_input_xi_query_version(state.connection, 2, 1);
+    xcb_input_xi_query_version_reply_t* reply = xcb_input_xi_query_version_reply(state.connection, cookie, nullptr);
+    if (reply == nullptr || reply->major_version < 2) {
+      std::println(stderr, "xwayland-dialog-client: XInput 2 is unavailable");
+      std::free(reply);
+      return false;
+    }
+    std::free(reply);
+    struct {
+      xcb_input_event_mask_t header;
+      uint32_t bits;
+    } mask{
+        .header = {.deviceid = XCB_INPUT_DEVICE_ALL, .mask_len = 1},
+        .bits = XCB_INPUT_XI_EVENT_MASK_RAW_MOTION,
+    };
+    xcb_generic_error_t* error = xcb_request_check(
+        state.connection, xcb_input_xi_select_events_checked(state.connection, state.screen->root, 1, &mask.header)
+    );
+    if (error != nullptr) {
+      std::println(stderr, "xwayland-dialog-client: selecting raw motion failed with X11 error {}", error->error_code);
+      std::free(error);
+      return false;
+    }
+    xcb_flush(state.connection);
+    return true;
+  }
+
+  void reportRaw(State& state, std::string_view label) {
+    // Round-trip so the X server has delivered any motion Xwayland queued
+    // before this command, then drain the events the reply pulled in.
+    const auto cookie = xcb_get_input_focus(state.connection);
+    std::free(xcb_get_input_focus_reply(state.connection, cookie, nullptr));
+    while (xcb_generic_event_t* event = xcb_poll_for_event(state.connection)) {
+      handleEvent(state, *event);
+      std::free(event);
+    }
+    std::println("raw label={} x={:.0f} y={:.0f}", label, state.rawX, state.rawY);
+  }
+
+  void lockPointer(State& state) {
+    if (!ensureXfixes(state)) {
+      std::println(stderr, "xwayland-dialog-client: XFixes extension is unavailable");
+      state.running = false;
+      return;
+    }
+    const xcb_window_t parent = state.windows[0].id;
+    if (xcb_generic_error_t* error =
+            xcb_request_check(state.connection, xcb_xfixes_hide_cursor_checked(state.connection, parent));
+        error != nullptr) {
+      std::println(
+          stderr,
+          "xwayland-dialog-client: hiding the cursor failed with X11 error {} (major={} minor={} sequence={} "
+          "resource=0x{:x})",
+          error->error_code, error->major_code, error->minor_code, error->sequence, error->resource_id
+      );
+      std::free(error);
+      state.running = false;
+      return;
+    }
+    const auto cookie = xcb_grab_pointer(
+        state.connection, 0, parent, XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE, XCB_GRAB_MODE_ASYNC,
+        XCB_GRAB_MODE_ASYNC, parent, XCB_CURSOR_NONE, XCB_CURRENT_TIME
+    );
+    xcb_grab_pointer_reply_t* reply = xcb_grab_pointer_reply(state.connection, cookie, nullptr);
+    if (reply == nullptr || reply->status != XCB_GRAB_STATUS_SUCCESS) {
+      const auto status = reply != nullptr ? reply->status : static_cast<uint8_t>(0xff);
+      std::free(reply);
+      std::println(stderr, "xwayland-dialog-client: pointer grab failed with status {}", status);
+      state.running = false;
+      return;
+    }
+    std::free(reply);
+    xcb_flush(state.connection);
+    std::println("lock-requested");
+  }
+
+  void unlockPointer(State& state) {
+    xcb_ungrab_pointer(state.connection, XCB_CURRENT_TIME);
+    xcb_xfixes_show_cursor(state.connection, state.windows[0].id);
+    xcb_flush(state.connection);
+    std::println("unlock-requested");
+  }
+
   void readCommands(State& state) {
     std::array<char, 1024> buffer{};
     const ssize_t size = read(STDIN_FILENO, buffer.data(), buffer.size());
@@ -183,6 +303,14 @@ namespace {
         std::println("unmap-dialog-requested");
       } else if (command.starts_with("state ")) {
         reportState(state, std::string_view(command).substr(6));
+      } else if (command.starts_with("pointer ")) {
+        reportPointer(state, std::string_view(command).substr(8));
+      } else if (command.starts_with("raw ")) {
+        reportRaw(state, std::string_view(command).substr(4));
+      } else if (command == "lock") {
+        lockPointer(state);
+      } else if (command == "unlock") {
+        unlockPointer(state);
       } else if (command == "quit") {
         state.running = false;
       } else if (!command.empty()) {
@@ -198,6 +326,16 @@ namespace {
       const auto& expose = reinterpret_cast<const xcb_expose_event_t&>(event);
       if (Window* window = findWindow(state, expose.window); window != nullptr && expose.count == 0) {
         paint(state, *window);
+      }
+    } else if (type == XCB_GE_GENERIC) {
+      const auto& generic = reinterpret_cast<const xcb_ge_generic_event_t&>(event);
+      if (generic.extension == state.xinputOpcode && generic.event_type == XCB_INPUT_RAW_MOTION) {
+        const auto& raw = reinterpret_cast<const xcb_input_raw_motion_event_t&>(event);
+        const xcb_input_fp3232_t* values = xcb_input_raw_button_press_axisvalues_raw(&raw);
+        if (xcb_input_raw_button_press_axisvalues_raw_length(&raw) >= 2) {
+          state.rawX = values[0].integral + static_cast<double>(values[0].frac) / 4294967296.0;
+          state.rawY = values[1].integral + static_cast<double>(values[1].frac) / 4294967296.0;
+        }
       }
     } else if (type == XCB_CONFIGURE_NOTIFY) {
       const auto& configure = reinterpret_cast<const xcb_configure_notify_event_t&>(event);
@@ -275,6 +413,7 @@ int main(int argc, char** argv) {
       || state.wmProtocols == XCB_ATOM_NONE
       || state.wmTakeFocus == XCB_ATOM_NONE
       || state.wmDeleteWindow == XCB_ATOM_NONE
+      || !enableRawMotion(state)
       || !createWindow(state, 0)
       || !createWindow(state, 1, !independent)) {
     std::println(stderr, "xwayland-dialog-client: failed to create windows");

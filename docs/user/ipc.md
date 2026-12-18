@@ -337,6 +337,10 @@ Declare matching uniforms in the screen shader. The compositor supplies only uni
 
 `umbriel config set`, `config get`, and `config unset` manage [runtime overrides](configuration.md#runtime-overrides). Their requests are `{"cmd":"config-set","args":["<key>","<value>"]}`, `{"cmd":"config-get","args":["<key>"]}`, and `{"cmd":"config-unset","args":["<key>"]}` (or `["--all"]`).
 
+`umbriel config dump` (`{"cmd":"config-dump"}`) returns `{"base": ..., "overrides": ..., "runtime_overrides": ..., "effective": ..., "overrides_path": ...}` so a client can inspect the resolved base configuration separately from persisted and runtime overrides.
+
+`{"cmd":"config-overrides","set":{...},"unset":[...],"unset_all":false}` applies a batch of dotted-key JSON assignments and removals to the `--overrides` file in one transaction: Umbriel validates the candidate without runtime overrides before atomically writing (or removing when empty) the overrides file, then reloads the live configuration. Setting `include` or aliasing the base config or an include is rejected.
+
 ## Shell completions
 
 `umbriel completions <bash|zsh|fish>` prints a completion script. Packages install it for bash, zsh, and fish under `share/bash-completion/completions`, `share/zsh/site-functions`, and `share/fish/vendor_completions.d` with no further setup; an uninstalled build can eval it instead:
@@ -347,7 +351,7 @@ eval "$(umbriel completions zsh)"        # zsh
 umbriel completions fish | source        # fish
 ```
 
-Completion covers every action and its arguments, every IPC subcommand and its flags, the `config` subcommands (`validate`, `schema`, `set`, `get`, `unset`), `subscribe` event names, and `completions` shells. Action arguments complete the vocabulary their parser accepts: layout modes and `toggle` sequences, window regions, stacking anchors, `normal`/`tabbed`, scratchpad and submap names, effect preset and pool names, and `--output`/`--window`/`--index`/`--create`/`--pull`/`--all` flags that the action takes.
+Completion covers every action and its arguments, every IPC subcommand and its flags, the `config` subcommands (`validate`, `schema`, `set`, `get`, `unset`, `dump`), `subscribe` event names, and `completions` shells. Action arguments complete the vocabulary their parser accepts: layout modes and `toggle` sequences, window regions, stacking anchors, `normal`/`tabbed`, scratchpad and submap names, effect preset and pool names, and `--output`/`--window`/`--index`/`--create`/`--pull`/`--all` flags that the action takes.
 
 Configured names (outputs, workspaces, scratchpads, submaps, effect presets and pools) come from the configuration file and need no session. Output names, window ids, workspace names, and effect pool names also come from the running compositor when it answers within a 120 ms budget that covers the whole request (connect, send, and reply); a stopped or absent compositor simply leaves those arguments out. Set `UMBRIEL_COMPLETE_LIVE=0` to skip that query entirely. `umbriel complete -- <word>...` is the callback the scripts use: it prints `candidate<TAB>description` lines, or exits 2 for a path (`-c`) and 3 for a command line (`spawn`, the startup `-s` flag), which the shell completes itself.
 

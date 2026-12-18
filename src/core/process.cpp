@@ -63,6 +63,7 @@ namespace umbriel {
     if (pid == 0) {
       resetChildSignalState();
       restoreFileDescriptorLimit();
+      // The input emulation endpoint is for Xwayland only.
       unsetenv("LIBEI_SOCKET");
       close(completion[0]);
       if (dup2(completion[1], STDOUT_FILENO) < 0 || !closeChildFileDescriptors()) {

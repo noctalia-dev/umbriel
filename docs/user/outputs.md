@@ -17,7 +17,7 @@ Run `umbriel outputs` inside a session to list names and available modes. The `C
 mode = "1920x1080@180"
 ```
 
-Use a monitor identity when settings should follow one display between ports. Use a connector when settings belong to a physical port. If both match, the monitor section wins. Matching is case-insensitive.
+Use a monitor identity when settings should follow one display between ports. Use a connector when settings belong to a physical port. If both match, the monitor section wins. Matching is case-insensitive but otherwise exact: wildcards such as `[output."*"]` are not supported.
 
 Without a matching output section, Umbriel enables outputs that advertise a preferred mode, a display identity, or no fixed mode list. A connector that advertises modes but provides neither a preferred mode nor an identity stays disabled. This avoids activating stale connector state reported by some DRM drivers. Add a matching output section with `enabled = true` to enable such a display explicitly.
 
@@ -55,7 +55,7 @@ Locking the session or switching away from its active VT revokes outstanding lea
 | `sdr_gamut`                                | string                                        | `"native"`   | SDR gamut policy while a characterization is active: `"native"` or `"srgb"`.                          |
 | `bit_depth`                                | int                                           | `8`          | Render bit depth for SDR output: `8` or `10`.                                                         |
 | `workspaces`                               | int, string array, `"dynamic"`, or `"global"` | `"dynamic"`  | What this output holds; see [Workspace setups](workspaces-setups.md).                                 |
-| `min_workspaces`                           | int                                           | `1`          | Minimum count for a dynamic output.                                                                   |
+| `min_workspaces`                           | int                                           | `1`          | Minimum count for this dynamic output, from 1 to 64.                                                  |
 | `cyclic_workspaces`                        | bool                                          | `false`      | Wrap a workspace step around the ends of the inventory.                                               |
 | `workspace_axis`                           | string                                        | `"vertical"` | Workspace arrangement axis.                                                                           |
 | `layout.mode`                              | string                                        | inherited    | Layout mode for workspaces on this output: `"scrolling"`, `"dwindle"`, `"master"`, or `"stacking"`.   |
@@ -93,6 +93,8 @@ min_workspaces = 3
 ```
 
 Do not combine `min_workspaces` with a fixed workspace inventory. See [Workspace setups](workspaces-setups.md) for complete examples and [Workspace configuration](workspaces-configuration.md) for naming, lifecycle, and workspace rules.
+
+Set `min_workspaces` separately for each monitor; there is no global minimum setting. A newly connected monitor without a matching output section uses the default minimum of one.
 
 ### Cyclic workspaces
 

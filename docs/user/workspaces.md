@@ -44,6 +44,8 @@ cross_output_switch = "focus"
 | `empty_above`         | `false`   | Keep a leading empty workspace on dynamic outputs.                                                                                 |
 | `cross_output_switch` | `"focus"` | Switching to a named workspace on another monitor: `"focus"` moves focus there; `"pull"` moves the workspace onto the current one. |
 
+`min_workspaces` is a [per-output setting](workspaces-configuration.md#dynamic), not a global workspace setting. Newly connected monitors without a matching output section use its default of `1`.
+
 ## Inspect workspace state
 
 Run `umbriel workspaces` to list workspaces and their effective layout:

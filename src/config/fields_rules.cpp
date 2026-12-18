@@ -162,6 +162,19 @@ namespace umbriel {
       );
     }
 
+    // An integer is a one-based position on the output; a non-empty string is an exact workspace name.
+    std::optional<WorkspaceReference> workspaceReference(const toml::node& node, const std::string& path) {
+      if (const auto value = node.value_exact<std::int64_t>()) {
+        if (*value >= 1 && *value <= static_cast<std::int64_t>(kMaxWorkspaces)) {
+          return WorkspaceIndex{static_cast<size_t>(*value)};
+        }
+      } else if (const auto name = node.value<std::string>(); name && !name->empty()) {
+        return WorkspaceName{*name};
+      }
+      warnAt(node.source(), "ignoring {} (expected integer 1-{} or non-empty string)", path, kMaxWorkspaces);
+      return std::nullopt;
+    }
+
     const registry::Fields<WindowRule>& windowRuleFields() {
       using registry::boolean;
       using registry::color;
@@ -178,6 +191,13 @@ namespace umbriel {
           strict(regexField("title", &W::titlePatterns)),
           strict(regexField("xdg_tag", &W::xdgTagPatterns)),
           strict(regexField("output", &W::outputPatterns)),
+          registry::checked<W>(
+              "workspace", KeyDescription("int_or_string").withRange(1, kMaxWorkspaces),
+              [](const toml::node& node, const std::string& path, W& target, registry::ReadContext&) {
+                target.matchWorkspace = workspaceReference(node, path);
+                return target.matchWorkspace.has_value();
+              }
+          ),
           strict(registry::choice("content_type", &W::matchContentType, contentTypes())),
           registry::checked<W>(
               "layout", KeyDescription("enum_or_array").withValues(registry::choiceNames(layoutModes())),
@@ -348,16 +368,9 @@ namespace umbriel {
           custom<W>(
               "default_workspace", KeyDescription("int_or_string").withRange(1, kMaxWorkspaces),
               [](const toml::node& node, const std::string& path, W& target, registry::ReadContext&) {
-                if (const auto value = node.value<std::int64_t>()) {
-                  if (*value >= 1 && *value <= static_cast<std::int64_t>(kMaxWorkspaces)) {
-                    target.defaultWorkspace = WorkspaceReference{WorkspaceIndex{static_cast<size_t>(*value)}};
-                    return;
-                  }
-                } else if (const auto name = node.value<std::string>(); name && !name->empty()) {
-                  target.defaultWorkspace = WorkspaceReference{WorkspaceName{*name}};
-                  return;
+                if (auto reference = workspaceReference(node, path)) {
+                  target.defaultWorkspace = std::move(reference);
                 }
-                warnAt(node.source(), "ignoring {} (expected integer 1-{} or non-empty string)", path, kMaxWorkspaces);
               }
           ),
           custom<W>(
