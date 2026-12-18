@@ -37,6 +37,13 @@ LimitRTPRIO=1
 
 Run `sudo systemctl daemon-reload`, then reboot.
 
+Without the systemd user service (dinit or a direct launch), the compositor inherits the limits of the login session, which `pam_limits` sets. Replace `youruser` with your user name, then log in again:
+
+```text
+# /etc/security/limits.d/rtprio.conf
+youruser - rtprio 1
+```
+
 ## Logs
 
 Umbriel writes its main log to `$XDG_CACHE_HOME/umbriel/umbriel.log`. If `XDG_CACHE_HOME` is unset, the fallback path is `~/.cache/umbriel/umbriel.log`. The previous file is retained as `umbriel.log.1` when the current log reaches 1 MiB.
