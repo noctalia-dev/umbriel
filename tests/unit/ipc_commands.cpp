@@ -491,10 +491,8 @@ namespace {
       return {" bottom_left"};
     case ActionArgKind::ColumnDisplay:
       return {" tabbed"};
-    case ActionArgKind::TabIndex:
+    case ActionArgKind::Index:
       return {" -1"};
-    case ActionArgKind::KeyboardLayoutIndex:
-      return {" 1"};
     case ActionArgKind::SkipConfirmation:
       return {"", " skip-confirmation"};
     case ActionArgKind::OverviewMode:

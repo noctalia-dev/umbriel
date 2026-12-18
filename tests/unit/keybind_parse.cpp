@@ -208,7 +208,7 @@ UMBRIEL_TEST(parsesKeyboardLayoutSetIndex) {
   Keybind bind;
   CHECK(parseAction("keyboard-layout-set 2", bind));
   CHECK(bind.action == KeybindAction::KeyboardLayoutSet);
-  const auto* arg = umbriel::payloadIf<umbriel::KeyboardLayoutIndexArg>(bind);
+  const auto* arg = umbriel::payloadIf<umbriel::IndexArg>(bind);
   CHECK(arg != nullptr && arg->index == 2);
 
   CHECK(parseAction("keyboard-layout-set -1", bind));
@@ -824,11 +824,8 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
     case ActionArgKind::ColumnDisplay:
       input += " tabbed";
       break;
-    case ActionArgKind::TabIndex:
+    case ActionArgKind::Index:
       input += " 2";
-      break;
-    case ActionArgKind::KeyboardLayoutIndex:
-      input += " 1";
       break;
     case ActionArgKind::WorkspaceMoveToOutput:
       input += " current --index 1 --output DP-1";
@@ -893,11 +890,8 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
     case ActionArgKind::ColumnDisplay:
       CHECK(umbriel::payloadIf<umbriel::ColumnDisplayArg>(bind) != nullptr);
       break;
-    case ActionArgKind::TabIndex:
-      CHECK(umbriel::payloadIf<umbriel::TabIndexArg>(bind) != nullptr);
-      break;
-    case ActionArgKind::KeyboardLayoutIndex:
-      CHECK(umbriel::payloadIf<umbriel::KeyboardLayoutIndexArg>(bind) != nullptr);
+    case ActionArgKind::Index:
+      CHECK(umbriel::payloadIf<umbriel::IndexArg>(bind) != nullptr);
       break;
     case ActionArgKind::WorkspaceMoveToOutput:
       CHECK(umbriel::payloadIf<umbriel::WorkspaceMoveToOutputArg>(bind) != nullptr);
@@ -1008,11 +1002,8 @@ UMBRIEL_TEST(everyActionSpecRoundTripsThroughParseAction) {
     case ActionArgKind::ColumnDisplay:
       input += " tabbed";
       break;
-    case ActionArgKind::TabIndex:
+    case ActionArgKind::Index:
       input += " 2";
-      break;
-    case ActionArgKind::KeyboardLayoutIndex:
-      input += " 1";
       break;
     case ActionArgKind::WorkspaceMoveToOutput:
       input += " current --index 1 --output DP-1";
@@ -1201,10 +1192,8 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       return " top_left";
     case ActionArgKind::ColumnDisplay:
       return " normal";
-    case ActionArgKind::TabIndex:
+    case ActionArgKind::Index:
       return " -1";
-    case ActionArgKind::KeyboardLayoutIndex:
-      return " 1";
     case ActionArgKind::SkipConfirmation:
       return " skip-confirmation";
     case ActionArgKind::OverviewMode:
@@ -1271,9 +1260,7 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       return "<left|right|top|bottom|top_left|top_right|bottom_left|bottom_right>";
     case ActionArgKind::ColumnDisplay:
       return "<normal|tabbed>";
-    case ActionArgKind::TabIndex:
-      return "<index>";
-    case ActionArgKind::KeyboardLayoutIndex:
+    case ActionArgKind::Index:
       return "<index>";
     case ActionArgKind::SdrWhite:
       return "<nits> [--output <output>]";

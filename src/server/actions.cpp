@@ -731,7 +731,7 @@ namespace umbriel {
     }
 
     bool actionKeyboardLayoutSet(Server& server, const Keybind& bind, std::string* error) {
-      const auto* arg = payloadIf<KeyboardLayoutIndexArg>(bind);
+      const auto* arg = payloadIf<IndexArg>(bind);
       if (arg == nullptr) {
         return reject(error, "keyboard layout index is required");
       }
@@ -1071,7 +1071,7 @@ namespace umbriel {
     }
 
     bool actionColumnFocusTab(Server& server, const Keybind& bind, std::string* /*error*/) {
-      const auto* arg = payloadIf<TabIndexArg>(bind);
+      const auto* arg = payloadIf<IndexArg>(bind);
       Workspace* workspace = focusActionWorkspace(server, bind);
       if (arg != nullptr && workspace != nullptr) {
         focusWindowFromNavigation(server, workspace->tabs().indexTarget(arg->index));

@@ -239,13 +239,8 @@ namespace {
           return name + (arg->display == umbriel::ColumnDisplay::Tabbed ? " tabbed" : " normal");
         }
         return name;
-      case umbriel::ActionArgKind::TabIndex:
-        if (const auto* arg = umbriel::payloadIf<umbriel::TabIndexArg>(bind)) {
-          return std::format("{} {}", name, arg->index);
-        }
-        return name;
-      case umbriel::ActionArgKind::KeyboardLayoutIndex:
-        if (const auto* arg = umbriel::payloadIf<umbriel::KeyboardLayoutIndexArg>(bind)) {
+      case umbriel::ActionArgKind::Index:
+        if (const auto* arg = umbriel::payloadIf<umbriel::IndexArg>(bind)) {
           return std::format("{} {}", name, arg->index);
         }
         return name;

@@ -371,19 +371,8 @@ namespace umbriel {
         }
         return ColumnDisplayArg{.display = display == "tabbed" ? ColumnDisplay::Tabbed : ColumnDisplay::Normal};
       }
-      case ActionArgKind::TabIndex: {
-        TabIndexArg arg;
-        if (!fields.only({"index"}) || !fields.integer("index", arg.index)) {
-          return std::nullopt;
-        }
-        if (arg.index == 0) {
-          fields.fail("\"index\" must not be 0");
-          return std::nullopt;
-        }
-        return arg;
-      }
-      case ActionArgKind::KeyboardLayoutIndex: {
-        KeyboardLayoutIndexArg arg;
+      case ActionArgKind::Index: {
+        IndexArg arg;
         if (!fields.only({"index"}) || !fields.integer("index", arg.index)) {
           return std::nullopt;
         }
@@ -574,9 +563,7 @@ namespace umbriel {
             request["layout"] = layoutModeName(arg.mode);
           } else if constexpr (std::is_same_v<Arg, ColumnDisplayArg>) {
             request["display"] = arg.display == ColumnDisplay::Tabbed ? "tabbed" : "normal";
-          } else if constexpr (std::is_same_v<Arg, TabIndexArg>) {
-            request["index"] = arg.index;
-          } else if constexpr (std::is_same_v<Arg, KeyboardLayoutIndexArg>) {
+          } else if constexpr (std::is_same_v<Arg, IndexArg>) {
             request["index"] = arg.index;
           } else if constexpr (std::is_same_v<Arg, QuitArg>) {
             if (arg.skipConfirmation) {
