@@ -285,6 +285,17 @@ namespace umbriel {
       if (rule.matchContentType && *rule.matchContentType != contentType) {
         continue;
       }
+      if (rule.matchWorkspace) {
+        if (const auto* name = std::get_if<WorkspaceName>(&*rule.matchWorkspace)) {
+          if (!state.workspaceName || *state.workspaceName != name->value) {
+            continue;
+          }
+        } else if (const auto* index = std::get_if<WorkspaceIndex>(&*rule.matchWorkspace)) {
+          if (!state.workspaceIndex || *state.workspaceIndex != index->value) {
+            continue;
+          }
+        }
+      }
       if (!rule.matchLayouts.empty()
           && (!state.layout || std::ranges::find(rule.matchLayouts, *state.layout) == rule.matchLayouts.end())) {
         continue;

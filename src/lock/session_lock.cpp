@@ -2,6 +2,7 @@
 
 #include "core/log.h"
 #include "input/seat.h"
+#include "lock/locked_hint.h"
 #include "output/output.h"
 #include "server/keyboards.h"
 #include "server/server.h"
@@ -166,7 +167,8 @@ namespace umbriel {
 
   void LockSurface::handleOutputCommit() { configure(); }
 
-  SessionLock::SessionLock(Server& server, wlr_session_lock_v1* lock) : m_server(&server), m_lock(lock) {
+  SessionLock::SessionLock(Server& server, wlr_session_lock_v1* lock, LockedHint* hint)
+      : m_server(&server), m_lock(lock), m_hint(hint) {
     m_lock->data = this;
 
     m_sceneTree = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::Lock));
@@ -354,6 +356,9 @@ namespace umbriel {
     m_unlocked = true;
     kLog.info("session unlocked");
     m_server->unlockSession();
+    if (m_hint != nullptr) {
+      m_hint->setLocked(false);
+    }
   }
 
   void SessionLock::handleDestroy() {
@@ -439,6 +444,9 @@ namespace umbriel {
 
     wlr_session_lock_v1_send_locked(m_lock);
     m_phase = Phase::Locked;
+    if (m_hint != nullptr) {
+      m_hint->setLocked(true);
+    }
     kLog.info("session is locked");
   }
 

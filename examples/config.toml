@@ -22,6 +22,8 @@ files = []
 # General
 # Optional session examples. XWayland support is enabled by default.
 # https://docs.noctalia.dev/umbriel/configuration/#general
+# Native sessions report the lock state to logind automatically when available.
+# https://docs.noctalia.dev/umbriel/getting-started/#session-lock-status
 #
 [general]
 # autostart = ["noctalia", "kitty"]
@@ -460,6 +462,13 @@ default_pinned = true
 # [[window_rule]]
 # match.app_id = "^private-app$"
 # block_capture = true
+
+# Hide an app only while it belongs to the exact named workspace "work".
+# [[window_rule]]
+# match.app_id = "^org.signal.Signal$"
+# match.workspace = "work" # An integer matches the one-based position instead.
+# block_capture = true
+# match.output = "^DP-1$" # Optionally limit the rule to one monitor.
 
 # Manage one application's modal dialogs and fixed-size Xwayland tools independently.
 # [[window_rule]]

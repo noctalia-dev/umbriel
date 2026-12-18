@@ -143,6 +143,7 @@ namespace umbriel {
   class Output;
   class Overview;
   class Seat;
+  class LockedHint;
   class SessionLock;
   class View;
   class Workspace;
@@ -822,6 +823,7 @@ namespace umbriel {
     std::unique_ptr<InputMethodRelay> m_inputMethodRelay;
     std::unique_ptr<Cursor> m_cursor;
     std::unique_ptr<Gestures> m_gestures;
+    std::unique_ptr<LockedHint> m_lockedHint;
     std::unique_ptr<SessionLock> m_sessionLock;
     std::unique_ptr<Overview> m_overview;
     std::unique_ptr<ScratchpadManager> m_scratchpadManager;
