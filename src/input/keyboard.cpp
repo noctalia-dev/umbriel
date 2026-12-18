@@ -18,6 +18,7 @@
 #include "wlr.h"
 
 #include <algorithm>
+#include <array>
 #include <optional>
 
 namespace umbriel {
@@ -46,6 +47,7 @@ namespace umbriel {
     wl_signal_add(&device->events.destroy, &m_destroy);
   }
   void Keyboard::applyConfig() {
+    m_shortcutKeymap = nullptr;
     cancelRepeat();
     if (m_virtual) {
       return;
@@ -337,7 +339,32 @@ namespace umbriel {
     int nsyms = xkb_state_key_get_syms(m_keyboard->xkb_state, keycode, &syms);
     xkb_keymap* keymap = xkb_state_get_keymap(m_keyboard->xkb_state);
     const xkb_layout_index_t layout = xkb_state_key_get_layout(m_keyboard->xkb_state, keycode);
-    const uint32_t rawSym = rawShortcutKeysym(keymap, keycode, layout);
+    if (keymap != m_shortcutKeymap) {
+      m_shortcutKeymap = keymap;
+      const ShortcutLayouts layouts = shortcutLayouts(keymap);
+      m_layoutHasAsciiLetters = layouts.ascii;
+      m_shortcutReferenceLayout = layouts.reference;
+    }
+    const bool activeLayoutAscii = layout < m_layoutHasAsciiLetters.size() && m_layoutHasAsciiLetters[layout] != 0;
+    const xkb_keysym_t physicalSym = !activeLayoutAscii && m_shortcutReferenceLayout != XKB_LAYOUT_INVALID
+        ? physicalShortcutKeysym(keymap, keycode, m_shortcutReferenceLayout)
+        : XKB_KEY_NoSymbol;
+    const uint32_t rawSym = physicalSym != XKB_KEY_NoSymbol ? static_cast<uint32_t>(physicalSym)
+                                                            : rawShortcutKeysym(keymap, keycode, layout);
+    std::array<xkb_keysym_t, 8> physicalMatchSyms{};
+    int physicalMatchSymCount = 0;
+    const xkb_keysym_t* bindSyms = syms;
+    int bindSymCount = nsyms;
+    if (physicalSym != XKB_KEY_NoSymbol) {
+      physicalMatchSyms[physicalMatchSymCount++] = physicalSym;
+      for (int i = 0; i < nsyms && physicalMatchSymCount < static_cast<int>(physicalMatchSyms.size()); ++i) {
+        if (xkb_keysym_to_utf32(syms[i]) > 0x7f) {
+          physicalMatchSyms[physicalMatchSymCount++] = syms[i];
+        }
+      }
+      bindSyms = physicalMatchSyms.data();
+      bindSymCount = physicalMatchSymCount;
+    }
     const bool modifierOnly = nsyms > 0 && syms[0] >= XKB_KEY_Shift_L && syms[0] <= XKB_KEY_Hyper_R;
 
     bool handled = false;
@@ -410,15 +437,15 @@ namespace umbriel {
       // Input capture can also offer R to remember approval, and X11 desktop control only accepts Enter or Escape.
       // Modifier-only presses keep held chords intact.
       const bool confirmationConsumed = m_server->permissions().handleKeyPress(
-          std::span<const uint32_t>(syms, nsyms > 0 ? static_cast<size_t>(nsyms) : 0), rawSym, modifiers, modifierOnly,
-          freshPress, m_virtual
+          std::span<const uint32_t>(bindSyms, bindSymCount > 0 ? static_cast<size_t>(bindSymCount) : 0), rawSym,
+          modifiers, modifierOnly, freshPress, m_virtual
       );
       handled = handled || confirmationConsumed;
       std::optional<Keybind> matched;
       if (!confirmationConsumed) {
         // Snapshot before the press action can change focus, submap, or configuration.
-        for (int i = 0; i < nsyms; ++i) {
-          const Keybind* release = m_server->matchKeybind(syms[i], rawSym, modifiers, true);
+        for (int i = 0; i < bindSymCount; ++i) {
+          const Keybind* release = m_server->matchKeybind(bindSyms[i], rawSym, modifiers, true);
           if (release != nullptr) {
             m_server->pendingReleases().armRelease(this, event->keycode, *release);
             m_consumedKeycodes.insert(event->keycode);
@@ -426,12 +453,12 @@ namespace umbriel {
             break;
           }
         }
-        for (int i = 0; i < nsyms; ++i) {
+        for (int i = 0; i < bindSymCount; ++i) {
           // The action can move focus, and the enter it sends must already know
           // this press is consumed, or the incoming surface is handed a held key
           // whose release never comes.
           m_consumedKeycodes.insert(event->keycode);
-          std::optional<Keybind> result = m_server->handleKeybind(syms[i], rawSym, modifiers);
+          std::optional<Keybind> result = m_server->handleKeybind(bindSyms[i], rawSym, modifiers);
           if (result.has_value()) {
             matched = std::move(result);
             handled = true;
@@ -449,8 +476,8 @@ namespace umbriel {
       if (!handled && !m_server->inputMethodRelay()->ownsKeyboard(m_keyboard)) {
         if (GlobalShortcuts* shortcuts = m_server->globalShortcuts()) {
           handled = shortcuts->handlePress(
-              this, event->keycode, event->time_msec, std::span(syms, nsyms > 0 ? static_cast<size_t>(nsyms) : 0),
-              rawSym, modifiers
+              this, event->keycode, event->time_msec,
+              std::span(bindSyms, bindSymCount > 0 ? static_cast<size_t>(bindSymCount) : 0), rawSym, modifiers
           );
         }
       }
