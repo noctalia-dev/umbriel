@@ -389,6 +389,9 @@ namespace umbriel {
       if (rule.blockCapture) {
         resolved.blockCapture = rule.blockCapture;
       }
+      if (rule.blockMove) {
+        resolved.blockMove = rule.blockMove;
+      }
       if (rule.backgroundRender) {
         resolved.backgroundRender = rule.backgroundRender;
       }
