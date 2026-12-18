@@ -148,16 +148,13 @@ namespace umbriel {
     }
   }
 
-  bool Keyboards::setLayout(std::string_view layout) {
-    if (layout.empty()) {
-      return false;
-    }
+  template <typename Select> bool Keyboards::selectLayout(Select select) {
     Keyboard* source = nullptr;
-    if (m_layoutSource != nullptr && m_layoutSource->setLayoutByName(layout)) {
+    if (m_layoutSource != nullptr && select(m_layoutSource)) {
       source = m_layoutSource;
     } else {
       for (const auto& keyboard : m_keyboards) {
-        if (keyboard.get() != m_layoutSource && keyboard->setLayoutByName(layout)) {
+        if (keyboard.get() != m_layoutSource && select(keyboard.get())) {
           source = keyboard.get();
           break;
         }
@@ -170,6 +167,14 @@ namespace umbriel {
     syncLayout(source);
     notifyLayoutIpc();
     return true;
+  }
+
+  bool Keyboards::setLayout(std::string_view layout) {
+    return !layout.empty() && selectLayout([layout](Keyboard* keyboard) { return keyboard->setLayoutByName(layout); });
+  }
+
+  bool Keyboards::setLayoutByIndex(int index) {
+    return selectLayout([index](Keyboard* keyboard) { return keyboard->setLayoutByIndex(index); });
   }
 
   void Keyboards::notifyEnter(wlr_surface* surface, Grab grab) {

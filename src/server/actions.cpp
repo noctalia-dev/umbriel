@@ -745,6 +745,17 @@ namespace umbriel {
       return server.keyboards().cycleLayout();
     }
 
+    bool actionKeyboardLayoutSet(Server& server, const Keybind& bind, std::string* error) {
+      const auto* arg = payloadIf<IndexArg>(bind);
+      if (arg == nullptr) {
+        return reject(error, "keyboard layout index is required");
+      }
+      if (!server.keyboards().setLayoutByIndex(arg->index)) {
+        return reject(error, "no keyboard layout at index " + std::to_string(arg->index));
+      }
+      return true;
+    }
+
     bool actionShortcutsInhibitToggle(Server& server, const Keybind& /*bind*/, std::string* error) {
       if (server.toggleKeyboardShortcutsInhibit()) {
         return true;
@@ -1075,7 +1086,7 @@ namespace umbriel {
     }
 
     bool actionColumnFocusTab(Server& server, const Keybind& bind, std::string* /*error*/) {
-      const auto* arg = payloadIf<TabIndexArg>(bind);
+      const auto* arg = payloadIf<IndexArg>(bind);
       Workspace* workspace = focusActionWorkspace(server, bind);
       if (arg != nullptr && workspace != nullptr) {
         focusWindowFromNavigation(server, workspace->tabs().indexTarget(arg->index));
@@ -2559,6 +2570,7 @@ namespace umbriel {
         &actionScreenCastFollowOutput,
         &actionScreenCastFollowStop,
         &actionKeyboardLayoutNext,
+        &actionKeyboardLayoutSet,
         &actionShortcutsInhibitToggle,
         &actionLayoutScrollDrag,
         &actionLayoutScroll<-1>,
