@@ -1,6 +1,7 @@
 // Harness helper exercising xdg-toplevel-icon-v1 (producer) and umbriel-toplevel-icon-v1 (observer)
 // across initial icon metadata + lazy shm pixel transfer, icon updates, icon clearing, and window closure.
-// With --render, stdin stages a replacement (s), commits it (m), sets a name only (n), replaces (r) or clears (c).
+// With --render, stdin stages a replacement (s), commits it (m), sets a name only (n), replaces (r), clears (c),
+// restores the original (i), changes app ID (a), or supplies unsupported pixels alone (u) or with usable pixels (b).
 // With --x11 the producer is an X11 window on DISPLAY that sets _NET_WM_ICON instead.
 
 #include "ext-foreign-toplevel-list-v1-client-protocol.h"
@@ -31,7 +32,8 @@ namespace {
     size_t size = 0;
   };
 
-  ShmBuffer createSolidBuffer(wl_shm* shm, int width, int height, uint32_t argb) {
+  ShmBuffer
+  createSolidBuffer(wl_shm* shm, int width, int height, uint32_t argb, uint32_t format = WL_SHM_FORMAT_ARGB8888) {
     const size_t stride = static_cast<size_t>(width) * sizeof(uint32_t);
     const size_t size = stride * static_cast<size_t>(height);
     const int fd = memfd_create("toplevel-icon-test", MFD_CLOEXEC);
@@ -55,8 +57,7 @@ namespace {
       munmap(mapped, size);
       return {};
     }
-    wl_buffer* buffer =
-        wl_shm_pool_create_buffer(pool, 0, width, height, static_cast<int32_t>(stride), WL_SHM_FORMAT_ARGB8888);
+    wl_buffer* buffer = wl_shm_pool_create_buffer(pool, 0, width, height, static_cast<int32_t>(stride), format);
     wl_shm_pool_destroy(pool);
     if (buffer == nullptr) {
       munmap(mapped, size);
@@ -554,7 +555,9 @@ int main(int argc, char** argv) {
     wl_surface_attach(state.surface, state.windowBuffer.resource, 0, 0);
     wl_surface_commit(state.surface);
     ShmBuffer replacement = createSolidBuffer(state.shm, 4, 4, 0xFF00FFFFU);
-    if (replacement.resource == nullptr) {
+    // The title bar only imports ARGB and XRGB. Exercise an exact-size unsupported image alone and in a set.
+    ShmBuffer unsupported = createSolidBuffer(state.shm, 20, 20, 0xFF00FF00U, WL_SHM_FORMAT_ABGR8888);
+    if (replacement.resource == nullptr || unsupported.resource == nullptr) {
       return EXIT_FAILURE;
     }
     while (wl_display_flush(state.display) >= 0) {
@@ -567,14 +570,21 @@ int main(int argc, char** argv) {
         if (read(STDIN_FILENO, &command, 1) != 1) {
           break;
         }
-        if (command != 'm') {
+        if (command == 'a') {
+          xdg_toplevel_set_app_id(state.toplevel, "changed-app-id");
+        } else if (command != 'm') {
           xdg_toplevel_icon_v1* icon = nullptr;
           if (command != 'c') {
             icon = xdg_toplevel_icon_manager_v1_create_icon(state.xdgIconManager);
             if (command == 'n') {
               xdg_toplevel_icon_v1_set_name(icon, "name-only");
             } else {
-              xdg_toplevel_icon_v1_add_buffer(icon, replacement.resource, 1);
+              if (command == 'u' || command == 'b') {
+                xdg_toplevel_icon_v1_add_buffer(icon, unsupported.resource, 1);
+              }
+              if (command != 'u') {
+                xdg_toplevel_icon_v1_add_buffer(icon, command == 'i' ? icon1Buf.resource : replacement.resource, 1);
+              }
             }
           }
           xdg_toplevel_icon_manager_v1_set_icon(state.xdgIconManager, state.toplevel, icon);

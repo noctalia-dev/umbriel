@@ -1,4 +1,5 @@
 #include "check.h"
+#include "scene/cairo_buffer.h"
 #include "server/toplevel_icon_protocol.h"
 #include "view/view.h"
 
@@ -21,20 +22,20 @@ UMBRIEL_TEST(protocolShutdownBeforeDisplayDestroy) {
 }
 
 UMBRIEL_TEST(selectBestIconBufferPrefersHigherPixelResolutionOverScale) {
-  wlr_buffer buf48{};
-  buf48.width = 48;
-  buf48.height = 48;
-
-  wlr_buffer buf32{};
-  buf32.width = 32;
-  buf32.height = 32;
+  auto makeBuffer = [](int side) {
+    return std::unique_ptr<wlr_buffer, decltype(&wlr_buffer_drop)>(
+        umbriel::createCairoBuffer(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, side, side)), wlr_buffer_drop
+    );
+  };
+  const auto buf48 = makeBuffer(48);
+  const auto buf32 = makeBuffer(32);
 
   wlr_xdg_toplevel_icon_v1_buffer entry48{};
-  entry48.buffer = &buf48;
+  entry48.buffer = buf48.get();
   entry48.scale = 1;
 
   wlr_xdg_toplevel_icon_v1_buffer entry32{};
-  entry32.buffer = &buf32;
+  entry32.buffer = buf32.get();
   entry32.scale = 2;
 
   // 48x48 @1 before 32x32 @2: 48x48 has more pixels (2304 > 1024) despite lower scale.
@@ -50,6 +51,8 @@ UMBRIEL_TEST(selectBestIconBufferPrefersHigherPixelResolutionOverScale) {
   CHECK(umbriel::View::selectBestIconBuffer(&iconA, 33) == &entry48);
   CHECK(umbriel::View::selectBestIconBuffer(&iconA, 64) == &entry48);
 
+  wl_list_remove(&entry32.link);
+  wl_list_remove(&entry48.link);
   // Reverse insertion order: 32x32 @2 before 48x48 @1.
   wlr_xdg_toplevel_icon_v1 iconB{};
   wl_list_init(&iconB.buffers);
@@ -58,6 +61,7 @@ UMBRIEL_TEST(selectBestIconBufferPrefersHigherPixelResolutionOverScale) {
 
   const wlr_xdg_toplevel_icon_v1_buffer* bestB = umbriel::View::selectBestIconBuffer(&iconB);
   CHECK(bestB == &entry48);
+  CHECK(umbriel::View::selectBestIconBuffer(&iconB, 32) == &entry32);
 }
 
 int main() { return RUN_TESTS(); }

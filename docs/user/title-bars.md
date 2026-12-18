@@ -66,7 +66,11 @@ Changes apply to open windows on reload.
 
 ## Application icons
 
-Umbriel displays icon pixels supplied through `xdg-toplevel-icon-v1` on Wayland or `_NET_WM_ICON` on X11. If the application supplies only an icon name or an app ID, the title keeps the full available space.
+`show_app_icon` controls title bars drawn by Umbriel. Applications that draw their own title bars control their own icons.
+
+On Wayland, Umbriel uses ARGB8888 or XRGB8888 image buffers supplied through `xdg-toplevel-icon-v1`. If the closest size uses an unsupported format, Umbriel tries another usable size. On X11 through XWayland, Umbriel reads `_NET_WM_ICON`.
+
+An application can have an icon in your launcher and still have none in its title bar. Umbriel does not look up icon names or app IDs in desktop files or icon themes. Without usable image data, the title keeps the full available space.
 
 Set `title_align = "center"` to center the title while keeping the icon on the left. When both alignments match, the icon comes before the title on the left or in the center, and after the title on the right. The buttons stay at the outer edge.
 

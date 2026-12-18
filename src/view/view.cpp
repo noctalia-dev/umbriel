@@ -1548,10 +1548,20 @@ namespace umbriel {
       }
       const uint64_t pixels =
           static_cast<uint64_t>(entry->buffer->width) * static_cast<uint64_t>(entry->buffer->height);
-      if (betterIcon(pixels, bestPixels, static_cast<uint64_t>(target) * target)) {
-        bestEntry = entry;
-        bestPixels = pixels;
+      if (!betterIcon(pixels, bestPixels, static_cast<uint64_t>(target) * target)) {
+        continue;
       }
+      // A closer size in an unsupported SHM format must not hide a usable title-bar image.
+      // Skip the probe for a single buffer and for exporters, which always select the largest image.
+      if (target > 0 && icon->buffers.next != icon->buffers.prev) {
+        bool readable = false;
+        readIconPixels(entry->buffer, [&](void*, uint32_t, size_t) { readable = true; });
+        if (!readable) {
+          continue;
+        }
+      }
+      bestEntry = entry;
+      bestPixels = pixels;
     }
     return bestEntry;
   }
