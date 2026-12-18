@@ -240,6 +240,71 @@ UMBRIEL_TEST(expelRestoresTheExtentAFullWidthColumnHadBefore) {
   CHECK(!fixture.layout.isFullWidth(1));
 }
 
+UMBRIEL_TEST(expelUndoesConsumeFromForTheResidentRow) {
+  Fixture fixture;
+  fixture.addColumns(2);
+  CHECK(fixture.layout.setWidthFraction(0, 1.0 / 3));
+  CHECK(fixture.layout.setWidthFraction(1, 1.0 / 3));
+  CHECK(fixture.layout.consumeFrom(stub(0), 1));
+  CHECK(fixture.layout.expel(stub(0), 1));
+
+  CHECK_EQ(fixture.layout.columns().size(), size_t{2});
+  CHECK_EQ(fixture.layout.columns()[0].widthFrac, 1.0 / 3);
+  CHECK_EQ(fixture.layout.columns()[1].widthFrac, 1.0 / 3);
+}
+
+UMBRIEL_TEST(expelUndoesConsumeFromForThePulledRow) {
+  Fixture fixture;
+  fixture.addColumns(2);
+  CHECK(fixture.layout.setWidthFraction(0, 1.0 / 3));
+  CHECK(fixture.layout.setWidthFraction(1, 2.0 / 3));
+  CHECK(fixture.layout.consumeFrom(stub(0), 1));
+  CHECK(fixture.layout.expel(stub(1), 1));
+
+  CHECK_EQ(fixture.layout.columns().size(), size_t{2});
+  CHECK_EQ(fixture.layout.columns()[0].widthFrac, 1.0 / 3);
+  CHECK_EQ(fixture.layout.columns()[1].widthFrac, 2.0 / 3);
+}
+
+UMBRIEL_TEST(expelRestoresExtentRememberedBeforeALaterResize) {
+  Fixture fixture;
+  fixture.addColumns(2);
+  CHECK(fixture.layout.setWidthFraction(0, 1.0 / 3));
+  CHECK(fixture.layout.setWidthFraction(1, 1.0 / 3));
+  CHECK(fixture.layout.consumeFrom(stub(0), 1));
+  CHECK(fixture.layout.setWidthFraction(0, 0.6));
+  CHECK(fixture.layout.expel(stub(0), 1));
+
+  CHECK_EQ(fixture.layout.columns()[0].widthFrac, 0.6);
+  CHECK_EQ(fixture.layout.columns()[1].widthFrac, 1.0 / 3);
+}
+
+UMBRIEL_TEST(expelWithoutRememberedExtentInheritsSourceWidth) {
+  Fixture fixture;
+  fixture.addColumns(1);
+  CHECK(fixture.layout.setWidthFraction(0, 0.3));
+  fixture.layout.insertViewIntoColumn(stub(2), 0, 1);
+  CHECK(fixture.layout.expel(stub(2), 1));
+
+  CHECK_EQ(fixture.layout.columns().size(), size_t{2});
+  CHECK_EQ(fixture.layout.columns()[0].widthFrac, 0.3);
+  CHECK_EQ(fixture.layout.columns()[1].widthFrac, 0.3);
+}
+
+UMBRIEL_TEST(expelFromAFullWidthColumnInheritsItsSavedWidth) {
+  Fixture fixture;
+  fixture.addColumns(1);
+  CHECK(fixture.layout.setWidthFraction(0, 1.0 / 3));
+  CHECK(fixture.layout.toggleFullWidth(0));
+  fixture.layout.insertViewIntoColumn(stub(2), 0, 1);
+  CHECK(fixture.layout.expel(stub(2), 1));
+
+  CHECK_EQ(fixture.layout.columns().size(), size_t{2});
+  CHECK_EQ(fixture.layout.columns()[0].widthFrac, 1.0);
+  CHECK_EQ(fixture.layout.columns()[1].widthFrac, 1.0 / 3);
+  CHECK(!fixture.layout.isFullWidth(1));
+}
+
 UMBRIEL_TEST(expelRightFailsOnASingleViewColumn) {
   Fixture fixture;
   fixture.addColumns(2);
@@ -2159,6 +2224,7 @@ UMBRIEL_TEST(snapshotRestoresColumnsStacksWidthsAndViewport) {
     CHECK_EQ(actual.bottomGapWeight, expected.bottomGapWeight);
     CHECK_EQ(actual.widthFrac, expected.widthFrac);
     CHECK_EQ(actual.savedWidthFrac, expected.savedWidthFrac);
+    CHECK_EQ(actual.rememberedScrollingExtents, expected.rememberedScrollingExtents);
   }
   CHECK_EQ(restored.layout.scroll(), source.layout.scroll());
   CHECK_EQ(restored.layout.centeredRest(), source.layout.centeredRest());
@@ -2173,6 +2239,24 @@ UMBRIEL_TEST(snapshotRestoresColumnsStacksWidthsAndViewport) {
 
   CHECK(!restored.layout.toggleFullWidth(restored.layout.columnOf(stub(0))));
   CHECK_NEAR(restored.layout.widthFraction(restored.layout.columnOf(stub(0))), 0.67, 1e-9);
+}
+
+UMBRIEL_TEST(snapshotKeepsRememberedExtents) {
+  Fixture source;
+  source.addColumns(2);
+  CHECK(source.layout.setWidthFraction(0, 1.0 / 3));
+  CHECK(source.layout.setWidthFraction(1, 2.0 / 3));
+  CHECK(source.layout.consumeFrom(stub(0), 1));
+  const auto capture = source.layout.captureState();
+
+  Fixture restored;
+  CHECK(restored.layout.restoreState(*capture.snapshot, capture.members));
+  CHECK_EQ(
+      restored.layout.columns()[0].rememberedScrollingExtents, source.layout.columns()[0].rememberedScrollingExtents
+  );
+  CHECK(restored.layout.expel(stub(1), 1));
+  CHECK_EQ(restored.layout.columns()[0].widthFrac, 1.0 / 3);
+  CHECK_EQ(restored.layout.columns()[1].widthFrac, 2.0 / 3);
 }
 
 UMBRIEL_TEST(snapshotPrunesMissingRowsAndColumns) {
