@@ -95,6 +95,7 @@ namespace umbriel {
       int geometryWidth = 0;
       int geometryHeight = 0;
       FloatingResizeMode mode = FloatingResizeMode::Edges;
+      bool centerOriginPending = false;
       uint32_t edges = 0;
     };
     struct TiledResizeGrab {

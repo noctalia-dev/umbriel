@@ -427,6 +427,7 @@ namespace umbriel {
         .offsetX = grab.startX,
         .offsetY = grab.startY,
         .mode = grab.mode,
+        .centerOriginPending = grab.slop > 0,
     };
     const wlr_box box = grab.view->beginFloatingResize(0, grab.mode);
     auto& active = std::get<FloatingResizeGrab>(m_grab);
@@ -893,6 +894,13 @@ namespace umbriel {
     if (grab->mode == FloatingResizeMode::Center) {
       if (!grab->view->canResizeFromCenter()) {
         cancelCenterResize(grab->view);
+        return;
+      }
+      // Promotion precedes cursor motion. Discard double-click slop using the actual position after motion.
+      if (grab->centerOriginPending) {
+        grab->offsetX = m_cursor->x;
+        grab->offsetY = m_cursor->y;
+        grab->centerOriginPending = false;
         return;
       }
       const SizeHints hints = grab->view->sizeHints();
