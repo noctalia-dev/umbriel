@@ -2089,6 +2089,12 @@ namespace umbriel {
       m_motion.pendingPositionSpeed = positionSpeed;
       m_motion.pendingSizeSpeed = sizeSpeed;
     } else {
+      // A motion that no longer waits still owes every frozen view its live frame back: the held snapshots go, and
+      // the views they hid resume drawing, before the new timelines take over.
+      if (m_motion.waiting) {
+        releaseHeldCloseSnapshots();
+        resumeHeldOpeners();
+      }
       m_motion.views = std::move(views);
       m_motion.waiting = false;
       m_motion.pendingPositionSpeed = 0.0;
