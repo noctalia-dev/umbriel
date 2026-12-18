@@ -57,46 +57,68 @@ pointer_at() {
   return 1
 }
 
-pointer_stays() {
-  local label=$1 expected_x=$2 expected_y=$3 attempt x y
-  for attempt in $(seq 20); do
-    read -r x y < <(pointer_query "stay_${label}_${attempt}")
-    if [[ $x != "$expected_x" || $y != "$expected_y" ]]; then
-      echo "$label: expected pointer to stay at $expected_x,$expected_y, got $x,$y"
-      return 1
-    fi
-    sleep 0.025
-  done
+raw_query() {
+  local label=$1 count
+  count=$(events "$LOG" "raw label=$label ")
+  send_client "raw $label"
+  await_events "$LOG" "raw label=$label " "$((count + 1))" 'raw query'
+  grep "^raw label=$label " "$LOG" | tail -1 | sed -E 's/.* x=([-0-9]+) y=([-0-9]+).*/\1 \2/'
 }
 
-wait_lock() {
-  local label=$1 attempt before_x before_y target_x after_x after_y
-  for attempt in $(seq 200); do
-    read -r before_x before_y < <(pointer_query "lock_${label}_${attempt}_before")
-    target_x=$((before_x == x0 ? x1 : x0))
-    "$POINTER" 1280 720 move "$target_x" "$y_coord" > /dev/null
-    "$UMBRIEL" settle > /dev/null
-    read -r after_x after_y < <(pointer_query "lock_${label}_${attempt}_after")
-    if [[ $after_x == "$before_x" && $after_y == "$before_y" ]]; then
-      printf -v "$label" '%s' "$after_x"
+move_pointer() {
+  "$POINTER" 1280 720 move "$1" "$y_coord" > /dev/null
+  "$UMBRIEL" settle > /dev/null
+}
+
+# Absolute motion during a client lock reaches Xwayland as relative pointer
+# motion, so XI2 raw values are the delta (dy=0) instead of the root position.
+wait_locked() {
+  local label=$1 a=$2 b=$3 attempt target rx ry delta
+  delta=$((a > b ? a - b : b - a))
+  for attempt in $(seq 60); do
+    target=$((attempt % 2 ? b : a))
+    move_pointer "$target"
+    read -r rx ry < <(raw_query "lock_${label}_${attempt}")
+    if ((ry == 0 && (rx == delta || rx == -delta))); then
+      locked_target=$target
       return 0
     fi
     sleep 0.025
   done
-  echo "$label: the pointer never became locked: $(tail -10 "$LOG")"
+  echo "$label: the pointer did not lock: last raw motion was $rx,$ry at x=$target"
   return 1
 }
 
-wait_unlock() {
-  local label=$1 target_x=$2 attempt x current_y
-  "$POINTER" 1280 720 move "$target_x" "$y_coord" > /dev/null
-  "$UMBRIEL" settle > /dev/null
-  for attempt in $(seq 100); do
-    read -r x current_y < <(pointer_query "unlock_${label}_${attempt}")
-    if [[ $x == "$target_x" && $current_y == "$y_coord" ]]; then return 0; fi
+# Unlocked absolute motion arrives in XI2 raw values as the pointer root
+# coordinates. A lock that failed to release keeps reporting relative motion.
+wait_unlocked() {
+  local label=$1 a=$2 b=$3 attempt target rx ry
+  for attempt in $(seq 40); do
+    target=$((attempt % 2 ? b : a))
+    move_pointer "$target"
+    read -r rx ry < <(raw_query "unlock_${label}_${attempt}")
+    if ((ry == y_coord && rx == target)); then
+      pointer_at "unlock_${label}_${attempt}" "$target" "$y_coord"
+      return 0
+    fi
     sleep 0.025
   done
-  echo "$label: lock did not release; expected pointer at $target_x,$y_coord, got $x,$current_y"
+  echo "$label: lock did not release: expected absolute raw motion at $target,$y_coord, got $rx,$ry"
+  return 1
+}
+
+assert_unlocked() {
+  local label=$1 target=$2 attempt rx ry
+  move_pointer "$target"
+  for attempt in $(seq 20); do
+    read -r rx ry < <(raw_query "${label}_${attempt}")
+    if ((ry == y_coord && rx == target)); then
+      pointer_at "$label" "$target" "$y_coord"
+      return 0
+    fi
+    sleep 0.025
+  done
+  echo "$label: expected absolute raw motion at $target,$y_coord, got $rx,$ry"
   return 1
 }
 
@@ -152,15 +174,15 @@ x3=$((x2 + 20))
 pointer_at 'initial' "$x0" "$y_coord"
 
 # With the game focused and hovered, its hidden-cursor X11 grab requests a
-# Wayland pointer lock through Xwayland. The compositor activates it and the
-# pointer stops following motion.
+# Wayland pointer lock through Xwayland. The compositor activates it and turns
+# absolute pointer motion into relative motion for the locked client.
 send_client lock
 await_events "$LOG" 'lock-requested$' 1 'lock request'
 "$UMBRIEL" settle > /dev/null
-frozen_x=
-wait_lock frozen_x
-[[ $frozen_x == "$x0" || $frozen_x == "$x1" ]] || {
-  echo "the lock engaged at an unexpected pointer position: $frozen_x,$y_coord"
+wait_locked initial "$x0" "$x1"
+release_x=$locked_target
+[[ $release_x == "$x0" || $release_x == "$x1" ]] || {
+  echo "the lock engaged at an unexpected pointer position: $release_x,$y_coord"
   exit 1
 }
 
@@ -177,30 +199,27 @@ if ((y_coord >= cy && y_coord < cy + ch && x3 >= cx && x0 < cx + cw)); then
   echo "fixture geometry does not keep the hover points beside the dialog: parent=$px,$py ${pw}x${ph} child=$cx,$cy ${cw}x${ch}"
   exit 1
 fi
-release_x=$((frozen_x == x0 ? x1 : x0))
-wait_unlock dialog_focus "$release_x"
+other_x=$((release_x == x0 ? x1 : x0))
+wait_unlocked dialog_focus "$other_x" "$release_x"
 
 # Moving inside the game parent while the transient dialog holds the keyboard
 # must neither refocus the game nor re-activate its lock.
-hover_x=$((release_x == x2 ? x3 : x2))
-"$POINTER" 1280 720 move "$hover_x" "$y_coord" > /dev/null
-"$UMBRIEL" settle > /dev/null
-pointer_at 'hover' "$hover_x" "$y_coord"
+hover_x=$x2
+assert_unlocked 'hover' "$hover_x"
+assert_unlocked 'hover_continue' "$x3"
 wait_active "$CHILD" 'hover over parent'
 
 # The lock is still pending and re-activates when its own window regains focus.
 "$UMBRIEL" msg window-focus "$parent_id" > /dev/null
 wait_active "$PARENT" 'refocus parent'
 "$UMBRIEL" settle > /dev/null
-"$POINTER" 1280 720 move "$release_x" "$y_coord" > /dev/null
-"$UMBRIEL" settle > /dev/null
-pointer_stays 'refocus_parent' "$hover_x" "$y_coord"
+wait_locked refocus_parent "$x3" "$release_x"
 
 # Focusing the dialog releases it again.
 "$UMBRIEL" msg window-focus "$child_id" > /dev/null
 wait_active "$CHILD" 'second dialog focus'
 "$UMBRIEL" settle > /dev/null
-wait_unlock second_focus "$release_x"
+wait_unlocked second_focus "$x3" "$release_x"
 
 send_client unlock
 await_events "$LOG" 'unlock-requested$' 1 'unlock request'
