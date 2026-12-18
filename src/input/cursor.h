@@ -393,8 +393,8 @@ namespace umbriel {
     // Take the window out of the layout and into the drag presentation, once
     // the pointer has committed to the drag.
     void beginDrag(MoveGrab& grab);
-    // Pan the active scrolling strip while `button` stays held.
-    bool beginScrollDrag(uint32_t button);
+    // Pan a scrolling strip while `button` stays held: `workspace`'s, or the one under the pointer when it is null.
+    bool beginScrollDrag(uint32_t button, Workspace* workspace = nullptr);
     // Turn a pending title bar move that crossed the drag threshold along the scrolling axis into a strip pan.
     bool beginTitleBarScroll(const MoveGrab& grab, uint32_t timeMsec);
     void showMoveHint(Output* output, const wlr_box& box);

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # A tile's title bar drag that starts along the scrolling axis pans the strip and leaves the window in its column, for
 # the client's own bar (an xdg_toplevel.move request) and Umbriel's. A drag that starts across the axis lifts the
-# window out as before, and the axis follows the strip when it turns vertical.
+# window out as before, a click right after a pan is no double-click, and the axis follows the strip when it turns
+# vertical.
 set -euo pipefail
 source "$(dirname "$UMBRIEL_HARNESS_LIB")/title_bar.sh"
 title_bar_config
@@ -78,6 +79,18 @@ if [[ $(field pan-ssd column) != 3 ]] || (($(field pan-ssd x) <= before_x)); the
 fi
 pointer_release
 "$UMBRIEL" settle > /dev/null
+
+# A short pan that returns near its start, then a quick click there: a pan arms no double-click, so no maximize.
+"$UMBRIEL" msg column-focus-last > /dev/null
+"$UMBRIEL" settle > /dev/null
+read -r x y < <(title_bar_window pan-ssd | jq -r '"\(.x + .w / 2 | floor) \(.y - 14)"')
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move "$x" "$y" press "$BTN_LEFT" move "$((x + 40))" "$y" move "$((x + 3))" "$y" \
+  release "$BTN_LEFT" click "$BTN_LEFT"
+"$UMBRIEL" settle > /dev/null
+if [[ $(field pan-ssd maximized) != false ]]; then
+  echo "a click right after a title bar pan counted as a double-click: $(title_bar_window pan-ssd)"
+  exit 1
+fi
 
 # Client bar, across the strip: the window leaves its column to be moved.
 "$UMBRIEL" msg column-focus-first > /dev/null

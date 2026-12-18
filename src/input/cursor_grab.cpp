@@ -474,8 +474,11 @@ namespace umbriel {
     updateInteractiveCursor(grab.view);
   }
 
-  bool Cursor::beginScrollDrag(uint32_t button) {
-    if (!m_server->gestures()->beginPointerScroll(m_cursor->x, m_cursor->y)) {
+  bool Cursor::beginScrollDrag(uint32_t button, Workspace* workspace) {
+    Gestures* gestures = m_server->gestures();
+    const bool started = workspace != nullptr ? gestures->beginPointerScroll(workspace)
+                                              : gestures->beginPointerScroll(m_cursor->x, m_cursor->y);
+    if (!started) {
       return false;
     }
     // A pending title bar move hands its press over to the pan and ends as a click would.
@@ -495,7 +498,7 @@ namespace umbriel {
   }
 
   bool Cursor::beginTitleBarScroll(const MoveGrab& grab, uint32_t timeMsec) {
-    const Workspace* workspace = grab.view->workspace();
+    Workspace* workspace = grab.view->workspace();
     if (!grab.titleBar
         || grab.target != DragTarget::Tiled
         || workspace == nullptr
@@ -509,10 +512,13 @@ namespace umbriel {
     if (std::abs(vertical ? dy : dx) <= std::abs(vertical ? dx : dy)) {
       return false;
     }
-    // `grab` lives in m_grab, which the pan replaces, so only copies are used from here on.
-    if (!beginScrollDrag(m_grabButton)) {
+    // `grab` lives in m_grab, which the pan replaces, so only copies are used from here on. The tile's own strip pans
+    // even when the pointer has already crossed onto another output.
+    if (!beginScrollDrag(m_grabButton, workspace)) {
       return false;
     }
+    // A pan is no click, so it must not arm a title bar double-click; beginDrag() clears this for a move.
+    m_lastTitleBarClick = {};
     // Apply the travel spent below the threshold so the strip catches up with the pointer.
     m_server->gestures()->updatePointerScroll(dx, dy, timeMsec);
     return true;
