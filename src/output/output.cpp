@@ -209,6 +209,11 @@ namespace umbriel {
 
   } // namespace
 
+  void Output::resetRenderer() {
+    m_renderAllocator = m_server->allocatorForOutput(m_output);
+    wlr_output_init_render(m_output, m_renderAllocator, m_server->renderer());
+  }
+
   OutputIdentity Output::identity() const {
     const auto text = [](const char* value) { return value != nullptr ? std::string_view(value) : std::string_view(); };
     return m_output != nullptr
@@ -225,7 +230,8 @@ namespace umbriel {
       : m_server(&server), m_output(output), m_defaultScale(output->scale),
         m_hdrStaticMetadata(hdrStaticMetadataForOutput(output)), m_scanoutSurface(output) {
     m_output->data = this;
-    wlr_output_init_render(m_output, m_server->allocator(), m_server->renderer());
+    m_renderAllocator = m_server->allocatorForOutput(m_output);
+    wlr_output_init_render(m_output, m_renderAllocator, m_server->renderer());
     // Create the scene output before the initial configuration so startup and
     // resume modesets carry rendered content instead of wlroots' empty buffer.
     m_sceneOutput = wlr_scene_output_create(m_server->scene(), m_output);
@@ -518,7 +524,7 @@ namespace umbriel {
     if (activationRejected) {
       return;
     }
-    const wlr_drm_format_set* formats = wlr_output_get_primary_formats(m_output, m_server->allocator()->buffer_caps);
+    const wlr_drm_format_set* formats = wlr_output_get_primary_formats(m_output, m_renderAllocator->buffer_caps);
     wlr_output_state state{};
     wlr_output_state_init(&state);
     state.allow_reconfiguration = true;
@@ -1006,7 +1012,7 @@ namespace umbriel {
     }
 
     const wlr_drm_format_set* primaryFormats =
-        enabled ? wlr_output_get_primary_formats(m_output, m_server->allocator()->buffer_caps) : nullptr;
+        enabled ? wlr_output_get_primary_formats(m_output, m_renderAllocator->buffer_caps) : nullptr;
     const int bitDepth = configuredBitDepth();
 
     const auto tenBitFormatName = [](uint32_t fmt) { return fmt == DRM_FORMAT_XRGB2101010 ? "XR30" : "XB30"; };

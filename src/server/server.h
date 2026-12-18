@@ -190,6 +190,9 @@ namespace umbriel {
     wlr_session* session() const { return m_session; }
     wlr_renderer* renderer() const { return m_renderer; }
     wlr_allocator* allocator() const { return m_allocator; }
+    // Outputs on a secondary DRM GPU allocate their buffers on that GPU so the
+    // secondary renderer can sample them without a cross-device DMA-BUF import.
+    wlr_allocator* allocatorForOutput(wlr_output* output);
     wlr_scene* scene() const { return m_scene; }
     ContentType surfaceContentType(wlr_surface* surface) const;
     // The security-context metadata for a restricted client, or null for a
@@ -633,6 +636,7 @@ namespace umbriel {
     wl_listener m_sessionActive{};
     wlr_renderer* m_renderer = nullptr;
     wlr_allocator* m_allocator = nullptr;
+    std::vector<wlr_allocator*> m_outputAllocators;
     wlr_compositor* m_compositor = nullptr;
     wlr_output_layout* m_outputLayout = nullptr;
     wlr_scene* m_scene = nullptr;
