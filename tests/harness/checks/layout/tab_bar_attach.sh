@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # A joined bar meets its window's border along a straight seam, and a framed bar sits inside the border, so a tab group's
-# frame matches a plain window's. Their slots touch, on screen and under the pointer, and no edge shows what is behind.
+# frame matches a plain window's. Their slots touch, and no edge shows what is behind.
 set -euo pipefail
+source "$UMBRIEL_HARNESS_LIB"
 
 readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
-readonly POINTER="${UMBRIEL_POINTER_CLIENT:-./build-debug/tests/pointer-client}"
 readonly FRAME="$UMBRIEL_RUNTIME_DIR/frame.png"
 readonly BAR_PX='r > 0.9 && g < 0.1 && b < 0.1'
 readonly BORDER_PX='b > 0.9 && r < 0.1 && g < 0.1'
@@ -101,14 +101,9 @@ seam_corners() {
 }
 
 "$UMBRIEL" msg config-reload > /dev/null
-opened=0
 for title in one two; do
   FILL_COLOR=0xFF000000 RESIZE_FILL_COLOR=0xFF000000 "$CLIENT" "$title" 300 200 > /dev/null 2>&1 &
-  opened=$((opened + 1))
-  for _ in $(seq 80); do
-    [[ $("$UMBRIEL" windows --json | jq length) == "$opened" ]] && break
-    sleep 0.05
-  done
+  await_window "$title"
   "$UMBRIEL" settle
 done
 "$UMBRIEL" msg window-consume-left > /dev/null

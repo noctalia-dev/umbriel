@@ -2,6 +2,7 @@
 # A closing tab's border starts where the window drew it: around the bar it was framed with, or square along the seam of
 # the bar it was joined to. Only then does it shrink.
 set -euo pipefail
+source "$UMBRIEL_HARNESS_LIB"
 
 readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
 readonly FRAME="$UMBRIEL_RUNTIME_DIR/frame.png"
@@ -65,20 +66,14 @@ for position in top bottom left right; do
     sed -i "s/^attach = .*/attach = \"$attach\"/; s/^position = .*/position = \"$position\"/" "$UMBRIEL_CONFIG"
     "$UMBRIEL" msg config-reload > /dev/null
     FILL_COLOR=0xFF000000 RESIZE_FILL_COLOR=0xFF000000 "$CLIENT" "$attach-$position" 300 200 > /dev/null 2>&1 &
-    for _ in $(seq 80); do
-      [[ $("$UMBRIEL" windows --json | jq length) == 1 ]] && break
-      sleep 0.05
-    done
+    await_window "$attach-$position"
     "$UMBRIEL" settle
     grim "$FRAME"
     read -r x y w h <<< "$(border)"
     before="$x $y $w $h $(corners)"
     "$UMBRIEL" clock-freeze
     "$UMBRIEL" msg window-close > /dev/null
-    for _ in $(seq 80); do
-      [[ $("$UMBRIEL" windows --json | jq length) == 0 ]] && break
-      sleep 0.05
-    done
+    await_window_closed "$attach-$position"
     "$UMBRIEL" clock-advance 100
     grim "$FRAME"
     read -r x y w h <<< "$(border)"

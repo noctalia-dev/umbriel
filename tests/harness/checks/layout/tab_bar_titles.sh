@@ -2,6 +2,7 @@
 # The shown tab keeps its title above its fill after another tab shows and after a reload changes how the bar meets its
 # window.
 set -euo pipefail
+source "$UMBRIEL_HARNESS_LIB"
 
 readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
 readonly FRAME="$UMBRIEL_RUNTIME_DIR/frame.png"
@@ -41,14 +42,9 @@ assert_title() {
 }
 
 "$UMBRIEL" msg config-reload > /dev/null
-count=0
 for title in MMMM WWWW; do
   FILL_COLOR=0xFF202020 RESIZE_FILL_COLOR=0xFF202020 "$CLIENT" "$title" 300 200 > /dev/null 2>&1 &
-  count=$((count + 1))
-  for _ in $(seq 80); do
-    [[ $("$UMBRIEL" windows --json | jq length) == "$count" ]] && break
-    sleep 0.05
-  done
+  await_window "$title"
   "$UMBRIEL" settle
 done
 "$UMBRIEL" msg window-consume-left > /dev/null

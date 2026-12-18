@@ -2,6 +2,7 @@
 # A card's copy of an attached bar meets the card as the bar meets its window: a joined one against a straight seam, and
 # a framed one inside the border, with nothing showing between them.
 set -euo pipefail
+source "$UMBRIEL_HARNESS_LIB"
 
 readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
 readonly FRAME="$UMBRIEL_RUNTIME_DIR/frame.png"
@@ -47,10 +48,7 @@ EOC
 "$UMBRIEL" msg config-reload > /dev/null
 
 FILL_COLOR=0xFF000000 RESIZE_FILL_COLOR=0xFF000000 "$CLIENT" tab 300 200 > /dev/null 2>&1 &
-for _ in $(seq 80); do
-  [[ $("$UMBRIEL" windows --json | jq length) == 1 ]] && break
-  sleep 0.05
-done
+await_window tab
 
 for attach in joined framed; do
   for height in 4 60; do
