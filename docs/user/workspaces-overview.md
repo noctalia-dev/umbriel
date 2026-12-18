@@ -11,6 +11,7 @@ The workspace overview displays every workspace and lets you navigate, focus, cl
 zoom = 0.5
 scroll_factor_horizontal = 1.0
 scroll_factor_vertical = 1.0
+drag_threshold = 10.0
 background_blur = true
 workspace_wallpaper = true
 shortcuts = true
@@ -25,6 +26,7 @@ right_button_pan = false
 | `zoom`                     | `0.5`          | Workspace preview scale from 0.1 to 0.75.                    |
 | `scroll_factor_horizontal` | `1.0`          | Horizontal gesture and wheel sensitivity.                    |
 | `scroll_factor_vertical`   | `1.0`          | Vertical gesture and wheel sensitivity.                      |
+| `drag_threshold`           | `10.0`         | Pointer travel in logical pixels before a card drags.        |
 | `background_blur`          | `true`         | Blur the desktop behind the overview.                        |
 | `workspace_wallpaper`      | `true`         | Show each output's background inside its workspace previews. |
 | `shortcuts`                | `true`         | Show and accept keyboard shortcut badges.                    |
@@ -70,6 +72,8 @@ Shortcut badges provide direct, unmodified key sequences for visible window card
 Set `shortcuts = false` to disable badges. A normal keybind takes precedence over a badge. `shortcut_keys` must contain at least two unique printable ASCII characters.
 
 ### Move windows
+
+Hold the left mouse button on a card and move the pointer. The card starts moving when the pointer reaches `drag_threshold` logical pixels from the press (1 to 100). Raise this value if small movements turn clicks into drags. Middle- and right-button panning are unaffected.
 
 Drag a window onto another workspace preview to move it. In a dynamic workspace list, dropping into a gap creates a workspace at that position. Static workspace inventories accept drops only onto existing previews.
 

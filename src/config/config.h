@@ -1249,6 +1249,9 @@ namespace umbriel {
       // than the output's workspace axis. Independent of an input device's own scroll_factor.
       double scrollFactorHorizontal = 1.0;
       double scrollFactorVertical = 1.0;
+      // Logical pixels from a left press before a window card starts moving in either overview. Button panning
+      // keeps its own fixed threshold.
+      double dragThreshold = 10.0;
       // Blur the wallpaper behind the filmstrip while the overview is visible. Uses [appearance.blur] parameters;
       // inert when appearance blur is disabled.
       bool backgroundBlur = true;

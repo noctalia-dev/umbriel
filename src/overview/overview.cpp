@@ -55,12 +55,12 @@ namespace umbriel {
 
   namespace {
     constexpr Logger kLog("overview");
+    // Pointer travel that promotes a middle- or right-button press into a pan; card drags use overview.drag_threshold.
+    constexpr double kMiddleDragThreshold = 10.0;
     constexpr double kMiddleScrollStepPx = 105.0;
 
     // Overview progress over which the desktop's shadows and pinned windows fade, starting from the desktop.
     constexpr double kDesktopChromeFade = 0.1;
-    // Pointer travel that promotes a press on a card into a relocate drag.
-    constexpr double kDragThreshold = 10.0;
     // How much of the focused border color mixes into the unfocused one for a landing target that is not the live one.
     constexpr float kLandingTargetBlend = 0.4F;
     // Inset of a shortcut badge, close button, or title pill from the card edge it hugs.
@@ -3514,6 +3514,12 @@ namespace umbriel {
       return;
     }
     updateCloseHover(lx, ly);
+    const auto cardDragThresholdReached = [this, lx, ly] {
+      const double dx = lx - m_pressX;
+      const double dy = ly - m_pressY;
+      const double threshold = config().overview.dragThreshold;
+      return dx * dx + dy * dy >= threshold * threshold;
+    };
     if (m_spread) {
       if (m_spreadDragCard != nullptr) {
         m_spreadDragX = lx;
@@ -3525,19 +3531,16 @@ namespace umbriel {
       if (m_pressCard != nullptr
           && !m_spreadClosePressed
           && config().overview.spread.workspaceStrip
-          && !m_pressCard->view->pinned()) {
-        const double dx = lx - m_pressX;
-        const double dy = ly - m_pressY;
-        if (dx * dx + dy * dy >= kDragThreshold * kDragThreshold) {
-          m_spreadDragCard = m_pressCard;
-          m_spreadDragX = lx;
-          m_spreadDragY = ly;
-          m_stripHover = stripTileAt(lx, ly);
-          m_server->cursor()->overrideCursor("grabbing");
-          wlr_scene_node_raise_to_top(&m_spreadDragCard->tree->node);
-          applyProgress();
-          return;
-        }
+          && !m_pressCard->view->pinned()
+          && cardDragThresholdReached()) {
+        m_spreadDragCard = m_pressCard;
+        m_spreadDragX = lx;
+        m_spreadDragY = ly;
+        m_stripHover = stripTileAt(lx, ly);
+        m_server->cursor()->overrideCursor("grabbing");
+        wlr_scene_node_raise_to_top(&m_spreadDragCard->tree->node);
+        applyProgress();
+        return;
       }
       // A stationary pointer refresh must not steal the selection from keyboard navigation.
       if (positionChanged) {
@@ -3565,7 +3568,7 @@ namespace umbriel {
       if (!m_middleDragging) {
         const double dx = lx - m_middlePressX;
         const double dy = ly - m_middlePressY;
-        if (dx * dx + dy * dy < kDragThreshold * kDragThreshold) {
+        if (dx * dx + dy * dy < kMiddleDragThreshold * kMiddleDragThreshold) {
           return;
         }
         m_middleDragging = true;
@@ -3607,12 +3610,7 @@ namespace umbriel {
       updateDrag(lx, ly);
       return;
     }
-    if (m_pressCard == nullptr) {
-      return;
-    }
-    const double dx = lx - m_pressX;
-    const double dy = ly - m_pressY;
-    if (dx * dx + dy * dy < kDragThreshold * kDragThreshold) {
+    if (m_pressCard == nullptr || !cardDragThresholdReached()) {
       return;
     }
     beginDrag();

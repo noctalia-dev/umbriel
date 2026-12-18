@@ -260,6 +260,7 @@ namespace umbriel {
           real("zoom", 0.1, 0.75, &O::zoom),
           real("scroll_factor_horizontal", 0.1, 10.0, &O::scrollFactorHorizontal),
           real("scroll_factor_vertical", 0.1, 10.0, &O::scrollFactorVertical),
+          real("drag_threshold", 1.0, 100.0, &O::dragThreshold),
           boolean("background_blur", &O::backgroundBlur),
           boolean("workspace_wallpaper", &O::workspaceWallpaper),
           boolean("shortcuts", &O::shortcuts),
