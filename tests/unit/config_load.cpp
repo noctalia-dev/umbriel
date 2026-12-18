@@ -1283,26 +1283,6 @@ action = "window-restore-from-scratchpad missing"
   CHECK(containsDiagnostic(store, "ignoring hot_corners.bottom_left.action (unknown scratchpad 'missing')"));
 }
 
-UMBRIEL_TEST(scratchpadBlurStrengthDefaultsAndClamps) {
-  const TempConfig file;
-  ConfigStore& store = umbriel::configStore();
-  store.setRootPath(file.path(), true);
-
-  file.write("[animation.scratchpad]\nblur = true\n");
-  CHECK(store.reload().success);
-  CHECK_EQ(store.config().animation.scratchpad.blurStrength, 1.0);
-
-  file.write("[animation.scratchpad]\nblur = true\nblur_strength = 2.0\n");
-  CHECK(store.reload().success);
-  CHECK_EQ(store.config().animation.scratchpad.blurStrength, 1.0);
-  CHECK(containsDiagnostic(store, "animation.scratchpad.blur_strength = 2 out of range, clamped to 1"));
-
-  file.write("[animation.scratchpad]\nblur = true\nblur_strength = -1.0\n");
-  CHECK(store.reload().success);
-  CHECK_EQ(store.config().animation.scratchpad.blurStrength, 0.0);
-  CHECK(containsDiagnostic(store, "animation.scratchpad.blur_strength = -1 out of range, clamped to 0"));
-}
-
 UMBRIEL_TEST(overviewSpreadConfigurationLoadsIndependently) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();

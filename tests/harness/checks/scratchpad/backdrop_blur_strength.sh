@@ -43,51 +43,36 @@ await_events "$UMBRIEL_RUNTIME_DIR/backdrop-blur-strength-wallpaper.log" ready 1
 "$UMBRIEL_LAYER_CLIENT" HEADLESS-1 0 bottom-layer > "$LAYER_LOG" 2>&1 &
 await_events "$LAYER_LOG" ready 1 "the square"
 
-# Reprint the backdrop from the current config, then report the strip's blue level.
-strip_blue() {
+# Reload the config into the shown backdrop, then assert the edge is blurred or sharp.
+assert_edge() {
+  local expected=$1 label=$2 blue
   "$UMBRIEL" msg config-reload > /dev/null
-  # The backdrop values are read on each retarget, so hide and show the pad to pick them up.
-  "$UMBRIEL" msg scratchpad-toggle > /dev/null
-  "$UMBRIEL" msg scratchpad-toggle > /dev/null
   "$UMBRIEL" settle
   grim "$IMAGE"
-  local r _ b
-  read -r r _ b < <("$UMBRIEL_PIXEL_PROBE" "$IMAGE" mean "$STRIP")
-  printf '%s\n' "$b"
-}
-
-assert_blurred() {
-  local blue
-  blue=$(strip_blue)
-  if ! awk -v b="$blue" -v t="$BLUE_THRESHOLD" 'BEGIN { exit !(b > t) }'; then
-    echo "$1: edge was sharp (blue $blue <= $BLUE_THRESHOLD)"
+  read -r _ _ blue < <("$UMBRIEL_PIXEL_PROBE" "$IMAGE" mean "$STRIP")
+  local actual=sharp
+  if awk -v b="$blue" -v t="$BLUE_THRESHOLD" 'BEGIN { exit !(b > t) }'; then
+    actual=blurred
+  fi
+  if [[ $actual != "$expected" ]]; then
+    echo "$label: edge was $actual, expected $expected (blue $blue, threshold $BLUE_THRESHOLD)"
     return 1
   fi
-  echo "$1: blue $blue"
-}
-
-assert_sharp() {
-  local blue
-  blue=$(strip_blue)
-  if ! awk -v b="$blue" -v t="$BLUE_THRESHOLD" 'BEGIN { exit !(b < t) }'; then
-    echo "$1: edge was blurred (blue $blue >= $BLUE_THRESHOLD)"
-    return 1
-  fi
-  echo "$1: blue $blue"
+  echo "$label: blue $blue"
 }
 
 # Even an empty scratchpad shows its backdrop, which is all this check needs.
 "$UMBRIEL" msg scratchpad-toggle > /dev/null
 
-assert_blurred "blur_strength 1.0"
+assert_edge blurred "blur_strength 1.0"
 
 sed -i 's/^blur_strength = 1.0$/blur_strength = 0.0/' "$UMBRIEL_CONFIG"
-assert_sharp "blur_strength 0.0"
+assert_edge sharp "blur_strength 0.0"
 
 # Only the appearance gate may sharpen the edge here: strength goes back to 1.0, so a check that inherited 0.0 would
 # pass vacuously.
 sed -i 's/^blur_strength = 0.0$/blur_strength = 1.0/' "$UMBRIEL_CONFIG"
 sed -i '/^\[appearance\.blur\]$/,/^saturation = /s/^enabled = true$/enabled = false/' "$UMBRIEL_CONFIG"
-assert_sharp "appearance blur disabled at strength 1.0"
+assert_edge sharp "appearance blur disabled at strength 1.0"
 
 echo "scratchpad backdrop blur scales with blur_strength and stays inert without appearance blur"
