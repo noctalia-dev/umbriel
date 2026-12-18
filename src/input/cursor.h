@@ -329,6 +329,7 @@ namespace umbriel {
     void handleTouchUp(void* data);
     void handleTouchMotion(void* data);
     void handleTouchCancel(void* data);
+    void releaseEmulatedTouch(uint32_t timeMsec);
     void handleTouchFrame();
     void handleTabletToolAxis(void* data);
     void handleTabletToolProximity(void* data);
@@ -610,6 +611,8 @@ namespace umbriel {
     wl_listener m_touchMotion{};
     wl_listener m_touchCancel{};
     wl_listener m_touchFrame{};
+    // Touch point being delivered as wl_pointer to a surface without wl_touch; its address is the button source.
+    std::optional<int32_t> m_touchEmulatedId;
     wl_listener m_tabletToolAxis{};
     wl_listener m_tabletToolProximity{};
     wl_listener m_tabletToolTip{};
