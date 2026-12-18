@@ -3,7 +3,6 @@
 #include "config/config.h"
 #include "config/keybind_parse.h"
 #include "config/resolve.h"
-#include "config/store.h"
 #include "input/cursor.h"
 #include "input/seat.h"
 #include "output/output.h"
