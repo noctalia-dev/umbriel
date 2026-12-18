@@ -42,8 +42,6 @@ namespace umbriel {
     // Transparent margin a border effect paints into. True when it changed.
     bool setBorderPadding(int padding);
     int borderPadding() const { return m_borderPadding; }
-    // True when the drawn ring no longer matches the given content size, i.e. a
-    // client commit changed geometry behind the layout's back.
     // Copy the border into a close-animation snapshot tree, using its currently drawn straight colors and opacity.
     void snapshotBorders(
         wlr_scene_tree* snapshot, const std::array<float, 4>& innerColor, const std::array<float, 4>& outerColor,
