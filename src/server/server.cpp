@@ -19,6 +19,7 @@
 #include "input/seat.h"
 #include "input/text_input.h"
 #include "layer/layer_surface.h"
+#include "lock/locked_hint.h"
 #include "lock/session_lock.h"
 #include "output/output.h"
 #include "overview/overview.h"
@@ -827,6 +828,7 @@ namespace umbriel {
     m_closeSnapshots.clear();
     m_overview.reset();
     m_sessionLock.reset();
+    m_lockedHint.reset();
     m_layerSurfaces.clear();
     m_focus.cancelHoverRaise();
     m_registry.clear();
@@ -1134,6 +1136,9 @@ namespace umbriel {
           return false;
         }
       }
+    }
+    if (!m_nested && m_session != nullptr && m_backendManager->native()) {
+      m_lockedHint = std::make_unique<LockedHint>(loop);
     }
     applyConfiguredEnvironment();
 

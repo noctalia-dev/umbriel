@@ -53,7 +53,7 @@ stdenv.mkDerivation {
     libxkbcommon
     libinput
     libei
-    # Supplies libudev for the optional native DRM policy support and libsystemd, which Umbriel loads at runtime for the systemd-localed keymap.
+    # Supplies libudev for native DRM policy and libsystemd for the optional system keymap and logind lock status.
     systemd
     pixman
     tomlplusplus
