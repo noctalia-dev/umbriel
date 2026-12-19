@@ -1146,6 +1146,39 @@ UMBRIEL_TEST(keybindTablePreservesWorkspaceReferenceKinds) {
   CHECK(foundNumericName);
 }
 
+UMBRIEL_TEST(keybindDiagnosticsDistinguishInvalidArgumentsFromUnknownActions) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write(
+      "[keybinds]\n"
+      "\"Mod+1\" = \"workspace-switch 1 --output DP-1\"\n"
+      "\"Mod+Shift+1\" = { release = \"window-move-to-workspace 1 --output DP-1\" }\n"
+      "\"Mod+2\" = \"not-an-action\"\n"
+      "\"Mod+3\" = \"'workspace-switch' 'unfinished\"\n"
+  );
+  CHECK(store.reload().success);
+  CHECK(store.config().keybinds.empty());
+  const auto reportsUsage = [&](std::string_view chord, std::string_view action, std::string_view expectedName) {
+    const auto* spec = umbriel::findActionSpec(expectedName);
+    if (spec == nullptr) {
+      return false;
+    }
+    const auto usage = spec->usage();
+    return std::ranges::any_of(store.diagnostics(), [&](const ConfigDiagnostic& diagnostic) {
+      const auto& message = diagnostic.message;
+      return message.contains(chord)
+          && message.contains(action)
+          && message.contains("invalid arguments")
+          && message.contains(usage);
+    });
+  };
+  CHECK(reportsUsage("Mod+1", "workspace-switch 1 --output DP-1", "workspace-switch"));
+  CHECK(reportsUsage("Mod+Shift+1", "window-move-to-workspace 1 --output DP-1", "window-move-to-workspace"));
+  CHECK(reportsUsage("Mod+3", "'workspace-switch' 'unfinished", "workspace-switch"));
+  CHECK(containsDiagnostic(store, "unknown action 'not-an-action'"));
+}
+
 UMBRIEL_TEST(keybindTableLoadsCooldown) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
@@ -6184,6 +6217,23 @@ UMBRIEL_TEST(rejectedOverrideLeavesStoreUntouched) {
   CHECK(store.applyOverrides(overrideOf("input.touchpad.enabled", "false"), true, errors).success);
   CHECK(!store.config().input.touchpad.enabled);
   CHECK(store.applyOverrides({}, false, errors).success);
+}
+
+UMBRIEL_TEST(keybindOverridesRejectDifferentInvalidArguments) {
+  const TempConfigTree tree;
+  tree.write("config.toml", "[keybinds]\n\"Mod+1\" = \"workspace-switch 1 --output DP-1\"\n");
+  const auto overridesPath = tree.path("overrides.toml");
+  ConfigStore& store = umbriel::configStore();
+  store.load(tree.path("config.toml").c_str(), overridesPath.c_str());
+  CHECK(containsDiagnostic(store, "workspace-switch 1 --output DP-1"));
+
+  const auto invalid = overrideOf(R"(keybinds."Mod+1")", R"("workspace-switch --index -7")");
+  std::string errors;
+  CHECK(!store.applyOverrides(invalid, true, errors).success);
+  CHECK(errors.contains("workspace-switch --index -7"));
+  CHECK(store.overrides().empty());
+  CHECK(!store.commitPersistedOverrides(invalid, true, errors).success);
+  CHECK(!std::filesystem::exists(overridesPath));
 }
 
 UMBRIEL_TEST(overrideAppliesWithoutConfigFile) {
