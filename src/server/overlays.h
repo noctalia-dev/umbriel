@@ -39,7 +39,7 @@ namespace umbriel {
     bool cheatsheetVisible() const;
     bool confirmationVisible() const;
     // Whether the confirmation or the cheatsheet is up.
-    bool modalVisible() const { return confirmationVisible() || cheatsheetVisible(); }
+    bool modalVisible() const;
     // Name of the first overlay on screen (banner, cheatsheet, confirmation), or nullptr.
     const char* visibleName() const;
     // Null before start().

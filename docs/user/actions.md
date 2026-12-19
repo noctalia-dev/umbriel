@@ -56,6 +56,36 @@ Changing a window stream to an output, or an output stream to a window, is suppo
 | `screencast-set-output [<output>]`    | Share the focused output, or the selected output |
 | `screencast-set-window [<window-id>]` | Share the focused window, or the selected window |
 
+## Screenshots
+
+| Action                                            | Description                              |
+| ------------------------------------------------- | ---------------------------------------- |
+| `screenshot-all [--pipe <command>]`               | Capture all enabled outputs in one image |
+| `screenshot-output [<output>] [--pipe <command>]` | Capture the focused or named output      |
+| `screenshot-region [--pipe <command>]`            | Select a region of the desktop           |
+| `screenshot-window [--pipe <command>]`            | Capture the focused window               |
+
+Output, desktop and window actions capture immediately. Each output or window uses its native pixel size. A combined image follows the desktop layout at the highest output scale, with black gaps. Capture exclusions apply and a protected window cannot be captured directly. Screenshots are unavailable while locked or inactive. The combined image and the sum of the source images must each fit within 67,108,864 pixels.
+
+By default, `screenshot-region` freezes the desktop when the action runs. Set [`freeze_screen`](configuration.md#screenshot) to `false` for a live selection that captures when you confirm.
+
+Drag across one or more outputs. Drag inside the box to move it, drag an edge or corner to resize it, or drag outside to start over. The arrow keys move the box by one logical pixel, or ten with Shift. Ctrl+A selects the desktop. Press Enter or Space to capture, or press Escape or right-click to cancel. The selected area uses the highest scale among the outputs it touches.
+
+Umbriel saves and copies standalone screenshots using the [screenshot settings](configuration.md#screenshot). A compatible shell can handle delivery instead and supply its own selection preference. It receives the pointer separately at capture time. Standalone captures and pipes omit the pointer.
+
+Replace `DP-1` with a name from `umbriel outputs`.
+
+```toml
+[keybinds]
+"Print" = "screenshot-output"
+"Mod+Print" = "screenshot-region"
+"Shift+Print" = "screenshot-all"
+"Ctrl+Print" = "screenshot-window"
+"Alt+Print" = "screenshot-output DP-1"
+```
+
+To handle a screenshot yourself, append `--pipe '<command>'` to any screenshot action. Supply a shell command that accepts PNG data on standard input. Only the command receives that capture.
+
 ## Focus
 
 | Action                           | Effect                                                |

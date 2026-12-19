@@ -180,6 +180,7 @@ namespace umbriel {
     bool isPassthrough() const;
     bool canCaptureInput() const;
     void setInputCaptured(bool captured);
+    void updateRegionCursor();
     View* grabbedView() const;
     // True while `view` is under an interactive move and spans outputs
     // unclipped. Layout code must not re-clip it during the drag.

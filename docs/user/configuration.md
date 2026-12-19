@@ -234,6 +234,22 @@ disable_dynamic_confirmation = false
 | ------------------------------ | ---- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `disable_dynamic_confirmation` | bool | `false` | Apply set and follow actions immediately without first confirming them. This can expose another window or output after an accidental key press. |
 
+## Screenshot
+
+`[screenshot]` applies only to Umbriel’s standalone [screenshot actions](actions.md#screenshots). External screenshot tools and integrated shells use their own settings.
+
+```toml
+[screenshot]
+freeze_screen = true
+path = "~/Pictures/Screenshots/%Y-%m-%d_%H-%M-%S.png"
+save_to_file = true
+copy_to_clipboard = true
+```
+
+With `freeze_screen = true`, region selection uses the frame from when the shortcut ran. Set it to `false` to keep the desktop live and capture on confirmation. This also applies when Umbriel selects a region for `--pipe`. Piping bypasses both file and clipboard delivery.
+
+Umbriel saves and copies by default. If you disable both destinations, use `--pipe`. The path accepts a leading `~/` and local-time `strftime` markers. Umbriel creates missing directories and adds a numeric suffix to avoid overwriting an existing file. The clipboard offers `image/png`.
+
 ## Global shortcuts
 
 With the portal's graphical editor installed, run `umbriel global-shortcuts-configure` to choose an application and assign or clear its registered shortcuts. Review the proposed changes in Umbriel's confirmation panel to save them. Configured overrides remain authoritative; edit those in the configuration file.

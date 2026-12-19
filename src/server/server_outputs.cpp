@@ -686,6 +686,7 @@ namespace umbriel {
   }
 
   void Server::removeOutput(Output* output) {
+    m_screenshots.cancelSelection();
     if (m_ipc != nullptr) {
       m_ipc->forgetLiveProducer(*output);
     }
@@ -1564,6 +1565,7 @@ namespace umbriel {
   void Server::onOutputLayoutChange(wl_listener* listener, void* /*data*/) {
     Server* self;
     self = wl_container_of(listener, self, m_outputLayoutChange);
+    self->m_screenshots.cancelSelection();
     self->markDirty(Dirty::Backdrop);
     // A neighbour appearing, moving, or resizing changes where every output's content clip has to sit, and the clip is
     // refreshed from arrangeLayers.

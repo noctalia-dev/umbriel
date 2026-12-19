@@ -144,6 +144,7 @@ namespace umbriel {
   registry::Field<Config> eventsTable();
   registry::Field<Config> workspaceSettingsTable(); // [workspaces]
   registry::Field<Config> screencastTable();
+  registry::Field<Config> screenshotTable();
   registry::Field<Config> effectsTable();
   registry::Field<Config> animationTable();
   registry::Field<Config> layoutTable();

@@ -3426,6 +3426,23 @@ UMBRIEL_TEST(layoutClientMaximizeLoadsGloballyAndPerWorkspace) {
   );
 }
 
+UMBRIEL_TEST(screenshotDestinationsReloadIndependently) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write("[screenshot]\npath = 'shot-%Y.png'\ncopy_to_clipboard = false\nfreeze_screen = false\n");
+  CHECK(store.reload().success);
+  CHECK(!store.config().screenshot.freezeScreen);
+  CHECK(!store.config().screenshot.copyToClipboard);
+  CHECK(store.config().screenshot.saveToFile);
+  CHECK_EQ(store.config().screenshot.path, std::string("shot-%Y.png"));
+  file.write("[screenshot]\nsave_to_file = false\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().screenshot.freezeScreen);
+  CHECK(store.config().screenshot.copyToClipboard);
+  CHECK(!store.config().screenshot.saveToFile);
+}
+
 UMBRIEL_TEST(screencastDynamicConfirmationDefaultsOnAndCanBeDisabled) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();

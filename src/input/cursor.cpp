@@ -1145,6 +1145,18 @@ namespace umbriel {
         && (m_server->overview() == nullptr || !m_server->overview()->active());
   }
 
+  void Cursor::updateRegionCursor() {
+    if (m_server->selectingRegion()) {
+      cancelHotCorner();
+      clearPointerFocus();
+      noteActivity();
+      setCompositorCursor(m_server->regionMotion());
+    } else {
+      setCompositorCursor(nullptr);
+      refreshPointerFocus();
+    }
+  }
+
   void Cursor::setInputCaptured(bool captured) {
     if (captured) {
       cancelHotCorner();
@@ -1157,6 +1169,10 @@ namespace umbriel {
   }
 
   void Cursor::handleAxis(void* data) {
+    if (m_server->selectingRegion()) {
+      m_server->notifyInputActivity();
+      return;
+    }
     auto* event = static_cast<wlr_pointer_axis_event*>(data);
     if (InputCapture* capture = m_server->inputCapture(); capture != nullptr && (capture->capabilities() & 2U) != 0) {
       m_server->notifyIdleActivity();
@@ -1323,6 +1339,10 @@ namespace umbriel {
   }
 
   void Cursor::processMotion(uint32_t timeMsec, double oldX, double oldY, bool allowFocusChange) {
+    if (m_server->selectingRegion()) {
+      setCompositorCursor(m_server->regionMotion());
+      return;
+    }
     updateHotCorner();
     forwardEffectPointer();
     if (const wlr_drag* drag = m_server->seat()->wlr()->drag; drag != nullptr && drag->dropped) {
@@ -1727,6 +1747,10 @@ namespace umbriel {
   }
 
   void Cursor::setPointerFocus(wlr_surface* surface, double sx, double sy, uint32_t timeMsec) {
+    if (m_server->selectingRegion()) {
+      clearPointerFocus();
+      return;
+    }
     // Compositor warps and refreshes run while the cursor is hidden; none of them may hand pointer focus to the
     // surface under the invisible cursor. The constrained surface is the exception: the locking client keeps its
     // focus across hides so the lock is not stranded, but a warp elsewhere still releases it.

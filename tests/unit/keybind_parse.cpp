@@ -786,6 +786,23 @@ UMBRIEL_TEST(parsesWindowIdActions) {
   CHECK_EQ(umbriel::payloadIf<umbriel::WindowIdArg>(bind)->id, std::string{"abc123"});
 }
 
+UMBRIEL_TEST(screenshotPipeTakesOneCommandAndOnlyOutputTakesATarget) {
+  Keybind bind;
+  CHECK(parseAction("screenshot-output --pipe 'cat -' 'Vendor Model Serial'", bind));
+  const auto* arg = umbriel::payloadIf<umbriel::ScreenshotArg>(bind);
+  CHECK(arg != nullptr);
+  CHECK_EQ(arg->output, std::string("Vendor Model Serial"));
+  CHECK_EQ(arg->pipe, std::string("cat -"));
+  CHECK(parseAction("screenshot-region --pipe cat", bind));
+  CHECK(bind.action == KeybindAction::ScreenshotRegion);
+  CHECK(!parseAction("screenshot-region DP-1", bind));
+  CHECK(!parseAction("screenshot-output DP-1 DP-2", bind));
+  CHECK(!parseAction("screenshot-all DP-1", bind));
+  CHECK(!parseAction("screenshot-window --pipe", bind));
+  CHECK(!parseAction("screenshot-all --pipe '   '", bind));
+  CHECK(!parseAction("screenshot-window --pipe cat --pipe cat", bind));
+}
+
 UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
   // The whole point of the variant: the spec's argKind and the payload the
   // parser produces cannot drift apart.
@@ -794,6 +811,8 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
     std::string input(spec.name);
     switch (spec.argKind) {
     case ActionArgKind::None:
+    case ActionArgKind::Screenshot:
+    case ActionArgKind::ScreenshotOutput:
     case ActionArgKind::OptionalOutput:
     case ActionArgKind::OptionalScratchpad:
     case ActionArgKind::OptionalWindowId:
@@ -867,6 +886,10 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
     switch (spec.argKind) {
     case ActionArgKind::None:
       CHECK(std::holds_alternative<std::monostate>(bind.payload));
+      break;
+    case ActionArgKind::Screenshot:
+    case ActionArgKind::ScreenshotOutput:
+      CHECK(umbriel::payloadIf<umbriel::ScreenshotArg>(bind) != nullptr);
       break;
     case ActionArgKind::Command:
       CHECK(umbriel::payloadIf<umbriel::SpawnArg>(bind) != nullptr);
@@ -972,6 +995,8 @@ UMBRIEL_TEST(everyActionSpecRoundTripsThroughParseAction) {
     std::string input(spec.name);
     switch (spec.argKind) {
     case ActionArgKind::None:
+    case ActionArgKind::Screenshot:
+    case ActionArgKind::ScreenshotOutput:
     case ActionArgKind::OptionalOutput:
     case ActionArgKind::OptionalScratchpad:
     case ActionArgKind::OptionalWindowId:
@@ -1152,6 +1177,10 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
     switch (kind) {
     case ActionArgKind::None:
       return {};
+    case ActionArgKind::Screenshot:
+      return " --pipe 'cat -'";
+    case ActionArgKind::ScreenshotOutput:
+      return " DP-1 --pipe 'cat -'";
     case ActionArgKind::Command:
       return " true";
     case ActionArgKind::Submap:
@@ -1212,6 +1241,10 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
     switch (kind) {
     case ActionArgKind::None:
       return "";
+    case ActionArgKind::Screenshot:
+      return "[--pipe <command>]";
+    case ActionArgKind::ScreenshotOutput:
+      return "[<output>] [--pipe <command>]";
     case ActionArgKind::Command:
       return "<cmd...>";
     case ActionArgKind::Submap:
@@ -1283,7 +1316,9 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
     CHECK(parseAction(text, bind));
     CHECK(bind.action == spec.action);
     // An optional argument must also parse without one.
-    if (spec.argKind == ActionArgKind::OptionalOutput
+    if (spec.argKind == ActionArgKind::Screenshot
+        || spec.argKind == ActionArgKind::ScreenshotOutput
+        || spec.argKind == ActionArgKind::OptionalOutput
         || spec.argKind == ActionArgKind::OptionalScratchpad
         || spec.argKind == ActionArgKind::OptionalWindowId
         || spec.argKind == ActionArgKind::SkipConfirmation

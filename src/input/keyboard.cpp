@@ -400,6 +400,19 @@ namespace umbriel {
       }
     }
     if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+      if (m_server->selectingRegion()) {
+        cancelRepeat();
+        m_server->cancelModifierTap();
+        m_consumedKeycodes.insert(event->keycode);
+        if (freshPress && !modifierOnly && nsyms > 0) {
+          if (m_server->handleVtSwitch(syms[0], modifiers)) {
+            m_server->keyboards().forgetConsumedKeycodes();
+          } else {
+            m_server->regionKey(syms[0], modifiers);
+          }
+        }
+        return;
+      }
       if (!modifierOnly && nsyms > 0) {
         m_server->cursor()->noteTyping();
       }
