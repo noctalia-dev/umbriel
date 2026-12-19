@@ -27,6 +27,7 @@
 #include <limits>
 #include <linux/input-event-codes.h>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace umbriel {
@@ -76,6 +77,14 @@ namespace umbriel {
     bool maximizedTile(const View* view) {
       const Workspace* workspace = view->workspace();
       return workspace != nullptr && workspace->layout().maximizedView() == view;
+    }
+
+    // A tile maximized by its scrolling column, inside the layout's gaps.
+    bool maximizedColumn(const View* view) {
+      return view->scheduledMaximized()
+          && !view->maximizedToEdges()
+          && !view->layoutFullscreen()
+          && !maximizedTile(view);
     }
   } // namespace
 
@@ -402,7 +411,7 @@ namespace umbriel {
     const PendingResizeGrab grab = *pending;
     // A drag is not a double-click's first press.
     m_lastModRightClick = ModRightClick{};
-    beginResize(grab.view, grab.edges, grab.button);
+    beginResize(grab.view, grab.edges, grab.button, grab.edgeDrag);
   }
 
   void Cursor::processMove() {
@@ -958,27 +967,55 @@ namespace umbriel {
       }
       const Layout& layout = workspace->layout();
       std::vector<View*> tiles;
-      std::vector<wlr_box> boxes;
       for (const Column& column : layout.columns()) {
         for (View* view : column.views) {
-          if (view->onActiveWorkspace() && !view->minimized() && !hiddenTab(column, view)) {
+          if (view->onActiveWorkspace() && !view->minimized() && !hiddenTab(column, view) && !view->layoutCovered()) {
             tiles.push_back(view);
-            boxes.push_back(layout.tileBox(view));
           }
         }
       }
+      const auto fixedTiles = std::ranges::stable_partition(tiles, [](const View* view) {
+        return !view->scheduledMaximized() && !view->layoutFullscreen();
+      });
+      const size_t resizableCount = tiles.size() - fixedTiles.size();
+      std::vector<wlr_box> boxes;
+      boxes.reserve(tiles.size());
+      for (const View* view : tiles) {
+        boxes.push_back(layout.tileBox(view));
+      }
       const int spacing = workspace->layoutConfig().totalGap;
-      const auto hit = tileEdgeAt(boxes, spacing, kTiledEdgeInset, m_cursor->x, m_cursor->y);
+      auto hit = tileEdgeAt(boxes, spacing, kTiledEdgeInset, m_cursor->x, m_cursor->y);
+      const std::span<const wlr_box> allBoxes = boxes;
+      if (hit && hit->tile >= resizableCount) {
+        // The tile across the gap from a maximized or fullscreen one owns all of it.
+        hit = tileEdgeAt(allBoxes.first(resizableCount), 2 * spacing, kTiledEdgeInset, m_cursor->x, m_cursor->y);
+      }
+      const auto onScreen = [area = workspace->usableArea()](const wlr_box& box) {
+        wlr_box shown{};
+        return wlr_box_intersection(&shown, &box, &area);
+      };
+      if (!hit || !onScreen(boxes[hit->tile])) {
+        // With no tile on screen across, a maximized column owns the gap around its window, out to the screen edge.
+        // The window keeps its own clicks.
+        for (size_t index = resizableCount; index < tiles.size(); ++index) {
+          if (!maximizedColumn(tiles[index]) || !onScreen(boxes[index])) {
+            continue;
+          }
+          if (const auto own = tileEdgeAt(allBoxes.subspan(index, 1), 2 * spacing, 0, m_cursor->x, m_cursor->y)) {
+            hit = TileEdgeHit{.tile = index, .edges = own->edges};
+            break;
+          }
+        }
+      }
       if (!hit) {
         return std::nullopt;
       }
       View* view = tiles[hit->tile];
       // A popup or another window on this workspace keeps its clicks, but a scratchpad gap can draw over a window
       // in the ordinary workspace below.
-      if (view->scheduledMaximized()
-          || (under != nullptr
-              && under->workspace() == workspace
-              && (under != view || cursor_detail::isXdgPopupSurface(surface)))) {
+      if (under != nullptr
+          && under->workspace() == workspace
+          && (under != view || cursor_detail::isXdgPopupSurface(surface))) {
         return std::nullopt;
       }
       const uint32_t edges = layout.sanitizeEdgeDragEdges(view, hit->edges);
