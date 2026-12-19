@@ -1530,6 +1530,8 @@ namespace umbriel {
         int hideTimeoutMs = 0;
         // Hide the cursor while the touchscreen is used; pointer activity restores it.
         bool hideOnTouch = true;
+        // Show the "wait" cursor while a launched application's window is pending.
+        bool feedbackOnLaunch = false;
         bool operator==(const Cursor&) const = default;
       } cursor;
 
