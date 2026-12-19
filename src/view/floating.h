@@ -110,14 +110,20 @@ namespace umbriel {
     };
   }
 
-  // clampFloatingOrigin for a resize target, except that an axis the window fills
-  // or overflows snaps to the usable edge rather than keeping its old offset.
-  constexpr FloatingPoint
-  clampFloatingOriginForResize(FloatingPoint origin, const wlr_box& geometry, const wlr_box& usable) {
+  // clampFloatingOrigin for a resize target, except that an axis the window fills snaps to the start of `full`, the box
+  // a full-size float takes inside `usable`, rather than keeping its old offset. A larger window uses the margin
+  // around `full` before it overflows `usable`.
+  constexpr FloatingPoint clampFloatingOriginForResize(
+      FloatingPoint origin, const wlr_box& geometry, const wlr_box& usable, const wlr_box& full
+  ) {
     const FloatingPoint clamped = clampFloatingOrigin(origin, geometry, usable);
     return {
-        .x = geometry.width >= usable.width ? usable.x : clamped.x,
-        .y = geometry.height >= usable.height ? usable.y : clamped.y,
+        .x = geometry.width >= full.width
+            ? std::max(usable.x, std::min(full.x, usable.x + usable.width - geometry.width))
+            : clamped.x,
+        .y = geometry.height >= full.height
+            ? std::max(usable.y, std::min(full.y, usable.y + usable.height - geometry.height))
+            : clamped.y,
     };
   }
 
