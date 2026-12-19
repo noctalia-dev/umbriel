@@ -75,7 +75,7 @@ The archive is linked as a whole so its internal utility symbols survive distrib
 - tomlplusplus
 - nlohmann-json
 - xcb, xcb-icccm, xcb-ewmh, and xcb-shape
-- xcb-render, xcb-xfixes, xcb-xtest, and libei 1.3 or newer when the `tests` feature is enabled
+- xcb-render, xcb-xfixes, xcb-xinput, xcb-xtest, and libei 1.3 or newer when the `tests` feature is enabled
 - EGL, GLES2, and GBM
 - lcms2, optional (the single `lcms2` meson feature option gates both ICC paths); without it `umbrielfx` rejects client ICC profiles and keeps only its parametric color transforms, the compositor's ICC characterization for `color_profile` falls back to a warning plus the EDID chain, and `icc_v2_v4` is not advertised
 - jemalloc on glibc, optional
@@ -92,7 +92,7 @@ The canonical dependency declarations are in [`meson.build`](meson.build). Distr
 | `xdg-desktop-portal-umbriel`               | ScreenCast, Screenshot, and InputCapture portal backend                               |
 | A usable font stack                        | Internal overlays and configuration diagnostics                                       |
 | A Wayland-capable graphics and input stack | DRM or nested compositor operation through wlroots                                    |
-| `libsystemd` 243 or newer, optional        | The systemd-localed keymap for keyboards with no XKB configuration, loaded at runtime |
+| `libsystemd`/`libelogind` 243+, optional   | Loaded at runtime for the systemd-localed keymap and the logind `LockedHint` property |
 
 `Xwayland` must be discoverable on `PATH`. It may be omitted when a package or installation deliberately disables Xwayland in the configuration.
 

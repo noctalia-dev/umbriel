@@ -35,7 +35,7 @@ namespace umbriel {
     void setAlphas(float chromeAlpha, float blurAlpha);
     // Multiplies the buttons' opacity on top of the chrome's: an overview card fades out buttons it cannot press.
     void setButtonAlpha(float alpha);
-    void setOpaqueBorderInset(int inset);
+    void setOpaqueBorderInset(int inset) override;
     void reloadConfig() override;
     void setTitle(std::string_view title);
     void setResizable(bool resizable);

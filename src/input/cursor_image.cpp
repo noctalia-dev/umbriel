@@ -248,6 +248,7 @@ namespace umbriel {
     Cursor* self;
     self = wl_container_of(listener, self, m_clientCursorClientCommit);
     wlr_surface_state& pending = self->m_clientCursorSurface->pending;
+    // Copy now: by the later commit signal wlroots may have reused an uploaded texture and released the source buffer.
     if ((pending.committed & WLR_SURFACE_STATE_BUFFER) != 0) {
       self->captureXwaylandCursorImage(pending.buffer);
     }

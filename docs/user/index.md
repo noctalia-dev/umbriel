@@ -1,6 +1,6 @@
 # Overview
 
-Umbriel is a Wayland compositor. It arranges your windows in scrolling, dwindle, master, or stacking layouts, gives every monitor its own workspaces or shares named ones between them, and draws blur, shadows, and animations without getting in the way. It works on its own or with [Noctalia](https://docs.noctalia.dev/noctalia/), a desktop shell designed to integrate with Umbriel.
+Umbriel is a Wayland compositor. It arranges your windows in scrolling, dwindle, master, or stacking layouts, gives every monitor its own workspaces or shares named ones between them, and draws blur, shadows, and animations without getting in the way.
 
 ![Umbriel in the scrolling layout: a terminal centered, with the neighboring columns continuing past both edges](assets/index-hero.webp)
 
@@ -25,4 +25,4 @@ Umbriel is a Wayland compositor. It arranges your windows in scrolling, dwindle,
 
 ## Get help
 
-Report problems on the [issue tracker](https://github.com/noctalia-dev/umbriel/issues) or ask on [Discord](https://discord.noctalia.dev); [Troubleshooting](troubleshooting.md) lists what to include. Feature requests are considered against the project's [scope statement](https://github.com/noctalia-dev/umbriel/blob/main/SCOPE.md). For development, see [Contributing](https://github.com/noctalia-dev/umbriel/blob/main/CONTRIBUTING.md) and [Packaging](https://github.com/noctalia-dev/umbriel/blob/main/PACKAGING.md).
+Report problems on the [issue tracker](https://github.com/noctalia-dev/umbriel/issues); [Troubleshooting](troubleshooting.md) lists what to include. Feature requests are considered against the project's [scope statement](https://github.com/noctalia-dev/umbriel/blob/main/SCOPE.md). For development, see [Contributing](https://github.com/noctalia-dev/umbriel/blob/main/CONTRIBUTING.md) and [Packaging](https://github.com/noctalia-dev/umbriel/blob/main/PACKAGING.md).

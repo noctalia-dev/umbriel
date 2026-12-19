@@ -1009,6 +1009,7 @@ namespace umbriel {
           creator->description.luminances = defaultColorLuminances(named);
         }
       }
+      // The protocol fixes PQ's maximum at minimum + 10000 cd/m² and ignores the supplied maximum.
       if (creator->description.customLuminances
           && creator->description.data.tf_named == WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ) {
         creator->description.luminances.max = creator->description.luminances.min + 10000.0F;
@@ -1201,6 +1202,8 @@ namespace umbriel {
       description.data.tf_named = WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_EXT_LINEAR;
       description.data.primaries_named = WP_COLOR_MANAGER_V1_PRIMARIES_SRGB;
       description.luminances = {.min = 0.0F, .max = 10000.0F, .reference = 203.0F};
+      // Windows-scRGB puts 1.0 at 80 cd/m², not at reference white. Only this constructor is absolute, so generic
+      // extended-linear content stays reference-relative.
       description.luminanceMultiplier = 80.0F / 203.0F;
       description.absoluteLuminance = true;
       description.requiresHdrOutput = true;

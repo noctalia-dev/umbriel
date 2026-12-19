@@ -202,7 +202,8 @@ namespace umbriel {
     }
 
     // Disjoint workspace selector: bare word is always a global name; `--index <1..64>` is always an output-local
-    // position (with optional `--output`). `--create` and `--pull` apply only to global names.
+    // position (with optional `--output`). `--create` and `--pull` apply only to global names. A bare all-digit word
+    // never falls back to a position, so a binding keeps its meaning when a workspace with that name appears.
     std::optional<WorkspaceArg> parseWorkspaceSelector(const ActionWords& split) {
       if (split.positional.size() + (split.index ? 1U : 0U) != 1) {
         return std::nullopt;
@@ -369,7 +370,7 @@ namespace umbriel {
         {"column-focus-first", "", "Focus the first column in the workspace", KeybindAction::ColumnFocusFirst},
         {"column-focus-last", "", "Focus the last column in the workspace", KeybindAction::ColumnFocusLast},
         {"column-focus-tab", "<index>", "Focus a tab of the focused tab group by its position",
-         KeybindAction::ColumnFocusTab, ActionArgKind::TabIndex},
+         KeybindAction::ColumnFocusTab, ActionArgKind::Index},
         {"column-focus-tab-next", "", "Focus the next tab in the focused tab group", KeybindAction::ColumnFocusTabNext},
         {"column-focus-tab-previous", "", "Focus the previous tab in the focused tab group",
          KeybindAction::ColumnFocusTabPrevious},
@@ -445,6 +446,8 @@ namespace umbriel {
          ActionArgKind::OptionalWindowId},
         {"keyboard-layout-next", "", "Switch one keyboard to its next configured layout",
          KeybindAction::KeyboardLayoutNext},
+        {"keyboard-layout-set", "<index>", "Select a keyboard layout by its position", KeybindAction::KeyboardLayoutSet,
+         ActionArgKind::Index},
         {"layout-master-count-decrease", "", "Demote the last master window to the stack",
          KeybindAction::LayoutMasterCountDecrease},
         {"layout-master-count-increase", "", "Promote the first stack window to master",
@@ -1087,7 +1090,7 @@ namespace umbriel {
         }
         return ColumnDisplayArg{.display = *word == "tabbed" ? ColumnDisplay::Tabbed : ColumnDisplay::Normal};
       }
-      case ActionArgKind::TabIndex: {
+      case ActionArgKind::Index: {
         const auto word = singleWord(words);
         if (!word) {
           return std::nullopt;
@@ -1097,7 +1100,7 @@ namespace umbriel {
         if (error != std::errc{} || end != word->data() + word->size() || index == 0) {
           return std::nullopt;
         }
-        return TabIndexArg{.index = index};
+        return IndexArg{.index = index};
       }
       case ActionArgKind::SkipConfirmation: {
         const auto word = optionalWord(words);

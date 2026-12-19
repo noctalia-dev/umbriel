@@ -334,6 +334,10 @@ namespace umbriel {
     if (focused == nullptr || focused->output() != output || focused->acceptsKeyboard()) {
       return;
     }
+    if (ScratchpadManager* pad = m_server.scratchpadManager();
+        pad != nullptr && pad->modalOn(output) && pad->focusOn(output)) {
+      return;
+    }
     Workspace* workspace = output->workspaceGroup() != nullptr ? output->workspaceGroup()->active() : nullptr;
     View* target = workspace != nullptr ? workspace->focusedView() : nullptr;
     if (target != nullptr
@@ -611,6 +615,7 @@ namespace umbriel {
 
   SceneHit FocusManager::sceneHitAt(double lx, double ly) const {
     SceneHit hit{.lx = lx, .ly = ly};
+    // A carried toplevel is skipped, so data-device hit testing and motion reach the surface beneath it.
     const View* carried = m_server.cursor()->toplevelDragView();
     hit.node = wlr_scene_node_at_excluding(
         &m_server.scene()->tree.node, lx, ly, &hit.sx, &hit.sy,

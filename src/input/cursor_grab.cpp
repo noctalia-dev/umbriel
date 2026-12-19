@@ -463,7 +463,7 @@ namespace umbriel {
           grab.sourceWidth = grab.tabGroup.home.width;
         }
       }
-      grab.sourceWorkspace->layoutDetach(grab.view);
+      grab.sourceWorkspace->layoutDetach(grab.view, true);
     }
     grab.view->enterDragPresentation(restoredForMove);
     grab.physics = grab.view->beginDragPhysics(grab.offsetX, grab.offsetY);
@@ -574,6 +574,7 @@ namespace umbriel {
       clearDropZonePreview();
       return;
     }
+    // The destination workspace decides, not the drag's saved source-layout flag.
     const Workspace* workspace = dropWorkspace(*m_server, *grab->view, output);
     if (workspace == nullptr || !workspace->layoutConfig().stacking.dropZones || !grab->view->canSetRegion(workspace)) {
       clearDropZonePreview();
@@ -768,6 +769,7 @@ namespace umbriel {
 
     resetMode();
     const Workspace* workspace = view->workspace();
+    // Revalidate on release: a reload or layout change under a stationary pointer can leave a stale preview.
     if (region
         && regionOutput == output
         && workspace != nullptr

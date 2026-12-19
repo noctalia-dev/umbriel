@@ -153,6 +153,18 @@ namespace umbriel {
     return true;
   }
 
+  bool Keyboard::setLayoutByIndex(int index) {
+    if (m_virtual || m_keyboard->keymap == nullptr || m_keyboard->xkb_state == nullptr) {
+      return false;
+    }
+    const std::optional<xkb_layout_index_t> group = layoutGroupAt(m_keyboard->keymap, index);
+    if (!group.has_value()) {
+      return false;
+    }
+    setLayout(*group);
+    return true;
+  }
+
   void Keyboard::setLayout(xkb_layout_index_t group) {
     if (m_virtual
         || m_keyboard->keymap == nullptr
@@ -357,6 +369,7 @@ namespace umbriel {
     if (InputCapture* capture = m_server->inputCapture(); capture != nullptr && capture->active()) {
       cancelRepeat();
       const bool pressed = event->state == WL_KEYBOARD_KEY_STATE_PRESSED;
+      // Ctrl+Alt+Escape and VT switches stay with the compositor and end capture.
       if (!m_virtual && pressed) {
         const bool escape =
             (modifiers & (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT)) == (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT)
@@ -444,6 +457,7 @@ namespace umbriel {
       if (matched.has_value()) {
         armRepeat(*matched, event->keycode);
       }
+      // An input-method echo of a key must not activate a second shortcut.
       if (!handled && !m_server->inputMethodRelay()->ownsKeyboard(m_keyboard)) {
         if (GlobalShortcuts* shortcuts = m_server->globalShortcuts()) {
           handled = shortcuts->handlePress(

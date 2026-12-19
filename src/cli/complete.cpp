@@ -272,7 +272,7 @@ namespace umbriel {
       case ActionArgKind::OptionalWindowId:
       case ActionArgKind::WindowRegion:
       case ActionArgKind::ColumnDisplay:
-      case ActionArgKind::TabIndex:
+      case ActionArgKind::Index:
       case ActionArgKind::SkipConfirmation:
       case ActionArgKind::OverviewMode:
       case ActionArgKind::WindowEffectSet:
@@ -391,7 +391,7 @@ namespace umbriel {
       case ActionArgKind::Fraction:
       case ActionArgKind::FractionDelta:
       case ActionArgKind::SdrWhite:
-      case ActionArgKind::TabIndex:
+      case ActionArgKind::Index:
         return CompletionOutcome::Candidates;
       case ActionArgKind::Command:
         // `spawn`'s tail is a shell command line: the first word is a command name, the rest are its arguments.

@@ -1,3 +1,4 @@
+#include "types/scene/update.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/types/scene_capture.h"
 #include "umbrielfx/types/wlr_scene.h"
@@ -511,6 +512,10 @@ static void handle_scene_surface_surface_commit(struct wl_listener* listener, vo
   struct wlr_scene_buffer* scene_buffer = surface->buffer;
 
   surface_reconfigure(surface);
+  // The input region decides what the pointer hits without changing a pixel.
+  if (surface->surface->current.committed & WLR_SURFACE_STATE_INPUT_REGION) {
+    scene_node_note_input(&scene_buffer->node);
+  }
 
   // If the surface has requested a frame done event, honour that. The
   // frame_callback_list will be populated in this case. We should only

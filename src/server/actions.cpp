@@ -128,10 +128,10 @@ namespace umbriel {
       return target;
     }
 
-    // The workspace layout-relative window actions address: the scratchpad holding the seat (its focused window's, or
-    // the empty one open on the pointer output), else the pointer output's active workspace. Explicit workspace actions
-    // use activeWorkspace(), which intentionally follows the pointer output.
-    Workspace* windowActionWorkspace(Server& server) {
+    // The pointer-side fallback of windowActionWorkspace(): the scratchpad holding the seat (its focused window's, or
+    // the empty one open on the pointer output), else the pointer output's active workspace. Wheel binds and explicit
+    // workspace actions follow the pointer output.
+    Workspace* pointerActionWorkspace(Server& server) {
       if (View* view = focusedScratchpadWindow(server)) {
         return view->workspace();
       }
@@ -144,17 +144,30 @@ namespace umbriel {
       return activeWorkspace(server);
     }
 
-    Workspace* focusActionWorkspace(Server& server, const Keybind& bind) {
-      if (bind.wheel != WheelDirection::None) {
-        return windowActionWorkspace(server);
-      }
+    // The workspace layout-relative window actions address: the keyboard-focused window's, so a keybind acts on the
+    // window wearing the focus ring even when the pointer rests on another output. Else pointerActionWorkspace().
+    Workspace* windowActionWorkspace(Server& server) {
       View* focused = seatFocusedWindow(server);
-      Workspace* workspace = focused != nullptr ? focused->workspace() : windowActionWorkspace(server);
+      Workspace* workspace = focused != nullptr ? focused->workspace() : nullptr;
+      if (workspace == nullptr) {
+        return pointerActionWorkspace(server);
+      }
       // Pinned windows can retain membership in an inactive workspace on their output.
-      if (workspace != nullptr && !workspace->scratchpad()) {
-        return workspace->attached() ? workspace->group()->active() : windowActionWorkspace(server);
+      if (!workspace->scratchpad()) {
+        return workspace->attached() ? workspace->group()->active() : pointerActionWorkspace(server);
       }
       return workspace;
+    }
+
+    // The output windowActionWorkspace() sits on, or null to let output lookups fall back to the pointer output.
+    Output* windowActionOutput(Server& server) {
+      Workspace* workspace = windowActionWorkspace(server);
+      return workspace != nullptr && !workspace->scratchpad() && workspace->attached() ? workspace->group()->output()
+                                                                                       : nullptr;
+    }
+
+    Workspace* focusActionWorkspace(Server& server, const Keybind& bind) {
+      return bind.wheel != WheelDirection::None ? pointerActionWorkspace(server) : windowActionWorkspace(server);
     }
 
     // Window IDs are ext-foreign-toplevel identifiers, the same strings
@@ -515,10 +528,12 @@ namespace umbriel {
       return target != nullptr ? focusOutput(server, *target) : reject(error, std::move(message));
     }
 
-    // The output `step` places away from the focused (cursor) output in layout order, wrapping at both ends. Null with
-    // a message when this session has only one output.
-    Output* cycledOutput(Server& server, int step, std::string* error) {
-      Output* reference = server.outputFromWlr(server.preferredOutput());
+    // The output `step` places away from `reference` (the pointer output when unspecified) in layout order, wrapping at
+    // both ends. Null with a message when this session has only one output.
+    Output* cycledOutput(Server& server, int step, std::string* error, Output* reference = nullptr) {
+      if (reference == nullptr) {
+        reference = server.outputFromWlr(server.preferredOutput());
+      }
       if (reference == nullptr) {
         if (error != nullptr) {
           *error = "no outputs";
@@ -728,6 +743,17 @@ namespace umbriel {
 
     bool actionKeyboardLayoutNext(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       return server.keyboards().cycleLayout();
+    }
+
+    bool actionKeyboardLayoutSet(Server& server, const Keybind& bind, std::string* error) {
+      const auto* arg = payloadIf<IndexArg>(bind);
+      if (arg == nullptr) {
+        return reject(error, "keyboard layout index is required");
+      }
+      if (!server.keyboards().setLayoutByIndex(arg->index)) {
+        return reject(error, "no keyboard layout at index " + std::to_string(arg->index));
+      }
+      return true;
     }
 
     bool actionShortcutsInhibitToggle(Server& server, const Keybind& /*bind*/, std::string* error) {
@@ -955,7 +981,7 @@ namespace umbriel {
     }
 
     template <int Sign> void scrollActiveLayout(Server& server, int multiplier = 1) {
-      Workspace* workspace = windowActionWorkspace(server);
+      Workspace* workspace = pointerActionWorkspace(server);
       ScrollingLayout* scrolling = workspace != nullptr ? workspace->scrollingLayout() : nullptr;
       if (scrolling == nullptr || !workspace->attached() || workspace->group()->output() == nullptr) {
         return;
@@ -1060,7 +1086,7 @@ namespace umbriel {
     }
 
     bool actionColumnFocusTab(Server& server, const Keybind& bind, std::string* /*error*/) {
-      const auto* arg = payloadIf<TabIndexArg>(bind);
+      const auto* arg = payloadIf<IndexArg>(bind);
       Workspace* workspace = focusActionWorkspace(server, bind);
       if (arg != nullptr && workspace != nullptr) {
         focusWindowFromNavigation(server, workspace->tabs().indexTarget(arg->index));
@@ -1224,7 +1250,8 @@ namespace umbriel {
 
     // The workspace one step from `index`, wrapping around the ends of the
     // inventory when the output enables cyclic workspaces. Null means the step
-    // leaves the inventory, or that the output owns no workspace at all.
+    // leaves the inventory, or that the output owns no workspace at all. Every adjacent switch and move resolves its
+    // target here so they cannot disagree at the ends; the rule is read per call, so a reload applies at once.
     Workspace* stepWorkspace(WorkspaceGroup& group, size_t index, int step) {
       const size_t count = group.workspaceCount();
       if (count == 0) {
@@ -1755,11 +1782,17 @@ namespace umbriel {
       if (group == nullptr) {
         return true;
       }
-      Workspace* target = stepWorkspace(*group, group->active()->index(), Direction);
-      if (target == nullptr || target == group->active()) {
-        return true;
+      Workspace* target = group->active();
+      for (size_t visited = 0; visited < group->workspaceCount(); ++visited) {
+        target = stepWorkspace(*group, target->index(), Direction);
+        if (target == nullptr || target == group->active()) {
+          return true;
+        }
+        if (!config().workspaces.skipEmpty || target->hasViews()) {
+          group->select(target);
+          return true;
+        }
       }
-      group->select(target);
       return true;
     }
 
@@ -1802,7 +1835,7 @@ namespace umbriel {
     }
 
     bool actionWorkspaceSetLayout(Server& server, const Keybind& bind, std::string* /*error*/) {
-      Workspace* workspace = windowActionWorkspace(server);
+      Workspace* workspace = pointerActionWorkspace(server);
       if (workspace == nullptr) {
         return true;
       }
@@ -1831,7 +1864,7 @@ namespace umbriel {
     }
 
     bool actionWorkspaceArrange(Server& server, const Keybind& bind, std::string* error) {
-      Workspace* workspace = windowActionWorkspace(server);
+      Workspace* workspace = pointerActionWorkspace(server);
       if (workspace == nullptr) {
         return true;
       }
@@ -1889,7 +1922,7 @@ namespace umbriel {
 
     template <wlr_direction D> bool actionOutputFocus(Server& server, const Keybind& /*bind*/, std::string* error) {
       std::string message;
-      Output* target = adjacentOutput(server, D, &message);
+      Output* target = adjacentOutput(server, D, &message, windowActionOutput(server));
       if (target == nullptr) {
         return reject(error, std::move(message));
       }
@@ -1898,7 +1931,7 @@ namespace umbriel {
 
     template <int Step> bool actionOutputFocusCycle(Server& server, const Keybind& /*bind*/, std::string* error) {
       std::string message;
-      Output* target = cycledOutput(server, Step, &message);
+      Output* target = cycledOutput(server, Step, &message, windowActionOutput(server));
       if (target == nullptr) {
         return reject(error, std::move(message));
       }
@@ -1925,7 +1958,7 @@ namespace umbriel {
         return true;
       }
       std::string message;
-      Output* target = adjacentOutput(server, D, &message);
+      Output* target = adjacentOutput(server, D, &message, windowActionOutput(server));
       if (target == nullptr) {
         return reject(error, std::move(message));
       }
@@ -1938,7 +1971,7 @@ namespace umbriel {
         return true;
       }
       std::string message;
-      Output* target = cycledOutput(server, Step, &message);
+      Output* target = cycledOutput(server, Step, &message, windowActionOutput(server));
       if (target == nullptr) {
         return reject(error, std::move(message));
       }
@@ -1951,7 +1984,7 @@ namespace umbriel {
         return true;
       }
       std::string message;
-      Output* target = adjacentOutput(server, D, &message);
+      Output* target = adjacentOutput(server, D, &message, windowActionOutput(server));
       if (target == nullptr) {
         return reject(error, std::move(message));
       }
@@ -2537,6 +2570,7 @@ namespace umbriel {
         &actionScreenCastFollowOutput,
         &actionScreenCastFollowStop,
         &actionKeyboardLayoutNext,
+        &actionKeyboardLayoutSet,
         &actionShortcutsInhibitToggle,
         &actionLayoutScrollDrag,
         &actionLayoutScroll<-1>,
