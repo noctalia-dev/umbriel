@@ -568,6 +568,7 @@ blur_optimized = false
 # Animation: https://docs.noctalia.dev/umbriel/animation/
 #
 # [overview]
+# shadow = true # Override [appearance.shadow] for workspace previews and spread thumbnails.
 # titles = true # Window title along the bottom of each card.
 # close_buttons = true # Close button on each card.
 # right_button_pan = true # Drag with the right button to navigate, like the middle button.

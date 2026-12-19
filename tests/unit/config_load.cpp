@@ -1345,6 +1345,26 @@ UMBRIEL_TEST(overviewBackgroundBlurLoads) {
   CHECK(!store.config().overview.backgroundBlur);
 }
 
+UMBRIEL_TEST(overviewShadowOverrideLoads) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+
+  file.write("[overview]\nzoom = 0.5\n");
+  CHECK(store.reload().success);
+  CHECK(!store.config().overview.shadow.has_value());
+
+  file.write("[overview]\nshadow = false\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().overview.shadow.has_value());
+  CHECK(!*store.config().overview.shadow);
+
+  file.write("[overview]\nshadow = true\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().overview.shadow.has_value());
+  CHECK(*store.config().overview.shadow);
+}
+
 UMBRIEL_TEST(overviewScrollFactorLoadsIndependently) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();

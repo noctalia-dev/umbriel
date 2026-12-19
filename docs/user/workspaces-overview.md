@@ -13,6 +13,7 @@ scroll_factor_horizontal = 1.0
 scroll_factor_vertical = 1.0
 background_blur = true
 workspace_wallpaper = true
+# shadow = true
 shortcuts = true
 titles = true
 close_buttons = true
@@ -20,20 +21,21 @@ shortcut_keys = "1234567890"
 right_button_pan = false
 ```
 
-| Key                        | Default        | Description                                                  |
-| -------------------------- | -------------- | ------------------------------------------------------------ |
-| `zoom`                     | `0.5`          | Workspace preview scale from 0.1 to 0.75.                    |
-| `scroll_factor_horizontal` | `1.0`          | Horizontal gesture and wheel sensitivity.                    |
-| `scroll_factor_vertical`   | `1.0`          | Vertical gesture and wheel sensitivity.                      |
-| `background_blur`          | `true`         | Blur the desktop behind the overview.                        |
-| `workspace_wallpaper`      | `true`         | Show each output's background inside its workspace previews. |
-| `shortcuts`                | `true`         | Show and accept keyboard shortcut badges.                    |
-| `titles`                   | `true`         | Show each window's title along the bottom of its card.       |
-| `close_buttons`            | `true`         | Show a close button on each card.                            |
-| `shortcut_keys`            | `"1234567890"` | Preferred keys for shortcut badges.                          |
-| `right_button_pan`         | `false`        | Also navigate the overview with a right-button drag.         |
+| Key                        | Default        | Description                                                                                                                               |
+| -------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `zoom`                     | `0.5`          | Workspace preview scale from 0.1 to 0.75.                                                                                                 |
+| `scroll_factor_horizontal` | `1.0`          | Horizontal gesture and wheel sensitivity.                                                                                                 |
+| `scroll_factor_vertical`   | `1.0`          | Vertical gesture and wheel sensitivity.                                                                                                   |
+| `background_blur`          | `true`         | Blur the desktop behind the overview.                                                                                                     |
+| `workspace_wallpaper`      | `true`         | Show each output's background inside its workspace previews.                                                                              |
+| `shadow`                   | unset          | Override `[appearance.shadow].enabled` for workspace previews and spread thumbnails; when omitted, follows `[appearance.shadow].enabled`. |
+| `shortcuts`                | `true`         | Show and accept keyboard shortcut badges.                                                                                                 |
+| `titles`                   | `true`         | Show each window's title along the bottom of its card.                                                                                    |
+| `close_buttons`            | `true`         | Show a close button on each card.                                                                                                         |
+| `shortcut_keys`            | `"1234567890"` | Preferred keys for shortcut badges.                                                                                                       |
+| `right_button_pan`         | `false`        | Also navigate the overview with a right-button drag.                                                                                      |
 
-Background blur uses `[appearance.blur]`. Workspace previews cast a shadow according to `[appearance.shadow]`. Preview backgrounds use `colors.overview.workspace_background` when wallpaper mirroring is disabled or no background surface is available.
+Background blur uses `[appearance.blur]`. Workspace previews cast a shadow when `shadow` is `true`, or according to `[appearance.shadow]` when `shadow` is omitted; geometry and color still come from `[appearance.shadow]` and `colors.shadow`. Preview backgrounds use `colors.overview.workspace_background` when wallpaper mirroring is disabled or no background surface is available.
 
 Every key except `zoom`, the two scroll factors, and `right_button_pan` also applies to the [spread overview](spread-overview.md#settings), which has its own `[overview.spread]` table.
 

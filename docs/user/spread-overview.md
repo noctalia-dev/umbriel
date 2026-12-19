@@ -34,7 +34,7 @@ Each output shows a strip of live miniatures of its workspaces, with each worksp
 
 Windows travel from their desktop positions. Inactive workspaces supply virtual origins above or below, or to the left or right, following each output's [`workspace_axis`](workspaces-configuration.md#workspace-axis). The grid assigns windows to nearby slots to reduce crossings, and never enlarges a window past its own size.
 
-Each output shows its active workspace's background as a rounded inset behind the grid: the mirrored wallpaper with `workspace_wallpaper = true`, otherwise the `workspace_background` fill. Its corners follow `appearance.corner_radius` and its shadow follows `[appearance.shadow]`. Workspace thumbnails scale the shadow's softness and offset to their size.
+Each output shows its active workspace's background as a rounded inset behind the grid: the mirrored wallpaper with `workspace_wallpaper = true`, otherwise the `workspace_background` fill. Its corners follow `appearance.corner_radius` and its shadow follows `[overview] shadow` when set, otherwise `[appearance.shadow]`. Workspace thumbnails scale the shadow's softness and offset to their size.
 
 Pinned and minimized windows are included. Attached dialogs appear with their parent, and scratchpads are hidden as in the workspace overview.
 
@@ -55,6 +55,6 @@ workspace_strip = true
 
 Windows left out fade into the wallpaper during entry and return during dismissal.
 
-The spread shares the workspace overview's live windows, decorations, and effects, and these [`[overview]` settings](workspaces-overview.md#settings-and-behavior): `background_blur`, `workspace_wallpaper`, `shortcuts`, `titles`, `close_buttons`, and `shortcut_keys`. It also uses `colors.overview.background_tint` and `[animation.overview]`, and the same [appearance](workspaces-overview.md#appearance).
+The spread shares the workspace overview's live windows, decorations, and effects, and these [`[overview]` settings](workspaces-overview.md#settings-and-behavior): `background_blur`, `workspace_wallpaper`, `shadow`, `shortcuts`, `titles`, `close_buttons`, and `shortcut_keys`. It also uses `colors.overview.background_tint` and `[animation.overview]`, and the same [appearance](workspaces-overview.md#appearance).
 
 Shells can tell the two overviews apart through the [`overview` event's](ipc.md#event-stream) `mode` field.

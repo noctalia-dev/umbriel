@@ -1521,7 +1521,7 @@ namespace umbriel {
     wlr_scene_node_place_above(
         &background.tree->node, state.strip != nullptr ? &state.strip->node : &state.backgroundTint->node
     );
-    if (config().appearance.shadow.enabled) {
+    if (config().overview.shadow.value_or(config().appearance.shadow.enabled)) {
       const float clear[4] = {};
       background.shadow = wlr_scene_shadow_create(background.tree, 0, 0, 0, 0.0F, clear);
     }
