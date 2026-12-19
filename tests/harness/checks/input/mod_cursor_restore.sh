@@ -38,8 +38,8 @@ if [[ -z $window ]]; then
   echo "mod-cursor window never appeared"
   exit 1
 fi
-# Mod hover shows a cursor only within reach of a resize edge, so park just inside the right edge.
-x=$(jq -r '(.x + .w - 10 | round)' <<< "$window")
+# Mod hover hints the real Mod+Right-click resize zone across the window interior, well past the old 28px border slop.
+x=$(jq -r '(.x + .w - 80 | round)' <<< "$window")
 y=$(jq -r '(.y + .h / 2 | round)' <<< "$window")
 crop="48x48+$x+$y"
 same_cursor() {
