@@ -1328,4 +1328,15 @@ UMBRIEL_TEST(titleBarGeometryReloadRearrangesWorkspaces) {
   CHECK(ConfigEffects::between(before, after).viewChrome);
 }
 
+UMBRIEL_TEST(titleBarActionReloadSkipsLayoutAndChrome) {
+  Config before;
+  Config after = before;
+  Keybind bind;
+  CHECK(umbriel::parseAction("window-close", bind));
+  after.appearance.titleBar.actions.rightClick = bind;
+  const ConfigEffects effects = ConfigEffects::between(before, after);
+  CHECK(!effects.workspaceLayout);
+  CHECK(!effects.viewChrome);
+}
+
 int main() { return RUN_TESTS(); }
