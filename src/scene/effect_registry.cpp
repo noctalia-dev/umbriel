@@ -16,7 +16,7 @@ extern "C" {
 namespace umbriel {
   namespace {
     // Event loops here and in change.cpp end at Overview; the slot table must agree.
-    static_assert(static_cast<unsigned>(AnimationEvent::Overview) + 1 == FX_ANIMATION_SLOTS);
+    static_assert(static_cast<unsigned>(AnimationEvent::Overview) + 1 == FX_SLOT_MATERIAL_WINDOW);
     static_assert(static_cast<unsigned>(AnimationEvent::Window) == FX_SLOT_WINDOW);
     static_assert(static_cast<unsigned>(AnimationEvent::BorderEffect) == FX_SLOT_BORDER_EFFECT);
     static_assert(static_cast<unsigned>(AnimationEvent::WindowsResize) == FX_SLOT_WINDOWS_RESIZE);
@@ -208,7 +208,7 @@ vec4 animation(vec2 uv) {
       add(rule.screenEffect.value_or(""));
       add(rule.screenCastEffect.value_or(""));
     }
-    for (unsigned slot = 0; slot < FX_ANIMATION_SLOTS; ++slot) {
+    for (unsigned slot = 0; slot < FX_SLOT_MATERIAL_WINDOW; ++slot) {
       const auto binding = settings.animation.eventEffect(static_cast<AnimationEvent>(slot));
       if (binding.effect != nullptr && settings.animation.enabled && binding.enabled) {
         add(*binding.effect);
@@ -238,11 +238,17 @@ vec4 animation(vec2 uv) {
   void EffectRegistry::compile(const EffectPreset& preset) {
     auto [slot, inserted] = m_programs.try_emplace(preset.name);
     Entry& entry = slot->second;
-    if (!inserted && entry.kind == preset.kind && entry.code == preset.shader.code) {
+    if (!inserted
+        && entry.kind == preset.kind
+        && entry.code == preset.shader.code
+        && entry.passes == preset.passes
+        && entry.backdropInput == preset.backdropInput) {
       return;
     }
     entry.kind = preset.kind;
     entry.code = preset.shader.code;
+    entry.passes = preset.passes;
+    entry.backdropInput = preset.backdropInput;
     entry.shader.reset();
     if (preset.inert()) {
       return;
@@ -253,6 +259,28 @@ vec4 animation(vec2 uv) {
         fx_effect_shader_create(m_renderer, toFxKind(preset.kind), preset.shader.code.c_str(), label.c_str()),
         fx_effect_shader_unref
     };
+    if (entry.shader != nullptr && !preset.passes.empty()) {
+      std::vector<fx_effect_shader*> passes;
+      bool valid = true;
+      for (const auto& source : preset.passes) {
+        auto* pass =
+            fx_effect_shader_create(m_renderer, toFxKind(preset.kind), source.code.c_str(), source.file.c_str());
+        valid &= pass != nullptr;
+        passes.push_back(pass);
+      }
+      if (!valid || !fx_effect_shader_set_passes(entry.shader.get(), passes.data(), passes.size())) {
+        entry.shader.reset();
+      }
+      for (auto* pass : passes) {
+        fx_effect_shader_unref(pass);
+      }
+    }
+    if (entry.shader != nullptr && preset.kind == EffectKind::Backdrop) {
+      fx_effect_shader_set_backdrop_input(
+          entry.shader.get(), preset.backdropInput.blurRadius, preset.backdropInput.blurPasses,
+          preset.backdropInput.padding
+      );
+    }
     if (entry.shader == nullptr) {
       kLog.error(
           "effect preset '{}' ({}) failed to compile; rendering plainly", preset.name, effectKindName(preset.kind)
@@ -412,7 +440,8 @@ vec4 animation(vec2 uv) {
     const auto entry = m_programs.find(name);
     if (entry == m_programs.end()
         || entry->second.kind != configured->kind
-        || entry->second.code != configured->shader.code) {
+        || entry->second.code != configured->shader.code
+        || entry->second.passes != configured->passes) {
       return "unreferenced";
     }
     return entry->second.shader != nullptr ? "compiled" : "failed";

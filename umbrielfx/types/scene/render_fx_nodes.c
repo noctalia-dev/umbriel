@@ -334,8 +334,48 @@ void render_blur_entry(
     };
   }
 
+  const float material_corners[4] = {
+      blur->corners.top_left, blur->corners.top_right, blur->corners.bottom_right, blur->corners.bottom_left
+  };
+  struct fx_effect_composite materials[2];
+  size_t material_count = 0;
+  struct scene_animation* animation = scene_animation_get(node);
+  if (animation != NULL && !(data->effect_capture && !data->include_capture_effects)) {
+    for (unsigned slot = FX_SLOT_MATERIAL_WINDOW; slot <= FX_SLOT_MATERIAL_OVERLAY; ++slot) {
+      struct fx_effect_shader* shader = animation->shaders[slot];
+      if (shader == NULL || shader->renderer != fx_pass->buffer->renderer) {
+        continue;
+      }
+      materials[material_count++] = (struct fx_effect_composite){
+          .shader = shader,
+          .parameters = &animation->parameters[slot],
+          .audio = data->audio,
+          .box = dst_box,
+          .logical_box = {.x = x, .y = y, .width = blur->width, .height = blur->height},
+          .transform = data->transform,
+          .capture_clip = render_region,
+          .output_clip = render_region,
+          .history = &animation->histories[slot],
+          .output = data->output->output,
+          .update_history = data->backdrop_group == NULL && !workspace_repeated(node, data),
+          .replace = true,
+          .mask_disabled = true,
+          .corner_radius = material_corners,
+          .role = data->effect_capture ? 1 : 0,
+      };
+    }
+  }
+
+  struct wlr_box unmasked_box = blur->unmasked_box;
+  if (!wlr_box_empty(&unmasked_box)) {
+    unmasked_box.x += x;
+    unmasked_box.y += y;
+    transform_node_box(&unmasked_box, data, node);
+  }
   struct fx_render_blur_pass_options blur_options = {
       .backdrop = backdrop != NULL ? &backdrop_effect : NULL,
+      .materials = materials,
+      .material_count = material_count,
       .tex_options =
           {
               .base =
@@ -355,6 +395,7 @@ void render_blur_entry(
           },
       .mask_textures = mask_col.items,
       .mask_texture_count = mask_col.count,
+      .unmasked_box = unmasked_box,
       .use_optimized_blur = blur->should_only_blur_bottom_layer && !(data->capture_exclusion && data->effect_capture),
       .blur_data = &scene->blur_data,
       .ignore_alpha = mask != NULL ? blur->ignore_alpha : 0.0f,

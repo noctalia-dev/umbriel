@@ -87,8 +87,43 @@ namespace umbriel {
         }
         if (shader.source) {
           preset.shader = std::move(*shader.source);
-        } else if (keys.node("shader") == nullptr) {
+        } else if (keys.node("shader") == nullptr && keys.node("passes") == nullptr) {
           warnAt(declaration.source, "{} has no shader; the preset is inert", path);
+        }
+        if (*kind == EffectKind::Window || *kind == EffectKind::Backdrop) {
+          if (const toml::node* passes = keys.take("passes")) {
+            const auto* list = passes->as_array();
+            if (keys.node("shader") != nullptr || list == nullptr || list->empty() || list->size() > 8) {
+              warnAt(
+                  passes->source(), "{}: passes requires 1-8 shader tables and cannot be combined with shader", path
+              );
+              preset.shader = {};
+            } else {
+              for (size_t i = 0; i < list->size(); ++i) {
+                ShaderSource source;
+                if (const auto* table = (*list)[i].as_table()) {
+                  Section pass(*table, std::format("{}.passes[{}]", path, i), configStore().mutableDiagnostics());
+                  auto read = readShaderSource(pass, "shader", configStore().mutableDiagnostics());
+                  for (auto& watched : read.watchPaths) {
+                    configStore().addWatchPath(std::move(watched));
+                  }
+                  if (read.source) {
+                    source = std::move(*read.source);
+                  }
+                  if (pass.node("shader") == nullptr) {
+                    warnAt((*list)[i].source(), "{}.passes[{}] requires shader", path, i);
+                  }
+                } else {
+                  warnAt((*list)[i].source(), "{}.passes[{}] must be a shader table", path, i);
+                }
+                if (i == 0) {
+                  preset.shader = std::move(source);
+                } else {
+                  preset.passes.push_back(std::move(source));
+                }
+              }
+            }
+          }
         }
         keys.boolean("palette", preset.palette);
         // The preset moves into the vector; register the overlay reference by index after the push.
@@ -120,9 +155,16 @@ namespace umbriel {
         case EffectKind::Cursor:
           keys.integer("radius", 0, 4096, preset.radius);
           break;
+        case EffectKind::Backdrop:
+          keys.sub("backdrop_input", [&](Section& input) {
+            input.integer("blur_radius", 0, 16, preset.backdropInput.blurRadius)
+                .integer("blur_passes", 1, 5, preset.backdropInput.blurPasses)
+                .integer("padding", 0, 256, preset.backdropInput.padding)
+                .boolean("include_title_bar", preset.backdropInput.includeTitleBar);
+          });
+          break;
         case EffectKind::Animation:
         case EffectKind::Window:
-        case EffectKind::Backdrop:
         case EffectKind::Screen:
           break;
         }
@@ -241,7 +283,14 @@ namespace umbriel {
                     KeyDescription("enum").withValues({"animation", "border", "window", "backdrop", "screen", "cursor"})
                 );
                 add("shader", KeyDescription("string").withFormat("path"));
+                add("passes", KeyDescription("array_of_tables"));
+                add("passes[].shader", KeyDescription("string").withFormat("path"));
                 add("palette", KeyDescription("bool"));
+                add("backdrop_input", KeyDescription("table"));
+                add("backdrop_input.blur_radius", KeyDescription("int").withRange(0, 16));
+                add("backdrop_input.blur_passes", KeyDescription("int").withRange(1, 5));
+                add("backdrop_input.padding", KeyDescription("int").withRange(0, 256));
+                add("backdrop_input.include_title_bar", KeyDescription("bool"));
                 add("padding", KeyDescription("int").withRange(0, 1024));
                 add("speed", KeyDescription("float").withRange(0.0, 10.0));
                 add("animated", KeyDescription("bool"));

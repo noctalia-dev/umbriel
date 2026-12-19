@@ -164,7 +164,37 @@ namespace umbriel {
       bindSlot(node, FX_SLOT_WINDOW, windowPreset, windowShader, input.seconds);
       bindSlot(node, FX_SLOT_OVERLAY, overlayPreset, overlayShader, borderSeconds);
     };
-    bind(input.surface);
+    // Share the material rectangle only when the backdrop's clip and opacity
+    // also suit the independent window slots. Otherwise shade its completed
+    // contribution on the surface, retaining the window's coverage and alpha.
+    const auto materialTarget = [&](wlr_scene_node* node) {
+      if (node == nullptr || !node->enabled || wlr_scene_node_get_clip_region(node) != nullptr) {
+        return false;
+      }
+      if (registry.preset(m_backdrop, EffectKind::Backdrop) != nullptr) {
+        return true;
+      }
+      const auto& blur = config().appearance.blur;
+      const auto* target = wlr_scene_blur_from_node(node);
+      // Native blur's alpha includes its focus-rule fade. Applying that fade
+      // after the material would also fade a still-selected window/overlay.
+      return blur.enabled && blur.radius > 0 && blur.passes > 0 && target->strength > 0 && target->alpha == 1.0F;
+    };
+    const bool shared = !input.backdrops.empty() && materialTarget(input.backdrops[0]);
+    if (shared) {
+      clearWindowEffectSlots(input.surface);
+    } else {
+      bind(input.surface);
+    }
+    for (size_t i = 0; i < std::min(input.backdrops.size(), size_t{2}); ++i) {
+      auto* node = input.backdrops[i];
+      if (node == nullptr) {
+        continue;
+      }
+      const bool enabled = shared && materialTarget(node);
+      bindSlot(node, FX_SLOT_MATERIAL_WINDOW, windowPreset, enabled ? windowShader : nullptr, input.seconds);
+      bindSlot(node, FX_SLOT_MATERIAL_OVERLAY, overlayPreset, enabled ? overlayShader : nullptr, borderSeconds);
+    }
     // The isolated toplevel capture shows window effects only when effects are included in captures.
     if (config().effects.inCapture) {
       if (input.captureSurface != nullptr) {

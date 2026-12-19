@@ -2,6 +2,7 @@
 
 #include "config/config_diag.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -72,12 +73,23 @@ namespace umbriel {
     bool operator==(const BorderLight&) const = default;
   };
 
+  struct BackdropInput {
+    int blurRadius = 0; // native radius in logical pixels; zero disables the extra input
+    int blurPasses = 3;
+    int padding = 0;              // maximum refraction displacement in logical pixels
+    bool includeTitleBar = false; // shade client and translucent SSD as one frame
+    bool operator==(const BackdropInput&) const = default;
+  };
+
   struct EffectPreset {
     std::string name;
     EffectKind kind = EffectKind::Animation;
     // Empty code means the file was missing or unreadable: the preset exists so
     // references resolve, but it renders plainly.
     ShaderSource shader = {};
+    // Additional ordered material passes; shader remains the first pass.
+    std::vector<ShaderSource> passes = {}; // NOLINT(readability-redundant-member-init) supports designated initializers
+    BackdropInput backdropInput = {};
     bool palette = false;
     int padding = 0;          // border: 0-1024 logical px
     float speed = 1.0F;       // border: 0-10
@@ -85,7 +97,12 @@ namespace umbriel {
     std::string overlay = {}; // NOLINT(readability-redundant-member-init) border: names a window preset
     std::optional<BorderLight> light = std::nullopt; // border
     int radius = 0;                                  // cursor: 0-4096, 0 = whole output
-    bool inert() const { return shader.code.empty(); }
+    bool inert() const {
+      if (shader.code.empty()) {
+        return true;
+      }
+      return std::ranges::any_of(passes, [](const auto& pass) { return pass.code.empty(); });
+    }
     bool operator==(const EffectPreset&) const = default;
   };
 

@@ -5,6 +5,7 @@
 #include "render/fx_renderer/fx_renderer.h"
 #include "render/fx_renderer/shaders.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -119,8 +120,26 @@ static const char kMaskSection[] =
     "  float d = umbriel_rounded_rect_distance(p, half_size, r);\n"
     "  return 1.0 - smoothstep(-0.5, 0.5, d * umbriel_scale);\n"
     "}\n";
-static const char kWindowSuffix[] =
-    "\nvoid main() { gl_FragColor = mix(umbriel_sample(v_texcoord), window(v_texcoord), umbriel_mask(v_texcoord)); }\n";
+static const char kWindowSuffix[] = "uniform bool umbriel_apply_mask;\n"
+                                    "\nvoid main() { gl_FragColor = mix(umbriel_sample_backdrop(v_texcoord), "
+                                    "window(v_texcoord), umbriel_apply_mask ? umbriel_mask(v_texcoord) : 1.0); }\n";
+// These helpers deliberately allow UVs beyond the surface. The renderer supplies
+// valid scene support; only the available capture/output boundary is clamped.
+static const char kBackdropSection[] =
+    "uniform sampler2D umbriel_raw_texture;\n"
+    "uniform mat3 umbriel_raw_sample_matrix;\n"
+    "uniform sampler2D umbriel_blurred_texture;\n"
+    "uniform mat3 umbriel_blurred_sample_matrix;\n"
+    "uniform vec4 umbriel_backdrop_bounds;\n"
+    "uniform vec4 umbriel_blurred_bounds;\n"
+    "vec4 umbriel_sample_backdrop(vec2 uv) {\n"
+    "  vec2 p = (vec3(uv, 1.0) * umbriel_raw_sample_matrix).xy;\n"
+    "  return texture2D(umbriel_raw_texture, clamp(p, umbriel_backdrop_bounds.xy, umbriel_backdrop_bounds.zw));\n"
+    "}\n"
+    "vec4 umbriel_sample_blurred(vec2 uv) {\n"
+    "  vec2 p = (vec3(uv, 1.0) * umbriel_blurred_sample_matrix).xy;\n"
+    "  return texture2D(umbriel_blurred_texture, clamp(p, umbriel_blurred_bounds.xy, umbriel_blurred_bounds.zw));\n"
+    "}\n";
 static const char kBackdropSuffix[] = "\nvoid main() { gl_FragColor = backdrop(v_texcoord); }\n";
 static const char kScreenSuffix[] = "\nvoid main() { gl_FragColor = screen(v_texcoord); }\n";
 // The cursor kind is in place too, so it needs the mask helper before its own uniform.
@@ -163,10 +182,11 @@ static void kind_sections(enum fx_effect_kind kind, const char** section, const 
     return;
   case FX_EFFECT_WINDOW:
     *section = kMaskSection;
+    *extra = kBackdropSection;
     *suffix = kWindowSuffix;
     return;
   case FX_EFFECT_BACKDROP:
-    *section = "";
+    *section = kBackdropSection;
     *suffix = kBackdropSuffix;
     return;
   case FX_EFFECT_SCREEN:
@@ -199,6 +219,33 @@ struct fx_effect_shader* fx_effect_shader_ref(struct fx_effect_shader* shader) {
   return shader;
 }
 
+bool fx_effect_shader_set_passes(
+    struct fx_effect_shader* shader, struct fx_effect_shader* const* passes, size_t count
+) {
+  if (shader == NULL
+      || shader->references != 1
+      || shader->pass_count != 0
+      || count >= FX_MATERIAL_MAX_PASSES
+      || (count > 0 && passes == NULL)
+      || (shader->kind != FX_EFFECT_WINDOW && shader->kind != FX_EFFECT_BACKDROP)) {
+    return false;
+  }
+  for (size_t i = 0; i < count; ++i) {
+    if (passes[i] == NULL
+        || passes[i] == shader
+        || passes[i]->pass_count != 0
+        || passes[i]->kind != shader->kind
+        || passes[i]->renderer != shader->renderer) {
+      return false;
+    }
+  }
+  for (size_t i = 0; i < count; ++i) {
+    shader->passes[i] = fx_effect_shader_ref(passes[i]);
+  }
+  shader->pass_count = count;
+  return true;
+}
+
 void fx_effect_shader_set_shape_preserving(struct fx_effect_shader* shader, bool shape_preserving) {
   if (shader != NULL) {
     shader->shape_preserving = shape_preserving;
@@ -209,6 +256,36 @@ void fx_effect_shader_set_bounded(struct fx_effect_shader* shader, bool bounded)
   if (shader != NULL) {
     shader->bounded = bounded;
   }
+}
+
+void fx_effect_shader_set_backdrop_input(struct fx_effect_shader* shader, int radius, int passes, int padding) {
+  if (shader == NULL || shader->kind != FX_EFFECT_BACKDROP) {
+    return;
+  }
+  shader->backdrop_radius = fminf(16, fmaxf(0, radius));
+  shader->backdrop_passes = fminf(5, fmaxf(1, passes));
+  shader->backdrop_padding = fminf(256, fmaxf(0, padding));
+  for (unsigned i = 0; i < shader->pass_count; ++i) {
+    fx_effect_shader_set_backdrop_input(shader->passes[i], radius, passes, padding);
+  }
+}
+
+struct blur_data fx_effect_shader_backdrop_blur(const struct fx_effect_shader* shader, float scale) {
+  return (struct blur_data){
+      .radius = shader->backdrop_radius * scale,
+      .num_passes = shader->backdrop_passes,
+      .brightness = 1,
+      .contrast = 1,
+      .saturation = 1,
+  };
+}
+
+int fx_effect_shader_backdrop_support(const struct fx_effect_shader* shader, float scale) {
+  if (shader == NULL || shader->kind != FX_EFFECT_BACKDROP) {
+    return 0;
+  }
+  struct blur_data blur = fx_effect_shader_backdrop_blur(shader, scale);
+  return (int)ceilf(shader->backdrop_padding * scale) + blur_data_calc_size(&blur);
 }
 
 enum fx_effect_kind fx_effect_shader_kind(const struct fx_effect_shader* shader) { return shader->kind; }
@@ -224,6 +301,9 @@ void fx_effect_shader_unref(struct fx_effect_shader* shader) {
       wlr_egl_restore_context(&previous);
     }
     wl_list_remove(&shader->destroy.link);
+  }
+  for (unsigned i = 0; i < shader->pass_count; ++i) {
+    fx_effect_shader_unref(shader->passes[i]);
   }
   free(shader);
 }
@@ -281,11 +361,22 @@ const struct fx_effect_uniform* fx_effect_shader_uniform(const struct fx_effect_
 }
 
 bool fx_effect_shader_reads(const struct fx_effect_shader* shader, const char* uniform) {
-  return shader != NULL && fx_effect_shader_uniform(shader, uniform) != NULL;
+  if (shader == NULL) {
+    return false;
+  }
+  if (fx_effect_shader_uniform(shader, uniform) != NULL) {
+    return true;
+  }
+  for (unsigned i = 0; i < shader->pass_count; ++i) {
+    if (fx_effect_shader_reads(shader->passes[i], uniform)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool fx_effect_shader_uses_history(const struct fx_effect_shader* shader) {
-  return shader != NULL && shader->previous_tex >= 0;
+  return fx_effect_shader_reads(shader, "umbriel_previous_texture");
 }
 
 bool fx_effect_shader_cacheable(const struct fx_effect_shader* shader) {
@@ -506,6 +597,13 @@ struct fx_effect_shader* fx_effect_shader_create(
   shader->position = glGetAttribLocation(shader->program, "pos");
   shader->tex = glGetUniformLocation(shader->program, "umbriel_texture");
   shader->sample_matrix = glGetUniformLocation(shader->program, "umbriel_sample_matrix");
+  shader->blurred_tex = glGetUniformLocation(shader->program, "umbriel_blurred_texture");
+  shader->raw_tex = glGetUniformLocation(shader->program, "umbriel_raw_texture");
+  shader->raw_sample_matrix = glGetUniformLocation(shader->program, "umbriel_raw_sample_matrix");
+  shader->apply_mask = glGetUniformLocation(shader->program, "umbriel_apply_mask");
+  shader->blurred_sample_matrix = glGetUniformLocation(shader->program, "umbriel_blurred_sample_matrix");
+  shader->backdrop_bounds = glGetUniformLocation(shader->program, "umbriel_backdrop_bounds");
+  shader->blurred_bounds = glGetUniformLocation(shader->program, "umbriel_blurred_bounds");
   shader->audio_tex = glGetUniformLocation(shader->program, "umbriel_audio_bands");
   shader->incoming_tex = glGetUniformLocation(shader->program, "umbriel_incoming_texture");
   shader->previous_tex = glGetUniformLocation(shader->program, "umbriel_previous_texture");

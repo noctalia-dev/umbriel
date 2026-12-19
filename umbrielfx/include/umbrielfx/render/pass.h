@@ -216,9 +216,12 @@ struct fx_effect_composite;
 
 struct fx_render_blur_pass_options {
   const struct fx_effect_composite* backdrop;
+  const struct fx_effect_composite* materials;
+  size_t material_count;
   struct fx_render_texture_options tex_options;
   const struct fx_render_texture_options* mask_textures;
   size_t mask_texture_count;
+  struct wlr_box unmasked_box;
   struct fx_framebuffer* current_buffer;
   struct blur_data* blur_data;
   bool use_optimized_blur;

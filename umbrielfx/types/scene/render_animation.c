@@ -674,14 +674,17 @@ in_place_shape(struct wlr_scene_node* node, int lx, int ly, float corners[4], st
   return node;
 }
 
-// Runs the node's in-place slots over what its subtree has drawn into the
-// current target, within its corner box when it has one. Nothing runs when
-// `clip` misses that rectangle, so feedback history carries over.
+// Runs window and overlay slots over the scene below the client, including
+// its glass/blur sibling, before drawing any of the client's surfaces. The
+// client's opaque content therefore always covers these decorative effects.
+// Nothing runs when `clip` misses the corner box, so history carries over.
 static void render_in_place_slots(
     struct scene_animation* animation, const struct render_data* data, int lx, int ly, const struct wlr_box* box,
     const struct wlr_box* logical_box, const pixman_region32_t* clip
 ) {
-  if ((data->effect_capture && !data->include_capture_effects) || !animation->in_place) {
+  if ((data->effect_capture && !data->include_capture_effects)
+      || !animation->in_place
+      || animation->node->type == WLR_SCENE_NODE_BLUR) {
     return;
   }
   struct fx_gles_render_pass* pass = fx_get_render_pass(data->render_pass);
@@ -690,7 +693,10 @@ static void render_in_place_slots(
   struct wlr_box shape_box = *box;
   struct wlr_box shape_logical = *logical_box;
   bool shape_known = false;
-  for (unsigned slot = 0; slot < FX_ANIMATION_SLOTS; slot++) {
+  struct fx_effect_composite stages[2];
+  struct fx_animation_parameters parameters[2];
+  size_t stage_count = 0;
+  for (unsigned slot = 0; slot <= FX_SLOT_OVERLAY; slot++) {
     struct fx_effect_shader* shader = animation->shaders[slot];
     if (!fx_slot_in_place(slot)
         || shader == NULL
@@ -748,11 +754,12 @@ static void render_in_place_slots(
       }
       shape_known = true;
     }
-    struct fx_animation_parameters parameters = animation->parameters[slot];
-    parameters.scale = (parameters.scale > 0.0F ? parameters.scale : 1.0F) * data->scale;
+    parameters[stage_count] = animation->parameters[slot];
+    parameters[stage_count].scale =
+        (parameters[stage_count].scale > 0.0F ? parameters[stage_count].scale : 1.0F) * data->scale;
     const struct fx_effect_composite composite = {
         .shader = shader,
-        .parameters = &parameters,
+        .parameters = &parameters[stage_count],
         .audio = data->audio,
         .box = shape_box,
         .logical_box = shape_logical,
@@ -767,8 +774,9 @@ static void render_in_place_slots(
         .role = data->effect_capture ? 1 : 0,
         .corner_radius = corner_radius,
     };
-    fx_render_pass_effect_in_place(pass, &composite);
+    stages[stage_count++] = composite;
   }
+  fx_render_pass_material_in_place(pass, stages, stage_count);
 }
 
 // Whether this frame's damage, within `clip` when set, reaches a persistent effect's drawn box.
@@ -936,8 +944,35 @@ void render_animated_range(
     const int expand = animation_expand(animation);
     struct wlr_box anim_box = {0};
     if (!pixman_region32_empty(&bounds)) {
-      const struct wlr_box drawn_box = region_to_buffer_box(&bounds, expand, data);
+      // Reserve scene support around nested glass without changing the shader's
+      // logical box or final ink. animation_backdrop can then sample the parent
+      // scene through movement, resize and overview captures.
+      int support = 0, grid = 1;
+      struct scene_animation* child;
+      wl_list_for_each(child, &data->effects->animations, link) {
+        if (node_belongs_to(child->node, animation->node)) {
+          const int margin = fx_effect_shader_backdrop_support(child->shaders[FX_SLOT_WINDOW], 1.0F);
+          if (margin > support) {
+            support = margin;
+          }
+          const struct fx_effect_shader* glass = child->shaders[FX_SLOT_WINDOW];
+          if (glass != NULL && glass->kind == FX_EFFECT_BACKDROP && glass->backdrop_radius > 0) {
+            grid = MAX(grid, 1 << glass->backdrop_passes);
+          }
+        }
+      }
+      const struct wlr_box drawn_box = region_to_buffer_box(&bounds, expand + support, data);
       anim_box = animation_capture_box(data, animation, drawn_box, false);
+      if (support > 0 && !wlr_box_empty(&anim_box)) {
+        // Keep the native pyramid on the parent's texel grid: a moving capture
+        // origin must not change the phase of the downsampled blur.
+        const int right = MIN(pass->buffer->buffer->width, (anim_box.x + anim_box.width + grid - 1) / grid * grid);
+        const int bottom = MIN(pass->buffer->buffer->height, (anim_box.y + anim_box.height + grid - 1) / grid * grid);
+        anim_box.x = anim_box.x / grid * grid;
+        anim_box.y = anim_box.y / grid * grid;
+        anim_box.width = right - anim_box.x;
+        anim_box.height = bottom - anim_box.y;
+      }
     }
     bool captured[FX_ANIMATION_SLOTS] = {0};
     bool captured_any = false;
@@ -980,8 +1015,6 @@ void render_animated_range(
       subtree_damage_owned = true;
       subtree = &subtree_data;
     }
-    render_animated_range(entries, i, end, animation->node, subtree);
-
     const pixman_box32_t* extents = pixman_region32_extents(&bounds);
     struct wlr_box logical_box = {
         .x = extents->x1 - data->logical.x,
@@ -1009,6 +1042,7 @@ void render_animated_range(
     render_in_place_slots(
         animation, captured_any ? subtree : data, lx, ly, &inner_box, &logical_box, captured_any ? &inner_clip : &clip
     );
+    render_animated_range(entries, i, end, animation->node, subtree);
     pixman_region32_t output_clip;
     bool has_output_clip = false;
     if (has_animation_clip) {
@@ -1230,12 +1264,24 @@ bool expand_damage_to_effects(
       struct scene_animation* animation;
       wl_list_for_each(animation, &effects->animations, link) {
         struct wlr_box box;
-        // A kept result reads no input, so damage repaints only what it reaches.
-        if (animation->full_damage_box
-            && animation_effect_box(animation, data, &box)
-            && damage_reaches_box(damage, &box)
-            && !border_effect_kept(animation, data)) {
-          grew |= damage_grow_to_box(scene_output, damage, &box, commit);
+        if (animation->full_damage_box && animation_effect_box(animation, data, &box)) {
+          const int support = fx_effect_shader_backdrop_support(animation->shaders[FX_SLOT_WINDOW], data->scale);
+          box.x -= support;
+          box.y -= support;
+          box.width += 2 * support;
+          box.height += 2 * support;
+          const bool rotated = data->transform & WL_OUTPUT_TRANSFORM_90;
+          const struct wlr_box buffer_box = {
+              .width = rotated ? data->trans_height : data->trans_width,
+              .height = rotated ? data->trans_width : data->trans_height,
+          };
+          // Test damage against the sampling support too. A kept border result
+          // reads no input, so it still repaints only the damage it receives.
+          if (wlr_box_intersection(&box, &box, &buffer_box)
+              && damage_reaches_box(damage, &box)
+              && !border_effect_kept(animation, data)) {
+            grew |= damage_grow_to_box(scene_output, damage, &box, commit);
+          }
         }
       }
     }

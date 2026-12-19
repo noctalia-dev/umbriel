@@ -100,6 +100,8 @@ namespace umbriel {
     struct Entry {
       EffectKind kind = EffectKind::Animation;
       std::string code;
+      std::vector<ShaderSource> passes;
+      BackdropInput backdropInput;
       std::shared_ptr<fx_effect_shader> shader; // null once compilation failed
     };
     void compile(const EffectPreset& preset);

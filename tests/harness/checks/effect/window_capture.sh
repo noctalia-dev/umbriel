@@ -12,7 +12,7 @@ cp "$UMBRIEL_CONFIG" "$BASE"
 # keeps umbriel_time an active uniform, so the display keeps this instance eligible while the effect stays hidden
 # from a capture under in_capture = false.
 cat > "$UMBRIEL_RUNTIME_DIR/tint.glsl" <<'GLSL'
-vec4 window(vec2 uv) { vec4 c = umbriel_sample(uv); return vec4(1.0, c.g, c.b + 0.001 * sin(umbriel_time), c.a); }
+vec4 window(vec2 uv) { vec4 c = umbriel_sample(uv); return vec4(1.0, c.g, c.b + 0.001 * sin(umbriel_time), 1.0); }
 GLSL
 # The green term is invisible at 8 bits but keeps umbriel_time an active uniform, so the program counts as time-reading.
 cat > "$UMBRIEL_RUNTIME_DIR/pulse.glsl" <<'GLSL'
@@ -24,7 +24,7 @@ vec4 window(vec2 uv) { return umbriel_sample(uv); }
 GLSL
 
 spawn() {
-  FILL_COLOR=0xFF00FF00 "$UMBRIEL_UNMAP_CLIENT" "$1" 300 200 > "$UMBRIEL_RUNTIME_DIR/$1.log" 2>&1 &
+  FILL_COLOR=0x0D000D00 "$UMBRIEL_UNMAP_CLIENT" "$1" 300 200 > "$UMBRIEL_RUNTIME_DIR/$1.log" 2>&1 &
   for _ in $(seq 80); do
     window=$("$UMBRIEL" windows --json | jq -c --arg title "$1" '.[] | select(.title == $title)')
     [[ -n $window ]] && break
@@ -307,3 +307,46 @@ if (( pulsing_after <= pulsing_before )); then
 fi
 
 echo "capture policy on grim and a toplevel capture, its reload flip, close-snapshot policy, unmap/remap slot reuse, and frame gating verified"
+
+# Opaque content covers the underlay in output and isolated toplevel captures,
+# including after renderer replacement.
+cat >> "$UMBRIEL_CONFIG" <<'EOF'
+[[window_rule]]
+match.title = "^cap-opaque$"
+default_floating = true
+window_effect = "tint"
+EOF
+sed -i 's/^in_capture = false$/in_capture = true/' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+mkfifo "$UMBRIEL_RUNTIME_DIR/cap-opaque-control"
+exec {opaque_fd}<>"$UMBRIEL_RUNTIME_DIR/cap-opaque-control"
+REPAINT_ON_STDIN=1 FILL_COLOR=0xFF00FF00 "$UMBRIEL_UNMAP_CLIENT" cap-opaque 300 200 <&"${opaque_fd}" > "$UMBRIEL_RUNTIME_DIR/cap-opaque.log" 2>&1 &
+for _ in $(seq 80); do
+  window=$("$UMBRIEL" windows --json | jq -c '.[] | select(.title == "cap-opaque")')
+  [[ -n $window ]] && break
+  sleep 0.025
+done
+[[ -n $window ]]
+read -r x y w h id < <(jq -r '"\(.x) \(.y) \(.w) \(.h) \(.id)"' <<< "$window")
+for phase in initial recovered; do
+  if [[ $phase == recovered ]]; then
+    "$UMBRIEL" renderer-recover > /dev/null
+    "$UMBRIEL" settle > /dev/null
+    # Recovery invalidates old client textures; the client must submit a fresh buffer.
+    printf G >&"${opaque_fd}"
+    for _ in $(seq 80); do
+      grep -q '^repainted ' "$UMBRIEL_RUNTIME_DIR/cap-opaque.log" && break
+      sleep 0.025
+    done
+    grep -q '^repainted ' "$UMBRIEL_RUNTIME_DIR/cap-opaque.log"
+  fi
+  "$UMBRIEL" settle > /dev/null
+  for probe in centre toplevel_centre; do
+    read -r r g b < <("$probe")
+    if (( r > 15 || g < 240 || b > 15 )); then
+      echo "$phase $probe: window shader changed opaque client content: $r $g $b"
+      exit 1
+    fi
+  done
+done
+echo "opaque content preserved in output and toplevel captures, including renderer recovery"
