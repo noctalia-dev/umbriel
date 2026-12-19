@@ -43,6 +43,9 @@ namespace umbriel {
     // mapped one-to-one to content travel. The point picks the strip: the active
     // workspace, or the overview row under it while the overview is up.
     [[nodiscard]] bool beginPointerScroll(double lx, double ly);
+    // Pans the strip of a workspace on screen, for a drag that grabbed one of its tiles: the pointer may have crossed
+    // onto another output by the time the drag commits.
+    [[nodiscard]] bool beginPointerScroll(Workspace* workspace);
     void updatePointerScroll(double dx, double dy, uint32_t timeMsec);
     void endPointerScroll(bool cancelled, uint32_t timeMsec);
     // A gesture or pointer scroll is moving compositor content.

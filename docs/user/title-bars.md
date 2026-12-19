@@ -105,7 +105,7 @@ title_bar_buttons = ["close"]
 
 ## Using the title bar
 
-- Drag empty bar space to move the window; double-click it to maximize or restore.
+- Drag empty bar space to move the window; double-click it to maximize or restore. On a [scrolling](layout-scrolling.md) workspace, dragging a tile's bar along the strip pans the strip instead.
 - Buttons act when released over the same button.
 - Floating windows also resize from their borders and corners, with or without a bar.
 - Windows in a [tab group](tab-groups.md) show the tab bar instead.
