@@ -1487,6 +1487,20 @@ UMBRIEL_TEST(overviewWorkspaceWallpaperLoads) {
   CHECK(!store.config().overview.workspaceWallpaper);
 }
 
+UMBRIEL_TEST(overviewWorkspaceShadowLoads) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+
+  file.write("[overview]\nzoom = 0.5\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().overview.workspaceShadow);
+
+  file.write("[overview]\nworkspace_shadow = false\n");
+  CHECK(store.reload().success);
+  CHECK(!store.config().overview.workspaceShadow);
+}
+
 // Off by default so selecting from the overview keeps honoring layout.scrolling.center_focused.
 UMBRIEL_TEST(centerOnOverviewSelectLoads) {
   const TempConfig file;
