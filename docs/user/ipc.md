@@ -65,9 +65,7 @@ Programs run an [action](actions.md) with a typed request instead of the words p
 | `<anchor> <x> <y> [--window <window-id>]`                | `anchor`: string; `x`, `y`: integers; optional `window`: string                                                                                                                                                                                                                           |
 | `<delta-x> <delta-y> [--window <window-id>]`             | `dx`, `dy`: integers; optional `window`: string                                                                                                                                                                                                                                           |
 
-`umbriel msg screenshot-output DP-1` sends `{"cmd":"action","action":"screenshot-output","output":"DP-1"}`. Adding `--pipe '<command>'` sets the optional `pipe` field. The reply acknowledges the request. For `screenshot-region` the [selector](actions.md#screenshots) uses the frozen or live desktop and delivery waits for confirmation. A second request while selecting or processing the image returns an error. Delivery runs asynchronously.
-
-Success means the snapshot was submitted. PNG encoding and delivery run asynchronously. A second request while encoding returns an error. The worker exits after 30 seconds of inactivity.
+`umbriel msg screenshot-output DP-1` sends `{"cmd":"action","action":"screenshot-output","output":"DP-1"}`. Adding `--pipe '<command>'` sets the optional `pipe` field. The reply acknowledges the request; encoding and delivery run asynchronously. For `screenshot-region` the [selector](actions.md#screenshots) uses the frozen or live desktop and delivery waits for confirmation. A second request while selecting or processing the image returns an error.
 
 `workspace-move-to-output` requires a `destination` string (connector, monitor identity, or `current`). Optional `workspace` and `output` fields select the source as in `workspace-switch`, without `create` or `pull`; `output` requires a position `workspace`.
 
