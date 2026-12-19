@@ -1933,7 +1933,7 @@ namespace umbriel {
         continue;
       }
       auto* layerSurface = static_cast<LayerSurface*>(sceneNode);
-      if (layerSurface->scene() == nullptr || layerSurface->arrangingOut()) {
+      if (layerSurface->scene() == nullptr) {
         continue;
       }
       wlr_layer_surface_v1* surface = layerSurface->layerSurface();
@@ -2018,18 +2018,17 @@ namespace umbriel {
       scratchpad->refreshOutputGeometry(this);
     }
 
-    // Layer geometry and the usable area settle here.
     m_server->scheduleIpcLayersEvent();
-    m_server->scheduleIpcOutputsEvent();
     const wlr_box layoutUsableArea = this->usableArea();
-    // Arrangement runs on every layer commit. Only a changed usable area re-lays out the workspace: that arrange is
-    // unanimated, so running it for a layer that reserves nothing (an OSD) would land an in-flight scroll at once.
+    // A workspace arrange is unanimated, so running it for a layer that reserves nothing (an OSD) would land an
+    // in-flight scroll at once.
     const wlr_box& arranged = m_arrangedUsableArea;
     if (layoutUsableArea.x != arranged.x
         || layoutUsableArea.y != arranged.y
         || layoutUsableArea.width != arranged.width
         || layoutUsableArea.height != arranged.height) {
       m_arrangedUsableArea = layoutUsableArea;
+      m_server->scheduleIpcOutputsEvent();
       markDirty(Dirty::QuitConfirm);
       kLog.debug(
           "{} usable={}x{}+{}+{}", m_output->name, layoutUsableArea.width, layoutUsableArea.height, layoutUsableArea.x,
