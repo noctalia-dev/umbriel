@@ -5,6 +5,7 @@
 // a bar opening a menu: the first left press switches the layer to on-demand and opens a grabbing xdg_popup.
 // `popup-on-release` batches the release until the pointer frame and anchors its menu at the last valid position.
 // `popup-color=<ARGB>` paints that menu in a premultiplied colour, so a translucent menu can show what lies below it.
+// LAYER_ACTIVATION_TOKEN requests and prints an activation token on a keyboard press.
 // LAYER_CONTROL enables stdin commands: frames LABEL COUNT, color LABEL AARRGGBB, child-color LABEL AARRGGBB,
 // child-move LABEL X Y, and margins LABEL TOP RIGHT BOTTOM LEFT. Each prints done after its frame callbacks arrive.
 // unmap LABEL and map LABEL unmap the surface and map it again; they print nothing.
@@ -18,6 +19,7 @@
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #undef namespace
 
+#include "xdg-activation-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 #include <algorithm>
@@ -61,6 +63,7 @@ namespace {
     wl_keyboard* keyboard = nullptr;
     wl_pointer* pointer = nullptr;
     xdg_wm_base* wmBase = nullptr;
+    xdg_activation_v1* activation = nullptr;
     wl_surface* popupSurface = nullptr;
     xdg_surface* popupXdgSurface = nullptr;
     xdg_popup* popup = nullptr;
@@ -359,9 +362,25 @@ namespace {
   void keyboardKeymap(void*, wl_keyboard*, uint32_t, int32_t fd, uint32_t) { close(fd); }
   void keyboardEnter(void*, wl_keyboard*, uint32_t, wl_surface*, wl_array*) { std::println("keyboard-enter"); }
   void keyboardLeave(void*, wl_keyboard*, uint32_t, wl_surface*) { std::println("keyboard-leave"); }
-  void keyboardKey(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t keyState) {
+  void activationTokenDone(void*, xdg_activation_token_v1* request, const char* token) {
+    std::println("activation-token {}", token);
+    xdg_activation_token_v1_destroy(request);
+  }
+
+  constexpr xdg_activation_token_v1_listener kActivationTokenListener = {.done = activationTokenDone};
+
+  void keyboardKey(void* data, wl_keyboard*, uint32_t serial, uint32_t, uint32_t key, uint32_t keyState) {
     std::println("keyboard-key code={} state={}", key, keyState);
     auto& state = *static_cast<State*>(data);
+    if (std::getenv("LAYER_ACTIVATION_TOKEN") != nullptr
+        && state.activation != nullptr
+        && keyState == WL_KEYBOARD_KEY_STATE_PRESSED) {
+      auto* request = xdg_activation_v1_get_activation_token(state.activation);
+      xdg_activation_token_v1_add_listener(request, &kActivationTokenListener, nullptr);
+      xdg_activation_token_v1_set_serial(request, serial, state.seat);
+      xdg_activation_token_v1_set_surface(request, state.surface);
+      xdg_activation_token_v1_commit(request);
+    }
     if (state.releaseOnEscape && key == 1 && keyState == WL_KEYBOARD_KEY_STATE_RELEASED) {
       zwlr_layer_surface_v1_set_keyboard_interactivity(
           state.layerSurface, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE
@@ -578,6 +597,9 @@ namespace {
       state.layerShell = static_cast<zwlr_layer_shell_v1*>(
           wl_registry_bind(registry, name, &zwlr_layer_shell_v1_interface, std::min(version, 4U))
       );
+    } else if (std::strcmp(interface, xdg_activation_v1_interface.name) == 0) {
+      state.activation =
+          static_cast<xdg_activation_v1*>(wl_registry_bind(registry, name, &xdg_activation_v1_interface, 1));
     } else if (std::strcmp(interface, xdg_wm_base_interface.name) == 0) {
       state.wmBase =
           static_cast<xdg_wm_base*>(wl_registry_bind(registry, name, &xdg_wm_base_interface, std::min(version, 6U)));
@@ -799,6 +821,9 @@ int main(int argc, char** argv) {
   destroyBuffer(state.childBuffer);
   if (state.pointer != nullptr) {
     wl_pointer_release(state.pointer);
+  }
+  if (state.activation != nullptr) {
+    xdg_activation_v1_destroy(state.activation);
   }
   if (state.wmBase != nullptr) {
     xdg_wm_base_destroy(state.wmBase);
