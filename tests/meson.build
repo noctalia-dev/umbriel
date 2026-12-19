@@ -571,6 +571,14 @@ xwayland_cursor_client = executable(
   dependencies: [xcb_dep, xcb_render_dep, wlroots_dep],
 )
 
+# Presents full-window pixmaps back to back through X Present and logs each completion, so a check can measure the
+# frame-callback rate Xwayland sees for a window.
+xwayland_present_client = executable(
+  'xwayland-present-client',
+  ['harness/clients/xwayland_present_client.cpp'],
+  dependencies: [xcb_dep, dependency('xcb-present')],
+)
+
 # Reads the XSETTINGS manager's selection and settings property on DISPLAY.
 xsettings_client = executable(
   'xsettings-client',
@@ -684,6 +692,7 @@ harness_client_targets = [
   xwayland_selection_client,
   xwayland_shape_client,
   xwayland_cursor_client,
+  xwayland_present_client,
   xsettings_client,
   wayland_cursor_client,
   output_management_client,

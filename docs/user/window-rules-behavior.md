@@ -87,7 +87,7 @@ match.app_id = "^obs$"
 background_render = true
 ```
 
-A window that no output shows, on another workspace, in a hidden tab, or in a hidden scratchpad, is told it is suspended and can stop drawing. Applications that tie other work to drawing can stall. This keeps them running as if shown, at the cost of the CPU and GPU time they spend drawing.
+A window that no output shows, on another workspace, in a hidden tab, or in a hidden scratchpad, is told it is suspended and can stop drawing. Applications that tie other work to drawing can stall. This keeps them running as if shown, at the cost of the CPU and GPU time they spend drawing. It also covers a window on the active workspace that is scrolled out of view or fully covered, except while the session is locked or its output is powered off.
 
 ## Hide a window from screenshots
 
