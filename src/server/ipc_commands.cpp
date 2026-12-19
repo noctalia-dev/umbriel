@@ -1670,7 +1670,7 @@ namespace umbriel {
     return nlohmann::json{
         {"ok",
          {
-             {"base", configoverrides::documentWithDefaults(store.base())},
+             {"base", configoverrides::activeDocument(store.base(), store.baseConfig())},
              {"overrides", configoverrides::toJson(store.persistedOverrides())},
              {"runtime_overrides", configoverrides::toJson(store.overrides())},
              {"effective", configoverrides::activeDocument(store.effective(), store.config())},

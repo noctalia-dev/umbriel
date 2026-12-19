@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <fcntl.h>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <linux/input-event-codes.h>
 #include <optional>
@@ -6246,6 +6247,33 @@ UMBRIEL_TEST(activeDocumentReportsDefaultsAndOverrides) {
   CHECK(store.applyOverrides({}, false, errors).success);
 }
 
+UMBRIEL_TEST(configDocumentsReportOneFormForEverySpelling) {
+  namespace overrides = umbriel::configoverrides;
+  const TempConfig file;
+  const std::string path = file.path().string();
+  ConfigStore& store = umbriel::configStore();
+  const std::vector<std::string> key{"layout", "new_exits_fullscreen"};
+  const nlohmann::json all{"tiled", "floating", "pinned"};
+  for (const auto& [written, reported] : std::initializer_list<std::pair<std::string_view, nlohmann::json>>{
+           {R"("all")", all},
+           {R"(["all"])", all},
+           {R"(["pinned", "tiled", "floating"])", all},
+           {R"("floating")", nlohmann::json{"floating"}},
+           {R"(["floating", "tiled"])", nlohmann::json{"tiled", "floating"}},
+           {"[]", nlohmann::json::array()},
+       }) {
+    file.write(std::format("[layout]\nnew_exits_fullscreen = {}\n", written));
+    store.load(path.c_str());
+    // The base layer reports the handwritten value in the same form as the active one.
+    for (const auto& document :
+         {overrides::activeDocument(store.base(), store.baseConfig()),
+          overrides::activeDocument(store.effective(), store.config())}) {
+      const auto* value = overrides::find(document, key);
+      CHECK(value != nullptr && *value == reported);
+    }
+  }
+}
+
 UMBRIEL_TEST(globalShortcutOverridesMergeByApplicationAndShortcutWithoutChangingChordText) {
   const TempConfig file;
   file.writeInclude(R"(
@@ -6414,7 +6442,7 @@ UMBRIEL_TEST(persistedOverridesLayerWatchAndAtomicCommit) {
   CHECK(store.commitPersistedOverrides(overrideOf("layout.gap", "24"), true, errors).success);
   CHECK_EQ(store.config().layout.gap, 24);
   CHECK(std::filesystem::exists(overridesPath));
-  const auto baseDoc = overrides::documentWithDefaults(store.base());
+  const auto baseDoc = overrides::activeDocument(store.base(), store.baseConfig());
   const auto activeDoc = overrides::activeDocument(store.effective(), store.config());
   CHECK_EQ(baseDoc["layout"]["gap"], 10);
   CHECK_EQ(activeDoc["layout"]["gap"], 24);
