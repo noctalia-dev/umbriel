@@ -41,6 +41,7 @@ namespace umbriel {
           eventsTable(),
           workspaceSettingsTable(),
           screencastTable(),
+          screenshotTable(),
           inputTable(),
           outputTable(),
           keybindsTable(),

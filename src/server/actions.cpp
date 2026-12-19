@@ -577,6 +577,10 @@ namespace umbriel {
     }
 
     // Session
+    bool actionScreenshot(Server& server, const Keybind& bind, std::string* error) {
+      return server.takeScreenshot(bind, error);
+    }
+
     bool actionSpawn(Server& server, const Keybind& bind, std::string* /*error*/) {
       const auto* arg = payloadIf<SpawnArg>(bind);
       server.spawn(
@@ -2696,6 +2700,10 @@ namespace umbriel {
         &actionWorkspaceArrange,
         &actionWorkspaceReturnHome,
         &actionSpawn,
+        &actionScreenshot,
+        &actionScreenshot,
+        &actionScreenshot,
+        &actionScreenshot,
     };
 
     consteval bool everyActionHasHandler() {

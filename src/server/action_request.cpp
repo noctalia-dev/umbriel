@@ -234,6 +234,20 @@ namespace umbriel {
           return std::nullopt;
         }
         return std::monostate{};
+      case ActionArgKind::Screenshot:
+      case ActionArgKind::ScreenshotOutput: {
+        ScreenshotArg arg;
+        if (!(spec.argKind == ActionArgKind::ScreenshotOutput ? fields.only({"output", "pipe"}) : fields.only({"pipe"}))
+            || !fields.string("output", false, arg.output)
+            || !fields.string("pipe", false, arg.pipe)) {
+          return std::nullopt;
+        }
+        if (!arg.valid()) {
+          fields.fail("invalid pipe command");
+          return std::nullopt;
+        }
+        return arg;
+      }
       case ActionArgKind::Command: {
         SpawnArg arg;
         if (!fields.only({"command"}) || !fields.string("command", true, arg.command)) {
@@ -523,6 +537,9 @@ namespace umbriel {
           using Arg = std::decay_t<decltype(arg)>;
           if constexpr (std::is_same_v<Arg, SpawnArg>) {
             request["command"] = arg.command;
+          } else if constexpr (std::is_same_v<Arg, ScreenshotArg>) {
+            putIfSet(request, "output", arg.output);
+            putIfSet(request, "pipe", arg.pipe);
           } else if constexpr (std::is_same_v<Arg, SubmapArg>) {
             request["submap"] = arg.name;
           } else if constexpr (std::is_same_v<Arg, FractionArg>) {

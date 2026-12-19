@@ -357,6 +357,17 @@ UMBRIEL_TEST(flagValuesCompleteFromTheMatchingFamily) {
   CHECK(complete({"msg", "workspace-move-to-output", "--window", ""}, values).empty());
 }
 
+UMBRIEL_TEST(screenshotCompletionSeparatesOutputAndCommand) {
+  CompletionValues values;
+  values.outputs = listed({"DP-1"});
+  CHECK_EQ(complete({"msg", "screenshot-output", ""}, values), std::vector<std::string>{"DP-1"});
+  CHECK_EQ(complete({"msg", "screenshot-all", "--"}, values), std::vector<std::string>{"--pipe"});
+  CHECK(complete({"msg", "screenshot-output", "DP-1", "--pipe", "cat", "--"}, values).empty());
+  CompletionOutcome outcome = CompletionOutcome::Candidates;
+  complete({"msg", "screenshot-window", "--pipe", ""}, {}, &outcome);
+  CHECK(outcome == CompletionOutcome::DelegateCommand);
+}
+
 UMBRIEL_TEST(spawnDelegatesToTheShell) {
   // The first tail word is a command name; once it is given, the rest of the line belongs to that command.
   CompletionOutcome outcome = CompletionOutcome::Candidates;

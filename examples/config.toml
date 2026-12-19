@@ -65,6 +65,15 @@ files = []
 # disable_dynamic_confirmation = true
 
 # ==============================================================================
+# Screenshot
+# Standalone captures only. Other tools use their own settings.
+# [screenshot]
+# freeze_screen = true
+# path = "~/Pictures/Screenshots/%Y-%m-%d_%H-%M-%S.png"
+# save_to_file = true
+# copy_to_clipboard = true
+
+# ==============================================================================
 # Outputs
 # Outputs are machine-specific. Run `umbriel outputs` to find names and modes.
 # With `--overrides`, a settings client can preview display changes for 15 seconds before saving.
@@ -223,6 +232,12 @@ numlock_toggle = true
 # "Mod+Space" = "unbind"
 
 # Applications and session
+# "Print" = "screenshot-output"
+# "Mod+Print" = "screenshot-region"
+# "Shift+Print" = "screenshot-all"
+# "Ctrl+Print" = "screenshot-window"
+# "Alt+Print" = "screenshot-output DP-1"
+
 "Mod+Return" = { action = "spawn kitty", repeat = false }
 "Mod" = "spawn noctalia msg panel-toggle launcher"
 "Mod+Q" = { action = "window-close", repeat = false }

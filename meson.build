@@ -128,6 +128,7 @@ pixman_dep = dependency('pixman-1', version: '>=0.43.0')
 tomlplusplus_dep = dependency('tomlplusplus')
 nlohmann_json_dep = dependency('nlohmann_json')
 cairo_dep = dependency('cairo')
+png_dep = dependency('libpng')
 pangocairo_dep = dependency('pangocairo')
 libdrm_dep = dependency('libdrm', version: '>=2.4.129')
 libdisplay_info_dep = dependency('libdisplay-info', version: '>=0.3.0')
@@ -192,6 +193,19 @@ global_shortcuts_protocol_c = custom_target(
   'umbriel-global-shortcuts-v1-protocol.c',
   input: 'protocols/umbriel-global-shortcuts-v1.xml',
   output: 'umbriel-global-shortcuts-v1-protocol.c',
+  command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+)
+
+screenshot_server_h = custom_target(
+  'umbriel-screenshot-v1-server-protocol.h',
+  input: 'protocols/umbriel-screenshot-v1.xml',
+  output: 'umbriel-screenshot-v1-server-protocol.h',
+  command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+)
+screenshot_protocol_c = custom_target(
+  'umbriel-screenshot-v1-protocol.c',
+  input: 'protocols/umbriel-screenshot-v1.xml',
+  output: 'umbriel-screenshot-v1-protocol.c',
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
 
@@ -944,6 +958,9 @@ core_sources = files(
   'src/server/syncobj_superseded_release.cpp',
   'src/server/syncobj_unmap_release.cpp',
   'src/server/actions.cpp',
+  'src/server/screenshot.cpp',
+  'src/server/screenshot_protocol.cpp',
+  'src/scene/region_overlay.cpp',
   'src/server/effects.cpp',
   'src/output/output.cpp',
   'src/output/scanout_surface.cpp',
@@ -1058,6 +1075,7 @@ umbriel_core_deps = [
   pixman_dep,
   tomlplusplus_dep,
   cairo_dep,
+  png_dep,
   pangocairo_dep,
   libdrm_dep,
   libdisplay_info_dep,
@@ -1081,6 +1099,8 @@ umbriel_core = static_library(
     input_capture_protocol_c,
     global_shortcuts_server_h,
     global_shortcuts_protocol_c,
+    screenshot_server_h,
+    screenshot_protocol_c,
     capture_scale_server_h,
     capture_scale_protocol_c,
     output_region_capture_server_h,

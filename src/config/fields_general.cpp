@@ -495,6 +495,17 @@ namespace umbriel {
     return registry::table("workspaces", &Config::workspaces, workspaceSettingFields());
   }
 
+  registry::Field<Config> screenshotTable() {
+    using S = Config::Screenshot;
+    static const registry::Fields<S> fields{
+        registry::text("path", &S::path),
+        registry::boolean("freeze_screen", &S::freezeScreen),
+        registry::boolean("copy_to_clipboard", &S::copyToClipboard),
+        registry::boolean("save_to_file", &S::saveToFile),
+    };
+    return registry::table("screenshot", &Config::screenshot, fields);
+  }
+
   registry::Field<Config> screencastTable() {
     return registry::table("screencast", &Config::screenCast, screenCastFields());
   }

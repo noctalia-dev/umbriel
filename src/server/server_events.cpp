@@ -370,6 +370,7 @@ namespace umbriel {
         group->cancelReveal();
       }
     }
+    m_screenshots.cancel();
     m_renderer = newRenderer;
     m_allocator = newAllocator;
     effectRegistry().prepare(m_renderer);

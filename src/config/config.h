@@ -1361,6 +1361,14 @@ namespace umbriel {
       bool operator==(const Workspaces&) const = default;
     } workspaces;
 
+    struct Screenshot {
+      bool freezeScreen = true;
+      std::string path = "~/Pictures/Screenshots/%Y-%m-%d_%H-%M-%S.png";
+      bool copyToClipboard = true;
+      bool saveToFile = true;
+      bool operator==(const Screenshot&) const = default;
+    } screenshot;
+
     struct ScreenCast {
       // Allow target-changing actions immediately. By default, the first such
       // action during a share requires explicit confirmation.

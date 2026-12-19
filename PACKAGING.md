@@ -71,7 +71,7 @@ The archive is linked as a whole so its internal utility symbols survive distrib
 - pixman 0.43 or newer
 - libdrm 2.4.129 or newer
 - libdisplay-info 0.3 or newer
-- Cairo and PangoCairo
+- Cairo, PangoCairo and libpng
 - tomlplusplus
 - nlohmann-json
 - xcb, xcb-icccm, xcb-ewmh, and xcb-shape

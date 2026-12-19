@@ -43,6 +43,16 @@ namespace umbriel {
       m_clientPointerPress.reset();
     }
     noteActivity();
+    if (m_server->selectingRegion()) {
+      m_server->notifyInputActivity();
+      if (pressed) {
+        m_swallowedButtons.push_back(button);
+      } else {
+        std::erase(m_swallowedButtons, button);
+      }
+      m_server->regionButton(button, pressed);
+      return;
+    }
     if (pressed) {
       m_server->notePointerHover(nullptr);
       m_server->notifyInputActivity();
