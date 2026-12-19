@@ -17,6 +17,7 @@ namespace umbriel {
     std::string outputMake;
     std::string outputModel;
     std::string outputSerial;
+    bool reconnectByConnector = false;
     std::string workspaceName;
     size_t workspaceIndex = 0;
     bool workspaceNamed = false;
@@ -32,6 +33,14 @@ namespace umbriel {
           .model = outputModel,
           .serial = outputSerial,
       };
+    }
+
+    OutputIdentity reconnectIdentity() const {
+      OutputIdentity result = identity();
+      if (reconnectByConnector) {
+        result.serial = {};
+      }
+      return result;
     }
   };
 
