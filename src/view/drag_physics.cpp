@@ -6,7 +6,7 @@
 namespace umbriel {
   namespace {
     // The sheet's spring model is tuned through DragPhysics::Tuning
-    // ([animation.windows_drag]); only the integration and stability
+    // ([animation.windows_drag], shared with [animation.windows_resize]); only the integration and stability
     // constants live here.
     constexpr double kStep = 1.0 / 240.0;
     // Below these the sheet reads as at rest, and settling ends the frame stream.
@@ -77,6 +77,10 @@ namespace umbriel {
     m_height = height;
     setGrab(grabX, grabY);
     constrain();
+  }
+
+  std::array<float, 2> DragPhysics::resizePin(ResizeAxes axes) {
+    return {0.5F - 0.5F * static_cast<float>(axes.x), 0.5F - 0.5F * static_cast<float>(axes.y)};
   }
 
   std::array<float, 2>
@@ -177,6 +181,13 @@ namespace umbriel {
     }
     constrain();
     m_active = true;
+  }
+
+  void DragPhysics::moveResize(float dw, float dh, ResizeAxes axes) {
+    if (!std::isfinite(dw) || !std::isfinite(dh)) {
+      return;
+    }
+    move(dw * static_cast<float>(axes.x) * kResizeResponse, dh * static_cast<float>(axes.y) * kResizeResponse);
   }
 
   void DragPhysics::release() {
