@@ -728,6 +728,7 @@ namespace umbriel {
     void clearCaptureSources();
     void updateBorderGeometry();
     void updateBorderGeometry(int contentWidth, int contentHeight);
+    void setAttachedEdges(std::uint32_t edges);
     ClientSize chromeContentSize() const;
     // Lay the chrome attachment out around content of that size, which is remembered for later relayouts.
     void layoutChromeAttachment(int contentWidth, int contentHeight);

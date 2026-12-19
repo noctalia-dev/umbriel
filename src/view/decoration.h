@@ -7,10 +7,12 @@
 #include "scene/surface_shadow.h"
 
 #include <array>
+#include <cstdint>
 #include <utility>
 #include <vector>
 
 struct wlr_scene_border;
+struct wlr_scene_rect;
 struct wlr_scene_tree;
 struct wlr_surface;
 
@@ -30,7 +32,8 @@ namespace umbriel {
     wlr_scene_tree* borderTree() const { return m_borderTree; }
     void setBordersEnabled(bool enabled);
     void updateBorderGeometry(int contentWidth, int contentHeight, const ChromeFrame& frame);
-    // `alpha` premultiplies the border color so a fading view's ring fades with it.
+    // `alpha` premultiplies the border color (and the attached-corner mask from `m_borderColors.unfocused`) so a
+    // fading view's ring and corner mask fade with it.
     void setBorderRawColors(const std::array<float, 4>& inner, const std::array<float, 4>& outer, float alpha);
     // [colors.border] with the last applied rule's overrides.
     const Config::Colors::Border& borderColors() const { return m_borderColors; }
@@ -42,6 +45,9 @@ namespace umbriel {
     // Transparent margin a border effect paints into. True when it changed.
     bool setBorderPadding(int padding);
     int borderPadding() const { return m_borderPadding; }
+    // `WLR_EDGE_*` bitmask of tiled edges touching an adjacent tiled window. True when changed.
+    bool setAttachedEdges(std::uint32_t edges);
+    std::uint32_t attachedEdges() const { return m_attachedEdges; }
     // Copy the border into a close-animation snapshot tree, using its currently drawn straight colors and opacity.
     void snapshotBorders(
         wlr_scene_tree* snapshot, const std::array<float, 4>& innerColor, const std::array<float, 4>& outerColor,
@@ -93,11 +99,13 @@ namespace umbriel {
   private:
     wlr_scene_tree* m_borderTree = nullptr;
     wlr_scene_border* m_border = nullptr;
+    wlr_scene_rect* m_cornerMask = nullptr;
     Config::Colors::Border m_borderColors = config().colors.border;
     int m_borderWidth = config().appearance.borderWidth;
     int m_outerBorderWidth = config().appearance.outerBorderWidth;
     int m_cornerRadius = config().appearance.cornerRadius;
     int m_borderPadding = 0;
+    std::uint32_t m_attachedEdges = 0;
     std::optional<bool> m_ruleShadow;
     SurfaceBlur m_blur;
     SurfaceBlurOptions m_blurOptions;

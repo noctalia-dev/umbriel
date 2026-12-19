@@ -5,6 +5,7 @@
 #include "core/log.h"
 #include "input/cursor.h"
 #include "input/seat.h"
+#include "layout/attached_edges.h"
 #include "layout/dwindle.h"
 #include "layout/master.h"
 #include "layout/scrolling.h"
@@ -1588,8 +1589,43 @@ namespace umbriel {
     // border, struts, and the usable area.
     for (View* view : m_views) {
       if (view != nullptr && !view->tiled()) {
+        view->setAttachedEdges(WLR_EDGE_NONE);
         view->refitFloatingMaximized();
         view->refitFloatingRegion();
+      }
+    }
+    if (m_layoutMode == LayoutMode::Stacking) {
+      for (View* view : m_views) {
+        if (view != nullptr) {
+          view->setAttachedEdges(WLR_EDGE_NONE);
+        }
+      }
+    } else {
+      std::vector<View*> tiledViews;
+      std::vector<wlr_box> tileBoxes;
+      for (View* view : m_views) {
+        if (view == nullptr || !view->tiled()) {
+          continue;
+        }
+        if (!view->mapped()
+            || view->scheduledFullscreen()
+            || view->maximizedToEdges()
+            || m_layout->columnOf(view) < 0) {
+          view->setAttachedEdges(WLR_EDGE_NONE);
+          continue;
+        }
+        tiledViews.push_back(view);
+        wlr_box outer = m_layout->targetBox(view);
+        const int border = view->borderInset();
+        outer.x -= border;
+        outer.y -= border;
+        outer.width += 2 * border;
+        outer.height += 2 * border;
+        tileBoxes.push_back(outer);
+      }
+      const std::vector<std::uint32_t> attached = computeAttachedEdges(tileBoxes);
+      for (std::size_t i = 0; i < tiledViews.size(); ++i) {
+        tiledViews[i]->setAttachedEdges(attached[i]);
       }
     }
     // The map-time IPC event can fire before this arrange runs, leaving the previous window positions in the listing.
