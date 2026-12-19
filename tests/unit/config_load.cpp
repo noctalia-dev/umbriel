@@ -6613,4 +6613,58 @@ UMBRIEL_TEST(persistedOverridesRejectRootIncludeAndSymlinkAliases) {
   std::filesystem::remove(symlinkAlias);
 }
 
+UMBRIEL_TEST(titleBarActionDefaultsAndOverrides) {
+  const TempConfig file;
+  file.write("[appearance.title_bar]\nmode = \"on\"\n");
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  CHECK(store.reload().success);
+  const auto& defaults = store.config().appearance.titleBar.actions;
+  CHECK(defaults.doubleClick.has_value());
+  CHECK_EQ(defaults.doubleClick->action, umbriel::KeybindAction::ToggleMaximize);
+  CHECK(!defaults.middleClick.has_value());
+  CHECK(!defaults.rightClick.has_value());
+  CHECK(!defaults.scrollUp.has_value());
+  CHECK(!defaults.scrollDown.has_value());
+
+  file.write(
+      "[appearance.title_bar.actions]\n"
+      "double_click = \"\"\n"
+      "middle_click = \"window-close\"\n"
+      "right_click = \"window-toggle-floating\"\n"
+      "scroll_up = \"workspace-previous\"\n"
+      "scroll_down = \"workspace-next\"\n"
+  );
+  CHECK(store.reload().success);
+  const auto& custom = store.config().appearance.titleBar.actions;
+  CHECK(!custom.doubleClick.has_value());
+  CHECK(custom.middleClick.has_value());
+  CHECK_EQ(custom.middleClick->action, umbriel::KeybindAction::WindowClose);
+  CHECK(custom.rightClick.has_value());
+  CHECK_EQ(custom.rightClick->action, umbriel::KeybindAction::ToggleFloating);
+  CHECK(custom.scrollUp.has_value());
+  CHECK_EQ(custom.scrollUp->action, umbriel::KeybindAction::WorkspacePrevious);
+  CHECK(custom.scrollDown.has_value());
+  CHECK_EQ(custom.scrollDown->action, umbriel::KeybindAction::WorkspaceNext);
+
+  file.write("[appearance.title_bar.actions]\nmiddle_click = \"not-a-real-action\"\n");
+  CHECK(store.reload().success);
+  CHECK(!store.config().appearance.titleBar.actions.middleClick.has_value());
+  CHECK(containsDiagnostic(store, "invalid appearance.title_bar.actions.middle_click"));
+
+  file.write(
+      "[[scratchpad]]\n"
+      "name = \"term\"\n"
+      "[appearance.title_bar.actions]\n"
+      "middle_click = \"scratchpad-toggle term\"\n"
+  );
+  CHECK(store.reload().success);
+  CHECK(store.config().appearance.titleBar.actions.middleClick.has_value());
+  CHECK_EQ(store.config().appearance.titleBar.actions.middleClick->action, umbriel::KeybindAction::ScratchpadToggle);
+  const auto* scratchpadArg =
+      umbriel::payloadIf<umbriel::ScratchpadArg>(*store.config().appearance.titleBar.actions.middleClick);
+  CHECK(scratchpadArg != nullptr);
+  CHECK_EQ(scratchpadArg->name, "term");
+}
+
 int main() { return RUN_TESTS(); }

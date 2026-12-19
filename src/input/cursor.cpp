@@ -251,7 +251,11 @@ namespace umbriel {
   }
 
   void Cursor::attachInputDevice(wlr_input_device* device) { wlr_cursor_attach_input_device(m_cursor, device); }
-  void Cursor::resetWheelAccumulation() { m_wheelAccum[0] = m_wheelAccum[1] = 0; }
+  void Cursor::resetWheelAccumulation() {
+    m_wheelAccum[0] = m_wheelAccum[1] = 0;
+    m_titleBarWheelAccum = 0.0;
+    m_titleBarWheelView = nullptr;
+  }
 
   void Cursor::handleDataDragStarted() {
     m_server->notePointerHover(nullptr);
@@ -1217,6 +1221,8 @@ namespace umbriel {
         const int axis = overviewVertical ? 0 : 1;
         const double factor =
             overviewVertical ? config().overview.scrollFactorVertical : config().overview.scrollFactorHorizontal;
+        m_titleBarWheelAccum = 0.0;
+        m_titleBarWheelView = nullptr;
         m_wheelAccum[axis] +=
             (event->delta_discrete != 0 ? static_cast<double>(event->delta_discrete) / 120.0 : event->delta / 15.0)
             * factor;
@@ -1250,8 +1256,15 @@ namespace umbriel {
     const int orientation = isVertical ? 0 : 1;
     // An unmodified wheel over a tab bar steps through its tabs.
     if (!armed && effective == 0 && scrollTabBar(event, orientation)) {
+      m_titleBarWheelAccum = 0.0;
+      m_titleBarWheelView = nullptr;
       return;
     }
+    if (!armed && effective == 0 && isVertical && scrollTitleBar(event, eventDir == WheelDirection::Up)) {
+      return;
+    }
+    m_titleBarWheelAccum = 0.0;
+    m_titleBarWheelView = nullptr;
     if (!armed) {
       m_wheelAccum[orientation] = 0;
       wlr_surface* focused = m_server->seat()->wlr()->pointer_state.focused_surface;
@@ -1306,6 +1319,77 @@ namespace umbriel {
       accumulated -= direction;
       if (View* target = workspace->tabs().stepFrom(hit->tab, direction)) {
         m_server->focusView(target, FocusReason::PointerPress);
+      }
+    }
+    return true;
+  }
+
+  bool Cursor::scrollTitleBar(const wlr_pointer_axis_event* event, bool up) {
+    wlr_seat* seat = m_server->seat()->wlr();
+    if ((event->delta == 0 && event->delta_discrete == 0)
+        || !isPassthrough()
+        || m_server->sessionLocked()
+        || m_server->exclusiveKeyboardLayer() != nullptr
+        || (m_server->overview() != nullptr && m_server->overview()->active())
+        || pointerFocusPinned()
+        || seat->drag != nullptr
+        || wlr_seat_pointer_has_grab(seat)) {
+      return false;
+    }
+    const auto& titleBar = config().appearance.titleBar;
+    const auto& action = up ? titleBar.actions.scrollUp : titleBar.actions.scrollDown;
+    if (!action) {
+      return false;
+    }
+    const auto hit = m_server->ssdFrameAt(m_cursor->x, m_cursor->y);
+    if (!hit || hit->part != SsdFramePart::TitleBar || hit->view->blocked()) {
+      return false;
+    }
+    View* target = hit->view;
+    if (m_titleBarWheelView != target) {
+      m_titleBarWheelAccum = 0.0;
+      m_titleBarWheelView = target;
+    }
+    const Keybind bind = *action;
+    const double step =
+        event->delta_discrete != 0 ? static_cast<double>(event->delta_discrete) / 120.0 : event->delta / 15.0;
+    double& accumulated = m_titleBarWheelAccum;
+    if (accumulated != 0.0 && std::signbit(accumulated) != std::signbit(step)) {
+      accumulated = 0.0;
+    }
+    accumulated += step;
+    const int notches = static_cast<int>(std::abs(accumulated));
+    if (notches > 0) {
+      accumulated -= std::copysign(static_cast<double>(notches), accumulated);
+      if (!target->inputDelegate()->acceptsKeyboardFocus()) {
+        return true;
+      }
+      m_server->focusView(target, FocusReason::PointerPress);
+      if (seat->keyboard_state.focused_surface != target->inputDelegate()->rootSurface()) {
+        return true;
+      }
+      for (int i = 0; i < notches; ++i) {
+        if (i > 0) {
+          if (!isPassthrough()
+              || m_server->sessionLocked()
+              || m_server->exclusiveKeyboardLayer() != nullptr
+              || (m_server->overview() != nullptr && m_server->overview()->active())
+              || pointerFocusPinned()
+              || seat->drag != nullptr
+              || wlr_seat_pointer_has_grab(seat)) {
+            break;
+          }
+          const auto current = m_server->ssdFrameAt(m_cursor->x, m_cursor->y);
+          if (!current
+              || current->view != target
+              || current->part != SsdFramePart::TitleBar
+              || target->blocked()
+              || !target->inputDelegate()->acceptsKeyboardFocus()
+              || seat->keyboard_state.focused_surface != target->inputDelegate()->rootSurface()) {
+            break;
+          }
+        }
+        m_server->executeAction(bind);
       }
     }
     return true;

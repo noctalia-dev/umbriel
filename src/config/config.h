@@ -996,6 +996,18 @@ namespace umbriel {
         bool buttonBackground = true;
         // Read from the title outward: the last one sits at the bar's edge.
         std::vector<TitleBarButton> buttons{TitleBarButton::Minimize, TitleBarButton::Maximize, TitleBarButton::Close};
+        struct Actions {
+          std::optional<Keybind> doubleClick = [] {
+            Keybind bind;
+            bind.action = KeybindAction::ToggleMaximize;
+            return bind;
+          }();
+          std::optional<Keybind> middleClick;
+          std::optional<Keybind> rightClick;
+          std::optional<Keybind> scrollUp;
+          std::optional<Keybind> scrollDown;
+          bool operator==(const Actions&) const = default;
+        } actions;
         TitleBarButtonGeometry buttonGeometry() const {
           return {.size = buttonSize, .gap = buttonGap, .padding = buttonPadding};
         }
