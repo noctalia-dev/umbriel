@@ -171,7 +171,7 @@ namespace umbriel {
   } // namespace
 
   Ipc::Ipc(Server& server, const std::string& waylandSocketName)
-      : m_server(&server), m_windowsPacer(snapshotPacer(EventWindows, windowsEvent)),
+      : m_server(&server), m_outputPreview(server), m_windowsPacer(snapshotPacer(EventWindows, windowsEvent)),
         m_workspacesPacer(snapshotPacer(EventWorkspaces, workspacesEvent)),
         m_layersPacer(snapshotPacer(EventLayers, layersEvent)),
         m_outputsPacer(snapshotPacer(EventOutputs, outputsEvent)) {
@@ -679,6 +679,15 @@ namespace umbriel {
     }
     if (cmd == "action") {
       return IpcCommands::action(*m_server, req).dump();
+    }
+    if (cmd == "output-preview") {
+      return m_outputPreview.start(req).dump();
+    }
+    if (cmd == "output-confirm" || cmd == "output-revert") {
+      return m_outputPreview.finish(req, cmd == "output-confirm").dump();
+    }
+    if (cmd == "config-overrides") {
+      return IpcCommands::configOverrides(*m_server, req).dump();
     }
     if (cmd == "subscribe") {
       if (!req.contains("events") || !req["events"].is_array() || req["events"].empty()) {

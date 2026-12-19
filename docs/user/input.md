@@ -48,14 +48,16 @@ In `"window"` tracking, a window that has never had focus starts on the first la
 
 ### Several layouts
 
-Bind `keyboard-layout-next` to cycle the configured layouts; scripts can run `umbriel msg keyboard-layout-next`.
+Bind `keyboard-layout-next` to cycle the configured layouts, or `keyboard-layout-set <index>` to select one by its position in that list, counted from 1; a negative index counts from the end. Scripts can run the same actions through `umbriel msg`.
 
 ```toml
 [keybinds]
 "Mod+Shift+K" = "keyboard-layout-next"
+"Mod+Shift+1" = "keyboard-layout-set 1"
+"Mod+Shift+2" = "keyboard-layout-set 2"
 ```
 
-`umbriel keyboard-layouts` lists the layouts and marks the active one with `*`. Virtual keyboards from applications keep their own keymap.
+`umbriel keyboard-layouts` lists the layouts in index order and marks the active one with `*`. Virtual keyboards from applications keep their own keymap.
 
 ## Touchpad
 

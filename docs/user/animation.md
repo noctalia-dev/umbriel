@@ -47,6 +47,7 @@ enabled = true
 curve = "spring:1,800"
 dim = 0.8
 blur = false
+blur_strength = 1.0
 
 [animation.dialogs]
 enabled = true
@@ -86,7 +87,7 @@ Each event other than `windows_drag` also accepts `enabled`, `duration_ms`, and 
 | `[animation.windows_opacity]`  | none, and no `effect`                                               | Focus changes to window-rule opacity and backdrop blur                         |
 | `[animation.workspaces]`       | `style`                                                             | Workspace switching                                                            |
 | `[animation.overview]`         | `workspace_curve`                                                   | Overview opening, closing, and filmstrip movement                              |
-| `[animation.scratchpad]`       | `dim`, `blur`                                                       | Scratchpad show and hide, a window leaving for its workspace, and its backdrop |
+| `[animation.scratchpad]`       | `dim`, `blur`, `blur_strength`                                      | Scratchpad show and hide, a window leaving for its workspace, and its backdrop |
 | `[animation.dialogs]`          | `dim`, and no `effect`                                              | Shade over a window while a modal dialog is attached to it                     |
 | `[animation.border]`           | none                                                                | Focus-border color                                                             |
 | `[animation.dim_unfocused]`    | `dim`                                                               | Unfocused window dimming                                                       |
@@ -105,7 +106,7 @@ When a tiled window closes while `windows_out` is disabled, its last frame stays
 
 `animation.overview.workspace_curve` controls filmstrip movement after wheel, keyboard, and touchpad navigation. A released touchpad gesture keeps the speed the fingers had when its curve is a spring: `[animation.workspaces]` for the workspace switch, `[animation.overview]` for the overview and spread open and close, and `workspace_curve` for the filmstrip. Any other curve starts from rest.
 
-Scratchpad `dim` and `blur` remain active without a fade when animation is disabled. `dim` is the opacity of the black layer over the output behind a visible scratchpad; `blur` blurs it when `[appearance.blur]` is enabled.
+Scratchpad `dim` and `blur` remain active without a fade when animation is disabled. `dim` is the opacity of the black layer over the output behind a visible scratchpad; `blur` blurs it when `[appearance.blur]` is enabled, and `blur_strength` scales that blur from 0.0 (none) to 1.0 (the full `[appearance.blur]` strength).
 
 A window leaving a scratchpad for a workspace fades in there over the same curve that hid it, starting transparent even when the pad was on screen. A move to a workspace that is not active, and a restore that an output loss or a removed `[[scratchpad]]` performs, show the window at full opacity instead.
 

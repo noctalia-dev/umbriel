@@ -31,10 +31,25 @@ namespace umbriel {
 
   } // namespace
 
-  void Server::applyConfig(const ConfigEffects& effects) {
-    if (!effects.any()) {
-      return;
+  bool Server::applyOutputPreview() {
+    m_overview->forceClose();
+    return applyConfig({.outputState = true, .tearingPolicy = true, .directScanoutPolicy = true}, true);
+  }
+
+  void Server::acceptOutputPreview(ConfigReloadResult result) {
+    // The preview has already committed the display modes. Apply the remaining reload effects once.
+    if (result.effects.outputState) {
+      m_outputEnableOverrides.clear();
+      result.effects.outputState = false;
     }
+    handleConfigReload(result);
+  }
+
+  bool Server::applyConfig(const ConfigEffects& effects, bool preview) {
+    if (!effects.any()) {
+      return true;
+    }
+    bool applied = true;
     // Settle every interaction whose meaning depends on the workspace axis or the
     // layout objects about to be replaced, while those still exist.
     if (effects.workspaceLayout || effects.workspaceInventory || effects.outputState) {
@@ -91,10 +106,14 @@ namespace umbriel {
       // A successful output-policy reload is the explicit boundary for
       // temporary output-management choices, including overrides retained for
       // a currently disconnected monitor.
-      m_outputEnableOverrides.clear();
+      if (!preview) {
+        m_outputEnableOverrides.clear();
+      }
       m_deferOutputManagerConfig = true;
       for (const auto& output : m_outputs) {
-        (void)output->applyOutputState();
+        if (!output->applyOutputState()) {
+          applied = false;
+        }
       }
       m_deferOutputManagerConfig = false;
       for (const auto& output : m_outputs) {
@@ -189,9 +208,14 @@ namespace umbriel {
         }
       }
     }
+    return applied;
   }
+
   void Server::handleConfigReload(const ConfigReloadResult& result) {
     if (result.success) {
+      if (m_ipc) {
+        m_ipc->cancelOutputPreview();
+      }
       const bool systemKeymapChanged = m_keyboards->refreshSystemKeymap();
       // Reconfiguring the registry cancels pending shortcut reviews. Keep them alive through cosmetic reloads.
       if (m_globalShortcuts != nullptr
@@ -223,6 +247,15 @@ namespace umbriel {
         fx_renderer_set_nvidia_sync_workaround(m_renderer, config().general.nvidiaSyncWorkaround);
         if (m_xwayland != nullptr) {
           m_xwayland->updatePrimaryOutput();
+        }
+      }
+      if (result.change.appearance) {
+        fx_renderer_set_corner_shape(
+            m_renderer,
+            config().appearance.cornerShape == CornerShape::Circular ? FX_CORNER_SHAPE_CIRCULAR : FX_CORNER_SHAPE_SMOOTH
+        );
+        for (const auto& output : m_outputs) {
+          output->scheduleFullFrame();
         }
       }
       if (systemKeymapChanged && !result.effects.input) {

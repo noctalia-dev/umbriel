@@ -748,6 +748,17 @@ namespace umbriel {
       return server.keyboards().cycleLayout();
     }
 
+    bool actionKeyboardLayoutSet(Server& server, const Keybind& bind, std::string* error) {
+      const auto* arg = payloadIf<IndexArg>(bind);
+      if (arg == nullptr) {
+        return reject(error, "keyboard layout index is required");
+      }
+      if (!server.keyboards().setLayoutByIndex(arg->index)) {
+        return reject(error, "no keyboard layout at index " + std::to_string(arg->index));
+      }
+      return true;
+    }
+
     bool actionShortcutsInhibitToggle(Server& server, const Keybind& /*bind*/, std::string* error) {
       if (server.toggleKeyboardShortcutsInhibit()) {
         return true;
@@ -1078,7 +1089,7 @@ namespace umbriel {
     }
 
     bool actionColumnFocusTab(Server& server, const Keybind& bind, std::string* /*error*/) {
-      const auto* arg = payloadIf<TabIndexArg>(bind);
+      const auto* arg = payloadIf<IndexArg>(bind);
       Workspace* workspace = focusActionWorkspace(server, bind);
       if (arg != nullptr && workspace != nullptr) {
         focusWindowFromNavigation(server, workspace->tabs().indexTarget(arg->index));
@@ -1774,11 +1785,17 @@ namespace umbriel {
       if (group == nullptr) {
         return true;
       }
-      Workspace* target = stepWorkspace(*group, group->active()->index(), Direction);
-      if (target == nullptr || target == group->active()) {
-        return true;
+      Workspace* target = group->active();
+      for (size_t visited = 0; visited < group->workspaceCount(); ++visited) {
+        target = stepWorkspace(*group, target->index(), Direction);
+        if (target == nullptr || target == group->active()) {
+          return true;
+        }
+        if (!config().workspaces.skipEmpty || target->hasViews()) {
+          group->select(target);
+          return true;
+        }
       }
-      group->select(target);
       return true;
     }
 
@@ -2556,6 +2573,7 @@ namespace umbriel {
         &actionScreenCastFollowOutput,
         &actionScreenCastFollowStop,
         &actionKeyboardLayoutNext,
+        &actionKeyboardLayoutSet,
         &actionShortcutsInhibitToggle,
         &actionLayoutScrollDrag,
         &actionLayoutScroll<-1>,

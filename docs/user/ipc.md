@@ -337,6 +337,27 @@ Declare matching uniforms in the screen shader. The compositor supplies only uni
 
 `umbriel config set`, `config get`, and `config unset` manage [runtime overrides](configuration.md#runtime-overrides). Their requests are `{"cmd":"config-set","args":["<key>","<value>"]}`, `{"cmd":"config-get","args":["<key>"]}`, and `{"cmd":"config-unset","args":["<key>"]}` (or `["--all"]`).
 
+`umbriel config dump` (`{"cmd":"config-dump"}`) returns `{"base": ..., "overrides": ..., "runtime_overrides": ..., "effective": ..., "overrides_path": ...}` so a client can inspect the resolved base configuration separately from persisted and runtime overrides. `base` and `effective` report every key, and each value in one form whatever spelling the file used: `new_exits_fullscreen = "all"` reports `["tiled", "floating", "pinned"]`. `overrides` and `runtime_overrides` hold the values as they were written.
+
+`{"cmd":"config-overrides","set":{...},"unset":[...],"unset_all":false}` applies a batch of dotted-key JSON assignments and removals to the `--overrides` file in one transaction: Umbriel validates the candidate without runtime overrides before atomically writing (or removing when empty) the overrides file, then reloads the live configuration. Setting `include` or aliasing the base config or an include is rejected.
+
+### Output previews
+
+With `--overrides <file>`, a client can try a [display configuration](outputs.md#preview-display-changes) before saving. Send one request per line on the control socket. Use the ID from the preview reply in either follow-up request.
+
+```json
+{"cmd":"output-preview","set":{"output.DP-1.scale":1.25,"output.DP-2.position":[2048,0]},"unset":["output.DP-1.mode"]}
+```
+
+Umbriel replies with `{"ok":{"id":1,"timeout_ms":15000}}` after applying the layout. Inspect the live geometry with `outputs`. The saved file and runtime overrides stay unchanged.
+
+- `{"cmd":"output-confirm","id":1}` saves the previewed changes and ends the countdown.
+- `{"cmd":"output-revert","id":1}` restores the previous layout immediately.
+
+Both return `{"ok":null}` on success. A stale ID returns an error. Each request can use a fresh connection. Umbriel reverts after 15 seconds even if the client disconnects. A failed save, a successful configuration reload or a change to the set of connected displays also cancels the preview.
+
+Use the same dotted `set` and `unset` keys as `config-overrides`. An unset previews the underlying value, including automatic placement. Only display settings on connected outputs are accepted. Screen effect selections take effect on confirmation and startup focus applies at the next login. Workspace and layout rules, whole tables and `unset_all` are excluded. At least one display must stay on. Only one preview can run at a time. Clear any temporary `output` overrides first. Output management changes are refused while the preview is active.
+
 ## Shell completions
 
 `umbriel completions <bash|zsh|fish>` prints a completion script. Packages install it for bash, zsh, and fish under `share/bash-completion/completions`, `share/zsh/site-functions`, and `share/fish/vendor_completions.d` with no further setup; an uninstalled build can eval it instead:
@@ -347,7 +368,7 @@ eval "$(umbriel completions zsh)"        # zsh
 umbriel completions fish | source        # fish
 ```
 
-Completion covers every action and its arguments, every IPC subcommand and its flags, the `config` subcommands (`validate`, `schema`, `set`, `get`, `unset`), `subscribe` event names, and `completions` shells. Action arguments complete the vocabulary their parser accepts: layout modes and `toggle` sequences, window regions, stacking anchors, `normal`/`tabbed`, scratchpad and submap names, effect preset and pool names, and `--output`/`--window`/`--index`/`--create`/`--pull`/`--all` flags that the action takes.
+Completion covers every action and its arguments, every IPC subcommand and its flags, the `config` subcommands (`validate`, `schema`, `set`, `get`, `unset`, `dump`), `subscribe` event names, and `completions` shells. Action arguments complete the vocabulary their parser accepts: layout modes and `toggle` sequences, window regions, stacking anchors, `normal`/`tabbed`, scratchpad and submap names, effect preset and pool names, and `--output`/`--window`/`--index`/`--create`/`--pull`/`--all` flags that the action takes.
 
 Configured names (outputs, workspaces, scratchpads, submaps, effect presets and pools) come from the configuration file and need no session. Output names, window ids, workspace names, and effect pool names also come from the running compositor when it answers within a 120 ms budget that covers the whole request (connect, send, and reply); a stopped or absent compositor simply leaves those arguments out. Set `UMBRIEL_COMPLETE_LIVE=0` to skip that query entirely. `umbriel complete -- <word>...` is the callback the scripts use: it prints `candidate<TAB>description` lines, or exits 2 for a path (`-c`) and 3 for a command line (`spawn`, the startup `-s` flag), which the shell completes itself.
 

@@ -309,6 +309,10 @@ void fx_renderer_set_nvidia_sync_workaround(struct wlr_renderer* renderer, bool 
   fx_get_renderer(renderer)->nvidia_sync_workaround = enabled;
 }
 
+void fx_renderer_set_corner_shape(struct wlr_renderer* renderer, enum fx_corner_shape shape) {
+  fx_get_renderer(renderer)->corner_shape = shape;
+}
+
 GLuint fx_renderer_get_buffer_fbo(struct wlr_renderer* wlr_renderer, struct wlr_buffer* wlr_buffer) {
   struct fx_renderer* renderer = fx_get_renderer(wlr_renderer);
   GLuint fbo = 0;
@@ -665,6 +669,7 @@ struct wlr_renderer* fx_renderer_create_egl(struct wlr_egl* egl) {
   const bool is_gles3 = gl_version != NULL && sscanf(gl_version, "OpenGL ES %d", &gles_major) == 1 && gles_major >= 3;
   renderer->is_gles3 = is_gles3;
   renderer->nvidia_sync_workaround = true;
+  renderer->corner_shape = FX_CORNER_SHAPE_SMOOTH;
   wlr_log(WLR_INFO, "GL vendor: %s", glGetString(GL_VENDOR));
   wlr_log(WLR_INFO, "GL renderer: %s", glGetString(GL_RENDERER));
   wlr_log(WLR_INFO, "Supported FX extensions: %s", exts_str);
