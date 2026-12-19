@@ -8,9 +8,9 @@ struct wlr_surface;
 
 namespace umbriel {
 
-  // Wait for GPU completion before composing or pacing a client via frame callbacks. Callback-free
-  // direct scanout can run one buffer ahead: waiting on the current buffer there serializes reuse of
-  // the few swapchain images not held by KMS, while not waiting at all drops GPU-bound mailbox frames.
+  // Composition waits for the current buffer. Direct scanout can run one buffer ahead to avoid
+  // serializing reuse of the few swapchain images not held by KMS. Frame callbacks select the
+  // pacing policy only when no acquire waits are outstanding.
   class SyncobjAcquireBarrier {
   public:
     explicit SyncobjAcquireBarrier(wlr_compositor* compositor);
