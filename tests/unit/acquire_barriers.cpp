@@ -5,6 +5,8 @@
 #include "server/syncobj_superseded_release.h"
 #include "wlr.h"
 
+#include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cstdarg>
 #include <cstdint>
@@ -26,15 +28,23 @@ namespace {
   int transientErrors = 0;
   bool invalidSnapshot = false;
   int exported = -1;
-  wlr_drm_syncobj_timeline acquire{};
+  // Each submission has its own timeline so later frames can finish first.
+  struct Producer {
+    wlr_drm_syncobj_timeline timeline{};
+    bool signalled = false;
+  };
+  std::array<Producer, 5> producers{};
   wlr_drm_syncobj_timeline release{};
   bool explicitSync = false;
-  bool signalled = false;
   uint64_t released = 0;
   uint64_t waitingOn = 0;
   int redundantWaits = 0;
-  std::vector<wlr_drm_syncobj_timeline_waiter*> activeWaiters;
-  wlr_drm_syncobj_timeline_ready_callback readyCallback = nullptr;
+  struct Wait {
+    wlr_drm_syncobj_timeline_waiter* waiter;
+    uint64_t point;
+    wlr_drm_syncobj_timeline_ready_callback ready;
+  };
+  std::vector<Wait> activeWaiters;
 
   void resetGlobals() {
     planes[0] = -1;
@@ -46,12 +56,13 @@ namespace {
     invalidSnapshot = false;
     exported = -1;
     explicitSync = false;
-    signalled = false;
+    for (auto& producer : producers) {
+      producer.signalled = false;
+    }
     released = 0;
     waitingOn = 0;
     redundantWaits = 0;
     activeWaiters.clear();
-    readyCallback = nullptr;
   }
 
   // Exercise the real surface locks and Wayland event loop without requiring a GPU or /dev/sw_sync.
@@ -94,20 +105,42 @@ namespace {
     Fixture(const Fixture&) = delete;
     Fixture& operator=(const Fixture&) = delete;
 
-    void commit(unsigned index, bool withBuffer = true) {
+    void commit(unsigned index, bool withBuffer = true, bool requestFrame = false) {
       auto& pending = surface.pending;
       pending.seq = index + 1;
       pending.buffer = withBuffer ? &buffers[index] : nullptr;
       pending.committed = WLR_SURFACE_STATE_BUFFER;
       pending.cached_state_locks = index == 0 ? 1 : 0;
+      wl_list callback{};
+      if (requestFrame) {
+        wl_list_insert(&pending.frame_callback_list, &callback);
+      }
       wl_signal_emit_mutable(&surface.events.client_commit, &surface);
+      if (requestFrame) {
+        wl_list_remove(&callback);
+      }
       cached[index] = pending;
       wl_list_insert(surface.cached.prev, &cached[index].cached_state_link);
       ++pending.seq;
     }
 
+    void complete(uint64_t point) {
+      producers.at(point - 1).signalled = true;
+      // Signalling a point wakes every waiter on it, including accidental duplicates.
+      for (size_t i = activeWaiters.size(); i > 0; --i) {
+        const Wait wait = activeWaiters[i - 1];
+        if (wait.point == point) {
+          wait.ready(wait.waiter); // Removes this entry.
+        }
+      }
+      wl_event_loop_dispatch_idle(loop);
+    }
+
     ~Fixture() {
-      wl_signal_emit_mutable(&surface.events.destroy, &surface);
+      if (!wl_list_empty(&surface.events.destroy.listener_list)) {
+        wl_signal_emit_mutable(&surface.events.destroy, &surface);
+      }
+      CHECK(activeWaiters.empty());
       wl_client_destroy(client);
       close(sockets[1]);
       wl_display_destroy(display);
@@ -167,7 +200,7 @@ int __wrap_ioctl(int fd, int request, ...) {
 wlr_drm_syncobj_timeline*
 __wrap_umbrielfx_linux_drm_syncobj_state_acquire_point(wlr_surface*, wlr_surface_state* state, uint64_t* point) {
   *point = state->seq;
-  return explicitSync ? &acquire : nullptr;
+  return explicitSync ? &producers.at(*point - 1).timeline : nullptr;
 }
 
 wlr_drm_syncobj_timeline*
@@ -177,7 +210,8 @@ __wrap_umbrielfx_linux_drm_syncobj_state_release_point(wlr_surface*, wlr_surface
 }
 
 bool wlr_drm_syncobj_timeline_check(wlr_drm_syncobj_timeline* timeline, uint64_t point, uint32_t flags, bool* result) {
-  *result = timeline == &release ? point <= released : (flags & DRM_SYNCOBJ_WAIT_FLAGS_WAIT_AVAILABLE) || signalled;
+  *result = timeline == &release ? point <= released
+                                 : (flags & DRM_SYNCOBJ_WAIT_FLAGS_WAIT_AVAILABLE) || producers.at(point - 1).signalled;
   return true;
 }
 
@@ -188,21 +222,21 @@ bool wlr_drm_syncobj_timeline_signal(wlr_drm_syncobj_timeline* timeline, uint64_
 }
 
 bool wlr_drm_syncobj_timeline_waiter_init(
-    wlr_drm_syncobj_timeline_waiter* waiter, wlr_drm_syncobj_timeline*, uint64_t point, uint32_t flags, wl_event_loop*,
-    wlr_drm_syncobj_timeline_ready_callback callback
+    wlr_drm_syncobj_timeline_waiter* waiter, wlr_drm_syncobj_timeline* timeline, uint64_t point, uint32_t flags,
+    wl_event_loop*, wlr_drm_syncobj_timeline_ready_callback callback
 ) {
   if (flags & DRM_SYNCOBJ_WAIT_FLAGS_WAIT_AVAILABLE) {
     ++redundantWaits;
     return false;
   }
   waitingOn = point;
-  activeWaiters.push_back(waiter);
-  readyCallback = callback;
+  CHECK_EQ(timeline, &producers.at(point - 1).timeline);
+  activeWaiters.push_back({waiter, point, callback});
   return true;
 }
 
 void wlr_drm_syncobj_timeline_waiter_finish(wlr_drm_syncobj_timeline_waiter* waiter) {
-  CHECK(std::erase(activeWaiters, waiter) == 1U);
+  CHECK_EQ(std::erase_if(activeWaiters, [waiter](const Wait& wait) { return wait.waiter == waiter; }), 1U);
 }
 
 } // extern "C"
@@ -259,19 +293,23 @@ namespace {
     close(planes[1]);
   }
 
+  struct ScanoutFixture : Fixture {
+    umbriel::ScanoutSurface owner{&output};
+    umbriel::SyncobjAcquireBarrier barrier{&compositor};
+
+    void watch() {
+      explicitSync = true;
+      owner.set(&surface);
+      wl_signal_emit_mutable(&compositor.events.new_surface, &surface);
+    }
+  };
+
 } // namespace
 
 UMBRIEL_TEST(materializedReplacementReleasesItsPredecessorOnlyAfterBarrierUnlock) {
-  // Keep one reference to each process-local timeline while the surface holds its own references.
-  wlr_drm_syncobj_timeline_ref(&acquire);
-  wlr_drm_syncobj_timeline_ref(&release);
-  Fixture f;
-  explicitSync = true;
-  umbriel::ScanoutSurface owner(&f.output);
-  owner.set(&f.surface);
-  umbriel::SyncobjAcquireBarrier barrier(&f.compositor);
+  ScanoutFixture f;
   umbriel::SyncobjSupersededRelease releases(&f.compositor);
-  wl_signal_emit_mutable(&f.compositor.events.new_surface, &f.surface);
+  f.watch();
   f.commit(0);
   f.commit(1);
   wl_event_loop_dispatch_idle(f.loop);
@@ -280,48 +318,115 @@ UMBRIEL_TEST(materializedReplacementReleasesItsPredecessorOnlyAfterBarrierUnlock
   CHECK_EQ(waitingOn, 1U);
   CHECK_EQ(f.cached[1].cached_state_locks, 1U);
   CHECK_EQ(activeWaiters.size(), 1U);
-  if (!activeWaiters.empty()) {
-    signalled = true;
-    readyCallback(activeWaiters.front());
-    wl_event_loop_dispatch_idle(f.loop);
-    CHECK_EQ(f.cached[1].cached_state_locks, 0U);
-    CHECK_EQ(released, 1U);
-  }
+  f.complete(1);
+  CHECK_EQ(f.cached[1].cached_state_locks, 0U);
+  CHECK_EQ(released, 1U);
 }
 
-UMBRIEL_TEST(explicitScanoutPipelinesOnlyCallbackFreeCommits) {
-  wlr_drm_syncobj_timeline_ref(&acquire);
-  Fixture f;
-  explicitSync = true;
-  umbriel::ScanoutSurface owner(&f.output);
-  umbriel::SyncobjAcquireBarrier barrier(&f.compositor);
-  wl_signal_emit_mutable(&f.compositor.events.new_surface, &f.surface);
-
-  // Composited commit waits on its own acquire point (1).
+UMBRIEL_TEST(periodicCallbackDoesNotCollapseTwoMailboxFrames) {
+  ScanoutFixture f;
+  f.watch();
   f.commit(0);
-  CHECK_EQ(waitingOn, 1U);
-  CHECK_EQ(f.cached[0].cached_state_locks, 2U);
+  f.commit(1);
+  f.commit(2, true, true);
+  f.commit(3);
+  f.complete(1);
+  f.complete(2);
+  CHECK_EQ(f.cached[2].cached_state_locks, 0U);
+  CHECK_EQ(f.cached[3].cached_state_locks, 1U);
+  f.complete(3);
+  CHECK_EQ(f.cached[3].cached_state_locks, 0U);
+}
 
-  // Callback-free direct scanout waits on the preceding point (1), not its own (2).
-  owner.set(&f.surface);
+UMBRIEL_TEST(overlappingFrameCallbacksKeepIndependentWaits) {
+  ScanoutFixture f;
+  f.watch();
+  f.commit(0, true, true);
+  f.commit(1, true, true);
+  f.complete(1);
+  CHECK_EQ(f.cached[0].cached_state_locks, 1U); // Parent lock only.
+  CHECK_EQ(f.cached[1].cached_state_locks, 1U);
+  f.complete(2);
+  CHECK_EQ(f.cached[1].cached_state_locks, 0U);
+}
+
+UMBRIEL_TEST(callbackAfterDrainDoesNotReleaseItsSuccessor) {
+  ScanoutFixture f;
+  f.watch();
+  f.commit(0);
+  f.commit(1);
+  f.complete(1);
+  f.commit(2, true, true);
+  f.commit(3);
+  f.complete(3);
+  CHECK_EQ(f.cached[2].cached_state_locks, 0U);
+  CHECK_EQ(f.cached[3].cached_state_locks, 1U);
+  f.complete(4);
+  CHECK_EQ(f.cached[3].cached_state_locks, 0U);
+}
+
+UMBRIEL_TEST(outOfOrderCompletionPreservesOlderPipelineWait) {
+  ScanoutFixture f;
+  f.watch();
+  f.commit(0);
+  f.commit(1);
+  f.commit(2);
+  f.complete(2);
+  CHECK_EQ(f.cached[1].cached_state_locks, 1U);
+  CHECK_EQ(f.cached[2].cached_state_locks, 0U);
+  f.commit(3, true, true);
+  CHECK_EQ(f.cached[3].cached_state_locks, 1U);
+  f.complete(3);
+  CHECK_EQ(f.cached[3].cached_state_locks, 0U);
+  CHECK_EQ(f.cached[1].cached_state_locks, 1U);
+}
+
+UMBRIEL_TEST(destroyReleasesOnlyTheOutstandingAcquireLocks) {
+  ScanoutFixture f;
+  f.watch();
+  f.commit(0, true, true);
+  f.commit(1);
+  CHECK_EQ(activeWaiters.size(), 2U);
+  wl_signal_emit_mutable(&f.surface.events.destroy, &f.surface);
+  CHECK(activeWaiters.empty());
+  CHECK_EQ(f.cached[0].cached_state_locks, 1U); // The parent's lock survives.
+  CHECK_EQ(f.cached[1].cached_state_locks, 0U);
+}
+
+UMBRIEL_TEST(scanoutReentryKeepsCompositedWaitUntilDrain) {
+  ScanoutFixture f;
+  f.watch();
+  f.commit(0);
+  f.commit(1);
+  f.owner.set(nullptr);
+  f.commit(2);
+  f.owner.set(&f.surface);
+  f.commit(3);
+  f.complete(1);
+  f.complete(3);
+  CHECK_EQ(f.cached[2].cached_state_locks, 0U);
+  CHECK_EQ(f.cached[3].cached_state_locks, 1U);
+  f.complete(4);
+  f.commit(4);
+  CHECK_EQ(f.cached[4].cached_state_locks, 0U); // Previous point is already ready.
+}
+
+UMBRIEL_TEST(bufferlessCommitPreservesPredecessorButNullBufferClearsIt) {
+  ScanoutFixture f;
+  f.watch();
+  f.commit(0);
+  f.surface.pending.committed = 0;
+  wl_signal_emit_mutable(&f.surface.events.client_commit, &f.surface);
   f.commit(1);
   CHECK_EQ(waitingOn, 1U);
   CHECK_EQ(f.cached[1].cached_state_locks, 1U);
-
-  // A pending frame callback keeps current-buffer pacing (3) even during direct scanout.
-  wl_list frameCallback{};
-  wl_list_insert(&f.surface.pending.frame_callback_list, &frameCallback);
-  f.commit(2);
-  wl_list_remove(&frameCallback);
-  CHECK_EQ(waitingOn, 3U);
-  CHECK_EQ(f.cached[2].cached_state_locks, 1U);
-
-  // A NULL buffer attach clears the predecessor, so the next scanout commit does not lock on a stale point.
-  f.commit(3, false);
-  waitingOn = 0;
-  f.commit(4);
-  CHECK_EQ(waitingOn, 0U);
-  CHECK_EQ(f.cached[4].cached_state_locks, 0U);
+  f.complete(1);
+  f.commit(2, false);
+  wl_signal_emit_mutable(&f.surface.events.unmap, &f.surface);
+  CHECK(!umbriel::ScanoutSurface::active(&f.surface));
+  f.owner.set(&f.surface);
+  f.commit(3);
+  CHECK_EQ(f.cached[3].cached_state_locks, 0U);
 }
 
 UMBRIEL_TEST(unwatchablePlaneDoesNotDisconnectClientOrStrandTheOtherPlane) {
@@ -334,4 +439,11 @@ UMBRIEL_TEST(partialSnapshotFailureWaitsOnlyForCurrentWriters) {
   checkSnapshotFailure(true);
 }
 
-int main() { return RUN_TESTS(); }
+int main() {
+  // Keep the process-local timelines alive as individual surface references come and go.
+  for (auto& producer : producers) {
+    wlr_drm_syncobj_timeline_ref(&producer.timeline);
+  }
+  wlr_drm_syncobj_timeline_ref(&release);
+  return RUN_TESTS();
+}
