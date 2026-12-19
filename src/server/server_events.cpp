@@ -167,34 +167,77 @@ namespace umbriel {
     return nullptr;
   }
 
+  namespace {
+    // wlroots sends no frame callbacks to a surface no output draws, such as one in a column scrolled off every output.
+    bool hasUndrawnSurface(const View& view) {
+      bool undrawn = false;
+      wlr_scene_node_for_each_buffer(
+          &view.sceneTree()->node,
+          [](wlr_scene_buffer* buffer, int /*sx*/, int /*sy*/, void* userData) {
+            if (buffer->primary_output == nullptr && wlr_scene_surface_try_from_buffer(buffer) != nullptr) {
+              *static_cast<bool*>(userData) = true;
+            }
+          },
+          &undrawn
+      );
+      return undrawn;
+    }
+
+    // Behind a session lock or on a powered-off output, every presented window is undrawn. Nobody can see it or
+    // anything that waits on it, so it goes without callbacks instead of drawing through the night.
+    bool pacesUndrawn(const Server& server, const View& view) {
+      const Output* output = view.currentOutput();
+      return !server.sessionLocked() && output != nullptr && output->wlr()->enabled;
+    }
+
+    bool needsBackgroundRender(const Server& server, const View& view) {
+      return view.mapped()
+          && view.backgroundRender()
+          && (!view.presented() || (pacesUndrawn(server, view) && hasUndrawnSurface(view)));
+    }
+
+    void sendUndrawnFrameDone(const View& view, timespec& now) {
+      wlr_scene_node_for_each_buffer(
+          &view.sceneTree()->node,
+          [](wlr_scene_buffer* buffer, int /*sx*/, int /*sy*/, void* userData) {
+            wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(buffer);
+            if (sceneSurface != nullptr && buffer->primary_output == nullptr) {
+              wlr_surface_send_frame_done(sceneSurface->surface, static_cast<timespec*>(userData));
+            }
+          },
+          &now
+      );
+    }
+  } // namespace
+
   // Sends frame callbacks to toplevels off the rendered scene that could not be suspended (see
-  // kBackgroundFrameIntervalMs), and to presented ones no output draws while they owe a configure.
+  // kBackgroundFrameIntervalMs), and to presented ones no output draws while they owe a configure or are X11.
   int Server::onBackgroundFrameTimer(void* data) {
     auto* self = static_cast<Server*>(data);
     timespec now{};
     clock_gettime(CLOCK_MONOTONIC, &now);
+    bool armBackgroundRender = false;
 
     for (const auto& view : self->m_registry.all()) {
       // A presented view gets its callbacks from the outputs that draw it, including the outgoing workspace mid-slide,
-      // and a background_render view from its own faster tick. A suspended one gets them only to commit a configure it
-      // still owes, such as a resize while hidden.
-      if (!view->mapped() || view->backgroundRender() || (view->suspended() && !view->configureOutstanding())) {
+      // and a background_render view no output draws from its own faster tick. A suspended one gets them only to commit
+      // a configure it still owes, such as a resize while hidden.
+      if (!view->mapped() || (view->suspended() && !view->configureOutstanding())) {
+        continue;
+      }
+      if (needsBackgroundRender(*self, *view)) {
+        // Scrolling a column off its output schedules no suspension sync, so the faster tick starts from here.
+        armBackgroundRender = true;
         continue;
       }
       if (view->presented()) {
-        // No output draws a surface clipped off every output, so wlroots sends it no callbacks; tick it only while it
-        // owes a configure, or a client that renders on the callback never commits it.
-        if (view->configureOutstanding()) {
-          wlr_scene_node_for_each_buffer(
-              &view->sceneTree()->node,
-              [](wlr_scene_buffer* buffer, int /*sx*/, int /*sy*/, void* userData) {
-                wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(buffer);
-                if (sceneSurface != nullptr && buffer->primary_output == nullptr) {
-                  wlr_surface_send_frame_done(sceneSurface->surface, static_cast<timespec*>(userData));
-                }
-              },
-              &now
-          );
+        // No output draws a surface clipped off every output, so wlroots sends it no callbacks; tick it while it owes a
+        // configure, or a client that renders on the callback never commits it. Tick an X11 window regardless: it
+        // cannot be suspended, and without callbacks Xwayland completes each synchronous Present only on its one-second
+        // fallback, stalling clients that pace all their drawing on one window, the way a hidden window is kept ticking
+        // below.
+        if (view->configureOutstanding() || (view->xwayland() && pacesUndrawn(*self, *view))) {
+          sendUndrawnFrameDone(*view, now);
         }
         continue;
       }
@@ -206,6 +249,9 @@ namespace umbriel {
       );
     }
 
+    if (armBackgroundRender && !self->m_backgroundRenderArmed) {
+      self->armBackgroundRenderTimer();
+    }
     if (self->m_backgroundFrameTimer != nullptr) {
       wl_event_source_timer_update(self->m_backgroundFrameTimer, kBackgroundFrameIntervalMs);
     }
@@ -213,7 +259,7 @@ namespace umbriel {
   }
 
   namespace {
-    // A hidden background_render window's callback interval: its output's refresh period, or 60 Hz when the output
+    // An undrawn background_render window's callback interval: its output's refresh period, or 60 Hz when the output
     // reports none (headless and nested outputs).
     int backgroundRenderIntervalMs(const View& view) {
       const Output* output = view.currentOutput();
@@ -223,10 +269,6 @@ namespace umbriel {
       }
       return std::max(1, (1'000'000 + refreshMhz / 2) / refreshMhz);
     }
-
-    bool needsBackgroundRender(const View& view) {
-      return view.mapped() && view.backgroundRender() && !view.presented();
-    }
   } // namespace
 
   int Server::onBackgroundRenderTimer(void* data) {
@@ -234,7 +276,11 @@ namespace umbriel {
     timespec now{};
     clock_gettime(CLOCK_MONOTONIC, &now);
     for (const auto& view : self->m_registry.all()) {
-      if (!needsBackgroundRender(*view)) {
+      if (!needsBackgroundRender(*self, *view)) {
+        continue;
+      }
+      if (view->presented()) {
+        sendUndrawnFrameDone(*view, now);
         continue;
       }
       view->forEachSurface(
@@ -254,11 +300,12 @@ namespace umbriel {
     }
     int interval = 0;
     for (const auto& view : m_registry.all()) {
-      if (needsBackgroundRender(*view)) {
+      if (needsBackgroundRender(*this, *view)) {
         const int candidate = backgroundRenderIntervalMs(*view);
         interval = interval == 0 ? candidate : std::min(interval, candidate);
       }
     }
+    m_backgroundRenderArmed = interval != 0;
     // Zero disarms the timer.
     wl_event_source_timer_update(m_backgroundRenderTimer, interval);
   }
