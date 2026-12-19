@@ -571,9 +571,8 @@ namespace umbriel {
     static void onRendererRecoveryIdle(void* data);
     static int onBackgroundFrameTimer(void* data);
     static int onBackgroundRenderTimer(void* data);
-    // Arms the background-render tick for the fastest refresh among hidden `background_render` windows, or disarms it
-    // when there are none.
-    void armBackgroundRenderTimer();
+    // Send due callbacks and arm the shared timer for the earliest remaining deadline.
+    void dispatchBackgroundFrames();
     static int onStartupRulesTimer(void* data);
     static int onTerminateSignal(int signal, void* data);
     static void onKeyboardFocusChange(wl_listener* listener, void* data);
