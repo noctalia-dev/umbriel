@@ -894,6 +894,10 @@ UMBRIEL_TEST(windowRulesMergeAndClampAppearanceOverrides) {
   Config config;
   WindowRule first;
   first.appIdPatterns.add("^foot$");
+  CHECK(config.appearance.titleBar.showAppIcon);
+  CHECK_EQ(config.appearance.titleBar.iconAlign, umbriel::TitleAlign::Left);
+  first.titleBarShowAppIcon = false;
+  first.titleBarIconAlign = umbriel::TitleAlign::Center;
   first.titleBarHeight = 20;
   first.titleBarButtonSize = 50;         // exceeds height 20 -> clamped to 20
   first.titleBarButtonGlyphSize = 0;     // clamped to 1
@@ -902,6 +906,8 @@ UMBRIEL_TEST(windowRulesMergeAndClampAppearanceOverrides) {
 
   const auto resolved = umbriel::resolveWindowRules(config, "foot", "shell", std::nullopt, ContentType::None, {}, 0);
   const auto style = umbriel::resolveTitleBarStyle(config.appearance.titleBar, resolved);
+  CHECK(!style.showAppIcon);
+  CHECK_EQ(style.iconAlign, umbriel::TitleAlign::Center);
   CHECK_EQ(style.height, 20);
   CHECK_EQ(style.buttonSize, 20);
   CHECK_EQ(style.buttonGlyphSize, 1);

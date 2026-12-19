@@ -29,6 +29,7 @@ namespace umbriel {
     // Indexed by TitleBarButton; empty for a button the bar does not show.
     std::array<std::optional<wlr_box>, kTitleBarButtonCount> buttons{};
     wlr_box title{};
+    std::optional<wlr_box> appIcon;
     // The gap between neighbouring buttons after a narrow bar shrank it; the hit test splits it between them.
     int gap = 0;
     const std::optional<wlr_box>& button(TitleBarButton which) const { return buttons[static_cast<size_t>(which)]; }
@@ -55,6 +56,7 @@ namespace umbriel {
       int width, int height, TitleBarButtonSide side, std::span<const TitleBarButton> shown,
       const TitleBarButtonGeometry& geometry, int radius = 0, int titleHeight = 0
   );
+  void layoutAppIcon(TitleBarLayout& layout, int width, TitleAlign iconAlign, TitleAlign titleAlign, int labelWidth);
   // Left edge of a title `labelWidth` wide in a bar `width` wide. `Center` takes the middle of the whole bar and slides
   // toward the open side when that would put the title under the buttons.
   int titleBarLabelX(const TitleBarLayout& layout, int width, int labelWidth, TitleAlign align);

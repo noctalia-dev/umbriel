@@ -15,6 +15,14 @@
 #include <vector>
 
 namespace umbriel {
+  const registry::Choices<TitleAlign>& titleAligns() {
+    static const registry::Choices<TitleAlign> choices{
+        {.name = "left", .value = TitleAlign::Left},
+        {.name = "center", .value = TitleAlign::Center},
+        {.name = "right", .value = TitleAlign::Right},
+    };
+    return choices;
+  }
 
   namespace {
 
@@ -22,15 +30,6 @@ namespace umbriel {
         "WAYLAND_DISPLAY",     "WAYLAND_SOCKET",      "DISPLAY",          "UMBRIEL_SOCKET",         "LIBEI_SOCKET",
         "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "XDG_SESSION_TYPE", "UMBRIEL_DINIT_READY_FD",
     };
-
-    const registry::Choices<TitleAlign>& titleAligns() {
-      static const registry::Choices<TitleAlign> choices{
-          {.name = "left", .value = TitleAlign::Left},
-          {.name = "center", .value = TitleAlign::Center},
-          {.name = "right", .value = TitleAlign::Right},
-      };
-      return choices;
-    }
 
     const registry::Fields<Config::Colors>& colorFields() {
       using registry::color;
@@ -120,6 +119,8 @@ namespace umbriel {
           real("button_glyph_stroke", -1.0, 16.0, &A::TitleBar::buttonGlyphStroke),
           boolean("button_background", &A::TitleBar::buttonBackground),
           registry::text("font", &A::TitleBar::font),
+          boolean("show_app_icon", &A::TitleBar::showAppIcon),
+          registry::choice("icon_align", &A::TitleBar::iconAlign, titleAligns()),
           registry::choice("title_align", &A::TitleBar::titleAlign, titleAligns()),
           registry::choice(
               "button_position", &A::TitleBar::buttonPosition,

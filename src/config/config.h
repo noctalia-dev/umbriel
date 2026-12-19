@@ -628,6 +628,8 @@ namespace umbriel {
     // Overrides the remaining [appearance.title_bar] fields for windows this rule matches.
     std::optional<int> titleBarHeight;
     std::optional<std::string> titleBarFont;
+    std::optional<bool> titleBarShowAppIcon;
+    std::optional<TitleAlign> titleBarIconAlign;
     std::optional<TitleAlign> titleBarTitleAlign;
     std::optional<TitleBarButtonSide> titleBarButtonPosition;
     std::optional<int> titleBarButtonCornerRadius;
@@ -730,6 +732,8 @@ namespace umbriel {
           && titleBarButtons == other.titleBarButtons
           && titleBarHeight == other.titleBarHeight
           && titleBarFont == other.titleBarFont
+          && titleBarShowAppIcon == other.titleBarShowAppIcon
+          && titleBarIconAlign == other.titleBarIconAlign
           && titleBarTitleAlign == other.titleBarTitleAlign
           && titleBarButtonPosition == other.titleBarButtonPosition
           && titleBarButtonCornerRadius == other.titleBarButtonCornerRadius
@@ -810,6 +814,8 @@ namespace umbriel {
     std::optional<std::vector<TitleBarButton>> titleBarButtons;
     std::optional<int> titleBarHeight;
     std::optional<std::string> titleBarFont;
+    std::optional<bool> titleBarShowAppIcon;
+    std::optional<TitleAlign> titleBarIconAlign;
     std::optional<TitleAlign> titleBarTitleAlign;
     std::optional<TitleBarButtonSide> titleBarButtonPosition;
     std::optional<int> titleBarButtonCornerRadius;
@@ -983,6 +989,8 @@ namespace umbriel {
         TitleBarMode mode = TitleBarMode::Off;
         int height = 28;
         std::string font = "sans 10";
+        bool showAppIcon = true;
+        TitleAlign iconAlign = TitleAlign::Left;
         TitleAlign titleAlign = TitleAlign::Left;
         TitleBarButtonSide buttonPosition = TitleBarButtonSide::Right;
         int buttonCornerRadius = -1;

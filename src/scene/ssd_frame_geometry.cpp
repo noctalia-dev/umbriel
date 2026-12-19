@@ -51,7 +51,7 @@ namespace umbriel {
     }
     const int titlePadding =
         std::max(kTitleBarTitlePadding, cornerInsetAt(radius, std::max(0, (height - titleHeight) / 2)));
-    TitleBarLayout result{.title = {titlePadding, 0, 0, height}, .gap = gap};
+    TitleBarLayout result{.title = {titlePadding, 0, 0, height}, .appIcon = std::nullopt, .gap = gap};
     // Walk from the edge inward: the last listed button is outermost.
     int x = side == TitleBarButtonSide::Right ? width - padding - diameter : padding;
     const int step = side == TitleBarButtonSide::Right ? -(diameter + gap) : diameter + gap;
@@ -78,6 +78,51 @@ namespace umbriel {
       result.title.width = std::max(0, width - result.title.x - titlePadding);
     }
     return result;
+  }
+
+  void layoutAppIcon(TitleBarLayout& layout, int width, TitleAlign iconAlign, TitleAlign titleAlign, int labelWidth) {
+    constexpr int gap = 6;
+    auto& title = layout.title;
+    const int size = std::min(title.height, titleBarButtonDiameter(title.height, -1));
+    if (size <= 0 || title.width < size) {
+      return;
+    }
+    // A button owns half the adjacent gap, which can extend past the normal title padding.
+    int left = title.x;
+    int right = title.x + title.width;
+    for (const auto& button : layout.buttons) {
+      if (!button) {
+        continue;
+      }
+      if (button->x < title.x) {
+        left = std::max(left, button->x + button->width + (layout.gap + 1) / 2);
+      } else {
+        right = std::min(right, button->x - layout.gap / 2);
+      }
+    }
+    if (right - left < size) {
+      return;
+    }
+    title.x = left;
+    title.width = right - left;
+    int x = titleBarLabelX(layout, width, size, iconAlign);
+    if (iconAlign == TitleAlign::Center && titleAlign == TitleAlign::Center) {
+      // Measure the label first, then center the combined group within the same button constraints.
+      const int group = size + (labelWidth > 0 ? gap + labelWidth : 0);
+      x = titleBarLabelX(layout, width, group, TitleAlign::Center);
+      if (labelWidth >= 0) {
+        title.x = std::min(right, x + size + gap);
+        title.width = labelWidth;
+      } else {
+        title.width = std::max(0, title.width - size - gap);
+      }
+    } else if (iconAlign == TitleAlign::Right || (iconAlign == TitleAlign::Center && titleAlign == TitleAlign::Left)) {
+      title.width = std::max(0, x - gap - title.x);
+    } else {
+      title.x = std::min(right, x + size + gap);
+      title.width = right - title.x;
+    }
+    layout.appIcon = wlr_box{x, (title.height - size) / 2, size, size};
   }
 
   int titleBarLabelX(const TitleBarLayout& layout, int width, int labelWidth, TitleAlign align) {
