@@ -204,6 +204,10 @@ if ! grep -Fxq UMBRIEL_LOGIN_PROFILE_MARKER "$DBUS_IMPORT_TRACE"; then
   echo "profile variable was not included in the D-Bus environment import"
   exit 1
 fi
+if grep -Fxq SHLVL "$IMPORT_TRACE" "$DBUS_IMPORT_TRACE"; then
+  echo "the session inherited the launcher's shell level (SHLVL)"
+  exit 1
+fi
 cat > "$TEST_DIR/expected-native-session-environment" <<'EOF'
 WAYLAND_DISPLAY=unset
 WAYLAND_SOCKET=unset
