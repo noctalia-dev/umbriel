@@ -928,6 +928,7 @@ namespace umbriel {
       entry["active"] = view.activated();
       entry["app_id"] = view.appId() != nullptr ? view.appId() : "";
       entry["title"] = view.title() != nullptr ? view.title() : "";
+      entry["initial_title"] = view.initialTitle().value_or("");
       entry["xdg_tag"] = view.xdgTag().value_or("");
       entry["content_type"] = contentTypeName(view.contentType());
       entry["floating"] = view.floating();
