@@ -323,8 +323,17 @@ namespace umbriel::configmerge {
       IncludeDirective directive = readInclude(parsed, result);
       parsed.erase("include");
 
-      if (directive.files.empty() && directive.optionalFiles.empty()) {
+      const auto recordOrigins = [&] {
         recordEffectOrigins(parsed, result);
+        if (const auto* bindings = parsed.get_as<toml::table>("keybinds")) {
+          const auto layer = result.keybindFileCount++;
+          for (const auto& [chord, entry] : *bindings) {
+            result.keybindLayers.insert_or_assign(std::string(chord.str()), layer);
+          }
+        }
+      };
+      if (directive.files.empty() && directive.optionalFiles.empty()) {
+        recordOrigins();
         // No includes: return parsed directly, preserving toml++ source regions
         // (copies lose them; only moves keep line/column/path).
         return parsed;
@@ -373,7 +382,7 @@ namespace umbriel::configmerge {
       };
       mergeEntries(directive.files, false);
       mergeEntries(directive.optionalFiles, true);
-      recordEffectOrigins(parsed, result);
+      recordOrigins();
       deepMerge(base, std::move(parsed));
       return base;
     }

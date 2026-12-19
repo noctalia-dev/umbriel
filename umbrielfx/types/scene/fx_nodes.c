@@ -1,4 +1,7 @@
 #include "render/fx_renderer/effect.h"
+#include "types/scene/effects.h"
+#include "types/scene/presentation.h"
+#include "types/scene/update.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/types/wlr_scene.h"
 #include "util/array.h"
@@ -6,6 +9,7 @@
 #include <assert.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/param.h>
 
 struct wlr_scene_border* wlr_scene_border_create(
     struct wlr_scene_tree* parent, const float inner_color[static 4], const float outer_color[static 4]
@@ -52,6 +56,41 @@ void wlr_scene_border_set_geometry(
   scene_node_update(&border->node, NULL);
 }
 
+// Use one bar of apply_clip_region's transparent cross to keep damage simple.
+// For a short rounded hole only the vertical bar may fit.
+static struct wlr_box border_color_interior(struct wlr_scene_border* border, int x, int y) {
+  struct wlr_box strip = border->clipped_region.area;
+  const struct fx_corner_radii r = border->clipped_region.corners;
+  const int top = MAX(r.top_left, r.top_right);
+  const int bottom = MAX(r.bottom_left, r.bottom_right);
+  if (strip.height > top + bottom) {
+    strip.y += top;
+    strip.height -= top + bottom;
+  } else {
+    const int left = MAX(r.top_left, r.bottom_left);
+    const int right = MAX(r.top_right, r.bottom_right);
+    strip.x += left;
+    strip.width -= left + right;
+  }
+  if (wlr_box_empty(&strip)) {
+    return (struct wlr_box){0};
+  }
+
+  strip.x += x;
+  strip.y += y;
+  const struct scene_presentation map = scene_presentation_transform(&border->node);
+  if (!map.active) {
+    return strip;
+  }
+  // Presentation scales the hole but not its radii. Only translations
+  // preserve the strip, and only whole pixels inside it can be skipped.
+  if (map.scale_x != 1 || map.scale_y != 1) {
+    return (struct wlr_box){0};
+  }
+  const struct wlr_fbox presented = presentation_box(&strip, &map);
+  return presentation_bounds(&presented, false);
+}
+
 void wlr_scene_border_set_colors(
     struct wlr_scene_border* border, const float inner_color[static 4], const float outer_color[static 4]
 ) {
@@ -62,7 +101,37 @@ void wlr_scene_border_set_colors(
 
   memcpy(border->inner_color, inner_color, sizeof(border->inner_color));
   memcpy(border->outer_color, outer_color, sizeof(border->outer_color));
-  scene_node_update(&border->node, NULL);
+
+  // Recoloring a border changes neither occlusion nor output membership. A batch
+  // has stale visibility, though, and an effect can draw beyond the ring.
+  struct wlr_scene_node* node = &border->node;
+  struct wlr_scene* scene = scene_node_get_root(node);
+  const struct scene_effects* effects = scene_effects_get(scene, false);
+  if (scene->update_batch_depth > 0
+      || (effects != NULL && !wl_list_empty(&effects->animations) && effect_over_node(node) != NULL)) {
+    scene_node_update(node, NULL);
+    return;
+  }
+
+  scene_node_note_update(node);
+  int x, y;
+  if (!wlr_scene_node_coords(node, &x, &y) || pixman_region32_empty(&node->visible)) {
+    return;
+  }
+
+  const struct wlr_box strip = border_color_interior(border, x, y);
+  if (wlr_box_empty(&strip)) {
+    scene_damage_outputs(scene, &node->visible);
+    return;
+  }
+
+  pixman_region32_t interior, damage;
+  pixman_region32_init_rect(&interior, strip.x, strip.y, strip.width, strip.height);
+  pixman_region32_init(&damage);
+  pixman_region32_subtract(&damage, &node->visible, &interior);
+  scene_damage_outputs(scene, &damage);
+  pixman_region32_fini(&damage);
+  pixman_region32_fini(&interior);
 }
 
 inline void wlr_scene_rect_set_corner_radius(struct wlr_scene_rect* rect, int corner_radius) {

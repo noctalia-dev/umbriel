@@ -237,8 +237,9 @@ namespace umbriel {
           std::getenv("WAYLAND_DISPLAY") != nullptr, std::getenv("WAYLAND_SOCKET") != nullptr,
           std::getenv("DISPLAY") != nullptr
       );
-      m_policyActive = m_config.configured() && environment.native;
-      if (m_config.configured() && !environment.native) {
+      m_native = environment.native;
+      m_policyActive = m_config.configured() && m_native;
+      if (m_config.configured() && !m_native) {
         kLog.info("configuration is inactive because the selected backend is nested or headless");
       }
 
@@ -293,6 +294,7 @@ namespace umbriel {
 
     wlr_backend* backend() const { return m_backend; }
     wlr_session* session() const { return m_session; }
+    bool native() const { return m_native; }
 
     [[nodiscard]] wlr_renderer* createRenderer() {
 #if UMBRIEL_HAS_NATIVE_DRM_POLICY
@@ -331,6 +333,7 @@ namespace umbriel {
   private:
     wl_display* m_display = nullptr;
     Config::Drm m_config;
+    bool m_native = false;
     bool m_policyActive = false;
     wlr_backend* m_backend = nullptr;
     wlr_session* m_session = nullptr;
@@ -910,10 +913,15 @@ namespace umbriel {
 
   wlr_backend* BackendManager::backend() const { return m_impl->backend(); }
   wlr_session* BackendManager::session() const { return m_impl->session(); }
+  bool BackendManager::native() const { return m_impl->native(); }
   wlr_renderer* BackendManager::createRenderer() {
     wlr_renderer* renderer = m_impl->createRenderer();
     if (renderer != nullptr) {
       fx_renderer_set_nvidia_sync_workaround(renderer, config().general.nvidiaSyncWorkaround);
+      fx_renderer_set_corner_shape(
+          renderer,
+          config().appearance.cornerShape == CornerShape::Circular ? FX_CORNER_SHAPE_CIRCULAR : FX_CORNER_SHAPE_SMOOTH
+      );
     }
     return renderer;
   }

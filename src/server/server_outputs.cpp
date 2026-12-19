@@ -741,6 +741,9 @@ namespace umbriel {
       m_sessionLock->forgetOutput(output->wlr());
     }
     std::erase_if(m_outputs, [output](const std::unique_ptr<Output>& entry) { return entry.get() == output; });
+    if (!m_stopping && m_ipc) {
+      m_ipc->cancelOutputPreview();
+    }
     if (hadRuntimeEffect && !m_stopping) {
       m_effects.prepare(m_renderer);
     }
@@ -1636,6 +1639,11 @@ namespace umbriel {
   }
 
   bool Server::applyOutputManagerConfig(wlr_output_configuration_v1* config, bool testOnly) {
+    if (!testOnly && m_ipc && m_ipc->outputPreviewActive()) {
+      wlr_output_configuration_v1_send_failed(config);
+      wlr_output_configuration_v1_destroy(config);
+      return false;
+    }
     size_t statesLen = 0;
     wlr_backend_output_state* states = wlr_output_configuration_v1_build_state(config, &statesLen);
     if (states == nullptr) {

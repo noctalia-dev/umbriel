@@ -28,6 +28,7 @@ extern "C" {
 #include "scene/surface_shape.h"
 #include "scene/text_buffer.h"
 #include "scene/title_bar_icon.h"
+#include "scene/update_batch.h"
 #include "server/background_effect.h"
 #include "server/color_manager.h"
 #include "server/focus.h"
@@ -259,18 +260,6 @@ namespace umbriel {
       }
       return true;
     }
-
-    // Defers the scene's visibility and damage walk for every node a layout pass changes to one walk when it ends.
-    class SceneUpdateBatch {
-    public:
-      explicit SceneUpdateBatch(wlr_scene* scene) : m_scene(scene) { umbrielfx_scene_begin_update_batch(scene); }
-      ~SceneUpdateBatch() { umbrielfx_scene_end_update_batch(m_scene); }
-      SceneUpdateBatch(const SceneUpdateBatch&) = delete;
-      SceneUpdateBatch& operator=(const SceneUpdateBatch&) = delete;
-
-    private:
-      wlr_scene* m_scene;
-    };
   } // namespace
 
   Overview::Overview(Server& server) : m_server(&server) { m_server->registerAnimatable(this); }
@@ -525,6 +514,14 @@ namespace umbriel {
     layoutCardShadow(card, z, pose.shadowAlpha);
     const float presentedOpacity = view->presentedOpacity() * cardOpacity;
 
+    ChromeFrame cardFrame = view->chromeFrame();
+    // The far edges scale from the content's origin, as the chrome's own do, so the two meet.
+    cardFrame.extension = {
+        .top = static_cast<int>(std::lround(cardFrame.extension.top * z)),
+        .bottom = static_cast<int>(std::lround((world.height + cardFrame.extension.bottom) * z)) - contentH,
+        .left = static_cast<int>(std::lround(cardFrame.extension.left * z)),
+        .right = static_cast<int>(std::lround((world.width + cardFrame.extension.right) * z)) - contentW,
+    };
     const int borderWidth = view->decorationBorderWidth();
     const int outerBorderWidth = view->decorationOuterBorderWidth();
     const int total = borderWidth + outerBorderWidth;
@@ -544,15 +541,8 @@ namespace umbriel {
       card.borderPadding = scaledWidth(view->borderEffectPadding());
       applyBorderGeometry(
           card.border,
-          makeBorderRing(
-              contentW, contentH + static_cast<int>(std::lround(view->titleBarHeight() * z)), outerRadius, innerWidth,
-              outerWidth, card.borderPadding
-          ),
+          makeFrameRing(contentW, contentH, cardFrame, outerRadius, innerWidth, outerWidth, card.borderPadding),
           innerWidth, outerWidth
-      );
-      wlr_scene_node_set_position(
-          &card.border->node, card.border->node.x,
-          card.border->node.y - static_cast<int>(std::lround(view->titleBarHeight() * z))
       );
       const std::array<float, 4> innerColor = tint(cardBorderColor(card, liveTarget), presentedOpacity);
       const std::array<float, 4> outerColor = tint(view->borderColors().outer, presentedOpacity);
@@ -607,17 +597,18 @@ namespace umbriel {
 
     // Every surface of the card rounds against the card's content box, the same rule the live window uses, so a
     // client that draws its corners from a subsurface keeps them rounded in the thumbnail.
-    const fx_corner_radii contentCorners = view->titleBarHeight() > 0
-        ? corner_radii_new(0, 0, surfaceRadius, surfaceRadius)
-        : corner_radii_all(surfaceRadius);
+    const fx_corner_radii contentCorners = seamCorners(surfaceRadius, cardFrame.extension);
     // Tuck the surface arc slightly under an opaque border, matching live windows.
     const int cardSurfaceRadius = surfaceRadius > 0 ? std::max(1, surfaceRadius - std::min(opaqueBorderWidth, 2)) : 0;
-    const fx_corner_radii surfaceCorners = view->titleBarHeight() > 0
-        ? corner_radii_new(0, 0, cardSurfaceRadius, cardSurfaceRadius)
-        : corner_radii_all(cardSurfaceRadius);
-    const auto roundToCardBox = [cardSurfaceRadius, contentW, contentH, surfaceCorners](wlr_scene_buffer* buffer) {
-      const wlr_box cornerBox{-buffer->node.x, -buffer->node.y, contentW, contentH};
-      wlr_scene_buffer_set_corner_radii(buffer, surfaceCorners);
+    const FrameExtension wrapped = cardFrame.borderExtension();
+    const auto roundToCardBox = [&](wlr_scene_buffer* buffer) {
+      const wlr_box cornerBox{
+          -buffer->node.x - wrapped.left,
+          -buffer->node.y - wrapped.top,
+          contentW + wrapped.left + wrapped.right,
+          contentH + wrapped.top + wrapped.bottom,
+      };
+      wlr_scene_buffer_set_corner_radii(buffer, borderCorners(cardSurfaceRadius, cardFrame));
       wlr_scene_buffer_set_corner_box(buffer, cardSurfaceRadius > 0 ? &cornerBox : nullptr);
     };
     const double fx = static_cast<double>(contentW) / geometry.width;
@@ -704,7 +695,8 @@ namespace umbriel {
     }
     const float dim = cardIsFocused(card, liveTarget) ? 0.0F : static_cast<float>(config().animation.dimUnfocused.dim);
     updateCardShade(
-        card.surfaceTree, card.shade, contentW, contentH, surfaceCorners, hasRootBuffer ? dim * presentedOpacity : 0.0F
+        card.surfaceTree, card.shade, contentW, contentH, seamCorners(cardSurfaceRadius, cardFrame.extension),
+        hasRootBuffer ? dim * presentedOpacity : 0.0F
     );
     layoutCardControls(card, metrics, scaledRadius, titleBarH);
   }
@@ -1818,7 +1810,7 @@ namespace umbriel {
     }
     if (m_closeHoverView == card->view) {
       m_closeHoverView = nullptr;
-      m_server->cursor()->overrideCursor(nullptr);
+      m_server->cursor()->refreshInteractiveCursor();
     }
     // A card rebuilt under a held press (the window pinned mid-press) must not leave the press or drag behind.
     if (m_pressCard == card) {
@@ -1826,7 +1818,7 @@ namespace umbriel {
     }
     if (m_spreadDragCard == card) {
       m_spreadDragCard = nullptr;
-      m_server->cursor()->overrideCursor(nullptr);
+      m_server->cursor()->refreshInteractiveCursor();
     }
     const auto* frame = dynamic_cast<const SsdFrame*>(card->frame.get());
     card->view->effects().detachNodes(
@@ -2335,6 +2327,7 @@ namespace umbriel {
     activateLiveTarget();
     m_server->cursor()->clearPointerFocus();
     m_server->cursor()->clearConstraint();
+    m_server->cursor()->refreshInteractiveCursor();
 
     applyProgress();
     m_server->sceneRoots().setEnabled(SceneRoot::OverviewBlur, true);
@@ -2437,6 +2430,9 @@ namespace umbriel {
     m_pressTab = nullptr;
     m_stripPressWorkspace = nullptr;
     clearMiddlePress();
+    if (std::exchange(m_closeHoverView, nullptr) != nullptr) {
+      m_server->cursor()->refreshInteractiveCursor();
+    }
     m_pendingFocus = focus;
     m_pendingCursorWarp = warpCursor && config().input.cursor.followsFocus && focus != nullptr;
     for (const auto& state : m_outputs) {
@@ -2457,7 +2453,7 @@ namespace umbriel {
       state->rowScroll.snap(state->rowScroll.current());
     }
     if (m_dragCard != nullptr) {
-      endDrag(false);
+      endDrag(false, false);
     }
     m_pendingFocus = nullptr;
     teardown();
@@ -2657,12 +2653,8 @@ namespace umbriel {
     m_spreadClosePressed = false;
     m_spreadBackgroundPressed = false;
     m_closePressView = nullptr;
-    if (std::exchange(m_closeHoverView, nullptr) != nullptr) {
-      m_server->cursor()->overrideCursor(nullptr);
-    }
-    if (std::exchange(m_spreadDragCard, nullptr) != nullptr) {
-      m_server->cursor()->overrideCursor(nullptr);
-    }
+    m_closeHoverView = nullptr;
+    m_spreadDragCard = nullptr;
     m_stripHover = nullptr;
     m_stripPressWorkspace = nullptr;
     m_spreadReflow.snap(1.0);
@@ -2697,6 +2689,7 @@ namespace umbriel {
     m_dragSourceHeights = {};
     m_drop = {};
     m_dropWorkspaceGroup = nullptr;
+    m_server->cursor()->refreshInteractiveCursor();
     m_cardPresentationDirty = false;
     m_gestureOpenedHere = false;
     // The focus restore that follows lands on a restored active pad.
@@ -2834,7 +2827,7 @@ namespace umbriel {
         m_dragSourceHeights = {};
         m_drop = {};
         m_dropWorkspaceGroup = nullptr;
-        m_server->cursor()->overrideCursor(nullptr);
+        m_server->cursor()->refreshInteractiveCursor();
       }
       std::erase_if(m_shortcutAssignments, [view](const ShortcutAssignment& assignment) {
         return assignment.view == view;
@@ -2899,7 +2892,7 @@ namespace umbriel {
       m_dragSourceWorkspace = nullptr;
       m_drop = {};
       m_dropWorkspaceGroup = nullptr;
-      m_server->cursor()->overrideCursor(nullptr);
+      m_server->cursor()->refreshInteractiveCursor();
     }
     Workspace* workspace = view->workspace();
     OutputState* state = stateForWorkspace(workspace);
@@ -3145,7 +3138,7 @@ namespace umbriel {
       m_dragSourceWorkspace = nullptr;
       m_drop = {};
       m_dropWorkspaceGroup = nullptr;
-      m_server->cursor()->overrideCursor(nullptr);
+      m_server->cursor()->refreshInteractiveCursor();
     }
     if (m_pressCard != nullptr && m_pressCard->owner == it->get()) {
       m_pressCard = nullptr;
@@ -3227,13 +3220,8 @@ namespace umbriel {
     if (view == m_closeHoverView) {
       return;
     }
-    // The cursor is ours only while we set it here, so leaving a button hands it back without clobbering a drag's.
-    if (view != nullptr) {
-      m_server->cursor()->overrideCursor("pointer");
-    } else if (m_closeHoverView != nullptr) {
-      m_server->cursor()->overrideCursor(nullptr);
-    }
     m_closeHoverView = view;
+    m_server->cursor()->refreshInteractiveCursor();
     applyProgress();
   }
 
@@ -3408,16 +3396,16 @@ namespace umbriel {
     if (m_middleScrolling) {
       m_server->gestures()->endPointerScroll(true, 0);
     }
-    if (m_middleDragging) {
-      m_server->cursor()->overrideCursor(nullptr);
-    }
+    const bool wasMiddleDragging = std::exchange(m_middleDragging, false);
     m_middlePressCard = nullptr;
     m_middleOutput = nullptr;
     m_pointerScrollButton = 0;
-    m_middleDragging = false;
     m_middlePanning = false;
     m_middleScrolling = false;
     m_middleAccum = 0;
+    if (wasMiddleDragging) {
+      m_server->cursor()->refreshInteractiveCursor();
+    }
   }
 
   // -: input
@@ -3544,7 +3532,7 @@ namespace umbriel {
           m_spreadDragX = lx;
           m_spreadDragY = ly;
           m_stripHover = stripTileAt(lx, ly);
-          m_server->cursor()->overrideCursor("grabbing");
+          m_server->cursor()->refreshInteractiveCursor();
           wlr_scene_node_raise_to_top(&m_spreadDragCard->tree->node);
           applyProgress();
           return;
@@ -3591,7 +3579,7 @@ namespace umbriel {
         m_middleAccum = 0;
         m_middlePressX = lx;
         m_middlePressY = ly;
-        m_server->cursor()->overrideCursor("grabbing");
+        m_server->cursor()->refreshInteractiveCursor();
       }
       if (m_middlePanning) {
         if (m_middleScrolling) {
@@ -4267,7 +4255,7 @@ namespace umbriel {
       if (m_dragSourceColumn >= 0) {
         // Detach so the source row closes the gap live, exactly like a normal
         // tile drag; arrange() re-lays that output's cards through the hook.
-        m_dragSourceWorkspace->layoutDetach(view, false);
+        m_dragSourceWorkspace->layoutDetach(view, true);
       }
     }
     wlr_scene_node_reparent(&card->tree->node, m_tree);
@@ -4276,7 +4264,7 @@ namespace umbriel {
     if (card->owner != nullptr && previewMetrics(*card->owner, *m_server, zoom(), metrics)) {
       layoutCard(*card, metrics, card->owner->rowScroll.current(), liveTargetView());
     }
-    m_server->cursor()->overrideCursor("grabbing");
+    m_server->cursor()->refreshInteractiveCursor();
   }
 
   // The strip can move under a stationary drag pointer (edge auto-scroll, finger-scroll pan): re-running updateDrag
@@ -4403,7 +4391,7 @@ namespace umbriel {
     scheduleFrames();
   }
 
-  void Overview::endDrag(bool drop) {
+  void Overview::endDrag(bool drop, bool animate) {
     Card* card = m_dragCard;
     if (card == nullptr) {
       return;
@@ -4419,13 +4407,34 @@ namespace umbriel {
     Workspace* target = drop ? m_drop.workspace : nullptr;
     DropTarget targetDrop = m_drop;
     const wlr_box cardBox = card->box;
+    const wlr_fbox releasedCardBox = card->presentedBox;
     OutputState* dropState = target != nullptr ? stateForWorkspace(target) : nullptr;
+
+    const auto mapCardToWorld = [&](Workspace& landing, wlr_fbox& out) {
+      OutputState* landingState = stateForWorkspace(&landing);
+      PreviewMetrics metrics{};
+      if (landingState == nullptr
+          || !previewMetrics(*landingState, *m_server, zoom(), metrics)
+          || metrics.zoom <= 0.0
+          || releasedCardBox.width <= 0.0
+          || releasedCardBox.height <= 0.0) {
+        return false;
+      }
+      const wlr_fbox preview = previewPresentationBox(metrics, landingState->rowScroll.current(), landing.index());
+      out = {
+          .x = metrics.outputBox.x + (releasedCardBox.x - preview.x) / metrics.zoom,
+          .y = metrics.outputBox.y + (releasedCardBox.y - preview.y) / metrics.zoom,
+          .width = std::max(1.0, releasedCardBox.width / metrics.zoom),
+          .height = std::max(1.0, releasedCardBox.height / metrics.zoom),
+      };
+      return true;
+    };
 
     m_dragCard = nullptr;
     m_drop = {};
     m_dropWorkspaceGroup = nullptr;
     hideDropHint();
-    m_server->cursor()->overrideCursor(nullptr);
+    m_server->cursor()->refreshInteractiveCursor();
     // A card drag is a drag this timer may be serving: edge auto-scroll dies with it (mirror handleDataDragEnded).
     m_server->cursor()->handleDataDragEnded();
 
@@ -4453,7 +4462,7 @@ namespace umbriel {
     if (target != nullptr && view->tiled()) {
       applyDrop(
           *m_server, *view, *target, targetDrop, m_dragSourceWidth.has_value() ? &*m_dragSourceWidth : nullptr,
-          /*animate=*/false
+          /*animate=*/animate
       );
     } else if (target != nullptr && dropState != nullptr && insertedWorkspace) {
       view->rememberFloatingPosition();
@@ -4462,6 +4471,14 @@ namespace umbriel {
       }
       if (view->floating()) {
         view->restoreFloatingPosition();
+        const int targetX = view->layoutTargetX();
+        const int targetY = view->layoutTargetY();
+        wlr_fbox worldStart{};
+        if (animate && mapCardToWorld(*target, worldStart)) {
+          view->setPosition(static_cast<int>(std::lround(worldStart.x)), static_cast<int>(std::lround(worldStart.y)));
+          view->animateTo(targetX, targetY);
+        }
+        target->syncViewPresentation(view);
       }
       m_server->focusView(view, FocusReason::DragDrop);
     } else if (target != nullptr && dropState != nullptr) {
@@ -4477,7 +4494,12 @@ namespace umbriel {
         }
         if (view->floating()) {
           const FloatingPoint origin = view->grabbableOrigin({x, y}, view->floatingUsableArea());
-          view->setPosition(origin.x, origin.y);
+          if (animate && (origin.x != x || origin.y != y)) {
+            view->setPosition(x, y);
+            view->animateTo(origin.x, origin.y);
+          } else {
+            view->setPosition(origin.x, origin.y);
+          }
           view->rememberFloatingPosition();
         }
         // Cards are laid out from the presented box, which setPosition does not refresh.
@@ -4488,13 +4510,43 @@ namespace umbriel {
       returnTile(
           *m_dragSourceWorkspace, *view, m_dragSourceColumn, m_dragSourceRow, m_dragSourceWidth, m_dragSourceHeights
       );
-      m_dragSourceWorkspace->arrange(false);
+      if (animate) {
+        m_dragSourceWorkspace->markArrange(true);
+      } else {
+        m_dragSourceWorkspace->arrange(false);
+      }
+    } else if (animate && view->floating() && view->workspace() != nullptr) {
+      wlr_fbox worldStart{};
+      if (mapCardToWorld(*view->workspace(), worldStart)) {
+        const int origX = view->layoutTargetX();
+        const int origY = view->layoutTargetY();
+        view->setPosition(static_cast<int>(std::lround(worldStart.x)), static_cast<int>(std::lround(worldStart.y)));
+        view->animateTo(origX, origY);
+        view->workspace()->syncViewPresentation(view);
+      }
     }
     if (!m_dragTabGroup.tabs.empty()) {
       landTabGroup(*view, std::exchange(m_dragTabGroup, {}), /*closing=*/false);
     }
     if (Workspace* landed = view->workspace(); landed != nullptr) {
-      restoreColumnHeights(*landed, *view, m_dragSourceHeights, /*animate=*/false);
+      restoreColumnHeights(*landed, *view, m_dragSourceHeights, /*animate=*/animate);
+      const auto& animation = config().animation;
+      const bool animateMove =
+          animate && animation.enabled && animation.windowsMove.enabled && animation.windowsMove.durationMs > 0;
+      if (animateMove && view->tiled() && landed->layout().columnOf(view) >= 0) {
+        // Seed the tiled motion from where the card was actually released rather than its old pre-drag slot.
+        wlr_fbox worldStart{};
+        if (mapCardToWorld(*landed, worldStart)) {
+          const wlr_box worldBox{
+              .x = static_cast<int>(std::lround(worldStart.x)),
+              .y = static_cast<int>(std::lround(worldStart.y)),
+              .width = std::max(1, static_cast<int>(std::lround(worldStart.width))),
+              .height = std::max(1, static_cast<int>(std::lround(worldStart.height))),
+          };
+          view->presentTiledBox(worldStart);
+          view->applyPresentation(worldBox);
+        }
+      }
     }
 
     m_dragSourceWorkspace = nullptr;

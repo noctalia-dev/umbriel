@@ -37,6 +37,15 @@ The packaged starting configuration ([`examples/config.toml`](https://github.com
 
 Change the launcher and terminal commands under `[keybinds]` if you use another shell or terminal.
 
+To remove an inherited binding (from defaults, an included file, or the base config when using `--overrides`), assign `"unbind"` to its chord:
+
+```toml
+[keybinds]
+"Mod+Space" = "unbind"
+```
+
+`"unbind"` removes both press and release phases for that chord in its submap at config load time without intercepting the key, and leaves identically keyed bindings in other submaps intact.
+
 ## Modifiers
 
 | Modifier                  | Notes                                                                 |
