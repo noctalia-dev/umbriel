@@ -789,7 +789,7 @@ namespace umbriel {
     const wlr_box bounds{
         static_cast<int>(left), static_cast<int>(top), static_cast<int>(right - left), static_cast<int>(bottom - top)
     };
-    if (!pending->live && delegated && m_protocol.supportsCursor()) {
+    if (!pending->live && delegated) {
       pending->freezePointer(server);
     }
     if (region) {
@@ -887,7 +887,7 @@ namespace umbriel {
     clearSelection();
     // Restore the ordinary pointer before sampling the live scene.
     const bool ready = !pending->live || pending->captureLive(*m_server);
-    if (ready && pending->live && pending->job.raw && m_protocol.supportsCursor()) {
+    if (ready && pending->live && pending->job.raw) {
       pending->freezePointer(*m_server);
     }
     if (!ready || !pending->crop(pending->selection.box) || !submit(*pending)) {

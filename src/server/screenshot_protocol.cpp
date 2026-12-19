@@ -58,14 +58,13 @@ namespace umbriel {
   void ScreenshotProtocol::initialize(Server& server, Screenshots& owner) {
     m_owner = &owner;
     m_server = &server;
-    wl_global_create(server.display(), &umbriel_screenshot_manager_v1_interface, 3, this, bind);
+    wl_global_create(server.display(), &umbriel_screenshot_manager_v1_interface, 1, this, bind);
   }
 
   void ScreenshotProtocol::bind(wl_client* client, void* data, uint32_t version, uint32_t id) {
     static constexpr struct umbriel_screenshot_manager_v1_interface impl{
         .destroy = [](wl_client*, wl_resource* resource) { wl_resource_destroy(resource); },
-        .capture = [](wl_client*, wl_resource* resource, uint32_t serial, uint32_t kind, const char* output,
-                      uint32_t confirm) { request(resource, serial, kind, output, confirm, true); },
+        .capture = request,
         .release =
             [](wl_client*, wl_resource* resource) {
               auto* self = static_cast<ScreenshotProtocol*>(wl_resource_get_user_data(resource));
@@ -79,10 +78,6 @@ namespace umbriel {
               if (resource == self->m_receiver && freeze <= 1) {
                 self->m_freezeScreen = freeze != 0;
               }
-            },
-        .capture_live_region =
-            [](wl_client*, wl_resource* resource, uint32_t serial, uint32_t confirm) {
-              request(resource, serial, UMBRIEL_SCREENSHOT_MANAGER_V1_KIND_REGION, "", confirm, false);
             },
     };
     auto* resource = wl_resource_create(client, &umbriel_screenshot_manager_v1_interface, version, id);
@@ -113,13 +108,15 @@ namespace umbriel {
   }
 
   void ScreenshotProtocol::request(
-      wl_resource* resource, uint32_t serial, uint32_t kind, const char* output, uint32_t confirm, bool freeze
+      wl_client* /*client*/, wl_resource* resource, uint32_t serial, uint32_t kind, const char* output,
+      uint32_t confirm, uint32_t freeze
   ) {
     auto* self = static_cast<ScreenshotProtocol*>(wl_resource_get_user_data(resource));
     if (resource != self->m_receiver
         || !self->available()
         || serial == 0
         || confirm > 1
+        || freeze > 1
         || kind >= kActions.size()
         || (*output != '\0' && kind != UMBRIEL_SCREENSHOT_MANAGER_V1_KIND_OUTPUT)) {
       umbriel_screenshot_manager_v1_send_failed(resource, serial);
@@ -129,14 +126,9 @@ namespace umbriel {
     bind.action = kActions[kind];
     bind.payload = ScreenshotArg{.output = output, .pipe = {}};
     std::string error;
-    if (!self->m_owner->capture(*self->m_server, bind, &error, serial, confirm != 0, freeze)) {
+    if (!self->m_owner->capture(*self->m_server, bind, &error, serial, confirm != 0, freeze != 0)) {
       umbriel_screenshot_manager_v1_send_failed(resource, serial);
     }
-  }
-
-  bool ScreenshotProtocol::supportsCursor() const {
-    return m_receiver
-        && wl_resource_get_version(m_receiver) >= UMBRIEL_SCREENSHOT_MANAGER_V1_IMAGE_WITH_CURSOR_SINCE_VERSION;
   }
 
   void ScreenshotProtocol::image(
