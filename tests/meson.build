@@ -11,6 +11,7 @@ unit_tests = [
   ['scene-clip', ['unit/scene_clip.cpp'], [wayland_server_dep]],
   ['xwayland-outputs', ['unit/xwayland_outputs.cpp'], [umbriel_core_dep]],
   ['xwayland-xsettings', ['unit/xwayland_xsettings.cpp'], []],
+  ['xwayland-extents', ['unit/xwayland_extents.cpp'], []],
   ['xwayland-wm-icon', ['unit/xwayland_wm_icon.cpp'], []],
   ['presentation', ['unit/presentation.cpp'], [umbriel_core_dep]],
   ['animation', ['unit/animation.cpp'], [umbriel_core_dep]],

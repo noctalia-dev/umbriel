@@ -970,6 +970,7 @@ core_sources = files(
   'src/view/registry.cpp',
   'src/server/focus.cpp',
   'src/xwayland/xwayland.cpp',
+  'src/xwayland/frame_extents.cpp',
   'src/xwayland/shape.cpp',
   'src/input/eis.cpp',
   'src/input/input_capture.cpp',

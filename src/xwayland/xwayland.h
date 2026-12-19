@@ -2,6 +2,7 @@
 
 #include "xwayland/outputs.h"
 #include "xwayland/xsettings.h"
+#include "xwayland/xwayland_extents.h"
 
 #include <cstdint>
 #include <cstdlib>
@@ -28,6 +29,7 @@ namespace umbriel {
 
   class Server;
   class XwaylandWindow;
+  class XwaylandFrameExtentsTracker;
   class XwaylandShapes;
   class XwaylandPrimary;
 
@@ -66,6 +68,10 @@ namespace umbriel {
     const pixman_region32_t* surfaceShape(wlr_surface* surface) const;
     // Emits wlr_surface* after a bounding-shape query or removal changes its rendering mask.
     wl_signal* shapeChanged() const;
+    // Client-side drop-shadow margins from _GTK_FRAME_EXTENTS in X11 pixels.
+    XwaylandFrameExtents frameExtents(const wlr_xwayland_surface* xsurface) const;
+    // Emits wlr_surface* when a window's _GTK_FRAME_EXTENTS changes.
+    wl_signal* frameExtentsChanged() const;
     // Cursor surfaces have no wlr_xwayland_surface role. Identify them by the
     // Wayland client owned by this Xwayland server instead.
     bool ownsSurface(const wlr_surface* surface) const;
@@ -123,6 +129,7 @@ namespace umbriel {
     uint64_t m_inputSocketDevice = 0;
     uint64_t m_inputSocketInode = 0;
     std::unique_ptr<XwaylandOutputs> m_outputs;
+    std::unique_ptr<XwaylandFrameExtentsTracker> m_frameExtents;
     std::unique_ptr<XwaylandShapes> m_shapes;
     std::unique_ptr<XwaylandPrimary> m_primary;
     std::vector<std::unique_ptr<XwaylandWindow>> m_windows;

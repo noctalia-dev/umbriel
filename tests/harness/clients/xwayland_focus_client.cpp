@@ -284,7 +284,8 @@ namespace {
         | XCB_EVENT_MASK_KEY_RELEASE
         | XCB_EVENT_MASK_BUTTON_PRESS
         | XCB_EVENT_MASK_BUTTON_RELEASE;
-    const uint32_t values[] = {state.screen->black_pixel, eventMask};
+    const bool frameExtents = std::getenv("GTK_FRAME_EXTENTS") != nullptr;
+    const uint32_t values[] = {frameExtents ? state.screen->white_pixel : state.screen->black_pixel, eventMask};
     xcb_create_window(
         state.connection, XCB_COPY_FROM_PARENT, window, state.screen->root, x, 80, 480, 360, 0,
         XCB_WINDOW_CLASS_INPUT_OUTPUT, state.screen->root_visual, XCB_CW_BACK_PIXEL | XCB_CW_EVENT_MASK, values
@@ -315,6 +316,13 @@ namespace {
       xcb_change_property(
           state.connection, XCB_PROP_MODE_REPLACE, window, state.atoms.netWmWindowType, XCB_ATOM_ATOM, 32, 1,
           &state.atoms.netWmWindowTypeUtility
+      );
+    }
+    if (frameExtents) {
+      const xcb_atom_t atom = internAtom(state.connection, "_GTK_FRAME_EXTENTS");
+      const std::array<uint32_t, 4> margins{32, 32, 32, 32};
+      xcb_change_property(
+          state.connection, XCB_PROP_MODE_REPLACE, window, atom, XCB_ATOM_CARDINAL, 32, margins.size(), margins.data()
       );
     }
     xcb_map_window(state.connection, window);
