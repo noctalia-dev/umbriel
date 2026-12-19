@@ -169,9 +169,9 @@ Run `umbriel submap` to print the active layer, or subscribe to `submap` events 
 
 ## Keyboard layouts
 
-Bindings normally match the symbol produced by the active layout. When several layouts are configured, Umbriel also checks the same physical key for a printable ASCII symbol in the other layouts. This keeps binds such as `Mod+T` working after switching to a non-Latin layout.
+Bindings normally match the symbol produced by the active layout. When several layouts are configured and the active layout has no ASCII letters, Umbriel matches printable ASCII keys by their position in the first configured layout with ASCII letters instead. This keeps binds such as `Mod+T` and `Mod+2` the same in non-Latin layouts, including variants that put ASCII punctuation on the number row. Non-printable keys keep normal symbol matching, and non-ASCII keysyms still match the active layout.
 
-A keyboard configured with only a non-Latin layout has no ASCII fallback. Add an alternate layout or bind the active XKB keysym name.
+A keyboard configured with only a non-Latin layout has no ASCII reference layout, so it has no physical fallback. Add an alternate layout or bind the active XKB keysym name.
 
 ## Hot corners
 

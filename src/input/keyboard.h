@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_set>
+#include <vector>
 #include <wayland-server-core.h>
 #include <xkbcommon/xkbcommon.h>
 
@@ -76,6 +77,9 @@ namespace umbriel {
     std::string m_deviceName;
     bool m_syncingLayout = false;
     xkb_layout_index_t m_lastNotifiedLayout = XKB_LAYOUT_INVALID;
+    const xkb_keymap* m_shortcutKeymap = nullptr;
+    std::vector<uint8_t> m_layoutHasAsciiLetters;
+    xkb_layout_index_t m_shortcutReferenceLayout = XKB_LAYOUT_INVALID;
 
     wl_listener m_modifiers{};
     wl_listener m_key{};

@@ -11,18 +11,22 @@ extern "C" {
 #include <linux/input-event-codes.h>
 
 using umbriel::matchesShortcutKeysym;
+using umbriel::physicalShortcutKeysym;
 using umbriel::rawShortcutKeysym;
+using umbriel::ShortcutLayouts;
+using umbriel::shortcutLayouts;
 
 namespace {
 
   class Keymap {
   public:
-    explicit Keymap(const char* layouts) : m_context(xkb_context_new(XKB_CONTEXT_NO_FLAGS)) {
+    explicit Keymap(const char* layouts, const char* variant = nullptr)
+        : m_context(xkb_context_new(XKB_CONTEXT_NO_FLAGS)) {
       const xkb_rule_names names{
           .rules = nullptr,
           .model = nullptr,
           .layout = layouts,
-          .variant = nullptr,
+          .variant = variant,
           .options = nullptr,
       };
       if (m_context != nullptr) {
@@ -83,6 +87,64 @@ UMBRIEL_TEST(keepsAsciiSymbolFromActiveLayout) {
   CHECK_EQ(rawShortcutKeysym(keymap.get(), keycode, 1), xkb_keysym_t{XKB_KEY_z});
 }
 
+UMBRIEL_TEST(identifiesAsciiLayoutsAndPhysicalPositions) {
+  Keymap keymap("us,ru", ",typewriter");
+  CHECK(keymap.get() != nullptr);
+  if (keymap.get() == nullptr) {
+    return;
+  }
+
+  const ShortcutLayouts layouts = shortcutLayouts(keymap.get());
+  CHECK(layouts.ascii.size() == 2);
+  CHECK(layouts.asciiAt(0));
+  CHECK(!layouts.asciiAt(1));
+  CHECK(layouts.reference == 0);
+
+  const xkb_keycode_t digitTwo = xkbKeycode(KEY_2);
+  CHECK_EQ(levelZero(keymap.get(), digitTwo, 1), xkb_keysym_t{XKB_KEY_minus});
+  CHECK_EQ(physicalShortcutKeysym(keymap.get(), digitTwo, layouts.reference), xkb_keysym_t{XKB_KEY_2});
+
+  const xkb_keycode_t minus = xkbKeycode(KEY_MINUS);
+  CHECK_EQ(levelZero(keymap.get(), minus, 1), xkb_keysym_t{XKB_KEY_exclam});
+  CHECK_EQ(physicalShortcutKeysym(keymap.get(), minus, layouts.reference), xkb_keysym_t{XKB_KEY_minus});
+
+  const xkb_keycode_t letterA = xkbKeycode(KEY_A);
+  CHECK_EQ(levelZero(keymap.get(), letterA, 1), xkb_keysym_t{XKB_KEY_Cyrillic_ef});
+  CHECK_EQ(physicalShortcutKeysym(keymap.get(), letterA, layouts.reference), xkb_keysym_t{XKB_KEY_a});
+  CHECK_EQ(
+      physicalShortcutKeysym(keymap.get(), xkbKeycode(KEY_ESC), layouts.reference), xkb_keysym_t{XKB_KEY_NoSymbol}
+  );
+}
+
+UMBRIEL_TEST(physicalReferenceFindsAnAsciiLayoutAfterNonAscii) {
+  Keymap keymap("ru,us", "typewriter,");
+  CHECK(keymap.get() != nullptr);
+  if (keymap.get() == nullptr) {
+    return;
+  }
+
+  const ShortcutLayouts layouts = shortcutLayouts(keymap.get());
+  CHECK(layouts.ascii.size() == 2);
+  CHECK(!layouts.asciiAt(0));
+  CHECK(layouts.asciiAt(1));
+  CHECK(layouts.reference == 1);
+  CHECK_EQ(physicalShortcutKeysym(keymap.get(), xkbKeycode(KEY_2), layouts.reference), xkb_keysym_t{XKB_KEY_2});
+  CHECK_EQ(physicalShortcutKeysym(keymap.get(), xkbKeycode(KEY_A), layouts.reference), xkb_keysym_t{XKB_KEY_a});
+}
+
+UMBRIEL_TEST(keepsLatinLayoutsAsAscii) {
+  Keymap keymap("us,de");
+  CHECK(keymap.get() != nullptr);
+  if (keymap.get() == nullptr) {
+    return;
+  }
+
+  const ShortcutLayouts layouts = shortcutLayouts(keymap.get());
+  CHECK(layouts.asciiAt(0));
+  CHECK(layouts.asciiAt(1));
+  CHECK(layouts.reference == 0);
+}
+
 UMBRIEL_TEST(doesNotInventAnUnconfiguredLatinLayout) {
   Keymap keymap("ru");
   CHECK(keymap.get() != nullptr);
@@ -93,6 +155,12 @@ UMBRIEL_TEST(doesNotInventAnUnconfiguredLatinLayout) {
   const xkb_keycode_t keycode = xkbKeycode(KEY_A);
   CHECK_EQ(levelZero(keymap.get(), keycode, 0), xkb_keysym_t{XKB_KEY_Cyrillic_ef});
   CHECK_EQ(rawShortcutKeysym(keymap.get(), keycode, 0), xkb_keysym_t{XKB_KEY_Cyrillic_ef});
+
+  const ShortcutLayouts layouts = shortcutLayouts(keymap.get());
+  CHECK(layouts.ascii.size() == 1);
+  CHECK(!layouts.asciiAt(0));
+  CHECK(layouts.reference == XKB_LAYOUT_INVALID);
+  CHECK_EQ(physicalShortcutKeysym(keymap.get(), keycode, layouts.reference), xkb_keysym_t{XKB_KEY_NoSymbol});
 }
 
 UMBRIEL_TEST(chordMatchingIgnoresOnlyCapsAndNumLock) {
