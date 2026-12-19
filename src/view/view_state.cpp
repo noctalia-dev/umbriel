@@ -175,18 +175,26 @@ namespace umbriel {
     }
   }
 
-  bool View::setMaximizedForDrop(std::optional<FloatingPoint> restoreOrigin) {
+  bool View::setMaximizedForDrop(std::optional<FloatingPoint> restoreOrigin, bool toEdges) {
     if (!canUseRegionGeometry()) {
       return false;
     }
     // A region placement and a maximization are different placements; the drop picks one.
     clearRegionState();
-    if (scheduledMaximized()) {
-      // Already maximized: the drop leaves it that way.
+    const bool wasMaximized = scheduledMaximized();
+    if (wasMaximized && m_maximizedToEdges == toEdges) {
+      // Already maximized in the requested mode: the drop leaves it that way.
       return true;
     }
-    setMaximized(true, true);
-    if (restoreOrigin && m_hasMaximizeRestoreBox) {
+    if (toEdges) {
+      setMaximizedToEdges(true, true);
+    } else {
+      if (m_maximizedToEdges) {
+        setMaximizedToEdges(false, false);
+      }
+      setMaximized(true, true);
+    }
+    if (!wasMaximized && restoreOrigin && m_hasMaximizeRestoreBox) {
       // The normal box is the one the window had before the drag, not where the pointer released it.
       m_maximizeRestoreBox.x = restoreOrigin->x;
       m_maximizeRestoreBox.y = restoreOrigin->y;

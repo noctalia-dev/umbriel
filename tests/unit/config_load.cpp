@@ -5881,15 +5881,17 @@ layout.stacking.drop_zones = false
 UMBRIEL_TEST(dropZoneActionsMapToTheirRegion) {
   umbriel::DropZoneActions actions;
   actions.left = DropZoneAction::Maximize;
+  actions.right = DropZoneAction::Edges;
   actions.topRight = DropZoneAction::None;
   CHECK(actions.forRegion(umbriel::WindowRegion::Left) == DropZoneAction::Maximize);
+  CHECK(actions.forRegion(umbriel::WindowRegion::Right) == DropZoneAction::Edges);
   CHECK(actions.forRegion(umbriel::WindowRegion::TopRight) == DropZoneAction::None);
   // A region nobody set keeps the default.
   CHECK(actions.forRegion(umbriel::WindowRegion::Bottom) == DropZoneAction::Region);
   CHECK(actions.forRegion(umbriel::WindowRegion::BottomLeft) == DropZoneAction::Region);
 }
 
-UMBRIEL_TEST(stackingDropZoneActionsDefaultToRegionAndTakeTheThreeActions) {
+UMBRIEL_TEST(stackingDropZoneActionsDefaultToRegionAndTakeTheFourActions) {
   const TempConfig file;
   file.write("[layout.stacking]\n");
   ConfigStore& store = umbriel::configStore();
@@ -5907,10 +5909,11 @@ UMBRIEL_TEST(stackingDropZoneActionsDefaultToRegionAndTakeTheThreeActions) {
     return true;
   };
   CHECK(allRegion(umbriel::resolveGlobalLayout(store.config())));
-  file.write("[layout.stacking.drop_zone_actions]\ntop = \"maximize\"\nbottom_left = \"none\"\n");
+  file.write("[layout.stacking.drop_zone_actions]\ntop = \"maximize\"\nright = \"edges\"\nbottom_left = \"none\"\n");
   CHECK(store.reload().success);
   const umbriel::ResolvedLayoutConfig resolved = umbriel::resolveGlobalLayout(store.config());
   CHECK(resolved.stacking.dropZoneActions.forRegion(umbriel::WindowRegion::Top) == DropZoneAction::Maximize);
+  CHECK(resolved.stacking.dropZoneActions.forRegion(umbriel::WindowRegion::Right) == DropZoneAction::Edges);
   CHECK(resolved.stacking.dropZoneActions.forRegion(umbriel::WindowRegion::BottomLeft) == DropZoneAction::None);
   // The regions nobody named keep the default.
   CHECK(resolved.stacking.dropZoneActions.forRegion(umbriel::WindowRegion::Left) == DropZoneAction::Region);
@@ -5948,6 +5951,10 @@ name = "maximizing"
 layout.mode = "stacking"
 layout.stacking.drop_zone_actions.top = "maximize"
 [[workspace]]
+name = "edges"
+layout.mode = "stacking"
+layout.stacking.drop_zone_actions.top = "edges"
+[[workspace]]
 name = "closed"
 layout.mode = "stacking"
 layout.stacking.drop_zone_actions.top = "none"
@@ -5965,6 +5972,7 @@ layout.stacking.drop_zone_actions.top = "none"
   };
   CHECK(topOf("inherited") == DropZoneAction::Region);
   CHECK(topOf("maximizing") == DropZoneAction::Maximize);
+  CHECK(topOf("edges") == DropZoneAction::Edges);
   CHECK(topOf("closed") == DropZoneAction::None);
   // The regions nobody overrode keep the global value.
   CHECK(
