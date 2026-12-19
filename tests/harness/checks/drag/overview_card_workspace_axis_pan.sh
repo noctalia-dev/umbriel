@@ -61,11 +61,12 @@ pointer_hold "$OUTPUT_W" "$OUTPUT_H" \
   move "$press_x" "$press_y" press "$BTN_LEFT" move $((press_x + 30)) "$press_y" \
   -- axis vertical 500 pause 400 axis-stop vertical mark panned hold release "$BTN_LEFT"
 
+focus_after_lift=$("$UMBRIEL" windows --json | jq -c '[.[] | select(.focused) | .id]')
 pointer_step panned
 
-# Pan-only contract: panning the rows under the hold must not step the filmstrip (switch the active
-# workspace) before the drop resolves.
 active_during=$(active_workspace)
+focus_during=$("$UMBRIEL" windows --json | jq -c '[.[] | select(.focused) | .id]')
+[[ "$focus_during" == "$focus_after_lift" ]]
 if [[ $active_during != "$active_before" ]]; then
   echo "the finger pan switched the active workspace under the held card: $active_before -> $active_during"
   pointer_release

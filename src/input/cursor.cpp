@@ -568,17 +568,19 @@ namespace umbriel {
       return targets;
     }
 
-    // A held card aims at the row under the drag pointer (its drop target, the same row the finger-pan path
-    // resolves through navigationWorkspace()), so the strip it must reveal is that workspace's, not the active
-    // one's. A card over an insertion gap has no row to slide. Data drags and tiled moves keep the active
-    // workspace. The shared edge ramp runs on the target workspace's real usable-area edges.
-    Workspace* workspace = cardDrag ? overview->dragTargetWorkspace() : active;
+    Workspace* workspace = cardDrag ? overview->dragScrollWorkspace(*output) : active;
 
-    const wlr_box area = workspace != nullptr ? workspace->usableArea() : active->usableArea();
-    // The shared edge ramp: signed screen px/s from the pointer's depth into the trigger zone at either end of
-    // the usable area along `verticalAxis`.
+    wlr_box area{};
+    if (cardDrag) {
+      wlr_output_layout_get_box(m_server->outputLayout(), wlrOutput, &area);
+    } else {
+      area = active->usableArea();
+    }
     const auto edgeSpeed = [&](bool verticalAxis, double* speed) {
       *speed = 0;
+      if (cardDrag && !DragNavigation::canAdvanceEdge(overview->dragAxisOwner(verticalAxis), 0, 0)) {
+        return false;
+      }
       const double origin = verticalAxis ? area.y : area.x;
       const double extent = verticalAxis ? area.height : area.width;
       if (extent <= 0) {
@@ -586,7 +588,9 @@ namespace umbriel {
       }
       const double trigger = std::min(static_cast<double>(edge.triggerZone), extent / 2.0);
       const double position = verticalAxis ? m_cursor->y : m_cursor->x;
-      if (position < origin + trigger) {
+      if (cardDrag) {
+        *speed = DragNavigation::edgeVelocity(position, origin, extent, trigger, edge.maxSpeed);
+      } else if (position < origin + trigger) {
         *speed = -edge.maxSpeed * std::clamp((origin + trigger - position) / trigger, 0.0, 1.0);
       } else if (position > origin + extent - trigger) {
         *speed = edge.maxSpeed * std::clamp((position - (origin + extent - trigger)) / trigger, 0.0, 1.0);
@@ -609,8 +613,6 @@ namespace umbriel {
       }
     }
 
-    // The workspace-axis twin (overview card drags only): the filmstrip slides under the same edge mechanic so a
-    // held card can ride the rows to a far workspace like it rides the columns to a far column.
     if (cardDrag) {
       const bool verticalAxis = group->workspaceAxis() == WorkspaceAxis::Vertical;
       double speed = 0;
@@ -629,23 +631,21 @@ namespace umbriel {
       cancelDataDragEdgeScroll();
       return;
     }
-    const auto direction = [](double speed) { return (speed > 0) - (speed < 0); };
-    // A sink appearing or an active sink changing direction starts a fresh scroll (delay and all); a sink
-    // vanishing (its dimension hit the end) drops out of the set without disturbing the other sink's timeline.
-    const bool restart = (targets.workspace != nullptr
-                          && (targets.workspace != m_dataDragEdgeScrollWorkspace
-                              || direction(targets.workspaceSpeed) != direction(m_dataDragEdgeScrollSpeed)))
-        || (targets.filmstrip != nullptr
-            && (targets.filmstrip != m_dataDragEdgeScrollFilmstrip
-                || direction(targets.filmstripSpeed) != direction(m_dataDragEdgeScrollFilmstripSpeed)));
-    if (restart || m_dataDragEdgeScrollWorkspace != targets.workspace) {
+    const uint32_t now = monotonicMsec();
+    if (targets.workspace != m_dataDragEdgeScrollWorkspace
+        || std::signbit(targets.workspaceSpeed) != std::signbit(m_dataDragEdgeScrollSpeed)) {
       settleDataDragEdgeScrollStrip();
-      m_dataDragEdgeScrollWorkspace = targets.workspace;
+      m_stripClock = {.since = now};
     }
+    if (targets.filmstrip != m_dataDragEdgeScrollFilmstrip
+        || std::signbit(targets.filmstripSpeed) != std::signbit(m_dataDragEdgeScrollFilmstripSpeed)) {
+      m_rowClock = {.since = now};
+    }
+    m_dataDragEdgeScrollWorkspace = targets.workspace;
     m_dataDragEdgeScrollFilmstrip = targets.filmstrip;
     m_dataDragEdgeScrollSpeed = targets.workspaceSpeed;
     m_dataDragEdgeScrollFilmstripSpeed = targets.filmstripSpeed;
-    if (!restart) {
+    if (m_edgeTimerArmed) {
       return;
     }
     if (m_dataDragEdgeScrollTimer == nullptr) {
@@ -655,13 +655,10 @@ namespace umbriel {
         return;
       }
     }
-    m_dataDragEdgeScrollLastMsec = 0;
-    m_dataDragEdgeScrollPending = true;
-    if (edge.delayMs > 0) {
-      wl_event_source_timer_update(m_dataDragEdgeScrollTimer, edge.delayMs);
-    } else {
-      handleDataDragEdgeScrollTimer();
-    }
+    m_edgeTimerArmed = true;
+    wl_event_source_timer_update(
+        m_dataDragEdgeScrollTimer, edge.delayMs > 0 ? edge.delayMs : kDataDragEdgeScrollTickMs
+    );
   }
 
   void Cursor::cancelDataDragEdgeScroll() {
@@ -672,8 +669,7 @@ namespace umbriel {
     m_dataDragEdgeScrollFilmstrip = nullptr;
     m_dataDragEdgeScrollSpeed = 0;
     m_dataDragEdgeScrollFilmstripSpeed = 0;
-    m_dataDragEdgeScrollLastMsec = 0;
-    m_dataDragEdgeScrollPending = false;
+    m_edgeTimerArmed = false;
   }
 
   void Cursor::settleDataDragEdgeScrollStrip() {
@@ -696,86 +692,61 @@ namespace umbriel {
     return static_cast<Cursor*>(data)->handleDataDragEdgeScrollTimer();
   }
 
+  uint32_t Cursor::EdgeClock::advance(uint32_t now, uint32_t delay) {
+    const auto owner = moving ? DragScrollOwner::Edge : DragScrollOwner::Idle;
+    const uint32_t age = now - since;
+    if (!DragNavigation::canAdvanceEdge(owner, age, delay)) {
+      return 0;
+    }
+    const uint32_t elapsed = moving ? age : age - delay;
+    moving = true;
+    since = now;
+    return std::min(elapsed, kDataDragEdgeScrollMaxElapsedMs);
+  }
+
   int Cursor::handleDataDragEdgeScrollTimer() {
-    const EdgeScrollTargets targets = edgeScrollTargets();
-    if (targets.workspace == nullptr && targets.filmstrip == nullptr) {
-      cancelDataDragEdgeScroll();
+    updateDataDragEdgeScroll();
+    if (!m_edgeTimerArmed) {
       return 0;
     }
-    const auto direction = [](double speed) { return (speed > 0) - (speed < 0); };
-    const bool restart = (targets.workspace != nullptr
-                          && (targets.workspace != m_dataDragEdgeScrollWorkspace
-                              || direction(targets.workspaceSpeed) != direction(m_dataDragEdgeScrollSpeed)))
-        || (targets.filmstrip != nullptr
-            && (targets.filmstrip != m_dataDragEdgeScrollFilmstrip
-                || direction(targets.filmstripSpeed) != direction(m_dataDragEdgeScrollFilmstripSpeed)));
-    if (restart) {
-      updateDataDragEdgeScroll();
-      return 0;
-    }
-    if (m_dataDragEdgeScrollWorkspace != targets.workspace) {
-      settleDataDragEdgeScrollStrip();
-    }
-    m_dataDragEdgeScrollFilmstrip = targets.filmstrip;
-    m_dataDragEdgeScrollSpeed = targets.workspaceSpeed;
-    m_dataDragEdgeScrollFilmstripSpeed = targets.filmstripSpeed;
-
     const uint32_t now = monotonicMsec();
-    if (m_dataDragEdgeScrollPending) {
-      m_dataDragEdgeScrollPending = false;
-      m_dataDragEdgeScrollLastMsec = now;
-      wl_event_source_timer_update(m_dataDragEdgeScrollTimer, kDataDragEdgeScrollTickMs);
-      return 0;
-    }
-
-    const uint32_t elapsed = std::min(now - m_dataDragEdgeScrollLastMsec, kDataDragEdgeScrollMaxElapsedMs);
-    m_dataDragEdgeScrollLastMsec = now;
-    if (elapsed == 0) {
-      wl_event_source_timer_update(m_dataDragEdgeScrollTimer, kDataDragEdgeScrollTickMs);
-      return 0;
-    }
-
-    bool moved = false;
+    const auto delay = static_cast<uint32_t>(config().input.dragEdgeScroll.delayMs);
     if (m_dataDragEdgeScrollWorkspace != nullptr) {
-      ScrollingLayout* scrolling = m_dataDragEdgeScrollWorkspace->scrollingLayout();
-      const auto maximum = scrolling != nullptr
-          ? static_cast<double>(scrolling->maxScroll(m_dataDragEdgeScrollWorkspace->scrollViewportExtent()))
-          : 0.0;
-      const double oldScroll = scrolling != nullptr ? scrolling->scroll() : 0.0;
-      const double nextScroll = scrolling != nullptr
-          ? std::clamp(oldScroll + m_dataDragEdgeScrollSpeed * static_cast<double>(elapsed) / 1000.0, 0.0, maximum)
-          : oldScroll;
-      if (nextScroll == oldScroll) {
-        // Nothing left to move: sink the strip and let the filmstrip (if any) carry the machine, else stop.
-        settleDataDragEdgeScrollStrip();
-        m_dataDragEdgeScrollSpeed = 0;
-      } else {
-        scrolling->setInteractiveScroll(nextScroll);
-        m_dataDragEdgeScrollWorkspace->markArrange(false);
-        // The strip moved under a stationary pointer: a live card drag must drop where it visibly sits now.
-        if (Overview* overview = m_server->overview(); overview != nullptr && overview->cardDragging()) {
-          overview->refreshDragTarget();
+      const uint32_t elapsed = m_stripClock.advance(now, delay);
+      if (elapsed > 0) {
+        ScrollingLayout* scrolling = m_dataDragEdgeScrollWorkspace->scrollingLayout();
+        const auto maximum = scrolling != nullptr
+            ? static_cast<double>(scrolling->maxScroll(m_dataDragEdgeScrollWorkspace->scrollViewportExtent()))
+            : 0.0;
+        const double oldScroll = scrolling != nullptr ? scrolling->scroll() : 0.0;
+        const double nextScroll = scrolling != nullptr
+            ? std::clamp(oldScroll + m_dataDragEdgeScrollSpeed * static_cast<double>(elapsed) / 1000.0, 0.0, maximum)
+            : oldScroll;
+        if (nextScroll == oldScroll) {
+          // Nothing left to move: sink the strip and let the filmstrip (if any) carry the machine, else stop.
+          settleDataDragEdgeScrollStrip();
+          m_dataDragEdgeScrollSpeed = 0;
+        } else {
+          if (Overview* overview = m_server->overview(); overview != nullptr && overview->cardDragging()) {
+            overview->panDragStrip(*m_dataDragEdgeScrollWorkspace, nextScroll, true);
+          } else {
+            scrolling->setInteractiveScroll(nextScroll);
+            m_dataDragEdgeScrollWorkspace->markArrange(false);
+          }
         }
-        moved = true;
       }
     }
     if (m_dataDragEdgeScrollFilmstrip != nullptr) {
-      Overview* overview = m_server->overview();
-      if (overview != nullptr
-          && overview->advanceFilmstripEdgeScroll(
-              *m_dataDragEdgeScrollFilmstrip, m_dataDragEdgeScrollFilmstripSpeed, elapsed
-          )) {
-        moved = true;
-      } else {
-        m_dataDragEdgeScrollFilmstrip = nullptr;
-        m_dataDragEdgeScrollFilmstripSpeed = 0;
+      const uint32_t elapsed = m_rowClock.advance(now, delay);
+      if (elapsed > 0) {
+        m_server->overview()->advanceFilmstripEdgeScroll(
+            *m_dataDragEdgeScrollFilmstrip, m_dataDragEdgeScrollFilmstripSpeed, elapsed
+        );
       }
     }
-    if (!moved) {
-      cancelDataDragEdgeScroll();
-      return 0;
+    if (m_edgeTimerArmed) {
+      wl_event_source_timer_update(m_dataDragEdgeScrollTimer, kDataDragEdgeScrollTickMs);
     }
-    wl_event_source_timer_update(m_dataDragEdgeScrollTimer, kDataDragEdgeScrollTickMs);
     return 0;
   }
 
@@ -1179,6 +1150,11 @@ namespace umbriel {
 
     // Determine this event's signed wheel direction from delta and orientation.
     const bool isVertical = event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL;
+    if (Overview* overview = m_server->overview(); overview != nullptr
+        && event->source == WL_POINTER_AXIS_SOURCE_FINGER
+        && overview->consumeDragTail(event->pointer, isVertical, event->delta == 0)) {
+      return;
+    }
     const double rawDelta = event->delta_discrete != 0 ? static_cast<double>(event->delta_discrete) : event->delta;
     WheelDirection eventDir;
     if (isVertical) {

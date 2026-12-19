@@ -2,6 +2,7 @@
 
 #include "config/config.h"
 #include "core/animation.h"
+#include "overview/drag_navigation.h"
 #include "overview/navigation.h"
 #include "overview/preview_geometry.h"
 #include "overview/spread_geometry.h"
@@ -15,6 +16,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <list>
 #include <memory>
 #include <optional>
 #include <string>
@@ -129,6 +131,8 @@ namespace umbriel {
     void endNavigation(bool cancelled, uint32_t timeMsec, NavigationSource source);
     // Drop an unfinished gesture whatever its source, leaving the filmstrip to settle on the active workspace.
     void cancelNavigation();
+    bool consumeDragTail(wlr_pointer* pointer, bool vertical, bool stop);
+    DragScrollOwner dragAxisOwner(bool vertical) const { return m_dragOwners[vertical ? 1 : 0]; }
     void handleTouchpadAxis(wlr_pointer* pointer, bool vertical, double delta, uint32_t timeMsec, double lx, double ly);
     void handleTouchpadFrame();
     bool handleFallbackKey(uint32_t keysym);
@@ -158,24 +162,37 @@ namespace umbriel {
     }
     // Pointer scroll owns motion ahead of a card drag and suspends that card's edge scrolling.
     bool pointerScrollPressed() const { return m_pointerScrollButton != 0; }
-    // Re-resolves the drop under the stationary drag pointer after the strip moved beneath it (edge auto-scroll or
-    // finger-scroll pan). A no-op without a live card drag.
-    void refreshDragTarget();
-    // The workspace a held card would drop into: the row under the drag pointer as refreshDragTarget last
-    // resolved it. Null without a live card drag, while the pointer sits in an insertion gap, or when the row
-    // has been pruned from its group underneath the drag.
-    Workspace* dragTargetWorkspace() const;
-    // Workspace-filmstrip twin of the layout-strip edge auto-scroll (input.drag_edge_scroll drives both during a
-    // held card drag): pan the rows along the workspace axis. speedPxPerSec is the edge ramp's signed screen-px/s;
-    // the filmstrip converts it to rows through the preview step so the visible slide matches the strip's.
-    // filmstripEdgeScrolling reports whether the rows can still move that way;
-    // advanceFilmstripEdgeScroll moves them over elapsedMsec, clamped at the ends, re-resolving the drop under the
-    // stationary drag pointer, and returns false when nothing moved.
+    Workspace* dragScrollWorkspace(Output& output) const;
+    void panDragStrip(Workspace& workspace, double position, bool interactiveScroll);
+    // Convert layout pixels to preview rows at the current zoom.
     bool filmstripEdgeScrolling(Output& output, double speedPxPerSec);
     bool advanceFilmstripEdgeScroll(Output& output, double speedPxPerSec, uint32_t elapsedMsec);
 
   private:
     static void onNavigationDeviceDestroyed(wl_listener* listener, void* data);
+    struct DragStream {
+      Overview* overview = nullptr;
+      wlr_pointer* pointer = nullptr;
+      wl_listener m_destroy{};
+      static void onDestroy(wl_listener* listener, void* data);
+      void handleDestroy();
+      bool horizontal = false;
+      bool vertical = false;
+      bool draining = false;
+      ~DragStream() { wl_list_remove(&m_destroy.link); }
+    };
+    std::list<DragStream> m_dragStreams;
+    std::array<DragScrollOwner, 2> m_dragOwners{};
+    bool m_finishingDrag = false;
+    void trackDragAxis(wlr_pointer* pointer, bool vertical);
+    void claimDragAxis(bool vertical, DragScrollOwner owner);
+    void finishDragNavigation(bool drop);
+    Output* dragOutput() const;
+    void panDragNotch(bool vertical, int sign);
+    void panDragRows(Output& output, double rows);
+    void retargetDragScroll();
+    void resolveDragTarget(double lx, double ly);
+    void refreshDragTarget();
     Workspace* navigationWorkspace() const;
     // Pointer-identity membership test that never dereferences `workspace`: dynamic-workspace reconciliation can
     // prune a row while the drop state still holds it (navigationWorkspace()'s pattern).
@@ -565,7 +582,7 @@ namespace umbriel {
     Workspace* workspaceAtPoint(
         double lx, double ly, OutputState** outState, size_t* outIndex, bool extendScrollingAxis,
         bool extendFilmstripEnds
-    );
+    ) const;
     WorkspaceGroup* workspaceGapAt(double lx, double ly, OutputState** outState, size_t* outIndex, wlr_box* outHintBox);
     Workspace* preferredWorkspace() const;
     void clearMiddlePress();
