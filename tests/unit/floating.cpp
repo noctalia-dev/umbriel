@@ -536,4 +536,41 @@ UMBRIEL_TEST(cascadeStepClearsTheDecoratedTitleBar) {
   CHECK_EQ(umbriel::floatingCascadeStep(0, 2), 32);
 }
 
+UMBRIEL_TEST(centerResizePreservesMidpointAcrossClientRounding) {
+  using umbriel::FloatingResizeMode;
+  for (const int extent : {1, 2, 3, 7, 31, 100, 101, 299, 300, 301, 599, 600, 601, 1024, 1920}) {
+    const wlr_box anchor{-200, 150, extent, 401};
+    for (const double delta : {-1000., -10., -1., -0.5, 0., 0.5, 1., 10., 1000.}) {
+      const int width = umbriel::centeredResizeExtent(extent, delta);
+      const int height = umbriel::centeredResizeExtent(anchor.height, -delta);
+      CHECK(width > 0);
+      CHECK(height > 0);
+      CHECK(width == std::max(1, extent + static_cast<int>(2 * delta)));
+      // An application may answer with an odd width or a constrained height.
+      for (const int drawn : {width, 301}) {
+        const auto point = anchoredContentOrigin(anchor, 0, {12, 12, drawn, height}, FloatingResizeMode::Center);
+        CHECK(std::abs(2LL * (point.x - anchor.x) + drawn - extent) <= 1);
+        CHECK(std::abs(2LL * (point.y - anchor.y) + height - anchor.height) <= 1);
+      }
+    }
+  }
+}
+
+UMBRIEL_TEST(centerAnchorLivesUntilTheLastResponse) {
+  using umbriel::FloatingResizeMode;
+  FloatingGeometry floating;
+  floating.beginResize({400, 250, 400, 300}, 0, FloatingResizeMode::Center);
+  floating.recordSizeRequest(500, 350, 42);
+  floating.endResize();
+  CHECK(!floating.retireSizeRequestIfSettled(41));
+  CHECK(floating.resizeMode() == FloatingResizeMode::Center);
+  const auto point =
+      anchoredContentOrigin(*floating.anchor(), floating.edges(), {0, 0, 498, 348}, floating.resizeMode());
+  CHECK_EQ(point.x, 351);
+  CHECK_EQ(point.y, 226);
+  CHECK(floating.retireSizeRequestIfSettled(42));
+  CHECK(!floating.anchor());
+  CHECK(floating.resizeMode() == FloatingResizeMode::Edges);
+}
+
 int main() { return RUN_TESTS(); }

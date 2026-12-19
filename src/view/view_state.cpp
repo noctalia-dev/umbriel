@@ -116,6 +116,9 @@ namespace umbriel {
       return;
     }
 
+    if (maximized) {
+      m_server->cursor()->cancelCenterResize(this);
+    }
     // Record the target before cancelSizeAnimation synchronizes the current presentation back through the workspace.
     m_floatingMaximized = maximized;
     m_remaximizeOnTile = maximized;
@@ -843,6 +846,7 @@ namespace umbriel {
     }
     m_floatedByStackingLayout = false;
     if (!floating) {
+      m_server->cursor()->cancelCenterResize(this);
       clearRegionState();
     }
     if (m_maximizedToEdges) {
@@ -1063,6 +1067,7 @@ namespace umbriel {
       m_restoreMaximizedToEdges = true;
     }
     if (fullscreen && !m_tiled && !scheduledFullscreen() && !currentFullscreen()) {
+      m_server->cursor()->cancelCenterResize(this);
       // A requested resize or move may still be awaiting its client buffer or animation. Restore its target geometry.
       const auto [width, height] = floatingSize();
       m_fullscreenRestoreBox = {
