@@ -1,4 +1,5 @@
 #pragma once
+#include "input/dwell.h"
 #include "scene/ssd_frame_geometry.h"
 #include "view/window_region.h"
 #include "workspace/drop_target.h"
@@ -265,6 +266,13 @@ namespace umbriel {
     // A keyboard escape from confinement must wait for an actual pointer re-entry before hover can refocus it.
     void releaseRuleConfinement(View& view);
     bool compositorOwnsCursor() const { return m_compositorOwnsCursor; }
+
+    void dwellToggleEnabled();
+    void dwellSetMode(DwellClickMode mode);
+    void dwellToggleLock();
+    void dwellCancelDrag();
+    [[nodiscard]] DwellClickState dwellState() const { return m_dwell.state(); }
+    [[nodiscard]] const DwellClicker& dwell() const { return m_dwell; }
 #ifdef UMBRIEL_HARNESS
     struct RenderedCursorStateForTest {
       uint32_t textureWidth = 0;
@@ -397,6 +405,10 @@ namespace umbriel {
     void updateDropZonePreview();
     void clearDropZonePreview();
     static int onDropZoneDwellTimer(void* data);
+    void updateDwellOnMotion();
+    void releaseDwellDrag(bool released);
+    void syncDwellTimer();
+    static int onDwellTimer(void* data);
     // Present the size the drop will land on, so the drag is already the right
     // shape when it gets there.
     void retargetDragSize(MoveGrab& grab);
@@ -608,6 +620,10 @@ namespace umbriel {
     wl_event_source* m_hideTimer = nullptr;
     wl_event_source* m_hotCornerTimer = nullptr;
     wl_event_source* m_dropZoneDwellTimer = nullptr;
+    wl_event_source* m_dwellTimer = nullptr;
+    DwellClicker m_dwell;
+    uint64_t m_dwellScheduledSeq = 0;
+    bool m_dwellIndicatorVisible = false;
     wl_event_source* m_dataDragEdgeScrollTimer = nullptr;
     // Both sinks share one delay/advance timeline (input.drag_edge_scroll's mechanic): a sink appearing or an
     // active sink flipping direction re-arms the configured delay for the set, and each tick advances whichever

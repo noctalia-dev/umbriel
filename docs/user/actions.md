@@ -276,6 +276,10 @@ Dragging windows between previews and creating workspaces by dropping into a gap
 | `cursor-show`                                         | Show the cursor and restart its inactivity timeout     |
 | `dpms-off [<output>]`                                 | Power off one output, or every output when bare        |
 | `dpms-on [<output>]`                                  | Power on one output, or every output when bare         |
+| `dwell-click-cancel-drag`                             | Cancel an active dwell drag                            |
+| `dwell-click-set-mode <left\|right\|middle\|double\|drag>` | Select the next dwell click mode                  |
+| `dwell-click-toggle`                                  | Enable or disable dwell clicking                       |
+| `dwell-click-toggle-lock`                             | Lock or unlock the current dwell click mode            |
 | `effect-border-cycle [<pool>] [--window <window-id>]` | Cycle the current or named border pool                 |
 | `effect-border-reset [<window-id>]`                   | Clear runtime state and resolve configuration          |
 | `effect-border-set <name> [--window <window-id>]`     | Select a border preset/pool, or suppress with off      |
