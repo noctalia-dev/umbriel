@@ -373,8 +373,8 @@ namespace umbriel::configoverrides {
     return text.str();
   }
 
-  nlohmann::json activeDocument(const toml::table& effective, const Config& config) {
-    nlohmann::json document = toJson(effective);
+  nlohmann::json activeDocument(const toml::table& source, const Config& config) {
+    nlohmann::json document = toJson(source);
     for (const registry::KeyDescription& entry : registry::describeConfig(config)) {
       if (entry.type == "table" || entry.type == "map" || entry.type == "array_of_tables") {
         continue;
@@ -408,45 +408,6 @@ namespace umbriel::configoverrides {
       // keeps what the file holds.
       nlohmann::json& leaf = (*parent)[std::string(rest)];
       if (!leaf.is_object() && !entry.defaultValue.is_null()) {
-        leaf = nlohmann::json(entry.defaultValue);
-      }
-    }
-    return document;
-  }
-
-  nlohmann::json documentWithDefaults(const toml::table& base) {
-    nlohmann::json document = toJson(base);
-    const Config defaults;
-    for (const registry::KeyDescription& entry : registry::describeConfig(defaults)) {
-      if (entry.type == "table" || entry.type == "map" || entry.type == "array_of_tables") {
-        continue;
-      }
-      if (entry.path.contains("<name>")
-          || entry.path.contains("[]")
-          || entry.path == "include"
-          || entry.path.starts_with("include.")) {
-        continue;
-      }
-      nlohmann::json* parent = &document;
-      std::string_view rest = entry.path;
-      bool reachable = true;
-      for (size_t dot = rest.find('.'); dot != std::string_view::npos; dot = rest.find('.')) {
-        nlohmann::json& child = (*parent)[std::string(rest.substr(0, dot))];
-        if (child.is_null()) {
-          child = nlohmann::json::object();
-        }
-        if (!child.is_object()) {
-          reachable = false;
-          break;
-        }
-        parent = &child;
-        rest.remove_prefix(dot + 1);
-      }
-      if (!reachable) {
-        continue;
-      }
-      nlohmann::json& leaf = (*parent)[std::string(rest)];
-      if (leaf.is_null() && !entry.defaultValue.is_null()) {
         leaf = nlohmann::json(entry.defaultValue);
       }
     }

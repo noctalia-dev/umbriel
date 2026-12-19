@@ -36,12 +36,10 @@ namespace umbriel::configoverrides {
   bool remove(toml::table& overrides, std::span<const std::string> key);
   bool contains(const toml::table& overrides, std::span<const std::string> key);
   nlohmann::json toJson(const toml::node& node);
-  // The active configuration as one document: `effective` (file, includes, and overrides as last loaded) with every
-  // declared key's active value from `config` laid over it, so a key the file leaves out reports its built-in value.
-  nlohmann::json activeDocument(const toml::table& effective, const Config& config);
-  // Like `activeDocument`, but fills only keys absent from `base` with built-in defaults so handwritten values are
-  // preserved verbatim.
-  nlohmann::json documentWithDefaults(const toml::table& base);
+  // A configuration as one document: `source` (the document `config` was read from) with every declared key's value
+  // from `config` laid over it. Each value takes the one form Umbriel reports it in, whatever spelling the file used,
+  // and a key the file leaves out reports its built-in value.
+  nlohmann::json activeDocument(const toml::table& source, const Config& config);
   // The node at `key` in `document`, or null when there is none.
   const nlohmann::json* find(const nlohmann::json& document, std::span<const std::string> key);
 
