@@ -1281,6 +1281,9 @@ struct wlr_scene_output_state_options {
  */
 bool wlr_scene_output_needs_frame(struct wlr_scene_output* scene_output);
 
+/** Scene work pending independently of an output request such as a hardware cursor move. */
+bool wlr_scene_output_needs_redraw(struct wlr_scene_output* scene_output);
+
 /** Damage a box in wlr_output.events.damage coordinates. */
 void wlr_scene_output_damage_box(struct wlr_scene_output* scene_output, const struct wlr_box* box);
 
