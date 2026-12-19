@@ -7,12 +7,9 @@ extern "C" {
 #include <umbrielfx/render/effect.h>
 }
 // clang-format off
-#include <algorithm>
-#include <cmath> // IWYU pragma: keep
 #include "wlr.h"
 // clang-format on
 #include <pixman.h>
-#include <vector>
 
 namespace umbriel {
 
@@ -48,42 +45,6 @@ namespace umbriel {
         surfaceBox.x, surfaceBox.y, surfaceBox.x + surfaceBox.width, surfaceBox.y + surfaceBox.height
     };
     return pixman_region32_contains_rectangle(&surface->opaque_region, &box) != PIXMAN_REGION_IN;
-  }
-
-  void mapBlurRegionToNode(
-      const pixman_region32_t& region, const wlr_box& surfaceBox, int nodeWidth, int nodeHeight, pixman_region32_t* out
-  ) {
-    if (surfaceBox.width <= 0 || surfaceBox.height <= 0 || nodeWidth <= 0 || nodeHeight <= 0) {
-      return;
-    }
-    const double scaleX = static_cast<double>(nodeWidth) / surfaceBox.width;
-    const double scaleY = static_cast<double>(nodeHeight) / surfaceBox.height;
-    // A surface-local point is relative to the surface box, whose origin the scene helper puts at the node origin;
-    // subtract it before scaling. Clamping before the conversion keeps a wild client coordinate out of int range.
-    const auto mappedX = [&](int x) {
-      return std::clamp((static_cast<double>(x) - surfaceBox.x) * scaleX, 0.0, static_cast<double>(nodeWidth));
-    };
-    const auto mappedY = [&](int y) {
-      return std::clamp((static_cast<double>(y) - surfaceBox.y) * scaleY, 0.0, static_cast<double>(nodeHeight));
-    };
-    int rectCount = 0;
-    const pixman_box32_t* rects = pixman_region32_rectangles(const_cast<pixman_region32_t*>(&region), &rectCount);
-    std::vector<pixman_box32_t> boxes;
-    boxes.reserve(rectCount);
-    for (int i = 0; i < rectCount; ++i) {
-      const pixman_box32_t& box = rects[i];
-      // Outward rounding keeps a fractional animation scale from shaving a
-      // blurred edge; the node clip is a scissor, so the extra pixel is safe.
-      boxes.push_back(
-          {static_cast<int>(std::floor(mappedX(box.x1))), static_cast<int>(std::floor(mappedY(box.y1))),
-           static_cast<int>(std::ceil(mappedX(box.x2))), static_cast<int>(std::ceil(mappedY(box.y2)))}
-      );
-    }
-    // One validation pass: a union per rectangle is quadratic in the client's rectangle count.
-    pixman_region32_t mapped;
-    pixman_region32_init_rects(&mapped, boxes.data(), static_cast<int>(boxes.size()));
-    pixman_region32_union(out, out, &mapped);
-    pixman_region32_fini(&mapped);
   }
 
   void SurfaceBlur::update(
@@ -128,25 +89,13 @@ namespace umbriel {
       return;
     }
 
-    // A request already names what to blur, so only a threshold the user set explicitly applies to it.
-    const float ignoreAlpha =
-        clientArea ? options.requestIgnoreAlpha.value_or(options.ignoreAlpha) : options.ignoreAlpha;
-    if (m_node != nullptr && m_masked != (ignoreAlpha > 0.0F)) {
-      if (m_backdrop != nullptr) {
-        effectRegistry().removeInstance(m_node);
-        m_backdrop = nullptr;
-      }
-      wlr_scene_node_destroy(&m_node->node);
-      m_node = nullptr;
-    }
-
+    const float ignoreAlpha = clientArea ? 0.0F : options.ignoreAlpha;
     if (m_node == nullptr) {
       m_node = wlr_scene_blur_create(parent, drawBox.width, drawBox.height);
       if (m_node == nullptr) {
         return;
       }
       wlr_scene_node_lower_to_bottom(&m_node->node);
-      m_masked = ignoreAlpha > 0.0F;
     }
 
     wlr_scene_buffer* currentMask = wlr_scene_blur_get_transparency_mask_source(m_node);
@@ -181,6 +130,7 @@ namespace umbriel {
     if (m_node->alpha != m_alpha) {
       wlr_scene_blur_set_alpha(m_node, m_alpha);
     }
+    wlr_scene_blur_set_region(m_node, clientArea ? clientRegion : nullptr, clientArea ? &clientBlur.source : nullptr);
     wlr_scene_buffer* shapeSource = wlr_scene_blur_get_transparency_mask_source(m_node);
     clipped_region frame{};
     if (shapeSource != nullptr && !wlr_box_empty(&shapeSource->corner_box)) {
@@ -217,15 +167,6 @@ namespace umbriel {
         pixman_region32_translate(&clip, sourceX - blurX, sourceY - blurY);
       } else {
         pixman_region32_init_rect(&clip, 0, 0, drawBox.width, drawBox.height);
-      }
-      if (clientArea) {
-        // The request is in surface-local coordinates, which is exactly what surfaceBox measures; only the node
-        // ratio (animation scale, resized box) differs.
-        pixman_region32_t mapped;
-        pixman_region32_init(&mapped);
-        mapBlurRegionToNode(*clientRegion, clientBlur.source, drawBox.width, drawBox.height, &mapped);
-        pixman_region32_intersect(&clip, &clip, &mapped);
-        pixman_region32_fini(&mapped);
       }
       wlr_scene_node_set_clip_region(&m_node->node, &clip);
       pixman_region32_fini(&clip);

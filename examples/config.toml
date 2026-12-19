@@ -92,6 +92,7 @@ files = []
 radius = 3
 
 # Applications using ext_background_effect_v1 ask for blur on their own surface.
+# Their regions control blur independently of surface alpha and blur_ignore_alpha.
 # Set to false to ignore their requests by default; window rules can override it.
 # client_requests = true
 

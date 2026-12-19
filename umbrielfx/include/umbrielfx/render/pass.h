@@ -141,6 +141,9 @@ struct fx_render_texture_options {
   struct wlr_render_texture_options base;
   const struct wlr_box* clip_box; // Used to clip csd. Ignored if NULL
   struct fx_corner_fradii corners;
+  struct wlr_texture* region_mask;
+  struct wlr_fbox region_mask_box;
+  enum wl_output_transform region_mask_transform;
   float discard_transparent; // discard pixels with alpha < this; 0.0 discards nothing
   struct clipped_fregion clipped_region;
   // Texels the draw may sample, in buffer coordinates. Duplicates edge texels

@@ -891,6 +891,42 @@ static void set_tex_matrix(GLint loc, enum wl_output_transform trans, const stru
   glUniformMatrix3fv(loc, 1, GL_FALSE, tex_matrix);
 }
 
+static void
+bind_region_mask(const struct fx_render_texture_options* options, GLint enabled, GLint sampler, GLint matrix) {
+  glUniform1i(enabled, options->region_mask != NULL);
+  glUniform1i(sampler, 3);
+  if (options->region_mask == NULL) {
+    return;
+  }
+  struct fx_texture* texture = fx_get_texture(options->region_mask);
+  glActiveTexture(GL_TEXTURE3);
+  glBindTexture(texture->target, texture->tex);
+  glTexParameteri(texture->target, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(texture->target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  const struct wlr_fbox* box = &options->region_mask_box;
+  float transform[9];
+  make_tex_matrix(transform, options->region_mask_transform, &(struct wlr_fbox){.width = 1, .height = 1});
+  wlr_matrix_scale(transform, 1.0 / box->width, 1.0 / box->height);
+  wlr_matrix_translate(transform, -box->x, -box->y);
+  float transposed[9];
+  for (int row = 0; row < 3; row++) {
+    for (int col = 0; col < 3; col++) {
+      transposed[col * 3 + row] = transform[row * 3 + col];
+    }
+  }
+  glUniformMatrix3fv(matrix, 1, GL_FALSE, transposed);
+  glActiveTexture(GL_TEXTURE0);
+}
+
+static void unbind_region_mask(const struct fx_render_texture_options* options) {
+  if (options->region_mask == NULL) {
+    return;
+  }
+  glActiveTexture(GL_TEXTURE3);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  glActiveTexture(GL_TEXTURE0);
+}
+
 static bool push_capture(struct fx_gles_render_pass* pass, const struct wlr_box* box, bool group) {
   if (pass->fx_offscreen_buffers == NULL
       || pass->animation_depth == FX_ANIMATION_DEPTH
@@ -2488,7 +2524,7 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
     }
   }
 
-  bool has_alpha = texture->has_alpha || alpha < 1.0 || use_effects;
+  bool has_alpha = texture->has_alpha || alpha < 1.0 || use_effects || fx_options->region_mask != NULL;
   TRACY_ZONE_TEXT_f("Has Alpha: %d", has_alpha);
   setup_blending(!has_alpha ? WLR_RENDER_BLEND_MODE_NONE : options->blend_mode);
 
@@ -2595,6 +2631,7 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
   glUniform1i(shader->target_tf, color_passthrough ? 0 : target_tf);
   glUniform1i(shader->map_hdr_to_sdr, fx_options->map_hdr_to_sdr);
 
+  bind_region_mask(fx_options, shader->has_region_mask, shader->region_mask, shader->region_mask_matrix);
   glUniform1f(shader->discard_transparent, fx_options->discard_transparent);
   if (use_clamp) {
     glUniform4f(shader->sample_bounds, sample_bounds[0], sample_bounds[1], sample_bounds[2], sample_bounds[3]);
@@ -2637,6 +2674,7 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
   pixman_region32_fini(&clip_region);
 
   glBindTexture(texture->target, 0);
+  unbind_region_mask(fx_options);
   if (source_lut != NULL) {
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, 0);
@@ -3617,6 +3655,7 @@ static void render_blur_composite(
     glUniform1i(shader->blur.linear, linear_sdr_tf(pass));
   }
 
+  bind_region_mask(tex_options, shader->has_region_mask, shader->region_mask, shader->region_mask_matrix);
   glUniform1f(shader->alpha, wlr_render_texture_options_get_alpha(options));
   // The full-resolution level would share the half-resolution level's format.
   glUniform1i(shader->clamp_level, level->drm_format != DRM_FORMAT_ABGR16161616F);
@@ -3645,6 +3684,7 @@ static void render_blur_composite(
   );
 
   render(&dst_box, &clip_region, blur->pos_attrib);
+  unbind_region_mask(tex_options);
   pixman_region32_fini(&clip_region);
 
   glBindTexture(texture->target, 0);

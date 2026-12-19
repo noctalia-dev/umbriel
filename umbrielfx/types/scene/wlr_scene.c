@@ -2104,103 +2104,6 @@ bool scene_blur_node_effective(
   return true;
 }
 
-// A destination extent is derived from logical edges, so it can differ
-// from the source extent by a fraction of a texel (a clip to XDG
-// geometry under fractional scale) or by one whole texel (a client that
-// renders at the exact output scale through wp_fractional_scale_v1).
-// Either one makes every fragment sample between two texels through
-// GL_LINEAR, which blurs subpixel-hinted text across the whole surface.
-// Snap the source box to integer texels, then adopt the destination
-// extent when it is within one texel, so sampling is exactly 1:1.
-//
-// The destination box itself is never resized to the buffer: it is the
-// compositor's layout geometry, and shrinking it uncovers a row of
-// pixels that no other node paints, such as the content hole punched
-// through a border.
-static void snap_buffer_source_box(
-    const struct wlr_scene_buffer* scene_buffer, const struct wlr_texture* texture, struct wlr_box dst_box,
-    enum wl_output_transform transform, struct wlr_fbox* src_out, struct wlr_fbox* sample_out
-) {
-  struct wlr_fbox src_box = scene_buffer->src_box;
-  if (wlr_fbox_empty(&src_box)) {
-    src_box.width = texture->width;
-    src_box.height = texture->height;
-  }
-  const double src_x2 = src_box.x + src_box.width;
-  const double src_y2 = src_box.y + src_box.height;
-
-  // Whole texels the source region owns. Snapping outward would pull in a
-  // texel the client painted for something else, which for a
-  // client-side-decorated window is its transparent shadow margin: exactly
-  // the line of background this avoids.
-  struct wlr_fbox sample_box = {
-      .x = ceil(src_box.x),
-      .y = ceil(src_box.y),
-      .width = floor(src_x2) - ceil(src_box.x),
-      .height = floor(src_y2) - ceil(src_box.y),
-  };
-  if (sample_box.width < 1.0 || sample_box.height < 1.0) {
-    sample_box = (struct wlr_fbox){0};
-  }
-
-  struct wlr_fbox snapped_src_box = {
-      .x = round(src_box.x),
-      .y = round(src_box.y),
-      .width = round(src_x2) - round(src_box.x),
-      .height = round(src_y2) - round(src_box.y),
-  };
-
-  // Destination extents in buffer axes: a rotated output swaps them.
-  int src_dst_width = dst_box.width;
-  int src_dst_height = dst_box.height;
-  wlr_output_transform_coords(transform, &src_dst_width, &src_dst_height);
-  // Mirrors use the desktop's raster extent, not this animation frame's. This
-  // retains continuous sampling while matching the live draw at the handoff.
-  if (scene_buffer->continuous_sampling) {
-    src_dst_width = scene_buffer->sampling_reference_width;
-    src_dst_height = scene_buffer->sampling_reference_height;
-  }
-  if (src_dst_width > 0 && fabs(snapped_src_box.width - src_dst_width) <= 1.0) {
-    snapped_src_box.width = src_dst_width;
-  }
-  if (src_dst_height > 0 && fabs(snapped_src_box.height - src_dst_height) <= 1.0) {
-    snapped_src_box.height = src_dst_height;
-  }
-
-  // Adopting a one-texel-larger destination extent deliberately reaches
-  // past the source region so that sampling stays exactly texel-centered
-  // and the final row or column duplicates the edge texel. Whether that
-  // duplication needs the shader's sampling clamp depends on where the
-  // excursion lands: past the texture boundary, GL_CLAMP_TO_EDGE already
-  // produces the duplicated texel, but past an interior crop edge the
-  // neighboring texel belongs to the client's transparent shadow margin
-  // and only the clamp keeps it out. Restrict the clamp variant to that
-  // interior case; applied to every draw it has caused full-session
-  // flicker and tearing on NVIDIA.
-  bool crosses_crop_edge = false;
-  if (!wlr_fbox_empty(&sample_box)) {
-    crosses_crop_edge = (snapped_src_box.x < sample_box.x && sample_box.x > 0)
-        || (snapped_src_box.y < sample_box.y && sample_box.y > 0)
-        || (snapped_src_box.x + snapped_src_box.width > sample_box.x + sample_box.width
-            && sample_box.x + sample_box.width < texture->width)
-        || (snapped_src_box.y + snapped_src_box.height > sample_box.y + sample_box.height
-            && sample_box.y + sample_box.height < texture->height);
-  }
-  // Fractional sampling can put an edge fragment within half a texel of an
-  // integer crop boundary. Bilinear filtering must not pull in CSD padding.
-  if (scene_buffer->continuous_sampling && !wlr_fbox_empty(&sample_box)) {
-    crosses_crop_edge |= sample_box.x > 0
-        || sample_box.y > 0
-        || sample_box.x + sample_box.width < texture->width
-        || sample_box.y + sample_box.height < texture->height;
-  }
-  if (!crosses_crop_edge) {
-    sample_box = (struct wlr_fbox){0};
-  }
-  *src_out = snapped_src_box;
-  *sample_out = sample_box;
-}
-
 void scene_entry_render(struct render_list_entry* entry, const struct render_data* data) {
   struct wlr_scene_node* node = entry->node;
   // Backdrop effects are not part of a window's shadow caster. Shadows are
@@ -2417,7 +2320,7 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
     }
 
     struct wlr_fbox snapped_src_box, sample_box;
-    snap_buffer_source_box(scene_buffer, texture, dst_box, transform, &snapped_src_box, &sample_box);
+    scene_buffer_sampling_source(scene_buffer, texture, dst_box, transform, &snapped_src_box, &sample_box);
 
     struct fx_render_texture_options tex_options = {
         .base =
