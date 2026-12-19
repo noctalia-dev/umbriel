@@ -905,7 +905,10 @@ namespace umbriel {
           && move->sourceColumn >= 0
           && workspace == move->sourceWorkspace
           && workspace->layout().columnOf(view) < 0) {
-        returnTile(*workspace, *view, move->sourceColumn, move->sourceRow, move->sourceWidth, move->sourceHeights);
+        returnTile(
+            *workspace, *view, move->sourceColumn, move->sourceRow, move->sourceWidth, move->sourceHeights,
+            move->dwindleTabAnchor
+        );
         workspace->markArrange(true);
       }
       if (!move->tabGroup.tabs.empty()) {

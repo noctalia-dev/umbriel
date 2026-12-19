@@ -299,6 +299,8 @@ namespace umbriel {
     // Pulls the window the neighboring column shows into the focused window's column, leaving focus alone.
     bool consumeFromFocused(int direction);
     bool expelFocused(int direction);
+    // Expel the focused window from its group, or pull the neighbor on that axis into the group.
+    bool consumeOrExpelFocused(bool horizontal, int direction);
     bool moveFocusedVertical(int direction);
     // Moves the focused window, not its column, one step left or right: into the neighboring dwindle tile, along a
     // vertical strip's lane, or out of its column and into the next one.

@@ -457,6 +457,20 @@ namespace umbriel {
     grab.pending = false;
     if (grab.sourceWorkspace != nullptr) {
       grab.sourceHeights = captureColumnHeights(*grab.sourceWorkspace, *grab.view);
+      if (!grab.carryTabGroup && grab.sourceWorkspace->dwindleLayout() != nullptr) {
+        const auto& columns = grab.sourceWorkspace->layout().columns();
+        if (grab.sourceColumn >= 0 && grab.sourceColumn < static_cast<int>(columns.size())) {
+          const Column& column = columns[static_cast<size_t>(grab.sourceColumn)];
+          if (tabGroupOf(column, grab.view) != nullptr) {
+            for (View* member : column.views) {
+              if (member != nullptr && member != grab.view) {
+                grab.dwindleTabAnchor = member;
+                break;
+              }
+            }
+          }
+        }
+      }
       if (grab.carryTabGroup) {
         grab.tabGroup = liftTabGroup(*grab.sourceWorkspace, *grab.view);
         if (!grab.tabGroup.tabs.empty()) {
@@ -1029,6 +1043,9 @@ namespace umbriel {
     // puts the group back.
     if (auto* grab = std::get_if<MoveGrab>(&m_grab); grab != nullptr && grab->view != view) {
       std::erase(grab->tabGroup.tabs, view);
+      if (grab->dwindleTabAnchor == view) {
+        grab->dwindleTabAnchor = nullptr;
+      }
     }
     // Only the click pair sits outside the grab machinery: the deferred press
     // is a grab and handleUnmap's resetMode() drops it.

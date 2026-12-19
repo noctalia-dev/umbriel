@@ -319,7 +319,7 @@ namespace umbriel {
 
   namespace {
 
-    void rebuildTransferredColumn(Workspace& target, const Column& column, int targetIndex) {
+    void rebuildTransferredColumn(Workspace& target, const Column& column, int targetIndex, bool sourceDwindle) {
       if (column.views.empty()) {
         return;
       }
@@ -332,6 +332,16 @@ namespace umbriel {
       View* first = column.views.front();
       first->moveToWorkspace(&target, /*attachToLayout=*/false);
       target.layout().insertView(first, targetIndex);
+      // A dwindle tab group is one column. Tab the new leaf before its other windows join, or each one splits off
+      // into its own tile. A scrolling column moved into dwindle still arrives as separate tiles.
+      const auto& groups = column.tabs.groups();
+      const bool wholeGroup =
+          groups.size() == 1 && groups.front().first == 0 && groups.front().count == column.views.size();
+      if (sourceDwindle && target.dwindleLayout() != nullptr && wholeGroup && column.views.size() > 1) {
+        if (TabbedContainers* tabs = target.layout().tabbedContainers()) {
+          tabs->setTabbed(first, true);
+        }
+      }
       View* insertionAnchor = first;
       for (size_t row = 1; row < column.views.size(); ++row) {
         View* view = column.views[row];
@@ -368,9 +378,6 @@ namespace umbriel {
         }
         // A master area can show one group spanning all its rows, not separate
         // groups and standalone rows. Its new-area default cannot change the source display.
-        const auto& groups = column.tabs.groups();
-        const bool wholeGroup =
-            groups.size() == 1 && groups.front().first == 0 && groups.front().count == column.views.size();
         tabs->setTabbed(first, wholeGroup);
         if (wholeGroup) {
           const TabGroup& group = groups.front();
@@ -424,7 +431,7 @@ namespace umbriel {
           targetIndex = static_cast<int>(target.layout().columns().size());
         }
       }
-      rebuildTransferredColumn(target, column, targetIndex);
+      rebuildTransferredColumn(target, column, targetIndex, source->dwindleLayout() != nullptr);
 
       target.markArrange();
       target.group()->activate(&target);
@@ -1059,7 +1066,7 @@ namespace umbriel {
         return true;
       }
       if (workspace->layout().tabbedContainers() == nullptr) {
-        return reject(error, "tabs need a layout with columns: scrolling or master");
+        return reject(error, "this layout cannot tab windows");
       }
       workspace->setFocusedColumnTabbed(tabbed);
       return true;
@@ -1304,15 +1311,24 @@ namespace umbriel {
       return true;
     }
 
-    template <int Direction>
-    bool actionConsumeOrExpel(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
+    template <bool Horizontal, int Direction>
+    bool actionConsumeOrExpelOnAxis(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       if (Workspace* workspace = windowActionWorkspace(server)) {
         const FocusedMove move = beginFocusedMove(server);
-        const bool changed = workspace->expelFocused(Direction) || workspace->consumeFocused(Direction);
+        const bool changed = workspace->consumeOrExpelFocused(Horizontal, Direction);
         invalidateHoverFocusAfterSceneChange(server, changed);
         finishFocusedMove(server, move);
       }
       return true;
+    }
+
+    template <int Direction> bool actionConsumeOrExpel(Server& server, const Keybind& bind, std::string* error) {
+      return actionConsumeOrExpelOnAxis<true, Direction>(server, bind, error);
+    }
+
+    template <int Direction>
+    bool actionConsumeOrExpelVertical(Server& server, const Keybind& bind, std::string* error) {
+      return actionConsumeOrExpelOnAxis<false, Direction>(server, bind, error);
     }
 
     // The mirror of actionConsume: pulls the neighboring column's window in, leaving focus where it was.
@@ -2696,6 +2712,8 @@ namespace umbriel {
         &actionWorkspaceArrange,
         &actionWorkspaceReturnHome,
         &actionSpawn,
+        &actionConsumeOrExpelVertical<-1>,
+        &actionConsumeOrExpelVertical<1>,
     };
 
     consteval bool everyActionHasHandler() {

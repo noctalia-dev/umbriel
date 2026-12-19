@@ -119,19 +119,18 @@ UMBRIEL_TEST(swapOperationsRefreshTheColumnMapping) {
   CHECK_EQ(fixture.layout.columnOf(stub(1)), first);
 }
 
-UMBRIEL_TEST(horizontalConsumeSwapsWithTheVisualNeighbor) {
+UMBRIEL_TEST(horizontalConsumePullsTheVisualNeighborIntoAGroup) {
   Fixture fixture;
   fixture.addLeaves(3);
   fixture.layout.arrange(kUsable);
 
-  const wlr_box leftSlot = fixture.layout.targetBox(stub(0));
-  const wlr_box bottomRightSlot = fixture.layout.targetBox(stub(2));
-  CHECK(leftSlot.x < bottomRightSlot.x);
+  CHECK(fixture.layout.targetBox(stub(0)).x < fixture.layout.targetBox(stub(2)).x);
   CHECK(fixture.layout.consume(stub(2), -1));
-  CHECK_EQ(fixture.layout.targetBox(stub(2)).x, leftSlot.x);
-  CHECK_EQ(fixture.layout.targetBox(stub(2)).y, leftSlot.y);
-  CHECK_EQ(fixture.layout.targetBox(stub(0)).x, bottomRightSlot.x);
-  CHECK_EQ(fixture.layout.targetBox(stub(0)).y, bottomRightSlot.y);
+  CHECK_EQ(fixture.layout.columnOf(stub(0)), fixture.layout.columnOf(stub(2)));
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).x, fixture.layout.targetBox(stub(2)).x);
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).y, fixture.layout.targetBox(stub(2)).y);
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).width, fixture.layout.targetBox(stub(2)).width);
+  CHECK(fixture.layout.columnOf(stub(1)) != fixture.layout.columnOf(stub(2)));
 }
 
 UMBRIEL_TEST(consumeFromLeavesDwindleAlone) {
@@ -147,6 +146,36 @@ UMBRIEL_TEST(consumeFromLeavesDwindleAlone) {
   CHECK_EQ(fixture.layout.targetBox(stub(0)).width, first.width);
   CHECK_EQ(fixture.layout.targetBox(stub(1)).x, second.x);
   CHECK_EQ(fixture.layout.targetBox(stub(1)).width, second.width);
+}
+
+UMBRIEL_TEST(expelAtTheWorkspaceEdgeSplitsTheWindowOut) {
+  Fixture fixture;
+  fixture.addLeaves(2);
+  fixture.layout.arrange(kUsable);
+  CHECK(fixture.layout.consume(stub(0), 1));
+  CHECK_EQ(fixture.layout.columns().size(), size_t{1});
+
+  CHECK(fixture.layout.expel(stub(0), 1));
+  fixture.layout.arrange(kUsable);
+  const wlr_box kept = fixture.layout.targetBox(stub(1));
+  const wlr_box extracted = fixture.layout.targetBox(stub(0));
+  CHECK(fixture.layout.columnOf(stub(0)) != fixture.layout.columnOf(stub(1)));
+  CHECK(kept.x < extracted.x);
+  CHECK(!overlaps(kept, extracted));
+}
+
+UMBRIEL_TEST(verticalConsumePullsTheNeighborAboveIntoAGroup) {
+  Fixture fixture;
+  fixture.addLeaves(3);
+  fixture.layout.arrange(kUsable);
+  CHECK(fixture.layout.targetBox(stub(1)).y < fixture.layout.targetBox(stub(2)).y);
+  CHECK_EQ(fixture.layout.targetBox(stub(1)).x, fixture.layout.targetBox(stub(2)).x);
+
+  CHECK(fixture.layout.consumeOnAxis(stub(2), false, -1));
+  CHECK_EQ(fixture.layout.columnOf(stub(1)), fixture.layout.columnOf(stub(2)));
+  CHECK_EQ(fixture.layout.targetBox(stub(1)).x, fixture.layout.targetBox(stub(2)).x);
+  CHECK_EQ(fixture.layout.targetBox(stub(1)).y, fixture.layout.targetBox(stub(2)).y);
+  CHECK(fixture.layout.columnOf(stub(0)) != fixture.layout.columnOf(stub(2)));
 }
 
 UMBRIEL_TEST(horizontalExpelDoesNotSwapWithAVerticalNeighbor) {
@@ -421,13 +450,16 @@ UMBRIEL_TEST(moveTowardALoneSiblingTradesSides) {
   fixture.layout.arrange(kUsable);
   CHECK(fixture.layout.setResizeBoundary(stub(0), WLR_EDGE_RIGHT, 0.7));
   fixture.layout.arrange(kUsable);
+  const wlr_box left = fixture.layout.targetBox(stub(0));
 
   CHECK(fixture.layout.moveView(stub(0), true, 1));
-  const wlr_box left = fixture.layout.targetBox(stub(1));
-  const wlr_box right = fixture.layout.targetBox(stub(0));
-  CHECK(left.x < right.x);
-  CHECK_EQ(left.y, right.y);
-  CHECK_EQ(left.width, right.width);
+  CHECK_EQ(fixture.layout.columns().size(), size_t{2});
+  CHECK(fixture.layout.columnOf(stub(0)) != fixture.layout.columnOf(stub(1)));
+  const wlr_box moved = fixture.layout.targetBox(stub(0));
+  const wlr_box other = fixture.layout.targetBox(stub(1));
+  CHECK(other.x < moved.x);
+  CHECK(moved.width < left.width);
+  CHECK(std::abs(moved.width - other.width) <= fixture.config.totalGap);
 }
 
 UMBRIEL_TEST(moveTowardTheContentEdgeIsRefused) {
@@ -1028,6 +1060,161 @@ UMBRIEL_TEST(snapshotKeepsTheMaximizedLeaf) {
   Fixture restored;
   CHECK(restored.layout.restoreState(*capture.snapshot, capture.members));
   CHECK_EQ(restored.layout.maximizedView(), stub(1));
+}
+
+UMBRIEL_TEST(tabbedLeafAbsorbsItsHorizontalNeighbor) {
+  Fixture fixture;
+  fixture.addLeaves(2);
+  fixture.layout.arrange(kUsable);
+  CHECK(fixture.layout.targetBox(stub(0)).x < fixture.layout.targetBox(stub(1)).x);
+
+  CHECK(fixture.layout.setTabbed(stub(0), true));
+  CHECK(!fixture.layout.setTabbed(stub(0), true));
+  const int column = fixture.layout.columnOf(stub(0));
+  CHECK(column >= 0);
+  CHECK(fixture.layout.columns()[static_cast<size_t>(column)].tabs.groupAt(0) != nullptr);
+
+  CHECK(fixture.layout.consume(stub(0), 1));
+  CHECK_EQ(fixture.layout.columns().size(), size_t{1});
+  CHECK_EQ(fixture.layout.columnOf(stub(0)), fixture.layout.columnOf(stub(1)));
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).x, fixture.layout.targetBox(stub(1)).x);
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).y, fixture.layout.targetBox(stub(1)).y);
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).width, fixture.layout.targetBox(stub(1)).width);
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).height, fixture.layout.targetBox(stub(1)).height);
+
+  CHECK(fixture.layout.setTabbed(stub(0), false));
+  CHECK_EQ(fixture.layout.columns().size(), size_t{2});
+  CHECK(fixture.layout.columnOf(stub(0)) != fixture.layout.columnOf(stub(1)));
+}
+
+UMBRIEL_TEST(moveTradesATabGroupAsOneTile) {
+  Fixture fixture;
+  fixture.addLeaves(2);
+  fixture.layout.arrange(kUsable);
+  CHECK(fixture.layout.consume(stub(0), 1));
+  fixture.layout.arrange(kUsable);
+  fixture.layout.insertView(stub(2), static_cast<int>(fixture.layout.columns().size()));
+  fixture.layout.arrange(kUsable);
+
+  CHECK(fixture.layout.moveView(stub(0), true, 1));
+  CHECK_EQ(fixture.layout.columnOf(stub(0)), fixture.layout.columnOf(stub(1)));
+  CHECK(fixture.layout.columnOf(stub(2)) != fixture.layout.columnOf(stub(0)));
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).x, fixture.layout.targetBox(stub(1)).x);
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).width, fixture.layout.targetBox(stub(1)).width);
+  CHECK(fixture.layout.targetBox(stub(2)).x < fixture.layout.targetBox(stub(0)).x);
+  CHECK(fixture.layout.columns()[static_cast<size_t>(fixture.layout.columnOf(stub(0)))].tabs.groupAt(0) != nullptr);
+}
+
+UMBRIEL_TEST(moveCarriesATabGroupIntoAnotherTile) {
+  Fixture fixture;
+  fixture.addLeaves(3);
+  fixture.layout.arrange(kUsable);
+  CHECK(fixture.layout.setTabbed(stub(0), true));
+  CHECK(fixture.layout.insertTab(stub(3), 0, 1, stub(0)));
+
+  CHECK(fixture.layout.moveView(stub(0), true, 1));
+  CHECK_EQ(fixture.layout.columnOf(stub(0)), fixture.layout.columnOf(stub(3)));
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).x, fixture.layout.targetBox(stub(3)).x);
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).width, fixture.layout.targetBox(stub(3)).width);
+  CHECK(fixture.layout.columnOf(stub(1)) != fixture.layout.columnOf(stub(0)));
+  CHECK(fixture.layout.columnOf(stub(2)) != fixture.layout.columnOf(stub(0)));
+  CHECK(fixture.layout.columns()[static_cast<size_t>(fixture.layout.columnOf(stub(0)))].tabs.groupAt(0) != nullptr);
+}
+
+UMBRIEL_TEST(expelSplitsTheGroupsOwnTileAndLeavesTheNeighbor) {
+  Fixture fixture;
+  fixture.addLeaves(3);
+  fixture.layout.arrange(kUsable);
+  CHECK(fixture.layout.setTabbed(stub(1), true));
+  CHECK(fixture.layout.consumeOnAxis(stub(1), false, 1));
+  fixture.layout.arrange(kUsable);
+  const wlr_box neighbor = fixture.layout.targetBox(stub(0));
+
+  CHECK(fixture.layout.expel(stub(1), -1));
+  const wlr_box after = fixture.layout.targetBox(stub(0));
+  CHECK_EQ(after.x, neighbor.x);
+  CHECK_EQ(after.y, neighbor.y);
+  CHECK_EQ(after.width, neighbor.width);
+  CHECK_EQ(after.height, neighbor.height);
+  CHECK(fixture.layout.columnOf(stub(1)) != fixture.layout.columnOf(stub(2)));
+  CHECK(fixture.layout.targetBox(stub(1)).x >= neighbor.x + neighbor.width);
+}
+
+UMBRIEL_TEST(consumeFromPullsOnlyTheShownTab) {
+  Fixture fixture;
+  fixture.addLeaves(3);
+  fixture.layout.arrange(kUsable);
+  CHECK(fixture.layout.setTabbed(stub(1), true));
+  CHECK(fixture.layout.consumeOnAxis(stub(1), false, 1));
+  fixture.layout.arrange(kUsable);
+  CHECK(fixture.layout.setTabbed(stub(0), true));
+
+  CHECK(fixture.layout.consumeFrom(stub(0), 1));
+  CHECK_EQ(fixture.layout.columnOf(stub(0)), fixture.layout.columnOf(stub(1)));
+  CHECK(fixture.layout.columnOf(stub(2)) != fixture.layout.columnOf(stub(0)));
+  CHECK_EQ(fixture.layout.columns().size(), size_t{2});
+}
+
+UMBRIEL_TEST(newTabLandsAfterTheActiveTab) {
+  Fixture fixture;
+  fixture.config.tabs.newTabPosition = umbriel::NewTabPosition::AfterActive;
+  fixture.addLeaves(2);
+  fixture.layout.arrange(kUsable);
+  CHECK(fixture.layout.consume(stub(0), 1));
+  fixture.layout.arrange(kUsable);
+  fixture.layout.insertView(stub(2), static_cast<int>(fixture.layout.columns().size()));
+  fixture.layout.arrange(kUsable);
+
+  CHECK(fixture.layout.consume(stub(0), 1));
+  const int column = fixture.layout.columnOf(stub(0));
+  const std::vector<View*>& views = fixture.layout.columns()[static_cast<size_t>(column)].views;
+  CHECK_EQ(views.size(), size_t{3});
+  CHECK_EQ(views[0], stub(0));
+  CHECK_EQ(views[1], stub(2));
+  CHECK_EQ(views[2], stub(1));
+}
+
+UMBRIEL_TEST(focusPeersEnterAGroupOnItsShownTab) {
+  Fixture fixture;
+  fixture.addLeaves(3);
+  fixture.layout.arrange(kUsable);
+  CHECK(fixture.layout.setTabbed(stub(1), true));
+  CHECK(fixture.layout.consumeOnAxis(stub(1), false, 1));
+  fixture.layout.arrange(kUsable);
+
+  const std::vector<View*> peers = fixture.layout.focusPeers(stub(0), stub(2));
+  CHECK_EQ(peers.size(), size_t{1});
+  CHECK_EQ(peers.front(), stub(1));
+}
+
+UMBRIEL_TEST(untabbingThreeWindowsKeepsTheShownWindowAtHalf) {
+  Fixture fixture;
+  fixture.addLeaves(1);
+  fixture.layout.arrange(kUsable);
+  CHECK(fixture.layout.setTabbed(stub(0), true));
+  CHECK(fixture.layout.insertTab(stub(1), 0, 1, stub(0)));
+  CHECK(fixture.layout.insertTab(stub(2), 0, 2, stub(0)));
+  const int tile = fixture.layout.targetBox(stub(0)).width;
+
+  CHECK(fixture.layout.setTabbed(stub(0), false));
+  fixture.layout.arrange(kUsable);
+  const int kept = fixture.layout.targetBox(stub(0)).width;
+  CHECK(kept > tile / 3);
+  CHECK_EQ(fixture.layout.columns().size(), size_t{3});
+}
+
+UMBRIEL_TEST(swapWithinAGroupReordersItsTabs) {
+  Fixture fixture;
+  fixture.addLeaves(1);
+  fixture.layout.arrange(kUsable);
+  CHECK(fixture.layout.setTabbed(stub(0), true));
+  CHECK(fixture.layout.insertTab(stub(1), 0, 1, stub(0)));
+
+  CHECK(fixture.layout.swapViews(stub(0), stub(1)));
+  CHECK_EQ(fixture.layout.columns().size(), size_t{1});
+  const std::vector<View*>& views = fixture.layout.columns().front().views;
+  CHECK_EQ(views[0], stub(1));
+  CHECK_EQ(views[1], stub(0));
 }
 
 int main() { return RUN_TESTS(); }

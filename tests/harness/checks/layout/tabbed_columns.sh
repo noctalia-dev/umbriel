@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A tab group shows one window in its box below its bar and hides the rest. Tab actions select, reorder, move tabs out
 # of and into the group, hide its bar, and untab; hidden tabs stay hidden across a workspace switch; a closed tab hands
-# the group to its predecessor; and a layout without columns refuses tabs.
+# the group to its predecessor; dwindle tabs the focused tile; and stacking refuses tabs.
 set -euo pipefail
 
 readonly RESERVE=32 # [appearance.tab_bar] height 24 plus layout gap 8
@@ -151,8 +151,10 @@ fi
 
 accepts workspace-set-layout dwindle
 "$UMBRIEL" settle
-if out=$("$UMBRIEL" msg column-toggle-tabbed 2>&1) || [[ $out != *"scrolling or master"* ]]; then
-  echo "expected dwindle to refuse tabs, got: $out"
+accepts column-toggle-tabbed
+"$UMBRIEL" settle
+if [[ $("$UMBRIEL" windows --json | jq '[.[] | select(.tabbed)] | length') == 0 ]]; then
+  echo "expected dwindle to tab the focused tile: $("$UMBRIEL" windows --json)"
   exit 1
 fi
 

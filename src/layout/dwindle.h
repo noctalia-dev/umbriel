@@ -12,7 +12,7 @@ namespace umbriel {
 
   class View;
 
-  class DwindleLayout : public Layout {
+  class DwindleLayout : public Layout, public TabbedContainers {
   public:
     struct Node {
       // AutoSplit is a split whose axis follows its area on arrange unless preserve_split or an explicit directional
@@ -24,7 +24,9 @@ namespace umbriel {
       std::unique_ptr<Node> right;
       Node* parent = nullptr;
       double ratio = 0.5;
-      View* view = nullptr;
+      // A leaf holds one window, or a tab group sharing this tile. The split tree around the leaf is unchanged.
+      std::vector<View*> views;
+      TabState tabs;
       bool locked = false;
       int areaX = 0;
       int areaY = 0;
@@ -33,6 +35,13 @@ namespace umbriel {
     };
 
     LayoutMode mode() const override { return LayoutMode::Dwindle; }
+
+    TabbedContainers* tabbedContainers() override { return this; }
+    bool setTabbed(const View* view, bool tabbed) override;
+    bool selectTab(const View* view) override;
+    bool insertTab(View* view, int column, int row, const View* member) override;
+    bool moveTab(const View* view, int direction) override;
+    bool setTabBar(const View* view, std::optional<bool> shown) override;
 
     const std::vector<Column>& columns() const override { return m_flatColumns; }
     int columnOf(const View* view) const override;
@@ -50,13 +59,17 @@ namespace umbriel {
     void insertViewIntoColumn(View* view, int columnIndex, int rowIndex) override;
     bool consume(View* view, int direction) override;
     bool expel(View* view, int direction) override;
-    // Consume swaps tiles here, so pulling a neighbor in would only repeat it; the action leaves the tree alone.
-    bool consumeFrom(View* /*view*/, int /*direction*/) override { return false; }
+    // Same as consume and expel, on either axis. `horizontal` false is up and down.
+    bool consumeOnAxis(View* view, bool horizontal, int direction);
+    bool expelOnAxis(View* view, bool horizontal, int direction);
+    // Untabbed, there is no group to pull from, so this leaves the tree alone. A tabbed leaf absorbs the neighbor.
+    bool consumeFrom(View* view, int direction) override;
     bool moveViewVertical(View* view, int direction) override;
-    // Moves the view out of its tile and into the tile across the edge it leaves through. That tile splits along its
-    // longer edge and the view takes the half nearer where it came from; the split it left collapses, so tiles it
-    // passes through get their area back when it moves on. Toward a lone sibling across the parent's own split, the
-    // two trade sides. False when no tile lies in that direction.
+    // Moves the view's tile out of its split and into the tile across the edge it leaves through. That tile splits
+    // along its longer edge and the moved tile takes the half nearer where it came from; the split it left collapses,
+    // so tiles it passes through get their area back when it moves on. Toward a lone sibling across the parent's own
+    // split, the two trade sides. A tab group is the tile: every tab moves with it and the bar stays. False when no
+    // tile lies in that direction.
     bool moveView(View* view, bool horizontal, int direction);
     // Flips the split holding the view's tile between side by side and stacked, keeping its ratio. False for a lone
     // tile. The split is locked, so arrange keeps the flipped direction whatever preserve_split is set to.
@@ -73,6 +86,9 @@ namespace umbriel {
     ) const override;
 
     int leafIndexAt(double cx, double cy) const;
+    // The window whose tile contains the point, skipping `exclude` so a dragged window can land on a tab it shares
+    // that tile with. Null when the point misses every tile, or hits only the excluded window.
+    View* viewAt(double cx, double cy, const View* exclude) const;
     wlr_box targetBoxByIndex(int index) const;
     std::optional<View*> focusHorizontalLeaf(const View* view, int direction) const override;
     std::optional<View*> focusVerticalLeaf(const View* view, int direction) const override;
@@ -115,6 +131,14 @@ namespace umbriel {
     static void setSplitShare(const Split& split, double share);
     bool applyFraction(const std::vector<Split>& splits, double fraction);
     void splitLeaf(Node* node, View* newView, Node::Type split, bool newFirst);
+    // Pull the neighbor in `direction` into a tabbed leaf. `shownOnly` takes the tab that neighbor is showing and
+    // leaves its other tabs. Otherwise the neighbor's tile is dropped.
+    bool absorbNeighbor(Node* node, bool horizontal, int direction, bool shownOnly);
+    // Take one window out of a tabbed leaf by splitting that leaf. The new tile is cut from the group's own space,
+    // on the side of `direction`, and neighboring tiles stay where they are.
+    bool extractTab(Node* node, View* view, bool horizontal, int direction);
+    // Targets for the window each leaf is showing. Hidden tabs share that box and are left out.
+    std::vector<LayoutTarget> shownTargets() const;
     // Splits an arranged leaf as an AutoSplit, with the new view on the half facing (cx, cy).
     void splitLeafToward(Node* target, View* view, double cx, double cy);
     Node* boundaryNode(const View* view, uint32_t edge) const;

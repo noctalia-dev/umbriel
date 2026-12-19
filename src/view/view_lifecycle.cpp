@@ -1228,8 +1228,12 @@ namespace umbriel {
           );
         }
         const ResolvedLayoutConfig& openingLayout = target != nullptr ? target->layoutConfig() : globalConfig;
-        const bool opensTabbed = openingLayout.tabs.defaultDisplay == ColumnDisplay::Tabbed
-            || rule.defaultColumnDisplay.value_or(ColumnDisplay::Normal) == ColumnDisplay::Tabbed;
+        // default_display tabs new scrolling columns and master areas. A dwindle window stays a single tile, so it
+        // keeps the title-bar inset; a window rule that asks for a tabbed column still opens without one.
+        const bool layoutOpensTabbed = openingLayout.tabs.defaultDisplay == ColumnDisplay::Tabbed
+            && (openingLayout.mode == LayoutMode::Scrolling || openingLayout.mode == LayoutMode::Master);
+        const bool opensTabbed =
+            layoutOpensTabbed || rule.defaultColumnDisplay.value_or(ColumnDisplay::Normal) == ColumnDisplay::Tabbed;
         if (!wantMaximizeToEdges
             && wantsTitleBar(rule.titleBar.value_or(config().appearance.titleBar.mode))
             && !opensTabbed) {
