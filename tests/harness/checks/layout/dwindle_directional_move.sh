@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Dwindle window movement follows screen direction rather than depth-first leaf order. In A | (B above C), moving C
-# left must enter A's tile, not move upward into B's, and A must keep its place instead of trading it with C. Leaving
-# and re-entering the right-hand split also returns focus to the tile that was focused there last, not to the
-# geometrically nearest one. A directional swap afterwards exchanges two windows between their tiles.
+# left must enter A's tile and keep A in place.
+# A directional swap exchanges two windows between their tiles.
 set -euo pipefail
 
 readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
@@ -74,10 +73,9 @@ left_id=$(jq -r '.[] | select(.title == "dwindle-move-left") | .id' <<< "$window
 "$UMBRIEL" msg window-focus-left > /dev/null
 wait_for_focus "$left_id"
 "$UMBRIEL" msg window-focus-right > /dev/null
-if ! wait_for_focus "$lower_id"; then
-  echo "focus-right did not return to the last-focused tile of the right split (upper is $upper_id)"
-  exit 1
-fi
+wait_for_focus "$upper_id"
+"$UMBRIEL" msg window-focus-down > /dev/null
+wait_for_focus "$lower_id"
 "$UMBRIEL" msg window-move-left > /dev/null
 
 moved_x=$lower_x
@@ -142,3 +140,12 @@ if [[ $upper_now_x -ne $upper_x || $upper_now_y -ne $moved_y || $fourth_x -ne $l
 fi
 
 echo "Dwindle directional swap stays on the same row"
+
+# After moving right and down, moving left stays on the bottom row despite the last visit to the top left.
+"$UMBRIEL" msg window-focus "$left_id" > /dev/null
+"$UMBRIEL" msg window-focus-right > /dev/null
+wait_for_focus "$lower_id"
+"$UMBRIEL" msg window-focus-down > /dev/null
+wait_for_focus "$upper_id"
+"$UMBRIEL" msg window-focus-left > /dev/null
+wait_for_focus "$fourth_id"

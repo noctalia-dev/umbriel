@@ -55,6 +55,19 @@ expect_focus() {
 spawn_group float
 "$UMBRIEL" msg column-focus-tab 2 > /dev/null
 "$UMBRIEL" msg window-toggle-floating > /dev/null
+"$UMBRIEL" msg window-move-to top_left 0 0 > /dev/null
+"$UMBRIEL" settle
+"$UMBRIEL" msg window-focus-right > /dev/null
+expect_focus "moving right from a float" float-1
+# The hidden first tab has the same box and precedes the shown tab in workspace order.
+"$UMBRIEL" msg column-focus-tab -1 > /dev/null
+"$UMBRIEL" msg window-focus-left > /dev/null
+"$UMBRIEL" msg window-focus-right > /dev/null
+expect_focus "re-entering a group showing its last tab" float-3
+"$UMBRIEL" msg column-focus-tab 1 > /dev/null
+"$UMBRIEL" msg window-focus-left > /dev/null
+expect_focus "moving left from the group" float-2
+
 close_focused
 expect_focus "closing a floated tab" float-1
 
