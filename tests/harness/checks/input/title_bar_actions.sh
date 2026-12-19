@@ -22,6 +22,9 @@ middle_click = "window-close"
 right_click = "window-toggle-pinned"
 scroll_up = "window-toggle-maximize"
 scroll_down = "window-toggle-maximize"
+
+[keybinds]
+"Mod+WheelUp" = "window-focus-left"
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 "$UMBRIEL" settle > /dev/null
@@ -57,6 +60,21 @@ bar_y=$((ay - 14))
 "$UMBRIEL_POINTER_CLIENT" 1280 720 move "$bar_x" "$bar_y" click 272 click 272
 "$UMBRIEL" settle > /dev/null
 title_bar_wait_field win-a focused true
+title_bar_wait_field win-a maximized false
+
+# Partial wheel delta on a wheel bind must not leak into title bar accumulation.
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move 10 10 mod logo axis vertical -9.0 mod none
+"$UMBRIEL" settle > /dev/null
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move "$bar_x" "$bar_y" axis vertical -9.0
+"$UMBRIEL" settle > /dev/null
+title_bar_wait_field win-a maximized false
+
+# A second partial scroll on the title bar completes the notch and maximizes win-a.
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move "$bar_x" "$bar_y" axis vertical -9.0
+"$UMBRIEL" settle > /dev/null
+title_bar_wait_field win-a maximized true
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move 400 14 notch 1
+"$UMBRIEL" settle > /dev/null
 title_bar_wait_field win-a maximized false
 
 # Return focus to win-b; scrolling up over win-a's unfocused title bar transfers focus and runs scroll_up.

@@ -252,7 +252,10 @@ namespace umbriel {
   }
 
   void Cursor::attachInputDevice(wlr_input_device* device) { wlr_cursor_attach_input_device(m_cursor, device); }
-  void Cursor::resetWheelAccumulation() { m_wheelAccum[0] = m_wheelAccum[1] = 0; }
+  void Cursor::resetWheelAccumulation() {
+    m_wheelAccum[0] = m_wheelAccum[1] = 0;
+    m_titleBarWheelAccum = 0.0;
+  }
 
   void Cursor::handleDataDragStarted() {
     m_server->notePointerHover(nullptr);
@@ -1289,6 +1292,7 @@ namespace umbriel {
         const int axis = overviewVertical ? 0 : 1;
         const double factor =
             overviewVertical ? config().overview.scrollFactorVertical : config().overview.scrollFactorHorizontal;
+        m_titleBarWheelAccum = 0.0;
         m_wheelAccum[axis] +=
             (event->delta_discrete != 0 ? static_cast<double>(event->delta_discrete) / 120.0 : event->delta / 15.0)
             * factor;
@@ -1322,11 +1326,13 @@ namespace umbriel {
     const int orientation = isVertical ? 0 : 1;
     // An unmodified wheel over a tab bar steps through its tabs.
     if (!armed && effective == 0 && scrollTabBar(event, orientation)) {
+      m_titleBarWheelAccum = 0.0;
       return;
     }
     if (!armed && effective == 0 && isVertical && scrollTitleBar(event, eventDir == WheelDirection::Up)) {
       return;
     }
+    m_titleBarWheelAccum = 0.0;
     if (!armed) {
       m_wheelAccum[orientation] = 0;
       wlr_surface* focused = m_server->seat()->wlr()->pointer_state.focused_surface;
@@ -1406,7 +1412,7 @@ namespace umbriel {
     const Keybind bind = *action;
     const double step =
         event->delta_discrete != 0 ? static_cast<double>(event->delta_discrete) / 120.0 : event->delta / 15.0;
-    double& accumulated = m_wheelAccum[0];
+    double& accumulated = m_titleBarWheelAccum;
     if (accumulated != 0.0 && std::signbit(accumulated) != std::signbit(step)) {
       accumulated = 0.0;
     }
