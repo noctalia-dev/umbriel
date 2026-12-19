@@ -20,10 +20,25 @@ scroll_step = 60
 | Key                         | Default   | Description                                                                                                                                                   |
 | --------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `default_extent_fraction`   | unset     | Initial column extent from 0.1 to 4.0 (above 1.0 spans several viewports; see [Wide columns](window-states.md#wide-columns)). The packaged config uses `0.5`. |
-| `center_underfull_strip`    | `true`    | Center a strip narrower than the viewport.                                                                                                                    |
+| `center_underfull_strip`    | `true`    | Center a strip narrower than the viewport. Set to `false` to align it to the start.                                                                           |
+| `underfull_strip_align`     | unset     | Place a narrower strip at `"start"`, `"center"`, or `"end"`.                                                                                                  |
 | `center_focused`            | `"never"` | Use `"never"`, `"always"`, or `"on_overflow"` to control focus centering.                                                                                     |
 | `center_on_overview_select` | `false`   | Center the column picked in the overview on close, like `column-center`, whatever `center_focused` says.                                                      |
 | `scroll_step`               | `60`      | Logical pixels the strip moves per `layout-scroll-*` action, 1 to 1000. Global only. Scrolling inside applications is unaffected.                             |
+
+`underfull_strip_align` takes precedence over `center_underfull_strip` in the same table. An output can override the global alignment with `underfull_strip_align`. A workspace can override either default with either key. With neither set, the strip rests in the center.
+
+`"start"` and `"end"` mean left and right on a horizontal strip, top and bottom on a vertical strip. With `"end"`, the last column stays against the far edge as the strip grows. Once the strip fills the viewport, normal scrolling takes over.
+
+To keep windows near the shared edge of two monitors, set the left monitor to `"end"` and the right monitor to `"start"`. With the default `center_focused = "never"`, reloading moves existing underfull strips to the selected edge. With `center_focused = "always"`, centering the focused column takes precedence.
+
+```toml
+[output.DP-1.layout.scrolling]
+underfull_strip_align = "end"
+
+[output.DP-2.layout.scrolling]
+underfull_strip_align = "start"
+```
 
 ## Horizontal and vertical scrolling
 
@@ -47,7 +62,7 @@ Set an output-specific default with:
 default_extent_fraction = 0.4
 ```
 
-A workspace rule can override both global and output defaults. Reloading these settings affects new columns only.
+A workspace rule can override both global and output defaults. Reloading the default extent affects new columns only.
 
 When focus moves to a hidden column, Umbriel scrolls just far enough to reveal it. A window that opens without taking focus does not scroll the strip to itself, even when a rule opens it fullscreen or maximized to edges. Dragged windows show an insertion preview and can be dropped into a new or existing column.
 
@@ -55,7 +70,7 @@ During an application drag-and-drop operation, holding the pointer near either e
 
 Rearranging a tiled window by dragging it (Mod+left-click or its tab) pans the strip the same way, reaching columns beyond the current scroll extent. The trigger zone, delay, and speed are set in [Drag edge scroll](pointer-and-focus.md#drag-edge-scroll).
 
-With `center_focused = "on_overflow"`, a column is centered when it and the neighbor focus came from cannot share the viewport, and a width change that makes them fit puts the pair back side by side at the edge focus came from. Closing the focused column or sending it to another workspace runs the same rule with the column that took its place. Moving or resizing the focused column does too, as does going fullscreen or maximized to edges. A lone column has no such pair, so it never centers itself; `center_underfull_strip` decides where it rests.
+With `center_focused = "on_overflow"`, a column is centered when it and the neighbor focus came from cannot share the viewport, and a width change that makes them fit puts the pair back side by side at the edge focus came from. Closing the focused column or sending it to another workspace runs the same rule with the column that took its place. Moving or resizing the focused column does too, as does going fullscreen or maximized to edges. A lone column has no such pair, so it never centers itself; the underfull strip settings decide where it rests.
 
 Closing a focused column moves focus to the nearest surviving column. When that column contains stacked windows, Umbriel restores its most recently focused member instead of always selecting its first row.
 

@@ -38,6 +38,7 @@ namespace umbriel {
     double steppableWidthFraction(int columnIndex, int viewportPrimary) const;
     bool setWidthFromPixels(int columnIndex, int viewportPrimary, int width);
     bool isFullWidth(int columnIndex) const override;
+    bool isUnderfull(int viewportPrimary) const { return totalWidth(viewportPrimary) < viewportPrimary; }
     int maxScroll(int viewportPrimary) const { return std::max(0, totalWidth(viewportPrimary) - viewportPrimary); }
     // Scroll offsets where a strip gesture can rest on `columnIndex`: flush with the viewport's leading and trailing
     // edges, within [0, maxScroll]. A column at least as wide as the viewport (fullscreen, maximize-to-edges) overhangs
@@ -106,7 +107,7 @@ namespace umbriel {
     uint32_t resizeEdgesAt(const View* view, double cx, double cy) const override;
     uint32_t sanitizeResizeEdges(const View* view, uint32_t edges) const override;
     // An edge drag also moves the strip's start edge: the tile slides back on release.
-    uint32_t sanitizeEdgeDragEdges(const View* /*view*/, uint32_t edges) const override { return edges; }
+    uint32_t sanitizeEdgeDragEdges(const View* view, uint32_t edges) const override;
     std::unique_ptr<ResizeGrab> beginResize(View* view, uint32_t edges, const wlr_box& usable) override;
 
     bool setRowBoundary(int columnIndex, int upperRow, double upperWeight, double lowerWeight);
@@ -137,8 +138,7 @@ namespace umbriel {
     };
 
     int totalWidth(int viewportPrimary) const;
-    int rawTotalWidth(int viewportPrimary) const;
-    int centeringOffset(int viewportPrimary) const;
+    int stripAlignOffset(int viewportPrimary) const;
     bool setRestOffset(double scroll);
     double centeredScroll(int columnIndex, int viewportPrimary) const;
     double targetScrollForEnsureVisible(int columnIndex, int viewportPrimary, bool center, bool force = false) const;

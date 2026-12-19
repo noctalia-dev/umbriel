@@ -544,23 +544,29 @@ namespace umbriel {
     return true;
   }
 
-  int ScrollingLayout::centeringOffset(int viewportPrimary) const {
-    if (!m_config->scrolling.centerUnderfullStrip) {
-      return 0;
-    }
-    // When the tiled row is narrower than the viewport, split the leftover
-    // space evenly on both sides.
-    const int total = rawTotalWidth(viewportPrimary);
+  int ScrollingLayout::stripAlignOffset(int viewportPrimary) const {
+    // A strip wider than the viewport starts at 0 and is read through scrolling; only the leftover space of a
+    // narrower one is distributed by the alignment.
+    const int total = totalWidth(viewportPrimary);
     if (total >= viewportPrimary) {
       return 0;
     }
-    return (viewportPrimary - total) / 2;
+    const int slack = viewportPrimary - total;
+    switch (m_config->scrolling.underfullStrip) {
+    case UnderfullStripAlign::Start:
+      return 0;
+    case UnderfullStripAlign::Center:
+      return slack / 2;
+    case UnderfullStripAlign::End:
+      return slack;
+    }
+    return 0;
   }
 
   int ScrollingLayout::columnX(int columnIndex, int viewportPrimary) const {
     const int end = std::clamp(columnIndex, 0, static_cast<int>(m_columns.size()));
     const int gap = m_config->totalGap;
-    int x = centeringOffset(viewportPrimary);
+    int x = stripAlignOffset(viewportPrimary);
     for (int i = 0; i < end; ++i) {
       const ColumnBleed bleed = columnBleed(m_columns[static_cast<size_t>(i)], *this);
       x += bleed.before + columnWidth(i, viewportPrimary) + gap + bleed.after;
@@ -573,7 +579,7 @@ namespace umbriel {
     return x;
   }
 
-  int ScrollingLayout::rawTotalWidth(int viewportPrimary) const {
+  int ScrollingLayout::totalWidth(int viewportPrimary) const {
     if (m_columns.empty()) {
       return 0;
     }
@@ -585,8 +591,6 @@ namespace umbriel {
     }
     return std::max(0, total);
   }
-
-  int ScrollingLayout::totalWidth(int viewportPrimary) const { return rawTotalWidth(viewportPrimary); }
 
   bool ScrollingLayout::isFullWidth(int columnIndex) const {
     if (columnIndex < 0 || columnIndex >= static_cast<int>(m_columns.size())) {
@@ -1319,7 +1323,7 @@ namespace umbriel {
 
     const int gap = m_config->totalGap;
     // columnX() re-sums every prior column each call; keep a running x instead of calling it per column.
-    int runningColumnX = centeringOffset(viewportPrimary);
+    int runningColumnX = stripAlignOffset(viewportPrimary);
     for (size_t columnIndex = 0; columnIndex < m_columns.size(); ++columnIndex) {
       Column& column = m_columns[columnIndex];
       const ColumnBleed bleed = columnBleed(column, *this);
@@ -1725,13 +1729,15 @@ namespace umbriel {
       ScrollingResizeGrab(
           ScrollingLayout* layout, int column, int row, uint32_t edges, bool vertical, bool soloPrimary,
           bool clearedFullWidth, double startScroll, int startColumnX, int startPrimaryPx, int startPrevPrimaryPx,
-          int startStripPrimaryPx, int upperRow, int lowerRow, double startUpperWeight, double startLowerWeight
+          int startNextPrimaryPx, int startStripPrimaryPx, int upperRow, int lowerRow, double startUpperWeight,
+          double startLowerWeight
       )
           : m_layout(layout), m_column(column), m_row(row), m_edges(edges), m_vertical(vertical),
             m_soloPrimary(soloPrimary), m_clearedFullWidth(clearedFullWidth), m_startScroll(startScroll),
             m_startCenteredRest(layout->centeredRest()), m_startColumnX(startColumnX), m_startPrimaryPx(startPrimaryPx),
-            m_startPrevPrimaryPx(startPrevPrimaryPx), m_startStripPrimaryPx(startStripPrimaryPx), m_upperRow(upperRow),
-            m_lowerRow(lowerRow), m_startUpperWeight(startUpperWeight), m_startLowerWeight(startLowerWeight) {}
+            m_startPrevPrimaryPx(startPrevPrimaryPx), m_startNextPrimaryPx(startNextPrimaryPx),
+            m_startStripPrimaryPx(startStripPrimaryPx), m_upperRow(upperRow), m_lowerRow(lowerRow),
+            m_startUpperWeight(startUpperWeight), m_startLowerWeight(startLowerWeight) {}
 
       bool unmaximizeOnBegin() const override { return m_clearedFullWidth; }
 
@@ -1758,8 +1764,6 @@ namespace umbriel {
         }
         const double dPrimary = m_vertical ? dy : dx;
         const double dCross = m_vertical ? dx : dy;
-        const uint32_t primaryStartEdge = m_vertical ? WLR_EDGE_TOP : WLR_EDGE_LEFT;
-        const uint32_t primaryEndEdge = m_vertical ? WLR_EDGE_BOTTOM : WLR_EDGE_RIGHT;
         const uint32_t crossStartEdge = m_vertical ? WLR_EDGE_LEFT : WLR_EDGE_TOP;
         const uint32_t crossEndEdge = m_vertical ? WLR_EDGE_RIGHT : WLR_EDGE_BOTTOM;
 
@@ -1771,124 +1775,7 @@ namespace umbriel {
         // The wide ceiling, not the viewport, bounds interactive growth unless limitToViewport lowered it (same slot
         // arithmetic as columnWidth). A client minimum floors only within one viewport, as in columnWidth.
         const int gap = layout.layoutConfig()->totalGap;
-        const int wideCeiling =
-            std::max(1, static_cast<int>(std::lround(m_maxFraction * (viewportPrimary + gap) - gap)));
-
-        auto columnMinPrimary = [&](int columnIndex) {
-          int minimum = static_cast<int>(std::lround(0.15 * viewportPrimary));
-          if (columnIndex < 0 || columnIndex >= static_cast<int>(layout.columns().size())) {
-            return minimum;
-          }
-          for (View* view : layout.columns()[static_cast<size_t>(columnIndex)].views) {
-            if (view != nullptr) {
-              const LayoutConstraints constraints = layout.constraintsFor(view);
-              minimum = std::max(minimum, m_vertical ? constraints.minHeight : constraints.minWidth);
-            }
-          }
-          return std::min(minimum, viewportPrimary);
-        };
-        auto columnMaxPrimary = [&](int columnIndex) {
-          // The ceiling stops growth; a column that started wider keeps its width.
-          int maximum = wideCeiling;
-          if (columnIndex == m_column) {
-            maximum = std::max(maximum, m_startPrimaryPx);
-          } else if (columnIndex == m_column - 1) {
-            maximum = std::max(maximum, m_startPrevPrimaryPx);
-          }
-          if (columnIndex < 0 || columnIndex >= static_cast<int>(layout.columns().size())) {
-            return maximum;
-          }
-          bool any = false;
-          int clientMax = 0;
-          for (View* view : layout.columns()[static_cast<size_t>(columnIndex)].views) {
-            if (view == nullptr) {
-              continue;
-            }
-            const LayoutConstraints constraints = layout.constraintsFor(view);
-            const int hintMax = m_vertical ? constraints.maxHeight : constraints.maxWidth;
-            if (hintMax > 0) {
-              clientMax = any ? std::min(clientMax, hintMax) : hintMax;
-              any = true;
-            }
-          }
-          if (any) {
-            maximum = std::min(maximum, clientMax);
-          }
-          return std::max(maximum, columnMinPrimary(columnIndex));
-        };
-        auto setColumnPrimaryPx = [&](int columnIndex, int extent) {
-          const double fraction = static_cast<double>(extent + gap) / static_cast<double>(viewportPrimary + gap);
-          layout.setWidthFraction(columnIndex, fraction);
-        };
-        const bool centerUnderfullStrip =
-            m_startStripPrimaryPx < viewportPrimary && layout.layoutConfig()->scrolling.centerUnderfullStrip;
-        const double centeredEdgeTravel =
-            std::max(0.0, static_cast<double>(viewportPrimary - m_startStripPrimaryPx) / 2.0);
-        auto centeredPrimaryDelta = [centeredEdgeTravel](double edgeDelta) {
-          return edgeDelta <= centeredEdgeTravel ? 2.0 * edgeDelta : edgeDelta + centeredEdgeTravel;
-        };
-
-        if ((m_edges & primaryEndEdge) != 0) {
-          // While the strip fits, its center stays fixed. A boundary extent changes
-          // by two pointer pixels for each pixel the centered outer edge moves.
-          const double extentDelta = centerUnderfullStrip ? centeredPrimaryDelta(dPrimary) : dPrimary;
-          const int newExtent = std::clamp(
-              m_startPrimaryPx + static_cast<int>(std::lround(extentDelta)), columnMinPrimary(m_column),
-              columnMaxPrimary(m_column)
-          );
-          setColumnPrimaryPx(m_column, newExtent);
-          if (centerUnderfullStrip) {
-            layout.setScroll(0.0);
-          } else {
-            layout.setScroll(
-                m_startScroll + static_cast<double>(layout.columnX(m_column, viewportPrimary) - m_startColumnX)
-            );
-          }
-        } else if ((m_edges & primaryStartEdge) != 0) {
-          if (m_column > 0 && !m_soloPrimary) {
-            // Shared boundary with the previous lane: keep the pair span fixed.
-            const int pair = m_startPrevPrimaryPx + gap + m_startPrimaryPx;
-            const int minPrev = columnMinPrimary(m_column - 1);
-            const int minCur = columnMinPrimary(m_column);
-            const int maxPrev = columnMaxPrimary(m_column - 1);
-            const int maxCur = columnMaxPrimary(m_column);
-            const int requestedPrev = m_startPrevPrimaryPx + static_cast<int>(std::lround(dPrimary));
-            const int minimumPrev = std::max(minPrev, pair - gap - maxCur);
-            const int maximumPrev = std::min(maxPrev, pair - gap - minCur);
-            const int newPrev = std::clamp(requestedPrev, minimumPrev, maximumPrev);
-            int newCur = pair - gap - newPrev;
-            const bool growsPastPreviousMinimum = requestedPrev < minimumPrev && minimumPrev == minPrev;
-            if (growsPastPreviousMinimum) {
-              newCur = std::min(m_startPrimaryPx - static_cast<int>(std::lround(dPrimary)), maxCur);
-            }
-            setColumnPrimaryPx(m_column - 1, newPrev);
-            setColumnPrimaryPx(m_column, newCur);
-            // Recompute the fixed edge from the grab start, including when the pointer moves back within the pair.
-            const double anchoredScroll = m_startScroll
-                + static_cast<double>(layout.columnX(m_column, viewportPrimary) - m_startColumnX)
-                + static_cast<double>(layout.columnWidth(m_column, viewportPrimary) - m_startPrimaryPx);
-            const bool centeredRest = m_startCenteredRest || growsPastPreviousMinimum;
-            if (layout.scroll() != anchoredScroll || layout.centeredRest() != centeredRest) {
-              layout.setScroll(anchoredScroll, centeredRest);
-            }
-          } else {
-            const double extentDelta = centerUnderfullStrip ? centeredPrimaryDelta(-dPrimary) : -dPrimary;
-            const int newExtent = std::clamp(
-                m_startPrimaryPx + static_cast<int>(std::lround(extentDelta)), columnMinPrimary(m_column),
-                columnMaxPrimary(m_column)
-            );
-            setColumnPrimaryPx(m_column, newExtent);
-            if (centerUnderfullStrip) {
-              layout.setScroll(0.0);
-            } else {
-              layout.setScroll(
-                  m_startScroll
-                  + static_cast<double>(layout.columnX(m_column, viewportPrimary) - m_startColumnX)
-                  + static_cast<double>(newExtent - m_startPrimaryPx)
-              );
-            }
-          }
-        }
+        resizePrimary(dPrimary, viewportPrimary, gap);
 
         if ((m_edges & (crossStartEdge | crossEndEdge)) != 0 && m_row >= 0) {
           const Column& column = layout.columns()[static_cast<size_t>(m_column)];
@@ -1966,6 +1853,126 @@ namespace umbriel {
       }
 
     private:
+      void resizePrimary(double dPrimary, int viewportPrimary, int gap) {
+        ScrollingLayout& layout = *m_layout;
+        const uint32_t primaryStartEdge = m_vertical ? WLR_EDGE_TOP : WLR_EDGE_LEFT;
+        const uint32_t primaryEndEdge = m_vertical ? WLR_EDGE_BOTTOM : WLR_EDGE_RIGHT;
+        if ((m_edges & (primaryStartEdge | primaryEndEdge)) == 0) {
+          return;
+        }
+        const int wideCeiling =
+            std::max(1, static_cast<int>(std::lround(m_maxFraction * (viewportPrimary + gap) - gap)));
+
+        auto columnMinPrimary = [&](int columnIndex) {
+          int minimum = static_cast<int>(std::lround(0.15 * viewportPrimary));
+          if (columnIndex < 0 || columnIndex >= static_cast<int>(layout.columns().size())) {
+            return minimum;
+          }
+          for (View* view : layout.columns()[static_cast<size_t>(columnIndex)].views) {
+            if (view != nullptr) {
+              const LayoutConstraints constraints = layout.constraintsFor(view);
+              minimum = std::max(minimum, m_vertical ? constraints.minHeight : constraints.minWidth);
+            }
+          }
+          return std::min(minimum, viewportPrimary);
+        };
+        auto columnMaxPrimary = [&](int columnIndex) {
+          // The ceiling stops growth; a column that started wider keeps its width.
+          int maximum = wideCeiling;
+          if (columnIndex == m_column) {
+            maximum = std::max(maximum, m_startPrimaryPx);
+          } else if (columnIndex == m_column - 1) {
+            maximum = std::max(maximum, m_startPrevPrimaryPx);
+          }
+          if (columnIndex < 0 || columnIndex >= static_cast<int>(layout.columns().size())) {
+            return maximum;
+          }
+          bool any = false;
+          int clientMax = 0;
+          for (View* view : layout.columns()[static_cast<size_t>(columnIndex)].views) {
+            if (view == nullptr) {
+              continue;
+            }
+            const LayoutConstraints constraints = layout.constraintsFor(view);
+            const int hintMax = m_vertical ? constraints.maxHeight : constraints.maxWidth;
+            if (hintMax > 0) {
+              clientMax = any ? std::min(clientMax, hintMax) : hintMax;
+              any = true;
+            }
+          }
+          if (any) {
+            maximum = std::min(maximum, clientMax);
+          }
+          return std::max(maximum, columnMinPrimary(columnIndex));
+        };
+        const UnderfullStripAlign align = layout.layoutConfig()->scrolling.underfullStrip;
+        const bool underfullStrip = m_startStripPrimaryPx < viewportPrimary;
+        // Centering travels both outer edges around a fixed midpoint. The start and end alignments pin one edge
+        // through the alignment offset instead, so only the free edge follows the pointer.
+        const bool symmetricGrowth = underfullStrip && align == UnderfullStripAlign::Center;
+        const bool endAlignedRest = underfullStrip && align == UnderfullStripAlign::End;
+        const bool trailing = (m_edges & primaryEndEdge) != 0;
+        const bool pairWithNext = endAlignedRest && m_column + 1 < static_cast<int>(layout.columns().size());
+        if (!m_soloPrimary && (trailing ? pairWithNext : m_column > 0)) {
+          const int lead = trailing ? m_column : m_column - 1;
+          const int leadStart = trailing ? m_startPrimaryPx : m_startPrevPrimaryPx;
+          const int trailStart = trailing ? m_startNextPrimaryPx : m_startPrimaryPx;
+          const int span = leadStart + trailStart;
+          // A configured 10% column can start below the 15% drag floor (narrowEndAlignedPairKeepsItsStartingWidths).
+          const int minLead = std::min(leadStart, columnMinPrimary(lead));
+          const int minTrail = std::min(trailStart, columnMinPrimary(lead + 1));
+          const int maxTrail = std::max(trailStart, columnMaxPrimary(lead + 1));
+          const int lower = std::max(minLead, span - maxTrail);
+          const int upper = std::min(std::max(leadStart, columnMaxPrimary(lead)), span - minTrail);
+          const int delta = static_cast<int>(std::lround(dPrimary));
+          const int requested = leadStart + delta;
+          const int width = std::clamp(requested, lower, upper);
+          // Past the leading column's minimum the trailing column absorbs the remaining travel.
+          const bool grows = requested < lower && lower == minLead;
+          layout.setWidthFromPixels(lead, viewportPrimary, width);
+          layout.setWidthFromPixels(
+              lead + 1, viewportPrimary, grows ? std::min(trailStart - delta, maxTrail) : span - width
+          );
+
+          // Restore the grab snapshot on reversal (reversingAnEndAlignedPairDragRestoresTheCenteredRest).
+          double scroll = m_startScroll;
+          bool centered = m_startCenteredRest;
+          if (!trailing) {
+            scroll += layout.columnX(m_column, viewportPrimary) - m_startColumnX;
+            scroll += layout.columnWidth(m_column, viewportPrimary) - m_startPrimaryPx;
+            centered = centered || grows;
+          } else if (grows) {
+            scroll += layout.maxScroll(viewportPrimary);
+          }
+          if (layout.scroll() != scroll || layout.centeredRest() != centered) {
+            layout.setScroll(scroll, centered);
+          }
+          return;
+        }
+
+        const double centeredEdgeTravel =
+            std::max(0.0, static_cast<double>(viewportPrimary - m_startStripPrimaryPx) / 2.0);
+        auto centeredPrimaryDelta = [centeredEdgeTravel](double edgeDelta) {
+          return edgeDelta <= centeredEdgeTravel ? 2.0 * edgeDelta : edgeDelta + centeredEdgeTravel;
+        };
+
+        const double edgeDelta = trailing ? dPrimary : -dPrimary;
+        const double extentDelta = symmetricGrowth ? centeredPrimaryDelta(edgeDelta) : edgeDelta;
+        const int newExtent = std::clamp(
+            m_startPrimaryPx + static_cast<int>(std::lround(extentDelta)), columnMinPrimary(m_column),
+            columnMaxPrimary(m_column)
+        );
+        layout.setWidthFromPixels(m_column, viewportPrimary, newExtent);
+        if (endAlignedRest) {
+          layout.setScroll(m_startScroll + layout.maxScroll(viewportPrimary), m_startCenteredRest);
+        } else if (symmetricGrowth) {
+          layout.setScroll(0.0);
+        } else {
+          const int offset = layout.columnX(m_column, viewportPrimary) - m_startColumnX;
+          layout.setScroll(m_startScroll + offset + (trailing ? 0 : newExtent - m_startPrimaryPx));
+        }
+      }
+
       ScrollingLayout* m_layout;
       int m_column;
       int m_row;
@@ -1978,6 +1985,7 @@ namespace umbriel {
       int m_startColumnX;
       int m_startPrimaryPx;
       int m_startPrevPrimaryPx;
+      int m_startNextPrimaryPx;
       int m_startStripPrimaryPx;
       // First rows of the units either side of the dragged boundary; -1 for the column's edge gap there.
       int m_upperRow;
@@ -1997,10 +2005,28 @@ namespace umbriel {
     return sanitizeResizeEdges(view, resizeEdgesForPoint(box, cx, cy));
   }
 
+  uint32_t ScrollingLayout::sanitizeEdgeDragEdges(const View* view, uint32_t edges) const {
+    if (m_config->scrolling.underfullStrip == UnderfullStripAlign::Start) {
+      return edges;
+    }
+    return sanitizeResizeEdges(view, edges);
+  }
+
   uint32_t ScrollingLayout::sanitizeResizeEdges(const View* view, uint32_t edges) const {
     const int columnIndex = columnOf(view);
-    if (columnIndex == 0 && !m_config->scrolling.centerUnderfullStrip) {
-      edges &= ~(vertical() ? WLR_EDGE_TOP : WLR_EDGE_LEFT);
+    const uint32_t startEdge = vertical() ? WLR_EDGE_TOP : WLR_EDGE_LEFT;
+    const uint32_t endEdge = vertical() ? WLR_EDGE_BOTTOM : WLR_EDGE_RIGHT;
+    // A start-aligned strip begins at the viewport edge, so its first column can only grow away from it.
+    if (columnIndex == 0 && m_config->scrolling.underfullStrip == UnderfullStripAlign::Start) {
+      edges &= ~startEdge;
+    }
+    // Only the outer trailing edge is pinned. Interior boundaries trade width with the next column.
+    if ((edges & endEdge) != 0
+        && columnIndex >= 0
+        && columnIndex == static_cast<int>(m_columns.size()) - 1
+        && m_config->scrolling.underfullStrip == UnderfullStripAlign::End
+        && isUnderfull(m_lastViewportPrimary)) {
+      edges &= ~endEdge;
     }
     return edges;
   }
@@ -2036,6 +2062,10 @@ namespace umbriel {
     if (column > 0 && !soloPrimary) {
       startPrevPrimaryPx = columnWidth(column - 1, viewportPrimary);
     }
+    int startNextPrimaryPx = 0;
+    if (column + 1 < static_cast<int>(m_columns.size()) && !soloPrimary) {
+      startNextPrimaryPx = columnWidth(column + 1, viewportPrimary);
+    }
     const double startScroll = scroll();
 
     // The boundary dragged lies between the unit holding the window, which may be a tab group, and the unit or edge gap
@@ -2063,7 +2093,8 @@ namespace umbriel {
 
     return std::make_unique<ScrollingResizeGrab>(
         this, column, row, edges, v, soloPrimary, clearedFullWidth, startScroll, startColumnX, startPrimaryPx,
-        startPrevPrimaryPx, rawTotalWidth(viewportPrimary), upperRow, lowerRow, startUpperWeight, startLowerWeight
+        startPrevPrimaryPx, startNextPrimaryPx, totalWidth(viewportPrimary), upperRow, lowerRow, startUpperWeight,
+        startLowerWeight
     );
   }
 
