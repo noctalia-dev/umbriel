@@ -465,6 +465,28 @@ namespace umbriel {
     auto options = m_decoration.blurOptions();
     // A disabled target must keep drawing until its focus transition reaches zero.
     options.enabled = m_ruleBlur.current() > 0.0 || m_ruleBlur.target() > 0.0;
+    const auto* backdrop = effectRegistry().preset(options.backdropEffect, EffectKind::Backdrop);
+    const auto* preset = effectRegistry().presetConfig(options.backdropEffect);
+    const bool sharedGlass = preset != nullptr && preset->backdropInput.includeTitleBar && backdrop != nullptr;
+    const auto& blur = config().appearance.blur;
+    const bool clientRequested = options.clientRequests.value_or(blur.clientRequests)
+        && rootSurface() != nullptr
+        && m_server->backgroundEffect() != nullptr
+        && m_server->backgroundEffect()->region(rootSurface()) != nullptr;
+    // Keep client requests on their existing path: they can give the client a
+    // different region and fade from the title bar. Cached blur remains separate.
+    const bool sharedNative = blur.includeTitleBar
+        && blur.enabled
+        && options.enabled.value_or(false)
+        && !options.optimized.value_or(blur.optimized)
+        && backdrop == nullptr
+        && !clientRequested;
+    const float titleAlpha =
+        (m_borderFocusedState ? m_titleBarColors.background : m_titleBarColors.backgroundUnfocused)[3];
+    if ((sharedGlass || sharedNative) && titleAlpha * chromeAlpha() < 1.0F && titleAlpha >= options.ignoreAlpha) {
+      options.frameTop = titleBarHeight();
+      options.frameSeparator = sharedGlass;
+    }
     return options;
   }
 
@@ -507,8 +529,9 @@ namespace umbriel {
 
   void View::updateBlur(int contentWidth, int contentHeight) {
     UMBRIEL_ZONE("View::updateBlur");
+    const auto options = blurOptions();
     if (m_ssdFrame != nullptr) {
-      m_ssdFrame->setBlurOptions(blurOptions());
+      m_ssdFrame->setBlurOptions(options);
       m_ssdFrame->setAlphas(chromeAlpha(), blurAlpha());
     }
     if (currentFullscreen() && fullscreenOpaque()) {
@@ -517,8 +540,10 @@ namespace umbriel {
     }
     const wlr_box nodeBox{0, 0, contentWidth, contentHeight};
     const int radius = surfaceRadius();
-    // Content and its backdrop share a square seam beside the chrome.
-    const fx_corner_radii corners = seamCorners(radius, chromeFrame().extension);
+    // A shared title-bar backdrop rounds the whole frame; other attached chrome
+    // retains the content's square seam on its own edge.
+    const fx_corner_radii corners =
+        options.frameTop > 0 ? corner_radii_all(radius) : seamCorners(radius, chromeFrame().extension);
     // A client request (ext_background_effect_v1) opts the surface in and clips the blur to its region.
     const pixman_region32_t* clientRegion =
         m_server->backgroundEffect() != nullptr ? m_server->backgroundEffect()->region(rootSurface()) : nullptr;
@@ -539,7 +564,7 @@ namespace umbriel {
     };
     m_decoration.updateBlur(
         m_contentTree, rootSurface(), nodeBox, geometry, corners, nullptr, effectiveOpacity(), surfaceBlurAlpha(),
-        blurOptions(), clientBlur
+        options, clientBlur
     );
   }
 

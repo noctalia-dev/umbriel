@@ -151,6 +151,10 @@ void fx_effect_shader_set_shape_preserving(struct fx_effect_shader* shader, bool
 // which must also cover the margin it samples, confining damage and occlusion
 // exemptions.
 void fx_effect_shader_set_bounded(struct fx_effect_shader* shader, bool bounded);
+// Proposed backdrop input API. Set before binding to a scene node. Zero radius
+// keeps the existing single-pass path. Padding bounds displacement beyond the
+// surface; blur support is added internally. All distances are logical pixels.
+void fx_effect_shader_set_backdrop_input(struct fx_effect_shader* shader, int radius, int passes, int padding);
 // True when the linked program has an active uniform of that name.
 bool fx_effect_shader_reads(const struct fx_effect_shader* shader, const char* uniform);
 enum fx_effect_kind fx_effect_shader_kind(const struct fx_effect_shader* shader);

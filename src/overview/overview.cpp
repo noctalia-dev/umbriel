@@ -684,8 +684,11 @@ namespace umbriel {
           ? m_server->backgroundEffect()->region(surface)
           : nullptr;
       card.blur.setAlpha(1.0F);
+      auto blurOptions = view->blurOptions();
+      blurOptions.frameTop = static_cast<int>(std::lround(blurOptions.frameTop * z));
+      const auto blurCorners = blurOptions.frameTop > 0 ? corner_radii_all(surfaceRadius) : contentCorners;
       card.blur.update(
-          card.tree, surface, blurBox, geometry, contentCorners, nullptr, view->blurOptions(), entry->buffer->opacity,
+          card.tree, surface, blurBox, geometry, blurCorners, nullptr, blurOptions, entry->buffer->opacity,
           entry->buffer, ClientBlurRegion{.region = clientRegion, .source = geometry}
       );
       hasRootBuffer = true;

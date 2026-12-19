@@ -5,6 +5,7 @@
 #include "render/fx_renderer/fx_renderer.h"
 #include "render/fx_renderer/shaders.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -121,6 +122,21 @@ static const char kMaskSection[] =
     "}\n";
 static const char kWindowSuffix[] =
     "\nvoid main() { gl_FragColor = mix(umbriel_sample(v_texcoord), window(v_texcoord), umbriel_mask(v_texcoord)); }\n";
+// These helpers deliberately allow UVs beyond the surface. The renderer supplies
+// valid scene support; only the available capture/output boundary is clamped.
+static const char kBackdropSection[] =
+    "uniform sampler2D umbriel_blurred_texture;\n"
+    "uniform mat3 umbriel_blurred_sample_matrix;\n"
+    "uniform vec4 umbriel_backdrop_bounds;\n"
+    "uniform vec4 umbriel_blurred_bounds;\n"
+    "vec4 umbriel_sample_backdrop(vec2 uv) {\n"
+    "  vec2 p = (vec3(uv, 1.0) * umbriel_sample_matrix).xy;\n"
+    "  return texture2D(umbriel_texture, clamp(p, umbriel_backdrop_bounds.xy, umbriel_backdrop_bounds.zw));\n"
+    "}\n"
+    "vec4 umbriel_sample_blurred(vec2 uv) {\n"
+    "  vec2 p = (vec3(uv, 1.0) * umbriel_blurred_sample_matrix).xy;\n"
+    "  return texture2D(umbriel_blurred_texture, clamp(p, umbriel_blurred_bounds.xy, umbriel_blurred_bounds.zw));\n"
+    "}\n";
 static const char kBackdropSuffix[] = "\nvoid main() { gl_FragColor = backdrop(v_texcoord); }\n";
 static const char kScreenSuffix[] = "\nvoid main() { gl_FragColor = screen(v_texcoord); }\n";
 // The cursor kind is in place too, so it needs the mask helper before its own uniform.
@@ -166,7 +182,7 @@ static void kind_sections(enum fx_effect_kind kind, const char** section, const 
     *suffix = kWindowSuffix;
     return;
   case FX_EFFECT_BACKDROP:
-    *section = "";
+    *section = kBackdropSection;
     *suffix = kBackdropSuffix;
     return;
   case FX_EFFECT_SCREEN:
@@ -209,6 +225,33 @@ void fx_effect_shader_set_bounded(struct fx_effect_shader* shader, bool bounded)
   if (shader != NULL) {
     shader->bounded = bounded;
   }
+}
+
+void fx_effect_shader_set_backdrop_input(struct fx_effect_shader* shader, int radius, int passes, int padding) {
+  if (shader == NULL || shader->kind != FX_EFFECT_BACKDROP) {
+    return;
+  }
+  shader->backdrop_radius = fminf(16, fmaxf(0, radius));
+  shader->backdrop_passes = fminf(5, fmaxf(1, passes));
+  shader->backdrop_padding = fminf(256, fmaxf(0, padding));
+}
+
+struct blur_data fx_effect_shader_backdrop_blur(const struct fx_effect_shader* shader, float scale) {
+  return (struct blur_data){
+      .radius = shader->backdrop_radius * scale,
+      .num_passes = shader->backdrop_passes,
+      .brightness = 1,
+      .contrast = 1,
+      .saturation = 1,
+  };
+}
+
+int fx_effect_shader_backdrop_support(const struct fx_effect_shader* shader, float scale) {
+  if (shader == NULL || shader->kind != FX_EFFECT_BACKDROP) {
+    return 0;
+  }
+  struct blur_data blur = fx_effect_shader_backdrop_blur(shader, scale);
+  return (int)ceilf(shader->backdrop_padding * scale) + blur_data_calc_size(&blur);
 }
 
 enum fx_effect_kind fx_effect_shader_kind(const struct fx_effect_shader* shader) { return shader->kind; }
@@ -506,6 +549,10 @@ struct fx_effect_shader* fx_effect_shader_create(
   shader->position = glGetAttribLocation(shader->program, "pos");
   shader->tex = glGetUniformLocation(shader->program, "umbriel_texture");
   shader->sample_matrix = glGetUniformLocation(shader->program, "umbriel_sample_matrix");
+  shader->blurred_tex = glGetUniformLocation(shader->program, "umbriel_blurred_texture");
+  shader->blurred_sample_matrix = glGetUniformLocation(shader->program, "umbriel_blurred_sample_matrix");
+  shader->backdrop_bounds = glGetUniformLocation(shader->program, "umbriel_backdrop_bounds");
+  shader->blurred_bounds = glGetUniformLocation(shader->program, "umbriel_blurred_bounds");
   shader->audio_tex = glGetUniformLocation(shader->program, "umbriel_audio_bands");
   shader->incoming_tex = glGetUniformLocation(shader->program, "umbriel_incoming_texture");
   shader->previous_tex = glGetUniformLocation(shader->program, "umbriel_previous_texture");
