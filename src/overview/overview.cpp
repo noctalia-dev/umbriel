@@ -1327,7 +1327,7 @@ namespace umbriel {
     wlr_scene_node_set_enabled(&background.tree->node, true);
     if (background.shadow != nullptr) {
       const auto& style = config().appearance.shadow;
-      const auto& shadow = config().colors.shadow;
+      const auto shadow = config().colors.overview.shadow.value_or(config().colors.shadow);
       const auto scaled = [shadowScale](int value) { return static_cast<int>(std::lround(value * shadowScale)); };
       const int sigma = static_cast<int>(std::ceil(style.softness * shadowScale));
       const int x = sigma - scaled(style.offsetX);
