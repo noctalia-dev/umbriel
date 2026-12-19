@@ -64,6 +64,14 @@ namespace umbriel {
     Edges,
   };
 
+  // Initial placement for a newly mapped floating window (new_floating_placement).
+  enum class NewFloatingPlacement : uint8_t {
+    Center,
+    Cursor,
+    Random,
+    Remaining,
+  };
+
   // What a drop zone does with the window it catches (layout.stacking.drop_zone_actions).
   enum class DropZoneAction : uint8_t {
     // The window takes the zone's region: a half on an edge, a quarter in a corner.
@@ -141,6 +149,7 @@ namespace umbriel {
     std::optional<std::vector<double>> extentPresets;
     std::optional<FullscreenExitScope> newExitsFullscreen;
     std::optional<ClientMaximize> clientMaximize;
+    std::optional<NewFloatingPlacement> newFloatingPlacement;
     struct Scrolling {
       std::optional<double> defaultExtentFraction;
       std::optional<bool> centerUnderfullStrip;
@@ -245,6 +254,7 @@ namespace umbriel {
     std::vector<double> extentPresets{1.0 / 3, 0.5, 2.0 / 3};
     FullscreenExitScope newExitsFullscreen = FullscreenExitScope::None;
     ClientMaximize clientMaximize = ClientMaximize::Column;
+    NewFloatingPlacement newFloatingPlacement = NewFloatingPlacement::Center;
     struct Scrolling {
       std::optional<double> defaultExtentFraction;
       bool centerUnderfullStrip = true;
@@ -1307,6 +1317,7 @@ namespace umbriel {
       std::vector<double> extentPresets{1.0 / 3, 0.5, 2.0 / 3};
       FullscreenExitScope newExitsFullscreen = FullscreenExitScope::None;
       ClientMaximize clientMaximize = ClientMaximize::Column;
+      NewFloatingPlacement newFloatingPlacement = NewFloatingPlacement::Center;
       struct Scrolling {
         std::optional<double> defaultExtentFraction;
         bool centerUnderfullStrip = true;

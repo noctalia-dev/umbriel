@@ -145,6 +145,9 @@ namespace umbriel {
       if (overrides.clientMaximize) {
         resolved.clientMaximize = *overrides.clientMaximize;
       }
+      if (overrides.newFloatingPlacement) {
+        resolved.newFloatingPlacement = *overrides.newFloatingPlacement;
+      }
       if (overrides.tabs.defaultDisplay) {
         resolved.tabs.defaultDisplay = *overrides.tabs.defaultDisplay;
       }
@@ -717,6 +720,7 @@ namespace umbriel {
     resolved.extentPresets = config.layout.extentPresets;
     resolved.newExitsFullscreen = config.layout.newExitsFullscreen;
     resolved.clientMaximize = config.layout.clientMaximize;
+    resolved.newFloatingPlacement = config.layout.newFloatingPlacement;
     resolved.scrolling.defaultExtentFraction = config.layout.scrolling.defaultExtentFraction;
     resolved.scrolling.centerUnderfullStrip = config.layout.scrolling.centerUnderfullStrip;
     resolved.scrolling.centerFocused = config.layout.scrolling.centerFocused;

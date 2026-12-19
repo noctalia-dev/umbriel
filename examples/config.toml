@@ -342,6 +342,9 @@ extent_presets = [0.333, 0.5, 0.667]
 # or borders. The window-toggle-maximize action is unaffected.
 # client_maximize = "column"
 
+# Where floating windows open in any layout: center, cursor, random, or remaining.
+# new_floating_placement = "center"
+
 [layout.stacking]
 # drop_zones = false # Disable edge and corner drop zones when dragging in the stacking layout.
 # What each drop zone does with a window dropped on it: "region" puts it in the zone's
