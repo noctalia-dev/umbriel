@@ -69,7 +69,18 @@ title_bar_wait_field win-a maximized false
 "$UMBRIEL" settle > /dev/null
 title_bar_wait_field win-a maximized false
 
-# A second partial scroll on the title bar completes the notch and maximizes win-a.
+# Partial wheel delta on win-a must not leak into win-b's title bar accumulation.
+win_b=$(title_bar_window win-b)
+bbx=$(($(jq -r '.x' <<< "$win_b") + 80))
+bby=$(($(jq -r '.y' <<< "$win_b") - 14))
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move "$bbx" "$bby" axis vertical -9.0
+"$UMBRIEL" settle > /dev/null
+title_bar_wait_field win-b maximized false
+
+# A second partial scroll on win-a's title bar completes the notch and maximizes win-a.
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move "$bar_x" "$bar_y" axis vertical -9.0
+"$UMBRIEL" settle > /dev/null
+title_bar_wait_field win-a maximized false
 "$UMBRIEL_POINTER_CLIENT" 1280 720 move "$bar_x" "$bar_y" axis vertical -9.0
 "$UMBRIEL" settle > /dev/null
 title_bar_wait_field win-a maximized true
@@ -106,5 +117,20 @@ bar_x=$(($(jq -r '.x' <<< "$win_a") + 80))
 bar_y=$(($(jq -r '.y' <<< "$win_a") - 14))
 "$UMBRIEL_POINTER_CLIENT" 1280 720 move "$bar_x" "$bar_y" click 274
 title_bar_wait_absent win-a
+
+# Default double_click preserves [layout] client_maximize = "edges" semantics.
+sed -i 's/default_layout = "stacking"/default_layout = "stacking"\nclient_maximize = "edges"/' "$UMBRIEL_CONFIG"
+sed -i 's/double_click = ""/double_click = "window-toggle-maximize"/' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+"$UMBRIEL" settle > /dev/null
+win_b=$(title_bar_window win-b)
+bbx=$(($(jq -r '.x' <<< "$win_b") + 80))
+bby=$(($(jq -r '.y' <<< "$win_b") - 14))
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move "$bbx" "$bby" click 272 click 272
+"$UMBRIEL" settle > /dev/null
+title_bar_wait_field win-b maximized true
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move 400 14 click 272 click 272
+"$UMBRIEL" settle > /dev/null
+title_bar_wait_field win-b maximized false
 
 echo "title bar click and scroll gestures passed"

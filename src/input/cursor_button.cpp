@@ -384,7 +384,16 @@ namespace umbriel {
             && timeMsec - m_lastTitleBarClick.timeMsec <= kDoubleClickMsec
             && dx * dx + dy * dy <= kDoubleClickSlop * kDoubleClickSlop) {
           m_lastTitleBarClick = {};
-          m_server->executeAction(*titleBar.actions.doubleClick);
+          if (titleBar.actions.doubleClick->action == KeybindAction::ToggleMaximize) {
+            const bool wasMaximized =
+                target->maximizedToEdges() || target->scheduledMaximized() || target->floatingMaximized();
+            target->setMaximizedLikeClientRequest(!wasMaximized);
+          } else if (
+              target->inputDelegate()->acceptsKeyboardFocus()
+              && m_server->seat()->wlr()->keyboard_state.focused_surface == target->inputDelegate()->rootSurface()
+          ) {
+            m_server->executeAction(*titleBar.actions.doubleClick);
+          }
         } else {
           m_lastTitleBarClick = {timeMsec, m_cursor->x, m_cursor->y, target};
           if (beginMove(target, button, true)) {
@@ -396,7 +405,10 @@ namespace umbriel {
         if (action) {
           m_lastTitleBarClick = {};
           m_server->focusView(target, FocusReason::PointerPress);
-          m_server->executeAction(*action);
+          if (target->inputDelegate()->acceptsKeyboardFocus()
+              && m_server->seat()->wlr()->keyboard_state.focused_surface == target->inputDelegate()->rootSurface()) {
+            m_server->executeAction(*action);
+          }
         }
       }
     } else if (

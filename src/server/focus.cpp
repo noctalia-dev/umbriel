@@ -644,6 +644,15 @@ namespace umbriel {
           || !view->ssdFrame()->contains(node)) {
         return std::nullopt;
       }
+      // A modal scratchpad owns its output's pointer: the windows behind it are reached by dismissing it.
+      if (ScratchpadManager* pad = m_server.scratchpadManager(); pad != nullptr
+          && !view->pinned()
+          && !pad->contains(view)
+          && pad->modalOn(
+              m_server.outputFromWlr(wlr_output_layout_output_at(m_server.outputLayout(), hit.lx, hit.ly))
+          )) {
+        return std::nullopt;
+      }
       const auto point = view->ssdFramePointAt(hit.lx, hit.ly);
       if (point.part == SsdFramePart::None) {
         return std::nullopt;

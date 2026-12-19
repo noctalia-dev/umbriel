@@ -553,6 +553,7 @@ namespace umbriel {
     wlr_output* m_pointerOutput = nullptr;
     double m_wheelAccum[2]{};
     double m_titleBarWheelAccum = 0.0;
+    View* m_titleBarWheelView = nullptr;
     // Presses consumed by config binds or ignored during an interactive move;
     // their release is swallowed too, even if the grab ended first.
     std::vector<uint32_t> m_swallowedButtons;
