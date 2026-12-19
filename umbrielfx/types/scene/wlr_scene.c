@@ -3301,10 +3301,12 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
   return SCANOUT_SUCCESS;
 }
 
+bool wlr_scene_output_needs_redraw(struct wlr_scene_output* scene_output) {
+  return !pixman_region32_empty(&scene_output->pending_commit_damage) || scene_output->gamma_lut_changed;
+}
+
 bool wlr_scene_output_needs_frame(struct wlr_scene_output* scene_output) {
-  return scene_output->output->needs_frame
-      || !pixman_region32_empty(&scene_output->pending_commit_damage)
-      || scene_output->gamma_lut_changed;
+  return scene_output->output->needs_frame || wlr_scene_output_needs_redraw(scene_output);
 }
 
 bool wlr_scene_output_commit(

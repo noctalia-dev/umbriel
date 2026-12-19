@@ -84,6 +84,8 @@ vrr = "fullscreen"
 
 A focused window can override this policy through a [window rule](window-rules-behavior.md#behavior-keys). A window rule accepts `"disabled"`, `"always"`, or `"fullscreen"`, where `"fullscreen"` follows the focused window's own fullscreen state. Unsupported outputs remain at fixed refresh and produce a warning.
 
+With VRR active, Umbriel can move the hardware cursor with the next fullscreen frame instead of refreshing the display just for pointer motion. This keeps the refresh rate closer to the game's frame rate. The cursor can feel less responsive at lower frame rates. If the application pauses or sends frames more than 40 ms apart, the cursor updates independently again.
+
 Umbriel switches VRR with the next frame commit, which cannot change the display mode. Some drivers need a full modeset to switch it (for example an Intel eDP laptop panel); the backend then rejects the change, Umbriel logs a warning, and VRR stays as it is until the mode, the output configuration, or the HDR state changes. An HDR switch never turns VRR on by itself, so a rejected change cannot leave it on after the fullscreen window is gone.
 
 ## Tearing

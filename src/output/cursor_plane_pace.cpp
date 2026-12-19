@@ -22,6 +22,50 @@ namespace umbriel {
     return changed;
   }
 
+  bool cursorPlaneOnlyMoved(const CursorPlaneState& previous, const CursorPlaneState& now) {
+    return previous.valid
+        && previous.enabled
+        && previous.visible
+        && now.enabled
+        && now.visible
+        && (previous.x != now.x || previous.y != now.y)
+        && previous.image == now.image
+        && previous.width == now.width
+        && previous.height == now.height
+        && previous.hotspot_x == now.hotspot_x
+        && previous.hotspot_y == now.hotspot_y;
+  }
+
+  void VrrCursorPacing::committed(bool content, uint64_t nowMsec) {
+    m_contentPending = content;
+    if (content) {
+      // The next cursor commit can overtake presentation feedback. Keep the submission
+      // timestamp until the backend reports a more accurate time for this commit.
+      m_previousContentMsec = m_lastContentMsec;
+      m_lastContentMsec = nowMsec;
+    }
+  }
+
+  void VrrCursorPacing::presented(uint64_t whenMsec) {
+    if (m_contentPending && whenMsec != 0) {
+      m_lastContentMsec = whenMsec;
+    }
+  }
+
+  int VrrCursorPacing::delayMs(uint64_t nowMsec) const {
+    // Allow some jitter around 30 FPS, but never defer motion past the 33 ms deadline.
+    constexpr uint64_t maxGapMs = 40;
+    constexpr uint64_t maxDelayMs = 1000 / 30;
+    if (m_previousContentMsec == 0
+        || m_lastContentMsec <= m_previousContentMsec
+        || m_lastContentMsec - m_previousContentMsec > maxGapMs) {
+      return 0;
+    }
+    // DRM can timestamp a flip slightly ahead of the frame handler's monotonic clock sample.
+    const uint64_t elapsed = nowMsec > m_lastContentMsec ? nowMsec - m_lastContentMsec : 0;
+    return elapsed < maxDelayMs ? static_cast<int>(maxDelayMs - elapsed) : 0;
+  }
+
   CursorPlaneDamage cursorPlaneDamageFor(const CursorPlaneState* previous, const CursorPlaneState* now) {
     CursorPlaneDamage result{};
 

@@ -209,13 +209,6 @@ namespace umbriel {
     void resetTearingState();
     void applyDirectScanoutConfig();
     void applyCursorConfig();
-    // Compare the live hardware cursor against the snapshot and, when it
-    // changed and a cursor-metadata consumer wants it, damage the box it left
-    // and the box it entered, so the transition reaches a delivered frame.
-    // Called once per frame, before the needs_frame test, so the frame already
-    // running commits the damage. Single-threaded, non-blocking, bounded per
-    // output.
-    bool paceCursorPlaneTransition();
 #ifdef UMBRIEL_HARNESS
     // Harness-only: synthesize the plane sample a headless backend cannot produce.
     void setSyntheticPlaneCursorForTest(
@@ -261,6 +254,8 @@ namespace umbriel {
     static int onDirectScanoutTimer(void* data);
 
     void handleFrame();
+    // Damage transitions needed by cursor-metadata capture. Return true only for deferrable motion.
+    bool sampleCursorPlaneMotion(CursorPlaneState& previous);
     void updateFullscreenStack();
     bool fullscreenCoversOutput() const;
     void handleRequestState(void* data);
@@ -350,6 +345,7 @@ namespace umbriel {
     bool m_fullscreenAboveTopLayer = false;
     bool m_topLayerAboveScratchpad = false;
     CursorPlaneState m_lastCursorPlane{};
+    VrrCursorPacing m_vrrCursorPacing;
 #ifdef UMBRIEL_HARNESS
     std::optional<CursorPlaneState> m_syntheticPlaneCursor;
 #endif
