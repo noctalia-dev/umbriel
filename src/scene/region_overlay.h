@@ -32,9 +32,11 @@ namespace umbriel {
     );
 
   private:
-    void hint(const wlr_box& output, double scale, const std::string& text, int y, int bottom);
-    // At 12x and above the loupe shows at most eleven rows and columns.
-    std::array<wlr_scene_rect*, 20> m_grid{};
+    void hint(const wlr_box& output, double scale, const std::string& text, const wlr_box& avoid);
+    bool m_hintAtTop = false;
+    wlr_scene_tree* m_controls = nullptr;
+    // At 12x and above the loupe shows at most thirteen rows and columns.
+    std::array<wlr_scene_rect*, 24> m_grid{};
     wlr_scene_buffer* m_readout = nullptr;
     wlr_scene_buffer* m_zoom = nullptr;
     wlr_scene_tree* m_tree = nullptr;

@@ -1145,7 +1145,7 @@ namespace umbriel {
       pick.overlay.magnify(
           pick.buffers[pick.selected].get(), box, output.scale, pick.sampleX, pick.sampleY, pick.zoom, pick.color
       );
-      return "crosshair";
+      return "";
     }
     const auto scale = m_selection->scaleFor(selection.box);
     const bool showConfirmHint = m_selection->requireConfirmation || !selection.dragging();

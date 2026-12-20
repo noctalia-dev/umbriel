@@ -27,7 +27,9 @@ client=$!
 await_lines "$LOG" 'request 3' 1
 "$UMBRIEL_POINTER_CLIENT" 1184 600 move 830 40 press 272 release 272
 await_lines "$LOG" 'request 4' 1
-"$UMBRIEL_POINTER_CLIENT" 1184 600 move 830 40 notch -1 tap 106 tap 28
+"$UMBRIEL_POINTER_CLIENT" 1184 600 move 0 0 move 799 599 move 830 40 notch -1 tap 106
+"$UMBRIEL" cursor-state --json | jq -e '.image == null' > /dev/null
+"$UMBRIEL_POINTER_CLIENT" 1184 600 tap 28
 await_lines "$LOG" 'request 5' 1
 "$UMBRIEL_POINTER_CLIENT" 1184 600 tap 1
 await_lines "$LOG" 'request 6' 1
