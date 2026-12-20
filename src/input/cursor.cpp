@@ -1169,11 +1169,14 @@ namespace umbriel {
   }
 
   void Cursor::handleAxis(void* data) {
+    auto* event = static_cast<wlr_pointer_axis_event*>(data);
     if (m_server->selectingRegion()) {
       m_server->notifyInputActivity();
+      if (event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {
+        m_server->regionAxis(event->delta != 0 ? event->delta : event->delta_discrete / 8.0);
+      }
       return;
     }
-    auto* event = static_cast<wlr_pointer_axis_event*>(data);
     if (InputCapture* capture = m_server->inputCapture(); capture != nullptr && (capture->capabilities() & 2U) != 0) {
       m_server->notifyIdleActivity();
       if (m_server->physicalInputDevice(&event->pointer->base)) {

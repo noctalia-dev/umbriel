@@ -236,15 +236,19 @@ disable_dynamic_confirmation = false
 
 ## Screenshot
 
-`[screenshot]` applies only to Umbriel’s standalone [screenshot actions](actions.md#screenshots). External screenshot tools and integrated shells use their own settings.
+`[screenshot]` controls Umbriel’s [screenshot actions](actions.md#screenshots). The region hint and dimensions also apply when a shell asks Umbriel to select a region. The shell chooses when to freeze the screen and how to deliver the image.
 
 ```toml
 [screenshot]
+show_region_hint = true
+show_region_dimensions = true
 freeze_screen = true
 path = "~/Pictures/Screenshots/%Y-%m-%d_%H-%M-%S.png"
 save_to_file = true
 copy_to_clipboard = true
 ```
+
+Set `show_region_hint` to `false` to hide instructions and shortcuts. Set `show_region_dimensions` to `false` to hide the selection size in pixels. These settings work independently.
 
 With `freeze_screen = true`, region selection uses the frame from when the shortcut ran. Set it to `false` to keep the desktop live and capture on confirmation. This also applies when Umbriel selects a region for `--pipe`. Piping bypasses both file and clipboard delivery.
 
