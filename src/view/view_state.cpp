@@ -386,7 +386,9 @@ namespace umbriel {
       setMaximizedState(false);
       return;
     }
-    if (maximizingTile && reveal) {
+    // Resuming after fullscreen continues the same fill, even for an opener without a saved position
+    // (see focus/unfocused_opening_reveal).
+    if (maximizingTile && reveal && !m_restoreMaximizedToEdges) {
       m_workspace->rememberStripRest(*this);
     }
     const bool leavingFullscreen = maximized && scheduledFullscreen();
@@ -1147,32 +1149,31 @@ namespace umbriel {
     updateBlur();
     updateShadow();
     if (!fullscreen && m_restoreMaximizedToEdges) {
-      m_restoreMaximizedToEdges = false;
       // A compound transition owns its final state. Maximize-to-edges applies that state in its caller, while floating
       // must not carry a stale maximized state after detaching from the layout.
       if (exitLayout == FullscreenExitLayout::Immediate) {
         setMaximizedToEdges(true);
       }
+      m_restoreMaximizedToEdges = false;
     }
-    if (!fullscreen) {
-      // scheduled.fullscreen is already false; arrange into usable area (exclusive zones).
-      if (m_tiled && m_workspace != nullptr) {
-        if (exitLayout == FullscreenExitLayout::DeferToCaller) {
-          // A compound transition, such as floating or maximize-to-edges, sets its final geometry after this returns.
-          m_workspace->markArrange(true);
-        } else if (!m_maximizedToEdges) {
-          // wlroots has already scheduled the fullscreen-state configure. Arrange synchronously so its size is
-          // replaced with the restored tile before that configure is sent, keeping state and geometry in one client
-          // transition.
-          m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::Now, true);
-        }
-      } else if (!restoreFloating) {
-        placeInUsableArea();
-      }
+    const bool restoreTile = !fullscreen && m_tiled && m_workspace != nullptr;
+    if (!fullscreen && !restoreTile && !restoreFloating) {
+      placeInUsableArea();
     }
     if (!fullscreen && m_restorePinnedAfterFullscreen) {
       m_restorePinnedAfterFullscreen = false;
       applyPinnedState();
+    }
+    // The returning title bar changes the extent of a vertical tile (see layout/maximize_vertical_title_bar).
+    refreshStateRuleEffects();
+    if (restoreTile) {
+      if (exitLayout == FullscreenExitLayout::DeferToCaller) {
+        // A compound transition, such as floating or maximize-to-edges, sets its final geometry after this returns.
+        m_workspace->markArrange(true);
+      } else if (!m_maximizedToEdges) {
+        // Replace the size in the pending fullscreen configure before wlroots sends it.
+        m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::Now, true);
+      }
     }
     updateForeignState();
     if (m_workspace != nullptr && m_workspace->group() != nullptr) {
@@ -1198,6 +1199,5 @@ namespace umbriel {
       m_server->cursor()->invalidateHoverFocus();
       m_server->cursor()->refocusAfterSceneChange();
     }
-    refreshStateRuleEffects();
   }
 } // namespace umbriel

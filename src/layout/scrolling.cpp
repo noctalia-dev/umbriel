@@ -251,7 +251,7 @@ namespace umbriel {
     }
 
     // A hidden tab does not count: its group keeps its own width while another tab shows.
-    std::optional<LayoutConstraints> viewportFill(const Column& column, const Layout& layout) {
+    std::optional<LayoutConstraints> viewportFillConstraints(const Column& column, const Layout& layout) {
       std::optional<LayoutConstraints> fill;
       for (size_t row = 0; row < column.views.size(); ++row) {
         const View* view = column.views[row];
@@ -269,10 +269,6 @@ namespace umbriel {
       return fill;
     }
 
-    bool columnFillsViewport(const Column& column, const Layout& layout) {
-      return viewportFill(column, layout).has_value();
-    }
-
     double scrollToCenter(double x, double width, double viewport) { return std::round(x - (viewport - width) / 2.0); }
 
     // Reserve each part of the column that extends beyond the tiled area, so adjacent columns keep their gap.
@@ -284,7 +280,7 @@ namespace umbriel {
     };
 
     ColumnBleed columnBleed(const Column& column, const Layout& layout) {
-      const auto fill = viewportFill(column, layout);
+      const auto fill = viewportFillConstraints(column, layout);
       if (!fill) {
         return {};
       }
@@ -488,7 +484,7 @@ namespace umbriel {
     }
     const Column& column = m_columns[static_cast<size_t>(columnIndex)];
     // Fullscreen lanes fill the entire viewport, bypassing widthFrac and size-hint clamps.
-    if (columnFillsViewport(column, *this)) {
+    if (viewportFillConstraints(column, *this)) {
       const int edgePad = m_config->edgePad;
       return std::max(1, viewportPrimary + 2 * edgePad);
     }
@@ -518,7 +514,7 @@ namespace umbriel {
     const double stored = widthFraction(columnIndex);
     if (columnIndex < 0
         || columnIndex >= static_cast<int>(m_columns.size())
-        || columnFillsViewport(m_columns[static_cast<size_t>(columnIndex)], *this)) {
+        || viewportFillConstraints(m_columns[static_cast<size_t>(columnIndex)], *this)) {
       return stored;
     }
     const int width = columnWidth(columnIndex, viewportPrimary);
@@ -600,7 +596,12 @@ namespace umbriel {
     if (columnIndex < 0 || columnIndex >= static_cast<int>(m_columns.size())) {
       return false;
     }
-    return widthMaximized(columnIndex) || columnFillsViewport(m_columns[static_cast<size_t>(columnIndex)], *this);
+    return widthMaximized(columnIndex) || viewportFillConstraints(m_columns[static_cast<size_t>(columnIndex)], *this);
+  }
+
+  bool ScrollingLayout::fillsViewport(int columnIndex, int width, int viewportPrimary) const {
+    // A client can cap a maximized column, and a wide column can span the viewport without being maximized.
+    return width >= viewportPrimary && isFullWidth(columnIndex);
   }
 
   void ScrollingLayout::insertView(View* view, int columnIndex) {
@@ -1015,7 +1016,7 @@ namespace umbriel {
     const auto width = static_cast<double>(columnWidth(columnIndex, viewportPrimary));
     const auto viewport = static_cast<double>(viewportPrimary);
     const auto max = static_cast<double>(maxScroll(viewportPrimary));
-    if (width >= viewport && columnFillsViewport(m_columns[static_cast<size_t>(columnIndex)], *this)) {
+    if (width >= viewport && viewportFillConstraints(m_columns[static_cast<size_t>(columnIndex)], *this)) {
       // Fullscreen and maximize-to-edges overhang by the edge pads: the single offset covering the viewport. Any other
       // column wider than the viewport is pannable and rests at both edges.
       const double cover = std::clamp(scrollToCenter(x, width, viewport), 0.0, max);
@@ -1069,7 +1070,7 @@ namespace umbriel {
     return columnIndex >= 0
         && columnIndex < static_cast<int>(m_columns.size())
         && columnWidth(columnIndex, viewportPrimary) > viewportPrimary
-        && !columnFillsViewport(m_columns[static_cast<size_t>(columnIndex)], *this);
+        && !viewportFillConstraints(m_columns[static_cast<size_t>(columnIndex)], *this);
   }
 
   ScrollingLayout::FocusSide ScrollingLayout::focusSideFrom(int columnIndex) const {
@@ -1292,11 +1293,14 @@ namespace umbriel {
       return;
     }
     Column& column = m_columns[static_cast<size_t>(columnIndex)];
-    if (column.restBeforeFill) {
+    const int width = columnWidth(columnIndex, viewportPrimary);
+    // A background maximize can already fill the viewport without a saved position
+    // (see fullscreenSkipsAnAlreadyMaximizedStripPosition).
+    if (column.restBeforeFill || fillsViewport(columnIndex, width, viewportPrimary)) {
       return;
     }
-    const double anchor = m_centeredRest ? centeredScroll(columnIndex, viewportPrimary)
-                                         : columnX(columnIndex, viewportPrimary) - columnBleed(column, *this).before;
+    const int x = columnX(columnIndex, viewportPrimary);
+    const double anchor = m_centeredRest ? scrollToCenter(x, width, viewportPrimary) : x;
     const auto policy = m_config->scrolling.centerFocused;
     std::optional<bool> pairOverflowed;
     if (policy == CenterFocusedColumn::OnOverflow) {
@@ -1320,7 +1324,7 @@ namespace umbriel {
     }
     Column& column = m_columns[static_cast<size_t>(columnIndex)];
     const int width = columnWidth(columnIndex, viewportPrimary);
-    if (!column.restBeforeFill || (width >= viewportPrimary && isFullWidth(columnIndex))) {
+    if (!column.restBeforeFill || fillsViewport(columnIndex, width, viewportPrimary)) {
       snapVisible(columnIndex, viewportPrimary);
       return;
     }
@@ -1368,8 +1372,9 @@ namespace umbriel {
       Column& column = m_columns[columnIndex];
       const ColumnBleed bleed = columnBleed(column, *this);
       runningColumnX += bleed.before;
-      const int primarySize = columnWidth(static_cast<int>(columnIndex), viewportPrimary);
-      if (column.restBeforeFill && (primarySize < viewportPrimary || !isFullWidth(static_cast<int>(columnIndex)))) {
+      const int index = static_cast<int>(columnIndex);
+      const int primarySize = columnWidth(index, viewportPrimary);
+      if (column.restBeforeFill && !fillsViewport(index, primarySize, viewportPrimary)) {
         column.restBeforeFill.reset();
       }
       if (column.views.empty()) {
@@ -1609,7 +1614,7 @@ namespace umbriel {
     Column& column = m_columns[static_cast<size_t>(columnIndex)];
     column.savedWidthFrac = 0.0;
     // Another request can precede arrange (see backgroundUnmaximizeKeepsTheRestOnlyWhileFullscreen).
-    if (column.restBeforeFill && !columnFillsViewport(column, *this)) {
+    if (column.restBeforeFill && !viewportFillConstraints(column, *this)) {
       column.restBeforeFill.reset();
     }
   }

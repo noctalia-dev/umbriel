@@ -145,6 +145,7 @@ namespace umbriel {
     int totalWidth(int viewportPrimary) const;
     int rawTotalWidth(int viewportPrimary) const;
     int centeringOffset(int viewportPrimary) const;
+    bool fillsViewport(int columnIndex, int width, int viewportPrimary) const;
     bool setRestOffset(double scroll);
     double centeredScroll(int columnIndex, int viewportPrimary) const;
     double targetScrollForEnsureVisible(int columnIndex, int viewportPrimary, bool center, bool force = false) const;

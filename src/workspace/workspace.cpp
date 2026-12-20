@@ -1224,8 +1224,11 @@ namespace umbriel {
       return;
     }
     const int column = scrolling->columnOf(&view);
-    const bool toggled = column >= 0 && scrolling->widthMaximized(column) != fullWidth;
-    const auto revealViewport = toggled && &view == m_focusedView && m_group != nullptr && m_group->output() != nullptr
+    if (column < 0 || scrolling->widthMaximized(column) == fullWidth) {
+      view.setMaximizedState(fullWidth);
+      return;
+    }
+    const auto revealViewport = &view == m_focusedView && m_group != nullptr && m_group->output() != nullptr
         ? std::optional{scrollViewportExtent()}
         : std::nullopt;
     if (fullWidth && revealViewport) {
@@ -1233,11 +1236,9 @@ namespace umbriel {
     }
     // Apply title bar rules before restoring a vertical strip (see layout/maximize_vertical_title_bar).
     view.setMaximizedState(fullWidth);
-    if (toggled) {
-      scrolling->toggleFullWidth(column, revealViewport);
-      if (!revealViewport) {
-        reevaluateFocusedColumn();
-      }
+    scrolling->toggleFullWidth(column, revealViewport);
+    if (!revealViewport) {
+      reevaluateFocusedColumn();
     }
     markArrange(animate);
   }
