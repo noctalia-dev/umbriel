@@ -789,6 +789,32 @@ UMBRIEL_TEST(onlyAnAttachedTabBarDropsItsGap) {
   CHECK(store.config().appearance.tabBar.titleFormat.empty());
 }
 
+UMBRIEL_TEST(legacyTabBarStyleMapsToTitleFormat) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+
+  file.write("[appearance.tab_bar]\nstyle = \"indicator\"\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().appearance.tabBar.titleFormat.empty());
+
+  file.write("[appearance.tab_bar]\nstyle = \"titles\"\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().appearance.tabBar.titleFormat, std::string{"{title}"});
+
+  file.write("[appearance.tab_bar]\nstyle = \"indicator\"\ntitle_format = \"{app_id}\"\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().appearance.tabBar.titleFormat.empty());
+
+  file.write("[appearance.tab_bar]\nstyle = \"titles\"\ntitle_format = \"\"\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().appearance.tabBar.titleFormat, std::string{"{title}"});
+
+  file.write("[appearance.tab_bar]\nstyle = \"titles\"\ntitle_format = \"{index}: {title}\"\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().appearance.tabBar.titleFormat, std::string{"{index}: {title}"});
+}
+
 UMBRIEL_TEST(masterPositionAcceptsCenterAndRejectsOtherValues) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();

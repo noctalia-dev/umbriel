@@ -108,6 +108,11 @@ namespace umbriel {
     Framed,
   };
 
+  enum class TabBarLook : uint8_t {
+    Titles,
+    Indicator,
+  };
+
   // What a tab bar does with more tabs than its max_tabs.
   enum class TabOverflow : uint8_t {
     // Keep the slots at their size and scroll the strip.
@@ -1033,6 +1038,7 @@ namespace umbriel {
       struct TabBar {
         TabBarPosition position = TabBarPosition::Top;
         TabBarAttach attach = TabBarAttach::None;
+        std::optional<TabBarLook> style;
         // Thickness: the bar's height on the top or bottom edge, its width on the left or right.
         int height = 24;
         // A Pango font description.

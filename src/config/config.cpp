@@ -187,6 +187,14 @@ namespace umbriel {
             .poolDeclarations = result.pools
         };
         registry::readFields(root, configFields(), loaded, context);
+        auto& tabBar = loaded.appearance.tabBar;
+        if (tabBar.style) {
+          if (*tabBar.style == TabBarLook::Indicator) {
+            tabBar.titleFormat = "";
+          } else if (tabBar.titleFormat.empty()) {
+            tabBar.titleFormat = "{title}";
+          }
+        }
         auto& titleBar = loaded.appearance.titleBar;
         if (titleBar.buttonSize == 0 || titleBar.buttonSize > titleBar.height) {
           const int used = std::clamp(titleBar.buttonSize, 1, titleBar.height);

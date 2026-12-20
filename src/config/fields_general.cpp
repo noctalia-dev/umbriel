@@ -157,6 +157,13 @@ namespace umbriel {
       };
       static const registry::Fields<A::TabBar> tabBar{
           registry::choice(
+              "style", &A::TabBar::style,
+              {
+                  {.name = "titles", .value = TabBarLook::Titles},
+                  {.name = "indicator", .value = TabBarLook::Indicator},
+              }
+          ),
+          registry::choice(
               "position", &A::TabBar::position,
               {
                   {.name = "top", .value = TabBarPosition::Top},
