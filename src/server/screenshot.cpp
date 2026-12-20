@@ -472,7 +472,6 @@ namespace umbriel {
     wlr_dmabuf_attributes pointerDma{};
     RegionSelection selection;
     RegionOverlay overlay;
-    uint32_t serial = 0;
     KeybindAction action{};
     std::string command;
     bool copy = false;
@@ -589,6 +588,22 @@ namespace umbriel {
       return scale;
     }
 
+    void restoreRegion(const ScreenshotProtocol::Request& request) {
+      // Clip in wide arithmetic before passing client coordinates to wlroots.
+      const auto& bounds = selection.bounds;
+      const int x = std::max(bounds.x, request.x);
+      const int y = std::max(bounds.y, request.y);
+      const auto right = std::min<int64_t>(bounds.x + bounds.width, int64_t{request.x} + request.width);
+      const auto bottom = std::min<int64_t>(bounds.y + bounds.height, int64_t{request.y} + request.height);
+      if (right <= x || bottom <= y) {
+        return;
+      }
+      const wlr_box clipped{x, y, static_cast<int>(right - x), static_cast<int>(bottom - y)};
+      if (scaleFor(clipped) > 0) {
+        selection.box = clipped;
+      }
+    }
+
     bool crop(const wlr_box& area) {
       const auto scale = scaleFor(area);
       const double width = std::round(area.width * scale);
@@ -672,7 +687,7 @@ namespace umbriel {
   }
 
   bool Screenshots::capture(
-      Server& server, const Keybind& bind, std::string* error, uint32_t serial, bool requireConfirmation, bool freeze
+      Server& server, const Keybind& bind, std::string* error, const ScreenshotProtocol::Request* request
   ) {
     auto reject = [error](const char* reason) {
       if (error != nullptr) {
@@ -702,11 +717,7 @@ namespace umbriel {
             || (server.inputCapture() && server.inputCapture()->active()))) {
       return reject("cannot select a region during another grab");
     }
-    const bool delegated = arg->pipe.empty() && m_protocol.available();
-    if ((serial != 0 && !delegated) || (delegated && m_protocol.outstanding())) {
-      return reject("screenshot receiver unavailable");
-    }
-    const bool standalone = arg->pipe.empty() && !delegated;
+    const bool standalone = arg->pipe.empty() && !request;
     const bool copy = standalone && settings.copyToClipboard;
     const std::string path = standalone && settings.saveToFile ? settings.path : "";
     if (standalone && settings.saveToFile && (path.empty() || path.contains('\0'))) {
@@ -744,19 +755,13 @@ namespace umbriel {
     }
 
     auto pending = std::make_unique<Pending>();
-    pending->serial = serial;
-    pending->requireConfirmation = requireConfirmation;
-    if (region) {
-      if (serial == 0) {
-        freeze = delegated ? m_protocol.freezeScreen() : settings.freezeScreen;
-      }
-      pending->live = !freeze;
-    }
+    pending->requireConfirmation = !request || request->confirm;
+    pending->live = region && !(request ? request->freeze : settings.freezeScreen);
     pending->copy = copy;
     pending->action = bind.action;
     pending->command = arg->pipe;
     auto& job = pending->job;
-    job.raw = delegated;
+    job.raw = request != nullptr;
     if (targets.size() > UMBRIELFX_SCENE_CAPTURE_MAX_OUTPUTS || path.size() >= sizeof(job.path)) {
       return reject("too many outputs or screenshot path too long");
     }
@@ -789,11 +794,14 @@ namespace umbriel {
     const wlr_box bounds{
         static_cast<int>(left), static_cast<int>(top), static_cast<int>(right - left), static_cast<int>(bottom - top)
     };
-    if (!pending->live && delegated) {
+    if (!pending->live && request) {
       pending->freezePointer(server);
     }
     if (region) {
       pending->selection.bounds = bounds;
+      if (request) {
+        pending->restoreRegion(*request);
+      }
       if (!pending->overlay.create(server.sceneRoots().tree(SceneRoot::Overlays))) {
         return reject("could not create selection");
       }
@@ -838,7 +846,6 @@ namespace umbriel {
     m_copy = pending.copy;
     m_command = pending.command;
     m_delegated = job.raw;
-    m_serial = pending.serial;
     m_action = pending.action;
     m_width = job.width;
     m_height = job.height;
@@ -861,15 +868,9 @@ namespace umbriel {
       return;
     }
     if (m_selection->job.raw) {
-      m_protocol.cancelled(m_selection->serial);
+      m_protocol.cancelled();
     }
     clearSelection();
-  }
-
-  void Screenshots::receiverDisconnected() {
-    if (m_delegated || (m_selection && m_selection->job.raw)) {
-      cancel();
-    }
   }
 
   void Screenshots::confirm() {
@@ -882,6 +883,7 @@ namespace umbriel {
       cancelSelection();
       return;
     }
+    m_protocol.region(m_selection->selection.box);
     auto pending = std::move(m_selection);
     pending->overlay.hide();
     clearSelection();
@@ -892,7 +894,7 @@ namespace umbriel {
     }
     if (!ready || !pending->crop(pending->selection.box) || !submit(*pending)) {
       if (pending->job.raw) {
-        m_protocol.failed(pending->serial);
+        m_protocol.failed();
       }
       kLog.error("could not submit selected region");
     }
@@ -902,6 +904,7 @@ namespace umbriel {
     auto& selection = m_selection->selection;
     switch (key) {
     case XKB_KEY_Escape:
+      m_protocol.region(selection.box);
       cancelSelection();
       return;
     case XKB_KEY_Return:
@@ -936,6 +939,7 @@ namespace umbriel {
 
   void Screenshots::button(uint32_t button, bool pressed) {
     if (pressed && button == BTN_RIGHT) {
+      m_protocol.region(m_selection->selection.box);
       cancelSelection();
       return;
     }
@@ -995,14 +999,14 @@ namespace umbriel {
         && !m_server->sessionLocked()
         && outputFrameAllowed(m_server->stopping(), m_server->session())) {
       if (m_delegated) {
-        m_protocol.image(m_serial, m_action, m_resultFd, m_width, m_height, m_pointer);
+        m_protocol.image(m_action, m_resultFd, m_width, m_height, m_pointer);
       } else if (!m_command.empty()) {
         m_server->spawn(m_command.c_str(), nullptr, true, false, {}, m_resultFd);
       } else if (m_copy) {
         setClipboard(*m_server, std::exchange(m_resultFd, -1));
       }
     } else if (m_delegated) {
-      m_protocol.cancelled(m_serial);
+      m_protocol.cancelled();
     }
     m_delegated = false;
     if (m_pointer.fd >= 0) {
@@ -1019,7 +1023,7 @@ namespace umbriel {
   void Screenshots::cancel() {
     cancelSelection();
     if (m_delegated) {
-      m_protocol.failed(m_serial);
+      m_protocol.failed();
     }
     m_delegated = false;
     if (m_ready != nullptr) {
