@@ -402,6 +402,26 @@ toplevel_drag_c = custom_target(
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
 
+pointer_warp_xml = wayland_protocols_dep.get_variable(pkgconfig: 'pkgdatadir') / 'staging/pointer-warp/pointer-warp-v1.xml'
+pointer_warp_server_h = custom_target(
+  'pointer-warp-v1-server-protocol.h',
+  input: pointer_warp_xml,
+  output: 'pointer-warp-v1-server-protocol.h',
+  command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+)
+pointer_warp_client_h = custom_target(
+  'pointer-warp-v1-client-protocol.h',
+  input: pointer_warp_xml,
+  output: 'pointer-warp-v1-client-protocol.h',
+  command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
+)
+pointer_warp_protocol_c = custom_target(
+  'pointer-warp-v1-protocol.c',
+  input: pointer_warp_xml,
+  output: 'pointer-warp-v1-protocol.c',
+  command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+)
+
 text_input_client_h = custom_target(
   'text-input-unstable-v3-client-protocol.h',
   input: wayland_protocols_dep.get_variable(pkgconfig: 'pkgdatadir') / 'unstable/text-input/text-input-unstable-v3.xml',
@@ -951,6 +971,7 @@ core_sources = files(
   'src/server/server_events.cpp',
   'src/server/capture_scale_protocol.cpp',
   'src/server/output_region_capture_protocol.cpp',
+  'src/server/pointer_warp_protocol.cpp',
   'src/server/toplevel_icon_protocol.cpp',
   'src/server/server_keybinds.cpp',
   'src/server/server_lock.cpp',
@@ -1117,6 +1138,8 @@ umbriel_core = static_library(
     ext_foreign_toplevel_list_protocol_c,
     toplevel_drag_server_h,
     toplevel_drag_c,
+    pointer_warp_server_h,
+    pointer_warp_protocol_c,
     xdg_shell_client_c,
     color_management_server_h,
     color_management_server_c,

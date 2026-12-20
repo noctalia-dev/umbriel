@@ -501,6 +501,8 @@ seat_log_client = executable(
   [
     'harness/clients/seat_log_client.cpp',
     constraint_client_protocols,
+    pointer_warp_client_h,
+    pointer_warp_protocol_c,
     xdg_shell_client_h,
     xdg_shell_client_c,
     xdg_foreign_client_h,

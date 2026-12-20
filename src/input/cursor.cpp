@@ -84,47 +84,81 @@ namespace umbriel {
       return workspace != nullptr ? workspace->tabs().tabAt(lx, ly) : std::nullopt;
     }
 
-    // `scale` is the surface-local units per layout unit in `target`.
-    bool surfaceLocalCoordinates(
-        wlr_scene* scene, wlr_surface* target, double scale, double lx, double ly, double* sx, double* sy
-    ) {
-      if (target == nullptr) {
-        return false;
-      }
-
-      struct SurfacePosition {
+    namespace {
+      struct SurfaceScenePosition {
         wlr_surface* target;
         int x = 0;
         int y = 0;
         wlr_box clip{};
         bool found = false;
-      } position{target};
+      };
 
-      wlr_scene_node_for_each_buffer(
-          &scene->tree.node,
-          [](wlr_scene_buffer* buffer, int x, int y, void* data) {
-            auto* position = static_cast<SurfacePosition*>(data);
-            if (position->found) {
-              return;
-            }
-            wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(buffer);
-            if (sceneSurface != nullptr && sceneSurface->surface == position->target) {
-              position->x = x;
-              position->y = y;
-              wlr_scene_surface_get_clip(sceneSurface, &position->clip);
-              position->found = true;
-            }
-          },
-          &position
-      );
+      std::optional<SurfaceScenePosition> findSurfaceInScene(wlr_scene* scene, wlr_surface* target) {
+        if (scene == nullptr || target == nullptr) {
+          return std::nullopt;
+        }
+        SurfaceScenePosition position{.target = target};
+        wlr_scene_node_for_each_buffer(
+            &scene->tree.node,
+            [](wlr_scene_buffer* buffer, int x, int y, void* data) {
+              auto* position = static_cast<SurfaceScenePosition*>(data);
+              if (position->found) {
+                return;
+              }
+              wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(buffer);
+              if (sceneSurface != nullptr && sceneSurface->surface == position->target) {
+                position->x = x;
+                position->y = y;
+                wlr_scene_surface_get_clip(sceneSurface, &position->clip);
+                position->found = true;
+              }
+            },
+            &position
+        );
+        if (!position.found) {
+          return std::nullopt;
+        }
+        return position;
+      }
+    } // namespace
 
-      if (!position.found) {
+    // `scale` is the surface-local units per layout unit in `target`.
+    bool surfaceLocalCoordinates(
+        wlr_scene* scene, wlr_surface* target, double scale, double lx, double ly, double* sx, double* sy
+    ) {
+      const auto position = findSurfaceInScene(scene, target);
+      if (!position) {
         return false;
       }
       // A clipped surface's buffer starts at the clip origin; add the clip back, as the scene hit test does, so motion
       // matches the coordinates the surface got on press.
-      *sx = (lx - position.x + position.clip.x) * scale;
-      *sy = (ly - position.y + position.clip.y) * scale;
+      *sx = (lx - position->x + position->clip.x) * scale;
+      *sy = (ly - position->y + position->clip.y) * scale;
+      return true;
+    }
+
+    bool surfaceLayoutCoordinates(
+        wlr_scene* scene, wlr_surface* target, double scale, double sx, double sy, double* lx, double* ly
+    ) {
+      if (scale <= 0.0) {
+        return false;
+      }
+      const auto position = findSurfaceInScene(scene, target);
+      if (!position) {
+        return false;
+      }
+      const double layoutX = position->x - position->clip.x + (sx / scale);
+      const double layoutY = position->y - position->clip.y + (sy / scale);
+      if (position->clip.width > 0
+          && position->clip.height > 0
+          && (layoutX < position->x
+              || layoutY < position->y
+              || layoutX >= position->x + position->clip.width
+              || layoutY >= position->y + position->clip.height)) {
+        return false;
+      }
+      *lx = layoutX;
+      *ly = layoutY;
       return true;
     }
 

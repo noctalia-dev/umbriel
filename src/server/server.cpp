@@ -41,6 +41,7 @@
 #include "server/overlays.h"
 #include "server/permissions.h"
 #include "server/pointer_devices.h"
+#include "server/pointer_warp_protocol.h"
 #include "server/switches.h"
 #include "server/syncobj_acquire_barrier.h"
 #include "server/syncobj_bufferless_commit.h"
@@ -87,7 +88,7 @@ namespace umbriel {
     // Security-context clients only receive reviewed, ordinary application
     // protocols. New globals stay unavailable until they are classified here.
     // [[security_context_rule]] widens the set for matching clients.
-    constexpr std::array<std::string_view, 34> kAllowedSecurityContextGlobals{
+    constexpr std::array<std::string_view, 35> kAllowedSecurityContextGlobals{
         "wl_shm",
         "wl_drm",
         "zwp_linux_dmabuf_v1",
@@ -113,6 +114,7 @@ namespace umbriel {
         "org_kde_kwin_server_decoration_manager",
         "zwp_relative_pointer_manager_v1",
         "zwp_pointer_constraints_v1",
+        "wp_pointer_warp_v1",
         "zwp_pointer_gestures_v1",
         "zwp_tablet_manager_v2",
         "zwp_idle_inhibit_manager_v1",
@@ -626,6 +628,7 @@ namespace umbriel {
     m_pointerConstraints = wlr_pointer_constraints_v1_create(m_display);
     m_newPointerConstraint.notify = onNewPointerConstraint;
     wl_signal_add(&m_pointerConstraints->events.new_constraint, &m_newPointerConstraint);
+    m_pointerWarpProtocol = std::make_unique<PointerWarpProtocol>(*this);
     m_pointerGestures = wlr_pointer_gestures_v1_create(m_display);
     m_virtualKeyboardManager = wlr_virtual_keyboard_manager_v1_create(m_display);
     m_newVirtualKeyboard.notify = onNewVirtualKeyboard;
@@ -767,6 +770,7 @@ namespace umbriel {
     m_inputCapture.reset();
     m_captureScaleProtocol.reset();
     m_outputRegionCaptureProtocol.reset();
+    m_pointerWarpProtocol.reset();
     if (m_sessionActive.link.next != nullptr) {
       wl_list_remove(&m_sessionActive.link);
     }

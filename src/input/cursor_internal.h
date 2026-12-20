@@ -33,6 +33,11 @@ namespace umbriel {
     bool surfaceLocalCoordinates(
         wlr_scene* scene, wlr_surface* target, double scale, double lx, double ly, double* sx, double* sy
     );
+    // Inverse of surfaceLocalCoordinates. Returns false when `target` is absent from the scene or the point lies
+    // outside its clip rectangle.
+    bool surfaceLayoutCoordinates(
+        wlr_scene* scene, wlr_surface* target, double scale, double sx, double sy, double* lx, double* ly
+    );
   } // namespace cursor_detail
 
 } // namespace umbriel
