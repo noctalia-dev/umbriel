@@ -76,6 +76,7 @@ namespace umbriel {
     void finishScroll(bool cancelled, uint32_t timeMsec);
     void finishSwitch(bool cancelled, uint32_t timeMsec);
     void finishOverview(bool cancelled, uint32_t timeMsec);
+    void finishPinchOverview(bool cancelled, uint32_t timeMsec);
     // Starts the overview swipe: travel along `direction` raises progress. `spread` picks the mode a closed overview
     // presents.
     void beginOverviewGesture(Overview& overview, SwipeDirection direction, bool spread, uint32_t timeMsec);
@@ -135,6 +136,16 @@ namespace umbriel {
     bool m_overviewSpread = false;
     SwipeDirection m_overviewDirection{};
     SwipeTracker m_overviewTracker;
+
+    // Pinch state: the compositor consumes the gesture once begun, even if its output disappears.
+    PinchAction m_pinchAction = PinchAction::None;
+    Output* m_pinchOutput = nullptr;
+    double m_pinchBase = 1.0;
+    double m_pinchZoomExponent = 1.0;
+    bool m_pinchOverviewWasOpen = false;
+    bool m_pinchOverviewSpread = false;
+    double m_pinchOverviewTravel = 0;
+    SwipeTracker m_pinchOverviewTracker;
 
     wl_listener m_swipeBegin{};
     wl_listener m_swipeUpdate{};

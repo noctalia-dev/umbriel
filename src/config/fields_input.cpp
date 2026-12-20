@@ -287,12 +287,17 @@ namespace umbriel {
           {.name = "overview", .value = SwipeAction::Overview},
           {.name = "overview_spread", .value = SwipeAction::OverviewSpread},
       };
+      static const std::vector<Choice<PinchAction>> pinchActions{
+          {.name = "none", .value = PinchAction::None},
+          {.name = "zoom", .value = PinchAction::Zoom},
+          {.name = "overview", .value = PinchAction::Overview},
+          {.name = "overview_spread", .value = PinchAction::OverviewSpread},
+      };
       using Swipe = In::Touchpad::SwipeDirections;
       static const Fields<Swipe> swipeDirections{
-          choice("up", &Swipe::up, swipeActions),
-          choice("down", &Swipe::down, swipeActions),
-          choice("left", &Swipe::left, swipeActions),
-          choice("right", &Swipe::right, swipeActions),
+          choice("up", &Swipe::up, swipeActions),       choice("down", &Swipe::down, swipeActions),
+          choice("left", &Swipe::left, swipeActions),   choice("right", &Swipe::right, swipeActions),
+          choice("pinch", &Swipe::pinch, pinchActions), real("pinch_multiplier", 0.0, 10.0, &Swipe::pinchMultiplier),
       };
       static const Fields<In::Touchpad::Gestures> gestures{
           table("three_finger", &In::Touchpad::Gestures::threeFinger, swipeDirections),

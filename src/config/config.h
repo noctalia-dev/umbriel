@@ -369,6 +369,15 @@ namespace umbriel {
     OverviewSpread,
   };
 
+  // What a touchpad pinch drives. Zoom follows the screen magnifier; the overview values open that overview mode when
+  // the fingers pinch together and close it when they spread.
+  enum class PinchAction : uint8_t {
+    None,
+    Zoom,
+    Overview,
+    OverviewSpread,
+  };
+
   enum class WindowDragToggle : uint8_t {
     None,
     Floating,
@@ -1494,6 +1503,10 @@ namespace umbriel {
           SwipeAction down = SwipeAction::Workspaces;
           SwipeAction left = SwipeAction::Workspaces;
           SwipeAction right = SwipeAction::Workspaces;
+          // Pinch is not directional; it applies to the whole finger count.
+          PinchAction pinch = PinchAction::None;
+          // Exponent on the pinch scale for "zoom": above 1 zooms faster, below 1 slower, and 0 holds the zoom still.
+          double pinchMultiplier = 1.0;
           bool operator==(const SwipeDirections&) const = default;
         };
         struct Gestures {

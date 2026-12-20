@@ -7,6 +7,7 @@
 #include "input/seat.h"
 #include "layout/scrolling.h"
 #include "output/output.h"
+#include "output/output_zoom.h"
 #include "overview/overview.h"
 #include "server/server.h"
 #include "view/view.h"
@@ -23,6 +24,8 @@ namespace umbriel {
     // Finger travel for a full overview open or close. One workspace of the three-finger switch travels the same
     // distance, so the hand reads one gesture distance on either side of the overview.
     constexpr double kOverviewDistancePx = 300.0;
+    // Scale change from the pinch start (1.0) for a full overview open or close.
+    constexpr double kPinchOverviewSpan = 0.25;
 
     int touchpadGestureDirection(wlr_pointer* pointer) {
       if (pointer == nullptr || !wlr_input_device_is_libinput(&pointer->base)) {
@@ -112,6 +115,9 @@ namespace umbriel {
   }
 
   void Gestures::cancelForOutput(Output* output) {
+    if (m_pinchOutput == output) {
+      m_pinchOutput = nullptr;
+    }
     if (m_output == output
         && (m_state == State::Pending
             || m_state == State::Scroll
@@ -338,6 +344,14 @@ namespace umbriel {
     case State::Idle:
       m_state = State::Idle;
       break;
+    }
+    if (m_pinchAction != PinchAction::None) {
+      const PinchAction action = m_pinchAction;
+      m_pinchAction = PinchAction::None;
+      m_pinchOutput = nullptr;
+      if (action != PinchAction::Zoom) {
+        finishPinchOverview(true, 0);
+      }
     }
   }
 
@@ -622,6 +636,24 @@ namespace umbriel {
     overview->gestureEnd(commitOpen, velocity);
   }
 
+  void Gestures::finishPinchOverview(bool cancelled, uint32_t timeMsec) {
+    Overview* overview = m_server->overview();
+    if (overview == nullptr) {
+      return;
+    }
+    const double base = m_pinchOverviewWasOpen ? 1.0 : 0.0;
+    bool commitOpen = m_pinchOverviewWasOpen;
+    double velocity = 0.0;
+    if (!cancelled) {
+      m_pinchOverviewTracker.push(0.0, timeMsec);
+      const GesturePhysics::StepRelease release =
+          GesturePhysics::release(m_pinchOverviewTracker, kOverviewDistancePx, base, 0.0, 1.0);
+      commitOpen = release.target == 1;
+      velocity = release.velocity;
+    }
+    overview->gestureEnd(commitOpen, velocity);
+  }
+
   // ===== Scroll finish (Step 5) =====
 
   void Gestures::finishScroll(bool cancelled, uint32_t timeMsec) {
@@ -759,7 +791,7 @@ namespace umbriel {
     m_state = State::Idle;
   }
 
-  // ===== Pinch handlers (forward unconditionally) =====
+  // ===== Pinch handlers =====
 
   void Gestures::handlePinchBegin(void* data) {
     auto* event = static_cast<wlr_pointer_pinch_begin_event*>(data);
@@ -768,14 +800,65 @@ namespace umbriel {
     if (m_server->sessionLocked() || m_server->selectingRegion()) {
       return;
     }
-    wlr_pointer_gestures_v1_send_pinch_begin(
-        m_server->pointerGestures(), m_server->seat()->wlr(), event->time_msec, event->fingers
-    );
+    m_pinchAction = PinchAction::None;
+    m_pinchOutput = nullptr;
+    const SwipeSlots* slots = swipeSlots(config().input.touchpad.gestures, event->fingers);
+    const PinchAction action = slots != nullptr ? slots->pinch : PinchAction::None;
+    if (action == PinchAction::None) {
+      wlr_pointer_gestures_v1_send_pinch_begin(
+          m_server->pointerGestures(), m_server->seat()->wlr(), event->time_msec, event->fingers
+      );
+      return;
+    }
+    if (action == PinchAction::Zoom) {
+      m_pinchAction = action;
+      Output* output = m_server->outputFromWlr(m_server->preferredOutput());
+      m_pinchOutput = output;
+      m_pinchBase = output != nullptr ? output->zoom().target() : 1.0;
+      m_pinchZoomExponent = slots->pinchMultiplier;
+      return;
+    }
+    Overview* overview = m_server->overview();
+    if (overview == nullptr) {
+      wlr_pointer_gestures_v1_send_pinch_begin(
+          m_server->pointerGestures(), m_server->seat()->wlr(), event->time_msec, event->fingers
+      );
+      return;
+    }
+    m_pinchAction = action;
+    m_pinchOverviewWasOpen = overview->active();
+    m_pinchOverviewSpread = action == PinchAction::OverviewSpread;
+    m_pinchOverviewTravel = 0.0;
+    m_pinchOverviewTracker.reset();
+    overview->cancelNavigation();
   }
 
   void Gestures::handlePinchUpdate(void* data) {
     auto* event = static_cast<wlr_pointer_pinch_update_event*>(data);
     m_server->notifyInputActivity();
+    if (m_pinchAction != PinchAction::None) {
+      if (!m_server->sessionLocked() && !m_server->selectingRegion() && event->scale > 0.0) {
+        if (m_pinchAction == PinchAction::Zoom) {
+          if (m_pinchOutput != nullptr) {
+            const wlr_cursor* cursor = m_server->cursor()->wlr();
+            m_pinchOutput->zoom().setZoom(
+                m_pinchBase * std::pow(event->scale, m_pinchZoomExponent), cursor->x, cursor->y
+            );
+          }
+        } else if (Overview* overview = m_server->overview()) {
+          // Pinching the fingers together opens the overview; spreading closes it.
+          const double travel = (1.0 - event->scale) / kPinchOverviewSpan * kOverviewDistancePx;
+          m_pinchOverviewTracker.push(travel - m_pinchOverviewTravel, event->time_msec);
+          m_pinchOverviewTravel = travel;
+          const double base = m_pinchOverviewWasOpen ? 1.0 : 0.0;
+          const double p = GesturePhysics::rubberBand(
+              base + m_pinchOverviewTracker.pos() / kOverviewDistancePx, 0.0, 1.0, GesturePhysics::kOverscrollLimit
+          );
+          overview->gestureUpdate(p, m_pinchOverviewSpread);
+        }
+      }
+      return;
+    }
     if (m_server->sessionLocked() || m_server->selectingRegion()) {
       return;
     }
@@ -788,6 +871,16 @@ namespace umbriel {
   void Gestures::handlePinchEnd(void* data) {
     auto* event = static_cast<wlr_pointer_pinch_end_event*>(data);
     m_server->notifyIdleActivity();
+    if (m_pinchAction != PinchAction::None) {
+      const PinchAction action = m_pinchAction;
+      m_pinchAction = PinchAction::None;
+      m_pinchOutput = nullptr;
+      if (action != PinchAction::Zoom) {
+        const bool cancelled = event->cancelled || m_server->sessionLocked() || m_server->selectingRegion();
+        finishPinchOverview(cancelled, event->time_msec);
+      }
+      return;
+    }
     if (m_server->sessionLocked() || m_server->selectingRegion()) {
       return;
     }

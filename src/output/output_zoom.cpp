@@ -26,6 +26,25 @@ namespace umbriel {
     retarget(factor < 1.0 + 1e-3 ? 1.0 : std::min(factor, kMaxFactor), lx, ly);
   }
 
+  void OutputZoom::setZoom(double factor, double lx, double ly) {
+    const double target = std::clamp(factor, 1.0, kMaxFactor);
+    if (target == m_factor.target()) {
+      return;
+    }
+    if (m_factor.current() <= 1.0 && target > 1.0) {
+      // Starting from unzoomed: centre on the pointer when it is here, else on the output.
+      const wlr_box box = m_output->layoutBox();
+      if (wlr_box_contains_point(&box, lx, ly)) {
+        focus(box, lx, ly);
+      } else {
+        m_u = 0.5;
+        m_v = 0.5;
+      }
+    }
+    m_factor.snap(target);
+    apply();
+  }
+
   void OutputZoom::reset() {
     if (m_factor.target() > 1.0) {
       animateTo(1.0);
