@@ -81,3 +81,10 @@ wait "$marker" || true
 await_image "$LIVE" 720x225
 color=$("$UMBRIEL_PIXEL_PROBE" "$LIVE" pixel 555 75)
 [[ $color == '0 255 0' ]] || { echo "live selection missed the new marker, got $color"; exit 1; }
+
+# A completed drag delivers the crop without a confirmation key.
+"$UMBRIEL" config set screenshot.confirm_region false > /dev/null
+readonly RELEASE="$UMBRIEL_RUNTIME_DIR/release.png"
+"$UMBRIEL" msg screenshot-region --pipe "cat > '$RELEASE.part' && mv '$RELEASE.part' '$RELEASE'" > /dev/null
+"$UMBRIEL_POINTER_CLIENT" 2000 1280 move 960 60 press 272 move 1440 210 release 272
+await_image "$RELEASE" 720x225

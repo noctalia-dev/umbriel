@@ -805,7 +805,7 @@ namespace umbriel {
 
     m_action = Action::Default;
     auto pending = std::make_unique<Pending>();
-    pending->requireConfirmation = !request || request->confirm;
+    pending->requireConfirmation = request ? request->confirm : settings.confirmRegion;
     pending->live = (region || mode == Mode::PickOutput) && !(request ? request->freeze : settings.freezeScreen);
     pending->copy = copy;
     pending->mode = mode;
@@ -1148,8 +1148,9 @@ namespace umbriel {
       return "crosshair";
     }
     const auto scale = m_selection->scaleFor(selection.box);
+    const bool showConfirmHint = m_selection->requireConfirmation || !selection.dragging();
     m_selection->overlay.update(
-        selection.bounds, selection.box, output.box, output.scale, m_selection->requireConfirmation,
+        selection.bounds, selection.box, output.box, output.scale, showConfirmHint,
         static_cast<int>(std::round(selection.box.width * scale)),
         static_cast<int>(std::round(selection.box.height * scale)), false, m_selection->job.raw
     );

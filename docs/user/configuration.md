@@ -236,13 +236,14 @@ disable_dynamic_confirmation = false
 
 ## Screenshot
 
-`[screenshot]` controls Umbriel’s [screenshot actions](actions.md#screenshots). The region hint and dimensions also apply when a shell asks Umbriel to select a region. The shell chooses when to freeze the screen and how to deliver the image.
+`[screenshot]` controls Umbriel’s [screenshot actions](actions.md#screenshots). The region hint and dimensions also apply when a shell asks Umbriel to select a region. The shell controls freezing, confirmation and delivery for its own requests.
 
 ```toml
 [screenshot]
 show_region_hint = true
 show_region_dimensions = true
 freeze_screen = true
+confirm_region = true
 path = "~/Pictures/Screenshots/%Y-%m-%d_%H-%M-%S.png"
 save_to_file = true
 copy_to_clipboard = true
@@ -250,7 +251,9 @@ copy_to_clipboard = true
 
 Set `show_region_hint` to `false` to hide instructions and shortcuts. Set `show_region_dimensions` to `false` to hide the selection size in pixels. These settings work independently.
 
-With `freeze_screen = true`, region selection uses the frame from when the shortcut ran. Set it to `false` to keep the desktop live and capture on confirmation. This also applies when Umbriel selects a region for `--pipe`. Piping bypasses both file and clipboard delivery.
+By default, you can adjust the region after dragging, then press Enter or Space to capture it. Set `confirm_region = false` to capture as soon as you release the mouse button.
+
+With `freeze_screen = true`, region selection uses the frame from when the shortcut ran. Set it to `false` to keep the desktop live until capture. Both settings apply to `screenshot-region` with or without `--pipe`. Piping bypasses both file and clipboard delivery.
 
 Umbriel saves and copies by default. If you disable both destinations, use `--pipe`. The path accepts a leading `~/` and local-time `strftime` markers. Umbriel creates missing directories and adds a numeric suffix to avoid overwriting an existing file. The clipboard offers `image/png`.
 
