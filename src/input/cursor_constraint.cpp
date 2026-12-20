@@ -1,5 +1,6 @@
 #include "config/store.h"
 #include "input/cursor.h"
+#include "input/event_time.h"
 #include "input/seat.h"
 #include "layer/layer_surface.h"
 #include "output/output.h"
@@ -8,6 +9,8 @@
 #include "view/view.h"
 #include "wlr.h"
 #include "xwayland/xwayland.h"
+
+#include <cmath>
 
 namespace {
 
@@ -44,11 +47,25 @@ namespace {
     return a != nullptr && b != nullptr && constraintWindowRoot(a) == constraintWindowRoot(b);
   }
 
+  bool hasNonEmptyRegion(pixman_region32_t* region) {
+    const pixman_box32_t* extents = pixman_region32_extents(region);
+    return extents->x2 - extents->x1 > 0 && extents->y2 - extents->y1 > 0;
+  }
+
 } // namespace
 
 namespace umbriel {
 
   void Cursor::handleNewConstraint(wlr_pointer_constraint_v1* constraint) {
+    auto watch = std::make_unique<ConstraintWatch>(ConstraintWatch{
+        .cursor = this,
+        .constraint = constraint,
+    });
+    watch->setRegion.notify = onConstraintSetRegion;
+    wl_signal_add(&constraint->events.set_region, &watch->setRegion);
+    watch->destroy.notify = onConstraintDestroy;
+    wl_signal_add(&constraint->events.destroy, &watch->destroy);
+    m_constraintWatches.emplace(constraint, std::move(watch));
     wlr_surface* focused = m_server->seat()->wlr()->pointer_state.focused_surface;
     if (focused != nullptr && focused == constraint->surface) {
       updateConstraintForSurface(focused);
@@ -64,18 +81,56 @@ namespace umbriel {
     updateConstraintForSurface(m_server->seat()->wlr()->pointer_state.focused_surface);
   }
 
+  void Cursor::onConstraintSetRegion(wl_listener* listener, void* /*data*/) {
+    ConstraintWatch* watch;
+    watch = wl_container_of(listener, watch, setRegion);
+    watch->cursor->handleConstraintSetRegion(watch->constraint);
+  }
+
   void Cursor::onConstraintDestroy(wl_listener* listener, void* /*data*/) {
-    Cursor* self;
-    self = wl_container_of(listener, self, m_constraintDestroy);
-    self->handleConstraintDestroy();
+    ConstraintWatch* watch;
+    watch = wl_container_of(listener, watch, destroy);
+    watch->cursor->handleConstraintWatchDestroy(watch);
+  }
+
+  void Cursor::handleConstraintWatchDestroy(ConstraintWatch* watch) {
+    wlr_pointer_constraint_v1* constraint = watch->constraint;
+    wl_list_remove(&watch->setRegion.link);
+    wl_list_remove(&watch->destroy.link);
+    if (m_activeConstraint == constraint) {
+      handleConstraintDestroy();
+    }
+    m_constraintWatches.erase(constraint);
+  }
+
+  void Cursor::handleConstraintSetRegion(wlr_pointer_constraint_v1* constraint) {
+    wlr_seat* seat = m_server->seat()->wlr();
+    if (constraint == m_activeConstraint) {
+      // Per pointer-constraints-unstable-v1, updating the region of an active
+      // lock has no effect while locked; an active confinement warps the
+      // pointer inside the new region if it now lies outside, or deactivates if
+      // no visible point inside the region is reachable.
+      if (constraint->type == WLR_POINTER_CONSTRAINT_V1_CONFINED) {
+        if (seat->pointer_state.focused_surface != constraint->surface) {
+          setActiveConstraint(nullptr);
+        } else if (
+            !constraintContainsPoint(constraint, seat->pointer_state.sx, seat->pointer_state.sy)
+            && !warpIntoConstraintRegion(constraint)
+        ) {
+          setActiveConstraint(nullptr);
+        }
+      }
+      return;
+    }
+    if (seat->pointer_state.focused_surface == constraint->surface) {
+      updateConstraintForSurface(constraint->surface);
+    }
   }
 
   void Cursor::handleConstraintDestroy() {
     // The client can end a lock by destroying the constraint. Apply its last
     // committed position hint before wlroots releases the constraint state.
     warpToConstraintHint(m_activeConstraint);
-    wl_list_remove(&m_constraintDestroy.link);
-    m_constraintDestroy.link.next = nullptr;
     m_activeConstraint = nullptr;
     m_lockedMotion = {};
     // Cursor visibility belongs to the focused client and remains valid across
@@ -90,10 +145,6 @@ namespace umbriel {
     if (m_activeConstraint != nullptr) {
       wlr_pointer_constraint_v1* previous = m_activeConstraint;
       m_activeConstraint = nullptr;
-      if (m_constraintDestroy.link.next != nullptr) {
-        wl_list_remove(&m_constraintDestroy.link);
-        m_constraintDestroy.link.next = nullptr;
-      }
       warpToConstraintHint(previous);
       wlr_pointer_constraint_v1_send_deactivated(previous);
     }
@@ -104,9 +155,74 @@ namespace umbriel {
       return;
     }
 
-    m_constraintDestroy.notify = onConstraintDestroy;
-    wl_signal_add(&constraint->events.destroy, &m_constraintDestroy);
     wlr_pointer_constraint_v1_send_activated(constraint);
+  }
+
+  bool Cursor::constraintContainsPoint(wlr_pointer_constraint_v1* constraint, double sx, double sy) const {
+    if (constraint == nullptr || !std::isfinite(sx) || !std::isfinite(sy)) {
+      return false;
+    }
+    if (!hasNonEmptyRegion(&constraint->region)) {
+      return true;
+    }
+    return pixman_region32_contains_point(
+               &constraint->region, static_cast<int>(std::floor(sx)), static_cast<int>(std::floor(sy)), nullptr
+           )
+        != 0;
+  }
+
+  bool Cursor::warpIntoConstraintRegion(wlr_pointer_constraint_v1* constraint) {
+    if (constraint == nullptr || constraint->surface == nullptr) {
+      return false;
+    }
+    wlr_seat* seat = m_server->seat()->wlr();
+    if (seat->pointer_state.focused_surface != constraint->surface
+        || !std::isfinite(seat->pointer_state.sx)
+        || !std::isfinite(seat->pointer_state.sy)) {
+      return false;
+    }
+    int nboxes = 0;
+    const pixman_box32_t* boxes = pixman_region32_rectangles(&constraint->region, &nboxes);
+    if (nboxes <= 0) {
+      return false;
+    }
+    const double scale = surfaceScale(constraint->surface);
+    const double oldX = m_cursor->x;
+    const double oldY = m_cursor->y;
+    double chosenLx = 0;
+    double chosenLy = 0;
+    bool found = false;
+    for (int i = 0; i < nboxes; ++i) {
+      const double targetSx = (boxes[i].x1 + boxes[i].x2) / 2.0;
+      const double targetSy = (boxes[i].y1 + boxes[i].y2) / 2.0;
+      const double lx = oldX + ((targetSx - seat->pointer_state.sx) / scale);
+      const double ly = oldY + ((targetSy - seat->pointer_state.sy) / scale);
+      if (!wlr_output_layout_contains_point(m_server->outputLayout(), nullptr, lx, ly)) {
+        continue;
+      }
+      wlr_surface* hitSurface = nullptr;
+      double hitSx = 0;
+      double hitSy = 0;
+      m_server->viewAt(lx, ly, &hitSurface, &hitSx, &hitSy);
+      if (hitSurface == constraint->surface) {
+        chosenLx = lx;
+        chosenLy = ly;
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      return false;
+    }
+    wlr_cursor_warp_closest(m_cursor, nullptr, chosenLx, chosenLy);
+    forwardEffectPointer();
+    m_pointerHit.valid = false;
+    updatePointerOutput(false);
+    const double actualSx = seat->pointer_state.sx + ((m_cursor->x - oldX) * scale);
+    const double actualSy = seat->pointer_state.sy + ((m_cursor->y - oldY) * scale);
+    wlr_seat_pointer_notify_motion(seat, monotonicMsec(), actualSx, actualSy);
+    wlr_seat_pointer_notify_frame(seat);
+    return constraintContainsPoint(constraint, actualSx, actualSy);
   }
 
   bool Cursor::constraintSurfaceActive() const {
@@ -137,16 +253,25 @@ namespace umbriel {
       return;
     }
 
+    wlr_seat* seat = m_server->seat()->wlr();
     wlr_pointer_constraint_v1* constraint = nullptr;
-    if (surface != nullptr && sameConstraintWindow(m_server->seat()->wlr()->keyboard_state.focused_surface, surface)) {
+    if (surface != nullptr
+        && seat->pointer_state.focused_surface == surface
+        && sameConstraintWindow(seat->keyboard_state.focused_surface, surface)) {
       // A pointer lock belongs to the keyboard-focused window; otherwise
       // hovering a game while a browser is focused traps the pointer in the game.
-      constraint = wlr_pointer_constraints_v1_constraint_for_surface(
-          m_server->pointerConstraints(), surface, m_server->seat()->wlr()
-      );
+      constraint = wlr_pointer_constraints_v1_constraint_for_surface(m_server->pointerConstraints(), surface, seat);
       if (View* view = View::fromSurface(wlr_surface_get_root_surface(surface));
           view != nullptr && ruleConstraintApplies(*view) && !ruleConstraintEligible(*view)) {
         constraint = nullptr;
+      }
+      if (constraint != nullptr
+          && !constraintContainsPoint(constraint, seat->pointer_state.sx, seat->pointer_state.sy)) {
+        if (constraint != m_activeConstraint) {
+          constraint = nullptr;
+        } else if (constraint->type == WLR_POINTER_CONSTRAINT_V1_CONFINED && !warpIntoConstraintRegion(constraint)) {
+          constraint = nullptr;
+        }
       }
     }
     setActiveConstraint(constraint);
@@ -308,9 +433,8 @@ namespace umbriel {
     double sy = seat->pointer_state.sy;
 
     pixman_region32_t* region = &m_activeConstraint->region;
-    pixman_box32_t* extents = pixman_region32_extents(region);
     pixman_region32_t fullSurface{};
-    if (extents->x2 - extents->x1 == 0 || extents->y2 - extents->y1 == 0) {
+    if (!hasNonEmptyRegion(region)) {
       // Empty region means the whole surface.
       wlr_surface* surface = m_activeConstraint->surface;
       pixman_region32_init_rect(&fullSurface, 0, 0, surface->current.width, surface->current.height);

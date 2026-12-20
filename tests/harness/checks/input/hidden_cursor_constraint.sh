@@ -86,8 +86,10 @@ pointer relative 3 2
 [[ $(events pointer-leave) -eq 0 ]] || { echo "motion after the hide sent pointer-leave"; exit 1; }
 [[ $(events pointer-enter) -eq 1 ]] || { echo "motion after the hide sent a second pointer-enter"; exit 1; }
 
-# Confinement gets the same treatment.
+# Confinement gets the same treatment. Place the pointer inside the client's
+# left-half confinement region before requesting it.
 control u
+pointer move "$((gx + gw / 4))" "$cy"
 control c
 for _ in $(seq 200); do
   grep -q '^pointer-confined$' "$LOG" && break
