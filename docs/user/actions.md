@@ -67,9 +67,9 @@ Changing a window stream to an output, or an output stream to a window, is suppo
 
 Output, desktop and window actions capture immediately. Each output or window uses its native pixel size. A combined image follows the desktop layout at the highest output scale, with black gaps. Capture exclusions apply and a protected window cannot be captured directly. Screenshots are unavailable while locked or inactive. The combined image and the sum of the source images must each fit within 67,108,864 pixels.
 
-By default, `screenshot-region` freezes the desktop when the action runs. Set [`freeze_screen`](configuration.md#screenshot) to `false` for a live selection that captures when you confirm.
+By default, `screenshot-region` freezes the desktop and waits for Enter or Space after you drag a box. Set [`confirm_region`](configuration.md#screenshot) to `false` to capture on mouse release. Set [`freeze_screen`](configuration.md#screenshot) to `false` to keep the desktop live.
 
-Drag across one or more outputs. Drag inside the box to move it, drag an edge or corner to resize it, or drag outside to start over. The arrow keys move the box by one logical pixel, or ten with Shift. Ctrl+A selects the desktop. Press Enter or Space to capture, or press Escape or right-click to cancel. The selected area uses the highest scale among the outputs it touches.
+Drag across one or more outputs. While the selection is open, drag inside the box to move it, drag an edge or corner to resize it, or drag outside to start over. The arrow keys move the box by one logical pixel, or ten with Shift. Ctrl+A selects the desktop. Press Escape or right-click to cancel. The selected area uses the highest scale among the outputs it touches.
 
 Umbriel’s own actions and `umbriel msg` always use the [screenshot settings](configuration.md#screenshot) and omit the pointer. To use a shell’s editor or save preferences, bind its screenshot command with `spawn`. Only the requesting client receives the image and the separate pointer, when visible.
 
