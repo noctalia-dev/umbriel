@@ -3,7 +3,7 @@
 #include "config/keybind_parse.h"
 #include "server/screenshot.h"
 #include "server/server.h"
-#include "umbriel-screenshot-v1-server-protocol.h"
+#include "umbriel-screenshot-v2-server-protocol.h"
 #include "wlr.h"
 
 #include <algorithm>
@@ -39,16 +39,16 @@ namespace umbriel {
   void ScreenshotProtocol::initialize(Server& server, Screenshots& owner) {
     m_owner = &owner;
     m_server = &server;
-    wl_global_create(server.display(), &umbriel_screenshot_manager_v1_interface, 1, this, bind);
+    wl_global_create(server.display(), &umbriel_screenshot_manager_v2_interface, 1, this, bind);
   }
 
   void ScreenshotProtocol::bind(wl_client* client, void* data, uint32_t version, uint32_t id) {
-    static constexpr struct umbriel_screenshot_manager_v1_interface impl{
+    static constexpr struct umbriel_screenshot_manager_v2_interface impl{
         .destroy = [](wl_client*, wl_resource* resource) { wl_resource_destroy(resource); },
         .capture = request,
         .release = [](wl_client*, wl_resource* resource) { binding(resource).outstanding = false; },
     };
-    auto* resource = wl_resource_create(client, &umbriel_screenshot_manager_v1_interface, version, id);
+    auto* resource = wl_resource_create(client, &umbriel_screenshot_manager_v2_interface, version, id);
     if (!resource) {
       wl_client_post_no_memory(client);
       return;
@@ -85,8 +85,8 @@ namespace umbriel {
         || confirm > 1
         || freeze > 1
         || kind >= kActions.size()
-        || (*output != '\0' && kind != UMBRIEL_SCREENSHOT_MANAGER_V1_KIND_OUTPUT)) {
-      umbriel_screenshot_manager_v1_send_failed(resource, serial);
+        || (*output != '\0' && kind != UMBRIEL_SCREENSHOT_MANAGER_V2_KIND_OUTPUT)) {
+      umbriel_screenshot_manager_v2_send_failed(resource, serial);
       return;
     }
     Keybind bind;
@@ -95,7 +95,7 @@ namespace umbriel {
     const Request options{confirm != 0, freeze != 0, x, y, width, height};
     std::string error;
     if (!self.m_owner->capture(*self.m_server, bind, &error, &options)) {
-      umbriel_screenshot_manager_v1_send_failed(resource, serial);
+      umbriel_screenshot_manager_v2_send_failed(resource, serial);
       return;
     }
     self.m_requester = resource;
@@ -104,7 +104,7 @@ namespace umbriel {
 
   void ScreenshotProtocol::region(const wlr_box& box) const {
     if (m_requester && !wlr_box_empty(&box)) {
-      umbriel_screenshot_manager_v1_send_region(m_requester, m_serial, box.x, box.y, box.width, box.height);
+      umbriel_screenshot_manager_v2_send_region(m_requester, m_serial, box.x, box.y, box.width, box.height);
     }
   }
 
@@ -116,24 +116,24 @@ namespace umbriel {
     const auto kind = std::ranges::find(kActions, action) - kActions.begin();
     binding(target).outstanding = true;
     if (cursor.fd >= 0) {
-      umbriel_screenshot_manager_v1_send_image_with_cursor(
+      umbriel_screenshot_manager_v2_send_image_with_cursor(
           target, m_serial, static_cast<uint32_t>(kind), fd, width, height, cursor.fd, cursor.x, cursor.y, cursor.width,
           cursor.height
       );
     } else {
-      umbriel_screenshot_manager_v1_send_image(target, m_serial, static_cast<uint32_t>(kind), fd, width, height);
+      umbriel_screenshot_manager_v2_send_image(target, m_serial, static_cast<uint32_t>(kind), fd, width, height);
     }
   }
 
   void ScreenshotProtocol::cancelled() {
     if (auto* target = std::exchange(m_requester, nullptr)) {
-      umbriel_screenshot_manager_v1_send_cancelled(target, m_serial);
+      umbriel_screenshot_manager_v2_send_cancelled(target, m_serial);
     }
   }
 
   void ScreenshotProtocol::failed() {
     if (auto* target = std::exchange(m_requester, nullptr)) {
-      umbriel_screenshot_manager_v1_send_failed(target, m_serial);
+      umbriel_screenshot_manager_v2_send_failed(target, m_serial);
     }
   }
 } // namespace umbriel

@@ -43,7 +43,7 @@ cat >> "$UMBRIEL_CONFIG" << 'EOF'
 [[security_context_rule]]
 match.sandbox_engine = '^org\.umbriel\.harness$'
 match.app_id = '^org\.umbriel\.SecurityContextTest$'
-allow_globals = ["zwlr_layer_shell_v1", "wp_security_context_manager_v1", "umbriel_screenshot_manager_v1"]
+allow_globals = ["zwlr_layer_shell_v1", "wp_security_context_manager_v1", "umbriel_screenshot_manager_v2"]
 
 [[security_context_rule]]
 match.app_id = '^org\.umbriel\.OtherApp$'
@@ -79,7 +79,7 @@ SECURITY_CONTEXT_APP_ID=org.umbriel.OtherApp "$SECURITY_CONTEXT_CLIENT" "$GLOBAL
 "$SECURITY_CONTEXT_CLIENT" "$GLOBAL_CLIENT" ext_workspace_manager_v1 absent
 # These globals stay hidden even when a matching rule lists them.
 "$SECURITY_CONTEXT_CLIENT" "$GLOBAL_CLIENT" wp_security_context_manager_v1 absent
-"$SECURITY_CONTEXT_CLIENT" "$GLOBAL_CLIENT" umbriel_screenshot_manager_v1 absent
+"$SECURITY_CONTEXT_CLIENT" "$GLOBAL_CLIENT" umbriel_screenshot_manager_v2 absent
 # Clients on the ordinary socket are unaffected by the rules.
 "$GLOBAL_CLIENT" zwlr_layer_shell_v1 present
 
