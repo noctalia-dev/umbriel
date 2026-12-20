@@ -50,6 +50,8 @@ namespace umbriel {
     wl_signal_add(&xsurface->surface->events.commit, &m_commit);
     m_shapeChanged.notify = onShapeChanged;
     wl_signal_add(server.xwayland()->shapeChanged(), &m_shapeChanged);
+    m_focusIn.notify = onFocusIn;
+    wl_signal_add(&xsurface->events.focus_in, &m_focusIn);
     if (xsurface->surface->mapped) {
       handleMap();
     }
@@ -63,7 +65,11 @@ namespace umbriel {
     wl_list_remove(&m_requestConfigure.link);
     wl_list_remove(&m_commit.link);
     wl_list_remove(&m_shapeChanged.link);
+    wl_list_remove(&m_focusIn.link);
     releaseKeyboard();
+    if (Xwayland* xwayland = m_server.xwayland()) {
+      xwayland->releaseOverrideRedirectFocus(m_xsurface);
+    }
     wlr_scene_node_destroy(&m_tree->node);
   }
 
@@ -127,6 +133,15 @@ namespace umbriel {
     }
   }
 
+  void XwaylandUnmanaged::onFocusIn(wl_listener* listener, void* /*data*/) {
+    XwaylandUnmanaged* self = wl_container_of(listener, self, m_focusIn); // NOLINT(modernize-use-auto)
+    if (self->m_xsurface->override_redirect) {
+      if (Xwayland* xwayland = self->m_server.xwayland()) {
+        xwayland->noteOverrideRedirectFocus(self->m_xsurface);
+      }
+    }
+  }
+
   void XwaylandUnmanaged::updateShape() {
     wlr_surface* surface = m_xsurface->surface;
     applySurfaceTreeShape(&m_tree->node, surface, m_server.xwayland()->surfaceShape(surface));
@@ -169,6 +184,9 @@ namespace umbriel {
     m_pendingXwmSync = 0;
     wlr_scene_node_set_enabled(&m_tree->node, false);
     releaseKeyboard();
+    if (Xwayland* xwayland = m_server.xwayland()) {
+      xwayland->releaseOverrideRedirectFocus(m_xsurface);
+    }
   }
 
   void XwaylandUnmanaged::refreshFocusPolicy() {

@@ -196,9 +196,14 @@ namespace umbriel {
 
   void Xwayland::forget(XwaylandWindow* window) {
     m_shapes->remove(window->xsurface());
+    if (m_overrideRedirectFocus == window->xsurface()) {
+      m_overrideRedirectFocus = nullptr;
+    }
     if (m_focusRecord == window->xsurface()) {
       // wlroots retires the focus record of a destroyed surface itself.
       m_focusRecord = nullptr;
+      m_overrideRedirectFocus = nullptr;
+      m_focusStale = false;
       scheduleFocusClear();
     }
     std::erase_if(m_windows, [window](const std::unique_ptr<XwaylandWindow>& entry) { return entry.get() == window; });
@@ -276,17 +281,50 @@ namespace umbriel {
   }
 
   void Xwayland::activateSurface(wlr_xwayland_surface* xsurface, bool activated) {
-    wlr_xwayland_surface_activate(xsurface, activated);
     if (activated) {
+      if (!xsurface->override_redirect && m_focusStale && m_focusRecord == xsurface) {
+        // wlroots skips SetInputFocus and _NET_ACTIVE_WINDOW when its cached focus_surface already matches. Retire
+        // the stale record first so the activation below actually re-asserts X11 focus.
+        wlr_xwayland_surface_activate(xsurface, false);
+      }
+      wlr_xwayland_surface_activate(xsurface, true);
       // wlroots never records an override-redirect window.
       if (!xsurface->override_redirect) {
         m_focusRecord = xsurface;
+        m_overrideRedirectFocus = nullptr;
+        m_focusStale = false;
       }
-    } else if (m_focusRecord == xsurface) {
-      m_focusRecord = nullptr;
-      // Retiring the record moved X core focus to PointerRoot. No native enter follows when nothing takes the
-      // keyboard, so this is the only point that sees X11 lose it.
-      scheduleFocusClear();
+    } else {
+      wlr_xwayland_surface_activate(xsurface, false);
+      if (m_focusRecord == xsurface) {
+        m_focusRecord = nullptr;
+        m_overrideRedirectFocus = nullptr;
+        m_focusStale = false;
+        // Retiring the record moved X core focus to PointerRoot. No native enter follows when nothing takes the
+        // keyboard, so this is the only point that sees X11 lose it.
+        scheduleFocusClear();
+      }
+    }
+  }
+
+  void Xwayland::noteOverrideRedirectFocus(const wlr_xwayland_surface* xsurface) {
+    if (m_focusRecord != nullptr) {
+      m_overrideRedirectFocus = xsurface;
+      m_focusStale = true;
+    }
+  }
+
+  void Xwayland::releaseOverrideRedirectFocus(const wlr_xwayland_surface* xsurface) {
+    if (m_overrideRedirectFocus != xsurface) {
+      return;
+    }
+    m_overrideRedirectFocus = nullptr;
+    if (m_focusRecord != nullptr
+        && m_focusRecord->surface != nullptr
+        && !m_server.sessionLocked()
+        && m_server.exclusiveKeyboardLayer() == nullptr
+        && m_server.seat()->wlr()->keyboard_state.focused_surface == m_focusRecord->surface) {
+      activateSurface(m_focusRecord, true);
     }
   }
 
@@ -329,6 +367,9 @@ namespace umbriel {
     Xwayland* self = wl_container_of(listener, self, m_serverStart); // NOLINT(modernize-use-auto)
     self->m_xwmSyncConnection = nullptr;
     self->m_xwmSyncWindow = XCB_NONE;
+    self->m_focusRecord = nullptr;
+    self->m_overrideRedirectFocus = nullptr;
+    self->m_focusStale = false;
     self->m_shapes->stop();
     self->m_primary->stop();
     if (self->m_clientDestroy.link.next != nullptr) {
@@ -353,6 +394,9 @@ namespace umbriel {
     self->m_clientDestroy.link = {};
     self->m_xwmSyncConnection = nullptr;
     self->m_xwmSyncWindow = XCB_NONE;
+    self->m_focusRecord = nullptr;
+    self->m_overrideRedirectFocus = nullptr;
+    self->m_focusStale = false;
     self->m_shapes->stop();
     self->m_primary->stop();
   }
@@ -490,6 +534,9 @@ namespace umbriel {
     xcb_connection_t* connection = wlr_xwayland_get_xwm_connection(m_wlr);
     if (connection == nullptr) {
       return;
+    }
+    if (m_focusRecord != nullptr) {
+      m_focusStale = true;
     }
     constexpr xcb_window_t kNoWindow = XCB_WINDOW_NONE;
     // Clearing _NET_ACTIVE_WINDOW alone is not enough: an X11 launcher keeps claiming controller input while X core
