@@ -966,6 +966,8 @@ core_sources = files(
   'src/server/actions.cpp',
   'src/server/screenshot.cpp',
   'src/server/screenshot_protocol.cpp',
+  'src/scene/capture_overlay.cpp',
+  'src/scene/color_picker_overlay.cpp',
   'src/scene/region_overlay.cpp',
   'src/server/effects.cpp',
   'src/output/output.cpp',

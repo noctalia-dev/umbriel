@@ -9,6 +9,8 @@
 #include "input/seat.h"
 #include "output/frame_schedule.h"
 #include "output/output.h"
+#include "scene/capture_overlay.h"
+#include "scene/color_picker_overlay.h"
 #include "scene/region_overlay.h"
 #include "server/region_selection.h"
 #include "server/scene_roots.h"
@@ -40,6 +42,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include <utility>
+#include <variant>
 #include <vector>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
@@ -490,7 +493,8 @@ namespace umbriel {
     wlr_fbox pointerBox{};
     wlr_dmabuf_attributes pointerDma{};
     RegionSelection selection;
-    RegionOverlay overlay;
+    CaptureOverlay overlay;
+    std::variant<RegionOverlay, ColorPickerOverlay> controls;
     Mode mode = Mode::Image;
     std::vector<ScreenshotProtocol::Frame> outputs;
     size_t selected = 0;
@@ -870,7 +874,11 @@ namespace umbriel {
       if (request && region) {
         pending->restoreRegion(*request);
       }
-      if (!pending->overlay.create(server.sceneRoots().tree(SceneRoot::Overlays), mode == Mode::PickColor)) {
+      if (mode == Mode::PickColor) {
+        pending->controls.emplace<ColorPickerOverlay>();
+      }
+      if (!pending->overlay.create(server.sceneRoots().tree(SceneRoot::Overlays))
+          || !std::visit([&](auto& controls) { return controls.create(pending->overlay); }, pending->controls)) {
         return reject("could not create selection");
       }
       for (size_t i = 0; !pending->live && i < job.count; ++i) {
@@ -1128,7 +1136,8 @@ namespace umbriel {
       }
       selection.box = output.box;
       if (pick.mode == Mode::PickOutput) {
-        pick.overlay.update(selection.bounds, output.box, output.box, output.scale, false, 0, 0, true);
+        std::get<RegionOverlay>(pick.controls)
+            .update(pick.overlay, selection.bounds, output.box, output.box, output.scale, false, 0, 0, true);
         return "pointer";
       }
       const auto& box = output.box;
@@ -1142,18 +1151,21 @@ namespace umbriel {
       pick.pointerX = nativeX;
       pick.pointerY = nativeY;
       pick.color = pick.sample(m_server->renderer());
-      pick.overlay.magnify(
-          pick.buffers[pick.selected].get(), box, output.scale, pick.sampleX, pick.sampleY, pick.zoom, pick.color
-      );
+      std::get<ColorPickerOverlay>(pick.controls)
+          .magnify(
+              pick.overlay, pick.buffers[pick.selected].get(), box, output.scale, pick.sampleX, pick.sampleY, pick.zoom,
+              pick.color
+          );
       return "";
     }
     const auto scale = m_selection->scaleFor(selection.box);
     const bool showConfirmHint = m_selection->requireConfirmation || !selection.dragging();
-    m_selection->overlay.update(
-        selection.bounds, selection.box, output.box, output.scale, showConfirmHint,
-        static_cast<int>(std::round(selection.box.width * scale)),
-        static_cast<int>(std::round(selection.box.height * scale)), false, m_selection->job.raw
-    );
+    std::get<RegionOverlay>(m_selection->controls)
+        .update(
+            m_selection->overlay, selection.bounds, selection.box, output.box, output.scale, showConfirmHint,
+            static_cast<int>(std::round(selection.box.width * scale)),
+            static_cast<int>(std::round(selection.box.height * scale)), false, m_selection->job.raw
+        );
     return selection.cursor(x, y);
   }
 
