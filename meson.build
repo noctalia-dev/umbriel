@@ -196,16 +196,22 @@ global_shortcuts_protocol_c = custom_target(
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
 
-screenshot_server_h = custom_target(
-  'umbriel-screenshot-v2-server-protocol.h',
-  input: 'protocols/umbriel-screenshot-v2.xml',
-  output: 'umbriel-screenshot-v2-server-protocol.h',
+screen_capture_client_h = custom_target(
+  'umbriel-screen-capture-v1-client-protocol.h',
+  input: 'protocols/umbriel-screen-capture-v1.xml',
+  output: 'umbriel-screen-capture-v1-client-protocol.h',
+  command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
+)
+screen_capture_server_h = custom_target(
+  'umbriel-screen-capture-v1-server-protocol.h',
+  input: 'protocols/umbriel-screen-capture-v1.xml',
+  output: 'umbriel-screen-capture-v1-server-protocol.h',
   command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
 )
-screenshot_protocol_c = custom_target(
-  'umbriel-screenshot-v2-protocol.c',
-  input: 'protocols/umbriel-screenshot-v2.xml',
-  output: 'umbriel-screenshot-v2-protocol.c',
+screen_capture_protocol_c = custom_target(
+  'umbriel-screen-capture-v1-protocol.c',
+  input: 'protocols/umbriel-screen-capture-v1.xml',
+  output: 'umbriel-screen-capture-v1-protocol.c',
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
 
@@ -1099,8 +1105,8 @@ umbriel_core = static_library(
     input_capture_protocol_c,
     global_shortcuts_server_h,
     global_shortcuts_protocol_c,
-    screenshot_server_h,
-    screenshot_protocol_c,
+    screen_capture_server_h,
+    screen_capture_protocol_c,
     capture_scale_server_h,
     capture_scale_protocol_c,
     output_region_capture_server_h,

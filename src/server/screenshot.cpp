@@ -31,6 +31,7 @@
 #include <filesystem>
 #include <linux/input-event-codes.h>
 #include <memory>
+#include <optional>
 #include <png.h>
 #include <poll.h>
 #include <span>
@@ -48,6 +49,8 @@ extern "C" {
 
 namespace umbriel {
   namespace {
+    using Mode = ScreenshotProtocol::Mode;
+    using Action = ScreenshotProtocol::Action;
     constexpr Logger kLog("screenshot");
     constexpr int64_t kMaxPixels = 64 * 1024 * 1024;
 
@@ -70,6 +73,7 @@ namespace umbriel {
       time_t when;
       bool software;
       bool raw;
+      bool separate;
       char path[4096];
     };
 
@@ -303,7 +307,7 @@ namespace umbriel {
 
     enum class Result : uint8_t { Ready, SaveFailed };
 
-    bool writeRgba(int fd, cairo_surface_t* surface, bool alpha) {
+    bool writeRgba(int fd, cairo_surface_t* surface, bool alpha, bool last = true) {
       cairo_surface_flush(surface);
       auto* bytes = cairo_image_surface_get_data(surface);
       const auto size =
@@ -331,7 +335,8 @@ namespace umbriel {
         }
         offset += static_cast<size_t>(count);
       }
-      return fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) == 0 && close(fd) == 0;
+      return !last
+          || (fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) == 0 && close(fd) == 0);
     }
 
     bool writePointer(wlr_renderer* renderer, wlr_dmabuf_attributes& dma, const ScreenshotProtocol::Pointer& pointer) {
@@ -362,6 +367,20 @@ namespace umbriel {
 
     bool deliver(wlr_renderer* renderer, Job& job, int png) {
       auto frames = std::span(job.frames).first(job.count);
+      if (job.separate) {
+        // Keep native pixels and frame order, without scaling or allocating a desktop-sized canvas.
+        for (auto& frame : frames) {
+          auto& dma = frame.dma;
+          auto image = readFrame(renderer, dma, {0, 0, dma.width, dma.height});
+          wlr_dmabuf_attributes_finish(&dma);
+          if (!image || !writeRgba(png, image.get(), false, &frame == &frames.back())) {
+            return false;
+          }
+        }
+        const Result result = Result::Ready;
+        return (job.pointer.fd < 0 || writePointer(renderer, job.frames[job.count].dma, job.pointer))
+            && send(STDIN_FILENO, &result, sizeof(result), MSG_NOSIGNAL) == sizeof(result);
+      }
       Surface surface = compose(renderer, frames, job.width, job.height);
       for (auto& frame : frames) {
         wlr_dmabuf_attributes_finish(&frame.dma);
@@ -472,12 +491,40 @@ namespace umbriel {
     wlr_dmabuf_attributes pointerDma{};
     RegionSelection selection;
     RegionOverlay overlay;
-    KeybindAction action{};
+    Mode mode = Mode::Image;
+    std::vector<ScreenshotProtocol::Frame> outputs;
+    size_t selected = 0;
+    int sampleX = 0, sampleY = 0;
+    int pointerX = -1, pointerY = -1;
+    Surface tile{nullptr, cairo_surface_destroy};
+    wlr_box tileBox{};
+    std::optional<uint32_t> color;
+    int zoom = 12;
+    double scroll = 0;
     std::string command;
     bool copy = false;
     bool requireConfirmation = true;
     bool live = false;
     int64_t pixels = 0;
+
+    // Frozen pixels never change. Read one small tile as the pointer crosses its
+    // boundary, then use the same sample for the preview and the final reply.
+    std::optional<uint32_t> sample(wlr_renderer* renderer) {
+      auto& dma = job.frames[selected].dma;
+      if (!tile || !wlr_box_contains_point(&tileBox, sampleX, sampleY)) {
+        const int w = std::min(dma.width, 64);
+        const int h = std::min(dma.height, 64);
+        tileBox = {std::clamp(sampleX - w / 2, 0, dma.width - w), std::clamp(sampleY - h / 2, 0, dma.height - h), w, h};
+        tile = readFrame(renderer, dma, tileBox);
+        if (!tile) {
+          return std::nullopt;
+        }
+      }
+      const auto* pixel = cairo_image_surface_get_data(tile.get())
+          + (sampleY - tileBox.y) * cairo_image_surface_get_stride(tile.get())
+          + (sampleX - tileBox.x) * 4;
+      return (pixel[0] << 16) | (pixel[1] << 8) | pixel[2];
+    }
 
     static wlr_box outputBox(Output& output) {
       auto* scene = output.sceneOutput();
@@ -710,12 +757,14 @@ namespace umbriel {
       return reject("missing screenshot arguments");
     }
     const auto& settings = config().screenshot;
+    const Mode mode = request ? request->mode : Mode::Image;
     const bool region = bind.action == KeybindAction::ScreenshotRegion;
-    if (region
+    const bool interactive = region || mode == Mode::PickOutput || mode == Mode::PickColor;
+    if (interactive
         && (!server.cursor()->canCaptureInput()
             || wlr_seat_pointer_has_grab(server.seat()->wlr())
             || (server.inputCapture() && server.inputCapture()->active()))) {
-      return reject("cannot select a region during another grab");
+      return reject("cannot select during another grab");
     }
     const bool standalone = arg->pipe.empty() && !request;
     const bool copy = standalone && settings.copyToClipboard;
@@ -732,9 +781,9 @@ namespace umbriel {
     wlr_scene_node* window = nullptr;
     wlr_fbox windowPosition{};
     if (bind.action == KeybindAction::ScreenshotWindow) {
-      View* view = focusedWindow(server);
+      View* view = request && request->window ? request->window : focusedWindow(server);
       if (view == nullptr || !view->mapped() || view->captureBlocked() || view->captureTree() == nullptr) {
-        return reject("no capturable focused window");
+        return reject("no capturable window");
       }
       window = &view->captureTree()->node;
       windowPosition = view->fractionalPresentedBox();
@@ -754,14 +803,16 @@ namespace umbriel {
       return reject("no enabled outputs");
     }
 
+    m_action = Action::Default;
     auto pending = std::make_unique<Pending>();
     pending->requireConfirmation = !request || request->confirm;
-    pending->live = region && !(request ? request->freeze : settings.freezeScreen);
+    pending->live = (region || mode == Mode::PickOutput) && !(request ? request->freeze : settings.freezeScreen);
     pending->copy = copy;
-    pending->action = bind.action;
+    pending->mode = mode;
     pending->command = arg->pipe;
     auto& job = pending->job;
     job.raw = request != nullptr;
+    job.separate = mode == Mode::Outputs;
     if (targets.size() > UMBRIELFX_SCENE_CAPTURE_MAX_OUTPUTS || path.size() >= sizeof(job.path)) {
       return reject("too many outputs or screenshot path too long");
     }
@@ -782,6 +833,9 @@ namespace umbriel {
         return reject(pending->pixels > kMaxPixels ? "screenshot is too large" : "could not render screenshot");
       }
       frame.scale = output->wlr()->scale;
+      if (mode == Mode::Outputs || mode == Mode::PickOutput) {
+        pending->outputs.push_back({output->wlr()->name, frame.dma.width, frame.dma.height});
+      }
       left = std::min<int64_t>(left, frame.box.x);
       top = std::min<int64_t>(top, frame.box.y);
       right = std::max(right, static_cast<int64_t>(frame.box.x) + frame.box.width);
@@ -794,15 +848,29 @@ namespace umbriel {
     const wlr_box bounds{
         static_cast<int>(left), static_cast<int>(top), static_cast<int>(right - left), static_cast<int>(bottom - top)
     };
-    if (!pending->live && request) {
+    if (!pending->live && request && mode != Mode::PickColor) {
       pending->freezePointer(server);
     }
-    if (region) {
+    if (mode == Mode::Outputs) {
+      const auto* cursor = server.cursor()->wlr();
+      for (size_t i = 0; i < job.count; ++i) {
+        const auto& frame = job.frames[i];
+        if (wlr_box_contains_point(&frame.box, cursor->x, cursor->y)) {
+          job.width = frame.dma.width;
+          job.height = frame.dma.height;
+          job.pointer.frame = static_cast<uint32_t>(i);
+          pending->placePointer(frame.box.x, frame.box.y, frame.scale);
+          break;
+        }
+      }
+      return submit(*pending) || reject("could not submit screenshot");
+    }
+    if (interactive) {
       pending->selection.bounds = bounds;
-      if (request) {
+      if (request && region) {
         pending->restoreRegion(*request);
       }
-      if (!pending->overlay.create(server.sceneRoots().tree(SceneRoot::Overlays))) {
+      if (!pending->overlay.create(server.sceneRoots().tree(SceneRoot::Overlays), mode == Mode::PickColor)) {
         return reject("could not create selection");
       }
       for (size_t i = 0; !pending->live && i < job.count; ++i) {
@@ -846,9 +914,12 @@ namespace umbriel {
     m_copy = pending.copy;
     m_command = pending.command;
     m_delegated = job.raw;
-    m_action = pending.action;
-    m_width = job.width;
-    m_height = job.height;
+    m_frames.clear();
+    if (job.separate) {
+      m_frames = std::move(pending.outputs);
+    } else if (job.raw) {
+      m_frames.push_back({{}, job.width, job.height});
+    }
     wl_event_source_timer_update(m_idle, 0);
     return true;
   }
@@ -873,7 +944,7 @@ namespace umbriel {
     clearSelection();
   }
 
-  void Screenshots::confirm() {
+  void Screenshots::confirm(Action action) {
     if (!m_selection || wlr_box_empty(&m_selection->selection.box)) {
       return;
     }
@@ -883,10 +954,43 @@ namespace umbriel {
       cancelSelection();
       return;
     }
-    m_protocol.region(m_selection->selection.box);
+    if (m_selection->mode == Mode::Image) {
+      m_protocol.region(m_selection->selection.box);
+    }
     auto pending = std::move(m_selection);
     pending->overlay.hide();
     clearSelection();
+    if (pending->mode == Mode::PickColor) {
+      if (pending->color) {
+        m_protocol.color(*pending->color);
+      } else {
+        m_protocol.failed();
+      }
+      return;
+    }
+    m_action = action;
+    if (pending->mode == Mode::PickOutput) {
+      auto& job = pending->job;
+      auto& frame = job.frames.front();
+      frame = job.frames[pending->selected];
+      job.count = 1;
+      if (pending->live) {
+        auto* output = m_server->outputFromName(pending->outputs[pending->selected].output);
+        if (!output || !output->sceneOutput() || !pending->snapshot(*output, nullptr, frame)) {
+          m_protocol.failed();
+          return;
+        }
+        pending->freezePointer(*m_server);
+      }
+      job.width = frame.dma.width;
+      job.height = frame.dma.height;
+      pending->placePointer(frame.box.x, frame.box.y, frame.scale);
+      frame.box = {0, 0, job.width, job.height};
+      if (!submit(*pending)) {
+        m_protocol.failed();
+      }
+      return;
+    }
     // Restore the ordinary pointer before sampling the live scene.
     const bool ready = !pending->live || pending->captureLive(*m_server);
     if (ready && pending->live && pending->job.raw) {
@@ -904,7 +1008,9 @@ namespace umbriel {
     auto& selection = m_selection->selection;
     switch (key) {
     case XKB_KEY_Escape:
-      m_protocol.region(selection.box);
+      if (m_selection->mode == Mode::Image) {
+        m_protocol.region(selection.box);
+      }
       cancelSelection();
       return;
     case XKB_KEY_Return:
@@ -912,9 +1018,17 @@ namespace umbriel {
     case XKB_KEY_space:
       confirm();
       return;
+    case XKB_KEY_c:
+    case XKB_KEY_C:
+    case XKB_KEY_s:
+    case XKB_KEY_S:
+      if (m_selection->mode == Mode::Image && m_selection->job.raw && (modifiers & WLR_MODIFIER_CTRL)) {
+        confirm(key == XKB_KEY_c || key == XKB_KEY_C ? Action::Copy : Action::Save);
+      }
+      return;
     case XKB_KEY_a:
     case XKB_KEY_A:
-      if (modifiers & WLR_MODIFIER_CTRL) {
+      if (m_selection->mode == Mode::Image && (modifiers & WLR_MODIFIER_CTRL)) {
         selection.release();
         selection.box = selection.bounds;
       }
@@ -925,10 +1039,15 @@ namespace umbriel {
     case XKB_KEY_Down:
       if (!selection.dragging() && !wlr_box_empty(&selection.box)) {
         const int step = modifiers & WLR_MODIFIER_SHIFT ? 10 : 1;
-        selection.move(
-            ((key == XKB_KEY_Right) - (key == XKB_KEY_Left)) * step,
-            ((key == XKB_KEY_Down) - (key == XKB_KEY_Up)) * step
-        );
+        const int dx = ((key == XKB_KEY_Right) - (key == XKB_KEY_Left)) * step;
+        const int dy = ((key == XKB_KEY_Down) - (key == XKB_KEY_Up)) * step;
+        if (m_selection->mode == Mode::PickColor) {
+          const auto& dma = m_selection->job.frames[m_selection->selected].dma;
+          m_selection->sampleX = std::clamp(m_selection->sampleX + dx, 0, dma.width - 1);
+          m_selection->sampleY = std::clamp(m_selection->sampleY + dy, 0, dma.height - 1);
+        } else if (m_selection->mode == Mode::Image) {
+          selection.move(dx, dy);
+        }
       }
       break;
     default:
@@ -939,11 +1058,20 @@ namespace umbriel {
 
   void Screenshots::button(uint32_t button, bool pressed) {
     if (pressed && button == BTN_RIGHT) {
-      m_protocol.region(m_selection->selection.box);
+      if (m_selection->mode == Mode::Image) {
+        m_protocol.region(m_selection->selection.box);
+      }
       cancelSelection();
       return;
     }
     if (button != BTN_LEFT) {
+      return;
+    }
+    if (m_selection->mode != Mode::Image) {
+      if (pressed) {
+        motion();
+        confirm();
+      }
       return;
     }
     auto* cursor = m_server->cursor()->wlr();
@@ -960,6 +1088,20 @@ namespace umbriel {
     m_server->cursor()->updateRegionCursor();
   }
 
+  void Screenshots::axis(double delta) {
+    auto& pick = *m_selection;
+    if (pick.mode != Mode::PickColor) {
+      return;
+    }
+    // Accumulate smooth touchpad motion as well as discrete wheel steps.
+    pick.scroll += delta;
+    if (std::abs(pick.scroll) >= 10.0) {
+      pick.zoom = std::clamp(pick.zoom + (pick.scroll < 0 ? 4 : -4), 4, 28);
+      pick.scroll = 0;
+      m_server->cursor()->updateRegionCursor();
+    }
+  }
+
   const char* Screenshots::motion() {
     auto* cursor = m_server->cursor()->wlr();
     const int x = static_cast<int>(std::round(cursor->x));
@@ -972,11 +1114,44 @@ namespace umbriel {
       return wlr_box_contains_point(&f.box, cursor->x, cursor->y);
     });
     const auto& output = it == frames.end() ? frames.front() : *it;
+    if (m_selection->mode != Mode::Image) {
+      if (it == frames.end()) {
+        selection.box = {};
+        return "crosshair";
+      }
+      auto& pick = *m_selection;
+      const auto index = static_cast<size_t>(it - frames.begin());
+      if (index != pick.selected) {
+        pick.tile.reset();
+        pick.pointerX = pick.pointerY = -1;
+        pick.selected = index;
+      }
+      selection.box = output.box;
+      if (pick.mode == Mode::PickOutput) {
+        pick.overlay.update(selection.bounds, output.box, output.box, output.scale, false, 0, 0, true);
+        return "pointer";
+      }
+      const auto& box = output.box;
+      const int nativeX = static_cast<int>((cursor->x - box.x) * output.dma.width / box.width);
+      const int nativeY = static_cast<int>((cursor->y - box.y) * output.dma.height / box.height);
+      // Apply native pointer deltas to the nudged position until the output changes.
+      pick.sampleX =
+          std::clamp(pick.pointerX < 0 ? nativeX : pick.sampleX + nativeX - pick.pointerX, 0, output.dma.width - 1);
+      pick.sampleY =
+          std::clamp(pick.pointerY < 0 ? nativeY : pick.sampleY + nativeY - pick.pointerY, 0, output.dma.height - 1);
+      pick.pointerX = nativeX;
+      pick.pointerY = nativeY;
+      pick.color = pick.sample(m_server->renderer());
+      pick.overlay.magnify(
+          pick.buffers[pick.selected].get(), box, output.scale, pick.sampleX, pick.sampleY, pick.zoom, pick.color
+      );
+      return "crosshair";
+    }
     const auto scale = m_selection->scaleFor(selection.box);
     m_selection->overlay.update(
         selection.bounds, selection.box, output.box, output.scale, m_selection->requireConfirmation,
         static_cast<int>(std::round(selection.box.width * scale)),
-        static_cast<int>(std::round(selection.box.height * scale))
+        static_cast<int>(std::round(selection.box.height * scale)), false, m_selection->job.raw
     );
     return selection.cursor(x, y);
   }
@@ -999,7 +1174,7 @@ namespace umbriel {
         && !m_server->sessionLocked()
         && outputFrameAllowed(m_server->stopping(), m_server->session())) {
       if (m_delegated) {
-        m_protocol.image(m_action, m_resultFd, m_width, m_height, m_pointer);
+        m_protocol.image(m_resultFd, m_frames, m_pointer, m_action);
       } else if (!m_command.empty()) {
         m_server->spawn(m_command.c_str(), nullptr, true, false, {}, m_resultFd);
       } else if (m_copy) {

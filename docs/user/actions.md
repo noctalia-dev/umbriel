@@ -71,7 +71,11 @@ By default, `screenshot-region` freezes the desktop when the action runs. Set [`
 
 Drag across one or more outputs. Drag inside the box to move it, drag an edge or corner to resize it, or drag outside to start over. The arrow keys move the box by one logical pixel, or ten with Shift. Ctrl+A selects the desktop. Press Enter or Space to capture, or press Escape or right-click to cancel. The selected area uses the highest scale among the outputs it touches.
 
-Umbriel’s own actions and `umbriel msg` always use the [screenshot settings](configuration.md#screenshot) and omit the pointer. To use a shell’s editor or save preferences, bind its screenshot command with `spawn`. A shell can ask Umbriel to select and capture a region, including a previous selection. Only the requesting client receives the image and the separate pointer, when visible.
+Umbriel’s own actions and `umbriel msg` always use the [screenshot settings](configuration.md#screenshot) and omit the pointer. To use a shell’s editor or save preferences, bind its screenshot command with `spawn`. Only the requesting client receives the image and the separate pointer, when visible.
+
+With `umbriel_screen_capture_manager_v1`, a shell can also ask Umbriel to restore a selection, pick a display, sample a color or freeze all outputs at their native resolutions for annotation. Click the display or color to choose it. The magnifier shows the sampled color in hex and RGB. Scroll to zoom and use the arrow keys to move one physical pixel, or ten with Shift. Press Escape to cancel.
+
+When a shell asks for region confirmation, press Ctrl+C to request a copy or Ctrl+S to request a file. Enter and Space keep the shell’s delivery settings. Direct screenshot actions and pipes keep their configured destinations.
 
 Replace `DP-1` with a name from `umbriel outputs`.
 

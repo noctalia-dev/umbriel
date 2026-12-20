@@ -66,8 +66,11 @@ files = []
 
 # ==============================================================================
 # Screenshot
-# Standalone captures only. Other tools use their own settings.
+# The region overlay also applies to shell requests. Freeze and delivery settings
+# below apply to standalone captures.
 # [screenshot]
+# show_region_hint = true
+# show_region_dimensions = true
 # freeze_screen = true
 # path = "~/Pictures/Screenshots/%Y-%m-%d_%H-%M-%S.png"
 # save_to_file = true
