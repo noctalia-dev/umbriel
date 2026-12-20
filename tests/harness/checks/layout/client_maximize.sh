@@ -109,6 +109,14 @@ send_command M "$COLUMN_LOG" 'unmaximize-requested$'
 wait_for_field client-maximize-column w 628
 wait_for_field client-maximize-column h 704
 
+# Fullscreen covers an unmaximized column. Process a repeated unmaximize before leaving fullscreen.
+"$UMBRIEL" msg window-toggle-fullscreen > /dev/null
+wait_for_field client-maximize-column fullscreen true
+send_command M "$COLUMN_LOG" 'unmaximize-requested$'
+send_command s "$COLUMN_LOG" 'surface-committed$'
+"$UMBRIEL" msg window-toggle-fullscreen > /dev/null
+wait_for_field client-maximize-column w 628
+
 # A compositor-driven column maximize is undone by the client's unmaximize request too.
 "$UMBRIEL" msg window-toggle-maximize > /dev/null
 wait_for_field client-maximize-column w 1264

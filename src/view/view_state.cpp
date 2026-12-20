@@ -385,6 +385,9 @@ namespace umbriel {
       setMaximizedState(false);
       return;
     }
+    const auto stripRest = maximized && reveal && m_tiled && m_workspace != nullptr
+        ? m_workspace->stripRestBeforeFill(*this)
+        : std::nullopt;
     const bool leavingFullscreen = maximized && scheduledFullscreen();
     if (leavingFullscreen) {
       setFullscreen(false, FullscreenExitLayout::DeferToCaller);
@@ -398,7 +401,7 @@ namespace umbriel {
       // The state changes below re-present the window at its new tile size. Arrange first, so the motion starts from
       // the box on screen and owns the presentation from here on. Unanimated callers (entering fullscreen, floating, a
       // drag) arrange the result themselves and must not snap to the intermediate tile first.
-      m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::Now, true, reveal);
+      m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::Now, true, reveal, stripRest);
     }
     bool columnFullWidth = false;
     if (!maximized && m_tiled && m_workspace != nullptr && !scheduledFullscreen()) {
@@ -416,7 +419,7 @@ namespace umbriel {
       // fullscreen configure together.
       m_workspace->presentTileChange(
           *this, leavingFullscreen ? Workspace::ArrangeTiming::Now : Workspace::ArrangeTiming::NextFrame, animate,
-          reveal
+          reveal, stripRest
       );
     }
     updateForeignState();
@@ -1058,6 +1061,9 @@ namespace umbriel {
         "set_fullscreen '{}' [{}] -> {} (tiled={}, ws_active={})", appId() != nullptr ? appId() : "?",
         static_cast<const void*>(this), fullscreen, m_tiled, m_workspace != nullptr && m_workspace->active()
     );
+    const auto stripRest = fullscreen && reveal && m_tiled && m_workspace != nullptr
+        ? m_workspace->stripRestBeforeFill(*this)
+        : std::nullopt;
     if (fullscreen && m_maximizedToEdges) {
       setMaximizedToEdges(false, false, reveal);
       m_restoreMaximizedToEdges = true;
@@ -1116,7 +1122,7 @@ namespace umbriel {
         // Arrange now, not at the next frame: the fullscreen configure must carry the output size, and the resize
         // animation must own the presentation before a fast client commits, or that commit shows its old buffer
         // centered on the backdrop. arrange() sends the full-output size even when this workspace is hidden.
-        m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::Now, true, reveal);
+        m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::Now, true, reveal, stripRest);
       }
       if (!m_tiled || m_workspace == nullptr) {
         // Floating fullscreen is not part of the layout; size it directly.
