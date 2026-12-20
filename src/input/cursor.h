@@ -309,6 +309,7 @@ namespace umbriel {
     static void onButton(wl_listener* listener, void* data);
     static void onAxis(wl_listener* listener, void* data);
     static void onFrame(wl_listener* listener, void* data);
+    static void onConstraintSetRegion(wl_listener* listener, void* data);
     static void onConstraintDestroy(wl_listener* listener, void* data);
     static void onTouchDown(wl_listener* listener, void* data);
     static void onTouchUp(wl_listener* listener, void* data);
@@ -330,6 +331,7 @@ namespace umbriel {
     // wheel is there.
     bool scrollTabBar(const wlr_pointer_axis_event* event, int orientation);
     void handleFrame();
+    void handleConstraintSetRegion(wlr_pointer_constraint_v1* constraint);
     void handleConstraintDestroy();
     void handleTouchDown(void* data);
     void handleTouchUp(void* data);
@@ -510,9 +512,18 @@ namespace umbriel {
       std::optional<PointerPosition> hintBeforeRelative;
       std::optional<PointerPosition> selectionOrigin;
     };
+    struct ConstraintWatch {
+      Cursor* cursor = nullptr;
+      wlr_pointer_constraint_v1* constraint = nullptr;
+      wl_listener setRegion{};
+      wl_listener destroy{};
+    };
+    void handleConstraintWatchDestroy(ConstraintWatch* watch);
     void setActiveConstraint(wlr_pointer_constraint_v1* constraint);
     void updateConstraintForSurface(wlr_surface* surface);
     bool constraintSurfaceActive() const;
+    bool constraintContainsPoint(wlr_pointer_constraint_v1* constraint, double sx, double sy) const;
+    bool warpIntoConstraintRegion(wlr_pointer_constraint_v1* constraint);
     bool refreshPointerLock();
     std::optional<PointerPosition> constraintHintPosition(const wlr_pointer_constraint_v1* constraint) const;
     void warpToConstraintHint(wlr_pointer_constraint_v1* constraint);
@@ -538,6 +549,7 @@ namespace umbriel {
     std::string m_activeXcursorName;
     int m_xcursorSize = 0;
     wlr_pointer_constraint_v1* m_activeConstraint = nullptr;
+    std::unordered_map<wlr_pointer_constraint_v1*, std::unique_ptr<ConstraintWatch>> m_constraintWatches;
     LockedMotion m_lockedMotion;
     // A stable map ID preserves keyboard escape when a focus-sensitive rule stops matching, without retaining a
     // View pointer across unmap. Reloading config retires the escape so disabled rules cannot affect native input.
@@ -637,7 +649,6 @@ namespace umbriel {
     wl_listener m_button{};
     wl_listener m_axis{};
     wl_listener m_frame{};
-    wl_listener m_constraintDestroy{};
     wl_listener m_touchDown{};
     wl_listener m_touchUp{};
     wl_listener m_touchMotion{};
