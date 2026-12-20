@@ -1093,20 +1093,17 @@ namespace umbriel {
     return true;
   }
 
-  std::optional<Column::StripRest> Workspace::stripRestBeforeFill(const View& view) const {
-    const ScrollingLayout* scrolling = scrollingLayout();
-    if (scrolling == nullptr || m_group == nullptr || m_group->output() == nullptr) {
-      return std::nullopt;
+  void Workspace::rememberStripRest(const View& view) {
+    ScrollingLayout* scrolling = scrollingLayout();
+    if (scrolling != nullptr && m_group != nullptr && m_group->output() != nullptr) {
+      scrolling->rememberStripRest(scrolling->columnOf(&view), scrollViewportExtent());
     }
-    return scrolling->stripRestBeforeFill(scrolling->columnOf(&view), scrollViewportExtent());
   }
 
-  void Workspace::presentTileChange(
-      View& view, ArrangeTiming timing, bool animate, bool reveal, std::optional<Column::StripRest> before
-  ) {
+  void Workspace::presentTileChange(View& view, ArrangeTiming timing, bool animate, bool reveal) {
     ScrollingLayout* scrolling = scrollingLayout();
     if (reveal && scrolling != nullptr && m_group != nullptr && m_group->output() != nullptr) {
-      scrolling->snapAcrossViewportFill(scrolling->columnOf(&view), scrollViewportExtent(), before);
+      scrolling->snapAcrossViewportFill(scrolling->columnOf(&view), scrollViewportExtent());
     }
     if (timing == ArrangeTiming::Now) {
       arrange(animate);
@@ -1228,16 +1225,21 @@ namespace umbriel {
     }
     const int column = scrolling->columnOf(&view);
     const bool toggled = column >= 0 && scrolling->widthMaximized(column) != fullWidth;
-    const bool reveal = toggled && &view == m_focusedView;
-    const auto before = reveal && fullWidth ? stripRestBeforeFill(view) : std::nullopt;
-    if (toggled) {
-      scrolling->toggleFullWidth(column);
+    const auto revealViewport = toggled && &view == m_focusedView && m_group != nullptr && m_group->output() != nullptr
+        ? std::optional{scrollViewportExtent()}
+        : std::nullopt;
+    if (fullWidth && revealViewport) {
+      scrolling->rememberStripRest(column, *revealViewport);
     }
+    // Apply title bar rules before restoring a vertical strip (see layout/maximize_vertical_title_bar).
     view.setMaximizedState(fullWidth);
-    if (!reveal) {
-      reevaluateFocusedColumn();
+    if (toggled) {
+      scrolling->toggleFullWidth(column, revealViewport);
+      if (!revealViewport) {
+        reevaluateFocusedColumn();
+      }
     }
-    presentTileChange(view, ArrangeTiming::NextFrame, animate, reveal, before);
+    markArrange(animate);
   }
 
   std::optional<double> Workspace::columnWidthFraction(const View& view) const {

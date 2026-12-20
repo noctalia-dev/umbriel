@@ -63,16 +63,16 @@ namespace {
     }
 
     bool toggleMaximize(int column, int viewport) {
-      const auto before = layout.widthMaximized(column) ? std::nullopt : layout.stripRestBeforeFill(column, viewport);
-      const bool maximized = layout.toggleFullWidth(column);
-      layout.snapAcrossViewportFill(column, viewport, before);
-      return maximized;
+      if (!layout.widthMaximized(column)) {
+        layout.rememberStripRest(column, viewport);
+      }
+      return layout.toggleFullWidth(column, viewport);
     }
 
     void enterFullscreen(int column, int viewport, umbriel::LayoutConstraintsFn constraints) {
-      const auto before = layout.stripRestBeforeFill(column, viewport);
+      layout.rememberStripRest(column, viewport);
       layout.setConstraints(constraints);
-      layout.snapAcrossViewportFill(column, viewport, before);
+      layout.snapAcrossViewportFill(column, viewport);
     }
 
     void leaveFullscreen(int column, int viewport, umbriel::LayoutConstraintsFn constraints = nullptr) {
@@ -1408,6 +1408,35 @@ UMBRIEL_TEST(unfocusedMaximizeDoesNotReuseAnEarlierFullscreenPosition) {
   CHECK(!fixture.toggleMaximize(0, kViewport));
   fixture.layout.arrange(kUsable);
   CHECK_EQ(fixture.layout.targetBox(stub(0)).x, fixture.config.edgePad);
+}
+
+UMBRIEL_TEST(backgroundUnmaximizeKeepsTheRestOnlyWhileFullscreen) {
+  for (const bool fullscreen : {false, true}) {
+    Fixture fixture;
+    fixture.addColumns(2);
+    CHECK(fixture.layout.centerColumn(0, kViewport));
+    const double centered = fixture.layout.scroll();
+    CHECK(fixture.toggleMaximize(0, kViewport));
+    if (fullscreen) {
+      fixture.enterFullscreen(0, kViewport, fullscreenFirstView);
+    }
+    fixture.layout.activateColumn(1, kViewport);
+    fixture.layout.arrange(kUsable);
+
+    // Both client requests can arrive in one dispatch, with no arrange between them.
+    CHECK(!fixture.layout.toggleFullWidth(0));
+    fixture.layout.reevaluateColumn(1, kViewport);
+    CHECK(fixture.layout.toggleFullWidth(0));
+    fixture.layout.reevaluateColumn(1, kViewport);
+    fixture.layout.arrange(kUsable);
+
+    fixture.layout.activateColumn(0, kViewport);
+    if (fullscreen) {
+      fixture.leaveFullscreen(0, kViewport);
+    }
+    CHECK(!fixture.toggleMaximize(0, kViewport));
+    CHECK_EQ(fixture.layout.scroll(), fullscreen ? centered : 0.0);
+  }
 }
 
 UMBRIEL_TEST(eachViewportFillRestoresThePositionItLeft) {

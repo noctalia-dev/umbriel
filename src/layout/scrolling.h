@@ -87,11 +87,9 @@ namespace umbriel {
     void reevaluateAfterRemoval(int columnIndex, int viewportPrimary);
     void snapVisible(int columnIndex, int viewportPrimary);
     // Measure the strip position before the column's extent or the view's constraints change.
-    std::optional<Column::StripRest> stripRestBeforeFill(int columnIndex, int viewportPrimary) const;
+    void rememberStripRest(int columnIndex, int viewportPrimary);
     // Snaps a column entering or leaving a viewport-filling state, putting the strip back where it rested before.
-    void snapAcrossViewportFill(
-        int columnIndex, int viewportPrimary, std::optional<Column::StripRest> before = std::nullopt
-    );
+    void snapAcrossViewportFill(int columnIndex, int viewportPrimary);
     double scrollAmountToEnsureVisible(int columnIndex, int viewportPrimary) const;
     void arrange(const wlr_box& usable) override;
     wlr_box targetBox(const View* view) const override;
@@ -101,7 +99,9 @@ namespace umbriel {
     ) const override;
 
     bool cycleWidth(int columnIndex, int direction) override;
-    bool toggleFullWidth(int columnIndex) override;
+    bool toggleFullWidth(int columnIndex) override { return toggleFullWidth(columnIndex, std::nullopt); }
+    // Only a focused maximize moves the strip. A background unmaximize still ends the saved position.
+    bool toggleFullWidth(int columnIndex, std::optional<int> revealViewport);
     bool setWidthFraction(int columnIndex, double fraction) override;
     double maxExtentFraction() const override { return kMaxWideFraction; }
     void clearFullWidthState(int columnIndex) override;

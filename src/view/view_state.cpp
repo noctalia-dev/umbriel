@@ -380,14 +380,15 @@ namespace umbriel {
     if (!roleInitialized() || maximized == m_maximizedToEdges) {
       return;
     }
-    if (maximized && m_tiled && m_workspace != nullptr && !m_workspace->mayCover(*this)) {
+    const bool maximizingTile = maximized && m_tiled && m_workspace != nullptr;
+    if (maximizingTile && !m_workspace->mayCover(*this)) {
       // In Dwindle and Master it would cover the other tiles, and a tile never covers the focused one.
       setMaximizedState(false);
       return;
     }
-    const auto stripRest = maximized && reveal && m_tiled && m_workspace != nullptr
-        ? m_workspace->stripRestBeforeFill(*this)
-        : std::nullopt;
+    if (maximizingTile && reveal) {
+      m_workspace->rememberStripRest(*this);
+    }
     const bool leavingFullscreen = maximized && scheduledFullscreen();
     if (leavingFullscreen) {
       setFullscreen(false, FullscreenExitLayout::DeferToCaller);
@@ -397,12 +398,10 @@ namespace umbriel {
     }
 
     m_maximizedToEdges = maximized;
-    const bool arrangeBeforeConfigure = animate && m_tiled && m_workspace != nullptr && !leavingFullscreen;
-    if (arrangeBeforeConfigure) {
-      // The state changes below re-present the window at its new tile size. Arrange first, so the motion starts from
-      // the box on screen and owns the presentation from here on. Unanimated callers (entering fullscreen, floating, a
-      // drag) arrange the result themselves and must not snap to the intermediate tile first.
-      m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::Now, true, reveal, stripRest);
+    const bool arrangeOnEntry = maximizingTile && animate && !leavingFullscreen;
+    if (arrangeOnEntry) {
+      // Take over the presentation before the state change can show the new width (see animation/maximize_to_edges).
+      m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::Now, true, reveal);
     }
     bool columnFullWidth = false;
     if (!maximized && m_tiled && m_workspace != nullptr && !scheduledFullscreen()) {
@@ -415,13 +414,12 @@ namespace umbriel {
       setMaximized(maximized, animate);
     }
     showDecorations(!maximized && !scheduledFullscreen());
-    if (m_workspace != nullptr) {
-      // Leaving fullscreen deferred its layout so this final maximize state and edge size replace the pending
-      // fullscreen configure together. Only the first arrange may snap the strip (see layout/maximize_restores_strip).
-      m_workspace->presentTileChange(
-          *this, leavingFullscreen ? Workspace::ArrangeTiming::Now : Workspace::ArrangeTiming::NextFrame, animate,
-          reveal && !arrangeBeforeConfigure, stripRest
-      );
+    if (m_workspace != nullptr && !arrangeOnEntry) {
+      // Restore after the title bar rules apply (see layout/maximize_vertical_title_bar).
+      // A deferred fullscreen exit also needs its final size in the pending configure.
+      const bool arrangeNow = (animate && m_tiled) || leavingFullscreen;
+      const auto timing = arrangeNow ? Workspace::ArrangeTiming::Now : Workspace::ArrangeTiming::NextFrame;
+      m_workspace->presentTileChange(*this, timing, animate, reveal);
     }
     updateForeignState();
     refreshStateRuleEffects();
@@ -1062,12 +1060,12 @@ namespace umbriel {
         "set_fullscreen '{}' [{}] -> {} (tiled={}, ws_active={})", appId() != nullptr ? appId() : "?",
         static_cast<const void*>(this), fullscreen, m_tiled, m_workspace != nullptr && m_workspace->active()
     );
-    const auto stripRest = fullscreen && reveal && m_tiled && m_workspace != nullptr
-        ? m_workspace->stripRestBeforeFill(*this)
-        : std::nullopt;
     if (fullscreen && m_maximizedToEdges) {
-      setMaximizedToEdges(false, false, reveal);
+      // Fullscreen takes over the same fill without revealing the intermediate tile.
+      setMaximizedToEdges(false, /*animate=*/false, /*reveal=*/false);
       m_restoreMaximizedToEdges = true;
+    } else if (fullscreen && reveal && m_tiled && m_workspace != nullptr) {
+      m_workspace->rememberStripRest(*this);
     }
     if (fullscreen && !m_tiled && !scheduledFullscreen() && !currentFullscreen()) {
       // A requested resize or move may still be awaiting its client buffer or animation. Restore its target geometry.
@@ -1123,7 +1121,7 @@ namespace umbriel {
         // Arrange now, not at the next frame: the fullscreen configure must carry the output size, and the resize
         // animation must own the presentation before a fast client commits, or that commit shows its old buffer
         // centered on the backdrop. arrange() sends the full-output size even when this workspace is hidden.
-        m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::Now, true, reveal, stripRest);
+        m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::Now, true, reveal);
       }
       if (!m_tiled || m_workspace == nullptr) {
         // Floating fullscreen is not part of the layout; size it directly.
@@ -1159,14 +1157,14 @@ namespace umbriel {
     if (!fullscreen) {
       // scheduled.fullscreen is already false; arrange into usable area (exclusive zones).
       if (m_tiled && m_workspace != nullptr) {
-        if (exitLayout == FullscreenExitLayout::Immediate) {
+        if (exitLayout == FullscreenExitLayout::DeferToCaller) {
+          // A compound transition, such as floating or maximize-to-edges, sets its final geometry after this returns.
+          m_workspace->markArrange(true);
+        } else if (!m_maximizedToEdges) {
           // wlroots has already scheduled the fullscreen-state configure. Arrange synchronously so its size is
           // replaced with the restored tile before that configure is sent, keeping state and geometry in one client
           // transition.
           m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::Now, true);
-        } else {
-          // A compound transition, such as floating or maximize-to-edges, sets its final geometry after this returns.
-          m_workspace->markArrange(true);
         }
       } else if (!restoreFloating) {
         placeInUsableArea();

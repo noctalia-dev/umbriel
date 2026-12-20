@@ -29,25 +29,35 @@ act() {
 strip() { "$UMBRIEL" windows --json | jq -r 'sort_by(.title) | map(.x) | join(" ")'; }
 
 expect_restored() {
-  local before after
+  local context=$1 before after toggle
+  shift
   before=$(strip)
-  for toggle in window-toggle-maximize window-toggle-fullscreen window-toggle-maximize-to-edges; do
-    act "$toggle"
-    act "$toggle"
-    after=$(strip)
-    [[ $after == "$before" ]] || { echo "$1: $toggle twice moved the strip from '$before' to '$after'"; exit 1; }
+  for toggle in "$@"; do
+    act "window-toggle-$toggle"
+  done
+  after=$(strip)
+  [[ $after == "$before" ]] || { echo "$context: $* moved the strip from '$before' to '$after'"; exit 1; }
+}
+
+expect_round_trips() {
+  local toggle
+  for toggle in maximize fullscreen maximize-to-edges; do
+    expect_restored "$1" "$toggle" "$toggle"
   done
 }
 
 act column-focus-first
 act window-focus-right
-expect_restored "reached from the left"
+expect_round_trips "reached from the left"
 act layout-scroll-left
-expect_restored "scrolled by hand"
+expect_round_trips "scrolled by hand"
+
+act column-center
+expect_restored "centered by hand" maximize-to-edges fullscreen fullscreen maximize-to-edges
 
 # Resizing out of full width bypasses the toggle, so the rest it recorded must not outlive it.
 act window-toggle-maximize
 act window-modify-width-right -0.5
 act window-focus-right
 act window-focus-left
-expect_restored "resized out of full width"
+expect_round_trips "resized out of full width"

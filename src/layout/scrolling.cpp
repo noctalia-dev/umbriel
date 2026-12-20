@@ -1287,13 +1287,13 @@ namespace umbriel {
   }
 
   // The strip's centering margin disappears as soon as the column fills it (see fullscreenRestoresACenteredColumn).
-  std::optional<Column::StripRest> ScrollingLayout::stripRestBeforeFill(int columnIndex, int viewportPrimary) const {
+  void ScrollingLayout::rememberStripRest(int columnIndex, int viewportPrimary) {
     if (columnIndex < 0 || columnIndex >= static_cast<int>(m_columns.size())) {
-      return std::nullopt;
+      return;
     }
-    const Column& column = m_columns[static_cast<size_t>(columnIndex)];
+    Column& column = m_columns[static_cast<size_t>(columnIndex)];
     if (column.restBeforeFill) {
-      return column.restBeforeFill;
+      return;
     }
     const double anchor = m_centeredRest ? centeredScroll(columnIndex, viewportPrimary)
                                          : columnX(columnIndex, viewportPrimary) - columnBleed(column, *this).before;
@@ -1306,7 +1306,7 @@ namespace umbriel {
         pairOverflowed = overflow;
       }
     }
-    return Column::StripRest{
+    column.restBeforeFill = Column::StripRest{
         .offset = m_scroll - anchor,
         .centerFocused = policy,
         .centered = m_centeredRest,
@@ -1314,20 +1314,13 @@ namespace umbriel {
     };
   }
 
-  void ScrollingLayout::snapAcrossViewportFill(
-      int columnIndex, int viewportPrimary, std::optional<Column::StripRest> before
-  ) {
+  void ScrollingLayout::snapAcrossViewportFill(int columnIndex, int viewportPrimary) {
     if (columnIndex < 0 || columnIndex >= static_cast<int>(m_columns.size())) {
       return;
     }
     Column& column = m_columns[static_cast<size_t>(columnIndex)];
     const int width = columnWidth(columnIndex, viewportPrimary);
-    const bool filling = width >= viewportPrimary && isFullWidth(columnIndex);
-    if (before) {
-      // A capped maximize discards any earlier rest (see maximizeSnapsNormallyWhenAClientLimitPreventsAFill).
-      column.restBeforeFill = filling ? before : std::nullopt;
-    }
-    if (filling || !column.restBeforeFill) {
+    if (!column.restBeforeFill || (width >= viewportPrimary && isFullWidth(columnIndex))) {
       snapVisible(columnIndex, viewportPrimary);
       return;
     }
@@ -1571,19 +1564,32 @@ namespace umbriel {
     return true;
   }
 
-  bool ScrollingLayout::toggleFullWidth(int columnIndex) {
+  bool ScrollingLayout::toggleFullWidth(int columnIndex, std::optional<int> revealViewport) {
     if (columnIndex < 0 || columnIndex >= static_cast<int>(m_columns.size())) {
       return false;
     }
     Column& column = m_columns[static_cast<size_t>(columnIndex)];
     if (column.savedWidthFrac > 0.0) {
       column.widthFrac = column.savedWidthFrac;
-      column.savedWidthFrac = 0.0;
-    } else {
-      column.savedWidthFrac = column.widthFrac;
-      column.widthFrac = 1.0;
+      if (revealViewport) {
+        column.savedWidthFrac = 0.0;
+        snapAcrossViewportFill(columnIndex, *revealViewport);
+      } else {
+        clearFullWidthState(columnIndex);
+      }
+      return false;
     }
-    return column.savedWidthFrac > 0.0;
+
+    column.savedWidthFrac = column.widthFrac;
+    column.widthFrac = 1.0;
+    if (revealViewport) {
+      // A client limit can keep a maximized column narrower than the viewport.
+      if (columnWidth(columnIndex, *revealViewport) < *revealViewport) {
+        column.restBeforeFill.reset();
+      }
+      snapVisible(columnIndex, *revealViewport);
+    }
+    return true;
   }
 
   bool ScrollingLayout::setWidthFraction(int columnIndex, double fraction) {
@@ -1602,8 +1608,8 @@ namespace umbriel {
     }
     Column& column = m_columns[static_cast<size_t>(columnIndex)];
     column.savedWidthFrac = 0.0;
-    // An explicit width ends maximize before the next arrange (see eachViewportFillRestoresThePositionItLeft).
-    if (!columnFillsViewport(column, *this)) {
+    // Another request can precede arrange (see backgroundUnmaximizeKeepsTheRestOnlyWhileFullscreen).
+    if (column.restBeforeFill && !columnFillsViewport(column, *this)) {
       column.restBeforeFill.reset();
     }
   }
