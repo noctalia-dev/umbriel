@@ -1361,6 +1361,29 @@ UMBRIEL_TEST(maximizeSnapsNormallyWhenAClientLimitPreventsAFill) {
   CHECK_EQ(fixture.layout.targetBox(stub(0)).x, fixture.config.edgePad);
 }
 
+UMBRIEL_TEST(cappedMaximizeDoesNotRestoreTheFullscreenPositionTwice) {
+  Fixture fixture;
+  fixture.addColumns(2);
+  const auto capped = [](const View* view) { return LayoutConstraints{.maxWidth = view == stub(0) ? 800 : 0}; };
+  fixture.layout.setConstraints(capped);
+  fixture.layout.activateColumn(0, kViewport);
+  CHECK(fixture.toggleMaximize(0, kViewport));
+  CHECK(fixture.layout.centerColumn(0, kViewport));
+  fixture.enterFullscreen(0, kViewport, fullscreenFirstView);
+  fixture.layout.arrange(kUsable);
+  fixture.leaveFullscreen(0, kViewport, capped);
+  fixture.layout.arrange(kUsable);
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).x, (kUsable.width - 800) / 2);
+
+  // Returning from the other column puts the capped window at the edge. Unmaximizing must leave it there.
+  fixture.layout.activateColumn(1, kViewport);
+  fixture.layout.activateColumn(0, kViewport);
+  CHECK_EQ(fixture.layout.scroll(), 0.0);
+  CHECK(!fixture.toggleMaximize(0, kViewport));
+  fixture.layout.arrange(kUsable);
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).x, fixture.config.edgePad);
+}
+
 UMBRIEL_TEST(unfocusedMaximizeDoesNotReuseAnEarlierFullscreenPosition) {
   Fixture fixture;
   fixture.addColumns(2);
@@ -2665,6 +2688,19 @@ UMBRIEL_TEST(ensureVisibleKeepsAPannedWideColumn) {
   fixture.layout.setScroll(x + width);
   fixture.layout.ensureVisible(0, kViewport);
   CHECK(fixture.layout.scroll() == x + width - kViewport);
+}
+
+UMBRIEL_TEST(wideColumnKeepsItsPanWhenCenteringChangesDuringMaximize) {
+  Fixture fixture;
+  fixture.addColumns(1);
+  CHECK(fixture.layout.setWidthFraction(0, 2.0));
+  fixture.layout.setScroll(240.0);
+  CHECK(fixture.toggleMaximize(0, kViewport));
+  fixture.config.scrolling.centerFocused = CenterFocusedColumn::Always;
+  fixture.layout.reconcileFocusedColumn(0, kViewport);
+  fixture.layout.arrange(kUsable);
+  CHECK(!fixture.toggleMaximize(0, kViewport));
+  CHECK_EQ(fixture.layout.scroll(), 240.0);
 }
 
 UMBRIEL_TEST(activateColumnPansAWideColumnFromTheEntrySide) {

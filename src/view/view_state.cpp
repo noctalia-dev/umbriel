@@ -397,7 +397,8 @@ namespace umbriel {
     }
 
     m_maximizedToEdges = maximized;
-    if (animate && m_tiled && m_workspace != nullptr && !leavingFullscreen) {
+    const bool arrangeBeforeConfigure = animate && m_tiled && m_workspace != nullptr && !leavingFullscreen;
+    if (arrangeBeforeConfigure) {
       // The state changes below re-present the window at its new tile size. Arrange first, so the motion starts from
       // the box on screen and owns the presentation from here on. Unanimated callers (entering fullscreen, floating, a
       // drag) arrange the result themselves and must not snap to the intermediate tile first.
@@ -416,10 +417,10 @@ namespace umbriel {
     showDecorations(!maximized && !scheduledFullscreen());
     if (m_workspace != nullptr) {
       // Leaving fullscreen deferred its layout so this final maximize state and edge size replace the pending
-      // fullscreen configure together.
+      // fullscreen configure together. Only the first arrange may snap the strip (see layout/maximize_restores_strip).
       m_workspace->presentTileChange(
           *this, leavingFullscreen ? Workspace::ArrangeTiming::Now : Workspace::ArrangeTiming::NextFrame, animate,
-          reveal, stripRest
+          reveal && !arrangeBeforeConfigure, stripRest
       );
     }
     updateForeignState();

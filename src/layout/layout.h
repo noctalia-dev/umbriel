@@ -142,9 +142,8 @@ namespace umbriel {
       bool centered = false;
       // Only positions governed by on_overflow need the previous fit of the pair.
       std::optional<bool> pairOverflowed;
-      // A nested fill keeps the original position (see eachViewportFillRestoresThePositionItLeft).
-      bool filling = true;
     };
+    // Nested fills share one position until the column returns to its normal width.
     std::optional<StripRest> restBeforeFill;
     std::vector<double> rememberedScrollingExtents;
     // Runs of rows shown as tabs, each one unit of the stack.

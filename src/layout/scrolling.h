@@ -167,8 +167,9 @@ namespace umbriel {
     // Shared body of ensureVisible, activateColumn and applyCenteringPolicy: they differ only in which centering policy
     // applies, and `force` only in whether an already visible column may still be moved.
     void revealColumn(int columnIndex, int viewportPrimary, bool center, bool force = false);
-    // Shared body of reevaluateColumn and snapVisible, which differ only in `force`.
-    void applyCenteringPolicy(int columnIndex, int viewportPrimary, bool force);
+    void applyCenteringPolicy(
+        int columnIndex, int viewportPrimary, bool force, std::optional<bool> previousOverflow = std::nullopt
+    );
     bool vertical() const;
     void syncHeightWeights(Column& column);
     // Targets for the tabs of `group`: every one in `unit`, the group's share of the column, less its bar.

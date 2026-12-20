@@ -273,6 +273,8 @@ namespace umbriel {
       return viewportFill(column, layout).has_value();
     }
 
+    double scrollToCenter(double x, double width, double viewport) { return std::round(x - (viewport - width) / 2.0); }
+
     // Reserve each part of the column that extends beyond the tiled area, so adjacent columns keep their gap.
     // An edge-maximized view covers the struts; a fullscreen view also covers the layer-shell exclusive zones.
     // The view draws no border, so its border share of the gap is dropped.
@@ -1003,8 +1005,9 @@ namespace umbriel {
   }
 
   double ScrollingLayout::centeredScroll(int columnIndex, int viewportPrimary) const {
-    const double margin = (viewportPrimary - columnWidth(columnIndex, viewportPrimary)) / 2.0;
-    return std::round(columnX(columnIndex, viewportPrimary) - margin);
+    return scrollToCenter(
+        columnX(columnIndex, viewportPrimary), columnWidth(columnIndex, viewportPrimary), viewportPrimary
+    );
   }
 
   std::array<double, 2> ScrollingLayout::snapScrolls(int columnIndex, int viewportPrimary) const {
@@ -1015,7 +1018,7 @@ namespace umbriel {
     if (width >= viewport && columnFillsViewport(m_columns[static_cast<size_t>(columnIndex)], *this)) {
       // Fullscreen and maximize-to-edges overhang by the edge pads: the single offset covering the viewport. Any other
       // column wider than the viewport is pannable and rests at both edges.
-      const double cover = std::clamp(centeredScroll(columnIndex, viewportPrimary), 0.0, max);
+      const double cover = std::clamp(scrollToCenter(x, width, viewport), 0.0, max);
       return {cover, cover};
     }
     return {std::clamp(x, 0.0, max), std::clamp(x + width - viewport, 0.0, max)};
@@ -1130,10 +1133,10 @@ namespace umbriel {
 
     if (width >= viewportPrimary && !pan) {
       // Fullscreen and maximize-to-edges overhang by the edge pads: the single offset covering the viewport.
-      return std::clamp(centeredScroll(columnIndex, viewportPrimary), 0.0, max);
+      return std::clamp(scrollToCenter(x, width, viewportPrimary), 0.0, max);
     }
     if (center) {
-      return centeredScroll(columnIndex, viewportPrimary);
+      return scrollToCenter(x, width, viewportPrimary);
     }
     if (pan) {
       // A wide column pans instead of snapping to cover: keep where the user panned when the viewport already lies
@@ -1244,13 +1247,20 @@ namespace umbriel {
   }
 
   // `force` is snapVisible's: an extent change can leave the column parked where an ordinary reveal calls it visible.
-  void ScrollingLayout::applyCenteringPolicy(int columnIndex, int viewportPrimary, bool force) {
+  void ScrollingLayout::applyCenteringPolicy(
+      int columnIndex, int viewportPrimary, bool force, std::optional<bool> previousOverflow
+  ) {
     const int columnCount = static_cast<int>(m_columns.size());
     if (columnIndex < 0 || columnIndex >= columnCount) {
       return;
     }
     const FocusSide side = reevaluationSide(columnIndex);
-    if (shouldCenterFocusedColumn(columnIndex, viewportPrimary, side)) {
+    const bool center = shouldCenterFocusedColumn(columnIndex, viewportPrimary, side);
+    // Keep the restored position unless the pair started or stopped fitting (see onOverflowRestoresAVisibleNeighbor).
+    if (previousOverflow.has_value() && *previousOverflow == center) {
+      return;
+    }
+    if (center) {
       revealColumn(columnIndex, viewportPrimary, true);
       // Always centers by the user's standing choice, so only OnOverflow's centering is the policy's to take back.
       m_policyCenteredRest = m_config->scrolling.centerFocused == CenterFocusedColumn::OnOverflow;
@@ -1282,7 +1292,7 @@ namespace umbriel {
       return std::nullopt;
     }
     const Column& column = m_columns[static_cast<size_t>(columnIndex)];
-    if (column.restBeforeFill && column.restBeforeFill->filling) {
+    if (column.restBeforeFill) {
       return column.restBeforeFill;
     }
     const double anchor = m_centeredRest ? centeredScroll(columnIndex, viewportPrimary)
@@ -1321,17 +1331,16 @@ namespace umbriel {
       snapVisible(columnIndex, viewportPrimary);
       return;
     }
-    // Leaving maximize-to-edges snaps twice, so keep the rest available to both.
-    Column::StripRest& rest = *column.restBeforeFill;
-    // Another fill can start before arrange runs (see eachViewportFillRestoresThePositionItLeft).
-    rest.filling = false;
-    if (rest.centerFocused != m_config->scrolling.centerFocused) {
+    const Column::StripRest rest = *column.restBeforeFill;
+    column.restBeforeFill.reset();
+    // A policy change leaves a wide column's pan alone (see wideColumnKeepsItsPanWhenCenteringChangesDuringMaximize).
+    if (rest.centerFocused != m_config->scrolling.centerFocused && !pansWide(columnIndex, viewportPrimary)) {
       snapVisible(columnIndex, viewportPrimary);
       return;
     }
     const int x = columnX(columnIndex, viewportPrimary);
     // A wide column can pan between the same two edges in reverse (see ensureVisibleKeepsAPannedWideColumn).
-    const double anchor = rest.centered ? centeredScroll(columnIndex, viewportPrimary) : x;
+    const double anchor = rest.centered ? scrollToCenter(x, width, viewportPrimary) : x;
     const auto [low, high] = std::minmax({static_cast<double>(x), static_cast<double>(x + width - viewportPrimary)});
     double scroll = std::clamp(anchor + rest.offset, low, high);
     if (!rest.centered) {
@@ -1340,10 +1349,7 @@ namespace umbriel {
     setScroll(scroll, rest.centered);
     if (rest.pairOverflowed.has_value()) {
       m_policyCenteredRest = rest.centered;
-      // A visible neighbor can take focus without moving the strip (see onOverflowRestoresAVisibleNeighbor).
-      if (*rest.pairOverflowed != shouldCenterOnOverflow(columnIndex, viewportPrimary, reevaluationSide(columnIndex))) {
-        applyCenteringPolicy(columnIndex, viewportPrimary, false);
-      }
+      applyCenteringPolicy(columnIndex, viewportPrimary, false, rest.pairOverflowed);
     }
   }
 
@@ -1370,8 +1376,8 @@ namespace umbriel {
       const ColumnBleed bleed = columnBleed(column, *this);
       runningColumnX += bleed.before;
       const int primarySize = columnWidth(static_cast<int>(columnIndex), viewportPrimary);
-      if (column.restBeforeFill && column.restBeforeFill->filling) {
-        column.restBeforeFill->filling = primarySize >= viewportPrimary && isFullWidth(static_cast<int>(columnIndex));
+      if (column.restBeforeFill && (primarySize < viewportPrimary || !isFullWidth(static_cast<int>(columnIndex)))) {
+        column.restBeforeFill.reset();
       }
       if (column.views.empty()) {
         runningColumnX += primarySize + gap + bleed.after;
@@ -1574,10 +1580,6 @@ namespace umbriel {
       column.widthFrac = column.savedWidthFrac;
       column.savedWidthFrac = 0.0;
     } else {
-      // A background maximize skips the snap (see unfocusedMaximizeDoesNotReuseAnEarlierFullscreenPosition).
-      if (column.restBeforeFill && !column.restBeforeFill->filling) {
-        column.restBeforeFill.reset();
-      }
       column.savedWidthFrac = column.widthFrac;
       column.widthFrac = 1.0;
     }
