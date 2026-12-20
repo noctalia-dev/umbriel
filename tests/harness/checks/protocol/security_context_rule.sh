@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A [[security_context_rule]] grants extra globals to security-context clients whose metadata matches, on top of the
-# fixed base allowlist. Grants do not leak between rules, an unmatched app keeps the base set, the security-context
-# manager itself stays blocked even when a rule lists it, and a reload leaves connected clients as they were.
+# fixed base allowlist. Grants stay scoped to the matching clients. Nested contexts and native screenshots
+# stay blocked even when listed, and a reload leaves connected clients as they were.
 set -euo pipefail
 
 readonly GLOBAL_CLIENT="${UMBRIEL_GLOBAL_CLIENT:-./build-debug/tests/global-client}"
@@ -43,7 +43,7 @@ cat >> "$UMBRIEL_CONFIG" << 'EOF'
 [[security_context_rule]]
 match.sandbox_engine = '^org\.umbriel\.harness$'
 match.app_id = '^org\.umbriel\.SecurityContextTest$'
-allow_globals = ["zwlr_layer_shell_v1", "wp_security_context_manager_v1"]
+allow_globals = ["zwlr_layer_shell_v1", "wp_security_context_manager_v1", "umbriel_screenshot_manager_v2"]
 
 [[security_context_rule]]
 match.app_id = '^org\.umbriel\.OtherApp$'
@@ -77,8 +77,9 @@ SECURITY_CONTEXT_APP_ID=org.umbriel.OtherApp "$SECURITY_CONTEXT_CLIENT" "$GLOBAL
   zwlr_layer_shell_v1 absent
 # A pattern must match the entire app ID; a substring grants nothing.
 "$SECURITY_CONTEXT_CLIENT" "$GLOBAL_CLIENT" ext_workspace_manager_v1 absent
-# Listing the manager in allow_globals never enables nested contexts.
+# These globals stay hidden even when a matching rule lists them.
 "$SECURITY_CONTEXT_CLIENT" "$GLOBAL_CLIENT" wp_security_context_manager_v1 absent
+"$SECURITY_CONTEXT_CLIENT" "$GLOBAL_CLIENT" umbriel_screenshot_manager_v2 absent
 # Clients on the ordinary socket are unaffected by the rules.
 "$GLOBAL_CLIENT" zwlr_layer_shell_v1 present
 

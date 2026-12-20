@@ -106,6 +106,8 @@ Restricted clients retain the protocols needed for ordinary windows, rendering, 
 
 Trusted host services such as xdg-desktop-portal can mediate privileged operations for a sandboxed application.
 
+Any application running as your user on the ordinary Wayland socket can request screenshots through `umbriel_screenshot_manager_v2` without a prompt. Umbriel sends the result only to the client that requested it. Screen capture is unavailable while the session is locked.
+
 New protocols remain hidden from restricted clients until they receive a security review.
 
 ### Per-application grants
@@ -133,7 +135,7 @@ Umbriel supports both data-control variants. Existing clipboard managers often u
 
 Selectors are optional. A rule without selectors applies to every restricted client, so avoid broad grants. Patterns match the complete value rather than a substring. Either selector takes one pattern or an array of them, and any one of them matching is enough.
 
-Rules are additive and cannot remove the base protocol set. `wp_security_context_manager_v1` remains blocked even if listed. Changes apply only to new connections, so restart an application after changing its grants.
+Rules are additive and cannot remove the base protocol set. Restricted connections cannot access `wp_security_context_manager_v1` or `umbriel_screenshot_manager_v2` even if listed. Changes apply only to new connections, so restart an application after changing its grants.
 
 Invalid entries are ignored with a configuration warning.
 

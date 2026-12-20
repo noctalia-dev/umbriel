@@ -197,15 +197,15 @@ global_shortcuts_protocol_c = custom_target(
 )
 
 screenshot_server_h = custom_target(
-  'umbriel-screenshot-v1-server-protocol.h',
-  input: 'protocols/umbriel-screenshot-v1.xml',
-  output: 'umbriel-screenshot-v1-server-protocol.h',
+  'umbriel-screenshot-v2-server-protocol.h',
+  input: 'protocols/umbriel-screenshot-v2.xml',
+  output: 'umbriel-screenshot-v2-server-protocol.h',
   command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
 )
 screenshot_protocol_c = custom_target(
-  'umbriel-screenshot-v1-protocol.c',
-  input: 'protocols/umbriel-screenshot-v1.xml',
-  output: 'umbriel-screenshot-v1-protocol.c',
+  'umbriel-screenshot-v2-protocol.c',
+  input: 'protocols/umbriel-screenshot-v2.xml',
+  output: 'umbriel-screenshot-v2-protocol.c',
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
 

@@ -71,7 +71,7 @@ By default, `screenshot-region` freezes the desktop when the action runs. Set [`
 
 Drag across one or more outputs. Drag inside the box to move it, drag an edge or corner to resize it, or drag outside to start over. The arrow keys move the box by one logical pixel, or ten with Shift. Ctrl+A selects the desktop. Press Enter or Space to capture, or press Escape or right-click to cancel. The selected area uses the highest scale among the outputs it touches.
 
-Umbriel saves and copies standalone screenshots using the [screenshot settings](configuration.md#screenshot). A compatible shell can handle delivery instead and supply its own selection preference. It receives the pointer separately at capture time. Standalone captures and pipes omit the pointer.
+Umbriel’s own actions and `umbriel msg` always use the [screenshot settings](configuration.md#screenshot) and omit the pointer. To use a shell’s editor or save preferences, bind its screenshot command with `spawn`. A shell can ask Umbriel to select and capture a region, including a previous selection. Only the requesting client receives the image and the separate pointer, when visible.
 
 Replace `DP-1` with a name from `umbriel outputs`.
 
