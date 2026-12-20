@@ -247,6 +247,8 @@ namespace umbriel {
     // A pointer constraint belongs to the keyboard-focused window; re-evaluate it
     // when that focus changes so a background game cannot trap the pointer.
     void syncConstraintWithKeyboardFocus();
+    // Honor a client's wp_pointer_warp_v1 request when its enter serial, pointer focus, and surface bounds are valid.
+    void warpPointerForClient(wlr_surface* surface, wlr_seat_client* seatClient, double sx, double sy, uint32_t serial);
     // Recompute compositor cursor (mod-held resize/move affordance, or active grab).
     void refreshInteractiveCursor();
     // Re-resolve what lies under a stationary cursor on `output` once its content has settled, so the client under it

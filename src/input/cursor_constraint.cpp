@@ -1,5 +1,8 @@
 #include "config/store.h"
 #include "input/cursor.h"
+#include "input/cursor_internal.h"
+#include "input/event_time.h"
+#include "input/input_capture.h"
 #include "input/seat.h"
 #include "layer/layer_surface.h"
 #include "output/output.h"
@@ -8,6 +11,8 @@
 #include "view/view.h"
 #include "wlr.h"
 #include "xwayland/xwayland.h"
+
+#include <cmath>
 
 namespace {
 
@@ -335,6 +340,114 @@ namespace umbriel {
   double Cursor::surfaceScale(wlr_surface* surface) const {
     const Xwayland* xwayland = m_server->xwayland();
     return xwayland != nullptr ? xwayland->surfaceScale(surface) : 1.0;
+  }
+
+  void Cursor::warpPointerForClient(
+      wlr_surface* surface, wlr_seat_client* seatClient, double sx, double sy, uint32_t serial
+  ) {
+    wlr_seat* seat = m_server->seat()->wlr();
+    if (surface == nullptr
+        || seatClient == nullptr
+        || seatClient->seat != seat
+        || surface->resource == nullptr
+        || wl_resource_get_client(surface->resource) != seatClient->client) {
+      return;
+    }
+    if (!wlr_seat_client_validate_event_serial(seatClient, serial)) {
+      return;
+    }
+    if (m_server->sessionLocked()
+        || m_server->selectingRegion()
+        || !isPassthrough()
+        || (m_server->overview() != nullptr && m_server->overview()->active())
+        || seat->drag != nullptr) {
+      return;
+    }
+    if (const InputCapture* capture = m_server->inputCapture();
+        capture != nullptr && (capture->capabilities() & 2U) != 0) {
+      return;
+    }
+    if (refreshPointerLock()) {
+      return;
+    }
+
+    // Require both pointer focus on the target surface and keyboard focus on its window so a hovered background
+    // client cannot trap or pull the pointer away from the focused window.
+    if (seat->pointer_state.focused_surface != surface
+        || seat->pointer_state.focused_client != seatClient
+        || !sameConstraintWindow(seat->keyboard_state.focused_surface, surface)) {
+      return;
+    }
+    if (!surface->mapped
+        || surface->current.width <= 0
+        || surface->current.height <= 0
+        || !std::isfinite(sx)
+        || !std::isfinite(sy)
+        || sx < 0.0
+        || sy < 0.0
+        || sx >= surface->current.width
+        || sy >= surface->current.height) {
+      return;
+    }
+    if (m_activeConstraint != nullptr
+        && m_activeConstraint->type == WLR_POINTER_CONSTRAINT_V1_CONFINED
+        && m_activeConstraint->surface == surface
+        && !pixman_region32_empty(&m_activeConstraint->region)
+        && !pixman_region32_contains_point(
+            &m_activeConstraint->region, static_cast<int>(std::floor(sx)), static_cast<int>(std::floor(sy)), nullptr
+        )) {
+      return;
+    }
+
+    const double scale = surfaceScale(surface);
+    double lx = 0;
+    double ly = 0;
+    if (!cursor_detail::surfaceLayoutCoordinates(m_server->scene(), surface, scale, sx, sy, &lx, &ly)) {
+      return;
+    }
+    if (!wlr_output_layout_contains_point(m_server->outputLayout(), nullptr, lx, ly)) {
+      return;
+    }
+
+    if (View* view = View::fromSurface(wlr_surface_get_root_surface(surface));
+        view != nullptr && view->confinePointer() && ruleConstraintEligible(*view)) {
+      if (Output* output = view->currentOutput()) {
+        wlr_box bounds = view->presentedBox();
+        if (wlr_scene_node_coords(&view->sceneTree()->node, &bounds.x, &bounds.y)) {
+          const wlr_box outputBox = output->layoutBox();
+          if (!wlr_box_intersection(&bounds, &bounds, &outputBox) || !wlr_box_contains_point(&bounds, lx, ly)) {
+            return;
+          }
+        }
+      }
+    }
+
+    double targetSx = sx;
+    double targetSy = sy;
+    View* hitView = nullptr;
+    if (!pointerFocusPinned()) {
+      wlr_surface* hitSurface = nullptr;
+      double hitSx = 0;
+      double hitSy = 0;
+      hitView = m_server->viewAt(lx, ly, &hitSurface, &hitSx, &hitSy);
+      if (hitSurface != surface) {
+        return;
+      }
+      targetSx = hitSx;
+      targetSy = hitSy;
+    }
+
+    if (!wlr_cursor_warp(m_cursor, nullptr, lx, ly)) {
+      return;
+    }
+    updateHotCorner();
+    forwardEffectPointer();
+    m_pointerHit.valid = false;
+    updatePointerOutput(false);
+
+    wlr_seat_pointer_notify_motion(seat, monotonicMsec(), targetSx, targetSy);
+    wlr_seat_pointer_notify_frame(seat);
+    updateInteractiveCursor(hitView);
   }
 
 } // namespace umbriel

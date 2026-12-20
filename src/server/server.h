@@ -163,6 +163,7 @@ namespace umbriel {
   class Ipc;
   class CaptureScaleProtocol;
   class OutputRegionCaptureProtocol;
+  class PointerWarpProtocol;
   class ToplevelIconProtocol;
 
   class Server {
@@ -651,6 +652,7 @@ namespace umbriel {
     std::unique_ptr<ColorManager> m_colorManager;
     std::unique_ptr<CaptureScaleProtocol> m_captureScaleProtocol;
     std::unique_ptr<OutputRegionCaptureProtocol> m_outputRegionCaptureProtocol;
+    std::unique_ptr<PointerWarpProtocol> m_pointerWarpProtocol;
     std::unique_ptr<ToplevelIconProtocol> m_toplevelIconProtocol;
     std::unique_ptr<DmabufImplicitBarrier> m_dmabufImplicitBarrier;
     std::unique_ptr<BackgroundEffectManager> m_backgroundEffect;
