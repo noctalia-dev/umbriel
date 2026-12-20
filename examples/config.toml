@@ -66,9 +66,13 @@ files = []
 
 # ==============================================================================
 # Screenshot
-# Standalone captures only. Other tools use their own settings.
+# Hints and dimensions also apply to shell requests. The shell chooses
+# when to freeze, confirm and deliver its own captures.
 # [screenshot]
+# show_region_hint = true
+# show_region_dimensions = true
 # freeze_screen = true
+# confirm_region = true  # Set to false to capture when you release the mouse button.
 # path = "~/Pictures/Screenshots/%Y-%m-%d_%H-%M-%S.png"
 # save_to_file = true
 # copy_to_clipboard = true

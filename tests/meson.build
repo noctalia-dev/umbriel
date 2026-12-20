@@ -313,6 +313,17 @@ foreign_toplevel_client = executable(
   dependencies: [wayland_client_dep],
 )
 
+screenshot_client = executable(
+  'screenshot-client',
+  [
+    'harness/clients/screenshot_client.cpp',
+    screen_capture_client_h,
+    screen_capture_protocol_c,
+    ext_foreign_toplevel_list_protocol_c,
+  ],
+  dependencies: [wayland_client_dep],
+)
+
 toplevel_icon_client = executable(
   'toplevel-icon-client',
   [
@@ -660,6 +671,7 @@ harness_client_targets = [
   drag_client,
   layer_client,
   global_client,
+  screenshot_client,
   data_control_client,
   workspace_client,
   foreign_toplevel_client,

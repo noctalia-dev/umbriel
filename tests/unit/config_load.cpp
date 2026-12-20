@@ -3431,15 +3431,20 @@ UMBRIEL_TEST(screenshotDestinationsReloadIndependently) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
   store.setRootPath(file.path(), true);
-  file.write("[screenshot]\npath = 'shot-%Y.png'\ncopy_to_clipboard = false\nfreeze_screen = false\n");
+  file.write(
+      "[screenshot]\npath = 'shot-%Y.png'\ncopy_to_clipboard = false\n"
+      "freeze_screen = false\nconfirm_region = false\n"
+  );
   CHECK(store.reload().success);
   CHECK(!store.config().screenshot.freezeScreen);
+  CHECK(!store.config().screenshot.confirmRegion);
   CHECK(!store.config().screenshot.copyToClipboard);
   CHECK(store.config().screenshot.saveToFile);
   CHECK_EQ(store.config().screenshot.path, std::string("shot-%Y.png"));
   file.write("[screenshot]\nsave_to_file = false\n");
   CHECK(store.reload().success);
   CHECK(store.config().screenshot.freezeScreen);
+  CHECK(store.config().screenshot.confirmRegion);
   CHECK(store.config().screenshot.copyToClipboard);
   CHECK(!store.config().screenshot.saveToFile);
 }

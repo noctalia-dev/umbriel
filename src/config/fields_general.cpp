@@ -500,6 +500,9 @@ namespace umbriel {
     static const registry::Fields<S> fields{
         registry::text("path", &S::path),
         registry::boolean("freeze_screen", &S::freezeScreen),
+        registry::boolean("confirm_region", &S::confirmRegion),
+        registry::boolean("show_region_hint", &S::showRegionHint),
+        registry::boolean("show_region_dimensions", &S::showRegionDimensions),
         registry::boolean("copy_to_clipboard", &S::copyToClipboard),
         registry::boolean("save_to_file", &S::saveToFile),
     };

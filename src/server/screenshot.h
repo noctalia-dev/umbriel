@@ -4,6 +4,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 struct wl_event_source;
 
@@ -21,14 +22,13 @@ namespace umbriel {
     ~Screenshots();
     void initialize(Server& server);
     bool capture(
-        Server& server, const Keybind& bind, std::string* error, uint32_t serial = 0, bool requireConfirmation = true,
-        bool freeze = true
+        Server& server, const Keybind& bind, std::string* error, const ScreenshotProtocol::Request* request = nullptr
     );
     bool selecting() const { return m_selection != nullptr; }
     void cancelSelection();
-    void receiverDisconnected();
     void key(uint32_t key, uint32_t modifiers);
     void button(uint32_t button, bool pressed);
+    void axis(double delta);
     const char* motion();
     void cancel();
 
@@ -36,16 +36,14 @@ namespace umbriel {
     struct Pending;
     bool start(Server& server);
     bool submit(Pending& pending);
-    void confirm();
+    void confirm(ScreenshotProtocol::Action action = ScreenshotProtocol::Action::Default);
     void finish();
     void clearSelection();
     std::unique_ptr<Pending> m_selection;
     ScreenshotProtocol m_protocol;
     bool m_delegated = false;
-    uint32_t m_serial = 0;
-    KeybindAction m_action{};
-    int m_width = 0;
-    int m_height = 0;
+    ScreenshotProtocol::Action m_action = ScreenshotProtocol::Action::Default;
+    std::vector<ScreenshotProtocol::Frame> m_frames;
 
     Server* m_server = nullptr;
     wl_event_source* m_ready = nullptr;

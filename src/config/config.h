@@ -1372,6 +1372,9 @@ namespace umbriel {
 
     struct Screenshot {
       bool freezeScreen = true;
+      bool confirmRegion = true;
+      bool showRegionHint = true;
+      bool showRegionDimensions = true;
       std::string path = "~/Pictures/Screenshots/%Y-%m-%d_%H-%M-%S.png";
       bool copyToClipboard = true;
       bool saveToFile = true;

@@ -179,7 +179,7 @@ namespace umbriel {
       // it is bound, so each client's decisions must remain stable for its
       // entire connection.
       ClientGlobalPolicy* policy = clientGlobalPolicy(client);
-      if (interfaceName == "umbriel_screenshot_manager_v1") {
+      if (interfaceName == "umbriel_screen_capture_manager_v1") {
         if (!policy->advertiseScreenshots.has_value()) {
           policy->advertiseScreenshots = ScreenshotProtocol::visible(*server, client);
         }

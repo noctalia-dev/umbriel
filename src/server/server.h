@@ -331,6 +331,7 @@ namespace umbriel {
     bool selectingRegion() const { return m_screenshots.selecting(); }
     void regionKey(uint32_t key, uint32_t modifiers) { m_screenshots.key(key, modifiers); }
     void regionButton(uint32_t button, bool pressed) { m_screenshots.button(button, pressed); }
+    void regionAxis(double delta) { m_screenshots.axis(delta); }
     const char* regionMotion() { return m_screenshots.motion(); }
     void spawn(
         const char* command, const char* description = nullptr, bool withActivationToken = false, bool floating = false,
