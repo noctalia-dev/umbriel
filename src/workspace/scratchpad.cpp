@@ -1468,6 +1468,8 @@ namespace umbriel {
     }
     std::erase(m_hidingViews, view);
 
+    // A hidden pad leaves its windows transparent even after the fade ends (scratchpad/named).
+    view->cancelFadeAnimation();
     view->setInScratchpad(false);
     Output* restoreOutput = target != nullptr && target->attached() ? target->group()->output()
                                                                     : m_server->outputFromName(entry.returnOutput);
