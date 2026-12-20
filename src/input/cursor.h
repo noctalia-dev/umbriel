@@ -252,6 +252,8 @@ namespace umbriel {
     // A pointer constraint belongs to the keyboard-focused window; re-evaluate it
     // when that focus changes so a background game cannot trap the pointer.
     void syncConstraintWithKeyboardFocus();
+    // Honor a wp_pointer_warp_v1 request from the client that has pointer focus on `surface`.
+    void warpPointerForClient(wlr_surface* surface, wlr_seat_client* seatClient, double sx, double sy, uint32_t serial);
     // Recompute compositor cursor (mod-held resize/move affordance, or active grab).
     void refreshInteractiveCursor();
     // Re-resolve what lies under a stationary cursor on `output` once its content has settled, so the client under it
@@ -347,7 +349,9 @@ namespace umbriel {
 
     void warpTo(double lx, double ly, bool allowFocusChange);
     void sendRelativeMotion(uint32_t timeMsec, double dx, double dy, double unaccelDx, double unaccelDy);
-    void processMotion(uint32_t timeMsec, double oldX, double oldY, bool allowFocusChange = true);
+    void processMotion(
+        uint32_t timeMsec, double oldX, double oldY, bool allowFocusChange = true, bool allowHotCorner = true
+    );
     void processButton(const void* source, uint32_t timeMsec, uint32_t button, wl_pointer_button_state state);
     void dispatchButton(const void* source, uint32_t timeMsec, uint32_t button, wl_pointer_button_state state);
     // Button stages of dispatchButton, in order. A bool stage returns true when it handled the event and dispatch
@@ -536,6 +540,8 @@ namespace umbriel {
     double surfaceScale(wlr_surface* surface) const;
     bool ruleConstraintApplies(View& view) const;
     bool ruleConstraintEligible(View& view) const;
+    // Layout box the focused window's confine_pointer rule holds the pointer in, while the pointer is in it.
+    std::optional<wlr_box> ruleConfinementBounds() const;
     void confineRuleDelta(double* dx, double* dy);
     TabletToolState* toolState(wlr_tablet_tool* tool);
     void setToolEmulating(TabletToolState* state, bool emulating);
