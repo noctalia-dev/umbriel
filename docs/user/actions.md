@@ -67,15 +67,17 @@ Changing a window stream to an output, or an output stream to a window, is suppo
 
 Output, desktop and window actions capture immediately. Each output or window uses its native pixel size. A combined image follows the desktop layout at the highest output scale, with black gaps. Capture exclusions apply and a protected window cannot be captured directly. Screenshots are unavailable while locked or inactive. The combined image and the sum of the source images must each fit within 67,108,864 pixels.
 
-By default, `screenshot-region` freezes the desktop and waits for Enter or Space after you drag a box. Set [`confirm_region`](configuration.md#screenshot) to `false` to capture on mouse release. Set [`freeze_screen`](configuration.md#screenshot) to `false` to keep the desktop live.
+By default, `screenshot-region` freezes the desktop and waits for confirmation after you drag a box. Press Enter or Space to use the [configured destinations](configuration.md#screenshot). Press Ctrl+C to copy the selection to the clipboard without saving a file, even if `copy_to_clipboard` is `false`. Ctrl+C is unavailable with `--pipe`.
+
+Set [`confirm_region`](configuration.md#screenshot) to `false` to capture on mouse release. Set [`freeze_screen`](configuration.md#screenshot) to `false` to keep the desktop live.
 
 Drag across one or more outputs. While the selection is open, drag inside the box to move it, drag an edge or corner to resize it, or drag outside to start over. The arrow keys move the box by one logical pixel, or ten with Shift. Ctrl+A selects the desktop. Press Escape or right-click to cancel. The selected area uses the highest scale among the outputs it touches.
 
-Umbriel’s own actions and `umbriel msg` always use the [screenshot settings](configuration.md#screenshot) and omit the pointer. To use a shell’s editor or save preferences, bind its screenshot command with `spawn`. Only the requesting client receives the image and the separate pointer, when visible.
+Umbriel’s own actions and `umbriel msg` omit the pointer. To use a shell’s editor or save preferences, bind its screenshot command with `spawn`. Only the requesting client receives the image and the separate pointer, when visible.
 
 With `umbriel_screen_capture_manager_v1`, a shell can also ask Umbriel to restore a selection, pick a display, sample a color or freeze all outputs at their native resolutions for annotation. Click the display or color to choose it. The magnifier shows the sampled color in hex and RGB. Scroll to zoom and use the arrow keys to move one physical pixel, or ten with Shift. Press Escape to cancel.
 
-When a shell asks for region confirmation, press Ctrl+C to request a copy or Ctrl+S to request a file. Enter and Space keep the shell’s delivery settings. Direct screenshot actions and pipes keep their configured destinations.
+When a shell asks for region confirmation, press Ctrl+C to request a copy or Ctrl+S to request a file. Enter and Space keep the shell’s delivery settings.
 
 Replace `DP-1` with a name from `umbriel outputs`.
 
