@@ -1212,15 +1212,16 @@ namespace umbriel {
                                        && bind.wheel == eventDir
                                        && effective == (bind.modifiers | (bind.useMod ? m_server->modKey() : 0));
                                  });
-    // Shift maps vertical wheel travel onto the horizontal axis. Explicit bindings and panels keep their input.
-    if (Overview* overview = m_server->overview();
-        overview != nullptr && overview->active() && (effective == 0 || (shiftWheel && !boundShiftWheel))) {
+    // Shift maps vertical wheel travel onto the horizontal axis. The switcher owns scrolling even with Alt held.
+    if (Overview* overview = m_server->overview(); overview != nullptr
+        && overview->active()
+        && (overview->switching() || effective == 0 || (shiftWheel && !boundShiftWheel))) {
       double sx = 0;
       double sy = 0;
       wlr_surface* surface = nullptr;
       LayerSurface* layer = nullptr;
       m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
-      if (!overviewPassthroughLayer(layer)) {
+      if (overview->switching() || !overviewPassthroughLayer(layer)) {
         if (!overview->interactive()) {
           return;
         }
@@ -1381,7 +1382,7 @@ namespace umbriel {
       wlr_surface* surface = nullptr;
       LayerSurface* layer = nullptr;
       m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
-      if (overviewPassthroughLayer(layer) && surface != nullptr) {
+      if (!overview->switching() && overviewPassthroughLayer(layer) && surface != nullptr) {
         setPointerFocus(surface, sx, sy, timeMsec);
         wlr_seat_pointer_notify_motion(m_server->seat()->wlr(), timeMsec, sx, sy);
         return;
@@ -1806,7 +1807,7 @@ namespace umbriel {
     if (const Overview* overview = m_server->overview(); overview != nullptr
         && overview->active()
         && !m_server->sessionLocked()
-        && (overview->dragging() || !overviewPassthroughLayer(layer))) {
+        && (overview->switching() || overview->dragging() || !overviewPassthroughLayer(layer))) {
       surface = nullptr;
     }
     const bool stale = !pointerFocusPinned() && pointerContentsStale(surface, sx, sy);

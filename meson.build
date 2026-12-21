@@ -1044,6 +1044,8 @@ core_sources = files(
   'src/lock/locked_hint.cpp',
   'src/lock/session_lock.cpp',
   'src/overview/overview.cpp',
+  'src/overview/app_icons.cpp',
+  'src/overview/switcher.cpp',
   'src/overview/mirrors.cpp',
   'src/overview/surface_mirror.cpp',
   'src/overview/spread.cpp',

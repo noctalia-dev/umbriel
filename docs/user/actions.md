@@ -292,11 +292,15 @@ Names, `--index` positions, `--create`, and `--pull` are described in [Workspace
 
 Dragging windows between previews and creating workspaces by dropping into a gap are described in [Workspace overview](workspaces-overview.md). The window spread is described in [Spread overview](spread-overview.md).
 
-| Action                     | Effect                                                     |
-| -------------------------- | ---------------------------------------------------------- |
-| `overview-close`           | Close the workspace overview or window spread              |
-| `overview-open [spread]`   | Open the workspace overview, or the window spread          |
-| `overview-toggle [spread]` | Open or close the workspace overview, or the window spread |
+| Action                                                              | Effect                                                     |
+| ------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `overview-close`                                                    | Close the workspace overview or window spread              |
+| `overview-open [spread]`                                            | Open the workspace overview, or the window spread          |
+| `overview-toggle [spread]`                                          | Open or close the workspace overview, or the window spread |
+| `window-switcher-open`                                              | Open the window switcher                                   |
+| `window-switcher-cycle [all\|output\|workspace\|current] [reverse]` | Step through windows in the switcher                       |
+| `window-switcher-hold [all\|output\|workspace\|current] [reverse]`  | Step through windows and select on modifier release        |
+| `window-switcher-close`                                             | Cancel the window switcher                                 |
 
 ## System
 

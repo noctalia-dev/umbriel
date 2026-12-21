@@ -653,6 +653,13 @@ namespace umbriel {
          KeybindAction::WindowSwapPrevious},
         {"window-swap-right", "", "Swap with the window to the right", KeybindAction::WindowSwapRight},
         {"window-swap-up", "", "Swap with the window above", KeybindAction::WindowSwapUp},
+        {"window-switcher-close", "", "Cancel the window switcher", KeybindAction::WindowSwitcherClose},
+        {"window-switcher-cycle", "[all|output|workspace|current] [reverse]", "Step through windows in the switcher",
+         KeybindAction::WindowSwitcherCycle, ActionArgKind::WindowSwitcher},
+        {"window-switcher-hold", "[all|output|workspace|current] [reverse]",
+         "Step through windows and select on modifier release", KeybindAction::WindowSwitcherHold,
+         ActionArgKind::WindowSwitcher},
+        {"window-switcher-open", "", "Open the window switcher", KeybindAction::WindowSwitcherOpen},
         {"window-toggle-floating", "[<window-id>]", "Float or tile the focused window, or the given window",
          KeybindAction::ToggleFloating, ActionArgKind::OptionalWindowId},
         {"window-toggle-fullscreen", "", "Toggle fullscreen or exit a window covering the focus",
@@ -1145,6 +1152,19 @@ namespace umbriel {
         }
         return QuitArg{.skipConfirmation = !word->empty()};
       }
+      case ActionArgKind::WindowSwitcher: {
+        WindowSwitcherArg arg;
+        for (const auto& word : words) {
+          if (arg.scope.empty() && std::ranges::contains(kSwitcherScopes, word)) {
+            arg.scope = word;
+          } else if (!arg.reverse && word == kSwitcherReverse) {
+            arg.reverse = true;
+          } else {
+            return std::nullopt;
+          }
+        }
+        return arg;
+      }
       case ActionArgKind::OverviewMode: {
         const auto word = optionalWord(words);
         if (!word || (!word->empty() && *word != kOverviewSpreadWord)) {
@@ -1328,6 +1348,14 @@ namespace umbriel {
     add(KeybindAction::ColumnToggleTabbed, XKB_KEY_w);
     // Holding the overview key would thrash open/close.
     add(KeybindAction::OverviewToggle, XKB_KEY_o).repeat = false;
+    for (const bool reverse : {false, true}) {
+      auto& bind = add(KeybindAction::WindowSwitcherHold, XKB_KEY_Tab, WLR_MODIFIER_ALT);
+      bind.useMod = false;
+      if (reverse) {
+        bind.modifiers |= WLR_MODIFIER_SHIFT;
+      }
+      bind.payload = WindowSwitcherArg{.scope = {}, .reverse = reverse};
+    }
 
     for (int index = 0; index < 9; ++index) {
       const uint32_t digit = XKB_KEY_1 + static_cast<uint32_t>(index);

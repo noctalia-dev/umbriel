@@ -37,6 +37,26 @@ Background blur uses `[appearance.blur]`. Workspace previews cast a shadow accor
 
 Every key except `zoom`, the two scroll factors, and `right_button_pan` also applies to the [spread overview](spread-overview.md#settings), which has its own `[overview.spread]` table.
 
+### Window switcher
+
+Hold `Alt` and press `Tab` to step forward, or `Shift+Tab` to step backward. Release `Alt` to focus the selected window. Press `Escape` to cancel. For a switcher that stays open, use `umbriel msg window-switcher-cycle` and press `Enter` to select.
+
+The switcher uses icons provided by windows. If a window supplies only a name or application ID, Umbriel can look up its themed icon through an optional `umbriel-app-icon` executable on `PATH`. Without it, those windows show a generic icon.
+
+The `window-switcher-cycle` and `window-switcher-hold` [actions](actions.md#overview) accept a scope and `reverse` in either order. `all` includes every window, `output` limits the list to the invoking output, `workspace` includes the active workspace on each output, and `current` includes only the invoking output's active workspace. Omit the scope to use the settings below. Add `reverse` to step backward instead of forward.
+
+```toml
+[overview.switcher]
+style = "carousel" # carousel, grid, compact or icons
+mru = false # Order windows by most recent focus.
+show_caption = true # Show the selected window's title.
+show_count = true # Show the position in the list.
+show_app_icon = true
+colorize_icons = false # Tint application icons.
+show_all_outputs = true
+current_workspace_only = false # Limit each included output to its active workspace.
+```
+
 ### Open and navigate
 
 Press `Mod+O` by default, or use an [overview action](actions.md#overview). Opening the overview temporarily hides scratchpads and pinned windows.

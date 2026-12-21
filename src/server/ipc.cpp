@@ -100,7 +100,10 @@ namespace umbriel {
           {"event", "overview"},
           {"data",
            {{"open", overview != nullptr && overview->interactive()},
-            {"mode", overview != nullptr && overview->spread() ? "spread" : "workspaces"}}},
+            {"mode",
+             overview != nullptr && overview->switching()    ? "switcher"
+                 : overview != nullptr && overview->spread() ? "spread"
+                                                             : "workspaces"}}},
       };
     }
 

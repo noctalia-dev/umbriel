@@ -403,6 +403,19 @@ namespace umbriel {
         }
         return arg;
       }
+      case ActionArgKind::WindowSwitcher: {
+        WindowSwitcherArg arg;
+        if (!fields.only({"scope", "reverse"})
+            || !fields.string("scope", false, arg.scope)
+            || !fields.boolean("reverse", arg.reverse)) {
+          return std::nullopt;
+        }
+        if (!arg.scope.empty() && !std::ranges::contains(kSwitcherScopes, arg.scope)) {
+          fields.fail("\"scope\" must be all, output, workspace or current");
+          return std::nullopt;
+        }
+        return arg;
+      }
       case ActionArgKind::OverviewMode: {
         std::string mode;
         if (!fields.only({"mode"}) || !fields.string("mode", false, mode)) {
@@ -585,6 +598,11 @@ namespace umbriel {
           } else if constexpr (std::is_same_v<Arg, QuitArg>) {
             if (arg.skipConfirmation) {
               request["skip_confirmation"] = true;
+            }
+          } else if constexpr (std::is_same_v<Arg, WindowSwitcherArg>) {
+            putIfSet(request, "scope", arg.scope);
+            if (arg.reverse) {
+              request["reverse"] = true;
             }
           } else if constexpr (std::is_same_v<Arg, OverviewModeArg>) {
             if (arg.spread) {
