@@ -789,6 +789,26 @@ static bool test_repeat_frame(struct fixture* fixture) {
   struct wlr_buffer* after_repaint = commit_frame(fixture, scene_output, other, false);
   ok &= check(after_repaint == repainted, "the frame after the repaint repeats it");
 
+  // Composing consumes the ring damage, so a frame that never reaches the output
+  // must not let the next one fall back to the older buffer.
+  wlr_damage_ring_add_whole(&scene_output->damage_ring);
+  struct wlr_output_state dropped;
+  wlr_output_state_init(&dropped);
+  const struct wlr_scene_output_state_options options = {.swapchain = other};
+  ok &= check(wlr_scene_output_build_state(scene_output, &dropped, &options), "dropped frame composes");
+  wlr_output_state_finish(&dropped);
+  struct wlr_buffer* retried = commit_frame(fixture, scene_output, other, false);
+  ok &= check(retried != NULL && retried != after_repaint, "the frame after a dropped composition composes");
+
+  struct wlr_output_state disable;
+  wlr_output_state_init(&disable);
+  wlr_output_state_set_enabled(&disable, false);
+  ok &= check(
+      wlr_output_commit_state(fixture->output, &disable) && scene_output->repeat_buffer == NULL,
+      "a disabled output releases its last buffer"
+  );
+  wlr_output_state_finish(&disable);
+
 out:
   hold_front(NULL);
   if (scene != NULL) {

@@ -2673,9 +2673,10 @@ static void scene_output_handle_commit(struct wl_listener* listener, void* data)
     scene_output_acknowledge_damage(scene_output, state);
     // Only a frame this scene composed may be presented again; a scanned-out
     // client buffer may already belong to its client.
-    const bool composed =
-        state->buffer == scene_output->composed_buffer || state->buffer == scene_output->repeat_buffer;
+    const bool composed = state->buffer == scene_output->composed_buffer;
     scene_output_set_repeat_buffer(scene_output, composed ? state->buffer : NULL);
+  } else if (!scene_output->output->enabled) {
+    scene_output_set_repeat_buffer(scene_output, NULL);
   }
 
   bool force_update =
@@ -3918,6 +3919,8 @@ static bool scene_output_build_state(
   // pass and, on NVIDIA, a driver wait for it.
   struct wlr_swapchain* repeat_swapchain = options->swapchain != NULL ? options->swapchain : output->swapchain;
   if (scene_output->repeat_buffer != NULL
+      // A newer composition that was never committed already consumed the ring damage.
+      && scene_output->repeat_buffer == scene_output->composed_buffer
       && repeat_swapchain != NULL
       && wlr_swapchain_has_buffer(repeat_swapchain, scene_output->repeat_buffer)
       && pixman_region32_empty(&scene_output->pending_commit_damage)
