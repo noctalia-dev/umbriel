@@ -122,7 +122,8 @@ uniform vec4 bar;  // left, top, right, bottom
 uniform vec4 card; // left, right, depth, radius
 uniform vec4 radii;
 uniform vec3 style;  // frame width, border width, reveal plane
-uniform vec4 shadow; // offset, reach, opacity
+uniform vec4 shadow; // offset, softness, detached
+uniform vec4 shadow_color;
 uniform vec4 tint;
 uniform vec4 outline;
 
@@ -184,16 +185,35 @@ float shell_distance(vec2 p) {
   return d;
 }
 
+vec2 erf(vec2 x);
+float roundedBoxShadow(vec2 lower, vec2 upper, vec2 point, float sigma, float corner_radius);
+
+float shell_shadow(vec2 p) {
+  float reach = shadow.z;
+  if (reach <= 0.0) {
+    return clamp(0.5 - shell_distance(p), 0.0, 1.0);
+  }
+  if (shadow.w != 0.0) {
+    if (any(lessThan(p, bar.xy - reach)) || any(greaterThan(p, bar.zw + reach))) {
+      return 0.0;
+    }
+    return roundedBoxShadow(bar.xy, bar.zw, p, 0.5 * reach, radii.x);
+  }
+  // Approximate the compound silhouette by a half-plane at its nearest edge, with the same sigma.
+  float d = shell_distance(p);
+  return d > reach ? 0.0 : 0.5 - 0.5 * erf(vec2(d * sqrt(2.0) / reach)).x;
+}
+
 vec4 shell_pixel(vec4 backdrop) {
   vec2 p = (local * vec3(gl_FragCoord.xy, 1.0)).xy;
   float d = shell_distance(p);
   float coverage = clamp(0.5 - d, 0.0, 1.0);
-  float shade =
-      shadow.w > 0.0 ? shadow.w * (1.0 - smoothstep(-shadow.z, shadow.z, shell_distance(p - shadow.xy))) : 0.0;
   vec4 fill = tint + backdrop * (1.0 - tint.a);
   float stroke = coverage - clamp(0.5 - d - style.y, 0.0, 1.0);
   vec4 pixel = fill * coverage + (outline - fill * outline.a) * stroke;
-  pixel.a += (1.0 - coverage) * shade;
+  if (coverage < 1.0 && shadow_color.a > 0.0) {
+    pixel += shadow_color * ((1.0 - coverage) * shell_shadow(p - shadow.xy));
+  }
   return pixel * clamp(style.z - p.y + 0.5, 0.0, 1.0);
 }
 #endif

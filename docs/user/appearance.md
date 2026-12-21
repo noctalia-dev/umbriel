@@ -38,7 +38,7 @@ Colors use `#RRGGBB` or `#RRGGBBAA`.
 | `error`            | Error text and confirmation borders.                                    |
 | `insert_hint`      | Drop-target preview during dragging.                                    |
 | `backdrop`         | Fullscreen background and RGB color of the opaque emergency lock blank. |
-| `shadow`           | Window shadow color.                                                    |
+| `shadow`           | Window and shell shadow color and opacity.                              |
 
 ### Border colors
 
@@ -173,13 +173,14 @@ offset_x = 2
 offset_y = 2
 ```
 
-| Key        | Default | Description                                     |
-| ---------- | ------- | ----------------------------------------------- |
-| `enabled`  | `true`  | Draw shadows behind tiled and floating windows. |
-| `softness` | `10`    | Blur softness from 0 to 200.                    |
-| `offset_x` | `2`     | Horizontal offset from -200 to 200.             |
-| `offset_y` | `2`     | Vertical offset from -200 to 200.               |
+| Key        | Default | Description                         |
+| ---------- | ------- | ----------------------------------- |
+| `enabled`  | `true`  | Draw window and shell shadows.      |
+| `softness` | `10`    | Blur softness from 0 to 200.        |
+| `offset_x` | `2`     | Horizontal offset from -200 to 200. |
+| `offset_y` | `2`     | Vertical offset from -200 to 200.   |
 
+- Bars, panels, and popups that request a shadow use the same settings and `colors.shadow` as windows. Setting `enabled = false` hides their shadows even if the shell requests them.
 - A window's shadow falls on overlapping floating, pinned, and scratchpad windows below it. Tiled windows never shadow each other.
 - Fullscreen windows have no shadow.
 - A [window rule](window-rules-appearance.md#borders-corners-and-shadow) can turn the shadow on or off for matching windows.

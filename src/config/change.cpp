@@ -260,7 +260,10 @@ namespace umbriel {
             || before.colors != after.colors
             || before.windowRules != after.windowRules
             || focusAppearance,
-        .layerEffects = sceneBlur || before.layerRules != after.layerRules,
+        .layerEffects = sceneBlur
+            || before.appearance.shadow != after.appearance.shadow
+            || before.colors.shadow != after.colors.shadow
+            || before.layerRules != after.layerRules,
         .animation = before.animation != after.animation,
         .input = before.input != after.input || before.hotCorners != after.hotCorners,
         .overviewPresentation = before.overview != after.overview || before.colors != after.colors,
