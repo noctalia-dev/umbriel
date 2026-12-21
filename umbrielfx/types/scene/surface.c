@@ -15,6 +15,7 @@
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_presentation_time.h>
 #include <wlr/types/wlr_single_pixel_buffer_v1.h>
+#include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/region.h>
 #include <wlr/util/transform.h>
 
@@ -460,6 +461,24 @@ static void surface_reconfigure(struct wlr_scene_surface* scene_surface) {
     wlr_region_scale(&scaled, &opaque, (float)(1.0 / scale));
     pixman_region32_fini(&opaque);
     opaque = scaled;
+  }
+
+  // A popup can paint its own outline up to the last pixel of a fractional
+  // viewport. Keep that whole raster for sampling and damage. An interior
+  // crop still has to exclude the client's margins.
+  scene_buffer->independent_size = state->viewport.has_src
+      && wlr_box_empty(&scene_surface->clip)
+      && src_box.x == 0
+      && src_box.y == 0
+      && src_box.width >= 1
+      && src_box.height >= 1
+      && ceil(src_box.width) == state->buffer_width
+      && ceil(src_box.height) == state->buffer_height
+      && (src_box.width != state->buffer_width || src_box.height != state->buffer_height)
+      && wlr_xdg_popup_try_from_wlr_surface(surface) != NULL;
+  if (scene_buffer->independent_size) {
+    src_box.width = round(src_box.width);
+    src_box.height = round(src_box.height);
   }
 
   wlr_scene_buffer_set_opaque_region(scene_buffer, &opaque);

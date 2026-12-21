@@ -379,6 +379,8 @@ struct wlr_scene_buffer {
   uint64_t capture_outputs;
   // Sample against fractional presentation geometry instead of its rounded raster bounds.
   bool continuous_sampling;
+  // A standalone popup rounds its raster size independently of its position.
+  bool independent_size;
   // Fixed desktop destination extent in source-buffer axes, for continuous mirrors.
   int sampling_reference_width, sampling_reference_height;
 };

@@ -200,19 +200,33 @@ static struct wlr_fbox node_output_box(
 
 void transform_node_box(struct wlr_box* box, const struct render_data* data, struct wlr_scene_node* node) {
   const struct scene_presentation map = scene_presentation_transform(node);
-  if (!map.active) {
+  // Adjacent layout boxes share rounded edges. A popup has no shared
+  // edges, so a change of position must not add or remove a row or column.
+  const bool independent = node->type == WLR_SCENE_NODE_BUFFER && wlr_scene_buffer_from_node(node)->independent_size;
+  if (!map.active && !independent) {
     transform_output_box(box, data);
     return;
   }
-  const struct wlr_fbox presented = node_output_box(box, data, &map);
-  const int x = round(presented.x);
-  const int y = round(presented.y);
-  *box = (struct wlr_box){
-      x,
-      y,
-      round(presented.x + presented.width) - x,
-      round(presented.y + presented.height) - y,
-  };
+  if (independent && !map.active) {
+    const int width = round(box->width * data->scale);
+    const int height = round(box->height * data->scale);
+    *box = (struct wlr_box){
+        box->x + box->width == data->logical.width ? data->trans_width - width : round(box->x * data->scale),
+        box->y + box->height == data->logical.height ? data->trans_height - height : round(box->y * data->scale),
+        width,
+        height,
+    };
+  } else {
+    const struct wlr_fbox presented = node_output_box(box, data, &map);
+    const int x = round(presented.x);
+    const int y = round(presented.y);
+    *box = (struct wlr_box){
+        x,
+        y,
+        round(presented.x + presented.width) - x,
+        round(presented.y + presented.height) - y,
+    };
+  }
   wlr_box_transform(box, box, wlr_output_transform_invert(data->transform), data->trans_width, data->trans_height);
   box->x += data->capture_x;
   box->y += data->capture_y;
