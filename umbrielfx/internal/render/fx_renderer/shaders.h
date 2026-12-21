@@ -256,5 +256,6 @@ struct blur2_composite_shader {
 };
 
 bool link_blur2_composite_program(struct blur2_composite_shader* shader, bool effects, bool corners);
+bool link_shell_composite_program(struct blur2_composite_shader* shader);
 
 #endif

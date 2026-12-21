@@ -320,6 +320,16 @@ if build_tests
     suite: 'umbrielfx',
   )
 
+  shell_composite_test = executable(
+    'umbrielfx-shell-composite-test', 'tests/shell_composite.c',
+    c_args: umbrielfx_c_args,
+    dependencies: umbrielfx_deps,
+    include_directories: [umbrielfx_inc, umbrielfx_internal_inc],
+    link_with: umbrielfx_lib,
+    build_by_default: false,
+  )
+  test('shell-composite', shell_composite_test, suite: 'umbrielfx')
+
   umbrielfx_effects_test = executable(
     'umbrielfx-effects-test',
     'tests/effects.c',

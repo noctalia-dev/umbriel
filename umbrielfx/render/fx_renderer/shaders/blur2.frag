@@ -114,6 +114,43 @@ float corner_alpha(
 #endif
 #endif
 
+#if COMPOSITE == 2
+// Physical coordinates: bar depth, perimeter width, corner radius, shadow reach.
+uniform vec4 shell;
+uniform vec4 card; // left, right, revealed depth, shadow offset
+uniform vec2 extent;
+uniform vec4 tint;
+uniform vec4 outline;
+
+float shell_distance(vec2 p) {
+  float r = shell.z;
+  float y = p.y - shell.x;
+  float x = max(card.x - p.x, p.x - card.y);
+  float k = min(r, 0.5 * card.z);
+  // Opposite quarter circles meet a straight side. At zero reveal this reduces to the bar edge.
+  vec2 end = vec2(x, y - card.z) + k;
+  float d = y < k ? k - length(max(vec2(k - x, k - y), 0.0)) : length(max(end, 0.0)) + min(max(end.x, end.y), 0.0) - k;
+  d = min(y, d);
+  if (shell.y > 0.0) {
+    vec2 q = min(p, extent - p) - shell.y;
+    q.y = min(y, extent.y - p.y - shell.y);
+    float hole = r - length(max(vec2(r) - q, 0.0));
+    d = min(d, min(hole, min(q.x, q.y)));
+  }
+  return d;
+}
+
+vec4 shell_pixel(vec4 backdrop) {
+  vec2 p = gl_FragCoord.xy;
+  float d = shell_distance(p);
+  float coverage = clamp(0.5 - d, 0.0, 1.0);
+  float shadow = 0.45 * (1.0 - smoothstep(-shell.w, shell.w, shell_distance(p - vec2(0.0, card.w))));
+  vec3 fill = mix(backdrop.rgb, tint.rgb, tint.a);
+  fill = mix(fill, outline.rgb, outline.a * clamp(d + 1.5, 0.0, 1.0));
+  return vec4(fill * coverage, coverage + (1.0 - coverage) * shadow);
+}
+#endif
+
 vec4 sample_texel(vec2 uv) { return texture2D(tex, clamp(uv, sample_bounds.xy, sample_bounds.zw)); }
 
 void main() {
@@ -162,6 +199,8 @@ void main() {
       clip_radius_bottom_right
   );
   gl_FragColor = color * alpha * quad_corner_alpha * clip_corner_alpha;
+#elif COMPOSITE == 2
+  gl_FragColor = shell_pixel(color) * alpha;
 #else
   gl_FragColor = color * alpha;
 #endif
