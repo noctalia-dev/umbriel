@@ -194,8 +194,10 @@ namespace umbriel {
       static const registry::Fields<A::WindowsResize> windowsResize = timelineFields<A::WindowsResize>({
           registry::boolean("enabled", &A::WindowsResize::enabled),
       });
-      static const registry::Fields<A::Workspaces> workspaces =
-          eventFields<A::Workspaces>({styleField<A::Workspaces>({"slide", "reveal"})});
+      static const registry::Fields<A::Workspaces> workspaces = eventFields<A::Workspaces>({
+          styleField<A::Workspaces>({"slide", "reveal"}),
+          boolean("slide_wallpaper", &A::Workspaces::slideWallpaper),
+      });
       static const registry::Fields<A::Overview> overview = [] {
         auto fields = eventFields<A::Overview>({});
         fields.push_back(curveField("workspace_curve", &A::Overview::workspaceCurve));

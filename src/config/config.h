@@ -98,7 +98,7 @@ namespace umbriel {
           &DropZoneActions::left,       &DropZoneActions::right,       &DropZoneActions::top,
           &DropZoneActions::bottom,     &DropZoneActions::topLeft,     &DropZoneActions::topRight,
           &DropZoneActions::bottomLeft, &DropZoneActions::bottomRight,
-  };
+      };
 
   // How a tab bar meets its window.
   enum class TabBarAttach : uint8_t {
@@ -1118,6 +1118,7 @@ namespace umbriel {
         std::string style = "slide";
         std::string effect;
         bool enabled = true;
+        bool slideWallpaper = true;
         int durationMs = 250;
         AnimationCurve curve{.easing = Easing::Spring, .spring = {.damping = 1.0, .stiffness = 800.0}};
         bool operator==(const Workspaces&) const = default;

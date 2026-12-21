@@ -5,7 +5,9 @@
 #include "input/cursor.h"
 #include "output/output.h"
 #include "overview/overview.h"
+#include "overview/surface_mirror.h"
 #include "scene/effect_registry.h"
+#include "server/color_manager.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "workspace/scratchpad.h"
@@ -74,6 +76,22 @@ namespace umbriel {
       return resolveUnnamedWorkspaceLayout(config(), output->identity(), index);
     }
   } // namespace
+
+  struct WorkspaceGroup::SlideWallpaperMirror {
+    WorkspaceGroup* group = nullptr;
+    wlr_surface* surface = nullptr;
+    wlr_scene_buffer* live = nullptr;
+    wl_listener liveDestroy{};
+    std::unique_ptr<SurfaceMirror> mirror;
+    std::vector<wlr_scene_buffer*> copies;
+
+    ~SlideWallpaperMirror() {
+      if (live != nullptr) {
+        wl_list_remove(&liveDestroy.link);
+        live = nullptr;
+      }
+    }
+  };
 
   WorkspaceGroup::WorkspaceGroup(Server& server, Output& output) : m_server(&server), m_output(&output) {
     m_server->registerAnimatable(this);
@@ -883,7 +901,236 @@ namespace umbriel {
     }
   }
 
+  namespace {
+    struct SlideWallpaperSource {
+      wlr_surface* surface = nullptr;
+      wlr_scene_buffer* live = nullptr;
+      wlr_scene_node* policySource = nullptr;
+      int x = 0;
+      int y = 0;
+      int width = 0;
+      int height = 0;
+    };
+
+    void collectSlideWallpaperSources(
+        wlr_scene_tree* tree, int offsetX, int offsetY, wlr_scene_node* policySource,
+        std::vector<SlideWallpaperSource>& out
+    ) {
+      wlr_scene_node* child = nullptr;
+      wl_list_for_each(child, &tree->children, link) {
+        if (!child->enabled) {
+          continue;
+        }
+        wlr_scene_node* sourceNode = policySource != nullptr ? policySource : child;
+        if (child->type == WLR_SCENE_NODE_TREE) {
+          collectSlideWallpaperSources(
+              wlr_scene_tree_from_node(child), offsetX + child->x, offsetY + child->y, sourceNode, out
+          );
+          continue;
+        }
+        if (child->type != WLR_SCENE_NODE_BUFFER) {
+          continue;
+        }
+        wlr_scene_buffer* buffer = wlr_scene_buffer_from_node(child);
+        wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(buffer);
+        if (sceneSurface == nullptr || sceneSurface->surface == nullptr || sceneSurface->surface->buffer == nullptr) {
+          continue;
+        }
+        int width = 0;
+        int height = 0;
+        wlr_scene_surface_get_size(sceneSurface, &width, &height);
+        if (width <= 0 || height <= 0) {
+          width = sceneSurface->surface->current.width;
+          height = sceneSurface->surface->current.height;
+        }
+        if (width <= 0 || height <= 0) {
+          continue;
+        }
+        out.push_back({
+            .surface = sceneSurface->surface,
+            .live = buffer,
+            .policySource = sourceNode,
+            .x = offsetX + child->x,
+            .y = offsetY + child->y,
+            .width = width,
+            .height = height,
+        });
+      }
+    }
+  } // namespace
+
+  void WorkspaceGroup::onSlideWallpaperCommit(void* owner) {
+    auto* entry = static_cast<SlideWallpaperMirror*>(owner);
+    if (entry == nullptr || entry->group == nullptr || entry->mirror == nullptr || entry->surface == nullptr) {
+      return;
+    }
+    entry->mirror->sync(entry->live, entry->group->m_server->colorManager());
+    int width = 0;
+    int height = 0;
+    if (wlr_scene_surface* sceneSurface =
+            entry->live != nullptr ? wlr_scene_surface_try_from_buffer(entry->live) : nullptr) {
+      wlr_scene_surface_get_size(sceneSurface, &width, &height);
+    }
+    if (width <= 0 || height <= 0) {
+      width = entry->surface->current.width;
+      height = entry->surface->current.height;
+    }
+    if (width > 0 && height > 0) {
+      for (wlr_scene_buffer* copy : entry->copies) {
+        wlr_scene_buffer_set_dest_size(copy, width, height);
+        if (entry->live != nullptr) {
+          wlr_scene_buffer_set_opacity(copy, entry->live->opacity);
+        }
+      }
+    }
+  }
+
+  void WorkspaceGroup::onSlideWallpaperDestroy(void* owner) {
+    auto* entry = static_cast<SlideWallpaperMirror*>(owner);
+    if (entry == nullptr || entry->group == nullptr) {
+      return;
+    }
+    WorkspaceGroup* group = entry->group;
+    std::erase_if(group->m_slide.wallpaperMirrors, [entry](const auto& item) { return item.get() == entry; });
+    if (group->m_slide.wallpaperMirrors.empty()) {
+      group->endSlideWallpaper();
+    }
+  }
+
+  void WorkspaceGroup::beginSlideWallpaper() {
+    endSlideWallpaper();
+    if (m_slide.reveal != nullptr
+        || !config().animation.workspaces.slideWallpaper
+        || m_output == nullptr
+        || m_output->wlr() == nullptr) {
+      return;
+    }
+    wlr_scene_tree* bgLayer = m_output->layerTree(ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND);
+    if (bgLayer == nullptr || !bgLayer->node.enabled) {
+      return;
+    }
+    std::vector<SlideWallpaperSource> sources;
+    collectSlideWallpaperSources(bgLayer, 0, 0, nullptr, sources);
+    if (sources.empty()) {
+      return;
+    }
+    int physicalWidth = 0;
+    int physicalHeight = 0;
+    wlr_output_transformed_resolution(m_output->wlr(), &physicalWidth, &physicalHeight);
+    if (physicalWidth <= 0 || physicalHeight <= 0) {
+      return;
+    }
+    const wlr_box layerArea{
+        .x = 0,
+        .y = 0,
+        .width = static_cast<int>(std::ceil(static_cast<double>(physicalWidth) / m_output->wlr()->scale)),
+        .height = static_cast<int>(std::ceil(static_cast<double>(physicalHeight) / m_output->wlr()->scale)),
+    };
+    m_slide.wallpaperRoot =
+        wlr_scene_tree_create(m_server->sceneRoots().shellLayer(ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND));
+    if (m_slide.wallpaperRoot == nullptr) {
+      return;
+    }
+    wlr_scene_node_set_position(&m_slide.wallpaperRoot->node, bgLayer->node.x, bgLayer->node.y);
+    wlr_scene_tree_set_clip(m_slide.wallpaperRoot, &layerArea);
+    m_slide.wallpaperBase = wlr_scene_tree_create(m_slide.wallpaperRoot);
+    if (m_slide.previous != nullptr) {
+      m_slide.wallpaperPrevious = wlr_scene_tree_create(m_slide.wallpaperRoot);
+    }
+    if (m_slide.next != nullptr) {
+      m_slide.wallpaperNext = wlr_scene_tree_create(m_slide.wallpaperRoot);
+    }
+    if (m_slide.wallpaperBase == nullptr) {
+      endSlideWallpaper();
+      return;
+    }
+    m_slide.wallpaperMirrors.reserve(sources.size());
+    for (const SlideWallpaperSource& source : sources) {
+      auto entry = std::make_unique<SlideWallpaperMirror>();
+      entry->group = this;
+      entry->surface = source.surface;
+      entry->live = source.live;
+      if (entry->live != nullptr) {
+        entry->liveDestroy.notify = [](wl_listener* listener, void* /*data*/) {
+          SlideWallpaperMirror* mirror = nullptr;
+          mirror = wl_container_of(listener, mirror, liveDestroy);
+          wl_list_remove(&mirror->liveDestroy.link);
+          mirror->live = nullptr;
+        };
+        wl_signal_add(&entry->live->node.events.destroy, &entry->liveDestroy);
+      }
+      entry->mirror = std::make_unique<SurfaceMirror>(
+          source.surface, SurfaceMirrorOwner{onSlideWallpaperCommit, onSlideWallpaperDestroy, entry.get()}
+      );
+      for (wlr_scene_tree* slot : {m_slide.wallpaperBase, m_slide.wallpaperPrevious, m_slide.wallpaperNext}) {
+        if (slot == nullptr) {
+          continue;
+        }
+        wlr_scene_buffer* copy = entry->mirror->addCopy(slot);
+        if (copy == nullptr) {
+          continue;
+        }
+        wlr_scene_node_set_position(&copy->node, source.x, source.y);
+        wlr_scene_buffer_set_dest_size(copy, source.width, source.height);
+        wlr_scene_buffer_set_opacity(copy, source.live->opacity);
+        if (source.policySource != nullptr) {
+          static_cast<void>(umbrielfx_scene_node_share_capture_policy(&copy->node, source.policySource));
+        }
+        entry->copies.push_back(copy);
+      }
+      entry->mirror->sync(source.live, m_server->colorManager());
+      m_slide.wallpaperMirrors.push_back(std::move(entry));
+    }
+    wlr_scene_node_set_enabled(&bgLayer->node, false);
+    m_slide.wallpaperHidLayer = true;
+  }
+
+  void WorkspaceGroup::updateSlideWallpaper(double progress) {
+    if (m_slide.wallpaperRoot == nullptr) {
+      return;
+    }
+    const double extent = m_slide.extent;
+    const bool horizontal = m_workspaceAxis == WorkspaceAxis::Horizontal;
+    const auto placeSlot = [horizontal, extent](wlr_scene_tree* slot, double displacement) {
+      if (slot == nullptr) {
+        return;
+      }
+      const bool visible = std::abs(displacement) < extent;
+      wlr_scene_node_set_enabled(&slot->node, visible);
+      if (!visible) {
+        return;
+      }
+      const double dx = horizontal ? displacement : 0.0;
+      const double dy = horizontal ? 0.0 : displacement;
+      const int ix = static_cast<int>(std::lround(dx));
+      const int iy = static_cast<int>(std::lround(dy));
+      wlr_scene_node_set_position(&slot->node, ix, iy);
+      static_cast<void>(wlr_scene_node_set_fractional_transform(&slot->node, dx - ix, dy - iy, 1.0, 1.0));
+    };
+    placeSlot(m_slide.wallpaperBase, -progress * extent);
+    placeSlot(m_slide.wallpaperNext, (1.0 - progress) * extent);
+    placeSlot(m_slide.wallpaperPrevious, (-1.0 - progress) * extent);
+  }
+
+  void WorkspaceGroup::endSlideWallpaper() {
+    m_slide.wallpaperMirrors.clear();
+    if (m_slide.wallpaperRoot != nullptr) {
+      wlr_scene_node_destroy(&m_slide.wallpaperRoot->node);
+      m_slide.wallpaperRoot = nullptr;
+      m_slide.wallpaperBase = nullptr;
+      m_slide.wallpaperPrevious = nullptr;
+      m_slide.wallpaperNext = nullptr;
+    }
+    if (m_slide.wallpaperHidLayer && m_output != nullptr) {
+      if (wlr_scene_tree* bgLayer = m_output->layerTree(ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND)) {
+        wlr_scene_node_set_enabled(&bgLayer->node, true);
+      }
+    }
+    m_slide.wallpaperHidLayer = false;
+  }
+
   void WorkspaceGroup::slideFinish() {
+    endSlideWallpaper();
     abandonReveal();
     m_slideAnim.snap(0.0);
     if (m_slide.base != nullptr) {
@@ -962,6 +1209,7 @@ namespace umbriel {
       m_slide.next->showSwitchViews();
       m_slide.next->arrange(false);
     }
+    beginSlideWallpaper();
     slideApply(start);
     return true;
   }
@@ -986,6 +1234,7 @@ namespace umbriel {
     if (m_slide.previous != nullptr) {
       offset(m_slide.previous, (-1.0 - progress) * extent);
     }
+    updateSlideWallpaper(progress);
     wlr_output_schedule_frame(m_output->wlr());
   }
 
@@ -1128,6 +1377,7 @@ namespace umbriel {
     }
     m_slide.base->beginSwitchTransition();
     workspace->beginSwitchTransition();
+    beginSlideWallpaper();
     slideApply(0.0);
     slideSettle(sign);
   }

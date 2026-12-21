@@ -34,6 +34,7 @@ curve = "spring:1,900"
 
 [animation.workspaces]
 style = "slide"
+slide_wallpaper = true
 enabled = true
 curve = "spring:1,800"
 
@@ -85,7 +86,7 @@ Each event other than `windows_drag` also accepts `enabled`, `duration_ms`, and 
 | `[animation.windows_move]`     | none                                                                | Position during moves, reflow, maximize, and restore       |
 | `[animation.windows_resize]`   | none, and no `effect`                                               | Size during the same changes                               |
 | `[animation.windows_opacity]`  | none, and no `effect`                                               | Focus changes to window-rule opacity and backdrop blur     |
-| `[animation.workspaces]`       | `style`                                                             | Workspace switching                                        |
+| `[animation.workspaces]`       | `style`, `slide_wallpaper`                                          | Workspace switching                                        |
 | `[animation.overview]`         | `workspace_curve`                                                   | Overview opening, closing, and filmstrip movement          |
 | `[animation.scratchpad]`       | `dim`, `blur`, `blur_strength`                                      | Scratchpad show and hide, and its backdrop                 |
 | `[animation.dialogs]`          | `dim`, and no `effect`                                              | Shade over a window while a modal dialog is attached to it |
