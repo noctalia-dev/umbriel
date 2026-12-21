@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="umbriel_shell_material_v1">
-  <interface name="umbriel_shell_material_manager_v1" version="1">
-    <description summary="shared layer surface decoration">
+  <interface name="umbriel_shell_material_manager_v1" version="2">
+    <description summary="shell surface decoration">
       A client draws its contents on transparent layer surfaces. The compositor
       draws their common backdrop before drawing any of the joined contents.
     </description>
@@ -11,8 +11,8 @@
       <arg name="surface" type="object" interface="wl_surface"/>
     </request>
   </interface>
-  <interface name="umbriel_shell_material_v1" version="1">
-    <description summary="decoration state for one layer surface">
+  <interface name="umbriel_shell_material_v1" version="2">
+    <description summary="decoration state for one shell surface">
       Setters replace pending state on the next wl_surface.commit. Geometry
       is surface-local in logical units, excluding shadows and corner flares.
       Colors are unpremultiplied sRGB in 0xRRGGBBAA order.
@@ -73,6 +73,16 @@
       <arg name="shadow_y" type="fixed"/>
       <arg name="blur" type="uint"/>
       <arg name="depth" type="fixed" summary="clip distance from the named edge, including shadow"/>
+    </request>
+    <request name="set_popup_shadow" since="2">
+      <description summary="shadow around the committed xdg_popup window geometry">
+        The client paints the card and its contents. The compositor draws only
+        the exterior shadow, which does not affect placement or input.
+      </description>
+      <arg name="radius" type="fixed"/>
+      <arg name="alpha" type="fixed"/>
+      <arg name="offset_x" type="fixed"/>
+      <arg name="offset_y" type="fixed"/>
     </request>
   </interface>
 </protocol>

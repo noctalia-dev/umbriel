@@ -245,6 +245,32 @@ static bool run(struct fixture* f, bool preview) {
     );
     ok &= check(pixels[150][192][2] == 0 && pixels[100][100][2] == 0, "detached reveal and rounded corner");
   }
+  // A popup contributes an exterior shadow only, at a nonzero origin on the output.
+  wlr_scene_node_destroy(&blur->node);
+  blur = wlr_scene_blur_create(&scene->tree, 220, 124);
+  wlr_scene_node_set_position(&blur->node, 90, 88);
+  m = (struct fx_shell_material){
+      .x = 10,
+      .y = 12,
+      .width = 200,
+      .height = 100,
+      .radius = 20,
+      .detached = true,
+      .reveal = 112,
+      .shadow_alpha = 1,
+      .shadow_y = 2,
+  };
+  wlr_scene_blur_set_shell_material(blur, &m);
+  ok &= draw(f, out, chain, false);
+  const uint8_t shade = pixels[204][204][0];
+  ok &= check(shade < 255 && pixels[199][204][0] == 255, "popup shadow excludes card interior");
+  ok &= check(pixels[212][204][0] == 255 && pixels[204][192][0] == 0, "popup leaves sharp backdrop beyond reach");
+  wlr_scene_blur_set_alpha(blur, 0.5f);
+  ok &= draw(f, out, chain, false);
+  ok &= check(pixels[204][204][0] > shade && pixels[204][204][0] < 255, "popup fade damages its shadow");
+  wlr_scene_node_destroy(&blur->node);
+  ok &= draw(f, out, chain, false);
+  ok &= check(pixels[204][204][0] == 255, "popup removal restores backdrop");
   wlr_scene_node_destroy(&scene->tree.node);
   wlr_swapchain_destroy(chain);
   return ok;

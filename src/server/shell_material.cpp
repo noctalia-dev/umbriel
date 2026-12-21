@@ -14,7 +14,7 @@
 namespace umbriel::shellMaterial {
   namespace {
     using Material = fx_shell_material;
-    enum class Role { None, Bar, Panel, Detached };
+    enum class Role { None, Bar, Panel, Detached, Popup };
 
     // Only values cross a cached commit. A destroyed host can never alias a new wl_surface at the same address.
     struct State {
@@ -215,6 +215,26 @@ namespace umbriel::shellMaterial {
       item->set({.role = Role::Panel, .host = host->id, .material = m});
     }
 
+    void
+    setPopupShadow(wl_client*, wl_resource* resource, wl_fixed_t radius, wl_fixed_t alpha, wl_fixed_t x, wl_fixed_t y) {
+      auto* item = owner(resource);
+      if (!item
+          || radius < 0
+          || alpha < 0
+          || alpha > wl_fixed_from_int(1)
+          || std::abs(logical(x)) > 16
+          || std::abs(logical(y)) > 16) {
+        return;
+      }
+      Material m{};
+      m.detached = true;
+      m.radius = logical(radius);
+      m.shadow_alpha = logical(alpha);
+      m.shadow_x = logical(x);
+      m.shadow_y = logical(y);
+      item->set({.role = Role::Popup, .material = m});
+    }
+
     void clear(wl_client*, wl_resource* resource) {
       if (auto* item = owner(resource)) {
         item->set({});
@@ -232,7 +252,12 @@ namespace umbriel::shellMaterial {
 
     void getMaterial(wl_client* client, wl_resource* manager, uint32_t id, wl_resource* target) {
       static constexpr struct umbriel_shell_material_v1_interface impl{
-          .destroy = destroy, .set_bar = setBar, .set_panel = setPanel, .clear = clear, .set_detached = setDetached
+          .destroy = destroy,
+          .set_bar = setBar,
+          .set_panel = setPanel,
+          .clear = clear,
+          .set_detached = setDetached,
+          .set_popup_shadow = setPopupShadow
       };
       auto* surface = wlr_surface_from_resource(target);
       if (!surface || wl_resource_get_client(target) != client) {
@@ -247,7 +272,8 @@ namespace umbriel::shellMaterial {
         wl_resource_post_error(manager, WL_DISPLAY_ERROR_INVALID_OBJECT, "surface already has a material");
         return;
       }
-      item->resource = wl_resource_create(client, &umbriel_shell_material_v1_interface, 1, id);
+      item->resource =
+          wl_resource_create(client, &umbriel_shell_material_v1_interface, wl_resource_get_version(manager), id);
       if (!item->resource) {
         wl_client_post_no_memory(client);
         return;
@@ -255,11 +281,12 @@ namespace umbriel::shellMaterial {
       wl_resource_set_implementation(item->resource, &impl, item, release);
     }
 
-    void bind(wl_client* client, void*, uint32_t, uint32_t id) {
+    void bind(wl_client* client, void*, uint32_t version, uint32_t id) {
       static constexpr struct umbriel_shell_material_manager_v1_interface impl{
           .destroy = destroy, .get_material = getMaterial
       };
-      auto* manager = wl_resource_create(client, &umbriel_shell_material_manager_v1_interface, 1, id);
+      auto* manager =
+          wl_resource_create(client, &umbriel_shell_material_manager_v1_interface, static_cast<int>(version), id);
       if (!manager) {
         wl_client_post_no_memory(client);
         return;
@@ -454,23 +481,31 @@ namespace umbriel::shellMaterial {
           && a.reveal == b.reveal;
     }
 
-    void show(Output& output, wlr_scene_tree* tree, Surface& item, Material m, int width, int height) {
-      const auto& blur = config().appearance.blur;
-      m.blur = m.blur && blur.enabled && blur.clientRequests && m.tint[3] < 1;
-      m.frame = std::min(m.frame, 0.5F * static_cast<float>(std::min(width, height)));
+    bool ensureNode(Surface& item, wlr_scene_tree* tree) {
       auto*& node = item.node;
       if (!node) {
-        // Start empty: publishing an unclipped output-sized node would damage the entire frame on first reveal.
+        // Publish only after the material, clip and size agree.
         node = wlr_scene_blur_create(tree, 0, 0);
         if (!node) {
           wl_client_post_no_memory(wl_resource_get_client(item.synced.surface->resource));
-          return;
+          return false;
         }
         wlr_scene_node_set_enabled(&node->node, false);
         item.nodeDestroy.notify = nodeDestroyed;
         wl_signal_add(&node->node.events.destroy, &item.nodeDestroy);
         wlr_scene_node_lower_to_bottom(&node->node);
       }
+      return true;
+    }
+
+    void show(Output& output, wlr_scene_tree* tree, Surface& item, Material m, int width, int height) {
+      const auto& blur = config().appearance.blur;
+      m.blur = m.blur && blur.enabled && blur.clientRequests && m.tint[3] < 1;
+      m.frame = std::min(m.frame, 0.5F * static_cast<float>(std::min(width, height)));
+      if (!ensureNode(item, tree)) {
+        return;
+      }
+      auto* node = item.node;
       wlr_scene_node_set_position(&node->node, -tree->node.x, -tree->node.y);
       const auto& old = node->shell;
       const bool panelOnly = node->has_shell_material && sameBase(old, m);
@@ -574,12 +609,55 @@ namespace umbriel::shellMaterial {
   } // namespace
 
   bool init(wl_display* display) {
-    return wl_global_create(display, &umbriel_shell_material_manager_v1_interface, 1, nullptr, bind) != nullptr;
+    return wl_global_create(display, &umbriel_shell_material_manager_v1_interface, 2, nullptr, bind) != nullptr;
   }
 
   bool active(wlr_surface* surface) {
     auto* item = lookup(surface);
-    return item && item->state().role != Role::None;
+    return item && item->state().role != Role::None && item->state().role != Role::Popup;
+  }
+
+  void updatePopup(wlr_surface* surface, wlr_scene_tree* tree, const wlr_box& geometry) {
+    auto* item = lookup(surface);
+    if (!item) {
+      return;
+    }
+    const auto& state = item->state();
+    auto m = state.material;
+    // The popup tree is rooted at the xdg window geometry, not the wl_surface origin.
+    constexpr int reach = 10;
+    const int padX = reach + static_cast<int>(std::ceil(std::abs(m.shadow_x)));
+    const int padY = reach + static_cast<int>(std::ceil(std::abs(m.shadow_y)));
+    if (!tree
+        || !surface->mapped
+        || state.role != Role::Popup
+        || m.shadow_alpha <= 0
+        || geometry.width <= 0
+        || geometry.height <= 0
+        || geometry.width > std::numeric_limits<int>::max() - 2 * padX
+        || geometry.height > std::numeric_limits<int>::max() - 2 * padY) {
+      item->hide();
+      return;
+    }
+    if (!ensureNode(*item, tree)) {
+      return;
+    }
+    auto* node = item->node;
+    m.x = static_cast<float>(padX);
+    m.y = static_cast<float>(padY);
+    m.width = static_cast<float>(geometry.width);
+    m.height = static_cast<float>(geometry.height);
+    m.reveal = m.height + m.y;
+    const float alpha = m.shadow_alpha;
+    m.shadow_alpha = 1;
+    if (!node->has_shell_material || !sameBase(node->shell, m)) {
+      wlr_scene_node_set_enabled(&node->node, false);
+      wlr_scene_blur_set_shell_material(node, &m);
+      wlr_scene_node_set_position(&node->node, -padX, -padY);
+      wlr_scene_blur_set_size(node, geometry.width + 2 * padX, geometry.height + 2 * padY);
+      wlr_scene_node_set_enabled(&node->node, true);
+    }
+    wlr_scene_blur_set_alpha(node, alpha);
   }
 
   void committed(LayerSurface& layer) {
@@ -631,6 +709,7 @@ namespace umbriel::shellMaterial {
             || !layer->mapped()
             || !node->enabled
             || role == Role::None
+            || role == Role::Popup
             || node->x == std::numeric_limits<int>::min()
             || node->y == std::numeric_limits<int>::min()) {
           item->joined = false;
