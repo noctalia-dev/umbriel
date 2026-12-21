@@ -3564,6 +3564,81 @@ static bool is_colour(const uint8_t pixel[4], int red, int green, int blue, cons
   return check(ok, message);
 }
 
+// A 7.5 pixel popup rasterizes to 8 pixels at any offset. A two-pixel
+// outline with a distinct inner corner catches both cropping and repeated rows.
+static bool test_fractional_viewport(struct fixture* fixture) {
+  struct wlr_buffer* content = create_output_buffer(fixture, DRM_FORMAT_ARGB8888, 8, 8);
+  struct wlr_render_pass* pass =
+      content != NULL ? wlr_renderer_begin_buffer_pass(fixture->renderer, content, NULL) : NULL;
+  if (pass != NULL) {
+    wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){.box = {0, 0, 8, 8}, .color = {.g = 1, .a = 1}});
+    wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){.box = {2, 2, 4, 4}, .color = {.b = 1, .a = 1}});
+    wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){.box = {6, 6, 1, 1}, .color = {.r = 1, .a = 1}});
+  }
+  if (!check(pass != NULL && wlr_render_pass_submit(pass), "fractional popup source")) {
+    wlr_buffer_drop(content);
+    return false;
+  }
+
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+  struct wlr_scene_buffer* buffer = wlr_scene_buffer_create(&scene->tree, content);
+  buffer->independent_size = true;
+  wlr_scene_buffer_set_source_box(buffer, &(struct wlr_fbox){0, 0, 8, 8});
+  pixman_region32_t damage;
+  pixman_region32_init_rect(&damage, 7, 7, 1, 1);
+  bool ok = true;
+  for (int rotated = 0; rotated < 2; ++rotated) {
+    const enum wl_output_transform transform = rotated ? WL_OUTPUT_TRANSFORM_90 : WL_OUTPUT_TRANSFORM_NORMAL;
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    wlr_output_state_set_scale(&state, 1.25f);
+    wlr_output_state_set_transform(&state, transform);
+    ok &= check(wlr_output_commit_state(fixture->output, &state), "fractional popup output");
+    wlr_output_state_finish(&state);
+    wlr_scene_buffer_set_dest_size(buffer, 6, 6);
+    const struct {
+      int offset, pixel;
+    } positions[] = {{0, 0}, {2, 3}, {6, 8}};
+    for (size_t i = 0; i < sizeof(positions) / sizeof(positions[0]); ++i) {
+      const int origin = positions[i].pixel;
+      wlr_scene_node_set_position(&buffer->node, positions[i].offset, positions[i].offset);
+      struct wlr_buffer* frame = render_transformed(fixture, output, 1.25f, transform);
+      uint8_t pixels[TEST_HEIGHT][TEST_WIDTH][4];
+      const bool read = frame != NULL && read_buffer(fixture, frame, DRM_FORMAT_ARGB8888, TEST_WIDTH * 4, pixels);
+      wlr_buffer_unlock(frame);
+      if (!check(read, "fractional popup frame")) {
+        ok = false;
+        break;
+      }
+      for (int y = 0; y < 8; ++y) {
+        for (int x = 0; x < 8; ++x) {
+          struct wlr_box at = {origin + x, origin + y, 1, 1};
+          wlr_box_transform(&at, &at, wlr_output_transform_invert(transform), TEST_WIDTH, TEST_HEIGHT);
+          const bool corner = x == 6 && y == 6;
+          const bool center = x >= 2 && x < 6 && y >= 2 && y < 6;
+          ok &= is_colour(
+              pixels[at.y][at.x], corner ? 255 : 0, !corner && !center ? 255 : 0, center ? 255 : 0,
+              "popup keeps every source pixel"
+          );
+        }
+      }
+      pixman_region32_clear(&output->pending_commit_damage);
+      wlr_scene_buffer_set_buffer_with_damage(buffer, content, &damage);
+      struct wlr_box corner = {origin + 7, origin + 7, 1, 1};
+      wlr_box_transform(&corner, &corner, wlr_output_transform_invert(transform), TEST_WIDTH, TEST_HEIGHT);
+      ok &= check(
+          pixman_region32_contains_point(&output->pending_commit_damage, corner.x, corner.y, NULL),
+          "popup damage reaches the final pixel"
+      );
+    }
+  }
+  pixman_region32_fini(&damage);
+  wlr_buffer_drop(content);
+  wlr_scene_node_destroy(&scene->tree.node);
+  return ok;
+}
+
 // An in-place window at scale 2: the mask edge is one buffer pixel wide, and a
 // buffer's corner box (the window's content inside client-side margins) is the
 // shaped rectangle, also on a rotated output.
@@ -4305,6 +4380,8 @@ int main(int argc, char* argv[]) {
     ok = test_fractional_snapshot(&fixture);
   } else if (strcmp(argv[1], "fractional-occlusion") == 0) {
     ok = test_fractional_occlusion(&fixture);
+  } else if (strcmp(argv[1], "fractional-viewport") == 0) {
+    ok = test_fractional_viewport(&fixture);
   } else if (strcmp(argv[1], "continuous-sampling") == 0) {
     ok = test_continuous_sampling(&fixture);
   } else if (strcmp(argv[1], "damage-confinement") == 0) {

@@ -354,6 +354,7 @@ if build_tests
     'fractional-geometry',
     'fractional-snapshot',
     'fractional-occlusion',
+    'fractional-viewport',
     'continuous-sampling',
     'damage-confinement',
     'whole-box-invalidation',
