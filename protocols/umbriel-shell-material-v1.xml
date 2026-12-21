@@ -78,5 +78,11 @@
       <arg name="radius" type="fixed"/>
       <arg name="alpha" type="fixed" summary="multiplier for the configured shadow opacity, from 0 to 1"/>
     </request>
+    <request name="set_alpha_blur" since="2">
+      <description summary="blur behind the visible pixels of the surface">
+        Use the committed buffer's alpha as the blur mask instead of a
+        material outline. The client draws the surface. Use clear to stop.
+      </description>
+    </request>
   </interface>
 </protocol>

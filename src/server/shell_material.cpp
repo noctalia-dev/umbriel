@@ -15,7 +15,11 @@
 namespace umbriel::shellMaterial {
   namespace {
     using Material = fx_shell_material;
-    enum class Role { None, Bar, Panel, Detached, Popup };
+    enum class Role { None, Bar, Panel, Detached, Popup, AlphaBlur };
+
+    constexpr bool drawsMaterial(Role role) {
+      return role == Role::Bar || role == Role::Panel || role == Role::Detached;
+    }
 
     // Only values cross a cached commit. A destroyed host can never alias a new wl_surface at the same address.
     struct State {
@@ -226,6 +230,12 @@ namespace umbriel::shellMaterial {
       item->set({.role = Role::Popup, .material = m});
     }
 
+    void setAlphaBlur(wl_client*, wl_resource* resource) {
+      if (auto* item = owner(resource)) {
+        item->set({.role = Role::AlphaBlur});
+      }
+    }
+
     void clear(wl_client*, wl_resource* resource) {
       if (auto* item = owner(resource)) {
         item->set({});
@@ -248,7 +258,8 @@ namespace umbriel::shellMaterial {
           .set_panel = setPanel,
           .clear = clear,
           .set_detached = setDetached,
-          .set_popup_shadow = setPopupShadow
+          .set_popup_shadow = setPopupShadow,
+          .set_alpha_blur = setAlphaBlur,
       };
       auto* surface = wlr_surface_from_resource(target);
       if (!surface || wl_resource_get_client(target) != client) {
@@ -572,7 +583,7 @@ namespace umbriel::shellMaterial {
         const float x = static_cast<float>(node->x) + extents.x;
         const float y = static_cast<float>(node->y) + extents.y;
         occupied.add(x, y, x + extents.width, y + extents.height);
-        if (auto* blocker = member(layer); blocker && blocker->state().role != Role::None) {
+        if (auto* blocker = member(layer); blocker && drawsMaterial(blocker->state().role)) {
           occupied.include(placed(*blocker, *node, blocker));
         }
         pixman_region32_intersect(&occupied.pixels, &occupied.pixels, &bounds.pixels);
@@ -625,7 +636,12 @@ namespace umbriel::shellMaterial {
 
   bool active(wlr_surface* surface) {
     auto* item = lookup(surface);
-    return item && item->state().role != Role::None && item->state().role != Role::Popup;
+    return item && drawsMaterial(item->state().role);
+  }
+
+  bool alphaBlur(wlr_surface* surface) {
+    auto* item = lookup(surface);
+    return item && item->state().role == Role::AlphaBlur;
   }
 
   void updatePopup(wlr_surface* surface, wlr_scene_tree* tree, const wlr_box& geometry) {
@@ -716,8 +732,7 @@ namespace umbriel::shellMaterial {
         if (item->joined
             || !layer->mapped()
             || !node->enabled
-            || role == Role::None
-            || role == Role::Popup
+            || !drawsMaterial(role)
             || node->x == std::numeric_limits<int>::min()
             || node->y == std::numeric_limits<int>::min()) {
           item->joined = false;

@@ -125,8 +125,9 @@ saturation = 1.1
 | `contrast`        | `0.9`   | Contrast multiplier from 0.0 to 2.0.                                     |
 | `saturation`      | `1.1`   | Saturation multiplier from 0.0 to 2.0.                                   |
 
-- `enabled` is the master switch. Each window or panel still opts in through a [window rule](window-rules-appearance.md) or [layer rule](layer-rules.md), and blur shows only where it is transparent.
+- `enabled` is the master switch. Use a [window rule](window-rules-appearance.md) or [layer rule](layer-rules.md) to enable blur for surfaces that do not request it.
 - Applications can also ask for blur themselves through `ext_background_effect_v1`: the application decides which part of its surface is blurred, even without a rule, and can turn blur off even under a rule. Set `client_requests = false` to ignore these requests by default, or use a window rule's [`blur_client_requests`](window-rules-appearance.md#client-blur-requests) for individual windows and their popups. `enabled = false` disables all blur, including requests allowed by a rule.
+- Shell surfaces can request blur behind their visible pixels without a layer rule. Transparent gaps between items stay clear. Both `enabled` and `client_requests` must be on.
 - Optimized blur samples the wallpaper. Set `optimized = false` to blur the live windows behind a surface, at a higher rendering cost.
 - Apps that clear their content before closing can leave a blurred rectangle; see [Transparent content and blur](window-rules-appearance.md#transparent-content-and-blur).
 
