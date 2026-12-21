@@ -62,13 +62,15 @@ namespace umbriel::shellMaterial {
     };
 
     void nodeDestroyed(wl_listener* listener, void*) {
-      Surface* surface = wl_container_of(listener, surface, nodeDestroy);
+      Surface* surface;
+      surface = wl_container_of(listener, surface, nodeDestroy);
       wl_list_remove(&listener->link);
       surface->node = nullptr;
     }
 
     void surfaceDestroyed(wl_listener* listener, void*) {
-      Surface* surface = wl_container_of(listener, surface, destroy);
+      Surface* surface;
+      surface = wl_container_of(listener, surface, destroy);
       if (surface->resource) {
         wl_resource_set_user_data(surface->resource, nullptr);
       }
@@ -204,7 +206,7 @@ namespace umbriel::shellMaterial {
         return;
       }
       // Keep an independent backing if this host disappears or changes layers before the panel closes.
-      Material m = host->state().material;
+      Material m = host->state(true).material;
       m.x = logical(x);
       m.y = logical(y);
       m.width = logical(width);
@@ -412,7 +414,7 @@ namespace umbriel::shellMaterial {
           }
           add(l, t, r, b);
           if (m.frame > 0) {
-            const float w = static_cast<float>(width), h = static_cast<float>(height);
+            const auto w = static_cast<float>(width), h = static_cast<float>(height);
             add(0, 0, w, m.frame + dy);
             add(0, h - m.frame - dy, w, h);
             add(0, 0, m.frame + dx, h);
@@ -545,7 +547,8 @@ namespace umbriel::shellMaterial {
       Region bounds(width, height);
       bounds.include(moved, panelOnly);
       for (auto* link = lower->link.next; link != &upper->link; link = link->next) {
-        wlr_scene_node* node = wl_container_of(link, node, link);
+        wlr_scene_node* node;
+        node = wl_container_of(link, node, link);
         if (!node->enabled) {
           continue;
         }
@@ -579,7 +582,8 @@ namespace umbriel::shellMaterial {
         int height
     ) {
       for (auto* link = lower->link.next; link != &lower->parent->children; link = link->next) {
-        wlr_scene_node* upper = wl_container_of(link, upper, link);
+        wlr_scene_node* upper;
+        upper = wl_container_of(link, upper, link);
         auto* other = layerFor(upper);
         auto* candidate = member(other);
         if (!candidate
