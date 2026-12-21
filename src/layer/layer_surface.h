@@ -32,6 +32,7 @@ namespace umbriel {
     wlr_layer_surface_v1* layerSurface() const { return m_layerSurface; }
     wlr_scene_layer_surface_v1* scene() const { return m_scene; }
     bool mapped() const { return m_mapped; }
+    bool captureBlocked() const { return m_rule.blockCapture.value_or(false); }
     bool arrangingOut() const { return m_arrangingOut; }
     bool exclusiveKeyboard() const;
     bool acceptsKeyboard() const;

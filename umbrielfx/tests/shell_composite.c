@@ -197,6 +197,15 @@ static bool run(struct fixture* f, bool preview) {
     }
     ok &= check(pixels[80][80][2] == 0, "inset leaves backdrop outside host");
   }
+  m.edge = 0;
+  m.panel_start = 70;
+  m.panel_end = 330;
+  wlr_scene_blur_set_shell_material(blur, &m);
+  scene_output_damage_whole(out);
+  ok &= draw(f, out, chain, false);
+  ok &= check(pixels[299][200][1] == 0 && pixels[300][200][1] == 0, "no border across wider card");
+  ok &= check(pixels[300][80][1] == 255 && pixels[290][80][1] == 0, "overhang has an exposed shoulder");
+  ok &= check(pixels[299][99][2] == 255 && pixels[299][99][1] == 0, "overhang curves into host");
   m = (struct fx_shell_material){
       .x = 100,
       .y = 100,

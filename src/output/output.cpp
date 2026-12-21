@@ -26,6 +26,7 @@
 #include "server/ipc.h"
 #include "server/overlays.h"
 #include "server/server.h"
+#include "server/shell_material.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
@@ -1980,6 +1981,8 @@ namespace umbriel {
     for (uint32_t layer : kExclusiveOrder) {
       arrangeLayer(m_layerTrees[layer], &layerArea, &usableArea, false);
     }
+    // A decorative frame constrains windows, not the shell's own panels or input shields.
+    shellMaterial::reserve(*this, outputArea, usableArea);
     updateOptimizedBlur(outputArea);
 
     // Layer trees are output-local; pin them to the scene-output origin. They are clipped to the output like the
@@ -2345,6 +2348,9 @@ namespace umbriel {
       // again rather than let that wait a frame; the same holds for anything a later step records for a step further
       // down.
       pending |= std::exchange(m_dirty, Dirty::None);
+    }
+    if (has(pending, Dirty::LayerArrange | Dirty::ShellMaterial)) {
+      shellMaterial::update(*this);
     }
     if (has(pending, Dirty::Layout) && m_workspaceGroup != nullptr) {
       m_workspaceGroup->flushArrange();

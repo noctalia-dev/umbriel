@@ -164,8 +164,19 @@ float shell_distance(vec2 p) {
     vec2 end = vec2(x, y - card.z) + k;
     float panel = length(max(end, 0.0)) + min(max(end.x, end.y), 0.0) - k;
     if (y < k) {
-      float flare = min(k, max(0.0, p.x < 0.5 * (card.x + card.y) ? card.x - bar.x : bar.z - card.y));
-      panel = max(max(x - flare, y - card.z), flare - length(max(vec2(flare - x, flare - y), 0.0)));
+      bool left = p.x < 0.5 * (max(card.x, bar.x) + min(card.y, bar.z));
+      float inset = left ? card.x - bar.x : bar.z - card.y;
+      if (inset < 0.0) {
+        // A wider card has a rounded shoulder and an inverted fillet against the bar end.
+        float r = min(k, -0.5 * inset);
+        float side = max(bar.x - p.x, p.x - bar.z);
+        float neck = max(side - r, r - length(max(vec2(r - side, r + y), 0.0)));
+        float shoulder = rounded_box(p, vec4(card.x, bar.w, card.y, bar.w + card.z), r);
+        panel = min(shoulder, max(neck, y - card.z));
+      } else {
+        float flare = min(k, inset);
+        panel = max(max(x - flare, y - card.z), flare - length(max(vec2(flare - x, flare - y), 0.0)));
+      }
     }
     // Extend the card into the host, but never through the opposite edge.
     d = min(d, max(panel, bar.y - p.y));

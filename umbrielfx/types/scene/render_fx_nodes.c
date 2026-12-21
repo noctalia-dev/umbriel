@@ -240,6 +240,16 @@ void render_blur_entry(
   if (backdrop == NULL && !live && !blur->has_shell_material) {
     return;
   }
+  // Layer arrangement rounds the output size up, while the scene's logical resolution rounds down.
+  if (blur->has_shell_material
+      && x == 0
+      && y == 0
+      && blur->width >= data->logical.width
+      && blur->height >= data->logical.height
+      && !scene_presentation_transform(node).active) {
+    dst_box = (struct wlr_box){.width = data->logical.width, .height = data->logical.height};
+    transform_output_box(&dst_box, data);
+  }
   struct wlr_scene_buffer* mask = wlr_scene_blur_get_transparency_mask_source(blur);
   // Surface textures sample from a pixel-aligned origin. Rasterize their local blur region against that same
   // origin; fractional presentation already applied its clip in scene_entry_render.

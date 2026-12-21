@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="umbriel_shell_material_v1">
+  <interface name="umbriel_shell_material_manager_v1" version="1">
+    <description summary="shared layer surface decoration">
+      A client draws its contents on transparent layer surfaces. The compositor
+      draws their common backdrop before drawing any of the joined contents.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <request name="get_material">
+      <arg name="id" type="new_id" interface="umbriel_shell_material_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+  </interface>
+  <interface name="umbriel_shell_material_v1" version="1">
+    <description summary="decoration state for one layer surface">
+      Setters replace pending state on the next wl_surface.commit. Geometry
+      is surface-local in logical units, excluding shadows and corner flares.
+      Colors are unpremultiplied sRGB in 0xRRGGBBAA order.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <enum name="edge">
+      <entry name="top" value="0"/>
+      <entry name="bottom" value="1"/>
+      <entry name="left" value="2"/>
+      <entry name="right" value="3"/>
+    </enum>
+    <request name="set_bar">
+      <arg name="edge" type="int" enum="edge"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+      <arg name="width" type="fixed"/>
+      <arg name="height" type="fixed"/>
+      <arg name="radius_tl" type="fixed" summary="negative radii form outward concave flares"/>
+      <arg name="radius_tr" type="fixed"/>
+      <arg name="radius_br" type="fixed"/>
+      <arg name="radius_bl" type="fixed"/>
+      <arg name="frame" type="fixed" summary="reserved perimeter thickness, zero for none"/>
+      <arg name="tint" type="uint"/>
+      <arg name="border" type="uint"/>
+      <arg name="border_width" type="fixed"/>
+      <arg name="shadow_alpha" type="fixed"/>
+      <arg name="shadow_x" type="fixed"/>
+      <arg name="shadow_y" type="fixed"/>
+      <arg name="blur" type="uint"/>
+    </request>
+    <request name="set_panel">
+      <arg name="bar" type="object" interface="wl_surface" summary="host bar on the same output and layer"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+      <arg name="width" type="fixed"/>
+      <arg name="height" type="fixed"/>
+      <arg name="radius" type="fixed"/>
+      <arg name="depth" type="fixed" summary="visible extent from the bar, zero when hidden"/>
+    </request>
+    <request name="clear"/>
+    <request name="set_detached">
+      <arg name="edge" type="int" enum="edge"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+      <arg name="width" type="fixed"/>
+      <arg name="height" type="fixed"/>
+      <arg name="radius" type="fixed"/>
+      <arg name="tint" type="uint"/>
+      <arg name="border" type="uint"/>
+      <arg name="border_width" type="fixed"/>
+      <arg name="shadow_alpha" type="fixed"/>
+      <arg name="shadow_x" type="fixed"/>
+      <arg name="shadow_y" type="fixed"/>
+      <arg name="blur" type="uint"/>
+      <arg name="depth" type="fixed" summary="clip distance from the named edge, including shadow"/>
+    </request>
+  </interface>
+</protocol>
