@@ -5,7 +5,6 @@
 #include "core/log.h"
 #include "core/process.h"
 #include "input/cursor.h"
-#include "input/input_capture.h"
 #include "input/keyboard.h"
 #include "input/seat.h"
 #include "input/text_input.h"
@@ -702,8 +701,8 @@ namespace umbriel {
         style.showHint = settings.showRegionHint;
         style.showDimensions = settings.showRegionDimensions;
       }
-      selection.margin =
-          std::max(modifier == RegionModifier::None ? 7 : 15, static_cast<int>(std::ceil(style.borderWidth)));
+      selection.outerMargin =
+          std::max(modifier == RegionModifier::None ? RegionSelection::kEdgeMargin : 15, style.handleReach());
     }
 
     void restoreRegion(const ScreenshotProtocol::Request& request) {
@@ -831,8 +830,7 @@ namespace umbriel {
     const Mode mode = request ? request->mode : Mode::Image;
     const bool region = bind.action == KeybindAction::ScreenshotRegion;
     const bool interactive = region || mode == Mode::PickOutput || mode == Mode::PickColor;
-    if (interactive
-        && (!server.cursor()->canSelectRegion() || (server.inputCapture() && server.inputCapture()->active()))) {
+    if (interactive && !server.cursor()->canStartSelection()) {
       return reject("cannot select during another grab");
     }
     const bool standalone = arg->pipe.empty() && !request;

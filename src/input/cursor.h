@@ -178,7 +178,7 @@ namespace umbriel {
     void handleOutputLayoutChange();
     wlr_xcursor_manager* xcursorManager() const { return m_xcursorManager; }
     bool isPassthrough() const;
-    bool canSelectRegion() const;
+    bool canStartSelection() const;
     void setInputCaptured(bool captured);
     void updateRegionCursor();
     View* grabbedView() const;

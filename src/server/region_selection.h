@@ -14,7 +14,9 @@ namespace umbriel {
     wlr_box box{};
 
     enum class Modifier { None, Released, Held };
-    int margin = 7;
+    // The stroke grows outward. Keep the inside available for moving small selections.
+    static constexpr int kEdgeMargin = 7;
+    int outerMargin = kEdgeMargin;
 
     void press(int x, int y, Modifier modifier, bool right) {
       if (m_dragging || (right && (modifier != Modifier::Held || !near(x, y)))) {
@@ -108,10 +110,10 @@ namespace umbriel {
     bool near(int x, int y) const {
       const int dx = x - box.x, dy = y - box.y;
       return !wlr_box_empty(&box)
-          && dx >= -margin
-          && dy >= -margin
-          && dx <= box.width + margin
-          && dy <= box.height + margin;
+          && dx >= -outerMargin
+          && dy >= -outerMargin
+          && dx <= box.width + outerMargin
+          && dy <= box.height + outerMargin;
     }
     int hit(int x, int y, Modifier modifier) const {
       if (modifier == Modifier::Held && !wlr_box_empty(&box)) {
@@ -122,10 +124,10 @@ namespace umbriel {
       }
       const int dx = x - box.x, dy = y - box.y;
       int edges = 0;
-      if (std::min(dx, box.width - dx) <= margin) {
+      if (std::min(dx, box.width - dx) <= kEdgeMargin) {
         edges |= dx < box.width - dx ? Left : Right;
       }
-      if (std::min(dy, box.height - dy) <= margin) {
+      if (std::min(dy, box.height - dy) <= kEdgeMargin) {
         edges |= dy < box.height - dy ? Top : Bottom;
       }
       return edges == 0 ? Move : edges;

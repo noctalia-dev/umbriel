@@ -3,20 +3,22 @@
 #include "config/config.h"
 #include "wlr.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <format>
 
 namespace umbriel {
-  namespace {
-    constexpr int kHandleRadius = 5;
-  }
+  // Center the handles on the outside stroke and leave four pixels visible beyond each side.
+  int RegionOverlay::handleOffset() const { return static_cast<int>(std::ceil(borderWidth * 0.5F)); }
+  int RegionOverlay::handleRadius() const { return std::max(5, handleOffset() + 4); }
+  int RegionOverlay::handleReach() const { return handleOffset() + handleRadius(); }
 
   bool RegionOverlay::create(CaptureOverlay& overlay) {
     const auto& colors = config().colors;
     if (!overlay.createRects(m_shade, colors.background, dimOpacity, 0)
         || !overlay.createRects(m_edges, colors.accentPrimary, 1.0F, 0)
-        || !overlay.createRects(m_handles, colors.accentPrimary, 1.0F, kHandleRadius)) {
+        || !overlay.createRects(m_handles, colors.accentPrimary, 1.0F, handleRadius())) {
       return false;
     }
     // Dimming affects the image only. Keep the hint and dimensions readable even at full opacity.
@@ -55,18 +57,20 @@ namespace umbriel {
       wlr_scene_node_set_fractional_transform(&m_edges[2]->node, inset, inset, thickness, length);
       wlr_scene_node_set_fractional_transform(&m_edges[3]->node, 0, inset, thickness, length);
     }
-    // The frame sits outside the selection. Center the handles on its strokes.
-    const std::array xs{x - line / 2, x + w / 2, right + line / 2};
-    const std::array ys{y - line / 2, y + h / 2, bottom + line / 2};
+    const int offset = handleOffset();
+    const int radius = handleRadius();
+    const int minSpan = std::max(32, 4 * radius - 2 * offset);
+    const std::array xs{x - offset, x + w / 2, right + offset};
+    const std::array ys{y - offset, y + h / 2, bottom + offset};
     size_t i = 0;
     for (int row = 0; row < 3; ++row) {
       for (int col = 0; col < 3; ++col) {
         if (row == 1 && col == 1) {
           continue;
         }
-        const int size =
-            !pickOutput && selected && (row != 1 || h > 32) && (col != 1 || w > 32) ? 2 * kHandleRadius : 0;
-        CaptureOverlay::place(m_handles[i++], xs[col] - kHandleRadius, ys[row] - kHandleRadius, size, size);
+        const bool visible = !pickOutput && selected && (row != 1 || h > minSpan) && (col != 1 || w > minSpan);
+        const int size = visible ? 2 * radius : 0;
+        CaptureOverlay::place(m_handles[i++], xs[col] - radius, ys[row] - radius, size, size);
       }
     }
     std::string text;

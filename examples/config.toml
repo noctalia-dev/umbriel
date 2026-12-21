@@ -70,7 +70,7 @@ files = []
 # when to freeze, confirm and deliver its own captures.
 # [screenshot]
 # region_modifier = "none"  # super, ctrl, alt, shift or space. Hold to move (left drag) or resize (right drag).
-# region_border_width = 2.0
+# region_border_width = 2.0  # Logical pixels (0 to 20). Resize handles grow with the border.
 # region_dim_opacity = 0.52
 # show_region_hint = true
 # show_region_dimensions = true

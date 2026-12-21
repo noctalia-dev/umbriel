@@ -1131,7 +1131,9 @@ namespace umbriel {
 
   bool Cursor::readyForCapture() const {
     const wlr_seat* seat = m_server->seat()->wlr();
+    const auto* overview = m_server->overview();
     return isPassthrough()
+        && m_ssdButtonPress.view == nullptr
         && m_activeConstraint == nullptr
         && !m_server->gestures()->movingContent()
         && seat->pointer_state.button_count == 0
@@ -1141,17 +1143,22 @@ namespace umbriel {
         && m_server->sessionLock() == nullptr
         && (m_server->session() == nullptr || m_server->session()->active)
         && !m_server->overlays().modalVisible()
-        && (m_server->overview() == nullptr || !m_server->overview()->active());
+        && (overview == nullptr || !overview->hasInputGrab());
   }
 
   bool Cursor::canCaptureInput() const {
-    return readyForCapture() && !wlr_seat_keyboard_has_grab(m_server->seat()->wlr());
+    // Keep input local for the entire overview, including idle periods between interactions.
+    return readyForCapture()
+        && (m_server->overview() == nullptr || !m_server->overview()->active())
+        && !wlr_seat_keyboard_has_grab(m_server->seat()->wlr());
   }
 
-  bool Cursor::canSelectRegion() const {
+  bool Cursor::canStartSelection() const {
     auto* seat = m_server->seat()->wlr();
-    // The selector consumes input before it reaches the popup, leaving its grab intact (render/screenshot_region).
+    const auto* capture = m_server->inputCapture();
+    // Local selectors consume events before dispatch, leaving an idle view or popup grab intact.
     return readyForCapture()
+        && (capture == nullptr || !capture->active())
         && ((!wlr_seat_pointer_has_grab(seat) && !wlr_seat_keyboard_has_grab(seat)) || m_server->hasPopupGrab());
   }
 
@@ -1392,7 +1399,7 @@ namespace umbriel {
       wlr_surface* surface = nullptr;
       LayerSurface* layer = nullptr;
       m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
-      if (!overview->switching() && overviewPassthroughLayer(layer) && surface != nullptr) {
+      if (!overview->hasPointerGrab() && overviewPassthroughLayer(layer) && surface != nullptr) {
         setPointerFocus(surface, sx, sy, timeMsec);
         wlr_seat_pointer_notify_motion(m_server->seat()->wlr(), timeMsec, sx, sy);
         return;
@@ -1817,7 +1824,7 @@ namespace umbriel {
     if (const Overview* overview = m_server->overview(); overview != nullptr
         && overview->active()
         && !m_server->sessionLocked()
-        && (overview->switching() || overview->dragging() || !overviewPassthroughLayer(layer))) {
+        && (overview->hasPointerGrab() || !overviewPassthroughLayer(layer))) {
       surface = nullptr;
     }
     const bool stale = !pointerFocusPinned() && pointerContentsStale(surface, sx, sy);

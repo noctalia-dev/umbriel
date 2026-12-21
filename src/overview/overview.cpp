@@ -3515,6 +3515,19 @@ namespace umbriel {
 
   // -: input
 
+  bool Overview::hasPointerGrab() const {
+    // Presses consumed by the overview never reach the seat, including those below the drag threshold.
+    return switching()
+        || dragging()
+        || m_pressCard != nullptr
+        || m_pressWorkspace != nullptr
+        || m_pressTab != nullptr
+        || m_closePressView != nullptr
+        || m_stripPressWorkspace != nullptr
+        || m_spreadBackgroundPressed
+        || m_spreadClosePressed;
+  }
+
   bool Overview::handleButton(uint32_t button, bool pressed, double lx, double ly, uint32_t timeMsec) {
     if (switching()) {
       switcherButton(button, pressed, lx, ly);
