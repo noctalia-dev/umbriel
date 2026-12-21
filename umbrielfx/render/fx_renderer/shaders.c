@@ -420,8 +420,8 @@ bool link_blur1_program(struct blur_shader* shader) {
 }
 
 // Links one variant of blur2.frag and loads the uniforms every variant shares.
-static bool link_blur2_variant(struct blur2_with_effects_shader* shader, bool effects, bool composite, bool corners) {
-  GLchar frag_src_part[8192];
+static bool link_blur2_variant(struct blur2_with_effects_shader* shader, bool effects, int composite, bool corners) {
+  GLchar frag_src_part[sizeof(blur2_frag_src) + 1];
   GLchar frag_src[sizeof(frag_src_part) + sizeof(corner_src) + 2];
   snprintf(frag_src_part, sizeof(frag_src_part), blur2_frag_src, effects, composite, corners);
   snprintf(frag_src, sizeof(frag_src), "%s\n%s\n", frag_src_part, corners ? corner_alpha_src() : "");
@@ -462,8 +462,8 @@ bool link_blur2_with_effects_program(struct blur2_with_effects_shader* shader) {
   return link_blur2_variant(shader, true, false, false);
 }
 
-bool link_blur2_composite_program(struct blur2_composite_shader* shader, bool effects, bool corners) {
-  if (!link_blur2_variant(&shader->blur, effects, true, corners)) {
+static bool link_composite(struct blur2_composite_shader* shader, bool effects, bool corners, int variant) {
+  if (!link_blur2_variant(&shader->blur, effects, variant, corners)) {
     return false;
   }
   GLuint prog = shader->blur.base.program;
@@ -486,5 +486,26 @@ bool link_blur2_composite_program(struct blur2_composite_shader* shader, bool ef
   shader->corners.clip_radius.bottom_right = glGetUniformLocation(prog, "clip_radius_bottom_right");
   shader->corners.corner_shape = glGetUniformLocation(prog, "umbriel_corner_shape");
 
+  return true;
+}
+
+bool link_blur2_composite_program(struct blur2_composite_shader* shader, bool effects, bool corners) {
+  return link_composite(shader, effects, corners, 1);
+}
+
+bool link_shell_composite_program(struct shell_composite_shader* shader, bool blur) {
+  if (!link_composite(&shader->composite, blur, false, blur ? 2 : 3)) {
+    return false;
+  }
+  GLuint program = shader->composite.blur.base.program;
+  shader->local = glGetUniformLocation(program, "local");
+  shader->extent = glGetUniformLocation(program, "extent");
+  shader->bar = glGetUniformLocation(program, "bar");
+  shader->radii = glGetUniformLocation(program, "radii");
+  shader->card = glGetUniformLocation(program, "card");
+  shader->style = glGetUniformLocation(program, "style");
+  shader->shadow = glGetUniformLocation(program, "shadow");
+  shader->tint = glGetUniformLocation(program, "tint");
+  shader->outline = glGetUniformLocation(program, "outline");
   return true;
 }

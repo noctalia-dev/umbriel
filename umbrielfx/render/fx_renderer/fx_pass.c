@@ -11,6 +11,7 @@
 #include "umbrielfx/render/fx_renderer/fx_offscreen_buffers.h"
 #include "umbrielfx/render/fx_renderer/fx_renderer.h"
 #include "umbrielfx/types/fx/blur_data.h"
+#include "umbrielfx/types/wlr_scene.h"
 #include "util/matrix.h"
 
 #include <GLES2/gl2ext.h>
@@ -3547,6 +3548,86 @@ blur_composite_is_copy(const struct fx_gles_render_pass* pass, const struct fx_r
       && (base->luminance_multiplier == NULL || *base->luminance_multiplier == 1.0F);
 }
 
+static void shell_color(const struct fx_gles_render_pass* pass, GLint uniform, const float color[4]) {
+  float rgba[4] = {0, 0, 0, color[3]};
+  for (int i = 0; i < 3; ++i) {
+    rgba[i] = (pass->has_color_transform ? sdr_to_linear(pass, color[i]) : color[i]) * color[3];
+  }
+  glUniform4fv(uniform, 1, rgba);
+}
+
+static void shell_uniforms(
+    const struct fx_gles_render_pass* pass, const struct fx_render_blur_pass_options* options,
+    const struct shell_composite_shader* shader
+) {
+  const struct fx_shell_material* m = options->shell;
+  const struct wlr_box box = options->tex_options.base.dst_box;
+  const float s = options->shell_scale;
+  const bool vertical = m->edge >= 2;
+  const bool reverse = m->edge == 1 || m->edge == 3;
+  const bool swap = vertical != (bool)(options->shell_transform & WL_OUTPUT_TRANSFORM_90);
+  const float width = swap ? box.height : box.width;
+  const float height = swap ? box.width : box.height;
+
+  // Map buffer pixel centers back to the output, then orient the host like a top bar.
+  struct wlr_box basis[] = {{0}, {.x = 1}, {.y = 1}};
+  float local[9] = {0};
+  for (int i = 0; i < 3; i++) {
+    struct wlr_box* b = &basis[i];
+    wlr_box_transform(b, b, options->shell_transform, box.width, box.height);
+    const float x = vertical ? b->y : b->x;
+    const float y = vertical ? b->x : b->y;
+    int col = i == 0 ? 6 : 3 * (i - 1);
+    local[col] = x - local[6];
+    local[col + 1] = (reverse ? height - y : y) - local[7];
+  }
+  local[6] -= box.x * local[0] + box.y * local[3];
+  local[7] -= box.x * local[1] + box.y * local[4];
+  local[8] = 1;
+  glUniformMatrix3fv(shader->local, 1, GL_FALSE, local);
+  glUniform2f(shader->extent, width, height);
+
+  const float x = (vertical ? m->y : m->x) * s;
+  const float y = (vertical ? m->x : m->y) * s;
+  // Match scale_output_box when effective resolution truncates the final physical pixel.
+  const bool right = m->x + m->width == options->shell_width;
+  const bool bottom = m->y + m->height == options->shell_height;
+  const float w = (vertical ? bottom : right) ? width - x : (vertical ? m->height : m->width) * s;
+  const float h = (vertical ? right : bottom) ? height - y : (vertical ? m->width : m->height) * s;
+  const float top = reverse ? height - y - h : y;
+  glUniform4f(shader->bar, x, top, x + w, top + h);
+  glUniform4f(shader->card, m->panel_start * s, m->panel_end * s, m->depth * s, m->panel_radius * s);
+  static const int order[4][4] = {{0, 1, 2, 3}, {3, 2, 1, 0}, {0, 3, 2, 1}, {1, 2, 3, 0}};
+  const int* corners = order[(vertical ? 2 : 0) + reverse];
+  float radii[4];
+  const float limit = 0.5f * fminf(w, h);
+  for (int i = 0; i < 4; ++i) {
+    const float r = (m->detached ? m->radius : m->corners[corners[i]]) * s;
+    radii[i] = fmaxf(-limit, fminf(limit, r));
+  }
+  glUniform4fv(shader->radii, 1, radii);
+  glUniform3f(shader->style, m->frame * s, m->border_width * s, m->detached ? top + m->reveal * s : height);
+  glUniform4f(
+      shader->shadow, (vertical ? m->shadow_y : m->shadow_x) * s,
+      (vertical ? m->shadow_x : m->shadow_y) * (reverse ? -s : s), 9 * s, m->shadow_alpha
+  );
+  shell_color(pass, shader->tint, m->tint);
+  shell_color(pass, shader->outline, m->border);
+}
+
+static void render_shell_fill(struct fx_gles_render_pass* pass, const struct fx_render_blur_pass_options* options) {
+  const struct shell_composite_shader* shader = &pass->buffer->renderer->shaders.shell_fill;
+  const struct blur_shader* base = &shader->composite.blur.base;
+  const struct wlr_render_texture_options* tex = &options->tex_options.base;
+  setup_blending(tex->blend_mode);
+  glUseProgram(base->program);
+  shell_uniforms(pass, options, shader);
+  glUniform1f(shader->composite.alpha, wlr_render_texture_options_get_alpha(tex));
+  set_proj_matrix(base->proj, pass->projection_matrix, &tex->dst_box);
+  render_pass_mark_updated(pass, &tex->dst_box, tex->clip);
+  render(&tex->dst_box, tex->clip, base->pos_attrib);
+}
+
 // Draws the final blur upsample from the half-resolution level straight into
 // the pass target, with what fx_render_pass_add_texture would apply when
 // compositing the full-resolution level: alpha, corners, clipped region,
@@ -3560,13 +3641,13 @@ static void render_blur_composite(
   const struct wlr_render_texture_options* options = &tex_options->base;
   struct fx_renderer* renderer = pass->buffer->renderer;
 
-  const bool effects = blur_data_should_parameters_blur_effects(blur_data);
+  const bool effects = fx_options->shell != NULL || blur_data_should_parameters_blur_effects(blur_data);
   const bool corners =
       !fx_corner_fradii_is_empty(&tex_options->corners) || clipped_fregion_is_valid(&fx_options->clipped_region);
-  struct blur2_composite_shader* shader = effects
-      ? (corners ? &renderer->shaders.blur2_with_effects_composite_corners
-                 : &renderer->shaders.blur2_with_effects_composite)
-      : (corners ? &renderer->shaders.blur2_composite_corners : &renderer->shaders.blur2_composite);
+  struct blur2_composite_shader* shader = fx_options->shell != NULL ? &renderer->shaders.shell_blur.composite
+      : effects ? (corners ? &renderer->shaders.blur2_with_effects_composite_corners
+                           : &renderer->shaders.blur2_with_effects_composite)
+                : (corners ? &renderer->shaders.blur2_composite_corners : &renderer->shaders.blur2_composite);
 
   const int width = pass->buffer->buffer->width;
   const int height = pass->buffer->buffer->height;
@@ -3620,7 +3701,9 @@ static void render_blur_composite(
   glUniform1f(shader->alpha, wlr_render_texture_options_get_alpha(options));
   // The full-resolution level would share the half-resolution level's format.
   glUniform1i(shader->clamp_level, level->drm_format != DRM_FORMAT_ABGR16161616F);
-  if (corners) {
+  if (fx_options->shell != NULL) {
+    shell_uniforms(pass, fx_options, &renderer->shaders.shell_blur);
+  } else if (corners) {
     glUniform2f(shader->corners.size, clip_box->width, clip_box->height);
     glUniform2f(shader->corners.position, clip_box->x, clip_box->y);
     uniform_corner_radii_set(&shader->corners.radius, &tex_options->corners);
@@ -3654,6 +3737,10 @@ static void render_blur_composite(
 }
 
 void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_blur_pass_options* fx_options) {
+  if (fx_options->shell != NULL && fx_options->blur_strength <= 0.0f) {
+    render_shell_fill(pass, fx_options);
+    return;
+  }
   const bool backdrop = fx_options->backdrop != NULL;
   if (!backdrop && (fx_options->blur_data == NULL || fx_options->blur_strength <= 0.0F)) {
     return;
@@ -3699,7 +3786,8 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
   struct fx_framebuffer* buffer = NULL;
   bool buffer_leased = false;
   // A backdrop program replaces the blur, so the composite always draws its buffer.
-  const bool fuse = fx_options->backdrop == NULL && blur_composite_is_copy(pass, tex_options);
+  const bool fuse =
+      fx_options->shell != NULL || (fx_options->backdrop == NULL && blur_composite_is_copy(pass, tex_options));
   struct blur_data final_upsample = {0};
   TRACY_ZONE_TEXT_f("Use Optimized Blur: %d", fx_options->use_optimized_blur);
   TRACY_ZONE_TEXT_f("Fused Composite: %d", fuse);

@@ -236,14 +236,26 @@ void render_blur_entry(
           || (data->effect_capture && !data->include_capture_effects))) {
     backdrop = NULL;
   }
-  if (backdrop == NULL && !scene_blur_node_effective(scene, blur, NULL)) {
+  const bool live = scene_blur_node_effective(scene, blur, NULL);
+  if (backdrop == NULL && !live && !blur->has_shell_material) {
     return;
+  }
+  // Layer arrangement rounds the output size up, while the scene's logical resolution rounds down.
+  if (blur->has_shell_material
+      && x == 0
+      && y == 0
+      && blur->width >= data->logical.width
+      && blur->height >= data->logical.height
+      && !scene_presentation_transform(node).active) {
+    dst_box = (struct wlr_box){.width = data->logical.width, .height = data->logical.height};
+    transform_output_box(&dst_box, data);
   }
   struct wlr_scene_buffer* mask = wlr_scene_blur_get_transparency_mask_source(blur);
   // Surface textures sample from a pixel-aligned origin. Rasterize their local blur region against that same
   // origin; fractional presentation already applied its clip in scene_entry_render.
   const pixman_region32_t* blur_clip = wlr_scene_node_get_clip_region(node);
-  if (blur_clip != NULL && !scene_presentation_transform(node).active) {
+  // A shell clip bounds the work, not the ink. Its shader owns coverage, including the far output pixel.
+  if (!blur->has_shell_material && blur_clip != NULL && !scene_presentation_transform(node).active) {
     pixman_region32_t exact;
     pixman_region32_init(&exact);
     pixman_region32_copy(&exact, blur_clip);
@@ -335,6 +347,11 @@ void render_blur_entry(
   }
 
   struct fx_render_blur_pass_options blur_options = {
+      .shell = blur->has_shell_material ? &blur->shell : NULL,
+      .shell_scale = data->scale,
+      .shell_width = blur->width,
+      .shell_height = blur->height,
+      .shell_transform = node_transform,
       .backdrop = backdrop != NULL ? &backdrop_effect : NULL,
       .tex_options =
           {
@@ -358,7 +375,7 @@ void render_blur_entry(
       .use_optimized_blur = blur->should_only_blur_bottom_layer && !(data->capture_exclusion && data->effect_capture),
       .blur_data = &scene->blur_data,
       .ignore_alpha = mask != NULL ? blur->ignore_alpha : 0.0f,
-      .blur_strength = blur->strength,
+      .blur_strength = blur->has_shell_material && !live ? 0.0f : blur->strength,
       .clipped_region = {
           .area = blur_clip_box,
           .corners = fx_corner_radii_scale(blur_clip_corners, data->scale),

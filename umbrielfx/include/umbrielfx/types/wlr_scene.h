@@ -233,6 +233,18 @@ struct wlr_scene_shadow {
   int clip_outset;
 };
 
+// Logical coordinates relative to the node. Colors are straight RGBA.
+struct fx_shell_material {
+  int edge; // top, bottom, left, right
+  float x, y, width, height, radius, frame;
+  float panel_start, panel_end, depth, panel_radius;
+  float tint[4], border[4], border_width, shadow_alpha, shadow_x, shadow_y;
+  bool blur;
+  bool detached;
+  float reveal;     // Signed distance from the named body edge, including shadow.
+  float corners[4]; // TL, TR, BR, BL. Negative radii flare beyond the bar.
+};
+
 struct wlr_scene_blur {
   struct wlr_scene_node node;
   int width, height;
@@ -247,6 +259,8 @@ struct wlr_scene_blur {
   bool should_only_blur_bottom_layer;
 
   struct linked_node transparency_mask_source;
+  bool has_shell_material;
+  struct fx_shell_material shell;
 };
 
 /** A scene-graph node telling SceneFX to render the optimized blur */
@@ -912,6 +926,9 @@ void wlr_scene_shadow_set_clip_outset(struct wlr_scene_shadow* shadow, int outse
  * Add a node displaying a blur to the scene-graph.
  */
 struct wlr_scene_blur* wlr_scene_blur_create(struct wlr_scene_tree* parent, int width, int height);
+
+// The caller damages the changed geometry, including old and new shadow support.
+void wlr_scene_blur_set_shell_material(struct wlr_scene_blur* blur, const struct fx_shell_material* material);
 
 /**
  * Change the width and height of an existing blur node.

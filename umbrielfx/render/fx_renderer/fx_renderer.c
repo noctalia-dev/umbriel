@@ -131,6 +131,8 @@ static inline void free_shaders(struct fx_renderer* renderer) {
   glDeleteProgram(renderer->shaders.blur2_composite_corners.blur.base.program);
   glDeleteProgram(renderer->shaders.blur2_with_effects_composite.blur.base.program);
   glDeleteProgram(renderer->shaders.blur2_with_effects_composite_corners.blur.base.program);
+  glDeleteProgram(renderer->shaders.shell_blur.composite.blur.base.program);
+  glDeleteProgram(renderer->shaders.shell_fill.composite.blur.base.program);
   glDeleteProgram(renderer->effect_light_program);
   pop_fx_debug(renderer);
 }
@@ -623,6 +625,11 @@ static bool link_shaders(struct fx_renderer* renderer) {
   }
   if (!link_blur2_composite_program(&renderer->shaders.blur2_with_effects_composite_corners, true, true)) {
     wlr_log(WLR_ERROR, "Could not link blur2_with_effects_composite_corners shader");
+    goto error;
+  }
+  if (!link_shell_composite_program(&renderer->shaders.shell_blur, true)
+      || !link_shell_composite_program(&renderer->shaders.shell_fill, false)) {
+    wlr_log(WLR_ERROR, "Could not link shell material shaders");
     goto error;
   }
 
