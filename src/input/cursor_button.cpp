@@ -293,7 +293,7 @@ namespace umbriel {
     LayerSurface* layer = nullptr;
     m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
     wlr_seat* seat = m_server->seat()->wlr();
-    if (!overview->switching() && overviewPassthroughLayer(layer) && !overview->dragging()) {
+    if (!overview->hasPointerGrab() && overviewPassthroughLayer(layer)) {
       if (surface != nullptr) {
         setPointerFocus(surface, sx, sy, timeMsec);
       }
