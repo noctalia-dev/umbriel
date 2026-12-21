@@ -38,9 +38,7 @@
       <arg name="tint" type="uint"/>
       <arg name="border" type="uint"/>
       <arg name="border_width" type="fixed"/>
-      <arg name="shadow_alpha" type="fixed"/>
-      <arg name="shadow_x" type="fixed"/>
-      <arg name="shadow_y" type="fixed"/>
+      <arg name="shadow_alpha" type="fixed" summary="multiplier for the configured shadow opacity, from 0 to 1"/>
       <arg name="blur" type="uint"/>
     </request>
     <request name="set_panel">
@@ -68,11 +66,9 @@
       <arg name="tint" type="uint"/>
       <arg name="border" type="uint"/>
       <arg name="border_width" type="fixed"/>
-      <arg name="shadow_alpha" type="fixed"/>
-      <arg name="shadow_x" type="fixed"/>
-      <arg name="shadow_y" type="fixed"/>
+      <arg name="shadow_alpha" type="fixed" summary="multiplier for the configured shadow opacity, from 0 to 1"/>
       <arg name="blur" type="uint"/>
-      <arg name="depth" type="fixed" summary="clip distance from the named edge, including shadow"/>
+      <arg name="opacity" type="fixed" summary="opacity of the complete material including blur and shadow, from 0 to 1"/>
     </request>
     <request name="set_popup_shadow" since="2">
       <description summary="shadow around the committed xdg_popup window geometry">
@@ -80,9 +76,13 @@
         the exterior shadow, which does not affect placement or input.
       </description>
       <arg name="radius" type="fixed"/>
-      <arg name="alpha" type="fixed"/>
-      <arg name="offset_x" type="fixed"/>
-      <arg name="offset_y" type="fixed"/>
+      <arg name="alpha" type="fixed" summary="multiplier for the configured shadow opacity, from 0 to 1"/>
+    </request>
+    <request name="set_alpha_blur" since="2">
+      <description summary="blur behind the visible pixels of the surface">
+        Use the committed buffer's alpha as the blur mask instead of a
+        material outline. The client draws the surface. Use clear to stop.
+      </description>
     </request>
   </interface>
 </protocol>

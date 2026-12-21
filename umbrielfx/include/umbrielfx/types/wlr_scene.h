@@ -238,7 +238,8 @@ struct fx_shell_material {
   int edge; // top, bottom, left, right
   float x, y, width, height, radius, frame;
   float panel_start, panel_end, depth, panel_radius;
-  float tint[4], border[4], border_width, shadow_alpha, shadow_x, shadow_y;
+  float tint[4], border[4], border_width;
+  float shadow_color[3], shadow_alpha, shadow_x, shadow_y, shadow_softness;
   bool blur;
   bool detached;
   float reveal;     // Signed distance from the named body edge, including shadow.
@@ -927,7 +928,7 @@ void wlr_scene_shadow_set_clip_outset(struct wlr_scene_shadow* shadow, int outse
  */
 struct wlr_scene_blur* wlr_scene_blur_create(struct wlr_scene_tree* parent, int width, int height);
 
-// The caller damages the changed geometry, including old and new shadow support.
+// The caller damages old and new ink, including the offset silhouette expanded by shadow_softness plus AA.
 void wlr_scene_blur_set_shell_material(struct wlr_scene_blur* blur, const struct fx_shell_material* material);
 
 /**

@@ -56,6 +56,8 @@ static bool shape(struct wlr_scene_blur* blur, float scale, float depth, float f
       .tint = {0.13f, 0.09f, 0.25f, 0.65f},
       .border = {0.9f, 0.8f, 1, 0.4f},
       .border_width = 1,
+      .shadow_color = {0, 1, 0},
+      .shadow_softness = reach,
       .shadow_alpha = 0.45f,
       .shadow_y = 2 * scale,
       .blur = true,
@@ -137,6 +139,8 @@ static bool run(struct fixture* f, bool preview) {
           pixels[join][W / 2][0] > 0 && pixels[join][W / 2 + 12][0] < 200, "shared material covers both stripe colors"
       );
       ok &= check(pixels[join + 12][W / 2][0] > 42, "live blur samples neighboring white stripe");
+      const uint8_t* fringe = pixels[(int)ceilf(123 * s) + 2][W / 2];
+      ok &= check(fringe[1] > 0 && fringe[0] == 0 && fringe[2] == 0, "live compound casts a colored shadow");
       ok &= check(i ? pixels[H / 2][2][0] > 0 : pixels[H / 2][2][0] == 0, "optional side frame");
       if (preview && i == 1) {
         printf("P6\n%d %d\n255\n", W, H);
@@ -228,9 +232,20 @@ static bool run(struct fixture* f, bool preview) {
       .height = 100,
       .radius = 20,
       .detached = true,
-      .reveal = 50,
+      .reveal = 100,
       .tint = {1, 0, 0, 0.5f},
+      .blur = true,
   };
+  wlr_scene_blur_set_shell_material(blur, &m);
+  scene_output_damage_whole(out);
+  ok &= draw(f, out, chain, false);
+  const int live = pixels[149][192][0];
+  wlr_scene_blur_set_alpha(blur, 0.5f);
+  ok &= draw(f, out, chain, false);
+  ok &= check(live > 0 && abs(2 * pixels[149][192][0] - live) <= 2, "opacity fades the live backdrop");
+  ok &= check(pixels[149][192][2] >= 63 && pixels[149][192][2] < 128, "opacity fades the tint once");
+  wlr_scene_blur_set_alpha(blur, 1);
+  m.blur = false;
   for (int i = 0; ok && i < 2; i++) {
     if (i == 1) {
       wlr_scene_set_blur_num_passes(scene, 0);
@@ -243,7 +258,7 @@ static bool run(struct fixture* f, bool preview) {
         pixels[149][192][2] >= 127 && pixels[149][192][2] <= 128 && pixels[149][192][0] == 0,
         "disabled blur keeps translucent tint over sharp backdrop"
     );
-    ok &= check(pixels[150][192][2] == 0 && pixels[100][100][2] == 0, "detached reveal and rounded corner");
+    ok &= check(pixels[150][192][2] >= 127 && pixels[100][100][2] == 0, "full detached body and rounded corner");
   }
   // A popup contributes an exterior shadow only, at a nonzero origin on the output.
   wlr_scene_node_destroy(&blur->node);
@@ -258,6 +273,7 @@ static bool run(struct fixture* f, bool preview) {
       .detached = true,
       .reveal = 112,
       .shadow_alpha = 1,
+      .shadow_softness = 9,
       .shadow_y = 2,
   };
   wlr_scene_blur_set_shell_material(blur, &m);
@@ -271,6 +287,34 @@ static bool run(struct fixture* f, bool preview) {
   wlr_scene_node_destroy(&blur->node);
   ok &= draw(f, out, chain, false);
   ok &= check(pixels[204][204][0] == 255, "popup removal restores backdrop");
+
+  blur = wlr_scene_blur_create(&scene->tree, 500, 360);
+  m.x = m.y = 100;
+  m.reveal = 260;
+  m.shadow_x = 128;
+  m.shadow_y = 80;
+  m.shadow_softness = 64;
+  m.shadow_alpha = 0.5f;
+  m.shadow_color[0] = 1;
+  m.shadow_color[1] = 0.5f;
+  wlr_scene_blur_set_shell_material(blur, &m);
+  ok &= draw(f, out, chain, false);
+  const uint8_t tail = pixels[312][352][2];
+  ok &= check(tail >= 17 && tail <= 23 && pixels[345][352][2] == 0, "one sigma tail and finite shadow support");
+  wlr_scene_blur_set_alpha(blur, 0.5f);
+  ok &= draw(f, out, chain, false);
+  ok &= check(pixels[312][352][2] > 0 && pixels[312][352][2] < tail, "fade updates far shadow fringe");
+  wlr_scene_blur_set_alpha(blur, 1);
+  m.shadow_softness = 0;
+  wlr_scene_blur_set_shell_material(blur, &m);
+  ok &= draw(f, out, chain, false);
+  const uint8_t* hard = pixels[279][352];
+  ok &= check(
+      hard[2] >= 127 && hard[2] <= 128 && hard[1] == 64 && hard[0] == 0 && pixels[280][352][2] == 0,
+      "zero softness casts a hard edge with straight color multiplied by alpha once"
+  );
+  ok &= check(pixels[312][352][2] == 0 && pixels[190][256][2] == 0, "old fringe cleared and interior excluded");
+  wlr_scene_node_destroy(&blur->node);
   wlr_scene_node_destroy(&scene->tree.node);
   wlr_swapchain_destroy(chain);
   return ok;

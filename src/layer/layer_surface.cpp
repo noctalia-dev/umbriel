@@ -442,13 +442,19 @@ namespace umbriel {
       return;
     }
     const wlr_box box{0, 0, m_layerSurface->surface->current.width, m_layerSurface->surface->current.height};
+    auto options = blurOptions();
     const pixman_region32_t* clientRegion = nullptr;
-    if (m_server->backgroundEffect() != nullptr) {
+    if (config().appearance.blur.clientRequests && shellMaterial::alphaBlur(m_layerSurface->surface)) {
+      options.enabled = true;
+      options.optimized = false;
+      // Zero disables the renderer's stencil. Keep even the faintest nonzero 8-bit alpha.
+      options.ignoreAlpha = std::max(options.ignoreAlpha, 0.5F / 255.0F);
+    } else if (m_server->backgroundEffect() != nullptr) {
       clientRegion = m_server->backgroundEffect()->region(m_layerSurface->surface);
     }
     // A layer surface is drawn 1:1 at its own origin, so the surface box is what the node shows.
     m_blur.update(
-        m_scene->tree, m_layerSurface->surface, box, box, corner_radii_none(), nullptr, blurOptions(), 1.0F, nullptr,
+        m_scene->tree, m_layerSurface->surface, box, box, corner_radii_none(), nullptr, options, 1.0F, nullptr,
         ClientBlurRegion{.region = clientRegion, .source = box}
     );
   }

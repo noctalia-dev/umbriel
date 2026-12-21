@@ -157,6 +157,7 @@ foreach shader : [
   'blur2.frag',
   'border.frag',
   'box_shadow.frag',
+  'box_shadow.glsl',
   'common.vert',
   'corner_alpha.frag',
   'corner_shape.glsl',

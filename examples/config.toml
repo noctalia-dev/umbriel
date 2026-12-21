@@ -100,6 +100,13 @@ files = []
 # [appearance]
 # corner_shape = "smooth" # Or "circular" for plain circular arcs.
 
+# Windows and shell surfaces share shadow settings. Set opacity in colors.shadow.
+# [appearance.shadow]
+# enabled = true
+# softness = 10
+# offset_x = 2
+# offset_y = 2
+
 # Blur uses a smaller radius than the built-in default.
 [appearance.blur]
 radius = 3

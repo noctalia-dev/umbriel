@@ -1,5 +1,6 @@
 #include "server/shell_material.h"
 
+#include "config/config.h"
 #include "layer/layer_surface.h"
 #include "output/output.h"
 #include "umbriel-shell-material-v1-server-protocol.h"
@@ -14,13 +15,18 @@
 namespace umbriel::shellMaterial {
   namespace {
     using Material = fx_shell_material;
-    enum class Role { None, Bar, Panel, Detached, Popup };
+    enum class Role { None, Bar, Panel, Detached, Popup, AlphaBlur };
+
+    constexpr bool drawsMaterial(Role role) {
+      return role == Role::Bar || role == Role::Panel || role == Role::Detached;
+    }
 
     // Only values cross a cached commit. A destroyed host can never alias a new wl_surface at the same address.
     struct State {
       Role role{};
       uint64_t host{};
       uint64_t revision{};
+      float opacity{1.0F};
       Material material{};
     };
 
@@ -46,6 +52,7 @@ namespace umbriel::shellMaterial {
         auto& next = state(true);
         if (next.role == value.role
             && next.host == value.host
+            && next.opacity == value.opacity
             && next.material.depth == value.material.depth
             && sameBase(next.material, value.material)) {
           return;
@@ -123,7 +130,7 @@ namespace umbriel::shellMaterial {
     void setBody(
         wl_resource* resource, Material m, int32_t edge, wl_fixed_t x, wl_fixed_t y, wl_fixed_t width,
         wl_fixed_t height, uint32_t tint, uint32_t border, wl_fixed_t borderWidth, wl_fixed_t shadowAlpha,
-        wl_fixed_t shadowX, wl_fixed_t shadowY, uint32_t blur
+        uint32_t blur, float opacity = 1.0F
     ) {
       m.edge = edge;
       m.x = logical(x);
@@ -132,8 +139,6 @@ namespace umbriel::shellMaterial {
       m.height = logical(height);
       m.border_width = logical(borderWidth);
       m.shadow_alpha = logical(shadowAlpha);
-      m.shadow_x = logical(shadowX);
-      m.shadow_y = logical(shadowY);
       auto* item = owner(resource);
       if (!item
           || m.edge < 0
@@ -145,20 +150,21 @@ namespace umbriel::shellMaterial {
           || m.border_width < 0
           || m.shadow_alpha < 0
           || m.shadow_alpha > 1
+          || opacity < 0
+          || opacity > 1
           || blur > 1) {
         return;
       }
       color(m.tint, tint);
       color(m.border, border);
       m.blur = blur;
-      item->set({.role = m.detached ? Role::Detached : Role::Bar, .material = m});
+      item->set({.role = m.detached ? Role::Detached : Role::Bar, .opacity = opacity, .material = m});
     }
 
     void setBar(
         wl_client*, wl_resource* resource, int32_t edge, wl_fixed_t x, wl_fixed_t y, wl_fixed_t width,
         wl_fixed_t height, wl_fixed_t tl, wl_fixed_t tr, wl_fixed_t br, wl_fixed_t bl, wl_fixed_t frame, uint32_t tint,
-        uint32_t border, wl_fixed_t borderWidth, wl_fixed_t shadowAlpha, wl_fixed_t shadowX, wl_fixed_t shadowY,
-        uint32_t blur
+        uint32_t border, wl_fixed_t borderWidth, wl_fixed_t shadowAlpha, uint32_t blur
     ) {
       Material m{};
       m.corners[0] = logical(tl);
@@ -166,19 +172,18 @@ namespace umbriel::shellMaterial {
       m.corners[2] = logical(br);
       m.corners[3] = logical(bl);
       m.frame = logical(frame);
-      setBody(resource, m, edge, x, y, width, height, tint, border, borderWidth, shadowAlpha, shadowX, shadowY, blur);
+      setBody(resource, m, edge, x, y, width, height, tint, border, borderWidth, shadowAlpha, blur);
     }
 
     void setDetached(
         wl_client*, wl_resource* resource, int32_t edge, wl_fixed_t x, wl_fixed_t y, wl_fixed_t width,
         wl_fixed_t height, wl_fixed_t radius, uint32_t tint, uint32_t border, wl_fixed_t borderWidth,
-        wl_fixed_t shadowAlpha, wl_fixed_t shadowX, wl_fixed_t shadowY, uint32_t blur, wl_fixed_t depth
+        wl_fixed_t shadowAlpha, uint32_t blur, wl_fixed_t opacity
     ) {
       Material m{};
       m.radius = logical(radius);
       m.detached = true;
-      m.reveal = logical(depth);
-      setBody(resource, m, edge, x, y, width, height, tint, border, borderWidth, shadowAlpha, shadowX, shadowY, blur);
+      setBody(resource, m, edge, x, y, width, height, tint, border, borderWidth, shadowAlpha, blur, logical(opacity));
     }
 
     void setPanel(
@@ -217,24 +222,22 @@ namespace umbriel::shellMaterial {
       item->set({.role = Role::Panel, .host = host->id, .material = m});
     }
 
-    void
-    setPopupShadow(wl_client*, wl_resource* resource, wl_fixed_t radius, wl_fixed_t alpha, wl_fixed_t x, wl_fixed_t y) {
+    void setPopupShadow(wl_client*, wl_resource* resource, wl_fixed_t radius, wl_fixed_t alpha) {
       auto* item = owner(resource);
-      if (!item
-          || radius < 0
-          || alpha < 0
-          || alpha > wl_fixed_from_int(1)
-          || std::abs(logical(x)) > 16
-          || std::abs(logical(y)) > 16) {
+      if (!item || radius < 0 || alpha < 0 || alpha > wl_fixed_from_int(1)) {
         return;
       }
       Material m{};
       m.detached = true;
       m.radius = logical(radius);
       m.shadow_alpha = logical(alpha);
-      m.shadow_x = logical(x);
-      m.shadow_y = logical(y);
       item->set({.role = Role::Popup, .material = m});
+    }
+
+    void setAlphaBlur(wl_client*, wl_resource* resource) {
+      if (auto* item = owner(resource)) {
+        item->set({.role = Role::AlphaBlur});
+      }
     }
 
     void clear(wl_client*, wl_resource* resource) {
@@ -259,7 +262,8 @@ namespace umbriel::shellMaterial {
           .set_panel = setPanel,
           .clear = clear,
           .set_detached = setDetached,
-          .set_popup_shadow = setPopupShadow
+          .set_popup_shadow = setPopupShadow,
+          .set_alpha_blur = setAlphaBlur,
       };
       auto* surface = wlr_surface_from_resource(target);
       if (!surface || wl_resource_get_client(target) != client) {
@@ -332,8 +336,28 @@ namespace umbriel::shellMaterial {
       return owner;
     }
 
+    // Keep the committed multiplier intact so a reload can restyle idle surfaces.
+    void resolveShadow(Material& m) {
+      const auto& cfg = config();
+      const auto& style = cfg.appearance.shadow;
+      const auto& rgba = cfg.colors.shadow;
+      m.shadow_alpha = style.enabled ? m.shadow_alpha * rgba[3] : 0.0F;
+      if (m.shadow_alpha > 0) {
+        std::copy_n(rgba.begin(), 3, m.shadow_color);
+        m.shadow_softness = static_cast<float>(style.softness);
+        m.shadow_x = static_cast<float>(style.offsetX);
+        m.shadow_y = static_cast<float>(style.offsetY);
+      }
+    }
+
+    float padding(const Material& m, float offset) { return 1.0F + m.shadow_softness + std::abs(offset); }
+
     Material placed(Surface& surface, wlr_scene_node& node, Surface* frame) {
       auto m = surface.state().material;
+      resolveShadow(m);
+      if (m.detached) {
+        m.reveal = m.edge < 2 ? m.height + padding(m, m.shadow_y) : m.width + padding(m, m.shadow_x);
+      }
       m.x += static_cast<float>(node.x);
       m.y += static_cast<float>(node.y);
       if (&surface != frame) {
@@ -388,9 +412,8 @@ namespace umbriel::shellMaterial {
       }
 
       void include(const Material& m, bool panelOnly = false) {
-        // One antialiasing pixel plus the shell shader's nine-unit soft shadow.
-        const float dx = m.shadow_alpha > 0 ? 10 + std::abs(m.shadow_x) : 1;
-        const float dy = m.shadow_alpha > 0 ? 10 + std::abs(m.shadow_y) : 1;
+        const float dx = padding(m, m.shadow_x);
+        const float dy = padding(m, m.shadow_y);
         if (!panelOnly) {
           const float limit = 0.5F * std::min(m.width, m.height);
           const float flare = m.detached ? 0.0F : std::clamp(-*std::ranges::min_element(m.corners), 0.0F, limit);
@@ -476,6 +499,8 @@ namespace umbriel::shellMaterial {
           && std::ranges::equal(a.border, b.border)
           && a.border_width == b.border_width
           && a.shadow_alpha == b.shadow_alpha
+          && a.shadow_softness == b.shadow_softness
+          && std::ranges::equal(a.shadow_color, b.shadow_color)
           && a.shadow_x == b.shadow_x
           && a.shadow_y == b.shadow_y
           && a.blur == b.blur
@@ -508,6 +533,7 @@ namespace umbriel::shellMaterial {
         return;
       }
       auto* node = item.node;
+      wlr_scene_blur_set_alpha(node, item.state().opacity);
       wlr_scene_node_set_position(&node->node, -tree->node.x, -tree->node.y);
       const auto& old = node->shell;
       const bool panelOnly = node->has_shell_material && sameBase(old, m);
@@ -565,7 +591,7 @@ namespace umbriel::shellMaterial {
         const float x = static_cast<float>(node->x) + extents.x;
         const float y = static_cast<float>(node->y) + extents.y;
         occupied.add(x, y, x + extents.width, y + extents.height);
-        if (auto* blocker = member(layer); blocker && blocker->state().role != Role::None) {
+        if (auto* blocker = member(layer); blocker && drawsMaterial(blocker->state().role)) {
           occupied.include(placed(*blocker, *node, blocker));
         }
         pixman_region32_intersect(&occupied.pixels, &occupied.pixels, &bounds.pixels);
@@ -618,7 +644,12 @@ namespace umbriel::shellMaterial {
 
   bool active(wlr_surface* surface) {
     auto* item = lookup(surface);
-    return item && item->state().role != Role::None && item->state().role != Role::Popup;
+    return item && drawsMaterial(item->state().role);
+  }
+
+  bool alphaBlur(wlr_surface* surface) {
+    auto* item = lookup(surface);
+    return item && item->state().role == Role::AlphaBlur;
   }
 
   void updatePopup(wlr_surface* surface, wlr_scene_tree* tree, const wlr_box& geometry) {
@@ -628,10 +659,10 @@ namespace umbriel::shellMaterial {
     }
     const auto& state = item->state();
     auto m = state.material;
+    resolveShadow(m);
     // The popup tree is rooted at the xdg window geometry, not the wl_surface origin.
-    constexpr int reach = 10;
-    const int padX = reach + static_cast<int>(std::ceil(std::abs(m.shadow_x)));
-    const int padY = reach + static_cast<int>(std::ceil(std::abs(m.shadow_y)));
+    const int padX = static_cast<int>(std::ceil(padding(m, m.shadow_x)));
+    const int padY = static_cast<int>(std::ceil(padding(m, m.shadow_y)));
     if (!tree
         || !surface->mapped
         || state.role != Role::Popup
@@ -652,8 +683,7 @@ namespace umbriel::shellMaterial {
     m.width = static_cast<float>(geometry.width);
     m.height = static_cast<float>(geometry.height);
     m.reveal = m.height + m.y;
-    const float alpha = m.shadow_alpha;
-    m.shadow_alpha = 1;
+    wlr_scene_blur_set_alpha(node, 1.0F);
     if (!node->has_shell_material || !sameBase(node->shell, m)) {
       wlr_scene_node_set_enabled(&node->node, false);
       wlr_scene_blur_set_shell_material(node, &m);
@@ -661,7 +691,6 @@ namespace umbriel::shellMaterial {
       wlr_scene_blur_set_size(node, geometry.width + 2 * padX, geometry.height + 2 * padY);
       wlr_scene_node_set_enabled(&node->node, true);
     }
-    wlr_scene_blur_set_alpha(node, alpha);
   }
 
   void committed(LayerSurface& layer) {
@@ -712,8 +741,7 @@ namespace umbriel::shellMaterial {
         if (item->joined
             || !layer->mapped()
             || !node->enabled
-            || role == Role::None
-            || role == Role::Popup
+            || !drawsMaterial(role)
             || node->x == std::numeric_limits<int>::min()
             || node->y == std::numeric_limits<int>::min()) {
           item->joined = false;
@@ -728,6 +756,11 @@ namespace umbriel::shellMaterial {
           }
           m.detached = true;
           m.reveal = m.depth;
+          // A panel's depth excludes the shadow. Only clip while the body is still opening.
+          const bool horizontal = m.edge < 2;
+          if (m.depth >= (horizontal ? m.height : m.width)) {
+            m.reveal += padding(m, horizontal ? m.shadow_y : m.shadow_x);
+          }
           m.depth = 0;
         }
         show(output, layer->scene()->tree, *item, m, width, height);

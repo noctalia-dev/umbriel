@@ -16,6 +16,7 @@
 #include "blur2_frag_src.h"
 #include "border_frag_src.h"
 #include "box_shadow_frag_src.h"
+#include "box_shadow_glsl_src.h"
 #include "common_vert_src.h"
 #include "corner_alpha_frag_src.h"
 #include "corner_shape_glsl_src.h"
@@ -375,8 +376,8 @@ bool link_output_program(struct output_shader* shader) {
 }
 
 bool link_box_shadow_program(struct box_shadow_shader* shader) {
-  GLchar shadow_src[sizeof(box_shadow_frag_src) + sizeof(corner_src) + 1];
-  snprintf(shadow_src, sizeof(shadow_src), "%s\n%s", box_shadow_frag_src, corner_alpha_src());
+  GLchar shadow_src[sizeof(box_shadow_frag_src) + sizeof(box_shadow_glsl_src) + sizeof(corner_src) + 1];
+  snprintf(shadow_src, sizeof(shadow_src), "%s\n%s\n%s", box_shadow_frag_src, box_shadow_glsl_src, corner_alpha_src());
 
   GLuint prog;
   shader->program = prog = link_program(shadow_src);
@@ -422,9 +423,13 @@ bool link_blur1_program(struct blur_shader* shader) {
 // Links one variant of blur2.frag and loads the uniforms every variant shares.
 static bool link_blur2_variant(struct blur2_with_effects_shader* shader, bool effects, int composite, bool corners) {
   GLchar frag_src_part[sizeof(blur2_frag_src) + 1];
-  GLchar frag_src[sizeof(frag_src_part) + sizeof(corner_src) + 2];
+  GLchar frag_src[sizeof(frag_src_part) + sizeof(box_shadow_glsl_src) + sizeof(corner_src) + 2];
   snprintf(frag_src_part, sizeof(frag_src_part), blur2_frag_src, effects, composite, corners);
-  snprintf(frag_src, sizeof(frag_src), "%s\n%s\n", frag_src_part, corners ? corner_alpha_src() : "");
+  const bool shell = composite >= 2;
+  snprintf(
+      frag_src, sizeof(frag_src), "%s\n%s\n%s\n", frag_src_part, shell ? box_shadow_glsl_src : "",
+      corners || shell ? corner_alpha_src() : ""
+  );
 
   GLuint prog;
   shader->base.program = prog = link_program(frag_src);
@@ -505,6 +510,8 @@ bool link_shell_composite_program(struct shell_composite_shader* shader, bool bl
   shader->card = glGetUniformLocation(program, "card");
   shader->style = glGetUniformLocation(program, "style");
   shader->shadow = glGetUniformLocation(program, "shadow");
+  shader->shadow_color = glGetUniformLocation(program, "shadow_color");
+  shader->corner_shape = glGetUniformLocation(program, "umbriel_corner_shape");
   shader->tint = glGetUniformLocation(program, "tint");
   shader->outline = glGetUniformLocation(program, "outline");
   return true;

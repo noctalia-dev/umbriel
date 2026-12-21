@@ -3607,10 +3607,14 @@ static void shell_uniforms(
   }
   glUniform4fv(shader->radii, 1, radii);
   glUniform3f(shader->style, m->frame * s, m->border_width * s, m->detached ? top + m->reveal * s : height);
+  // Hosts keep the compound kernel even when closed, so a reveal damages only the panel neighborhood.
   glUniform4f(
       shader->shadow, (vertical ? m->shadow_y : m->shadow_x) * s,
-      (vertical ? m->shadow_x : m->shadow_y) * (reverse ? -s : s), 9 * s, m->shadow_alpha
+      (vertical ? m->shadow_x : m->shadow_y) * (reverse ? -s : s), m->shadow_softness * s, m->detached
   );
+  glUniform1i(shader->corner_shape, 1); // The shell silhouette uses circular arcs.
+  const float shadow[4] = {m->shadow_color[0], m->shadow_color[1], m->shadow_color[2], m->shadow_alpha};
+  shell_color(pass, shader->shadow_color, shadow);
   shell_color(pass, shader->tint, m->tint);
   shell_color(pass, shader->outline, m->border);
 }
