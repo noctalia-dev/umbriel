@@ -9,6 +9,13 @@
 namespace umbriel {
 
   namespace {
+    int tabBarGap(const Config& config, int layoutGap) {
+      const Config::Appearance::TabBar& bar = config.appearance.tabBar;
+      if (bar.attach != TabBarAttach::None) {
+        return 0;
+      }
+      return bar.gap < 0 ? layoutGap : bar.gap;
+    }
 
     const OutputRule* matchingOutputRule(const Config& config, const OutputIdentity& identity) {
       const OutputRule* connectorRule = nullptr;
@@ -156,7 +163,7 @@ namespace umbriel {
       if (overrides.tabs.middleClickCloses) {
         resolved.tabs.middleClickCloses = *overrides.tabs.middleClickCloses;
       }
-      resolved.tabs.barGap = config.appearance.tabBar.gap < 0 ? resolved.gap : config.appearance.tabBar.gap;
+      resolved.tabs.barGap = tabBarGap(config, resolved.gap);
       const int borderWidth = config.appearance.totalBorderWidth();
       resolved.totalGap = resolved.gap + 2 * borderWidth;
       resolved.edgePad = resolved.gap + borderWidth;
@@ -287,6 +294,17 @@ namespace umbriel {
       }
       if (rule.matchContentType && *rule.matchContentType != contentType) {
         continue;
+      }
+      if (rule.matchWorkspace) {
+        if (const auto* name = std::get_if<WorkspaceName>(&*rule.matchWorkspace)) {
+          if (!state.workspaceName || *state.workspaceName != name->value) {
+            continue;
+          }
+        } else if (const auto* index = std::get_if<WorkspaceIndex>(&*rule.matchWorkspace)) {
+          if (!state.workspaceIndex || *state.workspaceIndex != index->value) {
+            continue;
+          }
+        }
       }
       if (!rule.matchLayouts.empty()
           && (!state.layout || std::ranges::find(rule.matchLayouts, *state.layout) == rule.matchLayouts.end())) {
@@ -724,7 +742,7 @@ namespace umbriel {
     resolved.tabs.barPosition = config.appearance.tabBar.position;
     resolved.tabs.hideWhenSingle = config.appearance.tabBar.hideWhenSingle;
     resolved.tabs.barVisible = config.appearance.tabBar.visible;
-    resolved.tabs.barGap = config.appearance.tabBar.gap < 0 ? resolved.gap : config.appearance.tabBar.gap;
+    resolved.tabs.barGap = tabBarGap(config, resolved.gap);
     // Tile spacing uses the global border width, never a window rule's, so a decoration rule cannot rearrange tiles.
     const int borderWidth = config.appearance.totalBorderWidth();
     resolved.totalGap = resolved.gap + 2 * borderWidth;

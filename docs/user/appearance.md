@@ -38,7 +38,7 @@ Colors use `#RRGGBB` or `#RRGGBBAA`.
 | `error`            | Error text and confirmation borders.                                    |
 | `insert_hint`      | Drop-target preview during dragging.                                    |
 | `backdrop`         | Fullscreen background and RGB color of the opaque emergency lock blank. |
-| `shadow`           | Window shadow color.                                                    |
+| `shadow`           | Window and shell shadow color and opacity.                              |
 
 ### Border colors
 
@@ -76,18 +76,20 @@ prefer_no_csd = true
 border_width = 2
 outer_border_width = 0
 corner_radius = 10
+corner_shape = "smooth"
 drag_opacity = 0.75
 opaque_fullscreen = true
 ```
 
-| Key                  | Default | Description                                                                                         |
-| -------------------- | ------- | --------------------------------------------------------------------------------------------------- |
-| `prefer_no_csd`      | `true`  | Ask applications to leave decorations to Umbriel. The [title bar](title-bars.md) is set separately. |
-| `border_width`       | `2`     | Inner border width in logical pixels.                                                               |
-| `outer_border_width` | `0`     | Outer ring width in logical pixels.                                                                 |
-| `corner_radius`      | `10`    | Radius of the whole decorated window; `0` keeps it square.                                          |
-| `drag_opacity`       | `0.75`  | Opacity while dragging a window.                                                                    |
-| `opaque_fullscreen`  | `true`  | Draw fullscreen windows over the backdrop and ignore window rule `opacity`.                         |
+| Key                  | Default    | Description                                                                                                                            |
+| -------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `prefer_no_csd`      | `true`     | Ask applications to leave decorations to Umbriel. The [title bar](title-bars.md) is set separately.                                    |
+| `border_width`       | `2`        | Inner border width in logical pixels.                                                                                                  |
+| `outer_border_width` | `0`        | Outer ring width in logical pixels.                                                                                                    |
+| `corner_radius`      | `10`       | Radius of the whole decorated window; `0` keeps it square.                                                                             |
+| `corner_shape`       | `"smooth"` | `"smooth"` corners ease out of the straight edges; `"circular"` uses plain circular arcs. Full-radius corners stay circles either way. |
+| `drag_opacity`       | `0.75`     | Opacity while dragging a window.                                                                                                       |
+| `opaque_fullscreen`  | `true`     | Draw fullscreen windows over the backdrop and ignore window rule `opacity`.                                                            |
 
 - Borders draw outside the window content and count in layout spacing.
 - A [window rule](window-rules-appearance.md#borders-corners-and-shadow) can override the border widths and corner radius for matching windows.
@@ -123,8 +125,9 @@ saturation = 1.1
 | `contrast`        | `0.9`   | Contrast multiplier from 0.0 to 2.0.                                     |
 | `saturation`      | `1.1`   | Saturation multiplier from 0.0 to 2.0.                                   |
 
-- `enabled` is the master switch. Each window or panel still opts in through a [window rule](window-rules-appearance.md) or [layer rule](layer-rules.md), and blur shows only where it is transparent.
+- `enabled` is the master switch. Use a [window rule](window-rules-appearance.md) or [layer rule](layer-rules.md) to enable blur for surfaces that do not request it.
 - Applications can also ask for blur themselves through `ext_background_effect_v1`: the application decides which part of its surface is blurred, even without a rule, and can turn blur off even under a rule. Set `client_requests = false` to ignore these requests by default, or use a window rule's [`blur_client_requests`](window-rules-appearance.md#client-blur-requests) for individual windows and their popups. `enabled = false` disables all blur, including requests allowed by a rule.
+- Shell surfaces can request blur behind their visible pixels without a layer rule. Transparent gaps between items stay clear. Both `enabled` and `client_requests` must be on.
 - Optimized blur samples the wallpaper. Set `optimized = false` to blur the live windows behind a surface, at a higher rendering cost.
 - Apps that clear their content before closing can leave a blurred rectangle; see [Transparent content and blur](window-rules-appearance.md#transparent-content-and-blur).
 
@@ -171,13 +174,14 @@ offset_x = 2
 offset_y = 2
 ```
 
-| Key        | Default | Description                                     |
-| ---------- | ------- | ----------------------------------------------- |
-| `enabled`  | `true`  | Draw shadows behind tiled and floating windows. |
-| `softness` | `10`    | Blur softness from 0 to 200.                    |
-| `offset_x` | `2`     | Horizontal offset from -200 to 200.             |
-| `offset_y` | `2`     | Vertical offset from -200 to 200.               |
+| Key        | Default | Description                         |
+| ---------- | ------- | ----------------------------------- |
+| `enabled`  | `true`  | Draw window and shell shadows.      |
+| `softness` | `10`    | Blur softness from 0 to 200.        |
+| `offset_x` | `2`     | Horizontal offset from -200 to 200. |
+| `offset_y` | `2`     | Vertical offset from -200 to 200.   |
 
+- Bars, panels, and popups that request a shadow use the same settings and `colors.shadow` as windows. Setting `enabled = false` hides their shadows even if the shell requests them.
 - A window's shadow falls on overlapping floating, pinned, and scratchpad windows below it. Tiled windows never shadow each other.
 - Fullscreen windows have no shadow.
 - A [window rule](window-rules-appearance.md#borders-corners-and-shadow) can turn the shadow on or off for matching windows.

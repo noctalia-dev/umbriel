@@ -444,6 +444,10 @@ namespace {
     switch (kind) {
     case ActionArgKind::None:
       return {""};
+    case ActionArgKind::Screenshot:
+      return {"", " --pipe 'cat -'"};
+    case ActionArgKind::ScreenshotOutput:
+      return {"", " DP-1", " --pipe 'cat -'", " 'Vendor Model Serial' --pipe 'cat -'"};
     case ActionArgKind::Command:
       return {" grim -g \"$(slurp)\" out.png"};
     case ActionArgKind::Submap:
@@ -491,12 +495,14 @@ namespace {
       return {" bottom_left"};
     case ActionArgKind::ColumnDisplay:
       return {" tabbed"};
-    case ActionArgKind::TabIndex:
+    case ActionArgKind::Index:
       return {" -1"};
     case ActionArgKind::SkipConfirmation:
       return {"", " skip-confirmation"};
     case ActionArgKind::OverviewMode:
       return {"", " spread"};
+    case ActionArgKind::WindowSwitcher:
+      return {"", " current reverse", " reverse all", " output"};
     case ActionArgKind::SdrWhite:
       return {" 200", " 300 --output DP-1"};
     case ActionArgKind::LayoutMode:
@@ -579,6 +585,8 @@ UMBRIEL_TEST(actionRequestsRejectMalformedFieldsWithTheReason) {
   const std::pair<std::string_view, std::string_view> cases[] = {
       {R"({"cmd":"action"})", R"(missing "action")"},
       {R"({"cmd":"action","action":"nope"})", "unknown action: nope"},
+      {R"({"cmd":"action","action":"screenshot-window","output":"DP-1"})", R"(unknown field "output")"},
+      {R"({"cmd":"action","action":"screenshot-all","pipe":true})", R"("pipe" must be a non-empty string)"},
       {R"({"cmd":"action","action":"window-close","id":"w1"})", R"(unknown field "id")"},
       {R"({"cmd":"action","action":"window-focus"})", R"(missing "window")"},
       {R"({"cmd":"action","action":"window-focus","window":""})", R"("window" must be a non-empty string)"},

@@ -577,6 +577,10 @@ namespace umbriel {
     }
 
     // Session
+    bool actionScreenshot(Server& server, const Keybind& bind, std::string* error) {
+      return server.takeScreenshot(bind, error);
+    }
+
     bool actionSpawn(Server& server, const Keybind& bind, std::string* /*error*/) {
       const auto* arg = payloadIf<SpawnArg>(bind);
       server.spawn(
@@ -743,6 +747,17 @@ namespace umbriel {
 
     bool actionKeyboardLayoutNext(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       return server.keyboards().cycleLayout();
+    }
+
+    bool actionKeyboardLayoutSet(Server& server, const Keybind& bind, std::string* error) {
+      const auto* arg = payloadIf<IndexArg>(bind);
+      if (arg == nullptr) {
+        return reject(error, "keyboard layout index is required");
+      }
+      if (!server.keyboards().setLayoutByIndex(arg->index)) {
+        return reject(error, "no keyboard layout at index " + std::to_string(arg->index));
+      }
+      return true;
     }
 
     bool actionShortcutsInhibitToggle(Server& server, const Keybind& /*bind*/, std::string* error) {
@@ -1075,7 +1090,7 @@ namespace umbriel {
     }
 
     bool actionColumnFocusTab(Server& server, const Keybind& bind, std::string* /*error*/) {
-      const auto* arg = payloadIf<TabIndexArg>(bind);
+      const auto* arg = payloadIf<IndexArg>(bind);
       Workspace* workspace = focusActionWorkspace(server, bind);
       if (arg != nullptr && workspace != nullptr) {
         focusWindowFromNavigation(server, workspace->tabs().indexTarget(arg->index));
@@ -1771,11 +1786,17 @@ namespace umbriel {
       if (group == nullptr) {
         return true;
       }
-      Workspace* target = stepWorkspace(*group, group->active()->index(), Direction);
-      if (target == nullptr || target == group->active()) {
-        return true;
+      Workspace* target = group->active();
+      for (size_t visited = 0; visited < group->workspaceCount(); ++visited) {
+        target = stepWorkspace(*group, target->index(), Direction);
+        if (target == nullptr || target == group->active()) {
+          return true;
+        }
+        if (!config().workspaces.skipEmpty || target->hasViews()) {
+          group->select(target);
+          return true;
+        }
       }
-      group->select(target);
       return true;
     }
 
@@ -2294,6 +2315,20 @@ namespace umbriel {
       return true;
     }
 
+    bool actionWindowSwitcher(Server& server, const Keybind& bind, std::string* /*error*/) {
+      if (bind.action == KeybindAction::WindowSwitcherClose) {
+        server.overview()->cancelSwitcher();
+        return true;
+      }
+      const auto* arg = payloadIf<WindowSwitcherArg>(bind);
+      server.overview()->cycleSwitcher(
+          arg != nullptr && arg->reverse, bind.action == KeybindAction::WindowSwitcherHold, server.keyboardModifiers(),
+          arg == nullptr ? std::string_view{} : std::string_view{arg->scope},
+          bind.action == KeybindAction::WindowSwitcherOpen
+      );
+      return true;
+    }
+
     bool actionCheatsheetToggle(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       if (Cheatsheet* sheet = server.overlays().cheatsheet()) {
         sheet->toggle();
@@ -2553,6 +2588,7 @@ namespace umbriel {
         &actionScreenCastFollowOutput,
         &actionScreenCastFollowStop,
         &actionKeyboardLayoutNext,
+        &actionKeyboardLayoutSet,
         &actionShortcutsInhibitToggle,
         &actionLayoutScrollDrag,
         &actionLayoutScroll<-1>,
@@ -2562,6 +2598,10 @@ namespace umbriel {
         &actionOverviewToggle,
         &actionOverviewOpen,
         &actionOverviewClose,
+        &actionWindowSwitcher,
+        &actionWindowSwitcher,
+        &actionWindowSwitcher,
+        &actionWindowSwitcher,
         &actionCheatsheetToggle,
         &actionCheatsheetOpen,
         &actionCheatsheetClose,
@@ -2678,6 +2718,10 @@ namespace umbriel {
         &actionWorkspaceArrange,
         &actionWorkspaceReturnHome,
         &actionSpawn,
+        &actionScreenshot,
+        &actionScreenshot,
+        &actionScreenshot,
+        &actionScreenshot,
     };
 
     consteval bool everyActionHasHandler() {

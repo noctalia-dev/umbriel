@@ -146,6 +146,7 @@ namespace umbriel {
     };
     const std::optional<std::string>& xdgTag() const { return m_xdgTag; }
     const std::string& iconName() const { return m_iconName; }
+    uint64_t iconSerial() const { return m_iconSerial; }
     std::optional<IconBufferInfo> iconBufferInfo() const;
     std::optional<ExportedIconShm> exportIconShm() const;
     static const wlr_xdg_toplevel_icon_v1_buffer* selectBestIconBuffer(const wlr_xdg_toplevel_icon_v1* icon);
@@ -253,6 +254,8 @@ namespace umbriel {
     void setXdgDecorationPreference(std::optional<bool> serverSide);
     void setLegacyDecorationPreference(std::optional<bool> serverSide);
     int titleBarHeight() const;
+    // The title bar, or the attached chrome, that shares this window's frame.
+    ChromeFrame chromeFrame() const;
     void syncSsdFrame();
     SsdFramePoint ssdFramePointAt(double lx, double ly) const;
     SsdFrame* ssdFrame() const { return m_ssdFrame.get(); }
@@ -698,6 +701,7 @@ namespace umbriel {
     // Stages an xdg-toplevel-icon-v1 update; takes effect on the next wl_surface.commit.
     void setXdgToplevelIcon(wlr_xdg_toplevel_icon_v1* icon);
     void applyPendingXdgToplevelIcon();
+    void notifyIconChanged();
     void setXdgTag(std::string_view tag);
     void syncContentType(wlr_surface* committedSurface = nullptr);
     void handleRequestMove(void* data);
@@ -1130,6 +1134,7 @@ namespace umbriel {
     wlr_xdg_toplevel_icon_v1* m_pendingXdgIcon = nullptr;
     bool m_hasPendingXdgIcon = false;
     std::string m_iconName;
+    uint64_t m_iconSerial = 0;
     std::optional<WmIconSize> m_xwaylandIconSize;
     ContentType m_contentType = ContentType::None;
     wlr_scene_tree* m_sceneTree = nullptr;

@@ -57,6 +57,9 @@ namespace umbriel {
   }
 
   void Cursor::handleTouchDown(void* data) {
+    if (m_server->selectingRegion()) {
+      return;
+    }
     if (InputCapture* capture = m_server->inputCapture(); capture != nullptr) {
       capture->suspend();
     }
@@ -78,9 +81,11 @@ namespace umbriel {
     LayerSurface* layer = nullptr;
     View* view = m_server->viewAt(lx, ly, &surface, &sx, &sy, &layer);
 
-    // A tap in overview activates like a left click; panels keep their touch.
-    if (Overview* overview = m_server->overview();
-        overview != nullptr && overview->active() && !m_server->sessionLocked() && !overviewPassthroughLayer(layer)) {
+    // A tap in overview activates like a left click.
+    if (Overview* overview = m_server->overview(); overview != nullptr
+        && overview->active()
+        && !m_server->sessionLocked()
+        && (overview->switching() || !overviewPassthroughLayer(layer))) {
       if (overview->interactive()) {
         overview->handleButton(BTN_LEFT, true, lx, ly, event->time_msec);
         overview->handleButton(BTN_LEFT, false, lx, ly, event->time_msec);
@@ -105,6 +110,21 @@ namespace umbriel {
       }
     }
 
+    // Clients that never bound wl_touch (kitty, many toolkits) would drop the touch on the floor: deliver it as a
+    // left-button drag instead, as the stylus does for clients without tablet-v2. One emulated finger at a time.
+    if (surface != nullptr && !m_touchEmulatedId && !wlr_surface_accepts_touch(surface, m_server->seat()->wlr())) {
+      m_touchEmulatedId = event->touch_id;
+      const double oldX = m_cursor->x;
+      const double oldY = m_cursor->y;
+      wlr_cursor_warp_absolute(m_cursor, &event->touch->base, event->x, event->y);
+      processMotion(event->time_msec, oldX, oldY);
+      wlr_seat_pointer_notify_frame(m_server->seat()->wlr());
+      // The press shows the cursor: a hidden cursor holds no pointer focus, and the drag needs it. Release hides it.
+      processButton(&m_touchEmulatedId, event->time_msec, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
+      wlr_seat_pointer_notify_frame(m_server->seat()->wlr());
+      return;
+    }
+
     if (surface != nullptr) {
       // Focus the touched view (click-to-focus equivalent).
       if (!m_server->sessionLocked() && m_server->exclusiveKeyboardLayer() == nullptr) {
@@ -123,12 +143,33 @@ namespace umbriel {
   void Cursor::handleTouchUp(void* data) {
     auto* event = static_cast<wlr_touch_up_event*>(data);
     m_server->notifyIdleActivity();
+    if (m_touchEmulatedId && *m_touchEmulatedId == event->touch_id) {
+      releaseEmulatedTouch(event->time_msec);
+      return;
+    }
     wlr_seat_touch_notify_up(m_server->seat()->wlr(), event->time_msec, event->touch_id);
+  }
+
+  void Cursor::releaseEmulatedTouch(uint32_t timeMsec) {
+    m_touchEmulatedId.reset();
+    processButton(&m_touchEmulatedId, timeMsec, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
+    wlr_seat_pointer_notify_frame(m_server->seat()->wlr());
+    if (config().input.cursor.hideOnTouch) {
+      hideCursor();
+    }
   }
 
   void Cursor::handleTouchMotion(void* data) {
     auto* event = static_cast<wlr_touch_motion_event*>(data);
     m_server->notifyInputActivity();
+    if (m_touchEmulatedId && *m_touchEmulatedId == event->touch_id) {
+      const double oldX = m_cursor->x;
+      const double oldY = m_cursor->y;
+      wlr_cursor_warp_absolute(m_cursor, &event->touch->base, event->x, event->y);
+      processMotion(event->time_msec, oldX, oldY);
+      wlr_seat_pointer_notify_frame(m_server->seat()->wlr());
+      return;
+    }
 
     wlr_seat* seat = m_server->seat()->wlr();
     wlr_touch_point* point = wlr_seat_touch_get_point(seat, event->touch_id);
@@ -160,6 +201,10 @@ namespace umbriel {
   void Cursor::handleTouchCancel(void* data) {
     auto* event = static_cast<wlr_touch_cancel_event*>(data);
     m_server->notifyIdleActivity();
+    if (m_touchEmulatedId && *m_touchEmulatedId == event->touch_id) {
+      releaseEmulatedTouch(event->time_msec);
+      return;
+    }
 
     wlr_seat* seat = m_server->seat()->wlr();
     wlr_touch_point* point = wlr_seat_touch_get_point(seat, event->touch_id);

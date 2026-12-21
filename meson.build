@@ -128,6 +128,7 @@ pixman_dep = dependency('pixman-1', version: '>=0.43.0')
 tomlplusplus_dep = dependency('tomlplusplus')
 nlohmann_json_dep = dependency('nlohmann_json')
 cairo_dep = dependency('cairo')
+png_dep = dependency('libpng')
 pangocairo_dep = dependency('pangocairo')
 libdrm_dep = dependency('libdrm', version: '>=2.4.129')
 libdisplay_info_dep = dependency('libdisplay-info', version: '>=0.3.0')
@@ -192,6 +193,25 @@ global_shortcuts_protocol_c = custom_target(
   'umbriel-global-shortcuts-v1-protocol.c',
   input: 'protocols/umbriel-global-shortcuts-v1.xml',
   output: 'umbriel-global-shortcuts-v1-protocol.c',
+  command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+)
+
+screen_capture_client_h = custom_target(
+  'umbriel-screen-capture-v1-client-protocol.h',
+  input: 'protocols/umbriel-screen-capture-v1.xml',
+  output: 'umbriel-screen-capture-v1-client-protocol.h',
+  command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
+)
+screen_capture_server_h = custom_target(
+  'umbriel-screen-capture-v1-server-protocol.h',
+  input: 'protocols/umbriel-screen-capture-v1.xml',
+  output: 'umbriel-screen-capture-v1-server-protocol.h',
+  command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+)
+screen_capture_protocol_c = custom_target(
+  'umbriel-screen-capture-v1-protocol.c',
+  input: 'protocols/umbriel-screen-capture-v1.xml',
+  output: 'umbriel-screen-capture-v1-protocol.c',
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
 
@@ -538,6 +558,19 @@ color_management_server_c = custom_target(
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
 ext_background_effect_xml = wayland_protocols_dep.get_variable(pkgconfig: 'pkgdatadir') / 'staging/ext-background-effect/ext-background-effect-v1.xml'
+shell_material_xml = files('protocols/umbriel-shell-material-v1.xml')
+shell_material_server_h = custom_target(
+  'umbriel-shell-material-v1-server-protocol.h',
+  input: shell_material_xml,
+  output: 'umbriel-shell-material-v1-server-protocol.h',
+  command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+)
+shell_material_server_c = custom_target(
+  'umbriel-shell-material-v1-server-protocol.c',
+  input: shell_material_xml,
+  output: 'umbriel-shell-material-v1-server-protocol.c',
+  command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+)
 ext_background_effect_server_h = custom_target(
   'ext-background-effect-v1-server-protocol.h',
   input: ext_background_effect_xml,
@@ -898,6 +931,7 @@ core_sources = files(
   'src/core/fdlimit.cpp',
   'src/core/log.cpp',
   'src/core/private_state_file.cpp',
+  'src/core/scheduling.cpp',
   'src/config/config.cpp',
   'src/config/fields.cpp',
   'src/config/fields_animation.cpp',
@@ -917,6 +951,7 @@ core_sources = files(
   'src/server/color_manager.cpp',
   'src/server/color_description.cpp',
   'src/server/background_effect.cpp',
+  'src/server/shell_material.cpp',
   'src/server/backend_manager.cpp',
   'src/server/drm_lease.cpp',
   'src/server/activation.cpp',
@@ -943,6 +978,11 @@ core_sources = files(
   'src/server/syncobj_superseded_release.cpp',
   'src/server/syncobj_unmap_release.cpp',
   'src/server/actions.cpp',
+  'src/server/screenshot.cpp',
+  'src/server/screenshot_protocol.cpp',
+  'src/scene/capture_overlay.cpp',
+  'src/scene/color_picker_overlay.cpp',
+  'src/scene/region_overlay.cpp',
   'src/server/effects.cpp',
   'src/output/output.cpp',
   'src/output/scanout_surface.cpp',
@@ -985,6 +1025,7 @@ core_sources = files(
   'src/xwayland/primary.cpp',
   'src/core/process.cpp',
   'src/core/process_syscall.cpp',
+  'src/core/sd_bus.cpp',
   'src/view/view_foreign.cpp',
   'src/view/view_role.cpp',
   'src/view/view_animation.cpp',
@@ -999,6 +1040,7 @@ core_sources = files(
   'src/layer/layer_surface.cpp',
   'src/scene/surface_blur.cpp',
   'src/scene/surface_shape.cpp',
+  'src/scene/update_batch.cpp',
   'src/scene/hint_rect.cpp',
   'src/scene/border_rect.cpp',
   'src/scene/surface_shadow.cpp',
@@ -1013,8 +1055,11 @@ core_sources = files(
   'src/scene/ssd_frame.cpp',
   'src/scene/tab_bar_style.cpp',
   'src/scene/tab_label_cache.cpp',
+  'src/lock/locked_hint.cpp',
   'src/lock/session_lock.cpp',
   'src/overview/overview.cpp',
+  'src/overview/app_icons.cpp',
+  'src/overview/switcher.cpp',
   'src/overview/mirrors.cpp',
   'src/overview/surface_mirror.cpp',
   'src/overview/spread.cpp',
@@ -1030,6 +1075,7 @@ core_sources = files(
   'src/server/event_pacer.cpp',
   'src/server/ipc.cpp',
   'src/server/ipc_commands.cpp',
+  'src/server/output_preview.cpp',
   'src/server/keyboards.cpp',
 )
 
@@ -1053,6 +1099,7 @@ umbriel_core_deps = [
   pixman_dep,
   tomlplusplus_dep,
   cairo_dep,
+  png_dep,
   pangocairo_dep,
   libdrm_dep,
   libdisplay_info_dep,
@@ -1076,6 +1123,8 @@ umbriel_core = static_library(
     input_capture_protocol_c,
     global_shortcuts_server_h,
     global_shortcuts_protocol_c,
+    screen_capture_server_h,
+    screen_capture_protocol_c,
     capture_scale_server_h,
     capture_scale_protocol_c,
     output_region_capture_server_h,
@@ -1091,6 +1140,8 @@ umbriel_core = static_library(
     color_management_server_c,
     ext_background_effect_server_h,
     ext_background_effect_server_c,
+    shell_material_server_h,
+    shell_material_server_c,
     xdg_output_server_h,
     xdg_output_server_c,
   ],

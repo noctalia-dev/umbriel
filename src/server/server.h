@@ -15,6 +15,7 @@
 #include "server/focus.h"
 #include "server/permissions.h"
 #include "server/scene_roots.h"
+#include "server/screenshot.h"
 #include "view/registry.h"
 
 #include <array>
@@ -143,6 +144,7 @@ namespace umbriel {
   class Output;
   class Overview;
   class Seat;
+  class LockedHint;
   class SessionLock;
   class View;
   class Workspace;
@@ -325,11 +327,19 @@ namespace umbriel {
     // Rebuilds stale server-wide chrome: what markDirty recorded plus the chrome bits an output recorded for itself.
     // Runs after the output's own layer and layout work, since the chrome sits over the result.
     void flushChrome(Dirty fromOutput);
+    bool takeScreenshot(const Keybind& bind, std::string* error) { return m_screenshots.capture(*this, bind, error); }
+    bool selectingRegion() const { return m_screenshots.selecting(); }
+    void regionKey(uint32_t key, uint32_t modifiers) { m_screenshots.key(key, modifiers); }
+    void regionButton(uint32_t button, bool pressed) { m_screenshots.button(button, pressed); }
+    void regionAxis(double delta) { m_screenshots.axis(delta); }
+    const char* regionMotion() { return m_screenshots.motion(); }
     void spawn(
         const char* command, const char* description = nullptr, bool withActivationToken = false, bool floating = false,
-        std::string_view scratchpad = {}
+        std::string_view scratchpad = {}, int stdinFd = -1
     );
     void handleConfigReload(const ConfigReloadResult& result);
+    [[nodiscard]] bool applyOutputPreview();
+    void acceptOutputPreview(ConfigReloadResult result);
     // Re-evaluate application idle inhibitors after a surface's presentation
     // visibility changes.
     void updateIdleInhibit();
@@ -502,7 +512,7 @@ namespace umbriel {
     [[nodiscard]] CloseSnapshotId animateCloseSnapshot(
         Output* output, wlr_scene_tree* tree, wlr_scene_tree* content, std::vector<BorderSnapshot> borders,
         const wlr_box& box, std::optional<CloseSnapshotOverrides> overrides = std::nullopt, ShadowSnapshot shadow = {},
-        int topExtension = 0
+        const ChromeFrame& frame = {}
     );
     // Place a snapshot's captured box at a canvas origin in output-root coordinates, or hide it while its workspace
     // is not showing. Fractional offsets adjust the frozen presentation relative to capture time.
@@ -573,7 +583,7 @@ namespace umbriel {
     void armBackgroundRenderTimer();
     static int onStartupRulesTimer(void* data);
     static int onTerminateSignal(int signal, void* data);
-    static void onLayerKeyboardFocusChange(wl_listener* listener, void* data);
+    static void onKeyboardFocusChange(wl_listener* listener, void* data);
     static void onDisplacedRestoreIdle(void* data);
     static void onSuspensionSyncIdle(void* data);
 
@@ -587,7 +597,7 @@ namespace umbriel {
     static void destroyPendingVirtualKeyboard(PendingVirtualKeyboard* pending);
     void beginSessionLock(wlr_session_lock_v1* lock);
     void recreateRenderer();
-    void applyConfig(const ConfigEffects& effects);
+    bool applyConfig(const ConfigEffects& effects, bool preview = false);
     void showConfigDiagnostics();
     void clearNormalFocus() { m_focus.clearNormalFocus(); }
     void setLockBlankEnabled(bool enabled);
@@ -623,6 +633,7 @@ namespace umbriel {
       wl_listener destroy{};
     };
 
+    Screenshots m_screenshots;
     wl_display* m_display = nullptr;
     wl_protocol_logger* m_protocolLogger = nullptr;
     std::unique_ptr<BackendManager> m_backendManager;
@@ -715,7 +726,8 @@ namespace umbriel {
       CloseSnapshot(
           Server& server, CloseSnapshotId id, Output* output, wlr_scene_tree* tree, wlr_scene_tree* content,
           std::vector<BorderSnapshot> borders, const wlr_box& box, int durationMs, const AnimationCurve& curve,
-          std::string_view style, double scale, AnimationEvent event, ShadowSnapshot shadow, int topExtension, bool held
+          std::string_view style, double scale, AnimationEvent event, ShadowSnapshot shadow, const ChromeFrame& frame,
+          bool held
       );
       ~CloseSnapshot() override;
 
@@ -793,7 +805,8 @@ namespace umbriel {
         std::array<int, 4> radii{};
       };
       std::vector<Blur> m_blurs;
-      int m_topExtension = 0;
+      // The chrome the window shared its frame with when captured.
+      ChromeFrame m_frame;
       // A held snapshot stays as captured until released, or until kMaxCloseHoldMs after its first tick.
       bool m_held = false;
       std::optional<double> m_heldSinceMsec;
@@ -822,6 +835,7 @@ namespace umbriel {
     std::unique_ptr<InputMethodRelay> m_inputMethodRelay;
     std::unique_ptr<Cursor> m_cursor;
     std::unique_ptr<Gestures> m_gestures;
+    std::unique_ptr<LockedHint> m_lockedHint;
     std::unique_ptr<SessionLock> m_sessionLock;
     std::unique_ptr<Overview> m_overview;
     std::unique_ptr<ScratchpadManager> m_scratchpadManager;
@@ -911,8 +925,8 @@ namespace umbriel {
     wl_listener m_outputLayoutChange{};
     wl_listener m_toplevelCaptureRequest{};
     wl_listener m_rendererLost{};
-    // The IPC layer listing reports which layer surface holds the keyboard.
-    wl_listener m_layerKeyboardFocusChange{};
+    // Keyboard focus drives the IPC layer listing and which window may hold a pointer constraint.
+    wl_listener m_keyboardFocusChange{};
 
     std::vector<std::unique_ptr<Output>> m_outputs;
     std::unique_ptr<Keyboards> m_keyboards;

@@ -234,6 +234,20 @@ namespace umbriel {
           return std::nullopt;
         }
         return std::monostate{};
+      case ActionArgKind::Screenshot:
+      case ActionArgKind::ScreenshotOutput: {
+        ScreenshotArg arg;
+        if (!(spec.argKind == ActionArgKind::ScreenshotOutput ? fields.only({"output", "pipe"}) : fields.only({"pipe"}))
+            || !fields.string("output", false, arg.output)
+            || !fields.string("pipe", false, arg.pipe)) {
+          return std::nullopt;
+        }
+        if (!arg.valid()) {
+          fields.fail("invalid pipe command");
+          return std::nullopt;
+        }
+        return arg;
+      }
       case ActionArgKind::Command: {
         SpawnArg arg;
         if (!fields.only({"command"}) || !fields.string("command", true, arg.command)) {
@@ -371,8 +385,8 @@ namespace umbriel {
         }
         return ColumnDisplayArg{.display = display == "tabbed" ? ColumnDisplay::Tabbed : ColumnDisplay::Normal};
       }
-      case ActionArgKind::TabIndex: {
-        TabIndexArg arg;
+      case ActionArgKind::Index: {
+        IndexArg arg;
         if (!fields.only({"index"}) || !fields.integer("index", arg.index)) {
           return std::nullopt;
         }
@@ -385,6 +399,19 @@ namespace umbriel {
       case ActionArgKind::SkipConfirmation: {
         QuitArg arg;
         if (!fields.only({"skip_confirmation"}) || !fields.boolean("skip_confirmation", arg.skipConfirmation)) {
+          return std::nullopt;
+        }
+        return arg;
+      }
+      case ActionArgKind::WindowSwitcher: {
+        WindowSwitcherArg arg;
+        if (!fields.only({"scope", "reverse"})
+            || !fields.string("scope", false, arg.scope)
+            || !fields.boolean("reverse", arg.reverse)) {
+          return std::nullopt;
+        }
+        if (!arg.scope.empty() && !std::ranges::contains(kSwitcherScopes, arg.scope)) {
+          fields.fail("\"scope\" must be all, output, workspace or current");
           return std::nullopt;
         }
         return arg;
@@ -523,6 +550,9 @@ namespace umbriel {
           using Arg = std::decay_t<decltype(arg)>;
           if constexpr (std::is_same_v<Arg, SpawnArg>) {
             request["command"] = arg.command;
+          } else if constexpr (std::is_same_v<Arg, ScreenshotArg>) {
+            putIfSet(request, "output", arg.output);
+            putIfSet(request, "pipe", arg.pipe);
           } else if constexpr (std::is_same_v<Arg, SubmapArg>) {
             request["submap"] = arg.name;
           } else if constexpr (std::is_same_v<Arg, FractionArg>) {
@@ -563,11 +593,16 @@ namespace umbriel {
             request["layout"] = layoutModeName(arg.mode);
           } else if constexpr (std::is_same_v<Arg, ColumnDisplayArg>) {
             request["display"] = arg.display == ColumnDisplay::Tabbed ? "tabbed" : "normal";
-          } else if constexpr (std::is_same_v<Arg, TabIndexArg>) {
+          } else if constexpr (std::is_same_v<Arg, IndexArg>) {
             request["index"] = arg.index;
           } else if constexpr (std::is_same_v<Arg, QuitArg>) {
             if (arg.skipConfirmation) {
               request["skip_confirmation"] = true;
+            }
+          } else if constexpr (std::is_same_v<Arg, WindowSwitcherArg>) {
+            putIfSet(request, "scope", arg.scope);
+            if (arg.reverse) {
+              request["reverse"] = true;
             }
           } else if constexpr (std::is_same_v<Arg, OverviewModeArg>) {
             if (arg.spread) {

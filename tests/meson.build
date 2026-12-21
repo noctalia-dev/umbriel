@@ -175,6 +175,19 @@ test(
   args: [umbriel],
 )
 
+# Only the stand-in login service needs the sd-bus development files.
+test_systemd = dependency('libsystemd', version: '>=243', required: false)
+dbus_run_session = find_program('dbus-run-session', required: false)
+if test_systemd.found() and dbus_run_session.found()
+  locked_hint_test = executable(
+    'locked-hint-test',
+    'locked_hint.cpp',
+    dependencies: [umbriel_core_dep, test_systemd],
+  )
+  unit_test_targets += locked_hint_test
+  test('locked-hint', dbus_run_session, args: ['--', locked_hint_test])
+endif
+
 # Harness helper, not a unit test: drives virtual pointer and modifier input against a running compositor. The headless backend has no input devices, so protocol
 # input is the only way to exercise pointer hit-testing and grabs.
 pointer_client = executable(
@@ -296,6 +309,17 @@ foreign_toplevel_client = executable(
     'harness/clients/foreign_toplevel_client.cpp',
     foreign_toplevel_client_h,
     foreign_toplevel_client_c,
+  ],
+  dependencies: [wayland_client_dep],
+)
+
+screenshot_client = executable(
+  'screenshot-client',
+  [
+    'harness/clients/screenshot_client.cpp',
+    screen_capture_client_h,
+    screen_capture_protocol_c,
+    ext_foreign_toplevel_list_protocol_c,
   ],
   dependencies: [wayland_client_dep],
 )
@@ -513,7 +537,7 @@ xwayland_association_client = executable(
 xwayland_dialog_client = executable(
   'xwayland-dialog-client',
   ['harness/clients/xwayland_dialog_client.cpp'],
-  dependencies: [xcb_dep],
+  dependencies: [xcb_dep, dependency('xcb-xfixes'), dependency('xcb-xinput')],
 )
 
 xwayland_popup_client = executable(
@@ -647,6 +671,7 @@ harness_client_targets = [
   drag_client,
   layer_client,
   global_client,
+  screenshot_client,
   data_control_client,
   workspace_client,
   foreign_toplevel_client,

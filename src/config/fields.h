@@ -39,6 +39,7 @@ namespace umbriel {
     // The config being loaded. Tables read earlier are already in it, such as the scratchpads an action may name.
     Config& loaded;
     std::vector<EffectReference>& effectReferences;
+    const decltype(configmerge::MergeResult::keybindLayers)& keybindLayers;
     const std::vector<configmerge::EffectDeclaration>& presetDeclarations;
     const std::vector<configmerge::EffectDeclaration>& poolDeclarations;
   };
@@ -143,6 +144,7 @@ namespace umbriel {
   registry::Field<Config> eventsTable();
   registry::Field<Config> workspaceSettingsTable(); // [workspaces]
   registry::Field<Config> screencastTable();
+  registry::Field<Config> screenshotTable();
   registry::Field<Config> effectsTable();
   registry::Field<Config> animationTable();
   registry::Field<Config> layoutTable();
@@ -169,8 +171,12 @@ namespace umbriel {
   };
 
   // Merge `rootPath` with its includes, lay the store's runtime overrides over the result, and read every table into
-  // `out`. A null `rootPath` reads the overrides alone. `out` and `effective` (the merged document) are left alone
-  // unless the result is Loaded. The caller has already found the file and reset the store for this load.
-  ConfigParseOutcome parseConfig(Config& out, toml::table& effective, const std::filesystem::path* rootPath);
+  // `out`. A null `rootPath` reads the overrides alone. `out`, `base`, `baseConfig` (the base read on its own) and
+  // `effective` (the merged document) are left alone unless the result is Loaded. The caller has already found the
+  // file and reset the store for this load.
+  ConfigParseOutcome parseConfig(
+      Config& out, toml::table& base, Config& baseConfig, toml::table& effective, const std::filesystem::path* rootPath,
+      std::vector<std::filesystem::path>* baseFiles = nullptr
+  );
 
 } // namespace umbriel

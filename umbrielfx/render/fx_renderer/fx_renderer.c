@@ -131,6 +131,8 @@ static inline void free_shaders(struct fx_renderer* renderer) {
   glDeleteProgram(renderer->shaders.blur2_composite_corners.blur.base.program);
   glDeleteProgram(renderer->shaders.blur2_with_effects_composite.blur.base.program);
   glDeleteProgram(renderer->shaders.blur2_with_effects_composite_corners.blur.base.program);
+  glDeleteProgram(renderer->shaders.shell_blur.composite.blur.base.program);
+  glDeleteProgram(renderer->shaders.shell_fill.composite.blur.base.program);
   glDeleteProgram(renderer->effect_light_program);
   pop_fx_debug(renderer);
 }
@@ -307,6 +309,10 @@ bool fx_renderer_ignores_implicit_fences(struct wlr_renderer* renderer) {
 
 void fx_renderer_set_nvidia_sync_workaround(struct wlr_renderer* renderer, bool enabled) {
   fx_get_renderer(renderer)->nvidia_sync_workaround = enabled;
+}
+
+void fx_renderer_set_corner_shape(struct wlr_renderer* renderer, enum fx_corner_shape shape) {
+  fx_get_renderer(renderer)->corner_shape = shape;
 }
 
 GLuint fx_renderer_get_buffer_fbo(struct wlr_renderer* wlr_renderer, struct wlr_buffer* wlr_buffer) {
@@ -621,6 +627,11 @@ static bool link_shaders(struct fx_renderer* renderer) {
     wlr_log(WLR_ERROR, "Could not link blur2_with_effects_composite_corners shader");
     goto error;
   }
+  if (!link_shell_composite_program(&renderer->shaders.shell_blur, true)
+      || !link_shell_composite_program(&renderer->shaders.shell_fill, false)) {
+    wlr_log(WLR_ERROR, "Could not link shell material shaders");
+    goto error;
+  }
 
   return true;
 
@@ -665,6 +676,7 @@ struct wlr_renderer* fx_renderer_create_egl(struct wlr_egl* egl) {
   const bool is_gles3 = gl_version != NULL && sscanf(gl_version, "OpenGL ES %d", &gles_major) == 1 && gles_major >= 3;
   renderer->is_gles3 = is_gles3;
   renderer->nvidia_sync_workaround = true;
+  renderer->corner_shape = FX_CORNER_SHAPE_SMOOTH;
   wlr_log(WLR_INFO, "GL vendor: %s", glGetString(GL_VENDOR));
   wlr_log(WLR_INFO, "GL renderer: %s", glGetString(GL_RENDERER));
   wlr_log(WLR_INFO, "Supported FX extensions: %s", exts_str);

@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <fcntl.h>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <linux/input-event-codes.h>
 #include <optional>
@@ -19,6 +20,7 @@
 #include <utility>
 #include <variant>
 #include <vector>
+#include <xkbcommon/xkbcommon-keysyms.h>
 
 using umbriel::ConfigDiagnostic;
 using umbriel::ConfigStore;
@@ -698,7 +700,7 @@ scroll_switches_tabs = false
 middle_click_closes = true
 
 [appearance.tab_bar]
-style = "indicator"
+attach = "framed"
 position = "bottom"
 height = 4
 font = "Inter Bold 9"
@@ -739,7 +741,7 @@ default_column_display = "tabbed"
   CHECK(!config.layout.tabs.wrapFocus);
   CHECK(!config.layout.tabs.scrollSwitchesTabs);
   CHECK(config.layout.tabs.middleClickCloses);
-  CHECK(config.appearance.tabBar.style == umbriel::TabBarLook::Indicator);
+  CHECK(config.appearance.tabBar.attach == umbriel::TabBarAttach::Framed);
   CHECK(config.appearance.tabBar.position == umbriel::TabBarPosition::Bottom);
   CHECK_EQ(config.appearance.tabBar.height, 4);
   CHECK_EQ(config.appearance.tabBar.font, std::string{"Inter Bold 9"});
@@ -761,9 +763,30 @@ default_column_display = "tabbed"
   const umbriel::ResolvedLayoutConfig resolved = umbriel::resolveGlobalLayout(config);
   CHECK(resolved.tabs.defaultDisplay == umbriel::ColumnDisplay::Tabbed);
   CHECK_EQ(resolved.tabs.barHeight, 4);
-  CHECK_EQ(resolved.tabs.barGap, 3);
+  // A framed bar meets its window, whatever its gap.
+  CHECK_EQ(resolved.tabs.barGap, 0);
   CHECK(resolved.tabs.barPosition == umbriel::TabBarPosition::Bottom);
   CHECK(resolved.tabs.hideWhenSingle);
+}
+
+UMBRIEL_TEST(onlyAnAttachedTabBarDropsItsGap) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+
+  file.write("[layout]\ngap = 9\n[appearance.tab_bar]\ngap = 3\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(umbriel::resolveGlobalLayout(store.config()).tabs.barGap, 3);
+
+  file.write("[layout]\ngap = 9\n[appearance.tab_bar]\nattach = \"joined\"\ngap = 3\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().appearance.tabBar.attach == umbriel::TabBarAttach::Joined);
+  CHECK_EQ(umbriel::resolveGlobalLayout(store.config()).tabs.barGap, 0);
+
+  file.write("[layout]\ngap = 9\n[appearance.tab_bar]\nattach = \"none\"\ngap = -1\ntitle_format = \"\"\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(umbriel::resolveGlobalLayout(store.config()).tabs.barGap, 9);
+  CHECK(store.config().appearance.tabBar.titleFormat.empty());
 }
 
 UMBRIEL_TEST(masterPositionAcceptsCenterAndRejectsOtherValues) {
@@ -1310,6 +1333,22 @@ dim = 0.5
 )");
   static_cast<void>(store.reload());
   CHECK(containsDiagnostic(store, "unknown key overview.spread.dim"));
+}
+
+UMBRIEL_TEST(windowSwitcherRejectsUnknownStylesWithoutDroppingScope) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write(R"(
+[overview.switcher]
+style = "tiles"
+show_all_outputs = false
+current_workspace_only = true
+)");
+  static_cast<void>(store.reload());
+  CHECK(containsDiagnostic(store, "ignoring overview.switcher.style"));
+  CHECK(!store.config().overview.switcher.showAllOutputs);
+  CHECK(store.config().overview.switcher.currentWorkspaceOnly);
 }
 
 UMBRIEL_TEST(overviewBackgroundBlurLoads) {
@@ -2282,6 +2321,31 @@ UMBRIEL_TEST(windowOutputPoliciesLoadAndRejectInvalidValues) {
   CHECK(store.reload().success);
   CHECK_EQ(store.config().windowRules.size(), size_t{1});
   CHECK(!store.config().windowRules[0].hdr);
+}
+
+UMBRIEL_TEST(windowWorkspaceSelectorsPreserveTypesAndRejectInvalidRules) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write("[[window_rule]]\nmatch.workspace = 2\nblock_capture = true\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().windowRules.size(), size_t{1});
+  const auto position = store.config().windowRules.front().matchWorkspace;
+  CHECK(position && std::get_if<umbriel::WorkspaceIndex>(&*position) != nullptr);
+  CHECK(position && std::get<umbriel::WorkspaceIndex>(*position).value == 2);
+  file.write("[[window_rule]]\nmatch.workspace = \"2\"\nblock_capture = true\n");
+  const auto changed = store.reload();
+  CHECK(changed.success);
+  CHECK(changed.effects.viewChrome);
+  const auto name = store.config().windowRules.front().matchWorkspace;
+  CHECK(name && std::get_if<umbriel::WorkspaceName>(&*name) != nullptr);
+  CHECK(name && std::get<umbriel::WorkspaceName>(*name).value == "2");
+  for (const std::string invalid : {"0", "65", "-1", "1.5", "true", "\"\"", "[2]", "{}"}) {
+    file.write("[[window_rule]]\nmatch.workspace = " + invalid + "\nblock_capture = true\n");
+    CHECK(store.reload().success);
+    CHECK(store.config().windowRules.empty());
+    CHECK(containsDiagnostic(store, "match.workspace"));
+  }
 }
 
 UMBRIEL_TEST(windowRuleWorkspaceTargetPreservesIntegerAndStringSelectors) {
@@ -3419,6 +3483,28 @@ layout.new_floating_placement = "random"
   CHECK(resolve("inherited").newFloatingPlacement == NewFloatingPlacement::Center);
 }
 
+UMBRIEL_TEST(screenshotDestinationsReloadIndependently) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write(
+      "[screenshot]\npath = 'shot-%Y.png'\ncopy_to_clipboard = false\n"
+      "freeze_screen = false\nconfirm_region = false\n"
+  );
+  CHECK(store.reload().success);
+  CHECK(!store.config().screenshot.freezeScreen);
+  CHECK(!store.config().screenshot.confirmRegion);
+  CHECK(!store.config().screenshot.copyToClipboard);
+  CHECK(store.config().screenshot.saveToFile);
+  CHECK_EQ(store.config().screenshot.path, std::string("shot-%Y.png"));
+  file.write("[screenshot]\nsave_to_file = false\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().screenshot.freezeScreen);
+  CHECK(store.config().screenshot.confirmRegion);
+  CHECK(store.config().screenshot.copyToClipboard);
+  CHECK(!store.config().screenshot.saveToFile);
+}
+
 UMBRIEL_TEST(screencastDynamicConfirmationDefaultsOnAndCanBeDisabled) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
@@ -4031,6 +4117,7 @@ curve = "custom"
 [animation.scratchpad]
 dim = 0.4
 blur = true
+blur_strength = 0.35
 )");
 
   ConfigStore& store = umbriel::configStore();
@@ -4059,6 +4146,7 @@ blur = true
   CHECK_EQ(animation.windowsMove.durationMs, 320);
   CHECK_EQ(animation.scratchpad.dim, 0.4);
   CHECK(animation.scratchpad.blur);
+  CHECK_EQ(animation.scratchpad.blurStrength, 0.35);
 
   file.write(R"(
 [appearance.animations]
@@ -6237,6 +6325,33 @@ UMBRIEL_TEST(activeDocumentReportsDefaultsAndOverrides) {
   CHECK(store.applyOverrides({}, false, errors).success);
 }
 
+UMBRIEL_TEST(configDocumentsReportOneFormForEverySpelling) {
+  namespace overrides = umbriel::configoverrides;
+  const TempConfig file;
+  const std::string path = file.path().string();
+  ConfigStore& store = umbriel::configStore();
+  const std::vector<std::string> key{"layout", "new_exits_fullscreen"};
+  const nlohmann::json all{"tiled", "floating", "pinned"};
+  for (const auto& [written, reported] : std::initializer_list<std::pair<std::string_view, nlohmann::json>>{
+           {R"("all")", all},
+           {R"(["all"])", all},
+           {R"(["pinned", "tiled", "floating"])", all},
+           {R"("floating")", nlohmann::json{"floating"}},
+           {R"(["floating", "tiled"])", nlohmann::json{"tiled", "floating"}},
+           {"[]", nlohmann::json::array()},
+       }) {
+    file.write(std::format("[layout]\nnew_exits_fullscreen = {}\n", written));
+    store.load(path.c_str());
+    // The base layer reports the handwritten value in the same form as the active one.
+    for (const auto& document :
+         {overrides::activeDocument(store.base(), store.baseConfig()),
+          overrides::activeDocument(store.effective(), store.config())}) {
+      const auto* value = overrides::find(document, key);
+      CHECK(value != nullptr && *value == reported);
+    }
+  }
+}
+
 UMBRIEL_TEST(globalShortcutOverridesMergeByApplicationAndShortcutWithoutChangingChordText) {
   const TempConfig file;
   file.writeInclude(R"(
@@ -6378,6 +6493,202 @@ UMBRIEL_TEST(deepIncludeChainStopsAtDepthLimit) {
   CHECK(!reloaded.success);
   CHECK(containsDiagnostic(store, "include depth limit"));
   std::filesystem::remove_all(dir);
+}
+
+UMBRIEL_TEST(persistedOverridesLayerWatchAndAtomicCommit) {
+  namespace overrides = umbriel::configoverrides;
+  const TempConfig file;
+  const auto overridesPath =
+      std::filesystem::temp_directory_path() / ("umbriel-persisted-overrides-" + std::to_string(getpid()) + ".toml");
+  std::filesystem::remove(overridesPath);
+  file.write("[layout]\ngap = 10\n");
+
+  ConfigStore& store = umbriel::configStore();
+  // Without --overrides, persistent commit is refused.
+  store.load(file.path().c_str());
+  std::string errors;
+  CHECK(!store.commitPersistedOverrides(overrideOf("layout.gap", "20"), true, errors).success);
+  CHECK(!std::filesystem::exists(overridesPath));
+
+  // Missing overrides file is valid at startup and added to watch paths.
+  store.load(file.path().c_str(), overridesPath.c_str());
+  CHECK_EQ(store.config().layout.gap, 10);
+  CHECK(store.persistedOverrides().empty());
+  CHECK(std::ranges::find(store.watchPaths(), overridesPath) != store.watchPaths().end());
+
+  // Valid commit persists atomically, updates effective, and preserves base.
+  CHECK(store.commitPersistedOverrides(overrideOf("layout.gap", "24"), true, errors).success);
+  CHECK_EQ(store.config().layout.gap, 24);
+  CHECK(std::filesystem::exists(overridesPath));
+  const auto baseDoc = overrides::activeDocument(store.base(), store.baseConfig());
+  const auto activeDoc = overrides::activeDocument(store.effective(), store.config());
+  CHECK_EQ(baseDoc["layout"]["gap"], 10);
+  CHECK_EQ(activeDoc["layout"]["gap"], 24);
+
+  // Invalid commit is rejected without touching active config or disk.
+  CHECK(!store.commitPersistedOverrides(overrideOf("layout.gaps", "99"), true, errors).success);
+  CHECK_EQ(store.config().layout.gap, 24);
+
+  // Ephemeral runtime overrides sit above persisted overrides and cannot mask an invalid persisted value.
+  CHECK(store.applyOverrides(overrideOf("layout.gap", "36"), true, errors).success);
+  CHECK_EQ(store.config().layout.gap, 36);
+  CHECK(!store.commitPersistedOverrides(overrideOf("layout.gap", "\"bad\""), true, errors).success);
+  CHECK_EQ(store.config().layout.gap, 36);
+  CHECK(store.applyOverrides({}, false, errors).success);
+  CHECK_EQ(store.config().layout.gap, 24);
+
+  // Reload picks up persisted overrides from disk.
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().layout.gap, 24);
+
+  // Empty persisted commit removes the overrides file and restores base.
+  CHECK(store.commitPersistedOverrides({}, false, errors).success);
+  CHECK_EQ(store.config().layout.gap, 10);
+  CHECK(!std::filesystem::exists(overridesPath));
+}
+
+UMBRIEL_TEST(previewValidatesWithoutPublishingOutputChanges) {
+  const TempConfig file;
+  const auto saved = file.path().parent_path() / file.includeName();
+  file.write("[output.DP-1]\nscale = 1.25\n");
+  auto& store = umbriel::configStore();
+  std::string errors;
+  umbriel::Config candidate;
+  const auto edit = overrideOf("output.DP-1.scale", "2.0");
+  store.load(file.path().c_str());
+  CHECK(!store.previewOutputs(edit, candidate, errors));
+  store.load(file.path().c_str(), saved.c_str());
+  const auto generation = store.generation();
+  const auto watchPaths = store.watchPaths();
+  CHECK(store.previewOutputs(edit, candidate, errors));
+  CHECK_EQ(candidate.outputs.at(0).scale, std::optional(2.0));
+  CHECK(!store.previewOutputs(overrideOf("output.DP-1.scale", "\"bad\""), candidate, errors));
+  CHECK_EQ(store.generation(), generation);
+  CHECK_EQ(store.watchPaths(), watchPaths);
+  CHECK_EQ(store.config().outputs.at(0).scale, std::optional(1.25));
+  CHECK(store.diagnostics().empty());
+  CHECK(store.persistedOverrides().empty());
+  CHECK(!std::filesystem::exists(saved));
+  file.write("[output.DP-1]\nscale = 1.5\n");
+  CHECK(!store.confirmOutputs(edit, errors).success);
+  CHECK(!std::filesystem::exists(saved));
+  CHECK_EQ(store.generation(), generation);
+}
+
+UMBRIEL_TEST(keybindAliasesRespectIncludeOrder) {
+  const TempConfig file;
+  file.writeInclude("[keybinds]\n'Shift+Ctrl+Return' = 'close'\n'Shift+Ctrl+Space' = 'unbind'\n");
+  file.write(
+      "[include]\nfiles = ['"
+      + file.includeName()
+      + "']\n[keybinds]\n'Ctrl+Shift+Return' = 'unbind'\n'Ctrl+Shift+Space' = 'spawn restored'\n"
+  );
+  auto& store = umbriel::configStore();
+  store.load(file.path().c_str());
+  CHECK_EQ(store.config().keybinds.size(), 1U);
+  CHECK(std::ranges::any_of(store.config().keybinds, [](const auto& bind) { return bind.keysym == XKB_KEY_space; }));
+}
+
+UMBRIEL_TEST(keybindUnbindTombstoneRemovesBothPhasesAndIsolatesSubmaps) {
+  const TempConfig file;
+  const auto overridesPath =
+      std::filesystem::temp_directory_path() / ("umbriel-unbind-overrides-" + std::to_string(getpid()) + ".toml");
+  std::filesystem::remove(overridesPath);
+  file.write(
+      "[general]\nmod_key = \"Super\"\n"
+      "[keybinds]\n"
+      "\"Mod+Space\" = { action = \"spawn launcher\", release = \"spawn released\" }\n"
+      "\"submap[resize],Mod+Space\" = \"spawn resize-launcher\"\n"
+      "\"Super+Return\" = \"spawn base-term\"\n"
+  );
+
+  ConfigStore& store = umbriel::configStore();
+  store.load(file.path().c_str(), overridesPath.c_str());
+  const auto countSpaceIn = [&](std::string_view submap) {
+    return std::ranges::count_if(store.config().keybinds, [&](const umbriel::Keybind& kb) {
+      return kb.submap == submap && kb.keysym == XKB_KEY_space;
+    });
+  };
+  CHECK_EQ(countSpaceIn(""), 2);
+  CHECK_EQ(countSpaceIn("resize"), 1);
+
+  // Exercise both directions of the symbolic modifier alias.
+  toml::table next;
+  toml::table keybinds;
+  keybinds.insert("Super+Space", "unbind");
+  keybinds.insert("Mod+Return", "spawn override-term");
+  next.insert("keybinds", std::move(keybinds));
+  std::string errors;
+  CHECK(store.commitPersistedOverrides(std::move(next), true, errors).success);
+  CHECK(store.diagnostics().empty());
+  // Both press and release phases in default submap are gone; resize submap is untouched.
+  CHECK_EQ(countSpaceIn(""), 0);
+  CHECK_EQ(countSpaceIn("resize"), 1);
+  // Override won over base's "Super+Return" regardless of alphabetical key order.
+  const auto retBind = std::ranges::find_if(store.config().keybinds, [](const umbriel::Keybind& kb) {
+    return kb.submap.empty() && kb.keysym == XKB_KEY_Return;
+  });
+  CHECK(retBind != store.config().keybinds.end());
+  CHECK_EQ(std::get<umbriel::SpawnArg>(retBind->payload).command, "override-term");
+
+  CHECK(store.commitPersistedOverrides({}, false, errors).success);
+  CHECK_EQ(countSpaceIn(""), 2);
+  std::filesystem::remove(overridesPath);
+}
+
+UMBRIEL_TEST(jsonAssignmentConvertsTypesAndRejectsNull) {
+  namespace overrides = umbriel::configoverrides;
+  std::string error;
+  const auto key = overrides::parseKey("layout.gap", error);
+  CHECK(key.has_value());
+  const auto intAssign = overrides::jsonAssignment(*key, nlohmann::json(16), error);
+  CHECK(intAssign.has_value());
+  CHECK_EQ((*intAssign)["layout"]["gap"].value<int64_t>(), 16);
+
+  CHECK(!overrides::jsonAssignment(*key, nlohmann::json(nullptr), error).has_value());
+  const uint64_t tooLarge = static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) + 1;
+  CHECK(!overrides::jsonAssignment(*key, nlohmann::json(tooLarge), error).has_value());
+  CHECK(!overrides::jsonAssignment(*key, nlohmann::json::array({tooLarge}), error).has_value());
+
+  const auto rulesKey = overrides::parseKey("window_rule", error);
+  CHECK(rulesKey.has_value());
+  const nlohmann::json rules =
+      nlohmann::json::array({{{"match", {{"app_id", "firefox"}}}, {"default_floating", true}}});
+  const auto rulesAssign = overrides::jsonAssignment(*rulesKey, rules, error);
+  CHECK(rulesAssign.has_value());
+  const auto rulesJson = overrides::toJson(*rulesAssign);
+  CHECK_EQ(rulesJson["window_rule"], rules);
+}
+
+UMBRIEL_TEST(persistedOverridesRejectRootIncludeAndSymlinkAliases) {
+  const TempConfig file;
+  const std::string includeBytes = "[layout]\ngap = 12\n";
+  const std::string baseBytes = std::format("[include]\nfiles = [\"{}\"]\n", file.includeName());
+  file.writeInclude(includeBytes);
+  file.write(baseBytes);
+
+  const auto symlinkAlias =
+      std::filesystem::temp_directory_path() / ("umbriel-base-symlink-" + std::to_string(getpid()) + ".toml");
+  std::filesystem::remove(symlinkAlias);
+  std::filesystem::create_symlink(file.path(), symlinkAlias);
+
+  const auto readAll = [](const std::filesystem::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  };
+
+  ConfigStore& store = umbriel::configStore();
+  std::string errors;
+  const std::filesystem::path includePath = file.path().parent_path() / file.includeName();
+  for (const auto& alias : {file.path(), symlinkAlias, includePath}) {
+    store.load(file.path().c_str(), alias.c_str());
+    CHECK(!store.commitPersistedOverrides(overrideOf("layout.gap", "24"), true, errors).success);
+    CHECK(!store.commitPersistedOverrides({}, false, errors).success);
+    CHECK_EQ(readAll(file.path()), baseBytes);
+    CHECK_EQ(readAll(includePath), includeBytes);
+  }
+
+  std::filesystem::remove(symlinkAlias);
 }
 
 int main() { return RUN_TESTS(); }

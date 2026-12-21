@@ -77,11 +77,18 @@ namespace umbriel {
     }
   }
 
+  bool Overlays::modalVisible() const {
+    return m_server.selectingRegion() || confirmationVisible() || cheatsheetVisible();
+  }
+
   bool Overlays::cheatsheetVisible() const { return m_cheatsheet != nullptr && m_cheatsheet->visible(); }
 
   bool Overlays::confirmationVisible() const { return m_confirmation != nullptr && m_confirmation->visible(); }
 
   const char* Overlays::visibleName() const {
+    if (m_server.selectingRegion()) {
+      return "screenshot region";
+    }
     if (m_banner != nullptr && m_banner->visible()) {
       return "configuration banner";
     }

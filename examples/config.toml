@@ -22,6 +22,8 @@ files = []
 # General
 # Optional session examples. XWayland support is enabled by default.
 # https://docs.noctalia.dev/umbriel/configuration/#general
+# Native sessions report the lock state to logind automatically when available.
+# https://docs.noctalia.dev/umbriel/getting-started/#session-lock-status
 #
 [general]
 # autostart = ["noctalia", "kitty"]
@@ -63,8 +65,22 @@ files = []
 # disable_dynamic_confirmation = true
 
 # ==============================================================================
+# Screenshot
+# Hints and dimensions also apply to shell requests. The shell chooses
+# when to freeze, confirm and deliver its own captures.
+# [screenshot]
+# show_region_hint = true
+# show_region_dimensions = true
+# freeze_screen = true
+# confirm_region = true  # Set to false to capture when you release the mouse button.
+# path = "~/Pictures/Screenshots/%Y-%m-%d_%H-%M-%S.png"
+# save_to_file = true
+# copy_to_clipboard = true
+
+# ==============================================================================
 # Outputs
 # Outputs are machine-specific. Run `umbriel outputs` to find names and modes.
+# With `--overrides`, a settings client can preview display changes for 15 seconds before saving.
 # https://docs.noctalia.dev/umbriel/outputs/
 #
 # [output.DP-1]
@@ -79,9 +95,19 @@ files = []
 
 # ==============================================================================
 # Appearance
-# Blur uses a smaller radius than the built-in default.
 # https://docs.noctalia.dev/umbriel/appearance/
 #
+# [appearance]
+# corner_shape = "smooth" # Or "circular" for plain circular arcs.
+
+# Windows and shell surfaces share shadow settings. Set opacity in colors.shadow.
+# [appearance.shadow]
+# enabled = true
+# softness = 10
+# offset_x = 2
+# offset_y = 2
+
+# Blur uses a smaller radius than the built-in default.
 [appearance.blur]
 radius = 3
 
@@ -213,7 +239,16 @@ numlock_toggle = true
 # Actions: https://docs.noctalia.dev/umbriel/actions/
 [keybinds]
 
+# Remove an inherited binding (from defaults or an included file) without intercepting the key:
+# "Mod+Space" = "unbind"
+
 # Applications and session
+# "Print" = "screenshot-output"
+# "Mod+Print" = "screenshot-region"
+# "Shift+Print" = "screenshot-all"
+# "Ctrl+Print" = "screenshot-window"
+# "Alt+Print" = "screenshot-output DP-1"
+
 "Mod+Return" = { action = "spawn kitty", repeat = false }
 "Mod" = "spawn noctalia msg panel-toggle launcher"
 "Mod+Q" = { action = "window-close", repeat = false }
@@ -276,6 +311,8 @@ numlock_toggle = true
 "Mod+Ctrl+WheelUp" = "zoom-in"
 "Mod+Ctrl+WheelDown" = "zoom-out"
 "Mod+O" = { action = "overview-toggle", repeat = false }
+"Alt+Tab" = "window-switcher-hold"
+"Alt+Shift+Tab" = "window-switcher-hold reverse"
 # Optional live window overview, independent of the workspace overview.
 # "Mod+Shift+O" = { action = "overview-toggle spread", repeat = false }
 
@@ -360,14 +397,23 @@ default_extent_fraction = 0.5
 # middle_click_closes = true
 #
 # [appearance.tab_bar]
-# style = "titles"         # "indicator" draws thin slots without titles
+# attach = "none"          # "joined" meets the window, "framed" shares its border
 # height = 24
 # gap = -1                 # space between bar and window; -1 follows layout.gap
 # font = "sans 10"
+# title_format = "{title}" # "" draws the slots without titles
 # visible = true           # false hides every bar; tabs keep working
 # hide_when_single = false
 # max_tabs = 6            # show at most 6 slots; more tabs scroll
 # overflow = "scroll"      # or "shrink" to fit every tab
+
+# ==============================================================================
+# Workspaces
+# https://docs.noctalia.dev/umbriel/workspaces/#global-workspace-settings
+#
+# [workspaces]
+# back_and_forth = true # Selecting the active workspace returns to the previous one.
+# skip_empty = true # Next/previous actions and swipes skip empty workspaces; direct selection still reaches them.
 
 # ==============================================================================
 # Window rules
@@ -457,6 +503,13 @@ default_pinned = true
 # [[window_rule]]
 # match.app_id = "^private-app$"
 # block_capture = true
+
+# Hide an app only while it belongs to the exact named workspace "work".
+# [[window_rule]]
+# match.app_id = "^org.signal.Signal$"
+# match.workspace = "work" # An integer matches the one-based position instead.
+# block_capture = true
+# match.output = "^DP-1$" # Optionally limit the rule to one monitor.
 
 # Manage one application's modal dialogs and fixed-size Xwayland tools independently.
 # [[window_rule]]
@@ -556,6 +609,16 @@ blur_optimized = false
 # all_workspaces = true
 # all_outputs = true
 # workspace_strip = true # Live workspace miniatures: click to switch, drop a card to move it.
+#
+# [overview.switcher]
+# style = "carousel" # carousel, grid, compact or icons
+# mru = false
+# show_caption = true
+# show_count = true
+# show_app_icon = true
+# colorize_icons = false
+# show_all_outputs = true
+# current_workspace_only = false
 #
 [hot_corners.top_left]
 enabled = true

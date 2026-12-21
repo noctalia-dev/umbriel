@@ -87,6 +87,17 @@ Overrides live in memory only. They are never written to a file and last until t
 
 `config unset <key>` drops one override so the file or default applies again, and `config unset --all` drops every override.
 
+## Persisted overrides file
+
+Start Umbriel with `--overrides <file>` to layer a sparse TOML override file after `config.toml` and its includes, and below runtime overrides:
+
+```sh
+umbriel --overrides ~/.local/state/example/umbriel.toml
+umbriel config validate -c ~/.config/umbriel/config.toml --overrides ~/.local/state/example/umbriel.toml
+```
+
+A missing override file is valid at startup and watched for creation or edits. Without `--overrides`, Umbriel ignores external override files. Programs such as a settings application can read the resolved base and override layers with `config-dump` and persist validated batch changes with `config-overrides` over [IPC](ipc.md#config-commands) without modifying `config.toml`. The overrides path may not alias `config.toml` or any included file.
+
 ## General
 
 ```toml
@@ -222,6 +233,29 @@ disable_dynamic_confirmation = false
 | Key                            | Type | Default | Description                                                                                                                                     |
 | ------------------------------ | ---- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `disable_dynamic_confirmation` | bool | `false` | Apply set and follow actions immediately without first confirming them. This can expose another window or output after an accidental key press. |
+
+## Screenshot
+
+`[screenshot]` controls Umbriel’s [screenshot actions](actions.md#screenshots). The region hint and dimensions also apply when a shell asks Umbriel to select a region. The shell controls freezing, confirmation and delivery for its own requests.
+
+```toml
+[screenshot]
+show_region_hint = true
+show_region_dimensions = true
+freeze_screen = true
+confirm_region = true
+path = "~/Pictures/Screenshots/%Y-%m-%d_%H-%M-%S.png"
+save_to_file = true
+copy_to_clipboard = true
+```
+
+Set `show_region_hint` to `false` to hide instructions and shortcuts. Set `show_region_dimensions` to `false` to hide the selection size in pixels. These settings work independently.
+
+By default, you can adjust the region after dragging, then press Enter or Space to use the configured destinations. Without `--pipe`, Ctrl+C copies the region to the clipboard only. Set `confirm_region = false` to capture as soon as you release the mouse button.
+
+With `freeze_screen = true`, region selection uses the frame from when the shortcut ran. Set it to `false` to keep the desktop live until capture. Both settings apply to `screenshot-region` with or without `--pipe`. Piping bypasses both file and clipboard delivery.
+
+Umbriel saves and copies by default. If you disable both destinations, use `--pipe`. The path accepts a leading `~/` and local-time `strftime` markers. Umbriel creates missing directories and adds a numeric suffix to avoid overwriting an existing file. The clipboard offers `image/png`.
 
 ## Global shortcuts
 

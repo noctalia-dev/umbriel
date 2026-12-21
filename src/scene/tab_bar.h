@@ -15,6 +15,7 @@ extern "C" {
 #include <wlr/util/box.h>
 }
 
+struct clipped_region;
 struct wlr_buffer;
 struct wlr_scene_buffer;
 struct wlr_scene_rect;
@@ -49,7 +50,7 @@ namespace umbriel {
   };
 
   // The strip along one edge of a tabbed column: a rounded slot per tab, coloured by its state, with the tab's title
-  // in it unless the style draws slots alone. On the top or bottom edge the slots sit side by side; on the left or
+  // in it unless the title format is empty. On the top or bottom edge the slots sit side by side; on the left or
   // right they stack, their titles still reading across. While it shows only some of its tabs, a button at each end
   // cycles to the previous or next tab. The window on show carries it as its chrome attachment, so the bar follows
   // every move, slide, fade, and hide that window makes. A title renders once into the shared label cache, so repeating
@@ -72,15 +73,17 @@ namespace umbriel {
     TabBarDrop dropAt(double localX, double localY) const;
 
     void layout(const ViewChromeGeometry& geometry) override;
+    ChromeFrame sharedFrame() const override;
     void setFocused(bool focused) override;
     void setAlpha(float alpha) override;
+    void setOpaqueBorderInset(int inset) override;
     void reloadConfig() override;
     // An overview card's copy of this bar: the same tabs, drawn at the card's zoom.
     std::unique_ptr<ViewChromeAttachment> makePreview(wlr_scene_tree* parent) const override;
     void syncPreview(ViewChromeAttachment& preview) const override;
 
   private:
-    // A tab slot or a cycle button. Its text, when it has some, is created after its fill and so stacks above it.
+    // A tab slot or a cycle button. Its text, when it has some, stacks above its fill.
     struct Slot {
       wlr_scene_rect* fill = nullptr;
       wlr_scene_buffer* label = nullptr;
@@ -89,6 +92,13 @@ namespace umbriel {
     };
 
     bool drawn() const;
+    // Whether the bar and its window draw as one surface.
+    bool attached() const { return m_style.attach != TabBarAttach::None; }
+    bool framed() const { return m_style.attach == TabBarAttach::Framed; }
+    // The frame an attached bar shares with its window, rounded, for a fill at `x`, `y` in the bar.
+    clipped_region attachedClip(int x, int y) const;
+    // `box` running on under a joined bar's border, whose outer edge a fractional scale antialiases.
+    wlr_box underBorder(wlr_box box) const;
     // Whether the bar runs across the column, top or bottom, rather than down it.
     bool across() const { return tabBarAcross(m_style.position); }
     // The bar relative to the frame of the window carrying it.
@@ -122,6 +132,8 @@ namespace umbriel {
     void destroySlot(Slot& slot);
 
     wlr_scene_tree* m_tree = nullptr;
+    // Below the window's border, which covers the edge of a joined bar.
+    wlr_scene_tree* m_attachedTree = nullptr;
     std::shared_ptr<TabLabelCache> m_labels;
     TabBarStyle m_style;
     TabBarModel m_model;
@@ -129,8 +141,11 @@ namespace umbriel {
     std::vector<Slot> m_slots;
     Slot m_previousButton;
     Slot m_nextButton;
+    // Behind the slots of an attached bar, showing between them.
+    Slot m_strip;
     bool m_focused = false;
     float m_alpha = 1.0F;
+    int m_opaqueBorderInset = 0;
   };
 
 } // namespace umbriel

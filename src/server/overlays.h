@@ -38,9 +38,9 @@ namespace umbriel {
     void hideForLock();
     bool cheatsheetVisible() const;
     bool confirmationVisible() const;
-    // Whether the confirmation or the cheatsheet is up.
-    bool modalVisible() const { return confirmationVisible() || cheatsheetVisible(); }
-    // Name of the first overlay on screen (banner, cheatsheet, confirmation), or nullptr.
+    // Whether region selection, the confirmation, or the cheatsheet is up.
+    bool modalVisible() const;
+    // Name of the first overlay on screen (region selection, banner, cheatsheet, confirmation), or nullptr.
     const char* visibleName() const;
     // Null before start().
     Cheatsheet* cheatsheet() const { return m_cheatsheet.get(); }

@@ -1,0 +1,88 @@
+#include "scene/region_overlay.h"
+
+#include "config/config.h"
+#include "wlr.h"
+
+#include <array>
+#include <format>
+
+namespace umbriel {
+  namespace {
+    constexpr int kHandleRadius = 5;
+  }
+
+  bool RegionOverlay::create(CaptureOverlay& overlay) {
+    const auto& colors = config().colors;
+    if (!overlay.createRects(m_shade, colors.background, 0.52F, 0)
+        || !overlay.createRects(m_edges, colors.accentPrimary, 1.0F, 0)
+        || !overlay.createRects(m_handles, colors.accentPrimary, 1.0F, kHandleRadius)) {
+      return false;
+    }
+    for (auto* edge : m_edges) {
+      wlr_scene_node_raise_to_top(&edge->node);
+    }
+    return true;
+  }
+  void RegionOverlay::update(
+      CaptureOverlay& overlay, const wlr_box& bounds, const wlr_box& selection, const wlr_box& output, double scale,
+      bool confirm, int width, int height, bool pickOutput, Shortcuts shortcuts
+  ) {
+    const auto [x, y, w, h] = selection;
+    const bool selected = w > 0 && h > 0;
+    const int right = x + w;
+    const int bottom = y + h;
+    const int line = selected ? 2 : 0;
+    CaptureOverlay::place(m_shade[0], bounds.x, bounds.y, bounds.width, selected ? y - bounds.y : bounds.height);
+    CaptureOverlay::place(m_shade[1], bounds.x, bottom, bounds.width, selected ? bounds.y + bounds.height - bottom : 0);
+    CaptureOverlay::place(m_shade[2], bounds.x, y, x - bounds.x, selected ? h : 0);
+    CaptureOverlay::place(m_shade[3], right, y, bounds.x + bounds.width - right, selected ? h : 0);
+    CaptureOverlay::place(m_edges[0], x, y - line, w, line);
+    CaptureOverlay::place(m_edges[1], x, bottom, w, line);
+    CaptureOverlay::place(m_edges[2], x - line, y - line, line, h + 2 * line);
+    CaptureOverlay::place(m_edges[3], right, y - line, line, h + 2 * line);
+    // The frame sits outside the selection. Center the handles on its strokes.
+    const std::array xs{x - line / 2, x + w / 2, right + line / 2};
+    const std::array ys{y - line / 2, y + h / 2, bottom + line / 2};
+    size_t i = 0;
+    for (int row = 0; row < 3; ++row) {
+      for (int col = 0; col < 3; ++col) {
+        if (row == 1 && col == 1) {
+          continue;
+        }
+        const int size =
+            !pickOutput && selected && (row != 1 || h > 32) && (col != 1 || w > 32) ? 2 * kHandleRadius : 0;
+        CaptureOverlay::place(m_handles[i++], xs[col] - kHandleRadius, ys[row] - kHandleRadius, size, size);
+      }
+    }
+    const auto& settings = config().screenshot;
+    std::string text;
+    if (pickOutput) {
+      text = "Click to capture display     Esc  Cancel";
+    } else {
+      if (selected && settings.showRegionDimensions) {
+        text = std::format("{} × {} px", width, height);
+      }
+      if (settings.showRegionHint) {
+        if (!text.empty()) {
+          text += "     ";
+        }
+        if (!selected) {
+          text += "Drag to select     Ctrl+A  Select all";
+        } else if (confirm) {
+          text += "Enter  Capture";
+          if (shortcuts.copy) {
+            text += "     Ctrl+C  Copy";
+          }
+          if (shortcuts.save) {
+            text += "     Ctrl+S  Save";
+          }
+        } else {
+          text += "Release to capture";
+        }
+        text += "     Esc  Cancel";
+      }
+    }
+    overlay.hint(output, scale, text, selection, CaptureOverlay::HintPlacement::Selection);
+  }
+
+} // namespace umbriel

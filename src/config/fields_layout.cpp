@@ -141,13 +141,9 @@ namespace umbriel {
       return static_cast<FullscreenExitScope>(combined);
     }
 
-    // The scope as it is written: `all` when it covers every scope, otherwise each scope it names.
+    // Always a list of the scopes it covers, so `"all"` and `["all"]` report every scope by name.
     nlohmann::ordered_json fullscreenExitScopeJson(FullscreenExitScope scope) {
       nlohmann::ordered_json names = nlohmann::ordered_json::array();
-      if (scope == FullscreenExitScope::All) {
-        names.push_back("all");
-        return names;
-      }
       for (const auto& option : fullscreenExitScopes()) {
         if (option.value != FullscreenExitScope::All
             && (static_cast<uint8_t>(scope) & static_cast<uint8_t>(option.value)) != 0) {

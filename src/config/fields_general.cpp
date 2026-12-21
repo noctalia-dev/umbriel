@@ -69,6 +69,7 @@ namespace umbriel {
           color("active_unfocused_text", &C::TabBar::activeUnfocusedText),
           color("urgent", &C::TabBar::urgent),
           color("urgent_text", &C::TabBar::urgentText),
+          color("tab_gap", &C::TabBar::tabGap),
       };
       static const registry::Fields<C> fields{
           color("background", &C::background),
@@ -156,19 +157,20 @@ namespace umbriel {
       };
       static const registry::Fields<A::TabBar> tabBar{
           registry::choice(
-              "style", &A::TabBar::style,
-              {
-                  {.name = "titles", .value = TabBarLook::Titles},
-                  {.name = "indicator", .value = TabBarLook::Indicator},
-              }
-          ),
-          registry::choice(
               "position", &A::TabBar::position,
               {
                   {.name = "top", .value = TabBarPosition::Top},
                   {.name = "bottom", .value = TabBarPosition::Bottom},
                   {.name = "left", .value = TabBarPosition::Left},
                   {.name = "right", .value = TabBarPosition::Right},
+              }
+          ),
+          registry::choice(
+              "attach", &A::TabBar::attach,
+              {
+                  {.name = "none", .value = TabBarAttach::None},
+                  {.name = "joined", .value = TabBarAttach::Joined},
+                  {.name = "framed", .value = TabBarAttach::Framed},
               }
           ),
           integer("height", 2, 400, &A::TabBar::height),
@@ -194,6 +196,13 @@ namespace umbriel {
           integer("border_width", 0, 100, &A::borderWidth),
           integer("outer_border_width", 0, 100, &A::outerBorderWidth),
           integer("corner_radius", 0, 100, &A::cornerRadius),
+          registry::choice(
+              "corner_shape", &A::cornerShape,
+              {
+                  {.name = "smooth", .value = CornerShape::Smooth},
+                  {.name = "circular", .value = CornerShape::Circular},
+              }
+          ),
           real("drag_opacity", 0.0, 1.0, &A::dragOpacity),
           boolean("prefer_no_csd", &A::preferNoCsd),
           boolean("opaque_fullscreen", &A::opaqueFullscreen),
@@ -248,8 +257,22 @@ namespace umbriel {
           boolean("all_outputs", &S::allOutputs),
           boolean("workspace_strip", &S::workspaceStrip),
       };
+      using W = O::Switcher;
+      static const registry::Choices<std::string> styles{
+          {"carousel", "carousel"},
+          {"grid", "grid"},
+          {"compact", "compact"},
+          {"icons", "icons"},
+      };
+      static const registry::Fields<W> switcher{
+          registry::choice("style", &W::style, styles),    boolean("mru", &W::mru),
+          boolean("show_caption", &W::showCaption),        boolean("show_count", &W::showCount),
+          boolean("show_app_icon", &W::showAppIcon),       boolean("colorize_icons", &W::colorizeIcons),
+          boolean("show_all_outputs", &W::showAllOutputs), boolean("current_workspace_only", &W::currentWorkspaceOnly),
+      };
       static const registry::Fields<O> fields{
           registry::table("spread", &O::spread, spread),
+          registry::table("switcher", &O::switcher, switcher),
           real("zoom", 0.1, 0.75, &O::zoom),
           real("scroll_factor_horizontal", 0.1, 10.0, &O::scrollFactorHorizontal),
           real("scroll_factor_vertical", 0.1, 10.0, &O::scrollFactorVertical),
@@ -332,6 +355,7 @@ namespace umbriel {
               "cross_output_switch", &W::crossOutputSwitch,
               {{.name = "focus", .value = CrossOutputSwitch::Focus}, {.name = "pull", .value = CrossOutputSwitch::Pull}}
           ),
+          registry::boolean("skip_empty", &W::skipEmpty),
       };
       return fields;
     }
@@ -483,6 +507,20 @@ namespace umbriel {
 
   registry::Field<Config> workspaceSettingsTable() {
     return registry::table("workspaces", &Config::workspaces, workspaceSettingFields());
+  }
+
+  registry::Field<Config> screenshotTable() {
+    using S = Config::Screenshot;
+    static const registry::Fields<S> fields{
+        registry::text("path", &S::path),
+        registry::boolean("freeze_screen", &S::freezeScreen),
+        registry::boolean("confirm_region", &S::confirmRegion),
+        registry::boolean("show_region_hint", &S::showRegionHint),
+        registry::boolean("show_region_dimensions", &S::showRegionDimensions),
+        registry::boolean("copy_to_clipboard", &S::copyToClipboard),
+        registry::boolean("save_to_file", &S::saveToFile),
+    };
+    return registry::table("screenshot", &Config::screenshot, fields);
   }
 
   registry::Field<Config> screencastTable() {

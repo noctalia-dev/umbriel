@@ -934,6 +934,21 @@ UMBRIEL_TEST(tearingPolicyDoesNotReapplyOutputStateOrInvalidateOverview) {
   changedOutputMatcher.windowRules[0].outputPatterns = RegexPatterns{}.add("^HDMI-A-1$");
   CHECK(ConfigEffects::between(forcedByRule, changedOutputMatcher).tearingPolicy);
 
+  Config workspaceNamed = forcedByRule;
+  workspaceNamed.windowRules[0].matchWorkspace = umbriel::WorkspaceName{"work"};
+  CHECK(ConfigEffects::between(forcedByRule, workspaceNamed).tearingPolicy);
+  Config workspaceRenamed = workspaceNamed;
+  workspaceRenamed.windowRules[0].matchWorkspace = umbriel::WorkspaceName{"home"};
+  CHECK(ConfigEffects::between(workspaceNamed, workspaceRenamed).tearingPolicy);
+  Config workspacePosition = workspaceNamed;
+  workspacePosition.windowRules[0].matchWorkspace = umbriel::WorkspaceIndex{2};
+  CHECK(ConfigEffects::between(workspaceNamed, workspacePosition).tearingPolicy);
+  Config workspaceMoved = workspacePosition;
+  workspaceMoved.windowRules[0].matchWorkspace = umbriel::WorkspaceIndex{3};
+  CHECK(ConfigEffects::between(workspacePosition, workspaceMoved).tearingPolicy);
+  CHECK(ConfigEffects::between(workspaceMoved, forcedByRule).tearingPolicy);
+  CHECK(!ConfigEffects::between(workspaceMoved, workspaceMoved).tearingPolicy);
+
   Config unrelatedRule = before;
   WindowRule translucent;
   translucent.appIdPatterns.add("^terminal$");
@@ -1062,6 +1077,21 @@ UMBRIEL_TEST(hdrPolicyTracksEligibilityForEachMode) {
   CHECK(umbriel::hdrEnabled(umbriel::HdrMode::Auto, true, true));
   CHECK(!umbriel::hdrEnabled(umbriel::HdrMode::Fullscreen, false, false));
   CHECK(umbriel::hdrEnabled(umbriel::HdrMode::Fullscreen, true, false));
+}
+
+UMBRIEL_TEST(shadowReloadRefreshesWindowAndShellSurfaces) {
+  const Config before;
+  Config after;
+  after.appearance.shadow.enabled = !before.appearance.shadow.enabled;
+  const auto toggled = ConfigEffects::between(before, after);
+  CHECK(toggled.viewChrome);
+  CHECK(toggled.layerEffects);
+
+  after.appearance.shadow = before.appearance.shadow;
+  after.colors.shadow[0] = 1.0F - before.colors.shadow[0];
+  const auto tinted = ConfigEffects::between(before, after);
+  CHECK(tinted.viewChrome);
+  CHECK(tinted.layerEffects);
 }
 
 UMBRIEL_TEST(blurRulesAndInputReachOnlyTheirConsumers) {
