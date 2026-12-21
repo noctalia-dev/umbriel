@@ -251,7 +251,7 @@ copy_to_clipboard = true
 
 Set `show_region_hint` to `false` to hide instructions and shortcuts. Set `show_region_dimensions` to `false` to hide the selection size in pixels. These settings work independently.
 
-By default, you can adjust the region after dragging, then press Enter or Space to capture it. Set `confirm_region = false` to capture as soon as you release the mouse button.
+By default, you can adjust the region after dragging, then press Enter or Space to use the configured destinations. Without `--pipe`, Ctrl+C copies the region to the clipboard only. Set `confirm_region = false` to capture as soon as you release the mouse button.
 
 With `freeze_screen = true`, region selection uses the frame from when the shortcut ran. Set it to `false` to keep the desktop live until capture. Both settings apply to `screenshot-region` with or without `--pipe`. Piping bypasses both file and clipboard delivery.
 

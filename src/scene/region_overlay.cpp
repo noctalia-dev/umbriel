@@ -25,7 +25,7 @@ namespace umbriel {
   }
   void RegionOverlay::update(
       CaptureOverlay& overlay, const wlr_box& bounds, const wlr_box& selection, const wlr_box& output, double scale,
-      bool confirm, int width, int height, bool pickOutput, bool delegated
+      bool confirm, int width, int height, bool pickOutput, Shortcuts shortcuts
   ) {
     const auto [x, y, w, h] = selection;
     const bool selected = w > 0 && h > 0;
@@ -70,8 +70,11 @@ namespace umbriel {
           text += "Drag to select     Ctrl+A  Select all";
         } else if (confirm) {
           text += "Enter  Capture";
-          if (delegated) {
-            text += "     Ctrl+C  Copy     Ctrl+S  Save";
+          if (shortcuts.copy) {
+            text += "     Ctrl+C  Copy";
+          }
+          if (shortcuts.save) {
+            text += "     Ctrl+S  Save";
           }
         } else {
           text += "Release to capture";

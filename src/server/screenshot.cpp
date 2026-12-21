@@ -511,6 +511,13 @@ namespace umbriel {
     bool live = false;
     int64_t pixels = 0;
 
+    RegionOverlay::Shortcuts shortcuts() const {
+      if (mode != Mode::Image) {
+        return {};
+      }
+      return {.copy = command.empty(), .save = job.raw};
+    }
+
     // Frozen pixels never change. Read one small tile as the pointer crosses its
     // boundary, then use the same sample for the preview and the final reply.
     std::optional<uint32_t> sample(wlr_renderer* renderer) {
@@ -976,7 +983,12 @@ namespace umbriel {
       }
       return;
     }
-    m_action = action;
+    if (pending->job.raw) {
+      m_action = action;
+    } else if (action == Action::Copy) {
+      pending->copy = true;
+      pending->job.path[0] = '\0';
+    }
     if (pending->mode == Mode::PickOutput) {
       auto& job = pending->job;
       auto& frame = job.frames.front();
@@ -1028,10 +1040,14 @@ namespace umbriel {
       return;
     case XKB_KEY_c:
     case XKB_KEY_C:
+      if ((modifiers & WLR_MODIFIER_CTRL) && m_selection->shortcuts().copy) {
+        confirm(Action::Copy);
+      }
+      return;
     case XKB_KEY_s:
     case XKB_KEY_S:
-      if (m_selection->mode == Mode::Image && m_selection->job.raw && (modifiers & WLR_MODIFIER_CTRL)) {
-        confirm(key == XKB_KEY_c || key == XKB_KEY_C ? Action::Copy : Action::Save);
+      if ((modifiers & WLR_MODIFIER_CTRL) && m_selection->shortcuts().save) {
+        confirm(Action::Save);
       }
       return;
     case XKB_KEY_a:
@@ -1164,7 +1180,7 @@ namespace umbriel {
         .update(
             m_selection->overlay, selection.bounds, selection.box, output.box, output.scale, showConfirmHint,
             static_cast<int>(std::round(selection.box.width * scale)),
-            static_cast<int>(std::round(selection.box.height * scale)), false, m_selection->job.raw
+            static_cast<int>(std::round(selection.box.height * scale)), false, m_selection->shortcuts()
         );
     return selection.cursor(x, y);
   }

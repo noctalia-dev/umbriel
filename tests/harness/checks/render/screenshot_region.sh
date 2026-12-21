@@ -44,8 +44,9 @@ await_image "$PORTRAIT" 1080x1920
 kill "$marker"
 wait "$marker" || true
 "$UMBRIEL" settle > /dev/null
+# Ctrl+C must leave a piped selection open for the move and resize before Enter.
 "$UMBRIEL_POINTER_CLIENT" 2000 1280 \
-  move 940 40 press 272 move 1320 160 release 272 \
+  move 940 40 press 272 move 1320 160 release 272 mod ctrl tap 46 mod none \
   move 1100 90 press 272 move 1120 100 release 272 \
   move 1340 170 press 272 move 1440 200 release 272 tap 28
 
@@ -55,10 +56,13 @@ await_image "$IMAGE" 720x225
 [[ $("$UMBRIEL_PIXEL_PROBE" "$IMAGE" pixel 555 75) == '255 0 0' ]]
 
 # Cover a green square with a red one. Uncover it after the drag but before confirmation.
-cat >> "$UMBRIEL_CONFIG" <<'EOF'
+readonly SAVED="$UMBRIEL_RUNTIME_DIR/saved.png"
+cat >> "$UMBRIEL_CONFIG" <<EOF
 
 [screenshot]
 freeze_screen = false
+copy_to_clipboard = false
+path = "$SAVED"
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 "$UMBRIEL" settle > /dev/null
@@ -81,6 +85,19 @@ wait "$marker" || true
 await_image "$LIVE" 720x225
 color=$("$UMBRIEL_PIXEL_PROBE" "$LIVE" pixel 555 75)
 [[ $color == '0 255 0' ]] || { echo "live selection missed the new marker, got $color"; exit 1; }
+
+# Ctrl+C copies just this crop even when the configured destination is file only.
+readonly COPY="$UMBRIEL_RUNTIME_DIR/copy.png"
+"$UMBRIEL" msg screenshot-region > /dev/null
+"$UMBRIEL_POINTER_CLIENT" 2000 1280 move 960 60 press 272 move 1440 210 release 272 mod ctrl tap 46 mod none
+tries=0
+until wl-paste --type image/png --no-newline > "$COPY" 2>/dev/null; do
+  ((++tries < 200)) || { echo "Ctrl+C did not put a PNG on the clipboard"; exit 1; }
+  sleep 0.02
+done
+await_image "$COPY" 720x225
+[[ $("$UMBRIEL_PIXEL_PROBE" "$COPY" pixel 555 75) == '0 255 0' ]]
+[[ ! -e $SAVED ]] || { echo "Ctrl+C also saved a file"; exit 1; }
 
 # A completed drag delivers the crop without a confirmation key.
 "$UMBRIEL" config set screenshot.confirm_region false > /dev/null
