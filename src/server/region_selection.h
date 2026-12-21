@@ -13,13 +13,28 @@ namespace umbriel {
     wlr_box bounds{};
     wlr_box box{};
 
-    void press(int x, int y) {
-      if (m_dragging) {
+    enum class Modifier { None, Released, Held };
+    int margin = 7;
+
+    void press(int x, int y, Modifier modifier, bool right) {
+      if (m_dragging || (right && (modifier != Modifier::Held || !near(x, y)))) {
         return;
       }
       m_x = x;
       m_y = y;
-      m_drag = hit(x, y);
+      if (right) {
+        // The middle third of each axis is inactive. The far edge starts at exactly two thirds.
+        const int dx = 3 * (x - box.x);
+        const int dy = 3 * (y - box.y);
+        m_drag = dx < box.width ? Left : (dx >= 2 * box.width ? Right : 0);
+        m_drag |= dy < box.height ? Top : (dy >= 2 * box.height ? Bottom : 0);
+        if (m_drag == 0) {
+          return;
+        }
+      } else {
+        m_drag = hit(x, y, modifier);
+      }
+      m_right = right;
       if (m_drag == Draw) {
         box = {x, y, 0, 0};
       }
@@ -27,7 +42,9 @@ namespace umbriel {
       m_dragging = true;
     }
 
-    void release() { m_dragging = false; }
+    void endDrag() { m_dragging = false; }
+    bool draggingWith(bool right) const { return m_dragging && right == m_right; }
+    bool adjusting() const { return m_dragging && m_drag != Draw; }
     bool dragging() const { return m_dragging; }
 
     void move(int dx, int dy) {
@@ -65,8 +82,8 @@ namespace umbriel {
       box = {std::min(x1, x2), std::min(y1, y2), std::abs(x2 - x1), std::abs(y2 - y1)};
     }
 
-    const char* cursor(int x, int y) const {
-      switch (m_dragging ? m_drag : hit(x, y)) {
+    const char* cursor(int x, int y, Modifier modifier) const {
+      switch (m_dragging ? m_drag : hit(x, y, modifier)) {
       case Move:
         return m_dragging ? "grabbing" : "grab";
       case Top:
@@ -88,12 +105,22 @@ namespace umbriel {
 
   private:
     enum { Draw = 0, Left = 1, Right = 2, Top = 4, Bottom = 8, Move = 16 };
-    int hit(int x, int y) const {
-      constexpr int margin = 7;
+    bool near(int x, int y) const {
       const int dx = x - box.x, dy = y - box.y;
-      if (wlr_box_empty(&box) || dx < -margin || dy < -margin || dx > box.width + margin || dy > box.height + margin) {
+      return !wlr_box_empty(&box)
+          && dx >= -margin
+          && dy >= -margin
+          && dx <= box.width + margin
+          && dy <= box.height + margin;
+    }
+    int hit(int x, int y, Modifier modifier) const {
+      if (modifier == Modifier::Held && !wlr_box_empty(&box)) {
+        return Move;
+      }
+      if (modifier != Modifier::None || !near(x, y)) {
         return Draw;
       }
+      const int dx = x - box.x, dy = y - box.y;
       int edges = 0;
       if (std::min(dx, box.width - dx) <= margin) {
         edges |= dx < box.width - dx ? Left : Right;
@@ -104,6 +131,7 @@ namespace umbriel {
       return edges == 0 ? Move : edges;
     }
     bool m_dragging = false;
+    bool m_right = false;
     int m_drag = Draw;
     int m_x = 0;
     int m_y = 0;

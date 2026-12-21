@@ -99,6 +99,18 @@ await_image "$COPY" 720x225
 [[ $("$UMBRIEL_PIXEL_PROBE" "$COPY" pixel 555 75) == '0 255 0' ]]
 [[ ! -e $SAVED ]] || { echo "Ctrl+C also saved a file"; exit 1; }
 
+# A modifier reserves movement and resizing for modified drags. A plain drag inside replaces the box.
+"$UMBRIEL" config set screenshot.region_modifier '"alt"' > /dev/null
+readonly ADJUSTED="$UMBRIEL_RUNTIME_DIR/adjusted.png"
+"$UMBRIEL" msg screenshot-region --pipe "cat > '$ADJUSTED.part' && mv '$ADJUSTED.part' '$ADJUSTED'" > /dev/null
+"$UMBRIEL_POINTER_CLIENT" 2000 1280 \
+  move 100 100 press 272 move 500 400 release 272 \
+  move 150 150 press 272 move 350 300 release 272 \
+  mod alt move 250 200 press 272 move 300 220 release 272 \
+  move 380 240 press 273 move 420 260 release 273 \
+  move 360 270 press 273 move 370 280 release 273 mod none tap 28
+await_image "$ADJUSTED" 250x160
+
 # A completed drag delivers the crop without a confirmation key.
 "$UMBRIEL" config set screenshot.confirm_region false > /dev/null
 readonly RELEASE="$UMBRIEL_RUNTIME_DIR/release.png"

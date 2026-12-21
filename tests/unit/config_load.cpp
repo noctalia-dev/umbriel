@@ -3450,10 +3450,14 @@ UMBRIEL_TEST(screenshotDestinationsReloadIndependently) {
   file.write(
       "[screenshot]\npath = 'shot-%Y.png'\ncopy_to_clipboard = false\n"
       "freeze_screen = false\nconfirm_region = false\n"
+      "region_modifier = 'space'\nregion_border_width = 2.5\nregion_dim_opacity = 0.25\n"
   );
   CHECK(store.reload().success);
   CHECK(!store.config().screenshot.freezeScreen);
   CHECK(!store.config().screenshot.confirmRegion);
+  CHECK(store.config().screenshot.regionModifier == umbriel::RegionModifier::Space);
+  CHECK_EQ(store.config().screenshot.regionBorderWidth, 2.5F);
+  CHECK_EQ(store.config().screenshot.regionDimOpacity, 0.25F);
   CHECK(!store.config().screenshot.copyToClipboard);
   CHECK(store.config().screenshot.saveToFile);
   CHECK_EQ(store.config().screenshot.path, std::string("shot-%Y.png"));
@@ -3461,6 +3465,7 @@ UMBRIEL_TEST(screenshotDestinationsReloadIndependently) {
   CHECK(store.reload().success);
   CHECK(store.config().screenshot.freezeScreen);
   CHECK(store.config().screenshot.confirmRegion);
+  CHECK(store.config().screenshot.regionModifier == umbriel::RegionModifier::None);
   CHECK(store.config().screenshot.copyToClipboard);
   CHECK(!store.config().screenshot.saveToFile);
 }

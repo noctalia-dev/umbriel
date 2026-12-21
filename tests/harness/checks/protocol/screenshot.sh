@@ -38,7 +38,21 @@ await_lines "$LOG" 'request 11' 1
 "$UMBRIEL_POINTER_CLIENT" 1184 600 move 40 20 press 272 move 200 150 release 272 mod ctrl tap 46 mod none
 await_lines "$LOG" 'request 12' 1
 "$UMBRIEL_POINTER_CLIENT" 1184 600 move 40 20 press 272 move 200 150 release 272 mod ctrl tap 31 mod none
+await_lines "$LOG" 'request 17' 1
+# Replace a restored box from inside. Space moves it from outside, then resizes the bottom right corner.
+# An unrelated button release must not end a resize. Releasing Space ends it before the next motion.
+"$UMBRIEL_POINTER_CLIENT" 1184 600 \
+  move 150 140 press 272 move 350 300 release 272 \
+  key-press 57 move 50 50 press 272 move 80 70 release 272 \
+  move 280 240 press 273 move 285 245 release 273 \
+  move 350 300 press 273 click 272 move 390 330 key-release 57 move 410 350 release 273 tap 28
 wait "$client"
+for serial in 13 14 15 16; do
+  grep -qx "failed $serial" "$LOG"
+done
+grep -qx 'region 17 180 160 240x190' "$LOG"
+grep -qx 'frame 17  240x190' "$LOG"
+grep -qx 'ready 17 0' "$LOG"
 grep -qx 'ready 11 1' "$LOG"
 grep -qx 'ready 12 2' "$LOG"
 cat "$LOG"

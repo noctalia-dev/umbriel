@@ -4,6 +4,7 @@
 #include "wlr.h"
 
 #include <array>
+#include <cmath>
 #include <format>
 
 namespace umbriel {
@@ -13,10 +14,14 @@ namespace umbriel {
 
   bool RegionOverlay::create(CaptureOverlay& overlay) {
     const auto& colors = config().colors;
-    if (!overlay.createRects(m_shade, colors.background, 0.52F, 0)
+    if (!overlay.createRects(m_shade, colors.background, dimOpacity, 0)
         || !overlay.createRects(m_edges, colors.accentPrimary, 1.0F, 0)
         || !overlay.createRects(m_handles, colors.accentPrimary, 1.0F, kHandleRadius)) {
       return false;
+    }
+    // Dimming affects the image only. Keep the hint and dimensions readable even at full opacity.
+    for (auto* shade : m_shade) {
+      wlr_scene_node_lower_to_bottom(&shade->node);
     }
     for (auto* edge : m_edges) {
       wlr_scene_node_raise_to_top(&edge->node);
@@ -31,7 +36,7 @@ namespace umbriel {
     const bool selected = w > 0 && h > 0;
     const int right = x + w;
     const int bottom = y + h;
-    const int line = selected ? 2 : 0;
+    const int line = selected ? static_cast<int>(std::ceil(borderWidth)) : 0;
     CaptureOverlay::place(m_shade[0], bounds.x, bounds.y, bounds.width, selected ? y - bounds.y : bounds.height);
     CaptureOverlay::place(m_shade[1], bounds.x, bottom, bounds.width, selected ? bounds.y + bounds.height - bottom : 0);
     CaptureOverlay::place(m_shade[2], bounds.x, y, x - bounds.x, selected ? h : 0);
@@ -40,6 +45,16 @@ namespace umbriel {
     CaptureOverlay::place(m_edges[1], x, bottom, w, line);
     CaptureOverlay::place(m_edges[2], x - line, y - line, line, h + 2 * line);
     CaptureOverlay::place(m_edges[3], right, y - line, line, h + 2 * line);
+    // Keep fractional strokes flush with the crop at every output scale.
+    if (line > 0 && static_cast<float>(line) != borderWidth) {
+      const double inset = line - static_cast<double>(borderWidth);
+      const double thickness = borderWidth / static_cast<double>(line);
+      const double length = (h + 2.0 * borderWidth) / (h + 2.0 * line);
+      wlr_scene_node_set_fractional_transform(&m_edges[0]->node, 0, inset, 1, thickness);
+      wlr_scene_node_set_fractional_transform(&m_edges[1]->node, 0, 0, 1, thickness);
+      wlr_scene_node_set_fractional_transform(&m_edges[2]->node, inset, inset, thickness, length);
+      wlr_scene_node_set_fractional_transform(&m_edges[3]->node, 0, inset, thickness, length);
+    }
     // The frame sits outside the selection. Center the handles on its strokes.
     const std::array xs{x - line / 2, x + w / 2, right + line / 2};
     const std::array ys{y - line / 2, y + h / 2, bottom + line / 2};
@@ -54,15 +69,14 @@ namespace umbriel {
         CaptureOverlay::place(m_handles[i++], xs[col] - kHandleRadius, ys[row] - kHandleRadius, size, size);
       }
     }
-    const auto& settings = config().screenshot;
     std::string text;
     if (pickOutput) {
       text = "Click to capture display     Esc  Cancel";
     } else {
-      if (selected && settings.showRegionDimensions) {
+      if (selected && showDimensions) {
         text = std::format("{} × {} px", width, height);
       }
-      if (settings.showRegionHint) {
+      if (showHint) {
         if (!text.empty()) {
           text += "     ";
         }

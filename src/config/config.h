@@ -41,6 +41,8 @@ namespace umbriel {
 
   enum class TitleBarButtonGlyph : uint8_t { Always, Hover, Never };
 
+  enum class RegionModifier : uint32_t { None, Super, Ctrl, Alt, Shift, Space };
+
   enum class ModifierKey {
     Super,
     Alt,
@@ -96,7 +98,7 @@ namespace umbriel {
           &DropZoneActions::left,       &DropZoneActions::right,       &DropZoneActions::top,
           &DropZoneActions::bottom,     &DropZoneActions::topLeft,     &DropZoneActions::topRight,
           &DropZoneActions::bottomLeft, &DropZoneActions::bottomRight,
-  };
+      };
 
   // How a tab bar meets its window.
   enum class TabBarAttach : uint8_t {
@@ -1375,6 +1377,9 @@ namespace umbriel {
     struct Screenshot {
       bool freezeScreen = true;
       bool confirmRegion = true;
+      RegionModifier regionModifier = RegionModifier::None;
+      float regionBorderWidth = 2.0F;
+      float regionDimOpacity = 0.52F;
       bool showRegionHint = true;
       bool showRegionDimensions = true;
       std::string path = "~/Pictures/Screenshots/%Y-%m-%d_%H-%M-%S.png";
