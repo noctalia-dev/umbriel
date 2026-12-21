@@ -228,6 +228,7 @@ namespace umbriel {
     wlr_scene_output_layout* sceneLayout() const { return m_sceneLayout; }
     InputMethodRelay* inputMethodRelay() const { return m_inputMethodRelay.get(); }
     Seat* seat() const { return m_seat.get(); }
+    bool hasPopupGrab() const;
     Cursor* cursor() const { return m_cursor.get(); }
     EffectRegistry& effects() { return m_effects; }
     const EffectRegistry& effects() const { return m_effects; }

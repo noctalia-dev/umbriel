@@ -515,6 +515,19 @@ namespace umbriel {
     }
   }
 
+  bool Server::hasPopupGrab() const {
+    const auto* seat = m_seat->wlr();
+    wlr_xdg_popup_grab* grab = nullptr;
+    wl_list_for_each(grab, &m_xdgShell->popup_grabs, link) {
+      if (grab->seat == seat
+          && seat->pointer_state.grab == &grab->pointer_grab
+          && seat->keyboard_state.grab == &grab->keyboard_grab) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   void Server::onNewXdgPopup(wl_listener* listener, void* data) {
     Server* self;
     self = wl_container_of(listener, self, m_newXdgPopup);

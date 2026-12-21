@@ -772,9 +772,7 @@ namespace umbriel {
     const bool region = bind.action == KeybindAction::ScreenshotRegion;
     const bool interactive = region || mode == Mode::PickOutput || mode == Mode::PickColor;
     if (interactive
-        && (!server.cursor()->canCaptureInput()
-            || wlr_seat_pointer_has_grab(server.seat()->wlr())
-            || (server.inputCapture() && server.inputCapture()->active()))) {
+        && (!server.cursor()->canSelectRegion() || (server.inputCapture() && server.inputCapture()->active()))) {
       return reject("cannot select during another grab");
     }
     const bool standalone = arg->pipe.empty() && !request;
