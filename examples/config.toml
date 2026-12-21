@@ -115,6 +115,8 @@ radius = 3
 # Use "forced" to always show bars, or "off" to hide them. Window rules can override this.
 # height = 28
 # font = "sans 10"
+# show_app_icon = true # Show client-supplied pixels. Icon names and app IDs alone leave no gap.
+# icon_align = "left" # "left", "center", or "right".
 # title_align = "left" # "left", "center" (on the whole bar, clear of the buttons), or "right".
 # button_position = "right" # or "left"
 # buttons = ["minimize", "maximize", "close"] # From the title outward; leave one out to hide it.

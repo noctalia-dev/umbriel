@@ -53,6 +53,8 @@ A rule can also set `blur_client_requests = true` when the global default is `fa
 | `title_bar_buttons`              | global  | Override `appearance.title_bar.buttons`: any of `"minimize"`, `"maximize"`, `"close"` from the title outward, or `[]` for none. |
 | `title_bar_height`               | global  | Override `appearance.title_bar.height`, 16 to 128.                                                                              |
 | `title_bar_font`                 | global  | Override `appearance.title_bar.font`.                                                                                           |
+| `title_bar_show_app_icon`        | global  | Override `appearance.title_bar.show_app_icon` (`true` or `false`).                                                              |
+| `title_bar_icon_align`           | global  | Override `appearance.title_bar.icon_align` (`"left"`, `"center"`, `"right"`).                                                   |
 | `title_bar_title_align`          | global  | Override `appearance.title_bar.title_align` (`"left"`, `"center"`, `"right"`).                                                  |
 | `title_bar_button_position`      | global  | Override `appearance.title_bar.button_position` (`"left"`, `"right"`).                                                          |
 | `title_bar_button_corner_radius` | global  | Override `appearance.title_bar.button_corner_radius`, -1 to 100.                                                                |

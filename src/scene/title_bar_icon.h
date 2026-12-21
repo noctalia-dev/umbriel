@@ -21,6 +21,10 @@ namespace umbriel {
   [[nodiscard]] wlr_buffer*
   renderTitleBarIcon(TitleBarButton button, int pixels, const std::array<float, 4>& color, const TitleBarGlyph& glyph);
 
+  // Copies borrowed ARGB/XRGB pixels into a square buffer, preserving the source aspect ratio.
+  [[nodiscard]] wlr_buffer*
+  renderAppIcon(void* data, int width, int height, size_t stride, uint32_t format, int pixels);
+
   // A title-bar button's straight-alpha fill over a bar of color `bar`: lightened toward the bar's contrast while
   // hovered, darkened while pressed, and faded when idle or disabled.
   std::array<float, 4> titleBarButtonFill(

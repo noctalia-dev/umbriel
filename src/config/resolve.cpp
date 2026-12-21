@@ -461,6 +461,12 @@ namespace umbriel {
       if (rule.titleBarFont) {
         resolved.titleBarFont = rule.titleBarFont;
       }
+      if (rule.titleBarShowAppIcon) {
+        resolved.titleBarShowAppIcon = rule.titleBarShowAppIcon;
+      }
+      if (rule.titleBarIconAlign) {
+        resolved.titleBarIconAlign = rule.titleBarIconAlign;
+      }
       if (rule.titleBarTitleAlign) {
         resolved.titleBarTitleAlign = rule.titleBarTitleAlign;
       }
@@ -590,6 +596,12 @@ namespace umbriel {
     }
     if (rule.titleBarFont) {
       style.font = *rule.titleBarFont;
+    }
+    if (rule.titleBarShowAppIcon) {
+      style.showAppIcon = *rule.titleBarShowAppIcon;
+    }
+    if (rule.titleBarIconAlign) {
+      style.iconAlign = *rule.titleBarIconAlign;
     }
     if (rule.titleBarTitleAlign) {
       style.titleAlign = *rule.titleBarTitleAlign;
