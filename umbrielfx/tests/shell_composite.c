@@ -232,9 +232,20 @@ static bool run(struct fixture* f, bool preview) {
       .height = 100,
       .radius = 20,
       .detached = true,
-      .reveal = 50,
+      .reveal = 100,
       .tint = {1, 0, 0, 0.5f},
+      .blur = true,
   };
+  wlr_scene_blur_set_shell_material(blur, &m);
+  scene_output_damage_whole(out);
+  ok &= draw(f, out, chain, false);
+  const int live = pixels[149][192][0];
+  wlr_scene_blur_set_alpha(blur, 0.5f);
+  ok &= draw(f, out, chain, false);
+  ok &= check(live > 0 && abs(2 * pixels[149][192][0] - live) <= 2, "opacity fades the live backdrop");
+  ok &= check(pixels[149][192][2] >= 63 && pixels[149][192][2] < 128, "opacity fades the tint once");
+  wlr_scene_blur_set_alpha(blur, 1);
+  m.blur = false;
   for (int i = 0; ok && i < 2; i++) {
     if (i == 1) {
       wlr_scene_set_blur_num_passes(scene, 0);
@@ -247,7 +258,7 @@ static bool run(struct fixture* f, bool preview) {
         pixels[149][192][2] >= 127 && pixels[149][192][2] <= 128 && pixels[149][192][0] == 0,
         "disabled blur keeps translucent tint over sharp backdrop"
     );
-    ok &= check(pixels[150][192][2] == 0 && pixels[100][100][2] == 0, "detached reveal and rounded corner");
+    ok &= check(pixels[150][192][2] >= 127 && pixels[100][100][2] == 0, "full detached body and rounded corner");
   }
   // A popup contributes an exterior shadow only, at a nonzero origin on the output.
   wlr_scene_node_destroy(&blur->node);

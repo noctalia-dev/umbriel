@@ -26,6 +26,7 @@ namespace umbriel::shellMaterial {
       Role role{};
       uint64_t host{};
       uint64_t revision{};
+      float opacity{1.0F};
       Material material{};
     };
 
@@ -51,6 +52,7 @@ namespace umbriel::shellMaterial {
         auto& next = state(true);
         if (next.role == value.role
             && next.host == value.host
+            && next.opacity == value.opacity
             && next.material.depth == value.material.depth
             && sameBase(next.material, value.material)) {
           return;
@@ -127,7 +129,8 @@ namespace umbriel::shellMaterial {
 
     void setBody(
         wl_resource* resource, Material m, int32_t edge, wl_fixed_t x, wl_fixed_t y, wl_fixed_t width,
-        wl_fixed_t height, uint32_t tint, uint32_t border, wl_fixed_t borderWidth, wl_fixed_t shadowAlpha, uint32_t blur
+        wl_fixed_t height, uint32_t tint, uint32_t border, wl_fixed_t borderWidth, wl_fixed_t shadowAlpha,
+        uint32_t blur, float opacity = 1.0F
     ) {
       m.edge = edge;
       m.x = logical(x);
@@ -147,13 +150,15 @@ namespace umbriel::shellMaterial {
           || m.border_width < 0
           || m.shadow_alpha < 0
           || m.shadow_alpha > 1
+          || opacity < 0
+          || opacity > 1
           || blur > 1) {
         return;
       }
       color(m.tint, tint);
       color(m.border, border);
       m.blur = blur;
-      item->set({.role = m.detached ? Role::Detached : Role::Bar, .material = m});
+      item->set({.role = m.detached ? Role::Detached : Role::Bar, .opacity = opacity, .material = m});
     }
 
     void setBar(
@@ -173,13 +178,12 @@ namespace umbriel::shellMaterial {
     void setDetached(
         wl_client*, wl_resource* resource, int32_t edge, wl_fixed_t x, wl_fixed_t y, wl_fixed_t width,
         wl_fixed_t height, wl_fixed_t radius, uint32_t tint, uint32_t border, wl_fixed_t borderWidth,
-        wl_fixed_t shadowAlpha, uint32_t blur, wl_fixed_t depth
+        wl_fixed_t shadowAlpha, uint32_t blur, wl_fixed_t opacity
     ) {
       Material m{};
       m.radius = logical(radius);
       m.detached = true;
-      m.reveal = logical(depth);
-      setBody(resource, m, edge, x, y, width, height, tint, border, borderWidth, shadowAlpha, blur);
+      setBody(resource, m, edge, x, y, width, height, tint, border, borderWidth, shadowAlpha, blur, logical(opacity));
     }
 
     void setPanel(
@@ -351,6 +355,9 @@ namespace umbriel::shellMaterial {
     Material placed(Surface& surface, wlr_scene_node& node, Surface* frame) {
       auto m = surface.state().material;
       resolveShadow(m);
+      if (m.detached) {
+        m.reveal = m.edge < 2 ? m.height + padding(m, m.shadow_y) : m.width + padding(m, m.shadow_x);
+      }
       m.x += static_cast<float>(node.x);
       m.y += static_cast<float>(node.y);
       if (&surface != frame) {
@@ -526,6 +533,7 @@ namespace umbriel::shellMaterial {
         return;
       }
       auto* node = item.node;
+      wlr_scene_blur_set_alpha(node, item.state().opacity);
       wlr_scene_node_set_position(&node->node, -tree->node.x, -tree->node.y);
       const auto& old = node->shell;
       const bool panelOnly = node->has_shell_material && sameBase(old, m);
@@ -675,6 +683,7 @@ namespace umbriel::shellMaterial {
     m.width = static_cast<float>(geometry.width);
     m.height = static_cast<float>(geometry.height);
     m.reveal = m.height + m.y;
+    wlr_scene_blur_set_alpha(node, 1.0F);
     if (!node->has_shell_material || !sameBase(node->shell, m)) {
       wlr_scene_node_set_enabled(&node->node, false);
       wlr_scene_blur_set_shell_material(node, &m);
