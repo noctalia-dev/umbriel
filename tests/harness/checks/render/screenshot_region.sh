@@ -105,3 +105,21 @@ readonly RELEASE="$UMBRIEL_RUNTIME_DIR/release.png"
 "$UMBRIEL" msg screenshot-region --pipe "cat > '$RELEASE.part' && mv '$RELEASE.part' '$RELEASE'" > /dev/null
 "$UMBRIEL_POINTER_CLIENT" 2000 1280 move 960 60 press 272 move 1440 210 release 272
 await_image "$RELEASE" 720x225
+
+# A menu keeps its grab while the selector consumes Escape and a drag starting outside the popup.
+readonly MENU="$UMBRIEL_RUNTIME_DIR/menu.png"
+readonly BAR="$UMBRIEL_RUNTIME_DIR/bar.log"
+"$UMBRIEL_LAYER_CLIENT" HEADLESS-1 40 popup-on-release popup-color=0xFFFF00FF > "$BAR" 2>&1 &
+await_events "$BAR" ready 1
+"$UMBRIEL_POINTER_CLIENT" 2000 1280 move 640 20 click 272
+await_events "$BAR" popup-mapped 1
+"$UMBRIEL" settle > /dev/null
+"$UMBRIEL" msg screenshot-region --pipe "cat > /dev/null" > /dev/null
+"$UMBRIEL_POINTER_CLIENT" 2000 1280 tap 1
+"$UMBRIEL" msg screenshot-region --pipe "cat > '$MENU.part' && mv '$MENU.part' '$MENU'" > /dev/null
+"$UMBRIEL_POINTER_CLIENT" 2000 1280 move 580 140 press 272 move 780 10 release 272
+await_image "$MENU" 200x130
+[[ $("$UMBRIEL_PIXEL_PROBE" "$MENU" pixel 100 50) == '255 0 255' ]]
+[[ $(events "$BAR" 'keyboard-key code=1 state=1') == 0 && $(events "$BAR" popup-done) == 0 ]]
+"$UMBRIEL_POINTER_CLIENT" 2000 1280 move 580 140 click 272
+await_events "$BAR" popup-done 1

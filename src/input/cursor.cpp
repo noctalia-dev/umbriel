@@ -1129,20 +1129,30 @@ namespace umbriel {
     processButton(&event->pointer->base, event->time_msec, event->button, event->state);
   }
 
-  bool Cursor::canCaptureInput() const {
+  bool Cursor::readyForCapture() const {
     const wlr_seat* seat = m_server->seat()->wlr();
     return isPassthrough()
         && m_activeConstraint == nullptr
         && !m_server->gestures()->movingContent()
         && seat->pointer_state.button_count == 0
         && seat->drag == nullptr
-        && seat->keyboard_state.grab == seat->keyboard_state.default_grab
         && wl_list_empty(&seat->touch_state.touch_points)
         && !m_server->sessionLocked()
         && m_server->sessionLock() == nullptr
         && (m_server->session() == nullptr || m_server->session()->active)
         && !m_server->overlays().modalVisible()
         && (m_server->overview() == nullptr || !m_server->overview()->active());
+  }
+
+  bool Cursor::canCaptureInput() const {
+    return readyForCapture() && !wlr_seat_keyboard_has_grab(m_server->seat()->wlr());
+  }
+
+  bool Cursor::canSelectRegion() const {
+    auto* seat = m_server->seat()->wlr();
+    // The selector consumes input before it reaches the popup, leaving its grab intact (render/screenshot_region).
+    return readyForCapture()
+        && ((!wlr_seat_pointer_has_grab(seat) && !wlr_seat_keyboard_has_grab(seat)) || m_server->hasPopupGrab());
   }
 
   void Cursor::updateRegionCursor() {
