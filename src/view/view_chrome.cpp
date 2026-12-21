@@ -542,7 +542,7 @@ namespace umbriel {
       m_ssdFrame->setBlurOptions(options);
       m_ssdFrame->setAlphas(chromeAlpha(), blurAlpha());
     }
-    if (currentFullscreen() && fullscreenOpaque()) {
+    if ((scheduledFullscreen() || currentFullscreen()) && fullscreenOpaque()) {
       m_decoration.hideBlur();
       return;
     }

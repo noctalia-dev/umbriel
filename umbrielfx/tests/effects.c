@@ -617,6 +617,100 @@ static bool test_persistent_scene(struct fixture* fixture) {
   return ok;
 }
 
+// A topmost opaque full-output buffer may scan out even when stale occluded
+// backdrop/blur entries remain in the render list below it.
+static bool test_direct_scanout_occluded(struct fixture* fixture) {
+  bool ok = true;
+  struct wlr_output_state enable;
+  wlr_output_state_init(&enable);
+  wlr_output_state_set_enabled(&enable, true);
+  wlr_output_state_set_custom_mode(&enable, TEST_WIDTH, TEST_HEIGHT, 0);
+  ok &= check(wlr_output_commit_state(fixture->output, &enable), "enable direct scanout output");
+  wlr_output_state_finish(&enable);
+
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* output = scene != NULL ? wlr_scene_output_create(scene, fixture->output) : NULL;
+  if (!check(scene != NULL && output != NULL, "create direct scanout scene")) {
+    if (scene != NULL) {
+      wlr_scene_node_destroy(&scene->tree.node);
+    }
+    return false;
+  }
+
+  const float blue[4] = {0, 0, 1, 1};
+  struct wlr_scene_rect* backdrop = wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, blue);
+  struct wlr_scene_blur* blur = wlr_scene_blur_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT);
+  struct wlr_buffer* source = create_output_buffer(fixture, DRM_FORMAT_ARGB8888, TEST_WIDTH, TEST_HEIGHT);
+  struct wlr_scene_buffer* top = source != NULL ? wlr_scene_buffer_create(&scene->tree, source) : NULL;
+  if (source != NULL) {
+    wlr_buffer_drop(source);
+  }
+  if (!check(backdrop != NULL && blur != NULL && top != NULL, "create backdrop, blur, and fullscreen buffer")) {
+    wlr_scene_node_destroy(&scene->tree.node);
+    return false;
+  }
+
+  pixman_region32_t full;
+  pixman_region32_init_rect(&full, 0, 0, TEST_WIDTH, TEST_HEIGHT);
+  wlr_scene_buffer_set_opaque_region(top, &full);
+  // Preserve the stale visibility the incremental scene update leaves behind
+  // while live blur or overview effects keep occluded nodes listed.
+  pixman_region32_copy(&backdrop->node.visible, &full);
+  pixman_region32_copy(&blur->node.visible, &full);
+  pixman_region32_copy(&top->node.visible, &full);
+
+  struct wlr_output_state state;
+  wlr_output_state_init(&state);
+  ok &= check(wlr_scene_output_build_state(output, &state, NULL), "build opaque direct scanout frame");
+  struct render_list_entry* entries = output->render_list.data;
+  const int entry_count = output->render_list.size / sizeof(*entries);
+  ok &= check(
+      entry_count > 1 && entries[0].node == &top->node, "stale lower entries remain listed below the fullscreen buffer"
+  );
+  ok &= check(
+      wlr_scene_output_direct_scanout_status(output) == WLR_SCENE_DIRECT_SCANOUT_ACTIVE,
+      "an opaque full-output buffer scans out past occluded blur entries"
+  );
+  ok &= check(wlr_scene_output_direct_scanout_buffer(output) == top, "the topmost fullscreen buffer is scanned out");
+  wlr_output_state_finish(&state);
+
+  pixman_region32_t empty;
+  pixman_region32_init(&empty);
+  wlr_scene_buffer_set_opaque_region(top, &empty);
+  pixman_region32_fini(&empty);
+  pixman_region32_copy(&backdrop->node.visible, &full);
+  pixman_region32_copy(&blur->node.visible, &full);
+  pixman_region32_copy(&top->node.visible, &full);
+
+  wlr_output_state_init(&state);
+  ok &= check(wlr_scene_output_build_state(output, &state, NULL), "build non-opaque direct scanout frame");
+  ok &= check(
+      wlr_scene_output_direct_scanout_status(output) == WLR_SCENE_DIRECT_SCANOUT_COMPOSITED,
+      "a non-opaque top buffer does not scan out over visible lower entries"
+  );
+  ok &= check(wlr_scene_output_direct_scanout_buffer(output) == NULL, "no buffer is scanned out when composited");
+  wlr_output_state_finish(&state);
+
+  wlr_scene_buffer_set_opaque_region(top, &full);
+  wlr_scene_buffer_set_opacity(top, 0.5f);
+  pixman_region32_copy(&backdrop->node.visible, &full);
+  pixman_region32_copy(&blur->node.visible, &full);
+  pixman_region32_copy(&top->node.visible, &full);
+
+  wlr_output_state_init(&state);
+  ok &= check(wlr_scene_output_build_state(output, &state, NULL), "build translucent direct scanout frame");
+  ok &= check(
+      wlr_scene_output_direct_scanout_status(output) == WLR_SCENE_DIRECT_SCANOUT_COMPOSITED,
+      "an opaque-region buffer with opacity below 1 does not scan out"
+  );
+  ok &= check(wlr_scene_output_direct_scanout_buffer(output) == NULL, "no translucent buffer is scanned out");
+  wlr_output_state_finish(&state);
+
+  pixman_region32_fini(&full);
+  wlr_scene_node_destroy(&scene->tree.node);
+  return ok;
+}
+
 // Window and backdrop effects can sample input covered by an opaque foreground node.
 static bool test_occlusion(struct fixture* fixture) {
   bool ok = true;
@@ -4882,6 +4976,8 @@ int main(int argc, char* argv[]) {
     ok = test_renderer_destroy(&fixture);
   } else if (strcmp(argv[1], "persistent-scene") == 0) {
     ok = test_persistent_scene(&fixture);
+  } else if (strcmp(argv[1], "direct-scanout-occluded") == 0) {
+    ok = test_direct_scanout_occluded(&fixture);
   } else if (strcmp(argv[1], "occlusion") == 0) {
     ok = test_occlusion(&fixture);
   } else if (strcmp(argv[1], "background-clear") == 0) {

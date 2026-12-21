@@ -3181,6 +3181,32 @@ enum scene_direct_scanout_result {
   SCANOUT_SUCCESS,
 };
 
+// A topmost opaque buffer covering the whole output hides every entry below it.
+// Keep direct scan-out eligible when stale blur/backdrop entries remain in the
+// render list, as long as they cannot contribute a pixel.
+static bool scene_entry_is_opaque_full_output(const struct render_data* data, const struct render_list_entry* entry) {
+  struct wlr_scene_node* node = entry->node;
+  if (node->type != WLR_SCENE_NODE_BUFFER) {
+    return false;
+  }
+  const struct wlr_box output_box = data->logical;
+  const pixman_box32_t output_region = {
+      .x1 = output_box.x,
+      .y1 = output_box.y,
+      .x2 = output_box.x + output_box.width,
+      .y2 = output_box.y + output_box.height,
+  };
+  if (pixman_region32_contains_rectangle(&node->visible, &output_region) != PIXMAN_REGION_IN) {
+    return false;
+  }
+  pixman_region32_t opaque;
+  pixman_region32_init(&opaque);
+  scene_node_opaque_region(data->effects, node, entry->x, entry->y, &opaque);
+  const bool opaque_output = pixman_region32_contains_rectangle(&opaque, &output_region) == PIXMAN_REGION_IN;
+  pixman_region32_fini(&opaque);
+  return opaque_output;
+}
+
 static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
     struct render_list_entry* entry, struct wlr_output_state* state, const struct render_data* data,
     enum wlr_scene_direct_scanout_status* status
@@ -3854,7 +3880,8 @@ static bool scene_output_build_state(
   wlr_output_state_set_damage(state, &scene_output->pending_commit_damage);
 
   // We only want to try direct scanout if:
-  // - There is only one entry in the render list
+  // - There is only one entry in the render list, or the topmost entry is an
+  //   opaque full-output buffer that hides every other entry
   // - There are no color transforms that need to be applied
   // - Damage highlight debugging is not enabled
   enum scene_direct_scanout_result scanout_result = SCANOUT_INELIGIBLE;
@@ -3872,7 +3899,7 @@ static bool scene_output_build_state(
     scanout_status = WLR_SCENE_DIRECT_SCANOUT_COLOR;
   } else if (list_len == 0) {
     scanout_status = WLR_SCENE_DIRECT_SCANOUT_NO_CANDIDATE;
-  } else if (list_len > 1) {
+  } else if (list_len > 1 && !scene_entry_is_opaque_full_output(&render_data, &list_data[0])) {
     scanout_status = WLR_SCENE_DIRECT_SCANOUT_COMPOSITED;
   } else if (debug_damage == WLR_SCENE_DEBUG_DAMAGE_HIGHLIGHT) {
     scanout_status = WLR_SCENE_DIRECT_SCANOUT_DEBUG_DAMAGE;
