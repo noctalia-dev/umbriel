@@ -42,21 +42,25 @@ static bool draw(struct fixture* f, struct wlr_scene_output* out, struct wlr_swa
   return ok;
 }
 
-static bool
-shape(struct fixture* f, struct wlr_scene_blur* blur, GLuint program, float scale, float depth, float frame) {
+static bool shape(struct wlr_scene_blur* blur, float scale, float depth, float frame) {
   float bar = 33 * scale, radius = 12 * scale, reach = 9 * scale;
-  struct wlr_egl_context prev;
-  if (!wlr_egl_make_current(fx_get_renderer(f->renderer)->egl, &prev)) {
-    return false;
-  }
-  glUseProgram(program);
-  glUniform4f(glGetUniformLocation(program, "shell"), bar, frame, radius, reach);
-  glUniform4f(glGetUniformLocation(program, "card"), W / 4, W * 3 / 4, depth, 2 * scale);
-  glUniform2f(glGetUniformLocation(program, "extent"), W, H);
-  glUniform4f(glGetUniformLocation(program, "tint"), 0.13f, 0.09f, 0.25f, 0.65f);
-  glUniform4f(glGetUniformLocation(program, "outline"), 0.9f, 0.8f, 1, 0.4f);
-  glUseProgram(0);
-  wlr_egl_restore_context(&prev);
+  const struct fx_shell_material material = {
+      .width = W,
+      .height = bar,
+      .frame = frame,
+      .corners = {0, 0, -radius, -radius},
+      .panel_start = W / 4,
+      .panel_end = W * 3 / 4,
+      .panel_radius = radius,
+      .depth = depth,
+      .tint = {0.13f, 0.09f, 0.25f, 0.65f},
+      .border = {0.9f, 0.8f, 1, 0.4f},
+      .border_width = 1,
+      .shadow_alpha = 0.45f,
+      .shadow_y = 2 * scale,
+      .blur = true,
+  };
+  wlr_scene_blur_set_shell_material(blur, &material);
   const int pad = ceilf(radius + reach + 2 * scale + 1);
   int edge = ceilf(frame) + pad;
   pixman_region32_t clip;
@@ -66,8 +70,7 @@ shape(struct fixture* f, struct wlr_scene_blur* blur, GLuint program, float scal
     pixman_region32_union_rect(&clip, &clip, W - edge, 0, edge, H);
     pixman_region32_union_rect(&clip, &clip, 0, H - edge, W, edge);
   }
-  // Keep the reveal slot stable: changing the clip invalidates every edge of the frame.
-  pixman_region32_union_rect(&clip, &clip, W / 4 - pad, 0, W / 2 + 2 * pad, ceilf(bar + 90 * scale) + pad);
+  pixman_region32_union_rect(&clip, &clip, W / 4 - pad, 0, W / 2 + 2 * pad, ceilf(bar + depth) + pad);
   bool ok = wlr_scene_node_set_clip_region(&blur->node, &clip);
   pixman_region32_fini(&clip);
   return ok;
@@ -78,19 +81,7 @@ static bool run(struct fixture* f, bool preview) {
   if (!output || !wlr_output_init_render(output, f->allocator, f->renderer)) {
     return false;
   }
-  struct fx_renderer* renderer = fx_get_renderer(f->renderer);
-  struct wlr_egl_context prev;
-  if (!wlr_egl_make_current(renderer->egl, &prev)) {
-    return false;
-  }
-  // Only this fixture's live blur uses the compound final upsample.
-  struct blur2_composite_shader* shader = &renderer->shaders.blur2_with_effects_composite;
-  glDeleteProgram(shader->blur.base.program);
-  bool ok = link_shell_composite_program(shader);
-  wlr_egl_restore_context(&prev);
-  if (!ok) {
-    return false;
-  }
+  bool ok = true;
   struct wlr_swapchain* chain = wlr_swapchain_create(f->allocator, W, H, get_render_format(f, DRM_FORMAT_ARGB8888));
   struct wlr_scene* scene = wlr_scene_create();
   struct wlr_scene_output* out = wlr_scene_output_create(scene, output);
@@ -112,8 +103,10 @@ static bool run(struct fixture* f, bool preview) {
     int join = 33 * s;
     const float depths[] = {0, 5 * s, 90 * s, 5 * s, 0};
     for (size_t j = 0; ok && j < 5; j++) {
-      ok &= shape(f, blur, shader->blur.base.program, s, depths[j], i ? 6 * s : 0);
-      if (j > 0) {
+      ok &= shape(blur, s, depths[j], i ? 6 * s : 0);
+      if (j == 0) {
+        scene_output_damage_whole(out);
+      } else {
         int pad = ceilf(23 * s + 1);
         int bottom = ceilf(33 * s + fmaxf(depths[j - 1], depths[j])) + pad;
         pixman_region32_t changed;
@@ -168,6 +161,80 @@ static bool run(struct fixture* f, bool preview) {
       ok &= draw(f, out, chain, true);
       ok &= check(!memcmp(reference, pixels, sizeof(pixels)), "clock round trip preserves backdrop");
     }
+  }
+  // An inset host and its card must not extend to the output edge or acquire a shared border.
+  struct fx_shell_material m = {
+      .x = 100,
+      .y = 100,
+      .width = 200,
+      .height = 200,
+      .panel_start = 150,
+      .panel_end = 250,
+      .panel_radius = 10,
+      .depth = 40,
+      .tint = {1, 0, 0, 1},
+      .border = {0, 1, 0, 1},
+      .border_width = 2,
+  };
+  pixman_region32_t inset;
+  pixman_region32_init_rect(&inset, 50, 50, 300, 300);
+  ok &= wlr_scene_node_set_clip_region(&blur->node, &inset);
+  pixman_region32_fini(&inset);
+  for (int edge = 0; ok && edge < 4; edge++) {
+    m.edge = edge;
+    wlr_scene_blur_set_shell_material(blur, &m);
+    scene_output_damage_whole(out);
+    ok &= draw(f, out, chain, false);
+    const bool vertical = edge >= 2;
+    const int sign = edge == 0 || edge == 2 ? 1 : -1;
+    for (int offset = -2; offset <= 40; offset++) {
+      int pos = 200 + sign * (100 + offset) - (sign > 0);
+      const uint8_t* p = vertical ? pixels[200][pos] : pixels[pos][200];
+      ok &= check(
+          p[0] == 0 && (offset > 38 ? p[1] == 255 && p[2] == 0 : p[1] == 0 && p[2] == 255),
+          "inset panel has one exposed border and no seam"
+      );
+    }
+    ok &= check(pixels[80][80][2] == 0, "inset leaves backdrop outside host");
+  }
+  m = (struct fx_shell_material){
+      .x = 100,
+      .y = 100,
+      .width = 200,
+      .height = 100,
+      .tint = {1, 0, 0, 1},
+      .corners = {-20, 20, -20, 0},
+      .blur = true,
+  };
+  wlr_scene_blur_set_shell_material(blur, &m);
+  scene_output_damage_whole(out);
+  ok &= draw(f, out, chain, false);
+  ok &= check(pixels[101][96][2] == 255 && pixels[110][96][2] == 0, "outer bar flare grows sideways");
+  ok &= check(pixels[204][298][1] == 0 && pixels[204][290][2] == 0, "inner bar flare grows inward");
+  ok &= check(pixels[100][299][1] == 255 && pixels[199][100][2] == 255, "individual rounded and square corners");
+  m = (struct fx_shell_material){
+      .x = 100,
+      .y = 100,
+      .width = 200,
+      .height = 100,
+      .radius = 20,
+      .detached = true,
+      .reveal = 50,
+      .tint = {1, 0, 0, 0.5f},
+  };
+  for (int i = 0; ok && i < 2; i++) {
+    if (i == 1) {
+      wlr_scene_set_blur_num_passes(scene, 0);
+      m.blur = true;
+    }
+    wlr_scene_blur_set_shell_material(blur, &m);
+    scene_output_damage_whole(out);
+    ok &= draw(f, out, chain, false);
+    ok &= check(
+        pixels[149][192][2] >= 127 && pixels[149][192][2] <= 128 && pixels[149][192][0] == 0,
+        "disabled blur keeps translucent tint over sharp backdrop"
+    );
+    ok &= check(pixels[150][192][2] == 0 && pixels[100][100][2] == 0, "detached reveal and rounded corner");
   }
   wlr_scene_node_destroy(&scene->tree.node);
   wlr_swapchain_destroy(chain);

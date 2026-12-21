@@ -2090,7 +2090,9 @@ get_luminance_multiplier(const struct wlr_color_luminances* src_lum, const struc
 bool scene_blur_node_effective(
     struct wlr_scene* scene, const struct wlr_scene_blur* blur, struct blur_data* effective
 ) {
-  if (blur->alpha <= 0.0f || blur->strength <= 0.0f) {
+  if (blur->alpha <= 0.0f
+      || blur->strength <= 0.0f
+      || (blur->has_shell_material && (!blur->shell.blur || blur->shell.tint[3] >= 1.0f))) {
     return false;
   }
   struct blur_data data =
@@ -2921,7 +2923,7 @@ bool scene_node_invisible(struct wlr_scene_node* node) {
       return true;
     }
     // A backdrop program draws at zero native strength, so only then does the addon lookup run.
-    if (blur->strength <= 0.0f) {
+    if (blur->strength <= 0.0f && !blur->has_shell_material) {
       const struct scene_animation* animation = scene_animation_get(node);
       return animation == NULL
           || animation->shaders[FX_SLOT_WINDOW] == NULL

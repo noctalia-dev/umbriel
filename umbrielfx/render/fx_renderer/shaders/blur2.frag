@@ -114,46 +114,85 @@ float corner_alpha(
 #endif
 #endif
 
-#if COMPOSITE == 2
-// Physical coordinates: bar depth, perimeter width, corner radius, shadow reach.
-uniform vec4 shell;
-uniform vec4 card; // left, right, revealed depth, shadow offset
+#if COMPOSITE >= 2
+// In output pixels, with the selected edge facing up.
+uniform mat3 local;
 uniform vec2 extent;
+uniform vec4 bar;  // left, top, right, bottom
+uniform vec4 card; // left, right, depth, radius
+uniform vec4 radii;
+uniform vec3 style;  // frame width, border width, reveal plane
+uniform vec4 shadow; // offset, reach, opacity
 uniform vec4 tint;
 uniform vec4 outline;
 
+float rounded_box(vec2 p, vec4 box, float r) {
+  vec2 q = max(box.xy - p, p - box.zw) + r;
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+float bar_distance(vec2 p) {
+  bool left = p.x < 0.5 * (bar.x + bar.z);
+  bool top = p.y < 0.5 * (bar.y + bar.w);
+  float r = top ? (left ? radii.x : radii.y) : (left ? radii.w : radii.z);
+  if (r >= 0.0) {
+    return rounded_box(p, bar, r);
+  }
+  // Outer corners extend into the end margins; inner corners extend into the desktop.
+  float side = left ? bar.x - p.x : p.x - bar.z;
+  vec2 q = top ? vec2(side, bar.y - p.y) : vec2(p.y - bar.w, side);
+  float arc = -r - length(max(vec2(-q.x, q.y) - r, 0.0));
+  return max(arc, max(q.x + r, q.y));
+}
+
 float shell_distance(vec2 p) {
-  float r = shell.z;
-  float y = p.y - shell.x;
-  float x = max(card.x - p.x, p.x - card.y);
-  float k = min(r, 0.5 * card.z);
-  // Opposite quarter circles meet a straight side. At zero reveal this reduces to the bar edge.
-  vec2 end = vec2(x, y - card.z) + k;
-  float d = y < k ? k - length(max(vec2(k - x, k - y), 0.0)) : length(max(end, 0.0)) + min(max(end.x, end.y), 0.0) - k;
-  d = min(y, d);
-  if (shell.y > 0.0) {
-    vec2 q = min(p, extent - p) - shell.y;
-    q.y = min(y, extent.y - p.y - shell.y);
-    float hole = r - length(max(vec2(r) - q, 0.0));
-    d = min(d, min(hole, min(q.x, q.y)));
+  float frame = style.x;
+  float d = bar_distance(p);
+  if (frame > 0.0) {
+    // A flush bar replaces the corresponding side of the hole.
+    bool flush = bar.y <= frame && bar.x <= frame && bar.z >= extent.x - frame;
+    float top = flush ? max(frame, bar.w) : frame;
+    float radius = abs(p.x < 0.5 * extent.x ? radii.w : radii.z);
+    float hole = -rounded_box(p, vec4(frame, top, extent - frame), radius);
+    d = flush ? hole : min(d, hole);
+  }
+  if (card.z > 0.0) {
+    float y = p.y - bar.w;
+    float x = max(card.x - p.x, p.x - card.y);
+    float k = min(card.w, min(0.5 * card.z, 0.5 * (card.y - card.x)));
+    // Join the outward and inward quarter circles at the side tangent.
+    vec2 end = vec2(x, y - card.z) + k;
+    float panel = length(max(end, 0.0)) + min(max(end.x, end.y), 0.0) - k;
+    if (y < k) {
+      float flare = min(k, max(0.0, p.x < 0.5 * (card.x + card.y) ? card.x - bar.x : bar.z - card.y));
+      panel = max(max(x - flare, y - card.z), flare - length(max(vec2(flare - x, flare - y), 0.0)));
+    }
+    // Extend the card into the host, but never through the opposite edge.
+    d = min(d, max(panel, bar.y - p.y));
   }
   return d;
 }
 
 vec4 shell_pixel(vec4 backdrop) {
-  vec2 p = gl_FragCoord.xy;
+  vec2 p = (local * vec3(gl_FragCoord.xy, 1.0)).xy;
   float d = shell_distance(p);
   float coverage = clamp(0.5 - d, 0.0, 1.0);
-  float shadow = 0.45 * (1.0 - smoothstep(-shell.w, shell.w, shell_distance(p - vec2(0.0, card.w))));
-  vec3 fill = mix(backdrop.rgb, tint.rgb, tint.a);
-  fill = mix(fill, outline.rgb, outline.a * clamp(d + 1.5, 0.0, 1.0));
-  return vec4(fill * coverage, coverage + (1.0 - coverage) * shadow);
+  float shade =
+      shadow.w > 0.0 ? shadow.w * (1.0 - smoothstep(-shadow.z, shadow.z, shell_distance(p - shadow.xy))) : 0.0;
+  vec4 fill = tint + backdrop * (1.0 - tint.a);
+  float stroke = coverage - clamp(0.5 - d - style.y, 0.0, 1.0);
+  vec4 pixel = fill * coverage + (outline - fill * outline.a) * stroke;
+  pixel.a += (1.0 - coverage) * shade;
+  return pixel * clamp(style.z - p.y + 0.5, 0.0, 1.0);
 }
 #endif
 
 vec4 sample_texel(vec2 uv) { return texture2D(tex, clamp(uv, sample_bounds.xy, sample_bounds.zw)); }
 
 void main() {
+#if COMPOSITE == 3
+  gl_FragColor = shell_pixel(vec4(0.0)) * alpha;
+#else
   vec2 uv = v_texcoord / 2.0;
 
   vec4 sum = sample_texel(uv + vec2(-halfpixel.x * 2.0, 0.0) * radius);
@@ -206,5 +245,6 @@ void main() {
 #endif
 #else
   gl_FragColor = color;
+#endif
 #endif
 }

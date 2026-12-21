@@ -493,6 +493,19 @@ bool link_blur2_composite_program(struct blur2_composite_shader* shader, bool ef
   return link_composite(shader, effects, corners, 1);
 }
 
-bool link_shell_composite_program(struct blur2_composite_shader* shader) {
-  return link_composite(shader, true, false, 2);
+bool link_shell_composite_program(struct shell_composite_shader* shader, bool blur) {
+  if (!link_composite(&shader->composite, blur, false, blur ? 2 : 3)) {
+    return false;
+  }
+  GLuint program = shader->composite.blur.base.program;
+  shader->local = glGetUniformLocation(program, "local");
+  shader->extent = glGetUniformLocation(program, "extent");
+  shader->bar = glGetUniformLocation(program, "bar");
+  shader->radii = glGetUniformLocation(program, "radii");
+  shader->card = glGetUniformLocation(program, "card");
+  shader->style = glGetUniformLocation(program, "style");
+  shader->shadow = glGetUniformLocation(program, "shadow");
+  shader->tint = glGetUniformLocation(program, "tint");
+  shader->outline = glGetUniformLocation(program, "outline");
+  return true;
 }
