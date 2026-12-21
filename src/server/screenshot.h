@@ -27,6 +27,7 @@ namespace umbriel {
     bool selecting() const { return m_selection != nullptr; }
     void cancelSelection();
     void key(uint32_t key, uint32_t modifiers);
+    void spaceReleased();
     void button(uint32_t button, bool pressed);
     void axis(double delta);
     const char* motion();
@@ -36,6 +37,7 @@ namespace umbriel {
     struct Pending;
     bool start(Server& server);
     bool submit(Pending& pending);
+    void finishDrag();
     void confirm(ScreenshotProtocol::Action action = ScreenshotProtocol::Action::Default);
     void finish();
     void clearSelection();

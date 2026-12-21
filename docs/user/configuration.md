@@ -236,10 +236,13 @@ disable_dynamic_confirmation = false
 
 ## Screenshot
 
-`[screenshot]` controls Umbriel’s [screenshot actions](actions.md#screenshots). The region hint and dimensions also apply when a shell asks Umbriel to select a region. The shell controls freezing, confirmation and delivery for its own requests.
+`[screenshot]` controls Umbriel’s [screenshot actions](actions.md#screenshots). Shells can supply their own selection and delivery settings for each capture.
 
 ```toml
 [screenshot]
+region_modifier = "none"
+region_border_width = 2.0
+region_dim_opacity = 0.52
 show_region_hint = true
 show_region_dimensions = true
 freeze_screen = true
@@ -249,7 +252,9 @@ save_to_file = true
 copy_to_clipboard = true
 ```
 
-Set `show_region_hint` to `false` to hide instructions and shortcuts. Set `show_region_dimensions` to `false` to hide the selection size in pixels. These settings work independently.
+With `region_modifier = "none"`, drag the box to move it or drag its edges to resize it. Choose `super`, `ctrl`, `alt`, `shift` or `space` to make every plain left drag start a new selection. Hold the chosen key and left-drag to move, or right-drag in an outer third of the box to resize that edge or corner. When Space is the modifier, press Enter to confirm.
+
+Set `region_border_width` from 0 to 20 logical pixels and `region_dim_opacity` from 0 to 1 to shade the area outside the box. Set `show_region_hint` to `false` to hide instructions and shortcuts. Set `show_region_dimensions` to `false` to hide the selection size in pixels. These settings work independently.
 
 By default, you can adjust the region after dragging, then press Enter or Space to use the configured destinations. Without `--pipe`, Ctrl+C copies the region to the clipboard only. Set `confirm_region = false` to capture as soon as you release the mouse button.
 
