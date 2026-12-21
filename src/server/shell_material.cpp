@@ -538,29 +538,6 @@ namespace umbriel::shellMaterial {
       return true;
     }
 
-    // Exclusive bars stack from the screen edge inward. A panel opened from an outer bar
-    // touches the innermost bar, not the one that received the click.
-    bool onSameStack(wlr_scene_tree* tree, LayerSurface& inner, Surface& panel, int edge) {
-      auto* surface = inner.layerSurface()->surface;
-      if (inner.layerSurface()->current.exclusive_zone <= 0
-          || wl_resource_get_client(surface->resource) != wl_resource_get_client(panel.synced.surface->resource)) {
-        return false;
-      }
-      wlr_scene_node* node;
-      wl_list_for_each(node, &tree->children, link) {
-        auto* layer = layerFor(node);
-        auto* outer = member(layer);
-        if (outer && outer->id == panel.state().host) {
-          return node->enabled
-              && layer->mapped()
-              && layer->layerSurface()->current.exclusive_zone > 0
-              && outer->state().role == Role::Bar
-              && outer->state().material.edge == edge;
-        }
-      }
-      return false;
-    }
-
     // Only move the upper member's backing. Both content trees keep their original stacking and input order.
     bool attach(
         wlr_scene_node* lower, LayerSurface& layer, Surface& item, Surface* frame, Material& material, int width,
@@ -580,14 +557,12 @@ namespace umbriel::shellMaterial {
         const bool barFirst = item.state().role == Role::Bar;
         auto& bar = barFirst ? item : *candidate;
         auto& panel = barFirst ? *candidate : item;
-        if (bar.state().role != Role::Bar || panel.state().role != Role::Panel) {
+        if (bar.state().role != Role::Bar || panel.state().role != Role::Panel || panel.state().host != bar.id) {
           continue;
         }
         const auto moved = placed(*candidate, *upper, frame);
         auto combined = barFirst ? material : moved;
         if (join(combined, barFirst ? moved : material)
-            && (panel.state().host == bar.id
-                || onSameStack(lower->parent, barFirst ? layer : *other, panel, combined.edge))
             && unobstructed(lower, upper, barFirst ? combined : moved, width, height, barFirst)) {
           material = combined;
           candidate->joined = true;

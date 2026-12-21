@@ -44,6 +44,11 @@
       <arg name="blur" type="uint"/>
     </request>
     <request name="set_panel">
+      <description summary="join the explicitly named surface">
+        The client selects the host and places the panel. The compositor must
+        not substitute another surface. When geometry, stacking or capture
+        policy prevents joining, draw the panel independently.
+      </description>
       <arg name="bar" type="object" interface="wl_surface" summary="host bar on the same output and layer"/>
       <arg name="x" type="fixed"/>
       <arg name="y" type="fixed"/>
