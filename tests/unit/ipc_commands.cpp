@@ -501,6 +501,8 @@ namespace {
       return {"", " skip-confirmation"};
     case ActionArgKind::OverviewMode:
       return {"", " spread"};
+    case ActionArgKind::WindowSwitcher:
+      return {"", " current reverse", " reverse all", " output"};
     case ActionArgKind::SdrWhite:
       return {" 200", " 300 --output DP-1"};
     case ActionArgKind::LayoutMode:

@@ -28,6 +28,9 @@ namespace umbriel {
   }
 
   void View::updateForeignIdentity() {
+    if (Overview* overview = m_server->overview()) {
+      overview->refreshSwitcherIcons();
+    }
     if (m_foreign != nullptr) {
       wlr_foreign_toplevel_handle_v1_set_title(m_foreign, title() != nullptr ? title() : "");
       wlr_foreign_toplevel_handle_v1_set_app_id(m_foreign, appId() != nullptr ? appId() : "");

@@ -113,6 +113,10 @@ namespace umbriel {
     OverviewToggle,
     OverviewOpen,
     OverviewClose,
+    WindowSwitcherOpen,
+    WindowSwitcherClose,
+    WindowSwitcherCycle,
+    WindowSwitcherHold,
     CheatsheetToggle,
     CheatsheetOpen,
     CheatsheetClose,
@@ -346,6 +350,12 @@ namespace umbriel {
     bool skipConfirmation = false;
     bool operator==(const QuitArg&) const = default;
   };
+  struct WindowSwitcherArg {
+    std::string scope;
+    bool reverse = false;
+    bool operator==(const WindowSwitcherArg&) const = default;
+  };
+
   struct OverviewModeArg {
     bool spread = false; // the window spread instead of the workspace overview
     bool operator==(const OverviewModeArg&) const = default;
@@ -386,8 +396,8 @@ namespace umbriel {
   using KeybindPayload = std::variant<
       std::monostate, SpawnArg, ScreenshotArg, SubmapArg, FractionArg, WorkspaceArg, OutputArg, ScratchpadArg,
       WindowIdArg, LayoutModeArg, ArrangeLayoutArg, ColumnDisplayArg, IndexArg, QuitArg, OverviewModeArg,
-      EffectWindowArg, EffectScreenArg, EffectCursorArg, SdrWhiteArg, WindowMoveToArg, WindowMoveByArg, WindowRegionArg,
-      WorkspaceMoveToOutputArg, WorkspaceReturnHomeArg>;
+      WindowSwitcherArg, EffectWindowArg, EffectScreenArg, EffectCursorArg, SdrWhiteArg, WindowMoveToArg,
+      WindowMoveByArg, WindowRegionArg, WorkspaceMoveToOutputArg, WorkspaceReturnHomeArg>;
 
   struct Keybind {
     // What triggers the bind.
@@ -459,6 +469,7 @@ namespace umbriel {
     Index,
     SkipConfirmation,
     OverviewMode,
+    WindowSwitcher,
     WindowEffectSet,
     WindowEffectCycle,
     ScreenEffectSet,
@@ -518,6 +529,8 @@ namespace umbriel {
   inline constexpr std::string_view kSkipConfirmationWord = "skip-confirmation";
   // `overview-open` and `overview-toggle`: the window spread, matching the overview event's `mode`.
   inline constexpr std::string_view kOverviewSpreadWord = "spread";
+  inline constexpr std::string_view kSwitcherScopes[] = {"all", "output", "workspace", "current"};
+  inline constexpr std::string_view kSwitcherReverse = "reverse";
   // `workspace-set-layout`'s cycle keyword.
   inline constexpr std::string_view kLayoutModeToggleWord = "toggle";
   // `workspace-move-to-output`'s destination word for the output under the pointer.

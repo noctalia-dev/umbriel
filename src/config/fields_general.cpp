@@ -257,8 +257,22 @@ namespace umbriel {
           boolean("all_outputs", &S::allOutputs),
           boolean("workspace_strip", &S::workspaceStrip),
       };
+      using W = O::Switcher;
+      static const registry::Choices<std::string> styles{
+          {"carousel", "carousel"},
+          {"grid", "grid"},
+          {"compact", "compact"},
+          {"icons", "icons"},
+      };
+      static const registry::Fields<W> switcher{
+          registry::choice("style", &W::style, styles),    boolean("mru", &W::mru),
+          boolean("show_caption", &W::showCaption),        boolean("show_count", &W::showCount),
+          boolean("show_app_icon", &W::showAppIcon),       boolean("colorize_icons", &W::colorizeIcons),
+          boolean("show_all_outputs", &W::showAllOutputs), boolean("current_workspace_only", &W::currentWorkspaceOnly),
+      };
       static const registry::Fields<O> fields{
           registry::table("spread", &O::spread, spread),
+          registry::table("switcher", &O::switcher, switcher),
           real("zoom", 0.1, 0.75, &O::zoom),
           real("scroll_factor_horizontal", 0.1, 10.0, &O::scrollFactorHorizontal),
           real("scroll_factor_vertical", 0.1, 10.0, &O::scrollFactorVertical),

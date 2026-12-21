@@ -304,6 +304,8 @@ numlock_toggle = true
 "Mod+Ctrl+WheelUp" = "zoom-in"
 "Mod+Ctrl+WheelDown" = "zoom-out"
 "Mod+O" = { action = "overview-toggle", repeat = false }
+"Alt+Tab" = "window-switcher-hold"
+"Alt+Shift+Tab" = "window-switcher-hold reverse"
 # Optional live window overview, independent of the workspace overview.
 # "Mod+Shift+O" = { action = "overview-toggle spread", repeat = false }
 
@@ -597,6 +599,16 @@ blur_optimized = false
 # all_workspaces = true
 # all_outputs = true
 # workspace_strip = true # Live workspace miniatures: click to switch, drop a card to move it.
+#
+# [overview.switcher]
+# style = "carousel" # carousel, grid, compact or icons
+# mru = false
+# show_caption = true
+# show_count = true
+# show_app_icon = true
+# colorize_icons = false
+# show_all_outputs = true
+# current_workspace_only = false
 #
 [hot_corners.top_left]
 enabled = true

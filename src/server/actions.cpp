@@ -2315,6 +2315,20 @@ namespace umbriel {
       return true;
     }
 
+    bool actionWindowSwitcher(Server& server, const Keybind& bind, std::string* /*error*/) {
+      if (bind.action == KeybindAction::WindowSwitcherClose) {
+        server.overview()->cancelSwitcher();
+        return true;
+      }
+      const auto* arg = payloadIf<WindowSwitcherArg>(bind);
+      server.overview()->cycleSwitcher(
+          arg != nullptr && arg->reverse, bind.action == KeybindAction::WindowSwitcherHold, server.keyboardModifiers(),
+          arg == nullptr ? std::string_view{} : std::string_view{arg->scope},
+          bind.action == KeybindAction::WindowSwitcherOpen
+      );
+      return true;
+    }
+
     bool actionCheatsheetToggle(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       if (Cheatsheet* sheet = server.overlays().cheatsheet()) {
         sheet->toggle();
@@ -2584,6 +2598,10 @@ namespace umbriel {
         &actionOverviewToggle,
         &actionOverviewOpen,
         &actionOverviewClose,
+        &actionWindowSwitcher,
+        &actionWindowSwitcher,
+        &actionWindowSwitcher,
+        &actionWindowSwitcher,
         &actionCheatsheetToggle,
         &actionCheatsheetOpen,
         &actionCheatsheetClose,

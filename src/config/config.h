@@ -1284,6 +1284,17 @@ namespace umbriel {
         bool workspaceStrip = true;
         bool operator==(const Spread&) const = default;
       } spread;
+      struct Switcher {
+        std::string style = "carousel";
+        bool mru = false;
+        bool showCaption = true;
+        bool showCount = true;
+        bool showAppIcon = true;
+        bool colorizeIcons = false;
+        bool showAllOutputs = true;
+        bool currentWorkspaceOnly = false;
+        bool operator==(const Switcher&) const = default;
+      } switcher;
       bool operator==(const Overview&) const = default;
     } overview;
 

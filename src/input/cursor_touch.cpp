@@ -81,9 +81,11 @@ namespace umbriel {
     LayerSurface* layer = nullptr;
     View* view = m_server->viewAt(lx, ly, &surface, &sx, &sy, &layer);
 
-    // A tap in overview activates like a left click; panels keep their touch.
-    if (Overview* overview = m_server->overview();
-        overview != nullptr && overview->active() && !m_server->sessionLocked() && !overviewPassthroughLayer(layer)) {
+    // A tap in overview activates like a left click.
+    if (Overview* overview = m_server->overview(); overview != nullptr
+        && overview->active()
+        && !m_server->sessionLocked()
+        && (overview->switching() || !overviewPassthroughLayer(layer))) {
       if (overview->interactive()) {
         overview->handleButton(BTN_LEFT, true, lx, ly, event->time_msec);
         overview->handleButton(BTN_LEFT, false, lx, ly, event->time_msec);
