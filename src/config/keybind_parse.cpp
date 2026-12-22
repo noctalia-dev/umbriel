@@ -237,9 +237,6 @@ namespace umbriel {
     bool parseSignedPixels(std::string_view text, int& output) {
       if (!text.empty() && text.front() == '+') {
         text.remove_prefix(1);
-        if (text.starts_with('-')) {
-          return false;
-        }
       }
       const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), output);
       return error == std::errc{} && end == text.data() + text.size();
@@ -1042,7 +1039,11 @@ namespace umbriel {
       }
       case ActionArgKind::SplitResize: {
         SplitResizeArg arg;
-        if (words.size() != 2 || !parseSignedPixels(words[0], arg.deltaX) || !parseSignedPixels(words[1], arg.deltaY)) {
+        if (words.size() != 2
+            || words[0].starts_with("+-")
+            || words[1].starts_with("+-")
+            || !parseSignedPixels(words[0], arg.deltaX)
+            || !parseSignedPixels(words[1], arg.deltaY)) {
           return std::nullopt;
         }
         return arg;

@@ -1498,6 +1498,10 @@ UMBRIEL_TEST(windowMoveToActionParseArgs) {
       (parsed("window-move-to bottom -10 -20")
        == WindowMoveToArg{.id = "", .position = {.x = -10, .y = -20, .anchor = WindowPositionAnchor::Bottom}})
   );
+  CHECK(
+      (parsed("window-move-to bottom +-10 20")
+       == WindowMoveToArg{.id = "", .position = {.x = -10, .y = 20, .anchor = WindowPositionAnchor::Bottom}})
+  );
 }
 
 UMBRIEL_TEST(windowMoveToActionRejectMalformedArgs) {
@@ -1530,6 +1534,7 @@ UMBRIEL_TEST(windowMoveByActionParseArgs) {
   CHECK((parsed("window-move-by +10 +20") == WindowMoveByArg{.id = "", .deltaX = 10, .deltaY = 20}));
   CHECK((parsed("window-move-by -10 20") == WindowMoveByArg{.id = "", .deltaX = -10, .deltaY = 20}));
   CHECK((parsed("window-move-by 10 -20") == WindowMoveByArg{.id = "", .deltaX = 10, .deltaY = -20}));
+  CHECK((parsed("window-move-by +-10 20") == WindowMoveByArg{.id = "", .deltaX = -10, .deltaY = 20}));
 }
 
 UMBRIEL_TEST(windowMoveByActionRejectMalformedArgs) {

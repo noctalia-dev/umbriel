@@ -21,15 +21,6 @@ extern "C" {
 
 namespace umbriel {
 
-  std::unique_ptr<ResizeGrab>
-  Layout::beginSplitResize(View* view, uint32_t preferred, uint32_t opposite, const wlr_box& usable) {
-    const uint32_t edges = sharedResizeEdges(view, preferred | opposite);
-    if (edges == 0) {
-      return nullptr;
-    }
-    return beginResize(view, (edges & preferred) != 0 ? preferred : opposite, usable);
-  }
-
   wlr_box applyLayoutStruts(const wlr_box& area, const LayoutStruts& struts) {
     const auto coordinate = [](int value, int offset) {
       return static_cast<int>(std::clamp(

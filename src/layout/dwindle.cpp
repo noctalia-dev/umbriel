@@ -827,7 +827,7 @@ namespace umbriel {
       return false;
     }
     if (outRatio != nullptr) {
-      *outRatio = std::clamp(parent->ratio, 0.1, 0.9);
+      *outRatio = parent->ratio;
     }
     if (outSpan != nullptr) {
       *outSpan = span;
@@ -840,7 +840,7 @@ namespace umbriel {
     if (parent == nullptr) {
       return false;
     }
-    parent->ratio = std::clamp(ratio, 0.1, 0.9);
+    parent->ratio = std::clamp(ratio, 0.05, 0.95);
     return true;
   }
 
@@ -852,23 +852,27 @@ namespace umbriel {
     public:
       DwindleResizeGrab(
           DwindleLayout* layout, View* view, bool hActive, uint32_t hEdge, double hRatio, double hSpan, bool vActive,
-          uint32_t vEdge, double vRatio, double vSpan
+          uint32_t vEdge, double vRatio, double vSpan, bool clampToVisible
       )
           : m_layout(layout), m_view(view), m_hActive(hActive), m_hEdge(hEdge), m_hRatio(hRatio), m_hSpan(hSpan),
-            m_vActive(vActive), m_vEdge(vEdge), m_vRatio(vRatio), m_vSpan(vSpan) {}
+            m_vActive(vActive), m_vEdge(vEdge), m_vRatio(vRatio), m_vSpan(vSpan), m_clampToVisible(clampToVisible) {}
 
       void applyDelta(double dx, double dy, const wlr_box& /*usable*/) override {
         if (m_hActive && m_hSpan > 0) {
-          m_layout->setResizeBoundary(m_view, m_hEdge, m_hRatio + dx / m_hSpan);
+          m_layout->setResizeBoundary(m_view, m_hEdge, stepRatio(m_hRatio, dx / m_hSpan));
         }
         if (m_vActive && m_vSpan > 0) {
-          m_layout->setResizeBoundary(m_view, m_vEdge, m_vRatio + dy / m_vSpan);
+          m_layout->setResizeBoundary(m_view, m_vEdge, stepRatio(m_vRatio, dy / m_vSpan));
         }
       }
 
       const Layout* ownerLayout() const override { return m_layout; }
 
     private:
+      double stepRatio(double ratio, double step) const {
+        return m_clampToVisible ? std::clamp(std::clamp(ratio, 0.1, 0.9) + step, 0.1, 0.9) : ratio + step;
+      }
+
       DwindleLayout* m_layout;
       View* m_view;
       bool m_hActive;
@@ -879,6 +883,7 @@ namespace umbriel {
       uint32_t m_vEdge;
       double m_vRatio;
       double m_vSpan;
+      bool m_clampToVisible;
     };
 
   } // namespace
@@ -896,6 +901,16 @@ namespace umbriel {
   }
 
   std::unique_ptr<ResizeGrab> DwindleLayout::beginResize(View* view, uint32_t edges, const wlr_box& /*usable*/) {
+    return beginResize(view, edges, false);
+  }
+
+  std::unique_ptr<ResizeGrab>
+  DwindleLayout::beginSplitResize(View* view, uint32_t preferred, uint32_t opposite, const wlr_box& /*usable*/) {
+    const uint32_t shared = sanitizeResizeEdges(view, preferred | opposite);
+    return beginResize(view, (shared & preferred) != 0 ? preferred : shared, true);
+  }
+
+  std::unique_ptr<ResizeGrab> DwindleLayout::beginResize(View* view, uint32_t edges, bool clampToVisible) {
     bool hActive = false;
     bool vActive = false;
     uint32_t hEdge = 0;
@@ -933,7 +948,7 @@ namespace umbriel {
     }
     m_maximized = nullptr;
     return std::make_unique<DwindleResizeGrab>(
-        this, view, hActive, hEdge, hRatio, hSpan, vActive, vEdge, vRatio, vSpan
+        this, view, hActive, hEdge, hRatio, hSpan, vActive, vEdge, vRatio, vSpan, clampToVisible
     );
   }
 
