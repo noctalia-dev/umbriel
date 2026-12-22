@@ -1181,7 +1181,7 @@ namespace umbriel {
 
   void Cursor::beginSelection() {
     // The frozen frame is already captured. Settle the interrupted swipe before it loses its end event.
-    m_server->gestures()->cancelActive();
+    m_server->gestures()->settleActive();
     if (auto* overview = m_server->overview()) {
       overview->cancelNavigation();
     }
@@ -1964,6 +1964,9 @@ namespace umbriel {
   void Cursor::updateInteractiveCursor(View* under, const std::optional<SsdFrameHit>* frameHit) {
     if (m_server->sessionLocked()) {
       setCompositorCursor(nullptr);
+      return;
+    }
+    if (m_server->selectingRegion()) {
       return;
     }
     // The overview owns the cursor ahead of desktop resize and hover hints (pinned by overview/card_close_button).

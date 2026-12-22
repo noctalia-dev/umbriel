@@ -140,6 +140,39 @@ namespace umbriel {
     m_state = State::Idle;
   }
 
+  void Gestures::settleActive() {
+    if (pointerScrollActive()) {
+      return;
+    }
+    const uint32_t now = monotonicMsec();
+    switch (m_state) {
+    case State::Scroll:
+      finishScroll(false, now);
+      break;
+    case State::Switch:
+      finishSwitch(false, now);
+      break;
+    case State::Overview:
+      finishOverview(false, now);
+      break;
+    case State::OverviewSelect:
+      if (Overview* overview = m_server->overview()) {
+        overview->endNavigation(false, now, NavigationSource::Swipe);
+      }
+      m_state = State::Idle;
+      break;
+    case State::Pending:
+      m_state = State::Idle;
+      break;
+    case State::Forward:
+      wlr_pointer_gestures_v1_send_swipe_end(m_server->pointerGestures(), m_server->seat()->wlr(), now, true);
+      m_state = State::Idle;
+      break;
+    case State::Idle:
+      break;
+    }
+  }
+
   Gestures::SwitchPick Gestures::pickSwitchForOverview() {
     if (m_state != State::Switch) {
       return {};
