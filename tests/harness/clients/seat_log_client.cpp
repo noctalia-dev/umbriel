@@ -236,7 +236,21 @@ namespace {
       std::println("constraint-command {}", command);
       return;
     }
-    if (command != 'l' && command != 'h' && command != 'c' && command != 'u') {
+    if (command == 'r' && (state.confined != nullptr || state.locked != nullptr)) {
+      wl_region* region = wl_compositor_create_region(state.compositor);
+      wl_region_add(region, state.width / 2, 0, state.width - (state.width / 2), state.height);
+      if (state.confined != nullptr) {
+        zwp_confined_pointer_v1_set_region(state.confined, region);
+      } else {
+        zwp_locked_pointer_v1_set_region(state.locked, region);
+      }
+      wl_region_destroy(region);
+      wl_surface_commit(state.surface);
+      wl_display_roundtrip(state.display);
+      std::println("constraint-command {}", command);
+      return;
+    }
+    if (command != 'l' && command != 'L' && command != 'h' && command != 'c' && command != 'u') {
       return;
     }
     if (state.locked != nullptr) {
@@ -247,10 +261,18 @@ namespace {
       zwp_confined_pointer_v1_destroy(state.confined);
       state.confined = nullptr;
     }
-    if (command == 'l' || command == 'h') {
+    if (command == 'l' || command == 'L' || command == 'h') {
+      wl_region* region = nullptr;
+      if (command == 'L') {
+        region = wl_compositor_create_region(state.compositor);
+        wl_region_add(region, 0, 0, state.width / 2, state.height);
+      }
       state.locked = zwp_pointer_constraints_v1_lock_pointer(
-          state.constraints, state.surface, state.pointer, nullptr, ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT
+          state.constraints, state.surface, state.pointer, region, ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT
       );
+      if (region != nullptr) {
+        wl_region_destroy(region);
+      }
       zwp_locked_pointer_v1_add_listener(state.locked, &kLockedListener, nullptr);
       if (command == 'h') {
         zwp_locked_pointer_v1_set_cursor_position_hint(
