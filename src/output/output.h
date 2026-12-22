@@ -30,6 +30,7 @@ struct wlr_buffer;
 struct wlr_output_layout_output;
 struct wlr_scene_rect;
 struct wlr_scene_output;
+struct wlr_scene_output_state_options;
 struct wlr_scene_optimized_blur;
 struct wlr_scene_tree;
 struct wlr_surface;
@@ -82,6 +83,7 @@ namespace umbriel {
     wlr_box layoutBox() const;
     wlr_box usableArea() const;
     WorkspaceGroup* workspaceGroup() const { return m_workspaceGroup.get(); }
+    void applyWorkspaceReveal(wlr_scene_output_state_options& options) const;
     // True from the moment any view starts entering fullscreen until its client
     // has committed the exit. Output-wide fullscreen policies such as HDR and
     // VRR must cover both transitions.

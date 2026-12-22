@@ -2395,6 +2395,14 @@ namespace umbriel {
     }
   }
 
+  void Output::applyWorkspaceReveal(wlr_scene_output_state_options& options) const {
+    if (m_workspaceGroup != nullptr && m_workspaceGroup->revealActive()) {
+      options.require_animation_success = true;
+      options.workspace_from = m_workspaceGroup->revealRoot(false);
+      options.workspace_to = m_workspaceGroup->revealRoot(true);
+    }
+  }
+
   void Output::handleFrame() {
     UMBRIEL_ZONE("Output::handleFrame");
     // A failed DRM commit can immediately queue another frame after logind revokes device access. Stop before that
@@ -2619,11 +2627,7 @@ namespace umbriel {
       if (sdrGamutStaged(m_sdrGamutTransform != nullptr, configuredSdrGamut(), hdrActive())) {
         sceneOptions.color_transform = m_sdrGamutTransform.get();
       }
-      sceneOptions.require_animation_success = m_workspaceGroup != nullptr && m_workspaceGroup->revealActive();
-      if (sceneOptions.require_animation_success) {
-        sceneOptions.workspace_from = m_workspaceGroup->revealRoot(false);
-        sceneOptions.workspace_to = m_workspaceGroup->revealRoot(true);
-      }
+      applyWorkspaceReveal(sceneOptions);
       bool built = false;
       {
         UMBRIEL_ZONE("Output::buildState");

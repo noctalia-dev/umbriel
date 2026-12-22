@@ -578,8 +578,13 @@ namespace umbriel {
     }
 
     bool snapshot(Output& output, wlr_scene_node* window, Frame& frame) {
-      auto& buffer =
-          buffers.emplace_back(umbrielfx_scene_snapshot(output.sceneOutput(), window, &frame.box), wlr_buffer_drop);
+      wlr_scene_output_state_options options{};
+      if (window == nullptr) {
+        output.applyWorkspaceReveal(options);
+      }
+      auto& buffer = buffers.emplace_back(
+          umbrielfx_scene_snapshot(output.sceneOutput(), window, &options, &frame.box), wlr_buffer_drop
+      );
       if (!buffer || !wlr_buffer_get_dmabuf(buffer.get(), &frame.dma)) {
         return false;
       }
@@ -953,7 +958,7 @@ namespace umbriel {
       if (m_idle) {
         wl_event_source_timer_update(m_idle, 0);
       }
-      server.cursor()->updateRegionCursor();
+      server.cursor()->beginSelection();
       return true;
     }
     if (job.count == 1) {

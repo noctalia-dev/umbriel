@@ -155,6 +155,11 @@ await_window region-window
 "$UMBRIEL" settle > /dev/null
 "$UMBRIEL" msg screenshot-region --pipe "cat > /dev/null" > /dev/null
 "$UMBRIEL_POINTER_CLIENT" 2000 1280 tap 1
+# Interrupt finger navigation without stranding the overview when the axis stop goes to the selector.
+pointer_hold 2000 1280 move 640 360 axis vertical 120 -- axis-stop vertical
+"$UMBRIEL" msg screenshot-region --pipe "cat > /dev/null" > /dev/null
+pointer_release
+"$UMBRIEL_POINTER_CLIENT" 2000 1280 tap 1
 "$UMBRIEL" msg overview-open spread > /dev/null
 "$UMBRIEL" settle > /dev/null
 pointer_hold 2000 1280 move 640 360 press 274 -- move 640 20 release 274

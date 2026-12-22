@@ -68,7 +68,6 @@ namespace umbriel {
     bool spread() const { return m_spread; }
     // A held pointer sequence stays here even when the pointer crosses into a panel.
     bool hasPointerGrab() const;
-    bool hasInputGrab() const { return hasPointerGrab() || m_navigationPointer != nullptr; }
     bool switching() const { return m_switcher != nullptr; }
     void cycleSwitcher(bool reverse, bool hold, uint32_t modifiers, std::string_view scope = {}, bool openOnly = false);
     void cancelSwitcher();

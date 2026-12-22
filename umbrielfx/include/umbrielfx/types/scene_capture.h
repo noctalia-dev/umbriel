@@ -8,14 +8,17 @@ struct wlr_box;
 struct wlr_output_cursor;
 struct wlr_scene_buffer;
 struct wlr_scene_output;
+struct wlr_scene_output_state_options;
 struct wlr_scene;
 
 /**
  * Render the current output or an isolated window scene at the output's scale,
  * without committing a frame. The caller drops the returned XRGB buffer.
  */
-struct wlr_buffer*
-umbrielfx_scene_snapshot(struct wlr_scene_output* output, struct wlr_scene_node* window, struct wlr_box* logical);
+struct wlr_buffer* umbrielfx_scene_snapshot(
+    struct wlr_scene_output* output, struct wlr_scene_node* window,
+    const struct wlr_scene_output_state_options* options, struct wlr_box* logical
+);
 
 /** Freeze the output cursor separately, before a selector can replace it. The caller drops the ARGB buffer. */
 struct wlr_buffer* umbrielfx_cursor_snapshot(struct wlr_output_cursor* cursor);

@@ -179,6 +179,7 @@ namespace umbriel {
     wlr_xcursor_manager* xcursorManager() const { return m_xcursorManager; }
     bool isPassthrough() const;
     bool canStartSelection() const;
+    void beginSelection();
     void setInputCaptured(bool captured);
     void updateRegionCursor();
     View* grabbedView() const;
@@ -504,6 +505,7 @@ namespace umbriel {
     struct LockedMotion {
       std::unordered_map<const wlr_input_device*, PointerPosition> positions;
       std::optional<PointerPosition> hintBeforeRelative;
+      std::optional<PointerPosition> selectionOrigin;
     };
     void setActiveConstraint(wlr_pointer_constraint_v1* constraint);
     void updateConstraintForSurface(wlr_surface* surface);
