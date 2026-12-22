@@ -185,7 +185,7 @@ Sizing rules per layout live in [Window sizing and states](window-states.md#exte
 | `window-move-to-output-right`                                                                  | Move the focused window to the output right                 |
 | `window-move-to-output-up`                                                                     | Move the focused window to the output above                 |
 | `window-move-up`                                                                               | Move up in its column, or a float to the top edge           |
-| `window-resize-split <dx> <dy>`                                                                 | Move an adjacent tile divider by logical pixels            |
+| `window-resize-split <dx> <dy>`                                                                | Move an adjacent tile divider by logical pixels             |
 | `window-set-primary-extent <fraction>`                                                         | Set the focused area's primary extent fraction              |
 | `window-set-secondary-extent <fraction>`                                                       | Set the focused area's secondary extent fraction            |
 | `window-set-region <left\|right\|top\|bottom\|top_left\|top_right\|bottom_left\|bottom_right>` | Place the stacking window in a half or quarter              |

@@ -98,7 +98,7 @@ namespace umbriel {
           &DropZoneActions::left,       &DropZoneActions::right,       &DropZoneActions::top,
           &DropZoneActions::bottom,     &DropZoneActions::topLeft,     &DropZoneActions::topRight,
           &DropZoneActions::bottomLeft, &DropZoneActions::bottomRight,
-  };
+      };
 
   // How a tab bar meets its window.
   enum class TabBarAttach : uint8_t {
