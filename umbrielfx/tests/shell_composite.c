@@ -4,6 +4,7 @@
 
 #include <math.h>
 #include <wlr/util/log.h>
+#include <wlr/util/transform.h>
 
 enum { W = 640, H = 400 };
 static uint8_t pixels[H][W][4], reference[H][W][4];
@@ -75,6 +76,120 @@ static bool shape(struct wlr_scene_blur* blur, float scale, float depth, float f
   pixman_region32_union_rect(&clip, &clip, W / 4 - pad, 0, W / 2 + 2 * pad, ceilf(bar + depth) + pad);
   bool ok = wlr_scene_node_set_clip_region(&blur->node, &clip);
   pixman_region32_fini(&clip);
+  return ok;
+}
+
+// A frame strip meets a bar spanning two tiles. The reveal changes only the second tile.
+static struct fx_shell_tile tile(struct fixture* f, int left, bool reveal) {
+  uint8_t mask[96][128][4];
+  for (int x = 0; x < 128; ++x) {
+    int px = x + left;
+    int bottom = px >= 228 && px < 292 ? (reveal && px >= 268 ? 80 : 40) : 8;
+    for (int y = 0; y < 96; ++y) {
+      mask[y][x][0] = y < bottom ? 255 : 0;
+      mask[y][x][1] = y >= bottom - 2 && y < bottom ? 255 : 0;
+      mask[y][x][2] = y < bottom ? 255 : y == bottom ? 128 : 0;
+      mask[y][x][3] = 255;
+    }
+  }
+  return (struct fx_shell_tile){
+      .box = {left, 0, 128, 96},
+      .texture = wlr_texture_from_pixels(f->renderer, DRM_FORMAT_ABGR8888, sizeof(mask[0]), 128, 96, mask),
+  };
+}
+
+static bool tiled(
+    struct fixture* f, struct wlr_scene_output* out, struct wlr_swapchain* chain, struct wlr_scene_blur* blur,
+    struct wlr_scene_rect* window
+) {
+  const struct fx_shell_tile closed[] = {tile(f, 132, false), tile(f, 260, false)};
+  const struct fx_shell_tile open[] = {closed[0], tile(f, 260, true)};
+  bool ok = check(closed[0].texture && closed[1].texture && open[1].texture, "upload shell tiles");
+  struct fx_shell_material m = {
+      .edge = 3,
+      .tint = {1, 0, 0, 0.5f},
+      .border = {0, 1, 0, 1},
+      .shadow_color = {0, 0, 1},
+      .shadow_alpha = 0.5f,
+      .detached = true,
+      .tiles = closed,
+      .tile_count = 2,
+  };
+  pixman_region32_t clip;
+  pixman_region32_init_rect(&clip, 140, 0, 240, 9);
+  pixman_region32_union_rect(&clip, &clip, 228, 0, 64, 81);
+  ok &= wlr_scene_node_set_clip_region(&blur->node, &clip);
+  pixman_region32_fini(&clip);
+  for (int live = 0; ok && live < 2; ++live) {
+    m.blur = live;
+    wlr_scene_blur_set_shell_material(blur, &m);
+    scene_output_damage_whole(out);
+    ok &= draw(f, out, chain, false);
+    for (int x = 259; x <= 260; ++x) {
+      const uint8_t* p = pixels[8][x];
+      ok &= check(!memcmp(p, pixels[7][x], 4), "no interior stroke at the frame join");
+      if (live) {
+        ok &= check(p[0] > 0 && p[2] > p[0], "live backdrop crosses the tile edge");
+      } else {
+        ok &= check(p[2] >= 127 && p[2] <= 128 && !p[0] && !p[1], "one tint on either side of tile edge");
+      }
+      const uint8_t* border = pixels[39][x];
+      const uint8_t* shadow = pixels[40][x];
+      ok &= check(!border[0] && border[1] == 255 && !border[2], "single exterior stroke");
+      ok &= check(shadow[0] == 64 && !shadow[1] && !shadow[2] && !pixels[41][x][0], "one colored shadow fringe");
+    }
+    ok &= check(!pixels[6][132][1] && pixels[6][144][1] == 255, "mask respects the pass clip");
+  }
+
+  if (ok) {
+    int before = pixels[24][260][0];
+    wlr_scene_node_set_position(&window->node, 236, 0);
+    ok &= draw(f, out, chain, false);
+    ok &= check(pixels[24][260][0] > before, "cached mask keeps the moving backdrop live");
+    wlr_scene_node_set_position(&window->node, W / 4 + 24, 0);
+    ok &= draw(f, out, chain, false);
+
+    m.tiles = open;
+    wlr_scene_blur_set_shell_material(blur, &m);
+    pixman_region32_t damage;
+    pixman_region32_init_rect(&damage, 268, 38, 24, 43);
+    scene_output_damage(out, &damage);
+    pixman_region32_fini(&damage);
+    ok &=
+        check(!pixman_region32_contains_point(&out->pending_commit_damage, 144, 6, NULL), "distant frame stays clean");
+    ok &= draw(f, out, chain, false);
+    ok &= check(pixels[39][272][1] < 255 && pixels[79][272][1] == 255, "replacement moves the exposed stroke");
+    memcpy(reference, pixels, sizeof(pixels));
+    wlr_damage_ring_add_whole(&out->damage_ring);
+    ok &= draw(f, out, chain, false);
+    ok &= check(!memcmp(reference, pixels, sizeof(pixels)), "incremental mask reveal matches full repaint");
+
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    wlr_output_state_set_scale(&state, 1.25f);
+    wlr_output_state_set_transform(&state, WL_OUTPUT_TRANSFORM_90);
+    wlr_scene_blur_set_size(blur, 320, 512);
+    struct wlr_scene_output_state_options options = {.swapchain = chain};
+    ok &= wlr_scene_output_build_state(out, &state, &options)
+        && state.buffer
+        && read_buffer(f, state.buffer, DRM_FORMAT_ARGB8888, W * 4, pixels);
+    wlr_output_state_finish(&state);
+    struct wlr_box probe = {288, 79, 1, 1};
+    wlr_box_transform(&probe, &probe, WL_OUTPUT_TRANSFORM_270, H, W);
+    const uint8_t* p = pixels[probe.y][probe.x];
+    ok &= check(!p[0] && p[1] == 255 && !p[2], "rotated stroke lands on its physical row without double scaling");
+    wlr_scene_blur_set_size(blur, W, H);
+  }
+
+  wlr_scene_node_set_enabled(&blur->node, false);
+  wlr_scene_blur_set_shell_material(blur, NULL);
+  wlr_texture_destroy(closed[0].texture);
+  wlr_texture_destroy(closed[1].texture);
+  wlr_texture_destroy(open[1].texture);
+  scene_output_damage_whole(out);
+  ok &= draw(f, out, chain, false);
+  ok &= check(!pixels[24][260][2] && !pixels[79][272][1], "removing tiles restores sharp stripes");
+  wlr_scene_node_set_enabled(&blur->node, true);
   return ok;
 }
 
@@ -166,6 +281,8 @@ static bool run(struct fixture* f, bool preview) {
       ok &= check(!memcmp(reference, pixels, sizeof(pixels)), "clock round trip preserves backdrop");
     }
   }
+  ok &= tiled(f, out, chain, blur, window);
+
   // An inset host and its card must not extend to the output edge or acquire a shared border.
   struct fx_shell_material m = {
       .x = 100,

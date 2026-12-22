@@ -233,6 +233,11 @@ struct wlr_scene_shadow {
   int clip_outset;
 };
 
+struct fx_shell_tile {
+  struct wlr_box box;          // Physical pixels in output orientation.
+  struct wlr_texture* texture; // RGB: coverage, stroke, shadow.
+};
+
 // Logical coordinates relative to the node. Colors are straight RGBA.
 struct fx_shell_material {
   int edge; // top, bottom, left, right
@@ -244,6 +249,9 @@ struct fx_shell_material {
   bool detached;
   float reveal;     // Signed distance from the named body edge, including shadow.
   float corners[4]; // TL, TR, BR, BL. Negative radii flare beyond the bar.
+  // Replaces analytic geometry. Array and textures are borrowed until the next setter or node destruction.
+  const struct fx_shell_tile* tiles;
+  size_t tile_count;
 };
 
 struct wlr_scene_blur {
