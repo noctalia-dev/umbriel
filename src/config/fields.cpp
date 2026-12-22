@@ -54,6 +54,20 @@ namespace umbriel {
     return choices;
   }
 
+  const registry::Choices<ColorFormat>& colorFormatModes() {
+    static const registry::Choices<ColorFormat> choices{
+        {.name = "auto", .value = ColorFormat::Auto},
+        {.name = "rgb", .value = ColorFormat::Rgb},
+        {.name = "yuv444", .value = ColorFormat::Yuv444},
+        {.name = "yuv 4:4:4", .value = ColorFormat::Yuv444, .alias = true},
+        {.name = "yuv422", .value = ColorFormat::Yuv422},
+        {.name = "yuv 4:2:2", .value = ColorFormat::Yuv422, .alias = true},
+        {.name = "yuv420", .value = ColorFormat::Yuv420},
+        {.name = "yuv 4:2:0", .value = ColorFormat::Yuv420, .alias = true},
+    };
+    return choices;
+  }
+
   const registry::Choices<ContentType>& contentTypes() {
     static const registry::Choices<ContentType> choices{
         {.name = "none", .value = ContentType::None},
