@@ -192,6 +192,7 @@ namespace umbriel {
     WindowModifyWidthRight,
     WindowModifyHeightUp,
     WindowModifyHeightDown,
+    WindowResizeSplit,
     WindowCycleSecondaryExtent,
     WindowCycleSecondaryExtentBack,
     WindowFocusLast,
@@ -283,6 +284,11 @@ namespace umbriel {
   struct FractionArg {
     double fraction = 0.0;
     bool operator==(const FractionArg&) const = default;
+  };
+  struct SplitResizeArg {
+    int deltaX = 0;
+    int deltaY = 0;
+    bool operator==(const SplitResizeArg&) const = default;
   };
   struct WorkspaceIndex {
     size_t value = 0;
@@ -397,7 +403,7 @@ namespace umbriel {
       std::monostate, SpawnArg, ScreenshotArg, SubmapArg, FractionArg, WorkspaceArg, OutputArg, ScratchpadArg,
       WindowIdArg, LayoutModeArg, ArrangeLayoutArg, ColumnDisplayArg, IndexArg, QuitArg, OverviewModeArg,
       WindowSwitcherArg, EffectWindowArg, EffectScreenArg, EffectCursorArg, SdrWhiteArg, WindowMoveToArg,
-      WindowMoveByArg, WindowRegionArg, WorkspaceMoveToOutputArg, WorkspaceReturnHomeArg>;
+      WindowMoveByArg, WindowRegionArg, WorkspaceMoveToOutputArg, WorkspaceReturnHomeArg, SplitResizeArg>;
 
   struct Keybind {
     // What triggers the bind.
@@ -462,6 +468,7 @@ namespace umbriel {
     WindowId,
     OptionalWindowId,
     FractionDelta,
+    SplitResize,
     LayoutMode,
     ArrangeLayout,
     WindowRegion,

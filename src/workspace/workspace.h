@@ -325,6 +325,7 @@ namespace umbriel {
     // grows the window from that edge until the size saturates. An edge the active
     // layout cannot resize leaves the window untouched.
     bool resizeFocusedEdge(uint32_t edges, double delta);
+    bool resizeFocusedSplit(int dx, int dy);
     // Splits the space either side of the edge `view` shares with `across` evenly: two scrolling columns take half the
     // viewport each, side by side; other tiles get equal sizes, keeping their combined size.
     void evenOutTiledEdge(View& view, uint32_t edge, View& across);

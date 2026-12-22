@@ -827,7 +827,7 @@ namespace umbriel {
       return false;
     }
     if (outRatio != nullptr) {
-      *outRatio = parent->ratio;
+      *outRatio = std::clamp(parent->ratio, 0.1, 0.9);
     }
     if (outSpan != nullptr) {
       *outSpan = span;
@@ -840,7 +840,7 @@ namespace umbriel {
     if (parent == nullptr) {
       return false;
     }
-    parent->ratio = std::clamp(ratio, 0.05, 0.95);
+    parent->ratio = std::clamp(ratio, 0.1, 0.9);
     return true;
   }
 

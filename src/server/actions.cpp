@@ -1391,6 +1391,15 @@ namespace umbriel {
       return true;
     }
 
+    bool actionResizeSplit(Server& server, const Keybind& bind, std::string* /*error*/) {
+      if (Workspace* workspace = windowActionWorkspace(server)) {
+        if (const auto* arg = payloadIf<SplitResizeArg>(bind)) {
+          invalidateHoverFocusAfterSceneChange(server, workspace->resizeFocusedSplit(arg->deltaX, arg->deltaY));
+        }
+      }
+      return true;
+    }
+
     bool actionToggleMaximize(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       if (Workspace* workspace = windowActionWorkspace(server)) {
         workspace->toggleFocusedFullWidth();
@@ -2677,6 +2686,7 @@ namespace umbriel {
         &actionResizeEdge<WLR_EDGE_RIGHT>,
         &actionResizeEdge<WLR_EDGE_TOP>,
         &actionResizeEdge<WLR_EDGE_BOTTOM>,
+        &actionResizeSplit,
         &actionCycleHeight<1>,
         &actionCycleHeight<-1>,
         &actionWindowFocusLast,

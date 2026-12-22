@@ -185,6 +185,7 @@ Sizing rules per layout live in [Window sizing and states](window-states.md#exte
 | `window-move-to-output-right`                                                                  | Move the focused window to the output right                 |
 | `window-move-to-output-up`                                                                     | Move the focused window to the output above                 |
 | `window-move-up`                                                                               | Move up in its column, or a float to the top edge           |
+| `window-resize-split <dx> <dy>`                                                                 | Move an adjacent tile divider by logical pixels            |
 | `window-set-primary-extent <fraction>`                                                         | Set the focused area's primary extent fraction              |
 | `window-set-secondary-extent <fraction>`                                                       | Set the focused area's secondary extent fraction            |
 | `window-set-region <left\|right\|top\|bottom\|top_left\|top_right\|bottom_left\|bottom_right>` | Place the stacking window in a half or quarter              |
@@ -197,6 +198,16 @@ Sizing rules per layout live in [Window sizing and states](window-states.md#exte
 | `window-swap-up`                                                                               | Swap with the window above                                  |
 
 `window-set-region` works on ordinary eligible windows in stacking, including explicitly floating windows and windows of a floating scratchpad. It rejects windows above tiling layouts, tiled, attached, fullscreen, and pinned windows, and regions smaller than the client's minimum size. Invalid requests leave placement and restore geometry unchanged. Repeating the current region is idempotent; choosing another region preserves the original normal box. `window-clear-region` restores that box and is a no-op without a placement. Setting a retained region while maximized leaves maximize and applies the region. Maximize and fullscreen round trips preserve placement within stacking; manual movement or resizing ends it. These actions remain available when `layout.stacking.drop_zones` is disabled, since that option controls pointer drop zones only.
+
+`window-resize-split` takes signed integers in logical pixels: negative is left/up, positive is right/down, and zero skips that axis. It moves the shared divider on the requested side of the focused tile, or the opposite divider in the same direction if there is none on the requested side. The divider stops at the layout's size limits. An axis without a shared divider does nothing, as does the whole action for floating or fullscreen focus. In centered master, the other master edge moves too, keeping the master centered.
+
+```toml
+[keybinds]
+"Mod+Ctrl+H" = "window-resize-split -20 0"
+"Mod+Ctrl+J" = "window-resize-split 0 20"
+"Mod+Ctrl+K" = "window-resize-split 0 -20"
+"Mod+Ctrl+L" = "window-resize-split 20 0"
+```
 
 ## Windows
 

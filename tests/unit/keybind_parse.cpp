@@ -814,6 +814,23 @@ UMBRIEL_TEST(screenshotPipeTakesOneCommandAndOnlyOutputTakesATarget) {
   CHECK(!parseAction("screenshot-window --pipe cat --pipe cat", bind));
 }
 
+UMBRIEL_TEST(splitResizeRequiresTwoSignedPixelCounts) {
+  Keybind bind;
+  CHECK(parseAction("window-resize-split -20 +30", bind));
+  CHECK(bind.action == KeybindAction::WindowResizeSplit);
+  const auto* arg = umbriel::payloadIf<umbriel::SplitResizeArg>(bind);
+  CHECK(arg != nullptr);
+  if (arg != nullptr) {
+    CHECK_EQ(arg->deltaX, -20);
+    CHECK_EQ(arg->deltaY, 30);
+  }
+  CHECK(!parseAction("window-resize-split -20", bind));
+  CHECK(!parseAction("window-resize-split 0 20 30", bind));
+  CHECK(!parseAction("window-resize-split 0 20.5", bind));
+  CHECK(!parseAction("window-resize-split +-20 0", bind));
+  CHECK(!parseAction("window-resize-split -2147483649 0", bind));
+}
+
 UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
   // The whole point of the variant: the spec's argKind and the payload the
   // parser produces cannot drift apart.
@@ -890,6 +907,7 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
       input += " center 1 1";
       break;
     case ActionArgKind::WindowMoveBy:
+    case ActionArgKind::SplitResize:
       input += " 1 1";
       break;
     }
@@ -979,6 +997,9 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
       break;
     case ActionArgKind::WindowMoveBy:
       CHECK(umbriel::payloadIf<umbriel::WindowMoveByArg>(bind) != nullptr);
+      break;
+    case ActionArgKind::SplitResize:
+      CHECK(umbriel::payloadIf<umbriel::SplitResizeArg>(bind) != nullptr);
       break;
     }
   }
@@ -1078,6 +1099,7 @@ UMBRIEL_TEST(everyActionSpecRoundTripsThroughParseAction) {
       input += " center 1 1";
       break;
     case ActionArgKind::WindowMoveBy:
+    case ActionArgKind::SplitResize:
       input += " 1 1";
       break;
     }
@@ -1250,6 +1272,7 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
     case ActionArgKind::WindowMoveTo:
       return " center 1 1";
     case ActionArgKind::WindowMoveBy:
+    case ActionArgKind::SplitResize:
       return " 1 1";
     }
     return {};
@@ -1325,6 +1348,8 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       return "<anchor> <x> <y> [--window <window-id>]";
     case ActionArgKind::WindowMoveBy:
       return "<delta-x> <delta-y> [--window <window-id>]";
+    case ActionArgKind::SplitResize:
+      return "<dx> <dy>";
     }
     return "";
   };

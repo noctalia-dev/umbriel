@@ -1052,6 +1052,19 @@ namespace umbriel {
     return edges & resizableEdges(view);
   }
 
+  uint32_t MasterStackLayout::sharedResizeEdges(const View* view, uint32_t edges) const {
+    edges = sanitizeResizeEdges(view, edges);
+    if (masterIsCenter() && areaOf(view) == &m_master) {
+      if (m_stack.views.empty()) {
+        edges &= ~WLR_EDGE_LEFT;
+      }
+      if (m_secondStack.views.empty()) {
+        edges &= ~WLR_EDGE_RIGHT;
+      }
+    }
+    return edges;
+  }
+
   double MasterStackLayout::sizeDifferencePerTravel(uint32_t edge) const {
     // A centered master grows by twice the travel while the column beside it shrinks by the travel.
     return masterIsCenter() && (edge & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0 ? 3.0 : 2.0;
@@ -1094,9 +1107,16 @@ namespace umbriel {
       upperRow = row;
     }
     if (upperRow >= 0) {
-      weightSum = area->weights[static_cast<size_t>(upperRow)] + area->weights[static_cast<size_t>(upperRow + 1)];
-      upperHeight = targetBox(area->views[static_cast<size_t>(upperRow)]).height;
-      lowerHeight = targetBox(area->views[static_cast<size_t>(upperRow + 1)]).height;
+      const double upperWeight = area->weights[static_cast<size_t>(upperRow)];
+      const double lowerWeight = area->weights[static_cast<size_t>(upperRow + 1)];
+      weightSum = upperWeight + lowerWeight;
+      // Read the logical sizes so multiple resize steps before the next arrange still accumulate.
+      const int available = contentArea(usable).height - (static_cast<int>(area->views.size()) - 1) * m_config->totalGap;
+      const double totalWeight = std::accumulate(area->weights.begin(), area->weights.end(), 0.0);
+      if (available > 0 && totalWeight > 0.0) {
+        upperHeight = available * upperWeight / totalWeight;
+        lowerHeight = available * lowerWeight / totalWeight;
+      }
     }
 
     if (horizontalFraction == nullptr && upperRow < 0) {

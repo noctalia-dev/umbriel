@@ -1725,13 +1725,15 @@ namespace umbriel {
       ScrollingResizeGrab(
           ScrollingLayout* layout, int column, int row, uint32_t edges, bool vertical, bool soloPrimary,
           bool clearedFullWidth, double startScroll, int startColumnX, int startPrimaryPx, int startPrevPrimaryPx,
-          int startStripPrimaryPx, int upperRow, int lowerRow, double startUpperWeight, double startLowerWeight
+          int startStripPrimaryPx, int upperRow, int lowerRow, double startUpperWeight, double startLowerWeight,
+          bool sharedOnly
       )
           : m_layout(layout), m_column(column), m_row(row), m_edges(edges), m_vertical(vertical),
             m_soloPrimary(soloPrimary), m_clearedFullWidth(clearedFullWidth), m_startScroll(startScroll),
             m_startCenteredRest(layout->centeredRest()), m_startColumnX(startColumnX), m_startPrimaryPx(startPrimaryPx),
             m_startPrevPrimaryPx(startPrevPrimaryPx), m_startStripPrimaryPx(startStripPrimaryPx), m_upperRow(upperRow),
-            m_lowerRow(lowerRow), m_startUpperWeight(startUpperWeight), m_startLowerWeight(startLowerWeight) {}
+            m_lowerRow(lowerRow), m_startUpperWeight(startUpperWeight), m_startLowerWeight(startLowerWeight),
+            m_sharedOnly(sharedOnly) {}
 
       bool unmaximizeOnBegin() const override { return m_clearedFullWidth; }
 
@@ -1852,9 +1854,22 @@ namespace umbriel {
             const int minCur = columnMinPrimary(m_column);
             const int maxPrev = columnMaxPrimary(m_column - 1);
             const int maxCur = columnMaxPrimary(m_column);
-            const int requestedPrev = m_startPrevPrimaryPx + static_cast<int>(std::lround(dPrimary));
             const int minimumPrev = std::max(minPrev, pair - gap - maxCur);
             const int maximumPrev = std::min(maxPrev, pair - gap - minCur);
+            if (m_sharedOnly) {
+              // Keep the pair's span and the strip's scroll position fixed, even at either client's size limit.
+              const double target = std::clamp(
+                  m_startPrevPrimaryPx + dPrimary, static_cast<double>(std::min(minimumPrev, m_startPrevPrimaryPx)),
+                  static_cast<double>(std::max(maximumPrev, m_startPrevPrimaryPx))
+              );
+              const int newPrev = static_cast<int>(std::lround(target));
+              if (newPrev != m_startPrevPrimaryPx) {
+                setColumnPrimaryPx(m_column - 1, newPrev);
+                setColumnPrimaryPx(m_column, pair - gap - newPrev);
+              }
+              return;
+            }
+            const int requestedPrev = m_startPrevPrimaryPx + static_cast<int>(std::lround(dPrimary));
             const int newPrev = std::clamp(requestedPrev, minimumPrev, maximumPrev);
             int newCur = pair - gap - newPrev;
             const bool growsPastPreviousMinimum = requestedPrev < minimumPrev && minimumPrev == minPrev;
@@ -1913,6 +1928,10 @@ namespace umbriel {
             const double deltaWeight = dCross / static_cast<double>(stackCross) * totalWeight;
 
             auto splitWindows = [&](double startUpper, double delta, double minUpper, double minLower) {
+              if (m_sharedOnly) {
+                minUpper = std::min(minUpper, startUpper);
+                minLower = std::min(minLower, m_startLowerWeight);
+              }
               double upper = startUpper + delta;
               double lower = pair - upper;
               if (upper < minUpper) {
@@ -1984,6 +2003,7 @@ namespace umbriel {
       int m_lowerRow;
       double m_startUpperWeight;
       double m_startLowerWeight;
+      bool m_sharedOnly;
       double m_maxFraction = kMaxWideFraction;
     };
 
@@ -2006,6 +2026,49 @@ namespace umbriel {
   }
 
   std::unique_ptr<ResizeGrab> ScrollingLayout::beginResize(View* view, uint32_t edges, const wlr_box& usable) {
+    return beginResize(view, edges, usable, false);
+  }
+
+  std::unique_ptr<ResizeGrab>
+  ScrollingLayout::beginSplitResize(View* view, uint32_t preferred, uint32_t opposite, const wlr_box& usable) {
+    const int column = columnOf(view);
+    if (column < 0) {
+      return nullptr;
+    }
+    const uint32_t primaryStart = vertical() ? WLR_EDGE_TOP : WLR_EDGE_LEFT;
+    const uint32_t primaryEnd = vertical() ? WLR_EDGE_BOTTOM : WLR_EDGE_RIGHT;
+    if ((preferred & (primaryStart | primaryEnd)) != 0) {
+      const bool hasPrevious = column > 0;
+      const bool hasNext = static_cast<size_t>(column + 1) < m_columns.size();
+      const bool usePrevious = hasPrevious && (preferred == primaryStart || !hasNext);
+      if (!usePrevious && !hasNext) {
+        return nullptr;
+      }
+      // Both sides resize the same pair through the later lane's start edge.
+      const int later = usePrevious ? column : column + 1;
+      if (isFullWidth(later) || isFullWidth(later - 1)) {
+        return nullptr;
+      }
+      return beginResize(m_columns[static_cast<size_t>(later)].views.front(), primaryStart, usable, true);
+    }
+    const int row = rowOf(view);
+    if (row < 0) {
+      return nullptr;
+    }
+    const Column& lane = m_columns[static_cast<size_t>(column)];
+    const size_t index = static_cast<size_t>(row);
+    const uint32_t crossStart = vertical() ? WLR_EDGE_LEFT : WLR_EDGE_TOP;
+    const uint32_t crossEnd = vertical() ? WLR_EDGE_RIGHT : WLR_EDGE_BOTTOM;
+    const uint32_t shared = (lane.tabs.unitStart(index) > 0 ? crossStart : 0)
+        | (lane.tabs.unitEnd(index) < lane.views.size() ? crossEnd : 0);
+    if (shared == 0) {
+      return nullptr;
+    }
+    return beginResize(view, (shared & preferred) != 0 ? preferred : opposite, usable, true);
+  }
+
+  std::unique_ptr<ResizeGrab>
+  ScrollingLayout::beginResize(View* view, uint32_t edges, const wlr_box& usable, bool sharedOnly) {
     const int column = columnOf(view);
     if (column < 0) {
       return nullptr;
@@ -2017,7 +2080,7 @@ namespace umbriel {
 
     bool soloPrimary = false;
     bool clearedFullWidth = false;
-    if (isFullWidth(column)) {
+    if (!sharedOnly && isFullWidth(column)) {
       clearFullWidthState(column);
       soloPrimary = true;
       clearedFullWidth = true;
@@ -2029,7 +2092,7 @@ namespace umbriel {
     // The column's own extent, not the window's: a tab group's bar can take part of it.
     const int startPrimaryPx = columnWidth(column, viewportPrimary);
     // A maximized neighbor retains its extent and restore state during a resize of this column.
-    if (startPrimaryPx >= viewportPrimary || (column > 0 && isFullWidth(column - 1))) {
+    if (!sharedOnly && (startPrimaryPx >= viewportPrimary || (column > 0 && isFullWidth(column - 1)))) {
       soloPrimary = true;
     }
     int startPrevPrimaryPx = 0;
@@ -2063,7 +2126,8 @@ namespace umbriel {
 
     return std::make_unique<ScrollingResizeGrab>(
         this, column, row, edges, v, soloPrimary, clearedFullWidth, startScroll, startColumnX, startPrimaryPx,
-        startPrevPrimaryPx, rawTotalWidth(viewportPrimary), upperRow, lowerRow, startUpperWeight, startLowerWeight
+        startPrevPrimaryPx, rawTotalWidth(viewportPrimary), upperRow, lowerRow, startUpperWeight, startLowerWeight,
+        sharedOnly
     );
   }
 

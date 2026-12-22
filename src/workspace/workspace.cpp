@@ -3089,6 +3089,37 @@ namespace umbriel {
     return moveTiledEdge(*view, edges, outwardNegative ? -pixels : pixels);
   }
 
+  bool Workspace::resizeFocusedSplit(int dx, int dy) {
+    View* view = m_focusedView;
+    if (view == nullptr || !view->tiled() || view->scheduledFullscreen()) {
+      return false;
+    }
+    const wlr_box usable = tiledArea();
+    const auto resizeAxis = [&](int delta, uint32_t start, uint32_t end, bool horizontal) {
+      if (delta == 0) {
+        return false;
+      }
+      auto session = m_layout->beginSplitResize(view, delta < 0 ? start : end, delta < 0 ? end : start, usable);
+      if (session == nullptr) {
+        return false;
+      }
+      session->applyDelta(horizontal ? delta : 0, horizontal ? 0 : delta, usable);
+      return true;
+    };
+    const bool movedX = resizeAxis(dx, WLR_EDGE_LEFT, WLR_EDGE_RIGHT, true);
+    const bool movedY = resizeAxis(dy, WLR_EDGE_TOP, WLR_EDGE_BOTTOM, false);
+    if (!movedX && !movedY) {
+      return false;
+    }
+    if (view->maximizedToEdges()) {
+      view->setMaximizedToEdges(false, true, false);
+    }
+    const int column = m_layout->columnOf(view);
+    view->setMaximizedState(column >= 0 && m_layout->isFullWidth(column));
+    markArrange();
+    return true;
+  }
+
   bool Workspace::moveTiledEdge(View& view, uint32_t edge, double travel) {
     // Resolve the edges and open the session before anything is mutated: a layout
     // that offers no boundary here, or cannot start the resize, must leave the
