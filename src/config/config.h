@@ -1005,7 +1005,7 @@ namespace umbriel {
       } titleBar;
       int borderWidth = 2;
       int outerBorderWidth = 0;
-      int cornerRadius = 10;
+      int cornerRadius = 12;
       CornerShape cornerShape = CornerShape::Smooth;
       double dragOpacity = 0.75;
       // Fullscreen windows ignore window rule opacity and draw over the backdrop. When false, a fullscreen window with

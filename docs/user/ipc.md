@@ -250,7 +250,7 @@ The `theme` event mirrors `[colors]`, `[colors.border]`, `[colors.overview]`, an
       "workspace_background": "#00000044",
       "badge": "#7AA3FFFF"
     },
-    "corner_radius": 10
+    "corner_radius": 12
   }
 }
 ```

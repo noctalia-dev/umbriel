@@ -75,7 +75,7 @@ See [Workspace overview](workspaces-overview.md#settings-and-behavior) and [Spre
 prefer_no_csd = true
 border_width = 2
 outer_border_width = 0
-corner_radius = 10
+corner_radius = 12
 corner_shape = "smooth"
 drag_opacity = 0.75
 opaque_fullscreen = true
@@ -86,7 +86,7 @@ opaque_fullscreen = true
 | `prefer_no_csd`      | `true`     | Ask applications to leave decorations to Umbriel. The [title bar](title-bars.md) is set separately.                                    |
 | `border_width`       | `2`        | Inner border width in logical pixels.                                                                                                  |
 | `outer_border_width` | `0`        | Outer ring width in logical pixels.                                                                                                    |
-| `corner_radius`      | `10`       | Radius of the whole decorated window; `0` keeps it square.                                                                             |
+| `corner_radius`      | `12`       | Radius of the whole decorated window; `0` keeps it square.                                                                             |
 | `corner_shape`       | `"smooth"` | `"smooth"` corners ease out of the straight edges; `"circular"` uses plain circular arcs. Full-radius corners stay circles either way. |
 | `drag_opacity`       | `0.75`     | Opacity while dragging a window.                                                                                                       |
 | `opaque_fullscreen`  | `true`     | Draw fullscreen windows over the backdrop and ignore window rule `opacity`.                                                            |
