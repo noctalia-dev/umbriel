@@ -22,6 +22,7 @@ unit_tests = [
   ['effect-selection', ['unit/effect_selection.cpp'], []],
   ['window-opacity-blur', ['unit/window_opacity_blur.cpp'], [umbriel_core_dep]],
   ['blur-region', ['unit/blur_region.cpp'], [umbriel_core_dep]],
+  ['shell-outline', ['unit/shell_outline.cpp'], [umbriel_core_dep]],
   ['value-parse', ['unit/value_parse.cpp'], []],
   ['keybind-parse', ['unit/keybind_parse.cpp'], []],
   ['lid-state', ['unit/lid_state.cpp'], []],

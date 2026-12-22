@@ -3556,18 +3556,19 @@ static void shell_color(const struct fx_gles_render_pass* pass, GLint uniform, c
   glUniform4fv(uniform, 1, rgba);
 }
 
-static void shell_uniforms(
-    const struct fx_gles_render_pass* pass, const struct fx_render_blur_pass_options* options,
-    const struct shell_composite_shader* shader
+static void render_shell(
+    struct fx_gles_render_pass* pass, const struct fx_render_blur_pass_options* options,
+    const struct shell_composite_shader* shader, const struct wlr_box* dst, const pixman_region32_t* clip
 ) {
   const struct fx_shell_material* m = options->shell;
   const struct wlr_box box = options->tex_options.base.dst_box;
-  const float s = options->shell_scale;
-  const bool vertical = m->edge >= 2;
-  const bool reverse = m->edge == 1 || m->edge == 3;
+  const GLint attrib = shader->composite.blur.base.pos_attrib;
+  const int edge = m->tile_count ? 0 : m->edge;
+  const bool vertical = edge >= 2;
+  const bool reverse = edge == 1 || edge == 3;
   const bool swap = vertical != (bool)(options->shell_transform & WL_OUTPUT_TRANSFORM_90);
-  const float width = swap ? box.height : box.width;
-  const float height = swap ? box.width : box.height;
+  const int width = swap ? box.height : box.width;
+  const int height = swap ? box.width : box.height;
 
   // Map buffer pixel centers back to the output, then orient the host like a top bar.
   struct wlr_box basis[] = {{0}, {.x = 1}, {.y = 1}};
@@ -3585,8 +3586,50 @@ static void shell_uniforms(
   local[7] -= box.x * local[1] + box.y * local[4];
   local[8] = 1;
   glUniformMatrix3fv(shader->local, 1, GL_FALSE, local);
-  glUniform2f(shader->extent, width, height);
+  const float shadow[4] = {m->shadow_color[0], m->shadow_color[1], m->shadow_color[2], m->shadow_alpha};
+  shell_color(pass, shader->shadow_color, shadow);
+  shell_color(pass, shader->tint, m->tint);
+  shell_color(pass, shader->outline, m->border);
 
+  if (m->tile_count) {
+    const enum wl_output_transform inverse = wlr_output_transform_invert(options->shell_transform);
+    glUniform1i(shader->shell_mask, 1);
+    glActiveTexture(GL_TEXTURE1);
+    for (size_t i = 0; i < m->tile_count; i++) {
+      const struct fx_shell_tile* tile = &m->tiles[i];
+      const struct wlr_box* b = &tile->box;
+      struct wlr_box bounds;
+      wlr_box_transform(&bounds, b, inverse, width, height);
+      pixman_region32_t region;
+      pixman_region32_init_rect(&region, bounds.x + box.x, bounds.y + box.y, bounds.width, bounds.height);
+      if (clip && !pixman_region32_intersect(&region, &region, clip)) {
+        pixman_region32_fini(&region);
+        pass->animation_failed = true;
+        pass->require_animation_success = true;
+        break;
+      }
+      if (!pixman_region32_empty(&region)) {
+        const struct fx_texture* texture = fx_get_texture(tile->texture);
+        glBindTexture(GL_TEXTURE_2D, texture->tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glUniform4f(shader->mask_box, b->x, b->y, b->width, b->height);
+        // Keep the projection and backdrop coordinates continuous across tile boundaries.
+        render(dst, &region, attrib);
+      }
+      pixman_region32_fini(&region);
+    }
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
+    return;
+  }
+
+  glUniform1i(shader->shell_mask, 0);
+  glUniform4f(shader->mask_box, 0, 0, 0, 0);
+  glUniform2f(shader->extent, width, height);
+  const float s = options->shell_scale;
   const float x = (vertical ? m->y : m->x) * s;
   const float y = (vertical ? m->x : m->y) * s;
   // Match scale_output_box when effective resolution truncates the final physical pixel.
@@ -3613,10 +3656,7 @@ static void shell_uniforms(
       (vertical ? m->shadow_x : m->shadow_y) * (reverse ? -s : s), m->shadow_softness * s, m->detached
   );
   glUniform1i(shader->corner_shape, 1); // The shell silhouette uses circular arcs.
-  const float shadow[4] = {m->shadow_color[0], m->shadow_color[1], m->shadow_color[2], m->shadow_alpha};
-  shell_color(pass, shader->shadow_color, shadow);
-  shell_color(pass, shader->tint, m->tint);
-  shell_color(pass, shader->outline, m->border);
+  render(dst, clip, attrib);
 }
 
 static void render_shell_fill(struct fx_gles_render_pass* pass, const struct fx_render_blur_pass_options* options) {
@@ -3625,11 +3665,10 @@ static void render_shell_fill(struct fx_gles_render_pass* pass, const struct fx_
   const struct wlr_render_texture_options* tex = &options->tex_options.base;
   setup_blending(tex->blend_mode);
   glUseProgram(base->program);
-  shell_uniforms(pass, options, shader);
   glUniform1f(shader->composite.alpha, wlr_render_texture_options_get_alpha(tex));
   set_proj_matrix(base->proj, pass->projection_matrix, &tex->dst_box);
   render_pass_mark_updated(pass, &tex->dst_box, tex->clip);
-  render(&tex->dst_box, tex->clip, base->pos_attrib);
+  render_shell(pass, options, shader, &tex->dst_box, tex->clip);
 }
 
 // Draws the final blur upsample from the half-resolution level straight into
@@ -3705,9 +3744,7 @@ static void render_blur_composite(
   glUniform1f(shader->alpha, wlr_render_texture_options_get_alpha(options));
   // The full-resolution level would share the half-resolution level's format.
   glUniform1i(shader->clamp_level, level->drm_format != DRM_FORMAT_ABGR16161616F);
-  if (fx_options->shell != NULL) {
-    shell_uniforms(pass, fx_options, &renderer->shaders.shell_blur);
-  } else if (corners) {
+  if (fx_options->shell == NULL && corners) {
     glUniform2f(shader->corners.size, clip_box->width, clip_box->height);
     glUniform2f(shader->corners.position, clip_box->x, clip_box->y);
     uniform_corner_radii_set(&shader->corners.radius, &tex_options->corners);
@@ -3731,7 +3768,11 @@ static void render_blur_composite(
       }
   );
 
-  render(&dst_box, &clip_region, blur->pos_attrib);
+  if (fx_options->shell != NULL) {
+    render_shell(pass, fx_options, &renderer->shaders.shell_blur, &dst_box, &clip_region);
+  } else {
+    render(&dst_box, &clip_region, blur->pos_attrib);
+  }
   pixman_region32_fini(&clip_region);
 
   glBindTexture(texture->target, 0);

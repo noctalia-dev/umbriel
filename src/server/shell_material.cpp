@@ -3,6 +3,7 @@
 #include "config/config.h"
 #include "layer/layer_surface.h"
 #include "output/output.h"
+#include "server/shell_mask.h"
 #include "umbriel-shell-material-v1-server-protocol.h"
 #include "wlr.h"
 
@@ -10,20 +11,24 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <new>
+#include <ranges>
 
 namespace umbriel::shellMaterial {
   namespace {
     using Material = fx_shell_material;
-    enum class Role { None, Bar, Panel, Detached, Popup, AlphaBlur };
+    enum class Role : uint8_t { None, Bar, Frame, Panel, Detached, Popup, AlphaBlur };
+    enum class Corners : uint8_t { Explicit, Convex, Automatic };
 
     constexpr bool drawsMaterial(Role role) {
-      return role == Role::Bar || role == Role::Panel || role == Role::Detached;
+      return role == Role::Bar || role == Role::Frame || role == Role::Panel || role == Role::Detached;
     }
 
     // Only values cross a cached commit. A destroyed host can never alias a new wl_surface at the same address.
     struct State {
       Role role{};
+      Corners corners{};
       uint64_t host{};
       uint64_t revision{};
       float opacity{1.0F};
@@ -39,7 +44,7 @@ namespace umbriel::shellMaterial {
       wl_resource* resource{};
       wl_listener destroy{}, nodeDestroy{};
       wlr_scene_blur* node{};
-      bool joined{};
+      std::unique_ptr<ShellMask> mask;
 
       State& state(bool next = false) {
         auto* surface = synced.surface;
@@ -51,6 +56,7 @@ namespace umbriel::shellMaterial {
       void set(State value) {
         auto& next = state(true);
         if (next.role == value.role
+            && next.corners == value.corners
             && next.host == value.host
             && next.opacity == value.opacity
             && next.material.depth == value.material.depth
@@ -73,6 +79,7 @@ namespace umbriel::shellMaterial {
       surface = wl_container_of(listener, surface, nodeDestroy);
       wl_list_remove(&listener->link);
       surface->node = nullptr;
+      surface->mask.reset();
     }
 
     void surfaceDestroyed(wl_listener* listener, void*) {
@@ -130,7 +137,7 @@ namespace umbriel::shellMaterial {
     void setBody(
         wl_resource* resource, Material m, int32_t edge, wl_fixed_t x, wl_fixed_t y, wl_fixed_t width,
         wl_fixed_t height, uint32_t tint, uint32_t border, wl_fixed_t borderWidth, wl_fixed_t shadowAlpha,
-        uint32_t blur, float opacity = 1.0F
+        uint32_t blur, float opacity = 1.0F, Corners corners = Corners::Explicit, Role role = Role::Bar
     ) {
       m.edge = edge;
       m.x = logical(x);
@@ -143,8 +150,7 @@ namespace umbriel::shellMaterial {
       if (!item
           || m.edge < 0
           || m.edge > 3
-          || m.width <= 0
-          || m.height <= 0
+          || (role != Role::Frame && (m.width <= 0 || m.height <= 0))
           || m.radius < 0
           || m.frame < 0
           || m.border_width < 0
@@ -158,7 +164,42 @@ namespace umbriel::shellMaterial {
       color(m.tint, tint);
       color(m.border, border);
       m.blur = blur;
-      item->set({.role = m.detached ? Role::Detached : Role::Bar, .opacity = opacity, .material = m});
+      item->set({.role = m.detached ? Role::Detached : role, .corners = corners, .opacity = opacity, .material = m});
+    }
+
+    void setFrame(
+        wl_client*, wl_resource* resource, wl_fixed_t thickness, wl_fixed_t radius, uint32_t tint, uint32_t border,
+        wl_fixed_t borderWidth, wl_fixed_t shadowAlpha, uint32_t blur
+    ) {
+      if (thickness <= 0 || thickness > wl_fixed_from_int(32)) {
+        return;
+      }
+      Material m{};
+      m.frame = logical(thickness);
+      m.radius = logical(radius);
+      setBody(
+          resource, m, 0, 0, 0, 0, 0, tint, border, borderWidth, shadowAlpha, blur, 1.0F, Corners::Automatic,
+          Role::Frame
+      );
+    }
+
+    void setBarBody(
+        wl_client*, wl_resource* resource, int32_t edge, wl_fixed_t x, wl_fixed_t y, wl_fixed_t width,
+        wl_fixed_t height, wl_fixed_t tl, wl_fixed_t tr, wl_fixed_t br, wl_fixed_t bl, uint32_t concave, uint32_t tint,
+        uint32_t border, wl_fixed_t borderWidth, wl_fixed_t shadowAlpha, uint32_t blur
+    ) {
+      if (concave > 1 || std::min({tl, tr, br, bl}) < 0) {
+        return;
+      }
+      Material m{};
+      m.corners[0] = logical(tl);
+      m.corners[1] = logical(tr);
+      m.corners[2] = logical(br);
+      m.corners[3] = logical(bl);
+      setBody(
+          resource, m, edge, x, y, width, height, tint, border, borderWidth, shadowAlpha, blur, 1.0F,
+          concave ? Corners::Automatic : Corners::Convex
+      );
     }
 
     void setBar(
@@ -264,6 +305,8 @@ namespace umbriel::shellMaterial {
           .set_detached = setDetached,
           .set_popup_shadow = setPopupShadow,
           .set_alpha_blur = setAlphaBlur,
+          .set_frame = setFrame,
+          .set_bar_body = setBarBody,
       };
       auto* surface = wlr_surface_from_resource(target);
       if (!surface || wl_resource_get_client(target) != client) {
@@ -408,7 +451,9 @@ namespace umbriel::shellMaterial {
         const int y = static_cast<int>(std::floor(top));
         const int w = static_cast<int>(std::ceil(right)) - x;
         const int h = static_cast<int>(std::ceil(bottom)) - y;
-        pixman_region32_union_rect(&pixels, &pixels, x, y, w, h);
+        if (!pixman_region32_union_rect(&pixels, &pixels, x, y, w, h)) {
+          throw std::bad_alloc{};
+        }
       }
 
       void include(const Material& m, bool panelOnly = false) {
@@ -525,10 +570,16 @@ namespace umbriel::shellMaterial {
       return true;
     }
 
-    void show(Output& output, wlr_scene_tree* tree, Surface& item, Material m, int width, int height) {
+    void show(
+        Output& output, wlr_scene_tree* tree, Surface& item, Material m, int width, int height,
+        const Outline* outline = nullptr, Region* partition = nullptr
+    ) {
       const auto& blur = config().appearance.blur;
       m.blur = m.blur && blur.enabled && blur.clientRequests && m.tint[3] < 1;
       m.frame = std::min(m.frame, 0.5F * static_cast<float>(std::min(width, height)));
+      if (item.mask && !outline) {
+        item.hide();
+      }
       if (!ensureNode(item, tree)) {
         return;
       }
@@ -537,7 +588,8 @@ namespace umbriel::shellMaterial {
       wlr_scene_node_set_position(&node->node, -tree->node.x, -tree->node.y);
       const auto& old = node->shell;
       const bool panelOnly = node->has_shell_material && sameBase(old, m);
-      if (panelOnly
+      if (!outline
+          && panelOnly
           && node->width == width
           && node->height == height
           && old.panel_start == m.panel_start
@@ -547,15 +599,37 @@ namespace umbriel::shellMaterial {
         return;
       }
       Region clip(width, height);
-      clip.include(m);
-      if (node->has_shell_material) {
-        Region damage(width, height);
-        damage.include(old, panelOnly);
-        damage.include(m, panelOnly);
-        damage.damage(output);
+      Region damage(width, height);
+      if (outline) {
+        if (!item.mask) {
+          item.mask = std::make_unique<ShellMask>();
+        }
+        const auto& pixels = partition->pixels;
+        if (!item.mask->update(output.wlr(), *outline, pixels, m, damage.pixels)) {
+          item.hide();
+          wl_client_post_no_memory(wl_resource_get_client(item.synced.surface->resource));
+          return;
+        }
+        if (!panelOnly || !old.tile_count) {
+          if (!pixman_region32_copy(&damage.pixels, &pixels)) {
+            throw std::bad_alloc{};
+          }
+        } else {
+          if (!pixman_region32_intersect(&damage.pixels, &damage.pixels, &pixels)) {
+            throw std::bad_alloc{};
+          }
+        }
+      } else {
+        clip.include(m);
+        partition = &clip;
+        if (node->has_shell_material) {
+          damage.include(old, panelOnly);
+          damage.include(m, panelOnly);
+        }
       }
+      damage.damage(output);
       wlr_scene_blur_set_shell_material(node, &m);
-      if (!wlr_scene_node_set_clip_region(&node->node, &clip.pixels)) {
+      if (!wlr_scene_node_set_clip_region(&node->node, &partition->pixels)) {
         item.hide();
         wl_client_post_no_memory(wl_resource_get_client(item.synced.surface->resource));
         return;
@@ -565,7 +639,8 @@ namespace umbriel::shellMaterial {
     }
 
     bool unobstructed(
-        wlr_scene_node* lower, wlr_scene_node* upper, const Material& moved, int width, int height, bool panelOnly
+        wlr_scene_node* lower, wlr_scene_node* upper, const Material& moved, int width, int height, bool panelOnly,
+        std::span<wlr_scene_node* const> members = {}
     ) {
       if (lower->link.next == &upper->link) {
         return true;
@@ -575,7 +650,7 @@ namespace umbriel::shellMaterial {
       for (auto* link = lower->link.next; link != &upper->link; link = link->next) {
         wlr_scene_node* node;
         node = wl_container_of(link, node, link);
-        if (!node->enabled) {
+        if (!node->enabled || std::ranges::contains(members, node)) {
           continue;
         }
         auto* layer = layerFor(node);
@@ -594,52 +669,236 @@ namespace umbriel::shellMaterial {
         if (auto* blocker = member(layer); blocker && drawsMaterial(blocker->state().role)) {
           occupied.include(placed(*blocker, *node, blocker));
         }
-        pixman_region32_intersect(&occupied.pixels, &occupied.pixels, &bounds.pixels);
-        if (pixman_region32_not_empty(&occupied.pixels)) {
+        if (!pixman_region32_intersect(&occupied.pixels, &occupied.pixels, &bounds.pixels)
+            || pixman_region32_not_empty(&occupied.pixels)) {
           return false;
         }
       }
       return true;
     }
 
-    // Only move the upper member's backing. Both content trees keep their original stacking and input order.
-    bool attach(
-        wlr_scene_node* lower, LayerSurface& layer, Surface& item, Surface* frame, Material& material, int width,
-        int height
-    ) {
-      for (auto* link = lower->link.next; link != &lower->parent->children; link = link->next) {
-        wlr_scene_node* upper;
-        upper = wl_container_of(link, upper, link);
-        auto* other = layerFor(upper);
-        auto* candidate = member(other);
-        if (!candidate
-            || !upper->enabled
-            || !other->mapped()
-            || candidate->joined
-            || other->captureBlocked() != layer.captureBlocked()) {
+    struct Entry {
+      wlr_scene_node* node;
+      LayerSurface* layer;
+      Surface* anchor;
+      Surface* source;
+      Material material;
+      Body body{};
+      Entry* group{};
+      bool absorbed{};
+    };
+
+    void attach(Entry& lower, std::span<Entry> above, int width, int height) {
+      const bool barFirst = lower.source->state().role == Role::Bar;
+      for (auto& upper : above) {
+        if (upper.node->parent != lower.node->parent) {
+          break;
+        }
+        if (upper.absorbed || upper.layer->captureBlocked() != lower.layer->captureBlocked()) {
           continue;
         }
-        const bool barFirst = item.state().role == Role::Bar;
-        auto& bar = barFirst ? item : *candidate;
-        auto& panel = barFirst ? *candidate : item;
-        if (bar.state().role != Role::Bar || panel.state().role != Role::Panel || panel.state().host != bar.id) {
+        auto& bar = barFirst ? lower : upper;
+        auto& panel = barFirst ? upper : lower;
+        if (bar.source->state().role != Role::Bar
+            || panel.source->state().role != Role::Panel
+            || panel.source->state().host != bar.source->id) {
           continue;
         }
-        const auto moved = placed(*candidate, *upper, frame);
-        auto combined = barFirst ? material : moved;
-        if (join(combined, barFirst ? moved : material)
-            && unobstructed(lower, upper, barFirst ? combined : moved, width, height, barFirst)) {
-          material = combined;
-          candidate->joined = true;
-          return true;
+        auto combined = bar.material;
+        if (join(combined, panel.material)
+            && unobstructed(lower.node, upper.node, barFirst ? combined : upper.material, width, height, barFirst)) {
+          lower.source = bar.source;
+          lower.material = combined;
+          upper.absorbed = true;
+          upper.anchor->hide();
+          return;
         }
       }
-      return false;
+    }
+
+    void showIndependent(Output& output, Entry& entry, int width, int height) {
+      auto m = entry.material;
+      if (entry.source->state().role == Role::Panel) {
+        if (m.depth <= 0) {
+          entry.anchor->hide();
+          return;
+        }
+        m.detached = true;
+        m.reveal = m.depth;
+        const bool horizontal = m.edge < 2;
+        if (m.depth >= (horizontal ? m.height : m.width)) {
+          m.reveal += padding(m, horizontal ? m.shadow_y : m.shadow_x);
+        }
+        m.depth = 0;
+      }
+      show(output, entry.layer->scene()->tree, *entry.anchor, m, width, height);
+    }
+
+    Body panelBody(const Material& m) {
+      const bool horizontal = m.edge < 2;
+      const float near = horizontal ? m.y : m.x;
+      const float start = m.edge % 2 ? near - m.depth : near + (horizontal ? m.height : m.width);
+      const float r = std::min({m.panel_radius, m.depth / 2, (m.panel_end - m.panel_start) / 2});
+      return horizontal ? Body{m.panel_start, start, m.panel_end, start + m.depth, {r, r, r, r}, true}
+                        : Body{start, m.panel_start, start + m.depth, m.panel_end, {r, r, r, r}, true};
+    }
+
+    bool sharesMaterial(const Entry& a, const Entry& b) {
+      return wl_resource_get_client(a.source->synced.surface->resource)
+          == wl_resource_get_client(b.source->synced.surface->resource)
+          && a.layer->captureBlocked() == b.layer->captureBlocked();
+    }
+
+    bool connected(const Entry& a, const Entry& b, int width, int height) {
+      if (!sharesMaterial(a, b)) {
+        return false;
+      }
+      if (a.material.frame || b.material.frame) {
+        const auto& rect = a.material.frame ? b.body : a.body;
+        const double f = std::max(a.material.frame, b.material.frame);
+        return rect.left <= f || rect.top <= f || rect.right >= width - f || rect.bottom >= height - f;
+      }
+      return touches(a.body, b.body);
+    }
+
+    Entry* root(Entry& entry) {
+      auto* current = &entry;
+      while (current != current->group) {
+        current->group = current->group->group;
+        current = current->group;
+      }
+      return current;
+    }
+
+    void showGroup(Output& output, std::span<Entry> entries, Entry* group, int width, int height) {
+      std::vector<Entry*> parts;
+      std::vector<wlr_scene_node*> members;
+      std::vector<Body> bodies, obstacles;
+      Entry* paint = nullptr;
+      for (auto& entry : entries) {
+        if (entry.group != group) {
+          if (entry.group && !entry.material.frame && sharesMaterial(entry, *group)) {
+            obstacles.push_back(entry.body);
+          }
+          continue;
+        }
+        members.push_back(entry.node);
+        parts.push_back(&entry);
+        if (!paint || entry.material.frame || (!paint->material.frame && entry.source->id < paint->source->id)) {
+          paint = &entry;
+        }
+      }
+      const auto& rect = paint->body;
+      if (parts.size() == 1
+          && !paint->material.frame
+          && rect.left > 0
+          && rect.top > 0
+          && rect.right < width
+          && rect.bottom < height) {
+        showIndependent(output, *paint, width, height);
+        return;
+      }
+
+      auto style = paint->material;
+      style.x = style.y = style.width = style.height = style.depth = 0;
+      style.edge = 0;
+      std::ranges::fill(style.corners, 0.0F);
+      int pixelWidth, pixelHeight;
+      wlr_output_transformed_resolution(output.wlr(), &pixelWidth, &pixelHeight);
+      const double w = pixelWidth / static_cast<double>(output.wlr()->scale);
+      const double h = pixelHeight / static_cast<double>(output.wlr()->scale);
+      // Align all coincident endpoints to the same physical edge, including the far side of the frame.
+      const auto align = [&](Body b) {
+        const auto snap = [f = style.frame](double value, double logical, double actual) {
+          if (logical == actual || value <= f) {
+            return value;
+          }
+          if (value >= logical - f) {
+            return value - (logical - actual);
+          }
+          return f + (value - f) * (actual - 2 * f) / (logical - 2 * f);
+        };
+        b.left = snap(b.left, width, w);
+        b.right = snap(b.right, width, w);
+        b.top = snap(b.top, height, h);
+        b.bottom = snap(b.bottom, height, h);
+        return b;
+      };
+      std::ranges::transform(obstacles, obstacles.begin(), align);
+      auto sources = parts;
+      std::ranges::sort(sources, {}, [](const Entry* e) { return e->source->id; });
+      for (auto* part : sources) {
+        if (!part->material.frame) {
+          bodies.push_back(align(part->body));
+        }
+      }
+      const auto barCount = bodies.size();
+      for (auto* part : sources) {
+        if (part->material.depth > 0) {
+          bodies.push_back(align(panelBody(part->material)));
+        }
+      }
+      const auto outline = buildOutline(bodies, w, h, style.frame, style.radius, obstacles, bodies.size() - barCount);
+      Region assigned(width, height);
+      // Backings may move below their own content, never across a layer or an obstructing surface.
+      for (auto end = parts.size(); end > 0;) {
+        auto start = end - 1;
+        while (start > 0 && parts[start - 1]->node->parent == parts[start]->node->parent) {
+          auto* lower = parts[start - 1]->node;
+          if (lower->link.next != &parts[start]->node->link
+              && !std::ranges::all_of(std::span(parts).subspan(start, end - start), [&](const Entry* upper) {
+                   return unobstructed(lower, upper->node, upper->material, width, height, false, members);
+                 })) {
+            break;
+          }
+          --start;
+        }
+        auto& anchor = *parts[start];
+        Region clip(width, height);
+        for (auto i = start; i < end; ++i) {
+          auto& part = *parts[i];
+          if (i != start) {
+            part.anchor->hide();
+          }
+          clip.include(part.material);
+          const auto& b = part.body;
+          for (const auto& bend : outline.bends()) {
+            if (!part.material.frame
+                && (b.left > bend.right || b.right < bend.left || b.top > bend.bottom || b.bottom < bend.top)) {
+              continue;
+            }
+            const float dx = padding(style, style.shadow_x), dy = padding(style, style.shadow_y);
+            clip.add(bend.left - dx, bend.top - dy, bend.right + dx, bend.bottom + dy);
+          }
+        }
+        if (start && style.frame && anchor.node->parent != paint->node->parent) {
+          const int f = static_cast<int>(style.frame);
+          if (!pixman_region32_intersect_rect(&clip.pixels, &clip.pixels, f, f, width - 2 * f, height - 2 * f)) {
+            throw std::bad_alloc{};
+          }
+          for (auto i = start; i < end; ++i) {
+            const auto& b = parts[i]->body;
+            clip.add(b.left, b.top, b.right, b.bottom);
+          }
+        }
+        if (!pixman_region32_subtract(&clip.pixels, &clip.pixels, &assigned.pixels)) {
+          throw std::bad_alloc{};
+        }
+        if (pixman_region32_not_empty(&clip.pixels)) {
+          show(output, anchor.layer->scene()->tree, *anchor.anchor, style, width, height, &outline, &clip);
+          if (start && !pixman_region32_union(&assigned.pixels, &assigned.pixels, &clip.pixels)) {
+            throw std::bad_alloc{};
+          }
+        } else {
+          anchor.anchor->hide();
+        }
+        end = start;
+      }
     }
   } // namespace
 
   bool init(wl_display* display) {
-    return wl_global_create(display, &umbriel_shell_material_manager_v1_interface, 2, nullptr, bind) != nullptr;
+    return wl_global_create(display, &umbriel_shell_material_manager_v1_interface, 3, nullptr, bind) != nullptr;
   }
 
   bool active(wlr_surface* surface) {
@@ -729,41 +988,84 @@ namespace umbriel::shellMaterial {
     width = static_cast<int>(std::ceil(static_cast<double>(width) / output.wlr()->scale));
     height = static_cast<int>(std::ceil(static_cast<double>(height) / output.wlr()->scale));
     auto* frame = frameOwner(output);
-    for (auto level : layers) {
-      wlr_scene_node* node;
-      wl_list_for_each(node, &output.layerTree(level)->children, link) {
-        auto* layer = layerFor(node);
-        auto* item = member(layer);
-        if (!item) {
-          continue;
-        }
-        const auto role = item->state().role;
-        if (item->joined
-            || !layer->mapped()
-            || !node->enabled
-            || !drawsMaterial(role)
-            || node->x == std::numeric_limits<int>::min()
-            || node->y == std::numeric_limits<int>::min()) {
-          item->joined = false;
-          item->hide();
-          continue;
-        }
-        auto m = placed(*item, *node, frame);
-        if (role != Role::Detached && !attach(node, *layer, *item, frame, m, width, height) && role == Role::Panel) {
-          if (m.depth <= 0) {
+    std::vector<Entry> entries;
+    try {
+      for (auto level : layers | std::views::reverse) {
+        wlr_scene_node* node;
+        wl_list_for_each(node, &output.layerTree(level)->children, link) {
+          auto* layer = layerFor(node);
+          auto* item = member(layer);
+          if (!item) {
+            continue;
+          }
+          const auto role = item->state().role;
+          int x, y;
+          if (!layer->mapped()
+              || !drawsMaterial(role)
+              || (role == Role::Frame && item != frame)
+              || node->x == std::numeric_limits<int>::min()
+              || node->y == std::numeric_limits<int>::min()
+              || !wlr_scene_node_coords(node, &x, &y)) {
             item->hide();
             continue;
           }
-          m.detached = true;
-          m.reveal = m.depth;
-          // A panel's depth excludes the shadow. Only clip while the body is still opening.
-          const bool horizontal = m.edge < 2;
-          if (m.depth >= (horizontal ? m.height : m.width)) {
-            m.reveal += padding(m, horizontal ? m.shadow_y : m.shadow_x);
-          }
-          m.depth = 0;
+          entries.push_back({node, layer, item, item, placed(*item, *node, frame)});
         }
-        show(output, layer->scene()->tree, *item, m, width, height);
+      }
+      for (std::size_t i = 0; i < entries.size(); ++i) {
+        auto& entry = entries[i];
+        if (entry.absorbed) {
+          continue;
+        }
+        const auto role = entry.source->state().role;
+        if (role == Role::Bar || role == Role::Panel) {
+          attach(entry, std::span(entries).subspan(i + 1), width, height);
+        }
+        const auto mode = entry.source->state().corners;
+        if (mode == Corners::Explicit) {
+          showIndependent(output, entry, width, height);
+          continue;
+        }
+        auto& m = entry.material;
+        if (m.frame) {
+          m.frame = std::min(m.frame, 0.5F * static_cast<float>(std::min(width, height)));
+        } else {
+          entry.body = {
+              std::max(0.0F, m.x),
+              std::max(0.0F, m.y),
+              std::min<float>(width, m.x + m.width),
+              std::min<float>(height, m.y + m.height),
+              {m.corners[0], m.corners[1], m.corners[2], m.corners[3]},
+              mode == Corners::Automatic
+          };
+          if (entry.body.right <= entry.body.left || entry.body.bottom <= entry.body.top) {
+            entry.anchor->hide();
+            continue;
+          }
+        }
+        entry.group = &entry;
+        for (auto& prev : std::span(entries).first(i)) {
+          if (prev.group && connected(prev, entry, width, height)) {
+            root(prev)->group = &entry;
+          }
+        }
+      }
+      for (auto& entry : entries) {
+        if (entry.group) {
+          entry.group = root(entry);
+        }
+      }
+      for (auto& entry : entries) {
+        if (entry.group == &entry) {
+          showGroup(output, entries, &entry, width, height);
+        }
+      }
+    } catch (const std::bad_alloc&) {
+      for (auto& entry : entries) {
+        entry.anchor->hide();
+      }
+      if (!entries.empty()) {
+        wl_client_post_no_memory(wl_resource_get_client(entries.front().anchor->synced.surface->resource));
       }
     }
   }
