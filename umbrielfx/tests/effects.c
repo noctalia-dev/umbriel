@@ -1269,11 +1269,12 @@ enum opaque_cover_layout {
   OPAQUE_COVER_HOLE,
   OPAQUE_COVER_CROPPED,
   OPAQUE_COVER_LOW_OPACITY,
+  OPAQUE_COVER_SMOOTH_CORNER,
   OPAQUE_COVER_LAYOUT_COUNT,
 };
 
 static const char* const opaque_cover_layout_names[OPAQUE_COVER_LAYOUT_COUNT] = {
-    "single", "split", "hole", "cropped", "low-opacity",
+    "single", "split", "hole", "cropped", "low-opacity", "smooth-corner",
 };
 
 // Renders a translucent window over a two-colored background with a transparency-masked blur behind it, and reads
@@ -1283,7 +1284,11 @@ static bool render_opaque_cover_scene(
     struct fixture* fixture, enum opaque_cover_layout layout, bool rounded_clip, bool optimized, bool declare_opaque,
     uint8_t* pixels
 ) {
-  const struct wlr_box window_box = {.x = 1, .y = 1, .width = 9, .height = 8};
+  // A smooth corner still bends the edge past its radius, so that window is large and shows its top edge from there.
+  const bool smooth_corner = layout == OPAQUE_COVER_SMOOTH_CORNER;
+  const struct wlr_box window_box = smooth_corner ? (struct wlr_box){.x = -32, .y = 1, .width = 128, .height = 128}
+                                                  : (struct wlr_box){.x = 1, .y = 1, .width = 9, .height = 8};
+  const int radius = smooth_corner ? 32 : 3;
   const struct wlr_box hole = {.x = 1, .y = 1, .width = 3, .height = 2};
   const float window_color[4] = {0.3f, 0.0f, 0.0f, 1.0f};
   // The cropped window is nearly opaque, with a threshold its bilinear edge falls below. It stays translucent, since
@@ -1327,17 +1332,18 @@ static bool render_opaque_cover_scene(
       wlr_scene_blur_set_clipped_region(
           blur,
           (struct clipped_region){
-              .area = {0, 0, window_box.width, window_box.height}, .corners = corner_radii_all(3), .inside = true
+              .area = {0, 0, window_box.width, window_box.height}, .corners = corner_radii_all(radius), .inside = true
           }
       );
     } else {
-      wlr_scene_blur_set_corner_radius(blur, 3);
+      wlr_scene_blur_set_corner_radius(blur, radius);
     }
 
     struct wlr_scene_buffer* first = NULL;
     switch (layout) {
     case OPAQUE_COVER_SINGLE:
     case OPAQUE_COVER_LOW_OPACITY:
+    case OPAQUE_COVER_SMOOTH_CORNER:
     case OPAQUE_COVER_HOLE: {
       const struct wlr_box no_hole = {0};
       buffers[0] = create_mask_window_buffer(

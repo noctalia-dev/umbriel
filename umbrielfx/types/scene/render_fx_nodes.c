@@ -1,5 +1,6 @@
 #include "types/scene/render_fx_nodes.h"
 
+#include "render/fx_renderer/corner_shape.h"
 #include "render/fx_renderer/effect.h"
 #include "render/fx_renderer/fx_renderer.h"
 #include "types/scene/effects.h"
@@ -69,21 +70,18 @@ static void collect_blur_mask_buffer(struct wlr_scene_buffer* buffer, int sx, in
       .y = col->origin_y + sy - col->data->logical.y,
   };
   scene_node_get_size(&buffer->node, &buf_dst.width, &buf_dst.height);
+  const pixman_box32_t content = {0, 0, buf_dst.width, buf_dst.height};
   transform_node_box(&buf_dst, col->data, &buffer->node);
   enum wl_output_transform buf_transform = wlr_output_transform_invert(buffer->transform);
   buf_transform = wlr_output_transform_compose(buf_transform, col->data->transform);
   // A buffer whose content is opaque throughout writes every pixel of its box into the mask, as long as its
   // opacity keeps alpha at or above the threshold. An opaque region vouches only for the content it shows: a
   // source box cropping the buffer lets the bilinear edge blend in texels outside it, so it counts only uncropped.
-  int width = 0, height = 0;
-  scene_node_get_size(&buffer->node, &width, &height);
   const struct wlr_fbox* src = &buffer->src_box;
   const bool uncropped =
       wlr_fbox_empty(src) || (src->x == 0 && src->y == 0 && src->width == tex->width && src->height == tex->height);
   const bool content_opaque = !fx_get_texture(tex)->has_alpha
-      || (uncropped
-          && pixman_region32_contains_rectangle(&buffer->opaque_region, &(pixman_box32_t){0, 0, width, height})
-              == PIXMAN_REGION_IN);
+      || (uncropped && pixman_region32_contains_rectangle(&buffer->opaque_region, &content) == PIXMAN_REGION_IN);
   if (content_opaque && buffer->opacity >= col->ignore_alpha) {
     pixman_region32_union_rect(
         &col->opaque_cover, &col->opaque_cover, buf_dst.x, buf_dst.y, buf_dst.width, buf_dst.height
@@ -109,9 +107,11 @@ static void collect_blur_mask_buffer(struct wlr_scene_buffer* buffer, int sx, in
       .discard_transparent = false,
   };
 }
+
 // Narrows the opaque cover to the pixels the mask passes for certain. The mask draws apply the blur's clipped
 // region, whose anti-aliased rounded edge can drop a covered pixel below the threshold: only the part of the clip
-// that the edge leaves at full coverage counts, which excludes a square of the largest radius at each corner.
+// that the edge leaves at full coverage counts, which excludes a square at each corner. Smooth corners bend the edge
+// up to FX_SMOOTH_CORNER_EXTENT times the radius, clamped to half the shorter side.
 static void blur_mask_pass_region(
     pixman_region32_t* pass, const pixman_region32_t* cover, const struct clipped_fregion* clipped_region
 ) {
@@ -129,7 +129,9 @@ static void blur_mask_pass_region(
   }
   pixman_region32_intersect_rect(pass, pass, area->x, area->y, area->width, area->height);
   const struct fx_corner_fradii* c = &clipped_region->corners;
-  const int r = ceilf(fmaxf(fmaxf(c->top_left, c->top_right), fmaxf(c->bottom_left, c->bottom_right)));
+  const float radius = fmaxf(fmaxf(c->top_left, c->top_right), fmaxf(c->bottom_left, c->bottom_right));
+  const float half_min = fminf(area->width, area->height) * 0.5f;
+  const int r = ceilf(fminf(radius * (float)FX_SMOOTH_CORNER_EXTENT, half_min));
   if (r <= 0) {
     return;
   }
@@ -362,10 +364,9 @@ void render_blur_entry(
       .ignore_alpha = blur->ignore_alpha,
   };
   pixman_region32_init(&mask_col.opaque_cover);
-  // Output pixels the mask is certain to pass, where the stencil is set without drawing the mask.
+  // Output pixels the mask is certain to pass, which the composite draws without the stencil.
   pixman_region32_t mask_pass;
   pixman_region32_init(&mask_pass);
-  bool has_mask_pass = false;
   if (mask != NULL && blur->ignore_alpha > 0.0f) {
     struct wlr_scene_surface* mask_surface = wlr_scene_surface_try_from_buffer(mask);
     mask_col.root_surface = mask_surface != NULL ? mask_surface->surface : NULL;
@@ -384,8 +385,7 @@ void render_blur_entry(
         mask_col.items[i].clip_box = &mask_col.clip_boxes[i];
         mask_col.items[i].base.alpha = &mask_col.opacities[i];
       }
-      has_mask_pass = mask_col.count > 0 && pixman_region32_not_empty(&mask_col.opaque_cover);
-      if (has_mask_pass) {
+      if (mask_col.count > 0) {
         blur_mask_pass_region(&mask_pass, &mask_col.opaque_cover, &blur_clipped_region);
       }
     }
@@ -458,7 +458,7 @@ void render_blur_entry(
       .mask_textures = mask_col.items,
       .mask_texture_count = mask_col.count,
       .unmasked_box = unmasked_box,
-      .mask_pass_region = has_mask_pass ? &mask_pass : NULL,
+      .mask_pass_region = pixman_region32_not_empty(&mask_pass) ? &mask_pass : NULL,
       .use_optimized_blur = blur->should_only_blur_bottom_layer && !(data->capture_exclusion && data->effect_capture),
       .blur_data = &scene->blur_data,
       .ignore_alpha = mask != NULL ? blur->ignore_alpha : 0.0f,
