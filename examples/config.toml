@@ -299,6 +299,12 @@ numlock_toggle = true
 "Mod+Equal" = "window-modify-primary-extent +0.02"
 "Mod+Ctrl+Minus" = "window-modify-secondary-extent -0.02"
 "Mod+Ctrl+Equal" = "window-modify-secondary-extent +0.02"
+# Optional: move a shared tile divider by 20 logical pixels, regardless of which side is focused.
+# Choose a different shortcut for workspace-return-home if you enable Mod+Ctrl+H here.
+# "Mod+Ctrl+H" = "window-resize-split -20 0"
+# "Mod+Ctrl+J" = "window-resize-split 0 20"
+# "Mod+Ctrl+K" = "window-resize-split 0 -20"
+# "Mod+Ctrl+L" = "window-resize-split 20 0"
 "Mod+Comma" = "window-consume-left"
 "Mod+Period" = "window-consume-right"
 "Mod+Ctrl+Comma" = "window-consume-from-left"
