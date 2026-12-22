@@ -609,6 +609,7 @@ blur_optimized = false
 # all_workspaces = true
 # all_outputs = true
 # workspace_strip = true # Live workspace miniatures: click to switch, drop a card to move it.
+# strip_size = 1.0 # Scale on the built-in miniature size (0.25-4.0).
 #
 # [overview.switcher]
 # style = "carousel" # carousel, grid, compact or icons

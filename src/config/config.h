@@ -1284,6 +1284,10 @@ namespace umbriel {
         // Live miniatures of the output's workspaces along its workspace-axis edge: click to switch, drop a card to
         // move its window.
         bool workspaceStrip = true;
+        // Scale on the built-in strip miniature size (1.0 reproduces the 90px row height / 160px column width).
+        // Layout still shrinks the strip to fit every workspace, so a larger value only grows miniatures when the
+        // output has room for them.
+        double stripSize = 1.0;
         bool operator==(const Spread&) const = default;
       } spread;
       struct Switcher {

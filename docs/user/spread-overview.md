@@ -45,6 +45,7 @@ Pinned and minimized windows are included. Attached dialogs appear with their pa
 all_workspaces = true
 all_outputs = true
 workspace_strip = true
+strip_size = 1.0
 ```
 
 | Key               | Default | Description                                                                                                   |
@@ -52,6 +53,7 @@ workspace_strip = true
 | `all_workspaces`  | `true`  | Include every workspace. `false` includes only the active workspace on each output, with its pinned windows.  |
 | `all_outputs`     | `true`  | Gather windows from every output onto the invoking one. `false` spreads each output's windows on that output. |
 | `workspace_strip` | `true`  | Show a live miniature of each of the output's workspaces along its edge.                                      |
+| `strip_size`      | `1.0`   | Scale on the built-in miniature size (0.25–4.0). The strip still shrinks to fit every workspace.              |
 
 Windows left out fade into the wallpaper during entry and return during dismissal.
 
