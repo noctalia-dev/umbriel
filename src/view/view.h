@@ -261,6 +261,7 @@ namespace umbriel {
     int decorationBorderWidth() const { return m_decoration.borderWidth(); }
     int decorationOuterBorderWidth() const { return m_decoration.outerBorderWidth(); }
     int decorationCornerRadius() const { return m_decoration.cornerRadius(); }
+    std::uint32_t decorationAttachedEdges() const { return m_decoration.attachedEdges(); }
     // Padding of this window's border preset, 0 without one.
     int borderEffectPadding() const { return m_effects.borderPadding(); }
     bool borderUnfocused();

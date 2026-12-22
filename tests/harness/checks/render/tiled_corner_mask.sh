@@ -119,6 +119,31 @@ check_layout dwindle
 check_layout master
 check_layout scrolling
 
+# Overview must also fill the attached corner wedge between touching tiles.
+"$UMBRIEL" msg workspace-set-layout dwindle > /dev/null
+"$UMBRIEL" settle
+"$UMBRIEL" msg overview-open > /dev/null
+"$UMBRIEL" settle
+grim -o HEADLESS-1 "$SCREENSHOT"
+
+read -r ox oy ow oh <<< "$("$UMBRIEL_PIXEL_PROBE" "$SCREENSHOT" bbox 'r > 0.8 && g < 0.1 && b < 0.1')"
+if (( ow < 50 || oh < 50 )); then
+  echo "[overview] unfocused tile border not found: bbox=($ox,$oy,$ow,$oh)"
+  exit 1
+fi
+ov_seam_x=$((ox + ow - 1))
+ov_seam_y=$oy
+ov_seam_px=$(sample "$ov_seam_x" "$ov_seam_y")
+read -r osr osg osb <<< "$ov_seam_px"
+echo "[overview] bbox=($ox,$oy,$ow,$oh) seam($ov_seam_x,$ov_seam_y)=$ov_seam_px"
+if (( osr < 115 || osr > 140 || osg > 5 || osb > 5 )); then
+  echo "[overview] attached corner wedge did not fill with opaque darkened unfocused border: seam=$ov_seam_px"
+  exit 1
+fi
+
+"$UMBRIEL" msg overview-close > /dev/null
+"$UMBRIEL" settle
+
 # Non-zero gap must remove the mask so the corner returns to raw wallpaper.
 sed -i 's/^gap = 0$/gap = 8/' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null

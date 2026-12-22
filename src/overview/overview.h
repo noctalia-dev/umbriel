@@ -273,6 +273,7 @@ namespace umbriel {
       // live on the view's surface tree.
       wlr_scene_tree* surfaceTree = nullptr;
       wlr_scene_rect* shade = nullptr;
+      wlr_scene_rect* cornerMask = nullptr;
       wlr_scene_border* border = nullptr;
       int borderPadding = 0; // effect padding the ring was last laid out with, scaled
       SurfaceBlur blur;
