@@ -34,6 +34,8 @@ namespace umbriel {
       int size;
       std::array<float, 4> tint;
       Clock::time_point lastUsed;
+      // Set for icons from the helper, whose theme can change without notice.
+      Clock::time_point requested = Clock::time_point::max();
       wlr_buffer* buffer = nullptr;
       ~Entry();
     };
@@ -48,5 +50,6 @@ namespace umbriel {
     int m_pipe = -1;
     _cairo_surface* m_surface = nullptr;
     size_t m_received = 0;
+    bool m_warnedMissing = false;
   };
 } // namespace umbriel
