@@ -196,9 +196,23 @@ namespace umbriel {
   wlr_fbox View::openingInsetBox(const wlr_fbox& box) const {
     wlr_fbox presented = box;
     if (minimizeInsetActive()) {
+      const double progress = std::clamp(m_fade.current(), 0.0, 1.0);
+      const double scale = config().animation.windowsMinimize.scale;
+      if (m_minimizeTarget && scale < 1.0 && box.width > 0 && box.height > 0) {
+        // Shrink until the box fits inside the target while its center travels to the target's.
+        const wlr_box& target = *m_minimizeTarget;
+        const double fit = std::min({target.width / box.width, target.height / box.height, 1.0});
+        const double factor = std::lerp(fit, 1.0, progress);
+        const double centerX = std::lerp(target.x + (target.width / 2.0), box.x + (box.width / 2.0), progress);
+        const double centerY = std::lerp(target.y + (target.height / 2.0), box.y + (box.height / 2.0), progress);
+        presented.width = std::max(1.0, box.width * factor);
+        presented.height = std::max(1.0, box.height * factor);
+        presented.x = centerX - (presented.width / 2.0);
+        presented.y = centerY - (presented.height / 2.0);
+        return presented;
+      }
       // Scale the box about the bottom center of the usable area, from `scale` up to rest; 1.0 leaves it in place.
-      const double factor =
-          std::lerp(config().animation.windowsMinimize.scale, 1.0, std::clamp(m_fade.current(), 0.0, 1.0));
+      const double factor = std::lerp(scale, 1.0, progress);
       const wlr_box usable = floatingUsableArea();
       const double pointX = usable.x + (usable.width / 2.0);
       const double pointY = usable.y + usable.height;
@@ -273,6 +287,7 @@ namespace umbriel {
       dropOpeningInset();
       m_fade.snap(m_minimized ? 1.0 : 0.0);
       m_minimizeFade = true;
+      m_minimizeTarget = minimizeRectangle();
     }
     m_customFade = false;
     const auto& minimize = config().animation.windowsMinimize;

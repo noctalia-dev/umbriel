@@ -8,6 +8,8 @@
 // LAYER_CONTROL enables stdin commands: frames LABEL COUNT, color LABEL AARRGGBB, child-color LABEL AARRGGBB,
 // child-move LABEL X Y, and margins LABEL TOP RIGHT BOTTOM LEFT. Each prints done after its frame callbacks arrive.
 // unmap LABEL and map LABEL unmap the surface and map it again; they print nothing.
+// rectangle LABEL TITLE X Y WIDTH HEIGHT sets the foreign-toplevel rectangle of the window TITLE on this surface, as a
+// dock does for its icons, and prints done once the compositor has it.
 // popup-resize LABEL WIDTH HEIGHT overlaps two reposition requests and waits for its own token before redrawing.
 // `commit-on-stdin` prints waiting and holds the initial commit until a line arrives on stdin, so a check can map the
 // surface right after another request, as a shell OSD does.
@@ -18,6 +20,7 @@
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #undef namespace
 
+#include "wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 #include <algorithm>
@@ -51,8 +54,17 @@ namespace {
     int height = 0;
   };
 
+  struct Toplevel {
+    zwlr_foreign_toplevel_handle_v1* handle = nullptr;
+    std::string title;
+  };
+
   struct State {
     wl_display* display = nullptr;
+    wl_registry* registry = nullptr;
+    uint32_t toplevelManagerName = 0;
+    zwlr_foreign_toplevel_manager_v1* toplevelManager = nullptr;
+    std::vector<std::unique_ptr<Toplevel>> toplevels;
     wl_compositor* compositor = nullptr;
     wl_shm* shm = nullptr;
     wl_subcompositor* subcompositor = nullptr;
@@ -120,6 +132,60 @@ namespace {
       .name = outputName,
       .description = outputDescription,
   };
+
+  void toplevelTitle(void* data, zwlr_foreign_toplevel_handle_v1*, const char* title) {
+    static_cast<Toplevel*>(data)->title = title;
+  }
+  void toplevelString(void*, zwlr_foreign_toplevel_handle_v1*, const char*) {}
+  void toplevelOutput(void*, zwlr_foreign_toplevel_handle_v1*, wl_output*) {}
+  void toplevelState(void*, zwlr_foreign_toplevel_handle_v1*, wl_array*) {}
+  void toplevelDone(void*, zwlr_foreign_toplevel_handle_v1*) {}
+  void toplevelParent(void*, zwlr_foreign_toplevel_handle_v1*, zwlr_foreign_toplevel_handle_v1*) {}
+
+  constexpr zwlr_foreign_toplevel_handle_v1_listener kToplevelListener = {
+      .title = toplevelTitle,
+      .app_id = toplevelString,
+      .output_enter = toplevelOutput,
+      .output_leave = toplevelOutput,
+      .state = toplevelState,
+      .done = toplevelDone,
+      .closed = toplevelDone,
+      .parent = toplevelParent,
+  };
+
+  void managerToplevel(void* data, zwlr_foreign_toplevel_manager_v1*, zwlr_foreign_toplevel_handle_v1* handle) {
+    auto toplevel = std::make_unique<Toplevel>();
+    toplevel->handle = handle;
+    zwlr_foreign_toplevel_handle_v1_add_listener(handle, &kToplevelListener, toplevel.get());
+    static_cast<State*>(data)->toplevels.push_back(std::move(toplevel));
+  }
+  void managerFinished(void*, zwlr_foreign_toplevel_manager_v1*) {}
+
+  constexpr zwlr_foreign_toplevel_manager_v1_listener kManagerListener = {
+      .toplevel = managerToplevel,
+      .finished = managerFinished,
+  };
+
+  bool setRectangle(State& state, const std::string& title, int x, int y, int width, int height) {
+    if (state.toplevelManager == nullptr) {
+      if (state.toplevelManagerName == 0) {
+        return false;
+      }
+      state.toplevelManager = static_cast<zwlr_foreign_toplevel_manager_v1*>(
+          wl_registry_bind(state.registry, state.toplevelManagerName, &zwlr_foreign_toplevel_manager_v1_interface, 3)
+      );
+      zwlr_foreign_toplevel_manager_v1_add_listener(state.toplevelManager, &kManagerListener, &state);
+    }
+    if (wl_display_roundtrip(state.display) < 0) {
+      return false;
+    }
+    const auto toplevel = std::ranges::find_if(state.toplevels, [&](const auto& t) { return t->title == title; });
+    if (toplevel == state.toplevels.end()) {
+      return false;
+    }
+    zwlr_foreign_toplevel_handle_v1_set_rectangle((*toplevel)->handle, state.surface, x, y, width, height);
+    return wl_display_roundtrip(state.display) >= 0;
+  }
 
   Buffer createBuffer(State& state, int width, int height) {
     Buffer buffer{.width = width, .height = height};
@@ -260,6 +326,18 @@ namespace {
       // An unmapped layer surface starts over: an empty commit asks for a new configure.
       wl_surface_commit(state.surface);
       return;
+    } else if (action == "rectangle") {
+      std::string title;
+      int x = 0;
+      int y = 0;
+      int width = 0;
+      int height = 0;
+      command >> title >> x >> y >> width >> height;
+      if (!command.fail() && setRectangle(state, title, x, y, width, height)) {
+        std::println("done {}", state.commandLabel);
+        return;
+      }
+      command.setstate(std::ios::failbit);
     } else if (action == "margins") {
       int top = 0;
       int right = 0;
@@ -574,6 +652,8 @@ namespace {
     } else if (std::strcmp(interface, wl_seat_interface.name) == 0) {
       state.seat = static_cast<wl_seat*>(wl_registry_bind(registry, name, &wl_seat_interface, std::min(version, 5U)));
       wl_seat_add_listener(state.seat, &kSeatListener, &state);
+    } else if (std::strcmp(interface, zwlr_foreign_toplevel_manager_v1_interface.name) == 0) {
+      state.toplevelManagerName = name;
     } else if (std::strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0) {
       state.layerShell = static_cast<zwlr_layer_shell_v1*>(
           wl_registry_bind(registry, name, &zwlr_layer_shell_v1_interface, std::min(version, 4U))
@@ -684,6 +764,7 @@ int main(int argc, char** argv) {
     return EXIT_FAILURE;
   }
   wl_registry* registry = wl_display_get_registry(state.display);
+  state.registry = registry;
   wl_registry_add_listener(registry, &kRegistryListener, &state);
   wl_display_roundtrip(state.display);
   wl_display_roundtrip(state.display);
@@ -802,6 +883,12 @@ int main(int argc, char** argv) {
   }
   if (state.wmBase != nullptr) {
     xdg_wm_base_destroy(state.wmBase);
+  }
+  for (const auto& toplevel : state.toplevels) {
+    zwlr_foreign_toplevel_handle_v1_destroy(toplevel->handle);
+  }
+  if (state.toplevelManager != nullptr) {
+    zwlr_foreign_toplevel_manager_v1_destroy(state.toplevelManager);
   }
   zwlr_layer_surface_v1_destroy(state.layerSurface);
   wl_surface_destroy(state.surface);
