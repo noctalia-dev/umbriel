@@ -444,7 +444,7 @@ namespace umbriel {
     // Take `view` out of the layout while holding visible lanes still.
     void detachFromLayout(View* view);
     // Snap or animate every tiled member of the layout into its slot from wherever it is presented now.
-    void applyTiledMotion(const wlr_box& usable, bool animate);
+    void applyTiledMotion(const wlr_box& usable, bool animate, double releasedScrollOffset = 0.0);
     void startLayoutTimelines(double positionSpeed, double sizeSpeed);
     // Advances a motion held for its clients' redraw; true while it still holds.
     bool tickLayoutMotionWait(double nowMsec);

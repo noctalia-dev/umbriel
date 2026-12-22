@@ -2,15 +2,16 @@
 
 namespace umbriel {
 
-  BorderRing
-  makeBorderRing(int contentWidth, int contentHeight, int outerRadius, int innerWidth, int outerWidth, int padding) {
-    const int thickness = innerWidth + outerWidth;
+  BorderRing makeBorderRing(
+      int contentWidth, int contentHeight, int outerRadius, float innerWidth, float outerWidth, int padding
+  ) {
+    const float thickness = innerWidth + outerWidth;
     // One transparent logical pixel gives fractional outer coverage a fragment
     // to land in instead of clipping it at the scene box.
-    const int renderMargin = thickness > 0 ? 1 : 0;
-    const int extent = thickness + renderMargin + (padding > 0 ? padding : 0);
-    const int innerRadius = nestedRadius(outerRadius, thickness);
-    const int seamRadius = nestedRadius(outerRadius, outerWidth);
+    const int renderMargin = thickness > 0.0F ? 1 : 0;
+    const int extent = static_cast<int>(std::ceil(thickness)) + renderMargin + (padding > 0 ? padding : 0);
+    const int innerRadius = nestedRadius(outerRadius, static_cast<int>(std::lround(thickness)));
+    const int seamRadius = nestedRadius(outerRadius, static_cast<int>(std::lround(outerWidth)));
     return {
         .box = {-extent, -extent, contentWidth + 2 * extent, contentHeight + 2 * extent},
         .hole = {extent, extent, contentWidth, contentHeight},
@@ -33,8 +34,8 @@ namespace umbriel {
   }
 
   BorderRing makeFrameRing(
-      int contentWidth, int contentHeight, const ChromeFrame& frame, int outerRadius, int innerWidth, int outerWidth,
-      int padding
+      int contentWidth, int contentHeight, const ChromeFrame& frame, int outerRadius, float innerWidth,
+      float outerWidth, int padding
   ) {
     const FrameExtension wrapped = frame.borderExtension();
     BorderRing ring = makeBorderRing(

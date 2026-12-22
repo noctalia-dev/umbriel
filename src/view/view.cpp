@@ -1146,13 +1146,13 @@ namespace umbriel {
     syncFractionalPresentation();
   }
 
-  void View::setScenePosition(double x, double y) {
+  void View::setScenePosition(double x, double y, std::optional<int> anchorX, std::optional<int> anchorY) {
     // An attached dialog's frame offset belongs to its parent's layoutAttachments().
     if (attached()) {
       return;
     }
-    const int ix = static_cast<int>(std::lround(x));
-    const int iy = static_cast<int>(std::lround(y));
+    const int ix = anchorX.value_or(static_cast<int>(std::lround(x)));
+    const int iy = anchorY.value_or(static_cast<int>(std::lround(y)));
     m_fractionalX = x - ix;
     m_fractionalY = y - iy;
     wlr_scene_node_set_position(&m_sceneTree->node, ix, iy);

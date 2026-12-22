@@ -7,6 +7,7 @@
 #include "util/array.h"
 
 #include <assert.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/param.h>
@@ -29,11 +30,11 @@ struct wlr_scene_border* wlr_scene_border_create(
 }
 
 void wlr_scene_border_set_geometry(
-    struct wlr_scene_border* border, int width, int height, int inner_width, int outer_width,
+    struct wlr_scene_border* border, int width, int height, float inner_width, float outer_width,
     struct clipped_region clipped_region, struct fx_corner_radii seam_corners, struct fx_corner_radii outer_corners
 ) {
   assert(width >= 0 && height >= 0);
-  assert(inner_width >= 0 && outer_width >= 0);
+  assert(isfinite(inner_width) && isfinite(outer_width) && inner_width >= 0.0f && outer_width >= 0.0f);
   assert(!clipped_region.inside);
   if (border->width == width
       && border->height == height
@@ -132,6 +133,14 @@ void wlr_scene_border_set_colors(
   scene_damage_outputs(scene, &damage);
   pixman_region32_fini(&damage);
   pixman_region32_fini(&interior);
+}
+
+void wlr_scene_border_set_continuous_sampling(struct wlr_scene_border* border, bool enabled) {
+  if (border->continuous_sampling == enabled) {
+    return;
+  }
+  border->continuous_sampling = enabled;
+  scene_node_update(&border->node, NULL);
 }
 
 inline void wlr_scene_rect_set_corner_radius(struct wlr_scene_rect* rect, int corner_radius) {

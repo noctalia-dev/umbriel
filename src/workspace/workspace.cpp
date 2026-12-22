@@ -1638,6 +1638,9 @@ namespace umbriel {
     Overview* overview = m_server->overview();
     const bool overviewActive = overview != nullptr && overview->active();
     if (!m_active && !m_inSwitchTransition && !overviewActive) {
+      if (ScrollingLayout* scrolling = scrollingLayout(); scrolling != nullptr) {
+        static_cast<void>(scrolling->consumeReleasedScrollOffset());
+      }
       for (const ResizeRequest& request : resizeRequests) {
         request.view->requestTiledSize(request.width, request.height);
       }
@@ -1753,6 +1756,12 @@ namespace umbriel {
         || usable.height != m_lastArrangeUsable.height;
     m_lastArrangeUsable = usable;
 
+    double releasedScrollOffset = 0.0;
+    const bool verticalScroll = scrollingVertical();
+    if (ScrollingLayout* scrolling = scrollingLayout(); scrolling != nullptr) {
+      releasedScrollOffset = scrolling->consumeReleasedScrollOffset();
+    }
+
     // Fullscreen and floating views position themselves. Established tiled members share windows_move below, while an
     // opening tiled lifecycle view is presented directly at its final slot.
     for (View* view : m_views) {
@@ -1770,6 +1779,17 @@ namespace umbriel {
           continue;
         }
         if (animate) {
+          if (releasedScrollOffset != 0.0
+              && view->tiled()
+              && m_layout->columnOf(view) >= 0
+              && view->positioned()
+              && (view->onActiveWorkspace() || overviewActive)) {
+            const double startX = view->layoutX() + view->m_fractionalX + (verticalScroll ? 0.0 : releasedScrollOffset);
+            const double startY = view->layoutY() + view->m_fractionalY + (verticalScroll ? releasedScrollOffset : 0.0);
+            view->setScenePosition(startX, startY);
+            view->m_posX.snap(startX);
+            view->m_posY.snap(startY);
+          }
           view->animateTo(target.x, target.y);
         } else {
           view->setPosition(target.x, target.y);
@@ -1786,7 +1806,7 @@ namespace umbriel {
         syncViewPresentation(view);
       }
     }
-    applyTiledMotion(usable, animate);
+    applyTiledMotion(usable, animate, releasedScrollOffset);
   }
 
   namespace {
@@ -1858,9 +1878,10 @@ namespace umbriel {
 
   } // namespace
 
-  void Workspace::applyTiledMotion(const wlr_box& usable, bool animate) {
+  void Workspace::applyTiledMotion(const wlr_box& usable, bool animate, double releasedScrollOffset) {
     const Overview* overview = m_server->overview();
     const bool overviewActive = overview != nullptr && overview->active();
+    const bool verticalScroll = scrollingVertical();
 
     struct Member {
       View* view;
@@ -1894,18 +1915,34 @@ namespace umbriel {
         view->presentTiledBox(slot);
         continue;
       }
-      const wlr_box from = presentedFrom
+      wlr_box from = presentedFrom
           ? wlr_box{
                 static_cast<int>(std::lround(presentedFrom->x)), static_cast<int>(std::lround(presentedFrom->y)),
                 static_cast<int>(std::lround(presentedFrom->width)), static_cast<int>(std::lround(presentedFrom->height)),
             }
           : wlr_box{.x = view->layoutX(), .y = view->layoutY(), .width = presented.width, .height = presented.height};
+      std::optional<wlr_fbox> effectivePresentedFrom = presentedFrom;
+      if (releasedScrollOffset != 0.0 && positioned) {
+        effectivePresentedFrom = wlr_fbox{
+            .x = (presentedFrom ? presentedFrom->x : static_cast<double>(from.x))
+                + (verticalScroll ? 0.0 : releasedScrollOffset),
+            .y = (presentedFrom ? presentedFrom->y : static_cast<double>(from.y))
+                + (verticalScroll ? releasedScrollOffset : 0.0),
+            .width = presentedFrom ? presentedFrom->width : static_cast<double>(from.width),
+            .height = presentedFrom ? presentedFrom->height : static_cast<double>(from.height),
+        };
+        if (verticalScroll) {
+          from.y = static_cast<int>(std::lround(effectivePresentedFrom->y));
+        } else {
+          from.x = static_cast<int>(std::lround(effectivePresentedFrom->x));
+        }
+      }
       const wlr_box to = slot;
       members.push_back({
           .view = view,
           .from = positioned ? from : wlr_box{},
           .to = to,
-          .presentedFrom = positioned ? presentedFrom : std::nullopt,
+          .presentedFrom = positioned ? effectivePresentedFrom : std::nullopt,
           .opening = opening,
       });
     }
@@ -2015,7 +2052,8 @@ namespace umbriel {
     }
 
     // A running or held motion heading for the same layout keeps going; anything else restarts from the current boxes.
-    if ((m_motion.progress.animating() || m_motion.size.animating() || m_motion.waiting)
+    if (releasedScrollOffset == 0.0
+        && (m_motion.progress.animating() || m_motion.size.animating() || m_motion.waiting)
         && !views.empty()
         && views.size() == m_motion.views.size()) {
       bool same = true;
@@ -2128,11 +2166,22 @@ namespace umbriel {
       if (resized && wait && m_motion.animateAfterWait) {
         entry.view->beginResizeCrossfade();
       }
-      if (entry.presentedFrom) {
-        entry.view->presentTiledBox(*entry.presentedFrom);
-      } else {
-        entry.view->presentTiledBox(entry.from);
-      }
+      const std::optional<int> anchorX =
+          !wait && (entry.presentedFrom ? entry.presentedFrom->width : entry.from.width) == entry.to.width
+          ? std::optional<int>{entry.to.x}
+          : std::nullopt;
+      const std::optional<int> anchorY =
+          !wait && (entry.presentedFrom ? entry.presentedFrom->height : entry.from.height) == entry.to.height
+          ? std::optional<int>{entry.to.y}
+          : std::nullopt;
+      const wlr_fbox initialBox = entry.presentedFrom ? *entry.presentedFrom
+                                                      : wlr_fbox{
+                                                            .x = static_cast<double>(entry.from.x),
+                                                            .y = static_cast<double>(entry.from.y),
+                                                            .width = static_cast<double>(entry.from.width),
+                                                            .height = static_cast<double>(entry.from.height),
+                                                        };
+      entry.view->presentTiledBox(initialBox, anchorX, anchorY);
       if (wait && resized && m_motion.animateAfterWait) {
         entry.view->syncAnimationEffects();
       }
@@ -2296,10 +2345,21 @@ namespace umbriel {
     const SceneUpdateBatch batch(m_server->scene());
     for (const LayoutMotion::ViewEntry& entry : m_motion.views) {
       if (entry.view->mapped() && m_layout->columnOf(entry.view) >= 0) {
-        entry.view->presentTiledBox(interpolatePresentationBox(
-            entry.from, entry.to, position, size, scale, outputBox, outputPixelWidth, outputPixelHeight,
-            entry.presentedFrom ? &*entry.presentedFrom : nullptr
-        ));
+        const std::optional<int> anchorX =
+            (entry.presentedFrom ? entry.presentedFrom->width : entry.from.width) == entry.to.width
+            ? std::optional<int>{entry.to.x}
+            : std::nullopt;
+        const std::optional<int> anchorY =
+            (entry.presentedFrom ? entry.presentedFrom->height : entry.from.height) == entry.to.height
+            ? std::optional<int>{entry.to.y}
+            : std::nullopt;
+        entry.view->presentTiledBox(
+            interpolatePresentationBox(
+                entry.from, entry.to, position, size, scale, outputBox, outputPixelWidth, outputPixelHeight,
+                entry.presentedFrom ? &*entry.presentedFrom : nullptr
+            ),
+            anchorX, anchorY
+        );
         if (m_motion.size.animating()) {
           entry.view->syncAnimationEffects();
         }
@@ -2461,7 +2521,7 @@ namespace umbriel {
     const int position = (vertical ? outputBox.y : outputBox.x)
         + scrolling->columnX(column, scrollViewportExtent())
         + m_layoutConfig.edgePad
-        - static_cast<int>(std::lround(scrolling->scroll()));
+        - scrolling->scrollPresentationBase();
     if (vertical) {
       outputBox.y = position;
     } else {
@@ -3459,12 +3519,12 @@ namespace umbriel {
     m_slideFractionX = x - m_slideOffsetX;
     m_slideFractionY = y - m_slideOffsetY;
     if (m_tree != nullptr) {
-      wlr_scene_node_set_position(&m_tree->node, m_slideOffsetX, m_slideOffsetY);
-      wlr_scene_node_set_fractional_transform(&m_tree->node, m_slideFractionX, m_slideFractionY, 1.0, 1.0);
+      wlr_scene_node_set_position(&m_tree->node, 0, 0);
+      wlr_scene_node_set_fractional_transform(&m_tree->node, x, y, 1.0, 1.0);
     }
     if (m_fullscreenTree != nullptr) {
-      wlr_scene_node_set_position(&m_fullscreenTree->node, m_slideOffsetX, m_slideOffsetY);
-      wlr_scene_node_set_fractional_transform(&m_fullscreenTree->node, m_slideFractionX, m_slideFractionY, 1.0, 1.0);
+      wlr_scene_node_set_position(&m_fullscreenTree->node, 0, 0);
+      wlr_scene_node_set_fractional_transform(&m_fullscreenTree->node, x, y, 1.0, 1.0);
     }
     for (View* view : m_views) {
       if (!view->pinned() && view->mapped()) {

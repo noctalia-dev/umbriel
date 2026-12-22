@@ -59,7 +59,9 @@ namespace umbriel {
     void setInteractiveScroll(double scroll);
     // Returns true if the presentation needs updating to remove a remainder.
     bool settleScroll();
+    int scrollPresentationBase() const;
     double scrollPresentationOffset() const;
+    double consumeReleasedScrollOffset();
     bool centerColumn(int columnIndex, int viewportPrimary);
     // Clamps the offset into [0, maxScroll]. A centered rest may lie outside that range, but only as far as centering
     // the first or last column does.
@@ -183,6 +185,9 @@ namespace umbriel {
     std::vector<Column> m_columns;
     std::vector<Target> m_targets;
     double m_scroll = 0;
+    double m_releasedScrollOffset = 0.0;
+    int m_interactiveScrollAnchor = 0;
+    bool m_interactiveScroll = false;
     bool m_centeredRest = false;
     // Whether that rest came from the centering policy rather than from a column-center the user asked for.
     bool m_policyCenteredRest = false;

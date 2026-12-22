@@ -730,28 +730,31 @@ namespace umbriel {
 
   void View::presentTiledBox(const wlr_box& box) { presentTiledBox(fractionalBox(box)); }
 
-  void View::presentTiledBox(const wlr_fbox& box) {
+  void View::presentTiledBox(const wlr_fbox& box, std::optional<int> anchorX, std::optional<int> anchorY) {
     m_presentedTiledBox = box;
-    presentBox(box);
+    presentBox(box, anchorX, anchorY);
   }
 
   void View::placePresentedBox(const wlr_box& box) { placePresentedBox(fractionalBox(box)); }
 
-  void View::placePresentedBox(const wlr_fbox& box) {
+  void View::placePresentedBox(const wlr_fbox& box, std::optional<int> anchorX, std::optional<int> anchorY) {
     const wlr_fbox presented = openingInsetBox(box);
-    setScenePosition(presented.x, presented.y);
+    setScenePosition(
+        presented.x, presented.y, presented.width == box.width ? anchorX : std::nullopt,
+        presented.height == box.height ? anchorY : std::nullopt
+    );
     m_presentation.setSize(presented.width, presented.height);
   }
 
   void View::presentBox(const wlr_box& box) { presentBox(fractionalBox(box)); }
 
-  void View::presentBox(const wlr_fbox& box) {
+  void View::presentBox(const wlr_fbox& box, std::optional<int> anchorX, std::optional<int> anchorY) {
     if ((tiledOpeningActive() || fullscreenOpeningActive() || floatingOpeningActive()) && m_presentation.animating()) {
       // windows_in owns lifecycle composition. A resize tween started by the admitting arrange would otherwise win
       // shader selection and apply a second windows_move over the workspace-owned logical presentation.
       m_presentation.setRegion(m_presentation.width(), m_presentation.height());
     }
-    placePresentedBox(box);
+    placePresentedBox(box, anchorX, anchorY);
     applyPresentedSize();
     if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
       overview->onViewPresentationChanged(this);
