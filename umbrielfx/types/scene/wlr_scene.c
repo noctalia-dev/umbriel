@@ -402,13 +402,6 @@ static void scene_node_logical_opaque_region(
     pixman_region32_fini(opaque);
     pixman_region32_init_rect(opaque, x, y, width, height);
 
-    // subtract corners from opaque region
-    if (!fx_corner_radii_is_empty(&scene_rect->corners)) {
-      pixman_region32_t corners = create_corner_location_region(scene_rect->corners, x, y, width, height);
-      pixman_region32_subtract(opaque, opaque, &corners);
-      pixman_region32_fini(&corners);
-    }
-
     // subtract clipped area from opaque region
     if (!wlr_box_empty(&scene_rect->clipped_region.area)) {
       struct wlr_box* clipped = &scene_rect->clipped_region.area;
@@ -416,11 +409,6 @@ static void scene_node_logical_opaque_region(
       pixman_region32_init_rect(&clipped_region, clipped->x + x, clipped->y + y, clipped->width, clipped->height);
       if (scene_rect->clipped_region.inside) {
         pixman_region32_intersect(opaque, opaque, &clipped_region);
-        pixman_region32_t corners = create_corner_location_region(
-            scene_rect->clipped_region.corners, clipped->x + x, clipped->y + y, clipped->width, clipped->height
-        );
-        pixman_region32_subtract(opaque, opaque, &corners);
-        pixman_region32_fini(&corners);
       } else {
         pixman_region32_subtract(opaque, opaque, &clipped_region);
       }
@@ -450,21 +438,12 @@ static void scene_node_logical_opaque_region(
       pixman_region32_init_rect(opaque, x, y, width, height);
     }
 
-    // The draw is confined to the corner box and rounded at its corners, so
-    // neither the part outside it nor the area under an arc is opaque.
-    struct wlr_box arc_box = {x, y, width, height};
-    if (!wlr_box_empty(&scene_buffer->corner_box)) {
-      arc_box = scene_buffer->corner_box;
-      arc_box.x += x;
-      arc_box.y += y;
-      pixman_region32_intersect_rect(opaque, opaque, arc_box.x, arc_box.y, arc_box.width, arc_box.height);
-    }
-
-    if (!fx_corner_radii_is_empty(&scene_buffer->corners)) {
-      pixman_region32_t corners =
-          create_corner_location_region(scene_buffer->corners, arc_box.x, arc_box.y, arc_box.width, arc_box.height);
-      pixman_region32_subtract(opaque, opaque, &corners);
-      pixman_region32_fini(&corners);
+    // The draw is confined to the corner box, so the part outside it is not opaque.
+    const struct wlr_box* corner_box = &scene_buffer->corner_box;
+    if (!wlr_box_empty(corner_box)) {
+      pixman_region32_intersect_rect(
+          opaque, opaque, corner_box->x + x, corner_box->y + y, corner_box->width, corner_box->height
+      );
     }
 
     return;
@@ -480,32 +459,59 @@ static void scene_node_logical_opaque_region(
   pixman_region32_init_rect(opaque, x, y, width, height);
 }
 
+static void subtract_box_corners(
+    const struct scene_presentation* map, const struct wlr_box* box, struct fx_corner_radii radii,
+    pixman_region32_t* opaque
+) {
+  if (fx_corner_radii_is_empty(&radii)) {
+    return;
+  }
+  // Boxes scale with presentation, but rendered radii retain their logical size.
+  const struct wlr_fbox presented = presentation_box(box, map);
+  const struct wlr_box arc_box = presentation_bounds(&presented, false);
+  pixman_region32_t corners = create_corner_location_region(radii, arc_box.x, arc_box.y, arc_box.width, arc_box.height);
+  pixman_region32_subtract(opaque, opaque, &corners);
+  pixman_region32_fini(&corners);
+}
+
+// Removes the area under the node's rounded corners from its presented opaque region.
+static void subtract_node_corners(
+    const struct scene_presentation* map, struct wlr_scene_node* node, int x, int y, pixman_region32_t* opaque
+) {
+  struct wlr_box box = {x, y, 0, 0};
+  scene_node_get_size(node, &box.width, &box.height);
+  if (node->type == WLR_SCENE_NODE_RECT) {
+    const struct wlr_scene_rect* rect = wlr_scene_rect_from_node(node);
+    subtract_box_corners(map, &box, rect->corners, opaque);
+    if (rect->clipped_region.inside) {
+      const struct wlr_box* clipped = &rect->clipped_region.area;
+      box = (struct wlr_box){x + clipped->x, y + clipped->y, clipped->width, clipped->height};
+      subtract_box_corners(map, &box, rect->clipped_region.corners, opaque);
+    }
+  } else if (node->type == WLR_SCENE_NODE_BUFFER) {
+    const struct wlr_scene_buffer* buffer = wlr_scene_buffer_from_node(node);
+    const struct wlr_box* corner_box = &buffer->corner_box;
+    if (!wlr_box_empty(corner_box)) {
+      box = (struct wlr_box){x + corner_box->x, y + corner_box->y, corner_box->width, corner_box->height};
+    }
+    subtract_box_corners(map, &box, buffer->corners, opaque);
+  }
+}
+
 static void scene_node_opaque_region(
     const struct scene_effects* effects, struct wlr_scene_node* node, int x, int y, pixman_region32_t* opaque
 ) {
   const struct scene_presentation map = scene_presentation_transform(node);
-  if (map.scale_x != 1 || map.scale_y != 1) {
-    // Quads scale with presentation, but rendered radii retain their logical size.
-    // Scaled corner exclusions cannot safely describe the resulting opaque region.
-    if (node->type == WLR_SCENE_NODE_RECT) {
-      const struct wlr_scene_rect* rect = wlr_scene_rect_from_node(node);
-      if (!fx_corner_radii_is_empty(&rect->corners) || !fx_corner_radii_is_empty(&rect->clipped_region.corners)) {
-        return;
-      }
-    } else if (
-        node->type == WLR_SCENE_NODE_BUFFER && !fx_corner_radii_is_empty(&wlr_scene_buffer_from_node(node)->corners)
-    ) {
-      return;
-    }
-  }
   scene_node_logical_opaque_region(effects, node, x, y, opaque);
   if (!map.active) {
+    subtract_node_corners(&map, node, x, y, opaque);
     return;
   }
   int lx, ly;
   wlr_scene_node_coords(node, &lx, &ly);
   pixman_region32_translate(opaque, lx - x, ly - y);
   scene_presentation_region(node, opaque, false);
+  subtract_node_corners(&map, node, lx, ly, opaque);
   int cx = lx, cy = ly;
   for (struct wlr_scene_node* ancestor = node; ancestor != NULL;
        ancestor = ancestor->parent != NULL ? &ancestor->parent->node : NULL) {
