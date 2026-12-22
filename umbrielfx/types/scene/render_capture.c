@@ -127,8 +127,10 @@ bool render_capture_exclusion(struct render_data* data, const struct wlr_scene_o
   return render_capture_scene(data->output->scene, data, options);
 }
 
-struct wlr_buffer*
-umbrielfx_scene_snapshot(struct wlr_scene_output* output, struct wlr_scene_node* window, struct wlr_box* bounds) {
+struct wlr_buffer* umbrielfx_scene_snapshot(
+    struct wlr_scene_output* output, struct wlr_scene_node* window,
+    const struct wlr_scene_output_state_options* scene_options, struct wlr_box* bounds
+) {
   struct wlr_output* target = output->output;
   struct wlr_scene* scene = window != NULL ? scene_node_get_root(window) : output->scene;
   if (!target->enabled
@@ -198,8 +200,7 @@ umbrielfx_scene_snapshot(struct wlr_scene_output* output, struct wlr_scene_node*
   fx->require_animation_success = true;
   pixman_region32_init_rect(&data.damage, 0, 0, width, height);
   render_background(pass, scene, buffer, &data.damage, WLR_RENDER_BLEND_MODE_NONE);
-  const struct wlr_scene_output_state_options state = {0};
-  bool ok = render_capture_scene(scene, &data, &state);
+  bool ok = render_capture_scene(scene, &data, scene_options);
   if (ok) {
     render_output_effects(effects, &data);
     render_output_zoom(effects, &data);

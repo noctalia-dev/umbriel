@@ -20,6 +20,7 @@
 // clang-format off
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include "wlr.h"
 // clang-format on
 #include "workspace/workspace.h"
@@ -1035,6 +1036,12 @@ namespace umbriel {
     noteActivity();
     m_server->notifyInputActivity();
 
+    if (m_server->selectingRegion()) {
+      wlr_cursor_move(m_cursor, &event->pointer->base, event->delta_x, event->delta_y);
+      setCompositorCursor(m_server->regionMotion());
+      return;
+    }
+
     // Ahead of relative-pointer broadcasts, pointer constraints, and output clamping, so a barrier crossing sees the
     // unclipped motion and its overshoot.
     if (InputCapture* capture = m_server->inputCapture(); capture != nullptr) {
@@ -1076,10 +1083,20 @@ namespace umbriel {
     auto* event = static_cast<wlr_pointer_motion_absolute_event*>(data);
     noteActivity();
     m_server->notifyInputActivity();
-    const bool locked = refreshPointerLock();
     double lx = 0;
     double ly = 0;
     wlr_cursor_absolute_to_layout_coords(m_cursor, &event->pointer->base, event->x, event->y, &lx, &ly);
+    if (m_server->selectingRegion()) {
+      if (m_lockedMotion.selectionOrigin) {
+        // Resume relative input from the device's last sample, without replaying the selection drag.
+        m_lockedMotion.positions[&event->pointer->base] = {lx, ly};
+        m_lockedMotion.hintBeforeRelative.reset();
+      }
+      wlr_cursor_warp_closest(m_cursor, &event->pointer->base, lx, ly);
+      setCompositorCursor(m_server->regionMotion());
+      return;
+    }
+    const bool locked = refreshPointerLock();
 
     if (InputCapture* capture = m_server->inputCapture(); capture != nullptr) {
       if (m_server->physicalInputDevice(&event->pointer->base)) {
@@ -1134,8 +1151,6 @@ namespace umbriel {
     const auto* overview = m_server->overview();
     return isPassthrough()
         && m_ssdButtonPress.view == nullptr
-        && m_activeConstraint == nullptr
-        && !m_server->gestures()->movingContent()
         && seat->pointer_state.button_count == 0
         && seat->drag == nullptr
         && wl_list_empty(&seat->touch_state.touch_points)
@@ -1143,12 +1158,14 @@ namespace umbriel {
         && m_server->sessionLock() == nullptr
         && (m_server->session() == nullptr || m_server->session()->active)
         && !m_server->overlays().modalVisible()
-        && (overview == nullptr || !overview->hasInputGrab());
+        && (overview == nullptr || !overview->hasPointerGrab());
   }
 
   bool Cursor::canCaptureInput() const {
     // Keep input local for the entire overview, including idle periods between interactions.
     return readyForCapture()
+        && m_activeConstraint == nullptr
+        && !m_server->gestures()->movingContent()
         && (m_server->overview() == nullptr || !m_server->overview()->active())
         && !wlr_seat_keyboard_has_grab(m_server->seat()->wlr());
   }
@@ -1162,13 +1179,30 @@ namespace umbriel {
         && ((!wlr_seat_pointer_has_grab(seat) && !wlr_seat_keyboard_has_grab(seat)) || m_server->hasPopupGrab());
   }
 
+  void Cursor::beginSelection() {
+    // The frozen frame is already captured. Settle the interrupted swipe before it loses its end event.
+    m_server->gestures()->cancelActive();
+    if (auto* overview = m_server->overview()) {
+      overview->cancelNavigation();
+    }
+    cancelHotCorner();
+    if (m_activeConstraint != nullptr) {
+      // Keep client focus and even one-shot locks intact while the selector borrows the cursor.
+      m_lockedMotion.selectionOrigin = PointerPosition{m_cursor->x, m_cursor->y};
+    } else {
+      clearPointerFocus();
+    }
+    updateRegionCursor();
+  }
+
   void Cursor::updateRegionCursor() {
     if (m_server->selectingRegion()) {
-      cancelHotCorner();
-      clearPointerFocus();
       noteActivity();
       setCompositorCursor(m_server->regionMotion());
     } else {
+      if (const auto origin = std::exchange(m_lockedMotion.selectionOrigin, std::nullopt)) {
+        wlr_cursor_warp_closest(m_cursor, nullptr, origin->x, origin->y);
+      }
       setCompositorCursor(nullptr);
       refreshPointerFocus();
     }
@@ -1703,6 +1737,7 @@ namespace umbriel {
     // The same gates as hover: grabs, lock, exclusive layers, and the overview keep their focus.
     wlr_seat* seat = m_server->seat()->wlr();
     if (!isPassthrough()
+        || m_server->selectingRegion()
         || m_cursorHidden
         || seat->drag != nullptr
         || seat->pointer_state.button_count != 0
@@ -1727,6 +1762,7 @@ namespace umbriel {
     wlr_seat* seat = m_server->seat()->wlr();
     const InputCapture* capture = m_server->inputCapture();
     if (!isPassthrough()
+        || m_server->selectingRegion()
         || m_cursorHidden
         || seat->drag != nullptr
         || seat->pointer_state.button_count != 0
@@ -1769,7 +1805,6 @@ namespace umbriel {
 
   void Cursor::setPointerFocus(wlr_surface* surface, double sx, double sy, uint32_t timeMsec) {
     if (m_server->selectingRegion()) {
-      clearPointerFocus();
       return;
     }
     // Compositor warps and refreshes run while the cursor is hidden; none of them may hand pointer focus to the
@@ -1835,6 +1870,9 @@ namespace umbriel {
   }
 
   void Cursor::refreshPointerContents(const Output* output) {
+    if (m_server->selectingRegion()) {
+      return;
+    }
     // A pending scene refocus checks for itself whether the content under the pointer has settled.
     scheduleSceneRefocus();
     wlr_seat* seat = m_server->seat()->wlr();
@@ -1991,6 +2029,9 @@ namespace umbriel {
   }
 
   void Cursor::refreshInteractiveCursor() {
+    if (m_server->selectingRegion()) {
+      return;
+    }
     if (!isPassthrough()) {
       updateInteractiveCursor(grabbedView());
       return;

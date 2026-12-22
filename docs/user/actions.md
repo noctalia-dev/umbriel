@@ -71,7 +71,7 @@ By default, `screenshot-region` freezes the desktop and waits for confirmation a
 
 Set [`confirm_region`](configuration.md#screenshot) to `false` to capture on mouse release. Set [`freeze_screen`](configuration.md#screenshot) to `false` to keep the desktop live.
 
-You can select a region in the workspace overview or window spread. Finish any drag or gesture first. Capturing or cancelling leaves the view open.
+You can select a region while a game locks or confines the pointer, or in the workspace overview or window spread. Finish any mouse drag first. Starting a selection cancels a touchpad swipe. With `freeze_screen` enabled, the captured image shows the moment you started the selection.
 
 Drag across one or more outputs. By default, drag inside the box to move it, drag an edge or corner to resize it, or drag outside to start over. The arrow keys move the box by one logical pixel, or ten with Shift. Ctrl+A selects the desktop. Press Escape to cancel. Right-click also cancels unless a [move and resize modifier](configuration.md#screenshot) is configured. The selected area uses the highest scale among the outputs it touches.
 
