@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Leaving maximize, fullscreen or maximize-to-edges puts the strip back where it rested before, whether a focus move,
-# a manual scroll or a resize left it there.
+# a manual scroll or a resize left it there. A window that leaves a maximized column also leaves the maximized state.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -51,3 +51,23 @@ act window-modify-width-right -0.5
 act window-focus-right
 act window-focus-left
 expect_restored "resized out of full width"
+
+expect_maximized() {
+  local actual
+  actual=$("$UMBRIEL" windows --json | jq -r --arg title "$1" '.[] | select(.title == $title) | .maximized')
+  [[ $actual == "$2" ]] || { echo "$3: expected $1 maximized=$2, got $actual"; exit 1; }
+}
+
+# strip-a joins strip-b's column, which is then maximized through it.
+act column-focus-first
+act window-move-right
+act window-toggle-maximize
+expect_maximized strip-a true "maximized in a shared column"
+act window-move-right
+expect_maximized strip-a false "moved out of the maximized column"
+
+# Trading places leaves the full width with the column, not the window.
+act window-toggle-maximize
+expect_maximized strip-a true "maximized in its own column"
+act window-swap-right
+expect_maximized strip-a false "swapped out of the maximized column"

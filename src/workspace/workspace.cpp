@@ -1167,14 +1167,17 @@ namespace umbriel {
     View* covering = coveringTile();
     const View* fullscreen = fullscreenTile();
     const View* maximized = m_layout->maximizedView();
-    const bool tileMaximize = scrollingLayout() == nullptr;
+    const ScrollingLayout* scrolling = scrollingLayout();
     for (View* view : m_views) {
       if (view == nullptr) {
         continue;
       }
       const bool tile = view->tiled() && m_layout->columnOf(view) >= 0;
-      // A maximize the layout ended on its own (a resize, a layout switch) ends on the window as well.
-      if (tileMaximize && tile && view != maximized && view->scheduledMaximized() && !view->maximizedToEdges()) {
+      const bool layoutMaximized =
+          scrolling != nullptr ? scrolling->isFullWidth(scrolling->columnOf(view)) : view == maximized;
+      // A maximize the layout ended on its own (a resize, a layout switch, a move out of a full-width column) ends on
+      // the window as well.
+      if (tile && !layoutMaximized && view->scheduledMaximized() && !view->maximizedToEdges()) {
         view->setMaximizedState(false);
       }
       // A fullscreen tile shows above the covering one, as above any tile, and covers the rest itself.
