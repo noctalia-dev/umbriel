@@ -113,4 +113,24 @@ UMBRIEL_TEST(effectFrameDelayNeverDropsBelowOneMillisecond) {
   CHECK_EQ(umbriel::effectFrameDelayMs(2000, 1000, 1000), uint64_t{1});
 }
 
+UMBRIEL_TEST(latestVblankFollowsTheCadenceOfThePastPresentation) {
+  CHECK_EQ(umbriel::latestVblankNs(1000, 0, 10), uint64_t{0});
+  CHECK_EQ(umbriel::latestVblankNs(1000, 900, 0), uint64_t{0});
+  CHECK_EQ(umbriel::latestVblankNs(1035, 1000, 10), uint64_t{1030});
+  CHECK_EQ(umbriel::latestVblankNs(1000, 1005, 10), uint64_t{1005});
+}
+
+UMBRIEL_TEST(latestVblankIgnoresAPresentationClockRunningAhead) {
+  constexpr uint64_t kMs = 1'000'000;
+  constexpr uint64_t kRefresh = 3'570'000;
+  constexpr uint64_t kAhead = 247 * kMs;
+  // An idle output starts an animation, then its first frame is presented with a timestamp 247 ms in the future.
+  const uint64_t start = 10'000 * kMs;
+  const uint64_t firstTick = umbriel::latestVblankNs(start, start - 5'000 * kMs + kAhead, kRefresh);
+  const uint64_t next = start + kRefresh;
+  const uint64_t sample = umbriel::latestVblankNs(next, next + kAhead, kRefresh);
+  const uint64_t secondTick = sample != 0 ? sample : next;
+  CHECK(secondTick - firstTick <= 2 * kRefresh);
+}
+
 int main() { return RUN_TESTS(); }
