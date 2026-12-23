@@ -2292,6 +2292,7 @@ namespace umbriel {
       return false;
     }
     m_server->cursor()->resetWheelAccumulation();
+    m_server->beginWorkspaceBrowse();
 
     if (ScratchpadManager* scratchpad = m_server->scratchpadManager()) {
       // The pads fade out over the opening overview instead of vanishing under it.
@@ -2379,6 +2380,7 @@ namespace umbriel {
         m_server->sceneRoots().liftScratchpadsAboveOverview();
       }
       m_closing = false;
+      m_server->beginWorkspaceBrowse();
       m_server->notifyOverviewChanged();
       m_pendingFocus = nullptr;
       if (m_progress < 1.0 || m_targetProgress < 1.0) {
@@ -2479,6 +2481,7 @@ namespace umbriel {
         animateRow(*state, static_cast<double>(group->active()->index()));
       }
     }
+    m_server->endWorkspaceBrowse(focus != nullptr ? focus->workspace() : preferredWorkspace());
     startAnimation(0.0, true, releaseVelocity);
   }
 
@@ -2498,6 +2501,7 @@ namespace umbriel {
       endDrag(false, false);
     }
     m_pendingFocus = nullptr;
+    m_server->endWorkspaceBrowse(preferredWorkspace());
     teardown();
     restoreFocus(nullptr);
   }
@@ -2782,6 +2786,7 @@ namespace umbriel {
       state->rowScroll.snap(state->rowScroll.current());
     }
     m_closing = false;
+    m_server->beginWorkspaceBrowse();
     m_server->notifyOverviewChanged();
     m_progress = progress;
     m_targetProgress = progress;

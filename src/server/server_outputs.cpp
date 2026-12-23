@@ -635,12 +635,49 @@ namespace umbriel {
     }
   }
 
+  void Server::beginWorkspaceBrowse() {
+    if (m_workspaceBrowse) {
+      return;
+    }
+    syncFocusedWorkspace();
+    m_workspaceBrowse = {.current = m_currentFocusedWorkspace, .last = m_lastFocusedWorkspace};
+    for (const auto& output : m_outputs) {
+      if (WorkspaceGroup* group = output->workspaceGroup()) {
+        group->beginBrowse();
+      }
+    }
+  }
+
+  void Server::endWorkspaceBrowse(Workspace* landed) {
+    if (!m_workspaceBrowse) {
+      return;
+    }
+    m_currentFocusedWorkspace = m_workspaceBrowse->current;
+    m_lastFocusedWorkspace = m_workspaceBrowse->last;
+    m_workspaceBrowse.reset();
+    recordFocusedWorkspace(landed);
+    for (const auto& output : m_outputs) {
+      if (WorkspaceGroup* group = output->workspaceGroup()) {
+        group->endBrowse();
+      }
+    }
+    scheduleIpcWorkspacesEvent();
+  }
+
   void Server::onWorkspaceDestroyed(Workspace* workspace) {
     if (m_lastFocusedWorkspace == workspace) {
       m_lastFocusedWorkspace = nullptr;
     }
     if (m_currentFocusedWorkspace == workspace) {
       m_currentFocusedWorkspace = nullptr;
+    }
+    if (m_workspaceBrowse) {
+      if (m_workspaceBrowse->last == workspace) {
+        m_workspaceBrowse->last = nullptr;
+      }
+      if (m_workspaceBrowse->current == workspace) {
+        m_workspaceBrowse->current = nullptr;
+      }
     }
   }
 

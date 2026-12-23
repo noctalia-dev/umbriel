@@ -2,7 +2,8 @@
 # harness: outputs=2
 # Global workspace identity: unique names across outputs, home_output, persistent=false materialization & pruning,
 # --create, --pull (moves only the pulled workspace), canonical insertion order, workspace-return-home,
-# cross-output workspace-focus-last, and immutable ws-<N> IDs with updated window output on transfer (#747).
+# workspace-focus-last across outputs and after overview browsing, and immutable ws-<N> IDs with updated window output
+# on transfer (#747).
 set -euo pipefail
 
 cat >> "$UMBRIEL_CONFIG" <<'EOF'
@@ -178,6 +179,37 @@ fi
 win_check=$("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "traveller") | "\(.output):\(.workspace)"')
 if [[ $win_check != "HEADLESS-1:$ws3_id" ]]; then
   echo "window did not follow moved workspace: got '$win_check', want 'HEADLESS-1:$ws3_id'"
+  exit 1
+fi
+
+# 6b. Browsing in the overview counts as one switch, so the way back is the workspace it was opened on.
+"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg overview-open > /dev/null
+"$UMBRIEL" msg workspace-next > /dev/null
+"$UMBRIEL" msg workspace-next > /dev/null
+"$UMBRIEL" msg overview-close > /dev/null
+if [[ $(focused_ws_name) != "3" || $(ws_field 1 previous) != "true" ]]; then
+  echo "browsing from 1 to 3 should make 1 the previous workspace: $("$UMBRIEL" workspaces --json)"
+  exit 1
+fi
+"$UMBRIEL" msg workspace-focus-last > /dev/null
+if [[ $(focused_ws_name) != "1" ]]; then
+  echo "workspace-focus-last after browsing from 1 to 3 expected '1', got '$(focused_ws_name)'"
+  exit 1
+fi
+
+# 6c. Browsing back to the workspace the overview was opened on leaves the history alone.
+"$UMBRIEL" msg overview-open > /dev/null
+"$UMBRIEL" msg workspace-next > /dev/null
+"$UMBRIEL" msg workspace-previous > /dev/null
+"$UMBRIEL" msg overview-close > /dev/null
+if [[ $(ws_field 3 previous) != "true" ]]; then
+  echo "browsing back to 1 should keep 3 as the previous workspace: $("$UMBRIEL" workspaces --json)"
+  exit 1
+fi
+"$UMBRIEL" msg workspace-focus-last > /dev/null
+if [[ $(focused_ws_name) != "3" ]]; then
+  echo "workspace-focus-last after browsing back to 1 expected '3', got '$(focused_ws_name)'"
   exit 1
 fi
 

@@ -1188,6 +1188,21 @@ namespace umbriel {
     m_server->refocus(m_output);
   }
 
+  void WorkspaceGroup::beginBrowse() {
+    m_browseStart = {
+        .active = m_active != nullptr ? m_active->id() : std::string(),
+        .previous = m_previous != nullptr ? m_previous->id() : std::string(),
+    };
+  }
+
+  void WorkspaceGroup::endBrowse() {
+    const bool returned = m_active != nullptr && m_active->id() == m_browseStart.active;
+    const std::string& previous = returned ? m_browseStart.previous : m_browseStart.active;
+    const auto entry =
+        std::ranges::find_if(m_workspaces, [&previous](const auto& workspace) { return workspace->id() == previous; });
+    m_previous = entry != m_workspaces.end() ? entry->get() : nullptr;
+  }
+
   Workspace* WorkspaceGroup::createWorkspace(const char* name) {
     if (name != nullptr && *name != '\0') {
       if (Workspace* existing = m_server->findWorkspaceByName(name)) {
