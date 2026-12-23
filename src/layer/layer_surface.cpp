@@ -14,6 +14,7 @@ extern "C" {
 #include "server/background_effect.h"
 #include "server/keyboards.h"
 #include "server/server.h"
+#include "server/shell_material.h"
 #include "view/popup.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -427,18 +428,33 @@ namespace umbriel {
 
   void LayerSurface::updateCaptureProtection() {
     // Allocation failure makes scene captures fail closed, without hiding the local surface.
-    (void)umbrielfx_scene_node_set_capture_excluded(&m_scene->tree->node, m_rule.blockCapture.value_or(false));
+    (void)umbrielfx_scene_node_set_capture_excluded(&m_scene->tree->node, captureBlocked());
+    if (m_mapped && shellMaterial::active(m_layerSurface->surface)) {
+      if (Output* out = output()) {
+        out->markDirty(Dirty::ShellMaterial);
+      }
+    }
   }
 
   void LayerSurface::updateBlur() {
+    if (shellMaterial::active(m_layerSurface->surface)) {
+      m_blur.hide();
+      return;
+    }
     const wlr_box box{0, 0, m_layerSurface->surface->current.width, m_layerSurface->surface->current.height};
+    auto options = blurOptions();
     const pixman_region32_t* clientRegion = nullptr;
-    if (m_server->backgroundEffect() != nullptr) {
+    if (config().appearance.blur.clientRequests && shellMaterial::alphaBlur(m_layerSurface->surface)) {
+      options.enabled = true;
+      options.optimized = false;
+      // Zero disables the renderer's stencil. Keep even the faintest nonzero 8-bit alpha.
+      options.ignoreAlpha = std::max(options.ignoreAlpha, 0.5F / 255.0F);
+    } else if (m_server->backgroundEffect() != nullptr) {
       clientRegion = m_server->backgroundEffect()->region(m_layerSurface->surface);
     }
     // A layer surface is drawn 1:1 at its own origin, so the surface box is what the node shows.
     m_blur.update(
-        m_scene->tree, m_layerSurface->surface, box, box, corner_radii_none(), nullptr, blurOptions(), 1.0F, nullptr,
+        m_scene->tree, m_layerSurface->surface, box, box, corner_radii_none(), nullptr, options, 1.0F, nullptr,
         ClientBlurRegion{.region = clientRegion, .source = box}
     );
   }
@@ -519,7 +535,7 @@ namespace umbriel {
 
     const auto& animation = config().animation;
     const auto& layers = animation.layers;
-    if (animation.enabled && layers.enabled) {
+    if (animation.enabled && layers.enabled && !shellMaterial::active(m_layerSurface->surface)) {
       m_fade.snap(0.0);
       applyFadeAlpha();
       m_fade.retarget(1.0, layers.durationMs, layers.curve);
@@ -534,7 +550,10 @@ namespace umbriel {
 
   void LayerSurface::handleUnmap() {
     // Snapshot before any other unmap bookkeeping runs: the live buffer is still valid here.
-    beginCloseAnimation(m_scene->tree);
+    // Material clients animate their own reveal. A buffer snapshot would have no backing.
+    if (!shellMaterial::active(m_layerSurface->surface)) {
+      beginCloseAnimation(m_scene->tree);
+    }
     beginCloseAnimation(m_popupTree);
     wlr_scene_node_clear_animations(&m_scene->tree->node);
     wlr_scene_node_clear_animations(&m_popupTree->node);
@@ -571,6 +590,7 @@ namespace umbriel {
   }
 
   void LayerSurface::handleCommit() {
+    shellMaterial::committed(*this);
     updateBlur();
     if (m_layerSurface->initial_commit) {
       if (Output* out = output()) {

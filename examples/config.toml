@@ -69,9 +69,12 @@ files = []
 # Hints and dimensions also apply to shell requests. The shell chooses
 # when to freeze, confirm and deliver its own captures.
 # [screenshot]
+# region_modifier = "none"  # super, ctrl, alt, shift or space. Hold to move (left drag) or resize (right drag).
+# region_border_width = 2.0  # Logical pixels (0 to 20). Resize handles grow with the border.
+# region_dim_opacity = 0.52
 # show_region_hint = true
 # show_region_dimensions = true
-# freeze_screen = true
+# freeze_screen = true  # Freeze the current frame before an interrupted swipe settles.
 # confirm_region = true  # Set to false to capture when you release the mouse button.
 # path = "~/Pictures/Screenshots/%Y-%m-%d_%H-%M-%S.png"
 # save_to_file = true
@@ -87,7 +90,7 @@ files = []
 # mode = "2560x1440@144"
 # position = [0, 0]
 # scale = 1.25
-# vrr = "fullscreen"
+# vrr = "fullscreen" # Hardware cursor movement can follow the game's frame rate while VRR is active.
 # hdr = "auto"
 # sdr_transfer = "gamma22" # Or "srgb" for piecewise SDR decoding in HDR.
 # color_profile = "edid" # Or an ICC path. sdr_gamut = "srgb" enables SDR LUT mapping and optional vcgt calibration.
@@ -99,6 +102,13 @@ files = []
 #
 # [appearance]
 # corner_shape = "smooth" # Or "circular" for plain circular arcs.
+
+# Windows and shell surfaces share shadow settings. Set opacity in colors.shadow.
+# [appearance.shadow]
+# enabled = true
+# softness = 10
+# offset_x = 2
+# offset_y = 2
 
 # Blur uses a smaller radius than the built-in default.
 [appearance.blur]
@@ -312,6 +322,8 @@ numlock_toggle = true
 "Mod+Ctrl+WheelUp" = "zoom-in"
 "Mod+Ctrl+WheelDown" = "zoom-out"
 "Mod+O" = { action = "overview-toggle", repeat = false }
+"Alt+Tab" = "window-switcher-hold"
+"Alt+Shift+Tab" = "window-switcher-hold reverse"
 # Optional live window overview, independent of the workspace overview.
 # "Mod+Shift+O" = { action = "overview-toggle spread", repeat = false }
 
@@ -605,6 +617,16 @@ blur_optimized = false
 # all_workspaces = true
 # all_outputs = true
 # workspace_strip = true # Live workspace miniatures: click to switch, drop a card to move it.
+#
+# [overview.switcher]
+# style = "carousel" # carousel, grid, compact or icons
+# mru = false
+# show_caption = true
+# show_count = true
+# show_app_icon = true
+# colorize_icons = false
+# show_all_outputs = true
+# current_workspace_only = false
 #
 [hot_corners.top_left]
 enabled = true

@@ -230,6 +230,17 @@ UMBRIEL_TEST(overviewActionsTakeAnOptionalSpreadMode) {
   CHECK(!parseAction("overview-close spread", bind));
 }
 
+UMBRIEL_TEST(windowSwitcherScopeAndDirectionAreIndependent) {
+  Keybind bind;
+  CHECK(parseAction("window-switcher-hold reverse workspace", bind));
+  const auto* arg = umbriel::payloadIf<umbriel::WindowSwitcherArg>(bind);
+  CHECK(arg != nullptr && arg->scope == "workspace" && arg->reverse);
+  CHECK(!parseAction("window-switcher-cycle reverse reverse", bind));
+  CHECK(!parseAction("window-switcher-cycle output current", bind));
+  CHECK(!parseAction("window-switcher-hold unknown", bind));
+  CHECK(!parseAction("window-switcher-open reverse", bind));
+}
+
 UMBRIEL_TEST(parsesSessionQuitConfirmation) {
   Keybind bind;
   CHECK(parseAction("session-quit", bind));
@@ -818,6 +829,7 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
     case ActionArgKind::OptionalWindowId:
     case ActionArgKind::SkipConfirmation:
     case ActionArgKind::OverviewMode:
+    case ActionArgKind::WindowSwitcher:
       break;
     case ActionArgKind::Command:
       input += " value";
@@ -953,6 +965,9 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
     case ActionArgKind::SkipConfirmation:
       CHECK(umbriel::payloadIf<umbriel::QuitArg>(bind) != nullptr);
       break;
+    case ActionArgKind::WindowSwitcher:
+      CHECK(umbriel::payloadIf<umbriel::WindowSwitcherArg>(bind) != nullptr);
+      break;
     case ActionArgKind::OverviewMode:
       CHECK(umbriel::payloadIf<umbriel::OverviewModeArg>(bind) != nullptr);
       break;
@@ -1002,6 +1017,7 @@ UMBRIEL_TEST(everyActionSpecRoundTripsThroughParseAction) {
     case ActionArgKind::OptionalWindowId:
     case ActionArgKind::SkipConfirmation:
     case ActionArgKind::OverviewMode:
+    case ActionArgKind::WindowSwitcher:
       break;
     case ActionArgKind::Command:
       input += " true";
@@ -1129,8 +1145,8 @@ UMBRIEL_TEST(defaultKeybindsAreUsable) {
   const auto binds = umbriel::defaultKeybinds();
   CHECK(!binds.empty());
 
-  // Every default is Mod-based, so a bare keystroke always reaches the client.
-  CHECK(std::ranges::all_of(binds, [](const Keybind& bind) { return bind.useMod; }));
+  // A bare keystroke always reaches the client.
+  CHECK(std::ranges::all_of(binds, [](const Keybind& bind) { return bind.useMod || bind.modifiers != 0; }));
 
   // No default may carry an unset action.
   CHECK(std::ranges::none_of(binds, [](const Keybind& bind) { return bind.action == KeybindAction::None; }));
@@ -1227,6 +1243,8 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       return " skip-confirmation";
     case ActionArgKind::OverviewMode:
       return " spread";
+    case ActionArgKind::WindowSwitcher:
+      return " output reverse";
     case ActionArgKind::SdrWhite:
       return " 200 --output DP-1";
     case ActionArgKind::WindowMoveTo:
@@ -1301,6 +1319,8 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       return "[skip-confirmation]";
     case ActionArgKind::OverviewMode:
       return "[spread]";
+    case ActionArgKind::WindowSwitcher:
+      return "[all|output|workspace|current] [reverse]";
     case ActionArgKind::WindowMoveTo:
       return "<anchor> <x> <y> [--window <window-id>]";
     case ActionArgKind::WindowMoveBy:
@@ -1322,6 +1342,7 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
         || spec.argKind == ActionArgKind::OptionalScratchpad
         || spec.argKind == ActionArgKind::OptionalWindowId
         || spec.argKind == ActionArgKind::SkipConfirmation
+        || spec.argKind == ActionArgKind::WindowSwitcher
         || spec.argKind == ActionArgKind::OverviewMode) {
       Keybind bare;
       CHECK(parseAction(spec.name, bare));

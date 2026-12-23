@@ -41,6 +41,7 @@
 #include "server/overlays.h"
 #include "server/permissions.h"
 #include "server/pointer_devices.h"
+#include "server/shell_material.h"
 #include "server/switches.h"
 #include "server/syncobj_acquire_barrier.h"
 #include "server/syncobj_bufferless_commit.h"
@@ -526,6 +527,9 @@ namespace umbriel {
     m_backgroundEffect = std::make_unique<BackgroundEffectManager>(m_display, config().clientBlurAvailable());
     if (m_backgroundEffect->global() == nullptr) {
       throw std::runtime_error("failed to create ext-background-effect manager");
+    }
+    if (!shellMaterial::init(m_display)) {
+      throw std::runtime_error("failed to create shell material manager");
     }
     wlr_scene_set_blur_data(
         m_scene, blur.passes, blur.radius, static_cast<float>(blur.noise), static_cast<float>(blur.brightness),
@@ -1067,7 +1071,7 @@ namespace umbriel {
     if (m_backgroundFrameTimer != nullptr) {
       wl_event_source_timer_update(m_backgroundFrameTimer, kBackgroundFrameIntervalMs);
     }
-    // Armed only while a hidden window has a background_render rule (see Server::armBackgroundRenderTimer).
+    // Armed only while a hidden window has a background_render rule.
     m_backgroundRenderTimer =
         wl_event_loop_add_timer(wl_display_get_event_loop(m_display), onBackgroundRenderTimer, this);
     setenv(

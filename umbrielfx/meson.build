@@ -157,6 +157,7 @@ foreach shader : [
   'blur2.frag',
   'border.frag',
   'box_shadow.frag',
+  'box_shadow.glsl',
   'common.vert',
   'corner_alpha.frag',
   'corner_shape.glsl',
@@ -320,6 +321,16 @@ if build_tests
     suite: 'umbrielfx',
   )
 
+  shell_composite_test = executable(
+    'umbrielfx-shell-composite-test', 'tests/shell_composite.c',
+    c_args: umbrielfx_c_args,
+    dependencies: umbrielfx_deps,
+    include_directories: [umbrielfx_inc, umbrielfx_internal_inc],
+    link_with: umbrielfx_lib,
+    build_by_default: false,
+  )
+  test('shell-composite', shell_composite_test, suite: 'umbrielfx')
+
   umbrielfx_effects_test = executable(
     'umbrielfx-effects-test',
     'tests/effects.c',
@@ -331,6 +342,8 @@ if build_tests
   )
   foreach case_name : [
     'capture-scheduling',
+    'repeat-frame',
+    'repeat-frame-scratch',
     'kinds',
     'reads',
     'uniforms',
@@ -343,6 +356,7 @@ if build_tests
     'fractional-geometry',
     'fractional-snapshot',
     'fractional-occlusion',
+    'fractional-viewport',
     'continuous-sampling',
     'damage-confinement',
     'whole-box-invalidation',

@@ -240,6 +240,9 @@ namespace umbriel {
   }
 
   void Cursor::warpToConstraintHint(wlr_pointer_constraint_v1* constraint) {
+    if (m_lockedMotion.selectionOrigin) {
+      return;
+    }
     const auto hint = constraintHintPosition(constraint);
     if (!hint) {
       return;

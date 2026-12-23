@@ -26,6 +26,7 @@ namespace umbriel {
     Keyboard& operator=(const Keyboard&) = delete;
 
     wlr_keyboard* wlr() const { return m_keyboard; }
+    bool holdsKeysym(xkb_keysym_t sym) const;
     // Virtual keyboards own their keymap and groups; compositor configuration
     // and layout synchronization must not replace or rotate them.
     bool virtualDevice() const { return m_virtual; }

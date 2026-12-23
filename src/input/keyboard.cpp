@@ -303,8 +303,24 @@ namespace umbriel {
     if (wlr_seat_get_keyboard(seat) == m_keyboard) {
       m_server->seat()->notifyPointerModifiers();
     }
-    m_server->cursor()->refreshInteractiveCursor();
+    if (Overview* overview = m_server->overview(); overview != nullptr && overview->switching()) {
+      overview->switcherModifiers(m_server->keyboardModifiers());
+    }
+    if (m_server->selectingRegion()) {
+      m_server->cursor()->updateRegionCursor();
+    } else {
+      m_server->cursor()->refreshInteractiveCursor();
+    }
     notifyLayoutIfChanged();
+  }
+
+  bool Keyboard::holdsKeysym(xkb_keysym_t sym) const {
+    if (!m_keyboard->xkb_state) {
+      return false;
+    }
+    return std::ranges::any_of(m_pressedKeycodes, [&](uint32_t code) {
+      return xkb_state_key_get_one_sym(m_keyboard->xkb_state, code + 8) == sym;
+    });
   }
 
   void Keyboard::handleKey(void* data) {
@@ -399,6 +415,12 @@ namespace umbriel {
         return;
       }
     }
+    if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED
+        && m_server->selectingRegion()
+        && nsyms > 0
+        && syms[0] == XKB_KEY_space) {
+      m_server->regionSpaceReleased();
+    }
     if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
       if (m_server->selectingRegion()) {
         cancelRepeat();
@@ -439,6 +461,24 @@ namespace umbriel {
           freshPress, m_virtual
       );
       handled = handled || confirmationConsumed;
+      // The switcher's navigation wins over desktop shortcuts such as Alt+Escape in a nested session.
+      if (Overview* overview = m_server->overview(); !handled
+          && overview != nullptr
+          && overview->switching()
+          && overview->interactive()
+          && seat->keyboard_state.focused_surface == nullptr
+          && !modifierOnly) {
+        for (int i = 0; i < nsyms; ++i) {
+          if (syms[i] == XKB_KEY_Tab || syms[i] == XKB_KEY_ISO_Left_Tab) {
+            continue;
+          }
+          m_consumedKeycodes.insert(event->keycode);
+          if (overview->handleFallbackKey(syms[i])) {
+            return;
+          }
+          m_consumedKeycodes.erase(event->keycode);
+        }
+      }
       std::optional<Keybind> matched;
       if (!confirmationConsumed) {
         // Snapshot before the press action can change focus, submap, or configuration.
@@ -484,9 +524,11 @@ namespace umbriel {
       if (!handled && seat->keyboard_state.focused_surface == nullptr) {
         Overview* overview = m_server->overview();
         const uint32_t plain = modifiers & ~(WLR_MODIFIER_CAPS | WLR_MODIFIER_MOD2);
-        if (overview != nullptr && overview->interactive() && plain == 0) {
+        if (overview != nullptr && overview->interactive()) {
           for (int i = 0; i < nsyms && !handled; ++i) {
-            handled = overview->handleFallbackKey(syms[i]);
+            if (overview->switching() ? syms[i] == XKB_KEY_Tab || syms[i] == XKB_KEY_ISO_Left_Tab : plain == 0) {
+              handled = overview->handleFallbackKey(syms[i]);
+            }
           }
         }
       }
@@ -555,7 +597,11 @@ namespace umbriel {
     if (GlobalShortcuts* shortcuts = m_server->globalShortcuts()) {
       shortcuts->forgetSource(this);
     }
-    m_server->keyboards().remove(this);
+    Server* server = m_server;
+    server->keyboards().remove(this);
+    if (Overview* overview = server->overview(); overview != nullptr && overview->switching()) {
+      overview->switcherModifiers(server->keyboardModifiers());
+    }
   }
 
   void Keyboard::armRepeat(const Keybind& bind, uint32_t keycode) {
@@ -606,6 +652,12 @@ namespace umbriel {
       return 0;
     }
     self->m_server->notifyIdleActivity();
+    if ((self->m_repeatBind.action == KeybindAction::WindowSwitcherCycle
+         || self->m_repeatBind.action == KeybindAction::WindowSwitcherHold)
+        && !self->m_server->overview()->switching()) {
+      self->cancelRepeat();
+      return 0;
+    }
     self->m_server->executeAction(self->m_repeatBind);
     wl_event_source_timer_update(self->m_repeatTimer, self->m_repeatIntervalMs);
     return 0;

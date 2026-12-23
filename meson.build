@@ -558,6 +558,19 @@ color_management_server_c = custom_target(
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
 ext_background_effect_xml = wayland_protocols_dep.get_variable(pkgconfig: 'pkgdatadir') / 'staging/ext-background-effect/ext-background-effect-v1.xml'
+shell_material_xml = files('protocols/umbriel-shell-material-v1.xml')
+shell_material_server_h = custom_target(
+  'umbriel-shell-material-v1-server-protocol.h',
+  input: shell_material_xml,
+  output: 'umbriel-shell-material-v1-server-protocol.h',
+  command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+)
+shell_material_server_c = custom_target(
+  'umbriel-shell-material-v1-server-protocol.c',
+  input: shell_material_xml,
+  output: 'umbriel-shell-material-v1-server-protocol.c',
+  command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+)
 ext_background_effect_server_h = custom_target(
   'ext-background-effect-v1-server-protocol.h',
   input: ext_background_effect_xml,
@@ -938,6 +951,9 @@ core_sources = files(
   'src/server/color_manager.cpp',
   'src/server/color_description.cpp',
   'src/server/background_effect.cpp',
+  'src/server/shell_material.cpp',
+  'src/server/shell_outline.cpp',
+  'src/server/shell_mask.cpp',
   'src/server/backend_manager.cpp',
   'src/server/drm_lease.cpp',
   'src/server/activation.cpp',
@@ -966,6 +982,8 @@ core_sources = files(
   'src/server/actions.cpp',
   'src/server/screenshot.cpp',
   'src/server/screenshot_protocol.cpp',
+  'src/scene/capture_overlay.cpp',
+  'src/scene/color_picker_overlay.cpp',
   'src/scene/region_overlay.cpp',
   'src/server/effects.cpp',
   'src/output/output.cpp',
@@ -1042,6 +1060,8 @@ core_sources = files(
   'src/lock/locked_hint.cpp',
   'src/lock/session_lock.cpp',
   'src/overview/overview.cpp',
+  'src/overview/app_icons.cpp',
+  'src/overview/switcher.cpp',
   'src/overview/mirrors.cpp',
   'src/overview/surface_mirror.cpp',
   'src/overview/spread.cpp',
@@ -1122,6 +1142,8 @@ umbriel_core = static_library(
     color_management_server_c,
     ext_background_effect_server_h,
     ext_background_effect_server_c,
+    shell_material_server_h,
+    shell_material_server_c,
     xdg_output_server_h,
     xdg_output_server_c,
   ],

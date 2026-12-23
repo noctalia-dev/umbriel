@@ -698,6 +698,222 @@ render_frame(struct wlr_scene_output* scene_output, struct wlr_swapchain* swapch
   return render_frame_pending(scene_output, swapchain, false, state);
 }
 
+// The buffer on screen. Display backends keep it locked until the next page
+// flip; the headless backend does not, so the test holds it.
+static struct wlr_buffer* repeat_front;
+
+static void hold_front(struct wlr_buffer* buffer) {
+  if (buffer != NULL) {
+    wlr_buffer_lock(buffer);
+  }
+  if (repeat_front != NULL) {
+    wlr_buffer_unlock(repeat_front);
+  }
+  repeat_front = buffer;
+}
+
+// Builds a frame on `swapchain` and commits it to the fixture output, as the
+// compositor does. Returns the committed buffer, held as the front buffer, or NULL.
+static struct wlr_buffer* commit_frame(
+    struct fixture* fixture, struct wlr_scene_output* scene_output, struct wlr_swapchain* swapchain,
+    bool capture_pending
+) {
+  struct wlr_output_state state;
+  wlr_output_state_init(&state);
+  struct wlr_scene_output_state_options options = {.swapchain = swapchain, .effect_capture_pending = capture_pending};
+  struct wlr_buffer* buffer = NULL;
+  if (wlr_scene_output_build_state(scene_output, &state, &options)
+      && state.buffer != NULL
+      && wlr_output_commit_state(fixture->output, &state)) {
+    buffer = state.buffer;
+    hold_front(buffer);
+  }
+  wlr_output_state_finish(&state);
+  return buffer;
+}
+
+// A frame without damage commits the last composed buffer again instead of
+// composing; damage, also damage only in the ring, captures and a foreign
+// swapchain still compose.
+static bool test_repeat_frame(struct fixture* fixture) {
+  struct wlr_output_state enable;
+  wlr_output_state_init(&enable);
+  wlr_output_state_set_enabled(&enable, true);
+  wlr_output_state_set_custom_mode(&enable, TEST_WIDTH, TEST_HEIGHT, 0);
+  const bool enabled = wlr_output_commit_state(fixture->output, &enable);
+  wlr_output_state_finish(&enable);
+  struct wlr_swapchain* swapchain = create_swapchain(fixture);
+  struct wlr_swapchain* other = create_swapchain(fixture);
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* scene_output = scene != NULL ? wlr_scene_output_create(scene, fixture->output) : NULL;
+  const float red[] = {1.0f, 0.0f, 0.0f, 1.0f};
+  struct wlr_scene_rect* rect = scene != NULL ? wlr_scene_rect_create(&scene->tree, 4, 4, red) : NULL;
+  bool ok =
+      check(enabled && swapchain != NULL && other != NULL && scene_output != NULL && rect != NULL, "repeat setup");
+  if (!ok) {
+    goto out;
+  }
+  wlr_scene_node_set_position(&rect->node, 2, 2);
+
+  struct wlr_buffer* first = commit_frame(fixture, scene_output, swapchain, false);
+  ok &= check(first != NULL, "first frame composes and commits");
+  struct wlr_buffer* repeat = commit_frame(fixture, scene_output, swapchain, false);
+  ok &= check(repeat != NULL && repeat == first, "undamaged frame commits the last composed buffer again");
+
+  wlr_output_lock_attach_render(fixture->output, true);
+  struct wlr_buffer* copied = commit_frame(fixture, scene_output, swapchain, false);
+  wlr_output_lock_attach_render(fixture->output, false);
+  ok &= check(copied != NULL && copied != first, "screencopy lock composes a fresh frame");
+  struct wlr_buffer* captured = commit_frame(fixture, scene_output, swapchain, true);
+  ok &= check(captured != NULL && captured != copied, "pending image capture composes a fresh frame");
+  struct wlr_buffer* foreign = commit_frame(fixture, scene_output, other, false);
+  ok &= check(foreign != NULL && foreign != captured, "another swapchain composes a fresh frame");
+
+  wlr_scene_node_set_position(&rect->node, 10, 2);
+  struct wlr_buffer* moved = commit_frame(fixture, scene_output, other, false);
+  ok &= check(moved != NULL && moved != foreign, "damage composes a fresh frame");
+  struct wlr_buffer* settled = commit_frame(fixture, scene_output, other, false);
+  ok &= check(settled == moved, "the next undamaged frame repeats the moved composition");
+  uint8_t pixel[4];
+  if (settled != NULL && fixture_read_display_pixel(fixture, settled, 11, 3, pixel)) {
+    ok &= check(pixel[2] > 250 && pixel[0] < 5 && pixel[1] < 5, "repeated buffer shows the moved rect");
+  } else {
+    ok = false;
+  }
+
+  // A full repaint requested through the damage ring alone, as
+  // Output::scheduleFullFrame does, leaves pending_commit_damage empty.
+  wlr_damage_ring_add_whole(&scene_output->damage_ring);
+  struct wlr_buffer* repainted = commit_frame(fixture, scene_output, other, false);
+  ok &= check(repainted != NULL && repainted != settled, "damage only in the ring composes a fresh frame");
+  struct wlr_buffer* after_repaint = commit_frame(fixture, scene_output, other, false);
+  ok &= check(after_repaint == repainted, "the frame after the repaint repeats it");
+
+  // Composing consumes the ring damage, so a frame that never reaches the output
+  // must not let the next one fall back to the older buffer.
+  wlr_damage_ring_add_whole(&scene_output->damage_ring);
+  struct wlr_output_state dropped;
+  wlr_output_state_init(&dropped);
+  const struct wlr_scene_output_state_options options = {.swapchain = other};
+  ok &= check(wlr_scene_output_build_state(scene_output, &dropped, &options), "dropped frame composes");
+  wlr_output_state_finish(&dropped);
+  struct wlr_buffer* retried = commit_frame(fixture, scene_output, other, false);
+  ok &= check(retried != NULL && retried != after_repaint, "the frame after a dropped composition composes");
+
+  struct wlr_output_state disable;
+  wlr_output_state_init(&disable);
+  wlr_output_state_set_enabled(&disable, false);
+  ok &= check(
+      wlr_output_commit_state(fixture->output, &disable) && scene_output->repeat_buffer == NULL,
+      "a disabled output releases its last buffer"
+  );
+  wlr_output_state_finish(&disable);
+
+out:
+  hold_front(NULL);
+  if (scene != NULL) {
+    wlr_scene_node_destroy(&scene->tree.node);
+  }
+  wlr_swapchain_destroy(other);
+  wlr_swapchain_destroy(swapchain);
+  return ok;
+}
+
+#define REPEAT_SCRATCH_MAX 16
+
+static size_t scratch_snapshot(struct fixture* fixture, struct fx_framebuffer* out[REPEAT_SCRATCH_MAX]) {
+  const struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_try_get(fixture->output);
+  if (fbos == NULL || fbos->scratch.count > REPEAT_SCRATCH_MAX) {
+    return 0;
+  }
+  for (size_t i = 0; i < fbos->scratch.count; i++) {
+    out[i] = fbos->scratch.entries[i].fb;
+  }
+  return fbos->scratch.count;
+}
+
+static bool
+scratch_subset(struct fx_framebuffer* const* buffers, size_t count, struct fx_framebuffer* const* of, size_t of_count) {
+  for (size_t i = 0; i < count; i++) {
+    bool found = false;
+    for (size_t j = 0; j < of_count && !found; j++) {
+      found = buffers[i] == of[j];
+    }
+    if (!found) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// A repeated frame renders nothing, like a frame that never came: it must not
+// age the scratch pool. Otherwise a pointer moving over a still scene, which
+// repeats every refresh, evicts the blur working set between two client
+// commits, and every composition allocates and imports it again.
+static bool test_repeat_frame_keeps_scratch(struct fixture* fixture) {
+  struct wlr_output_state enable;
+  wlr_output_state_init(&enable);
+  wlr_output_state_set_enabled(&enable, true);
+  wlr_output_state_set_custom_mode(&enable, TEST_WIDTH, TEST_HEIGHT, 0);
+  const bool enabled = wlr_output_commit_state(fixture->output, &enable);
+  wlr_output_state_finish(&enable);
+  struct wlr_swapchain* swapchain = create_swapchain(fixture);
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* scene_output = scene != NULL ? wlr_scene_output_create(scene, fixture->output) : NULL;
+  const float white[4] = {1, 1, 1, 1}, red[4] = {1, 0, 0, 1};
+  struct wlr_scene_rect* background =
+      scene != NULL ? wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, white) : NULL;
+  struct wlr_scene_rect* beneath = scene != NULL ? wlr_scene_rect_create(&scene->tree, 4, 4, red) : NULL;
+  struct wlr_scene_blur* blur = scene != NULL ? wlr_scene_blur_create(&scene->tree, 12, 12) : NULL;
+  bool ok = check(
+      enabled && swapchain != NULL && scene_output != NULL && background != NULL && beneath != NULL && blur != NULL,
+      "repeat scratch setup"
+  );
+  if (!ok) {
+    goto out;
+  }
+  wlr_scene_set_blur_data(scene, 2, 2, 0, 1, 1, 1);
+  wlr_scene_node_set_position(&blur->node, 2, 2);
+
+  // Compositions with damage beneath the blur settle the working set: once
+  // buffer age allows partial damage, the blur also saves the pixels around it.
+  for (int i = 0; i < 6; i++) {
+    wlr_scene_node_set_position(&beneath->node, 4 + i, 4);
+    ok &= check(commit_frame(fixture, scene_output, swapchain, false) != NULL, "blur frame composes");
+  }
+  struct fx_framebuffer* composed[REPEAT_SCRATCH_MAX];
+  const size_t composed_count = scratch_snapshot(fixture, composed);
+  ok &= check(composed_count > 0, "the blur leases scratch buffers");
+
+  const struct wlr_buffer* last = repeat_front;
+  for (int i = 0; i < FX_SCRATCH_IDLE_FRAME_LIMIT + 4; i++) {
+    ok &= check(commit_frame(fixture, scene_output, swapchain, false) == last, "undamaged frame repeats");
+  }
+  struct fx_framebuffer* repeated[REPEAT_SCRATCH_MAX];
+  const size_t repeated_count = scratch_snapshot(fixture, repeated);
+  ok &= check(
+      repeated_count == composed_count && scratch_subset(repeated, repeated_count, composed, composed_count),
+      "repeated frames keep the scratch working set"
+  );
+
+  wlr_scene_node_set_position(&beneath->node, 6, 4);
+  ok &= check(commit_frame(fixture, scene_output, swapchain, false) != last, "damage beneath the blur composes");
+  struct fx_framebuffer* recomposed[REPEAT_SCRATCH_MAX];
+  const size_t recomposed_count = scratch_snapshot(fixture, recomposed);
+  ok &= check(
+      recomposed_count > 0 && scratch_subset(recomposed, recomposed_count, composed, composed_count),
+      "the next composition reuses the kept scratch buffers"
+  );
+
+out:
+  hold_front(NULL);
+  if (scene != NULL) {
+    wlr_scene_node_destroy(&scene->tree.node);
+  }
+  wlr_swapchain_destroy(swapchain);
+  return ok;
+}
+
 // Moving a node must replace its old pixels even when the scene background
 // has alpha. Keep the swapchain alive and verify that the target is reused.
 static bool test_background_clear(struct fixture* fixture) {
@@ -3564,6 +3780,81 @@ static bool is_colour(const uint8_t pixel[4], int red, int green, int blue, cons
   return check(ok, message);
 }
 
+// A 7.5 pixel popup rasterizes to 8 pixels at any offset. A two-pixel
+// outline with a distinct inner corner catches both cropping and repeated rows.
+static bool test_fractional_viewport(struct fixture* fixture) {
+  struct wlr_buffer* content = create_output_buffer(fixture, DRM_FORMAT_ARGB8888, 8, 8);
+  struct wlr_render_pass* pass =
+      content != NULL ? wlr_renderer_begin_buffer_pass(fixture->renderer, content, NULL) : NULL;
+  if (pass != NULL) {
+    wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){.box = {0, 0, 8, 8}, .color = {.g = 1, .a = 1}});
+    wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){.box = {2, 2, 4, 4}, .color = {.b = 1, .a = 1}});
+    wlr_render_pass_add_rect(pass, &(struct wlr_render_rect_options){.box = {6, 6, 1, 1}, .color = {.r = 1, .a = 1}});
+  }
+  if (!check(pass != NULL && wlr_render_pass_submit(pass), "fractional popup source")) {
+    wlr_buffer_drop(content);
+    return false;
+  }
+
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+  struct wlr_scene_buffer* buffer = wlr_scene_buffer_create(&scene->tree, content);
+  buffer->independent_size = true;
+  wlr_scene_buffer_set_source_box(buffer, &(struct wlr_fbox){0, 0, 8, 8});
+  pixman_region32_t damage;
+  pixman_region32_init_rect(&damage, 7, 7, 1, 1);
+  bool ok = true;
+  for (int rotated = 0; rotated < 2; ++rotated) {
+    const enum wl_output_transform transform = rotated ? WL_OUTPUT_TRANSFORM_90 : WL_OUTPUT_TRANSFORM_NORMAL;
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    wlr_output_state_set_scale(&state, 1.25f);
+    wlr_output_state_set_transform(&state, transform);
+    ok &= check(wlr_output_commit_state(fixture->output, &state), "fractional popup output");
+    wlr_output_state_finish(&state);
+    wlr_scene_buffer_set_dest_size(buffer, 6, 6);
+    const struct {
+      int offset, pixel;
+    } positions[] = {{0, 0}, {2, 3}, {6, 8}};
+    for (size_t i = 0; i < sizeof(positions) / sizeof(positions[0]); ++i) {
+      const int origin = positions[i].pixel;
+      wlr_scene_node_set_position(&buffer->node, positions[i].offset, positions[i].offset);
+      struct wlr_buffer* frame = render_transformed(fixture, output, 1.25f, transform);
+      uint8_t pixels[TEST_HEIGHT][TEST_WIDTH][4];
+      const bool read = frame != NULL && read_buffer(fixture, frame, DRM_FORMAT_ARGB8888, TEST_WIDTH * 4, pixels);
+      wlr_buffer_unlock(frame);
+      if (!check(read, "fractional popup frame")) {
+        ok = false;
+        break;
+      }
+      for (int y = 0; y < 8; ++y) {
+        for (int x = 0; x < 8; ++x) {
+          struct wlr_box at = {origin + x, origin + y, 1, 1};
+          wlr_box_transform(&at, &at, wlr_output_transform_invert(transform), TEST_WIDTH, TEST_HEIGHT);
+          const bool corner = x == 6 && y == 6;
+          const bool center = x >= 2 && x < 6 && y >= 2 && y < 6;
+          ok &= is_colour(
+              pixels[at.y][at.x], corner ? 255 : 0, !corner && !center ? 255 : 0, center ? 255 : 0,
+              "popup keeps every source pixel"
+          );
+        }
+      }
+      pixman_region32_clear(&output->pending_commit_damage);
+      wlr_scene_buffer_set_buffer_with_damage(buffer, content, &damage);
+      struct wlr_box corner = {origin + 7, origin + 7, 1, 1};
+      wlr_box_transform(&corner, &corner, wlr_output_transform_invert(transform), TEST_WIDTH, TEST_HEIGHT);
+      ok &= check(
+          pixman_region32_contains_point(&output->pending_commit_damage, corner.x, corner.y, NULL),
+          "popup damage reaches the final pixel"
+      );
+    }
+  }
+  pixman_region32_fini(&damage);
+  wlr_buffer_drop(content);
+  wlr_scene_node_destroy(&scene->tree.node);
+  return ok;
+}
+
 // An in-place window at scale 2: the mask edge is one buffer pixel wide, and a
 // buffer's corner box (the window's content inside client-side margins) is the
 // shaped rectangle, also on a rotated output.
@@ -4305,6 +4596,8 @@ int main(int argc, char* argv[]) {
     ok = test_fractional_snapshot(&fixture);
   } else if (strcmp(argv[1], "fractional-occlusion") == 0) {
     ok = test_fractional_occlusion(&fixture);
+  } else if (strcmp(argv[1], "fractional-viewport") == 0) {
+    ok = test_fractional_viewport(&fixture);
   } else if (strcmp(argv[1], "continuous-sampling") == 0) {
     ok = test_continuous_sampling(&fixture);
   } else if (strcmp(argv[1], "damage-confinement") == 0) {
@@ -4365,6 +4658,10 @@ int main(int argc, char* argv[]) {
     ok = test_in_place_shape(&fixture);
   } else if (strcmp(argv[1], "corner-shape") == 0) {
     ok = test_corner_shape(&fixture);
+  } else if (strcmp(argv[1], "repeat-frame") == 0) {
+    ok = test_repeat_frame(&fixture);
+  } else if (strcmp(argv[1], "repeat-frame-scratch") == 0) {
+    ok = test_repeat_frame_keeps_scratch(&fixture);
   } else if (strcmp(argv[1], "audio-spectrum") == 0) {
     ok = test_audio_spectrum(&fixture);
   } else if (strcmp(argv[1], "output-effects") == 0) {

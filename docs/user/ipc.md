@@ -65,7 +65,7 @@ Programs run an [action](actions.md) with a typed request instead of the words p
 | `<anchor> <x> <y> [--window <window-id>]`                | `anchor`: string; `x`, `y`: integers; optional `window`: string                                                                                                                                                                                                                           |
 | `<delta-x> <delta-y> [--window <window-id>]`             | `dx`, `dy`: integers; optional `window`: string                                                                                                                                                                                                                                           |
 
-`umbriel msg screenshot-output DP-1` sends `{"cmd":"action","action":"screenshot-output","output":"DP-1"}`. Adding `--pipe '<command>'` sets the optional `pipe` field. The reply acknowledges the request; encoding and delivery run asynchronously. For `screenshot-region`, the [selector](actions.md#screenshots) waits for Enter or Space by default. Set [`screenshot.confirm_region`](configuration.md#screenshot) to `false` to capture on mouse release. A second request while selecting or processing the image returns an error.
+`umbriel msg screenshot-output DP-1` sends `{"cmd":"action","action":"screenshot-output","output":"DP-1"}`. Adding `--pipe '<command>'` sets the optional `pipe` field. The reply acknowledges the request. Encoding and delivery run asynchronously. For `screenshot-region`, the [selector](actions.md#screenshots) waits for confirmation by default. Enter uses the requested destinations. Space does the same unless it is the region modifier. Without `--pipe`, Ctrl+C copies the region to the clipboard only. Set [`screenshot.confirm_region`](configuration.md#screenshot) to `false` to capture on mouse release. A second request while selecting or processing the image returns an error.
 
 `workspace-move-to-output` requires a `destination` string (connector, monitor identity, or `current`). Optional `workspace` and `output` fields select the source as in `workspace-switch`, without `create` or `pull`; `output` requires a position `workspace`.
 
@@ -203,7 +203,9 @@ Floating-window moves and windows carried by `xdg-toplevel-drag-v1` are reported
 
 An unknown family returns an error and closes the subscription.
 
-The `overview` payload contains `open` and `mode` (`"workspaces"` or `"spread"`). `open` becomes false when closing starts.
+The `overview` payload contains `open` and `mode` (`"workspaces"`, `"spread"` or `"switcher"`). `open` becomes false when closing starts.
+
+The `window-switcher-cycle` and `window-switcher-hold` actions accept optional `scope` (`"all"`, `"output"`, `"workspace"` or `"current"`) and `reverse` (boolean, default `false`) fields. For example, `umbriel msg window-switcher-cycle current reverse` steps backward on the current workspace.
 
 ### Screencast payload
 
@@ -248,7 +250,7 @@ The `theme` event mirrors `[colors]`, `[colors.border]`, `[colors.overview]`, an
       "workspace_background": "#00000044",
       "badge": "#7AA3FFFF"
     },
-    "corner_radius": 10
+    "corner_radius": 12
   }
 }
 ```

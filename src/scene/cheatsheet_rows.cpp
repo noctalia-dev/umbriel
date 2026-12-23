@@ -342,6 +342,11 @@ namespace {
           return name + " skip-confirmation";
         }
         return name;
+      case umbriel::ActionArgKind::WindowSwitcher:
+        if (const auto* arg = umbriel::payloadIf<umbriel::WindowSwitcherArg>(bind)) {
+          return name + (arg->scope.empty() ? "" : " " + arg->scope) + (arg->reverse ? " reverse" : "");
+        }
+        return name;
       case umbriel::ActionArgKind::OverviewMode:
         if (const auto* mode = umbriel::payloadIf<umbriel::OverviewModeArg>(bind); mode != nullptr && mode->spread) {
           return name + " spread";
@@ -580,6 +585,10 @@ namespace {
     case A::OverviewToggle:
     case A::OverviewOpen:
     case A::OverviewClose:
+    case A::WindowSwitcherOpen:
+    case A::WindowSwitcherClose:
+    case A::WindowSwitcherCycle:
+    case A::WindowSwitcherHold:
       return Group::Overview;
     case A::ConfigReload:
     case A::CursorHide:

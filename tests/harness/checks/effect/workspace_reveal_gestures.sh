@@ -58,6 +58,24 @@ swipe end 3600 0 > /dev/null
 [[ $(active) == gesture-2 ]]
 "$UMBRIEL" clock-advance 5000
 frame '0 255 0' '0 255 0'
+# Freeze the mid-swipe frame before returning the underlying workspace to its resting position.
+swipe begin 4000 > /dev/null
+swipe update 4100 0 -150 | jq -e '.progress == 0.5' > /dev/null
+frame '0 0 255' '0 255 0'
+readonly CROP="$UMBRIEL_RUNTIME_DIR/swipe.png"
+"$UMBRIEL" msg screenshot-region --pipe "cat > '$CROP.part' && mv '$CROP.part' '$CROP'" > /dev/null
+"$UMBRIEL" clock-advance 5000
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move 600 100 press 272 move 680 620 release 272 tap 28
+swipe update 4200 0 -140 > /dev/null
+swipe end 4300 0 > /dev/null
+for _ in $(seq 100); do
+  [[ -f $CROP ]] && break
+  sleep 0.02
+done
+[[ $("$UMBRIEL_PIXEL_PROBE" "$CROP" pixel 40 80) == '0 0 255' ]]
+[[ $("$UMBRIEL_PIXEL_PROBE" "$CROP" pixel 40 440) == '0 255 0' ]]
+[[ $(active) == gesture-2 ]]
+frame '0 255 0' '0 255 0'
 "$UMBRIEL" clock-resume
 "$UMBRIEL" settle
 echo 'direct swipe progress, zero crossing, reversed participant, cancellation, release and spring settling verified'

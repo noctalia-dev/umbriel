@@ -26,6 +26,7 @@
 #include "server/ipc.h"
 #include "server/overlays.h"
 #include "server/server.h"
+#include "server/shell_material.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
@@ -1755,7 +1756,7 @@ namespace umbriel {
   }
 #endif
 
-  bool Output::paceCursorPlaneTransition() {
+  bool Output::sampleCursorPlaneMotion(CursorPlaneState& previous) {
     if (m_output == nullptr || m_sceneOutput == nullptr) {
       return false;
     }
@@ -1777,17 +1778,15 @@ namespace umbriel {
       now = *m_syntheticPlaneCursor;
     }
 #endif
-    // The snapshot advances on every sample, consumer or not: a client that
-    // starts recording later must diff from where the cursor is now, not from
-    // wherever it was when the last session ended.
-    CursorPlaneState previous;
+    // Keep tracking the plane even without a recorder. A deferred move restores the old
+    // sample so a capture starting before the next flip still sees both cursor boxes.
     if (!cursorPlaneAdvance(&m_lastCursorPlane, now, &previous)) {
       return false;
     }
     // Past this point the transition is real, so the sweep over live capture
     // sessions is worth its cost; on a stationary cursor it never runs.
     if (!needsCursorCapturePacing()) {
-      return false;
+      return cursorPlaneOnlyMoved(previous, now);
     }
     const CursorPlaneDamage damage = cursorPlaneDamageFor(&previous, &now);
     if (damage.has_leave) {
@@ -1796,7 +1795,7 @@ namespace umbriel {
     if (damage.has_enter) {
       wlr_scene_output_damage_box(m_sceneOutput, &damage.enter_box);
     }
-    return true;
+    return false;
   }
 
   bool Output::needsCursorCapturePacing() const {
@@ -1820,6 +1819,7 @@ namespace umbriel {
     // happens to be; neither is a transition a recorder should see, so discard
     // the snapshot and let the next sample re-seed it.
     m_lastCursorPlane = {};
+    m_vrrCursorPacing = {};
     wlr_output_schedule_frame(m_output);
   }
 
@@ -1980,6 +1980,8 @@ namespace umbriel {
     for (uint32_t layer : kExclusiveOrder) {
       arrangeLayer(m_layerTrees[layer], &layerArea, &usableArea, false);
     }
+    // A decorative frame constrains windows, not the shell's own panels or input shields.
+    shellMaterial::reserve(*this, outputArea, usableArea);
     updateOptimizedBlur(outputArea);
 
     // Layer trees are output-local; pin them to the scene-output origin. They are clipped to the output like the
@@ -2325,6 +2327,7 @@ namespace umbriel {
   }
 
   void Output::scheduleFullFrame() {
+    m_vrrCursorPacing = {};
     wlr_damage_ring_add_whole(&m_sceneOutput->damage_ring);
     wlr_output_schedule_frame(m_output);
   }
@@ -2345,6 +2348,9 @@ namespace umbriel {
       // again rather than let that wait a frame; the same holds for anything a later step records for a step further
       // down.
       pending |= std::exchange(m_dirty, Dirty::None);
+    }
+    if (has(pending, Dirty::LayerArrange | Dirty::ShellMaterial)) {
+      shellMaterial::update(*this);
     }
     if (has(pending, Dirty::Layout) && m_workspaceGroup != nullptr) {
       m_workspaceGroup->flushArrange();
@@ -2386,6 +2392,14 @@ namespace umbriel {
     wlr_scene_node_reparent(&m_layerPopupTrees[ZWLR_LAYER_SHELL_V1_LAYER_TOP]->node, parent);
     if (!above) {
       m_server->refreshLayerFocus(this);
+    }
+  }
+
+  void Output::applyWorkspaceReveal(wlr_scene_output_state_options& options) const {
+    if (m_workspaceGroup != nullptr && m_workspaceGroup->revealActive()) {
+      options.require_animation_success = true;
+      options.workspace_from = m_workspaceGroup->revealRoot(false);
+      options.workspace_to = m_workspaceGroup->revealRoot(true);
     }
   }
 
@@ -2528,19 +2542,15 @@ namespace umbriel {
       return;
     }
 
-    // Render + commit only if the scene actually changed or a gamma upload or VRR change is pending. All exit paths
-    // below MUST reach the unconditional wlr_scene_output_send_frame_done call at the bottom: mailbox/FIFO clients
-    // (games via DXVK, video players) block on wl_surface.frame before submitting their next buffer. If we skip
-    // frame_done on the "nothing to render" path, they never commit again, damage stays clean, and the output stops
-    // producing frames.
+    // An ordinary frame must dispatch frame callbacks even without damage or after a failed commit:
+    // clients can block on wl_surface.frame before submitting their next buffer. Only a deferred
+    // cursor update has a guaranteed replacement frame and can postpone these callbacks.
     bool commitFailed = false;
-    // Sample the plane before the needs_frame test below: a cursor-only move
-    // damages nothing else, so this frame is the only commit that can carry
-    // the damage. wlroots clears needs_frame on commit, so every mutation
-    // since the last commit is diffed here exactly once; the umbrielfx scene's
-    // own needs_frame listener is what scheduled this frame for them.
-    paceCursorPlaneTransition();
-    const bool sceneChanged = wlr_scene_output_needs_frame(m_sceneOutput);
+    // Capture may turn a hardware plane transition into real scene damage.
+    CursorPlaneState previousPlane;
+    const bool cursorMoved = sampleCursorPlaneMotion(previousPlane);
+    const bool redraw = wlr_scene_output_needs_redraw(m_sceneOutput);
+    const bool sceneChanged = m_output->needs_frame || redraw;
     if (sceneChanged) {
       // Scene motion under a stationary cursor must reach the client before its next press.
       if (Cursor* cursor = m_server->cursor()) {
@@ -2568,7 +2578,35 @@ namespace umbriel {
         m_server->updateOutputManagerConfig();
       }
     }
-    if (!frameApplyPending && (sceneChanged || m_gammaDirty || m_vrrPending)) {
+    // An extra flip just to move the cursor restarts the VRR interval and delays the next game frame.
+    // Leave needs_frame set: scene damage schedules its own frame even with a pending cursor update.
+    // The frame timer flushes the latest position if the client stalls; any earlier frame cancels it.
+    const bool fullscreenVrr =
+        m_fullscreenAboveTopLayer && m_output->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED;
+    bool deferCursor = false;
+    if (cursorMoved
+        && fullscreenVrr
+        && sceneChanged
+        && !redraw
+        && !frameApplyPending
+        && !m_gammaDirty
+        && !m_vrrPending
+        && !animationsActive
+        && !effectFrame
+        && !externalLocks
+        && !m_effectCaptureBuilt
+        && !requestTearing
+        && !m_tearingRecovery.regularCommitPending()
+        && m_failedFrameCommits == 0
+        && !m_server->sessionLocked()
+        && m_frameRetryTimer != nullptr) {
+      const int delay = m_vrrCursorPacing.delayMs(nowMsec);
+      deferCursor = delay > 0 && wl_event_source_timer_update(m_frameRetryTimer, delay) == 0;
+    }
+    if (deferCursor) {
+      m_lastCursorPlane = previousPlane;
+    }
+    if (!frameApplyPending && !deferCursor && (sceneChanged || m_gammaDirty || m_vrrPending)) {
       m_inFrame = true;
       if (effectFrame) {
         ++m_effectFrames;
@@ -2589,11 +2627,7 @@ namespace umbriel {
       if (sdrGamutStaged(m_sdrGamutTransform != nullptr, configuredSdrGamut(), hdrActive())) {
         sceneOptions.color_transform = m_sdrGamutTransform.get();
       }
-      sceneOptions.require_animation_success = m_workspaceGroup != nullptr && m_workspaceGroup->revealActive();
-      if (sceneOptions.require_animation_success) {
-        sceneOptions.workspace_from = m_workspaceGroup->revealRoot(false);
-        sceneOptions.workspace_to = m_workspaceGroup->revealRoot(true);
-      }
+      applyWorkspaceReveal(sceneOptions);
       bool built = false;
       {
         UMBRIEL_ZONE("Output::buildState");
@@ -2681,6 +2715,11 @@ namespace umbriel {
           m_gammaDirty = false;
         }
         if (commitOk && hasBuffer) {
+          if (fullscreenVrr) {
+            m_vrrCursorPacing.committed(redraw, nowMsec);
+          } else {
+            m_vrrCursorPacing = {};
+          }
           m_lastCommitTearing = commitTearing;
           m_trackingPresentation = true;
           m_trackedPresentationCommitSeq = m_output->commit_seq;
@@ -2755,12 +2794,15 @@ namespace umbriel {
       disarmEffectFrame();
     }
     m_handlingFrame = false;
+    if (deferCursor) {
+      return;
+    }
 
     if (Ipc* ipc = m_server->ipc()) {
       ipc->notifyOutputFrame(*this);
     }
 
-    // Unconditional: see comment above. Never gate this on commit success.
+    // Never gate this on commit success.
     wlr_scene_output_send_frame_done(m_sceneOutput, &now);
   }
 
@@ -2836,6 +2878,9 @@ namespace umbriel {
     m_trackingPresentation = false;
     m_lastPresentationPresented = event->presented;
     if (event->presented) {
+      m_vrrCursorPacing.presented(
+          static_cast<uint64_t>(event->when.tv_sec) * 1000 + static_cast<uint64_t>(event->when.tv_nsec) / 1'000'000
+      );
       m_lastPresentationFlags = event->flags;
     } else {
       m_lastPresentationFlags.reset();

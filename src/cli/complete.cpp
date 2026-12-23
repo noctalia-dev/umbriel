@@ -251,6 +251,7 @@ namespace umbriel {
       case ActionArgKind::LayoutMode:
         // A mode, or `toggle` followed by the modes it cycles through, so the count varies with the list.
         return std::nullopt;
+      case ActionArgKind::WindowSwitcher:
       case ActionArgKind::WindowMoveBy:
         return 2;
       case ActionArgKind::WindowMoveTo:
@@ -456,6 +457,16 @@ namespace umbriel {
       case ActionArgKind::SkipConfirmation:
         if (index == 0) {
           emit(kSkipConfirmationWord, "quit without the on-screen confirmation");
+        }
+        return CompletionOutcome::Candidates;
+      case ActionArgKind::WindowSwitcher:
+        if (index == 0 || (index == 1 && args.positional.front() == kSwitcherReverse)) {
+          for (const auto scope : kSwitcherScopes) {
+            emit(scope, "window scope");
+          }
+        }
+        if (index == 0 || (index == 1 && std::ranges::contains(kSwitcherScopes, args.positional.front()))) {
+          emit(kSwitcherReverse, "step backward");
         }
         return CompletionOutcome::Candidates;
       case ActionArgKind::OverviewMode:

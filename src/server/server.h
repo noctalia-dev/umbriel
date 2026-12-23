@@ -228,6 +228,7 @@ namespace umbriel {
     wlr_scene_output_layout* sceneLayout() const { return m_sceneLayout; }
     InputMethodRelay* inputMethodRelay() const { return m_inputMethodRelay.get(); }
     Seat* seat() const { return m_seat.get(); }
+    bool hasPopupGrab() const;
     Cursor* cursor() const { return m_cursor.get(); }
     EffectRegistry& effects() { return m_effects; }
     const EffectRegistry& effects() const { return m_effects; }
@@ -330,6 +331,7 @@ namespace umbriel {
     bool takeScreenshot(const Keybind& bind, std::string* error) { return m_screenshots.capture(*this, bind, error); }
     bool selectingRegion() const { return m_screenshots.selecting(); }
     void regionKey(uint32_t key, uint32_t modifiers) { m_screenshots.key(key, modifiers); }
+    void regionSpaceReleased() { m_screenshots.spaceReleased(); }
     void regionButton(uint32_t button, bool pressed) { m_screenshots.button(button, pressed); }
     void regionAxis(double delta) { m_screenshots.axis(delta); }
     const char* regionMotion() { return m_screenshots.motion(); }
@@ -578,9 +580,8 @@ namespace umbriel {
     static void onRendererRecoveryIdle(void* data);
     static int onBackgroundFrameTimer(void* data);
     static int onBackgroundRenderTimer(void* data);
-    // Arms the background-render tick for the fastest refresh among hidden `background_render` windows, or disarms it
-    // when there are none.
-    void armBackgroundRenderTimer();
+    // Send due callbacks and arm the shared timer for the earliest remaining deadline.
+    void dispatchBackgroundFrames();
     static int onStartupRulesTimer(void* data);
     static int onTerminateSignal(int signal, void* data);
     static void onKeyboardFocusChange(wl_listener* listener, void* data);

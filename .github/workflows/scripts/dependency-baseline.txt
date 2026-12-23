@@ -129,6 +129,7 @@ src/output/output.cpp
 src/overview/mirrors.cpp
 src/overview/overview.cpp
 src/overview/spread.cpp
+src/overview/switcher.cpp
 src/scene/cheatsheet.cpp
 src/scene/config_banner.cpp
 src/scene/effect_registry.cpp
