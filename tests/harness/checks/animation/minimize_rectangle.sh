@@ -102,3 +102,16 @@ expect_drawn 220 410 330 220 "panel gone: minimizing"
 expect_drawn 415 300 450 300 "panel gone: restoring"
 "$UMBRIEL" clock-advance 2000
 expect_drawn 340 160 600 400 "panel gone: restored"
+
+# Quit while a panel still holds a rectangle for the window: the window goes first and must leave nothing on the panel's
+# surface. The harness asserts that the compositor exits cleanly.
+LAYER_CONTROL=1 "$LAYER" HEADLESS-1 80 exclusive-edge=bottom < "$UMBRIEL_RUNTIME_DIR/layer.fifo" >> "$LAYER_LOG" 2>&1 &
+await_lines "$LAYER_LOG" ready 2
+rectangle quit "100 10 60 60"
+"$UMBRIEL" msg session-quit skip-confirmation > /dev/null 2>&1 || true
+for _ in $(seq 100); do
+  "$UMBRIEL" windows > /dev/null 2>&1 || exit 0
+  sleep 0.1
+done
+echo "compositor kept answering IPC after session-quit"
+exit 1

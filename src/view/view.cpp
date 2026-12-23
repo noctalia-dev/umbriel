@@ -414,6 +414,7 @@ namespace umbriel {
       m_rootSurfaceDestroy.link.next = nullptr;
       m_rootSurfaceDestroy.link.prev = nullptr;
     }
+    clearMinimizeRectangle();
     if (m_foreign != nullptr) {
       leaveForeignOutput();
       wlr_foreign_toplevel_handle_v1_destroy(m_foreign);
