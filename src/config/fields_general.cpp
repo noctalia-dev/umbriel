@@ -257,8 +257,22 @@ namespace umbriel {
           boolean("all_outputs", &S::allOutputs),
           boolean("workspace_strip", &S::workspaceStrip),
       };
+      using W = O::Switcher;
+      static const registry::Choices<std::string> styles{
+          {"carousel", "carousel"},
+          {"grid", "grid"},
+          {"compact", "compact"},
+          {"icons", "icons"},
+      };
+      static const registry::Fields<W> switcher{
+          registry::choice("style", &W::style, styles),    boolean("mru", &W::mru),
+          boolean("show_caption", &W::showCaption),        boolean("show_count", &W::showCount),
+          boolean("show_app_icon", &W::showAppIcon),       boolean("colorize_icons", &W::colorizeIcons),
+          boolean("show_all_outputs", &W::showAllOutputs), boolean("current_workspace_only", &W::currentWorkspaceOnly),
+      };
       static const registry::Fields<O> fields{
           registry::table("spread", &O::spread, spread),
+          registry::table("switcher", &O::switcher, switcher),
           real("zoom", 0.1, 0.75, &O::zoom),
           real("scroll_factor_horizontal", 0.1, 10.0, &O::scrollFactorHorizontal),
           real("scroll_factor_vertical", 0.1, 10.0, &O::scrollFactorVertical),
@@ -493,6 +507,27 @@ namespace umbriel {
 
   registry::Field<Config> workspaceSettingsTable() {
     return registry::table("workspaces", &Config::workspaces, workspaceSettingFields());
+  }
+
+  registry::Field<Config> screenshotTable() {
+    using S = Config::Screenshot;
+    static const registry::Choices<RegionModifier> modifiers{
+        {"none", RegionModifier::None}, {"super", RegionModifier::Super}, {"ctrl", RegionModifier::Ctrl},
+        {"alt", RegionModifier::Alt},   {"shift", RegionModifier::Shift}, {"space", RegionModifier::Space},
+    };
+    static const registry::Fields<S> fields{
+        registry::text("path", &S::path),
+        registry::boolean("freeze_screen", &S::freezeScreen),
+        registry::boolean("confirm_region", &S::confirmRegion),
+        registry::choice("region_modifier", &S::regionModifier, modifiers),
+        registry::real("region_border_width", 0.0, 20.0, &S::regionBorderWidth),
+        registry::real("region_dim_opacity", 0.0, 1.0, &S::regionDimOpacity),
+        registry::boolean("show_region_hint", &S::showRegionHint),
+        registry::boolean("show_region_dimensions", &S::showRegionDimensions),
+        registry::boolean("copy_to_clipboard", &S::copyToClipboard),
+        registry::boolean("save_to_file", &S::saveToFile),
+    };
+    return registry::table("screenshot", &Config::screenshot, fields);
   }
 
   registry::Field<Config> screencastTable() {

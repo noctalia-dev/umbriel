@@ -34,6 +34,7 @@ namespace umbriel {
       return;
     }
 
+    m_screenshots.cancel();
     m_permissions->failGlobalShortcuts();
     if (m_globalShortcuts != nullptr) {
       m_globalShortcuts->suspend();

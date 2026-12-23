@@ -8,6 +8,7 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/effect_registry.h"
+#include "scene/update_batch.h"
 #include "server/server.h"
 #include "view/size_hints.h"
 #include "view/view.h"
@@ -971,6 +972,7 @@ namespace umbriel {
     wlr_box box{};
     wlr_output_layout_get_box(m_server->outputLayout(), output->wlr(), &box);
 
+    const SceneUpdateBatch batch(m_server->scene());
     if (wlr_scene_rect* rect = dimRectFor(output)) {
       if (dim <= 0.0 || currentAlpha <= 0.001F) {
         wlr_scene_node_set_enabled(&rect->node, false);
@@ -1468,6 +1470,8 @@ namespace umbriel {
     }
     std::erase(m_hidingViews, view);
 
+    // A hidden pad leaves its windows transparent even after the fade ends (scratchpad/named).
+    view->cancelFadeAnimation();
     view->setInScratchpad(false);
     Output* restoreOutput = target != nullptr && target->attached() ? target->group()->output()
                                                                     : m_server->outputFromName(entry.returnOutput);

@@ -47,7 +47,7 @@ jobs:
               # libxcb-dev supplies xcb-randr.pc and depends on the RandR runtime in libxcb.
               apk add --no-cache \
                 bash build-base ccache dbus just meson mold pkgconf samurai su-exec \
-                cairo-dev libdisplay-info-dev libei-dev libxcb-dev "libxkbcommon-dev>=1.10.0" nlohmann-json pango-dev tomlplusplus-dev \
+                cairo-dev libpng-dev libdisplay-info-dev libei-dev libxcb-dev "libxkbcommon-dev>=1.10.0" nlohmann-json pango-dev tomlplusplus-dev \
                 wayland-dev wayland-protocols wlroots0.20-dev
               # The session bus needs a passwd entry for the runner that owns the workspace.
               addgroup -g "$CI_GID" ci

@@ -5,6 +5,7 @@
 #include "scene/node.h"
 #include "server/background_effect.h"
 #include "server/server.h"
+#include "server/shell_material.h"
 #include "view/view.h"
 #include "wlr.h"
 
@@ -77,6 +78,7 @@ namespace umbriel {
       view->effects().detachNodes(nullptr, nullptr, &self->m_blur.node()->node);
     }
     self->m_blur.hide();
+    shellMaterial::updatePopup(self->m_popup->base->surface, nullptr, {});
     self->m_repositions.clear();
   }
 
@@ -107,6 +109,7 @@ namespace umbriel {
 
   void Popup::updateBlur() {
     auto* tree = static_cast<wlr_scene_tree*>(m_popup->base->data);
+    shellMaterial::updatePopup(m_popup->base->surface, tree, m_popup->base->geometry);
     if (tree == nullptr) {
       return;
     }

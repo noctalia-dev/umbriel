@@ -234,6 +234,34 @@ disable_dynamic_confirmation = false
 | ------------------------------ | ---- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `disable_dynamic_confirmation` | bool | `false` | Apply set and follow actions immediately without first confirming them. This can expose another window or output after an accidental key press. |
 
+## Screenshot
+
+`[screenshot]` controls Umbriel’s [screenshot actions](actions.md#screenshots). Shells can supply their own selection and delivery settings for each capture.
+
+```toml
+[screenshot]
+region_modifier = "none"
+region_border_width = 2.0
+region_dim_opacity = 0.52
+show_region_hint = true
+show_region_dimensions = true
+freeze_screen = true
+confirm_region = true
+path = "~/Pictures/Screenshots/%Y-%m-%d_%H-%M-%S.png"
+save_to_file = true
+copy_to_clipboard = true
+```
+
+With `region_modifier = "none"`, drag the box to move it or drag its edges to resize it. Choose `super`, `ctrl`, `alt`, `shift` or `space` to make every plain left drag start a new selection. Hold the chosen key and left-drag to move, or right-drag in an outer third of the box to resize that edge or corner. When Space is the modifier, press Enter to confirm.
+
+Set `region_border_width` from 0 to 20 logical pixels and `region_dim_opacity` from 0 to 1 to shade the area outside the box. Set `show_region_hint` to `false` to hide instructions and shortcuts. Set `show_region_dimensions` to `false` to hide the selection size in pixels. These settings work independently.
+
+By default, you can adjust the region after dragging, then press Enter or Space to use the configured destinations. Without `--pipe`, Ctrl+C copies the region to the clipboard only. Set `confirm_region = false` to capture as soon as you release the mouse button.
+
+With `freeze_screen = true`, region selection uses the frame from when the shortcut ran. Set it to `false` to keep the desktop live until capture. Both settings apply to `screenshot-region` with or without `--pipe`. Piping bypasses both file and clipboard delivery.
+
+Umbriel saves and copies by default. If you disable both destinations, use `--pipe`. The path accepts a leading `~/` and local-time `strftime` markers. Umbriel creates missing directories and adds a numeric suffix to avoid overwriting an existing file. The clipboard offers `image/png`.
+
 ## Global shortcuts
 
 With the portal's graphical editor installed, run `umbriel global-shortcuts-configure` to choose an application and assign or clear its registered shortcuts. Review the proposed changes in Umbriel's confirmation panel to save them. Configured overrides remain authoritative; edit those in the configuration file.

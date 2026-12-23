@@ -487,6 +487,9 @@ int main(int argc, char** argv) {
   // long-running compositor from fragmenting across per-thread arenas.
   mallopt(M_ARENA_MAX, 2);
 #endif
+  if (argc == 2 && std::strcmp(argv[1], "--screenshot-worker") == 0) {
+    return umbriel::runScreenshotWorker();
+  }
   if (argc >= 2) {
     auto isHelpFlag = [](const char* arg) { return std::strcmp(arg, "--help") == 0 || std::strcmp(arg, "-h") == 0; };
 

@@ -45,4 +45,13 @@ bool umbrielfx_linux_drm_syncobj_take_pending_points(
     struct wlr_drm_syncobj_timeline** releaseTimeline, uint64_t* releasePoint
 );
 
+/**
+ * Sets the points missing from the surface's pending linux-drm-syncobj state
+ * and returns whether it set any. Either timeline may be NULL.
+ */
+bool umbrielfx_linux_drm_syncobj_fill_pending_points(
+    struct wlr_surface* surface, struct wlr_drm_syncobj_timeline* acquireTimeline, uint64_t acquirePoint,
+    struct wlr_drm_syncobj_timeline* releaseTimeline, uint64_t releasePoint
+);
+
 #endif

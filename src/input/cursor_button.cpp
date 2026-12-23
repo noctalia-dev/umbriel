@@ -43,6 +43,16 @@ namespace umbriel {
       m_clientPointerPress.reset();
     }
     noteActivity();
+    if (m_server->selectingRegion()) {
+      m_server->notifyInputActivity();
+      if (pressed) {
+        m_swallowedButtons.push_back(button);
+      } else {
+        std::erase(m_swallowedButtons, button);
+      }
+      m_server->regionButton(button, pressed);
+      return;
+    }
     if (pressed) {
       m_server->notePointerHover(nullptr);
       m_server->notifyInputActivity();
@@ -278,7 +288,7 @@ namespace umbriel {
     const bool releasesClientGrab = state == WL_POINTER_BUTTON_STATE_RELEASED && pointerFocusPinned();
 
     // Overview owns the pointer while it is up: cards are its own hit-test surface and the desktop underneath is inert.
-    // Top/overlay layer surfaces (panels) stay fully interactive.
+    // Top/overlay layer surfaces stay interactive except in the modal switcher.
     Overview* overview = m_server->overview();
     if (overview == nullptr || !overview->active() || m_server->sessionLocked() || releasesClientGrab) {
       return false;
@@ -290,7 +300,7 @@ namespace umbriel {
     LayerSurface* layer = nullptr;
     m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
     wlr_seat* seat = m_server->seat()->wlr();
-    if (overviewPassthroughLayer(layer) && !overview->dragging()) {
+    if (!overview->hasPointerGrab() && overviewPassthroughLayer(layer)) {
       if (surface != nullptr) {
         setPointerFocus(surface, sx, sy, timeMsec);
       }

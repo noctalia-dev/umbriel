@@ -1,5 +1,6 @@
 #include "overview/overview.h"
 
+#include "overview/app_icons.h"
 #include "overview/preview_geometry.h"
 extern "C" {
 #include <umbrielfx/render/effect.h>
@@ -266,6 +267,7 @@ namespace umbriel {
 
   Overview::~Overview() {
     m_server->unregisterAnimatable(this);
+    m_switcher.reset();
     m_zoomAnim.snap(0.0);
     teardown();
   }
@@ -595,11 +597,27 @@ namespace umbriel {
       }
     }
 
-    // Every surface of the card rounds against the card's content box, the same rule the live window uses, so a
-    // client that draws its corners from a subsurface keeps them rounded in the thumbnail.
-    const fx_corner_radii contentCorners = seamCorners(surfaceRadius, cardFrame.extension);
     // Tuck the surface arc slightly under an opaque border, matching live windows.
     const int cardSurfaceRadius = surfaceRadius > 0 ? std::max(1, surfaceRadius - std::min(opaqueBorderWidth, 2)) : 0;
+    const bool hasRootBuffer =
+        layoutCardSurfaces(card, metrics, geometry, cardFrame, surfaceRadius, cardSurfaceRadius, cardOpacity);
+    const float dim = cardIsFocused(card, liveTarget) ? 0.0F : static_cast<float>(config().animation.dimUnfocused.dim);
+    updateCardShade(
+        card.surfaceTree, card.shade, contentW, contentH, seamCorners(cardSurfaceRadius, cardFrame.extension),
+        hasRootBuffer ? dim * presentedOpacity : 0.0F
+    );
+    layoutCardControls(card, metrics, scaledRadius, titleBarH);
+  }
+
+  bool Overview::layoutCardSurfaces(
+      Card& card, const PreviewMetrics& metrics, const wlr_box& geometry, const ChromeFrame& cardFrame,
+      int surfaceRadius, int cardSurfaceRadius, float cardOpacity
+  ) {
+    View* view = card.view;
+    const int contentW = card.box.width;
+    const int contentH = card.box.height;
+    // Every subsurface rounds against the same content box.
+    const fx_corner_radii contentCorners = seamCorners(surfaceRadius, cardFrame.extension);
     const FrameExtension wrapped = cardFrame.borderExtension();
     const auto roundToCardBox = [&](wlr_scene_buffer* buffer) {
       const wlr_box cornerBox{
@@ -679,6 +697,10 @@ namespace umbriel {
       applySurfaceShape(entry->buffer, surface, shape);
       roundToCardBox(entry->buffer);
       const wlr_box blurBox{0, 0, contentW, contentH};
+      if (switching()) {
+        hasRootBuffer = true;
+        continue;
+      }
       // The card draws the committed geometry over the card box, so a client-requested region maps with that source.
       const pixman_region32_t* clientRegion = m_server->backgroundEffect() != nullptr && entry->isRoot
           ? m_server->backgroundEffect()->region(surface)
@@ -693,12 +715,7 @@ namespace umbriel {
     if (!hasRootBuffer) {
       card.blur.hide();
     }
-    const float dim = cardIsFocused(card, liveTarget) ? 0.0F : static_cast<float>(config().animation.dimUnfocused.dim);
-    updateCardShade(
-        card.surfaceTree, card.shade, contentW, contentH, seamCorners(cardSurfaceRadius, cardFrame.extension),
-        hasRootBuffer ? dim * presentedOpacity : 0.0F
-    );
-    layoutCardControls(card, metrics, scaledRadius, titleBarH);
+    return hasRootBuffer;
   }
 
   void Overview::layoutCardControls(Card& card, const PreviewMetrics& metrics, int radius, int titleBarHeight) {
@@ -1542,6 +1559,12 @@ namespace umbriel {
     auto* entry = static_cast<CardSurface*>(data);
     Card* card = entry->card;
     Overview* self = card->overview;
+    if (self->switching()) {
+      const SceneUpdateBatch batch(self->m_server->scene());
+      syncCardSurfaces(card);
+      self->layoutSwitchPreview(*card);
+      return;
+    }
     if (!self->m_active || card->owner == nullptr) {
       return;
     }
@@ -1902,6 +1925,12 @@ namespace umbriel {
   }
 
   bool Overview::presentsLive(const View* view) const {
+    if (switching()) {
+      return config().overview.switcher.style != "icons"
+          && std::ranges::any_of(m_switcher->tiles, [view](const auto& tile) {
+               return tile->card.view == view->placementRoot();
+             });
+    }
     if (!m_active || (view->presentationSuppressed() && !m_spread)) {
       return false;
     }
@@ -2340,6 +2369,7 @@ namespace umbriel {
 
   void Overview::open(bool spread) {
     UMBRIEL_ZONE("Overview::open");
+    cancelSwitcher();
     if (m_active && m_spread != spread) {
       forceClose();
     }
@@ -2375,6 +2405,10 @@ namespace umbriel {
   void Overview::close() { dismiss(0); }
 
   void Overview::dismiss(double releaseVelocity) {
+    if (switching()) {
+      cancelSwitcher();
+      return;
+    }
     // The spread works like a switcher: a close that is not a cancel activates the highlighted window. One that already
     // has focus on its active workspace is restored plainly, without a column reveal or a cursor warp.
     View* target = m_spread ? m_spreadSelected : nullptr;
@@ -2391,6 +2425,10 @@ namespace umbriel {
   }
 
   void Overview::closeToWorkspace(Workspace* workspace, View* focus, bool warpCursor, double releaseVelocity) {
+    if (switching()) {
+      finishSwitcher(focus);
+      return;
+    }
     if (!m_active || m_closing) {
       return;
     }
@@ -2445,6 +2483,10 @@ namespace umbriel {
   }
 
   void Overview::forceClose() {
+    if (switching()) {
+      cancelSwitcher();
+      return;
+    }
     if (!m_active) {
       return;
     }
@@ -2516,6 +2558,15 @@ namespace umbriel {
   }
 
   bool Overview::tickAnimations(double nowMsec) {
+    if (switching()) {
+      if (std::exchange(m_switcher->pendingLayout, false)) {
+        layoutSwitcher();
+      }
+      if (m_switcher->motion.tick(nowMsec)) {
+        presentSwitcher();
+      }
+      return m_switcher->motion.animating();
+    }
     bool active = m_dropHint != nullptr && m_dropHint->tickAnimations(nowMsec);
     const bool spreadTicked = m_spreadReflow.tick(nowMsec);
     const bool zoomTicked = m_zoomAnim.tick(nowMsec);
@@ -2560,6 +2611,9 @@ namespace umbriel {
   }
 
   bool Overview::hasActiveAnimations() const {
+    if (switching()) {
+      return m_switcher->pendingLayout || m_switcher->motion.animating();
+    }
     return m_zoomAnim.animating()
         || m_spreadReflow.animating()
         || std::ranges::any_of(m_outputs, [](const auto& state) { return state->rowScroll.animating(); })
@@ -2707,6 +2761,9 @@ namespace umbriel {
   // -: gesture
 
   void Overview::gestureUpdate(double progress, bool spread) {
+    if (switching()) {
+      return;
+    }
     if (!m_active) {
       if (progress <= 0.0) {
         return;
@@ -2732,6 +2789,9 @@ namespace umbriel {
   }
 
   void Overview::gestureEnd(bool commitOpen, double releaseVelocity) {
+    if (switching()) {
+      return;
+    }
     if (!m_active) {
       return;
     }
@@ -2750,6 +2810,10 @@ namespace umbriel {
   // -: hooks
 
   void Overview::onViewMapped(View* view) {
+    if (switching()) {
+      refreshSwitcher();
+      return;
+    }
     if (!m_active || view == nullptr || !view->mapped() || (view->pinned() && !m_spread)) {
       return;
     }
@@ -2770,6 +2834,10 @@ namespace umbriel {
   }
 
   void Overview::onViewAttachmentsChanged(View* parent) {
+    if (switching()) {
+      refreshSwitcher();
+      return;
+    }
     if (!m_active || parent == nullptr) {
       return;
     }
@@ -2788,6 +2856,10 @@ namespace umbriel {
   }
 
   void Overview::onViewPinnedChanged(View* view) {
+    if (switching()) {
+      refreshSwitcher();
+      return;
+    }
     if (!m_active || view == nullptr || !view->mapped()) {
       return;
     }
@@ -2845,6 +2917,10 @@ namespace umbriel {
   }
 
   void Overview::onViewFloatingChanged(View* view) {
+    if (switching()) {
+      refreshSwitcher();
+      return;
+    }
     if (!m_active || view == nullptr || !view->mapped() || (view->pinned() && !m_spread)) {
       return;
     }
@@ -2854,6 +2930,10 @@ namespace umbriel {
   }
 
   void Overview::onViewUnmapped(View* view, bool animateClose) {
+    if (switching()) {
+      refreshSwitcher(view);
+      return;
+    }
     if (!m_active || view == nullptr) {
       return;
     }
@@ -2925,6 +3005,10 @@ namespace umbriel {
   }
 
   void Overview::onViewWorkspaceChanged(View* view) {
+    if (switching()) {
+      refreshSwitcher();
+      return;
+    }
     if (!m_active || view == nullptr || !view->mapped()) {
       return;
     }
@@ -3005,6 +3089,10 @@ namespace umbriel {
   }
 
   void Overview::onWorkspaceActivated(WorkspaceGroup* group) {
+    if (switching()) {
+      refreshSwitcher();
+      return;
+    }
     if (!m_active || group == nullptr || group->active() == nullptr) {
       return;
     }
@@ -3069,6 +3157,9 @@ namespace umbriel {
   }
 
   void Overview::onFocusChanged() {
+    if (switching()) {
+      return;
+    }
     if (!m_active) {
       return;
     }
@@ -3084,6 +3175,16 @@ namespace umbriel {
   }
 
   void Overview::onViewPresentationChanged(View* view) {
+    if (switching()) {
+      for (const auto& tile : m_switcher->tiles) {
+        if (tile->card.view == view
+            && view->minimized() != (tile->minimized != nullptr && tile->minimized->node.enabled)) {
+          updateSwitchTile(*tile);
+          break;
+        }
+      }
+      return;
+    }
     if (!m_active || view == nullptr || stateForWorkspace(view->workspace()) == nullptr) {
       return;
     }
@@ -3102,6 +3203,10 @@ namespace umbriel {
   }
 
   void Overview::onOutputRemoved(Output* output) {
+    if (switching()) {
+      cancelSwitcher();
+      return;
+    }
     if (m_spread && m_active) {
       // Close before an output or its workspace group can invalidate origins and card owners.
       forceClose();
@@ -3410,7 +3515,24 @@ namespace umbriel {
 
   // -: input
 
+  bool Overview::hasPointerGrab() const {
+    // Presses consumed by the overview never reach the seat, including those below the drag threshold.
+    return switching()
+        || dragging()
+        || m_pressCard != nullptr
+        || m_pressWorkspace != nullptr
+        || m_pressTab != nullptr
+        || m_closePressView != nullptr
+        || m_stripPressWorkspace != nullptr
+        || m_spreadBackgroundPressed
+        || m_spreadClosePressed;
+  }
+
   bool Overview::handleButton(uint32_t button, bool pressed, double lx, double ly, uint32_t timeMsec) {
+    if (switching()) {
+      switcherButton(button, pressed, lx, ly);
+      return true;
+    }
     if (m_spread) {
       return handleSpreadButton(button, pressed, lx, ly);
     }
@@ -3509,6 +3631,10 @@ namespace umbriel {
   }
 
   void Overview::handleMotion(double lx, double ly, uint32_t timeMsec, bool positionChanged) {
+    if (switching()) {
+      hoverSwitcher(switchTileAt(lx, ly));
+      return;
+    }
     if (!interactive()) {
       return;
     }
@@ -3619,6 +3745,9 @@ namespace umbriel {
   }
 
   bool Overview::selectRelativeWorkspace(int delta, Output* output) {
+    if (switching()) {
+      return false;
+    }
     if (m_spread) {
       return false;
     }
@@ -3646,6 +3775,12 @@ namespace umbriel {
   }
 
   bool Overview::handleAxisNotch(bool vertical, double direction, double lx, double ly) {
+    if (switching()) {
+      if (vertical || config().overview.switcher.style != "grid") {
+        selectSwitcher(direction > 0 ? 1 : -1);
+      }
+      return true;
+    }
     if (m_spread) {
       return true;
     }
@@ -3741,6 +3876,9 @@ namespace umbriel {
   void Overview::cancelNavigation() { endNavigation(true, 0, m_navigationSource); }
 
   void Overview::beginNavigation(wlr_pointer* pointer, NavigationSource source, double lx, double ly) {
+    if (switching()) {
+      return;
+    }
     if (m_spread) {
       return;
     }
@@ -3996,6 +4134,17 @@ namespace umbriel {
   void Overview::handleTouchpadAxis(
       wlr_pointer* pointer, bool vertical, double delta, uint32_t timeMsec, double lx, double ly
   ) {
+    if (switching()) {
+      if (vertical || config().overview.switcher.style != "grid") {
+        double& scroll = m_switcher->scroll;
+        scroll = delta == 0 ? 0 : scroll + delta;
+        if (std::abs(scroll) >= 24) {
+          selectSwitcher(scroll > 0 ? 1 : -1);
+          scroll = 0;
+        }
+      }
+      return;
+    }
     // A three-finger swipe owns the overview until it ends; finger scrolling cannot arrive during one anyway.
     if (m_navigationPointer != nullptr && m_navigationSource != NavigationSource::Scroll) {
       return;
@@ -4116,26 +4265,26 @@ namespace umbriel {
   }
 
   bool Overview::handleKeybindAction(KeybindAction action) {
-    if (m_spread && interactive()) {
+    if ((m_spread || switching()) && interactive()) {
       switch (action) {
       case KeybindAction::WindowFocusLeft:
       case KeybindAction::WindowFocusOrOutputLeft:
-        return handleSpreadKey(XKB_KEY_Left);
+        return switching() ? switcherKey(XKB_KEY_Left) : handleSpreadKey(XKB_KEY_Left);
       case KeybindAction::WindowFocusRight:
       case KeybindAction::WindowFocusOrOutputRight:
-        return handleSpreadKey(XKB_KEY_Right);
+        return switching() ? switcherKey(XKB_KEY_Right) : handleSpreadKey(XKB_KEY_Right);
       case KeybindAction::WindowFocusUp:
       case KeybindAction::WindowFocusOrOutputUp:
       case KeybindAction::WindowFocusOrWorkspaceUp:
-        return handleSpreadKey(XKB_KEY_Up);
+        return switching() ? switcherKey(XKB_KEY_Up) : handleSpreadKey(XKB_KEY_Up);
       case KeybindAction::WindowFocusDown:
       case KeybindAction::WindowFocusOrOutputDown:
       case KeybindAction::WindowFocusOrWorkspaceDown:
-        return handleSpreadKey(XKB_KEY_Down);
+        return switching() ? switcherKey(XKB_KEY_Down) : handleSpreadKey(XKB_KEY_Down);
       case KeybindAction::WindowFocusNext:
-        return handleSpreadKey(XKB_KEY_Tab);
+        return switching() ? switcherKey(XKB_KEY_Tab) : handleSpreadKey(XKB_KEY_Tab);
       case KeybindAction::WindowClose:
-        return handleSpreadKey(XKB_KEY_Delete);
+        return switching() ? switcherKey(XKB_KEY_Delete) : handleSpreadKey(XKB_KEY_Delete);
       default:
         break;
       }
@@ -4166,6 +4315,9 @@ namespace umbriel {
   }
 
   bool Overview::handleFallbackKey(uint32_t keysym) {
+    if (switching()) {
+      return switcherKey(keysym);
+    }
     if (!interactive()) {
       return false;
     }

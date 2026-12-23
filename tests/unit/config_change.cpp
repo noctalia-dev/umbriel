@@ -1079,6 +1079,21 @@ UMBRIEL_TEST(hdrPolicyTracksEligibilityForEachMode) {
   CHECK(umbriel::hdrEnabled(umbriel::HdrMode::Fullscreen, true, false));
 }
 
+UMBRIEL_TEST(shadowReloadRefreshesWindowAndShellSurfaces) {
+  const Config before;
+  Config after;
+  after.appearance.shadow.enabled = !before.appearance.shadow.enabled;
+  const auto toggled = ConfigEffects::between(before, after);
+  CHECK(toggled.viewChrome);
+  CHECK(toggled.layerEffects);
+
+  after.appearance.shadow = before.appearance.shadow;
+  after.colors.shadow[0] = 1.0F - before.colors.shadow[0];
+  const auto tinted = ConfigEffects::between(before, after);
+  CHECK(tinted.viewChrome);
+  CHECK(tinted.layerEffects);
+}
+
 UMBRIEL_TEST(blurRulesAndInputReachOnlyTheirConsumers) {
   const Config before;
 

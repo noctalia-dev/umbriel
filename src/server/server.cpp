@@ -41,6 +41,7 @@
 #include "server/overlays.h"
 #include "server/permissions.h"
 #include "server/pointer_devices.h"
+#include "server/shell_material.h"
 #include "server/switches.h"
 #include "server/syncobj_acquire_barrier.h"
 #include "server/syncobj_bufferless_commit.h"
@@ -134,6 +135,7 @@ namespace umbriel {
       bool advertisePrimarySelection = true;
       // Resolved on first use: security-context metadata is attached after the client-created signal.
       std::optional<std::vector<std::string>> securityContextGlobals;
+      std::optional<bool> advertiseScreenshots;
     };
 
     void onClientGlobalPolicyDestroy(wl_listener* listener, void* /*data*/) {
@@ -178,6 +180,12 @@ namespace umbriel {
       // it is bound, so each client's decisions must remain stable for its
       // entire connection.
       ClientGlobalPolicy* policy = clientGlobalPolicy(client);
+      if (interfaceName == "umbriel_screen_capture_manager_v1") {
+        if (!policy->advertiseScreenshots.has_value()) {
+          policy->advertiseScreenshots = ScreenshotProtocol::visible(*server, client);
+        }
+        return *policy->advertiseScreenshots;
+      }
       if (const wlr_security_context_v1_state* context = server->clientSecurityContext(client);
           context != nullptr && !isAllowedSecurityContextGlobal(interfaceName)) {
         // Nested contexts stay blocked unconditionally: per-app grants are only
@@ -330,6 +338,7 @@ namespace umbriel {
     self = wl_container_of(listener, self, m_sessionActive);
     self->updateDrmLeaseState();
     if (!self->m_session->active) {
+      self->m_screenshots.cancel();
       self->m_permissions->failGlobalShortcuts();
       if (self->m_globalShortcuts != nullptr) {
         self->m_globalShortcuts->suspend();
@@ -519,6 +528,9 @@ namespace umbriel {
     if (m_backgroundEffect->global() == nullptr) {
       throw std::runtime_error("failed to create ext-background-effect manager");
     }
+    if (!shellMaterial::init(m_display)) {
+      throw std::runtime_error("failed to create shell material manager");
+    }
     wlr_scene_set_blur_data(
         m_scene, blur.passes, blur.radius, static_cast<float>(blur.noise), static_cast<float>(blur.brightness),
         static_cast<float>(blur.contrast), static_cast<float>(blur.saturation)
@@ -639,6 +651,7 @@ namespace umbriel {
     wl_signal_add(&m_shortcutsInhibitManager->events.new_inhibitor, &m_newShortcutsInhibitor);
 
     wlr_screencopy_manager_v1_create(m_display);
+    m_screenshots.initialize(*this);
     wlr_ext_output_image_capture_source_manager_v1_create(m_display, 1);
     wlr_ext_image_copy_capture_manager_v1* imageCopyManager =
         wlr_ext_image_copy_capture_manager_v1_create(m_display, 1);
@@ -748,6 +761,7 @@ namespace umbriel {
   }
 
   Server::~Server() {
+    m_screenshots.cancel();
     m_stopping = true;
     updateDrmLeaseState();
     if (m_globalShortcuts != nullptr) {
@@ -1057,7 +1071,7 @@ namespace umbriel {
     if (m_backgroundFrameTimer != nullptr) {
       wl_event_source_timer_update(m_backgroundFrameTimer, kBackgroundFrameIntervalMs);
     }
-    // Armed only while a hidden window has a background_render rule (see Server::armBackgroundRenderTimer).
+    // Armed only while a hidden window has a background_render rule.
     m_backgroundRenderTimer =
         wl_event_loop_add_timer(wl_display_get_event_loop(m_display), onBackgroundRenderTimer, this);
     setenv(
@@ -1356,7 +1370,8 @@ namespace umbriel {
   }
 
   void Server::spawn(
-      const char* command, const char* description, bool withActivationToken, bool floating, std::string_view scratchpad
+      const char* command, const char* description, bool withActivationToken, bool floating,
+      std::string_view scratchpad, int stdinFd
   ) {
     if (m_socketName.empty()) {
       kLog.error("cannot spawn before the Wayland socket exists");
@@ -1400,6 +1415,9 @@ namespace umbriel {
     if (pid == 0) {
       resetChildSignalState();
       restoreFileDescriptorLimit();
+      if (stdinFd >= 0 && dup2(stdinFd, STDIN_FILENO) < 0) {
+        _exit(1);
+      }
       if (scopeRequired
           && (!closeChildFileDescriptors() || !restoreSystemdControlEnvironment(m_systemdControlEnvironment))) {
         _exit(1);

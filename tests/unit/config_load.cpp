@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <fcntl.h>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <linux/input-event-codes.h>
 #include <optional>
@@ -1334,6 +1335,22 @@ dim = 0.5
 )");
   static_cast<void>(store.reload());
   CHECK(containsDiagnostic(store, "unknown key overview.spread.dim"));
+}
+
+UMBRIEL_TEST(windowSwitcherRejectsUnknownStylesWithoutDroppingScope) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write(R"(
+[overview.switcher]
+style = "tiles"
+show_all_outputs = false
+current_workspace_only = true
+)");
+  static_cast<void>(store.reload());
+  CHECK(containsDiagnostic(store, "ignoring overview.switcher.style"));
+  CHECK(!store.config().overview.switcher.showAllOutputs);
+  CHECK(store.config().overview.switcher.currentWorkspaceOnly);
 }
 
 UMBRIEL_TEST(overviewBackgroundBlurLoads) {
@@ -3426,6 +3443,33 @@ UMBRIEL_TEST(layoutClientMaximizeLoadsGloballyAndPerWorkspace) {
       store.config().workspaceRules.size() == 1
       && store.config().workspaceRules[0].layout.clientMaximize == umbriel::ClientMaximize::Edges
   );
+}
+
+UMBRIEL_TEST(screenshotDestinationsReloadIndependently) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write(
+      "[screenshot]\npath = 'shot-%Y.png'\ncopy_to_clipboard = false\n"
+      "freeze_screen = false\nconfirm_region = false\n"
+      "region_modifier = 'space'\nregion_border_width = 2.5\nregion_dim_opacity = 0.25\n"
+  );
+  CHECK(store.reload().success);
+  CHECK(!store.config().screenshot.freezeScreen);
+  CHECK(!store.config().screenshot.confirmRegion);
+  CHECK(store.config().screenshot.regionModifier == umbriel::RegionModifier::Space);
+  CHECK_EQ(store.config().screenshot.regionBorderWidth, 2.5F);
+  CHECK_EQ(store.config().screenshot.regionDimOpacity, 0.25F);
+  CHECK(!store.config().screenshot.copyToClipboard);
+  CHECK(store.config().screenshot.saveToFile);
+  CHECK_EQ(store.config().screenshot.path, std::string("shot-%Y.png"));
+  file.write("[screenshot]\nsave_to_file = false\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().screenshot.freezeScreen);
+  CHECK(store.config().screenshot.confirmRegion);
+  CHECK(store.config().screenshot.regionModifier == umbriel::RegionModifier::None);
+  CHECK(store.config().screenshot.copyToClipboard);
+  CHECK(!store.config().screenshot.saveToFile);
 }
 
 UMBRIEL_TEST(screencastDynamicConfirmationDefaultsOnAndCanBeDisabled) {
@@ -6248,6 +6292,33 @@ UMBRIEL_TEST(activeDocumentReportsDefaultsAndOverrides) {
   CHECK(store.applyOverrides({}, false, errors).success);
 }
 
+UMBRIEL_TEST(configDocumentsReportOneFormForEverySpelling) {
+  namespace overrides = umbriel::configoverrides;
+  const TempConfig file;
+  const std::string path = file.path().string();
+  ConfigStore& store = umbriel::configStore();
+  const std::vector<std::string> key{"layout", "new_exits_fullscreen"};
+  const nlohmann::json all{"tiled", "floating", "pinned"};
+  for (const auto& [written, reported] : std::initializer_list<std::pair<std::string_view, nlohmann::json>>{
+           {R"("all")", all},
+           {R"(["all"])", all},
+           {R"(["pinned", "tiled", "floating"])", all},
+           {R"("floating")", nlohmann::json{"floating"}},
+           {R"(["floating", "tiled"])", nlohmann::json{"tiled", "floating"}},
+           {"[]", nlohmann::json::array()},
+       }) {
+    file.write(std::format("[layout]\nnew_exits_fullscreen = {}\n", written));
+    store.load(path.c_str());
+    // The base layer reports the handwritten value in the same form as the active one.
+    for (const auto& document :
+         {overrides::activeDocument(store.base(), store.baseConfig()),
+          overrides::activeDocument(store.effective(), store.config())}) {
+      const auto* value = overrides::find(document, key);
+      CHECK(value != nullptr && *value == reported);
+    }
+  }
+}
+
 UMBRIEL_TEST(globalShortcutOverridesMergeByApplicationAndShortcutWithoutChangingChordText) {
   const TempConfig file;
   file.writeInclude(R"(
@@ -6416,7 +6487,7 @@ UMBRIEL_TEST(persistedOverridesLayerWatchAndAtomicCommit) {
   CHECK(store.commitPersistedOverrides(overrideOf("layout.gap", "24"), true, errors).success);
   CHECK_EQ(store.config().layout.gap, 24);
   CHECK(std::filesystem::exists(overridesPath));
-  const auto baseDoc = overrides::documentWithDefaults(store.base());
+  const auto baseDoc = overrides::activeDocument(store.base(), store.baseConfig());
   const auto activeDoc = overrides::activeDocument(store.effective(), store.config());
   CHECK_EQ(baseDoc["layout"]["gap"], 10);
   CHECK_EQ(activeDoc["layout"]["gap"], 24);
@@ -6441,6 +6512,34 @@ UMBRIEL_TEST(persistedOverridesLayerWatchAndAtomicCommit) {
   CHECK(store.commitPersistedOverrides({}, false, errors).success);
   CHECK_EQ(store.config().layout.gap, 10);
   CHECK(!std::filesystem::exists(overridesPath));
+}
+
+UMBRIEL_TEST(previewValidatesWithoutPublishingOutputChanges) {
+  const TempConfig file;
+  const auto saved = file.path().parent_path() / file.includeName();
+  file.write("[output.DP-1]\nscale = 1.25\n");
+  auto& store = umbriel::configStore();
+  std::string errors;
+  umbriel::Config candidate;
+  const auto edit = overrideOf("output.DP-1.scale", "2.0");
+  store.load(file.path().c_str());
+  CHECK(!store.previewOutputs(edit, candidate, errors));
+  store.load(file.path().c_str(), saved.c_str());
+  const auto generation = store.generation();
+  const auto watchPaths = store.watchPaths();
+  CHECK(store.previewOutputs(edit, candidate, errors));
+  CHECK_EQ(candidate.outputs.at(0).scale, std::optional(2.0));
+  CHECK(!store.previewOutputs(overrideOf("output.DP-1.scale", "\"bad\""), candidate, errors));
+  CHECK_EQ(store.generation(), generation);
+  CHECK_EQ(store.watchPaths(), watchPaths);
+  CHECK_EQ(store.config().outputs.at(0).scale, std::optional(1.25));
+  CHECK(store.diagnostics().empty());
+  CHECK(store.persistedOverrides().empty());
+  CHECK(!std::filesystem::exists(saved));
+  file.write("[output.DP-1]\nscale = 1.5\n");
+  CHECK(!store.confirmOutputs(edit, errors).success);
+  CHECK(!std::filesystem::exists(saved));
+  CHECK_EQ(store.generation(), generation);
 }
 
 UMBRIEL_TEST(keybindAliasesRespectIncludeOrder) {

@@ -271,7 +271,7 @@ namespace umbriel {
   }
 
   bool Gestures::beginPointerScroll(double lx, double ly) {
-    if (m_server->sessionLocked()) {
+    if (m_server->sessionLocked() || m_server->selectingRegion()) {
       return false;
     }
     if (m_state != State::Idle) {
@@ -347,7 +347,7 @@ namespace umbriel {
     auto* event = static_cast<wlr_pointer_swipe_begin_event*>(data);
     m_server->notifyInputActivity();
     m_server->cancelModifierTap();
-    if (m_server->sessionLocked()) {
+    if (m_server->sessionLocked() || m_server->selectingRegion()) {
       silentCancel();
       return;
     }
@@ -377,7 +377,7 @@ namespace umbriel {
   void Gestures::handleSwipeUpdate(void* data) {
     auto* event = static_cast<wlr_pointer_swipe_update_event*>(data);
     m_server->notifyInputActivity();
-    if (m_server->sessionLocked()) {
+    if (m_server->sessionLocked() || m_server->selectingRegion()) {
       silentCancel();
       return;
     }
@@ -530,7 +530,7 @@ namespace umbriel {
     auto* event = static_cast<wlr_pointer_swipe_end_event*>(data);
     m_server->notifyIdleActivity();
 
-    if (m_server->sessionLocked()) {
+    if (m_server->sessionLocked() || m_server->selectingRegion()) {
       silentCancel();
       return;
     }
@@ -765,7 +765,7 @@ namespace umbriel {
     auto* event = static_cast<wlr_pointer_pinch_begin_event*>(data);
     m_server->notifyInputActivity();
     m_server->cancelModifierTap();
-    if (m_server->sessionLocked()) {
+    if (m_server->sessionLocked() || m_server->selectingRegion()) {
       return;
     }
     wlr_pointer_gestures_v1_send_pinch_begin(
@@ -776,7 +776,7 @@ namespace umbriel {
   void Gestures::handlePinchUpdate(void* data) {
     auto* event = static_cast<wlr_pointer_pinch_update_event*>(data);
     m_server->notifyInputActivity();
-    if (m_server->sessionLocked()) {
+    if (m_server->sessionLocked() || m_server->selectingRegion()) {
       return;
     }
     wlr_pointer_gestures_v1_send_pinch_update(
@@ -788,7 +788,7 @@ namespace umbriel {
   void Gestures::handlePinchEnd(void* data) {
     auto* event = static_cast<wlr_pointer_pinch_end_event*>(data);
     m_server->notifyIdleActivity();
-    if (m_server->sessionLocked()) {
+    if (m_server->sessionLocked() || m_server->selectingRegion()) {
       return;
     }
     wlr_pointer_gestures_v1_send_pinch_end(
@@ -802,7 +802,7 @@ namespace umbriel {
     auto* event = static_cast<wlr_pointer_hold_begin_event*>(data);
     m_server->notifyInputActivity();
     m_server->cancelModifierTap();
-    if (m_server->sessionLocked()) {
+    if (m_server->sessionLocked() || m_server->selectingRegion()) {
       return;
     }
     wlr_pointer_gestures_v1_send_hold_begin(
@@ -813,7 +813,7 @@ namespace umbriel {
   void Gestures::handleHoldEnd(void* data) {
     auto* event = static_cast<wlr_pointer_hold_end_event*>(data);
     m_server->notifyIdleActivity();
-    if (m_server->sessionLocked()) {
+    if (m_server->sessionLocked() || m_server->selectingRegion()) {
       return;
     }
     wlr_pointer_gestures_v1_send_hold_end(

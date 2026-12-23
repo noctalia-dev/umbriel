@@ -130,6 +130,7 @@ namespace umbriel {
       std::optional<std::string_view> output;
       std::optional<std::string_view> window;
       std::optional<std::string_view> index;
+      std::optional<std::string_view> pipe;
       bool create = false;
       bool pull = false;
       bool all = false;
@@ -174,6 +175,8 @@ namespace umbriel {
           slot = &result.window;
         } else if (mask == kActionFlagIndex) {
           slot = &result.index;
+        } else if (mask == kActionFlagPipe) {
+          slot = &result.pipe;
         }
         if (slot == nullptr || slot->has_value() || i + 1 >= words.size() || words[i + 1].empty()) {
           return std::nullopt;
@@ -500,6 +503,14 @@ namespace umbriel {
          KeybindAction::ScreenCastSetOutput, ActionArgKind::OptionalOutput},
         {"screencast-set-window", "[<window-id>]", "Share the focused window, or the selected window",
          KeybindAction::ScreenCastSetWindow, ActionArgKind::OptionalWindowId},
+        {"screenshot-all", "[--pipe <command>]", "Capture all enabled outputs in one image",
+         KeybindAction::ScreenshotAll, ActionArgKind::Screenshot},
+        {"screenshot-output", "[<output>] [--pipe <command>]", "Capture the focused or named output",
+         KeybindAction::ScreenshotOutput, ActionArgKind::ScreenshotOutput},
+        {"screenshot-region", "[--pipe <command>]", "Select a region of the desktop", KeybindAction::ScreenshotRegion,
+         ActionArgKind::Screenshot},
+        {"screenshot-window", "[--pipe <command>]", "Capture the focused window", KeybindAction::ScreenshotWindow,
+         ActionArgKind::Screenshot},
         {"session-quit", "[skip-confirmation]", "Quit the session, confirming first unless told to skip",
          KeybindAction::SessionQuit, ActionArgKind::SkipConfirmation},
         {"shortcuts-inhibit-toggle", "", "Toggle shortcuts inhibition for the focused surface",
@@ -646,6 +657,13 @@ namespace umbriel {
          KeybindAction::WindowSwapPrevious},
         {"window-swap-right", "", "Swap with the window to the right", KeybindAction::WindowSwapRight},
         {"window-swap-up", "", "Swap with the window above", KeybindAction::WindowSwapUp},
+        {"window-switcher-close", "", "Cancel the window switcher", KeybindAction::WindowSwitcherClose},
+        {"window-switcher-cycle", "[all|output|workspace|current] [reverse]", "Step through windows in the switcher",
+         KeybindAction::WindowSwitcherCycle, ActionArgKind::WindowSwitcher},
+        {"window-switcher-hold", "[all|output|workspace|current] [reverse]",
+         "Step through windows and select on modifier release", KeybindAction::WindowSwitcherHold,
+         ActionArgKind::WindowSwitcher},
+        {"window-switcher-open", "", "Open the window switcher", KeybindAction::WindowSwitcherOpen},
         {"window-toggle-floating", "[<window-id>]", "Float or tile the focused window, or the given window",
          KeybindAction::ToggleFloating, ActionArgKind::OptionalWindowId},
         {"window-toggle-fullscreen", "", "Toggle fullscreen or exit a window covering the focus",
@@ -744,6 +762,9 @@ namespace umbriel {
 
   unsigned actionAllowedFlags(ActionArgKind kind) {
     switch (kind) {
+    case ActionArgKind::Screenshot:
+    case ActionArgKind::ScreenshotOutput:
+      return kActionFlagPipe;
     case ActionArgKind::Workspace:
     case ActionArgKind::WorkspaceMoveToOutput:
       return kActionFlagOutput | kActionFlagIndex;
@@ -774,6 +795,9 @@ namespace umbriel {
     if (word == kActionFlagWindowWord) {
       return kActionFlagWindow;
     }
+    if (word == kActionFlagPipeWord) {
+      return kActionFlagPipe;
+    }
     if (word == kActionFlagIndexWord) {
       return kActionFlagIndex;
     }
@@ -790,7 +814,10 @@ namespace umbriel {
   }
 
   bool actionFlagTakesValue(unsigned flagMask) {
-    return flagMask == kActionFlagOutput || flagMask == kActionFlagWindow || flagMask == kActionFlagIndex;
+    return flagMask == kActionFlagOutput
+        || flagMask == kActionFlagWindow
+        || flagMask == kActionFlagIndex
+        || flagMask == kActionFlagPipe;
   }
 
   bool validActionFraction(double fraction) {
@@ -960,6 +987,22 @@ namespace umbriel {
           return std::nullopt;
         }
         return std::monostate{};
+      case ActionArgKind::Screenshot:
+      case ActionArgKind::ScreenshotOutput: {
+        const auto split = splitActionWords(words, actionAllowedFlags(spec.argKind));
+        if (!split || split->positional.size() > (spec.argKind == ActionArgKind::ScreenshotOutput ? 1U : 0U)) {
+          return std::nullopt;
+        }
+        ScreenshotArg arg;
+        if (!split->positional.empty()) {
+          arg.output = split->positional.front();
+        }
+        arg.pipe = split->pipe.value_or("");
+        if (!arg.valid()) {
+          return std::nullopt;
+        }
+        return arg;
+      }
       case ActionArgKind::Command: {
         std::string command;
         for (const auto& word : words) {
@@ -1112,6 +1155,19 @@ namespace umbriel {
           return std::nullopt;
         }
         return QuitArg{.skipConfirmation = !word->empty()};
+      }
+      case ActionArgKind::WindowSwitcher: {
+        WindowSwitcherArg arg;
+        for (const auto& word : words) {
+          if (arg.scope.empty() && std::ranges::contains(kSwitcherScopes, word)) {
+            arg.scope = word;
+          } else if (!arg.reverse && word == kSwitcherReverse) {
+            arg.reverse = true;
+          } else {
+            return std::nullopt;
+          }
+        }
+        return arg;
       }
       case ActionArgKind::OverviewMode: {
         const auto word = optionalWord(words);
@@ -1296,6 +1352,14 @@ namespace umbriel {
     add(KeybindAction::ColumnToggleTabbed, XKB_KEY_w);
     // Holding the overview key would thrash open/close.
     add(KeybindAction::OverviewToggle, XKB_KEY_o).repeat = false;
+    for (const bool reverse : {false, true}) {
+      auto& bind = add(KeybindAction::WindowSwitcherHold, XKB_KEY_Tab, WLR_MODIFIER_ALT);
+      bind.useMod = false;
+      if (reverse) {
+        bind.modifiers |= WLR_MODIFIER_SHIFT;
+      }
+      bind.payload = WindowSwitcherArg{.scope = {}, .reverse = reverse};
+    }
 
     for (int index = 0; index < 9; ++index) {
       const uint32_t digit = XKB_KEY_1 + static_cast<uint32_t>(index);

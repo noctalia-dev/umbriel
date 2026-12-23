@@ -45,6 +45,7 @@ Programs run an [action](actions.md) with a typed request instead of the words p
 | Argument form (see [Actions](actions.md#argument-forms)) | Fields                                                                                                                                                                                                                                                                                    |
 | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `<cmd...>`                                               | `command`: string, run through the shell                                                                                                                                                                                                                                                  |
+| screenshots                                              | optional `pipe` string containing a shell command. Only `screenshot-output` accepts an optional `output` string                                                                                                                                                                           |
 | submap `<name>`                                          | `submap`: string                                                                                                                                                                                                                                                                          |
 | `<fraction>`                                             | `fraction`: number                                                                                                                                                                                                                                                                        |
 | `<delta>`                                                | `delta`: number                                                                                                                                                                                                                                                                           |
@@ -63,6 +64,8 @@ Programs run an [action](actions.md) with a typed request instead of the words p
 | region                                                   | `region`: string                                                                                                                                                                                                                                                                          |
 | `<anchor> <x> <y> [--window <window-id>]`                | `anchor`: string; `x`, `y`: integers; optional `window`: string                                                                                                                                                                                                                           |
 | `<delta-x> <delta-y> [--window <window-id>]`             | `dx`, `dy`: integers; optional `window`: string                                                                                                                                                                                                                                           |
+
+`umbriel msg screenshot-output DP-1` sends `{"cmd":"action","action":"screenshot-output","output":"DP-1"}`. Adding `--pipe '<command>'` sets the optional `pipe` field. The reply acknowledges the request. Encoding and delivery run asynchronously. For `screenshot-region`, the [selector](actions.md#screenshots) waits for confirmation by default. Enter uses the requested destinations. Space does the same unless it is the region modifier. Without `--pipe`, Ctrl+C copies the region to the clipboard only. Set [`screenshot.confirm_region`](configuration.md#screenshot) to `false` to capture on mouse release. A second request while selecting or processing the image returns an error.
 
 `workspace-move-to-output` requires a `destination` string (connector, monitor identity, or `current`). Optional `workspace` and `output` fields select the source as in `workspace-switch`, without `create` or `pull`; `output` requires a position `workspace`.
 
@@ -200,7 +203,9 @@ Floating-window moves and windows carried by `xdg-toplevel-drag-v1` are reported
 
 An unknown family returns an error and closes the subscription.
 
-The `overview` payload contains `open` and `mode` (`"workspaces"` or `"spread"`). `open` becomes false when closing starts.
+The `overview` payload contains `open` and `mode` (`"workspaces"`, `"spread"` or `"switcher"`). `open` becomes false when closing starts.
+
+The `window-switcher-cycle` and `window-switcher-hold` actions accept optional `scope` (`"all"`, `"output"`, `"workspace"` or `"current"`) and `reverse` (boolean, default `false`) fields. For example, `umbriel msg window-switcher-cycle current reverse` steps backward on the current workspace.
 
 ### Screencast payload
 
@@ -245,7 +250,7 @@ The `theme` event mirrors `[colors]`, `[colors.border]`, `[colors.overview]`, an
       "workspace_background": "#00000044",
       "badge": "#7AA3FFFF"
     },
-    "corner_radius": 10
+    "corner_radius": 12
   }
 }
 ```
@@ -337,9 +342,26 @@ Declare matching uniforms in the screen shader. The compositor supplies only uni
 
 `umbriel config set`, `config get`, and `config unset` manage [runtime overrides](configuration.md#runtime-overrides). Their requests are `{"cmd":"config-set","args":["<key>","<value>"]}`, `{"cmd":"config-get","args":["<key>"]}`, and `{"cmd":"config-unset","args":["<key>"]}` (or `["--all"]`).
 
-`umbriel config dump` (`{"cmd":"config-dump"}`) returns `{"base": ..., "overrides": ..., "runtime_overrides": ..., "effective": ..., "overrides_path": ...}` so a client can inspect the resolved base configuration separately from persisted and runtime overrides.
+`umbriel config dump` (`{"cmd":"config-dump"}`) returns `{"base": ..., "overrides": ..., "runtime_overrides": ..., "effective": ..., "overrides_path": ...}` so a client can inspect the resolved base configuration separately from persisted and runtime overrides. `base` and `effective` report every key, and each value in one form whatever spelling the file used: `new_exits_fullscreen = "all"` reports `["tiled", "floating", "pinned"]`. `overrides` and `runtime_overrides` hold the values as they were written.
 
 `{"cmd":"config-overrides","set":{...},"unset":[...],"unset_all":false}` applies a batch of dotted-key JSON assignments and removals to the `--overrides` file in one transaction: Umbriel validates the candidate without runtime overrides before atomically writing (or removing when empty) the overrides file, then reloads the live configuration. Setting `include` or aliasing the base config or an include is rejected.
+
+### Output previews
+
+With `--overrides <file>`, a client can try a [display configuration](outputs.md#preview-display-changes) before saving. Send one request per line on the control socket. Use the ID from the preview reply in either follow-up request.
+
+```json
+{"cmd":"output-preview","set":{"output.DP-1.scale":1.25,"output.DP-2.position":[2048,0]},"unset":["output.DP-1.mode"]}
+```
+
+Umbriel replies with `{"ok":{"id":1,"timeout_ms":15000}}` after applying the layout. Inspect the live geometry with `outputs`. The saved file and runtime overrides stay unchanged.
+
+- `{"cmd":"output-confirm","id":1}` saves the previewed changes and ends the countdown.
+- `{"cmd":"output-revert","id":1}` restores the previous layout immediately.
+
+Both return `{"ok":null}` on success. A stale ID returns an error. Each request can use a fresh connection. Umbriel reverts after 15 seconds even if the client disconnects. A failed save, a successful configuration reload or a change to the set of connected displays also cancels the preview.
+
+Use the same dotted `set` and `unset` keys as `config-overrides`. An unset previews the underlying value, including automatic placement. Only display settings on connected outputs are accepted. Screen effect selections take effect on confirmation and startup focus applies at the next login. Workspace and layout rules, whole tables and `unset_all` are excluded. At least one display must stay on. Only one preview can run at a time. Clear any temporary `output` overrides first. Output management changes are refused while the preview is active.
 
 ## Shell completions
 
