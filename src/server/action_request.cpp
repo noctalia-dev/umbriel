@@ -484,6 +484,55 @@ namespace umbriel {
         }
         return arg;
       }
+      case ActionArgKind::WindowOpacitySet: {
+        if (!fields.only({"opacity", "reset", "window"})) {
+          return std::nullopt;
+        }
+        WindowOpacitySetArg arg;
+        if (!fields.string("window", false, arg.id)) {
+          return std::nullopt;
+        }
+        const bool hasOpacity = fields.has("opacity");
+        const bool hasReset = fields.has("reset");
+        if (hasOpacity == hasReset) {
+          fields.fail(hasOpacity ? R"("opacity" and "reset" cannot be combined)" : R"(missing "opacity" or "reset")");
+          return std::nullopt;
+        }
+        if (hasReset) {
+          bool reset = false;
+          if (!fields.boolean("reset", reset)) {
+            return std::nullopt;
+          }
+          if (!reset) {
+            fields.fail(R"("reset" must be true)");
+            return std::nullopt;
+          }
+          return arg;
+        }
+        double opacity = 0.0;
+        if (!fields.number("opacity", opacity)) {
+          return std::nullopt;
+        }
+        if (!validActionOpacity(opacity)) {
+          fields.fail("\"opacity\" must be 0.0 to 1.0");
+          return std::nullopt;
+        }
+        arg.opacity = opacity;
+        return arg;
+      }
+      case ActionArgKind::WindowOpacityModify: {
+        WindowOpacityModifyArg arg;
+        if (!fields.only({"delta", "window"})
+            || !fields.number("delta", arg.delta)
+            || !fields.string("window", false, arg.id)) {
+          return std::nullopt;
+        }
+        if (!validActionOpacityDelta(arg.delta)) {
+          fields.fail("\"delta\" must be non-zero and within -1.0 to 1.0");
+          return std::nullopt;
+        }
+        return arg;
+      }
       }
       fields.fail("unsupported argument kind");
       return std::nullopt;
@@ -633,6 +682,16 @@ namespace umbriel {
           } else if constexpr (std::is_same_v<Arg, WindowMoveByArg>) {
             request["dx"] = arg.deltaX;
             request["dy"] = arg.deltaY;
+            putIfSet(request, "window", arg.id);
+          } else if constexpr (std::is_same_v<Arg, WindowOpacitySetArg>) {
+            if (arg.opacity.has_value()) {
+              request["opacity"] = *arg.opacity;
+            } else {
+              request["reset"] = true;
+            }
+            putIfSet(request, "window", arg.id);
+          } else if constexpr (std::is_same_v<Arg, WindowOpacityModifyArg>) {
+            request["delta"] = arg.delta;
             putIfSet(request, "window", arg.id);
           } else if constexpr (std::is_same_v<Arg, WindowRegionArg>) {
             request["region"] = windowRegionName(arg.region);

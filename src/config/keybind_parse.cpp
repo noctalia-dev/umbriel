@@ -264,6 +264,30 @@ namespace umbriel {
       return delta;
     }
 
+    std::optional<double> parseOpacity(std::string_view text) {
+      double opacity = 0.0;
+      const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), opacity);
+      if (error != std::errc{} || end != text.data() + text.size() || !validActionOpacity(opacity)) {
+        return std::nullopt;
+      }
+      return opacity;
+    }
+
+    std::optional<double> parseOpacityDelta(std::string_view text) {
+      if (!text.empty() && text.front() == '+') {
+        if (text.size() > 1 && text[1] == '-') {
+          return std::nullopt;
+        }
+        text.remove_prefix(1);
+      }
+      double delta = 0.0;
+      const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), delta);
+      if (error != std::errc{} || end != text.data() + text.size() || !validActionOpacityDelta(delta)) {
+        return std::nullopt;
+      }
+      return delta;
+    }
+
     std::optional<LayoutModeArg> parseLayoutModeWords(std::span<const std::string> words) {
       const auto split = splitActionWords(words, 0);
       if (!split || split->positional.empty()) {
@@ -363,6 +387,34 @@ namespace umbriel {
       return WindowMoveByArg{
           .id = std::string(split->window.value_or(std::string_view{})), .deltaX = deltaX, .deltaY = deltaY
       };
+    }
+
+    std::optional<KeybindPayload> parseWindowOpacitySetWords(std::span<const std::string> words) {
+      const auto split = splitActionWords(words, actionAllowedFlags(ActionArgKind::WindowOpacitySet));
+      if (!split || split->positional.size() != 1) {
+        return std::nullopt;
+      }
+      const std::string_view word = split->positional.front();
+      std::optional<double> opacity;
+      if (word != kOpacityResetWord) {
+        opacity = parseOpacity(word);
+        if (!opacity) {
+          return std::nullopt;
+        }
+      }
+      return WindowOpacitySetArg{.id = std::string(split->window.value_or(std::string_view{})), .opacity = opacity};
+    }
+
+    std::optional<KeybindPayload> parseWindowOpacityModifyWords(std::span<const std::string> words) {
+      const auto split = splitActionWords(words, actionAllowedFlags(ActionArgKind::WindowOpacityModify));
+      if (!split || split->positional.size() != 1) {
+        return std::nullopt;
+      }
+      const auto delta = parseOpacityDelta(split->positional.front());
+      if (!delta) {
+        return std::nullopt;
+      }
+      return WindowOpacityModifyArg{.id = std::string(split->window.value_or(std::string_view{})), .delta = *delta};
     }
 
     constexpr ActionSpec kActionSpecs[] = {
@@ -577,6 +629,8 @@ namespace umbriel {
          KeybindAction::WindowModifyHeightDown, ActionArgKind::FractionDelta},
         {"window-modify-height-up", "<delta>", "Resize the focused window from its top edge",
          KeybindAction::WindowModifyHeightUp, ActionArgKind::FractionDelta},
+        {"window-modify-opacity", "<delta> [--window <window-id>]", "Adjust the window's opacity by a signed delta",
+         KeybindAction::WindowModifyOpacity, ActionArgKind::WindowOpacityModify},
         {"window-modify-primary-extent", "<delta>", "Change the focused area's primary extent by a fraction",
          KeybindAction::WindowModifyPrimaryExtent, ActionArgKind::FractionDelta},
         {"window-modify-secondary-extent", "<delta>", "Change the focused area's secondary extent by a fraction",
@@ -640,6 +694,9 @@ namespace umbriel {
          KeybindAction::WindowRestoreFromScratchpad, ActionArgKind::OptionalScratchpad},
         {"window-restore-minimized", "", "Restore the latest minimized window on this workspace",
          KeybindAction::WindowRestoreMinimized},
+        {"window-set-opacity", "<opacity|reset> [--window <window-id>]",
+         "Set the window's opacity or reset it to default", KeybindAction::WindowSetOpacity,
+         ActionArgKind::WindowOpacitySet},
         {"window-set-primary-extent", "<fraction>", "Set the focused area's primary extent fraction",
          KeybindAction::WindowSetPrimaryExtent, ActionArgKind::Fraction},
         {"window-set-region", "<left|right|top|bottom|top_left|top_right|bottom_left|bottom_right>",
@@ -772,6 +829,8 @@ namespace umbriel {
       return kActionFlagOutput | kActionFlagIndex | kActionFlagAll;
     case ActionArgKind::WindowMoveTo:
     case ActionArgKind::WindowMoveBy:
+    case ActionArgKind::WindowOpacitySet:
+    case ActionArgKind::WindowOpacityModify:
     case ActionArgKind::WindowEffectSet:
     case ActionArgKind::WindowEffectCycle:
       return kActionFlagWindow;
@@ -823,6 +882,10 @@ namespace umbriel {
   bool validActionFractionDelta(double delta) {
     return std::isfinite(delta) && delta != 0.0 && std::fabs(delta) <= 0.9;
   }
+
+  bool validActionOpacity(double opacity) { return std::isfinite(opacity) && opacity >= 0.0 && opacity <= 1.0; }
+
+  bool validActionOpacityDelta(double delta) { return std::isfinite(delta) && delta != 0.0 && std::fabs(delta) <= 1.0; }
 
   bool validSdrWhiteNits(double nits) { return std::isfinite(nits) && nits >= 80.0 && nits <= 1000.0; }
 
@@ -1193,6 +1256,10 @@ namespace umbriel {
         return parseWindowMoveToWords(words);
       case ActionArgKind::WindowMoveBy:
         return parseWindowMoveByWords(words);
+      case ActionArgKind::WindowOpacitySet:
+        return parseWindowOpacitySetWords(words);
+      case ActionArgKind::WindowOpacityModify:
+        return parseWindowOpacityModifyWords(words);
       }
       return std::nullopt;
     }

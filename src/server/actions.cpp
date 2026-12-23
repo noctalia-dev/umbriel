@@ -912,6 +912,44 @@ namespace umbriel {
       return true;
     }
 
+    bool actionWindowSetOpacity(Server& server, const Keybind& bind, std::string* error) {
+      const auto* arg = payloadIf<WindowOpacitySetArg>(bind);
+      if (arg == nullptr) {
+        return reject(error, "action carries no opacity argument");
+      }
+      const auto target = clientTarget(server, arg->id);
+      if (!target.has_value()) {
+        return reject(error, target.error());
+      }
+      View* view = *target;
+      if (view == nullptr) {
+        return reject(error, "no focused window");
+      }
+      if (arg->opacity.has_value()) {
+        view->setOpacityOverride(*arg->opacity);
+      } else {
+        view->clearOpacityOverride();
+      }
+      return true;
+    }
+
+    bool actionWindowModifyOpacity(Server& server, const Keybind& bind, std::string* error) {
+      const auto* arg = payloadIf<WindowOpacityModifyArg>(bind);
+      if (arg == nullptr) {
+        return reject(error, "action carries no opacity delta");
+      }
+      const auto target = clientTarget(server, arg->id);
+      if (!target.has_value()) {
+        return reject(error, target.error());
+      }
+      View* view = *target;
+      if (view == nullptr) {
+        return reject(error, "no focused window");
+      }
+      view->modifyOpacityOverride(arg->delta);
+      return true;
+    }
+
     bool actionWindowKill(Server& server, const Keybind& bind, std::string* error) {
       const auto target = clientTarget(server, windowIdArg(bind));
       if (!target.has_value()) {
@@ -2722,6 +2760,8 @@ namespace umbriel {
         &actionScreenshot,
         &actionScreenshot,
         &actionScreenshot,
+        &actionWindowSetOpacity,
+        &actionWindowModifyOpacity,
     };
 
     consteval bool everyActionHasHandler() {

@@ -376,6 +376,21 @@ namespace {
           return std::format("{} {}", name, val);
         }
         return name;
+      case umbriel::ActionArgKind::WindowOpacitySet:
+        if (const auto* arg = umbriel::payloadIf<umbriel::WindowOpacitySetArg>(bind); arg != nullptr) {
+          std::string val =
+              arg->opacity.has_value() ? std::format("{:g}", *arg->opacity) : std::string(umbriel::kOpacityResetWord);
+          appendFlag(val, "window", arg->id);
+          return std::format("{} {}", name, val);
+        }
+        return name;
+      case umbriel::ActionArgKind::WindowOpacityModify:
+        if (const auto* arg = umbriel::payloadIf<umbriel::WindowOpacityModifyArg>(bind); arg != nullptr) {
+          std::string val = std::format("{:+g}", arg->delta);
+          appendFlag(val, "window", arg->id);
+          return std::format("{} {}", name, val);
+        }
+        return name;
       }
       return name;
     }
@@ -518,6 +533,8 @@ namespace {
     case A::WindowKill:
     case A::WindowMinimize:
     case A::WindowRestoreMinimized:
+    case A::WindowSetOpacity:
+    case A::WindowModifyOpacity:
     case A::ToggleFloating:
     case A::ToggleMaximize:
     case A::ToggleMaximizeToEdges:

@@ -192,6 +192,24 @@ UMBRIEL_TEST(argumentVocabularyParsesThroughTheGrammar) {
   CHECK_EQ(arrangements.size(), umbriel::layoutModes().size() - 1);
   CHECK(!contains(arrangements, "stacking"));
   checkAllParse("workspace-arrange", arrangements);
+
+  const std::vector<std::string> opacitySet = complete({"msg", "window-set-opacity", ""}, values);
+  CHECK_EQ(opacitySet, std::vector<std::string>{std::string(umbriel::kOpacityResetWord)});
+  checkAllParse("window-set-opacity", opacitySet);
+  CHECK_EQ(complete({"msg", "window-set-opacity", "--"}, values), std::vector<std::string>{"--window"});
+  CHECK_EQ(
+      complete({"msg", "window-set-opacity", "--window", ""}, values),
+      (std::vector<std::string>{"foot:shell", "kitty:htop"})
+  );
+  CHECK(complete({"msg", "window-set-opacity", "0.5", "extra", "--"}, values).empty());
+
+  CHECK(complete({"msg", "window-modify-opacity", ""}, values).empty());
+  CHECK_EQ(complete({"msg", "window-modify-opacity", "--"}, values), std::vector<std::string>{"--window"});
+  CHECK_EQ(
+      complete({"msg", "window-modify-opacity", "--window", ""}, values),
+      (std::vector<std::string>{"foot:shell", "kitty:htop"})
+  );
+  CHECK(complete({"msg", "window-modify-opacity", "+0.1", "extra", "--"}, values).empty());
 }
 
 UMBRIEL_TEST(toggleSequenceOffersEachRemainingModeOnce) {

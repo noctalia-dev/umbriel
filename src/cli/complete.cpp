@@ -285,6 +285,8 @@ namespace umbriel {
       case ActionArgKind::CursorEffectSet:
       case ActionArgKind::CursorEffectCycle:
       case ActionArgKind::SdrWhite:
+      case ActionArgKind::WindowOpacitySet:
+      case ActionArgKind::WindowOpacityModify:
         return 1;
       }
       return std::nullopt;
@@ -512,6 +514,12 @@ namespace umbriel {
         }
         return CompletionOutcome::Candidates;
       case ActionArgKind::WindowMoveBy:
+      case ActionArgKind::WindowOpacityModify:
+        return CompletionOutcome::Candidates;
+      case ActionArgKind::WindowOpacitySet:
+        if (index == 0) {
+          emit(kOpacityResetWord, "restore rule opacity");
+        }
         return CompletionOutcome::Candidates;
       case ActionArgKind::Workspace:
       case ActionArgKind::WorkspaceSwitch:

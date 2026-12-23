@@ -513,6 +513,10 @@ namespace {
       return {" top_left -10 20", " center 1 1 --window w1"};
     case ActionArgKind::WindowMoveBy:
       return {" 5 -5 --window w1"};
+    case ActionArgKind::WindowOpacitySet:
+      return {" 0.5", " reset", " 0.75 --window w1", " reset --window w1"};
+    case ActionArgKind::WindowOpacityModify:
+      return {" -0.1", " +0.2 --window w1"};
     }
     return {};
   }
@@ -615,6 +619,26 @@ UMBRIEL_TEST(actionRequestsRejectMalformedFieldsWithTheReason) {
       {R"({"cmd":"action","action":"effect-cursor-set","effect":"halo","window":"w1"})", R"(unknown field "window")"},
       {R"({"cmd":"action","action":"effect-screen-set","effect":"x","window":"w1"})", R"(unknown field "window")"},
       {R"({"cmd":"action","action":"session-quit","skip_confirmation":"yes"})", "must be a boolean"},
+      {R"({"cmd":"action","action":"window-set-opacity"})", R"(missing "opacity" or "reset")"},
+      {R"({"cmd":"action","action":"window-set-opacity","opacity":0.5,"reset":true})",
+       R"("opacity" and "reset" cannot be combined)"},
+      {R"({"cmd":"action","action":"window-set-opacity","reset":false})", R"("reset" must be true)"},
+      {R"({"cmd":"action","action":"window-set-opacity","reset":"yes"})", R"("reset" must be a boolean)"},
+      {R"({"cmd":"action","action":"window-set-opacity","opacity":1.5})", R"("opacity" must be 0.0 to 1.0)"},
+      {R"({"cmd":"action","action":"window-set-opacity","opacity":-0.1})", R"("opacity" must be 0.0 to 1.0)"},
+      {R"({"cmd":"action","action":"window-set-opacity","opacity":"0.5"})", R"("opacity" must be a number)"},
+      {R"({"cmd":"action","action":"window-set-opacity","opacity":0.5,"window":""})",
+       R"("window" must be a non-empty string)"},
+      {R"({"cmd":"action","action":"window-modify-opacity"})", R"(missing "delta")"},
+      {R"({"cmd":"action","action":"window-modify-opacity","delta":0})",
+       R"("delta" must be non-zero and within -1.0 to 1.0)"},
+      {R"({"cmd":"action","action":"window-modify-opacity","delta":1.5})",
+       R"("delta" must be non-zero and within -1.0 to 1.0)"},
+      {R"({"cmd":"action","action":"window-modify-opacity","delta":-1.5})",
+       R"("delta" must be non-zero and within -1.0 to 1.0)"},
+      {R"({"cmd":"action","action":"window-modify-opacity","delta":"0.1"})", R"("delta" must be a number)"},
+      {R"({"cmd":"action","action":"window-modify-opacity","delta":0.1,"window":""})",
+       R"("window" must be a non-empty string)"},
   };
   for (const auto& [request, reason] : cases) {
     std::string error;
