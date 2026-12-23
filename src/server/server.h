@@ -348,6 +348,9 @@ namespace umbriel {
     // Re-derive every toplevel's suspended state once the current dispatch settles, so a transition that hides and
     // shows a window within one dispatch never reaches the client.
     void scheduleSuspensionSync();
+    // Start the background frame tick after a change that can leave a window waiting on it. It stops by itself once no
+    // window does.
+    void armBackgroundFrameTimer();
     // True while `view`'s client must keep drawing although its frame is hidden: an overview card or a toplevel capture
     // draws its content off the shared scene, or a `background_render` rule asks for it.
     bool viewRenderedOffscreen(const View& view) const;
@@ -874,6 +877,7 @@ namespace umbriel {
     std::unique_ptr<GlobalShortcuts> m_globalShortcuts;
     uint32_t m_inputCaptureCapabilities = 0;
     wl_event_source* m_backgroundFrameTimer = nullptr;
+    bool m_backgroundFrameTimerArmed = false;
     // Paces hidden `background_render` windows at their output's refresh rate; disarmed while none is hidden.
     wl_event_source* m_backgroundRenderTimer = nullptr;
     // One-shot refresh when dynamic startup rules expire.

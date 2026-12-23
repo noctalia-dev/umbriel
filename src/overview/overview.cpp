@@ -1515,6 +1515,8 @@ namespace umbriel {
       const float chrome = desktopChromeAlpha();
       applyPinnedOpacity(m_spread ? 1.0F : chrome);
       m_server->sceneRoots().setEnabled(SceneRoot::Pinned, !m_spread && chrome > 0.0F);
+      // Hiding the root hides its windows without a suspension sync.
+      m_server->armBackgroundFrameTimer();
     }
     scheduleFrames();
   }
