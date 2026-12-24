@@ -44,6 +44,7 @@ namespace umbriel {
     std::unique_ptr<Pending> m_selection;
     ScreenshotProtocol m_protocol;
     bool m_delegated = false;
+    bool m_lockScreen = false;
     ScreenshotProtocol::Action m_action = ScreenshotProtocol::Action::Default;
     std::vector<ScreenshotProtocol::Frame> m_frames;
 

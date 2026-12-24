@@ -65,7 +65,9 @@ Changing a window stream to an output, or an output stream to a window, is suppo
 | `screenshot-region [--pipe <command>]`            | Select a region of the desktop           |
 | `screenshot-window [--pipe <command>]`            | Capture the focused window               |
 
-Output, desktop and window actions capture immediately. Each output or window uses its native pixel size. A combined image follows the desktop layout at the highest output scale, with black gaps. Capture exclusions apply and a protected window cannot be captured directly. Screenshots are unavailable while locked or inactive. The combined image and the sum of the source images must each fit within 67,108,864 pixels.
+Output, desktop and window actions capture immediately. Each output or window uses its native pixel size. A combined image follows the desktop layout at the highest output scale, with black gaps. Capture exclusions apply and a protected window cannot be captured directly. The combined image and the sum of the source images must each fit within 67,108,864 pixels.
+
+Once the session is fully locked, `screenshot-output` and `screenshot-all` capture only the lock screen, without the pointer. An output without a lock surface shows a solid color. Window capture and interactive selection stay unavailable until you unlock. Screenshots are unavailable during lock transitions, while the session is inactive or if the locker exits unexpectedly.
 
 By default, `screenshot-region` freezes the desktop and waits for confirmation after you drag a box. Press Enter or Space to use the [configured destinations](configuration.md#screenshot). Press Ctrl+C to copy the selection to the clipboard without saving a file, even if `copy_to_clipboard` is `false`. Ctrl+C is unavailable with `--pipe`.
 

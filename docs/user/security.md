@@ -106,7 +106,7 @@ Restricted clients retain the protocols needed for ordinary windows, rendering, 
 
 Trusted host services such as xdg-desktop-portal can mediate privileged operations for a sandboxed application.
 
-Any application running as your user on the ordinary Wayland socket can request screenshots through `umbriel_screen_capture_manager_v1` without a prompt. Umbriel sends the result only to the client that requested it. Screen capture is unavailable while the session is locked.
+Any application running as your user on the ordinary Wayland socket can request screenshots through `umbriel_screen_capture_manager_v1` without a prompt. Umbriel sends the result only to the client that requested it. Once the session is fully locked, these clients can still request [output screenshots](actions.md#screenshots). The image contains only the lock screen, including any information the locker displays. Window capture and interactive selection remain blocked.
 
 New protocols remain hidden from restricted clients until they receive a security review.
 
