@@ -1946,6 +1946,7 @@ namespace umbriel {
         continue;
       }
       wlr_scene_layer_surface_v1_configure(layerSurface->scene(), fullArea, usableArea);
+      layerSurface->syncBackdrop(true);
     }
   }
 
@@ -2468,9 +2469,18 @@ namespace umbriel {
         }
       }
     }
-    if (std::ranges::any_of(config().layerRules, dimsBehind)) {
+    const bool dimLayers = std::ranges::any_of(config().layerRules, dimsBehind);
+    const bool tickBackdrops = stampEffectTime
+        && effects.persistentReferenced()
+        && std::ranges::any_of(config().layerRules,
+                               [](const LayerRule& rule) { return rule.backdropEffect.has_value(); });
+    if (dimLayers || tickBackdrops) {
       for (const auto& layer : m_server->layerSurfaces()) {
-        if (Output* owner = layer->output(); owner == nullptr || owner == this) {
+        Output* owner = layer->output();
+        if (tickBackdrops && owner == this && layer->mapped()) {
+          layer->syncBackdrop(false);
+        }
+        if (dimLayers && (owner == nullptr || owner == this)) {
           layer->updateDimBehind();
         }
       }

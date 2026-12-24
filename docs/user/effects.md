@@ -1,6 +1,6 @@
 # Effects
 
-Effects are GLSL programs Umbriel runs on animation events, on window borders, behind window contents, on whole outputs, and around the pointer. Every effect is off until you select one. Umbriel ships a small set; each is a preset you include and then name where it should apply.
+Effects are GLSL programs Umbriel runs on animation events, on window borders, behind windows and layer surfaces, on whole outputs, and around the pointer. Every effect is off until you select one. Umbriel ships a small set; each is a preset you include and then name where it should apply.
 
 ## Use a bundled effect
 
@@ -26,18 +26,19 @@ On NixOS, see [Using bundled effects](installation.md#using-bundled-effects) for
 
 Bundled presets:
 
-| Preset       | Kind      | Selector                                                                                                                                   |
-| ------------ | --------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `reveal`     | animation | `[animation.windows_in] effect = "reveal"` (also `windows_out`)                                                                            |
-| `squash`     | animation | `[animation.windows_move] effect = "squash"`                                                                                               |
-| `pulse`      | border    | `[effects] border = "pulse"`                                                                                                               |
-| `audio`      | border    | `[effects] border = "audio"`; brightness follows the lowest external spectrum band.                                                        |
-| `glass`      | backdrop  | `[[window_rule]] backdrop_effect = "glass"`; smooth native frosting with a rounded refractive bevel.                                       |
-| `scanlines`  | window    | `[effects] window = "scanlines"`                                                                                                           |
-| `vignette`   | screen    | `[effects] screen = "vignette"`                                                                                                            |
-| `glow`       | cursor    | `[effects] cursor = "glow"`                                                                                                                |
-| `trail`      | cursor    | Noctalia-inspired purple, lavender and moon-yellow motion tail; include `cursor/trail/effect.toml`, then set `[effects] cursor = "trail"`. |
-| `trail-path` | cursor    | Two-second curved tail coloured along its length; include `cursor/trail-path/effect.toml`, then set `[effects] cursor = "trail-path"`.     |
+| Preset         | Kind      | Selector                                                                                                                                   |
+| -------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `reveal`       | animation | `[animation.windows_in] effect = "reveal"` (also `windows_out`)                                                                            |
+| `squash`       | animation | `[animation.windows_move] effect = "squash"`                                                                                               |
+| `pulse`        | border    | `[effects] border = "pulse"`                                                                                                               |
+| `audio`        | border    | `[effects] border = "audio"`; brightness follows the lowest external spectrum band.                                                        |
+| `glass`        | backdrop  | `[[window_rule]] backdrop_effect = "glass"`; smooth native frosting with a rounded refractive bevel.                                       |
+| `liquid-glass` | backdrop  | Select `backdrop_effect = "liquid-glass"` in a window or layer rule for configurable clear or frosted [liquid glass](#liquid-glass).       |
+| `scanlines`    | window    | `[effects] window = "scanlines"`                                                                                                           |
+| `vignette`     | screen    | `[effects] screen = "vignette"`                                                                                                            |
+| `glow`         | cursor    | `[effects] cursor = "glow"`                                                                                                                |
+| `trail`        | cursor    | Noctalia-inspired purple, lavender and moon-yellow motion tail; include `cursor/trail/effect.toml`, then set `[effects] cursor = "trail"`. |
+| `trail-path`   | cursor    | Two-second curved tail coloured along its length; include `cursor/trail-path/effect.toml`, then set `[effects] cursor = "trail-path"`.     |
 
 [Capture protection](window-rules-behavior.md#hide-a-window-from-screenshots) always omits protected windows, regardless of `effects.in_capture`.
 
@@ -94,7 +95,7 @@ Where each kind draws:
 - **animation** binds to an animation event through `[animation.<event>] effect = "<name>"`. The event's `enabled`, `duration_ms`, and `curve` still own its timeline; see [Animation](animation.md#custom-effects).
 - **border** draws on the focused window's border ring while the window is decorated, not fullscreen, and not urgent; with `[effects].border_unfocused = true` or `border_effect_unfocused = true` in a matching window rule, it also draws on eligible unfocused windows. A rule's explicit `false` keeps that window's effect focused-only. `padding` reserves transparent space around the ring for the effect to paint into.
 - **window** draws between the window's glass/blur backdrop and its client surfaces, regardless of focus, including undecorated and fullscreen windows. Window shaders and border-linked overlays decorate the background; opaque text, images, and other client content are drawn afterwards and remain unchanged. The effect is visible through transparent client pixels; a fully opaque client covers it. It follows the window through opening, closing, moving, workspace switches, and the overview. A floating window with client-side decorations and `corner_radius = 0` has no rounding to mask against, so the effect also shades the transparent margin the client draws around such a window.
-- **backdrop** replaces the built-in blur behind a window with a custom shader selected by `backdrop_effect` in a window rule. It works with built-in blur disabled and leaves the client contents above it. See [Backdrop shaders](#backdrop-shaders).
+- **backdrop** replaces the built-in blur behind a window or layer surface with a custom shader selected by `backdrop_effect` in a window or [layer rule](layer-rules.md#backdrop-shaders). It works with built-in blur disabled and leaves the client contents above it. See [Backdrop shaders](#backdrop-shaders).
 - **screen** draws over the whole output after everything else, except the cursor effect and the software cursor.
 - **cursor** draws in a square of `radius` logical pixels around the pointer (`0` covers the whole output), after the screen effect, only on the output currently holding the pointer, clipped at that output's edges. It runs before the software cursor is drawn and never shades the cursor image, and never affects a hardware cursor. It hides when the compositor hides the pointer; a client that hides its own cursor image does not by itself turn the effect off. Motion-history shaders expand the rectangle to cover the retained path, with `radius` padding.
 
@@ -330,6 +331,37 @@ The native blur uses the live scene rather than the bottom-layer cache. Its radi
 With `include_title_bar = true`, `uv` and `umbriel_size` describe the combined title-bar/client rectangle. Its outer perimeter has one bevel; the internal join has none. A one-logical-pixel separator uses 10% white when focused and 6% when unfocused. The title bar must be enabled and translucent, with its background alpha at least `blur_ignore_alpha`. Opaque bars, hidden bars and presets that leave this setting disabled retain the existing behavior.
 
 Blur support participates in visibility, damage and animation captures. Finished material still uses the existing window corners, alpha threshold, clipping and capture policy. Preset reloads, shader errors and render failures follow the existing effect handling. The demonstration material preserves premultiplied alpha; client text is drawn afterwards. It currently assumes radius-10 corners, so adjust its radius constant if your window rule differs.
+
+### Liquid glass
+
+Include `backdrop/liquid-glass/effect.toml` and select `backdrop_effect = "liquid-glass"` in a window or [layer rule](layer-rules.md#backdrop-shaders). The preset bends the live scene at the edges of translucent surfaces. For a frosted lens, set `blur_radius = 5` in its `backdrop_input` table. The default of zero keeps the image sharp. Both modes support a shared title bar.
+
+To tune the lens, copy the preset and its `shader.glsl` to your configuration directory and include the local copy. These are the defaults in the preset.
+
+```toml
+[effects.preset.liquid-glass.glass]
+refraction = 24
+bezel = 24
+dispersion = 0.1
+highlight = 0.5
+outline = 0.5
+tint = "#FFFFFF0F"
+```
+
+| Key          | Range       | Effect                                                                                                                           |
+| ------------ | ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `refraction` | −128 to 128 | Displacement in logical pixels at the edge. Positive values sample toward the center and negative values sample beyond the edge. |
+| `bezel`      | 1 to 256    | Width of the curved edge in logical pixels. On narrow surfaces the width and displacement scale down together.                   |
+| `dispersion` | 0 to 1      | Separate the red and blue samples. Set to zero for no color fringe.                                                              |
+| `highlight`  | 0 to 1      | Strength of directional light on the rim.                                                                                        |
+| `outline`    | 0 to 1      | Strength of a uniform line one logical pixel wide.                                                                               |
+| `tint`       | color       | Color over the sampled scene. Alpha controls its strength.                                                                       |
+
+The `glass` table reserves enough sampling padding for the largest displacement including dispersion. Larger displacements can increase the area repainted when the scene changes. A larger explicit `backdrop_input.padding` is preserved.
+
+Custom backdrop shaders can declare `uniform vec4 umbriel_glass[3]`. The first vector holds refraction, bezel, dispersion and highlight. The second vector's first component holds outline and the third vector holds the unpremultiplied tint. Without a `glass` table these values are zero. The bundled shader also reads `umbriel_corner_radius` (top left, top right, bottom right, bottom left) and the layer region arrays declared in its source. All distances use logical pixels.
+
+The lens, outline and layer shape recovery are adapted from [umbriel-glass by trivisa-itihasa](https://github.com/trivisa-itihasa/umbriel-glass/tree/7d3983f82752e84a9e8e2fc8819dd49712f90acd), patches 0001–0004, under the MIT license.
 
 ### What a window effect sees
 

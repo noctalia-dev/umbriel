@@ -426,6 +426,18 @@ namespace umbriel {
       return choices;
     }
 
+    bool acceptLayerRule(
+        Section& keys, const toml::node&, LayerRule&, Config& loaded, registry::ReadContext& context, bool accepted
+    ) {
+      if (accepted) {
+        const size_t index = loaded.layerRules.size();
+        recordRuleEffect(context, keys, "backdrop_effect", EffectKind::Backdrop, [&loaded, index] {
+          loaded.layerRules[index].backdropEffect.reset();
+        });
+      }
+      return accepted;
+    }
+
     const registry::Fields<LayerRule>& layerRuleFields() {
       using L = LayerRule;
       static const registry::Fields<L> match{
@@ -440,6 +452,8 @@ namespace umbriel {
               [](const toml::node& node, L&, registry::ReadContext&) { return rejectUnlessDeclared(match, node); }
           ),
           registry::real("dim_behind", 0.0, 1.0, &L::dimBehind),
+          optionalEffectField("backdrop_effect", &L::backdropEffect),
+          registry::integer("corner_radius", 0, 1000, &L::cornerRadius),
           registry::boolean("blur", &L::blur),
           registry::boolean("blur_popups", &L::blurPopups),
           registry::real("blur_ignore_alpha", 0.0, 1.0, &L::ignoreAlpha),
@@ -536,7 +550,9 @@ namespace umbriel {
   }
 
   registry::Field<Config> layerRuleTable() {
-    return registry::rules("layer_rule", &Config::layerRules, layerRuleFields(), registry::Shape::Warning);
+    return registry::rules(
+        "layer_rule", &Config::layerRules, layerRuleFields(), registry::Shape::Warning, acceptLayerRule
+    );
   }
 
   registry::Field<Config> securityContextRuleTable() {

@@ -25,6 +25,7 @@ struct wlr_renderer;
 namespace umbriel {
 
   class Output;
+  struct GlassBody;
   class Server;
 
   // One compiled program per referenced preset for the current renderer, plus
@@ -67,6 +68,12 @@ namespace umbriel {
     // Adds `umbriel_time` when `shader` reads it, and the `[colors]` palette for palette presets.
     void fillTimeUniforms(
         fx_animation_parameters& parameters, float seconds, const EffectPreset& preset, const fx_effect_shader* shader
+    ) const;
+
+    // Backdrops also get the preset lens and optional geometry of the layer's client region.
+    void fillBackdropUniforms(
+        fx_animation_parameters& parameters, float seconds, const EffectPreset& preset, const fx_effect_shader* shader,
+        const std::vector<GlassBody>* bodies = nullptr
     ) const;
 
     bool active() const { return m_ledger.active() > 0; }

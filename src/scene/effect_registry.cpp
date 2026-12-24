@@ -4,6 +4,7 @@
 #include "config/config.h"
 #include "core/log.h"
 #include "output/output.h"
+#include "scene/glass_shape.h"
 #include "server/server.h"
 #include "wlr.h"
 
@@ -203,6 +204,9 @@ vec4 animation(vec2 uv) {
     for (const WindowRule& rule : settings.windowRules) {
       add(rule.borderEffect.value_or(""));
       add(rule.windowEffect.value_or(""));
+      add(rule.backdropEffect.value_or(""));
+    }
+    for (const LayerRule& rule : settings.layerRules) {
       add(rule.backdropEffect.value_or(""));
     }
     for (const OutputRule& rule : settings.outputs) {
@@ -486,6 +490,28 @@ vec4 animation(vec2 uv) {
       m_clockEpochSet = true;
     }
     return effectClockSeconds(now, m_clockEpochMsec);
+  }
+
+  void EffectRegistry::fillBackdropUniforms(
+      fx_animation_parameters& parameters, float seconds, const EffectPreset& preset, const fx_effect_shader* shader,
+      const std::vector<GlassBody>* bodies
+  ) const {
+    fillTimeUniforms(parameters, seconds, preset, shader);
+    if (fx_effect_shader_reads(shader, "umbriel_region_area")) {
+      fillShapeUniforms(parameters, bodies);
+    }
+    if (fx_effect_shader_reads(shader, "umbriel_glass")) {
+      auto* lens = fx_parameters_add_uniform(&parameters, "umbriel_glass", FX_UNIFORM_VEC4, 3);
+      if (lens != nullptr && preset.glass) {
+        const auto& glass = *preset.glass;
+        lens->floats[0] = static_cast<float>(glass.refraction);
+        lens->floats[1] = static_cast<float>(glass.bezel);
+        lens->floats[2] = static_cast<float>(glass.dispersion);
+        lens->floats[3] = static_cast<float>(glass.highlight);
+        lens->floats[4] = static_cast<float>(glass.outline);
+        std::ranges::copy(glass.tint, &lens->floats[8]);
+      }
+    }
   }
 
   void EffectRegistry::fillTimeUniforms(

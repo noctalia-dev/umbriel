@@ -124,3 +124,17 @@ read -r r2 g2 b2 < <(sample "$((x+w/2))" "$((y+3))")
 }
 "$UMBRIEL" effect-frames --json | jq -e '[.outputs[].eligible] | add == 0' > /dev/null
 echo 'shared frame coordinates, hairline, clipping, independent alpha, reload, fractional scale and idle scheduling verified'
+
+# The configurable frosted lens must reach both halves with native blur disabled.
+cp "$UMBRIEL_REPO/examples/effects/backdrop/liquid-glass/shader.glsl" "$UMBRIEL_RUNTIME_DIR/frame.glsl"
+cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
+[effects.preset.glass.glass]
+tint = "#FF00FFFF"
+CONFIG
+"$UMBRIEL" msg config-reload > /dev/null
+capture
+# The multipass fixture subtracts 0.1 from blue after the saturated tint.
+for dy in -4 3; do
+  read -r r g b < <(sample "$((x+w/2))" "$((y+dy))")
+  ((r > 225 && g < 10 && b > 210)) || { echo "liquid glass tint at $dy: $r $g $b"; exit 1; }
+done

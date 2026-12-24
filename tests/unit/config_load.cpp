@@ -6742,3 +6742,53 @@ UMBRIEL_TEST(materialPassesLoadReloadAndRejectAmbiguity) {
   CHECK(store.config().effects.presets[0].inert());
   CHECK(containsDiagnostic(store, "requires shader"));
 }
+
+UMBRIEL_TEST(layerBackdropsValidateAndRefreshTheMappedMaterial) {
+  const TempConfigTree tree;
+  tree.write("lens.glsl", "vec4 backdrop(vec2 uv) { return umbriel_sample_blurred(uv); }");
+  const std::string base = R"(
+[effects.preset.lens]
+kind = "backdrop"
+shader = "lens.glsl"
+[effects.preset.lens.glass]
+refraction = -70
+bezel = 44
+dispersion = 0.08
+highlight = 0.8
+outline = 0.25
+tint = "#FF000080"
+)";
+  const std::string rules = R"(
+[[layer_rule]]
+backdrop_effect = "lens"
+corner_radius = 8
+[[layer_rule]]
+match.namespace = "panel"
+backdrop_effect = "off"
+[[layer_rule]]
+backdrop_effect = "missing"
+)";
+  tree.write("config.toml", base);
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(tree.path("config.toml"), true);
+  CHECK(store.reload().success);
+  tree.write("config.toml", base + rules);
+  const auto added = store.reload();
+  CHECK(added.success && added.effects.effects && added.effects.layerEffects);
+  const auto& cfg = store.config();
+  CHECK(containsDiagnostic(store, "missing"));
+  CHECK(!cfg.layerRules.at(2).backdropEffect);
+  const auto bar = umbriel::resolveLayerRules(cfg, "bar", umbriel::LayerShellLayer::Top, 0);
+  CHECK(bar.backdropEffect == "lens" && bar.cornerRadius == 8);
+  CHECK(umbriel::resolveLayerRules(cfg, "panel", umbriel::LayerShellLayer::Top, 0).backdropEffect == "off");
+  const auto& preset = cfg.effects.presets.at(0);
+  CHECK_EQ(preset.backdropInput.padding, 76);
+  CHECK(preset.glass && preset.glass->bezel == 44 && preset.glass->refraction == -70);
+  CHECK(preset.glass->highlight == 0.8 && preset.glass->outline == 0.25);
+  CHECK(preset.glass->tint[0] == 1.0F && preset.glass->tint[1] == 0.0F);
+  tree.write("config.toml", base.substr(0, base.find("outline")) + "outline = 2.0\n" + rules);
+  const auto changed = store.reload();
+  CHECK(changed.success && changed.effects.effects && changed.effects.layerEffects);
+  CHECK(containsDiagnostic(store, "outline"));
+  CHECK(store.config().effects.presets.at(0).glass->outline == 1.0);
+}

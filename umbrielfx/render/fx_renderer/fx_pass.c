@@ -1100,7 +1100,7 @@ static void draw_animation_texture(
     }
     fx_effect_shader_bind_uniform(shader, &radius);
   }
-  if (shader->kind == FX_EFFECT_WINDOW || shader->kind == FX_EFFECT_CURSOR) {
+  if (shader->kind == FX_EFFECT_WINDOW || shader->kind == FX_EFFECT_BACKDROP || shader->kind == FX_EFFECT_CURSOR) {
     struct fx_uniform corners = {.name = "umbriel_corner_radius", .type = FX_UNIFORM_VEC4, .count = 1};
     if (corner_radius != NULL) {
       for (unsigned i = 0; i < 4; i++) {

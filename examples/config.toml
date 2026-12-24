@@ -597,6 +597,15 @@ blur = true
 blur_ignore_alpha = 0.4
 blur_popups = true
 
+# Optional liquid glass by trivisa-itihasa. Include backdrop/liquid-glass/effect.toml
+# from the bundled effects directory. Tune refraction, bezel, dispersion, highlight,
+# outline and tint in [effects.preset.liquid-glass.glass] in a local copy.
+# [[layer_rule]]
+# match.namespace = "^noctalia-(bar-.*|notification|dock|panel|attached-panel|osd)$"
+# backdrop_effect = "liquid-glass"
+# blur_ignore_alpha = 0.0
+# corner_radius = 12 # Used only without a client blur region.
+
 # Panels, the dock, notifications and OSDs open over windows, so they blur the
 # live content behind them. The bar and desktop widgets sit on the wallpaper and
 # keep the cached wallpaper blur.

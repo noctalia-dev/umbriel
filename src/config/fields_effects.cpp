@@ -4,6 +4,7 @@
 #include "config/store.h"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <optional>
 #include <set>
@@ -163,6 +164,18 @@ namespace umbriel {
                 .integer("padding", 0, 256, preset.backdropInput.padding)
                 .boolean("include_title_bar", preset.backdropInput.includeTitleBar);
           });
+          keys.sub("glass", [&](Section& lens) {
+            auto& glass = preset.glass.emplace();
+            lens.integer("refraction", -128, 128, glass.refraction)
+                .integer("bezel", 1, 256, glass.bezel)
+                .real("dispersion", 0.0, 1.0, glass.dispersion)
+                .real("highlight", 0.0, 1.0, glass.highlight)
+                .real("outline", 0.0, 1.0, glass.outline)
+                .color("tint", glass.tint);
+            // The blue channel travels furthest. Its reach also determines damage and capture support.
+            const int reach = static_cast<int>(std::ceil(std::abs(glass.refraction) * (1.0 + glass.dispersion)));
+            preset.backdropInput.padding = std::max(preset.backdropInput.padding, reach);
+          });
           break;
         case EffectKind::Animation:
         case EffectKind::Window:
@@ -292,6 +305,13 @@ namespace umbriel {
                 add("backdrop_input.blur_passes", KeyDescription("int").withRange(1, 5));
                 add("backdrop_input.padding", KeyDescription("int").withRange(0, 256));
                 add("backdrop_input.include_title_bar", KeyDescription("bool"));
+                add("glass", KeyDescription("table"));
+                add("glass.refraction", KeyDescription("int").withRange(-128, 128));
+                add("glass.bezel", KeyDescription("int").withRange(1, 256));
+                add("glass.dispersion", KeyDescription("float").withRange(0.0, 1.0));
+                add("glass.highlight", KeyDescription("float").withRange(0.0, 1.0));
+                add("glass.outline", KeyDescription("float").withRange(0.0, 1.0));
+                add("glass.tint", KeyDescription("color"));
                 add("padding", KeyDescription("int").withRange(0, 1024));
                 add("speed", KeyDescription("float").withRange(0.0, 10.0));
                 add("animated", KeyDescription("bool"));

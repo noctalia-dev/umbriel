@@ -3,6 +3,7 @@
 #include "config/config_diag.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -74,6 +75,16 @@ namespace umbriel {
     bool operator==(const BorderLight&) const = default;
   };
 
+  struct GlassLens {
+    int refraction = 24;
+    int bezel = 24;
+    double dispersion = 0.1;
+    double highlight = 0.5;
+    double outline = 0.5;
+    std::array<float, 4> tint{1.0F, 1.0F, 1.0F, 15.0F / 255.0F};
+    bool operator==(const GlassLens&) const = default;
+  };
+
   struct BackdropInput {
     int blurRadius = 0; // native radius in logical pixels; zero disables the extra input
     int blurPasses = 3;
@@ -91,6 +102,7 @@ namespace umbriel {
     // Additional ordered material passes; shader remains the first pass.
     std::vector<ShaderSource> passes = {}; // NOLINT(readability-redundant-member-init) supports designated initializers
     BackdropInput backdropInput = {};
+    std::optional<GlassLens> glass = std::nullopt;
     bool palette = false;
     int padding = 0;          // border: 0-1024 logical px
     float speed = 1.0F;       // border: 0-10

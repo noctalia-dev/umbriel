@@ -125,7 +125,7 @@ namespace umbriel {
         if (backdrop != nullptr && node->enabled) {
           fx_animation_parameters parameters{};
           parameters.scale = input.scale;
-          registry.fillTimeUniforms(parameters, input.seconds, *registry.presetConfig(m_backdrop), backdrop);
+          registry.fillBackdropUniforms(parameters, input.seconds, *registry.presetConfig(m_backdrop), backdrop);
           wlr_scene_node_set_animation(node, FX_SLOT_WINDOW, backdrop, &parameters);
           track(node);
           registry.updateInstance(
