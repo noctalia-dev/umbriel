@@ -273,11 +273,9 @@ namespace umbriel {
         excluded |= owner->m_ruleCaptureBlocked;
         if (owner->m_workspace != nullptr) {
           excluded |= owner->m_workspace->captureBlocked();
-        } else if (
-            const auto& home = owner->m_displacedHome; home && !home->layoutProtectionOnly && home->workspaceOrigin
-        ) {
-          // Anonymous workspaces are dismantled on output loss. Their windows keep the original workspace
-          // identity for restoration; use it for privacy too until a real workspace owns the window again.
+        }
+        // At the workspace limit, evacuated windows share a native workspace and retain their own origin.
+        if (const auto& home = owner->m_displacedHome; home && !home->layoutProtectionOnly && home->workspaceOrigin) {
           excluded |= home->workspaceOrigin->captureBlocked(config());
         }
       }

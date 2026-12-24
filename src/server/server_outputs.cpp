@@ -568,6 +568,9 @@ namespace umbriel {
     }
     if (workspace.group() == home->workspaceGroup()) {
       workspace.clearDisplacedFrom();
+      for (View* view : workspace.allViews()) {
+        view->refreshCaptureProtection();
+      }
       return true;
     }
     if (!workspace.attached()) {

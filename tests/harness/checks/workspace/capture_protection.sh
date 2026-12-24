@@ -130,4 +130,17 @@ if rg '^frame |protocol.error' "$UMBRIEL_RUNTIME_DIR/fallback-reattached.log"; t
 "$UMBRIEL" output-create HEADLESS-1 > /dev/null
 "$UMBRIEL" msg workspace-switch private > /dev/null
 assert_hidden
+# Losing HEADLESS-2 parks public back on its home output, behind destination at protected position 2.
+"$UMBRIEL" msg window-focus "$id" > /dev/null
+"$UMBRIEL" msg window-move-to-workspace public > /dev/null
+"$UMBRIEL" msg workspace-move-to-output HEADLESS-2 public > /dev/null
+"$UMBRIEL" output-destroy HEADLESS-2 > /dev/null
+"$UMBRIEL" msg workspace-switch public > /dev/null
+"$UMBRIEL" workspaces --json | jq -e 'any(.[]; .name == "public" and .output == "HEADLESS-1" and .index == 2)' > /dev/null
+assert_visible
+"$UMBRIEL_CAPTURE_CLIENT" --window "$id" > "$UMBRIEL_RUNTIME_DIR/parked-share.log" 2>&1 &
+await_lines "$UMBRIEL_RUNTIME_DIR/parked-share.log" 'frame ' 1
+"$UMBRIEL" msg workspace-return-home public > /dev/null
+assert_hidden
+await_lines "$UMBRIEL_RUNTIME_DIR/parked-share.log" 'session-stopped ' 1
 echo 'workspace privacy follows movement, reordering, reload, mapping, overview, and direct sharing'

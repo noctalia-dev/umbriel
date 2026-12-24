@@ -4,6 +4,43 @@
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 capture_config
+readonly BASELINE="$(< "$UMBRIEL_CONFIG")"
+# Closing the last parked window prunes its refuge and moves the next workspace into a private position.
+cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
+[output.HEADLESS-2]
+workspaces = "dynamic"
+[[workspace]]
+index = 2
+output = "HEADLESS-2"
+block_capture = true
+CONFIG
+"$UMBRIEL" msg config-reload > /dev/null
+"$UMBRIEL" msg workspace-switch --index 1 --output HEADLESS-2 > /dev/null
+"$UMBRIEL_UNMAP_CLIENT" anchor 400 300 > "$UMBRIEL_RUNTIME_DIR/anchor.log" 2>&1 &
+await_window anchor
+"$UMBRIEL" msg workspace-switch --index 1 --output HEADLESS-1 > /dev/null
+"$UMBRIEL_UNMAP_CLIENT" parked 400 300 > "$UMBRIEL_RUNTIME_DIR/parked.log" 2>&1 &
+parked_pid=$!
+await_window parked
+"$UMBRIEL" output-destroy HEADLESS-1 > /dev/null
+"$UMBRIEL" msg workspace-switch --index 3 --output HEADLESS-2 > /dev/null
+FILL_COLOR=0xFFFF00FF "$UMBRIEL_UNMAP_CLIENT" survivor 400 300 > "$UMBRIEL_RUNTIME_DIR/survivor.log" 2>&1 &
+await_window survivor
+survivor=$(window_by_title survivor | jq -r .id)
+"$UMBRIEL_CAPTURE_CLIENT" --window "$survivor" > "$UMBRIEL_RUNTIME_DIR/survivor-share.log" 2>&1 &
+await_lines "$UMBRIEL_RUNTIME_DIR/survivor-share.log" 'frame ' 1
+kill "$parked_pid"
+await_window_closed parked
+await_lines "$UMBRIEL_RUNTIME_DIR/survivor-share.log" 'session-stopped ' 1
+"$UMBRIEL" settle > /dev/null
+capture_assert_hidden "$UMBRIEL_RUNTIME_DIR/renumbered.png"
+"$UMBRIEL" msg window-close "$survivor" > /dev/null
+"$UMBRIEL" msg window-close "$(window_by_title anchor | jq -r .id)" > /dev/null
+await_window_closed survivor
+await_window_closed anchor
+"$UMBRIEL" output-create HEADLESS-1 > /dev/null
+
+printf '%s\n' "$BASELINE" > "$UMBRIEL_CONFIG"
 cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
 [output.HEADLESS-1]
 workspaces = 2
@@ -91,4 +128,12 @@ deny_capture "$tile" restored-tile
 await_lines "$UMBRIEL_RUNTIME_DIR/moved-share.log" 'frame ' 1
 "$UMBRIEL" msg window-move-to-workspace --index 2 > /dev/null
 await_lines "$UMBRIEL_RUNTIME_DIR/moved-share.log" 'session-stopped ' 1
+# At capacity there is no separate refuge. Merged windows retain protection from their saved origin.
+sed -i '/^\[output.HEADLESS-2\]$/,+1s/workspaces = 2/workspaces = 64/' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+"$UMBRIEL" output-create HEADLESS-2 > /dev/null
+"$UMBRIEL" workspaces --json | jq -e '[.[] | select(.output == "HEADLESS-2")] | length == 64' > /dev/null
+"$UMBRIEL" output-destroy HEADLESS-1 > /dev/null
+deny_capture "$tile" merged-tile
+deny_capture "$floating" merged-float
 echo 'unnamed workspace privacy survives output loss and reload, and follows restored windows and deliberate moves'
