@@ -278,12 +278,7 @@ namespace umbriel {
         ) {
           // Anonymous workspaces are dismantled on output loss. Their windows keep the original workspace
           // identity for restoration; use it for privacy too until a real workspace owns the window again.
-          const DisplacedWorkspace& origin = *home->workspaceOrigin;
-          const OutputIdentity identity = origin.identity();
-          excluded |= resolveWorkspaceCaptureBlocked(
-              config(), origin.workspaceNamed ? std::optional<std::string_view>{origin.workspaceName} : std::nullopt,
-              origin.workspaceIndex, &identity
-          );
+          excluded |= home->workspaceOrigin->captureBlocked(config());
         }
       }
       return excluded || owner != nullptr;

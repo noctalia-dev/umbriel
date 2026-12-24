@@ -324,9 +324,6 @@ namespace umbriel {
   }
 
   void Workspace::detachFromGroup() {
-    if (!m_captureOutput) {
-      rememberCaptureContext();
-    }
     endSwitchTransition();
     endLayoutMotion();
     discardCloseSnapshots();
@@ -399,12 +396,7 @@ namespace umbriel {
     }
     if (m_displacedWorkspace) {
       // A temporary refuge keeps the original workspace policy, just as it keeps the original layout.
-      const DisplacedWorkspace& origin = *m_displacedWorkspace;
-      const OutputIdentity identity = origin.identity();
-      return resolveWorkspaceCaptureBlocked(
-          config(), origin.workspaceNamed ? std::optional<std::string_view>{origin.workspaceName} : std::nullopt,
-          origin.workspaceIndex, &identity
-      );
+      return m_displacedWorkspace->captureBlocked(config());
     }
     const bool useSavedContext = m_captureOutput && (m_group == nullptr || m_displacedFrom);
     std::optional<OutputIdentity> identity;
