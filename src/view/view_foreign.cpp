@@ -7,6 +7,7 @@
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
+#include "workspace/displaced_workspace.h"
 #include "workspace/workspace.h"
 #include "xwayland/xwayland.h"
 
@@ -270,6 +271,13 @@ namespace umbriel {
       View* owner = &view;
       for (; owner != nullptr && remaining > 0; owner = parent(*owner), --remaining) {
         excluded |= owner->m_ruleCaptureBlocked;
+        if (owner->m_workspace != nullptr) {
+          excluded |= owner->m_workspace->captureBlocked();
+        }
+        // At the workspace limit, evacuated windows share a native workspace and retain their own origin.
+        if (const auto& home = owner->m_displacedHome; home && !home->layoutProtectionOnly && home->workspaceOrigin) {
+          excluded |= home->workspaceOrigin->captureBlocked(config());
+        }
       }
       return excluded || owner != nullptr;
     };

@@ -203,6 +203,7 @@ namespace umbriel {
     std::optional<int> index; // optional 1-based position selector
     std::optional<bool> persistent;
     std::optional<int> order;
+    std::optional<bool> blockCapture;
     WorkspaceLayoutOverrides layout;
     bool operator==(const WorkspaceConfig&) const = default;
   };

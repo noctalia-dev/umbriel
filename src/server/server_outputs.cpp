@@ -568,6 +568,9 @@ namespace umbriel {
     }
     if (workspace.group() == home->workspaceGroup()) {
       workspace.clearDisplacedFrom();
+      for (View* view : workspace.allViews()) {
+        view->refreshCaptureProtection();
+      }
       return true;
     }
     if (!workspace.attached()) {
@@ -955,6 +958,8 @@ namespace umbriel {
       for (size_t i = 0; i < sourceGroup->workspaceCount(); ++i) {
         Workspace* ws = sourceGroup->workspaceAt(i);
         if (ws->named()) {
+          // Detaching earlier entries renumbers the strip. Preserve the original privacy position before that.
+          ws->rememberCaptureContext();
           namedWorkspaces.push_back(ws->name());
         }
       }
