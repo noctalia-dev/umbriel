@@ -871,6 +871,10 @@ namespace umbriel::shellMaterial {
             clip.add(bend.left - dx, bend.top - dy, bend.right + dx, bend.bottom + dy);
           }
         }
+        if (output.wlr()->scale < 0.5F) {
+          // One logical pixel of padding no longer covers the half physical pixel of antialiasing.
+          wlr_region_expand(&clip.pixels, &clip.pixels, 1);
+        }
         if (start && style.frame && anchor.node->parent != paint->node->parent) {
           const int f = static_cast<int>(style.frame);
           if (!pixman_region32_intersect_rect(&clip.pixels, &clip.pixels, f, f, width - 2 * f, height - 2 * f)) {
