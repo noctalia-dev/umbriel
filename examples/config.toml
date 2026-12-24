@@ -247,6 +247,7 @@ numlock_toggle = true
 
 # Applications and session
 # While holding Alt+Tab, Print still runs its screenshot action unless you bind Alt+Print.
+# To capture the lock screen, set allow_when_locked = true on a screenshot-output or screenshot-all binding.
 # "Print" = "screenshot-output"
 # "Mod+Print" = "screenshot-region"
 # "Shift+Print" = "screenshot-all"

@@ -32,6 +32,25 @@ assert_pixel() {
   fi
 }
 
+capture_native() {
+  local image=$1
+  shift
+  "$UMBRIEL" msg "$@" --pipe "cat > '$image.part' && mv '$image.part' '$image'" > /dev/null
+  for _ in {1..200}; do
+    [[ -s $image ]] && return 0
+    sleep 0.02
+  done
+  echo "no image from $*"
+  return 1
+}
+
+expect_rejected() {
+  if "$UMBRIEL" msg "$@" --pipe "cat > /dev/null" > /dev/null 2>&1; then
+    echo "unexpected capture during session lock: $*"
+    exit 1
+  fi
+}
+
 cat >> "$UMBRIEL_CONFIG" <<'EOF'
 
 [colors]
@@ -63,6 +82,8 @@ for output in HEADLESS-1 HEADLESS-2; do
   assert_pixel "$image" 85 119 170 "pending lock hid the desktop on $output"
 done
 
+# The previous desktop is still on screen during handoff.
+expect_rejected screenshot-output
 echo commit >&"$first_fd"
 wait_for_line "$first_log" locked
 for output in HEADLESS-1 HEADLESS-2; do
@@ -71,10 +92,19 @@ for output in HEADLESS-1 HEADLESS-2; do
   assert_pixel "$image" 16 32 48 "ready lock surface was not presented on $output"
 done
 
+expect_rejected screenshot-window
+expect_rejected screenshot-region
+capture_native "$UMBRIEL_RUNTIME_DIR/locked.png" screenshot-output HEADLESS-2
+assert_pixel "$UMBRIEL_RUNTIME_DIR/locked.png" 16 32 48 "native output missed the lock surface"
+capture_native "$UMBRIEL_RUNTIME_DIR/locked-all.png" screenshot-all
+assert_pixel "$UMBRIEL_RUNTIME_DIR/locked-all.png" 16 32 48 "native desktop missed the lock surface"
+
 echo unlock >&"$first_fd"
 wait_for_line "$first_log" unlocked
 wait "$first_pid"
 exec {first_fd}>&-
+capture_native "$UMBRIEL_RUNTIME_DIR/restored.png" screenshot-output HEADLESS-1
+assert_pixel "$UMBRIEL_RUNTIME_DIR/restored.png" 85 119 170 "native capture did not resume after unlock"
 
 timeout_log="$UMBRIEL_RUNTIME_DIR/lock-timeout.log"
 timeout_fifo="$UMBRIEL_RUNTIME_DIR/lock-timeout-control"
@@ -96,6 +126,9 @@ for output in HEADLESS-1 HEADLESS-2; do
   grim -o "$output" "$image"
   assert_pixel "$image" 0 0 0 "secure timeout blank was not opaque on $output"
 done
+
+capture_native "$UMBRIEL_RUNTIME_DIR/blank.png" screenshot-output HEADLESS-1
+assert_pixel "$UMBRIEL_RUNTIME_DIR/blank.png" 0 0 0 "native capture missed the opaque lock blank"
 
 echo unlock >&"$timeout_fd"
 wait_for_line "$timeout_log" unlocked
