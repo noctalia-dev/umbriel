@@ -98,6 +98,20 @@ static struct fx_shell_tile tile(struct fixture* f, int left, bool reveal) {
   };
 }
 
+static bool draw_rotated(struct fixture* f, struct wlr_scene_output* out, struct wlr_swapchain* chain) {
+  struct wlr_output_state state;
+  wlr_output_state_init(&state);
+  wlr_output_state_set_scale(&state, 1.25f);
+  wlr_output_state_set_transform(&state, WL_OUTPUT_TRANSFORM_90);
+  wlr_damage_ring_add_whole(&out->damage_ring);
+  struct wlr_scene_output_state_options options = {.swapchain = chain};
+  bool ok = wlr_scene_output_build_state(out, &state, &options)
+      && state.buffer
+      && read_buffer(f, state.buffer, DRM_FORMAT_ARGB8888, W * 4, pixels);
+  wlr_output_state_finish(&state);
+  return ok;
+}
+
 static bool tiled(
     struct fixture* f, struct wlr_scene_output* out, struct wlr_swapchain* chain, struct wlr_scene_blur* blur,
     struct wlr_scene_rect* window
@@ -164,20 +178,32 @@ static bool tiled(
     ok &= draw(f, out, chain, false);
     ok &= check(!memcmp(reference, pixels, sizeof(pixels)), "incremental mask reveal matches full repaint");
 
-    struct wlr_output_state state;
-    wlr_output_state_init(&state);
-    wlr_output_state_set_scale(&state, 1.25f);
-    wlr_output_state_set_transform(&state, WL_OUTPUT_TRANSFORM_90);
     wlr_scene_blur_set_size(blur, 320, 512);
-    struct wlr_scene_output_state_options options = {.swapchain = chain};
-    ok &= wlr_scene_output_build_state(out, &state, &options)
-        && state.buffer
-        && read_buffer(f, state.buffer, DRM_FORMAT_ARGB8888, W * 4, pixels);
-    wlr_output_state_finish(&state);
+    ok &= draw_rotated(f, out, chain);
     struct wlr_box probe = {288, 79, 1, 1};
     wlr_box_transform(&probe, &probe, WL_OUTPUT_TRANSFORM_270, H, W);
     const uint8_t* p = pixels[probe.y][probe.x];
     ok &= check(!p[0] && p[1] == 255 && !p[2], "rotated stroke lands on its physical row without double scaling");
+
+    m.blur = false;
+    wlr_scene_blur_set_shell_material(blur, &m);
+    ok &= draw_rotated(f, out, chain);
+    memcpy(reference, pixels, sizeof(pixels));
+    // Logical x 225 lies inside physical pixel 281, where both clips would round outward.
+    struct wlr_scene_blur* sibling = wlr_scene_blur_create(blur->node.parent, 320, 512);
+    wlr_scene_blur_set_shell_material(sibling, &m);
+    pixman_region32_t left, right;
+    pixman_region32_init(&left);
+    pixman_region32_init(&right);
+    pixman_region32_intersect_rect(&left, wlr_scene_node_get_clip_region(&blur->node), 0, 0, 225, 512);
+    pixman_region32_subtract(&right, wlr_scene_node_get_clip_region(&blur->node), &left);
+    ok &= wlr_scene_node_set_clip_region(&blur->node, &left);
+    ok &= wlr_scene_node_set_clip_region(&sibling->node, &right);
+    pixman_region32_fini(&left);
+    pixman_region32_fini(&right);
+    ok &= draw_rotated(f, out, chain);
+    ok &= check(!memcmp(reference, pixels, sizeof(pixels)), "siblings paint their shared outline once");
+    wlr_scene_node_destroy(&sibling->node);
     wlr_scene_blur_set_size(blur, W, H);
   }
 
