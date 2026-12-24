@@ -254,8 +254,10 @@ void render_blur_entry(
   // Surface textures sample from a pixel-aligned origin. Rasterize their local blur region against that same
   // origin; fractional presentation already applied its clip in scene_entry_render.
   const pixman_region32_t* blur_clip = wlr_scene_node_get_clip_region(node);
-  // A shell clip bounds the work, not the ink. Its shader owns coverage, including the far output pixel.
-  if (!blur->has_shell_material && blur_clip != NULL && !scene_presentation_transform(node).active) {
+  // An analytic shell clip bounds the work, not the ink. Its shader owns coverage, including the far output pixel.
+  // Tiled siblings divide one outline between their clips, so each physical pixel must belong to only one of them.
+  const bool clips_ink = !blur->has_shell_material || blur->shell.tile_count > 0;
+  if (clips_ink && blur_clip != NULL && !scene_presentation_transform(node).active) {
     pixman_region32_t exact;
     pixman_region32_init(&exact);
     pixman_region32_copy(&exact, blur_clip);
