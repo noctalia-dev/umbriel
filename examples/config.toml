@@ -197,7 +197,7 @@ radius = 3
 # match.app_id = "^foot$"
 # backdrop_effect = "glass"
 # blur_ignore_alpha = 0.01
-# corner_radius = 10
+# corner_radius = 12
 # The bundled preset joins eligible translucent title bars to the client glass.
 
 # ==============================================================================

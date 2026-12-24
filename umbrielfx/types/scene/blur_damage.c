@@ -62,7 +62,6 @@ static bool apply_blur_region(
     struct wlr_output_state* output_state, const pixman_region32_t* original_damage,
     pixman_region32_t* blur_padding_region
 ) {
-
   pixman_region32_t node_visible_region;
   pixman_region32_init(&node_visible_region);
   pixman_region32_copy(&node_visible_region, &node->visible);
