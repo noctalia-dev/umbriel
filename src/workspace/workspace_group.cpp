@@ -1196,6 +1196,10 @@ namespace umbriel {
   }
 
   void WorkspaceGroup::endBrowse() {
+    // An output connected while browsing has no start to return to.
+    if (m_browseStart.active.empty()) {
+      return;
+    }
     const bool returned = m_active != nullptr && m_active->id() == m_browseStart.active;
     const std::string& previous = returned ? m_browseStart.previous : m_browseStart.active;
     const auto entry =
