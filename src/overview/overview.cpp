@@ -922,6 +922,9 @@ namespace umbriel {
       }
       if (preview == nullptr) {
         preview = live->makePreview(card.tree);
+        if (card.blur.node() != nullptr) {
+          wlr_scene_node_lower_to_bottom(&card.blur.node()->node);
+        }
       }
       if (preview == nullptr) {
         return;

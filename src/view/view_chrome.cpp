@@ -123,6 +123,10 @@ namespace umbriel {
     }
     if ((titleBarHeight() > 0 || !m_tiled) && m_ssdFrame == nullptr) {
       m_ssdFrame = std::make_unique<SsdFrame>(chromeParent(), TabLabelCache::shared(), m_sceneTree);
+      // The backdrop node outlives the frame across remaps and mode changes; the new title fill belongs above it.
+      if (wlr_scene_blur* backdrop = m_decoration.blurNode(); backdrop != nullptr) {
+        wlr_scene_node_lower_to_bottom(&backdrop->node);
+      }
     }
     if (m_ssdFrame == nullptr) {
       return;
