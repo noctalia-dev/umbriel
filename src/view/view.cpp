@@ -331,6 +331,8 @@ namespace umbriel {
         wl_signal_add(&m_foreign->events.request_close, &m_foreignClose);
         m_foreignMinimize.notify = onForeignMinimize;
         wl_signal_add(&m_foreign->events.request_minimize, &m_foreignMinimize);
+        m_foreignSetRectangle.notify = onForeignSetRectangle;
+        wl_signal_add(&m_foreign->events.set_rectangle, &m_foreignSetRectangle);
         m_foreignDestroy.notify = onForeignDestroy;
         wl_signal_add(&m_foreign->events.destroy, &m_foreignDestroy);
         updateForeignIdentity();
@@ -412,6 +414,7 @@ namespace umbriel {
       m_rootSurfaceDestroy.link.next = nullptr;
       m_rootSurfaceDestroy.link.prev = nullptr;
     }
+    clearMinimizeRectangle();
     if (m_foreign != nullptr) {
       leaveForeignOutput();
       wlr_foreign_toplevel_handle_v1_destroy(m_foreign);

@@ -2,6 +2,7 @@
 #include "config/resolve.h"
 #include "core/log.h"
 #include "input/cursor.h"
+#include "layer/layer_surface.h"
 #include "output/output.h"
 #include "overview/overview.h"
 #include "server/server.h"
@@ -98,6 +99,16 @@ namespace umbriel {
     self->handleForeignMinimize(data);
   }
 
+  void View::onForeignSetRectangle(wl_listener* listener, void* data) {
+    View* self = wl_container_of(listener, self, m_foreignSetRectangle);
+    self->handleForeignSetRectangle(data);
+  }
+
+  void View::onMinimizeSurfaceDestroy(wl_listener* listener, void* /*data*/) {
+    View* self = wl_container_of(listener, self, m_minimizeSurfaceDestroy);
+    self->clearMinimizeRectangle();
+  }
+
   void View::onForeignDestroy(wl_listener* listener, void* /*data*/) {
     View* self = wl_container_of(listener, self, m_foreignDestroy);
     self->handleForeignDestroy();
@@ -187,14 +198,59 @@ namespace umbriel {
     }
   }
 
+  void View::handleForeignSetRectangle(void* data) {
+    const auto& event = *static_cast<wlr_foreign_toplevel_handle_v1_set_rectangle_event*>(data);
+    clearMinimizeRectangle();
+    // An empty rectangle withdraws the hint.
+    if (event.surface == nullptr || event.width <= 0 || event.height <= 0) {
+      return;
+    }
+    m_minimizeSurface = event.surface;
+    m_minimizeSurfaceBox = {.x = event.x, .y = event.y, .width = event.width, .height = event.height};
+    m_minimizeSurfaceDestroy.notify = onMinimizeSurfaceDestroy;
+    wl_signal_add(&m_minimizeSurface->events.destroy, &m_minimizeSurfaceDestroy);
+  }
+
+  void View::clearMinimizeRectangle() {
+    if (m_minimizeSurface == nullptr) {
+      return;
+    }
+    wl_list_remove(&m_minimizeSurfaceDestroy.link);
+    m_minimizeSurface = nullptr;
+  }
+
+  std::optional<wlr_box> View::minimizeRectangle() const {
+    if (m_minimizeSurface == nullptr) {
+      return std::nullopt;
+    }
+    const LayerSurface* layer = LayerSurface::fromSurface(m_minimizeSurface);
+    // fromSurface also resolves popups and subsurfaces to their owner, whose origin is not theirs. A window is only
+    // drawn on its own output, so a panel elsewhere is no target.
+    if (layer == nullptr
+        || !layer->mapped()
+        || layer->layerSurface()->surface != m_minimizeSurface
+        || layer->output() != currentOutput()) {
+      return std::nullopt;
+    }
+    int x = 0;
+    int y = 0;
+    wlr_scene_node_coords(&layer->scene()->tree->node, &x, &y);
+    wlr_box box = m_minimizeSurfaceBox;
+    box.x += x;
+    box.y += y;
+    return box;
+  }
+
   void View::handleForeignDestroy() {
     wl_list_remove(&m_foreignActivate.link);
     wl_list_remove(&m_foreignClose.link);
     wl_list_remove(&m_foreignMinimize.link);
+    wl_list_remove(&m_foreignSetRectangle.link);
     wl_list_remove(&m_foreignDestroy.link);
     m_foreignActivate.link.next = nullptr;
     m_foreignClose.link.next = nullptr;
     m_foreignMinimize.link.next = nullptr;
+    m_foreignSetRectangle.link.next = nullptr;
     m_foreignDestroy.link.next = nullptr;
     m_foreign = nullptr;
     m_foreignOutput = nullptr;

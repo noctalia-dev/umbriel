@@ -259,6 +259,8 @@ layer_client = executable(
   'layer-client',
   [
     'harness/clients/layer_client.cpp',
+    foreign_toplevel_client_h,
+    foreign_toplevel_client_c,
     layer_shell_client_h,
     layer_shell_client_c,
     xdg_shell_client_h,

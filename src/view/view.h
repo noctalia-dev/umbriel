@@ -685,7 +685,9 @@ namespace umbriel {
     static void onForeignActivate(wl_listener* listener, void* data);
     static void onForeignClose(wl_listener* listener, void* data);
     static void onForeignMinimize(wl_listener* listener, void* data);
+    static void onForeignSetRectangle(wl_listener* listener, void* data);
     static void onForeignDestroy(wl_listener* listener, void* data);
+    static void onMinimizeSurfaceDestroy(wl_listener* listener, void* data);
     static void onExtForeignDestroy(wl_listener* listener, void* data);
     static void onViewSurfaceCommit(wl_listener* listener, void* data);
     static void onViewSurfaceNewSubsurface(wl_listener* listener, void* data);
@@ -725,7 +727,9 @@ namespace umbriel {
     // Drop the minimized state of a window that can no longer be minimized, and offer the client and the title bar
     // minimize only while it can be.
     void syncMinimizeEligibility();
+    void handleForeignSetRectangle(void* data);
     void handleForeignDestroy();
+    void clearMinimizeRectangle();
     void handleExtForeignDestroy();
     void clearCaptureSources();
     void updateBorderGeometry();
@@ -820,8 +824,8 @@ namespace umbriel {
       return (openingInsetPending() && (tiledOpeningActive() || fullscreenOpeningActive() || floatingOpeningActive()))
           || minimizeInsetActive();
     }
-    // A minimize or restore fade also insets a floating window: its presented box collapses toward the bottom center of
-    // its usable area while its layout position stays where it rests.
+    // A minimize or restore fade also insets a floating window: its presented box collapses into the rectangle a shell
+    // set for it, else toward the bottom center of its usable area, while its layout position stays where it rests.
     bool minimizeInsetActive() const { return m_minimizeFade && !m_tiled && !layoutFullscreen(); }
     // `box` with that inset applied, else `box` itself. Both extents are at least 1.
     wlr_fbox openingInsetBox(const wlr_fbox& box) const;
@@ -836,6 +840,9 @@ namespace umbriel {
     std::optional<wlr_fbox> tiledMotionPresentationBox() const;
     // Drop the opening inset and put the node back on its resting origin; the caller settles the presented size.
     void dropOpeningInset();
+    // The rectangle a shell set for this window, in layout coordinates, while its layer surface is mapped on the
+    // window's output.
+    std::optional<wlr_box> minimizeRectangle() const;
     // Fade toward the current minimized state from wherever the window is drawn; the node stays enabled until a
     // minimize lands.
     void beginMinimizeFade();
@@ -1279,6 +1286,12 @@ namespace umbriel {
     int m_openingSlide = 0;
     // m_fade is driving a minimize or its restore rather than an opening.
     bool m_minimizeFade = false;
+    // Where that fade collapses to; resolved once when it starts, so a panel moving meanwhile cannot make it jump.
+    std::optional<wlr_box> m_minimizeTarget;
+    // The foreign-toplevel set_rectangle hint, relative to its surface. Null without one.
+    wlr_surface* m_minimizeSurface = nullptr;
+    wlr_box m_minimizeSurfaceBox{};
+    wl_listener m_minimizeSurfaceDestroy{};
     bool m_tiled = false;
     // Floating because its workspace uses stacking; tiles again when moved to a tiling layout.
     bool m_floatedByStackingLayout = false;
@@ -1377,6 +1390,7 @@ namespace umbriel {
     wl_listener m_foreignActivate{};
     wl_listener m_foreignClose{};
     wl_listener m_foreignMinimize{};
+    wl_listener m_foreignSetRectangle{};
     wl_listener m_foreignDestroy{};
     wl_listener m_extForeignDestroy{};
     wl_listener m_xRequestConfigure{};

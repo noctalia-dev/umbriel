@@ -94,7 +94,7 @@ Each event other than `windows_drag` also accepts `enabled`, `duration_ms`, and 
 | `[animation.layers]`           | none                                                                | Layer-shell map and unmap                                  |
 | `[animation.windows_drag]`     | `physics` (default `false`) plus the drag-physics tuning keys below | Drag physics                                               |
 
-`windows_minimize` fades a minimizing floating window out while it shrinks to `scale` toward the bottom center of its output's usable area; `scale = 1.0` fades without shrinking. A restore plays the same timeline back from wherever the window is drawn. The window's state changes at once: it reports `minimized` and takes no input while it is still fading.
+`windows_minimize` fades a minimizing floating window out while it shrinks to `scale` toward the bottom center of its output's usable area; `scale = 1.0` fades without shrinking. A dock or taskbar on the same output can tell Umbriel where a window's icon is (`set_rectangle` in `zwlr_foreign_toplevel_handle_v1`); the window then shrinks into the icon instead, and `scale` only matters when it is `1.0`. A restore plays the same timeline back from wherever the window is drawn. The window's state changes at once: it reports `minimized` and takes no input while it is still fading.
 
 `windows_in` accepts `popin`, `zoom`, `slide`, `fade`, or `none`. `windows_out` accepts `fade`, `slide`, `popin`, or `zoom`. `workspaces` accepts `slide` or `reveal` (see [Workspace reveal](#workspace-reveal)). `scale` applies to `popin`: an opening window grows from it to full size, and a closing window shrinks toward it, while both fade.
 
