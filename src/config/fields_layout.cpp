@@ -196,6 +196,7 @@ namespace umbriel {
         Fields<Scrolling> fields{
             real("default_extent_fraction", 0.1, kMaxWideFraction, &Scrolling::defaultExtentFraction),
             boolean("center_underfull_strip", &Scrolling::centerUnderfullStrip),
+            boolean("resize_adjacent_columns", &Scrolling::resizeAdjacentColumns),
             choice("center_focused", &Scrolling::centerFocused, centerFocusedModes()),
             boolean("center_on_overview_select", &Scrolling::centerOnOverviewSelect),
         };

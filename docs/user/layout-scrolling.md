@@ -12,6 +12,7 @@ The strip is perpendicular to the output's [workspace axis](workspaces-configura
 [layout.scrolling]
 default_extent_fraction = 0.5
 center_underfull_strip = true
+resize_adjacent_columns = true
 center_focused = "never"
 center_on_overview_select = false
 scroll_step = 60
@@ -21,6 +22,7 @@ scroll_step = 60
 | --------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `default_extent_fraction`   | unset     | Initial column extent from 0.1 to 4.0 (above 1.0 spans several viewports; see [Wide columns](window-states.md#wide-columns)). The packaged config uses `0.5`. |
 | `center_underfull_strip`    | `true`    | Center a strip narrower than the viewport.                                                                                                                    |
+| `resize_adjacent_columns`   | `true`    | Dragging a column’s left edge (top edge in a vertical strip) also resizes the previous column. Set to `false` to keep its size.                               |
 | `center_focused`            | `"never"` | Use `"never"`, `"always"`, or `"on_overflow"` to control focus centering.                                                                                     |
 | `center_on_overview_select` | `false`   | Center the column picked in the overview on close, like `column-center`, whatever `center_focused` says.                                                      |
 | `scroll_step`               | `60`      | Logical pixels the strip moves per `layout-scroll-*` action, 1 to 1000. Global only. Scrolling inside applications is unaffected.                             |

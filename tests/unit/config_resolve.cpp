@@ -157,6 +157,7 @@ UMBRIEL_TEST(workspaceOverridesApplyGlobalThenOutputSpecificRules) {
 UMBRIEL_TEST(outputScrollingDefaultPrecedesWorkspaceRulesAndFollowsGlobalLayout) {
   Config config;
   config.layout.scrolling.defaultExtentFraction = 0.2;
+  config.layout.scrolling.resizeAdjacentColumns = false;
 
   OutputRule output;
   output.name = "DP-1";
@@ -172,18 +173,22 @@ UMBRIEL_TEST(outputScrollingDefaultPrecedesWorkspaceRulesAndFollowsGlobalLayout)
   outputWorkspace.index = 1;
   outputWorkspace.output = "DP-1";
   outputWorkspace.layout.scrolling.defaultExtentFraction = 0.5;
+  outputWorkspace.layout.scrolling.resizeAdjacentColumns = true;
   config.workspaceRules.push_back(std::move(outputWorkspace));
   const auto outputSpecific = umbriel::resolveWorkspaceLayout(config, identity("DP-1"), "dev", 0);
   CHECK_EQ(*outputSpecific.scrolling.defaultExtentFraction, 0.5);
+  CHECK(outputSpecific.scrolling.resizeAdjacentColumns);
 
   const auto outputDefault = umbriel::resolveWorkspaceLayout(config, identity("DP-1"), "chat", 1);
   CHECK_EQ(*outputDefault.scrolling.defaultExtentFraction, 0.3);
+  CHECK(!outputDefault.scrolling.resizeAdjacentColumns);
 
   const auto workspaceDefault = umbriel::resolveWorkspaceLayout(config, identity("DP-2"), "dev", 0);
   CHECK_EQ(*workspaceDefault.scrolling.defaultExtentFraction, 0.4);
 
   const auto globalDefault = umbriel::resolveWorkspaceLayout(config, identity("DP-2"), "chat", 1);
   CHECK_EQ(*globalDefault.scrolling.defaultExtentFraction, 0.2);
+  CHECK(!globalDefault.scrolling.resizeAdjacentColumns);
 }
 
 UMBRIEL_TEST(outputLayoutModePrecedesWorkspaceRulesAndFollowsGlobalLayout) {
