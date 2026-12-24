@@ -453,6 +453,10 @@ namespace umbriel {
     void recordFocusedWorkspace(Workspace* workspace);
     // Records the focused output's active workspace, which focus can reach without a workspace switch.
     void syncFocusedWorkspace();
+    // Browsing in the overview counts as one switch, from the workspace it began on to `landed`: the workspaces passed
+    // through in between leave the history.
+    void beginWorkspaceBrowse();
+    void endWorkspaceBrowse(Workspace* landed);
     void onWorkspaceDestroyed(Workspace* workspace);
     // Pure lookup of a live named workspace across enabled outputs (and unattached workspaces).
     [[nodiscard]] std::expected<Workspace*, std::string> resolveNamedWorkspace(
@@ -680,6 +684,12 @@ namespace umbriel {
     std::vector<std::unique_ptr<Workspace>> m_unattachedWorkspaces;
     Workspace* m_currentFocusedWorkspace = nullptr;
     Workspace* m_lastFocusedWorkspace = nullptr;
+    // The focused workspace history when overview browsing began; empty outside it.
+    struct WorkspaceBrowse {
+      Workspace* current = nullptr;
+      Workspace* last = nullptr;
+    };
+    std::optional<WorkspaceBrowse> m_workspaceBrowse;
     wlr_pointer_constraints_v1* m_pointerConstraints = nullptr;
     wlr_relative_pointer_manager_v1* m_relativePointerManager = nullptr;
     wlr_pointer_gestures_v1* m_pointerGestures = nullptr;

@@ -2,7 +2,8 @@
 # harness: outputs=2
 # Global workspace identity: unique names across outputs, home_output, persistent=false materialization & pruning,
 # --create, --pull (moves only the pulled workspace), canonical insertion order, workspace-return-home,
-# cross-output workspace-focus-last, and immutable ws-<N> IDs with updated window output on transfer (#747).
+# workspace-focus-last across outputs and after overview browsing, and immutable ws-<N> IDs with updated window output
+# on transfer (#747).
 set -euo pipefail
 
 cat >> "$UMBRIEL_CONFIG" <<'EOF'
@@ -181,6 +182,72 @@ if [[ $win_check != "HEADLESS-1:$ws3_id" ]]; then
   exit 1
 fi
 
+# 6b. Browsing in the overview counts as one switch, so the way back is the workspace it was opened on.
+"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg overview-open > /dev/null
+"$UMBRIEL" msg workspace-next > /dev/null
+"$UMBRIEL" msg workspace-next > /dev/null
+"$UMBRIEL" msg overview-close > /dev/null
+if [[ $(focused_ws_name) != "3" || $(ws_field 1 previous) != "true" ]]; then
+  echo "browsing from 1 to 3 should make 1 the previous workspace: $("$UMBRIEL" workspaces --json)"
+  exit 1
+fi
+"$UMBRIEL" msg workspace-focus-last > /dev/null
+if [[ $(focused_ws_name) != "1" ]]; then
+  echo "workspace-focus-last after browsing from 1 to 3 expected '1', got '$(focused_ws_name)'"
+  exit 1
+fi
+
+# 6c. Browsing back to the workspace the overview was opened on leaves the history alone.
+"$UMBRIEL" msg overview-open > /dev/null
+"$UMBRIEL" msg workspace-next > /dev/null
+"$UMBRIEL" msg workspace-previous > /dev/null
+"$UMBRIEL" msg overview-close > /dev/null
+if [[ $(ws_field 3 previous) != "true" ]]; then
+  echo "browsing back to 1 should keep 3 as the previous workspace: $("$UMBRIEL" workspaces --json)"
+  exit 1
+fi
+"$UMBRIEL" msg workspace-focus-last > /dev/null
+if [[ $(focused_ws_name) != "3" ]]; then
+  echo "workspace-focus-last after browsing back to 1 expected '3', got '$(focused_ws_name)'"
+  exit 1
+fi
+
+# 6d. A window picked on the other output while the pointer stays here is not a switch, so the way back is still the
+#     workspace focused before this one.
+"$UMBRIEL" msg workspace-switch 1 > /dev/null
+"$UMBRIEL" msg workspace-switch 4 > /dev/null
+"$UMBRIEL" msg overview-open spread > /dev/null
+"$UMBRIEL_POINTER_CLIENT" 1280 720 tap 2
+"$UMBRIEL" settle > /dev/null
+if [[ $(active_ws_on HEADLESS-1) != "3" || $(focused_ws_name) != "4" ]]; then
+  echo "picking 'traveller' should show 3 on HEADLESS-1 and leave the pointer on 4: $("$UMBRIEL" workspaces --json)"
+  exit 1
+fi
+"$UMBRIEL" msg workspace-focus-last > /dev/null
+if [[ $(focused_ws_name) != "1" ]]; then
+  echo "workspace-focus-last after picking a window on the other output expected '1', got '$(focused_ws_name)'"
+  exit 1
+fi
+
+# 6e. With the cursor following focus, the same pick is a switch, so the way back is the workspace browsing began on.
+"$UMBRIEL" config set input.cursor.follows_focus true > /dev/null
+"$UMBRIEL" msg workspace-switch 4 > /dev/null
+"$UMBRIEL" msg overview-open spread > /dev/null
+"$UMBRIEL" msg workspace-switch gaming > /dev/null
+"$UMBRIEL_POINTER_CLIENT" 1280 720 tap 2
+"$UMBRIEL" settle > /dev/null
+if [[ $(focused_ws_name) != "3" ]]; then
+  echo "picking 'traveller' with follows_focus expected '3' focused, got '$(focused_ws_name)'"
+  exit 1
+fi
+"$UMBRIEL" msg workspace-focus-last > /dev/null
+if [[ $(focused_ws_name) != "4" ]]; then
+  echo "workspace-focus-last after browsing from 4 and following a pick expected '4', got '$(focused_ws_name)'"
+  exit 1
+fi
+"$UMBRIEL" config unset input.cursor.follows_focus > /dev/null
+
 # 7. --pull on an active remote workspace moves only that workspace; the pulling output keeps its own.
 "$UMBRIEL" msg workspace-switch 3 > /dev/null
 "$UMBRIEL" msg workspace-switch 4 > /dev/null
@@ -214,6 +281,20 @@ fi
 "$UMBRIEL" settle > /dev/null
 if [[ $(ws_field 5 output) != "HEADLESS-3" || $(ws_field 5 layout) != "master" ]]; then
   echo "'5' did not return home with its home layout: $("$UMBRIEL" workspaces --json)"
+  exit 1
+fi
+
+# 10. Switches on an output connected while the overview is open keep their previous workspace after it closes.
+"$UMBRIEL" output-destroy HEADLESS-3 > /dev/null
+"$UMBRIEL" settle > /dev/null
+"$UMBRIEL" msg overview-open > /dev/null
+"$UMBRIEL" output-create HEADLESS-3 > /dev/null
+"$UMBRIEL" settle > /dev/null
+"$UMBRIEL" msg workspace-switch 5 > /dev/null
+"$UMBRIEL" msg workspace-switch temp --create > /dev/null
+"$UMBRIEL" msg overview-close > /dev/null
+if [[ $(active_ws_on HEADLESS-3) != "temp" || $(ws_field 5 previous) != "true" ]]; then
+  echo "switching from 5 to temp on a new output should make 5 the previous one: $("$UMBRIEL" workspaces --json)"
   exit 1
 fi
 

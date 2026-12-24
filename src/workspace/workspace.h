@@ -603,6 +603,9 @@ namespace umbriel {
     void activate(Workspace* workspace, bool animate = true);
     void select(Workspace* workspace);
     void deactivate(Workspace* workspace);
+    // Ending a browse makes `previous` the workspace it began on, or leaves it as it was when that one is active again.
+    void beginBrowse();
+    void endBrowse();
     // Dynamic groups reuse their highest empty anonymous workspace before appending. Static groups reject protocol
     // create requests because their configured inventory is exact.
     Workspace* createWorkspace(const char* name);
@@ -710,6 +713,12 @@ namespace umbriel {
     wlr_ext_workspace_group_handle_v1* m_handle = nullptr;
     Workspace* m_active = nullptr;
     Workspace* m_previous = nullptr;
+    // Ids, because browsing can prune either workspace.
+    struct BrowseStart {
+      std::string active;
+      std::string previous;
+    };
+    BrowseStart m_browseStart;
     bool m_dynamic = false;
     bool m_global = false;
     WorkspaceAxis m_workspaceAxis = WorkspaceAxis::Vertical;
