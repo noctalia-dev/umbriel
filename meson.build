@@ -558,6 +558,19 @@ color_management_server_c = custom_target(
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
 ext_background_effect_xml = wayland_protocols_dep.get_variable(pkgconfig: 'pkgdatadir') / 'staging/ext-background-effect/ext-background-effect-v1.xml'
+overview_search_xml = files('protocols/umbriel-overview-search-v1.xml')
+overview_search_server_h = custom_target(
+  'umbriel-overview-search-v1-server-protocol.h',
+  input: overview_search_xml,
+  output: 'umbriel-overview-search-v1-server-protocol.h',
+  command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+)
+overview_search_server_c = custom_target(
+  'umbriel-overview-search-v1-server-protocol.c',
+  input: overview_search_xml,
+  output: 'umbriel-overview-search-v1-server-protocol.c',
+  command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+)
 shell_material_xml = files('protocols/umbriel-shell-material-v1.xml')
 shell_material_server_h = custom_target(
   'umbriel-shell-material-v1-server-protocol.h',
@@ -1061,6 +1074,7 @@ core_sources = files(
   'src/lock/locked_hint.cpp',
   'src/lock/session_lock.cpp',
   'src/overview/overview.cpp',
+  'src/overview/search.cpp',
   'src/overview/app_icons.cpp',
   'src/overview/switcher.cpp',
   'src/overview/mirrors.cpp',
@@ -1143,6 +1157,8 @@ umbriel_core = static_library(
     color_management_server_c,
     ext_background_effect_server_h,
     ext_background_effect_server_c,
+    overview_search_server_h,
+    overview_search_server_c,
     shell_material_server_h,
     shell_material_server_c,
     xdg_output_server_h,

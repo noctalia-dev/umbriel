@@ -263,7 +263,10 @@ namespace umbriel {
     }
   } // namespace
 
-  Overview::Overview(Server& server) : m_server(&server) { m_server->registerAnimatable(this); }
+  Overview::Overview(Server& server)
+      : m_server(&server), m_search(server.display(), server.seat()->wlr()->keyboard_state.events.focus_change) {
+    m_server->registerAnimatable(this);
+  }
 
   Overview::~Overview() {
     m_server->unregisterAnimatable(this);
@@ -2510,6 +2513,9 @@ namespace umbriel {
   }
 
   void Overview::startAnimation(double target, bool closing, double releaseVelocity) {
+    if (closing) {
+      m_search.reset();
+    }
     m_closing = closing;
     m_server->notifyOverviewChanged();
     m_targetProgress = target;
@@ -2683,6 +2689,7 @@ namespace umbriel {
   }
 
   void Overview::teardown() {
+    m_search.reset();
     m_server->cursor()->resetWheelAccumulation();
     cancelNavigation();
     clearMiddlePress();
@@ -4267,7 +4274,7 @@ namespace umbriel {
     }
 
     clearShortcutInput();
-    return true;
+    return false;
   }
 
   bool Overview::handleKeybindAction(KeybindAction action) {
@@ -4320,15 +4327,29 @@ namespace umbriel {
     return false;
   }
 
-  bool Overview::handleFallbackKey(uint32_t keysym) {
+  bool Overview::handleFallbackKey(uint32_t keysym, uint32_t modifiers) {
     if (switching()) {
       return switcherKey(keysym);
     }
-    if (!interactive()) {
+    const uint32_t mods = modifiers & ~(WLR_MODIFIER_CAPS | WLR_MODIFIER_MOD2);
+    if (!interactive() || (mods & ~(WLR_MODIFIER_SHIFT | WLR_MODIFIER_MOD5)) != 0) {
       return false;
     }
-    if (handleShortcutKey(keysym)) {
+    // Once a search starts, a fast second digit belongs to the query, not a window badge.
+    if (m_search.continueSearch(keysym, (mods & WLR_MODIFIER_SHIFT) != 0)) {
       return true;
+    }
+    if (mods == 0 && handleShortcutKey(keysym)) {
+      return true;
+    }
+    if (!dragging() && m_search.start(keysym)) {
+      if (!m_shortcutInput.empty()) {
+        clearShortcutInput();
+      }
+      return true;
+    }
+    if (mods != 0) {
+      return false;
     }
     if (m_spread) {
       return handleSpreadKey(keysym);
