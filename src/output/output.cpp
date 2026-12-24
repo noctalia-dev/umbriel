@@ -1465,7 +1465,7 @@ namespace umbriel {
         && box.width > 0
         && box.height > 0
         && std::ranges::any_of(workspace->allViews(), [&box](const View* view) {
-             const wlr_box& fullscreen = view->presentedBox();
+             const wlr_fbox fullscreen = view->fractionalPresentedBox();
              return view->mapped()
                  && (view->layoutFullscreen() || view->currentFullscreen())
                  && view->presented()

@@ -1711,7 +1711,7 @@ namespace umbriel {
           return;
         }
         // Fullscreen covers the output and draws no decorations.
-        target = {nodeX + m_slideOffsetX, nodeY + m_slideOffsetY, outputBox.width, outputBox.height};
+        target = {nodeX, nodeY, outputBox.width, outputBox.height};
       } else {
         // Floating views keep a pending requested size after a drag ends, until the client redraws. Tiled views
         // follow the box the layout assigned them.
@@ -1725,7 +1725,7 @@ namespace umbriel {
           view->setNodeEnabled(normallyVisible);
           return;
         }
-        target = {nodeX + m_slideOffsetX, nodeY + m_slideOffsetY, sized.width, sized.height};
+        target = {nodeX, nodeY, sized.width, sized.height};
       }
     }
 
@@ -2398,20 +2398,19 @@ namespace umbriel {
   }
 
   void Workspace::trackCloseSnapshot(CloseSnapshotId id, const wlr_box& outputBox, bool tiled) {
-    const wlr_box canvas{outputBox.x - m_slideOffsetX, outputBox.y - m_slideOffsetY, outputBox.width, outputBox.height};
     // A pad snapshot already lives in the pad's tree (View::captureSnapshot).
     const bool inTree = tiled && !m_scratchpad && m_tiledSnapshotLayer != nullptr && m_group != nullptr;
     if (inTree) {
       m_server->reparentCloseSnapshot(id, m_tiledSnapshotLayer);
     }
-    // The snapshot already froze this fraction with the view's own correction.
+    // The snapshot already froze this slide with the view's own correction.
     // Later presentations replace only the workspace's contribution.
     m_trackedCloseSnapshots.push_back({
         .id = id,
-        .canvas = canvas,
+        .canvas = outputBox,
         .inTree = inTree,
-        .capturedSlideFractionX = m_slideFractionX,
-        .capturedSlideFractionY = m_slideFractionY,
+        .capturedSlideX = m_slideX,
+        .capturedSlideY = m_slideY,
     });
     syncCloseSnapshots();
   }
@@ -2433,13 +2432,11 @@ namespace umbriel {
       visible = fade > 0.001F;
     }
     for (const TrackedCloseSnapshot& snapshot : m_trackedCloseSnapshots) {
-      const int slideX = snapshot.inTree ? 0 : m_slideOffsetX;
-      const int slideY = snapshot.inTree ? 0 : m_slideOffsetY;
-      const double fractionX = snapshot.inTree ? 0.0 : m_slideFractionX;
-      const double fractionY = snapshot.inTree ? 0.0 : m_slideFractionY;
+      const double slideX = snapshot.inTree ? 0.0 : m_slideX;
+      const double slideY = snapshot.inTree ? 0.0 : m_slideY;
       m_server->presentCloseSnapshot(
-          snapshot.id, snapshot.canvas.x + slideX, snapshot.canvas.y + slideY, visible,
-          fractionX - snapshot.capturedSlideFractionX, fractionY - snapshot.capturedSlideFractionY
+          snapshot.id, snapshot.canvas.x, snapshot.canvas.y, visible, slideX - snapshot.capturedSlideX,
+          slideY - snapshot.capturedSlideY
       );
       if (m_scratchpad) {
         m_server->setCloseSnapshotFade(snapshot.id, fade);
@@ -3301,7 +3298,15 @@ namespace umbriel {
         && m_group != nullptr
         && m_group->output() != nullptr) {
       const wlr_box outputBox = m_group->output()->layoutBox();
-      const wlr_box focusedBox = target->presentedBox();
+      auto roundedBox = [](const wlr_fbox& box) -> wlr_box {
+        return {
+            .x = static_cast<int>(std::lround(box.x)),
+            .y = static_cast<int>(std::lround(box.y)),
+            .width = std::max(0, static_cast<int>(std::lround(box.width))),
+            .height = std::max(0, static_cast<int>(std::lround(box.height))),
+        };
+      };
+      const wlr_box focusedBox = roundedBox(target->fractionalPresentedBox());
       wlr_box focusedVisible{};
       if (wlr_box_intersection(&focusedVisible, &focusedBox, &outputBox)) {
         // A newly mapped window can own focus while an older fullscreen window
@@ -3321,12 +3326,7 @@ namespace umbriel {
               || !candidate->scheduledFullscreen()) {
             continue;
           }
-          const wlr_box fullscreenBox{
-              .x = candidate->layoutX() + m_slideOffsetX,
-              .y = candidate->layoutY() + m_slideOffsetY,
-              .width = outputBox.width,
-              .height = outputBox.height,
-          };
+          const wlr_box fullscreenBox = roundedBox(candidate->fractionalPresentedBox());
           wlr_box obscured{};
           if (wlr_box_intersection(&obscured, &fullscreenBox, &focusedVisible)
               && obscured.x == focusedVisible.x
@@ -3514,10 +3514,8 @@ namespace umbriel {
   }
 
   void Workspace::setSlideOffset(double x, double y) {
-    m_slideOffsetX = static_cast<int>(std::lround(x));
-    m_slideOffsetY = static_cast<int>(std::lround(y));
-    m_slideFractionX = x - m_slideOffsetX;
-    m_slideFractionY = y - m_slideOffsetY;
+    m_slideX = x;
+    m_slideY = y;
     if (m_tree != nullptr) {
       wlr_scene_node_set_position(&m_tree->node, 0, 0);
       wlr_scene_node_set_fractional_transform(&m_tree->node, x, y, 1.0, 1.0);

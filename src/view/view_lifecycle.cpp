@@ -712,6 +712,12 @@ namespace umbriel {
         pointerView = nullptr;
       }
     }
+    const wlr_fbox presented = fractionalPresentedBox();
+    const bool pointerInView = cursor != nullptr
+        && cursor->wlr()->x >= presented.x
+        && cursor->wlr()->y >= presented.y
+        && cursor->wlr()->x < presented.x + presented.width
+        && cursor->wlr()->y < presented.y + presented.height;
     const bool focusRevealedTile = closingWorkspace != nullptr
         && closingWorkspace->focusedView() == this
         && closingWorkspace->active()
@@ -727,7 +733,7 @@ namespace umbriel {
         && seat->pointer_state.button_count == 0
         && View::fromSurface(seat->keyboard_state.focused_surface) == this
         && pointerView == this
-        && wlr_box_contains_point(&m_presentedBox, cursor->wlr()->x, cursor->wlr()->y);
+        && pointerInView;
     const double closePointerX = cursor != nullptr ? cursor->wlr()->x : 0.0;
     const double closePointerY = cursor != nullptr ? cursor->wlr()->y : 0.0;
     // A pinned window stacks above a modal scratchpad and focusing it leaves the pad up. Closing it hands focus back
