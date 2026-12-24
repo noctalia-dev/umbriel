@@ -111,6 +111,8 @@ Workspace entries include a stable ID, display name, index, output, layout, occu
 
 The `previous` boolean marks the previous active workspace on each output, using the same history as `back_and_forth`. It is false for every workspace on an output before its first switch or after its previous workspace is removed. This field is also included in `workspaces` event snapshots.
 
+Use `umbriel workspace-activate ws-7 DP-1` (`{"cmd":"workspace-activate","args":["ws-7","DP-1"]}`) with the `id` and `output` from the same workspace entry. It focuses that output and activates exactly that workspace, even with `back_and_forth` enabled. It never creates or moves a workspace. If the workspace disappeared or moved to another output, the request fails without changing focus.
+
 Layer entries describe layer-shell surfaces such as panels, launchers, and wallpapers: `layer`, `namespace`, `output`, `mapped`, `pid`, `keyboard_interactivity` (`none`, `exclusive`, or `on_demand`), `focused` while the surface holds the keyboard, `exclusive_zone`, `anchor` (the anchored edges), `margin`, and the arranged geometry `x`, `y`, `w`, and `h` in layout coordinates.
 
 Output entries list every connected output, including disabled ones: `name`, `description`, `make`, `model`, `serial`, `config_name` (the [monitor identity](outputs.md), or `null` when the display reports none), `physical_size`, `enabled` (part of the desktop), `powered` (enabled and not switched off by DPMS), `focused`, `active_workspace` (its ID), `position`, `logical_size`, `usable_area` (the part layer-shell exclusive zones leave, in layout coordinates), `transform`, `scale`, `adaptive_sync` (`null` when the output cannot use variable refresh), `hdr_active`, `direct_scanout`, and `modes`, each with `width`, `height`, `refresh_mhz`, `preferred`, and `current`. A disabled output reports a zero `logical_size` and `usable_area`.
@@ -204,6 +206,8 @@ Floating-window moves and windows carried by `xdg-toplevel-drag-v1` are reported
 An unknown family returns an error and closes the subscription.
 
 The `overview` payload contains `open` and `mode` (`"workspaces"`, `"spread"` or `"switcher"`). `open` becomes false when closing starts.
+
+The `keyboard_layout` payload contains `names` and the zero-based `current_index`. It is `null` when no physical keyboard has a usable layout, including on subscription and when the last keyboard disconnects.
 
 The `window-switcher-cycle` and `window-switcher-hold` actions accept optional `scope` (`"all"`, `"output"`, `"workspace"` or `"current"`) and `reverse` (boolean, default `false`) fields. For example, `umbriel msg window-switcher-cycle current reverse` steps backward on the current workspace.
 

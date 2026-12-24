@@ -413,6 +413,7 @@ default_extent_fraction = 0.5
 #
 # [workspaces]
 # back_and_forth = true # Selecting the active workspace returns to the previous one.
+# `umbriel workspace-activate <id> <output>` always targets the exact workspace, ignoring back_and_forth.
 # skip_empty = true # Next/previous actions and swipes skip empty workspaces; direct selection still reaches them.
 
 # ==============================================================================
