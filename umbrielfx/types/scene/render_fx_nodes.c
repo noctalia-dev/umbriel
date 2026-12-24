@@ -331,40 +331,23 @@ void render_blur_entry(
       blur->corners.top_left, blur->corners.top_right, blur->corners.bottom_right, blur->corners.bottom_left
   };
   struct fx_effect_composite backdrop_effect;
-  struct fx_effect_composite materials[2];
-  size_t material_count = 0;
-  struct scene_animation* animation = backdrop != NULL ? backdrop : scene_animation_get(node);
-  if (animation != NULL && !(data->effect_capture && !data->include_capture_effects)) {
-    const struct fx_effect_composite base = {
+  if (backdrop != NULL) {
+    backdrop_effect = (struct fx_effect_composite){
+        .shader = backdrop->shaders[FX_SLOT_WINDOW],
+        .parameters = &backdrop->parameters[FX_SLOT_WINDOW],
+        .corner_radius = material_corners,
         .audio = data->audio,
         .box = dst_box,
         .logical_box = {.x = x, .y = y, .width = blur->width, .height = blur->height},
         .transform = data->transform,
         .capture_clip = render_region,
         .output_clip = render_region,
+        .history = &backdrop->histories[FX_SLOT_WINDOW],
         .output = data->output->output,
         .update_history = !data->shadow_capture && data->backdrop_group == NULL && !workspace_repeated(node, data),
-        .corner_radius = material_corners,
+        .replace = true,
         .role = data->effect_capture ? 1 : 0,
     };
-    if (backdrop != NULL) {
-      backdrop_effect = base;
-      backdrop_effect.shader = backdrop->shaders[FX_SLOT_WINDOW];
-      backdrop_effect.parameters = &backdrop->parameters[FX_SLOT_WINDOW];
-      backdrop_effect.history = &backdrop->histories[FX_SLOT_WINDOW];
-    }
-    for (unsigned slot = FX_SLOT_MATERIAL_WINDOW; slot <= FX_SLOT_MATERIAL_OVERLAY; ++slot) {
-      struct fx_effect_shader* shader = animation->shaders[slot];
-      if (shader == NULL || shader->renderer != fx_pass->buffer->renderer) {
-        continue;
-      }
-      struct fx_effect_composite* material = &materials[material_count++];
-      *material = base;
-      material->shader = shader;
-      material->parameters = &animation->parameters[slot];
-      material->history = &animation->histories[slot];
-      material->mask_disabled = true;
-    }
   }
 
   struct wlr_box unmasked_box = blur->unmasked_box;
@@ -380,8 +363,6 @@ void render_blur_entry(
       .shell_height = blur->height,
       .shell_transform = node_transform,
       .backdrop = backdrop != NULL ? &backdrop_effect : NULL,
-      .materials = materials,
-      .material_count = material_count,
       .tex_options =
           {
               .base =

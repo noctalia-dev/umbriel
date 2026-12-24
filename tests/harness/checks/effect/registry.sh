@@ -186,7 +186,7 @@ match.title = "^runtime-root$"
 default_floating = true
 EOF_CONFIG
 "$UMBRIEL" msg config-reload > /dev/null
-FILL_COLOR=0x0D00000D open_window runtime-root
+FILL_COLOR=0xFF0000FF open_window runtime-root
 "$UMBRIEL" settle > /dev/null
 runtime_window=$("$UMBRIEL" windows --json | jq -c '.[] | select(.title == "runtime-root")')
 runtime_id=$(jq -r .id <<< "$runtime_window")
@@ -220,7 +220,7 @@ fi
 expect "registry-inert" "$(runtime_state runtime_inert)" inert
 "$UMBRIEL" settle > /dev/null
 read -r r g b < <(runtime_pixel)
-if (( b < 8 || b > 18 || r > 15 || g > 15 )); then
+if (( b < 240 || r > 15 || g > 15 )); then
   echo "registry-inert-plain: inert selection did not render plainly: $r $g $b"
   exit 1
 fi
@@ -231,7 +231,7 @@ for name in runtime_border_z runtime_border_a runtime_overlay; do
   expect "registry-suppressed-root $name" "$(runtime_state "$name")" compiled
 done
 read -r r g b < <(runtime_pixel)
-if (( b < 8 || b > 18 || r > 15 || g > 15 )); then
+if (( b < 240 || r > 15 || g > 15 )); then
   echo "registry-failed-plain: failed selection did not render plainly: $r $g $b"
   exit 1
 fi

@@ -124,10 +124,8 @@ struct fx_cursor_path {
 
 struct fx_effect_composite {
   struct fx_effect_shader* shader;
-  struct wlr_texture* raw_texture; // stable original input across the material chain
-  struct wlr_box raw_box;
+  struct wlr_texture* raw_texture;     // stable original input across the material chain
   bool mask_disabled;                  // intermediates are masked only on final composition
-  float blurred_divisor;               // zero defaults to the native half-resolution glass input
   struct wlr_texture* blurred_texture; // optional native half-resolution backdrop
   const struct fx_animation_parameters* parameters;
   struct wlr_box box;         // node box, buffer px
@@ -180,12 +178,9 @@ void fx_render_pass_end_effect(struct fx_gles_render_pass* pass, const struct fx
 void fx_render_pass_end_workspace(struct fx_gles_render_pass* pass, const struct fx_effect_composite* composite);
 // Renders `composite->shader` over the current target's pixels under `box`,
 // writing back with blending off through the rounded mask. The subtree must
-// be drawn afterwards. Reads and promotes history like a capture composite.
+// already be drawn. Reads and promotes history like a capture composite.
 // `expand` is ignored: the mask rounds the node box.
 void fx_render_pass_effect_in_place(struct fx_gles_render_pass* pass, const struct fx_effect_composite* composite);
-void fx_render_pass_material_in_place(
-    struct fx_gles_render_pass* pass, const struct fx_effect_composite* composites, size_t count
-);
 // Copies the target, encoded as a dmabuf import of the output buffer reads it,
 // into the output buffer's effect capture. Imports read the copy once the pass
 // submits. The target stays bound.

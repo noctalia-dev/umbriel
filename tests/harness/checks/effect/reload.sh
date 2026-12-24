@@ -38,7 +38,7 @@ for _ in $(seq 50); do
   grep -q "config reloaded" <(tail -n +"$LOG_MARK" "$UMBRIEL_LOG") && break
   sleep 0.02
 done
-FILL_COLOR=0x0D00000D "$UMBRIEL_UNMAP_CLIENT" reload 300 200 > "$UMBRIEL_RUNTIME_DIR/client.log" 2>&1 &
+FILL_COLOR=0xFF0000FF "$UMBRIEL_UNMAP_CLIENT" reload 300 200 > "$UMBRIEL_RUNTIME_DIR/client.log" 2>&1 &
 for _ in $(seq 80); do
   window=$("$UMBRIEL" windows --json | jq -c '.[] | select(.title == "reload")')
   [[ -n $window ]] && break
@@ -248,7 +248,7 @@ default_floating = true
 default_position = { x = 800, y = 440, anchor = "top_left" }
 EOF_CHROME
 "$UMBRIEL" msg config-reload > /dev/null
-FILL_COLOR=0x0D00000D "$UMBRIEL_UNMAP_CLIENT" chrome-helper 200 160 > "$UMBRIEL_RUNTIME_DIR/chrome-helper.log" 2>&1 &
+FILL_COLOR=0xFF0000FF "$UMBRIEL_UNMAP_CLIENT" chrome-helper 200 160 > "$UMBRIEL_RUNTIME_DIR/chrome-helper.log" 2>&1 &
 for _ in $(seq 80); do
   chrome_helper=$("$UMBRIEL" windows --json | jq -c '.[] | select(.title == "chrome-helper")')
   [[ -n $chrome_helper ]] && break

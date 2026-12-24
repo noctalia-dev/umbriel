@@ -101,7 +101,7 @@ if ((r < 110 || r > 145 || g > 15 || b < 110 || b > 145)); then
   exit 1
 fi
 
-# Remove both selections in one reload. Native blur reuses the node that carried the window material.
+# Remove both selections in one reload. The window shader must clear when native blur returns.
 cat > "$UMBRIEL_RUNTIME_DIR/window.glsl" <<'GLSL'
 vec4 window(vec2 uv) { return vec4(0, 1, 0, 1); }
 GLSL
@@ -117,7 +117,7 @@ CONFIG
 "$UMBRIEL" settle > /dev/null
 grim "$IMAGE"
 read -r r g b < <("$UMBRIEL_PIXEL_PROBE" "$IMAGE" pixel "$x" "$y")
-((r > 110 && g > 110 && b < 15)) || { echo "window material missing: $r $g $b"; exit 1; }
+((r < 15 && g > 240 && b < 15)) || { echo "window material missing: $r $g $b"; exit 1; }
 sed -i 's/^backdrop_effect = "glass"$/backdrop_effect = "off"/; /^window_effect =/d' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
 "$UMBRIEL" settle > /dev/null

@@ -109,13 +109,10 @@ static bool test_workspace_reveal(struct fixture* fixture) {
       "isolation-feedback"
   );
   ok &= check(feedback != NULL, "nested feedback compiles");
-  const float clear[4] = {0, 0, 0, 0.0001f};
-  struct wlr_scene_rect* material = wlr_scene_rect_create(b, 16, 16, clear);
-  wlr_scene_node_place_above(&material->node, &lower->node);
-  wlr_scene_node_set_animation(&material->node, FX_SLOT_WINDOW, feedback, &to);
+  wlr_scene_node_set_animation(&lower->node, FX_SLOT_WINDOW, feedback, &to);
   ok &= reveal_pixel(fixture, output, 6, 16, 0, 255, "nested feedback advances once despite backdrop replay");
   ok &= reveal_pixel(fixture, output, 6, 32, 0, 255, "nested feedback remains stable on subsequent frame");
-  wlr_scene_node_destroy(&material->node);
+  wlr_scene_node_set_animation(&lower->node, FX_SLOT_WINDOW, NULL, NULL);
   fx_effect_shader_unref(feedback);
 
   struct wlr_output_state state;

@@ -15,7 +15,7 @@ vec4 animation(vec2 uv) {
 }
 GLSL
 cat > "$UMBRIEL_RUNTIME_DIR/green.glsl" <<'GLSL'
-vec4 window(vec2 uv) { return vec4(0.0, 0.0, 1.0, 1.0); }
+vec4 window(vec2 uv) { return vec4(0.0, 1.0, 0.0, 1.0); }
 GLSL
 readonly BASE="$UMBRIEL_RUNTIME_DIR/feedback-base.toml"
 cp "$UMBRIEL_CONFIG" "$BASE"
@@ -54,7 +54,7 @@ EOF
   "$UMBRIEL" msg config-reload > /dev/null
 }
 spawn() {
-  FILL_COLOR=0x01000000 "$UMBRIEL_UNMAP_CLIENT" feedback 300 200 > "$UMBRIEL_RUNTIME_DIR/feedback.log" 2>&1 &
+  FILL_COLOR=0xFF0000FF "$UMBRIEL_UNMAP_CLIENT" feedback 300 200 > "$UMBRIEL_RUNTIME_DIR/feedback.log" 2>&1 &
   client_pid=$!
   for _ in $(seq 80); do
     window=$("$UMBRIEL" windows --json | jq -c '.[] | select(.title == "feedback")')
@@ -76,9 +76,10 @@ retire() {
   done
   [[ -z $window ]] || { echo "the retired client's toplevel did not disappear"; exit 1; }
 }
-# The nearly transparent client leaves the generated blue underlay visible.
-# Display history records blue; captures excluding the underlay remain black.
-# Red counts animation instants independently in each composition role.
+# The client is blue. The window effect paints it green; the enclosing accumulate program keeps red (instants
+# accumulated) and blue (the most blue its history has seen). So: a history that ever composited an unfiltered frame
+# shows blue > 0 (client seen), one that only saw filtered frames shows blue = 0 (green window seen), and red counts
+# the animation instants the history has drawn.
 centre_red() { "$UMBRIEL_PIXEL_PROBE" "$IMAGE" pixel "$((x + w / 2))" "$((y + h / 2))" | cut -d' ' -f1; }
 centre_blue() { "$UMBRIEL_PIXEL_PROBE" "$IMAGE" pixel "$((x + w / 2))" "$((y + h / 2))" | cut -d' ' -f3; }
 # Reads the display's accumulated red through a reload asserting in_capture = true, plus one clock-advance and one
@@ -124,8 +125,8 @@ second_capture_blue=$(centre_blue)
 for _ in $(seq 2); do "$UMBRIEL" clock-advance 100 > /dev/null; done
 grim "$IMAGE"
 third_capture_blue=$(centre_blue)
-if (( first_capture_blue > 15 || second_capture_blue > 15 || third_capture_blue > 15 )); then
-  echo "captured frames included the blue underlay: $first_capture_blue $second_capture_blue $third_capture_blue"
+if (( first_capture_blue < 200 || second_capture_blue < 200 || third_capture_blue < 200 )); then
+  echo "captured frames included the window effect (client blue hidden): $first_capture_blue $second_capture_blue $third_capture_blue"
   exit 1
 fi
 # One instant adds about 2.55 red; by the first capture the display has drawn several.
@@ -136,7 +137,7 @@ fi
 # The display kept accumulating through its own history; the capture role kept its own.
 display_red=$(read_display_red)
 display_blue=$(centre_blue)
-if (( display_blue < 200 )); then
+if (( display_blue > 15 )); then
   echo "the display's feedback history composited an unfiltered capture frame: blue $display_blue"
   exit 1
 fi

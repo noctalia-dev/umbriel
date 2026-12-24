@@ -18,7 +18,7 @@ namespace umbriel {
   namespace {
     static_assert(kMaxMaterialPasses == FX_MATERIAL_MAX_PASSES);
     // Event loops here and in change.cpp end at Overview; the slot table must agree.
-    static_assert(static_cast<unsigned>(AnimationEvent::Overview) + 1 == FX_SLOT_MATERIAL_WINDOW);
+    static_assert(static_cast<unsigned>(AnimationEvent::Overview) + 1 == FX_ANIMATION_SLOTS);
     static_assert(static_cast<unsigned>(AnimationEvent::Window) == FX_SLOT_WINDOW);
     static_assert(static_cast<unsigned>(AnimationEvent::BorderEffect) == FX_SLOT_BORDER_EFFECT);
     static_assert(static_cast<unsigned>(AnimationEvent::WindowsResize) == FX_SLOT_WINDOWS_RESIZE);
@@ -213,7 +213,7 @@ vec4 animation(vec2 uv) {
       add(rule.screenEffect.value_or(""));
       add(rule.screenCastEffect.value_or(""));
     }
-    for (unsigned slot = 0; slot < FX_SLOT_MATERIAL_WINDOW; ++slot) {
+    for (unsigned slot = 0; slot < FX_ANIMATION_SLOTS; ++slot) {
       const auto binding = settings.animation.eventEffect(static_cast<AnimationEvent>(slot));
       if (binding.effect != nullptr && settings.animation.enabled && binding.enabled) {
         add(*binding.effect);

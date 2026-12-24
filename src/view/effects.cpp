@@ -15,23 +15,10 @@ extern "C" {
 
 namespace umbriel {
 
-  namespace {
-    struct WindowSlots {
-      unsigned window;
-      unsigned overlay;
-    };
-
-    WindowSlots windowSlots(const wlr_scene_node* node) {
-      return node->type == WLR_SCENE_NODE_BLUR ? WindowSlots{FX_SLOT_MATERIAL_WINDOW, FX_SLOT_MATERIAL_OVERLAY}
-                                               : WindowSlots{FX_SLOT_WINDOW, FX_SLOT_OVERLAY};
-    }
-  } // namespace
-
   void clearWindowEffectSlots(wlr_scene_node* node) {
     if (node != nullptr) {
-      const auto slots = windowSlots(node);
-      wlr_scene_node_set_animation(node, slots.window, nullptr, nullptr);
-      wlr_scene_node_set_animation(node, slots.overlay, nullptr, nullptr);
+      wlr_scene_node_set_animation(node, FX_SLOT_WINDOW, nullptr, nullptr);
+      wlr_scene_node_set_animation(node, FX_SLOT_OVERLAY, nullptr, nullptr);
     }
   }
 
@@ -143,11 +130,11 @@ namespace umbriel {
         }
       }
     }
-    applyWindowSlots(input, preset, seconds, advancing, backdrop != nullptr);
+    applyWindowSlots(input, preset, seconds, advancing);
   }
 
   void ViewEffects::applyWindowSlots(
-      const ApplyInput& input, const EffectPreset* border, float borderSeconds, bool borderAdvancing, bool hasBackdrop
+      const ApplyInput& input, const EffectPreset* border, float borderSeconds, bool borderAdvancing
   ) {
     if (input.surface == nullptr) {
       return;
@@ -172,49 +159,23 @@ namespace umbriel {
       registry.fillTimeUniforms(parameters, seconds, *preset, shader);
       wlr_scene_node_set_animation(node, slot, shader, &parameters);
     };
-    const auto bind = [&](wlr_scene_node* node, bool enabled) {
-      if (!enabled) {
-        clearWindowEffectSlots(node);
-        return;
-      }
-      const auto slots = windowSlots(node);
-      bindSlot(node, slots.window, windowPreset, windowShader, input.seconds);
-      bindSlot(node, slots.overlay, overlayPreset, overlayShader, borderSeconds);
+    const auto bind = [&](wlr_scene_node* node) {
+      bindSlot(node, FX_SLOT_WINDOW, windowPreset, windowShader, input.seconds);
+      bindSlot(node, FX_SLOT_OVERLAY, overlayPreset, overlayShader, borderSeconds);
     };
-    // Share the material rectangle only when the backdrop's clip and opacity
-    // also suit the independent window slots. Otherwise shade its completed
-    // contribution on the surface, retaining the window's coverage and alpha.
-    const auto materialTarget = [&](wlr_scene_node* node) {
-      if (node == nullptr || !node->enabled || wlr_scene_node_get_clip_region(node) != nullptr) {
-        return false;
+    bind(input.surface);
+    // The isolated toplevel capture shows window effects only when effects are included in captures.
+    if (config().effects.inCapture) {
+      if (input.captureSurface != nullptr) {
+        bind(input.captureSurface);
       }
-      if (hasBackdrop) {
-        return true;
-      }
-      const auto& blur = config().appearance.blur;
-      const auto* target = wlr_scene_blur_from_node(node);
-      // Native blur's alpha includes its focus-rule fade. Applying that fade
-      // after the material would also fade a still-selected window/overlay.
-      return blur.enabled && blur.radius > 0 && blur.passes > 0 && target->strength > 0 && target->alpha == 1.0F;
-    };
-    auto* client = input.backdrops.empty() ? nullptr : input.backdrops.front();
-    const bool active = windowShader != nullptr || overlayShader != nullptr;
-    const bool shared = active && materialTarget(client);
-    bind(input.surface, !shared);
-    if (client != nullptr) {
-      bind(client, shared);
-    }
-    // Only the title bar follows the client. Further entries belong to popups.
-    if (input.backdrops.size() > 1 && input.backdrops[1] != nullptr) {
-      auto* titlebar = input.backdrops[1];
-      bind(titlebar, shared && materialTarget(titlebar));
-    }
-    if (input.captureSurface != nullptr) {
-      bind(input.captureSurface, config().effects.inCapture);
+    } else {
+      clearWindowEffectSlots(input.captureSurface);
     }
     // Two instances on the surface node, keyed by the node and by its addons member so each has its own owner: the
     // window slot follows the output's clock, the overlay advances only while the border's clock does.
-    const bool visible = active && wlr_scene_node_visible_in_box(input.surface, &input.outputBox);
+    const bool visible = (windowShader != nullptr || overlayShader != nullptr)
+        && wlr_scene_node_visible_in_box(input.surface, &input.outputBox);
     const auto instance = [&](const void* owner, const fx_effect_shader* program, bool advancing) {
       if (program == nullptr) {
         untrack(owner);

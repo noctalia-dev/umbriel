@@ -2,7 +2,6 @@
 #define UMBRIELFX_EFFECT_H
 
 #include <stdbool.h>
-#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 #include <umbrielfx/render/audio.h>
@@ -17,9 +16,10 @@ struct wlr_scene_shadow;
 struct wlr_scene_tree;
 struct fx_effect_shader;
 
-// Window and overlay shade the background before their client subtree.
-// Other slots compose descendants before ancestors in ascending slot order.
-#define FX_ANIMATION_SLOTS 16
+// Composition slots. Descendants compose before ancestors; on one node the
+// slots compose in ascending order. Slots 0..2 are persistent effects and
+// never count as running animations.
+#define FX_ANIMATION_SLOTS 14
 #define FX_MATERIAL_MAX_PASSES 8
 #define FX_ANIMATION_DEPTH 24
 #define FX_SLOT_WINDOW 0
@@ -37,16 +37,8 @@ struct fx_effect_shader;
 #define FX_SLOT_WORKSPACES 12
 #define FX_SLOT_OVERVIEW 13
 
-// Material continuations run on glass/blur nodes before their final mask.
-#define FX_SLOT_MATERIAL_WINDOW 14
-#define FX_SLOT_MATERIAL_OVERLAY 15
-
-static inline bool fx_slot_persistent(unsigned slot) {
-  return slot <= FX_SLOT_BORDER_EFFECT || slot >= FX_SLOT_MATERIAL_WINDOW;
-}
-static inline bool fx_slot_in_place(unsigned slot) {
-  return slot <= FX_SLOT_OVERLAY || slot >= FX_SLOT_MATERIAL_WINDOW;
-}
+static inline bool fx_slot_persistent(unsigned slot) { return slot <= FX_SLOT_BORDER_EFFECT; }
+static inline bool fx_slot_in_place(unsigned slot) { return slot <= FX_SLOT_OVERLAY; }
 static inline bool fx_slot_expands(unsigned slot) { return slot == FX_SLOT_BORDER_EFFECT || slot == FX_SLOT_DRAG; }
 
 // Each kind has its own entry point and preamble; see effect_shader.c.
@@ -193,9 +185,8 @@ bool wlr_scene_node_set_animation_output_clip(struct wlr_scene_node* node, const
 // Freeze current parameters into a snapshot and transfer feedback history from
 // the source that is about to be retired. Outer lifecycle effects become inner
 // opening effects so the new close transition can use its normal slot.
-// Persistent slots keep frozen time uniforms; light never copies. Copying a
-// blur node onto a client snapshot transfers only its material continuations
-// into ordinary window/overlay slots; custom backdrops do not copy.
+// Persistent slots copy as they are with their time uniforms frozen; light
+// never copies.
 void wlr_scene_node_copy_animations_for_snapshot(struct wlr_scene_node* destination, struct wlr_scene_node* source);
 
 // Requirements of the exact programs currently bound in a subtree. Read-only;

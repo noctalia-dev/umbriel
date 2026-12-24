@@ -1599,9 +1599,6 @@ namespace umbriel {
     if (m_effects.needsSurface()) {
       if (wlr_scene_node* surface = toplevelSurfaceTreeNode(m_contentTree, rootSurface())) {
         wlr_scene_node_copy_animations_for_snapshot(&content->node, surface);
-        if (auto* blur = m_decoration.blurNode(); blur != nullptr && blur->node.enabled) {
-          wlr_scene_node_copy_animations_for_snapshot(&content->node, &blur->node);
-        }
         wlr_scene_node_set_animation(&content->node, FX_SLOT_WINDOWS_RESIZE, nullptr, nullptr);
       }
     }

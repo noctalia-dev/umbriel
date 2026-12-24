@@ -51,7 +51,7 @@ default_floating = true
 default_position = { x = 80, y = 80, anchor = "top_left" }
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
-FILL_COLOR=0x0D00000D "$UMBRIEL_UNMAP_CLIENT" overview-effect-scale 400 300 > "$UMBRIEL_RUNTIME_DIR/client.log" 2>&1 &
+FILL_COLOR=0xFF0000FF "$UMBRIEL_UNMAP_CLIENT" overview-effect-scale 400 300 > "$UMBRIEL_RUNTIME_DIR/client.log" 2>&1 &
 for _ in $(seq 80); do
   window=$("$UMBRIEL" windows --json | jq -c '.[] | select(.title == "overview-effect-scale")')
   [[ -n $window ]] && break

@@ -94,8 +94,8 @@ check_material() {
   grim -o HEADLESS-1 "$UMBRIEL_RUNTIME_DIR/material.png"
   for dx in "$((w/4))" "$((3*w/4))"; do
     read -r r g b < <("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/material.png" pixel "$((x+dx))" "$((y+h/2))")
-    # Both stages remain visible through the unchanged 5%-black client.
-    if ((r < 117 || r > 125 || g < 117 || g > 125 || b > 5)); then
+    # Both stages run after the client, independent of its alpha.
+    if ((r < 126 || r > 130 || g < 126 || g > 130 || b > 5)); then
       echo "$phase at x=$dx: expected both material stages, got $r,$g,$b"
       failures=$((failures+1))
     fi
