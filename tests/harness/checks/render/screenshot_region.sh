@@ -59,6 +59,9 @@ await_image "$IMAGE" 720x225
 readonly SAVED="$UMBRIEL_RUNTIME_DIR/saved.png"
 cat >> "$UMBRIEL_CONFIG" <<EOF
 
+[animation]
+enabled = false
+
 [screenshot]
 freeze_screen = false
 copy_to_clipboard = false
@@ -99,6 +102,27 @@ await_image "$COPY" 720x225
 [[ $("$UMBRIEL_PIXEL_PROBE" "$COPY" pixel 555 75) == '0 255 0' ]]
 [[ ! -e $SAVED ]] || { echo "Ctrl+C also saved a file"; exit 1; }
 
+# A resize handle extends past the frame. Grabbing its tip must resize the existing box.
+"$UMBRIEL" config set screenshot.region_border_width 20.0 > /dev/null
+readonly RESIZED="$UMBRIEL_RUNTIME_DIR/resized.png"
+"$UMBRIEL" msg screenshot-region --pipe "cat > '$RESIZED.part' && mv '$RESIZED.part' '$RESIZED'" > /dev/null
+"$UMBRIEL_POINTER_CLIENT" 2000 1280 \
+  move 100 100 press 272 move 500 400 release 272 \
+  move 522 250 press 272 move 552 260 release 272 tap 28
+await_image "$RESIZED" 430x300
+
+# A modifier reserves movement and resizing for modified drags. A plain drag inside replaces the box.
+"$UMBRIEL" config set screenshot.region_modifier '"alt"' > /dev/null
+readonly ADJUSTED="$UMBRIEL_RUNTIME_DIR/adjusted.png"
+"$UMBRIEL" msg screenshot-region --pipe "cat > '$ADJUSTED.part' && mv '$ADJUSTED.part' '$ADJUSTED'" > /dev/null
+"$UMBRIEL_POINTER_CLIENT" 2000 1280 \
+  move 100 100 press 272 move 500 400 release 272 \
+  move 150 150 press 272 move 350 300 release 272 \
+  mod alt move 250 200 press 272 move 300 220 release 272 \
+  move 380 240 press 273 move 420 260 release 273 \
+  move 360 270 press 273 move 370 280 release 273 mod none tap 28
+await_image "$ADJUSTED" 250x160
+
 # A completed drag delivers the crop without a confirmation key.
 "$UMBRIEL" config set screenshot.confirm_region false > /dev/null
 readonly RELEASE="$UMBRIEL_RUNTIME_DIR/release.png"
@@ -123,3 +147,28 @@ await_image "$MENU" 200x130
 [[ $(events "$BAR" 'keyboard-key code=1 state=1') == 0 && $(events "$BAR" popup-done) == 0 ]]
 "$UMBRIEL_POINTER_CLIENT" 2000 1280 move 580 140 click 272
 await_events "$BAR" popup-done 1
+
+# Cancellation returns input to the overview. A held press in the spread must keep its release even over the bar.
+"$UMBRIEL_UNMAP_CLIENT" region-window 600 400 > "$UMBRIEL_RUNTIME_DIR/window.log" 2>&1 &
+await_window region-window
+"$UMBRIEL" msg overview-open > /dev/null
+"$UMBRIEL" settle > /dev/null
+"$UMBRIEL" msg screenshot-region --pipe "cat > /dev/null" > /dev/null
+"$UMBRIEL_POINTER_CLIENT" 2000 1280 tap 1
+# Interrupt finger navigation without stranding the overview when the axis stop goes to the selector.
+pointer_hold 2000 1280 move 640 360 axis vertical 120 -- axis-stop vertical
+"$UMBRIEL" msg screenshot-region --pipe "cat > /dev/null" > /dev/null
+pointer_release
+"$UMBRIEL_POINTER_CLIENT" 2000 1280 tap 1
+"$UMBRIEL" msg overview-open spread > /dev/null
+"$UMBRIEL" settle > /dev/null
+pointer_hold 2000 1280 move 640 360 press 274 -- move 640 20 release 274
+if "$UMBRIEL" msg screenshot-region --pipe "cat > /dev/null" > /dev/null 2>&1; then
+  echo "selection took over a held overview press"
+  exit 1
+fi
+pointer_release
+readonly SPREAD="$UMBRIEL_RUNTIME_DIR/spread.png"
+"$UMBRIEL" msg screenshot-region --pipe "cat > '$SPREAD.part' && mv '$SPREAD.part' '$SPREAD'" > /dev/null
+"$UMBRIEL_POINTER_CLIENT" 2000 1280 move 100 100 press 272 move 500 400 release 272
+await_image "$SPREAD" 400x300

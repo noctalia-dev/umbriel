@@ -507,10 +507,17 @@ namespace umbriel {
 
   registry::Field<Config> screenshotTable() {
     using S = Config::Screenshot;
+    static const registry::Choices<RegionModifier> modifiers{
+        {"none", RegionModifier::None}, {"super", RegionModifier::Super}, {"ctrl", RegionModifier::Ctrl},
+        {"alt", RegionModifier::Alt},   {"shift", RegionModifier::Shift}, {"space", RegionModifier::Space},
+    };
     static const registry::Fields<S> fields{
         registry::text("path", &S::path),
         registry::boolean("freeze_screen", &S::freezeScreen),
         registry::boolean("confirm_region", &S::confirmRegion),
+        registry::choice("region_modifier", &S::regionModifier, modifiers),
+        registry::real("region_border_width", 0.0, 20.0, &S::regionBorderWidth),
+        registry::real("region_dim_opacity", 0.0, 1.0, &S::regionDimOpacity),
         registry::boolean("show_region_hint", &S::showRegionHint),
         registry::boolean("show_region_dimensions", &S::showRegionDimensions),
         registry::boolean("copy_to_clipboard", &S::copyToClipboard),

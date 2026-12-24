@@ -65,19 +65,25 @@ Changing a window stream to an output, or an output stream to a window, is suppo
 | `screenshot-region [--pipe <command>]`            | Select a region of the desktop           |
 | `screenshot-window [--pipe <command>]`            | Capture the focused window               |
 
-Output, desktop and window actions capture immediately. Each output or window uses its native pixel size. A combined image follows the desktop layout at the highest output scale, with black gaps. Capture exclusions apply and a protected window cannot be captured directly. Screenshots are unavailable while locked or inactive. The combined image and the sum of the source images must each fit within 67,108,864 pixels.
+Output, desktop and window actions capture immediately. Each output or window uses its native pixel size. A combined image follows the desktop layout at the highest output scale, with black gaps. Capture exclusions apply and a protected window cannot be captured directly. The combined image and the sum of the source images must each fit within 67,108,864 pixels.
+
+Once the session is fully locked, `screenshot-output` and `screenshot-all` capture only the lock screen, without the pointer. An output without a lock surface shows a solid color. Window capture and interactive selection stay unavailable until you unlock. Screenshots are unavailable during lock transitions, while the session is inactive or if the locker exits unexpectedly.
 
 By default, `screenshot-region` freezes the desktop and waits for confirmation after you drag a box. Press Enter or Space to use the [configured destinations](configuration.md#screenshot). Press Ctrl+C to copy the selection to the clipboard without saving a file, even if `copy_to_clipboard` is `false`. Ctrl+C is unavailable with `--pipe`.
 
 Set [`confirm_region`](configuration.md#screenshot) to `false` to capture on mouse release. Set [`freeze_screen`](configuration.md#screenshot) to `false` to keep the desktop live.
 
-Drag across one or more outputs. While the selection is open, drag inside the box to move it, drag an edge or corner to resize it, or drag outside to start over. The arrow keys move the box by one logical pixel, or ten with Shift. Ctrl+A selects the desktop. Press Escape or right-click to cancel. The selected area uses the highest scale among the outputs it touches.
+You can select a region while a game locks or confines the pointer, or in the workspace overview, window spread or window switcher. Finish any mouse drag first. Starting a selection cancels a touchpad swipe. With `freeze_screen` enabled, the captured image shows the moment you started the selection.
+
+You can use bindings for all four screenshot actions while holding the [window switcher](workspaces-overview.md#window-switcher) open. For example, after pressing Alt+Tab, keep holding Alt and press Print to run your Print screenshot action. An explicit Alt+Print binding takes priority, even if it runs on release. While the switcher is open, `screenshot-window` captures the window that had focus before you opened it.
+
+Drag across one or more outputs. By default, drag inside the box to move it, drag an edge or corner to resize it, or drag outside to start over. The arrow keys move the box by one logical pixel, or ten with Shift. Ctrl+A selects the desktop. Press Escape to cancel. Right-click also cancels unless a [move and resize modifier](configuration.md#screenshot) is configured. The selected area uses the highest scale among the outputs it touches.
 
 Umbriel’s own actions and `umbriel msg` omit the pointer. To use a shell’s editor or save preferences, bind its screenshot command with `spawn`. Only the requesting client receives the image and the separate pointer, when visible.
 
 With `umbriel_screen_capture_manager_v1`, a shell can also ask Umbriel to restore a selection, pick a display, sample a color or freeze all outputs at their native resolutions for annotation. Click the display or color to choose it. The magnifier shows the sampled color in hex and RGB. Scroll to zoom and use the arrow keys to move one physical pixel, or ten with Shift. Press Escape to cancel.
 
-When a shell asks for region confirmation, press Ctrl+C to request a copy or Ctrl+S to request a file. Enter and Space keep the shell’s delivery settings.
+When a shell asks for region confirmation, press Ctrl+C to request a copy or Ctrl+S to request a file. Enter keeps the shell’s delivery settings. Space does the same unless it is the region modifier. With interface version 2 a shell can specify its own region modifier, border, dimming, hint and dimensions for each selection.
 
 Replace `DP-1` with a name from `umbriel outputs`.
 

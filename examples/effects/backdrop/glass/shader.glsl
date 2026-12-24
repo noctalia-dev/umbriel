@@ -24,8 +24,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-// Proposed native-blur input; all optical distances are logical pixels.
-// Match corner_radius = 10 in the window rule. No time input: static glass sleeps.
+// All optical distances are logical pixels. The rim follows a 10-pixel radius inside
+// the border, as corner_radius = 12 with border_width = 2 gives. No time input: static glass sleeps.
 vec4 backdrop(vec2 uv) {
   vec2 size = max(umbriel_size, vec2(1.0));
   vec2 p = (uv - 0.5) * size;
@@ -36,8 +36,7 @@ vec4 backdrop(vec2 uv) {
   float lengthOutside = length(outside);
   float distance = max(0.0, radius - lengthOutside - min(max(q.x, q.y), 0.0));
   float bevel = min(44.0, min(halfSize.x, halfSize.y) * 0.55);
-  // Join the two edge profiles as one smooth height field. The previous
-  // nearest-edge normal turned across a narrow diagonal band at each corner.
+  // Join the two edge profiles as one smooth height field.
   // The product and its analytic gradient keep height and direction continuous
   // across the entire bevel while preserving the profile along straight edges.
   vec2 edge = clamp((halfSize - abs(p)) / max(1.0, bevel), 0.0, 1.0);
@@ -58,8 +57,7 @@ vec4 backdrop(vec2 uv) {
   // ~27px displacement fits inside the preset's 32px sampling margin.
   float displacement = 120.0 * cosIncident * bend;
   vec2 refracted = uv + normal * displacement / size;
-  // Frost the bent image across the entire bevel. Mixing raw scene pixels at
-  // the outside made sharp background boundaries look like an unblurred strip.
+  // Frost the bent image across the entire bevel.
   vec4 material = umbriel_sample_blurred(refracted);
   vec3 rgb = material.rgb / max(material.a, 0.0001);
   float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));

@@ -6,6 +6,7 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/effect_registry.h"
+#include "scene/update_batch.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "workspace/scratchpad.h"
@@ -884,6 +885,7 @@ namespace umbriel {
   }
 
   void WorkspaceGroup::slideFinish() {
+    const SceneUpdateBatch batch(m_server->scene());
     abandonReveal();
     m_slideAnim.snap(0.0);
     if (m_slide.base != nullptr) {
@@ -944,6 +946,7 @@ namespace umbriel {
     const bool carry =
         m_slide.base != nullptr && (m_slide.base == m_active || m_slide.base == previous || m_slide.base == next);
     const double start = carry ? m_slideAnim.current() - m_slideAnim.target() : 0.0;
+    const SceneUpdateBatch batch(m_server->scene());
     slideFinish();
     m_slide.base = m_active;
     beginReveal();
@@ -979,6 +982,7 @@ namespace umbriel {
       }
       workspace->setSlideOffset(horizontal ? displacement : 0.0, horizontal ? 0.0 : displacement);
     };
+    const SceneUpdateBatch batch(m_server->scene());
     offset(m_slide.base, -progress * extent);
     if (m_slide.next != nullptr) {
       offset(m_slide.next, (1.0 - progress) * extent);

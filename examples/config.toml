@@ -69,9 +69,12 @@ files = []
 # Hints and dimensions also apply to shell requests. The shell chooses
 # when to freeze, confirm and deliver its own captures.
 # [screenshot]
+# region_modifier = "none"  # super, ctrl, alt, shift or space. Hold to move (left drag) or resize (right drag).
+# region_border_width = 2.0  # Logical pixels (0 to 20). Resize handles grow with the border.
+# region_dim_opacity = 0.52
 # show_region_hint = true
 # show_region_dimensions = true
-# freeze_screen = true
+# freeze_screen = true  # Freeze the current frame before an interrupted swipe settles.
 # confirm_region = true  # Set to false to capture when you release the mouse button.
 # path = "~/Pictures/Screenshots/%Y-%m-%d_%H-%M-%S.png"
 # save_to_file = true
@@ -87,7 +90,7 @@ files = []
 # mode = "2560x1440@144"
 # position = [0, 0]
 # scale = 1.25
-# vrr = "fullscreen"
+# vrr = "fullscreen" # Hardware cursor movement can follow the game's frame rate while VRR is active.
 # hdr = "auto"
 # sdr_transfer = "gamma22" # Or "srgb" for piecewise SDR decoding in HDR.
 # color_profile = "edid" # Or an ICC path. sdr_gamut = "srgb" enables SDR LUT mapping and optional vcgt calibration.
@@ -197,7 +200,7 @@ radius = 3
 # match.app_id = "^foot$"
 # backdrop_effect = "glass"
 # blur_ignore_alpha = 0.01
-# corner_radius = 10
+# corner_radius = 12
 # The bundled preset joins eligible translucent title bars to the client glass.
 # Window effects now draw below client content, after glass/native blur.
 # Window/backdrop presets may use an ordered chain instead of `shader`:
@@ -260,6 +263,8 @@ numlock_toggle = true
 # "Mod+Space" = "unbind"
 
 # Applications and session
+# While holding Alt+Tab, Print still runs its screenshot action unless you bind Alt+Print.
+# To capture the lock screen, set allow_when_locked = true on a screenshot-output or screenshot-all binding.
 # "Print" = "screenshot-output"
 # "Mod+Print" = "screenshot-region"
 # "Shift+Print" = "screenshot-all"
@@ -427,6 +432,7 @@ default_extent_fraction = 0.5
 #
 # [workspaces]
 # back_and_forth = true # Selecting the active workspace returns to the previous one.
+# `umbriel workspace-activate <id> <output>` always targets the exact workspace, ignoring back_and_forth.
 # skip_empty = true # Next/previous actions and swipes skip empty workspaces; direct selection still reaches them.
 
 # ==============================================================================

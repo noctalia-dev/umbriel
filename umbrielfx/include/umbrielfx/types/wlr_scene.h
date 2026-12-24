@@ -233,6 +233,11 @@ struct wlr_scene_shadow {
   int clip_outset;
 };
 
+struct fx_shell_tile {
+  struct wlr_box box;          // Physical pixels in output orientation.
+  struct wlr_texture* texture; // RGB: coverage, stroke, shadow.
+};
+
 // Logical coordinates relative to the node. Colors are straight RGBA.
 struct fx_shell_material {
   int edge; // top, bottom, left, right
@@ -244,6 +249,9 @@ struct fx_shell_material {
   bool detached;
   float reveal;     // Signed distance from the named body edge, including shadow.
   float corners[4]; // TL, TR, BR, BL. Negative radii flare beyond the bar.
+  // Replaces analytic geometry. Array and textures are borrowed until the next setter or node destruction.
+  const struct fx_shell_tile* tiles;
+  size_t tile_count;
 };
 
 struct wlr_scene_blur {
@@ -457,6 +465,11 @@ struct wlr_scene_output {
     bool hdr_white_point_cursor_locked;
     struct wl_listener output_destroy;
     bool capture_exclusion_active;
+    // The last composed buffer the output committed, locked. A frame without
+    // damage commits it again instead of composing an identical one.
+    struct wlr_buffer* repeat_buffer;
+    // The buffer the last build_state composed; compared, never dereferenced.
+    struct wlr_buffer* composed_buffer;
   } WLR_PRIVATE;
 };
 
@@ -1304,6 +1317,9 @@ struct wlr_scene_output_state_options {
  * is needed and an output commit can be skipped for the current frame.
  */
 bool wlr_scene_output_needs_frame(struct wlr_scene_output* scene_output);
+
+/** Scene work pending independently of an output request such as a hardware cursor move. */
+bool wlr_scene_output_needs_redraw(struct wlr_scene_output* scene_output);
 
 /** Damage a box in wlr_output.events.damage coordinates. */
 void wlr_scene_output_damage_box(struct wlr_scene_output* scene_output, const struct wlr_box* box);

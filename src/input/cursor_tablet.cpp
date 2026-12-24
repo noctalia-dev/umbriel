@@ -51,6 +51,7 @@ namespace umbriel {
       cursor->processButton(watch->tool, monotonicMsec(), BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
       wlr_seat_pointer_notify_frame(cursor->m_server->seat()->wlr());
     }
+    cursor->forgetSwitcherPresses(watch->tool);
     // Removal ends proximity even if an implicit grab would defer a normal proximity-out.
     wlr_tablet_tool_v2_end_grab(watch->v2);
     wlr_send_tablet_v2_tablet_tool_proximity_out(watch->v2);

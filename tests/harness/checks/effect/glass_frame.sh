@@ -123,9 +123,25 @@ read -r r2 g2 b2 < <(sample "$((x+w/2))" "$((y+3))")
   echo "real material seam: $r $g $b / $r2 $g2 $b2"; exit 1;
 }
 "$UMBRIEL" effect-frames --json | jq -e '[.outputs[].eligible] | add == 0' > /dev/null
-echo 'shared frame coordinates, hairline, clipping, independent alpha, reload, fractional scale and idle scheduling verified'
+# A remapped window creates its title bar after its backdrop node, and the title fill must still draw above the glass.
+sed -i 's/^background = "#0000000D"$/background = "#FF000080"/; s/^background_unfocused = "#0000000D"$/background_unfocused = "#FF000080"/' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+kill "$client_pid"
+wait "$client_pid" || true
+REMAP_ON_STDIN=1 FILL_COLOR=0x0D000000 "$UMBRIEL_UNMAP_CLIENT" glass-frame 400 300 \
+  <"$UMBRIEL_RUNTIME_DIR/client.fifo" > "$UMBRIEL_RUNTIME_DIR/client-remap.log" 2>&1 &
+await_lines "$UMBRIEL_RUNTIME_DIR/client-remap.log" mapped 1
+"$UMBRIEL" msg window-close > /dev/null
+await_lines "$UMBRIEL_RUNTIME_DIR/client-remap.log" unmapped 1
+echo x >&"$client_fd"
+await_lines "$UMBRIEL_RUNTIME_DIR/client-remap.log" mapped 2
+capture
+read -r r g b < <(sample "$((x+w/2))" "$((y-20))")
+((r > 110)) || { echo "glass covered the remapped title bar: $r $g $b"; exit 1; }
+echo 'shared frame coordinates, hairline, clipping, independent alpha, reload, remap, fractional scale and idle scheduling verified'
 
 # The configurable frosted lens must reach both halves with native blur disabled.
+sed -i 's/^background = "#FF000080"$/background = "#0000000D"/; s/^background_unfocused = "#FF000080"$/background_unfocused = "#0000000D"/' "$UMBRIEL_CONFIG"
 cp "$UMBRIEL_REPO/examples/effects/backdrop/liquid-glass/shader.glsl" "$UMBRIEL_RUNTIME_DIR/frame.glsl"
 cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
 [effects.preset.glass.glass]

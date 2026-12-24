@@ -259,6 +259,7 @@ bool link_blur2_composite_program(struct blur2_composite_shader* shader, bool ef
 struct shell_composite_shader {
   struct blur2_composite_shader composite;
   GLint local, extent, bar, radii, card, style, shadow, shadow_color, corner_shape, tint, outline;
+  GLint shell_mask, mask_box;
 };
 
 bool link_shell_composite_program(struct shell_composite_shader* shader, bool blur);

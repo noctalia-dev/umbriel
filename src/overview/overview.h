@@ -66,7 +66,11 @@ namespace umbriel {
     // as `open`, so clients drop overview-scoped surfaces while the windows are still hidden.
     bool interactive() const { return m_active && !m_closing; }
     bool spread() const { return m_spread; }
+    // The modal switcher blocks panels even between clicks. Only a pending press blocks a local selector.
+    bool hasPointerGrab() const { return switching() || hasPointerPress(); }
+    bool hasPointerPress() const;
     bool switching() const { return m_switcher != nullptr; }
+    uint32_t switcherHeldModifiers() const { return switching() ? m_switcher->held : 0; }
     void cycleSwitcher(bool reverse, bool hold, uint32_t modifiers, std::string_view scope = {}, bool openOnly = false);
     void cancelSwitcher();
     void switcherModifiers(uint32_t modifiers);

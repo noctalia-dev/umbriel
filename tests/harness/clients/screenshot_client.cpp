@@ -23,7 +23,7 @@ namespace {
           [](void* data, wl_registry* registry, uint32_t name, const char* interface, uint32_t) {
             if (std::string_view(interface) == umbriel_screen_capture_manager_v1_interface.name) {
               static_cast<Client*>(data)->manager = static_cast<Manager*>(
-                  wl_registry_bind(registry, name, &umbriel_screen_capture_manager_v1_interface, 1)
+                  wl_registry_bind(registry, name, &umbriel_screen_capture_manager_v1_interface, 2)
               );
             }
           },
@@ -86,10 +86,7 @@ int main() {
     return 1;
   }
   umbriel_screen_capture_manager_v1_add_listener(client.manager, &kListener, &client);
-  auto capture = [&](uint32_t serial, uint32_t kind, const char* output = "") {
-    umbriel_screen_capture_manager_v1_capture(
-        client.manager, serial, kind, output, nullptr, serial == 11 || serial == 12, 1, 0, 0, 0, 0
-    );
+  auto await = [&](uint32_t serial) {
     if (wl_display_roundtrip(display) < 0) {
       return false;
     }
@@ -101,6 +98,13 @@ int main() {
       }
     }
     return client.valid;
+  };
+
+  auto capture = [&](uint32_t serial, uint32_t kind, const char* output = "") {
+    umbriel_screen_capture_manager_v1_capture(
+        client.manager, serial, kind, output, nullptr, serial == 11 || serial == 12, 1, 0, 0, 0, 0
+    );
+    return await(serial);
   };
 
   // A second capture must fail until the first batch is released.
@@ -136,9 +140,25 @@ int main() {
     }
     umbriel_screen_capture_manager_v1_release(client.manager);
   }
+  // Invalid requests must leave the manager ready for a valid selection.
+  auto region = [&](uint32_t serial, uint32_t modifier, double border, double opacity, uint32_t hints) {
+    umbriel_screen_capture_manager_v1_capture_region(
+        client.manager, serial, 1, 1, 100, 100, 300, 240, modifier, wl_fixed_from_double(border),
+        wl_fixed_from_double(opacity), hints, 1
+    );
+    return await(serial);
+  };
+  if (!region(13, 99, 2, 0.5, 1)
+      || !region(14, 0, 21, 0.5, 1)
+      || !region(15, 0, 2, -0.5, 1)
+      || !region(16, 0, 2, 0.5, 2)
+      || !region(17, UMBRIEL_SCREEN_CAPTURE_MANAGER_V1_REGION_MODIFIER_SPACE, 2.5, 0.25, 0)) {
+    return 1;
+  }
+  umbriel_screen_capture_manager_v1_release(client.manager);
   // Destroying a picker in progress must give the seat back and leave standalone captures usable.
   umbriel_screen_capture_manager_v1_capture(
-      client.manager, 13, UMBRIEL_SCREEN_CAPTURE_MANAGER_V1_KIND_PICK_COLOR, "", nullptr, 0, 1, 0, 0, 0, 0
+      client.manager, 18, UMBRIEL_SCREEN_CAPTURE_MANAGER_V1_KIND_PICK_COLOR, "", nullptr, 0, 1, 0, 0, 0, 0
   );
   umbriel_screen_capture_manager_v1_destroy(client.manager);
   if (wl_display_roundtrip(display) < 0) {

@@ -306,8 +306,21 @@ namespace umbriel {
     if (Overview* overview = m_server->overview(); overview != nullptr && overview->switching()) {
       overview->switcherModifiers(m_server->keyboardModifiers());
     }
-    m_server->cursor()->refreshInteractiveCursor();
+    if (m_server->selectingRegion()) {
+      m_server->cursor()->updateRegionCursor();
+    } else {
+      m_server->cursor()->refreshInteractiveCursor();
+    }
     notifyLayoutIfChanged();
+  }
+
+  bool Keyboard::holdsKeysym(xkb_keysym_t sym) const {
+    if (!m_keyboard->xkb_state) {
+      return false;
+    }
+    return std::ranges::any_of(m_pressedKeycodes, [&](uint32_t code) {
+      return xkb_state_key_get_one_sym(m_keyboard->xkb_state, code + 8) == sym;
+    });
   }
 
   void Keyboard::handleKey(void* data) {
@@ -401,6 +414,12 @@ namespace umbriel {
         }
         return;
       }
+    }
+    if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED
+        && m_server->selectingRegion()
+        && nsyms > 0
+        && syms[0] == XKB_KEY_space) {
+      m_server->regionSpaceReleased();
     }
     if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
       if (m_server->selectingRegion()) {

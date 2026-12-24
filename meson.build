@@ -952,6 +952,8 @@ core_sources = files(
   'src/server/color_description.cpp',
   'src/server/background_effect.cpp',
   'src/server/shell_material.cpp',
+  'src/server/shell_outline.cpp',
+  'src/server/shell_mask.cpp',
   'src/server/backend_manager.cpp',
   'src/server/drm_lease.cpp',
   'src/server/activation.cpp',

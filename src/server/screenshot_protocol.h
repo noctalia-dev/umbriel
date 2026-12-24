@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 
@@ -8,6 +9,7 @@ struct wl_resource;
 struct wl_client;
 struct wlr_box;
 namespace umbriel {
+  enum class RegionModifier : uint32_t;
   class Screenshots;
   class Server;
   class View;
@@ -21,12 +23,21 @@ namespace umbriel {
       int width, height;
     };
 
+    struct RegionOptions {
+      RegionModifier modifier;
+      float borderWidth;
+      float dimOpacity;
+      bool showHint;
+      bool showDimensions;
+    };
+
     struct Request {
       Mode mode;
       View* window;
       bool confirm;
       bool freeze;
       int32_t x, y, width, height;
+      std::optional<RegionOptions> region;
     };
 
     struct Pointer {
@@ -47,7 +58,8 @@ namespace umbriel {
     static void bind(wl_client* client, void* data, uint32_t version, uint32_t id);
     static void request(
         wl_client* client, wl_resource* resource, uint32_t serial, uint32_t kind, const char* output,
-        wl_resource* toplevel, uint32_t confirm, uint32_t freeze, int32_t x, int32_t y, int32_t width, int32_t height
+        wl_resource* toplevel, uint32_t confirm, uint32_t freeze, int32_t x, int32_t y, int32_t width, int32_t height,
+        std::optional<RegionOptions> region = {}
     );
     static void disconnect(wl_resource* resource);
     Screenshots* m_owner = nullptr;

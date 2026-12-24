@@ -9,6 +9,12 @@ namespace umbriel {
       bool save;
     };
 
+    float borderWidth = 2.0F;
+    float dimOpacity = 0.52F;
+    bool showHint = true;
+    bool showDimensions = true;
+
+    int handleReach() const;
     bool create(CaptureOverlay& overlay);
     void update(
         CaptureOverlay& overlay, const wlr_box& bounds, const wlr_box& selection, const wlr_box& output, double scale,
@@ -16,6 +22,8 @@ namespace umbriel {
     );
 
   private:
+    int handleOffset() const;
+    int handleRadius() const;
     std::array<wlr_scene_rect*, 4> m_shade{};
     std::array<wlr_scene_rect*, 4> m_edges{};
     std::array<wlr_scene_rect*, 8> m_handles{};

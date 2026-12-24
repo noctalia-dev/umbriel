@@ -273,9 +273,7 @@ struct wlr_scene_blur* wlr_scene_blur_create(struct wlr_scene_tree* parent, int 
 
 void wlr_scene_blur_set_shell_material(struct wlr_scene_blur* blur, const struct fx_shell_material* material) {
   blur->has_shell_material = material != NULL;
-  if (material != NULL) {
-    blur->shell = *material;
-  }
+  blur->shell = material != NULL ? *material : (struct fx_shell_material){0};
 }
 
 void wlr_scene_blur_set_size(struct wlr_scene_blur* blur, int width, int height) {
