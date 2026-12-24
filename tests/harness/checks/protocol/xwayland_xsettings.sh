@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # harness: xwayland=native
 # harness: xcursor-theme=true
-# X11 clients read the interface scale and cursor theme from Umbriel's XSETTINGS manager. At native resolution the
-# scale is the output's, split into an integer window scale and the fractional rest in the unscaled DPI, and both an
-# output scale change and a cursor change republish the settings under a new serial.
+# The desktop can publish before Xwayland starts. Font and icon changes reach live clients, and scale and
+# cursor updates preserve them until explicitly cleared.
 set -euo pipefail
 
 source "$UMBRIEL_HARNESS_LIB"
@@ -16,6 +15,9 @@ if [[ ! -x $SETTINGS_CLIENT || ! -x $X_CLIENT || -z ${DISPLAY:-} ]]; then
   echo "the XSETTINGS helpers or the private DISPLAY are not available"
   exit 1
 fi
+
+# The shell can supply both strings before Xwayland has any clients.
+"$UMBRIEL" xwayland-settings "Test Sans 11.25" "First" >/dev/null
 
 # A mapped X11 window keeps the lazy Xwayland, and with it the serial, alive between reads.
 mkfifo "$X_CONTROL"
@@ -45,7 +47,9 @@ await_settings() {
   return 1
 }
 
-await_settings "Gdk/UnscaledDPI=98304 Gdk/WindowScalingFactor=1 Gtk/CursorThemeName=umbriel-harness Gtk/CursorThemeSize=24 Xft/DPI=98304"
+await_settings "Gdk/UnscaledDPI=98304 Gdk/WindowScalingFactor=1 Gtk/CursorThemeName=umbriel-harness Gtk/CursorThemeSize=24 Gtk/FontName=Test Sans 11.25 Net/IconThemeName=First Xft/DPI=98304"
+"$UMBRIEL" xwayland-settings "Next 12" "Second" >/dev/null
+await_settings "Gdk/UnscaledDPI=98304 Gdk/WindowScalingFactor=1 Gtk/CursorThemeName=umbriel-harness Gtk/CursorThemeSize=24 Gtk/FontName=Next 12 Net/IconThemeName=Second Xft/DPI=98304"
 
 cat >> "$UMBRIEL_CONFIG" <<'EOF'
 
@@ -53,10 +57,13 @@ cat >> "$UMBRIEL_CONFIG" <<'EOF'
 scale = 2.5
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
-await_settings "Gdk/UnscaledDPI=122880 Gdk/WindowScalingFactor=2 Gtk/CursorThemeName=umbriel-harness Gtk/CursorThemeSize=60 Xft/DPI=245760"
+await_settings "Gdk/UnscaledDPI=122880 Gdk/WindowScalingFactor=2 Gtk/CursorThemeName=umbriel-harness Gtk/CursorThemeSize=60 Gtk/FontName=Next 12 Net/IconThemeName=Second Xft/DPI=245760"
 
 sed -i 's/^size = 24$/size = 48/' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
+await_settings "Gdk/UnscaledDPI=122880 Gdk/WindowScalingFactor=2 Gtk/CursorThemeName=umbriel-harness Gtk/CursorThemeSize=120 Gtk/FontName=Next 12 Net/IconThemeName=Second Xft/DPI=245760"
+
+"$UMBRIEL" xwayland-settings "" "" >/dev/null
 await_settings "Gdk/UnscaledDPI=122880 Gdk/WindowScalingFactor=2 Gtk/CursorThemeName=umbriel-harness Gtk/CursorThemeSize=120 Xft/DPI=245760"
 
-echo "XSETTINGS announces the native output scale and cursor theme and follows scale and cursor reloads"
+echo "XSETTINGS follows desktop appearance, scale and cursor changes"
