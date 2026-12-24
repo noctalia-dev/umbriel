@@ -3,7 +3,6 @@
 set -euo pipefail
 # shellcheck source=../../lib.sh
 source "$UMBRIEL_HARNESS_LIB"
-repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)
 cat > "$UMBRIEL_RUNTIME_DIR/frame.glsl" <<'GLSL'
 vec4 backdrop(vec2 uv) { return vec4(uv.y, 0.2, 0.4, 1.0); }
 GLSL
@@ -111,7 +110,7 @@ read -r r _ b < <(sample "$((x+w/2))" "$((y-4))")
 read -r r g b < <(sample "$((x+w/2))" "$((y+10))")
 ((r < 5 && g < 5 && b > 250))
 # Run the actual material too, preserving idle scheduling after reload.
-cp "$repo/examples/effects/backdrop/glass/shader.glsl" "$UMBRIEL_RUNTIME_DIR/frame.glsl"
+cp "$UMBRIEL_REPO/examples/effects/backdrop/glass/shader.glsl" "$UMBRIEL_RUNTIME_DIR/frame.glsl"
 start_client 0x0D000000 material
 "$UMBRIEL" msg config-reload > /dev/null
 capture
