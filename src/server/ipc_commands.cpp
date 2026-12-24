@@ -14,6 +14,7 @@
 #include "scene/effect_registry.h"
 #include "scene/effect_selection.h"
 #include "server/action_request.h"
+#include "server/actions.h"
 #include "server/color_description.h"
 #include "server/focus.h"
 #include "server/ipc.h"
@@ -1121,6 +1122,16 @@ namespace umbriel {
     };
   }
 
+  nlohmann::json IpcCommands::workspaceActivate(Server& server, IpcArgs args) {
+    if (args.size() != 2 || args[0].empty() || args[1].empty()) {
+      return nlohmann::json{{"err", "usage: workspace-activate <id> <output>"}};
+    }
+    if (!activateWorkspaceById(server, args[0], args[1])) {
+      return nlohmann::json{{"err", "workspace not found on the requested output"}};
+    }
+    return nlohmann::json{{"ok", nullptr}};
+  }
+
   nlohmann::json IpcCommands::workspaces(Server& server, IpcArgs /*args*/) {
     nlohmann::json workspaces = nlohmann::json::array();
     const Output* preferred = server.outputFromWlr(server.preferredOutput());
@@ -1900,6 +1911,8 @@ namespace umbriel {
       {"input-capture-revoke", "<id|all>", "forget capture permission and stop sessions using it",
        IpcCommandGroup::Control, true, &IpcCommands::inputCaptureRevoke, nullptr, 2,
        IpcArgCompletion(IpcArgCompletion::Kind::Choice, kRevokeChoices, "every remembered grant")},
+      {"workspace-activate", "<id> <output>", "activate an existing workspace by ID on its output",
+       IpcCommandGroup::Control, true, &IpcCommands::workspaceActivate, nullptr},
       {"output-create", "<name> [mode]", "create a virtual output (optional mode, as 1920x1080@60)",
        IpcCommandGroup::Control, true, &IpcCommands::outputCreate, &printOutputName},
       {"output-destroy", "<name>", "destroy a virtual output", IpcCommandGroup::Control, true,

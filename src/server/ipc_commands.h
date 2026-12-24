@@ -38,6 +38,7 @@ namespace umbriel {
     static nlohmann::json windows(Server& server, IpcArgs args);
     static nlohmann::json focusedWindow(Server& server, IpcArgs args);
     static nlohmann::json workspaces(Server& server, IpcArgs args);
+    static nlohmann::json workspaceActivate(Server& server, IpcArgs args);
     static nlohmann::json submap(Server& server, IpcArgs args);
     static nlohmann::json layers(Server& server, IpcArgs args);
     static nlohmann::json outputs(Server& server, IpcArgs args);
