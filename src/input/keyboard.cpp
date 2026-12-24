@@ -473,7 +473,7 @@ namespace umbriel {
             continue;
           }
           m_consumedKeycodes.insert(event->keycode);
-          if (overview->handleFallbackKey(syms[i])) {
+          if (overview->handleFallbackKey(syms[i], modifiers)) {
             return;
           }
           m_consumedKeycodes.erase(event->keycode);
@@ -523,11 +523,10 @@ namespace umbriel {
       // panel) holds the keyboard: its Escape/arrows belong to it, not to the filmstrip.
       if (!handled && seat->keyboard_state.focused_surface == nullptr) {
         Overview* overview = m_server->overview();
-        const uint32_t plain = modifiers & ~(WLR_MODIFIER_CAPS | WLR_MODIFIER_MOD2);
-        if (overview != nullptr && overview->interactive()) {
+        if (overview != nullptr && overview->interactive() && !m_server->sessionLocked() && !modifierOnly) {
           for (int i = 0; i < nsyms && !handled; ++i) {
-            if (overview->switching() ? syms[i] == XKB_KEY_Tab || syms[i] == XKB_KEY_ISO_Left_Tab : plain == 0) {
-              handled = overview->handleFallbackKey(syms[i]);
+            if (!overview->switching() || syms[i] == XKB_KEY_Tab || syms[i] == XKB_KEY_ISO_Left_Tab) {
+              handled = overview->handleFallbackKey(syms[i], modifiers);
             }
           }
         }
