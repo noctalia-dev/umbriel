@@ -559,6 +559,29 @@ namespace umbriel {
     }
   }
 
+  void View::syncXwaylandOpacity() {
+    if (m_xsurface == nullptr) {
+      return;
+    }
+    applyEffectiveOpacity();
+    if (m_captureScene != nullptr) {
+      (void)wlr_scene_node_set_surface_opacity(&m_captureScene->tree.node, xwaylandOpacity());
+    }
+  }
+
+  void View::onXwaylandSetOpacity(wl_listener* listener, void* /*data*/) {
+    View* self = wl_container_of(listener, self, m_xSetOpacity); // NOLINT(modernize-use-auto)
+    self->syncXwaylandOpacity();
+    self->m_presentation.setFullscreenOpaque(self->fullscreenOpaque());
+    if (self->m_mapped) {
+      self->updateBlur();
+      if (Overview* overview = self->m_server->overview(); overview != nullptr && overview->active()) {
+        overview->onViewPresentationChanged(self);
+        self->scheduleFrame();
+      }
+    }
+  }
+
   void View::onXwaylandSetIcon(wl_listener* listener, void* /*data*/) {
     View* self = wl_container_of(listener, self, m_xSetIcon); // NOLINT(modernize-use-auto)
     self->syncXwaylandIcon();

@@ -570,7 +570,7 @@ namespace umbriel {
                               },
     };
     m_decoration.updateBlur(
-        m_contentTree, rootSurface(), nodeBox, geometry, corners, nullptr, effectiveOpacity(), surfaceBlurAlpha(),
+        m_contentTree, rootSurface(), nodeBox, geometry, corners, nullptr, surfaceOpacity(), surfaceBlurAlpha(),
         options, clientBlur
     );
   }

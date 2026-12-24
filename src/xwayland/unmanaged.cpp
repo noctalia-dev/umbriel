@@ -8,6 +8,8 @@
 #include "wlr.h"
 #include "xwayland/xwayland.h"
 
+#include <algorithm>
+
 namespace umbriel {
 
   namespace {
@@ -34,6 +36,7 @@ namespace umbriel {
     wlr_scene_node_set_enabled(&m_tree->node, false);
     wlr_scene_subsurface_tree_create(m_tree, xsurface->surface);
     syncPosition();
+    syncOpacity();
     refreshCaptureProtection();
 
     m_map.notify = onMap;
@@ -44,6 +47,8 @@ namespace umbriel {
     wl_signal_add(&xsurface->events.set_parent, &m_setParent);
     m_setGeometry.notify = onSetGeometry;
     wl_signal_add(&xsurface->events.set_geometry, &m_setGeometry);
+    m_setOpacity.notify = onSetOpacity;
+    wl_signal_add(&xsurface->events.set_opacity, &m_setOpacity);
     m_requestConfigure.notify = onRequestConfigure;
     wl_signal_add(&xsurface->events.request_configure, &m_requestConfigure);
     m_commit.notify = onCommit;
@@ -59,6 +64,7 @@ namespace umbriel {
     wl_list_remove(&m_map.link);
     wl_list_remove(&m_unmap.link);
     wl_list_remove(&m_setGeometry.link);
+    wl_list_remove(&m_setOpacity.link);
     wl_list_remove(&m_setParent.link);
     wl_list_remove(&m_requestConfigure.link);
     wl_list_remove(&m_commit.link);
@@ -108,6 +114,15 @@ namespace umbriel {
   void XwaylandUnmanaged::onSetGeometry(wl_listener* listener, void* /*data*/) {
     XwaylandUnmanaged* self = wl_container_of(listener, self, m_setGeometry); // NOLINT(modernize-use-auto)
     self->handleSetGeometry();
+  }
+
+  void XwaylandUnmanaged::onSetOpacity(wl_listener* listener, void* /*data*/) {
+    XwaylandUnmanaged* self = wl_container_of(listener, self, m_setOpacity); // NOLINT(modernize-use-auto)
+    self->syncOpacity();
+  }
+
+  void XwaylandUnmanaged::syncOpacity() {
+    (void)wlr_scene_node_set_surface_opacity(&m_tree->node, std::clamp(m_xsurface->opacity, 0.0F, 1.0F));
   }
 
   void XwaylandUnmanaged::onRequestConfigure(wl_listener* listener, void* data) {
