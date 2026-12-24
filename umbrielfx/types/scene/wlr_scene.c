@@ -3716,15 +3716,19 @@ static bool scene_output_build_state(
   struct scene_blur_usage blur_usage = scene_entries_classify_blur(scene_output->scene, effects, list_data, list_len);
   const bool has_optimized_blur = fbos != NULL && fbos->optimized_blur_buffer != NULL && fbos->optimized_blur_valid;
   const bool has_optimized_no_blur = fbos != NULL && fbos->optimized_no_blur_buffer != NULL;
+  // A dirty cache was possibly marked while no consumer un-culled the backdrop, and undamaged pixels
+  // still hold the last composition, so every rebuild redraws the whole backdrop.
   const bool need_optimized_uncull = blur_usage.has_optimized_consumer
-      && (!has_optimized_blur || (blur_usage.has_partial_optimized && !has_optimized_no_blur));
+      && (blur_usage.has_dirty_optimized_marker
+          || !has_optimized_blur
+          || (blur_usage.has_partial_optimized && !has_optimized_no_blur));
   struct wlr_box rebuild_box = {0};
   const bool rebuild_optimized_blur = need_optimized_uncull
       && scene_output_mark_optimized_blur_dirty(
                                           &render_data.logical, &scene_output->scene->tree.node, false, &rebuild_box
       );
   if (rebuild_optimized_blur) {
-    // Un-cull backdrop nodes beneath the settled or evicted optimized blur
+    // Un-cull backdrop nodes beneath the dirty, settled or evicted optimized blur
     // before building the render list so this frame captures the needed backdrop.
     const int pad = render_data.scale > 0.0f
         ? (int)ceilf((float)blur_data_calc_size(&scene_output->scene->blur_data) / render_data.scale)
