@@ -327,54 +327,43 @@ void render_blur_entry(
   transform_node_box(&blur_clip_box, data, node);
   fx_corner_radii_transform(node_transform, &blur_clip_corners);
 
+  const float material_corners[4] = {
+      blur->corners.top_left, blur->corners.top_right, blur->corners.bottom_right, blur->corners.bottom_left
+  };
   struct fx_effect_composite backdrop_effect;
-  if (backdrop != NULL) {
-    backdrop_effect = (struct fx_effect_composite){
-        .shader = backdrop->shaders[FX_SLOT_WINDOW],
-        .parameters = &backdrop->parameters[FX_SLOT_WINDOW],
+  struct fx_effect_composite materials[2];
+  size_t material_count = 0;
+  struct scene_animation* animation = backdrop != NULL ? backdrop : scene_animation_get(node);
+  if (animation != NULL && !(data->effect_capture && !data->include_capture_effects)) {
+    const struct fx_effect_composite base = {
         .audio = data->audio,
         .box = dst_box,
         .logical_box = {.x = x, .y = y, .width = blur->width, .height = blur->height},
         .transform = data->transform,
         .capture_clip = render_region,
         .output_clip = render_region,
-        .history = &backdrop->histories[FX_SLOT_WINDOW],
         .output = data->output->output,
-        .update_history = data->backdrop_group == NULL && !workspace_repeated(node, data),
-        .replace = true,
+        .update_history = !data->shadow_capture && data->backdrop_group == NULL && !workspace_repeated(node, data),
+        .corner_radius = material_corners,
         .role = data->effect_capture ? 1 : 0,
     };
-  }
-
-  const float material_corners[4] = {
-      blur->corners.top_left, blur->corners.top_right, blur->corners.bottom_right, blur->corners.bottom_left
-  };
-  struct fx_effect_composite materials[2];
-  size_t material_count = 0;
-  struct scene_animation* animation = scene_animation_get(node);
-  if (animation != NULL && !(data->effect_capture && !data->include_capture_effects)) {
+    if (backdrop != NULL) {
+      backdrop_effect = base;
+      backdrop_effect.shader = backdrop->shaders[FX_SLOT_WINDOW];
+      backdrop_effect.parameters = &backdrop->parameters[FX_SLOT_WINDOW];
+      backdrop_effect.history = &backdrop->histories[FX_SLOT_WINDOW];
+    }
     for (unsigned slot = FX_SLOT_MATERIAL_WINDOW; slot <= FX_SLOT_MATERIAL_OVERLAY; ++slot) {
       struct fx_effect_shader* shader = animation->shaders[slot];
       if (shader == NULL || shader->renderer != fx_pass->buffer->renderer) {
         continue;
       }
-      materials[material_count++] = (struct fx_effect_composite){
-          .shader = shader,
-          .parameters = &animation->parameters[slot],
-          .audio = data->audio,
-          .box = dst_box,
-          .logical_box = {.x = x, .y = y, .width = blur->width, .height = blur->height},
-          .transform = data->transform,
-          .capture_clip = render_region,
-          .output_clip = render_region,
-          .history = &animation->histories[slot],
-          .output = data->output->output,
-          .update_history = data->backdrop_group == NULL && !workspace_repeated(node, data),
-          .replace = true,
-          .mask_disabled = true,
-          .corner_radius = material_corners,
-          .role = data->effect_capture ? 1 : 0,
-      };
+      struct fx_effect_composite* material = &materials[material_count++];
+      *material = base;
+      material->shader = shader;
+      material->parameters = &animation->parameters[slot];
+      material->history = &animation->histories[slot];
+      material->mask_disabled = true;
     }
   }
 

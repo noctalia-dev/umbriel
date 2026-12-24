@@ -103,6 +103,13 @@ namespace umbriel {
       std::vector<ShaderSource> passes;
       BackdropInput backdropInput;
       std::shared_ptr<fx_effect_shader> shader; // null once compilation failed
+
+      bool matches(const EffectPreset& preset) const {
+        return kind == preset.kind
+            && code == preset.shader.code
+            && passes == preset.passes
+            && backdropInput == preset.backdropInput;
+      }
     };
     void compile(const EffectPreset& preset);
     void referencedNames(std::vector<std::string>& names) const;

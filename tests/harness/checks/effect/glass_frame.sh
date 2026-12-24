@@ -3,15 +3,17 @@
 set -euo pipefail
 # shellcheck source=../../lib.sh
 source "$UMBRIEL_HARNESS_LIB"
-repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)
+# material_frame.sh supplies a border width and shader chain for the same pixel checks.
+border_width=${1:-0}
+frame_shader=${2:-'shader = "frame.glsl"'}
 cat > "$UMBRIEL_RUNTIME_DIR/frame.glsl" <<'GLSL'
 vec4 backdrop(vec2 uv) { return vec4(uv.y, 0.2, 0.4, 1.0); }
 GLSL
-cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
+cat >> "$UMBRIEL_CONFIG" <<CONFIG
 [animation]
 enabled = false
 [appearance]
-border_width = 0
+border_width = $border_width
 outer_border_width = 0
 corner_radius = 10
 [appearance.shadow]
@@ -30,7 +32,7 @@ background_unfocused = "#0000000D"
 in_capture = true
 [effects.preset.glass]
 kind = "backdrop"
-shader = "frame.glsl"
+$frame_shader
 [effects.preset.glass.backdrop_input]
 blur_radius = 5
 blur_passes = 3
@@ -81,7 +83,7 @@ for scale in 1.0 1.25; do
   ((tr > 20 && tr < 35 && cr > 25 && cr < 40 && cr-tr >= 0 && cr-tr < 10)) || {
     echo "split material at scale $scale: title=$tr,$tg,$tb client=$cr,$cg,$cb"; exit 1;
   }
-  ((tg > 44 && tg < 53 && cg > 44 && cg < 53 && tb > 92 && cb > 92))
+  ((tg > 44 && tg < 53 && cg > 44 && cg < 53 && tb > 92 && cb > 92 && tb < 103 && cb < 103))
   read -r hr _ _ < <(sample "$((x+w/2))" "$((y-1))")
   ((hr > tr+5 && hr < tr+35)) || { echo "missing or heavy hairline: $hr vs $tr"; exit 1; }
   read -r r g b < <(sample "$x" "$((y-40))")
@@ -111,7 +113,7 @@ read -r r _ b < <(sample "$((x+w/2))" "$((y-4))")
 read -r r g b < <(sample "$((x+w/2))" "$((y+10))")
 ((r < 5 && g < 5 && b > 250))
 # Run the actual material too, preserving idle scheduling after reload.
-cp "$repo/examples/effects/backdrop/glass/shader.glsl" "$UMBRIEL_RUNTIME_DIR/frame.glsl"
+cp "$UMBRIEL_REPO/examples/effects/backdrop/glass/shader.glsl" "$UMBRIEL_RUNTIME_DIR/frame.glsl"
 start_client 0x0D000000 material
 "$UMBRIEL" msg config-reload > /dev/null
 capture

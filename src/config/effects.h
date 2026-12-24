@@ -58,6 +58,7 @@ namespace umbriel {
   };
 
   inline constexpr std::size_t kShaderSourceLimit = 256 * 1024;
+  inline constexpr std::size_t kMaxMaterialPasses = 8;
 
   // Reads the shader file path under `key`. Relative file paths belong to the
   // TOML value's source file, including when tables were merged.

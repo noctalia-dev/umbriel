@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Reuse the shared-frame/alpha fixture with glass, window and overlay chains.
 set -euo pipefail
-repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)
 cat > "$UMBRIEL_RUNTIME_DIR/invert.glsl" <<'GLSL'
 vec4 backdrop(vec2 uv) { return umbriel_sample(uv).bgra; }
 GLSL
@@ -17,16 +16,8 @@ GLSL
 cat > "$UMBRIEL_RUNTIME_DIR/ring.glsl" <<'GLSL'
 vec4 border(vec2 uv) { return vec4(0); }
 GLSL
-python3 - "$repo" "$UMBRIEL_RUNTIME_DIR/material-frame.sh" <<'PY'
-from pathlib import Path
-import sys
-repo, destination = sys.argv[1:]
-source = (Path(repo) / 'tests/harness/checks/effect/glass_frame.sh').read_text()
-source = source.replace('repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)', 'repo=' + repr(repo))
-source = source.replace('border_width = 0', 'border_width = 2')
-source = source.replace('[effects]\n', '[effects]\nwindow = "finish"\nborder = "ring"\n')
-source = source.replace('shader = "frame.glsl"', 'passes = [{shader="frame.glsl"}, {shader="invert.glsl"}]')
-source = source.replace('[[window_rule]]', '''[effects.preset.finish]
+cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
+[effects.preset.finish]
 kind = "window"
 passes = [{shader="finish.glsl"}, {shader="identity.glsl"}]
 [effects.preset.ring]
@@ -36,13 +27,13 @@ overlay = "overlay"
 [effects.preset.overlay]
 kind = "window"
 passes = [{shader="identity.glsl"}, {shader="overlay.glsl"}]
-[[window_rule]]''', 1)
-source = source.replace('&& tb > 92 && cb > 92', '&& tb > 92 && cb > 92 && tb < 103 && cb < 103')
-Path(destination).write_text(source)
-PY
-# The generated fixture defines capture/sample and assigns x, y and w.
+[[window_rule]]
+match.title = "^glass-frame$"
+window_effect = "finish"
+border_effect = "ring"
+CONFIG
 # shellcheck source=tests/harness/checks/effect/glass_frame.sh
-source "$UMBRIEL_RUNTIME_DIR/material-frame.sh"
+source "$UMBRIEL_REPO/tests/harness/checks/effect/glass_frame.sh" 2 'passes = [{shader="frame.glsl"}, {shader="invert.glsl"}]'
 echo 'glass, window and border-overlay chains share the attached frame below content'
 # A time reader only in the second window pass must schedule frames.
 cat > "$UMBRIEL_RUNTIME_DIR/identity.glsl" <<'GLSL'
@@ -61,20 +52,21 @@ GLSL
 "$UMBRIEL" effects --json | jq -e '[.presets[] | select(.name == "finish" or .name == "overlay") | .state] == ["compiled", "compiled"]' > /dev/null
 "$UMBRIEL" effect-frames --json | jq -e '[.outputs[].eligible] | add == 0' > /dev/null
 # Native blur feeds the same runner; raw and blurred inputs stay independent.
-python3 - "$UMBRIEL_CONFIG" <<'PY'
-from pathlib import Path
-import sys
-path = Path(sys.argv[1])
-s = path.read_text().replace('backdrop_effect = "glass"', 'backdrop_effect = "off"\nblur = true\nblur_optimized = false')
-s = s.replace('[appearance.blur]\nenabled = false', '''[appearance.blur]
+sed -i '/^\[appearance.blur\]$/,+1d' "$UMBRIEL_CONFIG"
+cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
+[appearance.blur]
 enabled = true
 include_title_bar = true
 noise = 0.0
 brightness = 0.875
 contrast = 1.0
-saturation = 1.0''')
-path.write_text(s)
-PY
+saturation = 1.0
+[[window_rule]]
+match.title = "^glass-frame$"
+backdrop_effect = "off"
+blur = true
+blur_optimized = false
+CONFIG
 cat > "$UMBRIEL_RUNTIME_DIR/finish.glsl" <<'GLSL'
 vec4 window(vec2 uv) { return vec4(uv.y, umbriel_sample_backdrop(uv).g, umbriel_sample_blurred(uv).g, 1); }
 GLSL

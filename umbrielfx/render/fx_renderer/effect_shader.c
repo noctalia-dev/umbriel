@@ -219,30 +219,21 @@ struct fx_effect_shader* fx_effect_shader_ref(struct fx_effect_shader* shader) {
   return shader;
 }
 
-bool fx_effect_shader_set_passes(
-    struct fx_effect_shader* shader, struct fx_effect_shader* const* passes, size_t count
-) {
+bool fx_effect_shader_append_pass(struct fx_effect_shader* shader, struct fx_effect_shader* pass) {
   if (shader == NULL
+      || pass == NULL
+      || shader == pass
       || shader->references != 1
-      || shader->pass_count != 0
-      || count >= FX_MATERIAL_MAX_PASSES
-      || (count > 0 && passes == NULL)
-      || (shader->kind != FX_EFFECT_WINDOW && shader->kind != FX_EFFECT_BACKDROP)) {
+      || shader->pass_count >= FX_MATERIAL_MAX_PASSES - 1
+      || pass->pass_count != 0
+      || (shader->kind != FX_EFFECT_WINDOW && shader->kind != FX_EFFECT_BACKDROP)
+      || pass->kind != shader->kind
+      || pass->renderer != shader->renderer) {
     return false;
   }
-  for (size_t i = 0; i < count; ++i) {
-    if (passes[i] == NULL
-        || passes[i] == shader
-        || passes[i]->pass_count != 0
-        || passes[i]->kind != shader->kind
-        || passes[i]->renderer != shader->renderer) {
-      return false;
-    }
-  }
-  for (size_t i = 0; i < count; ++i) {
-    shader->passes[i] = fx_effect_shader_ref(passes[i]);
-  }
-  shader->pass_count = count;
+  shader->passes[shader->pass_count++] = fx_effect_shader_ref(pass);
+  shader->uses_history |= pass->uses_history;
+  shader->uses_blur |= pass->uses_blur;
   return true;
 }
 
@@ -376,7 +367,7 @@ bool fx_effect_shader_reads(const struct fx_effect_shader* shader, const char* u
 }
 
 bool fx_effect_shader_uses_history(const struct fx_effect_shader* shader) {
-  return fx_effect_shader_reads(shader, "umbriel_previous_texture");
+  return shader != NULL && shader->uses_history;
 }
 
 bool fx_effect_shader_cacheable(const struct fx_effect_shader* shader) {
@@ -607,6 +598,8 @@ struct fx_effect_shader* fx_effect_shader_create(
   shader->audio_tex = glGetUniformLocation(shader->program, "umbriel_audio_bands");
   shader->incoming_tex = glGetUniformLocation(shader->program, "umbriel_incoming_texture");
   shader->previous_tex = glGetUniformLocation(shader->program, "umbriel_previous_texture");
+  shader->uses_history = shader->previous_tex >= 0;
+  shader->uses_blur = shader->blurred_tex >= 0;
   shader->previous_sample_matrix = glGetUniformLocation(shader->program, "umbriel_previous_sample_matrix");
   shader->progress = glGetUniformLocation(shader->program, "umbriel_progress");
   shader->linear_progress = glGetUniformLocation(shader->program, "umbriel_linear_progress");

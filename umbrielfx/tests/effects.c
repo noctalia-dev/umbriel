@@ -2945,8 +2945,14 @@ static bool test_material_passes(struct fixture* fixture) {
             : "vec4 window(vec2 uv) { return vec4(umbriel_sample(uv).r, 0.5, umbriel_sample_backdrop(uv).b, 1); }",
         "material-tail"
     );
-    ok &= check(head != NULL && tail != NULL && fx_effect_shader_set_passes(head, &tail, 1), "material chain compiles");
-    ok &= check(!fx_effect_shader_set_passes(tail, &head, 1), "nested/cyclic material chains rejected");
+    ok &= check(head != NULL && tail != NULL && fx_effect_shader_append_pass(head, tail), "material chain compiles");
+    ok &= check(!fx_effect_shader_append_pass(tail, head), "nested/cyclic material chains rejected");
+    if (mode >= 2) {
+      for (unsigned i = 2; i < FX_MATERIAL_MAX_PASSES; ++i) {
+        ok &= check(fx_effect_shader_append_pass(head, tail), "material accepts another pass up to the limit");
+      }
+      ok &= check(!fx_effect_shader_append_pass(head, tail), "material rejects a pass beyond the limit");
+    }
     struct wlr_scene* scene = wlr_scene_create();
     struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
     wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, blue);
@@ -3023,7 +3029,7 @@ static bool test_material_passes(struct fixture* fixture) {
       "0.0001*sin(umbriel_time), 1); }",
       "material-history-tail"
   );
-  ok &= check(head != NULL && tail != NULL && fx_effect_shader_set_passes(head, &tail, 1), "feedback chain compiles");
+  ok &= check(head != NULL && tail != NULL && fx_effect_shader_append_pass(head, tail), "feedback chain compiles");
   ok &= check(fx_effect_shader_reads(head, "umbriel_time"), "tail-only time is visible to scheduling");
   struct wlr_scene* scene = wlr_scene_create();
   struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);

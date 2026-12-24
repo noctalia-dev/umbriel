@@ -15,6 +15,7 @@ extern "C" {
 
 namespace umbriel {
   namespace {
+    static_assert(kMaxMaterialPasses == FX_MATERIAL_MAX_PASSES);
     // Event loops here and in change.cpp end at Overview; the slot table must agree.
     static_assert(static_cast<unsigned>(AnimationEvent::Overview) + 1 == FX_SLOT_MATERIAL_WINDOW);
     static_assert(static_cast<unsigned>(AnimationEvent::Window) == FX_SLOT_WINDOW);
@@ -238,11 +239,7 @@ vec4 animation(vec2 uv) {
   void EffectRegistry::compile(const EffectPreset& preset) {
     auto [slot, inserted] = m_programs.try_emplace(preset.name);
     Entry& entry = slot->second;
-    if (!inserted
-        && entry.kind == preset.kind
-        && entry.code == preset.shader.code
-        && entry.passes == preset.passes
-        && entry.backdropInput == preset.backdropInput) {
+    if (!inserted && entry.matches(preset)) {
       return;
     }
     entry.kind = preset.kind;
@@ -253,26 +250,21 @@ vec4 animation(vec2 uv) {
     if (preset.inert()) {
       return;
     }
-    const std::string label =
-        preset.shader.file.empty() ? "effects.preset." + preset.name : preset.shader.file.string();
-    entry.shader = {
-        fx_effect_shader_create(m_renderer, toFxKind(preset.kind), preset.shader.code.c_str(), label.c_str()),
-        fx_effect_shader_unref
+    const auto compilePass = [&](const ShaderSource& source) {
+      const std::string label = source.file.empty() ? "effects.preset." + preset.name : source.file.string();
+      return std::unique_ptr<fx_effect_shader, decltype(&fx_effect_shader_unref)>{
+          fx_effect_shader_create(m_renderer, toFxKind(preset.kind), source.code.c_str(), label.c_str()),
+          fx_effect_shader_unref
+      };
     };
-    if (entry.shader != nullptr && !preset.passes.empty()) {
-      std::vector<fx_effect_shader*> passes;
-      bool valid = true;
+    entry.shader = compilePass(preset.shader);
+    if (entry.shader != nullptr) {
       for (const auto& source : preset.passes) {
-        auto* pass =
-            fx_effect_shader_create(m_renderer, toFxKind(preset.kind), source.code.c_str(), source.file.c_str());
-        valid &= pass != nullptr;
-        passes.push_back(pass);
-      }
-      if (!valid || !fx_effect_shader_set_passes(entry.shader.get(), passes.data(), passes.size())) {
-        entry.shader.reset();
-      }
-      for (auto* pass : passes) {
-        fx_effect_shader_unref(pass);
+        const auto pass = compilePass(source);
+        if (!fx_effect_shader_append_pass(entry.shader.get(), pass.get())) {
+          entry.shader.reset();
+          break;
+        }
       }
     }
     if (entry.shader != nullptr && preset.kind == EffectKind::Backdrop) {
@@ -438,10 +430,7 @@ vec4 animation(vec2 uv) {
       return "inert";
     }
     const auto entry = m_programs.find(name);
-    if (entry == m_programs.end()
-        || entry->second.kind != configured->kind
-        || entry->second.code != configured->shader.code
-        || entry->second.passes != configured->passes) {
+    if (entry == m_programs.end() || !entry->second.matches(*configured)) {
       return "unreferenced";
     }
     return entry->second.shader != nullptr ? "compiled" : "failed";

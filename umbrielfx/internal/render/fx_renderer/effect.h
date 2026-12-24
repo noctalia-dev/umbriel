@@ -32,6 +32,7 @@ struct fx_effect_shader {
   struct fx_renderer* renderer;
   unsigned references;
   unsigned pass_count;
+  bool uses_history, uses_blur; // includes every pass in this chain
   struct fx_effect_shader* passes[FX_MATERIAL_MAX_PASSES - 1];
   struct wl_listener destroy;
   enum fx_effect_kind kind;

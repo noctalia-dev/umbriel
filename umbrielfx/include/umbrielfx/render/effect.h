@@ -153,9 +153,9 @@ struct fx_effect_shader*
 fx_effect_shader_create(struct wlr_renderer* renderer, enum fx_effect_kind kind, const char* source, const char* label);
 struct fx_effect_shader* fx_effect_shader_ref(struct fx_effect_shader* shader);
 void fx_effect_shader_unref(struct fx_effect_shader* shader);
-// Attach up to seven additional same-kind material programs before binding.
-// Retains references; rejects nested chains, cycles, and non-material kinds.
-bool fx_effect_shader_set_passes(struct fx_effect_shader* shader, struct fx_effect_shader* const* passes, size_t count);
+// Append one material pass before binding the head. Retains a reference to
+// the pass and rejects nested chains, cycles and non-material kinds.
+bool fx_effect_shader_append_pass(struct fx_effect_shader* shader, struct fx_effect_shader* pass);
 // A shape-preserving shader only scales its input's alpha uniformly. Shadows
 // keep their analytic fast path under it instead of capturing a silhouette.
 void fx_effect_shader_set_shape_preserving(struct fx_effect_shader* shader, bool shape_preserving);

@@ -698,10 +698,7 @@ static void render_in_place_slots(
   size_t stage_count = 0;
   for (unsigned slot = 0; slot <= FX_SLOT_OVERLAY; slot++) {
     struct fx_effect_shader* shader = animation->shaders[slot];
-    if (!fx_slot_in_place(slot)
-        || shader == NULL
-        || shader->kind == FX_EFFECT_BACKDROP
-        || shader->renderer != pass->buffer->renderer) {
+    if (shader == NULL || shader->kind == FX_EFFECT_BACKDROP || shader->renderer != pass->buffer->renderer) {
       continue;
     }
     if (!shape_known) {
