@@ -943,7 +943,13 @@ static bool scene_node_update_iterator(
   }
 
   if (animation != NULL && animation->node == node && scene_backdrop_animation(data->effects, node) != NULL) {
-    pixman_region32_union(data->visible, data->visible, &node->visible);
+    pixman_region32_t support;
+    pixman_region32_init(&support);
+    wlr_region_expand(
+        &support, &node->visible, fx_effect_shader_backdrop_support(animation->shaders[FX_SLOT_WINDOW], 1.0F)
+    );
+    pixman_region32_union(data->visible, data->visible, &support);
+    pixman_region32_fini(&support);
     pixman_region32_intersect(data->visible, data->visible, data->update_region);
   }
 

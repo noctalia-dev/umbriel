@@ -298,6 +298,18 @@ UMBRIEL_TEST(outputSdrGamutSchemaListsCanonicalValuesAndDefault) {
   CHECK(found);
 }
 
+UMBRIEL_TEST(glassTitleBarSchemaExposesBooleanOption) {
+  const auto descriptions = umbriel::registry::describeConfig(umbriel::Config{});
+  bool found = false;
+  for (const auto& key : descriptions) {
+    if (key.path == "effects.preset.<name>.backdrop_input.include_title_bar") {
+      found = true;
+      CHECK_EQ(key.type, std::string_view("bool"));
+    }
+  }
+  CHECK(found);
+}
+
 UMBRIEL_TEST(effectPoolSchemaReportsMembersPoliciesAndRequiredKind) {
   const auto descriptions = umbriel::registry::describeConfig(umbriel::Config{});
   bool kind = false;

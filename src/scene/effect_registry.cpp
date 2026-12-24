@@ -238,11 +238,15 @@ vec4 animation(vec2 uv) {
   void EffectRegistry::compile(const EffectPreset& preset) {
     auto [slot, inserted] = m_programs.try_emplace(preset.name);
     Entry& entry = slot->second;
-    if (!inserted && entry.kind == preset.kind && entry.code == preset.shader.code) {
+    if (!inserted
+        && entry.kind == preset.kind
+        && entry.code == preset.shader.code
+        && entry.backdropInput == preset.backdropInput) {
       return;
     }
     entry.kind = preset.kind;
     entry.code = preset.shader.code;
+    entry.backdropInput = preset.backdropInput;
     entry.shader.reset();
     if (preset.inert()) {
       return;
@@ -253,6 +257,12 @@ vec4 animation(vec2 uv) {
         fx_effect_shader_create(m_renderer, toFxKind(preset.kind), preset.shader.code.c_str(), label.c_str()),
         fx_effect_shader_unref
     };
+    if (entry.shader != nullptr && preset.kind == EffectKind::Backdrop) {
+      fx_effect_shader_set_backdrop_input(
+          entry.shader.get(), preset.backdropInput.blurRadius, preset.backdropInput.blurPasses,
+          preset.backdropInput.padding
+      );
+    }
     if (entry.shader == nullptr) {
       kLog.error(
           "effect preset '{}' ({}) failed to compile; rendering plainly", preset.name, effectKindName(preset.kind)
