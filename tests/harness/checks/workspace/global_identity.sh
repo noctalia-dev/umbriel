@@ -230,6 +230,24 @@ if [[ $(focused_ws_name) != "1" ]]; then
   exit 1
 fi
 
+# 6e. With the cursor following focus, the same pick is a switch, so the way back is the workspace browsing began on.
+"$UMBRIEL" config set input.cursor.follows_focus true > /dev/null
+"$UMBRIEL" msg workspace-switch 4 > /dev/null
+"$UMBRIEL" msg overview-open spread > /dev/null
+"$UMBRIEL" msg workspace-switch gaming > /dev/null
+"$UMBRIEL_POINTER_CLIENT" 1280 720 tap 2
+"$UMBRIEL" settle > /dev/null
+if [[ $(focused_ws_name) != "3" ]]; then
+  echo "picking 'traveller' with follows_focus expected '3' focused, got '$(focused_ws_name)'"
+  exit 1
+fi
+"$UMBRIEL" msg workspace-focus-last > /dev/null
+if [[ $(focused_ws_name) != "4" ]]; then
+  echo "workspace-focus-last after browsing from 4 and following a pick expected '4', got '$(focused_ws_name)'"
+  exit 1
+fi
+"$UMBRIEL" config unset input.cursor.follows_focus > /dev/null
+
 # 7. --pull on an active remote workspace moves only that workspace; the pulling output keeps its own.
 "$UMBRIEL" msg workspace-switch 3 > /dev/null
 "$UMBRIEL" msg workspace-switch 4 > /dev/null
