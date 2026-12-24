@@ -3515,10 +3515,9 @@ namespace umbriel {
 
   // -: input
 
-  bool Overview::hasPointerGrab() const {
+  bool Overview::hasPointerPress() const {
     // Presses consumed by the overview never reach the seat, including those below the drag threshold.
-    return switching()
-        || dragging()
+    return dragging()
         || m_pressCard != nullptr
         || m_pressWorkspace != nullptr
         || m_pressTab != nullptr

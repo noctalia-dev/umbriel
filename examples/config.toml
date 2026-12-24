@@ -246,6 +246,7 @@ numlock_toggle = true
 # "Mod+Space" = "unbind"
 
 # Applications and session
+# While holding Alt+Tab, Print still runs its screenshot action unless you bind Alt+Print.
 # "Print" = "screenshot-output"
 # "Mod+Print" = "screenshot-region"
 # "Shift+Print" = "screenshot-all"

@@ -65,6 +65,13 @@ namespace umbriel {
       }
     } else {
       m_server->notifyIdleActivity();
+      if (std::erase(m_switcherPresses, std::pair{source, button}) != 0) {
+        if (auto* overview = m_server->overview();
+            overview != nullptr && overview->switching() && !m_server->sessionLocked()) {
+          overview->handleButton(button, false, m_cursor->x, m_cursor->y, timeMsec);
+        }
+        return;
+      }
     }
 
     // Config mouse binds win over the overview and the built-in Mod+drag / Mod+resize grabs. Presses consumed here
@@ -104,7 +111,7 @@ namespace umbriel {
       }
     }
 
-    if (buttonInOverview(timeMsec, button, state)) {
+    if (buttonInOverview(source, timeMsec, button, state)) {
       return;
     }
     if (!pressed) {
@@ -274,7 +281,11 @@ namespace umbriel {
     return true;
   }
 
-  bool Cursor::buttonInOverview(uint32_t timeMsec, uint32_t button, wl_pointer_button_state state) {
+  void Cursor::forgetSwitcherPresses(const void* source) {
+    std::erase_if(m_switcherPresses, [source](const auto& press) { return press.first == source; });
+  }
+
+  bool Cursor::buttonInOverview(const void* source, uint32_t timeMsec, uint32_t button, wl_pointer_button_state state) {
     // A client that received the press owns the implicit grab, so its release
     // reaches it even though the overview now owns the pointer. Otherwise the
     // button stays down in that client for good.
@@ -305,6 +316,9 @@ namespace umbriel {
         layer->focus();
       }
       return true;
+    }
+    if (pressed && overview->switching()) {
+      m_switcherPresses.emplace_back(source, button);
     }
     overview->handleButton(button, pressed, m_cursor->x, m_cursor->y, timeMsec);
     return true;
