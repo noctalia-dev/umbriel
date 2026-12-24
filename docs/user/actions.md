@@ -73,7 +73,7 @@ Set [`confirm_region`](configuration.md#screenshot) to `false` to capture on mou
 
 You can select a region while a game locks or confines the pointer, or in the workspace overview, window spread or window switcher. Finish any mouse drag first. Starting a selection cancels a touchpad swipe. With `freeze_screen` enabled, the captured image shows the moment you started the selection.
 
-You can use bindings for all four screenshot actions while holding the [window switcher](workspaces-overview.md#window-switcher) open. For example, after pressing Alt+Tab, keep holding Alt and press Print to run your Print screenshot action. An explicit Alt+Print binding takes priority, even if it runs on release.
+You can use bindings for all four screenshot actions while holding the [window switcher](workspaces-overview.md#window-switcher) open. For example, after pressing Alt+Tab, keep holding Alt and press Print to run your Print screenshot action. An explicit Alt+Print binding takes priority, even if it runs on release. While the switcher is open, `screenshot-window` captures the window that had focus before you opened it.
 
 Drag across one or more outputs. By default, drag inside the box to move it, drag an edge or corner to resize it, or drag outside to start over. The arrow keys move the box by one logical pixel, or ten with Shift. Ctrl+A selects the desktop. Press Escape to cancel. Right-click also cancels unless a [move and resize modifier](configuration.md#screenshot) is configured. The selected area uses the highest scale among the outputs it touches.
 

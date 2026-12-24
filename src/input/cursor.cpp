@@ -1151,6 +1151,7 @@ namespace umbriel {
     const auto* overview = m_server->overview();
     return isPassthrough()
         && m_ssdButtonPress.view == nullptr
+        && m_switcherPresses.empty()
         && seat->pointer_state.button_count == 0
         && seat->drag == nullptr
         && wl_list_empty(&seat->touch_state.touch_points)
