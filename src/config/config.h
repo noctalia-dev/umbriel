@@ -680,6 +680,7 @@ namespace umbriel {
           && xdgTagPatterns == other.xdgTagPatterns
           && outputPatterns == other.outputPatterns
           && matchWorkspace == other.matchWorkspace
+          && sandboxEnginePatterns == other.sandboxEnginePatterns
           && matchContentType == other.matchContentType
           && matchLayouts == other.matchLayouts
           && matchFocused == other.matchFocused
