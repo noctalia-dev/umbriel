@@ -881,6 +881,7 @@ namespace umbriel {
     if (anyPowered) {
       return;
     }
+    (void)releaseDarkOutputs();
     for (const auto& output : m_outputs) {
       if (output->dpmsOff()) {
         (void)output->setPowered(true);
@@ -913,6 +914,9 @@ namespace umbriel {
     if (!m_pendingOutputName.empty()) {
       // Before the Output exists: adding it to the layout advertises the name to clients, and it cannot change after.
       wlr_output_set_name(output, m_pendingOutputName.c_str());
+    }
+    if (holdDarkOutput(output)) {
+      return;
     }
     if (m_ipc) {
       m_ipc->cancelOutputPreview();
