@@ -4,6 +4,7 @@
 #include "config/store.h"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <optional>
 #include <set>
@@ -48,6 +49,50 @@ namespace umbriel {
       return true;
     }
 
+    ShaderSource readPresetShader(Section& keys) {
+      auto shader = readShaderSource(keys, "shader", keys.diagnostics());
+      for (auto& path : shader.watchPaths) {
+        configStore().addWatchPath(std::move(path));
+      }
+      return std::move(shader.source).value_or(ShaderSource{});
+    }
+
+    void readPresetShaders(Section& keys, EffectPreset& preset, const toml::source_region& source) {
+      const bool material = preset.kind == EffectKind::Window || preset.kind == EffectKind::Backdrop;
+      const auto* passes = material ? keys.take("passes") : nullptr;
+      if (passes == nullptr) {
+        if (keys.node("shader") == nullptr) {
+          warnAt(source, "{} has no shader; the preset is inert", keys.name());
+        }
+        preset.shader = readPresetShader(keys);
+        return;
+      }
+      const auto* list = passes->as_array();
+      if (keys.take("shader") != nullptr || list == nullptr || list->empty() || list->size() > kMaxMaterialPasses) {
+        warnAt(
+            passes->source(), "{}: passes requires 1-{} shader tables and cannot be combined with shader", keys.name(),
+            kMaxMaterialPasses
+        );
+        return;
+      }
+      // Keep missing entries inert while still watching the remaining files for repairs.
+      preset.passes.reserve(list->size() - 1);
+      for (size_t i = 0; i < list->size(); ++i) {
+        auto& shader = i == 0 ? preset.shader : preset.passes.emplace_back();
+        const auto& entry = (*list)[i];
+        const auto* table = entry.as_table();
+        if (table == nullptr) {
+          warnAt(entry.source(), "{}.passes[{}] must be a shader table", keys.name(), i);
+          continue;
+        }
+        Section pass(*table, std::format("{}.passes[{}]", keys.name(), i), keys.diagnostics());
+        if (pass.node("shader") == nullptr) {
+          warnAt(entry.source(), "{} requires shader", pass.name());
+        }
+        shader = readPresetShader(pass);
+      }
+    }
+
     // Presets are named by the user, and which keys one takes depends on its kind.
     void readEffectPresets(Section& presets, Effects& effects, registry::ReadContext& context) {
       for (const auto& declaration : context.presetDeclarations) {
@@ -81,15 +126,7 @@ namespace umbriel {
         EffectPreset preset;
         preset.name = name;
         preset.kind = *kind;
-        auto shader = readShaderSource(keys, "shader", configStore().mutableDiagnostics());
-        for (auto& watched : shader.watchPaths) {
-          configStore().addWatchPath(std::move(watched));
-        }
-        if (shader.source) {
-          preset.shader = std::move(*shader.source);
-        } else if (keys.node("shader") == nullptr) {
-          warnAt(declaration.source, "{} has no shader; the preset is inert", path);
-        }
+        readPresetShaders(keys, preset, declaration.source);
         keys.boolean("palette", preset.palette);
         // The preset moves into the vector; register the overlay reference by index after the push.
         std::optional<std::pair<std::string, toml::source_region>> overlay;
@@ -126,6 +163,18 @@ namespace umbriel {
                 .integer("blur_passes", 1, 5, preset.backdropInput.blurPasses)
                 .integer("padding", 0, 256, preset.backdropInput.padding)
                 .boolean("include_title_bar", preset.backdropInput.includeTitleBar);
+          });
+          keys.sub("glass", [&](Section& lens) {
+            auto& glass = preset.glass.emplace();
+            lens.integer("refraction", -128, 128, glass.refraction)
+                .integer("bezel", 1, 256, glass.bezel)
+                .real("dispersion", 0.0, 1.0, glass.dispersion)
+                .real("highlight", 0.0, 1.0, glass.highlight)
+                .real("outline", 0.0, 1.0, glass.outline)
+                .color("tint", glass.tint);
+            // The blue channel travels furthest. Its reach also determines damage and capture support.
+            const int reach = static_cast<int>(std::ceil(std::abs(glass.refraction) * (1.0 + glass.dispersion)));
+            preset.backdropInput.padding = std::max(preset.backdropInput.padding, reach);
           });
           break;
         case EffectKind::Animation:
@@ -248,12 +297,21 @@ namespace umbriel {
                     KeyDescription("enum").withValues({"animation", "border", "window", "backdrop", "screen", "cursor"})
                 );
                 add("shader", KeyDescription("string").withFormat("path"));
+                add("passes", KeyDescription("array_of_tables"));
+                add("passes[].shader", KeyDescription("string").withFormat("path"));
                 add("palette", KeyDescription("bool"));
                 add("backdrop_input", KeyDescription("table"));
                 add("backdrop_input.blur_radius", KeyDescription("int").withRange(0, 16));
                 add("backdrop_input.blur_passes", KeyDescription("int").withRange(1, 5));
                 add("backdrop_input.padding", KeyDescription("int").withRange(0, 256));
                 add("backdrop_input.include_title_bar", KeyDescription("bool"));
+                add("glass", KeyDescription("table"));
+                add("glass.refraction", KeyDescription("int").withRange(-128, 128));
+                add("glass.bezel", KeyDescription("int").withRange(1, 256));
+                add("glass.dispersion", KeyDescription("float").withRange(0.0, 1.0));
+                add("glass.highlight", KeyDescription("float").withRange(0.0, 1.0));
+                add("glass.outline", KeyDescription("float").withRange(0.0, 1.0));
+                add("glass.tint", KeyDescription("color"));
                 add("padding", KeyDescription("int").withRange(0, 1024));
                 add("speed", KeyDescription("float").withRange(0.0, 10.0));
                 add("animated", KeyDescription("bool"));

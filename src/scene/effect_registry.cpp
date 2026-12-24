@@ -4,6 +4,7 @@
 #include "config/config.h"
 #include "core/log.h"
 #include "output/output.h"
+#include "scene/glass_shape.h"
 #include "server/server.h"
 #include "wlr.h"
 
@@ -15,6 +16,7 @@ extern "C" {
 
 namespace umbriel {
   namespace {
+    static_assert(kMaxMaterialPasses == FX_MATERIAL_MAX_PASSES);
     // Event loops here and in change.cpp end at Overview; the slot table must agree.
     static_assert(static_cast<unsigned>(AnimationEvent::Overview) + 1 == FX_ANIMATION_SLOTS);
     static_assert(static_cast<unsigned>(AnimationEvent::Window) == FX_SLOT_WINDOW);
@@ -204,6 +206,9 @@ vec4 animation(vec2 uv) {
       add(rule.windowEffect.value_or(""));
       add(rule.backdropEffect.value_or(""));
     }
+    for (const LayerRule& rule : settings.layerRules) {
+      add(rule.backdropEffect.value_or(""));
+    }
     for (const OutputRule& rule : settings.outputs) {
       add(rule.screenEffect.value_or(""));
       add(rule.screenCastEffect.value_or(""));
@@ -238,25 +243,34 @@ vec4 animation(vec2 uv) {
   void EffectRegistry::compile(const EffectPreset& preset) {
     auto [slot, inserted] = m_programs.try_emplace(preset.name);
     Entry& entry = slot->second;
-    if (!inserted
-        && entry.kind == preset.kind
-        && entry.code == preset.shader.code
-        && entry.backdropInput == preset.backdropInput) {
+    if (!inserted && entry.matches(preset)) {
       return;
     }
     entry.kind = preset.kind;
     entry.code = preset.shader.code;
+    entry.passes = preset.passes;
     entry.backdropInput = preset.backdropInput;
     entry.shader.reset();
     if (preset.inert()) {
       return;
     }
-    const std::string label =
-        preset.shader.file.empty() ? "effects.preset." + preset.name : preset.shader.file.string();
-    entry.shader = {
-        fx_effect_shader_create(m_renderer, toFxKind(preset.kind), preset.shader.code.c_str(), label.c_str()),
-        fx_effect_shader_unref
+    const auto compilePass = [&](const ShaderSource& source) {
+      const std::string label = source.file.empty() ? "effects.preset." + preset.name : source.file.string();
+      return std::unique_ptr<fx_effect_shader, decltype(&fx_effect_shader_unref)>{
+          fx_effect_shader_create(m_renderer, toFxKind(preset.kind), source.code.c_str(), label.c_str()),
+          fx_effect_shader_unref
+      };
     };
+    entry.shader = compilePass(preset.shader);
+    if (entry.shader != nullptr) {
+      for (const auto& source : preset.passes) {
+        const auto pass = compilePass(source);
+        if (!fx_effect_shader_append_pass(entry.shader.get(), pass.get())) {
+          entry.shader.reset();
+          break;
+        }
+      }
+    }
     if (entry.shader != nullptr && preset.kind == EffectKind::Backdrop) {
       fx_effect_shader_set_backdrop_input(
           entry.shader.get(), preset.backdropInput.blurRadius, preset.backdropInput.blurPasses,
@@ -420,9 +434,7 @@ vec4 animation(vec2 uv) {
       return "inert";
     }
     const auto entry = m_programs.find(name);
-    if (entry == m_programs.end()
-        || entry->second.kind != configured->kind
-        || entry->second.code != configured->shader.code) {
+    if (entry == m_programs.end() || !entry->second.matches(*configured)) {
       return "unreferenced";
     }
     return entry->second.shader != nullptr ? "compiled" : "failed";
@@ -478,6 +490,28 @@ vec4 animation(vec2 uv) {
       m_clockEpochSet = true;
     }
     return effectClockSeconds(now, m_clockEpochMsec);
+  }
+
+  void EffectRegistry::fillBackdropUniforms(
+      fx_animation_parameters& parameters, float seconds, const EffectPreset& preset, const fx_effect_shader* shader,
+      const std::vector<GlassBody>* bodies
+  ) const {
+    fillTimeUniforms(parameters, seconds, preset, shader);
+    if (fx_effect_shader_reads(shader, "umbriel_region_area")) {
+      fillShapeUniforms(parameters, bodies);
+    }
+    if (fx_effect_shader_reads(shader, "umbriel_glass")) {
+      auto* lens = fx_parameters_add_uniform(&parameters, "umbriel_glass", FX_UNIFORM_VEC4, 3);
+      if (lens != nullptr && preset.glass) {
+        const auto& glass = *preset.glass;
+        lens->floats[0] = static_cast<float>(glass.refraction);
+        lens->floats[1] = static_cast<float>(glass.bezel);
+        lens->floats[2] = static_cast<float>(glass.dispersion);
+        lens->floats[3] = static_cast<float>(glass.highlight);
+        lens->floats[4] = static_cast<float>(glass.outline);
+        std::ranges::copy(glass.tint, &lens->floats[8]);
+      }
+    }
   }
 
   void EffectRegistry::fillTimeUniforms(

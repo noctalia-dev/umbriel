@@ -6706,4 +6706,94 @@ UMBRIEL_TEST(nativeCombinedBlurIsOptInAndReloadable) {
   CHECK(!store.config().appearance.blur.includeTitleBar);
 }
 
+UMBRIEL_TEST(materialPassesLoadReloadAndRejectAmbiguity) {
+  const TempConfigTree tree;
+  tree.write("head.glsl", "vec4 window(vec2 uv) { return umbriel_sample(uv); }");
+  tree.write("tail.glsl", "vec4 window(vec2 uv) { return vec4(1); }");
+  const std::string base = "[effects.preset.material]\nkind = 'window'\n";
+  const std::string chain = "passes = [{shader='head.glsl'}, {shader='tail.glsl'}]\n";
+  tree.write("config.toml", base + chain);
+  auto& store = umbriel::configStore();
+  store.setRootPath(tree.path("config.toml"), true);
+  CHECK(store.reload().success);
+  const auto before = store.config().effects;
+  CHECK_EQ(before.presets[0].passes.size(), 1U);
+  CHECK(!before.presets[0].inert());
+  tree.write("tail.glsl", "vec4 window(vec2 uv) { return vec4(0); }");
+  CHECK(store.reload().success);
+  CHECK(before != store.config().effects);
+  tree.write("config.toml", base + "shader = 'head.glsl'\n" + chain);
+  CHECK(store.reload().success);
+  CHECK(store.config().effects.presets[0].inert());
+  CHECK(containsDiagnostic(store, "cannot be combined"));
+  tree.write("config.toml", base + "passes = [{shader='head.glsl'}, {shader='missing.glsl'}]\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().effects.presets[0].inert());
+  tree.write("config.toml", base + "passes = []\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().effects.presets[0].inert());
+  CHECK(containsDiagnostic(store, "1-8"));
+  std::string entries;
+  for (int i = 0; i < 9; ++i) {
+    entries += "{shader='head.glsl'},";
+    tree.write("config.toml", std::format("{}passes = [{}]\n", base, entries));
+    CHECK(store.reload().success);
+    CHECK_EQ(store.config().effects.presets[0].inert(), i == 8);
+  }
+  tree.write("config.toml", base + "passes = [{shader='head.glsl'}, {}]\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().effects.presets[0].inert());
+  CHECK(containsDiagnostic(store, "requires shader"));
+}
+
+UMBRIEL_TEST(layerBackdropsValidateAndRefreshTheMappedMaterial) {
+  const TempConfigTree tree;
+  tree.write("lens.glsl", "vec4 backdrop(vec2 uv) { return umbriel_sample_blurred(uv); }");
+  const std::string base = R"(
+[effects.preset.lens]
+kind = "backdrop"
+shader = "lens.glsl"
+[effects.preset.lens.glass]
+refraction = -70
+bezel = 44
+dispersion = 0.08
+highlight = 0.8
+outline = 0.25
+tint = "#FF000080"
+)";
+  const std::string rules = R"(
+[[layer_rule]]
+backdrop_effect = "lens"
+corner_radius = 8
+[[layer_rule]]
+match.namespace = "panel"
+backdrop_effect = "off"
+[[layer_rule]]
+backdrop_effect = "missing"
+)";
+  tree.write("config.toml", base);
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(tree.path("config.toml"), true);
+  CHECK(store.reload().success);
+  tree.write("config.toml", base + rules);
+  const auto added = store.reload();
+  CHECK(added.success && added.effects.effects && added.effects.layerEffects);
+  const auto& cfg = store.config();
+  CHECK(containsDiagnostic(store, "missing"));
+  CHECK(!cfg.layerRules.at(2).backdropEffect);
+  const auto bar = umbriel::resolveLayerRules(cfg, "bar", umbriel::LayerShellLayer::Top, 0);
+  CHECK(bar.backdropEffect == "lens" && bar.cornerRadius == 8);
+  CHECK(umbriel::resolveLayerRules(cfg, "panel", umbriel::LayerShellLayer::Top, 0).backdropEffect == "off");
+  const auto& preset = cfg.effects.presets.at(0);
+  CHECK_EQ(preset.backdropInput.padding, 76);
+  CHECK(preset.glass && preset.glass->bezel == 44 && preset.glass->refraction == -70);
+  CHECK(preset.glass->highlight == 0.8 && preset.glass->outline == 0.25);
+  CHECK(preset.glass->tint[0] == 1.0F && preset.glass->tint[1] == 0.0F);
+  tree.write("config.toml", base.substr(0, base.find("outline")) + "outline = 2.0\n" + rules);
+  const auto changed = store.reload();
+  CHECK(changed.success && changed.effects.effects && changed.effects.layerEffects);
+  CHECK(containsDiagnostic(store, "outline"));
+  CHECK(store.config().effects.presets.at(0).glass->outline == 1.0);
+}
+
 int main() { return RUN_TESTS(); }

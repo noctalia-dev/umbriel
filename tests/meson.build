@@ -21,6 +21,7 @@ unit_tests = [
   ['effects', ['unit/effects.cpp'], []],
   ['effect-selection', ['unit/effect_selection.cpp'], []],
   ['window-opacity-blur', ['unit/window_opacity_blur.cpp'], [umbriel_core_dep]],
+  ['glass-shape', ['unit/glass_shape.cpp'], [umbriel_core_dep]],
   ['blur-region', ['unit/blur_region.cpp'], [umbriel_core_dep]],
   ['shell-outline', ['unit/shell_outline.cpp'], [umbriel_core_dep]],
   ['value-parse', ['unit/value_parse.cpp'], []],
@@ -259,6 +260,7 @@ layer_client = executable(
   'layer-client',
   [
     'harness/clients/layer_client.cpp',
+    ext_background_effect_client_h, ext_background_effect_client_c,
     layer_shell_client_h,
     layer_shell_client_c,
     xdg_shell_client_h,

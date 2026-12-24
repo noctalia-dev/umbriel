@@ -80,6 +80,7 @@ namespace umbriel {
     // Disable the node (unmap path); update() re-enables.
     void hide();
     wlr_scene_blur* node() const { return m_node; }
+    bool hasBackdrop() const { return m_backdrop != nullptr; }
 
   private:
     wlr_scene_blur* m_node = nullptr;

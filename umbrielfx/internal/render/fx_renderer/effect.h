@@ -31,6 +31,9 @@ struct fx_effect_uniform {
 struct fx_effect_shader {
   struct fx_renderer* renderer;
   unsigned references;
+  unsigned pass_count;
+  bool uses_history, uses_blur; // includes every pass in this chain
+  struct fx_effect_shader* passes[FX_MATERIAL_MAX_PASSES - 1];
   struct wl_listener destroy;
   enum fx_effect_kind kind;
   char label[128]; // for diagnostics; truncated
@@ -39,6 +42,7 @@ struct fx_effect_shader {
   GLint previous_tex, previous_sample_matrix;
   GLint incoming_tex, audio_tex;
   GLint blurred_tex, blurred_sample_matrix, backdrop_bounds, blurred_bounds;
+  GLint raw_tex, raw_sample_matrix, apply_mask;
   int backdrop_radius, backdrop_passes, backdrop_padding;
   GLint progress, linear_progress, direction, random_seed;
   GLint size, scale, expand;
@@ -120,6 +124,8 @@ struct fx_cursor_path {
 
 struct fx_effect_composite {
   struct fx_effect_shader* shader;
+  struct wlr_texture* raw_texture;     // stable original input across the material chain
+  bool mask_disabled;                  // intermediates are masked only on final composition
   struct wlr_texture* blurred_texture; // optional native half-resolution backdrop
   const struct fx_animation_parameters* parameters;
   struct wlr_box box;         // node box, buffer px

@@ -25,6 +25,7 @@ struct wlr_renderer;
 namespace umbriel {
 
   class Output;
+  struct GlassBody;
   class Server;
 
   // One compiled program per referenced preset for the current renderer, plus
@@ -69,6 +70,12 @@ namespace umbriel {
         fx_animation_parameters& parameters, float seconds, const EffectPreset& preset, const fx_effect_shader* shader
     ) const;
 
+    // Backdrops also get the preset lens and optional geometry of the layer's client region.
+    void fillBackdropUniforms(
+        fx_animation_parameters& parameters, float seconds, const EffectPreset& preset, const fx_effect_shader* shader,
+        const std::vector<GlassBody>* bodies = nullptr
+    ) const;
+
     bool active() const { return m_ledger.active() > 0; }
     // Prepared programs and retained snapshots both keep rendering requirements alive.
     bool persistentReferenced() const { return m_persistentReferenced || m_retainedPersistent > 0; }
@@ -100,8 +107,16 @@ namespace umbriel {
     struct Entry {
       EffectKind kind = EffectKind::Animation;
       std::string code;
+      std::vector<ShaderSource> passes;
       BackdropInput backdropInput;
       std::shared_ptr<fx_effect_shader> shader; // null once compilation failed
+
+      bool matches(const EffectPreset& preset) const {
+        return kind == preset.kind
+            && code == preset.shader.code
+            && passes == preset.passes
+            && backdropInput == preset.backdropInput;
+      }
     };
     void compile(const EffectPreset& preset);
     void referencedNames(std::vector<std::string>& names) const;

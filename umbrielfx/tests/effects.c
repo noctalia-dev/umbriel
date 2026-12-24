@@ -3069,6 +3069,177 @@ static bool test_in_place(struct fixture* fixture) {
   return ok;
 }
 
+static bool test_window_order(struct fixture* fixture) {
+  const float blue[4] = {0, 0, 1, 1}, quarter_red[4] = {0.25f, 0, 0, 0.25f}, white[4] = {1, 1, 1, 1};
+  struct fx_effect_shader* glass = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_BACKDROP, "vec4 backdrop(vec2 uv) { return vec4(0, 1, 0, 1); }", "window-order-glass"
+  );
+  struct fx_effect_shader* window = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_WINDOW, "vec4 window(vec2 uv) { return vec4(0, 0, umbriel_sample(uv).g, 1); }",
+      "window-order-window"
+  );
+  struct fx_effect_shader* overlay = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_WINDOW, "vec4 window(vec2 uv) { return vec4(0.25, 0, umbriel_sample(uv).b, 1); }",
+      "window-order-overlay"
+  );
+  struct fx_effect_shader* identity = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_ANIMATION, "vec4 animation(vec2 uv) { return umbriel_sample(uv); }",
+      "window-order-animation"
+  );
+  bool ok =
+      check(glass != NULL && window != NULL && overlay != NULL && identity != NULL, "window-order programs compile");
+  for (int captured = 0; ok && captured < 2; ++captured) {
+    struct wlr_scene* scene = wlr_scene_create();
+    struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+    wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, blue);
+    struct wlr_scene_tree* frame = wlr_scene_tree_create(&scene->tree);
+    wlr_scene_node_set_position(&frame->node, 2, 2);
+    struct wlr_scene_blur* blur = wlr_scene_blur_create(frame, 12, 12);
+    struct wlr_scene_tree* surface = wlr_scene_tree_create(frame);
+    wlr_scene_rect_create(surface, 12, 12, quarter_red);
+    struct wlr_scene_rect* text = wlr_scene_rect_create(surface, 2, 8, white);
+    wlr_scene_node_set_position(&text->node, 3, 2);
+    struct wlr_scene_tree* subsurface = wlr_scene_tree_create(surface);
+    wlr_scene_node_set_position(&subsurface->node, 7, 3);
+    wlr_scene_rect_create(subsurface, 3, 3, white);
+    const struct fx_animation_parameters parameters = {.progress = 1, .linear_progress = 1, .direction = 1};
+    wlr_scene_node_set_animation(&blur->node, FX_SLOT_WINDOW, glass, &parameters);
+    wlr_scene_node_set_animation(&surface->node, FX_SLOT_WINDOW, window, &parameters);
+    wlr_scene_node_set_animation(&surface->node, FX_SLOT_OVERLAY, overlay, &parameters);
+    if (captured) {
+      wlr_scene_node_set_animation(&frame->node, FX_SLOT_WINDOWS_IN, identity, &parameters);
+    }
+    struct wlr_output_state state;
+    struct wlr_buffer* rendered = fixture_render_scene(fixture, output, &state);
+    ok &= check(rendered != NULL, "window-order scene renders");
+    if (rendered != NULL) {
+      uint8_t material[4], glyph[4], child[4], outside[4];
+      ok &= fixture_read_pixel(fixture, rendered, 3, 8, material)
+          && check(
+                abs(material[2] - 64) < 4 && material[1] < 5 && abs(material[0] - 191) < 4,
+                "glass, translucent client, window shader and overlay compose in order"
+          );
+      ok &= fixture_read_pixel(fixture, rendered, 5, 6, glyph)
+          && check(abs(glyph[2] - 64) < 4 && glyph[1] < 5 && glyph[0] > 250, "window and overlay shade opaque text");
+      ok &= fixture_read_pixel(fixture, rendered, 10, 6, child)
+          && check(
+                abs(child[2] - 64) < 4 && child[1] < 5 && child[0] > 250, "window and overlay shade opaque subsurface"
+          );
+      ok &= fixture_read_pixel(fixture, rendered, 0, 0, outside)
+          && check(outside[0] > 250 && outside[1] < 5 && outside[2] < 5, "outside the window remains untouched");
+      wlr_buffer_unlock(rendered);
+    }
+    wlr_output_state_finish(&state);
+    wlr_scene_node_destroy(&scene->tree.node);
+  }
+  fx_effect_shader_unref(identity);
+  fx_effect_shader_unref(overlay);
+  fx_effect_shader_unref(window);
+  fx_effect_shader_unref(glass);
+  return ok;
+}
+
+// Passes sample the previous result while raw input and histories stay independent.
+static bool test_material_passes(struct fixture* fixture) {
+  bool ok = true;
+  const float black[4] = {0, 0, 0, 1}, blue[4] = {0, 0, 1, 1};
+  for (int mode = 0; mode < 4; ++mode) {
+    const bool backdrop = mode % 2;
+    const enum fx_effect_kind kind = backdrop ? FX_EFFECT_BACKDROP : FX_EFFECT_WINDOW;
+    struct fx_effect_shader* head = fx_effect_shader_create(
+        fixture->renderer, kind,
+        backdrop ? "vec4 backdrop(vec2 uv) { return vec4(0.25,0,0,1); }"
+                 : "vec4 window(vec2 uv) { return vec4(0.25,0,0,1); }",
+        "material-head"
+    );
+    struct fx_effect_shader* tail = fx_effect_shader_create(
+        fixture->renderer, kind,
+        backdrop
+            ? "vec4 backdrop(vec2 uv) { return vec4(umbriel_sample(uv).r, 0.5, umbriel_sample_backdrop(uv).b, 1); }"
+            : "vec4 window(vec2 uv) { return vec4(umbriel_sample(uv).r, 0.5, umbriel_sample_backdrop(uv).b, 1); }",
+        "material-tail"
+    );
+    ok &= check(head != NULL && tail != NULL && fx_effect_shader_append_pass(head, tail), "material chain compiles");
+    ok &= check(!fx_effect_shader_append_pass(tail, head), "nested/cyclic material chains rejected");
+    if (mode >= 2) {
+      for (unsigned i = 2; i < FX_MATERIAL_MAX_PASSES; ++i) {
+        ok &= check(fx_effect_shader_append_pass(head, tail), "material accepts another pass up to the limit");
+      }
+      ok &= check(!fx_effect_shader_append_pass(head, tail), "material rejects a pass beyond the limit");
+    }
+    struct wlr_scene* scene = wlr_scene_create();
+    struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+    wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, backdrop ? blue : black);
+    struct wlr_scene_tree* frame = wlr_scene_tree_create(&scene->tree);
+    struct wlr_scene_node* node =
+        backdrop ? &wlr_scene_blur_create(frame, 8, 8)->node : &wlr_scene_rect_create(frame, 8, 8, blue)->node;
+    if (mode >= 2) {
+      struct fx_effect_shader* identity = fx_effect_shader_create(
+          fixture->renderer, FX_EFFECT_ANIMATION, "vec4 animation(vec2 uv) { return umbriel_sample(uv); }",
+          "material-capture"
+      );
+      wlr_scene_node_set_animation(&frame->node, FX_SLOT_WINDOWS_IN, identity, NULL);
+      fx_effect_shader_unref(identity);
+    }
+    wlr_scene_node_set_position(node, 4, 4);
+    wlr_scene_node_set_animation(node, FX_SLOT_WINDOW, head, NULL);
+    struct wlr_output_state state;
+    struct wlr_buffer* rendered = fixture_render_scene(fixture, output, &state);
+    ok &= check(rendered != NULL, "multipass material renders");
+    if (rendered != NULL) {
+      uint8_t pixel[4];
+      ok &= fixture_read_pixel(fixture, rendered, 8, 8, pixel)
+          && check(
+                abs(pixel[2] - 64) < 4 && abs(pixel[1] - 128) < 4 && pixel[0] > 250,
+                "tail reads head red and original input blue"
+          );
+      wlr_buffer_unlock(rendered);
+    }
+    wlr_output_state_finish(&state);
+    wlr_scene_node_destroy(&scene->tree.node);
+    fx_effect_shader_unref(head);
+    fx_effect_shader_unref(tail);
+  }
+  // Both passes need separate previous-frame histories and second-pass-only
+  // uniforms must participate in frame scheduling.
+  struct fx_effect_shader* head = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_WINDOW,
+      "vec4 window(vec2 uv) { return vec4(umbriel_sample_previous(uv).r + 0.0625, 0, 0, 1); }", "material-history-head"
+  );
+  struct fx_effect_shader* tail = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_WINDOW,
+      "vec4 window(vec2 uv) { return vec4(umbriel_sample(uv).r, umbriel_sample_previous(uv).g + 0.125, "
+      "0.0001*sin(umbriel_time), 1); }",
+      "material-history-tail"
+  );
+  ok &= check(head != NULL && tail != NULL && fx_effect_shader_append_pass(head, tail), "feedback chain compiles");
+  ok &= check(fx_effect_shader_reads(head, "umbriel_time"), "tail-only time is visible to scheduling");
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+  struct wlr_scene_rect* client = wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, black);
+  wlr_scene_node_set_animation(&client->node, FX_SLOT_WINDOW, head, NULL);
+  for (int frame = 1; frame <= 3; ++frame) {
+    wlr_scene_output_damage_whole_for_test(output);
+    struct wlr_output_state state;
+    struct wlr_buffer* rendered = fixture_render_scene(fixture, output, &state);
+    ok &= check(rendered != NULL, "multipass feedback frame");
+    if (rendered != NULL) {
+      uint8_t pixel[4];
+      ok &= fixture_read_pixel(fixture, rendered, 8, 8, pixel)
+          && check(
+                abs(pixel[2] - 16 * frame) < 4 && abs(pixel[1] - 32 * frame) < 4,
+                "each pass advances only its own history"
+          );
+      wlr_buffer_unlock(rendered);
+    }
+    wlr_output_state_finish(&state);
+  }
+  wlr_scene_node_destroy(&scene->tree.node);
+  fx_effect_shader_unref(head);
+  fx_effect_shader_unref(tail);
+  return ok;
+}
+
 // A mirror program reads the far side of its rectangle. After a small change
 // on one side, the mirrored pixels on the other side must update too, even
 // though only the small area was damaged.
@@ -4765,6 +4936,8 @@ int main(int argc, char* argv[]) {
     ok = test_visible_in_box(&fixture);
   } else if (strcmp(argv[1], "in-place") == 0) {
     ok = test_in_place(&fixture);
+    ok &= test_window_order(&fixture);
+    ok &= test_material_passes(&fixture);
   } else if (strcmp(argv[1], "damage-expansion") == 0) {
     ok = test_damage_expansion(&fixture);
   } else if (strcmp(argv[1], "capture-policy") == 0) {

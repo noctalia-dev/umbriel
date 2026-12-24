@@ -383,6 +383,11 @@ namespace umbriel {
     m_renderer = newRenderer;
     m_allocator = newAllocator;
     effectRegistry().prepare(m_renderer);
+    for (const auto& layer : m_layerSurfaces) {
+      if (layer->mapped()) {
+        layer->applyConfig();
+      }
+    }
     // Rebind existing caches before the old renderer invalidates its programs.
     // A frozen clock may deduplicate every subsequent animation tick.
     for (const auto& view : m_registry.all()) {

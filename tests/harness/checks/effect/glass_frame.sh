@@ -136,3 +136,17 @@ capture
 read -r r g b < <(sample "$((x+w/2))" "$((y-20))")
 ((r > 110)) || { echo "glass covered the remapped title bar: $r $g $b"; exit 1; }
 echo 'shared frame coordinates, hairline, clipping, independent alpha, reload, remap, fractional scale and idle scheduling verified'
+
+# The configurable frosted lens must reach both halves with native blur disabled.
+sed -i 's/^background = "#FF000080"$/background = "#0000000D"/; s/^background_unfocused = "#FF000080"$/background_unfocused = "#0000000D"/' "$UMBRIEL_CONFIG"
+cp "$UMBRIEL_REPO/examples/effects/backdrop/liquid-glass/shader.glsl" "$UMBRIEL_RUNTIME_DIR/frame.glsl"
+cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
+[effects.preset.glass.glass]
+tint = "#FF00FFFF"
+CONFIG
+"$UMBRIEL" msg config-reload > /dev/null
+capture
+for dy in -4 3; do
+  read -r r g b < <(sample "$((x+w/2))" "$((y+dy))")
+  ((r > 225 && g < 10 && b > 225)) || { echo "liquid glass tint at $dy: $r $g $b"; exit 1; }
+done

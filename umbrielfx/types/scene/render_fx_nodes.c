@@ -327,11 +327,15 @@ void render_blur_entry(
   transform_node_box(&blur_clip_box, data, node);
   fx_corner_radii_transform(node_transform, &blur_clip_corners);
 
+  const float material_corners[4] = {
+      blur->corners.top_left, blur->corners.top_right, blur->corners.bottom_right, blur->corners.bottom_left
+  };
   struct fx_effect_composite backdrop_effect;
   if (backdrop != NULL) {
     backdrop_effect = (struct fx_effect_composite){
         .shader = backdrop->shaders[FX_SLOT_WINDOW],
         .parameters = &backdrop->parameters[FX_SLOT_WINDOW],
+        .corner_radius = material_corners,
         .audio = data->audio,
         .box = dst_box,
         .logical_box = {.x = x, .y = y, .width = blur->width, .height = blur->height},
@@ -340,7 +344,7 @@ void render_blur_entry(
         .output_clip = render_region,
         .history = &backdrop->histories[FX_SLOT_WINDOW],
         .output = data->output->output,
-        .update_history = data->backdrop_group == NULL && !workspace_repeated(node, data),
+        .update_history = !data->shadow_capture && data->backdrop_group == NULL && !workspace_repeated(node, data),
         .replace = true,
         .role = data->effect_capture ? 1 : 0,
     };
