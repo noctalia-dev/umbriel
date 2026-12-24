@@ -709,7 +709,7 @@ namespace umbriel {
       card.blur.setAlpha(1.0F);
       auto blurOptions = view->blurOptions();
       blurOptions.frameTop = blurOptions.frameTop > 0 ? titleBarHeight : 0;
-      const auto blurCorners = blurOptions.frameTop > 0 ? corner_radii_all(surfaceRadius) : contentCorners;
+      const auto blurCorners = blurOptions.frameTop > 0 ? corner_radii_all(cardSurfaceRadius) : contentCorners;
       card.blur.update(
           card.tree, surface, blurBox, geometry, blurCorners, nullptr, blurOptions, entry->buffer->opacity,
           entry->buffer, ClientBlurRegion{.region = clientRegion, .source = geometry}

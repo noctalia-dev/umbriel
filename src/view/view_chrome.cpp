@@ -191,6 +191,13 @@ namespace umbriel {
     return decorated() && !scheduledFullscreen() ? nestedRadius(m_decoration.cornerRadius(), borderInset()) : 0;
   }
 
+  int View::tuckedSurfaceRadius() const {
+    // Tuck the arc slightly under an opaque border so their antialiased edges overlap instead of letting the backdrop
+    // bleed through the seam.
+    const int radius = surfaceRadius();
+    return radius > 0 ? std::max(1, radius - std::min(opaqueBorderInset(), 2)) : 0;
+  }
+
   int View::opaqueBorderInset() const {
     if (!decorated() || scheduledFullscreen()) {
       return 0;
@@ -390,10 +397,7 @@ namespace umbriel {
     // Every buffer under the toplevel's surface tree is rounded against the complete frame, so the arc
     // lands on the window's corners whichever surface (main or subsurface) draws them. Popups are excluded: their
     // surface is its own root.
-    const int baseRadius = surfaceRadius();
-    // Tuck the surface arc slightly under an opaque border so their antialiased edges overlap instead of letting the
-    // backdrop bleed through the seam.
-    const int radius = baseRadius > 0 ? std::max(1, baseRadius - std::min(opaqueBorderInset(), 2)) : 0;
+    const int radius = tuckedSurfaceRadius();
     // Layout targets, resize animations, and pending floating restores can lead committed geometry. Round the
     // presented frame while the client redraws.
     const ClientSize size = chromeContentSize();
@@ -543,11 +547,10 @@ namespace umbriel {
       return;
     }
     const wlr_box nodeBox{0, 0, contentWidth, contentHeight};
-    const int radius = surfaceRadius();
     // A shared title-bar backdrop rounds the whole frame; other attached chrome
     // retains the content's square seam on its own edge.
-    const fx_corner_radii corners =
-        options.frameTop > 0 ? corner_radii_all(radius) : seamCorners(radius, chromeFrame().extension);
+    const fx_corner_radii corners = options.frameTop > 0 ? corner_radii_all(tuckedSurfaceRadius())
+                                                         : seamCorners(surfaceRadius(), chromeFrame().extension);
     // A client request (ext_background_effect_v1) opts the surface in and clips the blur to its region.
     const pixman_region32_t* clientRegion =
         m_server->backgroundEffect() != nullptr ? m_server->backgroundEffect()->region(rootSurface()) : nullptr;
