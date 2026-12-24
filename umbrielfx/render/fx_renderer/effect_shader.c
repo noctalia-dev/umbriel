@@ -88,6 +88,7 @@ static const char kAnimationSuffix[] = "\nvoid main() { gl_FragColor = animation
 // Hole and radii describe the client rectangle inside the drawn rectangle. The
 // distance is signed logical pixels, negative inside the window.
 static const char kBorderSection[] =
+    "uniform float umbriel_fade;\n"
     "uniform vec4 umbriel_border_hole;\n"
     "uniform vec4 umbriel_border_radius;\n"
     "float umbriel_border_distance(vec2 uv) {\n"
@@ -99,16 +100,19 @@ static const char kBorderSection[] =
     "  return umbriel_rounded_rect_distance(p, half_size, r);\n"
     "}\n";
 // The client hole is always cut out of the result with one buffer pixel of antialiasing.
+// A faded border crossfades with the ring it was drawn from: at zero the result is the captured subtree alone.
 static const char kBorderSuffix[] =
     "\nvoid main() {\n"
     "  vec4 c = border(v_texcoord);\n"
-    "  gl_FragColor = c * smoothstep(-0.5, 0.5, umbriel_border_distance(v_texcoord) * umbriel_scale);\n"
+    "  vec4 effect = c * smoothstep(-0.5, 0.5, umbriel_border_distance(v_texcoord) * umbriel_scale);\n"
+    "  gl_FragColor = mix(umbriel_sample(v_texcoord), effect, umbriel_fade);\n"
     "}\n";
 
 // In-place kinds write back through the rounded mask of the drawn rectangle:
 // outside the corner arcs the original pixel is restored. The edge is one
 // buffer pixel soft, so straight edges keep every buffer pixel whole.
 static const char kMaskSection[] =
+    "uniform float umbriel_fade;\n"
     "uniform vec4 umbriel_corner_radius;\n"
     "float umbriel_mask(vec2 uv) {\n"
     "  vec2 half_size = umbriel_size * 0.5;\n"
@@ -120,7 +124,9 @@ static const char kMaskSection[] =
     "  return 1.0 - smoothstep(-0.5, 0.5, d * umbriel_scale);\n"
     "}\n";
 static const char kWindowSuffix[] =
-    "\nvoid main() { gl_FragColor = mix(umbriel_sample(v_texcoord), window(v_texcoord), umbriel_mask(v_texcoord)); }\n";
+    "\nvoid main() {\n"
+    "  gl_FragColor = mix(umbriel_sample(v_texcoord), window(v_texcoord), umbriel_mask(v_texcoord) * umbriel_fade);\n"
+    "}\n";
 static const char kBackdropSuffix[] = "\nvoid main() { gl_FragColor = backdrop(v_texcoord); }\n";
 static const char kScreenSuffix[] = "\nvoid main() { gl_FragColor = screen(v_texcoord); }\n";
 // The cursor kind is in place too, so it needs the mask helper before its own uniform.
@@ -517,6 +523,7 @@ struct fx_effect_shader* fx_effect_shader_create(
   shader->size = glGetUniformLocation(shader->program, "umbriel_size");
   shader->scale = glGetUniformLocation(shader->program, "umbriel_scale");
   shader->expand = glGetUniformLocation(shader->program, "umbriel_expand");
+  shader->fade = glGetUniformLocation(shader->program, "umbriel_fade");
   cache_uniforms(shader, label);
   wlr_egl_restore_context(&previous);
   return shader;

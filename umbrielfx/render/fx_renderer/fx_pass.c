@@ -1006,6 +1006,8 @@ static void draw_animation_texture(
   struct fx_texture* texture = fx_get_texture(wlr_texture);
   glUseProgram(shader->program);
   fx_effect_shader_bind_parameters(shader, parameters);
+  // A zeroed parameters struct draws the effect whole, so fade==0 means opaque.
+  glUniform1f(shader->fade, parameters->fade > 0.0F ? parameters->fade : 1.0F);
   static const float silent_audio[FX_AUDIO_VALUES] = {0};
   const float* audio_input = audio != NULL ? audio : silent_audio;
   if (shader->audio_tex >= 0) {

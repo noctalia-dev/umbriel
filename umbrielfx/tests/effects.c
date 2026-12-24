@@ -2249,6 +2249,95 @@ static bool test_border_geometry(struct fixture* fixture) {
   return ok;
 }
 
+// A faded border crossfades with the ring it captured instead of replacing it: at half fade the ring keeps half its
+// own color and the program contributes half of its result. A zeroed fade draws the program whole, so callers that
+// never set one keep the old behavior.
+static bool test_border_fade(struct fixture* fixture) {
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* scene_output = wlr_scene_output_create(scene, fixture->output);
+  const float black[4] = {0, 0, 0, 1}, white[4] = {1, 1, 1, 1};
+  wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, black);
+  struct wlr_scene_border* border = wlr_scene_border_create(&scene->tree, white, white);
+  wlr_scene_border_set_geometry(
+      border, 12, 12, 2, 0, (struct clipped_region){.area = {2, 2, 8, 8}}, (struct fx_corner_radii){0},
+      (struct fx_corner_radii){0}
+  );
+  wlr_scene_node_set_position(&border->node, 2, 2);
+  struct fx_effect_shader* program = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_BORDER, "vec4 border(vec2 uv) { return vec4(0.0, 0.0, 1.0, 1.0); }", "border-fade"
+  );
+  bool ok = check(program != NULL, "border program compiles");
+  struct fx_animation_parameters parameters = {.progress = 1, .linear_progress = 1, .direction = 1, .fade = 0.5F};
+  wlr_scene_node_set_animation(&border->node, FX_SLOT_BORDER_EFFECT, program, &parameters);
+  struct wlr_output_state state;
+  struct wlr_buffer* rendered = fixture_render_scene(fixture, scene_output, &state);
+  ok &= check(rendered != NULL, "renders");
+  if (rendered != NULL) {
+    uint8_t ring[4], hole[4];
+    const bool pixels_read = fixture_read_pixel(fixture, rendered, 3, 8, ring) // inside the 2px white wall
+        && fixture_read_pixel(fixture, rendered, 8, 8, hole);                  // hole centre
+    ok &= pixels_read;
+    if (pixels_read) {
+      // Pixels read B, G, R, A: the program is blue, the captured ring white, so half a fade keeps half of both.
+      ok &= check(ring[0] > 250, "the program still contributes its own color at half fade");
+      ok &= check(ring[2] > 110 && ring[2] < 145, "half a fade keeps half the ring under the program");
+      ok &= check(hole[0] < 5 && hole[1] < 5 && hole[2] < 5, "the hole stays cut at half fade");
+    }
+    wlr_buffer_unlock(rendered);
+  }
+  wlr_output_state_finish(&state);
+  struct fx_animation_parameters whole = parameters;
+  whole.fade = 0.0F;
+  wlr_scene_node_set_animation(&border->node, FX_SLOT_BORDER_EFFECT, program, &whole);
+  struct wlr_output_state whole_state;
+  rendered = fixture_render_scene(fixture, scene_output, &whole_state);
+  ok &= check(rendered != NULL, "renders with a zero fade");
+  if (rendered != NULL) {
+    uint8_t ring[4];
+    if (fixture_read_pixel(fixture, rendered, 3, 8, ring)) {
+      ok &= check(ring[0] > 250 && ring[2] < 5, "a zero fade draws the program whole");
+    }
+    wlr_buffer_unlock(rendered);
+  }
+  wlr_output_state_finish(&whole_state);
+  fx_effect_shader_unref(program);
+  wlr_scene_node_destroy(&scene->tree.node);
+  return ok;
+}
+
+// A faded window slot crossfades with the pixels it replaces: at half fade the window keeps half its own colour and
+// the program contributes the other half, which is how a border preset's overlay leaves with the border effect.
+static bool test_window_fade(struct fixture* fixture) {
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* scene_output = wlr_scene_output_create(scene, fixture->output);
+  const float black[4] = {0, 0, 0, 1}, white[4] = {1, 1, 1, 1};
+  wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, black);
+  struct wlr_scene_rect* window = wlr_scene_rect_create(&scene->tree, 8, 8, white);
+  wlr_scene_node_set_position(&window->node, 4, 4);
+  struct fx_effect_shader* program = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_WINDOW, "vec4 window(vec2 uv) { return vec4(1.0, 0.0, 0.0, 1.0); }", "window-fade"
+  );
+  bool ok = check(program != NULL, "window program compiles");
+  struct fx_animation_parameters parameters = {.progress = 1, .linear_progress = 1, .direction = 1, .fade = 0.5F};
+  wlr_scene_node_set_animation(&window->node, FX_SLOT_WINDOW, program, &parameters);
+  struct wlr_output_state state;
+  struct wlr_buffer* rendered = fixture_render_scene(fixture, scene_output, &state);
+  ok &= check(rendered != NULL, "renders");
+  if (rendered != NULL) {
+    uint8_t centre[4];
+    if (fixture_read_pixel(fixture, rendered, 8, 8, centre)) {
+      // Pixels read B, G, R, A: half the white window and half the red program.
+      ok &= check(centre[2] > 250, "the program still contributes at half fade");
+      ok &= check(centre[1] > 115 && centre[1] < 145, "half a fade keeps half the window under the program");
+    }
+    wlr_buffer_unlock(rendered);
+  }
+  wlr_output_state_finish(&state);
+  fx_effect_shader_unref(program);
+  wlr_scene_node_destroy(&scene->tree.node);
+  return ok;
+}
+
 // A view's border tree: the ring sits at a negative offset inside the tree, a
 // sibling widens the tree's bounds past the ring, and the slot expands the
 // drawn box. Absolute layout (16x16 output):
@@ -4624,6 +4713,10 @@ int main(int argc, char* argv[]) {
     ok = test_border_geometry(&fixture);
   } else if (strcmp(argv[1], "border-geometry-tree") == 0) {
     ok = test_border_geometry_tree(&fixture);
+  } else if (strcmp(argv[1], "border-fade") == 0) {
+    ok = test_border_fade(&fixture);
+  } else if (strcmp(argv[1], "window-fade") == 0) {
+    ok = test_window_fade(&fixture);
   } else if (strcmp(argv[1], "border-light") == 0) {
     ok = test_border_light(&fixture);
   } else if (strcmp(argv[1], "border-light-capture") == 0) {

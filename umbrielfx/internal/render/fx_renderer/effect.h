@@ -36,7 +36,7 @@ struct fx_effect_shader {
   GLint previous_tex, previous_sample_matrix;
   GLint incoming_tex, audio_tex;
   GLint progress, linear_progress, direction, random_seed;
-  GLint size, scale, expand;
+  GLint size, scale, expand, fade;
   bool shape_preserving;
   bool bounded;
   unsigned uniform_count;

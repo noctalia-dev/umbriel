@@ -320,6 +320,17 @@ namespace umbriel {
     };
     update(m_borderColorAnim, targetBase, true);
     update(m_outerBorderColorAnim, colors.outer, false);
+    // The effect leaves with the ring it covered, at the transition's own pace. It arrives whole instead: fading it
+    // in would dim every window the pointer enters for as long as the transition lasts.
+    const double fadeTarget = m_borderFocusedState ? 1.0 : 0.0;
+    // An effect that stays on unfocused windows is not leaving anything: it keeps drawing whole.
+    const bool fades = !m_borderFocusedState && borderAnimates && config().effects.borderFade && !borderUnfocused();
+    if (fades && (focusChanged || m_borderEffectFade.target() != fadeTarget)) {
+      m_borderEffectFade.retarget(fadeTarget, border.durationMs, border.curve);
+      scheduleFrame();
+    } else if (!fades) {
+      m_borderEffectFade.snap(fadeTarget);
+    }
     applyBorderColors();
   }
 
@@ -346,6 +357,7 @@ namespace umbriel {
   void View::settleFocusChrome() {
     if (!m_borderColorAnim.animating()
         && !m_outerBorderColorAnim.animating()
+        && !m_borderEffectFade.animating()
         && !m_focusDim.animating()
         && !m_ruleOpacity.animating()
         && !m_ruleBlur.animating()) {
@@ -353,6 +365,7 @@ namespace umbriel {
     }
     m_borderColorAnim.snap(m_borderColorAnim.target());
     m_outerBorderColorAnim.snap(m_outerBorderColorAnim.target());
+    m_borderEffectFade.snap(m_borderEffectFade.target());
     m_focusDim.snap(m_focusDim.target());
     m_ruleOpacity.snap(m_ruleOpacity.target());
     m_ruleBlur.snap(m_ruleBlur.target());

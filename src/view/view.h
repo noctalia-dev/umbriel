@@ -1325,6 +1325,10 @@ namespace umbriel {
     bool m_customFade = false;
     AnimatedColor m_borderColorAnim;
     AnimatedColor m_outerBorderColorAnim;
+    // Alpha the border effect keeps while the border color leaves focus: 1 while focused, 0 once the transition ends.
+    // It follows the border transition's own duration and curve, so the effect covers the ring while it changes.
+    // It starts at zero: a window that maps without focus never had the effect, and a focused one draws whole anyway.
+    AnimatedValue m_borderEffectFade{0.0};
     // The brightness m_focusShade leaves: 1 when focused, 1 - animation.dim_unfocused.dim when unfocused.
     AnimatedValue m_focusDim{1.0};
     float m_fadeAlpha = 1.0F;

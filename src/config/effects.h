@@ -109,6 +109,8 @@ namespace umbriel {
     int maxFps = 0; // 0-240, 0 follows the refresh rate
     bool inCapture = false;
     bool borderUnfocused = false;
+    // Fade a border effect out with the border color's own transition when focus leaves, instead of dropping it.
+    bool borderFade = false;
     bool operator==(const Effects&) const = default;
   };
 

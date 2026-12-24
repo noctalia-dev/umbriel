@@ -70,7 +70,18 @@ namespace umbriel {
 
   void ViewEffects::apply(const ApplyInput& input) {
     EffectRegistry& registry = effectRegistry();
-    const bool gateOpen = input.border != nullptr && !m_border.empty() && borderEffectApplies(input.gate);
+    // While the effect fades out, focus alone may not close the gate: the effect stays and leaves with the border
+    // color, covering the ring it is about to reveal. Urgency, fullscreen, and an undecorated window still close it.
+    BorderEffectGate fadingGate = input.gate;
+    fadingGate.focused = true;
+    // The gate as it stands keeps the effect whole: focused, or unfocused where border_unfocused allows it. Only a
+    // gate that focus alone closed draws at the fade's alpha, and a finished fade clears the slots instead of
+    // drawing at zero, which the engine reads as "no fade".
+    const bool applies = borderEffectApplies(input.gate);
+    const bool fading = input.fadeFocus && input.borderFade > 0.0F;
+    const bool gateOpen =
+        input.border != nullptr && !m_border.empty() && (applies || (fading && borderEffectApplies(fadingGate)));
+    const float alpha = applies || !input.fadeFocus ? 1.0F : input.borderFade;
     fx_effect_shader* shader = gateOpen ? registry.preset(m_border, EffectKind::Border) : nullptr;
     const EffectPreset* preset = shader != nullptr ? registry.presetConfig(m_border) : nullptr;
     const bool advancing = preset != nullptr && preset->animated && preset->speed > 0.0F;
@@ -83,6 +94,7 @@ namespace umbriel {
     } else {
       fx_animation_parameters parameters{};
       parameters.scale = input.scale;
+      parameters.fade = alpha;
       registry.fillTimeUniforms(parameters, seconds, *preset, shader);
       if (preset->light) {
         parameters.light = {
@@ -141,28 +153,33 @@ namespace umbriel {
       return;
     }
     EffectRegistry& registry = effectRegistry();
+    // The overlay leaves with the border effect at the same alpha; a gate that still applies keeps it whole.
+    const float borderFade = !input.fadeFocus || borderEffectApplies(input.gate) ? 1.0F : input.borderFade;
     // Window slot: the default or window_effect preset, regardless of focus. Overlay: the border preset's window
     // preset, only while the border effect applies.
     const EffectPreset* windowPreset = m_window.empty() ? nullptr : registry.presetConfig(m_window);
     fx_effect_shader* windowShader = windowPreset != nullptr ? registry.preset(m_window, EffectKind::Window) : nullptr;
     const EffectPreset* overlayPreset =
         border != nullptr && !border->overlay.empty() ? registry.presetConfig(border->overlay) : nullptr;
+    // The overlay leaves with the border effect, and a finished fade clears it instead of binding a zero fade.
     fx_effect_shader* overlayShader =
-        overlayPreset != nullptr ? registry.preset(border->overlay, EffectKind::Window) : nullptr;
+        overlayPreset != nullptr && borderFade > 0.0F ? registry.preset(border->overlay, EffectKind::Window) : nullptr;
     const auto bindSlot = [&](wlr_scene_node* node, unsigned slot, const EffectPreset* preset, fx_effect_shader* shader,
-                              float seconds) {
+                              float seconds, float fade) {
       if (shader == nullptr) {
         wlr_scene_node_set_animation(node, slot, nullptr, nullptr);
         return;
       }
       fx_animation_parameters parameters{};
       parameters.scale = input.scale;
+      parameters.fade = fade;
       registry.fillTimeUniforms(parameters, seconds, *preset, shader);
       wlr_scene_node_set_animation(node, slot, shader, &parameters);
     };
     const auto bind = [&](wlr_scene_node* node) {
-      bindSlot(node, FX_SLOT_WINDOW, windowPreset, windowShader, input.seconds);
-      bindSlot(node, FX_SLOT_OVERLAY, overlayPreset, overlayShader, borderSeconds);
+      bindSlot(node, FX_SLOT_WINDOW, windowPreset, windowShader, input.seconds, 1.0F);
+      // The overlay is the border preset's inner fill: it leaves with the border effect instead of popping off.
+      bindSlot(node, FX_SLOT_OVERLAY, overlayPreset, overlayShader, borderSeconds, borderFade);
     };
     bind(input.surface);
     // The isolated toplevel capture shows window effects only when effects are included in captures.

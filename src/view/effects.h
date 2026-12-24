@@ -47,6 +47,11 @@ namespace umbriel {
       std::span<wlr_scene_node* const> backdrops;
       wlr_scene_node* captureSurface = nullptr; // the isolated capture scene's surface tree node
       BorderEffectGate gate;
+      // How much of the border effect survives while the border color leaves focus, 0..1, and whether this view fades
+      // at all. A zero alpha clears the slots instead of drawing: the engine reads a zero fade as "no fade", so a
+      // finished fade must never be bound. Overview cards and a configuration without border_fade do not fade.
+      float borderFade = 1.0F;
+      bool fadeFocus = false;
       float scale = 1.0F;
       float seconds = 0.0F; // the output's effect time; only read when an effect is configured
       bool clockAdvancing = true;

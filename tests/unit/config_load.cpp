@@ -4476,6 +4476,18 @@ UMBRIEL_TEST(packagedAnimationDefaultsMatchCompiledDefaults) {
   CHECK(store.config().animation == umbriel::Config{}.animation);
 }
 
+UMBRIEL_TEST(effectsBorderFadeIsOptIn) {
+  const TempConfigTree tree;
+  tree.write("config.toml", "[effects]\nborder_fade = true\n");
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(tree.path("config.toml"), true);
+  CHECK(store.reload().success);
+  CHECK(store.config().effects.borderFade);
+  tree.write("config.toml", "[effects]\nborder_unfocused = true\n");
+  CHECK(store.reload().success);
+  CHECK(!store.config().effects.borderFade);
+}
+
 UMBRIEL_TEST(effectPresetsClaimOnlyTheirKindsKeys) {
   const TempConfigTree tree;
   tree.write("pulse.glsl", "vec4 border(vec2 uv) { return umbriel_sample(uv); }");

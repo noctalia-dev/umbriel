@@ -186,6 +186,9 @@ radius = 3
 # Draw the border on every decorated, non-urgent, non-fullscreen window, not
 # just the focused one (overview cards included).
 # border_unfocused = true
+# Fade a border effect out with the border color transition instead of dropping it
+# when focus leaves. Needs [animation.border] enabled.
+# border_fade = true
 # Window rules can override this with border_effect_unfocused = true or false.
 # For a screen effect only while an output is shared (a portal screen share or a
 # screenshot), include /usr/share/umbriel/effects/screen/vignette/effect.toml and
