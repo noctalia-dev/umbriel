@@ -6651,8 +6651,6 @@ UMBRIEL_TEST(persistedOverridesRejectRootIncludeAndSymlinkAliases) {
   std::filesystem::remove(symlinkAlias);
 }
 
-int main() { return RUN_TESTS(); }
-
 UMBRIEL_TEST(backdropInputIsOptInAndParticipatesInReloadEquality) {
   const TempConfigTree tree;
   tree.write("glass.glsl", "vec4 backdrop(vec2 uv) { return umbriel_sample_blurred(uv); }");
@@ -6702,3 +6700,5 @@ UMBRIEL_TEST(nativeCombinedBlurIsOptInAndReloadable) {
   CHECK(store.reload().success);
   CHECK(!store.config().appearance.blur.includeTitleBar);
 }
+
+int main() { return RUN_TESTS(); }

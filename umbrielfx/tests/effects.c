@@ -1987,10 +1987,10 @@ static bool test_border_color_damage(struct fixture* fixture) {
 }
 
 // Shader inputs cover their destination even when a capture draws only part of it.
-static bool test_clipped_backdrop(struct fixture* fixture, enum fx_effect_kind kind, unsigned slot) {
+static bool test_clipped_backdrop(struct fixture* fixture) {
   const float green[4] = {0, 1, 0, 1}, red[4] = {1, 0, 0, 1};
   struct wlr_scene* scene = wlr_scene_create();
-  wlr_scene_set_blur_data(scene, 1, kind == FX_EFFECT_WINDOW ? 1 : 0, 0, 1, 1, 1);
+  wlr_scene_set_blur_data(scene, 1, 0, 0, 1, 1, 1);
   struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
   wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, green);
   struct wlr_scene_tree* frame = wlr_scene_tree_create(&scene->tree);
@@ -2003,18 +2003,18 @@ static bool test_clipped_backdrop(struct fixture* fixture, enum fx_effect_kind k
   pixman_region32_init_rect(&clip, 0, 0, 4, 12);
   wlr_scene_node_set_clip_region(&blur->node, &clip);
   pixman_region32_fini(&clip);
-  const char* source = kind == FX_EFFECT_BACKDROP
-      ? "vec4 backdrop(vec2 uv) { vec2 p = vec2(0.8, 0.5); return vec4(umbriel_sample_backdrop(p).g, "
-        "umbriel_sample_blurred(p).g, umbriel_sample(p).g, 1); }"
-      : "vec4 window(vec2 uv) { vec2 p = vec2(0.8, 0.5); return vec4(umbriel_sample_backdrop(p).g, "
-        "umbriel_sample_blurred(p).g, umbriel_sample(p).g, 1); }";
-  struct fx_effect_shader* material = fx_effect_shader_create(fixture->renderer, kind, source, "clipped-material");
+  struct fx_effect_shader* material = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_BACKDROP,
+      "vec4 backdrop(vec2 uv) { vec2 p = vec2(0.8, 0.5); return vec4(umbriel_sample_backdrop(p).g, "
+      "umbriel_sample_blurred(p).g, umbriel_sample(p).g, 1); }",
+      "clipped-material"
+  );
   struct fx_effect_shader* identity = fx_effect_shader_create(
       fixture->renderer, FX_EFFECT_ANIMATION, "vec4 animation(vec2 uv) { return umbriel_sample(uv); }",
       "native-clipped-capture"
   );
   bool ok = check(material != NULL && identity != NULL, "clipped material compiles");
-  wlr_scene_node_set_animation(&blur->node, slot, material, NULL);
+  wlr_scene_node_set_animation(&blur->node, FX_SLOT_WINDOW, material, NULL);
   wlr_scene_node_set_animation(&frame->node, FX_SLOT_WINDOWS_IN, identity, NULL);
   struct wlr_output_state state;
   struct wlr_buffer* rendered = fixture_render_scene(fixture, output, &state);
@@ -4528,7 +4528,7 @@ int main(int argc, char* argv[]) {
   } else if (strcmp(argv[1], "blur-bounds") == 0) {
     ok = test_blur_bounds(&fixture);
     ok &= test_glass_inputs(&fixture);
-    ok &= test_clipped_backdrop(&fixture, FX_EFFECT_BACKDROP, FX_SLOT_WINDOW);
+    ok &= test_clipped_backdrop(&fixture);
   } else if (strcmp(argv[1], "border-color-damage") == 0) {
     ok = test_border_color_damage(&fixture);
   } else if (strcmp(argv[1], "border-geometry") == 0) {
