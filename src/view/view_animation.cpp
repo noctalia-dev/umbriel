@@ -1104,7 +1104,7 @@ namespace umbriel {
     );
     bindAnimationEffect(border, AnimationEvent::Border, m_borderColorAnim, m_borderFocusedState ? 1.0F : -1.0F);
     // Persistent effects. With none configured this costs one string check per slot and never reads the clock.
-    if (m_effects.configured() || effectRegistry().active()) {
+    if (m_effects.configured() || m_effects.needsSurface()) {
       wlr_scene_node* captureSurface = nullptr;
       if (ownTrees && m_effects.needsSurface()) {
         surface = toplevelSurfaceTreeNode(m_contentTree, rootSurface());

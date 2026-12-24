@@ -69,8 +69,9 @@ namespace umbriel {
   private:
     void track(const void* owner);   // remember a ledger owner so detach() can drop it
     void untrack(const void* owner); // remove from the ledger and forget it; null is a no-op
-    void
-    applyWindowSlots(const ApplyInput& input, const EffectPreset* border, float borderSeconds, bool borderAdvancing);
+    void applyWindowSlots(
+        const ApplyInput& input, const EffectPreset* border, float borderSeconds, bool borderAdvancing, bool hasBackdrop
+    );
     EffectSlot m_borderSlot;
     EffectSlot m_windowSlot;
     std::string m_border;

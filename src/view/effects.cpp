@@ -15,10 +15,23 @@ extern "C" {
 
 namespace umbriel {
 
+  namespace {
+    struct WindowSlots {
+      unsigned window;
+      unsigned overlay;
+    };
+
+    WindowSlots windowSlots(const wlr_scene_node* node) {
+      return node->type == WLR_SCENE_NODE_BLUR ? WindowSlots{FX_SLOT_MATERIAL_WINDOW, FX_SLOT_MATERIAL_OVERLAY}
+                                               : WindowSlots{FX_SLOT_WINDOW, FX_SLOT_OVERLAY};
+    }
+  } // namespace
+
   void clearWindowEffectSlots(wlr_scene_node* node) {
     if (node != nullptr) {
-      wlr_scene_node_set_animation(node, FX_SLOT_WINDOW, nullptr, nullptr);
-      wlr_scene_node_set_animation(node, FX_SLOT_OVERLAY, nullptr, nullptr);
+      const auto slots = windowSlots(node);
+      wlr_scene_node_set_animation(node, slots.window, nullptr, nullptr);
+      wlr_scene_node_set_animation(node, slots.overlay, nullptr, nullptr);
     }
   }
 
@@ -35,9 +48,8 @@ namespace umbriel {
     if (backdrop == kEffectOff) {
       backdrop = {};
     }
-    if (m_backdrop != backdrop && !m_backdrop.empty()) {
-      detach();
-    }
+    // Keep owners until apply() has cleared the old slots, including when the
+    // last window and backdrop selections disappear in the same reload.
     m_backdrop = backdrop;
     m_border = m_borderSlot.effectiveName();
     m_window = m_windowSlot.effectiveName();
@@ -104,8 +116,8 @@ namespace umbriel {
           }
       );
     }
-    if (!m_backdrop.empty()) {
-      fx_effect_shader* backdrop = registry.preset(m_backdrop, EffectKind::Backdrop);
+    fx_effect_shader* backdrop = m_backdrop.empty() ? nullptr : registry.preset(m_backdrop, EffectKind::Backdrop);
+    if (backdrop != nullptr || !m_owners.empty()) {
       for (wlr_scene_node* node : input.backdrops) {
         if (node == nullptr) {
           continue;
@@ -131,11 +143,11 @@ namespace umbriel {
         }
       }
     }
-    applyWindowSlots(input, preset, seconds, advancing);
+    applyWindowSlots(input, preset, seconds, advancing, backdrop != nullptr);
   }
 
   void ViewEffects::applyWindowSlots(
-      const ApplyInput& input, const EffectPreset* border, float borderSeconds, bool borderAdvancing
+      const ApplyInput& input, const EffectPreset* border, float borderSeconds, bool borderAdvancing, bool hasBackdrop
   ) {
     if (input.surface == nullptr) {
       return;
@@ -160,9 +172,14 @@ namespace umbriel {
       registry.fillTimeUniforms(parameters, seconds, *preset, shader);
       wlr_scene_node_set_animation(node, slot, shader, &parameters);
     };
-    const auto bind = [&](wlr_scene_node* node) {
-      bindSlot(node, FX_SLOT_WINDOW, windowPreset, windowShader, input.seconds);
-      bindSlot(node, FX_SLOT_OVERLAY, overlayPreset, overlayShader, borderSeconds);
+    const auto bind = [&](wlr_scene_node* node, bool enabled) {
+      if (!enabled) {
+        clearWindowEffectSlots(node);
+        return;
+      }
+      const auto slots = windowSlots(node);
+      bindSlot(node, slots.window, windowPreset, windowShader, input.seconds);
+      bindSlot(node, slots.overlay, overlayPreset, overlayShader, borderSeconds);
     };
     // Share the material rectangle only when the backdrop's clip and opacity
     // also suit the independent window slots. Otherwise shade its completed
@@ -171,7 +188,7 @@ namespace umbriel {
       if (node == nullptr || !node->enabled || wlr_scene_node_get_clip_region(node) != nullptr) {
         return false;
       }
-      if (registry.preset(m_backdrop, EffectKind::Backdrop) != nullptr) {
+      if (hasBackdrop) {
         return true;
       }
       const auto& blur = config().appearance.blur;
@@ -180,33 +197,24 @@ namespace umbriel {
       // after the material would also fade a still-selected window/overlay.
       return blur.enabled && blur.radius > 0 && blur.passes > 0 && target->strength > 0 && target->alpha == 1.0F;
     };
-    const bool shared = !input.backdrops.empty() && materialTarget(input.backdrops[0]);
-    if (shared) {
-      clearWindowEffectSlots(input.surface);
-    } else {
-      bind(input.surface);
+    auto* client = input.backdrops.empty() ? nullptr : input.backdrops.front();
+    const bool active = windowShader != nullptr || overlayShader != nullptr;
+    const bool shared = active && materialTarget(client);
+    bind(input.surface, !shared);
+    if (client != nullptr) {
+      bind(client, shared);
     }
-    for (size_t i = 0; i < std::min(input.backdrops.size(), size_t{2}); ++i) {
-      auto* node = input.backdrops[i];
-      if (node == nullptr) {
-        continue;
-      }
-      const bool enabled = shared && materialTarget(node);
-      bindSlot(node, FX_SLOT_MATERIAL_WINDOW, windowPreset, enabled ? windowShader : nullptr, input.seconds);
-      bindSlot(node, FX_SLOT_MATERIAL_OVERLAY, overlayPreset, enabled ? overlayShader : nullptr, borderSeconds);
+    // Only the title bar follows the client. Further entries belong to popups.
+    if (input.backdrops.size() > 1 && input.backdrops[1] != nullptr) {
+      auto* titlebar = input.backdrops[1];
+      bind(titlebar, shared && materialTarget(titlebar));
     }
-    // The isolated toplevel capture shows window effects only when effects are included in captures.
-    if (config().effects.inCapture) {
-      if (input.captureSurface != nullptr) {
-        bind(input.captureSurface);
-      }
-    } else {
-      clearWindowEffectSlots(input.captureSurface);
+    if (input.captureSurface != nullptr) {
+      bind(input.captureSurface, config().effects.inCapture);
     }
     // Two instances on the surface node, keyed by the node and by its addons member so each has its own owner: the
     // window slot follows the output's clock, the overlay advances only while the border's clock does.
-    const bool visible = (windowShader != nullptr || overlayShader != nullptr)
-        && wlr_scene_node_visible_in_box(input.surface, &input.outputBox);
+    const bool visible = active && wlr_scene_node_visible_in_box(input.surface, &input.outputBox);
     const auto instance = [&](const void* owner, const fx_effect_shader* program, bool advancing) {
       if (program == nullptr) {
         untrack(owner);

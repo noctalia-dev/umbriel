@@ -831,6 +831,9 @@ namespace umbriel {
     if (m_effects.needsSurface()) {
       wlr_surface* surface = rootSurface();
       clearWindowEffectSlots(toplevelSurfaceTreeNode(m_contentTree, surface));
+      if (auto* blur = m_decoration.blurNode()) {
+        clearWindowEffectSlots(&blur->node);
+      }
       if (m_captureScene != nullptr) {
         clearWindowEffectSlots(toplevelSurfaceTreeNode(&m_captureScene->tree, surface));
       }
