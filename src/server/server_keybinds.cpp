@@ -302,6 +302,9 @@ namespace umbriel {
 
   const Keybind* Server::matchKeybind(uint32_t keysym, uint32_t rawKeysym, uint32_t modifiers, bool onRelease) const {
     const std::string_view currentSubmap = m_activeSubmaps.empty() ? std::string_view{} : m_activeSubmaps.back();
+    const uint32_t held = m_overview != nullptr ? modifiers & m_overview->switcherHeldModifiers() : 0;
+    const Keybind* screenshot = nullptr;
+    bool exactChord = false;
 
     for (const Keybind& bind : config().keybinds) {
       if (bind.submap != currentSubmap) {
@@ -319,20 +322,31 @@ namespace umbriel {
       if (keyboardShortcutsInhibited() && !bind.allowWhenInhibited) {
         continue;
       }
-      if (bind.modifierOnly || bind.onRelease != onRelease) {
+      if (bind.modifierOnly || (held == 0 && bind.onRelease != onRelease)) {
         continue;
       }
       if (bind.wheel != WheelDirection::None || bind.mouseButton != 0) {
         continue;
       }
       const uint32_t expected = bind.modifiers | (bind.useMod ? modKey() : 0);
-      if (!matchesShortcutKeysym(expected, bind.keysym, modifiers, keysym, rawKeysym)) {
-        continue;
+      if (matchesShortcutKeysym(expected, bind.keysym, modifiers, keysym, rawKeysym)) {
+        if (bind.onRelease == onRelease) {
+          return &bind;
+        }
+        // An explicit chord owns both phases, even if it only binds one (overview/window_switcher).
+        exactChord = true;
+      } else if (
+          held != 0
+          && bind.onRelease == onRelease
+          && screenshot == nullptr
+          && payloadIf<ScreenshotArg>(bind) != nullptr
+          && matchesShortcutKeysym(expected, bind.keysym, modifiers & ~held, keysym, rawKeysym)
+      ) {
+        screenshot = &bind;
       }
-      return &bind;
     }
 
-    return nullptr;
+    return exactChord ? nullptr : screenshot;
   }
 
   uint32_t Server::keyboardModifiers(bool includeCaptured) const {

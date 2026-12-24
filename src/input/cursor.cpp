@@ -1158,7 +1158,7 @@ namespace umbriel {
         && m_server->sessionLock() == nullptr
         && (m_server->session() == nullptr || m_server->session()->active)
         && !m_server->overlays().modalVisible()
-        && (overview == nullptr || !overview->hasPointerGrab());
+        && (overview == nullptr || !overview->hasPointerPress());
   }
 
   bool Cursor::canCaptureInput() const {
