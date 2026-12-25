@@ -115,7 +115,7 @@ Presets and pools share a namespace. Names must be non-empty, cannot be `off`, a
 | `palette`         | all              | `false`  | Supply `[colors]` accent and status colors to the program.                                                           |
 | `padding`         | border           | `0`      | Transparent space around the ring the effect may paint, 0 to 1024.                                                   |
 | `speed`           | border           | `1.0`    | Multiplier on `umbriel_time`, 0 to 10. `0` holds `umbriel_time` at zero.                                             |
-| `animated`        | border           | `true`   | `false` freezes `umbriel_time` at zero.                                                                              |
+| `animated`        | border           | `true`   | `false` freezes `umbriel_time` at zero and, unless the program reads audio or feedback, keeps the regular shadow.    |
 | `overlay`         | border           | `""`     | A window preset drawn over the client after its window effect, while the border effect applies.                      |
 | `light.spread`    | border           | `80`     | How far light from the ring spills, 1 to 256 logical pixels. Defining `[effects.preset.<name>.light]` enables light. |
 | `light.intensity` | border           | `1.0`    | Light gain, 0 to 4.                                                                                                  |
