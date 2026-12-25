@@ -331,6 +331,23 @@ namespace umbriel {
     wlr_data_source_destroy(event->drag->source);
   }
 
+  bool Seat::cancelPointerDrag() {
+    wlr_drag* drag = pointerDrag(m_seat);
+    if (drag == nullptr || m_server->sessionLocked()) {
+      return false;
+    }
+
+    // Stop carrying a window before drag destruction can place it (drag/toplevel_drag_lifecycle).
+    m_server->cursor()->finishToplevelDrag(false);
+    if (drag->source != nullptr) {
+      // Destroying the source sends cancelled and ends both grabs.
+      wlr_data_source_destroy(drag->source);
+    } else {
+      wlr_seat_pointer_end_grab(m_seat);
+    }
+    return true;
+  }
+
   void Seat::handleStartDrag(void* data) {
     auto* drag = static_cast<wlr_drag*>(data);
     updateDragModifierClient(nullptr);

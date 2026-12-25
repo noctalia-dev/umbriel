@@ -467,6 +467,14 @@ namespace umbriel {
           freshPress, m_virtual
       );
       handled = handled || confirmationConsumed;
+      if (!handled && freshPress && seat->drag != nullptr && nsyms > 0 && syms[0] == XKB_KEY_Escape) {
+        // Cancellation can restore keyboard focus synchronously (drag/data_drag_hover_focus).
+        m_consumedKeycodes.insert(event->keycode);
+        if (m_server->seat()->cancelPointerDrag()) {
+          return;
+        }
+        m_consumedKeycodes.erase(event->keycode);
+      }
       // The switcher's navigation wins over desktop shortcuts such as Alt+Escape in a nested session.
       if (Overview* overview = m_server->overview(); !handled
           && overview != nullptr
