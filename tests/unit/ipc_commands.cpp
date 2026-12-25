@@ -542,6 +542,19 @@ UMBRIEL_TEST(everyWordFormRoundTripsThroughTheActionRequest) {
   }
 }
 
+UMBRIEL_TEST(actionsListsEveryActionWithItsGroup) {
+  const auto reply = umbriel::IpcCommands::actions();
+  const auto& list = reply.at("ok");
+  CHECK_EQ(list.size(), umbriel::actionSpecs().size());
+  const nlohmann::json region{
+      {"name", "screenshot-region"},
+      {"arguments", "[--pipe <command>]"},
+      {"summary", "Select a region of the desktop"},
+      {"group", "Screenshots"}
+  };
+  CHECK(std::ranges::contains(list, region));
+}
+
 UMBRIEL_TEST(actionRequestWorkspaceTypeSelectsPositionOrName) {
   std::string error;
   const auto position = decode(R"({"cmd":"action","action":"workspace-switch","workspace":2,"output":"DP-1"})", error);
