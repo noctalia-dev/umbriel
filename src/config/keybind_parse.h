@@ -436,12 +436,16 @@ namespace umbriel {
     return bind.action == KeybindAction::Submap && arg != nullptr && isSubmapReset(*arg);
   }
 
-  // The cheatsheet's own binds must not dismiss it: the press or chord that
-  // opened the overlay would otherwise close it again in the same event.
-  inline bool isCheatsheetAction(KeybindAction action) {
-    return action == KeybindAction::CheatsheetToggle
-        || action == KeybindAction::CheatsheetOpen
-        || action == KeybindAction::CheatsheetClose;
+  inline bool isScreenshotBind(const Keybind* bind) {
+    return bind != nullptr && payloadIf<ScreenshotArg>(*bind) != nullptr;
+  }
+
+  inline bool keepsCheatsheet(const Keybind& bind, bool executed = true) {
+    return isScreenshotBind(&bind)
+        || (executed
+            && (bind.action == KeybindAction::CheatsheetToggle
+                || bind.action == KeybindAction::CheatsheetOpen
+                || bind.action == KeybindAction::CheatsheetClose));
   }
 
   enum class ActionArgKind : uint8_t {

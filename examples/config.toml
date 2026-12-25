@@ -74,7 +74,7 @@ files = []
 # region_dim_opacity = 0.52
 # show_region_hint = true
 # show_region_dimensions = true
-# freeze_screen = true  # Freeze the current frame before an interrupted swipe settles.
+# freeze_screen = true  # Keep the frame from the shortcut, even if the picker waits for a drag to finish.
 # confirm_region = true  # Set to false to capture when you release the mouse button.
 # path = "~/Pictures/Screenshots/%Y-%m-%d_%H-%M-%S.png"
 # save_to_file = true
@@ -246,7 +246,7 @@ numlock_toggle = true
 # "Mod+Space" = "unbind"
 
 # Applications and session
-# While holding Alt+Tab, Print still runs its screenshot action unless you bind Alt+Print.
+# Print works during Alt+Tab and Mod+drag. Explicit Alt+Print and Mod+Print bindings take priority.
 # To capture the lock screen, set allow_when_locked = true on a screenshot-output or screenshot-all binding.
 # "Print" = "screenshot-output"
 # "Mod+Print" = "screenshot-region"

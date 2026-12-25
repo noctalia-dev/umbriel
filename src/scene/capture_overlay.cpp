@@ -24,7 +24,7 @@ namespace umbriel {
     }
   }
 
-  void CaptureOverlay::hide() { wlr_scene_node_set_enabled(&m_tree->node, false); }
+  void CaptureOverlay::setVisible(bool visible) { wlr_scene_node_set_enabled(&m_tree->node, visible); }
 
   bool CaptureOverlay::create(wlr_scene_tree* parent) {
     m_tree = wlr_scene_tree_create(parent);

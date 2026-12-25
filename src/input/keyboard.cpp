@@ -422,6 +422,12 @@ namespace umbriel {
       m_server->regionSpaceReleased();
     }
     if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+      if (nsyms > 0 && syms[0] == XKB_KEY_Escape && m_server->cancelWaitingSelection()) {
+        cancelRepeat();
+        m_server->cancelModifierTap();
+        m_consumedKeycodes.insert(event->keycode);
+        return;
+      }
       if (m_server->selectingRegion()) {
         cancelRepeat();
         m_server->cancelModifierTap();
@@ -532,12 +538,9 @@ namespace umbriel {
           }
         }
       }
-      // Non-modifier presses dismiss the cheatsheet unless a press or pending release action controls it.
       if (!modifierOnly && m_server->overlays().cheatsheetVisible()) {
         const Keybind* release = m_server->pendingReleases().releaseBind(this, event->keycode);
-        const bool cheatsheetBind = (matched.has_value() && isCheatsheetAction(matched->action))
-            || (release != nullptr && isCheatsheetAction(release->action));
-        if (!cheatsheetBind) {
+        if (!(matched && keepsCheatsheet(*matched)) && !(release && keepsCheatsheet(*release))) {
           m_server->overlays().hideCheatsheet();
         }
       }

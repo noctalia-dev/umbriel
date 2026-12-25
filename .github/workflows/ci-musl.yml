@@ -41,7 +41,7 @@ jobs:
             --env CFLAGS=-g0 --env CXXFLAGS=-g0 \
             --volume "$GITHUB_WORKSPACE:/workspace" \
             --workdir /workspace \
-            alpine:edge \
+            alpine:3.25 \
             /bin/sh -eu -c '
               # libxcb-dev supplies xcb-randr.pc and depends on the RandR runtime in libxcb.
               apk add --no-cache \
