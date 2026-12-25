@@ -203,7 +203,8 @@ namespace umbriel {
   }
 
   View::View(Server& server, wlr_xwayland_surface* xsurface)
-      : SceneNode(SceneNodeKind::View), m_server(&server), m_xsurface(xsurface) {
+      : SceneNode(SceneNodeKind::View), m_server(&server), m_xsurface(xsurface),
+        m_xRequested{.width = xsurface->width, .height = xsurface->height} {
     initCommon();
   }
 
