@@ -198,6 +198,7 @@ namespace umbriel {
                 return target.matchWorkspace.has_value();
               }
           ),
+          strict(regexField("sandbox_engine", &W::sandboxEnginePatterns)),
           strict(registry::choice("content_type", &W::matchContentType, contentTypes())),
           registry::checked<W>(
               "layout", KeyDescription("enum_or_array").withValues(registry::choiceNames(layoutModes())),
