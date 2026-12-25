@@ -2,6 +2,7 @@
 # Opening the overview while a client owns a data-device drag must be refused. Otherwise the overview consumes the physical button release, leaving wlroots'
 # pointer and keyboard drag grabs active indefinitely.
 set -euo pipefail
+source "$UMBRIEL_HARNESS_LIB"
 
 readonly OUTPUT_W=1280
 readonly OUTPUT_H=720
@@ -128,38 +129,29 @@ fi
 
 # Panels remain interactive above the overview and can initiate their own
 # client drag. Its release still belongs to the data-device grab, not a card.
-: > "$CLIENT_LOG"
-"$DRAG_CLIENT" > "$CLIENT_LOG" 2>&1 &
-DRAG_PID=$!
-for _ in $(seq 50); do
-  grep -q '^ready$' "$CLIENT_LOG" && break
-  sleep 0.1
+for action in release escape; do
+  log="$UMBRIEL_RUNTIME_DIR/panel-$action.log"
+  "$DRAG_CLIENT" > "$log" 2>&1 &
+  DRAG_PID=$!
+  await_lines "$log" 'ready$' 1
+  "$UMBRIEL" settle > /dev/null
+  pointer_hold "$OUTPUT_W" "$OUTPUT_H" move 32 32 press "$LEFT_BUTTON" -- move 640 360 mark center hold release "$LEFT_BUTTON"
+  await_lines "$log" 'drag-started$' 1
+  pointer_step center
+  if [[ $action == escape ]]; then
+    "$POINTER" "$OUTPUT_W" "$OUTPUT_H" keyboard-only tap 1
+    await_lines "$log" 'drag-cancelled$' 1
+  fi
+  pointer_release
+  await_lines "$log" 'drag-cancelled$' 1
+  wait "$DRAG_PID"
+  [[ $(overview_state) == true ]]
 done
-if ! grep -q '^ready$' "$CLIENT_LOG"; then
-  echo "timed out waiting for drag surface over overview"
-  exit 1
-fi
 
-"$POINTER" "$OUTPUT_W" "$OUTPUT_H" \
-  move 32 32 press "$LEFT_BUTTON" move 640 360 pause 500 release "$LEFT_BUTTON" &
-POINTER_PID=$!
-for _ in $(seq 50); do
-  grep -q '^drag-started$' "$CLIENT_LOG" && break
-  sleep 0.1
-done
-if ! grep -q '^drag-started$' "$CLIENT_LOG"; then
-  echo "panel did not start a drag over the overview"
-  exit 1
-fi
-wait "$POINTER_PID"
-for _ in $(seq 50); do
-  grep -q '^drag-cancelled$' "$CLIENT_LOG" && break
-  sleep 0.1
-done
-if ! grep -q '^drag-cancelled$' "$CLIENT_LOG"; then
-  echo "overview swallowed a panel drag release"
-  exit 1
-fi
-wait "$DRAG_PID"
+# If the overview swallowed the release after Escape, the seat still has a button down and the picker stays queued.
+capture_log="$UMBRIEL_RUNTIME_DIR/panel-capture.log"
+"$UMBRIEL" msg screenshot-region --pipe "cat > /dev/null && echo captured > '$capture_log'" > /dev/null
+"$POINTER" "$OUTPUT_W" "$OUTPUT_H" move 120 90 press "$LEFT_BUTTON" move 400 270 release "$LEFT_BUTTON" tap 28
+await_lines "$capture_log" 'captured$' 1
 
 echo "client drags keep seat ownership across overview activation"

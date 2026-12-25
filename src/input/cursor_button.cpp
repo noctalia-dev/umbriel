@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <bit>
 #include <linux/input-event-codes.h>
+#include <span>
 
 namespace umbriel {
 
@@ -285,24 +286,28 @@ namespace umbriel {
   }
 
   bool Cursor::buttonInOverview(const void* source, uint32_t timeMsec, uint32_t button, wl_pointer_button_state state) {
-    // A client that received the press owns the implicit grab, so its release
-    // reaches it even though the overview now owns the pointer. Otherwise the
-    // button stays down in that client for good.
-    const bool releasesClientGrab = state == WL_POINTER_BUTTON_STATE_RELEASED && pointerFocusPinned();
-
     // Overview owns the pointer while it is up: cards are its own hit-test surface and the desktop underneath is inert.
     // Top/overlay layer surfaces stay interactive except in the modal switcher.
     Overview* overview = m_server->overview();
-    if (overview == nullptr || !overview->active() || m_server->sessionLocked() || releasesClientGrab) {
+    if (overview == nullptr || !overview->active() || m_server->sessionLocked()) {
       return false;
     }
     const bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
+    wlr_seat* seat = m_server->seat()->wlr();
+    // Return a client press to the seat even if Escape already ended the drag and cleared pointer focus
+    // (drag/external_drag). Otherwise the seat still considers the button down.
+    const auto& pointer = seat->pointer_state;
+    if (!pressed
+        && std::ranges::contains(
+            std::span(pointer.buttons, pointer.button_count), button, &wlr_seat_pointer_button::button
+        )) {
+      return false;
+    }
     double sx = 0;
     double sy = 0;
     wlr_surface* surface = nullptr;
     LayerSurface* layer = nullptr;
     m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
-    wlr_seat* seat = m_server->seat()->wlr();
     if (!overview->hasPointerGrab() && overviewPassthroughLayer(layer)) {
       if (surface != nullptr) {
         setPointerFocus(surface, sx, sy, timeMsec);
