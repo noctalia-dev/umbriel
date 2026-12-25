@@ -1281,6 +1281,7 @@ static bool damage_cast_shadows(
     pixman_region32_fini(&region);
   }
   scene_output->cast_shadow_clock = scene_output->scene->cast_shadow_clock;
+  pixman_region32_intersect_rect(&cast, &cast, 0, 0, scene_output->output->width, scene_output->output->height);
   pixman_region32_subtract(&cast, &cast, damage);
   const bool grew = pixman_region32_not_empty(&cast);
   if (grew) {

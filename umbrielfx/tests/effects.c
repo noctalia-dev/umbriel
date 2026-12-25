@@ -3439,6 +3439,28 @@ static bool test_cast_shadow_damage(struct fixture* fixture) {
     }
     wlr_output_state_finish(&state);
   }
+
+  // A shadow reaching past the output's edge damages only the output.
+  wlr_scene_node_set_animation(&tree->node, FX_SLOT_BORDER_EFFECT, program, &parameters);
+  wlr_scene_node_set_position(&shadow->node, 11, 0);
+  wlr_scene_shadow_set_clipped_region(shadow, (struct clipped_region){.area = {-10, 1, 6, 6}});
+  ok &= warm_up(scene_output, swapchain);
+  wlr_scene_rect_set_color(content, clear);
+  struct wlr_output_state state;
+  struct wlr_buffer* buffer = render_frame(scene_output, swapchain, &state);
+  const pixman_box32_t* extents = pixman_region32_extents(&state.damage);
+  ok &= check(
+      buffer != NULL && pixman_region32_contains_point(&state.damage, TEST_WIDTH - 1, 4, NULL),
+      "the shadow at the output's edge is damaged"
+  );
+  ok &= check(
+      extents->x1 >= 0 && extents->y1 >= 0 && extents->x2 <= TEST_WIDTH && extents->y2 <= TEST_HEIGHT,
+      "commit damage stays inside the output"
+  );
+  if (buffer != NULL) {
+    wlr_buffer_unlock(buffer);
+  }
+  wlr_output_state_finish(&state);
   fx_effect_shader_unref(program);
   wlr_scene_node_destroy(&scene->tree.node);
   wlr_swapchain_destroy(swapchain);
