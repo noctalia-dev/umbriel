@@ -57,20 +57,22 @@ namespace umbriel {
       wlr_scene_node_set_fractional_transform(&m_edges[2]->node, inset, inset, thickness, length);
       wlr_scene_node_set_fractional_transform(&m_edges[3]->node, 0, inset, thickness, length);
     }
-    const int offset = handleOffset();
-    const int radius = handleRadius();
-    const int minSpan = std::max(32, 4 * radius - 2 * offset);
-    const std::array xs{x - offset, x + w / 2, right + offset};
-    const std::array ys{y - offset, y + h / 2, bottom + offset};
-    size_t i = 0;
-    for (int row = 0; row < 3; ++row) {
-      for (int col = 0; col < 3; ++col) {
-        if (row == 1 && col == 1) {
-          continue;
+    if (showHandles && !pickOutput) {
+      const int offset = handleOffset();
+      const int radius = handleRadius();
+      const int minSpan = std::max(32, 4 * radius - 2 * offset);
+      const std::array xs{x - offset, x + w / 2, right + offset};
+      const std::array ys{y - offset, y + h / 2, bottom + offset};
+      size_t i = 0;
+      for (int row = 0; row < 3; ++row) {
+        for (int col = 0; col < 3; ++col) {
+          if (row == 1 && col == 1) {
+            continue;
+          }
+          const bool visible = selected && (row != 1 || h > minSpan) && (col != 1 || w > minSpan);
+          const int size = visible ? 2 * radius : 0;
+          CaptureOverlay::place(m_handles[i++], xs[col] - radius, ys[row] - radius, size, size);
         }
-        const bool visible = !pickOutput && selected && (row != 1 || h > minSpan) && (col != 1 || w > minSpan);
-        const int size = visible ? 2 * radius : 0;
-        CaptureOverlay::place(m_handles[i++], xs[col] - radius, ys[row] - radius, size, size);
       }
     }
     std::string text;

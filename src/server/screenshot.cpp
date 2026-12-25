@@ -719,6 +719,7 @@ namespace umbriel {
         style.showHint = settings.showRegionHint;
         style.showDimensions = settings.showRegionDimensions;
       }
+      style.showHandles = requireConfirmation;
       selection.outerMargin =
           std::max(modifier == RegionModifier::None ? RegionSelection::kEdgeMargin : 15, style.handleReach());
     }
