@@ -11,6 +11,7 @@
 #include "input/seat.h"
 #include "input/shortcut_keysym.h"
 #include "input/text_input.h"
+#include "layer/layer_surface.h"
 #include "overview/overview.h"
 #include "server/keyboards.h"
 #include "server/overlays.h"
@@ -24,6 +25,30 @@ namespace umbriel {
 
   namespace {
     constexpr Logger kLog("keyboard");
+
+    // Keeps `keycode` out of a focus enter while a focus-changing action runs. Call keep() when the action owns the
+    // key and its later release should stay consumed too.
+    class ScopedConsumedKey {
+    public:
+      ScopedConsumedKey(std::unordered_set<uint32_t>& consumed, uint32_t keycode)
+          : m_consumed(consumed), m_keycode(keycode), m_wasConsumed(consumed.contains(keycode)) {
+        m_consumed.insert(keycode);
+      }
+      ~ScopedConsumedKey() {
+        if (!m_keep && !m_wasConsumed) {
+          m_consumed.erase(m_keycode);
+        }
+      }
+      ScopedConsumedKey(const ScopedConsumedKey&) = delete;
+      ScopedConsumedKey& operator=(const ScopedConsumedKey&) = delete;
+      void keep() { m_keep = true; }
+
+    private:
+      std::unordered_set<uint32_t>& m_consumed;
+      uint32_t m_keycode = 0;
+      bool m_wasConsumed = false;
+      bool m_keep = false;
+    };
   } // namespace
 
   Keyboard::Keyboard(Server& server, wlr_input_device* device)
@@ -501,15 +526,16 @@ namespace umbriel {
           // The action can move focus, and the enter it sends must already know
           // this press is consumed, or the incoming surface is handed a held key
           // whose release never comes.
-          m_consumedKeycodes.insert(event->keycode);
+          ScopedConsumedKey consumed(m_consumedKeycodes, event->keycode);
           std::optional<Keybind> result = m_server->handleKeybind(syms[i], rawSym, modifiers);
           if (result.has_value()) {
             matched = std::move(result);
             handled = true;
+            consumed.keep();
             break;
           }
-          if (!handled) {
-            m_consumedKeycodes.erase(event->keycode);
+          if (handled) {
+            consumed.keep();
           }
         }
       }
@@ -534,6 +560,23 @@ namespace umbriel {
             if (!overview->switching() || syms[i] == XKB_KEY_Tab || syms[i] == XKB_KEY_ISO_Left_Tab) {
               handled = overview->handleFallbackKey(syms[i], modifiers);
             }
+          }
+        }
+        // Only an otherwise-unhandled printable press focuses a matching layer surface in the interactive overview.
+        // Mark the key consumed across the enter so it is not advertised as held, then let normal delivery forward the
+        // press and its later release to the new focus owner.
+        if (!handled
+            && !modifierOnly
+            && overview != nullptr
+            && !m_server->inputMethodRelay()->ownsKeyboard(m_keyboard)
+            && activeInputMethodGrab() == nullptr) {
+          const std::span<const uint32_t> keysyms(syms, static_cast<size_t>(nsyms));
+          if (LayerSurface* layer = overview->focusOnTypeTarget(keysyms)) {
+            // The enter must describe the keyboard that produced this press, not whichever device last became the
+            // seat keyboard.
+            wlr_seat_set_keyboard(seat, m_keyboard);
+            const ScopedConsumedKey consumed(m_consumedKeycodes, event->keycode);
+            layer->focus();
           }
         }
       }

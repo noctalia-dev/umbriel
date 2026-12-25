@@ -294,13 +294,36 @@ namespace umbriel {
       return false;
     }
     if (m_layerSurface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP) {
-      if (Output* out = output(); out != nullptr && out->fullscreenAboveTopLayer() && !out->topLayerAboveScratchpad()) {
-        return false;
+      const Overview* overview = m_server->overview();
+      // The interactive overview hides the fullscreen root, so top layers draw above it again even when a fullscreen
+      // window covered the output before the overview opened. Once the overview starts closing, keep the desktop's
+      // fullscreen coverage policy.
+      if (overview == nullptr || !overview->interactive()) {
+        if (Output* out = output();
+            out != nullptr && out->fullscreenAboveTopLayer() && !out->topLayerAboveScratchpad()) {
+          return false;
+        }
       }
     }
     const auto interactivity = m_layerSurface->current.keyboard_interactive;
     return interactivity == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE
         || interactivity == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND;
+  }
+
+  bool LayerSurface::isPanelLayer() const {
+    if (m_layerSurface == nullptr) {
+      return false;
+    }
+    const uint32_t layer = m_layerSurface->current.layer;
+    return layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY || layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP;
+  }
+
+  bool LayerSurface::takesFocusOnTypeInOverview() const {
+    if (!m_mapped || m_layerSurface == nullptr || !acceptsKeyboard() || !isPanelLayer()) {
+      return false;
+    }
+    return m_rule.focusOnTypeInOverview.value_or(false)
+        && m_layerSurface->current.keyboard_interactive == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND;
   }
 
   bool LayerSurface::hasKeyboardFocus() const {
@@ -582,10 +605,13 @@ namespace umbriel {
         out->markBlurBackgroundDirty();
       }
     }
-    // Protocol requires focus for exclusive. On-demand layers also take it as they map: launchers,
-    // quick terminals and panels expect the keyboard right away.
-    // A click or a focus action moves focus off them again, unlike an exclusive layer.
-    if (acceptsKeyboard()) {
+    // Protocol requires focus for exclusive. On-demand layers also take it as they map: launchers, quick
+    // terminals and panels expect the keyboard right away. A layer that opts into focus-on-type waits for a key
+    // while the overview is interactive, so typing in the overview focuses it instead.
+    // A click or a focus action moves focus off normal on-demand layers again, unlike an exclusive layer.
+    const Overview* overview = m_server->overview();
+    const bool waitsForOverviewType = overview != nullptr && overview->interactive() && takesFocusOnTypeInOverview();
+    if (acceptsKeyboard() && !waitsForOverviewType) {
       focus();
     }
     updateBlur();

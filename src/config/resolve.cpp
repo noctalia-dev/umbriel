@@ -700,6 +700,9 @@ namespace umbriel {
       if (rule.blockCapture) {
         resolved.blockCapture = rule.blockCapture;
       }
+      if (rule.focusOnTypeInOverview) {
+        resolved.focusOnTypeInOverview = rule.focusOnTypeInOverview;
+      }
     }
     return resolved;
   }
