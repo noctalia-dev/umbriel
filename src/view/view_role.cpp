@@ -1,4 +1,5 @@
 #include "config/config.h"
+#include "input/cursor.h"
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/surface_shape.h"
@@ -633,12 +634,37 @@ namespace umbriel {
         && !scheduledMaximized()
         && !m_maximizedToEdges
         && !sizeGrabActive()
+        && !attached()
         && (widthRequested || heightRequested)
         && width > 0
         && height > 0
         && (width != m_xConfigured.width || height != m_xConfigured.height)) {
-      // A floating window's size is the client's to choose; its position stays compositor-owned.
+      // A floating window's size is the client's to choose.
       requestFloatingSize(xToLayoutLength(width), xToLayoutLength(height));
+    }
+    // A floating X11 client may place itself (WM MoveWindow): overlays and notifications reposition their own window.
+    // The compositor keeps only the interactive guards and the keep-visible clamp.
+    if (!m_tiled
+        && !scheduledFullscreen()
+        && !scheduledMaximized()
+        && !m_maximizedToEdges
+        && !sizeGrabActive()
+        && !attached()
+        && (event->mask & (XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y)) != 0) {
+      const Cursor* cursor = m_server->cursor();
+      if (cursor == nullptr || !cursor->isDraggingView(this)) {
+        const int requestX = (event->mask & XCB_CONFIG_WINDOW_X) != 0 ? event->x : m_xsurface->x;
+        const int requestY = (event->mask & XCB_CONFIG_WINDOW_Y) != 0 ? event->y : m_xsurface->y;
+        const XwaylandRegion region = m_server->xwayland()->outputs().regionAtX(requestX, requestY);
+        const FloatingPoint origin{
+            .x = region.toLayoutX(requestX),
+            .y = region.toLayoutY(requestY),
+        };
+        const FloatingPoint settled = grabbableOrigin(origin, floatingUsableArea());
+        clearRegionState();
+        setPosition(settled.x, settled.y);
+        rememberFloatingPosition();
+      }
     }
     // ICCCM expects a ConfigureNotify in reply even when the request is denied.
     if (m_floatingSizeConfigure && m_floatingSizeConfigure->throttled) {
