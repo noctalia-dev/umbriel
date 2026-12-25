@@ -15,7 +15,7 @@ namespace umbriel {
     CaptureOverlay(const CaptureOverlay&) = delete;
     CaptureOverlay& operator=(const CaptureOverlay&) = delete;
 
-    void hide();
+    void setVisible(bool visible);
     bool create(wlr_scene_tree* parent);
     bool addOutput(wlr_buffer* image, const wlr_box& box);
 

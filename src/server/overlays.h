@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <vector>
 
@@ -29,15 +30,15 @@ namespace umbriel {
     void relayoutBanner();
     void relayoutCheatsheet();
     void relayoutConfirmation();
-    // A pointer press at (lx, ly): cancels a visible confirmation (the press still reaches what it hit) and hides the
-    // banner when the press lands on it. Returns true when the press is consumed.
-    bool dismissForPress(double lx, double ly);
+    // Screenshot shortcuts leave overlays in place. Only a press that hides the banner is consumed here.
+    bool dismissForPress(double lx, double ly, uint32_t button);
     // Hides the cheatsheet if it is visible; returns whether it was.
     bool hideCheatsheet();
     // Hides the cheatsheet and the confirmation when the session locks.
     void hideForLock();
     bool cheatsheetVisible() const;
     bool confirmationVisible() const;
+    bool permissionVisible() const;
     // Whether region selection, the confirmation, or the cheatsheet is up.
     bool modalVisible() const;
     // Name of the first overlay on screen (region selection, banner, cheatsheet, confirmation), or nullptr.

@@ -73,9 +73,11 @@ By default, `screenshot-region` freezes the desktop and waits for confirmation a
 
 Set [`confirm_region`](configuration.md#screenshot) to `false` to capture on mouse release. Set [`freeze_screen`](configuration.md#screenshot) to `false` to keep the desktop live.
 
-You can select a region while a game locks or confines the pointer, or in the workspace overview, window spread or window switcher. Finish any mouse drag first. Starting a selection cancels a touchpad swipe. With `freeze_screen` enabled, the captured image shows the moment you started the selection.
+You can request a region, display or color picker while holding a mouse button or dragging. Finish the click or drag normally, then make your selection. With `freeze_screen` enabled, the image shows the moment you pressed the shortcut. Escape cancels the request even before you release the button.
 
-You can use bindings for all four screenshot actions while holding the [window switcher](workspaces-overview.md#window-switcher) open. For example, after pressing Alt+Tab, keep holding Alt and press Print to run your Print screenshot action. An explicit Alt+Print binding takes priority, even if it runs on release. While the switcher is open, `screenshot-window` captures the window that had focus before you opened it.
+You can also select a region over the cheatsheet, quit dialog, workspace overview, window spread or window switcher, or while a game locks or confines the pointer. Starting a selection cancels a touchpad swipe. Permission prompts, active input capture and active touchscreen contacts block selection.
+
+You can use bindings for all four screenshot actions while holding the [window switcher](workspaces-overview.md#window-switcher) open. For example, after pressing Alt+Tab, keep holding Alt and press Print to run your Print screenshot action. An explicit Alt+Print binding takes priority, even if it runs on release. During a window move or resize, Print also works while you hold Mod unless you bind Mod+Print. While the switcher is open, `screenshot-window` captures the window that had focus before you opened it.
 
 Drag across one or more outputs. By default, drag inside the box to move it, drag an edge or corner to resize it, or drag outside to start over. The arrow keys move the box by one logical pixel, or ten with Shift. Ctrl+A selects the desktop. Press Escape to cancel. Right-click also cancels unless a [move and resize modifier](configuration.md#screenshot) is configured. The selected area uses the highest scale among the outputs it touches.
 

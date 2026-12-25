@@ -330,6 +330,8 @@ namespace umbriel {
     void flushChrome(Dirty fromOutput);
     bool takeScreenshot(const Keybind& bind, std::string* error) { return m_screenshots.capture(*this, bind, error); }
     bool selectingRegion() const { return m_screenshots.selecting(); }
+    void resumeRegionSelection() { m_screenshots.resumeSelection(); }
+    bool cancelWaitingSelection() { return m_screenshots.cancelWaitingSelection(); }
     void regionKey(uint32_t key, uint32_t modifiers) { m_screenshots.key(key, modifiers); }
     void regionSpaceReleased() { m_screenshots.spaceReleased(); }
     void regionButton(uint32_t button, bool pressed) { m_screenshots.button(button, pressed); }
