@@ -560,6 +560,9 @@ namespace umbriel {
     layoutCardChrome(card, world, decorated ? total : 0, z, presentedOpacity);
     syncCardEffects(card);
 
+    // The badge and title pill draw unscaled, so they round by the overview's zoom: a spread card's own zoom varies
+    // with its window's size.
+    const int controlRadius = static_cast<int>(std::lround(view->decorationCornerRadius() * metrics.zoom));
     // The badge and close button sit at the top of the whole frame, over the title bar whose buttons fade out.
     const int titleBarH = static_cast<int>(std::lround(view->titleBarHeight() * z));
     if (card.badge != nullptr) {
@@ -592,10 +595,8 @@ namespace umbriel {
         wlr_scene_buffer_set_opacity(card.badgeText, badgeAlpha);
         const std::array<float, 4> background = tint(card.badgeBackground, badgeAlpha);
         wlr_scene_rect_set_color(card.badgeRect, background.data());
-        // The badge renders unscaled, so it takes the zoomed radius the cards
-        // around it use instead of the full-size one.
         wlr_scene_rect_set_corner_radius(
-            card.badgeRect, std::min(scaledRadius, std::min(card.badgeWidth, card.badgeHeight) / 2)
+            card.badgeRect, std::min(controlRadius, std::min(card.badgeWidth, card.badgeHeight) / 2)
         );
       }
     }
@@ -610,7 +611,7 @@ namespace umbriel {
         card.surfaceTree, card.shade, contentW, contentH, seamCorners(cardSurfaceRadius, cardFrame.extension),
         hasRootBuffer ? dim * presentedOpacity : 0.0F
     );
-    layoutCardControls(card, metrics, scaledRadius, titleBarH);
+    layoutCardControls(card, metrics, controlRadius, titleBarH);
   }
 
   bool Overview::layoutCardSurfaces(
