@@ -178,6 +178,7 @@ namespace umbriel {
     void stop();
     void requestSessionExit();
     bool stopping() const { return m_stopping; }
+    bool restartRequested() const { return m_restartRequested; }
 
     wl_display* display() const { return m_display; }
     wlr_compositor* compositor() const { return m_compositor; }
@@ -271,6 +272,7 @@ namespace umbriel {
     void resumeAnimationClock();
     bool animationClockFrozen() const { return m_frozenAnimationClockMsec.has_value(); }
     void emitRendererLostForTest();
+    void emitCompositorRestartForTest();
     [[nodiscard]] bool injectPlaneCursor(std::string_view spec, std::string* error);
 #endif
     Ipc* ipc() const { return m_ipc.get(); }
@@ -580,6 +582,9 @@ namespace umbriel {
     static void onToplevelCaptureRequest(wl_listener* listener, void* data);
     static void onRendererLost(wl_listener* listener, void* data);
     static void onRendererRecoveryIdle(void* data);
+    static void onCompositorRestartIdle(void* data);
+    void requestRendererRecovery();
+    void requestCompositorRestart();
     static int onBackgroundFrameTimer(void* data);
     static int onBackgroundRenderTimer(void* data);
     // Send due callbacks and arm the shared timer for the earliest remaining deadline.
@@ -854,6 +859,7 @@ namespace umbriel {
 
     bool m_nested = false;
     bool m_stopping = false;
+    bool m_restartRequested = false;
     bool m_applicationScopesRequired = false;
     bool m_sessionShutdownAvailable = false;
     bool m_sessionExitRequested = false;
@@ -885,6 +891,9 @@ namespace umbriel {
     // Coalesces renderer-loss notifications until their signal dispatch and
     // active render calls have unwound.
     wl_event_source* m_rendererRecoveryIdle = nullptr;
+    // Reconstructing the compositor releases and reacquires KMS state when the
+    // NVIDIA driver rejects every newly created swapchain.
+    wl_event_source* m_compositorRestartIdle = nullptr;
     struct DisplacedWorkspaceSelection {
       std::string outputName;
       std::string workspaceName;

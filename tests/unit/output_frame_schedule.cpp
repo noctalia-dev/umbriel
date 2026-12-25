@@ -1,6 +1,7 @@
 #include "check.h"
 #include "output/frame_schedule.h"
 
+using umbriel::compositorRestartDue;
 using umbriel::frameRetryDelayMs;
 using umbriel::OutputFrameFollowup;
 using umbriel::outputFrameFollowup;
@@ -53,6 +54,13 @@ UMBRIEL_TEST(idleSuccessfulFrameNeedsNoFollowup) {
   wlr_session session{};
   session.active = true;
   CHECK_EQ(outputFrameFollowup(false, &session, false, false), OutputFrameFollowup::None);
+}
+
+UMBRIEL_TEST(sustainedCommitFailuresRequestOneCompositorRestart) {
+  CHECK(!compositorRestartDue(true, 59, false));
+  CHECK(compositorRestartDue(true, 60, false));
+  CHECK(!compositorRestartDue(true, 60, true));
+  CHECK(!compositorRestartDue(false, 60, false));
 }
 
 UMBRIEL_TEST(failedTearingCommitForcesARegularRecoveryCommit) {
