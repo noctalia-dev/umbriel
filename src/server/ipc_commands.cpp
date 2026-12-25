@@ -11,6 +11,7 @@
 #include "layer/layer_surface.h"
 #include "output/identity.h"
 #include "output/output.h"
+#include "scene/cheatsheet_rows.h"
 #include "scene/effect_registry.h"
 #include "scene/effect_selection.h"
 #include "server/action_request.h"
@@ -1546,6 +1547,20 @@ namespace umbriel {
       return nlohmann::json{{"err", "no keyboard"}};
     }
     return nlohmann::json{{"ok", {{"names", state->names}, {"current_index", state->currentIndex}}}};
+  }
+
+  nlohmann::json IpcCommands::actions() {
+    auto list = nlohmann::json::array();
+    for (const Group group : fixedGroupOrder()) {
+      for (const ActionSpec& spec : actionSpecs()) {
+        if (groupForAction(spec.action) == group) {
+          list.push_back(
+              {{"name", spec.name}, {"arguments", spec.param}, {"summary", spec.summary}, {"group", groupTitle(group)}}
+          );
+        }
+      }
+    }
+    return {{"ok", std::move(list)}};
   }
 
   nlohmann::json IpcCommands::action(Server& server, const nlohmann::json& request) {

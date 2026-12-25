@@ -681,6 +681,9 @@ namespace umbriel {
     if (cmd == "action") {
       return IpcCommands::action(*m_server, req).dump();
     }
+    if (cmd == "actions") {
+      return IpcCommands::actions().dump();
+    }
     if (cmd == "output-preview") {
       return m_outputPreview.start(req).dump();
     }

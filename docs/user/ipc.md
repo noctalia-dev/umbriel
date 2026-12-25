@@ -338,6 +338,8 @@ Declare matching uniforms in the screen shader. The compositor supplies only uni
 
 `umbriel outputs`, `umbriel color`, `umbriel tearing`, `umbriel layers`, and `umbriel keyboard-layouts` print human-readable state. Each accepts `--json`.
 
+`{"cmd":"actions"}` returns every action that keybinds and `umbriel msg` accept, as `{"ok":[{"name": ..., "arguments": ..., "summary": ..., "group": ...}, ...]}`. `arguments` is empty for an action that takes none, and `group` is its [cheatsheet](actions.md) section. The list stays the same while the compositor runs.
+
 ## Config commands
 
 `umbriel config validate` checks a configuration and `umbriel config schema` lists the keys it accepts, both without a running compositor.
