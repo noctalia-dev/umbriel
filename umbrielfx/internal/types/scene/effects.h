@@ -66,6 +66,10 @@ struct animation_shadow {
   struct wlr_scene_shadow* shadow;
   struct wlr_scene_node* source;
   float color[4];
+  struct wl_list link; // wlr_scene.cast_shadows
+  // Takes a new value of the scene's cast shadow clock with every update of the
+  // source, its subtree, or its ancestors.
+  uint64_t source_serial;
 };
 
 // A border slot's light: an input-transparent rect in the scene's light layer
