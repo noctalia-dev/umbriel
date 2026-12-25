@@ -55,13 +55,7 @@ namespace umbriel {
   namespace cursor_detail {
     // Panels (top/overlay) keep working inside the overview. Background- and bottom-layer surfaces are part of the
     // inert backdrop behind the filmstrip, so their clicks belong to the overview instead.
-    bool overviewPassthroughLayer(const LayerSurface* layer) {
-      if (layer == nullptr) {
-        return false;
-      }
-      const uint32_t which = layer->layerSurface()->current.layer;
-      return which == ZWLR_LAYER_SHELL_V1_LAYER_TOP || which == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
-    }
+    bool overviewPassthroughLayer(const LayerSurface* layer) { return layer != nullptr && layer->isPanelLayer(); }
 
     bool isXdgPopupSurface(wlr_surface* surface) {
       return surface != nullptr && wlr_xdg_popup_try_from_wlr_surface(wlr_surface_get_root_surface(surface)) != nullptr;

@@ -571,6 +571,18 @@ overview_search_server_c = custom_target(
   output: 'umbriel-overview-search-v1-server-protocol.c',
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
+overview_search_client_h = custom_target(
+  'umbriel-overview-search-v1-client-protocol.h',
+  input: overview_search_xml,
+  output: 'umbriel-overview-search-v1-client-protocol.h',
+  command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
+)
+overview_search_protocol_c = custom_target(
+  'umbriel-overview-search-v1-protocol.c',
+  input: overview_search_xml,
+  output: 'umbriel-overview-search-v1-protocol.c',
+  command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+)
 shell_material_xml = files('protocols/umbriel-shell-material-v1.xml')
 shell_material_server_h = custom_target(
   'umbriel-shell-material-v1-server-protocol.h',

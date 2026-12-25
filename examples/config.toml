@@ -633,6 +633,18 @@ blur_popups = true
 match.namespace = "^noctalia-(notification|dock|panel|attached-panel|osd)$"
 blur_optimized = false
 
+# Focus a launcher when typing in the interactive overview (open, not
+# already closing). Map its layer surface with keyboard interactivity "none"
+# and switch it to "on_demand", or map it directly with "on_demand" while the
+# interactive overview is open; typing in the overview then focuses it and
+# forwards the character. It must be on the output under the pointer. Outside
+# the interactive overview, "on_demand" still takes focus when it maps. Bound
+# keybinds, global shortcuts, overview shortcut-badge keys, overview
+# navigation keys, and a shell's alphanumeric overview search take precedence.
+# [[layer_rule]]
+# match.namespace = "^my-launcher$"
+# focus_on_type_in_overview = true
+
 # ==============================================================================
 # Overview
 # Built-in overview and animation values are used. The top-left hot corner opens

@@ -1420,6 +1420,7 @@ UMBRIEL_TEST(layerRulesMergeMatchingFieldsInOrder) {
   first.blur = true;
   first.ignoreAlpha = 0.2;
   first.blockCapture = true;
+  first.focusOnTypeInOverview = true;
   config.layerRules.push_back(std::move(first));
 
   LayerRule second;
@@ -1427,6 +1428,7 @@ UMBRIEL_TEST(layerRulesMergeMatchingFieldsInOrder) {
   second.ignoreAlpha = 0.75;
   second.optimized = true;
   second.blockCapture = false;
+  second.focusOnTypeInOverview = false;
   config.layerRules.push_back(std::move(second));
 
   const auto resolved = umbriel::resolveLayerRules(config, "panel", umbriel::LayerShellLayer::Top, 0);
@@ -1434,12 +1436,14 @@ UMBRIEL_TEST(layerRulesMergeMatchingFieldsInOrder) {
   CHECK(resolved.ignoreAlpha && *resolved.ignoreAlpha == 0.75);
   CHECK(resolved.optimized && *resolved.optimized);
   CHECK(resolved.blockCapture && !*resolved.blockCapture);
+  CHECK(resolved.focusOnTypeInOverview && !*resolved.focusOnTypeInOverview);
 
   const auto unmatched = umbriel::resolveLayerRules(config, "wallpaper", umbriel::LayerShellLayer::Top, 0);
   CHECK(!unmatched.blur);
   CHECK(!unmatched.ignoreAlpha);
   CHECK(!unmatched.optimized);
   CHECK(!unmatched.blockCapture);
+  CHECK(!unmatched.focusOnTypeInOverview);
 
   LayerRule blank;
   blank.namespacePatterns.add("^$");
@@ -1473,6 +1477,7 @@ UMBRIEL_TEST(layerRulesMatchLayerAndStartupSelectors) {
   topPanel.namespacePatterns.add("^panel$");
   topPanel.matchLayer = umbriel::LayerShellLayer::Top;
   topPanel.blur = true;
+  topPanel.focusOnTypeInOverview = true;
   config.layerRules.push_back(std::move(topPanel));
 
   LayerRule duringStartup;
@@ -1483,13 +1488,30 @@ UMBRIEL_TEST(layerRulesMatchLayerAndStartupSelectors) {
   const auto topAtStartup = umbriel::resolveLayerRules(config, "panel", umbriel::LayerShellLayer::Top, 0);
   CHECK(topAtStartup.blur && *topAtStartup.blur);
   CHECK(topAtStartup.optimized && *topAtStartup.optimized);
+  CHECK(topAtStartup.focusOnTypeInOverview.value_or(false));
 
-  CHECK(!umbriel::resolveLayerRules(config, "panel", umbriel::LayerShellLayer::Overlay, 0).blur);
+  const auto overlayAtStartup = umbriel::resolveLayerRules(config, "panel", umbriel::LayerShellLayer::Overlay, 0);
+  CHECK(!overlayAtStartup.blur);
+  CHECK(!overlayAtStartup.focusOnTypeInOverview.has_value());
 
   const auto afterStartup =
       umbriel::resolveLayerRules(config, "panel", umbriel::LayerShellLayer::Top, umbriel::kStartupRuleDurationMs);
   CHECK(afterStartup.blur && *afterStartup.blur);
   CHECK(!afterStartup.optimized);
+
+  LayerRule startupLauncher;
+  startupLauncher.namespacePatterns.add("^startup-launcher$");
+  startupLauncher.matchAtStartup = true;
+  startupLauncher.focusOnTypeInOverview = true;
+  config.layerRules.push_back(std::move(startupLauncher));
+
+  const auto launcherAtStartup =
+      umbriel::resolveLayerRules(config, "startup-launcher", umbriel::LayerShellLayer::Overlay, 0);
+  CHECK(launcherAtStartup.focusOnTypeInOverview.value_or(false));
+  const auto launcherAfterStartup = umbriel::resolveLayerRules(
+      config, "startup-launcher", umbriel::LayerShellLayer::Overlay, umbriel::kStartupRuleDurationMs
+  );
+  CHECK(!launcherAfterStartup.focusOnTypeInOverview.has_value());
 }
 
 UMBRIEL_TEST(layerRuleStartupBoundaryFlipsForExistingSurface) {

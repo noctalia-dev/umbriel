@@ -1,14 +1,16 @@
 // Maps a top exclusive zone, a full-output background layer when the height is zero, or a 200x200 bottom-layer or
 // red overlay-layer square. It stays mapped until that output closes the layer surface. `keyboard=none|on-demand|
-// exclusive` picks the layer surface's keyboard interactivity, and every keyboard enter and leave the surface receives
-// is logged. `release-on-escape` drops the interactivity to none when Escape is released. `popup-on-click` behaves like
-// a bar opening a menu: the first left press switches the layer to on-demand and opens a grabbing xdg_popup.
-// `popup-on-release` batches the release until the pointer frame and anchors its menu at the last valid position.
+// exclusive` picks the layer surface's keyboard interactivity, `namespace=<name>` picks the layer namespace instead
+// of the fixture's default, and every keyboard enter and leave the surface receives is logged. `release-on-escape`
+// drops the interactivity to none when Escape is released. `popup-on-click` behaves like a bar opening a menu: the
+// first left press switches the layer to on-demand and opens a grabbing xdg_popup. `popup-on-release` batches the
+// release until the pointer frame and anchors its menu at the last valid position.
 // `popup-color=<ARGB>` paints that menu in a premultiplied colour, so a translucent menu can show what lies below it.
 // LAYER_CONTROL enables stdin commands: frames LABEL COUNT, color LABEL AARRGGBB, child-color LABEL AARRGGBB,
 // blur LABEL [X Y WIDTH HEIGHT]... commits a region, with no rectangles clearing it.
-// child-move LABEL X Y, and margins LABEL TOP RIGHT BOTTOM LEFT. Each prints done after its frame callbacks arrive.
-// unmap LABEL and map LABEL unmap the surface and map it again; they print nothing.
+// child-move LABEL X Y, margins LABEL TOP RIGHT BOTTOM LEFT, and keyboard LABEL none|on-demand|exclusive. Each prints
+// done after its frame callbacks arrive. unmap LABEL and map LABEL unmap the surface and map it again; they print
+// nothing.
 // popup-resize LABEL WIDTH HEIGHT overlaps two reposition requests and waits for its own token before redrawing.
 // `commit-on-stdin` prints waiting and holds the initial commit until a line arrives on stdin, so a check can map the
 // surface right after another request, as a shell OSD does.
@@ -28,6 +30,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <format>
 #include <memory>
 #include <optional>
 #include <poll.h>
@@ -100,6 +103,7 @@ namespace {
     bool closed = false;
     bool failed = false;
     uint32_t fillColor = 0xFF202020;
+    std::string layerNamespace = "umbriel-output-restore-regression";
     std::optional<uint32_t> popupColor;
     bool logConfigures = false;
     bool releaseOnEscape = false;
@@ -285,6 +289,23 @@ namespace {
       int left = 0;
       command >> top >> right >> bottom >> left;
       zwlr_layer_surface_v1_set_margin(state.layerSurface, top, right, bottom, left);
+    } else if (action == "keyboard") {
+      std::string mode;
+      command >> mode;
+      uint32_t interactivity = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
+      if (mode == "none") {
+        interactivity = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
+      } else if (mode == "on-demand") {
+        interactivity = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND;
+      } else if (mode == "exclusive") {
+        interactivity = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE;
+      } else {
+        command.setstate(std::ios::failbit);
+      }
+      if (!command.fail()) {
+        state.keyboardInteractivity = interactivity;
+        zwlr_layer_surface_v1_set_keyboard_interactivity(state.layerSurface, interactivity);
+      }
     } else if (action == "popup-resize") {
       int width = 0;
       int height = 0;
@@ -375,7 +396,15 @@ namespace {
   };
 
   void keyboardKeymap(void*, wl_keyboard*, uint32_t, int32_t fd, uint32_t) { close(fd); }
-  void keyboardEnter(void*, wl_keyboard*, uint32_t, wl_surface*, wl_array*) { std::println("keyboard-enter"); }
+  void keyboardEnter(void*, wl_keyboard*, uint32_t, wl_surface*, wl_array* keys) {
+    const size_t count = keys->size / sizeof(uint32_t);
+    std::string line = std::format("keyboard-enter keys={}", count);
+    const auto* codes = static_cast<const uint32_t*>(keys->data);
+    for (size_t index = 0; index < count; ++index) {
+      line += std::format(" code={}", codes[index]);
+    }
+    std::println("{}", line);
+  }
   void keyboardLeave(void*, wl_keyboard*, uint32_t, wl_surface*) { std::println("keyboard-leave"); }
   void keyboardKey(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t keyState) {
     std::println("keyboard-key code={} state={}", key, keyState);
@@ -387,7 +416,11 @@ namespace {
       wl_surface_commit(state.surface);
     }
   }
-  void keyboardModifiers(void*, wl_keyboard*, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t) {}
+  void keyboardModifiers(
+      void*, wl_keyboard*, uint32_t, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group
+  ) {
+    std::println("keyboard-modifiers depressed={} latched={} locked={} group={}", depressed, latched, locked, group);
+  }
   void keyboardRepeatInfo(void*, wl_keyboard*, int32_t, int32_t) {}
 
   constexpr int kPopupSize = 80;
@@ -628,8 +661,8 @@ int main(int argc, char** argv) {
     std::println(
         "usage: layer-client <output> <exclusive-size-or-zero-background> [bottom-layer|overlay-layer] "
         "[log-configures] [commit-on-stdin] "
-        "[keyboard=none|on-demand|exclusive] [release-on-escape] [popup-on-click|popup-on-release] "
-        "[popup-color=<ARGB>] [exclusive-edge=top|bottom|left|right]"
+        "[keyboard=none|on-demand|exclusive] [namespace=<name>] [release-on-escape] "
+        "[popup-on-click|popup-on-release] [popup-color=<ARGB>] [exclusive-edge=top|bottom|left|right]"
     );
     return EXIT_FAILURE;
   }
@@ -658,6 +691,12 @@ int main(int argc, char** argv) {
       state.keyboardInteractivity = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND;
     } else if (option == "keyboard=exclusive") {
       state.keyboardInteractivity = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE;
+    } else if (option.starts_with("namespace=")) {
+      state.layerNamespace = option.substr(std::strlen("namespace="));
+      if (state.layerNamespace.empty()) {
+        std::println(stderr, "layer-client: namespace must not be empty");
+        return EXIT_FAILURE;
+      }
     } else if (option == "release-on-escape") {
       state.releaseOnEscape = true;
     } else if (option == "commit-on-stdin") {
@@ -744,7 +783,7 @@ int main(int argc, char** argv) {
   }
   state.surface = wl_compositor_create_surface(state.compositor);
   state.layerSurface = zwlr_layer_shell_v1_get_layer_surface(
-      state.layerShell, state.surface, (*selected)->resource, layer, "umbriel-output-restore-regression"
+      state.layerShell, state.surface, (*selected)->resource, layer, state.layerNamespace.c_str()
   );
   zwlr_layer_surface_v1_add_listener(state.layerSurface, &kLayerSurfaceListener, &state);
   if (state.keyboardInteractivity != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE) {

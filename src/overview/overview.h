@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -146,6 +147,9 @@ namespace umbriel {
     void handleTouchpadAxis(wlr_pointer* pointer, bool vertical, double delta, uint32_t timeMsec, double lx, double ly);
     void handleTouchpadFrame();
     bool handleFallbackKey(uint32_t keysym, uint32_t modifiers);
+    // The topmost mapped overlay or top layer surface that takes focus when typing these keys in the interactive
+    // overview, if any.
+    LayerSurface* focusOnTypeTarget(std::span<const uint32_t> keysyms) const;
     // Clear pending badge input for directional focus while interactive. Configured
     // actions retain their regular handlers throughout the closing animation.
     bool handleKeybindAction(KeybindAction action);

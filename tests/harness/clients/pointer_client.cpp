@@ -5,7 +5,9 @@
 // move-release <x> <y> <button> sends motion and release together, without a roundtrip between them
 // click <button> press and release (button is an evdev BTN_* code) press <button> release <button> notch <dir> one
 // vertical wheel notch, -1 up / 1 down notch-horizontal <dir> the same notch on the horizontal wheel axis, -1 left /
-// 1 right mod <name|none> hold one modifier (shift, control, alt, or logo) tap <key> press and release one evdev key
+// 1 right mod <name|none> hold one modifier (shift, control, alt, or logo) lock <name|none> hold one locked modifier
+// group <n> select an XKB layout group. Each modifier or group command clears the other masks and layout group.
+// tap <key> press and release one evdev key
 // pause <ms> keep the pointer connection and current input state. Commands run in order, each followed by a frame and
 // a roundtrip so the compositor has processed one before the next is sent.
 // axis <horizontal|vertical> <delta> sends smooth finger input; axis-stop <horizontal|vertical> ends it.
@@ -257,7 +259,12 @@ int main(int argc, char** argv) {
   };
 
   const bool needsKeyboard = std::ranges::any_of(args, [](const std::string& command) {
-    return command == "mod" || command == "tap" || command == "key-press" || command == "key-release";
+    return command == "mod"
+        || command == "lock"
+        || command == "group"
+        || command == "tap"
+        || command == "key-press"
+        || command == "key-release";
   });
   VirtualKeyboard keyboard;
   if (needsKeyboard && !initializeKeyboard(keyboard, state, display)) {
@@ -355,6 +362,11 @@ int main(int argc, char** argv) {
       zwp_virtual_keyboard_v1_modifiers(
           keyboard.protocol, command == "mod" ? mask : 0, 0, command == "lock" ? mask : 0, 0
       );
+    } else if (command == "group") {
+      needs(1);
+      const auto group = static_cast<uint32_t>(std::stoul(args[i + 1]));
+      i += 1;
+      zwp_virtual_keyboard_v1_modifiers(keyboard.protocol, 0, 0, 0, group);
     } else if (command == "tap" || command == "key-press" || command == "key-release") {
       needs(1);
       const auto key = static_cast<uint32_t>(std::stoi(args[i + 1].c_str()));

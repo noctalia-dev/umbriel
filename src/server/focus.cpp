@@ -427,6 +427,15 @@ namespace umbriel {
       layer->focus();
       return;
     }
+    // A layer that lost keyboard interactivity must not keep the seat while the overview owns the keyboard. Focusing
+    // a window during the overview updates its chrome without sending a seat enter, so clear the stale layer first.
+    if (const Overview* overview = m_server.overview(); overview != nullptr && overview->active()) {
+      wlr_surface* focusedSurface = m_server.seat()->wlr()->keyboard_state.focused_surface;
+      if (LayerSurface* layer = LayerSurface::fromSurface(focusedSurface);
+          layer != nullptr && !layer->acceptsKeyboard()) {
+        clearKeyboardFocus();
+      }
+    }
     // A window chosen under a released exclusive layer wins over the pointer output's workspace focus, unless a
     // window took the keyboard meanwhile.
     if (View::fromSurface(m_server.seat()->wlr()->keyboard_state.focused_surface) == nullptr) {

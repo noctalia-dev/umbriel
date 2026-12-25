@@ -2604,6 +2604,45 @@ UMBRIEL_TEST(layerMatchersLoadLayerAndStartup) {
   CHECK(store.config().layerRules.empty());
 }
 
+UMBRIEL_TEST(layerFocusOnTypeInOverviewLoadsAndResolves) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  using Layer = umbriel::LayerShellLayer;
+
+  const auto defaults = umbriel::resolveLayerRules(umbriel::Config{}, "launcher", Layer::Overlay, 0);
+  CHECK(!defaults.focusOnTypeInOverview.has_value());
+  CHECK(!defaults.focusOnTypeInOverview.value_or(false));
+
+  file.write("[[layer_rule]]\nmatch.namespace = \"^launcher$\"\nfocus_on_type_in_overview = true\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().layerRules.size(), size_t{1});
+  CHECK(store.config().layerRules[0].focusOnTypeInOverview == true);
+  CHECK(!containsDiagnostic(store, "focus_on_type_in_overview"));
+  CHECK(
+      umbriel::resolveLayerRules(store.config(), "launcher", Layer::Overlay, 0).focusOnTypeInOverview.value_or(false)
+  );
+  CHECK(!umbriel::resolveLayerRules(store.config(), "other", Layer::Overlay, 0).focusOnTypeInOverview.has_value());
+
+  file.write("[[layer_rule]]\nmatch.namespace = \"^launcher$\"\nfocus_on_type_in_overview = \"yes\"\n");
+  CHECK(store.reload().success);
+  CHECK(containsDiagnostic(store, "focus_on_type_in_overview (expected boolean)"));
+  CHECK_EQ(store.config().layerRules.size(), size_t{1});
+  CHECK(!store.config().layerRules[0].focusOnTypeInOverview.has_value());
+
+  umbriel::LayerRule layerRuleA;
+  umbriel::LayerRule layerRuleB;
+  CHECK(layerRuleA == layerRuleB);
+  layerRuleA.focusOnTypeInOverview = true;
+  CHECK(layerRuleA != layerRuleB);
+
+  umbriel::ResolvedLayerRule first;
+  umbriel::ResolvedLayerRule second;
+  CHECK(first == second);
+  first.focusOnTypeInOverview = true;
+  CHECK(first != second);
+}
+
 UMBRIEL_TEST(windowStateMatchersLoadBooleans) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();

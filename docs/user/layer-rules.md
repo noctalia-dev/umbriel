@@ -82,7 +82,21 @@ A layer surface declares its own keyboard interactivity through the layer-shell 
 
 Launchers and panels with search fields commonly use `on_demand`.
 
-While a fullscreen window covers an entire output, top-layer surfaces on that output remain underneath it and cannot receive keyboard focus, including with `exclusive` interactivity. While a scratchpad with no fullscreen window is shown over it, top layers draw above both and can receive keyboard input. When fullscreen content scrolls partly or completely off-screen, top layers are drawn above it and can receive keyboard input. Overlay-layer surfaces can still take focus over fullscreen. Once a top-layer surface is uncovered, an `exclusive` one takes keyboard focus back; an `on_demand` one waits to be clicked.
+In the interactive overview (open, not already closing), `focus_on_type_in_overview` makes an `on_demand` surface take keyboard focus when the user starts typing, forwarding the triggering key and its modifiers. Only mapped `overlay` and `top` surfaces on the output under the pointer are considered, and the topmost matching surface wins; a surface that already holds the keyboard keeps it.
+
+| Key                         | Type | Description                                                                        |
+| --------------------------- | ---- | ---------------------------------------------------------------------------------- |
+| `focus_on_type_in_overview` | bool | Focus this `on_demand` layer surface when typing in the overview; default `false`. |
+
+This is intended for launchers with "type to search". Map the surface with keyboard interactivity `none`, switch it to `on_demand`, and commit. The surface then waits unfocused; typing in the overview focuses it and forwards the character. Mapping directly with `on_demand` while the overview is interactive also waits for typing instead of taking focus immediately; outside the interactive overview, `on_demand` still takes focus when it maps. Only the output under the pointer is searched, so move the pointer to the monitor holding the launcher before typing. To release focus back to the overview, set keyboard interactivity to `none`, commit, then set it back to `on_demand` and commit again. Bound keybinds, global shortcuts, overview shortcut-badge keys, overview navigation keys, and a shell's alphanumeric overview search take precedence and do not focus the layer.
+
+```toml
+[[layer_rule]]
+match.namespace = "^my-launcher$"
+focus_on_type_in_overview = true
+```
+
+While the overview is interactive, it hides the fullscreen root, so top layers draw above it and can receive input; a matching `top` surface can therefore take focus-on-type even when a fullscreen window covered the output before the overview opened. Once the overview starts closing, the fullscreen coverage policy applies again. While a fullscreen window covers an entire output outside the overview, top-layer surfaces on that output remain underneath it and cannot receive keyboard focus, including with `exclusive` interactivity. While a scratchpad with no fullscreen window is shown over it, top layers draw above both and can receive keyboard input. When fullscreen content scrolls partly or completely off-screen, top layers are drawn above it and can receive keyboard input. Overlay-layer surfaces can still take focus over fullscreen. Once a top-layer surface is uncovered, an `exclusive` one takes keyboard focus back; an `on_demand` one waits to be clicked.
 
 ## Dim behind
 

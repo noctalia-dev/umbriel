@@ -658,11 +658,17 @@ global_shortcuts_client = executable(
   ['harness/clients/global_shortcuts_client.cpp', global_shortcuts_client_h],
   dependencies: [umbriel_core_dep],
 )
+overview_search_client = executable(
+  'overview-search-client',
+  ['harness/clients/overview_search_client.cpp', overview_search_client_h, overview_search_protocol_c],
+  dependencies: [wayland_client_dep],
+)
 
 harness_client_targets = [
   input_capture_compositor,
   input_capture_client,
   global_shortcuts_client,
+  overview_search_client,
   color_feedback_client,
   background_effect_client,
   pixel_probe,
