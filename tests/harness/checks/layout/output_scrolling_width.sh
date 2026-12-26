@@ -54,6 +54,7 @@ center_underfull_strip = false
 [output.HEADLESS-1]
 position = [0, 0]
 layout.scrolling.default_extent_fraction = 0.25
+layout.scrolling.underfull_strip_align = "end"
 
 [output.HEADLESS-2]
 position = [1280, 0]
@@ -76,6 +77,14 @@ wait_for_window output-width-left 320 HEADLESS-1
 spawn_client output-width-right-old
 wait_for_window output-width-right-old 960 HEADLESS-2
 
+# The left strip rests against the seam. Reloading the output rule moves the mapped column.
+"$UMBRIEL" settle > /dev/null
+window_state output-width-left | jq -e '.[0].x + .[0].w == 1280'
+sed -i 's/^layout.scrolling.underfull_strip_align = "end"$/layout.scrolling.underfull_strip_align = "start"/' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+"$UMBRIEL" settle > /dev/null
+window_state output-width-left | jq -e '.[0].x == 0'
+
 # Updating HEADLESS-2 to 0.625 must refresh the existing workspace's resolved
 # config. The old column retains its owned width, while the next one starts at
 # exactly 800 pixels.
@@ -90,3 +99,10 @@ wait_for_window output-width-right-old 960 HEADLESS-2
 wait_for_window output-width-left 320 HEADLESS-1
 
 echo "per-output scrolling defaults sized new columns at 320, 960, then 800 after reload without resizing existing columns"
+
+# A horizontal workspace axis makes the strip vertical, so the same end rule anchors the bottom.
+sed -i '/^\[output.HEADLESS-1\]$/a workspace_axis = "horizontal"
+  s/^layout\.scrolling\.underfull_strip_align = "start"$/layout.scrolling.underfull_strip_align = "end"/' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+"$UMBRIEL" settle > /dev/null
+window_state output-width-left | jq -e '.[0].y > 0 and .[0].y + .[0].h == 720'

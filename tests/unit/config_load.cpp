@@ -827,6 +827,50 @@ UMBRIEL_TEST(scrollingDefaultExtentIsOptional) {
   CHECK(!store.config().layout.scrolling.defaultExtentFraction.has_value());
 }
 
+UMBRIEL_TEST(underfullAlignmentOverridesCenteringWithinEachScope) {
+  using umbriel::UnderfullStripAlign;
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  const auto alignment = [&] { return umbriel::resolveGlobalLayout(store.config()).scrolling.underfullStrip; };
+
+  file.write("[layout.scrolling]\ncenter_underfull_strip = false\n");
+  CHECK(store.reload().success);
+  CHECK(alignment() == UnderfullStripAlign::Start);
+  CHECK(!containsDiagnostic(store, "center_underfull_strip"));
+
+  file.write(R"(
+[layout.scrolling]
+underfull_strip_align = "end"
+center_underfull_strip = true
+
+[[workspace]]
+name = "dev"
+layout.scrolling.center_underfull_strip = false
+
+[[workspace]]
+name = "chat"
+layout.scrolling.center_underfull_strip = false
+layout.scrolling.underfull_strip_align = "center"
+)");
+  CHECK(store.reload().success);
+  CHECK(alignment() == UnderfullStripAlign::End);
+  CHECK(!containsDiagnostic(store, "underfull"));
+  CHECK(
+      umbriel::resolveWorkspaceLayout(store.config(), {}, "dev", 0).scrolling.underfullStrip
+      == UnderfullStripAlign::Start
+  );
+  CHECK(
+      umbriel::resolveWorkspaceLayout(store.config(), {}, "chat", 1).scrolling.underfullStrip
+      == UnderfullStripAlign::Center
+  );
+
+  file.write("[layout.scrolling]\ncenter_underfull_strip = false\nunderfull_strip_align = \"left\"\n");
+  CHECK(store.reload().success);
+  CHECK(containsDiagnostic(store, "underfull_strip_align"));
+  CHECK(alignment() == UnderfullStripAlign::Start);
+}
+
 UMBRIEL_TEST(outputScrollingDefaultExtentUsesNarrowLayoutScope) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
