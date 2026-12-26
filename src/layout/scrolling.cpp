@@ -24,6 +24,7 @@ namespace umbriel {
       struct Row {
         LayoutMemberId member = 0;
         double heightWeight = 1.0;
+        double rememberedExtent = 0.0;
       };
 
       struct SavedColumn {
@@ -62,6 +63,20 @@ namespace umbriel {
       }
       if (column.rememberedScrollingExtents.size() > column.views.size()) {
         column.rememberedScrollingExtents.resize(column.views.size());
+      }
+    }
+
+    double normalExtent(const Column& column) {
+      return column.savedWidthFrac > 0.0 ? column.savedWidthFrac : column.widthFrac;
+    }
+
+    // Rows already in a destination remember the width it had before another row joined it.
+    void rememberUnsetExtents(Column& column, double extent) {
+      ensureRememberedExtentCount(column);
+      for (double& remembered : column.rememberedScrollingExtents) {
+        if (remembered <= 0.0) {
+          remembered = extent;
+        }
       }
     }
 
@@ -350,6 +365,8 @@ namespace umbriel {
         saved.rows.push_back({
             .member = id,
             .heightWeight = row < column.heightWeights.size() ? column.heightWeights[row] : 1.0,
+            .rememberedExtent =
+                row < column.rememberedScrollingExtents.size() ? column.rememberedScrollingExtents[row] : 0.0,
         });
       }
       snapshot->columns.push_back(std::move(saved));
@@ -400,7 +417,7 @@ namespace umbriel {
         if (view != nullptr) {
           column.views.push_back(view);
           column.heightWeights.push_back(row.heightWeight);
-          column.rememberedScrollingExtents.push_back(0.0);
+          column.rememberedScrollingExtents.push_back(row.rememberedExtent);
         } else {
           // A member that did not come back leaves its row the way a close does.
           column.tabs.rowErased(column.views.size());
@@ -714,7 +731,7 @@ namespace umbriel {
     Column& source = m_columns[static_cast<size_t>(sourceColumn)];
     Column& destination = m_columns[static_cast<size_t>(destinationColumn)];
     // Remember width for later expel
-    const double rememberedExtent = source.savedWidthFrac > 0 ? source.savedWidthFrac : source.widthFrac;
+    const double rememberedExtent = normalExtent(source);
     const int row = rowOf(view);
     if (row < 0) {
       return false;
@@ -723,6 +740,7 @@ namespace umbriel {
     // Joining a tab group adds no unit, so only a row of its own claims the column's free space. Its old weight was a
     // share of another column, so it joins as a new window does.
     const JoinPoint join = joinPoint(destination);
+    rememberUnsetExtents(destination, normalExtent(destination));
     const double insertedWeight =
         join.group ? erased.heightWeight : claimInsertWeight(destination, static_cast<int>(join.row), 1.0);
     insertRow(destination, join.row, view, insertedWeight, rememberedExtent, join.group);
@@ -748,7 +766,7 @@ namespace umbriel {
       return false;
     }
     // The row keeps the extent it was pulled from, so a later expel restores the column it came out of.
-    const double rememberedExtent = source.savedWidthFrac > 0 ? source.savedWidthFrac : source.widthFrac;
+    const double rememberedExtent = normalExtent(source);
     const ErasedRow erased = eraseRow(source, static_cast<size_t>(row));
     if (source.views.empty()) {
       m_columns.erase(m_columns.begin() + sourceColumn);
@@ -757,6 +775,7 @@ namespace umbriel {
       }
     }
     Column& destination = m_columns[static_cast<size_t>(destinationColumn)];
+    rememberUnsetExtents(destination, normalExtent(destination));
     // The focused row's place in the stack is the anchor: a tab takes the pulled window beside it as another tab, and
     // any other row takes it as the row directly below. Focus stays where it was either way.
     const int focusRow = rowOf(view);
@@ -784,11 +803,12 @@ namespace umbriel {
     if (row < 0) {
       return false;
     }
+    const double sourceExtent = normalExtent(source);
     const ErasedRow erased = eraseRow(source, static_cast<size_t>(row));
-    // A row consumed from its own column expels back to the extent it had there.
+    // A row consumed from its own column expels back to the extent it had there. A row without a remembered extent
+    // keeps the width of the column it splits from.
     Column column;
-    column.widthFrac = erased.rememberedExtent > 0.0 ? erased.rememberedExtent
-                                                     : m_config->scrolling.defaultExtentFraction.value_or(0.5);
+    column.widthFrac = erased.rememberedExtent > 0.0 ? erased.rememberedExtent : sourceExtent;
     insertRow(column, 0, view, 1.0, 0.0);
     if (opensTabbed()) {
       column.tabs.form(0, 1, 0);
