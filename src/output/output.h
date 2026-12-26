@@ -30,6 +30,7 @@ struct wlr_buffer;
 struct wlr_output_layout_output;
 struct wlr_scene_rect;
 struct wlr_scene_output;
+struct wlr_scene_output_state_options;
 struct wlr_scene_optimized_blur;
 struct wlr_scene_tree;
 struct wlr_surface;
@@ -50,6 +51,7 @@ namespace umbriel {
   class View;
   class WorkspaceGroup;
   struct OutputIdentity;
+  struct Config;
   struct OutputRule;
 
   class Output {
@@ -81,6 +83,7 @@ namespace umbriel {
     wlr_box layoutBox() const;
     wlr_box usableArea() const;
     WorkspaceGroup* workspaceGroup() const { return m_workspaceGroup.get(); }
+    void applyWorkspaceReveal(wlr_scene_output_state_options& options) const;
     // True from the moment any view starts entering fullscreen until its client
     // has committed the exit. Output-wide fullscreen policies such as HDR and
     // VRR must cover both transitions.
@@ -89,6 +92,8 @@ namespace umbriel {
     bool hasFullscreenViewOnAnyWorkspace() const;
     // Fullscreen stacking and top-layer keyboard priority share the same presentation state.
     bool fullscreenAboveTopLayer() const { return m_fullscreenAboveTopLayer; }
+    bool topLayerAboveScratchpad() const { return m_topLayerAboveScratchpad; }
+    void setTopLayerAboveScratchpad(bool above);
 
     void arrangeLayers();
     // Record that something on this output became stale; flushed at the top of the next frame. Schedules that frame, so
@@ -116,6 +121,9 @@ namespace umbriel {
     unsigned effectEligible() const;
     void onGammaChanged(wlr_gamma_control_v1* control);
     [[nodiscard]] bool applyOutputState();
+    void stagePreview(const Config& candidate);
+    void stageRollback();
+    void finishPreview();
     // Adopt a successfully committed wlr-output-management state in two
     // phases. Logical state changes first so callbacks cannot revive a
     // disabled output, then layout membership changes after transient UI has
@@ -203,13 +211,6 @@ namespace umbriel {
     void resetTearingState();
     void applyDirectScanoutConfig();
     void applyCursorConfig();
-    // Compare the live hardware cursor against the snapshot and, when it
-    // changed and a cursor-metadata consumer wants it, damage the box it left
-    // and the box it entered, so the transition reaches a delivered frame.
-    // Called once per frame, before the needs_frame test, so the frame already
-    // running commits the damage. Single-threaded, non-blocking, bounded per
-    // output.
-    bool paceCursorPlaneTransition();
 #ifdef UMBRIEL_HARNESS
     // Harness-only: synthesize the plane sample a headless backend cannot produce.
     void setSyntheticPlaneCursorForTest(
@@ -255,6 +256,8 @@ namespace umbriel {
     static int onDirectScanoutTimer(void* data);
 
     void handleFrame();
+    // Damage transitions needed by cursor-metadata capture. Return true only for deferrable motion.
+    bool sampleCursorPlaneMotion(CursorPlaneState& previous);
     void updateFullscreenStack();
     bool fullscreenCoversOutput() const;
     void handleRequestState(void* data);
@@ -298,6 +301,9 @@ namespace umbriel {
 
     Server* m_server = nullptr;
     wlr_output* m_output = nullptr;
+    struct Preview;
+    std::unique_ptr<Preview> m_preview;
+    const OutputRule* outputRule() const;
     float m_defaultScale = 1.0F;
     std::optional<HdrStaticMetadata> m_hdrStaticMetadata;
     std::optional<float> m_runtimeSdrWhite;
@@ -339,7 +345,9 @@ namespace umbriel {
     bool m_softwareCursorLocked = false;
     bool m_animationRenderLocked = false;
     bool m_fullscreenAboveTopLayer = false;
+    bool m_topLayerAboveScratchpad = false;
     CursorPlaneState m_lastCursorPlane{};
+    VrrCursorPacing m_vrrCursorPacing;
 #ifdef UMBRIEL_HARNESS
     std::optional<CursorPlaneState> m_syntheticPlaneCursor;
 #endif

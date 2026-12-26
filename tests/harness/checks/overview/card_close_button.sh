@@ -17,6 +17,10 @@ target.mkdir(parents=True)
 shutil.copyfile(root / sys.argv[2] / 'cursors/default', target / 'default')
 chunk = struct.pack('<9I', 36, 0xFFFD0002, 24, 1, 7, 7, 0, 0, 0) + struct.pack('<I', 0xFF00FF00) * 49
 (target / 'pointer').write_bytes(struct.pack('<4I', 0x72756358, 16, 0x00010000, 1) + struct.pack('<3I', 0xFFFD0002, 24, 28) + chunk)
+resize = struct.pack('<9I', 36, 0xFFFD0002, 24, 1, 11, 11, 0, 0, 0) + struct.pack('<I', 0xFFFF0000) * 121
+resize_bytes = struct.pack('<4I', 0x72756358, 16, 0x00010000, 1) + struct.pack('<3I', 0xFFFD0002, 24, 28) + resize
+for name in ('e-resize', 'w-resize', 'n-resize', 's-resize', 'ne-resize', 'nw-resize', 'se-resize', 'sw-resize', 'right_side'):
+    (target / name).write_bytes(resize_bytes)
 PY
 sed -i 's/^theme = .*/theme = "card-close"/' "$UMBRIEL_CONFIG"
 cat >> "$UMBRIEL_CONFIG" <<'EOF'
@@ -38,6 +42,8 @@ background_tint = "#000000FF"
 workspace_background = "#000000FF"
 [overview]
 titles = false
+[input]
+tiled_edge_resize = true
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
@@ -46,8 +52,26 @@ for _ in $(seq 60); do
   [[ $("$UMBRIEL" windows --json | jq 'length') -eq 1 ]] && break
   sleep 0.1
 done
+"$UMBRIEL" settle
+read -r wx wy ww wh < <("$UMBRIEL" windows --json | jq -r '.[0] | "\(.x) \(.y) \(.w) \(.h)"')
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move "$((wx + ww))" "$((wy + wh / 2))"
+"$UMBRIEL" settle
+if [[ $("$UMBRIEL" cursor-state --json | jq -r '.image.texture_width') != 11 ]]; then
+  echo "tiled_edge_resize did not show resize cursor before overview: $("$UMBRIEL" cursor-state --json)"
+  exit 1
+fi
 "$UMBRIEL" msg overview-open > /dev/null
 "$UMBRIEL" settle
+if [[ $("$UMBRIEL" cursor-state --json | jq -r '.image.texture_width') == 11 ]]; then
+  echo "resize cursor leaked immediately on overview-open: $("$UMBRIEL" cursor-state --json)"
+  exit 1
+fi
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move "$((wx + ww - 20))" "$((wy + wh / 2 - 20))"
+"$UMBRIEL" settle
+if [[ $("$UMBRIEL" cursor-state --json | jq -r '.image.texture_width') == 11 ]]; then
+  echo "resize cursor leaked into overview after motion: $("$UMBRIEL" cursor-state --json)"
+  exit 1
+fi
 
 button_box() {
   grim "$IMAGE"

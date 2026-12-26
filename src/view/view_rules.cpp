@@ -623,13 +623,21 @@ namespace umbriel {
   }
 
   void View::refreshStateRuleEffects() {
+    // Workspace privacy can change even when every window-rule selector stays the same.
+    refreshCaptureProtection();
     syncMinimizeEligibility();
     if (m_mapped && (m_appliedRuleState != ruleState() || m_appliedRuleOutput != currentOutput())) {
       applyDynamicRules();
     }
+    // Attached dialogs have no layout membership of their own. Their workspace follows this view, including
+    // same-output moves that change neither output nor focus, so refresh their cached rules with the parent.
+    for (View* attachment : m_attachments) {
+      attachment->refreshStateRuleEffects();
+    }
   }
 
   WindowRuleState View::ruleState() const {
+    const Workspace* ruleWorkspace = workspace();
     return {
         .focused = m_borderFocusedState,
         .floating = !m_tiled,
@@ -643,6 +651,12 @@ namespace umbriel {
         .dialog = shellParent() != nullptr,
         .castTarget = m_server->viewCaptured(*this),
         .layout = m_workspace != nullptr ? std::optional{m_workspace->layoutMode()} : std::nullopt,
+        .workspaceName = ruleWorkspace != nullptr && !ruleWorkspace->scratchpad() && ruleWorkspace->named()
+            ? std::optional{ruleWorkspace->name()}
+            : std::nullopt,
+        .workspaceIndex = ruleWorkspace != nullptr && !ruleWorkspace->scratchpad() && ruleWorkspace->attached()
+            ? std::optional{ruleWorkspace->index() + 1}
+            : std::nullopt,
     };
   }
 

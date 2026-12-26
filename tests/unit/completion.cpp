@@ -357,6 +357,17 @@ UMBRIEL_TEST(flagValuesCompleteFromTheMatchingFamily) {
   CHECK(complete({"msg", "workspace-move-to-output", "--window", ""}, values).empty());
 }
 
+UMBRIEL_TEST(screenshotCompletionSeparatesOutputAndCommand) {
+  CompletionValues values;
+  values.outputs = listed({"DP-1"});
+  CHECK_EQ(complete({"msg", "screenshot-output", ""}, values), std::vector<std::string>{"DP-1"});
+  CHECK_EQ(complete({"msg", "screenshot-all", "--"}, values), std::vector<std::string>{"--pipe"});
+  CHECK(complete({"msg", "screenshot-output", "DP-1", "--pipe", "cat", "--"}, values).empty());
+  CompletionOutcome outcome = CompletionOutcome::Candidates;
+  complete({"msg", "screenshot-window", "--pipe", ""}, {}, &outcome);
+  CHECK(outcome == CompletionOutcome::DelegateCommand);
+}
+
 UMBRIEL_TEST(spawnDelegatesToTheShell) {
   // The first tail word is a command name; once it is given, the rest of the line belongs to that command.
   CompletionOutcome outcome = CompletionOutcome::Candidates;
@@ -385,7 +396,10 @@ UMBRIEL_TEST(topLevelFlagsOwnTheirArguments) {
   CHECK(outcome == CompletionOutcome::Delegate);
   complete({"-s", ""}, {}, &outcome);
   CHECK(outcome == CompletionOutcome::DelegateCommand);
-  // The two startup flags may appear in either order, each with one value, and nothing else follows them.
+  complete({"--greeter", ""}, {}, &outcome);
+  CHECK(outcome == CompletionOutcome::Delegate);
+  CHECK(complete({"--greeter", "/usr/bin/pollen-greeter", ""}).empty());
+  // The desktop startup flags may appear in either order, each with one value, and nothing else follows them.
   CHECK_EQ(complete({"-c", "umbriel.toml", ""}), std::vector<std::string>{"-s"});
   CHECK_EQ(complete({"-s", "kitty", ""}), std::vector<std::string>{"-c"});
   CHECK(complete({"-c", "umbriel.toml", "-s", "kitty", ""}).empty());

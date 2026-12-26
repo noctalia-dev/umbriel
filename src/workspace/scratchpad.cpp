@@ -8,6 +8,7 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/effect_registry.h"
+#include "scene/update_batch.h"
 #include "server/server.h"
 #include "view/size_hints.h"
 #include "view/view.h"
@@ -387,7 +388,7 @@ namespace umbriel {
         }
       }
     } else if (group != nullptr && scratchpad.workspace->group() != group) {
-      scratchpad.workspace->transferTo(*group);
+      scratchpad.workspace->transferTo(*group, scratchpad.workspace->index());
     } else if (group == nullptr && scratchpad.workspace != nullptr) {
       // shortcut: parking drops a tiled pad's arrangement; members rejoin in entry order. Upgrade with
       // Layout::captureState if users lose layouts on monitor loss.
@@ -966,10 +967,12 @@ namespace umbriel {
     // The fade follows every shown pad so a non-modal pad can still animate its windows; only a modal pad dims, and it
     // keeps dimming while its backdrop fades out.
     const float currentAlpha = backdropFade(output);
+    const auto blurStrength = static_cast<float>(config().animation.scratchpad.blurStrength);
 
     wlr_box box{};
     wlr_output_layout_get_box(m_server->outputLayout(), output->wlr(), &box);
 
+    const SceneUpdateBatch batch(m_server->scene());
     if (wlr_scene_rect* rect = dimRectFor(output)) {
       if (dim <= 0.0 || currentAlpha <= 0.001F) {
         wlr_scene_node_set_enabled(&rect->node, false);
@@ -995,26 +998,45 @@ namespace umbriel {
         wlr_scene_blur_set_size(blur, box.width, box.height);
         wlr_scene_blur_set_corner_radius(blur, 0);
         wlr_scene_blur_set_alpha(blur, std::clamp(currentAlpha, 0.0F, 1.0F));
+        // The fade moves alpha alone; strength stays independent of it.
+        wlr_scene_blur_set_strength(blur, blurStrength);
         wlr_scene_node_set_enabled(&blur->node, true);
       }
     }
   }
 
   void ScratchpadManager::updateStacking() {
-    const auto overFullscreen = [this](const auto& item) {
-      const auto& [name, scratchpad] = item;
-      if (scratchpad.output == nullptr) {
-        return false;
+    bool anyOverFullscreen = false;
+    for (const auto& output : m_server->outputs()) {
+      const bool fading = animatesOn(output.get());
+      bool topLayerOverScratchpad = false;
+      for (const auto& [name, scratchpad] : m_scratchpads) {
+        if (scratchpad.output != output.get()) {
+          continue;
+        }
+        // A pad fading out stays lifted until it is gone, so it does not drop under the fullscreen window.
+        if (!scratchpad.visible && !fading) {
+          continue;
+        }
+        const auto fullscreenMember = [&](bool presentedOnly) {
+          return std::ranges::any_of(m_entries, [&](const Entry& entry) {
+            return entry.scratchpad == name
+                && entry.view != nullptr
+                && (entry.view->scheduledFullscreen() || entry.view->currentFullscreen())
+                && (!presentedOnly || presents(scratchpad, entry.view));
+          });
+        };
+        const bool holdsFullscreen = fullscreenMember(false);
+        if (output->fullscreenAboveTopLayer() || holdsFullscreen) {
+          anyOverFullscreen = true;
+        }
+        if (scratchpad.visible && output->fullscreenAboveTopLayer() && !fullscreenMember(true)) {
+          topLayerOverScratchpad = true;
+        }
       }
-      // A pad fading out stays lifted until it is gone, so it does not drop under the fullscreen window.
-      return (scratchpad.visible || animatesOn(scratchpad.output))
-          && (scratchpad.output->fullscreenAboveTopLayer() || std::ranges::any_of(m_entries, [&](const Entry& entry) {
-                return entry.scratchpad == name
-                    && entry.view != nullptr
-                    && (entry.view->scheduledFullscreen() || entry.view->currentFullscreen());
-              }));
-    };
-    m_server->sceneRoots().placeScratchpads(std::ranges::any_of(m_scratchpads, overFullscreen));
+      output->setTopLayerAboveScratchpad(topLayerOverScratchpad);
+    }
+    m_server->sceneRoots().placeScratchpads(anyOverFullscreen);
   }
 
   void ScratchpadManager::releaseOutput(Output* output) {
@@ -1448,6 +1470,8 @@ namespace umbriel {
     }
     std::erase(m_hidingViews, view);
 
+    // A hidden pad leaves its windows transparent even after the fade ends (scratchpad/named).
+    view->cancelFadeAnimation();
     view->setInScratchpad(false);
     Output* restoreOutput = target != nullptr && target->attached() ? target->group()->output()
                                                                     : m_server->outputFromName(entry.returnOutput);

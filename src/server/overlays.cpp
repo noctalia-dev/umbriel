@@ -1,6 +1,8 @@
 #include "server/overlays.h"
 
 #include "config/config_diag.h"
+#include "config/keybind_parse.h"
+#include "input/cursor.h"
 #include "scene/cheatsheet.h"
 #include "scene/config_banner.h"
 #include "scene/quit_confirm.h"
@@ -48,16 +50,26 @@ namespace umbriel {
     }
   }
 
-  bool Overlays::dismissForPress(double lx, double ly) {
+  bool Overlays::dismissForPress(double lx, double ly, uint32_t button) {
+    const bool onBanner = m_banner && m_banner->contains(lx, ly);
+    if (!onBanner && !confirmationVisible()) {
+      return false;
+    }
+    if (m_server.cursor()->isPassthrough()) {
+      const auto modifiers = m_server.keyboardModifiers();
+      if (isScreenshotBind(m_server.matchMouseBind(button, modifiers))
+          || isScreenshotBind(m_server.matchMouseBind(button, modifiers, true))) {
+        return false;
+      }
+    }
     // A stray click must not deny desktop control; only Escape does.
     if (confirmationVisible() && m_confirmation->kind() != QuitConfirm::Kind::InputEmulation) {
       m_server.permissions().dismissConfirmation();
     }
-    if (m_banner == nullptr || !m_banner->contains(lx, ly)) {
-      return false;
+    if (onBanner) {
+      m_banner->hide();
     }
-    m_banner->hide();
-    return true;
+    return onBanner;
   }
 
   bool Overlays::hideCheatsheet() {
@@ -77,11 +89,22 @@ namespace umbriel {
     }
   }
 
+  bool Overlays::modalVisible() const {
+    return m_server.selectingRegion() || confirmationVisible() || cheatsheetVisible();
+  }
+
   bool Overlays::cheatsheetVisible() const { return m_cheatsheet != nullptr && m_cheatsheet->visible(); }
 
   bool Overlays::confirmationVisible() const { return m_confirmation != nullptr && m_confirmation->visible(); }
 
+  bool Overlays::permissionVisible() const {
+    return confirmationVisible() && m_confirmation->kind() != QuitConfirm::Kind::SessionQuit;
+  }
+
   const char* Overlays::visibleName() const {
+    if (m_server.selectingRegion()) {
+      return "screenshot region";
+    }
     if (m_banner != nullptr && m_banner->visible()) {
       return "configuration banner";
     }

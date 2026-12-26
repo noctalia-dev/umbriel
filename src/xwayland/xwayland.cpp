@@ -558,6 +558,16 @@ namespace umbriel {
     xcb_flush(connection);
   }
 
+  bool Xwayland::setXsettingsAppearance(XsettingsAppearance appearance) {
+    if (!m_xsettingsEnabled) {
+      return false;
+    }
+    // The desktop can publish before the first X11 client starts the lazy server (protocol/xwayland_xsettings).
+    m_xsettingsAppearance = std::move(appearance);
+    publishXsettings();
+    return true;
+  }
+
   void Xwayland::publishXsettings() {
     xcb_connection_t* connection = m_wlr != nullptr ? wlr_xwayland_get_xwm_connection(m_wlr) : nullptr;
     if (connection == nullptr || connection != m_xsettingsConnection) {
@@ -565,6 +575,7 @@ namespace umbriel {
     }
     const Config::Input::Cursor& cursor = config().input.cursor;
     XsettingsValues values = xsettingsFor(m_outputs->scale(), cursor.theme, cursor.size);
+    values.appearance = m_xsettingsAppearance;
     if (m_xsettingsSerial != 0 && values == m_xsettings) {
       return;
     }

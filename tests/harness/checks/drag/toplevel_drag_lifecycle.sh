@@ -13,7 +13,7 @@ default_position = { x = 100, y = 100, anchor = "top_left" }
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
-for operation in a d b c s t disconnect; do
+for operation in a d b c s t escape disconnect; do
   log="$UMBRIEL_RUNTIME_DIR/toplevel-lifecycle-$operation.log"
   fifo="$UMBRIEL_RUNTIME_DIR/toplevel-lifecycle-$operation.fifo"
   mkfifo "$fifo"
@@ -57,6 +57,14 @@ for operation in a d b c s t disconnect; do
       await_lines "$log" 'command t' 1
       "$UMBRIEL" settle > /dev/null
       "$UMBRIEL" windows --json | jq -e 'all(.[]; .title != "toplevel-drag-window")' > /dev/null
+      ;;
+    escape)
+      "$UMBRIEL_POINTER_CLIENT" 1280 720 keyboard-only tap 1
+      await_lines "$log" 'drag-cancelled$' 1
+      "$UMBRIEL" settle > /dev/null
+      "$UMBRIEL" windows --json | jq -e 'any(.[]; .title == "toplevel-drag-window" and .column == -1)' > /dev/null
+      printf 'dq\n' >&"$control_fd"
+      wait "$client_pid"
       ;;
     disconnect)
       kill "$client_pid"

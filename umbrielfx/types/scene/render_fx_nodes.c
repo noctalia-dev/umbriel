@@ -333,14 +333,28 @@ void render_blur_entry(
           || (data->effect_capture && !data->include_capture_effects))) {
     backdrop = NULL;
   }
-  if (backdrop == NULL && !scene_blur_node_effective(scene, blur, NULL)) {
+  const bool live = scene_blur_node_effective(scene, blur, NULL);
+  if (backdrop == NULL && !live && !blur->has_shell_material) {
     return;
+  }
+  // Layer arrangement rounds the output size up, while the scene's logical resolution rounds down.
+  if (blur->has_shell_material
+      && x == 0
+      && y == 0
+      && blur->width >= data->logical.width
+      && blur->height >= data->logical.height
+      && !scene_presentation_transform(node).active) {
+    dst_box = (struct wlr_box){.width = data->logical.width, .height = data->logical.height};
+    transform_output_box(&dst_box, data);
   }
   struct wlr_scene_buffer* mask = wlr_scene_blur_get_transparency_mask_source(blur);
   // Surface textures sample from a pixel-aligned origin. Rasterize their local blur region against that same
   // origin; fractional presentation already applied its clip in scene_entry_render.
   const pixman_region32_t* blur_clip = wlr_scene_node_get_clip_region(node);
-  if (blur_clip != NULL && !scene_presentation_transform(node).active) {
+  // An analytic shell clip bounds the work, not the ink. Its shader owns coverage, including the far output pixel.
+  // Tiled siblings divide one outline between their clips, so each physical pixel must belong to only one of them.
+  const bool clips_ink = !blur->has_shell_material || blur->shell.tile_count > 0;
+  if (clips_ink && blur_clip != NULL && !scene_presentation_transform(node).active) {
     pixman_region32_t exact;
     pixman_region32_init(&exact);
     pixman_region32_copy(&exact, blur_clip);
@@ -412,11 +426,15 @@ void render_blur_entry(
   transform_node_box(&blur_clip_box, data, node);
   fx_corner_radii_transform(node_transform, &blur_clip_corners);
 
+  const float material_corners[4] = {
+      blur->corners.top_left, blur->corners.top_right, blur->corners.bottom_right, blur->corners.bottom_left
+  };
   struct fx_effect_composite backdrop_effect;
   if (backdrop != NULL) {
     backdrop_effect = (struct fx_effect_composite){
         .shader = backdrop->shaders[FX_SLOT_WINDOW],
         .parameters = &backdrop->parameters[FX_SLOT_WINDOW],
+        .corner_radius = material_corners,
         .audio = data->audio,
         .box = dst_box,
         .logical_box = {.x = x, .y = y, .width = blur->width, .height = blur->height},
@@ -425,7 +443,7 @@ void render_blur_entry(
         .output_clip = render_region,
         .history = &backdrop->histories[FX_SLOT_WINDOW],
         .output = data->output->output,
-        .update_history = data->backdrop_group == NULL && !workspace_repeated(node, data),
+        .update_history = !data->shadow_capture && data->backdrop_group == NULL && !workspace_repeated(node, data),
         .replace = true,
         .role = data->effect_capture ? 1 : 0,
     };
@@ -441,7 +459,18 @@ void render_blur_entry(
     }
   }
 
+  struct wlr_box unmasked_box = blur->unmasked_box;
+  if (!wlr_box_empty(&unmasked_box)) {
+    unmasked_box.x += x;
+    unmasked_box.y += y;
+    transform_node_box(&unmasked_box, data, node);
+  }
   struct fx_render_blur_pass_options blur_options = {
+      .shell = blur->has_shell_material ? &blur->shell : NULL,
+      .shell_scale = data->scale,
+      .shell_width = blur->width,
+      .shell_height = blur->height,
+      .shell_transform = node_transform,
       .backdrop = backdrop != NULL ? &backdrop_effect : NULL,
       .tex_options =
           {
@@ -465,10 +494,11 @@ void render_blur_entry(
           },
       .mask_textures = mask_col.items,
       .mask_texture_count = mask_col.count,
+      .unmasked_box = unmasked_box,
       .use_optimized_blur = blur->should_only_blur_bottom_layer && !(data->capture_exclusion && data->effect_capture),
       .blur_data = &scene->blur_data,
-      .ignore_alpha = region_sample.texture == NULL && mask != NULL ? blur->ignore_alpha : 0.0F,
-      .blur_strength = blur->strength,
+      .ignore_alpha = region_sample.texture == NULL && mask != NULL ? blur->ignore_alpha : 0.0f,
+      .blur_strength = blur->has_shell_material && !live ? 0.0f : blur->strength,
       .clipped_region = {
           .area = blur_clip_box,
           .corners = fx_corner_radii_scale(blur_clip_corners, data->scale),

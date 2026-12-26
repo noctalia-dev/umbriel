@@ -20,6 +20,7 @@ namespace umbriel {
     Backdrop = 1U << 3,
     Cheatsheet = 1U << 4,
     QuitConfirm = 1U << 5,
+    ShellMaterial = 1U << 6,
   };
 
   // Session-lock blanking stays immediate, preventing a frame from exposing

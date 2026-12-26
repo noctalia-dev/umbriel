@@ -120,6 +120,12 @@ if [[ $(active_ws_on HEADLESS-1) != "1" || $(active_ws_on HEADLESS-2) != "3" || 
     "got HEADLESS-1=$(active_ws_on HEADLESS-1) HEADLESS-2=$(active_ws_on HEADLESS-2) focused=$(focused_ws_name)"
   exit 1
 fi
+four=$(ws_field 4 id)
+"$UMBRIEL" workspace-activate "$four" HEADLESS-2
+[[ $(focused_ws_name) == 4 ]]
+"$UMBRIEL" workspace-activate "$four" HEADLESS-2
+[[ $(focused_ws_name) == 4 ]]
+
 sed -i 's/back_and_forth = true/back_and_forth = false/' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
 
@@ -134,7 +140,12 @@ if [[ $(ws_names_on HEADLESS-2) != "3,4,gaming" ]]; then
   echo "HEADLESS-2 order with gaming: got $(ws_names_on HEADLESS-2), want 3,4,gaming"
   exit 1
 fi
+gaming=$(ws_field gaming id)
 "$UMBRIEL" msg workspace-switch 3 > /dev/null
+if "$UMBRIEL" workspace-activate "$gaming" HEADLESS-2 2>/dev/null; then
+  echo "activated a pruned workspace"
+  exit 1
+fi
 if ws_exists gaming; then
   echo "empty persistent=false workspace 'gaming' was not pruned after leaving"
   exit 1
@@ -180,6 +191,13 @@ if [[ $win_check != "HEADLESS-1:$ws3_id" ]]; then
   echo "window did not follow moved workspace: got '$win_check', want 'HEADLESS-1:$ws3_id'"
   exit 1
 fi
+
+if "$UMBRIEL" workspace-activate "$ws3_id" HEADLESS-2 2>/dev/null; then
+  echo "activated a moved workspace on its old output"
+  exit 1
+fi
+"$UMBRIEL" workspace-activate "$ws3_id" HEADLESS-1
+[[ $(focused_ws_name) == 3 ]]
 
 # 7. --pull on an active remote workspace moves only that workspace; the pulling output keeps its own.
 "$UMBRIEL" msg workspace-switch 3 > /dev/null

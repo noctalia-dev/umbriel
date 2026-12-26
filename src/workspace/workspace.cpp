@@ -1,6 +1,7 @@
 #include "workspace/workspace.h"
 
 #include "config/config.h"
+#include "config/resolve.h"
 #include "config/store.h"
 #include "core/log.h"
 #include "input/cursor.h"
@@ -12,11 +13,13 @@
 #include "overview/overview.h"
 #include "scene/effect_registry.h"
 #include "scene/ssd_frame_geometry.h"
+#include "scene/update_batch.h"
 #include "server/server.h"
 #include "view/floating.h"
 #include "view/registry.h"
 #include "view/size_hints.h"
 #include "view/view.h"
+#include "workspace/displaced_workspace.h"
 #include "workspace/scratchpad.h"
 // clang-format off
 #include <algorithm>
@@ -307,6 +310,20 @@ namespace umbriel {
     m_launchAnchor->workspace = this;
   }
 
+  void Workspace::rememberCaptureContext() {
+    if (m_displacedFrom && m_captureOutput) {
+      return;
+    }
+    if (m_group != nullptr) {
+      const OutputIdentity identity = m_group->output()->identity();
+      m_captureOutput = OwnedOutputIdentity{
+          std::string(identity.connector), std::string(identity.make), std::string(identity.model),
+          std::string(identity.serial)
+      };
+      m_captureIndex = m_index;
+    }
+  }
+
   void Workspace::detachFromGroup() {
     endSwitchTransition();
     endLayoutMotion();
@@ -330,15 +347,23 @@ namespace umbriel {
       wlr_scene_node_reparent(&m_tree->node, m_server->sceneRoots().tree(SceneRoot::Windows));
       wlr_scene_node_reparent(&m_fullscreenTree->node, m_server->sceneRoots().tree(SceneRoot::Fullscreen));
     }
+    for (View* view : m_views) {
+      view->refreshStateRuleEffects();
+    }
     m_server->scheduleIpcWindowsEvent();
     m_server->scheduleIpcWorkspacesEvent();
   }
 
-  void Workspace::attachToGroup(WorkspaceGroup& group) {
+  void Workspace::attachToGroup(WorkspaceGroup& group, size_t index) {
     m_group = &group;
+    // Output and position must change together before any view can re-resolve its rules.
+    rename(m_name, index, m_named);
     if (m_handle != nullptr) {
       wlr_ext_workspace_handle_v1_set_group(m_handle, group.handle());
       wlr_ext_workspace_handle_v1_set_hidden(m_handle, false);
+    }
+    if (!m_displacedFrom) {
+      m_captureOutput.reset();
     }
     if (!m_scratchpad) {
       // An attached workspace's trees stay enabled; per-view visibility follows the active workspace.
@@ -366,11 +391,34 @@ namespace umbriel {
     markArrange(false);
   }
 
+  bool Workspace::captureBlocked() const {
+    if (m_scratchpad) {
+      return false;
+    }
+    if (m_displacedWorkspace) {
+      // A temporary refuge keeps the original workspace policy, just as it keeps the original layout.
+      return m_displacedWorkspace->captureBlocked(config());
+    }
+    const bool useSavedContext = m_captureOutput && (m_group == nullptr || m_displacedFrom);
+    std::optional<OutputIdentity> identity;
+    if (useSavedContext) {
+      identity = OutputIdentity{
+          m_captureOutput->connector, m_captureOutput->make, m_captureOutput->model, m_captureOutput->serial
+      };
+    } else if (m_group != nullptr) {
+      identity = m_group->output()->identity();
+    }
+    return resolveWorkspaceCaptureBlocked(
+        config(), m_named ? std::optional<std::string_view>{m_name} : std::nullopt,
+        useSavedContext ? m_captureIndex : m_index, identity ? &*identity : nullptr
+    );
+  }
+
   bool Workspace::onPoweredOutput() const {
     return m_group != nullptr && m_group->output() != nullptr && m_group->output()->wlr()->enabled;
   }
 
-  void Workspace::transferTo(WorkspaceGroup& group) {
+  void Workspace::transferTo(WorkspaceGroup& group, size_t index) {
     // The waits are already landed: transferTo()'s caller deactivates this
     // workspace before it gets here, and deactivation flushes every member.
     endSwitchTransition();
@@ -387,8 +435,13 @@ namespace umbriel {
     m_displacedWorkspace.reset();
     m_transferred = true;
     m_group = &group;
+    // Resolve destination rules against the insertion position, never the old output's index.
+    rename(m_name, index, m_named);
     if (m_handle != nullptr) {
       wlr_ext_workspace_handle_v1_set_group(m_handle, group.handle());
+    }
+    if (!m_displacedFrom) {
+      m_captureOutput.reset();
     }
     if (!m_scratchpad) {
       wlr_scene_node_reparent(&m_tree->node, group.output()->viewRoot());
@@ -1995,12 +2048,15 @@ namespace umbriel {
       member.view->raiseToTop();
       openingViews.push_back(member.view);
     }
-    for (const Member& member : stableViews) {
-      // A client may still owe the buffer for a completed resize. Remove the view from any old motion, then retain the
-      // compositor-owned endpoint until that exact configure and size have committed.
-      releaseLayoutMotion(member.view);
-      member.view->completeLayoutMotion(member.to);
-      syncViewPresentation(member.view);
+    {
+      const SceneUpdateBatch batch(m_server->scene());
+      for (const Member& member : stableViews) {
+        // A client may still owe the buffer for a completed resize. Remove the view from any old motion, then retain
+        // the compositor-owned endpoint until that exact configure and size have committed.
+        releaseLayoutMotion(member.view);
+        member.view->completeLayoutMotion(member.to);
+        syncViewPresentation(member.view);
+      }
     }
 
     // A running or held motion heading for the same layout keeps going; anything else restarts from the current boxes.
@@ -2050,6 +2106,7 @@ namespace umbriel {
       m_motion.openers.clear();
     }
     if (!animateMove && !wait) {
+      const SceneUpdateBatch batch(m_server->scene());
       endLayoutMotion();
       for (const Member& member : members) {
         member.view->presentTiledBox(member.to);
@@ -2082,6 +2139,12 @@ namespace umbriel {
       m_motion.pendingPositionSpeed = positionSpeed;
       m_motion.pendingSizeSpeed = sizeSpeed;
     } else {
+      // A motion that no longer waits still owes every frozen view its live frame back: the held snapshots go, and
+      // the views they hid resume drawing, before the new timelines take over.
+      if (m_motion.waiting) {
+        releaseHeldCloseSnapshots();
+        resumeHeldOpeners();
+      }
       m_motion.views = std::move(views);
       m_motion.waiting = false;
       m_motion.pendingPositionSpeed = 0.0;
@@ -2275,6 +2338,7 @@ namespace umbriel {
     const double position = timeline(m_motion.progress, m_motion.progressPhysics, m_motion.geometryCurve);
     const double size =
         m_motion.size.animating() ? timeline(m_motion.size, m_motion.sizePhysics, m_motion.sizeCurve) : 1.0;
+    const SceneUpdateBatch batch(m_server->scene());
     for (const LayoutMotion::ViewEntry& entry : m_motion.views) {
       if (entry.view->mapped() && m_layout->columnOf(entry.view) >= 0) {
         entry.view->presentTiledBox(interpolatePresentationBox(
@@ -3505,6 +3569,10 @@ namespace umbriel {
       changed = true;
     }
     if (changed) {
+      // Position changes can alter rules without moving a window; each refresh also covers its attached dialogs.
+      for (View* view : m_views) {
+        view->refreshStateRuleEffects();
+      }
       m_server->scheduleIpcWorkspacesEvent();
     }
   }

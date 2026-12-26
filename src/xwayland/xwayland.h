@@ -53,6 +53,7 @@ namespace umbriel {
     // The cursor X clients see over their windows until they set their own. The buffer belongs to `manager`, so this
     // must run again before a replaced manager is destroyed. Also republishes the cursor theme in XSETTINGS.
     void applyCursor(wlr_xcursor_manager* manager);
+    [[nodiscard]] bool setXsettingsAppearance(XsettingsAppearance appearance);
     // Disconnect the owning X11 client and destroy its resources, including windows retained after client exit.
     [[nodiscard]] bool killClient(const wlr_xwayland_surface* xsurface);
     // Called by a window whose X11 surface was destroyed; deletes it.
@@ -139,6 +140,7 @@ namespace umbriel {
     uint32_t m_xsettingsWindow = 0;
     uint32_t m_xsettingsSettingsAtom = 0;
     uint32_t m_xsettingsSerial = 0;
+    XsettingsAppearance m_xsettingsAppearance;
     XsettingsValues m_xsettings;
     wl_event_source* m_focusClearTimer = nullptr;
     // The surface the XWM holds as focused, as wlr_xwayland_surface_activate maintains it.

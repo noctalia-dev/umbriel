@@ -26,6 +26,7 @@
 namespace umbriel {
 
   bool nestedSession();
+  void setNestedSession(bool nested);
 
   struct ConfigReloadResult;
 
@@ -39,6 +40,8 @@ namespace umbriel {
   enum class TitleBarMode : uint8_t { On, Negotiated, Forced, Off };
 
   enum class TitleBarButtonGlyph : uint8_t { Always, Hover, Never };
+
+  enum class RegionModifier : uint32_t { None, Super, Ctrl, Alt, Shift, Space };
 
   enum class ModifierKey {
     Super,
@@ -97,10 +100,14 @@ namespace umbriel {
           &DropZoneActions::bottomLeft, &DropZoneActions::bottomRight,
   };
 
-  // What a tab bar draws in each slot.
-  enum class TabBarLook : uint8_t {
-    Titles,
-    Indicator,
+  // How a tab bar meets its window.
+  enum class TabBarAttach : uint8_t {
+    // Apart from it, by the bar's gap.
+    None,
+    // Against the outside of its border, with a straight seam.
+    Joined,
+    // Inside its border, which runs around both.
+    Framed,
   };
 
   // What a tab bar does with more tabs than its max_tabs.
@@ -196,6 +203,7 @@ namespace umbriel {
     std::optional<int> index; // optional 1-based position selector
     std::optional<bool> persistent;
     std::optional<int> order;
+    std::optional<bool> blockCapture;
     WorkspaceLayoutOverrides layout;
     bool operator==(const WorkspaceConfig&) const = default;
   };
@@ -274,7 +282,7 @@ namespace umbriel {
       bool middleClickCloses = false;
       // Derived from [appearance.tab_bar]; set by resolve function. The bar's space is part of the layout.
       int barHeight = 24;
-      // [appearance.tab_bar] gap, or the layout gap when that is -1.
+      // [appearance.tab_bar] gap, or the layout gap when that is -1; none when the bar is attached.
       int barGap = 8;
       TabBarPosition barPosition = TabBarPosition::Top;
       bool hideWhenSingle = false;
@@ -525,6 +533,9 @@ namespace umbriel {
     // A live image-copy session reads this window's capture source: a window screencast or screenshot.
     bool castTarget = false;
     std::optional<LayoutMode> layout = std::nullopt;
+    // Owned because cached rule states must survive workspace renames. Anonymous labels are not names.
+    std::optional<std::string> workspaceName = std::nullopt;
+    std::optional<size_t> workspaceIndex = std::nullopt; // one-based position on the current output
 
     bool operator==(const WindowRuleState& other) const = default;
   };
@@ -554,6 +565,7 @@ namespace umbriel {
     RegexPatterns xdgTagPatterns;
     // The output the window is on or about to open on: connector name or "<make> <model> <serial>" descriptor.
     RegexPatterns outputPatterns;
+    std::optional<WorkspaceReference> matchWorkspace;
     std::optional<ContentType> matchContentType;
     std::vector<LayoutMode> matchLayouts;
     std::optional<bool> matchFocused;
@@ -665,6 +677,7 @@ namespace umbriel {
           && titlePatterns == other.titlePatterns
           && xdgTagPatterns == other.xdgTagPatterns
           && outputPatterns == other.outputPatterns
+          && matchWorkspace == other.matchWorkspace
           && matchContentType == other.matchContentType
           && matchLayouts == other.matchLayouts
           && matchFocused == other.matchFocused
@@ -846,6 +859,8 @@ namespace umbriel {
   };
 
   struct LayerRule {
+    std::optional<std::string> backdropEffect;
+    std::optional<int> cornerRadius;
     RegexPatterns namespacePatterns;
     std::optional<LayerShellLayer> matchLayer;
     std::optional<bool> matchAtStartup;
@@ -859,6 +874,8 @@ namespace umbriel {
     // See WindowRule: the regexes are derived from the patterns.
     bool operator==(const LayerRule& other) const {
       return namespacePatterns == other.namespacePatterns
+          && backdropEffect == other.backdropEffect
+          && cornerRadius == other.cornerRadius
           && matchLayer == other.matchLayer
           && matchAtStartup == other.matchAtStartup
           && blur == other.blur
@@ -871,6 +888,8 @@ namespace umbriel {
   };
 
   struct ResolvedLayerRule {
+    std::optional<std::string> backdropEffect;
+    std::optional<int> cornerRadius;
     std::optional<bool> blur;
     std::optional<bool> blurPopups;
     std::optional<double> dimBehind;
@@ -960,6 +979,8 @@ namespace umbriel {
         // A hidden tab whose window asks for attention.
         std::array<float, 4> urgent{1.0F, 0.4196078F, 0.4196078F, 1.0F};
         std::array<float, 4> urgentText{0.0784314F, 0.0784314F, 0.0980392F, 1.0F};
+        // Between the slots of a joined or framed bar.
+        std::array<float, 4> tabGap{0.0509804F, 0.0509804F, 0.0627451F, 1.0F};
         bool operator==(const TabBar&) const = default;
       } tabBar;
 
@@ -991,7 +1012,7 @@ namespace umbriel {
       } titleBar;
       int borderWidth = 2;
       int outerBorderWidth = 0;
-      int cornerRadius = 10;
+      int cornerRadius = 12;
       CornerShape cornerShape = CornerShape::Smooth;
       double dragOpacity = 0.75;
       // Fullscreen windows ignore window rule opacity and draw over the backdrop. When false, a fullscreen window with
@@ -1002,6 +1023,8 @@ namespace umbriel {
         // Default for honoring client-requested backdrop blur; window rules may override it.
         bool clientRequests = true;
         bool optimized = true;
+        // Share one live blur operation across the title bar and client.
+        bool includeTitleBar = false;
         int passes = 2;
         int radius = 5;
         double noise = 0.02;
@@ -1019,9 +1042,8 @@ namespace umbriel {
       } shadow;
       // The strip a tabbed column draws across one edge.
       struct TabBar {
-        // Titles shows each tab's title in its slot; indicator draws the slots alone, as a thin strip.
-        TabBarLook style = TabBarLook::Titles;
         TabBarPosition position = TabBarPosition::Top;
+        TabBarAttach attach = TabBarAttach::None;
         // Thickness: the bar's height on the top or bottom edge, its width on the left or right.
         int height = 24;
         // A Pango font description.
@@ -1030,11 +1052,12 @@ namespace umbriel {
         int padding = 8;
         // Space between neighbouring slots.
         int tabGap = 2;
-        // Space between the bar and its window; -1 follows the layout gap.
+        // Space between the bar and its window when it is not attached; -1 follows the layout gap.
         int gap = -1;
         // -1 follows corner_radius.
         int cornerRadius = -1;
-        // {title}, {app_id} and {index} are replaced; a window without a title shows its app id instead.
+        // {title}, {app_id} and {index} are replaced; a window without a title shows its app id instead. Empty
+        // draws the slots alone.
         std::string titleFormat = "{title}";
         TitleAlign titleAlign = TitleAlign::Center;
         // A tabbed column of one window draws no bar and gives up its space.
@@ -1128,6 +1151,8 @@ namespace umbriel {
         AnimationCurve curve{.easing = Easing::Spring, .spring = {.damping = 1.0, .stiffness = 800.0}};
         double dim = 0.8;
         bool blur = false;
+        // Backdrop blur strength, 0.0-1.0.
+        double blurStrength = 1.0;
         bool operator==(const Scratchpad&) const = default;
       } scratchpad;
 
@@ -1270,6 +1295,17 @@ namespace umbriel {
         bool workspaceStrip = true;
         bool operator==(const Spread&) const = default;
       } spread;
+      struct Switcher {
+        std::string style = "carousel";
+        bool mru = false;
+        bool showCaption = true;
+        bool showCount = true;
+        bool showAppIcon = true;
+        bool colorizeIcons = false;
+        bool showAllOutputs = true;
+        bool currentWorkspaceOnly = false;
+        bool operator==(const Switcher&) const = default;
+      } switcher;
       bool operator==(const Overview&) const = default;
     } overview;
 
@@ -1342,8 +1378,24 @@ namespace umbriel {
       bool backAndForth = false;
       bool emptyAbove = false;
       CrossOutputSwitch crossOutputSwitch = CrossOutputSwitch::Focus;
+      // Skip unoccupied workspaces when switching to the next or previous workspace.
+      bool skipEmpty = false;
       bool operator==(const Workspaces&) const = default;
     } workspaces;
+
+    struct Screenshot {
+      bool freezeScreen = true;
+      bool confirmRegion = true;
+      RegionModifier regionModifier = RegionModifier::None;
+      float regionBorderWidth = 2.0F;
+      float regionDimOpacity = 0.52F;
+      bool showRegionHint = true;
+      bool showRegionDimensions = true;
+      std::string path = "~/Pictures/Screenshots/%Y-%m-%d_%H-%M-%S.png";
+      bool copyToClipboard = true;
+      bool saveToFile = true;
+      bool operator==(const Screenshot&) const = default;
+    } screenshot;
 
     struct ScreenCast {
       // Allow target-changing actions immediately. By default, the first such

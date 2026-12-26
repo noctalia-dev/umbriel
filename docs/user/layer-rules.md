@@ -24,18 +24,40 @@ Selectors are optional: a rule without them matches every layer surface, and eve
 
 ## Effects
 
-| Key                 | Type  | Description                                                                                                               |
-| ------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------- |
-| `dim_behind`        | float | Darken content below this layer on its output; `0.0`–`1.0`, default `0.0`.                                                |
-| `blur`              | bool  | Enable/disable blur for the layer surface.                                                                                |
-| `blur_popups`       | bool  | Enable/disable blur for descendant XDG popups.                                                                            |
-| `blur_ignore_alpha` | float | Skip rule-based blur below an alpha threshold.                                                                            |
-| `blur_optimized`    | bool  | Override the global optimized-blur choice.                                                                                |
-| `block_capture`     | bool  | Leave the surface out of screenshots and recordings; see [Hide a layer from screenshots](#hide-a-layer-from-screenshots). |
+| Key                 | Type   | Description                                                                                                               |
+| ------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------- |
+| `dim_behind`        | float  | Darken content below this layer on its output; `0.0`–`1.0`, default `0.0`.                                                |
+| `backdrop_effect`   | string | Select a backdrop preset or use `"off"` to return to native blur settings.                                                |
+| `corner_radius`     | int    | Round the blur or backdrop when the client supplies no blur region. Range 0–1000 logical pixels, default 0.               |
+| `blur`              | bool   | Enable/disable blur for the layer surface.                                                                                |
+| `blur_popups`       | bool   | Enable/disable blur for descendant XDG popups.                                                                            |
+| `blur_ignore_alpha` | float  | Skip rule-based blur below an alpha threshold.                                                                            |
+| `blur_optimized`    | bool   | Override the global optimized-blur choice.                                                                                |
+| `block_capture`     | bool   | Leave the surface out of screenshots and recordings; see [Hide a layer from screenshots](#hide-a-layer-from-screenshots). |
 
 Layer-shell rule-based blur is off by default. Every matching rule contributes its settings, and later values take precedence. When client blur requests are enabled, a client-declared region controls blur independently of surface alpha and `blur_ignore_alpha`; an empty region disables blur.
 
 Optimized blur samples the cached wallpaper blur, so a surface that opens over windows shows the wallpaper through it instead of the windows. Set `blur_optimized = false` on such surfaces (panels, docks, notifications) to blur the live content behind them; it costs GPU time on every frame they are visible and something behind them changes. Surfaces that only cover the wallpaper, such as a bar, keep the cheaper optimized blur. Popups, such as a bar's menus and tooltips, always blur the live content behind them, whatever `blur_optimized` says.
+
+## Backdrop shaders
+
+Use any [backdrop preset](effects.md#backdrop-shaders) behind a layer surface. For example, include the bundled [liquid glass](effects.md#liquid-glass) preset and match only the Noctalia surfaces you want to shade.
+
+```toml
+[include]
+files = ["/usr/share/umbriel/effects/backdrop/liquid-glass/effect.toml"]
+
+[[layer_rule]]
+match.namespace = "^noctalia-(bar-.*|notification|dock|panel|attached-panel|osd)$"
+backdrop_effect = "liquid-glass"
+blur_ignore_alpha = 0.0
+```
+
+The preset samples the live scene. Its own blur radius controls frosting. Native `blur` and `blur_optimized` apply again if the preset is disabled or fails to load. Descendant XDG popups keep their separate `blur_popups` policy. Surfaces using the shell material protocol retain their own material.
+
+With `appearance.blur.client_requests` enabled, the compositor clips the effect to the client's blur region. An empty request hides it. Without a request, the whole surface is eligible, so take care with transparent full-screen layers. Keep native blur enabled when the client relies on the advertised blur capability to send a region.
+
+The liquid glass preset estimates rounded corners, flared edges and joins from that region. Up to eight separate shapes get independent lenses, largest first. Extra shapes, sparse frames and regions with more than 512 rectangles get flat tint over the chosen backdrop. The original region still clips every pixel. Each layer surface draws its own rim, so a thin line can remain where a bar meets a panel on another surface.
 
 ## Hide a layer from screenshots
 
@@ -60,7 +82,7 @@ A layer surface declares its own keyboard interactivity through the layer-shell 
 
 Launchers and panels with search fields commonly use `on_demand`.
 
-While a fullscreen window covers an entire output, top-layer surfaces on that output remain underneath it and cannot receive keyboard focus, including with `exclusive` interactivity. When fullscreen content scrolls partly or completely off-screen, top layers are drawn above it and can receive keyboard input. Overlay-layer surfaces can still take focus over fullscreen. Once a top-layer surface is uncovered, an `exclusive` one takes keyboard focus back; an `on_demand` one waits to be clicked.
+While a fullscreen window covers an entire output, top-layer surfaces on that output remain underneath it and cannot receive keyboard focus, including with `exclusive` interactivity. While a scratchpad with no fullscreen window is shown over it, top layers draw above both and can receive keyboard input. When fullscreen content scrolls partly or completely off-screen, top layers are drawn above it and can receive keyboard input. Overlay-layer surfaces can still take focus over fullscreen. Once a top-layer surface is uncovered, an `exclusive` one takes keyboard focus back; an `on_demand` one waits to be clicked.
 
 ## Dim behind
 

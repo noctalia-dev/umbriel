@@ -26,6 +26,7 @@ namespace umbriel {
     Keyboard& operator=(const Keyboard&) = delete;
 
     wlr_keyboard* wlr() const { return m_keyboard; }
+    bool holdsKeysym(xkb_keysym_t sym) const;
     // Virtual keyboards own their keymap and groups; compositor configuration
     // and layout synchronization must not replace or rotate them.
     bool virtualDevice() const { return m_virtual; }
@@ -39,6 +40,9 @@ namespace umbriel {
     // Select a named layout on this physical keyboard without making it the
     // seat's active input device. False when the keymap lacks that layout.
     bool setLayoutByName(std::string_view name);
+    // Select a layout by its position in this keymap: 1-based, or from the end when negative.
+    // False when this physical keyboard has no such group.
+    bool setLayoutByIndex(int index);
     // Keycodes whose press a compositor bind consumed, so neither half of the
     // event reaches clients. A focus enter must exclude them: the client never
     // saw the press and will never see the release.

@@ -1,6 +1,7 @@
 #include "types/scene/clip.h"
 
 #include "types/scene/presentation.h"
+#include "types/scene/update.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/types/wlr_scene.h"
 #include "util/array.h"
@@ -177,6 +178,7 @@ bool wlr_scene_node_set_clip_region(struct wlr_scene_node* node, const pixman_re
       pixman_region32_fini(&copy);
       return false;
     }
+    const bool had_clip = clip != NULL;
     if (clip == NULL) {
       clip = calloc(1, sizeof(*clip));
       if (clip == NULL) {
@@ -186,8 +188,34 @@ bool wlr_scene_node_set_clip_region(struct wlr_scene_node* node, const pixman_re
       pixman_region32_init(&clip->region);
       wlr_addon_init(&clip->addon, &node->addons, &scene_node_clip_addon_impl, &scene_node_clip_addon_impl);
     }
-    pixman_region32_fini(&clip->region);
+    pixman_region32_t previous = clip->region;
     clip->region = copy;
+    int x, y;
+    if (had_clip
+        && node->type == WLR_SCENE_NODE_BLUR
+        && wlr_scene_blur_from_node(node)->has_shell_material
+        && wlr_scene_node_coords(node, &x, &y)
+        && !scene_presentation_transform(node).active) {
+      // The material owner damages the changed ink. Only the changed clip needs a visibility walk.
+      pixman_region32_t added;
+      pixman_region32_init(&added);
+      pixman_region32_subtract(&added, region, &previous);
+      pixman_region32_subtract(&previous, &previous, region);
+      pixman_region32_union(&previous, &previous, &added);
+      pixman_region32_fini(&added);
+      pixman_region32_translate(&previous, x, y);
+      scene_node_note_update(node);
+      struct wlr_scene* scene = scene_node_get_root(node);
+      if (scene->update_batch_depth > 0) {
+        scene_batch_update(scene, &previous, &previous);
+      } else {
+        scene_update_region_collect(scene, &previous, NULL);
+        scene_damage_outputs(scene, &previous);
+      }
+      pixman_region32_fini(&previous);
+      return true;
+    }
+    pixman_region32_fini(&previous);
   }
   scene_node_update(node, NULL);
   return true;

@@ -136,12 +136,14 @@ namespace {
 
     std::println(stream, "umbriel {}: a wayland compositor\n", umbriel::build_info::version());
     std::println(stream, "Usage: umbriel [-s <command>] [-c <config>] [--overrides <file>]   run the compositor");
+    std::println(stream, "       umbriel --greeter <absolute-path>                          host a greetd login");
     std::println(stream, "       umbriel <command> [args...]                                 run a command");
 
     heading("Compositor options");
     row("-s <command>", "spawn <command> once the compositor starts");
     row("-c <config>", "use <config> instead of the default config path");
     row("--overrides <file>", "layer a sparse override TOML file after the config and its includes");
+    row("--greeter <absolute-path>", "run only the login greeter on a private Wayland connection");
 
     heading("Control the running compositor");
     row("msg <action> [args...]", "send an action to the compositor");
@@ -487,6 +489,9 @@ int main(int argc, char** argv) {
   // long-running compositor from fragmenting across per-thread arenas.
   mallopt(M_ARENA_MAX, 2);
 #endif
+  if (argc == 2 && std::strcmp(argv[1], "--screenshot-worker") == 0) {
+    return umbriel::runScreenshotWorker();
+  }
   if (argc >= 2) {
     auto isHelpFlag = [](const char* arg) { return std::strcmp(arg, "--help") == 0 || std::strcmp(arg, "-h") == 0; };
 
@@ -667,8 +672,18 @@ int main(int argc, char** argv) {
     return EXIT_FAILURE;
   }
 
-  initLogFile();
-  umbriel::setConfigDiagnosticLogging(true);
+  const char* greeter = nullptr;
+  if (argc >= 2 && std::strcmp(argv[1], "--greeter") == 0) {
+    const char* socket = std::getenv("GREETD_SOCK");
+    if (argc != 3 || argv[2][0] != '/' || socket == nullptr || *socket == '\0') {
+      std::println(stderr, "error: --greeter requires an absolute executable path, GREETD_SOCK and no other options");
+      return EXIT_FAILURE;
+    }
+    greeter = argv[2];
+  } else {
+    initLogFile();
+    umbriel::setConfigDiagnosticLogging(true);
+  }
   // wlroots debug output is mostly per-frame scan-out and buffer chatter, so it stays opt-in.
   const char* wlrDebug = std::getenv("UMBRIEL_WLR_DEBUG");
   const bool wlrDebugEnabled = wlrDebug != nullptr && std::strcmp(wlrDebug, "1") == 0;
@@ -680,7 +695,7 @@ int main(int argc, char** argv) {
   const char* startupCmd = nullptr;
   const char* configPath = nullptr;
   const char* overridesPath = nullptr;
-  for (int i = 1; i < argc; ++i) {
+  for (int i = 1; greeter == nullptr && i < argc; ++i) {
     if (std::strcmp(argv[i], "-s") == 0 && i + 1 < argc) {
       startupCmd = argv[++i];
     } else if (std::strcmp(argv[i], "-c") == 0 && i + 1 < argc) {
@@ -693,9 +708,17 @@ int main(int argc, char** argv) {
     }
   }
 
+  const bool nested = std::getenv("WAYLAND_DISPLAY") != nullptr
+      || std::getenv("WAYLAND_SOCKET") != nullptr
+      || std::getenv("DISPLAY") != nullptr;
+
   try {
     kLog.info("starting umbriel version={} commit={}", umbriel::build_info::version(), umbriel::build_info::revision());
-    umbriel::loadConfig(configPath, overridesPath);
+    umbriel::setNestedSession(nested);
+    // Config{} has no bindings. Even the fallback keybinds installed by loadConfig are desktop actions.
+    if (greeter == nullptr) {
+      umbriel::loadConfig(configPath, overridesPath);
+    }
     umbriel::Server server;
 
     // SIGINT and SIGTERM are handled on the event loop by the server itself.
@@ -703,7 +726,8 @@ int main(int argc, char** argv) {
     // restores the default before exec.
     umbriel::installChildReaper();
 
-    if (!server.start(startupCmd)) {
+    const bool started = greeter != nullptr ? server.startGreeter(greeter) : server.start(startupCmd);
+    if (!started) {
       kLog.error("failed to start server");
       return EXIT_FAILURE;
     }

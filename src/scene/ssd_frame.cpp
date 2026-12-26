@@ -151,8 +151,14 @@ namespace umbriel {
   }
 
   void SsdFrame::setBlurOptions(const SurfaceBlurOptions& options) {
+    const bool frameChanged =
+        m_blurOptions.frameTop != options.frameTop || m_blurOptions.frameSeparator != options.frameSeparator;
     m_blurOptions = options;
-    updateBlur();
+    if (frameChanged) {
+      redraw();
+    } else {
+      updateBlur();
+    }
   }
   void SsdFrame::setBlurLive(bool live) {
     m_blurLive = live;
@@ -184,6 +190,7 @@ namespace umbriel {
         : effectRegistry().preset(m_blurOptions.backdropEffect, EffectKind::Backdrop);
     // The title bar has its own transparency, independent of the client's opaque region or alpha mask.
     const bool enabled = m_tree->node.enabled
+        && m_blurOptions.frameTop == 0
         && (backdrop != nullptr || (cfg.enabled && m_blurOptions.enabled.value_or(false)))
         && backgroundAlpha * m_alpha < 1.0F
         && backgroundAlpha >= m_blurOptions.ignoreAlpha;
@@ -211,36 +218,30 @@ namespace umbriel {
       wlr_scene_node_set_animation(&m_blur->node, FX_SLOT_WINDOW, backdrop, &parameters);
       m_backdrop = backdrop;
     }
-    wlr_scene_blur_set_strength(m_blur, cfg.enabled && m_blurOptions.enabled.value_or(false) ? 1.0F : 0.0F);
-    wlr_scene_node_set_enabled(&m_blur->node, true);
+    configureBlur(m_blur, backdrop != nullptr);
+  }
+
+  void SsdFrame::configureBlur(wlr_scene_blur* blur, bool backdrop) const {
+    const auto& cfg = config().appearance.blur;
+    wlr_scene_blur_set_strength(blur, cfg.enabled && m_blurOptions.enabled.value_or(false) ? 1.0F : 0.0F);
+    wlr_scene_node_set_enabled(&blur->node, true);
     wlr_scene_node_set_position(
-        &m_blur->node, m_tree->node.x + m_background->node.x, m_tree->node.y + m_background->node.y
+        &blur->node, m_tree->node.x + m_background->node.x, m_tree->node.y + m_background->node.y
     );
-    wlr_scene_blur_set_size(m_blur, m_background->width, m_background->height);
-    wlr_scene_blur_set_corner_radii(m_blur, m_background->corners);
-    wlr_scene_blur_set_clipped_region(m_blur, m_background->clipped_region);
+    wlr_scene_blur_set_size(blur, m_background->width, m_background->height);
+    wlr_scene_blur_set_corner_radii(blur, m_background->corners);
+    wlr_scene_blur_set_clipped_region(blur, m_background->clipped_region);
     wlr_scene_blur_set_should_only_blur_bottom_layer(
-        m_blur, backdrop == nullptr && m_blurOptions.optimized.value_or(cfg.optimized) && !m_blurLive
+        blur, !backdrop && m_blurOptions.optimized.value_or(cfg.optimized) && !m_blurLive
     );
-    wlr_scene_blur_set_alpha(m_blur, m_blurAlpha);
+    wlr_scene_blur_set_alpha(blur, m_blurAlpha);
   }
 
   int SsdFrame::zoomed(int value) const { return static_cast<int>(std::lround(value * m_geometry.zoom)); }
 
   clipped_region SsdFrame::frameClip(int x, int y, int outset) const {
     outset = std::clamp(outset, 0, m_geometry.borderInset);
-    const int radius = zoomed(nestedRadius(m_geometry.cornerRadius, m_geometry.borderInset - outset));
-    if (radius <= 0) {
-      return {};
-    }
-    return {
-        .area =
-            {zoomed(-outset) - x, zoomed(-m_geometry.titleBarHeight - outset) - y,
-             zoomed(m_geometry.contentWidth + 2 * outset),
-             zoomed(m_geometry.contentHeight + m_geometry.titleBarHeight + 2 * outset)},
-        .corners = corner_radii_all(radius),
-        .inside = true,
-    };
+    return umbriel::frameClip(m_geometry, {.top = m_geometry.titleBarHeight}, outset, x, y);
   }
 
   void SsdFrame::clipBuffer(wlr_scene_buffer* buffer) const {
@@ -315,6 +316,11 @@ namespace umbriel {
     const auto& background = m_focused ? colors.background : colors.backgroundUnfocused;
     premultiplied(color, background, m_alpha);
     wlr_scene_rect_set_color(m_background, color);
+    const float separatorAlpha = m_alpha * (m_focused ? 0.10F : 0.06F);
+    const float separator[4]{separatorAlpha, separatorAlpha, separatorAlpha, separatorAlpha};
+    if (m_separator != nullptr) {
+      wlr_scene_rect_set_color(m_separator, separator);
+    }
     const auto button = [&](wlr_scene_rect* rect, const std::array<float, 4>& base,
                             const std::array<float, 4>& idleGlyph, const std::array<float, 4>& hoverGlyph,
                             SsdFramePart part, bool enabled, TitleBarButton which) {
@@ -397,6 +403,16 @@ namespace umbriel {
       return;
     }
     place(m_background, {0, -h, g.contentWidth, h});
+    const bool separatorVisible = m_blurOptions.frameTop > 0 && m_blurOptions.frameSeparator && g.contentWidth > 2;
+    if (separatorVisible && m_separator == nullptr) {
+      const float clear[4]{};
+      m_separator = wlr_scene_rect_create(m_tree, 1, 1, clear);
+    }
+    if (m_separator != nullptr) {
+      place(m_separator, {1, -1, std::max(0, g.contentWidth - 2), 1});
+      m_separator->accepts_input = false;
+      wlr_scene_node_set_enabled(&m_separator->node, separatorVisible);
+    }
     wlr_scene_rect_set_clipped_region(
         m_background, frameClip(m_background->node.x, m_background->node.y, std::min(m_opaqueBorderInset, 1))
     );
@@ -491,19 +507,20 @@ namespace umbriel {
     auto* tree = parent;
     auto* backgroundTree = wlr_scene_tree_create(parent);
     wlr_scene_node_lower_to_bottom(&backgroundTree->node);
-    if (m_blur != nullptr && m_blur->node.enabled && m_backdrop == nullptr) {
-      auto* copy = wlr_scene_blur_create(backgroundTree, m_blur->width, m_blur->height);
+    // Close snapshots copy client buffers, not the live combined blur node.
+    // Retain the existing title-only snapshot blur even when its live SSD node
+    // was suppressed by the shared frame path.
+    const bool sharedNative = m_blurOptions.frameTop > 0
+        && effectRegistry().preset(m_blurOptions.backdropEffect, EffectKind::Backdrop) == nullptr;
+    if (sharedNative || (m_blur != nullptr && m_blur->node.enabled && m_backdrop == nullptr)) {
+      auto* copy = wlr_scene_blur_create(backgroundTree, m_background->width, m_background->height);
       if (copy != nullptr) {
         wlr_scene_node_lower_to_bottom(&copy->node);
-        wlr_scene_blur_set_corner_radii(copy, m_blur->corners);
-        wlr_scene_blur_set_clipped_region(copy, m_blur->clipped_region);
-        wlr_scene_blur_set_alpha(copy, m_blur->alpha);
-        wlr_scene_blur_set_should_only_blur_bottom_layer(copy, m_blur->should_only_blur_bottom_layer);
-        wlr_scene_node_set_position(&copy->node, m_blur->node.x, m_blur->node.y);
+        configureBlur(copy, false);
       }
     }
-    for (const auto* source : {m_background, m_close, m_maximize, m_minimize}) {
-      if (!source->node.enabled) {
+    for (const auto* source : {m_background, m_separator, m_close, m_maximize, m_minimize}) {
+      if (source == nullptr || !source->node.enabled) {
         continue;
       }
       auto* copy = wlr_scene_rect_create(

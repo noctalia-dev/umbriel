@@ -204,6 +204,20 @@ UMBRIEL_TEST(parsesSimpleActions) {
   CHECK(bind.action == KeybindAction::SessionQuit);
 }
 
+UMBRIEL_TEST(parsesKeyboardLayoutSetIndex) {
+  Keybind bind;
+  CHECK(parseAction("keyboard-layout-set 2", bind));
+  CHECK(bind.action == KeybindAction::KeyboardLayoutSet);
+  const auto* arg = umbriel::payloadIf<umbriel::IndexArg>(bind);
+  CHECK(arg != nullptr && arg->index == 2);
+
+  CHECK(parseAction("keyboard-layout-set -1", bind));
+  CHECK(!parseAction("keyboard-layout-set", bind));
+  CHECK(!parseAction("keyboard-layout-set 0", bind));
+  CHECK(!parseAction("keyboard-layout-set us", bind));
+  CHECK(!parseAction("keyboard-layout-set 1 2", bind));
+}
+
 UMBRIEL_TEST(overviewActionsTakeAnOptionalSpreadMode) {
   Keybind bind;
   CHECK(parseAction("overview-toggle", bind));
@@ -214,6 +228,17 @@ UMBRIEL_TEST(overviewActionsTakeAnOptionalSpreadMode) {
   const auto* spread = umbriel::payloadIf<umbriel::OverviewModeArg>(bind);
   CHECK(spread != nullptr && spread->spread);
   CHECK(!parseAction("overview-close spread", bind));
+}
+
+UMBRIEL_TEST(windowSwitcherScopeAndDirectionAreIndependent) {
+  Keybind bind;
+  CHECK(parseAction("window-switcher-hold reverse workspace", bind));
+  const auto* arg = umbriel::payloadIf<umbriel::WindowSwitcherArg>(bind);
+  CHECK(arg != nullptr && arg->scope == "workspace" && arg->reverse);
+  CHECK(!parseAction("window-switcher-cycle reverse reverse", bind));
+  CHECK(!parseAction("window-switcher-cycle output current", bind));
+  CHECK(!parseAction("window-switcher-hold unknown", bind));
+  CHECK(!parseAction("window-switcher-open reverse", bind));
 }
 
 UMBRIEL_TEST(parsesSessionQuitConfirmation) {
@@ -772,6 +797,23 @@ UMBRIEL_TEST(parsesWindowIdActions) {
   CHECK_EQ(umbriel::payloadIf<umbriel::WindowIdArg>(bind)->id, std::string{"abc123"});
 }
 
+UMBRIEL_TEST(screenshotPipeTakesOneCommandAndOnlyOutputTakesATarget) {
+  Keybind bind;
+  CHECK(parseAction("screenshot-output --pipe 'cat -' 'Vendor Model Serial'", bind));
+  const auto* arg = umbriel::payloadIf<umbriel::ScreenshotArg>(bind);
+  CHECK(arg != nullptr);
+  CHECK_EQ(arg->output, std::string("Vendor Model Serial"));
+  CHECK_EQ(arg->pipe, std::string("cat -"));
+  CHECK(parseAction("screenshot-region --pipe cat", bind));
+  CHECK(bind.action == KeybindAction::ScreenshotRegion);
+  CHECK(!parseAction("screenshot-region DP-1", bind));
+  CHECK(!parseAction("screenshot-output DP-1 DP-2", bind));
+  CHECK(!parseAction("screenshot-all DP-1", bind));
+  CHECK(!parseAction("screenshot-window --pipe", bind));
+  CHECK(!parseAction("screenshot-all --pipe '   '", bind));
+  CHECK(!parseAction("screenshot-window --pipe cat --pipe cat", bind));
+}
+
 UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
   // The whole point of the variant: the spec's argKind and the payload the
   // parser produces cannot drift apart.
@@ -780,11 +822,14 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
     std::string input(spec.name);
     switch (spec.argKind) {
     case ActionArgKind::None:
+    case ActionArgKind::Screenshot:
+    case ActionArgKind::ScreenshotOutput:
     case ActionArgKind::OptionalOutput:
     case ActionArgKind::OptionalScratchpad:
     case ActionArgKind::OptionalWindowId:
     case ActionArgKind::SkipConfirmation:
     case ActionArgKind::OverviewMode:
+    case ActionArgKind::WindowSwitcher:
       break;
     case ActionArgKind::Command:
       input += " value";
@@ -810,7 +855,7 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
     case ActionArgKind::ColumnDisplay:
       input += " tabbed";
       break;
-    case ActionArgKind::TabIndex:
+    case ActionArgKind::Index:
       input += " 2";
       break;
     case ActionArgKind::WorkspaceMoveToOutput:
@@ -854,6 +899,10 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
     case ActionArgKind::None:
       CHECK(std::holds_alternative<std::monostate>(bind.payload));
       break;
+    case ActionArgKind::Screenshot:
+    case ActionArgKind::ScreenshotOutput:
+      CHECK(umbriel::payloadIf<umbriel::ScreenshotArg>(bind) != nullptr);
+      break;
     case ActionArgKind::Command:
       CHECK(umbriel::payloadIf<umbriel::SpawnArg>(bind) != nullptr);
       break;
@@ -876,8 +925,8 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
     case ActionArgKind::ColumnDisplay:
       CHECK(umbriel::payloadIf<umbriel::ColumnDisplayArg>(bind) != nullptr);
       break;
-    case ActionArgKind::TabIndex:
-      CHECK(umbriel::payloadIf<umbriel::TabIndexArg>(bind) != nullptr);
+    case ActionArgKind::Index:
+      CHECK(umbriel::payloadIf<umbriel::IndexArg>(bind) != nullptr);
       break;
     case ActionArgKind::WorkspaceMoveToOutput:
       CHECK(umbriel::payloadIf<umbriel::WorkspaceMoveToOutputArg>(bind) != nullptr);
@@ -915,6 +964,9 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
       break;
     case ActionArgKind::SkipConfirmation:
       CHECK(umbriel::payloadIf<umbriel::QuitArg>(bind) != nullptr);
+      break;
+    case ActionArgKind::WindowSwitcher:
+      CHECK(umbriel::payloadIf<umbriel::WindowSwitcherArg>(bind) != nullptr);
       break;
     case ActionArgKind::OverviewMode:
       CHECK(umbriel::payloadIf<umbriel::OverviewModeArg>(bind) != nullptr);
@@ -958,11 +1010,14 @@ UMBRIEL_TEST(everyActionSpecRoundTripsThroughParseAction) {
     std::string input(spec.name);
     switch (spec.argKind) {
     case ActionArgKind::None:
+    case ActionArgKind::Screenshot:
+    case ActionArgKind::ScreenshotOutput:
     case ActionArgKind::OptionalOutput:
     case ActionArgKind::OptionalScratchpad:
     case ActionArgKind::OptionalWindowId:
     case ActionArgKind::SkipConfirmation:
     case ActionArgKind::OverviewMode:
+    case ActionArgKind::WindowSwitcher:
       break;
     case ActionArgKind::Command:
       input += " true";
@@ -988,7 +1043,7 @@ UMBRIEL_TEST(everyActionSpecRoundTripsThroughParseAction) {
     case ActionArgKind::ColumnDisplay:
       input += " tabbed";
       break;
-    case ActionArgKind::TabIndex:
+    case ActionArgKind::Index:
       input += " 2";
       break;
     case ActionArgKind::WorkspaceMoveToOutput:
@@ -1090,8 +1145,8 @@ UMBRIEL_TEST(defaultKeybindsAreUsable) {
   const auto binds = umbriel::defaultKeybinds();
   CHECK(!binds.empty());
 
-  // Every default is Mod-based, so a bare keystroke always reaches the client.
-  CHECK(std::ranges::all_of(binds, [](const Keybind& bind) { return bind.useMod; }));
+  // A bare keystroke always reaches the client.
+  CHECK(std::ranges::all_of(binds, [](const Keybind& bind) { return bind.useMod || bind.modifiers != 0; }));
 
   // No default may carry an unset action.
   CHECK(std::ranges::none_of(binds, [](const Keybind& bind) { return bind.action == KeybindAction::None; }));
@@ -1103,6 +1158,14 @@ UMBRIEL_TEST(defaultKeybindsAreUsable) {
   CHECK_EQ(close->keysym, xkb_keysym_to_lower(XKB_KEY_q));
   // Holding close would also close each window that focus moves to.
   CHECK(!close->repeat);
+
+  const auto lock =
+      std::ranges::find_if(binds, [](const Keybind& bind) { return bind.action == KeybindAction::SessionLock; });
+  CHECK(lock != binds.end());
+  CHECK(lock->useMod);
+  CHECK_EQ(lock->modifiers, uint32_t{WLR_MODIFIER_CTRL});
+  CHECK_EQ(lock->keysym, uint32_t{XKB_KEY_l});
+  CHECK(!lock->repeat);
 
   // Overview toggle must not key-repeat: holding it would thrash open/close.
   const auto overview =
@@ -1138,6 +1201,10 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
     switch (kind) {
     case ActionArgKind::None:
       return {};
+    case ActionArgKind::Screenshot:
+      return " --pipe 'cat -'";
+    case ActionArgKind::ScreenshotOutput:
+      return " DP-1 --pipe 'cat -'";
     case ActionArgKind::Command:
       return " true";
     case ActionArgKind::Submap:
@@ -1178,12 +1245,14 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       return " top_left";
     case ActionArgKind::ColumnDisplay:
       return " normal";
-    case ActionArgKind::TabIndex:
+    case ActionArgKind::Index:
       return " -1";
     case ActionArgKind::SkipConfirmation:
       return " skip-confirmation";
     case ActionArgKind::OverviewMode:
       return " spread";
+    case ActionArgKind::WindowSwitcher:
+      return " output reverse";
     case ActionArgKind::SdrWhite:
       return " 200 --output DP-1";
     case ActionArgKind::WindowMoveTo:
@@ -1198,6 +1267,10 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
     switch (kind) {
     case ActionArgKind::None:
       return "";
+    case ActionArgKind::Screenshot:
+      return "[--pipe <command>]";
+    case ActionArgKind::ScreenshotOutput:
+      return "[<output>] [--pipe <command>]";
     case ActionArgKind::Command:
       return "<cmd...>";
     case ActionArgKind::Submap:
@@ -1246,7 +1319,7 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       return "<left|right|top|bottom|top_left|top_right|bottom_left|bottom_right>";
     case ActionArgKind::ColumnDisplay:
       return "<normal|tabbed>";
-    case ActionArgKind::TabIndex:
+    case ActionArgKind::Index:
       return "<index>";
     case ActionArgKind::SdrWhite:
       return "<nits> [--output <output>]";
@@ -1254,6 +1327,8 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       return "[skip-confirmation]";
     case ActionArgKind::OverviewMode:
       return "[spread]";
+    case ActionArgKind::WindowSwitcher:
+      return "[all|output|workspace|current] [reverse]";
     case ActionArgKind::WindowMoveTo:
       return "<anchor> <x> <y> [--window <window-id>]";
     case ActionArgKind::WindowMoveBy:
@@ -1269,10 +1344,13 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
     CHECK(parseAction(text, bind));
     CHECK(bind.action == spec.action);
     // An optional argument must also parse without one.
-    if (spec.argKind == ActionArgKind::OptionalOutput
+    if (spec.argKind == ActionArgKind::Screenshot
+        || spec.argKind == ActionArgKind::ScreenshotOutput
+        || spec.argKind == ActionArgKind::OptionalOutput
         || spec.argKind == ActionArgKind::OptionalScratchpad
         || spec.argKind == ActionArgKind::OptionalWindowId
         || spec.argKind == ActionArgKind::SkipConfirmation
+        || spec.argKind == ActionArgKind::WindowSwitcher
         || spec.argKind == ActionArgKind::OverviewMode) {
       Keybind bare;
       CHECK(parseAction(spec.name, bare));

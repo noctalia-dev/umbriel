@@ -276,7 +276,12 @@ namespace umbriel {
 
   void Cursor::setXcursor(const char* name) {
     if (!m_cursorHidden) {
-      wlr_cursor_set_xcursor(m_cursor, m_xcursorManager, name);
+      if (m_compositorOwnsCursor && name[0] == '\0') {
+        // The picker draws its own cursor, including after a theme reload.
+        wlr_cursor_set_surface(m_cursor, nullptr, 0, 0);
+      } else {
+        wlr_cursor_set_xcursor(m_cursor, m_xcursorManager, name);
+      }
     }
     m_activeXcursorManager = m_xcursorManager;
     m_activeXcursorName = name;

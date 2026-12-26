@@ -191,6 +191,17 @@ namespace {
       switch (spec.argKind) {
       case umbriel::ActionArgKind::None:
         return name;
+      case umbriel::ActionArgKind::Screenshot:
+      case umbriel::ActionArgKind::ScreenshotOutput:
+        if (const auto* arg = umbriel::payloadIf<umbriel::ScreenshotArg>(bind)) {
+          if (!arg->output.empty()) {
+            name += " " + arg->output;
+          }
+          if (!arg->pipe.empty()) {
+            name += " --pipe '" + arg->pipe + "'";
+          }
+        }
+        return name;
       case umbriel::ActionArgKind::Command:
         if (const auto* spawn = umbriel::payloadIf<umbriel::SpawnArg>(bind)) {
           return name + " " + spawn->command;
@@ -239,8 +250,8 @@ namespace {
           return name + (arg->display == umbriel::ColumnDisplay::Tabbed ? " tabbed" : " normal");
         }
         return name;
-      case umbriel::ActionArgKind::TabIndex:
-        if (const auto* arg = umbriel::payloadIf<umbriel::TabIndexArg>(bind)) {
+      case umbriel::ActionArgKind::Index:
+        if (const auto* arg = umbriel::payloadIf<umbriel::IndexArg>(bind)) {
           return std::format("{} {}", name, arg->index);
         }
         return name;
@@ -331,6 +342,11 @@ namespace {
           return name + " skip-confirmation";
         }
         return name;
+      case umbriel::ActionArgKind::WindowSwitcher:
+        if (const auto* arg = umbriel::payloadIf<umbriel::WindowSwitcherArg>(bind)) {
+          return name + (arg->scope.empty() ? "" : " " + arg->scope) + (arg->reverse ? " reverse" : "");
+        }
+        return name;
       case umbriel::ActionArgKind::OverviewMode:
         if (const auto* mode = umbriel::payloadIf<umbriel::OverviewModeArg>(bind); mode != nullptr && mode->spread) {
           return name + " spread";
@@ -373,6 +389,8 @@ namespace {
       return "Apps";
     case Group::Screencasting:
       return "Screencasting";
+    case Group::Screenshots:
+      return "Screenshots";
     case Group::Focus:
       return "Focus";
     case Group::MoveSize:
@@ -405,6 +423,11 @@ namespace {
     case A::ScreenCastFollowOutput:
     case A::ScreenCastFollowStop:
       return Group::Screencasting;
+    case A::ScreenshotOutput:
+    case A::ScreenshotAll:
+    case A::ScreenshotRegion:
+    case A::ScreenshotWindow:
+      return Group::Screenshots;
     case A::WindowFocusLeft:
     case A::WindowFocusRight:
     case A::WindowFocusOrOutputLeft:
@@ -562,6 +585,10 @@ namespace {
     case A::OverviewToggle:
     case A::OverviewOpen:
     case A::OverviewClose:
+    case A::WindowSwitcherOpen:
+    case A::WindowSwitcherClose:
+    case A::WindowSwitcherCycle:
+    case A::WindowSwitcherHold:
       return Group::Overview;
     case A::ConfigReload:
     case A::CursorHide:
@@ -575,12 +602,14 @@ namespace {
     case A::OutputEnable:
     case A::OutputToggle:
     case A::OutputSdrWhite:
+    case A::SessionLock:
     case A::SessionQuit:
     case A::Submap:
     case A::CheatsheetToggle:
     case A::CheatsheetOpen:
     case A::CheatsheetClose:
     case A::KeyboardLayoutNext:
+    case A::KeyboardLayoutSet:
     case A::ShortcutsInhibitToggle:
       return Group::System;
     default:
@@ -673,8 +702,8 @@ namespace umbriel {
 
   std::span<const Group> fixedGroupOrder() {
     static constexpr Group kFixedGroups[] = {
-        Group::Apps,       Group::Screencasting, Group::Focus,    Group::MoveSize, Group::Windows,
-        Group::Scratchpad, Group::Workspaces,    Group::Overview, Group::System,
+        Group::Apps,    Group::Screencasting, Group::Screenshots, Group::Focus,    Group::MoveSize,
+        Group::Windows, Group::Scratchpad,    Group::Workspaces,  Group::Overview, Group::System,
     };
     return kFixedGroups;
   }

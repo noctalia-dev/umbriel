@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <variant>
 #include <vector>
 #include <wayland-server-core.h>
@@ -178,8 +179,11 @@ namespace umbriel {
     void handleOutputLayoutChange();
     wlr_xcursor_manager* xcursorManager() const { return m_xcursorManager; }
     bool isPassthrough() const;
-    bool canCaptureInput() const;
+    enum class SelectionInput : uint8_t { Ready, WaitForRelease, Blocked };
+    SelectionInput selectionInput() const;
+    void beginSelection();
     void setInputCaptured(bool captured);
+    void updateRegionCursor();
     View* grabbedView() const;
     // True while `view` is under an interactive move and spans outputs
     // unclipped. Layout code must not re-clip it during the drag.
@@ -243,6 +247,9 @@ namespace umbriel {
     void cancelLayoutInteraction();
     void handleNewConstraint(wlr_pointer_constraint_v1* constraint);
     void clearConstraint();
+    // A pointer constraint belongs to the keyboard-focused window; re-evaluate it
+    // when that focus changes so a background game cannot trap the pointer.
+    void syncConstraintWithKeyboardFocus();
     // Recompute compositor cursor (mod-held resize/move affordance, or active grab).
     void refreshInteractiveCursor();
     // Re-resolve what lies under a stationary cursor on `output` once its content has settled, so the client under it
@@ -261,9 +268,6 @@ namespace umbriel {
     View* hoverRaiseTarget() const;
     // A keyboard escape from confinement must wait for an actual pointer re-entry before hover can refocus it.
     void releaseRuleConfinement(View& view);
-    // Compositor-owned cursor override for grabs the Cursor does not track
-    // (overview drag). nullptr restores the client cursor.
-    void overrideCursor(const char* name) { setCompositorCursor(name); }
     bool compositorOwnsCursor() const { return m_compositorOwnsCursor; }
 #ifdef UMBRIEL_HARNESS
     struct RenderedCursorStateForTest {
@@ -298,6 +302,8 @@ namespace umbriel {
     void notePointerFocusChange(wlr_surface* newSurface);
 
   private:
+    bool pointerBusy() const;
+    bool canCaptureInput() const;
     static void onMotion(wl_listener* listener, void* data);
     static void onMotionAbsolute(wl_listener* listener, void* data);
     static void onButton(wl_listener* listener, void* data);
@@ -346,7 +352,8 @@ namespace umbriel {
     bool pressMouseBind(const void* source, uint32_t button);
     void releaseSsdButton();
     bool buttonDuringDataDrag(uint32_t timeMsec, uint32_t button, wl_pointer_button_state state);
-    bool buttonInOverview(uint32_t timeMsec, uint32_t button, wl_pointer_button_state state);
+    bool buttonInOverview(const void* source, uint32_t timeMsec, uint32_t button, wl_pointer_button_state state);
+    void forgetSwitcherPresses(const void* source);
     void releaseButton(uint32_t timeMsec, uint32_t button);
     bool pressSsdFrame(uint32_t timeMsec, uint32_t button, bool modHeld, View** view);
     bool pressTabBar(uint32_t button, wlr_surface* surface, View* view, LayerSurface* layer);
@@ -501,6 +508,7 @@ namespace umbriel {
     struct LockedMotion {
       std::unordered_map<const wlr_input_device*, PointerPosition> positions;
       std::optional<PointerPosition> hintBeforeRelative;
+      std::optional<PointerPosition> selectionOrigin;
     };
     void setActiveConstraint(wlr_pointer_constraint_v1* constraint);
     void updateConstraintForSurface(wlr_surface* surface);
@@ -554,6 +562,8 @@ namespace umbriel {
     // Presses consumed by config binds or ignored during an interactive move;
     // their release is swallowed too, even if the grab ended first.
     std::vector<uint32_t> m_swallowedButtons;
+    // A switcher press can outlive the switcher. Keep its release away from selectors (overview/window_switcher).
+    std::vector<std::pair<const void*, uint32_t>> m_switcherPresses;
     // Previous Mod+right-click, for the double-click that toggles maximize.
     struct ModRightClick {
       uint32_t timeMsec = 0;

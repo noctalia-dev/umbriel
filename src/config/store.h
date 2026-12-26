@@ -37,6 +37,10 @@ namespace umbriel {
     // the reloaded configuration. Requires `--overrides <path>` to be configured.
     ConfigReloadResult commitPersistedOverrides(toml::table overrides, bool rejectNewDiagnostics, std::string& errors);
 
+    // Resolve an output edit without publishing it, changing the watched files or writing the overrides file.
+    bool previewOutputs(const toml::table& overrides, Config& candidate, std::string& errors);
+    ConfigReloadResult confirmOutputs(toml::table overrides, std::string& errors);
+
     const Config& config() const { return m_config; }
     // Values set by `umbriel config set`. Every load lays them over the file, includes, and persisted overrides;
     // `load` starts without.
@@ -46,6 +50,8 @@ namespace umbriel {
     const std::optional<std::filesystem::path>& overridesPath() const { return m_overridesFilePath; }
     // The merged base document (root config and includes) before persisted or runtime overrides.
     const toml::table& base() const { return m_base; }
+    // `base()` read on its own, as if no overrides existed.
+    const Config& baseConfig() const { return m_baseConfig; }
     // The document the active configuration was read from: file, includes, and overrides merged.
     const toml::table& effective() const { return m_effective; }
     const std::vector<ConfigDiagnostic>& diagnostics() const { return m_diagnostics; }
@@ -79,17 +85,24 @@ namespace umbriel {
     void sortDiagnostics();
     // Adopt a successfully parsed config and the documents it was read from, and bump the generation.
     ConfigReloadResult commit(
-        Config&& config, toml::table&& base, toml::table&& effective, std::filesystem::path rootPath, bool fileMissing
+        Config&& config, toml::table&& base, Config&& baseConfig, toml::table&& effective,
+        std::filesystem::path rootPath, bool fileMissing
     );
     void setMissingIncludes(bool missing) { m_missingIncludes = missing; }
     void setRootPath(std::filesystem::path path, bool explicitPath);
 
   private:
+    enum class WriteMode : uint8_t { Save, Preview, Confirm };
+    ConfigReloadResult updatePersistedOverrides(
+        toml::table overrides, bool rejectNewDiagnostics, std::string& errors, WriteMode mode,
+        Config* candidate = nullptr
+    );
     Config m_config;
     toml::table m_overrides;
     toml::table m_persistedOverrides;
     std::optional<std::filesystem::path> m_overridesFilePath;
     toml::table m_base;
+    Config m_baseConfig;
     toml::table m_effective;
     std::vector<ConfigDiagnostic> m_diagnostics;
     std::vector<std::filesystem::path> m_watchPaths;

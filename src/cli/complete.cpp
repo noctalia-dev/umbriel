@@ -199,6 +199,10 @@ namespace umbriel {
         }
         return analysis;
       }
+      if (first == completion::kCliGreeterFlag) {
+        analysis.form = position == 1 ? Form::ConfigPath : Form::Nothing;
+        return analysis;
+      }
       // The compositor's startup flags each take a value and come in either order; their values are the only
       // positions the line has. The walk consumes them in pairs, as the dispatch does, so a value that happens to
       // spell `-c` or `-s` stays a value.
@@ -242,6 +246,7 @@ namespace umbriel {
     // past this leaves the grammar with nothing, so a position beyond it offers no flags either.
     std::optional<size_t> actionPositionalArity(ActionArgKind kind) {
       switch (kind) {
+      case ActionArgKind::Screenshot:
       case ActionArgKind::None:
         return 0;
       case ActionArgKind::Command:
@@ -250,6 +255,7 @@ namespace umbriel {
       case ActionArgKind::LayoutMode:
         // A mode, or `toggle` followed by the modes it cycles through, so the count varies with the list.
         return std::nullopt;
+      case ActionArgKind::WindowSwitcher:
       case ActionArgKind::WindowMoveBy:
         return 2;
       case ActionArgKind::WindowMoveTo:
@@ -266,13 +272,14 @@ namespace umbriel {
       case ActionArgKind::WorkspaceDestination:
       case ActionArgKind::WorkspaceReturnHome:
       case ActionArgKind::Output:
+      case ActionArgKind::ScreenshotOutput:
       case ActionArgKind::OptionalOutput:
       case ActionArgKind::OptionalScratchpad:
       case ActionArgKind::WindowId:
       case ActionArgKind::OptionalWindowId:
       case ActionArgKind::WindowRegion:
       case ActionArgKind::ColumnDisplay:
-      case ActionArgKind::TabIndex:
+      case ActionArgKind::Index:
       case ActionArgKind::SkipConfirmation:
       case ActionArgKind::OverviewMode:
       case ActionArgKind::WindowEffectSet:
@@ -347,6 +354,9 @@ namespace umbriel {
         }
         if (!args.pendingFlag.empty()) {
           const unsigned pending = actionFlagMask(args.pendingFlag);
+          if (pending == kActionFlagPipe) {
+            return CompletionOutcome::DelegateCommand;
+          }
           if (pending == kActionFlagOutput) {
             emitAll(values.outputs.items(), "output");
           } else if (pending == kActionFlagWindow) {
@@ -356,6 +366,9 @@ namespace umbriel {
         }
         if (isFlagWord(partial)) {
           const unsigned flags = actionAllowedFlags(spec.argKind);
+          if ((flags & kActionFlagPipe) != 0 && (args.seenFlags & kActionFlagPipe) == 0) {
+            emit(kActionFlagPipeWord, "send PNG to a command");
+          }
           const bool outputReachable = !workspaceIndex.has_value() || workspaceByIndex;
           if ((flags & kActionFlagOutput) != 0 && (args.seenFlags & kActionFlagOutput) == 0 && outputReachable) {
             emit(kActionFlagOutputWord, "target output");
@@ -387,11 +400,12 @@ namespace umbriel {
 
       const size_t index = args.positional.size();
       switch (spec.argKind) {
+      case ActionArgKind::Screenshot:
       case ActionArgKind::None:
       case ActionArgKind::Fraction:
       case ActionArgKind::FractionDelta:
       case ActionArgKind::SdrWhite:
-      case ActionArgKind::TabIndex:
+      case ActionArgKind::Index:
         return CompletionOutcome::Candidates;
       case ActionArgKind::Command:
         // `spawn`'s tail is a shell command line: the first word is a command name, the rest are its arguments.
@@ -409,6 +423,7 @@ namespace umbriel {
         }
         return CompletionOutcome::Candidates;
       case ActionArgKind::Output:
+      case ActionArgKind::ScreenshotOutput:
       case ActionArgKind::OptionalOutput:
         if (index == 0) {
           emitPositional(values.outputs.items(), "output");
@@ -446,6 +461,16 @@ namespace umbriel {
       case ActionArgKind::SkipConfirmation:
         if (index == 0) {
           emit(kSkipConfirmationWord, "quit without the on-screen confirmation");
+        }
+        return CompletionOutcome::Candidates;
+      case ActionArgKind::WindowSwitcher:
+        if (index == 0 || (index == 1 && args.positional.front() == kSwitcherReverse)) {
+          for (const auto scope : kSwitcherScopes) {
+            emit(scope, "window scope");
+          }
+        }
+        if (index == 0 || (index == 1 && std::ranges::contains(kSwitcherScopes, args.positional.front()))) {
+          emit(kSwitcherReverse, "step backward");
         }
         return CompletionOutcome::Candidates;
       case ActionArgKind::OverviewMode:
@@ -546,6 +571,7 @@ namespace umbriel {
       emit(completion::kCliHelp, "show help");
       emit(completion::kCliSpawnFlag, "spawn a command once the compositor starts");
       emit(completion::kCliConfigFlag, "use <config> instead of the default configuration");
+      emit(completion::kCliGreeterFlag, "host a greetd login with an absolute greeter path");
       emit(completion::kCliHelpShortFlag, "show help");
       emit(completion::kCliHelpFlag, "show help");
       emit(completion::kCliVersionShortFlag, "print the version");

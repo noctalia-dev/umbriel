@@ -1,6 +1,7 @@
 #pragma once
 
 #include "server/event_pacer.h"
+#include "server/output_preview.h"
 
 #include <array>
 #include <cstddef>
@@ -33,13 +34,15 @@ namespace umbriel {
       EventScreenCast = 1 << 6,
       EventLayers = 1 << 7,
       EventOutputs = 1 << 8,
+      EventSessionLock = 1 << 9,
     };
     // Number of bits above; sizes the last-broadcast cache.
-    static constexpr size_t kEventCount = 9;
+    static constexpr size_t kEventCount = 10;
     // Subscribable names in bit order: the subscribe handler matches against this table and `umbriel subscribe`
     // lists it, so a new family cannot be accepted by one and unknown to the other.
     static constexpr std::array<std::string_view, kEventCount> kEventNames = {
-        "theme", "overview", "keyboard_layout", "windows", "workspaces", "submap", "screencast", "layers", "outputs"
+        "theme",  "overview",   "keyboard_layout", "windows", "workspaces",
+        "submap", "screencast", "layers",          "outputs", "session_lock"
     };
 
     Ipc(Server& server, const std::string& waylandSocketName);
@@ -48,8 +51,11 @@ namespace umbriel {
     Ipc(const Ipc&) = delete;
     Ipc& operator=(const Ipc&) = delete;
 
+    void cancelOutputPreview() { m_outputPreview.cancel(); }
+    bool outputPreviewActive() const { return m_outputPreview.active(); }
     void notifyThemeChanged();
     void notifyOverviewChanged();
+    void notifySessionLockChanged();
     void notifyKeyboardLayoutChanged();
     void notifySubmapChanged();
     void notifyScreenCastChanged();
@@ -115,6 +121,7 @@ namespace umbriel {
     void dropLiveOwner(Connection& connection);
 
     Server* m_server;
+    OutputPreview m_outputPreview;
     std::string m_socketPath;
     Connection* m_audio = nullptr;
     int m_listenFd = -1;

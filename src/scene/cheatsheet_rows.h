@@ -49,6 +49,7 @@ namespace umbriel {
   enum class Group : int {
     Apps = 0,
     Screencasting,
+    Screenshots,
     Focus,
     MoveSize,
     Windows,

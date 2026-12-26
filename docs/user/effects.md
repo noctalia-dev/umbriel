@@ -1,6 +1,6 @@
 # Effects
 
-Effects are GLSL programs Umbriel runs on animation events, on window borders, behind and over windows, on whole outputs, and around the pointer. Every effect is off until you select one. Umbriel ships a small set; each is a preset you include and then name where it should apply.
+Umbriel can apply GLSL effects to animations, borders, window content, window and layer backdrops, whole outputs, and the pointer. Every effect is off until you select one. Umbriel ships a small set; each is a preset you include and then name where it should apply.
 
 ## Use a bundled effect
 
@@ -26,17 +26,19 @@ On NixOS, see [Using bundled effects](installation.md#using-bundled-effects) for
 
 Bundled presets:
 
-| Preset       | Kind      | Selector                                                                                                                                   |
-| ------------ | --------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `reveal`     | animation | `[animation.windows_in] effect = "reveal"` (also `windows_out`)                                                                            |
-| `squash`     | animation | `[animation.windows_move] effect = "squash"`                                                                                               |
-| `pulse`      | border    | `[effects] border = "pulse"`                                                                                                               |
-| `audio`      | border    | `[effects] border = "audio"`; brightness follows the lowest external spectrum band.                                                        |
-| `scanlines`  | window    | `[effects] window = "scanlines"`                                                                                                           |
-| `vignette`   | screen    | `[effects] screen = "vignette"`                                                                                                            |
-| `glow`       | cursor    | `[effects] cursor = "glow"`                                                                                                                |
-| `trail`      | cursor    | Noctalia-inspired purple, lavender and moon-yellow motion tail; include `cursor/trail/effect.toml`, then set `[effects] cursor = "trail"`. |
-| `trail-path` | cursor    | Two-second curved tail coloured along its length; include `cursor/trail-path/effect.toml`, then set `[effects] cursor = "trail-path"`.     |
+| Preset         | Kind      | Selector                                                                                                                                   |
+| -------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `reveal`       | animation | `[animation.windows_in] effect = "reveal"` (also `windows_out`)                                                                            |
+| `squash`       | animation | `[animation.windows_move] effect = "squash"`                                                                                               |
+| `pulse`        | border    | `[effects] border = "pulse"`                                                                                                               |
+| `audio`        | border    | `[effects] border = "audio"`; brightness follows the lowest external spectrum band.                                                        |
+| `glass`        | backdrop  | `[[window_rule]] backdrop_effect = "glass"`; smooth native frosting with a rounded refractive bevel.                                       |
+| `liquid-glass` | backdrop  | Select `backdrop_effect = "liquid-glass"` in a window or layer rule for configurable clear or frosted [liquid glass](#liquid-glass).       |
+| `scanlines`    | window    | `[effects] window = "scanlines"`                                                                                                           |
+| `vignette`     | screen    | `[effects] screen = "vignette"`                                                                                                            |
+| `glow`         | cursor    | `[effects] cursor = "glow"`                                                                                                                |
+| `trail`        | cursor    | Noctalia-inspired purple, lavender and moon-yellow motion tail; include `cursor/trail/effect.toml`, then set `[effects] cursor = "trail"`. |
+| `trail-path`   | cursor    | Two-second curved tail coloured along its length; include `cursor/trail-path/effect.toml`, then set `[effects] cursor = "trail-path"`.     |
 
 [Capture protection](window-rules-behavior.md#hide-a-window-from-screenshots) always omits protected windows, regardless of `effects.in_capture`.
 
@@ -93,7 +95,7 @@ Where each kind draws:
 - **animation** binds to an animation event through `[animation.<event>] effect = "<name>"`. The event's `enabled`, `duration_ms`, and `curve` still own its timeline; see [Animation](animation.md#custom-effects).
 - **border** draws on the focused window's border ring while the window is decorated, not fullscreen, and not urgent; with `[effects].border_unfocused = true` or `border_effect_unfocused = true` in a matching window rule, it also draws on eligible unfocused windows. A rule's explicit `false` keeps that window's effect focused-only. `padding` reserves transparent space around the ring for the effect to paint into.
 - **window** draws over each window in place, regardless of focus, including undecorated and fullscreen windows. It follows the window through opening, closing, moving, workspace switches, and the overview. A floating window with client-side decorations and `corner_radius = 0` has no rounding to mask against, so the effect also shades the transparent margin the client draws around such a window.
-- **backdrop** replaces the built-in blur behind a window with a custom shader selected by `backdrop_effect` in a window rule. It works with built-in blur disabled and leaves the client contents above it. See [Backdrop shaders](#backdrop-shaders).
+- **backdrop** replaces the built-in blur behind a window or layer surface with a custom shader selected by `backdrop_effect` in a window or [layer rule](layer-rules.md#backdrop-shaders). It works with built-in blur disabled and leaves the client contents above it. See [Backdrop shaders](#backdrop-shaders).
 - **screen** draws over the whole output after everything else, except the cursor effect and the software cursor.
 - **cursor** draws in a square of `radius` logical pixels around the pointer (`0` covers the whole output), after the screen effect, only on the output currently holding the pointer, clipped at that output's edges. It runs before the software cursor is drawn and never shades the cursor image, and never affects a hardware cursor. It hides when the compositor hides the pointer; a client that hides its own cursor image does not by itself turn the effect off. Motion-history shaders expand the rectangle to cover the retained path, with `radius` padding.
 
@@ -101,23 +103,24 @@ The session lock detaches screen and cursor effects and never shades the lock su
 
 ## Define a preset
 
-`[effects.preset.<name>]` defines one preset. `kind` is required; `shader` is a GLSL file relative to the TOML file that names it. The file is watched and reloads with the configuration; a missing or unreadable file reports a diagnostic and leaves the preset inert until the file appears, and a preset without `shader` is inert as well.
+`[effects.preset.<name>]` defines one preset. `kind` is required; `shader` is a GLSL file relative to the TOML file that names it. The file is watched and reloads with the configuration; a missing or unreadable file reports a diagnostic and leaves the preset inert until the file appears, and a preset without `shader` or `passes` is inert as well.
 
 Presets and pools share a namespace. Names must be non-empty, cannot be `off`, and cannot contain `/`, which separates an action selector from its target. A colliding pool is rejected while the preset remains valid, with diagnostics pointing to both declarations.
 
-| Key               | Kinds  | Default  | Description                                                                                                          |
-| ----------------- | ------ | -------- | -------------------------------------------------------------------------------------------------------------------- |
-| `kind`            | all    | required | `animation`, `border`, `window`, `backdrop`, `screen`, or `cursor`.                                                  |
-| `shader`          | all    | none     | Path to the GLSL source, at most 256 KiB. Without it the preset is inert.                                            |
-| `palette`         | all    | `false`  | Supply `[colors]` accent and status colors to the program.                                                           |
-| `padding`         | border | `0`      | Transparent space around the ring the effect may paint, 0 to 1024.                                                   |
-| `speed`           | border | `1.0`    | Multiplier on `umbriel_time`, 0 to 10. `0` holds `umbriel_time` at zero.                                             |
-| `animated`        | border | `true`   | `false` freezes `umbriel_time` at zero.                                                                              |
-| `overlay`         | border | `""`     | A window preset drawn on the window while the border effect applies.                                                 |
-| `light.spread`    | border | `80`     | How far light from the ring spills, 1 to 256 logical pixels. Defining `[effects.preset.<name>.light]` enables light. |
-| `light.intensity` | border | `1.0`    | Light gain, 0 to 4.                                                                                                  |
-| `light.threshold` | border | `0.5`    | Brightness a ring pixel needs before it emits, 0 to 1.                                                               |
-| `radius`          | cursor | `0`      | Padding around the pointer (or retained motion path), 0 to 4096; `0` covers the output.                              |
+| Key               | Kinds            | Default  | Description                                                                                                          |
+| ----------------- | ---------------- | -------- | -------------------------------------------------------------------------------------------------------------------- |
+| `kind`            | all              | required | `animation`, `border`, `window`, `backdrop`, `screen`, or `cursor`.                                                  |
+| `shader`          | all              | none     | Path to the GLSL source, at most 256 KiB. Single-pass form; mutually exclusive with `passes`.                        |
+| `passes`          | window, backdrop | none     | Ordered array of 1–8 `{ shader = "file.glsl" }` tables. Each source has the same 256 KiB limit.                      |
+| `palette`         | all              | `false`  | Supply `[colors]` accent and status colors to the program.                                                           |
+| `padding`         | border           | `0`      | Transparent space around the ring the effect may paint, 0 to 1024.                                                   |
+| `speed`           | border           | `1.0`    | Multiplier on `umbriel_time`, 0 to 10. `0` holds `umbriel_time` at zero.                                             |
+| `animated`        | border           | `true`   | `false` freezes `umbriel_time` at zero.                                                                              |
+| `overlay`         | border           | `""`     | A window preset drawn over the client after its window effect, while the border effect applies.                      |
+| `light.spread`    | border           | `80`     | How far light from the ring spills, 1 to 256 logical pixels. Defining `[effects.preset.<name>.light]` enables light. |
+| `light.intensity` | border           | `1.0`    | Light gain, 0 to 4.                                                                                                  |
+| `light.threshold` | border           | `0.5`    | Brightness a ring pixel needs before it emits, 0 to 1.                                                               |
+| `radius`          | cursor           | `0`      | Padding around the pointer (or retained motion path), 0 to 4096; `0` covers the output.                              |
 
 Border light is built from the ring in buffer pixels, so the same preset's brightness differs across output scales. The light itself stacks below panels and pinned windows, above a window being dragged.
 
@@ -132,6 +135,33 @@ palette = true
 [effects]
 window = "tint"
 ```
+
+## Material passes
+
+Window and backdrop presets accept an ordered chain of up to eight passes. Use `shader` for a single file or `passes` for a chain.
+
+```toml
+[effects.preset.glass-multipass]
+kind = "backdrop"
+passes = [{ shader = "refract.glsl" }, { shader = "finish.glsl" }]
+
+[effects.preset.glass-multipass.backdrop_input]
+blur_radius = 5
+blur_passes = 3
+padding = 32
+include_title_bar = true
+```
+
+The draw order is **backdrop passes or native blur → client surfaces → window passes → border overlay passes**. Screen effects run over the finished scene.
+
+Use a `window` preset for effects such as `scanlines` that should change opaque content. A border's `overlay` is a window preset that follows the border's focus, animation and speed settings. To keep text and images above an effect, use a `backdrop` preset. It shows through translucent pixels and can share its coordinates with an attached title bar.
+
+- `umbriel_sample(uv)` reads the preceding pass. The first backdrop pass sees the raw scene behind the client. The first window pass sees the [drawn client](#what-a-window-effect-sees), and the first overlay pass sees the window effect's result.
+- `umbriel_sample_backdrop(uv)` reads the input to the first pass of the current preset. For window and overlay presets this includes the client.
+- `umbriel_sample_blurred(uv)` reads the backdrop preset's shared blur input. Without a blur input, including in window and overlay presets, it returns the same pixels as `umbriel_sample_backdrop(uv)`.
+- `umbriel_sample_previous(uv)` reads that pass's result from the preceding frame. Each pass, output and capture role has its own history.
+
+Each file uses the preset's entry point (`window` or `backdrop`). Every pass can read time, audio and palette inputs. A time reader in any pass participates in frame scheduling. Editing any file reloads the chain and resets its histories. An invalid pass disables the entire preset.
 
 ## Pools
 
@@ -210,7 +240,7 @@ Every kind sees:
 | Name                               | Meaning                                                                                                                                                                                                                                                                          |
 | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `umbriel_sample(vec2 uv)`          | The input under the drawn rectangle: the captured window for animations, the native ring for borders, the unblurred pixels behind the window for backdrops, the pixels already on screen for window, screen, and cursor effects.                                                 |
-| `umbriel_sample_previous(vec2 uv)` | This effect's previous result. Using it allocates two extra buffers for each window or output it runs on.                                                                                                                                                                        |
+| `umbriel_sample_previous(vec2 uv)` | This pass's previous result. Using it allocates two extra buffers for each window or output it runs on.                                                                                                                                                                          |
 | `umbriel_size`                     | Drawn width and height in effect logical pixels, before overview zoom.                                                                                                                                                                                                           |
 | `umbriel_scale`                    | Buffer pixels per effect logical pixel, including overview zoom.                                                                                                                                                                                                                 |
 | `umbriel_expand`                   | How far the drawn rectangle extends past the window on each side, as a fraction of its width and height. `(0, 0)` except for an animation running while drag physics deforms the window.                                                                                         |
@@ -259,15 +289,79 @@ vec4 backdrop(vec2 uv) {
 }
 ```
 
-`umbriel_sample()` reads the scene behind the window before built-in blur, noise, brightness, contrast, or saturation. The shader replaces that blur; it can implement its own blur by sampling neighboring coordinates. Window contents are composited afterwards. The effect follows the window's existing backdrop clipping, corners, and transparency mask. It uses the live scene, including overlapping windows, regardless of `blur_optimized`. The selected preset also applies behind translucent Umbriel title bars and descendant XDG popups, including nested popups. This inheritance works with `blur` and `blur_popups` disabled. Layer-surface popups do not inherit a window preset. Fully opaque windows need no backdrop draw unless compositor opacity makes them translucent. `effects.in_capture` controls whether captures include the custom shader. It follows live windows and overview cards. Client and title-bar closing snapshots omit custom backdrops.
+In the first backdrop pass, `umbriel_sample(uv)` reads the scene behind the window before built-in blur, noise, brightness, contrast, or saturation. The shader replaces that blur; it can implement its own blur by sampling neighboring coordinates. Window contents are composited afterwards. The effect follows the window's existing backdrop clipping, corners, and transparency mask. It uses the live scene, including overlapping windows, regardless of `blur_optimized`. The selected preset also applies behind translucent Umbriel title bars and descendant XDG popups, including nested popups. This inheritance works with `blur` and `blur_popups` disabled. Layer-surface popups do not inherit a window preset. Fully opaque windows need no backdrop draw unless compositor opacity makes them translucent. `effects.in_capture` controls whether captures include the custom shader. It follows live windows and overview cards. Client and title-bar closing snapshots omit custom backdrops.
 
 The last matching rule that sets `backdrop_effect` wins. Set it to `"off"` or `""`, or remove the selection, to disable the custom shader. Native blur then follows the usual blur settings. Missing or invalid shaders also fall back to those settings. An unselected preset adds no backdrop rendering or animation work.
 
-Backdrop selection is preset-only, with no global selector or runtime selection action. Each client area, title bar, and popup uses its own normalized coordinates, size, and previous-result history. Sampling is limited to that surface's rectangle; padding and desktop-coordinate uniforms are not exposed.
+Backdrop selection is preset-only, with no global selector or runtime selection action. The client area and title bar share coordinates, size and history when `include_title_bar` joins them. Separate title bars and popups have independent inputs and histories. `umbriel_sample` is limited to that surface's rectangle. The native-blur inputs below can also sample a declared surrounding margin; desktop-coordinate uniforms are not exposed.
+
+### Glass backdrop inputs
+
+The bundled `backdrop/glass/effect.toml` preset uses native downsampled blur for smooth frosting, then refracts the blurred scene through a rounded bevel before the client is composited. Raw scene sampling is also available to custom materials. It adds no time input and requests no continuous frames. Include the preset, then select `backdrop_effect = "glass"` in a window rule. The bevel is drawn for `corner_radius = 12` with `border_width = 2`. Choose a `blur_ignore_alpha` below the client background alpha.
+
+```toml
+[effects.preset.glass]
+kind = "backdrop"
+shader = "shader.glsl"
+
+[effects.preset.glass.backdrop_input]
+blur_radius = 5
+blur_passes = 3
+padding = 32
+include_title_bar = true
+```
+
+| Key                                | Default | Meaning                                                                                                                                                                 |
+| ---------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `backdrop_input.blur_radius`       | `0`     | Native blur radius in logical pixels, 0–16. Zero disables the additional blur input. This is a dual-Kawase kernel parameter, not Gaussian sigma.                        |
+| `backdrop_input.blur_passes`       | `3`     | Native downsample levels, 1–5. The result stays at half resolution, sampled bilinearly by the material.                                                                 |
+| `backdrop_input.padding`           | `0`     | Maximum displacement outside the surface, 0–256 logical pixels. Kernel support is added internally. This is sampling space, not space the shader may paint.             |
+| `backdrop_input.include_title_bar` | `false` | Shade a translucent compositor title bar and its client as one frame, with a faint separator. The client alpha mask and title-bar alpha eligibility remain independent. |
+
+`umbriel_sample_backdrop(uv)` and `umbriel_sample_blurred(uv)` use the same surface-normalized coordinates as `umbriel_sample(uv)`, including after output rotation and fractional scaling. Both accept coordinates outside `[0,1]` within the declared padding. They clamp at the available scene boundary, not at the window edge. For example, offset both inputs by `normal * displacement / umbriel_size`, then mix and tint their premultiplied RGBA results. Without enabled blur, `umbriel_sample_blurred` reads the same raw scene as `umbriel_sample_backdrop`.
+
+The native blur uses the live scene rather than the bottom-layer cache. Its radius and levels are independent of `[appearance.blur]`; native brightness, contrast, saturation and noise are not applied to this input. Windows can therefore select glass with native blur disabled. A preset that neither enables nor reads the blurred input allocates no blur buffers.
+
+With `include_title_bar = true`, `uv` and `umbriel_size` describe the combined title-bar/client rectangle. Its outer perimeter has one bevel; the internal join has none. A one-logical-pixel separator uses 10% white when focused and 6% when unfocused. The title bar must be enabled and translucent, with its background alpha at least `blur_ignore_alpha`. Otherwise the client and any translucent title bar are shaded separately.
+
+Blur support participates in visibility, damage and animation captures. Finished material still uses the existing window corners, alpha threshold, clipping and capture policy. Preset reloads, shader errors and render failures follow the existing effect handling. The demonstration material preserves premultiplied alpha; client text is drawn afterwards. Its radius constant is the corner radius inside the border, 10 pixels; adjust it for other `corner_radius` or `border_width` values.
+
+### Liquid glass
+
+Include `backdrop/liquid-glass/effect.toml` and select `backdrop_effect = "liquid-glass"` in a window or [layer rule](layer-rules.md#backdrop-shaders). The preset bends the live scene at the edges of translucent surfaces. For a frosted lens, set `blur_radius = 5` in its `backdrop_input` table. The default of zero keeps the image sharp. Both modes support a shared title bar.
+
+To tune the lens, copy the preset and its `shader.glsl` to your configuration directory and include the local copy. These are the defaults in the preset.
+
+```toml
+[effects.preset.liquid-glass.glass]
+refraction = 24
+bezel = 24
+dispersion = 0.1
+highlight = 0.5
+outline = 0.5
+tint = "#FFFFFF0F"
+```
+
+| Key          | Range       | Effect                                                                                                                           |
+| ------------ | ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `refraction` | −128 to 128 | Displacement in logical pixels at the edge. Positive values sample toward the center and negative values sample beyond the edge. |
+| `bezel`      | 1 to 256    | Width of the curved edge in logical pixels. On narrow surfaces the width and displacement scale down together.                   |
+| `dispersion` | 0 to 1      | Separate the red and blue samples. Set to zero for no color fringe.                                                              |
+| `highlight`  | 0 to 1      | Strength of directional light on the rim.                                                                                        |
+| `outline`    | 0 to 1      | Strength of a uniform line one logical pixel wide.                                                                               |
+| `tint`       | color       | Color over the sampled scene. Alpha controls its strength.                                                                       |
+
+The `glass` table reserves enough sampling padding for the largest displacement including dispersion. Larger displacements can increase the area repainted when the scene changes. A larger explicit `backdrop_input.padding` is preserved.
+
+Custom backdrop shaders can declare `uniform vec4 umbriel_glass[3]`. The first vector holds refraction, bezel, dispersion and highlight. The second vector's first component holds outline and the third vector holds the unpremultiplied tint. Without a `glass` table these values are zero. The bundled shader also reads `umbriel_corner_radius` (top left, top right, bottom right, bottom left) and the layer region arrays declared in its source. All distances use logical pixels.
+
+The lens, outline and layer shape recovery are adapted from [umbriel-glass by trivisa-itihasa](https://github.com/trivisa-itihasa/umbriel-glass/tree/7d3983f82752e84a9e8e2fc8819dd49712f90acd), patches 0001–0004, under the MIT license.
 
 ### What a window effect sees
 
-At rest, a window effect reads the output framebuffer after the window has been drawn, so through a translucent window it sees and may rewrite the desktop behind it. While an animation encloses the window (opening, closing, moving, a workspace switch, the overview, or drag physics) it reads that animation's capture instead: it shades the window's own content, and the result is composited over the live desktop. A shader that depends on the backdrop must tolerate that change when an animation begins or ends. A border's `overlay` follows the same rule.
+At rest, a window effect reads the output framebuffer after the client and its subsurfaces have drawn. Through translucent pixels it can also see and change the desktop behind them. During an opening, closing, move, workspace switch, overview or drag animation, the shader reads the enclosing animation's capture. The compositor then draws that result over the live desktop. An isolated window capture excludes the desktop. A border's `overlay` follows the same rules.
+
+Closing snapshots keep window and overlay passes with their clocks frozen. They omit custom backdrops.
 
 ### Reload and failures
 
@@ -275,4 +369,4 @@ Referenced presets compile at startup, on effects reload, and during runtime act
 
 ## Cost
 
-Unreferenced presets and pools add no rendering work. Named keybinds and enabled hot corners prepare programs before use; selections retain bookkeeping state. A border effect renders the ring through a capture and one program pass per frame on each window it draws: the focused window, and eligible unfocused windows allowed by the global setting or a window rule. It requests extra frames only while its program reads `umbriel_time` and its clock advances, capped by `max_fps`. Light adds a second program pass and a blurred pyramid where the ring draws, and a blend on every output its light reaches. A window effect copies the pixels under the window and runs one pass per window per frame. Screen and cursor effects each run one pass over the output or the radius square and disable direct scanout on that output. Drag physics costs only while a window is held or settling. With `in_capture = false`, a pending screencopy or image-copy capture of an output composes its frame twice whenever any window, screen, or cursor effect is visible on that output.
+Unreferenced presets and pools add no rendering work. Named keybinds and enabled hot corners prepare programs before use; selections retain bookkeeping state. A border effect renders the ring through a capture and one program pass per frame on each window it draws: the focused window, and eligible unfocused windows allowed by the global setting or a window rule. It requests extra frames only while its program reads `umbriel_time` and its clock advances, capped by `max_fps`. Light adds a second program pass and a blurred pyramid where the ring draws, and a blend on every output its light reaches. Each window preset or border overlay copies the drawn client area once per frame. Each extra pass adds texture traffic. A chain uses up to two reusable intermediate buffers at the current render target size, plus any feedback history. Screen and cursor effects each run one pass over the output or the radius square and disable direct scanout on that output. Drag physics costs only while a window is held or settling. With `in_capture = false`, a pending screencopy or image-copy capture of an output composes its frame twice whenever any window, screen, or cursor effect is visible on that output.

@@ -2,9 +2,19 @@
 
 ## Session locking
 
+Install a matching `pollen-greeter` and its PAM helper, then press Mod+Ctrl+L or run `umbriel lock`. The `session-lock` action uses the same locker. Umbriel looks for `pollen-greeter` on its own `PATH` and requires an absolute executable path. Use trusted, absolute directories on that path. To wait for protection before suspending, use the [lock reply and event](ipc.md#session-lock).
+
 Umbriel keeps the current desktop visible while an `ext-session-lock-v1` client prepares a mapped lock surface for every active output. The client has up to three seconds to provide those surfaces. Umbriel then switches every output to the lock scene and reports the session as locked only after each active output has presented a secure frame.
 
 If a client stalls or omits an output, the handoff continues after the deadline with an opaque compositor-owned blank. Its RGB color comes from `[colors].backdrop`; its alpha is always fully opaque. A client that exits after the secure handoff leaves this blank in place, so the desktop cannot be exposed by a crashed locker.
+
+Umbriel reserves a private connection for the managed locker. If the process exits before the handoff or fails to request a lock within one second, Umbriel retries once. If both attempts fail, the session remains unlocked. Once the handoff begins, Umbriel keeps input blocked and restarts the locker with increasing delays, up to four seconds between attempts. Another client cannot take its place. If the executable was removed, restore it at the same path.
+
+You can still run an independent `ext-session-lock-v1` locker when there is no managed request. Umbriel does not restart it. If it crashes after the handoff, another independent locker can take over and unlock the session.
+
+## Login with greetd
+
+`umbriel --greeter /absolute/path/to/pollen-greeter` is a separate login compositor for [greetd](getting-started.md#login-with-greetd), not a lock for an existing desktop. It requires `GREETD_SOCK`, reads no desktop configuration and accepts no startup commands or overrides. It exposes no public Wayland or Umbriel socket and starts no desktop services, Xwayland or global shortcuts. When the private client disconnects, the login compositor exits instead of restarting it. Only greetd starts the authenticated session.
 
 ## X11 desktop input
 
@@ -106,6 +116,8 @@ Restricted clients retain the protocols needed for ordinary windows, rendering, 
 
 Trusted host services such as xdg-desktop-portal can mediate privileged operations for a sandboxed application.
 
+Any application running as your user on the ordinary Wayland socket can request screenshots through `umbriel_screen_capture_manager_v1` without a prompt. Umbriel sends the result only to the client that requested it. Once the session is fully locked, these clients can still request [output screenshots](actions.md#screenshots). The image contains only the lock screen, including any information the locker displays. Window capture and interactive selection remain blocked.
+
 New protocols remain hidden from restricted clients until they receive a security review.
 
 ### Per-application grants
@@ -133,7 +145,7 @@ Umbriel supports both data-control variants. Existing clipboard managers often u
 
 Selectors are optional. A rule without selectors applies to every restricted client, so avoid broad grants. Patterns match the complete value rather than a substring. Either selector takes one pattern or an array of them, and any one of them matching is enough.
 
-Rules are additive and cannot remove the base protocol set. `wp_security_context_manager_v1` remains blocked even if listed. Changes apply only to new connections, so restart an application after changing its grants.
+Rules are additive and cannot remove the base protocol set. Restricted connections cannot access `wp_security_context_manager_v1` or `umbriel_screen_capture_manager_v1` even if listed. Changes apply only to new connections, so restart an application after changing its grants.
 
 Invalid entries are ignored with a configuration warning.
 

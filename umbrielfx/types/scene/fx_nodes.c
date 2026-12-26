@@ -271,6 +271,11 @@ struct wlr_scene_blur* wlr_scene_blur_create(struct wlr_scene_tree* parent, int 
   return blur;
 }
 
+void wlr_scene_blur_set_shell_material(struct wlr_scene_blur* blur, const struct fx_shell_material* material) {
+  blur->has_shell_material = material != NULL;
+  blur->shell = material != NULL ? *material : (struct fx_shell_material){0};
+}
+
 void wlr_scene_blur_set_size(struct wlr_scene_blur* blur, int width, int height) {
   if (blur->width == width && blur->height == height) {
     return;
@@ -339,6 +344,15 @@ void wlr_scene_blur_set_alpha(struct wlr_scene_blur* blur, float alpha) {
   }
 
   blur->alpha = alpha;
+  scene_node_update(&blur->node, NULL);
+}
+
+void wlr_scene_blur_set_unmasked_box(struct wlr_scene_blur* blur, const struct wlr_box* box) {
+  const struct wlr_box next = box != NULL ? *box : (struct wlr_box){0};
+  if (wlr_box_equal(&blur->unmasked_box, &next)) {
+    return;
+  }
+  blur->unmasked_box = next;
   scene_node_update(&blur->node, NULL);
 }
 

@@ -10,6 +10,7 @@
 #include "input/seat.h"
 #include "input/system_keymap.h"
 #include "input/text_input.h"
+#include "layer/layer_surface.h"
 #include "server/ipc.h"
 #include "server/server.h"
 #include "wlr.h"
@@ -148,16 +149,13 @@ namespace umbriel {
     }
   }
 
-  bool Keyboards::setLayout(std::string_view layout) {
-    if (layout.empty()) {
-      return false;
-    }
+  template <typename Select> bool Keyboards::selectLayout(Select select) {
     Keyboard* source = nullptr;
-    if (m_layoutSource != nullptr && m_layoutSource->setLayoutByName(layout)) {
+    if (m_layoutSource != nullptr && select(m_layoutSource)) {
       source = m_layoutSource;
     } else {
       for (const auto& keyboard : m_keyboards) {
-        if (keyboard.get() != m_layoutSource && keyboard->setLayoutByName(layout)) {
+        if (keyboard.get() != m_layoutSource && select(keyboard.get())) {
           source = keyboard.get();
           break;
         }
@@ -170,6 +168,14 @@ namespace umbriel {
     syncLayout(source);
     notifyLayoutIpc();
     return true;
+  }
+
+  bool Keyboards::setLayout(std::string_view layout) {
+    return !layout.empty() && selectLayout([layout](Keyboard* keyboard) { return keyboard->setLayoutByName(layout); });
+  }
+
+  bool Keyboards::setLayoutByIndex(int index) {
+    return selectLayout([index](Keyboard* keyboard) { return keyboard->setLayoutByIndex(index); });
   }
 
   void Keyboards::notifyEnter(wlr_surface* surface, Grab grab) {
@@ -189,8 +195,11 @@ namespace umbriel {
           state.has_value() && state->currentIndex < state->names.size() && !state->names.empty()) {
         const std::string_view current = state->names[state->currentIndex];
         if (!current.empty()) {
-          m_surfaceLayouts.remember(seat->keyboard_state.focused_surface, current);
-          if (surface != nullptr) {
+          // Panels and their popups borrow focus without owning a window layout.
+          if (LayerSurface::fromSurface(previous) == nullptr) {
+            m_surfaceLayouts.remember(previous, current);
+          }
+          if (surface != nullptr && LayerSurface::fromSurface(surface) == nullptr) {
             const std::optional<std::string_view> recalled = m_surfaceLayouts.recall(surface);
             const std::string_view target = recalled.value_or(state->names.front());
             if (!target.empty() && target != current) {
@@ -267,9 +276,10 @@ namespace umbriel {
     wlr_seat* seat = m_server.seat()->wlr();
     // Remember what the outgoing surface was using, but leave the active layout
     // alone because no incoming surface has a layout to restore.
-    if (config().input.keyboard.trackLayout == TrackLayout::Window) {
+    auto* previous = seat->keyboard_state.focused_surface;
+    if (config().input.keyboard.trackLayout == TrackLayout::Window && LayerSurface::fromSurface(previous) == nullptr) {
       if (const auto state = layoutState(); state.has_value() && state->currentIndex < state->names.size()) {
-        m_surfaceLayouts.remember(seat->keyboard_state.focused_surface, state->names[state->currentIndex]);
+        m_surfaceLayouts.remember(previous, state->names[state->currentIndex]);
       }
     }
     wlr_seat_keyboard_notify_clear_focus(seat);

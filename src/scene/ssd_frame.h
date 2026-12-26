@@ -35,7 +35,7 @@ namespace umbriel {
     void setAlphas(float chromeAlpha, float blurAlpha);
     // Multiplies the buttons' opacity on top of the chrome's: an overview card fades out buttons it cannot press.
     void setButtonAlpha(float alpha);
-    void setOpaqueBorderInset(int inset);
+    void setOpaqueBorderInset(int inset) override;
     void reloadConfig() override;
     void setTitle(std::string_view title);
     void setResizable(bool resizable);
@@ -65,6 +65,7 @@ namespace umbriel {
     void setLabelBuffer(wlr_buffer* buffer);
     std::span<const TitleBarButton> visibleButtons() const;
     void updateBlur();
+    void configureBlur(wlr_scene_blur* blur, bool backdrop) const;
     clipped_region frameClip(int x, int y, int outset = 0) const;
     void clipBuffer(wlr_scene_buffer* buffer) const;
     int zoomed(int value) const;
@@ -73,6 +74,7 @@ namespace umbriel {
     // Invisible resize bands stay outside the window's animation capture bounds.
     wlr_scene_tree* m_gripTree = nullptr;
     wlr_scene_rect* m_background = nullptr;
+    wlr_scene_rect* m_separator = nullptr;
     wlr_scene_blur* m_blur = nullptr;
     fx_effect_shader* m_backdrop = nullptr;
     SurfaceBlurOptions m_blurOptions;

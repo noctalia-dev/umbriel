@@ -4,10 +4,12 @@
 #include "core/animation.h"
 #include "overview/navigation.h"
 #include "overview/preview_geometry.h"
+#include "overview/search.h"
 #include "overview/spread_geometry.h"
 #include "overview/surface_mirror.h"
 #include "scene/hint_rect.h"
 #include "scene/surface_blur.h"
+#include "scene/surface_shadow.h"
 #include "scene/title_bar_icon.h"
 #include "view/chrome_attachment.h"
 #include "workspace/drop_target.h"
@@ -18,6 +20,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <wayland-server-core.h>
 
@@ -37,6 +40,8 @@ struct wlr_pointer;
 namespace umbriel {
 
   enum class KeybindAction;
+  class AppIcons;
+  struct ChromeFrame;
   class LayerSurface;
   class Output;
   class Server;
@@ -62,6 +67,15 @@ namespace umbriel {
     // as `open`, so clients drop overview-scoped surfaces while the windows are still hidden.
     bool interactive() const { return m_active && !m_closing; }
     bool spread() const { return m_spread; }
+    // The modal switcher blocks panels even between clicks. Only a pending press blocks a local selector.
+    bool hasPointerGrab() const { return switching() || hasPointerPress(); }
+    bool hasPointerPress() const;
+    bool switching() const { return m_switcher != nullptr; }
+    uint32_t switcherHeldModifiers() const { return switching() ? m_switcher->held : 0; }
+    void cycleSwitcher(bool reverse, bool hold, uint32_t modifiers, std::string_view scope = {}, bool openOnly = false);
+    void cancelSwitcher();
+    void switcherModifiers(uint32_t modifiers);
+    void refreshSwitcherIcons();
     // True while a card mirrors `view`, so its client must keep drawing although its real frame is hidden.
     bool presentsLive(const View* view) const;
 
@@ -93,7 +107,7 @@ namespace umbriel {
     bool tickAnimations(double nowMsec) override;
     bool hasActiveAnimations() const override;
     // The overview zooms every output at once.
-    bool animatesOn(const Output* /*output*/) const override { return true; }
+    bool animatesOn(const Output* output) const override { return !switching() || output == m_switcher->output; }
 
     void onViewMapped(View* view);
     void onViewUnmapped(View* view, bool animateClose = true);
@@ -131,7 +145,7 @@ namespace umbriel {
     void cancelNavigation();
     void handleTouchpadAxis(wlr_pointer* pointer, bool vertical, double delta, uint32_t timeMsec, double lx, double ly);
     void handleTouchpadFrame();
-    bool handleFallbackKey(uint32_t keysym);
+    bool handleFallbackKey(uint32_t keysym, uint32_t modifiers);
     // Clear pending badge input for directional focus while interactive. Configured
     // actions retain their regular handlers throughout the closing animation.
     bool handleKeybindAction(KeybindAction action);
@@ -147,6 +161,15 @@ namespace umbriel {
     static double settledZoom();
     bool dragging() const { return m_dragCard != nullptr || pointerScrollPressed() || m_spreadDragCard != nullptr; }
     bool cardDragging() const { return m_dragCard != nullptr; }
+    const char* desiredCursor() const {
+      if (m_dragCard != nullptr || m_spreadDragCard != nullptr || m_middleDragging) {
+        return "grabbing";
+      }
+      if (m_closeHoverView != nullptr || (switching() && m_switcher->hover != nullptr)) {
+        return "pointer";
+      }
+      return nullptr;
+    }
     // Pointer scroll owns motion ahead of a card drag and suspends that card's edge scrolling.
     bool pointerScrollPressed() const { return m_pointerScrollButton != 0; }
     // Re-resolves the drop under the stationary drag pointer after the strip moved beneath it (edge auto-scroll or
@@ -292,6 +315,61 @@ namespace umbriel {
       wlr_scene_rect* miniShade = nullptr;
     };
 
+    // Only the currently displayed slots own mirrors. Their addresses stay stable for surface callbacks.
+    struct SwitchTile {
+      ~SwitchTile();
+      Card card;
+      SurfaceShadow shadow;
+      wlr_scene_rect* frame = nullptr;
+      wlr_scene_rect* fill = nullptr;
+      wlr_scene_buffer* icon = nullptr;
+      wlr_scene_buffer* title = nullptr;
+      wlr_scene_buffer* subtitle = nullptr;
+      wlr_scene_buffer* close = nullptr;
+      wlr_scene_rect* minimized = nullptr;
+      std::string titleText, subtitleText;
+      int captionWidth = 0;
+      wlr_scene_buffer* fallback = nullptr;
+      wlr_box from{}, target{}, current{}, closeBox{};
+      int depth = 0;
+    };
+    struct Switcher {
+      ~Switcher();
+      Output* output = nullptr;
+      View* original = nullptr;
+      View* hover = nullptr;
+      View* pressed = nullptr;
+      bool closePressed = false;
+      bool allOutputs = true;
+      bool workspaceOnly = false;
+      uint32_t held = 0;
+      bool pendingLayout = false;
+      double scroll = 0;
+      std::vector<View*> windows;
+      size_t selected = 0;
+      size_t firstRow = 0;
+      wlr_scene_tree* tree = nullptr;
+      wlr_scene_rect* scrim = nullptr;
+      wlr_scene_rect* panel = nullptr;
+      wlr_scene_buffer* count = nullptr;
+      wlr_box panelBox{};
+      std::vector<std::unique_ptr<SwitchTile>> tiles;
+      AnimatedValue motion;
+    };
+
+    void finishSwitcher(View* target);
+    void refreshSwitcher(View* removed = nullptr);
+    void selectSwitcher(int direction, bool byRow = false);
+    void layoutSwitcher();
+    void presentSwitcher();
+    void layoutSwitchPreview(Card& card);
+    void updateSwitchTile(SwitchTile& tile);
+    SwitchTile* switchTileAt(double lx, double ly) const;
+    void hoverSwitcher(SwitchTile* tile);
+    void switcherButton(uint32_t button, bool pressed, double lx, double ly);
+    bool switcherKey(uint32_t keysym);
+    std::unique_ptr<Switcher> m_switcher;
+    std::unique_ptr<AppIcons> m_appIcons;
     struct ShortcutAssignment {
       View* view = nullptr;
       std::string label;
@@ -464,6 +542,10 @@ namespace umbriel {
     void applyPinnedOpacity(float alpha) const;
     void layoutOutput(OutputState& state);
     void layoutCard(Card& card, const PreviewMetrics& metrics, double workspaceScroll, const View* liveTarget);
+    bool layoutCardSurfaces(
+        Card& card, const PreviewMetrics& metrics, const wlr_box& geometry, const ChromeFrame& cardFrame,
+        int surfaceRadius, int cardSurfaceRadius, int titleBarHeight, float cardOpacity
+    );
     // The output a card is drawn on: the invoking output for a gathered spread, otherwise its owner.
     Output* cardOutput(const Card& card) const;
     wlr_scene_tree* cardParent(OutputState& state) const;
@@ -563,7 +645,7 @@ namespace umbriel {
 
     void beginDrag();
     void updateDrag(double lx, double ly);
-    void endDrag(bool drop);
+    void endDrag(bool drop, bool animate = true);
     // Edge scroll can leave a filmstrip between rows under a held card. Once the drag ends, every output's rows not
     // already headed to its active workspace animate there.
     void settleRowsOnActiveWorkspace();
@@ -576,6 +658,7 @@ namespace umbriel {
     void hideDropHint();
 
     Server* m_server = nullptr;
+    OverviewSearch m_search;
     wlr_scene_tree* m_tree = nullptr; // SceneRoot::Overview
     std::unique_ptr<HintRect> m_dropHint;
     std::vector<std::unique_ptr<OutputState>> m_outputs;
