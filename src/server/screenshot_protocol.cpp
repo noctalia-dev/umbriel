@@ -213,7 +213,7 @@ namespace umbriel {
       return optionSpec(given).scope != ScreenshotOptionSpec::Scope::Capture;
     };
     if (wl_resource_get_version(m_handler) < UMBRIEL_SCREENSHOT_HANDLER_V1_OPTION_SINCE_VERSION
-        && std::ranges::any_of(arg.options, forwarded)) {
+        && (arg.pick || std::ranges::any_of(arg.options, forwarded))) {
       return reject(error, "the running shell does not support screenshot options");
     }
     // The action's options apply to this capture only.

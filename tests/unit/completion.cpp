@@ -375,6 +375,20 @@ UMBRIEL_TEST(screenshotCompletionSeparatesOutputAndCommand) {
   CHECK_EQ(
       complete({"msg", "screenshot-region", "--no-annotate", "--format", "w"}, values), std::vector<std::string>{"webp"}
   );
+  // The parser refuses a repeated option, so nothing follows one.
+  CHECK(complete({"msg", "screenshot-output", "--pick", "--pick", "--"}, values).empty());
+  CHECK(complete({"msg", "screenshot-all", "--annotate", "--no-annotate", "--"}, values).empty());
+  CHECK(complete({"msg", "screenshot-all", "--format", "png", "--format", ""}, values).empty());
+  CompletionOutcome repeated = CompletionOutcome::DelegateCommand;
+  complete({"msg", "screenshot-output", "--pipe", "cat", "--pipe", ""}, {}, &repeated);
+  CHECK(repeated == CompletionOutcome::Candidates);
+  // It refuses an empty word or value too.
+  CompletionOutcome empty = CompletionOutcome::DelegateCommand;
+  complete({"msg", "screenshot-output", "--pipe", "", "--pipe", ""}, {}, &empty);
+  CHECK(empty == CompletionOutcome::Candidates);
+  complete({"msg", "screenshot-all", "--directory", "", "--pipe-command", ""}, {}, &empty);
+  CHECK(empty == CompletionOutcome::Candidates);
+  CHECK(complete({"msg", "screenshot-output", "", ""}, values).empty());
   // A switch is given once, in either form, and a region option belongs to regions.
   CHECK(complete({"msg", "screenshot-region", "--no-annotate", "--anno"}, values).empty());
   CHECK(complete({"msg", "screenshot-window", "--confirm"}, values).empty());

@@ -290,7 +290,8 @@ namespace umbriel {
         if (home == nullptr) {
           return false;
         }
-        path = std::filesystem::path(home) / (name.data() + 2);
+        // Joining an absolute path would discard home, and `~//name` leaves one after the first slash.
+        path = home / std::filesystem::path(name.data() + 1).relative_path();
       }
       std::error_code ec;
       if (!path.parent_path().empty()) {

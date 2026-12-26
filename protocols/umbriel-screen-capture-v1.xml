@@ -188,7 +188,7 @@
         fails, because one capture runs at a time.
       </description>
       <arg name="serial" type="uint"/>
-      <arg name="kind" type="uint" enum="umbriel_screen_capture_manager_v1.kind" summary="output, desktop, window, region or pick_output"/>
+      <arg name="kind" type="uint" enum="umbriel_screen_capture_manager_v1.kind" summary="output, desktop, window or region, and pick_output since version 2"/>
       <arg name="locked" type="uint" summary="1 if the session was locked, otherwise 0"/>
     </event>
     <request name="set_remember_region" since="2">

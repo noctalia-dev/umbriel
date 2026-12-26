@@ -323,18 +323,35 @@ namespace umbriel {
         const std::string& word = words[i];
         const bool last = i + 1 == words.size();
         bool on = true;
+        if (word.empty()) {
+          return CompletionOutcome::Candidates;
+        }
         if (word == kScreenshotPickWord) {
-          arg.pick = true;
+          if (std::exchange(arg.pick, true)) {
+            return CompletionOutcome::Candidates;
+          }
         } else if (word == kScreenshotPipeWord) {
+          if (!arg.pipe.empty()) {
+            return CompletionOutcome::Candidates;
+          }
           if (last) {
             return CompletionOutcome::DelegateCommand;
           }
           arg.pipe = words[++i];
+          if (arg.pipe.empty()) {
+            return CompletionOutcome::Candidates;
+          }
         } else if (const auto* option = findScreenshotOption(word, on)) {
+          if (arg.value(option->option) != nullptr) {
+            return CompletionOutcome::Candidates;
+          }
           if (option->kind == ScreenshotOptionSpec::Kind::Switch) {
             arg.options.push_back({option->option, on ? "true" : "false"});
           } else if (!last) {
             arg.options.push_back({option->option, words[++i]});
+            if (words[i].empty()) {
+              return CompletionOutcome::Candidates;
+            }
           } else if (option->option == ScreenshotOption::Directory) {
             return CompletionOutcome::Delegate;
           } else if (option->option == ScreenshotOption::PipeCommand) {

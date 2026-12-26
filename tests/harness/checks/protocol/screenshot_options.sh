@@ -55,6 +55,7 @@ await_file "$dir/region/*.png"
 old=$!
 await_lines "$dir/v1.log" handling 1
 expect_error 'does not support screenshot options' screenshot-output --annotate
+expect_error 'does not support screenshot options' screenshot-output --pick
 "$UMBRIEL" msg screenshot-output > /dev/null
 await_lines "$dir/v1.log" 'ready 2147483649 0' 1
 kill "$old"
