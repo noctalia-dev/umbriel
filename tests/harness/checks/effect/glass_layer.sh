@@ -105,6 +105,14 @@ await_events "$log.behind" "done changed" 1 "the red stripe"
 capture
 pixel 100 20 red
 
+# On a card shorter than one bezel, the edge still reaches the stripe at y=35
+# while the opposing bezels nearly cancel just above the center.
+send blur narrow 20 27 160 8
+capture
+pixel 100 27 red
+pixel 100 30 black
+send blur wide 20 20 160 60
+
 # Only the tail pass reads time. Disabling the rule releases its frame request.
 echo 'vec4 backdrop(vec2 uv) { return vec4(0.0, 1.0, 0.1 * abs(sin(umbriel_time)), 1.0); }' > "$UMBRIEL_RUNTIME_DIR/tail.glsl"
 sed -i 's/^shader = "lens.glsl"/passes = [{shader = "lens.glsl"}, {shader = "tail.glsl"}]/' "$UMBRIEL_CONFIG"
