@@ -23,6 +23,7 @@ namespace {
     xcb_atom_t netActiveWindow = XCB_ATOM_NONE;
     xcb_atom_t netWmState = XCB_ATOM_NONE;
     xcb_atom_t netWmStateFullscreen = XCB_ATOM_NONE;
+    xcb_atom_t netWmStateDemandsAttention = XCB_ATOM_NONE;
     xcb_atom_t wmProtocols = XCB_ATOM_NONE;
     xcb_atom_t wmDeleteWindow = XCB_ATOM_NONE;
     xcb_atom_t netWmPing = XCB_ATOM_NONE;
@@ -59,6 +60,7 @@ namespace {
     state.atoms.netActiveWindow = internAtom(state.connection, "_NET_ACTIVE_WINDOW");
     state.atoms.netWmState = internAtom(state.connection, "_NET_WM_STATE");
     state.atoms.netWmStateFullscreen = internAtom(state.connection, "_NET_WM_STATE_FULLSCREEN");
+    state.atoms.netWmStateDemandsAttention = internAtom(state.connection, "_NET_WM_STATE_DEMANDS_ATTENTION");
     state.atoms.wmProtocols = internAtom(state.connection, "WM_PROTOCOLS");
     state.atoms.wmDeleteWindow = internAtom(state.connection, "WM_DELETE_WINDOW");
     state.atoms.netWmPing = internAtom(state.connection, "_NET_WM_PING");
@@ -69,6 +71,7 @@ namespace {
         && state.atoms.netActiveWindow != XCB_ATOM_NONE
         && state.atoms.netWmState != XCB_ATOM_NONE
         && state.atoms.netWmStateFullscreen != XCB_ATOM_NONE
+        && state.atoms.netWmStateDemandsAttention != XCB_ATOM_NONE
         && state.atoms.wmProtocols != XCB_ATOM_NONE
         && state.atoms.wmDeleteWindow != XCB_ATOM_NONE
         && state.atoms.netWmPing != XCB_ATOM_NONE
@@ -76,21 +79,41 @@ namespace {
         && state.atoms.netWmWindowTypeUtility != XCB_ATOM_NONE;
   }
 
-  void requestFullscreen(State& state, bool fullscreen) {
+  void requestNetWmState(State& state, xcb_atom_t atom, bool enable) {
     xcb_client_message_event_t event{};
     event.response_type = XCB_CLIENT_MESSAGE;
     event.format = 32;
     event.window = state.windows[0];
     event.type = state.atoms.netWmState;
-    event.data.data32[0] = fullscreen ? 1 : 0;
-    event.data.data32[1] = state.atoms.netWmStateFullscreen;
+    event.data.data32[0] = enable ? 1 : 0;
+    event.data.data32[1] = atom;
     event.data.data32[3] = 1;
     xcb_send_event(
         state.connection, false, state.screen->root,
         XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY, reinterpret_cast<const char*>(&event)
     );
     xcb_flush(state.connection);
+  }
+
+  void requestFullscreen(State& state, bool fullscreen) {
+    requestNetWmState(state, state.atoms.netWmStateFullscreen, fullscreen);
     std::println("fullscreen-requested={}", fullscreen);
+  }
+
+  bool hasNetWmState(const State& state, xcb_atom_t atom) {
+    const auto cookie =
+        xcb_get_property(state.connection, false, state.windows[0], state.atoms.netWmState, XCB_ATOM_ATOM, 0, 32);
+    auto* reply = xcb_get_property_reply(state.connection, cookie, nullptr);
+    bool found = false;
+    if (reply != nullptr && reply->type == XCB_ATOM_ATOM && reply->format == 32) {
+      const auto* atoms = static_cast<const xcb_atom_t*>(xcb_get_property_value(reply));
+      const auto count = xcb_get_property_value_length(reply) / static_cast<int>(sizeof(xcb_atom_t));
+      for (int index = 0; index < count; ++index) {
+        found |= atoms[index] == atom;
+      }
+    }
+    std::free(reply);
+    return found;
   }
 
   std::string windowName(const State& state, xcb_window_t window) {
@@ -140,8 +163,10 @@ namespace {
     );
   }
 
-  void setInputHint(State& state, bool input) {
-    const std::array<uint32_t, 9> hints{1, input ? 1U : 0U, 0, 0, 0, 0, 0, 0, 0};
+  void setHints(State& state, bool input, bool urgent) {
+    constexpr uint32_t inputHint = 1U << 0;
+    constexpr uint32_t urgencyHint = 1U << 8;
+    const std::array<uint32_t, 9> hints{inputHint | (urgent ? urgencyHint : 0U), input ? 1U : 0U, 0, 0, 0, 0, 0, 0, 0};
     xcb_change_property(
         state.connection, XCB_PROP_MODE_REPLACE, state.windows[0], XCB_ATOM_WM_HINTS, XCB_ATOM_WM_HINTS, 32,
         hints.size(), hints.data()
@@ -154,19 +179,7 @@ namespace {
     if (command.starts_with(prefix) && command.size() > prefix.size()) {
       reportState(state, command.substr(prefix.size()));
     } else if (command == "fullscreen") {
-      const auto cookie =
-          xcb_get_property(state.connection, false, state.windows[0], state.atoms.netWmState, XCB_ATOM_ATOM, 0, 32);
-      auto* reply = xcb_get_property_reply(state.connection, cookie, nullptr);
-      bool fullscreen = false;
-      if (reply != nullptr && reply->type == XCB_ATOM_ATOM && reply->format == 32) {
-        const auto* atoms = static_cast<const xcb_atom_t*>(xcb_get_property_value(reply));
-        const auto count = xcb_get_property_value_length(reply) / static_cast<int>(sizeof(xcb_atom_t));
-        for (int index = 0; index < count; ++index) {
-          fullscreen |= atoms[index] == state.atoms.netWmStateFullscreen;
-        }
-      }
-      std::free(reply);
-      std::println("fullscreen={}", fullscreen);
+      std::println("fullscreen={}", hasNetWmState(state, state.atoms.netWmStateFullscreen));
     } else if (command == "geometry") {
       // The window's root position and size as the X server holds them, which is what the client was configured to.
       const xcb_get_geometry_cookie_t geometryCookie = xcb_get_geometry(state.connection, state.windows[0]);
@@ -186,8 +199,14 @@ namespace {
     } else if (command == "fullscreen false") {
       requestFullscreen(state, false);
     } else if (command == "input true" || command == "input false") {
-      setInputHint(state, command == "input true");
+      setHints(state, command == "input true", false);
       std::println("input-requested={}", command == "input true");
+    } else if (command == "attention") {
+      std::println("attention={}", hasNetWmState(state, state.atoms.netWmStateDemandsAttention));
+    } else if (command == "attention true" || command == "attention false") {
+      requestNetWmState(state, state.atoms.netWmStateDemandsAttention, command == "attention true");
+    } else if (command == "urgent true" || command == "urgent false") {
+      setHints(state, state.inputModel == "passive", command == "urgent true");
     } else if (command == "unmap" || command == "map") {
       if (command == "unmap") {
         xcb_unmap_window(state.connection, state.windows[0]);
@@ -305,7 +324,7 @@ namespace {
         state.connection, XCB_PROP_MODE_REPLACE, window, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8,
         static_cast<uint32_t>(wmClass.size()), wmClass.data()
     );
-    setInputHint(state, state.inputModel == "passive");
+    setHints(state, state.inputModel == "passive", false);
     const std::array<xcb_atom_t, 2> protocols{state.atoms.wmDeleteWindow, state.atoms.netWmPing};
     xcb_change_property(
         state.connection, XCB_PROP_MODE_REPLACE, window, state.atoms.wmProtocols, XCB_ATOM_ATOM, 32,
