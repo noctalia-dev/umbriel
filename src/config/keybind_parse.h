@@ -238,6 +238,8 @@ namespace umbriel {
     ScreenshotAll,
     ScreenshotWindow,
     ScreenshotRegion,
+    WindowSetOpacity,
+    WindowModifyOpacity,
     Count,
   };
 
@@ -393,12 +395,23 @@ namespace umbriel {
     int deltaY = 0;
     bool operator==(const WindowMoveByArg&) const = default;
   };
+  struct WindowOpacitySetArg {
+    std::string id;                // empty = the focused window
+    std::optional<double> opacity; // nullopt = reset
+    bool operator==(const WindowOpacitySetArg&) const = default;
+  };
+  struct WindowOpacityModifyArg {
+    std::string id; // empty = the focused window
+    double delta = 0.0;
+    bool operator==(const WindowOpacityModifyArg&) const = default;
+  };
 
   using KeybindPayload = std::variant<
       std::monostate, SpawnArg, ScreenshotArg, SubmapArg, FractionArg, WorkspaceArg, OutputArg, ScratchpadArg,
       WindowIdArg, LayoutModeArg, ArrangeLayoutArg, ColumnDisplayArg, IndexArg, QuitArg, OverviewModeArg,
       WindowSwitcherArg, EffectWindowArg, EffectScreenArg, EffectCursorArg, SdrWhiteArg, WindowMoveToArg,
-      WindowMoveByArg, WindowRegionArg, WorkspaceMoveToOutputArg, WorkspaceReturnHomeArg>;
+      WindowMoveByArg, WindowOpacitySetArg, WindowOpacityModifyArg, WindowRegionArg, WorkspaceMoveToOutputArg,
+      WorkspaceReturnHomeArg>;
 
   struct Keybind {
     // What triggers the bind.
@@ -484,6 +497,8 @@ namespace umbriel {
     SdrWhite,
     WindowMoveTo,
     WindowMoveBy,
+    WindowOpacitySet,
+    WindowOpacityModify,
   };
 
   struct ActionSpec {
@@ -538,6 +553,8 @@ namespace umbriel {
   inline constexpr std::string_view kSwitcherReverse = "reverse";
   // `workspace-set-layout`'s cycle keyword.
   inline constexpr std::string_view kLayoutModeToggleWord = "toggle";
+  // `window-set-opacity`'s reset keyword.
+  inline constexpr std::string_view kOpacityResetWord = "reset";
   // `workspace-move-to-output`'s destination word for the output under the pointer.
   inline constexpr std::string_view kCurrentOutputWord = "current";
   // The one table mapping an argument kind to the flags it accepts, so the parser and completion agree.
@@ -562,6 +579,8 @@ namespace umbriel {
   bool validActionFraction(double fraction);
   // A signed, non-zero extent change of at most 0.9.
   bool validActionFractionDelta(double delta);
+  bool validActionOpacity(double opacity);
+  bool validActionOpacityDelta(double delta);
   // The span the config's `output.<name>.sdr_white` accepts.
   bool validSdrWhiteNits(double nits);
 
