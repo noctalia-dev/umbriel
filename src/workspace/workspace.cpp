@@ -1139,9 +1139,17 @@ namespace umbriel {
     return true;
   }
 
+  void Workspace::rememberStripRest(const View& view) {
+    ScrollingLayout* scrolling = scrollingLayout();
+    if (scrolling != nullptr && m_group != nullptr && m_group->output() != nullptr) {
+      scrolling->rememberStripRest(scrolling->columnOf(&view), scrollViewportExtent());
+    }
+  }
+
   void Workspace::presentTileChange(View& view, ArrangeTiming timing, bool animate, bool reveal) {
-    if (reveal) {
-      snapAcrossViewportFill(&view);
+    ScrollingLayout* scrolling = scrollingLayout();
+    if (reveal && scrolling != nullptr && m_group != nullptr && m_group->output() != nullptr) {
+      scrolling->snapAcrossViewportFill(scrolling->columnOf(&view), scrollViewportExtent());
     }
     if (timing == ArrangeTiming::Now) {
       arrange(animate);
@@ -1256,19 +1264,26 @@ namespace umbriel {
   }
 
   void Workspace::setColumnFullWidth(View& view, bool fullWidth, bool animate) {
-    if (scrollingLayout() == nullptr) {
+    ScrollingLayout* scrolling = scrollingLayout();
+    if (scrolling == nullptr) {
       setTileMaximized(view, fullWidth, animate);
       return;
     }
-    const int column = m_layout->columnOf(&view);
-    const bool toggled = column >= 0 && m_layout->isFullWidth(column) != fullWidth;
-    if (toggled) {
-      m_layout->toggleFullWidth(column);
+    const int column = scrolling->columnOf(&view);
+    if (column < 0 || scrolling->widthMaximized(column) == fullWidth) {
+      view.setMaximizedState(fullWidth);
+      return;
     }
+    const auto revealViewport = &view == m_focusedView && m_group != nullptr && m_group->output() != nullptr
+        ? std::optional{scrollViewportExtent()}
+        : std::nullopt;
+    if (fullWidth && revealViewport) {
+      scrolling->rememberStripRest(column, *revealViewport);
+    }
+    // Apply title bar rules before restoring a vertical strip (see layout/maximize_vertical_title_bar).
     view.setMaximizedState(fullWidth);
-    if (toggled && &view == m_focusedView) {
-      snapAcrossViewportFill(&view);
-    } else {
+    scrolling->toggleFullWidth(column, revealViewport);
+    if (!revealViewport) {
       reevaluateFocusedColumn();
     }
     markArrange(animate);
@@ -3254,14 +3269,10 @@ namespace umbriel {
     if (column < 0) {
       return false;
     }
-    if (scrollingLayout() == nullptr) {
-      setTileMaximized(*m_focusedView, m_layout->maximizedView() != m_focusedView, true);
-      return true;
-    }
-    const bool fullWidth = m_layout->toggleFullWidth(column);
-    m_focusedView->setMaximizedState(fullWidth);
-    snapAcrossViewportFill(m_focusedView);
-    markArrange();
+    const ScrollingLayout* scrolling = scrollingLayout();
+    const bool maximized =
+        scrolling != nullptr ? scrolling->widthMaximized(column) : m_layout->maximizedView() == m_focusedView;
+    setColumnFullWidth(*m_focusedView, !maximized, true);
     return true;
   }
 
@@ -3414,14 +3425,6 @@ namespace umbriel {
     if (ScrollingLayout* scrolling = scrollingLayout()) {
       scrolling->noteRemovalOfFocusedColumn(columnIndex);
     }
-  }
-
-  void Workspace::snapAcrossViewportFill(const View* view) {
-    ScrollingLayout* scrolling = scrollingLayout();
-    if (scrolling == nullptr || m_group == nullptr || m_group->output() == nullptr) {
-      return;
-    }
-    scrolling->snapAcrossViewportFill(scrolling->columnOf(view), scrollViewportExtent());
   }
 
   double Workspace::scrollFractionToReveal(const View* view) const {

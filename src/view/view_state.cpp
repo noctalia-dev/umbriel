@@ -380,10 +380,16 @@ namespace umbriel {
     if (!roleInitialized() || maximized == m_maximizedToEdges) {
       return;
     }
-    if (maximized && m_tiled && m_workspace != nullptr && !m_workspace->mayCover(*this)) {
+    const bool maximizingTile = maximized && m_tiled && m_workspace != nullptr;
+    if (maximizingTile && !m_workspace->mayCover(*this)) {
       // In Dwindle and Master it would cover the other tiles, and a tile never covers the focused one.
       setMaximizedState(false);
       return;
+    }
+    // Resuming after fullscreen continues the same fill, even for an opener without a saved position
+    // (see focus/unfocused_opening_reveal).
+    if (maximizingTile && reveal && !m_restoreMaximizedToEdges) {
+      m_workspace->rememberStripRest(*this);
     }
     const bool leavingFullscreen = maximized && scheduledFullscreen();
     if (leavingFullscreen) {
@@ -394,10 +400,9 @@ namespace umbriel {
     }
 
     m_maximizedToEdges = maximized;
-    if (animate && m_tiled && m_workspace != nullptr && !leavingFullscreen) {
-      // The state changes below re-present the window at its new tile size. Arrange first, so the motion starts from
-      // the box on screen and owns the presentation from here on. Unanimated callers (entering fullscreen, floating, a
-      // drag) arrange the result themselves and must not snap to the intermediate tile first.
+    const bool arrangeOnEntry = maximizingTile && animate && !leavingFullscreen;
+    if (arrangeOnEntry) {
+      // Take over the presentation before the state change can show the new width (see animation/maximize_to_edges).
       m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::Now, true, reveal);
     }
     bool columnFullWidth = false;
@@ -411,13 +416,12 @@ namespace umbriel {
       setMaximized(maximized, animate);
     }
     showDecorations(!maximized && !scheduledFullscreen());
-    if (m_workspace != nullptr) {
-      // Leaving fullscreen deferred its layout so this final maximize state and edge size replace the pending
-      // fullscreen configure together.
-      m_workspace->presentTileChange(
-          *this, leavingFullscreen ? Workspace::ArrangeTiming::Now : Workspace::ArrangeTiming::NextFrame, animate,
-          reveal
-      );
+    if (m_workspace != nullptr && !arrangeOnEntry) {
+      // Restore after the title bar rules apply (see layout/maximize_vertical_title_bar).
+      // A deferred fullscreen exit also needs its final size in the pending configure.
+      const bool arrangeNow = (animate && m_tiled) || leavingFullscreen;
+      const auto timing = arrangeNow ? Workspace::ArrangeTiming::Now : Workspace::ArrangeTiming::NextFrame;
+      m_workspace->presentTileChange(*this, timing, animate, reveal);
     }
     updateForeignState();
     refreshStateRuleEffects();
@@ -1059,8 +1063,11 @@ namespace umbriel {
         static_cast<const void*>(this), fullscreen, m_tiled, m_workspace != nullptr && m_workspace->active()
     );
     if (fullscreen && m_maximizedToEdges) {
-      setMaximizedToEdges(false, false, reveal);
+      // Fullscreen takes over the same fill without revealing the intermediate tile.
+      setMaximizedToEdges(false, /*animate=*/false, /*reveal=*/false);
       m_restoreMaximizedToEdges = true;
+    } else if (fullscreen && reveal && m_tiled && m_workspace != nullptr) {
+      m_workspace->rememberStripRest(*this);
     }
     if (fullscreen && !m_tiled && !scheduledFullscreen() && !currentFullscreen()) {
       // A requested resize or move may still be awaiting its client buffer or animation. Restore its target geometry.
@@ -1142,32 +1149,31 @@ namespace umbriel {
     updateBlur();
     updateShadow();
     if (!fullscreen && m_restoreMaximizedToEdges) {
-      m_restoreMaximizedToEdges = false;
       // A compound transition owns its final state. Maximize-to-edges applies that state in its caller, while floating
       // must not carry a stale maximized state after detaching from the layout.
       if (exitLayout == FullscreenExitLayout::Immediate) {
         setMaximizedToEdges(true);
       }
+      m_restoreMaximizedToEdges = false;
     }
-    if (!fullscreen) {
-      // scheduled.fullscreen is already false; arrange into usable area (exclusive zones).
-      if (m_tiled && m_workspace != nullptr) {
-        if (exitLayout == FullscreenExitLayout::Immediate) {
-          // wlroots has already scheduled the fullscreen-state configure. Arrange synchronously so its size is
-          // replaced with the restored tile before that configure is sent, keeping state and geometry in one client
-          // transition.
-          m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::Now, true);
-        } else {
-          // A compound transition, such as floating or maximize-to-edges, sets its final geometry after this returns.
-          m_workspace->markArrange(true);
-        }
-      } else if (!restoreFloating) {
-        placeInUsableArea();
-      }
+    const bool restoreTile = !fullscreen && m_tiled && m_workspace != nullptr;
+    if (!fullscreen && !restoreTile && !restoreFloating) {
+      placeInUsableArea();
     }
     if (!fullscreen && m_restorePinnedAfterFullscreen) {
       m_restorePinnedAfterFullscreen = false;
       applyPinnedState();
+    }
+    // The returning title bar changes the extent of a vertical tile (see layout/maximize_vertical_title_bar).
+    refreshStateRuleEffects();
+    if (restoreTile) {
+      if (exitLayout == FullscreenExitLayout::DeferToCaller) {
+        // A compound transition, such as floating or maximize-to-edges, sets its final geometry after this returns.
+        m_workspace->markArrange(true);
+      } else if (!m_maximizedToEdges) {
+        // Replace the size in the pending fullscreen configure before wlroots sends it.
+        m_workspace->presentTileChange(*this, Workspace::ArrangeTiming::Now, true);
+      }
     }
     updateForeignState();
     if (m_workspace != nullptr && m_workspace->group() != nullptr) {
@@ -1193,6 +1199,5 @@ namespace umbriel {
       m_server->cursor()->invalidateHoverFocus();
       m_server->cursor()->refocusAfterSceneChange();
     }
-    refreshStateRuleEffects();
   }
 } // namespace umbriel

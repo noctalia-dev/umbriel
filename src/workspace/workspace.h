@@ -235,10 +235,9 @@ namespace umbriel {
     // keeps that column's established extent, so `ownsExtent` is false there. Returns whether `view` has a scrolling
     // column, which consumes the saved extent either way.
     bool restoreTileExtent(View& view, std::optional<int> extentPx, std::optional<double> extent, bool ownsExtent);
-    // A tiled view changed the size it presents (fullscreen, maximize to edges): scroll it into view unless `reveal` is
-    // false (an opener that leaves focus elsewhere), and arrange.
-    // `Now` arranges on this stack, for transitions whose client configure is already scheduled or must carry the new
-    // size before the client commits again; `NextFrame` records the arrange for the next frame.
+    void rememberStripRest(const View& view);
+    // Arrange after fullscreen or maximize and reveal the tile unless it opened without taking focus.
+    // Use `Now` when the client's next configure must already carry the new size.
     enum class ArrangeTiming : uint8_t { Now, NextFrame };
     void presentTileChange(View& view, ArrangeTiming timing, bool animate, bool reveal = true);
     // Maximizes a tiled window: its scrolling column spans the viewport, or in Dwindle and Master the tile fills the
@@ -355,7 +354,6 @@ namespace umbriel {
     // A removal hands focus to a survivor while the column focus came from is leaving, so the reveal that follows can
     // only fit: the removal itself is what judges the pair.
     void noteRemovalOfFocusedColumn(int columnIndex);
-    void snapAcrossViewportFill(const View* view);
     double scrollFractionToReveal(const View* view) const;
     void applyVisibility();
     void beginSwitchTransition();

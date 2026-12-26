@@ -135,13 +135,15 @@ namespace umbriel {
     double bottomGapWeight = 0.0;
     double widthFrac = 0.5;
     double savedWidthFrac = 0.0;
-    // Where the strip rested, measured from the column's lane, before the column last came to fill the viewport.
+    // A centered position follows the viewport's center as it resizes. Other positions follow the column's lane.
     struct StripRest {
       double offset = 0.0;
+      CenterFocusedColumn centerFocused = CenterFocusedColumn::Never;
       bool centered = false;
-      // Still filling, so a repeated snap on the way in keeps the rest from before it.
-      bool filling = true;
+      // Only positions governed by on_overflow need the previous fit of the pair.
+      std::optional<bool> pairOverflowed;
     };
+    // Nested fills share one position until the column returns to its normal width.
     std::optional<StripRest> restBeforeFill;
     std::vector<double> rememberedScrollingExtents;
     // Runs of rows shown as tabs, each one unit of the stack.

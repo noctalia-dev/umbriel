@@ -37,6 +37,8 @@ namespace umbriel {
     // steps past the hint do not pile up in the stored fraction and stall the steps back.
     double steppableWidthFraction(int columnIndex, int viewportPrimary) const;
     bool setWidthFromPixels(int columnIndex, int viewportPrimary, int width);
+    // The column's own maximize survives a fullscreen or edge-maximized view covering it (see layout/client_maximize).
+    bool widthMaximized(int columnIndex) const;
     bool isFullWidth(int columnIndex) const override;
     int maxScroll(int viewportPrimary) const { return std::max(0, totalWidth(viewportPrimary) - viewportPrimary); }
     // Scroll offsets where a strip gesture can rest on `columnIndex`: flush with the viewport's leading and trailing
@@ -84,6 +86,8 @@ namespace umbriel {
     // Re-applies it to the survivor of a removed focused column, against the column that took the removed one's place.
     void reevaluateAfterRemoval(int columnIndex, int viewportPrimary);
     void snapVisible(int columnIndex, int viewportPrimary);
+    // Measure the strip position before the column's extent or the view's constraints change.
+    void rememberStripRest(int columnIndex, int viewportPrimary);
     // Snaps a column entering or leaving a viewport-filling state, putting the strip back where it rested before.
     void snapAcrossViewportFill(int columnIndex, int viewportPrimary);
     double scrollAmountToEnsureVisible(int columnIndex, int viewportPrimary) const;
@@ -95,7 +99,9 @@ namespace umbriel {
     ) const override;
 
     bool cycleWidth(int columnIndex, int direction) override;
-    bool toggleFullWidth(int columnIndex) override;
+    bool toggleFullWidth(int columnIndex) override { return toggleFullWidth(columnIndex, std::nullopt); }
+    // Only a focused maximize moves the strip. A background unmaximize still ends the saved position.
+    bool toggleFullWidth(int columnIndex, std::optional<int> revealViewport);
     bool setWidthFraction(int columnIndex, double fraction) override;
     double maxExtentFraction() const override { return kMaxWideFraction; }
     void clearFullWidthState(int columnIndex) override;
@@ -139,6 +145,7 @@ namespace umbriel {
     int totalWidth(int viewportPrimary) const;
     int rawTotalWidth(int viewportPrimary) const;
     int centeringOffset(int viewportPrimary) const;
+    bool fillsViewport(int columnIndex, int width, int viewportPrimary) const;
     bool setRestOffset(double scroll);
     double centeredScroll(int columnIndex, int viewportPrimary) const;
     double targetScrollForEnsureVisible(int columnIndex, int viewportPrimary, bool center, bool force = false) const;
@@ -161,8 +168,9 @@ namespace umbriel {
     // Shared body of ensureVisible, activateColumn and applyCenteringPolicy: they differ only in which centering policy
     // applies, and `force` only in whether an already visible column may still be moved.
     void revealColumn(int columnIndex, int viewportPrimary, bool center, bool force = false);
-    // Shared body of reevaluateColumn and snapVisible, which differ only in `force`.
-    void applyCenteringPolicy(int columnIndex, int viewportPrimary, bool force);
+    void applyCenteringPolicy(
+        int columnIndex, int viewportPrimary, bool force, std::optional<bool> previousOverflow = std::nullopt
+    );
     bool vertical() const;
     void syncHeightWeights(Column& column);
     // Targets for the tabs of `group`: every one in `unit`, the group's share of the column, less its bar.
