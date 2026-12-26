@@ -51,7 +51,7 @@ namespace umbriel {
     sigprocmask(SIG_SETMASK, &empty, nullptr);
   }
 
-  bool runShellCommand(const std::string& command) {
+  bool runShellCommand(const std::string& command, std::span<const EnvironmentEntry> environment) {
     int completion[2];
     if (pipe2(completion, O_CLOEXEC) != 0) {
       return false;
@@ -63,6 +63,11 @@ namespace umbriel {
     if (pid == 0) {
       resetChildSignalState();
       restoreFileDescriptorLimit();
+      for (const auto& [name, value] : environment) {
+        if ((value ? setenv(name.c_str(), value->c_str(), 1) : unsetenv(name.c_str())) != 0) {
+          _exit(1);
+        }
+      }
       // The input emulation endpoint is for Xwayland only.
       unsetenv("LIBEI_SOCKET");
       close(completion[0]);

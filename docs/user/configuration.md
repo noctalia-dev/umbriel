@@ -194,6 +194,8 @@ SDL_VIDEODRIVER = "wayland"
 
 These variables apply to Umbriel and commands started in its session. In a managed native session, they are also published to the active user service manager for session services such as Noctalia. Nested sessions do not modify the host session environment.
 
+When you log in through a desktop entry that uses `start-umbriel-desktop`, D-Bus activated applications also receive these settings. The login session keeps control of the bus addresses, runtime directory and dinit socket. Standalone Umbriel only publishes graphical variables to D-Bus. On normal exit Umbriel clears the graphical values and restores the login values of any extra settings it published to D-Bus. Previously unset settings become empty.
+
 `SDL_VIDEODRIVER` works with both SDL2 and SDL3. SDL3 also accepts `SDL_VIDEO_DRIVER`, which takes precedence if both names are set. To select Wayland for one affected game, see [Mouse look jitters or snaps back in SDL games](troubleshooting.md#mouse-look-jitters-or-snaps-back-in-sdl-games) for a per-game override.
 
 Names must match `[A-Za-z_][A-Za-z0-9_]*`, and values must be strings. Umbriel owns its display, input-emulation, session, and readiness variables, so this section cannot override `WAYLAND_DISPLAY`, `WAYLAND_SOCKET`, `DISPLAY`, `UMBRIEL_SOCKET`, `LIBEI_SOCKET`, `XDG_CURRENT_DESKTOP`, `XDG_SESSION_DESKTOP`, `XDG_SESSION_TYPE`, `UMBRIEL_DINIT_READY_FD`, `UMBRIEL_DESKTOP_ID`, `UMBRIEL_DESKTOP_CONFIG`, or `UMBRIEL_DEFAULT_CONFIG`.

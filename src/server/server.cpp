@@ -235,23 +235,68 @@ namespace umbriel {
       }
     }
 
-    std::string sessionEnvironmentCommand(bool managedReadiness, const std::string& dinitControl) {
-      std::string configuredAssignments;
+    const std::string kSessionVariables =
+        "WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE "
+        "XCURSOR_THEME XCURSOR_SIZE UMBRIEL_SOCKET";
+
+    std::string activationCommand(const std::string& arguments) {
+      // Autolaunch over X11 would block on Xwayland while the event loop is stopped.
+      return "if [ -z \"${DBUS_SESSION_BUS_ADDRESS:-}\" ] && [ -S \"${XDG_RUNTIME_DIR:-}/bus\" ]; then "
+             "export DBUS_SESSION_BUS_ADDRESS=\"unix:path=$XDG_RUNTIME_DIR/bus\"; fi; "
+             "if [ -n \"${DBUS_SESSION_BUS_ADDRESS:-}\" ] "
+             "&& command -v dbus-update-activation-environment >/dev/null 2>&1; then "
+             "dbus-update-activation-environment"
+          + arguments
+          + " || { echo 'umbriel: failed to update the D-Bus activation environment' >&2; exit 1; }; fi; ";
+    }
+
+    bool activationSetting(std::string_view name) {
+      // The login session owns the bus and service manager connections.
+      return !std::ranges::contains(kSystemdControlEnvironmentVariables, name)
+          && name != "DBUS_SYSTEM_BUS_ADDRESS"
+          && name != "DINIT_SOCKET_PATH";
+    }
+
+    std::function<bool()> activationCleanup(bool desktop) {
+      std::string arguments;
+      std::istringstream names(kSessionVariables);
+      for (std::string name; names >> name;) {
+        arguments += " " + name + "=";
+      }
+      // Keep the original importer environment across configuration reloads. The
+      // activation API can only replace values, so clear previously absent ones.
+      std::vector<EnvironmentEntry> original;
       for (const auto& [name, value] : config().environment.variables) {
-        configuredAssignments += ' ';
-        configuredAssignments += shellQuote(std::format("{}={}", name, value));
+        const char* previous = std::getenv(name.c_str());
+        original.emplace_back(name, previous ? std::optional<std::string>(previous) : std::nullopt);
+        if (desktop && activationSetting(name)) {
+          arguments += " " + name + (previous ? "" : "=");
+        }
+      }
+      return [command = activationCommand(arguments), original = std::move(original)] {
+        return runShellCommand(command, original);
+      };
+    }
+
+    std::string sessionEnvironmentCommand(bool managedReadiness, const std::string& dinitControl, bool desktop) {
+      std::string configuredAssignments;
+      std::string activation = " $variables";
+      for (const auto& [name, value] : config().environment.variables) {
+        const auto assignment = ' ' + shellQuote(std::format("{}={}", name, value));
+        configuredAssignments += assignment;
+        if (desktop && activationSetting(name)) {
+          activation += assignment;
+        }
       }
 
       const std::string publishConfigured =
           configuredAssignments.empty() ? "" : " && systemctl --user set-environment" + configuredAssignments;
-      const std::string variables = "WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE "
-                                    "XCURSOR_THEME XCURSOR_SIZE UMBRIEL_SOCKET";
       // A direct launch cannot start packaged systemd services when they were omitted at build time.
       const bool publishSystemd = UMBRIEL_SYSTEMD_SESSION_SERVICES != 0 || managedReadiness;
-      std::string command = "variables='" + variables + "'; ";
+      std::string command = "variables='" + kSessionVariables + "'; ";
       if (!dinitControl.empty()) {
         std::string assignments;
-        std::istringstream names(variables);
+        std::istringstream names(kSessionVariables);
         for (std::string name; names >> name;) {
           if (const char* value = std::getenv(name.c_str()); value != nullptr) {
             assignments += ' ' + shellQuote(name + '=' + value);
@@ -272,16 +317,7 @@ namespace umbriel {
         command += "; then systemd_ready=true; else "
                    "echo 'umbriel: failed to publish the session environment' >&2; exit 1; fi; fi; ";
       }
-      command +=
-          // The compositor waits on this script with its event loop stopped. Without a bus address, libdbus
-          // autolaunches over X11, and DISPLAY names an Xwayland that only that loop can start. Use the
-          // user bus socket when the address is unset, and skip the update when there is no bus at all.
-          "if [ -z \"${DBUS_SESSION_BUS_ADDRESS:-}\" ] && [ -S \"${XDG_RUNTIME_DIR:-}/bus\" ]; then "
-          "export DBUS_SESSION_BUS_ADDRESS=\"unix:path=$XDG_RUNTIME_DIR/bus\"; fi; "
-          "if [ -n \"${DBUS_SESSION_BUS_ADDRESS:-}\" ] "
-          "&& command -v dbus-update-activation-environment >/dev/null 2>&1; then "
-          "dbus-update-activation-environment $variables || { "
-          "echo 'umbriel: failed to update the D-Bus activation environment' >&2; exit 1; }; fi; ";
+      command += activationCommand(activation);
       if (!dinitControl.empty() || !publishSystemd) {
         return command;
       }
@@ -761,6 +797,9 @@ namespace umbriel {
   }
 
   Server::~Server() {
+    if (m_clearActivationEnvironment && !m_clearActivationEnvironment()) {
+      kLog.warn("failed to clear the D-Bus display environment");
+    }
     m_greeter.stop();
     m_screenshots.cancel();
     m_stopping = true;
@@ -1184,12 +1223,16 @@ namespace umbriel {
     // the inherited PATH and bus addresses. Readiness and autostart must not
     // release session services until these imports have completed.
     if (!m_nested) {
-      const std::string command = sessionEnvironmentCommand(!notifySocket.empty(), m_dinitControlCommand);
+      const std::string command =
+          sessionEnvironmentCommand(!notifySocket.empty(), m_dinitControlCommand, !desktopId.empty());
       if (!runShellCommand(command)) {
         kLog.error("session environment synchronization failed: {}", std::strerror(errno));
         if (!notifySocket.empty() || !m_dinitControlCommand.empty()) {
           return false;
         }
+      } else if (m_dinitControlCommand.empty() || !desktopId.empty()) {
+        // The standalone dinit launcher already clears graphical variables.
+        m_clearActivationEnvironment = activationCleanup(!desktopId.empty());
       }
     }
     if (!m_nested && m_session != nullptr && m_backendManager->native()) {

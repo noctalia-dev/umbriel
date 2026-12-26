@@ -240,7 +240,11 @@ def main():
                 assert record["WAYLAND_DISPLAY"] == "wayland-0"
                 assert record["UMBRIEL_SOCKET"] == str(root / "umbriel-wayland-0.sock")
                 assert record["UMBRIEL_LOGIN_PROFILE_MARKER"] == "login profile"
-                assert "UMBRIEL_DINIT_TEST_VALUE" not in record
+                if phase == "named":
+                    assert record["UMBRIEL_DINIT_TEST_VALUE"] == literal
+                    assert record["DINIT_SOCKET_PATH"] == environment["DINIT_SOCKET_PATH"]
+                else:
+                    assert "UMBRIEL_DINIT_TEST_VALUE" not in record
         def inspect(phase):
             control("stop", "--ignore-unstarted", "inspect", check=False)
             control("start", "inspect")
@@ -248,6 +252,7 @@ def main():
             assert "WAYLAND_DISPLAY" not in record and "UMBRIEL_SOCKET" not in record, record
             record = bus_environment(phase)
             assert not record.get("WAYLAND_DISPLAY") and not record.get("UMBRIEL_SOCKET"), record
+            assert not record.get("UMBRIEL_DINIT_TEST_VALUE"), record
         def bus_environment(phase, state="stopped"):
             # The activated probe records its inherited environment and exits without claiming a bus name.
             label = phase.replace("-", "_") + "_" + state
