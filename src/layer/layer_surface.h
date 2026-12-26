@@ -34,7 +34,6 @@ namespace umbriel {
     wlr_scene_layer_surface_v1* scene() const { return m_scene; }
     bool mapped() const { return m_mapped; }
     bool captureBlocked() const { return m_rule.blockCapture.value_or(false); }
-    bool arrangingOut() const { return m_arrangingOut; }
     bool exclusiveKeyboard() const;
     bool acceptsKeyboard() const;
     bool hasKeyboardFocus() const;
@@ -96,7 +95,6 @@ namespace umbriel {
     ResolvedLayerRule m_rule;
     AnimatedValue m_fade{1.0};
     bool m_mapped = false;
-    bool m_arrangingOut = false;
 
     wl_listener m_map{};
     wl_listener m_unmap{};
