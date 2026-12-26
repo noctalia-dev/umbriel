@@ -49,6 +49,8 @@ namespace umbriel {
     // Push the owning output's scale to every surface of this layer surface
     // (fractional-scale + preferred buffer scale, popups included).
     void notifyOutputScale();
+    // Whether this layer surface renders at its output's render_scale. Only a `supersample` layer rule opts out.
+    bool supersampled() const { return m_rule.supersample.value_or(true); }
     void updateDimBehind();
     void syncBackdrop(bool refreshShape);
     Output* output() const;
@@ -80,6 +82,10 @@ namespace umbriel {
     void notifyDesktopStack();
     void updateBlur();
     void stopBackdropClock();
+    // The rules `layer` matches. The constructor passes the requested layer, which the surface has not committed yet.
+    [[nodiscard]] ResolvedLayerRule resolveRule(uint32_t layer) const;
+    // Re-resolve the layer rules, refresh capture protection, and re-send the scale hints when `supersample` flips.
+    void resolveRules();
     void updateCaptureProtection();
     void applyConfig();
     void refreshStartupRuleEffects();
