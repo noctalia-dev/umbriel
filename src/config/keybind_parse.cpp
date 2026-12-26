@@ -511,6 +511,7 @@ namespace umbriel {
          ActionArgKind::Screenshot},
         {"screenshot-window", "[--pipe <command>]", "Capture the focused window", KeybindAction::ScreenshotWindow,
          ActionArgKind::Screenshot},
+        {"session-lock", "", "Lock the session with pollen-greeter", KeybindAction::SessionLock},
         {"session-quit", "[skip-confirmation]", "Quit the session, confirming first unless told to skip",
          KeybindAction::SessionQuit, ActionArgKind::SkipConfirmation},
         {"shortcuts-inhibit-toggle", "", "Toggle shortcuts inhibition for the focused surface",
@@ -1311,6 +1312,7 @@ namespace umbriel {
       return keybinds.emplace_back(std::move(bind));
     };
 
+    add(KeybindAction::SessionLock, XKB_KEY_l, WLR_MODIFIER_CTRL).repeat = false;
     add(KeybindAction::SessionQuit, XKB_KEY_Escape);
     // Holding close would also close each window that focus moves to.
     add(KeybindAction::WindowClose, XKB_KEY_q).repeat = false;

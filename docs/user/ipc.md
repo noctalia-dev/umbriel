@@ -30,6 +30,24 @@ Replies use `{"ok": ...}` or `{"err": "..."}`. Commands that take arguments send
 | `{"cmd":"global-shortcuts-revoke","args":["<application>"]}`                | `umbriel global-shortcuts-revoke <application>`            |
 | `{"cmd":"global-shortcuts-edit","args":["<application>","<id>","<chord>"]}` | `umbriel global-shortcuts-edit <application> <id> <chord>` |
 
+## Session lock
+
+Run `umbriel lock --json` or send `{"cmd":"lock"}` to request a lock. Umbriel starts `pollen-greeter` or joins the current lock, including a lock another client has requested. There are no arguments, and there is no unlock command. If the locker cannot be launched, the reply is `{"err":"session lock unavailable"}`.
+
+```json
+{ "ok": { "id": 1, "state": "pending", "logind": "umbriel" } }
+```
+
+The CLI prints the object inside `ok`. **Only `locked` confirms protection.** Subscribe to `session_lock` before requesting a lock and use a separate connection for the request. If the reply is `pending`, wait for `locked` with the same `id` before proceeding. An `unlocked` event for that ID, another cycle, a lost connection or a timeout is not confirmation.
+
+```json
+{ "event": "session_lock", "data": { "id": 1, "state": "locked", "logind": "umbriel" } }
+```
+
+- `id` starts at 0 and increases once per lock cycle within this compositor instance. Recovery keeps the same ID. Reconnects receive the current snapshot, not past transitions.
+- `state` is `unlocked`, `pending` or `locked`. An attempt that fails before securing the session returns to `unlocked`. A confirmed lock stays `locked` across a locker crash until a client unlocks it.
+- `logind` identifies who should set `LockedHint`: `umbriel` when Umbriel reports it, `desktop` when the native desktop should report it instead, or `none` for nested and headless sessions. It does not report whether a write succeeded.
+
 ## Actions
 
 Programs run an [action](actions.md) with a typed request instead of the words people type:
@@ -198,6 +216,7 @@ The connection first receives the current state of each family, then a new snaps
 | `screencast`      | Manual target and focus-following screencast commands                                                                                             |
 | `layers`          | Layer-shell surfaces appearing, mapping, closing, moving, resizing, or taking and losing the keyboard                                             |
 | `outputs`         | Outputs appearing or leaving, enablement, power, mode, position, scale, transform, variable refresh, HDR, usable area, focus, or active workspace |
+| `session_lock`    | [Session lock](#session-lock) requested, confirmed, abandoned or released                                                                         |
 
 Payloads are full snapshots rather than deltas. Replace local state with the newest event instead of trying to merge increments. Identical consecutive payloads are omitted. `windows`, `workspaces`, `layers`, and `outputs` send at most one snapshot every 16 ms, so a burst of changes skips intermediate states and always ends with the newest one.
 
@@ -270,6 +289,7 @@ umbriel subscribe workspaces
 umbriel subscribe workspaces,windows
 umbriel subscribe submap
 umbriel subscribe screencast
+umbriel subscribe session_lock
 ```
 
 It writes one JSON line per event until Umbriel exits or the reader closes:

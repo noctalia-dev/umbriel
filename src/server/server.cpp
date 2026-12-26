@@ -761,6 +761,7 @@ namespace umbriel {
   }
 
   Server::~Server() {
+    m_greeter.stop();
     m_screenshots.cancel();
     m_stopping = true;
     updateDrmLeaseState();
@@ -976,6 +977,43 @@ namespace umbriel {
     }
   }
 
+  bool Server::startGreeter(const char* executable) {
+    wl_display_set_global_filter(
+        m_display,
+        [](const wl_client*, const wl_global* global, void*) {
+          const std::string_view name = wl_global_get_interface(global)->name;
+          return name == "ext_session_lock_manager_v1"
+              || name == "zxdg_output_manager_v1"
+              || isAllowedSecurityContextGlobal(name);
+        },
+        nullptr
+    );
+    if (!startBackend()) {
+      return false;
+    }
+    m_startTime = std::chrono::steady_clock::now();
+    return m_greeter.start(m_display, executable, GreeterProcess::Mode::Login, [this] { stop(); });
+  }
+
+  bool Server::startBackend() {
+    m_keyboards->refreshSystemKeymap();
+    if (!wlr_backend_start(m_backend)) {
+      wlr_log(WLR_ERROR, "failed to start backend");
+      return false;
+    }
+    m_backendManager->markStarted();
+    if (m_session != nullptr) {
+      m_sessionActive.notify = onSessionActive;
+      wl_signal_add(&m_session->events.active, &m_sessionActive);
+    }
+
+    // Every fork must clear the signal mask installed by the event loop before exec.
+    wl_event_loop* loop = wl_display_get_event_loop(m_display);
+    m_signalSources[0] = wl_event_loop_add_signal(loop, SIGINT, onTerminateSignal, this);
+    m_signalSources[1] = wl_event_loop_add_signal(loop, SIGTERM, onTerminateSignal, this);
+    return m_signalSources[0] != nullptr && m_signalSources[1] != nullptr;
+  }
+
   bool Server::start(const char* startupCmd) {
     ServiceReadyPipe dinitReady("UMBRIEL_DINIT_READY_FD");
     if (!m_nested && dinitReady.present()) {
@@ -1004,13 +1042,9 @@ namespace umbriel {
       return false;
     }
     m_socketName = socket;
-
-    m_keyboards->refreshSystemKeymap();
-    if (!wlr_backend_start(m_backend)) {
-      wlr_log(WLR_ERROR, "failed to start backend");
+    if (!startBackend()) {
       return false;
     }
-    m_backendManager->markStarted();
 
     // Move the mouse cursor to the first output with "focus_at_startup" enabled, if any.
     for (const auto& output : m_outputs) {
@@ -1027,12 +1061,7 @@ namespace umbriel {
       break;
     }
 
-    // These are delivered through the event loop, not a signal handler, so the shutdown path is ordinary code. Note the
-    // side effect: wl_event_loop_add_signal blocks the signal process-wide, and a blocked mask survives fork and exec,
-    // so every fork below must clear it before handing off to a child.
     wl_event_loop* loop = wl_display_get_event_loop(m_display);
-    m_signalSources[0] = wl_event_loop_add_signal(loop, SIGINT, onTerminateSignal, this);
-    m_signalSources[1] = wl_event_loop_add_signal(loop, SIGTERM, onTerminateSignal, this);
     m_applicationScopesRequired =
         !m_nested && m_dinitControlCommand.empty() && isDirectSystemdService(getpid(), std::getenv("SYSTEMD_EXEC_PID"));
     const char* inheritedNotifySocket = std::getenv("NOTIFY_SOCKET");
@@ -1110,10 +1139,6 @@ namespace umbriel {
       if (!keyboard->virtualDevice()) {
         m_inputCapture->addKeyboard(keyboard->wlr());
       }
-    }
-    if (m_session != nullptr) {
-      m_sessionActive.notify = onSessionActive;
-      wl_signal_add(&m_session->events.active, &m_sessionActive);
     }
 
     // Create the Xwayland server before session services and autostart so X11
@@ -1249,6 +1274,7 @@ namespace umbriel {
 
   void Server::stop() {
     m_stopping = true;
+    m_greeter.stop();
     m_permissions->failGlobalShortcuts();
     if (m_globalShortcuts != nullptr) {
       m_globalShortcuts->suspend();

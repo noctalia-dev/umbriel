@@ -6,6 +6,7 @@
 #include "core/dirty.h"
 #include "input/pending_releases.h"
 #include "input/shortcuts_inhibit.h"
+#include "lock/greeter_process.h"
 #include "output/connector_hdr_state.h"
 #include "output/enable_overrides.h"
 #include "scene/border_rect.h"
@@ -108,7 +109,6 @@ namespace umbriel {
   inline constexpr double kRedrawWaitMs = 150.0;
   // Longest a held close snapshot stays: a safety net well past kRedrawWaitMs, released by the switch before then.
   inline constexpr double kMaxCloseHoldMs = 1000.0;
-  inline constexpr std::string_view kLaunchTokenEnvironment = "UMBRIEL_LAUNCH_TOKEN";
 
   // The pid of the process owning a surface's Wayland connection, or -1 when the surface has no client or the kernel
   // cannot represent that pid in the compositor's pid namespace.
@@ -174,6 +174,7 @@ namespace umbriel {
     Server& operator=(const Server&) = delete;
 
     bool start(const char* startupCmd = nullptr);
+    bool startGreeter(const char* executable);
     void run();
     void stop();
     void requestSessionExit();
@@ -281,6 +282,11 @@ namespace umbriel {
     [[nodiscard]] HintRect& insertHint();
     void hideInsertHint();
     uint64_t uptimeMs() const;
+    enum class LockState : uint8_t { Unlocked, Pending, Locked };
+    uint64_t lockCycle() const { return m_lockCycle; }
+    LockState lockState() const { return m_lockState; }
+    const char* lockHintOwner() const;
+    [[nodiscard]] bool requestSessionLock(std::string* error);
     SessionLock* sessionLock() const { return m_sessionLock.get(); }
     ConnectorHdrState& connectorHdrState() { return m_connectorHdrState; }
     bool sessionLocked() const { return m_sessionLocked; }
@@ -483,6 +489,7 @@ namespace umbriel {
     void removeLayerSurface(LayerSurface* layerSurface, wlr_output* output);
     void removeSessionLock(SessionLock* lock);
     void activateSessionLock(SessionLock* lock);
+    void confirmSessionLock() { setLockState(LockState::Locked); }
     void unlockSession();
     void updateLockBlank();
     // Continuations such as releases and repeats still reset the idle timer, but only a new press or motion may wake
@@ -539,6 +546,7 @@ namespace umbriel {
     void releaseCloseSnapshot(CloseSnapshotId id);
 
   private:
+    bool startBackend();
     void inputCaptureStateChanged(bool active);
     void updateBackdrop();
     static void onSessionActive(wl_listener* listener, void* data);
@@ -598,6 +606,7 @@ namespace umbriel {
       wl_listener destroy{};
     };
     static void destroyPendingVirtualKeyboard(PendingVirtualKeyboard* pending);
+    void setLockState(LockState state);
     void beginSessionLock(wlr_session_lock_v1* lock);
     void recreateRenderer();
     bool applyConfig(const ConfigEffects& effects, bool preview = false);
@@ -701,6 +710,10 @@ namespace umbriel {
     std::unique_ptr<SceneRoots> m_sceneRoots;
     wlr_scene_rect* m_lockBlank = nullptr;
     wlr_scene_rect* m_backdrop = nullptr;
+    GreeterProcess m_greeter;
+    uint64_t m_lockCycle = 0;
+    LockState m_lockState = LockState::Unlocked;
+    // Input and scene isolation starts before the presentation barrier confirms the lock.
     bool m_sessionLocked = false;
     // Name of the output that held keyboard focus when the session locked, so
     // unlocking restores focus there instead of wherever the cursor rests.

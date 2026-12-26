@@ -71,6 +71,9 @@ exec {first_fd}<> "$first_fifo"
 "$LOCK_CLIENT" --defer-commit <&"$first_fd" > "$first_log" 2>&1 &
 first_pid=$!
 wait_for_line "$first_log" configured
+echo commit-first >&"$first_fd"
+wait_for_line "$first_log" committed-first
+"$UMBRIEL" lock --json | jq -e '. == {id:1, state:"pending", logind:"none"}' > /dev/null
 if grep -q '^locked$' "$first_log"; then
   echo "the compositor confirmed the lock before the client committed its surfaces"
   exit 1
@@ -86,6 +89,7 @@ done
 expect_rejected screenshot-output
 echo commit >&"$first_fd"
 wait_for_line "$first_log" locked
+"$UMBRIEL" lock --json | jq -e '. == {id:1, state:"locked", logind:"none"}' > /dev/null
 for output in HEADLESS-1 HEADLESS-2; do
   image="$UMBRIEL_RUNTIME_DIR/ready-$output.png"
   grim -o "$output" "$image"
@@ -120,6 +124,7 @@ if grep -q '^locked$' "$timeout_log"; then
   exit 1
 fi
 wait_for_line "$timeout_log" locked 200
+"$UMBRIEL" lock --json | jq -e '. == {id:2, state:"locked", logind:"none"}' > /dev/null
 
 for output in HEADLESS-1 HEADLESS-2; do
   image="$UMBRIEL_RUNTIME_DIR/timeout-$output.png"

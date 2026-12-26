@@ -18,6 +18,7 @@ namespace umbriel::completion {
   inline constexpr std::string_view kCliJsonShortFlag = "-j";
   inline constexpr std::string_view kCliSpawnFlag = "-s";
   inline constexpr std::string_view kCliConfigFlag = "-c";
+  inline constexpr std::string_view kCliGreeterFlag = "--greeter";
   inline constexpr std::string_view kCliHelpShortFlag = "-h";
   inline constexpr std::string_view kCliHelpFlag = "--help";
   inline constexpr std::string_view kCliVersionFlag = "--version";
