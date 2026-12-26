@@ -199,6 +199,10 @@ namespace umbriel {
         }
         return analysis;
       }
+      if (first == completion::kCliGreeterFlag) {
+        analysis.form = position == 1 ? Form::ConfigPath : Form::Nothing;
+        return analysis;
+      }
       // The compositor's startup flags each take a value and come in either order; their values are the only
       // positions the line has. The walk consumes them in pairs, as the dispatch does, so a value that happens to
       // spell `-c` or `-s` stays a value.
@@ -567,6 +571,7 @@ namespace umbriel {
       emit(completion::kCliHelp, "show help");
       emit(completion::kCliSpawnFlag, "spawn a command once the compositor starts");
       emit(completion::kCliConfigFlag, "use <config> instead of the default configuration");
+      emit(completion::kCliGreeterFlag, "host a greetd login with an absolute greeter path");
       emit(completion::kCliHelpShortFlag, "show help");
       emit(completion::kCliHelpFlag, "show help");
       emit(completion::kCliVersionShortFlag, "print the version");

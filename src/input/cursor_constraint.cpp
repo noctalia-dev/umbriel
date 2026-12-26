@@ -257,6 +257,7 @@ namespace umbriel {
   }
 
   void Cursor::forgetAbsoluteDevice(const wlr_input_device* device) {
+    forgetSwitcherPresses(device);
     m_lockedMotion.positions.erase(device);
     if (m_lockedMotion.positions.empty()) {
       m_lockedMotion.hintBeforeRelative.reset();

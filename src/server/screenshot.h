@@ -15,7 +15,7 @@ namespace umbriel {
 
   int runScreenshotWorker();
 
-  // One outstanding encode bounds GPU buffers and keeps clipboard updates in capture order.
+  // One encode and one selection or queued frame keep clipboard delivery ordered and bound GPU memory.
   class Screenshots {
   public:
     Screenshots();
@@ -24,8 +24,11 @@ namespace umbriel {
     bool capture(
         Server& server, const Keybind& bind, std::string* error, const ScreenshotProtocol::Request* request = nullptr
     );
-    bool selecting() const { return m_selection != nullptr; }
+    bool selecting() const { return m_selection != nullptr && !m_waitingForRelease; }
+    void resumeSelection();
+    bool cancelWaitingSelection();
     void cancelSelection();
+    void cancelRequest();
     void key(uint32_t key, uint32_t modifiers);
     void spaceReleased();
     void button(uint32_t button, bool pressed);
@@ -36,14 +39,18 @@ namespace umbriel {
   private:
     struct Pending;
     bool start(Server& server);
-    bool submit(Pending& pending);
+    bool submit(std::unique_ptr<Pending> pending);
+    bool encode(Pending& pending);
     void finishDrag();
     void confirm(ScreenshotProtocol::Action action = ScreenshotProtocol::Action::Default);
     void finish();
     void clearSelection();
     std::unique_ptr<Pending> m_selection;
+    bool m_waitingForRelease = false;
+    std::unique_ptr<Pending> m_queued;
     ScreenshotProtocol m_protocol;
     bool m_delegated = false;
+    bool m_lockScreen = false;
     ScreenshotProtocol::Action m_action = ScreenshotProtocol::Action::Default;
     std::vector<ScreenshotProtocol::Frame> m_frames;
 

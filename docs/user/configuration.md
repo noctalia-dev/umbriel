@@ -6,7 +6,8 @@ Without `-c`, Umbriel checks these locations in order:
 
 1. `$XDG_CONFIG_HOME/umbriel/config.toml`
 2. Each `$XDG_CONFIG_DIRS/umbriel/config.toml`
-3. The packaged `share/umbriel/config.toml`
+3. The desktop’s default configuration, if the selected session supplies one
+4. The packaged `share/umbriel/config.toml`
 
 Use `umbriel -c <path>` to select one exact file. Umbriel never creates or modifies a user configuration automatically.
 
@@ -115,19 +116,19 @@ attach_modal_dialogs = true
 honor_restored_maximize = false
 ```
 
-| Key                          | Type         | Default                   | Description                                                                                                                                                                          |
-| ---------------------------- | ------------ | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `autostart`                  | string array | `[]`                      | Commands started once with the session. Changes require a restart.                                                                                                                   |
-| `mod_key`                    | string       | Super, or Alt when nested | Modifier represented by `Mod` in keybinds.                                                                                                                                           |
-| `xwayland`                   | bool         | `true`                    | Start Xwayland lazily for X11 applications. Changes require a restart.                                                                                                               |
-| `xwayland_native_resolution` | bool         | `false`                   | Show outputs to X11 applications at their physical resolution, so they render sharp on scaled outputs. Changes require a restart.                                                    |
-| `xwayland_xsettings`         | bool         | `true`                    | Announce the interface scale and cursor theme to X11 applications through XSETTINGS. Turn it off to run your own XSETTINGS manager, such as `xsettingsd`. Changes require a restart. |
-| `xwayland_primary_output`    | string       | `""`                      | Connector or monitor identity to publish as the X11 primary monitor. Applies on reload. Empty leaves primary selection unmanaged.                                                    |
-| `nvidia_sync_workaround`     | bool         | `true`                    | Wait for GPU completion on composed NVIDIA outputs without explicit synchronization. Applies on reload. See [NVIDIA synchronization](#nvidia-synchronization).                       |
-| `show_cheatsheet`            | bool         | `true`                    | Show the keybind cheatsheet when Umbriel starts.                                                                                                                                     |
-| `focus_on_activate`          | bool         | `false`                   | Let application activation requests focus and reveal their target.                                                                                                                   |
-| `attach_modal_dialogs`       | bool         | `true`                    | Attach a modal dialog to its parent, so it follows the parent and holds its input. See [Dialogs](window-states.md#dialogs).                                                          |
-| `honor_restored_maximize`    | bool         | `false`                   | Honor maximize requests an application makes while its window opens, until it acknowledges its opening layout.                                                                       |
+| Key                          | Type         | Default                   | Description                                                                                                                                                                                |
+| ---------------------------- | ------------ | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `autostart`                  | string array | `[]`                      | Commands started once with the session. Changes require a restart.                                                                                                                         |
+| `mod_key`                    | string       | Super, or Alt when nested | Modifier represented by `Mod` in keybinds.                                                                                                                                                 |
+| `xwayland`                   | bool         | `true`                    | Start Xwayland lazily for X11 applications. Changes require a restart.                                                                                                                     |
+| `xwayland_native_resolution` | bool         | `false`                   | Show outputs to X11 applications at their physical resolution, so they render sharp on scaled outputs. Changes require a restart.                                                          |
+| `xwayland_xsettings`         | bool         | `true`                    | Announce scale, cursor theme and desktop appearance to X11 applications through XSETTINGS. Turn it off to run your own XSETTINGS manager, such as `xsettingsd`. Changes require a restart. |
+| `xwayland_primary_output`    | string       | `""`                      | Connector or monitor identity to publish as the X11 primary monitor. Applies on reload. Empty leaves primary selection unmanaged.                                                          |
+| `nvidia_sync_workaround`     | bool         | `true`                    | Wait for GPU completion on composed NVIDIA outputs without explicit synchronization. Applies on reload. See [NVIDIA synchronization](#nvidia-synchronization).                             |
+| `show_cheatsheet`            | bool         | `true`                    | Show the keybind cheatsheet when Umbriel starts.                                                                                                                                           |
+| `focus_on_activate`          | bool         | `false`                   | Let application activation requests focus and reveal their target.                                                                                                                         |
+| `attach_modal_dialogs`       | bool         | `true`                    | Attach a modal dialog to its parent, so it follows the parent and holds its input. See [Dialogs](window-states.md#dialogs).                                                                |
+| `honor_restored_maximize`    | bool         | `false`                   | Honor maximize requests an application makes while its window opens, until it acknowledges its opening layout.                                                                             |
 
 `Xwayland` must be installed and available on `PATH` when X11 support is enabled. It starts when the first X11 application connects. See [X11 applications](xwayland.md) for an overview and for running xwayland-satellite instead.
 
@@ -135,7 +136,7 @@ X11 bounding shapes clip windows to their visible regions, including holes and s
 
 X11 applications have no per-output scale. By default they see every output at its logical size, and Umbriel upscales their windows on outputs with a scale above 1, which looks soft. With `xwayland_native_resolution = true` they see each output at its physical size instead: a `3840x2160` output at scale `1.25` appears to them as `3840x2160` rather than `3072x1728`. Their windows render at one pixel per screen pixel and stay sharp, but X11 applications that do not scale their own interface look smaller on scaled outputs. Games benefit most.
 
-With `xwayland_xsettings = true`, Umbriel tells X11 applications that read XSETTINGS, such as GTK, Chromium, Electron, and Steam, the scale to draw their interface at: the largest output scale with `xwayland_native_resolution = true`, and `1` without it. It also announces `[input.cursor]` `theme` and `size`, the size scaled the same way. At native resolution X11 has one scale for every output, so on outputs with a smaller scale these applications look larger than native ones.
+With `xwayland_xsettings = true`, Umbriel tells X11 applications that read XSETTINGS, such as GTK, Chromium, Electron, and Steam, the scale to draw their interface at: the largest output scale with `xwayland_native_resolution = true`, and `1` without it. It also announces `[input.cursor]` `theme` and `size`, the size scaled the same way. A desktop can [supply a font and icon theme](ipc.md#xwayland-settings). At native resolution X11 has one scale for every output, so on outputs with a smaller scale these applications look larger than native ones.
 
 ### X11 primary monitor
 
@@ -195,7 +196,7 @@ These variables apply to Umbriel and commands started in its session. In a manag
 
 `SDL_VIDEODRIVER` works with both SDL2 and SDL3. SDL3 also accepts `SDL_VIDEO_DRIVER`, which takes precedence if both names are set. To select Wayland for one affected game, see [Mouse look jitters or snaps back in SDL games](troubleshooting.md#mouse-look-jitters-or-snaps-back-in-sdl-games) for a per-game override.
 
-Names must match `[A-Za-z_][A-Za-z0-9_]*`, and values must be strings. Umbriel owns its display, input-emulation, session, and readiness variables, so this section cannot override `WAYLAND_DISPLAY`, `WAYLAND_SOCKET`, `DISPLAY`, `UMBRIEL_SOCKET`, `LIBEI_SOCKET`, `XDG_CURRENT_DESKTOP`, `XDG_SESSION_DESKTOP`, `XDG_SESSION_TYPE`, or `UMBRIEL_DINIT_READY_FD`.
+Names must match `[A-Za-z_][A-Za-z0-9_]*`, and values must be strings. Umbriel owns its display, input-emulation, session, and readiness variables, so this section cannot override `WAYLAND_DISPLAY`, `WAYLAND_SOCKET`, `DISPLAY`, `UMBRIEL_SOCKET`, `LIBEI_SOCKET`, `XDG_CURRENT_DESKTOP`, `XDG_SESSION_DESKTOP`, `XDG_SESSION_TYPE`, `UMBRIEL_DINIT_READY_FD`, `UMBRIEL_DESKTOP_ID`, `UMBRIEL_DESKTOP_CONFIG`, or `UMBRIEL_DEFAULT_CONFIG`.
 
 Environment changes require an Umbriel restart. Fully quit and relaunch long-running applications that survived the restart.
 

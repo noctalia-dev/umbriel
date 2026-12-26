@@ -258,7 +258,10 @@ namespace umbriel {
     m_server->notePointerHover(nullptr);
     updateDataDragEdgeScroll();
   }
-  void Cursor::handleDataDragEnded() { cancelDataDragEdgeScroll(); }
+  void Cursor::handleDataDragEnded() {
+    cancelDataDragEdgeScroll();
+    m_server->resumeRegionSelection();
+  }
 
   void Cursor::applyConfig() {
     const Config::Input::Cursor& configured = config().input.cursor;
@@ -1146,37 +1149,47 @@ namespace umbriel {
     processButton(&event->pointer->base, event->time_msec, event->button, event->state);
   }
 
-  bool Cursor::readyForCapture() const {
+  bool Cursor::pointerBusy() const {
     const wlr_seat* seat = m_server->seat()->wlr();
     const auto* overview = m_server->overview();
-    return isPassthrough()
-        && m_ssdButtonPress.view == nullptr
-        && seat->pointer_state.button_count == 0
-        && seat->drag == nullptr
+    return !isPassthrough()
+        || m_ssdButtonPress.view != nullptr
+        || !m_switcherPresses.empty()
+        || seat->pointer_state.button_count != 0
+        || seat->drag != nullptr
+        || (overview != nullptr && overview->hasPointerPress());
+  }
+
+  bool Cursor::canCaptureInput() const {
+    const auto* seat = m_server->seat()->wlr();
+    return !pointerBusy()
         && wl_list_empty(&seat->touch_state.touch_points)
         && !m_server->sessionLocked()
         && m_server->sessionLock() == nullptr
         && (m_server->session() == nullptr || m_server->session()->active)
         && !m_server->overlays().modalVisible()
-        && (overview == nullptr || !overview->hasPointerGrab());
-  }
-
-  bool Cursor::canCaptureInput() const {
-    // Keep input local for the entire overview, including idle periods between interactions.
-    return readyForCapture()
         && m_activeConstraint == nullptr
         && !m_server->gestures()->movingContent()
         && (m_server->overview() == nullptr || !m_server->overview()->active())
         && !wlr_seat_keyboard_has_grab(m_server->seat()->wlr());
   }
 
-  bool Cursor::canStartSelection() const {
+  Cursor::SelectionInput Cursor::selectionInput() const {
     auto* seat = m_server->seat()->wlr();
     const auto* capture = m_server->inputCapture();
-    // Local selectors consume events before dispatch, leaving an idle view or popup grab intact.
-    return readyForCapture()
-        && (capture == nullptr || !capture->active())
-        && ((!wlr_seat_pointer_has_grab(seat) && !wlr_seat_keyboard_has_grab(seat)) || m_server->hasPopupGrab());
+    if ((capture && capture->active())
+        || m_server->overlays().permissionVisible()
+        || !wl_list_empty(&seat->touch_state.touch_points)) {
+      return SelectionInput::Blocked;
+    }
+    if (seat->drag != nullptr) {
+      return seat->drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_POINTER ? SelectionInput::WaitForRelease
+                                                                     : SelectionInput::Blocked;
+    }
+    if ((wlr_seat_pointer_has_grab(seat) || wlr_seat_keyboard_has_grab(seat)) && !m_server->hasPopupGrab()) {
+      return SelectionInput::Blocked;
+    }
+    return pointerBusy() ? SelectionInput::WaitForRelease : SelectionInput::Ready;
   }
 
   void Cursor::beginSelection() {

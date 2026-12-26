@@ -383,6 +383,11 @@ namespace umbriel {
     m_renderer = newRenderer;
     m_allocator = newAllocator;
     effectRegistry().prepare(m_renderer);
+    for (const auto& layer : m_layerSurfaces) {
+      if (layer->mapped()) {
+        layer->applyConfig();
+      }
+    }
     // Rebind existing caches before the old renderer invalidates its programs.
     // A frozen clock may deduplicate every subsequent animation tick.
     for (const auto& view : m_registry.all()) {
@@ -990,18 +995,20 @@ namespace umbriel {
       m_scratchpadManager->remove(view);
     }
     View* replacement = nullptr;
-    Output* output = nullptr;
+    WorkspaceGroup* group = nullptr;
     if (Workspace* workspace = view->workspace()) {
-      if (workspace->group() != nullptr) {
-        output = workspace->group()->output();
-      }
-      replacement = workspace->removeView(view);
+      group = workspace->group();
+      // Pruning can renumber workspaces and refresh capture protection across the entire view registry.
+      replacement = workspace->removeView(view, false);
       view->detachWorkspace();
     }
     const bool restoreAfterRemoval = view->displacedHome().has_value();
     m_cursor->forgetView(view);
     m_focus.forgetView(view);
     m_registry.remove(view);
+    if (group != nullptr) {
+      group->reconcileDynamic();
+    }
     if (restoreAfterRemoval) {
       scheduleDisplacedViewRestore();
     }
@@ -1011,7 +1018,7 @@ namespace umbriel {
       if (replacement != nullptr && replacement->onActiveWorkspace()) {
         focusView(replacement);
       } else {
-        refocus(output);
+        refocus(group != nullptr ? group->output() : nullptr);
       }
     }
   }

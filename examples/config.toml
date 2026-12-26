@@ -2,6 +2,8 @@
 #
 # Copy this file to ~/.config/umbriel/config.toml. Most changes apply when the
 # file is saved. Check edits with `umbriel config validate`.
+# A personal configuration takes precedence over the defaults supplied by
+# a desktop session, including its shortcuts.
 #
 # Complete reference: https://docs.noctalia.dev/umbriel/
 #
@@ -30,7 +32,8 @@ files = []
 # xwayland = false
 # Sharp X11 apps and games on scaled outputs; they see physical resolutions.
 # xwayland_native_resolution = true
-# Umbriel announces the X11 interface scale and cursor theme through XSETTINGS.
+# XSETTINGS shares scale and cursor settings with X11 applications.
+# The desktop can also supply a font and icon theme with "umbriel xwayland-settings".
 # Turn this off to run your own manager, such as xsettingsd.
 # xwayland_xsettings = false
 # Select the monitor X11 games use as primary, using a connector or monitor identity from `umbriel outputs`.
@@ -74,7 +77,7 @@ files = []
 # region_dim_opacity = 0.52
 # show_region_hint = true
 # show_region_dimensions = true
-# freeze_screen = true  # Freeze the current frame before an interrupted swipe settles.
+# freeze_screen = true  # Keep the frame from the shortcut, even if the picker waits for a drag to finish.
 # confirm_region = true  # Set to false to capture when you release the mouse button.
 # path = "~/Pictures/Screenshots/%Y-%m-%d_%H-%M-%S.png"
 # save_to_file = true
@@ -113,6 +116,9 @@ files = []
 # Blur uses a smaller radius than the built-in default.
 [appearance.blur]
 radius = 3
+# Share live native blur across a translucent title bar and client background.
+# Requires optimized = false; client-requested blur retains its own region.
+# include_title_bar = true
 
 # Applications using ext_background_effect_v1 ask for blur on their own surface.
 # Set to false to ignore their requests by default; window rules can override it.
@@ -191,6 +197,21 @@ radius = 3
 # screenshot), include /usr/share/umbriel/effects/screen/vignette/effect.toml and
 # set screen_cast = "vignette" in [effects]; add in_capture = true for viewers to see it.
 
+# Optional glass: add effects/backdrop/glass/effect.toml from the installed
+# Umbriel data directory to [include].files, then select it in a window rule:
+# [[window_rule]]
+# match.app_id = "^foot$"
+# backdrop_effect = "glass"
+# blur_ignore_alpha = 0.01
+# corner_radius = 12
+# The bundled preset joins eligible translucent title bars to the client glass.
+# Window effects draw over the client, followed by the border overlay.
+# Use a backdrop preset to keep an effect behind text on translucent windows.
+# Window/backdrop presets may use an ordered chain instead of `shader`:
+# [effects.preset.material]
+# kind = "window"
+# passes = [{ shader = "first.glsl" }, { shader = "second.glsl" }]
+
 # ==============================================================================
 # Input
 # Enable NumLock for the first physical keyboard; later devices inherit current locks.
@@ -254,6 +275,8 @@ numlock_toggle = true
 # "Mod+Space" = "unbind"
 
 # Applications and session
+# Print works during Alt+Tab and Mod+drag. Explicit Alt+Print and Mod+Print bindings take priority.
+# To capture the lock screen, set allow_when_locked = true on a screenshot-output or screenshot-all binding.
 # "Print" = "screenshot-output"
 # "Mod+Print" = "screenshot-region"
 # "Shift+Print" = "screenshot-all"
@@ -263,6 +286,7 @@ numlock_toggle = true
 "Mod+Return" = { action = "spawn kitty", repeat = false }
 "Mod" = "spawn noctalia msg panel-toggle launcher"
 "Mod+Q" = { action = "window-close", repeat = false }
+"Mod+Ctrl+L" = { action = "session-lock", repeat = false }
 "Mod+Escape" = "session-quit"
 "Mod+Shift+Escape" = { action = "shortcuts-inhibit-toggle", allow_when_inhibited = true, repeat = false }
 
@@ -421,7 +445,20 @@ default_extent_fraction = 0.5
 #
 # [workspaces]
 # back_and_forth = true # Selecting the active workspace returns to the previous one.
+# `umbriel workspace-activate <id> <output>` always targets the exact workspace, ignoring back_and_forth.
 # skip_empty = true # Next/previous actions and swipes skip empty workspaces; direct selection still reaches them.
+
+# ==============================================================================
+# Workspace privacy
+# Keep every window on this workspace out of screenshots and recordings.
+# [[workspace]]
+# name = "private"
+# block_capture = true
+# Or protect a one-based position on one monitor.
+# [[workspace]]
+# index = 3
+# output = "DP-1"
+# block_capture = true
 
 # ==============================================================================
 # Window rules
@@ -591,6 +628,15 @@ blur = true
 blur_ignore_alpha = 0.4
 blur_popups = true
 
+# Optional liquid glass by trivisa-itihasa. Include backdrop/liquid-glass/effect.toml
+# from the bundled effects directory. Tune refraction, bezel, dispersion, highlight,
+# outline and tint in [effects.preset.liquid-glass.glass] in a local copy.
+# [[layer_rule]]
+# match.namespace = "^noctalia-(bar-.*|notification|dock|panel|attached-panel|osd)$"
+# backdrop_effect = "liquid-glass"
+# blur_ignore_alpha = 0.0
+# corner_radius = 12 # Used only without a client blur region.
+
 # Panels, the dock, notifications and OSDs open over windows, so they blur the
 # live content behind them. The bar and desktop widgets sit on the wallpaper and
 # keep the cached wallpaper blur.
@@ -607,6 +653,7 @@ blur_optimized = false
 # Animation: https://docs.noctalia.dev/umbriel/animation/
 #
 # [overview]
+# shortcut_keys = "1234567890" # Window badges take priority over typing to search in the shell.
 # titles = true # Window title along the bottom of each card.
 # close_buttons = true # Close button on each card.
 # right_button_pan = true # Drag with the right button to navigate, like the middle button.

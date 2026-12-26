@@ -281,7 +281,7 @@ namespace umbriel {
     }
     wlr_keyboard* keyboard = wlr_seat_get_keyboard(m_seat);
     if (client == nullptr
-        || client == m_seat->keyboard_state.focused_client
+        || (client == m_seat->keyboard_state.focused_client && (clear || pointerDrag(m_seat) == nullptr))
         || (!clear && (keyboard == nullptr || keyboard->keymap == nullptr))) {
       return;
     }
@@ -329,6 +329,23 @@ namespace umbriel {
       return;
     }
     wlr_data_source_destroy(event->drag->source);
+  }
+
+  bool Seat::cancelPointerDrag() {
+    wlr_drag* drag = pointerDrag(m_seat);
+    if (drag == nullptr || m_server->sessionLocked()) {
+      return false;
+    }
+
+    // Stop carrying a window before drag destruction can place it (drag/toplevel_drag_lifecycle).
+    m_server->cursor()->finishToplevelDrag(false);
+    if (drag->source != nullptr) {
+      // Destroying the source sends cancelled and ends both grabs.
+      wlr_data_source_destroy(drag->source);
+    } else {
+      wlr_seat_pointer_end_grab(m_seat);
+    }
+    return true;
   }
 
   void Seat::handleStartDrag(void* data) {

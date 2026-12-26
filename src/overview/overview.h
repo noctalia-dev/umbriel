@@ -4,6 +4,7 @@
 #include "core/animation.h"
 #include "overview/navigation.h"
 #include "overview/preview_geometry.h"
+#include "overview/search.h"
 #include "overview/spread_geometry.h"
 #include "overview/surface_mirror.h"
 #include "scene/hint_rect.h"
@@ -66,9 +67,11 @@ namespace umbriel {
     // as `open`, so clients drop overview-scoped surfaces while the windows are still hidden.
     bool interactive() const { return m_active && !m_closing; }
     bool spread() const { return m_spread; }
-    // A held pointer sequence stays here even when the pointer crosses into a panel.
-    bool hasPointerGrab() const;
+    // The modal switcher blocks panels even between clicks. Only a pending press blocks a local selector.
+    bool hasPointerGrab() const { return switching() || hasPointerPress(); }
+    bool hasPointerPress() const;
     bool switching() const { return m_switcher != nullptr; }
+    uint32_t switcherHeldModifiers() const { return switching() ? m_switcher->held : 0; }
     void cycleSwitcher(bool reverse, bool hold, uint32_t modifiers, std::string_view scope = {}, bool openOnly = false);
     void cancelSwitcher();
     void switcherModifiers(uint32_t modifiers);
@@ -142,7 +145,7 @@ namespace umbriel {
     void cancelNavigation();
     void handleTouchpadAxis(wlr_pointer* pointer, bool vertical, double delta, uint32_t timeMsec, double lx, double ly);
     void handleTouchpadFrame();
-    bool handleFallbackKey(uint32_t keysym);
+    bool handleFallbackKey(uint32_t keysym, uint32_t modifiers);
     // Clear pending badge input for directional focus while interactive. Configured
     // actions retain their regular handlers throughout the closing animation.
     bool handleKeybindAction(KeybindAction action);
@@ -541,7 +544,7 @@ namespace umbriel {
     void layoutCard(Card& card, const PreviewMetrics& metrics, double workspaceScroll, const View* liveTarget);
     bool layoutCardSurfaces(
         Card& card, const PreviewMetrics& metrics, const wlr_box& geometry, const ChromeFrame& cardFrame,
-        int surfaceRadius, int cardSurfaceRadius, float cardOpacity
+        int surfaceRadius, int cardSurfaceRadius, int titleBarHeight, float cardOpacity
     );
     // The output a card is drawn on: the invoking output for a gathered spread, otherwise its owner.
     Output* cardOutput(const Card& card) const;
@@ -655,6 +658,7 @@ namespace umbriel {
     void hideDropHint();
 
     Server* m_server = nullptr;
+    OverviewSearch m_search;
     wlr_scene_tree* m_tree = nullptr; // SceneRoot::Overview
     std::unique_ptr<HintRect> m_dropHint;
     std::vector<std::unique_ptr<OutputState>> m_outputs;

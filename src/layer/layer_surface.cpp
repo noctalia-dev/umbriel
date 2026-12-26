@@ -137,6 +137,7 @@ namespace umbriel {
   }
 
   LayerSurface::~LayerSurface() {
+    stopBackdropClock();
     m_server->unregisterAnimatable(this);
     if (m_sceneDestroy.link.next != nullptr) {
       wl_list_remove(&m_sceneUpdate.link);
@@ -183,6 +184,9 @@ namespace umbriel {
     float alpha = m_fade.animating() && effectRegistry().animationEffect(AnimationEvent::Layers) != nullptr
         ? 1.0F
         : std::clamp(static_cast<float>(m_fade.current()), 0.0F, 1.0F);
+    if (m_blur.hasBackdrop()) {
+      m_blur.setAlpha(alpha);
+    }
     for (auto* tree : {m_scene->tree, m_popupTree}) {
       wlr_scene_node_for_each_buffer(
           &tree->node,
@@ -379,7 +383,7 @@ namespace umbriel {
         .ignoreAlpha = static_cast<float>(m_rule.ignoreAlpha.value_or(0.0)),
         .enabled = m_rule.blur.value_or(false),
         .optimized = m_rule.optimized,
-        .backdropEffect = {},
+        .backdropEffect = m_rule.backdropEffect.value_or(""),
     };
   }
 
@@ -436,8 +440,16 @@ namespace umbriel {
     }
   }
 
+  void LayerSurface::stopBackdropClock() {
+    if (m_backdropTimed) {
+      effectRegistry().removeInstance(this);
+      m_backdropTimed = false;
+    }
+  }
+
   void LayerSurface::updateBlur() {
-    if (shellMaterial::active(m_layerSurface->surface)) {
+    if (!m_mapped || shellMaterial::active(m_layerSurface->surface)) {
+      stopBackdropClock();
       m_blur.hide();
       return;
     }
@@ -449,14 +461,60 @@ namespace umbriel {
       options.optimized = false;
       // Zero disables the renderer's stencil. Keep even the faintest nonzero 8-bit alpha.
       options.ignoreAlpha = std::max(options.ignoreAlpha, 0.5F / 255.0F);
-    } else if (m_server->backgroundEffect() != nullptr) {
+    } else if (config().appearance.blur.clientRequests && m_server->backgroundEffect() != nullptr) {
       clientRegion = m_server->backgroundEffect()->region(m_layerSurface->surface);
     }
+    if (clientRegion != nullptr && pixman_region32_empty(clientRegion)) {
+      m_blur.hide();
+      stopBackdropClock();
+      return;
+    }
+    const int radius = clientRegion != nullptr ? 0 : m_rule.cornerRadius.value_or(0);
     // A layer surface is drawn 1:1 at its own origin, so the surface box is what the node shows.
     m_blur.update(
-        m_scene->tree, m_layerSurface->surface, box, box, corner_radii_none(), nullptr, options, 1.0F, nullptr,
+        m_scene->tree, m_layerSurface->surface, box, box, corner_radii_all(radius), nullptr, options, 1.0F, nullptr,
         ClientBlurRegion{.region = clientRegion, .source = box}
     );
+    syncBackdrop(true);
+  }
+
+  void LayerSurface::syncBackdrop(bool refreshShape) {
+    if (!refreshShape && !m_backdropTimed) {
+      return;
+    }
+    auto& registry = effectRegistry();
+    auto* blur = m_blur.node();
+    Output* out = output();
+    auto* shader = m_rule.backdropEffect ? registry.preset(*m_rule.backdropEffect, EffectKind::Backdrop) : nullptr;
+    if (!m_mapped || out == nullptr || blur == nullptr || !blur->node.enabled || shader == nullptr) {
+      stopBackdropClock();
+      m_blur.setAlpha(1.0F);
+      return;
+    }
+    const wlr_box area = out->layoutBox();
+    if (fx_effect_shader_reads(shader, "umbriel_time")) {
+      registry.updateInstance(
+          this,
+          {.output = out,
+           .visible = wlr_scene_node_visible_in_box(&blur->node, &area),
+           .readsTime = true,
+           .advancing = true}
+      );
+      m_backdropTimed = true;
+    } else {
+      stopBackdropClock();
+    }
+    const auto* clip = wlr_scene_node_get_clip_region(&blur->node);
+    if (refreshShape && clip != nullptr && fx_effect_shader_reads(shader, "umbriel_region_area")) {
+      const auto& node = m_scene->tree->node;
+      m_bodies = glassBodies(*clip, {-node.x, -node.y, area.width, area.height});
+    }
+    fx_animation_parameters parameters{};
+    registry.fillBackdropUniforms(
+        parameters, out->effectSeconds(), *registry.presetConfig(*m_rule.backdropEffect), shader,
+        clip != nullptr ? &m_bodies : nullptr
+    );
+    wlr_scene_node_set_animation(&blur->node, FX_SLOT_WINDOW, shader, &parameters);
   }
 
   void LayerSurface::applyConfig() {
@@ -562,7 +620,7 @@ namespace umbriel {
     syncPopupTree();
     m_server->scheduleIpcLayersEvent();
     m_server->updateIdleInhibit();
-    m_blur.hide();
+    updateBlur();
     m_fade.snap(1.0);
     // Avoid sending configures while unmapping (wrong serial / client abort).
     m_arrangingOut = true;

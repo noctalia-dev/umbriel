@@ -39,14 +39,13 @@ jobs:
             --env CCACHE_DIR=/workspace/.ccache \
             --env CCACHE_MAXSIZE=400M \
             --env CFLAGS=-g0 --env CXXFLAGS=-g0 \
-            --env CC_LD=mold --env CXX_LD=mold \
             --volume "$GITHUB_WORKSPACE:/workspace" \
             --workdir /workspace \
-            alpine:edge \
+            alpine:3.25 \
             /bin/sh -eu -c '
               # libxcb-dev supplies xcb-randr.pc and depends on the RandR runtime in libxcb.
               apk add --no-cache \
-                bash build-base ccache dbus just meson mold pkgconf samurai su-exec \
+                bash build-base ccache dbus just meson pkgconf samurai su-exec \
                 cairo-dev libpng-dev libdisplay-info-dev libei-dev libxcb-dev "libxkbcommon-dev>=1.10.0" nlohmann-json pango-dev tomlplusplus-dev \
                 wayland-dev wayland-protocols wlroots0.20-dev
               # The session bus needs a passwd entry for the runner that owns the workspace.

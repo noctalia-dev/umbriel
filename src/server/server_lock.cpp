@@ -1,12 +1,15 @@
 #include "core/log.h"
+#include "core/process.h"
 #include "input/cursor.h"
 #include "input/eis.h"
 #include "input/global_shortcuts_controller.h"
 #include "input/input_capture.h"
 #include "input/seat.h"
+#include "lock/locked_hint.h"
 #include "lock/session_lock.h"
 #include "output/output.h"
 #include "overview/overview.h"
+#include "server/ipc.h"
 #include "server/overlays.h"
 #include "server/server.h"
 #include "view/view.h"
@@ -22,18 +25,61 @@ namespace umbriel {
 
   } // namespace
 
+  const char* Server::lockHintOwner() const {
+    if (m_lockedHint == nullptr) {
+      return "none";
+    }
+    return m_lockedHint->active() ? "umbriel" : "desktop";
+  }
+
+  void Server::setLockState(LockState state) {
+    if (m_lockState == state) {
+      return;
+    }
+    if (state == LockState::Pending) {
+      ++m_lockCycle;
+    }
+    m_lockState = state;
+    if (m_ipc != nullptr) {
+      m_ipc->notifySessionLockChanged();
+    }
+  }
+
+  bool Server::requestSessionLock(std::string* error) {
+    if (m_lockState != LockState::Unlocked) {
+      return true;
+    }
+    if (m_stopping
+        || !m_greeter.start(m_display, resolveExecutable("pollen-greeter"), GreeterProcess::Mode::Lock, [this] {
+             kLog.error("greeter exited before securing the session");
+             setLockState(LockState::Unlocked);
+           })) {
+      if (error != nullptr) {
+        *error = "session lock unavailable";
+      }
+      kLog.error("cannot launch pollen-greeter");
+      return false;
+    }
+    setLockState(LockState::Pending);
+    return true;
+  }
+
   void Server::onNewSessionLock(wl_listener* listener, void* data) {
     Server* self;
     self = wl_container_of(listener, self, m_newSessionLock);
     self->beginSessionLock(static_cast<wlr_session_lock_v1*>(data));
   }
+
   void Server::beginSessionLock(wlr_session_lock_v1* lock) {
-    if (m_sessionLock != nullptr) {
+    if (m_stopping || m_sessionLock != nullptr || !m_greeter.accept(wl_resource_get_client(lock->resource))) {
       kLog.info("denying session lock; one is already active");
       wlr_session_lock_v1_destroy(lock);
       return;
     }
 
+    if (m_lockState == LockState::Unlocked) {
+      setLockState(LockState::Pending);
+    }
     m_screenshots.cancel();
     m_permissions->failGlobalShortcuts();
     if (m_globalShortcuts != nullptr) {
@@ -57,6 +103,9 @@ namespace umbriel {
     }
 
     if (!m_sessionLocked) {
+      if (m_greeter.active()) {
+        m_greeter.activated();
+      }
       m_lockFocusOutput.clear();
       if (View* focused = View::fromSurface(m_seat->wlr()->keyboard_state.focused_surface)) {
         if (Workspace* workspace = focused->workspace(); workspace != nullptr && workspace->group() != nullptr) {
@@ -93,6 +142,12 @@ namespace umbriel {
   }
 
   void Server::unlockSession() {
+    if (m_greeter.login()) {
+      stop();
+      return;
+    }
+    // The unlocking client still needs its sync reply. Detach before it disconnects.
+    m_greeter.stop();
     m_sessionLocked = false;
     if (m_eisInput != nullptr) {
       m_eisInput->setSessionLocked(false);
@@ -112,6 +167,7 @@ namespace umbriel {
     Output* output = m_lockFocusOutput.empty() ? nullptr : outputFromName(m_lockFocusOutput);
     m_lockFocusOutput.clear();
     refocus(output);
+    setLockState(LockState::Unlocked);
   }
 
   void Server::removeSessionLock(SessionLock* lock) {
@@ -119,9 +175,13 @@ namespace umbriel {
       return;
     }
     m_sessionLock.reset();
+    m_greeter.lockDestroyed();
     updateDrmLeaseState();
     if (!m_sessionLocked) {
       m_sceneRoots->setEnabled(SceneRoot::Lock, false);
+      if (!m_greeter.active()) {
+        setLockState(LockState::Unlocked);
+      }
     }
   }
 

@@ -18,7 +18,12 @@ namespace umbriel {
     bool create(CaptureOverlay& overlay);
     void update(
         CaptureOverlay& overlay, const wlr_box& bounds, const wlr_box& selection, const wlr_box& output, double scale,
-        bool confirm, int width, int height, bool pickOutput = false, Shortcuts shortcuts = {}
+        bool confirm, const wlr_box& labelOutput, double selectionScale, bool pickOutput = false,
+        Shortcuts shortcuts = {}
+    );
+    // Above the selection, else below it, else inside it, always within the output.
+    static wlr_box placeDimensions(
+        const wlr_box& selection, const wlr_box& output, int width, int height, int gap, const wlr_box& avoid
     );
 
   private:
@@ -27,5 +32,6 @@ namespace umbriel {
     std::array<wlr_scene_rect*, 4> m_shade{};
     std::array<wlr_scene_rect*, 4> m_edges{};
     std::array<wlr_scene_rect*, 8> m_handles{};
+    CaptureOverlay::Label m_dimensions;
   };
 } // namespace umbriel

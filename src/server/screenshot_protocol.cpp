@@ -106,7 +106,7 @@ namespace umbriel {
     auto& self = state.protocol;
     if (self.m_requester == resource) {
       self.m_requester = nullptr;
-      self.m_owner->cancel();
+      self.m_owner->cancelRequest();
     }
     delete &state;
   }

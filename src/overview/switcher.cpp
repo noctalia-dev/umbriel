@@ -501,7 +501,7 @@ namespace umbriel {
     metrics.outputScale = output->wlr()->scale;
     wlr_output_transformed_resolution(output->wlr(), &metrics.outputPixelWidth, &metrics.outputPixelHeight);
     card.box = clip;
-    layoutCardSurfaces(card, metrics, geometry, {}, 8, 8, 1.0F);
+    layoutCardSurfaces(card, metrics, geometry, {}, 8, 8, 0, 1.0F);
     card.box = inner;
   }
 

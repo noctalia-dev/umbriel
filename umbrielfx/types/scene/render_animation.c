@@ -936,8 +936,35 @@ void render_animated_range(
     const int expand = animation_expand(animation);
     struct wlr_box anim_box = {0};
     if (!pixman_region32_empty(&bounds)) {
-      const struct wlr_box drawn_box = region_to_buffer_box(&bounds, expand, data);
+      // Reserve scene support around nested glass without changing the shader's
+      // logical box or final ink. animation_backdrop can then sample the parent
+      // scene through movement, resize and overview captures.
+      int support = 0, grid = 1;
+      struct scene_animation* child;
+      wl_list_for_each(child, &data->effects->animations, link) {
+        if (node_belongs_to(child->node, animation->node)) {
+          const int margin = fx_effect_shader_backdrop_support(child->shaders[FX_SLOT_WINDOW], 1.0F);
+          if (margin > support) {
+            support = margin;
+          }
+          const struct fx_effect_shader* glass = child->shaders[FX_SLOT_WINDOW];
+          if (glass != NULL && glass->kind == FX_EFFECT_BACKDROP && glass->backdrop_radius > 0) {
+            grid = MAX(grid, 1 << glass->backdrop_passes);
+          }
+        }
+      }
+      const struct wlr_box drawn_box = region_to_buffer_box(&bounds, expand + support, data);
       anim_box = animation_capture_box(data, animation, drawn_box, false);
+      if (support > 0 && !wlr_box_empty(&anim_box)) {
+        // Keep the native pyramid on the parent's texel grid: a moving capture
+        // origin must not change the phase of the downsampled blur.
+        const int right = MIN(pass->buffer->buffer->width, (anim_box.x + anim_box.width + grid - 1) / grid * grid);
+        const int bottom = MIN(pass->buffer->buffer->height, (anim_box.y + anim_box.height + grid - 1) / grid * grid);
+        anim_box.x = anim_box.x / grid * grid;
+        anim_box.y = anim_box.y / grid * grid;
+        anim_box.width = right - anim_box.x;
+        anim_box.height = bottom - anim_box.y;
+      }
     }
     bool captured[FX_ANIMATION_SLOTS] = {0};
     bool captured_any = false;
@@ -1230,12 +1257,24 @@ bool expand_damage_to_effects(
       struct scene_animation* animation;
       wl_list_for_each(animation, &effects->animations, link) {
         struct wlr_box box;
-        // A kept result reads no input, so damage repaints only what it reaches.
-        if (animation->full_damage_box
-            && animation_effect_box(animation, data, &box)
-            && damage_reaches_box(damage, &box)
-            && !border_effect_kept(animation, data)) {
-          grew |= damage_grow_to_box(scene_output, damage, &box, commit);
+        if (animation->full_damage_box && animation_effect_box(animation, data, &box)) {
+          const int support = fx_effect_shader_backdrop_support(animation->shaders[FX_SLOT_WINDOW], data->scale);
+          box.x -= support;
+          box.y -= support;
+          box.width += 2 * support;
+          box.height += 2 * support;
+          const bool rotated = data->transform & WL_OUTPUT_TRANSFORM_90;
+          const struct wlr_box buffer_box = {
+              .width = rotated ? data->trans_height : data->trans_width,
+              .height = rotated ? data->trans_width : data->trans_height,
+          };
+          // Test damage against the sampling support too. A kept border result
+          // reads no input, so it still repaints only the damage it receives.
+          if (wlr_box_intersection(&box, &box, &buffer_box)
+              && damage_reaches_box(damage, &box)
+              && !border_effect_kept(animation, data)) {
+            grew |= damage_grow_to_box(scene_output, damage, &box, commit);
+          }
         }
       }
     }

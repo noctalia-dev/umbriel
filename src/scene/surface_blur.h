@@ -26,6 +26,11 @@ namespace umbriel {
     // explicit rule value here.
     std::optional<float> requestIgnoreAlpha = std::nullopt;
     std::string backdropEffect;
+    // Translucent SSD band above the client, using the same blur/backdrop pass.
+    // Owners opt in after checking eligibility and title-bar alpha. Popups leave zero.
+    int frameTop = 0;
+    // Glass styling only; combining ordinary native blur must not add a hairline.
+    bool frameSeparator = false;
   };
 
   // True when the surface's opaque region does not cover surfaceBox, given in surface-local coordinates.
@@ -75,6 +80,7 @@ namespace umbriel {
     // Disable the node (unmap path); update() re-enables.
     void hide();
     wlr_scene_blur* node() const { return m_node; }
+    bool hasBackdrop() const { return m_backdrop != nullptr; }
 
   private:
     wlr_scene_blur* m_node = nullptr;
