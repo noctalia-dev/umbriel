@@ -239,6 +239,7 @@ struct wlr_scene* wlr_scene_create(void) {
   scene_tree_init(&scene->tree, NULL);
 
   wl_list_init(&scene->outputs);
+  wl_list_init(&scene->cast_shadows);
   wl_list_init(&scene->linux_dmabuf_v1_destroy.link);
   wl_list_init(&scene->gamma_control_manager_v1_destroy.link);
   wl_list_init(&scene->gamma_control_manager_v1_set_gamma.link);

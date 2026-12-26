@@ -171,6 +171,9 @@ struct wlr_scene {
     size_t capture_protected_nodes;
     bool capture_policy_failed;
 
+    struct wl_list cast_shadows; // animation_shadow.link
+    uint64_t cast_shadow_clock;  // last animation_shadow.source_serial handed out
+
     // Node updates deferred by umbrielfx_scene_begin_update_batch().
     int update_batch_depth;
     pixman_region32_t batch_update_region;
@@ -465,6 +468,8 @@ struct wlr_scene_output {
     bool hdr_white_point_cursor_locked;
     struct wl_listener output_destroy;
     bool capture_exclusion_active;
+    // The scene's cast_shadow_clock when this output last repainted cast shadows.
+    uint64_t cast_shadow_clock;
     // The last composed buffer the output committed, locked. A frame without
     // damage commits it again instead of composing an identical one.
     struct wlr_buffer* repeat_buffer;

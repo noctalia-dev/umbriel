@@ -3304,6 +3304,169 @@ static bool test_damage_expansion(struct fixture* fixture) {
   return ok;
 }
 
+// Renders the pending damage, then everything, and compares the two frames. `changed` reports whether the frame
+// differs from `last`, which takes the full one.
+static bool partial_matches_full(
+    struct fixture* fixture, struct wlr_scene_output* scene_output, struct wlr_swapchain* swapchain,
+    uint8_t last[TEST_WIDTH * TEST_HEIGHT * 4], bool* changed
+) {
+  uint8_t frames[2][TEST_WIDTH * TEST_HEIGHT * 4];
+  bool ok = true;
+  for (int i = 0; i < 2; i++) {
+    if (i == 1) {
+      wlr_scene_output_damage_whole_for_test(scene_output);
+    }
+    struct wlr_output_state state;
+    struct wlr_buffer* buffer = render_frame(scene_output, swapchain, &state);
+    ok &= buffer != NULL;
+    for (int p = 0; ok && p < TEST_WIDTH * TEST_HEIGHT; p++) {
+      ok &= fixture_read_pixel(fixture, buffer, p % TEST_WIDTH, p / TEST_WIDTH, frames[i] + p * 4);
+    }
+    if (buffer != NULL) {
+      wlr_buffer_unlock(buffer);
+    }
+    wlr_output_state_finish(&state);
+  }
+  *changed = false;
+  for (int c = 0; ok && c < TEST_WIDTH * TEST_HEIGHT * 4; c++) {
+    *changed |= abs(frames[1][c] - last[c]) > 8;
+    if (abs(frames[0][c] - frames[1][c]) > 2) {
+      fprintf(
+          stderr, "  (%d,%d) is %u, %u in a full repaint\n", c / 4 % TEST_WIDTH, c / 4 / TEST_WIDTH, frames[0][c],
+          frames[1][c]
+      );
+      ok = false;
+    }
+  }
+  memcpy(last, frames[1], sizeof(frames[1]));
+  return ok;
+}
+
+// A cast shadow follows its source: a change inside the source repaints the shadow it casts, also where the shadow
+// lies outside the change. A change out of the shadow's reach, or under a regular shadow, repaints only itself.
+static bool test_cast_shadow_damage(struct fixture* fixture) {
+  struct wlr_swapchain* swapchain = create_swapchain(fixture);
+  struct fx_effect_shader* program = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_BORDER, "vec4 border(vec2 uv) { return umbriel_sample(uv); }", "copy"
+  );
+  if (!check(swapchain != NULL && program != NULL, "swapchain and program")) {
+    wlr_swapchain_destroy(swapchain);
+    fx_effect_shader_unref(program);
+    return false;
+  }
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* scene_output = wlr_scene_output_create(scene, fixture->output);
+  const float black[4] = {0, 0, 0, 1}, white[4] = {1, 1, 1, 1}, blue[4] = {0, 0, 1, 1}, clear[4] = {0, 0, 0, 0};
+  wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, black);
+  // A 6x6 window at (1,1) whose shadow, 1 px soft, falls 7 px right of it.
+  struct wlr_scene_tree* window = wlr_scene_tree_create(&scene->tree);
+  wlr_scene_node_set_position(&window->node, 1, 1);
+  struct wlr_scene_rect* content = wlr_scene_rect_create(window, 6, 6, white);
+  struct wlr_scene_rect* corner = wlr_scene_rect_create(window, 1, 1, white);
+  wlr_scene_node_set_position(&corner->node, 1, 1);
+  struct wlr_scene_tree* tree = wlr_scene_tree_create(window);
+  struct wlr_scene_border* border = wlr_scene_border_create(tree, white, white);
+  wlr_scene_border_set_geometry(
+      border, 6, 6, 1, 0, (struct clipped_region){.area = {1, 1, 4, 4}}, (struct fx_corner_radii){0},
+      (struct fx_corner_radii){0}
+  );
+  struct wlr_scene_shadow* shadow = wlr_scene_shadow_create(&scene->tree, 8, 8, 0, 1, blue);
+  wlr_scene_node_set_position(&shadow->node, 7, 0);
+  wlr_scene_shadow_set_clipped_region(shadow, (struct clipped_region){.area = {-6, 1, 6, 6}});
+  wlr_scene_node_place_below(&shadow->node, &window->node);
+  wlr_scene_shadow_set_animation_source(shadow, &window->node, blue);
+  struct fx_animation_parameters parameters = {.progress = 1, .linear_progress = 1, .direction = 1};
+  wlr_scene_node_set_animation(&tree->node, FX_SLOT_BORDER_EFFECT, program, &parameters);
+
+  bool ok = warm_up(scene_output, swapchain);
+  uint8_t last[TEST_WIDTH * TEST_HEIGHT * 4] = {0};
+  bool changed;
+  ok &= check(partial_matches_full(fixture, scene_output, swapchain, last, &changed), "the first frame renders");
+  const int cast_blue = last[(4 * TEST_WIDTH + 11) * 4];
+  ok &= check(cast_blue > 100, "the shadow falls beside the window");
+
+  wlr_scene_rect_set_color(content, clear);
+  ok &= check(
+      partial_matches_full(fixture, scene_output, swapchain, last, &changed) && changed,
+      "content turning transparent repaints its shadow"
+  );
+  ok &= check(last[(4 * TEST_WIDTH + 11) * 4] < cast_blue - 50, "transparent content casts less shadow");
+  wlr_scene_rect_set_color(content, white);
+  ok &= check(
+      partial_matches_full(fixture, scene_output, swapchain, last, &changed) && changed,
+      "content turning opaque repaints its shadow"
+  );
+  wlr_scene_node_set_enabled(&content->node, false);
+  ok &= check(
+      partial_matches_full(fixture, scene_output, swapchain, last, &changed) && changed,
+      "hidden content repaints its shadow"
+  );
+  wlr_scene_node_set_enabled(&content->node, true);
+  ok &= check(
+      partial_matches_full(fixture, scene_output, swapchain, last, &changed) && changed,
+      "shown content repaints its shadow"
+  );
+
+  struct wlr_scene_rect* above = wlr_scene_rect_create(&scene->tree, 1, 1, white);
+  wlr_scene_node_set_position(&above->node, 2, 5);
+  // The shadow of the window's corner falls around (9,2), far from the shadow's other end.
+  const struct damage_case {
+    bool cast;
+    struct wlr_scene_rect* changed;
+    int x, y;
+    bool damaged;
+    const char* what;
+  } cases[] = {
+      {true, corner, 9, 2, true, "a small change damages its own shadow"},
+      {true, corner, 13, 6, false, "a small change leaves the rest of the shadow alone"},
+      {true, above, 9, 5, false, "a change above the window leaves its shadow alone"},
+      {false, corner, 9, 2, false, "a change leaves a regular shadow alone"},
+  };
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    wlr_scene_node_set_animation(&tree->node, FX_SLOT_BORDER_EFFECT, cases[i].cast ? program : NULL, &parameters);
+    ok &= warm_up(scene_output, swapchain);
+    const float half[4] = {0, 0, 0, 0.5f};
+    wlr_scene_rect_set_color(cases[i].changed, cases[i].changed->color[3] > 0.7f ? half : white);
+    struct wlr_output_state state;
+    struct wlr_buffer* buffer = render_frame(scene_output, swapchain, &state);
+    ok &= check(
+        buffer != NULL
+            && pixman_region32_contains_point(&state.damage, cases[i].x, cases[i].y, NULL) == cases[i].damaged,
+        cases[i].what
+    );
+    if (buffer != NULL) {
+      wlr_buffer_unlock(buffer);
+    }
+    wlr_output_state_finish(&state);
+  }
+
+  // A shadow reaching past the output's edge damages only the output.
+  wlr_scene_node_set_animation(&tree->node, FX_SLOT_BORDER_EFFECT, program, &parameters);
+  wlr_scene_node_set_position(&shadow->node, 11, 0);
+  wlr_scene_shadow_set_clipped_region(shadow, (struct clipped_region){.area = {-10, 1, 6, 6}});
+  ok &= warm_up(scene_output, swapchain);
+  wlr_scene_rect_set_color(content, clear);
+  struct wlr_output_state state;
+  struct wlr_buffer* buffer = render_frame(scene_output, swapchain, &state);
+  const pixman_box32_t* extents = pixman_region32_extents(&state.damage);
+  ok &= check(
+      buffer != NULL && pixman_region32_contains_point(&state.damage, TEST_WIDTH - 1, 4, NULL),
+      "the shadow at the output's edge is damaged"
+  );
+  ok &= check(
+      extents->x1 >= 0 && extents->y1 >= 0 && extents->x2 <= TEST_WIDTH && extents->y2 <= TEST_HEIGHT,
+      "commit damage stays inside the output"
+  );
+  if (buffer != NULL) {
+    wlr_buffer_unlock(buffer);
+  }
+  wlr_output_state_finish(&state);
+  fx_effect_shader_unref(program);
+  wlr_scene_node_destroy(&scene->tree.node);
+  wlr_swapchain_destroy(swapchain);
+  return ok;
+}
+
 static struct wlr_buffer* capture_test_buffer(struct fixture* fixture, const float color[4]) {
   struct wlr_buffer* buffer = create_output_buffer(fixture, DRM_FORMAT_ARGB8888, TEST_WIDTH, TEST_HEIGHT);
   if (buffer == NULL) {
@@ -4938,6 +5101,8 @@ int main(int argc, char* argv[]) {
     ok = test_in_place(&fixture);
     ok &= test_window_order(&fixture);
     ok &= test_material_passes(&fixture);
+  } else if (strcmp(argv[1], "cast-shadow-damage") == 0) {
+    ok = test_cast_shadow_damage(&fixture);
   } else if (strcmp(argv[1], "damage-expansion") == 0) {
     ok = test_damage_expansion(&fixture);
   } else if (strcmp(argv[1], "capture-policy") == 0) {
