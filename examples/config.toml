@@ -684,6 +684,13 @@ action = "overview-open"
 # curve = "spring:1,1200"
 # scale = 0.5 # 1.0 fades without shrinking.
 
+# Drag physics: a dragged window bends like an elastic sheet. With on_moves and
+# on_resize it also follows layout moves and size changes.
+# [animation.windows_drag]
+# physics = true
+# on_moves = false # Deform the window on the layout's own moves too.
+# on_resize = false # Deform the window while it is resized.
+
 # Optional live workspace reveal (see docs/user/animation.md).
 # Add the bundled effects/animation/workspace_wipe/effect.toml to your includes.
 # [animation.workspaces]

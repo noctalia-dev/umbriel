@@ -223,6 +223,8 @@ namespace umbriel {
       static const registry::Fields<A::Layers> layers = eventFields<A::Layers>({});
       static const registry::Fields<A::WindowsDrag> windowsDrag{
           boolean("physics", &A::WindowsDrag::physics),
+          boolean("on_moves", &A::WindowsDrag::onMoves),
+          boolean("on_resize", &A::WindowsDrag::onResize),
           // Positive stiffness and damping floors bound how long a released
           // wobble can ring; the settle floor sits above any plausible frame
           // interval so no in-range value can settle on ordinary frames.

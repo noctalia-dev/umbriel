@@ -1211,6 +1211,12 @@ namespace umbriel {
       struct WindowsDrag {
         // Deform the window like an elastic sheet while it is dragged by the pointer.
         bool physics = false;
+        // Deform it the same way when the layout moves it: a reflow, a gap change, a workspace change. The sheet is
+        // pinned at the window's centre and dragged by the move itself.
+        bool onMoves = false;
+        // Deform it when it is resized, each edge pulling its own way: a tile growing over a column change, a floating
+        // window resized by hand.
+        bool onResize = false;
         // Spring sheet tuning (see view/drag_physics.h); the defaults are the
         // values the simulation shipped with.
         double stiffness = 36.0;
