@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <unordered_map>
-#include <utility>
+#include <unordered_set>
 #include <vector>
 #include <xf86drm.h>
 
@@ -32,29 +32,20 @@ namespace umbriel {
       wl_event_source* idle = nullptr;
       // Cached states whose release point this watch has signalled, by wlr_surface_state::seq. When wlroots applies
       // such a state later it signals the point again, which the timeline ignores.
-      std::vector<uint32_t> signalled;
+      std::unordered_set<uint32_t> signalled;
       // Release points this surface committed that may still be pending. Signalling a point also completes every lower
       // point on its timeline, so a buffer is only released early while none of these sit below its point.
       std::unordered_map<wlr_drm_syncobj_timeline*, std::vector<uint64_t>> committedPoints;
       // wlroots does not report when its materialization lock drops. Umbriel's own barriers notify
       // us separately: the dependency can belong to a different commit or be an implicit fence.
       std::vector<AcquireWait*> waits;
-      std::vector<std::pair<uint32_t, int>> waitCounts;
+      std::unordered_map<uint32_t, int> waitCounts;
       wl_listener clientCommit{};
+      wl_listener commit{};
       wl_listener destroy{};
     };
 
     void scheduleInspection(SurfaceWatch& watch);
-
-    bool cachedStateExists(wlr_surface* surface, uint32_t seq) {
-      wlr_surface_state* state;
-      wl_list_for_each(state, &surface->cached, cached_state_link) {
-        if (state->seq == seq) {
-          return true;
-        }
-      }
-      return false;
-    }
 
     void pruneCommittedPoints(SurfaceWatch& watch) {
       for (auto it = watch.committedPoints.begin(); it != watch.committedPoints.end();) {
@@ -92,7 +83,7 @@ namespace umbriel {
     }
 
     void signalRelease(SurfaceWatch& watch, wlr_surface_state* state) {
-      if (std::ranges::find(watch.signalled, state->seq) != watch.signalled.end()) {
+      if (watch.signalled.contains(state->seq)) {
         return;
       }
       uint64_t point = 0;
@@ -110,7 +101,7 @@ namespace umbriel {
       if (!wlr_drm_syncobj_timeline_signal(timeline, point)) {
         return;
       }
-      watch.signalled.push_back(state->seq);
+      watch.signalled.insert(state->seq);
       // The point is complete now, so it must not hold back a later point on its timeline in this same inspection.
       if (it != watch.committedPoints.end()) {
         std::erase_if(it->second, [point](uint64_t pending) { return pending <= point; });
@@ -137,11 +128,8 @@ namespace umbriel {
       if (std::ranges::any_of(watch.waits, [state](const AcquireWait* wait) { return wait->seq == state->seq; })) {
         return;
       }
-      auto count = std::ranges::find(watch.waitCounts, state->seq, &std::pair<uint32_t, int>::first);
-      if (count == watch.waitCounts.end()) {
-        count = watch.waitCounts.insert(watch.waitCounts.end(), {state->seq, 0});
-      }
-      if (count->second >= kMaxAcquireWaits) {
+      int& count = watch.waitCounts[state->seq];
+      if (count >= kMaxAcquireWaits) {
         return;
       }
       uint64_t point = 0;
@@ -159,7 +147,7 @@ namespace umbriel {
         delete wait;
         return;
       }
-      ++count->second;
+      ++count;
       watch.waits.push_back(wait);
     }
 
@@ -167,10 +155,6 @@ namespace umbriel {
       auto* watch = static_cast<SurfaceWatch*>(data);
       watch->idle = nullptr;
       wlr_surface* surface = watch->surface;
-      std::erase_if(watch->signalled, [surface](uint32_t seq) { return !cachedStateExists(surface, seq); });
-      std::erase_if(watch->waitCounts, [surface](const std::pair<uint32_t, int>& count) {
-        return !cachedStateExists(surface, count.first);
-      });
       pruneCommittedPoints(*watch);
 
       // The buffer on screen. wlroots clears current.buffer once a commit is applied and keeps the client's buffer
@@ -214,6 +198,16 @@ namespace umbriel {
       scheduleInspection(*watch);
     }
 
+    // wlroots emits commit for each state it applies, even when one parent commit drains a long subsurface queue.
+    // Retire only that sequence here so idle inspections need not search the queue for every tracked state.
+    void onCommit(wl_listener* listener, void* /*data*/) {
+      SurfaceWatch* watch;
+      watch = wl_container_of(listener, watch, commit);
+      const uint32_t seq = watch->surface->current.seq;
+      watch->signalled.erase(seq);
+      watch->waitCounts.erase(seq);
+    }
+
     void onSurfaceDestroy(wl_listener* listener, void* /*data*/) {
       SurfaceWatch* watch;
       watch = wl_container_of(listener, watch, destroy);
@@ -228,6 +222,7 @@ namespace umbriel {
         wlr_drm_syncobj_timeline_unref(timeline);
       }
       wl_list_remove(&watch->clientCommit.link);
+      wl_list_remove(&watch->commit.link);
       wl_list_remove(&watch->destroy.link);
       delete watch;
     }
@@ -259,6 +254,8 @@ namespace umbriel {
     watch->loop = wl_display_get_event_loop(wl_client_get_display(wl_resource_get_client(watch->surface->resource)));
     watch->clientCommit.notify = onClientCommit;
     wl_signal_add(&watch->surface->events.client_commit, &watch->clientCommit);
+    watch->commit.notify = onCommit;
+    wl_signal_add(&watch->surface->events.commit, &watch->commit);
     watch->destroy.notify = onSurfaceDestroy;
     wl_signal_add(&watch->surface->events.destroy, &watch->destroy);
   }
