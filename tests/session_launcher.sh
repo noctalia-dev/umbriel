@@ -360,9 +360,14 @@ run_named DBUS_SESSION_BUS_ADDRESS="unix:path=$TEST_DIR/nonexistent-bus" WAYLAND
 [[ ${observed[0]} == direct && ${observed[2]} == missing && ${observed[3]} == parent ]]
 run_named DBUS_SESSION_BUS_ADDRESS="unix:path=$TEST_DIR/nonexistent-bus" UMBRIEL_DINIT_READY_FD=3
 [[ ${observed[0]} == dinit && ${observed[2]} == missing ]]
-run_named /bin/sh -c 'export SYSTEMD_EXEC_PID=$$; exec "$@"' sh
+run_named MANAGERPID=1 /bin/sh -c 'export SYSTEMD_EXEC_PID=$$; exec "$@"' sh
 [[ ${observed[0]} == systemd && ${observed[2]} == missing ]]
 [[ $(wc -l < "$PROFILE_TRACE") -eq 3 ]]
+# A system service has no user manager, so it takes the native login path.
+run_named DBUS_SESSION_BUS_ADDRESS="unix:path=$TEST_DIR/nonexistent-bus" \
+  /bin/sh -c 'export SYSTEMD_EXEC_PID=$$; exec "$@"' sh
+[[ ${observed[0]} == direct && ${observed[2]} == 'from login profile' ]]
+[[ $(wc -l < "$PROFILE_TRACE") -eq 4 ]]
 
 echo "native session launcher imports the login profile environment"
 

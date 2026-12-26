@@ -31,16 +31,13 @@ launch_compositor() {
   exec ${drs} "@UMBRIEL_EXECUTABLE@" "$@"
 }
 
-if [ "${SYSTEMD_EXEC_PID:-}" = "$$" ] && [ -n "$desktop_id" ]; then
+if [ -n "${MANAGERPID:-}" ] && [ "${SYSTEMD_EXEC_PID:-}" = "$$" ]; then
   # Preserve the service PID for readiness notification (session-launcher).
-  drs=
+  if [ -n "$desktop_id" ]; then drs=; fi
   launch_compositor systemd "$@"
 fi
 if [ -n "${UMBRIEL_DINIT_READY_FD:-}" ]; then
   launch_compositor dinit "$@"
-fi
-if [ -n "${MANAGERPID:-}" ] && [ "${SYSTEMD_EXEC_PID:-}" = "$$" ]; then
-  launch_compositor direct "$@"
 fi
 
 login_reentry=false
