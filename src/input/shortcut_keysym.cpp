@@ -6,6 +6,7 @@ extern "C" {
 }
 
 #include <cstdint>
+#include <linux/input-event-codes.h>
 
 namespace umbriel {
 
@@ -20,6 +21,20 @@ namespace umbriel {
     bool isPrintableAscii(xkb_keysym_t keysym) {
       const uint32_t codepoint = xkb_keysym_to_utf32(keysym);
       return codepoint >= 0x20 && codepoint <= 0x7e;
+    }
+
+    bool layoutHasAsciiLetters(xkb_keymap* keymap, xkb_layout_index_t layout) {
+      constexpr xkb_keycode_t probes[] = {
+          static_cast<xkb_keycode_t>(KEY_Q) + 8,
+          static_cast<xkb_keycode_t>(KEY_A) + 8,
+          static_cast<xkb_keycode_t>(KEY_Z) + 8,
+      };
+      for (const xkb_keycode_t keycode : probes) {
+        if (!isPrintableAscii(levelZeroKeysym(keymap, keycode, layout))) {
+          return false;
+        }
+      }
+      return true;
     }
 
   } // namespace
@@ -47,6 +62,31 @@ namespace umbriel {
     }
 
     return active;
+  }
+
+  ShortcutLayouts shortcutLayouts(xkb_keymap* keymap) {
+    ShortcutLayouts layouts;
+    if (keymap == nullptr) {
+      return layouts;
+    }
+    const xkb_layout_index_t layoutCount = xkb_keymap_num_layouts(keymap);
+    layouts.ascii.resize(layoutCount);
+    for (xkb_layout_index_t layout = 0; layout < layoutCount; ++layout) {
+      const bool ascii = layoutHasAsciiLetters(keymap, layout);
+      layouts.ascii[layout] = ascii ? 1 : 0;
+      if (ascii && layouts.reference == XKB_LAYOUT_INVALID) {
+        layouts.reference = layout;
+      }
+    }
+    return layouts;
+  }
+
+  xkb_keysym_t physicalShortcutKeysym(xkb_keymap* keymap, xkb_keycode_t keycode, xkb_layout_index_t referenceLayout) {
+    if (keymap == nullptr || referenceLayout >= xkb_keymap_num_layouts(keymap)) {
+      return XKB_KEY_NoSymbol;
+    }
+    const xkb_keysym_t symbol = levelZeroKeysym(keymap, keycode, referenceLayout);
+    return isPrintableAscii(symbol) ? symbol : XKB_KEY_NoSymbol;
   }
 
   bool matchesShortcutKeysym(
