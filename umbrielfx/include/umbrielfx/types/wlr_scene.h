@@ -102,7 +102,7 @@ enum wlr_scene_direct_scanout_status {
   WLR_SCENE_DIRECT_SCANOUT_DISABLED,
   // Nothing on the output, or the one visible node is not a client buffer.
   WLR_SCENE_DIRECT_SCANOUT_NO_CANDIDATE,
-  // More than one node is visible on the output.
+  // More than one node is visible on the output and the topmost entry does not fully occlude the rest.
   WLR_SCENE_DIRECT_SCANOUT_COMPOSITED,
   WLR_SCENE_DIRECT_SCANOUT_EFFECTS,
   // A color transform, gamma LUT, HDR white point, or buffer color description needs conversion.
