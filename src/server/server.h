@@ -23,6 +23,7 @@
 #include <chrono>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -876,6 +877,7 @@ namespace umbriel {
     std::string m_systemdRunExecutable;
     std::string m_systemctlExecutable;
     std::string m_dinitControlCommand;
+    std::function<bool()> m_clearActivationEnvironment;
     std::string m_applicationScopePartOfProperty;
     std::string m_applicationScopeBindsToProperty;
     std::string m_applicationScopeAfterProperty;

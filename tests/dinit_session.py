@@ -21,6 +21,9 @@ phase = os.environ.get("UMBRIEL_DINIT_TEST_PHASE", "normal")
 role = sys.argv[1] if Path(sys.argv[0]).name != "dbus-update-activation-environment" else "import"
 assert "UMBRIEL_DINIT_READY_FD" not in os.environ
 if role == "import":
+    if os.environ.get("UMBRIEL_SOCKET"):
+        names = [arg.split("=", 1)[0] for arg in sys.argv[1:]]
+        assert len(names) == len(set(names)), sys.argv
     if os.environ.get("UMBRIEL_SOCKET") and (root / "gate-enabled").exists():
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as gate:
             gate.connect(str(root / "gate"))
@@ -29,7 +32,7 @@ if role == "import":
                 sys.exit(1)
     os.execv(os.environ["UMBRIEL_DINIT_TEST_DBUS_UPDATE"],
              [os.environ["UMBRIEL_DINIT_TEST_DBUS_UPDATE"], *sys.argv[1:]])
-keys = ("WAYLAND_DISPLAY", "DISPLAY", "UMBRIEL_SOCKET", "PATH", "DINIT_SOCKET_PATH",
+keys = ("XCURSOR_SIZE", "XCURSOR_THEME", "WAYLAND_DISPLAY", "DISPLAY", "UMBRIEL_SOCKET", "PATH", "DINIT_SOCKET_PATH",
         "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "UMBRIEL_DESKTOP_ID", "UMBRIEL_DESKTOP_CONFIG",
         "UMBRIEL_DINIT_TEST_VALUE", "UMBRIEL_LOGIN_PROFILE_MARKER", "UMBRIEL_DINIT_TEST_LONG")
 record = {name: os.environ[name] for name in keys if name in os.environ}
@@ -121,7 +124,9 @@ def main():
         config.write_text(
             '[general]\nxwayland = false\nshow_cheatsheet = false\n'
             f'autostart = [{json.dumps(str(helper) + " app")}]\n'
+            '[input.cursor]\nsize = 28\ntheme = "default"\n'
             '[environment]\n'
+            'XCURSOR_SIZE = "48"\nXCURSOR_THEME = "app-theme"\n'
             f'UMBRIEL_DINIT_TEST_VALUE = {json.dumps(literal)}\n'
             'PATH = "/configured/application/path"\n'
             'DINIT_SOCKET_PATH = "/configured/application/socket"\n')
@@ -173,7 +178,7 @@ def main():
             XDG_RUNTIME_DIR=str(root), XDG_CONFIG_HOME=str(root / "config"),
             XDG_CACHE_HOME=str(root / "cache"), XDG_CONFIG_DIRS=str(root / "system-config"),
             XDG_DATA_HOME=str(root / "data"), XDG_STATE_HOME=str(root / "state"),
-            DINIT_SOCKET_PATH=str(root / "control"),
+            XCURSOR_SIZE="36", DINIT_SOCKET_PATH=str(root / "control"),
             DBUS_SESSION_BUS_ADDRESS="unix:path=" + str(root / "bus"),
             DBUS_SYSTEM_BUS_ADDRESS="unix:path=" + str(root / "no-system-bus"),
             PATH=":".join([str(root / "bin"), str(Path(controller).parent), *command_directories]),
@@ -240,7 +245,13 @@ def main():
                 assert record["WAYLAND_DISPLAY"] == "wayland-0"
                 assert record["UMBRIEL_SOCKET"] == str(root / "umbriel-wayland-0.sock")
                 assert record["UMBRIEL_LOGIN_PROFILE_MARKER"] == "login profile"
-                assert "UMBRIEL_DINIT_TEST_VALUE" not in record
+                if phase == "named":
+                    assert record["UMBRIEL_DINIT_TEST_VALUE"] == literal
+                    assert record["DINIT_SOCKET_PATH"] == environment["DINIT_SOCKET_PATH"]
+                    assert record["XCURSOR_SIZE"] == "48" and record["XCURSOR_THEME"] == "app-theme"
+                else:
+                    assert "UMBRIEL_DINIT_TEST_VALUE" not in record
+                    assert record["XCURSOR_SIZE"] == "28" and record["XCURSOR_THEME"] == "default"
         def inspect(phase):
             control("stop", "--ignore-unstarted", "inspect", check=False)
             control("start", "inspect")
@@ -248,6 +259,9 @@ def main():
             assert "WAYLAND_DISPLAY" not in record and "UMBRIEL_SOCKET" not in record, record
             record = bus_environment(phase)
             assert not record.get("WAYLAND_DISPLAY") and not record.get("UMBRIEL_SOCKET"), record
+            assert not record.get("UMBRIEL_DINIT_TEST_VALUE"), record
+            if phase == "named":
+                assert record["XCURSOR_SIZE"] == "36" and not record.get("XCURSOR_THEME"), record
         def bus_environment(phase, state="stopped"):
             # The activated probe records its inherited environment and exits without claiming a bus name.
             label = phase.replace("-", "_") + "_" + state

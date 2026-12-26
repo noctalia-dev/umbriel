@@ -1,7 +1,10 @@
 #pragma once
 
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace umbriel {
 
@@ -19,9 +22,11 @@ namespace umbriel {
   // cannot start when SIGCHLD is ignored. wlroots tolerates its Xwayland launcher being reaped here.
   void installChildReaper();
 
+  using EnvironmentEntry = std::pair<std::string, std::optional<std::string>>;
+
   // Run a shell command to completion without racing the global child reaper.
   // The command's output goes to stderr; false means it did not complete successfully.
-  [[nodiscard]] bool runShellCommand(const std::string& command);
+  [[nodiscard]] bool runShellCommand(const std::string& command, std::span<const EnvironmentEntry> environment = {});
 
   // Send READY=1 from the compositor process. An empty socket path is a no-op.
   [[nodiscard]] bool notifyServiceReady(std::string_view socketPath);
