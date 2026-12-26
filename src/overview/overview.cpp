@@ -2605,6 +2605,9 @@ namespace umbriel {
     }
     if (zoomTicked || rowTicked || spreadTicked || m_cardPresentationDirty) {
       applyProgress();
+      if (rowTicked && m_dragCard != nullptr) {
+        refreshDragTarget();
+      }
     }
     m_cardPresentationDirty = false;
     // Cards mirror their views' animation slots, whose timelines keep running after card layout settles. Persistent
@@ -3798,11 +3801,6 @@ namespace umbriel {
     if (m_spread) {
       return true;
     }
-    if (m_dragCard != nullptr) {
-      // Pan-only while a card drag is live: a wheel notch commits a workspace/focus move, which the contract
-      // forbids under the held card (and it would leave the drop stale). Ignore the notch entirely.
-      return true;
-    }
     cancelNavigation();
     if (!interactive()) {
       return true;
@@ -3811,6 +3809,39 @@ namespace umbriel {
     const WorkspaceGroup* group = output != nullptr ? output->workspaceGroup() : nullptr;
     const bool horizontalWorkspaces = group != nullptr && group->workspaceAxis() == WorkspaceAxis::Horizontal;
     const int sign = direction < 0 ? -1 : 1;
+    if (m_dragCard != nullptr) {
+      // Pan-only while a card drag is live: scroll the filmstrip or strip without committing a workspace or focus
+      // change, and keep the drop target aligned with what moved under the pointer.
+      if (vertical != horizontalWorkspaces) {
+        OutputState* state = stateFor(output);
+        if (state != nullptr && group != nullptr && group->workspaceCount() >= 2) {
+          const auto last = static_cast<double>(group->workspaceCount() - 1);
+          const double target =
+              std::clamp(std::round(state->rowScroll.target()) + static_cast<double>(sign), 0.0, last);
+          if (std::abs(target - state->rowScroll.target()) >= 0.001) {
+            animateRow(*state, target);
+            refreshDragTarget();
+          }
+        }
+        return true;
+      }
+      Workspace* workspace = workspaceAtPoint(lx, ly, nullptr, nullptr, true, false);
+      ScrollingLayout* scrolling = workspace != nullptr ? workspace->scrollingLayout() : nullptr;
+      if (scrolling != nullptr) {
+        const int viewport = workspace->scrollViewportExtent();
+        const double step = std::max(
+            1.0, static_cast<double>(viewport) * workspace->layoutConfig().scrolling.defaultExtentFraction.value_or(0.5)
+        );
+        const auto maximum = static_cast<double>(scrolling->maxScroll(viewport));
+        const double next = std::clamp(scrolling->scroll() + static_cast<double>(sign) * step, 0.0, maximum);
+        if (next != scrolling->scroll()) {
+          scrolling->setScroll(next);
+          workspace->markArrange(true);
+          refreshDragTarget();
+        }
+      }
+      return true;
+    }
     // Wheel input commits discrete targets on its physical axis, unlike continuous touchpad navigation.
     if (vertical != horizontalWorkspaces) {
       selectRelativeWorkspace(sign, output);
