@@ -6,6 +6,7 @@
 #include "input/seat.h"
 #include "server/server.h"
 #include "wlr.h"
+#include "xwayland/frame_extents.h"
 #include "xwayland/primary.h"
 #include "xwayland/shape.h"
 #include "xwayland/window.h"
@@ -78,6 +79,7 @@ namespace umbriel {
       return;
     }
     m_outputs = std::make_unique<XwaylandOutputs>(server.display(), server.outputLayout(), m_nativeResolution);
+    m_frameExtents = std::make_unique<XwaylandFrameExtentsTracker>(server.display());
     m_shapes = std::make_unique<XwaylandShapes>(server.display());
     m_primary = std::make_unique<XwaylandPrimary>(server.display());
     m_wlr->data = this;
@@ -121,6 +123,7 @@ namespace umbriel {
     m_windows.clear();
     m_wlr->user_event_handler = nullptr;
     m_wlr->data = nullptr;
+    m_frameExtents.reset();
     m_shapes.reset();
     m_primary.reset();
     if (m_clientDestroy.link.next != nullptr) {
@@ -195,6 +198,7 @@ namespace umbriel {
   }
 
   void Xwayland::forget(XwaylandWindow* window) {
+    m_frameExtents->remove(window->xsurface());
     m_shapes->remove(window->xsurface());
     if (m_focusRecord == window->xsurface()) {
       // wlroots retires the focus record of a destroyed surface itself.
@@ -228,6 +232,12 @@ namespace umbriel {
   const pixman_region32_t* Xwayland::surfaceShape(wlr_surface* surface) const { return m_shapes->shape(surface); }
 
   wl_signal* Xwayland::shapeChanged() const { return m_shapes->changed(); }
+
+  XwaylandFrameExtents Xwayland::frameExtents(const wlr_xwayland_surface* xsurface) const {
+    return m_frameExtents->extents(xsurface);
+  }
+
+  wl_signal* Xwayland::frameExtentsChanged() const { return m_frameExtents->changed(); }
 
   double Xwayland::surfaceScale(wlr_surface* surface) const {
     if (!m_nativeResolution || surface == nullptr) {
@@ -329,6 +339,7 @@ namespace umbriel {
     Xwayland* self = wl_container_of(listener, self, m_serverStart); // NOLINT(modernize-use-auto)
     self->m_xwmSyncConnection = nullptr;
     self->m_xwmSyncWindow = XCB_NONE;
+    self->m_frameExtents->stop();
     self->m_shapes->stop();
     self->m_primary->stop();
     if (self->m_clientDestroy.link.next != nullptr) {
@@ -353,6 +364,7 @@ namespace umbriel {
     self->m_clientDestroy.link = {};
     self->m_xwmSyncConnection = nullptr;
     self->m_xwmSyncWindow = XCB_NONE;
+    self->m_frameExtents->stop();
     self->m_shapes->stop();
     self->m_primary->stop();
   }
@@ -382,7 +394,9 @@ namespace umbriel {
         }
       }
     }
-    return self->m_primary->handleEvent(event) || self->m_shapes->handleEvent(event);
+    return self->m_primary->handleEvent(event)
+        || self->m_shapes->handleEvent(event)
+        || self->m_frameExtents->handleEvent(event);
   }
 
   void Xwayland::onReady(wl_listener* listener, void* /*data*/) {
@@ -447,14 +461,16 @@ namespace umbriel {
     updatePrimaryOutput();
     m_primary->start(m_wlr);
     m_shapes->start(m_wlr);
-    const auto atoms = resolveAtoms<5>(
-        m_wlr->display_name, {"_NET_ACTIVE_WINDOW", "_XSETTINGS_S0", "_XSETTINGS_SETTINGS", "MANAGER", "_NET_WM_ICON"}
+    const auto atoms = resolveAtoms<6>(
+        m_wlr->display_name,
+        {"_NET_ACTIVE_WINDOW", "_XSETTINGS_S0", "_XSETTINGS_SETTINGS", "MANAGER", "_GTK_FRAME_EXTENTS", "_NET_WM_ICON"}
     );
+    m_frameExtents->start(m_wlr, atoms[4]);
     m_netActiveWindow = atoms[0];
     if (m_netActiveWindow == XCB_ATOM_NONE) {
       kLog.warn("could not resolve _NET_ACTIVE_WINDOW");
     }
-    m_netWmIcon = atoms[4];
+    m_netWmIcon = atoms[5];
     if (m_netWmIcon == XCB_ATOM_NONE) {
       kLog.warn("could not resolve _NET_WM_ICON");
     }
@@ -470,6 +486,7 @@ namespace umbriel {
   }
 
   void Xwayland::handleNewSurface(wlr_xwayland_surface* xsurface) {
+    m_frameExtents->add(xsurface);
     m_shapes->add(xsurface);
     m_windows.push_back(std::make_unique<XwaylandWindow>(m_server, *this, xsurface));
   }
