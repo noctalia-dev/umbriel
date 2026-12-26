@@ -3484,6 +3484,28 @@ UMBRIEL_TEST(screenshotDestinationsReloadIndependently) {
   CHECK(!store.config().screenshot.saveToFile);
 }
 
+UMBRIEL_TEST(layoutCoveredTilesLoadsGloballyAndPerWorkspace) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+
+  file.write("[layout]\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().layout.coveredTiles == umbriel::CoveredTiles::Draw);
+
+  file.write("[layout]\ncovered_tiles = \"hide\"\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().layout.coveredTiles == umbriel::CoveredTiles::Hide);
+
+  file.write("[layout]\n\n[[workspace]]\nname = \"dev\"\nlayout.covered_tiles = \"hide\"\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().layout.coveredTiles == umbriel::CoveredTiles::Draw);
+  CHECK(
+      store.config().workspaceRules.size() == 1
+      && store.config().workspaceRules[0].layout.coveredTiles == umbriel::CoveredTiles::Hide
+  );
+}
+
 UMBRIEL_TEST(screencastDynamicConfirmationDefaultsOnAndCanBeDisabled) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();

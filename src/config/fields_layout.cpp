@@ -56,6 +56,14 @@ namespace umbriel {
       return choices;
     }
 
+    const registry::Choices<CoveredTiles>& coveredTilesModes() {
+      static const registry::Choices<CoveredTiles> choices{
+          {.name = "draw", .value = CoveredTiles::Draw},
+          {.name = "hide", .value = CoveredTiles::Hide},
+      };
+      return choices;
+    }
+
     const registry::Choices<DropZoneAction>& dropZoneActions() {
       static const registry::Choices<DropZoneAction> choices{
           {.name = "region", .value = DropZoneAction::Region},
@@ -253,6 +261,7 @@ namespace umbriel {
               }
           ),
           choice("client_maximize", &L::clientMaximize, clientMaximizeModes()),
+          choice("covered_tiles", &L::coveredTiles, coveredTilesModes()),
           table("scrolling", &L::scrolling, scrolling),
           table("dwindle", &L::dwindle, dwindle),
           table("master", &L::master, master),

@@ -1208,11 +1208,14 @@ namespace umbriel {
     }
   }
 
-  void Workspace::syncCoveredTiles() {
+  void Workspace::syncCoveredTiles(bool animate) {
     View* covering = coveringTile();
     const View* fullscreen = fullscreenTile();
     const View* maximized = m_layout->maximizedView();
     const bool tileMaximize = scrollingLayout() == nullptr;
+    const bool hide = m_layoutConfig.coveredTiles == CoveredTiles::Hide;
+    // Without opaque_fullscreen no backdrop hides the tiles behind a fullscreen tile.
+    const bool hideUnderFullscreen = hide && fullscreen != nullptr && !config().appearance.opaqueFullscreen;
     for (View* view : m_views) {
       if (view == nullptr) {
         continue;
@@ -1226,6 +1229,11 @@ namespace umbriel {
       view->setLayoutCovered(
           tile && !view->scheduledFullscreen() && ((covering != nullptr && view != covering) || fullscreen != nullptr)
       );
+      const bool hidden = tile
+          && !view->scheduledFullscreen()
+          && ((hide && covering != nullptr && view != covering) || hideUnderFullscreen);
+      // Covered tiles fade out while the covering tile grows over them, and back in while it shrinks.
+      view->setCoverHidden(hidden, animate);
     }
     // Every arrange, not only when it changes: a covered tile leaving fullscreen is raised on its way back to the tiled
     // layer. A frame already on top is not restacked.
@@ -1344,7 +1352,9 @@ namespace umbriel {
     if (std::erase(m_motion.frozen, view) > 0) {
       view->setHeldSnapshotMasking(false);
     }
-    // Outside the layout it no longer waits for an arrange, and an opener held for one shows wherever it goes.
+    // Outside the layout it no longer waits for an arrange, and an opener held for one shows wherever it goes. Nothing
+    // covers it there either.
+    view->setCoverHidden(false);
     view->applyDeferredBorderFocus();
     view->resumeTiledOpening();
     view->endLayoutMotion();
@@ -1686,7 +1696,7 @@ namespace umbriel {
       for (const ResizeRequest& request : resizeRequests) {
         request.view->requestTiledSize(request.width, request.height);
       }
-      syncCoveredTiles();
+      syncCoveredTiles(false);
       return;
     }
 
@@ -1700,7 +1710,7 @@ namespace umbriel {
     if (overviewActive) {
       overview->onWorkspaceArranged(this);
     }
-    syncCoveredTiles();
+    syncCoveredTiles(animate);
   }
 
   void Workspace::syncViewPresentation(View* view) {

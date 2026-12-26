@@ -717,10 +717,10 @@ namespace umbriel {
       // before the workspace stops presenting it.
       flushReleaseRehome();
     }
-    // A hidden tab or a minimized window stays hidden when its workspace comes back.
+    // A hidden tab, a hidden covered tile, or a minimized window stays hidden when its workspace comes back.
     // A window the drag tree presents belongs to it, not to the workspace it was
     // carried out of, so leave its node and shadow exactly as the drag set them.
-    const bool shown = active && !m_tabHidden && !m_minimized;
+    const bool shown = active && !m_tabHidden && !m_coverHidden && !m_minimized;
     if (!dragPresentationOwnsVisibility()) {
       if (m_sceneTree != nullptr) {
         wlr_scene_node_set_enabled(&m_sceneTree->node, shown);
@@ -801,9 +801,43 @@ namespace umbriel {
     return false;
   }
 
+  void View::setCoverHidden(bool hidden, bool animate) {
+    if (m_coverHidden == hidden) {
+      return;
+    }
+    m_coverHidden = hidden;
+    Overview* overview = m_server->overview();
+    const bool overviewActive = overview != nullptr && overview->active();
+    // Only a tile drawn on both sides of the change fades; one off screen or under the overview lands at once.
+    const auto& animation = config().animation;
+    const bool fades = animate
+        && animation.enabled
+        && animation.windowsResize.enabled
+        && m_mapped
+        && m_onActiveWorkspace
+        && !m_tiledOpeningDeferred
+        && !m_tabHidden
+        && !m_minimized
+        && !overviewActive;
+    if (fades) {
+      // A reversal continues from wherever the fade is.
+      m_coverFade.retarget(hidden ? 0.0 : 1.0, animation.windowsResize.durationMs, animation.windowsResize.curve);
+      scheduleFrame();
+    } else {
+      m_coverFade.snap(hidden ? 0.0 : 1.0);
+    }
+    setFadeAlpha(m_fadeAlpha);
+    if (m_sceneTree != nullptr) {
+      setNodeEnabled(m_mapped && m_onActiveWorkspace);
+    }
+    if (overviewActive) {
+      overview->onViewPresentationChanged(this);
+    }
+  }
+
   void View::setNodeEnabled(bool enabled) {
-    // A minimize fade keeps the node drawn until it lands.
-    enabled = enabled && (!presentationSuppressed() || m_minimizeFade);
+    // A minimize fade, or a covered tile fading out, keeps the node drawn until it lands.
+    enabled = enabled && (!presentationSuppressed() || m_minimizeFade || coverFadingOut());
     wlr_scene_node_set_enabled(&m_sceneTree->node, enabled);
     m_decoration.setShadowEnabled(enabled);
     m_server->updateIdleInhibit();
