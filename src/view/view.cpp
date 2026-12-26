@@ -720,7 +720,7 @@ namespace umbriel {
     // A hidden tab or a minimized window stays hidden when its workspace comes back.
     // A window the drag tree presents belongs to it, not to the workspace it was
     // carried out of, so leave its node and shadow exactly as the drag set them.
-    const bool shown = active && !m_tabHidden && !m_minimized;
+    const bool shown = active && m_mapped && !m_tabHidden && !m_minimized;
     if (!dragPresentationOwnsVisibility()) {
       if (m_sceneTree != nullptr) {
         wlr_scene_node_set_enabled(&m_sceneTree->node, shown);
