@@ -59,6 +59,7 @@ namespace umbriel {
           color("background_tint", &C::Overview::backgroundTint),
           color("workspace_background", &C::Overview::workspaceBackground),
           color("badge", &C::Overview::badge),
+          color("shadow", &C::Overview::shadow),
       };
       static const registry::Fields<C::TabBar> tabBar{
           color("background", &C::TabBar::background),

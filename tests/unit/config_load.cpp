@@ -1587,6 +1587,15 @@ UMBRIEL_TEST(colorsSectionOwnsEveryColor) {
   CHECK_EQ(colors.overview.workspaceBackground[2], 27.0F / 255.0F);
   CHECK_EQ(colors.overview.badge[0], 18.0F / 255.0F);
   CHECK_EQ(colors.overview.badge[3], 120.0F / 255.0F);
+  CHECK(!colors.overview.shadow.has_value());
+
+  file.write("[colors.overview]\nshadow = \"#20406080\"\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().colors.overview.shadow.has_value());
+  CHECK_EQ((*store.config().colors.overview.shadow)[0], 32.0F / 255.0F);
+  CHECK_EQ((*store.config().colors.overview.shadow)[1], 64.0F / 255.0F);
+  CHECK_EQ((*store.config().colors.overview.shadow)[2], 96.0F / 255.0F);
+  CHECK_EQ((*store.config().colors.overview.shadow)[3], 128.0F / 255.0F);
 }
 
 // Per-window border colors override the global [colors.border] defaults and are read from window rules.

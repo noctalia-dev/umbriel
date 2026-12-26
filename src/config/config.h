@@ -963,6 +963,8 @@ namespace umbriel {
         // Rounded background behind each workspace; alpha controls opacity.
         std::array<float, 4> workspaceBackground{0.0F, 0.0F, 0.0F, 0.2666667F};
         std::array<float, 4> badge{0.4784314F, 0.6392157F, 1.0F, 1.0F};
+        // Shadow color for workspace previews and spread thumbnails; when omitted, follows colors.shadow.
+        std::optional<std::array<float, 4>> shadow;
         bool operator==(const Overview&) const = default;
       } overview;
 
