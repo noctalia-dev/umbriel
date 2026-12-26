@@ -58,6 +58,7 @@ drag_to 640 0
 wait_preview "8 8 1264 704"
 pointer_release
 title_bar_wait_field zone-action maximized true
+title_bar_wait_field zone-action maximized_to_edges false
 title_bar_wait_field zone-action region null
 title_bar_wait_box zone-action 1264x676+8+36
 # The restore box is the window's own box from before the drag.
@@ -79,8 +80,39 @@ actual=$(title_bar_window zone-action | jq -r '"\(.w)x\(.h)"')
     exit 1
 }
 
+# An edges zone previews the full usable area and maximizes to the edges on the drop.
+sed -i 's/^top = "maximize"$/top = "edges"/' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload >/dev/null
+drag_to 640 0
+wait_preview "0 0 1280 720"
+pointer_release
+title_bar_wait_field zone-action maximized true
+title_bar_wait_field zone-action maximized_to_edges true
+title_bar_wait_field zone-action region null
+title_bar_wait_box zone-action 1280x692+0+28
+# The restore box is the window's own box from before the drag.
+"$UMBRIEL" msg window-toggle-maximize-to-edges >/dev/null
+title_bar_wait_field zone-action maximized false
+title_bar_wait_field zone-action maximized_to_edges false
+title_bar_wait_box zone-action 480x300+173+109
+
+# Dragging the edge-maximized window away from the top leaves it at its normal size.
+drag_to 640 0
+pointer_release
+title_bar_wait_field zone-action maximized_to_edges true
+pointer_hold 1280 720 move 400 200 mod logo press 272 move 400 400 -- release 272 mod none
+pointer_release
+title_bar_wait_field zone-action maximized false
+title_bar_wait_field zone-action maximized_to_edges false
+title_bar_wait_field zone-action region null
+actual=$(title_bar_window zone-action | jq -r '"\(.w)x\(.h)"')
+[[ $actual == "480x300" ]] || {
+    echo "dragging the edge-maximized window away left it at $actual, expected 480x300"
+    exit 1
+}
+
 # A side edge can maximize too.
-sed -i 's/^top = "maximize"$/top = "region"\nleft = "maximize"/' "$UMBRIEL_CONFIG"
+sed -i 's/^top = "edges"$/top = "region"\nleft = "maximize"/' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload >/dev/null
 drag_to 0 360
 wait_preview "8 8 1264 704"

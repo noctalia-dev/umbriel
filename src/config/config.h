@@ -72,6 +72,8 @@ namespace umbriel {
     Region,
     // The window maximizes instead of taking a region.
     Maximize,
+    // The window maximizes to the edges instead of taking a region.
+    Edges,
     // The zone catches nothing.
     None,
   };
