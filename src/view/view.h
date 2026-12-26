@@ -915,7 +915,8 @@ namespace umbriel {
     void notifyOutputScale();
     // Keep floats visually at the last requested size while client geometry lags.
     void syncFloatingSurfaceClip();
-    void beginFloatingResize(uint32_t edges);
+    wlr_box beginFloatingResize(uint32_t edges, FloatingResizeMode mode = FloatingResizeMode::Edges);
+    bool canResizeFromCenter() const;
     void resizeFloating(int width, int height);
     void finishFloatingResize();
     void sendFloatingSize(int width, int height);

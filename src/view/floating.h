@@ -121,10 +121,23 @@ namespace umbriel {
     };
   }
 
+  enum class FloatingResizeMode { Edges, Center };
+
+  // Opposing edges travel the same distance. Round once, relative to the initial size.
+  inline int centeredResizeExtent(int initial, double travel) {
+    return std::max(1, initial + static_cast<int>(std::lround(2 * travel)));
+  }
+
   // Where the window's content sits mid-resize. The edge being dragged moves and the opposite one stays put, which
   // matters because the client's geometry catches up asynchronously: without an anchor, a left- or top-edge drag would
   // visibly walk the far edge as each configure lands.
-  constexpr FloatingPoint anchoredContentOrigin(const wlr_box& anchor, uint32_t edges, const wlr_box& geometry) {
+  constexpr FloatingPoint anchoredContentOrigin(
+      const wlr_box& anchor, uint32_t edges, const wlr_box& geometry,
+      FloatingResizeMode mode = FloatingResizeMode::Edges
+  ) {
+    if (mode == FloatingResizeMode::Center) {
+      return {anchor.x + (anchor.width - geometry.width) / 2, anchor.y + (anchor.height - geometry.height) / 2};
+    }
     return {
         .x = (edges & WLR_EDGE_LEFT) != 0 ? anchor.x + anchor.width - geometry.width : anchor.x,
         .y = (edges & WLR_EDGE_TOP) != 0 ? anchor.y + anchor.height - geometry.height : anchor.y,
@@ -276,7 +289,8 @@ namespace umbriel {
     [[nodiscard]] bool retireSizeRequestIfSettled(uint32_t committedSerial);
 
     // Interactive resize
-    void beginResize(const wlr_box& anchor, uint32_t edges);
+    void beginResize(const wlr_box& anchor, uint32_t edges, FloatingResizeMode mode = FloatingResizeMode::Edges);
+    FloatingResizeMode resizeMode() const { return m_resizeMode; }
     void endResize();
     const std::optional<wlr_box>& anchor() const { return m_anchor; }
     uint32_t edges() const { return m_edges; }
@@ -290,6 +304,7 @@ namespace umbriel {
     std::optional<std::array<int, 2>> m_pendingSize;
     std::optional<wlr_box> m_anchor;
     uint32_t m_edges = 0;
+    FloatingResizeMode m_resizeMode = FloatingResizeMode::Edges;
     bool m_resizeActive = false;
   };
 

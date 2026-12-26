@@ -91,4 +91,15 @@ UMBRIEL_TEST(anOuterEdgeHasNoTileAcross) {
   CHECK(!tileAcross(kTiles, kSpacing, kA, WLR_EDGE_TOP, 250, -3).has_value());
 }
 
+UMBRIEL_TEST(centerThirdIncludesItsBoundariesAndProposesNoTileEdges) {
+  constexpr wlr_box box{-300, 100, 900, 600};
+  for (const double x : {-0.5, 0., 150., 300., 300.5}) {
+    for (const double y : {299.5, 300., 400., 500., 500.5}) {
+      const uint32_t horizontal = x < 0 ? WLR_EDGE_LEFT : x > 300 ? WLR_EDGE_RIGHT : WLR_EDGE_NONE;
+      const uint32_t vertical = y < 300 ? WLR_EDGE_TOP : y > 500 ? WLR_EDGE_BOTTOM : WLR_EDGE_NONE;
+      CHECK_EQ(umbriel::resizeEdgesForPoint(box, x, y), horizontal | vertical);
+    }
+  }
+}
+
 int main() { return RUN_TESTS(); }

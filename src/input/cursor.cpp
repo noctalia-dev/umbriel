@@ -1987,6 +1987,10 @@ namespace umbriel {
 
     uint32_t resizeEdges = 0;
     if (const auto* grab = std::get_if<FloatingResizeGrab>(&m_grab)) {
+      if (grab->mode == FloatingResizeMode::Center) {
+        setCompositorCursor("all-scroll");
+        return;
+      }
       resizeEdges = grab->edges;
     } else if (const auto* grab = std::get_if<TiledResizeGrab>(&m_grab)) {
       resizeEdges = grab->edges;
