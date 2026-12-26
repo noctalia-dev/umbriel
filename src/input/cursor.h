@@ -215,6 +215,7 @@ namespace umbriel {
     View* toplevelDragView() const { return m_toplevelDrag ? grabbedView() : nullptr; }
     void handleDataDragStarted();
     void handleDataDragEnded();
+    void updateDataDragEdgeScroll();
     void forgetDataDragEdgeScrollWorkspace(const Workspace* workspace);
     void setCursorSurface(wlr_surface* surface, int32_t hotspotX, int32_t hotspotY, wl_client* owner);
     void setXcursor(const char* name);
@@ -482,12 +483,8 @@ namespace umbriel {
     const Keybind* hotCornerAction(size_t* index = nullptr) const;
     static int onHotCornerTimer(void* data);
     bool tiledMoveDragActive() const;
-    // What the edge auto-scroll may move right now (input.drag_edge_scroll drives both sinks from one
-    // mechanism): the active workspace's scrolling layout along its scrolling axis (data drags, tiled moves,
-    // overview card drags), and, during an overview card drag, the overview's workspace filmstrip along the
-    // workspace axis. Each sink takes the signed edge ramp's speed in screen px/s; the strip consumes it as
-    // layout px/s, the filmstrip converts it to rows through the preview step. Either may be null when that
-    // dimension has nothing left to scroll.
+    // Card drags can scroll the hovered strip and workspace rows independently.
+    // File drags and tiled moves scroll only the active strip.
     struct EdgeScrollTargets {
       Workspace* workspace = nullptr;
       double workspaceSpeed = 0;
@@ -495,7 +492,6 @@ namespace umbriel {
       double filmstripSpeed = 0;
     };
     EdgeScrollTargets edgeScrollTargets() const;
-    void updateDataDragEdgeScroll();
     void cancelDataDragEdgeScroll();
     void settleDataDragEdgeScrollStrip();
     static int onDataDragEdgeScrollTimer(void* data);
@@ -619,15 +615,18 @@ namespace umbriel {
     wl_event_source* m_hotCornerTimer = nullptr;
     wl_event_source* m_dropZoneDwellTimer = nullptr;
     wl_event_source* m_dataDragEdgeScrollTimer = nullptr;
-    // Both sinks share one delay/advance timeline (input.drag_edge_scroll's mechanic): a sink appearing or an
-    // active sink flipping direction re-arms the configured delay for the set, and each tick advances whichever
-    // sinks are live from the elapsed time.
+    struct EdgeClock {
+      uint32_t since = 0;
+      bool moving = false;
+      uint32_t advance(uint32_t now, uint32_t delay);
+    };
+    EdgeClock m_stripClock;
+    EdgeClock m_rowClock;
     Workspace* m_dataDragEdgeScrollWorkspace = nullptr;
     Output* m_dataDragEdgeScrollFilmstrip = nullptr;
     double m_dataDragEdgeScrollSpeed = 0;
     double m_dataDragEdgeScrollFilmstripSpeed = 0;
-    uint32_t m_dataDragEdgeScrollLastMsec = 0;
-    bool m_dataDragEdgeScrollPending = false;
+    bool m_edgeTimerArmed = false;
     bool m_hotCornerPending = false;
     bool m_hotCornerTriggered = false;
     size_t m_hotCornerIndex = 4;

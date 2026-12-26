@@ -1,5 +1,6 @@
 #include "check.h"
 #include "input/gesture_physics.h"
+#include "overview/drag_navigation.h"
 #include "overview/navigation.h"
 
 #include <cmath>
@@ -83,3 +84,49 @@ UMBRIEL_TEST(travelCoversOneStepWhateverTheScreenMeasures) {
 }
 
 int main() { return RUN_TESTS(); }
+
+using umbriel::DragNavigation;
+UMBRIEL_TEST(dragWheelStepsFromVisiblePosition) {
+  constexpr double stops[]{300, -40, 100, 100, 0};
+  CHECK_EQ(DragNavigation::nextSnap(0, 1, stops), 100.0);
+  CHECK_EQ(DragNavigation::nextSnap(100, 1, stops), 300.0);
+  CHECK_EQ(DragNavigation::nextSnap(90, -1, stops), 0.0);
+  CHECK_EQ(DragNavigation::nextSnap(0, -1, stops), -40.0);
+  CHECK_EQ(DragNavigation::nextSnap(300, 1, stops), 300.0);
+}
+
+UMBRIEL_TEST(dragEdgeWaitsForExplicitRelease) {
+  using O = umbriel::DragScrollOwner;
+  CHECK_EQ(DragNavigation::canAdvanceEdge(O::Finger, 500, 100), false);
+  CHECK_EQ(DragNavigation::canAdvanceEdge(O::Wheel, 500, 100), false);
+  CHECK_EQ(DragNavigation::canAdvanceEdge(O::Idle, 99, 100), false);
+  CHECK_EQ(DragNavigation::canAdvanceEdge(O::Idle, 100, 100), true);
+  CHECK_EQ(DragNavigation::canAdvanceEdge(O::Idle, 0, 0), true);
+  CHECK_EQ(DragNavigation::canAdvanceEdge(O::Edge, 0, 100), true);
+}
+
+UMBRIEL_TEST(dragEdgeUsesOutputDistance) {
+  const auto v = [](double x) { return DragNavigation::edgeVelocity(x, 0, 1280, 30, 1500); };
+  CHECK_EQ(v(0), -1500.0);
+  CHECK_EQ(v(15), -375.0);
+  CHECK_EQ(v(30), 0.0);
+  CHECK_EQ(v(1249), 0.0);
+  CHECK_EQ(v(1264), 375.0);
+  CHECK_EQ(v(1279), 1500.0);
+  CHECK_EQ(v(1279.75), 1500.0);
+  CHECK_EQ(v(1280), 0.0);
+  CHECK_EQ(std::abs(v(1274) - 1041.6666666667) < 1e-6, true);
+  CHECK_EQ(DragNavigation::edgeVelocity(-100, -100, 20, 30, 1500), -1500.0);
+  CHECK_EQ(DragNavigation::edgeVelocity(5, 0, 11, 30, 1500), 0.0);
+  CHECK_EQ(DragNavigation::edgeVelocity(0, 0, 1280, 0, 1500), 0.0);
+  const auto y = [](double position) { return DragNavigation::edgeVelocity(position, -720, 720, 30, 1500); };
+  CHECK_EQ(y(-720), -1500.0);
+  CHECK_EQ(y(-705), -375.0);
+  CHECK_EQ(y(-16), 375.0);
+  CHECK_EQ(y(-1), 1500.0);
+  CHECK_EQ(y(-0.5), 1500.0);
+  CHECK_EQ(y(-720.5), 0.0);
+  CHECK_EQ(y(-712.5), -843.75);
+  CHECK_EQ(y(-8.5), 843.75);
+  CHECK_EQ(DragNavigation::edgeVelocity(0, 0, 0, 30, 1500), 0.0);
+}
