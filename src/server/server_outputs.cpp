@@ -99,6 +99,12 @@ namespace umbriel {
         return {};
       }
     }
+    for (const auto& dark : m_darkOutputs) {
+      if (dark->output != nullptr && outputNamesEqual(dark->connector, name)) {
+        *error = "output already exists: " + name;
+        return {};
+      }
+    }
     const unsigned int width = mode.has_value() ? static_cast<unsigned int>(mode->width) : kHeadlessWidth;
     const unsigned int height = mode.has_value() ? static_cast<unsigned int>(mode->height) : kHeadlessHeight;
     m_pendingOutputName = name;
@@ -127,6 +133,12 @@ namespace umbriel {
           return false;
         }
         wlr_output_destroy(output->wlr());
+        return true;
+      }
+    }
+    for (const auto& dark : m_darkOutputs) {
+      if (dark->output != nullptr && dark->connector == name && wlr_output_is_headless(dark->output)) {
+        wlr_output_destroy(dark->output);
         return true;
       }
     }
@@ -688,7 +700,100 @@ namespace umbriel {
     return fullArea;
   }
 
+  void Server::rememberDarkOutput(const Output& output) {
+    // Leaving the VT destroys every output too, and those must light up on return.
+    if (m_stopping
+        || !output.dpmsOff()
+        || (m_session != nullptr && !m_session->active)
+        || output.wlr()->name == nullptr) {
+      return;
+    }
+#ifndef UMBRIEL_HARNESS
+    // A virtual output returns only because someone asked for it. Harness builds use them to stand in for monitors.
+    if (wlr_output_is_headless(output.wlr())) {
+      return;
+    }
+#endif
+    auto dark = std::make_unique<DarkOutput>();
+    dark->server = this;
+    dark->connector = output.wlr()->name;
+    dark->descriptor = outputDescriptor(output.identity());
+    m_darkOutputs.push_back(std::move(dark));
+  }
+
+  bool Server::holdDarkOutput(wlr_output* output) {
+    if (output->name == nullptr) {
+      return false;
+    }
+    const auto text = [](const char* value) { return value != nullptr ? std::string_view(value) : std::string_view(); };
+    const std::string descriptor = outputDescriptor(
+        {.connector = output->name,
+         .make = text(output->make),
+         .model = text(output->model),
+         .serial = text(output->serial)}
+    );
+    const auto it = std::ranges::find_if(m_darkOutputs, [output](const std::unique_ptr<DarkOutput>& dark) {
+      return dark->output == nullptr && dark->connector == output->name;
+    });
+    if (it == m_darkOutputs.end()) {
+      return false;
+    }
+    if ((*it)->descriptor != descriptor) {
+      // Another monitor on the same connector was never powered off.
+      m_darkOutputs.erase(it);
+      return false;
+    }
+    (*it)->output = output;
+    (*it)->destroy.notify = onDarkOutputDestroy;
+    wl_signal_add(&output->events.destroy, &(*it)->destroy);
+    kLog.info("output '{}': reconnected while powered off, staying off", output->name);
+    return true;
+  }
+
+  void Server::onDarkOutputDestroy(wl_listener* listener, void* /*data*/) {
+    DarkOutput* dark;
+    dark = wl_container_of(listener, dark, destroy);
+    wl_list_remove(&dark->destroy.link);
+    dark->output = nullptr;
+    Server* server = dark->server;
+    if (server->m_session != nullptr && !server->m_session->active) {
+      std::erase_if(server->m_darkOutputs, [dark](const std::unique_ptr<DarkOutput>& entry) {
+        return entry.get() == dark;
+      });
+    }
+  }
+
+  bool Server::releaseDarkOutputs(std::string_view requested) {
+    std::vector<wlr_output*> returned;
+    const size_t erased = std::erase_if(m_darkOutputs, [&](const std::unique_ptr<DarkOutput>& dark) {
+      if (!requested.empty()
+          && !outputNamesEqual(dark->connector, requested)
+          && !outputNamesEqual(dark->descriptor, requested)) {
+        return false;
+      }
+      if (dark->output != nullptr) {
+        wl_list_remove(&dark->destroy.link);
+        returned.push_back(dark->output);
+      }
+      return true;
+    });
+    for (wlr_output* output : returned) {
+      addOutput(output);
+    }
+    return erased > 0;
+  }
+
+  void Server::clearDarkOutputs() {
+    for (const auto& dark : m_darkOutputs) {
+      if (dark->output != nullptr) {
+        wl_list_remove(&dark->destroy.link);
+      }
+    }
+    m_darkOutputs.clear();
+  }
+
   void Server::removeOutput(Output* output) {
+    rememberDarkOutput(*output);
     m_screenshots.cancelSelection();
     if (m_ipc != nullptr) {
       m_ipc->forgetLiveProducer(*output);

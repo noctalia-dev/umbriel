@@ -499,6 +499,9 @@ namespace umbriel {
     // Input wake applies only when every configured output is powered off. A named DPMS action therefore remains in
     // effect while another configured output is still awake.
     void wakeDpmsOutputs();
+    // Bring up the outputs that came back while DPMS had them off (all of them when `requested` is empty) and forget
+    // that they were off. Returns whether any output, connected or not, was waiting.
+    bool releaseDarkOutputs(std::string_view requested = {});
     void refocus() { m_focus.refocus(); }
     void refocus(Output* preferred) { m_focus.refocus(preferred); }
     void refocusExplicit(Output* preferred) { m_focus.refocusExplicit(preferred); }
@@ -907,6 +910,21 @@ namespace umbriel {
     // Output objects do not survive physical hotplug, so selected workspaces
     // wait here until the output with the same stable name returns.
     std::vector<DisplacedWorkspaceSelection> m_displacedWorkspaceSelections;
+    // Many monitors drop off the bus a few seconds after losing their signal and return right away. One that DPMS had
+    // powered off stays dark when it returns: its wlr_output waits here, unknown to the desktop, until input or a
+    // dpms-on action.
+    struct DarkOutput {
+      Server* server = nullptr;
+      std::string connector;
+      std::string descriptor;
+      wlr_output* output = nullptr; // Null while disconnected.
+      wl_listener destroy{};
+    };
+    std::vector<std::unique_ptr<DarkOutput>> m_darkOutputs;
+    void rememberDarkOutput(const Output& output);
+    bool holdDarkOutput(wlr_output* output);
+    void clearDarkOutputs();
+    static void onDarkOutputDestroy(wl_listener* listener, void* data);
     // Name to give the next output the backend hands over, set while createHeadlessOutput is adding one.
     std::string m_pendingOutputName;
     // SIGINT / SIGTERM, delivered on the event loop rather than in a signal

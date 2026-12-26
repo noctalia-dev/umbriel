@@ -231,7 +231,7 @@ umbriel msg dpms-off DP-1
 umbriel msg dpms-on DP-1
 ```
 
-The bare actions target every configured output. Input wakes all monitors when every output is powered off. Outputs disabled with `enabled = false` are not affected. DPMS does not remove an output from the logical desktop, move its windows, or exclude it from a whole-desktop capture.
+The bare actions target every configured output. Input wakes all monitors when every output is powered off. Outputs disabled with `enabled = false` are not affected. A monitor that disconnects and returns while powered off stays off, and out of the desktop, until input or `dpms-on`. DPMS does not remove an output from the logical desktop, move its windows, or exclude it from a whole-desktop capture.
 
 ## Live reconfiguration
 
