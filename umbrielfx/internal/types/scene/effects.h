@@ -97,6 +97,21 @@ int animation_expand_excluding(const struct scene_animation* animation, unsigned
 
 int animation_expand(const struct scene_animation* animation);
 
+// Whole layout pixels inside the border's hole that nothing the border draws
+// reaches, for a border at (x, y). Empty when none are safe.
+struct wlr_box scene_border_interior(struct wlr_scene_border* border, int x, int y);
+
+// The part of an animation's drawn box, in layout coordinates, that its border
+// effect always leaves transparent: the program's result is cut out of the
+// client hole. Empty when another slot, the light, or more than the border
+// itself draws there, or when the program needs its whole box every frame.
+struct wlr_box animation_effect_interior(const struct scene_animation* animation);
+
+// Damages a recolored border through its own border effect, without the client
+// hole. False when more than that effect covers the border, or when no part of
+// the hole is safe to leave out; the caller then updates the whole node.
+bool scene_border_effect_recolor(struct wlr_scene_border* border);
+
 struct animation_shadow* animation_shadow_get(struct wlr_scene_node* node);
 
 struct scene_light* scene_light_from_node(struct wlr_scene_node* node);

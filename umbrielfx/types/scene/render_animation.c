@@ -560,6 +560,32 @@ static bool border_effect_kept(struct scene_animation* animation, const struct r
       && border_effect_result_matches(animation, data, &key);
 }
 
+// Removes from `region`, in buffer coordinates, the whole pixels that the
+// animation's border effect always leaves transparent.
+static void region_subtract_effect_interior(
+    pixman_region32_t* region, const struct scene_animation* animation, const struct render_data* data
+) {
+  const struct wlr_box interior = animation_effect_interior(animation);
+  if (wlr_box_empty(&interior)) {
+    return;
+  }
+  const int x1 = (int)ceilf((interior.x - data->logical.x) * data->scale);
+  const int y1 = (int)ceilf((interior.y - data->logical.y) * data->scale);
+  const int x2 = (int)floorf((interior.x + interior.width - data->logical.x) * data->scale);
+  const int y2 = (int)floorf((interior.y + interior.height - data->logical.y) * data->scale);
+  struct wlr_box box = {.x = x1, .y = y1, .width = x2 - x1, .height = y2 - y1};
+  if (wlr_box_empty(&box)) {
+    return;
+  }
+  wlr_box_transform(&box, &box, wlr_output_transform_invert(data->transform), data->trans_width, data->trans_height);
+  pixman_region32_t skipped;
+  pixman_region32_init_rect(
+      &skipped, box.x + data->capture_x, box.y + data->capture_y, (unsigned)box.width, (unsigned)box.height
+  );
+  pixman_region32_subtract(region, region, &skipped);
+  pixman_region32_fini(&skipped);
+}
+
 // Draws the kept result over `box` where this frame's damage reaches it,
 // clipped like the composite it replaces. False when drawing failed.
 static bool draw_kept_border_effect(
@@ -579,6 +605,7 @@ static bool draw_kept_border_effect(
   if (output_box != NULL) {
     pixman_region32_intersect_rect(&clip, &clip, output_box->x, output_box->y, output_box->width, output_box->height);
   }
+  region_subtract_effect_interior(&clip, animation, data);
   const struct fx_effect_composite composite = {
       .shader = animation->shaders[FX_SLOT_BORDER_EFFECT],
       .parameters = &animation->parameters[FX_SLOT_BORDER_EFFECT],
@@ -600,10 +627,11 @@ static bool draw_kept_border_effect(
 
 // Whether `clip` covers every pixel of the composite over `box` that a later
 // frame may draw from a kept result: the drawn box within the target, the
-// ancestor clip, and the animation's output clip.
+// ancestor clip, and the animation's output clip, without the client hole.
 static bool kept_result_complete(
-    const struct render_data* data, const struct fx_effect_cache_key* key, const struct wlr_box* box,
-    const pixman_region32_t* clip, const pixman_region32_t* ancestor_clip, const struct wlr_box* output_box
+    const struct scene_animation* animation, const struct render_data* data, const struct fx_effect_cache_key* key,
+    const struct wlr_box* box, const pixman_region32_t* clip, const pixman_region32_t* ancestor_clip,
+    const struct wlr_box* output_box
 ) {
   struct fx_gles_render_pass* pass = fx_get_render_pass(data->render_pass);
   struct wlr_box drawn = fx_effect_composite_drawn_box(box, &key->logical_box, key->expand);
@@ -618,6 +646,7 @@ static bool kept_result_complete(
         &missing, &missing, output_box->x, output_box->y, output_box->width, output_box->height
     );
   }
+  region_subtract_effect_interior(&missing, animation, data);
   pixman_region32_subtract(&missing, &missing, clip);
   const bool complete = pixman_region32_empty(&missing);
   pixman_region32_fini(&missing);
@@ -785,6 +814,7 @@ static bool persistent_effect_damaged(
   if (clip != NULL) {
     pixman_region32_intersect(&damage, &damage, clip);
   }
+  region_subtract_effect_interior(&damage, animation, data);
   bool damaged = pixman_region32_not_empty(&damage);
   pixman_region32_fini(&damage);
   return damaged;
@@ -966,6 +996,14 @@ void render_animated_range(
         anim_box.height = bottom - anim_box.y;
       }
     }
+    // A lone border effect that never reads its input needs a capture to run in, but not its content.
+    const struct wlr_box interior = animation_effect_interior(animation);
+    if (!wlr_box_empty(&interior)
+        && !wlr_box_empty(&anim_box)
+        && !fx_effect_shader_samples_input(animation->shaders[FX_SLOT_BORDER_EFFECT])) {
+      anim_box.width = 1;
+      anim_box.height = 1;
+    }
     bool captured[FX_ANIMATION_SLOTS] = {0};
     bool captured_any = false;
     for (int slot = FX_ANIMATION_SLOTS - 1; slot >= 0; slot--) {
@@ -1023,6 +1061,10 @@ void render_animated_range(
     pixman_region32_copy(&clip, !captured_any && has_animation_clip ? &subtree->damage : &data->damage);
     if (has_clip) {
       pixman_region32_intersect(&clip, &clip, &ancestor_clip);
+    }
+    if (captured_any) {
+      // Moving a window damages all of it, but its border effect fills only the ring.
+      region_subtract_effect_interior(&clip, animation, data);
     }
     struct wlr_box inner_box = box;
     pixman_region32_t inner_clip;
@@ -1096,7 +1138,7 @@ void render_animated_range(
                 && outer
                 && !data->shadow_capture
                 && kept_result_complete(
-                                  data, &cache_key, &cache_box, slot_clip, has_clip ? &ancestor_clip : NULL,
+                                  animation, data, &cache_key, &cache_box, slot_clip, has_clip ? &ancestor_clip : NULL,
                                   has_animation_clip ? &output_box : NULL
                 ),
         };
@@ -1211,6 +1253,37 @@ static bool damage_reaches_box(pixman_region32_t* damage, const struct wlr_box* 
   return pixman_region32_contains_rectangle(damage, &rect) == PIXMAN_REGION_PART;
 }
 
+// Adds the parts of `box` a border effect can draw to `damage` when the region
+// touches them without covering them. Returns true only on real growth.
+static bool damage_grow_to_effect(
+    struct wlr_scene_output* scene_output, pixman_region32_t* damage, const struct scene_animation* animation,
+    const struct render_data* data, const struct wlr_box* box, bool commit
+) {
+  pixman_region32_t drawn, missing, touched;
+  pixman_region32_init_rect(&drawn, box->x, box->y, box->width, box->height);
+  region_subtract_effect_interior(&drawn, animation, data);
+  pixman_region32_init(&missing);
+  pixman_region32_init(&touched);
+  pixman_region32_intersect(&touched, &drawn, damage);
+  pixman_region32_subtract(&missing, &drawn, damage);
+  const bool grew = !pixman_region32_empty(&touched) && !pixman_region32_empty(&missing);
+  if (grew) {
+    pixman_region32_union(damage, damage, &drawn);
+    if (commit) {
+      int count;
+      const pixman_box32_t* rects = pixman_region32_rectangles(&drawn, &count);
+      for (int i = 0; i < count; i++) {
+        const struct wlr_box part = {rects[i].x1, rects[i].y1, rects[i].x2 - rects[i].x1, rects[i].y2 - rects[i].y1};
+        scene_output_damage_box_quiet(scene_output, &part);
+      }
+    }
+  }
+  pixman_region32_fini(&touched);
+  pixman_region32_fini(&missing);
+  pixman_region32_fini(&drawn);
+  return grew;
+}
+
 // Adds `box` to `damage` when the region touches it without covering it.
 // Returns true only on real growth.
 static bool damage_grow_to_box(
@@ -1273,7 +1346,7 @@ bool expand_damage_to_effects(
           if (wlr_box_intersection(&box, &box, &buffer_box)
               && damage_reaches_box(damage, &box)
               && !border_effect_kept(animation, data)) {
-            grew |= damage_grow_to_box(scene_output, damage, &box, commit);
+            grew |= damage_grow_to_effect(scene_output, damage, animation, data, &box, commit);
           }
         }
       }
