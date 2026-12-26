@@ -18,9 +18,11 @@ namespace umbriel {
 
   namespace {
 
-    constexpr std::array<std::string_view, 9> kReservedEnvironmentNames{
-        "WAYLAND_DISPLAY",     "WAYLAND_SOCKET",      "DISPLAY",          "UMBRIEL_SOCKET",         "LIBEI_SOCKET",
-        "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "XDG_SESSION_TYPE", "UMBRIEL_DINIT_READY_FD",
+    constexpr std::array<std::string_view, 12> kReservedEnvironmentNames{
+        "WAYLAND_DISPLAY",     "WAYLAND_SOCKET",         "DISPLAY",
+        "UMBRIEL_SOCKET",      "LIBEI_SOCKET",           "XDG_CURRENT_DESKTOP",
+        "XDG_SESSION_DESKTOP", "XDG_SESSION_TYPE",       "UMBRIEL_DINIT_READY_FD",
+        "UMBRIEL_DESKTOP_ID",  "UMBRIEL_DESKTOP_CONFIG", "UMBRIEL_DEFAULT_CONFIG",
     };
 
     const registry::Choices<TitleAlign>& titleAligns() {

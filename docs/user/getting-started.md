@@ -18,6 +18,8 @@ The compositor service queues the graphical session targets at startup and repor
 
 Run `umbriel` directly only for a nested development session or an explicitly unmanaged launch.
 
+If your desktop provides its own login entry, select it instead of Umbriel to start its desktop services and use its default shortcuts. Your own Umbriel configuration still takes precedence.
+
 ### dinit sessions
 
 With a running dinit 0.23 or newer user manager, `start-umbriel` runs the compositor in your login session and uses the packaged `umbriel` and `umbriel-session` services to start session services. The user manager needs a `dbus` service. An explicitly configured, reachable `DINIT_SOCKET_PATH` selects dinit; otherwise the launcher prefers a reachable systemd user manager and then tries dinit. If neither is available, it launches Umbriel directly.

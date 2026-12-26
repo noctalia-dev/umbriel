@@ -2,6 +2,8 @@
 #
 # Copy this file to ~/.config/umbriel/config.toml. Most changes apply when the
 # file is saved. Check edits with `umbriel config validate`.
+# A personal configuration takes precedence over the defaults supplied by
+# a desktop session, including its shortcuts.
 #
 # Complete reference: https://docs.noctalia.dev/umbriel/
 #

@@ -40,6 +40,8 @@ readonly EXTERNAL_ENV="$TEST_DIR/external-environment"
 readonly EXTERNAL_ARGUMENTS="$TEST_DIR/external-arguments"
 readonly EXTERNAL_SESSION_ENV="$TEST_DIR/external-session-environment"
 readonly LAUNCHER="$TEST_DIR/start-umbriel"
+readonly NAMED_LAUNCHER="$TEST_DIR/start-umbriel-desktop"
+readonly RUNNER="$TEST_DIR/desktop runner"
 readonly DIRECT_TARGET="$TEST_DIR/direct-target"
 readonly INJECTION_MARKER="$TEST_DIR/injected"
 readonly DRS_INJECTION_MARKER="$TEST_DIR/drs-injected"
@@ -48,6 +50,17 @@ readonly DANGEROUS_ARGUMENT="\$(touch '$INJECTION_MARKER')"
 mkdir -p "$TEST_HOME" "$TEST_BIN" "$PROFILE_BIN"
 sed 's|/etc/shells|"$HOME/shells"|g' "$SOURCE_LAUNCHER" > "$LAUNCHER"
 chmod 700 "$LAUNCHER"
+ln -s start-umbriel "$NAMED_LAUNCHER"
+
+cat > "$RUNNER" <<'EOF'
+#!/bin/sh
+set -eu
+[ "$#" -eq 2 ] && [ "$2" = /bin/sh ] || exit 1
+[ "$UMBRIEL_DESKTOP_ID" = sample ] && [ "$UMBRIEL_DEFAULT_CONFIG" = '/test data/umbriel/config.toml' ] || exit 1
+[ -z "${UMBRIEL_DESKTOP_CONFIG+x}" ] || exit 1
+printf '%s\n' "$1" "$$" "${UMBRIEL_LOGIN_PROFILE_MARKER:-missing}" "${WAYLAND_DISPLAY:-unset}" > "$HOME/runner"
+EOF
+chmod 700 "$RUNNER"
 
 login_shell=$BASH
 printf '%s\n' "$login_shell" > "$TEST_HOME/shells"
@@ -125,6 +138,7 @@ EOF
 
 cat > "$DIRECT_TARGET" <<'EOF'
 #!/bin/sh
+[ -z "${UMBRIEL_DESKTOP_ID+x}${UMBRIEL_DEFAULT_CONFIG+x}${UMBRIEL_DESKTOP_CONFIG+x}" ] || exit 1
 printf '%s\n' "${UMBRIEL_LOGIN_PROFILE_MARKER:-missing}" > "$UMBRIEL_TEST_DIRECT_ENV"
 printf '%s\n' "$@" > "$UMBRIEL_TEST_DIRECT_ARGUMENTS"
 {
@@ -267,6 +281,7 @@ env -i \
   DBUS_SESSION_BUS_ADDRESS="unix:path=$TEST_DIR/nonexistent-bus" \
   WAYLAND_DISPLAY=wayland-test \
   UMBRIEL_TEST_PROFILE_TRACE="$PROFILE_TRACE" \
+  UMBRIEL_DESKTOP_ID=stale UMBRIEL_DEFAULT_CONFIG=stale UMBRIEL_DESKTOP_CONFIG=stale \
   UMBRIEL_TEST_DIRECT_ENV="$NESTED_ENV" \
   UMBRIEL_TEST_DIRECT_ARGUMENTS="$NESTED_ARGUMENTS" \
   UMBRIEL_TEST_SESSION_ENV="$NESTED_SESSION_ENV" \
@@ -325,6 +340,30 @@ if [[ -e $DRS_INJECTION_MARKER ]]; then
   exit 1
 fi
 
+named_environment=(
+  HOME="$TEST_HOME" SHELL="$login_shell" PATH="$TEST_BIN:$PATH"
+  UMBRIEL_TEST_BIN="$TEST_BIN" UMBRIEL_TEST_PROFILE_BIN="$PROFILE_BIN" UMBRIEL_TEST_HOST_PATH="$PATH"
+  UMBRIEL_TEST_PROFILE_TRACE="$PROFILE_TRACE" UMBRIEL_TEST_SYSTEMD_AVAILABLE=false
+  UMBRIEL_DESKTOP_ID=stale UMBRIEL_DEFAULT_CONFIG=stale UMBRIEL_DESKTOP_CONFIG=stale
+)
+run_named() {
+  env -i "${named_environment[@]}" "$@" "$NAMED_LAUNCHER" sample "$RUNNER" &
+  local pid=$!
+  wait "$pid"
+  mapfile -t observed < "$TEST_HOME/runner"
+  [[ ${observed[1]} == "$pid" ]]
+}
+
+run_named DBUS_SESSION_BUS_ADDRESS="unix:path=$TEST_DIR/nonexistent-bus"
+[[ ${observed[0]} == direct && ${observed[2]} == 'from login profile' && ${observed[3]} == unset ]]
+run_named DBUS_SESSION_BUS_ADDRESS="unix:path=$TEST_DIR/nonexistent-bus" WAYLAND_DISPLAY=parent
+[[ ${observed[0]} == direct && ${observed[2]} == missing && ${observed[3]} == parent ]]
+run_named DBUS_SESSION_BUS_ADDRESS="unix:path=$TEST_DIR/nonexistent-bus" UMBRIEL_DINIT_READY_FD=3
+[[ ${observed[0]} == dinit && ${observed[2]} == missing ]]
+run_named /bin/sh -c 'export SYSTEMD_EXEC_PID=$$; exec "$@"' sh
+[[ ${observed[0]} == systemd && ${observed[2]} == missing ]]
+[[ $(wc -l < "$PROFILE_TRACE") -eq 3 ]]
+
 echo "native session launcher imports the login profile environment"
 
 {
@@ -340,7 +379,8 @@ if [[ ${3:-} == is-active ]]; then
   [[ -f $state/active ]]
   exit $?
 fi
-if [[ ${3:-} == start && ${4:-} == umbriel.service ]]; then
+if [[ ${2:-} == --wait && ${3:-} == start ]]; then
+  printf '%s\n' "$4" > "$state/unit"
   trap 'rm -f "$state/client-live"; : > "$state/client-stopped"' EXIT
   trap 'trap "" HUP INT TERM; exit 143' TERM
   trap 'trap "" HUP INT TERM; exit 129' HUP
@@ -383,6 +423,8 @@ wait_for_file() {
 
 start_session() {
   lifecycle_state=$1
+  local command=("$LAUNCHER")
+  if [[ ${3:-} == named ]]; then command=("$NAMED_LAUNCHER" sample "$RUNNER"); fi
   mkdir -p "$lifecycle_state"
   mkfifo "$lifecycle_state/gate"
   exec {lifecycle_gate}<> "$lifecycle_state/gate"
@@ -393,7 +435,7 @@ start_session() {
     UMBRIEL_LOGIN_REENTRY=1 \
     UMBRIEL_TEST_STATE="$lifecycle_state" \
     UMBRIEL_TEST_HOLD_START="${2:-false}" \
-    "$LAUNCHER" > "$lifecycle_state/output" 2>&1 &
+    "${command[@]}" > "$lifecycle_state/output" 2>&1 &
   lifecycle_launcher_pid=$!
 }
 
@@ -474,7 +516,14 @@ kill -TERM "$lifecycle_launcher_pid" "$(< "$lifecycle_state/client-pid")"
 finish_session 143
 assert_session_cleanup
 
-start_session "$TEST_DIR/lifecycle-pending" true
+start_session "$TEST_DIR/lifecycle-named" false named
+wait_for_file "$lifecycle_state/started"
+[[ $(< "$lifecycle_state/unit") == umbriel@sample.service ]]
+printf '23\n' >& "$lifecycle_gate"
+finish_session 23
+assert_session_cleanup
+
+start_session "$TEST_DIR/lifecycle-pending" true named
 wait_for_file "$lifecycle_state/entered"
 kill -TERM "$lifecycle_launcher_pid"
 finish_session 143

@@ -26,13 +26,20 @@ def record(event):
 
 name = Path(sys.argv[0]).name
 args = sys.argv[1:]
+desktop = os.environ["READINESS_DESKTOP"]
+assert os.environ["XDG_CURRENT_DESKTOP"] == (desktop + ":umbriel" if desktop else "umbriel")
+assert os.environ["XDG_SESSION_DESKTOP"] == (desktop or "umbriel")
+assert os.environ["XDG_SESSION_TYPE"] == "wayland"
+assert "UMBRIEL_DESKTOP_ID" not in os.environ
+assert "UMBRIEL_DESKTOP_CONFIG" not in os.environ
+if name == "dbus-update-activation-environment" or "import-environment" in args:
+    assert {"XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "XDG_SESSION_TYPE"}.issubset(args)
 if name == "systemctl":
     assert args[:1] == ["--user"], args
     if args[1:] == ["show-environment"]:
         sys.exit(0)
     assert "NOTIFY_SOCKET" not in os.environ
     assert os.environ["WAYLAND_DISPLAY"] == "wayland-0"
-    assert os.environ["XDG_CURRENT_DESKTOP"] == "umbriel"
     if args[1] == "import-environment":
         record("systemd-imported")
     elif args[1:] == ["set-environment", "UMBRIEL_READINESS_TEST=configured"]:
@@ -77,7 +84,7 @@ def expect_no_readiness(notify, message):
     raise AssertionError(f"{message}: {packet!r}")
 
 
-def check(binary, abstract=False, fail_import=False, managed=True):
+def check(binary, abstract=False, fail_import=False, managed=True, desktop=""):
     systemd_expected = True
     options_file = binary.parent / "meson-info/intro-buildoptions.json"
     if not managed and options_file.is_file():
@@ -112,10 +119,17 @@ def check(binary, abstract=False, fail_import=False, managed=True):
             environment = os.environ.copy()
             for name in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY", "UMBRIEL_SOCKET",
                          "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "XDG_SESSION_TYPE",
-                         "UMBRIEL_READINESS_TEST", "SYSTEMD_EXEC_PID"):
+                         "UMBRIEL_DESKTOP_ID", "UMBRIEL_DESKTOP_CONFIG", "UMBRIEL_DEFAULT_CONFIG",
+                         "UMBRIEL_DINIT_READY_FD", "UMBRIEL_READINESS_TEST", "SYSTEMD_EXEC_PID"):
                 environment.pop(name, None)
             environment.update(
                 PATH=str(root / "bin") + ":" + os.environ["PATH"],
+                HOME=str(root),
+                XDG_CONFIG_HOME=str(root / "config"),
+                XDG_CONFIG_DIRS=str(root / "system"),
+                XDG_DATA_HOME=str(root / "data"),
+                XDG_STATE_HOME=str(root / "state"),
+                READINESS_DESKTOP=desktop,
                 XDG_RUNTIME_DIR=str(root),
                 XDG_CACHE_HOME=str(root / "cache"),
                 DBUS_SESSION_BUS_ADDRESS="unix:path=" + str(root / "no-session-bus"),
@@ -128,6 +142,8 @@ def check(binary, abstract=False, fail_import=False, managed=True):
                 WLR_HEADLESS_OUTPUTS="1",
                 WLR_LIBINPUT_NO_DEVICES="1",
             )
+            if desktop:
+                environment.update(UMBRIEL_DESKTOP_ID=desktop, UMBRIEL_DESKTOP_CONFIG=str(root / "profile.toml"))
             with (root / "compositor.log").open("w+") as log:
                 command = [str(binary), "-c", str(config)]
                 if managed:
@@ -189,7 +205,8 @@ def check(binary, abstract=False, fail_import=False, managed=True):
 if __name__ == "__main__":
     binary = Path(sys.argv[1]).resolve()
     check(binary)
-    check(binary, abstract=True)
+    check(binary, abstract=True, desktop="sample")
     check(binary, fail_import=True)
     check(binary, managed=False)
+    check(binary, managed=False, desktop="sample")
     print("environment import gates readiness and autostart; failed imports never report ready")

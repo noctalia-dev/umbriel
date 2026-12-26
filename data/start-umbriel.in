@@ -1,14 +1,46 @@
 #!/bin/sh
 
+unset UMBRIEL_DESKTOP_ID UMBRIEL_DEFAULT_CONFIG UMBRIEL_DESKTOP_CONFIG desktop_id desktop_runner drs
+desktop_id=
+if [ "${0##*/}" = start-umbriel-desktop ]; then
+  usage() {
+    echo 'usage: start-umbriel-desktop ID /absolute/runner' >&2
+    exit 2
+  }
+  [ "$#" -eq 2 ] || usage
+  case "$1" in
+    '' | umbriel | [!abcdefghijklmnopqrstuvwxyz]* | *[!abcdefghijklmnopqrstuvwxyz0123456789_]*) usage ;;
+  esac
+  [ "${#1}" -le 63 ] && [ "${2#/}" != "$2" ] && [ -f "$2" ] && [ -x "$2" ] || usage
+  desktop_id=$1
+  desktop_runner=$2
+fi
+
 drs=
 if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] &&
    command -v dbus-run-session >/dev/null 2>&1; then
     drs=dbus-run-session
 fi
 
-if { [ -n "${MANAGERPID:-}" ] && [ "${SYSTEMD_EXEC_PID:-}" = "$$" ]; } ||
-   [ -n "${UMBRIEL_DINIT_READY_FD:-}" ]; then
-  exec ${drs} @UMBRIEL_EXECUTABLE@ "$@"
+launch_compositor() {
+  if [ -n "$desktop_id" ]; then
+    exec ${drs} env UMBRIEL_DESKTOP_ID="$desktop_id" UMBRIEL_DEFAULT_CONFIG="@UMBRIEL_DEFAULT_CONFIG@" \
+      "$desktop_runner" "$1" "@UMBRIEL_EXECUTABLE@"
+  fi
+  shift
+  exec ${drs} "@UMBRIEL_EXECUTABLE@" "$@"
+}
+
+if [ "${SYSTEMD_EXEC_PID:-}" = "$$" ] && [ -n "$desktop_id" ]; then
+  # Preserve the service PID for readiness notification (session-launcher).
+  drs=
+  launch_compositor systemd "$@"
+fi
+if [ -n "${UMBRIEL_DINIT_READY_FD:-}" ]; then
+  launch_compositor dinit "$@"
+fi
+if [ -n "${MANAGERPID:-}" ] && [ "${SYSTEMD_EXEC_PID:-}" = "$$" ]; then
+  launch_compositor direct "$@"
 fi
 
 login_reentry=false
@@ -22,7 +54,7 @@ fi
 if [ "$login_reentry" = false ]; then
   if [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${WAYLAND_SOCKET:-}" ] ||
     [ -n "${DISPLAY:-}" ]; then
-    exec ${drs} @UMBRIEL_EXECUTABLE@ "$@"
+    launch_compositor direct "$@"
   fi
 
   login_shell_kind=
@@ -104,8 +136,8 @@ fi
 
 if [ "$session_manager" = dinit ]; then
   # Explicit options and commands retain direct launch semantics.
-  if [ "$#" -ne 0 ]; then
-    exec ${drs} @UMBRIEL_EXECUTABLE@ "$@"
+  if [ -z "$desktop_id" ] && [ "$#" -ne 0 ]; then
+    launch_compositor direct "$@"
   fi
   case "${DINIT_SOCKET_PATH:-}" in
     '' | /*) ;;
@@ -132,6 +164,9 @@ if [ "$session_manager" = dinit ]; then
       wait "$dinit_wait_pid" 2>/dev/null || :
     fi
     # Session services stop before the compositor.
+    if [ -n "$desktop_id" ]; then
+      dinitctl --user --quiet stop --force --ignore-unstarted "$desktop_id-desktop" || :
+    fi
     dinitctl --user --quiet stop --force --ignore-unstarted umbriel || :
     dinitctl --user --quiet stop --force --ignore-unstarted umbriel-session || :
     dinitctl --user --quiet untrigger umbriel || :
@@ -160,7 +195,8 @@ if [ "$session_manager" = dinit ]; then
   unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY UMBRIEL_SOCKET \
     XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE
   dinitctl --user --quiet unsetenv WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY \
-    XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE UMBRIEL_SOCKET || exit 1
+    XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE UMBRIEL_SOCKET \
+    UMBRIEL_DESKTOP_ID UMBRIEL_DEFAULT_CONFIG UMBRIEL_DESKTOP_CONFIG || exit 1
   dinit_environment_names 1 | while IFS= read -r name; do
     printf 'start-umbriel: skipping inherited variable %s, too large for dinit\n' "$name" >&2
     dinitctl --user --quiet unsetenv "$name" || exit 1
@@ -169,14 +205,16 @@ if [ "$session_manager" = dinit ]; then
   if command -v dbus-update-activation-environment >/dev/null 2>&1; then
     session_environment_names | xargs -r dbus-update-activation-environment || exit 1
   fi
-  # The compositor publishes its environment to D-Bus, so the bus the umbriel
-  # service depends on must run first.
-  dinitctl --user --quiet start dbus &
-  dinit_wait_pid=$!
-  wait "$dinit_wait_pid"
-  umbriel_status=$?
-  dinit_wait_pid=
-  if [ "$umbriel_status" -ne 0 ]; then exit "$umbriel_status"; fi
+  start_service() {
+    dinitctl --user --quiet start "$1" &
+    dinit_wait_pid=$!
+    wait "$dinit_wait_pid"
+    umbriel_status=$?
+    dinit_wait_pid=
+    if [ "$umbriel_status" -ne 0 ]; then exit "$umbriel_status"; fi
+  }
+  # The compositor publishes its environment to D-Bus before readiness.
+  start_service dbus
   # A trigger left by an earlier session would release session services early.
   dinitctl --user --quiet untrigger umbriel || exit 1
 
@@ -193,7 +231,12 @@ if [ "$session_manager" = dinit ]; then
   if command -v setsid >/dev/null 2>&1; then new_group=setsid; fi
   # As a background job it starts with SIGINT and SIGQUIT ignored; the
   # compositor restores both defaults for the applications it starts.
-  UMBRIEL_DINIT_READY_FD=3 ${new_group} @UMBRIEL_EXECUTABLE@ 3>"$ready_dir/ready" &
+  if [ -n "$desktop_id" ]; then
+    UMBRIEL_DESKTOP_ID="$desktop_id" UMBRIEL_DEFAULT_CONFIG="@UMBRIEL_DEFAULT_CONFIG@" \
+      UMBRIEL_DINIT_READY_FD=3 ${new_group} "$desktop_runner" dinit "@UMBRIEL_EXECUTABLE@" 3>"$ready_dir/ready" &
+  else
+    UMBRIEL_DINIT_READY_FD=3 ${new_group} "@UMBRIEL_EXECUTABLE@" 3>"$ready_dir/ready" &
+  fi
   umbriel_pid=$!
   wait "$dinit_wait_pid"
   umbriel_status=$?
@@ -203,18 +246,9 @@ if [ "$session_manager" = dinit ]; then
   if [ "$umbriel_status" -ne 0 ]; then exit 1; fi
 
   dinitctl --user --quiet trigger umbriel || exit 1
-  dinitctl --user --quiet start umbriel &
-  dinit_wait_pid=$!
-  wait "$dinit_wait_pid"
-  umbriel_status=$?
-  dinit_wait_pid=
-  if [ "$umbriel_status" -ne 0 ]; then exit "$umbriel_status"; fi
-  dinitctl --user --quiet start umbriel-session &
-  dinit_wait_pid=$!
-  wait "$dinit_wait_pid"
-  umbriel_status=$?
-  dinit_wait_pid=
-  if [ "$umbriel_status" -ne 0 ]; then exit "$umbriel_status"; fi
+  start_service umbriel
+  start_service umbriel-session
+  if [ -n "$desktop_id" ]; then start_service "$desktop_id-desktop"; fi
 
   # A session quit stops umbriel through dinit, which stops the session
   # services first; the compositor then waits for its stop signal. Query
@@ -248,16 +282,17 @@ if [ "$session_manager" = dinit ]; then
 fi
 
 if [ "$session_manager" = direct ]; then
-  exec ${drs} @UMBRIEL_EXECUTABLE@ "$@"
+  launch_compositor direct "$@"
 fi
-if systemctl --user --quiet is-active umbriel.service; then
+if systemctl --user --quiet is-active umbriel.service 'umbriel@*.service'; then
   echo "An Umbriel session is already running." >&2
   exit 1
 fi
 
 systemctl --user reset-failed
 systemctl --user unset-environment WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY \
-  XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE UMBRIEL_SOCKET
+  XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE UMBRIEL_SOCKET \
+  UMBRIEL_DESKTOP_ID UMBRIEL_DEFAULT_CONFIG UMBRIEL_DESKTOP_CONFIG
 # Import the login-profile environment before starting the managed session.
 session_environment_names | xargs -r systemctl --user import-environment
 if command -v dbus-update-activation-environment >/dev/null 2>&1; then
@@ -287,7 +322,7 @@ trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-systemctl --user --wait start umbriel.service &
+systemctl --user --wait start "umbriel${desktop_id:+@$desktop_id}.service" &
 wait "$!"
 umbriel_status=$?
 session_wait_done=true
