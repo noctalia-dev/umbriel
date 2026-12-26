@@ -1117,6 +1117,8 @@ namespace umbriel {
     FloatingPoint m_xUtilityOffset;
     // The size the compositor wants an X11 window at (0 = the client's own), the counterpart of xdg's scheduled size.
     ClientSize m_xScheduled;
+    // The size the client last asked for, in X pixels; the size it was created with until it asks.
+    ClientSize m_xRequested;
     // The size of the emulated RandR mode a fullscreen X11 window switched to, in X pixels, while it fills the output
     // that way.
     std::optional<ClientSize> m_xFullscreenSize;
