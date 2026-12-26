@@ -828,6 +828,22 @@ static void stencil_mask_fini(void) {
   glDisable(GL_STENCIL_TEST);
 }
 
+static uint64_t clipped_area(const struct wlr_box* box, const pixman_region32_t* clip) {
+  pixman_region32_t region;
+  pixman_region32_init_rect(&region, box->x, box->y, box->width, box->height);
+  if (clip != NULL) {
+    pixman_region32_intersect(&region, &region, clip);
+  }
+  int count;
+  const pixman_box32_t* rects = pixman_region32_rectangles(&region, &count);
+  uint64_t area = 0;
+  for (int i = 0; i < count; i++) {
+    area += (uint64_t)(rects[i].x2 - rects[i].x1) * (uint64_t)(rects[i].y2 - rects[i].y1);
+  }
+  pixman_region32_fini(&region);
+  return area;
+}
+
 static void render(const struct wlr_box* box, const pixman_region32_t* clip, GLint attrib) {
   pixman_region32_t region;
   pixman_region32_init_rect(&region, box->x, box->y, box->width, box->height);
@@ -2911,6 +2927,8 @@ void fx_render_pass_add_rect(struct fx_gles_render_pass* pass, const struct fx_r
   struct wlr_buffer* wlr_buffer = pass->buffer->buffer;
   wlr_render_rect_options_get_box(options, wlr_buffer, &box);
 
+  renderer->stats.rect_pixels += clipped_area(&box, options->clip);
+
   const bool should_clip = clipped_fregion_is_valid(&fx_options->clipped_region);
 
   enum wlr_render_blend_mode blend_mode =
@@ -3672,6 +3690,17 @@ static bool optimized_buffers_fit(const struct fx_gles_render_pass* pass, const 
          )
       && fbos->optimized_blur_source_width == width
       && fbos->optimized_blur_source_height == height;
+}
+
+bool fx_render_pass_reads_optimized_blur(const struct fx_gles_render_pass* pass) {
+  const struct fx_offscreen_buffers* fbos = pass->fx_offscreen_buffers;
+  int x, y;
+  return fbos != NULL
+      && pass->animation_depth == 0
+      && fbos->optimized_blur_valid
+      && fbos->optimized_blur_sdr_tf == linear_sdr_tf(pass)
+      && optimized_blur_target_offset(pass, &x, &y)
+      && optimized_buffers_fit(pass, fbos);
 }
 
 // True when fx_render_pass_add_texture would draw the full-resolution blur
