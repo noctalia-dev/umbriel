@@ -18,8 +18,12 @@ namespace umbriel {
     // Multiplies the target factor by the zoom step: `direction` > 0 zooms in, < 0 out. Zooming in from unzoomed
     // centres on (lx, ly) when it lies on this output.
     void step(int direction, double lx, double ly);
+    // Sets the zoom factor directly for a continuous gesture, without the step animation. Clamped to the same range as
+    // step(). Starting from unzoomed centres on (lx, ly) when it lies on this output.
+    void setZoom(double factor, double lx, double ly);
     void reset();
     void pointerMoved(double lx, double ly);
+    double target() const { return m_factor.target(); }
     bool zoomed() const { return m_factor.current() > 1.0 || m_factor.target() > 1.0; }
 
     AnimationPhase animationPhase() const override { return AnimationPhase::Overlays; }
