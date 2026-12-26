@@ -407,6 +407,8 @@ extent_presets = [0.333, 0.5, 0.667]
 
 [layout.scrolling]
 default_extent_fraction = 0.5
+# Keep neighboring columns at their current size when dragging a column edge.
+# resize_adjacent_columns = false
 # Center the window picked in the overview, as column-center would.
 # center_on_overview_select = true
 

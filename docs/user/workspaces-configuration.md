@@ -129,6 +129,7 @@ Later values replace earlier ones, so a named workspace that also matches an ind
 | `layout.stacking.drop_zone_actions.*`        | Choose `"region"`, `"maximize"`, or `"none"` for what each drop zone does with a dropped window; defaults to `"region"`.                                       |
 | `layout.scrolling.default_extent_fraction`   | Set the initial scrolling-column extent.                                                                                                                       |
 | `layout.scrolling.center_underfull_strip`    | Center or start-align an underfull strip.                                                                                                                      |
+| `layout.scrolling.resize_adjacent_columns`   | Allow dragging a column edge to resize the previous column.                                                                                                    |
 | `layout.scrolling.center_focused`            | Control when focus changes center a column.                                                                                                                    |
 | `layout.scrolling.center_on_overview_select` | Center the column picked in the overview.                                                                                                                      |
 | `layout.master.position`                     | Place the master area left, right, or center.                                                                                                                  |

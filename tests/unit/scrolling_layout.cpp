@@ -499,6 +499,32 @@ UMBRIEL_TEST(aResizeLimitedToTheViewportStopsAtTheMaximizedWidth) {
   }
 }
 
+UMBRIEL_TEST(leadingEdgeResizeCanLeaveAdjacentColumnsAtTheirOriginalSize) {
+  for (const bool vertical : {false, true}) {
+    for (const bool shared : {true, false}) {
+      Fixture fixture(vertical ? ScrollingDirection::Vertical : ScrollingDirection::Horizontal);
+      if (!shared) {
+        fixture.config.scrolling.resizeAdjacentColumns = false;
+      }
+      fixture.addColumns(2);
+      fixture.layout.arrange(kUsable);
+      const auto extent = [vertical](wlr_box box) { return vertical ? box.height : box.width; };
+      const auto end = [vertical](wlr_box box) { return vertical ? box.y + box.height : box.x + box.width; };
+      const auto previous = fixture.layout.targetBox(stub(0));
+      const auto current = fixture.layout.targetBox(stub(1));
+      auto resize = fixture.layout.beginResize(stub(1), vertical ? WLR_EDGE_TOP : WLR_EDGE_LEFT, kUsable);
+      CHECK(resize != nullptr);
+      for (const int delta : {-80, -20, 0}) {
+        resize->applyDelta(vertical ? 0 : delta, vertical ? delta : 0, kUsable);
+        fixture.layout.arrange(kUsable);
+        CHECK_EQ(extent(fixture.layout.targetBox(stub(0))), extent(previous) + (shared ? delta : 0));
+        CHECK_EQ(extent(fixture.layout.targetBox(stub(1))), extent(current) - delta);
+        CHECK_EQ(end(fixture.layout.targetBox(stub(1))), end(current));
+      }
+    }
+  }
+}
+
 UMBRIEL_TEST(leftwardResizeGrowsCurrentColumnAfterPreviousHitsMinimumWidth) {
   Fixture fixture;
   fixture.addColumns(2);

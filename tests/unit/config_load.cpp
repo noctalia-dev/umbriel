@@ -350,6 +350,7 @@ extent_presets = [0.05, 0.5, 2.0]
 
 [layout.scrolling]
 center_underfull_strip = false
+resize_adjacent_columns = false
 always_center_single_column = true
 [layout.dwindle]
 preserve_split = true
@@ -367,6 +368,7 @@ extent_presets = [0.25, 0.75]
 
 [workspace.layout.scrolling]
 center_underfull_strip = true
+resize_adjacent_columns = true
 [workspace.layout.dwindle]
 preserve_split = false
 )");
@@ -383,6 +385,7 @@ preserve_split = false
   // Above 1.0 loads unclamped (scrolling columns may span several viewports); only the 0.1 floor clamps here.
   CHECK_EQ(store.config().layout.extentPresets[2], 2.0);
   CHECK(!store.config().layout.scrolling.centerUnderfullStrip);
+  CHECK(!store.config().layout.scrolling.resizeAdjacentColumns);
   CHECK(store.config().layout.dwindle.preserveSplit);
   CHECK(store.config().appearance.preferNoCsd);
   CHECK_EQ(store.config().outputs.size(), size_t{1});
@@ -393,6 +396,7 @@ preserve_split = false
   CHECK(store.config().workspaceRules[0].layout.extentPresets.has_value());
   CHECK_EQ(store.config().workspaceRules[0].layout.extentPresets->size(), size_t{2});
   CHECK(store.config().workspaceRules[0].layout.scrolling.centerUnderfullStrip == true);
+  CHECK(store.config().workspaceRules[0].layout.scrolling.resizeAdjacentColumns == true);
   CHECK(store.config().workspaceRules[0].layout.dwindle.preserveSplit == false);
   CHECK(containsDiagnostic(store, "unknown key unknown_root_key"));
   CHECK(containsDiagnostic(store, "output.DP-1.scale = 9"));

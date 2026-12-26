@@ -2015,7 +2015,7 @@ namespace umbriel {
     const uint32_t crossStartEdge = v ? WLR_EDGE_LEFT : WLR_EDGE_TOP;
     const uint32_t crossEndEdge = v ? WLR_EDGE_RIGHT : WLR_EDGE_BOTTOM;
 
-    bool soloPrimary = false;
+    bool soloPrimary = !m_config->scrolling.resizeAdjacentColumns;
     bool clearedFullWidth = false;
     if (isFullWidth(column)) {
       clearFullWidthState(column);
