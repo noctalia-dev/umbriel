@@ -1348,6 +1348,15 @@ namespace umbriel {
     add(KeybindAction::ToggleFloating, XKB_KEY_t);
     add(KeybindAction::TogglePinned, XKB_KEY_p);
     add(KeybindAction::ColumnToggleTabbed, XKB_KEY_w);
+    const auto screenshot = [&add](KeybindAction action, uint32_t modifiers = 0) {
+      auto& bind = add(action, XKB_KEY_Print, modifiers);
+      bind.useMod = false;
+      bind.repeat = false;
+      bind.payload = ScreenshotArg{};
+    };
+    screenshot(KeybindAction::ScreenshotRegion);
+    screenshot(KeybindAction::ScreenshotAll, WLR_MODIFIER_SHIFT);
+    screenshot(KeybindAction::ScreenshotWindow, WLR_MODIFIER_CTRL);
     // Holding the overview key would thrash open/close.
     add(KeybindAction::OverviewToggle, XKB_KEY_o).repeat = false;
     for (const bool reverse : {false, true}) {

@@ -277,13 +277,13 @@ numlock_toggle = true
 # "Mod+Space" = "unbind"
 
 # Applications and session
-# Print works during Alt+Tab and Mod+drag. Explicit Alt+Print and Mod+Print bindings take priority.
+# Print works during Alt+Tab and Mod+drag. An explicit Alt+Print or Mod+Print binding would replace it there.
 # To capture the lock screen, set allow_when_locked = true on a screenshot-output or screenshot-all binding.
-# "Print" = "screenshot-output"
-# "Mod+Print" = "screenshot-region"
-# "Shift+Print" = "screenshot-all"
-# "Ctrl+Print" = "screenshot-window"
-# "Alt+Print" = "screenshot-output DP-1"
+"Print" = { action = "screenshot-region", repeat = false }
+"Shift+Print" = { action = "screenshot-all", repeat = false }
+"Ctrl+Print" = { action = "screenshot-window", repeat = false }
+# Capture the focused display, or name one: "screenshot-output DP-1"
+# "Ctrl+Shift+Print" = { action = "screenshot-output", repeat = false }
 
 "Mod+Return" = { action = "spawn kitty", repeat = false }
 "Mod" = "spawn noctalia msg panel-toggle launcher"

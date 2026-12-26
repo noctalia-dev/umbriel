@@ -87,15 +87,12 @@ With `umbriel_screen_capture_manager_v1`, a shell can also ask Umbriel to restor
 
 When a shell asks for region confirmation, press Ctrl+C to request a copy or Ctrl+S to request a file. Enter keeps the shell’s delivery settings. Space does the same unless it is the region modifier. With interface version 2 a shell can specify its own region modifier, border, dimming, hint and dimensions for each selection.
 
-Replace `DP-1` with a name from `umbriel outputs`.
+The [default keybinds](keybinds.md#default-keybinds) use Print for a region, Shift+Print for all displays and Ctrl+Print for the focused window. To capture one display, bind `screenshot-output`. Add a name from `umbriel outputs` to always capture the same one.
 
 ```toml
 [keybinds]
-"Print" = "screenshot-output"
-"Mod+Print" = "screenshot-region"
-"Shift+Print" = "screenshot-all"
-"Ctrl+Print" = "screenshot-window"
-"Alt+Print" = "screenshot-output DP-1"
+"Ctrl+Shift+Print" = "screenshot-output"
+"Ctrl+Alt+Print" = "screenshot-output DP-1"
 ```
 
 To handle a screenshot yourself, append `--pipe '<command>'` to any screenshot action. Supply a shell command that accepts PNG data on standard input. Only the command receives that capture.

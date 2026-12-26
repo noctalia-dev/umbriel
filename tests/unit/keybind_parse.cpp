@@ -1145,8 +1145,12 @@ UMBRIEL_TEST(defaultKeybindsAreUsable) {
   const auto binds = umbriel::defaultKeybinds();
   CHECK(!binds.empty());
 
-  // A bare keystroke always reaches the client.
-  CHECK(std::ranges::all_of(binds, [](const Keybind& bind) { return bind.useMod || bind.modifiers != 0; }));
+  // A bare keystroke always reaches the client, except the dedicated screenshot key.
+  CHECK(std::ranges::all_of(binds, [](const Keybind& bind) {
+    return bind.useMod
+        || bind.modifiers != 0
+        || (bind.keysym == XKB_KEY_Print && bind.action == KeybindAction::ScreenshotRegion);
+  }));
 
   // No default may carry an unset action.
   CHECK(std::ranges::none_of(binds, [](const Keybind& bind) { return bind.action == KeybindAction::None; }));
