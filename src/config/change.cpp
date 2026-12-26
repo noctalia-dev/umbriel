@@ -91,7 +91,28 @@ namespace umbriel {
 
     bool selectsEffect(const std::vector<WindowRule>& rules) {
       return std::ranges::any_of(rules, [](const WindowRule& rule) {
-        return rule.borderEffect.has_value() || rule.windowEffect.has_value() || rule.backdropEffect.has_value();
+        return rule.borderEffect.has_value()
+            || rule.windowEffect.has_value()
+            || rule.backdropEffect.has_value()
+            || rule.animationWindowsInEffect.has_value()
+            || rule.animationWindowsOutEffect.has_value()
+            || rule.animationWindowsMoveEffect.has_value()
+            || rule.animationBorderEffect.has_value()
+            || rule.animationDimUnfocusedEffect.has_value();
+      });
+    }
+
+    // A rule that enables or restyles an animation changes which shared programs are needed, so the registry
+    // re-prepares. Pinned by ruleAnimationStyleOrEnablementChangeRepreparesAnimations.
+    bool affectsAnimationPrograms(const std::vector<WindowRule>& rules) {
+      return std::ranges::any_of(rules, [](const WindowRule& rule) {
+        return rule.animationWindowsInEnabled.has_value()
+            || rule.animationWindowsOutEnabled.has_value()
+            || rule.animationWindowsMoveEnabled.has_value()
+            || rule.animationBorderEnabled.has_value()
+            || rule.animationDimUnfocusedEnabled.has_value()
+            || rule.animationWindowsInStyle.has_value()
+            || rule.animationWindowsOutStyle.has_value();
       });
     }
 
@@ -244,7 +265,10 @@ namespace umbriel {
         || outputProjectionChanged(before, after, sameOutputScreenEffect)
         || !sameAnimationEffects(before.animation, after.animation)
         || (before.windowRules != after.windowRules
-            && (selectsEffect(before.windowRules) || selectsEffect(after.windowRules)));
+            && (selectsEffect(before.windowRules)
+                || selectsEffect(after.windowRules)
+                || affectsAnimationPrograms(before.windowRules)
+                || affectsAnimationPrograms(after.windowRules)));
     return {
         .outputState = outputState,
         .tearingPolicy = tearingPolicy,
