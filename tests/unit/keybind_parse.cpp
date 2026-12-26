@@ -1570,12 +1570,15 @@ UMBRIEL_TEST(parsesRegionActionsAndRejectsRemovedNames) {
 }
 
 UMBRIEL_TEST(splitsActionStringsLikeAShell) {
-  const auto words = umbriel::splitActionString(R"(a 'b c' "d \"e\"" f\ g)");
-  CHECK(words.has_value());
+  std::vector<std::string> words;
+  CHECK(umbriel::splitActionString(R"(a 'b c' "d \"e\"" f\ g)", words));
   CHECK((words == std::vector<std::string>{"a", "b c", "d \"e\"", "f g"}));
-  CHECK((umbriel::splitActionString(R"(a"b c" '' "")") == std::vector<std::string>{"ab c", "", ""}));
-  CHECK(!umbriel::splitActionString(R"("x)").has_value());
-  CHECK(!umbriel::splitActionString(R"(x\)").has_value());
+  CHECK(umbriel::splitActionString(R"(a"b c" '' "")", words));
+  CHECK((words == std::vector<std::string>{"ab c", "", ""}));
+  CHECK(!umbriel::splitActionString(R"("x)", words));
+  CHECK(words.empty());
+  CHECK(!umbriel::splitActionString(R"('workspace-switch' x\)", words));
+  CHECK((words == std::vector<std::string>{"workspace-switch"}));
 }
 
 UMBRIEL_TEST(spawnKeepsTheRawRestOfAConfigString) {
