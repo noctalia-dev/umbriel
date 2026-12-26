@@ -114,7 +114,7 @@ namespace umbriel {
     // Read the rule before changing activation: a match.is_focused rule stops matching as soon as focus moves.
     const bool leavingConfinement = previous != nullptr && previous != seatTarget && previous->confinePointer();
     m_server.registry().promote(view);
-    view->setUrgent(false);
+    view->acknowledgeAttention();
 
     if (reason == FocusReason::XdgActivation || reason == FocusReason::ForeignActivation) {
       view->applyDeferredUnfullscreen();

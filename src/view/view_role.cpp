@@ -657,7 +657,7 @@ namespace umbriel {
   void View::handleXwaylandRequestActivate() {
     // Client-initiated activation follows the untrusted xdg-activation policy.
     if (m_activated) {
-      setUrgent(false);
+      acknowledgeAttention();
       return;
     }
     if (!m_mapped) {
@@ -686,8 +686,7 @@ namespace umbriel {
     // flashing taskbar button on Windows). wlroots has already updated the flag; mirror it like the WM_HINTS urgency.
     if (m_activated) {
       // The window already has focus, so there is nothing to draw attention to: drop the request.
-      clearXwaylandDemandsAttention();
-      setUrgent(false);
+      acknowledgeAttention();
       return;
     }
     setUrgent(xwaylandWantsAttention());
@@ -701,11 +700,12 @@ namespace umbriel {
     return hintUrgent || m_xsurface->demands_attention;
   }
 
-  void View::clearXwaylandDemandsAttention() {
+  void View::acknowledgeAttention() {
     // EWMH: the window manager removes DEMANDS_ATTENTION once the window has been activated.
     if (m_xsurface != nullptr && m_xsurface->demands_attention) {
       wlr_xwayland_surface_set_demands_attention(m_xsurface, false);
     }
+    setUrgent(false);
   }
 
 } // namespace umbriel

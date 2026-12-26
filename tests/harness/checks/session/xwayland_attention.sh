@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # harness: xwayland=true
 # _NET_WM_STATE_DEMANDS_ATTENTION marks an unfocused X11 window urgent, independently of the WM_HINTS urgency flag.
-# Focusing the window removes the state, and a request from the focused window is dropped.
+# Focusing the window, not unmapping it, removes the state, and a request from the focused window is dropped.
 set -euo pipefail
 source "$UMBRIEL_REPO/tests/harness/xwayland_focus_lib.sh"
 
@@ -69,8 +69,21 @@ wait_urgent true "WM_HINTS urgency without the attention state"
 x_focus_send target 'urgent false'
 wait_urgent false "withdrawing both"
 
+# Unmapping is not focus: a window that returns without focus still asks for attention.
+cat >> "$UMBRIEL_CONFIG" <<CONFIG
+
+[[window_rule]]
+match.title = "^$TITLE\$"
+default_focused = false
+CONFIG
+"$UMBRIEL" msg config-reload > /dev/null
 x_focus_send target 'attention true'
-wait_urgent true "requesting attention before focus"
+wait_urgent true "requesting attention before unmapping"
+x_focus_send target unmap
+x_focus_wait_unmapped "$TITLE"
+x_focus_send target map
+eis_wait_window "$TITLE"
+wait_urgent true "remapping without focus"
 "$UMBRIEL" msg window-focus "$(x_focus_id "$TITLE")" > /dev/null
 eis_wait_active "$TITLE"
 wait_urgent false "focusing the window"

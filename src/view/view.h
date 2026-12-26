@@ -288,6 +288,8 @@ namespace umbriel {
     // The shell role is gone: tears the view down and removes it from the server, which deletes it.
     void roleDestroyed();
     void setUrgent(bool urgent);
+    // The window has focus: end its urgency and withdraw the X11 state that asked for it.
+    void acknowledgeAttention();
     // Activation can arrive after the XDG role exists but before its first buffer. Preserve its provenance until map,
     // when the window's final metadata is available for rule matching.
     void deferActivation(bool trusted);
@@ -643,7 +645,6 @@ namespace umbriel {
     void handleXwaylandRequestDemandsAttention();
     // WM_HINTS urgency or _NET_WM_STATE_DEMANDS_ATTENTION.
     bool xwaylandWantsAttention() const;
-    void clearXwaylandDemandsAttention();
     static void onXwaylandRequestConfigure(wl_listener* listener, void* data);
     static void onXwaylandRequestActivate(wl_listener* listener, void* data);
     static void onXwaylandSetHints(wl_listener* listener, void* data);
