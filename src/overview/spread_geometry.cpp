@@ -234,21 +234,24 @@ namespace umbriel {
     return next;
   }
 
-  SpreadStrip spreadStrip(SpreadBox usable, double aspect, size_t count, bool horizontal) {
+  SpreadStrip spreadStrip(SpreadBox usable, double aspect, size_t count, bool horizontal, double stripScale) {
     SpreadStrip none{{}, usable};
     if (count == 0 || aspect <= 0) {
       return none;
     }
     const auto n = static_cast<double>(count);
-    const double band = horizontal ? kStripRowThumbHeight + kStripLabelHeight + 2 * kStripMargin
-                                   : kStripColumnThumbWidth + 2 * kStripMargin;
+    const double scale = std::clamp(stripScale, 0.25, 4.0);
+    const double rowThumbHeight = kStripRowThumbHeight * scale;
+    const double columnThumbWidth = kStripColumnThumbWidth * scale;
+    const double band =
+        horizontal ? rowThumbHeight + kStripLabelHeight + 2 * kStripMargin : columnThumbWidth + 2 * kStripMargin;
     if ((horizontal ? usable.height : usable.width) < 2 * band) {
       return none;
     }
     SpreadStrip strip;
     strip.tiles.reserve(count);
     if (horizontal) {
-      double thumbH = kStripRowThumbHeight;
+      double thumbH = rowThumbHeight;
       double thumbW = thumbH * aspect;
       const double available = usable.width - 2 * kStripMargin;
       if (n * thumbW + (n - 1) * kStripGap > available) {
@@ -262,14 +265,14 @@ namespace umbriel {
       for (size_t index = 0; index < count; ++index) {
         const SpreadBox thumb{
             usable.x + (usable.width - total) / 2 + static_cast<double>(index) * (thumbW + kStripGap),
-            usable.y + kStripMargin + (kStripRowThumbHeight - thumbH) / 2, thumbW, thumbH
+            usable.y + kStripMargin + (rowThumbHeight - thumbH) / 2, thumbW, thumbH
         };
         strip.tiles.push_back({thumb, {thumb.x, thumb.y + thumbH, thumbW, kStripLabelHeight}});
       }
       strip.remaining = {usable.x, usable.y + band, usable.width, usable.height - band};
       return strip;
     }
-    double thumbW = kStripColumnThumbWidth;
+    double thumbW = columnThumbWidth;
     double thumbH = thumbW / aspect;
     const double available = usable.height - 2 * kStripMargin;
     if (n * (thumbH + kStripLabelHeight) + (n - 1) * kStripGap > available) {
@@ -283,7 +286,7 @@ namespace umbriel {
     const double total = n * slot + (n - 1) * kStripGap;
     for (size_t index = 0; index < count; ++index) {
       const SpreadBox thumb{
-          usable.x + kStripMargin + (kStripColumnThumbWidth - thumbW) / 2,
+          usable.x + kStripMargin + (columnThumbWidth - thumbW) / 2,
           usable.y + (usable.height - total) / 2 + static_cast<double>(index) * (slot + kStripGap), thumbW, thumbH
       };
       strip.tiles.push_back({thumb, {thumb.x, thumb.y + thumbH, thumbW, kStripLabelHeight}});

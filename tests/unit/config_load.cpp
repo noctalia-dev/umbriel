@@ -1318,11 +1318,13 @@ close_buttons = false
 all_workspaces = false
 all_outputs = false
 workspace_strip = false
+strip_size = 1.75
 )");
   CHECK(store.reload().success);
   const auto& spread = store.config().overview.spread;
   CHECK(!spread.allWorkspaces && !spread.allOutputs);
   CHECK(!spread.workspaceStrip);
+  CHECK_NEAR(spread.stripSize, 1.75, 1e-9);
   CHECK(!store.config().overview.titles);
   CHECK(!store.config().overview.closeButtons);
 

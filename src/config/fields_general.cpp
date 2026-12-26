@@ -252,6 +252,7 @@ namespace umbriel {
           boolean("all_workspaces", &S::allWorkspaces),
           boolean("all_outputs", &S::allOutputs),
           boolean("workspace_strip", &S::workspaceStrip),
+          real("strip_size", 0.25, 4.0, &S::stripSize),
       };
       using W = O::Switcher;
       static const registry::Choices<std::string> styles{

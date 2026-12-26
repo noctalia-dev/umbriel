@@ -117,7 +117,7 @@ namespace umbriel {
     }
     return spreadStrip(
         spreadBox(metrics.usableBox), static_cast<double>(metrics.outputBox.width) / metrics.outputBox.height,
-        group->workspaceCount(), metrics.axis == WorkspaceAxis::Horizontal
+        group->workspaceCount(), metrics.axis == WorkspaceAxis::Horizontal, config().overview.spread.stripSize
     );
   }
 

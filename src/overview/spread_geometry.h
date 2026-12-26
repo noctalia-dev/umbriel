@@ -47,6 +47,8 @@ namespace umbriel {
     std::vector<SpreadStripTile> tiles;
     SpreadBox remaining;
   };
-  SpreadStrip spreadStrip(SpreadBox usable, double aspect, size_t count, bool horizontal);
+  // `stripScale` multiplies the built-in miniature size (the 90px row height / 160px column width at 1.0); the strip
+  // still shrinks to fit every workspace and is dropped when it no longer fits.
+  SpreadStrip spreadStrip(SpreadBox usable, double aspect, size_t count, bool horizontal, double stripScale = 1.0);
 
 } // namespace umbriel
