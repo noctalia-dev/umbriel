@@ -257,6 +257,7 @@ namespace umbriel {
         return std::nullopt;
       case ActionArgKind::WindowSwitcher:
       case ActionArgKind::WindowMoveBy:
+      case ActionArgKind::SplitResize:
         return 2;
       case ActionArgKind::WindowMoveTo:
         return 3;
@@ -516,6 +517,7 @@ namespace umbriel {
         }
         return CompletionOutcome::Candidates;
       case ActionArgKind::WindowMoveBy:
+      case ActionArgKind::SplitResize:
         return CompletionOutcome::Candidates;
       case ActionArgKind::Workspace:
       case ActionArgKind::WorkspaceSwitch:

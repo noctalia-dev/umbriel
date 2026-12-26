@@ -513,6 +513,8 @@ namespace {
       return {" top_left -10 20", " center 1 1 --window w1"};
     case ActionArgKind::WindowMoveBy:
       return {" 5 -5 --window w1"};
+    case ActionArgKind::SplitResize:
+      return {" -20 0", " 0 +20", " -20 20", " 0 0"};
     }
     return {};
   }

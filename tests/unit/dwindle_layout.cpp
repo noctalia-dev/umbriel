@@ -799,6 +799,27 @@ UMBRIEL_TEST(setResizeBoundaryMovesTheSharedEdge) {
   CHECK(!overlaps(fixture.layout.targetBox(stub(0)), fixture.layout.targetBox(stub(1))));
 }
 
+UMBRIEL_TEST(splitStepsStartAtTheVisibleLimitWithoutChangingDragLimits) {
+  Fixture fixture;
+  fixture.addLeaves(2);
+  fixture.layout.arrange(kUsable);
+  View* first = stub(0);
+  auto drag = fixture.layout.beginResize(first, WLR_EDGE_RIGHT, kUsable);
+  CHECK(drag != nullptr);
+  drag->applyDelta(kUsable.width, 0, kUsable);
+
+  double ratio = 0.0;
+  double span = 0.0;
+  CHECK(fixture.layout.resizeBoundary(first, WLR_EDGE_RIGHT, &ratio, &span));
+  CHECK_NEAR(ratio, 0.95, 1e-6);
+
+  auto step = fixture.layout.beginSplitResize(first, WLR_EDGE_LEFT, WLR_EDGE_RIGHT, kUsable);
+  CHECK(step != nullptr);
+  step->applyDelta(-20, 0, kUsable);
+  CHECK(fixture.layout.resizeBoundary(first, WLR_EDGE_RIGHT, &ratio, nullptr));
+  CHECK_NEAR(ratio, 0.9 - 20 / span, 1e-6);
+}
+
 UMBRIEL_TEST(resizeBoundaryRejectsAScreenFacingEdge) {
   Fixture fixture;
   fixture.addLeaves(2);

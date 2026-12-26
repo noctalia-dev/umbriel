@@ -1052,12 +1052,31 @@ namespace umbriel {
     return edges & resizableEdges(view);
   }
 
+  std::unique_ptr<ResizeGrab>
+  MasterStackLayout::beginSplitResize(View* view, uint32_t preferred, uint32_t opposite, const wlr_box& usable) {
+    uint32_t edges = sanitizeResizeEdges(view, preferred | opposite);
+    if (masterIsCenter() && areaOf(view) == &m_master) {
+      if (m_stack.views.empty()) {
+        edges &= ~WLR_EDGE_LEFT;
+      }
+      if (m_secondStack.views.empty()) {
+        edges &= ~WLR_EDGE_RIGHT;
+      }
+    }
+    return beginResize(view, (edges & preferred) != 0 ? preferred : edges, usable, true);
+  }
+
   double MasterStackLayout::sizeDifferencePerTravel(uint32_t edge) const {
     // A centered master grows by twice the travel while the column beside it shrinks by the travel.
     return masterIsCenter() && (edge & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0 ? 3.0 : 2.0;
   }
 
   std::unique_ptr<ResizeGrab> MasterStackLayout::beginResize(View* view, uint32_t edges, const wlr_box& usable) {
+    return beginResize(view, edges, usable, false);
+  }
+
+  std::unique_ptr<ResizeGrab>
+  MasterStackLayout::beginResize(View* view, uint32_t edges, const wlr_box& usable, bool useLogicalSizes) {
     Area* area = areaOf(view);
     if (area == nullptr) {
       return nullptr;
@@ -1094,9 +1113,22 @@ namespace umbriel {
       upperRow = row;
     }
     if (upperRow >= 0) {
-      weightSum = area->weights[static_cast<size_t>(upperRow)] + area->weights[static_cast<size_t>(upperRow + 1)];
-      upperHeight = targetBox(area->views[static_cast<size_t>(upperRow)]).height;
-      lowerHeight = targetBox(area->views[static_cast<size_t>(upperRow + 1)]).height;
+      const double upperWeight = area->weights[static_cast<size_t>(upperRow)];
+      const double lowerWeight = area->weights[static_cast<size_t>(upperRow + 1)];
+      weightSum = upperWeight + lowerWeight;
+      if (useLogicalSizes) {
+        // Read the logical sizes so multiple resize steps before the next arrange still accumulate.
+        const int gap = m_config != nullptr ? m_config->totalGap : 0;
+        const int available = contentArea(usable).height - (static_cast<int>(area->views.size()) - 1) * gap;
+        const double totalWeight = std::accumulate(area->weights.begin(), area->weights.end(), 0.0);
+        if (available > 0 && totalWeight > 0.0) {
+          upperHeight = available * upperWeight / totalWeight;
+          lowerHeight = available * lowerWeight / totalWeight;
+        }
+      } else {
+        upperHeight = targetBox(area->views[static_cast<size_t>(upperRow)]).height;
+        lowerHeight = targetBox(area->views[static_cast<size_t>(upperRow + 1)]).height;
+      }
     }
 
     if (horizontalFraction == nullptr && upperRow < 0) {

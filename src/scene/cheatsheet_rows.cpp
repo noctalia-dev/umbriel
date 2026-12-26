@@ -222,6 +222,11 @@ namespace {
           return std::format("{} {:+.2g}", name, fraction->fraction);
         }
         return name;
+      case umbriel::ActionArgKind::SplitResize:
+        if (const auto* arg = umbriel::payloadIf<umbriel::SplitResizeArg>(bind)) {
+          return std::format("{} {} {}", name, arg->deltaX, arg->deltaY);
+        }
+        return name;
       case umbriel::ActionArgKind::LayoutMode:
         if (const auto* arg = umbriel::payloadIf<umbriel::LayoutModeArg>(bind)) {
           if (arg->mode.has_value()) {
@@ -482,6 +487,7 @@ namespace {
     case A::WindowModifySecondaryExtent:
     case A::WindowModifyHeightUp:
     case A::WindowModifyHeightDown:
+    case A::WindowResizeSplit:
     case A::WindowCycleSecondaryExtent:
     case A::WindowCycleSecondaryExtentBack:
     case A::WindowSetRegion:

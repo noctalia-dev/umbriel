@@ -79,6 +79,8 @@ namespace umbriel {
     uint32_t sanitizeResizeEdges(const View* view, uint32_t edges) const override;
     double sizeDifferencePerTravel(uint32_t edge) const override;
     std::unique_ptr<ResizeGrab> beginResize(View* view, uint32_t edges, const wlr_box& usable) override;
+    std::unique_ptr<ResizeGrab>
+    beginSplitResize(View* view, uint32_t preferred, uint32_t opposite, const wlr_box& usable) override;
 
     TabbedContainers* tabbedContainers() override { return this; }
     bool setTabbed(const View* view, bool tabbed) override;
@@ -88,6 +90,8 @@ namespace umbriel {
     bool setTabBar(const View* view, std::optional<bool> shown) override;
 
   private:
+    std::unique_ptr<ResizeGrab> beginResize(View* view, uint32_t edges, const wlr_box& usable, bool useLogicalSizes);
+
     // Row changes for every area, keeping the tab selection on its view. An area that fills from empty takes the
     // display new columns start with.
     void insertRow(Area& area, size_t row, View* view, double weight) const;

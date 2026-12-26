@@ -389,6 +389,11 @@ namespace umbriel {
     virtual std::unique_ptr<ResizeGrab> beginResize(View* /*view*/, uint32_t /*edges*/, const wlr_box& /*usable*/) {
       return nullptr;
     }
+    // Resolve one axis of a keyboard resize, preferring a shared divider on the requested side.
+    virtual std::unique_ptr<ResizeGrab>
+    beginSplitResize(View* /*view*/, uint32_t /*preferred*/, uint32_t /*opposite*/, const wlr_box& /*usable*/) {
+      return nullptr;
+    }
 
     // Every layout presents its contents as columns. Scrolling owns them
     // directly, dwindle flattens its tree, and master exposes its occupied areas.

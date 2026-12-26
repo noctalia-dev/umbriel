@@ -528,6 +528,36 @@ UMBRIEL_TEST(demoteToStackMovesTheLastMasterToTheStackTop) {
   CHECK(!fixture.layout.demoteToStack());
 }
 
+UMBRIEL_TEST(rowDragStartsAtTheArrangedHeight) {
+  Fixture fixture;
+  fixture.addViews(3);
+  wlr_box usable = kUsable;
+  ++usable.height;
+  fixture.layout.arrange(usable);
+  const double upper = fixture.layout.targetBox(stub(2)).height;
+  const double lower = fixture.layout.targetBox(stub(1)).height;
+  CHECK(upper != lower);
+
+  auto drag = fixture.layout.beginResize(stub(2), WLR_EDGE_BOTTOM, usable);
+  CHECK(drag != nullptr);
+  drag->applyDelta(0, 20, usable);
+  CHECK_NEAR(fixture.layout.heightFraction(stub(2)), (upper + 20) / (upper + lower), 1e-6);
+}
+
+UMBRIEL_TEST(rowSplitStepsAccumulateBeforeArrange) {
+  Fixture fixture;
+  fixture.addViews(3);
+  fixture.layout.arrange(kUsable);
+  const int before = fixture.layout.targetBox(stub(2)).height;
+  for (View* view : {stub(2), stub(1)}) {
+    auto step = fixture.layout.beginSplitResize(view, WLR_EDGE_BOTTOM, WLR_EDGE_TOP, kUsable);
+    CHECK(step != nullptr);
+    step->applyDelta(0, 20, kUsable);
+  }
+  fixture.layout.arrange(kUsable);
+  CHECK_EQ(fixture.layout.targetBox(stub(2)).height, before + 40);
+}
+
 UMBRIEL_TEST(swapViewsWithinAnAreaKeepsGeometryWithTheSlots) {
   Fixture fixture;
   fixture.addViews(3);

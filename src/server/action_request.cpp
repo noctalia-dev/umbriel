@@ -288,6 +288,13 @@ namespace umbriel {
         }
         return arg;
       }
+      case ActionArgKind::SplitResize: {
+        SplitResizeArg arg;
+        if (!fields.only({"dx", "dy"}) || !fields.integer("dx", arg.deltaX) || !fields.integer("dy", arg.deltaY)) {
+          return std::nullopt;
+        }
+        return arg;
+      }
       case ActionArgKind::Workspace: {
         auto workspace = fields.only({"workspace", "output"}) ? workspacePayload(fields) : std::nullopt;
         return workspace ? std::make_optional<KeybindPayload>(std::move(*workspace)) : std::nullopt;
@@ -557,6 +564,9 @@ namespace umbriel {
             request["submap"] = arg.name;
           } else if constexpr (std::is_same_v<Arg, FractionArg>) {
             request[spec->argKind == ActionArgKind::FractionDelta ? "delta" : "fraction"] = arg.fraction;
+          } else if constexpr (std::is_same_v<Arg, SplitResizeArg>) {
+            request["dx"] = arg.deltaX;
+            request["dy"] = arg.deltaY;
           } else if constexpr (std::is_same_v<Arg, WorkspaceArg>) {
             putWorkspace(request, arg);
           } else if constexpr (std::is_same_v<Arg, WorkspaceMoveToOutputArg>) {

@@ -91,6 +91,8 @@ namespace umbriel {
     uint32_t resizeEdgesAt(const View* view, double cx, double cy) const override;
     uint32_t sanitizeResizeEdges(const View* view, uint32_t edges) const override;
     std::unique_ptr<ResizeGrab> beginResize(View* view, uint32_t edges, const wlr_box& usable) override;
+    std::unique_ptr<ResizeGrab>
+    beginSplitResize(View* view, uint32_t preferred, uint32_t opposite, const wlr_box& usable) override;
 
     bool cycleWidth(int columnIndex, int direction) override;
     bool toggleFullWidth(int columnIndex) override;
@@ -102,6 +104,8 @@ namespace umbriel {
     bool setHeightFraction(View* view, double fraction) override;
 
   private:
+    std::unique_ptr<ResizeGrab> beginResize(View* view, uint32_t edges, bool clampToVisible);
+
     struct Split {
       Node* node = nullptr;
       bool first = false;

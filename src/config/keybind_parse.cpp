@@ -637,6 +637,8 @@ namespace umbriel {
         {"window-move-to-workspace-silent-previous", "", "Move the focused window to the previous workspace silently",
          KeybindAction::WindowMoveToWorkspaceSilentPrevious},
         {"window-move-up", "", "Move up in its column, or a float to the top edge", KeybindAction::WindowMoveUp},
+        {"window-resize-split", "<dx> <dy>", "Move an adjacent tile divider by logical pixels",
+         KeybindAction::WindowResizeSplit, ActionArgKind::SplitResize},
         {"window-restore-from-scratchpad", "[<scratchpad>]", "Return a scratchpad window to its saved workspace",
          KeybindAction::WindowRestoreFromScratchpad, ActionArgKind::OptionalScratchpad},
         {"window-restore-minimized", "", "Restore the latest minimized window on this workspace",
@@ -1035,6 +1037,17 @@ namespace umbriel {
           return std::nullopt;
         }
         return FractionArg{.fraction = *delta};
+      }
+      case ActionArgKind::SplitResize: {
+        SplitResizeArg arg;
+        if (words.size() != 2
+            || words[0].starts_with("+-")
+            || words[1].starts_with("+-")
+            || !parseSignedPixels(words[0], arg.deltaX)
+            || !parseSignedPixels(words[1], arg.deltaY)) {
+          return std::nullopt;
+        }
+        return arg;
       }
       case ActionArgKind::Workspace:
       case ActionArgKind::WorkspaceSwitch:
