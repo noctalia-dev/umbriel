@@ -281,7 +281,7 @@ namespace umbriel {
     }
     wlr_keyboard* keyboard = wlr_seat_get_keyboard(m_seat);
     if (client == nullptr
-        || client == m_seat->keyboard_state.focused_client
+        || (client == m_seat->keyboard_state.focused_client && (clear || pointerDrag(m_seat) == nullptr))
         || (!clear && (keyboard == nullptr || keyboard->keymap == nullptr))) {
       return;
     }
