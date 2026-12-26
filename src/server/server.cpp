@@ -1015,6 +1015,19 @@ namespace umbriel {
   }
 
   bool Server::start(const char* startupCmd) {
+    const std::string desktopId = std::getenv("UMBRIEL_DESKTOP_ID") ?: "";
+    unsetenv("UMBRIEL_DESKTOP_ID");
+    unsetenv("UMBRIEL_DESKTOP_CONFIG");
+    if (!desktopId.empty()
+        && (desktopId == "umbriel"
+            || desktopId.size() > 63
+            || desktopId.front() < 'a'
+            || desktopId.front() > 'z'
+            || desktopId.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos)) {
+      kLog.error("invalid UMBRIEL_DESKTOP_ID");
+      return false;
+    }
+
     ServiceReadyPipe dinitReady("UMBRIEL_DINIT_READY_FD");
     if (!m_nested && dinitReady.present()) {
       if (!dinitReady.valid()) {
@@ -1073,7 +1086,8 @@ namespace umbriel {
       m_systemctlExecutable = resolveExecutable("systemctl");
       m_systemdControlEnvironment = captureSystemdControlEnvironment();
       const std::string ownerUnit = currentSystemdUnit();
-      m_sessionShutdownAvailable = ownerUnit == "umbriel.service" && !m_systemctlExecutable.empty();
+      const std::string expectedUnit = desktopId.empty() ? "umbriel.service" : "umbriel@" + desktopId + ".service";
+      m_sessionShutdownAvailable = ownerUnit == expectedUnit && !m_systemctlExecutable.empty();
       if (m_systemdRunExecutable.empty()) {
         kLog.warn("application scope isolation unavailable: systemd-run was not found on PATH");
       } else if (ownerUnit.empty()) {
@@ -1108,8 +1122,8 @@ namespace umbriel {
         (std::string(std::getenv("XDG_RUNTIME_DIR") ?: "") + "/umbriel-" + m_socketName + ".sock").c_str(), true
     );
     m_ipc = std::make_unique<Ipc>(*this, m_socketName);
-    setenv("XDG_CURRENT_DESKTOP", "umbriel", 1);
-    setenv("XDG_SESSION_DESKTOP", "umbriel", 1);
+    setenv("XDG_CURRENT_DESKTOP", desktopId.empty() ? "umbriel" : (desktopId + ":umbriel").c_str(), 1);
+    setenv("XDG_SESSION_DESKTOP", desktopId.empty() ? "umbriel" : desktopId.c_str(), 1);
     setenv("XDG_SESSION_TYPE", "wayland", 1);
 
     // Export cursor settings so X11 clients and toolkit clients pick up the
