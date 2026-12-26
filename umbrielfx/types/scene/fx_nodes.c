@@ -66,7 +66,7 @@ static int smooth_corner_extent(int radius, const struct wlr_box* size) {
 
 // Use one bar of apply_clip_region's transparent cross to keep damage simple.
 // For a short rounded hole only the vertical bar may fit.
-static struct wlr_box border_color_interior(struct wlr_scene_border* border, int x, int y) {
+struct wlr_box scene_border_interior(struct wlr_scene_border* border, int x, int y) {
   struct wlr_box strip = border->clipped_region.area;
   const struct fx_corner_radii r = border->clipped_region.corners;
   const int top = smooth_corner_extent(MAX(r.top_left, r.top_right), &strip);
@@ -111,10 +111,14 @@ void wlr_scene_border_set_colors(
   memcpy(border->outer_color, outer_color, sizeof(border->outer_color));
 
   // Recoloring a border changes neither occlusion nor output membership. A batch
-  // has stale visibility, though, and an effect can draw beyond the ring.
+  // has stale visibility, though, and an effect can draw beyond the ring. A
+  // border effect alone never draws inside the hole.
   struct wlr_scene_node* node = &border->node;
   struct wlr_scene* scene = scene_node_get_root(node);
   const struct scene_effects* effects = scene_effects_get(scene, false);
+  if (scene->update_batch_depth == 0 && effects != NULL && scene_border_effect_recolor(border)) {
+    return;
+  }
   if (scene->update_batch_depth > 0
       || (effects != NULL && !wl_list_empty(&effects->animations) && effect_over_node(node) != NULL)) {
     scene_node_update(node, NULL);
@@ -127,7 +131,7 @@ void wlr_scene_border_set_colors(
     return;
   }
 
-  const struct wlr_box strip = border_color_interior(border, x, y);
+  const struct wlr_box strip = scene_border_interior(border, x, y);
   if (wlr_box_empty(&strip)) {
     scene_damage_outputs(scene, &node->visible);
     return;

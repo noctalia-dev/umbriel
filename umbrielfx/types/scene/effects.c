@@ -537,10 +537,49 @@ int wlr_scene_node_animation_expand(struct wlr_scene_node* node) {
   struct scene_animation* animation = scene_animation_get(node);
   return animation != NULL ? animation_expand(animation) : 0;
 }
+struct wlr_box animation_effect_interior(const struct scene_animation* animation) {
+  const struct wlr_box none = {0};
+  const struct fx_effect_shader* shader = animation->shaders[FX_SLOT_BORDER_EFFECT];
+  if (shader == NULL
+      || shader->kind != FX_EFFECT_BORDER
+      || shader->pass_count > 0
+      || fx_effect_shader_uses_history(shader)
+      || shader->uses_blur
+      || animation->light != NULL
+      || animation->isolation_group != NULL) {
+    return none;
+  }
+  for (unsigned slot = 0; slot < FX_ANIMATION_SLOTS; slot++) {
+    if (slot != FX_SLOT_BORDER_EFFECT && animation->shaders[slot] != NULL) {
+      return none;
+    }
+  }
+  struct wlr_scene_node* node = animation->node;
+  if (node->type == WLR_SCENE_NODE_TREE) {
+    struct wlr_scene_node* only = NULL;
+    struct wlr_scene_node* child;
+    wl_list_for_each(child, &wlr_scene_tree_from_node(node)->children, link) {
+      if (child->enabled) {
+        if (only != NULL || scene_animation_get(child) != NULL) {
+          return none;
+        }
+        only = child;
+      }
+    }
+    node = only;
+  }
+  int x, y;
+  if (node == NULL || node->type != WLR_SCENE_NODE_BORDER || !wlr_scene_node_coords(node, &x, &y)) {
+    return none;
+  }
+  return scene_border_interior(wlr_scene_border_from_node(node), x, y);
+}
+
 // Damages the node's drawn bounds, including any expand margin, on every
 // output. Persistent effects change only what they draw. `min_expand` keeps
-// a margin the node's slots drew before they changed.
-static void scene_effect_damage(struct wlr_scene_node* node, int min_expand) {
+// a margin the node's slots drew before they changed. `skip_interior` leaves
+// out what a border effect never draws, for a change of its parameters alone.
+static void scene_effect_damage(struct wlr_scene_node* node, int min_expand, bool skip_interior) {
   int x, y;
   if (!wlr_scene_node_coords(node, &x, &y)) {
     return;
@@ -562,14 +601,35 @@ static void scene_effect_damage(struct wlr_scene_node* node, int min_expand) {
   if (!pixman_region32_empty(&bounds)) {
     scene_node_note_update(node);
   }
+  if (animation != NULL && skip_interior) {
+    const struct wlr_box interior = animation_effect_interior(animation);
+    pixman_region32_t skipped;
+    pixman_region32_init_rect(&skipped, interior.x, interior.y, interior.width, interior.height);
+    pixman_region32_subtract(&bounds, &bounds, &skipped);
+    pixman_region32_fini(&skipped);
+  }
   scene_damage_outputs(scene_node_get_root(node), &bounds);
   pixman_region32_fini(&bounds);
+}
+
+bool scene_border_effect_recolor(struct wlr_scene_border* border) {
+  struct scene_animation* animation = effect_over_node(&border->node);
+  if (animation == NULL) {
+    return false;
+  }
+  const struct wlr_box interior = animation_effect_interior(animation);
+  struct wlr_scene_tree* parent = animation->node->parent;
+  if (wlr_box_empty(&interior) || (parent != NULL && effect_over_node(&parent->node) != NULL)) {
+    return false;
+  }
+  scene_effect_damage(animation->node, 0, true);
+  return true;
 }
 
 static void scene_effect_damage_subtree(struct wlr_scene_node* node) {
   struct scene_animation* animation = scene_animation_get(node);
   if (animation != NULL) {
-    scene_effect_damage(node, animation_expand(animation));
+    scene_effect_damage(node, animation_expand(animation), false);
   }
   if (node->type != WLR_SCENE_NODE_TREE) {
     return;
@@ -749,7 +809,7 @@ void wlr_scene_node_set_animation(
     scene_light_sync(effects, animation);
   }
   if (!populated) {
-    scene_effect_damage(node, previous_expand);
+    scene_effect_damage(node, previous_expand, false);
     scene_animation_destroy(&animation->addon);
     if (!was_transient) {
       scene_node_update(node, NULL);
@@ -763,10 +823,10 @@ void wlr_scene_node_set_animation(
     // Bounded slots fall through: their program only reads and writes texels inside the node.
     scene_node_update(&scene->tree.node, NULL);
   } else if (presence_changed) {
-    scene_effect_damage(node, previous_expand);
+    scene_effect_damage(node, previous_expand, false);
     scene_node_update(node, NULL);
   } else {
-    scene_effect_damage(node, previous_expand);
+    scene_effect_damage(node, previous_expand, previous == shader);
   }
 }
 
@@ -776,7 +836,7 @@ void wlr_scene_node_clear_animations(struct wlr_scene_node* node) {
     scene_node_note_update(node);
     const bool transient = animation->transient;
     if (!transient) {
-      scene_effect_damage(node, 0);
+      scene_effect_damage(node, 0, false);
     }
     scene_animation_destroy(&animation->addon);
     if (transient) {

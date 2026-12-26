@@ -68,6 +68,8 @@ void fx_effect_shader_bind_parameters(
     struct fx_effect_shader* shader, const struct fx_animation_parameters* parameters
 );
 bool fx_effect_shader_uses_history(const struct fx_effect_shader* shader);
+// Whether the program reads the capture of the content it applies to.
+bool fx_effect_shader_samples_input(const struct fx_effect_shader* shader);
 // Whether the program's result depends only on its capture, geometry and parameters: it reads
 // neither its previous result nor the audio spectrum, so an unchanged input reproduces it.
 bool fx_effect_shader_cacheable(const struct fx_effect_shader* shader);

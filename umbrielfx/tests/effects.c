@@ -2248,6 +2248,186 @@ static bool test_border_color_smooth_corner(struct fixture* fixture) {
   return ok;
 }
 
+// Smooth corners bend the hole's edge well past the radius. The effect keeps
+// that ink: a clear sibling draws nothing but turns the hole off, for a
+// reference that fills the whole box.
+static bool test_border_effect_smooth_corner(struct fixture* fixture) {
+  const float white[4] = {1, 1, 1, 1}, green[4] = {0, 1, 0, 1}, clear[4] = {0};
+  struct fx_effect_shader* program = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_BORDER, "vec4 border(vec2 uv) { return vec4(1.0, 0.0, 0.0, 1.0); }", "smooth-corner"
+  );
+  struct wlr_swapchain* swapchain = create_swapchain(fixture);
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+  wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, green);
+  struct wlr_scene_tree* tree = wlr_scene_tree_create(&scene->tree);
+  // The output shows the left edge from just above the end of the corner's radius.
+  wlr_scene_node_set_position(&tree->node, 2, -20);
+  struct wlr_scene_border* border = wlr_scene_border_create(tree, white, white);
+  const struct clipped_region hole = {.area = {1, 1, 98, 98}, .corners = {24, 24, 24, 24}};
+  wlr_scene_border_set_geometry(border, 100, 100, 1, 0, hole, corner_radii_none(), corner_radii_none());
+  const struct fx_animation_parameters parameters = {.progress = 1, .linear_progress = 1, .direction = 1, .expand = 1};
+  wlr_scene_node_set_animation(&tree->node, FX_SLOT_BORDER_EFFECT, program, &parameters);
+  bool ok = check(program != NULL && swapchain != NULL, "smooth corner fixture");
+  uint8_t pixels[2][TEST_HEIGHT][TEST_WIDTH][4];
+  for (int whole = 0; ok && whole < 2; ++whole) {
+    if (whole) {
+      wlr_scene_rect_create(tree, 2, 2, clear);
+    }
+    ok &= warm_up(output, swapchain);
+    wlr_scene_output_damage_whole_for_test(output);
+    struct wlr_output_state state;
+    struct wlr_buffer* buffer = render_frame(output, swapchain, &state);
+    ok &= check(
+        buffer != NULL && read_buffer(fixture, buffer, DRM_FORMAT_ARGB8888, TEST_WIDTH * 4, pixels[whole]),
+        "smooth corner frame"
+    );
+    wlr_buffer_unlock(buffer);
+    wlr_output_state_finish(&state);
+  }
+  ok = ok && check(memcmp(pixels[0], pixels[1], sizeof(pixels[0])) == 0, "the ring keeps its smooth corners");
+  wlr_scene_node_destroy(&scene->tree.node);
+  wlr_swapchain_destroy(swapchain);
+  fx_effect_shader_unref(program);
+  return ok;
+}
+
+// A border program's result is cut out of the client hole, so a parameter or
+// color change repaints the ring and its margin only, and client damage inside the
+// hole neither grows nor runs the program. Programs that read their previous
+// result and trees with more than the border keep the whole box.
+static bool test_border_effect_ring_damage(struct fixture* fixture) {
+  const struct {
+    float scale;
+    enum wl_output_transform transform;
+    struct fx_corner_radii corners;
+    bool feedback, sibling;
+    bool expect_damage;
+  } cases[] = {
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, {0}, false, false, false},
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, {1, 1, 1, 1}, false, false, false},
+      {1.25f, WL_OUTPUT_TRANSFORM_90, {.bottom_right = 1}, false, false, false},
+      {4.0f / 3.0f, WL_OUTPUT_TRANSFORM_270, {.top_left = 1}, false, false, false},
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, {8, 8, 8, 8}, false, false, true},
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, {0}, true, false, true},
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, {0}, false, true, true},
+  };
+  const float white[4] = {1, 1, 1, 1}, green[4] = {0, 1, 0, 1}, red[4] = {1, 0, 0, 1}, clear[4] = {0};
+  struct fx_effect_shader* plain = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_BORDER,
+      "uniform float level;\nvec4 border(vec2 uv) { return vec4(level, umbriel_sample(uv).g * 0.5, uv.x, 1.0); }",
+      "ring-damage"
+  );
+  struct fx_effect_shader* feedback = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_BORDER,
+      "uniform float level;\n"
+      "vec4 border(vec2 uv) { return vec4(level, 0.0, min(umbriel_sample_previous(uv).b, 0.0), 1.0); }",
+      "ring-damage-feedback"
+  );
+  bool ok = check(plain != NULL && feedback != NULL, "ring damage programs compile");
+  for (size_t i = 0; ok && i < sizeof(cases) / sizeof(cases[0]); ++i) {
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    wlr_output_state_set_scale(&state, cases[i].scale);
+    wlr_output_state_set_transform(&state, cases[i].transform);
+    ok &= check(wlr_output_commit_state(fixture->output, &state), "ring damage output configuration commits");
+    wlr_output_state_finish(&state);
+    struct wlr_swapchain* swapchain = create_swapchain(fixture);
+    if (!check(swapchain != NULL, "ring damage swapchain")) {
+      ok = false;
+      break;
+    }
+    struct wlr_scene* scene = wlr_scene_create();
+    struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+    struct wlr_scene_rect* client = wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, green);
+    struct wlr_scene_tree* tree = wlr_scene_tree_create(&scene->tree);
+    wlr_scene_node_set_position(&tree->node, 1, 1);
+    struct wlr_scene_border* border = wlr_scene_border_create(tree, white, white);
+    const struct clipped_region hole = {.area = {1, 1, 8, 8}, .corners = cases[i].corners};
+    wlr_scene_border_set_geometry(border, 10, 10, 1, 0, hole, corner_radii_none(), corner_radii_none());
+    if (cases[i].sibling) {
+      wlr_scene_rect_create(tree, 2, 2, clear);
+    }
+    struct fx_effect_shader* program = cases[i].feedback ? feedback : plain;
+    struct fx_animation_parameters parameters = {.progress = 1, .linear_progress = 1, .direction = 1, .expand = 1};
+    struct fx_uniform* level = fx_parameters_add_uniform(&parameters, "level", FX_UNIFORM_FLOAT, 1);
+    wlr_scene_node_set_animation(&tree->node, FX_SLOT_BORDER_EFFECT, program, &parameters);
+    ok &= warm_up(output, swapchain);
+
+    // Parameter changes, border recolors, then damage inside the hole, against a full repaint each time.
+    for (int step = 0; ok && step < 7; ++step) {
+      if (step < 3) {
+        level->floats[0] = (step + 1) / 3.0f;
+        wlr_scene_node_set_animation(&tree->node, FX_SLOT_BORDER_EFFECT, program, &parameters);
+      } else if (step < 5) {
+        wlr_scene_border_set_colors(border, step == 3 ? red : white, step == 3 ? red : white);
+      } else {
+        wlr_scene_rect_set_color(client, step == 5 ? red : green);
+      }
+      uint8_t pixels[TEST_HEIGHT][TEST_WIDTH][4], full[TEST_HEIGHT][TEST_WIDTH][4];
+      struct wlr_buffer* buffer = render_frame(output, swapchain, &state);
+      ok &= check(
+          buffer != NULL && read_buffer(fixture, buffer, DRM_FORMAT_ARGB8888, TEST_WIDTH * 4, pixels),
+          "incremental ring frame"
+      );
+      if (ok && step < 5) {
+        struct wlr_box probe = {(int)(6 * cases[i].scale), (int)(6 * cases[i].scale), 1, 1};
+        wlr_box_transform(&probe, &probe, wlr_output_transform_invert(cases[i].transform), TEST_WIDTH, TEST_HEIGHT);
+        ok &= check(
+            pixman_region32_contains_point(&state.damage, probe.x, probe.y, NULL) == cases[i].expect_damage,
+            "an effect frame skips only a safe interior"
+        );
+      }
+      wlr_buffer_unlock(buffer);
+      wlr_output_state_finish(&state);
+      wlr_scene_output_damage_whole_for_test(output);
+      buffer = render_frame(output, swapchain, &state);
+      ok &= check(
+          buffer != NULL
+              && read_buffer(fixture, buffer, DRM_FORMAT_ARGB8888, TEST_WIDTH * 4, full)
+              && memcmp(pixels, full, sizeof(full)) == 0,
+          "incremental ring pixels match a full repaint"
+      );
+      wlr_buffer_unlock(buffer);
+      wlr_output_state_finish(&state);
+    }
+    // Every pixel the program may draw survives a move by part of a pixel. A clear sibling draws nothing but turns
+    // the hole off, for a reference that fills the whole box.
+    for (int step = 0; ok && step < 8; ++step) {
+      wlr_scene_node_set_position(&tree->node, 1 + step / 4, 1);
+      wlr_scene_node_set_fractional_transform(&tree->node, (step % 4) * 0.25 - 0.5, 0.375, 1, 1);
+      uint8_t pixels[TEST_HEIGHT][TEST_WIDTH][4], whole[TEST_HEIGHT][TEST_WIDTH][4];
+      struct wlr_buffer* buffer = render_frame(output, swapchain, &state);
+      ok &= check(
+          buffer != NULL && read_buffer(fixture, buffer, DRM_FORMAT_ARGB8888, TEST_WIDTH * 4, pixels),
+          "moved ring frame"
+      );
+      wlr_buffer_unlock(buffer);
+      wlr_output_state_finish(&state);
+      struct wlr_scene_rect* sibling = wlr_scene_rect_create(tree, 2, 2, clear);
+      wlr_scene_output_damage_whole_for_test(output);
+      buffer = render_frame(output, swapchain, &state);
+      ok &= check(
+          buffer != NULL
+              && read_buffer(fixture, buffer, DRM_FORMAT_ARGB8888, TEST_WIDTH * 4, whole)
+              && memcmp(pixels, whole, sizeof(whole)) == 0,
+          "a moved ring draws what filling the whole box draws"
+      );
+      wlr_buffer_unlock(buffer);
+      wlr_output_state_finish(&state);
+      wlr_scene_node_destroy(&sibling->node);
+    }
+    wlr_scene_node_destroy(&scene->tree.node);
+    wlr_swapchain_destroy(swapchain);
+    if (!ok) {
+      fprintf(stderr, "border effect ring case %zu failed\n", i);
+    }
+  }
+  fx_effect_shader_unref(feedback);
+  fx_effect_shader_unref(plain);
+  return ok;
+}
+
 // Shader inputs cover their destination even when a capture draws only part of it.
 static bool test_clipped_backdrop(struct fixture* fixture) {
   const float green[4] = {0, 1, 0, 1}, red[4] = {1, 0, 0, 1};
@@ -4962,6 +5142,8 @@ int main(int argc, char* argv[]) {
     ok = test_blur_bounds(&fixture);
     ok &= test_glass_inputs(&fixture);
     ok &= test_clipped_backdrop(&fixture);
+  } else if (strcmp(argv[1], "border-effect-ring-damage") == 0) {
+    ok = test_border_effect_ring_damage(&fixture) && test_border_effect_smooth_corner(&fixture);
   } else if (strcmp(argv[1], "border-color-damage") == 0) {
     ok = test_border_color_damage(&fixture) && test_border_color_smooth_corner(&fixture);
   } else if (strcmp(argv[1], "border-geometry") == 0) {

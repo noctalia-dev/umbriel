@@ -828,6 +828,22 @@ static void stencil_mask_fini(void) {
   glDisable(GL_STENCIL_TEST);
 }
 
+static uint64_t clipped_area(const struct wlr_box* box, const pixman_region32_t* clip) {
+  pixman_region32_t region;
+  pixman_region32_init_rect(&region, box->x, box->y, box->width, box->height);
+  if (clip != NULL) {
+    pixman_region32_intersect(&region, &region, clip);
+  }
+  int count;
+  const pixman_box32_t* rects = pixman_region32_rectangles(&region, &count);
+  uint64_t area = 0;
+  for (int i = 0; i < count; i++) {
+    area += (uint64_t)(rects[i].x2 - rects[i].x1) * (uint64_t)(rects[i].y2 - rects[i].y1);
+  }
+  pixman_region32_fini(&region);
+  return area;
+}
+
 static void render(const struct wlr_box* box, const pixman_region32_t* clip, GLint attrib) {
   pixman_region32_t region;
   pixman_region32_init_rect(&region, box->x, box->y, box->width, box->height);
@@ -1228,6 +1244,7 @@ static void draw_animation_texture(
   if (mark_updated) {
     render_pass_mark_updated(pass, box, clip);
   }
+  pass->buffer->renderer->stats.effect_pixels += clipped_area(box, clip);
   render(box, clip, shader->position);
   if (shader->audio_tex >= 0) {
     glActiveTexture(GL_TEXTURE3);
@@ -1656,7 +1673,9 @@ static void effect_composite(
   }
   const bool write_history =
       update_history && !(parameters->freeze_history && output_history != NULL && output_history->valid);
+  // Only a program that reads its previous frame, or a result worth keeping, needs a buffer of its own.
   if (output_history != NULL
+      && (shader->previous_tex >= 0 || cache_result)
       && write_history
       && !output_history->allocation_failed
       && box->width > 0
