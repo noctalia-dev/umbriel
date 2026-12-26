@@ -345,7 +345,7 @@ tint = "#FFFFFF0F"
 | Key          | Range       | Effect                                                                                                                           |
 | ------------ | ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `refraction` | −128 to 128 | Displacement in logical pixels at the edge. Positive values sample toward the center and negative values sample beyond the edge. |
-| `bezel`      | 1 to 256    | Width of the curved edge in logical pixels. On narrow surfaces the width and displacement scale down together.                   |
+| `bezel`      | 1 to 256    | Width of the curved edge in logical pixels. Opposing bezels cancel at the center and retain full displacement at the edges.      |
 | `dispersion` | 0 to 1      | Separate the red and blue samples. Set to zero for no color fringe.                                                              |
 | `highlight`  | 0 to 1      | Strength of directional light on the rim.                                                                                        |
 | `outline`    | 0 to 1      | Strength of a uniform line one logical pixel wide.                                                                               |
