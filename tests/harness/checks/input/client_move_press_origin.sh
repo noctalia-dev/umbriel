@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Client moves count motion before the request, and an already crossed threshold promotes without another event.
+# Drags run down: sideways, a scrolling tile's title bar drag pans the strip instead (layout/title_bar_pan).
 set -euo pipefail
 source "$(dirname "$UMBRIEL_HARNESS_LIB")/title_bar.sh"
 cat >>"$UMBRIEL_CONFIG" <<'CONFIG'
@@ -62,11 +63,11 @@ for scale in 1 2; do
         after=13
       fi
       pointer_hold "$width" "$height" move "$pointer_x" "$pointer_y" press 272 -- \
-        move "$((pointer_x + distance))" "$pointer_y" mark requested hold \
-        move "$((pointer_x + after))" "$pointer_y" mark continued hold release 272
+        move "$pointer_x" "$((pointer_y + distance))" mark requested hold \
+        move "$pointer_x" "$((pointer_y + after))" mark continued hold release 272
       before_box=$(content_box "$title-before")
       pointer_step requested
-      pointer_x=$((pointer_x + distance))
+      pointer_y=$((pointer_y + distance))
       await_lines "$log" move-requested 1 0.025
       await_lines "$log" pointer-leave 1 0.025
       requested=$(cursor_shot "$title-requested")
@@ -86,7 +87,7 @@ for scale in 1 2; do
         }
       fi
       pointer_step continued
-      pointer_x=$((pointer_x + after - distance))
+      pointer_y=$((pointer_y + after - distance))
       continued=$(cursor_shot "$title-continued")
       ! same_shot "$continued" "$normal" || {
         echo "$title: the move applied a second drag threshold"
@@ -94,9 +95,9 @@ for scale in 1 2; do
       }
       read -r bx by bw bh <<<"$before_box"
       read -r ax ay aw ah < <(content_box "$title-moved")
-      expected_x=$((bx + (after - distance) * scale))
-      [[ "$ax $ay $aw $ah" == "$expected_x $by $bw $bh" ]] || {
-        echo "$title: continued drag lost the pointer grip: $ax,$ay ${aw}x$ah, expected $expected_x,$by ${bw}x$bh"
+      expected_y=$((by + (after - distance) * scale))
+      [[ "$ax $ay $aw $ah" == "$bx $expected_y $bw $bh" ]] || {
+        echo "$title: continued drag lost the pointer grip: $ax,$ay ${aw}x$ah, expected $bx,$expected_y ${bw}x$bh"
         exit 1
       }
       pointer_release

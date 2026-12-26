@@ -51,6 +51,8 @@ A workspace rule can override both global and output defaults. Reloading these s
 
 When focus moves to a hidden column, Umbriel scrolls just far enough to reveal it. A window that opens without taking focus does not scroll the strip to itself, even when a rule opens it fullscreen or maximized to edges. Dragged windows show an insertion preview and can be dropped into a new or existing column.
 
+Dragging a tiled window's title bar, Umbriel's or the one the application draws, pans the strip when the drag starts along the scrolling axis, and settles like a three-finger swipe on release. A drag that starts across the axis moves the window instead, as does Mod+left-drag in any direction.
+
 During an application drag-and-drop operation, holding the pointer near either edge of the scrolling axis reveals offscreen columns after a short delay. The strip moves faster as the pointer approaches the edge, and stops when the pointer moves away or the drag ends. A window revealed beneath a stationary pointer becomes the active drop target, so the file or other payload can be dropped without extra pointer motion. Dropping onto that window focuses it even when `follows_mouse` is `"off"`.
 
 Rearranging a tiled window by dragging it (Mod+left-click or its tab) pans the strip the same way, reaching columns beyond the current scroll extent. The trigger zone, delay, and speed are set in [Drag edge scroll](pointer-and-focus.md#drag-edge-scroll).
