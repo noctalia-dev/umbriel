@@ -4436,6 +4436,111 @@ static bool test_corner_shape(struct fixture* fixture) {
   return ok;
 }
 
+static struct wlr_buffer* render_rounded_texture(
+    struct fixture* fixture, struct wlr_texture* texture, struct fx_corner_fradii corners, struct clipped_fregion clip
+) {
+  struct wlr_buffer* target = create_output_buffer(fixture, DRM_FORMAT_ARGB8888, TEST_WIDTH, TEST_HEIGHT);
+  struct wlr_render_pass* pass =
+      target != NULL ? wlr_renderer_begin_buffer_pass(fixture->renderer, target, NULL) : NULL;
+  if (!check(pass != NULL, "rounded texture pass")) {
+    wlr_buffer_drop(target);
+    return NULL;
+  }
+  const struct wlr_box box = {.width = TEST_WIDTH, .height = TEST_HEIGHT};
+  wlr_render_pass_add_rect(
+      pass, &(struct wlr_render_rect_options){.box = box, .color = {.a = 1}, .blend_mode = WLR_RENDER_BLEND_MODE_NONE}
+  );
+  if (texture != NULL) {
+    fx_render_pass_add_texture(
+        fx_get_render_pass(pass),
+        &(struct fx_render_texture_options){
+            .base = {.texture = texture, .dst_box = box}, .corners = corners, .clipped_region = clip
+        }
+    );
+  } else {
+    fx_render_pass_add_rounded_rect(
+        fx_get_render_pass(pass),
+        &(struct fx_render_rounded_rect_options){
+            .base = {.box = box, .color = {.r = 1, .a = 1}}, .corners = corners, .clipped_region = clip
+        }
+    );
+  }
+  if (!check(wlr_render_pass_submit(pass), "rounded texture submits")) {
+    wlr_buffer_drop(target);
+    return NULL;
+  }
+  return target;
+}
+
+// A rounded texture matches a rounded rect of the same shape, and runs the rounding shader at its corners alone.
+static bool test_rounded_texture(struct fixture* fixture) {
+  struct wlr_buffer* source = create_output_buffer(fixture, DRM_FORMAT_ARGB8888, TEST_WIDTH, TEST_HEIGHT);
+  struct wlr_render_pass* paint =
+      source != NULL ? wlr_renderer_begin_buffer_pass(fixture->renderer, source, NULL) : NULL;
+  if (!check(paint != NULL, "rounded texture source")) {
+    wlr_buffer_drop(source);
+    return false;
+  }
+  wlr_render_pass_add_rect(
+      paint,
+      &(struct wlr_render_rect_options){.box = {.width = TEST_WIDTH, .height = TEST_HEIGHT}, .color = {.r = 1, .a = 1}}
+  );
+  bool ok = check(wlr_render_pass_submit(paint), "rounded texture source renders");
+  struct wlr_texture* texture = wlr_texture_from_buffer(fixture->renderer, source);
+  ok &= check(texture != NULL, "rounded texture imports");
+
+  // Radii of 2 and 1 bend over 4 and 2 pixels.
+  const struct fx_corner_fradii outer = {2, 2, 2, 2}, inner = {1, 1, 1, 1};
+  const struct wlr_box area = {4, 4, 8, 8};
+  const struct {
+    struct fx_corner_fradii corners;
+    struct clipped_fregion clip;
+    int plain_pixels;
+  } cases[] = {
+      {outer, {0}, 16 * 16 - 4 * 4 * 4},
+      {{.top_left = 2}, {0}, 16 * 16 - 4 * 4},
+      {{0}, {.area = area, .corners = inner}, 16 * 16 - 8 * 8},
+      {{0}, {.area = area, .corners = inner, .inside = true}, 8 * 8 - 4 * 2 * 2},
+      {outer, {.area = area, .corners = inner}, 16 * 16 - 8 * 8 - 4 * 4 * 4},
+  };
+  const size_t case_count = sizeof(cases) / sizeof(cases[0]);
+  struct tex_shader* rounding = &fx_get_renderer(fixture->renderer)->shaders.tex_effects_rgba;
+  const GLint alpha = rounding->alpha;
+  // Its alpha uniform still holds the initial 0, so the rounding shader draws nothing until it is set.
+  rounding->alpha = -1;
+  for (size_t i = 0; ok && i < case_count; ++i) {
+    struct wlr_buffer* frame = render_rounded_texture(fixture, texture, cases[i].corners, cases[i].clip);
+    int plain_pixels = 0;
+    for (int y = 0; frame != NULL && y < TEST_HEIGHT; ++y) {
+      for (int x = 0; x < TEST_WIDTH; ++x) {
+        uint8_t pixel[4];
+        ok &= fixture_read_pixel(fixture, frame, x, y, pixel);
+        plain_pixels += pixel[2] == 255;
+      }
+    }
+    ok &= check(plain_pixels == cases[i].plain_pixels, "only the corners run the rounding shader");
+    wlr_buffer_drop(frame);
+  }
+  rounding->alpha = alpha;
+  for (size_t i = 0; ok && i < case_count; ++i) {
+    struct wlr_buffer* frame = render_rounded_texture(fixture, texture, cases[i].corners, cases[i].clip);
+    struct wlr_buffer* expected = render_rounded_texture(fixture, NULL, cases[i].corners, cases[i].clip);
+    ok &= frame != NULL && expected != NULL;
+    for (int y = 0; ok && y < TEST_HEIGHT; ++y) {
+      for (int x = 0; x < TEST_WIDTH; ++x) {
+        uint8_t pixel[4], want[4];
+        ok &= fixture_read_pixel(fixture, frame, x, y, pixel) && fixture_read_pixel(fixture, expected, x, y, want);
+        ok &= check(abs(pixel[2] - want[2]) <= 1, "a rounded texture matches a rounded rect");
+      }
+    }
+    wlr_buffer_drop(frame);
+    wlr_buffer_drop(expected);
+  }
+  wlr_texture_destroy(texture);
+  wlr_buffer_drop(source);
+  return ok;
+}
+
 static bool test_audio_inputs(struct fixture* fixture) {
   struct wlr_output* second = wlr_headless_add_output(fixture->backend, TEST_WIDTH, TEST_HEIGHT);
   if (!check(second != NULL, "second audio output")) {
@@ -4958,6 +5063,8 @@ int main(int argc, char* argv[]) {
     ok = test_in_place_shape(&fixture);
   } else if (strcmp(argv[1], "corner-shape") == 0) {
     ok = test_corner_shape(&fixture);
+  } else if (strcmp(argv[1], "rounded-texture") == 0) {
+    ok = test_rounded_texture(&fixture);
   } else if (strcmp(argv[1], "repeat-frame") == 0) {
     ok = test_repeat_frame(&fixture);
   } else if (strcmp(argv[1], "repeat-frame-scratch") == 0) {

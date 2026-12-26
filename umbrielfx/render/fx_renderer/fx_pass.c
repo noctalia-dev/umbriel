@@ -2531,7 +2531,10 @@ get_or_create_lut_texture(struct fx_renderer* renderer, struct wlr_color_transfo
   return lut;
 }
 
-void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct fx_render_texture_options* fx_options) {
+static void draw_texture(
+    struct fx_gles_render_pass* pass, const struct fx_render_texture_options* fx_options,
+    const pixman_region32_t* clip_region
+) {
   const struct wlr_render_texture_options* options = &fx_options->base;
   struct fx_renderer* renderer = pass->buffer->renderer;
   struct fx_texture* texture = fx_get_texture(options->texture);
@@ -2637,24 +2640,7 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
   TRACY_ZONE_TEXT_f("Has Alpha: %d", has_alpha);
   setup_blending(!has_alpha ? WLR_RENDER_BLEND_MODE_NONE : options->blend_mode);
 
-  pixman_region32_t clip_region;
-  if (options->clip) {
-    pixman_region32_init(&clip_region);
-    pixman_region32_copy(&clip_region, options->clip);
-  } else {
-    pixman_region32_init_rect(&clip_region, dst_box.x, dst_box.y, dst_box.width, dst_box.height);
-  }
-  if (!fx_corner_fradii_is_empty(&fx_options->corners)) {
-    // Corner antialiasing extends outside the rounding rectangle. A corner
-    // box inside a larger texture must still confine content to its raster edges.
-    pixman_region32_intersect_rect(
-        &clip_region, &clip_region, clip_box->x, clip_box->y, clip_box->width, clip_box->height
-    );
-  }
-  const struct wlr_box clipped_region_box = fx_options->clipped_region.area;
-  struct fx_corner_fradii clipped_region_corners = fx_options->clipped_region.corners;
-  apply_clip_region(&clip_region, &clipped_region_box, &clipped_region_corners, fx_options->clipped_region.inside);
-  render_pass_mark_updated(pass, &dst_box, &clip_region);
+  render_pass_mark_updated(pass, &dst_box, clip_region);
 
   glUseProgram(shader->program);
 
@@ -2747,6 +2733,8 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
 
   if (use_effects) {
     struct fx_corner_fradii corners = fx_options->corners;
+    const struct wlr_box clipped_region_box = fx_options->clipped_region.area;
+    struct fx_corner_fradii clipped_region_corners = fx_options->clipped_region.corners;
 
     glUniform2f(shader->effects.size, clip_box->width, clip_box->height);
     glUniform2f(shader->effects.position, clip_box->x, clip_box->y);
@@ -2778,8 +2766,7 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
     set_tex_matrix(shader->tex_proj, options->transform, &src_fbox);
   }
 
-  render(&dst_box, &clip_region, shader->pos_attrib);
-  pixman_region32_fini(&clip_region);
+  render(&dst_box, clip_region, shader->pos_attrib);
 
   glBindTexture(texture->target, 0);
   if (source_lut != NULL) {
@@ -2790,6 +2777,63 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
 
   pop_fx_debug(renderer);
   TRACY_BOTH_ZONES_END;
+}
+
+// Adds the part of region under the box's rounded corners to corner_region.
+static void collect_corners(
+    pixman_region32_t* corner_region, const pixman_region32_t* region, const struct wlr_box* box,
+    const struct fx_corner_fradii* corners
+) {
+  if (fx_corner_fradii_is_empty(corners)) {
+    return;
+  }
+  pixman_region32_t box_corners;
+  pixman_region32_init(&box_corners);
+  pixman_region32_intersect_rect(&box_corners, region, box->x, box->y, box->width, box->height);
+  apply_clip_region(&box_corners, box, corners, false);
+  pixman_region32_union(corner_region, corner_region, &box_corners);
+  pixman_region32_fini(&box_corners);
+}
+
+void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct fx_render_texture_options* fx_options) {
+  struct wlr_box dst_box;
+  wlr_render_texture_options_get_dst_box(&fx_options->base, &dst_box);
+  const struct wlr_box* clip_box = wlr_box_empty(fx_options->clip_box) ? &dst_box : fx_options->clip_box;
+  const struct clipped_fregion* clipped_region = &fx_options->clipped_region;
+
+  pixman_region32_t region;
+  if (fx_options->base.clip) {
+    pixman_region32_init(&region);
+    pixman_region32_copy(&region, fx_options->base.clip);
+  } else {
+    pixman_region32_init_rect(&region, dst_box.x, dst_box.y, dst_box.width, dst_box.height);
+  }
+  if (!fx_corner_fradii_is_empty(&fx_options->corners)) {
+    // Corner antialiasing extends outside the rounding rectangle. A corner
+    // box inside a larger texture must still confine content to its raster edges.
+    pixman_region32_intersect_rect(&region, &region, clip_box->x, clip_box->y, clip_box->width, clip_box->height);
+  }
+  apply_clip_region(&region, &clipped_region->area, &clipped_region->corners, clipped_region->inside);
+
+  // Only the corners need the rounding shader. The rest is fully covered, so
+  // it draws with the plain one, unblended when the texture is opaque.
+  pixman_region32_t corner_region;
+  pixman_region32_init(&corner_region);
+  collect_corners(&corner_region, &region, clip_box, &fx_options->corners);
+  collect_corners(&corner_region, &region, &clipped_region->area, &clipped_region->corners);
+  pixman_region32_subtract(&region, &region, &corner_region);
+
+  if (!pixman_region32_empty(&region)) {
+    struct fx_render_texture_options plain_options = *fx_options;
+    plain_options.corners = (struct fx_corner_fradii){0};
+    plain_options.clipped_region = (struct clipped_fregion){0};
+    draw_texture(pass, &plain_options, &region);
+  }
+  if (!pixman_region32_empty(&corner_region)) {
+    draw_texture(pass, fx_options, &corner_region);
+  }
+  pixman_region32_fini(&corner_region);
+  pixman_region32_fini(&region);
 }
 
 // Expands clip by the blur kernel and clamps it to the target. With no clip the
