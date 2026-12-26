@@ -89,9 +89,6 @@ if [ "${2:-}" = "show-environment" ]; then
   [ "${UMBRIEL_TEST_SYSTEMD_AVAILABLE:-true}" = true ]
   exit $?
 fi
-if [ "${3:-}" = "is-active" ]; then
-  exit 1
-fi
 if [ "${2:-}" = "import-environment" ]; then
   printf '%s\n' "$@" > "$UMBRIEL_TEST_IMPORT_TRACE"
   service_path=$UMBRIEL_TEST_MANAGER_PATH
@@ -380,9 +377,9 @@ case "${2:-}" in
   show-environment) exit 0 ;;
   unset-environment) printf 'unset\n' >> "$state/trace"; exit 0 ;;
 esac
-if [[ ${3:-} == is-active ]]; then
-  [[ -f $state/active ]]
-  exit $?
+if [[ ${2:-} == list-units ]]; then
+  if [[ -f $state/active ]]; then echo 'umbriel.service loaded active running'; fi
+  exit 0
 fi
 if [[ ${2:-} == --wait && ${3:-} == start ]]; then
   printf '%s\n' "$4" > "$state/unit"

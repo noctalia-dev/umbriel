@@ -281,7 +281,9 @@ fi
 if [ "$session_manager" = direct ]; then
   launch_compositor direct "$@"
 fi
-if systemctl --user --quiet is-active umbriel.service 'umbriel@*.service'; then
+# is-active ignores a compositor that is still starting (session-packaging).
+if [ -n "$(systemctl --user list-units --plain --no-legend --state=active,activating \
+  umbriel.service 'umbriel@*.service')" ]; then
   echo "An Umbriel session is already running." >&2
   exit 1
 fi

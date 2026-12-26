@@ -46,7 +46,7 @@ def check_launchers(launchers):
 printf 'systemd %s\n' "$*" >> "$TRACE"
 case "$*" in
   '--user show-environment') [ "$SYSTEMD_AVAILABLE" = 1 ]; exit $? ;;
-  '--user --quiet is-active umbriel.service umbriel@*.service') [ "$ACTIVE" = 1 ]; exit $? ;;
+  '--user list-units '*) case ",${5#--state=}," in *",$ACTIVE,"*) echo "umbriel.service loaded $ACTIVE" ;; esac ;;
 esac
 exit 0
 """,
@@ -98,13 +98,15 @@ exec sleep 10
             assert result.returncode == 2 and "usage:" in result.stderr, (args, result)
             assert not trace.read_text(), args
         for command in ([root / "all/start-umbriel"], [named, "sample", runner]):
-            trace.write_text("")
-            result = subprocess.run(command, env=dict(env, ACTIVE="1"), capture_output=True, timeout=10)
-            assert result.returncode == 1
-            assert trace.read_text().splitlines() == [
-                "systemd --user show-environment",
-                "systemd --user --quiet is-active umbriel.service umbriel@*.service",
-            ]
+            for state in ("active", "activating"):
+                trace.write_text("")
+                result = subprocess.run(command, env=dict(env, ACTIVE=state), capture_output=True, timeout=10)
+                assert result.returncode == 1 and b"already running" in result.stderr, (command, state, result)
+                assert trace.read_text().splitlines() == [
+                    "systemd --user show-environment",
+                    "systemd --user list-units --plain --no-legend --state=active,activating "
+                    "umbriel.service umbriel@*.service",
+                ]
         trace.write_text("")
         failed = subprocess.run([named, "sample", runner],
                                 env=dict(env, SYSTEMD_AVAILABLE="0", DINIT_AVAILABLE="1", NAMED="1", FAIL_READY="1"),
