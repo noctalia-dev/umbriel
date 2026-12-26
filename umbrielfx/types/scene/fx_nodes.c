@@ -1,3 +1,4 @@
+#include "render/fx_renderer/corner_shape.h"
 #include "render/fx_renderer/effect.h"
 #include "types/scene/effects.h"
 #include "types/scene/presentation.h"
@@ -7,6 +8,7 @@
 #include "util/array.h"
 
 #include <assert.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/param.h>
@@ -56,19 +58,25 @@ void wlr_scene_border_set_geometry(
   scene_node_update(&border->node, NULL);
 }
 
+// How far a smooth corner bends the edges of a `size` hole.
+static int smooth_corner_extent(int radius, const struct wlr_box* size) {
+  const double half_min = fmin(size->width, size->height) * 0.5;
+  return (int)ceil(fmin(radius * FX_SMOOTH_CORNER_EXTENT, half_min));
+}
+
 // Use one bar of apply_clip_region's transparent cross to keep damage simple.
 // For a short rounded hole only the vertical bar may fit.
 static struct wlr_box border_color_interior(struct wlr_scene_border* border, int x, int y) {
   struct wlr_box strip = border->clipped_region.area;
   const struct fx_corner_radii r = border->clipped_region.corners;
-  const int top = MAX(r.top_left, r.top_right);
-  const int bottom = MAX(r.bottom_left, r.bottom_right);
+  const int top = smooth_corner_extent(MAX(r.top_left, r.top_right), &strip);
+  const int bottom = smooth_corner_extent(MAX(r.bottom_left, r.bottom_right), &strip);
   if (strip.height > top + bottom) {
     strip.y += top;
     strip.height -= top + bottom;
   } else {
-    const int left = MAX(r.top_left, r.bottom_left);
-    const int right = MAX(r.top_right, r.bottom_right);
+    const int left = smooth_corner_extent(MAX(r.top_left, r.bottom_left), &strip);
+    const int right = smooth_corner_extent(MAX(r.top_right, r.bottom_right), &strip);
     strip.x += left;
     strip.width -= left + right;
   }
