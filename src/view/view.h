@@ -640,9 +640,14 @@ namespace umbriel {
     void handleXwaylandRequestConfigure(const wlr_xwayland_surface_configure_event* event);
     void handleXwaylandRequestActivate();
     void handleXwaylandSetHints();
+    void handleXwaylandRequestDemandsAttention();
+    // WM_HINTS urgency or _NET_WM_STATE_DEMANDS_ATTENTION.
+    bool xwaylandWantsAttention() const;
+    void clearXwaylandDemandsAttention();
     static void onXwaylandRequestConfigure(wl_listener* listener, void* data);
     static void onXwaylandRequestActivate(wl_listener* listener, void* data);
     static void onXwaylandSetHints(wl_listener* listener, void* data);
+    static void onXwaylandRequestDemandsAttention(wl_listener* listener, void* data);
     static void onXwaylandShapeChanged(wl_listener* listener, void* data);
     static void onXwaylandSetIcon(wl_listener* listener, void* data);
     // Lend the shadow to the workspace's tile shadow layer while the frame is in the tiled layer, or take it back.
@@ -1382,6 +1387,7 @@ namespace umbriel {
     wl_listener m_xRequestConfigure{};
     wl_listener m_xRequestActivate{};
     wl_listener m_xSetHints{};
+    wl_listener m_xRequestDemandsAttention{};
     wl_listener m_xShapeChanged{};
     wl_listener m_xSetIcon{};
     wl_listener m_setDecorations{};

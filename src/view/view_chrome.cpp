@@ -373,6 +373,9 @@ namespace umbriel {
   }
 
   void View::setUrgent(bool urgent) {
+    if (!urgent) {
+      clearXwaylandDemandsAttention();
+    }
     if (m_urgent == urgent) {
       return;
     }
