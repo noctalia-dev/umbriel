@@ -282,6 +282,8 @@ namespace umbriel {
     m_setTitle.notify = onSetTitle;
     m_setAppId.notify = onSetAppId;
     if (m_toplevel != nullptr) {
+      m_configure.notify = onConfigure;
+      wl_signal_add(&m_toplevel->base->events.configure, &m_configure);
       m_destroy.notify = onDestroy;
       wl_signal_add(&m_toplevel->events.destroy, &m_destroy);
       wl_signal_add(&m_toplevel->events.request_move, &m_requestMove);
@@ -402,7 +404,7 @@ namespace umbriel {
       }
     }
     for (wl_listener* listener :
-         {&m_map, &m_unmap, &m_commit, &m_destroy, &m_requestMove, &m_requestResize, &m_requestMaximize,
+         {&m_map, &m_unmap, &m_commit, &m_configure, &m_destroy, &m_requestMove, &m_requestResize, &m_requestMaximize,
           &m_requestMinimize, &m_requestFullscreen, &m_setParent, &m_setTitle, &m_setAppId, &m_xRequestConfigure,
           &m_xRequestActivate, &m_xSetHints, &m_xShapeChanged, &m_xSetIcon, &m_setDecorations}) {
       removeListener(*listener);
