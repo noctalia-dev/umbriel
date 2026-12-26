@@ -239,7 +239,8 @@ namespace umbriel {
     }
     syncOutputPresentations();
     OutputPresentation* presentation = presentationFor(output.wlr());
-    if (presentation == nullptr || presentation->presented) {
+    // Keep the first secure commit. A host compositor may never present a later one that changes no pixels.
+    if (presentation == nullptr || presentation->presented || presentation->hasCommit) {
       return;
     }
     presentation->commitSeq = commitSeq;
@@ -408,6 +409,8 @@ namespace umbriel {
       wlr_scene_node_set_enabled(&m_sceneTree->node, true);
     }
     m_server->activateSessionLock(this);
+    // Activation can commit an output before the blank covers it. Only later commits prove the lock.
+    m_outputPresentations.clear();
     syncOutputPresentations();
     for (OutputPresentation& presentation : m_outputPresentations) {
       if (Output* output = m_server->outputFromWlr(presentation.output)) {
