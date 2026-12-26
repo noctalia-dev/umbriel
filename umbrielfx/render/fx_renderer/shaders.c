@@ -326,6 +326,9 @@ bool link_tex_program(struct tex_shader* shader, enum fx_tex_shader_source sourc
   shader->pos_attrib = glGetAttribLocation(prog, "pos");
   shader->tex_proj = glGetUniformLocation(prog, "tex_proj");
 
+  shader->has_region_mask = glGetUniformLocation(prog, "has_region_mask");
+  shader->region_mask = glGetUniformLocation(prog, "region_mask");
+  shader->region_mask_matrix = glGetUniformLocation(prog, "region_mask_matrix");
   shader->discard_transparent = glGetUniformLocation(prog, "discard_transparent");
   shader->sample_bounds = sample_clamp ? glGetUniformLocation(prog, "sample_bounds") : -1;
 
@@ -473,6 +476,9 @@ static bool link_composite(struct blur2_composite_shader* shader, bool effects, 
   }
   GLuint prog = shader->blur.base.program;
   shader->alpha = glGetUniformLocation(prog, "alpha");
+  shader->has_region_mask = glGetUniformLocation(prog, "has_region_mask");
+  shader->region_mask = glGetUniformLocation(prog, "region_mask");
+  shader->region_mask_matrix = glGetUniformLocation(prog, "region_mask_matrix");
   shader->clamp_level = glGetUniformLocation(prog, "clamp_level");
 
   shader->corners.size = glGetUniformLocation(prog, "size");

@@ -231,6 +231,7 @@ if build_tests
   )
   foreach case_name : [
     'blur-region-alignment',
+    'blur-region-coverage',
     'shadow-fractional-alignment',
     'implicit-srgb-target',
     'scene-unset-primaries',

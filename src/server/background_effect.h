@@ -14,7 +14,7 @@ namespace umbriel {
   // pending state and wl_surface.commit publishes it to current state.
   //
   // The manager owns no scene nodes. Owners of a surface's backdrop blur read
-  // region() and apply it as a clip on the blur node they already manage.
+  // region() and supply it as coverage for the blur node they already manage.
   class BackgroundEffectManager {
   public:
     BackgroundEffectManager(wl_display* display, bool blurAvailable);

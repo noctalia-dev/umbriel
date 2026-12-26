@@ -954,6 +954,11 @@ void wlr_scene_blur_set_shell_material(struct wlr_scene_blur* blur, const struct
  */
 void wlr_scene_blur_set_size(struct wlr_scene_blur* blur, int width, int height);
 
+/** Set a client-declared surface-local blur region; NULL restores rule-based masking. */
+bool wlr_scene_blur_set_region(
+    struct wlr_scene_blur* blur, const pixman_region32_t* requested, const struct wlr_box* source
+);
+
 /**
  * Change the corner radius of all corners of an existing blur node.
  */
