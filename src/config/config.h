@@ -402,6 +402,16 @@ namespace umbriel {
     Srgb,
     Native,
   };
+  // Connector signal color format, applied through the kernel's "color format"
+  // connector property (kernel 7.3+, pushed by amdgpu). Auto leaves the driver
+  // default in place; the others force the signal encoding on the wire.
+  enum class ColorFormat {
+    Auto,
+    Rgb,
+    Yuv444,
+    Yuv422,
+    Yuv420,
+  };
   constexpr std::string_view hdrModeName(HdrMode mode) {
     switch (mode) {
     case HdrMode::Off:
@@ -414,6 +424,21 @@ namespace umbriel {
       return "fullscreen";
     }
     return "off";
+  }
+  constexpr std::string_view colorFormatName(ColorFormat format) {
+    switch (format) {
+    case ColorFormat::Auto:
+      return "auto";
+    case ColorFormat::Rgb:
+      return "rgb";
+    case ColorFormat::Yuv444:
+      return "yuv444";
+    case ColorFormat::Yuv422:
+      return "yuv422";
+    case ColorFormat::Yuv420:
+      return "yuv420";
+    }
+    return "auto";
   }
   constexpr bool vrrEnabled(VrrMode mode, bool fullscreen) {
     return mode == VrrMode::Always || ((mode == VrrMode::Fullscreen || mode == VrrMode::FullscreenAny) && fullscreen);
@@ -462,6 +487,10 @@ namespace umbriel {
     std::optional<std::string> screenCastEffect; // "off" disables effects.screen_cast here
     // Render bit depth for SDR output: 8 (default) or 10 for 10-bit SDR.
     int bitDepth = 8;
+    // Connector signal color format: "auto" (default), "rgb", "yuv444",
+    // "yuv422" or "yuv420". Applied through the kernel's "color format"
+    // connector property when the driver exposes it; inert elsewhere.
+    ColorFormat colorFormat = ColorFormat::Auto;
     struct GlobalWorkspaces {
       bool operator==(const GlobalWorkspaces&) const = default;
     };

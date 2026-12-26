@@ -54,7 +54,8 @@ namespace umbriel {
           && lhs.colorProfile == rhs.colorProfile
           && lhs.colorProfileMtime == rhs.colorProfileMtime
           && lhs.sdrGamut == rhs.sdrGamut
-          && lhs.bitDepth == rhs.bitDepth;
+          && lhs.bitDepth == rhs.bitDepth
+          && lhs.colorFormat == rhs.colorFormat;
     }
 
     bool sameOutputTearingPolicy(const OutputRule* before, const OutputRule* after) {

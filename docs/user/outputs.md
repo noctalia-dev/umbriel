@@ -54,6 +54,7 @@ Locking the session or switching away from its active VT revokes outstanding lea
 | `color_profile`                            | string                                        | `"none"`     | SDR panel characterization: `"none"`, `"edid"`, or a path to an ICC profile.                          |
 | `sdr_gamut`                                | string                                        | `"native"`   | SDR gamut policy while a characterization is active: `"native"` or `"srgb"`.                          |
 | `bit_depth`                                | int                                           | `8`          | Render bit depth for SDR output: `8` or `10`.                                                         |
+| `color_format`                             | string                                        | `"auto"`     | Connector signal color format: `auto`, `rgb`, `yuv444`, `yuv422`, or `yuv420`.                         |
 | `workspaces`                               | int, string array, `"dynamic"`, or `"global"` | `"dynamic"`  | What this output holds; see [Workspace setups](workspaces-setups.md).                                 |
 | `min_workspaces`                           | int                                           | `1`          | Minimum count for this dynamic output, from 1 to 64.                                                  |
 | `cyclic_workspaces`                        | bool                                          | `false`      | Wrap a workspace step around the ends of the inventory.                                               |
@@ -160,7 +161,7 @@ Accepted values are `normal`, `90`, `180`, `270`, `flipped`, `flipped-90`, `flip
 
 ### HDR, VRR, and tearing
 
-The `direct_scanout`, `vrr`, `tearing`, `hdr`, `sdr_white`, `sdr_transfer`, `color_profile`, `sdr_gamut`, and `bit_depth` keys are described in [HDR, VRR, and tearing](display-features.md).
+The `direct_scanout`, `vrr`, `tearing`, `hdr`, `sdr_white`, `sdr_transfer`, `color_profile`, `sdr_gamut`, `bit_depth`, and `color_format` keys are described in [HDR, VRR, and tearing](display-features.md).
 
 ### Window capture resolution
 

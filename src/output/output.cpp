@@ -846,6 +846,15 @@ namespace umbriel {
     return rule != nullptr ? rule->bitDepth : 8;
   }
 
+  ColorFormat Output::configuredColorFormat() const {
+    const OutputRule* rule = outputRule();
+    return rule != nullptr ? rule->colorFormat : ColorFormat::Auto;
+  }
+
+  std::optional<ColorFormat> Output::activeColorFormat() const {
+    return m_colorFormatProperty.active(wlr_backend_get_drm_fd(m_output->backend), m_output->name);
+  }
+
   bool Output::configuredDirectScanoutEnabled() const {
     const OutputRule* rule = outputRule();
     return rule == nullptr || rule->directScanout;
@@ -928,6 +937,16 @@ namespace umbriel {
     m_bitDepthFallbackReason = reason;
     if (!reason.empty()) {
       kLog.warn("output '{}': 10-bit SDR unavailable: {}", m_output->name, reason);
+    }
+  }
+
+  void Output::setColorFormatFallbackReason(std::string_view reason) {
+    if (m_colorFormatFallbackReason == reason) {
+      return;
+    }
+    m_colorFormatFallbackReason = reason;
+    if (!reason.empty()) {
+      kLog.warn("output '{}': color format unavailable: {}", m_output->name, reason);
     }
   }
 
@@ -1075,6 +1094,8 @@ namespace umbriel {
     const wlr_drm_format_set* primaryFormats =
         enabled ? wlr_output_get_primary_formats(m_output, m_server->allocator()->buffer_caps) : nullptr;
     const int bitDepth = configuredBitDepth();
+    const ColorFormat colorFormat = configuredColorFormat();
+    std::string colorFormatFail;
 
     const auto tenBitFormatName = [](uint32_t fmt) { return fmt == DRM_FORMAT_XRGB2101010 ? "XR30" : "XB30"; };
 
@@ -1142,6 +1163,15 @@ namespace umbriel {
     bool deferredForPageFlip = false;
 
     if (enabled) {
+      // Force the connector signal format before the format sequence: the
+      // kernel property is independent of the render format, and a commit that
+      // fails below must not leave a rejected format on the wire.
+      colorFormatFail =
+          m_colorFormatProperty.apply(wlr_backend_get_drm_fd(m_output->backend), m_output->name, colorFormat);
+      if (colorFormat == ColorFormat::Auto) {
+        // Auto leaves the driver default in place; its absence is not a fallback.
+        colorFormatFail.clear();
+      }
       const FormatSequenceParams seqParams{
           .hdrRequested = hdrRequested,
           .imageDescAvailable = imageDescAvailable,
@@ -1252,6 +1282,15 @@ namespace umbriel {
       m_hdrAvailable = false;
     }
     if (!anyCommitted) {
+      // A failed commit may have forced the signal format; put the property
+      // back to the driver default so a rejected format cannot stick.
+      if (enabled && colorFormat != ColorFormat::Auto && colorFormatFail.empty()) {
+        colorFormatFail =
+            m_colorFormatProperty.apply(wlr_backend_get_drm_fd(m_output->backend), m_output->name, ColorFormat::Auto);
+        if (!colorFormatFail.empty()) {
+          kLog.warn("output '{}': could not revert color format to auto: {}", m_output->name, colorFormatFail);
+        }
+      }
       // A failed candidate may have prepared the scene for the requested
       // transfer function. Keep the renderer aligned with the live output.
       updateSceneSdrWhite();
@@ -1293,6 +1332,7 @@ namespace umbriel {
     } else {
       setBitDepthFallbackReason(pendingSdr10Fail);
     }
+    setColorFormatFallbackReason(colorFormat == ColorFormat::Auto ? std::string() : colorFormatFail);
     updateSceneSdrWhite();
     m_server->updateIdleInhibit();
     if (!enabled && shouldDeferScratchRetirement()) {

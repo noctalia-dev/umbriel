@@ -67,6 +67,10 @@ namespace umbriel {
   // per-window meaning.
   const registry::Choices<VrrMode>& outputVrrModes();
   const registry::Choices<HdrMode>& hdrModes();
+  // Outputs only: the connector signal color format vocabulary. The spaced
+  // spellings ("yuv 4:4:4") are accepted as aliases of the kernel's enum
+  // names but are not listed as canonical.
+  const registry::Choices<ColorFormat>& colorFormatModes();
   const registry::Choices<ContentType>& contentTypes();
   const registry::Choices<LayoutMode>& layoutModes();
   // The `layout` keys of a [[workspace]] rule, shared by [[scratchpad]].

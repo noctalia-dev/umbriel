@@ -22,6 +22,7 @@
 #include <vector>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
+using umbriel::ColorFormat;
 using umbriel::ConfigDiagnostic;
 using umbriel::ConfigStore;
 using umbriel::ContentType;
@@ -2288,6 +2289,35 @@ UMBRIEL_TEST(outputBitDepthLoadsAndDefaults8) {
   CHECK(store.reload().success);
   CHECK_EQ(store.config().outputs[0].bitDepth, 8);
   CHECK(containsDiagnostic(store, "ignoring output.DP-1.bit_depth"));
+}
+
+UMBRIEL_TEST(outputColorFormatLoadsAndDefaultsAuto) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+
+  file.write("[output.DP-1]\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().outputs.size(), size_t{1});
+  CHECK(store.config().outputs[0].colorFormat == ColorFormat::Auto);
+
+  file.write("[output.DP-1]\ncolor_format = \"yuv420\"\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().outputs[0].colorFormat == ColorFormat::Yuv420);
+
+  // The spaced kernel spelling is an alias of the compact one.
+  file.write("[output.DP-1]\ncolor_format = \"yuv 4:4:4\"\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().outputs[0].colorFormat == ColorFormat::Yuv444);
+
+  file.write("[output.DP-1]\ncolor_format = \"rgb\"\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().outputs[0].colorFormat == ColorFormat::Rgb);
+
+  file.write("[output.DP-1]\ncolor_format = \"ten\"\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().outputs[0].colorFormat == ColorFormat::Auto);
+  CHECK(containsDiagnostic(store, "ignoring output.DP-1.color_format"));
 }
 
 UMBRIEL_TEST(windowOutputPoliciesLoadAndRejectInvalidValues) {

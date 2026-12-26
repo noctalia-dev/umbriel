@@ -235,3 +235,18 @@ Direct scanout remains enabled by the `direct_scanout` setting, but it may be le
 ### Screencopy and capture
 
 Shared-memory captures through screencopy and image-copy use an 8-bit format even when the output render format is XR30 or XB30. This applies to both 10-bit SDR outputs and the SDR capture view produced while HDR is active, improving compatibility with clients whose shared-memory paths assume 8-bit pixels. DMA-BUF capture may retain the negotiated 10-bit storage format. During HDR, that buffer still contains Umbriel's SDR capture view. Raw export-DMA-BUF is not available.
+
+## Color format
+
+Set `color_format` to force the connector signal encoding on the wire:
+
+```toml
+[output.HDMI-A-1]
+color_format = "yuv420"
+```
+
+Umbriel writes the kernel's "color format" connector property through the master DRM fd. The kernel exposes the property from 7.3 on, and amdgpu pushes it; other kernels and drivers leave it absent. Accepted values are `"auto"`, `"rgb"`, `"yuv444"`, `"yuv422"`, and `"yuv420"`; the spaced kernel spellings (`"yuv 4:4:4"`, `"yuv 4:2:2"`, `"yuv 4:2:0"`) are accepted as aliases. `"auto"` leaves the driver default in place.
+
+The setting is inert where the property is absent: older kernels, other drivers, and non-DRM outputs (headless, nested) keep the driver default. A value the driver rejects leaves the kernel property unchanged and reports the reason. The property changes the signal encoding, not the compositor render format — `bit_depth` still controls that.
+
+In `umbriel color --json`, `color_format` is the configured value, `color_format_active` reports the live kernel property value (null when the connector does not expose one umbriel recognizes), and `color_format_fallback_reason` explains a rejected value.

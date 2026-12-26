@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/dirty.h"
+#include "output/color_format.h"
 #include "output/colorimetry.h"
 #include "output/cursor_plane_pace.h"
 #include "output/direct_scanout.h"
@@ -41,6 +42,7 @@ extern "C" {
 
 namespace umbriel {
 
+  enum class ColorFormat;
   enum class FormatCommitResult : uint8_t;
   enum class FormatTier : uint8_t;
   enum class HdrMode;
@@ -176,6 +178,11 @@ namespace umbriel {
     void setRuntimeSdrWhite(float nits);
     int configuredBitDepth() const;
     const std::string& bitDepthFallbackReason() const { return m_bitDepthFallbackReason; }
+    ColorFormat configuredColorFormat() const;
+    // The live kernel "color format" property value, or nullopt when the
+    // connector does not expose one umbriel recognizes.
+    std::optional<ColorFormat> activeColorFormat() const;
+    const std::string& colorFormatFallbackReason() const { return m_colorFormatFallbackReason; }
     bool configuredDirectScanoutEnabled() const;
     bool configuredTearingAllowed() const;
     // Whether a workspace step wraps around the ends of this output's inventory.
@@ -274,6 +281,7 @@ namespace umbriel {
     bool configuredVrrEnabled() const;
     void setHdrFallbackReason(std::string_view reason);
     void setBitDepthFallbackReason(std::string_view reason);
+    void setColorFormatFallbackReason(std::string_view reason);
     void updateSceneSdrWhite();
     void updateSceneHdrWhitePoint(wlr_gamma_control_v1* control);
     void armFrameRetry();
@@ -393,6 +401,8 @@ namespace umbriel {
     std::string m_hdrFallbackReason;
     std::string m_tearingFallbackReason;
     std::string m_bitDepthFallbackReason;
+    ColorFormatProperty m_colorFormatProperty;
+    std::string m_colorFormatFallbackReason;
     std::optional<bool> m_lastPresentationPresented;
     std::optional<uint32_t> m_lastPresentationFlags;
     uint32_t m_trackedPresentationCommitSeq = 0;
