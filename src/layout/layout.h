@@ -211,6 +211,16 @@ namespace umbriel {
     return out;
   }
 
+  // Presets a float can realize. `full` is the fraction that fills its area, so the presets past it become that size
+  // and the cycle visits it once.
+  inline std::vector<double> floatingPresets(const std::vector<double>& presets, double full) {
+    std::vector<double> out = boundedPresets(presets, 1.0);
+    for (double& preset : out) {
+      preset = std::min(preset, full);
+    }
+    return out;
+  }
+
   // The next preset from `current` in `direction` (negative shrinks), wrapping
   // at the ends. Every layout's width and height cycle shares this rule, and so
   // does the floating cycle. `current` must be an exact fraction: a basis

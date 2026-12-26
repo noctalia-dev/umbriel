@@ -428,7 +428,7 @@ namespace umbriel {
     // position into the grabbable margin, animate there, remember it. Returns
     // where the window landed.
     FloatingPoint settleFloatingDrop(int x, int y);
-    // clampFloatingPosition for a requested but uncommitted size, snapping an axis the size fills to the usable edge.
+    // clampFloatingPosition for a requested but uncommitted size, snapping an axis the size fills to the full-size box.
     // Animates, settling with the presented size.
     void clampFloatingPositionForSize(int width, int height);
     // Send a floating size configure; the pending request is the resize-action basis until committed.
@@ -440,6 +440,8 @@ namespace umbriel {
     std::optional<std::array<int, 2>> floatingAxisBasis(bool width) const;
     // The current floating size as a fraction of its usable output axis.
     std::optional<double> floatingFraction(bool width) const;
+    // The fraction of its usable output axis a float fills at full size. The caller guarantees a usable area.
+    double fullFloatingFraction(bool width) const;
     // Resize a floating view by usable-area fractions. An omitted axis keeps
     // its current pending or committed size.
     bool resizeFloatingFractions(
@@ -464,6 +466,11 @@ namespace umbriel {
     ) const;
     // The usable area inside the layout struts and the gap plus border margin; `usable` when that leaves nothing.
     wlr_box floatingMarginArea(const wlr_box& usable, const ResolvedLayoutConfig* layout = nullptr) const;
+    // The content box of a float at full size: `usable` less that margin and the title bar.
+    wlr_box floatingFullBox(const wlr_box& usable) const;
+    // The box a resize action starts from: the float's target box, or the maximized one when leaving maximize-to-edges,
+    // whose own box has no room for the border.
+    wlr_box floatingResizeBox(const wlr_box& usable) const;
     // Put a maximized float back in the box its settings give it now, after a layout, border, strut, or usable area
     // change. Does nothing unless that box moved, so every arrange can ask.
     void refitFloatingMaximized();

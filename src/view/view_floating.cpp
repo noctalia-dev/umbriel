@@ -99,6 +99,18 @@ namespace umbriel {
     };
   }
 
+  wlr_box View::floatingFullBox(const wlr_box& usable) const {
+    return contentBoxInTile(floatingMarginArea(usable), titleBarHeight());
+  }
+
+  wlr_box View::floatingResizeBox(const wlr_box& usable) const {
+    if (m_maximizedToEdges) {
+      return floatingMaximizedBox(usable, false, titleBarHeight(), nullptr);
+    }
+    const auto [width, height] = floatingSize();
+    return {.x = layoutTargetX(), .y = layoutTargetY(), .width = width, .height = height};
+  }
+
   wlr_box View::openingUsableArea(Output* targetOutput) const {
     const wlr_cursor* cursor = m_server->cursor()->wlr();
     if (targetOutput == nullptr) {
@@ -147,7 +159,8 @@ namespace umbriel {
     const wlr_box& geo = geometryBox();
     const wlr_box box{.x = geo.x, .y = geo.y, .width = width, .height = height};
     const FloatingPoint clamped = keepTitleBarReachable(
-        resize ? clampFloatingOriginForResize(origin, box, usable) : clampFloatingOrigin(origin, box, usable),
+        resize ? clampFloatingOriginForResize(origin, box, usable, floatingFullBox(usable))
+               : clampFloatingOrigin(origin, box, usable),
         titleBarHeight(), usable
     );
     if (clamped.x == origin.x && clamped.y == origin.y) {
@@ -547,6 +560,12 @@ namespace umbriel {
     return floatingSizeFraction((*axis)[0], (*axis)[1]);
   }
 
+  double View::fullFloatingFraction(bool width) const {
+    const wlr_box usable = floatingUsableArea();
+    const wlr_box full = floatingFullBox(usable);
+    return width ? floatingSizeFraction(full.width, usable.width) : floatingSizeFraction(full.height, usable.height);
+  }
+
   bool View::resizeFloatingFractions(
       const std::optional<double>& widthFraction, const std::optional<double>& heightFraction, bool animate
   ) {
@@ -558,11 +577,14 @@ namespace umbriel {
       return false;
     }
     const SizeHints hints = sizeHints();
-    const auto [basisWidth, basisHeight] = floatingSize();
-    const int width =
-        widthFraction ? clampWidth(floatingFractionSize(*widthFraction, usable.width), hints) : basisWidth;
-    const int height =
-        heightFraction ? clampHeight(floatingFractionSize(*heightFraction, usable.height), hints) : basisHeight;
+    const wlr_box start = floatingResizeBox(usable);
+    const wlr_box full = floatingFullBox(usable);
+    const int width = widthFraction
+        ? clampWidth(floatingFractionSize(*widthFraction, usable.width, usable.width - full.width), hints)
+        : start.width;
+    const int height = heightFraction
+        ? clampHeight(floatingFractionSize(*heightFraction, usable.height, usable.height - full.height), hints)
+        : start.height;
     if (width <= 0 || height <= 0) {
       return false;
     }
@@ -574,6 +596,9 @@ namespace umbriel {
     } else {
       cancelSizeAnimation();
       m_pointerResizeSettling = m_floatingSizeConfigure.has_value();
+    }
+    if (start.x != layoutTargetX() || start.y != layoutTargetY()) {
+      animateTo(start.x, start.y);
     }
     clampFloatingPositionForSize(width, height);
     return true;
@@ -648,23 +673,17 @@ namespace umbriel {
     }
     // The same step rule as the fraction path: a 0.1 floor so a hint-less client cannot collapse to a single pixel,
     // and a float already past a limit never moves against the step.
-    const auto target = stepFraction(*current, delta, 1.0);
+    const auto target = stepFraction(*current, delta, fullFloatingFraction(widthAxis));
     if (!target) {
       return;
     }
     const SizeHints hints = sizeHints();
-    const auto [basisWidth, basisHeight] = floatingSize();
     // A pending size and the position animation target form one logical box.
     // Anchor that box rather than the in-flight scene node, so repeated actions
     // keep the same far edge while the previous resize is still animating.
-    const wlr_box anchor{
-        .x = layoutTargetX(),
-        .y = layoutTargetY(),
-        .width = basisWidth,
-        .height = basisHeight,
-    };
-    const int width = widthAxis ? clampWidth(floatingFractionSize(*target, usable.width), hints) : basisWidth;
-    const int height = widthAxis ? basisHeight : clampHeight(floatingFractionSize(*target, usable.height), hints);
+    const wlr_box anchor = floatingResizeBox(usable);
+    const int width = widthAxis ? clampWidth(floatingFractionSize(*target, usable.width), hints) : anchor.width;
+    const int height = widthAxis ? anchor.height : clampHeight(floatingFractionSize(*target, usable.height), hints);
     if (width <= 0 || height <= 0) {
       return;
     }

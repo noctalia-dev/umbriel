@@ -7,6 +7,7 @@
 
 using umbriel::boundedPresets;
 using umbriel::floatingFractionSize;
+using umbriel::floatingPresets;
 using umbriel::floatingSizeFraction;
 using umbriel::nextFractionPreset;
 using umbriel::presetSnappedFraction;
@@ -92,6 +93,17 @@ UMBRIEL_TEST(aFloatCycleNeverStallsOnAWidePreset) {
   // Wraps back to the smallest preset instead of parking on a 1.5 the float cannot reach.
   CHECK(nextFractionPreset(floats, 1.0, 1) == 0.5);
   CHECK(nextFractionPreset(floats, 1.0, -1) == 0.5);
+}
+
+UMBRIEL_TEST(aFloatCycleVisitsTheFullSizeOnce) {
+  // The margin takes a tenth of the axis, so the last two presets both fill the area.
+  const double full = floatingSizeFraction(900, 1000);
+  const auto presets = floatingPresets({0.5, 0.95, 1.0, 2.0}, full);
+  CHECK_EQ(presets, (std::vector<double>{0.5, full, full}));
+  CHECK_EQ(floatingFractionSize(nextFractionPreset(presets, 0.5, 1), 1000), 900);
+  const double current = presetSnappedFraction(presets, 900, 1000);
+  CHECK(nextFractionPreset(presets, current, 1) == 0.5);
+  CHECK(nextFractionPreset(presets, current, -1) == 0.5);
 }
 
 int main() { return RUN_TESTS(); }
