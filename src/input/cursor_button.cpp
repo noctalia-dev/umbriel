@@ -175,6 +175,21 @@ namespace umbriel {
     }
     clearPointerFocus();
     m_server->focusView(hit->view, FocusReason::Grab);
+    if (hit->view->scheduledMaximized()) {
+      // Only a drag ends the maximize, not a click or double-click.
+      m_grab = PendingResizeGrab{
+          .view = hit->view,
+          .button = button,
+          .startX = m_cursor->x,
+          .startY = m_cursor->y,
+          .edges = hit->edges,
+          .workspace = hit->view->workspace(),
+          .layout = &hit->view->workspace()->layout(),
+          .edgeDrag = true,
+      };
+      m_grabButton = button;
+      return true;
+    }
     const double dx = m_cursor->x - m_lastTiledEdgeClick.x;
     const double dy = m_cursor->y - m_lastTiledEdgeClick.y;
     if (m_lastTiledEdgeClick.view == hit->view

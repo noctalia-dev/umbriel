@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # A tile's edge can be grabbed a few pixels inside its window, where the window gets no click; deeper in, it does. A
-# maximized tile, in any layout, and a window confining the pointer keep the clicks and the pointer on that band.
+# maximized tile, in any layout, and a window confining the pointer keep the clicks and the pointer on that band. A
+# maximized dwindle tile's border does not resize the tiles hidden under it.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -68,10 +69,18 @@ await_window beside
 "$UMBRIEL" msg window-focus "$(window_by_title clicked | jq -r '.id')" > /dev/null
 
 # The right edge borders the window beside it in the dwindle tree.
+seam=$(($(window_by_title beside | jq -r '.x') - 3))
 "$UMBRIEL" msg window-toggle-maximize > /dev/null
 "$UMBRIEL" settle > /dev/null
 window=$(window_by_title clicked)
 expect_click "dwindle, maximized" "$(jq -r '.x + .w - 2' <<< "$window")" "$(jq -r '.y + 300' <<< "$window")"
+y=$(jq -r '.y - 1' <<< "$window")
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move "$seam" "$y" press 272 move $((seam - 30)) "$y" move $((seam - 60)) "$y" release 272
+"$UMBRIEL" settle > /dev/null
+if [[ $(window_by_title clicked | jq -r '.maximized') != true ]]; then
+  echo "dragging the maximized tile's border resized the tiles under it: $("$UMBRIEL" windows --json)"
+  exit 1
+fi
 "$UMBRIEL" msg window-toggle-maximize > /dev/null
 
 "$UMBRIEL" msg workspace-set-layout scrolling > /dev/null

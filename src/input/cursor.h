@@ -130,6 +130,7 @@ namespace umbriel {
       // (a floating press keeps nullptr: its edges are plain flags).
       Workspace* workspace = nullptr;
       Layout* layout = nullptr;
+      bool edgeDrag = false;
     };
     using GrabState =
         std::variant<PassthroughGrab, MoveGrab, FloatingResizeGrab, TiledResizeGrab, PendingResizeGrab, ScrollDragGrab>;
