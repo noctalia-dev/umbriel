@@ -1299,7 +1299,10 @@ namespace umbriel {
       selection.box = output.box;
       if (pick.mode == Mode::PickOutput) {
         std::get<RegionOverlay>(pick.controls)
-            .update(pick.overlay, selection.bounds, output.box, output.box, output.scale, false, 0, 0, true);
+            .update(
+                pick.overlay, selection.bounds, output.box, output.box, output.scale, false, output.box, output.scale,
+                true
+            );
         return "pointer";
       }
       const auto& box = output.box;
@@ -1320,13 +1323,18 @@ namespace umbriel {
           );
       return "";
     }
-    const auto scale = m_selection->scaleFor(selection.box);
+    // The size stays with the selection when the pointer is on an output the selection does not touch.
+    const auto touches = [&selection](const Frame& frame) {
+      wlr_box hit{};
+      return wlr_box_intersection(&hit, &selection.box, &frame.box);
+    };
+    const auto touched = touches(output) ? frames.end() : std::ranges::find_if(frames, touches);
+    const auto& labelOutput = touched == frames.end() ? output : *touched;
     const bool showConfirmHint = m_selection->requireConfirmation || !selection.dragging();
     std::get<RegionOverlay>(m_selection->controls)
         .update(
             m_selection->overlay, selection.bounds, selection.box, output.box, output.scale, showConfirmHint,
-            static_cast<int>(std::round(selection.box.width * scale)),
-            static_cast<int>(std::round(selection.box.height * scale)), false, m_selection->shortcuts()
+            labelOutput.box, m_selection->scaleFor(selection.box), false, m_selection->shortcuts()
         );
     return selection.cursor(x, y, m_selection->modifierState(*m_server));
   }

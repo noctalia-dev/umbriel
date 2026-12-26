@@ -36,15 +36,7 @@ namespace umbriel {
     if (!m_images || !m_controls) {
       return false;
     }
-    float bg[4]{};
-    premultiplied(bg, config().colors.background, 0.96F);
-    m_panel = wlr_scene_rect_create(m_controls, 1, 1, bg);
-    m_label = wlr_scene_buffer_create(m_controls, nullptr);
-    if (!m_panel || !m_label) {
-      return false;
-    }
-    wlr_scene_rect_set_corner_radius(m_panel, std::min(config().appearance.cornerRadius, 14));
-    return true;
+    return createLabel(m_hint, config().colors.background, 0.96F, std::min(config().appearance.cornerRadius, 14));
   }
 
   bool CaptureOverlay::addOutput(wlr_buffer* image, const wlr_box& box) {
@@ -72,45 +64,70 @@ namespace umbriel {
     }
     return true;
   }
-  void CaptureOverlay::hint(
-      const wlr_box& output, double scale, const std::string& text, const wlr_box& avoid, HintPlacement placement
+
+  bool CaptureOverlay::createLabel(Label& label, const std::array<float, 4>& color, float opacity, int radius) {
+    if (!createRects({&label.panel, 1}, color, opacity, radius)) {
+      return false;
+    }
+    label.buffer = wlr_scene_buffer_create(m_controls, nullptr);
+    return label.buffer != nullptr;
+  }
+
+  bool CaptureOverlay::setText(
+      Label& label, const std::string& text, const LabelStyle& style, const wlr_box& output, double scale
   ) {
-    wlr_scene_node_set_enabled(&m_label->node, !text.empty());
+    wlr_scene_node_set_enabled(&label.buffer->node, !text.empty());
     if (text.empty()) {
-      wlr_scene_node_set_enabled(&m_panel->node, false);
-      return;
+      wlr_scene_node_set_enabled(&label.panel->node, false);
+      return false;
     }
     const double density = std::ceil(scale);
-    if (m_text != text || m_scale != density || m_width > output.width) {
-      const auto& colors = config().colors;
+    if (label.text != text || label.scale != density || label.width > output.width) {
       auto rendered = renderTextBuffer(
-          {.markup = std::format("<span foreground='{}'>{}</span>", rgbaHex(colors.textPrimary), text),
-           .font = "Sans Bold 10",
+          {.markup = std::format("<span foreground='{}'>{}</span>", rgbaHex(style.color), text),
+           .font = style.font,
            .maxWidth = std::max(1, output.width - 48),
-           .padding = 10,
+           .padding = style.padding,
            .scale = density}
       );
       if (!rendered.buffer) {
-        return;
+        return false;
       }
-      m_width = rendered.logicalWidth;
-      m_height = rendered.logicalHeight;
-      m_text = text;
-      m_scale = density;
-      wlr_scene_buffer_set_buffer(m_label, rendered.buffer);
+      label.width = rendered.logicalWidth;
+      label.height = rendered.logicalHeight;
+      label.text = text;
+      label.scale = density;
+      wlr_scene_buffer_set_buffer(label.buffer, rendered.buffer);
       wlr_buffer_drop(rendered.buffer);
-      wlr_scene_buffer_set_dest_size(m_label, m_width, m_height);
+      wlr_scene_buffer_set_dest_size(label.buffer, label.width, label.height);
     }
-    const int left = output.x + (output.width - m_width) / 2;
-    const bool hitsBottom = avoid.y + avoid.height > output.y + output.height - m_height - 42;
-    const bool hitsTop = avoid.y <= output.y + m_height + 42;
+    return true;
+  }
+
+  void CaptureOverlay::placeLabel(const Label& label, int x, int y) {
+    place(label.panel, x, y, label.width, label.height);
+    wlr_scene_node_set_position(&label.buffer->node, x, y);
+  }
+
+  wlr_box CaptureOverlay::hint(
+      const wlr_box& output, double scale, const std::string& text, const wlr_box& avoid, HintPlacement placement
+  ) {
+    const LabelStyle style{.color = config().colors.textPrimary, .font = "Sans Bold 10", .padding = 10};
+    if (!setText(m_hint, text, style, output, scale)) {
+      return {};
+    }
+    const int width = m_hint.width;
+    const int height = m_hint.height;
+    const int left = output.x + (output.width - width) / 2;
+    const bool hitsBottom = avoid.y + avoid.height > output.y + output.height - height - 42;
+    const bool hitsTop = avoid.y <= output.y + height + 42;
     if (placement == HintPlacement::Selection) {
       m_hintAtTop = hitsBottom && !hitsTop;
-    } else if (avoid.x + avoid.width > left - 20 && avoid.x < left + m_width + 20 && hitsTop != hitsBottom) {
+    } else if (avoid.x + avoid.width > left - 20 && avoid.x < left + width + 20 && hitsTop != hitsBottom) {
       m_hintAtTop = hitsBottom;
     }
-    const int top = m_hintAtTop ? output.y + 22 : output.y + output.height - m_height - 22;
-    place(m_panel, left, top, m_width, m_height);
-    wlr_scene_node_set_position(&m_label->node, left, top);
+    const int top = m_hintAtTop ? output.y + 22 : output.y + output.height - height - 22;
+    placeLabel(m_hint, left, top);
+    return {left, top, width, height};
   }
 } // namespace umbriel

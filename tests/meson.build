@@ -6,6 +6,7 @@ unit_tests = [
   ['gesture-physics', ['unit/gesture_physics.cpp'], []],
   ['swipe-binding', ['unit/swipe_binding.cpp'], []],
   ['overview-preview-geometry', ['unit/overview_preview_geometry.cpp'], [umbriel_core_dep]],
+  ['region-overlay', ['unit/region_overlay.cpp'], [umbriel_core_dep]],
   ['presented-crop', ['unit/presented_crop.cpp'], []],
   ['scene-node', ['unit/scene_node.cpp'], []],
   ['scene-clip', ['unit/scene_clip.cpp'], [wayland_server_dep]],

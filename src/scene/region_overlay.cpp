@@ -28,11 +28,36 @@ namespace umbriel {
     for (auto* edge : m_edges) {
       wlr_scene_node_raise_to_top(&edge->node);
     }
-    return true;
+    // Created last so the handles never cover the size.
+    return overlay.createLabel(m_dimensions, colors.accentPrimary, 1.0F, 6);
   }
+
+  wlr_box RegionOverlay::placeDimensions(
+      const wlr_box& selection, const wlr_box& output, int width, int height, int gap, const wlr_box& avoid
+  ) {
+    wlr_box visible{};
+    if (!wlr_box_intersection(&visible, &selection, &output)) {
+      visible = selection;
+    }
+    const auto clamped = [&](int x, int y) {
+      return wlr_box{
+          std::max(output.x, std::min(x, output.x + output.width - width)),
+          std::max(output.y, std::min(y, output.y + output.height - height)), width, height
+      };
+    };
+    for (const int y : {visible.y - gap - height, visible.y + visible.height + gap}) {
+      const auto box = clamped(visible.x, y);
+      wlr_box overlap{};
+      if (box.y == y && !wlr_box_intersection(&overlap, &box, &avoid)) {
+        return box;
+      }
+    }
+    return clamped(visible.x + gap, visible.y + gap);
+  }
+
   void RegionOverlay::update(
       CaptureOverlay& overlay, const wlr_box& bounds, const wlr_box& selection, const wlr_box& output, double scale,
-      bool confirm, int width, int height, bool pickOutput, Shortcuts shortcuts
+      bool confirm, const wlr_box& labelOutput, double selectionScale, bool pickOutput, Shortcuts shortcuts
   ) {
     const auto [x, y, w, h] = selection;
     const bool selected = w > 0 && h > 0;
@@ -77,13 +102,7 @@ namespace umbriel {
     if (pickOutput) {
       text = "Click to capture display     Esc  Cancel";
     } else {
-      if (selected && showDimensions) {
-        text = std::format("{} × {} px", width, height);
-      }
       if (showHint) {
-        if (!text.empty()) {
-          text += "     ";
-        }
         if (!selected) {
           text += "Drag to select     Ctrl+A  Select all";
         } else if (confirm) {
@@ -100,7 +119,20 @@ namespace umbriel {
         text += "     Esc  Cancel";
       }
     }
-    overlay.hint(output, scale, text, selection, CaptureOverlay::HintPlacement::Selection);
+    const auto hint = overlay.hint(output, scale, text, selection, CaptureOverlay::HintPlacement::Selection);
+    std::string dimensions;
+    if (selected && showDimensions && !pickOutput) {
+      dimensions = std::format("{:.0f} × {:.0f} px", std::round(w * selectionScale), std::round(h * selectionScale));
+    }
+    // A translucent theme background must not fade the text.
+    auto textColor = config().colors.background;
+    textColor[3] = 1.0F;
+    const CaptureOverlay::LabelStyle style{.color = textColor, .font = "Sans Bold 11", .padding = 6};
+    if (CaptureOverlay::setText(m_dimensions, dimensions, style, labelOutput, selectionScale)) {
+      const auto box =
+          placeDimensions(selection, labelOutput, m_dimensions.width, m_dimensions.height, handleReach() + 4, hint);
+      CaptureOverlay::placeLabel(m_dimensions, box.x, box.y);
+    }
   }
 
 } // namespace umbriel
