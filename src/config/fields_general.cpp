@@ -274,6 +274,7 @@ namespace umbriel {
           real("scroll_factor_vertical", 0.1, 10.0, &O::scrollFactorVertical),
           boolean("background_blur", &O::backgroundBlur),
           boolean("workspace_wallpaper", &O::workspaceWallpaper),
+          boolean("workspace_shadow", &O::workspaceShadow),
           boolean("shortcuts", &O::shortcuts),
           boolean("titles", &O::titles),
           boolean("close_buttons", &O::closeButtons),

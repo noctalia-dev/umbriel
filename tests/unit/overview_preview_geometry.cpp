@@ -71,6 +71,14 @@ UMBRIEL_TEST(previewGridPreservesFractionalGeometry) {
   CHECK_EQ(offset.step(true), offset.width + offset.gap);
 }
 
+UMBRIEL_TEST(workspacePreviewShadowPolicy) {
+  CHECK(umbriel::workspacePreviewShadowVisible(true, true, true, 0.0F));
+  CHECK(umbriel::workspacePreviewShadowVisible(true, true, false, 0.5F));
+  CHECK(!umbriel::workspacePreviewShadowVisible(true, true, false, 0.0F));
+  CHECK(!umbriel::workspacePreviewShadowVisible(true, false, true, 1.0F));
+  CHECK(!umbriel::workspacePreviewShadowVisible(false, true, true, 1.0F));
+}
+
 UMBRIEL_TEST(overviewZoomReachesEveryPhysicalPixel) {
   // 4K at 150%: changing zoom by 1/1920 moves each horizontal preview edge
   // by exactly one physical pixel.

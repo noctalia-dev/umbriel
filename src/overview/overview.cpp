@@ -1354,24 +1354,33 @@ namespace umbriel {
   ) const {
     wlr_scene_node_set_enabled(&background.tree->node, true);
     if (background.shadow != nullptr) {
-      const auto& style = config().appearance.shadow;
-      const auto& shadow = config().colors.shadow;
-      const auto scaled = [shadowScale](int value) { return static_cast<int>(std::lround(value * shadowScale)); };
-      const int sigma = static_cast<int>(std::ceil(style.softness * shadowScale));
-      const int x = sigma - scaled(style.offsetX);
-      const int y = sigma - scaled(style.offsetY);
-      wlr_scene_node_set_position(&background.shadow->node, full.x - x, full.y - y);
-      wlr_scene_shadow_set_size(background.shadow, full.width + sigma * 2, full.height + sigma * 2);
-      wlr_scene_shadow_set_blur_sigma(background.shadow, static_cast<float>(sigma));
-      wlr_scene_shadow_set_corner_radius(background.shadow, radius);
-      const float color[4] = {
-          shadow[0], shadow[1], shadow[2], shadow[3] * static_cast<float>(std::clamp(m_progress, 0.0, 1.0))
-      };
-      wlr_scene_shadow_set_color(background.shadow, color);
-      wlr_scene_shadow_set_clipped_region(
-          background.shadow,
-          clipped_region{.area = {x, y, full.width, full.height}, .corners = corner_radii_all(radius), .inside = false}
+      const bool shadowVisible = workspacePreviewShadowVisible(
+          config().appearance.shadow.enabled, config().overview.workspaceShadow, !background.mirrors.empty(),
+          config().colors.overview.workspaceBackground[3]
       );
+      wlr_scene_node_set_enabled(&background.shadow->node, shadowVisible);
+      if (shadowVisible) {
+        const auto& style = config().appearance.shadow;
+        const auto& shadow = config().colors.shadow;
+        const auto scaled = [shadowScale](int value) { return static_cast<int>(std::lround(value * shadowScale)); };
+        const int sigma = static_cast<int>(std::ceil(style.softness * shadowScale));
+        const int x = sigma - scaled(style.offsetX);
+        const int y = sigma - scaled(style.offsetY);
+        wlr_scene_node_set_position(&background.shadow->node, full.x - x, full.y - y);
+        wlr_scene_shadow_set_size(background.shadow, full.width + sigma * 2, full.height + sigma * 2);
+        wlr_scene_shadow_set_blur_sigma(background.shadow, static_cast<float>(sigma));
+        wlr_scene_shadow_set_corner_radius(background.shadow, radius);
+        const float color[4] = {
+            shadow[0], shadow[1], shadow[2], shadow[3] * static_cast<float>(std::clamp(m_progress, 0.0, 1.0))
+        };
+        wlr_scene_shadow_set_color(background.shadow, color);
+        wlr_scene_shadow_set_clipped_region(
+            background.shadow,
+            clipped_region{
+                .area = {x, y, full.width, full.height}, .corners = corner_radii_all(radius), .inside = false
+            }
+        );
+      }
     }
     // A fractional row lays out in content-local coordinates; the content tree maps them onto `presented`.
     const wlr_box local = presented != nullptr ? wlr_box{0, 0, full.width, full.height} : full;
@@ -1549,7 +1558,7 @@ namespace umbriel {
     wlr_scene_node_place_above(
         &background.tree->node, state.strip != nullptr ? &state.strip->node : &state.backgroundTint->node
     );
-    if (config().appearance.shadow.enabled) {
+    if (config().appearance.shadow.enabled && config().overview.workspaceShadow) {
       const float clear[4] = {};
       background.shadow = wlr_scene_shadow_create(background.tree, 0, 0, 0, 0.0F, clear);
     }

@@ -13,6 +13,7 @@ scroll_factor_horizontal = 1.0
 scroll_factor_vertical = 1.0
 background_blur = true
 workspace_wallpaper = true
+workspace_shadow = true
 shortcuts = true
 titles = true
 close_buttons = true
@@ -27,13 +28,14 @@ right_button_pan = false
 | `scroll_factor_vertical`   | `1.0`          | Vertical gesture and wheel sensitivity.                      |
 | `background_blur`          | `true`         | Blur the desktop behind the overview.                        |
 | `workspace_wallpaper`      | `true`         | Show each output's background inside its workspace previews. |
+| `workspace_shadow`         | `true`         | Draw workspace preview shadows from `[appearance.shadow]`.   |
 | `shortcuts`                | `true`         | Show and accept keyboard shortcut badges.                    |
 | `titles`                   | `true`         | Show each window's title along the bottom of its card.       |
 | `close_buttons`            | `true`         | Show a close button on each card.                            |
 | `shortcut_keys`            | `"1234567890"` | Preferred keys for shortcut badges.                          |
 | `right_button_pan`         | `false`        | Also navigate the overview with a right-button drag.         |
 
-Background blur uses `[appearance.blur]`. Workspace previews cast a shadow according to `[appearance.shadow]`. Preview backgrounds use `colors.overview.workspace_background` when wallpaper mirroring is disabled or no background surface is available.
+Background blur uses `[appearance.blur]`. Workspace previews cast a shadow according to `[appearance.shadow]` unless `workspace_shadow = false`; the shadow is also skipped when there is no visible preview background (`workspace_wallpaper = false` with a fully transparent `colors.overview.workspace_background`, or no mirrored background and a transparent fill). Preview backgrounds use `colors.overview.workspace_background` when wallpaper mirroring is disabled or no background surface is available.
 
 Every key except `zoom`, the two scroll factors, and `right_button_pan` also applies to the [spread overview](spread-overview.md#settings), which has its own `[overview.spread]` table.
 

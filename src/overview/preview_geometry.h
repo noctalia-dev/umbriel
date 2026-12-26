@@ -27,6 +27,15 @@ namespace umbriel {
     double step(bool horizontal) const { return (horizontal ? width : height) + gap; }
   };
 
+  inline bool workspacePreviewShadowVisible(
+      bool appearanceShadowEnabled, bool workspaceShadow, bool hasMirroredBackground, float backgroundColorAlpha
+  ) {
+    if (!appearanceShadowEnabled || !workspaceShadow) {
+      return false;
+    }
+    return hasMirroredBackground || backgroundColorAlpha > 0.0F;
+  }
+
   // Previews scaled by zoom; the gap scales with the workspace axis.
   inline PreviewGrid previewGrid(int outputWidth, int outputHeight, double zoom, bool horizontal) {
     PreviewGrid grid;
