@@ -151,6 +151,26 @@ namespace umbriel {
     return nlohmann::json{{"ok", true}};
   }
 
+  nlohmann::json IpcCommands::lockSnapshot(const Server& server) {
+    constexpr std::array kStates{"unlocked", "pending", "locked"};
+    return {
+        {"id", server.lockCycle()},
+        {"state", kStates[static_cast<size_t>(server.lockState())]},
+        {"logind", server.lockHintOwner()}
+    };
+  }
+
+  nlohmann::json IpcCommands::lock(Server& server, IpcArgs args) {
+    if (!args.empty()) {
+      return {{"err", "usage: lock"}};
+    }
+    std::string error;
+    if (!server.requestSessionLock(&error)) {
+      return {{"err", error}};
+    }
+    return {{"ok", lockSnapshot(server)}};
+  }
+
   nlohmann::json IpcCommands::globalShortcutsConfigure(Server& server, IpcArgs args) {
     if (!args.empty()) {
       return {{"err", "usage: global-shortcuts-configure"}};
@@ -1930,6 +1950,7 @@ namespace umbriel {
   } // namespace
 
   static constexpr IpcCommandSpec kIpcCommands[] = {
+      {"lock", "", "request a session lock", IpcCommandGroup::Control, false, &IpcCommands::lock, nullptr},
       {"global-shortcuts", "", "inspect live and remembered application shortcuts", IpcCommandGroup::Inspect, false,
        &IpcCommands::globalShortcuts, &printGlobalShortcuts},
       {"global-shortcuts-configure", "", "open the application global shortcut editor", IpcCommandGroup::Control, false,

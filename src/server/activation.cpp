@@ -1,6 +1,7 @@
 #include "server/activation.h"
 
 #include "core/log.h"
+#include "core/process.h"
 #include "input/seat.h"
 #include "layer/layer_surface.h"
 #include "output/output.h"

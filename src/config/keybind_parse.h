@@ -40,6 +40,7 @@ namespace umbriel {
     WindowMinimize,
     WindowRestoreMinimized,
     WorkspaceToggleShowDesktop,
+    SessionLock,
     SessionQuit,
     WindowFocusLeft,
     WindowFocusRight,

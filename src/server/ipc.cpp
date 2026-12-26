@@ -94,6 +94,10 @@ namespace umbriel {
       };
     }
 
+    nlohmann::json sessionLockEvent(Server& server) {
+      return {{"event", "session_lock"}, {"data", IpcCommands::lockSnapshot(server)}};
+    }
+
     nlohmann::json overviewEvent(Server& server) {
       const Overview* overview = server.overview();
       return nlohmann::json{
@@ -669,6 +673,9 @@ namespace umbriel {
       return R"({"err":"malformed request"})";
     }
     const std::string cmd = req["cmd"].get<std::string>();
+    if (cmd == "lock" && req.size() != 1) {
+      return R"({"err":"usage: lock"})";
+    }
     if (cmd == "screencast-session") {
       const auto active = req.find("active");
       if (active == req.end() || !active->is_boolean()) {
@@ -762,6 +769,9 @@ namespace umbriel {
       }
       if ((requested & Ipc::EventOutputs) != 0) {
         appendPaced(Ipc::EventOutputs, outputsEvent(*m_server));
+      }
+      if ((requested & Ipc::EventSessionLock) != 0) {
+        append(sessionLockEvent(*m_server));
       }
       return response;
     }
@@ -883,6 +893,8 @@ namespace umbriel {
   void Ipc::notifyThemeChanged() { broadcastEvent(EventTheme, themeEvent()); }
 
   void Ipc::notifyOverviewChanged() { broadcastEvent(EventOverview, overviewEvent(*m_server)); }
+
+  void Ipc::notifySessionLockChanged() { broadcastEvent(EventSessionLock, sessionLockEvent(*m_server)); }
 
   void Ipc::notifyKeyboardLayoutChanged() { broadcastEvent(EventKeyboardLayout, keyboardLayoutEvent(*m_server)); }
 

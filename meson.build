@@ -1071,6 +1071,7 @@ core_sources = files(
   'src/scene/ssd_frame.cpp',
   'src/scene/tab_bar_style.cpp',
   'src/scene/tab_label_cache.cpp',
+  'src/lock/greeter_process.cpp',
   'src/lock/locked_hint.cpp',
   'src/lock/session_lock.cpp',
   'src/overview/overview.cpp',

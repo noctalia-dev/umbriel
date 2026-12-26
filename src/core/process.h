@@ -5,6 +5,8 @@
 
 namespace umbriel {
 
+  inline constexpr std::string_view kLaunchTokenEnvironment = "UMBRIEL_LAUNCH_TOKEN";
+
   // Undo everything the compositor did to the process that a child must not inherit. `wl_event_loop_add_signal` blocks
   // SIGINT/SIGTERM process-wide via sigprocmask, and a blocked mask survives fork and exec. Restore the child defaults
   // before exec, alongside `restoreFileDescriptorLimit`. SIGINT and SIGQUIT also return to their defaults: a launcher

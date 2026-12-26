@@ -447,6 +447,7 @@ namespace umbriel {
 
     wlr_session_lock_v1_send_locked(m_lock);
     m_phase = Phase::Locked;
+    m_server->confirmSessionLock();
     if (m_hint != nullptr) {
       m_hint->setLocked(true);
     }
