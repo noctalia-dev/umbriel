@@ -190,6 +190,23 @@ namespace {
     );
   }
 
+  void printScreenshotOptions() {
+    using Spec = umbriel::ScreenshotOptionSpec;
+    const auto print = [](std::string_view name, std::string_view summary) {
+      std::println("    {:<36}  {}", name, summary);
+    };
+    std::println("  Options (* needs a shell that handles screenshots):");
+    print(umbriel::kScreenshotPickWord, "Click the output to capture (screenshot-output only)");
+    print(std::format("{} <command>", umbriel::kScreenshotPipeWord), "Send the PNG to a command instead");
+    for (const Spec& spec : umbriel::screenshotOptionSpecs()) {
+      print(
+          spec.kind == Spec::Kind::Switch ? std::format("--[no-]{}", spec.name)
+                                          : std::format("--{} {}", spec.name, spec.value),
+          std::format("{}{}", spec.summary, spec.scope == Spec::Scope::Shell ? " *" : "")
+      );
+    }
+  }
+
   // `umbriel msg --help`: every action with its arguments, grouped as the cheatsheet groups them.
   void printActionHelp() {
     std::println("Usage: umbriel msg <action> [args...]");
@@ -225,6 +242,9 @@ namespace {
       std::println("{}", umbriel::groupTitle(group));
       for (size_t i = 0; i < names.size(); ++i) {
         std::println("  {:<{}}  {}", names[i], width, summaries[i]);
+      }
+      if (group == umbriel::groupForAction(umbriel::KeybindAction::ScreenshotAll)) {
+        printScreenshotOptions();
       }
     }
     std::println("");

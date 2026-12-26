@@ -58,14 +58,44 @@ Changing a window stream to an output, or an output stream to a window, is suppo
 
 ## Screenshots
 
-| Action                                            | Description                              |
-| ------------------------------------------------- | ---------------------------------------- |
-| `screenshot-all [--pipe <command>]`               | Capture all enabled outputs in one image |
-| `screenshot-output [<output>] [--pipe <command>]` | Capture the focused or named output      |
-| `screenshot-region [--pipe <command>]`            | Select a region of the desktop           |
-| `screenshot-window [--pipe <command>]`            | Capture the focused window               |
+| Action                                     | Description                              |
+| ------------------------------------------ | ---------------------------------------- |
+| `screenshot-all [<options>]`               | Capture all enabled outputs in one image |
+| `screenshot-output [<output>] [<options>]` | Capture the focused or named output      |
+| `screenshot-region [<options>]`            | Select a region of the desktop           |
+| `screenshot-window [<options>]`            | Capture the focused window               |
 
-Output, desktop and window actions capture immediately. Each output or window uses its native pixel size. A combined image follows the desktop layout at the highest output scale, with black gaps. Capture exclusions apply and a protected window cannot be captured directly. The combined image and the sum of the source images must each fit within 67,108,864 pixels.
+Options apply to that screenshot only. Anything you leave out follows your settings. Each switch also has a `--no-` form, such as `--no-copy-to-clipboard`.
+
+| Option                                                 | Effect                                                                                              | Without a shell |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------- | --------------- |
+| `--pick`                                               | Click the output to capture, if you have more than one. Only for `screenshot-output` without a name | Works           |
+| `--freeze-screen`                                      | Freeze the screen while you select. For regions and `--pick`                                        | Works           |
+| `--confirm-region`                                     | Wait for confirmation after you select a region                                                     | Works           |
+| `--save-to-file`, `--copy-to-clipboard`                | Choose where the screenshot goes                                                                    | Works           |
+| `--directory <dir>`                                    | Save in another directory. In a keybind, use an absolute path or start with `~/`                    | Works           |
+| `--pipe <command>`                                     | Send the PNG to a command and nowhere else                                                          | Works           |
+| `--annotate`                                           | Open the shell's editor                                                                             | Error           |
+| `--skip-annotate-on-copy-save`                         | Skip the editor after Ctrl+C or Ctrl+S in a region selection                                        | Error           |
+| `--remember-last-region`                               | Start from the last region you selected                                                             | Error           |
+| `--show-cursor`                                        | Include the pointer                                                                                 | Error           |
+| `--format <png\|jpeg\|webp\|jxl>`, `--quality <1-100>` | Choose the image format and quality                                                                 | Error           |
+| `--filename-pattern <pattern>`, `--append-mode-suffix` | Name the file                                                                                       | Error           |
+| `--pipe-to-command`, `--pipe-command <command>`        | Run the shell's screenshot command on the finished image                                            | Error           |
+
+The options marked Error need a running [shell that handles screenshots](#screenshot-delivery). `--pipe` bypasses the shell, so it only combines with `--pick`, `--freeze-screen` and `--confirm-region`.
+
+```toml
+[keybinds]
+"Mod+Print" = "screenshot-region --freeze-screen --annotate"
+"Mod+Shift+Print" = "screenshot-output --pick --no-save-to-file"
+```
+
+To capture an open menu, use an action that captures right away, or add `--freeze-screen` to a region. A live region or `--pick` captures only after you choose.
+
+### Screenshot delivery
+
+Output, desktop and window actions capture immediately unless you use `--pick`. Each output or window uses its native pixel size. A combined image follows the desktop layout at the highest output scale, with black gaps. Capture exclusions apply and a protected window cannot be captured directly. The combined image and the sum of the source images must each fit within 67,108,864 pixels.
 
 Once the session is fully locked, `screenshot-output` and `screenshot-all` capture only the lock screen, without the pointer. An output without a lock surface shows a solid color. Window capture and interactive selection stay unavailable until you unlock. Screenshots are unavailable during lock transitions, while the session is inactive or if the locker exits unexpectedly.
 

@@ -14,6 +14,7 @@ namespace {
   struct Client {
     Manager* manager = nullptr;
     umbriel_screenshot_handler_v1* handler = nullptr;
+    uint32_t handlerVersion = 2;
     bool unavailable = false;
     off_t bytes = 0;
     uint32_t completed = 0;
@@ -28,9 +29,9 @@ namespace {
                   wl_registry_bind(registry, name, &umbriel_screen_capture_manager_v1_interface, 2)
               );
             } else if (std::string_view(interface) == umbriel_screenshot_handler_v1_interface.name) {
-              static_cast<Client*>(data)->handler = static_cast<umbriel_screenshot_handler_v1*>(
-                  wl_registry_bind(registry, name, &umbriel_screenshot_handler_v1_interface, 1)
-              );
+              static_cast<Client*>(data)->handler = static_cast<umbriel_screenshot_handler_v1*>(wl_registry_bind(
+                  registry, name, &umbriel_screenshot_handler_v1_interface, static_cast<Client*>(data)->handlerVersion
+              ));
             }
           },
       .global_remove = [](void*, wl_registry*, uint32_t) {},
@@ -83,6 +84,8 @@ namespace {
       .unavailable = [](void* data, umbriel_screenshot_handler_v1*) { static_cast<Client*>(data)->unavailable = true; },
       .started = [](void*, umbriel_screenshot_handler_v1*, uint32_t serial, uint32_t kind,
                     uint32_t locked) { std::println("started {} {} {}", serial - 0x80000000U, kind, locked); },
+      .option = [](void*, umbriel_screenshot_handler_v1*, const char* name,
+                   const char* value) { std::println("option {} {}", name, value); },
   };
 
   // Receives the compositor's own screenshot actions until it is killed. An idle handler gives up its manager.
@@ -90,11 +93,14 @@ namespace {
     umbriel_screenshot_handler_v1_add_listener(client.handler, &kHandlerListener, &client);
     const auto setOptions = [&](uint32_t confirm, double border) {
       umbriel_screenshot_handler_v1_set_options(
-          client.handler, client.manager, confirm, 1, 0, 0, 0, 0, 0, wl_fixed_from_double(border),
+          client.handler, client.manager, confirm, 1, 400, 300, 60, 40, 0, wl_fixed_from_double(border),
           wl_fixed_from_double(0.5), 1, 1
       );
     };
     setOptions(0, 2);
+    if (client.handlerVersion >= UMBRIEL_SCREENSHOT_HANDLER_V1_SET_REMEMBER_REGION_SINCE_VERSION) {
+      umbriel_screenshot_handler_v1_set_remember_region(client.handler, 0);
+    }
     // Invalid options must not replace the valid ones.
     setOptions(1, 21);
     if (idle) {
@@ -118,6 +124,9 @@ namespace {
 
 int main(int argc, char** argv) {
   Client client;
+  if (argc > 2 && std::string_view(argv[2]) == "v1") {
+    client.handlerVersion = 1;
+  }
   auto* display = wl_display_connect(nullptr);
   if (!display) {
     return 1;

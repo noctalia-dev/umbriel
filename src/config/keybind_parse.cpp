@@ -130,7 +130,6 @@ namespace umbriel {
       std::optional<std::string_view> output;
       std::optional<std::string_view> window;
       std::optional<std::string_view> index;
-      std::optional<std::string_view> pipe;
       bool create = false;
       bool pull = false;
       bool all = false;
@@ -175,8 +174,6 @@ namespace umbriel {
           slot = &result.window;
         } else if (mask == kActionFlagIndex) {
           slot = &result.index;
-        } else if (mask == kActionFlagPipe) {
-          slot = &result.pipe;
         }
         if (slot == nullptr || slot->has_value() || i + 1 >= words.size() || words[i + 1].empty()) {
           return std::nullopt;
@@ -503,13 +500,13 @@ namespace umbriel {
          KeybindAction::ScreenCastSetOutput, ActionArgKind::OptionalOutput},
         {"screencast-set-window", "[<window-id>]", "Share the focused window, or the selected window",
          KeybindAction::ScreenCastSetWindow, ActionArgKind::OptionalWindowId},
-        {"screenshot-all", "[--pipe <command>]", "Capture all enabled outputs in one image",
-         KeybindAction::ScreenshotAll, ActionArgKind::Screenshot},
-        {"screenshot-output", "[<output>] [--pipe <command>]", "Capture the focused or named output",
-         KeybindAction::ScreenshotOutput, ActionArgKind::ScreenshotOutput},
-        {"screenshot-region", "[--pipe <command>]", "Select a region of the desktop", KeybindAction::ScreenshotRegion,
+        {"screenshot-all", "[<options>]", "Capture all enabled outputs in one image", KeybindAction::ScreenshotAll,
          ActionArgKind::Screenshot},
-        {"screenshot-window", "[--pipe <command>]", "Capture the focused window", KeybindAction::ScreenshotWindow,
+        {"screenshot-output", "[<output>] [<options>]", "Capture the focused or named output",
+         KeybindAction::ScreenshotOutput, ActionArgKind::ScreenshotOutput},
+        {"screenshot-region", "[<options>]", "Select a region of the desktop", KeybindAction::ScreenshotRegion,
+         ActionArgKind::Screenshot},
+        {"screenshot-window", "[<options>]", "Capture the focused window", KeybindAction::ScreenshotWindow,
          ActionArgKind::Screenshot},
         {"session-lock", "", "Lock the session with pollen-greeter", KeybindAction::SessionLock},
         {"session-quit", "[skip-confirmation]", "Quit the session, confirming first unless told to skip",
@@ -728,6 +725,146 @@ namespace umbriel {
 
   std::span<const ActionSpec> actionSpecs() { return kActionSpecs; }
 
+  std::span<const ScreenshotOptionSpec> screenshotOptionSpecs() {
+    using enum ScreenshotOptionSpec::Kind;
+    using enum ScreenshotOptionSpec::Scope;
+    using Option = ScreenshotOption;
+    static constexpr std::array kSpecs{
+        ScreenshotOptionSpec{
+            Option::FreezeScreen, "freeze-screen", "", "Freeze the screen while selecting", Switch, Capture
+        },
+        ScreenshotOptionSpec{
+            Option::ConfirmRegion, "confirm-region", "", "Wait for confirmation after selecting", Switch, Capture, true
+        },
+        ScreenshotOptionSpec{
+            Option::RememberLastRegion, "remember-last-region", "", "Start from the last region", Switch, Shell, true
+        },
+        ScreenshotOptionSpec{Option::ShowCursor, "show-cursor", "", "Include the pointer", Switch, Shell},
+        ScreenshotOptionSpec{Option::Annotate, "annotate", "", "Open the shell's editor", Switch, Shell},
+        ScreenshotOptionSpec{
+            Option::SkipAnnotateOnCopySave, "skip-annotate-on-copy-save", "", "Skip the editor after Ctrl+C or Ctrl+S",
+            Switch, Shell, true
+        },
+        ScreenshotOptionSpec{Option::SaveToFile, "save-to-file", "", "Save a file", Switch, Deliver},
+        ScreenshotOptionSpec{
+            Option::CopyToClipboard, "copy-to-clipboard", "", "Copy to the clipboard", Switch, Deliver
+        },
+        ScreenshotOptionSpec{
+            Option::PipeToCommand, "pipe-to-command", "", "Run the shell's screenshot command", Switch, Shell
+        },
+        ScreenshotOptionSpec{
+            Option::PipeCommand, "pipe-command", "<command>", "Set the shell's screenshot command", Text, Shell
+        },
+        ScreenshotOptionSpec{Option::Directory, "directory", "<dir>", "Save in this directory", Text, Deliver},
+        ScreenshotOptionSpec{Option::FilenamePattern, "filename-pattern", "<pattern>", "Name the file", Text, Shell},
+        ScreenshotOptionSpec{
+            Option::AppendModeSuffix, "append-mode-suffix", "", "Add the capture kind to the name", Switch, Shell
+        },
+        ScreenshotOptionSpec{
+            Option::Format, "format", "<png|jpeg|webp|jxl>", "Choose the image format",
+            ScreenshotOptionSpec::Kind::Format, Shell
+        },
+        ScreenshotOptionSpec{
+            Option::Quality, "quality", "<1-100>", "Set the image quality", ScreenshotOptionSpec::Kind::Quality, Shell
+        },
+    };
+    return kSpecs;
+  }
+
+  const ScreenshotOptionSpec* findScreenshotOption(std::string_view word, bool& on) {
+    on = true;
+    if (!word.starts_with("--")) {
+      return nullptr;
+    }
+    word.remove_prefix(2);
+    const auto specs = screenshotOptionSpecs();
+    auto spec = std::ranges::find(specs, word, &ScreenshotOptionSpec::name);
+    if (spec == specs.end() && word.starts_with("no-")) {
+      on = false;
+      spec = std::ranges::find_if(specs, [name = word.substr(3)](const ScreenshotOptionSpec& candidate) {
+        return candidate.name == name && candidate.kind == ScreenshotOptionSpec::Kind::Switch;
+      });
+    }
+    return spec == specs.end() ? nullptr : &*spec;
+  }
+
+  bool screenshotOptionAllowed(const ScreenshotOptionSpec& spec, KeybindAction action, const ScreenshotArg& arg) {
+    using Scope = ScreenshotOptionSpec::Scope;
+    const bool region = action == KeybindAction::ScreenshotRegion;
+    if (spec.scope == Scope::Capture) {
+      return region || (arg.pick && !spec.regionOnly);
+    }
+    // A piped capture goes straight to its command.
+    return arg.pipe.empty() && (region || !spec.regionOnly);
+  }
+
+  const char* screenshotArgError(KeybindAction action, const ScreenshotArg& arg) {
+    const auto blank = [](const std::string& text) {
+      return text.contains('\0') || text.find_first_not_of(" \t\r\n") == std::string::npos;
+    };
+    if (!arg.pipe.empty() && blank(arg.pipe)) {
+      return "invalid pipe command";
+    }
+    if (arg.pick && (action != KeybindAction::ScreenshotOutput || !arg.output.empty())) {
+      return "pick applies only to screenshot-output without an output";
+    }
+    for (const auto& given : arg.options) {
+      const auto& spec = screenshotOptionSpecs()[static_cast<size_t>(given.option)];
+      if (!screenshotOptionAllowed(spec, action, arg)) {
+        return arg.pipe.empty() ? "an option does not apply to this action" : "an option does not apply with pipe";
+      }
+      switch (spec.kind) {
+      case ScreenshotOptionSpec::Kind::Switch:
+        break;
+      case ScreenshotOptionSpec::Kind::Text:
+        if (blank(given.value)) {
+          return "an option has an empty or invalid value";
+        }
+        break;
+      case ScreenshotOptionSpec::Kind::Format:
+        if (!std::ranges::contains(kScreenshotFormats, given.value)) {
+          return "format must be png, jpeg, webp or jxl";
+        }
+        break;
+      case ScreenshotOptionSpec::Kind::Quality: {
+        int quality = 0;
+        const char* end = given.value.data() + given.value.size();
+        const auto parsed = std::from_chars(given.value.data(), end, quality);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || quality < 1 || quality > 100) {
+          return "quality must be 1 to 100";
+        }
+        break;
+      }
+      }
+    }
+    return nullptr;
+  }
+
+  std::string screenshotArgText(const ScreenshotArg& arg) {
+    std::string text;
+    if (!arg.output.empty()) {
+      text += " " + arg.output;
+    }
+    if (arg.pick) {
+      text += " " + std::string(kScreenshotPickWord);
+    }
+    for (const auto& given : arg.options) {
+      const auto& spec = screenshotOptionSpecs()[static_cast<size_t>(given.option)];
+      const bool toggle = spec.kind == ScreenshotOptionSpec::Kind::Switch;
+      text += toggle && given.value == "false" ? " --no-" : " --";
+      text += spec.name;
+      if (spec.kind == ScreenshotOptionSpec::Kind::Text) {
+        text += " '" + given.value + "'";
+      } else if (!toggle) {
+        text += " " + given.value;
+      }
+    }
+    if (!arg.pipe.empty()) {
+      text += " " + std::string(kScreenshotPipeWord) + " '" + arg.pipe + "'";
+    }
+    return text;
+  }
+
   const ActionSpec* findActionSpec(std::string_view name) {
     const auto* spec = std::ranges::lower_bound(kActionSpecs, name, {}, &ActionSpec::name);
     return spec != std::ranges::end(kActionSpecs) && spec->name == name ? spec : nullptr;
@@ -759,9 +896,6 @@ namespace umbriel {
 
   unsigned actionAllowedFlags(ActionArgKind kind) {
     switch (kind) {
-    case ActionArgKind::Screenshot:
-    case ActionArgKind::ScreenshotOutput:
-      return kActionFlagPipe;
     case ActionArgKind::Workspace:
     case ActionArgKind::WorkspaceMoveToOutput:
       return kActionFlagOutput | kActionFlagIndex;
@@ -792,9 +926,6 @@ namespace umbriel {
     if (word == kActionFlagWindowWord) {
       return kActionFlagWindow;
     }
-    if (word == kActionFlagPipeWord) {
-      return kActionFlagPipe;
-    }
     if (word == kActionFlagIndexWord) {
       return kActionFlagIndex;
     }
@@ -811,10 +942,7 @@ namespace umbriel {
   }
 
   bool actionFlagTakesValue(unsigned flagMask) {
-    return flagMask == kActionFlagOutput
-        || flagMask == kActionFlagWindow
-        || flagMask == kActionFlagIndex
-        || flagMask == kActionFlagPipe;
+    return flagMask == kActionFlagOutput || flagMask == kActionFlagWindow || flagMask == kActionFlagIndex;
   }
 
   bool validActionFraction(double fraction) {
@@ -977,6 +1105,48 @@ namespace umbriel {
 
   namespace {
 
+    std::optional<ScreenshotArg> parseScreenshot(const ActionSpec& spec, std::span<const std::string> words) {
+      ScreenshotArg arg;
+      for (size_t i = 0; i < words.size(); ++i) {
+        const std::string_view word = words[i];
+        if (!word.starts_with("--")) {
+          if (word.empty() || spec.argKind != ActionArgKind::ScreenshotOutput || !arg.output.empty()) {
+            return std::nullopt;
+          }
+          arg.output = word;
+          continue;
+        }
+        if (word == kScreenshotPickWord) {
+          if (std::exchange(arg.pick, true)) {
+            return std::nullopt;
+          }
+          continue;
+        }
+        const bool pipe = word == kScreenshotPipeWord;
+        bool on = true;
+        const auto* option = findScreenshotOption(word, on);
+        if (!pipe && (option == nullptr || arg.value(option->option) != nullptr)) {
+          return std::nullopt;
+        }
+        if (!pipe && option->kind == ScreenshotOptionSpec::Kind::Switch) {
+          arg.options.push_back({option->option, on ? "true" : "false"});
+          continue;
+        }
+        if (i + 1 >= words.size() || words[i + 1].empty() || (pipe && !arg.pipe.empty())) {
+          return std::nullopt;
+        }
+        const std::string& value = words[++i];
+        if (pipe) {
+          arg.pipe = value;
+        } else {
+          arg.options.push_back({option->option, value});
+        }
+      }
+      // The order they were typed in means nothing.
+      std::ranges::sort(arg.options, {}, &ScreenshotArg::Option::option);
+      return screenshotArgError(spec.action, arg) == nullptr ? std::optional(std::move(arg)) : std::nullopt;
+    }
+
     std::optional<KeybindPayload> parseActionPayload(const ActionSpec& spec, std::span<const std::string> words) {
       switch (spec.argKind) {
       case ActionArgKind::None:
@@ -985,21 +1155,8 @@ namespace umbriel {
         }
         return std::monostate{};
       case ActionArgKind::Screenshot:
-      case ActionArgKind::ScreenshotOutput: {
-        const auto split = splitActionWords(words, actionAllowedFlags(spec.argKind));
-        if (!split || split->positional.size() > (spec.argKind == ActionArgKind::ScreenshotOutput ? 1U : 0U)) {
-          return std::nullopt;
-        }
-        ScreenshotArg arg;
-        if (!split->positional.empty()) {
-          arg.output = split->positional.front();
-        }
-        arg.pipe = split->pipe.value_or("");
-        if (!arg.valid()) {
-          return std::nullopt;
-        }
-        return arg;
-      }
+      case ActionArgKind::ScreenshotOutput:
+        return parseScreenshot(spec, words);
       case ActionArgKind::Command: {
         std::string command;
         for (const auto& word : words) {

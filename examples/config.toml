@@ -284,6 +284,8 @@ numlock_toggle = true
 "Ctrl+Print" = { action = "screenshot-window", repeat = false }
 # Capture the focused display, or name one: "screenshot-output DP-1"
 # "Ctrl+Shift+Print" = { action = "screenshot-output", repeat = false }
+# Override a setting for one binding: https://docs.noctalia.dev/umbriel/actions/#screenshots
+# "Ctrl+Alt+Print" = { action = "screenshot-output --pick --no-save-to-file", repeat = false }
 
 "Mod+Return" = { action = "spawn kitty", repeat = false }
 "Mod" = "spawn noctalia msg panel-toggle launcher"
