@@ -116,6 +116,10 @@ int scene_node_effect_expand(struct wlr_scene_node* node);
 
 int scene_effects_max_expand(struct scene_effects* effects);
 
+// Whether every effect on the scene changes what it draws only through damage: border programs without feedback,
+// audio, or light, outside an isolation group, on nodes that hold no blur of their own.
+bool scene_effects_tracked_by_damage(const struct scene_effects* effects);
+
 int scene_node_drawn_expand(struct wlr_scene_node* node);
 
 void scene_effect_damage_margins(struct wlr_scene_node* node);
