@@ -557,6 +557,14 @@ namespace umbriel {
         opaqueBorderWidth = innerWidth + (outerColor[3] >= kOverlapAlpha ? outerWidth : 0);
       }
     }
+    if (applyCornerMaskGeometry(
+            card.cornerMask, contentW, contentH, cardFrame, outerRadius, innerWidth + outerWidth,
+            view->decorationAttachedEdges(), !m_spread && borderVisible && &card != m_dragCard
+        )) {
+      float maskColor[4];
+      cornerMaskColor(view->borderColors().unfocused, presentedOpacity, maskColor);
+      wlr_scene_rect_set_color(card.cornerMask, maskColor);
+    }
     layoutCardChrome(card, world, decorated ? total : 0, z, presentedOpacity);
     syncCardEffects(card);
 
@@ -1620,6 +1628,16 @@ namespace umbriel {
       wlr_scene_node_destroy(&card->tree->node);
       return nullptr;
     }
+    float maskColor[4];
+    cornerMaskColor(view->borderColors().unfocused, 1.0F, maskColor);
+    card->cornerMask = wlr_scene_rect_create(card->tree, 0, 0, maskColor);
+    if (card->cornerMask == nullptr) {
+      wlr_scene_node_destroy(&card->tree->node);
+      return nullptr;
+    }
+    wlr_scene_node_lower_to_bottom(&card->cornerMask->node);
+    wlr_scene_node_set_enabled(&card->cornerMask->node, false);
+
     if (state.stripMinis != nullptr) {
       card->miniTree = wlr_scene_tree_create(state.stripMinis);
       if (card->miniTree != nullptr) {
@@ -1627,6 +1645,7 @@ namespace umbriel {
         wlr_scene_node_set_enabled(&card->miniTree->node, false);
       }
     }
+
     const std::array<float, 4> innerColor = tint(view->borderColors().unfocused, 1.0);
     const std::array<float, 4> outerColor = tint(view->borderColors().outer, 1.0);
     card->border = wlr_scene_border_create(card->tree, innerColor.data(), outerColor.data());

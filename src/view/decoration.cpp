@@ -15,6 +15,12 @@ namespace umbriel {
     if (m_borderTree != nullptr) {
       return;
     }
+    float maskColor[4];
+    cornerMaskColor(m_borderColors.unfocused, 1.0F, maskColor);
+    m_cornerMask = wlr_scene_rect_create(parent, 0, 0, maskColor);
+    wlr_scene_node_lower_to_bottom(&m_cornerMask->node);
+    wlr_scene_node_set_enabled(&m_cornerMask->node, false);
+
     m_borderTree = wlr_scene_tree_create(parent);
     float innerColor[4];
     float outerColor[4];
@@ -32,6 +38,16 @@ namespace umbriel {
     if (m_borderTree != nullptr) {
       wlr_scene_node_set_enabled(&m_borderTree->node, enabled);
     }
+    if (m_cornerMask != nullptr) {
+      wlr_scene_node_set_enabled(
+          &m_cornerMask->node,
+          enabled
+              && m_attachedEdges != WLR_EDGE_NONE
+              && m_cornerRadius > 0
+              && m_cornerMask->width > 0
+              && m_cornerMask->height > 0
+      );
+    }
   }
 
   void ViewDecoration::updateBorderGeometry(int contentWidth, int contentHeight, const ChromeFrame& frame) {
@@ -46,6 +62,11 @@ namespace umbriel {
         ),
         m_borderWidth, m_outerBorderWidth
     );
+
+    applyCornerMaskGeometry(
+        m_cornerMask, contentWidth, contentHeight, frame, m_cornerRadius, totalBorderWidth(), m_attachedEdges,
+        bordersVisible()
+    );
   }
 
   void ViewDecoration::setBorderRawColors(
@@ -59,6 +80,11 @@ namespace umbriel {
     premultiplied(innerColor, inner, alpha);
     premultiplied(outerColor, outer, alpha);
     wlr_scene_border_set_colors(m_border, innerColor, outerColor);
+    if (m_cornerMask != nullptr) {
+      float maskColor[4];
+      cornerMaskColor(m_borderColors.unfocused, alpha, maskColor);
+      wlr_scene_rect_set_color(m_cornerMask, maskColor);
+    }
   }
 
   void ViewDecoration::snapshotBorders(
@@ -90,6 +116,14 @@ namespace umbriel {
       return false;
     }
     m_borderPadding = padding;
+    return true;
+  }
+
+  bool ViewDecoration::setAttachedEdges(std::uint32_t edges) {
+    if (edges == m_attachedEdges) {
+      return false;
+    }
+    m_attachedEdges = edges;
     return true;
   }
 

@@ -882,6 +882,7 @@ pure_sources = files(
   'src/input/shortcut_keysym.cpp',
   'src/input/global_shortcut_trigger.cpp',
   'src/input/xcursor_matcher.cpp',
+  'src/layout/attached_edges.cpp',
   'src/layout/layout.cpp',
   'src/scene/ssd_frame_geometry.cpp',
   'src/layout/layout_motion.cpp',
