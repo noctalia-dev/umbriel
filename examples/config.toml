@@ -47,6 +47,16 @@ files = []
 # focus_on_activate = true
 
 # ==============================================================================
+# Environment
+# Restart Umbriel to apply these settings to commands it launches.
+# Sessions started with start-umbriel-desktop also pass them to applications
+# activated through D-Bus. Standalone Umbriel only publishes graphical variables.
+# https://docs.noctalia.dev/umbriel/configuration/#environment
+#
+# [environment]
+# SDL_VIDEODRIVER = "wayland"
+
+# ==============================================================================
 # Lid events
 # Remove the laptop panel from the desktop while the lid is closed, then
 # restore it when the lid opens. Replace eDP-1 with the name from
