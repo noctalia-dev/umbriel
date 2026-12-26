@@ -335,7 +335,7 @@ namespace umbriel {
     // Rebuilds stale server-wide chrome: what markDirty recorded plus the chrome bits an output recorded for itself.
     // Runs after the output's own layer and layout work, since the chrome sits over the result.
     void flushChrome(Dirty fromOutput);
-    bool takeScreenshot(const Keybind& bind, std::string* error) { return m_screenshots.capture(*this, bind, error); }
+    bool takeScreenshot(const Keybind& bind, std::string* error) { return m_screenshots.take(*this, bind, error); }
     bool selectingRegion() const { return m_screenshots.selecting(); }
     void resumeRegionSelection() { m_screenshots.resumeSelection(); }
     bool cancelWaitingSelection() { return m_screenshots.cancelWaitingSelection(); }

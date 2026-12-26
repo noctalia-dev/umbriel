@@ -81,7 +81,7 @@ You can use bindings for all four screenshot actions while holding the [window s
 
 Drag across one or more outputs. By default, drag inside the box to move it, drag an edge or corner to resize it, or drag outside to start over. The arrow keys move the box by one logical pixel, or ten with Shift. Ctrl+A selects the desktop. Press Escape to cancel. Right-click also cancels unless a [move and resize modifier](configuration.md#screenshot) is configured. The selected area uses the highest scale among the outputs it touches.
 
-Umbriel’s own actions and `umbriel msg` omit the pointer. To use a shell’s editor or save preferences, bind its screenshot command with `spawn`. Only the requesting client receives the image and the separate pointer, when visible.
+Umbriel’s own actions and `umbriel msg` omit the pointer. A shell can take over these actions while it is running. The selection and delivery then follow the shell’s settings, and only the shell receives the image and the separate pointer, when visible. Actions with `--pipe` are never handed over.
 
 With `umbriel_screen_capture_manager_v1`, a shell can also ask Umbriel to restore a selection, pick a display, sample a color or freeze all outputs at their native resolutions for annotation. Click the display or color to choose it. The magnifier shows the sampled color in hex and RGB. Scroll to zoom and use the arrow keys to move one physical pixel, or ten with Shift. Press Escape to cancel.
 

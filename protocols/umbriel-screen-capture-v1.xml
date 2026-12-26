@@ -139,4 +139,57 @@
       <arg name="show_dimensions" type="uint"/>
     </request>
   </interface>
+  <interface name="umbriel_screenshot_handler_v1" version="1">
+    <description summary="deliver the compositor's own screenshot actions">
+      One shell may receive the captures started by compositor screenshot
+      actions, whether from a shortcut, a hot corner or the control socket.
+      The role is inactive until set_options. While active, the compositor
+      captures at activation with the options set in advance and sends the
+      result to the shell. It never delivers such a capture itself.
+      Actions that name their own command are not handed over.
+
+      Destroying the object releases the role. Destroying the manager it
+      delivers to keeps the role, but makes it inactive until the next
+      set_options. Either one abandons a capture in progress, which then
+      gets no terminal event.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <request name="set_options">
+      <description summary="accept captures with these options">
+        Results arrive on the given manager. The remaining arguments match
+        capture_region. Confirm, the rectangle and the options after it only
+        affect region captures. The options stay in place until replaced.
+        Invalid options are ignored.
+      </description>
+      <arg name="manager" type="object" interface="umbriel_screen_capture_manager_v1"/>
+      <arg name="confirm" type="uint"/>
+      <arg name="freeze" type="uint"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="modifier" type="uint" enum="umbriel_screen_capture_manager_v1.region_modifier"/>
+      <arg name="border_width" type="fixed" summary="0 to 20 logical pixels"/>
+      <arg name="dim_opacity" type="fixed" summary="0 to 1 outside the selection"/>
+      <arg name="show_hint" type="uint"/>
+      <arg name="show_dimensions" type="uint"/>
+    </request>
+    <event name="unavailable">
+      <description summary="another client has the role">
+        The object is inert. The client should destroy it.
+      </description>
+    </event>
+    <event name="started">
+      <description summary="a screenshot action began a capture">
+        The manager receives the events of a capture request with this serial
+        and kind, including one terminal event. A ready event needs a release
+        as usual. The serial has its highest bit set, so clients should keep
+        their own serials below 0x80000000. A request the client already sent
+        fails, because one capture runs at a time.
+      </description>
+      <arg name="serial" type="uint"/>
+      <arg name="kind" type="uint" enum="umbriel_screen_capture_manager_v1.kind" summary="output, desktop, window or region"/>
+      <arg name="locked" type="uint" summary="1 if the session was locked, otherwise 0"/>
+    </event>
+  </interface>
 </protocol>

@@ -782,6 +782,14 @@ namespace umbriel {
     m_protocol.initialize(server, *this);
   }
 
+  bool Screenshots::take(Server& server, const Keybind& bind, std::string* error) {
+    const auto* arg = payloadIf<ScreenshotArg>(bind);
+    if (arg != nullptr && arg->pipe.empty() && m_protocol.handlesActions()) {
+      return m_protocol.captureForHandler(bind, error);
+    }
+    return capture(server, bind, error);
+  }
+
   bool Screenshots::start(Server& server) {
     const int drm = wlr_renderer_get_drm_fd(server.renderer());
     int channel[2];

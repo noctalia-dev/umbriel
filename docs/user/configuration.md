@@ -239,7 +239,7 @@ disable_dynamic_confirmation = false
 
 ## Screenshot
 
-`[screenshot]` controls Umbriel’s [screenshot actions](actions.md#screenshots). Shells can supply their own selection and delivery settings for each capture.
+`[screenshot]` controls Umbriel’s [screenshot actions](actions.md#screenshots). Shells can supply their own selection and delivery settings for each capture. While a shell handles the screenshot actions, only its settings apply.
 
 ```toml
 [screenshot]

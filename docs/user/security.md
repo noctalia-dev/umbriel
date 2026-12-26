@@ -118,6 +118,8 @@ Trusted host services such as xdg-desktop-portal can mediate privileged operatio
 
 Any application running as your user on the ordinary Wayland socket can request screenshots through `umbriel_screen_capture_manager_v1` without a prompt. Umbriel sends the result only to the client that requested it. Once the session is fully locked, these clients can still request [output screenshots](actions.md#screenshots). The image contains only the lock screen, including any information the locker displays. Window capture and interactive selection remain blocked.
 
+One application at a time can also receive the captures started by your own screenshot shortcuts, through `umbriel_screenshot_handler_v1`. The first to ask keeps the role until it disconnects, and Umbriel logs the process ID of each accepted or refused application. The role is exclusive but does not verify which application holds it. Sandboxed applications can never use it, even with a rule below.
+
 New protocols remain hidden from restricted clients until they receive a security review.
 
 ### Per-application grants
