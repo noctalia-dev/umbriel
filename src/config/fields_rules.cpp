@@ -431,9 +431,10 @@ namespace umbriel {
     ) {
       if (accepted) {
         const size_t index = loaded.layerRules.size();
-        recordRuleEffect(context, keys, "backdrop_effect", EffectKind::Backdrop, [&loaded, index] {
-          loaded.layerRules[index].backdropEffect.reset();
-        });
+        recordRuleEffect(
+            context, keys, "backdrop_effect", EffectKind::Backdrop,
+            [&loaded, index] { loaded.layerRules[index].backdropEffect.reset(); }, EffectReferenceConstraint::PresetOnly
+        );
       }
       return accepted;
     }

@@ -93,7 +93,7 @@ namespace umbriel {
     return true;
   }
 
-  bool ViewDecoration::applyRule(const ResolvedWindowRule& rule) {
+  bool ViewDecoration::applyRule(const ResolvedWindowRule& rule, const std::string& backdrop) {
     const auto& border = config().colors.border;
     m_borderColors = {
         .focused = rule.borderColorFocused.value_or(border.focused),
@@ -106,7 +106,7 @@ namespace umbriel {
         .optimized = rule.blurOptimized,
         .clientRequests = rule.blurClientRequests,
         .requestIgnoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.0)),
-        .backdropEffect = rule.backdropEffect.value_or("") == kEffectOff ? "" : rule.backdropEffect.value_or(""),
+        .backdropEffect = backdrop,
     };
     m_popupBlurOptions = SurfaceBlurOptions{
         .ignoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.4)),

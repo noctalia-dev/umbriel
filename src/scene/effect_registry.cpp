@@ -198,6 +198,7 @@ vec4 animation(vec2 uv) {
     };
     add(settings.effects.border);
     add(settings.effects.window);
+    add(settings.effects.backdrop);
     add(settings.effects.screen);
     add(settings.effects.screenCast);
     add(settings.effects.cursor);

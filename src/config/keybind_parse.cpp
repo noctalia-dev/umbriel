@@ -415,6 +415,14 @@ namespace umbriel {
          ActionArgKind::OptionalOutput},
         {"dpms-on", "[<output>]", "Power on one output, or every output when bare", KeybindAction::DpmsOn,
          ActionArgKind::OptionalOutput},
+        {"effect-backdrop-cycle", "[<pool>] [--window <window-id>]", "Cycle the current or named backdrop pool",
+         KeybindAction::EffectBackdropCycle, ActionArgKind::WindowEffectCycle},
+        {"effect-backdrop-reset", "[<window-id>]", "Clear runtime state and resolve configuration",
+         KeybindAction::EffectBackdropReset, ActionArgKind::OptionalWindowId},
+        {"effect-backdrop-set", "<name> [--window <window-id>]", "Select a backdrop preset/pool, or suppress with off",
+         KeybindAction::EffectBackdropSet, ActionArgKind::WindowEffectSet},
+        {"effect-backdrop-toggle", "[<window-id>]", "Toggle backdrop-slot suppression",
+         KeybindAction::EffectBackdropToggle, ActionArgKind::OptionalWindowId},
         {"effect-border-cycle", "[<pool>] [--window <window-id>]", "Cycle the current or named border pool",
          KeybindAction::EffectBorderCycle, ActionArgKind::WindowEffectCycle},
         {"effect-border-reset", "[<window-id>]", "Clear runtime state and resolve configuration",
@@ -1243,6 +1251,9 @@ namespace umbriel {
 
   std::optional<EffectKind> effectSlotKind(KeybindAction action) {
     switch (action) {
+    case KeybindAction::EffectBackdropSet:
+    case KeybindAction::EffectBackdropCycle:
+      return EffectKind::Backdrop;
     case KeybindAction::EffectWindowSet:
     case KeybindAction::EffectWindowCycle:
       return EffectKind::Window;
@@ -1269,6 +1280,8 @@ namespace umbriel {
     switch (bind.action) {
     case KeybindAction::EffectWindowSet:
     case KeybindAction::EffectWindowCycle:
+    case KeybindAction::EffectBackdropSet:
+    case KeybindAction::EffectBackdropCycle:
     case KeybindAction::EffectBorderSet:
     case KeybindAction::EffectBorderCycle:
       if (const auto* arg = payloadIf<EffectWindowArg>(bind)) {
@@ -1294,6 +1307,7 @@ namespace umbriel {
       return std::nullopt;
     }
     const bool cycle = bind.action == KeybindAction::EffectWindowCycle
+        || bind.action == KeybindAction::EffectBackdropCycle
         || bind.action == KeybindAction::EffectBorderCycle
         || bind.action == KeybindAction::EffectScreenCycle
         || bind.action == KeybindAction::EffectCursorCycle;

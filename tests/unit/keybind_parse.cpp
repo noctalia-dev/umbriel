@@ -1370,7 +1370,7 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
 
 UMBRIEL_TEST(effectActionsParseTypedTargets) {
   Keybind bind;
-  for (const std::string kind : {"window", "border"}) {
+  for (const std::string kind : {"window", "backdrop", "border"}) {
     CHECK(parseAction("effect-" + kind + "-set scanlines --window window-1", bind));
     const auto* selected = umbriel::payloadIf<umbriel::EffectWindowArg>(bind);
     CHECK(selected != nullptr);
@@ -1414,7 +1414,7 @@ UMBRIEL_TEST(effectActionsParseTypedTargets) {
 
 UMBRIEL_TEST(effectActionsRejectMalformedNamesAndTargets) {
   Keybind bind;
-  for (const std::string kind : {"window", "border", "screen", "cursor"}) {
+  for (const std::string kind : {"window", "backdrop", "border", "screen", "cursor"}) {
     const std::string flag = kind == "screen" ? "output" : "window";
     for (const std::string& arg :
          std::vector<std::string>{"", " ''", " --" + flag + " target", " name --" + flag, " a b"}) {
@@ -1440,8 +1440,9 @@ UMBRIEL_TEST(effectActionsRejectMalformedNamesAndTargets) {
 UMBRIEL_TEST(effectActionReferencesDescribeOnlyNamedRoots) {
   Keybind bind;
   for (const auto& [name, kind] : std::array{
-           std::pair{"window", umbriel::EffectKind::Window}, std::pair{"border", umbriel::EffectKind::Border},
-           std::pair{"screen", umbriel::EffectKind::Screen}, std::pair{"cursor", umbriel::EffectKind::Cursor}
+           std::pair{"backdrop", umbriel::EffectKind::Backdrop}, std::pair{"window", umbriel::EffectKind::Window},
+           std::pair{"border", umbriel::EffectKind::Border}, std::pair{"screen", umbriel::EffectKind::Screen},
+           std::pair{"cursor", umbriel::EffectKind::Cursor}
        }) {
     for (const std::string op : {"set", "cycle"}) {
       CHECK(parseAction("effect-" + std::string(name) + "-" + op + " selected", bind));
