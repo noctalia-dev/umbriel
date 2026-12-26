@@ -381,6 +381,10 @@ if [[ ${2:-} == list-units ]]; then
   if [[ -f $state/active ]]; then echo 'umbriel.service loaded active running'; fi
   exit 0
 fi
+# Bash defers a trap for a signal that lands just before read blocks, so wake up regularly to run it.
+read_gate() {
+  until IFS= read -r -t 0.1 "$1" <&3; do :; done
+}
 if [[ ${2:-} == --wait && ${3:-} == start ]]; then
   printf '%s\n' "$4" > "$state/unit"
   trap 'rm -f "$state/client-live"; : > "$state/client-stopped"' EXIT
@@ -391,11 +395,11 @@ if [[ ${2:-} == --wait && ${3:-} == start ]]; then
   : > "$state/client-live"
   : > "$state/entered"
   if [[ ${UMBRIEL_TEST_HOLD_START:-false} == true ]]; then
-    IFS= read -r release <&3
+    read_gate release
   fi
   : > "$state/active"
   : > "$state/started"
-  IFS= read -r status <&3
+  read_gate status
   rm -f "$state/active"
   exit "$status"
 fi
