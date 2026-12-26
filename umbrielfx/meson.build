@@ -369,6 +369,8 @@ if build_tests
     'border-color-damage',
     'border-geometry',
     'blur-bounds',
+    'blur-mask-damage',
+    'blur-mask-opaque-cover',
     'border-geometry-tree',
     'border-light',
     'border-light-capture',
