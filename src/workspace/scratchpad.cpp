@@ -559,13 +559,23 @@ namespace umbriel {
       view->setMaximizedToEdges(false, false);
     }
     // A tile floats while its layout still holds it, so the column's width and maximize state survive for its return.
-    if (view->tiled() && padWorkspace->layoutMode() == LayoutMode::Stacking) {
+    if (!options.openingView && view->tiled() && padWorkspace->layoutMode() == LayoutMode::Stacking) {
       view->floatForStackingLayout();
     }
     if (newEntry) {
       m_entries.push_back(std::move(*newEntry));
     }
-    view->moveToWorkspace(padWorkspace);
+    if (options.openingView) {
+      // Let the pad's layout decide whether an opener floats before it has a tile or floating geometry to save.
+      view->moveToWorkspace(padWorkspace, false, LayoutAttachOrigin::OpeningView);
+      view->registerOpeningAloneColumn();
+      padWorkspace->layoutAttach(
+          view, view->m_initialRules.defaultScrollingExtent, view->m_initialRules.defaultScrollingExtentPx,
+          LayoutAttachOrigin::OpeningView
+      );
+    } else {
+      view->moveToWorkspace(padWorkspace);
+    }
     if (!view->tiled()) {
       // Settle at the float target, not wherever the float animation started.
       const int settledX = view->layoutTargetX();

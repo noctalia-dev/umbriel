@@ -60,6 +60,8 @@ namespace umbriel {
       Output* focusOrigin = nullptr;
       std::optional<bool> restoreTiled;
       bool updateRestoreLocation = false;
+      // The pad is the window's first layout, so it still needs opening placement.
+      bool openingView = false;
     };
     Output* presentationOutput(std::string_view name, Output* fallback) const;
     Output* restoreOutputFor(const View* view) const;

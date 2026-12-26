@@ -965,6 +965,11 @@ namespace umbriel {
     void syncFocusShade();
     void releaseDialog();
     [[nodiscard]] bool inheritScratchpadFromParent(bool restoreTiled);
+    const View* focusedScratchpadSource() const;
+    [[nodiscard]] bool inheritScratchpadFromFocusedApp(const View* source, bool restoreTiled);
+    [[nodiscard]] bool inheritScratchpadFrom(
+        const View* source, Workspace* restoreWorkspace, bool restoreTiled, LayoutAttachOrigin origin
+    );
     // Re-homes this node under the tree its transient parent now lives in. Returns true when the move changed the
     // view's presentation tree, so the caller re-homes the subtree and collapses the drag elevation.
     bool syncTransientSceneParent();
@@ -1012,9 +1017,13 @@ namespace umbriel {
     ResolvedWindowRule resolveRulesWithAlone(bool alone, const Output* output = nullptr) const;
     // Opening rules resolved against the output the window is about to open on. Placement rules pick that output
     // and `match.output` rules pick the placement, so resolution iterates until the prediction settles.
-    ResolvedWindowRule resolveRulesForOpening(WindowRuleState state) const;
+    ResolvedWindowRule resolveRulesForOpening(WindowRuleState state, const View* scratchpadSource) const;
     // The output the placement rules in `rule` would open this window on, mirroring the map-time attach order.
-    Output* predictedRuleOutput(const ResolvedWindowRule& rule) const;
+    Output* predictedRuleOutput(const ResolvedWindowRule& rule, const View* scratchpadSource) const;
+    std::string_view openingScratchpadName(const ResolvedWindowRule& rule, const View* scratchpadSource) const;
+    void rememberOpeningGeometry(const ResolvedWindowRule& rule, bool tiled);
+    void clearOpeningGeometry();
+    void reconcileOpeningScratchpadState(const ResolvedWindowRule& rule, bool inheriting);
     Output* preferredOpeningOutput(const ResolvedWindowRule& rule) const;
     // The identity `match.output` tests: `output`, or the window's current output when null.
     std::optional<OutputIdentity> ruleOutputIdentity(const Output* output = nullptr) const;
@@ -1082,6 +1091,8 @@ namespace umbriel {
     ResolvedWindowRule m_initialRules;
     // Rule dimensions sent in the opening floating configure; zero leaves that axis to the client.
     std::array<int, 2> m_openingFloatingRuleSize{};
+    // A native peer may lose its predicted scratchpad before mapping. Never retain the focused view across commits.
+    bool m_openingInheritedScratchpad = false;
     std::vector<ResolvedWindowRule> m_initialRuleHistory;
     WindowRuleState m_initialRuleState;
     std::optional<std::string> m_initialRulesAppId;
@@ -1304,7 +1315,7 @@ namespace umbriel {
     // Inactive client unfullscreen requests wait briefly for xdg or foreign activation. Any later client request or
     // compositor-driven fullscreen change clears the parked request.
     DeferredUnfullscreen m_deferredUnfullscreen;
-    // Masks older fullscreen configures until the client commits the windowed-fullscreen exit configure.
+    // Mask a fullscreen buffer until the client commits the exit from windowed or provisional fullscreen.
     std::optional<uint32_t> m_windowedFullscreenExitSerial;
     // An X11 window entered through the compositor toggle stays fullscreen until another compositor action releases
     // it. This prevents Wine from immediately undoing the explicit user action with a contradictory EWMH request.
