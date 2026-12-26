@@ -92,11 +92,67 @@ namespace umbriel {
       return fields;
     }
 
+    // A compositor action, as a keybind names it. Scratchpads it names must already be declared.
+    std::optional<Keybind> parseActionKey(const toml::node& node, const std::string& path, const Config& loaded) {
+      const auto value = node.value<std::string>();
+      if (!value) {
+        warnAt(node.source(), "{} must be a string", path);
+        return std::nullopt;
+      }
+      Keybind bind;
+      if (!parseAction(*value, bind)) {
+        warnAt(node.source(), R"(invalid {} "{}")", path, *value);
+        return std::nullopt;
+      }
+      if (const auto invalid =
+              scratchpadSelectorError(loaded, bind).or_else([&] { return effectActionError(loaded, bind); })) {
+        warnAt(node.source(), "ignoring {} ({})", path, *invalid);
+        return std::nullopt;
+      }
+      return bind;
+    }
+
+    template <typename T>
+    registry::Field<T> optionalActionField(std::string_view name, std::optional<Keybind> T::* member) {
+      auto reader =
+          [member](const toml::node& node, const std::string& path, T& target, registry::ReadContext& context) {
+            if (const auto value = node.value<std::string>(); value && value->empty()) {
+              target.*member = std::nullopt;
+              return;
+            }
+            if (auto bind = parseActionKey(node, path, context.loaded)) {
+              target.*member = std::move(*bind);
+            }
+          };
+      auto defaultJson = [member](const T& defaults) -> nlohmann::ordered_json {
+        const auto& bind = defaults.*member;
+        if (!bind) {
+          return nullptr;
+        }
+        for (const ActionSpec& spec : actionSpecs()) {
+          if (spec.action == bind->action) {
+            return std::string(spec.name);
+          }
+        }
+        return nullptr;
+      };
+      return registry::custom<T>(
+          name, registry::KeyDescription("string").withFormat("action"), std::move(reader), std::move(defaultJson)
+      );
+    }
+
     const registry::Fields<Config::Appearance>& appearanceFields() {
       using registry::boolean;
       using registry::integer;
       using registry::real;
       using A = Config::Appearance;
+      static const registry::Fields<A::TitleBar::Actions> titleBarActions{
+          optionalActionField("double_click", &A::TitleBar::Actions::doubleClick),
+          optionalActionField("middle_click", &A::TitleBar::Actions::middleClick),
+          optionalActionField("right_click", &A::TitleBar::Actions::rightClick),
+          optionalActionField("scroll_up", &A::TitleBar::Actions::scrollUp),
+          optionalActionField("scroll_down", &A::TitleBar::Actions::scrollDown),
+      };
       static const registry::Fields<A::TitleBar> titleBar{
           registry::choice(
               "mode", &A::TitleBar::mode,
@@ -139,6 +195,7 @@ namespace umbriel {
               },
               [](const A::TitleBar& defaults) { return titleBarButtonsJson(defaults.buttons); }
           ),
+          registry::table("actions", &A::TitleBar::actions, titleBarActions),
       };
       static const registry::Fields<A::Blur> blur{
           boolean("enabled", &A::Blur::enabled),          boolean("client_requests", &A::Blur::clientRequests),
@@ -291,26 +348,6 @@ namespace umbriel {
           ),
       };
       return fields;
-    }
-
-    // A compositor action, as a keybind names it. Scratchpads it names must already be declared.
-    std::optional<Keybind> parseActionKey(const toml::node& node, const std::string& path, const Config& loaded) {
-      const auto value = node.value<std::string>();
-      if (!value) {
-        warnAt(node.source(), "{} must be a string", path);
-        return std::nullopt;
-      }
-      Keybind bind;
-      if (!parseAction(*value, bind)) {
-        warnAt(node.source(), R"(invalid {} "{}")", path, *value);
-        return std::nullopt;
-      }
-      if (const auto invalid =
-              scratchpadSelectorError(loaded, bind).or_else([&] { return effectActionError(loaded, bind); })) {
-        warnAt(node.source(), "ignoring {} ({})", path, *invalid);
-        return std::nullopt;
-      }
-      return bind;
     }
 
     const registry::Fields<Config::HotCorners>& hotCornerFields() {

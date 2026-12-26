@@ -1013,6 +1013,10 @@ namespace umbriel {
     if (m_lastTitleBarClick.view == view) {
       m_lastTitleBarClick = {};
     }
+    if (m_titleBarWheelView == view) {
+      m_titleBarWheelAccum = 0.0;
+      m_titleBarWheelView = nullptr;
+    }
     if (m_lastTiledEdgeClick.view == view) {
       m_lastTiledEdgeClick = {};
     }

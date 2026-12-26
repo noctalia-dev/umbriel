@@ -400,21 +400,43 @@ namespace umbriel {
       if (beginResize(target, hit->edges, button)) {
         return true;
       }
-    } else if (button == BTN_LEFT && hit->part == SsdFramePart::TitleBar) {
-      m_server->focusView(target, FocusReason::PointerPress);
-      const double dx = m_cursor->x - m_lastTitleBarClick.x;
-      const double dy = m_cursor->y - m_lastTitleBarClick.y;
-      if (m_lastTitleBarClick.view == target
-          && timeMsec - m_lastTitleBarClick.timeMsec <= kDoubleClickMsec
-          && dx * dx + dy * dy <= kDoubleClickSlop * kDoubleClickSlop) {
-        m_lastTitleBarClick = {};
-        const bool maximized =
-            target->maximizedToEdges() || target->scheduledMaximized() || target->floatingMaximized();
-        target->setMaximizedLikeClientRequest(!maximized);
-      } else {
-        m_lastTitleBarClick = {timeMsec, m_cursor->x, m_cursor->y, target};
-        if (beginMove(target, button, true)) {
-          return true;
+    } else if (hit->part == SsdFramePart::TitleBar) {
+      const auto& titleBar = config().appearance.titleBar;
+      if (button == BTN_LEFT) {
+        m_server->focusView(target, FocusReason::PointerPress);
+        const double dx = m_cursor->x - m_lastTitleBarClick.x;
+        const double dy = m_cursor->y - m_lastTitleBarClick.y;
+        if (!target->blocked()
+            && titleBar.actions.doubleClick
+            && m_lastTitleBarClick.view == target
+            && timeMsec - m_lastTitleBarClick.timeMsec <= kDoubleClickMsec
+            && dx * dx + dy * dy <= kDoubleClickSlop * kDoubleClickSlop) {
+          m_lastTitleBarClick = {};
+          if (titleBar.actions.doubleClick->action == KeybindAction::ToggleMaximize) {
+            const bool wasMaximized =
+                target->maximizedToEdges() || target->scheduledMaximized() || target->floatingMaximized();
+            target->setMaximizedLikeClientRequest(!wasMaximized);
+          } else if (
+              target->inputDelegate()->acceptsKeyboardFocus()
+              && m_server->seat()->wlr()->keyboard_state.focused_surface == target->inputDelegate()->rootSurface()
+          ) {
+            m_server->executeAction(*titleBar.actions.doubleClick);
+          }
+        } else {
+          m_lastTitleBarClick = {timeMsec, m_cursor->x, m_cursor->y, target};
+          if (beginMove(target, button, true)) {
+            return true;
+          }
+        }
+      } else if (!target->blocked() && (button == BTN_MIDDLE || button == BTN_RIGHT)) {
+        const auto& action = button == BTN_MIDDLE ? titleBar.actions.middleClick : titleBar.actions.rightClick;
+        if (action) {
+          m_lastTitleBarClick = {};
+          m_server->focusView(target, FocusReason::PointerPress);
+          if (target->inputDelegate()->acceptsKeyboardFocus()
+              && m_server->seat()->wlr()->keyboard_state.focused_surface == target->inputDelegate()->rootSurface()) {
+            m_server->executeAction(*action);
+          }
         }
       }
     } else if (
