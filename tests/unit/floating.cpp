@@ -428,6 +428,43 @@ UMBRIEL_TEST(centeringHonoursAnOffsetUsableArea) {
   CHECK_EQ(origin.y, 40 + 220);
 }
 
+UMBRIEL_TEST(remainingChoosesTheNearestClearOriginAndBreaksTiesInRowOrder) {
+  const wlr_box taken[]{{800, 400, 320, 280}};
+  const auto origin = umbriel::remainingOrigin(kUsable, 320, 280, taken, kUsable);
+  CHECK_EQ(origin.x, 800);
+  CHECK_EQ(origin.y, 100);
+}
+
+UMBRIEL_TEST(remainingSamplesScaleWithTheLogicalOutput) {
+  // Only the center is occupied. The nearest sample to its left exposes the column spacing.
+  const auto nearest = [](int width, int height) {
+    const wlr_box taken[]{{680, 0, 1, 1}};
+    return umbriel::remainingOrigin({0, 0, 1361, 1}, 1, 1, taken, {0, 0, width, height}).x;
+  };
+  CHECK_EQ(nearest(1920, 1080), 510);
+  CHECK_EQ(nearest(2560, 1440), 618);
+  CHECK_EQ(nearest(3440, 1440), 635);
+  CHECK_EQ(nearest(3840, 2160), 640);
+  CHECK_EQ(nearest(2160, 3840), 640);
+}
+
+UMBRIEL_TEST(remainingAddsOverlapFromEachFrameInANarrowArea) {
+  const wlr_box area{-30, 40, 3, 1};
+  const wlr_box taken[]{area, {-30, 40, 2, 1}};
+  const auto origin = umbriel::remainingOrigin(area, 1, 1, taken, kUsable);
+  CHECK_EQ(origin.x, -28);
+  CHECK_EQ(origin.y, 40);
+}
+
+UMBRIEL_TEST(remainingUsesTheCenterWhenItIsClear) {
+  const wlr_box area{-1000, 40, 1001, 1000};
+  const wlr_box output{-1000, 0, 1001, 1040};
+  const wlr_box taken[]{{-1000, 40, 100, 100}};
+  const auto origin = umbriel::remainingOrigin(area, 200, 300, taken, output);
+  CHECK_EQ(origin.x, -600);
+  CHECK_EQ(origin.y, 390);
+}
+
 // Fraction sizing (window_rule.default_width / default_height on floats)
 UMBRIEL_TEST(aFractionOfTheUsableAxisBecomesPixels) {
   CHECK_EQ(floatingFractionSize(0.5, 1920), 960);

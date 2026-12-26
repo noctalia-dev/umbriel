@@ -3457,6 +3457,46 @@ UMBRIEL_TEST(layoutClientMaximizeLoadsGloballyAndPerWorkspace) {
   );
 }
 
+UMBRIEL_TEST(layoutNewFloatingPlacementResolvesWorkspaceOverridesAndReloadInheritance) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  const auto resolve = [&store](std::string_view name) {
+    return umbriel::resolveWorkspaceLayout(
+        store.config(), {.connector = "DP-1", .make = {}, .model = {}, .serial = {}}, name, 0
+    );
+  };
+  using umbriel::NewFloatingPlacement;
+
+  file.write("[layout]\n");
+  CHECK(store.reload().success);
+  CHECK(resolve("inherited").newFloatingPlacement == NewFloatingPlacement::Center);
+
+  file.write(R"(
+[layout]
+new_floating_placement = "cursor"
+[[workspace]]
+name = "dev"
+layout.new_floating_placement = "remaining"
+[[workspace]]
+name = "other"
+layout.new_floating_placement = "random"
+)");
+  const auto loaded = store.reload();
+  CHECK(loaded.success);
+  CHECK(loaded.effects.workspaceLayout);
+  CHECK(!containsDiagnostic(store, "unknown key"));
+  CHECK(resolve("inherited").newFloatingPlacement == NewFloatingPlacement::Cursor);
+  CHECK(resolve("dev").newFloatingPlacement == NewFloatingPlacement::Remaining);
+  CHECK(resolve("other").newFloatingPlacement == NewFloatingPlacement::Random);
+
+  file.write("[layout]\nnew_floating_placement = \"somewhere\"\n");
+  CHECK(store.reload().success);
+  CHECK(containsDiagnostic(store, "layout.new_floating_placement"));
+  CHECK(!containsDiagnostic(store, "unknown key"));
+  CHECK(resolve("inherited").newFloatingPlacement == NewFloatingPlacement::Center);
+}
+
 UMBRIEL_TEST(screenshotDestinationsReloadIndependently) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
