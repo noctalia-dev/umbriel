@@ -2231,6 +2231,13 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
     scene_presentation_clip(node, data, &render_region);
   }
   pixman_region32_intersect(&render_region, &render_region, &data->damage);
+  if (data->covered != NULL
+      && entry > data->covered_marker
+      && fx_pass->animation_depth == 0
+      && data->backdrop_group == NULL
+      && data->workspace_group == NULL) {
+    pixman_region32_subtract(&render_region, &render_region, data->covered);
+  }
   if (pixman_region32_empty(&render_region)) {
     pixman_region32_fini(&render_region);
     return;
@@ -3591,6 +3598,171 @@ static bool scene_output_render_compositions(
   return cursors_drawn;
 }
 
+// Whether the blur replaces every pixel well inside its box, whatever its window looks like.
+static bool blur_entry_is_solid(const struct render_list_entry* entry, const struct render_data* data) {
+  struct wlr_scene_blur* blur = wlr_scene_blur_from_node(entry->node);
+  const struct scene_presentation map = scene_presentation_transform(entry->node);
+  return blur->should_only_blur_bottom_layer
+      && blur->alpha >= 1.0f
+      && blur->strength >= 1.0f
+      && !blur->has_shell_material
+      && (wlr_box_empty(&blur->clipped_region.area) || blur->clipped_region.inside)
+      && wlr_scene_node_get_clip_region(entry->node) == NULL
+      && map.scale_x == 1
+      && map.scale_y == 1
+      && !node_in_drag_animation(entry->node)
+      && (data->effects == NULL || effect_over_node(entry->node) == NULL);
+}
+
+// Narrows `solid` to where a masked blur is certain to pass its mask: the
+// opaque part of the window it stands behind, at the window's own opacity.
+static void blur_mask_solid_region(
+    const struct render_list_entry* entry, const struct render_data* data, pixman_region32_t* solid
+) {
+  struct wlr_scene_blur* blur = wlr_scene_blur_from_node(entry->node);
+  struct wlr_scene_buffer* mask = wlr_scene_blur_get_transparency_mask_source(blur);
+  if (mask == NULL || blur->ignore_alpha <= 0.0f) {
+    return;
+  }
+  // The mask is collected from the blur's own window.
+  const struct wlr_scene_tree* tree = mask->node.parent;
+  while (tree != NULL && tree != entry->node->parent) {
+    tree = tree->node.parent;
+  }
+  int x, y;
+  // Leave room for rounding in the mask's own format.
+  if (tree == NULL
+      || mask->buffer == NULL
+      || mask->opacity < blur->ignore_alpha + 0.01f
+      || !wlr_scene_node_coords(&mask->node, &x, &y)) {
+    pixman_region32_clear(solid);
+    return;
+  }
+  int width, height;
+  scene_node_get_size(&mask->node, &width, &height);
+  pixman_region32_t opaque;
+  pixman_region32_init_rect(&opaque, 0, 0, width, height);
+  if (!mask->buffer_is_opaque) {
+    pixman_region32_intersect(&opaque, &opaque, &mask->opaque_region);
+  }
+  pixman_region32_translate(&opaque, x, y);
+  scene_presentation_region(&mask->node, &opaque, false);
+  pixman_region32_translate(&opaque, -data->logical.x, -data->logical.y);
+  logical_to_buffer_coords(&opaque, data, false);
+  // Filtering mixes in the neighbors of an edge pixel, so stay a source pixel away from anything else.
+  const bool cropped = !wlr_fbox_empty(&mask->src_box);
+  double source_width = cropped ? mask->src_box.width : mask->buffer->width;
+  double source_height = cropped ? mask->src_box.height : mask->buffer->height;
+  if (mask->transform & WL_OUTPUT_TRANSFORM_90) {
+    const double swap = source_width;
+    source_width = source_height;
+    source_height = swap;
+  }
+  const struct scene_presentation map = scene_presentation_transform(&mask->node);
+  const double stretch = fmax(width * map.scale_x / source_width, height * map.scale_y / source_height) * data->scale;
+  const int inset = (int)ceil(fmax(stretch, 1));
+  const pixman_box32_t* extents = pixman_region32_extents(solid);
+  pixman_region32_t other;
+  pixman_region32_init_rect(
+      &other, extents->x1 - inset, extents->y1 - inset, extents->x2 - extents->x1 + 2 * inset,
+      extents->y2 - extents->y1 + 2 * inset
+  );
+  pixman_region32_subtract(&other, &other, &opaque);
+  wlr_region_expand(&other, &other, inset);
+  pixman_region32_subtract(solid, solid, &other);
+  pixman_region32_fini(&other);
+  pixman_region32_fini(&opaque);
+}
+
+// Finds what kept blurs hide of the layers below their marker, which those
+// layers and the background clear can then skip. Blurs that read the live
+// target keep everything within their reach. Returns the marker's entry, or
+// NULL when nothing is hidden.
+static const struct render_list_entry* scene_output_covered_bottom(
+    const struct render_data* data, const struct scene_blur_usage* usage, const struct fx_gles_render_pass* pass,
+    pixman_region32_t* covered
+) {
+  const struct wlr_scene* scene = data->output->scene;
+  if (!usage->has_optimized_consumer
+      || !usage->has_optimized_marker
+      || usage->has_dirty_optimized_marker
+      || data->transient_effects
+      || (data->effects != NULL && data->effects->backdrop > 0)
+      || scene->background_color[3] < 1.0f
+      || !fx_render_pass_reads_optimized_blur(pass)) {
+    return NULL;
+  }
+  pixman_region32_t live;
+  pixman_region32_init(&live);
+  const struct render_list_entry* marker = NULL;
+  for (int i = 0; i < data->entry_count; i++) {
+    const struct render_list_entry* entry = &data->entries[i];
+    if (entry->node->type == WLR_SCENE_NODE_OPTIMIZED_BLUR) {
+      marker = entry;
+      continue;
+    }
+    if (entry->node->type != WLR_SCENE_NODE_BLUR) {
+      continue;
+    }
+    const struct wlr_scene_blur* blur = wlr_scene_blur_from_node(entry->node);
+    struct blur_data effective;
+    if (!scene_blur_node_effective(data->output->scene, blur, &effective)) {
+      continue;
+    }
+    struct wlr_box box = {
+        .x = entry->x - data->logical.x, .y = entry->y - data->logical.y, .width = blur->width, .height = blur->height
+    };
+    if (marker != NULL || !blur_entry_is_solid(entry, data)) {
+      transform_node_box(&box, data, entry->node);
+      const int reach = blur_data_calc_size(&effective) + 2;
+      pixman_region32_union_rect(
+          &live, &live, box.x - reach, box.y - reach, box.width + 2 * reach, box.height + 2 * reach
+      );
+      continue;
+    }
+    struct fx_corner_radii radii = blur->corners;
+    if (blur->clipped_region.inside && !wlr_box_empty(&blur->clipped_region.area)) {
+      const struct fx_corner_radii inner = blur->clipped_region.corners;
+      radii = (struct fx_corner_radii){
+          MAX(radii.top_left, inner.top_left), MAX(radii.top_right, inner.top_right),
+          MAX(radii.bottom_right, inner.bottom_right), MAX(radii.bottom_left, inner.bottom_left)
+      };
+      struct wlr_box area = blur->clipped_region.area;
+      area.x += box.x;
+      area.y += box.y;
+      if (!wlr_box_intersection(&box, &box, &area)) {
+        continue;
+      }
+    }
+    const int radius = MAX(MAX(radii.top_left, radii.top_right), MAX(radii.bottom_left, radii.bottom_right));
+    const int corner = (int)ceilf(corner_extent(radius, box.width, box.height) * data->scale);
+    transform_node_box(&box, data, entry->node);
+    // One pixel in, past antialiased and partially covered edges; the cross leaves the corners out.
+    pixman_region32_t solid;
+    pixman_region32_init(&solid);
+    const int inset = 1 + corner;
+    if (box.width > 2 && box.height > 2 * inset) {
+      pixman_region32_union_rect(&solid, &solid, box.x + 1, box.y + inset, box.width - 2, box.height - 2 * inset);
+    }
+    if (box.height > 2 && box.width > 2 * inset) {
+      pixman_region32_union_rect(&solid, &solid, box.x + inset, box.y + 1, box.width - 2 * inset, box.height - 2);
+    }
+    pixman_region32_t visible;
+    pixman_region32_init(&visible);
+    pixman_region32_copy(&visible, &entry->node->visible);
+    pixman_region32_translate(&visible, -data->logical.x, -data->logical.y);
+    logical_to_buffer_coords(&visible, data, false);
+    pixman_region32_intersect(&solid, &solid, &visible);
+    blur_mask_solid_region(entry, data, &solid);
+    pixman_region32_union(covered, covered, &solid);
+    pixman_region32_fini(&visible);
+    pixman_region32_fini(&solid);
+  }
+  pixman_region32_subtract(covered, covered, &live);
+  pixman_region32_fini(&live);
+  return pixman_region32_not_empty(covered) ? marker : NULL;
+}
+
 static bool scene_output_build_state(
     struct wlr_scene_output* scene_output, struct wlr_output_state* state,
     const struct wlr_scene_output_state_options* options
@@ -4119,6 +4291,16 @@ static bool scene_output_build_state(
     }
   }
 
+  pixman_region32_t covered;
+  pixman_region32_init(&covered);
+  if (!unfiltered_pass && !capture_exclusion) {
+    render_data.covered_marker = scene_output_covered_bottom(&render_data, &blur_usage, fx_pass, &covered);
+    if (render_data.covered_marker != NULL) {
+      render_data.covered = &covered;
+      pixman_region32_subtract(&background, &background, &covered);
+    }
+  }
+
   // Replace damaged pixels, including alpha, rather than blending with the
   // previous frame retained in this swapchain buffer.
   render_background(render_pass, scene_output->scene, buffer, &background, WLR_RENDER_BLEND_MODE_NONE);
@@ -4132,6 +4314,8 @@ static bool scene_output_build_state(
       scene_output, options, render_pass, buffer, fx_pass, &render_data, output_effects, unfiltered_pass,
       capture_exclusion, &capture_failed
   );
+  render_data.covered = NULL;
+  pixman_region32_fini(&covered);
   for (int i = list_len - 1; i >= 0; i--) {
     struct render_list_entry* entry = &list_data[i];
 

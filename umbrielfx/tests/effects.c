@@ -2202,6 +2202,130 @@ static bool test_border_color_damage(struct fixture* fixture) {
   return true;
 }
 
+// A kept blur hides the layers below its marker, so they are not drawn under
+// it. A node clip turns that off without changing the picture, which gives the
+// reference. Rounded corners, partial pixels and live blurs above still need
+// what lies below.
+static bool test_blur_covered_bottom(struct fixture* fixture) {
+  const struct {
+    float scale;
+    enum wl_output_transform transform;
+    int radius;
+    bool linear, live, translucent, masked;
+  } cases[] = {
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, false, false, false, false},
+      {4.0f / 3.0f, WL_OUTPUT_TRANSFORM_90, 1, false, false, false, false},
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, 1, true, false, false, false},
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, false, true, false, false},
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, false, false, true, false},
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, false, false, false, true},
+      {4.0f / 3.0f, WL_OUTPUT_TRANSFORM_270, 1, false, false, false, true},
+  };
+  const float wallpaper[4] = {0.2f, 0.6f, 0.9f, 1}, mark[4] = {0.9f, 0.3f, 0.1f, 1}, stale[4] = {0.9f, 0.9f, 0, 0.9f};
+  struct wlr_color_transform* transform =
+      wlr_color_transform_init_linear_to_inverse_eotf(WLR_COLOR_TRANSFER_FUNCTION_SRGB);
+  bool ok = check(transform != NULL, "covered bottom transform");
+  for (size_t i = 0; ok && i < sizeof(cases) / sizeof(cases[0]); ++i) {
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    wlr_output_state_set_scale(&state, cases[i].scale);
+    wlr_output_state_set_transform(&state, cases[i].transform);
+    ok &= check(wlr_output_commit_state(fixture->output, &state), "covered bottom output configuration commits");
+    wlr_output_state_finish(&state);
+    struct wlr_swapchain* swapchain = create_swapchain(fixture);
+    struct wlr_scene* scene = wlr_scene_create();
+    struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+    wlr_scene_set_blur_data(scene, 1, 1, 0, 1, 1, 1);
+    wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, wallpaper);
+    struct wlr_scene_rect* spot = wlr_scene_rect_create(&scene->tree, 3, 3, mark);
+    wlr_scene_node_set_position(&spot->node, 4, 4);
+    wlr_scene_optimized_blur_mark_dirty(wlr_scene_optimized_blur_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT));
+    struct wlr_scene_tree* window = wlr_scene_tree_create(&scene->tree);
+    struct wlr_scene_blur* blur = wlr_scene_blur_create(window, 10, 10);
+    wlr_scene_blur_set_should_only_blur_bottom_layer(blur, true);
+    wlr_scene_blur_set_corner_radius(blur, cases[i].radius);
+    wlr_scene_blur_set_alpha(blur, cases[i].translucent ? 0.5f : 1.0f);
+    if (cases[i].masked) {
+      // The window shows on its left half only, and says so. Stretched content fades out over several pixels.
+      const int size = cases[i].radius > 0 ? 2 : 10;
+      struct wlr_buffer* content = create_output_buffer(fixture, DRM_FORMAT_ARGB8888, size, size);
+      struct wlr_render_pass* pass =
+          content != NULL ? wlr_renderer_begin_buffer_pass(fixture->renderer, content, NULL) : NULL;
+      ok &= check(pass != NULL, "covered bottom window content");
+      if (pass != NULL) {
+        for (int half = 0; half < 2; ++half) {
+          const struct wlr_render_rect_options fill = {
+              .box = {half * size / 2, 0, size / 2, size},
+              .color = half ? (struct wlr_render_color){0} : (struct wlr_render_color){0.3f, 0.3f, 0.3f, 1},
+              .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
+          };
+          wlr_render_pass_add_rect(pass, &fill);
+        }
+        ok &= check(wlr_render_pass_submit(pass), "covered bottom window content submits");
+      }
+      struct wlr_scene_buffer* surface = wlr_scene_buffer_create(window, content);
+      wlr_buffer_drop(content);
+      pixman_region32_t opaque;
+      pixman_region32_init_rect(&opaque, 0, 0, 5, 10);
+      wlr_scene_buffer_set_opaque_region(surface, &opaque);
+      pixman_region32_fini(&opaque);
+      wlr_scene_buffer_set_dest_size(surface, 10, 10);
+      wlr_scene_buffer_set_opacity(surface, 0.7f);
+      wlr_scene_blur_set_transparency_mask_source(blur, surface);
+      wlr_scene_blur_set_ignore_alpha(blur, 0.4f);
+    }
+    if (cases[i].live) {
+      struct wlr_scene_blur* live = wlr_scene_blur_create(&scene->tree, 4, 4);
+      wlr_scene_node_set_position(&live->node, 5, 5);
+    }
+    // Left behind in the target where a frame fails to paint. Translucent, so the kept blur stays in use.
+    struct wlr_scene_rect* leftover = wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, stale);
+
+    pixman_region32_t whole;
+    pixman_region32_init_rect(&whole, 0, 0, 10, 10);
+    for (int step = 0; ok && step < 6; ++step) {
+      wlr_scene_node_set_position(&window->node, 1 + step / 3, 1);
+      wlr_scene_node_set_fractional_transform(&window->node, (step % 3) * 0.3 - 0.3, 0.25, 1, 1);
+      uint8_t pixels[2][TEST_HEIGHT][TEST_WIDTH][4];
+      uint64_t filled[2];
+      for (int reference = 0; ok && reference < 2; ++reference) {
+        wlr_scene_node_set_clip_region(&blur->node, reference ? &whole : NULL);
+        for (int frame = 0; ok && frame < 5; ++frame) {
+          wlr_scene_node_set_enabled(&leftover->node, frame < 4);
+          wlr_scene_output_damage_whole_for_test(output);
+          fx_renderer_reset_stats_for_test(fixture->renderer);
+          const struct wlr_scene_output_state_options options = {
+              .swapchain = swapchain, .color_transform = cases[i].linear ? transform : NULL
+          };
+          wlr_output_state_init(&state);
+          ok &= check(
+              wlr_scene_output_build_state(output, &state, &options)
+                  && state.buffer != NULL
+                  && read_buffer(fixture, state.buffer, DRM_FORMAT_ARGB8888, TEST_WIDTH * 4, pixels[reference]),
+              "covered bottom frame"
+          );
+          wlr_scene_output_acknowledge_damage_for_test(output, &state);
+          wlr_output_state_finish(&state);
+        }
+        filled[reference] = fx_renderer_get_stats_for_test(fixture->renderer).rect_pixels;
+      }
+      ok &= check(memcmp(pixels[0], pixels[1], sizeof(pixels[0])) == 0, "a covered bottom draws the same picture");
+      // On this small output the live blur reaches every pixel the kept one covers.
+      const bool stretched = cases[i].masked && cases[i].radius > 0;
+      const bool covers = !cases[i].translucent && !cases[i].live && !stretched;
+      ok &= check(covers ? filled[0] < filled[1] : filled[0] == filled[1], "only an opaque kept blur hides the bottom");
+    }
+    pixman_region32_fini(&whole);
+    wlr_scene_node_destroy(&scene->tree.node);
+    wlr_swapchain_destroy(swapchain);
+    if (!ok) {
+      fprintf(stderr, "covered bottom case %zu failed\n", i);
+    }
+  }
+  wlr_color_transform_unref(transform);
+  return ok;
+}
+
 // Shader inputs cover their destination even when a capture draws only part of it.
 static bool test_clipped_backdrop(struct fixture* fixture) {
   const float green[4] = {0, 1, 0, 1}, red[4] = {1, 0, 0, 1};
@@ -4916,6 +5040,8 @@ int main(int argc, char* argv[]) {
     ok = test_blur_bounds(&fixture);
     ok &= test_glass_inputs(&fixture);
     ok &= test_clipped_backdrop(&fixture);
+  } else if (strcmp(argv[1], "blur-covered-bottom") == 0) {
+    ok = test_blur_covered_bottom(&fixture);
   } else if (strcmp(argv[1], "border-color-damage") == 0) {
     ok = test_border_color_damage(&fixture);
   } else if (strcmp(argv[1], "border-geometry") == 0) {
