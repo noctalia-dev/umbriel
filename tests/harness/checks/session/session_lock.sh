@@ -117,7 +117,14 @@ if "${host[@]}" --greeter pollen-greeter || "${headless[@]}" "$UMBRIEL" --greete
   echo 'accepted a relative login program or missing GREETD_SOCK'
   exit 1
 fi
-"${host[@]}" --greeter "$locker" > "$login/server.log" 2>&1 &
+# greetd connects both standard streams to its VT. Exercise the private host with a real terminal.
+python3 - "${host[@]}" --greeter "$locker" > "$login/tty.log" <<'PYTHON' &
+import os
+import pty
+import sys
+
+sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))
+PYTHON
 login_server=$!
 await_lines "$login/greeter.log" 'configured$' 1
 echo commit >&"$login_control"
@@ -125,6 +132,11 @@ await_lines "$login/greeter.log" 'locked$' 1
 [[ ! -e $login/autostart && ! -e $login/wayland-0 && ! -e $login/umbriel-wayland-0.sock ]]
 kill -TERM "$(< "$login/pid")"
 wait "$login_server"
+if [[ -s $login/tty.log ]]; then
+  echo 'login compositor wrote to the terminal'
+  cat "$login/tty.log"
+  exit 1
+fi
 "$UMBRIEL" lock --json | jq -e '. == {id:2,state:"locked",logind:"none"}' > /dev/null
 
 echo unlock >&"$control"

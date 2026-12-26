@@ -14,6 +14,7 @@ extern "C" {
 
 using umbriel::colorChangeNeedsModeset;
 using umbriel::liveModeMatches;
+using umbriel::loginOutputMode;
 using umbriel::outputCanAutoEnable;
 using umbriel::outputEnableNeedsStaging;
 using umbriel::OutputMode;
@@ -34,6 +35,29 @@ namespace {
 
   void addMode(wlr_output& output, wlr_output_mode& mode) { wl_list_insert(output.modes.prev, &mode.link); }
 } // namespace
+
+UMBRIEL_TEST(loginRetainsAnAdvertisedLiveTimingWithPreferredFallback) {
+  wlr_output output{};
+  wl_list_init(&output.modes);
+  wlr_output_mode preferred = outputMode(2560, 1440, 60000, true);
+  wlr_output_mode live = outputMode(2560, 1440, 165000);
+  addMode(output, preferred);
+  addMode(output, live);
+  output.enabled = true;
+  output.current_mode = &live;
+
+  CHECK(loginOutputMode(&output) == &live);
+  CHECK(preferredFallbackMode(&output, &live) == &preferred);
+  output.enabled = false;
+  CHECK(loginOutputMode(&output) == &preferred);
+  output.enabled = true;
+  wl_list_remove(&live.link);
+  CHECK(loginOutputMode(&output) == &preferred);
+  output.current_mode = nullptr;
+  CHECK(loginOutputMode(&output) == &preferred);
+  wl_list_remove(&preferred.link);
+  CHECK(loginOutputMode(&output) == nullptr);
+}
 
 UMBRIEL_TEST(configuredResolutionSelectsClosestRefresh) {
   wlr_output output{};

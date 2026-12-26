@@ -64,6 +64,7 @@ extern "C" {
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <csignal>
 #include <cstdlib>
@@ -1029,6 +1030,7 @@ namespace umbriel {
   }
 
   bool Server::startGreeter(const char* executable) {
+    m_loginSession = true;
     wl_display_set_global_filter(
         m_display,
         [](const wl_client*, const wl_global* global, void*) {
@@ -1344,7 +1346,32 @@ namespace umbriel {
     return 0;
   }
 
-  void Server::run() { wl_display_run(m_display); }
+  void Server::run() {
+    wl_display_run(m_display);
+    // Only a controlled stop can still use the backend. A revoked seat must never hold up logout.
+    if (!m_stopping) {
+      return;
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+    while (m_session == nullptr || (m_backendManager->session() != nullptr && m_session->active)) {
+      bool complete = true;
+      for (const auto& output : m_outputs) {
+        if (!output->advanceHandoff()) {
+          complete = false;
+        }
+      }
+      const auto remaining =
+          std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+      if (complete
+          || remaining.count() <= 0
+          || wl_event_loop_dispatch(wl_display_get_event_loop(m_display), static_cast<int>(remaining.count())) < 0) {
+        for (const auto& output : m_outputs) {
+          output->finishHandoff();
+        }
+        break;
+      }
+    }
+  }
 
   void Server::stop() {
     m_stopping = true;

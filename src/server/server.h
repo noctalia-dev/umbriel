@@ -180,6 +180,7 @@ namespace umbriel {
     void stop();
     void requestSessionExit();
     bool stopping() const { return m_stopping; }
+    bool loginSession() const { return m_loginSession; }
 
     wl_display* display() const { return m_display; }
     wlr_compositor* compositor() const { return m_compositor; }
@@ -868,6 +869,7 @@ namespace umbriel {
 
     bool m_nested = false;
     bool m_stopping = false;
+    bool m_loginSession = false;
     bool m_applicationScopesRequired = false;
     bool m_sessionShutdownAvailable = false;
     bool m_sessionExitRequested = false;

@@ -66,6 +66,9 @@ namespace umbriel {
 
     wlr_output* wlr() const { return m_output; }
     OutputIdentity identity() const;
+    // Drive all outputs together under a single shutdown deadline.
+    [[nodiscard]] bool advanceHandoff();
+    void finishHandoff();
     wlr_scene_output* sceneOutput() const { return m_sceneOutput; }
     // Create an opaque scene mask matching a pending configured state. The
     // caller owns the returned node and must keep it through the commit.
@@ -363,6 +366,9 @@ namespace umbriel {
     // probes support again. Ordinary SDR frames must not re-advertise it.
     bool m_hdrAvailable = false;
     bool m_lastCommitTearing = false;
+    bool m_firstPresented = false;
+    std::optional<uint32_t> m_handoffCommit;
+    std::optional<bool> m_handoffPresented;
     bool m_trackingPresentation = false;
     // Cadence of the last presented frame, which places this output's animation samples on its vblanks. 0 while
     // unknown, including under adaptive sync, whose refresh varies.

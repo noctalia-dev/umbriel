@@ -680,6 +680,7 @@ int main(int argc, char** argv) {
       return EXIT_FAILURE;
     }
     greeter = argv[2];
+    redirectGreeterTty();
   } else {
     initLogFile();
     umbriel::setConfigDiagnosticLogging(true);

@@ -1646,7 +1646,7 @@ namespace umbriel {
   }
 
   bool Server::applyOutputManagerConfig(wlr_output_configuration_v1* config, bool testOnly) {
-    if (!testOnly && m_ipc && m_ipc->outputPreviewActive()) {
+    if (m_stopping || (!testOnly && m_ipc && m_ipc->outputPreviewActive())) {
       wlr_output_configuration_v1_send_failed(config);
       wlr_output_configuration_v1_destroy(config);
       return false;

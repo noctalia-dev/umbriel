@@ -148,24 +148,28 @@ namespace umbriel {
       return {.x = sceneOutput.x, .y = sceneOutput.y, .width = width, .height = height};
     }
 
-    // The mode an output's config asks for: a configured advertised mode, a
-    // configured mode staged as custom, or the preferred mode. Nested outputs
-    // take their size from the host and stage none.
+    // Nested outputs take their size from the host and stage no mode.
     struct ConfiguredModeChoice {
-      const OutputMode* spec = nullptr;
+      std::optional<OutputMode> spec;
       wlr_output_mode* mode = nullptr;
       bool custom = false;
     };
 
-    ConfiguredModeChoice chooseConfiguredMode(wlr_output* output, const OutputRule* rule) {
+    ConfiguredModeChoice chooseConfiguredMode(wlr_output* output, const OutputRule* rule, bool login) {
       ConfiguredModeChoice choice;
       if (wlr_output_is_wl(output)) {
         return choice;
       }
       if (rule != nullptr && rule->mode) {
-        choice.spec = &*rule->mode;
+        choice.spec = rule->mode;
         choice.mode = selectOutputMode(output, *rule->mode);
         choice.custom = choice.mode == nullptr && rule->mode->target == OutputModeTarget::None;
+      } else if (login) {
+        choice.mode = loginOutputMode(output);
+        // Keep the preferred mode as a fallback if the backend rejects the inherited timing.
+        if (choice.mode != nullptr && choice.mode != wlr_output_preferred_mode(output)) {
+          choice.spec = OutputMode{choice.mode->width, choice.mode->height, choice.mode->refresh};
+        }
       } else {
         choice.mode = wlr_output_preferred_mode(output);
       }
@@ -969,6 +973,9 @@ namespace umbriel {
   }
 
   bool Output::applyConfiguredState(bool stageGeometry) {
+    if (m_server->stopping()) {
+      return false;
+    }
     if (m_workspaceGroup != nullptr) {
       m_workspaceGroup->abandonReveal();
     }
@@ -997,16 +1004,15 @@ namespace umbriel {
 
     // Stage geometry.
     bool scaleStaged = false;
-    const OutputMode* configuredModeSpec = nullptr;
+    ConfiguredModeChoice choice;
     wlr_output_mode* stagedMode = nullptr;
     wlr_output_mode* keptLiveMode = nullptr;
     if (enabled && stageGeometry) {
       if (rule != nullptr && rule->mode && wlr_output_is_wl(m_output)) {
         kLog.info("output '{}': mode is ignored in nested sessions", m_output->name);
       }
-      const ConfiguredModeChoice choice = chooseConfiguredMode(m_output, rule);
-      configuredModeSpec = choice.spec;
-      stagedMode = choice.spec != nullptr ? choice.mode : nullptr;
+      choice = chooseConfiguredMode(m_output, rule, m_server->loginSession());
+      stagedMode = choice.spec ? choice.mode : nullptr;
       if (choice.mode != nullptr) {
         keptLiveMode = keepLiveModeOrStage(state, *m_output, choice.mode);
       } else if (choice.custom) {
@@ -1149,7 +1155,7 @@ namespace umbriel {
           .currentRenderFormat = m_output->render_format,
           .bitDepth = bitDepth,
           .tryVrrOn = tryVrrOn,
-          .configuredModeSpec = stageGeometry ? configuredModeSpec : nullptr,
+          .configuredModeSpec = choice.spec ? &*choice.spec : nullptr,
           .preferredMode = stageGeometry ? preferredFallbackMode(m_output, stagedMode) : nullptr,
           .keptLiveMode = keptLiveMode,
           .modeFallbackAlreadyWarned = m_modeFallbackWarned,
@@ -1600,7 +1606,7 @@ namespace umbriel {
 
   void Output::stageConfiguredHead(wlr_output_head_v1_state& head) const {
     const OutputRule* rule = outputRule();
-    const ConfiguredModeChoice choice = chooseConfiguredMode(m_output, rule);
+    const ConfiguredModeChoice choice = chooseConfiguredMode(m_output, rule, m_server->loginSession());
     if (choice.mode != nullptr) {
       head.mode = choice.mode;
     } else if (choice.custom) {
@@ -2817,6 +2823,9 @@ namespace umbriel {
   }
 
   void Output::handleRequestState(void* data) {
+    if (m_server->stopping()) {
+      return;
+    }
     auto* event = static_cast<wlr_output_event_request_state*>(data);
 
     // Parent configure can arrive while we are flushing a frame commit. Applying a
@@ -2851,8 +2860,74 @@ namespace umbriel {
     wlr_output_schedule_frame(m_output);
   }
 
+  bool Output::advanceHandoff() {
+    if (!m_output->enabled || wlr_output_is_wl(m_output) || m_handoffPresented.has_value()) {
+      return true;
+    }
+    if (m_handoffCommit || m_output->frame_pending) {
+      return false;
+    }
+
+    // Never leave a scanned-out client buffer, an effect or a cursor on the final frame.
+    if (!m_softwareCursorLocked) {
+      wlr_output_lock_software_cursors(m_output, true);
+      m_softwareCursorLocked = true;
+    }
+    wlr_output_state state{};
+    wlr_output_state_init(&state);
+    bool submitted = false;
+    if (wlr_render_pass* pass = wlr_output_begin_render_pass(m_output, &state, nullptr)) {
+      const wlr_render_rect_options clear{
+          .box = {0, 0, m_output->width, m_output->height},
+          .color = {0.0F, 0.0F, 0.0F, 1.0F},
+          .clip = nullptr,
+          .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
+      };
+      wlr_render_pass_add_rect(pass, &clear);
+      if (wlr_render_pass_submit(pass)) {
+        m_handoffCommit = m_output->commit_seq + 1;
+        submitted = wlr_output_commit_state(m_output, &state);
+      }
+    }
+    wlr_output_state_finish(&state);
+    if (!submitted) {
+      m_handoffPresented = false;
+    }
+    return m_handoffPresented.has_value();
+  }
+
+  void Output::finishHandoff() {
+    if (!m_output->enabled || wlr_output_is_wl(m_output) || m_handoffPresented.value_or(false)) {
+      return;
+    }
+    // A missed page flip cannot be treated as confirmation that the old desktop is gone.
+    kLog.warn("output '{}': could not confirm the handoff frame, disabling output", m_output->name);
+    wlr_output_state state{};
+    wlr_output_state_init(&state);
+    wlr_output_state_set_enabled(&state, false);
+    if (!wlr_output_commit_state(m_output, &state)) {
+      kLog.error("output '{}': failed to disable output during shutdown", m_output->name);
+    }
+    wlr_output_state_finish(&state);
+  }
+
   void Output::handlePresent(void* data) {
     const auto* event = static_cast<const wlr_output_event_present*>(data);
+    const bool handoff = m_handoffCommit == event->commit_seq;
+    if (event->presented && (!m_firstPresented || handoff)) {
+      const auto ns = static_cast<int64_t>(event->when.tv_sec) * 1'000'000'000 + event->when.tv_nsec;
+      kLog.info(
+          "output '{}': {} frame presented at {} ns (commit {})", m_output->name, handoff ? "handoff" : "first", ns,
+          event->commit_seq
+      );
+      m_firstPresented = true;
+    }
+    if (handoff) {
+      m_handoffPresented = event->presented;
+    }
+    if (m_server->stopping()) {
+      return;
+    }
 #ifdef TRACY_ENABLE
     if (event->presented) {
       if (m_tracyIntervalPlot == nullptr) {

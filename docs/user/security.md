@@ -16,6 +16,8 @@ You can still run an independent `ext-session-lock-v1` locker when there is no m
 
 `umbriel --greeter /absolute/path/to/pollen-greeter` is a separate login compositor for [greetd](getting-started.md#login-with-greetd), not a lock for an existing desktop. It requires `GREETD_SOCK`, reads no desktop configuration and accepts no startup commands or overrides. It exposes no public Wayland or Umbriel socket and starts no desktop services, Xwayland or global shortcuts. When the private client disconnects, the login compositor exits instead of restarting it. Only greetd starts the authenticated session.
 
+The login compositor keeps an active display mode when the monitor still advertises it, with the preferred mode as a fallback. It keeps diagnostics off the login terminal. Redirect standard error to a log or the journal to inspect startup. On a normal shutdown, Umbriel presents a black frame on each active display before handing it back. The login manager or session controller can still bring up the text console between sessions.
+
 ## X11 desktop input
 
 X11 applications can request control of the pointer and keyboard through XTest. Steam uses this for its desktop controller mappings. Umbriel receives these requests through its native EIS backend and asks for permission before allowing desktop input.
