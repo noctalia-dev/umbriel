@@ -69,11 +69,14 @@ UMBRIEL_TEST(lockedHintTracksTheLatestStateAcrossDelayedReplies) {
   setenv("XDG_SESSION_ID", kSession, 1);
   umbriel::LockedHint hint(loop.get());
   unsetenv("XDG_SESSION_ID");
+  CHECK(hint.active());
+  CHECK(!umbriel::LockedHint(loop.get()).active());
   auto startup = getSession(loop.get(), bus.get());
   CHECK(sd_bus_reply_method_return(startup.get(), "o", kPath) >= 0);
   auto initial = expectHint(loop.get(), bus.get(), false);
   CHECK(sd_bus_reply_method_errorf(initial.get(), SD_BUS_ERROR_FAILED, "logind starting") >= 0);
 
+  CHECK(hint.active());
   // Recover the startup clear even if the user never locks the session.
   auto recovery = getSession(loop.get(), bus.get());
   CHECK(sd_bus_reply_method_return(recovery.get(), "o", kPath) >= 0);

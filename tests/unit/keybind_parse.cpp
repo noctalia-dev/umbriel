@@ -1159,6 +1159,14 @@ UMBRIEL_TEST(defaultKeybindsAreUsable) {
   // Holding close would also close each window that focus moves to.
   CHECK(!close->repeat);
 
+  const auto lock =
+      std::ranges::find_if(binds, [](const Keybind& bind) { return bind.action == KeybindAction::SessionLock; });
+  CHECK(lock != binds.end());
+  CHECK(lock->useMod);
+  CHECK_EQ(lock->modifiers, uint32_t{WLR_MODIFIER_CTRL});
+  CHECK_EQ(lock->keysym, uint32_t{XKB_KEY_l});
+  CHECK(!lock->repeat);
+
   // Overview toggle must not key-repeat: holding it would thrash open/close.
   const auto overview =
       std::ranges::find_if(binds, [](const Keybind& bind) { return bind.action == KeybindAction::OverviewToggle; });

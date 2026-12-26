@@ -62,9 +62,23 @@ Umbriel applies most changes when you save the file. Errors and warnings appear 
 
 ## Session lock status
 
+With a matching `pollen-greeter` and its PAM helper installed, press Mod+Ctrl+L or run `umbriel lock`. To watch lock confirmation and release, run `umbriel subscribe session_lock`. See [Session locking](security.md#session-locking) for requirements and recovery.
+
 In a native session with logind and `XDG_SESSION_ID`, Umbriel reports the lock state for any `ext-session-lock-v1` locker through `libsystemd` or `libelogind`. Read it with `loginctl show-session "$XDG_SESSION_ID" -p LockedHint`.
 
 Umbriel clears the hint at startup and on unlock. It sets the hint once every active output has presented a lock surface or the opaque fallback. If the locker crashes after confirmation, the hint stays set until a replacement locker unlocks the session. Nested and headless instances leave the host session alone.
+
+## Login with greetd
+
+To offer Pollen Greeter at login, configure greetd's default session to run a dedicated Umbriel instance as the unprivileged greeter account. Adjust the paths for your installation prefix and use the account provided by your distribution.
+
+```toml
+[default_session]
+user = "greeter"
+command = "/usr/bin/umbriel --greeter /usr/bin/pollen-greeter"
+```
+
+This [private login compositor](security.md#login-with-greetd) is for greetd only. Do not use it as an autostart in an existing desktop. The chosen Wayland session starts after the greeter exits.
 
 ## Screen sharing
 

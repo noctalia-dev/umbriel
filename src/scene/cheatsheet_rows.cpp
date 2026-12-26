@@ -602,6 +602,7 @@ namespace {
     case A::OutputEnable:
     case A::OutputToggle:
     case A::OutputSdrWhite:
+    case A::SessionLock:
     case A::SessionQuit:
     case A::Submap:
     case A::CheatsheetToggle:
