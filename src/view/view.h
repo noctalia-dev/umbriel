@@ -633,6 +633,8 @@ namespace umbriel {
     void applyXwaylandScale(double scale);
     // Reproject the X11 bounding shape after a buffer crop, scale, commit, or ShapeNotify.
     void syncXwaylandShape();
+    // Apply the client's _NET_WM_WINDOW_OPACITY to the surface and window-capture trees.
+    void syncXwaylandOpacity();
     // Re-read the size of the X11 window's _NET_WM_ICON and announce a set or cleared icon to observers.
     void syncXwaylandIcon();
     // An X11 length in layout units, rounded as the scene rounds the drawn surface.
@@ -644,6 +646,7 @@ namespace umbriel {
     static void onXwaylandRequestActivate(wl_listener* listener, void* data);
     static void onXwaylandSetHints(wl_listener* listener, void* data);
     static void onXwaylandShapeChanged(wl_listener* listener, void* data);
+    static void onXwaylandSetOpacity(wl_listener* listener, void* data);
     static void onXwaylandSetIcon(wl_listener* listener, void* data);
     // Lend the shadow to the workspace's tile shadow layer while the frame is in the tiled layer, or take it back.
     void syncShadowPool();
@@ -758,6 +761,8 @@ namespace umbriel {
     // Re-apply compositor-owned opacity to surface buffers. With opaque_fullscreen, fullscreen bypasses window-rule
     // opacity, while fades, drag opacity, and client-provided alpha remain active.
     float effectiveOpacity() const;
+    float xwaylandOpacity() const;
+    float surfaceOpacity() const;
     // A fullscreen window in this state hides everything behind it: it draws over the backdrop and skips blur. Without
     // opaque_fullscreen, rule opacity below 1, client alpha below 1, or an opaque region short of the window geometry
     // lets the desktop show through instead.
@@ -1383,6 +1388,7 @@ namespace umbriel {
     wl_listener m_xRequestActivate{};
     wl_listener m_xSetHints{};
     wl_listener m_xShapeChanged{};
+    wl_listener m_xSetOpacity{};
     wl_listener m_xSetIcon{};
     wl_listener m_setDecorations{};
     static void onSetDecorations(wl_listener* listener, void* data);

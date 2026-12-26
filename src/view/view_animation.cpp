@@ -68,6 +68,12 @@ namespace umbriel {
     return std::clamp(fade * ruleOpacity * m_dragOpacity * m_overviewOpacity, 0.0F, 1.0F);
   }
 
+  float View::xwaylandOpacity() const {
+    return m_xsurface != nullptr ? std::clamp(m_xsurface->opacity, 0.0F, 1.0F) : 1.0F;
+  }
+
+  float View::surfaceOpacity() const { return std::clamp(effectiveOpacity() * xwaylandOpacity(), 0.0F, 1.0F); }
+
   bool View::fullscreenOpaque() const {
     wlr_surface* surface = rootSurface();
     if (m_xsurface != nullptr) {
@@ -82,6 +88,9 @@ namespace umbriel {
       return true;
     }
     if (m_ruleOpacity.current() < 1.0) {
+      return false;
+    }
+    if (xwaylandOpacity() < 1.0F) {
       return false;
     }
     if (const wlr_alpha_modifier_surface_v1_state* clientAlpha = wlr_alpha_modifier_v1_get_surface_state(surface);
@@ -130,7 +139,7 @@ namespace umbriel {
     // When a held snapshot masks this view without an active resize crossfade, hide the live surface so
     // semi-transparent surfaces do not double-composite. When a crossfade is bound, its empty output clip hides it
     // while letting frozen history capture the unattenuated pre-resize frame.
-    const float opacity = m_heldSnapshotMasked && !m_resizeCrossfadeSlotBound ? 0.0F : effectiveOpacity();
+    const float opacity = m_heldSnapshotMasked && !m_resizeCrossfadeSlotBound ? 0.0F : surfaceOpacity();
     if (!wlr_scene_node_set_surface_opacity(&m_contentTree->node, opacity)) {
       kLog.error("failed to store compositor surface opacity");
       wl_resource_post_no_memory(rootSurface()->resource);
