@@ -369,6 +369,7 @@ if build_tests
     'offscreen-margin',
     'effect-bounds',
     'border-color-damage',
+    'border-effect-ring-damage',
     'border-geometry',
     'blur-bounds',
     'blur-mask-damage',
@@ -415,6 +416,7 @@ if build_tests
     'scratch-alternating-users',
     'persistent-cache-eviction',
     'update-batch',
+    'border-effect-fill',
   ]
     test('perf-budget-' + case_name, umbrielfx_perf_budget_test, args: case_name, suite: 'umbrielfx')
   endforeach

@@ -68,6 +68,8 @@ void fx_effect_shader_bind_parameters(
     struct fx_effect_shader* shader, const struct fx_animation_parameters* parameters
 );
 bool fx_effect_shader_uses_history(const struct fx_effect_shader* shader);
+// Whether the program reads the capture of the content it applies to.
+bool fx_effect_shader_samples_input(const struct fx_effect_shader* shader);
 int fx_effect_shader_backdrop_support(const struct fx_effect_shader* shader, float scale);
 
 // Border geometry in buffer pixels relative to the composite box, in unrotated texture axes.
