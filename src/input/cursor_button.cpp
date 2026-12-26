@@ -75,6 +75,8 @@ namespace umbriel {
       }
     }
 
+    // Read before a bind can change the submap that it matched in.
+    const std::optional<WindowDrag> drag = pressed ? windowDragFor(button) : std::nullopt;
     // Config mouse binds win over the overview and the built-in Mod+drag / Mod+resize grabs. Presses consumed here
     // swallow their paired release so clients never see an unmatched release.
     if (pressed && isPassthrough() && pressMouseBind(source, button)) {
@@ -149,17 +151,17 @@ namespace umbriel {
       return;
     }
 
-    const bool modHeld = (m_server->keyboardModifiers() & m_server->modKey()) != 0;
-    if (pressSsdFrame(timeMsec, button, modHeld, &view)) {
+    if (pressSsdFrame(timeMsec, button, drag, &view)) {
       return;
     }
-    if (pressTabBar(button, surface, view, layer)) {
+    if (pressTabBar(button, drag, surface, view, layer)) {
       return;
     }
-    if (modHeld && view != nullptr && pressModGrab(timeMsec, button, view)) {
+    if (drag && view != nullptr) {
+      pressWindowDrag(timeMsec, button, *drag, view);
       return;
     }
-    if (!modHeld && pressTiledEdge(timeMsec, button)) {
+    if (!drag && pressTiledEdge(timeMsec, button)) {
       return;
     }
     deliverPress(timeMsec, button, surface, sx, sy, view, layer);
@@ -211,6 +213,11 @@ namespace umbriel {
       return true;
     }
     if (bound.has_value()) {
+      if (mouseBindExecuted
+          && (bound->action == KeybindAction::WindowMoveDrag || bound->action == KeybindAction::WindowResizeDrag)) {
+        // The rest of dispatch starts the drag, the same way as the built-in Mod drags.
+        return false;
+      }
       if (mouseBindExecuted
           && bound->action == KeybindAction::LayoutScrollDrag
           && m_server->gestures()->beginPointerScroll(m_cursor->x, m_cursor->y)) {
@@ -376,20 +383,19 @@ namespace umbriel {
     resetMode();
   }
 
-  bool Cursor::pressSsdFrame(uint32_t timeMsec, uint32_t button, bool modHeld, View** view) {
-    // Scene hit testing lets covered chrome stay covered by windows and panels. Mod+left and Mod+right on the frame
-    // grab the window as they do on its content.
+  bool Cursor::pressSsdFrame(uint32_t timeMsec, uint32_t button, std::optional<WindowDrag> drag, View** view) {
+    // Scene hit testing lets covered chrome stay covered by windows and panels. A window drag on the frame grabs the
+    // window as it does on its content.
     if (m_server->exclusiveKeyboardLayer() != nullptr
         || !isPassthrough()
         || wlr_seat_pointer_has_grab(m_server->seat()->wlr())) {
       return false;
     }
-    const bool modGrab = modHeld && (button == BTN_LEFT || button == BTN_RIGHT);
     const auto hit = m_server->ssdFrameAt(m_cursor->x, m_cursor->y);
     if (!hit) {
       return false;
     }
-    if (modGrab) {
+    if (drag) {
       *view = hit->view;
       return false;
     }
@@ -432,13 +438,16 @@ namespace umbriel {
     return true;
   }
 
-  bool Cursor::pressTabBar(uint32_t button, wlr_surface* surface, View* view, LayerSurface* layer) {
-    // A press on a tab bar is the compositor's: no client sees it or its release. The left button selects the tab and
-    // holds it, so dragging it past the threshold pulls it out of its column like any tiled window.
+  bool Cursor::pressTabBar(
+      uint32_t button, std::optional<WindowDrag> drag, wlr_surface* surface, View* view, LayerSurface* layer
+  ) {
+    // A press on a tab bar is the compositor's: no client sees it or its release. The left button or a move drag
+    // selects the tab and holds it, so dragging it past the threshold pulls it out of its column like any tiled window.
     const std::optional<TabHit> hit = tabBarHitAt(*m_server, m_cursor->x, m_cursor->y, surface, view, layer);
     if (!hit) {
       return false;
     }
+    const bool holdsTab = drag ? *drag == WindowDrag::Move : button == BTN_LEFT;
     const bool keyboardFree = m_server->exclusiveKeyboardLayer() == nullptr;
     Workspace* home = hit->tab->workspace();
     if (hit->part != TabBarPart::Tab) {
@@ -448,28 +457,27 @@ namespace umbriel {
           m_server->focusView(target, FocusReason::PointerPress);
         }
       }
-    } else if (button == BTN_LEFT && keyboardFree) {
+    } else if (holdsTab && keyboardFree) {
       m_server->focusView(hit->tab, FocusReason::PointerPress);
       if (beginMove(hit->tab, button)) {
         return true;
       }
-    } else if (button == BTN_MIDDLE && keyboardFree && home != nullptr && home->layoutConfig().tabs.middleClickCloses) {
+    } else if (
+        button == BTN_MIDDLE && !drag && keyboardFree && home != nullptr && home->layoutConfig().tabs.middleClickCloses
+    ) {
       hit->tab->requestClose();
     }
     m_swallowedButtons.push_back(button);
     return true;
   }
 
-  bool Cursor::pressModGrab(uint32_t timeMsec, uint32_t button, View* view) {
-    if (button == BTN_LEFT) {
+  void Cursor::pressWindowDrag(uint32_t timeMsec, uint32_t button, WindowDrag drag, View* view) {
+    if (drag == WindowDrag::Move) {
       m_server->focusView(view, FocusReason::Grab);
       if (beginMove(view, button)) {
         std::get<MoveGrab>(m_grab).carryTabGroup = true;
       }
-      return true;
-    }
-    if (button != BTN_RIGHT) {
-      return false;
+      return;
     }
     if (view->attachedUtility()) {
       view = view->placementRoot();
@@ -477,7 +485,7 @@ namespace umbriel {
     m_server->focusView(view, FocusReason::Grab);
     if (config().input.modRightDoubleClick == ModRightDoubleClick::None) {
       beginResize(view, view->tiled() ? 0 : floatResizeEdges(view), button);
-      return true;
+      return;
     }
     // A second Mod+right-click on the same window within the double-click
     // window applies the opposite maximize state with a titlebar
@@ -492,7 +500,7 @@ namespace umbriel {
       m_swallowedButtons.push_back(button);
       const bool wasMaximized = view->maximizedToEdges() || view->scheduledMaximized() || view->floatingMaximized();
       view->setMaximizedLikeClientRequest(!wasMaximized);
-      return true;
+      return;
     }
     recordModRightClick(timeMsec, view);
     // Defer the grab until the pointer leaves the slop: a grab would drop the
@@ -514,7 +522,6 @@ namespace umbriel {
     } else if (view->tiled()) {
       revealClickedTile(view);
     }
-    return true;
   }
 
   void Cursor::deliverPress(

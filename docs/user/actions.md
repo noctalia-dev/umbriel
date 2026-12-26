@@ -175,6 +175,7 @@ Sizing rules per layout live in [Window sizing and states](window-states.md#exte
 | `window-modify-width-right <delta>`                                                            | Resize the focused column from its right edge               |
 | `window-move-by <delta-x> <delta-y> [--window <window-id>]`                                    | Move the floating window by logical pixels                  |
 | `window-move-down`                                                                             | Move down in its column, or a float to the bottom edge      |
+| `window-move-drag`                                                                             | Move the window under the pointer with the held button      |
 | `window-move-left`                                                                             | Move the focused window left, or a float to the left edge   |
 | `window-move-or-output-down`                                                                   | Move down, or the column to the output below                |
 | `window-move-or-output-left`                                                                   | Move the column left, or to the output left                 |
@@ -191,6 +192,7 @@ Sizing rules per layout live in [Window sizing and states](window-states.md#exte
 | `window-move-to-output-right`                                                                  | Move the focused window to the output right                 |
 | `window-move-to-output-up`                                                                     | Move the focused window to the output above                 |
 | `window-move-up`                                                                               | Move up in its column, or a float to the top edge           |
+| `window-resize-drag`                                                                           | Resize the window under the pointer with the held button    |
 | `window-set-primary-extent <fraction>`                                                         | Set the focused area's primary extent fraction              |
 | `window-set-secondary-extent <fraction>`                                                       | Set the focused area's secondary extent fraction            |
 | `window-set-region <left\|right\|top\|bottom\|top_left\|top_right\|bottom_left\|bottom_right>` | Place the stacking window in a half or quarter              |

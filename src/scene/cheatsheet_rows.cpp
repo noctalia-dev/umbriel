@@ -489,6 +489,8 @@ namespace {
     case A::WindowCenter:
     case A::WindowMoveTo:
     case A::WindowMoveBy:
+    case A::WindowMoveDrag:
+    case A::WindowResizeDrag:
     case A::LayoutScrollLeft:
     case A::LayoutScrollRight:
     case A::LayoutScrollUp:

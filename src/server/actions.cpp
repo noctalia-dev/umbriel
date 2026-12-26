@@ -1010,10 +1010,10 @@ namespace umbriel {
       }
     }
 
-    bool actionLayoutScrollDrag(Server& /*server*/, const Keybind& bind, std::string* error) {
+    bool actionPointerDrag(Server& /*server*/, const Keybind& bind, std::string* error) {
       if (bind.mouseButton == 0) {
         if (error != nullptr) {
-          *error = "layout-scroll-drag requires a mouse-button binding";
+          *error = "a drag action requires a mouse-button binding";
         }
         return false;
       }
@@ -2595,7 +2595,7 @@ namespace umbriel {
         &actionKeyboardLayoutNext,
         &actionKeyboardLayoutSet,
         &actionShortcutsInhibitToggle,
-        &actionLayoutScrollDrag,
+        &actionPointerDrag,
         &actionLayoutScroll<-1>,
         &actionLayoutScroll<1>,
         &actionLayoutScroll<-1>,
@@ -2654,6 +2654,8 @@ namespace umbriel {
         &actionWindowCenter,
         &actionWindowMoveTo,
         &actionWindowMoveBy,
+        &actionPointerDrag,
+        &actionPointerDrag,
         &actionWorkspaceSetLayout,
         &actionDpms<false>,
         &actionDpms<true>,

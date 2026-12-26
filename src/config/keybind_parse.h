@@ -165,6 +165,8 @@ namespace umbriel {
     WindowCenter,
     WindowMoveTo,
     WindowMoveBy,
+    WindowMoveDrag,
+    WindowResizeDrag,
     WorkspaceSetLayout,
     DpmsOff,
     DpmsOn,
@@ -447,6 +449,13 @@ namespace umbriel {
             && (bind.action == KeybindAction::CheatsheetToggle
                 || bind.action == KeybindAction::CheatsheetOpen
                 || bind.action == KeybindAction::CheatsheetClose));
+  }
+
+  // Runs for as long as the bound mouse button is held, so it can only start on a press.
+  inline bool isPointerDragAction(KeybindAction action) {
+    return action == KeybindAction::LayoutScrollDrag
+        || action == KeybindAction::WindowMoveDrag
+        || action == KeybindAction::WindowResizeDrag;
   }
 
   enum class ActionArgKind : uint8_t {
