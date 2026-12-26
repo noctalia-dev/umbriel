@@ -116,7 +116,7 @@ To handle a screenshot yourself, append `--pipe '<command>'` to any screenshot a
 | `output-focus-right`             | Focus the output to the right                         |
 | `output-focus-up`                | Focus the output above                                |
 | `window-focus <window-id>`       | Focus a window, revealing it from a hidden scratchpad |
-| `window-focus-down`              | Focus the next window down in the column              |
+| `window-focus-down`              | Focus the window below                                |
 | `window-focus-last`              | Focus the previously focused window                   |
 | `window-focus-left`              | Focus the window to the left                          |
 | `window-focus-next`              | Focus the next window in layout order                 |
@@ -129,9 +129,11 @@ To handle a screenshot yourself, append `--pipe '<command>'` to any screenshot a
 | `window-focus-previous`          | Focus the previous window in layout order             |
 | `window-focus-right`             | Focus the window to the right                         |
 | `window-focus-switch-floating`   | Focus the last window of the opposite floating state  |
-| `window-focus-up`                | Focus the next window up in the column                |
+| `window-focus-up`                | Focus the window above                                |
 | `window-focus-warp <window-id>`  | Focus or reveal a window and warp the cursor to it    |
 | `workspace-focus-last`           | Focus the previously active workspace                 |
+
+In every layout, `window-focus-left`, `window-focus-right`, `window-focus-up`, and `window-focus-down` search a 90-degree sector from the focused window's center. Exact diagonals count as left or right. Among tiled and floating windows with centers in that sector, the nearest center wins by straight-line distance. Workspace order breaks ties. If the sector is empty, focus stays put. Use `window-focus-next` or `window-focus-previous` to cycle through windows, including those with the same center.
 
 ## Move & size
 
@@ -378,7 +380,7 @@ See [Layout](layout.md) for geometry, directions, and resizing behavior.
 - Workspace `next`, `previous`, `move-up`, and `move-down` do not wrap.
 - A whole-column move preserves order, proportions, and column extent. Between scrolling workspaces, it also preserves tab groups, their selected tabs, and individual tab-bar visibility overrides.
 - Moving a multi-window column into Dwindle creates separate tiles.
-- `column-focus-tab-next` and `column-focus-tab-previous` wrap unless `layout.tabs.wrap_focus` is off. In the scrolling layout a tab group is one row of its column: `window-focus-up` and `window-focus-down` step over it, and `window-move-up` and `window-move-down` take a tab out of it or a window into it. In a tabbed master area they step through its tabs without wrapping.
+- Directional focus considers only the active tab of each [tab group](tab-groups.md). `column-focus-tab-next` and `column-focus-tab-previous` wrap unless `layout.tabs.wrap_focus` is off. In the scrolling layout, `window-move-up` and `window-move-down` take a tab out of a group or a window into it. In a tabbed master area they reorder tabs without wrapping.
 - Floating and pinned behavior is described in [Layout](layout.md) and [Scratchpads](scratchpad.md).
 - An action unavailable in the active layout does nothing from a keybind and returns an explanatory error through `umbriel msg`.
 - `spawn` supplies an activation token and records the pointer-preferred output and its active workspace. The launched application's first window opens there even if you switch workspaces while it starts. Opening on a workspace you left is silent, and explicit `default_output`, `default_workspace`, and `default_scratchpad` window rules take precedence. `focus_on_activate` controls whether an activation request focuses the window, not the recorded launch destination. Autostart commands do not receive a token or recorded placement. A `spawn` reply says nothing about the launched program, so a program that starts nothing still answers `{"ok": null}`; Umbriel records the launch in its own log, naming the command and the process it created, and [A launched program does not appear](troubleshooting.md#a-launched-program-does-not-appear) describes the queries that find a launch and whatever the program wrote.

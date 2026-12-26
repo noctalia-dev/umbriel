@@ -1027,7 +1027,7 @@ namespace umbriel {
         return true;
       }
       if (Workspace* workspace = focusActionWorkspace(server, bind)) {
-        if (View* target = workspace->focusAdjacent(Direction)) {
+        if (View* target = workspace->directionalFocusTarget(true, Direction)) {
           focusWindowFromNavigation(server, target);
           return true;
         }
@@ -1119,7 +1119,7 @@ namespace umbriel {
 
     template <int Direction> bool actionFocusVertical(Server& server, const Keybind& bind, std::string* error) {
       if (Workspace* workspace = focusActionWorkspace(server, bind)) {
-        if (View* target = workspace->focusVertical(Direction)) {
+        if (View* target = workspace->directionalFocusTarget(false, Direction)) {
           focusWindowFromNavigation(server, target);
           return true;
         }
