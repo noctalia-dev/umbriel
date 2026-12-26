@@ -111,7 +111,7 @@ if [[ $after_switch -gt 0 ]]; then
   exit 1
 fi
 
-printf 'r\n' >&3
+printf r >&3
 for _ in $(seq 100); do
   [[ -n $(window_of "retained-toplevel") ]] && break
   sleep 0.025
