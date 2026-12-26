@@ -59,6 +59,9 @@ if [ "$login_reentry" = false ]; then
   esac
 fi
 
+# /bin/sh can export SHLVL even without a login shell.
+unset SHLVL
+
 session_environment_names() {
   awk 'BEGIN {
     for (name in ENVIRON) {
