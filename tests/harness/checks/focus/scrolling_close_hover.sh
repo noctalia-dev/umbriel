@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Closing a focused row in a scrolling column can resize another row beneath a stationary pointer. With
-# follows_mouse enabled, that revealed row must receive focus without requiring another pointer event.
+# follows_mouse enabled, that revealed row must receive focus without requiring another pointer event. A tab group
+# revealed beneath the pointer receives focus on the tab it shows.
 set -euo pipefail
 
 readonly OUTPUT_W=1280
@@ -105,4 +106,35 @@ wait_for_count 2
 wait_for_row_at_pointer scroll-hover-bottom "$pointer_y"
 wait_for_active scroll-hover-bottom
 
-echo "scrolling close focused the row revealed beneath a stationary pointer"
+# Full-width columns, so closing the window beside the group scrolls the group beneath the pointer.
+cat >> "$UMBRIEL_CONFIG" <<'EOT'
+
+[layout.scrolling]
+default_extent_fraction = 1.0
+EOT
+"$UMBRIEL" msg config-reload > /dev/null
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
+spawn_client scroll-hover-tab-1
+wait_for_count 3
+spawn_client scroll-hover-tab-2
+wait_for_count 4
+"$UMBRIEL" msg window-consume-left > /dev/null
+spawn_client scroll-hover-tab-3
+wait_for_count 5
+"$UMBRIEL" msg window-consume-left > /dev/null
+"$UMBRIEL" msg column-toggle-tabbed > /dev/null
+"$UMBRIEL" msg column-focus-tab 2 > /dev/null
+spawn_client scroll-hover-beside
+wait_for_count 6
+wait_for_active scroll-hover-beside
+"$UMBRIEL" settle
+
+"$POINTER" "$OUTPUT_W" "$OUTPUT_H" move 640 360 pause 10000 \
+  > "$UMBRIEL_RUNTIME_DIR/scrolling-close-tab-pointer.log" 2>&1 &
+"$UMBRIEL" settle
+"$UMBRIEL" msg window-close "$(field_of scroll-hover-beside id)" > /dev/null
+wait_for_count 5
+"$UMBRIEL" settle
+wait_for_active scroll-hover-tab-2
+
+echo "scrolling close focused the row and the shown tab revealed beneath a stationary pointer"
