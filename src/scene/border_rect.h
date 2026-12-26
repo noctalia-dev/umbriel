@@ -25,7 +25,7 @@ namespace umbriel {
 
   // Position and size the single-pass border relative to the content origin.
   // The render margin belongs only to raster coverage; widths remain logical.
-  void applyBorderGeometry(wlr_scene_border* border, const BorderRing& ring, int innerWidth, int outerWidth);
+  void applyBorderGeometry(wlr_scene_border* border, const BorderRing& ring, float innerWidth, float outerWidth);
 
   // Copy `border` into a close-animation snapshot tree at (x, y). `effect` is the node carrying the ring's persistent
   // effect slots, frozen on the copy. `ring` holds the straight colours and metrics, both colours faded by `opacity`.

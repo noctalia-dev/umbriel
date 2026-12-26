@@ -2542,8 +2542,10 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
 
   struct tex_shader* shader = NULL;
 
-  bool use_effects =
-      !fx_corner_fradii_is_empty(&fx_options->corners) || clipped_fregion_is_valid(&fx_options->clipped_region);
+  const bool has_sampling_clip = !wlr_fbox_empty(&fx_options->sampling_clip_box);
+  bool use_effects = has_sampling_clip
+      || !fx_corner_fradii_is_empty(&fx_options->corners)
+      || clipped_fregion_is_valid(&fx_options->clipped_region);
   // A non-empty sample box selects the clamp variant. Everything else runs
   // the same fetch as before the clamp existed, so a driver only ever sees
   // the extra uniform on fractionally cropped surfaces. Clamping in every
@@ -2644,7 +2646,16 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
   } else {
     pixman_region32_init_rect(&clip_region, dst_box.x, dst_box.y, dst_box.width, dst_box.height);
   }
-  if (!fx_corner_fradii_is_empty(&fx_options->corners)) {
+  if (has_sampling_clip) {
+    const struct wlr_fbox* s = &fx_options->sampling_clip_box;
+    const int left = (int)floor(s->x);
+    const int top = (int)floor(s->y);
+    const int right = (int)ceil(s->x + s->width);
+    const int bottom = (int)ceil(s->y + s->height);
+    pixman_region32_intersect_rect(
+        &clip_region, &clip_region, left, top, right > left ? right - left : 0, bottom > top ? bottom - top : 0
+    );
+  } else if (!fx_corner_fradii_is_empty(&fx_options->corners)) {
     // Corner antialiasing extends outside the rounding rectangle. A corner
     // box inside a larger texture must still confine content to its raster edges.
     pixman_region32_intersect_rect(
@@ -2748,8 +2759,13 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
   if (use_effects) {
     struct fx_corner_fradii corners = fx_options->corners;
 
-    glUniform2f(shader->effects.size, clip_box->width, clip_box->height);
-    glUniform2f(shader->effects.position, clip_box->x, clip_box->y);
+    if (has_sampling_clip) {
+      glUniform2f(shader->effects.size, fx_options->sampling_clip_box.width, fx_options->sampling_clip_box.height);
+      glUniform2f(shader->effects.position, fx_options->sampling_clip_box.x, fx_options->sampling_clip_box.y);
+    } else {
+      glUniform2f(shader->effects.size, clip_box->width, clip_box->height);
+      glUniform2f(shader->effects.position, clip_box->x, clip_box->y);
+    }
     uniform_corner_radii_set(&shader->effects.radius, &corners);
 
     glUniform2f(shader->effects.clip_size, clipped_region_box.width, clipped_region_box.height);
@@ -3132,8 +3148,29 @@ void fx_render_pass_add_border(struct fx_gles_render_pass* pass, const struct fx
   } else {
     pixman_region32_init_rect(&clip_region, options->box.x, options->box.y, options->box.width, options->box.height);
   }
+  const bool has_sampling_hole = !wlr_fbox_empty(&options->sampling_hole);
+  const struct wlr_fbox hole = has_sampling_hole ? options->sampling_hole
+                                                 : (struct wlr_fbox){
+                                                       .x = options->clipped_region.area.x,
+                                                       .y = options->clipped_region.area.y,
+                                                       .width = options->clipped_region.area.width,
+                                                       .height = options->clipped_region.area.height,
+                                                   };
+  struct wlr_box cpu_clip = options->clipped_region.area;
+  if (has_sampling_hole) {
+    const int left = (int)ceil(hole.x);
+    const int top = (int)ceil(hole.y);
+    const int right = (int)floor(hole.x + hole.width);
+    const int bottom = (int)floor(hole.y + hole.height);
+    cpu_clip = (struct wlr_box){
+        .x = left,
+        .y = top,
+        .width = right > left ? right - left : 0,
+        .height = bottom > top ? bottom - top : 0,
+    };
+  }
   // border_color_interior relies on both bars of this cross staying unpainted.
-  apply_clip_region(&clip_region, &options->clipped_region.area, &options->clipped_region.corners, false);
+  apply_clip_region(&clip_region, &cpu_clip, &options->clipped_region.corners, false);
   render_pass_mark_updated(pass, &options->box, &clip_region);
 
   TRACY_BOTH_ZONES_START(renderer);
@@ -3145,8 +3182,8 @@ void fx_render_pass_add_border(struct fx_gles_render_pass* pass, const struct fx
   set_proj_matrix(shader.proj, pass->projection_matrix, &options->box);
   glUniform4f(shader.color, outer_color.r, outer_color.g, outer_color.b, outer_color.a);
   glUniform4f(shader.inner_color, inner_color.r, inner_color.g, inner_color.b, inner_color.a);
-  glUniform2f(shader.clip_size, options->clipped_region.area.width, options->clipped_region.area.height);
-  glUniform2f(shader.clip_position, options->clipped_region.area.x, options->clipped_region.area.y);
+  glUniform2f(shader.clip_size, hole.width, hole.height);
+  glUniform2f(shader.clip_position, hole.x, hole.y);
   uniform_corner_radii_set(&shader.inner_radius, &options->clipped_region.corners);
   uniform_corner_radii_set(&shader.seam_radius, &options->seam_corners);
   uniform_corner_radii_set(&shader.outer_radius, &options->outer_corners);

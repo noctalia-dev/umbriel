@@ -1204,11 +1204,13 @@ UMBRIEL_TEST(scrollPresentationUsesFractionsOnlyDuringDirectManipulation) {
 
   fixture.layout.setInteractiveScroll(100.75);
   CHECK_EQ(fixture.layout.scroll(), 100.75);
-  CHECK_EQ(fixture.layout.scrollPresentationOffset(), 0.25);
+  CHECK_EQ(fixture.layout.scrollPresentationOffset(), -100.75);
 
   CHECK(fixture.layout.settleScroll());
   CHECK_EQ(fixture.layout.scroll(), 101.0);
   CHECK_EQ(fixture.layout.scrollPresentationOffset(), 0.0);
+  CHECK_EQ(fixture.layout.consumeReleasedScrollOffset(), -100.75);
+  CHECK_EQ(fixture.layout.consumeReleasedScrollOffset(), 0.0);
   CHECK(!fixture.layout.settleScroll());
 
   fixture.layout.setScroll(-100.5, true);

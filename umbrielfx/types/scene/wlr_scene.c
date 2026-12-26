@@ -2127,7 +2127,7 @@ bool scene_blur_node_effective(
 // through a border.
 static void snap_buffer_source_box(
     const struct wlr_scene_buffer* scene_buffer, const struct wlr_texture* texture, struct wlr_box dst_box,
-    enum wl_output_transform transform, struct wlr_fbox* src_out, struct wlr_fbox* sample_out
+    enum wl_output_transform transform, bool continuous, struct wlr_fbox* src_out, struct wlr_fbox* sample_out
 ) {
   struct wlr_fbox src_box = scene_buffer->src_box;
   if (wlr_fbox_empty(&src_box)) {
@@ -2196,7 +2196,7 @@ static void snap_buffer_source_box(
   }
   // Fractional sampling can put an edge fragment within half a texel of an
   // integer crop boundary. Bilinear filtering must not pull in CSD padding.
-  if (scene_buffer->continuous_sampling && !wlr_fbox_empty(&sample_box)) {
+  if (continuous && !wlr_fbox_empty(&sample_box)) {
     crosses_crop_edge |= sample_box.x > 0
         || sample_box.y > 0
         || sample_box.x + sample_box.width < texture->width
@@ -2368,15 +2368,31 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
     // A corner box lives in scene coordinates, so its radii follow the
     // output transform alone. Radii on the buffer's own quad follow the
     // buffer transform too.
+    const bool continuous = scene_buffer->continuous_sampling;
+    const struct wlr_box snap_dst_box = dst_box;
+    struct wlr_fbox sampling_box = {0};
+    struct wlr_fbox sampling_clip_box = {0};
     struct wlr_box corner_box = scene_buffer->corner_box;
     const bool has_corner_box = !wlr_box_empty(&corner_box);
+    if (continuous) {
+      sampling_box = node_sampling_box(&logical_dst_box, data, &presentation);
+      if (has_corner_box || !fx_corner_radii_is_empty(&buffer_corners)) {
+        dst_box = presentation_bounds(&sampling_box, true);
+      }
+    }
     if (has_corner_box) {
       // Node relative -> Root relative
       corner_box.x += x;
       corner_box.y += y;
+      if (continuous) {
+        sampling_clip_box = node_sampling_box(&corner_box, data, &presentation);
+      }
       transform_node_box(&corner_box, data, node);
       fx_corner_radii_transform(node_transform, &buffer_corners);
     } else {
+      if (continuous && !fx_corner_radii_is_empty(&buffer_corners)) {
+        sampling_clip_box = sampling_box;
+      }
       fx_corner_radii_transform(transform, &buffer_corners);
     }
 
@@ -2425,7 +2441,7 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
     }
 
     struct wlr_fbox snapped_src_box, sample_box;
-    snap_buffer_source_box(scene_buffer, texture, dst_box, transform, &snapped_src_box, &sample_box);
+    snap_buffer_source_box(scene_buffer, texture, snap_dst_box, transform, continuous, &snapped_src_box, &sample_box);
 
     struct fx_render_texture_options tex_options = {
         .base =
@@ -2452,8 +2468,8 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
         .corners = fx_corner_radii_scale(buffer_corners, data->scale),
         .clipped_region = {0},
         .sample_box = sample_box,
-        .sampling_box = scene_buffer->continuous_sampling ? node_sampling_box(&logical_dst_box, data, &presentation)
-                                                          : (struct wlr_fbox){0},
+        .sampling_box = sampling_box,
+        .sampling_clip_box = sampling_clip_box,
         .luminances = scene_buffer->luminances.reference > 0.0f ? &scene_buffer->luminances : NULL,
         .map_hdr_to_sdr = !data->hdr
             && (source_tf == WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ

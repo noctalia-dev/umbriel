@@ -100,6 +100,22 @@ void render_border_entry(
 
   border_clipped_region_box.x += x;
   border_clipped_region_box.y += y;
+  struct wlr_fbox sampling_hole = {0};
+  const struct scene_presentation presentation = scene_presentation_transform(node);
+  const bool continuous = scene_border->continuous_sampling;
+  if (continuous) {
+    if (!wlr_box_empty(&border_clipped_region_box)) {
+      sampling_hole = node_sampling_box(&border_clipped_region_box, data, &presentation);
+    }
+    const struct wlr_box logical_dst = {
+        .x = x,
+        .y = y,
+        .width = scene_border->width,
+        .height = scene_border->height,
+    };
+    const struct wlr_fbox continuous_dst = node_sampling_box(&logical_dst, data, &presentation);
+    dst_box = presentation_bounds(&continuous_dst, true);
+  }
   transform_node_box(&border_clipped_region_box, data, node);
   fx_corner_radii_transform(node_transform, &border_clipped_corners);
   fx_corner_radii_transform(node_transform, &border_seam_corners);
@@ -115,6 +131,7 @@ void render_border_entry(
                   .area = border_clipped_region_box,
                   .corners = fx_corner_radii_scale(border_clipped_corners, data->scale),
               },
+          .sampling_hole = sampling_hole,
           .seam_corners = fx_corner_radii_scale(border_seam_corners, data->scale),
           .outer_corners = fx_corner_radii_scale(border_outer_corners, data->scale),
           .inner_width = scene_border->inner_width * data->scale,

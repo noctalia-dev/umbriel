@@ -446,7 +446,7 @@ namespace umbriel {
     // Take `view` out of the layout while holding visible lanes still.
     void detachFromLayout(View* view);
     // Snap or animate every tiled member of the layout into its slot from wherever it is presented now.
-    void applyTiledMotion(const wlr_box& usable, bool animate);
+    void applyTiledMotion(const wlr_box& usable, bool animate, double releasedScrollOffset = 0.0);
     void startLayoutTimelines(double positionSpeed, double sizeSpeed);
     // Advances a motion held for its clients' redraw; true while it still holds.
     bool tickLayoutMotionWait(double nowMsec);
@@ -522,10 +522,8 @@ namespace umbriel {
     size_t m_lastOnlyWindowCount = 0;
     View* m_lastOnlyWindowView = nullptr;
     uint64_t m_lastAloneGeneration = 0;
-    int m_slideOffsetX = 0;
-    int m_slideOffsetY = 0;
-    double m_slideFractionX = 0.0;
-    double m_slideFractionY = 0.0;
+    double m_slideX = 0.0;
+    double m_slideY = 0.0;
     std::vector<View*> m_switchViews;
     wlr_scene_tree* m_tree = nullptr;
     wlr_scene_tree* m_tileShadowLayer = nullptr;
@@ -572,8 +570,8 @@ namespace umbriel {
       CloseSnapshotId id = kInvalidCloseSnapshot;
       wlr_box canvas{};
       bool inTree = false; // under m_tree, so it already follows the workspace slide
-      double capturedSlideFractionX = 0.0;
-      double capturedSlideFractionY = 0.0;
+      double capturedSlideX = 0.0;
+      double capturedSlideY = 0.0;
     };
     std::vector<TrackedCloseSnapshot> m_trackedCloseSnapshots;
     TabPresenter m_tabs{*this};

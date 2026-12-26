@@ -222,7 +222,13 @@ namespace umbriel {
     }
     m_spreadColumns = layout.columns;
     if (std::ranges::none_of(cards, [this](const Card* card) { return card->view == m_spreadSelected; })) {
-      m_spreadSelected = m_spreadOrder.empty() ? nullptr : m_spreadOrder.front()->view;
+      View* nextSelected = m_spreadOrder.empty() ? nullptr : m_spreadOrder.front()->view;
+      if (nextSelected != m_spreadSelected) {
+        m_spreadSelected = nextSelected;
+        for (const auto& state : m_outputs) {
+          restackCards(*state);
+        }
+      }
     }
   }
 
@@ -233,6 +239,9 @@ namespace umbriel {
     m_spreadSelected = card->view;
     // Selection is local to the overview. Do not activate a workspace or send client focus while browsing cards.
     clearShortcutInput();
+    for (const auto& state : m_outputs) {
+      restackCards(*state);
+    }
     applyProgress();
   }
 

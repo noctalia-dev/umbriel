@@ -290,9 +290,18 @@ namespace umbriel {
         // A side tool can still intersect the output after its owning column has scrolled completely away.
         const wlr_box box = output->layoutBox();
         wlr_box overlap{};
+        const wlr_fbox fpresented = fractionalPresentedBox();
+        const int left = static_cast<int>(std::floor(fpresented.x));
+        const int top = static_cast<int>(std::floor(fpresented.y));
+        const wlr_box presented{
+            .x = left,
+            .y = top,
+            .width = static_cast<int>(std::ceil(fpresented.x + fpresented.width)) - left,
+            .height = static_cast<int>(std::ceil(fpresented.y + fpresented.height)) - top,
+        };
         wlr_scene_node_set_enabled(
             &m_attachmentTree->node,
-            dragPresentationOwnsVisibility() || wlr_box_intersection(&overlap, &m_presentedBox, &box)
+            dragPresentationOwnsVisibility() || wlr_box_intersection(&overlap, &presented, &box)
         );
       }
     }

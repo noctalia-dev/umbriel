@@ -358,6 +358,8 @@ if build_tests
     'fractional-occlusion',
     'fractional-viewport',
     'continuous-sampling',
+    'composite-window-slide',
+    'continuous-border',
     'damage-confinement',
     'whole-box-invalidation',
     'kept-border-effect',

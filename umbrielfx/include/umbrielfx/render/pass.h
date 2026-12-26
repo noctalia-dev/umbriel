@@ -162,6 +162,9 @@ struct fx_render_texture_options {
   // Unrounded destination in render-buffer pixels, for texture coordinates and
   // filter footprint. Empty uses base.dst_box for both sampling and rasterization.
   struct wlr_fbox sampling_box;
+  // Unrounded clip rectangle in render-buffer pixels for continuous corner_alpha()
+  // edges (both rounded and straight) matching wlr_scene_border's sampling_hole.
+  struct wlr_fbox sampling_clip_box;
 };
 
 struct fx_render_rect_options {
@@ -184,6 +187,7 @@ struct fx_render_border_options {
   struct wlr_box box;
   const pixman_region32_t* clip;
   struct clipped_fregion clipped_region;
+  struct wlr_fbox sampling_hole;
   struct fx_corner_fradii seam_corners;
   struct fx_corner_fradii outer_corners;
   float inner_width;

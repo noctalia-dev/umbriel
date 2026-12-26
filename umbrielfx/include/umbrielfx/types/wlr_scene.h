@@ -212,12 +212,13 @@ struct wlr_scene_rect {
 struct wlr_scene_border {
   struct wlr_scene_node node;
   int width, height;
-  int inner_width, outer_width;
+  float inner_width, outer_width;
   float inner_color[4];
   float outer_color[4];
   struct clipped_region clipped_region;
   struct fx_corner_radii seam_corners;
   struct fx_corner_radii outer_corners;
+  bool continuous_sampling;
 };
 
 /** A scene-graph node displaying a shadow */
@@ -894,13 +895,16 @@ wlr_scene_border_create(struct wlr_scene_tree* parent, const float inner_color[4
  * Seam and outer radii describe the other two nested contours explicitly.
  */
 void wlr_scene_border_set_geometry(
-    struct wlr_scene_border* border, int width, int height, int inner_width, int outer_width,
+    struct wlr_scene_border* border, int width, int height, float inner_width, float outer_width,
     struct clipped_region clipped_region, struct fx_corner_radii seam_corners, struct fx_corner_radii outer_corners
 );
 
 void wlr_scene_border_set_colors(
     struct wlr_scene_border* border, const float inner_color[4], const float outer_color[4]
 );
+
+/** Preserve continuous sub-pixel border geometry and coverage while presentation bounds animate. */
+void wlr_scene_border_set_continuous_sampling(struct wlr_scene_border* border, bool enabled);
 
 /**
  * Add a node displaying a shadow to the scene-graph.

@@ -11,7 +11,7 @@ extern "C" {
 
 namespace umbriel {
 
-  void applyBorderGeometry(wlr_scene_border* border, const BorderRing& ring, int innerWidth, int outerWidth) {
+  void applyBorderGeometry(wlr_scene_border* border, const BorderRing& ring, float innerWidth, float outerWidth) {
     if (border == nullptr) {
       return;
     }
@@ -35,6 +35,7 @@ namespace umbriel {
         copy, border.width, border.height, border.inner_width, border.outer_width, border.clipped_region,
         border.seam_corners, border.outer_corners
     );
+    wlr_scene_border_set_continuous_sampling(copy, border.continuous_sampling);
     wlr_scene_node_set_position(&copy->node, x, y);
     if (effect != nullptr) {
       wlr_scene_node_copy_animations_for_snapshot(&copy->node, effect);

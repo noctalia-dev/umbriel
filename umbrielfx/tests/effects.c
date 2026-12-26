@@ -1093,6 +1093,92 @@ static bool test_fractional_geometry(struct fixture* fixture) {
     wlr_buffer_unlock(rendered);
   }
   wlr_output_state_finish(&state);
+
+  // Touching rects under a shared fractional transform must not leak a 1 px
+  // seam at a half-integer physical boundary due to separate x/width scaling.
+  const float blue[] = {0, 0, 1, 1};
+  wlr_scene_node_set_enabled(&rect->node, false);
+  struct wlr_scene_tree* seam_tree = wlr_scene_tree_create(root);
+  struct wlr_scene_rect* tile_a = wlr_scene_rect_create(seam_tree, 3, 4, red);
+  struct wlr_scene_rect* tile_b = wlr_scene_rect_create(seam_tree, 3, 4, blue);
+  wlr_scene_node_set_position(&tile_a->node, 1, 2);
+  wlr_scene_node_set_position(&tile_b->node, 4, 2);
+  const double seam_scale = 1.3;
+  const double seam_dx = 5.5 / 1.5 - 4.0 * seam_scale;
+  ok &= wlr_scene_node_set_fractional_transform(&seam_tree->node, seam_dx, 0, seam_scale, 1);
+  struct wlr_output_state seam_state;
+  struct wlr_buffer* seam_rendered = render_frame(output, swapchain, &seam_state);
+  ok &= check(seam_rendered != NULL, "fractional touching-tile seam frame renders");
+  if (seam_rendered != NULL) {
+    uint8_t pixel[4];
+    ok &= fixture_read_display_pixel(fixture, seam_rendered, 5, 4, pixel)
+        && check(pixel[1] < 5, "touching rects under shared fractional transform do not leak backdrop");
+    wlr_buffer_unlock(seam_rendered);
+  }
+  wlr_output_state_finish(&seam_state);
+
+  // Pure translation (scale = 1) must preserve each tile's static physical
+  // width and keep adjacent tiles sealed across sub-pixel displacements.
+  const double pure_offsets[] = {0.0, 0.2, 0.35, 0.5, 0.7, 1.0, -0.35};
+  for (size_t i = 0; i < sizeof(pure_offsets) / sizeof(pure_offsets[0]); ++i) {
+    const double dx = pure_offsets[i];
+    const int tx = round(dx * 1.5);
+    ok &= wlr_scene_node_set_fractional_transform(&seam_tree->node, dx, 0, 1, 1);
+    struct wlr_output_state pure_state;
+    struct wlr_buffer* pure_rendered = render_frame(output, swapchain, &pure_state);
+    ok &= check(pure_rendered != NULL, "pure-translation frame renders");
+    if (pure_rendered != NULL) {
+      int red_count = 0;
+      int blue_count = 0;
+      int green_between = 0;
+      const int seam_x = (int)round(4 * 1.5) + tx;
+      for (int x = 0; x < TEST_WIDTH; ++x) {
+        uint8_t pixel[4];
+        if (!fixture_read_display_pixel(fixture, pure_rendered, x, 4, pixel)) {
+          ok = false;
+          continue;
+        }
+        if (pixel[2] > 250 && pixel[1] < 5 && pixel[0] < 5) {
+          red_count++;
+        } else if (pixel[0] > 250 && pixel[1] < 5 && pixel[2] < 5) {
+          blue_count++;
+        } else if (x >= seam_x - 1 && x <= seam_x && pixel[1] > 250) {
+          green_between++;
+        }
+      }
+      // tile_a: [1, 4) -> round(1.5)=2 .. round(6.0)=6 -> width 4.
+      // tile_b: [4, 7) -> round(6.0)=6 .. round(10.5)=11 -> width 5.
+      ok &= check(red_count == 4 && blue_count == 5, "pure translation keeps physical tile widths invariant");
+      ok &= check(green_between == 0, "pure translation keeps adjacent tiles sealed");
+      wlr_buffer_unlock(pure_rendered);
+    }
+    wlr_output_state_finish(&pure_state);
+  }
+
+  // Outward bounds for pure translation must cover round(R*s) + round(m*s)
+  // even when m is an exact integer (e.g. R=2, m=2, s=1.25 -> 3 + 3 = 6 > 5).
+  struct wlr_output_state scale_state;
+  wlr_output_state_init(&scale_state);
+  wlr_output_state_set_scale(&scale_state, 1.25f);
+  ok &= check(wlr_output_commit_state(fixture->output, &scale_state), "1.25x scale commits for outward bounds check");
+  wlr_output_state_finish(&scale_state);
+  wlr_scene_node_set_enabled(&seam_tree->node, false);
+  wlr_scene_node_set_enabled(&rect->node, true);
+  wlr_scene_rect_set_size(rect, 2, 2);
+  wlr_scene_node_set_position(&rect->node, 0, 0);
+  ok &= wlr_scene_node_set_fractional_transform(&parent->node, 0, 0, 1, 1);
+  ok &= wlr_scene_node_set_fractional_transform(&rect->node, 2, 0, 1, 1);
+  struct wlr_output_state bound_state;
+  struct wlr_buffer* bound_rendered = render_frame(output, swapchain, &bound_state);
+  ok &= check(bound_rendered != NULL, "pure-translation outward-bounds frame renders");
+  if (bound_rendered != NULL) {
+    uint8_t pixel[4];
+    ok &= fixture_read_display_pixel(fixture, bound_rendered, 5, 1, pixel)
+        && check(pixel[2] > 250 && pixel[1] < 5, "pure translation outward bounds do not clip R=2 m=2 s=1.25 edge");
+    wlr_buffer_unlock(bound_rendered);
+  }
+  wlr_output_state_finish(&bound_state);
+
   wlr_swapchain_destroy(swapchain);
   wlr_scene_node_destroy(&scene->tree.node);
   return ok;
@@ -1347,6 +1433,235 @@ static bool test_continuous_sampling(struct fixture* fixture) {
   wlr_swapchain_destroy(swapchain);
   wlr_scene_node_destroy(&scene->tree.node);
   wlr_buffer_drop(source);
+  return ok;
+}
+
+// Two vertically stacked composite windows (buffer + corner_radius = 10 +
+// border inner_width = 1, gap = 0) over a bright magenta wallpaper at
+// scale = 1.25, swept vertically across [0, 1] physical pixels including
+// dy = 0.0. Neither window's interior border/content seam may leak magenta.
+static bool test_composite_window_slide(struct fixture* fixture) {
+  const int W = 128;
+  const int H = 128;
+  const struct wlr_drm_format* fmt = get_render_format(fixture, DRM_FORMAT_ARGB8888);
+  struct wlr_output* out = wlr_headless_add_output(fixture->backend, W, H);
+  struct wlr_swapchain* swapchain = fmt != NULL ? wlr_swapchain_create(fixture->allocator, W, H, fmt) : NULL;
+  struct wlr_buffer* source = create_output_buffer(fixture, DRM_FORMAT_ARGB8888, 64, 40);
+  if (!check(out != NULL && swapchain != NULL && source != NULL, "composite slide output and source")) {
+    if (swapchain != NULL) {
+      wlr_swapchain_destroy(swapchain);
+    }
+    if (out != NULL) {
+      wlr_output_destroy(out);
+    }
+    if (source != NULL) {
+      wlr_buffer_drop(source);
+    }
+    return false;
+  }
+  struct wlr_render_pass* pass = wlr_renderer_begin_buffer_pass(fixture->renderer, source, NULL);
+  if (!check(pass != NULL, "composite slide source pass")) {
+    wlr_swapchain_destroy(swapchain);
+    wlr_output_destroy(out);
+    wlr_buffer_drop(source);
+    return false;
+  }
+  // Solid dark blue interior (R=0) so any magenta wallpaper leak is unmistakable.
+  wlr_render_pass_add_rect(
+      pass,
+      &(struct wlr_render_rect_options){
+          .box = {0, 0, 64, 40},
+          .color = {.r = 0.0f, .g = 0.15f, .b = 0.35f, .a = 1.0f},
+          .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
+      }
+  );
+  if (!check(wlr_render_pass_submit(pass), "composite slide source renders")) {
+    wlr_swapchain_destroy(swapchain);
+    wlr_output_destroy(out);
+    wlr_buffer_drop(source);
+    return false;
+  }
+
+  wlr_output_init_render(out, fixture->allocator, fixture->renderer);
+  struct wlr_output_state output_state;
+  wlr_output_state_init(&output_state);
+  wlr_output_state_set_enabled(&output_state, true);
+  wlr_output_state_set_scale(&output_state, 1.25f);
+  bool ok = check(wlr_output_commit_state(out, &output_state), "composite slide output commits");
+  wlr_output_state_finish(&output_state);
+
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* scene_output = wlr_scene_output_create(scene, out);
+  const float magenta[4] = {1.0f, 0.0f, 1.0f, 1.0f};
+  const float border_color[4] = {0.0f, 0.25f, 0.3f, 1.0f};
+  const float zero_color[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+  wlr_scene_rect_create(&scene->tree, 128, 128, magenta);
+
+  struct wlr_scene_tree* slide = wlr_scene_tree_create(&scene->tree);
+  // Two vertically stacked 64x40 logical windows at x=16, y=10 and y=50 (gap = 0),
+  // with inner border width = 1 and corner_radius = 10.
+  const int win_x = 16;
+  const int win_w = 64;
+  const int win_h = 40;
+  const int bw = 1;
+  const int extent = bw + 1;
+  const int radius = 10;
+  const int ys[2] = {10, 50};
+  for (int i = 0; i < 2; ++i) {
+    struct wlr_scene_tree* win = wlr_scene_tree_create(slide);
+    wlr_scene_node_set_position(&win->node, win_x, ys[i]);
+    struct wlr_scene_buffer* buf = wlr_scene_buffer_create(win, source);
+    wlr_scene_buffer_set_dest_size(buf, win_w, win_h);
+    wlr_scene_buffer_set_corner_radius(buf, radius - bw);
+    wlr_scene_buffer_set_filter_mode(buf, WLR_SCALE_FILTER_BILINEAR);
+    struct wlr_scene_border* border = wlr_scene_border_create(win, border_color, zero_color);
+    wlr_scene_node_set_position(&border->node, -extent, -extent);
+    wlr_scene_border_set_geometry(
+        border, win_w + 2 * extent, win_h + 2 * extent, bw, 0,
+        (struct clipped_region){
+            .area = {extent, extent, win_w, win_h},
+            .corners = corner_radii_all(radius - bw),
+        },
+        corner_radii_all(radius), corner_radii_all(radius)
+    );
+  }
+
+  uint8_t* pixels = calloc((size_t)W * H * 4, 1);
+  ok &= check(pixels != NULL, "composite slide pixel readback buffer");
+  const int steps = 20;
+  int max_leak_count = 0;
+  double worst_dy = 0.0;
+  for (int s = 0; s <= steps && ok; ++s) {
+    // Sweep vertical slide across [0, 1] physical pixels (including dy = 0.0).
+    const double dy_phys = (double)s / steps;
+    const double dy_logical = dy_phys / 1.25;
+    const int ty = round(dy_logical * 1.25);
+    ok &= wlr_scene_node_set_fractional_transform(&slide->node, 0.0, dy_logical, 1.0, 1.0);
+    struct wlr_output_state state;
+    struct wlr_buffer* rendered = render_frame(scene_output, swapchain, &state);
+    ok &= check(rendered != NULL, "composite slide frame renders");
+    if (rendered != NULL && read_buffer(fixture, rendered, DRM_FORMAT_ARGB8888, (uint32_t)W * 4, pixels)) {
+      int leak_count = 0;
+      for (int i = 0; i < 2; ++i) {
+        // Sample the middle horizontal span (away from rounded corners) across the
+        // full interior height of each window where only blue content or border belongs.
+        const int x0 = (int)ceil((win_x + radius + 2) * 1.25);
+        const int x1 = (int)floor((win_x + win_w - radius - 2) * 1.25);
+        const int y0 = (int)round(ys[i] * 1.25) + ty;
+        const int y1 = (int)round((ys[i] + win_h) * 1.25) + ty;
+        for (int y = y0; y < y1; ++y) {
+          for (int x = x0; x < x1; ++x) {
+            const uint8_t* p = pixels + ((size_t)y * W + x) * 4; // BGRA
+            // Interior and border have R=0, so even a 25% magenta leak raises R > 20.
+            if (p[2] > 20) {
+              leak_count++;
+            }
+          }
+        }
+      }
+      if (leak_count > max_leak_count) {
+        max_leak_count = leak_count;
+        worst_dy = dy_phys;
+      }
+      wlr_buffer_unlock(rendered);
+    } else if (rendered != NULL) {
+      wlr_buffer_unlock(rendered);
+      ok = false;
+    }
+    wlr_output_state_finish(&state);
+  }
+  if (max_leak_count > 0) {
+    fprintf(
+        stderr, "  composite slide leaked up to %d magenta pixels (worst dy=%.3f phys px)\n", max_leak_count, worst_dy
+    );
+  }
+  ok &= check(max_leak_count == 0, "composite window slide leaks zero wallpaper pixels at inner seams");
+  free(pixels);
+  wlr_swapchain_destroy(swapchain);
+  wlr_scene_node_destroy(&scene->tree.node);
+  wlr_output_destroy(out);
+  wlr_buffer_drop(source);
+  return ok;
+}
+
+// Verify continuous border sampling keeps sub-pixel edge positions smooth and
+// supports fractional inner_width (e.g. zoom = 0.5, scale = 1.25 -> 0.625 px).
+static bool test_continuous_border(struct fixture* fixture) {
+  const int W = 64;
+  const int H = 64;
+  const struct wlr_drm_format* fmt = get_render_format(fixture, DRM_FORMAT_ARGB8888);
+  struct wlr_output* out = wlr_headless_add_output(fixture->backend, W, H);
+  struct wlr_swapchain* swapchain = fmt != NULL ? wlr_swapchain_create(fixture->allocator, W, H, fmt) : NULL;
+  if (!check(out != NULL && swapchain != NULL, "continuous border output and swapchain")) {
+    if (swapchain != NULL) {
+      wlr_swapchain_destroy(swapchain);
+    }
+    if (out != NULL) {
+      wlr_output_destroy(out);
+    }
+    return false;
+  }
+  wlr_output_init_render(out, fixture->allocator, fixture->renderer);
+  struct wlr_output_state output_state;
+  wlr_output_state_init(&output_state);
+  wlr_output_state_set_enabled(&output_state, true);
+  wlr_output_state_set_scale(&output_state, 1.25f);
+  bool ok = check(wlr_output_commit_state(out, &output_state), "continuous border output commits");
+  wlr_output_state_finish(&output_state);
+
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* scene_output = wlr_scene_output_create(scene, out);
+  const float black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+  const float white[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+  const float zero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+  wlr_scene_rect_create(&scene->tree, W, H, black);
+
+  // Overview-like zoomed border: border_width = 1, zoom = 0.5 -> float inner_width = 0.5.
+  struct wlr_scene_border* border = wlr_scene_border_create(&scene->tree, white, zero);
+  wlr_scene_border_set_continuous_sampling(border, true);
+  wlr_scene_node_set_position(&border->node, 8, 8);
+  wlr_scene_border_set_geometry(
+      border, 32, 32, 0.5f, 0.0f, (struct clipped_region){.area = {2, 2, 28, 28}}, (struct fx_corner_radii){0},
+      (struct fx_corner_radii){0}
+  );
+  uint8_t* pixels = calloc((size_t)W * H * 4, 1);
+  ok &= check(pixels != NULL, "continuous border pixel buffer");
+
+  // Sum the top-edge luminance across a vertical column (x = 30) while sliding
+  // by 0.25 physical px; total integrated coverage stays close to 0.5 * 1.25 = 0.625 px.
+  double min_cov = 100.0;
+  double max_cov = 0.0;
+  for (int s = 0; s <= 4 && ok; ++s) {
+    const double dy = (s * 0.25) / 1.25;
+    ok &= wlr_scene_node_set_fractional_transform(&border->node, 0.0, dy, 1.0, 1.0);
+    struct wlr_output_state state;
+    struct wlr_buffer* rendered = render_frame(scene_output, swapchain, &state);
+    ok &= check(rendered != NULL, "continuous border frame renders");
+    if (rendered != NULL && read_buffer(fixture, rendered, DRM_FORMAT_ARGB8888, (uint32_t)W * 4, pixels)) {
+      double cov = 0.0;
+      for (int y = 9; y <= 16; ++y) {
+        cov += pixels[((size_t)y * W + 30) * 4 + 2] / 255.0;
+      }
+      if (cov < min_cov) {
+        min_cov = cov;
+      }
+      if (cov > max_cov) {
+        max_cov = cov;
+      }
+      wlr_buffer_unlock(rendered);
+    } else if (rendered != NULL) {
+      wlr_buffer_unlock(rendered);
+      ok = false;
+    }
+    wlr_output_state_finish(&state);
+  }
+  ok &= check(
+      min_cov > 0.35 && max_cov < 0.95, "float inner_width 0.5 at scale 1.25 renders thinner than an integer 1px border"
+  );
+  free(pixels);
+  wlr_swapchain_destroy(swapchain);
+  wlr_scene_node_destroy(&scene->tree.node);
+  wlr_output_destroy(out);
   return ok;
 }
 
@@ -4896,6 +5211,10 @@ int main(int argc, char* argv[]) {
     ok = test_fractional_viewport(&fixture);
   } else if (strcmp(argv[1], "continuous-sampling") == 0) {
     ok = test_continuous_sampling(&fixture);
+  } else if (strcmp(argv[1], "composite-window-slide") == 0) {
+    ok = test_composite_window_slide(&fixture);
+  } else if (strcmp(argv[1], "continuous-border") == 0) {
+    ok = test_continuous_border(&fixture);
   } else if (strcmp(argv[1], "damage-confinement") == 0) {
     ok = test_damage_confinement(&fixture);
   } else if (strcmp(argv[1], "whole-box-invalidation") == 0) {
