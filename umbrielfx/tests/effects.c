@@ -1172,54 +1172,132 @@ static bool test_fractional_snapshot(struct fixture* fixture) {
   return ok;
 }
 
+// Large enough that a scaled-down node still has a middle between its unscaled radii.
+enum { OCCLUDER_SIZE = 40 };
+
+enum rounded_occluder { ROUNDED_RECT, ROUNDED_CLIP, ROUNDED_BUFFER, ROUNDED_OCCLUDER_COUNT };
+
+static struct wlr_scene_node*
+create_rounded_occluder(struct wlr_scene* scene, enum rounded_occluder kind, struct wlr_buffer* source, int radius) {
+  const float red[] = {1, 0, 0, 1};
+  const struct wlr_box inset = {2, 2, OCCLUDER_SIZE - 4, OCCLUDER_SIZE - 4};
+  if (kind == ROUNDED_BUFFER) {
+    struct wlr_scene_buffer* buffer = wlr_scene_buffer_create(&scene->tree, source);
+    pixman_region32_t opaque;
+    pixman_region32_init_rect(&opaque, 0, 0, OCCLUDER_SIZE, OCCLUDER_SIZE);
+    wlr_scene_buffer_set_dest_size(buffer, OCCLUDER_SIZE, OCCLUDER_SIZE);
+    wlr_scene_buffer_set_opaque_region(buffer, &opaque);
+    pixman_region32_fini(&opaque);
+    wlr_scene_buffer_set_corner_radii(buffer, corner_radii_all(radius));
+    wlr_scene_buffer_set_corner_box(buffer, &inset);
+    return &buffer->node;
+  }
+  struct wlr_scene_rect* rect = wlr_scene_rect_create(&scene->tree, OCCLUDER_SIZE, OCCLUDER_SIZE, red);
+  if (kind == ROUNDED_RECT) {
+    wlr_scene_rect_set_corner_radius(rect, radius);
+  } else {
+    wlr_scene_rect_set_clipped_region(
+        rect, (struct clipped_region){.area = inset, .corners = corner_radii_all(radius), .inside = true}
+    );
+  }
+  return &rect->node;
+}
+
+// A scaled rounded node hides what lies under its middle, and never what shows through its corners: the frame matches
+// one drawn without occlusion culling.
 static bool test_fractional_occlusion(struct fixture* fixture) {
   if (!configure_fractional_output(fixture)) {
     return false;
   }
-  uint8_t reference[TEST_HEIGHT][TEST_WIDTH][4] = {0};
-  bool ok = true;
-  for (int visibility = 0; visibility < 2; ++visibility) {
-    struct wlr_scene* scene = wlr_scene_create();
-    struct wlr_swapchain* swapchain = create_swapchain(fixture);
-    if (!check(scene != NULL && swapchain != NULL, "fractional occlusion scene and swapchain")) {
-      if (scene != NULL) {
-        wlr_scene_node_destroy(&scene->tree.node);
+  struct wlr_buffer* source = create_output_buffer(fixture, DRM_FORMAT_ARGB8888, TEST_WIDTH, TEST_HEIGHT);
+  struct wlr_render_pass* pass =
+      source != NULL ? wlr_renderer_begin_buffer_pass(fixture->renderer, source, NULL) : NULL;
+  if (!check(pass != NULL, "fractional occlusion source")) {
+    wlr_buffer_drop(source);
+    return false;
+  }
+  wlr_render_pass_add_rect(
+      pass,
+      &(struct wlr_render_rect_options){
+          .box = {0, 0, TEST_WIDTH, TEST_HEIGHT},
+          .color = {.r = 1, .a = 1},
+          .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
       }
-      wlr_swapchain_destroy(swapchain);
-      return false;
-    }
-    scene->calculate_visibility = visibility;
-    struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
-    const float green[] = {0, 1, 0, 1}, red[] = {1, 0, 0, 1};
-    wlr_scene_rect_create(&scene->tree, 12, 12, green);
-    struct wlr_scene_rect* rect = wlr_scene_rect_create(&scene->tree, 16, 16, red);
-    wlr_scene_node_set_position(&rect->node, 1, 1);
-    wlr_scene_rect_set_corner_radius(rect, 4);
-    ok &= wlr_scene_node_set_fractional_transform(&rect->node, 0, 0, 0.5, 0.5);
-    struct wlr_output_state state;
-    struct wlr_buffer* rendered = render_frame(output, swapchain, &state);
-    ok &= check(rendered != NULL, "fractional rounded frame renders");
-    if (rendered != NULL) {
-      for (int y = 0; y < TEST_HEIGHT; ++y) {
-        for (int x = 0; x < TEST_WIDTH; ++x) {
-          uint8_t pixel[4];
-          if (!fixture_read_display_pixel(fixture, rendered, x, y, pixel)) {
-            ok = false;
-            continue;
-          }
-          if (visibility == 0) {
-            memcpy(reference[y][x], pixel, sizeof(pixel));
-          } else {
-            ok &= check(memcmp(pixel, reference[y][x], sizeof(pixel)) == 0, "occlusion preserves rounded backgrounds");
+  );
+  bool ok = check(wlr_render_pass_submit(pass), "fractional occlusion source renders");
+  const struct occlusion_case {
+    int radius;
+    double offset, scale;
+    bool has_middle;
+  } cases[] = {
+      // Wide arcs show the background through their corners.
+      {4, 1, 0.2, false},
+      {4, 0.3, 0.19, false},
+      {5, 0.7, 0.18, false},
+      {1, -0.45, 1.2, false},
+      // Narrow ones leave a middle that hides it.
+      {1, 0, 0.2, true},
+      {1, 0.3, 0.21, true},
+  };
+  for (size_t i = 0; i < ROUNDED_OCCLUDER_COUNT * sizeof(cases) / sizeof(cases[0]); ++i) {
+    const enum rounded_occluder kind = i % ROUNDED_OCCLUDER_COUNT;
+    const struct occlusion_case* c = &cases[i / ROUNDED_OCCLUDER_COUNT];
+    uint8_t reference[TEST_HEIGHT][TEST_WIDTH][4] = {0};
+    for (int visibility = 0; visibility < 2; ++visibility) {
+      struct wlr_scene* scene = wlr_scene_create();
+      struct wlr_swapchain* swapchain = create_swapchain(fixture);
+      if (!check(scene != NULL && swapchain != NULL, "fractional occlusion scene and swapchain")) {
+        if (scene != NULL) {
+          wlr_scene_node_destroy(&scene->tree.node);
+        }
+        wlr_swapchain_destroy(swapchain);
+        wlr_buffer_drop(source);
+        return false;
+      }
+      scene->calculate_visibility = visibility;
+      struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+      const float green[] = {0, 1, 0, 1};
+      struct wlr_scene_rect* background = wlr_scene_rect_create(&scene->tree, 12, 12, green);
+      struct wlr_scene_node* node = create_rounded_occluder(scene, kind, source, c->radius);
+      wlr_scene_node_set_position(node, 1, 1);
+      ok &= wlr_scene_node_set_fractional_transform(node, c->offset, c->offset, c->scale, c->scale);
+      struct wlr_output_state state;
+      struct wlr_buffer* rendered = render_frame(output, swapchain, &state);
+      ok &= check(rendered != NULL, "fractional rounded frame renders");
+      if (visibility == 1 && c->has_middle) {
+        ok &= check(
+            !pixman_region32_contains_point(&background->node.visible, 5, 5, NULL),
+            "a scaled rounded node hides the background under its middle"
+        );
+        ok &= check(
+            pixman_region32_contains_point(&background->node.visible, 8, 8, NULL),
+            "a scaled rounded node leaves the background under its far corner visible"
+        );
+      }
+      if (rendered != NULL) {
+        for (int y = 0; y < TEST_HEIGHT; ++y) {
+          for (int x = 0; x < TEST_WIDTH; ++x) {
+            uint8_t pixel[4];
+            if (!fixture_read_display_pixel(fixture, rendered, x, y, pixel)) {
+              ok = false;
+              continue;
+            }
+            if (visibility == 0) {
+              memcpy(reference[y][x], pixel, sizeof(pixel));
+            } else {
+              ok &=
+                  check(memcmp(pixel, reference[y][x], sizeof(pixel)) == 0, "occlusion preserves rounded backgrounds");
+            }
           }
         }
+        wlr_buffer_unlock(rendered);
       }
-      wlr_buffer_unlock(rendered);
+      wlr_output_state_finish(&state);
+      wlr_scene_node_destroy(&scene->tree.node);
+      wlr_swapchain_destroy(swapchain);
     }
-    wlr_output_state_finish(&state);
-    wlr_scene_node_destroy(&scene->tree.node);
-    wlr_swapchain_destroy(swapchain);
   }
+  wlr_buffer_drop(source);
   return ok;
 }
 
