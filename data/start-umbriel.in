@@ -152,6 +152,12 @@ if [ "$session_manager" = dinit ]; then
     kill -s "$1" -- "-$umbriel_pid" 2>/dev/null ||
       kill -s "$1" "$umbriel_pid" 2>/dev/null
   }
+  clear_activation=true
+  wait_compositor() {
+    wait "$umbriel_pid" || return $?
+    # A clean desktop exit already restored any configured cursor variables.
+    if [ -n "$desktop_id" ]; then clear_activation=false; fi
+  }
   cleanup_dinit_session() {
     umbriel_status=$?
     trap '' HUP INT TERM
@@ -171,7 +177,7 @@ if [ "$session_manager" = dinit ]; then
       signal_compositor TERM || :
       (sleep 5; signal_compositor KILL) &
       kill_pid=$!
-      wait "$umbriel_pid" 2>/dev/null || :
+      wait_compositor 2>/dev/null || :
       # TERM is ignored here and in children forked from here.
       kill -s KILL "$kill_pid" 2>/dev/null || :
     fi
@@ -179,7 +185,7 @@ if [ "$session_manager" = dinit ]; then
     dinitctl --user --quiet unsetenv WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY \
       XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE XCURSOR_THEME \
       XCURSOR_SIZE UMBRIEL_SOCKET || :
-    if command -v dbus-update-activation-environment >/dev/null 2>&1; then
+    if [ "$clear_activation" = true ] && command -v dbus-update-activation-environment >/dev/null 2>&1; then
       dbus-update-activation-environment WAYLAND_DISPLAY= DISPLAY= UMBRIEL_SOCKET= \
         XDG_CURRENT_DESKTOP= XDG_SESSION_DESKTOP= XDG_SESSION_TYPE= XCURSOR_THEME= XCURSOR_SIZE= || :
     fi
@@ -260,7 +266,7 @@ if [ "$session_manager" = dinit ]; then
     signal_compositor KILL
   ) &
   dinit_wait_pid=$!
-  wait "$umbriel_pid"
+  wait_compositor
   umbriel_status=$?
   umbriel_pid=
   kill "$dinit_wait_pid" 2>/dev/null || :

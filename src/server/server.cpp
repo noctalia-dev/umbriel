@@ -257,12 +257,24 @@ namespace umbriel {
           && name != "DINIT_SOCKET_PATH";
     }
 
-    std::function<bool()> activationCleanup(bool desktop) {
+    std::string graphicalActivationArguments(bool desktop, bool clear) {
       std::string arguments;
       std::istringstream names(kSessionVariables);
       for (std::string name; names >> name;) {
-        arguments += " " + name + "=";
+        // Explicit cursor settings take precedence. Send each name only once, including at logout.
+        if (desktop && std::ranges::contains(config().environment.variables | std::views::keys, name)) {
+          continue;
+        }
+        arguments += ' ' + name;
+        if (clear) {
+          arguments += '=';
+        }
       }
+      return arguments;
+    }
+
+    std::function<bool()> activationCleanup(bool desktop) {
+      std::string arguments = graphicalActivationArguments(desktop, true);
       // Keep the original importer environment across configuration reloads. The
       // activation API can only replace values, so clear previously absent ones.
       std::vector<EnvironmentEntry> original;
@@ -280,7 +292,7 @@ namespace umbriel {
 
     std::string sessionEnvironmentCommand(bool managedReadiness, const std::string& dinitControl, bool desktop) {
       std::string configuredAssignments;
-      std::string activation = " $variables";
+      std::string activation = graphicalActivationArguments(desktop, false);
       for (const auto& [name, value] : config().environment.variables) {
         const auto assignment = ' ' + shellQuote(std::format("{}={}", name, value));
         configuredAssignments += assignment;
@@ -1088,6 +1100,12 @@ namespace umbriel {
       m_dinitControlCommand = shellQuote(executable) + " --user --socket-path " + shellQuote(controlSocket);
       m_sessionShutdownAvailable = true;
     }
+    // Capture login values before startup replaces the cursor and consumes NOTIFY_SOCKET.
+    // Standalone dinit sessions leave the graphical cleanup to the launcher.
+    std::function<bool()> clearActivation;
+    if (!m_nested && (m_dinitControlCommand.empty() || !desktopId.empty())) {
+      clearActivation = activationCleanup(!desktopId.empty());
+    }
     const char* socket = wl_display_add_socket_auto(m_display);
     if (socket == nullptr) {
       wlr_log(WLR_ERROR, "failed to add Wayland socket");
@@ -1230,9 +1248,8 @@ namespace umbriel {
         if (!notifySocket.empty() || !m_dinitControlCommand.empty()) {
           return false;
         }
-      } else if (m_dinitControlCommand.empty() || !desktopId.empty()) {
-        // The standalone dinit launcher already clears graphical variables.
-        m_clearActivationEnvironment = activationCleanup(!desktopId.empty());
+      } else {
+        m_clearActivationEnvironment = std::move(clearActivation);
       }
     }
     if (!m_nested && m_session != nullptr && m_backendManager->native()) {
