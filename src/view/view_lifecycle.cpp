@@ -321,6 +321,8 @@ namespace umbriel {
     }
     const auto openingFloatingRuleSize = std::exchange(m_openingFloatingRuleSize, std::array<int, 2>{});
     m_mapped = true;
+    // A remap can keep its hidden place, so no visibility change would schedule this.
+    m_server->scheduleSuspensionSync();
     if (m_workspace != nullptr && m_workspace->group() != nullptr) {
       m_workspace->group()->restoreLaunchWorkspace(*m_workspace);
     }
