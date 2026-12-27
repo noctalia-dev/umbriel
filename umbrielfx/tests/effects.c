@@ -2119,14 +2119,15 @@ static bool test_border_color_damage(struct fixture* fixture) {
     int cx, cy;
     bool expect_damage;
   } cases[] = {
-      {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, 0, 1, 10, {.top_right = 4, .bottom_left = 4}, 8, 8, false},
-      {1, WL_OUTPUT_TRANSFORM_NORMAL, 0.75, -0.75, 1, 10, {.top_left = 4, .bottom_right = 4}, 8, 7, false},
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, 0, 1, 10, {.top_right = 4}, 8, 9, false},
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, 0, 1, 10, {.bottom_left = 4}, 8, 6, false},
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, 0.75, -0.75, 1, 10, {.top_left = 2, .bottom_right = 2}, 8, 7, false},
       {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, 0, 1, 4, {2, 2, 2, 2}, 8, 5, false},
       {1, WL_OUTPUT_TRANSFORM_NORMAL, 0.25, 0.25, 1, 10, {6, 6, 6, 6}, 8, 8, true},
       {1, WL_OUTPUT_TRANSFORM_NORMAL, 0.25, 0.25, 1, 0, {0}, 8, 2, true},
       {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, 0, 0.75, 10, {2, 2, 2, 2}, 6, 6, true},
-      {1.25f, WL_OUTPUT_TRANSFORM_90, -0.25, 0.5, 1, 10, {.bottom_right = 3}, 10, 10, false},
-      {1.25f, WL_OUTPUT_TRANSFORM_270, 0.5, -0.25, 1, 10, {.top_left = 3}, 10, 10, false},
+      {1.25f, WL_OUTPUT_TRANSFORM_90, -0.25, 0.5, 1, 10, {.bottom_right = 2}, 10, 9, false},
+      {1.25f, WL_OUTPUT_TRANSFORM_270, 0.5, -0.25, 1, 10, {.top_left = 2}, 10, 10, false},
   };
   const float red[4] = {1, 0, 0, 1}, blue[4] = {0, 0, 1, 1}, green[4] = {0, 1, 0, 1};
   bool ok = true;
@@ -2169,12 +2170,12 @@ static bool test_border_color_damage(struct fixture* fixture) {
       } else {
         ok &= check(pixels[probe.y][probe.x][0] > 250, "a border without a hole turns blue");
       }
-      if (i == 0) {
-        const int ring[][2] = {{2, 8}, {12, 3}, {3, 12}};
+      if (i < 2) {
+        const int ring[][2] = {{2, 8}, {i == 0 ? 12 : 3, i == 0 ? 3 : 12}};
         for (size_t j = 0; j < sizeof(ring) / sizeof(ring[0]); ++j) {
           const int x = ring[j][0], y = ring[j][1];
-          ok &= check(pixman_region32_contains_point(&state.damage, x, y, NULL), "edge and corners are damaged");
-          ok &= check(pixels[y][x][0] > 250 && pixels[y][x][2] < 5, "edge and corners turn from red to blue");
+          ok &= check(pixman_region32_contains_point(&state.damage, x, y, NULL), "edge and corner are damaged");
+          ok &= check(pixels[y][x][0] > 250 && pixels[y][x][2] < 5, "edge and corner turn from red to blue");
         }
       }
     }
@@ -2200,6 +2201,51 @@ static bool test_border_color_damage(struct fixture* fixture) {
     }
   }
   return true;
+}
+
+// Smooth corners bend the hole's edge well past the radius. A recolor repaints
+// that ink too, so the frame matches a full repaint.
+static bool test_border_color_smooth_corner(struct fixture* fixture) {
+  const float red[4] = {1, 0, 0, 1}, blue[4] = {0, 0, 1, 1}, green[4] = {0, 1, 0, 1};
+  struct wlr_output_state config;
+  wlr_output_state_init(&config);
+  wlr_output_state_set_scale(&config, 1);
+  wlr_output_state_set_transform(&config, WL_OUTPUT_TRANSFORM_NORMAL);
+  const bool configured = wlr_output_commit_state(fixture->output, &config);
+  wlr_output_state_finish(&config);
+  struct wlr_swapchain* swapchain = create_swapchain(fixture);
+  if (!check(configured && swapchain != NULL, "smooth corner output and swapchain")) {
+    return false;
+  }
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+  wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, green);
+  struct wlr_scene_border* border = wlr_scene_border_create(&scene->tree, red, red);
+  // The output shows the left edge from the end of the corner's radius down.
+  wlr_scene_node_set_position(&border->node, 1, -23);
+  const struct clipped_region hole = {.area = {1, 1, 198, 198}, .corners = {24, 24, 24, 24}};
+  wlr_scene_border_set_geometry(border, 200, 200, 1, 0, hole, corner_radii_none(), corner_radii_none());
+  bool ok = warm_up(output, swapchain);
+  wlr_scene_border_set_colors(border, blue, blue);
+
+  uint8_t pixels[2][TEST_HEIGHT][TEST_WIDTH][4];
+  for (int full = 0; ok && full < 2; ++full) {
+    if (full) {
+      wlr_scene_output_damage_whole_for_test(output);
+    }
+    struct wlr_output_state state;
+    struct wlr_buffer* buffer = render_frame(output, swapchain, &state);
+    ok &= check(
+        buffer != NULL && read_buffer(fixture, buffer, DRM_FORMAT_ARGB8888, TEST_WIDTH * 4, pixels[full]),
+        "smooth corner frame"
+    );
+    wlr_buffer_unlock(buffer);
+    wlr_output_state_finish(&state);
+  }
+  ok = ok && check(memcmp(pixels[0], pixels[1], sizeof(pixels[0])) == 0, "recolor repaints the smooth corners");
+  wlr_scene_node_destroy(&scene->tree.node);
+  wlr_swapchain_destroy(swapchain);
+  return ok;
 }
 
 // Shader inputs cover their destination even when a capture draws only part of it.
@@ -4917,7 +4963,7 @@ int main(int argc, char* argv[]) {
     ok &= test_glass_inputs(&fixture);
     ok &= test_clipped_backdrop(&fixture);
   } else if (strcmp(argv[1], "border-color-damage") == 0) {
-    ok = test_border_color_damage(&fixture);
+    ok = test_border_color_damage(&fixture) && test_border_color_smooth_corner(&fixture);
   } else if (strcmp(argv[1], "border-geometry") == 0) {
     ok = test_border_geometry(&fixture);
   } else if (strcmp(argv[1], "border-geometry-tree") == 0) {
