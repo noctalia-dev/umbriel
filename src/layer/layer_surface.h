@@ -2,6 +2,7 @@
 
 #include "config/config.h"
 #include "core/animation.h"
+#include "scene/glass_shape.h"
 #include "scene/node.h"
 #include "scene/surface_blur.h"
 
@@ -49,6 +50,7 @@ namespace umbriel {
     // (fractional-scale + preferred buffer scale, popups included).
     void notifyOutputScale();
     void updateDimBehind();
+    void syncBackdrop(bool refreshShape);
     Output* output() const;
 
     AnimationPhase animationPhase() const override { return AnimationPhase::Overlays; }
@@ -77,6 +79,7 @@ namespace umbriel {
     // Tell an open overview to re-resolve this output's mirrored background stack.
     void notifyDesktopStack();
     void updateBlur();
+    void stopBackdropClock();
     void updateCaptureProtection();
     void applyConfig();
     void refreshStartupRuleEffects();
@@ -88,6 +91,8 @@ namespace umbriel {
     wlr_scene_layer_surface_v1* m_scene = nullptr;
     wlr_scene_tree* m_popupTree = nullptr;
     SurfaceBlur m_blur;
+    std::vector<GlassBody> m_bodies;
+    bool m_backdropTimed = false;
     ResolvedLayerRule m_rule;
     AnimatedValue m_fade{1.0};
     bool m_mapped = false;

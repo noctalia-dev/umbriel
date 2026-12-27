@@ -82,12 +82,13 @@ capture_list_iterator(struct wlr_scene_node* node, int lx, int ly, const pixman_
 }
 
 static bool render_capture_scene(
-    struct wlr_scene* scene, struct render_data* data, const struct wlr_scene_output_state_options* options
+    struct wlr_scene_node* root, struct render_data* data, const struct wlr_scene_output_state_options* options
 ) {
+  struct wlr_scene* scene = scene_node_get_root(root);
   struct capture_list list = {.box = data->logical};
   wl_array_init(&list.entries);
   wl_array_init(&list.regions);
-  scene_nodes_in_box(&scene->tree.node, &list.box, capture_list_iterator, &list);
+  scene_nodes_in_box(root, &list.box, capture_list_iterator, &list);
   struct render_list_entry* entries = list.entries.data;
   pixman_region32_t* regions = list.regions.data;
   const int count = list.entries.size / sizeof(*entries);
@@ -124,13 +125,15 @@ static bool render_capture_scene(
 }
 
 bool render_capture_exclusion(struct render_data* data, const struct wlr_scene_output_state_options* options) {
-  return render_capture_scene(data->output->scene, data, options);
+  return render_capture_scene(&data->output->scene->tree.node, data, options);
 }
 
-struct wlr_buffer*
-umbrielfx_scene_snapshot(struct wlr_scene_output* output, struct wlr_scene_node* window, struct wlr_box* bounds) {
+struct wlr_buffer* umbrielfx_scene_snapshot(
+    struct wlr_scene_output* output, struct wlr_scene_node* root,
+    const struct wlr_scene_output_state_options* scene_options, struct wlr_box* bounds
+) {
   struct wlr_output* target = output->output;
-  struct wlr_scene* scene = window != NULL ? scene_node_get_root(window) : output->scene;
+  struct wlr_scene* scene = root != NULL ? scene_node_get_root(root) : output->scene;
   if (!target->enabled
       || !wlr_renderer_is_fx(target->renderer)
       || scene->capture_policy_failed
@@ -139,11 +142,11 @@ umbrielfx_scene_snapshot(struct wlr_scene_output* output, struct wlr_scene_node*
   }
   struct wlr_box logical = {.x = output->x, .y = output->y};
   int width, height;
-  if (window != NULL) {
-    if (window != &scene->tree.node) {
+  if (scene != output->scene) {
+    if (root != &scene->tree.node) {
       return NULL;
     }
-    scene_capture_extents(window, &logical);
+    scene_capture_extents(root, &logical);
     double w = ceil(logical.width * (double)target->scale);
     double h = ceil(logical.height * (double)target->scale);
     if (w <= 0 || h <= 0 || w > INT32_MAX || h > INT32_MAX) {
@@ -176,7 +179,7 @@ umbrielfx_scene_snapshot(struct wlr_scene_output* output, struct wlr_scene_node*
     wlr_buffer_drop(buffer);
     return NULL;
   }
-  struct scene_output_effects* effects = window == NULL ? scene_output_effects_get(output, false) : NULL;
+  struct scene_output_effects* effects = root == NULL ? scene_output_effects_get(output, false) : NULL;
   struct render_data data = {
       .transform = WL_OUTPUT_TRANSFORM_NORMAL,
       .scale = target->scale,
@@ -198,8 +201,7 @@ umbrielfx_scene_snapshot(struct wlr_scene_output* output, struct wlr_scene_node*
   fx->require_animation_success = true;
   pixman_region32_init_rect(&data.damage, 0, 0, width, height);
   render_background(pass, scene, buffer, &data.damage, WLR_RENDER_BLEND_MODE_NONE);
-  const struct wlr_scene_output_state_options state = {0};
-  bool ok = render_capture_scene(scene, &data, &state);
+  bool ok = render_capture_scene(root != NULL ? root : &scene->tree.node, &data, scene_options);
   if (ok) {
     render_output_effects(effects, &data);
     render_output_zoom(effects, &data);

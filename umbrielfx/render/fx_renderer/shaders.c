@@ -514,5 +514,7 @@ bool link_shell_composite_program(struct shell_composite_shader* shader, bool bl
   shader->corner_shape = glGetUniformLocation(program, "umbriel_corner_shape");
   shader->tint = glGetUniformLocation(program, "tint");
   shader->outline = glGetUniformLocation(program, "outline");
+  shader->shell_mask = glGetUniformLocation(program, "shell_mask");
+  shader->mask_box = glGetUniformLocation(program, "mask_box");
   return true;
 }

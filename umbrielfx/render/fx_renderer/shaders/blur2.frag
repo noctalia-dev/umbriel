@@ -126,6 +126,8 @@ uniform vec4 shadow; // offset, softness, detached
 uniform vec4 shadow_color;
 uniform vec4 tint;
 uniform vec4 outline;
+uniform sampler2D shell_mask;
+uniform vec4 mask_box;
 
 float rounded_box(vec2 p, vec4 box, float r) {
   vec2 q = max(box.xy - p, p - box.zw) + r;
@@ -206,15 +208,20 @@ float shell_shadow(vec2 p) {
 
 vec4 shell_pixel(vec4 backdrop) {
   vec2 p = (local * vec3(gl_FragCoord.xy, 1.0)).xy;
-  float d = shell_distance(p);
-  float coverage = clamp(0.5 - d, 0.0, 1.0);
-  vec4 fill = tint + backdrop * (1.0 - tint.a);
-  float stroke = coverage - clamp(0.5 - d - style.y, 0.0, 1.0);
-  vec4 pixel = fill * coverage + (outline - fill * outline.a) * stroke;
-  if (coverage < 1.0 && shadow_color.a > 0.0) {
-    pixel += shadow_color * ((1.0 - coverage) * shell_shadow(p - shadow.xy));
+  bool tiled = mask_box.z > 0.0;
+  vec3 mask;
+  if (tiled) {
+    mask = texture2D(shell_mask, (p - mask_box.xy) / mask_box.zw).rgb;
+  } else {
+    float d = shell_distance(p);
+    mask.r = clamp(0.5 - d, 0.0, 1.0);
+    mask.g = mask.r - clamp(0.5 - d - style.y, 0.0, 1.0);
+    mask.b = mask.r < 1.0 && shadow_color.a > 0.0 ? shell_shadow(p - shadow.xy) : 0.0;
   }
-  return pixel * clamp(style.z - p.y + 0.5, 0.0, 1.0);
+  vec4 fill = tint + backdrop * (1.0 - tint.a);
+  vec4 pixel = fill * mask.r + (outline - fill * outline.a) * mask.g;
+  pixel += shadow_color * ((1.0 - mask.r) * mask.b);
+  return tiled ? pixel : pixel * clamp(style.z - p.y + 0.5, 0.0, 1.0);
 }
 #endif
 

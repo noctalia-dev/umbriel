@@ -7,6 +7,13 @@
 
 namespace umbriel {
 
+  // Session values supplied by the desktop, independent of output and cursor changes.
+  struct XsettingsAppearance {
+    std::string font;
+    std::string iconTheme;
+    bool operator==(const XsettingsAppearance&) const = default;
+  };
+
   // What Umbriel announces to X11 clients through the XSETTINGS protocol. DPI values are in 1/1024 dots per inch.
   struct XsettingsValues {
     // Integer interface scale (Gdk/WindowScalingFactor).
@@ -19,6 +26,7 @@ namespace umbriel {
     std::string cursorTheme;
     // Gtk/CursorThemeSize in X pixels.
     int32_t cursorSize = 0;
+    XsettingsAppearance appearance{};
 
     bool operator==(const XsettingsValues&) const = default;
   };

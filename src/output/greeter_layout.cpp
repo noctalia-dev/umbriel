@@ -1,0 +1,84 @@
+#include "output/greeter_layout.h"
+
+#include "config/section.h"
+
+#include <algorithm>
+#include <cmath>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace umbriel {
+  std::optional<GreeterLayout> parseGreeterLayout(std::string_view contents) {
+    toml::table root;
+    try {
+      root = toml::parse(contents);
+    } catch (const toml::parse_error&) {
+      return {};
+    }
+    const auto* displays = root["display"].as_array();
+    if (root.size() != 1 || !displays || displays->empty() || displays->size() > 32) {
+      return {};
+    }
+    GreeterLayout result;
+    std::vector<ConfigDiagnostic> diagnostics;
+    for (const auto& entry : *displays) {
+      const auto* table = entry.as_table();
+      if (!table || table->size() != 10) {
+        return {};
+      }
+      GreeterDisplay display;
+      Section fields(*table, "display", diagnostics);
+      fields.text("name", display.name)
+          .text("monitor", display.monitor)
+          .boolean("enabled", display.enabled)
+          .integer("width", 0, 32768, display.width)
+          .integer("height", 0, 32768, display.height)
+          .integer("refresh_mhz", 0, 2000000, display.refresh)
+          .integer("x", -65536, 65536, display.x)
+          .integer("y", -65536, 65536, display.y)
+          .real("scale", 0.25, 4.0, display.scale)
+          .integer("transform", 0, 7, display.transform);
+      if (!fields.allKeysKnown()
+          || !diagnostics.empty()
+          || !std::isfinite(display.scale)
+          || display.name.empty()
+          || display.name.size() > 256
+          || display.monitor.size() > 512
+          || std::ranges::contains(result, display.name, &GreeterDisplay::name)
+          || (display.enabled && (display.width < 1 || display.height < 1 || display.refresh < 1))) {
+        return {};
+      }
+      result.push_back(std::move(display));
+    }
+    if (std::ranges::none_of(result, &GreeterDisplay::enabled)) {
+      return {};
+    }
+    return result;
+  }
+
+  std::optional<GreeterLayout> readGreeterLayout(const char* path) {
+    if (!path || path[0] != '/') {
+      return {};
+    }
+    const int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) {
+      return {};
+    }
+    struct stat info{};
+    std::string contents;
+    if (fstat(fd, &info) == 0
+        && S_ISREG(info.st_mode)
+        && info.st_uid == 0
+        && (info.st_mode & 0022) == 0
+        && info.st_size > 0
+        && info.st_size <= 65536) {
+      contents.resize(static_cast<size_t>(info.st_size));
+      if (read(fd, contents.data(), contents.size()) != info.st_size) {
+        contents.clear();
+      }
+    }
+    close(fd);
+    return parseGreeterLayout(contents);
+  }
+} // namespace umbriel

@@ -1,12 +1,14 @@
 #pragma once
 
 #include "config/config.h"
+#include "config/resolve.h"
 #include "output/identity.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace umbriel {
 
@@ -32,6 +34,15 @@ namespace umbriel {
           .model = outputModel,
           .serial = outputSerial,
       };
+    }
+
+    // Whether the home this was saved from is private under the current rules.
+    bool captureBlocked(const Config& config) const {
+      const OutputIdentity output = identity();
+      return resolveWorkspaceCaptureBlocked(
+          config, workspaceNamed ? std::optional<std::string_view>{workspaceName} : std::nullopt, workspaceIndex,
+          &output
+      );
     }
   };
 

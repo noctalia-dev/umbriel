@@ -241,6 +241,46 @@ init_capture_render_data(struct render_data* capture, const struct render_data* 
   pixman_region32_intersect_rect(&capture->damage, &capture->damage, 0, 0, box->width, box->height);
 }
 
+// Whether the shadow of `source` is cast from what the source draws, because an effect can change its shape.
+// Ancestor (workspace/overview) shaders already enclose both window and
+// shadow. Capture only the window's own effects, never those ancestors twice.
+// Closing snapshots follow their captured alpha even when the effect only
+// fades: the client may already have cleared its content before unmap.
+static bool
+shadow_is_cast(const struct scene_effects* effects, struct wlr_scene_node* source, const struct fx_renderer* renderer) {
+  struct scene_animation* effect;
+  wl_list_for_each(effect, &effects->animations, link) {
+    if (!node_belongs_to(effect->node, source)) {
+      continue;
+    }
+    for (unsigned i = 0; i < FX_ANIMATION_SLOTS; i++) {
+      const struct fx_effect_shader* shader = effect->shaders[i];
+      if (shader != NULL
+          && shader->renderer == renderer
+          && (i == FX_SLOT_WINDOWS_OUT || !shader->shape_preserving)
+          // A backdrop stays within the window's own shape.
+          && shader->kind != FX_EFFECT_BACKDROP) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// Where a cast shadow falls relative to its source, in buffer pixels.
+static struct wlr_box cast_shadow_offset(const struct wlr_scene_shadow* node, const struct render_data* data) {
+  struct wlr_box origin = {.width = 1, .height = 1};
+  struct wlr_box offset = {
+      .x = node->blur_sigma - node->clipped_region.area.x + node->clip_outset,
+      .y = node->blur_sigma - node->clipped_region.area.y + node->clip_outset,
+      .width = 1,
+      .height = 1,
+  };
+  transform_output_box(&origin, data);
+  transform_output_box(&offset, data);
+  return (struct wlr_box){.x = offset.x - origin.x, .y = offset.y - origin.y};
+}
+
 static bool render_animation_shadow(
     struct render_list_entry* entry, int shadow_index, struct wlr_scene_node* outer_stop,
     const struct render_data* data, struct shadow_cached_capture* cached
@@ -252,30 +292,7 @@ static bool render_animation_shadow(
   struct fx_gles_render_pass* pass = fx_get_render_pass(data->render_pass);
   struct wlr_scene_node* source = shadow->source;
   struct wlr_scene_node* stop = source->parent != NULL ? &source->parent->node : NULL;
-  // Ancestor (workspace/overview) shaders already enclose both window and
-  // shadow. Capture only the window's own effects, never those ancestors twice.
-  // Closing snapshots follow their captured alpha even when the effect only
-  // fades: the client may already have cleared its content before unmap.
-  bool animated = false;
-  if (data->effects == NULL) {
-    return false;
-  }
-  struct scene_animation* effect;
-  wl_list_for_each(effect, &data->effects->animations, link) {
-    if (!node_belongs_to(effect->node, source)) {
-      continue;
-    }
-    for (unsigned i = 0; i < FX_ANIMATION_SLOTS && !animated; i++) {
-      const struct fx_effect_shader* shader = effect->shaders[i];
-      animated = shader != NULL
-          && shader->renderer == pass->buffer->renderer
-          && (i == FX_SLOT_WINDOWS_OUT || !shader->shape_preserving);
-    }
-    if (animated) {
-      break;
-    }
-  }
-  if (!animated) {
+  if (data->effects == NULL || !shadow_is_cast(data->effects, source, pass->buffer->renderer)) {
     return false;
   }
   int high = -1, low = 0;
@@ -345,19 +362,10 @@ static bool render_animation_shadow(
   capture.suppress_sample = !reusable;
   render_animated_range(data->entries, high, low, stop, &capture);
   pixman_region32_fini(&capture.damage);
-  struct wlr_box origin = {.width = 1, .height = 1};
-  struct wlr_box offset = {
-      .x = node->blur_sigma - node->clipped_region.area.x + node->clip_outset,
-      .y = node->blur_sigma - node->clipped_region.area.y + node->clip_outset,
-      .width = 1,
-      .height = 1,
-  };
-  transform_output_box(&origin, data);
-  transform_output_box(&offset, data);
+  const struct wlr_box offset = cast_shadow_offset(node, data);
   struct wlr_texture* reused = NULL;
   bool rendered = fx_render_pass_end_animation_shadow(
-      pass, node->blur_sigma * data->scale, offset.x - origin.x, offset.y - origin.y, shadow->color, &clip,
-      reusable ? &reused : NULL
+      pass, node->blur_sigma * data->scale, offset.x, offset.y, shadow->color, &clip, reusable ? &reused : NULL
   );
   if (rendered && reused != NULL) {
     cached->node = source;
@@ -936,8 +944,35 @@ void render_animated_range(
     const int expand = animation_expand(animation);
     struct wlr_box anim_box = {0};
     if (!pixman_region32_empty(&bounds)) {
-      const struct wlr_box drawn_box = region_to_buffer_box(&bounds, expand, data);
+      // Reserve scene support around nested glass without changing the shader's
+      // logical box or final ink. animation_backdrop can then sample the parent
+      // scene through movement, resize and overview captures.
+      int support = 0, grid = 1;
+      struct scene_animation* child;
+      wl_list_for_each(child, &data->effects->animations, link) {
+        if (node_belongs_to(child->node, animation->node)) {
+          const int margin = fx_effect_shader_backdrop_support(child->shaders[FX_SLOT_WINDOW], 1.0F);
+          if (margin > support) {
+            support = margin;
+          }
+          const struct fx_effect_shader* glass = child->shaders[FX_SLOT_WINDOW];
+          if (glass != NULL && glass->kind == FX_EFFECT_BACKDROP && glass->backdrop_radius > 0) {
+            grid = MAX(grid, 1 << glass->backdrop_passes);
+          }
+        }
+      }
+      const struct wlr_box drawn_box = region_to_buffer_box(&bounds, expand + support, data);
       anim_box = animation_capture_box(data, animation, drawn_box, false);
+      if (support > 0 && !wlr_box_empty(&anim_box)) {
+        // Keep the native pyramid on the parent's texel grid: a moving capture
+        // origin must not change the phase of the downsampled blur.
+        const int right = MIN(pass->buffer->buffer->width, (anim_box.x + anim_box.width + grid - 1) / grid * grid);
+        const int bottom = MIN(pass->buffer->buffer->height, (anim_box.y + anim_box.height + grid - 1) / grid * grid);
+        anim_box.x = anim_box.x / grid * grid;
+        anim_box.y = anim_box.y / grid * grid;
+        anim_box.width = right - anim_box.x;
+        anim_box.height = bottom - anim_box.y;
+      }
     }
     bool captured[FX_ANIMATION_SLOTS] = {0};
     bool captured_any = false;
@@ -1199,6 +1234,68 @@ static bool damage_grow_to_box(
   return true;
 }
 
+// A cast shadow follows what its source draws, so damage to the source also changes the shadow it casts: the
+// damage at the shadow's offset, as far as the blur spreads it. `damage` is the output's commit damage.
+static bool damage_cast_shadows(
+    struct wlr_scene_output* scene_output, const struct scene_effects* effects, const struct render_data* data,
+    pixman_region32_t* damage
+) {
+  const struct fx_renderer* renderer = fx_get_renderer(scene_output->output->renderer);
+  pixman_region32_t cast;
+  pixman_region32_init(&cast);
+  for (int i = 0; i < data->entry_count; i++) {
+    struct wlr_scene_node* node = data->entries[i].node;
+    const struct animation_shadow* shadow = node->type == WLR_SCENE_NODE_SHADOW ? animation_shadow_get(node) : NULL;
+    int x, y;
+    if (shadow == NULL
+        || shadow->source == NULL
+        || shadow->source_serial <= scene_output->cast_shadow_clock
+        || !wlr_scene_node_coords(shadow->source, &x, &y)
+        || !shadow_is_cast(effects, shadow->source, renderer)) {
+      continue;
+    }
+    pixman_region32_t region;
+    pixman_region32_init(&region);
+    scene_node_bounds(shadow->source, x, y, &region);
+    // The box the shadow was laid out for: content that was just hidden is no longer in the bounds.
+    const struct wlr_scene_shadow* cast_node = shadow->shadow;
+    const struct wlr_box hole = cast_node->clipped_region.area;
+    pixman_region32_union_rect(
+        &region, &region, data->entries[i].x + hole.x - cast_node->clip_outset,
+        data->entries[i].y + hole.y - cast_node->clip_outset, cast_node->width - 2 * (int)cast_node->blur_sigma,
+        cast_node->height - 2 * (int)cast_node->blur_sigma
+    );
+    const struct wlr_box source = region_to_buffer_box(&region, scene_node_drawn_expand(shadow->source), data);
+    pixman_region32_intersect_rect(&region, damage, source.x, source.y, source.width, source.height);
+    if (pixman_region32_not_empty(&region)) {
+      const struct wlr_box offset = cast_shadow_offset(cast_node, data);
+      const float softness = cast_node->blur_sigma * data->scale;
+      pixman_region32_translate(&region, offset.x, offset.y);
+      // The blur's own reach, and the texel its reduced intermediate interpolates across.
+      wlr_region_expand(&region, &region, (int)ceilf(softness + fmaxf(1.0F, softness / 8.0F)) + 1);
+      pixman_region32_t visible;
+      pixman_region32_init(&visible);
+      pixman_region32_copy(&visible, &node->visible);
+      pixman_region32_translate(&visible, -data->logical.x, -data->logical.y);
+      logical_to_buffer_coords(&visible, data, true);
+      pixman_region32_intersect(&region, &region, &visible);
+      pixman_region32_fini(&visible);
+      pixman_region32_union(&cast, &cast, &region);
+    }
+    pixman_region32_fini(&region);
+  }
+  scene_output->cast_shadow_clock = scene_output->scene->cast_shadow_clock;
+  pixman_region32_intersect_rect(&cast, &cast, 0, 0, scene_output->output->width, scene_output->output->height);
+  pixman_region32_subtract(&cast, &cast, damage);
+  const bool grew = pixman_region32_not_empty(&cast);
+  if (grew) {
+    pixman_region32_union(damage, damage, &cast);
+    wlr_damage_ring_add(&scene_output->damage_ring, &cast);
+  }
+  pixman_region32_fini(&cast);
+  return grew;
+}
+
 // Grows `damage` to cover every persistent effect box and output effect box
 // it touches, and repeats until nothing grows: covering one box can reach
 // another. A program may read any texel of its box, and its input only holds
@@ -1224,18 +1321,32 @@ bool expand_damage_to_effects(
   }
   bool grew_any = false;
   bool grew;
+  // Once per commit: a shadow's own damage doesn't change its source, and the ring carries it to later buffers.
+  bool shadows = commit && box_effects;
   do {
     grew = false;
     if (box_effects) {
       struct scene_animation* animation;
       wl_list_for_each(animation, &effects->animations, link) {
         struct wlr_box box;
-        // A kept result reads no input, so damage repaints only what it reaches.
-        if (animation->full_damage_box
-            && animation_effect_box(animation, data, &box)
-            && damage_reaches_box(damage, &box)
-            && !border_effect_kept(animation, data)) {
-          grew |= damage_grow_to_box(scene_output, damage, &box, commit);
+        if (animation->full_damage_box && animation_effect_box(animation, data, &box)) {
+          const int support = fx_effect_shader_backdrop_support(animation->shaders[FX_SLOT_WINDOW], data->scale);
+          box.x -= support;
+          box.y -= support;
+          box.width += 2 * support;
+          box.height += 2 * support;
+          const bool rotated = data->transform & WL_OUTPUT_TRANSFORM_90;
+          const struct wlr_box buffer_box = {
+              .width = rotated ? data->trans_height : data->trans_width,
+              .height = rotated ? data->trans_width : data->trans_height,
+          };
+          // Test damage against the sampling support too. A kept border result
+          // reads no input, so it still repaints only the damage it receives.
+          if (wlr_box_intersection(&box, &box, &buffer_box)
+              && damage_reaches_box(damage, &box)
+              && !border_effect_kept(animation, data)) {
+            grew |= damage_grow_to_box(scene_output, damage, &box, commit);
+          }
         }
       }
     }
@@ -1244,6 +1355,10 @@ bool expand_damage_to_effects(
     }
     if (!wlr_box_empty(&cursor_box)) {
       grew |= damage_grow_to_box(scene_output, damage, &cursor_box, commit);
+    }
+    if (!grew && shadows) {
+      shadows = false;
+      grew = damage_cast_shadows(scene_output, effects, data, damage);
     }
     grew_any |= grew;
   } while (grew);

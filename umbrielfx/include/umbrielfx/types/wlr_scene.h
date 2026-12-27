@@ -102,7 +102,7 @@ enum wlr_scene_direct_scanout_status {
   WLR_SCENE_DIRECT_SCANOUT_DISABLED,
   // Nothing on the output, or the one visible node is not a client buffer.
   WLR_SCENE_DIRECT_SCANOUT_NO_CANDIDATE,
-  // More than one node is visible on the output.
+  // More than one node is visible on the output and the topmost entry does not fully occlude the rest.
   WLR_SCENE_DIRECT_SCANOUT_COMPOSITED,
   WLR_SCENE_DIRECT_SCANOUT_EFFECTS,
   // A color transform, gamma LUT, HDR white point, or buffer color description needs conversion.
@@ -171,6 +171,9 @@ struct wlr_scene {
     size_t capture_protected_nodes;
     bool capture_policy_failed;
 
+    struct wl_list cast_shadows; // animation_shadow.link
+    uint64_t cast_shadow_clock;  // last animation_shadow.source_serial handed out
+
     // Node updates deferred by umbrielfx_scene_begin_update_batch().
     int update_batch_depth;
     pixman_region32_t batch_update_region;
@@ -233,6 +236,11 @@ struct wlr_scene_shadow {
   int clip_outset;
 };
 
+struct fx_shell_tile {
+  struct wlr_box box;          // Physical pixels in output orientation.
+  struct wlr_texture* texture; // RGB: coverage, stroke, shadow.
+};
+
 // Logical coordinates relative to the node. Colors are straight RGBA.
 struct fx_shell_material {
   int edge; // top, bottom, left, right
@@ -244,6 +252,9 @@ struct fx_shell_material {
   bool detached;
   float reveal;     // Signed distance from the named body edge, including shadow.
   float corners[4]; // TL, TR, BR, BL. Negative radii flare beyond the bar.
+  // Replaces analytic geometry. Array and textures are borrowed until the next setter or node destruction.
+  const struct fx_shell_tile* tiles;
+  size_t tile_count;
 };
 
 struct wlr_scene_blur {
@@ -262,6 +273,9 @@ struct wlr_scene_blur {
   struct linked_node transparency_mask_source;
   bool has_shell_material;
   struct fx_shell_material shell;
+  // Node-local region that contributes independently of the client alpha mask.
+  // Used for a compositor-owned title bar in a shared window backdrop.
+  struct wlr_box unmasked_box;
 };
 
 /** A scene-graph node telling SceneFX to render the optimized blur */
@@ -454,6 +468,8 @@ struct wlr_scene_output {
     bool hdr_white_point_cursor_locked;
     struct wl_listener output_destroy;
     bool capture_exclusion_active;
+    // The scene's cast_shadow_clock when this output last repainted cast shadows.
+    uint64_t cast_shadow_clock;
     // The last composed buffer the output committed, locked. A frame without
     // damage commits it again instead of composing an identical one.
     struct wlr_buffer* repeat_buffer;
@@ -995,6 +1011,7 @@ void wlr_scene_blur_set_strength(struct wlr_scene_blur* blur, float strength);
  * transparency mask source is set. Default 0.0.
  */
 void wlr_scene_blur_set_ignore_alpha(struct wlr_scene_blur* blur, float ignore_alpha);
+void wlr_scene_blur_set_unmasked_box(struct wlr_scene_blur* blur, const struct wlr_box* box);
 
 /**
  * Sets the region where to clip the blur.

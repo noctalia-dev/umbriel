@@ -1,6 +1,7 @@
 #include "workspace/workspace.h"
 
 #include "config/config.h"
+#include "config/resolve.h"
 #include "config/store.h"
 #include "core/log.h"
 #include "input/cursor.h"
@@ -18,6 +19,7 @@
 #include "view/registry.h"
 #include "view/size_hints.h"
 #include "view/view.h"
+#include "workspace/displaced_workspace.h"
 #include "workspace/scratchpad.h"
 // clang-format off
 #include <algorithm>
@@ -308,6 +310,20 @@ namespace umbriel {
     m_launchAnchor->workspace = this;
   }
 
+  void Workspace::rememberCaptureContext() {
+    if (m_displacedFrom && m_captureOutput) {
+      return;
+    }
+    if (m_group != nullptr) {
+      const OutputIdentity identity = m_group->output()->identity();
+      m_captureOutput = OwnedOutputIdentity{
+          std::string(identity.connector), std::string(identity.make), std::string(identity.model),
+          std::string(identity.serial)
+      };
+      m_captureIndex = m_index;
+    }
+  }
+
   void Workspace::detachFromGroup() {
     endSwitchTransition();
     endLayoutMotion();
@@ -346,6 +362,9 @@ namespace umbriel {
       wlr_ext_workspace_handle_v1_set_group(m_handle, group.handle());
       wlr_ext_workspace_handle_v1_set_hidden(m_handle, false);
     }
+    if (!m_displacedFrom) {
+      m_captureOutput.reset();
+    }
     if (!m_scratchpad) {
       // An attached workspace's trees stay enabled; per-view visibility follows the active workspace.
       wlr_scene_node_reparent(&m_tree->node, group.output()->viewRoot());
@@ -370,6 +389,29 @@ namespace umbriel {
     group.server()->scheduleIpcWindowsEvent();
     group.server()->scheduleIpcWorkspacesEvent();
     markArrange(false);
+  }
+
+  bool Workspace::captureBlocked() const {
+    if (m_scratchpad) {
+      return false;
+    }
+    if (m_displacedWorkspace) {
+      // A temporary refuge keeps the original workspace policy, just as it keeps the original layout.
+      return m_displacedWorkspace->captureBlocked(config());
+    }
+    const bool useSavedContext = m_captureOutput && (m_group == nullptr || m_displacedFrom);
+    std::optional<OutputIdentity> identity;
+    if (useSavedContext) {
+      identity = OutputIdentity{
+          m_captureOutput->connector, m_captureOutput->make, m_captureOutput->model, m_captureOutput->serial
+      };
+    } else if (m_group != nullptr) {
+      identity = m_group->output()->identity();
+    }
+    return resolveWorkspaceCaptureBlocked(
+        config(), m_named ? std::optional<std::string_view>{m_name} : std::nullopt,
+        useSavedContext ? m_captureIndex : m_index, identity ? &*identity : nullptr
+    );
   }
 
   bool Workspace::onPoweredOutput() const {
@@ -397,6 +439,9 @@ namespace umbriel {
     rename(m_name, index, m_named);
     if (m_handle != nullptr) {
       wlr_ext_workspace_handle_v1_set_group(m_handle, group.handle());
+    }
+    if (!m_displacedFrom) {
+      m_captureOutput.reset();
     }
     if (!m_scratchpad) {
       wlr_scene_node_reparent(&m_tree->node, group.output()->viewRoot());
@@ -540,7 +585,7 @@ namespace umbriel {
 
   void Workspace::focusAfterMinimize(View& replacement) {
     const bool deferRaise = hasMinimizeFadeAbove(replacement);
-    m_server->focusView(&replacement, deferRaise ? FocusReason::MinimizeHandoff : FocusReason::Directional);
+    m_server->focus().focusView(&replacement, deferRaise ? FocusReason::MinimizeHandoff : FocusReason::Directional);
     m_minimizeRaisePending = deferRaise && m_focusedView == &replacement;
   }
 
@@ -1167,14 +1212,17 @@ namespace umbriel {
     View* covering = coveringTile();
     const View* fullscreen = fullscreenTile();
     const View* maximized = m_layout->maximizedView();
-    const bool tileMaximize = scrollingLayout() == nullptr;
+    const ScrollingLayout* scrolling = scrollingLayout();
     for (View* view : m_views) {
       if (view == nullptr) {
         continue;
       }
       const bool tile = view->tiled() && m_layout->columnOf(view) >= 0;
-      // A maximize the layout ended on its own (a resize, a layout switch) ends on the window as well.
-      if (tileMaximize && tile && view != maximized && view->scheduledMaximized() && !view->maximizedToEdges()) {
+      const bool layoutMaximized =
+          scrolling != nullptr ? scrolling->isFullWidth(scrolling->columnOf(view)) : view == maximized;
+      // A maximize the layout ended on its own (a resize, a layout switch, a move out of a full-width column) ends on
+      // the window as well.
+      if (tile && !layoutMaximized && view->scheduledMaximized() && !view->maximizedToEdges()) {
         view->setMaximizedState(false);
       }
       // A fullscreen tile shows above the covering one, as above any tile, and covers the rest itself.
@@ -2722,7 +2770,7 @@ namespace umbriel {
       focus = m_focusedView != nullptr ? nullptr : latest;
     }
     if (focus != nullptr) {
-      m_server->focusView(focus, FocusReason::Directional);
+      m_server->focus().focusView(focus, FocusReason::Directional);
     }
   }
 

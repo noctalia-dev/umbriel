@@ -86,6 +86,19 @@ pointer relative 3 2
 [[ $(events pointer-leave) -eq 0 ]] || { echo "motion after the hide sent pointer-leave"; exit 1; }
 [[ $(events pointer-enter) -eq 1 ]] || { echo "motion after the hide sent a second pointer-enter"; exit 1; }
 
+# The selector borrows the cursor without releasing a game lock or turning the camera.
+before=$(events relative-motion)
+"$UMBRIEL" msg screenshot-region --pipe "cat > /dev/null" > /dev/null
+pointer move 120 90 press 272 relative 200 140 release 272 tap 1
+pointer relative 7 9
+for _ in $(seq 100); do
+  grep -qx 'relative-motion x=7 y=9' "$LOG" && break
+  sleep 0.02
+done
+grep -qx 'relative-motion x=7 y=9' "$LOG"
+[[ $(events relative-motion) -eq $((before + 1)) && $(events pointer-button) -eq 0 ]]
+[[ $(events pointer-leave) -eq 0 && $(events pointer-unlocked) -eq 0 ]]
+
 # Confinement gets the same treatment.
 control u
 control c
@@ -94,6 +107,15 @@ for _ in $(seq 200); do
   sleep 0.025
 done
 grep -q '^pointer-confined$' "$LOG" || { echo "the confinement never activated: $(tail -5 "$LOG")"; exit 1; }
+# The confinement covers only half the window. The selection must cross it and restore the pointer on release.
+readonly IMAGE="$UMBRIEL_RUNTIME_DIR/selection.png"
+"$UMBRIEL" msg screenshot-region --pipe "cat > '$IMAGE.part' && mv '$IMAGE.part' '$IMAGE'" > /dev/null
+pointer move 100 100 press 272 move 1100 600 release 272 tap 28
+for _ in $(seq 100); do
+  [[ -f $IMAGE ]] && break
+  sleep 0.02
+done
+[[ $("$UMBRIEL_PIXEL_PROBE" "$IMAGE" size) == 1000x500 ]]
 pointer tap "$KEY_A"
 "$UMBRIEL" settle
 if [[ $(events pointer-leave) -ne 0 || $(events pointer-unconfined) -ne 0 ]]; then
