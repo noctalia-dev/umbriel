@@ -146,6 +146,8 @@ namespace umbriel {
     const std::optional<std::string>& xdgTag() const { return m_xdgTag; }
     const std::string& iconName() const { return m_iconName; }
     uint64_t iconSerial() const { return m_iconSerial; }
+    // The icon a window rule shows instead of the client's.
+    const std::optional<std::string>& ruleIcon() const { return m_ruleIcon; }
     std::optional<IconBufferInfo> iconBufferInfo() const;
     std::optional<ExportedIconShm> exportIconShm() const;
     static const wlr_xdg_toplevel_icon_v1_buffer* selectBestIconBuffer(const wlr_xdg_toplevel_icon_v1* icon);
@@ -1133,6 +1135,7 @@ namespace umbriel {
     bool m_hasPendingXdgIcon = false;
     std::string m_iconName;
     uint64_t m_iconSerial = 0;
+    std::optional<std::string> m_ruleIcon;
     std::optional<WmIconSize> m_xwaylandIconSize;
     ContentType m_contentType = ContentType::None;
     wlr_scene_tree* m_sceneTree = nullptr;

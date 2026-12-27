@@ -98,7 +98,7 @@ namespace umbriel {
           &DropZoneActions::left,       &DropZoneActions::right,       &DropZoneActions::top,
           &DropZoneActions::bottom,     &DropZoneActions::topLeft,     &DropZoneActions::topRight,
           &DropZoneActions::bottomLeft, &DropZoneActions::bottomRight,
-  };
+      };
 
   // How a tab bar meets its window.
   enum class TabBarAttach : uint8_t {
@@ -629,6 +629,8 @@ namespace umbriel {
     std::optional<bool> blurClientRequests;
     std::optional<double> blurIgnoreAlpha;
     std::optional<bool> blurOptimized;
+    // Icon theme name or file path shown for the window instead of its own icon.
+    std::optional<std::string> icon;
     std::optional<TitleBarMode> titleBar;
     // Overrides [appearance.title_bar] buttons, read from the title outward.
     std::optional<std::vector<TitleBarButton>> titleBarButtons;
@@ -733,6 +735,7 @@ namespace umbriel {
           && blurClientRequests == other.blurClientRequests
           && blurIgnoreAlpha == other.blurIgnoreAlpha
           && blurOptimized == other.blurOptimized
+          && icon == other.icon
           && titleBar == other.titleBar
           && titleBarButtons == other.titleBarButtons
           && titleBarHeight == other.titleBarHeight
@@ -813,6 +816,8 @@ namespace umbriel {
     std::optional<bool> blurClientRequests;
     std::optional<double> blurIgnoreAlpha;
     std::optional<bool> blurOptimized;
+    // Icon theme name or file path shown for the window instead of its own icon.
+    std::optional<std::string> icon;
     std::optional<TitleBarMode> titleBar;
     std::optional<std::vector<TitleBarButton>> titleBarButtons;
     std::optional<int> titleBarHeight;
@@ -1287,6 +1292,8 @@ namespace umbriel {
       bool titles = true;
       // Close button on every overview card.
       bool closeButtons = true;
+      // Application icon on every overview card with room for one.
+      bool showAppIcon = false;
       // Favorite badge keys in preference order, one ASCII character each.
       std::string shortcutKeys = "1234567890";
       // Enable right-button drag navigation in the overview.

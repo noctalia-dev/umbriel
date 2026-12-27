@@ -29,6 +29,7 @@ The keys are grouped by what they change: [Placement rules](window-rules-placeme
 | Fade unfocused windows                | `opacity`, `match.is_focused`               | [Appearance](window-rules-appearance.md#fade-unfocused-windows)                  |
 | Remove borders and shadow from an app | `border_width`, `corner_radius`, `shadow`   | [Appearance](window-rules-appearance.md#applications-with-their-own-decorations) |
 | Show title bars per app or layout     | `title_bar`                                 | [Appearance](window-rules-appearance.md#title-bars)                              |
+| Choose an app's icon                  | `icon`                                      | [Appearance](window-rules-appearance.md#application-icon)                        |
 | Blur a translucent app                | `blur`, `blur_ignore_alpha`                 | [Appearance](window-rules-appearance.md#transparent-content-and-blur)            |
 | Tune a game: VRR, tearing, pointer    | `vrr`, `tearing`, `confine_pointer`         | [Behavior](window-rules-behavior.md#games)                                       |
 | Keep shortcuts in a virtual machine   | `allow_shortcuts_inhibit`                   | [Behavior](window-rules-behavior.md#keep-compositor-shortcuts)                   |

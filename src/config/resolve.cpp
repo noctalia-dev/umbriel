@@ -474,6 +474,9 @@ namespace umbriel {
       if (rule.titleBarHeight) {
         resolved.titleBarHeight = rule.titleBarHeight;
       }
+      if (rule.icon) {
+        resolved.icon = rule.icon;
+      }
       if (rule.titleBarFont) {
         resolved.titleBarFont = rule.titleBarFont;
       }

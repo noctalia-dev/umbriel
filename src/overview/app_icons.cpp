@@ -108,8 +108,10 @@ namespace umbriel {
     size = std::clamp(size, 1, 256);
     const char* id = view.appId();
     const auto app = themeKey(id ? id : "");
-    const auto name = themeKey(view.iconName());
-    const auto serial = view.iconSerial();
+    // Only a rule may name a file. A client's path is dropped by themeKey.
+    const auto& ruleIcon = view.ruleIcon();
+    const auto name = ruleIcon ? std::string_view(*ruleIcon) : themeKey(view.iconName());
+    const auto serial = ruleIcon ? 0 : view.iconSerial();
     const auto tint = colorize ? config().colors.textPrimary : std::array<float, 4>{};
     const auto now = Clock::now();
     auto match = std::ranges::find_if(m_entries, [&](const Entry& entry) {
@@ -153,7 +155,7 @@ namespace umbriel {
     entry.requested = Clock::now();
     if (resolveExecutable(kHelper).empty()) {
       if (!m_warnedMissing) {
-        kLog.warn("{} not found on PATH; windows without their own icon show a generic one", kHelper);
+        kLog.warn("{} not found on PATH; only icons supplied by windows are shown", kHelper);
         m_warnedMissing = true;
       }
       return;
@@ -209,7 +211,7 @@ namespace umbriel {
       self.m_received += static_cast<size_t>(count);
     }
     self.finish(self.m_received == total);
-    self.m_overview.refreshSwitcherIcons();
+    self.m_overview.refreshAppIcons();
     return 0;
   }
 

@@ -279,6 +279,7 @@ namespace umbriel {
           boolean("shortcuts", &O::shortcuts),
           boolean("titles", &O::titles),
           boolean("close_buttons", &O::closeButtons),
+          boolean("show_app_icon", &O::showAppIcon),
           boolean("right_button_pan", &O::rightButtonPan),
           registry::custom<O>(
               "shortcut_keys", registry::KeyDescription("string"),

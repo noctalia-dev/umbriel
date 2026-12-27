@@ -66,6 +66,8 @@ namespace umbriel {
     constexpr float kLandingTargetBlend = 0.4F;
     // Inset of a shortcut badge, close button, or title pill from the card edge it hugs.
     constexpr int kBadgeMargin = 6;
+    constexpr int kAppIconSize = 48;
+    constexpr int kMinAppIconSize = 16;
     // Width of the ring around the active or hovered workspace-strip miniature.
     constexpr int kStripFrame = 3;
     // A width no caption reaches, to measure one uncut. Pango widths are in 1/1024 pixel units in an int.
@@ -726,6 +728,36 @@ namespace umbriel {
     return hasRootBuffer;
   }
 
+  AppIcons& Overview::appIcons() {
+    if (m_appIcons == nullptr) {
+      m_appIcons = std::make_unique<AppIcons>(*this, wl_display_get_event_loop(m_server->display()));
+    }
+    return *m_appIcons;
+  }
+
+  void Overview::refreshAppIcons() {
+    if (switching()) {
+      refreshSwitcherTiles();
+      return;
+    }
+    const SceneUpdateBatch batch(m_server->scene());
+    for (const auto& state : m_outputs) {
+      for (const auto& card : state->cards) {
+        if (card->controls.appIcon != nullptr) {
+          updateCardIcon(*card);
+        }
+      }
+    }
+  }
+
+  void Overview::updateCardIcon(Card& card) {
+    CardControls& controls = card.controls;
+    wlr_buffer* image = appIcons().get(*card.view, controls.appIconPixels, false);
+    if (controls.appIcon->buffer != image) {
+      wlr_scene_buffer_set_buffer(controls.appIcon, image);
+    }
+  }
+
   void Overview::layoutCardControls(Card& card, const PreviewMetrics& metrics, int radius, int titleBarHeight) {
     CardControls& controls = card.controls;
     // Overshooting curves can push m_progress past [0, 1] and wlr_scene_buffer_set_opacity asserts.
@@ -883,6 +915,32 @@ namespace umbriel {
     }
     if (controls.captionBackground != nullptr) {
       wlr_scene_node_set_enabled(&controls.captionBackground->node, captionOn);
+    }
+
+    // Application icon above the title pill, below the row of the badge and close button. Drawn unzoomed, so the
+    // opening animation never looks it up at a new resolution.
+    const int iconTop = std::max(card.badgeHeight, closeShown ? closeSize : 0) + 2 * kBadgeMargin - titleBarHeight;
+    const int iconBottom = height - kBadgeMargin - (captionOn ? pillH + kBadgeMargin : 0);
+    const int iconSize = std::min({kAppIconSize, width / 4, iconBottom - iconTop});
+    const bool iconOn = config().overview.showAppIcon && iconSize >= kMinAppIconSize;
+    if (iconOn && controls.appIcon == nullptr) {
+      controls.appIcon = wlr_scene_buffer_create(controls.tree, nullptr);
+      if (controls.appIcon != nullptr) {
+        controls.appIcon->point_accepts_input = rejectInput;
+      }
+    }
+    if (controls.appIcon != nullptr) {
+      wlr_scene_node_set_enabled(&controls.appIcon->node, iconOn);
+      if (iconOn) {
+        const int iconPixels = static_cast<int>(std::lround(kAppIconSize * scale));
+        if (controls.appIconPixels != iconPixels) {
+          controls.appIconPixels = iconPixels;
+          updateCardIcon(card);
+        }
+        wlr_scene_buffer_set_dest_size(controls.appIcon, iconSize, iconSize);
+        wlr_scene_node_set_position(&controls.appIcon->node, (width - iconSize) / 2, iconBottom - iconSize);
+        wlr_scene_buffer_set_opacity(controls.appIcon, alpha);
+      }
     }
     if (!captionOn) {
       return;

@@ -77,6 +77,12 @@ A rule can also set `blur_client_requests = true` when the global default is `fa
 | `title_bar_minimize_glyph`       | global  | Override `colors.title_bar.minimize_glyph`.                                                                                     |
 | `title_bar_minimize_glyph_hover` | global  | Override `colors.title_bar.minimize_glyph_hover`.                                                                               |
 
+### Icon
+
+| Key    | Default     | Description                                                                                                    |
+| ------ | ----------- | -------------------------------------------------------------------------------------------------------------- |
+| `icon` | application | Icon theme name or image path for the overview and window switcher. See [Application icon](#application-icon). |
+
 ### Effects
 
 | Key                       | Default | Description                                                                                                                                                                                            |
@@ -88,6 +94,22 @@ A rule can also set `blur_client_requests = true` when the global default is `fa
 
 > [!NOTE]
 > Fullscreen windows ignore rule `opacity` unless `appearance.opaque_fullscreen = false`. See [Windows](appearance.md#windows).
+
+## Application icon
+
+```toml
+# A script that has no icon of its own
+[[window_rule]]
+match.app_id = "^my-script$"
+icon = "~/icons/my-script.png"
+
+# An icon from the icon theme
+[[window_rule]]
+match.app_id = "^scratchpad-terminal$"
+icon = "utilities-terminal"
+```
+
+The icon replaces the application's own in the [overview](workspaces-overview.md#application-icons) and window switcher. Paths are absolute or start with `~/`. Rule icons need the optional `umbriel-app-icon` executable on `PATH`.
 
 ## Fade unfocused windows
 

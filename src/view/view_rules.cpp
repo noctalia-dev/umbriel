@@ -722,6 +722,12 @@ namespace umbriel {
       m_allowShortcutsInhibit = allowed;
       m_server->refreshKeyboardShortcutsInhibitors();
     }
+    if (m_ruleIcon != rule.icon) {
+      m_ruleIcon = rule.icon;
+      if (Overview* overview = m_server->overview()) {
+        overview->refreshAppIcons();
+      }
+    }
     const std::optional<TitleBarMode> titleBarMode = rule.titleBar;
     if (m_titleBarMode != titleBarMode) {
       m_titleBarMode = titleBarMode;

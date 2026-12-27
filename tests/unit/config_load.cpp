@@ -1380,6 +1380,7 @@ UMBRIEL_TEST(overviewSpreadConfigurationLoadsIndependently) {
 [overview]
 titles = false
 close_buttons = false
+show_app_icon = true
 [overview.spread]
 all_workspaces = false
 all_outputs = false
@@ -1389,6 +1390,7 @@ workspace_strip = false
   const auto& spread = store.config().overview.spread;
   CHECK(!spread.allWorkspaces && !spread.allOutputs);
   CHECK(!spread.workspaceStrip);
+  CHECK(store.config().overview.showAppIcon);
   CHECK(!store.config().overview.titles);
   CHECK(!store.config().overview.closeButtons);
 
@@ -1741,6 +1743,7 @@ UMBRIEL_TEST(windowRuleAppearanceOverridesLoad) {
 
   file.write(
       "[[window_rule]]\nmatch.app_id = \"^foot$\"\n"
+      "icon = \"~/icons/foot.png\"\n"
       "title_bar_height = 40\n"
       "title_bar_font = \"monospace 11\"\n"
       "title_bar_title_align = \"center\"\n"
@@ -1757,6 +1760,7 @@ UMBRIEL_TEST(windowRuleAppearanceOverridesLoad) {
   CHECK(store.reload().success);
   CHECK_EQ(store.config().windowRules.size(), size_t{1});
   const auto& rule = store.config().windowRules[0];
+  CHECK(rule.icon == "~/icons/foot.png");
   CHECK(rule.titleBarHeight && *rule.titleBarHeight == 40);
   CHECK(rule.titleBarFont && *rule.titleBarFont == "monospace 11");
   CHECK(rule.titleBarTitleAlign && *rule.titleBarTitleAlign == umbriel::TitleAlign::Center);

@@ -601,6 +601,11 @@ default_pinned = true
 # match.app_id = "^firefox$"
 # windowed_fullscreen = true
 
+# Choose the icon the overview and window switcher show for an application.
+# [[window_rule]]
+# match.app_id = "^my-script$"
+# icon = "utilities-terminal" # Icon theme name, or a path such as "~/icons/my-script.png".
+
 # Give scratchpad windows their own border colors.
 # [[window_rule]]
 # match.is_scratchpad = true
@@ -662,6 +667,7 @@ blur_optimized = false
 # shortcut_keys = "1234567890" # Window badges take priority over typing to search in the shell.
 # titles = true # Window title along the bottom of each card.
 # close_buttons = true # Close button on each card.
+# show_app_icon = false # Application icon on each card.
 # right_button_pan = true # Drag with the right button to navigate, like the middle button.
 #
 # Optional window overview preferences. all_outputs = true gathers windows on

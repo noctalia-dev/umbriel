@@ -16,6 +16,7 @@ workspace_wallpaper = true
 shortcuts = true
 titles = true
 close_buttons = true
+show_app_icon = false
 shortcut_keys = "1234567890"
 right_button_pan = false
 ```
@@ -30,6 +31,7 @@ right_button_pan = false
 | `shortcuts`                | `true`         | Show and accept keyboard shortcut badges.                    |
 | `titles`                   | `true`         | Show each window's title along the bottom of its card.       |
 | `close_buttons`            | `true`         | Show a close button on each card.                            |
+| `show_app_icon`            | `false`        | Show each window's application icon on its card.             |
 | `shortcut_keys`            | `"1234567890"` | Preferred keys for shortcut badges.                          |
 | `right_button_pan`         | `false`        | Also navigate the overview with a right-button drag.         |
 
@@ -37,11 +39,17 @@ Background blur uses `[appearance.blur]`. Workspace previews cast a shadow accor
 
 Every key except `zoom`, the two scroll factors, and `right_button_pan` also applies to the [spread overview](spread-overview.md#settings), which has its own `[overview.spread]` table.
 
+### Application icons
+
+`show_app_icon` draws each window's icon above its title. Cards too small for the icon leave it out.
+
+Umbriel uses the icon a window provides. If a window supplies only a name or application ID, Umbriel can look up its themed icon through an optional `umbriel-app-icon` executable on `PATH`. The same executable loads the icons you choose with the [`icon` window rule](window-rules-appearance.md#application-icon).
+
 ### Window switcher
 
 Hold `Alt` and press `Tab` to step forward, or `Shift+Tab` to step backward. Release `Alt` to focus the selected window. Press `Escape` to cancel. For a switcher that stays open, use `umbriel msg window-switcher-cycle` and press `Enter` to select.
 
-The switcher uses icons provided by windows. If a window supplies only a name or application ID, Umbriel can look up its themed icon through an optional `umbriel-app-icon` executable on `PATH`. Without it, those windows show a generic icon.
+The switcher shows [application icons](#application-icons); a window without one shows a generic icon.
 
 The `window-switcher-cycle` and `window-switcher-hold` [actions](actions.md#overview) accept a scope and `reverse` in either order. `all` includes every window, `output` limits the list to the invoking output, `workspace` includes the active workspace on each output, and `current` includes only the invoking output's active workspace. Omit the scope to use the settings below. Add `reverse` to step backward instead of forward.
 
