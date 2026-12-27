@@ -158,7 +158,7 @@ namespace umbriel {
   void GreeterProcess::scheduleRecovery() {
     // The client destroy signal precedes destruction of its lock resources. Never launch inline.
     int delay = 1;
-    if (m_activated && !login()) {
+    if (m_activated && m_mode != Mode::OneShotLogin) {
       delay = kRetryDelaysMs[m_retries];
       m_retries = std::min(m_retries + 1, kRetryDelaysMs.size() - 1);
     }
@@ -179,7 +179,9 @@ namespace umbriel {
       }
       return;
     }
-    if (!login() && (m_activated || m_retries == 0)) {
+    // Managed login ends on an explicit unlock. Losing its UI keeps the
+    // private host and the opaque lock in place, just like a session lock.
+    if (m_mode != Mode::OneShotLogin && (m_activated || m_retries == 0)) {
       if (!m_activated) {
         ++m_retries;
       }

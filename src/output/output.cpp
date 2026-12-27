@@ -2443,16 +2443,9 @@ namespace umbriel {
     if (!outputFrameAllowed(m_server->stopping(), m_server->session())) {
       return;
     }
-    if (m_server->m_handoff.connected()) {
-      if (m_server->m_sessionExitRequested) {
-        (void)advanceHandoff();
-        return;
-      }
-      // The private login client exits just before its compositor stops. Keep its last
-      // frame until the public replacement is ready, even if a repaint is queued.
-      if (m_server->loginSession() && m_server->sessionLocked() && !m_server->sessionLock()) {
-        return;
-      }
+    if (m_server->m_handoff.connected() && m_server->m_sessionExitRequested) {
+      (void)advanceHandoff();
+      return;
     }
     const OutputFrameScope frameScope(*m_server);
     if (m_frameRetryTimer != nullptr) {
@@ -2462,28 +2455,26 @@ namespace umbriel {
 
     flushDirty();
     if (m_startupFrame) {
-      const bool login = m_server->loginSession();
-      // Background input regions can be transparent and map before the wallpaper.
-      const bool mapped = login ? m_server->sessionLock() && m_server->sessionLock()->locked()
-                                : std::ranges::any_of(m_server->layerSurfaces(), [this](const auto& layer) {
-                                    if (layer->output() != this || !layer->mapped()) {
-                                      return false;
-                                    }
-                                    const auto* surface = layer->layerSurface();
-                                    return surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND
-                                        && surface->namespace_
-                                        && std::string_view(surface->namespace_) == "pollen-wallpaper";
-                                  });
-      if (mapped) {
+      if (m_server->loginSession()) {
+        // Keep only the public frame behind a managed greeter. A replacement
+        // client can take over without leaving the previous prompt on screen.
+        auto* blank = m_server->m_lockBlank;
+        if (blank->node.enabled && m_startupFrame->node.parent != blank->node.parent) {
+          wlr_scene_node_reparent(&m_startupFrame->node, blank->node.parent);
+          wlr_scene_node_place_above(&m_startupFrame->node, &blank->node);
+        }
+      } else if (std::ranges::any_of(m_server->layerSurfaces(), [this](const auto& layer) {
+                   // Background input regions can be transparent and map before the wallpaper.
+                   if (layer->output() != this || !layer->mapped()) {
+                     return false;
+                   }
+                   const auto* surface = layer->layerSurface();
+                   return surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND
+                       && surface->namespace_
+                       && std::string_view(surface->namespace_) == "pollen-wallpaper";
+                 })) {
         wlr_scene_node_destroy(&m_startupFrame->node);
         m_startupFrame = nullptr;
-      } else if (
-          login
-          && m_server->m_lockBlank->node.enabled
-          && m_startupFrame->node.parent != m_server->m_lockBlank->node.parent
-      ) {
-        wlr_scene_node_reparent(&m_startupFrame->node, m_server->m_lockBlank->node.parent);
-        wlr_scene_node_place_above(&m_startupFrame->node, &m_server->m_lockBlank->node);
       }
     }
     if (m_hasDeferredMode) {

@@ -11,7 +11,7 @@ namespace umbriel {
   // A reservation survives the private client during recovery (protocol/session_lock_crash).
   class GreeterProcess {
   public:
-    enum class Mode : uint8_t { Lock, Login };
+    enum class Mode : uint8_t { Lock, OneShotLogin, ManagedLogin };
 
     GreeterProcess() = default;
     ~GreeterProcess();
@@ -21,7 +21,7 @@ namespace umbriel {
     [[nodiscard]] bool start(wl_display* display, std::string executable, Mode mode, std::function<void()> ended);
     void stop();
     bool active() const { return m_timer != nullptr; }
-    bool login() const { return active() && m_mode == Mode::Login; }
+    bool login() const { return active() && m_mode != Mode::Lock; }
     bool accept(wl_client* client);
     void activated();
     void lockDestroyed();
