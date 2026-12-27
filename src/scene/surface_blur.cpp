@@ -43,6 +43,10 @@ namespace umbriel {
 
   } // namespace
 
+  bool SurfaceBlurOptions::honorsClientRequests() const {
+    return clientRequests.value_or(config().appearance.blur.clientRequests);
+  }
+
   bool surfaceTransparent(wlr_surface* surface, const wlr_box& surfaceBox) {
     const pixman_box32_t box = {
         surfaceBox.x, surfaceBox.y, surfaceBox.x + surfaceBox.width, surfaceBox.y + surfaceBox.height
@@ -92,8 +96,7 @@ namespace umbriel {
       wlr_scene_buffer* maskSource, const ClientBlurRegion& clientBlur
   ) {
     const Config::Appearance::Blur& cfg = config().appearance.blur;
-    const pixman_region32_t* clientRegion =
-        options.clientRequests.value_or(cfg.clientRequests) ? clientBlur.region : nullptr;
+    const pixman_region32_t* clientRegion = options.honorsClientRequests() ? clientBlur.region : nullptr;
     wlr_box drawBox = nodeBox;
     if (clipBox != nullptr
         && (!wlr_box_intersection(&drawBox, &nodeBox, clipBox) || drawBox.width <= 0 || drawBox.height <= 0)) {

@@ -31,6 +31,8 @@ namespace umbriel {
     int frameTop = 0;
     // Glass styling only; combining ordinary native blur must not add a hairline.
     bool frameSeparator = false;
+
+    bool honorsClientRequests() const;
   };
 
   // True when the surface's opaque region does not cover surfaceBox, given in surface-local coordinates.

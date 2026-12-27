@@ -9,6 +9,7 @@
 #include "view/view.h"
 #include "wlr.h"
 
+#include <algorithm>
 #include <cassert>
 
 namespace umbriel {
@@ -121,18 +122,36 @@ namespace umbriel {
       return;
     }
     const wlr_box& geometry = m_popup->base->geometry;
+    auto* surface = m_popup->base->surface;
+    const pixman_region32_t* clientRegion = m_server->backgroundEffect()->region(surface);
     SurfaceBlurOptions blurOptions;
+    int parentRadius = 0;
     if (LayerSurface* layer = LayerSurface::fromSurface(m_popup->parent)) {
       blurOptions = layer->popupBlurOptions();
     } else if (View* view = View::fromSurface(m_popup->parent)) {
       blurOptions = view->popupBlurOptions();
+      parentRadius = view->decorationCornerRadius();
     }
-    // A client-requested region follows the popup's own surface, like the rule. The popup surface is drawn 1:1 from
-    // its geometry origin, so that box is what the blur node shows.
-    const pixman_region32_t* clientRegion = m_server->backgroundEffect()->region(m_popup->base->surface);
+    // An empty request disables native blur but supplies no clip for the inherited backdrop.
+    const bool fitBackdrop = !blurOptions.backdropEffect.empty()
+        && (clientRegion == nullptr || !blurOptions.honorsClientRequests() || pixman_region32_empty(clientRegion));
+    wlr_box body = geometry;
+    // Some menus include their shadow in the xdg geometry but leave it out of the input rectangle.
+    if (fitBackdrop && pixman_region32_n_rects(&surface->input_region) == 1) {
+      const auto& input = *pixman_region32_extents(&surface->input_region);
+      if (input.x1 > geometry.x
+          && input.y1 > geometry.y
+          && input.x2 < geometry.x + geometry.width
+          && input.y2 < geometry.y + geometry.height) {
+        body = {input.x1, input.y1, input.x2 - input.x1, input.y2 - input.y1};
+      }
+    }
+    // The scene tree starts at the xdg geometry origin. Client regions are surface-local.
+    const wlr_box nodeBox{body.x - geometry.x, body.y - geometry.y, body.width, body.height};
+    const int radius = fitBackdrop ? std::min(parentRadius, std::min(body.width, body.height) / 2) : 0;
     m_blur.update(
-        tree, m_popup->base->surface, wlr_box{0, 0, geometry.width, geometry.height}, geometry, corner_radii_none(),
-        nullptr, blurOptions, 1.0F, nullptr, ClientBlurRegion{.region = clientRegion, .source = geometry}
+        tree, surface, nodeBox, body, corner_radii_all(radius), nullptr, blurOptions, 1.0F, nullptr,
+        ClientBlurRegion{.region = clientRegion, .source = body}
     );
   }
 

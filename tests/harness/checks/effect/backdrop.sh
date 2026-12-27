@@ -285,7 +285,7 @@ blur_popups = false
 backdrop_effect = "glass"
 CONFIG
 "$UMBRIEL" msg config-reload > /dev/null
-POPUP_FILL_COLOR=0x80800000 "$UMBRIEL_POPUP_CLIENT" --unmap-on-close > "$UMBRIEL_RUNTIME_DIR/inherited-popup.log" 2>&1 &
+POPUP_FILL_COLOR=0x80800000 POPUP_INPUT_INSET=20 "$UMBRIEL_POPUP_CLIENT" --unmap-on-close > "$UMBRIEL_RUNTIME_DIR/inherited-popup.log" 2>&1 &
 await_lines "$UMBRIEL_RUNTIME_DIR/inherited-popup.log" ready 1
 grim "$IMAGE"
 read -r px py popup_id < <("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "popup-focus-regression") | "\(.x) \(.y) \(.id)"')
@@ -303,6 +303,10 @@ for state in enabled excluded off restored removed; do
   grim "$IMAGE"
   if [[ $state == enabled || $state == restored ]]; then
     assert_region_rgb "$IMAGE" "3x3+$px+$py" 213 42 59 "popup $state"
+    # The same translucent fill in the shadow margin should show the unfiltered parent.
+    assert_region_rgb "$IMAGE" "3x3+$((px - 30))+$py" 170 59 85 "popup margin $state"
+    # Inside the inset body, the rounded top-left corner must also exclude the shader.
+    assert_region_rgb "$IMAGE" "2x2+$((px - 19))+$((py - 9))" 170 59 85 "popup corner $state"
   else
     assert_region_rgb "$IMAGE" "3x3+$px+$py" 170 59 85 "popup $state"
   fi

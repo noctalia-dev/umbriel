@@ -56,6 +56,7 @@ namespace {
     Buffer popupBuffer;
     int popupWidth = kPopupWidth;
     int popupHeight = kPopupHeight;
+    int popupInputInset = 0;
     uint32_t windowFill = kWindowFill;
     uint32_t popupFill = kPopupFill;
     bool mapped = false;
@@ -94,6 +95,13 @@ namespace {
     // Toolkits set an explicit window geometry, which outlives the surface's unmap; without one the compositor
     // derives the box from the buffer and forgets it with the buffer.
     xdg_surface_set_window_geometry(state.popupXdgSurface, 0, 0, state.popupWidth, state.popupHeight);
+    const int inset = state.popupInputInset;
+    if (inset > 0 && 2 * inset < std::min(state.popupWidth, state.popupHeight)) {
+      wl_region* input = wl_compositor_create_region(state.compositor);
+      wl_region_add(input, inset, inset, state.popupWidth - 2 * inset, state.popupHeight - 2 * inset);
+      wl_surface_set_input_region(state.popupSurface, input);
+      wl_region_destroy(input);
+    }
     wl_surface_attach(state.popupSurface, state.popupBuffer.resource, 0, 0);
     wl_surface_damage_buffer(state.popupSurface, 0, 0, state.popupWidth, state.popupHeight);
     wl_surface_commit(state.popupSurface);
@@ -344,6 +352,7 @@ int main(int argc, char** argv) {
   state.unmapOnClose = argc > 1 && std::strcmp(argv[1], "--unmap-on-close") == 0;
   state.popupWidth = envSize("POPUP_WIDTH", kPopupWidth);
   state.popupHeight = envSize("POPUP_HEIGHT", kPopupHeight);
+  state.popupInputInset = envSize("POPUP_INPUT_INSET", 0);
   state.windowFill = envColor("FILL_COLOR", kWindowFill);
   state.popupFill = envColor("POPUP_FILL_COLOR", kPopupFill);
   state.display = wl_display_connect(nullptr);
