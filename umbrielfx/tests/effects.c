@@ -1758,9 +1758,9 @@ static bool shape_preserving_border_shadow(struct fixture* fixture, struct fx_ef
 
 // Reads the green level of every pixel of a white window at (4,4)-(12,12) with a black shadow on a white scene, so
 // anything below 255 is shadow showing. `program` casts the shadow from what the window draws; NULL keeps the
-// analytic one. `content_alpha` below 1 makes the content inside the window's opaque 1 px border translucent.
+// analytic one. `border_width` is the width of the opaque border around content of `content_alpha`.
 static bool shadow_levels(
-    struct fixture* fixture, struct fx_effect_shader* program, int radius, float content_alpha,
+    struct fixture* fixture, struct fx_effect_shader* program, int radius, int border_width, float content_alpha,
     uint8_t levels[TEST_HEIGHT][TEST_WIDTH]
 ) {
   struct wlr_swapchain* swapchain = create_swapchain(fixture);
@@ -1779,16 +1779,17 @@ static bool shadow_levels(
   );
   struct wlr_scene_tree* window = wlr_scene_tree_create(&scene->tree);
   wlr_scene_node_set_position(&window->node, 4, 4);
-  if (content_alpha < 1) {
-    struct wlr_scene_rect* inner = wlr_scene_rect_create(window, 6, 6, content);
-    wlr_scene_node_set_position(&inner->node, 1, 1);
+  const int inner_size = 8 - 2 * border_width;
+  struct wlr_scene_rect* inner = wlr_scene_rect_create(window, inner_size, inner_size, content);
+  wlr_scene_node_set_position(&inner->node, border_width, border_width);
+  wlr_scene_rect_set_corner_radius(inner, radius);
+  if (border_width > 0) {
     struct wlr_scene_border* border = wlr_scene_border_create(window, white, white);
     wlr_scene_border_set_geometry(
-        border, 8, 8, 1, 0, (struct clipped_region){.area = {1, 1, 6, 6}}, (struct fx_corner_radii){0},
-        (struct fx_corner_radii){0}
+        border, 8, 8, border_width, 0,
+        (struct clipped_region){.area = {border_width, border_width, inner_size, inner_size}},
+        (struct fx_corner_radii){0}, (struct fx_corner_radii){0}
     );
-  } else {
-    wlr_scene_rect_set_corner_radius(wlr_scene_rect_create(window, 8, 8, white), radius);
   }
   if (program != NULL) {
     struct fx_animation_parameters parameters = {.progress = 1, .linear_progress = 1, .direction = 1};
@@ -1815,7 +1816,8 @@ static bool shadow_levels(
 }
 
 // A cast shadow reaches under the antialiased pixels of a rounded corner like the analytic one, instead of leaving
-// the background showing through them, and never shows through a translucent window, not even beside its border.
+// the background showing through them, and never shows through a translucent window, not even beside its border or,
+// when it has none, along its edge.
 static bool test_cast_shadow_edge(struct fixture* fixture) {
   struct fx_effect_shader* program = fx_effect_shader_create(
       fixture->renderer, FX_EFFECT_ANIMATION, "vec4 animation(vec2 uv) { return umbriel_sample(uv); }", "cast-shadow"
@@ -1824,7 +1826,7 @@ static bool test_cast_shadow_edge(struct fixture* fixture) {
     return false;
   }
   uint8_t analytic[TEST_HEIGHT][TEST_WIDTH], cast[TEST_HEIGHT][TEST_WIDTH];
-  bool ok = shadow_levels(fixture, NULL, 4, 1, analytic) && shadow_levels(fixture, program, 4, 1, cast);
+  bool ok = shadow_levels(fixture, NULL, 4, 0, 1, analytic) && shadow_levels(fixture, program, 4, 0, 1, cast);
   int edges = 0;
   for (int y = 4; ok && y < 12; y++) {
     for (int x = 4; ok && x < 12; x++) {
@@ -1838,16 +1840,18 @@ static bool test_cast_shadow_edge(struct fixture* fixture) {
   }
   ok = ok && check(edges >= 4, "the analytic shadow shows under the corners");
 
-  ok = ok && shadow_levels(fixture, program, 0, 0.5F, cast);
-  for (int y = 4; ok && y < 12; y++) {
-    for (int x = 4; ok && x < 12; x++) {
-      if (cast[y][x] < 253) {
-        fprintf(stderr, "  (%d,%d) level %u\n", x, y, cast[y][x]);
-        ok = check(false, "a cast shadow does not show through a translucent window");
+  for (int border_width = 0; ok && border_width <= 1; border_width++) {
+    ok = shadow_levels(fixture, program, 0, border_width, 0.5F, cast);
+    for (int y = 4; ok && y < 12; y++) {
+      for (int x = 4; ok && x < 12; x++) {
+        if (cast[y][x] < 253) {
+          fprintf(stderr, "  border %d, (%d,%d) level %u\n", border_width, x, y, cast[y][x]);
+          ok = check(false, "a cast shadow does not show through a translucent window");
+        }
       }
     }
+    ok = ok && check(cast[8][3] < 235, "the translucent window casts a shadow");
   }
-  ok = ok && check(cast[8][3] < 235, "the translucent window casts a shadow");
   fx_effect_shader_unref(program);
   return ok;
 }
