@@ -1049,13 +1049,11 @@ namespace umbriel {
   }
 
   uint32_t Cursor::hoverResizeEdges(View* view) const {
-    if (view == nullptr) {
-      return 0;
+    // Mod+right on an attached utility resizes the window it belongs to.
+    if (view->attachedUtility()) {
+      view = view->placementRoot();
     }
-    if (view->floating()) {
-      return view->sceneTree() != nullptr ? floatResizeEdges(view) : 0;
-    }
-    return tiledResizeEdges(view, m_cursor->x, m_cursor->y);
+    return view->tiled() ? tiledResizeEdges(view, m_cursor->x, m_cursor->y) : floatResizeEdges(view);
   }
 
 } // namespace umbriel
