@@ -15,9 +15,9 @@
 // UNMAPPED_SUBSURFACE adds an unbuffered child at (-200, -200), as Firefox does.
 // HOLD_SIZE keeps the default dimensions while acknowledging configures, exposing compositor-only resize scaling.
 // TITLE_AFTER_CONFIGURE sets the opening title after the first configure and before committing the first buffer.
+// RESIZE_BEFORE_MAP uses the default dimensions for that first buffer, then follows later configures normally.
 // TRANSIENT_FOREIGN_HANDLE=<handle> parents this toplevel to another client's exported toplevel before its initial
 // commit, the way a portal dialog is parented.
-// RESIZE_BEFORE_MAP uses the default dimensions for that first buffer, then follows later configures normally.
 
 #include "fractional-scale-v1-client-protocol.h"
 #include "parse_ints.h"
