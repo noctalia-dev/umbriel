@@ -209,8 +209,9 @@ namespace umbriel {
       return;
     }
     // Keep serving device-pause events until the incoming backend owns the seat.
-    // Manager death or a hung successor must never prevent compositor teardown.
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+    // Allow the login manager to finish session preparation and wait for compositor
+    // readiness. The peer normally releases us sooner or disconnects on failure.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(40);
     pollfd peer{.fd = m_socket, .events = POLLIN, .revents = 0};
     while (std::chrono::steady_clock::now() < deadline) {
       const auto result = poll(&peer, 1, 0);
