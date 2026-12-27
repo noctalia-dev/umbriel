@@ -9,6 +9,7 @@
 #include "output/hdr_transition.h"
 #include "output/page_flip_retry.h"
 #include "output/scanout_surface.h"
+#include "output/session_handoff.h"
 #include "output/vrr_transition.h"
 #include "scene/effect_audio.h"
 #include "scene/effect_selection.h"
@@ -29,7 +30,6 @@ struct wlr_output_head_v1_state;
 struct wlr_buffer;
 struct wlr_output_layout_output;
 struct wlr_scene_rect;
-struct wlr_scene_buffer;
 struct wlr_scene_output;
 struct wlr_scene_output_state_options;
 struct wlr_scene_optimized_blur;
@@ -70,6 +70,7 @@ namespace umbriel {
     // Drive all outputs together under a single shutdown deadline.
     [[nodiscard]] bool advanceHandoff();
     void finishHandoff();
+    void placeStartupFrame(const wlr_output_state* pending = nullptr) const;
     wlr_scene_output* sceneOutput() const { return m_sceneOutput; }
     // Create an opaque scene mask matching a pending configured state. The
     // caller owns the returned node and must keep it through the commit.
@@ -329,7 +330,7 @@ namespace umbriel {
     std::string m_resolvedColorProfile = "none";
     bool m_sdrGamutResolved = false;
     wlr_scene_output* m_sceneOutput = nullptr;
-    wlr_scene_buffer* m_startupFrame = nullptr;
+    StartupFrame m_startupFrame;
     wlr_scene_tree* m_layerTrees[kLayerCount]{};
     wlr_scene_tree* m_layerPopupTrees[kLayerCount]{};
     wlr_scene_tree* m_viewRoot = nullptr;

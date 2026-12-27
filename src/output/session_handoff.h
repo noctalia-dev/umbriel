@@ -5,7 +5,8 @@
 #include <string_view>
 
 struct wl_event_loop;
-struct wlr_scene_buffer;
+struct wlr_box;
+struct wlr_scene_node;
 struct wlr_scene_tree;
 struct wlr_output;
 struct wlr_render_pass;
@@ -13,6 +14,15 @@ struct wlr_renderer;
 struct wlr_texture;
 
 namespace umbriel {
+  struct StartupFrame {
+    wlr_scene_node* node = nullptr;
+    // The scene can release the source buffer after uploading its texture.
+    int imageWidth = 0;
+    int imageHeight = 0;
+
+    void place(const wlr_box& box) const;
+  };
+
   // A login manager supplies only public, opaque pixels. No session surfaces cross this connection.
   class SessionHandoff {
   public:
@@ -26,8 +36,7 @@ namespace umbriel {
     void ready();
     void prepareExit();
     void retire(wl_event_loop* loop);
-    wlr_scene_buffer* startupFrame(wlr_scene_tree* tree, std::string_view connector) const;
-    static void resize(wlr_scene_buffer* node, int width, int height);
+    StartupFrame startupFrame(wlr_scene_tree* tree, std::string_view connector) const;
     wlr_texture* exitFrame(wlr_renderer* renderer, std::string_view connector) const;
     static void draw(wlr_render_pass* pass, wlr_texture* texture, wlr_output& output);
 

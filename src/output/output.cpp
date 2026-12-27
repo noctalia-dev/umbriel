@@ -324,8 +324,8 @@ namespace umbriel {
         wl_event_loop_add_timer(wl_display_get_event_loop(m_server->display()), onDirectScanoutTimer, this);
 
     m_startupFrame = server.m_handoff.startupFrame(&server.scene()->tree, output->name);
-    if (m_startupFrame) {
-      wlr_scene_node_place_above(&m_startupFrame->node, &server.m_backdrop->node);
+    if (m_startupFrame.node) {
+      wlr_scene_node_place_above(m_startupFrame.node, &server.m_backdrop->node);
     }
     applyCursorConfig();
     m_desktopEnabled = m_server->initialOutputEnabled(*this);
@@ -959,6 +959,12 @@ namespace umbriel {
     wlr_scene_output_set_hdr_white_point(m_sceneOutput, white.data());
   }
 
+  void Output::placeStartupFrame(const wlr_output_state* pending) const {
+    if (m_startupFrame.node) {
+      m_startupFrame.place(pending ? pendingSceneBox(*m_output, *pending, *m_sceneOutput) : layoutBox());
+    }
+  }
+
   wlr_scene_rect* Output::createConfiguredFrameMask(const wlr_output_state& state) const {
     const wlr_box box = pendingSceneBox(*m_output, state, *m_sceneOutput);
     if (box.width <= 0 || box.height <= 0) {
@@ -1366,11 +1372,9 @@ namespace umbriel {
       }
     }
 
-    if (m_startupFrame && secureMask && m_startupFrame->node.parent == secureMask->node.parent) {
-      const auto box = pendingSceneBox(*m_output, frameState, *m_sceneOutput);
-      wlr_scene_node_set_position(&m_startupFrame->node, box.x, box.y);
-      SessionHandoff::resize(m_startupFrame, box.width, box.height);
-      wlr_scene_node_place_above(&m_startupFrame->node, &secureMask->node);
+    if (m_startupFrame.node && secureMask && m_startupFrame.node->parent == secureMask->node.parent) {
+      placeStartupFrame(&frameState);
+      wlr_scene_node_place_above(m_startupFrame.node, &secureMask->node);
     }
     const int captureLocks = externalRenderLocks();
     wlr_scene_output_state_options sceneOptions{};
@@ -1395,8 +1399,8 @@ namespace umbriel {
         }
     );
     if (secureMask != nullptr) {
-      if (m_startupFrame && m_startupFrame->node.parent == secureMask->node.parent) {
-        wlr_scene_node_place_above(&m_startupFrame->node, &m_server->m_backdrop->node);
+      if (m_startupFrame.node && m_startupFrame.node->parent == secureMask->node.parent) {
+        wlr_scene_node_place_above(m_startupFrame.node, &m_server->m_backdrop->node);
       }
       wlr_scene_node_destroy(&secureMask->node);
     }
@@ -1862,8 +1866,8 @@ namespace umbriel {
   }
 
   Output::~Output() {
-    if (m_startupFrame) {
-      wlr_scene_node_destroy(&m_startupFrame->node);
+    if (m_startupFrame.node) {
+      wlr_scene_node_destroy(m_startupFrame.node);
     }
     m_server->unregisterAnimatable(m_zoom.get());
     if (m_backgroundPopupUpdate.link.next != nullptr) {
@@ -1980,10 +1984,7 @@ namespace umbriel {
       return;
     }
 
-    if (m_startupFrame) {
-      wlr_scene_node_set_position(&m_startupFrame->node, m_sceneOutput->x, m_sceneOutput->y);
-      SessionHandoff::resize(m_startupFrame, outputArea.width, outputArea.height);
-    }
+    m_startupFrame.place({m_sceneOutput->x, m_sceneOutput->y, outputArea.width, outputArea.height});
     int physicalWidth = 0;
     int physicalHeight = 0;
     wlr_output_transformed_resolution(m_output, &physicalWidth, &physicalHeight);
@@ -2454,29 +2455,6 @@ namespace umbriel {
     m_handlingFrame = true;
 
     flushDirty();
-    if (m_startupFrame) {
-      if (m_server->loginSession()) {
-        // Keep only the public frame behind a managed greeter. A replacement
-        // client can take over without leaving the previous prompt on screen.
-        auto* blank = m_server->m_lockBlank;
-        if (blank->node.enabled && m_startupFrame->node.parent != blank->node.parent) {
-          wlr_scene_node_reparent(&m_startupFrame->node, blank->node.parent);
-          wlr_scene_node_place_above(&m_startupFrame->node, &blank->node);
-        }
-      } else if (std::ranges::any_of(m_server->layerSurfaces(), [this](const auto& layer) {
-                   // Background input regions can be transparent and map before the wallpaper.
-                   if (layer->output() != this || !layer->mapped()) {
-                     return false;
-                   }
-                   const auto* surface = layer->layerSurface();
-                   return surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND
-                       && surface->namespace_
-                       && std::string_view(surface->namespace_) == "pollen-wallpaper";
-                 })) {
-        wlr_scene_node_destroy(&m_startupFrame->node);
-        m_startupFrame = nullptr;
-      }
-    }
     if (m_hasDeferredMode) {
       m_hasDeferredMode = false;
       applyMode(m_deferredWidth, m_deferredHeight, m_deferredRefresh);
@@ -2515,6 +2493,30 @@ namespace umbriel {
     // Sample animations on this output's vblank cadence rather than when the frame event got dispatched, so event-loop
     // latency and other outputs' rendering do not make motion steps uneven.
     m_server->tickAnimations(latestVblankMsec());
+    if (m_startupFrame.node) {
+      if (m_server->loginSession()) {
+        // Keep only the public frame behind a managed greeter. A replacement
+        // client can take over without leaving the previous prompt on screen.
+        auto* blank = m_server->m_lockBlank;
+        if (blank->node.enabled && m_startupFrame.node->parent != blank->node.parent) {
+          wlr_scene_node_reparent(m_startupFrame.node, blank->node.parent);
+          wlr_scene_node_place_above(m_startupFrame.node, &blank->node);
+        }
+      } else if (std::ranges::any_of(m_server->layerSurfaces(), [this](const auto& layer) {
+                   // Keep the public frame behind the wallpaper until its opening fade finishes.
+                   // Other background layers can be transparent input regions.
+                   if (layer->output() != this || !layer->mapped() || layer->hasActiveAnimations()) {
+                     return false;
+                   }
+                   const auto* surface = layer->layerSurface();
+                   return surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND
+                       && surface->namespace_
+                       && std::string_view(surface->namespace_) == "pollen-wallpaper";
+                 })) {
+        wlr_scene_node_destroy(m_startupFrame.node);
+        m_startupFrame = {};
+      }
+    }
     // Live inputs are sampled for the target output's frame, not on the
     // producer's clock. Also push a final unavailable state on disconnect.
     if ((stampEffectTime && m_outputEffectsTimed) || (effectFrame && liveUniformsPending())) {

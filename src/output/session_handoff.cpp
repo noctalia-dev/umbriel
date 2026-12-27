@@ -136,15 +136,15 @@ namespace umbriel {
     }
   }
 
-  wlr_scene_buffer* SessionHandoff::startupFrame(wlr_scene_tree* tree, std::string_view connector) const {
+  StartupFrame SessionHandoff::startupFrame(wlr_scene_tree* tree, std::string_view connector) const {
     const auto frame = handoffImage({static_cast<const std::byte*>(m_data), m_size}, connector);
     if (!frame.pixels) {
-      return nullptr;
+      return {};
     }
     auto* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, frame.width, frame.height);
     if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
       cairo_surface_destroy(surface);
-      return nullptr;
+      return {};
     }
     const auto* src = static_cast<const uint32_t*>(frame.pixels);
     auto* dst = reinterpret_cast<uint32_t*>(cairo_image_surface_get_data(surface));
@@ -153,16 +153,18 @@ namespace umbriel {
     auto* buffer = createCairoBuffer(surface);
     auto* node = wlr_scene_buffer_create(tree, buffer);
     wlr_buffer_drop(buffer);
-    return node;
+    return {node ? &node->node : nullptr, frame.width, frame.height};
   }
 
-  void SessionHandoff::resize(wlr_scene_buffer* node, int width, int height) {
-    if (!node->buffer || width <= 0 || height <= 0) {
+  void StartupFrame::place(const wlr_box& box) const {
+    if (!node || box.width <= 0 || box.height <= 0) {
       return;
     }
-    const auto source = crop(node->buffer->width, node->buffer->height, width, height);
-    wlr_scene_buffer_set_source_box(node, &source);
-    wlr_scene_buffer_set_dest_size(node, width, height);
+    auto* buffer = wlr_scene_buffer_from_node(node);
+    const auto source = crop(imageWidth, imageHeight, box.width, box.height);
+    wlr_scene_node_set_position(node, box.x, box.y);
+    wlr_scene_buffer_set_source_box(buffer, &source);
+    wlr_scene_buffer_set_dest_size(buffer, box.width, box.height);
   }
 
   wlr_texture* SessionHandoff::exitFrame(wlr_renderer* renderer, std::string_view connector) const {

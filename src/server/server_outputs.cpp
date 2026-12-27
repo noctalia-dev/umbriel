@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <span>
 
 namespace umbriel {
 
@@ -1674,8 +1675,15 @@ namespace umbriel {
           || device->scale != state.scale
           || device->transform != state.transform;
     }
-    if (changed && !applyOutputManagerConfig(request.release(), false)) {
+    if (!changed) {
+      return;
+    }
+    if (!applyOutputManagerConfig(request.release(), false)) {
       kLog.warn("could not apply login display layout");
+    }
+    // Place all frames at the final origins, including moved heads and any rollback.
+    for (const auto& output : m_outputs) {
+      output->placeStartupFrame();
     }
   }
 
@@ -1721,6 +1729,18 @@ namespace umbriel {
       wlr_output_configuration_v1_send_failed(config);
       wlr_output_configuration_v1_destroy(config);
       return false;
+    }
+
+    if (loginSession()) {
+      // Keep every head for logical placement, but don't modeset a live display when only its neighbour changed.
+      const auto unchanged = std::ranges::partition(std::span(states, statesLen), [](const auto& state) {
+        return state.base.enabled != state.output->enabled
+            || (state.base.enabled && !outputStateMatchesCurrentBackend(state.base, *state.output));
+      });
+      for (auto& state : unchanged) {
+        wlr_output_state_finish(&state.base);
+      }
+      statesLen -= unchanged.size();
     }
 
     struct RequestedHead {
@@ -1783,6 +1803,9 @@ namespace umbriel {
             return false;
           }
           configuredFrameMasks.emplace_back(mask);
+        } else if (enabled && loginSession()) {
+          // The first frame at the new scale is rendered before the layout changes.
+          output->placeStartupFrame(&pending[i].base);
         }
         // This frame is built without the reveal pair, so resume native slide first.
         if (WorkspaceGroup* group = output->workspaceGroup()) {
@@ -1848,7 +1871,8 @@ namespace umbriel {
     wlr_output_swapchain_manager swapchainManager{};
     wlr_output_swapchain_manager_init(&swapchainManager, m_backend);
     bool swapchainManagerFinished = false;
-    bool ok = sleepingStateValid && wlr_output_swapchain_manager_prepare(&swapchainManager, states, statesLen);
+    bool ok = sleepingStateValid
+        && (statesLen == 0 || wlr_output_swapchain_manager_prepare(&swapchainManager, states, statesLen));
     bool commitAttempted = false;
     std::vector<BackendSnapshot> snapshots;
     std::vector<wlr_backend_output_state> rollbackStates;
@@ -1883,7 +1907,7 @@ namespace umbriel {
         // logical layout transaction is complete.
         m_deferOutputManagerConfig = true;
         commitAttempted = true;
-        ok = commitSceneStates(states, statesLen);
+        ok = statesLen == 0 || commitSceneStates(states, statesLen);
         if (ok) {
           wlr_output_swapchain_manager_apply(&swapchainManager);
         }
