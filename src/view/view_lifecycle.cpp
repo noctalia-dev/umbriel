@@ -1173,6 +1173,16 @@ namespace umbriel {
         targetOutput = scratchpadManager->presentationOutput(openingScratchpad, targetOutput);
       }
 
+      // Before map the view can still resolve to another output. Tell the client the scale of the output it opens on
+      // before its first configure: Wine converts its pixel size with that scale, and a correction after map leaves the
+      // window larger than its content. A dialog that will attach opens on its parent's output instead
+      // (output/opening_scale).
+      const View* attachParent = wantsAttach() ? shellParent() : nullptr;
+      Output* scaleOutput = attachParent != nullptr ? attachParent->currentOutput() : targetOutput;
+      if (scaleOutput != nullptr) {
+        forEachSurface(&Output::notifySurfaceScaleIter, scaleOutput);
+      }
+
       // With prefer_no_csd, floating windows are told they are tiled too, so client decorations drop the rounded
       // corners and shadows the border cannot follow.
       const bool tiledEdges = wantTiled || config().appearance.preferNoCsd;
