@@ -269,7 +269,9 @@ static bool render_animation_shadow(
       const struct fx_effect_shader* shader = effect->shaders[i];
       animated = shader != NULL
           && shader->renderer == pass->buffer->renderer
-          && (i == FX_SLOT_WINDOWS_OUT || !shader->shape_preserving);
+          && (i == FX_SLOT_WINDOWS_OUT || !shader->shape_preserving)
+          // A backdrop stays within the window's own shape.
+          && shader->kind != FX_EFFECT_BACKDROP;
     }
     if (animated) {
       break;
