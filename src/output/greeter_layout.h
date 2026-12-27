@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -26,7 +27,8 @@ namespace umbriel {
     const GreeterDisplay& display;
     wlr_output_mode* mode;
 
-    bool deferFirstFrame(const wlr_output& output) const;
+    bool matchesGeometry(const wlr_output& output, std::array<int, 2> position) const;
+    bool deferFirstFrame(const wlr_output& output, std::array<int, 2> position) const;
   };
   std::optional<GreeterHead>
   matchGreeterHead(const GreeterLayout& layout, const OutputIdentity& identity, wlr_output* output);

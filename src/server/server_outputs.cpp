@@ -12,7 +12,6 @@
 #include "lock/session_lock.h"
 #include "output/greeter_layout.h"
 #include "output/identity.h"
-#include "output/mode_selection.h"
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/hint_rect.h"
@@ -1661,11 +1660,7 @@ namespace umbriel {
       state.scale = static_cast<float>(saved.scale);
       state.transform = static_cast<wl_output_transform>(saved.transform);
       const auto box = output->layoutBox();
-      changed |= !liveModeMatches(*device, state.mode)
-          || box.x != state.x
-          || box.y != state.y
-          || device->scale != state.scale
-          || device->transform != state.transform;
+      changed |= !match->matchesGeometry(*device, {box.x, box.y});
     }
     if (!changed) {
       return true;

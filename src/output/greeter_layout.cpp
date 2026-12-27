@@ -33,13 +33,21 @@ namespace umbriel {
     return GreeterHead{*saved, mode};
   }
 
-  bool GreeterHead::deferFirstFrame(const wlr_output& output) const {
+  bool GreeterHead::matchesGeometry(const wlr_output& output, std::array<int, 2> position) const {
+    return liveModeMatches(output, mode)
+        && output.transform == static_cast<wl_output_transform>(display.transform)
+        && output.scale == static_cast<float>(display.scale)
+        && position[0] == display.x
+        && position[1] == display.y;
+  }
+
+  bool GreeterHead::deferFirstFrame(const wlr_output& output, std::array<int, 2> position) const {
     // Keep an already lit connector on its boot buffer until the whole saved layout is validated.
     return output.enabled
         && output.current_mode
         && output.width > 0
         && output.height > 0
-        && (!display.enabled || !liveModeMatches(output, mode));
+        && (!display.enabled || !matchesGeometry(output, position));
   }
 
   std::optional<GreeterLayout> parseGreeterLayout(std::string_view contents) {

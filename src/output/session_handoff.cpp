@@ -95,15 +95,11 @@ namespace umbriel {
     char tag{};
     iovec part{&tag, 1};
     alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))]{};
-    msghdr packet{
-        .msg_name = nullptr,
-        .msg_namelen = 0,
-        .msg_iov = &part,
-        .msg_iovlen = 1,
-        .msg_control = control,
-        .msg_controllen = sizeof(control),
-        .msg_flags = 0
-    };
+    msghdr packet{};
+    packet.msg_iov = &part;
+    packet.msg_iovlen = 1;
+    packet.msg_control = control;
+    packet.msg_controllen = sizeof(control);
     const auto count = recvmsg(m_socket, &packet, MSG_CMSG_CLOEXEC);
     if (count < 0) {
       return;

@@ -332,7 +332,7 @@ namespace umbriel {
     m_desktopEnabled = m_server->initialOutputEnabled(*this);
     if (m_desktopEnabled && server.m_greeterLayout) {
       const auto head = matchGreeterHead(*server.m_greeterLayout, identity(), output);
-      m_pendingGreeterFrame = head && head->deferFirstFrame(*output);
+      m_pendingGreeterFrame = head && head->deferFirstFrame(*output, configuredPosition());
     }
     if (!m_pendingGreeterFrame && !applyConfiguredState()) {
       // Do not advertise a logical output whose initial backend enable failed.
