@@ -1,5 +1,6 @@
 #include "check.h"
 #include "output/greeter_layout.h"
+#include "output/identity.h"
 #include "output/mode_selection.h"
 
 // Pulls the C++ math headers in before `static` is defined away below.
@@ -67,6 +68,38 @@ y = 0
   CHECK(!umbriel::parseGreeterLayout(std::string(first).replace(first.find("true"), 4, "false")));
   CHECK(!umbriel::parseGreeterLayout(std::string(first).replace(first.find("1.25"), 4, "nan")));
   CHECK(!umbriel::parseGreeterLayout(std::string(first).replace(first.find("1.25"), 4, "5.0")));
+}
+
+UMBRIEL_TEST(loginWaitsForTheSavedTimingBeforeShowingTheFirstFrame) {
+  wlr_output output{};
+  wl_list_init(&output.modes);
+  auto boot = outputMode(1920, 1080, 60000, true);
+  auto saved = outputMode(1920, 1080, 164917);
+  addMode(output, boot);
+  addMode(output, saved);
+  output.enabled = true;
+  output.width = boot.width;
+  output.height = boot.height;
+  output.current_mode = &boot;
+  const umbriel::OutputIdentity identity{"DP-2", "HP", "Panel", "42"};
+  umbriel::GreeterLayout layout{
+      {.name = "DP-2", .monitor = "HP Panel 42", .enabled = true, .width = 1920, .height = 1080, .refresh = 164917}
+  };
+  const auto head = umbriel::matchGreeterHead(layout, identity, &output);
+  CHECK(head && head->mode == &saved && head->deferFirstFrame(output));
+  output.current_mode = &saved;
+  CHECK(!head->deferFirstFrame(output));
+  output.current_mode = &boot;
+  output.enabled = false;
+  CHECK(!head->deferFirstFrame(output));
+  output.enabled = true;
+  layout.front().refresh = 165000;
+  CHECK(!umbriel::matchGreeterHead(layout, identity, &output));
+  layout.front().enabled = false;
+  const auto off = umbriel::matchGreeterHead(layout, identity, &output);
+  CHECK(off && off->mode == nullptr && off->deferFirstFrame(output));
+  layout.front().monitor = "HP Panel 43";
+  CHECK(!umbriel::matchGreeterHead(layout, identity, &output));
 }
 
 UMBRIEL_TEST(loginRetainsAnAdvertisedLiveTimingWithPreferredFallback) {

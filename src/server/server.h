@@ -9,6 +9,7 @@
 #include "lock/greeter_process.h"
 #include "output/connector_hdr_state.h"
 #include "output/enable_overrides.h"
+#include "output/greeter_layout.h"
 #include "output/session_handoff.h"
 #include "scene/border_rect.h"
 #include "scene/effect_registry.h"
@@ -520,7 +521,7 @@ namespace umbriel {
 
   private:
     bool startBackend();
-    void applyGreeterLayout();
+    bool applyGreeterLayout(const GreeterLayout& layout);
     void inputCaptureStateChanged(bool active);
     void updateBackdrop();
     static void onSessionActive(wl_listener* listener, void* data);
@@ -842,6 +843,7 @@ namespace umbriel {
     bool m_nested = false;
     bool m_stopping = false;
     bool m_loginSession = false;
+    std::optional<GreeterLayout> m_greeterLayout;
     bool m_applicationScopesRequired = false;
     bool m_sessionShutdownAvailable = false;
     bool m_sessionExitRequested = false;

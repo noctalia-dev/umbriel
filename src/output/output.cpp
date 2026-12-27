@@ -13,6 +13,7 @@
 #include "output/format_sequence.h"
 #include "output/frame_schedule.h"
 #include "output/gamma_transition.h"
+#include "output/greeter_layout.h"
 #include "output/handoff.h"
 #include "output/hdr_format.h"
 #include "output/hdr_metadata.h"
@@ -329,7 +330,11 @@ namespace umbriel {
     }
     applyCursorConfig();
     m_desktopEnabled = m_server->initialOutputEnabled(*this);
-    if (!applyConfiguredState()) {
+    if (m_desktopEnabled && server.m_greeterLayout) {
+      const auto head = matchGreeterHead(*server.m_greeterLayout, identity(), output);
+      m_pendingGreeterFrame = head && head->deferFirstFrame(*output);
+    }
+    if (!m_pendingGreeterFrame && !applyConfiguredState()) {
       // Do not advertise a logical output whose initial backend enable failed.
       // Keeping it disabled lets a later output-enable action retry the commit.
       m_desktopEnabled = false;
@@ -957,6 +962,14 @@ namespace umbriel {
         control != nullptr ? control->table : nullptr, control != nullptr ? control->ramp_size : 0
     );
     wlr_scene_output_set_hdr_white_point(m_sceneOutput, white.data());
+  }
+
+  void Output::finishGreeterLayout(bool applied) {
+    if (m_pendingGreeterFrame && !applied && !applyOutputState()) {
+      kLog.warn("output '{}': could not apply automatic login mode", m_output->name);
+    }
+    m_pendingGreeterFrame = false;
+    placeStartupFrame();
   }
 
   void Output::placeStartupFrame(const wlr_output_state* pending) const {

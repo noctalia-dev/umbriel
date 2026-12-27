@@ -5,7 +5,12 @@
 #include <string_view>
 #include <vector>
 
+struct wlr_output;
+struct wlr_output_mode;
+
 namespace umbriel {
+  struct OutputIdentity;
+
   struct GreeterDisplay {
     std::string name;
     std::string monitor;
@@ -17,6 +22,14 @@ namespace umbriel {
   };
 
   using GreeterLayout = std::vector<GreeterDisplay>;
+  struct GreeterHead {
+    const GreeterDisplay& display;
+    wlr_output_mode* mode;
+
+    bool deferFirstFrame(const wlr_output& output) const;
+  };
+  std::optional<GreeterHead>
+  matchGreeterHead(const GreeterLayout& layout, const OutputIdentity& identity, wlr_output* output);
   std::optional<GreeterLayout> parseGreeterLayout(std::string_view contents);
   std::optional<GreeterLayout> readGreeterLayout(const char* path);
 } // namespace umbriel

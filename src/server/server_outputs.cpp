@@ -1627,64 +1627,54 @@ namespace umbriel {
     wlr_output_manager_v1_set_configuration(m_outputManager, cfg);
   }
 
-  void Server::applyGreeterLayout() {
-    const auto layout = readGreeterLayout(std::getenv("UMBRIEL_GREETER_OUTPUTS"));
-    unsetenv("UMBRIEL_GREETER_OUTPUTS");
-    if (!layout || layout->size() != m_outputs.size()) {
-      return;
+  bool Server::applyGreeterLayout(const GreeterLayout& layout) {
+    if (layout.size() != m_outputs.size()) {
+      return false;
     }
     std::unique_ptr<wlr_output_configuration_v1, decltype(&wlr_output_configuration_v1_destroy)> request(
         wlr_output_configuration_v1_create(), wlr_output_configuration_v1_destroy
     );
     if (!request) {
-      return;
+      return false;
     }
     bool changed = false;
     for (const auto& output : m_outputs) {
-      const auto identity = output->identity();
-      const auto saved = std::ranges::find(*layout, identity.connector, &GreeterDisplay::name);
-      const bool identified = !identity.make.empty() || !identity.model.empty() || !identity.serial.empty();
-      if (saved == layout->end() || saved->monitor != (identified ? outputDescriptor(identity) : "")) {
-        return;
-      }
       auto* device = output->wlr();
+      const auto match = matchGreeterHead(layout, output->identity(), device);
+      if (!match) {
+        return false;
+      }
       auto* head = wlr_output_configuration_head_v1_create(request.get(), device);
       if (!head) {
-        return;
+        return false;
       }
-      changed |= saved->enabled != output->desktopEnabled();
-      head->state.enabled = saved->enabled;
-      if (!saved->enabled) {
+      const auto& saved = match->display;
+      changed |= saved.enabled != output->desktopEnabled();
+      head->state.enabled = saved.enabled;
+      if (!saved.enabled) {
         continue;
       }
-      const OutputMode timing{.width = saved->width, .height = saved->height, .refreshMHz = saved->refresh};
-      auto* mode = selectOutputMode(device, timing);
-      if (!mode || mode->refresh != saved->refresh) {
-        return;
-      }
       auto& state = head->state;
-      state.mode = mode;
-      state.x = saved->x;
-      state.y = saved->y;
-      state.scale = static_cast<float>(saved->scale);
-      state.transform = static_cast<wl_output_transform>(saved->transform);
+      state.mode = match->mode;
+      state.x = saved.x;
+      state.y = saved.y;
+      state.scale = static_cast<float>(saved.scale);
+      state.transform = static_cast<wl_output_transform>(saved.transform);
       const auto box = output->layoutBox();
-      changed |= !liveModeMatches(*device, mode)
+      changed |= !liveModeMatches(*device, state.mode)
           || box.x != state.x
           || box.y != state.y
           || device->scale != state.scale
           || device->transform != state.transform;
     }
     if (!changed) {
-      return;
+      return true;
     }
     if (!applyOutputManagerConfig(request.release(), false)) {
       kLog.warn("could not apply login display layout");
+      return false;
     }
-    // Place all frames at the final origins, including moved heads and any rollback.
-    for (const auto& output : m_outputs) {
-      output->placeStartupFrame();
-    }
+    return true;
   }
 
   bool Server::initialOutputEnabled(const Output& output) {

@@ -1033,6 +1033,8 @@ namespace umbriel {
 
   bool Server::startGreeter(const char* executable) {
     m_loginSession = true;
+    m_greeterLayout = readGreeterLayout(std::getenv("UMBRIEL_GREETER_OUTPUTS"));
+    unsetenv("UMBRIEL_GREETER_OUTPUTS");
     wl_display_set_global_filter(
         m_display,
         [](const wl_client*, const wl_global* global, void*) {
@@ -1046,7 +1048,6 @@ namespace umbriel {
     if (!startBackend()) {
       return false;
     }
-    applyGreeterLayout();
     m_startTime = std::chrono::steady_clock::now();
     // session/session_lock: a one-shot greeter still signals success by exiting.
     const char* recovery = std::getenv("UMBRIEL_GREETER_RECOVERY");
@@ -1066,6 +1067,13 @@ namespace umbriel {
       return false;
     }
     m_backendManager->markStarted();
+    if (m_greeterLayout) {
+      const bool applied = applyGreeterLayout(*m_greeterLayout);
+      m_greeterLayout.reset();
+      for (const auto& output : m_outputs) {
+        output->finishGreeterLayout(applied);
+      }
+    }
     if (m_handoff.connected() && (!m_session->active || std::ranges::none_of(m_outputs, [](const auto& output) {
           return output->wlr() && output->wlr()->enabled;
         }))) {

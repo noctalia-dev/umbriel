@@ -71,6 +71,7 @@ namespace umbriel {
     [[nodiscard]] bool advanceHandoff();
     void finishHandoff();
     void placeStartupFrame(const wlr_output_state* pending = nullptr) const;
+    void finishGreeterLayout(bool applied);
     wlr_scene_output* sceneOutput() const { return m_sceneOutput; }
     // Create an opaque scene mask matching a pending configured state. The
     // caller owns the returned node and must keep it through the commit.
@@ -331,6 +332,7 @@ namespace umbriel {
     bool m_sdrGamutResolved = false;
     wlr_scene_output* m_sceneOutput = nullptr;
     StartupFrame m_startupFrame;
+    bool m_pendingGreeterFrame = false;
     wlr_scene_tree* m_layerTrees[kLayerCount]{};
     wlr_scene_tree* m_layerPopupTrees[kLayerCount]{};
     wlr_scene_tree* m_viewRoot = nullptr;
