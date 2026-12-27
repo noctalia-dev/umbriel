@@ -279,6 +279,20 @@ UMBRIEL_TEST(expelRestoresExtentRememberedBeforeALaterResize) {
   CHECK_EQ(fixture.layout.columns()[1].widthFrac, 1.0 / 3);
 }
 
+UMBRIEL_TEST(rowLeftAloneRemembersItsResizedColumn) {
+  Fixture fixture;
+  fixture.addColumns(2);
+  CHECK(fixture.layout.setWidthFraction(0, 1.0 / 3));
+  CHECK(fixture.layout.setWidthFraction(1, 1.0 / 3));
+  CHECK(fixture.layout.consumeFrom(stub(0), 1));
+  CHECK(fixture.layout.expel(stub(1), 1));
+  CHECK(fixture.layout.setWidthFraction(0, 0.6));
+  CHECK(fixture.layout.consumeFrom(stub(0), 1));
+  CHECK(fixture.layout.expel(stub(0), 1));
+
+  CHECK_EQ(fixture.layout.columns()[1].widthFrac, 0.6);
+}
+
 UMBRIEL_TEST(expelWithoutRememberedExtentInheritsSourceWidth) {
   Fixture fixture;
   fixture.addColumns(1);

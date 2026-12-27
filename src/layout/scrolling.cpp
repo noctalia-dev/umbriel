@@ -70,16 +70,6 @@ namespace umbriel {
       return column.savedWidthFrac > 0.0 ? column.savedWidthFrac : column.widthFrac;
     }
 
-    // Rows already in a destination remember the width it had before another row joined it.
-    void rememberUnsetExtents(Column& column, double extent) {
-      ensureRememberedExtentCount(column);
-      for (double& remembered : column.rememberedScrollingExtents) {
-        if (remembered <= 0.0) {
-          remembered = extent;
-        }
-      }
-    }
-
     // A column's per-row vectors change together, and its tab selection follows its view through every change.
     struct ErasedRow {
       double heightWeight = 1.0;
@@ -94,6 +84,10 @@ namespace umbriel {
     ) {
       ensureWeightCount(column);
       ensureRememberedExtentCount(column);
+      // A row alone in its column remembers the column's extent from before another row joins it.
+      if (column.views.size() == 1) {
+        column.rememberedScrollingExtents.front() = normalExtent(column);
+      }
       row = std::min(row, column.views.size());
       const auto at = static_cast<std::ptrdiff_t>(row);
       column.views.insert(column.views.begin() + at, view);
@@ -513,7 +507,7 @@ namespace umbriel {
     for (int i = 0; i < columnIndex; ++i) {
       // A full-width column keeps its normal slot, so toggling it does not re-round the columns after it.
       const Column& earlier = m_columns[static_cast<size_t>(i)];
-      slotStart += (earlier.savedWidthFrac > 0.0 ? earlier.savedWidthFrac : earlier.widthFrac) * slotExtent;
+      slotStart += normalExtent(earlier) * slotExtent;
     }
     const double slotEnd = slotStart + column.widthFrac * slotExtent;
     int width = static_cast<int>(std::lround(slotEnd) - std::lround(slotStart)) - gap;
@@ -740,7 +734,6 @@ namespace umbriel {
     // Joining a tab group adds no unit, so only a row of its own claims the column's free space. Its old weight was a
     // share of another column, so it joins as a new window does.
     const JoinPoint join = joinPoint(destination);
-    rememberUnsetExtents(destination, normalExtent(destination));
     const double insertedWeight =
         join.group ? erased.heightWeight : claimInsertWeight(destination, static_cast<int>(join.row), 1.0);
     insertRow(destination, join.row, view, insertedWeight, rememberedExtent, join.group);
@@ -775,7 +768,6 @@ namespace umbriel {
       }
     }
     Column& destination = m_columns[static_cast<size_t>(destinationColumn)];
-    rememberUnsetExtents(destination, normalExtent(destination));
     // The focused row's place in the stack is the anchor: a tab takes the pulled window beside it as another tab, and
     // any other row takes it as the row directly below. Focus stays where it was either way.
     const int focusRow = rowOf(view);
