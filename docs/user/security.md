@@ -18,6 +18,8 @@ You can still run an independent `ext-session-lock-v1` locker when there is no m
 
 The login compositor keeps an active display mode when the monitor still advertises it, with the preferred mode as a fallback. It keeps diagnostics off the login terminal. Redirect standard error to a log or the journal to inspect startup. On a normal shutdown, Umbriel presents a black frame on each active display before handing it back. The login manager or session controller can still bring up the text console between sessions.
 
+For a saved display layout, the login manager can set `UMBRIEL_GREETER_OUTPUTS` to an absolute path to a root-owned TOML snapshot before starting the login compositor. The file must be a regular file, at most 64 KiB, with no group or other write access. Use one `[[display]]` table per connected monitor. Each table contains the connector `name`, `monitor` (the `config_name` from `umbriel outputs --json`, or an empty string), `enabled`, pixel `width` and `height`, `refresh_mhz`, logical `x` and `y`, `scale` and the Wayland `transform` number (0 to 7). The login compositor ignores the snapshot if monitors or advertised timings no longer match, the data is invalid or all displays would be disabled. It reads the layout once before starting the private client.
+
 ## X11 desktop input
 
 X11 applications can request control of the pointer and keyboard through XTest. Steam uses this for its desktop controller mappings. Umbriel receives these requests through its native EIS backend and asks for permission before allowing desktop input.
