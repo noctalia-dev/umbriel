@@ -153,7 +153,7 @@ namespace umbriel {
     entry.requested = Clock::now();
     if (resolveExecutable(kHelper).empty()) {
       if (!m_warnedMissing) {
-        kLog.warn("{} not found on PATH; windows without their own icon show a generic one", kHelper);
+        kLog.warn("{} not found on PATH; only icons supplied by windows are available", kHelper);
         m_warnedMissing = true;
       }
       return;
@@ -209,7 +209,7 @@ namespace umbriel {
       self.m_received += static_cast<size_t>(count);
     }
     self.finish(self.m_received == total);
-    self.m_overview.refreshSwitcherIcons();
+    self.m_overview.refreshAppIcons();
     return 0;
   }
 

@@ -505,16 +505,6 @@ namespace umbriel {
     card.box = inner;
   }
 
-  void Overview::refreshSwitcherIcons() {
-    if (!switching()) {
-      return;
-    }
-    const SceneUpdateBatch batch(m_server->scene());
-    for (const auto& tile : m_switcher->tiles) {
-      updateSwitchTile(*tile);
-    }
-  }
-
   void Overview::updateSwitchTile(SwitchTile& tile) {
     auto& s = *m_switcher;
     auto& card = tile.card;
@@ -526,13 +516,10 @@ namespace umbriel {
     const auto& box = tile.target;
     const double scale = std::max(1.0, std::ceil(static_cast<double>(s.output->wlr()->scale)));
     if (icons || cfg.showAppIcon) {
-      if (!m_appIcons) {
-        m_appIcons = std::make_unique<AppIcons>(*this, wl_display_get_event_loop(m_server->display()));
-      }
       const int size = icons ? std::max(1, pixels(box.width * 0.75)) : std::clamp(pixels(box.width * 0.12), 20, 60);
       const int x = icons ? (box.width - size) / 2 : tile.closeBox.x == 8 && !selected ? 10 : box.width - size - 10;
       const int y = icons ? (box.height - size) / 2 : card.box.height - size - 5;
-      auto* image = m_appIcons->get(view, pixels(size * scale), cfg.colorizeIcons);
+      auto* image = appIcons().get(view, pixels(size * scale), cfg.colorizeIcons);
       if (image != nullptr) {
         if (tile.icon == nullptr) {
           tile.icon = wlr_scene_buffer_create(card.tree, image);

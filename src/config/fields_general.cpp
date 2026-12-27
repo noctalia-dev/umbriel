@@ -254,6 +254,7 @@ namespace umbriel {
           boolean("all_workspaces", &S::allWorkspaces),
           boolean("all_outputs", &S::allOutputs),
           boolean("workspace_strip", &S::workspaceStrip),
+          boolean("show_app_icon", &S::showAppIcon),
       };
       using W = O::Switcher;
       static const registry::Choices<SwitcherStyle> styles{
