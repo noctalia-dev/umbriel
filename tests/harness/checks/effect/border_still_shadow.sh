@@ -32,9 +32,10 @@ GLSL
 readonly BASE="$UMBRIEL_RUNTIME_DIR/border-still-shadow-base.toml"
 cp "$UMBRIEL_CONFIG" "$BASE"
 
-# Selects `border` (empty for none) with `animated`, drawn by `shader`. `fade` makes closing windows fade out.
+# Selects `border` (empty for none) with `animated`, drawn by `shader`. `fade` makes closing windows fade out, and
+# `speed` scales umbriel_time.
 configure() {
-  local border=$1 animated=$2 shader=${3:-timed} fade=${4:-false}
+  local border=$1 animated=$2 shader=${3:-timed} fade=${4:-false} speed=${5:-1.0}
   cp "$BASE" "$UMBRIEL_CONFIG"
   cat >> "$UMBRIEL_CONFIG" <<EOF
 
@@ -65,6 +66,7 @@ kind = "border"
 shader = "$shader.glsl"
 padding = 14
 animated = $animated
+speed = $speed
 [[window_rule]]
 default_floating = true
 default_position = { x = 200, y = 120, anchor = "top_left" }
@@ -166,6 +168,11 @@ open_window still
 expect "a still border changed the window's shadow" "${plain[@]}"
 configure ring true
 expect "a reload to an animated border left the regular shadow" "${cast[@]}"
+close_window
+
+configure ring true timed false 0
+open_window stopped
+expect "a border with speed 0 changed the window's shadow" "${plain[@]}"
 close_window
 
 configure ring true ring
