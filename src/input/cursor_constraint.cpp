@@ -203,7 +203,7 @@ namespace umbriel {
     wlr_surface* surface = nullptr;
     double sx = 0;
     double sy = 0;
-    if (m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy) != view) {
+    if (m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy) != view) {
       return;
     }
     pixman_region32_t region{};
@@ -240,6 +240,9 @@ namespace umbriel {
   }
 
   void Cursor::warpToConstraintHint(wlr_pointer_constraint_v1* constraint) {
+    if (m_lockedMotion.selectionOrigin) {
+      return;
+    }
     const auto hint = constraintHintPosition(constraint);
     if (!hint) {
       return;
@@ -254,6 +257,7 @@ namespace umbriel {
   }
 
   void Cursor::forgetAbsoluteDevice(const wlr_input_device* device) {
+    forgetSwitcherPresses(device);
     m_lockedMotion.positions.erase(device);
     if (m_lockedMotion.positions.empty()) {
       m_lockedMotion.hintBeforeRelative.reset();

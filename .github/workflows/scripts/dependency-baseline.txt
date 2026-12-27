@@ -12,7 +12,6 @@ config -> layout
 config -> output
 config -> scene
 config -> view
-core -> scene
 input -> config
 input -> core
 input -> layer
@@ -66,7 +65,6 @@ scene -> core
 scene -> input
 scene -> output
 scene -> server
-scene -> view
 server -> config
 server -> core
 server -> input
@@ -129,6 +127,7 @@ src/output/output.cpp
 src/overview/mirrors.cpp
 src/overview/overview.cpp
 src/overview/spread.cpp
+src/overview/switcher.cpp
 src/scene/cheatsheet.cpp
 src/scene/config_banner.cpp
 src/scene/effect_registry.cpp

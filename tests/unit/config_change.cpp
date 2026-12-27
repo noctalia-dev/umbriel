@@ -26,6 +26,15 @@ UMBRIEL_TEST(anIdenticalConfigChangesNothing) {
   CHECK(!change.any());
 }
 
+UMBRIEL_TEST(combinedNativeBlurReloadRefreshesBothSceneAndChrome) {
+  const Config before;
+  Config after = before;
+  after.appearance.blur.includeTitleBar = true;
+  const auto effects = ConfigEffects::between(before, after);
+  CHECK(effects.sceneBlur);
+  CHECK(effects.viewChrome);
+}
+
 UMBRIEL_TEST(aFirstLoadReportsEverything) {
   const ConfigChange change = ConfigChange::everything();
   CHECK(change.any());
@@ -1079,6 +1088,21 @@ UMBRIEL_TEST(hdrPolicyTracksEligibilityForEachMode) {
   CHECK(umbriel::hdrEnabled(umbriel::HdrMode::Fullscreen, true, false));
 }
 
+UMBRIEL_TEST(shadowReloadRefreshesWindowAndShellSurfaces) {
+  const Config before;
+  Config after;
+  after.appearance.shadow.enabled = !before.appearance.shadow.enabled;
+  const auto toggled = ConfigEffects::between(before, after);
+  CHECK(toggled.viewChrome);
+  CHECK(toggled.layerEffects);
+
+  after.appearance.shadow = before.appearance.shadow;
+  after.colors.shadow[0] = 1.0F - before.colors.shadow[0];
+  const auto tinted = ConfigEffects::between(before, after);
+  CHECK(tinted.viewChrome);
+  CHECK(tinted.layerEffects);
+}
+
 UMBRIEL_TEST(blurRulesAndInputReachOnlyTheirConsumers) {
   const Config before;
 
@@ -1323,7 +1347,7 @@ UMBRIEL_TEST(ruleAnimationStyleOrEnablementChangeRepreparesAnimations) {
   before.windowRules.push_back(rule);
 
   Config styled = before;
-  styled.windowRules[0].animationWindowsInStyle = "fade";
+  styled.windowRules[0].animationWindowsInStyle = umbriel::WindowAnimationStyle::Fade;
   CHECK(ConfigEffects::between(before, styled).effects);
 
   Config enabled = before;

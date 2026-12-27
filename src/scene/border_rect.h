@@ -1,6 +1,6 @@
 #pragma once
 
-#include "view/border_ring.h"
+#include "scene/border_ring.h"
 
 #include <array>
 #include <vector>

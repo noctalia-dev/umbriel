@@ -172,6 +172,10 @@ Each window supports up to 63 simultaneously retained private capture sources an
 
 Larger capture buffers increase memory use, rendering and copying work, and may increase encoding work for window sharing. At scale 2.5 they contain 6.25 times as many pixels as a scale 1 capture of the same logical window. Applications that supply low-resolution buffers still have only that source detail. Idle capture sources do not render, and stopping the last session releases their output swapchain.
 
+## Preview display changes
+
+Start Umbriel with an [overrides file](configuration.md#persisted-overrides-file) to let a settings client [preview display changes](ipc.md#output-previews). Umbriel restores the previous layout after 15 seconds unless you confirm it, even if the client closes or the new mode leaves the screen blank. Unplugging or connecting a display or reloading the configuration cancels the preview.
+
 ## Virtual outputs
 
 A virtual output is a monitor with no display behind it. It has workspaces, takes windows, and can be captured like any other output, which makes it a target for remote desktop and game streaming. See [Game streaming](streaming.md) for a Sunshine setup.

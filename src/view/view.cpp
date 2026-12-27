@@ -203,7 +203,8 @@ namespace umbriel {
   }
 
   View::View(Server& server, wlr_xwayland_surface* xsurface)
-      : SceneNode(SceneNodeKind::View), m_server(&server), m_xsurface(xsurface) {
+      : SceneNode(SceneNodeKind::View), m_server(&server), m_xsurface(xsurface),
+        m_xRequested{.width = xsurface->width, .height = xsurface->height} {
     initCommon();
   }
 
@@ -282,6 +283,8 @@ namespace umbriel {
     m_setTitle.notify = onSetTitle;
     m_setAppId.notify = onSetAppId;
     if (m_toplevel != nullptr) {
+      m_configure.notify = onConfigure;
+      wl_signal_add(&m_toplevel->base->events.configure, &m_configure);
       m_destroy.notify = onDestroy;
       wl_signal_add(&m_toplevel->events.destroy, &m_destroy);
       wl_signal_add(&m_toplevel->events.request_move, &m_requestMove);
@@ -402,7 +405,7 @@ namespace umbriel {
       }
     }
     for (wl_listener* listener :
-         {&m_map, &m_unmap, &m_commit, &m_destroy, &m_requestMove, &m_requestResize, &m_requestMaximize,
+         {&m_map, &m_unmap, &m_commit, &m_configure, &m_destroy, &m_requestMove, &m_requestResize, &m_requestMaximize,
           &m_requestMinimize, &m_requestFullscreen, &m_setParent, &m_setTitle, &m_setAppId, &m_xRequestConfigure,
           &m_xRequestActivate, &m_xSetHints, &m_xShapeChanged, &m_xSetIcon, &m_setDecorations}) {
       removeListener(*listener);
@@ -720,7 +723,7 @@ namespace umbriel {
     // A hidden tab or a minimized window stays hidden when its workspace comes back.
     // A window the drag tree presents belongs to it, not to the workspace it was
     // carried out of, so leave its node and shadow exactly as the drag set them.
-    const bool shown = active && !m_tabHidden && !m_minimized;
+    const bool shown = active && m_mapped && !m_tabHidden && !m_minimized;
     if (!dragPresentationOwnsVisibility()) {
       if (m_sceneTree != nullptr) {
         wlr_scene_node_set_enabled(&m_sceneTree->node, shown);
@@ -1213,7 +1216,7 @@ namespace umbriel {
   }
 
   void View::applySeatFocus(bool withKeyboard, bool raise) {
-    // Mechanism only. Policy lives in Server::focusView; do not call directly
+    // Mechanism only. Policy lives in FocusManager::focusView; do not call directly
     // from input/event code.
     if ((!m_onActiveWorkspace && !m_pinned) || !acceptsKeyboardFocus()) {
       return;
@@ -1223,7 +1226,7 @@ namespace umbriel {
     wlr_surface* surface = rootSurface();
     // Always clear other views first: the previous seat surface may be a layer, so
     // deactivating only that surface can leave another window's focus border on.
-    m_server->deactivateViews(this);
+    m_server->focus().deactivateViews(this);
 
     if (raise) {
       raiseToTop();
@@ -1572,9 +1575,7 @@ namespace umbriel {
       }
     }
 
-    if (ToplevelIconProtocol* protocol = m_server->toplevelIconProtocol(); protocol != nullptr) {
-      protocol->notifyViewIconChanged(*this);
-    }
+    notifyIconChanged();
   }
 
   void View::syncXwaylandIcon() {
@@ -1590,6 +1591,15 @@ namespace umbriel {
       return;
     }
     m_xwaylandIconSize = size;
+    notifyIconChanged();
+  }
+
+  void View::notifyIconChanged() {
+    static uint64_t nextSerial = 0;
+    m_iconSerial = ++nextSerial;
+    if (Overview* overview = m_server->overview()) {
+      overview->refreshSwitcherIcons();
+    }
     if (ToplevelIconProtocol* protocol = m_server->toplevelIconProtocol(); protocol != nullptr) {
       protocol->notifyViewIconChanged(*this);
     }

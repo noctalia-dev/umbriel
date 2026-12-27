@@ -187,17 +187,6 @@ namespace umbriel {
       );
     }
 
-    template <typename T>
-    registry::Field<T> ruleStyleField(
-        std::string_view key, std::initializer_list<std::string_view> styles, std::optional<std::string> T::* member
-    ) {
-      registry::Choices<std::string> choices;
-      for (const std::string_view style : styles) {
-        choices.push_back({.name = style, .value = std::string(style)});
-      }
-      return registry::choice(key, member, std::move(choices));
-    }
-
     const registry::Fields<WindowRule>& windowRuleFields() {
       using registry::boolean;
       using registry::color;
@@ -274,7 +263,14 @@ namespace umbriel {
           boolean("enabled", &W::animationWindowsInEnabled),
           integer("duration_ms", 1, 10000, &W::animationWindowsInDurationMs),
           ruleCurveField("curve", &W::animationWindowsInCurve),
-          ruleStyleField<W>("style", {"popin", "zoom", "slide", "fade", "none"}, &W::animationWindowsInStyle),
+          registry::choice(
+              "style", &W::animationWindowsInStyle,
+              {{"popin", WindowAnimationStyle::Popin},
+               {"zoom", WindowAnimationStyle::Zoom},
+               {"slide", WindowAnimationStyle::Slide},
+               {"fade", WindowAnimationStyle::Fade},
+               {"none", WindowAnimationStyle::None}}
+          ),
           real("scale", 0.1, 1.0, &W::animationWindowsInScale),
           optionalEffectField("effect", &W::animationWindowsInEffect),
       };
@@ -282,7 +278,13 @@ namespace umbriel {
           boolean("enabled", &W::animationWindowsOutEnabled),
           integer("duration_ms", 1, 10000, &W::animationWindowsOutDurationMs),
           ruleCurveField("curve", &W::animationWindowsOutCurve),
-          ruleStyleField<W>("style", {"fade", "slide", "popin", "zoom"}, &W::animationWindowsOutStyle),
+          registry::choice(
+              "style", &W::animationWindowsOutStyle,
+              {{"fade", WindowAnimationStyle::Fade},
+               {"slide", WindowAnimationStyle::Slide},
+               {"popin", WindowAnimationStyle::Popin},
+               {"zoom", WindowAnimationStyle::Zoom}}
+          ),
           real("scale", 0.1, 1.0, &W::animationWindowsOutScale),
           optionalEffectField("effect", &W::animationWindowsOutEffect),
       };
@@ -526,6 +528,18 @@ namespace umbriel {
       return choices;
     }
 
+    bool acceptLayerRule(
+        Section& keys, const toml::node&, LayerRule&, Config& loaded, registry::ReadContext& context, bool accepted
+    ) {
+      if (accepted) {
+        const size_t index = loaded.layerRules.size();
+        recordRuleEffect(context, keys, "backdrop_effect", EffectKind::Backdrop, [&loaded, index] {
+          loaded.layerRules[index].backdropEffect.reset();
+        });
+      }
+      return accepted;
+    }
+
     const registry::Fields<LayerRule>& layerRuleFields() {
       using L = LayerRule;
       static const registry::Fields<L> match{
@@ -540,6 +554,8 @@ namespace umbriel {
               [](const toml::node& node, L&, registry::ReadContext&) { return rejectUnlessDeclared(match, node); }
           ),
           registry::real("dim_behind", 0.0, 1.0, &L::dimBehind),
+          optionalEffectField("backdrop_effect", &L::backdropEffect),
+          registry::integer("corner_radius", 0, 1000, &L::cornerRadius),
           registry::boolean("blur", &L::blur),
           registry::boolean("blur_popups", &L::blurPopups),
           registry::real("blur_ignore_alpha", 0.0, 1.0, &L::ignoreAlpha),
@@ -636,7 +652,9 @@ namespace umbriel {
   }
 
   registry::Field<Config> layerRuleTable() {
-    return registry::rules("layer_rule", &Config::layerRules, layerRuleFields(), registry::Shape::Warning);
+    return registry::rules(
+        "layer_rule", &Config::layerRules, layerRuleFields(), registry::Shape::Warning, acceptLayerRule
+    );
   }
 
   registry::Field<Config> securityContextRuleTable() {

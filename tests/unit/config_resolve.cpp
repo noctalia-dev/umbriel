@@ -66,6 +66,39 @@ UMBRIEL_TEST(tabBarGapFollowsTheWorkspaceGapUnlessSet) {
   CHECK_EQ(umbriel::resolveWorkspaceLayout(config, identity("DP-1"), "wide", 0).tabs.barGap, 0);
 }
 
+UMBRIEL_TEST(workspaceCaptureProtectionIsAdditiveAndDistinguishesNamesFromPositions) {
+  Config config;
+  WorkspaceConfig named;
+  named.name = "private";
+  named.blockCapture = true;
+  WorkspaceConfig numericName;
+  numericName.name = "2";
+  numericName.blockCapture = true;
+  WorkspaceConfig publicPosition;
+  publicPosition.index = 1;
+  publicPosition.blockCapture = false;
+  WorkspaceConfig privatePosition;
+  privatePosition.output = "DP-1";
+  privatePosition.index = 3;
+  privatePosition.blockCapture = true;
+  config.workspaceRules = {named, numericName, publicPosition, privatePosition};
+  const auto left = identity("DP-1");
+  const auto right = identity("DP-2");
+  CHECK(umbriel::resolveWorkspaceCaptureBlocked(config, "private", 0, &left));
+  CHECK(umbriel::resolveWorkspaceCaptureBlocked(config, "private", 0));
+  CHECK(!umbriel::resolveWorkspaceCaptureBlocked(config, "Private", 0, &left));
+  CHECK(umbriel::resolveWorkspaceCaptureBlocked(config, "2", 0, &left));
+  CHECK(!umbriel::resolveWorkspaceCaptureBlocked(config, std::nullopt, 1, &left));
+  CHECK(umbriel::resolveWorkspaceCaptureBlocked(config, std::nullopt, 2, &left));
+  CHECK(!umbriel::resolveWorkspaceCaptureBlocked(config, std::nullopt, 2, &right));
+  CHECK(!umbriel::resolveWorkspaceCaptureBlocked(config, std::nullopt, 2));
+  config.workspaceRules.back().output = "Dell Panel serial";
+  const auto panel = identity("DP-2", "Dell", "Panel", "serial");
+  CHECK(umbriel::resolveWorkspaceCaptureBlocked(config, std::nullopt, 2, &panel));
+  config.workspaceRules.back().output.clear();
+  CHECK(umbriel::resolveWorkspaceCaptureBlocked(config, std::nullopt, 2, &right));
+}
+
 UMBRIEL_TEST(workspaceOverridesApplyGlobalThenOutputSpecificRules) {
   Config config;
   config.layout.gap = 8;
@@ -650,7 +683,7 @@ UMBRIEL_TEST(windowRuleAnimationOverridesMergePerField) {
 
   WindowRule app;
   app.appIdPatterns.add("^foot$");
-  app.animationWindowsInStyle = "slide";
+  app.animationWindowsInStyle = umbriel::WindowAnimationStyle::Slide;
   app.animationWindowsInDurationMs = 1200;
   app.animationWindowsOutEnabled = false;
   app.animationWindowsMoveCurve = umbriel::AnimationCurve{.easing = umbriel::Easing::Linear};
@@ -658,19 +691,19 @@ UMBRIEL_TEST(windowRuleAnimationOverridesMergePerField) {
 
   WindowRule title;
   title.titlePatterns.add("editor");
-  title.animationWindowsInStyle = "fade";
+  title.animationWindowsInStyle = umbriel::WindowAnimationStyle::Fade;
   title.animationWindowsInScale = 0.3;
   config.windowRules.push_back(std::move(title));
 
   const auto both = umbriel::resolveWindowRules(config, "foot", "editor", std::nullopt, ContentType::None, {}, 0);
-  CHECK(both.animationWindowsInStyle && *both.animationWindowsInStyle == "fade");
+  CHECK(both.animationWindowsInStyle && *both.animationWindowsInStyle == umbriel::WindowAnimationStyle::Fade);
   CHECK(both.animationWindowsInDurationMs && *both.animationWindowsInDurationMs == 1200);
   CHECK(both.animationWindowsInScale && *both.animationWindowsInScale == 0.3);
   CHECK(both.animationWindowsOutEnabled && !*both.animationWindowsOutEnabled);
   CHECK(both.animationWindowsMoveCurve && both.animationWindowsMoveCurve->easing == umbriel::Easing::Linear);
 
   const auto appOnly = umbriel::resolveWindowRules(config, "foot", "docs", std::nullopt, ContentType::None, {}, 0);
-  CHECK(appOnly.animationWindowsInStyle && *appOnly.animationWindowsInStyle == "slide");
+  CHECK(appOnly.animationWindowsInStyle && *appOnly.animationWindowsInStyle == umbriel::WindowAnimationStyle::Slide);
   CHECK(!appOnly.animationWindowsInScale);
 
   const auto unmatched =

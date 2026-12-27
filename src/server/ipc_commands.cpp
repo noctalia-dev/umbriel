@@ -11,9 +11,11 @@
 #include "layer/layer_surface.h"
 #include "output/identity.h"
 #include "output/output.h"
+#include "scene/cheatsheet_rows.h"
 #include "scene/effect_registry.h"
 #include "scene/effect_selection.h"
 #include "server/action_request.h"
+#include "server/actions.h"
 #include "server/color_description.h"
 #include "server/focus.h"
 #include "server/ipc.h"
@@ -24,6 +26,7 @@
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
+#include "xwayland/xwayland.h"
 
 #include <algorithm>
 #include <array>
@@ -146,6 +149,26 @@ namespace umbriel {
       return nlohmann::json{{"err", "unable to save global shortcut revocation; matching live sessions were stopped"}};
     }
     return nlohmann::json{{"ok", true}};
+  }
+
+  nlohmann::json IpcCommands::lockSnapshot(const Server& server) {
+    constexpr std::array kStates{"unlocked", "pending", "locked"};
+    return {
+        {"id", server.lockCycle()},
+        {"state", kStates[static_cast<size_t>(server.lockState())]},
+        {"logind", server.lockHintOwner()}
+    };
+  }
+
+  nlohmann::json IpcCommands::lock(Server& server, IpcArgs args) {
+    if (!args.empty()) {
+      return {{"err", "usage: lock"}};
+    }
+    std::string error;
+    if (!server.requestSessionLock(&error)) {
+      return {{"err", error}};
+    }
+    return {{"ok", lockSnapshot(server)}};
   }
 
   nlohmann::json IpcCommands::globalShortcutsConfigure(Server& server, IpcArgs args) {
@@ -1121,6 +1144,32 @@ namespace umbriel {
     };
   }
 
+  nlohmann::json IpcCommands::xwaylandSettings(Server& server, IpcArgs args) {
+    if (args.size() != 2) {
+      return nlohmann::json{{"err", "usage: xwayland-settings <font> <icon-theme>"}};
+    }
+    if (std::ranges::any_of(args, [](std::string_view value) {
+          return value.size() > 4096 || value.find_first_of("\r\n\0", 0, 3) != std::string_view::npos;
+        })) {
+      return nlohmann::json{{"err", "expected single-line names of at most 4096 bytes"}};
+    }
+    auto* xwayland = server.xwayland();
+    if (!xwayland || !xwayland->setXsettingsAppearance({args[0], args[1]})) {
+      return nlohmann::json{{"err", "Xwayland or its XSETTINGS manager is disabled"}};
+    }
+    return nlohmann::json{{"ok", nullptr}};
+  }
+
+  nlohmann::json IpcCommands::workspaceActivate(Server& server, IpcArgs args) {
+    if (args.size() != 2 || args[0].empty() || args[1].empty()) {
+      return nlohmann::json{{"err", "usage: workspace-activate <id> <output>"}};
+    }
+    if (!activateWorkspaceById(server, args[0], args[1])) {
+      return nlohmann::json{{"err", "workspace not found on the requested output"}};
+    }
+    return nlohmann::json{{"ok", nullptr}};
+  }
+
   nlohmann::json IpcCommands::workspaces(Server& server, IpcArgs /*args*/) {
     nlohmann::json workspaces = nlohmann::json::array();
     const Output* preferred = server.outputFromWlr(server.preferredOutput());
@@ -1520,6 +1569,20 @@ namespace umbriel {
     return nlohmann::json{{"ok", {{"names", state->names}, {"current_index", state->currentIndex}}}};
   }
 
+  nlohmann::json IpcCommands::actions() {
+    auto list = nlohmann::json::array();
+    for (const Group group : fixedGroupOrder()) {
+      for (const ActionSpec& spec : actionSpecs()) {
+        if (groupForAction(spec.action) == group) {
+          list.push_back(
+              {{"name", spec.name}, {"arguments", spec.param}, {"summary", spec.summary}, {"group", groupTitle(group)}}
+          );
+        }
+      }
+    }
+    return {{"ok", std::move(list)}};
+  }
+
   nlohmann::json IpcCommands::action(Server& server, const nlohmann::json& request) {
     std::string error;
     const std::optional<Keybind> bind = actionFromRequest(request, error);
@@ -1670,7 +1733,7 @@ namespace umbriel {
     return nlohmann::json{
         {"ok",
          {
-             {"base", configoverrides::documentWithDefaults(store.base())},
+             {"base", configoverrides::activeDocument(store.base(), store.baseConfig())},
              {"overrides", configoverrides::toJson(store.persistedOverrides())},
              {"runtime_overrides", configoverrides::toJson(store.overrides())},
              {"effective", configoverrides::activeDocument(store.effective(), store.config())},
@@ -1681,59 +1744,13 @@ namespace umbriel {
   }
 
   nlohmann::json IpcCommands::configOverrides(Server& server, const nlohmann::json& request) {
-    if (!request.is_object()) {
-      return nlohmann::json{{"err", "malformed request"}};
+    auto next = configoverrides::batch(configStore().persistedOverrides(), request);
+    if (!next) {
+      return nlohmann::json{{"err", next.error()}};
     }
-    bool unsetAll = false;
-    if (const auto it = request.find("unset_all"); it != request.end()) {
-      if (!it->is_boolean()) {
-        return nlohmann::json{{"err", "unset_all must be a boolean"}};
-      }
-      unsetAll = it->get<bool>();
-    }
-
-    toml::table next = unsetAll ? toml::table{} : configStore().persistedOverrides();
+    const bool hasSets = request.contains("set") && !request.at("set").empty();
     std::string error;
-
-    if (const auto it = request.find("unset"); it != request.end()) {
-      if (!it->is_array()) {
-        return nlohmann::json{{"err", "unset must be an array of key paths"}};
-      }
-      for (const auto& entry : *it) {
-        if (!entry.is_string()) {
-          return nlohmann::json{{"err", "unset entries must be strings"}};
-        }
-        const auto key = configoverrides::parseKey(entry.get_ref<const std::string&>(), error);
-        if (!key) {
-          return nlohmann::json{{"err", error}};
-        }
-        configoverrides::remove(next, *key);
-      }
-    }
-
-    bool hasSets = false;
-    if (const auto it = request.find("set"); it != request.end()) {
-      if (!it->is_object()) {
-        return nlohmann::json{{"err", "set must be an object mapping key paths to values"}};
-      }
-      for (const auto& [rawKey, value] : it->items()) {
-        const auto key = configoverrides::parseKey(rawKey, error);
-        if (!key) {
-          return nlohmann::json{{"err", error}};
-        }
-        if (key->front() == "include") {
-          return nlohmann::json{{"err", "include cannot be set in overrides"}};
-        }
-        const auto delta = configoverrides::jsonAssignment(*key, value, error);
-        if (!delta) {
-          return nlohmann::json{{"err", error}};
-        }
-        configoverrides::overlay(next, *delta);
-        hasSets = true;
-      }
-    }
-
-    const ConfigReloadResult result = configStore().commitPersistedOverrides(std::move(next), hasSets, error);
+    const auto result = configStore().commitPersistedOverrides(std::move(*next), hasSets, error);
     if (!result.success) {
       return nlohmann::json{{"err", error}};
     }
@@ -1933,6 +1950,7 @@ namespace umbriel {
   } // namespace
 
   static constexpr IpcCommandSpec kIpcCommands[] = {
+      {"lock", "", "request a session lock", IpcCommandGroup::Control, false, &IpcCommands::lock, nullptr},
       {"global-shortcuts", "", "inspect live and remembered application shortcuts", IpcCommandGroup::Inspect, false,
        &IpcCommands::globalShortcuts, &printGlobalShortcuts},
       {"global-shortcuts-configure", "", "open the application global shortcut editor", IpcCommandGroup::Control, false,
@@ -1946,6 +1964,10 @@ namespace umbriel {
       {"input-capture-revoke", "<id|all>", "forget capture permission and stop sessions using it",
        IpcCommandGroup::Control, true, &IpcCommands::inputCaptureRevoke, nullptr, 2,
        IpcArgCompletion(IpcArgCompletion::Kind::Choice, kRevokeChoices, "every remembered grant")},
+      {"xwayland-settings", "<font> <icon-theme>", "announce a font and icon theme to X11 applications",
+       IpcCommandGroup::Control, true, &IpcCommands::xwaylandSettings, nullptr},
+      {"workspace-activate", "<id> <output>", "activate an existing workspace by ID on its output",
+       IpcCommandGroup::Control, true, &IpcCommands::workspaceActivate, nullptr},
       {"output-create", "<name> [mode]", "create a virtual output (optional mode, as 1920x1080@60)",
        IpcCommandGroup::Control, true, &IpcCommands::outputCreate, &printOutputName},
       {"output-destroy", "<name>", "destroy a virtual output", IpcCommandGroup::Control, true,

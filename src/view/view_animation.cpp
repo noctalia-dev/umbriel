@@ -9,6 +9,7 @@
 #include "scene/effect_registry.h"
 #include "scene/ssd_frame.h"
 #include "scene/surface_blur.h"
+#include "scene/update_batch.h"
 #include "server/color_manager.h"
 #include "server/server.h"
 #include "view/popup.h"
@@ -94,6 +95,7 @@ namespace umbriel {
   void View::setFadeAlpha(float alpha) {
     // Overshooting curves can push this out of range; wlr_scene_buffer_set_opacity asserts opacity is in [0, 1].
     m_fadeAlpha = std::clamp(alpha, 0.0F, 1.0F);
+    const SceneUpdateBatch batch(m_server->scene());
     applyEffectiveOpacity();
     const float effective = effectiveOpacity();
     // A composited fade captures the backdrop with the window; otherwise only surfaces carry the fade.
@@ -786,15 +788,15 @@ namespace umbriel {
     m_windowsInSlide = open.isSlide();
     m_openingScale = 1.0;
     m_openingSlide = 0;
-    if (!animation.enabled || !open.enabled || (open.style == "none" && !customShader)) {
+    if (!animation.enabled || !open.enabled || (open.style == WindowAnimationStyle::None && !customShader)) {
       m_fade.snap(1.0);
       setFadeAlpha(1.0F);
     } else {
       m_fade.snap(0.0);
       m_fade.retarget(1.0, open.durationMs, open.curve);
       setFadeAlpha(0.0F);
-      if (!m_customFade && (open.style == "popin" || open.style == "zoom")) {
-        m_openingScale = std::clamp(open.style == "zoom" ? 0.5 : open.scale, 0.0, 1.0);
+      if (!m_customFade && (open.style == WindowAnimationStyle::Popin || open.style == WindowAnimationStyle::Zoom)) {
+        m_openingScale = std::clamp(open.style == WindowAnimationStyle::Zoom ? 0.5 : open.scale, 0.0, 1.0);
       }
       scheduleFrame();
     }
@@ -1112,7 +1114,7 @@ namespace umbriel {
         border, AnimationEvent::Border, m_borderColorAnim, m_borderFocusedState ? 1.0F : -1.0F, borderEffectOverride
     );
     // Persistent effects. With none configured this costs one string check per slot and never reads the clock.
-    if (m_effects.configured() || effectRegistry().active()) {
+    if (m_effects.configured() || m_effects.needsSurface()) {
       wlr_scene_node* captureSurface = nullptr;
       if (ownTrees && m_effects.needsSurface()) {
         surface = toplevelSurfaceTreeNode(m_contentTree, rootSurface());
