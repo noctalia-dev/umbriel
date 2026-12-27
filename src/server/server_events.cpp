@@ -174,6 +174,7 @@ namespace umbriel {
     timespec now{};
     clock_gettime(CLOCK_MONOTONIC, &now);
 
+    bool windowWaiting = false;
     for (const auto& view : self->m_registry.all()) {
       // A presented view gets its callbacks from the outputs that draw it, including the outgoing workspace mid-slide,
       // and a background_render view from its own faster tick. A suspended one gets them only to commit a configure it
@@ -185,6 +186,7 @@ namespace umbriel {
         // No output draws a surface clipped off every output, so wlroots sends it no callbacks; tick it only while it
         // owes a configure, or a client that renders on the callback never commits it.
         if (view->configureOutstanding()) {
+          windowWaiting = true;
           wlr_scene_node_for_each_buffer(
               &view->sceneTree()->node,
               [](wlr_scene_buffer* buffer, int /*sx*/, int /*sy*/, void* userData) {
@@ -198,6 +200,7 @@ namespace umbriel {
         }
         continue;
       }
+      windowWaiting = true;
       view->forEachSurface(
           [](wlr_surface* surface, int /*sx*/, int /*sy*/, void* userData) {
             wlr_surface_send_frame_done(surface, static_cast<timespec*>(userData));
@@ -206,10 +209,19 @@ namespace umbriel {
       );
     }
 
-    if (self->m_backgroundFrameTimer != nullptr) {
-      wl_event_source_timer_update(self->m_backgroundFrameTimer, kBackgroundFrameIntervalMs);
+    self->m_backgroundFrameTimerArmed = false;
+    if (windowWaiting) {
+      self->armBackgroundFrameTimer();
     }
     return 0;
+  }
+
+  void Server::armBackgroundFrameTimer() {
+    // An armed timer keeps its deadline, so a stream of changes cannot postpone the tick.
+    if (m_backgroundFrameTimer != nullptr && !m_backgroundFrameTimerArmed) {
+      m_backgroundFrameTimerArmed =
+          wl_event_source_timer_update(m_backgroundFrameTimer, kBackgroundFrameIntervalMs) == 0;
+    }
   }
 
   namespace {
@@ -289,6 +301,7 @@ namespace umbriel {
       view->syncSuspendedState();
     }
     server->dispatchBackgroundFrames();
+    server->armBackgroundFrameTimer();
   }
 
   bool Server::viewRenderedOffscreen(const View& view) const {
