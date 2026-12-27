@@ -1597,6 +1597,71 @@ static bool kept_border_effect_shadow(struct fixture* fixture, struct fx_effect_
   return ok;
 }
 
+// A window effect casts the window's shadow. A shape-preserving border effect
+// is left out of it, also when only its kept result is drawn.
+static bool shape_preserving_border_shadow(struct fixture* fixture, struct fx_effect_shader* program) {
+  struct wlr_swapchain* swapchain = create_swapchain(fixture);
+  struct fx_effect_shader* identity = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_WINDOW, "vec4 window(vec2 uv) { return umbriel_sample(uv); }", "identity-window"
+  );
+  if (!check(swapchain != NULL && identity != NULL, "shadow swapchain and window program")) {
+    wlr_swapchain_destroy(swapchain);
+    fx_effect_shader_unref(identity);
+    return false;
+  }
+  fx_effect_shader_set_shape_preserving(program, true);
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* scene_output = wlr_scene_output_create(scene, fixture->output);
+  const float black[4] = {0, 0, 0, 1}, white[4] = {1, 1, 1, 1}, red[4] = {1, 0, 0, 1}, blue[4] = {0, 0, 1, 1};
+  wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, black);
+  // Under the shadow, one pixel left of the border effect's margin.
+  struct wlr_scene_rect* dot = wlr_scene_rect_create(&scene->tree, 1, 1, black);
+  wlr_scene_node_set_position(&dot->node, 2, 8);
+  // A 6x6 window at (5,5): content inside a 1 px border tree with an opaque 2 px margin.
+  struct wlr_scene_tree* window = wlr_scene_tree_create(&scene->tree);
+  wlr_scene_node_set_position(&window->node, 5, 5);
+  struct wlr_scene_rect* content = wlr_scene_rect_create(window, 6, 6, white);
+  const struct fx_animation_parameters window_parameters = {.progress = 1, .linear_progress = 1, .direction = 1};
+  wlr_scene_node_set_animation(&content->node, FX_SLOT_WINDOW, identity, &window_parameters);
+  struct wlr_scene_tree* tree = wlr_scene_tree_create(window);
+  struct wlr_scene_border* border = wlr_scene_border_create(tree, white, white);
+  wlr_scene_border_set_geometry(
+      border, 6, 6, 1, 0, (struct clipped_region){.area = {1, 1, 4, 4}}, (struct fx_corner_radii){0},
+      (struct fx_corner_radii){0}
+  );
+  struct fx_animation_parameters parameters = {.progress = 1, .linear_progress = 1, .direction = 1, .expand = 2};
+  fx_parameters_add_uniform(&parameters, "margin", FX_UNIFORM_FLOAT, 1)->floats[0] = 1;
+  wlr_scene_node_set_animation(&tree->node, FX_SLOT_BORDER_EFFECT, program, &parameters);
+  // The window's shadow, 4 px around it.
+  struct wlr_scene_shadow* shadow = wlr_scene_shadow_create(&scene->tree, 14, 14, 0, 4, blue);
+  wlr_scene_node_set_position(&shadow->node, 1, 1);
+  wlr_scene_shadow_set_clipped_region(shadow, (struct clipped_region){.area = {4, 4, 6, 6}});
+  wlr_scene_node_place_below(&shadow->node, &window->node);
+  wlr_scene_shadow_set_animation_source(shadow, &window->node, blue);
+
+  uint8_t first[4], kept[4], plain[4];
+  bool ok = kept_frame_pixel(fixture, scene_output, swapchain, 2, 8, first);
+  ok &= warm_up(scene_output, swapchain);
+  wlr_scene_rect_set_color(dot, red);
+  wlr_scene_rect_set_color(dot, black);
+  ok &= kept_frame_pixel(fixture, scene_output, swapchain, 2, 8, kept);
+  wlr_scene_node_set_animation(&tree->node, FX_SLOT_BORDER_EFFECT, NULL, NULL);
+  wlr_scene_output_damage_whole_for_test(scene_output);
+  ok &= kept_frame_pixel(fixture, scene_output, swapchain, 2, 8, plain);
+  if (abs(first[0] - plain[0]) > 2 || abs(kept[0] - plain[0]) > 2) {
+    fprintf(stderr, "  (2,8) blue first %u, kept %u, without the effect %u\n", first[0], kept[0], plain[0]);
+  }
+  ok &= check(plain[0] > 5, "a window effect casts a shadow");
+  ok &= check(abs(first[0] - plain[0]) <= 2, "a cast shadow leaves out a shape-preserving border effect");
+  ok &= check(abs(kept[0] - plain[0]) <= 2, "a cast shadow leaves out its kept result");
+
+  fx_effect_shader_set_shape_preserving(program, false);
+  wlr_scene_node_destroy(&scene->tree.node);
+  fx_effect_shader_unref(identity);
+  wlr_swapchain_destroy(swapchain);
+  return ok;
+}
+
 // A border effect whose inputs did not change keeps its last result: damage
 // reaching its box repaints only what it touches and draws the kept result
 // there. A change to the border, its parameters, its position, or an ancestor
@@ -1801,6 +1866,7 @@ static bool test_kept_border_effect(struct fixture* fixture) {
   wlr_scene_node_destroy(&scene->tree.node);
   wlr_swapchain_destroy(swapchain);
   ok &= kept_border_effect_shadow(fixture, program);
+  ok &= shape_preserving_border_shadow(fixture, program);
   fx_effect_shader_unref(program);
   fx_effect_shader_unref(feedback);
   return ok;

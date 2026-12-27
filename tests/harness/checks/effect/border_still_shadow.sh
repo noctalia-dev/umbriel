@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
-# A still border leaves the window its regular shadow, so client commits do not cast it again. The shadow of a border
-# that is animated, or whose program reads audio or its previous frame, follows what the program draws. A reload that
-# changes which of the two applies repaints the shadow of a window that is already open.
+# A still border, one that holds umbriel_time or whose program never reads it, leaves the window its regular shadow, so
+# client commits do not cast it again. Closing casts the shadow anyway, without what the still border draws. The shadow
+# of a border that is animated, or whose program reads audio or its previous frame, follows what the program draws. A
+# reload that changes which of the two applies repaints the shadow of a window that is already open.
 set -euo pipefail
 
 readonly IMAGE="$UMBRIEL_RUNTIME_DIR/border-still-shadow.png"
 cat > "$UMBRIEL_RUNTIME_DIR/ring.glsl" <<'GLSL'
-// Solid red up to 14 px from the client, nothing in the rest of the padding.
+// Solid red up to 14 px from the client, all of the padding.
 vec4 border(vec2 uv) { return umbriel_border_distance(uv) < 14.0 ? vec4(1.0, 0.0, 0.0, 1.0) : vec4(0.0); }
+GLSL
+# The same ring, from a program that reads umbriel_time.
+cat > "$UMBRIEL_RUNTIME_DIR/timed.glsl" <<'GLSL'
+vec4 border(vec2 uv) {
+  float reach = 14.0 + 0.001 * fract(umbriel_time);
+  return umbriel_border_distance(uv) < reach ? vec4(1.0, 0.0, 0.0, 1.0) : vec4(0.0);
+}
 GLSL
 # The same ring, from programs that can change without umbriel_time.
 cat > "$UMBRIEL_RUNTIME_DIR/audio.glsl" <<'GLSL'
@@ -24,14 +32,20 @@ GLSL
 readonly BASE="$UMBRIEL_RUNTIME_DIR/border-still-shadow-base.toml"
 cp "$UMBRIEL_CONFIG" "$BASE"
 
-# Selects `border` (empty for none) with `animated`, drawn by `shader`.
+# Selects `border` (empty for none) with `animated`, drawn by `shader`. `fade` makes closing windows fade out.
 configure() {
-  local border=$1 animated=$2 shader=${3:-ring}
+  local border=$1 animated=$2 shader=${3:-timed} fade=${4:-false}
   cp "$BASE" "$UMBRIEL_CONFIG"
   cat >> "$UMBRIEL_CONFIG" <<EOF
 
 [animation]
+enabled = $fade
+duration_ms = 200
+curve = "linear"
+[animation.windows_in]
 enabled = false
+[animation.windows_out]
+style = "fade"
 [appearance]
 border_width = 4
 outer_border_width = 0
@@ -49,7 +63,7 @@ border = "$border"
 [effects.preset.ring]
 kind = "border"
 shader = "$shader.glsl"
-padding = 40
+padding = 14
 animated = $animated
 [[window_rule]]
 default_floating = true
@@ -95,16 +109,35 @@ measure() {
 
 # Fails unless the ring is painted and each side's shadow is within 2 of the greens in `$2...`.
 expect() {
+  measure
+  expect_measured "$@"
+}
+
+# Like expect, for greens already measured.
+expect_measured() {
   local what=$1 i
   shift
   local want=("$@")
-  measure
   for i in "${!want[@]}"; do
     if ((painted != 4 || greens[i] < want[i] - 2 || greens[i] > want[i] + 2)); then
       echo "$what: shadow ${greens[*]} (painted $painted), expected ${want[*]}"
       exit 1
     fi
   done
+}
+
+# Closes the open window and measures the first frame of its fade.
+measure_closing() {
+  "$UMBRIEL" clock-freeze > /dev/null
+  kill "$client"
+  wait "$client" 2> /dev/null || true
+  for _ in $(seq 80); do
+    "$UMBRIEL" windows --json | jq -e --argjson window "$window" 'all(.[]; .id != $window.id)' > /dev/null && break
+    sleep 0.025
+  done
+  measure
+  "$UMBRIEL" clock-resume > /dev/null
+  "$UMBRIEL" settle > /dev/null
 }
 
 configure "" false
@@ -134,6 +167,24 @@ expect "a still border changed the window's shadow" "${plain[@]}"
 configure ring true
 expect "a reload to an animated border left the regular shadow" "${cast[@]}"
 close_window
+
+configure ring true ring
+open_window timeless
+expect "a border whose program never reads umbriel_time changed the window's shadow" "${plain[@]}"
+close_window
+
+configure "" false timed true
+open_window plain-closing
+measure_closing
+plain_closing=("${greens[@]}")
+if ! ((plain_closing[0] > 5)); then
+  echo "no shadow below a closing window without a border effect: ${plain_closing[*]}"
+  exit 1
+fi
+configure ring false timed true
+open_window still-closing
+measure_closing
+expect_measured "a closing window's shadow included its still border" "${plain_closing[@]}"
 
 for program in audio feedback; do
   configure ring false "$program"

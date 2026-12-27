@@ -122,6 +122,8 @@ Presets and pools share a namespace. Names must be non-empty, cannot be `off`, a
 | `light.threshold` | border           | `0.5`    | Brightness a ring pixel needs before it emits, 0 to 1.                                                               |
 | `radius`          | cursor           | `0`      | Padding around the pointer (or retained motion path), 0 to 4096; `0` covers the output.                              |
 
+A border program that never reads `umbriel_time` keeps the regular shadow with `animated = true` too, unless it reads audio or feedback. The regular shadow ignores what the program draws; any other border's shadow follows it.
+
 Border light is built from the ring in buffer pixels, so the same preset's brightness differs across output scales. The light itself stacks below panels and pinned windows, above a window being dragged.
 
 Keys that do not belong to a preset's kind are reported as unknown. Defining the same preset name in two files is an error.

@@ -279,12 +279,11 @@ vec4 animation(vec2 uv) {
       );
     }
     // A still border leaves the window its analytic shadow. Casting one through the program would capture and blur
-    // the whole window again on every client commit, for a silhouette that never changes. A program that reads audio
-    // or its previous frame can change it without umbriel_time.
-    const bool stillSilhouette = entry.still
-        && !fx_effect_shader_reads(entry.shader.get(), "umbriel_audio_bands")
-        && !fx_effect_shader_reads(entry.shader.get(), "umbriel_audio_ready")
-        && !fx_effect_shader_reads(entry.shader.get(), "umbriel_previous_texture");
+    // the whole window again on every client commit, for a silhouette that never changes. A program that never reads
+    // umbriel_time is as still as one that holds it; one that reads audio or its previous frame can change without it.
+    const bool stillSilhouette = preset.kind == EffectKind::Border
+        && fx_effect_shader_cacheable(entry.shader.get())
+        && (entry.still || !fx_effect_shader_reads(entry.shader.get(), "umbriel_time"));
     fx_effect_shader_set_shape_preserving(entry.shader.get(), stillSilhouette);
     if (entry.shader == nullptr) {
       kLog.error(
