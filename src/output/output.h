@@ -29,6 +29,7 @@ struct wlr_output_head_v1_state;
 struct wlr_buffer;
 struct wlr_output_layout_output;
 struct wlr_scene_rect;
+struct wlr_scene_buffer;
 struct wlr_scene_output;
 struct wlr_scene_output_state_options;
 struct wlr_scene_optimized_blur;
@@ -328,6 +329,7 @@ namespace umbriel {
     std::string m_resolvedColorProfile = "none";
     bool m_sdrGamutResolved = false;
     wlr_scene_output* m_sceneOutput = nullptr;
+    wlr_scene_buffer* m_startupFrame = nullptr;
     wlr_scene_tree* m_layerTrees[kLayerCount]{};
     wlr_scene_tree* m_layerPopupTrees[kLayerCount]{};
     wlr_scene_tree* m_viewRoot = nullptr;

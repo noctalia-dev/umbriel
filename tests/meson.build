@@ -1,6 +1,7 @@
 # Unit tests. Each entry is [name, test sources, extra dependencies]. Every test gets umbriel_pure_dep; add umbriel_core_dep to the third field for a test that
 # needs compositor code. Either way a test never lists or recompiles a source.
 unit_tests = [
+  ['handoff-image', ['unit/handoff_image.cpp'], []],
   ['overview-navigation', ['unit/overview_navigation.cpp'], []],
   ['overview-spread-geometry', ['unit/overview_spread_geometry.cpp'], []],
   ['gesture-physics', ['unit/gesture_physics.cpp'], []],

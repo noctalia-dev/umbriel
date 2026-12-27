@@ -13,6 +13,7 @@
 #include "output/format_sequence.h"
 #include "output/frame_schedule.h"
 #include "output/gamma_transition.h"
+#include "output/handoff.h"
 #include "output/hdr_format.h"
 #include "output/hdr_metadata.h"
 #include "output/identity.h"
@@ -322,6 +323,10 @@ namespace umbriel {
     m_directScanoutTimer =
         wl_event_loop_add_timer(wl_display_get_event_loop(m_server->display()), onDirectScanoutTimer, this);
 
+    m_startupFrame = server.m_handoff.startupFrame(&server.scene()->tree, output->name);
+    if (m_startupFrame) {
+      wlr_scene_node_place_above(&m_startupFrame->node, &server.m_backdrop->node);
+    }
     applyCursorConfig();
     m_desktopEnabled = m_server->initialOutputEnabled(*this);
     if (!applyConfiguredState()) {
@@ -960,7 +965,7 @@ namespace umbriel {
       kLog.error("output '{}': configured frame has no secure logical extent", m_output->name);
       return nullptr;
     }
-    auto color = config().colors.backdrop;
+    auto color = handoffBackdrop(config().colors.backdrop);
     color[3] = 1.0F;
     wlr_scene_rect* mask = wlr_scene_rect_create(&m_server->scene()->tree, box.width, box.height, color.data());
     if (mask == nullptr) {
@@ -1361,6 +1366,12 @@ namespace umbriel {
       }
     }
 
+    if (m_startupFrame && secureMask && m_startupFrame->node.parent == secureMask->node.parent) {
+      const auto box = pendingSceneBox(*m_output, frameState, *m_sceneOutput);
+      wlr_scene_node_set_position(&m_startupFrame->node, box.x, box.y);
+      SessionHandoff::resize(m_startupFrame, box.width, box.height);
+      wlr_scene_node_place_above(&m_startupFrame->node, &secureMask->node);
+    }
     const int captureLocks = externalRenderLocks();
     wlr_scene_output_state_options sceneOptions{};
     sceneOptions.defer_scratch_retirement = shouldDeferScratchRetirement();
@@ -1384,6 +1395,9 @@ namespace umbriel {
         }
     );
     if (secureMask != nullptr) {
+      if (m_startupFrame && m_startupFrame->node.parent == secureMask->node.parent) {
+        wlr_scene_node_place_above(&m_startupFrame->node, &m_server->m_backdrop->node);
+      }
       wlr_scene_node_destroy(&secureMask->node);
     }
     const bool commitAttempted =
@@ -1848,6 +1862,9 @@ namespace umbriel {
   }
 
   Output::~Output() {
+    if (m_startupFrame) {
+      wlr_scene_node_destroy(&m_startupFrame->node);
+    }
     m_server->unregisterAnimatable(m_zoom.get());
     if (m_backgroundPopupUpdate.link.next != nullptr) {
       wl_list_remove(&m_backgroundPopupUpdate.link);
@@ -1963,6 +1980,10 @@ namespace umbriel {
       return;
     }
 
+    if (m_startupFrame) {
+      wlr_scene_node_set_position(&m_startupFrame->node, m_sceneOutput->x, m_sceneOutput->y);
+      SessionHandoff::resize(m_startupFrame, outputArea.width, outputArea.height);
+    }
     int physicalWidth = 0;
     int physicalHeight = 0;
     wlr_output_transformed_resolution(m_output, &physicalWidth, &physicalHeight);
@@ -2422,6 +2443,17 @@ namespace umbriel {
     if (!outputFrameAllowed(m_server->stopping(), m_server->session())) {
       return;
     }
+    if (m_server->m_handoff.connected()) {
+      if (m_server->m_sessionExitRequested) {
+        (void)advanceHandoff();
+        return;
+      }
+      // The private login client exits just before its compositor stops. Keep its last
+      // frame until the public replacement is ready, even if a repaint is queued.
+      if (m_server->loginSession() && m_server->sessionLocked() && !m_server->sessionLock()) {
+        return;
+      }
+    }
     const OutputFrameScope frameScope(*m_server);
     if (m_frameRetryTimer != nullptr) {
       wl_event_source_timer_update(m_frameRetryTimer, 0);
@@ -2429,6 +2461,31 @@ namespace umbriel {
     m_handlingFrame = true;
 
     flushDirty();
+    if (m_startupFrame) {
+      const bool login = m_server->loginSession();
+      // Background input regions can be transparent and map before the wallpaper.
+      const bool mapped = login ? m_server->sessionLock() && m_server->sessionLock()->locked()
+                                : std::ranges::any_of(m_server->layerSurfaces(), [this](const auto& layer) {
+                                    if (layer->output() != this || !layer->mapped()) {
+                                      return false;
+                                    }
+                                    const auto* surface = layer->layerSurface();
+                                    return surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND
+                                        && surface->namespace_
+                                        && std::string_view(surface->namespace_) == "pollen-wallpaper";
+                                  });
+      if (mapped) {
+        wlr_scene_node_destroy(&m_startupFrame->node);
+        m_startupFrame = nullptr;
+      } else if (
+          login
+          && m_server->m_lockBlank->node.enabled
+          && m_startupFrame->node.parent != m_server->m_lockBlank->node.parent
+      ) {
+        wlr_scene_node_reparent(&m_startupFrame->node, m_server->m_lockBlank->node.parent);
+        wlr_scene_node_place_above(&m_startupFrame->node, &m_server->m_lockBlank->node);
+      }
+    }
     if (m_hasDeferredMode) {
       m_hasDeferredMode = false;
       applyMode(m_deferredWidth, m_deferredHeight, m_deferredRefresh);
@@ -2880,14 +2937,21 @@ namespace umbriel {
     wlr_output_state state{};
     wlr_output_state_init(&state);
     bool submitted = false;
+    const std::unique_ptr<wlr_texture, decltype(&wlr_texture_destroy)> frame(
+        m_server->m_handoff.exitFrame(m_server->renderer(), m_output->name), wlr_texture_destroy
+    );
     if (wlr_render_pass* pass = wlr_output_begin_render_pass(m_output, &state, nullptr)) {
+      const auto color = handoffBackdrop({0.0F, 0.0F, 0.0F, 1.0F});
       const wlr_render_rect_options clear{
           .box = {0, 0, m_output->width, m_output->height},
-          .color = {0.0F, 0.0F, 0.0F, 1.0F},
+          .color = {color[0], color[1], color[2], 1.0F},
           .clip = nullptr,
           .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
       };
       wlr_render_pass_add_rect(pass, &clear);
+      if (frame) {
+        SessionHandoff::draw(pass, frame.get(), *m_output);
+      }
       if (wlr_render_pass_submit(pass)) {
         m_handoffCommit = m_output->commit_seq + 1;
         submitted = wlr_output_commit_state(m_output, &state);

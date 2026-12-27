@@ -9,6 +9,7 @@
 #include "lock/greeter_process.h"
 #include "output/connector_hdr_state.h"
 #include "output/enable_overrides.h"
+#include "output/session_handoff.h"
 #include "scene/border_rect.h"
 #include "scene/effect_registry.h"
 #include "scene/effect_selection.h"
@@ -623,6 +624,7 @@ namespace umbriel {
     std::unique_ptr<BackendManager> m_backendManager;
     std::unique_ptr<DrmLeaseManager> m_drmLeaseManager;
     wlr_backend* m_backend = nullptr;
+    SessionHandoff m_handoff;
     wlr_session* m_session = nullptr;
     wl_listener m_sessionActive{};
     wlr_renderer* m_renderer = nullptr;

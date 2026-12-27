@@ -22,6 +22,7 @@
 #include "layer/layer_surface.h"
 #include "lock/locked_hint.h"
 #include "lock/session_lock.h"
+#include "output/handoff.h"
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/effect_registry.h"
@@ -585,9 +586,10 @@ namespace umbriel {
         static_cast<float>(blur.contrast), static_cast<float>(blur.saturation)
     );
     m_sceneLayout = wlr_scene_attach_output_layout(m_scene, m_outputLayout);
-    wlr_scene_set_background_color(m_scene, config().colors.backdrop.data());
+    const auto backdrop = handoffBackdrop(config().colors.backdrop);
+    wlr_scene_set_background_color(m_scene, backdrop.data());
 
-    m_backdrop = wlr_scene_rect_create(&m_scene->tree, 0, 0, config().colors.backdrop.data());
+    m_backdrop = wlr_scene_rect_create(&m_scene->tree, 0, 0, backdrop.data());
     wlr_scene_rect_set_corner_radius(m_backdrop, 0);
     m_sceneRoots = std::make_unique<SceneRoots>(m_scene);
     wlr_scene_node_lower_to_bottom(&m_backdrop->node);
@@ -1050,12 +1052,22 @@ namespace umbriel {
   }
 
   bool Server::startBackend() {
+    if (!m_nested && m_session != nullptr && m_backendManager->native()) {
+      m_handoff.connectManager();
+    }
     m_keyboards->refreshSystemKeymap();
     if (!wlr_backend_start(m_backend)) {
       wlr_log(WLR_ERROR, "failed to start backend");
       return false;
     }
     m_backendManager->markStarted();
+    if (m_handoff.connected() && (!m_session->active || std::ranges::none_of(m_outputs, [](const auto& output) {
+          return output->wlr() && output->wlr()->enabled;
+        }))) {
+      kLog.error("no active output for login handoff");
+      return false;
+    }
+    m_handoff.ready();
     if (m_session != nullptr) {
       m_sessionActive.notify = onSessionActive;
       wl_signal_add(&m_session->events.active, &m_sessionActive);
@@ -1353,6 +1365,14 @@ namespace umbriel {
     if (!m_stopping) {
       return;
     }
+    if (m_handoff.connected()) {
+      // Ignore client input while dispatching device releases on the outgoing seat.
+      m_sessionLocked = true;
+      m_focus.clearNormalFocus();
+      if (!m_sessionExitRequested) {
+        m_handoff.prepareExit();
+      }
+    }
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
     while (m_session == nullptr || (m_backendManager->session() != nullptr && m_session->active)) {
       bool complete = true;
@@ -1369,6 +1389,7 @@ namespace umbriel {
         for (const auto& output : m_outputs) {
           output->finishHandoff();
         }
+        m_handoff.retire(wl_display_get_event_loop(m_display));
         break;
       }
     }
@@ -1393,6 +1414,15 @@ namespace umbriel {
     if (!m_sessionShutdownAvailable) {
       stop();
       return;
+    }
+    // Managed shutdown can unmap the desktop before the compositor receives SIGTERM.
+    if (m_handoff.connected()) {
+      m_sessionLocked = true;
+      m_focus.clearNormalFocus();
+      m_handoff.prepareExit();
+      for (const auto& output : m_outputs) {
+        (void)output->advanceHandoff();
+      }
     }
     m_sessionExitRequested = true;
     int resultPipe[2]{-1, -1};

@@ -7,6 +7,7 @@
 #include "input/seat.h"
 #include "lock/locked_hint.h"
 #include "lock/session_lock.h"
+#include "output/handoff.h"
 #include "output/output.h"
 #include "overview/overview.h"
 #include "server/ipc.h"
@@ -202,6 +203,9 @@ namespace umbriel {
       return;
     }
     auto color = config().colors.backdrop;
+    if (loginSession()) {
+      color = handoffBackdrop(color);
+    }
     color[3] = 1.0F;
     wlr_scene_rect_set_color(m_lockBlank, color.data());
     wlr_scene_rect_set_size(m_lockBlank, layoutBox.width, layoutBox.height);
