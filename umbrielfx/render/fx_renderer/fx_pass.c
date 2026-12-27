@@ -2076,7 +2076,7 @@ bool fx_render_pass_end_animation_shadow(
     renderer->animation_shadow_vertical = fx_effect_shader_create(
         &renderer->wlr_renderer, FX_EFFECT_ANIMATION,
         "uniform vec2 shadow_step; uniform vec2 shadow_offset;\n"
-        "uniform sampler2D shadow_mask; uniform vec4 shadow_color;\n"
+        "uniform sampler2D shadow_mask; uniform vec2 shadow_mask_step; uniform vec4 shadow_color;\n"
         "uniform bool shadow_nearest;\n"
         "float shadow_sample(vec2 uv) {\n"
         " if (!shadow_nearest) return umbriel_sample(uv).a;\n"
@@ -2090,8 +2090,24 @@ bool fx_render_pass_end_animation_shadow(
         " float d = umbriel_sample(clamp(base + step, lo, hi)).a;\n"
         " return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);\n"
         "}\n"
+        // The caster cuts the shadow out wherever it draws, however translucent. Only its outline, next to pixels it
+        // leaves empty, lets the shadow through by the coverage missing there: its alpha relative to the caster's
+        // alpha around it. Pinned by umbrielfx/tests/effects.c (cast-shadow-edge).
+        "float shadow_hole(vec2 uv) {\n"
+        " float a = texture2D(shadow_mask, uv).a;\n"
+        " if (a <= 0.0) return 1.0;\n"
+        " if (a >= 1.0) return 0.0;\n"
+        " float lowest = a; float highest = a;\n"
+        " for (int y = -1; y <= 1; y++) {\n"
+        "  for (int x = -1; x <= 1; x++) {\n"
+        "   float near = texture2D(shadow_mask, uv + vec2(float(x), float(y)) * shadow_mask_step).a;\n"
+        "   lowest = min(lowest, near); highest = max(highest, near);\n"
+        "  }\n"
+        " }\n"
+        " return (1.0 - a / highest) * (1.0 - smoothstep(0.0, 0.003921569, lowest));\n"
+        "}\n"
         "vec4 animation(vec2 uv) {\n"
-        " float hole = 1.0 - smoothstep(0.0, 0.003921569, texture2D(shadow_mask, uv).a);\n"
+        " float hole = shadow_hole(uv);\n"
         " if (hole <= 0.0) return vec4(0.0);\n"
         " float a = 0.0; float total = 0.0;\n"
         " for (int i = -8; i <= 8; i++) {\n"
@@ -2148,6 +2164,7 @@ bool fx_render_pass_end_animation_shadow(
   glActiveTexture(GL_TEXTURE1);
   glBindTexture(GL_TEXTURE_2D, fx_get_texture(caster)->tex);
   glUniform1i(glGetUniformLocation(vertical->program, "shadow_mask"), 1);
+  glUniform2f(glGetUniformLocation(vertical->program, "shadow_mask_step"), 1.0F / full.width, 1.0F / full.height);
   draw_animation_texture(
       pass, blurred, vertical, &params, &caster_box, &reduced, &reduced, 0, NULL, NULL, NULL, NULL, NULL,
       WL_OUTPUT_TRANSFORM_NORMAL, clip, NULL, NULL, pass->projection_matrix, true, true, NULL, NULL

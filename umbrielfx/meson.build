@@ -362,6 +362,7 @@ if build_tests
     'damage-confinement',
     'whole-box-invalidation',
     'kept-border-effect',
+    'cast-shadow-edge',
     'transient-policy',
     'margin-damage',
     'move-margin-damage',
