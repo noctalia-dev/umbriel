@@ -11,6 +11,7 @@ namespace umbriel::shellMaterial {
     double left, top, right, bottom;
     float radii[4]; // TL, TR, BR, BL
     bool concave;
+    Body onOutlineGrid() const;
     bool operator==(const Body&) const = default;
   };
 
