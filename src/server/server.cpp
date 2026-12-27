@@ -1044,6 +1044,7 @@ namespace umbriel {
     if (!startBackend()) {
       return false;
     }
+    applyGreeterLayout();
     m_startTime = std::chrono::steady_clock::now();
     return m_greeter.start(m_display, executable, GreeterProcess::Mode::Login, [this] { stop(); });
   }

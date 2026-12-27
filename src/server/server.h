@@ -519,6 +519,7 @@ namespace umbriel {
 
   private:
     bool startBackend();
+    void applyGreeterLayout();
     void inputCaptureStateChanged(bool active);
     void updateBackdrop();
     static void onSessionActive(wl_listener* listener, void* data);
