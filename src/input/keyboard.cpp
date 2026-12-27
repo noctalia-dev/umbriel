@@ -306,7 +306,7 @@ namespace umbriel {
     if (Overview* overview = m_server->overview(); overview != nullptr && overview->switching()) {
       overview->switcherModifiers(m_server->keyboardModifiers());
     }
-    if (m_server->selectingRegion()) {
+    if (m_server->screenshots().selecting()) {
       m_server->cursor()->updateRegionCursor();
     } else {
       m_server->cursor()->refreshInteractiveCursor();
@@ -416,19 +416,19 @@ namespace umbriel {
       }
     }
     if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED
-        && m_server->selectingRegion()
+        && m_server->screenshots().selecting()
         && nsyms > 0
         && syms[0] == XKB_KEY_space) {
-      m_server->regionSpaceReleased();
+      m_server->screenshots().spaceReleased();
     }
     if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-      if (nsyms > 0 && syms[0] == XKB_KEY_Escape && m_server->cancelWaitingSelection()) {
+      if (nsyms > 0 && syms[0] == XKB_KEY_Escape && m_server->screenshots().cancelWaitingSelection()) {
         cancelRepeat();
         m_server->cancelModifierTap();
         m_consumedKeycodes.insert(event->keycode);
         return;
       }
-      if (m_server->selectingRegion()) {
+      if (m_server->screenshots().selecting()) {
         cancelRepeat();
         m_server->cancelModifierTap();
         m_consumedKeycodes.insert(event->keycode);
@@ -436,7 +436,7 @@ namespace umbriel {
           if (m_server->handleVtSwitch(syms[0], modifiers)) {
             m_server->keyboards().forgetConsumedKeycodes();
           } else {
-            m_server->regionKey(syms[0], modifiers);
+            m_server->screenshots().key(syms[0], modifiers);
           }
         }
         return;

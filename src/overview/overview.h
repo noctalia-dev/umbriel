@@ -7,11 +7,11 @@
 #include "overview/search.h"
 #include "overview/spread_geometry.h"
 #include "overview/surface_mirror.h"
+#include "scene/chrome_attachment.h"
 #include "scene/hint_rect.h"
 #include "scene/surface_blur.h"
 #include "scene/surface_shadow.h"
 #include "scene/title_bar_icon.h"
-#include "view/chrome_attachment.h"
 #include "workspace/drop_target.h"
 
 #include <array>

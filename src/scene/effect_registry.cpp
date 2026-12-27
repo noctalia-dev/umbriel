@@ -74,10 +74,12 @@ vec4 animation(vec2 uv) {
     // Slide keeps per-buffer alpha: its opacity curve differs from the lifecycle progress.
     bool builtinFadeApplies(const Config::Animation& settings, AnimationEvent event) {
       return settings.enabled
-          && ((event == AnimationEvent::WindowsIn && settings.windowsIn.enabled && settings.windowsIn.style != "slide")
+          && ((event == AnimationEvent::WindowsIn
+               && settings.windowsIn.enabled
+               && settings.windowsIn.style != WindowAnimationStyle::Slide)
               || (event == AnimationEvent::WindowsOut
                   && settings.windowsOut.enabled
-                  && settings.windowsOut.style != "slide"));
+                  && settings.windowsOut.style != WindowAnimationStyle::Slide));
     }
 
     fx_effect_kind toFxKind(EffectKind kind) {

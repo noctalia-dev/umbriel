@@ -255,7 +255,11 @@ shadow_is_cast(const struct scene_effects* effects, struct wlr_scene_node* sourc
     }
     for (unsigned i = 0; i < FX_ANIMATION_SLOTS; i++) {
       const struct fx_effect_shader* shader = effect->shaders[i];
-      if (shader != NULL && shader->renderer == renderer && (i == FX_SLOT_WINDOWS_OUT || !shader->shape_preserving)) {
+      if (shader != NULL
+          && shader->renderer == renderer
+          && (i == FX_SLOT_WINDOWS_OUT || !shader->shape_preserving)
+          // A backdrop stays within the window's own shape.
+          && shader->kind != FX_EFFECT_BACKDROP) {
         return true;
       }
     }

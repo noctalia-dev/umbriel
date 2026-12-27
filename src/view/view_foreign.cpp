@@ -167,7 +167,7 @@ namespace umbriel {
         appId() != nullptr ? appId() : "", m_mapped, m_onActiveWorkspace, workspace != nullptr ? workspace->name() : "",
         workspace != nullptr && !workspace->active()
     );
-    m_server->focusView(this, FocusReason::ForeignActivation);
+    m_server->focus().focusView(this, FocusReason::ForeignActivation);
     Overview* overview = m_server->overview();
     if (config().input.cursor.followsFocus && (overview == nullptr || !overview->active())) {
       m_server->cursor()->warpToView(*this);

@@ -1,8 +1,8 @@
 #include "scene/tab_bar.h"
 
-#include "scene/color.h"
+#include "core/color.h"
+#include "scene/border_ring.h"
 #include "scene/tab_label_cache.h"
-#include "view/border_ring.h"
 #include "wlr.h"
 
 #include <algorithm>

@@ -576,7 +576,9 @@ namespace umbriel {
   }
 
   void View::updateShadow() {
-    if (scheduledFullscreen() || m_maximizedToEdges) {
+    // An unmap commit can carry a non-zero xdg window geometry; never re-enable the shadow while unmapped
+    // (pinned by render/unmap_shadow_linger).
+    if (!m_mapped || scheduledFullscreen() || m_maximizedToEdges) {
       m_decoration.hideShadow();
       return;
     }
