@@ -33,6 +33,7 @@
 // REQUEST_FULLSCREEN_BEFORE_INITIAL_COMMIT includes the request in the first configure. FULLSCREEN_OUTPUT names
 // the output supplied to fullscreen requests, including the `f` command.
 // REQUEST_FULLSCREEN_AFTER_CONFIGURE requests fullscreen after the initial configure but before mapping a buffer.
+// APP_ID_AFTER_MAP is set as the app id on an `e` command.
 // REPAINT_ON_STDIN makes R/G/B request a frame callback, then commit a fresh red/green/blue buffer.
 // FILL_COLOR=<ARGB> paints the buffer that colour (default 0xFF5577AA), so screenshots can tell windows apart.
 // OPAQUE_BUFFER uses XRGB so the compositor can cull completely covered clients.
@@ -939,6 +940,7 @@ int main(int argc, char** argv) {
   const char* initialXdgTag = std::getenv("XDG_TAG");
   const char* updatedXdgTag = std::getenv("XDG_TAG_AFTER_MAP");
   const char* updatedTitle = std::getenv("TITLE_AFTER_MAP");
+  const char* updatedAppId = std::getenv("APP_ID_AFTER_MAP");
   // A toplevel that never sets a title, which is distinct from one that sets an empty title.
   const bool skipTitle = std::getenv("NO_TITLE") != nullptr;
   const bool maximizeOnStdin = std::getenv("MAXIMIZE_ON_STDIN") != nullptr;
@@ -950,6 +952,7 @@ int main(int argc, char** argv) {
       || updatedContentType != nullptr
       || updatedXdgTag != nullptr
       || updatedTitle != nullptr
+      || updatedAppId != nullptr
       || maximizeOnStdin
       || minimizeOnStdin
       || fullscreenOnStdin
@@ -1474,6 +1477,9 @@ int main(int argc, char** argv) {
             state.titleUpdated = true;
             std::println("title-updated");
             std::fflush(stdout);
+          } else if (state.mapped && command == 'e' && updatedAppId != nullptr) {
+            xdg_toplevel_set_app_id(state.toplevel, updatedAppId);
+            wl_display_flush(state.display);
           } else if (state.mapped && updateOnStdin && command == 'u') {
             if (updatedContentType != nullptr && !state.contentTypeUpdated) {
               if (deferContentTypeChild) {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Overview cards show application icons only when asked to. One run of the lookup
-# program serves every card, asking once per application, and a rule that starts to match while the overview is open
-# replaces its window's icon.
+# program serves every card, asking once per application, and a rule that starts to match or an application ID
+# that changes while the overview is open replaces its window's icon.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -14,7 +14,7 @@ cat > "$run/bin/umbriel-app-icon" <<SH
 #!/usr/bin/env bash
 echo "\$*" >> "$lookups"
 while ((\$#)); do
-  [[ \$3 == /custom.png ]] && pixel='\000\377\000\377' || pixel='\377\000\377\377'
+  [[ \$3 == /custom.png || \$2 == renamed ]] && pixel='\000\377\000\377' || pixel='\377\000\377\377'
   for ((i = 0; i < \$1 * \$1; ++i)); do printf "\$pixel"; done
   shift 3
 done
@@ -43,7 +43,9 @@ done
 export FILL_COLOR=0xFF202020
 APP_ID=shared "$UMBRIEL_UNMAP_CLIENT" one 600 400 > "$run/one.log" 2>&1 &
 await_window one
-APP_ID=other "$UMBRIEL_UNMAP_CLIENT" three 600 400 > "$run/three.log" 2>&1 &
+mkfifo "$run/rename"
+exec {rename}<> "$run/rename"
+APP_ID=other APP_ID_AFTER_MAP=renamed "$UMBRIEL_UNMAP_CLIENT" three 600 400 < "$run/rename" > "$run/three.log" 2>&1 &
 await_window three
 mkfifo "$run/control"
 exec {control}<> "$run/control"
@@ -91,3 +93,5 @@ expect_icons "$magenta" 2 'icons without a rule'
 "$UMBRIEL" msg overview-close > /dev/null
 "$UMBRIEL" msg overview-open spread > /dev/null
 expect_icons "$green" 1 'rule icon in the spread'
+printf e >&"$rename"
+expect_icons "$green" 2 'icon of a changed application ID'

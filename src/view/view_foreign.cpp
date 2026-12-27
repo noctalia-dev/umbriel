@@ -130,6 +130,9 @@ namespace umbriel {
   void View::handleSetAppId() {
     kLog.debug("app_id='{}'", appId() != nullptr ? appId() : "");
     updateForeignIdentity();
+    if (Overview* overview = m_server->overview()) {
+      overview->refreshAppIcons();
+    }
     // A tab without a title is labelled with its app id.
     if (m_workspace != nullptr) {
       m_workspace->tabs().memberChanged(this);
