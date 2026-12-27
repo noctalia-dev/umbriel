@@ -379,6 +379,7 @@ if build_tests
     'visible-in-box',
     'in-place',
     'damage-expansion',
+    'cast-shadow-damage',
     'capture-policy',
     'capture-policy-encoding',
     'capture-feedback',
