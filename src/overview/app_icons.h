@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <list>
 #include <string>
+#include <vector>
 
 struct wl_event_loop;
 struct wl_event_source;
@@ -36,18 +37,27 @@ namespace umbriel {
       Clock::time_point lastUsed;
       // Set for icons from the helper, whose theme can change without notice.
       Clock::time_point requested = Clock::time_point::max();
+      // Queued for the helper or part of its running batch, so the entry must stay in the cache.
+      bool loading = false;
       wlr_buffer* buffer = nullptr;
       ~Entry();
     };
-    void start(Entry& entry);
+    void request(Entry& entry);
+    void scheduleBatch();
+    // Runs the helper once for every queued entry. It replies in the same order.
+    void startBatch();
+    void endBatch();
     static int onReadable(int fd, uint32_t mask, void* data);
-    void finish(bool complete);
     Overview& m_overview;
     wl_event_loop* m_loop;
     std::list<Entry> m_entries;
-    Entry* m_pending = nullptr;
+    std::vector<Entry*> m_queue;
+    wl_event_source* m_batchIdle = nullptr;
+    std::vector<Entry*> m_batch;
+    size_t m_batchNext = 0;
     wl_event_source* m_source = nullptr;
     int m_pipe = -1;
+    // The icon being received.
     _cairo_surface* m_surface = nullptr;
     size_t m_received = 0;
     bool m_warnedMissing = false;

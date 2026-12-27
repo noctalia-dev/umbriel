@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Overview cards show application icons only when asked to. Windows of one application share a single lookup, and a
-# rule that starts to match while the overview is open replaces its window's icon.
+# Overview cards show application icons only when asked to. One run of the lookup
+# program serves every card, asking once per application, and a rule that starts to match while the overview is open
+# replaces its window's icon.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -11,9 +12,12 @@ mkdir -m 700 "$run" "$run/bin"
 touch "$lookups"
 cat > "$run/bin/umbriel-app-icon" <<SH
 #!/usr/bin/env bash
-echo "\$2 \$3" >> "$lookups"
-[[ \$3 == /custom.png ]] && pixel='\000\377\000\377' || pixel='\377\000\377\377'
-for ((i = 0; i < \$1 * \$1; ++i)); do printf "\$pixel"; done
+echo "\$*" >> "$lookups"
+while ((\$#)); do
+  [[ \$3 == /custom.png ]] && pixel='\000\377\000\377' || pixel='\377\000\377\377'
+  for ((i = 0; i < \$1 * \$1; ++i)); do printf "\$pixel"; done
+  shift 3
+done
 SH
 chmod +x "$run/bin/umbriel-app-icon"
 
@@ -37,11 +41,13 @@ for _ in {1..100}; do
 done
 
 export FILL_COLOR=0xFF202020
-"$UMBRIEL_UNMAP_CLIENT" one 600 400 > "$run/one.log" 2>&1 &
+APP_ID=shared "$UMBRIEL_UNMAP_CLIENT" one 600 400 > "$run/one.log" 2>&1 &
 await_window one
+APP_ID=other "$UMBRIEL_UNMAP_CLIENT" three 600 400 > "$run/three.log" 2>&1 &
+await_window three
 mkfifo "$run/control"
 exec {control}<> "$run/control"
-TITLE_AFTER_MAP=custom "$UMBRIEL_UNMAP_CLIENT" two 600 400 < "$run/control" > "$run/two.log" 2>&1 &
+APP_ID=shared TITLE_AFTER_MAP=custom "$UMBRIEL_UNMAP_CLIENT" two 600 400 < "$run/control" > "$run/two.log" 2>&1 &
 await_window two
 
 readonly magenta='r > 0.9 && g < 0.1 && b > 0.9' green='r < 0.1 && g > 0.9 && b < 0.1'
@@ -72,16 +78,16 @@ fi
 sed -i 's/^shortcuts = false/&\nshow_app_icon = true/' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
 "$UMBRIEL" msg overview-open > /dev/null
-expect_icons "$magenta" 2 'icons on'
-if (($(wc -l < "$lookups") != 1)); then
-  echo "two windows of one application took more than one lookup: $(< "$lookups")"
+expect_icons "$magenta" 3 'icons on'
+if (($(wc -l < "$lookups") != 1 || $(grep -o 48 "$lookups" | wc -l) != 2)); then
+  echo "expected one run asking for two applications: $(< "$lookups")"
   exit 1
 fi
 
 printf t >&"$control"
 await_window custom
 expect_icons "$green" 1 'rule icon'
-expect_icons "$magenta" 1 'icon without a rule'
+expect_icons "$magenta" 2 'icons without a rule'
 "$UMBRIEL" msg overview-close > /dev/null
 "$UMBRIEL" msg overview-open spread > /dev/null
 expect_icons "$green" 1 'rule icon in the spread'

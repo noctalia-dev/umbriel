@@ -19,6 +19,8 @@ extern "C" {
 #include <string_view>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <utility>
+#include <vector>
 #include <wayland-server-core.h>
 
 namespace umbriel {
@@ -93,9 +95,11 @@ namespace umbriel {
   AppIcons::AppIcons(Overview& overview, wl_event_loop* loop) : m_overview(overview), m_loop(loop) {}
 
   AppIcons::~AppIcons() {
-    if (m_pending) {
-      finish(false);
+    m_queue.clear();
+    if (m_batchIdle) {
+      wl_event_source_remove(m_batchIdle);
     }
+    endBatch();
   }
 
   AppIcons::Entry::~Entry() {
@@ -125,46 +129,77 @@ namespace umbriel {
       match->lastUsed = now;
       m_entries.splice(m_entries.begin(), m_entries, match);
       // Keep showing the current icon, or its absence, until the helper replies.
-      if (!m_pending && now > match->requested && now - match->requested >= kRefreshInterval) {
-        start(*match);
+      if (!match->loading && now > match->requested && now - match->requested >= kRefreshInterval) {
+        request(*match);
       }
       return match->buffer;
     }
     // Don't let a refresh of more cards than fit in cache continually evict and request the same icons.
     if (m_entries.size() >= 128) {
-      if (&m_entries.back() == m_pending || now - m_entries.back().lastUsed < std::chrono::seconds(1)) {
+      if (m_entries.back().loading || now - m_entries.back().lastUsed < std::chrono::seconds(1)) {
         return nullptr;
       }
       m_entries.pop_back();
     }
     cairo_surface_t* native = serial ? nativeIcon(view, size) : nullptr;
-    // A completion refreshes visible cards, so the next lookup only runs if it's still needed.
-    if (!native && m_pending) {
-      return nullptr;
-    }
     auto& entry = m_entries.emplace_front(std::string(app), std::string(name), serial, size, tint, now);
     if (native) {
       entry.buffer = iconBuffer(native, tint);
     } else {
-      start(entry);
+      request(entry);
     }
     return entry.buffer;
   }
 
-  void AppIcons::start(Entry& entry) {
+  void AppIcons::request(Entry& entry) {
     entry.requested = Clock::now();
+    entry.loading = true;
+    m_queue.push_back(&entry);
+    scheduleBatch();
+  }
+
+  void AppIcons::scheduleBatch() {
+    // Idle runs after every card of the current pass has asked for its icon.
+    if (m_batchIdle || m_source) {
+      return;
+    }
+    m_batchIdle = wl_event_loop_add_idle(
+        m_loop,
+        [](void* data) {
+          auto& self = *static_cast<AppIcons*>(data);
+          self.m_batchIdle = nullptr;
+          self.startBatch();
+        },
+        this
+    );
+  }
+
+  void AppIcons::startBatch() {
+    m_batch = std::exchange(m_queue, {});
     if (resolveExecutable(kHelper).empty()) {
       if (!m_warnedMissing) {
         kLog.warn("{} not found on PATH; only icons supplied by windows are shown", kHelper);
         m_warnedMissing = true;
       }
+      endBatch();
       return;
     }
+    std::vector<std::string> arguments{kHelper};
+    for (const Entry* entry : m_batch) {
+      arguments.insert(arguments.end(), {std::to_string(entry->size), entry->app, entry->name});
+    }
+    std::vector<char*> argv;
+    argv.reserve(arguments.size() + 1);
+    for (std::string& argument : arguments) {
+      argv.push_back(argument.data());
+    }
+    argv.push_back(nullptr);
+
     int pipeFds[2];
     if (pipe2(pipeFds, O_CLOEXEC) != 0) {
+      endBatch();
       return;
     }
-    const auto size = std::to_string(entry.size);
     const pid_t child = fork();
     if (child == 0) {
       resetChildSignalState();
@@ -173,62 +208,85 @@ namespace umbriel {
         _exit(1);
       }
       alarm(5);
-      execlp(kHelper, kHelper, size.c_str(), entry.app.c_str(), entry.name.c_str(), nullptr);
+      execvp(kHelper, argv.data());
       _exit(1);
     }
     close(pipeFds[1]);
-    if (child < 0 || fcntl(pipeFds[0], F_SETFL, O_NONBLOCK) < 0) {
-      close(pipeFds[0]);
-      return;
-    }
-    m_source = wl_event_loop_add_fd(m_loop, pipeFds[0], WL_EVENT_READABLE, onReadable, this);
-    if (!m_source) {
-      close(pipeFds[0]);
-      return;
-    }
     m_pipe = pipeFds[0];
-    m_pending = &entry;
-    m_surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, entry.size, entry.size);
-    if (cairo_surface_status(m_surface) != CAIRO_STATUS_SUCCESS) {
-      finish(false);
-      return;
+    if (child > 0 && fcntl(m_pipe, F_SETFL, O_NONBLOCK) == 0) {
+      m_source = wl_event_loop_add_fd(m_loop, m_pipe, WL_EVENT_READABLE, onReadable, this);
     }
-    m_received = 0;
+    if (!m_source) {
+      endBatch();
+    }
   }
 
   int AppIcons::onReadable(int fd, uint32_t, void* data) {
     auto& self = *static_cast<AppIcons*>(data);
-    auto* pixels = cairo_image_surface_get_data(self.m_surface);
-    const size_t total = sizeof(uint32_t) * self.m_pending->size * self.m_pending->size;
-    while (self.m_received < total) {
-      const ssize_t count = read(fd, pixels + self.m_received, total - self.m_received);
+    bool blocked = false;
+    bool changed = false;
+    while (self.m_batchNext < self.m_batch.size()) {
+      Entry& entry = *self.m_batch[self.m_batchNext];
+      if (!self.m_surface) {
+        self.m_surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, entry.size, entry.size);
+        self.m_received = 0;
+        if (cairo_surface_status(self.m_surface) != CAIRO_STATUS_SUCCESS) {
+          break;
+        }
+      }
+      const size_t total = sizeof(uint32_t) * entry.size * entry.size;
+      const ssize_t count =
+          read(fd, cairo_image_surface_get_data(self.m_surface) + self.m_received, total - self.m_received);
       if (count < 0 && (errno == EAGAIN || errno == EINTR)) {
-        return 0;
+        blocked = true;
+        break;
       }
       if (count <= 0) {
         break;
       }
       self.m_received += static_cast<size_t>(count);
+      if (self.m_received < total) {
+        continue;
+      }
+      cairo_surface_mark_dirty(self.m_surface);
+      if (auto* buffer = iconBuffer(std::exchange(self.m_surface, nullptr), entry.tint)) {
+        if (entry.buffer) {
+          wlr_buffer_drop(entry.buffer);
+        }
+        entry.buffer = buffer;
+        changed = true;
+      }
+      ++self.m_batchNext;
     }
-    self.finish(self.m_received == total);
-    self.m_overview.refreshAppIcons();
+    if (!blocked) {
+      self.endBatch();
+    }
+    if (changed) {
+      self.m_overview.refreshAppIcons();
+    }
     return 0;
   }
 
-  void AppIcons::finish(bool complete) {
-    wl_event_source_remove(m_source);
-    close(m_pipe);
-    if (complete) {
-      cairo_surface_mark_dirty(m_surface);
-      if (auto* buffer = iconBuffer(m_surface, m_pending->tint)) {
-        if (m_pending->buffer) {
-          wlr_buffer_drop(m_pending->buffer);
-        }
-        m_pending->buffer = buffer;
-      }
-    } else {
-      cairo_surface_destroy(m_surface);
+  void AppIcons::endBatch() {
+    if (m_source) {
+      wl_event_source_remove(m_source);
+      m_source = nullptr;
     }
-    m_pending = nullptr;
+    if (m_pipe >= 0) {
+      close(m_pipe);
+      m_pipe = -1;
+    }
+    if (m_surface) {
+      cairo_surface_destroy(m_surface);
+      m_surface = nullptr;
+    }
+    for (Entry* entry : m_batch) {
+      entry->loading = false;
+    }
+    m_batch.clear();
+    m_batchNext = 0;
+    if (!m_queue.empty()) {
+      scheduleBatch();
+    }
   }
 } // namespace umbriel
