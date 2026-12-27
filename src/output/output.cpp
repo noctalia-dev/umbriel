@@ -1972,7 +1972,8 @@ namespace umbriel {
         .width = static_cast<int>(std::ceil(static_cast<double>(physicalWidth) / m_output->scale)),
         .height = static_cast<int>(std::ceil(static_cast<double>(physicalHeight) / m_output->scale)),
     };
-    wlr_box usableArea = outputArea;
+    // All anchors must reach the same perimeter as shell materials at fractional scales (layout/struts).
+    wlr_box usableArea = layerArea;
 
     // Exclusive first, overlay down to background so higher layers win the zone.
     static constexpr uint32_t kExclusiveOrder[] = {
@@ -1987,6 +1988,9 @@ namespace umbriel {
     for (uint32_t layer : kExclusiveOrder) {
       arrangeLayer(m_layerTrees[layer], &layerArea, &usableArea, false);
     }
+    // Apply only the reservations, not the extra layer coverage, to the window layout.
+    usableArea.width = std::max(0, usableArea.width - (layerArea.width - outputArea.width));
+    usableArea.height = std::max(0, usableArea.height - (layerArea.height - outputArea.height));
     // A decorative frame constrains windows, not the shell's own panels or input shields.
     shellMaterial::reserve(*this, outputArea, usableArea);
     updateOptimizedBlur(outputArea);
