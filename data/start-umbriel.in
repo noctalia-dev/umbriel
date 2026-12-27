@@ -54,16 +54,12 @@ if [ "$login_reentry" = false ]; then
     launch_compositor direct "$@"
   fi
 
-  shells_file=
-  if [ -r /etc/shells ]; then
-    shells_file=/etc/shells
-  elif [ -r /usr/share/defaults/shells ]; then
-    # aerynOS default path
-    shells_file=/usr/share/defaults/shells
-  fi
+  shells_file=/etc/shells
+  # aerynOS ships its default list under /usr.
+  [ -r "$shells_file" ] || shells_file=/usr/share/defaults/shells
 
   login_shell_kind=
-  if [ -n "${SHELL:-}" ] && [ -x "$SHELL" ] && [ -n "$shells_file" ]; then
+  if [ -n "${SHELL:-}" ] && [ -x "$SHELL" ] && [ -r "$shells_file" ]; then
     case "${SHELL##*/}" in
       fish) login_shell_kind=fish ;;
       ash | bash | dash | ksh | ksh93 | mksh | oksh | sh | yash | zsh)
