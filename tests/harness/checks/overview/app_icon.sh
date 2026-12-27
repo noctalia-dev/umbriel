@@ -99,6 +99,13 @@ expect_icons "$green" 1 'rule icon in the spread'
 printf e >&"$rename"
 expect_icons "$green" 2 'icon of a changed application ID'
 
-# A failed lookup leaves its card without an icon.
+# A failed lookup leaves its card without an icon and does not cost later applications theirs.
 printf e >&"$break"
 expect_icons "$magenta" 0 'icon of an application whose lookup fails'
+"$UMBRIEL" msg overview-close > /dev/null
+APP_ID=broken-too "$UMBRIEL_UNMAP_CLIENT" four 600 400 > "$run/four.log" 2>&1 &
+await_window four
+APP_ID=fresh "$UMBRIEL_UNMAP_CLIENT" five 600 400 > "$run/five.log" 2>&1 &
+await_window five
+"$UMBRIEL" msg overview-open spread > /dev/null
+expect_icons "$magenta" 1 'icon after a failed lookup'

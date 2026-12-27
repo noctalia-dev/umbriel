@@ -259,6 +259,12 @@ namespace umbriel {
       ++self.m_batchNext;
     }
     if (!blocked) {
+      if (self.m_batchNext < self.m_batch.size()) {
+        // Give up only on the icon that failed, and ask again for the ones after it.
+        const auto rest = self.m_batch.begin() + static_cast<std::ptrdiff_t>(self.m_batchNext) + 1;
+        self.m_queue.insert(self.m_queue.begin(), rest, self.m_batch.end());
+        self.m_batch.erase(rest, self.m_batch.end());
+      }
       self.endBatch();
     }
     if (changed) {
