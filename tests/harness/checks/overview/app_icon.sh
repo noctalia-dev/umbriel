@@ -14,6 +14,7 @@ cat > "$run/bin/umbriel-app-icon" <<SH
 #!/usr/bin/env bash
 echo "\$*" >> "$lookups"
 while ((\$#)); do
+  [[ \$2 == broken* ]] && exit 1
   [[ \$3 == /custom.png || \$2 == renamed ]] && pixel='\000\377\000\377' || pixel='\377\000\377\377'
   for ((i = 0; i < \$1 * \$1; ++i)); do printf "\$pixel"; done
   shift 3
@@ -41,7 +42,9 @@ for _ in {1..100}; do
 done
 
 export FILL_COLOR=0xFF202020
-APP_ID=shared "$UMBRIEL_UNMAP_CLIENT" one 600 400 > "$run/one.log" 2>&1 &
+mkfifo "$run/break"
+exec {break}<> "$run/break"
+APP_ID=shared APP_ID_AFTER_MAP=broken "$UMBRIEL_UNMAP_CLIENT" one 600 400 < "$run/break" > "$run/one.log" 2>&1 &
 await_window one
 mkfifo "$run/rename"
 exec {rename}<> "$run/rename"
@@ -95,3 +98,7 @@ expect_icons "$magenta" 2 'icons without a rule'
 expect_icons "$green" 1 'rule icon in the spread'
 printf e >&"$rename"
 expect_icons "$green" 2 'icon of a changed application ID'
+
+# A failed lookup leaves its card without an icon.
+printf e >&"$break"
+expect_icons "$magenta" 0 'icon of an application whose lookup fails'

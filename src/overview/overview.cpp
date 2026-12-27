@@ -753,7 +753,8 @@ namespace umbriel {
   void Overview::updateCardIcon(Card& card) {
     CardControls& controls = card.controls;
     wlr_buffer* image = appIcons().get(*card.view, controls.appIconPixels, false);
-    if (controls.appIcon->buffer != image) {
+    // The scene forgets a buffer once it is uploaded, so an empty one does not mean that nothing is shown.
+    if (image == nullptr || controls.appIcon->buffer != image) {
       wlr_scene_buffer_set_buffer(controls.appIcon, image);
     }
   }
