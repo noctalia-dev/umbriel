@@ -433,7 +433,7 @@ namespace umbriel {
             }
           }
           if (wasActivated) {
-            m_server->focusView(this);
+            m_server->focus().focusView(this);
           }
         }
       }
@@ -525,7 +525,7 @@ namespace umbriel {
             && rule.defaultFocused.value_or(false)
             && scratchpadManager->summon(*scratchpadTarget, targetOutput, this)
             && wasActivated) {
-          m_server->focusView(this);
+          m_server->focus().focusView(this);
         }
       }
     }

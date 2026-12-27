@@ -1213,7 +1213,7 @@ namespace umbriel {
   }
 
   void View::applySeatFocus(bool withKeyboard, bool raise) {
-    // Mechanism only. Policy lives in Server::focusView; do not call directly
+    // Mechanism only. Policy lives in FocusManager::focusView; do not call directly
     // from input/event code.
     if ((!m_onActiveWorkspace && !m_pinned) || !acceptsKeyboardFocus()) {
       return;
@@ -1223,7 +1223,7 @@ namespace umbriel {
     wlr_surface* surface = rootSurface();
     // Always clear other views first: the previous seat surface may be a layer, so
     // deactivating only that surface can leave another window's focus border on.
-    m_server->deactivateViews(this);
+    m_server->focus().deactivateViews(this);
 
     if (raise) {
       raiseToTop();

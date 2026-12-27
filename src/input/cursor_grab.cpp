@@ -505,7 +505,7 @@ namespace umbriel {
     double sy = 0;
     wlr_surface* surface = nullptr;
     LayerSurface* layer = nullptr;
-    m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+    m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
     if (layer != nullptr) {
       return;
     }
@@ -758,7 +758,7 @@ namespace umbriel {
       if (Workspace* workspace = view->workspace()) {
         workspace->markArrange();
       }
-      m_server->focusView(view, FocusReason::DragDrop);
+      m_server->focus().focusView(view, FocusReason::DragDrop);
       return;
     }
     // Commit the final position after any workspace transfer, including drags whose target was deferred until
@@ -790,7 +790,7 @@ namespace umbriel {
         view->setPosition(settled.x, settled.y);
       }
     }
-    m_server->focusView(view, FocusReason::DragDrop);
+    m_server->focus().focusView(view, FocusReason::DragDrop);
   }
 
   void Cursor::toggleDragTarget(uint32_t button) {
@@ -936,7 +936,7 @@ namespace umbriel {
 
   std::optional<Cursor::TiledEdgeHit> Cursor::tiledEdgeAtPointer() const {
     if (!config().input.tiledEdgeResize
-        || m_server->exclusiveKeyboardLayer() != nullptr
+        || m_server->focus().exclusiveKeyboardLayer() != nullptr
         || pointerFocusPinned()
         || m_activeConstraint != nullptr) {
       return std::nullopt;
@@ -945,7 +945,7 @@ namespace umbriel {
     LayerSurface* layer = nullptr;
     double sx = 0;
     double sy = 0;
-    const View* under = m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+    const View* under = m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
     if (cursor_detail::tabBarHitAt(*m_server, m_cursor->x, m_cursor->y, surface, under, layer)) {
       return std::nullopt;
     }

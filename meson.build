@@ -902,7 +902,7 @@ pure_sources = files(
   'src/scene/effect_selection.cpp',
   'src/overview/shortcut_labels.cpp',
   'src/overview/spread_geometry.cpp',
-  'src/view/border_ring.cpp',
+  'src/scene/border_ring.cpp',
   'src/view/effects_rules.cpp',
   'src/view/floating.cpp',
   'src/view/window_region.cpp',

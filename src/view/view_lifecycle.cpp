@@ -538,7 +538,7 @@ namespace umbriel {
       if (m_tiled && m_workspace != nullptr) {
         m_workspace->deferFocusChrome();
       }
-      m_server->focusView(this, activateOnMap ? FocusReason::XdgActivation : FocusReason::Startup);
+      m_server->focus().focusView(this, activateOnMap ? FocusReason::XdgActivation : FocusReason::Startup);
       Overview* overview = m_server->overview();
       warpOnMap = config().input.cursor.warpOnOpen && (overview == nullptr || !overview->active());
     } else if (deferredActivation.has_value()) {
@@ -592,7 +592,8 @@ namespace umbriel {
       const auto& open = animation.windowsIn;
       const bool customShader = effectRegistry().animationEffect(AnimationEvent::WindowsIn) != nullptr;
       m_customFade = animation.enabled && open.enabled && customShader;
-      const bool animates = animation.enabled && open.enabled && (open.style != "none" || customShader);
+      const bool animates =
+          animation.enabled && open.enabled && (open.style != WindowAnimationStyle::None || customShader);
       const bool tiledMember =
           m_tiled && !layoutFullscreen() && m_workspace != nullptr && m_workspace->layout().columnOf(this) >= 0;
       if (!animates) {
@@ -611,9 +612,9 @@ namespace umbriel {
 
         // Fullscreen and floating windows apply the inset to the box they rest in on every fade tick: the output box
         // the arrange after this map assigns, or the float's position at the size its client draws by then.
-        if (!m_customFade && (open.style == "popin" || open.style == "zoom")) {
-          m_openingScale = std::clamp(open.style == "zoom" ? 0.5 : open.scale, 0.0, 1.0);
-        } else if (!m_customFade && open.style == "slide") {
+        if (!m_customFade && (open.style == WindowAnimationStyle::Popin || open.style == WindowAnimationStyle::Zoom)) {
+          m_openingScale = std::clamp(open.style == WindowAnimationStyle::Zoom ? 0.5 : open.scale, 0.0, 1.0);
+        } else if (!m_customFade && open.style == WindowAnimationStyle::Slide) {
           m_openingSlide = kOpenSlidePx;
         }
         if (openingInsetPending() && layoutFullscreen()) {
@@ -693,7 +694,7 @@ namespace umbriel {
       View* root = placementRoot();
       unlinkAttachment();
       if (heldInput) {
-        m_server->focusView(root, FocusReason::Directional);
+        m_server->focus().focusView(root, FocusReason::Directional);
       }
     }
     Workspace* closingWorkspace = m_workspace;
@@ -706,8 +707,9 @@ namespace umbriel {
       double pointerSx = 0.0;
       double pointerSy = 0.0;
       LayerSurface* pointerLayer = nullptr;
-      pointerView =
-          m_server->viewAt(cursor->wlr()->x, cursor->wlr()->y, &pointerSurface, &pointerSx, &pointerSy, &pointerLayer);
+      pointerView = m_server->focus().viewAt(
+          cursor->wlr()->x, cursor->wlr()->y, &pointerSurface, &pointerSx, &pointerSy, &pointerLayer
+      );
       if (pointerLayer != nullptr) {
         pointerView = nullptr;
       }
@@ -719,7 +721,7 @@ namespace umbriel {
         && !shellParentRequested()
         && config().input.focus.followsMouseEnabled()
         && !m_server->sessionLocked()
-        && m_server->exclusiveKeyboardLayer() == nullptr
+        && m_server->focus().exclusiveKeyboardLayer() == nullptr
         && (overview == nullptr || !overview->active())
         && cursor != nullptr
         && cursor->isPassthrough()
@@ -744,7 +746,7 @@ namespace umbriel {
     m_floatingMaximized = false;
     m_remaximizeOnTile = false;
     m_maximizedToEdges = false;
-    m_hasFullscreenRestoreBox = false;
+    m_fullscreenRestoreBox.reset();
     clearRegionState();
     m_restorePinnedAfterFullscreen = false;
     m_xCompositorFullscreen = false;
@@ -795,7 +797,7 @@ namespace umbriel {
             && View::fromSurface(seat->keyboard_state.focused_surface) == this
             && !m_server->sessionLocked()
             && !padTookFocus) {
-          m_server->focusView(replacement, m_tiled ? FocusReason::Directional : FocusReason::Refocus);
+          m_server->focus().focusView(replacement, m_tiled ? FocusReason::Directional : FocusReason::Refocus);
         } else {
           m_workspace->setFocusedView(replacement);
         }
@@ -900,7 +902,7 @@ namespace umbriel {
         m_workspace->flushArrange();
         View* replacement = tiledViewAtLayoutPoint(*m_workspace, closePointerX, closePointerY);
         if (replacement != nullptr && m_workspace->focusedView() != replacement) {
-          m_server->focusView(replacement, FocusReason::PointerHover);
+          m_server->focus().focusView(replacement, FocusReason::PointerHover);
         }
       }
     }
@@ -942,7 +944,7 @@ namespace umbriel {
     m_lastAloneDelta = {};
     m_aloneSavedWidthFrac.reset();
     m_aloneOpeningSeed = AloneSeed::None;
-    m_hasMaximizeRestoreBox = false;
+    m_maximizeRestoreBox.reset();
     clearFloatingSizeRequest();
     m_pendingFloatingWidthPx.reset();
     m_pendingFloatingHeightPx.reset();
@@ -1312,7 +1314,7 @@ namespace umbriel {
     }
     // The commit that leaves fullscreen uncovers top-layer surfaces, so an exclusive one takes the seat back.
     if (m_committedFullscreen && !currentFullscreen() && m_mapped) {
-      if (LayerSurface* layer = m_server->exclusiveKeyboardLayer()) {
+      if (LayerSurface* layer = m_server->focus().exclusiveKeyboardLayer()) {
         layer->focus();
       }
     }

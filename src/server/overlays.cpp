@@ -90,7 +90,7 @@ namespace umbriel {
   }
 
   bool Overlays::modalVisible() const {
-    return m_server.selectingRegion() || confirmationVisible() || cheatsheetVisible();
+    return m_server.screenshots().selecting() || confirmationVisible() || cheatsheetVisible();
   }
 
   bool Overlays::cheatsheetVisible() const { return m_cheatsheet != nullptr && m_cheatsheet->visible(); }
@@ -102,7 +102,7 @@ namespace umbriel {
   }
 
   const char* Overlays::visibleName() const {
-    if (m_server.selectingRegion()) {
+    if (m_server.screenshots().selecting()) {
       return "screenshot region";
     }
     if (m_banner != nullptr && m_banner->visible()) {

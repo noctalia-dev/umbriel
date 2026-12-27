@@ -9,7 +9,7 @@ For dependencies and normal build commands, start with [building from source](do
 - Thin layer over wlroots 0.20 + `umbrielfx`: lean on the libraries, do not reimplement them.
 - Domain-oriented C++23: one domain per directory, headers beside their sources, and `src/` as the include root.
 - Effects (blur, shadows, rounded corners, animations) go through `umbrielfx`; new visuals land there rather than as ad-hoc scene hacks.
-- Mechanism and policy stay separate. Example: `View::applySeatFocus` is mechanism; focus policy lives in `Server::focusView`.
+- Mechanism and policy stay separate. Example: `View::applySeatFocus` is mechanism; focus policy lives in `FocusManager::focusView`.
 - Keep the compositor event loop single-threaded. `Server::spawn` relies on that property to make its `fork` and environment setup safe.
 - Packaging targets Nix first, plus plain system packages via pkg-config.
 

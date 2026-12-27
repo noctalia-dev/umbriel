@@ -256,11 +256,11 @@ namespace umbriel {
           boolean("workspace_strip", &S::workspaceStrip),
       };
       using W = O::Switcher;
-      static const registry::Choices<std::string> styles{
-          {"carousel", "carousel"},
-          {"grid", "grid"},
-          {"compact", "compact"},
-          {"icons", "icons"},
+      static const registry::Choices<SwitcherStyle> styles{
+          {"carousel", SwitcherStyle::Carousel},
+          {"grid", SwitcherStyle::Grid},
+          {"compact", SwitcherStyle::Compact},
+          {"icons", SwitcherStyle::Icons},
       };
       static const registry::Fields<W> switcher{
           registry::choice("style", &W::style, styles),    boolean("mru", &W::mru),

@@ -791,7 +791,7 @@ namespace umbriel {
         if (Workspace* workspace = workspaceFromHandle(request->activate.workspace);
             workspace != nullptr && workspace->group() != nullptr) {
           workspace->group()->activate(workspace);
-          refocus(workspace->group()->output());
+          m_focus.refocus(workspace->group()->output());
         }
         break;
       }
@@ -1016,9 +1016,9 @@ namespace umbriel {
       m_keyboards->notifyClearFocus();
       // A scratchpad's replacement can be a window its single-window mode is not showing.
       if (replacement != nullptr && replacement->onActiveWorkspace()) {
-        focusView(replacement);
+        m_focus.focusView(replacement);
       } else {
-        refocus(group != nullptr ? group->output() : nullptr);
+        m_focus.refocus(group != nullptr ? group->output() : nullptr);
       }
     }
   }

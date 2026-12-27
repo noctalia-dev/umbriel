@@ -1,10 +1,10 @@
 #include "server/ipc.h"
 
 #include "config/config.h"
+#include "core/color.h"
 #include "core/log.h"
 #include "output/output.h"
 #include "overview/overview.h"
-#include "scene/color.h"
 #include "server/activation.h"
 #include "server/ipc_commands.h"
 #include "server/keyboards.h"

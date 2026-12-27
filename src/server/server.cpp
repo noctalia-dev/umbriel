@@ -5,6 +5,7 @@
 #include "config/config_watcher.h"
 #include "config/resolve.h"
 #include "core/application_scope.h"
+#include "core/color.h"
 #include "core/fdlimit.h"
 #include "core/log.h"
 #include "core/process.h"
@@ -23,7 +24,6 @@
 #include "lock/session_lock.h"
 #include "output/output.h"
 #include "overview/overview.h"
-#include "scene/color.h"
 #include "scene/effect_registry.h"
 #include "scene/hint_rect.h"
 #include "scene/update_batch.h"
@@ -363,7 +363,7 @@ namespace umbriel {
         m_keyboards->notifyClearFocus();
         m_seat->notifyPointerModifiers(true);
       } else if (!sessionLocked()) {
-        refocus();
+        m_focus.refocus();
         if (m_eisInput != nullptr) {
           if (wlr_keyboard* keyboard = wlr_seat_get_keyboard(m_seat->wlr()); keyboard != nullptr) {
             m_eisInput->updateModifiers(keyboard->modifiers);
@@ -1628,7 +1628,7 @@ namespace umbriel {
   Server::CloseSnapshot::CloseSnapshot(
       Server& server, CloseSnapshotId id, Output* output, wlr_scene_tree* tree, wlr_scene_tree* content,
       std::vector<BorderSnapshot> borders, const wlr_box& box, int durationMs, const AnimationCurve& curve,
-      std::string_view style, double scale, AnimationEvent event, ShadowSnapshot shadow, const ChromeFrame& frame,
+      WindowAnimationStyle style, double scale, AnimationEvent event, ShadowSnapshot shadow, const ChromeFrame& frame,
       bool held
   )
       : m_server(&server), m_id(id), m_tree(tree), m_content(content != nullptr ? content : tree), m_output(output),
@@ -1736,12 +1736,12 @@ namespace umbriel {
     m_alpha.retarget(0.0, durationMs, curve);
 
     if (effectRegistry().animationEffect(event) == nullptr) {
-      if (style == "slide") {
+      if (style == WindowAnimationStyle::Slide) {
         m_slide.snap(0.0);
         m_slide.retarget(80.0, durationMs, curve);
-      } else if (style == "zoom") {
+      } else if (style == WindowAnimationStyle::Zoom) {
         m_shrinkTo = 0.5;
-      } else if (style == "popin") {
+      } else if (style == WindowAnimationStyle::Popin) {
         m_shrinkTo = std::clamp(scale, 0.1, 1.0);
       }
     }
@@ -2258,7 +2258,7 @@ namespace umbriel {
   ) {
     int durationMs = 0;
     AnimationCurve curve{.easing = Easing::Snappy};
-    std::string style = "fade";
+    WindowAnimationStyle style = WindowAnimationStyle::Fade;
     double scale = 0.8;
     if (overrides) {
       durationMs = overrides->held ? 1 : overrides->durationMs;
