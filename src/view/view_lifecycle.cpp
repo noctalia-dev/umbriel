@@ -55,7 +55,7 @@ namespace umbriel {
     View* tiledViewAtLayoutPoint(Workspace& workspace, double lx, double ly) {
       for (const Column& column : workspace.layout().columns()) {
         for (View* candidate : column.views) {
-          if (candidate == nullptr || !candidate->mapped() || !candidate->tiled()) {
+          if (candidate == nullptr || !candidate->mapped() || !candidate->tiled() || hiddenTab(column, candidate)) {
             continue;
           }
           const wlr_box target = workspace.presentedTiledBox(candidate);
