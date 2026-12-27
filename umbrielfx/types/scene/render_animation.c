@@ -1235,7 +1235,7 @@ static bool damage_grow_to_box(
 }
 
 // A cast shadow follows what its source draws, so damage to the source also changes the shadow it casts: the
-// damage at the shadow's offset, as far as the blur spreads it.
+// damage at the shadow's offset, as far as the blur spreads it. `damage` is the output's commit damage.
 static bool damage_cast_shadows(
     struct wlr_scene_output* scene_output, const struct scene_effects* effects, const struct render_data* data,
     pixman_region32_t* damage
@@ -1290,17 +1290,7 @@ static bool damage_cast_shadows(
   const bool grew = pixman_region32_not_empty(&cast);
   if (grew) {
     pixman_region32_union(damage, damage, &cast);
-    int count;
-    const pixman_box32_t* rects = pixman_region32_rectangles(&cast, &count);
-    for (int i = 0; i < count; i++) {
-      const struct wlr_box box = {
-          .x = rects[i].x1,
-          .y = rects[i].y1,
-          .width = rects[i].x2 - rects[i].x1,
-          .height = rects[i].y2 - rects[i].y1,
-      };
-      scene_output_damage_box_quiet(scene_output, &box);
-    }
+    wlr_damage_ring_add(&scene_output->damage_ring, &cast);
   }
   pixman_region32_fini(&cast);
   return grew;
