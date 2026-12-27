@@ -13,7 +13,6 @@ namespace umbriel {
     float dimOpacity = 0.52F;
     bool showHint = true;
     bool showDimensions = true;
-    bool showHandles = true;
 
     int handleReach() const;
     bool create(CaptureOverlay& overlay);
