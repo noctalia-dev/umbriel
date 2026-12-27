@@ -26,6 +26,8 @@ namespace umbriel {
     HintRect(const HintRect&) = delete;
     HintRect& operator=(const HintRect&) = delete;
 
+    // Move an existing hint above a different scene layer. The next show raises it within that parent.
+    void setParent(wlr_scene_tree* parent);
     // `box` in parent-tree coordinates. A zero-sized box hides the hint.
     void show(Output* output, const wlr_box& box, int cornerRadius);
     void hideImmediate();

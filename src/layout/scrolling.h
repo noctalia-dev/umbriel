@@ -51,6 +51,7 @@ namespace umbriel {
     bool consumeFrom(View* view, int direction) override;
     bool moveViewVertical(View* view, int direction) override;
     bool swapViews(View* a, View* b) override;
+    bool replaceViewInPlace(View* oldView, View* newView) override;
     void removeView(View* view) override;
     void moveColumn(int from, int to) override;
     // Set a whole-pixel rest without clamping to the scroll bounds. `centeredRest` preserves an intentional overscroll.

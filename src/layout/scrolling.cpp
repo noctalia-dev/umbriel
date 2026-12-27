@@ -902,6 +902,29 @@ namespace umbriel {
     return true;
   }
 
+  bool ScrollingLayout::replaceViewInPlace(View* oldView, View* newView) {
+    if (oldView == nullptr || newView == nullptr || oldView == newView) {
+      return false;
+    }
+    const int columnIndex = columnOf(oldView);
+    const int row = rowOf(oldView);
+    if (columnIndex < 0 || row < 0 || columnOf(newView) >= 0) {
+      return false;
+    }
+    Column& column = m_columns[static_cast<size_t>(columnIndex)];
+    if (static_cast<size_t>(row) >= column.views.size() || column.views[static_cast<size_t>(row)] != oldView) {
+      return false;
+    }
+    // The row keeps its extent, tab membership, and remembered scroll width. Only the occupant changes.
+    column.views[static_cast<size_t>(row)] = newView;
+    for (Target& target : m_targets) {
+      if (target.view == oldView) {
+        target.view = newView;
+      }
+    }
+    return true;
+  }
+
   void ScrollingLayout::removeView(View* view) {
     const int columnIndex = columnOf(view);
     if (columnIndex < 0) {
