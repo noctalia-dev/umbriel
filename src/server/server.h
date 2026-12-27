@@ -336,15 +336,7 @@ namespace umbriel {
     // Rebuilds stale server-wide chrome: what markDirty recorded plus the chrome bits an output recorded for itself.
     // Runs after the output's own layer and layout work, since the chrome sits over the result.
     void flushChrome(Dirty fromOutput);
-    bool takeScreenshot(const Keybind& bind, std::string* error) { return m_screenshots.take(*this, bind, error); }
-    bool selectingRegion() const { return m_screenshots.selecting(); }
-    void resumeRegionSelection() { m_screenshots.resumeSelection(); }
-    bool cancelWaitingSelection() { return m_screenshots.cancelWaitingSelection(); }
-    void regionKey(uint32_t key, uint32_t modifiers) { m_screenshots.key(key, modifiers); }
-    void regionSpaceReleased() { m_screenshots.spaceReleased(); }
-    void regionButton(uint32_t button, bool pressed) { m_screenshots.button(button, pressed); }
-    void regionAxis(double delta) { m_screenshots.axis(delta); }
-    const char* regionMotion() { return m_screenshots.motion(); }
+    Screenshots& screenshots() { return m_screenshots; }
     void spawn(
         const char* command, const char* description = nullptr, bool withActivationToken = false, bool floating = false,
         std::string_view scratchpad = {}, int stdinFd = -1
@@ -378,22 +370,7 @@ namespace umbriel {
     // Same pacing for the output list.
     void scheduleIpcOutputsEvent();
 
-    // Focus lives in FocusManager; these forward so call sites that already
-    // hold a Server do not need a second reference.
-    void focusView(View* view, FocusReason reason = FocusReason::Startup) { m_focus.focusView(view, reason); }
-    void xwaylandHintsChanged(View* view) { m_focus.xwaylandHintsChanged(view); }
-    void notePointerHover(View* view, bool entered = false) { m_focus.notePointerHover(view, entered); }
-    void restoreActivatedViewKeyboardFocus() { m_focus.restoreActivatedViewKeyboardFocus(); }
-    void noteSeatHandoffToLayer(View* from) { m_focus.noteSeatHandoffToLayer(from); }
-    View* viewAt(double lx, double ly, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer = nullptr) {
-      return m_focus.viewAt(lx, ly, surface, sx, sy, layer);
-    }
-    View* viewAt(const SceneHit& hit, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer = nullptr) {
-      return m_focus.viewAt(hit, surface, sx, sy, layer);
-    }
-    std::optional<SsdFrameHit> ssdFrameAt(double lx, double ly) const { return m_focus.ssdFrameAt(lx, ly); }
-    std::optional<SsdFrameHit> ssdFrameAt(const SceneHit& hit) const { return m_focus.ssdFrameAt(hit); }
-    SceneHit sceneHitAt(double lx, double ly) const { return m_focus.sceneHitAt(lx, ly); }
+    FocusManager& focus() { return m_focus; }
     std::optional<Keybind> handleKeybind(uint32_t keysym, uint32_t rawKeysym, uint32_t modifiers);
     // Match the selected trigger phase without dispatching, respecting lock and keyboard inhibition permissions.
     const Keybind* matchKeybind(uint32_t keysym, uint32_t rawKeysym, uint32_t modifiers, bool onRelease = false) const;
@@ -501,19 +478,12 @@ namespace umbriel {
     // Input wake applies only when every configured output is powered off. A named DPMS action therefore remains in
     // effect while another configured output is still awake.
     void wakeDpmsOutputs();
-    void refocus() { m_focus.refocus(); }
-    void refocus(Output* preferred) { m_focus.refocus(preferred); }
-    void refocusExplicit(Output* preferred) { m_focus.refocusExplicit(preferred); }
-    void refreshLayerFocus(Output* output) { m_focus.refreshLayerFocus(output); }
     void reconcileDynamicWorkspaces();
-    void clearKeyboardFocus() { m_focus.clearKeyboardFocus(); }
-    void deactivateViews(View* except = nullptr) { m_focus.deactivateViews(except); }
-    LayerSurface* exclusiveKeyboardLayer() const { return m_focus.exclusiveKeyboardLayer(); }
     // Lets a caller other than View's own close animation drive the snapshot with its own duration/curve/style.
     struct CloseSnapshotOverrides {
       int durationMs = 0;
       AnimationCurve curve{.easing = Easing::EaseOutCubic};
-      std::string style = "fade";
+      WindowAnimationStyle style = WindowAnimationStyle::Fade;
       double scale = 0.8;
       AnimationEvent event = AnimationEvent::WindowsOut;
       // Show the captured frame unchanged, without any lifecycle, until releaseCloseSnapshot or kMaxCloseHoldMs.
@@ -613,7 +583,6 @@ namespace umbriel {
     void recreateRenderer();
     bool applyConfig(const ConfigEffects& effects, bool preview = false);
     void showConfigDiagnostics();
-    void clearNormalFocus() { m_focus.clearNormalFocus(); }
     void setLockBlankEnabled(bool enabled);
     void handleWorkspaceCommit(void* data);
     Workspace* workspaceFromHandle(wlr_ext_workspace_handle_v1* handle) const;
@@ -744,8 +713,8 @@ namespace umbriel {
       CloseSnapshot(
           Server& server, CloseSnapshotId id, Output* output, wlr_scene_tree* tree, wlr_scene_tree* content,
           std::vector<BorderSnapshot> borders, const wlr_box& box, int durationMs, const AnimationCurve& curve,
-          std::string_view style, double scale, AnimationEvent event, ShadowSnapshot shadow, const ChromeFrame& frame,
-          bool held
+          WindowAnimationStyle style, double scale, AnimationEvent event, ShadowSnapshot shadow,
+          const ChromeFrame& frame, bool held
       );
       ~CloseSnapshot() override;
 

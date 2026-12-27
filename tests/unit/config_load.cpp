@@ -1530,7 +1530,7 @@ UMBRIEL_TEST(workspaceRevealRequiresAnAnimationShader) {
   const std::string preset = "[effects.preset.wipe]\nkind = \"animation\"\nshader = \"wipe.glsl\"\n";
   tree.write("config.toml", preset + "[animation.workspaces]\nstyle = \"reveal\"\neffect = \"wipe\"\n");
   CHECK(store.reload().success);
-  CHECK_EQ(store.config().animation.workspaces.style, "reveal");
+  CHECK(store.config().animation.workspaces.style == umbriel::WorkspaceAnimationStyle::Reveal);
   CHECK(!containsDiagnostic(store, "animation.workspaces"));
 
   for (const std::string& config : std::array<std::string, 4>{
@@ -1544,7 +1544,7 @@ UMBRIEL_TEST(workspaceRevealRequiresAnAnimationShader) {
     tree.write("config.toml", config);
     static_cast<void>(store.reload());
     CHECK(containsDiagnostic(store, "reveal requires an animation preset with a shader"));
-    CHECK_EQ(store.config().animation.workspaces.style, "slide");
+    CHECK(store.config().animation.workspaces.style == umbriel::WorkspaceAnimationStyle::Slide);
   }
   tree.write("config.toml", "[animation.workspaces]\nstyle = \"invalid\"\n");
   static_cast<void>(store.reload());
@@ -1552,7 +1552,7 @@ UMBRIEL_TEST(workspaceRevealRequiresAnAnimationShader) {
   CHECK(!containsDiagnostic(store, "unknown key"));
   tree.write("config.toml", "[animation.workspaces]\n");
   CHECK(store.reload().success);
-  CHECK_EQ(store.config().animation.workspaces.style, "slide");
+  CHECK(store.config().animation.workspaces.style == umbriel::WorkspaceAnimationStyle::Slide);
 }
 
 UMBRIEL_TEST(overviewWorkspaceWallpaperLoads) {
@@ -4177,10 +4177,10 @@ blur_strength = 0.35
   CHECK(!animation.windowsIn.enabled);
   CHECK_EQ(animation.windowsIn.durationMs, 450);
   CHECK(animation.windowsIn.curve.easing == umbriel::Easing::CustomBezier);
-  CHECK_EQ(animation.windowsIn.style, std::string{"zoom"});
+  CHECK(animation.windowsIn.style == umbriel::WindowAnimationStyle::Zoom);
   CHECK_EQ(animation.windowsIn.scale, 0.7);
   CHECK(animation.windowsOut.curve.easing == umbriel::Easing::Spring);
-  CHECK_EQ(animation.windowsOut.style, std::string{"popin"});
+  CHECK(animation.windowsOut.style == umbriel::WindowAnimationStyle::Popin);
   CHECK_EQ(animation.windowsOut.scale, 0.6);
   CHECK(!animation.overview.enabled);
   CHECK_EQ(animation.overview.durationMs, 700);

@@ -660,7 +660,7 @@ namespace umbriel {
       return;
     }
     if (resolvedRules().focusOnActivate.value_or(config().general.focusOnActivate)) {
-      m_server->focusView(this, FocusReason::XdgActivation);
+      m_server->focus().focusView(this, FocusReason::XdgActivation);
     } else {
       setUrgent(true);
     }
@@ -668,7 +668,7 @@ namespace umbriel {
 
   void View::handleXwaylandSetHints() {
     reconcileAttachment();
-    m_server->xwaylandHintsChanged(this);
+    m_server->focus().xwaylandHintsChanged(this);
     if (m_activated) {
       return;
     }

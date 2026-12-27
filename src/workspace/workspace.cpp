@@ -585,7 +585,7 @@ namespace umbriel {
 
   void Workspace::focusAfterMinimize(View& replacement) {
     const bool deferRaise = hasMinimizeFadeAbove(replacement);
-    m_server->focusView(&replacement, deferRaise ? FocusReason::MinimizeHandoff : FocusReason::Directional);
+    m_server->focus().focusView(&replacement, deferRaise ? FocusReason::MinimizeHandoff : FocusReason::Directional);
     m_minimizeRaisePending = deferRaise && m_focusedView == &replacement;
   }
 
@@ -2767,7 +2767,7 @@ namespace umbriel {
       focus = m_focusedView != nullptr ? nullptr : latest;
     }
     if (focus != nullptr) {
-      m_server->focusView(focus, FocusReason::Directional);
+      m_server->focus().focusView(focus, FocusReason::Directional);
     }
   }
 

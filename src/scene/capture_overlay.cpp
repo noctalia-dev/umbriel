@@ -1,7 +1,7 @@
 #include "scene/capture_overlay.h"
 
 #include "config/config.h"
-#include "scene/color.h"
+#include "core/color.h"
 #include "scene/text_buffer.h"
 #include "wlr.h"
 

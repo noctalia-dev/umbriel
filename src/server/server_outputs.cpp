@@ -1533,7 +1533,7 @@ namespace umbriel {
       refreshSurfaceScales();
     }
     if (restored > 0 || workspaceSelectionRestored) {
-      refocus();
+      m_focus.refocus();
     }
 
     // Refocus can reveal another scrolling lane. Reapply the snapshot anchor
@@ -1978,7 +1978,7 @@ namespace umbriel {
       }
       updateIdleInhibit();
       updateColorPreferences();
-      refocus();
+      m_focus.refocus();
       refreshSurfaceScales();
     }
     if (commitAttempted) {

@@ -2385,7 +2385,7 @@ namespace umbriel {
     }
     if (above != m_fullscreenAboveTopLayer) {
       m_fullscreenAboveTopLayer = above;
-      m_server->refreshLayerFocus(this);
+      m_server->focus().refreshLayerFocus(this);
     }
     if (ScratchpadManager* scratchpad = m_server->scratchpadManager()) {
       scratchpad->updateStacking();
@@ -2402,7 +2402,7 @@ namespace umbriel {
     wlr_scene_node_reparent(&m_layerTrees[ZWLR_LAYER_SHELL_V1_LAYER_TOP]->node, parent);
     wlr_scene_node_reparent(&m_layerPopupTrees[ZWLR_LAYER_SHELL_V1_LAYER_TOP]->node, parent);
     if (!above) {
-      m_server->refreshLayerFocus(this);
+      m_server->focus().refreshLayerFocus(this);
     }
   }
 

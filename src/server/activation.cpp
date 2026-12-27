@@ -204,7 +204,7 @@ namespace umbriel {
         } else if (!entry->mapped()) {
           entry->deferActivation(trusted);
         } else if (focusOnActivate && !launchAway) {
-          self->focusView(entry.get(), FocusReason::XdgActivation);
+          self->focus().focusView(entry.get(), FocusReason::XdgActivation);
         } else {
           entry->setUrgent(true);
         }
