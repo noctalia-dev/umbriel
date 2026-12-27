@@ -85,7 +85,8 @@ struct scene_light {
 struct scene_effects* scene_effects_get(struct wlr_scene* scene, bool create);
 
 // Gives every persistent animation whose node is `changed`, below it, or
-// above it a new content serial.
+// above it a new content serial, and every shadow with such a source a new
+// source serial.
 void scene_effects_note_update(struct wlr_scene_node* changed);
 
 // Drops the border-effect results kept for `output`.

@@ -3452,6 +3452,23 @@ static bool test_cast_shadow_damage(struct fixture* fixture) {
       partial_matches_full(fixture, scene_output, swapchain, last, &changed) && changed,
       "shown content repaints its shadow"
   );
+  // Losing the effect turns the cast shadow into a regular one, and gaining it turns it back.
+  for (int clear = 0; clear < 2; clear++) {
+    if (clear) {
+      wlr_scene_node_clear_animations(&tree->node);
+    } else {
+      wlr_scene_node_set_animation(&tree->node, FX_SLOT_BORDER_EFFECT, NULL, NULL);
+    }
+    ok &= check(
+        partial_matches_full(fixture, scene_output, swapchain, last, &changed) && changed,
+        "losing the effect repaints the shadow"
+    );
+    wlr_scene_node_set_animation(&tree->node, FX_SLOT_BORDER_EFFECT, program, &parameters);
+    ok &= check(
+        partial_matches_full(fixture, scene_output, swapchain, last, &changed) && changed,
+        "gaining the effect repaints the shadow"
+    );
+  }
 
   struct wlr_scene_rect* above = wlr_scene_rect_create(&scene->tree, 1, 1, white);
   wlr_scene_node_set_position(&above->node, 2, 5);
