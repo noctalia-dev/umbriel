@@ -86,11 +86,10 @@ namespace umbriel {
     // Every wlr_xwayland_surface_activate call goes through here so the XWM focus record can be mirrored: wlroots
     // parks X core focus at PointerRoot when the record is retired, and keeps the record private.
     void activateSurface(wlr_xwayland_surface* xsurface, bool activated);
-    // An override-redirect X11 window claimed X core input focus without updating wlroots's managed focus record.
-    // Record it as the current override-redirect holder so reclaiming the managed window re-asserts X11 focus.
-    void noteOverrideRedirectFocus(const wlr_xwayland_surface* xsurface);
-    // Called when an unmanaged X11 window unmaps or is destroyed. Reclaims managed X11 focus only if this window was
-    // the current override-redirect X focus holder and the managed view still holds seat keyboard focus.
+    // An X11 window took X core focus. wlroots does not record an override-redirect one, so its record goes stale.
+    void handleFocusIn(const wlr_xwayland_surface* xsurface);
+    // An X11 window left the screen. Once no override-redirect window that claimed X focus is left, the managed window
+    // with seat keyboard focus takes it back.
     void releaseOverrideRedirectFocus(const wlr_xwayland_surface* xsurface);
     // The window's _NET_WM_ICON as the X server returned it, read with a synchronous round trip on the XWM connection
     // and capped at kMaxWmIconWords, so a huge property costs bounded work. `values` points into `reply` and is empty
@@ -151,8 +150,8 @@ namespace umbriel {
     wl_event_source* m_focusClearTimer = nullptr;
     // The surface the XWM holds as focused, as wlr_xwayland_surface_activate maintains it.
     wlr_xwayland_surface* m_focusRecord = nullptr;
-    // The override-redirect surface that last claimed X11 FocusIn while m_focusRecord stood.
-    const wlr_xwayland_surface* m_overrideRedirectFocus = nullptr;
+    // Mapped override-redirect surfaces that claimed X core focus while m_focusRecord stood.
+    std::vector<const wlr_xwayland_surface*> m_overrideRedirectFocus;
     // Set when X11 core focus or _NET_ACTIVE_WINDOW moved away behind wlroots's cached focus record.
     bool m_focusStale = false;
     wl_event_source* m_selectionRefreshTimer = nullptr;

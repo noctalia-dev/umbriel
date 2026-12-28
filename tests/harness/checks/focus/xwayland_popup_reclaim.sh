@@ -3,7 +3,9 @@
 # An override-redirect X11 popup takes X core input focus itself without
 # changing wlroots's managed XWM focus record. When that popup unmaps,
 # reclaiming focus on the already-activated parent must still re-assert real
-# X11 input focus instead of leaving X core focus on PointerRoot/None.
+# X11 input focus instead of leaving X core focus on PointerRoot/None. Popups
+# that are still open keep the focus they claimed, and focus the client moved
+# back to a managed window itself is left alone.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -20,12 +22,13 @@ CONFIG
 
 mkfifo "$CONTROL"
 exec {control_fd}<> "$CONTROL"
-"$CLIENT" reclaim-popup <&"$control_fd" > "$LOG" 2>&1 &
+"$CLIENT" xwayland-reclaim-second <&"$control_fd" > "$LOG" 2>&1 &
 
 await_events "$LOG" 'parent=' 1 'parent window id'
+submenu_id=$(sed -n 's/^submenu=\([0-9]*\)$/\1/p' "$LOG" | tail -1)
 popup_id=$(sed -n 's/^ready window=\([0-9]*\)$/\1/p' "$LOG" | tail -1)
 parent_hex=$(sed -n 's/^parent=\(0x[0-9a-fA-F]*\)$/\1/p' "$LOG" | tail -1)
-if [[ -z $popup_id || -z $parent_hex ]]; then
+if [[ -z $popup_id || -z $submenu_id || -z $parent_hex ]]; then
   echo "missing window IDs in ready output: $(cat "$LOG")"
   exit 1
 fi
@@ -63,7 +66,7 @@ await_focus initial "$parent_id" "$parent_id"
 
 # Case 1: override-redirect window that takes Wayland keyboard focus (type normal).
 send "override true" "type normal" "map"
-await_events "$LOG" 'mapped$' 1 'normal OR popup mapped'
+await_events "$LOG" 'mapped$' 2 'normal OR popup mapped'
 "$UMBRIEL" settle > /dev/null
 send "focus"
 await_events "$LOG" 'done focus$' 1 'normal OR popup focus'
@@ -77,7 +80,7 @@ await_focus reclaimed-normal "$parent_id" "$parent_id"
 # Case 2: override-redirect popup menu (type popup) that does not take Wayland
 # keyboard focus, yet claims X11 core focus itself via XSetInputFocus.
 send "type popup" "map"
-await_events "$LOG" 'mapped$' 2 'popup menu mapped'
+await_events "$LOG" 'mapped$' 3 'popup menu mapped'
 "$UMBRIEL" settle > /dev/null
 send "focus"
 await_events "$LOG" 'done focus$' 2 'popup menu focus'
@@ -95,4 +98,77 @@ await_events "$LOG" 'unmapped$' 2 'popup menu unmapped'
 "$UMBRIEL" settle > /dev/null
 await_focus reclaimed-menu "$parent_id" "$parent_id"
 
-echo "X11 window reclaims core input focus after override-redirect popups unmap"
+# Runs one command and waits for the client to report it done and the compositor to go idle.
+done_count() { grep -cxF "done $1" "$LOG" || true; }
+step() {
+  local before
+  before=$(done_count "$1")
+  send "$1"
+  await_events "$LOG" "done $1\$" "$((before + 1))" "$1"
+  "$UMBRIEL" settle > /dev/null
+}
+
+parent_window=$(window_by_title xwayland-popup-parent | jq -r .id)
+
+for type in normal popup; do
+  # Case 3: focusing the parent again while its menu is open leaves X focus on the menu.
+  step "type $type"
+  step map
+  step focus
+  await_focus "$type-menu" "$popup_id" "$parent_id"
+  "$UMBRIEL" msg window-focus "$parent_window" > /dev/null
+  "$UMBRIEL" settle > /dev/null
+  await_focus "$type-menu-refocused" "$popup_id" "$parent_id"
+
+  # Case 4: the client returns focus to the menu, then closes the submenu.
+  step "submenu-map $type"
+  step submenu-focus
+  await_focus "$type-submenu" "$submenu_id" "$parent_id"
+  step focus
+  step submenu-unmap
+  await_focus "$type-submenu-closed" "$popup_id" "$parent_id"
+
+  # Case 5: the submenu closes first. X parks focus on PointerRoot (1) until the client focuses the menu.
+  step "submenu-map $type"
+  step submenu-focus
+  await_focus "$type-submenu-again" "$submenu_id" "$parent_id"
+  step submenu-unmap
+  await_focus "$type-submenu-closed-first" 1 "$parent_id"
+  step focus
+  await_focus "$type-menu-focused-again" "$popup_id" "$parent_id"
+
+  # Case 6: the client hands focus back before closing the menu, so closing it must not flap the parent's focus.
+  step parent-focus
+  await_focus "$type-handed-back" "$parent_id" "$parent_id"
+  send "sync $type-handed-back"
+  await_events "$LOG" "synced $type-handed-back\$" 1 'focus events before the menu closes'
+  before=$(events "$LOG" 'parent focus-')
+  step unmap
+  send "sync $type-closed"
+  await_events "$LOG" "synced $type-closed\$" 1 'focus events after the menu closes'
+  await_focus "$type-menu-closed" "$parent_id" "$parent_id"
+  after=$(events "$LOG" 'parent focus-')
+  if ((after != before)); then
+    echo "$type: closing a menu that no longer held focus sent the parent $((after - before)) focus events"
+    cat "$LOG"
+    exit 1
+  fi
+done
+
+# Case 7: the client moves focus from a popup to its other managed window. Closing the popup leaves it there.
+step "override false"
+step "type normal"
+step map
+await_window xwayland-reclaim-second
+"$UMBRIEL" msg window-focus "$parent_window" > /dev/null
+"$UMBRIEL" settle > /dev/null
+await_focus second-parent "$parent_id" "$parent_id"
+step "submenu-map popup"
+step submenu-focus
+await_focus second-popup "$submenu_id" "$parent_id"
+step focus
+await_focus second-focused "$popup_id" "$popup_id"
+step submenu-unmap
+await_focus second-kept "$popup_id" "$popup_id"
+
+echo "X11 window reclaims core input focus once its last override-redirect popup unmaps"

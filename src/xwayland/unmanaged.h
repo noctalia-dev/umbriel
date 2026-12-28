@@ -42,7 +42,6 @@ namespace umbriel {
     static void onRequestConfigure(wl_listener* listener, void* data);
     static void onCommit(wl_listener* listener, void* data);
     static void onShapeChanged(wl_listener* listener, void* data);
-    static void onFocusIn(wl_listener* listener, void* data);
     void handleMap();
     void handleUnmap();
     void handleSetGeometry();
@@ -64,7 +63,6 @@ namespace umbriel {
     wl_listener m_requestConfigure{};
     wl_listener m_commit{};
     wl_listener m_shapeChanged{};
-    wl_listener m_focusIn{};
   };
 
 } // namespace umbriel
