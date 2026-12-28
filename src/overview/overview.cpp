@@ -741,11 +741,14 @@ namespace umbriel {
           updateSwitchTile(*tile);
         }
       }
-    } else if (m_spread && !m_closing && config().overview.spread.showAppIcon) {
+    } else if (m_spread) {
+      // Hidden cards and a closing spread too: both can be shown again without another lookup.
       const SceneUpdateBatch batch(m_server->scene());
-      for (Card* card : m_spreadOrder) {
-        if (card->controls.appIcon && (!changed || card->view == changed)) {
-          updateSpreadIcon(*card);
+      for (const auto& state : m_outputs) {
+        for (const auto& card : state->cards) {
+          if (card->controls.appIcon && (!changed || card->view == changed)) {
+            updateSpreadIcon(*card);
+          }
         }
       }
     }
@@ -944,10 +947,6 @@ namespace umbriel {
         wlr_scene_node_set_position(&icon->node, (width - size) / 2, bottom - size);
         wlr_scene_buffer_set_opacity(icon, alpha);
       }
-    } else if (controls.appIcon) {
-      wlr_scene_node_destroy(&controls.appIcon->node);
-      controls.appIcon = nullptr;
-      controls.appIconPixels = 0;
     }
     if (!captionOn) {
       return;
