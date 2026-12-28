@@ -31,6 +31,7 @@ namespace umbriel {
     static int onTimer(void* data);
     bool launch();
     void detach();
+    bool retryUntilUnlock() const { return m_mode == Mode::ManagedLogin || (m_mode == Mode::Lock && m_activated); }
     void scheduleRecovery();
     void handleTimer();
 

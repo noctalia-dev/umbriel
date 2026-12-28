@@ -330,7 +330,8 @@ namespace umbriel {
     }
     applyCursorConfig();
     m_desktopEnabled = m_server->initialOutputEnabled(*this);
-    if (m_desktopEnabled && server.m_greeterLayout) {
+    // Only the initial backend scan has a guaranteed finishGreeterLayout() pass.
+    if (m_desktopEnabled && server.m_greeterLayout && !server.m_greeter.login()) {
       const auto head = matchGreeterHead(*server.m_greeterLayout, identity(), output);
       m_pendingGreeterFrame = head && head->deferFirstFrame(*output, configuredPosition());
     }

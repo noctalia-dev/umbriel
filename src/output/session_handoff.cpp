@@ -4,10 +4,6 @@
 #include "scene/cairo_buffer.h"
 #include "wlr.h"
 
-extern "C" {
-#include <wlr/util/transform.h>
-}
-
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -180,7 +176,8 @@ namespace umbriel {
     options.texture = texture;
     options.src_box = crop(texture->width, texture->height, width, height);
     options.dst_box = {0, 0, output.width, output.height};
-    options.transform = wlr_output_transform_invert(output.transform);
+    // The wallpaper is upright, just like the startup scene buffer.
+    options.transform = output.transform;
     options.blend_mode = WLR_RENDER_BLEND_MODE_NONE;
     wlr_render_pass_add_texture(pass, &options);
   }

@@ -1069,7 +1069,9 @@ namespace umbriel {
     m_backendManager->markStarted();
     if (m_greeterLayout) {
       const bool applied = applyGreeterLayout(*m_greeterLayout);
-      m_greeterLayout.reset();
+      if (!applied) {
+        m_greeterLayout.reset();
+      }
       for (const auto& output : m_outputs) {
         output->finishGreeterLayout(applied);
       }

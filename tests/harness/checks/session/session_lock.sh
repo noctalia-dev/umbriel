@@ -96,9 +96,8 @@ grep -qx finished "$run/competitor"
 [[ $(pixel) == '0 0 0' ]]
 "$UMBRIEL" lock --json | jq -e '. == {id:2,state:"locked",logind:"none"}' > /dev/null
 rm "$run/stall"
-await_lines "$log" 'configured$' 3
+# Let the desktop locker recover while the independent login host runs.
 echo commit >&"$control"
-await_lines "$log" 'locked$' 2
 
 cat > "$login/umbriel/config.toml" <<EOF
 [general]
@@ -143,18 +142,25 @@ fi
 UMBRIEL_GREETER_RECOVERY=1 "${host[@]}" --greeter "$locker" > "$login/managed.log" 2>&1 &
 login_server=$!
 trap 'kill -TERM "$login_server" "$server" 2>/dev/null || true' EXIT
-await_lines "$login/greeter.log" 'configured$' 2
+# Drop two consecutive prompts before either commits a surface, then recover on the same host.
+for attempt in 2 3; do
+  await_lines "$login/greeter.log" 'configured$' "$attempt"
+  kill -KILL "$(< "$login/pid")"
+done
+await_lines "$login/greeter.log" 'configured$' 4
 echo commit >&"$login_control"
 await_lines "$login/greeter.log" 'locked$' 2
 old_login=$(< "$login/pid")
 kill -KILL "$old_login"
-await_lines "$login/greeter.log" 'configured$' 3
+await_lines "$login/greeter.log" 'configured$' 5
 [[ $(< "$login/pid") != "$old_login" ]]
 echo commit >&"$login_control"
 await_lines "$login/greeter.log" 'locked$' 3
 echo unlock >&"$login_control"
 wait "$login_server"
 trap 'kill -TERM "$server" 2>/dev/null || true' EXIT
+await_lines "$log" 'configured$' 3
+await_lines "$log" 'locked$' 2
 "$UMBRIEL" lock --json | jq -e '. == {id:2,state:"locked",logind:"none"}' > /dev/null
 
 echo unlock >&"$control"

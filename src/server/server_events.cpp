@@ -925,6 +925,10 @@ namespace umbriel {
       m_ipc->cancelOutputPreview();
     }
     m_outputs.push_back(std::make_unique<Output>(*this, output));
+    // DRM can recreate the outputs on VT resume. Revalidate the full set before restoring the login layout.
+    if (m_greeterLayout && m_greeter.login()) {
+      applyGreeterLayout(*m_greeterLayout);
+    }
     reconcileDeclaredWorkspaces();
     scheduleDisplacedViewRestore();
     markDirty(Dirty::Backdrop | Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
