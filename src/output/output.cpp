@@ -2300,6 +2300,14 @@ namespace umbriel {
     if (m_frameRetryTimer != nullptr && outputFrameAllowed(m_server->stopping(), m_server->session())) {
       wl_event_source_timer_update(m_frameRetryTimer, frameRetryDelayMs(m_failedFrameCommits));
       ++m_failedFrameCommits;
+      if (m_failedFrameCommits == kModesetAfterFailedFrames) {
+        m_pageFlipRetry.defer(false);
+      } else if (m_failedFrameCommits == kStalledAfterFailedFrames) {
+        kLog.error("output '{}': still cannot show frames after allowing a modeset", m_output->name);
+        if (SessionLock* lock = m_server->sessionLock(); lock != nullptr && m_server->loginSession()) {
+          lock->handleOutputStateChanged(*this);
+        }
+      }
     }
   }
 

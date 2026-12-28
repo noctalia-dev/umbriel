@@ -35,6 +35,12 @@ namespace umbriel {
   // time for the next vblank; failures that persist back off to one 60 Hz frame so a retry never spins.
   inline int frameRetryDelayMs(unsigned consecutiveFailures) { return 1 << std::min(consecutiveFailures, 4U); }
 
+  // An ordinary frame commit never allows a modeset, so an output whose driver needs one would fail forever. Allow one
+  // after this many failures in a row, about 30 ms, which leaves transient failures to the plain retry.
+  inline constexpr unsigned kModesetAfterFailedFrames = 5;
+  // Failures in a row, about a second, after which an output counts as unable to show frames.
+  inline constexpr unsigned kStalledAfterFailedFrames = 64;
+
   // Delay before the next effect-only frame. 0 follows the output's refresh (schedule immediately); otherwise the
   // interval for max_fps minus the time already elapsed, at least 1 ms so a late timer never spins.
   inline uint64_t effectFrameDelayMs(int maxFps, uint64_t nowMsec, uint64_t lastEffectFrameMsec) {

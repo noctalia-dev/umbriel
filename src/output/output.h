@@ -149,6 +149,7 @@ namespace umbriel {
     // stays in the logical layout with its workspace and windows intact.
     [[nodiscard]] bool setPowered(bool powered);
     bool dpmsOff() const { return m_dpmsOff; }
+    bool framesStalled() const { return m_failedFrameCommits >= kStalledAfterFailedFrames; }
     bool configuredEnabled() const;
     bool desktopEnabled() const { return m_desktopEnabled; }
     HdrMode hdrMode() const;
