@@ -115,6 +115,8 @@ namespace umbriel {
     void handleNewSurface(wlr_xwayland_surface* xsurface);
     void handleKeyboardFocusChange(void* data);
     void clearFocus();
+    // Mirrors a change of the XWM focus record, which moves X core focus and so ends any popup's claim on it.
+    void setXwmFocus(wlr_xwayland_surface* xsurface);
     // Owns the XSETTINGS selection of the running Xwayland and publishes the current settings in it.
     void startXsettings(uint32_t selectionAtom, uint32_t managerAtom);
     // Rewrites the settings property when the values announced to X11 clients changed.
@@ -153,7 +155,7 @@ namespace umbriel {
     // The surface wlroots itself records as focused. It differs from m_focusRecord after a client moves focus between
     // its own managed windows.
     wlr_xwayland_surface* m_xwmFocus = nullptr;
-    // Mapped override-redirect surfaces that claimed X core focus while m_focusRecord stood.
+    // Mapped override-redirect surfaces that claimed X core focus while m_xwmFocus stood.
     std::vector<const wlr_xwayland_surface*> m_overrideRedirectFocus;
     // Set when an override-redirect window took X core focus behind wlroots's cached focus record.
     bool m_focusStale = false;
