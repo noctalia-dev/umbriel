@@ -266,6 +266,7 @@ namespace umbriel {
               },
               [](const O& defaults) { return nlohmann::ordered_json(defaults.bitDepth); }
           ),
+          registry::choice("color_format", &O::colorFormat, colorFormatModes()),
           registry::choice(
               "transform", &O::transform,
               {{.name = "normal", .value = 0},

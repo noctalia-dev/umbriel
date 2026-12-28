@@ -863,6 +863,19 @@ namespace umbriel {
           }
         }
 
+        // A daemon that predates the color-format keys omits them, so the
+        // printer degrades to "unknown" instead of throwing.
+        const std::string configuredFormat = output.value("color_format", "auto");
+        const auto activeFormatValue = output.find("color_format_active");
+        const std::string activeFormat = activeFormatValue != output.end() && activeFormatValue->is_string()
+            ? activeFormatValue->get<std::string>()
+            : "unknown";
+        std::println("  color format: {} (configured {})", activeFormat, configuredFormat);
+        const std::string colorFormatFallback = output.value("color_format_fallback_reason", "");
+        if (!colorFormatFallback.empty()) {
+          std::println("  color format unavailable: {}", colorFormatFallback);
+        }
+
         std::println(
             "  supported transfer functions: {}; primaries: {}", joinNames(output.at("supported_transfer_functions")),
             joinNames(output.at("supported_primaries"))
@@ -1382,6 +1395,7 @@ namespace umbriel {
       const wlr_output_image_description* description = wlrOutput->image_description;
       const bool hdrRequested = output->hdrRequested();
       const PanelColorimetry* panel = output->panelColorimetry();
+      const std::optional<ColorFormat> activeColorFormat = output->activeColorFormat();
       nlohmann::json entry = {
           {"name", wlrOutput->name},
           {"enabled", wlrOutput->enabled},
@@ -1404,6 +1418,11 @@ namespace umbriel {
           {"bit_depth", output->configuredBitDepth()},
           {"bit_depth_active", output->bitDepthActive()},
           {"bit_depth_fallback_reason", output->bitDepthFallbackReason()},
+          {"color_format", colorFormatName(output->configuredColorFormat())},
+          {"color_format_active",
+           activeColorFormat.has_value() ? nlohmann::json(std::string(colorFormatName(*activeColorFormat)))
+                                         : nlohmann::json()},
+          {"color_format_fallback_reason", output->colorFormatFallbackReason()},
           {"supported_transfer_functions", supportedTransferFunctions(wlrOutput->supported_transfer_functions)},
           {"supported_primaries", supportedPrimaries(wlrOutput->supported_primaries)},
           {"max_cll", description != nullptr ? description->max_cll : 0.0},

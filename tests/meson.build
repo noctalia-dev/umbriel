@@ -83,6 +83,7 @@ unit_tests = [
   ['output-hdr-transition', ['unit/output_hdr_transition.cpp'], []],
   ['output-connector-hdr-state', ['unit/output_connector_hdr_state.cpp'], []],
   ['output-format-sequence', ['unit/output_format_sequence.cpp'], []],
+  ['color-format', ['unit/color_format.cpp'], [umbriel_core_dep]],
   ['output-gamma-transition', ['unit/output_gamma_transition.cpp'], []],
   ['hdr-metadata', ['unit/hdr_metadata.cpp'], [umbriel_core_dep]],
   # Client-ICC cases skip at runtime when lcms2 is absent at build time.

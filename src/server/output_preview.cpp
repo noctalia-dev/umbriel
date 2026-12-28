@@ -22,9 +22,24 @@ namespace umbriel {
 
     bool displayKey(const Server& server, std::span<const std::string> key) {
       static constexpr std::string_view fields[] = {
-          "enabled", "mode",           "position",         "scale",         "transform",         "vrr",
-          "hdr",     "sdr_white",      "sdr_transfer",     "color_profile", "sdr_gamut",         "bit_depth",
-          "tearing", "direct_scanout", "focus_at_startup", "screen_effect", "screen_cast_effect"
+          "enabled",
+          "mode",
+          "position",
+          "scale",
+          "transform",
+          "vrr",
+          "hdr",
+          "sdr_white",
+          "sdr_transfer",
+          "color_profile",
+          "sdr_gamut",
+          "bit_depth",
+          "color_format",
+          "tearing",
+          "direct_scanout",
+          "focus_at_startup",
+          "screen_effect",
+          "screen_cast_effect"
       };
       return key.size() == 3
           && key.front() == "output"
