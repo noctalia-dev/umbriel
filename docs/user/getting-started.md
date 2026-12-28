@@ -80,7 +80,7 @@ user = "greeter"
 command = "/usr/bin/umbriel --greeter /usr/bin/pollen-greeter"
 ```
 
-This [private login compositor](security.md#login-with-greetd) is for greetd only. Do not use it as an autostart in an existing desktop. The chosen Wayland session starts after the greeter exits.
+Run the [private login compositor](security.md#login-with-greetd) only from a login manager. With greetd, the chosen Wayland session starts after the greeter exits. The experimental Pollen login manager can keep the public login wallpaper visible while switching virtual terminals.
 
 ## Screen sharing
 

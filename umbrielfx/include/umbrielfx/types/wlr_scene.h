@@ -1350,6 +1350,14 @@ bool wlr_scene_output_build_state(
 );
 
 /**
+ * Begin a final full-output redraw without scene content, using the last
+ * composition's color transform and the output's SDR decoding curve. The
+ * caller must cover the entire buffer, submit the pass and commit the state.
+ */
+struct wlr_render_pass*
+wlr_scene_output_begin_final_pass(struct wlr_scene_output* scene_output, struct wlr_output_state* state);
+
+/**
  * Retrieve the duration in nanoseconds between the last wlr_scene_output_commit() call and the end
  * of its operations, including those on the GPU that may have finished after the call returned.
  *

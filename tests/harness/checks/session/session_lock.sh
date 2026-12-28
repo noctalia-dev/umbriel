@@ -11,7 +11,7 @@ mkfifo "$run/control" "$login/control"
 exec {control}<> "$run/control"
 exec {login_control}<> "$login/control"
 export XDG_RUNTIME_DIR=$run XDG_STATE_HOME=$run/state WAYLAND_DISPLAY=wayland-0 UMBRIEL_SOCKET=$run/umbriel-wayland-0.sock
-unset WAYLAND_SOCKET DISPLAY SYSTEMD_EXEC_PID UMBRIEL_DINIT_READY_FD GREETD_SOCK
+unset WAYLAND_SOCKET DISPLAY SYSTEMD_EXEC_PID UMBRIEL_DINIT_READY_FD GREETD_SOCK UMBRIEL_GREETER_RECOVERY
 readonly -a headless=(env -u WAYLAND_DISPLAY WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1)
 printf '\n[keybinds]\n"Mod+Ctrl+L" = "session-lock"\n' >> "$UMBRIEL_CONFIG"
 "${headless[@]}" PATH="$run/bin" GREETD_SOCK="$run/greetd" XDG_ACTIVATION_TOKEN=parent LIBEI_SOCKET=parent \
@@ -39,6 +39,7 @@ dir=$XDG_RUNTIME_DIR
 [[ $WAYLAND_SOCKET == 0 && -S /proc/self/fd/0 && ! -v DISPLAY && ! -v LIBEI_SOCKET && ! -v XDG_ACTIVATION_TOKEN ]]
 if [[ $1 == --login ]]; then
   [[ $GREETD_SOCK == "$dir/greetd" && ! -v WAYLAND_DISPLAY && ! -v UMBRIEL_SOCKET && ! -v FROM_CONFIG ]]
+  [[ ! -v UMBRIEL_GREETER_RECOVERY ]]
 else
   [[ $1 == --lock && $WAYLAND_DISPLAY == wayland-0 && ! -v GREETD_SOCK ]]
 fi
@@ -95,9 +96,8 @@ grep -qx finished "$run/competitor"
 [[ $(pixel) == '0 0 0' ]]
 "$UMBRIEL" lock --json | jq -e '. == {id:2,state:"locked",logind:"none"}' > /dev/null
 rm "$run/stall"
-await_lines "$log" 'configured$' 3
+# Let the desktop locker recover while the independent login host runs.
 echo commit >&"$control"
-await_lines "$log" 'locked$' 2
 
 cat > "$login/umbriel/config.toml" <<EOF
 [general]
@@ -137,6 +137,30 @@ if [[ -s $login/tty.log ]]; then
   cat "$login/tty.log"
   exit 1
 fi
+
+# The native manager signals completion explicitly. Losing just the prompt must keep its host alive.
+UMBRIEL_GREETER_RECOVERY=1 "${host[@]}" --greeter "$locker" > "$login/managed.log" 2>&1 &
+login_server=$!
+trap 'kill -TERM "$login_server" "$server" 2>/dev/null || true' EXIT
+# Drop two consecutive prompts before either commits a surface, then recover on the same host.
+for attempt in 2 3; do
+  await_lines "$login/greeter.log" 'configured$' "$attempt"
+  kill -KILL "$(< "$login/pid")"
+done
+await_lines "$login/greeter.log" 'configured$' 4
+echo commit >&"$login_control"
+await_lines "$login/greeter.log" 'locked$' 2
+old_login=$(< "$login/pid")
+kill -KILL "$old_login"
+await_lines "$login/greeter.log" 'configured$' 5
+[[ $(< "$login/pid") != "$old_login" ]]
+echo commit >&"$login_control"
+await_lines "$login/greeter.log" 'locked$' 3
+echo unlock >&"$login_control"
+wait "$login_server"
+trap 'kill -TERM "$server" 2>/dev/null || true' EXIT
+await_lines "$log" 'configured$' 3
+await_lines "$log" 'locked$' 2
 "$UMBRIEL" lock --json | jq -e '. == {id:2,state:"locked",logind:"none"}' > /dev/null
 
 echo unlock >&"$control"

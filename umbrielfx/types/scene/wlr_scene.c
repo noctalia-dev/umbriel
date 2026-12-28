@@ -4284,6 +4284,30 @@ static bool scene_output_build_state(
   return true;
 }
 
+struct wlr_render_pass*
+wlr_scene_output_begin_final_pass(struct wlr_scene_output* scene_output, struct wlr_output_state* state) {
+  struct wlr_output* output = scene_output->output;
+  if (scene_output->combined_color_transform == NULL) {
+    // An HDR output without a composed frame cannot safely display raw SDR pixels.
+    return output->image_description == NULL ? wlr_output_begin_render_pass(output, state, NULL) : NULL;
+  }
+
+  if (!wlr_output_configure_primary_swapchain(output, state, &output->swapchain)) {
+    return NULL;
+  }
+  struct wlr_buffer* buffer = wlr_swapchain_acquire(output->swapchain);
+  if (buffer == NULL) {
+    return NULL;
+  }
+  const struct wlr_buffer_pass_options options = {.color_transform = scene_output->combined_color_transform};
+  struct wlr_render_pass* pass = fx_renderer_begin_output_buffer_pass(output, buffer, &options);
+  if (pass != NULL) {
+    wlr_output_state_set_buffer(state, buffer);
+  }
+  wlr_buffer_unlock(buffer);
+  return pass;
+}
+
 bool wlr_scene_output_build_state(
     struct wlr_scene_output* scene_output, struct wlr_output_state* state,
     const struct wlr_scene_output_state_options* options

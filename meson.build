@@ -1001,6 +1001,7 @@ core_sources = files(
   'src/scene/region_overlay.cpp',
   'src/server/effects.cpp',
   'src/output/output.cpp',
+  'src/output/session_handoff.cpp',
   'src/output/scanout_surface.cpp',
   'src/output/output_zoom.cpp',
   'src/output/hdr_metadata.cpp',

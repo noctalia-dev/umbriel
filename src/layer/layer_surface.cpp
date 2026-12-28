@@ -310,6 +310,27 @@ namespace umbriel {
     return m_layerSurface != nullptr && fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface) == this;
   }
 
+  bool LayerSurface::coversBackground(const wlr_box& box) const {
+    if (!m_mapped
+        || !m_scene
+        || hasActiveAnimations()
+        || m_layerSurface->current.layer != ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND) {
+      return false;
+    }
+    int x = 0, y = 0;
+    if (!wlr_scene_node_coords(&m_scene->tree->node, &x, &y)) {
+      return false;
+    }
+    auto* surface = m_layerSurface->surface;
+    const wlr_box bounds{x, y, surface->current.width, surface->current.height};
+    const auto* alpha = wlr_alpha_modifier_v1_get_surface_state(surface);
+    if (!wlr_box_contains_box(&bounds, &box) || (alpha && alpha->multiplier < 1.0)) {
+      return false;
+    }
+    // A mapped background can be a transparent input surface or cover only part of the output.
+    return !surfaceTransparent(surface, {box.x - x, box.y - y, box.width, box.height});
+  }
+
   void LayerSurface::reparentToLayer(uint32_t layer) {
     Output* out = output();
     if (out == nullptr || m_scene == nullptr) {

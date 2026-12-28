@@ -37,6 +37,7 @@ namespace umbriel {
     bool exclusiveKeyboard() const;
     bool acceptsKeyboard() const;
     bool hasKeyboardFocus() const;
+    bool coversBackground(const wlr_box& box) const;
     SurfaceBlurOptions blurOptions() const;
     SurfaceBlurOptions popupBlurOptions() const;
 

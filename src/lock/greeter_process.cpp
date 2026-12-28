@@ -158,7 +158,7 @@ namespace umbriel {
   void GreeterProcess::scheduleRecovery() {
     // The client destroy signal precedes destruction of its lock resources. Never launch inline.
     int delay = 1;
-    if (m_activated && !login()) {
+    if (retryUntilUnlock()) {
       delay = kRetryDelaysMs[m_retries];
       m_retries = std::min(m_retries + 1, kRetryDelaysMs.size() - 1);
     }
@@ -179,15 +179,17 @@ namespace umbriel {
       }
       return;
     }
-    if (!login() && (m_activated || m_retries == 0)) {
-      if (!m_activated) {
-        ++m_retries;
-      }
-      if (launch()) {
-        return;
-      }
-      if (m_activated) {
+    // Managed login keeps its private host even before the first prompt locks.
+    if (retryUntilUnlock()) {
+      if (!launch()) {
         scheduleRecovery();
+      }
+      return;
+    }
+    // A pending desktop lock gets one retry before reporting failure.
+    if (m_mode == Mode::Lock && m_retries == 0) {
+      ++m_retries;
+      if (launch()) {
         return;
       }
     }
