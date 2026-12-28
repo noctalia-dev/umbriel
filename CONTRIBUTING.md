@@ -9,7 +9,7 @@ For dependencies and normal build commands, start with [building from source](do
 - Thin layer over wlroots 0.20 + `umbrielfx`: lean on the libraries, do not reimplement them.
 - Domain-oriented C++23: one domain per directory, headers beside their sources, and `src/` as the include root.
 - Effects (blur, shadows, rounded corners, animations) go through `umbrielfx`; new visuals land there rather than as ad-hoc scene hacks.
-- Mechanism and policy stay separate. Example: `View::applySeatFocus` is mechanism; focus policy lives in `Server::focusView`.
+- Mechanism and policy stay separate. Example: `View::applySeatFocus` is mechanism; focus policy lives in `FocusManager::focusView`.
 - Keep the compositor event loop single-threaded. `Server::spawn` relies on that property to make its `fork` and environment setup safe.
 - Packaging targets Nix first, plus plain system packages via pkg-config.
 
@@ -23,7 +23,7 @@ Direct project dependencies. Transitive dependencies are owned by their providin
 | Scene graph and effects | `umbrielfx` (blur, shadows, rounded corners; maintained in-tree)                                                                                                                                         |
 | Wayland core            | `wayland-server`, `wayland-client`, `wayland-protocols`, `wayland-scanner`                                                                                                                               |
 | Input                   | `libinput`, `xkbcommon >= 1.10.0`, `libeis >= 1.3`, `libsystemd` or `libelogind` (optional at runtime for the systemd-localed keymap and logind lock status)                                             |
-| Graphics                | `pixman`, `libdrm`, OpenGL via wlroots                                                                                                                                                                   |
+| Graphics                | `pixman`, `libdrm`, `libpng`, OpenGL via wlroots                                                                                                                                                         |
 | Text                    | `cairo`, `pangocairo`                                                                                                                                                                                    |
 | Memory allocation       | `jemalloc` (optional, glibc)                                                                                                                                                                             |
 | Config                  | `tomlplusplus`                                                                                                                                                                                           |

@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="umbriel_shell_material_v1">
+  <interface name="umbriel_shell_material_manager_v1" version="3">
+    <description summary="shell surface decoration">
+      A client draws its contents on transparent layer surfaces. The compositor
+      draws their common backdrop before drawing any of the joined contents.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <request name="get_material">
+      <arg name="id" type="new_id" interface="umbriel_shell_material_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+  </interface>
+  <interface name="umbriel_shell_material_v1" version="3">
+    <description summary="decoration state for one shell surface">
+      Setters replace pending state on the next wl_surface.commit. Geometry
+      is surface-local in logical units, excluding shadows and corner flares.
+      Colors are unpremultiplied sRGB in 0xRRGGBBAA order.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <enum name="edge">
+      <entry name="top" value="0"/>
+      <entry name="bottom" value="1"/>
+      <entry name="left" value="2"/>
+      <entry name="right" value="3"/>
+    </enum>
+    <request name="set_bar">
+      <arg name="edge" type="int" enum="edge"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+      <arg name="width" type="fixed"/>
+      <arg name="height" type="fixed"/>
+      <arg name="radius_tl" type="fixed" summary="negative radii form outward concave flares"/>
+      <arg name="radius_tr" type="fixed"/>
+      <arg name="radius_br" type="fixed"/>
+      <arg name="radius_bl" type="fixed"/>
+      <arg name="frame" type="fixed" summary="reserved perimeter thickness, zero for none"/>
+      <arg name="tint" type="uint"/>
+      <arg name="border" type="uint"/>
+      <arg name="border_width" type="fixed"/>
+      <arg name="shadow_alpha" type="fixed" summary="multiplier for the configured shadow opacity, from 0 to 1"/>
+      <arg name="blur" type="uint"/>
+    </request>
+    <request name="set_panel">
+      <description summary="join the explicitly named surface">
+        The client selects the host and places the panel. The compositor must
+        not substitute another surface. When geometry, stacking or capture
+        policy prevents joining, draw the panel independently.
+      </description>
+      <arg name="bar" type="object" interface="wl_surface" summary="host bar on the same output and layer"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+      <arg name="width" type="fixed"/>
+      <arg name="height" type="fixed"/>
+      <arg name="radius" type="fixed"/>
+      <arg name="depth" type="fixed" summary="visible extent from the bar, zero when hidden"/>
+    </request>
+    <request name="clear"/>
+    <request name="set_detached">
+      <arg name="edge" type="int" enum="edge"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+      <arg name="width" type="fixed"/>
+      <arg name="height" type="fixed"/>
+      <arg name="radius" type="fixed"/>
+      <arg name="tint" type="uint"/>
+      <arg name="border" type="uint"/>
+      <arg name="border_width" type="fixed"/>
+      <arg name="shadow_alpha" type="fixed" summary="multiplier for the configured shadow opacity, from 0 to 1"/>
+      <arg name="blur" type="uint"/>
+      <arg name="opacity" type="fixed" summary="opacity of the complete material including blur and shadow, from 0 to 1"/>
+    </request>
+    <request name="set_popup_shadow" since="2">
+      <description summary="shadow around the committed xdg_popup window geometry">
+        The client paints the card and its contents. The compositor draws only
+        the exterior shadow, which does not affect placement or input.
+      </description>
+      <arg name="radius" type="fixed"/>
+      <arg name="alpha" type="fixed" summary="multiplier for the configured shadow opacity, from 0 to 1"/>
+    </request>
+    <request name="set_alpha_blur" since="2">
+      <description summary="blur behind the visible pixels of the surface">
+        Use the committed buffer's alpha as the blur mask instead of a
+        material outline. The client draws the surface. Use clear to stop.
+      </description>
+    </request>
+    <request name="set_frame" since="3">
+      <description summary="draw and reserve a frame around the output">
+        The frame follows the output, not the surface bounds. Only one frame
+        can own an output at a time. A frame cannot host a panel. Use clear
+        to remove the frame and its reservation.
+      </description>
+      <arg name="thickness" type="fixed" summary="positive perimeter thickness up to 32 logical pixels"/>
+      <arg name="radius" type="fixed" summary="nonnegative inside corner radius"/>
+      <arg name="tint" type="uint"/>
+      <arg name="border" type="uint"/>
+      <arg name="border_width" type="fixed"/>
+      <arg name="shadow_alpha" type="fixed" summary="multiplier for the configured shadow opacity, from 0 to 1"/>
+      <arg name="blur" type="uint" summary="0 or 1"/>
+    </request>
+    <request name="set_bar_body" since="3">
+      <description summary="draw a bar and join touching bodies">
+        Radii are nonnegative. The compositor determines which corners meet
+        the display edge, a frame or another bar after placing the body.
+        Touching bodies from the same client with compatible capture policy
+        share an outline even when concave corners are disabled.
+      </description>
+      <arg name="edge" type="int" enum="edge"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+      <arg name="width" type="fixed"/>
+      <arg name="height" type="fixed"/>
+      <arg name="radius_tl" type="fixed"/>
+      <arg name="radius_tr" type="fixed"/>
+      <arg name="radius_br" type="fixed"/>
+      <arg name="radius_bl" type="fixed"/>
+      <arg name="concave" type="uint" summary="1 to round inward turns, 0 for square joins"/>
+      <arg name="tint" type="uint"/>
+      <arg name="border" type="uint"/>
+      <arg name="border_width" type="fixed"/>
+      <arg name="shadow_alpha" type="fixed" summary="multiplier for the configured shadow opacity, from 0 to 1"/>
+      <arg name="blur" type="uint" summary="0 or 1"/>
+    </request>
+  </interface>
+</protocol>

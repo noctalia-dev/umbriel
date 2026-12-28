@@ -40,6 +40,7 @@ namespace umbriel {
     WindowMinimize,
     WindowRestoreMinimized,
     WorkspaceToggleShowDesktop,
+    SessionLock,
     SessionQuit,
     WindowFocusLeft,
     WindowFocusRight,
@@ -113,6 +114,10 @@ namespace umbriel {
     OverviewToggle,
     OverviewOpen,
     OverviewClose,
+    WindowSwitcherOpen,
+    WindowSwitcherClose,
+    WindowSwitcherCycle,
+    WindowSwitcherHold,
     CheatsheetToggle,
     CheatsheetOpen,
     CheatsheetClose,
@@ -229,10 +234,73 @@ namespace umbriel {
     WorkspaceArrange,
     WorkspaceReturnHome,
     SpawnFloating,
+    ScreenshotOutput,
+    ScreenshotAll,
+    ScreenshotWindow,
+    ScreenshotRegion,
     Count,
   };
 
   // Action payloads. Exactly one is valid for a given action, so they live in a variant.
+  enum class ScreenshotOption : uint8_t {
+    FreezeScreen,
+    ConfirmRegion,
+    RememberLastRegion,
+    ShowCursor,
+    Annotate,
+    SkipAnnotateOnCopySave,
+    SaveToFile,
+    CopyToClipboard,
+    PipeToCommand,
+    PipeCommand,
+    Directory,
+    FilenamePattern,
+    AppendModeSuffix,
+    Format,
+    Quality,
+  };
+
+  struct ScreenshotOptionSpec {
+    enum class Kind : uint8_t { Switch, Text, Format, Quality };
+    // Capture options shape the capture itself. Umbriel or a shell can deliver; only a shell has the rest.
+    enum class Scope : uint8_t { Capture, Deliver, Shell };
+    ScreenshotOption option;
+    // Follows `--`, and `--no-` for a switch. With underscores it is the IPC field.
+    std::string_view name;
+    std::string_view value;
+    std::string_view summary;
+    Kind kind;
+    Scope scope;
+    bool regionOnly = false;
+  };
+  std::span<const ScreenshotOptionSpec> screenshotOptionSpecs();
+  inline constexpr std::array<std::string_view, 4> kScreenshotFormats{"png", "jpeg", "webp", "jxl"};
+
+  struct ScreenshotArg {
+    struct Option {
+      ScreenshotOption option;
+      // "true" or "false" for a switch.
+      std::string value;
+      bool operator==(const Option&) const = default;
+    };
+
+    std::string output;
+    std::string pipe;
+    bool pick = false;
+    // Only the options given, so the rest keep their configured values.
+    std::vector<Option> options;
+
+    const std::string* value(ScreenshotOption option) const {
+      const auto it = std::ranges::find(options, option, &Option::option);
+      return it == options.end() ? nullptr : &it->value;
+    }
+    bool enabled(ScreenshotOption option, bool fallback) const {
+      const auto* given = value(option);
+      return given == nullptr ? fallback : *given == "true";
+    }
+    bool operator==(const ScreenshotArg&) const = default;
+  };
+
   struct SpawnArg {
     std::string command;
     bool operator==(const SpawnArg&) const = default;
@@ -333,6 +401,12 @@ namespace umbriel {
     bool skipConfirmation = false;
     bool operator==(const QuitArg&) const = default;
   };
+  struct WindowSwitcherArg {
+    std::string scope;
+    bool reverse = false;
+    bool operator==(const WindowSwitcherArg&) const = default;
+  };
+
   struct OverviewModeArg {
     bool spread = false; // the window spread instead of the workspace overview
     bool operator==(const OverviewModeArg&) const = default;
@@ -371,10 +445,10 @@ namespace umbriel {
   };
 
   using KeybindPayload = std::variant<
-      std::monostate, SpawnArg, SubmapArg, FractionArg, WorkspaceArg, OutputArg, ScratchpadArg, WindowIdArg,
-      LayoutModeArg, ArrangeLayoutArg, ColumnDisplayArg, IndexArg, QuitArg, OverviewModeArg, EffectWindowArg,
-      EffectScreenArg, EffectCursorArg, SdrWhiteArg, WindowMoveToArg, WindowMoveByArg, WindowRegionArg,
-      WorkspaceMoveToOutputArg, WorkspaceReturnHomeArg>;
+      std::monostate, SpawnArg, ScreenshotArg, SubmapArg, FractionArg, WorkspaceArg, OutputArg, ScratchpadArg,
+      WindowIdArg, LayoutModeArg, ArrangeLayoutArg, ColumnDisplayArg, IndexArg, QuitArg, OverviewModeArg,
+      WindowSwitcherArg, EffectWindowArg, EffectScreenArg, EffectCursorArg, SdrWhiteArg, WindowMoveToArg,
+      WindowMoveByArg, WindowRegionArg, WorkspaceMoveToOutputArg, WorkspaceReturnHomeArg>;
 
   struct Keybind {
     // What triggers the bind.
@@ -413,16 +487,22 @@ namespace umbriel {
     return bind.action == KeybindAction::Submap && arg != nullptr && isSubmapReset(*arg);
   }
 
-  // The cheatsheet's own binds must not dismiss it: the press or chord that
-  // opened the overlay would otherwise close it again in the same event.
-  inline bool isCheatsheetAction(KeybindAction action) {
-    return action == KeybindAction::CheatsheetToggle
-        || action == KeybindAction::CheatsheetOpen
-        || action == KeybindAction::CheatsheetClose;
+  inline bool isScreenshotBind(const Keybind* bind) {
+    return bind != nullptr && payloadIf<ScreenshotArg>(*bind) != nullptr;
+  }
+
+  inline bool keepsCheatsheet(const Keybind& bind, bool executed = true) {
+    return isScreenshotBind(&bind)
+        || (executed
+            && (bind.action == KeybindAction::CheatsheetToggle
+                || bind.action == KeybindAction::CheatsheetOpen
+                || bind.action == KeybindAction::CheatsheetClose));
   }
 
   enum class ActionArgKind : uint8_t {
     None,
+    Screenshot,
+    ScreenshotOutput,
     Command,
     Submap,
     Fraction,
@@ -444,6 +524,7 @@ namespace umbriel {
     Index,
     SkipConfirmation,
     OverviewMode,
+    WindowSwitcher,
     WindowEffectSet,
     WindowEffectCycle,
     ScreenEffectSet,
@@ -503,6 +584,8 @@ namespace umbriel {
   inline constexpr std::string_view kSkipConfirmationWord = "skip-confirmation";
   // `overview-open` and `overview-toggle`: the window spread, matching the overview event's `mode`.
   inline constexpr std::string_view kOverviewSpreadWord = "spread";
+  inline constexpr std::string_view kSwitcherScopes[] = {"all", "output", "workspace", "current"};
+  inline constexpr std::string_view kSwitcherReverse = "reverse";
   // `workspace-set-layout`'s cycle keyword.
   inline constexpr std::string_view kLayoutModeToggleWord = "toggle";
   // `workspace-move-to-output`'s destination word for the output under the pointer.
@@ -514,6 +597,9 @@ namespace umbriel {
   inline constexpr std::string_view kActionFlagCreateWord = "--create";
   inline constexpr std::string_view kActionFlagPullWord = "--pull";
   inline constexpr std::string_view kActionFlagAllWord = "--all";
+  // Screenshot actions read these beside their option table.
+  inline constexpr std::string_view kScreenshotPipeWord = "--pipe";
+  inline constexpr std::string_view kScreenshotPickWord = "--pick";
   inline constexpr unsigned kActionFlagOutput = 1U << 0;
   inline constexpr unsigned kActionFlagWindow = 1U << 1;
   inline constexpr unsigned kActionFlagIndex = 1U << 2;
@@ -544,6 +630,14 @@ namespace umbriel {
   std::span<const ActionSpec> actionSpecs();
   // The spec with exactly this name, or null.
   const ActionSpec* findActionSpec(std::string_view name);
+  // The option a `--name` or `--no-name` word selects, or null. `on` is false for the latter.
+  const ScreenshotOptionSpec* findScreenshotOption(std::string_view word, bool& on);
+  // Whether a screenshot action takes this option beside the arguments already given.
+  bool screenshotOptionAllowed(const ScreenshotOptionSpec& spec, KeybindAction action, const ScreenshotArg& arg);
+  // Why these screenshot arguments cannot be used together, or null.
+  const char* screenshotArgError(KeybindAction action, const ScreenshotArg& arg);
+  // The arguments as action words, with a leading space.
+  std::string screenshotArgText(const ScreenshotArg& arg);
 
   // The binds used when no config file supplies any.
   std::vector<Keybind> defaultKeybinds();

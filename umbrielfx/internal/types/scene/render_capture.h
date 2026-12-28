@@ -3,6 +3,8 @@
 
 #include "types/scene/render.h"
 
+void scene_capture_extents(struct wlr_scene_node* node, struct wlr_box* box);
+
 void reset_capture_outputs(struct wlr_scene_node* node, struct wlr_scene_output* output);
 
 bool render_capture_exclusion(struct render_data* data, const struct wlr_scene_output_state_options* options);

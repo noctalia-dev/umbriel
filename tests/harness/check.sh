@@ -147,7 +147,8 @@ BINARY=$(realpath "$BINARY")
 BINARY_DIR=$(dirname "$BINARY")
 
 # Checks drive harness-only IPC commands, which only a build with the harness option has.
-if ! "$BINARY" --help 2>/dev/null | grep -qw settle; then
+# Captured first: grep -q exits on the match, and under pipefail the binary's resulting SIGPIPE would read as a miss.
+if ! grep -qw settle <<< "$("$BINARY" --help 2>/dev/null)"; then
   echo "check: '$BINARY' lacks the harness IPC commands; configure it with -Dharness=enabled" >&2
   exit 1
 fi
@@ -163,6 +164,7 @@ export UMBRIEL_KEYBOARD_KEYMAP_CLIENT="$CLIENT_DIR/keyboard-keymap-client"
 export UMBRIEL_INPUT_METHOD_CLIENT="$CLIENT_DIR/input-method-client"
 export UMBRIEL_DRAG_CLIENT="$CLIENT_DIR/drag-client"
 export UMBRIEL_LAYER_CLIENT="$CLIENT_DIR/layer-client"
+export UMBRIEL_SCREENSHOT_CLIENT="$CLIENT_DIR/screenshot-client"
 export UMBRIEL_GLOBAL_CLIENT="$CLIENT_DIR/global-client"
 export UMBRIEL_DATA_CONTROL_CLIENT="$CLIENT_DIR/data-control-client"
 export UMBRIEL_WORKSPACE_CLIENT="$CLIENT_DIR/workspace-client"

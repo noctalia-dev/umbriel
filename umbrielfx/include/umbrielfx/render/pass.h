@@ -117,10 +117,13 @@ void fx_render_pass_end_animation(
 // target, including on allocation failure. When `out_caster` is non-NULL and
 // the shadow renders, ownership of the caster texture transfers to `*out_caster`
 // instead of destroying it (release via fx_render_pass_release_shadow_caster).
-// False requests the analytic fallback.
+// False requests the analytic fallback. `outline` is the window's rounded
+// shape in parent buffer pixels before `outline_outset` grows it, as in
+// fx_render_box_shadow_options.
 bool fx_render_pass_end_animation_shadow(
     struct fx_gles_render_pass* pass, float softness, float offset_x, float offset_y, const float color[4],
-    const pixman_region32_t* clip, struct wlr_texture** out_caster
+    const struct clipped_fregion* outline, float outline_outset, const pixman_region32_t* clip,
+    struct wlr_texture** out_caster
 );
 
 struct fx_gradient {
@@ -215,10 +218,18 @@ struct fx_render_box_shadow_options {
 struct fx_effect_composite;
 
 struct fx_render_blur_pass_options {
+  const struct fx_shell_material* shell;
+  float shell_scale;
+  int shell_width, shell_height;
+  enum wl_output_transform shell_transform;
   const struct fx_effect_composite* backdrop;
   struct fx_render_texture_options tex_options;
   const struct fx_render_texture_options* mask_textures;
   size_t mask_texture_count;
+  struct wlr_box unmasked_box;
+  // Pixels the mask is known to pass, in output buffer coordinates. The composite draws them without the stencil
+  // test; the stencil is cleared and the mask drawn only over the rest of the blur. NULL when no pixel is known.
+  const pixman_region32_t* mask_pass_region;
   struct fx_framebuffer* current_buffer;
   struct blur_data* blur_data;
   bool use_optimized_blur;
