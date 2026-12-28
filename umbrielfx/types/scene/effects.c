@@ -746,13 +746,6 @@ void wlr_scene_node_set_animation(
       animation->close_shadow = (struct close_capture_size){0};
     }
   }
-  // The window's shadow switches between regular and cast, and can reach past the effect's margin.
-  const bool shadow_changed = slot == FX_SLOT_BORDER_EFFECT
-      && (previous == NULL || previous->shape_preserving) != (shader == NULL || shader->shape_preserving);
-  if (shadow_changed) {
-    struct wlr_scene_output* output;
-    wl_list_for_each(output, &scene->outputs, link) { scene_output_damage_whole(output); }
-  }
   const int previous_expand = animation_expand(animation);
   animation->shaders[slot] = fx_effect_shader_ref(shader);
   fx_effect_shader_unref(previous);
