@@ -585,7 +585,7 @@ namespace umbriel {
 
   void Workspace::focusAfterMinimize(View& replacement) {
     const bool deferRaise = hasMinimizeFadeAbove(replacement);
-    m_server->focusView(&replacement, deferRaise ? FocusReason::MinimizeHandoff : FocusReason::Directional);
+    m_server->focus().focusView(&replacement, deferRaise ? FocusReason::MinimizeHandoff : FocusReason::Directional);
     m_minimizeRaisePending = deferRaise && m_focusedView == &replacement;
   }
 
@@ -1212,14 +1212,17 @@ namespace umbriel {
     View* covering = coveringTile();
     const View* fullscreen = fullscreenTile();
     const View* maximized = m_layout->maximizedView();
-    const bool tileMaximize = scrollingLayout() == nullptr;
+    const ScrollingLayout* scrolling = scrollingLayout();
     for (View* view : m_views) {
       if (view == nullptr) {
         continue;
       }
       const bool tile = view->tiled() && m_layout->columnOf(view) >= 0;
-      // A maximize the layout ended on its own (a resize, a layout switch) ends on the window as well.
-      if (tileMaximize && tile && view != maximized && view->scheduledMaximized() && !view->maximizedToEdges()) {
+      const bool layoutMaximized =
+          scrolling != nullptr ? scrolling->isFullWidth(scrolling->columnOf(view)) : view == maximized;
+      // A maximize the layout ended on its own (a resize, a layout switch, a move out of a full-width column) ends on
+      // the window as well.
+      if (tile && !layoutMaximized && view->scheduledMaximized() && !view->maximizedToEdges()) {
         view->setMaximizedState(false);
       }
       // A fullscreen tile shows above the covering one, as above any tile, and covers the rest itself.
@@ -2767,7 +2770,7 @@ namespace umbriel {
       focus = m_focusedView != nullptr ? nullptr : latest;
     }
     if (focus != nullptr) {
-      m_server->focusView(focus, FocusReason::Directional);
+      m_server->focus().focusView(focus, FocusReason::Directional);
     }
   }
 
@@ -2997,7 +3000,7 @@ namespace umbriel {
       if (!axis) {
         return false;
       }
-      const auto presets = boundedPresets(m_layoutConfig.extentPresets, 1.0);
+      const auto presets = floatingPresets(m_layoutConfig.extentPresets, m_focusedView->fullFloatingFraction(true));
       const double current = presetSnappedFraction(presets, (*axis)[0], (*axis)[1]);
       return resizeFocusedFloating(nextFractionPreset(presets, current, direction), std::nullopt);
     }
@@ -3020,7 +3023,7 @@ namespace umbriel {
       if (!axis) {
         return false;
       }
-      const auto presets = boundedPresets(m_layoutConfig.extentPresets, 1.0);
+      const auto presets = floatingPresets(m_layoutConfig.extentPresets, m_focusedView->fullFloatingFraction(false));
       const double current = presetSnappedFraction(presets, (*axis)[0], (*axis)[1]);
       return resizeFocusedFloating(std::nullopt, nextFractionPreset(presets, current, direction));
     }
@@ -3089,7 +3092,8 @@ namespace umbriel {
   bool Workspace::modifyFocusedWidth(double delta) {
     if (m_focusedView != nullptr && m_focusedView->floating()) {
       const auto current = focusedFloatingFraction(true);
-      const auto stepped = current ? stepFraction(*current, delta, 1.0) : std::nullopt;
+      const auto stepped =
+          current ? stepFraction(*current, delta, m_focusedView->fullFloatingFraction(true)) : std::nullopt;
       return stepped && resizeFocusedFloating(stepped, std::nullopt, false);
     }
     const int column = m_layout->columnOf(m_focusedView);
@@ -3107,7 +3111,8 @@ namespace umbriel {
   bool Workspace::modifyFocusedHeight(double delta) {
     if (m_focusedView != nullptr && m_focusedView->floating()) {
       const auto current = focusedFloatingFraction(false);
-      const auto stepped = current ? stepFraction(*current, delta, 1.0) : std::nullopt;
+      const auto stepped =
+          current ? stepFraction(*current, delta, m_focusedView->fullFloatingFraction(false)) : std::nullopt;
       return stepped && resizeFocusedFloating(std::nullopt, stepped, false);
     }
     // Clamp here, not in the layouts: DwindleLayout does not clamp the overall fraction.

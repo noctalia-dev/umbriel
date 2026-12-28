@@ -640,7 +640,7 @@ namespace umbriel {
       view.floatForStackingLayout();
       view.moveToWorkspace(&target);
       target.markArrange(animate);
-      server.focusView(&view, FocusReason::DragDrop);
+      server.focus().focusView(&view, FocusReason::DragDrop);
       return;
     }
     const auto restoreSceneParent = [&view, &target] {
@@ -667,7 +667,7 @@ namespace umbriel {
       }
       restoreSceneParent();
       target.markArrange(animate);
-      server.focusView(&view, FocusReason::DragDrop);
+      server.focus().focusView(&view, FocusReason::DragDrop);
       return;
     }
 
@@ -701,7 +701,7 @@ namespace umbriel {
     }
     restoreSceneParent();
     target.markArrange(animate);
-    server.focusView(&view, FocusReason::DragDrop);
+    server.focus().focusView(&view, FocusReason::DragDrop);
   }
 
   void rebuildTabGroup(View& view, Workspace& workspace, std::span<View* const> tabs, std::optional<bool> bar) {

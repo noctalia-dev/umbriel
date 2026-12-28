@@ -1,5 +1,5 @@
 #pragma once
-#include "scene/color.h"
+#include "core/color.h"
 
 #include <array>
 #include <cstddef>
@@ -132,9 +132,12 @@ namespace umbriel {
     static std::optional<AnimationCurve> parse(std::string_view str);
   };
 
-  // Owners tick in phase order, and the order is load-bearing. Finishing an overview animation calls Server::focusView,
-  // which moves the focused view to the front of the view registry; views must therefore be done with their pass before
-  // any overlay runs. Within a phase the order does not matter.
+  // Built-in motion of an opening or closing window. `None` applies to windows_in only.
+  enum class WindowAnimationStyle : uint8_t { Popin, Zoom, Slide, Fade, None };
+
+  // Owners tick in phase order, and the order is load-bearing. Finishing an overview animation calls
+  // FocusManager::focusView, which moves the focused view to the front of the view registry; views must therefore be
+  // done with their pass before any overlay runs. Within a phase the order does not matter.
   enum class AnimationPhase : uint8_t {
     Views,
     Workspaces,
