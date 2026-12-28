@@ -57,7 +57,7 @@ namespace umbriel {
   }
 
   void Cursor::handleTouchDown(void* data) {
-    if (m_server->selectingRegion()) {
+    if (m_server->screenshots().selecting()) {
       return;
     }
     if (InputCapture* capture = m_server->inputCapture(); capture != nullptr) {
@@ -79,7 +79,7 @@ namespace umbriel {
     double sy = 0;
     wlr_surface* surface = nullptr;
     LayerSurface* layer = nullptr;
-    View* view = m_server->viewAt(lx, ly, &surface, &sx, &sy, &layer);
+    View* view = m_server->focus().viewAt(lx, ly, &surface, &sx, &sy, &layer);
 
     // A tap in overview activates like a left click.
     if (Overview* overview = m_server->overview(); overview != nullptr
@@ -93,7 +93,7 @@ namespace umbriel {
       return;
     }
 
-    if (!m_server->sessionLocked() && m_server->exclusiveKeyboardLayer() == nullptr) {
+    if (!m_server->sessionLocked() && m_server->focus().exclusiveKeyboardLayer() == nullptr) {
       // A tap on a tab bar selects that tab, as a left click does.
       if (const std::optional<TabHit> hit = tabBarHitAt(*m_server, lx, ly, surface, view, layer)) {
         if (hit->part != TabBarPart::Tab) {
@@ -101,10 +101,10 @@ namespace umbriel {
           if (View* target = home != nullptr
                   ? home->tabs().cycleFrom(hit->tab, hit->part == TabBarPart::PreviousTab ? -1 : 1)
                   : nullptr) {
-            m_server->focusView(target, FocusReason::PointerPress);
+            m_server->focus().focusView(target, FocusReason::PointerPress);
           }
         } else {
-          m_server->focusView(hit->tab, FocusReason::PointerPress);
+          m_server->focus().focusView(hit->tab, FocusReason::PointerPress);
         }
         return;
       }
@@ -127,13 +127,13 @@ namespace umbriel {
 
     if (surface != nullptr) {
       // Focus the touched view (click-to-focus equivalent).
-      if (!m_server->sessionLocked() && m_server->exclusiveKeyboardLayer() == nullptr) {
+      if (!m_server->sessionLocked() && m_server->focus().exclusiveKeyboardLayer() == nullptr) {
         if (layer != nullptr) {
           if (!isXdgPopupSurface(surface)) {
             layer->focus();
           }
         } else if (view != nullptr && !isXdgPopupSurface(surface)) {
-          m_server->focusView(view, FocusReason::PointerPress);
+          m_server->focus().focusView(view, FocusReason::PointerPress);
         }
       }
       wlr_seat_touch_notify_down(m_server->seat()->wlr(), surface, event->time_msec, event->touch_id, sx, sy);

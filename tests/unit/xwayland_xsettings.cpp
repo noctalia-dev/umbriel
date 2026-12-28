@@ -157,6 +157,18 @@ UMBRIEL_TEST(encodedPropertyParses) {
   }
 }
 
+UMBRIEL_TEST(appearanceStringsAreIndependent) {
+  auto values = xsettingsFor(1.5, "", 24);
+  values.appearance.font = "Teßt Sans 11.25";
+  const auto font = decode(encodeXsettings(8, values));
+  CHECK(font && font->settings.size() == 5 && !font->settings.contains("Net/IconThemeName"));
+  CHECK(font && font->settings.at("Gtk/FontName") == Value(values.appearance.font));
+  values.appearance = {.font = {}, .iconTheme = "Sample"};
+  const auto icons = decode(encodeXsettings(9, values));
+  CHECK(icons && icons->settings.size() == 5 && !icons->settings.contains("Gtk/FontName"));
+  CHECK(icons && icons->settings.at("Net/IconThemeName") == Value(values.appearance.iconTheme));
+}
+
 // Without a configured theme, clients keep their own default rather than an empty name.
 UMBRIEL_TEST(unsetCursorThemeIsOmitted) {
   const auto decoded = decode(encodeXsettings(1, xsettingsFor(1.0, "", 24)));

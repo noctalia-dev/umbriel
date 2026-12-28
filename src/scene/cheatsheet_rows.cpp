@@ -194,12 +194,7 @@ namespace {
       case umbriel::ActionArgKind::Screenshot:
       case umbriel::ActionArgKind::ScreenshotOutput:
         if (const auto* arg = umbriel::payloadIf<umbriel::ScreenshotArg>(bind)) {
-          if (!arg->output.empty()) {
-            name += " " + arg->output;
-          }
-          if (!arg->pipe.empty()) {
-            name += " --pipe '" + arg->pipe + "'";
-          }
+          name += umbriel::screenshotArgText(*arg);
         }
         return name;
       case umbriel::ActionArgKind::Command:
@@ -602,6 +597,7 @@ namespace {
     case A::OutputEnable:
     case A::OutputToggle:
     case A::OutputSdrWhite:
+    case A::SessionLock:
     case A::SessionQuit:
     case A::Submap:
     case A::CheatsheetToggle:

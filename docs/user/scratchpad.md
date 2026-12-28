@@ -97,7 +97,7 @@ layout.struts = { left = 200, right = 200, top = 100, bottom = 100 }
 
 Without `layout.mode` the scratchpad uses `stacking`, not the global `[layout]` mode; its other `layout` keys default to the global `[layout]` values. The implicit `default` scratchpad always uses `stacking`. Tiles fill the usable area of the scratchpad's monitor, less its struts.
 
-Window and layout actions on a focused scratchpad window act on the scratchpad's layout, as they would on a workspace. `workspace-set-layout` changes the layout of a focused scratchpad until the next configuration reload. A window moved into a tiling scratchpad tiles unless it was explicitly floating.
+Window and layout actions on a focused scratchpad window act on the scratchpad's layout, as they would on a workspace. `workspace-set-layout` changes the layout of a focused scratchpad until a configuration reload changes layout or scratchpad settings. A window moved into a tiling scratchpad tiles unless it was explicitly floating.
 
 While the scratchpad [shows one window at a time](#one-window-at-a-time), that window keeps its place in the layout.
 

@@ -9,7 +9,6 @@
 
 using umbriel::SpreadBox;
 using umbriel::spreadFit;
-using umbriel::spreadInterpolate;
 using umbriel::spreadLayout;
 using umbriel::spreadOrigin;
 using umbriel::spreadStrip;
@@ -33,20 +32,10 @@ UMBRIEL_TEST(originsUseLogicalWorkspaceAxesAndPreserveMonitorOffsets) {
   CHECK_EQ(portrait.y, 1950);
 }
 
-UMBRIEL_TEST(transitionLandsExactlyAndPreservesAspectAtEveryFrame) {
-  const SpreadBox origin{-2400, -1080, 1600, 900};
-  const auto target = spreadFit(origin, {1200, 600, 500, 400});
+UMBRIEL_TEST(largeWindowsShrinkToTheirCellWithoutChangingAspect) {
+  const auto target = spreadFit({-2400, -1080, 1600, 900}, {1200, 600, 500, 400});
   CHECK_EQ(target.width, 500);
   CHECK_NEAR(target.height, 281.25, 0.00001);
-  for (int frame = 0; frame <= 165; ++frame) {
-    const auto pose = spreadInterpolate(origin, target, frame / 165.0);
-    CHECK_NEAR(pose.width / pose.height, 1600.0 / 900, 0.00001);
-    CHECK(pose.x >= origin.x && pose.x <= target.x);
-  }
-  CHECK_EQ(spreadInterpolate(origin, target, 0).x, origin.x);
-  CHECK_EQ(spreadInterpolate(origin, target, 1).x, target.x);
-  CHECK_EQ(spreadInterpolate(origin, target, -0.2).width, origin.width);
-  CHECK_EQ(spreadInterpolate(origin, target, 1.2).width, target.width);
 }
 
 UMBRIEL_TEST(mixedWindowsFitWithoutOverlapOnPortraitAndLandscapeOutputs) {
@@ -169,15 +158,12 @@ UMBRIEL_TEST(insetWallpaperUsesPanelWorkAreaWithoutMovingWindows) {
   const SpreadBox output{-1080, 420, 1920, 1080};
   // A left panel and a top bar both shift the visual center.
   const SpreadBox usable{-1000, 460, 1840, 1040};
-  const auto atStart = umbriel::spreadWallpaperBox(output, usable, {}, 0);
-  CHECK_EQ(atStart.x, output.x);
-  CHECK_EQ(atStart.width, output.width);
-  const auto empty = umbriel::spreadWallpaperBox(output, usable, {}, 1);
+  const auto empty = umbriel::spreadWallpaperBox(output, usable, {});
   CHECK_NEAR(empty.x + empty.width / 2, usable.x + usable.width / 2, 0.00001);
   CHECK_NEAR(empty.y + empty.height / 2, usable.y + usable.height / 2, 0.00001);
   CHECK_NEAR(empty.width, usable.width * 0.70, 0.00001);
   const std::array<SpreadBox, 2> windows{{{-920, 570, 810, 700}, {20, 570, 680, 700}}};
-  const auto filled = umbriel::spreadWallpaperBox(output, usable, windows, 1);
+  const auto filled = umbriel::spreadWallpaperBox(output, usable, windows);
   for (const auto& window : windows) {
     CHECK(filled.x <= window.x - 16);
     CHECK(filled.y <= window.y - 16);
@@ -185,11 +171,6 @@ UMBRIEL_TEST(insetWallpaperUsesPanelWorkAreaWithoutMovingWindows) {
     CHECK(filled.y + filled.height >= window.y + window.height + 16);
   }
   CHECK(filled.x >= usable.x && filled.x + filled.width <= usable.x + usable.width);
-  const auto halfway = umbriel::spreadWallpaperBox(output, usable, windows, 0.5);
-  CHECK_NEAR(halfway.x, (output.x + filled.x) / 2, 0.00001);
-  CHECK_NEAR(halfway.height, (output.height + filled.height) / 2, 0.00001);
-  CHECK_EQ(umbriel::spreadWallpaperBox(output, usable, windows, 2).width, filled.width);
-  CHECK_EQ(umbriel::spreadWallpaperBox(output, usable, windows, -1).width, output.width);
 }
 
 namespace {
@@ -232,6 +213,23 @@ UMBRIEL_TEST(stripShrinksAndSkipsDegenerateCases) {
   }
   CHECK_NEAR(crowded.tiles[0].thumb.x, 64, 1e-9);
   CHECK_NEAR(crowded.tiles.back().label.y + crowded.tiles.back().label.height, 720 - 16, 1e-9);
+
+  // A larger strip only grows miniatures, and the band it reserves, while they fit.
+  const auto grown = spreadStrip(kStripOutput, kStripAspect, 3, true, 2.0);
+  CHECK_EQ(grown.tiles.size(), size_t{3});
+  checkBox(grown.tiles[0].thumb, {148, 16, 320, 180});
+  checkBox(grown.remaining, {0, 234, 1280, 486});
+  const auto grownColumn = spreadStrip(kStripOutput, kStripAspect, 3, false, 1.5);
+  CHECK_EQ(grownColumn.tiles.size(), size_t{3});
+  checkBox(grownColumn.tiles[0].thumb, {16, 112.5, 240, 135});
+  checkBox(grownColumn.remaining, {272, 0, 1008, 720});
+  const auto crowdedGrown = spreadStrip(kStripOutput, kStripAspect, 10, true, 2.0);
+  CHECK_EQ(crowdedGrown.tiles.size(), size_t{10});
+  CHECK_NEAR(crowdedGrown.tiles[0].thumb.width, (1280.0 - 32 - 9 * 12) / 10, 1e-9);
+  checkBox(crowdedGrown.remaining, {0, 144, 1280, 576});
+  const auto halfOutput = spreadStrip(kStripOutput, kStripAspect, 1, false, 4.0);
+  CHECK_EQ(halfOutput.tiles.size(), size_t{1});
+  checkBox(halfOutput.remaining, {640, 0, 640, 720});
 
   const auto empty = spreadStrip(kStripOutput, kStripAspect, 0, false);
   CHECK(empty.tiles.empty());

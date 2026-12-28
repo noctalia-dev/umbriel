@@ -155,6 +155,7 @@ namespace {
     bool followConfigures = false;
     bool resizeOnStdin = false;
     bool geometryAhead = false;
+    bool setWindowGeometry = false;
     int resizeStep = 1;
     bool pendingResizeAcked = false;
     std::optional<uint32_t> pendingResizeSerial;
@@ -561,6 +562,9 @@ namespace {
     state.mapped = true;
     wl_surface_attach(state.surface, state.buffer.resource, 0, 0);
     wl_surface_damage_buffer(state.surface, 0, 0, state.width, state.height);
+    if (state.setWindowGeometry) {
+      xdg_surface_set_window_geometry(xdgSurface, 0, 0, state.width, state.height);
+    }
     wl_surface_commit(state.surface);
     if (state.requestMaximizedAfterMap && !state.maximizeRequested) {
       // Queue the mapping commit first so the compositor observes this as a
@@ -969,6 +973,7 @@ int main(int argc, char** argv) {
   state.followConfigures = std::getenv("FOLLOW_CONFIGURES") != nullptr;
   state.resizeOnStdin = std::getenv("RESIZE_ON_STDIN") != nullptr;
   state.geometryAhead = std::getenv("GEOMETRY_AHEAD") != nullptr;
+  state.setWindowGeometry = std::getenv("SET_WINDOW_GEOMETRY") != nullptr;
   if (const char* step = std::getenv("RESIZE_STEP")) {
     const auto parsed = harness::parseInts<int, 1>(step, ',');
     if (!parsed || (*parsed)[0] < 1) {

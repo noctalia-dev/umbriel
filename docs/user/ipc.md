@@ -30,6 +30,24 @@ Replies use `{"ok": ...}` or `{"err": "..."}`. Commands that take arguments send
 | `{"cmd":"global-shortcuts-revoke","args":["<application>"]}`                | `umbriel global-shortcuts-revoke <application>`            |
 | `{"cmd":"global-shortcuts-edit","args":["<application>","<id>","<chord>"]}` | `umbriel global-shortcuts-edit <application> <id> <chord>` |
 
+## Session lock
+
+Run `umbriel lock --json` or send `{"cmd":"lock"}` to request a lock. Umbriel starts `pollen-greeter` or joins the current lock, including a lock another client has requested. There are no arguments, and there is no unlock command. If the locker cannot be launched, the reply is `{"err":"session lock unavailable"}`.
+
+```json
+{ "ok": { "id": 1, "state": "pending", "logind": "umbriel" } }
+```
+
+The CLI prints the object inside `ok`. **Only `locked` confirms protection.** Subscribe to `session_lock` before requesting a lock and use a separate connection for the request. If the reply is `pending`, wait for `locked` with the same `id` before proceeding. An `unlocked` event for that ID, another cycle, a lost connection or a timeout is not confirmation.
+
+```json
+{ "event": "session_lock", "data": { "id": 1, "state": "locked", "logind": "umbriel" } }
+```
+
+- `id` starts at 0 and increases once per lock cycle within this compositor instance. Recovery keeps the same ID. Reconnects receive the current snapshot, not past transitions.
+- `state` is `unlocked`, `pending` or `locked`. An attempt that fails before securing the session returns to `unlocked`. A confirmed lock stays `locked` across a locker crash until a client unlocks it.
+- `logind` identifies who should set `LockedHint`: `umbriel` when Umbriel reports it, `desktop` when the native desktop should report it instead, or `none` for nested and headless sessions. It does not report whether a write succeeded.
+
 ## Actions
 
 Programs run an [action](actions.md) with a typed request instead of the words people type:
@@ -45,7 +63,7 @@ Programs run an [action](actions.md) with a typed request instead of the words p
 | Argument form (see [Actions](actions.md#argument-forms)) | Fields                                                                                                                                                                                                                                                                                    |
 | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `<cmd...>`                                               | `command`: string, run through the shell                                                                                                                                                                                                                                                  |
-| screenshots                                              | optional `pipe` string containing a shell command. Only `screenshot-output` accepts an optional `output` string                                                                                                                                                                           |
+| screenshots                                              | optional `pipe` string containing a shell command, and the [options](actions.md#screenshots) with underscores: booleans for switches, an integer `quality`, strings otherwise. `screenshot-output` also accepts an optional `output` string or `pick` boolean                             |
 | submap `<name>`                                          | `submap`: string                                                                                                                                                                                                                                                                          |
 | `<fraction>`                                             | `fraction`: number                                                                                                                                                                                                                                                                        |
 | `<delta>`                                                | `delta`: number                                                                                                                                                                                                                                                                           |
@@ -65,7 +83,7 @@ Programs run an [action](actions.md) with a typed request instead of the words p
 | `<anchor> <x> <y> [--window <window-id>]`                | `anchor`: string; `x`, `y`: integers; optional `window`: string                                                                                                                                                                                                                           |
 | `<delta-x> <delta-y> [--window <window-id>]`             | `dx`, `dy`: integers; optional `window`: string                                                                                                                                                                                                                                           |
 
-`umbriel msg screenshot-output DP-1` sends `{"cmd":"action","action":"screenshot-output","output":"DP-1"}`. Adding `--pipe '<command>'` sets the optional `pipe` field. The reply acknowledges the request. Encoding and delivery run asynchronously. For `screenshot-region`, the [selector](actions.md#screenshots) waits for confirmation by default. Enter uses the requested destinations. Space does the same unless it is the region modifier. Without `--pipe`, Ctrl+C copies the region to the clipboard only. Set [`screenshot.confirm_region`](configuration.md#screenshot) to `false` to capture on mouse release. A second request while selecting or processing the image returns an error.
+`umbriel msg screenshot-output DP-1` sends `{"cmd":"action","action":"screenshot-output","output":"DP-1"}`. Adding `--pipe '<command>'` sets the optional `pipe` field. The reply acknowledges the request. Encoding and delivery run asynchronously. For `screenshot-region`, the [selector](actions.md#screenshots) waits for confirmation by default. Enter uses the requested destinations. Space does the same unless it is the region modifier. Without `--pipe`, Ctrl+C copies the region to the clipboard only. Set [`screenshot.confirm_region`](configuration.md#screenshot) to `false` to capture on mouse release. While one image is encoding, Umbriel accepts one more capture. Further requests return an error while a selection is pending or open, or while an image is queued.
 
 `workspace-move-to-output` requires a `destination` string (connector, monitor identity, or `current`). Optional `workspace` and `output` fields select the source as in `workspace-switch`, without `create` or `pull`; `output` requires a position `workspace`.
 
@@ -198,6 +216,7 @@ The connection first receives the current state of each family, then a new snaps
 | `screencast`      | Manual target and focus-following screencast commands                                                                                             |
 | `layers`          | Layer-shell surfaces appearing, mapping, closing, moving, resizing, or taking and losing the keyboard                                             |
 | `outputs`         | Outputs appearing or leaving, enablement, power, mode, position, scale, transform, variable refresh, HDR, usable area, focus, or active workspace |
+| `session_lock`    | [Session lock](#session-lock) requested, confirmed, abandoned or released                                                                         |
 
 Payloads are full snapshots rather than deltas. Replace local state with the newest event instead of trying to merge increments. Identical consecutive payloads are omitted. `windows`, `workspaces`, `layers`, and `outputs` send at most one snapshot every 16 ms, so a burst of changes skips intermediate states and always ends with the newest one.
 
@@ -270,6 +289,7 @@ umbriel subscribe workspaces
 umbriel subscribe workspaces,windows
 umbriel subscribe submap
 umbriel subscribe screencast
+umbriel subscribe session_lock
 ```
 
 It writes one JSON line per event until Umbriel exits or the reader closes:
@@ -338,6 +358,8 @@ Declare matching uniforms in the screen shader. The compositor supplies only uni
 
 `umbriel outputs`, `umbriel color`, `umbriel tearing`, `umbriel layers`, and `umbriel keyboard-layouts` print human-readable state. Each accepts `--json`.
 
+`{"cmd":"actions"}` returns every action that keybinds and `umbriel msg` accept, as `{"ok":[{"name": ..., "arguments": ..., "summary": ..., "group": ...}, ...]}`. `arguments` is empty for an action that takes none, and `group` is its [cheatsheet](actions.md) section. The list stays the same while the compositor runs.
+
 ## Config commands
 
 `umbriel config validate` checks a configuration and `umbriel config schema` lists the keys it accepts, both without a running compositor.
@@ -380,6 +402,12 @@ umbriel completions fish | source        # fish
 Completion covers every action and its arguments, every IPC subcommand and its flags, the `config` subcommands (`validate`, `schema`, `set`, `get`, `unset`, `dump`), `subscribe` event names, and `completions` shells. Action arguments complete the vocabulary their parser accepts: layout modes and `toggle` sequences, window regions, stacking anchors, `normal`/`tabbed`, scratchpad and submap names, effect preset and pool names, and `--output`/`--window`/`--index`/`--create`/`--pull`/`--all` flags that the action takes.
 
 Configured names (outputs, workspaces, scratchpads, submaps, effect presets and pools) come from the configuration file and need no session. Output names, window ids, workspace names, and effect pool names also come from the running compositor when it answers within a 120 ms budget that covers the whole request (connect, send, and reply); a stopped or absent compositor simply leaves those arguments out. Set `UMBRIEL_COMPLETE_LIVE=0` to skip that query entirely. `umbriel complete -- <word>...` is the callback the scripts use: it prints `candidate<TAB>description` lines, or exits 2 for a path (`-c`) and 3 for a command line (`spawn`, the startup `-s` flag), which the shell completes itself.
+
+## Xwayland settings
+
+Use `umbriel xwayland-settings "Example Sans 11.25" "Example"` (`{"cmd":"xwayland-settings","args":["Example Sans 11.25","Example"]}`) to publish an interface font and icon theme to X11 applications through XSETTINGS. This requires [Xwayland and its XSETTINGS manager](configuration.md#general).
+
+Each call replaces both names for the current compositor session. Use an empty string to remove either setting. The font is a Pango description with a size in points. Umbriel already accounts for output scale in the announced DPI. You can set these names before the first X11 application starts.
 
 ## Virtual outputs
 

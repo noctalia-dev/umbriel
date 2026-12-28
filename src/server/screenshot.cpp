@@ -290,7 +290,8 @@ namespace umbriel {
         if (home == nullptr) {
           return false;
         }
-        path = std::filesystem::path(home) / (name.data() + 2);
+        // Joining an absolute path would discard home, and `~//name` leaves one after the first slash.
+        path = home / std::filesystem::path(name.data() + 1).relative_path();
       }
       std::error_code ec;
       if (!path.parent_path().empty()) {
@@ -510,6 +511,7 @@ namespace umbriel {
     CaptureOverlay overlay;
     std::variant<RegionOverlay, ColorPickerOverlay> controls;
     Mode mode = Mode::Image;
+    Action action = Action::Default;
     std::vector<ScreenshotProtocol::Frame> outputs;
     size_t selected = 0;
     int sampleX = 0, sampleY = 0;
@@ -521,6 +523,7 @@ namespace umbriel {
     double scroll = 0;
     std::string command;
     bool copy = false;
+    bool lockScreen = false;
     bool requireConfirmation = true;
     bool live = false;
     int64_t pixels = 0;
@@ -780,6 +783,36 @@ namespace umbriel {
     m_protocol.initialize(server, *this);
   }
 
+  bool Screenshots::take(Server& server, const Keybind& bind, std::string* error) {
+    const auto* arg = payloadIf<ScreenshotArg>(bind);
+    if (arg == nullptr) {
+      return capture(server, bind, error);
+    }
+    if (arg->pick
+        && std::ranges::count_if(server.outputs(), [](const auto& output) { return output->wlr()->enabled; }) == 1) {
+      // Nothing to choose from.
+      Keybind direct = bind;
+      std::get<ScreenshotArg>(direct.payload).pick = false;
+      return take(server, direct, error);
+    }
+    if (const auto* directory = arg->value(ScreenshotOption::Directory);
+        directory != nullptr && !directory->starts_with('/') && !directory->starts_with("~/")) {
+      return ScreenshotProtocol::reject(error, "the screenshot directory must be absolute or start with ~/");
+    }
+    if (arg->pipe.empty() && m_protocol.handlesActions()) {
+      return m_protocol.captureForHandler(bind, error);
+    }
+    for (const auto& given : arg->options) {
+      const auto& spec = screenshotOptionSpecs()[static_cast<size_t>(given.option)];
+      if (spec.scope == ScreenshotOptionSpec::Scope::Shell) {
+        return ScreenshotProtocol::reject(
+            error, std::format("--{} needs a running shell that handles screenshots", spec.name)
+        );
+      }
+    }
+    return capture(server, bind, error);
+  }
+
   bool Screenshots::start(Server& server) {
     const int drm = wlr_renderer_get_drm_fd(server.renderer());
     int channel[2];
@@ -822,26 +855,31 @@ namespace umbriel {
   bool Screenshots::capture(
       Server& server, const Keybind& bind, std::string* error, const ScreenshotProtocol::Request* request
   ) {
-    auto reject = [error](const char* reason) {
-      if (error != nullptr) {
-        *error = reason;
-      } else {
-        kLog.warn("{}", reason);
-      }
-      return false;
-    };
+    const auto reject = [error](const char* reason) { return ScreenshotProtocol::reject(error, reason); };
     if (!captureAvailable(server)) {
       return reject("cannot capture during a lock transition or inactive session");
     }
-    if (m_resultFd >= 0 || selecting()) {
+    if (m_selection || m_queued) {
       return reject("a screenshot is already in progress");
     }
     const auto* arg = payloadIf<ScreenshotArg>(bind);
     if (arg == nullptr) {
       return reject("missing screenshot arguments");
     }
-    const auto& settings = config().screenshot;
-    const Mode mode = request ? request->mode : Mode::Image;
+    auto settings = config().screenshot;
+    settings.freezeScreen = arg->enabled(ScreenshotOption::FreezeScreen, settings.freezeScreen);
+    settings.confirmRegion = arg->enabled(ScreenshotOption::ConfirmRegion, settings.confirmRegion);
+    settings.saveToFile = arg->enabled(ScreenshotOption::SaveToFile, settings.saveToFile);
+    settings.copyToClipboard = arg->enabled(ScreenshotOption::CopyToClipboard, settings.copyToClipboard);
+    if (const auto* directory = arg->value(ScreenshotOption::Directory)) {
+      // Only the configured file name is a strftime pattern.
+      std::string path;
+      for (const char character : *directory) {
+        path.append(character == '%' ? 2 : 1, character);
+      }
+      settings.path = path + "/" + settings.path.substr(settings.path.rfind('/') + 1);
+    }
+    const Mode mode = request ? request->mode : arg->pick ? Mode::PickOutput : Mode::Image;
     const bool region = bind.action == KeybindAction::ScreenshotRegion;
     const bool interactive = region || mode == Mode::PickOutput || mode == Mode::PickColor;
     const bool locked = server.sessionLocked();
@@ -850,7 +888,8 @@ namespace umbriel {
             || (bind.action != KeybindAction::ScreenshotOutput && bind.action != KeybindAction::ScreenshotAll))) {
       return reject("only output and desktop screenshots are available while locked");
     }
-    if (interactive && !server.cursor()->canStartSelection()) {
+    const auto input = interactive ? server.cursor()->selectionInput() : Cursor::SelectionInput::Ready;
+    if (input == Cursor::SelectionInput::Blocked) {
       return reject("cannot select during another grab");
     }
     const bool standalone = arg->pipe.empty() && !request;
@@ -876,7 +915,7 @@ namespace umbriel {
       root = &view->captureTree()->node;
       windowPosition = view->fractionalPresentedBox();
       targets.push_back(view->currentOutput());
-    } else if (bind.action == KeybindAction::ScreenshotOutput) {
+    } else if (bind.action == KeybindAction::ScreenshotOutput && mode != Mode::PickOutput) {
       targets.push_back(
           arg->output.empty() ? server.outputFromWlr(server.preferredOutput()) : server.outputFromName(arg->output)
       );
@@ -891,11 +930,11 @@ namespace umbriel {
       return reject("no enabled outputs");
     }
 
-    m_action = Action::Default;
     auto pending = std::make_unique<Pending>();
     pending->requireConfirmation = request ? request->confirm : settings.confirmRegion;
     pending->live = (region || mode == Mode::PickOutput) && !(request ? request->freeze : settings.freezeScreen);
     pending->copy = copy;
+    pending->lockScreen = locked;
     pending->mode = mode;
     pending->command = arg->pipe;
     auto& job = pending->job;
@@ -951,7 +990,7 @@ namespace umbriel {
           break;
         }
       }
-      return submit(*pending) || reject("could not submit screenshot");
+      return submit(std::move(pending)) || reject("could not submit screenshot");
     }
     if (interactive) {
       pending->selection.bounds = bounds;
@@ -974,7 +1013,13 @@ namespace umbriel {
       if (m_idle) {
         wl_event_source_timer_update(m_idle, 0);
       }
-      server.cursor()->beginSelection();
+      // Keep the activation frame, but let the press owner finish on the live desktop (render/screenshot_region).
+      m_waitingForRelease = input == Cursor::SelectionInput::WaitForRelease;
+      if (m_waitingForRelease) {
+        m_selection->overlay.setVisible(false);
+      } else {
+        server.cursor()->beginSelection();
+      }
       return true;
     }
     if (job.count == 1) {
@@ -986,10 +1031,18 @@ namespace umbriel {
     } else if (!pending->crop(bounds)) {
       return reject("screenshot bounds are too large");
     }
-    return submit(*pending) || reject("could not submit screenshot");
+    return submit(std::move(pending)) || reject("could not submit screenshot");
   }
 
-  bool Screenshots::submit(Pending& pending) {
+  bool Screenshots::submit(std::unique_ptr<Pending> pending) {
+    if (m_resultFd >= 0) {
+      m_queued = std::move(pending);
+      return true;
+    }
+    return encode(*pending);
+  }
+
+  bool Screenshots::encode(Pending& pending) {
     auto& job = pending.job;
     if (job.pointer.width > 0) {
       job.pointer.fd = memfd_create("umbriel-pointer", MFD_CLOEXEC | MFD_ALLOW_SEALING);
@@ -1006,7 +1059,8 @@ namespace umbriel {
     m_copy = pending.copy;
     m_command = pending.command;
     m_delegated = job.raw;
-    m_lockScreen = m_server->sessionLocked();
+    m_action = pending.action;
+    m_lockScreen = pending.lockScreen;
     m_frames.clear();
     if (job.separate) {
       m_frames = std::move(pending.outputs);
@@ -1019,12 +1073,34 @@ namespace umbriel {
 
   void Screenshots::clearSelection() {
     m_selection.reset();
-    if (m_idle) {
+    if (m_idle && m_resultFd < 0) {
       wl_event_source_timer_update(m_idle, 30000);
     }
-    if (!m_server->stopping()) {
+    if (!std::exchange(m_waitingForRelease, false) && !m_server->stopping()) {
       m_server->cursor()->updateRegionCursor();
     }
+  }
+
+  void Screenshots::resumeSelection() {
+    if (!m_waitingForRelease) {
+      return;
+    }
+    const auto input = m_server->cursor()->selectionInput();
+    if (input == Cursor::SelectionInput::Blocked || !captureAvailable(*m_server) || m_server->sessionLocked()) {
+      cancelSelection();
+    } else if (input == Cursor::SelectionInput::Ready) {
+      m_waitingForRelease = false;
+      m_selection->overlay.setVisible(true);
+      m_server->cursor()->beginSelection();
+    }
+  }
+
+  bool Screenshots::cancelWaitingSelection() {
+    if (!m_waitingForRelease) {
+      return false;
+    }
+    cancelSelection();
+    return true;
   }
 
   void Screenshots::cancelSelection() {
@@ -1047,11 +1123,11 @@ namespace umbriel {
       cancelSelection();
       return;
     }
-    if (m_selection->mode == Mode::Image) {
+    if (m_selection->job.raw && m_selection->mode == Mode::Image) {
       m_protocol.region(m_selection->selection.box);
     }
     auto pending = std::move(m_selection);
-    pending->overlay.hide();
+    pending->overlay.setVisible(false);
     clearSelection();
     if (pending->mode == Mode::PickColor) {
       if (pending->color) {
@@ -1062,11 +1138,18 @@ namespace umbriel {
       return;
     }
     if (pending->job.raw) {
-      m_action = action;
+      pending->action = action;
     } else if (action == Action::Copy) {
       pending->copy = true;
       pending->job.path[0] = '\0';
     }
+    const bool delegated = pending->job.raw;
+    const auto fail = [&] {
+      if (delegated) {
+        m_protocol.failed();
+      }
+      kLog.error("could not submit selection");
+    };
     if (pending->mode == Mode::PickOutput) {
       auto& job = pending->job;
       auto& frame = job.frames.front();
@@ -1075,30 +1158,29 @@ namespace umbriel {
       if (pending->live) {
         auto* output = m_server->outputFromName(pending->outputs[pending->selected].output);
         if (!output || !output->sceneOutput() || !pending->snapshot(*output, nullptr, frame)) {
-          m_protocol.failed();
+          fail();
           return;
         }
-        pending->freezePointer(*m_server);
+        if (delegated) {
+          pending->freezePointer(*m_server);
+        }
       }
       job.width = frame.dma.width;
       job.height = frame.dma.height;
       pending->placePointer(frame.box.x, frame.box.y, frame.scale);
       frame.box = {0, 0, job.width, job.height};
-      if (!submit(*pending)) {
-        m_protocol.failed();
+      if (!submit(std::move(pending))) {
+        fail();
       }
       return;
     }
     // Restore the ordinary pointer before sampling the live scene.
     const bool ready = !pending->live || pending->captureLive(*m_server);
-    if (ready && pending->live && pending->job.raw) {
+    if (ready && pending->live && delegated) {
       pending->freezePointer(*m_server);
     }
-    if (!ready || !pending->crop(pending->selection.box) || !submit(*pending)) {
-      if (pending->job.raw) {
-        m_protocol.failed();
-      }
-      kLog.error("could not submit selected region");
+    if (!ready || !pending->crop(pending->selection.box) || !submit(std::move(pending))) {
+      fail();
     }
   }
 
@@ -1106,7 +1188,7 @@ namespace umbriel {
     auto& selection = m_selection->selection;
     switch (key) {
     case XKB_KEY_Escape:
-      if (m_selection->mode == Mode::Image) {
+      if (m_selection->job.raw && m_selection->mode == Mode::Image) {
         m_protocol.region(selection.box);
       }
       cancelSelection();
@@ -1188,7 +1270,7 @@ namespace umbriel {
   void Screenshots::button(uint32_t button, bool pressed) {
     const bool right = button == BTN_RIGHT;
     if (pressed && right && m_selection->modifier == RegionModifier::None) {
-      if (m_selection->mode == Mode::Image) {
+      if (m_selection->job.raw && m_selection->mode == Mode::Image) {
         m_protocol.region(m_selection->selection.box);
       }
       cancelSelection();
@@ -1258,7 +1340,10 @@ namespace umbriel {
       selection.box = output.box;
       if (pick.mode == Mode::PickOutput) {
         std::get<RegionOverlay>(pick.controls)
-            .update(pick.overlay, selection.bounds, output.box, output.box, output.scale, false, 0, 0, true);
+            .update(
+                pick.overlay, selection.bounds, output.box, output.box, output.scale, false, output.box, output.scale,
+                true
+            );
         return "pointer";
       }
       const auto& box = output.box;
@@ -1279,13 +1364,18 @@ namespace umbriel {
           );
       return "";
     }
-    const auto scale = m_selection->scaleFor(selection.box);
+    // The size stays with the selection when the pointer is on an output the selection does not touch.
+    const auto touches = [&selection](const Frame& frame) {
+      wlr_box hit{};
+      return wlr_box_intersection(&hit, &selection.box, &frame.box);
+    };
+    const auto touched = touches(output) ? frames.end() : std::ranges::find_if(frames, touches);
+    const auto& labelOutput = touched == frames.end() ? output : *touched;
     const bool showConfirmHint = m_selection->requireConfirmation || !selection.dragging();
     std::get<RegionOverlay>(m_selection->controls)
         .update(
             m_selection->overlay, selection.bounds, selection.box, output.box, output.scale, showConfirmHint,
-            static_cast<int>(std::round(selection.box.width * scale)),
-            static_cast<int>(std::round(selection.box.height * scale)), false, m_selection->shortcuts()
+            labelOutput.box, m_selection->scaleFor(selection.box), false, m_selection->shortcuts()
         );
     return selection.cursor(x, y, m_selection->modifierState(*m_server));
   }
@@ -1304,7 +1394,8 @@ namespace umbriel {
     if (result == Result::SaveFailed) {
       kLog.error("could not save screenshot");
     }
-    if (m_lockScreen == m_server->sessionLocked() && captureAvailable(*m_server)) {
+    const bool available = captureAvailable(*m_server);
+    if (available && m_lockScreen == m_server->sessionLocked()) {
       if (m_delegated) {
         m_protocol.image(m_resultFd, m_frames, m_pointer, m_action);
       } else if (!m_command.empty()) {
@@ -1322,16 +1413,37 @@ namespace umbriel {
     if (m_resultFd >= 0) {
       close(std::exchange(m_resultFd, -1));
     }
-    // Reuse the graphics context for a burst without keeping another GPU client alive indefinitely.
     m_command.clear();
-    wl_event_source_timer_update(m_idle, 30000);
+    if (auto next = std::move(m_queued)) {
+      if (available && next->lockScreen == m_server->sessionLocked() && encode(*next)) {
+        return;
+      }
+      if (next->job.raw) {
+        m_protocol.failed();
+      }
+    }
+    if (m_idle && !m_selection) {
+      wl_event_source_timer_update(m_idle, 30000);
+    }
+  }
+
+  void Screenshots::cancelRequest() {
+    // Disconnecting a shell must leave an independent shortcut's frame and destination intact.
+    if (m_selection && m_selection->job.raw) {
+      cancelSelection();
+    } else if (m_queued && m_queued->job.raw) {
+      m_queued.reset();
+    } else {
+      m_delegated = false;
+    }
   }
 
   void Screenshots::cancel() {
     cancelSelection();
-    if (m_delegated) {
+    if (m_delegated || (m_queued && m_queued->job.raw)) {
       m_protocol.failed();
     }
+    m_queued.reset();
     m_delegated = false;
     if (m_ready != nullptr) {
       wl_event_source_remove(std::exchange(m_ready, nullptr));

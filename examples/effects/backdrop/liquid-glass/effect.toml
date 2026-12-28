@@ -1,0 +1,17 @@
+# Adapted from trivisa-itihasa/umbriel-glass. Select with backdrop_effect = "liquid-glass".
+[effects.preset.liquid-glass]
+kind = "backdrop"
+shader = "shader.glsl"
+
+[effects.preset.liquid-glass.backdrop_input]
+blur_radius = 0 # Set to 5 for frosted glass.
+blur_passes = 3
+include_title_bar = true
+
+[effects.preset.liquid-glass.glass]
+refraction = 24
+bezel = 24
+dispersion = 0.1
+highlight = 0.5
+outline = 0.5
+tint = "#FFFFFF0F"

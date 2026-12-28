@@ -258,13 +258,25 @@ UMBRIEL_TEST(clampDoesNotInvertWhenTheBoundsCross) {
 }
 
 UMBRIEL_TEST(resizeClampSnapsOnlyTheAxisTheWindowFills) {
-  // Width fills the usable axis and snaps to its edge; height has slack and
+  // Width fills the full-size box and snaps to its edge; height has slack and
   // keeps the ordinary on-screen clamp, off-screen hang included.
   const wlr_box usable{0, 26, 1280, 694};
-  const wlr_box geo{0, 0, 1280, 300};
-  const FloatingPoint clamped = clampFloatingOriginForResize({500, -5000}, geo, usable);
-  CHECK_EQ(clamped.x, 0);
+  const wlr_box full{10, 36, 1260, 674};
+  const wlr_box geo{0, 0, 1260, 300};
+  const FloatingPoint clamped = clampFloatingOriginForResize({500, -5000}, geo, usable, full);
+  CHECK_EQ(clamped.x, 10);
   CHECK_EQ(clamped.y, clampFloatingOrigin({500, -5000}, geo, usable).y);
+}
+
+UMBRIEL_TEST(resizeClampUsesTheMarginBeforeOverflowing) {
+  const wlr_box usable{0, 26, 1280, 694};
+  const wlr_box full{10, 36, 1260, 674};
+  const FloatingPoint fits = clampFloatingOriginForResize({500, 500}, {0, 0, 1275, 694}, usable, full);
+  CHECK_EQ(fits.x, 5);
+  CHECK_EQ(fits.y, 26);
+  const FloatingPoint overflows = clampFloatingOriginForResize({500, 500}, {0, 0, 1500, 900}, usable, full);
+  CHECK_EQ(overflows.x, 0);
+  CHECK_EQ(overflows.y, 26);
 }
 
 // Dialog placement

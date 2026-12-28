@@ -4,13 +4,14 @@
 #include "core/animation.h"
 #include "overview/navigation.h"
 #include "overview/preview_geometry.h"
+#include "overview/search.h"
 #include "overview/spread_geometry.h"
 #include "overview/surface_mirror.h"
+#include "scene/chrome_attachment.h"
 #include "scene/hint_rect.h"
 #include "scene/surface_blur.h"
 #include "scene/surface_shadow.h"
 #include "scene/title_bar_icon.h"
-#include "view/chrome_attachment.h"
 #include "workspace/drop_target.h"
 
 #include <array>
@@ -30,6 +31,7 @@ extern "C" {
 struct wlr_scene_buffer;
 struct wlr_scene_border;
 struct wlr_scene_blur;
+struct wlr_scene_node;
 struct wlr_scene_rect;
 struct wlr_scene_shadow;
 struct wlr_scene_tree;
@@ -74,7 +76,7 @@ namespace umbriel {
     void cycleSwitcher(bool reverse, bool hold, uint32_t modifiers, std::string_view scope = {}, bool openOnly = false);
     void cancelSwitcher();
     void switcherModifiers(uint32_t modifiers);
-    void refreshSwitcherIcons();
+    void refreshAppIcons(const View* changed = nullptr);
     // True while a card mirrors `view`, so its client must keep drawing although its real frame is hidden.
     bool presentsLive(const View* view) const;
 
@@ -144,7 +146,7 @@ namespace umbriel {
     void cancelNavigation();
     void handleTouchpadAxis(wlr_pointer* pointer, bool vertical, double delta, uint32_t timeMsec, double lx, double ly);
     void handleTouchpadFrame();
-    bool handleFallbackKey(uint32_t keysym);
+    bool handleFallbackKey(uint32_t keysym, uint32_t modifiers);
     // Clear pending badge input for directional focus while interactive. Configured
     // actions retain their regular handlers throughout the closing animation.
     bool handleKeybindAction(KeybindAction action);
@@ -232,13 +234,20 @@ namespace umbriel {
       bool inTree = true;
     };
 
-    // The spread's grid slot for a card; `cellFrom` is where a reflow started.
+    // Fully open endpoints, before desktop zoom or pointer translation.
+    struct SpreadReflow {
+      wlr_fbox from{};
+      wlr_fbox current{};
+    };
+
     struct SpreadCard {
+      // Fixed output clip above the card's fractional transform.
+      wlr_scene_tree* clipTree = nullptr;
+      std::optional<wlr_box> clip;
       SpreadBox cell{};
-      SpreadBox cellFrom{};
-      // Where a dropped card was let go, gliding into `cell` with the reflow. The card travels from here while the
-      // wallpaper inset keeps following its cell, so a drop never stretches the inset toward the strip.
-      std::optional<SpreadBox> landFrom;
+      SpreadReflow reflow;
+      double scaleFrom = 1.0;
+      double fittedScale = 1.0;
       bool included = true;
       double scale = 1.0;
     };
@@ -249,10 +258,8 @@ namespace umbriel {
       double zoom = 1.0;
       float opacity = 1.0F;
       float shadowAlpha = 1.0F;
-      // Card-tree-local clip; none lets the card overhang its preview inside the output clip.
-      std::optional<wlr_box> clip;
-      // Fractional box the card tree presents `box` at; none presents `box` itself.
-      std::optional<wlr_fbox> presented;
+      // Fractional box the card tree presents `box` at.
+      wlr_fbox presented{};
     };
 
     // Close button and title pill drawn over a card in both overview modes, under `tree`.
@@ -260,6 +267,8 @@ namespace umbriel {
       wlr_scene_tree* tree = nullptr;
       wlr_scene_rect* closeBackground = nullptr;
       wlr_scene_buffer* closeIcon = nullptr;
+      wlr_scene_buffer* appIcon = nullptr;
+      int appIconPixels = 0;
       std::array<float, 4> closeGlyphColor{};
       int closeIconPixels = 0;
       TitleBarGlyph closeGlyph{};
@@ -282,6 +291,7 @@ namespace umbriel {
       View* view = nullptr;
       size_t workspaceIndex = 0; // workspace index inside the output's group
       wlr_scene_tree* tree = nullptr;
+      wlr_scene_tree* root() const { return spread.clipTree != nullptr ? spread.clipTree : tree; }
       // Parent of every `surfaces` buffer, at the card origin: the card's window and overlay slots live here, as they
       // live on the view's surface tree.
       wlr_scene_tree* surfaceTree = nullptr;
@@ -311,6 +321,7 @@ namespace umbriel {
       CardControls controls;
       // The card's miniature copies, under the owner's `stripMinis` and clipped to its workspace's strip tile.
       wlr_scene_tree* miniTree = nullptr;
+      wlr_scene_tree* miniContent = nullptr;
       wlr_scene_rect* miniShade = nullptr;
     };
 
@@ -329,7 +340,8 @@ namespace umbriel {
       std::string titleText, subtitleText;
       int captionWidth = 0;
       wlr_scene_buffer* fallback = nullptr;
-      wlr_box from{}, target{}, current{}, closeBox{};
+      wlr_box target{}, closeBox{};
+      wlr_fbox from{}, to{}, current{};
       int depth = 0;
     };
     struct Switcher {
@@ -354,6 +366,7 @@ namespace umbriel {
       wlr_box panelBox{};
       std::vector<std::unique_ptr<SwitchTile>> tiles;
       AnimatedValue motion;
+      double motionPixels = 0;
     };
 
     void finishSwitcher(View* target);
@@ -361,13 +374,17 @@ namespace umbriel {
     void selectSwitcher(int direction, bool byRow = false);
     void layoutSwitcher();
     void presentSwitcher();
-    void layoutSwitchPreview(Card& card);
+    void layoutSwitchPreview(SwitchTile& tile);
+    void presentSwitchChild(const SwitchTile& tile, wlr_scene_node* node, const wlr_box& box);
+    void presentSwitchLabel(const SwitchTile& tile, wlr_scene_buffer* label);
     void updateSwitchTile(SwitchTile& tile);
     SwitchTile* switchTileAt(double lx, double ly) const;
     void hoverSwitcher(SwitchTile* tile);
     void switcherButton(uint32_t button, bool pressed, double lx, double ly);
     bool switcherKey(uint32_t keysym);
     std::unique_ptr<Switcher> m_switcher;
+    AppIcons& appIcons();
+    void updateSpreadIcon(Card& card);
     std::unique_ptr<AppIcons> m_appIcons;
     struct ShortcutAssignment {
       View* view = nullptr;
@@ -415,8 +432,8 @@ namespace umbriel {
       wlr_scene_rect* frame = nullptr;   // active ring, under the thumb
       wlr_scene_rect* hint = nullptr;    // drop-target fill over the miniature, under the output's `strip`
       wlr_scene_buffer* label = nullptr; // name, under the output's `strip`
-      wlr_box thumb{};
-      wlr_box box{}; // thumb plus label line, layout coordinates, for hit testing
+      wlr_fbox thumb{};
+      wlr_fbox box{}; // thumb plus label line, layout coordinates, for hit testing
       // What the label was rendered from.
       std::string labelMarkup;
       int labelMaxWidth = 0;
@@ -439,6 +456,7 @@ namespace umbriel {
       size_t activeWorkspaceIndex = 0;
       // Close snapshots fading in `tree`, moved out before the tree goes so the server can reap them.
       std::vector<CloseSnapshotId> closeSnapshots;
+      SpreadReflow inset;
       // The spread's workspace strip with `[overview.spread] workspace_strip`, right above the tint and below every
       // workspace background: tile backgrounds, then `stripMinis` (one tree per card for its miniature copies), then
       // hints and labels. Null otherwise.
@@ -492,6 +510,8 @@ namespace umbriel {
     double zoomPixelsPerUnit() const;
     static bool previewMetrics(const OutputState& state, const Server& server, double zoom, PreviewMetrics& out);
     static PreviewProjection previewProjection(const PreviewMetrics& metrics);
+    static wlr_box roundedPreviewBox(const wlr_fbox& box);
+    static void presentPreviewNode(wlr_scene_node* node, const wlr_box& box, const wlr_fbox& presented);
     // The workspace preview's box in layout coordinates.
     static wlr_box previewBox(const PreviewMetrics& metrics, double workspaceScroll, size_t workspaceIndex);
     static wlr_fbox
@@ -543,7 +563,7 @@ namespace umbriel {
     void layoutCard(Card& card, const PreviewMetrics& metrics, double workspaceScroll, const View* liveTarget);
     bool layoutCardSurfaces(
         Card& card, const PreviewMetrics& metrics, const wlr_box& geometry, const ChromeFrame& cardFrame,
-        int surfaceRadius, int cardSurfaceRadius, float cardOpacity
+        int surfaceRadius, int cardSurfaceRadius, int titleBarHeight, float cardOpacity
     );
     // The output a card is drawn on: the invoking output for a gathered spread, otherwise its owner.
     Output* cardOutput(const Card& card) const;
@@ -552,18 +572,19 @@ namespace umbriel {
         const Card& card, const PreviewMetrics& metrics, double workspaceScroll, const wlr_box& world
     ) const;
     CardPose spreadCardPose(Card& card, const PreviewMetrics& metrics, const wlr_box& world);
+    wlr_fbox projectSpreadBox(
+        SpreadReflow& reflow, const wlr_fbox& desktop, const wlr_fbox& target, double scale, double progress
+    );
     // Corner radius of a workspace background, the same in both modes.
     int workspaceBackgroundRadius() const;
     void layoutWorkspaceBackgrounds(OutputState& state, const PreviewMetrics& metrics) const;
-    // The spread wallpaper inset of an output at `progress`.
-    SpreadBox spreadInsetBox(const OutputState& state, const PreviewMetrics& metrics, double progress) const;
-    void layoutSpreadBackground(OutputState& state, const PreviewMetrics& metrics) const;
-    // Lays one row's fill and mirrors inside `full` at `z`, shifted by the offsets; `roundToFull` rounds
-    // output-spanning mirrors against `full` instead of their own box.
+    // The spread wallpaper's fully open endpoint.
+    SpreadBox spreadInsetBox(const OutputState& state, const PreviewMetrics& metrics) const;
+    void layoutSpreadBackground(OutputState& state, const PreviewMetrics& metrics);
+    // `roundToFull` rounds output-spanning mirrors against `full` instead of their own box.
     void layoutBackgroundRow(
-        const WorkspaceBackground& background, const PreviewMetrics& metrics, const wlr_box& full, double z,
-        double offsetX, double offsetY, int radius, bool roundToFull, const wlr_fbox* presented = nullptr,
-        double shadowScale = 1.0
+        const WorkspaceBackground& background, const PreviewMetrics& metrics, const wlr_box& full, int radius,
+        bool roundToFull, const wlr_fbox& presented, double tileScale = 1.0
     ) const;
     SpreadBox spreadCardOrigin(const Card& card) const;
     void refreshSpreadLayout();
@@ -657,6 +678,7 @@ namespace umbriel {
     void hideDropHint();
 
     Server* m_server = nullptr;
+    OverviewSearch m_search;
     wlr_scene_tree* m_tree = nullptr; // SceneRoot::Overview
     std::unique_ptr<HintRect> m_dropHint;
     std::vector<std::unique_ptr<OutputState>> m_outputs;
@@ -671,6 +693,10 @@ namespace umbriel {
     std::vector<Card*> m_spreadOrder;
     size_t m_spreadColumns = 0;
     AnimatedValue m_spreadReflow;
+    // Maximum physical edge travel measured alongside the aligned endpoints during layout.
+    double m_spreadZoomPixels = 0;
+    double m_spreadReflowPixels = 0;
+    static constexpr double kSpreadHiddenFade = 0.25;
     // Card following the pointer in the spread toward a strip tile; m_pressX/Y hold where the press began.
     Card* m_spreadDragCard = nullptr;
     double m_spreadDragX = 0;

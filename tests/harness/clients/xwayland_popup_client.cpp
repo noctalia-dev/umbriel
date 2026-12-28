@@ -5,9 +5,11 @@
 
 #include <array>
 #include <cerrno>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <poll.h>
 #include <print>
 #include <string>
@@ -45,6 +47,7 @@ namespace {
     xcb_atom_t fullscreen = XCB_ATOM_NONE;
     xcb_atom_t utf8 = XCB_ATOM_NONE;
     xcb_atom_t netName = XCB_ATOM_NONE;
+    xcb_atom_t netOpacity = XCB_ATOM_NONE;
     uint16_t width = 300;
     uint16_t height = 160;
     uint16_t parentWidth = 640;
@@ -376,6 +379,26 @@ namespace {
     } else if (line.starts_with("state ")) {
       reportState(state, line.substr(6));
       return;
+    } else if (line == "opacity clear") {
+      check(state, xcb_delete_property_checked(state.connection, state.window, state.netOpacity));
+    } else if (line.starts_with("opacity ")) {
+      const std::string text(line.substr(8));
+      char* end = nullptr;
+      errno = 0;
+      const double value = std::strtod(text.c_str(), &end);
+      if (errno != 0 || end == text.c_str() || *end != '\0' || !std::isfinite(value) || value < 0.0 || value > 1.0) {
+        valid = false;
+      } else {
+        const auto cardinal =
+            static_cast<uint32_t>(std::llround(value * static_cast<double>(std::numeric_limits<uint32_t>::max())));
+        check(
+            state,
+            xcb_change_property_checked(
+                state.connection, XCB_PROP_MODE_REPLACE, state.window, state.netOpacity, XCB_ATOM_CARDINAL, 32, 1,
+                &cardinal
+            )
+        );
+      }
     } else if (line == "quit") {
       state.running = false;
     } else {
@@ -489,6 +512,7 @@ int main(int argc, char** argv) {
   state.fullscreen = internAtom(state, "_NET_WM_STATE_FULLSCREEN");
   state.utf8 = internAtom(state, "UTF8_STRING");
   state.netName = internAtom(state, "_NET_WM_NAME");
+  state.netOpacity = internAtom(state, "_NET_WM_WINDOW_OPACITY");
   if (state.failed || state.screen == nullptr) {
     xcb_disconnect(state.connection);
     return 1;

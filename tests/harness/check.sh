@@ -147,7 +147,8 @@ BINARY=$(realpath "$BINARY")
 BINARY_DIR=$(dirname "$BINARY")
 
 # Checks drive harness-only IPC commands, which only a build with the harness option has.
-if ! "$BINARY" --help 2>/dev/null | grep -qw settle; then
+# Captured first: grep -q exits on the match, and under pipefail the binary's resulting SIGPIPE would read as a miss.
+if ! grep -qw settle <<< "$("$BINARY" --help 2>/dev/null)"; then
   echo "check: '$BINARY' lacks the harness IPC commands; configure it with -Dharness=enabled" >&2
   exit 1
 fi
