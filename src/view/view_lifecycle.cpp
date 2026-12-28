@@ -549,7 +549,7 @@ namespace umbriel {
       m_server->focus().focusView(this, activateOnMap ? FocusReason::XdgActivation : FocusReason::Startup);
       Overview* overview = m_server->overview();
       warpOnMap = config().input.cursor.warpOnOpen && (overview == nullptr || !overview->active());
-    } else if (deferredActivation.has_value()) {
+    } else if (deferredActivation.has_value() || xwaylandWantsAttention()) {
       setUrgent(true);
     }
 
@@ -1401,6 +1401,7 @@ namespace umbriel {
           &m_xRequestConfigure,
           &m_xRequestActivate,
           &m_xSetHints,
+          &m_xRequestDemandsAttention,
           &m_xShapeChanged,
           &m_xFrameExtentsChanged,
           &m_xSetIcon,

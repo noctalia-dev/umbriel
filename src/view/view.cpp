@@ -314,6 +314,8 @@ namespace umbriel {
       wl_signal_add(&m_xsurface->events.request_activate, &m_xRequestActivate);
       m_xSetHints.notify = onXwaylandSetHints;
       wl_signal_add(&m_xsurface->events.set_hints, &m_xSetHints);
+      m_xRequestDemandsAttention.notify = onXwaylandRequestDemandsAttention;
+      wl_signal_add(&m_xsurface->events.request_demands_attention, &m_xRequestDemandsAttention);
       m_setDecorations.notify = onSetDecorations;
       wl_signal_add(&m_xsurface->events.set_decorations, &m_setDecorations);
       m_xShapeChanged.notify = onXwaylandShapeChanged;
@@ -423,6 +425,7 @@ namespace umbriel {
           &m_xRequestConfigure,
           &m_xRequestActivate,
           &m_xSetHints,
+          &m_xRequestDemandsAttention,
           &m_xShapeChanged,
           &m_xFrameExtentsChanged,
           &m_xSetIcon,
