@@ -81,6 +81,5 @@ reset_workspace
 
 keys_with_layout "de,us" "" mod logo tap "$KEY_Z" mod none
 wait_focused 3
-reset_workspace
 
 echo "non-Latin layouts match physical positions and Latin layouts keep active symbols"
