@@ -6089,6 +6089,8 @@ struct live_blur_scene {
   // A bordered frame beneath the blurs whose static border effect draws into their reach.
   struct wlr_scene_tree* bordered;
   struct fx_animation_parameters border_parameters;
+  // Content out of the blurs' reach whose cast shadow falls beneath them.
+  struct wlr_scene_rect* caster;
   // Which surface commits each frame.
   bool commit_upper;
   int width, height;
@@ -6175,6 +6177,22 @@ static bool live_blur_scene_init(
         (struct fx_animation_parameters){.progress = 1, .linear_progress = 1, .direction = 1, .scale = 1, .expand = 5};
     fx_parameters_add_uniform(&s->border_parameters, "glow", FX_UNIFORM_FLOAT, 1)->floats[0] = 0.8f;
     wlr_scene_node_set_animation(&s->bordered->node, FX_SLOT_BORDER_EFFECT, border_effect, &s->border_parameters);
+
+    struct wlr_scene_shadow* shadow = wlr_scene_shadow_create(&s->scene->tree, 8, 34, 0, 1, blue);
+    wlr_scene_node_set_position(&shadow->node, 32, 0);
+    wlr_scene_shadow_set_clipped_region(shadow, (struct clipped_region){.area = {-32, 1, 4, 32}});
+    struct wlr_scene_tree* window = wlr_scene_tree_create(&s->scene->tree);
+    s->caster = wlr_scene_rect_create(window, 4, 32, white);
+    struct wlr_scene_tree* frame = wlr_scene_tree_create(window);
+    border = wlr_scene_border_create(frame, white, white);
+    wlr_scene_border_set_geometry(
+        border, 4, 32, 1, 0, (struct clipped_region){.area = {1, 1, 2, 30}}, (struct fx_corner_radii){0},
+        (struct fx_corner_radii){0}
+    );
+    struct fx_animation_parameters parameters = s->border_parameters;
+    parameters.expand = 0;
+    wlr_scene_node_set_animation(&frame->node, FX_SLOT_BORDER_EFFECT, border_effect, &parameters);
+    wlr_scene_shadow_set_animation_source(shadow, &window->node, blue);
   }
 
   s->layer = wlr_scene_tree_create(&s->scene->tree);
@@ -6278,6 +6296,7 @@ enum live_blur_step {
   LIVE_BLUR_EFFECT_RAISE,
   LIVE_BLUR_EFFECT_LOWER,
   LIVE_BLUR_EFFECT_OFF,
+  LIVE_BLUR_EFFECT_SHADOW,
 };
 
 static bool live_blur_apply(struct fixture* fixture, struct live_blur_scene* s, enum live_blur_step step, int frame) {
@@ -6362,6 +6381,11 @@ static bool live_blur_apply(struct fixture* fixture, struct live_blur_scene* s, 
   case LIVE_BLUR_EFFECT_LOWER:
     wlr_scene_node_place_below(&s->bordered->node, &s->layer->node);
     break;
+  case LIVE_BLUR_EFFECT_SHADOW: {
+    const float clear[4] = {0};
+    wlr_scene_rect_set_color(s->caster, clear);
+    break;
+  }
   case LIVE_BLUR_EFFECT_OFF:
     wlr_scene_node_set_animation(&s->bordered->node, FX_SLOT_BORDER_EFFECT, NULL, NULL);
     break;
@@ -6435,6 +6459,9 @@ static bool test_live_blur_cache(struct fixture* fixture) {
       {LIVE_BLUR_EFFECT_LOWER, "effect lowered beneath", 0, false, true},
       {LIVE_BLUR_SURFACE, "surface commit", 1, false, true},
       {LIVE_BLUR_EFFECT_OFF, "effect removed", 0, false, true},
+      {LIVE_BLUR_SURFACE, "surface commit", 1, false, true},
+      // Only the shadow reaches the blur, not the content it follows.
+      {LIVE_BLUR_EFFECT_SHADOW, "cast shadow changes", 0, false, true},
       {LIVE_BLUR_SURFACE, "surface commit", 1, false, true},
   };
   // Fractional and integer scales and rotations: the kept pixels and texels live in buffer coordinates.
