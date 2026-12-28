@@ -1080,7 +1080,7 @@ static bool test_background_clear(struct fixture* fixture) {
   return ok;
 }
 
-// Fills a TEST-sized ARGB buffer with `color`, leaving `hole` (when non-empty) fully transparent.
+// Creates an ARGB buffer filled with `color`, leaving `hole` (when non-empty) fully transparent.
 static struct wlr_buffer*
 create_mask_window_buffer(struct fixture* fixture, int width, int height, const float color[4], struct wlr_box hole) {
   struct wlr_buffer* buffer = create_output_buffer(fixture, DRM_FORMAT_ARGB8888, width, height);
@@ -1609,13 +1609,7 @@ static bool test_blur_mask_opaque_cover(struct fixture* fixture) {
 }
 
 static bool configure_fractional_output(struct fixture* fixture) {
-  struct wlr_output_state output_state;
-  wlr_output_state_init(&output_state);
-  wlr_output_state_set_scale(&output_state, 1.5f);
-  wlr_output_state_set_transform(&output_state, WL_OUTPUT_TRANSFORM_NORMAL);
-  const bool committed = wlr_output_commit_state(fixture->output, &output_state);
-  wlr_output_state_finish(&output_state);
-  return check(committed, "fractional output configuration commits");
+  return configure_output(fixture, 1.5f, WL_OUTPUT_TRANSFORM_NORMAL);
 }
 
 // Fractional motion and resizing must reach physical pixels between integer
