@@ -262,7 +262,10 @@ namespace umbriel {
     (void)m_server->animateCloseSnapshot(
         out, snap, snap, {}, {},
         Server::CloseSnapshotOverrides{
-            .durationMs = layers.durationMs, .curve = layers.curve, .style = "fade", .event = AnimationEvent::Layers
+            .durationMs = layers.durationMs,
+            .curve = layers.curve,
+            .style = WindowAnimationStyle::Fade,
+            .event = AnimationEvent::Layers
         }
     );
     wlr_output_schedule_frame(out->wlr());
@@ -347,10 +350,10 @@ namespace umbriel {
     wlr_surface* surface = m_layerSurface->surface;
     // Remember the window losing the keyboard so releasing the layer can hand it back, even on another output.
     if (View* previous = View::fromSurface(seat->keyboard_state.focused_surface)) {
-      m_server->noteSeatHandoffToLayer(previous);
+      m_server->focus().noteSeatHandoffToLayer(previous);
     }
     // Layers take the seat: drop every window's activated/border so none stay "focused".
-    m_server->deactivateViews(nullptr);
+    m_server->focus().deactivateViews(nullptr);
     if (seat->keyboard_state.focused_surface == surface) {
       return;
     }
@@ -368,11 +371,12 @@ namespace umbriel {
     if (m_server->sessionLocked() || !acceptsKeyboard() || hasKeyboardFocus()) {
       return;
     }
-    if (const LayerSurface* exclusive = m_server->exclusiveKeyboardLayer(); exclusive != nullptr && exclusive != this) {
+    if (const LayerSurface* exclusive = m_server->focus().exclusiveKeyboardLayer();
+        exclusive != nullptr && exclusive != this) {
       return;
     }
 
-    m_server->deactivateViews(nullptr);
+    m_server->focus().deactivateViews(nullptr);
     // focus() would end the popup's keyboard grab, and wlroots answers that by dismissing the popup. Enter past it.
     m_server->keyboards().notifyEnter(m_layerSurface->surface, Keyboards::Grab::Bypass);
     m_server->refreshOutputPolicies();
@@ -633,7 +637,7 @@ namespace umbriel {
     m_arrangingOut = false;
     notifyDesktopStack();
     if (hadFocus) {
-      m_server->refocus();
+      m_server->focus().refocus();
     }
   }
 
@@ -676,7 +680,7 @@ namespace umbriel {
       if (exclusiveKeyboard()) {
         focus();
       } else if (hasKeyboardFocus() && !acceptsKeyboard()) {
-        m_server->refocus();
+        m_server->focus().refocus();
       }
     }
 

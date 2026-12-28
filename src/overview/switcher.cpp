@@ -1,10 +1,10 @@
+#include "core/color.h"
 #include "input/cursor.h"
 #include "input/seat.h"
 #include "output/output.h"
 #include "overview/app_icons.h"
 #include "overview/overview.h"
 #include "scene/chrome_frame.h"
-#include "scene/color.h"
 #include "scene/text_buffer.h"
 #include "scene/update_batch.h"
 #include "server/server.h"
@@ -103,7 +103,7 @@ namespace umbriel {
   void Overview::cycleSwitcher(bool reverse, bool hold, uint32_t modifiers, std::string_view scope, bool openOnly) {
     if (m_server->sessionLocked()
         || m_server->seat()->wlr()->drag != nullptr
-        || m_server->exclusiveKeyboardLayer() != nullptr) {
+        || m_server->focus().exclusiveKeyboardLayer() != nullptr) {
       return;
     }
     if (m_active && !switching()) {
@@ -141,7 +141,7 @@ namespace umbriel {
     if (opening) {
       m_active = true;
       m_server->cursor()->resetWheelAccumulation();
-      m_server->clearKeyboardFocus();
+      m_server->focus().clearKeyboardFocus();
       if (s.original != nullptr) {
         s.original->applySeatFocus(false, false);
       }
@@ -193,14 +193,14 @@ namespace umbriel {
     m_server->scheduleSuspensionSync();
     m_server->notifyOverviewChanged();
     if (target != nullptr && target->mapped()) {
-      m_server->focusView(target, FocusReason::ForeignActivation);
+      m_server->focus().focusView(target, FocusReason::ForeignActivation);
       if (config().input.cursor.followsFocus) {
         m_server->cursor()->warpToView(*target);
       }
     } else if (original != nullptr && original->mapped() && original->onActiveWorkspace() && !original->minimized()) {
-      m_server->focusView(original, FocusReason::Refocus);
+      m_server->focus().focusView(original, FocusReason::Refocus);
     } else {
-      m_server->refocus();
+      m_server->focus().refocus();
     }
   }
 
@@ -257,7 +257,7 @@ namespace umbriel {
 
   void Overview::selectSwitcher(int direction, bool byRow) {
     auto& s = *m_switcher;
-    const size_t columns = byRow && config().overview.switcher.style == "grid" ? kSlots : 1;
+    const size_t columns = byRow && config().overview.switcher.style == SwitcherStyle::Grid ? kSlots : 1;
     s.selected = step(s.selected, s.windows.size(), direction, columns);
     layoutSwitcher();
   }
@@ -304,10 +304,10 @@ namespace umbriel {
     auto& s = *m_switcher;
     const auto& cfg = config().overview.switcher;
     const auto& colors = config().colors;
-    const bool carousel = cfg.style == "carousel";
-    const bool compact = cfg.style == "compact";
-    const bool icons = cfg.style == "icons";
-    const bool grid = cfg.style == "grid";
+    const bool carousel = cfg.style == SwitcherStyle::Carousel;
+    const bool compact = cfg.style == SwitcherStyle::Compact;
+    const bool icons = cfg.style == SwitcherStyle::Icons;
+    const bool grid = cfg.style == SwitcherStyle::Grid;
     const int count = static_cast<int>(s.windows.size());
     const int selected = static_cast<int>(s.selected);
     assert(selected >= 0 && selected < count);
@@ -521,7 +521,7 @@ namespace umbriel {
     View& view = *card.view;
     const auto& cfg = config().overview.switcher;
     const auto& colors = config().colors;
-    const bool icons = cfg.style == "icons";
+    const bool icons = cfg.style == SwitcherStyle::Icons;
     const bool selected = s.windows[s.selected] == &view;
     const auto& box = tile.target;
     const double scale = std::max(1.0, std::ceil(static_cast<double>(s.output->wlr()->scale)));
@@ -562,7 +562,7 @@ namespace umbriel {
     if (tile.minimized != nullptr) {
       wlr_scene_node_set_enabled(&tile.minimized->node, view.minimized());
     }
-    const bool captioned = cfg.showCaption && (selected || (!icons && cfg.style != "carousel"));
+    const bool captioned = cfg.showCaption && (selected || (!icons && cfg.style != SwitcherStyle::Carousel));
     if (!captioned) {
       if (tile.title != nullptr) {
         wlr_scene_node_set_enabled(&tile.title->node, false);

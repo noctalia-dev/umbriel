@@ -25,6 +25,8 @@ namespace umbriel {
   using IpcArgs = std::span<const std::string>;
 
   struct IpcCommands {
+    static nlohmann::json lockSnapshot(const Server& server);
+    static nlohmann::json lock(Server& server, IpcArgs args);
     static nlohmann::json keyboardLayouts(Server& server, IpcArgs args);
     static nlohmann::json inputCapturePermissions(Server& server, IpcArgs args);
     static nlohmann::json inputCaptureRevoke(Server& server, IpcArgs args);

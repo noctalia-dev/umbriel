@@ -1,8 +1,8 @@
 #pragma once
 #include "config/config.h"
 #include "core/animation.h"
+#include "scene/chrome_attachment.h"
 #include "scene/node.h"
-#include "view/chrome_attachment.h"
 #include "view/decoration.h"
 #include "view/deferred_unfullscreen.h"
 #include "view/drag_physics.h"
@@ -52,7 +52,6 @@ namespace umbriel {
   class Output;
   class SsdFrame;
   class ScratchpadManager;
-  class ColorManager;
   class Workspace;
   enum class LayoutAttachOrigin;
   struct OutputIdentity;
@@ -276,8 +275,8 @@ namespace umbriel {
     using PlacementObserver = void (*)(Workspace& workspace);
     static void setPlacementObserver(PlacementObserver observer) { s_placementObserver = observer; }
 
-    // Mechanism only: applies seat keyboard, activation chrome, and raise. Policy lives in Server::focusView; do not
-    // call from input/event code. `withKeyboard` is false while overview owns the seat: chrome and activation still
+    // Mechanism only: applies seat keyboard, activation chrome, and raise. Policy lives in FocusManager::focusView; do
+    // not call from input/event code. `withKeyboard` is false while overview owns the seat: chrome and activation still
     // update, the keyboard enter is deferred to the close.
     // `raise` lifts the view to the top of its stack; a hover that only focuses passes false so the visual order
     // keeps the window the pointer swept across underneath.
@@ -585,7 +584,6 @@ namespace umbriel {
     friend class Activation;
     friend class Cursor;
     friend class ScratchpadManager;
-    friend class ColorManager;
     friend class Output;
     friend class Server;
     friend class Popup;
@@ -669,6 +667,7 @@ namespace umbriel {
     static int onLaunchPlacementTimeout(void* data);
     static void onRootSurfaceDestroy(wl_listener* listener, void* data);
     static void onCommit(wl_listener* listener, void* data);
+    static void onConfigure(wl_listener* listener, void* data);
     static void onDestroy(wl_listener* listener, void* data);
     static void onRequestMove(wl_listener* listener, void* data);
     static void onRequestResize(wl_listener* listener, void* data);
@@ -1117,6 +1116,8 @@ namespace umbriel {
     FloatingPoint m_xUtilityOffset;
     // The size the compositor wants an X11 window at (0 = the client's own), the counterpart of xdg's scheduled size.
     ClientSize m_xScheduled;
+    // The size the client last asked for, in X pixels; the size it was created with until it asks.
+    ClientSize m_xRequested;
     // The size of the emulated RandR mode a fullscreen X11 window switched to, in X pixels, while it fills the output
     // that way.
     std::optional<ClientSize> m_xFullscreenSize;
@@ -1286,11 +1287,9 @@ namespace umbriel {
     bool m_maximizedToEdges = false;
     bool m_restoreMaximizedToEdges = false;
     std::optional<WindowRegion> m_region;
-    wlr_box m_regionRestoreBox{};
-    bool m_hasRegionRestoreBox = false;
+    std::optional<wlr_box> m_regionRestoreBox;
     wlr_box m_regionBox{};
-    wlr_box m_fullscreenRestoreBox{};
-    bool m_hasFullscreenRestoreBox = false;
+    std::optional<wlr_box> m_fullscreenRestoreBox;
     bool m_pinned = false;
     bool m_restoreTiledAfterUnpin = false;
     bool m_restorePinnedAfterFullscreen = false;
@@ -1346,8 +1345,7 @@ namespace umbriel {
     bool m_dragBlurLive = false;
     float m_overviewOpacity = 1.0F;
     std::vector<std::unique_ptr<ViewSurfaceWatch>> m_viewSurfaceWatches;
-    bool m_hasMaximizeRestoreBox = false;
-    wlr_box m_maximizeRestoreBox{};
+    std::optional<wlr_box> m_maximizeRestoreBox;
     // The box a maximized float was last placed in, so a refit acts only when its settings moved it.
     wlr_box m_floatingMaximizedBox{};
     FloatingGeometry m_floating;
@@ -1365,6 +1363,7 @@ namespace umbriel {
     wl_listener m_unmap{};
     wl_listener m_rootSurfaceDestroy{};
     wl_listener m_commit{};
+    wl_listener m_configure{};
     wl_listener m_destroy{};
     wl_listener m_requestMove{};
     wl_listener m_requestResize{};

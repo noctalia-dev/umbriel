@@ -891,6 +891,7 @@ pure_sources = files(
   'src/layout/stacking.cpp',
   'src/output/direction.cpp',
   'src/output/identity.cpp',
+  'src/output/greeter_layout.cpp',
   'src/output/enable_overrides.cpp',
   'src/output/format_sequence.cpp',
   'src/output/gamma_transition.cpp',
@@ -902,7 +903,7 @@ pure_sources = files(
   'src/scene/effect_selection.cpp',
   'src/overview/shortcut_labels.cpp',
   'src/overview/spread_geometry.cpp',
-  'src/view/border_ring.cpp',
+  'src/scene/border_ring.cpp',
   'src/view/effects_rules.cpp',
   'src/view/floating.cpp',
   'src/view/window_region.cpp',
@@ -1071,6 +1072,7 @@ core_sources = files(
   'src/scene/ssd_frame.cpp',
   'src/scene/tab_bar_style.cpp',
   'src/scene/tab_label_cache.cpp',
+  'src/lock/greeter_process.cpp',
   'src/lock/locked_hint.cpp',
   'src/lock/session_lock.cpp',
   'src/overview/overview.cpp',
@@ -1204,6 +1206,7 @@ install_data(
 
 umbriel_session_config = configuration_data()
 umbriel_session_config.set('UMBRIEL_INIT', init_system)
+umbriel_session_config.set('UMBRIEL_DEFAULT_CONFIG', umbriel_data_dir / 'umbriel/config.toml')
 umbriel_session_config.set(
   'UMBRIEL_EXECUTABLE',
   get_option('prefix') / get_option('bindir') / 'umbriel',
@@ -1216,11 +1219,17 @@ start_umbriel = configure_file(
   install_dir: get_option('bindir'),
   install_mode: 'rwxr-xr-x',
 )
+install_symlink(
+  'start-umbriel-desktop',
+  pointing_to: 'start-umbriel',
+  install_dir: get_option('bindir'),
+)
 if build_tests
   test_launchers = {}
   foreach init_mode : ['all', 'systemd', 'dinit', 'none']
     test_session_config = configuration_data()
     test_session_config.set('UMBRIEL_EXECUTABLE', '/bin/sh')
+    test_session_config.set('UMBRIEL_DEFAULT_CONFIG', '/test data/umbriel/config.toml')
     test_session_config.set('UMBRIEL_INIT', init_mode)
     test_launchers += {
       init_mode: configure_file(

@@ -461,7 +461,7 @@ namespace umbriel {
     }
     if (relocatedViews > 0 || !activeSurvives) {
       m_server->cursor()->clearConstraint();
-      m_server->refocus();
+      m_server->focus().refocus();
     }
     kLog.info(
         "reconciled {} to {} workspaces ({} windows relocated)",
@@ -798,7 +798,7 @@ namespace umbriel {
   }
 
   void WorkspaceGroup::beginReveal() {
-    if (config().animation.workspaces.style != "reveal") {
+    if (config().animation.workspaces.style != WorkspaceAnimationStyle::Reveal) {
       return;
     }
     auto& registry = effectRegistry();
@@ -826,7 +826,9 @@ namespace umbriel {
       return;
     }
     const auto& animation = config().animation;
-    if (!animation.enabled || !animation.workspaces.enabled || animation.workspaces.style != "reveal") {
+    if (!animation.enabled
+        || !animation.workspaces.enabled
+        || animation.workspaces.style != WorkspaceAnimationStyle::Reveal) {
       slideFinish();
       return;
     }
@@ -1045,7 +1047,7 @@ namespace umbriel {
       // now rather than letting it creep at amplitudes the pixel grid rounds away.
       static_cast<void>(m_slideAnim.finishSpringTail(m_slide.extent * m_output->wlr()->scale));
     }
-    if (config().animation.workspaces.style == "slide") {
+    if (config().animation.workspaces.style == WorkspaceAnimationStyle::Slide) {
       bindAnimationEffect(&m_output->viewRoot()->node, AnimationEvent::Workspaces, m_slideAnim);
     } else {
       wlr_scene_node_set_animation(&m_output->viewRoot()->node, FX_SLOT_WORKSPACES, nullptr, nullptr);
@@ -1164,7 +1166,7 @@ namespace umbriel {
     activate(selected);
     m_server->recordFocusedWorkspace(selected);
     m_server->cursor()->clearConstraint();
-    m_server->refocus(m_output);
+    m_server->focus().refocus(m_output);
     m_server->cursor()->refocusAfterSceneChange();
   }
 
@@ -1179,13 +1181,13 @@ namespace umbriel {
     if (fallback != nullptr) {
       activate(fallback, false);
       m_server->cursor()->clearConstraint();
-      m_server->refocus(m_output);
+      m_server->focus().refocus(m_output);
       return;
     }
     m_active->setActive(false);
     m_active = nullptr;
     m_server->cursor()->clearConstraint();
-    m_server->refocus(m_output);
+    m_server->focus().refocus(m_output);
   }
 
   Workspace* WorkspaceGroup::createWorkspace(const char* name) {

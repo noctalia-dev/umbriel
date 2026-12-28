@@ -22,6 +22,7 @@ The packaged starting configuration ([`examples/config.toml`](https://github.com
 | Mod                     | Toggle the Noctalia launcher                |
 | Mod+Return              | Open kitty                                  |
 | Mod+Q                   | Close the focused window                    |
+| Mod+Ctrl+L              | Lock the session with pollen-greeter        |
 | Mod+Escape              | Quit (asks for confirmation)                |
 | Mod+F1                  | Cycle window focus                          |
 | Mod+H/J/K/L or arrows   | Focus adjacent window                       |
@@ -33,10 +34,15 @@ The packaged starting configuration ([`examples/config.toml`](https://github.com
 | Mod+W                   | Toggle tabs for the focused column          |
 | Mod+O                   | Toggle the overview                         |
 | Alt+Tab / Alt+Shift+Tab | Switch windows forward / backward           |
+| Print                   | Capture a region                            |
+| Shift+Print             | Capture all displays in one image           |
+| Ctrl+Print              | Capture the focused window                  |
 | Mod+1..9                | Switch workspace on focused monitor         |
 | Mod+Shift+1..9          | Move focused window to workspace and follow |
 
 Change the launcher and terminal commands under `[keybinds]` if you use another shell or terminal.
+
+To add the lock shortcut to a custom `[keybinds]` table, use `"Mod+Ctrl+L" = { action = "session-lock", repeat = false }`. This leaves Mod+L and Mod+Shift+L available for navigation. See [Session locking](security.md#session-locking) for installation and recovery.
 
 To remove an inherited binding (from defaults, an included file, or the base config when using `--overrides`), assign `"unbind"` to its chord:
 

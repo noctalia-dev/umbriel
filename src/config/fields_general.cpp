@@ -18,9 +18,11 @@ namespace umbriel {
 
   namespace {
 
-    constexpr std::array<std::string_view, 9> kReservedEnvironmentNames{
-        "WAYLAND_DISPLAY",     "WAYLAND_SOCKET",      "DISPLAY",          "UMBRIEL_SOCKET",         "LIBEI_SOCKET",
-        "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "XDG_SESSION_TYPE", "UMBRIEL_DINIT_READY_FD",
+    constexpr std::array<std::string_view, 12> kReservedEnvironmentNames{
+        "WAYLAND_DISPLAY",     "WAYLAND_SOCKET",         "DISPLAY",
+        "UMBRIEL_SOCKET",      "LIBEI_SOCKET",           "XDG_CURRENT_DESKTOP",
+        "XDG_SESSION_DESKTOP", "XDG_SESSION_TYPE",       "UMBRIEL_DINIT_READY_FD",
+        "UMBRIEL_DESKTOP_ID",  "UMBRIEL_DESKTOP_CONFIG", "UMBRIEL_DEFAULT_CONFIG",
     };
 
     const registry::Choices<TitleAlign>& titleAligns() {
@@ -254,11 +256,11 @@ namespace umbriel {
           boolean("workspace_strip", &S::workspaceStrip),
       };
       using W = O::Switcher;
-      static const registry::Choices<std::string> styles{
-          {"carousel", "carousel"},
-          {"grid", "grid"},
-          {"compact", "compact"},
-          {"icons", "icons"},
+      static const registry::Choices<SwitcherStyle> styles{
+          {"carousel", SwitcherStyle::Carousel},
+          {"grid", SwitcherStyle::Grid},
+          {"compact", SwitcherStyle::Compact},
+          {"icons", SwitcherStyle::Icons},
       };
       static const registry::Fields<W> switcher{
           registry::choice("style", &W::style, styles),    boolean("mru", &W::mru),

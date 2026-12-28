@@ -814,6 +814,42 @@ UMBRIEL_TEST(screenshotPipeTakesOneCommandAndOnlyOutputTakesATarget) {
   CHECK(!parseAction("screenshot-window --pipe cat --pipe cat", bind));
 }
 
+UMBRIEL_TEST(screenshotOptionsKeepOnlyWhatWasGiven) {
+  using umbriel::ScreenshotOption;
+  Keybind bind;
+  CHECK(parseAction("screenshot-region --annotate --no-copy-to-clipboard --directory '~/My shots' --quality 80", bind));
+  const auto* arg = umbriel::payloadIf<umbriel::ScreenshotArg>(bind);
+  CHECK(arg != nullptr);
+  CHECK(arg->enabled(ScreenshotOption::Annotate, false));
+  CHECK(!arg->enabled(ScreenshotOption::CopyToClipboard, true));
+  // An option left out follows the setting, whichever way that is.
+  CHECK(arg->enabled(ScreenshotOption::SaveToFile, true));
+  CHECK(!arg->enabled(ScreenshotOption::SaveToFile, false));
+  CHECK_EQ(
+      umbriel::screenshotArgText(*arg),
+      std::string(" --annotate --no-copy-to-clipboard --directory '~/My shots' --quality 80")
+  );
+
+  CHECK(parseAction("screenshot-output --pick --no-freeze-screen", bind));
+  for (const std::string_view invalid :
+       {"screenshot-output DP-1 --pick", "screenshot-region --pick", "screenshot-output --pick --pick",
+        "screenshot-output --freeze-screen", "screenshot-all --confirm-region", "screenshot-all --unknown",
+        "screenshot-all --annotate --no-annotate", "screenshot-all --format", "screenshot-all --format bmp",
+        "screenshot-all --no-format", "screenshot-all --quality 0", "screenshot-all --quality 101",
+        "screenshot-all --quality 8x", "screenshot-all --directory ' '", "screenshot-all --pipe cat --annotate"}) {
+    CHECK(!parseAction(invalid, bind));
+  }
+  CHECK(parseAction("screenshot-region --pipe cat --no-confirm-region --freeze-screen", bind));
+}
+
+UMBRIEL_TEST(screenshotOptionTableFollowsItsEnum) {
+  // Options index the table by their enum value.
+  const auto specs = umbriel::screenshotOptionSpecs();
+  for (size_t i = 0; i < specs.size(); ++i) {
+    CHECK_EQ(static_cast<size_t>(specs[i].option), i);
+  }
+}
+
 UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
   // The whole point of the variant: the spec's argKind and the payload the
   // parser produces cannot drift apart.
@@ -1145,8 +1181,12 @@ UMBRIEL_TEST(defaultKeybindsAreUsable) {
   const auto binds = umbriel::defaultKeybinds();
   CHECK(!binds.empty());
 
-  // A bare keystroke always reaches the client.
-  CHECK(std::ranges::all_of(binds, [](const Keybind& bind) { return bind.useMod || bind.modifiers != 0; }));
+  // A bare keystroke always reaches the client, except the dedicated screenshot key.
+  CHECK(std::ranges::all_of(binds, [](const Keybind& bind) {
+    return bind.useMod
+        || bind.modifiers != 0
+        || (bind.keysym == XKB_KEY_Print && bind.action == KeybindAction::ScreenshotRegion);
+  }));
 
   // No default may carry an unset action.
   CHECK(std::ranges::none_of(binds, [](const Keybind& bind) { return bind.action == KeybindAction::None; }));
@@ -1158,6 +1198,14 @@ UMBRIEL_TEST(defaultKeybindsAreUsable) {
   CHECK_EQ(close->keysym, xkb_keysym_to_lower(XKB_KEY_q));
   // Holding close would also close each window that focus moves to.
   CHECK(!close->repeat);
+
+  const auto lock =
+      std::ranges::find_if(binds, [](const Keybind& bind) { return bind.action == KeybindAction::SessionLock; });
+  CHECK(lock != binds.end());
+  CHECK(lock->useMod);
+  CHECK_EQ(lock->modifiers, uint32_t{WLR_MODIFIER_CTRL});
+  CHECK_EQ(lock->keysym, uint32_t{XKB_KEY_l});
+  CHECK(!lock->repeat);
 
   // Overview toggle must not key-repeat: holding it would thrash open/close.
   const auto overview =
@@ -1260,9 +1308,9 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
     case ActionArgKind::None:
       return "";
     case ActionArgKind::Screenshot:
-      return "[--pipe <command>]";
+      return "[<options>]";
     case ActionArgKind::ScreenshotOutput:
-      return "[<output>] [--pipe <command>]";
+      return "[<output>] [<options>]";
     case ActionArgKind::Command:
       return "<cmd...>";
     case ActionArgKind::Submap:
