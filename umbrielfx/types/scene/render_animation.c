@@ -110,6 +110,13 @@ struct shadow_cached_capture {
   struct wlr_texture* texture;
 };
 
+// A shape-preserving border effect leaves the window its regular shadow, so a
+// shadow that is cast for another reason leaves out what the effect draws.
+static bool shadow_omits_border_effect(const struct scene_animation* animation) {
+  const struct fx_effect_shader* shader = animation->shaders[FX_SLOT_BORDER_EFFECT];
+  return shader != NULL && shader->shape_preserving;
+}
+
 static bool shadow_capture_reusable(
     const struct render_data* data, int shadow_index, struct wlr_scene_node* source, struct wlr_scene_node* outer_stop,
     int high, int low
@@ -142,6 +149,7 @@ static bool shadow_capture_reusable(
     }
     if (effect->in_place
         || effect->light != NULL
+        || shadow_omits_border_effect(effect)
         || effect->output_clip_enabled
         || (effect->isolation_group != NULL && pass->has_blur)) {
       return false;
@@ -899,7 +907,9 @@ void render_animated_range(
     // Unchanged inputs reproduce the last result, so draw it where the damage reaches instead of capturing.
     struct fx_effect_cache_key cache_key;
     struct wlr_box cache_box;
+    const bool omit_border_effect = data->shadow_capture && shadow_omits_border_effect(animation);
     bool keep_result = persistent_damaged
+        && !omit_border_effect
         && pass->animation_depth == kept_border_effect_depth(data)
         && border_effect_cache_key(animation, data, &cache_key, &cache_box);
     const bool kept = keep_result && border_effect_result_matches(animation, data, &cache_key);
@@ -986,6 +996,7 @@ void render_animated_range(
           )
           && shader->renderer == pass->buffer->renderer
           && !fx_slot_in_place(slot)
+          && !(omit_border_effect && slot == FX_SLOT_BORDER_EFFECT)
           && (persistent_damaged || !fx_slot_persistent(slot))) {
         if (!captured_any) {
           if (!wlr_box_empty(&anim_box)) {
