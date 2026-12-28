@@ -35,6 +35,8 @@ struct wlr_fbox node_region_sampling_box(
     const struct wlr_box* box, const struct render_data* data, struct wlr_scene_node* node, bool continuous
 );
 
+// Cached visibility uses enclosing logical pixels. Apply the actual clips at
+// physical resolution so that fractional edges cannot leak into adjacent trees.
 void scene_presentation_clip(struct wlr_scene_node* node, const struct render_data* data, pixman_region32_t* region);
 
 void scene_buffer_sampling_source(
