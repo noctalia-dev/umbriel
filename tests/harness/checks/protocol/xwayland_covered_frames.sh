@@ -3,7 +3,7 @@
 # An X11 window fully covered by an opaque window keeps the background frame-callback tick, and background_render
 # raises it to the refresh rate. Uncovering the window hands its pacing back to the output.
 set -euo pipefail
-source "${UMBRIEL_HARNESS_LIB%/*}/undrawn_frames_lib.sh"
+source "$UMBRIEL_REPO/tests/harness/undrawn_frames_lib.sh"
 
 cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
 

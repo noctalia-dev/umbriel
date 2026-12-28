@@ -3,7 +3,7 @@
 # Nobody sees a window behind the session lock, so an undrawn X11 window there gets no background frame callbacks, with or
 # without background_render, and gets them back on unlock.
 set -euo pipefail
-source "${UMBRIEL_HARNESS_LIB%/*}/undrawn_frames_lib.sh"
+source "$UMBRIEL_REPO/tests/harness/undrawn_frames_lib.sh"
 
 cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
 
