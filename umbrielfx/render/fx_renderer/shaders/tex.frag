@@ -14,6 +14,8 @@
 #extension GL_OES_EGL_image_external : require
 #endif
 
+// Unconditional highp: some drivers (NVIDIA) pick mediump through
+// GL_FRAGMENT_PRECISION_HIGH even when highp exists, which breaks PQ decoding.
 precision highp float;
 
 varying vec2 v_texcoord;

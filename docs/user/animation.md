@@ -47,6 +47,7 @@ enabled = true
 curve = "spring:1,800"
 dim = 0.8
 blur = false
+blur_strength = 1.0
 
 [animation.dialogs]
 enabled = true
@@ -86,7 +87,7 @@ Each event other than `windows_drag` also accepts `enabled`, `duration_ms`, and 
 | `[animation.windows_opacity]`  | none, and no `effect`                                               | Focus changes to window-rule opacity and backdrop blur     |
 | `[animation.workspaces]`       | `style`                                                             | Workspace switching                                        |
 | `[animation.overview]`         | `workspace_curve`                                                   | Overview opening, closing, and filmstrip movement          |
-| `[animation.scratchpad]`       | `dim`, `blur`                                                       | Scratchpad show and hide, and its backdrop                 |
+| `[animation.scratchpad]`       | `dim`, `blur`, `blur_strength`                                      | Scratchpad show and hide, and its backdrop                 |
 | `[animation.dialogs]`          | `dim`, and no `effect`                                              | Shade over a window while a modal dialog is attached to it |
 | `[animation.border]`           | none                                                                | Focus-border color                                         |
 | `[animation.dim_unfocused]`    | `dim`                                                               | Unfocused window dimming                                   |
@@ -105,7 +106,7 @@ When a tiled window closes while `windows_out` is disabled, its last frame stays
 
 `animation.overview.workspace_curve` controls filmstrip movement after wheel, keyboard, and touchpad navigation. A released touchpad gesture keeps the speed the fingers had when its curve is a spring: `[animation.workspaces]` for the workspace switch, `[animation.overview]` for the overview and spread open and close, and `workspace_curve` for the filmstrip. Any other curve starts from rest.
 
-Scratchpad `dim` and `blur` remain active without a fade when animation is disabled. `dim` is the opacity of the black layer over the output behind a visible scratchpad; `blur` blurs it when `[appearance.blur]` is enabled.
+Scratchpad `dim` and `blur` remain active without a fade when animation is disabled. `dim` is the opacity of the black layer over the output behind a visible scratchpad; `blur` blurs it when `[appearance.blur]` is enabled, and `blur_strength` scales that blur from 0.0 (none) to 1.0 (the full `[appearance.blur]` strength).
 
 Dialogs `dim` works the same way: it is the opacity, 0.0 to 1.0 and `0.3` by default, of the black shade over a window while a modal dialog is attached to it (see [Dialogs](window-states.md#dialogs)). The shade fades in when the dialog attaches and out when it leaves, and stays without a fade when animation is disabled.
 
@@ -129,7 +130,7 @@ curve = "easeinoutcubic"
 dim = 0.3
 ```
 
-`[animation.dim_unfocused]` `dim`, 0.0 to 1.0 (`0.0` by default), is the opacity of a black shade over each unfocused window, like the shade dialogs `dim` draws. The window gets darker without turning transparent, so nothing behind it shows through and backdrop blur does not turn on. Borders, the title bar, popups, and an attached dialog stay undimmed, and overview cards show windows without the shade. The shade fades when focus changes, and stays without a fade when the table or animation is disabled. For translucent unfocused windows, set window-rule `opacity` with `match.is_focused = false` instead (see [Fade unfocused windows](window-rules-appearance.md#fade-unfocused-windows)).
+`[animation.dim_unfocused]` `dim`, 0.0 to 1.0 (`0.0` by default), is the opacity of a black shade over each unfocused window, like the shade dialogs `dim` draws. The window gets darker without turning transparent, so nothing behind it shows through and backdrop blur does not turn on. Borders, the title bar, popups, and an attached dialog stay undimmed. The shade fades when focus changes, and stays without a fade when the table or animation is disabled. The workspace and spread overviews shade every window card, and every window in the spread overview's workspace miniatures, except the selected window, whose card carries the focused border. That shade follows the selection without a fade. For translucent unfocused windows, set window-rule `opacity` with `match.is_focused = false` instead (see [Fade unfocused windows](window-rules-appearance.md#fade-unfocused-windows)).
 
 ## Curves
 

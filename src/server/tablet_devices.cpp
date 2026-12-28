@@ -214,6 +214,7 @@ namespace umbriel {
     Tablet* watch;
     watch = wl_container_of(listener, watch, destroy);
     TabletDevices* self = watch->owner;
+    self->m_server.cursor()->forgetAbsoluteDevice(watch->device);
     wl_list_remove(&watch->destroy.link);
     for (const auto& pad : self->m_pads) {
       if (pad->tablet != watch) {

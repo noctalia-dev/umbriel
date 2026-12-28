@@ -479,10 +479,12 @@ UMBRIEL_TEST(descriptorAuditRejectsExcludedGpuWhenUdevMetadataDisappears) {
 UMBRIEL_TEST(automaticAndHeadlessPathsKeepWlrootsDiscovery) {
   Fixture fixture;
   fixture.start({});
+  CHECK(fixture.manager->native());
   CHECK_EQ(fixture.inventory.automaticCalls, 1);
   fixture.manager.reset();
   setenv("WLR_BACKENDS", "headless", 1);
   fixture.start({.ignoredDevices = {"/dev/dri/missing-render-node"}, .ignoredPciAddresses = {"0000:01:00.0"}});
+  CHECK(!fixture.manager->native());
   CHECK_EQ(fixture.inventory.automaticCalls, 2);
   CHECK(fixture.inventory.openedPci.empty());
 }

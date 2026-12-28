@@ -135,7 +135,7 @@ namespace umbriel {
         const GlobalShortcutOverrides& overrides, std::span<const GlobalShortcutTrigger> reserved, uint32_t modKey
     );
     std::optional<GlobalShortcutSession> session(GlobalShortcutSessionId id) const;
-    std::optional<GlobalShortcutBinding>
+    std::vector<GlobalShortcutBinding>
     match(std::span<const xkb_keysym_t> keysyms, xkb_keysym_t rawKeysym, uint32_t modifiers) const;
     bool owns(const GlobalShortcutBinding& binding) const;
     // Listing closes the restore phase, including an empty result.
@@ -156,6 +156,8 @@ namespace umbriel {
 
     GlobalShortcutRegistration resolve(const Session& session, const GlobalShortcutRequest& request) const;
     bool reserved(const GlobalShortcutTrigger& trigger) const;
+    std::optional<GlobalShortcutTrigger>
+    matchTrigger(std::span<const xkb_keysym_t> keysyms, xkb_keysym_t rawKeysym, uint32_t modifiers) const;
     void reconcile(GlobalShortcutSessionId initial = 0);
     void forgetChanges(GlobalShortcutSessionId id);
 

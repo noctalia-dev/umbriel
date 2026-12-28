@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # harness: outputs=1
-# A window that opens into a scratchpad through default_scratchpad takes its
-# floating size, fullscreen, or maximize-to-edges state from its window rules,
-# and a window moved into a scratchpad later keeps its size and position.
+# A window that opens into a scratchpad takes its floating size, scrolling extent,
+# fullscreen, or maximize-to-edges state from its window rules. A window moved
+# into a scratchpad later keeps its size and position.
 set -euo pipefail
 
 readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
@@ -44,6 +44,11 @@ name = "edges"
 [[scratchpad]]
 name = "moved"
 
+[[scratchpad]]
+name = "columns"
+layout.mode = "scrolling"
+layout.scrolling.default_extent_fraction = 0.5
+
 [[window_rule]]
 match.title = "^placement-sized$"
 default_scratchpad = "sized"
@@ -67,6 +72,26 @@ match.title = "^placement-moved$"
 default_floating = true
 default_floating_size_px = { width = 400, height = 300 }
 default_position = { x = 40, y = 30, anchor = "top_left" }
+
+[[window_rule]]
+match.title = "^placement-quarter$"
+default_scratchpad = "columns"
+default_scrolling_extent = 0.25
+
+[[window_rule]]
+match.app_id = "^placement-pixels$"
+default_scrolling_column = "shared"
+default_scrolling_extent_px = 420
+
+[[window_rule]]
+match.title = "^placement-pixels$"
+default_scratchpad = "columns"
+
+[[window_rule]]
+match.title = "^placement-peer$"
+default_scratchpad = "columns"
+default_scrolling_column = "shared"
+default_scrolling_extent = 0.75
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
@@ -106,4 +131,23 @@ if [[ $before != "$after" ]]; then
   exit 1
 fi
 
-echo "rule-driven scratchpad size, fullscreen and maximize-to-edges applied at open; a moved-in window kept $after"
+# A late title sends the second window to the pad after its pixel rule has already applied on the workspace.
+"$UMBRIEL" msg scratchpad-toggle moved > /dev/null
+open placement-quarter
+wait_for placement-quarter '.scratchpad == "columns"'
+mkfifo "$UMBRIEL_RUNTIME_DIR/retitle"
+exec {retitle}<>"$UMBRIEL_RUNTIME_DIR/retitle"
+APP_ID=placement-pixels TITLE_AFTER_MAP=placement-pixels RESIZE_FILL_COLOR=0xFF3366CC \
+  "$CLIENT" placement-placeholder 200 150 <&"$retitle" > "$UMBRIEL_RUNTIME_DIR/placeholder.log" 2>&1 &
+wait_for placement-placeholder '.scratchpad == "" and .w == 420'
+printf 'u' >&"$retitle"
+wait_for placement-pixels '.scratchpad == "columns"'
+"$UMBRIEL" msg scratchpad-toggle columns > /dev/null
+wait_for placement-quarter '.visible and .w >= 290 and .w <= 320'
+wait_for placement-pixels '.visible and .w == 420'
+
+# Joining the named column must preserve its width.
+open placement-peer
+wait_for placement-peer '.scratchpad == "columns" and .visible and .w == 420'
+
+echo "scratchpad opening rules verified; a moved-in window kept $after"

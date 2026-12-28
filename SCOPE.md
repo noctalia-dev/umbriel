@@ -21,6 +21,7 @@ Read the project [ethos](https://noctalia.dev/ethos) for the values behind these
 - **Configuration languages other than TOML**, and compatibility aliases, migration readers, or silent fallbacks for renamed keys.
 - **Effects that bypass `umbrielfx`.** New visuals land in `umbrielfx/`, never as ad-hoc scene graph hacks.
 - **Reimplementing what wlroots provides**, and diverging from its release cadence.
+- **Vector cursor themes.** Umbriel loads Xcursor themes through wlroots. Vector formats are not standardized, and the compositor can only apply one where it picks the cursor image itself. X11 clients, and Wayland clients that do not use the cursor-shape protocol, supply their own images, so an Xcursor theme would still be needed alongside and the two could look different from one window to the next.
 - **Feature parity with another compositor as the motivation.** "Project X has this" describes Project X, not a problem you have.
 - **Per-application special cases** that a window rule or layer rule can already express.
 - **Anything already reachable** through configuration, window and layer rules, keybinds, submaps, or `umbriel msg`.
@@ -40,7 +41,7 @@ A request that survives all four is worth an issue. One that does not is still w
 ## Where to raise things
 
 - **Bug or regression:** open a bug report. These are always welcome, including small ones.
-- **Idea, question, or "would you consider":** ask on [Discord](https://discord.noctalia.dev) first. It is faster than an issue and it survives being wrong.
+- **Idea, question, or "would you consider":** open an issue. Keep it short; a quick "out of scope" answer is a fine outcome. Support is not given on Discord.
 - **Large or invasive pull request:** agree on the change before writing it. An unsolicited rewrite can be declined on scope alone, and nobody enjoys that outcome.
 
 This file is not a promise that the answer stays no forever. Scope widens deliberately, when the foundation is stable enough to carry the addition, and it is recorded here when it does.

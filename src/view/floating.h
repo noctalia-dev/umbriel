@@ -192,18 +192,18 @@ namespace umbriel {
     return origin;
   }
 
-  // One axis of an attached dialog's place, as an offset from the start of the window it is attached to: centred on
-  // that window's `length`, then moved inside the area [`areaStart`, `areaStart + areaLength`) with `inset` left for
-  // the dialog's border. A dialog longer than the area keeps its start inside it. A window resting wholly outside the
-  // area, as a scrolled-away column does, takes its dialog along centred.
-  constexpr int attachmentOffset(int start, int length, int size, int areaStart, int areaLength, int inset) {
-    const int centred = (length - size) / 2;
+  // Keep an attachment on the output while the parent rests there. A scrolled-away column takes it along.
+  constexpr int attachmentOffset(
+      int start, int length, int size, int areaStart, int areaLength, int inset,
+      std::optional<int> preferred = std::nullopt
+  ) {
+    const int offset = preferred.value_or((length - size) / 2);
     if (areaLength <= 0 || start + length <= areaStart || start >= areaStart + areaLength) {
-      return centred;
+      return offset;
     }
     const int low = areaStart + inset;
     const int high = areaStart + areaLength - inset - size;
-    const int placed = start + centred;
+    const int placed = start + offset;
     return (placed > high ? (high > low ? high : low) : (placed < low ? low : placed)) - start;
   }
 

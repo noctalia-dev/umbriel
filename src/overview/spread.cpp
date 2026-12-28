@@ -298,7 +298,7 @@ namespace umbriel {
 
   void Overview::endSpreadDrag(Workspace* target) {
     Card* card = std::exchange(m_spreadDragCard, nullptr);
-    m_server->cursor()->overrideCursor(nullptr);
+    m_server->cursor()->refreshInteractiveCursor();
     // The drop target ring goes with the drag; the next pointer motion brings back a hover ring.
     m_stripHover = nullptr;
     if (card == nullptr) {

@@ -43,8 +43,12 @@ namespace umbriel {
 
       // Every field other than cmd and action must be one the action's argument kind declares.
       bool only(std::initializer_list<std::string_view> allowed) {
+        return onlyIf([&](std::string_view key) { return std::ranges::contains(allowed, key); });
+      }
+
+      bool onlyIf(const auto& allowed) {
         for (const auto& [key, value] : m_request.items()) {
-          if (key != kCmdField && key != kActionField && std::ranges::find(allowed, key) == allowed.end()) {
+          if (key != kCmdField && key != kActionField && !allowed(key)) {
             return fail(std::format("unknown field \"{}\"", key));
           }
         }
@@ -227,6 +231,56 @@ namespace umbriel {
       return LayoutModeArg{.mode = std::nullopt, .toggleSequence = std::move(sequence)};
     }
 
+    std::string optionField(const ScreenshotOptionSpec& spec) {
+      std::string field(spec.name);
+      std::ranges::replace(field, '-', '_');
+      return field;
+    }
+
+    std::optional<ScreenshotArg> screenshotPayload(const ActionSpec& spec, Fields& fields) {
+      const auto options = screenshotOptionSpecs();
+      const bool targeted = spec.argKind == ActionArgKind::ScreenshotOutput;
+      ScreenshotArg arg;
+      if (!fields.onlyIf([&](std::string_view key) {
+            return key == "pipe"
+                || (targeted && (key == "output" || key == "pick"))
+                || std::ranges::contains(options, key, optionField);
+          })
+          || !fields.string("output", false, arg.output)
+          || !fields.string("pipe", false, arg.pipe)
+          || !fields.boolean("pick", arg.pick)) {
+        return std::nullopt;
+      }
+      for (const auto& option : options) {
+        const std::string field = optionField(option);
+        if (!fields.has(field)) {
+          continue;
+        }
+        std::string value;
+        bool on = false;
+        int number = 0;
+        bool read = false;
+        if (option.kind == ScreenshotOptionSpec::Kind::Switch) {
+          read = fields.boolean(field, on);
+          value = on ? "true" : "false";
+        } else if (option.kind == ScreenshotOptionSpec::Kind::Quality) {
+          read = fields.integer(field, number);
+          value = std::to_string(number);
+        } else {
+          read = fields.string(field, true, value);
+        }
+        if (!read) {
+          return std::nullopt;
+        }
+        arg.options.push_back({option.option, std::move(value)});
+      }
+      if (const char* reason = screenshotArgError(spec.action, arg)) {
+        fields.fail(reason);
+        return std::nullopt;
+      }
+      return arg;
+    }
+
     std::optional<KeybindPayload> payloadFor(const ActionSpec& spec, Fields& fields) {
       switch (spec.argKind) {
       case ActionArgKind::None:
@@ -234,6 +288,9 @@ namespace umbriel {
           return std::nullopt;
         }
         return std::monostate{};
+      case ActionArgKind::Screenshot:
+      case ActionArgKind::ScreenshotOutput:
+        return screenshotPayload(spec, fields);
       case ActionArgKind::Command: {
         SpawnArg arg;
         if (!fields.only({"command"}) || !fields.string("command", true, arg.command)) {
@@ -371,8 +428,8 @@ namespace umbriel {
         }
         return ColumnDisplayArg{.display = display == "tabbed" ? ColumnDisplay::Tabbed : ColumnDisplay::Normal};
       }
-      case ActionArgKind::TabIndex: {
-        TabIndexArg arg;
+      case ActionArgKind::Index: {
+        IndexArg arg;
         if (!fields.only({"index"}) || !fields.integer("index", arg.index)) {
           return std::nullopt;
         }
@@ -385,6 +442,19 @@ namespace umbriel {
       case ActionArgKind::SkipConfirmation: {
         QuitArg arg;
         if (!fields.only({"skip_confirmation"}) || !fields.boolean("skip_confirmation", arg.skipConfirmation)) {
+          return std::nullopt;
+        }
+        return arg;
+      }
+      case ActionArgKind::WindowSwitcher: {
+        WindowSwitcherArg arg;
+        if (!fields.only({"scope", "reverse"})
+            || !fields.string("scope", false, arg.scope)
+            || !fields.boolean("reverse", arg.reverse)) {
+          return std::nullopt;
+        }
+        if (!arg.scope.empty() && !std::ranges::contains(kSwitcherScopes, arg.scope)) {
+          fields.fail("\"scope\" must be all, output, workspace or current");
           return std::nullopt;
         }
         return arg;
@@ -523,6 +593,23 @@ namespace umbriel {
           using Arg = std::decay_t<decltype(arg)>;
           if constexpr (std::is_same_v<Arg, SpawnArg>) {
             request["command"] = arg.command;
+          } else if constexpr (std::is_same_v<Arg, ScreenshotArg>) {
+            putIfSet(request, "output", arg.output);
+            putIfSet(request, "pipe", arg.pipe);
+            if (arg.pick) {
+              request["pick"] = true;
+            }
+            for (const auto& given : arg.options) {
+              const auto& option = screenshotOptionSpecs()[static_cast<size_t>(given.option)];
+              auto& field = request[optionField(option)];
+              if (option.kind == ScreenshotOptionSpec::Kind::Switch) {
+                field = given.value == "true";
+              } else if (option.kind == ScreenshotOptionSpec::Kind::Quality) {
+                field = std::stoi(given.value);
+              } else {
+                field = given.value;
+              }
+            }
           } else if constexpr (std::is_same_v<Arg, SubmapArg>) {
             request["submap"] = arg.name;
           } else if constexpr (std::is_same_v<Arg, FractionArg>) {
@@ -563,11 +650,16 @@ namespace umbriel {
             request["layout"] = layoutModeName(arg.mode);
           } else if constexpr (std::is_same_v<Arg, ColumnDisplayArg>) {
             request["display"] = arg.display == ColumnDisplay::Tabbed ? "tabbed" : "normal";
-          } else if constexpr (std::is_same_v<Arg, TabIndexArg>) {
+          } else if constexpr (std::is_same_v<Arg, IndexArg>) {
             request["index"] = arg.index;
           } else if constexpr (std::is_same_v<Arg, QuitArg>) {
             if (arg.skipConfirmation) {
               request["skip_confirmation"] = true;
+            }
+          } else if constexpr (std::is_same_v<Arg, WindowSwitcherArg>) {
+            putIfSet(request, "scope", arg.scope);
+            if (arg.reverse) {
+              request["reverse"] = true;
             }
           } else if constexpr (std::is_same_v<Arg, OverviewModeArg>) {
             if (arg.spread) {

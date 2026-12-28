@@ -244,6 +244,7 @@ struct fx_renderer {
 
   bool is_gles3;
   bool nvidia_sync_workaround;
+  enum fx_corner_shape corner_shape;
 
   const char* exts_str;
   struct {
@@ -270,7 +271,7 @@ struct fx_renderer {
     PFNGLGENQUERIESEXTPROC glGenQueriesEXT;
     PFNGLDELETEQUERIESEXTPROC glDeleteQueriesEXT;
     PFNGLQUERYCOUNTEREXTPROC glQueryCounterEXT;
-    PFNGLGETQUERYOBJECTIVEXTPROC glGetQueryObjectivEXT;
+    PFNGLGETQUERYOBJECTUIVEXTPROC glGetQueryObjectuivEXT;
     PFNGLGETQUERYOBJECTUI64VEXTPROC glGetQueryObjectui64vEXT;
     PFNGLGETINTEGER64VEXTPROC glGetInteger64vEXT;
     TRACY_FN(PFNGLGETQUERYIVEXTPROC glGetQueryivEXT;)
@@ -306,6 +307,7 @@ struct fx_renderer {
     struct blur2_composite_shader blur2_composite_corners;
     struct blur2_composite_shader blur2_with_effects_composite;
     struct blur2_composite_shader blur2_with_effects_composite_corners;
+    struct shell_composite_shader shell_blur, shell_fill;
   } shaders;
 
   bool animation_shadow_attempted;

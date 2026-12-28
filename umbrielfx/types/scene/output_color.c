@@ -19,6 +19,7 @@ bool scene_output_hdr_white_point_active(
 void scene_output_update_hdr_white_point_cursor(
     struct wlr_scene_output* scene_output, const struct wlr_output_image_description* description, bool enabled
 ) {
+  // A white-point adjustment on PQ needs software cursors so the cursor gets the same display transform.
   const bool lock = enabled && scene_output_hdr_white_point_active(scene_output, description);
   if (lock == scene_output->hdr_white_point_cursor_locked) {
     return;

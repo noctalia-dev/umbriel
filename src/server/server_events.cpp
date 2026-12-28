@@ -12,6 +12,7 @@
 #include "server/drm_lease.h"
 #include "server/ipc.h"
 #include "server/keyboards.h"
+#include "server/output_region_capture_protocol.h"
 #include "server/pointer_devices.h"
 #include "server/server.h"
 #include "server/server_internal.h"
@@ -167,22 +168,39 @@ namespace umbriel {
   }
 
   // Sends frame callbacks to toplevels off the rendered scene that could not be suspended (see
-  // kBackgroundFrameIntervalMs).
+  // kBackgroundFrameIntervalMs), and to presented ones no output draws while they owe a configure.
   int Server::onBackgroundFrameTimer(void* data) {
     auto* self = static_cast<Server*>(data);
     timespec now{};
     clock_gettime(CLOCK_MONOTONIC, &now);
 
+    bool windowWaiting = false;
     for (const auto& view : self->m_registry.all()) {
       // A presented view gets its callbacks from the outputs that draw it, including the outgoing workspace mid-slide,
       // and a background_render view from its own faster tick. A suspended one gets them only to commit a configure it
       // still owes, such as a resize while hidden.
-      if (!view->mapped()
-          || view->presented()
-          || view->backgroundRender()
-          || (view->suspended() && !view->configureOutstanding())) {
+      if (!view->mapped() || view->backgroundRender() || (view->suspended() && !view->configureOutstanding())) {
         continue;
       }
+      if (view->presented()) {
+        // No output draws a surface clipped off every output, so wlroots sends it no callbacks; tick it only while it
+        // owes a configure, or a client that renders on the callback never commits it.
+        if (view->configureOutstanding()) {
+          windowWaiting = true;
+          wlr_scene_node_for_each_buffer(
+              &view->sceneTree()->node,
+              [](wlr_scene_buffer* buffer, int /*sx*/, int /*sy*/, void* userData) {
+                wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(buffer);
+                if (sceneSurface != nullptr && buffer->primary_output == nullptr) {
+                  wlr_surface_send_frame_done(sceneSurface->surface, static_cast<timespec*>(userData));
+                }
+              },
+              &now
+          );
+        }
+        continue;
+      }
+      windowWaiting = true;
       view->forEachSurface(
           [](wlr_surface* surface, int /*sx*/, int /*sy*/, void* userData) {
             wlr_surface_send_frame_done(surface, static_cast<timespec*>(userData));
@@ -191,10 +209,19 @@ namespace umbriel {
       );
     }
 
-    if (self->m_backgroundFrameTimer != nullptr) {
-      wl_event_source_timer_update(self->m_backgroundFrameTimer, kBackgroundFrameIntervalMs);
+    self->m_backgroundFrameTimerArmed = false;
+    if (windowWaiting) {
+      self->armBackgroundFrameTimer();
     }
     return 0;
+  }
+
+  void Server::armBackgroundFrameTimer() {
+    // An armed timer keeps its deadline, so a stream of changes cannot postpone the tick.
+    if (m_backgroundFrameTimer != nullptr && !m_backgroundFrameTimerArmed) {
+      m_backgroundFrameTimerArmed =
+          wl_event_source_timer_update(m_backgroundFrameTimer, kBackgroundFrameIntervalMs) == 0;
+    }
   }
 
   namespace {
@@ -215,37 +242,46 @@ namespace umbriel {
   } // namespace
 
   int Server::onBackgroundRenderTimer(void* data) {
-    auto* self = static_cast<Server*>(data);
-    timespec now{};
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    for (const auto& view : self->m_registry.all()) {
-      if (!needsBackgroundRender(*view)) {
-        continue;
-      }
-      view->forEachSurface(
-          [](wlr_surface* surface, int /*sx*/, int /*sy*/, void* userData) {
-            wlr_surface_send_frame_done(surface, static_cast<timespec*>(userData));
-          },
-          &now
-      );
-    }
-    self->armBackgroundRenderTimer();
+    static_cast<Server*>(data)->dispatchBackgroundFrames();
     return 0;
   }
 
-  void Server::armBackgroundRenderTimer() {
+  void Server::dispatchBackgroundFrames() {
     if (m_backgroundRenderTimer == nullptr) {
       return;
     }
-    int interval = 0;
+    timespec now{};
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    const int64_t nowMsec = now.tv_sec * 1000 + now.tv_nsec / 1'000'000;
+    int delay = 0;
     for (const auto& view : m_registry.all()) {
-      if (needsBackgroundRender(*view)) {
-        const int candidate = backgroundRenderIntervalMs(*view);
-        interval = interval == 0 ? candidate : std::min(interval, candidate);
+      std::optional<int64_t>& lastTick = view->m_lastBackgroundTickMsec;
+      if (!needsBackgroundRender(*view)) {
+        lastTick.reset();
+        continue;
       }
+
+      // Recompute the deadline at the current output rate without restarting the clock on every suspension sync.
+      const int interval = backgroundRenderIntervalMs(*view);
+      if (!lastTick) {
+        lastTick = nowMsec;
+      } else if (nowMsec >= *lastTick + interval) {
+        view->forEachSurface(
+            [](wlr_surface* surface, int /*sx*/, int /*sy*/, void* userData) {
+              wlr_surface_send_frame_done(surface, static_cast<timespec*>(userData));
+            },
+            &now
+        );
+        *lastTick += interval;
+        if (nowMsec >= *lastTick + interval) {
+          *lastTick = nowMsec;
+        }
+      }
+      const int remaining = static_cast<int>(*lastTick + interval - nowMsec);
+      delay = delay == 0 ? remaining : std::min(delay, remaining);
     }
     // Zero disarms the timer.
-    wl_event_source_timer_update(m_backgroundRenderTimer, interval);
+    wl_event_source_timer_update(m_backgroundRenderTimer, delay);
   }
 
   void Server::scheduleSuspensionSync() {
@@ -264,7 +300,8 @@ namespace umbriel {
     for (const auto& view : server->m_registry.all()) {
       view->syncSuspendedState();
     }
-    server->armBackgroundRenderTimer();
+    server->dispatchBackgroundFrames();
+    server->armBackgroundFrameTimer();
   }
 
   bool Server::viewRenderedOffscreen(const View& view) const {
@@ -355,9 +392,15 @@ namespace umbriel {
         group->cancelReveal();
       }
     }
+    m_screenshots.cancel();
     m_renderer = newRenderer;
     m_allocator = newAllocator;
     effectRegistry().prepare(m_renderer);
+    for (const auto& layer : m_layerSurfaces) {
+      if (layer->mapped()) {
+        layer->applyConfig();
+      }
+    }
     // Rebind existing caches before the old renderer invalidates its programs.
     // A frozen clock may deduplicate every subsequent animation tick.
     for (const auto& view : m_registry.all()) {
@@ -502,6 +545,19 @@ namespace umbriel {
     }
   }
 
+  bool Server::hasPopupGrab() const {
+    const auto* seat = m_seat->wlr();
+    wlr_xdg_popup_grab* grab = nullptr;
+    wl_list_for_each(grab, &m_xdgShell->popup_grabs, link) {
+      if (grab->seat == seat
+          && seat->pointer_state.grab == &grab->pointer_grab
+          && seat->keyboard_state.grab == &grab->keyboard_grab) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   void Server::onNewXdgPopup(wl_listener* listener, void* data) {
     Server* self;
     self = wl_container_of(listener, self, m_newXdgPopup);
@@ -639,6 +695,10 @@ namespace umbriel {
     watch->server = self;
     watch->session = session;
     watch->output = wlr_output_try_from_ext_image_capture_source_v1(session->source);
+    if (watch->output == nullptr) {
+      // A region source shares its output's frames, so it counts as capturing that output.
+      watch->output = OutputRegionCaptureProtocol::outputFromSource(session->source);
+    }
     watch->destroy.notify = onImageCopySessionDestroy;
     wl_signal_add(&session->events.destroy, &watch->destroy);
     self->m_imageCopySessions.push_back(std::move(watch));
@@ -744,14 +804,16 @@ namespace umbriel {
         break;
       }
       case WLR_EXT_WORKSPACE_V1_REQUEST_ACTIVATE: {
-        if (Workspace* workspace = workspaceFromHandle(request->activate.workspace)) {
+        if (Workspace* workspace = workspaceFromHandle(request->activate.workspace);
+            workspace != nullptr && workspace->group() != nullptr) {
           workspace->group()->activate(workspace);
-          refocus(workspace->group()->output());
+          m_focus.refocus(workspace->group()->output());
         }
         break;
       }
       case WLR_EXT_WORKSPACE_V1_REQUEST_DEACTIVATE: {
-        if (Workspace* workspace = workspaceFromHandle(request->deactivate.workspace)) {
+        if (Workspace* workspace = workspaceFromHandle(request->deactivate.workspace);
+            workspace != nullptr && workspace->group() != nullptr) {
           workspace->group()->deactivate(workspace);
         }
         break;
@@ -873,6 +935,9 @@ namespace umbriel {
       // Before the Output exists: adding it to the layout advertises the name to clients, and it cannot change after.
       wlr_output_set_name(output, m_pendingOutputName.c_str());
     }
+    if (m_ipc) {
+      m_ipc->cancelOutputPreview();
+    }
     m_outputs.push_back(std::make_unique<Output>(*this, output));
     reconcileDeclaredWorkspaces();
     scheduleDisplacedViewRestore();
@@ -926,9 +991,11 @@ namespace umbriel {
     }
   }
 
-  void Server::onLayerKeyboardFocusChange(wl_listener* listener, void* /*data*/) {
+  void Server::onKeyboardFocusChange(wl_listener* listener, void* /*data*/) {
     Server* self;
-    self = wl_container_of(listener, self, m_layerKeyboardFocusChange);
+    self = wl_container_of(listener, self, m_keyboardFocusChange);
+    // wlroots updates keyboard_state.focused_surface before emitting focus_change.
+    self->cursor()->syncConstraintWithKeyboardFocus();
     self->scheduleIpcLayersEvent();
   }
 
@@ -944,18 +1011,20 @@ namespace umbriel {
       m_scratchpadManager->remove(view);
     }
     View* replacement = nullptr;
-    Output* output = nullptr;
+    WorkspaceGroup* group = nullptr;
     if (Workspace* workspace = view->workspace()) {
-      if (workspace->group() != nullptr) {
-        output = workspace->group()->output();
-      }
-      replacement = workspace->removeView(view);
+      group = workspace->group();
+      // Pruning can renumber workspaces and refresh capture protection across the entire view registry.
+      replacement = workspace->removeView(view, false);
       view->detachWorkspace();
     }
     const bool restoreAfterRemoval = view->displacedHome().has_value();
     m_cursor->forgetView(view);
     m_focus.forgetView(view);
     m_registry.remove(view);
+    if (group != nullptr) {
+      group->reconcileDynamic();
+    }
     if (restoreAfterRemoval) {
       scheduleDisplacedViewRestore();
     }
@@ -963,9 +1032,9 @@ namespace umbriel {
       m_keyboards->notifyClearFocus();
       // A scratchpad's replacement can be a window its single-window mode is not showing.
       if (replacement != nullptr && replacement->onActiveWorkspace()) {
-        focusView(replacement);
+        m_focus.focusView(replacement);
       } else {
-        refocus(output);
+        m_focus.refocus(group != nullptr ? group->output() : nullptr);
       }
     }
   }

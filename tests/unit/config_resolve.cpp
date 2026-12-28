@@ -66,6 +66,39 @@ UMBRIEL_TEST(tabBarGapFollowsTheWorkspaceGapUnlessSet) {
   CHECK_EQ(umbriel::resolveWorkspaceLayout(config, identity("DP-1"), "wide", 0).tabs.barGap, 0);
 }
 
+UMBRIEL_TEST(workspaceCaptureProtectionIsAdditiveAndDistinguishesNamesFromPositions) {
+  Config config;
+  WorkspaceConfig named;
+  named.name = "private";
+  named.blockCapture = true;
+  WorkspaceConfig numericName;
+  numericName.name = "2";
+  numericName.blockCapture = true;
+  WorkspaceConfig publicPosition;
+  publicPosition.index = 1;
+  publicPosition.blockCapture = false;
+  WorkspaceConfig privatePosition;
+  privatePosition.output = "DP-1";
+  privatePosition.index = 3;
+  privatePosition.blockCapture = true;
+  config.workspaceRules = {named, numericName, publicPosition, privatePosition};
+  const auto left = identity("DP-1");
+  const auto right = identity("DP-2");
+  CHECK(umbriel::resolveWorkspaceCaptureBlocked(config, "private", 0, &left));
+  CHECK(umbriel::resolveWorkspaceCaptureBlocked(config, "private", 0));
+  CHECK(!umbriel::resolveWorkspaceCaptureBlocked(config, "Private", 0, &left));
+  CHECK(umbriel::resolveWorkspaceCaptureBlocked(config, "2", 0, &left));
+  CHECK(!umbriel::resolveWorkspaceCaptureBlocked(config, std::nullopt, 1, &left));
+  CHECK(umbriel::resolveWorkspaceCaptureBlocked(config, std::nullopt, 2, &left));
+  CHECK(!umbriel::resolveWorkspaceCaptureBlocked(config, std::nullopt, 2, &right));
+  CHECK(!umbriel::resolveWorkspaceCaptureBlocked(config, std::nullopt, 2));
+  config.workspaceRules.back().output = "Dell Panel serial";
+  const auto panel = identity("DP-2", "Dell", "Panel", "serial");
+  CHECK(umbriel::resolveWorkspaceCaptureBlocked(config, std::nullopt, 2, &panel));
+  config.workspaceRules.back().output.clear();
+  CHECK(umbriel::resolveWorkspaceCaptureBlocked(config, std::nullopt, 2, &right));
+}
+
 UMBRIEL_TEST(workspaceOverridesApplyGlobalThenOutputSpecificRules) {
   Config config;
   config.layout.gap = 8;
@@ -699,6 +732,46 @@ UMBRIEL_TEST(windowRulesMergeWorkspaceTargetsAcrossSelectorKinds) {
   const auto* name = merged.defaultWorkspace ? std::get_if<umbriel::WorkspaceName>(&*merged.defaultWorkspace) : nullptr;
   CHECK(name != nullptr);
   CHECK(name != nullptr && name->value == "2");
+}
+
+UMBRIEL_TEST(windowRulesMatchExactWorkspaceNamesAndOutputScopedPositions) {
+  Config config;
+  WindowRule named;
+  named.matchWorkspace = umbriel::WorkspaceName{"2"};
+  named.blockCapture = true;
+  named.opacity = 0.5;
+  config.windowRules.push_back(named);
+  const auto left = identity("DP-1");
+  const auto right = identity("DP-2");
+  const auto resolve = [&](const umbriel::WindowRuleState& state, const OutputIdentity* output = nullptr) {
+    return umbriel::resolveWindowRules(config, "app", "title", std::nullopt, ContentType::None, state, 0, output);
+  };
+  CHECK(!resolve({}).blockCapture);
+  CHECK(!resolve({.workspaceIndex = 2}).blockCapture);
+  CHECK(resolve({.workspaceName = "2", .workspaceIndex = 1}).blockCapture.value_or(false));
+  CHECK_EQ(resolve({.workspaceName = "2"}).opacity.value_or(1.0), 0.5);
+  CHECK(!resolve({.workspaceName = "private"}).blockCapture);
+  config.windowRules.front().matchWorkspace = umbriel::WorkspaceName{"private"};
+  CHECK(!resolve({.workspaceName = "Private"}).blockCapture);
+  CHECK(!resolve({.workspaceName = "private-extra"}).blockCapture);
+  CHECK(resolve({.workspaceName = "private"}).blockCapture.value_or(false));
+
+  WindowRule positional;
+  positional.matchWorkspace = umbriel::WorkspaceIndex{2};
+  positional.outputPatterns.add("^DP-1$");
+  positional.appIdPatterns.add("^app$");
+  positional.blockCapture = true;
+  config.windowRules = {positional};
+  CHECK(resolve({.workspaceIndex = 2}, &left).blockCapture.value_or(false));
+  CHECK(!resolve({.workspaceIndex = 1}, &left).blockCapture);
+  CHECK(!resolve({.workspaceIndex = 2}, &right).blockCapture);
+  CHECK(!resolve({.workspaceIndex = 2}).blockCapture);
+  CHECK(!umbriel::resolveWindowRules(
+             config, "other", "title", std::nullopt, ContentType::None, {.workspaceIndex = 2}, 0, &left
+  )
+             .blockCapture);
+  config.windowRules.front().blockCapture = false;
+  CHECK(!resolve({.workspaceIndex = 2}, &left).blockCapture.value_or(true));
 }
 
 UMBRIEL_TEST(windowRuleOutputMatchesConnectorOrDescriptor) {

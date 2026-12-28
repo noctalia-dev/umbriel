@@ -1,5 +1,6 @@
 #include "server/syncobj_superseded_release.h"
 
+#include "server/syncobj_acquire_barrier.h"
 #include "wlr.h"
 
 #include <algorithm>
@@ -13,7 +14,7 @@ namespace umbriel {
 
   namespace {
 
-    // A cached state is waited on at most this many times: once while its fence signals, and once more in case the
+    // A cached state is waited on at most this many times: once while its fence materializes, and once more in case the
     // wait fired before the matching lock was dropped.
     constexpr int kMaxAcquireWaits = 2;
 
@@ -35,9 +36,8 @@ namespace umbriel {
       // Release points this surface committed that may still be pending. Signalling a point also completes every lower
       // point on its timeline, so a buffer is only released early while none of these sit below its point.
       std::unordered_map<wlr_drm_syncobj_timeline*, std::vector<uint64_t>> committedPoints;
-      // wlroots locks a cached state until its acquire fence materializes, and SyncobjAcquireBarrier until it
-      // signals; neither reports when it unlocks, so a state that blocks a release is waited on here, by seq, to
-      // inspect the queue again.
+      // wlroots does not report when its materialization lock drops. Umbriel's own barriers notify
+      // us separately: the dependency can belong to a different commit or be an implicit fence.
       std::vector<AcquireWait*> waits;
       std::vector<std::pair<uint32_t, int>> waitCounts;
       wl_listener clientCommit{};
@@ -129,6 +129,11 @@ namespace umbriel {
     }
 
     void waitForAcquire(SurfaceWatch& watch, wlr_surface_state* state) {
+      // Our barrier schedules another inspection when it unlocks. WAIT_AVAILABLE would usually
+      // wake immediately, and availability alone doesn't prove wlroots has run its unlock callback.
+      if (SyncobjAcquireBarrier::holds(watch.surface, state->seq)) {
+        return;
+      }
       if (std::ranges::any_of(watch.waits, [state](const AcquireWait* wait) { return wait->seq == state->seq; })) {
         return;
       }
@@ -148,7 +153,9 @@ namespace umbriel {
       auto* wait = new AcquireWait();
       wait->watch = &watch;
       wait->seq = state->seq;
-      if (!wlr_drm_syncobj_timeline_waiter_init(&wait->waiter, timeline, point, 0, watch.loop, onAcquireReady)) {
+      if (!wlr_drm_syncobj_timeline_waiter_init(
+              &wait->waiter, timeline, point, DRM_SYNCOBJ_WAIT_FLAGS_WAIT_AVAILABLE, watch.loop, onAcquireReady
+          )) {
         delete wait;
         return;
       }
@@ -226,6 +233,18 @@ namespace umbriel {
     }
 
   } // namespace
+
+  void SyncobjSupersededRelease::scheduleAfterUnlock(wlr_surface* surface) {
+    // A single cached state cannot supersede anything.
+    if (surface->cached.next == surface->cached.prev) {
+      return;
+    }
+    if (wl_listener* listener = wl_signal_get(&surface->events.client_commit, onClientCommit)) {
+      SurfaceWatch* watch;
+      watch = wl_container_of(listener, watch, clientCommit);
+      scheduleInspection(*watch);
+    }
+  }
 
   SyncobjSupersededRelease::SyncobjSupersededRelease(wlr_compositor* compositor) {
     m_newSurface.notify = onNewSurface;

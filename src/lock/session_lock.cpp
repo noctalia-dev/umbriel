@@ -2,6 +2,7 @@
 
 #include "core/log.h"
 #include "input/seat.h"
+#include "lock/locked_hint.h"
 #include "output/output.h"
 #include "server/keyboards.h"
 #include "server/server.h"
@@ -166,7 +167,8 @@ namespace umbriel {
 
   void LockSurface::handleOutputCommit() { configure(); }
 
-  SessionLock::SessionLock(Server& server, wlr_session_lock_v1* lock) : m_server(&server), m_lock(lock) {
+  SessionLock::SessionLock(Server& server, wlr_session_lock_v1* lock, LockedHint* hint)
+      : m_server(&server), m_lock(lock), m_hint(hint) {
     m_lock->data = this;
 
     m_sceneTree = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::Lock));
@@ -237,7 +239,8 @@ namespace umbriel {
     }
     syncOutputPresentations();
     OutputPresentation* presentation = presentationFor(output.wlr());
-    if (presentation == nullptr || presentation->presented) {
+    // Keep the first secure commit. A host compositor may never present a later one that changes no pixels.
+    if (presentation == nullptr || presentation->presented || presentation->hasCommit) {
       return;
     }
     presentation->commitSeq = commitSeq;
@@ -354,6 +357,9 @@ namespace umbriel {
     m_unlocked = true;
     kLog.info("session unlocked");
     m_server->unlockSession();
+    if (m_hint != nullptr) {
+      m_hint->setLocked(false);
+    }
   }
 
   void SessionLock::handleDestroy() {
@@ -403,6 +409,8 @@ namespace umbriel {
       wlr_scene_node_set_enabled(&m_sceneTree->node, true);
     }
     m_server->activateSessionLock(this);
+    // Activation can commit an output before the blank covers it. Only later commits prove the lock.
+    m_outputPresentations.clear();
     syncOutputPresentations();
     for (OutputPresentation& presentation : m_outputPresentations) {
       if (Output* output = m_server->outputFromWlr(presentation.output)) {
@@ -439,6 +447,10 @@ namespace umbriel {
 
     wlr_session_lock_v1_send_locked(m_lock);
     m_phase = Phase::Locked;
+    m_server->confirmSessionLock();
+    if (m_hint != nullptr) {
+      m_hint->setLocked(true);
+    }
     kLog.info("session is locked");
   }
 

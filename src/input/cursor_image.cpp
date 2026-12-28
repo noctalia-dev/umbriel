@@ -248,6 +248,7 @@ namespace umbriel {
     Cursor* self;
     self = wl_container_of(listener, self, m_clientCursorClientCommit);
     wlr_surface_state& pending = self->m_clientCursorSurface->pending;
+    // Copy now: by the later commit signal wlroots may have reused an uploaded texture and released the source buffer.
     if ((pending.committed & WLR_SURFACE_STATE_BUFFER) != 0) {
       self->captureXwaylandCursorImage(pending.buffer);
     }
@@ -275,7 +276,12 @@ namespace umbriel {
 
   void Cursor::setXcursor(const char* name) {
     if (!m_cursorHidden) {
-      wlr_cursor_set_xcursor(m_cursor, m_xcursorManager, name);
+      if (m_compositorOwnsCursor && name[0] == '\0') {
+        // The picker draws its own cursor, including after a theme reload.
+        wlr_cursor_set_surface(m_cursor, nullptr, 0, 0);
+      } else {
+        wlr_cursor_set_xcursor(m_cursor, m_xcursorManager, name);
+      }
     }
     m_activeXcursorManager = m_xcursorManager;
     m_activeXcursorName = name;

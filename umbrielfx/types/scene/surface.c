@@ -1,3 +1,4 @@
+#include "types/scene/update.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/types/scene_capture.h"
 #include "umbrielfx/types/wlr_scene.h"
@@ -14,6 +15,7 @@
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_presentation_time.h>
 #include <wlr/types/wlr_single_pixel_buffer_v1.h>
+#include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/region.h>
 #include <wlr/util/transform.h>
 
@@ -461,6 +463,24 @@ static void surface_reconfigure(struct wlr_scene_surface* scene_surface) {
     opaque = scaled;
   }
 
+  // A popup can paint its own outline up to the last pixel of a fractional
+  // viewport. Keep that whole raster for sampling and damage. An interior
+  // crop still has to exclude the client's margins.
+  scene_buffer->independent_size = state->viewport.has_src
+      && wlr_box_empty(&scene_surface->clip)
+      && src_box.x == 0
+      && src_box.y == 0
+      && src_box.width >= 1
+      && src_box.height >= 1
+      && ceil(src_box.width) == state->buffer_width
+      && ceil(src_box.height) == state->buffer_height
+      && (src_box.width != state->buffer_width || src_box.height != state->buffer_height)
+      && wlr_xdg_popup_try_from_wlr_surface(surface) != NULL;
+  if (scene_buffer->independent_size) {
+    src_box.width = round(src_box.width);
+    src_box.height = round(src_box.height);
+  }
+
   wlr_scene_buffer_set_opaque_region(scene_buffer, &opaque);
   wlr_scene_buffer_set_source_box(scene_buffer, &src_box);
   wlr_scene_buffer_set_dest_size(scene_buffer, dest_width, dest_height);
@@ -511,6 +531,10 @@ static void handle_scene_surface_surface_commit(struct wl_listener* listener, vo
   struct wlr_scene_buffer* scene_buffer = surface->buffer;
 
   surface_reconfigure(surface);
+  // The input region decides what the pointer hits without changing a pixel.
+  if (surface->surface->current.committed & WLR_SURFACE_STATE_INPUT_REGION) {
+    scene_node_note_input(&scene_buffer->node);
+  }
 
   // If the surface has requested a frame done event, honour that. The
   // frame_callback_list will be populated in this case. We should only

@@ -61,6 +61,7 @@ struct fx_gles_render_pass {
   pixman_region32_t blur_padding_region;
   bool has_blur;
   bool skip_optimized_no_blur;
+  bool defer_scratch_retirement;
   // Contains output-specific framebuffers.
   // NULL when no advanced effects like blur is being used in the current pass.
   // Call `fx_render_pass_init_offscreen_buffers` to use advanced effects.
@@ -214,10 +215,15 @@ struct fx_render_box_shadow_options {
 struct fx_effect_composite;
 
 struct fx_render_blur_pass_options {
+  const struct fx_shell_material* shell;
+  float shell_scale;
+  int shell_width, shell_height;
+  enum wl_output_transform shell_transform;
   const struct fx_effect_composite* backdrop;
   struct fx_render_texture_options tex_options;
   const struct fx_render_texture_options* mask_textures;
   size_t mask_texture_count;
+  struct wlr_box unmasked_box;
   struct fx_framebuffer* current_buffer;
   struct blur_data* blur_data;
   bool use_optimized_blur;

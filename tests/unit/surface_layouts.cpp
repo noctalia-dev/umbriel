@@ -6,7 +6,7 @@
 namespace {
 
   struct TestSurface {
-    TestSurface() { wl_signal_init(&surface.events.destroy); }
+    TestSurface() { wlr_addon_set_init(&surface.addons); }
 
     wlr_surface surface{};
   };
@@ -14,9 +14,9 @@ namespace {
 } // namespace
 
 UMBRIEL_TEST(remembersNamedLayoutsPerSurface) {
-  umbriel::SurfaceLayoutMemory memory;
   TestSurface first;
   TestSurface second;
+  umbriel::SurfaceLayoutMemory memory;
 
   CHECK(!memory.recall(&first.surface).has_value());
   memory.remember(&first.surface, "English (US)");
@@ -37,7 +37,7 @@ UMBRIEL_TEST(forgetsDestroyedSurfaces) {
   memory.remember(&first.surface, "English (US)");
   memory.remember(&second.surface, "German");
 
-  wl_signal_emit_mutable(&first.surface.events.destroy, &first.surface);
+  wlr_addon_set_finish(&first.surface.addons);
 
   CHECK_EQ(memory.size(), size_t{1});
   CHECK(!memory.recall(&first.surface).has_value());
@@ -45,7 +45,33 @@ UMBRIEL_TEST(forgetsDestroyedSurfaces) {
 
   memory.clear();
   CHECK_EQ(memory.size(), size_t{0});
-  CHECK(wl_list_empty(&second.surface.events.destroy.listener_list));
+  wlr_addon_set_finish(&second.surface.addons);
+}
+
+// Issue #1004: focus can leave a surface from inside its destroy signal, which
+// remembers its layout after the signal stopped calling new listeners.
+UMBRIEL_TEST(forgetsSurfacesRememberedDuringDestroy) {
+  umbriel::SurfaceLayoutMemory memory;
+  TestSurface surface;
+  wl_signal_init(&surface.surface.events.destroy);
+  struct Focus {
+    umbriel::SurfaceLayoutMemory* memory;
+    wl_listener leave;
+  } focus{.memory = &memory, .leave = {}};
+  focus.leave.notify = [](wl_listener* listener, void* data) {
+    Focus* owner = nullptr;
+    owner = wl_container_of(listener, owner, leave);
+    owner->memory->remember(static_cast<wlr_surface*>(data), "German");
+  };
+  wl_signal_add(&surface.surface.events.destroy, &focus.leave);
+
+  // wlr_surface's destroy order: emit the signal, then finish the addons.
+  wl_signal_emit_mutable(&surface.surface.events.destroy, &surface.surface);
+  CHECK_EQ(memory.size(), size_t{1});
+  wl_list_remove(&focus.leave.link);
+  wlr_addon_set_finish(&surface.surface.addons);
+
+  CHECK_EQ(memory.size(), size_t{0});
 }
 
 int main() { return RUN_TESTS(); }

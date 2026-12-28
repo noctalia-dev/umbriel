@@ -4,6 +4,7 @@
 #include "core/toml.h"
 
 #include <filesystem>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -16,6 +17,8 @@ namespace umbriel::configmerge {
 
   struct [[nodiscard]] MergeResult {
     toml::table merged;
+    std::map<std::string, size_t, std::less<>> keybindLayers;
+    size_t keybindFileCount = 0;
     std::vector<std::filesystem::path> loadedFiles;
     std::vector<ConfigDiagnostic> diagnostics;
     bool hadError = false;

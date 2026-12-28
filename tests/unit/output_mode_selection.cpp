@@ -1,4 +1,5 @@
 #include "check.h"
+#include "output/greeter_layout.h"
 #include "output/mode_selection.h"
 
 // Pulls the C++ math headers in before `static` is defined away below.
@@ -14,6 +15,7 @@ extern "C" {
 
 using umbriel::colorChangeNeedsModeset;
 using umbriel::liveModeMatches;
+using umbriel::loginOutputMode;
 using umbriel::outputCanAutoEnable;
 using umbriel::outputEnableNeedsStaging;
 using umbriel::OutputMode;
@@ -34,6 +36,61 @@ namespace {
 
   void addMode(wlr_output& output, wlr_output_mode& mode) { wl_list_insert(output.modes.prev, &mode.link); }
 } // namespace
+
+UMBRIEL_TEST(loginLayoutRequiresACompleteDisplayOnlySnapshot) {
+  const std::string first = R"(
+[[display]]
+name = "DP-1"
+monitor = "Panel"
+enabled = true
+width = 1920
+height = 1080
+refresh_mhz = 59940
+scale = 1.25
+transform = 1
+x = -864
+y = 0
+)";
+  const auto layout = umbriel::parseGreeterLayout(first);
+  CHECK(
+      layout
+      && layout->size() == 1
+      && layout->front().x == -864
+      && layout->front().transform == 1
+      && layout->front().refresh == 59940
+      && layout->front().scale == 1.25
+  );
+  CHECK(!umbriel::parseGreeterLayout(first + first));
+  CHECK(!umbriel::parseGreeterLayout(first + "[general]\nautostart = []"));
+  CHECK(!umbriel::parseGreeterLayout(first + "unknown = true"));
+  CHECK(!umbriel::parseGreeterLayout(first.substr(0, first.find("y = 0"))));
+  CHECK(!umbriel::parseGreeterLayout(std::string(first).replace(first.find("true"), 4, "false")));
+  CHECK(!umbriel::parseGreeterLayout(std::string(first).replace(first.find("1.25"), 4, "nan")));
+  CHECK(!umbriel::parseGreeterLayout(std::string(first).replace(first.find("1.25"), 4, "5.0")));
+}
+
+UMBRIEL_TEST(loginRetainsAnAdvertisedLiveTimingWithPreferredFallback) {
+  wlr_output output{};
+  wl_list_init(&output.modes);
+  wlr_output_mode preferred = outputMode(2560, 1440, 60000, true);
+  wlr_output_mode live = outputMode(2560, 1440, 165000);
+  addMode(output, preferred);
+  addMode(output, live);
+  output.enabled = true;
+  output.current_mode = &live;
+
+  CHECK(loginOutputMode(&output) == &live);
+  CHECK(preferredFallbackMode(&output, &live) == &preferred);
+  output.enabled = false;
+  CHECK(loginOutputMode(&output) == &preferred);
+  output.enabled = true;
+  wl_list_remove(&live.link);
+  CHECK(loginOutputMode(&output) == &preferred);
+  output.current_mode = nullptr;
+  CHECK(loginOutputMode(&output) == &preferred);
+  wl_list_remove(&preferred.link);
+  CHECK(loginOutputMode(&output) == nullptr);
+}
 
 UMBRIEL_TEST(configuredResolutionSelectsClosestRefresh) {
   wlr_output output{};

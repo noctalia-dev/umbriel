@@ -26,11 +26,11 @@ workspaces = "dynamic"
 What you see:
 
 - Opening a window on the empty workspace at the end adds a new empty one after it.
-- An empty workspace you leave disappears, and the ones after it move up a number.
+- Empty anonymous workspaces you leave can disappear while the inventory stays at or above its minimum, and the ones after them move up a number.
 - `Mod+1` goes to the first workspace of the monitor under the pointer. Each monitor counts on its own, so both can show a `1`.
 - `min_workspaces` keeps at least that many workspaces, empty or not.
 
-`workspaces = "dynamic"` is the default, so these output lines can be left out. These are also Umbriel's built-in keybinds.
+The `workspaces = "dynamic"` lines can be left out because that mode is the default. Keep `[output.DP-1]` and `min_workspaces = 2` to retain its minimum of two; `DP-2` uses the default minimum of one. These are also Umbriel's built-in keybinds.
 
 ## Fixed count
 

@@ -1,8 +1,8 @@
 #pragma once
 #include "config/config.h"
 #include "core/animation.h"
+#include "scene/chrome_attachment.h"
 #include "scene/node.h"
-#include "view/chrome_attachment.h"
 #include "view/decoration.h"
 #include "view/deferred_unfullscreen.h"
 #include "view/drag_physics.h"
@@ -52,7 +52,6 @@ namespace umbriel {
   class Output;
   class SsdFrame;
   class ScratchpadManager;
-  class ColorManager;
   class Workspace;
   enum class LayoutAttachOrigin;
   struct OutputIdentity;
@@ -146,6 +145,7 @@ namespace umbriel {
     };
     const std::optional<std::string>& xdgTag() const { return m_xdgTag; }
     const std::string& iconName() const { return m_iconName; }
+    uint64_t iconSerial() const { return m_iconSerial; }
     std::optional<IconBufferInfo> iconBufferInfo() const;
     std::optional<ExportedIconShm> exportIconShm() const;
     static const wlr_xdg_toplevel_icon_v1_buffer* selectBestIconBuffer(const wlr_xdg_toplevel_icon_v1* icon);
@@ -172,7 +172,7 @@ namespace umbriel {
     bool mapped() const { return m_mapped; }
     // The pid of the application process, or -1 when it is unknown (an X11 client that sets no _NET_WM_PID).
     pid_t pid() const;
-    // An attached dialog reports its placement root's workspace, output, visibility, and pinned state.
+    // Attachments share their placement root's workspace, output, visibility and pinned state.
     Workspace* workspace() const { return m_attachedTo != nullptr ? m_attachedTo->workspace() : m_workspace; }
     // The output currently presenting this view. Unassigned views follow the
     // preferred output until they are attached to a workspace.
@@ -207,19 +207,18 @@ namespace umbriel {
     bool urgent() const { return m_urgent; }
     // The mapped window the client named as this one's parent (xdg parent or X11 WM_TRANSIENT_FOR), or null.
     View* shellParent() const;
-    // Modal dialog attachment. An attached dialog has no placement of its own: it lives inside the window it is
-    // attached to, which holds its workspace, output, and visibility.
+    // Attachments share their parent's placement. X11 attaches tools, xdg-shell attaches modal dialogs.
     bool attached() const { return m_attachedTo != nullptr; }
-    // The dialogs attached to this window, oldest first.
+    bool attachedUtility() const { return attached() && xwayland(); }
+    // The views attached to this window, oldest first.
     std::span<View* const> attachments() const { return m_attachments; }
     // The window at the bottom of this one's attachment chain, which is where its placement lives; itself when it is
     // not attached.
     View* placementRoot();
     const View* placementRoot() const;
-    // The window that takes this one's input: its topmost attached dialog, recursively; itself when none is attached.
+    // Modal groups send input to the topmost dialog. Tools and their parent take input independently.
     View* inputDelegate();
-    // A window with a dialog attached is shaded and gets no input of its own.
-    bool blocked() const { return !m_attachments.empty(); }
+    bool blocked() const { return !xwayland() && !m_attachments.empty(); }
     // The toplevel's xdg-dialog-v1 object. Its modality can change or go away while the window is mapped.
     void setDialog(wlr_xdg_dialog_v1* dialog);
     // The window id the ext-foreign-toplevel protocol hands to clients, which the IPC surface reuses verbatim for its
@@ -254,6 +253,8 @@ namespace umbriel {
     void setXdgDecorationPreference(std::optional<bool> serverSide);
     void setLegacyDecorationPreference(std::optional<bool> serverSide);
     int titleBarHeight() const;
+    // The title bar, or the attached chrome, that shares this window's frame.
+    ChromeFrame chromeFrame() const;
     void syncSsdFrame();
     SsdFramePoint ssdFramePointAt(double lx, double ly) const;
     SsdFrame* ssdFrame() const { return m_ssdFrame.get(); }
@@ -274,8 +275,8 @@ namespace umbriel {
     using PlacementObserver = void (*)(Workspace& workspace);
     static void setPlacementObserver(PlacementObserver observer) { s_placementObserver = observer; }
 
-    // Mechanism only: applies seat keyboard, activation chrome, and raise. Policy lives in Server::focusView; do not
-    // call from input/event code. `withKeyboard` is false while overview owns the seat: chrome and activation still
+    // Mechanism only: applies seat keyboard, activation chrome, and raise. Policy lives in FocusManager::focusView; do
+    // not call from input/event code. `withKeyboard` is false while overview owns the seat: chrome and activation still
     // update, the keyboard enter is deferred to the close.
     // `raise` lifts the view to the top of its stack; a hover that only focuses passes false so the visual order
     // keeps the window the pointer swept across underneath.
@@ -468,6 +469,8 @@ namespace umbriel {
     std::optional<WindowRegion> region() const { return m_region; }
     std::optional<wlr_box>
     floatingRegionBox(WindowRegion region, const wlr_box& usable, const ResolvedLayoutConfig* layout = nullptr) const;
+    // Only creating a placement requires stacking. Restore and cleanup check canUseRegionGeometry() instead, so a
+    // layout change cannot strand region state.
     bool canSetRegion(const Workspace* destination = nullptr) const;
     // A pointer drop can preserve its normal restore origin without moving the frame away from the release point.
     bool setRegion(WindowRegion region, std::optional<FloatingPoint> restoreOrigin = std::nullopt);
@@ -581,7 +584,6 @@ namespace umbriel {
     friend class Activation;
     friend class Cursor;
     friend class ScratchpadManager;
-    friend class ColorManager;
     friend class Output;
     friend class Server;
     friend class Popup;
@@ -614,6 +616,8 @@ namespace umbriel {
     void reassertRoleState();
     void setTiledState(uint32_t edges);
     bool shellParentRequested() const;
+    bool positionedXwaylandUtility() const;
+    void updateUtilityOffset(const wlr_xwayland_surface_configure_event* request = nullptr);
     // A window without a parent or dialog-like X11 window type opens tiled unless it has a fixed size and does not
     // request fullscreen.
     bool looksTiled() const;
@@ -663,6 +667,7 @@ namespace umbriel {
     static int onLaunchPlacementTimeout(void* data);
     static void onRootSurfaceDestroy(wl_listener* listener, void* data);
     static void onCommit(wl_listener* listener, void* data);
+    static void onConfigure(wl_listener* listener, void* data);
     static void onDestroy(wl_listener* listener, void* data);
     static void onRequestMove(wl_listener* listener, void* data);
     static void onRequestResize(wl_listener* listener, void* data);
@@ -695,6 +700,7 @@ namespace umbriel {
     // Stages an xdg-toplevel-icon-v1 update; takes effect on the next wl_surface.commit.
     void setXdgToplevelIcon(wlr_xdg_toplevel_icon_v1* icon);
     void applyPendingXdgToplevelIcon();
+    void notifyIconChanged();
     void setXdgTag(std::string_view tag);
     void syncContentType(wlr_surface* committedSurface = nullptr);
     void handleRequestMove(void* data);
@@ -843,6 +849,7 @@ namespace umbriel {
     // Radius to round the surface itself by: a fullscreen window is square even
     // though its borders are only hidden, not destroyed.
     int surfaceRadius() const;
+    int tuckedSurfaceRadius() const;
     int opaqueBorderInset() const;
     // True while an interactive grab owns this view's size, so the layout must
     // not animate it (the drag tracks the pointer 1:1).
@@ -933,11 +940,8 @@ namespace umbriel {
     wlr_box fullscreenArea() const;
     void setPinned(bool pinned, bool focus);
     View* transientParent() const;
-    // A modal dialog attaches to its shell parent: one marked modal through xdg-dialog-v1, or one another client
-    // parented through xdg-foreign, which is how a portal parents its dialogs. `general.attach_modal_dialogs` and the
-    // `attach_to_parent` rule action opt out.
+    // Resolve the declared parent, role and attachment rules together.
     bool wantsAttach();
-    // Attach or detach to match wantsAttach(). The only caller of attach() and detach().
     void reconcileAttachment();
     // Re-check the dialogs this window parents, whose `attach_to_parent` can come from this window's rules.
     void reconcileDialogAttachments();
@@ -949,7 +953,7 @@ namespace umbriel {
     View* unlinkAttachment();
     // This view is going away: hand its attachments to its own parent, or let them go as floats.
     void releaseAttachments();
-    // Centre every attachment on this view's presented box, kept on its output, and present it there.
+    // Centre dialogs and preserve client offsets for tools.
     void layoutAttachments();
     // Fade the shade in while a dialog is attached and out once none is; animation.dialogs times it.
     void retargetModalShade();
@@ -992,6 +996,7 @@ namespace umbriel {
     bool cancelLaunchOrigin(std::string_view token);
     void clearLaunchPlacement(bool reconcile, bool clearToken);
     void applyWindowRules();
+    void applyOpeningColumnExtent(const ResolvedWindowRule& rule);
     bool attachToAvailableWorkspace(const ResolvedWindowRule& rule, LayoutAttachOrigin origin);
     // `resolved` lets a caller that already resolved the rules pass them in, avoiding a second regex pass.
     void applyDynamicRules(const ResolvedWindowRule* resolved = nullptr);
@@ -1107,8 +1112,12 @@ namespace umbriel {
       int height = 0;
     } m_xConfigured;
     double m_xScale = 1.0;
+    // Keep the requested offset even when an output edge constrains the tool.
+    FloatingPoint m_xUtilityOffset;
     // The size the compositor wants an X11 window at (0 = the client's own), the counterpart of xdg's scheduled size.
     ClientSize m_xScheduled;
+    // The size the client last asked for, in X pixels; the size it was created with until it asks.
+    ClientSize m_xRequested;
     // The size of the emulated RandR mode a fullscreen X11 window switched to, in X pixels, while it fills the output
     // that way.
     std::optional<ClientSize> m_xFullscreenSize;
@@ -1126,6 +1135,7 @@ namespace umbriel {
     wlr_xdg_toplevel_icon_v1* m_pendingXdgIcon = nullptr;
     bool m_hasPendingXdgIcon = false;
     std::string m_iconName;
+    uint64_t m_iconSerial = 0;
     std::optional<WmIconSize> m_xwaylandIconSize;
     ContentType m_contentType = ContentType::None;
     wlr_scene_tree* m_sceneTree = nullptr;
@@ -1220,8 +1230,6 @@ namespace umbriel {
     bool m_ruleCaptureBlocked = false;
     wlr_xdg_dialog_v1* m_dialog = nullptr;
     Workspace* m_workspace = nullptr;
-    // The window whose attachment tree holds this one, and the dialogs attached to this one, oldest first: the last is
-    // topmost and takes the input.
     View* m_attachedTo = nullptr;
     std::vector<View*> m_attachments;
     std::optional<DisplacedHome> m_displacedHome;
@@ -1279,11 +1287,9 @@ namespace umbriel {
     bool m_maximizedToEdges = false;
     bool m_restoreMaximizedToEdges = false;
     std::optional<WindowRegion> m_region;
-    wlr_box m_regionRestoreBox{};
-    bool m_hasRegionRestoreBox = false;
+    std::optional<wlr_box> m_regionRestoreBox;
     wlr_box m_regionBox{};
-    wlr_box m_fullscreenRestoreBox{};
-    bool m_hasFullscreenRestoreBox = false;
+    std::optional<wlr_box> m_fullscreenRestoreBox;
     bool m_pinned = false;
     bool m_restoreTiledAfterUnpin = false;
     bool m_restorePinnedAfterFullscreen = false;
@@ -1331,6 +1337,7 @@ namespace umbriel {
     AnimatedValue m_ruleOpacity{1.0};
     AnimatedValue m_ruleBlur{0.0};
     bool m_backgroundRender = false;
+    std::optional<int64_t> m_lastBackgroundTickMsec;
     bool m_clientBlurRequested = false;
     pixman_region32_t m_clientBlurRegion{};
     bool m_allowShortcutsInhibit = true;
@@ -1338,8 +1345,7 @@ namespace umbriel {
     bool m_dragBlurLive = false;
     float m_overviewOpacity = 1.0F;
     std::vector<std::unique_ptr<ViewSurfaceWatch>> m_viewSurfaceWatches;
-    bool m_hasMaximizeRestoreBox = false;
-    wlr_box m_maximizeRestoreBox{};
+    std::optional<wlr_box> m_maximizeRestoreBox;
     // The box a maximized float was last placed in, so a refit acts only when its settings moved it.
     wlr_box m_floatingMaximizedBox{};
     FloatingGeometry m_floating;
@@ -1357,6 +1363,7 @@ namespace umbriel {
     wl_listener m_unmap{};
     wl_listener m_rootSurfaceDestroy{};
     wl_listener m_commit{};
+    wl_listener m_configure{};
     wl_listener m_destroy{};
     wl_listener m_requestMove{};
     wl_listener m_requestResize{};

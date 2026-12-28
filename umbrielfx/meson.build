@@ -157,8 +157,10 @@ foreach shader : [
   'blur2.frag',
   'border.frag',
   'box_shadow.frag',
+  'box_shadow.glsl',
   'common.vert',
   'corner_alpha.frag',
+  'corner_shape.glsl',
   'effect_light.frag',
   'gradient.frag',
   'icc_lut.frag',
@@ -266,6 +268,7 @@ if build_tests
     'shared-sdr-capture-storage-change',
     'capture-read-format',
     'framebuffer-texture-binding',
+    'external-texture-sampler-units',
     'sdr-composition-selection',
     'sdr-composition-10bit-selection',
     'sdr-composition-alpha-copy',
@@ -291,6 +294,17 @@ if build_tests
     test('readback-' + case_name, umbrielfx_readback_test, args: case_name, suite: 'umbrielfx')
   endforeach
 
+  umbrielfx_render_timer_test = executable(
+    'umbrielfx-render-timer-test',
+    'tests/render_timer.c',
+    c_args: umbrielfx_c_args,
+    dependencies: umbrielfx_deps,
+    include_directories: [umbrielfx_inc, umbrielfx_internal_inc],
+    link_with: umbrielfx_lib,
+    build_by_default: false,
+  )
+  test('render-timer-duration-after-finish', umbrielfx_render_timer_test, suite: 'umbrielfx')
+
   umbrielfx_capture_pacing_test = executable(
     'umbrielfx-capture-pacing-test',
     'tests/capture_pacing.c',
@@ -307,6 +321,16 @@ if build_tests
     suite: 'umbrielfx',
   )
 
+  shell_composite_test = executable(
+    'umbrielfx-shell-composite-test', 'tests/shell_composite.c',
+    c_args: umbrielfx_c_args,
+    dependencies: umbrielfx_deps,
+    include_directories: [umbrielfx_inc, umbrielfx_internal_inc],
+    link_with: umbrielfx_lib,
+    build_by_default: false,
+  )
+  test('shell-composite', shell_composite_test, suite: 'umbrielfx')
+
   umbrielfx_effects_test = executable(
     'umbrielfx-effects-test',
     'tests/effects.c',
@@ -318,6 +342,8 @@ if build_tests
   )
   foreach case_name : [
     'capture-scheduling',
+    'repeat-frame',
+    'repeat-frame-scratch',
     'kinds',
     'reads',
     'uniforms',
@@ -325,19 +351,23 @@ if build_tests
     'expand',
     'renderer-destroy',
     'persistent-scene',
+    'direct-scanout-occluded',
     'occlusion',
     'background-clear',
     'fractional-geometry',
     'fractional-snapshot',
     'fractional-occlusion',
+    'fractional-viewport',
     'continuous-sampling',
     'damage-confinement',
     'whole-box-invalidation',
+    'kept-border-effect',
     'transient-policy',
     'margin-damage',
     'move-margin-damage',
     'offscreen-margin',
     'effect-bounds',
+    'border-color-damage',
     'border-geometry',
     'blur-bounds',
     'border-geometry-tree',
@@ -349,6 +379,7 @@ if build_tests
     'visible-in-box',
     'in-place',
     'damage-expansion',
+    'cast-shadow-damage',
     'capture-policy',
     'capture-policy-encoding',
     'capture-feedback',
@@ -358,6 +389,7 @@ if build_tests
     'capture-composition',
     'capture-exclusion',
     'in-place-shape',
+    'corner-shape',
     'output-effects',
     'audio-spectrum',
   ]
@@ -375,6 +407,8 @@ if build_tests
   )
   foreach case_name : [
     'scratch-pool-eviction',
+    'scratch-large-working-set',
+    'scratch-alternating-users',
     'persistent-cache-eviction',
     'update-batch',
   ]

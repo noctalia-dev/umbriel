@@ -1,8 +1,8 @@
 #include "scene/hint_rect.h"
 
 #include "config/config.h"
+#include "core/color.h"
 #include "output/output.h"
-#include "scene/color.h"
 #include "server/server.h"
 
 // clang-format off
@@ -44,6 +44,7 @@ namespace umbriel {
     float color[4]{};
     premultiplied(color, config().colors.insertHint, 0.0F);
     m_rect = wlr_scene_rect_create(m_tree, 1, 1, color);
+    // A drop preview must not intercept a toplevel drag's data target.
     m_rect->accepts_input = false;
     wlr_scene_node_set_enabled(&m_tree->node, false);
   }

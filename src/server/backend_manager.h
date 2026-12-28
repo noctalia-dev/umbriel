@@ -24,6 +24,7 @@ namespace umbriel {
 
     wlr_backend* backend() const;
     wlr_session* session() const;
+    bool native() const;
     [[nodiscard]] wlr_renderer* createRenderer();
     [[nodiscard]] bool verifyOpenDevices(std::string_view context);
     void markStarted();

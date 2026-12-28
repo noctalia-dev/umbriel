@@ -126,12 +126,12 @@ UMBRIEL_TEST(onlySuccessfullyRememberedBindingsAreListedBeforeBinding) {
   CHECK(registry.restore(id, approved));
   CHECK(registry.list(id)->front().id == "old");
   const auto restored = registry.match(std::array<xkb_keysym_t, 1>{XKB_KEY_F16}, XKB_KEY_F16, 0);
-  CHECK(restored && restored->session == id && restored->id == "old");
+  CHECK(restored.size() == 1 && restored.front().session == id && restored.front().id == "old");
   CHECK(!registry.session(id)->bindAttempted);
   CHECK(registry.beginBind(id, {{"unset", "Unassigned", "F17"}}).has_value());
   CHECK(registry.commitBind(id));
   CHECK(registry.list(id)->empty());
-  CHECK(!registry.match(std::array<xkb_keysym_t, 1>{XKB_KEY_F16}, XKB_KEY_F16, 0));
+  CHECK(registry.match(std::array<xkb_keysym_t, 1>{XKB_KEY_F16}, XKB_KEY_F16, 0).empty());
   const auto empty = create(registry);
   CHECK(registry.beginBind(empty, {}).has_value());
   CHECK(registry.commitBind(empty));
@@ -202,7 +202,7 @@ UMBRIEL_TEST(replacingRestoredBindingsCannotActivateNewIdsBeforeApproval) {
   CHECK_EQ(registry.takeChanges().changed, std::vector{waiter});
   CHECK(registry.configure({}, {}, 0));
   CHECK(registry.list(restored)->empty());
-  CHECK(!registry.match(std::array<xkb_keysym_t, 1>{XKB_KEY_F17}, XKB_KEY_F17, 0));
+  CHECK(registry.match(std::array<xkb_keysym_t, 1>{XKB_KEY_F17}, XKB_KEY_F17, 0).empty());
   CHECK(!registry.commitBind(restored));
 }
 
@@ -264,9 +264,33 @@ UMBRIEL_TEST(reservedChordsAreUnavailableFromEveryCandidateSource) {
   CHECK(registry.list(preferred)->empty());
 }
 
+UMBRIEL_TEST(restoredSessionsShareOnlyTheSameApprovedShortcut) {
+  GlobalShortcutsRegistry registry;
+  auto saved = grant("org.test.App", {shortcut("talk", "F16"), shortcut("other", "F16")});
+  saved.previous = {saved.approved.front()};
+  const auto first = create(registry);
+  const auto second = create(registry);
+  CHECK(registry.restore(first, saved));
+  CHECK(registry.restore(second, saved));
+  CHECK(registry.list(first) == saved.previous);
+  CHECK(registry.list(second) == saved.previous);
+
+  const auto pending = registry.beginBind(first, {{"other", "Other", {}}, {"talk", "Talk", {}}}).value();
+  CHECK(pending.approval.empty());
+  CHECK_EQ(pending.shortcuts[0].conflict, GlobalShortcutConflict::InUse);
+  CHECK_EQ(pending.shortcuts[1].conflict, GlobalShortcutConflict::None);
+  CHECK(registry.list(first)->empty());
+  CHECK(registry.commitBind(first));
+  CHECK(registry.owns({first, "talk", trigger("F16")}));
+  CHECK(!registry.owns({first, "other", trigger("F16")}));
+  CHECK(registry.owns({second, "talk", trigger("F16")}));
+  CHECK(registry.takeChanges().changed.empty());
+}
+
 UMBRIEL_TEST(liveBindOrderWinsAndOwnerClosurePromotesApprovedWaiters) {
   GlobalShortcutsRegistry registry;
   auto remembered = grant("org.test.App", {shortcut("talk", "F16")});
+  remembered.id = std::string(32, 'b');
   remembered.previous = remembered.approved;
   const auto older = create(registry);
   const auto owner = create(registry);
