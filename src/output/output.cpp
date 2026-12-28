@@ -14,7 +14,6 @@
 #include "output/frame_schedule.h"
 #include "output/gamma_transition.h"
 #include "output/greeter_layout.h"
-#include "output/handoff.h"
 #include "output/hdr_format.h"
 #include "output/hdr_metadata.h"
 #include "output/identity.h"
@@ -994,7 +993,7 @@ namespace umbriel {
       kLog.error("output '{}': configured frame has no secure logical extent", m_output->name);
       return nullptr;
     }
-    auto color = handoffBackdrop(config().colors.backdrop);
+    auto color = config().colors.backdrop;
     color[3] = 1.0F;
     wlr_scene_rect* mask = wlr_scene_rect_create(&m_server->scene()->tree, box.width, box.height, color.data());
     if (mask == nullptr) {
@@ -2960,10 +2959,9 @@ namespace umbriel {
         m_server->m_handoff.exitFrame(m_server->renderer(), m_output->name), wlr_texture_destroy
     );
     if (wlr_render_pass* pass = wlr_output_begin_render_pass(m_output, &state, nullptr)) {
-      const auto color = handoffBackdrop({0.0F, 0.0F, 0.0F, 1.0F});
       const wlr_render_rect_options clear{
           .box = {0, 0, m_output->width, m_output->height},
-          .color = {color[0], color[1], color[2], 1.0F},
+          .color = {0.0F, 0.0F, 0.0F, 1.0F},
           .clip = nullptr,
           .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
       };

@@ -22,7 +22,6 @@
 #include "layer/layer_surface.h"
 #include "lock/locked_hint.h"
 #include "lock/session_lock.h"
-#include "output/handoff.h"
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/effect_registry.h"
@@ -586,10 +585,9 @@ namespace umbriel {
         static_cast<float>(blur.contrast), static_cast<float>(blur.saturation)
     );
     m_sceneLayout = wlr_scene_attach_output_layout(m_scene, m_outputLayout);
-    const auto backdrop = handoffBackdrop(config().colors.backdrop);
-    wlr_scene_set_background_color(m_scene, backdrop.data());
+    wlr_scene_set_background_color(m_scene, config().colors.backdrop.data());
 
-    m_backdrop = wlr_scene_rect_create(&m_scene->tree, 0, 0, backdrop.data());
+    m_backdrop = wlr_scene_rect_create(&m_scene->tree, 0, 0, config().colors.backdrop.data());
     wlr_scene_rect_set_corner_radius(m_backdrop, 0);
     m_sceneRoots = std::make_unique<SceneRoots>(m_scene);
     wlr_scene_node_lower_to_bottom(&m_backdrop->node);

@@ -4,7 +4,6 @@
 #include "input/seat.h"
 #include "layer/layer_surface.h"
 #include "lock/session_lock.h"
-#include "output/handoff.h"
 #include "output/output.h"
 #include "overview/overview.h"
 #include "server/activation.h"
@@ -900,9 +899,8 @@ namespace umbriel {
     if (layoutBox.width <= 0 || layoutBox.height <= 0) {
       return;
     }
-    const auto backdrop = handoffBackdrop(config().colors.backdrop);
-    wlr_scene_set_background_color(m_scene, backdrop.data());
-    wlr_scene_rect_set_color(m_backdrop, backdrop.data());
+    wlr_scene_set_background_color(m_scene, config().colors.backdrop.data());
+    wlr_scene_rect_set_color(m_backdrop, config().colors.backdrop.data());
     wlr_scene_rect_set_size(m_backdrop, layoutBox.width, layoutBox.height);
     wlr_scene_node_set_position(&m_backdrop->node, layoutBox.x, layoutBox.y);
     for (const auto& output : m_outputs) {
