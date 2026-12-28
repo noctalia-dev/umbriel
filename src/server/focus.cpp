@@ -115,6 +115,8 @@ namespace umbriel {
     const bool leavingConfinement = previous != nullptr && previous != seatTarget && previous->confinePointer();
     m_server.registry().promote(view);
     view->acknowledgeAttention();
+    // An attached X11 utility takes the seat in its owner's place and carries its own request.
+    seatTarget->acknowledgeAttention();
 
     if (reason == FocusReason::XdgActivation || reason == FocusReason::ForeignActivation) {
       view->applyDeferredUnfullscreen();
