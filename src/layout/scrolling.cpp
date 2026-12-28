@@ -2056,7 +2056,7 @@ namespace umbriel {
       return nullptr;
     }
     const Column& lane = m_columns[static_cast<size_t>(column)];
-    const size_t index = static_cast<size_t>(row);
+    const auto index = static_cast<size_t>(row);
     const uint32_t crossStart = vertical() ? WLR_EDGE_LEFT : WLR_EDGE_TOP;
     const uint32_t crossEnd = vertical() ? WLR_EDGE_RIGHT : WLR_EDGE_BOTTOM;
     const uint32_t shared = (lane.tabs.unitStart(index) > 0 ? crossStart : 0)
