@@ -5,7 +5,7 @@
 # reclaiming focus on the already-activated parent must still re-assert real
 # X11 input focus instead of leaving X core focus on PointerRoot/None. Popups
 # that are still open keep the focus they claimed, and focus the client moved
-# back to a managed window itself is left alone.
+# to a managed window itself is left alone until it leaves X11.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -170,5 +170,43 @@ step focus
 await_focus second-focused "$popup_id" "$popup_id"
 step submenu-unmap
 await_focus second-kept "$popup_id" "$popup_id"
+
+focus_window() {
+  "$UMBRIEL" msg window-focus "$(window_by_title "$1" | jq -r .id)" > /dev/null
+  "$UMBRIEL" settle > /dev/null
+}
+
+# The compositor focuses the parent, then the client moves focus to its second window, which only wlroots records.
+client_moves_focus() {
+  focus_window xwayland-popup-parent
+  await_focus "$1-parent" "$parent_id" "$parent_id"
+  step focus
+  await_focus "$1-second" "$popup_id" "$popup_id"
+}
+
+# Case 8: a popup that opens after that move gives focus to the window holding the seat, not to PointerRoot.
+client_moves_focus popup-after-move
+step "submenu-map popup"
+step submenu-focus
+await_focus popup-after-move-open "$submenu_id" "$popup_id"
+step submenu-unmap
+await_focus popup-after-move-closed "$parent_id" "$parent_id"
+
+# Case 9: leaving X11 for an empty workspace releases the focus the client moved.
+client_moves_focus empty-workspace
+"$UMBRIEL" msg workspace-switch --index 2 > /dev/null
+"$UMBRIEL" settle > /dev/null
+await_focus empty-workspace-left 0 0
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
+"$UMBRIEL" settle > /dev/null
+
+# Case 10: after a native window had the keyboard, the second window takes real X focus again.
+"$UMBRIEL_SEAT_LOG_CLIENT" xwayland-reclaim-native > "$UMBRIEL_RUNTIME_DIR/xwayland-reclaim-native.log" 2>&1 &
+await_window xwayland-reclaim-native
+client_moves_focus native
+focus_window xwayland-reclaim-native
+await_focus native-focused 0 0
+focus_window xwayland-reclaim-second
+await_focus native-left "$popup_id" "$popup_id"
 
 echo "X11 window reclaims core input focus once its last override-redirect popup unmaps"

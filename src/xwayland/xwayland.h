@@ -87,7 +87,7 @@ namespace umbriel {
     // parks X core focus at PointerRoot when the record is retired, and keeps the record private.
     void activateSurface(wlr_xwayland_surface* xsurface, bool activated);
     // An X11 window took X core focus. wlroots does not record an override-redirect one, so its record goes stale.
-    void handleFocusIn(const wlr_xwayland_surface* xsurface);
+    void handleFocusIn(wlr_xwayland_surface* xsurface);
     // An X11 window left the screen. Once no override-redirect window that claimed X focus is left, the managed window
     // with seat keyboard focus takes it back.
     void releaseOverrideRedirectFocus(const wlr_xwayland_surface* xsurface);
@@ -148,11 +148,14 @@ namespace umbriel {
     XsettingsAppearance m_xsettingsAppearance;
     XsettingsValues m_xsettings;
     wl_event_source* m_focusClearTimer = nullptr;
-    // The surface the XWM holds as focused, as wlr_xwayland_surface_activate maintains it.
+    // The managed surface the compositor last activated.
     wlr_xwayland_surface* m_focusRecord = nullptr;
+    // The surface wlroots itself records as focused. It differs from m_focusRecord after a client moves focus between
+    // its own managed windows.
+    wlr_xwayland_surface* m_xwmFocus = nullptr;
     // Mapped override-redirect surfaces that claimed X core focus while m_focusRecord stood.
     std::vector<const wlr_xwayland_surface*> m_overrideRedirectFocus;
-    // Set when X11 core focus or _NET_ACTIVE_WINDOW moved away behind wlroots's cached focus record.
+    // Set when an override-redirect window took X core focus behind wlroots's cached focus record.
     bool m_focusStale = false;
     wl_event_source* m_selectionRefreshTimer = nullptr;
     wl_listener m_serverStart{};
