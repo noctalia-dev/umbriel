@@ -187,9 +187,7 @@ namespace umbriel {
         windowBounds.push_back(spreadFit(spreadCardOrigin(*card), card->spread.cell));
       }
     }
-    return spreadWallpaperBox(
-        spreadBox(metrics.outputBox), spreadStripLayout(state, metrics).remaining, windowBounds, 1.0
-    );
+    return spreadWallpaperBox(spreadBox(metrics.outputBox), spreadStripLayout(state, metrics).remaining, windowBounds);
   }
 
   SpreadStrip Overview::spreadStripLayout(const OutputState& state, const PreviewMetrics& metrics) const {
