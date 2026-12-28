@@ -2394,10 +2394,6 @@ static void draw_texture(
   const struct wlr_render_texture_options* options = &fx_options->base;
   struct fx_renderer* renderer = pass->buffer->renderer;
   struct fx_texture* texture = fx_get_texture(options->texture);
-  if (texture->capture_blocked) {
-    pass->capture_blocked = true;
-    return;
-  }
 
   struct tex_shader* shader = NULL;
 
@@ -2469,28 +2465,6 @@ static void draw_texture(
                                                                  : "EXT")
   );
   push_fx_debug(renderer);
-
-  if (options->wait_timeline != NULL) {
-    int sync_file_fd = wlr_drm_syncobj_timeline_export_sync_file(options->wait_timeline, options->wait_point);
-    if (sync_file_fd < 0) {
-      TRACY_BOTH_ZONES_END_FAIL;
-      return;
-    }
-
-    EGLSyncKHR sync = wlr_egl_create_sync(renderer->egl, sync_file_fd);
-    close(sync_file_fd);
-    if (sync == EGL_NO_SYNC_KHR) {
-      TRACY_BOTH_ZONES_END_FAIL;
-      return;
-    }
-
-    bool ok = wlr_egl_wait_sync(renderer->egl, sync);
-    wlr_egl_destroy_sync(renderer->egl, sync);
-    if (!ok) {
-      TRACY_BOTH_ZONES_END_FAIL;
-      return;
-    }
-  }
 
   bool has_alpha = texture->has_alpha || alpha < 1.0 || use_effects;
   TRACY_ZONE_TEXT_f("Has Alpha: %d", has_alpha);
@@ -2652,6 +2626,33 @@ static void collect_corners(
 }
 
 void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct fx_render_texture_options* fx_options) {
+  if (fx_get_texture(fx_options->base.texture)->capture_blocked) {
+    pass->capture_blocked = true;
+    return;
+  }
+
+  // Wait once here: a rounded texture takes two draws.
+  if (fx_options->base.wait_timeline != NULL) {
+    struct wlr_egl* egl = pass->buffer->renderer->egl;
+    int sync_file_fd =
+        wlr_drm_syncobj_timeline_export_sync_file(fx_options->base.wait_timeline, fx_options->base.wait_point);
+    if (sync_file_fd < 0) {
+      return;
+    }
+
+    EGLSyncKHR sync = wlr_egl_create_sync(egl, sync_file_fd);
+    close(sync_file_fd);
+    if (sync == EGL_NO_SYNC_KHR) {
+      return;
+    }
+
+    bool ok = wlr_egl_wait_sync(egl, sync);
+    wlr_egl_destroy_sync(egl, sync);
+    if (!ok) {
+      return;
+    }
+  }
+
   struct wlr_box dst_box;
   wlr_render_texture_options_get_dst_box(&fx_options->base, &dst_box);
   const struct wlr_box* clip_box = wlr_box_empty(fx_options->clip_box) ? &dst_box : fx_options->clip_box;
