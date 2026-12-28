@@ -70,17 +70,11 @@ In a native session with logind and `XDG_SESSION_ID`, Umbriel reports the lock s
 
 Umbriel clears the hint at startup and on unlock. It sets the hint once every active output has presented a lock surface or the opaque fallback. If the locker crashes after confirmation, the hint stays set until a replacement locker unlocks the session. Nested and headless instances leave the host session alone.
 
-## Login with greetd
+## Login with Pollen
 
-To offer Pollen Greeter at login, configure greetd's default session to run a dedicated Umbriel instance as the unprivileged greeter account. Adjust the paths for your installation prefix and use the account provided by your distribution.
+To use Pollen’s sign-in screen, install matching versions of Umbriel and Pollen Greeter and configure the `pollen-login` service. The manager starts a [private login compositor](security.md#login-with-pollen) under a dedicated greeter account and launches the chosen Wayland session after authentication.
 
-```toml
-[default_session]
-user = "greeter"
-command = "/usr/bin/umbriel --greeter /usr/bin/pollen-greeter"
-```
-
-Run the [private login compositor](security.md#login-with-greetd) only from a login manager. With greetd, the chosen Wayland session starts after the greeter exits. The experimental Pollen login manager can keep the public login wallpaper visible while switching virtual terminals.
+You can still select **Umbriel** from another display manager to start a regular desktop session.
 
 ## Screen sharing
 

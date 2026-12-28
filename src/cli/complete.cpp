@@ -664,7 +664,7 @@ namespace umbriel {
       emit(completion::kCliHelp, "show help");
       emit(completion::kCliSpawnFlag, "spawn a command once the compositor starts");
       emit(completion::kCliConfigFlag, "use <config> instead of the default configuration");
-      emit(completion::kCliGreeterFlag, "host a greetd login with an absolute greeter path");
+      emit(completion::kCliGreeterFlag, "host a private Pollen login with an absolute greeter path");
       emit(completion::kCliHelpShortFlag, "show help");
       emit(completion::kCliHelpFlag, "show help");
       emit(completion::kCliVersionShortFlag, "print the version");

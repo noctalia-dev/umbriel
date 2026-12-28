@@ -1050,12 +1050,7 @@ namespace umbriel {
       return false;
     }
     m_startTime = std::chrono::steady_clock::now();
-    // session/session_lock: a one-shot greeter still signals success by exiting.
-    const char* recovery = std::getenv("UMBRIEL_GREETER_RECOVERY");
-    const bool managed = recovery && std::string_view(recovery) == "1";
-    unsetenv("UMBRIEL_GREETER_RECOVERY");
-    const auto mode = managed ? GreeterProcess::Mode::ManagedLogin : GreeterProcess::Mode::OneShotLogin;
-    return m_greeter.start(m_display, executable, mode, [this] { stop(); });
+    return m_greeter.start(m_display, executable, GreeterProcess::Mode::Login, [this] { stop(); });
   }
 
   bool Server::startBackend() {
