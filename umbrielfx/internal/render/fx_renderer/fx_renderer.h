@@ -30,8 +30,6 @@ bool fx_renderer_sdr_direct_matches_composition(struct wlr_buffer* buffer);
 
 // Whether the saved optimized blur is valid, encoded SDR and matches this
 // output buffer's size and effect format.
-// Whether optimized blurs drawn into the pass's output target now read the kept blur rather than the live target.
-bool fx_render_pass_reads_optimized_blur(const struct fx_gles_render_pass* pass);
 bool fx_renderer_optimized_blur_ready(struct wlr_output* output, struct wlr_buffer* buffer, bool needs_no_blur);
 
 struct fx_renderer_stats {

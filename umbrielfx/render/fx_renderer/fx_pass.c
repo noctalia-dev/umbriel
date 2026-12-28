@@ -3799,17 +3799,6 @@ static bool optimized_buffers_fit(const struct fx_gles_render_pass* pass, const 
       && fbos->optimized_blur_source_height == height;
 }
 
-bool fx_render_pass_reads_optimized_blur(const struct fx_gles_render_pass* pass) {
-  const struct fx_offscreen_buffers* fbos = pass->fx_offscreen_buffers;
-  int x, y;
-  return fbos != NULL
-      && pass->animation_depth == 0
-      && fbos->optimized_blur_valid
-      && fbos->optimized_blur_sdr_tf == linear_sdr_tf(pass)
-      && optimized_blur_target_offset(pass, &x, &y)
-      && optimized_buffers_fit(pass, fbos);
-}
-
 // True when fx_render_pass_add_texture would draw the full-resolution blur
 // level with nothing beyond the alpha, corners, clipped region and blending
 // that render_blur_composite reproduces.

@@ -3742,7 +3742,7 @@ static const struct render_list_entry* scene_output_covered_bottom(
       || data->transient_effects
       || (data->effects != NULL && data->effects->backdrop > 0)
       || scene->background_color[3] < 1.0f
-      || !fx_render_pass_reads_optimized_blur(pass)) {
+      || !fx_render_pass_has_usable_optimized_blur(pass, pass->fx_offscreen_buffers)) {
     return NULL;
   }
   pixman_region32_t live;
