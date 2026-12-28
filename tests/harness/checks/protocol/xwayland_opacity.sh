@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # harness: xwayland=true
-# X11 clients set _NET_WM_WINDOW_OPACITY on unmanaged helper windows (such as
-# xembedsniproxy's hidden tray container) and on managed windows. Verify initial
+# X11 clients set _NET_WM_WINDOW_OPACITY on unmanaged helper windows (such as a
+# tray bridge's hidden icon container) and on managed windows. Verify initial
 # and dynamic opacity updates without repaints, property deletion, overview
 # mirrors, reclassification, window-rule multiplication, and fullscreen backdrops.
 set -euo pipefail
@@ -68,7 +68,7 @@ CONFIG
 "$UMBRIEL" settle > /dev/null
 
 # Sample points:
-# - (16, 16): unmanaged 32x32 window at (0, 0) (matches xembedsniproxy's container)
+# - (16, 16): unmanaged 32x32 window at (0, 0) (the size and place of a tray bridge's container)
 # - (350, 300): center of managed 300x200 window at (200, 200)
 # - (495, 390): same managed window's center inside zoom=0.5 overview (320 + 350/2, 240 + 300/2)
 CAPTURE_PROBES='16 16 350 300 495 390' "$UMBRIEL_CAPTURE_CLIENT" --output HEADLESS-1 > "$CAPTURE_LOG" 2>&1 &

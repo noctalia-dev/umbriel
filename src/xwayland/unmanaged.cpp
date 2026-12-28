@@ -8,8 +8,6 @@
 #include "wlr.h"
 #include "xwayland/xwayland.h"
 
-#include <algorithm>
-
 namespace umbriel {
 
   namespace {
@@ -122,7 +120,7 @@ namespace umbriel {
   }
 
   void XwaylandUnmanaged::syncOpacity() {
-    (void)wlr_scene_node_set_surface_opacity(&m_tree->node, std::clamp(m_xsurface->opacity, 0.0F, 1.0F));
+    (void)wlr_scene_node_set_surface_opacity(&m_tree->node, m_xsurface->opacity);
   }
 
   void XwaylandUnmanaged::onRequestConfigure(wl_listener* listener, void* data) {

@@ -68,11 +68,9 @@ namespace umbriel {
     return std::clamp(fade * ruleOpacity * m_dragOpacity * m_overviewOpacity, 0.0F, 1.0F);
   }
 
-  float View::xwaylandOpacity() const {
-    return m_xsurface != nullptr ? std::clamp(m_xsurface->opacity, 0.0F, 1.0F) : 1.0F;
-  }
+  float View::xwaylandOpacity() const { return m_xsurface != nullptr ? m_xsurface->opacity : 1.0F; }
 
-  float View::surfaceOpacity() const { return std::clamp(effectiveOpacity() * xwaylandOpacity(), 0.0F, 1.0F); }
+  float View::surfaceOpacity() const { return effectiveOpacity() * xwaylandOpacity(); }
 
   bool View::fullscreenOpaque() const {
     wlr_surface* surface = rootSurface();
