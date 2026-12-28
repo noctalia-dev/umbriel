@@ -214,7 +214,7 @@ UMBRIEL_TEST(stripShrinksAndSkipsDegenerateCases) {
   CHECK_NEAR(crowded.tiles[0].thumb.x, 64, 1e-9);
   CHECK_NEAR(crowded.tiles.back().label.y + crowded.tiles.back().label.height, 720 - 16, 1e-9);
 
-  // A larger strip only grows miniatures while they fit; the fit-shrink still applies.
+  // A larger strip only grows miniatures, and the band it reserves, while they fit.
   const auto grown = spreadStrip(kStripOutput, kStripAspect, 3, true, 2.0);
   CHECK_EQ(grown.tiles.size(), size_t{3});
   checkBox(grown.tiles[0].thumb, {148, 16, 320, 180});
@@ -226,7 +226,10 @@ UMBRIEL_TEST(stripShrinksAndSkipsDegenerateCases) {
   const auto crowdedGrown = spreadStrip(kStripOutput, kStripAspect, 10, true, 2.0);
   CHECK_EQ(crowdedGrown.tiles.size(), size_t{10});
   CHECK_NEAR(crowdedGrown.tiles[0].thumb.width, (1280.0 - 32 - 9 * 12) / 10, 1e-9);
-  CHECK(spreadStrip(kStripOutput, kStripAspect, 3, false, 4.0).tiles.empty());
+  checkBox(crowdedGrown.remaining, {0, 144, 1280, 576});
+  const auto halfOutput = spreadStrip(kStripOutput, kStripAspect, 1, false, 4.0);
+  CHECK_EQ(halfOutput.tiles.size(), size_t{1});
+  checkBox(halfOutput.remaining, {640, 0, 640, 720});
 
   const auto empty = spreadStrip(kStripOutput, kStripAspect, 0, false);
   CHECK(empty.tiles.empty());
