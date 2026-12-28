@@ -34,6 +34,8 @@ track_layout = "global"
 | `numlock_toggle` | `true`     | Turn NumLock on for the first keyboard.                                                             |
 | `track_layout`   | `"global"` | `"global"` for one layout for the session, or `"window"` to remember the layout per focused window. |
 
+With per-window tracking, panels and their popups keep the current layout when they take focus.
+
 When none of `layout`, `variant`, `options`, and `model` is set:
 
 - Umbriel uses the keymap set with `localectl set-x11-keymap`, read at startup and on reload. Run `umbriel msg config-reload` after changing it.

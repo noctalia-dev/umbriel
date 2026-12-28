@@ -106,6 +106,9 @@ namespace umbriel {
     fx_effect_shader* backdrop = options.backdropEffect.empty()
         ? nullptr
         : effectRegistry().preset(options.backdropEffect, EffectKind::Backdrop);
+    const int frameTop = std::max(0, options.frameTop);
+    drawBox.y -= frameTop;
+    drawBox.height += frameTop;
     if (m_backdrop != nullptr && backdrop == nullptr) {
       wlr_scene_node_set_animation(&m_node->node, FX_SLOT_WINDOW, nullptr, nullptr);
       effectRegistry().removeInstance(m_node);
@@ -122,7 +125,7 @@ namespace umbriel {
     const bool want = (backdrop != nullptr || blur)
         && drawBox.width > 0
         && drawBox.height > 0
-        && (clientArea || surfaceOpacity < 1.0F || surfaceTransparent(surface, surfaceBox));
+        && (frameTop > 0 || clientArea || surfaceOpacity < 1.0F || surfaceTransparent(surface, surfaceBox));
     if (!want) {
       hide();
       return;
@@ -163,6 +166,8 @@ namespace umbriel {
     if (m_node->ignore_alpha != ignoreAlpha) {
       wlr_scene_blur_set_ignore_alpha(m_node, ignoreAlpha);
     }
+    const wlr_box titleBand{0, 0, drawBox.width, frameTop};
+    wlr_scene_blur_set_unmasked_box(m_node, frameTop > 0 ? &titleBand : nullptr);
 
     if (backdrop != nullptr && backdrop != m_backdrop) {
       const fx_animation_parameters parameters{};
@@ -183,7 +188,7 @@ namespace umbriel {
     }
     wlr_scene_buffer* shapeSource = wlr_scene_blur_get_transparency_mask_source(m_node);
     clipped_region frame{};
-    if (shapeSource != nullptr && !wlr_box_empty(&shapeSource->corner_box)) {
+    if (frameTop == 0 && shapeSource != nullptr && !wlr_box_empty(&shapeSource->corner_box)) {
       frame = {.area = shapeSource->corner_box, .corners = shapeSource->corners, .inside = true};
       int sourceX = 0;
       int sourceY = 0;
@@ -223,9 +228,13 @@ namespace umbriel {
         // ratio (animation scale, resized box) differs.
         pixman_region32_t mapped;
         pixman_region32_init(&mapped);
-        mapBlurRegionToNode(*clientRegion, clientBlur.source, drawBox.width, drawBox.height, &mapped);
+        mapBlurRegionToNode(*clientRegion, clientBlur.source, drawBox.width, drawBox.height - frameTop, &mapped);
+        pixman_region32_translate(&mapped, 0, frameTop);
         pixman_region32_intersect(&clip, &clip, &mapped);
         pixman_region32_fini(&mapped);
+      }
+      if (frameTop > 0) {
+        pixman_region32_union_rect(&clip, &clip, 0, 0, drawBox.width, frameTop);
       }
       wlr_scene_node_set_clip_region(&m_node->node, &clip);
       pixman_region32_fini(&clip);

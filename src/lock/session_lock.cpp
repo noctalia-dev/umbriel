@@ -239,7 +239,8 @@ namespace umbriel {
     }
     syncOutputPresentations();
     OutputPresentation* presentation = presentationFor(output.wlr());
-    if (presentation == nullptr || presentation->presented) {
+    // Keep the first secure commit. A host compositor may never present a later one that changes no pixels.
+    if (presentation == nullptr || presentation->presented || presentation->hasCommit) {
       return;
     }
     presentation->commitSeq = commitSeq;
@@ -408,6 +409,8 @@ namespace umbriel {
       wlr_scene_node_set_enabled(&m_sceneTree->node, true);
     }
     m_server->activateSessionLock(this);
+    // Activation can commit an output before the blank covers it. Only later commits prove the lock.
+    m_outputPresentations.clear();
     syncOutputPresentations();
     for (OutputPresentation& presentation : m_outputPresentations) {
       if (Output* output = m_server->outputFromWlr(presentation.output)) {
@@ -444,6 +447,7 @@ namespace umbriel {
 
     wlr_session_lock_v1_send_locked(m_lock);
     m_phase = Phase::Locked;
+    m_server->confirmSessionLock();
     if (m_hint != nullptr) {
       m_hint->setLocked(true);
     }
@@ -469,6 +473,11 @@ namespace umbriel {
 
   bool SessionLock::outputActive(const Output& output) const {
     const wlr_output* wlrOutput = output.wlr();
+    // The login compositor has no session to hide, so a display that cannot show frames must not block sign-in.
+    // A user's lock keeps waiting: that display may still show the desktop.
+    if (m_server->loginSession() && output.framesStalled()) {
+      return false;
+    }
     return output.desktopEnabled()
         && !output.dpmsOff()
         && wlrOutput != nullptr

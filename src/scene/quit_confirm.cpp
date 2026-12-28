@@ -1,11 +1,11 @@
 #include "scene/quit_confirm.h"
 
 #include "config/config.h"
+#include "core/color.h"
 #include "input/global_shortcuts_controller.h"
 #include "input/input_capture.h"
 #include "output/output.h"
 #include "scene/border_rect.h"
-#include "scene/color.h"
 #include "scene/text_buffer.h"
 #include "server/server.h"
 #include "wlr.h"
