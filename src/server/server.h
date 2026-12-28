@@ -521,6 +521,7 @@ namespace umbriel {
 
   private:
     bool startBackend();
+    void finishGreeterLayout();
     bool applyGreeterLayout(const GreeterLayout& layout);
     void inputCaptureStateChanged(bool active);
     void updateBackdrop();
@@ -844,6 +845,7 @@ namespace umbriel {
     bool m_stopping = false;
     bool m_loginSession = false;
     std::optional<GreeterLayout> m_greeterLayout;
+    wl_event_source* m_greeterLayoutIdle = nullptr;
     bool m_applicationScopesRequired = false;
     bool m_sessionShutdownAvailable = false;
     bool m_sessionExitRequested = false;

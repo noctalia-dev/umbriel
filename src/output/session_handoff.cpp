@@ -183,8 +183,10 @@ namespace umbriel {
   }
 
   void SessionHandoff::ready() {
-    reset();
+    // Keep the sealed public image for outputs created after hotplug or VT resume.
+    // prepareExit() releases it before requesting a fresh image.
     if (m_socket >= 0 && send(m_socket, "R", 1, MSG_NOSIGNAL) != 1) {
+      reset();
       close(std::exchange(m_socket, -1));
     }
   }

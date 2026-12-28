@@ -73,9 +73,14 @@ namespace umbriel {
     void placeStartupFrame(const wlr_output_state* pending = nullptr) const;
     void finishGreeterLayout(bool applied);
     wlr_scene_output* sceneOutput() const { return m_sceneOutput; }
-    // Create an opaque scene mask matching a pending configured state. The
-    // caller owns the returned node and must keep it through the commit.
-    wlr_scene_rect* createConfiguredFrameMask(const wlr_output_state& state) const;
+    struct FrameMaskDeleter {
+      wlr_scene_node* wallpaper = nullptr;
+      wlr_scene_node* backdrop = nullptr;
+      void operator()(wlr_scene_rect* mask) const;
+    };
+    using FrameMask = std::unique_ptr<wlr_scene_rect, FrameMaskDeleter>;
+    // Keep the opaque mask and any public wallpaper above it through the commit.
+    FrameMask createConfiguredFrameMask(const wlr_output_state& state) const;
     wlr_scene_tree* layerTree(uint32_t layer) const;
     // Popups stack above regular surfaces within the same shell layer.
     wlr_scene_tree* layerPopupTree(uint32_t layer) const;

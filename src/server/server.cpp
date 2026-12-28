@@ -829,6 +829,9 @@ namespace umbriel {
     if (m_sessionActive.link.next != nullptr) {
       wl_list_remove(&m_sessionActive.link);
     }
+    if (m_greeterLayoutIdle != nullptr) {
+      wl_event_source_remove(m_greeterLayoutIdle);
+    }
     if (m_cursor != nullptr) {
       m_cursor->finishToplevelDrag(false);
     }
@@ -1068,13 +1071,7 @@ namespace umbriel {
     }
     m_backendManager->markStarted();
     if (m_greeterLayout) {
-      const bool applied = applyGreeterLayout(*m_greeterLayout);
-      if (!applied) {
-        m_greeterLayout.reset();
-      }
-      for (const auto& output : m_outputs) {
-        output->finishGreeterLayout(applied);
-      }
+      finishGreeterLayout();
     }
     if (m_handoff.connected() && (!m_session->active || std::ranges::none_of(m_outputs, [](const auto& output) {
           return output->wlr() && output->wlr()->enabled;

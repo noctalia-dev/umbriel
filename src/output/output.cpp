@@ -330,8 +330,7 @@ namespace umbriel {
     }
     applyCursorConfig();
     m_desktopEnabled = m_server->initialOutputEnabled(*this);
-    // Only the initial backend scan has a guaranteed finishGreeterLayout() pass.
-    if (m_desktopEnabled && server.m_greeterLayout && !server.m_greeter.login()) {
+    if (m_desktopEnabled && server.m_greeterLayout) {
       const auto head = matchGreeterHead(*server.m_greeterLayout, identity(), output);
       m_pendingGreeterFrame = head && head->deferFirstFrame(*output, configuredPosition());
     }
@@ -969,6 +968,9 @@ namespace umbriel {
     if (m_pendingGreeterFrame && !applied && !applyOutputState()) {
       kLog.warn("output '{}': could not apply automatic login mode", m_output->name);
     }
+    if (m_pendingGreeterFrame && desktopEnabled()) {
+      wlr_output_schedule_frame(m_output);
+    }
     m_pendingGreeterFrame = false;
     placeStartupFrame();
   }
@@ -979,7 +981,14 @@ namespace umbriel {
     }
   }
 
-  wlr_scene_rect* Output::createConfiguredFrameMask(const wlr_output_state& state) const {
+  void Output::FrameMaskDeleter::operator()(wlr_scene_rect* mask) const {
+    if (wallpaper) {
+      wlr_scene_node_place_above(wallpaper, backdrop);
+    }
+    wlr_scene_node_destroy(&mask->node);
+  }
+
+  Output::FrameMask Output::createConfiguredFrameMask(const wlr_output_state& state) const {
     const wlr_box box = pendingSceneBox(*m_output, state, *m_sceneOutput);
     if (box.width <= 0 || box.height <= 0) {
       kLog.error("output '{}': configured frame has no secure logical extent", m_output->name);
@@ -994,7 +1003,16 @@ namespace umbriel {
     }
     wlr_scene_node_set_position(&mask->node, box.x, box.y);
     wlr_scene_node_raise_to_top(&mask->node);
-    return mask;
+    // Only the private login compositor may show the public image over a locked output.
+    auto* wallpaper = m_startupFrame.node;
+    if (wallpaper
+        && wallpaper->parent == mask->node.parent
+        && (!m_server->sessionLocked() || m_server->loginSession())) {
+      m_startupFrame.place(box);
+      wlr_scene_node_place_above(wallpaper, &mask->node);
+      return FrameMask(mask, FrameMaskDeleter{wallpaper, &m_server->m_backdrop->node});
+    }
+    return FrameMask(mask);
   }
 
   bool Output::applyConfiguredState(bool stageGeometry) {
@@ -1372,7 +1390,7 @@ namespace umbriel {
       return FormatCommitResult::Retry;
     }
 
-    wlr_scene_rect* secureMask = nullptr;
+    FrameMask secureMask;
     const bool unbound = wlr_output_layout_get(m_server->outputLayout(), m_output) == nullptr;
     if (stageGeometry && (m_server->sessionLocked() || unbound)) {
       // An unbound scene output still samples the scene origin, and a
@@ -1386,10 +1404,6 @@ namespace umbriel {
       }
     }
 
-    if (m_startupFrame.node && secureMask && m_startupFrame.node->parent == secureMask->node.parent) {
-      placeStartupFrame(&frameState);
-      wlr_scene_node_place_above(m_startupFrame.node, &secureMask->node);
-    }
     const int captureLocks = externalRenderLocks();
     wlr_scene_output_state_options sceneOptions{};
     sceneOptions.defer_scratch_retirement = shouldDeferScratchRetirement();
@@ -1412,12 +1426,7 @@ namespace umbriel {
           return wlr_output_commit_state(m_output, &pending);
         }
     );
-    if (secureMask != nullptr) {
-      if (m_startupFrame.node && m_startupFrame.node->parent == secureMask->node.parent) {
-        wlr_scene_node_place_above(m_startupFrame.node, &m_server->m_backdrop->node);
-      }
-      wlr_scene_node_destroy(&secureMask->node);
-    }
+    secureMask.reset();
     const bool commitAttempted =
         commitResult == RenderedStateCommitResult::Committed || commitResult == RenderedStateCommitResult::CommitFailed;
     const bool commitOk = commitResult == RenderedStateCommitResult::Committed;
@@ -2460,6 +2469,9 @@ namespace umbriel {
     }
     if (m_server->m_handoff.connected() && m_server->m_sessionExitRequested) {
       (void)advanceHandoff();
+      return;
+    }
+    if (m_pendingGreeterFrame) {
       return;
     }
     const OutputFrameScope frameScope(*m_server);

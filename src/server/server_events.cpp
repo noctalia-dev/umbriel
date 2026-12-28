@@ -925,9 +925,22 @@ namespace umbriel {
       m_ipc->cancelOutputPreview();
     }
     m_outputs.push_back(std::make_unique<Output>(*this, output));
-    // DRM can recreate the outputs on VT resume. Revalidate the full set before restoring the login layout.
-    if (m_greeterLayout && m_greeter.login()) {
-      applyGreeterLayout(*m_greeterLayout);
+    // DRM reports resumed connectors one at a time. Validate the whole batch before the first frame.
+    if (m_greeterLayout && m_greeter.login() && !m_greeterLayoutIdle) {
+      m_greeterLayoutIdle = wl_event_loop_add_idle(
+          wl_display_get_event_loop(m_display),
+          [](void* data) {
+            auto* server = static_cast<Server*>(data);
+            server->m_greeterLayoutIdle = nullptr;
+            if (!server->stopping()) {
+              server->finishGreeterLayout();
+            }
+          },
+          this
+      );
+      if (!m_greeterLayoutIdle) {
+        finishGreeterLayout();
+      }
     }
     reconcileDeclaredWorkspaces();
     scheduleDisplacedViewRestore();

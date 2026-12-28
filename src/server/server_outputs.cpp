@@ -1626,6 +1626,17 @@ namespace umbriel {
     wlr_output_manager_v1_set_configuration(m_outputManager, cfg);
   }
 
+  void Server::finishGreeterLayout() {
+    const bool applied = applyGreeterLayout(*m_greeterLayout);
+    // A partial reconnect can still be followed by the remaining outputs.
+    if (!applied && !m_greeter.login()) {
+      m_greeterLayout.reset();
+    }
+    for (const auto& output : m_outputs) {
+      output->finishGreeterLayout(applied);
+    }
+  }
+
   bool Server::applyGreeterLayout(const GreeterLayout& layout) {
     if (layout.size() != m_outputs.size()) {
       return false;
@@ -1761,14 +1772,7 @@ namespace umbriel {
       wlr_output_state_set_enabled(&states[i].base, false);
     }
 
-    struct SceneRectDestroy {
-      void operator()(wlr_scene_rect* rect) const {
-        if (rect != nullptr) {
-          wlr_scene_node_destroy(&rect->node);
-        }
-      }
-    };
-    std::vector<std::unique_ptr<wlr_scene_rect, SceneRectDestroy>> configuredFrameMasks;
+    std::vector<Output::FrameMask> configuredFrameMasks;
     const auto buildSceneStates = [this, &configuredFrameMasks](
                                       wlr_output_swapchain_manager& manager, wlr_backend_output_state* pending,
                                       size_t pendingLen
@@ -1783,11 +1787,10 @@ namespace umbriel {
                                                                                          : pending[i].output->enabled;
         const bool unbound = wlr_output_layout_get(m_outputLayout, pending[i].output) == nullptr;
         if (enabled && (m_sessionLocked || unbound)) {
-          wlr_scene_rect* mask = output->createConfiguredFrameMask(pending[i].base);
-          if (mask == nullptr) {
+          configuredFrameMasks.push_back(output->createConfiguredFrameMask(pending[i].base));
+          if (!configuredFrameMasks.back()) {
             return false;
           }
-          configuredFrameMasks.emplace_back(mask);
         } else if (enabled && loginSession()) {
           // The first frame at the new scale is rendered before the layout changes.
           output->placeStartupFrame(&pending[i].base);
