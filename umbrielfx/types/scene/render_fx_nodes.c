@@ -110,8 +110,7 @@ static void collect_blur_mask_buffer(struct wlr_scene_buffer* buffer, int sx, in
 
 // Narrows the opaque cover to the pixels the mask passes for certain. The mask draws apply the blur's clipped
 // region, whose anti-aliased rounded edge can drop a covered pixel below the threshold: only the part of the clip
-// that the edge leaves at full coverage counts, which excludes a square at each corner. Smooth corners bend the edge
-// up to FX_SMOOTH_CORNER_EXTENT times the radius, clamped to half the shorter side.
+// that the edge leaves at full coverage counts, which excludes a square at each corner.
 static void blur_mask_pass_region(
     pixman_region32_t* pass, const pixman_region32_t* cover, const struct clipped_fregion* clipped_region
 ) {
@@ -130,8 +129,7 @@ static void blur_mask_pass_region(
   pixman_region32_intersect_rect(pass, pass, area->x, area->y, area->width, area->height);
   const struct fx_corner_fradii* c = &clipped_region->corners;
   const float radius = fmaxf(fmaxf(c->top_left, c->top_right), fmaxf(c->bottom_left, c->bottom_right));
-  const float half_min = fminf(area->width, area->height) * 0.5f;
-  const int r = ceilf(fminf(radius * (float)FX_SMOOTH_CORNER_EXTENT, half_min));
+  const int r = fx_smooth_corner_extent((int)ceilf(radius), area->width, area->height);
   if (r <= 0) {
     return;
   }

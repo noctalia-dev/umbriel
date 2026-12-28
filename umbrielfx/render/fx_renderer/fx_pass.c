@@ -797,9 +797,7 @@ static const struct wlr_render_pass_impl render_pass_impl = {
 //
 // Only the rectangles of `area` are cleared: the masked draw tests the
 // stencil nowhere else, and every mask clears the pixels it tests before it
-// writes, so values another mask left outside them are never read. Clearing
-// the whole target instead costs a full-target stencil write for every blur
-// node in every frame, whatever the damage.
+// writes, so values another mask left outside them are never read.
 static bool stencil_mask_init(struct fx_gles_render_pass* pass, const pixman_region32_t* area) {
   if (!fx_framebuffer_ensure_stencil(pass->buffer)) {
     return false;
