@@ -3805,6 +3805,10 @@ static const struct render_list_entry* scene_output_covered_bottom(
     pixman_region32_copy(&visible, &entry->node->visible);
     pixman_region32_translate(&visible, -data->logical.x, -data->logical.y);
     logical_to_buffer_coords(&visible, data, false);
+    if (scene_presentation_transform(entry->node).active) {
+      // The visible region encloses a clip's fractional edge; the blur stops at the pixel that edge rounds to.
+      scene_presentation_clip(entry->node, data, &visible);
+    }
     pixman_region32_intersect(&solid, &solid, &visible);
     blur_mask_solid_region(entry, data, &solid);
     pixman_region32_union(covered, covered, &solid);

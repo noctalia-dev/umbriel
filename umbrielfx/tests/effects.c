@@ -3095,7 +3095,7 @@ static bool test_blur_covered_bottom(struct fixture* fixture) {
     float scale;
     enum wl_output_transform transform;
     int radius;
-    bool linear, live, translucent, masked;
+    bool linear, live, translucent, masked, clipped;
   } cases[] = {
       {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, false, false, false, false},
       {4.0f / 3.0f, WL_OUTPUT_TRANSFORM_90, 1, false, false, false, false},
@@ -3104,6 +3104,7 @@ static bool test_blur_covered_bottom(struct fixture* fixture) {
       {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, false, false, true, false},
       {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, false, false, false, true},
       {4.0f / 3.0f, WL_OUTPUT_TRANSFORM_270, 1, false, false, false, true},
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, false, false, false, false, true},
   };
   const float wallpaper[4] = {0.2f, 0.6f, 0.9f, 1}, mark[4] = {0.9f, 0.3f, 0.1f, 1}, stale[4] = {0.9f, 0.9f, 0, 0.9f};
   struct wlr_color_transform* transform =
@@ -3129,6 +3130,10 @@ static bool test_blur_covered_bottom(struct fixture* fixture) {
     wlr_scene_blur_set_should_only_blur_bottom_layer(blur, true);
     wlr_scene_blur_set_corner_radius(blur, cases[i].radius);
     wlr_scene_blur_set_alpha(blur, cases[i].translucent ? 0.5f : 1.0f);
+    if (cases[i].clipped) {
+      // The clip travels with the window, so its edges land between pixels too.
+      wlr_scene_tree_set_clip(window, &(struct wlr_box){3, 0, 5, 10});
+    }
     if (cases[i].masked) {
       // The window shows on its left half only, and says so. Stretched content fades out over several pixels.
       const int size = cases[i].radius > 0 ? 2 : 10;
