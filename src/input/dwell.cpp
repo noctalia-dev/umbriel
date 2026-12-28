@@ -251,7 +251,7 @@ namespace umbriel {
       return DwellVisualState{.dwellProgress = progress, .clickedProgress = 0.0F};
     }
     case DwellPhase::ClickFeedback: {
-      const double totalMs = static_cast<double>(kDwellClickFeedbackDuration.count());
+      const auto totalMs = static_cast<double>(kDwellClickFeedbackDuration.count());
       const float progress = static_cast<float>(std::clamp(elapsedMs / totalMs, 0.0, 1.0));
       return DwellVisualState{.dwellProgress = 1.0F, .clickedProgress = progress};
     }
