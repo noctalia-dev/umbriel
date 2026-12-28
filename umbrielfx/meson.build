@@ -391,6 +391,7 @@ if build_tests
     'capture-exclusion',
     'in-place-shape',
     'corner-shape',
+    'rounded-texture',
     'output-effects',
     'audio-spectrum',
   ]
