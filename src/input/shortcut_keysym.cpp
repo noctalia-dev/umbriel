@@ -5,6 +5,7 @@ extern "C" {
 #include <wlr/types/wlr_keyboard.h>
 }
 
+#include <algorithm>
 #include <cstdint>
 #include <linux/input-event-codes.h>
 
@@ -29,12 +30,9 @@ namespace umbriel {
           static_cast<xkb_keycode_t>(KEY_A) + 8,
           static_cast<xkb_keycode_t>(KEY_Z) + 8,
       };
-      for (const xkb_keycode_t keycode : probes) {
-        if (!isPrintableAscii(levelZeroKeysym(keymap, keycode, layout))) {
-          return false;
-        }
-      }
-      return true;
+      return std::ranges::all_of(probes, [&](xkb_keycode_t keycode) {
+        return isPrintableAscii(levelZeroKeysym(keymap, keycode, layout));
+      });
     }
 
   } // namespace

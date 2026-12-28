@@ -47,7 +47,6 @@ namespace umbriel {
     wl_signal_add(&device->events.destroy, &m_destroy);
   }
   void Keyboard::applyConfig() {
-    m_shortcutKeymap = nullptr;
     cancelRepeat();
     if (m_virtual) {
       return;
@@ -339,16 +338,9 @@ namespace umbriel {
     int nsyms = xkb_state_key_get_syms(m_keyboard->xkb_state, keycode, &syms);
     xkb_keymap* keymap = xkb_state_get_keymap(m_keyboard->xkb_state);
     const xkb_layout_index_t layout = xkb_state_key_get_layout(m_keyboard->xkb_state, keycode);
-    if (keymap != m_shortcutKeymap) {
-      m_shortcutKeymap = keymap;
-      const ShortcutLayouts layouts = shortcutLayouts(keymap);
-      m_layoutHasAsciiLetters = layouts.ascii;
-      m_shortcutReferenceLayout = layouts.reference;
-    }
-    const bool activeLayoutAscii = layout < m_layoutHasAsciiLetters.size() && m_layoutHasAsciiLetters[layout] != 0;
-    const xkb_keysym_t physicalSym = !activeLayoutAscii && m_shortcutReferenceLayout != XKB_LAYOUT_INVALID
-        ? physicalShortcutKeysym(keymap, keycode, m_shortcutReferenceLayout)
-        : XKB_KEY_NoSymbol;
+    const ShortcutLayouts layouts = shortcutLayouts(keymap);
+    const xkb_keysym_t physicalSym =
+        layouts.asciiAt(layout) ? XKB_KEY_NoSymbol : physicalShortcutKeysym(keymap, keycode, layouts.reference);
     const uint32_t rawSym = physicalSym != XKB_KEY_NoSymbol ? static_cast<uint32_t>(physicalSym)
                                                             : rawShortcutKeysym(keymap, keycode, layout);
     std::array<xkb_keysym_t, 8> physicalMatchSyms{};
