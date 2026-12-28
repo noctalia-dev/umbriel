@@ -1,9 +1,9 @@
 #include "scene/cheatsheet.h"
 
 #include "config/config.h"
+#include "core/color.h"
 #include "scene/border_rect.h"
 #include "scene/cheatsheet_rows.h"
-#include "scene/color.h"
 #include "scene/text_buffer.h"
 #include "server/server.h"
 #include "wlr.h"

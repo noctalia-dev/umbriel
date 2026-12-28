@@ -99,7 +99,7 @@ namespace umbriel {
     // wlroots emits drop only for an accepted offer; the focus may be a subsurface of the target window. The drop
     // focus, not hover policy, decides which window gets the keyboard.
     if (View* target = View::fromSurface(wlr_surface_get_root_surface(m_seat->drag->focus))) {
-      m_server->focusView(target, FocusReason::DragDrop);
+      m_server->focus().focusView(target, FocusReason::DragDrop);
     }
   }
 
@@ -281,7 +281,7 @@ namespace umbriel {
     }
     wlr_keyboard* keyboard = wlr_seat_get_keyboard(m_seat);
     if (client == nullptr
-        || client == m_seat->keyboard_state.focused_client
+        || (client == m_seat->keyboard_state.focused_client && (clear || pointerDrag(m_seat) == nullptr))
         || (!clear && (keyboard == nullptr || keyboard->keymap == nullptr))) {
       return;
     }
@@ -392,7 +392,7 @@ namespace umbriel {
     m_dragDestroy.link.prev = nullptr;
     m_toplevelDrags->finish();
     m_server->cursor()->handleDataDragEnded();
-    m_server->restoreActivatedViewKeyboardFocus();
+    m_server->focus().restoreActivatedViewKeyboardFocus();
   }
 
 } // namespace umbriel

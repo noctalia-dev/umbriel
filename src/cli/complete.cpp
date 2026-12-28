@@ -24,7 +24,7 @@ namespace umbriel {
     struct ArgState {
       std::vector<std::string_view> positional;
       // Every complete argument word, including the flag words and values that `positional` drops.
-      size_t words = 0;
+      std::span<const std::string> words;
       std::string_view pendingFlag;
       unsigned seenFlags = 0;
       // A word the grammar refuses leaves no completable position, because the parser rejects the whole argument list.
@@ -35,7 +35,7 @@ namespace umbriel {
     // starting with "--" is a flag, as it is for `splitActionWords`; one the action does not accept rejects the list.
     ArgState scanArgs(std::span<const std::string> words, unsigned allowed) {
       ArgState state;
-      state.words = words.size();
+      state.words = words;
       for (size_t index = 0; index < words.size(); ++index) {
         const std::string_view word{words[index]};
         if (!word.starts_with("--")) {
@@ -309,10 +309,109 @@ namespace umbriel {
       }
     }
 
+    CompletionOutcome completeScreenshotArguments(
+        const ActionSpec& spec, std::span<const std::string> words, std::string_view partial,
+        const CompletionValues& values, const CompletionSink& sink
+    ) {
+      const auto emit = [&](std::string_view value, std::string_view description) {
+        if (value.starts_with(partial)) {
+          sink(value, description);
+        }
+      };
+      ScreenshotArg arg;
+      for (size_t i = 0; i < words.size(); ++i) {
+        const std::string& word = words[i];
+        const bool last = i + 1 == words.size();
+        bool on = true;
+        if (word.empty()) {
+          return CompletionOutcome::Candidates;
+        }
+        if (word == kScreenshotPickWord) {
+          if (std::exchange(arg.pick, true)) {
+            return CompletionOutcome::Candidates;
+          }
+        } else if (word == kScreenshotPipeWord) {
+          if (!arg.pipe.empty()) {
+            return CompletionOutcome::Candidates;
+          }
+          if (last) {
+            return CompletionOutcome::DelegateCommand;
+          }
+          arg.pipe = words[++i];
+          if (arg.pipe.empty()) {
+            return CompletionOutcome::Candidates;
+          }
+        } else if (const auto* option = findScreenshotOption(word, on)) {
+          if (arg.value(option->option) != nullptr) {
+            return CompletionOutcome::Candidates;
+          }
+          if (option->kind == ScreenshotOptionSpec::Kind::Switch) {
+            arg.options.push_back({option->option, on ? "true" : "false"});
+          } else if (!last) {
+            arg.options.push_back({option->option, words[++i]});
+            if (words[i].empty()) {
+              return CompletionOutcome::Candidates;
+            }
+          } else if (option->option == ScreenshotOption::Directory) {
+            return CompletionOutcome::Delegate;
+          } else if (option->option == ScreenshotOption::PipeCommand) {
+            return CompletionOutcome::DelegateCommand;
+          } else {
+            if (option->kind == ScreenshotOptionSpec::Kind::Format) {
+              for (const std::string_view format : kScreenshotFormats) {
+                emit(format, "format");
+              }
+            }
+            return CompletionOutcome::Candidates;
+          }
+        } else if (word.starts_with("--") || !arg.output.empty()) {
+          return CompletionOutcome::Candidates;
+        } else {
+          arg.output = word;
+        }
+      }
+      const bool targeted = spec.argKind == ActionArgKind::ScreenshotOutput;
+      if (screenshotArgError(spec.action, arg) != nullptr || (!targeted && !arg.output.empty())) {
+        return CompletionOutcome::Candidates;
+      }
+      if (!isFlagWord(partial)) {
+        if (targeted && arg.output.empty() && !arg.pick) {
+          for (const std::string& output : values.outputs.items()) {
+            if (!output.starts_with("--")) {
+              emit(output, "output");
+            }
+          }
+        }
+        return CompletionOutcome::Candidates;
+      }
+      if (targeted && arg.output.empty() && !arg.pick) {
+        emit(kScreenshotPickWord, "Click the output to capture");
+      }
+      const auto delivers = [](const ScreenshotArg::Option& given) {
+        return screenshotOptionSpecs()[static_cast<size_t>(given.option)].scope != ScreenshotOptionSpec::Scope::Capture;
+      };
+      if (arg.pipe.empty() && std::ranges::none_of(arg.options, delivers)) {
+        emit(kScreenshotPipeWord, "Send the PNG to a command");
+      }
+      for (const auto& option : screenshotOptionSpecs()) {
+        if (arg.value(option.option) != nullptr || !screenshotOptionAllowed(option, spec.action, arg)) {
+          continue;
+        }
+        emit(std::format("--{}", option.name), option.summary);
+        if (option.kind == ScreenshotOptionSpec::Kind::Switch) {
+          emit(std::format("--no-{}", option.name), option.summary);
+        }
+      }
+      return CompletionOutcome::Candidates;
+    }
+
     CompletionOutcome completeActionArguments(
         const ActionSpec& spec, const ArgState& args, std::string_view partial, const CompletionValues& values,
         const CompletionSink& sink
     ) {
+      if (spec.argKind == ActionArgKind::Screenshot || spec.argKind == ActionArgKind::ScreenshotOutput) {
+        return completeScreenshotArguments(spec, args.words, partial, values, sink);
+      }
       std::vector<std::string_view> emitted;
       auto emit = uniqueSink(partial, emitted, sink);
       auto emitAll = [&](const std::vector<std::string>& list, std::string_view description) {
@@ -354,9 +453,6 @@ namespace umbriel {
         }
         if (!args.pendingFlag.empty()) {
           const unsigned pending = actionFlagMask(args.pendingFlag);
-          if (pending == kActionFlagPipe) {
-            return CompletionOutcome::DelegateCommand;
-          }
           if (pending == kActionFlagOutput) {
             emitAll(values.outputs.items(), "output");
           } else if (pending == kActionFlagWindow) {
@@ -366,9 +462,6 @@ namespace umbriel {
         }
         if (isFlagWord(partial)) {
           const unsigned flags = actionAllowedFlags(spec.argKind);
-          if ((flags & kActionFlagPipe) != 0 && (args.seenFlags & kActionFlagPipe) == 0) {
-            emit(kActionFlagPipeWord, "send PNG to a command");
-          }
           const bool outputReachable = !workspaceIndex.has_value() || workspaceByIndex;
           if ((flags & kActionFlagOutput) != 0 && (args.seenFlags & kActionFlagOutput) == 0 && outputReachable) {
             emit(kActionFlagOutputWord, "target output");
@@ -410,7 +503,7 @@ namespace umbriel {
       case ActionArgKind::Command:
         // `spawn`'s tail is a shell command line: the first word is a command name, the rest are its arguments.
         // The count is every tail word, because a command name may begin with `--` as `positional` would not.
-        return args.words == 0 ? CompletionOutcome::DelegateCommand : CompletionOutcome::Delegate;
+        return args.words.empty() ? CompletionOutcome::DelegateCommand : CompletionOutcome::Delegate;
       case ActionArgKind::Submap:
         if (index == 0) {
           // A submap name must pass the parser's own validator, and one beginning with `--` is a flag word instead.

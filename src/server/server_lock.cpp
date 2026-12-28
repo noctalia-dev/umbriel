@@ -132,7 +132,7 @@ namespace umbriel {
       m_overlays->hideForLock();
       m_cursor->resetMode();
       m_cursor->clearConstraint();
-      clearNormalFocus();
+      m_focus.clearNormalFocus();
       updateIdleInhibit();
     }
 
@@ -166,7 +166,7 @@ namespace umbriel {
     // is what makes unlocking on an empty workspace stay there.
     Output* output = m_lockFocusOutput.empty() ? nullptr : outputFromName(m_lockFocusOutput);
     m_lockFocusOutput.clear();
-    refocus(output);
+    m_focus.refocus(output);
     setLockState(LockState::Unlocked);
   }
 

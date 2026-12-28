@@ -402,6 +402,8 @@ fractional_client = executable(
     legacy_decoration_client_c,
     xdg_decoration_client_h,
     xdg_decoration_client_c,
+    xdg_foreign_client_h,
+    xdg_foreign_client_c,
   ],
   dependencies: [wayland_client_dep],
 )

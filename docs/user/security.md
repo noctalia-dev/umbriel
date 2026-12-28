@@ -16,6 +16,10 @@ You can still run an independent `ext-session-lock-v1` locker when there is no m
 
 `umbriel --greeter /absolute/path/to/pollen-greeter` is a separate login compositor for [greetd](getting-started.md#login-with-greetd), not a lock for an existing desktop. It requires `GREETD_SOCK`, reads no desktop configuration and accepts no startup commands or overrides. It exposes no public Wayland or Umbriel socket and starts no desktop services, Xwayland or global shortcuts. When the private client disconnects, the login compositor exits instead of restarting it. Only greetd starts the authenticated session.
 
+The login compositor keeps an active display mode when the monitor still advertises it, with the preferred mode as a fallback. It keeps diagnostics off the login terminal. Redirect standard error to a log or the journal to inspect startup. On a normal shutdown, Umbriel presents a black frame on each active display before handing it back. The login manager or session controller can still bring up the text console between sessions.
+
+For a saved display layout, the login manager can set `UMBRIEL_GREETER_OUTPUTS` to an absolute path to a root-owned TOML snapshot before starting the login compositor. The file must be a regular file, at most 64 KiB, with no group or other write access. Use one `[[display]]` table per connected monitor. Each table contains the connector `name`, `monitor` (the `config_name` from `umbriel outputs --json`, or an empty string), `enabled`, pixel `width` and `height`, `refresh_mhz`, logical `x` and `y`, `scale` and the Wayland `transform` number (0 to 7). The login compositor ignores the snapshot if monitors or advertised timings no longer match, the data is invalid or all displays would be disabled. It reads the layout once before starting the private client.
+
 ## X11 desktop input
 
 X11 applications can request control of the pointer and keyboard through XTest. Steam uses this for its desktop controller mappings. Umbriel receives these requests through its native EIS backend and asks for permission before allowing desktop input.
@@ -117,6 +121,8 @@ Restricted clients retain the protocols needed for ordinary windows, rendering, 
 Trusted host services such as xdg-desktop-portal can mediate privileged operations for a sandboxed application.
 
 Any application running as your user on the ordinary Wayland socket can request screenshots through `umbriel_screen_capture_manager_v1` without a prompt. Umbriel sends the result only to the client that requested it. Once the session is fully locked, these clients can still request [output screenshots](actions.md#screenshots). The image contains only the lock screen, including any information the locker displays. Window capture and interactive selection remain blocked.
+
+One application at a time can also receive the captures started by your own screenshot shortcuts, through `umbriel_screenshot_handler_v1`. The first to ask keeps the role until it disconnects, and Umbriel logs the process ID of each accepted or refused application. The role is exclusive but does not verify which application holds it. Sandboxed applications can never use it, even with a rule below.
 
 New protocols remain hidden from restricted clients until they receive a security review.
 

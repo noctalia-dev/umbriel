@@ -71,6 +71,117 @@ UMBRIEL_TEST(previewGridPreservesFractionalGeometry) {
   CHECK_EQ(offset.step(true), offset.width + offset.gap);
 }
 
+UMBRIEL_TEST(previewEndpointsAlignOpposingEdgesOnTheOutputGrid) {
+  const auto projection = projectionForAxis(false);
+  // Local x edges 1 and 4 map to pixels 2 and 6. Rounding the width alone gives 5.
+  const auto box = umbriel::alignPreviewBox(projection, {1708, -1066, 3, 3});
+  CHECK_NEAR(box.x, 1707 + 2 / kScale, 0.000001);
+  CHECK_NEAR(box.y, -1067 + 2 / kScale, 0.000001);
+  CHECK_NEAR(box.width, 4 / kScale, 0.000001);
+  CHECK_NEAR(box.height, 4 / kScale, 0.000001);
+
+  const auto full = umbriel::alignPreviewBox(projection, backgroundBox(projection));
+  CHECK_NEAR(full.width * kScale, 2560, 0.000001);
+  CHECK_NEAR(full.height * kScale, 1600, 0.000001);
+  const auto tiny = umbriel::alignPreviewBox(projection, {1707, -1067, 0.1, 0.1});
+  CHECK_NEAR(tiny.width * kScale, 1, 0.000001);
+  CHECK_NEAR(tiny.height * kScale, 1, 0.000001);
+}
+
+UMBRIEL_TEST(previewRetargetPreservesFractionalPresentationAcrossOutputs) {
+  const umbriel::PreviewProjection source{.outputBox = {0, 0, 1707, 1067}, .outputScale = 2.0};
+  const auto from = umbriel::alignPreviewBox(source, {10.5, 30, 100, 50});
+  const auto to = umbriel::alignPreviewBox(projectionForAxis(false), {1708, -1066, 3, 3});
+  const auto current = umbriel::interpolatePreviewBox(from, to, 0.25);
+  CHECK_NEAR(current.x, 10.5 * 0.75 + (1707 + 2 / kScale) * 0.25, 0.000001);
+  CHECK_NEAR(current.y + current.height, 80 * 0.75 - 1063 * 0.25, 0.000001);
+
+  const auto reversed = umbriel::interpolatePreviewBox(current, from, 0.0);
+  CHECK_EQ(reversed.x, current.x);
+  CHECK_EQ(reversed.width, current.width);
+  const auto halfway = umbriel::interpolatePreviewBox(current, from, 0.5);
+  CHECK_NEAR(halfway.x, (current.x + from.x) / 2, 0.000001);
+}
+
+UMBRIEL_TEST(switcherFillSettlesWithItsTileAtFractionalScale) {
+  const wlr_box tile{0, 0, 220, 140};
+  const wlr_fbox target{100, 100, 220, 140};
+  const auto fill = umbriel::alignPreviewChild(tile, target, kScale, {3, 3, 214, 134});
+  // Three logical pixels land on a half-pixel boundary. Approaching from either direction
+  // must leave the same inner edges once the tile is within its final half pixel.
+  for (const double delta : {-0.49, 0.0, 0.49}) {
+    CHECK_EQ(std::lround(fill.x * kScale + delta), 5L);
+    CHECK_EQ(std::lround((fill.x + fill.width) * kScale + delta), 326L);
+  }
+}
+
+UMBRIEL_TEST(spreadFrameTailRespectsTheApproachSideOfTheRoundingBoundary) {
+  // A frame edge at 10.6 has only 0.1 pixel to spare when arriving from below.
+  const double travel = umbriel::previewRoundingTravel(0, 10.6);
+  CHECK(0.02 * travel > 0.5);
+  CHECK(0.005 * travel < 0.5);
+  CHECK(!std::isfinite(umbriel::previewRoundingTravel(0, 10.5)));
+  CHECK(std::isfinite(umbriel::previewRoundingTravel(20, 10.5)));
+  CHECK_EQ(umbriel::previewRoundingTravel(10.5, 10.5), 0.0);
+}
+
+UMBRIEL_TEST(previewSpringTailWaitsForTheResizingFarEdge) {
+  const auto projection = projectionForAxis(false);
+  const wlr_fbox from{1707.25, -1067, 100.5, 90}; // An in-flight retarget, not on the destination grid.
+  const auto to = umbriel::alignPreviewBox(projection, {1907, -1067, 300, 90});
+  const double steps = std::ceil(umbriel::previewEdgeTravel(from, to, kScale));
+  umbriel::AnimatedValue motion{0.0};
+  motion.retargetSpring(1.0, 3.0, 1800.0);
+  const double start = 1000.0;
+  motion.seedStartMsec(start);
+  bool finished = false;
+  for (int frame = 1; frame <= 2 * kRefreshHz && motion.animating(); ++frame) {
+    CHECK(motion.tick(start + frame * 1000.0 / kRefreshHz));
+    const auto presented = umbriel::interpolatePreviewBox(from, to, motion.current());
+    if (motion.finishQuantizedSpringTail(steps)) {
+      CHECK(physicalEdges(projection, presented) == physicalEdges(projection, to));
+      finished = true;
+    }
+  }
+  CHECK(finished);
+}
+
+UMBRIEL_TEST(spreadWallpaperCoversFractionalInsetsWithoutCroppingTheDesktop) {
+  const auto projection = projectionForAxis(false);
+  const auto desktop = umbriel::alignPreviewBox(projection, backgroundBox(projection));
+  const auto full = umbriel::spreadWallpaperCover(projection, projection.outputBox, desktop);
+  CHECK_NEAR(full.width, kOutputWidth, 0.000001);
+  CHECK_NEAR(full.height, kOutputHeight, 0.000001);
+
+  // A side strip makes the inset narrower. The crop must be centered after the parent transform.
+  const wlr_fbox inset{0, 0, 1000 / kScale, 750 / kScale};
+  const wlr_box local{0, 0, 667, 500};
+  const auto cover = umbriel::spreadWallpaperCover(projection, local, inset);
+  const double pixelsPerUnit = inset.width * kScale / local.width;
+  CHECK_NEAR(cover.x * pixelsPerUnit, -100.0, 0.000001);
+  CHECK_NEAR(cover.width * pixelsPerUnit, 1200.0, 0.000001);
+  CHECK_NEAR(cover.y, 0.0, 0.000001);
+  CHECK_NEAR(cover.height, local.height, 0.000001);
+
+  const auto crop = umbriel::previewSourceCrop(cover, local, WL_OUTPUT_TRANSFORM_90);
+  CHECK_NEAR(crop.x, 0.0, 0.000001);
+  CHECK_NEAR(crop.y, 1.0 / 12.0, 0.000001);
+  CHECK_NEAR(crop.width, 1.0, 0.000001);
+  CHECK_NEAR(crop.height, 5.0 / 6.0, 0.000001);
+}
+
+UMBRIEL_TEST(spreadWallpaperCropClampsFloatingPointUndershoot) {
+  const wlr_box viewport{0, 0, 1819, 1023};
+  // Cover fitting can undershoot the viewport by one ULP on the fitted axis.
+  const double height = std::nextafter(1023.0, 0.0);
+  const wlr_fbox cover{-0.125, (viewport.height - height) / 2.0, viewport.width + 0.25, height};
+  const auto crop = umbriel::previewSourceCrop(cover, viewport, WL_OUTPUT_TRANSFORM_NORMAL);
+  CHECK_EQ(crop.y, 0.0);
+  CHECK_EQ(crop.height, 1.0);
+  CHECK_NEAR(crop.x, 0.125 / cover.width, 0.000000001);
+  CHECK_NEAR(crop.width, viewport.width / cover.width, 0.000000001);
+}
+
 UMBRIEL_TEST(overviewZoomReachesEveryPhysicalPixel) {
   // 4K at 150%: changing zoom by 1/1920 moves each horizontal preview edge
   // by exactly one physical pixel.

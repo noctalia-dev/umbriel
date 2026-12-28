@@ -227,6 +227,15 @@ namespace umbriel::shellMaterial {
     }
   } // namespace
 
+  Body Body::onOutlineGrid() const {
+    Body box = *this;
+    box.left = fixed(left) / kUnits;
+    box.top = fixed(top) / kUnits;
+    box.right = fixed(right) / kUnits;
+    box.bottom = fixed(bottom) / kUnits;
+    return box;
+  }
+
   bool touches(const Body& a, const Body& b) {
     if (a.left >= a.right || a.top >= a.bottom || b.left >= b.right || b.top >= b.bottom) {
       return false;

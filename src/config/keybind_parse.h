@@ -242,11 +242,61 @@ namespace umbriel {
   };
 
   // Action payloads. Exactly one is valid for a given action, so they live in a variant.
+  enum class ScreenshotOption : uint8_t {
+    FreezeScreen,
+    ConfirmRegion,
+    RememberLastRegion,
+    ShowCursor,
+    Annotate,
+    SkipAnnotateOnCopySave,
+    SaveToFile,
+    CopyToClipboard,
+    PipeToCommand,
+    PipeCommand,
+    Directory,
+    FilenamePattern,
+    AppendModeSuffix,
+    Format,
+    Quality,
+  };
+
+  struct ScreenshotOptionSpec {
+    enum class Kind : uint8_t { Switch, Text, Format, Quality };
+    // Capture options shape the capture itself. Umbriel or a shell can deliver; only a shell has the rest.
+    enum class Scope : uint8_t { Capture, Deliver, Shell };
+    ScreenshotOption option;
+    // Follows `--`, and `--no-` for a switch. With underscores it is the IPC field.
+    std::string_view name;
+    std::string_view value;
+    std::string_view summary;
+    Kind kind;
+    Scope scope;
+    bool regionOnly = false;
+  };
+  std::span<const ScreenshotOptionSpec> screenshotOptionSpecs();
+  inline constexpr std::array<std::string_view, 4> kScreenshotFormats{"png", "jpeg", "webp", "jxl"};
+
   struct ScreenshotArg {
+    struct Option {
+      ScreenshotOption option;
+      // "true" or "false" for a switch.
+      std::string value;
+      bool operator==(const Option&) const = default;
+    };
+
     std::string output;
     std::string pipe;
-    bool valid() const {
-      return !pipe.contains('\0') && (pipe.empty() || pipe.find_first_not_of(" \t\r\n") != std::string::npos);
+    bool pick = false;
+    // Only the options given, so the rest keep their configured values.
+    std::vector<Option> options;
+
+    const std::string* value(ScreenshotOption option) const {
+      const auto it = std::ranges::find(options, option, &Option::option);
+      return it == options.end() ? nullptr : &it->value;
+    }
+    bool enabled(ScreenshotOption option, bool fallback) const {
+      const auto* given = value(option);
+      return given == nullptr ? fallback : *given == "true";
     }
     bool operator==(const ScreenshotArg&) const = default;
   };
@@ -547,14 +597,15 @@ namespace umbriel {
   inline constexpr std::string_view kActionFlagCreateWord = "--create";
   inline constexpr std::string_view kActionFlagPullWord = "--pull";
   inline constexpr std::string_view kActionFlagAllWord = "--all";
-  inline constexpr std::string_view kActionFlagPipeWord = "--pipe";
+  // Screenshot actions read these beside their option table.
+  inline constexpr std::string_view kScreenshotPipeWord = "--pipe";
+  inline constexpr std::string_view kScreenshotPickWord = "--pick";
   inline constexpr unsigned kActionFlagOutput = 1U << 0;
   inline constexpr unsigned kActionFlagWindow = 1U << 1;
   inline constexpr unsigned kActionFlagIndex = 1U << 2;
   inline constexpr unsigned kActionFlagCreate = 1U << 3;
   inline constexpr unsigned kActionFlagPull = 1U << 4;
   inline constexpr unsigned kActionFlagAll = 1U << 5;
-  inline constexpr unsigned kActionFlagPipe = 1U << 6;
   unsigned actionAllowedFlags(ActionArgKind kind);
   // The mask a flag word selects, or 0 when the word is no argument flag. The inverse of the words above.
   unsigned actionFlagMask(std::string_view word);
@@ -579,6 +630,14 @@ namespace umbriel {
   std::span<const ActionSpec> actionSpecs();
   // The spec with exactly this name, or null.
   const ActionSpec* findActionSpec(std::string_view name);
+  // The option a `--name` or `--no-name` word selects, or null. `on` is false for the latter.
+  const ScreenshotOptionSpec* findScreenshotOption(std::string_view word, bool& on);
+  // Whether a screenshot action takes this option beside the arguments already given.
+  bool screenshotOptionAllowed(const ScreenshotOptionSpec& spec, KeybindAction action, const ScreenshotArg& arg);
+  // Why these screenshot arguments cannot be used together, or null.
+  const char* screenshotArgError(KeybindAction action, const ScreenshotArg& arg);
+  // The arguments as action words, with a leading space.
+  std::string screenshotArgText(const ScreenshotArg& arg);
 
   // The binds used when no config file supplies any.
   std::vector<Keybind> defaultKeybinds();

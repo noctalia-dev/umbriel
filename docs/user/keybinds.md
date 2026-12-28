@@ -34,6 +34,9 @@ The packaged starting configuration ([`examples/config.toml`](https://github.com
 | Mod+W                   | Toggle tabs for the focused column          |
 | Mod+O                   | Toggle the overview                         |
 | Alt+Tab / Alt+Shift+Tab | Switch windows forward / backward           |
+| Print                   | Capture a region                            |
+| Shift+Print             | Capture all displays in one image           |
+| Ctrl+Print              | Capture the focused window                  |
 | Mod+1..9                | Switch workspace on focused monitor         |
 | Mod+Shift+1..9          | Move focused window to workspace and follow |
 

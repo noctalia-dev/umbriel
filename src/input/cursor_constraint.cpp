@@ -203,7 +203,7 @@ namespace umbriel {
     wlr_surface* surface = nullptr;
     double sx = 0;
     double sy = 0;
-    if (m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy) != view) {
+    if (m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy) != view) {
       return;
     }
     pixman_region32_t region{};

@@ -1,10 +1,10 @@
 #pragma once
 
 #include "config/config.h"
+#include "scene/chrome_attachment.h"
 #include "scene/ssd_frame_geometry.h"
 #include "scene/surface_blur.h"
 #include "scene/title_bar_icon.h"
-#include "view/chrome_attachment.h"
 
 #include <array>
 #include <cstdint>
