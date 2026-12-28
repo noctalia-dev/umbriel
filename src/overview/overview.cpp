@@ -697,6 +697,42 @@ namespace umbriel {
     return hasRootBuffer;
   }
 
+  AppIcons& Overview::appIcons() {
+    if (!m_appIcons) {
+      m_appIcons = std::make_unique<AppIcons>(*this, wl_display_get_event_loop(m_server->display()));
+    }
+    return *m_appIcons;
+  }
+
+  void Overview::refreshAppIcons(const View* changed) {
+    if (switching()) {
+      const SceneUpdateBatch batch(m_server->scene());
+      for (const auto& tile : m_switcher->tiles) {
+        if (!changed || tile->card.view == changed) {
+          updateSwitchTile(*tile);
+        }
+      }
+    } else if (m_spread) {
+      // Hidden cards and a closing spread too: both can be shown again without another lookup.
+      const SceneUpdateBatch batch(m_server->scene());
+      for (const auto& state : m_outputs) {
+        for (const auto& card : state->cards) {
+          if (card->controls.appIcon && (!changed || card->view == changed)) {
+            updateSpreadIcon(*card);
+          }
+        }
+      }
+    }
+  }
+
+  void Overview::updateSpreadIcon(Card& card) {
+    auto& controls = card.controls;
+    auto* image = appIcons().get(*card.view, controls.appIconPixels, false);
+    if (!image || controls.appIcon->buffer != image) {
+      wlr_scene_buffer_set_buffer(controls.appIcon, image);
+    }
+  }
+
   void Overview::layoutCardControls(Card& card, const PreviewMetrics& metrics, int radius, int titleBarHeight) {
     CardControls& controls = card.controls;
     // Overshooting curves can push m_progress past [0, 1] and wlr_scene_buffer_set_opacity asserts.
@@ -854,6 +890,34 @@ namespace umbriel {
     }
     if (controls.captionBackground != nullptr) {
       wlr_scene_node_set_enabled(&controls.captionBackground->node, captionOn);
+    }
+    if (m_spread && config().overview.spread.showAppIcon) {
+      constexpr int maxSize = 48;
+      const int top = std::max(card.badgeHeight, closeShown ? closeSize : 0) + 2 * kBadgeMargin;
+      const int bottom = height - kBadgeMargin - (captionOn ? pillH + kBadgeMargin : 0);
+      const int size = std::min({maxSize, width / 5, bottom - top});
+      const bool fits = size >= 16;
+      auto*& icon = controls.appIcon;
+      if (fits && !icon) {
+        icon = wlr_scene_buffer_create(controls.tree, nullptr);
+        if (icon) {
+          icon->point_accepts_input = rejectInput;
+        }
+      }
+      if (icon) {
+        wlr_scene_node_set_enabled(&icon->node, fits);
+      }
+      if (fits && icon) {
+        // Animate the destination, keeping the source resolution fixed for this output.
+        const int pixels = static_cast<int>(maxSize * scale);
+        if (pixels != controls.appIconPixels) {
+          controls.appIconPixels = pixels;
+          updateSpreadIcon(card);
+        }
+        wlr_scene_buffer_set_dest_size(icon, size, size);
+        wlr_scene_node_set_position(&icon->node, (width - size) / 2, bottom - size);
+        wlr_scene_buffer_set_opacity(icon, alpha);
+      }
     }
     if (!captionOn) {
       return;

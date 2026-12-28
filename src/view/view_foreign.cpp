@@ -30,7 +30,7 @@ namespace umbriel {
 
   void View::updateForeignIdentity() {
     if (Overview* overview = m_server->overview()) {
-      overview->refreshSwitcherIcons();
+      overview->refreshAppIcons(this);
     }
     if (m_foreign != nullptr) {
       wlr_foreign_toplevel_handle_v1_set_title(m_foreign, title() != nullptr ? title() : "");
