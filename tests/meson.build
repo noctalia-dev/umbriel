@@ -1,11 +1,13 @@
 # Unit tests. Each entry is [name, test sources, extra dependencies]. Every test gets umbriel_pure_dep; add umbriel_core_dep to the third field for a test that
 # needs compositor code. Either way a test never lists or recompiles a source.
 unit_tests = [
+  ['handoff-image', ['unit/handoff_image.cpp'], []],
   ['overview-navigation', ['unit/overview_navigation.cpp'], []],
   ['overview-spread-geometry', ['unit/overview_spread_geometry.cpp'], []],
   ['gesture-physics', ['unit/gesture_physics.cpp'], []],
   ['swipe-binding', ['unit/swipe_binding.cpp'], []],
   ['overview-preview-geometry', ['unit/overview_preview_geometry.cpp'], [umbriel_core_dep]],
+  ['region-overlay', ['unit/region_overlay.cpp'], [umbriel_core_dep]],
   ['presented-crop', ['unit/presented_crop.cpp'], []],
   ['scene-node', ['unit/scene_node.cpp'], []],
   ['scene-clip', ['unit/scene_clip.cpp'], [wayland_server_dep]],
@@ -99,6 +101,7 @@ unit_tests = [
   ['tabbed-layout', ['unit/tabbed_layout.cpp'], []],
   ['tile-edge', ['unit/tile_edge.cpp'], []],
   ['cheatsheet-rows', ['unit/cheatsheet_rows.cpp'], []],
+  ['text-buffer', ['unit/text_buffer.cpp'], [umbriel_core_dep]],
   ['shortcut-labels', ['unit/shortcut_labels.cpp'], []],
   ['border-ring', ['unit/border_ring.cpp'], []],
   ['ssd-frame-geometry', ['unit/ssd_frame_geometry.cpp'], []],
@@ -401,6 +404,8 @@ fractional_client = executable(
     legacy_decoration_client_c,
     xdg_decoration_client_h,
     xdg_decoration_client_c,
+    xdg_foreign_client_h,
+    xdg_foreign_client_c,
   ],
   dependencies: [wayland_client_dep],
 )

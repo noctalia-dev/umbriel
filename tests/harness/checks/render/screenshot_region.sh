@@ -39,11 +39,13 @@ await_image "$PORTRAIT" 1080x1920
 [[ $("$UMBRIEL_PIXEL_PROBE" "$PORTRAIT" pixel 45 60) == '255 0 0' ]]
 "$UMBRIEL" msg screenshot-region --pipe "touch '$IMAGE.cancelled'" > /dev/null
 "$UMBRIEL_POINTER_CLIENT" 2000 1280 tap 1
+pointer_hold 2000 1280 move 640 360 press 272 -- release 272
 "$UMBRIEL" msg screenshot-region --pipe "cat > '$IMAGE.part' && mv '$IMAGE.part' '$IMAGE'" > /dev/null
-# Remove the marker while the frozen outputs cover it.
+# The frame is frozen on request, even though the selector waits for release.
 kill "$marker"
 wait "$marker" || true
 "$UMBRIEL" settle > /dev/null
+pointer_release
 # Ctrl+C must leave a piped selection open for the move and resize before Enter.
 "$UMBRIEL_POINTER_CLIENT" 2000 1280 \
   move 940 40 press 272 move 1320 160 release 272 mod ctrl tap 46 mod none \
@@ -163,12 +165,8 @@ pointer_release
 "$UMBRIEL" msg overview-open spread > /dev/null
 "$UMBRIEL" settle > /dev/null
 pointer_hold 2000 1280 move 640 360 press 274 -- move 640 20 release 274
-if "$UMBRIEL" msg screenshot-region --pipe "cat > /dev/null" > /dev/null 2>&1; then
-  echo "selection took over a held overview press"
-  exit 1
-fi
-pointer_release
 readonly SPREAD="$UMBRIEL_RUNTIME_DIR/spread.png"
 "$UMBRIEL" msg screenshot-region --pipe "cat > '$SPREAD.part' && mv '$SPREAD.part' '$SPREAD'" > /dev/null
+pointer_release
 "$UMBRIEL_POINTER_CLIENT" 2000 1280 move 100 100 press 272 move 500 400 release 272
 await_image "$SPREAD" 400x300

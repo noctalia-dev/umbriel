@@ -198,22 +198,36 @@ void render_border_entry(
   );
 }
 
+struct clipped_fregion shadow_clip_shape(
+    struct wlr_scene_shadow* shadow, const struct render_data* data, int x, int y,
+    enum wl_output_transform node_transform
+) {
+  // Node relative -> Root relative
+  struct wlr_box area = shadow->clipped_region.area;
+  area.x += x;
+  area.y += y;
+  transform_node_box(&area, data, &shadow->node);
+  struct fx_corner_radii corners = shadow->clipped_region.corners;
+  fx_corner_radii_transform(node_transform, &corners);
+  return (struct clipped_fregion){
+      .area = area,
+      .corners = fx_corner_radii_scale(corners, data->scale),
+      .inside = shadow->clipped_region.inside,
+  };
+}
+
 void render_shadow_entry(
     struct wlr_scene_node* node, const struct render_data* data, struct fx_gles_render_pass* fx_pass,
     pixman_region32_t* render_region, struct wlr_box dst_box, int x, int y, enum wl_output_transform node_transform
 ) {
   struct wlr_scene_shadow* scene_shadow = wlr_scene_shadow_from_node(node);
 
-  struct wlr_box shadow_clipped_region_box = scene_shadow->clipped_region.area;
-  struct fx_corner_radii shadow_clipped_corners = scene_shadow->clipped_region.corners;
-
-  // Node relative -> Root relative
-  shadow_clipped_region_box.x += x;
-  shadow_clipped_region_box.y += y;
-
   // Preserve the caster offset before snapping the shared content anchor.
   const struct scene_presentation presentation = scene_presentation_transform(node);
-  const struct wlr_fbox continuous_hole = node_sampling_box(&shadow_clipped_region_box, data, &presentation);
+  struct wlr_box hole = scene_shadow->clipped_region.area;
+  hole.x += x;
+  hole.y += y;
+  const struct wlr_fbox continuous_hole = node_sampling_box(&hole, data, &presentation);
   const struct wlr_box caster = {
       .x = x,
       .y = y,
@@ -221,8 +235,6 @@ void render_shadow_entry(
       .height = scene_shadow->height,
   };
   const struct wlr_fbox continuous_caster = node_sampling_box(&caster, data, &presentation);
-  transform_node_box(&shadow_clipped_region_box, data, node);
-  fx_corner_radii_transform(node_transform, &shadow_clipped_corners);
 
   struct fx_render_box_shadow_options shadow_options = {
       .clip_outset = scene_shadow->clip_outset * data->scale,
@@ -230,12 +242,7 @@ void render_shadow_entry(
       .offset_y =
           continuous_caster.y + continuous_caster.height * 0.5 - continuous_hole.y - continuous_hole.height * 0.5,
       .box = dst_box,
-      .clipped_region =
-          {
-              .area = shadow_clipped_region_box,
-              .corners = fx_corner_radii_scale(shadow_clipped_corners, data->scale),
-              .inside = scene_shadow->clipped_region.inside,
-          },
+      .clipped_region = shadow_clip_shape(scene_shadow, data, x, y, node_transform),
       .blur_sigma = scene_shadow->blur_sigma * data->scale,
       .corner_radius = scene_shadow->corner_radius * data->scale,
       .color =
@@ -316,8 +323,10 @@ void render_blur_entry(
   // Surface textures sample from a pixel-aligned origin. Rasterize their local blur region against that same
   // origin; fractional presentation already applied its clip in scene_entry_render.
   const pixman_region32_t* blur_clip = wlr_scene_node_get_clip_region(node);
-  // A shell clip bounds the work, not the ink. Its shader owns coverage, including the far output pixel.
-  if (!blur->has_shell_material && blur_clip != NULL && !scene_presentation_transform(node).active) {
+  // An analytic shell clip bounds the work, not the ink. Its shader owns coverage, including the far output pixel.
+  // Tiled siblings divide one outline between their clips, so each physical pixel must belong to only one of them.
+  const bool clips_ink = !blur->has_shell_material || blur->shell.tile_count > 0;
+  if (clips_ink && blur_clip != NULL && !scene_presentation_transform(node).active) {
     pixman_region32_t exact;
     pixman_region32_init(&exact);
     pixman_region32_copy(&exact, blur_clip);

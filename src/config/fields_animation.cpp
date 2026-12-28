@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
-#include <initializer_list>
 #include <iterator>
 #include <map>
 #include <optional>
@@ -169,14 +168,6 @@ namespace umbriel {
       return timelineFields(std::move(fields));
     }
 
-    template <typename E> registry::Field<E> styleField(std::initializer_list<std::string_view> styles) {
-      registry::Choices<std::string> choices;
-      for (const std::string_view style : styles) {
-        choices.push_back({.name = style, .value = std::string(style)});
-      }
-      return registry::choice("style", &E::style, std::move(choices));
-    }
-
     const registry::Fields<Config::Animation>& animationFields() {
       using registry::boolean;
       using registry::real;
@@ -184,18 +175,33 @@ namespace umbriel {
       using A = Config::Animation;
       static const registry::Fields<A::WindowsIn> windowsIn = eventFields<A::WindowsIn>({
           real("scale", 0.1, 1.0, &A::WindowsIn::scale),
-          styleField<A::WindowsIn>({"popin", "zoom", "slide", "fade", "none"}),
+          registry::choice(
+              "style", &A::WindowsIn::style,
+              {{"popin", WindowAnimationStyle::Popin},
+               {"zoom", WindowAnimationStyle::Zoom},
+               {"slide", WindowAnimationStyle::Slide},
+               {"fade", WindowAnimationStyle::Fade},
+               {"none", WindowAnimationStyle::None}}
+          ),
       });
       static const registry::Fields<A::WindowsOut> windowsOut = eventFields<A::WindowsOut>({
           real("scale", 0.1, 1.0, &A::WindowsOut::scale),
-          styleField<A::WindowsOut>({"fade", "slide", "popin", "zoom"}),
+          registry::choice(
+              "style", &A::WindowsOut::style,
+              {{"fade", WindowAnimationStyle::Fade},
+               {"slide", WindowAnimationStyle::Slide},
+               {"popin", WindowAnimationStyle::Popin},
+               {"zoom", WindowAnimationStyle::Zoom}}
+          ),
       });
       static const registry::Fields<A::WindowsMove> windowsMove = eventFields<A::WindowsMove>({});
       static const registry::Fields<A::WindowsResize> windowsResize = timelineFields<A::WindowsResize>({
           registry::boolean("enabled", &A::WindowsResize::enabled),
       });
-      static const registry::Fields<A::Workspaces> workspaces =
-          eventFields<A::Workspaces>({styleField<A::Workspaces>({"slide", "reveal"})});
+      static const registry::Fields<A::Workspaces> workspaces = eventFields<A::Workspaces>({registry::choice(
+          "style", &A::Workspaces::style,
+          {{"slide", WorkspaceAnimationStyle::Slide}, {"reveal", WorkspaceAnimationStyle::Reveal}}
+      )});
       static const registry::Fields<A::Overview> overview = [] {
         auto fields = eventFields<A::Overview>({});
         fields.push_back(curveField("workspace_curve", &A::Overview::workspaceCurve));

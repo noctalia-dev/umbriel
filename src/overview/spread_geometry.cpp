@@ -17,8 +17,7 @@ namespace umbriel {
     constexpr double kStripMinThumb = 8.0;
   } // namespace
 
-  SpreadBox
-  spreadWallpaperBox(SpreadBox output, SpreadBox usable, std::span<const SpreadBox> windows, double progress) {
+  SpreadBox spreadWallpaperBox(SpreadBox output, SpreadBox usable, std::span<const SpreadBox> windows) {
     if (usable.width <= 0 || usable.height <= 0) {
       usable = output;
     }
@@ -35,7 +34,7 @@ namespace umbriel {
     }
     halfWidth = std::min(halfWidth, usable.width / 2);
     halfHeight = std::min(halfHeight, usable.height / 2);
-    return spreadInterpolate(output, {cx - halfWidth, cy - halfHeight, halfWidth * 2, halfHeight * 2}, progress);
+    return {cx - halfWidth, cy - halfHeight, halfWidth * 2, halfHeight * 2};
   }
 
   SpreadBox spreadOrigin(SpreadBox window, SpreadBox output, double workspaceDelta, bool horizontal) {
@@ -55,15 +54,6 @@ namespace umbriel {
     const double width = window.width * scale;
     const double height = window.height * scale;
     return {cell.x + (cell.width - width) / 2, cell.y + (cell.height - height) / 2, width, height};
-  }
-
-  SpreadBox spreadInterpolate(SpreadBox origin, SpreadBox target, double progress) {
-    // Spring overshoot must not make a card invert, nor carry hidden-workspace windows past their desktop landing.
-    const double p = std::clamp(progress, 0.0, 1.0);
-    return {
-        std::lerp(origin.x, target.x, p), std::lerp(origin.y, target.y, p), std::lerp(origin.width, target.width, p),
-        std::lerp(origin.height, target.height, p)
-    };
   }
 
   SpreadLayout spreadLayout(SpreadBox usable, std::span<const SpreadBox> origins) {
@@ -234,21 +224,29 @@ namespace umbriel {
     return next;
   }
 
-  SpreadStrip spreadStrip(SpreadBox usable, double aspect, size_t count, bool horizontal) {
+  SpreadStrip spreadStrip(SpreadBox usable, double aspect, size_t count, bool horizontal, double stripScale) {
     SpreadStrip none{{}, usable};
     if (count == 0 || aspect <= 0) {
       return none;
     }
     const auto n = static_cast<double>(count);
-    const double band = horizontal ? kStripRowThumbHeight + kStripLabelHeight + 2 * kStripMargin
-                                   : kStripColumnThumbWidth + 2 * kStripMargin;
-    if ((horizontal ? usable.height : usable.width) < 2 * band) {
+    // Sizes across the strip: a row's thumb height, a column's thumb width.
+    const double builtin = horizontal ? kStripRowThumbHeight : kStripColumnThumbWidth;
+    const double chrome = 2 * kStripMargin + (horizontal ? kStripLabelHeight : 0);
+    const double limit = (horizontal ? usable.height : usable.width) / 2 - chrome;
+    const double smallest = builtin * std::min(stripScale, 1.0);
+    if (limit < smallest) {
       return none;
     }
+    const double share = ((horizontal ? usable.width : usable.height) - 2 * kStripMargin - (n - 1) * kStripGap) / n;
+    const double fitted = horizontal ? share / aspect : (share - kStripLabelHeight) * aspect;
+    // Past the built-in size, reserve only what the miniatures can use.
+    const double thumbSize = std::min({builtin * stripScale, limit, std::max(fitted, smallest)});
+    const double band = thumbSize + chrome;
     SpreadStrip strip;
     strip.tiles.reserve(count);
     if (horizontal) {
-      double thumbH = kStripRowThumbHeight;
+      double thumbH = thumbSize;
       double thumbW = thumbH * aspect;
       const double available = usable.width - 2 * kStripMargin;
       if (n * thumbW + (n - 1) * kStripGap > available) {
@@ -262,14 +260,14 @@ namespace umbriel {
       for (size_t index = 0; index < count; ++index) {
         const SpreadBox thumb{
             usable.x + (usable.width - total) / 2 + static_cast<double>(index) * (thumbW + kStripGap),
-            usable.y + kStripMargin + (kStripRowThumbHeight - thumbH) / 2, thumbW, thumbH
+            usable.y + kStripMargin + (thumbSize - thumbH) / 2, thumbW, thumbH
         };
         strip.tiles.push_back({thumb, {thumb.x, thumb.y + thumbH, thumbW, kStripLabelHeight}});
       }
       strip.remaining = {usable.x, usable.y + band, usable.width, usable.height - band};
       return strip;
     }
-    double thumbW = kStripColumnThumbWidth;
+    double thumbW = thumbSize;
     double thumbH = thumbW / aspect;
     const double available = usable.height - 2 * kStripMargin;
     if (n * (thumbH + kStripLabelHeight) + (n - 1) * kStripGap > available) {
@@ -283,7 +281,7 @@ namespace umbriel {
     const double total = n * slot + (n - 1) * kStripGap;
     for (size_t index = 0; index < count; ++index) {
       const SpreadBox thumb{
-          usable.x + kStripMargin + (kStripColumnThumbWidth - thumbW) / 2,
+          usable.x + kStripMargin + (thumbSize - thumbW) / 2,
           usable.y + (usable.height - total) / 2 + static_cast<double>(index) * (slot + kStripGap), thumbW, thumbH
       };
       strip.tiles.push_back({thumb, {thumb.x, thumb.y + thumbH, thumbW, kStripLabelHeight}});
