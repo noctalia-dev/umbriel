@@ -86,9 +86,6 @@ struct live_blur_cache_entry* scene_live_blur_cache_entry(
     const struct render_data* data, struct wlr_scene_blur* blur, const struct blur_data* effective
 );
 
-// Pixels around which a blur's kept texels are read: half the radius plus the bilinear taps, in level texels.
-int live_blur_cache_texel_margin(float radius);
-
 // Plans how the blur node about to be drawn with `options` uses the kept level, and sets the options for it.
 // `render_region` is what the node draws this frame, in buffer coordinates.
 void scene_live_blur_cache_begin_draw(

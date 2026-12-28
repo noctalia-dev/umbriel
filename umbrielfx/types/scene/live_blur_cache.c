@@ -60,7 +60,8 @@ static int entry_sample_size(const struct live_blur_cache_entry* entry) {
   return blur_data_calc_size(&blur_data);
 }
 
-int live_blur_cache_texel_margin(float radius) { return (int)ceilf(radius / 2.0f) + 1; }
+// Pixels around which a blur's kept texels are read: half the radius plus the bilinear taps, in level texels.
+static int live_blur_cache_texel_margin(float radius) { return (int)ceilf(radius / 2.0f) + 1; }
 
 static void entry_drop(struct live_blur_cache_entry* entry) { pixman_region32_clear(&entry->valid); }
 
