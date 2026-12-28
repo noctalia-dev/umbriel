@@ -179,7 +179,8 @@ namespace umbriel {
     void handleOutputLayoutChange();
     wlr_xcursor_manager* xcursorManager() const { return m_xcursorManager; }
     bool isPassthrough() const;
-    bool canStartSelection() const;
+    enum class SelectionInput : uint8_t { Ready, WaitForRelease, Blocked };
+    SelectionInput selectionInput() const;
     void beginSelection();
     void setInputCaptured(bool captured);
     void updateRegionCursor();
@@ -301,7 +302,7 @@ namespace umbriel {
     void notePointerFocusChange(wlr_surface* newSurface);
 
   private:
-    bool readyForCapture() const;
+    bool pointerBusy() const;
     bool canCaptureInput() const;
     static void onMotion(wl_listener* listener, void* data);
     static void onMotionAbsolute(wl_listener* listener, void* data);

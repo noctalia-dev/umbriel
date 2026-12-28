@@ -17,8 +17,7 @@ namespace umbriel {
     constexpr double kStripMinThumb = 8.0;
   } // namespace
 
-  SpreadBox
-  spreadWallpaperBox(SpreadBox output, SpreadBox usable, std::span<const SpreadBox> windows, double progress) {
+  SpreadBox spreadWallpaperBox(SpreadBox output, SpreadBox usable, std::span<const SpreadBox> windows) {
     if (usable.width <= 0 || usable.height <= 0) {
       usable = output;
     }
@@ -35,7 +34,7 @@ namespace umbriel {
     }
     halfWidth = std::min(halfWidth, usable.width / 2);
     halfHeight = std::min(halfHeight, usable.height / 2);
-    return spreadInterpolate(output, {cx - halfWidth, cy - halfHeight, halfWidth * 2, halfHeight * 2}, progress);
+    return {cx - halfWidth, cy - halfHeight, halfWidth * 2, halfHeight * 2};
   }
 
   SpreadBox spreadOrigin(SpreadBox window, SpreadBox output, double workspaceDelta, bool horizontal) {
@@ -55,15 +54,6 @@ namespace umbriel {
     const double width = window.width * scale;
     const double height = window.height * scale;
     return {cell.x + (cell.width - width) / 2, cell.y + (cell.height - height) / 2, width, height};
-  }
-
-  SpreadBox spreadInterpolate(SpreadBox origin, SpreadBox target, double progress) {
-    // Spring overshoot must not make a card invert, nor carry hidden-workspace windows past their desktop landing.
-    const double p = std::clamp(progress, 0.0, 1.0);
-    return {
-        std::lerp(origin.x, target.x, p), std::lerp(origin.y, target.y, p), std::lerp(origin.width, target.width, p),
-        std::lerp(origin.height, target.height, p)
-    };
   }
 
   SpreadLayout spreadLayout(SpreadBox usable, std::span<const SpreadBox> origins) {

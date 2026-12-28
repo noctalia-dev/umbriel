@@ -239,6 +239,7 @@ struct wlr_scene* wlr_scene_create(void) {
   scene_tree_init(&scene->tree, NULL);
 
   wl_list_init(&scene->outputs);
+  wl_list_init(&scene->cast_shadows);
   wl_list_init(&scene->linux_dmabuf_v1_destroy.link);
   wl_list_init(&scene->gamma_control_manager_v1_destroy.link);
   wl_list_init(&scene->gamma_control_manager_v1_set_gamma.link);
@@ -337,18 +338,13 @@ bool scene_nodes_in_box(
 
 // The opaque region always excludes the smooth corner's larger box: in circular mode it only costs a little occlusion
 // culling. Pinned by umbrielfx/tests/effects.c (corner-shape).
-static int corner_extent(int radius, int width, int height) {
-  const int half_min = (MIN(width, height) + 1) / 2;
-  return MAX(radius, MIN((int)ceil(radius * FX_SMOOTH_CORNER_EXTENT), half_min));
-}
-
 static pixman_region32_t
 create_corner_location_region(struct fx_corner_radii radii, int x, int y, int width, int height) {
   const struct fx_corner_radii corners = {
-      .top_left = corner_extent(radii.top_left, width, height),
-      .top_right = corner_extent(radii.top_right, width, height),
-      .bottom_right = corner_extent(radii.bottom_right, width, height),
-      .bottom_left = corner_extent(radii.bottom_left, width, height),
+      .top_left = fx_smooth_corner_extent(radii.top_left, width, height),
+      .top_right = fx_smooth_corner_extent(radii.top_right, width, height),
+      .bottom_right = fx_smooth_corner_extent(radii.bottom_right, width, height),
+      .bottom_left = fx_smooth_corner_extent(radii.bottom_left, width, height),
   };
   pixman_region32_t corner_region;
   pixman_region32_init(&corner_region);
@@ -1388,8 +1384,8 @@ void wlr_scene_buffer_set_buffer_with_options(
   }
 
   const struct scene_presentation presentation = scene_presentation_transform(&scene_buffer->node);
-  if (presentation.active) {
-    // Resampling can spread a buffer-local update across fractional edges.
+  if (presentation.active || !wlr_fbox_empty(&scene_buffer->sampling_source_crop)) {
+    // The integer damage mapping below doesn't account for fractional presentation or sampling crops.
     if (options->damage == NULL || pixman_region32_not_empty(options->damage)) {
       scene_node_note_update(&scene_buffer->node);
       scene_damage_outputs(scene_node_get_root(&scene_buffer->node), &scene_buffer->node.visible);
@@ -1596,6 +1592,19 @@ void wlr_scene_buffer_set_sampling_reference_size(struct wlr_scene_buffer* scene
   scene_buffer->sampling_reference_width = width;
   scene_buffer->sampling_reference_height = height;
   scene_node_update(&scene_buffer->node, NULL);
+}
+
+void wlr_scene_buffer_set_sampling_source_crop(struct wlr_scene_buffer* scene_buffer, const struct wlr_fbox* crop) {
+  struct wlr_fbox box = {0};
+  if (crop != NULL
+      && !wlr_fbox_empty(crop)
+      && !(crop->x == 0 && crop->y == 0 && crop->width == 1 && crop->height == 1)) {
+    box = *crop;
+  }
+  if (!wlr_fbox_equal(&scene_buffer->sampling_source_crop, &box)) {
+    scene_buffer->sampling_source_crop = box;
+    scene_node_update(&scene_buffer->node, NULL);
+  }
 }
 
 void wlr_scene_buffer_set_transfer_function(
@@ -2424,14 +2433,22 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
       luminance_multiplier *= pq_lum.reference / data->output->sdr_white_level;
     }
 
-    struct wlr_fbox snapped_src_box, sample_box;
-    snap_buffer_source_box(scene_buffer, texture, dst_box, transform, &snapped_src_box, &sample_box);
+    struct wlr_fbox src_box, sample_box;
+    snap_buffer_source_box(scene_buffer, texture, dst_box, transform, &src_box, &sample_box);
+    const struct wlr_fbox crop = scene_buffer->sampling_source_crop;
+    if (!wlr_fbox_empty(&crop)) {
+      // Keep the base texture's texel alignment and sampling bounds, not those of the moving crop.
+      src_box.x += crop.x * src_box.width;
+      src_box.y += crop.y * src_box.height;
+      src_box.width *= crop.width;
+      src_box.height *= crop.height;
+    }
 
     struct fx_render_texture_options tex_options = {
         .base =
             (struct wlr_render_texture_options){
                 .texture = texture,
-                .src_box = snapped_src_box,
+                .src_box = src_box,
                 .dst_box = dst_box,
                 .transform = transform,
                 .clip = &render_region, // Render with the smaller region, clipping CSD
@@ -3181,6 +3198,32 @@ enum scene_direct_scanout_result {
   SCANOUT_SUCCESS,
 };
 
+// A topmost opaque buffer covering the whole output hides every entry below it.
+// Keep direct scan-out eligible when stale blur/backdrop entries remain in the
+// render list, as long as they cannot contribute a pixel.
+static bool scene_entry_is_opaque_full_output(const struct render_data* data, const struct render_list_entry* entry) {
+  struct wlr_scene_node* node = entry->node;
+  if (node->type != WLR_SCENE_NODE_BUFFER) {
+    return false;
+  }
+  const struct wlr_box output_box = data->logical;
+  const pixman_box32_t output_region = {
+      .x1 = output_box.x,
+      .y1 = output_box.y,
+      .x2 = output_box.x + output_box.width,
+      .y2 = output_box.y + output_box.height,
+  };
+  if (pixman_region32_contains_rectangle(&node->visible, &output_region) != PIXMAN_REGION_IN) {
+    return false;
+  }
+  pixman_region32_t opaque;
+  pixman_region32_init(&opaque);
+  scene_node_opaque_region(data->effects, node, entry->x, entry->y, &opaque);
+  const bool opaque_output = pixman_region32_contains_rectangle(&opaque, &output_region) == PIXMAN_REGION_IN;
+  pixman_region32_fini(&opaque);
+  return opaque_output;
+}
+
 static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
     struct render_list_entry* entry, struct wlr_output_state* state, const struct render_data* data,
     enum wlr_scene_direct_scanout_status* status
@@ -3229,6 +3272,10 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
   struct wlr_scene_buffer* buffer = wlr_scene_buffer_from_node(node);
   if (buffer->buffer == NULL) {
     *status = WLR_SCENE_DIRECT_SCANOUT_NO_CANDIDATE;
+    return SCANOUT_INELIGIBLE;
+  }
+  if (!wlr_fbox_empty(&buffer->sampling_source_crop)) {
+    *status = WLR_SCENE_DIRECT_SCANOUT_CROPPED;
     return SCANOUT_INELIGIBLE;
   }
 
@@ -3854,7 +3901,8 @@ static bool scene_output_build_state(
   wlr_output_state_set_damage(state, &scene_output->pending_commit_damage);
 
   // We only want to try direct scanout if:
-  // - There is only one entry in the render list
+  // - There is only one entry in the render list, or the topmost entry is an
+  //   opaque full-output buffer that hides every other entry
   // - There are no color transforms that need to be applied
   // - Damage highlight debugging is not enabled
   enum scene_direct_scanout_result scanout_result = SCANOUT_INELIGIBLE;
@@ -3872,7 +3920,7 @@ static bool scene_output_build_state(
     scanout_status = WLR_SCENE_DIRECT_SCANOUT_COLOR;
   } else if (list_len == 0) {
     scanout_status = WLR_SCENE_DIRECT_SCANOUT_NO_CANDIDATE;
-  } else if (list_len > 1) {
+  } else if (list_len > 1 && !scene_entry_is_opaque_full_output(&render_data, &list_data[0])) {
     scanout_status = WLR_SCENE_DIRECT_SCANOUT_COMPOSITED;
   } else if (debug_damage == WLR_SCENE_DEBUG_DAMAGE_HIGHLIGHT) {
     scanout_status = WLR_SCENE_DIRECT_SCANOUT_DEBUG_DAMAGE;

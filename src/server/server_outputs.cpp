@@ -10,7 +10,9 @@
 #include "layer/layer_surface.h"
 #include "layout/scrolling.h"
 #include "lock/session_lock.h"
+#include "output/greeter_layout.h"
 #include "output/identity.h"
+#include "output/mode_selection.h"
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/hint_rect.h"
@@ -23,6 +25,7 @@
 #include "xwayland/xwayland.h"
 
 #include <algorithm>
+#include <cstdlib>
 
 namespace umbriel {
 
@@ -745,6 +748,14 @@ namespace umbriel {
       m_sessionLock->forgetOutput(output->wlr());
     }
     std::erase_if(m_outputs, [output](const std::unique_ptr<Output>& entry) { return entry.get() == output; });
+    // Undocking must leave a reachable prompt even if the saved layout disabled the lid display.
+    if (loginSession() && !m_stopping && !fallback) {
+      for (const auto& remaining : m_outputs) {
+        if (setOutputEnabled(*remaining, true)) {
+          break;
+        }
+      }
+    }
     if (!m_stopping && m_ipc) {
       m_ipc->cancelOutputPreview();
     }
@@ -1533,7 +1544,7 @@ namespace umbriel {
       refreshSurfaceScales();
     }
     if (restored > 0 || workspaceSelectionRestored) {
-      refocus();
+      m_focus.refocus();
     }
 
     // Refocus can reveal another scrolling lane. Reapply the snapshot anchor
@@ -1615,6 +1626,59 @@ namespace umbriel {
     wlr_output_manager_v1_set_configuration(m_outputManager, cfg);
   }
 
+  void Server::applyGreeterLayout() {
+    const auto layout = readGreeterLayout(std::getenv("UMBRIEL_GREETER_OUTPUTS"));
+    unsetenv("UMBRIEL_GREETER_OUTPUTS");
+    if (!layout || layout->size() != m_outputs.size()) {
+      return;
+    }
+    std::unique_ptr<wlr_output_configuration_v1, decltype(&wlr_output_configuration_v1_destroy)> request(
+        wlr_output_configuration_v1_create(), wlr_output_configuration_v1_destroy
+    );
+    if (!request) {
+      return;
+    }
+    bool changed = false;
+    for (const auto& output : m_outputs) {
+      const auto identity = output->identity();
+      const auto saved = std::ranges::find(*layout, identity.connector, &GreeterDisplay::name);
+      const bool identified = !identity.make.empty() || !identity.model.empty() || !identity.serial.empty();
+      if (saved == layout->end() || saved->monitor != (identified ? outputDescriptor(identity) : "")) {
+        return;
+      }
+      auto* device = output->wlr();
+      auto* head = wlr_output_configuration_head_v1_create(request.get(), device);
+      if (!head) {
+        return;
+      }
+      changed |= saved->enabled != output->desktopEnabled();
+      head->state.enabled = saved->enabled;
+      if (!saved->enabled) {
+        continue;
+      }
+      const OutputMode timing{.width = saved->width, .height = saved->height, .refreshMHz = saved->refresh};
+      auto* mode = selectOutputMode(device, timing);
+      if (!mode || mode->refresh != saved->refresh) {
+        return;
+      }
+      auto& state = head->state;
+      state.mode = mode;
+      state.x = saved->x;
+      state.y = saved->y;
+      state.scale = static_cast<float>(saved->scale);
+      state.transform = static_cast<wl_output_transform>(saved->transform);
+      const auto box = output->layoutBox();
+      changed |= !liveModeMatches(*device, mode)
+          || box.x != state.x
+          || box.y != state.y
+          || device->scale != state.scale
+          || device->transform != state.transform;
+    }
+    if (changed && !applyOutputManagerConfig(request.release(), false)) {
+      kLog.warn("could not apply login display layout");
+    }
+  }
+
   bool Server::initialOutputEnabled(const Output& output) {
     if (const std::optional<bool> override = m_outputEnableOverrides.resolve(output.identity())) {
       return *override;
@@ -1646,7 +1710,7 @@ namespace umbriel {
   }
 
   bool Server::applyOutputManagerConfig(wlr_output_configuration_v1* config, bool testOnly) {
-    if (!testOnly && m_ipc && m_ipc->outputPreviewActive()) {
+    if (m_stopping || (!testOnly && m_ipc && m_ipc->outputPreviewActive())) {
       wlr_output_configuration_v1_send_failed(config);
       wlr_output_configuration_v1_destroy(config);
       return false;
@@ -1932,7 +1996,9 @@ namespace umbriel {
       // Make logical enablement authoritative before any callback can refresh
       // configured output policy and accidentally revive a disabled head.
       for (const RequestedHead& entry : requested) {
-        rememberOutputEnableOverride(*entry.output, entry.head->state.enabled);
+        if (!loginSession()) {
+          rememberOutputEnableOverride(*entry.output, entry.head->state.enabled);
+        }
         entry.output->adoptOutputManagerEnabled(entry.head->state.enabled);
       }
 
@@ -1978,7 +2044,7 @@ namespace umbriel {
       }
       updateIdleInhibit();
       updateColorPreferences();
-      refocus();
+      m_focus.refocus();
       refreshSurfaceScales();
     }
     if (commitAttempted) {

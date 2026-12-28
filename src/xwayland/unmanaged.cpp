@@ -161,7 +161,9 @@ namespace umbriel {
     syncPosition();
     wlr_scene_node_set_enabled(&m_tree->node, true);
     wlr_scene_node_raise_to_top(&m_tree->node);
-    if (!takesKeyboard(m_xsurface) || m_server.sessionLocked() || m_server.exclusiveKeyboardLayer() != nullptr) {
+    if (!takesKeyboard(m_xsurface)
+        || m_server.sessionLocked()
+        || m_server.focus().exclusiveKeyboardLayer() != nullptr) {
       return;
     }
     // A menu that takes the keyboard: the window it belongs to keeps its activated chrome, as with an xdg popup.
@@ -195,9 +197,9 @@ namespace umbriel {
     if (m_xsurface->surface == nullptr || seat->keyboard_state.focused_surface != m_xsurface->surface) {
       return;
     }
-    m_server.restoreActivatedViewKeyboardFocus();
+    m_server.focus().restoreActivatedViewKeyboardFocus();
     if (seat->keyboard_state.focused_surface == m_xsurface->surface) {
-      m_server.clearKeyboardFocus();
+      m_server.focus().clearKeyboardFocus();
     }
   }
 

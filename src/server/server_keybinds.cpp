@@ -302,7 +302,10 @@ namespace umbriel {
 
   const Keybind* Server::matchKeybind(uint32_t keysym, uint32_t rawKeysym, uint32_t modifiers, bool onRelease) const {
     const std::string_view currentSubmap = m_activeSubmaps.empty() ? std::string_view{} : m_activeSubmaps.back();
-    const uint32_t held = m_overview != nullptr ? modifiers & m_overview->switcherHeldModifiers() : 0;
+    uint32_t held = m_overview != nullptr ? modifiers & m_overview->switcherHeldModifiers() : 0;
+    if (m_cursor && !m_cursor->isPassthrough()) {
+      held |= modifiers & modKey();
+    }
     const Keybind* screenshot = nullptr;
     bool exactChord = false;
 
@@ -339,7 +342,7 @@ namespace umbriel {
           held != 0
           && bind.onRelease == onRelease
           && screenshot == nullptr
-          && payloadIf<ScreenshotArg>(bind) != nullptr
+          && isScreenshotBind(&bind)
           && matchesShortcutKeysym(expected, bind.keysym, modifiers & ~held, keysym, rawKeysym)
       ) {
         screenshot = &bind;
@@ -376,7 +379,8 @@ namespace umbriel {
     const Keybind matched = *bind;
     bool cooldownBlocked = false;
     const bool handled = executeAction(matched, nullptr, &cooldownBlocked);
-    return handled || cooldownBlocked ? std::optional<Keybind>{matched} : std::nullopt;
+    // A rejected screenshot still owns the shortcut, including its release (input/screenshot).
+    return handled || cooldownBlocked || isScreenshotBind(&matched) ? std::optional<Keybind>{matched} : std::nullopt;
   }
 
   bool Server::handleWheelBind(WheelDirection direction, uint32_t modifiers) {
@@ -442,7 +446,7 @@ namespace umbriel {
     if (actionExecuted != nullptr) {
       *actionExecuted = handled;
     }
-    return handled || cooldownBlocked ? std::optional<Keybind>{matched} : std::nullopt;
+    return handled || cooldownBlocked || isScreenshotBind(&matched) ? std::optional<Keybind>{matched} : std::nullopt;
   }
 
   void Server::pushSubmap(const std::string& name) {

@@ -11,6 +11,7 @@
 #include "layer/layer_surface.h"
 #include "output/identity.h"
 #include "output/output.h"
+#include "scene/cheatsheet_rows.h"
 #include "scene/effect_registry.h"
 #include "scene/effect_selection.h"
 #include "server/action_request.h"
@@ -148,6 +149,26 @@ namespace umbriel {
       return nlohmann::json{{"err", "unable to save global shortcut revocation; matching live sessions were stopped"}};
     }
     return nlohmann::json{{"ok", true}};
+  }
+
+  nlohmann::json IpcCommands::lockSnapshot(const Server& server) {
+    constexpr std::array kStates{"unlocked", "pending", "locked"};
+    return {
+        {"id", server.lockCycle()},
+        {"state", kStates[static_cast<size_t>(server.lockState())]},
+        {"logind", server.lockHintOwner()}
+    };
+  }
+
+  nlohmann::json IpcCommands::lock(Server& server, IpcArgs args) {
+    if (!args.empty()) {
+      return {{"err", "usage: lock"}};
+    }
+    std::string error;
+    if (!server.requestSessionLock(&error)) {
+      return {{"err", error}};
+    }
+    return {{"ok", lockSnapshot(server)}};
   }
 
   nlohmann::json IpcCommands::globalShortcutsConfigure(Server& server, IpcArgs args) {
@@ -1548,6 +1569,20 @@ namespace umbriel {
     return nlohmann::json{{"ok", {{"names", state->names}, {"current_index", state->currentIndex}}}};
   }
 
+  nlohmann::json IpcCommands::actions() {
+    auto list = nlohmann::json::array();
+    for (const Group group : fixedGroupOrder()) {
+      for (const ActionSpec& spec : actionSpecs()) {
+        if (groupForAction(spec.action) == group) {
+          list.push_back(
+              {{"name", spec.name}, {"arguments", spec.param}, {"summary", spec.summary}, {"group", groupTitle(group)}}
+          );
+        }
+      }
+    }
+    return {{"ok", std::move(list)}};
+  }
+
   nlohmann::json IpcCommands::action(Server& server, const nlohmann::json& request) {
     std::string error;
     const std::optional<Keybind> bind = actionFromRequest(request, error);
@@ -1915,6 +1950,7 @@ namespace umbriel {
   } // namespace
 
   static constexpr IpcCommandSpec kIpcCommands[] = {
+      {"lock", "", "request a session lock", IpcCommandGroup::Control, false, &IpcCommands::lock, nullptr},
       {"global-shortcuts", "", "inspect live and remembered application shortcuts", IpcCommandGroup::Inspect, false,
        &IpcCommands::globalShortcuts, &printGlobalShortcuts},
       {"global-shortcuts-configure", "", "open the application global shortcut editor", IpcCommandGroup::Control, false,

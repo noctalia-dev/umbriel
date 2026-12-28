@@ -22,11 +22,10 @@ namespace umbriel {
     size_t columns = 0;
   };
 
-  SpreadBox spreadWallpaperBox(SpreadBox output, SpreadBox usable, std::span<const SpreadBox> windows, double progress);
+  SpreadBox spreadWallpaperBox(SpreadBox output, SpreadBox usable, std::span<const SpreadBox> windows);
 
   SpreadBox spreadOrigin(SpreadBox window, SpreadBox output, double workspaceDelta, bool horizontal);
   SpreadBox spreadFit(SpreadBox window, SpreadBox cell);
-  SpreadBox spreadInterpolate(SpreadBox origin, SpreadBox target, double progress);
   SpreadLayout spreadLayout(SpreadBox usable, std::span<const SpreadBox> origins);
 
   // Distribute windows to their owner output, or gather them onto the invoking output.
