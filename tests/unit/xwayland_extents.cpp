@@ -1,4 +1,4 @@
-// Pure geometry helpers for XWayland _GTK_FRAME_EXTENTS.
+// Pure geometry helpers for Xwayland _GTK_FRAME_EXTENTS.
 #include "xwayland/xwayland_extents.h"
 
 #include "check.h"
@@ -8,7 +8,6 @@
 namespace {
   using umbriel::contentBoxFromSurface;
   using umbriel::inflateConfigureForExtents;
-  using umbriel::sanitizeFrameExtents;
   using umbriel::XwaylandBox;
   using umbriel::XwaylandFrameExtents;
 } // namespace
@@ -21,9 +20,8 @@ UMBRIEL_TEST(zeroExtentsLeaveSurfaceUntouched) {
 }
 
 UMBRIEL_TEST(onlyofficeExtentsTrimAndInflate) {
-  const XwaylandFrameExtents ext = sanitizeFrameExtents(32, 32, 30, 34);
+  const XwaylandFrameExtents ext = {32, 32, 30, 34};
   CHECK(!ext.empty());
-  CHECK(ext == (XwaylandFrameExtents{32, 32, 30, 34}));
 
   const XwaylandBox content = contentBoxFromSurface(1064, 764, ext);
   CHECK(content == (XwaylandBox{32, 30, 1000, 700}));
@@ -35,12 +33,6 @@ UMBRIEL_TEST(onlyofficeExtentsTrimAndInflate) {
   const XwaylandBox roundTrip = contentBoxFromSurface(configured.width, configured.height, ext);
   CHECK_EQ(roundTrip.width, 1000);
   CHECK_EQ(roundTrip.height, 700);
-}
-
-UMBRIEL_TEST(negativeExtentsClampToZero) {
-  const XwaylandFrameExtents ext = sanitizeFrameExtents(-10, 12, -1, 8);
-  CHECK(ext == (XwaylandFrameExtents{0, 12, 0, 8}));
-  CHECK(contentBoxFromSurface(500, 400, ext) == (XwaylandBox{0, 0, 488, 392}));
 }
 
 UMBRIEL_TEST(oversizedExtentsFallBackToFullSurface) {

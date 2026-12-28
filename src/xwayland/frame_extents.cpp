@@ -230,9 +230,12 @@ namespace umbriel {
             && xcb_get_property_value_length(prop) >= static_cast<int>(4 * sizeof(uint32_t))) {
           std::array<uint32_t, 4> values{};
           std::memcpy(values.data(), xcb_get_property_value(prop), values.size() * sizeof(uint32_t));
-          next = sanitizeFrameExtents(
-              clampCardinal(values[0]), clampCardinal(values[1]), clampCardinal(values[2]), clampCardinal(values[3])
-          );
+          next = {
+              .left = clampCardinal(values[0]),
+              .right = clampCardinal(values[1]),
+              .top = clampCardinal(values[2]),
+              .bottom = clampCardinal(values[3]),
+          };
         }
         if (next != surface.extents) {
           surface.extents = next;
