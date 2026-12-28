@@ -90,6 +90,7 @@ namespace {
     xdg_toplevel* toplevel = nullptr;
     ShmBuffer windowBuffer{};
     bool configured = false;
+    bool hold = false;
 
     ext_foreign_toplevel_handle_v1* foreignHandle = nullptr;
     std::string expectedAppId = "toplevel-icon-test";
@@ -125,6 +126,9 @@ namespace {
   void xdgSurfaceConfigure(void* data, xdg_surface* xdgSurface, uint32_t serial) {
     auto* state = static_cast<State*>(data);
     xdg_surface_ack_configure(xdgSurface, serial);
+    if (state->hold && state->configured) {
+      wl_surface_commit(state->surface);
+    }
     state->configured = true;
   }
   constexpr xdg_surface_listener kXdgSurfaceListener = {.configure = xdgSurfaceConfigure};
@@ -510,9 +514,10 @@ int main(int argc, char** argv) {
     return EXIT_FAILURE;
   }
 
-  state.windowBuffer = createSolidBuffer(state.shm, 64, 64, 0xFF222222U);
+  state.hold = argc > 1 && std::string_view(argv[1]) == "--hold";
+  state.windowBuffer = createSolidBuffer(state.shm, state.hold ? 600 : 64, state.hold ? 400 : 64, 0xFF222222U);
   ShmBuffer icon1Buf = createSolidBuffer(state.shm, 4, 4, 0xFF112233U);
-  ShmBuffer icon2Buf48 = createSolidBuffer(state.shm, 48, 48, 0xFF445566U);
+  ShmBuffer icon2Buf48 = createSolidBuffer(state.shm, 48, 48, state.hold ? 0xFFFF00FFU : 0xFF445566U);
   ShmBuffer icon2Buf32 = createSolidBuffer(state.shm, 32, 32, 0xFF778899U);
   if (state.windowBuffer.resource == nullptr
       || icon1Buf.resource == nullptr
@@ -604,6 +609,12 @@ int main(int argc, char** argv) {
         state.committedHeight, state.committedScale
     );
     return EXIT_FAILURE;
+  }
+
+  if (state.hold) {
+    while (wl_display_dispatch(state.display) >= 0) {
+    }
+    return EXIT_SUCCESS;
   }
 
   umbriel_toplevel_icon_v1_request_pixels(state.iconObserver);

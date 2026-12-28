@@ -361,11 +361,42 @@ UMBRIEL_TEST(screenshotCompletionSeparatesOutputAndCommand) {
   CompletionValues values;
   values.outputs = listed({"DP-1"});
   CHECK_EQ(complete({"msg", "screenshot-output", ""}, values), std::vector<std::string>{"DP-1"});
-  CHECK_EQ(complete({"msg", "screenshot-all", "--"}, values), std::vector<std::string>{"--pipe"});
+  CHECK_EQ(
+      complete({"msg", "screenshot-all", "--pip"}, values),
+      (std::vector<std::string>{"--pipe", "--pipe-to-command", "--pipe-command"})
+  );
   CHECK(complete({"msg", "screenshot-output", "DP-1", "--pipe", "cat", "--"}, values).empty());
+  CHECK(
+      complete({"msg", "screenshot-output", "DP-1", "--pi"}, values)
+      == (std::vector<std::string>{"--pipe", "--pipe-to-command", "--pipe-command"})
+  );
+  CHECK_EQ(complete({"msg", "screenshot-output", "--pic"}, values), std::vector<std::string>{"--pick"});
+  CHECK(complete({"msg", "screenshot-output", "--pick", ""}, values).empty());
+  CHECK_EQ(
+      complete({"msg", "screenshot-region", "--no-annotate", "--format", "w"}, values), std::vector<std::string>{"webp"}
+  );
+  // The parser refuses a repeated option, so nothing follows one.
+  CHECK(complete({"msg", "screenshot-output", "--pick", "--pick", "--"}, values).empty());
+  CHECK(complete({"msg", "screenshot-all", "--annotate", "--no-annotate", "--"}, values).empty());
+  CHECK(complete({"msg", "screenshot-all", "--format", "png", "--format", ""}, values).empty());
+  CompletionOutcome repeated = CompletionOutcome::DelegateCommand;
+  complete({"msg", "screenshot-output", "--pipe", "cat", "--pipe", ""}, {}, &repeated);
+  CHECK(repeated == CompletionOutcome::Candidates);
+  // It refuses an empty word or value too.
+  CompletionOutcome empty = CompletionOutcome::DelegateCommand;
+  complete({"msg", "screenshot-output", "--pipe", "", "--pipe", ""}, {}, &empty);
+  CHECK(empty == CompletionOutcome::Candidates);
+  complete({"msg", "screenshot-all", "--directory", "", "--pipe-command", ""}, {}, &empty);
+  CHECK(empty == CompletionOutcome::Candidates);
+  CHECK(complete({"msg", "screenshot-output", "", ""}, values).empty());
+  // A switch is given once, in either form, and a region option belongs to regions.
+  CHECK(complete({"msg", "screenshot-region", "--no-annotate", "--anno"}, values).empty());
+  CHECK(complete({"msg", "screenshot-window", "--confirm"}, values).empty());
   CompletionOutcome outcome = CompletionOutcome::Candidates;
   complete({"msg", "screenshot-window", "--pipe", ""}, {}, &outcome);
   CHECK(outcome == CompletionOutcome::DelegateCommand);
+  complete({"msg", "screenshot-window", "--directory", ""}, {}, &outcome);
+  CHECK(outcome == CompletionOutcome::Delegate);
 }
 
 UMBRIEL_TEST(spawnDelegatesToTheShell) {
@@ -396,7 +427,10 @@ UMBRIEL_TEST(topLevelFlagsOwnTheirArguments) {
   CHECK(outcome == CompletionOutcome::Delegate);
   complete({"-s", ""}, {}, &outcome);
   CHECK(outcome == CompletionOutcome::DelegateCommand);
-  // The two startup flags may appear in either order, each with one value, and nothing else follows them.
+  complete({"--greeter", ""}, {}, &outcome);
+  CHECK(outcome == CompletionOutcome::Delegate);
+  CHECK(complete({"--greeter", "/usr/bin/pollen-greeter", ""}).empty());
+  // The desktop startup flags may appear in either order, each with one value, and nothing else follows them.
   CHECK_EQ(complete({"-c", "umbriel.toml", ""}), std::vector<std::string>{"-s"});
   CHECK_EQ(complete({"-s", "kitty", ""}), std::vector<std::string>{"-c"});
   CHECK(complete({"-c", "umbriel.toml", "-s", "kitty", ""}).empty());
@@ -523,11 +557,13 @@ UMBRIEL_TEST(closedVocabulariesCompleteTheirWords) {
 
   const CompletionValues values = sampleValues();
   CHECK_EQ(complete({"output-destroy", ""}, values), (std::vector<std::string>{"DP-1", "HDMI-A-1"}));
+#ifdef UMBRIEL_HARNESS
   // The harness vocabularies are closed, so each word the parser reads is offered.
   CHECK_EQ(complete({"animation-capture-fail", ""}), (std::vector<std::string>{"on", "off"}));
   CHECK_EQ(complete({"event-pacing-hold", ""}), (std::vector<std::string>{"on", "off"}));
   CHECK_EQ(complete({"blur-composite-split", ""}), (std::vector<std::string>{"on", "off"}));
   CHECK_EQ(complete({"swipe-test", ""}), (std::vector<std::string>{"begin", "update", "end"}));
+#endif
   // A command that reads its words in order offers nothing past the first.
   CHECK(complete({"output-destroy", "DP-1", ""}, values).empty());
   CHECK(complete({"swipe-test", "begin", ""}).empty());

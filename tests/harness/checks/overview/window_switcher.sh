@@ -71,9 +71,9 @@ pointer_hold 1280 720 keyboard-only mod alt tap 15 key-press 61 -- tap 1 key-rel
 pointer_release
 expect_focus one
 
-expect_selection_blocked() {
+expect_selection_pending() {
   if "$UMBRIEL" msg screenshot-region --pipe "cat > /dev/null" >/dev/null 2>&1; then
-    echo "selection took over $1"
+    echo "lost the pending selection during $1"
     exit 1
   fi
 }
@@ -82,22 +82,22 @@ expect_selection_blocked() {
 "$UMBRIEL" msg window-switcher-cycle >/dev/null
 "$UMBRIEL" settle >/dev/null
 pointer_hold 1280 720 move 640 360 press 273 -- move 640 168 press 272 release 273 mark label hold release 272 mark released hold
-expect_selection_blocked "a right click on a tile"
-pointer_step label
-expect_selection_blocked "a held press on the switcher background"
-"$UMBRIEL" msg window-switcher-close >/dev/null
-expect_selection_blocked "a press held past switcher dismissal"
-pointer_step released
 "$UMBRIEL" msg screenshot-region --pipe "cat > /dev/null" >/dev/null
+pointer_step label
+expect_selection_pending "a held press on the switcher background"
+"$UMBRIEL" msg window-switcher-close >/dev/null
+expect_selection_pending "a press held past switcher dismissal"
+pointer_step released
 keys tap 1
 pointer_release
 
 "$UMBRIEL" msg window-switcher-cycle >/dev/null
 "$UMBRIEL" settle >/dev/null
 pointer_hold 1280 720 move 640 360 press 272 -- release 272
-expect_selection_blocked "a held switcher tile"
+"$UMBRIEL" msg screenshot-region --pipe "cat > /dev/null" >/dev/null
 pointer_release
 expect_focus two
+keys tap 1
 if grep -E '^key (1|15|28|59|60|61|99) 1$' "$UMBRIEL_RUNTIME_DIR"/{one,two,three}.log; then
   echo 'switcher input reached an application'
   exit 1

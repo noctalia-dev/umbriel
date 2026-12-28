@@ -21,6 +21,7 @@ Read the project [ethos](https://noctalia.dev/ethos) for the values behind these
 - **Configuration languages other than TOML**, and compatibility aliases, migration readers, or silent fallbacks for renamed keys.
 - **Effects that bypass `umbrielfx`.** New visuals land in `umbrielfx/`, never as ad-hoc scene graph hacks.
 - **Reimplementing what wlroots provides**, and diverging from its release cadence.
+- **Vector cursor themes.** Umbriel loads Xcursor themes through wlroots. Vector formats are not standardized, and the compositor can only apply one where it picks the cursor image itself. X11 clients, and Wayland clients that do not use the cursor-shape protocol, supply their own images, so an Xcursor theme would still be needed alongside and the two could look different from one window to the next.
 - **Feature parity with another compositor as the motivation.** "Project X has this" describes Project X, not a problem you have.
 - **Per-application special cases** that a window rule or layer rule can already express.
 - **Anything already reachable** through configuration, window and layer rules, keybinds, submaps, or `umbriel msg`.

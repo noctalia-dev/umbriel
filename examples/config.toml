@@ -2,6 +2,8 @@
 #
 # Copy this file to ~/.config/umbriel/config.toml. Most changes apply when the
 # file is saved. Check edits with `umbriel config validate`.
+# A personal configuration takes precedence over the defaults supplied by
+# a desktop session, including its shortcuts.
 #
 # Complete reference: https://docs.noctalia.dev/umbriel/
 #
@@ -45,6 +47,16 @@ files = []
 # focus_on_activate = true
 
 # ==============================================================================
+# Environment
+# Restart Umbriel to apply these settings to commands it launches.
+# Sessions started with start-umbriel-desktop also pass them to applications
+# activated through D-Bus. Standalone Umbriel only publishes graphical variables.
+# https://docs.noctalia.dev/umbriel/configuration/#environment
+#
+# [environment]
+# SDL_VIDEODRIVER = "wayland"
+
+# ==============================================================================
 # Lid events
 # Remove the laptop panel from the desktop while the lid is closed, then
 # restore it when the lid opens. Replace eDP-1 with the name from
@@ -75,7 +87,7 @@ files = []
 # region_dim_opacity = 0.52
 # show_region_hint = true
 # show_region_dimensions = true
-# freeze_screen = true  # Freeze the current frame before an interrupted swipe settles.
+# freeze_screen = true  # Keep the frame from the shortcut, even if the picker waits for a drag to finish.
 # confirm_region = true  # Set to false to capture when you release the mouse button.
 # path = "~/Pictures/Screenshots/%Y-%m-%d_%H-%M-%S.png"
 # save_to_file = true
@@ -85,6 +97,8 @@ files = []
 # Outputs
 # Outputs are machine-specific. Run `umbriel outputs` to find names and modes.
 # With `--overrides`, a settings client can preview display changes for 15 seconds before saving.
+# These settings apply to the desktop. For the login screen, pollen-login can provide
+# a separate layout through UMBRIEL_GREETER_OUTPUTS. See the security guide.
 # https://docs.noctalia.dev/umbriel/outputs/
 #
 # [output.DP-1]
@@ -265,17 +279,20 @@ numlock_toggle = true
 # "Mod+Space" = "unbind"
 
 # Applications and session
-# While holding Alt+Tab, Print still runs its screenshot action unless you bind Alt+Print.
+# Print works during Alt+Tab and Mod+drag. An explicit Alt+Print or Mod+Print binding would replace it there.
 # To capture the lock screen, set allow_when_locked = true on a screenshot-output or screenshot-all binding.
-# "Print" = "screenshot-output"
-# "Mod+Print" = "screenshot-region"
-# "Shift+Print" = "screenshot-all"
-# "Ctrl+Print" = "screenshot-window"
-# "Alt+Print" = "screenshot-output DP-1"
+"Print" = { action = "screenshot-region", repeat = false }
+"Shift+Print" = { action = "screenshot-all", repeat = false }
+"Ctrl+Print" = { action = "screenshot-window", repeat = false }
+# Capture the focused display, or name one: "screenshot-output DP-1"
+# "Ctrl+Shift+Print" = { action = "screenshot-output", repeat = false }
+# Override a setting for one binding: https://docs.noctalia.dev/umbriel/actions/#screenshots
+# "Ctrl+Alt+Print" = { action = "screenshot-output --pick --no-save-to-file", repeat = false }
 
 "Mod+Return" = { action = "spawn kitty", repeat = false }
 "Mod" = "spawn noctalia msg panel-toggle launcher"
 "Mod+Q" = { action = "window-close", repeat = false }
+"Mod+Ctrl+L" = { action = "session-lock", repeat = false }
 "Mod+Escape" = "session-quit"
 "Mod+Shift+Escape" = { action = "shortcuts-inhibit-toggle", allow_when_inhibited = true, repeat = false }
 
@@ -436,6 +453,18 @@ default_extent_fraction = 0.5
 # back_and_forth = true # Selecting the active workspace returns to the previous one.
 # `umbriel workspace-activate <id> <output>` always targets the exact workspace, ignoring back_and_forth.
 # skip_empty = true # Next/previous actions and swipes skip empty workspaces; direct selection still reaches them.
+
+# ==============================================================================
+# Workspace privacy
+# Keep every window on this workspace out of screenshots and recordings.
+# [[workspace]]
+# name = "private"
+# block_capture = true
+# Or protect a one-based position on one monitor.
+# [[workspace]]
+# index = 3
+# output = "DP-1"
+# block_capture = true
 
 # ==============================================================================
 # Window rules
@@ -630,6 +659,7 @@ blur_optimized = false
 # Animation: https://docs.noctalia.dev/umbriel/animation/
 #
 # [overview]
+# shortcut_keys = "1234567890" # Window badges take priority over typing to search in the shell.
 # titles = true # Window title along the bottom of each card.
 # close_buttons = true # Close button on each card.
 # right_button_pan = true # Drag with the right button to navigate, like the middle button.
@@ -639,7 +669,9 @@ blur_optimized = false
 # [overview.spread]
 # all_workspaces = true
 # all_outputs = true
+# show_app_icon = false # Show the application icon above the title when available.
 # workspace_strip = true # Live workspace miniatures: click to switch, drop a card to move it.
+# strip_size = 1.0 # Scale on the built-in miniature size (0.25-4.0).
 #
 # [overview.switcher]
 # style = "carousel" # carousel, grid, compact or icons

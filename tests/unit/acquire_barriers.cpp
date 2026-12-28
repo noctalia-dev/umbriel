@@ -37,6 +37,7 @@ namespace {
   wlr_drm_syncobj_timeline release{};
   bool explicitSync = false;
   uint64_t released = 0;
+  uint64_t releaseBase = 0;
   uint64_t waitingOn = 0;
   int redundantWaits = 0;
   struct Wait {
@@ -60,6 +61,7 @@ namespace {
       producer.signalled = false;
     }
     released = 0;
+    releaseBase = 0;
     waitingOn = 0;
     redundantWaits = 0;
     activeWaiters.clear();
@@ -89,6 +91,7 @@ namespace {
       surface.compositor = &compositor;
       wl_signal_init(&compositor.events.new_surface);
       wl_signal_init(&surface.events.client_commit);
+      wl_signal_init(&surface.events.commit);
       wl_signal_init(&surface.events.unmap);
       wl_signal_init(&surface.events.destroy);
       wl_signal_init(&output.events.commit);
@@ -205,7 +208,7 @@ __wrap_umbrielfx_linux_drm_syncobj_state_acquire_point(wlr_surface*, wlr_surface
 
 wlr_drm_syncobj_timeline*
 __wrap_umbrielfx_linux_drm_syncobj_state_release_point(wlr_surface*, wlr_surface_state* state, uint64_t* point) {
-  *point = state->seq;
+  *point = releaseBase + state->seq;
   return &release;
 }
 
@@ -321,6 +324,30 @@ UMBRIEL_TEST(materializedReplacementReleasesItsPredecessorOnlyAfterBarrierUnlock
   f.complete(1);
   CHECK_EQ(f.cached[1].cached_state_locks, 0U);
   CHECK_EQ(released, 1U);
+}
+
+UMBRIEL_TEST(appliedSubsurfaceSequencesCanReleaseAgainAfterWrap) {
+  Fixture f;
+  umbriel::SyncobjSupersededRelease releases(&f.compositor);
+  wl_signal_emit_mutable(&f.compositor.events.new_surface, &f.surface);
+  f.commit(0);
+  f.commit(1);
+  wl_event_loop_dispatch_idle(f.loop);
+  CHECK_EQ(released, 1U);
+
+  // The parent applies both states. A later batch reuses the 32-bit sequences after wrap, but its release points
+  // keep increasing. No idle inspection is needed between batches to forget the old releases.
+  for (unsigned i : {0U, 1U}) {
+    f.surface.current.seq = f.cached[i].seq;
+    wl_signal_emit_mutable(&f.surface.events.commit, &f.surface);
+    wl_list_remove(&f.cached[i].cached_state_link);
+  }
+  released = 2;
+  releaseBase = 2;
+  f.commit(0);
+  f.commit(1);
+  wl_event_loop_dispatch_idle(f.loop);
+  CHECK_EQ(released, 3U);
 }
 
 UMBRIEL_TEST(periodicCallbackDoesNotCollapseTwoMailboxFrames) {

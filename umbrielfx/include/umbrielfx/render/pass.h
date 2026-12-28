@@ -117,10 +117,13 @@ void fx_render_pass_end_animation(
 // target, including on allocation failure. When `out_caster` is non-NULL and
 // the shadow renders, ownership of the caster texture transfers to `*out_caster`
 // instead of destroying it (release via fx_render_pass_release_shadow_caster).
-// False requests the analytic fallback.
+// False requests the analytic fallback. `outline` is the window's rounded
+// shape in parent buffer pixels before `outline_outset` grows it, as in
+// fx_render_box_shadow_options.
 bool fx_render_pass_end_animation_shadow(
     struct fx_gles_render_pass* pass, float softness, float offset_x, float offset_y, const float color[4],
-    const pixman_region32_t* clip, struct wlr_texture** out_caster
+    const struct clipped_fregion* outline, float outline_outset, const pixman_region32_t* clip,
+    struct wlr_texture** out_caster
 );
 
 struct fx_gradient {

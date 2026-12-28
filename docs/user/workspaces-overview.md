@@ -89,6 +89,8 @@ Shortcut badges provide direct, unmodified key sequences for visible window card
 
 Set `shortcuts = false` to disable badges. A normal keybind takes precedence over a badge. `shortcut_keys` must contain at least two unique printable ASCII characters.
 
+If your shell supports typing to search, an unbound letter or number starts a search. Window badges take precedence, so a digit that labels a window still selects it.
+
 ### Move windows
 
 Drag a window onto another workspace preview to move it. In a dynamic workspace list, dropping into a gap creates a workspace at that position. Static workspace inventories accept drops only onto existing previews.
