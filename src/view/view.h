@@ -42,6 +42,7 @@ struct wlr_surface;
 struct wlr_xdg_popup;
 struct wlr_xdg_dialog_v1;
 struct wlr_xdg_toplevel;
+struct wlr_xdg_toplevel_decoration_v1;
 struct wlr_xdg_toplevel_icon_v1;
 struct wlr_xwayland_surface;
 struct wlr_xwayland_surface_configure_event;
@@ -249,8 +250,8 @@ namespace umbriel {
     bool shadowPooled() const { return m_decoration.shadowPooled(); }
     // Border colors after this window's rule overrides; overview cards draw with the same ones.
     const Config::Colors::Border& borderColors() const { return m_decoration.borderColors(); }
-    // Border widths and corner_radius after this window's rule overrides; overview cards draw with the same ones.
-    void setXdgDecorationPreference(std::optional<bool> serverSide);
+    // Called when the decoration object is created or destroyed (null) and for each mode request.
+    void setXdgDecoration(wlr_xdg_toplevel_decoration_v1* decoration);
     void setLegacyDecorationPreference(std::optional<bool> serverSide);
     int titleBarHeight() const;
     // The title bar, or the attached chrome, that shares this window's frame.
@@ -258,6 +259,7 @@ namespace umbriel {
     void syncSsdFrame();
     SsdFramePoint ssdFramePointAt(double lx, double ly) const;
     SsdFrame* ssdFrame() const { return m_ssdFrame.get(); }
+    // Border widths and corner_radius after this window's rule overrides; overview cards draw with the same ones.
     int decorationBorderWidth() const { return m_decoration.borderWidth(); }
     int decorationOuterBorderWidth() const { return m_decoration.outerBorderWidth(); }
     int decorationCornerRadius() const { return m_decoration.cornerRadius(); }
@@ -1155,10 +1157,13 @@ namespace umbriel {
     ViewDecoration m_decoration;
     std::unique_ptr<ViewChromeAttachment> m_chromeAttachment;
     std::unique_ptr<SsdFrame> m_ssdFrame;
+    wlr_xdg_toplevel_decoration_v1* m_xdgDecoration = nullptr;
     std::optional<bool> m_xdgDecorationPreference;
     std::optional<bool> m_legacyDecorationPreference;
     std::optional<TitleBarMode> m_titleBarMode;
     bool wantsTitleBar(TitleBarMode mode) const;
+    // Sends the decoration mode when it differs from the last one sent.
+    void syncXdgDecorationMode(TitleBarMode mode);
     void refreshTitleBar();
     // A window rule's title_bar_buttons, which replaces [appearance.title_bar] buttons.
     std::optional<std::vector<TitleBarButton>> m_titleBarButtons;
