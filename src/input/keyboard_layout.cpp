@@ -17,6 +17,18 @@ namespace umbriel {
     return std::nullopt;
   }
 
+  std::optional<xkb_layout_index_t> layoutGroupAt(xkb_keymap* keymap, int index) {
+    if (keymap == nullptr) {
+      return std::nullopt;
+    }
+    const auto count = static_cast<int>(xkb_keymap_num_layouts(keymap));
+    const int group = index > 0 ? index - 1 : count + index;
+    if (group < 0 || group >= count) {
+      return std::nullopt;
+    }
+    return static_cast<xkb_layout_index_t>(group);
+  }
+
   std::optional<xkb_layout_index_t>
   matchingLayoutGroup(xkb_keymap* target, xkb_keymap* source, xkb_layout_index_t sourceGroup) {
     if (target == nullptr || source == nullptr || sourceGroup >= xkb_keymap_num_layouts(source)) {

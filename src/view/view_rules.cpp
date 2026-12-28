@@ -433,7 +433,7 @@ namespace umbriel {
             }
           }
           if (wasActivated) {
-            m_server->focusView(this);
+            m_server->focus().focusView(this);
           }
         }
       }
@@ -525,7 +525,7 @@ namespace umbriel {
             && rule.defaultFocused.value_or(false)
             && scratchpadManager->summon(*scratchpadTarget, targetOutput, this)
             && wasActivated) {
-          m_server->focusView(this);
+          m_server->focus().focusView(this);
         }
       }
     }
@@ -623,6 +623,8 @@ namespace umbriel {
   }
 
   void View::refreshStateRuleEffects() {
+    // Workspace privacy can change even when every window-rule selector stays the same.
+    refreshCaptureProtection();
     syncMinimizeEligibility();
     if (m_mapped && (m_appliedRuleState != ruleState() || m_appliedRuleOutput != currentOutput())) {
       applyDynamicRules();
@@ -725,6 +727,7 @@ namespace umbriel {
       m_titleBarMode = titleBarMode;
       refreshTitleBar();
     }
+    syncXdgDecorationMode(titleBarMode.value_or(config().appearance.titleBar.mode));
     if (m_titleBarButtons != rule.titleBarButtons) {
       m_titleBarButtons = rule.titleBarButtons;
       syncTitleBarButtons();

@@ -3,6 +3,7 @@
 #include "config/keybind_parse.h"
 
 #include <string>
+#include <string_view>
 
 namespace umbriel {
 
@@ -21,6 +22,8 @@ namespace umbriel {
   // True when every advertised action has exactly one handler and every
   // non-sentinel action is advertised.
   bool actionRegistryComplete();
+
+  bool activateWorkspaceById(Server& server, std::string_view id, const std::string& output);
 
   // Move `view` to `target` (possibly on another output), activate the target workspace, and focus the view. Floats
   // land proportionally via their remembered usable-area fraction. With `follow` clear the window lands on `target`

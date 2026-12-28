@@ -307,6 +307,7 @@ struct fx_renderer {
     struct blur2_composite_shader blur2_composite_corners;
     struct blur2_composite_shader blur2_with_effects_composite;
     struct blur2_composite_shader blur2_with_effects_composite_corners;
+    struct shell_composite_shader shell_blur, shell_fill;
   } shaders;
 
   bool animation_shadow_attempted;

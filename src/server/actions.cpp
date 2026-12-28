@@ -303,7 +303,7 @@ namespace umbriel {
       // that replacement; a source left empty clears the keyboard focus, the way an empty workspace does elsewhere.
       // The cursor deliberately stays put: nothing travelled with the window.
       if (workspaceChanged) {
-        server.refocus(sourceOutput);
+        server.focus().refocus(sourceOutput);
       }
       return;
     }
@@ -311,7 +311,7 @@ namespace umbriel {
     if (floating) {
       view.restoreFloatingPosition();
     }
-    server.focusView(&view, FocusReason::Directional);
+    server.focus().focusView(&view, FocusReason::Directional);
     if (workspaceChanged) {
       finishWorkspaceTransfer(server, view);
     }
@@ -428,7 +428,7 @@ namespace umbriel {
 
       target.markArrange();
       target.group()->activate(&target);
-      server.focusView(focused, FocusReason::Directional);
+      server.focus().focusView(focused, FocusReason::Directional);
       finishWorkspaceTransfer(server, *focused);
     }
 
@@ -577,12 +577,20 @@ namespace umbriel {
     }
 
     // Session
+    bool actionScreenshot(Server& server, const Keybind& bind, std::string* error) {
+      return server.screenshots().take(server, bind, error);
+    }
+
     bool actionSpawn(Server& server, const Keybind& bind, std::string* /*error*/) {
       const auto* arg = payloadIf<SpawnArg>(bind);
       server.spawn(
           arg != nullptr ? arg->command.c_str() : "", nullptr, true, bind.action == KeybindAction::SpawnFloating
       );
       return true;
+    }
+
+    bool actionSessionLock(Server& server, const Keybind& /*bind*/, std::string* error) {
+      return server.requestSessionLock(error);
     }
 
     bool actionSessionQuit(Server& server, const Keybind& bind, std::string* /*error*/) {
@@ -745,6 +753,17 @@ namespace umbriel {
       return server.keyboards().cycleLayout();
     }
 
+    bool actionKeyboardLayoutSet(Server& server, const Keybind& bind, std::string* error) {
+      const auto* arg = payloadIf<IndexArg>(bind);
+      if (arg == nullptr) {
+        return reject(error, "keyboard layout index is required");
+      }
+      if (!server.keyboards().setLayoutByIndex(arg->index)) {
+        return reject(error, "no keyboard layout at index " + std::to_string(arg->index));
+      }
+      return true;
+    }
+
     bool actionShortcutsInhibitToggle(Server& server, const Keybind& /*bind*/, std::string* error) {
       if (server.toggleKeyboardShortcutsInhibit()) {
         return true;
@@ -841,7 +860,7 @@ namespace umbriel {
       if (Workspace* workspace = view->workspace()) {
         workspace->endFullscreenOver(*view);
       }
-      server.focusView(view, FocusReason::Directional);
+      server.focus().focusView(view, FocusReason::Directional);
       maybeWarpCursorToWindow(server, view);
     }
 
@@ -944,7 +963,7 @@ namespace umbriel {
         }
       }
       if (latest != nullptr) {
-        server.focusView(latest, FocusReason::ForeignActivation);
+        server.focus().focusView(latest, FocusReason::ForeignActivation);
         maybeWarpCursorToWindow(server, latest);
       }
       return true;
@@ -1075,7 +1094,7 @@ namespace umbriel {
     }
 
     bool actionColumnFocusTab(Server& server, const Keybind& bind, std::string* /*error*/) {
-      const auto* arg = payloadIf<TabIndexArg>(bind);
+      const auto* arg = payloadIf<IndexArg>(bind);
       Workspace* workspace = focusActionWorkspace(server, bind);
       if (arg != nullptr && workspace != nullptr) {
         focusWindowFromNavigation(server, workspace->tabs().indexTarget(arg->index));
@@ -1605,7 +1624,7 @@ namespace umbriel {
           scratchpad->summon(scratchpad->nameFor(view), output, view);
         }
       }
-      server.focusView(view, FocusReason::ForeignActivation);
+      server.focus().focusView(view, FocusReason::ForeignActivation);
       if constexpr (Warp) {
         warpCursorToWindow(server, *view);
       } else {
@@ -1621,7 +1640,7 @@ namespace umbriel {
         if (target == current || !target->mapped() || target->minimized() || target->workspace() == nullptr) {
           continue;
         }
-        server.focusView(target, FocusReason::ForeignActivation);
+        server.focus().focusView(target, FocusReason::ForeignActivation);
         maybeWarpCursorToWindow(server, target);
         break;
       }
@@ -1749,7 +1768,7 @@ namespace umbriel {
         }
         server.recordFocusedWorkspace(destinationWs);
         server.cursor()->clearConstraint();
-        server.refocus(preferred);
+        server.focus().refocus(preferred);
         server.cursor()->refocusAfterSceneChange();
         return true;
       }
@@ -1771,11 +1790,17 @@ namespace umbriel {
       if (group == nullptr) {
         return true;
       }
-      Workspace* target = stepWorkspace(*group, group->active()->index(), Direction);
-      if (target == nullptr || target == group->active()) {
-        return true;
+      Workspace* target = group->active();
+      for (size_t visited = 0; visited < group->workspaceCount(); ++visited) {
+        target = stepWorkspace(*group, target->index(), Direction);
+        if (target == nullptr || target == group->active()) {
+          return true;
+        }
+        if (!config().workspaces.skipEmpty || target->hasViews()) {
+          group->select(target);
+          return true;
+        }
       }
-      group->select(target);
       return true;
     }
 
@@ -1896,7 +1921,7 @@ namespace umbriel {
     // Outputs
     bool focusOutput(Server& server, Output& target) {
       warpToOutputCenter(server, target);
-      server.refocusExplicit(&target);
+      server.focus().refocusExplicit(&target);
       WorkspaceGroup* group = target.workspaceGroup();
       Workspace* workspace = group != nullptr ? group->active() : nullptr;
       maybeWarpCursorToWindow(server, workspace != nullptr ? workspace->focusedView() : nullptr);
@@ -1995,9 +2020,9 @@ namespace umbriel {
         return false;
       }
       if (View* focused = workspace->focusedView()) {
-        server.focusView(focused, FocusReason::Directional);
+        server.focus().focusView(focused, FocusReason::Directional);
       } else {
-        server.refocusExplicit(&target);
+        server.focus().refocusExplicit(&target);
       }
       warpToOutputCenter(server, target);
       return true;
@@ -2186,7 +2211,7 @@ namespace umbriel {
         seatTarget = seatFocus;
       }
       if (seatTarget != nullptr) {
-        server.focusView(seatTarget, FocusReason::Gesture);
+        server.focus().focusView(seatTarget, FocusReason::Gesture);
         if (followFocus) {
           finishWorkspaceTransfer(server, *seatTarget);
         }
@@ -2242,7 +2267,7 @@ namespace umbriel {
       WorkspaceGroup* group = destination->group();
       group->select(destination);
       if (View* focused = destination->focusedView(); focused != nullptr && focused->mapped()) {
-        server.focusView(focused, FocusReason::Gesture);
+        server.focus().focusView(focused, FocusReason::Gesture);
         finishWorkspaceTransfer(server, *focused);
       } else if (
           Output* output = group->output();
@@ -2291,6 +2316,20 @@ namespace umbriel {
 
     bool actionOverviewClose(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
       server.overview()->close();
+      return true;
+    }
+
+    bool actionWindowSwitcher(Server& server, const Keybind& bind, std::string* /*error*/) {
+      if (bind.action == KeybindAction::WindowSwitcherClose) {
+        server.overview()->cancelSwitcher();
+        return true;
+      }
+      const auto* arg = payloadIf<WindowSwitcherArg>(bind);
+      server.overview()->cycleSwitcher(
+          arg != nullptr && arg->reverse, bind.action == KeybindAction::WindowSwitcherHold, server.keyboardModifiers(),
+          arg == nullptr ? std::string_view{} : std::string_view{arg->scope},
+          bind.action == KeybindAction::WindowSwitcherOpen
+      );
       return true;
     }
 
@@ -2490,6 +2529,7 @@ namespace umbriel {
         &actionWindowMinimize,
         &actionWindowRestoreMinimized,
         &actionWorkspaceToggleShowDesktop,
+        &actionSessionLock,
         &actionSessionQuit,
         &actionFocusAdjacent<-1>,
         &actionFocusAdjacent<1>,
@@ -2553,6 +2593,7 @@ namespace umbriel {
         &actionScreenCastFollowOutput,
         &actionScreenCastFollowStop,
         &actionKeyboardLayoutNext,
+        &actionKeyboardLayoutSet,
         &actionShortcutsInhibitToggle,
         &actionLayoutScrollDrag,
         &actionLayoutScroll<-1>,
@@ -2562,6 +2603,10 @@ namespace umbriel {
         &actionOverviewToggle,
         &actionOverviewOpen,
         &actionOverviewClose,
+        &actionWindowSwitcher,
+        &actionWindowSwitcher,
+        &actionWindowSwitcher,
+        &actionWindowSwitcher,
         &actionCheatsheetToggle,
         &actionCheatsheetOpen,
         &actionCheatsheetClose,
@@ -2678,6 +2723,10 @@ namespace umbriel {
         &actionWorkspaceArrange,
         &actionWorkspaceReturnHome,
         &actionSpawn,
+        &actionScreenshot,
+        &actionScreenshot,
+        &actionScreenshot,
+        &actionScreenshot,
     };
 
     consteval bool everyActionHasHandler() {
@@ -2692,6 +2741,31 @@ namespace umbriel {
     static_assert(everyActionHasHandler());
 
   } // namespace
+
+  bool activateWorkspaceById(Server& server, std::string_view id, const std::string& output) {
+    Output* target = server.outputFromName(output);
+    if (target == nullptr || output != target->wlr()->name || target->workspaceGroup() == nullptr) {
+      return false;
+    }
+    WorkspaceGroup* group = target->workspaceGroup();
+    for (size_t i = 0; i < group->workspaceCount(); ++i) {
+      Workspace* workspace = group->workspaceAt(i);
+      if (workspace->id() != id) {
+        continue;
+      }
+      // An exact target must not toggle back to the previous workspace (workspace/global_identity).
+      if (group->active() != workspace) {
+        group->select(workspace);
+      } else {
+        server.focus().refocus(target);
+      }
+      if (target->wlr() != server.preferredOutput()) {
+        warpToOutputCenter(server, *target);
+      }
+      return true;
+    }
+    return false;
+  }
 
   ActionHandlerFn actionHandlerFor(KeybindAction action) {
     const auto index = static_cast<size_t>(action);

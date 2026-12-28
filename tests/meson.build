@@ -6,6 +6,7 @@ unit_tests = [
   ['gesture-physics', ['unit/gesture_physics.cpp'], []],
   ['swipe-binding', ['unit/swipe_binding.cpp'], []],
   ['overview-preview-geometry', ['unit/overview_preview_geometry.cpp'], [umbriel_core_dep]],
+  ['region-overlay', ['unit/region_overlay.cpp'], [umbriel_core_dep]],
   ['presented-crop', ['unit/presented_crop.cpp'], []],
   ['scene-node', ['unit/scene_node.cpp'], []],
   ['scene-clip', ['unit/scene_clip.cpp'], [wayland_server_dep]],
@@ -22,7 +23,9 @@ unit_tests = [
   ['effects', ['unit/effects.cpp'], []],
   ['effect-selection', ['unit/effect_selection.cpp'], []],
   ['window-opacity-blur', ['unit/window_opacity_blur.cpp'], [umbriel_core_dep]],
+  ['glass-shape', ['unit/glass_shape.cpp'], [umbriel_core_dep]],
   ['blur-region', ['unit/blur_region.cpp'], [umbriel_core_dep]],
+  ['shell-outline', ['unit/shell_outline.cpp'], [umbriel_core_dep]],
   ['value-parse', ['unit/value_parse.cpp'], []],
   ['keybind-parse', ['unit/keybind_parse.cpp'], []],
   ['lid-state', ['unit/lid_state.cpp'], []],
@@ -259,6 +262,7 @@ layer_client = executable(
   'layer-client',
   [
     'harness/clients/layer_client.cpp',
+    ext_background_effect_client_h, ext_background_effect_client_c,
     layer_shell_client_h,
     layer_shell_client_c,
     xdg_shell_client_h,
@@ -310,6 +314,17 @@ foreign_toplevel_client = executable(
     'harness/clients/foreign_toplevel_client.cpp',
     foreign_toplevel_client_h,
     foreign_toplevel_client_c,
+  ],
+  dependencies: [wayland_client_dep],
+)
+
+screenshot_client = executable(
+  'screenshot-client',
+  [
+    'harness/clients/screenshot_client.cpp',
+    screen_capture_client_h,
+    screen_capture_protocol_c,
+    ext_foreign_toplevel_list_protocol_c,
   ],
   dependencies: [wayland_client_dep],
 )
@@ -388,6 +403,8 @@ fractional_client = executable(
     legacy_decoration_client_c,
     xdg_decoration_client_h,
     xdg_decoration_client_c,
+    xdg_foreign_client_h,
+    xdg_foreign_client_c,
   ],
   dependencies: [wayland_client_dep],
 )
@@ -661,6 +678,7 @@ harness_client_targets = [
   drag_client,
   layer_client,
   global_client,
+  screenshot_client,
   data_control_client,
   workspace_client,
   foreign_toplevel_client,

@@ -24,6 +24,7 @@ namespace umbriel {
     Gestures(const Gestures&) = delete;
     Gestures& operator=(const Gestures&) = delete;
 
+    void cancelActive();
     void cancelForOutput(Output* output);
     // Settle every compositor-owned gesture before a layout change replaces the
     // objects and axes it captured. Client-forwarded gestures are left alone.
@@ -72,7 +73,6 @@ namespace umbriel {
     void handleHoldBegin(void* data);
     void handleHoldEnd(void* data);
 
-    void cancelActive();
     void finishScroll(bool cancelled, uint32_t timeMsec);
     void finishSwitch(bool cancelled, uint32_t timeMsec);
     void finishOverview(bool cancelled, uint32_t timeMsec);
