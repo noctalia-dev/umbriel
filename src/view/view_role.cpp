@@ -1,5 +1,4 @@
 #include "config/config.h"
-#include "input/cursor.h"
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/surface_shape.h"
@@ -634,7 +633,6 @@ namespace umbriel {
         && !scheduledMaximized()
         && !m_maximizedToEdges
         && !sizeGrabActive()
-        && !attached()
         && (widthRequested || heightRequested)
         && width > 0
         && height > 0
@@ -642,29 +640,27 @@ namespace umbriel {
       // A floating window's size is the client's to choose.
       requestFloatingSize(xToLayoutLength(width), xToLayoutLength(height));
     }
-    // A floating X11 client may place itself (WM MoveWindow): overlays and notifications reposition their own window.
-    // The compositor keeps only the interactive guards and the keep-visible clamp.
+    // A floating X11 client may place itself, as overlays and notifications do. A position it already has is not a
+    // move: clients repeat it when they only resize, which must not undo a region or a compositor move in flight.
+    // Covered by protocol/xwayland_client_move.
+    const bool moveX = (event->mask & XCB_CONFIG_WINDOW_X) != 0 && event->x != m_xsurface->x;
+    const bool moveY = (event->mask & XCB_CONFIG_WINDOW_Y) != 0 && event->y != m_xsurface->y;
     if (!m_tiled
         && !scheduledFullscreen()
         && !scheduledMaximized()
         && !m_maximizedToEdges
         && !sizeGrabActive()
-        && !attached()
-        && (event->mask & (XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y)) != 0) {
-      const Cursor* cursor = m_server->cursor();
-      if (cursor == nullptr || !cursor->isDraggingView(this)) {
-        const int requestX = (event->mask & XCB_CONFIG_WINDOW_X) != 0 ? event->x : m_xsurface->x;
-        const int requestY = (event->mask & XCB_CONFIG_WINDOW_Y) != 0 ? event->y : m_xsurface->y;
-        const XwaylandRegion region = m_server->xwayland()->outputs().regionAtX(requestX, requestY);
-        const FloatingPoint origin{
-            .x = region.toLayoutX(requestX),
-            .y = region.toLayoutY(requestY),
-        };
-        const FloatingPoint settled = grabbableOrigin(origin, floatingUsableArea());
-        clearRegionState();
-        setPosition(settled.x, settled.y);
-        rememberFloatingPosition();
-      }
+        && (moveX || moveY)) {
+      const XwaylandRegion region =
+          m_server->xwayland()->outputs().regionAtX(moveX ? event->x : m_xsurface->x, moveY ? event->y : m_xsurface->y);
+      const FloatingPoint origin{
+          .x = moveX ? region.toLayoutX(event->x) : layoutTargetX(),
+          .y = moveY ? region.toLayoutY(event->y) : layoutTargetY(),
+      };
+      const FloatingPoint settled = grabbableOrigin(origin, floatingUsableArea());
+      clearRegionState();
+      setPosition(settled.x, settled.y);
+      rememberFloatingPosition();
     }
     // ICCCM expects a ConfigureNotify in reply even when the request is denied.
     if (m_floatingSizeConfigure && m_floatingSizeConfigure->throttled) {

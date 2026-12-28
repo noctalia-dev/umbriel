@@ -7,13 +7,14 @@ source "$UMBRIEL_HARNESS_LIB"
 
 readonly TITLE=xwayland-client-move
 readonly CLIENT_LOG="$UMBRIEL_RUNTIME_DIR/client-move.log"
-client_pid=
 
 cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
 [animation]
-enabled = false
-[animation.dim_unfocused]
-enabled = false
+enabled = true
+[animation.windows_move]
+enabled = true
+duration_ms = 1000
+curve = "linear"
 [appearance]
 border_width = 0
 outer_border_width = 0
@@ -37,13 +38,13 @@ window() {
 }
 
 expect_geometry() {
-  local pattern=$1 phase=$2 actual
+  local expected=$1 phase=$2 actual
   for _ in $(seq 100); do
     actual=$(window)
-    if [[ $actual =~ ^${pattern// / }$ ]]; then return 0; fi
+    if [[ $actual == "$expected" ]]; then return 0; fi
     sleep 0.025
   done
-  echo "$phase: expected geometry '$pattern', got '$actual'"
+  echo "$phase: expected geometry '$expected', got '$actual'"
   cat "$CLIENT_LOG"
   return 1
 }
@@ -52,7 +53,6 @@ fifo="$UMBRIEL_RUNTIME_DIR/client-move.control"
 mkfifo "$fifo"
 exec {control_fd}<> "$fifo"
 "$UMBRIEL_XWAYLAND_POPUP_CLIENT" "$TITLE" <&"$control_fd" > "$CLIENT_LOG" 2>&1 &
-client_pid=$!
 await_lines "$CLIENT_LOG" ready 1 0.025
 send() { printf '%s\n' "$@" >&"$control_fd"; }
 
@@ -68,23 +68,20 @@ expect_geometry '400 200 300 160' 'client move'
 send 'geometry 400 200 300 200'
 expect_geometry '400 200 300 200' 'client move and resize'
 
-# Compositor guards still hold: a move the title bar could not reach or fully off-screen is clamped.
-send 'geometry 5000 5000 300 160'
-for _ in $(seq 100); do
-  actual=$(window)
-  read -r x y _ <<< "$actual"
-  if ((x <= 1205 && y <= 680)); then break; fi
-  sleep 0.025
-done
-actual=$(window)
-read -r x y _ <<< "$actual"
-if ((x > 1205 || y > 680)); then
-  echo "offscreen client move was not clamped: '$actual'"
-  cat "$CLIENT_LOG"
-  exit 1
-fi
+# A request may name one axis only; the other stays.
+send move-y
+expect_geometry '400 220 300 200' 'single-axis move'
 
-send quit
-wait "$client_pid"
-exec {control_fd}>&-
+# The clamp keeps a quarter of the width, at most 75px, inside the output.
+send 'geometry 5000 300 300 200'
+expect_geometry '1205 300 300 200' 'offscreen client move'
+
+# A resize that repeats the position the client last saw does not undo a compositor move in flight.
+"$UMBRIEL" settle > /dev/null
+"$UMBRIEL" clock-freeze > /dev/null
+id=$(window_by_title "$TITLE" | jq -r .id)
+"$UMBRIEL" msg window-move-by -400 0 --window "$id" > /dev/null
+send 'geometry 1205 300 300 160'
+expect_geometry '805 300 300 160' 'resize during a compositor move'
+
 echo 'managed floating X11 windows honor client move requests within the keep-visible clamp'
