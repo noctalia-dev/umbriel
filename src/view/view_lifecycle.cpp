@@ -1403,6 +1403,7 @@ namespace umbriel {
           &m_xSetHints,
           &m_xRequestDemandsAttention,
           &m_xShapeChanged,
+          &m_xSetOpacity,
           &m_xSetIcon,
           &m_setDecorations}) {
       removeListener(*listener);
