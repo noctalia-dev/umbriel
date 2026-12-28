@@ -1057,6 +1057,7 @@ namespace umbriel {
       openingState.floating = !looksTiled();
       openingState.alone = false;
       ResolvedWindowRule rule = resolveRulesForOpening(openingState);
+      syncXdgDecorationMode(rule.titleBar.value_or(config().appearance.titleBar.mode));
       if (m_launchFloating && !rule.defaultFloating) {
         rule.defaultFloating = true;
       }
