@@ -522,7 +522,6 @@ namespace umbriel {
     void setActiveConstraint(wlr_pointer_constraint_v1* constraint);
     void updateConstraintForSurface(wlr_surface* surface);
     bool constraintSurfaceActive() const;
-    bool constraintContainsPoint(wlr_pointer_constraint_v1* constraint, double sx, double sy) const;
     bool warpIntoConstraintRegion(wlr_pointer_constraint_v1* constraint);
     bool refreshPointerLock();
     std::optional<PointerPosition> constraintHintPosition(const wlr_pointer_constraint_v1* constraint) const;

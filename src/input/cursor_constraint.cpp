@@ -47,9 +47,12 @@ namespace {
     return a != nullptr && b != nullptr && constraintWindowRoot(a) == constraintWindowRoot(b);
   }
 
-  bool hasNonEmptyRegion(pixman_region32_t* region) {
-    const pixman_box32_t* extents = pixman_region32_extents(region);
-    return extents->x2 - extents->x1 > 0 && extents->y2 - extents->y1 > 0;
+  bool constraintContainsPoint(const wlr_pointer_constraint_v1* constraint, double sx, double sy) {
+    // Empty region means the whole surface.
+    return pixman_region32_empty(&constraint->region)
+        || pixman_region32_contains_point(
+               &constraint->region, static_cast<int>(std::floor(sx)), static_cast<int>(std::floor(sy)), nullptr
+        );
   }
 
 } // namespace
@@ -158,39 +161,15 @@ namespace umbriel {
     wlr_pointer_constraint_v1_send_activated(constraint);
   }
 
-  bool Cursor::constraintContainsPoint(wlr_pointer_constraint_v1* constraint, double sx, double sy) const {
-    if (constraint == nullptr || !std::isfinite(sx) || !std::isfinite(sy)) {
-      return false;
-    }
-    if (!hasNonEmptyRegion(&constraint->region)) {
-      return true;
-    }
-    return pixman_region32_contains_point(
-               &constraint->region, static_cast<int>(std::floor(sx)), static_cast<int>(std::floor(sy)), nullptr
-           )
-        != 0;
-  }
-
   bool Cursor::warpIntoConstraintRegion(wlr_pointer_constraint_v1* constraint) {
-    if (constraint == nullptr || constraint->surface == nullptr) {
-      return false;
-    }
     if (m_lockedMotion.selectionOrigin) {
       // A screenshot selection borrows the cursor and covers the surface. updateRegionCursor() checks the region again
       // once it returns the cursor. Pinned by input/pointer_constraint_region.
       return true;
     }
     wlr_seat* seat = m_server->seat()->wlr();
-    if (seat->pointer_state.focused_surface != constraint->surface
-        || !std::isfinite(seat->pointer_state.sx)
-        || !std::isfinite(seat->pointer_state.sy)) {
-      return false;
-    }
     int nboxes = 0;
     const pixman_box32_t* boxes = pixman_region32_rectangles(&constraint->region, &nboxes);
-    if (nboxes <= 0) {
-      return false;
-    }
     const double scale = surfaceScale(constraint->surface);
     const double oldX = m_cursor->x;
     const double oldY = m_cursor->y;
@@ -443,7 +422,7 @@ namespace umbriel {
 
     pixman_region32_t* region = &m_activeConstraint->region;
     pixman_region32_t fullSurface{};
-    if (!hasNonEmptyRegion(region)) {
+    if (pixman_region32_empty(region)) {
       // Empty region means the whole surface.
       wlr_surface* surface = m_activeConstraint->surface;
       pixman_region32_init_rect(&fullSurface, 0, 0, surface->current.width, surface->current.height);
