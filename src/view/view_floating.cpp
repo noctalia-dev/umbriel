@@ -682,8 +682,13 @@ namespace umbriel {
     // Anchor that box rather than the in-flight scene node, so repeated actions
     // keep the same far edge while the previous resize is still animating.
     const wlr_box anchor = floatingResizeBox(usable);
-    const int width = widthAxis ? clampWidth(floatingFractionSize(*target, usable.width), hints) : anchor.width;
-    const int height = widthAxis ? anchor.height : clampHeight(floatingFractionSize(*target, usable.height), hints);
+    const wlr_box full = floatingFullBox(usable);
+    const int width = widthAxis
+        ? clampWidth(floatingFractionSize(*target, usable.width, usable.width - full.width), hints)
+        : anchor.width;
+    const int height = widthAxis
+        ? anchor.height
+        : clampHeight(floatingFractionSize(*target, usable.height, usable.height - full.height), hints);
     if (width <= 0 || height <= 0) {
       return;
     }

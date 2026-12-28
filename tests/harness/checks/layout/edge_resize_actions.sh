@@ -329,6 +329,15 @@ if [[ $(box float-a) != "$maximized" ]]; then
   exit 1
 fi
 
+# A step smaller than the gap and border still lands on the full width inside them.
+"$UMBRIEL" msg window-modify-width-left -0.01 > /dev/null
+"$UMBRIEL" settle
+read -r edge_x _ edge_w _ < <(box float-a)
+if (( edge_x != 10 || edge_w != OUTPUT_W - 20 )); then
+  echo "width-left:-0.01 out of maximize-to-edges landed on x=$edge_x w=$edge_w, expected x=10 w=$((OUTPUT_W - 20))"
+  exit 1
+fi
+
 # --- floating: the height directions, and a client that refuses the size ------
 
 # The height half of the same anchor arithmetic: the top edge travels and the
