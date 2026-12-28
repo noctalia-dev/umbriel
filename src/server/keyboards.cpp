@@ -10,6 +10,7 @@
 #include "input/seat.h"
 #include "input/system_keymap.h"
 #include "input/text_input.h"
+#include "layer/layer_surface.h"
 #include "server/ipc.h"
 #include "server/server.h"
 #include "wlr.h"
@@ -194,8 +195,11 @@ namespace umbriel {
           state.has_value() && state->currentIndex < state->names.size() && !state->names.empty()) {
         const std::string_view current = state->names[state->currentIndex];
         if (!current.empty()) {
-          m_surfaceLayouts.remember(seat->keyboard_state.focused_surface, current);
-          if (surface != nullptr) {
+          // Panels and their popups borrow focus without owning a window layout.
+          if (LayerSurface::fromSurface(previous) == nullptr) {
+            m_surfaceLayouts.remember(previous, current);
+          }
+          if (surface != nullptr && LayerSurface::fromSurface(surface) == nullptr) {
             const std::optional<std::string_view> recalled = m_surfaceLayouts.recall(surface);
             const std::string_view target = recalled.value_or(state->names.front());
             if (!target.empty() && target != current) {
@@ -272,9 +276,10 @@ namespace umbriel {
     wlr_seat* seat = m_server.seat()->wlr();
     // Remember what the outgoing surface was using, but leave the active layout
     // alone because no incoming surface has a layout to restore.
-    if (config().input.keyboard.trackLayout == TrackLayout::Window) {
+    auto* previous = seat->keyboard_state.focused_surface;
+    if (config().input.keyboard.trackLayout == TrackLayout::Window && LayerSurface::fromSurface(previous) == nullptr) {
       if (const auto state = layoutState(); state.has_value() && state->currentIndex < state->names.size()) {
-        m_surfaceLayouts.remember(seat->keyboard_state.focused_surface, state->names[state->currentIndex]);
+        m_surfaceLayouts.remember(previous, state->names[state->currentIndex]);
       }
     }
     wlr_seat_keyboard_notify_clear_focus(seat);

@@ -445,9 +445,16 @@ namespace {
     case ActionArgKind::None:
       return {""};
     case ActionArgKind::Screenshot:
-      return {"", " --pipe 'cat -'"};
+      return {"", " --pipe 'cat -'", " --annotate --no-copy-to-clipboard --quality 80 --directory '/a b'"};
     case ActionArgKind::ScreenshotOutput:
-      return {"", " DP-1", " --pipe 'cat -'", " 'Vendor Model Serial' --pipe 'cat -'"};
+      return {
+          "",
+          " DP-1",
+          " --pipe 'cat -'",
+          " 'Vendor Model Serial' --pipe 'cat -'",
+          " --pick --no-freeze-screen",
+          " DP-1 --format webp"
+      };
     case ActionArgKind::Command:
       return {" grim -g \"$(slurp)\" out.png"};
     case ActionArgKind::Submap:
@@ -542,6 +549,19 @@ UMBRIEL_TEST(everyWordFormRoundTripsThroughTheActionRequest) {
   }
 }
 
+UMBRIEL_TEST(actionsListsEveryActionWithItsGroup) {
+  const auto reply = umbriel::IpcCommands::actions();
+  const auto& list = reply.at("ok");
+  CHECK_EQ(list.size(), umbriel::actionSpecs().size());
+  const nlohmann::json region{
+      {"name", "screenshot-region"},
+      {"arguments", "[<options>]"},
+      {"summary", "Select a region of the desktop"},
+      {"group", "Screenshots"}
+  };
+  CHECK(std::ranges::contains(list, region));
+}
+
 UMBRIEL_TEST(actionRequestWorkspaceTypeSelectsPositionOrName) {
   std::string error;
   const auto position = decode(R"({"cmd":"action","action":"workspace-switch","workspace":2,"output":"DP-1"})", error);
@@ -587,6 +607,11 @@ UMBRIEL_TEST(actionRequestsRejectMalformedFieldsWithTheReason) {
       {R"({"cmd":"action","action":"nope"})", "unknown action: nope"},
       {R"({"cmd":"action","action":"screenshot-window","output":"DP-1"})", R"(unknown field "output")"},
       {R"({"cmd":"action","action":"screenshot-all","pipe":true})", R"("pipe" must be a non-empty string)"},
+      {R"({"cmd":"action","action":"screenshot-all","pick":true})", R"(unknown field "pick")"},
+      {R"({"cmd":"action","action":"screenshot-output","output":"DP-1","pick":true})", "without an output"},
+      {R"({"cmd":"action","action":"screenshot-all","annotate":"yes"})", R"("annotate" must be a boolean)"},
+      {R"({"cmd":"action","action":"screenshot-all","quality":101})", "quality must be 1 to 100"},
+      {R"({"cmd":"action","action":"screenshot-all","pipe":"cat","annotate":true})", "does not apply with pipe"},
       {R"({"cmd":"action","action":"window-close","id":"w1"})", R"(unknown field "id")"},
       {R"({"cmd":"action","action":"window-focus"})", R"(missing "window")"},
       {R"({"cmd":"action","action":"window-focus","window":""})", R"("window" must be a non-empty string)"},

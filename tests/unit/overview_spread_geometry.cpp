@@ -9,7 +9,6 @@
 
 using umbriel::SpreadBox;
 using umbriel::spreadFit;
-using umbriel::spreadInterpolate;
 using umbriel::spreadLayout;
 using umbriel::spreadOrigin;
 using umbriel::spreadStrip;
@@ -33,20 +32,10 @@ UMBRIEL_TEST(originsUseLogicalWorkspaceAxesAndPreserveMonitorOffsets) {
   CHECK_EQ(portrait.y, 1950);
 }
 
-UMBRIEL_TEST(transitionLandsExactlyAndPreservesAspectAtEveryFrame) {
-  const SpreadBox origin{-2400, -1080, 1600, 900};
-  const auto target = spreadFit(origin, {1200, 600, 500, 400});
+UMBRIEL_TEST(largeWindowsShrinkToTheirCellWithoutChangingAspect) {
+  const auto target = spreadFit({-2400, -1080, 1600, 900}, {1200, 600, 500, 400});
   CHECK_EQ(target.width, 500);
   CHECK_NEAR(target.height, 281.25, 0.00001);
-  for (int frame = 0; frame <= 165; ++frame) {
-    const auto pose = spreadInterpolate(origin, target, frame / 165.0);
-    CHECK_NEAR(pose.width / pose.height, 1600.0 / 900, 0.00001);
-    CHECK(pose.x >= origin.x && pose.x <= target.x);
-  }
-  CHECK_EQ(spreadInterpolate(origin, target, 0).x, origin.x);
-  CHECK_EQ(spreadInterpolate(origin, target, 1).x, target.x);
-  CHECK_EQ(spreadInterpolate(origin, target, -0.2).width, origin.width);
-  CHECK_EQ(spreadInterpolate(origin, target, 1.2).width, target.width);
 }
 
 UMBRIEL_TEST(mixedWindowsFitWithoutOverlapOnPortraitAndLandscapeOutputs) {
@@ -169,15 +158,12 @@ UMBRIEL_TEST(insetWallpaperUsesPanelWorkAreaWithoutMovingWindows) {
   const SpreadBox output{-1080, 420, 1920, 1080};
   // A left panel and a top bar both shift the visual center.
   const SpreadBox usable{-1000, 460, 1840, 1040};
-  const auto atStart = umbriel::spreadWallpaperBox(output, usable, {}, 0);
-  CHECK_EQ(atStart.x, output.x);
-  CHECK_EQ(atStart.width, output.width);
-  const auto empty = umbriel::spreadWallpaperBox(output, usable, {}, 1);
+  const auto empty = umbriel::spreadWallpaperBox(output, usable, {});
   CHECK_NEAR(empty.x + empty.width / 2, usable.x + usable.width / 2, 0.00001);
   CHECK_NEAR(empty.y + empty.height / 2, usable.y + usable.height / 2, 0.00001);
   CHECK_NEAR(empty.width, usable.width * 0.70, 0.00001);
   const std::array<SpreadBox, 2> windows{{{-920, 570, 810, 700}, {20, 570, 680, 700}}};
-  const auto filled = umbriel::spreadWallpaperBox(output, usable, windows, 1);
+  const auto filled = umbriel::spreadWallpaperBox(output, usable, windows);
   for (const auto& window : windows) {
     CHECK(filled.x <= window.x - 16);
     CHECK(filled.y <= window.y - 16);
@@ -185,11 +171,6 @@ UMBRIEL_TEST(insetWallpaperUsesPanelWorkAreaWithoutMovingWindows) {
     CHECK(filled.y + filled.height >= window.y + window.height + 16);
   }
   CHECK(filled.x >= usable.x && filled.x + filled.width <= usable.x + usable.width);
-  const auto halfway = umbriel::spreadWallpaperBox(output, usable, windows, 0.5);
-  CHECK_NEAR(halfway.x, (output.x + filled.x) / 2, 0.00001);
-  CHECK_NEAR(halfway.height, (output.height + filled.height) / 2, 0.00001);
-  CHECK_EQ(umbriel::spreadWallpaperBox(output, usable, windows, 2).width, filled.width);
-  CHECK_EQ(umbriel::spreadWallpaperBox(output, usable, windows, -1).width, output.width);
 }
 
 namespace {

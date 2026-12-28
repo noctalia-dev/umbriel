@@ -51,11 +51,12 @@ namespace umbriel {
       cursor->processButton(watch->tool, monotonicMsec(), BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
       wlr_seat_pointer_notify_frame(cursor->m_server->seat()->wlr());
     }
+    cursor->forgetSwitcherPresses(watch->tool);
     // Removal ends proximity even if an implicit grab would defer a normal proximity-out.
     wlr_tablet_tool_v2_end_grab(watch->v2);
     wlr_send_tablet_v2_tablet_tool_proximity_out(watch->v2);
     if (watch->inProximity) {
-      cursor->m_server->notePointerHover(nullptr);
+      cursor->m_server->focus().notePointerHover(nullptr);
     }
     wl_list_remove(&watch->destroy.link);
     wl_list_remove(&watch->setCursor.link);
@@ -187,7 +188,7 @@ namespace umbriel {
     double sy = 0;
     wlr_surface* surface = nullptr;
     LayerSurface* layer = nullptr;
-    View* view = m_server->viewAt(lx, ly, &surface, &sx, &sy, &layer);
+    View* view = m_server->focus().viewAt(lx, ly, &surface, &sx, &sy, &layer);
     if (surface == nullptr || !wlr_surface_accepts_tablet_v2(surface, v2tablet)) {
       setToolEmulating(state, true);
       processMotion(timeMsec, oldX, oldY);
@@ -196,7 +197,7 @@ namespace umbriel {
     }
 
     // Native hover.
-    m_server->notePointerHover(view);
+    m_server->focus().notePointerHover(view);
     setToolEmulating(state, false);
     updatePointerOutput();
     if (config().input.focus.followsMouseEnabled() && layer == nullptr && view != nullptr && view->mapped()) {
@@ -288,7 +289,7 @@ namespace umbriel {
     }
     state->tipDown = false;
     state->inProximity = false;
-    m_server->notePointerHover(nullptr);
+    m_server->focus().notePointerHover(nullptr);
   }
 
   void Cursor::handleTabletToolTip(void* data) {
@@ -323,13 +324,15 @@ namespace umbriel {
       double sy = 0;
       wlr_surface* surface = nullptr;
       LayerSurface* layer = nullptr;
-      View* view = m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+      View* view = m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
       if (layer != nullptr) {
         if (!isXdgPopupSurface(surface)) {
           layer->focus();
         }
-      } else if (m_server->exclusiveKeyboardLayer() == nullptr && view != nullptr && !isXdgPopupSurface(surface)) {
-        m_server->focusView(view, FocusReason::PointerPress);
+      } else if (
+          m_server->focus().exclusiveKeyboardLayer() == nullptr && view != nullptr && !isXdgPopupSurface(surface)
+      ) {
+        m_server->focus().focusView(view, FocusReason::PointerPress);
       }
       wlr_tablet_v2_tablet_tool_notify_down(state->v2);
       wlr_tablet_tool_v2_start_implicit_grab(state->v2);

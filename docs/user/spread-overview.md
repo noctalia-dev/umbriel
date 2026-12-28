@@ -46,6 +46,7 @@ all_workspaces = true
 all_outputs = true
 workspace_strip = true
 strip_size = 1.0
+show_app_icon = false
 ```
 
 | Key               | Default | Description                                                                                                   |
@@ -54,6 +55,7 @@ strip_size = 1.0
 | `all_outputs`     | `true`  | Gather windows from every output onto the invoking one. `false` spreads each output's windows on that output. |
 | `workspace_strip` | `true`  | Show a live miniature of each of the output's workspaces along its edge.                                      |
 | `strip_size`      | `1.0`   | Scale on the built-in miniature size (0.25–4.0). The strip still shrinks to fit every workspace.              |
+| `show_app_icon`   | `false` | Show the application icon above the title when available and the card has room.                               |
 
 Windows left out fade into the wallpaper during entry and return during dismissal.
 

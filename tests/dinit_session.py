@@ -21,6 +21,9 @@ phase = os.environ.get("UMBRIEL_DINIT_TEST_PHASE", "normal")
 role = sys.argv[1] if Path(sys.argv[0]).name != "dbus-update-activation-environment" else "import"
 assert "UMBRIEL_DINIT_READY_FD" not in os.environ
 if role == "import":
+    if os.environ.get("UMBRIEL_SOCKET"):
+        names = [arg.split("=", 1)[0] for arg in sys.argv[1:]]
+        assert len(names) == len(set(names)), sys.argv
     if os.environ.get("UMBRIEL_SOCKET") and (root / "gate-enabled").exists():
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as gate:
             gate.connect(str(root / "gate"))
@@ -29,7 +32,8 @@ if role == "import":
                 sys.exit(1)
     os.execv(os.environ["UMBRIEL_DINIT_TEST_DBUS_UPDATE"],
              [os.environ["UMBRIEL_DINIT_TEST_DBUS_UPDATE"], *sys.argv[1:]])
-keys = ("WAYLAND_DISPLAY", "DISPLAY", "UMBRIEL_SOCKET", "PATH", "DINIT_SOCKET_PATH",
+keys = ("XCURSOR_SIZE", "XCURSOR_THEME", "WAYLAND_DISPLAY", "DISPLAY", "UMBRIEL_SOCKET", "PATH", "DINIT_SOCKET_PATH",
+        "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "UMBRIEL_DESKTOP_ID", "UMBRIEL_DESKTOP_CONFIG",
         "UMBRIEL_DINIT_TEST_VALUE", "UMBRIEL_LOGIN_PROFILE_MARKER", "UMBRIEL_DINIT_TEST_LONG")
 record = {name: os.environ[name] for name in keys if name in os.environ}
 record["pid"] = os.getpid()
@@ -41,7 +45,7 @@ def publish(name, text):
     temporary = root / (name + ".tmp." + str(os.getpid()))
     temporary.write_text(text)
     temporary.replace(root / name)
-if role == "service":
+if role in ("service", "desktop"):
     subprocess.run([os.environ["UMBRIEL_DINIT_TEST_BINARY"], "windows", "--json"],
                    check=True, stdout=subprocess.DEVNULL)
 def stop(signum, frame):
@@ -49,13 +53,13 @@ def stop(signum, frame):
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
     publish(phase + "-" + role + "-stopped", str(alive))
     sys.exit(0)
-if role in ("service", "app"):
+if role in ("service", "desktop", "app"):
     with (root / "pids").open("a") as output:
         output.write(str(os.getpid()) + "\n")
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
 publish(phase + "-" + role + ".json", json.dumps(record))
-if role not in ("service", "app"):
+if role not in ("service", "desktop", "app"):
     sys.exit(0)
 while True:
     signal.pause()
@@ -98,9 +102,19 @@ def main():
         launcher = root / "start-umbriel"
         launcher.write_text((repo / "data/start-umbriel.in").read_text()
                             .replace("@UMBRIEL_EXECUTABLE@", str(binary))
+                            .replace("@UMBRIEL_DEFAULT_CONFIG@", str(repo / "examples/config.toml"))
                             .replace("@UMBRIEL_INIT@", "dinit")
                             .replace("/etc/shells", str(root / "shells")))
         launcher.chmod(0o700)
+        named_launcher = root / "start-umbriel-desktop"
+        named_launcher.symlink_to(launcher.name)
+        runner = root / "desktop runner"
+        runner.write_text(
+            '#!/bin/sh\nset -eu\n'
+            '[ "$1" = dinit ] && [ "$2" = "$UMBRIEL_DINIT_TEST_BINARY" ] || exit 1\n'
+            '[ "$UMBRIEL_DESKTOP_ID" = sample ] && [ -r "$UMBRIEL_DEFAULT_CONFIG" ] || exit 1\n'
+            'exec "$2"\n')
+        runner.chmod(0o700)
         login_shell = shutil.which("bash")
         (root / "shells").write_text(login_shell + "\n")
         # The launcher starts the compositor without options, so it reads the default path.
@@ -110,7 +124,9 @@ def main():
         config.write_text(
             '[general]\nxwayland = false\nshow_cheatsheet = false\n'
             f'autostart = [{json.dumps(str(helper) + " app")}]\n'
+            '[input.cursor]\nsize = 28\ntheme = "default"\n'
             '[environment]\n'
+            'XCURSOR_SIZE = "48"\nXCURSOR_THEME = "app-theme"\n'
             f'UMBRIEL_DINIT_TEST_VALUE = {json.dumps(literal)}\n'
             'PATH = "/configured/application/path"\n'
             'DINIT_SOCKET_PATH = "/configured/application/socket"\n')
@@ -122,6 +138,10 @@ def main():
         (services / "component").write_text(
             f'type = process\ncommand = {helper} service\nrestart = false\n'
             'depends-on: umbriel\nstop-timeout = 2\n')
+        (services / "sample-desktop").write_text(
+            f'type = process\ncommand = {helper} desktop\ndepends-on: umbriel\n'
+            'failure-conditions = process-fails\nrestart = on-failure\nrestart-delay = 1\n'
+            'restart-limit-count = 4\nrestart-limit-interval = 10\nstop-timeout = 2\n')
         target = (repo / "data/dinit/umbriel-session").read_text()
         (services / "umbriel-session").write_text(target)
         enabled = root / "home/.config/dinit.d/umbriel-session.d"
@@ -134,7 +154,7 @@ def main():
             '<policy context="default"><allow own="*"/><allow send_destination="*"/>'
             '<allow receive_sender="*"/></policy></busconfig>')
         bus_probes = ("normal_ready", "normal_stopped", "oversized_ready", "oversized_stopped",
-                      "crash_stopped", "signal_stopped",
+                      "named_ready", "named_stopped", "crash_stopped", "signal_stopped",
                       "failed_manager_stopped", "failed_import_stopped", "interrupted_start_stopped")
         for label in bus_probes:
             name = "org.umbriel.SessionProbe." + label
@@ -156,8 +176,9 @@ def main():
         environment.update(
             HOME=str(root / "home"), SHELL=login_shell,
             XDG_RUNTIME_DIR=str(root), XDG_CONFIG_HOME=str(root / "config"),
-            XDG_CACHE_HOME=str(root / "cache"),
-            DINIT_SOCKET_PATH=str(root / "control"),
+            XDG_CACHE_HOME=str(root / "cache"), XDG_CONFIG_DIRS=str(root / "system-config"),
+            XDG_DATA_HOME=str(root / "data"), XDG_STATE_HOME=str(root / "state"),
+            XCURSOR_SIZE="36", DINIT_SOCKET_PATH=str(root / "control"),
             DBUS_SESSION_BUS_ADDRESS="unix:path=" + str(root / "bus"),
             DBUS_SYSTEM_BUS_ADDRESS="unix:path=" + str(root / "no-system-bus"),
             PATH=":".join([str(root / "bin"), str(Path(controller).parent), *command_directories]),
@@ -194,12 +215,19 @@ def main():
             env = dict(environment, UMBRIEL_DINIT_TEST_PHASE=phase)
             if phase != "normal":
                 env.update(UMBRIEL_LOGIN_REENTRY="1", UMBRIEL_LOGIN_PROFILE_MARKER="login profile")
-            return launch([str(launcher)], "launcher-" + phase, env)
+            command = [named_launcher, "sample", runner] if phase == "named" else [launcher]
+            return launch(command, "launcher-" + phase, env)
+        def check_desktop(record, phase):
+            assert record["XDG_CURRENT_DESKTOP"] == ("sample:umbriel" if phase == "named" else "umbriel")
+            assert record["XDG_SESSION_DESKTOP"] == ("sample" if phase == "named" else "umbriel")
+            assert "UMBRIEL_DESKTOP_ID" not in record and "UMBRIEL_DESKTOP_CONFIG" not in record
         def ready(phase):
-            wait_for(lambda: (root / (phase + "-service.json")).exists(), phase + " service")
-            wait_for(lambda: (root / (phase + "-app.json")).exists(), phase + " autostart")
-            for role in ("service", "app"):
-                record = json.loads((root / (phase + "-" + role + ".json")).read_text())
+            roles = ("service", "app", "desktop") if phase == "named" else ("service", "app")
+            for role in roles:
+                path = root / (phase + "-" + role + ".json")
+                wait_for(path.exists, phase + " " + role)
+                record = json.loads(path.read_text())
+                check_desktop(record, phase)
                 assert record["UMBRIEL_DINIT_TEST_VALUE"] == literal
                 assert record["PATH"] == "/configured/application/path"
                 assert record["DINIT_SOCKET_PATH"] == "/configured/application/socket"
@@ -211,12 +239,19 @@ def main():
             interrupt = (1 << (signal.SIGINT - 1)) | (1 << (signal.SIGQUIT - 1))
             assert not record["ignored"] & interrupt, "application inherited ignored SIGINT or SIGQUIT"
             assert control("is-started", "umbriel-session", check=False).returncode == 0
-            if phase == "normal":
+            if phase in ("normal", "named"):
                 record = bus_environment(phase, "ready")
+                check_desktop(record, phase)
                 assert record["WAYLAND_DISPLAY"] == "wayland-0"
                 assert record["UMBRIEL_SOCKET"] == str(root / "umbriel-wayland-0.sock")
                 assert record["UMBRIEL_LOGIN_PROFILE_MARKER"] == "login profile"
-                assert "UMBRIEL_DINIT_TEST_VALUE" not in record
+                if phase == "named":
+                    assert record["UMBRIEL_DINIT_TEST_VALUE"] == literal
+                    assert record["DINIT_SOCKET_PATH"] == environment["DINIT_SOCKET_PATH"]
+                    assert record["XCURSOR_SIZE"] == "48" and record["XCURSOR_THEME"] == "app-theme"
+                else:
+                    assert "UMBRIEL_DINIT_TEST_VALUE" not in record
+                    assert record["XCURSOR_SIZE"] == "28" and record["XCURSOR_THEME"] == "default"
         def inspect(phase):
             control("stop", "--ignore-unstarted", "inspect", check=False)
             control("start", "inspect")
@@ -224,6 +259,9 @@ def main():
             assert "WAYLAND_DISPLAY" not in record and "UMBRIEL_SOCKET" not in record, record
             record = bus_environment(phase)
             assert not record.get("WAYLAND_DISPLAY") and not record.get("UMBRIEL_SOCKET"), record
+            assert not record.get("UMBRIEL_DINIT_TEST_VALUE"), record
+            if phase == "named":
+                assert record["XCURSOR_SIZE"] == "36" and not record.get("XCURSOR_THEME"), record
         def bus_environment(phase, state="stopped"):
             # The activated probe records its inherited environment and exits without claiming a bus name.
             label = phase.replace("-", "_") + "_" + state
@@ -290,6 +328,24 @@ def main():
             wait_for(lambda: (root / "normal-app-stopped").exists(), "child stop signal")
             assert (root / "normal-service-stopped").read_text() == "True", "service stopped after compositor"
             inspect("normal")
+
+            assert not (root / "normal-desktop.json").exists()
+            named = start("named")
+            ready("named")
+            assert_launcher_child(named)
+            compositor = compositor_pid()
+            desktop_record = root / "named-desktop.json"
+            pid = json.loads(desktop_record.read_text())["pid"]
+            os.kill(pid, signal.SIGKILL)
+            wait_for(lambda: json.loads(desktop_record.read_text())["pid"] != pid, "desktop restart")
+            assert compositor_pid() == compositor
+            check_desktop(json.loads(desktop_record.read_text()), "named")
+            assert ipc("msg", "session-quit", "skip-confirmation").returncode == 0
+            assert named.wait(timeout=10) == 0
+            assert (root / "named-desktop-stopped").read_text() == "True", "desktop stopped after compositor"
+            assert control("is-started", "sample-desktop", check=False).returncode != 0
+            assert not (enabled / "sample-desktop").is_symlink()
+            inspect("named")
 
             crashed = start("crash")
             ready("crash")
