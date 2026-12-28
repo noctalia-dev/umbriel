@@ -397,6 +397,8 @@ struct wlr_scene_buffer {
   bool independent_size;
   // Fixed desktop destination extent in source-buffer axes, for continuous mirrors.
   int sampling_reference_width, sampling_reference_height;
+  // Normalized crop relative to the texel-snapped source box. Empty means uncropped.
+  struct wlr_fbox sampling_source_crop;
 };
 
 /** A viewport for an output in the scene-graph */
@@ -1147,6 +1149,9 @@ void wlr_scene_buffer_set_continuous_sampling(struct wlr_scene_buffer* scene_buf
  * clears the reference and keeps the original source extent.
  */
 void wlr_scene_buffer_set_sampling_reference_size(struct wlr_scene_buffer* scene_buffer, int width, int height);
+
+/** Crop the sampled source in normalized buffer axes without snapping the crop to texels. NULL clears it. */
+void wlr_scene_buffer_set_sampling_source_crop(struct wlr_scene_buffer* scene_buffer, const struct wlr_fbox* crop);
 
 /**
  * Sets the corner radius of all corners to round of this buffer
