@@ -262,10 +262,12 @@ namespace umbriel {
     static void onBackgroundUpdate(wl_listener* listener, void* data);
     static void onBackgroundPopupUpdate(wl_listener* listener, void* data);
     static void onDestroy(wl_listener* listener, void* data);
+    static int onStartupFrameTimeout(void* data);
     static int onFrameRetryTimer(void* data);
     static int onEffectFrameTimer(void* data);
     static int onDirectScanoutTimer(void* data);
 
+    void clearStartupFrame();
     void handleFrame();
     // Damage transitions needed by cursor-metadata capture. Return true only for deferrable motion.
     bool sampleCursorPlaneMotion(CursorPlaneState& previous);
@@ -337,6 +339,7 @@ namespace umbriel {
     bool m_sdrGamutResolved = false;
     wlr_scene_output* m_sceneOutput = nullptr;
     StartupFrame m_startupFrame;
+    wl_event_source* m_startupFrameTimer = nullptr;
     bool m_pendingGreeterFrame = false;
     wlr_scene_tree* m_layerTrees[kLayerCount]{};
     wlr_scene_tree* m_layerPopupTrees[kLayerCount]{};

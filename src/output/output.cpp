@@ -326,6 +326,15 @@ namespace umbriel {
     m_startupFrame = server.m_handoff.startupFrame(&server.scene()->tree, output->name);
     if (m_startupFrame.node) {
       wlr_scene_node_place_above(m_startupFrame.node, &server.m_backdrop->node);
+      // The greeter keeps its public background for prompt recovery. A desktop may never start a wallpaper client.
+      if (!server.loginSession()) {
+        constexpr int kStartupFrameTimeoutMs = 5000;
+        m_startupFrameTimer =
+            wl_event_loop_add_timer(wl_display_get_event_loop(server.display()), onStartupFrameTimeout, this);
+        if (!m_startupFrameTimer || wl_event_source_timer_update(m_startupFrameTimer, kStartupFrameTimeoutMs) < 0) {
+          clearStartupFrame();
+        }
+      }
     }
     applyCursorConfig();
     m_desktopEnabled = m_server->initialOutputEnabled(*this);
@@ -972,6 +981,22 @@ namespace umbriel {
     }
     m_pendingGreeterFrame = false;
     placeStartupFrame();
+  }
+
+  int Output::onStartupFrameTimeout(void* data) {
+    static_cast<Output*>(data)->clearStartupFrame();
+    return 0;
+  }
+
+  void Output::clearStartupFrame() {
+    if (m_startupFrameTimer) {
+      wl_event_source_remove(m_startupFrameTimer);
+      m_startupFrameTimer = nullptr;
+    }
+    if (m_startupFrame.node) {
+      wlr_scene_node_destroy(m_startupFrame.node);
+      m_startupFrame = {};
+    }
   }
 
   void Output::placeStartupFrame(const wlr_output_state* pending) const {
@@ -1888,9 +1913,7 @@ namespace umbriel {
   }
 
   Output::~Output() {
-    if (m_startupFrame.node) {
-      wlr_scene_node_destroy(m_startupFrame.node);
-    }
+    clearStartupFrame();
     m_server->unregisterAnimatable(m_zoom.get());
     if (m_backgroundPopupUpdate.link.next != nullptr) {
       wl_list_remove(&m_backgroundPopupUpdate.link);
@@ -2527,19 +2550,10 @@ namespace umbriel {
           wlr_scene_node_reparent(m_startupFrame.node, blank->node.parent);
           wlr_scene_node_place_above(m_startupFrame.node, &blank->node);
         }
-      } else if (std::ranges::any_of(m_server->layerSurfaces(), [this](const auto& layer) {
-                   // Keep the public frame behind the wallpaper until its opening fade finishes.
-                   // Other background layers can be transparent input regions.
-                   if (layer->output() != this || !layer->mapped() || layer->hasActiveAnimations()) {
-                     return false;
-                   }
-                   const auto* surface = layer->layerSurface();
-                   return surface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND
-                       && surface->namespace_
-                       && std::string_view(surface->namespace_) == "pollen-wallpaper";
+      } else if (std::ranges::any_of(m_server->layerSurfaces(), [this, box = layoutBox()](const auto& layer) {
+                   return layer->output() == this && layer->coversBackground(box);
                  })) {
-        wlr_scene_node_destroy(m_startupFrame.node);
-        m_startupFrame = {};
+        clearStartupFrame();
       }
     }
     // Live inputs are sampled for the target output's frame, not on the
@@ -2958,7 +2972,13 @@ namespace umbriel {
     const std::unique_ptr<wlr_texture, decltype(&wlr_texture_destroy)> frame(
         m_server->m_handoff.exitFrame(m_server->renderer(), m_output->name), wlr_texture_destroy
     );
-    if (wlr_render_pass* pass = wlr_output_begin_render_pass(m_output, &state, nullptr)) {
+    auto* pass = frame ? wlr_scene_output_begin_final_pass(m_sceneOutput, &state) : nullptr;
+    // A failed color pass can still show the public image on SDR. Never send raw SDR pixels to a PQ output.
+    const bool drawWallpaper = frame && (pass || !hdrActive());
+    if (!pass) {
+      pass = wlr_output_begin_render_pass(m_output, &state, nullptr);
+    }
+    if (pass) {
       const wlr_render_rect_options clear{
           .box = {0, 0, m_output->width, m_output->height},
           .color = {0.0F, 0.0F, 0.0F, 1.0F},
@@ -2966,7 +2986,7 @@ namespace umbriel {
           .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
       };
       wlr_render_pass_add_rect(pass, &clear);
-      if (frame) {
+      if (drawWallpaper) {
         SessionHandoff::draw(pass, frame.get(), *m_output);
       }
       if (wlr_render_pass_submit(pass)) {

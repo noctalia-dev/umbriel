@@ -18,7 +18,11 @@ You can still run an independent `ext-session-lock-v1` locker when there is no m
 
 The login compositor keeps an active display mode when the monitor still advertises it, with the preferred mode as a fallback. It keeps diagnostics off the login terminal. Redirect standard error to a log or the journal to inspect startup. On a normal shutdown, Umbriel presents a black frame on each active display before handing it back. The login manager or session controller can still bring up the text console between sessions.
 
-The experimental Pollen login manager sets `UMBRIEL_HANDOFF_SOCKET` for each native compositor it starts. Umbriel accepts a public background over a local connection to the root manager. It keeps the sealed image (up to 128 MiB) for displays that connect or return after a VT switch. On logout it requests a fresh background, replaces the desktop with an opaque frame and continues handling seat changes until the manager releases it or disconnects. If the manager stops responding, Umbriel exits after 40 seconds. No client surfaces pass to the next session. A missing image falls back to a solid color. A crash or a failed switch can still expose the console.
+The experimental Pollen login manager sets `UMBRIEL_HANDOFF_SOCKET` for each native compositor it starts. Umbriel accepts a public background over a local connection to the root manager. It keeps the sealed image (up to 128 MiB) for displays that connect or return after a VT switch.
+
+On the desktop, Umbriel removes the startup image as soon as an opaque background layer covers the display and finishes fading in. After five seconds it removes the image even if no wallpaper client starts, revealing `[colors].backdrop` wherever the desktop is transparent. The timeout applies separately to each display.
+
+On logout Umbriel requests a fresh background, renders it with the display's color transform and continues handling seat changes until the manager releases it or disconnects. If the manager stops responding, Umbriel exits after 40 seconds. No client surfaces pass to the next session. A missing image falls back to a solid color. A crash or a failed switch can still expose the console.
 
 The matching Pollen login manager sets `UMBRIEL_GREETER_RECOVERY=1` for the private login compositor. If the sign-in prompt crashes, Umbriel keeps the public background visible and starts a fresh prompt. The greeter explicitly ends the private lock after a successful sign-in. Leave this variable unset for greeters that signal success by exiting, including the greetd setup above.
 
