@@ -24,6 +24,7 @@ namespace umbriel {
       struct Row {
         LayoutMemberId member = 0;
         double heightWeight = 1.0;
+        double rememberedExtent = 0.0;
       };
 
       struct SavedColumn {
@@ -65,6 +66,10 @@ namespace umbriel {
       }
     }
 
+    double normalExtent(const Column& column) {
+      return column.savedWidthFrac > 0.0 ? column.savedWidthFrac : column.widthFrac;
+    }
+
     // A column's per-row vectors change together, and its tab selection follows its view through every change.
     struct ErasedRow {
       double heightWeight = 1.0;
@@ -79,6 +84,10 @@ namespace umbriel {
     ) {
       ensureWeightCount(column);
       ensureRememberedExtentCount(column);
+      // A row alone in its column remembers the column's extent from before another row joins it.
+      if (column.views.size() == 1) {
+        column.rememberedScrollingExtents.front() = normalExtent(column);
+      }
       row = std::min(row, column.views.size());
       const auto at = static_cast<std::ptrdiff_t>(row);
       column.views.insert(column.views.begin() + at, view);
@@ -350,6 +359,8 @@ namespace umbriel {
         saved.rows.push_back({
             .member = id,
             .heightWeight = row < column.heightWeights.size() ? column.heightWeights[row] : 1.0,
+            .rememberedExtent =
+                row < column.rememberedScrollingExtents.size() ? column.rememberedScrollingExtents[row] : 0.0,
         });
       }
       snapshot->columns.push_back(std::move(saved));
@@ -400,7 +411,7 @@ namespace umbriel {
         if (view != nullptr) {
           column.views.push_back(view);
           column.heightWeights.push_back(row.heightWeight);
-          column.rememberedScrollingExtents.push_back(0.0);
+          column.rememberedScrollingExtents.push_back(row.rememberedExtent);
         } else {
           // A member that did not come back leaves its row the way a close does.
           column.tabs.rowErased(column.views.size());
@@ -496,7 +507,7 @@ namespace umbriel {
     for (int i = 0; i < columnIndex; ++i) {
       // A full-width column keeps its normal slot, so toggling it does not re-round the columns after it.
       const Column& earlier = m_columns[static_cast<size_t>(i)];
-      slotStart += (earlier.savedWidthFrac > 0.0 ? earlier.savedWidthFrac : earlier.widthFrac) * slotExtent;
+      slotStart += normalExtent(earlier) * slotExtent;
     }
     const double slotEnd = slotStart + column.widthFrac * slotExtent;
     int width = static_cast<int>(std::lround(slotEnd) - std::lround(slotStart)) - gap;
@@ -714,7 +725,7 @@ namespace umbriel {
     Column& source = m_columns[static_cast<size_t>(sourceColumn)];
     Column& destination = m_columns[static_cast<size_t>(destinationColumn)];
     // Remember width for later expel
-    const double rememberedExtent = source.savedWidthFrac > 0 ? source.savedWidthFrac : source.widthFrac;
+    const double rememberedExtent = normalExtent(source);
     const int row = rowOf(view);
     if (row < 0) {
       return false;
@@ -748,7 +759,7 @@ namespace umbriel {
       return false;
     }
     // The row keeps the extent it was pulled from, so a later expel restores the column it came out of.
-    const double rememberedExtent = source.savedWidthFrac > 0 ? source.savedWidthFrac : source.widthFrac;
+    const double rememberedExtent = normalExtent(source);
     const ErasedRow erased = eraseRow(source, static_cast<size_t>(row));
     if (source.views.empty()) {
       m_columns.erase(m_columns.begin() + sourceColumn);
@@ -784,11 +795,12 @@ namespace umbriel {
     if (row < 0) {
       return false;
     }
+    const double sourceExtent = normalExtent(source);
     const ErasedRow erased = eraseRow(source, static_cast<size_t>(row));
-    // A row consumed from its own column expels back to the extent it had there.
+    // A row consumed from its own column expels back to the extent it had there. A row without a remembered extent
+    // keeps the width of the column it splits from.
     Column column;
-    column.widthFrac = erased.rememberedExtent > 0.0 ? erased.rememberedExtent
-                                                     : m_config->scrolling.defaultExtentFraction.value_or(0.5);
+    column.widthFrac = erased.rememberedExtent > 0.0 ? erased.rememberedExtent : sourceExtent;
     insertRow(column, 0, view, 1.0, 0.0);
     if (opensTabbed()) {
       column.tabs.form(0, 1, 0);

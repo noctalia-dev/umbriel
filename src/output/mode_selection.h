@@ -18,6 +18,9 @@ namespace umbriel {
   // highest refresh.
   wlr_output_mode* selectOutputMode(wlr_output* output, const OutputMode& configured);
 
+  // Only an enabled, still advertised mode can be inherited by the login compositor.
+  wlr_output_mode* loginOutputMode(wlr_output* output);
+
   // The mode to retry with after `staged` failed to commit, or nullptr when the output offers no other one. `staged`
   // is null for a custom mode, which the preferred advertised mode still replaces.
   wlr_output_mode* preferredFallbackMode(wlr_output* output, const wlr_output_mode* staged);

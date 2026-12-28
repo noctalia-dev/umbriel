@@ -1,6 +1,7 @@
 #include "server/activation.h"
 
 #include "core/log.h"
+#include "core/process.h"
 #include "input/seat.h"
 #include "layer/layer_surface.h"
 #include "output/output.h"
@@ -203,7 +204,7 @@ namespace umbriel {
         } else if (!entry->mapped()) {
           entry->deferActivation(trusted);
         } else if (focusOnActivate && !launchAway) {
-          self->focusView(entry.get(), FocusReason::XdgActivation);
+          self->focus().focusView(entry.get(), FocusReason::XdgActivation);
         } else {
           entry->setUrgent(true);
         }

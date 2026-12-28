@@ -6,6 +6,7 @@
 // `popup-on-release` batches the release until the pointer frame and anchors its menu at the last valid position.
 // `popup-color=<ARGB>` paints that menu in a premultiplied colour, so a translucent menu can show what lies below it.
 // LAYER_CONTROL enables stdin commands: frames LABEL COUNT, color LABEL AARRGGBB, child-color LABEL AARRGGBB,
+// blur LABEL [X Y WIDTH HEIGHT]... commits a region, with no rectangles clearing it.
 // child-move LABEL X Y, and margins LABEL TOP RIGHT BOTTOM LEFT. Each prints done after its frame callbacks arrive.
 // unmap LABEL and map LABEL unmap the surface and map it again; they print nothing.
 // popup-resize LABEL WIDTH HEIGHT overlaps two reposition requests and waits for its own token before redrawing.
@@ -18,6 +19,7 @@
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #undef namespace
 
+#include "ext-background-effect-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 #include <algorithm>
@@ -54,6 +56,8 @@ namespace {
   struct State {
     wl_display* display = nullptr;
     wl_compositor* compositor = nullptr;
+    ext_background_effect_manager_v1* blurManager = nullptr;
+    ext_background_effect_surface_v1* blur = nullptr;
     wl_shm* shm = nullptr;
     wl_subcompositor* subcompositor = nullptr;
     zwlr_layer_shell_v1* layerShell = nullptr;
@@ -209,6 +213,20 @@ namespace {
       if (state.requestedFrames <= 0) {
         command.setstate(std::ios::failbit);
       }
+    } else if (action == "blur" && state.blurManager != nullptr) {
+      if (state.blur == nullptr) {
+        state.blur = ext_background_effect_manager_v1_get_background_effect(state.blurManager, state.surface);
+      }
+      wl_region* region = wl_compositor_create_region(state.compositor);
+      while (!command.eof()) {
+        int x = 0, y = 0, width = 0, height = 0;
+        if (!(command >> x >> y >> width >> height)) {
+          break;
+        }
+        wl_region_add(region, x, y, width, height);
+      }
+      ext_background_effect_surface_v1_set_blur_region(state.blur, region);
+      wl_region_destroy(region);
     } else if (action == "color" || action == "child-color") {
       uint32_t color = 0;
       command >> std::hex >> color;
@@ -566,6 +584,10 @@ namespace {
     auto& state = *static_cast<State*>(data);
     if (std::strcmp(interface, wl_compositor_interface.name) == 0) {
       state.compositor = static_cast<wl_compositor*>(wl_registry_bind(registry, name, &wl_compositor_interface, 4));
+    } else if (std::strcmp(interface, ext_background_effect_manager_v1_interface.name) == 0) {
+      state.blurManager = static_cast<ext_background_effect_manager_v1*>(
+          wl_registry_bind(registry, name, &ext_background_effect_manager_v1_interface, 1)
+      );
     } else if (std::strcmp(interface, wl_shm_interface.name) == 0) {
       state.shm = static_cast<wl_shm*>(wl_registry_bind(registry, name, &wl_shm_interface, 1));
     } else if (std::strcmp(interface, wl_subcompositor_interface.name) == 0) {
@@ -804,6 +826,12 @@ int main(int argc, char** argv) {
     xdg_wm_base_destroy(state.wmBase);
   }
   zwlr_layer_surface_v1_destroy(state.layerSurface);
+  if (state.blur != nullptr) {
+    ext_background_effect_surface_v1_destroy(state.blur);
+  }
+  if (state.blurManager != nullptr) {
+    ext_background_effect_manager_v1_destroy(state.blurManager);
+  }
   wl_surface_destroy(state.surface);
   destroyBuffer(state.buffer);
   if (state.keyboard != nullptr) {

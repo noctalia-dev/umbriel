@@ -2,8 +2,8 @@
 
 #include "config/config.h"
 #include "config/config_diag.h"
+#include "core/color.h"
 #include "scene/border_rect.h"
-#include "scene/color.h"
 #include "scene/text_buffer.h"
 #include "server/server.h"
 #include "wlr.h"

@@ -1,8 +1,8 @@
 #pragma once
 #include "config/config.h"
 #include "core/animation.h"
+#include "scene/chrome_attachment.h"
 #include "scene/node.h"
-#include "view/chrome_attachment.h"
 #include "view/decoration.h"
 #include "view/deferred_unfullscreen.h"
 #include "view/drag_physics.h"
@@ -42,6 +42,7 @@ struct wlr_surface;
 struct wlr_xdg_popup;
 struct wlr_xdg_dialog_v1;
 struct wlr_xdg_toplevel;
+struct wlr_xdg_toplevel_decoration_v1;
 struct wlr_xdg_toplevel_icon_v1;
 struct wlr_xwayland_surface;
 struct wlr_xwayland_surface_configure_event;
@@ -52,7 +53,6 @@ namespace umbriel {
   class Output;
   class SsdFrame;
   class ScratchpadManager;
-  class ColorManager;
   class Workspace;
   enum class LayoutAttachOrigin;
   struct OutputIdentity;
@@ -146,6 +146,7 @@ namespace umbriel {
     };
     const std::optional<std::string>& xdgTag() const { return m_xdgTag; }
     const std::string& iconName() const { return m_iconName; }
+    uint64_t iconSerial() const { return m_iconSerial; }
     std::optional<IconBufferInfo> iconBufferInfo() const;
     std::optional<ExportedIconShm> exportIconShm() const;
     static const wlr_xdg_toplevel_icon_v1_buffer* selectBestIconBuffer(const wlr_xdg_toplevel_icon_v1* icon);
@@ -249,8 +250,8 @@ namespace umbriel {
     bool shadowPooled() const { return m_decoration.shadowPooled(); }
     // Border colors after this window's rule overrides; overview cards draw with the same ones.
     const Config::Colors::Border& borderColors() const { return m_decoration.borderColors(); }
-    // Border widths and corner_radius after this window's rule overrides; overview cards draw with the same ones.
-    void setXdgDecorationPreference(std::optional<bool> serverSide);
+    // Called when the decoration object is created or destroyed (null) and for each mode request.
+    void setXdgDecoration(wlr_xdg_toplevel_decoration_v1* decoration);
     void setLegacyDecorationPreference(std::optional<bool> serverSide);
     int titleBarHeight() const;
     // The title bar, or the attached chrome, that shares this window's frame.
@@ -258,6 +259,7 @@ namespace umbriel {
     void syncSsdFrame();
     SsdFramePoint ssdFramePointAt(double lx, double ly) const;
     SsdFrame* ssdFrame() const { return m_ssdFrame.get(); }
+    // Border widths and corner_radius after this window's rule overrides; overview cards draw with the same ones.
     int decorationBorderWidth() const { return m_decoration.borderWidth(); }
     int decorationOuterBorderWidth() const { return m_decoration.outerBorderWidth(); }
     int decorationCornerRadius() const { return m_decoration.cornerRadius(); }
@@ -275,8 +277,8 @@ namespace umbriel {
     using PlacementObserver = void (*)(Workspace& workspace);
     static void setPlacementObserver(PlacementObserver observer) { s_placementObserver = observer; }
 
-    // Mechanism only: applies seat keyboard, activation chrome, and raise. Policy lives in Server::focusView; do not
-    // call from input/event code. `withKeyboard` is false while overview owns the seat: chrome and activation still
+    // Mechanism only: applies seat keyboard, activation chrome, and raise. Policy lives in FocusManager::focusView; do
+    // not call from input/event code. `withKeyboard` is false while overview owns the seat: chrome and activation still
     // update, the keyboard enter is deferred to the close.
     // `raise` lifts the view to the top of its stack; a hover that only focuses passes false so the visual order
     // keeps the window the pointer swept across underneath.
@@ -584,7 +586,6 @@ namespace umbriel {
     friend class Activation;
     friend class Cursor;
     friend class ScratchpadManager;
-    friend class ColorManager;
     friend class Output;
     friend class Server;
     friend class Popup;
@@ -670,6 +671,7 @@ namespace umbriel {
     static int onLaunchPlacementTimeout(void* data);
     static void onRootSurfaceDestroy(wl_listener* listener, void* data);
     static void onCommit(wl_listener* listener, void* data);
+    static void onConfigure(wl_listener* listener, void* data);
     static void onDestroy(wl_listener* listener, void* data);
     static void onRequestMove(wl_listener* listener, void* data);
     static void onRequestResize(wl_listener* listener, void* data);
@@ -702,6 +704,7 @@ namespace umbriel {
     // Stages an xdg-toplevel-icon-v1 update; takes effect on the next wl_surface.commit.
     void setXdgToplevelIcon(wlr_xdg_toplevel_icon_v1* icon);
     void applyPendingXdgToplevelIcon();
+    void notifyIconChanged();
     void setXdgTag(std::string_view tag);
     void syncContentType(wlr_surface* committedSurface = nullptr);
     void handleRequestMove(void* data);
@@ -850,6 +853,7 @@ namespace umbriel {
     // Radius to round the surface itself by: a fullscreen window is square even
     // though its borders are only hidden, not destroyed.
     int surfaceRadius() const;
+    int tuckedSurfaceRadius() const;
     int opaqueBorderInset() const;
     // True while an interactive grab owns this view's size, so the layout must
     // not animate it (the drag tracks the pointer 1:1).
@@ -1116,6 +1120,8 @@ namespace umbriel {
     FloatingPoint m_xUtilityOffset;
     // The size the compositor wants an X11 window at (0 = the client's own), the counterpart of xdg's scheduled size.
     ClientSize m_xScheduled;
+    // The size the client last asked for, in X pixels; the size it was created with until it asks.
+    ClientSize m_xRequested;
     // The size of the emulated RandR mode a fullscreen X11 window switched to, in X pixels, while it fills the output
     // that way.
     std::optional<ClientSize> m_xFullscreenSize;
@@ -1133,6 +1139,7 @@ namespace umbriel {
     wlr_xdg_toplevel_icon_v1* m_pendingXdgIcon = nullptr;
     bool m_hasPendingXdgIcon = false;
     std::string m_iconName;
+    uint64_t m_iconSerial = 0;
     std::optional<WmIconSize> m_xwaylandIconSize;
     ContentType m_contentType = ContentType::None;
     wlr_scene_tree* m_sceneTree = nullptr;
@@ -1152,10 +1159,13 @@ namespace umbriel {
     ViewDecoration m_decoration;
     std::unique_ptr<ViewChromeAttachment> m_chromeAttachment;
     std::unique_ptr<SsdFrame> m_ssdFrame;
+    wlr_xdg_toplevel_decoration_v1* m_xdgDecoration = nullptr;
     std::optional<bool> m_xdgDecorationPreference;
     std::optional<bool> m_legacyDecorationPreference;
     std::optional<TitleBarMode> m_titleBarMode;
     bool wantsTitleBar(TitleBarMode mode) const;
+    // Sends the decoration mode when it differs from the last one sent.
+    void syncXdgDecorationMode(TitleBarMode mode);
     void refreshTitleBar();
     // A window rule's title_bar_buttons, which replaces [appearance.title_bar] buttons.
     std::optional<std::vector<TitleBarButton>> m_titleBarButtons;
@@ -1284,11 +1294,9 @@ namespace umbriel {
     bool m_maximizedToEdges = false;
     bool m_restoreMaximizedToEdges = false;
     std::optional<WindowRegion> m_region;
-    wlr_box m_regionRestoreBox{};
-    bool m_hasRegionRestoreBox = false;
+    std::optional<wlr_box> m_regionRestoreBox;
     wlr_box m_regionBox{};
-    wlr_box m_fullscreenRestoreBox{};
-    bool m_hasFullscreenRestoreBox = false;
+    std::optional<wlr_box> m_fullscreenRestoreBox;
     bool m_pinned = false;
     bool m_restoreTiledAfterUnpin = false;
     bool m_restorePinnedAfterFullscreen = false;
@@ -1336,6 +1344,7 @@ namespace umbriel {
     AnimatedValue m_ruleOpacity{1.0};
     AnimatedValue m_ruleBlur{0.0};
     bool m_backgroundRender = false;
+    std::optional<int64_t> m_lastBackgroundTickMsec;
     bool m_clientBlurRequested = false;
     pixman_region32_t m_clientBlurRegion{};
     bool m_allowShortcutsInhibit = true;
@@ -1343,8 +1352,7 @@ namespace umbriel {
     bool m_dragBlurLive = false;
     float m_overviewOpacity = 1.0F;
     std::vector<std::unique_ptr<ViewSurfaceWatch>> m_viewSurfaceWatches;
-    bool m_hasMaximizeRestoreBox = false;
-    wlr_box m_maximizeRestoreBox{};
+    std::optional<wlr_box> m_maximizeRestoreBox;
     // The box a maximized float was last placed in, so a refit acts only when its settings moved it.
     wlr_box m_floatingMaximizedBox{};
     FloatingGeometry m_floating;
@@ -1362,6 +1370,7 @@ namespace umbriel {
     wl_listener m_unmap{};
     wl_listener m_rootSurfaceDestroy{};
     wl_listener m_commit{};
+    wl_listener m_configure{};
     wl_listener m_destroy{};
     wl_listener m_requestMove{};
     wl_listener m_requestResize{};
