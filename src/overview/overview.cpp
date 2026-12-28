@@ -2564,6 +2564,9 @@ namespace umbriel {
         animateRow(*state, static_cast<double>(group->active()->index()));
       }
     }
+    // The pointer's output decides which workspace is focused, so a window on another one counts only if the cursor
+    // follows it there.
+    m_server->endWorkspaceBrowse(m_pendingCursorWarp ? focus->workspace() : preferredWorkspace());
     startAnimation(0.0, true, releaseVelocity);
   }
 
@@ -2583,6 +2586,7 @@ namespace umbriel {
       endDrag(false, false);
     }
     m_pendingFocus = nullptr;
+    m_server->endWorkspaceBrowse(preferredWorkspace());
     teardown();
     restoreFocus(nullptr);
   }
@@ -2592,6 +2596,9 @@ namespace umbriel {
       m_search.reset();
     }
     m_closing = closing;
+    if (!closing) {
+      m_server->beginWorkspaceBrowse();
+    }
     m_server->notifyOverviewChanged();
     m_targetProgress = target;
     m_progressFrom = m_progress;
@@ -2883,6 +2890,7 @@ namespace umbriel {
       state->rowScroll.snap(state->rowScroll.current());
     }
     m_closing = false;
+    m_server->beginWorkspaceBrowse();
     m_server->notifyOverviewChanged();
     m_progress = progress;
     m_targetProgress = progress;
