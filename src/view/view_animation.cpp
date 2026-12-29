@@ -1569,21 +1569,22 @@ namespace umbriel {
   }
 
   CloseSnapshotId View::beginCloseAnimation(Workspace* resolvedWorkspace) {
-    const auto& animation = config().animation;
-    const auto& close = windowsOutAnimation();
-    // A rule can enable closing for one window while the event is off globally, so the held decision follows the
-    // resolved close state. Pinned by rule_enabled_tiled_close.
-    const bool animates = animation.enabled && close.enabled;
-    const bool held = m_tiled && m_workspace != nullptr && !animates;
     if (!m_mapped
         || presentationSuppressed()
         || !m_onActiveWorkspace
-        || (!animates && !held)
         || m_server->sessionLocked()
         || (m_server->overview() != nullptr && m_server->overview()->active())) {
       return kInvalidCloseSnapshot;
     }
-    return captureSnapshot(held, true, resolvedWorkspace);
+    auto close = windowsOutAnimation();
+    if (!close) {
+      // Only a tiled window needs to hold its last frame until the workspace reflows.
+      if (!m_tiled || m_workspace == nullptr) {
+        return kInvalidCloseSnapshot;
+      }
+      close = CloseSnapshotOverrides{.held = true};
+    }
+    return captureSnapshot(std::move(*close), true, resolvedWorkspace);
   }
 
   CloseSnapshotId View::captureHeldSnapshot() {
@@ -1594,10 +1595,11 @@ namespace umbriel {
         || (m_server->overview() != nullptr && m_server->overview()->active())) {
       return kInvalidCloseSnapshot;
     }
-    return captureSnapshot(true, false);
+    return captureSnapshot({.held = true}, false);
   }
 
-  CloseSnapshotId View::captureSnapshot(bool held, bool withShadow, Workspace* resolvedWorkspace) {
+  CloseSnapshotId
+  View::captureSnapshot(CloseSnapshotOverrides overrides, bool withShadow, Workspace* resolvedWorkspace) {
     // A dialog has no workspace of its own, so its pad was resolved before the attachment link was released.
     Workspace* workspace = resolvedWorkspace != nullptr ? resolvedWorkspace : m_workspace;
     Output* output =
@@ -1712,17 +1714,6 @@ namespace umbriel {
     const auto shadow = withShadow
         ? m_decoration.snapshotShadow(output->viewRoot(), &snap->node, m_decoration.shadowPooled())
         : ShadowSnapshot{};
-    Server::CloseSnapshotOverrides overrides{.held = held};
-    if (!held) {
-      const auto& close = windowsOutAnimation();
-      overrides.durationMs = close.durationMs;
-      overrides.curve = close.curve;
-      overrides.style = close.style;
-      overrides.scale = close.scale;
-      if (const std::string* effect = animationEffectOverride(AnimationEvent::WindowsOut)) {
-        overrides.effect = *effect;
-      }
-    }
     const CloseSnapshotId id = m_server->animateCloseSnapshot(
         output, snap, content, std::move(snapBorders), m_presentedBox, std::move(overrides), shadow, chromeFrame()
     );

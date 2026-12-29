@@ -721,25 +721,21 @@ namespace umbriel {
     return open;
   }
 
-  Config::Animation::WindowsOut View::windowsOutAnimation() {
-    auto close = config().animation.windowsOut;
+  std::optional<CloseSnapshotOverrides> View::windowsOutAnimation() {
+    const auto& animation = config().animation;
+    const auto& close = animation.windowsOut;
     const ResolvedWindowRule& rules = resolvedRules();
-    if (rules.animationWindowsOutEnabled) {
-      close.enabled = *rules.animationWindowsOutEnabled;
+    if (!animation.enabled || !rules.animationWindowsOutEnabled.value_or(close.enabled)) {
+      return std::nullopt;
     }
-    if (rules.animationWindowsOutDurationMs) {
-      close.durationMs = *rules.animationWindowsOutDurationMs;
-    }
-    if (rules.animationWindowsOutCurve) {
-      close.curve = *rules.animationWindowsOutCurve;
-    }
-    if (rules.animationWindowsOutStyle) {
-      close.style = *rules.animationWindowsOutStyle;
-    }
-    if (rules.animationWindowsOutScale) {
-      close.scale = *rules.animationWindowsOutScale;
-    }
-    return close;
+    // Both live windows and overview cards leave a snapshot that can outlive the view and its resolved rules.
+    return CloseSnapshotOverrides{
+        .durationMs = rules.animationWindowsOutDurationMs.value_or(close.durationMs),
+        .curve = rules.animationWindowsOutCurve.value_or(close.curve),
+        .style = rules.animationWindowsOutStyle.value_or(close.style),
+        .scale = rules.animationWindowsOutScale.value_or(close.scale),
+        .effect = rules.animationWindowsOutEffect,
+    };
   }
 
   Config::Animation::WindowsMove View::windowsMoveAnimation() {
@@ -827,8 +823,6 @@ namespace umbriel {
     switch (event) {
     case AnimationEvent::WindowsIn:
       return rules.animationWindowsInEffect ? &*rules.animationWindowsInEffect : nullptr;
-    case AnimationEvent::WindowsOut:
-      return rules.animationWindowsOutEffect ? &*rules.animationWindowsOutEffect : nullptr;
     case AnimationEvent::WindowsMove:
       return rules.animationWindowsMoveEffect ? &*rules.animationWindowsMoveEffect : nullptr;
     case AnimationEvent::Border:

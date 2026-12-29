@@ -55,6 +55,7 @@ namespace umbriel {
   class ScratchpadManager;
   class Workspace;
   enum class LayoutAttachOrigin;
+  struct CloseSnapshotOverrides;
   struct OutputIdentity;
   struct ResolvedWindowRule;
   struct WorkspaceLaunchAnchor;
@@ -603,7 +604,8 @@ namespace umbriel {
     inline static PlacementObserver s_placementObserver = nullptr;
     // `withShadow` copies the shadow. `resolvedWorkspace` is the workspace `handleUnmap` resolved before an attached
     // dialog loses its link; null falls back to this view's own workspace.
-    CloseSnapshotId captureSnapshot(bool held, bool withShadow, Workspace* resolvedWorkspace = nullptr);
+    CloseSnapshotId
+    captureSnapshot(CloseSnapshotOverrides overrides, bool withShadow, Workspace* resolvedWorkspace = nullptr);
     friend class Activation;
     friend class Cursor;
     friend class ScratchpadManager;
@@ -1079,7 +1081,7 @@ namespace umbriel {
     // [animation] event settings for this window's own transitions, with matching rule overrides merged over the
     // global values. Reflow and other multi-window timelines keep global timing, so these never affect another window.
     Config::Animation::WindowsIn windowsInAnimation();
-    Config::Animation::WindowsOut windowsOutAnimation();
+    std::optional<CloseSnapshotOverrides> windowsOutAnimation();
     Config::Animation::WindowsMove windowsMoveAnimation();
     Config::Animation::WindowsResize windowsResizeAnimation();
     Config::Animation::WindowsOpacity windowsOpacityAnimation();
