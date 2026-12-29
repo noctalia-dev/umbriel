@@ -12,7 +12,7 @@ mode = "stacking"
 mode = "on"
 ```
 
-Every ordinary window opens floating at its preferred size. Oversized automatic windows are reduced proportionally to fit the usable area, including title bars and margins. Client-driven size changes keep automatic placement centered until you move the window. New windows start at the center and shift diagonally when they would completely cover another window whose upper-left corner is visible. Placement includes title bars and borders. The offset clears the decorated title bar, with a minimum of 32 logical pixels, and wraps to fresh diagonals at the output boundary, including when several windows open simultaneously. Dialogs center over their parent; explicit position rules take precedence.
+Every ordinary window opens floating at its preferred size. Oversized automatic windows are reduced proportionally to fit the usable area, including title bars and margins. With the default [floating placement](layout.md#opening-floating-windows), client-driven size changes keep automatic placement centered until you move the window. New windows start at the center and shift diagonally when they would completely cover another window whose upper-left corner is visible. Placement includes title bars and borders. The offset clears the decorated title bar, with a minimum of 32 logical pixels, and wraps to fresh diagonals at the output boundary, including when several windows open simultaneously. Dialogs center over their parent; explicit position rules take precedence.
 
 Enable title bars to move windows without a modifier and use their close and maximize buttons. Dragging updates the window position continuously, so maximize and restore use its current position even while the pointer is held. Region placement animations start where you release the window and keep the normal restore box from before the drag. The configured `appearance.drag_opacity` still applies.
 
@@ -45,11 +45,12 @@ bottom_left = "region"
 bottom_right = "region"
 ```
 
-| Value        | Behavior                                                                        |
-| ------------ | ------------------------------------------------------------------------------- |
-| `"region"`   | The default: the window takes the region, a half or a quarter.                  |
-| `"maximize"` | The window maximizes instead, filling the usable area inside the layout margin. |
-| `"none"`     | The zone catches nothing; a drop there stays a free drop.                       |
+| Value        | Behavior                                                                                             |
+| ------------ | ---------------------------------------------------------------------------------------------------- |
+| `"region"`   | The default: the window takes the region, a half or a quarter.                                       |
+| `"maximize"` | The window maximizes instead, filling the usable area inside the layout margin.                      |
+| `"edges"`    | The window maximizes to the edges instead, filling the usable area without struts, gaps, or borders. |
+| `"none"`     | The zone catches nothing; a drop there stays a free drop.                                            |
 
 A zone nobody names keeps the default. A maximizing zone previews the box the window will take, and the window restores to the box it had before the drag, the way a region placement restores its own normal box. A zone set to `"none"` takes the pointer with it: a closed corner does not hand the drop to the edge it shares. Override the zones per workspace with `layout.stacking.drop_zone_actions` in a `[[workspace]]` rule.
 
