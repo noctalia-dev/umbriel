@@ -143,14 +143,14 @@ namespace umbriel {
     return isResizingWorkspace(workspace) && grab->edgeDrag;
   }
 
-  bool Cursor::beginMove(View* view, uint32_t button, bool deferUntilThreshold, bool deferBlockRefusal) {
+  bool Cursor::beginMove(View* view, uint32_t button, bool deferUntilThreshold) {
     if (view == nullptr || !view->mapped() || button == 0) {
       return false;
     }
     // An attached dialog's place is its parent's, so dragging it drags the window it lives in.
     view = view->placementRoot();
     const bool blocked = view->resolvedRules().blockMove.value_or(false);
-    if (blocked && !deferBlockRefusal) {
+    if (blocked && !deferUntilThreshold) {
       return false;
     }
     if (!isPassthrough()) {
@@ -158,7 +158,7 @@ namespace umbriel {
     }
     bool tiled = view->tiled();
     if (ScratchpadManager* scratchpad = m_server->scratchpadManager();
-        scratchpad != nullptr && !tiled && scratchpad->contains(view)) {
+        scratchpad != nullptr && !tiled && !blocked && scratchpad->contains(view)) {
       view->restoreMaximizedForMove();
     }
 
@@ -190,7 +190,7 @@ namespace umbriel {
         .preDragX = view->layoutTargetX(),
         .preDragY = view->layoutTargetY(),
         .preDragArea = view->floatingUsableArea(),
-        .pending = tiled || deferUntilThreshold || blocked,
+        .pending = tiled || deferUntilThreshold,
         .startX = m_cursor->x,
         .startY = m_cursor->y,
         .lastX = m_cursor->x,
@@ -366,7 +366,7 @@ namespace umbriel {
         || !m_clientPointerPress
         || m_clientPointerPress->button != *button
         || m_clientPointerPress->serial != m_server->seat()->wlr()->pointer_state.grab_serial
-        || !beginMove(view, *button, true, /*deferBlockRefusal=*/true)) {
+        || !beginMove(view, *button, true)) {
       return;
     }
     auto& grab = std::get<MoveGrab>(m_grab);
@@ -374,7 +374,6 @@ namespace umbriel {
     grab.startY = m_clientPointerPress->y;
     // Clients request moves from their own title bars (GTK header bars, a browser's tab strip).
     grab.titleBar = true;
-    grab.pressReachedClient = true;
     // xdg-shell transfers this device away from the client for an accepted
     // interactive operation. The notify variant also retires wlroots' implicit
     // button grab; m_grabButton keeps the raw release needed to finish ours.

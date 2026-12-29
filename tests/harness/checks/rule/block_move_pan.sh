@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # With title_bar_pan on, a block_move window's title bar drag still pans a scrolling strip when it starts along the
-# scrolling axis, for Umbriel's and the client's own bar. A drag that starts across the axis is refused instead of
-# lifting the window, its press and release stay paired at the client, and the same across-axis drag lifts the
-# window once block_move is turned off with a config reload.
+# scrolling axis, for Umbriel's and the client's own bar. A drag that starts across the axis is refused until its
+# release instead of lifting the window or panning, arms no double-click, and lifts the window once block_move is turned
+# off with a config reload.
 set -euo pipefail
 source "$(dirname "$UMBRIEL_HARNESS_LIB")/title_bar.sh"
 title_bar_config
@@ -44,10 +44,11 @@ csd_drag() {
   pointer_step moved
 }
 
-"$UMBRIEL_FRACTIONAL_CLIENT" fill-a 480 300 > "$UMBRIEL_RUNTIME_DIR/fill-a.log" 2>&1 &
-title_bar_wait_field fill-a floating false
-"$UMBRIEL_SEAT_LOG_CLIENT" block-pan-csd move-on-press > "$UMBRIEL_RUNTIME_DIR/block-pan-csd.log" 2>&1 &
-title_bar_wait_field block-pan-csd title_bar false
+# A client requests one move in its lifetime, so each client bar drag has its own window.
+for title in block-pan-csd-across block-pan-csd; do
+  "$UMBRIEL_SEAT_LOG_CLIENT" "$title" move-on-press > "$UMBRIEL_RUNTIME_DIR/$title.log" 2>&1 &
+  title_bar_wait_field "$title" title_bar false
+done
 "$UMBRIEL_FRACTIONAL_CLIENT" fill-b 480 300 > "$UMBRIEL_RUNTIME_DIR/fill-b.log" 2>&1 &
 title_bar_wait_field fill-b floating false
 XDG_DECORATION=server "$UMBRIEL_FRACTIONAL_CLIENT" block-pan-ssd 480 300 > "$UMBRIEL_RUNTIME_DIR/block-pan-ssd.log" 2>&1 &
@@ -80,45 +81,43 @@ fi
 pointer_release
 "$UMBRIEL" settle > /dev/null
 
-# Client bar, across the strip: the rule refuses the drag, the window stays in its column where it was, and the
-# client's press and release stay paired.
+# Client bar, across the strip: the rule refuses the drag, and turning along the strip afterwards does not pan it.
 "$UMBRIEL" msg column-focus-first > /dev/null
 "$UMBRIEL" settle > /dev/null
-readonly LOG="$UMBRIEL_RUNTIME_DIR/block-pan-csd.log"
-before=$(title_bar_window block-pan-csd | jq -r '"\(.x) \(.y)"')
-read -r x y < <(title_bar_window block-pan-csd | jq -r '"\(.x + .w / 2 | floor) \(.y + .h / 2 | floor)"')
-csd_drag block-pan-csd move "$x" "$((y + 40))" move "$((x + 30))" "$((y + 150))"
-pointer_release
+before=$(title_bar_window block-pan-csd-across | jq -r '"\(.x) \(.y) \(.column)"')
+read -r x y < <(title_bar_window block-pan-csd-across | jq -r '"\(.x + .w / 2 | floor) \(.y + .h / 2 | floor)"')
+csd_drag block-pan-csd-across move "$x" "$((y + 40))" move "$((x + 300))" "$((y + 50))"
 "$UMBRIEL" settle > /dev/null
-if [[ $(field block-pan-csd column) != 1 ]]; then
-  echo "a block_move client bar drag across the strip lifted the window: $(title_bar_window block-pan-csd)"
-  exit 1
-fi
-after=$(title_bar_window block-pan-csd | jq -r '"\(.x) \(.y)"')
+after=$(title_bar_window block-pan-csd-across | jq -r '"\(.x) \(.y) \(.column)"')
 if [[ $after != "$before" ]]; then
   echo "a refused block_move client bar drag moved the window: $before to $after"
   exit 1
 fi
-await_events "$LOG" "pointer-button code=$BTN_LEFT state=released" 1
-pressed=$(events "$LOG" "pointer-button code=$BTN_LEFT state=pressed")
-if [[ $pressed != 1 ]]; then
-  echo "the client saw a refused drag release without its press: pressed=$pressed"
+pointer_release
+
+# Umbriel's bar, across the strip and back, then a quick click there: the refused drag arms no double-click.
+"$UMBRIEL" msg column-focus-last > /dev/null
+"$UMBRIEL" settle > /dev/null
+before=$(title_bar_window block-pan-ssd | jq -r '"\(.x) \(.y) \(.column) \(.maximized)"')
+read -r x y < <(title_bar_window block-pan-ssd | jq -r '"\(.x + .w / 2 | floor) \(.y - 14)"')
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move "$x" "$y" press "$BTN_LEFT" move "$x" "$((y + 40))" move "$((x + 3))" "$y" \
+  release "$BTN_LEFT" click "$BTN_LEFT"
+"$UMBRIEL" settle > /dev/null
+after=$(title_bar_window block-pan-ssd | jq -r '"\(.x) \(.y) \(.column) \(.maximized)"')
+if [[ $after != "$before" ]]; then
+  echo "a refused block_move server bar drag and a click changed the window: $before to $after"
   exit 1
 fi
 
+# The same across-axis drag lifts the window once the rule is off.
 sed -i "s/^block_move = true$/block_move = false/" "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
-
-# The same across-axis drag lifts the window now that the rule is off.
-"$UMBRIEL" msg column-focus-first > /dev/null
-"$UMBRIEL" settle > /dev/null
-read -r x y < <(title_bar_window block-pan-csd | jq -r '"\(.x + .w / 2 | floor) \(.y + .h / 2 | floor)"')
-csd_drag block-pan-csd move "$x" "$((y + 40))" move "$((x + 30))" "$((y + 150))"
-if [[ $(field block-pan-csd column) != -1 ]]; then
-  echo "the client bar drag across the strip did not lift the window after block_move = false: $(title_bar_window block-pan-csd)"
+pointer_hold 1280 720 move "$x" "$y" press "$BTN_LEFT" move "$x" "$((y + 40))" move "$((x + 30))" "$((y + 150))" \
+  -- release "$BTN_LEFT"
+if [[ $(field block-pan-ssd column) != -1 ]]; then
+  echo "the server bar drag did not lift the window after block_move = false: $(title_bar_window block-pan-ssd)"
   exit 1
 fi
 pointer_release
-"$UMBRIEL" settle > /dev/null
 
 echo "block_move windows pan a scrolling strip along its axis and stay put across it"

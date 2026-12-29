@@ -1504,10 +1504,9 @@ namespace umbriel {
             return;
           }
           if (grab->moveBlocked) {
-            if (!grab->pressReachedClient) {
-              m_swallowedButtons.push_back(m_grabButton);
-            }
-            resetMode();
+            // The refused drag stays pending until its release, no longer able to pan or arm a double-click.
+            grab->titleBar = false;
+            m_lastTitleBarClick = {};
             return;
           }
           beginDrag(*grab);
