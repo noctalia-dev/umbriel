@@ -195,6 +195,33 @@ UMBRIEL_TEST(ownerClosurePromotesWaitersWithoutReplayingAnAlreadyHeldKey) {
   CHECK_EQ(fixture.events.back().binding.session, waiter);
 }
 
+UMBRIEL_TEST(sharedActivationsRetireIndependentlyAndExcludeLateJoiners) {
+  Fixture fixture;
+  const auto first = fixture.bind();
+  const auto second = fixture.bind();
+  CHECK(fixture.press(&fixture.first, 50, 1));
+  CHECK(fixture.press(&fixture.first, 50, 2));
+  CHECK_EQ(fixture.events.size(), size_t{2});
+  for (const auto& event : fixture.events) {
+    CHECK(event.pressed);
+    CHECK_EQ(event.time, uint32_t{1});
+  }
+  CHECK(fixture.registry.closeSession(first));
+  fixture.input.reconcile(3);
+  CHECK_EQ(fixture.events.size(), size_t{3});
+  CHECK_EQ(fixture.events.back().binding.session, first);
+  CHECK(!fixture.events.back().pressed);
+  CHECK_EQ(fixture.events.back().time, uint32_t{3});
+
+  fixture.bind();
+  CHECK(fixture.press(&fixture.first, 50, 4));
+  CHECK(fixture.input.observeKey(&fixture.first, 50, 5, false));
+  CHECK_EQ(fixture.events.size(), size_t{4});
+  CHECK_EQ(fixture.events.back().binding.session, second);
+  CHECK(!fixture.events.back().pressed);
+  CHECK_EQ(fixture.events.back().time, uint32_t{5});
+}
+
 UMBRIEL_TEST(matchingChoosesTheEarliestSuccessfulBindingAcrossEffectiveAndRawAliases) {
   Fixture fixture;
   const auto later = fixture.registry.createSession("org.test.Other").value();
@@ -204,6 +231,7 @@ UMBRIEL_TEST(matchingChoosesTheEarliestSuccessfulBindingAcrossEffectiveAndRawAli
       later, GlobalShortcutGrant{std::string(32, 'b'), "org.test.Other", pending.approval, {}}
   ));
   CHECK(fixture.press(&fixture.first, 30, 1, XKB_KEY_Cyrillic_EF, WLR_MODIFIER_CTRL | WLR_MODIFIER_CAPS, XKB_KEY_a));
+  CHECK_EQ(fixture.events.size(), size_t{1});
   CHECK_EQ(fixture.events.front().binding.session, first);
   CHECK(fixture.input.observeKey(&fixture.first, 30, 2, false));
   CHECK(fixture.registry.closeSession(first));

@@ -34,6 +34,7 @@ hover_raise_delay_ms = 0
 
 - For overlapping floating windows, try `hover_raise_delay_ms = 500` to avoid raising windows as the pointer sweeps across them. Leaving a window cancels its pending raise; clicks and keybinds still raise immediately.
 - Scrolling or rearranging the layout under a still pointer never changes focus by itself. With `"always"`, focus moves to the window under a still pointer once the layout settles.
+- With `"off"`, the pointer can rest on another monitor than the focused window. Window keybinds (focus, move, resize, fullscreen, move to output) act on the focused window; workspace keybinds act on the monitor under the pointer.
 - Dropping files or another payload onto a window focuses it, even with `"off"`. A cancelled or unaccepted drop leaves focus where it was.
 - While a dialog has focus, moving over its parent keeps the dialog focused, so the pointer can reach it.
 - Open menus, such as a tray menu, stay open while you hover other windows.
@@ -82,7 +83,7 @@ tiled_edge_resize = false
 - Mod+drag moves any window. With an Umbriel [title bar](title-bars.md), dragging the bar moves it and a double-click maximizes it.
 - Floating windows resize from their edges and corners without a modifier, with or without a title bar.
 - Mod+right-drag resizes tiled windows from the nearest edge or corner.
-- With `tiled_edge_resize = true`, dragging a tiled window's border, the gap beside it, or the outermost few pixels of the window, resizes it from that edge without a modifier, and the cursor shows the resize arrows there. Double-clicking the gap between two scrolling columns gives each half the screen, side by side; between other windows it gives them equal sizes. In the scrolling layout, double-clicking an outer edge with empty space beyond it stretches the window to the screen edge; a window stretched to the full width counts as maximized, so unmaximizing it brings back its old width. Between two windows each owns its half of the gap; where two gaps cross, the drag resizes both ways. Edges the layout cannot move, such as a dwindle tile's edge at the screen, and a maximized window's edges do nothing. In the scrolling layout, shrinking a window from its left or top edge leaves no space there: on release the window slides back to where that edge started. An edge drag grows a window no larger than maximizing it; use the extent actions for a [wide column](window-states.md#wide-columns).
+- With `tiled_edge_resize = true`, dragging a tiled window's border, the gap beside it, or the outermost few pixels of the window, resizes it from that edge without a modifier, and the cursor shows the resize arrows there. Double-clicking the gap between two scrolling columns gives each half the screen, side by side; between other windows it gives them equal sizes. In the scrolling layout, double-clicking an outer edge with empty space beyond it stretches the window to the screen edge; a window stretched to the full width counts as maximized, so unmaximizing it brings back its old width. Between two windows each owns its half of the gap; where two gaps cross, the drag resizes both ways. Edges the layout cannot move, such as a dwindle tile's edge at the screen, and a fullscreen or maximized-to-edges window's edges do nothing. The window beside a maximized or fullscreen one owns the whole gap. In the scrolling layout, dragging a maximized window's border or the gap outside it unmaximizes it and resizes it from there; in Dwindle and Master its edges do nothing. In the scrolling layout, shrinking a window from its left or top edge leaves no space there: on release the window slides back to where that edge started. An edge drag grows a window no larger than maximizing it; use the extent actions for a [wide column](window-states.md#wide-columns).
 - A floating window dropped mostly off-screen slides back until at least a quarter of it is visible.
 - Stacking workspaces snap windows dropped on an edge or corner; see [Drop zones](layout-stacking.md#drop-zones-and-region-placement).
 
@@ -126,7 +127,9 @@ Holding a drag near either end of a scrolling layout scrolls it, so offscreen co
 | `delay_ms`     | `100`    | Time in the zone before scrolling starts, 0 to 10000.       |
 | `max_speed`    | `1500.0` | Peak speed in logical pixels per second, 1.0 to 100000.0.   |
 
-Speed rises toward the edge of the layout. `delay_ms = 0` starts at once.
+Set `delay_ms = 0` to start immediately. For file drags and tiled moves, speed increases linearly toward the edge of the usable area.
+
+When dragging a card in overview, the zone starts at the screen edge, even with a panel there. Speed increases quadratically as the pointer approaches the edge. Halfway through the zone you get a quarter of `max_speed`, reaching full speed at the edge. Overview zoom scales the visible movement. Moving out of the zone stops scrolling immediately. Wheel or two-finger input pauses automatic scrolling on that axis, which waits for the delay again after the input ends.
 
 ## Detached tabs and panels
 

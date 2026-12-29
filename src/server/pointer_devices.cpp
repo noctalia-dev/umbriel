@@ -344,6 +344,7 @@ namespace umbriel {
     PointerDevices* self = device->owner;
     // wlr_cursor detaches the device itself when the pointer is destroyed.
     self->m_server.pendingReleases().forgetSource(&device->vpointer->pointer.base);
+    self->m_server.cursor()->forgetAbsoluteDevice(&device->vpointer->pointer.base);
     wl_list_remove(&device->destroy.link);
     std::erase_if(self->m_virtual, [device](const std::unique_ptr<Virtual>& pointer) {
       return pointer.get() == device;
@@ -373,6 +374,7 @@ namespace umbriel {
     PointerDevices* self = watch->owner;
     Server* server = &self->m_server;
     server->pendingReleases().forgetSource(watch->device);
+    server->cursor()->forgetAbsoluteDevice(watch->device);
     if (server->inputCapture() != nullptr) {
       server->inputCapture()->forgetAbsoluteDevice(watch->device);
       if ((server->inputCapture()->capabilities() & 2U) != 0) {

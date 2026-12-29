@@ -15,6 +15,7 @@ struct wlr_surface;
 
 namespace umbriel {
 
+  class LockedHint;
   class Output;
   class Server;
 
@@ -59,7 +60,7 @@ namespace umbriel {
 
   class SessionLock {
   public:
-    SessionLock(Server& server, wlr_session_lock_v1* lock);
+    SessionLock(Server& server, wlr_session_lock_v1* lock, LockedHint* hint);
     ~SessionLock();
 
     SessionLock(const SessionLock&) = delete;
@@ -113,6 +114,7 @@ namespace umbriel {
 
     Server* m_server = nullptr;
     wlr_session_lock_v1* m_lock = nullptr;
+    LockedHint* m_hint = nullptr;
     wlr_scene_tree* m_sceneTree = nullptr;
     wl_event_source* m_surfaceDeadline = nullptr;
     Phase m_phase = Phase::WaitingForSurfaces;

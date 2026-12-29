@@ -444,6 +444,17 @@ namespace {
     switch (kind) {
     case ActionArgKind::None:
       return {""};
+    case ActionArgKind::Screenshot:
+      return {"", " --pipe 'cat -'", " --annotate --no-copy-to-clipboard --quality 80 --directory '/a b'"};
+    case ActionArgKind::ScreenshotOutput:
+      return {
+          "",
+          " DP-1",
+          " --pipe 'cat -'",
+          " 'Vendor Model Serial' --pipe 'cat -'",
+          " --pick --no-freeze-screen",
+          " DP-1 --format webp"
+      };
     case ActionArgKind::Command:
       return {" grim -g \"$(slurp)\" out.png"};
     case ActionArgKind::Submap:
@@ -491,12 +502,14 @@ namespace {
       return {" bottom_left"};
     case ActionArgKind::ColumnDisplay:
       return {" tabbed"};
-    case ActionArgKind::TabIndex:
+    case ActionArgKind::Index:
       return {" -1"};
     case ActionArgKind::SkipConfirmation:
       return {"", " skip-confirmation"};
     case ActionArgKind::OverviewMode:
       return {"", " spread"};
+    case ActionArgKind::WindowSwitcher:
+      return {"", " current reverse", " reverse all", " output"};
     case ActionArgKind::SdrWhite:
       return {" 200", " 300 --output DP-1"};
     case ActionArgKind::LayoutMode:
@@ -507,6 +520,10 @@ namespace {
       return {" top_left -10 20", " center 1 1 --window w1"};
     case ActionArgKind::WindowMoveBy:
       return {" 5 -5 --window w1"};
+    case ActionArgKind::WindowOpacitySet:
+      return {" 0.5", " reset", " 0.75 --window w1", " reset --window w1"};
+    case ActionArgKind::WindowOpacityModify:
+      return {" -0.1", " +0.2 --window w1"};
     }
     return {};
   }
@@ -534,6 +551,19 @@ UMBRIEL_TEST(everyWordFormRoundTripsThroughTheActionRequest) {
       }
     }
   }
+}
+
+UMBRIEL_TEST(actionsListsEveryActionWithItsGroup) {
+  const auto reply = umbriel::IpcCommands::actions();
+  const auto& list = reply.at("ok");
+  CHECK_EQ(list.size(), umbriel::actionSpecs().size());
+  const nlohmann::json region{
+      {"name", "screenshot-region"},
+      {"arguments", "[<options>]"},
+      {"summary", "Select a region of the desktop"},
+      {"group", "Screenshots"}
+  };
+  CHECK(std::ranges::contains(list, region));
 }
 
 UMBRIEL_TEST(actionRequestWorkspaceTypeSelectsPositionOrName) {
@@ -579,6 +609,13 @@ UMBRIEL_TEST(actionRequestsRejectMalformedFieldsWithTheReason) {
   const std::pair<std::string_view, std::string_view> cases[] = {
       {R"({"cmd":"action"})", R"(missing "action")"},
       {R"({"cmd":"action","action":"nope"})", "unknown action: nope"},
+      {R"({"cmd":"action","action":"screenshot-window","output":"DP-1"})", R"(unknown field "output")"},
+      {R"({"cmd":"action","action":"screenshot-all","pipe":true})", R"("pipe" must be a non-empty string)"},
+      {R"({"cmd":"action","action":"screenshot-all","pick":true})", R"(unknown field "pick")"},
+      {R"({"cmd":"action","action":"screenshot-output","output":"DP-1","pick":true})", "without an output"},
+      {R"({"cmd":"action","action":"screenshot-all","annotate":"yes"})", R"("annotate" must be a boolean)"},
+      {R"({"cmd":"action","action":"screenshot-all","quality":101})", "quality must be 1 to 100"},
+      {R"({"cmd":"action","action":"screenshot-all","pipe":"cat","annotate":true})", "does not apply with pipe"},
       {R"({"cmd":"action","action":"window-close","id":"w1"})", R"(unknown field "id")"},
       {R"({"cmd":"action","action":"window-focus"})", R"(missing "window")"},
       {R"({"cmd":"action","action":"window-focus","window":""})", R"("window" must be a non-empty string)"},
@@ -607,6 +644,26 @@ UMBRIEL_TEST(actionRequestsRejectMalformedFieldsWithTheReason) {
       {R"({"cmd":"action","action":"effect-cursor-set","effect":"halo","window":"w1"})", R"(unknown field "window")"},
       {R"({"cmd":"action","action":"effect-screen-set","effect":"x","window":"w1"})", R"(unknown field "window")"},
       {R"({"cmd":"action","action":"session-quit","skip_confirmation":"yes"})", "must be a boolean"},
+      {R"({"cmd":"action","action":"window-set-opacity"})", R"(missing "opacity" or "reset")"},
+      {R"({"cmd":"action","action":"window-set-opacity","opacity":0.5,"reset":true})",
+       R"("opacity" and "reset" cannot be combined)"},
+      {R"({"cmd":"action","action":"window-set-opacity","reset":false})", R"("reset" must be true)"},
+      {R"({"cmd":"action","action":"window-set-opacity","reset":"yes"})", R"("reset" must be a boolean)"},
+      {R"({"cmd":"action","action":"window-set-opacity","opacity":1.5})", R"("opacity" must be 0.0 to 1.0)"},
+      {R"({"cmd":"action","action":"window-set-opacity","opacity":-0.1})", R"("opacity" must be 0.0 to 1.0)"},
+      {R"({"cmd":"action","action":"window-set-opacity","opacity":"0.5"})", R"("opacity" must be a number)"},
+      {R"({"cmd":"action","action":"window-set-opacity","opacity":0.5,"window":""})",
+       R"("window" must be a non-empty string)"},
+      {R"({"cmd":"action","action":"window-modify-opacity"})", R"(missing "delta")"},
+      {R"({"cmd":"action","action":"window-modify-opacity","delta":0})",
+       R"("delta" must be non-zero and within -1.0 to 1.0)"},
+      {R"({"cmd":"action","action":"window-modify-opacity","delta":1.5})",
+       R"("delta" must be non-zero and within -1.0 to 1.0)"},
+      {R"({"cmd":"action","action":"window-modify-opacity","delta":-1.5})",
+       R"("delta" must be non-zero and within -1.0 to 1.0)"},
+      {R"({"cmd":"action","action":"window-modify-opacity","delta":"0.1"})", R"("delta" must be a number)"},
+      {R"({"cmd":"action","action":"window-modify-opacity","delta":0.1,"window":""})",
+       R"("window" must be a non-empty string)"},
   };
   for (const auto& [request, reason] : cases) {
     std::string error;

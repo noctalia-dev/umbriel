@@ -1,5 +1,6 @@
 #include "input/eis_socket.h"
 
+#include "core/control_message.h"
 #include "core/log.h"
 
 #include <algorithm>
@@ -138,7 +139,8 @@ namespace umbriel {
 
           auto packet = std::make_unique<Packet>();
           bool invalid = (message.msg_flags & (MSG_CTRUNC | MSG_TRUNC)) != 0;
-          for (cmsghdr* header = CMSG_FIRSTHDR(&message); header != nullptr; header = CMSG_NXTHDR(&message, header)) {
+          for (cmsghdr* header = CMSG_FIRSTHDR(&message); header != nullptr;
+               header = nextControlMessage(message, header)) {
             if (header->cmsg_level != SOL_SOCKET || header->cmsg_type != SCM_RIGHTS || header->cmsg_len < CMSG_LEN(0)) {
               invalid = true;
               continue;

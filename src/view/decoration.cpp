@@ -1,8 +1,8 @@
 #include "view/decoration.h"
 
 #include "config/config.h"
+#include "core/color.h"
 #include "scene/border_rect.h"
-#include "scene/color.h"
 
 // clang-format off
 #include "wlr.h"
@@ -34,17 +34,15 @@ namespace umbriel {
     }
   }
 
-  void ViewDecoration::updateBorderGeometry(int contentWidth, int contentHeight, int topExtension) {
+  void ViewDecoration::updateBorderGeometry(int contentWidth, int contentHeight, const ChromeFrame& frame) {
     if (m_border == nullptr) {
       return;
     }
 
-    wlr_scene_node_set_position(&m_borderTree->node, 0, -topExtension);
     applyBorderGeometry(
         m_border,
-        makeBorderRing(
-            contentWidth, contentHeight + topExtension, m_cornerRadius, m_borderWidth, m_outerBorderWidth,
-            m_borderPadding
+        makeFrameRing(
+            contentWidth, contentHeight, frame, m_cornerRadius, m_borderWidth, m_outerBorderWidth, m_borderPadding
         ),
         m_borderWidth, m_outerBorderWidth
     );
@@ -61,18 +59,6 @@ namespace umbriel {
     premultiplied(innerColor, inner, alpha);
     premultiplied(outerColor, outer, alpha);
     wlr_scene_border_set_colors(m_border, innerColor, outerColor);
-  }
-
-  bool ViewDecoration::borderGeometryStale(int contentWidth, int contentHeight, int topExtension) const {
-    if (m_border == nullptr) {
-      return false;
-    }
-    const BorderRing ring = makeBorderRing(
-        contentWidth, contentHeight + topExtension, m_cornerRadius, m_borderWidth, m_outerBorderWidth, m_borderPadding
-    );
-    return m_border->width != ring.box.width
-        || m_border->height != ring.box.height
-        || m_borderTree->node.y != -topExtension;
   }
 
   void ViewDecoration::snapshotBorders(
@@ -107,7 +93,7 @@ namespace umbriel {
     return true;
   }
 
-  bool ViewDecoration::applyRule(const ResolvedWindowRule& rule) {
+  bool ViewDecoration::applyRule(const ResolvedWindowRule& rule, const std::string& backdrop) {
     const auto& border = config().colors.border;
     m_borderColors = {
         .focused = rule.borderColorFocused.value_or(border.focused),
@@ -119,8 +105,7 @@ namespace umbriel {
         .enabled = rule.blur.value_or(false),
         .optimized = rule.blurOptimized,
         .clientRequests = rule.blurClientRequests,
-        .requestIgnoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.0)),
-        .backdropEffect = rule.backdropEffect.value_or("") == kEffectOff ? "" : rule.backdropEffect.value_or(""),
+        .backdropEffect = backdrop,
     };
     m_popupBlurOptions = SurfaceBlurOptions{
         .ignoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.4)),
@@ -128,7 +113,6 @@ namespace umbriel {
         // A popup covers its own window, which the cached wallpaper blur never contains.
         .optimized = false,
         .clientRequests = rule.blurClientRequests,
-        .requestIgnoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.0)),
         .backdropEffect = m_blurOptions.backdropEffect,
     };
     const auto& appearance = config().appearance;
@@ -207,12 +191,12 @@ namespace umbriel {
   }
 
   void ViewDecoration::updateShadow(
-      int contentWidth, int contentHeight, int borderInset, int cornerRadius, int topExtension
+      int contentWidth, int contentHeight, int borderInset, int cornerRadius, const FrameExtension& extension
   ) {
     if (m_shadowContainer == nullptr) {
       return;
     }
-    m_shadow.update(m_shadowContainer, contentWidth, contentHeight, borderInset, cornerRadius, topExtension);
+    m_shadow.update(m_shadowContainer, contentWidth, contentHeight, borderInset, cornerRadius, extension);
   }
 
   void ViewDecoration::hideShadow() { m_shadow.hide(); }

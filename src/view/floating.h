@@ -110,14 +110,20 @@ namespace umbriel {
     };
   }
 
-  // clampFloatingOrigin for a resize target, except that an axis the window fills
-  // or overflows snaps to the usable edge rather than keeping its old offset.
-  constexpr FloatingPoint
-  clampFloatingOriginForResize(FloatingPoint origin, const wlr_box& geometry, const wlr_box& usable) {
+  // clampFloatingOrigin for a resize target, except that an axis the window fills snaps to the start of `full`, the box
+  // a full-size float takes inside `usable`, rather than keeping its old offset. A larger window uses the margin
+  // around `full` before it overflows `usable`.
+  constexpr FloatingPoint clampFloatingOriginForResize(
+      FloatingPoint origin, const wlr_box& geometry, const wlr_box& usable, const wlr_box& full
+  ) {
     const FloatingPoint clamped = clampFloatingOrigin(origin, geometry, usable);
     return {
-        .x = geometry.width >= usable.width ? usable.x : clamped.x,
-        .y = geometry.height >= usable.height ? usable.y : clamped.y,
+        .x = geometry.width >= full.width
+            ? std::max(usable.x, std::min(full.x, usable.x + usable.width - geometry.width))
+            : clamped.x,
+        .y = geometry.height >= full.height
+            ? std::max(usable.y, std::min(full.y, usable.y + usable.height - geometry.height))
+            : clamped.y,
     };
   }
 
@@ -192,18 +198,18 @@ namespace umbriel {
     return origin;
   }
 
-  // One axis of an attached dialog's place, as an offset from the start of the window it is attached to: centred on
-  // that window's `length`, then moved inside the area [`areaStart`, `areaStart + areaLength`) with `inset` left for
-  // the dialog's border. A dialog longer than the area keeps its start inside it. A window resting wholly outside the
-  // area, as a scrolled-away column does, takes its dialog along centred.
-  constexpr int attachmentOffset(int start, int length, int size, int areaStart, int areaLength, int inset) {
-    const int centred = (length - size) / 2;
+  // Keep an attachment on the output while the parent rests there. A scrolled-away column takes it along.
+  constexpr int attachmentOffset(
+      int start, int length, int size, int areaStart, int areaLength, int inset,
+      std::optional<int> preferred = std::nullopt
+  ) {
+    const int offset = preferred.value_or((length - size) / 2);
     if (areaLength <= 0 || start + length <= areaStart || start >= areaStart + areaLength) {
-      return centred;
+      return offset;
     }
     const int low = areaStart + inset;
     const int high = areaStart + areaLength - inset - size;
-    const int placed = start + centred;
+    const int placed = start + offset;
     return (placed > high ? (high > low ? high : low) : (placed < low ? low : placed)) - start;
   }
 

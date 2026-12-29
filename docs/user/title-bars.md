@@ -19,6 +19,8 @@ To choose per application or per layout, use the `title_bar` key in [Appearance 
 | `"on"`         | Follow the app's decoration request; show when it states no preference. |
 | `"forced"`     | Always show, whatever the app asks.                                     |
 
+Some apps let the compositor choose who draws the window controls. They draw their own in `"off"` and leave them to Umbriel in the other modes, and follow a change without a restart.
+
 `"negotiated"` leaves apps that draw their own headerbar, or open frameless windows on purpose, without a bar. X11 windows follow their decoration hints in both `"on"` and `"negotiated"`. Popups never get a bar.
 
 ## Settings

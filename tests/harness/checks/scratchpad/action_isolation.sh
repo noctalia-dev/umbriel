@@ -300,10 +300,11 @@ baseline_scratch=$(scratch_signature)
 # pointer-selected left output it must reach, and reject from, its output fallback.
 rejects_without_focus_escape window-focus-or-output-left "no output"
 
-# Focus, column order, row order, column transfer, and membership are
-# separate handler families. Each acts on the scratchpad's own layout and none
-# may use the workspace focus behind it.
-assert_isolated window-focus-left
+# The scratchpad has only one window, so directional focus reaches a boundary there even though it could move on the
+# background workspace.
+rejects_without_focus_escape window-focus-left "no focusable window in that direction"
+
+# Each action operates on the scratchpad's own layout without using the background workspace focus.
 assert_isolated column-move-left
 assert_isolated window-move-down
 assert_isolated window-swap-next

@@ -74,6 +74,58 @@ namespace umbriel {
         && m_xsurface->hints->input == 0;
   }
 
+  bool View::positionedXwaylandUtility() const {
+    if (m_xsurface == nullptr
+        || m_xsurface->parent == nullptr
+        || m_xsurface->modal
+        || !acceptsKeyboardFocus()
+        || wlr_xwayland_surface_has_window_type(m_xsurface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_DIALOG)
+        || !(
+            wlr_xwayland_surface_has_window_type(m_xsurface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_UTILITY)
+            || wlr_xwayland_surface_has_window_type(m_xsurface, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_TOOLBAR)
+        )) {
+      return false;
+    }
+    // Qt uses its unmapped group leader as the transient parent of standalone tools.
+    const auto* wmHints = m_xsurface->hints;
+    if (wmHints != nullptr
+        && (wmHints->flags & XCB_ICCCM_WM_HINT_WINDOW_GROUP) != 0
+        && wmHints->window_group == m_xsurface->parent->window_id
+        && shellParent() == nullptr) {
+      return false;
+    }
+    // Movable palettes also use UTILITY. Only the client-positioned, fixed-size tools follow their owner.
+    const auto* hints = m_xsurface->size_hints;
+    constexpr auto fixed = XCB_ICCCM_SIZE_HINT_P_MIN_SIZE | XCB_ICCCM_SIZE_HINT_P_MAX_SIZE;
+    return hints != nullptr
+        && (hints->flags & (XCB_ICCCM_SIZE_HINT_US_POSITION | XCB_ICCCM_SIZE_HINT_P_POSITION)) != 0
+        && (hints->flags & fixed) == fixed
+        && hints->min_width > 0
+        && hints->min_width == hints->max_width
+        && hints->min_height > 0
+        && hints->min_height == hints->max_height;
+  }
+
+  void View::updateUtilityOffset(const wlr_xwayland_surface_configure_event* request) {
+    const auto* owner = m_xsurface->parent;
+    if (owner == nullptr) {
+      return;
+    }
+    // Both coordinates are in the X screen the client sees, even when the owner is mid-scroll or not yet mapped.
+    const View* parent = shellParent();
+    const XwaylandRegion region =
+        parent != nullptr ? parent->xwaylandRegion() : m_server->xwayland()->outputs().regionAtX(owner->x, owner->y);
+    // A coordinate saturated at the X11 limit no longer gives us a reliable delta.
+    if (request == nullptr
+        || ((request->mask & XCB_CONFIG_WINDOW_X) != 0 && owner->x != INT16_MIN && owner->x != INT16_MAX)) {
+      m_xUtilityOffset.x = region.toLayoutWidth((request != nullptr ? request->x : m_xsurface->x) - owner->x);
+    }
+    if (request == nullptr
+        || ((request->mask & XCB_CONFIG_WINDOW_Y) != 0 && owner->y != INT16_MIN && owner->y != INT16_MAX)) {
+      m_xUtilityOffset.y = region.toLayoutHeight((request != nullptr ? request->y : m_xsurface->y) - owner->y);
+    }
+  }
+
   void View::setActivatedState(bool activated) {
     if (m_toplevel != nullptr) {
       wlr_xdg_toplevel_set_activated(m_toplevel, activated);
@@ -405,6 +457,14 @@ namespace umbriel {
     // in particular, react to every move; the last tick of the animation publishes where the window came to rest.
     int lx = region.toX(layoutX());
     int ly = region.toY(layoutY());
+    if (attachedUtility()) {
+      // Publish the tool at the parent's last X position. Only the scene follows intermediate animation frames.
+      const auto& parent = m_attachedTo->m_xConfigured;
+      if (parent.x != INT_MIN) {
+        lx = parent.x + region.toXWidth(m_sceneTree->node.x);
+        ly = parent.y + region.toXHeight(m_sceneTree->node.y);
+      }
+    }
     // X11 geometry is 16-bit: coordinates are signed, sizes unsigned and nonzero.
     constexpr int kMinCoordinate = std::numeric_limits<int16_t>::min();
     constexpr int kMaxCoordinate = std::numeric_limits<int16_t>::max();
@@ -425,14 +485,24 @@ namespace umbriel {
     // An axis the compositor leaves to the client keeps the size the X window has. A fullscreen window that switched
     // to an emulated mode keeps that mode's size.
     ClientSize size{.width = m_xsurface->width, .height = m_xsurface->height};
-    if (scheduledFullscreen() && m_xFullscreenSize) {
+    if (attachedUtility() && m_xsurface->size_hints != nullptr) {
+      // The tool's fixed dimensions are in X pixels, even when its parent changes output scale.
+      size = {.width = m_xsurface->size_hints->min_width, .height = m_xsurface->size_hints->min_height};
+    } else if (scheduledFullscreen() && m_xFullscreenSize) {
       size = *m_xFullscreenSize;
     } else {
+      // The client's own pixels stand while they mean the scheduled layout size: a fractional scale does not always
+      // convert back to them, and a client that insists on its size would ask forever. A whole output stays exact.
+      // Covered by protocol/xwayland_scaled_size.
       if (m_xScheduled.width > 0) {
-        size.width = region.toXWidth(m_xScheduled.width);
+        const bool own =
+            m_xScheduled.width != region.layout.width && xToLayoutLength(m_xRequested.width) == m_xScheduled.width;
+        size.width = own ? m_xRequested.width : region.toXWidth(m_xScheduled.width);
       }
       if (m_xScheduled.height > 0) {
-        size.height = region.toXHeight(m_xScheduled.height);
+        const bool own =
+            m_xScheduled.height != region.layout.height && xToLayoutLength(m_xRequested.height) == m_xScheduled.height;
+        size.height = own ? m_xRequested.height : region.toXHeight(m_xScheduled.height);
       }
     }
     const int width = std::clamp(size.width, 1, kMaxSize);
@@ -448,6 +518,10 @@ namespace umbriel {
         m_xsurface, static_cast<int16_t>(lx), static_cast<int16_t>(ly), static_cast<uint16_t>(width),
         static_cast<uint16_t>(height)
     );
+    // A tool has no motion of its own to trigger a final configure when its parent settles.
+    for (View* tool : m_attachments) {
+      tool->syncXwaylandConfigure();
+    }
   }
 
   XwaylandRegion View::xwaylandRegion() const {
@@ -492,6 +566,29 @@ namespace umbriel {
     }
   }
 
+  void View::syncXwaylandOpacity() {
+    if (m_xsurface == nullptr) {
+      return;
+    }
+    applyEffectiveOpacity();
+    if (m_captureScene != nullptr) {
+      (void)wlr_scene_node_set_surface_opacity(&m_captureScene->tree.node, xwaylandOpacity());
+    }
+  }
+
+  void View::onXwaylandSetOpacity(wl_listener* listener, void* /*data*/) {
+    View* self = wl_container_of(listener, self, m_xSetOpacity); // NOLINT(modernize-use-auto)
+    self->syncXwaylandOpacity();
+    self->m_presentation.setFullscreenOpaque(self->fullscreenOpaque());
+    if (self->m_mapped) {
+      self->updateBlur();
+      if (Overview* overview = self->m_server->overview(); overview != nullptr && overview->active()) {
+        overview->onViewPresentationChanged(self);
+        self->scheduleFrame();
+      }
+    }
+  }
+
   void View::onXwaylandSetIcon(wl_listener* listener, void* /*data*/) {
     View* self = wl_container_of(listener, self, m_xSetIcon); // NOLINT(modernize-use-auto)
     self->syncXwaylandIcon();
@@ -524,10 +621,30 @@ namespace umbriel {
     self->handleXwaylandSetHints();
   }
 
+  void View::onXwaylandRequestDemandsAttention(wl_listener* listener, void* /*data*/) {
+    View* self = wl_container_of(listener, self, m_xRequestDemandsAttention);
+    self->handleXwaylandRequestDemandsAttention();
+  }
+
   void View::handleXwaylandRequestConfigure(const wlr_xwayland_surface_configure_event* event) {
+    if ((event->mask & XCB_CONFIG_WINDOW_WIDTH) != 0) {
+      m_xRequested.width = event->width;
+    }
+    if ((event->mask & XCB_CONFIG_WINDOW_HEIGHT) != 0) {
+      m_xRequested.height = event->height;
+    }
     if (!m_mapped) {
       // Before map the client owns its geometry; the opening configure at map replaces it.
       grantConfigureRequest(m_xsurface, event);
+      return;
+    }
+    if ((event->mask & (XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y)) != 0) {
+      updateUtilityOffset(event);
+    }
+    if (attachedUtility()) {
+      // The parent lays out the tool and answers the request, including one clamped to the same position.
+      m_xConfigured.x = INT_MIN;
+      m_attachedTo->layoutAttachments();
       return;
     }
     // A request may name one axis only; the other keeps the configured size.
@@ -576,7 +693,7 @@ namespace umbriel {
   void View::handleXwaylandRequestActivate() {
     // Client-initiated activation follows the untrusted xdg-activation policy.
     if (m_activated) {
-      setUrgent(false);
+      acknowledgeAttention();
       return;
     }
     if (!m_mapped) {
@@ -584,19 +701,47 @@ namespace umbriel {
       return;
     }
     if (resolvedRules().focusOnActivate.value_or(config().general.focusOnActivate)) {
-      m_server->focusView(this, FocusReason::XdgActivation);
+      m_server->focus().focusView(this, FocusReason::XdgActivation);
     } else {
       setUrgent(true);
     }
   }
 
   void View::handleXwaylandSetHints() {
-    m_server->xwaylandHintsChanged(this);
+    reconcileAttachment();
+    m_server->focus().xwaylandHintsChanged(this);
     if (m_activated) {
       return;
     }
-    // Removing WM_HINTS clears urgency as well.
-    setUrgent(m_xsurface->hints != nullptr && xcb_icccm_wm_hints_get_urgency(m_xsurface->hints) != 0);
+    // Removing WM_HINTS clears urgency as well, unless the window still demands attention through _NET_WM_STATE.
+    setUrgent(xwaylandWantsAttention());
+  }
+
+  void View::handleXwaylandRequestDemandsAttention() {
+    // _NET_WM_STATE_DEMANDS_ATTENTION is the EWMH way to ask for attention; Wine sends it for FlashWindowEx (the
+    // flashing taskbar button on Windows). wlroots has already updated the flag; mirror it like the WM_HINTS urgency.
+    if (m_activated) {
+      // The window already has focus, so there is nothing to draw attention to: drop the request.
+      acknowledgeAttention();
+      return;
+    }
+    setUrgent(xwaylandWantsAttention());
+  }
+
+  bool View::xwaylandWantsAttention() const {
+    if (m_xsurface == nullptr) {
+      return false;
+    }
+    const bool hintUrgent = m_xsurface->hints != nullptr && xcb_icccm_wm_hints_get_urgency(m_xsurface->hints) != 0;
+    return hintUrgent || m_xsurface->demands_attention;
+  }
+
+  void View::acknowledgeAttention() {
+    // EWMH: the window manager removes DEMANDS_ATTENTION once the window has been activated.
+    if (m_xsurface != nullptr && m_xsurface->demands_attention) {
+      wlr_xwayland_surface_set_demands_attention(m_xsurface, false);
+    }
+    setUrgent(false);
   }
 
 } // namespace umbriel

@@ -4,7 +4,9 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <wayland-server-core.h>
+extern "C" {
+#include <wlr/util/addon.h>
+}
 
 struct wlr_surface;
 
@@ -14,8 +16,9 @@ namespace umbriel {
   // input.keyboard.track_layout is "window".
   //
   // Keyed on the surface rather than on a View so layer-shell and lock-screen
-  // clients receive the same behavior as toplevels. Entries remove themselves
-  // through the surface destroy signal.
+  // clients receive the same behavior as toplevels. Entries are surface addons,
+  // not destroy listeners: focus can move to and from a surface while its destroy
+  // signal is being emitted, and an addon added then is still finished with it.
   class SurfaceLayoutMemory {
   public:
     SurfaceLayoutMemory() = default;
@@ -35,10 +38,11 @@ namespace umbriel {
       SurfaceLayoutMemory* owner = nullptr;
       wlr_surface* surface = nullptr;
       std::string layout;
-      wl_listener destroy{};
+      wlr_addon addon{};
     };
 
-    static void onSurfaceDestroy(wl_listener* listener, void* data);
+    static void onSurfaceDestroy(wlr_addon* addon);
+    static const wlr_addon_interface addonImpl;
     static void destroyEntry(Entry* entry);
 
     std::unordered_map<wlr_surface*, Entry*> m_entries;

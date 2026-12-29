@@ -1,7 +1,9 @@
 #include "xwayland/xsettings.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <utility>
 
 namespace umbriel {
 
@@ -65,13 +67,22 @@ namespace umbriel {
     out.push_back(kLsbFirst);
     out.resize(4, 0);
     putCard32(out, serial);
-    putCard32(out, values.cursorTheme.empty() ? 4 : 5);
+    using Setting = std::pair<std::string_view, std::string_view>;
+    const std::array names{
+        Setting{"Gtk/CursorThemeName", values.cursorTheme},
+        Setting{"Gtk/FontName", values.appearance.font},
+        Setting{"Net/IconThemeName", values.appearance.iconTheme},
+    };
+    const auto present = [](const Setting& field) { return !field.second.empty(); };
+    putCard32(out, 4U + static_cast<uint32_t>(std::ranges::count_if(names, present)));
     putInteger(out, "Gdk/WindowScalingFactor", values.windowScalingFactor, serial);
     putInteger(out, "Gdk/UnscaledDPI", values.unscaledDpi, serial);
     putInteger(out, "Xft/DPI", values.xftDpi, serial);
     putInteger(out, "Gtk/CursorThemeSize", values.cursorSize, serial);
-    if (!values.cursorTheme.empty()) {
-      putString(out, "Gtk/CursorThemeName", values.cursorTheme, serial);
+    for (const auto& [key, value] : names) {
+      if (!value.empty()) {
+        putString(out, key, value, serial);
+      }
     }
     return out;
   }

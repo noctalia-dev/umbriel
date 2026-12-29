@@ -14,6 +14,8 @@
 #extension GL_OES_EGL_image_external : require
 #endif
 
+// Unconditional highp: some drivers (NVIDIA) pick mediump through
+// GL_FRAGMENT_PRECISION_HIGH even when highp exists, which breaks PQ decoding.
 precision highp float;
 
 varying vec2 v_texcoord;
@@ -24,6 +26,9 @@ uniform samplerExternalOES tex;
 uniform sampler2D tex;
 #endif
 
+uniform bool has_region_mask;
+uniform sampler2D region_mask;
+uniform mat3 region_mask_matrix;
 uniform float alpha;
 uniform int source_tf;
 uniform float source_tf_power;
@@ -220,6 +225,10 @@ void main() {
   gl_FragColor = color * alpha;
 #endif
 
+  if (has_region_mask) {
+    vec2 uv = (vec3(gl_FragCoord.xy, 1.0) * region_mask_matrix).xy;
+    gl_FragColor *= texture2D(region_mask, uv).a;
+  }
   if (gl_FragColor.a < discard_transparent) {
     discard;
   }

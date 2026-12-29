@@ -17,9 +17,10 @@ namespace umbriel {
     ShellBottom,
     Windows,
     Scratchpads,
-    Overview, // overview cards, while the window roots are disabled
-    Drag,     // dragged windows and the insert hint
-    DragIcon, // wl_data_device drag icons
+    ScratchpadChrome, // an output's top layer, lifted above a scratchpad shown over fullscreen
+    Overview,         // overview cards, while the window roots are disabled
+    Drag,             // dragged windows and the insert hint; outside the per-output clips so a drag can span outputs
+    DragIcon,         // wl_data_device drag icons
     ShellTop,
     Fullscreen,
     Pinned,
@@ -54,6 +55,8 @@ namespace umbriel {
     // Scratchpads sit above windows, or above fullscreen while a shown pad would otherwise be hidden behind it.
     // Anchoring to the root below keeps a drag root lifted above the pads there.
     void placeScratchpads(bool overFullscreen) const;
+    // While the overview opens, hidden pads fade out above it rather than under its previews.
+    void liftScratchpadsAboveOverview() const;
     void raiseLock() const;
     // Creates the border light root above drag icons, or destroys it and unregisters it from the scene.
     void setEffectLight(bool present);
