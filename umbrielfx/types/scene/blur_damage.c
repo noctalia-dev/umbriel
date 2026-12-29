@@ -401,7 +401,9 @@ const struct render_list_entry* scene_output_covered_bottom(
     pixman_region32_t* covered
 ) {
   const struct wlr_scene* scene = data->output->scene;
-  if (!usage->has_optimized_consumer
+  // HDR output only: on SDR output, workspace switches did not measurably save power.
+  if (!data->hdr
+      || !usage->has_optimized_consumer
       || !usage->has_optimized_marker
       || usage->has_dirty_optimized_marker
       || data->transient_effects

@@ -3095,7 +3095,7 @@ static bool test_blur_covered_bottom(struct fixture* fixture) {
     float scale;
     enum wl_output_transform transform;
     int radius;
-    bool linear, live, translucent, masked, clipped, effect;
+    bool sdr, live, translucent, masked, clipped, effect;
   } cases[] = {
       {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, false, false, false, false},
       {4.0f / 3.0f, WL_OUTPUT_TRANSFORM_90, 1, false, false, false, false},
@@ -3108,9 +3108,11 @@ static bool test_blur_covered_bottom(struct fixture* fixture) {
       {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, .effect = true},
   };
   const float wallpaper[4] = {0.2f, 0.6f, 0.9f, 1}, mark[4] = {0.9f, 0.3f, 0.1f, 1}, stale[4] = {0.9f, 0.9f, 0, 0.9f};
-  struct wlr_color_transform* transform =
-      wlr_color_transform_init_linear_to_inverse_eotf(WLR_COLOR_TRANSFER_FUNCTION_SRGB);
-  bool ok = check(transform != NULL, "covered bottom transform");
+  const struct wlr_output_image_description hdr = {
+      .primaries = WLR_COLOR_NAMED_PRIMARIES_BT2020,
+      .transfer_function = WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ,
+  };
+  bool ok = true;
   for (size_t i = 0; ok && i < sizeof(cases) / sizeof(cases[0]); ++i) {
     struct wlr_output_state state;
     wlr_output_state_init(&state);
@@ -3195,10 +3197,11 @@ static bool test_blur_covered_bottom(struct fixture* fixture) {
           wlr_scene_node_set_enabled(&leftover->node, frame < 4);
           wlr_scene_output_damage_whole_for_test(output);
           fx_renderer_reset_stats_for_test(fixture->renderer);
-          const struct wlr_scene_output_state_options options = {
-              .swapchain = swapchain, .color_transform = cases[i].linear ? transform : NULL
-          };
+          const struct wlr_scene_output_state_options options = {.swapchain = swapchain};
           wlr_output_state_init(&state);
+          ok &= check(
+              cases[i].sdr || wlr_output_state_set_image_description(&state, &hdr), "covered bottom image description"
+          );
           ok &= check(
               wlr_scene_output_build_state(output, &state, &options)
                   && state.buffer != NULL
@@ -3213,8 +3216,11 @@ static bool test_blur_covered_bottom(struct fixture* fixture) {
       ok &= check(memcmp(pixels[0], pixels[1], sizeof(pixels[0])) == 0, "a covered bottom draws the same picture");
       // On this small output the live blur reaches every pixel the kept one covers.
       const bool stretched = cases[i].masked && cases[i].radius > 0;
-      const bool covers = !cases[i].translucent && !cases[i].live && !cases[i].effect && !stretched;
-      ok &= check(covers ? filled[0] < filled[1] : filled[0] == filled[1], "only an opaque kept blur hides the bottom");
+      const bool covers = !cases[i].sdr && !cases[i].translucent && !cases[i].live && !cases[i].effect && !stretched;
+      ok &= check(
+          covers ? filled[0] < filled[1] : filled[0] == filled[1],
+          "only an opaque kept blur on HDR output hides the bottom"
+      );
     }
     pixman_region32_fini(&whole);
     wlr_scene_node_destroy(&scene->tree.node);
@@ -3223,7 +3229,6 @@ static bool test_blur_covered_bottom(struct fixture* fixture) {
       fprintf(stderr, "covered bottom case %zu failed\n", i);
     }
   }
-  wlr_color_transform_unref(transform);
   return ok;
 }
 
