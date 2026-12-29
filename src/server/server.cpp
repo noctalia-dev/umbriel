@@ -387,6 +387,7 @@ namespace umbriel {
     self = wl_container_of(listener, self, m_sessionActive);
     self->updateDrmLeaseState();
     if (!self->m_session->active) {
+      self->clearDarkOutputs();
       self->m_screenshots.cancel();
       self->m_permissions->failGlobalShortcuts();
       if (self->m_globalShortcuts != nullptr) {
@@ -816,6 +817,7 @@ namespace umbriel {
     m_greeter.stop();
     m_screenshots.cancel();
     m_stopping = true;
+    clearDarkOutputs();
     updateDrmLeaseState();
     if (m_globalShortcuts != nullptr) {
       m_globalShortcuts.reset();

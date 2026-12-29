@@ -644,6 +644,9 @@ namespace umbriel {
       const std::string requested = arg != nullptr ? arg->output : std::string{};
       bool found = false;
       bool changed = false;
+      if constexpr (Powered) {
+        found = changed = server.releaseDarkOutputs(requested);
+      }
       for (const auto& output : server.outputs()) {
         const char* name = output->wlr()->name;
         if (!requested.empty() && outputNameMatch(output->identity(), requested) == OutputNameMatch::None) {
