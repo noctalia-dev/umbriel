@@ -20,7 +20,6 @@
 #include <drm_fourcc.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 #include <umbrielfx/render/effect.h>
 #include <unistd.h>
 #include <wlr/backend.h>
@@ -429,18 +428,6 @@ fx_log(GLenum src, GLenum type, GLuint id, GLenum severity, GLsizei len, const G
   _wlr_log(fx_log_importance_to_wlr(type), "[GLES2] %s", msg);
 }
 
-static bool fx_gl_debug_enabled(void) {
-  const char* env = getenv("UMBRIEL_GL_DEBUG");
-  if (env != NULL && env[0] != '\0') {
-    return strcmp(env, "0") != 0;
-  }
-#ifdef NDEBUG
-  return false;
-#else
-  return true;
-#endif
-}
-
 static struct wlr_renderer* renderer_autocreate(struct wlr_backend* backend, int drm_fd, bool gbm_only) {
   bool own_drm_fd = false;
   if (!open_preferred_drm_fd(backend, &drm_fd, &own_drm_fd)) {
@@ -682,7 +669,7 @@ struct wlr_renderer* fx_renderer_create_egl(struct wlr_egl* egl) {
 
   renderer->exts.EXT_texture_norm16 = check_gl_ext(exts_str, "GL_EXT_texture_norm16");
 
-  if (fx_gl_debug_enabled() && check_gl_ext(exts_str, "GL_KHR_debug")) {
+  if (check_gl_ext(exts_str, "GL_KHR_debug")) {
     renderer->exts.KHR_debug = true;
     load_gl_proc(&renderer->procs.glDebugMessageCallbackKHR, "glDebugMessageCallbackKHR");
     load_gl_proc(&renderer->procs.glDebugMessageControlKHR, "glDebugMessageControlKHR");
@@ -730,7 +717,10 @@ struct wlr_renderer* fx_renderer_create_egl(struct wlr_egl* egl) {
 
   if (renderer->exts.KHR_debug) {
     glEnable(GL_DEBUG_OUTPUT_KHR);
+#ifndef NDEBUG
+    // Synchronous output makes Mesa run GL calls on the calling thread instead of its worker thread.
     glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS_KHR);
+#endif
     renderer->procs.glDebugMessageCallbackKHR(fx_log, NULL);
 
     // Silence unwanted message types
