@@ -127,7 +127,7 @@ namespace umbriel {
   }
 
   void View::attach(View* parent) {
-    cancelResizeGrab();
+    resetResizePhysics();
     const View* focused = fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface);
     const bool takesInput = !xwayland()
         && focused != nullptr

@@ -666,10 +666,7 @@ namespace umbriel {
     }
   }
 
-  void View::cancelResizeGrab() {
-    if (Cursor* cursor = m_server->cursor(); cursor != nullptr && cursor->isResizingView(this)) {
-      cursor->resetMode();
-    }
+  void View::resetResizePhysics() {
     if (m_dragPhysicsMode == DragPhysicsMode::Resize) {
       resetDragPhysics();
     }

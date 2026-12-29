@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Floating pointer resize with [animation.windows_resize] physics = true deforms the window as an elastic sheet pinned
 # at the anchored edge while the dragged edge lags behind growth inside the new box, then relaxes to fill the final
-# box after release. Programmatic size changes cancel an active resize grab without loading the jump, disabling
+# box after release. Programmatic size changes reset active resize physics without loading the jump, disabling
 # physics mid-resize clears the bound deformation slot on release, and with physics = false the resize draws immediately
 # and leaves no animation running, held or released. A window closed mid-resize hands its deformation to the snapshot.
 set -euo pipefail
@@ -108,7 +108,9 @@ assert_interrupted_cleanly() {
     exit 1
   fi
   grim "$IMAGE"
-  if (($(green_count "20x40+$((mx + mw - 25))+$((my + mh / 2 - 20))") != 800)); then
+  local edge_x=$((mx + mw < OUTPUT_W ? mx + mw : OUTPUT_W))
+  local sample_y=$((my + mh / 2 < OUTPUT_H - 20 ? my + mh / 2 - 20 : OUTPUT_H - 40))
+  if (($(green_count "20x40+$((edge_x - 25))+${sample_y}") != 800)); then
     echo "$action during a resize grab deformed the resized right edge"
     exit 1
   fi

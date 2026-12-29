@@ -929,7 +929,7 @@ namespace umbriel {
     bool dragPhysicsEnabled() const;
     void resetDragPhysics();
     void wakeDragPhysics(bool wasActive);
-    void cancelResizeGrab();
+    void resetResizePhysics();
     void clearPointerResizeSettling();
     // Refits the sheet to the content tree's drawn bounds when they changed, or when the grab moved.
     void fitDragPhysics(bool grabMoved);

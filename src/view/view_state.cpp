@@ -117,7 +117,7 @@ namespace umbriel {
     }
 
     if (maximized || m_floatingMaximized || scheduledMaximized()) {
-      cancelResizeGrab();
+      resetResizePhysics();
     }
     // Record the target before cancelSizeAnimation synchronizes the current presentation back through the workspace.
     m_floatingMaximized = maximized;
@@ -391,7 +391,7 @@ namespace umbriel {
       setMaximizedState(false);
       return;
     }
-    cancelResizeGrab();
+    resetResizePhysics();
     const bool leavingFullscreen = maximized && scheduledFullscreen();
     if (leavingFullscreen) {
       setFullscreen(false, FullscreenExitLayout::DeferToCaller);
@@ -748,7 +748,7 @@ namespace umbriel {
         || pinned == m_pinned) {
       return;
     }
-    cancelResizeGrab();
+    resetResizePhysics();
     if (pinned) {
       m_restoreTiledAfterUnpin = m_tiled;
       if (m_tiled) {
@@ -843,7 +843,7 @@ namespace umbriel {
     if (m_tiled == wantTiled) {
       return;
     }
-    cancelResizeGrab();
+    resetResizePhysics();
     // A window shows before it joins the layout, which cannot hold a hidden tile.
     if (!floating && m_minimized) {
       setMinimized(false);
@@ -1056,7 +1056,7 @@ namespace umbriel {
   void View::setFullscreen(bool fullscreen, FullscreenExitLayout exitLayout, bool reveal) {
     assert(!attached());
     if (fullscreen || scheduledFullscreen() || currentFullscreen()) {
-      cancelResizeGrab();
+      resetResizePhysics();
     }
     m_deferredUnfullscreen.clear();
     const bool refreshHoverFocus = !fullscreen
