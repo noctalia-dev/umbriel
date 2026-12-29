@@ -10,6 +10,7 @@
 #include "wlr.h"
 #include "xwayland/xwayland.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -167,24 +168,37 @@ namespace umbriel {
     double chosenLx = 0;
     double chosenLy = 0;
     bool found = false;
-    for (int i = 0; i < nboxes; ++i) {
-      const double targetSx = (boxes[i].x1 + boxes[i].x2) / 2.0;
-      const double targetSy = (boxes[i].y1 + boxes[i].y2) / 2.0;
+    const auto reachable = [&](double targetSx, double targetSy) {
       const double lx = oldX + ((targetSx - seat->pointer_state.sx) / scale);
       const double ly = oldY + ((targetSy - seat->pointer_state.sy) / scale);
       if (!wlr_output_layout_contains_point(m_server->outputLayout(), nullptr, lx, ly)) {
-        continue;
+        return false;
       }
       wlr_surface* hitSurface = nullptr;
       double hitSx = 0;
       double hitSy = 0;
       m_server->focus().viewAt(lx, ly, &hitSurface, &hitSx, &hitSy);
-      if (hitSurface == constraint->surface) {
-        chosenLx = lx;
-        chosenLy = ly;
-        found = true;
-        break;
+      if (hitSurface != constraint->surface) {
+        return false;
       }
+      chosenLx = lx;
+      chosenLy = ly;
+      return true;
+    };
+    for (int i = 0; i < nboxes && !found; ++i) {
+      // Pixel centers, so rounding cannot put the pointer just outside the box.
+      const double left = boxes[i].x1 + 0.5;
+      const double top = boxes[i].y1 + 0.5;
+      const double right = boxes[i].x2 - 0.5;
+      const double bottom = boxes[i].y2 - 0.5;
+      // The middle can be off-screen or covered while the rest is not. Try the point nearest the pointer, then the
+      // corners.
+      found = reachable((left + right) / 2.0, (top + bottom) / 2.0)
+          || reachable(std::clamp(seat->pointer_state.sx, left, right), std::clamp(seat->pointer_state.sy, top, bottom))
+          || reachable(left, top)
+          || reachable(right, top)
+          || reachable(left, bottom)
+          || reachable(right, bottom);
     }
     if (!found) {
       return false;

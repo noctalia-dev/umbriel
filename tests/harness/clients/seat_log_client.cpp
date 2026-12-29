@@ -8,7 +8,8 @@
 // the resize stays pending. POINTER_CONSTRAINT_CONTROL accepts l/c/u to lock/confine/unconstrain
 // and p to report pointer position. Use h to lock with a centered hint and m to move that hint under the same lock.
 // c confines to the left half; o does the same with a oneshot lifetime, and L locks with that region. r moves the
-// region of the current constraint to the right half, and t to a small box near the top-left corner.
+// region of the current constraint to the right half, t to a small box near the top-left corner, and T to a
+// larger box there.
 // SHORTCUTS_INHIBIT_CONTROL accepts i/u to create/destroy a shortcut inhibitor.
 // REDRAW_CONTROL accepts a byte on stdin to commit another frame at the current size.
 // TEXT_INPUT_LATE_STATE (with ENABLE_TEXT_INPUT) sets surrounding text and content type in a
@@ -238,10 +239,13 @@ namespace {
       std::println("constraint-command {}", command);
       return;
     }
-    if ((command == 'r' || command == 't') && (state.confined != nullptr || state.locked != nullptr)) {
+    if ((command == 'r' || command == 't' || command == 'T')
+        && (state.confined != nullptr || state.locked != nullptr)) {
       wl_region* region = wl_compositor_create_region(state.compositor);
       if (command == 't') {
         wl_region_add(region, 20, 20, 40, 40);
+      } else if (command == 'T') {
+        wl_region_add(region, 0, 0, 300, 300);
       } else {
         wl_region_add(region, state.width / 2, 0, state.width - (state.width / 2), state.height);
       }

@@ -1217,15 +1217,13 @@ namespace umbriel {
       noteActivity();
       setCompositorCursor(m_server->screenshots().motion());
     } else {
-      const auto origin = std::exchange(m_lockedMotion.selectionOrigin, std::nullopt);
-      if (origin) {
+      if (const auto origin = std::exchange(m_lockedMotion.selectionOrigin, std::nullopt)) {
         wlr_cursor_warp_closest(m_cursor, nullptr, origin->x, origin->y);
       }
       setCompositorCursor(nullptr);
       refreshPointerFocus();
-      if (origin) {
-        updateConstraintForSurface(m_server->seat()->wlr()->pointer_state.focused_surface);
-      }
+      // Also picks up a constraint requested while the selection held the pointer focus.
+      updateConstraintForSurface(m_server->seat()->wlr()->pointer_state.focused_surface);
     }
   }
 

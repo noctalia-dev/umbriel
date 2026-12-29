@@ -133,7 +133,22 @@ assert_x_in $((ww / 2)) $((ww / 2 + 2))
 assert_x_in $((ww / 2 + 38)) $((ww / 2 + 42))
 control u
 
-# 6. A region with no reachable point releases the confinement. For a oneshot
+# 6. A constraint requested while the selection holds pointer focus activates
+#    when the selection ends, without waiting for the pointer to move.
+"$POINTER" 1280 720 move "$left_x" "$cy" > /dev/null
+position
+confined_before=$(events "$LOG" 'pointer-confined$')
+"$UMBRIEL" msg screenshot-region --pipe "cat > /dev/null" > /dev/null
+control c
+if (( $(events "$LOG" 'pointer-confined$') != confined_before )); then
+  echo "confined pointer activated during a screenshot selection"
+  exit 1
+fi
+"$POINTER" 1280 720 tap 1 > /dev/null
+await_events "$LOG" 'pointer-confined$' "$((confined_before + 1))" 'confined after the selection'
+control u
+
+# 7. A region with no reachable point releases the confinement. For a oneshot
 #    constraint that also destroys it, which must not happen while the commit
 #    that changed the region is still being handled.
 readonly LAYER="${UMBRIEL_LAYER_CLIENT:-./build-debug/tests/layer-client}"
@@ -156,5 +171,22 @@ for lifetime in c o; do
   assert_x_in $((ww / 4 + 18)) $((ww / 4 + 22))
   control u
 done
+
+# 8. The overlay covers the middle of the new region but not all of it, so the
+#    pointer moves to an exposed point and stays confined.
+"$POINTER" 1280 720 move "$left_x" "$cy" > /dev/null
+confined_before=$(events "$LOG" 'pointer-confined$')
+unconfined_before=$(events "$LOG" 'pointer-unconfined$')
+control c
+await_events "$LOG" 'pointer-confined$' "$((confined_before + 1))" 'confined before the partly covered region'
+control T
+assert_x_in 0 300
+if (( $(events "$LOG" 'pointer-unconfined$') != unconfined_before )); then
+  echo "a partly covered region released the confinement"
+  exit 1
+fi
+"$POINTER" 1280 720 relative 2000 0 > /dev/null
+assert_x_in 298 300
+control u
 
 echo "pointer constraint region activation and dynamic set_region verified"
