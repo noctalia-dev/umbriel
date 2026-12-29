@@ -1450,6 +1450,9 @@ namespace umbriel {
           if (dx * dx + dy * dy < kDragThreshold * kDragThreshold) {
             return;
           }
+          if (beginTitleBarScroll(*grab, timeMsec)) {
+            return;
+          }
           beginDrag(*grab);
         }
         processMove();
