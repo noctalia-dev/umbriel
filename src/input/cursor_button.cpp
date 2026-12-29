@@ -491,11 +491,11 @@ namespace umbriel {
   bool Cursor::pressModGrab(uint32_t timeMsec, uint32_t button, View* view) {
     if (button == BTN_LEFT) {
       m_server->focus().focusView(view, FocusReason::Grab);
-      if (beginMove(view, button)) {
-        std::get<MoveGrab>(m_grab).carryTabGroup = true;
-        return true;
+      if (!beginMove(view, button)) {
+        return false;
       }
-      return false;
+      std::get<MoveGrab>(m_grab).carryTabGroup = true;
+      return true;
     }
     if (button != BTN_RIGHT) {
       return false;
