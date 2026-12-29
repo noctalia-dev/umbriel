@@ -881,6 +881,10 @@ namespace umbriel {
     // dragged by the move, so the window trails behind a reflow the way it trails the pointer.
     bool beginMoveSheet();
     void fitMoveSheet();
+    // Shared start-or-feed logic for the move and resize feeds: returns false when
+    // the step is a lone placement (or the feed must not run), and loads nothing.
+    bool feedSheet(bool& pending, double& pendingMsec, double step);
+    void clearSheetPendings();
     void driveMoveSheet(double x, double y);
     // The same sheet, loaded by a change of size (`[animation.windows_drag] on_resize`): each edge pulls outward.
     void driveResizeSheet(double width, double height);
@@ -1198,12 +1202,16 @@ namespace umbriel {
     double m_dragGrabX = 0;
     double m_dragGrabY = 0;
     wlr_box m_dragBounds{};
-    bool m_dragSlotBound = false; // the content tree carries the drag slot
-    bool m_moveSheet = false;     // the sheet is being fed by a layout move, not by a pointer grab
-    bool m_moveSheetGeo = false;  // its geometry is pinned at the window's centre (it outlives the feed)
-    bool m_movePending = false;   // one move step seen, no sheet yet: the next step starts it
-    bool m_resizePending = false; // the same, for a change of size
-    double m_sheetW = 0.0;        // the presented size the resize feed last saw, logical pixels
+    bool m_dragSlotBound = false;   // the content tree carries the drag slot
+    bool m_moveSheet = false;       // the sheet is being fed by a layout move, not by a pointer grab
+    bool m_moveSheetGeo = false;    // its geometry is pinned at the window's centre (it outlives the feed)
+    bool m_movePending = false;     // one move step seen, no sheet yet: the next step starts it
+    bool m_resizePending = false;   // the same, for a change of size
+    double m_movePendingMsec = 0.0; // animation clock when the pending move step was seen
+    double m_resizePendingMsec = 0.0;
+    bool m_suppressMoveRest = false;   // dropOpeningInset's final position must not feed the sheet
+    bool m_suppressResizeRest = false; // ... nor the size feed that settles after it
+    double m_sheetW = 0.0;             // the presented size the resize feed last saw, logical pixels
     double m_sheetH = 0.0;
     double m_moveSheetX = 0.0; // the move's last drawn position, logical pixels
     double m_moveSheetY = 0.0;

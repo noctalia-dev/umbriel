@@ -256,6 +256,10 @@ namespace umbriel {
     }
     m_openingScale = 1.0;
     m_openingSlide = 0;
+    // The final step to rest is the inset's last tick, not a layout move: keep
+    // it out of both sheet feeds (the size feed settles after this returns).
+    m_suppressMoveRest = true;
+    m_suppressResizeRest = true;
     if (!m_mapped) {
       return;
     }
@@ -565,7 +569,7 @@ namespace umbriel {
       return false;
     }
     m_moveSheet = false;
-    m_movePending = false;
+    clearSheetPendings();
     m_moveSheetGeo = false;
     m_dragGrabX = localX;
     m_dragGrabY = localY;
@@ -662,6 +666,46 @@ namespace umbriel {
     m_dragPhysics.resize(static_cast<float>(bounds.width), static_cast<float>(bounds.height), 0.5F, 0.5F);
   }
 
+  void View::clearSheetPendings() {
+    m_movePending = false;
+    m_resizePending = false;
+  }
+
+  // The shared gate for the move and resize feeds. A first step is only a
+  // placement: it is remembered for a short window, and only a second step
+  // shortly after it starts the sheet. A step that arrives after the window
+  // expires counts as a fresh first step, so unrelated placements never pair up.
+  bool View::feedSheet(bool& pending, double& pendingMsec, double step) {
+    if (step < 0.5) {
+      clearSheetPendings();
+      return false;
+    }
+    if (m_dragPhysics.grabbed() && !m_moveSheet) {
+      return false; // the pointer owns the sheet
+    }
+    if (!m_moveSheet) {
+      // A sheet a drag just released keeps the stage while it settles, and a single step is a placement rather than
+      // travel: the sheet starts on the second step in a row. No cap on the step: a workspace slide moves a window
+      // over a hundred pixels a frame, and DragPhysics clamps its load.
+      if (m_dragPhysics.active()) {
+        return false;
+      }
+      const auto now = static_cast<double>(m_server->animationClockMsec());
+      if (!pending || now - pendingMsec > 250.0) {
+        pending = true;
+        pendingMsec = now;
+        return false;
+      }
+      if (!beginMoveSheet()) {
+        return false;
+      }
+    }
+    clearSheetPendings();
+    m_moveSheetMsec = static_cast<double>(m_server->animationClockMsec());
+    fitMoveSheet();
+    return true;
+  }
+
   // Feeds the sheet with the window's own travel while the layout moves it. A pointer drag keeps the sheet for itself.
   void View::driveMoveSheet(double x, double y) {
     const auto& drag = config().animation.windowsDrag;
@@ -671,37 +715,23 @@ namespace umbriel {
     if (m_server->overview() != nullptr && m_server->overview()->active()) {
       return; // the overview draws its cards through trees that carry no drag slot
     }
+    // The opening inset moves the node every tick, and its final step to rest
+    // lands through dropOpeningInset: neither feeds the sheet, but the stored
+    // position still tracks the node so the first real move measures from rest.
+    if (openingInsetActive() || m_suppressMoveRest) {
+      m_suppressMoveRest = false;
+      m_moveSheetX = x;
+      m_moveSheetY = y;
+      return;
+    }
     const double dx = x - m_moveSheetX;
     const double dy = y - m_moveSheetY;
     // Anchored on every call, ours or not: a drop after a pointer drag must not be measured from before it.
     m_moveSheetX = x;
     m_moveSheetY = y;
-    const double step = std::max(std::abs(dx), std::abs(dy));
-    if (step < 0.5) {
-      m_movePending = false;
+    if (!feedSheet(m_movePending, m_movePendingMsec, std::max(std::abs(dx), std::abs(dy)))) {
       return;
     }
-    if (m_dragPhysics.grabbed() && !m_moveSheet) {
-      return; // the pointer owns the sheet
-    }
-    if (!m_moveSheet) {
-      // A sheet a drag just released keeps the stage while it settles, and a single step is a placement rather than
-      // travel: the sheet starts on the second step in a row, so a window put somewhere at once stays rigid. No cap
-      // on the step: a workspace slide moves a window over a hundred pixels a frame, and DragPhysics clamps its load.
-      if (m_dragPhysics.active()) {
-        return;
-      }
-      if (!m_movePending) {
-        m_movePending = true;
-        return;
-      }
-      if (!beginMoveSheet()) {
-        return;
-      }
-    }
-    m_movePending = false;
-    m_moveSheetMsec = static_cast<double>(m_server->animationClockMsec());
-    fitMoveSheet();
     const bool woke = !m_dragPhysics.active();
     m_dragPhysics.move(static_cast<float>(dx), static_cast<float>(dy));
     if (woke && m_dragPhysics.active()) {
@@ -710,8 +740,8 @@ namespace umbriel {
     scheduleFrame();
   }
 
-  // The same sheet, loaded by a change of size: half of each axis's growth on every side, so the edges trail outward
-  // (or inward) as the window grows or shrinks. A single step is a placement, not travel.
+  // The same sheet, loaded by a change of size: each edge pulls outward from the centre (or inward), signed by
+  // which side of the centre each point is on. A single step is a placement, not travel.
   void View::driveResizeSheet(double width, double height) {
     const auto& drag = config().animation.windowsDrag;
     if (!config().animation.enabled || !drag.physics || !drag.onResize || !m_mapped) {
@@ -720,35 +750,23 @@ namespace umbriel {
     if (m_server->overview() != nullptr && m_server->overview()->active()) {
       return;
     }
+    // While the opening inset animates the presented size, and on the final
+    // step to rest after it, the stored size tracks without feeding the sheet.
+    if (openingInsetActive() || m_suppressResizeRest) {
+      m_suppressResizeRest = false;
+      m_sheetW = width;
+      m_sheetH = height;
+      return;
+    }
     const double dw = width - m_sheetW;
     const double dh = height - m_sheetH;
     m_sheetW = width;
     m_sheetH = height;
-    const double step = std::max(std::abs(dw), std::abs(dh));
-    if (step < 0.5) {
-      m_resizePending = false;
+    if (!feedSheet(m_resizePending, m_resizePendingMsec, std::max(std::abs(dw), std::abs(dh)))) {
       return;
     }
-    if (m_dragPhysics.grabbed() && !m_moveSheet) {
-      return; // the pointer owns the sheet
-    }
-    if (!m_moveSheet) {
-      if (m_dragPhysics.active()) {
-        return;
-      }
-      if (!m_resizePending) {
-        m_resizePending = true;
-        return;
-      }
-      if (!beginMoveSheet()) {
-        return;
-      }
-    }
-    m_resizePending = false;
-    m_moveSheetMsec = static_cast<double>(m_server->animationClockMsec());
-    fitMoveSheet();
     const bool woke = !m_dragPhysics.active();
-    m_dragPhysics.move(static_cast<float>(dw / 2.0), static_cast<float>(dh / 2.0));
+    m_dragPhysics.resizeLoad(static_cast<float>(dw), static_cast<float>(dh));
     if (woke && m_dragPhysics.active()) {
       m_dragPhysicsMsec = static_cast<double>(m_server->animationClockMsec());
     }
@@ -772,7 +790,7 @@ namespace umbriel {
 
   void View::endDragPhysics() {
     m_moveSheet = false;
-    m_movePending = false;
+    clearSheetPendings();
     m_moveSheetGeo = false;
     m_dragPhysics.release();
     // The resting re-home's wait covers the reparents the release issues.

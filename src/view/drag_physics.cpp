@@ -179,6 +179,35 @@ namespace umbriel {
     m_active = true;
   }
 
+  void DragPhysics::resizeLoad(float dw, float dh) {
+    if (!m_grabbed || !std::isfinite(dw) || !std::isfinite(dh) || (dw == 0 && dh == 0)) {
+      return;
+    }
+    dw = std::clamp(dw, -kMaxDelta, kMaxDelta);
+    dh = std::clamp(dh, -kMaxDelta, kMaxDelta);
+    for (int i = 0; i < kPoints; ++i) {
+      // Half the growth on each side: a mass's load is signed by its offset from
+      // the centre, so the two edges trail in opposite directions. The centre
+      // itself (the grab for a layout feed) stays unloaded.
+      const float sideX = static_cast<float>(i % 4) - 1.5F;
+      const float sideY = static_cast<float>(i / 4) - 1.5F;
+      m_displacement[i][0] -= m_tuning.pointerResponse
+          * (dw / 2.0F)
+          * (sideX < 0       ? -1.0F
+                 : sideX > 0 ? 1.0F
+                             : 0.0F)
+          * m_drag[i];
+      m_displacement[i][1] -= m_tuning.pointerResponse
+          * (dh / 2.0F)
+          * (sideY < 0       ? -1.0F
+                 : sideY > 0 ? 1.0F
+                             : 0.0F)
+          * m_drag[i];
+    }
+    constrain();
+    m_active = true;
+  }
+
   void DragPhysics::release() {
     m_grabbed = false;
     m_slowS = 0;

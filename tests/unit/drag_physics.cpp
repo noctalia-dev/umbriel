@@ -434,4 +434,23 @@ UMBRIEL_TEST(theQuietWindowDoesNotCreditMovingTimeAsQuiet) {
   CHECK(physics.maxDisplacement() == 0.0F);
 }
 
+UMBRIEL_TEST(aResizeLoadPullsTheEdgesApartInsteadOfShiftingTheSheet) {
+  DragPhysics physics;
+  physics.begin(400, 300, 0.5F, 0.5F, 1);
+  physics.resizeLoad(60, 0);
+  CHECK(physics.active());
+  const auto sheet = physics.normalizedDisplacement();
+  // Right-edge masses trail behind the growth (negative x), left-edge masses
+  // trail behind the left edge's move (positive x): the load is signed by side.
+  CHECK(sheet[3][0] < -0.01F);
+  CHECK(sheet[0][0] > 0.01F);
+  CHECK_NEAR(sheet[1][0], 0.0F, 0.05F); // centre column unloaded
+  CHECK(physics.displacementAt(0.5F, 0.5F)[0] == 0.0F || std::abs(physics.displacementAt(0.5F, 0.5F)[0]) < 0.05F);
+  // Shrinking reverses the signs.
+  physics.resizeLoad(-60, 0);
+  const auto shrunk = physics.normalizedDisplacement();
+  CHECK(shrunk[3][0] > sheet[3][0]);
+  CHECK(shrunk[0][0] < sheet[0][0]);
+}
+
 int main() { return RUN_TESTS(); }

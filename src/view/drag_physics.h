@@ -49,6 +49,10 @@ namespace umbriel {
     grabIn(float boxX, float boxY, float boxWidth, float boxHeight, double localX, double localY);
     // Pointer delta in logical pixels since the previous call.
     void move(float dx, float dy);
+    // A change of size, in logical pixels since the previous call. Each mass loads
+    // signed by which side of the centre it sits on, so the edges trail apart
+    // (or together) instead of the whole sheet shifting one way.
+    void resizeLoad(float dw, float dh);
     void release();
     // Advances by `seconds` at a fixed 240 Hz step. A gap over the tuned settle threshold, and over twice the output
     // frame period `cadenceS` when it is known (> 0), settles immediately. Returns active().
