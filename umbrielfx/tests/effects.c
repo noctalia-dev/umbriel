@@ -3095,7 +3095,7 @@ static bool test_blur_covered_bottom(struct fixture* fixture) {
     float scale;
     enum wl_output_transform transform;
     int radius;
-    bool linear, live, translucent, masked, clipped;
+    bool linear, live, translucent, masked, clipped, effect;
   } cases[] = {
       {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, false, false, false, false},
       {4.0f / 3.0f, WL_OUTPUT_TRANSFORM_90, 1, false, false, false, false},
@@ -3105,6 +3105,7 @@ static bool test_blur_covered_bottom(struct fixture* fixture) {
       {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, false, false, false, true},
       {4.0f / 3.0f, WL_OUTPUT_TRANSFORM_270, 1, false, false, false, true},
       {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, false, false, false, false, true},
+      {1, WL_OUTPUT_TRANSFORM_NORMAL, 0, .effect = true},
   };
   const float wallpaper[4] = {0.2f, 0.6f, 0.9f, 1}, mark[4] = {0.9f, 0.3f, 0.1f, 1}, stale[4] = {0.9f, 0.9f, 0, 0.9f};
   struct wlr_color_transform* transform =
@@ -3125,6 +3126,17 @@ static bool test_blur_covered_bottom(struct fixture* fixture) {
     struct wlr_scene_rect* spot = wlr_scene_rect_create(&scene->tree, 3, 3, mark);
     wlr_scene_node_set_position(&spot->node, 4, 4);
     wlr_scene_optimized_blur_mark_dirty(wlr_scene_optimized_blur_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT));
+    if (cases[i].effect) {
+      // A window effect below the blur samples pixels that the blur hides later.
+      struct wlr_scene_rect* below =
+          wlr_scene_rect_create(&scene->tree, TEST_WIDTH, TEST_HEIGHT, (const float[4]){0.1f, 0, 0, 0.2f});
+      struct fx_effect_shader* mirror = fx_effect_shader_create(
+          fixture->renderer, FX_EFFECT_WINDOW, "vec4 window(vec2 uv) { return umbriel_sample(1.0 - uv); }", "mirror"
+      );
+      ok &= check(mirror != NULL, "covered bottom window effect");
+      wlr_scene_node_set_animation(&below->node, FX_SLOT_WINDOW, mirror, &(struct fx_animation_parameters){0});
+      fx_effect_shader_unref(mirror);
+    }
     struct wlr_scene_tree* window = wlr_scene_tree_create(&scene->tree);
     struct wlr_scene_blur* blur = wlr_scene_blur_create(window, 10, 10);
     wlr_scene_blur_set_should_only_blur_bottom_layer(blur, true);
@@ -3201,7 +3213,7 @@ static bool test_blur_covered_bottom(struct fixture* fixture) {
       ok &= check(memcmp(pixels[0], pixels[1], sizeof(pixels[0])) == 0, "a covered bottom draws the same picture");
       // On this small output the live blur reaches every pixel the kept one covers.
       const bool stretched = cases[i].masked && cases[i].radius > 0;
-      const bool covers = !cases[i].translucent && !cases[i].live && !stretched;
+      const bool covers = !cases[i].translucent && !cases[i].live && !cases[i].effect && !stretched;
       ok &= check(covers ? filled[0] < filled[1] : filled[0] == filled[1], "only an opaque kept blur hides the bottom");
     }
     pixman_region32_fini(&whole);

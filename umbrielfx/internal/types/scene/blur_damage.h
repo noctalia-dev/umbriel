@@ -36,8 +36,8 @@ bool scene_output_mark_optimized_blur_dirty(
 );
 
 // Finds what kept blurs hide of the layers below their marker, which those
-// layers and the background clear can then skip. Blurs that read the live
-// target keep everything within their reach. Returns the marker's entry, or
+// layers and the background clear can then skip. Blurs and in-place effects that
+// read the live target keep everything within their reach. Returns the marker's entry, or
 // NULL when nothing is hidden.
 const struct render_list_entry* scene_output_covered_bottom(
     const struct render_data* data, const struct scene_blur_usage* usage, const struct fx_gles_render_pass* pass,

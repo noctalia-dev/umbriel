@@ -412,6 +412,16 @@ const struct render_list_entry* scene_output_covered_bottom(
   }
   pixman_region32_t live;
   pixman_region32_init(&live);
+  if (data->effects != NULL) {
+    // An in-place effect may sample any pixel of its box before a kept blur above it is drawn.
+    struct scene_animation* animation;
+    wl_list_for_each(animation, &data->effects->animations, link) {
+      struct wlr_box box;
+      if (animation->in_place && animation_effect_box(animation, data, &box)) {
+        pixman_region32_union_rect(&live, &live, box.x, box.y, box.width, box.height);
+      }
+    }
+  }
   const struct render_list_entry* marker = NULL;
   for (int i = 0; i < data->entry_count; i++) {
     const struct render_list_entry* entry = &data->entries[i];
