@@ -203,7 +203,7 @@ namespace umbriel {
     const auto& event = *static_cast<wlr_foreign_toplevel_handle_v1_set_rectangle_event*>(data);
     clearMinimizeRectangle();
     // An empty rectangle withdraws the hint.
-    if (event.surface == nullptr || event.width <= 0 || event.height <= 0) {
+    if (event.width <= 0 || event.height <= 0) {
       return;
     }
     m_minimizeSurface = event.surface;
