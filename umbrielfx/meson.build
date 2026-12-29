@@ -278,6 +278,8 @@ if build_tests
       'color-' + case_name,
       umbrielfx_color_test,
       args: case_name,
+      # radeonsi's color compression intermittently drops small pixel blocks from this case's reference frame on RDNA3.
+      env: case_name == 'blur-region-coverage' ? ['AMD_DEBUG=nodcc'] : [],
       suite: 'umbrielfx',
     )
   endforeach
