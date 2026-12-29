@@ -470,6 +470,10 @@ namespace umbriel {
     // Match without dispatching, preserving the screencast command whose warning is visible.
     for (const uint32_t keysym : keysyms) {
       const Keybind* matched = m_server.matchKeybind(keysym, rawKeysym, modifiers);
+      if (confirm->kind() == QuitConfirm::Kind::SessionQuit
+          && isScreenshotBind(matched ? matched : m_server.matchKeybind(keysym, rawKeysym, modifiers, true))) {
+        return false;
+      }
       if (matched != nullptr && confirmsVisibleDialog(matched->action)) {
         confirmDialog();
         return true;

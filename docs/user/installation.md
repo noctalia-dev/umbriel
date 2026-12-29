@@ -21,7 +21,7 @@ yay -S umbriel-git
 
 ## Fedora
 
-[Terra](https://developer.fyralabs.com/terra/) provides `umbriel`:
+[Terra](https://terrapkg.com) provides `umbriel`:
 
 ```sh
 sudo dnf install umbriel

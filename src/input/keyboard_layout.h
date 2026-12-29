@@ -10,6 +10,8 @@
 namespace umbriel {
 
   std::optional<xkb_layout_index_t> layoutGroupNamed(xkb_keymap* keymap, std::string_view name);
+  // Group at a 1-based position, or counted from the end when negative.
+  std::optional<xkb_layout_index_t> layoutGroupAt(xkb_keymap* keymap, int index);
 
   // Find the target group with the same XKB layout name as sourceGroup.
   // Nullopt keeps deliberately different per-device layout vocabularies apart.

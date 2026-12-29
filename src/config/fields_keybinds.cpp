@@ -24,13 +24,14 @@ extern "C" {
 
 namespace umbriel {
 
-  bool nestedSession() {
-    // Reload runs after the server exports its own WAYLAND_DISPLAY.
-    static const bool nested = std::getenv("WAYLAND_DISPLAY") != nullptr
-        || std::getenv("WAYLAND_SOCKET") != nullptr
-        || std::getenv("DISPLAY") != nullptr;
-    return nested;
-  }
+  namespace {
+    // Defaults to native (DRM, Mod = Super) so CLI subcommands like `config validate` and tests do not flip Mod to Alt
+    // just because they run inside a graphical terminal. Compositor startup sets this once before loading config.
+    bool g_nestedSession = false;
+  } // namespace
+
+  bool nestedSession() { return g_nestedSession; }
+  void setNestedSession(bool nested) { g_nestedSession = nested; }
 
   uint32_t Config::General::modMask() const {
     switch (modKey.value_or(nestedSession() ? ModifierKey::Alt : ModifierKey::Super)) {
@@ -188,8 +189,13 @@ namespace umbriel {
           Keybind phase = binding;
           phase.onRelease = onRelease;
           phase.repeat = phase.repeat && !onRelease;
-          if (!parseAction(action, phase)) {
-            warnAt(key.source(), "ignoring keybind '{}' (unknown action '{}')", chord, action);
+          if (const auto parsed = parseAction(action, phase); !parsed) {
+            // ConfigStore tells warnings apart by message, so the text must include the rejected action
+            // (keybindOverridesRejectDifferentInvalidArguments).
+            const auto reason = parsed.spec != nullptr
+                ? std::format("invalid arguments in '{}'; usage: {}", action, parsed.spec->usage())
+                : std::format("unknown action '{}'", action);
+            warnAt(key.source(), "ignoring keybind '{}' ({})", chord, reason);
             return false;
           }
           if (onRelease && phase.action == KeybindAction::LayoutScrollDrag) {

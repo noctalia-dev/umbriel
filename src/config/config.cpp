@@ -30,9 +30,9 @@ namespace umbriel {
           colorsTable(),
           effectsTable(),
           animationTable(),
+          scratchpadTable(),
           appearanceTable(),
           overviewTable(),
-          scratchpadTable(),
           hotCornersTable(),
           layoutTable(),
           generalTable(),
@@ -41,6 +41,7 @@ namespace umbriel {
           eventsTable(),
           workspaceSettingsTable(),
           screencastTable(),
+          screenshotTable(),
           inputTable(),
           outputTable(),
           keybindsTable(),
@@ -113,7 +114,7 @@ namespace umbriel {
   }
 
   ConfigParseOutcome parseConfig(
-      Config& out, toml::table& base, toml::table& effective, const std::filesystem::path* rootPath,
+      Config& out, toml::table& base, Config& baseConfig, toml::table& effective, const std::filesystem::path* rootPath,
       std::vector<std::filesystem::path>* baseFiles
   ) {
     ConfigStore& store = configStore();
@@ -133,6 +134,29 @@ namespace umbriel {
         }
       }
       toml::table baseCopy = result.merged;
+      // The base alone, read before overrides declare anything, so clients see every handwritten value in the form
+      // Umbriel reports it. The full read below reports this document's problems, so drop the duplicates.
+      Config baseLoaded;
+      if (rootPath == nullptr) {
+        baseLoaded.keybinds = defaultKeybinds();
+      }
+      {
+        const auto mark = static_cast<std::ptrdiff_t>(store.diagnostics().size());
+        std::vector<EffectReference> baseReferences;
+        {
+          Section root(baseCopy, "", store.mutableDiagnostics());
+          registry::ReadContext context{
+              .loaded = baseLoaded,
+              .effectReferences = baseReferences,
+              .keybindLayers = result.keybindLayers,
+              .presetDeclarations = result.presets,
+              .poolDeclarations = result.pools
+          };
+          registry::readFields(root, configFields(), baseLoaded, context);
+        }
+        auto& diagnostics = store.mutableDiagnostics();
+        diagnostics.erase(diagnostics.begin() + mark, diagnostics.end());
+      }
       configoverrides::overlay(result.merged, store.persistedOverrides());
       declareOverrideEffects(result, store.persistedOverrides());
       configoverrides::overlay(result.merged, store.overrides());
@@ -190,14 +214,14 @@ namespace umbriel {
         warnScrollButtonBinds(loaded);
         validateEffectReferences(loaded, effectReferences);
         auto& workspaces = loaded.animation.workspaces;
-        if (workspaces.style == "reveal") {
+        if (workspaces.style == WorkspaceAnimationStyle::Reveal) {
           const auto* preset = findEffectPreset(loaded.effects, workspaces.effect);
           if (preset == nullptr || preset->inert()) {
             warnAt(
                 result.merged.at_path("animation.workspaces.style").node()->source(),
                 "ignoring animation.workspaces.style (reveal requires an animation preset with a shader)"
             );
-            workspaces.style = "slide";
+            workspaces.style = WorkspaceAnimationStyle::Slide;
           }
         }
       }
@@ -212,6 +236,7 @@ namespace umbriel {
 
       out = std::move(loaded);
       base = std::move(baseCopy);
+      baseConfig = std::move(baseLoaded);
       effective = std::move(result.merged);
       return ConfigParseOutcome::Loaded;
     } catch (const std::exception& exception) {

@@ -162,6 +162,19 @@ namespace umbriel {
       );
     }
 
+    // An integer is a one-based position on the output; a non-empty string is an exact workspace name.
+    std::optional<WorkspaceReference> workspaceReference(const toml::node& node, const std::string& path) {
+      if (const auto value = node.value_exact<std::int64_t>()) {
+        if (*value >= 1 && *value <= static_cast<std::int64_t>(kMaxWorkspaces)) {
+          return WorkspaceIndex{static_cast<size_t>(*value)};
+        }
+      } else if (const auto name = node.value<std::string>(); name && !name->empty()) {
+        return WorkspaceName{*name};
+      }
+      warnAt(node.source(), "ignoring {} (expected integer 1-{} or non-empty string)", path, kMaxWorkspaces);
+      return std::nullopt;
+    }
+
     const registry::Fields<WindowRule>& windowRuleFields() {
       using registry::boolean;
       using registry::color;
@@ -176,8 +189,17 @@ namespace umbriel {
       static const registry::Fields<W> match{
           strict(regexField("app_id", &W::appIdPatterns)),
           strict(regexField("title", &W::titlePatterns)),
+          strict(regexField("initial_title", &W::initialTitlePatterns)),
           strict(regexField("xdg_tag", &W::xdgTagPatterns)),
           strict(regexField("output", &W::outputPatterns)),
+          registry::checked<W>(
+              "workspace", KeyDescription("int_or_string").withRange(1, kMaxWorkspaces),
+              [](const toml::node& node, const std::string& path, W& target, registry::ReadContext&) {
+                target.matchWorkspace = workspaceReference(node, path);
+                return target.matchWorkspace.has_value();
+              }
+          ),
+          strict(regexField("sandbox_engine", &W::sandboxEnginePatterns)),
           strict(registry::choice("content_type", &W::matchContentType, contentTypes())),
           registry::checked<W>(
               "layout", KeyDescription("enum_or_array").withValues(registry::choiceNames(layoutModes())),
@@ -348,16 +370,9 @@ namespace umbriel {
           custom<W>(
               "default_workspace", KeyDescription("int_or_string").withRange(1, kMaxWorkspaces),
               [](const toml::node& node, const std::string& path, W& target, registry::ReadContext&) {
-                if (const auto value = node.value<std::int64_t>()) {
-                  if (*value >= 1 && *value <= static_cast<std::int64_t>(kMaxWorkspaces)) {
-                    target.defaultWorkspace = WorkspaceReference{WorkspaceIndex{static_cast<size_t>(*value)}};
-                    return;
-                  }
-                } else if (const auto name = node.value<std::string>(); name && !name->empty()) {
-                  target.defaultWorkspace = WorkspaceReference{WorkspaceName{*name}};
-                  return;
+                if (auto reference = workspaceReference(node, path)) {
+                  target.defaultWorkspace = std::move(reference);
                 }
-                warnAt(node.source(), "ignoring {} (expected integer 1-{} or non-empty string)", path, kMaxWorkspaces);
               }
           ),
           custom<W>(
@@ -414,6 +429,19 @@ namespace umbriel {
       return choices;
     }
 
+    bool acceptLayerRule(
+        Section& keys, const toml::node&, LayerRule&, Config& loaded, registry::ReadContext& context, bool accepted
+    ) {
+      if (accepted) {
+        const size_t index = loaded.layerRules.size();
+        recordRuleEffect(
+            context, keys, "backdrop_effect", EffectKind::Backdrop,
+            [&loaded, index] { loaded.layerRules[index].backdropEffect.reset(); }, EffectReferenceConstraint::PresetOnly
+        );
+      }
+      return accepted;
+    }
+
     const registry::Fields<LayerRule>& layerRuleFields() {
       using L = LayerRule;
       static const registry::Fields<L> match{
@@ -428,6 +456,8 @@ namespace umbriel {
               [](const toml::node& node, L&, registry::ReadContext&) { return rejectUnlessDeclared(match, node); }
           ),
           registry::real("dim_behind", 0.0, 1.0, &L::dimBehind),
+          optionalEffectField("backdrop_effect", &L::backdropEffect),
+          registry::integer("corner_radius", 0, 1000, &L::cornerRadius),
           registry::boolean("blur", &L::blur),
           registry::boolean("blur_popups", &L::blurPopups),
           registry::real("blur_ignore_alpha", 0.0, 1.0, &L::ignoreAlpha),
@@ -524,7 +554,9 @@ namespace umbriel {
   }
 
   registry::Field<Config> layerRuleTable() {
-    return registry::rules("layer_rule", &Config::layerRules, layerRuleFields(), registry::Shape::Warning);
+    return registry::rules(
+        "layer_rule", &Config::layerRules, layerRuleFields(), registry::Shape::Warning, acceptLayerRule
+    );
   }
 
   registry::Field<Config> securityContextRuleTable() {

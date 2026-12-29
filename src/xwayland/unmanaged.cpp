@@ -34,6 +34,7 @@ namespace umbriel {
     wlr_scene_node_set_enabled(&m_tree->node, false);
     wlr_scene_subsurface_tree_create(m_tree, xsurface->surface);
     syncPosition();
+    syncOpacity();
     refreshCaptureProtection();
 
     m_map.notify = onMap;
@@ -44,6 +45,8 @@ namespace umbriel {
     wl_signal_add(&xsurface->events.set_parent, &m_setParent);
     m_setGeometry.notify = onSetGeometry;
     wl_signal_add(&xsurface->events.set_geometry, &m_setGeometry);
+    m_setOpacity.notify = onSetOpacity;
+    wl_signal_add(&xsurface->events.set_opacity, &m_setOpacity);
     m_requestConfigure.notify = onRequestConfigure;
     wl_signal_add(&xsurface->events.request_configure, &m_requestConfigure);
     m_commit.notify = onCommit;
@@ -59,6 +62,7 @@ namespace umbriel {
     wl_list_remove(&m_map.link);
     wl_list_remove(&m_unmap.link);
     wl_list_remove(&m_setGeometry.link);
+    wl_list_remove(&m_setOpacity.link);
     wl_list_remove(&m_setParent.link);
     wl_list_remove(&m_requestConfigure.link);
     wl_list_remove(&m_commit.link);
@@ -110,6 +114,15 @@ namespace umbriel {
     self->handleSetGeometry();
   }
 
+  void XwaylandUnmanaged::onSetOpacity(wl_listener* listener, void* /*data*/) {
+    XwaylandUnmanaged* self = wl_container_of(listener, self, m_setOpacity); // NOLINT(modernize-use-auto)
+    self->syncOpacity();
+  }
+
+  void XwaylandUnmanaged::syncOpacity() {
+    (void)wlr_scene_node_set_surface_opacity(&m_tree->node, m_xsurface->opacity);
+  }
+
   void XwaylandUnmanaged::onRequestConfigure(wl_listener* listener, void* data) {
     XwaylandUnmanaged* self = wl_container_of(listener, self, m_requestConfigure); // NOLINT(modernize-use-auto)
     self->handleRequestConfigure(static_cast<const wlr_xwayland_surface_configure_event*>(data));
@@ -148,7 +161,9 @@ namespace umbriel {
     syncPosition();
     wlr_scene_node_set_enabled(&m_tree->node, true);
     wlr_scene_node_raise_to_top(&m_tree->node);
-    if (!takesKeyboard(m_xsurface) || m_server.sessionLocked() || m_server.exclusiveKeyboardLayer() != nullptr) {
+    if (!takesKeyboard(m_xsurface)
+        || m_server.sessionLocked()
+        || m_server.focus().exclusiveKeyboardLayer() != nullptr) {
       return;
     }
     // A menu that takes the keyboard: the window it belongs to keeps its activated chrome, as with an xdg popup.
@@ -182,9 +197,9 @@ namespace umbriel {
     if (m_xsurface->surface == nullptr || seat->keyboard_state.focused_surface != m_xsurface->surface) {
       return;
     }
-    m_server.restoreActivatedViewKeyboardFocus();
+    m_server.focus().restoreActivatedViewKeyboardFocus();
     if (seat->keyboard_state.focused_surface == m_xsurface->surface) {
-      m_server.clearKeyboardFocus();
+      m_server.focus().clearKeyboardFocus();
     }
   }
 

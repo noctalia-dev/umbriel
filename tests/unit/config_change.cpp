@@ -26,6 +26,15 @@ UMBRIEL_TEST(anIdenticalConfigChangesNothing) {
   CHECK(!change.any());
 }
 
+UMBRIEL_TEST(combinedNativeBlurReloadRefreshesBothSceneAndChrome) {
+  const Config before;
+  Config after = before;
+  after.appearance.blur.includeTitleBar = true;
+  const auto effects = ConfigEffects::between(before, after);
+  CHECK(effects.sceneBlur);
+  CHECK(effects.viewChrome);
+}
+
 UMBRIEL_TEST(aFirstLoadReportsEverything) {
   const ConfigChange change = ConfigChange::everything();
   CHECK(change.any());
@@ -930,9 +939,33 @@ UMBRIEL_TEST(tearingPolicyDoesNotReapplyOutputStateOrInvalidateOverview) {
   changedTagMatcher.windowRules[0].xdgTagPatterns = RegexPatterns{}.add("^game-launcher$");
   CHECK(ConfigEffects::between(forcedByRule, changedTagMatcher).tearingPolicy);
 
+  Config changedInitialTitleMatcher = forcedByRule;
+  changedInitialTitleMatcher.windowRules[0].initialTitlePatterns = RegexPatterns{}.add("^Untitled$");
+  CHECK(ConfigChange::between(forcedByRule, changedInitialTitleMatcher).windowRules);
+  CHECK(ConfigEffects::between(forcedByRule, changedInitialTitleMatcher).tearingPolicy);
+
   Config changedOutputMatcher = forcedByRule;
   changedOutputMatcher.windowRules[0].outputPatterns = RegexPatterns{}.add("^HDMI-A-1$");
   CHECK(ConfigEffects::between(forcedByRule, changedOutputMatcher).tearingPolicy);
+
+  Config workspaceNamed = forcedByRule;
+  workspaceNamed.windowRules[0].matchWorkspace = umbriel::WorkspaceName{"work"};
+  CHECK(ConfigEffects::between(forcedByRule, workspaceNamed).tearingPolicy);
+  Config workspaceRenamed = workspaceNamed;
+  workspaceRenamed.windowRules[0].matchWorkspace = umbriel::WorkspaceName{"home"};
+  CHECK(ConfigEffects::between(workspaceNamed, workspaceRenamed).tearingPolicy);
+  Config workspacePosition = workspaceNamed;
+  workspacePosition.windowRules[0].matchWorkspace = umbriel::WorkspaceIndex{2};
+  CHECK(ConfigEffects::between(workspaceNamed, workspacePosition).tearingPolicy);
+  Config workspaceMoved = workspacePosition;
+  workspaceMoved.windowRules[0].matchWorkspace = umbriel::WorkspaceIndex{3};
+  CHECK(ConfigEffects::between(workspacePosition, workspaceMoved).tearingPolicy);
+  CHECK(ConfigEffects::between(workspaceMoved, forcedByRule).tearingPolicy);
+  CHECK(!ConfigEffects::between(workspaceMoved, workspaceMoved).tearingPolicy);
+  Config changedSandboxEngineMatcher = forcedByRule;
+  changedSandboxEngineMatcher.windowRules[0].sandboxEnginePatterns = RegexPatterns{}.add("^org\\.flatpak$");
+  CHECK(ConfigEffects::between(forcedByRule, changedSandboxEngineMatcher).tearingPolicy);
+  CHECK(ConfigChange::between(forcedByRule, changedSandboxEngineMatcher).windowRules);
 
   Config unrelatedRule = before;
   WindowRule translucent;
@@ -1062,6 +1095,21 @@ UMBRIEL_TEST(hdrPolicyTracksEligibilityForEachMode) {
   CHECK(umbriel::hdrEnabled(umbriel::HdrMode::Auto, true, true));
   CHECK(!umbriel::hdrEnabled(umbriel::HdrMode::Fullscreen, false, false));
   CHECK(umbriel::hdrEnabled(umbriel::HdrMode::Fullscreen, true, false));
+}
+
+UMBRIEL_TEST(shadowReloadRefreshesWindowAndShellSurfaces) {
+  const Config before;
+  Config after;
+  after.appearance.shadow.enabled = !before.appearance.shadow.enabled;
+  const auto toggled = ConfigEffects::between(before, after);
+  CHECK(toggled.viewChrome);
+  CHECK(toggled.layerEffects);
+
+  after.appearance.shadow = before.appearance.shadow;
+  after.colors.shadow[0] = 1.0F - before.colors.shadow[0];
+  const auto tinted = ConfigEffects::between(before, after);
+  CHECK(tinted.viewChrome);
+  CHECK(tinted.layerEffects);
 }
 
 UMBRIEL_TEST(blurRulesAndInputReachOnlyTheirConsumers) {
@@ -1268,7 +1316,10 @@ UMBRIEL_TEST(effectActionRootsAreUniqueAcrossKeybindsAndCorners) {
   }
   config.hotCorners.corners[0].enabled = true;
   config.hotCorners.corners[0].action = config.keybinds.front();
-  CHECK(umbriel::configuredEffectActionRoots(config) == std::vector<std::string>({"alpha", "zebra"}));
+  Keybind titleBarBind;
+  CHECK(umbriel::parseAction("effect-window-set gamma", titleBarBind));
+  config.appearance.titleBar.actions.rightClick = titleBarBind;
+  CHECK(umbriel::configuredEffectActionRoots(config) == std::vector<std::string>({"alpha", "gamma", "zebra"}));
 }
 
 UMBRIEL_TEST(titleBarGeometryReloadRearrangesWorkspaces) {
@@ -1284,6 +1335,17 @@ UMBRIEL_TEST(titleBarGeometryReloadRearrangesWorkspaces) {
   after.colors.titleBar.close[0] = 0.25F;
   CHECK(!ConfigEffects::between(before, after).workspaceLayout);
   CHECK(ConfigEffects::between(before, after).viewChrome);
+}
+
+UMBRIEL_TEST(titleBarActionReloadSkipsLayoutAndChrome) {
+  Config before;
+  Config after = before;
+  Keybind bind;
+  CHECK(umbriel::parseAction("window-close", bind));
+  after.appearance.titleBar.actions.rightClick = bind;
+  const ConfigEffects effects = ConfigEffects::between(before, after);
+  CHECK(!effects.workspaceLayout);
+  CHECK(!effects.viewChrome);
 }
 
 int main() { return RUN_TESTS(); }

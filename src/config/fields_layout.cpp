@@ -60,6 +60,7 @@ namespace umbriel {
       static const registry::Choices<DropZoneAction> choices{
           {.name = "region", .value = DropZoneAction::Region},
           {.name = "maximize", .value = DropZoneAction::Maximize},
+          {.name = "edges", .value = DropZoneAction::Edges},
           {.name = "none", .value = DropZoneAction::None},
       };
       return choices;
@@ -131,13 +132,9 @@ namespace umbriel {
       return static_cast<FullscreenExitScope>(combined);
     }
 
-    // The scope as it is written: `all` when it covers every scope, otherwise each scope it names.
+    // Always a list of the scopes it covers, so `"all"` and `["all"]` report every scope by name.
     nlohmann::ordered_json fullscreenExitScopeJson(FullscreenExitScope scope) {
       nlohmann::ordered_json names = nlohmann::ordered_json::array();
-      if (scope == FullscreenExitScope::All) {
-        names.push_back("all");
-        return names;
-      }
       for (const auto& option : fullscreenExitScopes()) {
         if (option.value != FullscreenExitScope::All
             && (static_cast<uint8_t>(scope) & static_cast<uint8_t>(option.value)) != 0) {
@@ -205,6 +202,7 @@ namespace umbriel {
         };
         if constexpr (std::is_same_v<L, Config::Layout>) {
           fields.push_back(integer("scroll_step", 1, 1000, &Scrolling::scrollStep));
+          fields.push_back(boolean("title_bar_pan", &Scrolling::titleBarPan));
         }
         return fields;
       }();
@@ -301,6 +299,7 @@ namespace umbriel {
               }
           ),
           registry::boolean("persistent", &WorkspaceConfig::persistent),
+          registry::boolean("block_capture", &WorkspaceConfig::blockCapture),
           registry::integer("order", -100000, 100000, &WorkspaceConfig::order),
           registry::table("layout", &WorkspaceConfig::layout, layoutFields<WorkspaceLayoutOverrides>()),
       };

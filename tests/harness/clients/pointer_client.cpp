@@ -5,15 +5,15 @@
 // move-release <x> <y> <button> sends motion and release together, without a roundtrip between them
 // click <button> press and release (button is an evdev BTN_* code) press <button> release <button> notch <dir> one
 // vertical wheel notch, -1 up / 1 down notch-horizontal <dir> the same notch on the horizontal wheel axis, -1 left /
-// 1 right mod <name|none> hold one modifier (shift, control, alt, or logo) tap <key> press and release one evdev key
-// pause <ms> keep the pointer connection and current input state. Commands run in order, each followed by a frame and
-// a roundtrip so the compositor has processed one before the next is sent.
-// axis <horizontal|vertical> <delta> sends smooth finger input; axis-stop <horizontal|vertical> ends it.
-// mark <label> prints the label on its own stdout line once every earlier command has been processed, so a check polls
-// for it instead of sleeping. hold keeps the current input state until a line or end of input arrives on stdin, so a
-// check can hold a drag across its screenshots and release it by writing to the client's stdin. A leading
-// keyboard-only creates no pointer, for a client that only supplies a keyboard. A leading output <name> maps the
-// pointer's absolute coordinates to that output instead of the whole layout.
+// 1 right mod <name[+name...]|none> hold modifiers (shift, control, alt, logo) tap <key> press and release one evdev
+// key pause <ms> keep the pointer connection and current input state. Commands run in order, each followed by a frame
+// and a roundtrip so the compositor has processed one before the next is sent. axis <horizontal|vertical> <delta> sends
+// smooth finger input; axis-stop <horizontal|vertical> ends it. mark <label> prints the label on its own stdout line
+// once every earlier command has been processed, so a check polls for it instead of sleeping. hold keeps the current
+// input state until a line or end of input arrives on stdin, so a check can hold a drag across its screenshots and
+// release it by writing to the client's stdin. A leading keyboard-only creates no pointer, for a client that only
+// supplies a keyboard. A leading output <name> maps the pointer's absolute coordinates to that output instead of the
+// whole layout.
 
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
@@ -26,6 +26,7 @@
 #include <cstring>
 #include <print>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 #include <wayland-client.h>
@@ -140,7 +141,10 @@ namespace {
     return ready;
   }
 
-  uint32_t modifierMask(const VirtualKeyboard& keyboard, const std::string& name) {
+  uint32_t modifierMask(const VirtualKeyboard& keyboard, std::string_view name) {
+    if (const auto plus = name.find('+'); plus != std::string_view::npos) {
+      return modifierMask(keyboard, name.substr(0, plus)) | modifierMask(keyboard, name.substr(plus + 1));
+    }
     const char* xkbName = nullptr;
     if (name == "shift") {
       xkbName = XKB_MOD_NAME_SHIFT;

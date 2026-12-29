@@ -1,5 +1,6 @@
 // Adapted from wlroots 0.20.2 types/ext_image_capture_source_v1/scene.c (MIT).
 #include "types/scene/presentation.h"
+#include "types/scene/render_capture.h"
 #include "types/wlr_output.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/types/scene_capture.h"
@@ -90,7 +91,7 @@ _get_scene_node_extents(struct wlr_scene_node* node, int lx, int ly, int* x_min,
   }
 }
 
-static void get_scene_node_extents(struct wlr_scene_node* node, struct wlr_box* box) {
+void scene_capture_extents(struct wlr_scene_node* node, struct wlr_box* box) {
   int lx = 0, ly = 0;
   wlr_scene_node_coords(node, &lx, &ly);
   *box = (struct wlr_box){.x = INT_MAX, .y = INT_MAX};
@@ -111,7 +112,7 @@ static void source_render(struct scene_node_source* source) {
   struct wlr_scene_output* scene_output = source->scene_output;
 
   struct wlr_box extents;
-  get_scene_node_extents(source->node, &extents);
+  scene_capture_extents(source->node, &extents);
 
   if (extents.width <= 0 || extents.height <= 0) {
     return;
@@ -474,7 +475,7 @@ void umbrielfx_scene_capture_source_refresh(struct wlr_ext_image_capture_source_
   struct scene_node_source* source = wl_container_of(base, source, base);
   if (source->num_started > 0 && source->scene_output != NULL) {
     struct wlr_box extents;
-    get_scene_node_extents(source->node, &extents);
+    scene_capture_extents(source->node, &extents);
     if (extents.width <= 0 || extents.height <= 0) {
       return;
     }

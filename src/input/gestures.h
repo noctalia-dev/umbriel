@@ -24,6 +24,7 @@ namespace umbriel {
     Gestures(const Gestures&) = delete;
     Gestures& operator=(const Gestures&) = delete;
 
+    void cancelActive();
     void cancelForOutput(Output* output);
     // Settle every compositor-owned gesture before a layout change replaces the
     // objects and axes it captured. Client-forwarded gestures are left alone.
@@ -43,6 +44,9 @@ namespace umbriel {
     // mapped one-to-one to content travel. The point picks the strip: the active
     // workspace, or the overview row under it while the overview is up.
     [[nodiscard]] bool beginPointerScroll(double lx, double ly);
+    // Pans the strip of a workspace on screen, for a drag that grabbed one of its tiles: the pointer may have crossed
+    // onto another output by the time the drag commits.
+    [[nodiscard]] bool beginPointerScroll(Workspace* workspace);
     void updatePointerScroll(double dx, double dy, uint32_t timeMsec);
     void endPointerScroll(bool cancelled, uint32_t timeMsec);
     // A gesture or pointer scroll is moving compositor content.
@@ -72,7 +76,6 @@ namespace umbriel {
     void handleHoldBegin(void* data);
     void handleHoldEnd(void* data);
 
-    void cancelActive();
     void finishScroll(bool cancelled, uint32_t timeMsec);
     void finishSwitch(bool cancelled, uint32_t timeMsec);
     void finishOverview(bool cancelled, uint32_t timeMsec);

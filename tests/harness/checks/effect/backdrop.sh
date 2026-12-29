@@ -7,6 +7,9 @@ readonly IMAGE="$UMBRIEL_RUNTIME_DIR/backdrop.png"
 cat > "$UMBRIEL_RUNTIME_DIR/backdrop.glsl" <<'GLSL'
 vec4 backdrop(vec2 uv) { return umbriel_sample(uv).brga; }
 GLSL
+cat > "$UMBRIEL_RUNTIME_DIR/white.glsl" <<'GLSL'
+vec4 backdrop(vec2 uv) { return vec4(1.0); }
+GLSL
 cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
 
 [animation]
@@ -33,6 +36,14 @@ in_capture = true
 [effects.preset.glass]
 kind = "backdrop"
 shader = "backdrop.glsl"
+[effects.preset.white]
+kind = "backdrop"
+passes = [{shader = "white.glsl"}, {shader = "backdrop.glsl"}]
+[effects.pool.materials]
+kind = "backdrop"
+choose = ["glass", "white"]
+[keybinds]
+"Alt+W" = { action = "effect-backdrop-cycle materials", repeat = false }
 [[window_rule]]
 match.title = "^backdrop-"
 default_floating = true
@@ -81,6 +92,34 @@ for native in disabled enabled; do
 done
 "$UMBRIEL" effect-frames --json | jq -e '[.outputs[].eligible] | add == 0' > /dev/null
 
+# Cycle from a plain rule into a pool. The half-red client must stay above the white material.
+id=$("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "backdrop-translucent").id')
+"$UMBRIEL" msg window-focus "$id" > /dev/null
+"$UMBRIEL_POINTER_CLIENT" 1280 720 keyboard-only mod alt tap 17 mod none # Alt+W
+"$UMBRIEL" settle > /dev/null
+grim "$IMAGE"
+assert_region_rgb "$IMAGE" "3x3+$x+$y" 255 127 127 "pooled backdrop under client"
+"$UMBRIEL" windows --json | jq -e --arg id "$id" '
+  .[] | select(.id == $id) | .window_effect.name == "" and
+  .backdrop_effect == {name:"white", pool:"materials", source:"runtime", suppressed:false}' > /dev/null
+"$UMBRIEL" effects --json | jq -e --arg id "$id" '
+  (.owners[] | select(.id == $id).slots.backdrop.name) == "white" and
+  (.pools[] | select(.name == "materials").members | map(.held)) == [0,1]' > /dev/null
+# Drop the keybind so only the runtime pool keeps white compiled through the reload.
+sed -i '/^"Alt+W" =/d' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+"$UMBRIEL" effects --json | jq -e '.presets[] | select(.name == "white").state == "compiled"' > /dev/null
+"$UMBRIEL" msg effect-backdrop-toggle "$id" > /dev/null
+"$UMBRIEL" effects --json | jq -e '.pools[] | select(.name == "materials").members | map(.held) == [0,0]' > /dev/null
+"$UMBRIEL" msg effect-backdrop-cycle --window "$id" > /dev/null
+"$UMBRIEL" settle > /dev/null
+grim "$IMAGE"
+assert_region_rgb "$IMAGE" "3x3+$x+$y" 128 0 127 "backdrop cycle wraps and unsuppresses"
+"$UMBRIEL" msg effect-backdrop-set white --window "$id" > /dev/null
+"$UMBRIEL" msg effect-backdrop-reset "$id" > /dev/null
+"$UMBRIEL" windows --json | jq -e --arg id "$id" '
+  .[] | select(.id == $id).backdrop_effect | .source == "rule" and .name == "glass" and .pool == ""' > /dev/null
+
 sed -i 's/^in_capture = true$/in_capture = false/; s/^blur = true$/blur = false/' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
 "$UMBRIEL" settle > /dev/null
@@ -101,7 +140,24 @@ if ((r < 110 || r > 145 || g > 15 || b < 110 || b > 145)); then
   exit 1
 fi
 
-sed -i 's/^backdrop_effect = "glass"$/backdrop_effect = "off"/' "$UMBRIEL_CONFIG"
+# Remove both selections in one reload. The window shader must clear when native blur returns.
+cat > "$UMBRIEL_RUNTIME_DIR/window.glsl" <<'GLSL'
+vec4 window(vec2 uv) { return vec4(0, 1, 0, 1); }
+GLSL
+cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
+[effects.preset.tint]
+kind = "window"
+shader = "window.glsl"
+[[window_rule]]
+match.title = "^backdrop-translucent$"
+window_effect = "tint"
+CONFIG
+"$UMBRIEL" msg config-reload > /dev/null
+"$UMBRIEL" settle > /dev/null
+grim "$IMAGE"
+read -r r g b < <("$UMBRIEL_PIXEL_PROBE" "$IMAGE" pixel "$x" "$y")
+((r < 15 && g > 240 && b < 15)) || { echo "window material missing: $r $g $b"; exit 1; }
+sed -i 's/^backdrop_effect = "glass"$/backdrop_effect = "off"/; /^window_effect =/d' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
 "$UMBRIEL" settle > /dev/null
 grim "$IMAGE"

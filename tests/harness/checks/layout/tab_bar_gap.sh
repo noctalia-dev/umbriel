@@ -18,7 +18,7 @@ border_width = 0
 outer_border_width = 0
 
 [appearance.tab_bar]
-style = "indicator"
+title_format = ""
 position = "top"
 gap = -1
 

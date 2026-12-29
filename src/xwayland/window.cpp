@@ -50,6 +50,8 @@ namespace umbriel {
     wl_signal_add(&xsurface->events.set_size_hints, &m_setSizeHints);
     m_requestConfigure.notify = onRequestConfigure;
     wl_signal_add(&xsurface->events.request_configure, &m_requestConfigure);
+    m_focusIn.notify = onFocusIn;
+    wl_signal_add(&xsurface->events.focus_in, &m_focusIn);
   }
 
   XwaylandWindow::~XwaylandWindow() {
@@ -60,7 +62,7 @@ namespace umbriel {
   void XwaylandWindow::removeListeners() {
     for (wl_listener* listener :
          {&m_associate, &m_dissociate, &m_destroy, &m_setOverrideRedirect, &m_setWindowType, &m_setSizeHints,
-          &m_requestConfigure}) {
+          &m_requestConfigure, &m_focusIn}) {
       if (listener->link.next != nullptr) {
         wl_list_remove(&listener->link);
         listener->link = {};
@@ -124,6 +126,11 @@ namespace umbriel {
     if (self->m_view == nullptr && self->m_unmanaged == nullptr) {
       grantConfigureRequest(self->m_xsurface, event);
     }
+  }
+
+  void XwaylandWindow::onFocusIn(wl_listener* listener, void* /*data*/) {
+    XwaylandWindow* self = wl_container_of(listener, self, m_focusIn); // NOLINT(modernize-use-auto)
+    self->m_owner.handleFocusIn(self->m_xsurface);
   }
 
   void XwaylandWindow::handleAssociate() {
@@ -241,6 +248,7 @@ namespace umbriel {
 
   void XwaylandWindow::destroyWrapper() {
     m_unmanaged.reset();
+    m_owner.releaseOverrideRedirectFocus(m_xsurface);
     if (View* view = m_view) {
       m_view = nullptr;
       if (view->mapped()) {

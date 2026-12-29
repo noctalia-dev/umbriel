@@ -19,6 +19,8 @@ To choose per application or per layout, use the `title_bar` key in [Appearance 
 | `"on"`         | Follow the app's decoration request; show when it states no preference. |
 | `"forced"`     | Always show, whatever the app asks.                                     |
 
+Some apps let the compositor choose who draws the window controls. They draw their own in `"off"` and leave them to Umbriel in the other modes, and follow a change without a restart.
+
 `"negotiated"` leaves apps that draw their own headerbar, or open frameless windows on purpose, without a bar. X11 windows follow their decoration hints in both `"on"` and `"negotiated"`. Popups never get a bar.
 
 ## Settings
@@ -39,6 +41,13 @@ button_glyph = "hover"
 button_glyph_size = -1
 button_glyph_stroke = -1
 button_background = true
+
+[appearance.title_bar.actions]
+double_click = "window-toggle-maximize"
+# middle_click = "window-close"
+# right_click = "window-toggle-floating"
+# scroll_up = "workspace-previous"
+# scroll_down = "workspace-next"
 ```
 
 | Key                    | Default                             | Description                                                                                                |
@@ -57,6 +66,18 @@ button_background = true
 | `button_glyph_size`    | `-1`                                | Symbol size in logical pixels, 1 to 128; `-1` is half the button.                                          |
 | `button_glyph_stroke`  | `-1`                                | Symbol line width, 0.5 to 16; `-1` is a twelfth of the button.                                             |
 | `button_background`    | `true`                              | Draw colored button backgrounds; `false` leaves only the symbols.                                          |
+
+Under `[appearance.title_bar.actions]`:
+
+| Key            | Default                    | Description                                                                                                |
+| -------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `double_click` | `"window-toggle-maximize"` | Action run on left double-click (`""` disables it). Uses the same [action](actions.md) syntax as keybinds. |
+| `middle_click` | unset                      | Action run on middle-click (`""` disables it).                                                             |
+| `right_click`  | unset                      | Action run on right-click (`""` disables it).                                                              |
+| `scroll_up`    | unset                      | Action run on vertical wheel up over the bar (`""` disables it).                                           |
+| `scroll_down`  | unset                      | Action run on vertical wheel down over the bar (`""` disables it).                                         |
+
+On the title bar, `window-toggle-maximize` follows [`client_maximize`](window-states.md#maximize-and-fullscreen), like the maximize button.
 
 Changes apply to open windows on reload.
 
@@ -105,7 +126,8 @@ title_bar_buttons = ["close"]
 
 ## Using the title bar
 
-- Drag empty bar space to move the window; double-click it to maximize or restore.
+- Drag empty bar space to move the window. With [`title_bar_pan`](layout-scrolling.md#settings), dragging a tile's bar along a scrolling strip pans the strip instead.
+- Double-click, middle-click, right-click, and vertical wheel over empty bar space focus the window and run the configured action (`double_click` defaults to `window-toggle-maximize`).
 - Buttons act when released over the same button.
 - Floating windows also resize from their borders and corners, with or without a bar.
 - Windows in a [tab group](tab-groups.md) show the tab bar instead.

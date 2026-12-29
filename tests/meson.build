@@ -1,11 +1,13 @@
 # Unit tests. Each entry is [name, test sources, extra dependencies]. Every test gets umbriel_pure_dep; add umbriel_core_dep to the third field for a test that
 # needs compositor code. Either way a test never lists or recompiles a source.
 unit_tests = [
+  ['handoff-image', ['unit/handoff_image.cpp'], []],
   ['overview-navigation', ['unit/overview_navigation.cpp'], []],
   ['overview-spread-geometry', ['unit/overview_spread_geometry.cpp'], []],
   ['gesture-physics', ['unit/gesture_physics.cpp'], []],
   ['swipe-binding', ['unit/swipe_binding.cpp'], []],
   ['overview-preview-geometry', ['unit/overview_preview_geometry.cpp'], [umbriel_core_dep]],
+  ['region-overlay', ['unit/region_overlay.cpp'], [umbriel_core_dep]],
   ['presented-crop', ['unit/presented_crop.cpp'], []],
   ['scene-node', ['unit/scene_node.cpp'], []],
   ['scene-clip', ['unit/scene_clip.cpp'], [wayland_server_dep]],
@@ -21,7 +23,9 @@ unit_tests = [
   ['effects', ['unit/effects.cpp'], []],
   ['effect-selection', ['unit/effect_selection.cpp'], []],
   ['window-opacity-blur', ['unit/window_opacity_blur.cpp'], [umbriel_core_dep]],
+  ['glass-shape', ['unit/glass_shape.cpp'], [umbriel_core_dep]],
   ['blur-region', ['unit/blur_region.cpp'], [umbriel_core_dep]],
+  ['shell-outline', ['unit/shell_outline.cpp'], [umbriel_core_dep]],
   ['value-parse', ['unit/value_parse.cpp'], []],
   ['keybind-parse', ['unit/keybind_parse.cpp'], []],
   ['lid-state', ['unit/lid_state.cpp'], []],
@@ -88,6 +92,7 @@ unit_tests = [
   ['colorimetry', ['unit/colorimetry.cpp'], [umbriel_core_dep]],
   ['hdr-format', ['unit/hdr_format.cpp'], []],
   ['sdr-format', ['unit/sdr_format.cpp'], []],
+  ['spatial-focus', ['unit/spatial_focus.cpp'], []],
   ['layout-struts', ['unit/layout_struts.cpp'], []],
   ['layout-motion', ['unit/layout_motion.cpp'], []],
   ['scrolling-layout', ['unit/scrolling_layout.cpp'], []],
@@ -97,6 +102,7 @@ unit_tests = [
   ['tabbed-layout', ['unit/tabbed_layout.cpp'], []],
   ['tile-edge', ['unit/tile_edge.cpp'], []],
   ['cheatsheet-rows', ['unit/cheatsheet_rows.cpp'], []],
+  ['text-buffer', ['unit/text_buffer.cpp'], [umbriel_core_dep]],
   ['shortcut-labels', ['unit/shortcut_labels.cpp'], []],
   ['border-ring', ['unit/border_ring.cpp'], []],
   ['ssd-frame-geometry', ['unit/ssd_frame_geometry.cpp'], []],
@@ -121,6 +127,7 @@ unit_tests = [
     ],
   ],
   ['allocator-policy', ['unit/allocator_policy.cpp'], []],
+  ['display-gpu-allocators', ['unit/display_gpu_allocators.cpp'], [umbriel_core_dep]],
   ['drm-policy', ['unit/drm_policy.cpp'], []],
   ['config-watcher', ['unit/config_watcher.cpp'], [umbriel_core_dep]],
   ['action-registry', ['unit/action_registry.cpp'], [umbriel_core_dep]],
@@ -174,6 +181,19 @@ test(
   find_program('validate_config.sh'),
   args: [umbriel],
 )
+
+# Only the stand-in login service needs the sd-bus development files.
+test_systemd = dependency('libsystemd', version: '>=243', required: false)
+dbus_run_session = find_program('dbus-run-session', required: false)
+if test_systemd.found() and dbus_run_session.found()
+  locked_hint_test = executable(
+    'locked-hint-test',
+    'locked_hint.cpp',
+    dependencies: [umbriel_core_dep, test_systemd],
+  )
+  unit_test_targets += locked_hint_test
+  test('locked-hint', dbus_run_session, args: ['--', locked_hint_test])
+endif
 
 # Harness helper, not a unit test: drives virtual pointer and modifier input against a running compositor. The headless backend has no input devices, so protocol
 # input is the only way to exercise pointer hit-testing and grabs.
@@ -245,6 +265,11 @@ layer_client = executable(
   'layer-client',
   [
     'harness/clients/layer_client.cpp',
+    foreign_toplevel_client_h,
+    foreign_toplevel_client_c,
+    ext_background_effect_client_h, ext_background_effect_client_c,
+    xdg_activation_client_h,
+    xdg_activation_client_c,
     layer_shell_client_h,
     layer_shell_client_c,
     xdg_shell_client_h,
@@ -296,6 +321,17 @@ foreign_toplevel_client = executable(
     'harness/clients/foreign_toplevel_client.cpp',
     foreign_toplevel_client_h,
     foreign_toplevel_client_c,
+  ],
+  dependencies: [wayland_client_dep],
+)
+
+screenshot_client = executable(
+  'screenshot-client',
+  [
+    'harness/clients/screenshot_client.cpp',
+    screen_capture_client_h,
+    screen_capture_protocol_c,
+    ext_foreign_toplevel_list_protocol_c,
   ],
   dependencies: [wayland_client_dep],
 )
@@ -374,6 +410,8 @@ fractional_client = executable(
     legacy_decoration_client_c,
     xdg_decoration_client_h,
     xdg_decoration_client_c,
+    xdg_foreign_client_h,
+    xdg_foreign_client_c,
   ],
   dependencies: [wayland_client_dep],
 )
@@ -513,7 +551,7 @@ xwayland_association_client = executable(
 xwayland_dialog_client = executable(
   'xwayland-dialog-client',
   ['harness/clients/xwayland_dialog_client.cpp'],
-  dependencies: [xcb_dep],
+  dependencies: [xcb_dep, dependency('xcb-xfixes'), dependency('xcb-xinput')],
 )
 
 xwayland_popup_client = executable(
@@ -647,6 +685,7 @@ harness_client_targets = [
   drag_client,
   layer_client,
   global_client,
+  screenshot_client,
   data_control_client,
   workspace_client,
   foreign_toplevel_client,

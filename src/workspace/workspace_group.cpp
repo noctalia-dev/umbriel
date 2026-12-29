@@ -6,6 +6,7 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/effect_registry.h"
+#include "scene/update_batch.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "workspace/scratchpad.h"
@@ -460,7 +461,7 @@ namespace umbriel {
     }
     if (relocatedViews > 0 || !activeSurvives) {
       m_server->cursor()->clearConstraint();
-      m_server->refocus();
+      m_server->focus().refocus();
     }
     kLog.info(
         "reconciled {} to {} workspaces ({} windows relocated)",
@@ -797,7 +798,7 @@ namespace umbriel {
   }
 
   void WorkspaceGroup::beginReveal() {
-    if (config().animation.workspaces.style != "reveal") {
+    if (config().animation.workspaces.style != WorkspaceAnimationStyle::Reveal) {
       return;
     }
     auto& registry = effectRegistry();
@@ -825,7 +826,9 @@ namespace umbriel {
       return;
     }
     const auto& animation = config().animation;
-    if (!animation.enabled || !animation.workspaces.enabled || animation.workspaces.style != "reveal") {
+    if (!animation.enabled
+        || !animation.workspaces.enabled
+        || animation.workspaces.style != WorkspaceAnimationStyle::Reveal) {
       slideFinish();
       return;
     }
@@ -884,6 +887,7 @@ namespace umbriel {
   }
 
   void WorkspaceGroup::slideFinish() {
+    const SceneUpdateBatch batch(m_server->scene());
     abandonReveal();
     m_slideAnim.snap(0.0);
     if (m_slide.base != nullptr) {
@@ -901,7 +905,7 @@ namespace umbriel {
     m_slide = {};
   }
 
-  bool WorkspaceGroup::slideBegin(bool includePrev, bool includeNext) {
+  bool WorkspaceGroup::slideBegin(bool includePrev, bool includeNext, bool skipEmpty) {
     if (m_active == nullptr) {
       return false;
     }
@@ -916,21 +920,42 @@ namespace umbriel {
         scratchpads != nullptr && !scratchpads->stickyOn(m_output)) {
       scratchpads->dismissOn(m_output);
     }
+    const size_t idx = m_active->index();
+    Workspace* previous = nullptr;
+    Workspace* next = nullptr;
+    if (includePrev) {
+      for (size_t index = idx; index > 0;) {
+        Workspace* candidate = workspaceAt(--index);
+        if (!skipEmpty || candidate->hasViews()) {
+          previous = candidate;
+          break;
+        }
+      }
+    }
+    if (includeNext) {
+      for (size_t index = idx + 1; index < workspaceCount(); ++index) {
+        Workspace* candidate = workspaceAt(index);
+        if (!skipEmpty || candidate->hasViews()) {
+          next = candidate;
+          break;
+        }
+      }
+    }
     // A settle still running between neighbours is heading for a whole step, so where it is on screen minus that step
     // is where it sits relative to the workspace that is now active. A gesture that starts now carries on from there
-    // rather than snapping the slide to the end of the animation first. A jump across several workspaces has a
-    // non-neighbour on screen that the gesture cannot show, so that one snaps.
-    const bool carry = m_slide.base != nullptr
-        && std::max(m_slide.base->index(), m_active->index()) - std::min(m_slide.base->index(), m_active->index()) <= 1;
+    // rather than snapping the slide to the end of the animation first. A settle from a workspace that is not one of
+    // the new slide's neighbours has something on screen the gesture cannot show, so that one snaps.
+    const bool carry =
+        m_slide.base != nullptr && (m_slide.base == m_active || m_slide.base == previous || m_slide.base == next);
     const double start = carry ? m_slideAnim.current() - m_slideAnim.target() : 0.0;
+    const SceneUpdateBatch batch(m_server->scene());
     slideFinish();
     m_slide.base = m_active;
     beginReveal();
     m_slide.extent = extent;
     m_slide.progress = start;
-    const size_t idx = m_active->index();
-    m_slide.previous = (includePrev && idx > 0) ? workspaceAt(idx - 1) : nullptr;
-    m_slide.next = includeNext ? workspaceAt(idx + 1) : nullptr;
+    m_slide.previous = previous;
+    m_slide.next = next;
     m_slide.base->beginSwitchTransition();
     if (m_slide.previous != nullptr) {
       m_slide.previous->beginSwitchTransition();
@@ -959,6 +984,7 @@ namespace umbriel {
       }
       workspace->setSlideOffset(horizontal ? displacement : 0.0, horizontal ? 0.0 : displacement);
     };
+    const SceneUpdateBatch batch(m_server->scene());
     offset(m_slide.base, -progress * extent);
     if (m_slide.next != nullptr) {
       offset(m_slide.next, (1.0 - progress) * extent);
@@ -1021,7 +1047,7 @@ namespace umbriel {
       // now rather than letting it creep at amplitudes the pixel grid rounds away.
       static_cast<void>(m_slideAnim.finishSpringTail(m_slide.extent * m_output->wlr()->scale));
     }
-    if (config().animation.workspaces.style == "slide") {
+    if (config().animation.workspaces.style == WorkspaceAnimationStyle::Slide) {
       bindAnimationEffect(&m_output->viewRoot()->node, AnimationEvent::Workspaces, m_slideAnim);
     } else {
       wlr_scene_node_set_animation(&m_output->viewRoot()->node, FX_SLOT_WORKSPACES, nullptr, nullptr);
@@ -1140,7 +1166,7 @@ namespace umbriel {
     activate(selected);
     m_server->recordFocusedWorkspace(selected);
     m_server->cursor()->clearConstraint();
-    m_server->refocus(m_output);
+    m_server->focus().refocus(m_output);
     m_server->cursor()->refocusAfterSceneChange();
   }
 
@@ -1155,13 +1181,32 @@ namespace umbriel {
     if (fallback != nullptr) {
       activate(fallback, false);
       m_server->cursor()->clearConstraint();
-      m_server->refocus(m_output);
+      m_server->focus().refocus(m_output);
       return;
     }
     m_active->setActive(false);
     m_active = nullptr;
     m_server->cursor()->clearConstraint();
-    m_server->refocus(m_output);
+    m_server->focus().refocus(m_output);
+  }
+
+  void WorkspaceGroup::beginBrowse() {
+    m_browseStart = {
+        .active = m_active != nullptr ? m_active->id() : std::string(),
+        .previous = m_previous != nullptr ? m_previous->id() : std::string(),
+    };
+  }
+
+  void WorkspaceGroup::endBrowse() {
+    // An output connected while browsing has no start to return to.
+    if (m_browseStart.active.empty()) {
+      return;
+    }
+    const bool returned = m_active != nullptr && m_active->id() == m_browseStart.active;
+    const std::string& previous = returned ? m_browseStart.previous : m_browseStart.active;
+    const auto entry =
+        std::ranges::find_if(m_workspaces, [&previous](const auto& workspace) { return workspace->id() == previous; });
+    m_previous = entry != m_workspaces.end() ? entry->get() : nullptr;
   }
 
   Workspace* WorkspaceGroup::createWorkspace(const char* name) {
@@ -1248,10 +1293,10 @@ namespace umbriel {
     }
     slideFinish();
     Workspace* result = workspace.get();
-    result->attachToGroup(*this);
     claimGlobalName(*result);
     const size_t insertIndex = canonicalInsertIndex(*result);
     m_workspaces.insert(m_workspaces.begin() + static_cast<std::ptrdiff_t>(insertIndex), std::move(workspace));
+    result->attachToGroup(*this, insertIndex);
     const bool replacingFallback = replacesFallback() && m_workspaces.size() > 1;
     if (activateAdopted || replacingFallback || m_active == nullptr) {
       if (m_active != nullptr) {
@@ -1358,10 +1403,10 @@ namespace umbriel {
     if (clearDisplaced) {
       workspace->clearDisplacedFrom();
     }
-    workspace->transferTo(destination);
     destination.m_workspaces.insert(
         destination.m_workspaces.begin() + static_cast<std::ptrdiff_t>(destinationIndex), std::move(moving)
     );
+    workspace->transferTo(destination, destinationIndex);
     const bool replaceFallback = destination.replacesFallback();
     if (activateDestination || destination.m_active == nullptr || replaceFallback) {
       if (destination.m_active != nullptr) {

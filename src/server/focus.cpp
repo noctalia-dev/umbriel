@@ -114,7 +114,9 @@ namespace umbriel {
     // Read the rule before changing activation: a match.is_focused rule stops matching as soon as focus moves.
     const bool leavingConfinement = previous != nullptr && previous != seatTarget && previous->confinePointer();
     m_server.registry().promote(view);
-    view->setUrgent(false);
+    view->acknowledgeAttention();
+    // An attached X11 utility takes the seat in its owner's place and carries its own request.
+    seatTarget->acknowledgeAttention();
 
     if (reason == FocusReason::XdgActivation || reason == FocusReason::ForeignActivation) {
       view->applyDeferredUnfullscreen();
@@ -334,6 +336,10 @@ namespace umbriel {
     if (focused == nullptr || focused->output() != output || focused->acceptsKeyboard()) {
       return;
     }
+    if (ScratchpadManager* pad = m_server.scratchpadManager();
+        pad != nullptr && pad->modalOn(output) && pad->focusOn(output)) {
+      return;
+    }
     Workspace* workspace = output->workspaceGroup() != nullptr ? output->workspaceGroup()->active() : nullptr;
     View* target = workspace != nullptr ? workspace->focusedView() : nullptr;
     if (target != nullptr
@@ -400,7 +406,7 @@ namespace umbriel {
     if (LayerSurface* layer = LayerSurface::fromSurface(focusedSurface);
         layer != nullptr && layer->acceptsKeyboard() && outputIsUsable(layer->output())) {
       // Preserve an on-demand layer and any popup grab it currently owns.
-      m_server.deactivateViews(nullptr);
+      deactivateViews(nullptr);
       m_server.refreshOutputPolicies();
       return true;
     }
@@ -416,7 +422,7 @@ namespace umbriel {
       if (focusedSurface != nullptr && focusedSurface->mapped && LayerSurface::fromSurface(focusedSurface) == layer) {
         // Infrastructure changes must not replace this layer's popup with its
         // root surface. Explicit interactions still call focus() directly.
-        m_server.deactivateViews(nullptr);
+        deactivateViews(nullptr);
         m_server.refreshOutputPolicies();
         return;
       }
@@ -620,6 +626,14 @@ namespace umbriel {
     return hit;
   }
 
+  bool FocusManager::behindModalScratchpad(const View* view, const SceneHit& hit) const {
+    const ScratchpadManager* pad = m_server.scratchpadManager();
+    return pad != nullptr
+        && !view->pinned()
+        && !pad->contains(view)
+        && pad->modalOn(m_server.outputFromWlr(wlr_output_layout_output_at(m_server.outputLayout(), hit.lx, hit.ly)));
+  }
+
   std::optional<SsdFrameHit> FocusManager::ssdFrameAt(const SceneHit& hit) const {
     if (m_server.sessionLocked()) {
       return std::nullopt;
@@ -642,6 +656,9 @@ namespace umbriel {
           || (!view->pinned() && !view->onActiveWorkspace())
           || view->ssdFrame() == nullptr
           || !view->ssdFrame()->contains(node)) {
+        return std::nullopt;
+      }
+      if (behindModalScratchpad(view, hit)) {
         return std::nullopt;
       }
       const auto point = view->ssdFramePointAt(hit.lx, hit.ly);
@@ -704,11 +721,7 @@ namespace umbriel {
       *surface = nullptr;
       return nullptr;
     }
-    // A modal scratchpad owns its output's pointer: the windows behind it are reached by dismissing it.
-    if (ScratchpadManager* pad = m_server.scratchpadManager(); pad != nullptr
-        && !view->pinned()
-        && !pad->contains(view)
-        && pad->modalOn(m_server.outputFromWlr(wlr_output_layout_output_at(m_server.outputLayout(), hit.lx, hit.ly)))) {
+    if (behindModalScratchpad(view, hit)) {
       *surface = nullptr;
       return nullptr;
     }
