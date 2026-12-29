@@ -501,8 +501,8 @@ namespace umbriel {
     void cancelHotCorner();
     const Keybind* hotCornerAction(size_t* index = nullptr) const;
     static int onHotCornerTimer(void* data);
+    bool inputBlocksHotZones() const;
     bool fullscreenBlocksHotZone(const Output* output) const;
-    void resetHotEdge();
     void updateHotEdge(double dx, double dy, double oldX, double oldY);
     bool tiledMoveDragActive() const;
     // Card drags can scroll the hovered strip and workspace rows independently.

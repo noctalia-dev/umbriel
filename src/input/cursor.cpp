@@ -276,7 +276,7 @@ namespace umbriel {
     updateHideTimer();
     cancelHotCorner();
     updateHotCorner();
-    resetHotEdge();
+    m_hotEdge.reset();
     if (configured.theme == m_xcursorTheme && configured.size == m_xcursorSize) {
       return;
     }
@@ -422,18 +422,21 @@ namespace umbriel {
     return 0;
   }
 
+  bool Cursor::inputBlocksHotZones() const {
+    // The open overview owns the pointer regardless of exclusive-keyboard layers (a shell may keep a keyboard capture
+    // over it), so those layers do not block hot zones there. A closing overview follows the desktop rule.
+    const bool overviewOpen = m_server->overview() != nullptr && m_server->overview()->interactive();
+    const wlr_seat* seat = m_server->seat()->wlr();
+    return !isPassthrough()
+        || m_server->sessionLocked()
+        || (!overviewOpen && m_server->focus().exclusiveKeyboardLayer() != nullptr)
+        || seat->drag != nullptr
+        || seat->pointer_state.button_count != 0;
+  }
+
   const Keybind* Cursor::hotCornerAction(size_t* cornerIndex) const {
     const Config::HotCorners& configured = config().hotCorners;
-    // The open overview owns the pointer regardless of exclusive-keyboard layers (a shell may keep a keyboard capture
-    // over it), so those layers do not block corners there. A closing overview follows the desktop rule.
-    const bool overviewOpen = m_server->overview() != nullptr && m_server->overview()->interactive();
-    if (!isPassthrough()
-        || m_server->sessionLocked()
-        || (!overviewOpen && m_server->focus().exclusiveKeyboardLayer() != nullptr)) {
-      return nullptr;
-    }
-    const wlr_seat* seat = m_server->seat()->wlr();
-    if (seat->drag != nullptr || seat->pointer_state.button_count != 0) {
+    if (inputBlocksHotZones()) {
       return nullptr;
     }
 
@@ -494,8 +497,6 @@ namespace umbriel {
         && (focused->layoutFullscreen() || focused->currentFullscreen());
   }
 
-  void Cursor::resetHotEdge() { m_hotEdge.reset(); }
-
   void Cursor::updateHotEdge(double dx, double dy, double oldX, double oldY) {
     const double overX = oldX + dx - m_cursor->x;
     const double overY = oldY + dy - m_cursor->y;
@@ -507,20 +508,15 @@ namespace umbriel {
     const Config::HotEdge& edge = config().hotEdges.edges[static_cast<size_t>(*side)];
     wlr_output_layout* layout = m_server->outputLayout();
     wlr_output* output = wlr_output_layout_output_at(layout, m_cursor->x, m_cursor->y);
-    const bool overviewOpen = m_server->overview() != nullptr && m_server->overview()->interactive();
-    wlr_seat* seat = m_server->seat()->wlr();
     if (output == nullptr
         || output != wlr_output_layout_output_at(layout, oldX, oldY)
-        || !isPassthrough()
-        || m_server->sessionLocked()
-        || (m_server->focus().exclusiveKeyboardLayer() != nullptr && !overviewOpen)
-        || seat->drag != nullptr
-        || wlr_seat_pointer_has_grab(seat)
-        || seat->pointer_state.button_count != 0
+        || inputBlocksHotZones()
+        || wlr_seat_pointer_has_grab(m_server->seat()->wlr())
         || fullscreenBlocksHotZone(m_server->outputFromWlr(output))) {
-      resetHotEdge();
+      m_hotEdge.reset();
       return;
     }
+    const bool overviewOpen = m_server->overview() != nullptr && m_server->overview()->interactive();
     if (!edge.enabled || !edge.action || (overviewOpen && !edge.overview)) {
       m_hotEdge.reset(*side);
       return;
@@ -1102,7 +1098,7 @@ namespace umbriel {
     sendRelativeMotion(event->time_msec, event->delta_x, event->delta_y, event->unaccel_dx, event->unaccel_dy);
 
     if (refreshPointerLock()) {
-      resetHotEdge();
+      m_hotEdge.reset();
       rememberHintBeforeRelativeMotion();
       return;
     }
@@ -1112,7 +1108,7 @@ namespace umbriel {
     if (m_activeConstraint != nullptr
         && m_activeConstraint->type == WLR_POINTER_CONSTRAINT_V1_CONFINED
         && !confineDelta(&dx, &dy)) {
-      resetHotEdge();
+      m_hotEdge.reset();
       return;
     }
 
@@ -1126,7 +1122,7 @@ namespace umbriel {
     if (m_activeConstraint == nullptr && dx == requestedDx && dy == requestedDy) {
       updateHotEdge(dx, dy, oldX, oldY);
     } else {
-      resetHotEdge();
+      m_hotEdge.reset();
     }
     processMotion(event->time_msec, oldX, oldY);
   }
@@ -1135,7 +1131,7 @@ namespace umbriel {
     auto* event = static_cast<wlr_pointer_motion_absolute_event*>(data);
     noteActivity();
     m_server->notifyInputActivity();
-    resetHotEdge();
+    m_hotEdge.reset();
     double lx = 0;
     double ly = 0;
     wlr_cursor_absolute_to_layout_coords(m_cursor, &event->pointer->base, event->x, event->y, &lx, &ly);
