@@ -385,7 +385,7 @@ Umbriel replies with `{"ok":{"id":1,"timeout_ms":15000}}` after applying the lay
 - `{"cmd":"output-confirm","id":1}` saves the previewed changes and ends the countdown.
 - `{"cmd":"output-revert","id":1}` restores the previous layout immediately.
 
-Both return `{"ok":null}` on success. A stale ID returns an error. Each request can use a fresh connection. Umbriel reverts after 15 seconds even if the client disconnects. A failed save, a successful configuration reload or a change to the set of connected displays also cancels the preview.
+Both return `{"ok":null}` on success. A stale ID returns an error. If Umbriel cannot send the preview ID, it restores the previous layout immediately. Once the reply is sent, each request can use a fresh connection. Umbriel reverts after 15 seconds without confirmation. If the restore fails, a follow-up request for that ID reports the failure. A failed save, a successful configuration reload or a change to the set of connected displays also cancels the preview.
 
 Use the same dotted `set` and `unset` keys as `config-overrides`. An unset previews the underlying value, including automatic placement. Only display settings on connected outputs are accepted. Screen effect selections take effect on confirmation and startup focus applies at the next login. Workspace and layout rules, whole tables and `unset_all` are excluded. At least one display must stay on. Only one preview can run at a time. Clear any temporary `output` overrides first. Output management changes are refused while the preview is active.
 
